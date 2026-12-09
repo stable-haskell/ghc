@@ -108,6 +108,7 @@ def check_inline_js(html_text: str,
 REPO = Path(__file__).resolve().parents[1]
 
 STATUS_REL = Path("docs/reports/flagship-apps-status.json")
+WAVE1_REL = Path("docs/reports/flagships_wave1.json")
 HTML_REL = Path("docs/reports/flagship-dashboard.html")
 MD_REL = Path("docs/reports/FLAGSHIP-DASHBOARD.md")
 JSON_REL = Path("docs/reports/flagship-dashboard.json")
@@ -424,6 +425,314 @@ def _normalize_target(app_name: str, key: str, raw: object) -> dict:
 def _target_anchor(app_name: str, key: str) -> str:
     slug = _SLUG_RE.sub("-", app_name).strip("-")
     return f"app-{slug}--{key}"
+
+
+# Note [Live Linux-9 wave receipt (INV-TEST-004/005)]: ``flagships_wave1``
+# rows are consumed only with same-source provenance (valid SHA-256,
+# passing seeded canary, x86_64-linux platform, canonical variant).
+# Synthetic/hand-emitted or unprovenanced executed rows are refused
+# fail-closed: the target degrades to PENDING, the refusal is pinned
+# in the snapshot, and --check fails. Stale receipts (>14d) render
+# with a freshness warning but keep their provenanced data.
+LIVE_PLATFORM = "x86_64-linux"
+LIVE_STALE_AFTER_SECONDS = 14 * 24 * 3600
+_SHA256_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+# Mirrors perf_dashboard.HAND_EMITTER_MARKERS (single upstream list;
+# copied to keep this renderer import-light and offline).
+HAND_EMITTER_MARKERS = (
+    "WasmGcLiveWasiEmitter", "LlvmPhaseBExpandedCorpus",
+    "ClrLiveKernels", "LiveWasiEmitter", "LiveKernels",
+    "ExpandedCorpus", "LiveBenchCorpus",
+)
+_LIVE_EXECUTED = frozenset({"PROBED", "PASS", "FAIL"})
+_LIVE_TS_KEYS = ("timestamp", "generated_at", "recorded_at",
+                 "generated_utc", "created_at")
+
+
+def _parse_generated(value: object) -> datetime.datetime | None:
+    if isinstance(value, datetime.datetime):
+        return value if value.tzinfo else value.replace(
+            tzinfo=datetime.timezone.utc)
+    if isinstance(value, str) and value.strip():
+        text = value.strip().replace(" UTC", "+00:00")
+        try:
+            parsed = datetime.datetime.fromisoformat(text)
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo else parsed.replace(
+            tzinfo=datetime.timezone.utc)
+    return None
+
+
+def parse_live_timestamp(value: object) -> datetime.datetime | None:
+    """Parse an ISO-8601 live-receipt timestamp (``Z`` accepted)."""
+    if isinstance(value, str) and value.strip():
+        return _parse_generated(value.strip().replace("Z", "+00:00"))
+    return None
+
+
+def live_freshness(doc: object, generated: object = None,
+                   now: object = None) -> dict:
+    """Freshness of a live receipt relative to the render instant."""
+    stamp_raw = None
+    if isinstance(doc, dict):
+        for key in _LIVE_TS_KEYS:
+            if isinstance(doc.get(key), str) and doc[key].strip():
+                stamp_raw = doc[key]
+                break
+    stamp = parse_live_timestamp(stamp_raw)
+    ref = (_parse_generated(now) or _parse_generated(generated)
+           or datetime.datetime.now(datetime.timezone.utc))
+    age = None
+    stale = False
+    warning = None
+    if stamp is None:
+        warning = "UNKNOWN AGE: live receipt carries no timestamp"
+    else:
+        age = int((ref - stamp).total_seconds())
+        if age < 0:
+            warning = (f"FUTURE-DATED live receipt: timestamp "
+                       f"{stamp_raw} is ahead of the render time")
+        elif age > LIVE_STALE_AFTER_SECONDS:
+            stale = True
+            warning = (f"STALE live receipt: age {age // 86400}d "
+                       f"exceeds {LIVE_STALE_AFTER_SECONDS // 86400}d")
+    return {"timestamp": stamp_raw, "age_seconds": age, "stale": stale,
+            "badge": ("STALE" if stale else
+                      ("UNKNOWN AGE" if stamp is None else "FRESH")),
+            "warning": warning}
+
+
+def _synthetic_markers(payload: object) -> list[str]:
+    try:
+        blob = json.dumps(payload, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        blob = str(payload)
+    return sorted({m for m in HAND_EMITTER_MARKERS if m in blob})
+
+
+def _live_prov(row: dict) -> dict:
+    merged = dict(row)
+    nested = row.get("provenance")
+    if isinstance(nested, dict):
+        for key, val in nested.items():
+            merged.setdefault(key, val)
+    return merged
+
+
+def _live_sha256(prov: dict) -> str | None:
+    for key in ("canonical_source_sha256", "source_sha256"):
+        val = prov.get(key)
+        if isinstance(val, str) and _SHA256_RE.match(val.strip()):
+            return val.strip()
+    return None
+
+
+def live_row_refusals(row: object) -> list[str]:
+    """Fail-closed refusal reasons for one live row ([] = accepted)."""
+    if not isinstance(row, dict):
+        return ["live row is not an object; refusing"]
+    prov = _live_prov(row)
+    refusals: list[str] = []
+    markers = _synthetic_markers(row)
+    if markers:
+        refusals.append(
+            f"synthetic-corpus fingerprints {markers} in live row "
+            "(INV-TEST-004); refusing")
+    if prov.get("synthetic") is True or (
+            isinstance(prov.get("provenance_mode"), str)
+            and ("synthetic" in prov["provenance_mode"].lower()
+                 or "hand" in prov["provenance_mode"].lower())):
+        refusals.append("row declares synthetic provenance "
+                        "(INV-TEST-004); refusing")
+    variant = prov.get("variant")
+    if variant is not None and variant not in VARIANT_ORDER:
+        refusals.append(f"unknown canonical variant {variant!r}; refusing")
+    platform = prov.get("platform")
+    if platform is not None and platform != LIVE_PLATFORM:
+        refusals.append(
+            f"platform {platform!r} is not {LIVE_PLATFORM!r}; "
+            "refusing Linux-9 claim")
+    status = str(prov.get("status", "")).upper()
+    if status in _LIVE_EXECUTED:
+        if _live_sha256(prov) is None:
+            refusals.append(
+                "executed live row lacks a valid "
+                "canonical_source_sha256 (INV-TEST-004); refusing")
+        if prov.get("seeded_canary_passed") is not True:
+            refusals.append(
+                "executed live row lacks seeded_canary_passed=True "
+                "(INV-TEST-004); refusing")
+    return refusals
+
+
+def live_provenance_badge(row: object) -> tuple[str, str]:
+    """(badge text, pill class) for one live row, fail closed."""
+    if not isinstance(row, dict):
+        return ("UNPROVENANCED REFUSED", "red")
+    refusals = live_row_refusals(row)
+    status = str(row.get("status", "")).upper()
+    if refusals:
+        if _synthetic_markers(row) or _live_prov(row).get(
+                "synthetic") is True:
+            return ("SYNTHETIC REFUSED", "red")
+        if status in _LIVE_EXECUTED:
+            return ("UNPROVENANCED REFUSED", "red")
+        return ("NO LIVE RUN", "slate")
+    if status in _LIVE_EXECUTED:
+        return ("LIVE Linux-9", "green")
+    return ("NO LIVE RUN", "slate")
+
+
+def _live_rows_of(doc: object) -> list[dict]:
+    """Flatten supported live-receipt row shapes into row dicts."""
+    rows: list[dict] = []
+    if not isinstance(doc, dict):
+        return rows
+    for key in ("rows", "cells", "results"):
+        raw = doc.get(key)
+        if isinstance(raw, list):
+            rows.extend(r for r in raw if isinstance(r, dict))
+    apps = doc.get("apps")
+    if isinstance(apps, list):
+        for app in apps:
+            if not isinstance(app, dict):
+                continue
+            name = app.get("name") or app.get("app")
+            targets = app.get("targets")
+            if isinstance(targets, dict):
+                for variant, trow in targets.items():
+                    if isinstance(trow, dict):
+                        rows.append(dict(trow, app=name,
+                                         variant=trow.get("variant",
+                                                          variant)))
+            elif isinstance(targets, list):
+                for trow in targets:
+                    if isinstance(trow, dict):
+                        rows.append(dict(trow, app=name))
+    targets = doc.get("targets")
+    if isinstance(targets, dict):
+        for app_name, per_variant in targets.items():
+            if isinstance(per_variant, dict):
+                for variant, trow in per_variant.items():
+                    if isinstance(trow, dict):
+                        rows.append(dict(trow, app=app_name,
+                                         variant=trow.get("variant",
+                                                          variant)))
+    return rows
+
+
+def validate_live_receipt(doc: object) -> list[str]:
+    """Receipt-level fail-closed problems for a live wave receipt."""
+    if not isinstance(doc, dict):
+        return ["live receipt is not a JSON object; refusing"]
+    problems: list[str] = []
+    markers = _synthetic_markers(doc)
+    if markers:
+        problems.append(f"synthetic-corpus fingerprints {markers} in "
+                        "live receipt (INV-TEST-004); refusing")
+    platform = doc.get("platform")
+    if platform is not None and platform != LIVE_PLATFORM:
+        problems.append(f"receipt platform {platform!r} is not "
+                        f"{LIVE_PLATFORM!r}; refusing")
+    rows = _live_rows_of(doc)
+    counts = doc.get("counts")
+    if isinstance(counts, dict):
+        for key in ("cells", "rows"):
+            if isinstance(counts.get(key), int) and counts[key] != len(rows):
+                problems.append(
+                    f"receipt counts.{key}={counts[key]} disagrees "
+                    f"with {len(rows)} row records; refusing")
+    for row in rows:
+        variant = row.get("variant")
+        if variant is not None and variant not in VARIANT_ORDER:
+            problems.append(
+                f"live row names unknown variant {variant!r}; refusing")
+    return problems
+
+
+def collect_live_wave1(doc: object, generated: object = None,
+                       now: object = None) -> dict:
+    """Validate + badge every live row; refusals are pinned, not dropped."""
+    freshness = live_freshness(doc, generated=generated, now=now)
+    rows: list[dict] = []
+    refusals: list[str] = []
+    if isinstance(doc, dict):
+        for idx, row in enumerate(_live_rows_of(doc)):
+            prov = _live_prov(row)
+            row_refusals = live_row_refusals(row)
+            badge, bclass = live_provenance_badge(row)
+            app = prov.get("app") or prov.get("name") or prov.get("package")
+            where = f"{app}/{prov.get('variant')}"
+            for reason in row_refusals:
+                refusals.append(f"row #{idx} ({where}): {reason}")
+            rows.append({
+                "app": str(app or ""), "variant": str(
+                    prov.get("variant") or ""),
+                "status": str(prov.get("status", "")).upper(),
+                "badge": badge, "badge_class": bclass,
+                "refused": bool(row_refusals), "refusals": row_refusals,
+                "canonical_source_sha256": _live_sha256(prov),
+                "platform": prov.get("platform"),
+                "host": prov.get("host"), "commit": prov.get("commit"),
+                "compiler_bin": prov.get("compiler_bin"),
+                "compiler_version": prov.get("compiler_version"),
+                "timestamp": prov.get("timestamp")
+                or prov.get("recorded_at"),
+            })
+    return {
+        "present": True, "freshness": freshness,
+        "receipt_problems": validate_live_receipt(doc),
+        "rows": rows,
+        "rows_accepted": sum(1 for r in rows if not r["refused"]),
+        "rows_refused": sum(1 for r in rows if r["refused"]),
+        "refusals": refusals,
+    }
+
+
+def apply_live_wave1(records: list[dict], live: dict) -> list[dict]:
+    """Join live badges onto targets; refused rows degrade to PENDING."""
+    by_key = {(r["app"], r["variant"]): r for r in live.get("rows", [])}
+    for rec in records:
+        for idx, target in enumerate(rec["targets"]):
+            row = by_key.get((rec["name"], target["variant"]))
+            if row is None:
+                target.setdefault("live_badge", "")
+                target.setdefault("live_badge_class", "slate")
+                target.setdefault("live_refused", False)
+                target.setdefault("live_warning",
+                                  live.get("freshness", {}).get("warning"))
+                continue
+            if row["refused"] and target["status"] in _LIVE_EXECUTED:
+                fresh = _normalize_target(rec["name"], target["variant"],
+                                          None)
+                fresh.update(live_badge=row["badge"],
+                             live_badge_class=row["badge_class"],
+                             live_refused=True,
+                             note=("Live row refused fail-closed "
+                                   "(INV-TEST-004): "
+                                   + "; ".join(row["refusals"])))
+                rec["targets"][idx] = fresh
+            else:
+                target["live_badge"] = row["badge"]
+                target["live_badge_class"] = row["badge_class"]
+                target["live_refused"] = bool(row["refused"])
+                target["live_warning"] = live.get(
+                    "freshness", {}).get("warning")
+    return records
+
+
+def _live_banner(live: dict | None) -> str:
+    if not live:
+        return ""
+    warning = live.get("freshness", {}).get("warning")
+    text = (f"Live Linux-9 wave1 receipt: {live.get('rows_accepted', 0)} "
+            f"accepted, {live.get('rows_refused', 0)} refused")
+    if warning:
+        text += f" — {warning}"
+    cls = "red" if live.get("rows_refused") else (
+        "amber" if warning else "blue")
+    return (f'<p><span class="pill {cls}">{_esc(text)}</span></p>')
 
 
 def collect_apps(repo: Path, doc: dict) -> list[dict]:
@@ -1054,7 +1363,11 @@ def render_dossiers(records: list[dict]) -> str:
             tests = target["tests"]
             panels.append(
                 f"<details class=\"dossier\" id=\"{_esc(anchor)}\">"
-                f"<summary>{_esc(title)}<br>"
+                f"<summary>{_esc(title)}"
+                + (f" <span class=\"pill {target.get('live_badge_class', 'slate')}\">"
+                   f"{_esc(target.get('live_badge', ''))}</span>"
+                   if target.get("live_badge") else "")
+                + f"<br>"
                 f"<span class=\"meta\">{_esc(target['label'])} &middot; "
                 f"{_esc(target['note'] if target['note'] else '')}</span>"
                 "</summary>"
@@ -1088,7 +1401,8 @@ def render_dossiers(records: list[dict]) -> str:
     return "".join(out)
 
 
-def render_html(generated: str, records: list[dict], summary: dict) -> str:
+def render_html(generated: str, records: list[dict], summary: dict,
+                live: dict | None = None) -> str:
     topbar = (
         '<header class="topbar cockpit-header"><div>'
         "<h1>Flagship Applications</h1>"
@@ -1096,7 +1410,7 @@ def render_html(generated: str, records: list[dict], summary: dict) -> str:
         f"for all nine flagship applications across all {len(VARIANT_ORDER)} "
         "canonical compiler/runtime target variants</p>"
         f"<p class=\"meta\">Generated {_esc(generated)} &middot; "
-        f"source: {_esc(str(STATUS_REL))}</p></div></header>")
+        f"source: {_esc(str(STATUS_REL))}</p>{_live_banner(live)}</div></header>")
     return (
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
@@ -1136,8 +1450,8 @@ def render_html(generated: str, records: list[dict], summary: dict) -> str:
 
 
 def render_snapshot(generated: str, records: list[dict],
-                    summary: dict) -> dict:
-    return {
+                    summary: dict, live: dict | None = None) -> dict:
+    snapshot = {
         "schema_version": SCHEMA_VERSION,
         "generated_utc": generated,
         "source": {"file": str(STATUS_REL)},
@@ -1174,6 +1488,10 @@ def render_snapshot(generated: str, records: list[dict],
                         "tests": t["tests"],
                         "products": t["products"],
                         "note": t["note"],
+                        "live_badge": t.get("live_badge", ""),
+                        "live_badge_class": t.get("live_badge_class",
+                                                   "slate"),
+                        "live_refused": bool(t.get("live_refused", False)),
                     }
                     for t in r["targets"]
                 ],
@@ -1181,11 +1499,25 @@ def render_snapshot(generated: str, records: list[dict],
             for r in records
         ],
     }
+    if live is not None:
+        snapshot["live_wave1"] = live
+    return snapshot
 
 
 def render_markdown(generated: str, records: list[dict], summary: dict) -> str:
     short = {key: _VARIANT_META[key]["short_label"]
              for key in VARIANT_ORDER}
+    _live_acc = sum(1 for r in records for t in r["targets"]
+                    if t.get("live_badge") == "LIVE Linux-9")
+    _live_ref = sum(1 for r in records for t in r["targets"]
+                    if t.get("live_refused"))
+    _live_warn = next((t.get("live_warning") for r in records
+                       for t in r["targets"] if t.get("live_warning")),
+                      None)
+    _live_lines = ([f"Live Linux-9 wave1 (`{WAVE1_REL}`): {_live_acc} "
+                    f"accepted / {_live_ref} refused"
+                    + (f"; {_live_warn}" if _live_warn else "") + ".", ""]
+                   if _live_acc or _live_ref else [])
     lines = [
         f"# FLAGSHIP-DASHBOARD — nine-app, {len(VARIANT_ORDER)}-variant build & telemetry status",
         "",
@@ -1196,6 +1528,8 @@ def render_markdown(generated: str, records: list[dict], summary: dict) -> str:
         + "; ".join(f"{key} ({short[key]})" for key in VARIANT_ORDER)
         + ".",
         "",
+        *_live_lines,
+    ] + [
         f"Apps passing: {summary['apps_passing']}/{summary['apps_total']}; "
         f"build products verified: {summary['products_verified']}; "
         f"test-suite: {summary['probe_pass']}/{summary['probe_total']}; "
@@ -1302,35 +1636,53 @@ def check_outputs(html_text: str, snapshot: dict,
             cell_href = f'href="#{anchor}"'
             if cell_href not in html_text:
                 problems.append(f"HTML: matrix cell missing link {cell_href}")
+    live = snapshot.get("live_wave1") if isinstance(snapshot, dict) else None
+    if isinstance(live, dict):
+        for reason in live.get("receipt_problems", []):
+            problems.append(f"live_wave1: {reason}")
+        for reason in live.get("refusals", []):
+            problems.append(f"live_wave1: refused row: {reason}")
     problems += check_inline_js(html_text)
     return problems
 
 
 def build(repo: Path, status_rel: Path = STATUS_REL,
-          generated: str | None = None
+          generated: str | None = None, *,
+          wave1_rel: Path | None = None,
+          live_now: str | None = None
           ) -> tuple[str, list[dict], dict, dict, str]:
     doc = _load_json(repo / status_rel)
     if generated is None:
         generated = datetime.datetime.now(datetime.timezone.utc).replace(
             second=0, microsecond=0).strftime("%Y-%m-%d %H:%M UTC")
+    live_path = repo / (wave1_rel if wave1_rel is not None else WAVE1_REL)
+    live_doc = _load_json(live_path) if live_path.is_file() else None
+    live = (collect_live_wave1(live_doc, generated=live_now or generated)
+            if live_doc is not None else None)
     if doc is None:
-        return (generated, [], summarize([]),
-                {"schema_version": SCHEMA_VERSION,
-                 "generated_utc": generated,
-                 "source": {"file": str(status_rel)},
-                 "summary": summarize([]), "variants": _variant_dicts(),
-                 "apps": []}, "")
+        snapshot: dict = {
+            "schema_version": SCHEMA_VERSION,
+            "generated_utc": generated,
+            "source": {"file": str(status_rel)},
+            "summary": summarize([]), "variants": _variant_dicts(),
+            "apps": []}
+        if live is not None:
+            snapshot["live_wave1"] = live
+        return (generated, [], summarize([]), snapshot, "")
     records = collect_apps(repo, doc)
+    if live is not None:
+        records = apply_live_wave1(records, live)
     summary = summarize(records)
-    snapshot = render_snapshot(generated, records, summary)
+    snapshot = render_snapshot(generated, records, summary, live=live)
     return (generated, records, summary, snapshot,
-            render_html(generated, records, summary))
+            render_html(generated, records, summary, live=live))
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Render flagship dashboard")
     ap.add_argument("--repo-root", default=".")
     ap.add_argument("--status-json", default=str(STATUS_REL))
+    ap.add_argument("--wave1-json", default=str(WAVE1_REL))
     ap.add_argument("--out-html", default=str(HTML_REL))
     ap.add_argument("--out-json", default=str(JSON_REL))
     ap.add_argument("--out-md", default=str(MD_REL))
@@ -1339,11 +1691,12 @@ def main(argv: list[str] | None = None) -> int:
 
     repo = Path(args.repo_root).resolve()
     generated, records, summary, snapshot, html_text = build(
-        repo, Path(args.status_json))
+        repo, Path(args.status_json), wave1_rel=Path(args.wave1_json))
     problems = check_outputs(html_text, snapshot, records)
     # Determinism: identical inputs (including timestamp) must render byte-identical artifacts.
     _, records2, summary2, _, html_text2 = build(
-        repo, Path(args.status_json), generated=generated)
+        repo, Path(args.status_json), generated=generated,
+        wave1_rel=Path(args.wave1_json))
     if html_text2 != html_text or summary2 != summary:
         problems.append("render is not deterministic")
 
