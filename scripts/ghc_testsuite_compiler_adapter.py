@@ -833,6 +833,28 @@ _CODEGEN_TOGGLES = (
     "-fobject-code",
 )
 
+# Note [Adapter info-table codegen toggle]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# GHC defines ``-fdistinct-constructor-tables`` as an ordinary
+# ``flagSpec`` entry (``Session.hs``: ``flagSpec
+# "distinct-constructor-tables" Opt_DistinctConstructorTables``): it
+# gives each constructor its own info table, feeding ``-finfo-table-map``
+# (which already rides via ``_PIXEL_W172_TOGGLES``) and the IPE/profiler
+# lanes. Live upstream rows carry exactly this spelling beside the
+# riding info-table/debug spellings (``rts/ipe`` ``T24005``
+# ``compile_and_run`` and two ``profiling/should_run`` rows:
+# ``-O0 -g3 -fdistinct-constructor-tables -finfo-table-map``). Pure
+# pipeline metadata: no execution model, no package surface, no
+# oracle comparison change; the pinned frontend honors it identically
+# to stock. Exact spelling only: the unevidenced reverse polarity
+# (``-fno-distinct-constructor-tables``) and every neighboring ``-f``
+# toggle stay refused -- no polarity or namespace escape. See Note
+# [Adapter info-table codegen toggle] at the branch in
+# :func:`compile_arguments`.
+_INFO_TABLE_TOGGLES = (
+    "-fdistinct-constructor-tables",
+)
+
 # Note [Adapter HPC coverage flag]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # GHC defines ``-fhpc`` as an ordinary general flag (``Session.hs``
@@ -846,6 +868,38 @@ _CODEGEN_TOGGLES = (
 # HPC coverage flag] at the branch in :func:`compile_arguments`.
 _HPC_FLAGS = (
     "-fhpc",
+)
+
+# Note [Adapter Safe Haskell trust flags]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# GHC defines ``-trust`` / ``-distrust`` as ordinary ``HasArg`` package
+# flags (``Session.hs``: ``trustPackage`` / ``distrustPackage`` -- each
+# one exposes the package exactly like ``-package`` and additionally
+# records it trusted/distrusted) and ``-fpackage-trust`` /
+# ``-distrust-all-packages`` as ordinary ``NoArg`` flags (``Session.hs``:
+# ``setPackageTrust`` / ``Opt_DistrustAllPackages``). Live upstream
+# Safe Haskell rows carry them on the command line (``safeHaskell/flags``
+# ``SafeFlags20`` ``compile ['-trust base']`` with the ``-fpackage-trust``
+# pragma in-source, ``SafeFlags18`` ``compile_fail ['-trust base
+# -Werror']``, and the ``safeHaskell/check`` ``multi_compile`` /
+# ``multimod_compile`` lanes pairing per-module ``-trust base`` with a
+# lane ``-fpackage-trust``). They ride verbatim: the space form consumes
+# the next token literally under the usual pair-lane hygiene (missing,
+# flag-led, blank, or NUL/CR/LF-carrying values refuse here, exactly
+# like ``-unit`` / ``-this-unit-id`` -- a real package argument never
+# starts with ``-``), the ``=``-joined form rides whole under the same
+# payload hygiene as ``-with-rtsopts=``, and the pinned real-GHC
+# frontend validates every value loudly (``parsePackageFlag`` accepts
+# the same ``with`` / module-renaming suffixes as ``-package``).
+# Exact spellings only: ``-fno-package-trust`` has no live command-line
+# row (``SafeFlags19`` fails inside its own pragma, never through this
+# seam) and stays refused -- no polarity guessing. ``-package-db`` /
+# ``-hide-package`` / ``-package-id`` neighbors stay refused (no
+# package database on this lane). See Note [Adapter Safe Haskell trust
+# flags] at the branches in :func:`compile_arguments`.
+_SAFE_HASKELL_TOGGLES = (
+    "-fpackage-trust",
+    "-distrust-all-packages",
 )
 
 # Note [Pixel adapter flag classification]
@@ -879,9 +933,14 @@ _HPC_FLAGS = (
 #       evidenced coverage spelling and rides via ``_HPC_FLAGS``).
 #     * bare ``-g`` (unevidenced here), ``-g4`` and any other ``-g``
 #       neighbor; ``-fno-info-table-map`` and other polarity siblings.
-#     * ``-trust`` / ``-distrust`` / ``-fpackage-trust``: every live row
-#       couples them with ``-package-db`` (refused: no package database
-#       on this lane), so admitting them alone unblocks no row.
+#     * ``-trust`` / ``-distrust`` / ``-fpackage-trust`` USED to refuse
+#       here on the theory that every live row couples them with
+#       ``-package-db`` -- superseded (see Note [Adapter Safe Haskell
+#       trust flags]): the ``safeHaskell/flags`` ``SafeFlags20``
+#       ``compile ['-trust base']`` row and the ``safeHaskell/check``
+#       ``multi_compile`` lanes carry bare trust flags with no
+#       package database, so the value flags and the two exact
+#       toggles ride and the pinned frontend validates each loudly.
 #     * every other value outside ``_BLESSED_PACKAGES`` and the pinned
 #       w254 trio (``-package stm`` / ``containers`` / ``text`` now
 #       ride and stage; see Note [W254 pinned boot-package and
@@ -1244,6 +1303,56 @@ _DPPR_COLS_JOINED_RE = re.compile(r"-dppr-cols[+-]?[0-9]+")
 _WARNING_CONTROL_NAME_RE = re.compile(r"[a-z][a-z0-9-]*")
 _INCLUDE_DIR_BODY_RE = re.compile(r"[^\0\r\n\s]+")
 _WORKDIR_COMPONENT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*")
+
+# Note [Adapter package renaming suffix]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# GHC's ``-package`` value is not a bare unit id: ``parsePackageFlag``
+# (``Session.hs``) parses ``pkg_arg [with] [(renamings)]`` where each
+# renaming is ``Mod [as Alias]``, comma-separated. Live upstream rows
+# quote the whole value as one shell word (``package`` suite:
+# ``-package "containers (Data.Map as Map, Data.Set)"``,
+# ``-package "ghc (GHC.Hs.Type as GHC.Hs.MyTypes, GHC.Hs.Utils)"``,
+# ``-package "ghc (GHC.Types.Unique.FM as Prelude)"``; the ``ghci``
+# suite: ``-package 'containers (Data.Map as Prelude)'``). The unit
+# gate is unchanged (exactly the blessed units plus the pinned w254
+# trio -- see Note [W254 pinned boot-package and CLI-banner compat]);
+# the suffix is grammar, never a per-test module list: dotted
+# uppercase-led module paths (every component uppercase-led, exactly
+# like Haskell source and ``_TARGET_NAME_RE``'s dotted tail),
+# the exact lowercase ``as`` keyword, the exact lowercase ``with``
+# keyword, single-or-run ASCII spaces (a shell word can only carry
+# control whitespace via quoting, which refuses fail-closed like
+# every other pair-lane value), comma separators with no trailing
+# comma (GHC's ``sepBy`` rejects those too), and balanced parens.
+# The pinned frontend validates every mentioned module loudly
+# (unknown modules fail there, never here). Malformed suffixes
+# (unbalanced parens, ``with`` without parens, lowercase module
+# paths, ``As`` / missing alias, empty units, NUL/newline smuggling,
+# renaming on an unpinned unit) refuse exactly like the pre-existing
+# unblessed-unit pin. The bare unit feeds package-db staging (see
+# :func:`_staged_package_units`); the suffix never reaches the env.
+# The bare-unit prefix of a ``-package`` value: the leading
+# space/paren-free run (``match``, never ``fullmatch``). GHC's
+# ``parsePackageArg`` stops at a space or paren the same way.
+_PACKAGE_UNIT_PREFIX_RE = re.compile(r"[^ ()]+")
+# One dotted uppercase-led module path (every component
+# uppercase-led, exactly like Haskell source). Shared by the renaming
+# suffix below; the bare ``-unit`` / ``-main-is`` lanes keep their own
+# grammars.
+_PACKAGE_MOD = r"[A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)*"
+# One renaming item: ``Mod`` or ``Mod as Alias`` (the exact lowercase
+# ``as`` keyword; ``As`` / a missing alias is not an item).
+_PACKAGE_ITEM = _PACKAGE_MOD + "( +as +" + _PACKAGE_MOD + ")?"
+# The optional renaming suffix: spaces, an optional exact ``with``
+# keyword (spaces around it are GHC's ``tok`` skipping, so ``with(A)``
+# rides exactly like ``with (A)``), and a paren group holding zero or
+# more comma-separated items with no trailing comma (GHC's ``sepBy``
+# rejects those too). ``fullmatch``ed against the value tail, so
+# unbalanced parens, a ``with`` without parens, or trailing words
+# never match.
+_PACKAGE_SUFFIX_RE = re.compile(
+    r" *(with *)?\( *(" + _PACKAGE_ITEM + r"( *, *" + _PACKAGE_ITEM
+    + r")*)? *\)")
 
 
 def _is_target_name(arg: str) -> bool:
@@ -1609,6 +1718,74 @@ def _is_optc_warning(arg: str) -> bool:
     return _is_optc_warning_value(rest)
 
 
+def _split_package_value(value: str) -> tuple[str, str]:
+    """Split a ``-package`` value into its bare unit and renaming tail.
+
+    Returns ``(unit, tail)`` where ``tail`` is ``''`` for a bare unit
+    or the validated renaming suffix (see Note [Adapter package
+    renaming suffix]). Raises :class:`AdapterError` for anything else:
+    empty values, NUL/CR/LF/TAB smuggling, a unit outside the blessed
+    set plus the pinned w254 trio, or a malformed suffix. The pinned
+    frontend remains the loud validator of every mentioned module.
+    """
+    if not isinstance(value, str) or not value \
+            or any(c in value for c in '\0\r\n\t'):
+        raise AdapterError(f'unsupported -package value {value!r}')
+    # The bare unit is the leading space/paren-free prefix -- GHC's
+    # ``parsePackageArg`` (``munch1`` over alphanumerics plus
+    # ``:``/``-``/``_``/``.``) stops at a space or paren the same way,
+    # so ``ghc(M as N)`` splits exactly like ``ghc (M as N)``. The
+    # allowlist gate below decides the unit; the suffix grammar
+    # decides the tail.
+    prefix = _PACKAGE_UNIT_PREFIX_RE.match(value)
+    if prefix is None:
+        raise AdapterError(f'unsupported -package value {value!r}')
+    head, tail = prefix.group(0), value[prefix.end():]
+    if tail and _PACKAGE_SUFFIX_RE.fullmatch(tail) is None:
+        raise AdapterError(f'unsupported -package value {value!r}')
+    if head not in _BLESSED_PACKAGES \
+            and not pkg_compat.is_pinned_package(head):
+        raise AdapterError(f'unsupported -package value {value!r}')
+    return head, tail
+
+
+def _is_riding_package_value(value: object) -> bool:
+    """Whether ``value`` is a rideable ``-package`` unit or renaming shape."""
+    try:
+        _split_package_value(value)  # type: ignore[arg-type]
+    except AdapterError:
+        return False
+    return True
+
+
+def _staged_package_units(argv: list[str]) -> list[str]:
+    """Bare units for package-db staging from validated forwarded argv.
+
+    Returns the bare unit of every forwarded ``-package`` word,
+    stripping the validated renaming suffix (see Note [Adapter package
+    renaming suffix]): staging records units, never modules. Unlike
+    ``pixel_pkg_and_banner_compat.parse_package_argv`` this never
+    refuses blessed units -- :func:`main` stages only the pinned
+    subset and blessed units resolve via the frontend directly.
+    Every word here already rode through :func:`compile_arguments`,
+    so a still-unparseable word is a caller bug and refuses
+    fail-closed instead of staging garbage.
+    """
+    units: list[str] = []
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg == '-package':
+            index += 1
+            unit, _tail = _split_package_value(argv[index])
+            units.append(unit)
+        elif arg.startswith('-package='):
+            unit, _tail = _split_package_value(arg[len('-package='):])
+            units.append(unit)
+        index += 1
+    return units
+
+
 def compile_arguments(argv: list[str]) -> list[str]:
     """Translate structural link mode only; never drop an explicit GHC flag.
 
@@ -1622,7 +1799,9 @@ def compile_arguments(argv: list[str]) -> list[str]:
     ``-package=`` for ``template-haskell`` / ``bytestring`` /
     ``ghc-prim`` / ``ghc`` / ``ghc-bignum``, plus the pinned w254 trio
     ``stm`` / ``containers`` / ``text`` staged into the package-db env,
-    plus ``-working-dir`` / ``-working-dir=``) ride
+    each with GHC's optional module-renaming suffix (see Note
+    [Adapter package renaming suffix]), plus ``-working-dir`` /
+    ``-working-dir=``) ride
     verbatim too: every upstream ``th/`` / ``quotes/`` /
     ``quasiquotation/`` member carries them via ``extra_hc_opts``,
     and the pinned frontend validates each loudly. The cluster's
@@ -1633,9 +1812,13 @@ def compile_arguments(argv: list[str]) -> list[str]:
     (``_DIAGNOSTIC_TOGGLES``), type-printing toggles
     (``_PRINT_TOGGLES``), exact lint spellings (``_LINT_FLAGS``),
     the interface-output spelling (``_INTERFACE_SPELLINGS``),
-    exact codegen spellings (``_CODEGEN_TOGGLES``), the exact HPC
+    exact codegen spellings (``_CODEGEN_TOGGLES``), the info-table
+    codegen spelling (``_INFO_TABLE_TOGGLES``; see Note [Adapter
+    info-table codegen toggle]), the exact HPC
     coverage spelling (``_HPC_FLAGS``; see Note [Adapter HPC
-    coverage flag]), demand/arity and
+    coverage flag]), the exact Safe Haskell trust toggles
+    (``_SAFE_HASKELL_TOGGLES``; see Note [Adapter Safe Haskell trust
+    flags]), demand/arity and
     specialisation optimizer spellings (``_OPTIMIZER_TOGGLES``; see
     Note [Adapter demand/arity optimizer toggles] and Note [Adapter
     specialisation optimizer toggles]), the exact
@@ -1675,10 +1858,16 @@ def compile_arguments(argv: list[str]) -> list[str]:
     ``-W<cat>`` / ``-Wno-<cat>`` spellings for valid ``x-`` custom
     warning categories (see ``_is_custom_warning_flag``),
     ``-unit`` / ``-main-is`` value pairs (multiple-home-unit and
-    module entry-point rows), the blessed boot-unit value flag plus
-    the pinned w254 trio (``-package`` space and ``=`` spellings; see
-    Note [Adapter blessed boot-package value flag] and Note [W254
-    pinned boot-package and CLI-banner compat]), the working-directory value
+    module entry-point rows, riding beside ``-i<dir>`` includes and
+    ``-working-dir`` scopes on the same ``--make`` lane), the blessed
+    boot-unit value flag plus
+    the pinned w254 trio (``-package`` space and ``=`` spellings, each
+    with the optional renaming suffix; see
+    Note [Adapter blessed boot-package value flag], Note [W254
+    pinned boot-package and CLI-banner compat], and Note [Adapter
+    package renaming suffix]), the Safe Haskell trust value flags
+    (``-trust`` / ``-distrust`` space and ``=`` spellings; see Note
+    [Adapter Safe Haskell trust flags]), the working-directory value
     flag (``-working-dir`` space and ``=`` spellings; see Note
     [Adapter working-directory value flag]), the home-unit identity
     value flag (``-this-unit-id`` space and ``=`` spellings; see
@@ -1699,9 +1888,10 @@ def compile_arguments(argv: list[str]) -> list[str]:
     as ``-dcore-lint=yes``, still-unevidenced unbounded dumps
     (``-ddump-tc-trace``, ...), the interpreter toggle
     (``-fexternal-interpreter``) and neighboring unlisted ``-f``
-    toggles (``-fshow-valid-hole-fits``, ...), optimizer/codegen
+    toggles (``-fshow-valid-hole-fits``, ``-fno-distinct-constructor-tables``,
+    ...), optimizer/codegen
     toggles beyond the evidenced ``_CODEGEN_TOGGLES`` /
-    ``_OPTIMIZER_TOGGLES`` spellings,
+    ``_INFO_TABLE_TOGGLES`` / ``_OPTIMIZER_TOGGLES`` spellings,
     profiling/threaded/dynamic
     flags (other than the evidenced ``-fhpc`` coverage spelling,
     which rides via ``_HPC_FLAGS``), the GHCi flag
@@ -1709,7 +1899,11 @@ def compile_arguments(argv: list[str]) -> list[str]:
     dependency mode (``-M``: makefile-dependency output, never a
     compile), package-database spellings beyond the suppression
     and visibility spellings
-    (``-package-db``, ``-hide-package``, ``-trust``),
+    (``-package-db``, ``-hide-package``, ``-package-id``; the trust
+    value flags ``-trust`` / ``-distrust`` and the toggles
+    ``-fpackage-trust`` / ``-distrust-all-packages`` ride their own
+    Safe Haskell lane instead -- see Note [Adapter Safe Haskell
+    trust flags]),
     ``-outputdir`` / ``-hidir`` / ``-odir`` (no output-dir lane:
     only ``driver`` ``cmm_src`` rows pair ``-outputdir`` with
     refused ``-no-hs-main`` on refused ``.cmm`` inputs; every other
@@ -1726,7 +1920,11 @@ def compile_arguments(argv: list[str]) -> list[str]:
     [Adapter Backpack unit-flag lane refusal]), JVM-style ``-Xss`` /
     ``-Xmx``, unpinned/unknown
     ``-W`` spellings (``-Wfoo``, ``-Wbar``, ``-Wfoobar``,
-    warning-group categories) and the remaining ``-W``
+    warning-group categories -- the deliberate invalid-warning probes
+    in the ``driver`` invalid-warning rows keep refusing
+    here: there is no warning-emission lane on this seam, so the
+    adapter fails closed before exec instead of forging a quietly
+    passing compile) and the remaining ``-W``
     ``=``-payload spellings (custom-category payloads such as
     ``-Werror=x-dangerous`` / ``-Wwarn=x-mostly-harmless`` /
     ``-Wno-error=x-harmless``,
@@ -1842,6 +2040,16 @@ def compile_arguments(argv: list[str]) -> list[str]:
         elif arg in _HPC_FLAGS:
             # See Note [Adapter HPC coverage flag]: exact coverage
             # spelling; the pinned frontend validates it loudly.
+            forwarded.append(arg)
+        elif arg in _SAFE_HASKELL_TOGGLES:
+            # See Note [Adapter Safe Haskell trust flags]: exact
+            # Safe Haskell toggle spellings; the pinned frontend
+            # validates each loudly.
+            forwarded.append(arg)
+        elif arg in _INFO_TABLE_TOGGLES:
+            # See Note [Adapter info-table codegen toggle]: exact
+            # codegen spelling; the pinned frontend validates it
+            # loudly.
             forwarded.append(arg)
         elif arg in _OPTIMIZER_TOGGLES:
             # Note [Adapter demand/arity optimizer toggles]
@@ -2279,8 +2487,7 @@ def compile_arguments(argv: list[str]) -> list[str]:
             # validates each exposed unit loudly, exactly like the
             # blessed lane.
             index += 1
-            if index >= len(argv) or (argv[index] not in _BLESSED_PACKAGES
-                                      and not pkg_compat.is_pinned_package(argv[index])):
+            if index >= len(argv) or not _is_riding_package_value(argv[index]):
                 raise AdapterError(
                     'unsupported -package value %r; only %s ride'
                     % (argv[index] if index < len(argv) else None,
@@ -2290,12 +2497,13 @@ def compile_arguments(argv: list[str]) -> list[str]:
         elif arg.startswith("-package="):
             # The ``=``-joined spelling rides whole under the same
             # shared allowlist (the live ``UnusedPackages`` /
-            # ``T23212`` evidence); an empty or foreign payload
-            # refuses. Exact ``-package=`` prefix only: no generic
-            # ``=`` escape.
+            # ``T23212`` evidence), now with the same optional
+            # renaming suffix as the space form (see Note [Adapter
+            # package renaming suffix]); an empty, foreign, or
+            # malformed payload refuses. Exact ``-package=`` prefix
+            # only: no generic ``=`` escape.
             payload = arg[len("-package="):]
-            if payload not in _BLESSED_PACKAGES \
-                    and not pkg_compat.is_pinned_package(payload):
+            if not _is_riding_package_value(payload):
                 raise AdapterError(
                     'unsupported -package= value %r; only %s ride'
                     % (payload, ', '.join('-package=' + unit
@@ -2340,6 +2548,37 @@ def compile_arguments(argv: list[str]) -> list[str]:
             if not _is_working_dir_value(payload):
                 raise AdapterError('-working-dir= needs a relative directory payload '
                                    '(no absolute/traversal/blank/whitespace/NUL input)')
+            forwarded.append(arg)  # exact value spelling; real GHC validates
+        elif arg in ("-trust", "-distrust"):
+            # See Note [Adapter Safe Haskell trust flags]: the space
+            # form consumes the next token literally -- but never a
+            # flag, a blank, or a NUL/CR/LF-carrying word (a real
+            # package argument never starts with ``-``, exactly like
+            # the ``-unit`` / ``-this-unit-id`` pair lane). GHC
+            # ``HasArg`` would consume even a source-looking token as
+            # the value, and so does this lane: a following source
+            # positional rides as the value (the pinned frontend
+            # validates it loudly), and the profile check below then
+            # fails the sourceless invocation closed.
+            index += 1
+            if index >= len(argv) or not argv[index] \
+                    or argv[index].startswith('-') \
+                    or any(c in argv[index] for c in '\0\r\n'):
+                raise AdapterError(f'{arg} needs one nonempty package value, '
+                                   'not a flag, blank, or NUL/CR/LF input')
+            forwarded.extend([arg, argv[index]])
+        elif arg.startswith("-trust=") or arg.startswith("-distrust="):
+            # The ``=``-joined spellings ride whole under the same
+            # payload hygiene as ``-with-rtsopts=`` (GHC ``HasArg``
+            # accepts both spellings as single tokens): an empty or
+            # NUL/CR/LF-carrying payload refuses. Exact prefixes only:
+            # no generic ``=`` escape, and ``-distrust-all-packages``
+            # rides its own exact lane below, never here.
+            name, _, payload = arg.partition("=")
+            if not payload or any(c in payload for c in '\0\r\n'):
+                raise AdapterError(
+                    f'{name}= needs a nonempty package payload '
+                    '(no blank/NUL/CR/LF input)')
             forwarded.append(arg)  # exact value spelling; real GHC validates
         elif arg == '-optc':
             # Note [Adapter C-compiler warning value flag]
@@ -3182,9 +3421,16 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         # pinned units in the package-db env (sorted, colon-joined).
         # ``compile_arguments`` already refused every unpinned unit
         # above, so no new refusal can arise here; an empty unit list
-        # simply clears the key.
+        # simply clears the key. Renaming suffixes (see Note [Adapter
+        # package renaming suffix]) strip to their bare units here:
+        # staging records units, never modules. Blessed units (``ghc``,
+        # ``template-haskell``, ...) resolve via the pinned frontend
+        # directly and need no staging: only the pinned trio stages,
+        # so a blessed ``-package`` word stages nothing instead of
+        # refusing after validation.
         clean = pkg_compat.stage_package_env(
-            pkg_compat.parse_package_argv(forwarded), clean)
+            [unit for unit in _staged_package_units(forwarded)
+             if pkg_compat.is_pinned_package(unit)], clean)
         _, prefix = compiler_exec(env, target, profile)
         restore_python_signals()
         # Resident daemon route (see Note [Adapter resident daemon
