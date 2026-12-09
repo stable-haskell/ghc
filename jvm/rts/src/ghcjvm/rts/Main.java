@@ -1834,7 +1834,7 @@ public final class Main {
       MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: " + o.fault);
       exit = (Boolean.getBoolean("ghcjvm.checkPrimBounds")
-              && o.fault.startsWith("java.lang.IndexOutOfBoundsException"))
+              && isPrimBoundsFault(o.fault))
           ? 134
           : Abi.EXIT_FAULT;
     } else if (o.lastReturned == Abi.FAULT) {
@@ -1908,8 +1908,50 @@ public final class Main {
     return s.caps.get(0).carrier == Thread.currentThread();
   }
 
+  /*
+   * Note [Prim-bounds fault shapes]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Under `-fcheck-prim-bounds` (upstream `check_bounds_test`) a bounds
+   * violation aborts with exit 134. The RTS bounds lanes refuse with
+   * `IndexOutOfBoundsException` (including the
+   * `ArrayIndexOutOfBoundsException` / `StringIndexOutOfBoundsException`
+   * subclasses a plain array lane can surface — the old exact-prefix
+   * test missed those and fell through to exit 4) or, for out-of-int
+   * sizes, with the `size ` / `length ` `ArithmeticException` refusals
+   * of `ByteArrayOps.checkSize` / `ByteArrayAddrCopyOps.checkedLen`.
+   * Fault strings are `String.valueOf(e)`, so the check is by exact
+   * class-name prefix plus those two refusal messages; every other
+   * fault shape keeps the plain exit-4 mapping.
+   */
+  static boolean isPrimBoundsFault(String fault) {
+    return fault != null
+        && (fault.startsWith("java.lang.IndexOutOfBoundsException")
+            || fault.startsWith("java.lang.ArrayIndexOutOfBoundsException")
+            || fault.startsWith("java.lang.StringIndexOutOfBoundsException")
+            || fault.startsWith("java.lang.ArithmeticException: size ")
+            || fault.startsWith("java.lang.ArithmeticException: length "));
+  }
+
+  /** Throwable form of {@link #isPrimBoundsFault(String)} (loop-cause arm). */
+  static boolean isPrimBoundsFault(Throwable t) {
+    if (t instanceof IndexOutOfBoundsException) {
+      return true;
+    }
+    if (t instanceof ArithmeticException) {
+      String message = t.getMessage();
+      return message != null
+          && (message.startsWith("size ") || message.startsWith("length "));
+    }
+    return false;
+  }
+
   /** D3/D5 loop-cause mapping: bind conflict, host Error (SOE kept), or seam fault. */
   private static int mapLoopCause(Throwable t) {
+    if (Boolean.getBoolean("ghcjvm.checkPrimBounds") && isPrimBoundsFault(t)) {
+      MallocOps.flushCStdioIfNeeded();
+      System.err.println("ghc-jvm: fault: " + t);
+      return 134;
+    }
     if (t instanceof IllegalStateException) {
       MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: bind conflict on cap0");

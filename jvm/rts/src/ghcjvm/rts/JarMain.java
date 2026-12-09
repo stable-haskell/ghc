@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -47,6 +48,59 @@ public final class JarMain {
 
   /** Program-entry resource, recorded by the compiler at build time. */
   static final String ENTRY_RESOURCE = "META-INF/ghcjvm/entry.json";
+
+  /*
+   * Note [In-JAR prim-bounds marker]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A compile carrying `-fcheck-prim-bounds` bakes exactly one marker
+   * entry into the program JAR (compiler `Main.CHECK_PRIM_BOUNDS_MARKER`,
+   * preserved by executable assembly). The direct `java -jar` lane has
+   * no wrapper to map that marker onto `-Dghcjvm.checkPrimBounds=true`,
+   * so without this honouring step the RTS bounds trap (exit 134) and
+   * the checked-memcpy overlap traps never arm on that lane: bounds
+   * rows exit 4 and overlap rows exit 0 (w262-03). `applyPrimBoundsMarker`
+   * mirrors the wrapper probe fail-closed: absent marker arms nothing
+   * (unchecked lane untouched), exact bytes arm the pre-existing runtime
+   * property, present-but-malformed bytes (wrong or oversize) refuse
+   * with `EXIT_LOAD`. Duplicate entries already refuse in the single
+   * `LazyJar.scan`.
+   */
+  /** Prim-bounds marker resource, baked only on `-fcheck-prim-bounds` compiles. */
+  static final String PRIM_BOUNDS_MARKER = "META-INF/ghc-jvm-check-prim-bounds";
+
+  /** Exact marker bytes (deterministic mirror of the compiler constant). */
+  static final byte[] PRIM_BOUNDS_MARKER_BYTES =
+      "check-prim-bounds\n".getBytes(StandardCharsets.UTF_8);
+
+  /** Runtime property the exact marker arms (the wrapper's `-D` spelling). */
+  static final String PRIM_BOUNDS_PROPERTY = "ghcjvm.checkPrimBounds";
+
+  /**
+   * Honour the in-JAR prim-bounds marker over the already-scanned view:
+   * {@code 0} to continue (marker absent, or exact marker armed), {@link
+   * Abi#EXIT_LOAD} on a present-but-malformed marker. See Note [In-JAR
+   * prim-bounds marker].
+   */
+  static int applyPrimBoundsMarker(Main.LazyJar lazy) {
+    if (!lazy.contains(PRIM_BOUNDS_MARKER)) {
+      return 0;
+    }
+    byte[] raw;
+    try {
+      raw = lazy.fetch(PRIM_BOUNDS_MARKER);
+    } catch (IOException e) {
+      System.err.println(
+          "ghc-jvm: REFUSED: prim-bounds marker unreadable: " + e.getMessage());
+      return Abi.EXIT_LOAD;
+    }
+    if (!Arrays.equals(raw, PRIM_BOUNDS_MARKER_BYTES)) {
+      System.err.println(
+          "ghc-jvm: REFUSED: malformed prim-bounds marker entry: " + PRIM_BOUNDS_MARKER);
+      return Abi.EXIT_LOAD;
+    }
+    System.setProperty(PRIM_BOUNDS_PROPERTY, "true");
+    return 0;
+  }
 
   /**
    * System property naming the program JAR explicitly (Wave 19-5 shared
@@ -270,6 +324,15 @@ public final class JarMain {
       return Abi.EXIT_LOAD;
     } finally {
       jarScanPhase.close();
+    }
+    // (2b) In-JAR prim-bounds marker (See Note [In-JAR prim-bounds
+    // marker]): an exact marker arms `ghcjvm.checkPrimBounds` before any
+    // native bind or program work, so the direct `java -jar` lane traps
+    // bounds/overlap faults exactly like the wrapper lane; a malformed
+    // marker refuses fail-closed. Marker-free JARs arm nothing.
+    if (applyPrimBoundsMarker(lazy) != 0) {
+      lazy.close();
+      return Abi.EXIT_LOAD;
     }
     int status;
     try {
