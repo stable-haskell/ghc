@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Live agent quota probes via the local ``CodexBarCLI`` binary (Lane 82).
+"""Live agent quota probes via ``CodexBarCLI`` plus native PTY fallback (w254).
 
-Queries per-provider usage (``muse``, ``antigravity``, ``claude``, ``codex``)
-through::
+Queries per-provider usage (``muse``, ``antigravity``, ``claude``, ``codex``,
+``grok``) through::
 
     <cli> usage --format json --web-timeout 8 --provider <p>
 
@@ -12,6 +12,14 @@ and normalizes each provider entry into a compact, deterministic,
 privacy-safe dict. **CRITICAL PRIVACY RULE:** ``accountEmail``,
 ``accountOrganization`` and ``identity`` payloads are stripped and NEVER
 appear in the normalized output, the atomic snapshot, or any HTML.
+
+When ``CodexBarCLI`` is missing (or a provider probe fails), each provider
+falls back to a native headless PTY ``/usage`` probe (fast print mode where
+the CLI offers one, else the interactive TUI driven with ``/usage``
+keystrokes under ``pty.openpty`` with a bounded non-blocking read so the
+child is reaped cleanly in ~5s), then to the last-known-good cache.
+PTY text is parsed for aggregate percentages/resets only; raw TUI text and
+emails never enter cards or snapshots.
 
 Only the Python standard library is used. All entry points are fail-closed
 and never raise: missing binaries, timeouts, malformed JSON and provider
@@ -26,15 +34,22 @@ from __future__ import annotations
 
 import concurrent.futures as _futures
 import datetime as _dt
+import fcntl as _fcntl
 import json as _json
 import os as _os
+import pty as _pty
+import re as _re
+import select as _select
 import shutil as _shutil
+import signal as _signal
 import subprocess as _subprocess
 import sys as _sys
 import tempfile as _tempfile
+import termios as _termios
+import time as _time
 from pathlib import Path as _Path
 
-DEFAULT_PROVIDERS = ("muse", "antigravity", "claude", "codex")
+DEFAULT_PROVIDERS = ("muse", "antigravity", "claude", "codex", "grok")
 
 # Note [Agent quota display labels]: short, human-friendly provider names.
 # ``antigravity`` renders as ``Antigravity (agy)`` to match the dashboard card.
@@ -43,6 +58,7 @@ PROVIDER_LABELS = {
     "antigravity": "Antigravity",
     "claude": "Claude",
     "codex": "Codex",
+    "grok": "Grok",
 }
 
 DEFAULT_CLI_PATH = (
@@ -517,6 +533,460 @@ def parse_codexbar_payload(raw_json: str,
     return out
 
 
+# Note [Native headless PTY /usage probes (w254)]: ``codexbar`` is the
+# primary structured source, but ``grok`` has no codexbar coverage and the
+# remaining CLIs only render quota state inside their TUIs. Each provider
+# therefore has a bounded native probe: fast non-interactive print mode
+# where the CLI offers one (``claude -p /usage`` prints
+# ``Current week (all models): 51% used ...``; ``agy -p /usage`` prints
+# ``<plan>\\t<window> Limit Remaining\\t<NN>%\\t<ISO>`` TSV rows), else the
+# interactive TUI driven under a headless pty with ``/usage`` keystrokes
+# (``pty.openpty`` + non-blocking ``select`` reads + an absolute deadline so
+# the child is SIGKILLed and reaped cleanly in ~5s). Every PTY entry point
+# is fail-closed: slow, missing or unparseable CLIs yield ``None``/error
+# cards and degrade to the codexbar card and then the LKG cache, never
+# stalling the 180s Cockpit quota daemon. ``AGENT_QUOTAS_NO_PTY=1``
+# disables PTY probing; ``AGENT_QUOTAS_PTY_BIN_<PROVIDER>`` overrides the
+# CLI binary (tests); ``AGENT_QUOTAS_PTY_TIMEOUT_S`` caps the per-provider
+# PTY budget.
+_PTY_TIMEOUT_S = 6.0
+_PTY_MAX_BYTES = 256 * 1024
+_PTY_SEND_DELAY_S = 1.5
+
+_PTY_PRINT_COMMANDS: dict[str, tuple[str, ...]] = {
+    "claude": ("claude", "-p", "/usage"),
+    "antigravity": ("agy", "-p", "/usage"),
+}
+
+_PTY_TUI_COMMANDS: dict[str, tuple[str, ...]] = {
+    "muse": ("muse",),
+    "antigravity": ("agy",),
+    "claude": ("claude",),
+    "codex": ("codex",),
+    "grok": ("grok",),
+}
+
+_PTY_TUI_SEND = "/usage\r"
+
+_ANSI_CSI_RE = _re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]")
+_ANSI_OSC_RE = _re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+_EMAIL_RE = _re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")
+
+# ``<Plan words> <used>% Resets: <desc>`` — e.g. the grok TUI
+# ``SuperGrok Heavy 39% Resets: December 10, 12:00`` line.
+_PTY_PLAN_PERCENT_RESET_RE = _re.compile(
+    r"(?P<plan>[A-Za-z][A-Za-z0-9+._-]*"
+    r"(?:[ \t]+[A-Za-z][A-Za-z0-9+._-]*){0,2})"
+    r"[ \t]+(?P<used>\d+(?:\.\d+)?)\s*%\s*"
+    r"[Rr]esets?:?\s*(?P<reset>[^\n\r]{1,80})")
+
+# ``Current week (all models): 51% used · resets Dec 14 at 6:59am``.
+_PTY_CLAUDE_WEEK_RE = _re.compile(
+    r"Current week\s*\((?P<scope>[^)\n\r]{1,40})\)\s*:\s*"
+    r"(?P<used>\d+(?:\.\d+)?)\s*%\s*used\s*"
+    r"[·•\-–—|]?\s*resets?\s*(?P<reset>[^\n\r]{1,80})",
+    _re.IGNORECASE)
+
+# ``<plan>\\t<window> Limit Remaining\\t<NN>%\\t<ISO>`` (``agy -p /usage``).
+_PTY_AGY_TSV_RE = _re.compile(
+    r"^(?P<plan>[^\t\r\n]{1,60})\t"
+    r"(?P<window>[^\t\r\n]{1,60}?)\s+[Ll]imit [Rr]emaining\t"
+    r"(?P<remaining>\d+(?:\.\d+)?)\s*%\t"
+    r"(?P<resets>[^\t\r\n]{1,64})\s*$",
+    _re.MULTILINE)
+
+# ``Weekly limit remaining 61%`` / ``Weekly limit ... 39% used``.
+_PTY_WEEKLY_REMAINING_RE = _re.compile(
+    r"[Ww]eekly limit remaining\s+(?P<num>\d+(?:\.\d+)?)\s*%")
+_PTY_WEEKLY_USED_RE = _re.compile(
+    r"[Ww]eekly limit[^\n\r]{0,80}?(?P<num>\d+(?:\.\d+)?)\s*%\s*"
+    r"(?:used|consumed)")
+
+
+def _pty_enabled() -> bool:
+    """True unless PTY probing is explicitly disabled (never raises)."""
+    try:
+        return _os.environ.get(
+            "AGENT_QUOTAS_NO_PTY", "").strip().lower() not in (
+            "1", "true", "yes", "on")
+    except Exception:
+        return True
+
+
+def _pty_budget_s(timeout_s: object) -> float:
+    """Per-provider PTY budget: min(caller timeout, 6s), >= 1s (never raises).
+
+    Overridable via ``AGENT_QUOTAS_PTY_TIMEOUT_S`` for tests.
+    """
+    try:
+        override = _os.environ.get("AGENT_QUOTAS_PTY_TIMEOUT_S", "")
+        if override.strip():
+            return max(0.5, min(30.0, float(override)))
+    except (TypeError, ValueError):
+        pass
+    try:
+        return max(1.0, min(float(timeout_s), _PTY_TIMEOUT_S))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return _PTY_TIMEOUT_S
+
+
+def _resolve_pty_cmd(provider: str,
+                     cmd: tuple[str, ...]) -> tuple[str, ...] | None:
+    """Resolve a PTY probe command to an executable argv (never raises).
+
+    Honors ``AGENT_QUOTAS_PTY_BIN_<PROVIDER>`` overrides (tests), else
+    ``PATH`` lookup. Returns ``None`` when the binary is missing.
+    """
+    try:
+        key = ("AGENT_QUOTAS_PTY_BIN_"
+               + _re.sub(r"[^A-Za-z0-9]", "_", provider).upper())
+        override = _os.environ.get(key, "").strip()
+        if override:
+            if _os.path.isfile(override) and _os.access(override, _os.X_OK):
+                return (override,) + tuple(cmd[1:])
+            return None
+        found = _shutil.which(cmd[0])
+        if not found:
+            return None
+        return (found,) + tuple(cmd[1:])
+    except Exception:
+        return None
+
+
+def _strip_pty_text(raw: bytes) -> str:
+    """Decode PTY bytes and strip ANSI/OSC/control sequences (never raises)."""
+    try:
+        text = raw.decode("utf-8", "replace")
+    except Exception:
+        return ""
+    try:
+        text = _ANSI_OSC_RE.sub("", text)
+        text = _ANSI_CSI_RE.sub("", text)
+        text = _re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
+    except Exception:
+        pass
+    return text
+
+
+def _run_headless_pty(argv: tuple[str, ...] | list[str],
+                     send_text: str | None = None,
+                     timeout_s: float = _PTY_TIMEOUT_S) -> str:
+    """Run *argv* under a headless pty and capture output (never raises).
+
+    Uses ``pty.openpty`` with an 80x24 window, non-blocking ``select`` reads,
+    and an absolute deadline; the child runs in its own session and is
+    SIGKILLed + reaped on timeout so this returns cleanly in ~5s. Returns
+    ``""`` on any failure (missing pty, spawn error, timeout with no
+    output). Raw output is ANSI-stripped; callers must parse, never echo.
+    """
+    try:
+        budget = max(0.5, min(30.0, float(timeout_s)))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        budget = _PTY_TIMEOUT_S
+    try:
+        master, slave = _pty.openpty()
+    except Exception:
+        return ""
+    proc = None
+    try:
+        try:
+            import struct as _struct
+            _fcntl.ioctl(slave, _termios.TIOCSWINSZ,
+                         _struct.pack("HHHH", 24, 100, 0, 0))
+        except Exception:
+            pass
+        try:
+            proc = _subprocess.Popen(
+                [str(a) for a in argv],
+                stdin=slave, stdout=slave, stderr=slave,
+                close_fds=True, start_new_session=True)
+        except Exception:
+            return ""
+        finally:
+            try:
+                _os.close(slave)
+            except OSError:
+                pass
+        try:
+            _os.set_blocking(master, False)
+        except Exception:
+            pass
+        chunks: list[bytes] = []
+        total = 0
+        deadline = _time.monotonic() + budget
+        send_at = _time.monotonic() + _PTY_SEND_DELAY_S
+        sent = send_text is None
+        while True:
+            now = _time.monotonic()
+            if now >= deadline:
+                break
+            if not sent and now >= send_at:
+                try:
+                    _os.write(master, send_text.encode(  # type: ignore[union-attr]
+                        "utf-8", "replace"))
+                except OSError:
+                    pass
+                sent = True
+            wait = min(0.25, max(0.0, deadline - now))
+            try:
+                ready, _, _ = _select.select([master], [], [], wait)
+            except (OSError, ValueError):
+                break
+            if not ready:
+                try:
+                    alive = proc.poll() is None
+                except Exception:
+                    alive = True
+                if not alive:
+                    break
+                continue
+            try:
+                chunk = _os.read(master, 65536)
+            except (OSError, BlockingIOError):
+                try:
+                    alive = proc.poll() is None
+                except Exception:
+                    alive = True
+                if not alive:
+                    break
+                continue
+            if not chunk:
+                try:
+                    alive = proc.poll() is None
+                except Exception:
+                    alive = True
+                if not alive:
+                    break
+                continue
+            chunks.append(chunk)
+            total += len(chunk)
+            if total >= _PTY_MAX_BYTES:
+                break
+        return _strip_pty_text(b"".join(chunks))
+    except Exception:
+        return ""
+    finally:
+        try:
+            if proc is not None and proc.poll() is None:
+                try:
+                    _os.killpg(proc.pid, _signal.SIGKILL)
+                except (OSError, ProcessLookupError):
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                try:
+                    proc.wait(timeout=2.0)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                    try:
+                        proc.wait(timeout=2.0)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        try:
+            _os.close(master)
+        except (OSError, NameError):
+            pass
+
+
+def _pty_window(used_pct: float, reset_desc: str = "",
+                resets_at: str = "", name: str = "Weekly",
+                window_minutes: float = 10080.0) -> dict | None:
+    """Build one PTY-derived window via the shared normalizer (never raises)."""
+    try:
+        node = {"usedPercent": used_pct,
+                "resetsAt": resets_at,
+                "resetDescription": reset_desc,
+                "windowMinutes": window_minutes}
+        return _window_entry(name, node)
+    except Exception:
+        return None
+
+
+def parse_pty_usage(provider: str, text: object) -> dict:
+    """Parse headless PTY ``/usage`` text into a normalized card.
+
+    Never raises and never leaks PII: emails are scrubbed before parsing
+    and the card is constructed only from matched percentages, reset
+    strings and short plan tokens — raw TUI text is never echoed into the
+    card, the snapshot, or HTML. Unparseable/empty text yields an ``error``
+    card (callers keep the codexbar card and LKG fallback).
+    """
+    try:
+        prov = str(provider or "").strip().lower()
+    except Exception:
+        prov = ""
+    label = PROVIDER_LABELS.get(prov, prov.capitalize() if prov else "")
+    try:
+        scrubbed = _EMAIL_RE.sub("", str(text or ""))
+    except Exception:
+        scrubbed = ""
+    windows: list[dict] = []
+    seen: set[str] = set()
+    plan = ""
+
+    def _add(entry: dict | None) -> None:
+        if not isinstance(entry, dict):
+            return
+        key = str(entry.get("name", ""))
+        if key in seen:
+            return
+        seen.add(key)
+        windows.append(entry)
+
+    try:
+        for match in _PTY_AGY_TSV_RE.finditer(scrubbed):
+            try:
+                remaining = float(match.group("remaining"))
+            except (TypeError, ValueError):
+                continue
+            title = " ".join(str(match.group("window")).split())
+            resets = str(match.group("resets")).strip()
+            if resets.startswith("1970-"):
+                resets = ""
+            lowered = title.lower()
+            if "weekly" in lowered or "week" in lowered:
+                minutes = 10080.0
+                name = "Weekly" if "gemini" in lowered or not title \
+                    else title[:60]
+            elif "five" in lowered or "5-hour" in lowered or "5 hour" in lowered:
+                minutes = 300.0
+                name = title[:60] or "5-hour"
+            else:
+                minutes = 0.0
+                name = title[:60] or "Limit"
+            used = max(0.0, min(100.0, 100.0 - remaining))
+            _add(_pty_window(used, "", resets, name, minutes))
+            if not plan:
+                plan = _clean_str(match.group("plan"), 80)
+        for match in _PTY_CLAUDE_WEEK_RE.finditer(scrubbed):
+            try:
+                used = max(0.0, min(100.0, float(match.group("used"))))
+            except (TypeError, ValueError):
+                continue
+            scope = " ".join(str(match.group("scope")).split()).lower()
+            name = "Weekly" if scope == "all models" else (scope.title()
+                                                           or "Weekly")
+            reset = " ".join(str(match.group("reset")).split())
+            _add(_pty_window(used, reset, "", name, 10080.0))
+        for match in _PTY_PLAN_PERCENT_RESET_RE.finditer(scrubbed):
+            raw_plan = " ".join(str(match.group("plan")).split())
+            if "@" in raw_plan:
+                continue
+            try:
+                used = max(0.0, min(100.0, float(match.group("used"))))
+            except (TypeError, ValueError):
+                continue
+            # Skip lines already claimed by the Claude-week pattern.
+            line_start = scrubbed.rfind("\n", 0, match.start()) + 1
+            prefix = scrubbed[line_start:match.start()]
+            if "Current week" in prefix:
+                continue
+            reset = " ".join(str(match.group("reset")).split())
+            lowered_plan = raw_plan.lower()
+            name = ("Weekly" if "weekly" in lowered_plan
+                    else raw_plan[:60] or "Usage")
+            _add(_pty_window(used, reset, "", name, 10080.0))
+            if not plan and name != "Weekly":
+                plan = _clean_str(raw_plan, 80)
+        if "Weekly" not in seen:
+            weekly_match = _PTY_WEEKLY_REMAINING_RE.search(scrubbed)
+            if weekly_match:
+                try:
+                    remaining = float(weekly_match.group("num"))
+                    _add(_pty_window(max(0.0, min(100.0, 100.0 - remaining)),
+                                     "", "", "Weekly", 10080.0))
+                except (TypeError, ValueError):
+                    pass
+            else:
+                used_match = _PTY_WEEKLY_USED_RE.search(scrubbed)
+                if used_match:
+                    try:
+                        _add(_pty_window(max(0.0, min(
+                            100.0, float(used_match.group("num")))),
+                            "", "", "Weekly", 10080.0))
+                    except (TypeError, ValueError):
+                        pass
+    except Exception:
+        pass
+    if not windows:
+        return normalize_entry(
+            {"provider": prov,
+             "error": {"message": "unparseable pty output"}},
+            provider_fallback=prov)
+    card = {
+        "provider": prov,
+        "label": label,
+        "status": "ok",
+        "error": None,
+        "plan": plan,
+        "windows": windows,
+        "pace": "",
+        "updated_at": _utc_now_iso(),
+        "stale": False,
+    }
+    return attach_weekly_meta(card)
+
+
+def _probe_pty(provider: str, timeout_s: float = 15.0) -> dict | None:
+    """Probe one provider via native headless PTY ``/usage`` (never raises).
+
+    Tries fast print mode first (``claude``/``antigravity``), then the
+    interactive TUI with ``/usage`` keystrokes. Returns the normalized
+    ``ok`` card, or ``None`` when PTY probing is disabled, the binary is
+    missing, the child times out silently, or nothing parses — callers
+    then keep the codexbar card (and the LKG fallback below it).
+    """
+    try:
+        prov = str(provider or "").strip().lower()
+    except Exception:
+        return None
+    if not prov or not _pty_enabled():
+        return None
+    try:
+        budget = _pty_budget_s(timeout_s)
+    except Exception:
+        budget = _PTY_TIMEOUT_S
+    candidates: list[tuple[bool, tuple[str, ...]]] = []
+    try:
+        if prov in _PTY_PRINT_COMMANDS:
+            candidates.append((False, _PTY_PRINT_COMMANDS[prov]))
+        if prov in _PTY_TUI_COMMANDS:
+            candidates.append((True, _PTY_TUI_COMMANDS[prov]))
+    except Exception:
+        return None
+    for interactive, cmd in candidates:
+        try:
+            resolved = _resolve_pty_cmd(prov, cmd)
+        except Exception:
+            continue
+        if resolved is None:
+            continue
+        try:
+            text = _run_headless_pty(
+                resolved, _PTY_TUI_SEND if interactive else None, budget)
+        except Exception:
+            continue
+        if not text or not text.strip():
+            continue
+        try:
+            card = parse_pty_usage(prov, text)
+        except Exception:
+            continue
+        try:
+            if (isinstance(card, dict) and card.get("status") == "ok"
+                    and card.get("windows")):
+                return card
+        except Exception:
+            continue
+    return None
+
+
 def _utc_now_iso() -> str:
     try:
         return _dt.datetime.now(_dt.timezone.utc).isoformat(
@@ -525,9 +995,9 @@ def _utc_now_iso() -> str:
         return ""
 
 
-def _probe_one(cli: str, provider: str,
-               timeout_s: float = 15.0) -> dict:
-    """Probe one provider (never raises)."""
+def _probe_codexbar(cli: str, provider: str,
+                    timeout_s: float = 15.0) -> dict:
+    """Probe one provider via CodexBarCLI (never raises)."""
     cmd = [cli, "usage", "--format", "json",
            "--web-timeout", "8", "--provider", provider]
     try:
@@ -588,6 +1058,73 @@ def _probe_one(cli: str, provider: str,
         if item.get("provider") == provider:
             return item
     return parsed[0]
+
+
+def _probe_one(cli: str, provider: str,
+               timeout_s: float = 15.0) -> dict:
+    """Probe one provider: codexbar first, then native PTY (never raises).
+
+    A successful codexbar card (``status == "ok"`` with windows) is
+    returned directly. Otherwise the native headless PTY ``/usage`` probe
+    is attempted within its own short budget; a usable PTY card wins,
+    else the codexbar card is kept so ``_apply_lkg`` can serve stale
+    cache below it.
+    """
+    try:
+        card = _probe_codexbar(cli, provider, timeout_s)
+    except Exception as exc:
+        card = normalize_entry(
+            {"provider": provider,
+             "error": {"message": "probe failed: %s" % exc}},
+            provider_fallback=provider)
+    try:
+        codex_ok = (isinstance(card, dict)
+                    and card.get("status") == "ok"
+                    and bool(card.get("windows")))
+    except Exception:
+        codex_ok = False
+    if codex_ok:
+        return card
+    try:
+        pty_card = _probe_pty(provider, timeout_s)
+    except Exception:
+        pty_card = None
+    try:
+        if (isinstance(pty_card, dict)
+                and pty_card.get("status") == "ok"
+                and pty_card.get("windows")):
+            return pty_card
+    except Exception:
+        pass
+    return card
+
+
+def _unavailable_card(provider: str, message: str) -> dict:
+    """Build an ``unavailable`` card for a provider (never raises)."""
+    try:
+        return {**normalize_entry(
+            {"provider": provider, "error": {"message": message}},
+            provider_fallback=provider), "status": "unavailable"}
+    except Exception:
+        return {"provider": str(provider or ""), "label": "",
+                "status": "unavailable", "error": message, "plan": "",
+                "windows": [], "pace": "", "updated_at": "",
+                "stale": False, "weekly": None}
+
+
+def _probe_pty_guarded(provider: str, timeout_s: float) -> dict | None:
+    """PTY probe returning only usable ``ok`` cards (never raises)."""
+    try:
+        card = _probe_pty(provider, timeout_s)
+    except Exception:
+        return None
+    try:
+        if (isinstance(card, dict) and card.get("status") == "ok"
+                and card.get("windows")):
+            return card
+    except Exception:
+        pass
+    return None
 
 
 def _write_snapshot_atomic(payload: dict) -> None:
@@ -689,6 +1226,10 @@ def probe_agent_quotas(providers: tuple[str, ...] | list[str]
     "providers": [...]}`` and writes it atomically to
     ``/tmp/jvm-ghc-events/agent-quotas.json``.
 
+    Each provider is probed via CodexBarCLI first, then via the native
+    headless PTY ``/usage`` probe (short per-provider budget); failures
+    fall back to the LKG cache with ``stale: True``.
+
     Successful probes are additionally saved into the PII-free
     last-known-good cache (``/tmp/jvm-ghc-events/agent-quotas-lkg.json``,
     overrideable via *lkg_path* for tests); failed probes fall back to
@@ -704,21 +1245,45 @@ def probe_agent_quotas(providers: tuple[str, ...] | list[str]
     cli = find_cli(cli_path)
     probed_at = _utc_now_iso()
     if cli is None:
+        # No CodexBarCLI: attempt native headless PTY /usage probes in
+        # parallel (each bounded by its own short budget), then LKG.
+        pty_results: dict[str, dict] = {}
+        try:
+            no_pty_workers = max(1, min(6, len(wanted)))
+            with _futures.ThreadPoolExecutor(
+                    max_workers=no_pty_workers) as pool:
+                future_map = {pool.submit(
+                    _probe_pty_guarded, p, timeout_s): p for p in wanted}
+                for fut in _futures.as_completed(
+                        future_map,
+                        timeout=max(1.0, float(timeout_s)) + 5.0):
+                    prov = future_map[fut]
+                    try:
+                        card = fut.result(timeout=5.0)
+                    except Exception:
+                        card = None
+                    if card is not None:
+                        pty_results[prov] = card
+        except Exception:
+            pass
+        ordered_fallback: list[dict] = []
+        for prov in wanted:
+            item = pty_results.get(prov)
+            if item is None:
+                item = _unavailable_card(prov, "CodexBarCLI not found")
+            ordered_fallback.append(item)
+        any_ok = any(isinstance(item, dict)
+                     and item.get("status") == "ok"
+                     for item in ordered_fallback)
         result = {
-            "probed": False,
+            "probed": bool(any_ok),
             "probed_at": probed_at,
             "cli_found": False,
-            "providers": _apply_lkg([
-                {**normalize_entry(
-                    {"provider": p,
-                     "error": {"message": "CodexBarCLI not found"}},
-                    provider_fallback=p), "status": "unavailable"}
-                for p in wanted
-            ], probed_at, lkg_path),
+            "providers": _apply_lkg(ordered_fallback, probed_at, lkg_path),
         }
         _write_snapshot_atomic(result)
         return result
-    workers = max(1, min(4, len(wanted)))
+    workers = max(1, min(6, len(wanted)))
     results: dict[str, dict] = {}
     try:
         with _futures.ThreadPoolExecutor(

@@ -312,6 +312,12 @@ class AgentQuotasPositiveTest(unittest.TestCase):
             self.assertIn(label, html)
         self.assertIn("live via cockpit_server.py", html)
         self.assertIn("patchQuotas", chrome.live_client_js())
+        # Note [w254 grok quota split]: the ``grok`` provider (label
+        # ``Grok``) is probed/normalized by ``agent_quotas`` while the
+        # static panel chips stay owned by slot-12.
+        self.assertIn("grok", aq.DEFAULT_PROVIDERS)
+        self.assertEqual(aq.PROVIDER_LABELS.get("grok"), "Grok")
+        self.assertEqual(len(aq.DEFAULT_PROVIDERS), 5)
 
 
 class AgentQuotasNegativeTest(unittest.TestCase):
@@ -338,7 +344,9 @@ class AgentQuotasNegativeTest(unittest.TestCase):
                 result = aq.probe_agent_quotas(timeout_s=2.0)
         self.assertFalse(result["probed"])
         self.assertFalse(result["cli_found"])
-        self.assertEqual(len(result["providers"]), 4)
+        self.assertEqual(len(result["providers"]), 5)
+        self.assertEqual([c["provider"] for c in result["providers"]],
+                         ["muse", "antigravity", "claude", "codex", "grok"])
         for card in result["providers"]:
             self.assertEqual(card["status"], "unavailable")
             self.assertTrue(card["error"])
