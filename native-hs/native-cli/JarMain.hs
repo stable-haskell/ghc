@@ -89,6 +89,7 @@ module Main
   , JarCliOpts (..)
   , bootJavaOf
   , compileOnlyAnnouncer
+  , expandResponseFiles
   , jarCaps
   , parseArgs
   , usage
@@ -545,9 +546,15 @@ parseArgs argv = go argv emptyOpts
             then go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-package", v]})
             else Left ("unsupported -package= value " ++ show v ++ "; only " ++ intercalate ", " (map ("-package=" ++) bootPackages) ++ " ride")
     go ("-unit" : v : rest) opts
-      | not (isUnitValue v) = Left ("unsupported -unit value " ++ show v ++ "; need a unit id like main or @<unit>")
+      -- See Note [Unified native-CLI unit response files].
+      | not (isUnitArgValue v) = Left ("unsupported -unit value " ++ show v ++ "; need a unit id like main or @<unit-file>")
       | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-unit", v]})
     go ("-unit" : []) _ = Left "missing value for -unit"
+    go (arg : rest) opts
+      | Just v <- stripPrefix "-unit=" arg =
+          if isUnitArgValue v
+            then go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-unit", v]})
+            else Left ("unsupported -unit= value " ++ show v ++ "; need a unit id like main or @<unit-file>")
     go ("-this-unit-id" : v : rest) opts
       | null v || "-" `isPrefixOf` v || any (`elem` "\0\r\n \t") v =
           Left "-this-unit-id needs one nonempty value, not a flag, blank, or whitespace/NUL input"
@@ -1222,20 +1229,65 @@ maxExpandedWords = 100000
 -- | Expand @\@file@ response-file words in argv (GHC's @\@file@
 -- convention) before any parsing. Nested files expand recursively;
 -- depth, size, word-count and cycles refuse. Words are split on
--- whitespace with @'@/@"@ quoting and backslash escapes.
+-- whitespace with @'@/@"@ quoting and backslash escapes. The
+-- @\@<unitfile>@ word of a @-unit \@<file>@ pair (or the payload of
+-- @-unit=\@<file>@) is NOT expanded: it is a GHC unit file the real
+-- frontend reads itself, so it rides verbatim after existence and
+-- cycle checks only.
 -- See Note [Unified native-CLI response files].
+-- See Note [Unified native-CLI unit response files].
 expandResponseFiles :: [String] -> IO (Either String [String])
-expandResponseFiles = goArgs [] 0 0
+expandResponseFiles = goArgs [] 0 Nothing
   where
-    goArgs :: [FilePath] -> Int -> Int -> [String] -> IO (Either String [String])
+    -- The previous emitted word threads the walk (including across a
+    -- response-file boundary, via the last expanded word): only
+    -- exactly @-unit@ preserves the following @\@word@.
+    goArgs :: [FilePath] -> Int -> Maybe String -> [String] -> IO (Either String [String])
     goArgs _ _ _ [] = pure (Right [])
-    goArgs stack depth _ (a : as)
+    goArgs stack depth prev (a : as)
+      | prev == Just "-unit"
+      , Just name <- stripPrefix "@" a = do
+          r <- checkUnitFile stack name
+          case r of
+            Left why -> pure (Left why)
+            Right () -> fmap (fmap (a :)) (goArgs stack depth (Just a) as)
+      | Just name <- stripPrefix "-unit=@" a = do
+          r <- checkUnitFile stack name
+          case r of
+            Left why -> pure (Left why)
+            Right () -> fmap (fmap (a :)) (goArgs stack depth (Just a) as)
       | Just name <- stripPrefix "@" a = do
           r <- expandOne stack depth name
           case r of
             Left why -> pure (Left why)
-            Right ws -> fmap (fmap (ws ++)) (goArgs stack depth 0 as)
-      | otherwise = fmap (fmap (a :)) (goArgs stack depth 0 as)
+            Right ws -> fmap (fmap (ws ++)) (goArgs stack depth (prevAfter prev ws) as)
+      | otherwise = fmap (fmap (a :)) (goArgs stack depth (Just a) as)
+    prevAfter :: Maybe String -> [String] -> Maybe String
+    prevAfter prev ws = case lastWord ws of
+      Just w -> Just w
+      Nothing -> prev
+    lastWord :: [String] -> Maybe String
+    lastWord [] = Nothing
+    lastWord [w] = Just w
+    lastWord (_ : ws) = lastWord ws
+    -- | Fail-closed checks for a preserved unit file (never its
+    -- contents): nonempty name, no NUL\/CR\/LF, file exists, and its
+    -- canonical path is not already on the response-file stack.
+    -- See Note [Unified native-CLI unit response files].
+    checkUnitFile :: [FilePath] -> String -> IO (Either String ())
+    checkUnitFile stack name
+      | null name = pure (Left "response file '@' needs a file name")
+      | any (`elem` "\0\r\n") name =
+          pure (Left ("unit file name carries NUL/CR/LF: @" ++ name))
+      | otherwise = do
+          ok <- doesFileExist name
+          if not ok
+            then pure (Left ("unit file not found: " ++ name))
+            else do
+              canon <- canonicalizePath name
+              if canon `elem` stack
+                then pure (Left ("unit file cycle: " ++ intercalate " -> " (reverse (canon : stack))))
+                else pure (Right ())
     expandOne stack depth name
       | null name = pure (Left "response file '@' needs a file name")
       | depth >= maxResponseDepth =
@@ -1264,7 +1316,7 @@ expandResponseFiles = goArgs [] 0 0
                               Right ws
                                 | length ws > maxExpandedWords ->
                                     pure (Left ("response file has too many words: " ++ name))
-                                | otherwise -> goArgs (canon : stack) (depth + 1) 0 ws
+                                | otherwise -> goArgs (canon : stack) (depth + 1) Nothing ws
 
 -- | Split response-file text into words: whitespace separates,
 -- single\/double quotes group, backslash escapes the next character.
@@ -1391,6 +1443,23 @@ isTestsuiteSource arg = isHsSource arg || isModuleName arg
   where
     isHsSource name =
       ".hs" `isSuffixOf` name && all (`notElem` "\0\r\n") name
+
+-- | Whether the @-unit@ value is admitted here: a plain unit id
+-- ('isUnitValue') or an @\@<file>@ unit-file reference
+-- ('isUnitFileValue'). See Note [Unified native-CLI unit response files].
+isUnitArgValue :: String -> Bool
+isUnitArgValue v = isUnitValue v || isUnitFileValue v
+
+-- | Whether the value is an @\@<file>@ unit-file reference: @\@ followed
+-- by a nonempty path, not dash-led (so @\@-i@ smuggling refuses), free
+-- of whitespace and NUL\/CR\/LF. Path components (e.g.
+-- @\@t25139\/u1@) are the frontend's to resolve; existence is checked
+-- fail-closed in 'expandResponseFiles'.
+-- See Note [Unified native-CLI unit response files].
+isUnitFileValue :: String -> Bool
+isUnitFileValue value = case stripPrefix "@" value of
+  Just path@(c : _) -> c /= '-' && all (`notElem` "\0\r\n \t") path
+  _ -> False
 
 -- | Whether the value is a plain unit id or a single-@-prefixed
 -- unit-group reference. Mirrors the adapter's @_UNIT_ID_RE@
@@ -2025,6 +2094,23 @@ runJar opts job = do
 -- unterminated quote or over 'maxExpandedWords' refuse (exit 2) before
 -- install discovery. Expansion precedes probes, so an unreadable
 -- response file refuses even beside @--help@.
+--
+-- Note [Unified native-CLI unit response files]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @-unit \@<file>@ is NOT a top-level response file: @\@<file>@ is a
+-- GHC unit file the real frontend reads itself, and its words
+-- (@-i\<dir\>@, @-working-dir@, ...) belong to that home unit, not
+-- this CLI's argv. Expanding it here destroyed the pair (live
+-- @multipleHomeUnits_*@: @unsupported -unit value "-i"@), so
+-- 'expandResponseFiles' emits the pair verbatim -- the previous-word
+-- walk preserves it at top level, inside nested response files, and
+-- across an expansion boundary, and @-unit=\@<file>@ rides verbatim
+-- too -- after fail-closed checks only: empty or NUL\/CR\/LF name,
+-- missing file, and canonical cycle against the response stack all
+-- refuse (exit 2). 'parseArgs' admits plain unit ids and
+-- @\@<path>@ unit files ('isUnitArgValue'; @-unit=@\<v\>@ normalizes
+-- to the split pair) onto 'coGhcArgs', while a bare @-unit -i@ still
+-- refuses there. Ordinary @\@responsefile@ expansion is unchanged.
 --
 -- Note [Unified native-CLI placement normalization]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
