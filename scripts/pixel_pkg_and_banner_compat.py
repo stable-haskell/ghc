@@ -645,6 +645,56 @@ def unknown_flag_banner(flag: str, prog: str = "ghc",
     return "\n".join(lines)
 
 
+def _osa_distance(a: str, b: str) -> int:
+    """Restricted Damerau-Levenshtein (optimal string alignment) distance.
+
+    Mirrors GHC ``restrictedDamerauLevenshteinDistance`` (``Utils/Misc``):
+    insertions, deletions, substitutions, and one adjacent transposition
+    per substring, each at cost 1.
+    """
+    la, lb = len(a), len(b)
+    row_prev2: list[int] | None = None
+    row_prev = list(range(lb + 1))
+    for i in range(1, la + 1):
+        row = [i] + [0] * lb
+        for j in range(1, lb + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            row[j] = min(row_prev[j] + 1, row[j - 1] + 1,
+                         row_prev[j - 1] + cost)
+            if (row_prev2 is not None and j > 1
+                    and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]):
+                row[j] = min(row[j], row_prev2[j - 2] + 1)
+        row_prev2, row_prev = row_prev, row
+    return row_prev[lb]
+
+
+def _fuzzy_match(key: str, candidates) -> list[str]:
+    """GHC ``fuzzyLookup``: distance <= (len+2)//4, ranked, at most 3."""
+    threshold = (len(key) + 2) // 4
+    ranked = sorted(
+        (_osa_distance(cand, key), len(cand), cand)
+        for cand in candidates
+        if _osa_distance(cand, key) <= threshold)
+    return [cand for _dist, _len, cand in ranked[:3]]
+
+
+def flag_suggestions(flag: str, candidates) -> list[str]:
+    """GHC ``flagSuggestions`` mirror (``Driver/Session`` #11789).
+
+    With ``=`` in ``flag``, the whole token fuzzy-matches only the
+    candidates carrying ``=`` and the name before ``=`` matches the
+    rest; without ``=`` the whole token matches every candidate.
+    ``candidates`` is the caller's known-spelling universe: this
+    renderer invents nothing beyond GHC's own ranking rule.
+    """
+    pool = list(candidates)
+    if "=" in flag:
+        name = flag.split("=", 1)[0]
+        return (_fuzzy_match(flag, [c for c in pool if "=" in c])
+                + _fuzzy_match(name, [c for c in pool if "=" not in c]))
+    return _fuzzy_match(flag, pool)
+
+
 def missing_arg_banner(flag: str, prog: str = "ghc") -> str:
     """Genuine GHC missing-argument banner (``driver:T12625`` shape).
 

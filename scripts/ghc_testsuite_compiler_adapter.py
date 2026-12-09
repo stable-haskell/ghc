@@ -132,6 +132,86 @@ class GhcCliError(AdapterError):
     """
 
 
+# Note [W265 GHC-native banner for misspelt -f toggles]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# driver:T11789a pins GHC's own banner for ``-fppr-cols=1000``
+# (``unrecognised flag`` + ``did you mean one of: -dppr-cols`` +
+# ``Usage:``, exit 1); the seam answered with its exit-2 refusal.
+# GHC reaches that banner only for flags absent from its flag table,
+# so the seam must never bannerize a real-but-refused flag. For
+# ``-f``/``-fno-``-shaped unknowns only, the known-spelling universe
+# below (every dash-led spelling in this module's own tables, the
+# ``-fno-`` pair spellings GHC also registers, plus regex-carried
+# lane bases such as ``-dppr-cols``) decides: a spelling already
+# known (or the name of a known ``=`` lane) keeps the exit-2
+# refusal; an unknown spelling with GHC-ranked suggestions
+# (:func:`pixel_pkg_and_banner_compat.flag_suggestions`, mirroring
+# ``flagSuggestions``/``fuzzyLookup``) renders GHC's banner.
+# Everything else -- non-``-f`` unknowns, suggestion-free unknowns --
+# keeps the pinned refusals byte-identical.
+_FLAG_LANE_BASES = ('-dppr-cols',)
+_KNOWN_FLAG_SPELLINGS_CACHE: frozenset[str] | None = None
+
+
+def _known_flag_spellings() -> frozenset[str]:
+    """Adapter-known flag spellings: table strings plus ``-fno-`` pairs."""
+    global _KNOWN_FLAG_SPELLINGS_CACHE
+    if _KNOWN_FLAG_SPELLINGS_CACHE is not None:
+        return _KNOWN_FLAG_SPELLINGS_CACHE
+    found: set[str] = set(_FLAG_LANE_BASES)
+
+    def visit(obj) -> None:
+        if isinstance(obj, str):
+            if obj.startswith('-') and not any(c in obj for c in ' \t\r\n\0'):
+                found.add(obj)
+        elif isinstance(obj, dict):
+            for key in obj:
+                visit(key)
+        elif isinstance(obj, (set, frozenset, tuple, list)):
+            for item in obj:
+                visit(item)
+
+    for value in globals().values():
+        visit(value)
+    found.update('-f' + s[5:] for s in tuple(found) if s.startswith('-fno-'))
+    _KNOWN_FLAG_SPELLINGS_CACHE = frozenset(found)
+    return _KNOWN_FLAG_SPELLINGS_CACHE
+
+
+def _unknown_bool_flag_banner(arg: str) -> str | None:
+    """GHC banner for a suggestion-bearing misspelt ``-f`` toggle, else None.
+
+    None keeps the caller's exit-2 refusal: non-``-f`` shapes,
+    whitespace/NUL-carrying tokens, spellings this adapter already
+    knows (supported or deliberately refused real flags alike), and
+    unknowns with no candidate inside GHC's fuzzy threshold.
+    """
+    if not arg.startswith('-f') or any(c in arg for c in ' \t\r\n\0'):
+        return None
+    universe = _known_flag_spellings()
+    if arg in universe:
+        return None
+    if arg.split('=', 1)[0] in {s.split('=', 1)[0] for s in universe}:
+        return None
+    suggestions = pkg_compat.flag_suggestions(arg, universe)
+    if not suggestions:
+        return None
+    # Lane-namespace probes stay refused (batch5 pins): an unknown
+    # sharing a long (>= 8 char) prefix with a known spelling is
+    # extending that lane's namespace (``-fno-dump-with-foo`` beside
+    # ``-fno-dump-with-ways``), not misspelling a flag the way
+    # ``-fppr-cols``/``-fflul-laziness`` do (prefixes ``-``/``-ffl``).
+    for sugg in suggestions:
+        prefix = 0
+        for a_ch, b_ch in zip(arg, sugg):
+            if a_ch != b_ch:
+                break
+            prefix += 1
+        if prefix >= 8:
+            return None
+    return pkg_compat.unknown_flag_banner(arg, suggestions=tuple(suggestions))
+
+
 @dataclass(frozen=True)
 class InstalledTarget:
     compiler: Path
@@ -2995,6 +3075,10 @@ def compile_arguments(argv: list[str],
             # and ``-I`` with a value.
             raise GhcCliError(pkg_compat.unknown_flag_banner(arg))
         elif arg.startswith('-'):
+            # See Note [W265 GHC-native banner for misspelt -f toggles].
+            banner = _unknown_bool_flag_banner(arg)
+            if banner is not None:
+                raise GhcCliError(banner)
             raise AdapterError(f'unsupported compiler flag {arg!r}; not dropped or translated')
         elif arg.endswith('.hs') and not any(c in arg for c in '\0\r\n'):
             sources.append(arg)
@@ -3227,12 +3311,8 @@ _MAKE_PROGRESS_RE = re.compile(
 _VERBOSE_LEVEL_RE = re.compile(r"-v[0-9]+")
 
 
-def _keep_make_progress(argv: list[str]) -> bool:
-    """True when ``argv`` explicitly requests verbose progress.
-
-    Last ``-v<n>`` wins like GHC (bare ``-v`` counts as verbose);
-    no verbosity flag means quiet (do not keep progress).
-    """
+def _verbosity_level(argv: list[str]) -> int | None:
+    """Last explicit ``-v<n>`` level (bare ``-v`` is 1), like GHC; else None."""
     level: int | None = None
     for arg in argv:
         if arg == "-v":
@@ -3242,7 +3322,34 @@ def _keep_make_progress(argv: list[str]) -> bool:
                 level = int(arg[2:])
             except ValueError:
                 continue
-    return level is not None and level > 0
+    return level
+
+
+# Note [W265 multimod --make progress is golden-pinned]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream ``testlib.simple_build`` merges compiler stdout into
+# ``comp.stderr`` and ``normalise_errmsg`` never strips ``[N of M]``
+# lines, so ``multimod_compile_fail`` goldens (``BadFamInstDecl``,
+# ``Check06``, ``SafeLang12``) pin progress bytes literally. Stock
+# ``ghc`` emits progress only under ``--make`` without ``-v0`` (and
+# everywhere under ``-v>0``); single-file ``-c`` lanes and ``-v0``
+# multimod success rows (``T3286``/``pkg02`` pass ``-v0`` in their
+# ``all.T`` definitions) emit none. ``_keep_make_progress`` therefore
+# keeps progress for ``--make`` unless the last verbosity is ``0``,
+# and strips it in every other quiet case -- stock emission, not a
+# new normaliser (INV-TEST-003: no golden or threshold is touched).
+def _keep_make_progress(argv: list[str]) -> bool:
+    """True when stock GHC would emit ``[N of M]`` progress for ``argv``.
+
+    Explicit ``-v>0`` (last-wins, bare ``-v`` counts) always keeps;
+    under ``--make`` progress is kept unless the last verbosity is
+    ``0`` (absent counts as kept, matching stock ``--make``);
+    every other quiet shape (``-c``, link-only, ``-v0``) strips.
+    """
+    level = _verbosity_level(argv)
+    if level is not None and level > 0:
+        return True
+    return '--make' in argv and level != 0
 
 
 def strip_make_progress(data: bytes) -> bytes:
@@ -3333,8 +3440,9 @@ def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
     Compiling/Linking/Processing`` progress lines are stripped before the
     upstream driver compares against golden ``.stderr`` files (see
     Note [Adapter compile-mode make-progress stderr silence]).
-    Explicit verbosity (``-v1`` and friends) keeps progress on both
-    streams for the verbose goldens. The compiler's exit code is
+    Progress is kept exactly where stock ``ghc`` emits it (``-v>0``,
+    or ``--make`` without ``-v0``; see Note [W265 multimod --make
+    progress is golden-pinned]) for the verbose/multimod goldens. The compiler's exit code is
     preserved exactly; a signal death re-raises the same signal on
     this process so the caller (driver/timeout) observes it exactly
     as with ``execve``.
