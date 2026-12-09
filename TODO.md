@@ -61,9 +61,9 @@ Active Tracks: 9/28 open (19/28 DONE) · Open Slices: 42 (canonical source: docs
 | `release-distribution` | `dist-live-signed-release-cut` | DEP_GATED | M | 60 | none | Live signed/notarized alpha.1 release cut (Apple .pkg notarization, live APT/DNF/ghcup hosting, Windows .msi test, flake.nix & curl\|sh E2E) |
 | `closed-loop-remediation` | `rem-p2-perf-sub2x` | IN_FLIGHT | M | 40 | none | Drain remaining >=2.0x suite cells & P2 perf regressions via remediation-backlog.json |
 | `closed-loop-remediation` | `rem-p3-pixel-clusters` | IN_FLIGHT | M | 35 | none | Drain top stock=PASS vs jvm!=PASS testsuite clusters (--next-filler) |
-| `unified-ghc-single-binary` | `unified:fold-ghcd-into-ghc` | DEP_GATED | M | 120 | dist-live-signed-release-cut | Phase A (alpha.2): Fold ghcd (--daemon/--lsp/--dap/--mcp) directly into unified ghc binary |
+| `unified-ghc-single-binary` | `unified:fold-ghcd-into-ghc` | IN_FLIGHT | M | 120 |  | Phase A (alpha.2): Fold ghcd (--daemon/--lsp/--dap/--mcp) directly into unified ghc binary |
 | `unified-ghc-single-binary` | `unified:haskell-jvm-backend` | DEP_GATED | X | 360 | unified:fold-ghcd-into-ghc | Phase B1 (alpha.2): In-process Haskell GHC.Driver.Backend.JVM (.class/.jar emitter + MstgOpt + BootArchive parity) |
-| `unified-ghc-single-binary` | `unified:hadrian-upstream-build` | DEP_GATED | X | 240 | unified:haskell-jvm-backend | Phase B2 (alpha.2): Full upstream-identical ./boot && ./configure && hadrian/build single-binary GHC & retire external jvm/compiler/ split |
+| `unified-ghc-single-binary` | `unified:hadrian-upstream-build` | DEP_GATED | X | 240 | unified:haskell-jvm-backend | Phase B2 (alpha.2): Full Hadrian-free Cabal/Makefile single-binary stable-ghc-ng-9.14 build & retire external jvm/compiler/ split |
 
 <!-- END:TRACKS-SYNC -->
 ## Overarching Quality Charter: Genuine Upstreamable GHC & Industrial-Compiler Standard
