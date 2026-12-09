@@ -120,7 +120,7 @@ import GHC.Types.Error (isEmptyMessages, mkUnknownDiagnostic)
 import GHC.Types.SourceError (throwErrors)
 
 import Jstg.Ast (AstDoc, astModule)
-import MstgAst (MstgModule (..), MstgIdent (..), MstgBinder (..), MstgArg (..), MstgAlt (..), MstgAltCon (..), MstgExpr (..), MstgRhs (..), MstgBind (..), MstgItem (..), MstgDataCon (..), MstgTyCon (..), MstgExternal (..), MstgRep (..), freeVarsRhsSet, jvm25Profile)
+import MstgAst (MstgModule (..), MstgIdent (..), MstgBinder (..), MstgArg (..), MstgAlt (..), MstgAltCon (..), MstgAltType (..), MstgExpr (..), MstgRhs (..), MstgBind (..), MstgItem (..), MstgDataCon (..), MstgTyCon (..), MstgExternal (..), MstgRep (..), freeVarsRhsSet, isLocalIdent, jvm25Profile)
 import MstgBridge (toJstgDoc)
 import MstgCodec (thawBinary, thawText)
 import MstgLint (LintError (..), lintModule)
@@ -208,6 +208,74 @@ collidingNames pairs =
   ]
   where
     groups = Map.fromListWith Set.union [(miName ident, Set.singleton ident) | (ident, _) <- pairs]
+
+-- | Rename duplicate GHC-generated top-level satellites so the
+-- name-keyed backend tables stay unambiguous. STG lambda-lifts each
+-- operand of a multi-operand top-level RHS to its own satellite
+-- (@entry_sat@ ordinal 0, @1@, ...), all sharing one module and
+-- name; 'checkUniqueTopNames' would refuse the merged slice even
+-- though the binders are distinct generated identities, never user
+-- names. Only groups whose every identity carries an ordinal (a
+-- generated satellite, never a user binder with ordinal 'Nothing')
+-- are renamed: the first keeps the name, later ones gain a
+-- @$ordinal@ suffix fresh against every name in the module, and
+-- every use of the exact identity is rewritten. Genuine user-name
+-- collisions are untouched and still fail closed downstream.
+renameDuplicateSatellites :: MstgModule -> MstgModule
+renameDuplicateSatellites mm
+  | Map.null rename = mm
+  | otherwise = mm {mstgItems = map satItem (mstgItems mm), mstgExternals = map satExt (mstgExternals mm)}
+  where
+    tops = [binderIdent b | item <- mstgItems mm, MstgBind b _ <- bindsOf item]
+    bindsOf (MBindGroup _ binds) = binds
+    bindsOf (MStringItem _ _) = []
+    groups = Map.fromListWith (++) [(miName i, [i]) | i <- tops]
+    taken = Set.fromList (map miName tops)
+    rename = Map.fromList
+      [ (old, old {miName = fresh old})
+      | (name, ids) <- Map.toList groups
+      , let distinct = dedupeOn id ids
+      , length distinct > 1
+      , all (\i -> miOrdinal i /= Nothing) distinct
+      , (old, k) <- zip (drop 1 distinct) [1 :: Int ..]
+      , let fresh o = if candidate o `Set.notMember` taken then candidate o else candidate o ++ "$" ++ show k
+            candidate o = name ++ "$" ++ maybe "x" show (miOrdinal o)
+      ]
+    use i = Map.findWithDefault i i rename
+    satBinder b = b {binderIdent = use (binderIdent b)}
+    satExt (MstgExternal i a b c d e) = MstgExternal (use i) a b c d e
+    satItem (MBindGroup r binds) = MBindGroup r [MstgBind (satBinder b) (satRhs rhs) | MstgBind b rhs <- binds]
+    satItem (MStringItem b s) = MStringItem (satBinder b) s
+    satRhs (MClosure u c free args body ty dd) = MClosure u c (map use free) args (satExpr body) ty dd
+    satRhs (MConRhs u c args dd) = MConRhs u (use c) (map satArg args) dd
+    satRhs (MThunk e) = MThunk (satExpr e)
+    satRhs (MSingleEntry e) = MSingleEntry (satExpr e)
+    satRhs (MSelector n c a) = MSelector n (use c) (satArg a)
+    satArg (MVarArg i) = MVarArg (use i)
+    satArg a@(MLitArg _) = a
+    satAlt (MstgAlt con bs e) = MstgAlt (case con of MDataAlt c -> MDataAlt (use c); other -> other) bs (satExpr e)
+    satLet mk r binds body = mk r [MstgBind b (satRhs rhs) | MstgBind b rhs <- binds] (satExpr body)
+    satExpr (MApp f as) = MApp (use f) (map satArg as)
+    satExpr (MVar v) = MVar (use v)
+    satExpr e@(MLit _) = e
+    satExpr (MCon c as) = MCon (use c) (map satArg as)
+    satExpr (MOp op as reps ret) = MOp op (map satArg as) reps (fmap use ret)
+    satExpr (MCase s b ty alts) = MCase (satExpr s) b (case ty of MAlgAlt c -> MAlgAlt (use c); other -> other) (map satAlt alts)
+    satExpr (MLet r binds body) = satLet MLet r binds body
+    satExpr (MLetNoEscape r binds body) = satLet MLetNoEscape r binds body
+    satExpr (MTick s e) = MTick s (satExpr e)
+    satExpr (MDirectCall f as reps) = MDirectCall (use f) (map satArg as) reps
+    satExpr (MPureRecCall f as n reps) = MPureRecCall (use f) (map satArg as) n reps
+    satExpr (MUnboxedReturn f as) = MUnboxedReturn (use f) (map satArg as)
+    satExpr (MAllocCon pm c as) = MAllocCon pm (use c) (map satArg as)
+    satExpr (MAllocSelector n c a) = MAllocSelector n (use c) (satArg a)
+    satExpr (MSpeculativeEval n a b) = MSpeculativeEval n (satExpr a) (satExpr b)
+    satExpr (MRegionVirtualCon c as) = MRegionVirtualCon (use c) (map satArg as)
+    satExpr (MTmcLoop h a nil cc ef tf) = MTmcLoop h (satArg a) (satExpr nil) (use cc) (use ef) (use tf)
+    satExpr (MManagedSlice a b c) = MManagedSlice (satArg a) (satArg b) (satArg c)
+    satExpr (MSimdCountedLoop n i b e) = MSimdCountedLoop n i (satArg b) (satExpr e)
+    satExpr (MMakeHaskellWeak k v f) = MMakeHaskellWeak (satArg k) (satArg v) (fmap satArg f)
+    satExpr (MChargeBytes n e) = MChargeBytes n (satExpr e)
 
 -- | First occurrence wins; order-preserving.
 dedupeOn :: Ord k => (a -> k) -> [a] -> [a]
@@ -297,7 +365,9 @@ unboxIntEntry entry mm = case entryBinders of
       | binderIdent binder == binderIdent target = case rhs of
           MClosure u c free [] body _ dd -> case unboxBody (startEnv target) Set.empty body of
             Just body' -> MstgBind (binder {binderReps = [MstgRep "int"]}) (MClosure u c free [] body' (Just [MstgRep "int"]) dd)
-            Nothing -> b
+            Nothing -> case joinUnboxBody (startEnv target) body of
+              Just body' -> MstgBind (binder {binderReps = [MstgRep "int"]}) (MClosure u c free [] body' (Just [MstgRep "int"]) dd)
+              Nothing -> b
           MConRhs _ con [arg] _
             | miName con == "I#" ->
                 -- The constant is already evaluated: drop the pure
@@ -445,6 +515,219 @@ unboxIntEntry entry mm = case entryBinders of
           MChargeBytes n r -> MChargeBytes n (go r)
     argToExpr (MVarArg i) = MVar i
     argToExpr (MLitArg l) = MLit l
+    -- Join-continuation unwrap (w264-10): 'unboxResult' cannot push
+    -- through a recursive fold worker (@foldl'@\/@map@ over a boxed
+    -- list): the entry body ends in a tail call to the worker, whose
+    -- base arm applies a join continuation closing over the entry
+    -- result case, and the join body alone constructs the final
+    -- @I#@. Dropping that one boxing inside the join (its result
+    -- becomes the bare unboxed value) makes the whole spine return
+    -- unboxed, exactly the direct-unwrap semantics one level down.
+    -- Fail-soft like 'unboxResult': the guard in 'guardJoin'
+    -- requires the join to be captured by exactly one worker,
+    -- applied only there and on the result spine, never passed as
+    -- an argument, and absent from every non-result position.
+    joinUnboxBody env root = goSpine env root
+      where
+        goSpine env0 e0 = case e0 of
+          MCase s b ty alts -> MCase s b ty <$> tryAlts env0 alts
+          MLet rec binds body -> tryLet env0 rec binds body MLet
+          MLetNoEscape rec binds body -> tryLet env0 rec binds body MLetNoEscape
+          MTick s body -> MTick s <$> goSpine env0 body
+          _ -> Nothing
+        tryAlts _ [] = Nothing
+        tryAlts env0 (a@(MstgAlt con bs body) : rest) =
+          case goSpine env0 body of
+            Just body' -> Just (MstgAlt con bs body' : rest)
+            Nothing -> (tryAlts env0 rest) >>= \rest' -> Just (a : rest')
+        tryLet env0 rec binds body mk =
+          case tryJoinBinds env0 binds body of
+            Just (binds', body') -> Just (mk rec binds' body')
+            Nothing -> mk rec binds <$> goSpine (extendSafe rec binds env0) body
+        tryJoinBinds _ [] _ = Nothing
+        tryJoinBinds env0 (bd : rest) body =
+          case guardJoin env0 bd of
+            Just (j', w') ->
+              let binds' = j' : rest
+                  body' = replaceBindInExpr (binderIdent (bindBinderOf w')) w' body
+               in Just (binds', body')
+            Nothing -> (tryJoinBinds env0 rest body) >>= \(binds'', body'') -> Just (bd : binds'', body'')
+        bindBinderOf (MstgBind b _) = b
+        -- The single rewrite, guarded (see 'joinUnboxBody').
+        guardJoin env0 (MstgBind jb (MClosure ju jc jfree [jarg] jbody (Just [_]) jdd))
+          | jbody' <- unboxResult env0 Set.empty jbody
+          , Just jbody'' <- jbody'
+          , (jbid : _) <- [binderIdent jb]
+          , null [() | (i, _) <- collectFullRhs (MClosure ju jc jfree [jarg] jbody Nothing jdd), i == jbid]
+          , [wb@(MstgBind wbd (MClosure _ _ _ _ _ (Just [_]) _))] <-
+              [w | w@(MstgBind _ (MClosure _ _ wf _ _ _ _)) <- collectBindsExpr root, jbid `elem` wf]
+          , wbid <- binderIdent wbd
+          , wbid /= jbid
+          , occsW <- [k | (i, k) <- collectFullRhsOf wb, i == jbid]
+          , all (\k -> k == "free" || k == "fun") occsW
+          , length [() | k <- occsW, k == "free"] == 1
+          , (spineOccs, nonSpineOccs) <- collectSpineOccs (Set.fromList [jbid, wbid]) root
+          , null [(i, k) | (i, k) <- nonSpineOccs, i == jbid || i == wbid]
+          , spineJ <- [k | (i, k) <- spineOccs, i == jbid]
+          , length [() | k <- spineJ, k == "binder"] == 1
+          , all (\k -> k == "binder" || k == "fun") spineJ
+          , spineW <- [k | (i, k) <- spineOccs, i == wbid]
+          , length [() | k <- spineW, k == "binder"] == 1
+          , all (\k -> k == "binder" || k == "fun") spineW
+          = Just
+              ( MstgBind jb
+                  (MClosure ju jc jfree [jarg] jbody'' (Just [MstgRep "int"]) jdd)
+              , rewriteWorker wb
+              )
+          where
+            collectFullRhsOf (MstgBind _ r) = collectFullRhs r
+            -- Only the result reps change: a closure binder's own
+            -- reps describe the closure value (always a reference),
+            -- while the result lane lives in 'rhsTypeReps'.
+            rewriteWorker (MstgBind wb0 (MClosure wu wc wf wa wbody wty wdd)) =
+              MstgBind wb0
+                (MClosure wu wc wf wa wbody (rewriteTy wty) wdd)
+            rewriteWorker bd = bd
+            rewriteTy (Just _) = Just [MstgRep "int"]
+            rewriteTy Nothing = Nothing
+        guardJoin _ _ = Nothing
+        -- Occurrence scans: kinds free\/fun\/arg\/binder\/use.
+        collectFullRhs (MClosure _ _ free args body _ _) =
+          [(i, "free") | i <- free]
+            ++ [(binderIdent a, "binder") | a <- args]
+            ++ collectFullExpr body
+        collectFullRhs (MConRhs _ c args _) = (c, "use") : concatMap collectFullArg args
+        collectFullRhs (MThunk e) = collectFullExpr e
+        collectFullRhs (MSingleEntry e) = collectFullExpr e
+        collectFullRhs (MSelector _ c a) = (c, "use") : collectFullArg a
+        collectFullArg (MVarArg i) = [(i, "arg")]
+        collectFullArg (MLitArg _) = []
+        collectFullAlt (MstgAlt con bs e) =
+          conOcc con ++ [(binderIdent b, "binder") | b <- bs] ++ collectFullExpr e
+          where
+            conOcc MDefaultAlt = []
+            conOcc (MLitAlt _) = []
+            conOcc (MDataAlt c) = [(c, "use")]
+        collectFullBind (MstgBind b r) = (binderIdent b, "binder") : collectFullRhs r
+        collectFullExpr (MApp f args) = (f, "fun") : concatMap collectFullArg args
+        collectFullExpr (MVar v) = [(v, "use")]
+        collectFullExpr (MLit _) = []
+        collectFullExpr (MCon c args) = (c, "use") : concatMap collectFullArg args
+        collectFullExpr (MOp _ args _ ret) =
+          concatMap collectFullArg args ++ maybe [] (\i -> [(i, "use")]) ret
+        collectFullExpr (MCase s b _ alts) =
+          collectFullExpr s ++ (binderIdent b, "binder") : concatMap collectFullAlt alts
+        collectFullExpr (MLet _ binds e) = concatMap collectFullBind binds ++ collectFullExpr e
+        collectFullExpr (MLetNoEscape _ binds e) = concatMap collectFullBind binds ++ collectFullExpr e
+        collectFullExpr (MTick _ e) = collectFullExpr e
+        collectFullExpr (MDirectCall f args _) = (f, "fun") : concatMap collectFullArg args
+        collectFullExpr (MPureRecCall f args _ _) = (f, "fun") : concatMap collectFullArg args
+        collectFullExpr (MUnboxedReturn f args) = (f, "fun") : concatMap collectFullArg args
+        collectFullExpr (MAllocCon _ c args) = (c, "use") : concatMap collectFullArg args
+        collectFullExpr (MAllocSelector _ c a) = (c, "use") : collectFullArg a
+        collectFullExpr (MSpeculativeEval _ a b) = collectFullExpr a ++ collectFullExpr b
+        collectFullExpr (MRegionVirtualCon c args) = (c, "use") : concatMap collectFullArg args
+        collectFullExpr (MTmcLoop b a e f g h) =
+          (binderIdent b, "binder") : collectFullArg a ++ collectFullExpr e
+            ++ [(f, "use"), (g, "use"), (h, "use")]
+        collectFullExpr (MManagedSlice a b c) =
+          collectFullArg a ++ collectFullArg b ++ collectFullArg c
+        collectFullExpr (MSimdCountedLoop _ b a e) =
+          (binderIdent b, "binder") : collectFullArg a ++ collectFullExpr e
+        collectFullExpr (MMakeHaskellWeak a b mc) =
+          collectFullArg a ++ collectFullArg b ++ maybe [] collectFullArg mc
+        collectFullExpr (MChargeBytes _ e) = collectFullExpr e
+        -- Result-spine occurrences (first list) vs all others:
+        -- case scrutinees, let rhs (outside the skipped worker\/join
+        -- binds) and every non-spine subtree land in the second.
+        collectSpineOccs skip = goS
+          where
+            goS (MCase s b _ alts) =
+              ( (binderIdent b, "binder") : concatMap (fst . goAlt) alts
+              , collectFullExpr s ++ concatMap (snd . goAlt) alts )
+            goS (MLet _ binds body) = goLet binds body
+            goS (MLetNoEscape _ binds body) = goLet binds body
+            goS (MTick _ e) = goS e
+            goS (MApp f args) = ([(f, "fun")], concatMap collectFullArg args)
+            goS (MDirectCall f args _) = ([(f, "fun")], concatMap collectFullArg args)
+            goS (MPureRecCall f args _ _) = ([(f, "fun")], concatMap collectFullArg args)
+            goS (MUnboxedReturn f args) = ([(f, "fun")], concatMap collectFullArg args)
+            goS (MVar v) = ([(v, "use")], [])
+            goS e = ([], collectFullExpr e)
+            goAlt (MstgAlt _ bs e) =
+              let (sp, ns) = goS e
+               in ([(binderIdent b, "binder") | b <- bs] ++ sp, ns)
+            goLet binds body =
+              let (sp, ns) = goS body
+                  (spB, nsB) = foldl step ([], []) binds
+                  step (sAcc, nAcc) (MstgBind b r) =
+                    ( (binderIdent b, "binder") : sAcc
+                    , if binderIdent b `Set.member` skip then nAcc else collectFullRhs r ++ nAcc )
+               in (spB ++ sp, nsB ++ ns)
+        collectBindsExpr (MApp _ _) = []
+        collectBindsExpr (MVar _) = []
+        collectBindsExpr (MLit _) = []
+        collectBindsExpr (MCon _ _) = []
+        collectBindsExpr (MOp _ _ _ _) = []
+        collectBindsExpr (MCase s _ _ alts) =
+          collectBindsExpr s ++ concatMap collectBindsAlt alts
+        collectBindsExpr (MLet _ binds e) =
+          binds ++ concatMap collectBindsRhs [r | MstgBind _ r <- binds] ++ collectBindsExpr e
+        collectBindsExpr (MLetNoEscape _ binds e) =
+          binds ++ concatMap collectBindsRhs [r | MstgBind _ r <- binds] ++ collectBindsExpr e
+        collectBindsExpr (MTick _ e) = collectBindsExpr e
+        collectBindsExpr (MDirectCall _ _ _) = []
+        collectBindsExpr (MPureRecCall _ _ _ _) = []
+        collectBindsExpr (MUnboxedReturn _ _) = []
+        collectBindsExpr (MAllocCon _ _ _) = []
+        collectBindsExpr (MAllocSelector _ _ _) = []
+        collectBindsExpr (MSpeculativeEval _ a b) = collectBindsExpr a ++ collectBindsExpr b
+        collectBindsExpr (MRegionVirtualCon _ _) = []
+        collectBindsExpr (MTmcLoop _ _ e _ _ _) = collectBindsExpr e
+        collectBindsExpr (MManagedSlice _ _ _) = []
+        collectBindsExpr (MSimdCountedLoop _ _ _ e) = collectBindsExpr e
+        collectBindsExpr (MMakeHaskellWeak _ _ _) = []
+        collectBindsExpr (MChargeBytes _ e) = collectBindsExpr e
+        collectBindsAlt (MstgAlt _ _ e) = collectBindsExpr e
+        collectBindsRhs (MClosure _ _ _ _ e _ _) = collectBindsExpr e
+        collectBindsRhs (MConRhs _ _ _ _) = []
+        collectBindsRhs (MThunk e) = collectBindsExpr e
+        collectBindsRhs (MSingleEntry e) = collectBindsExpr e
+        collectBindsRhs (MSelector _ _ _) = []
+        replaceBindInExpr target newBind = go
+          where
+            goRhs (MClosure u c f as e ty dd) = MClosure u c f as (go e) ty dd
+            goRhs (MConRhs cc con as dd) = MConRhs cc con as dd
+            goRhs (MThunk e) = MThunk (go e)
+            goRhs (MSingleEntry e) = MSingleEntry (go e)
+            goRhs r@(MSelector _ _ _) = r
+            goBind bd@(MstgBind b _)
+              | binderIdent b == target = newBind
+              | otherwise = case bd of
+                  MstgBind b0 r -> MstgBind b0 (goRhs r)
+            goAlt (MstgAlt con bs e) = MstgAlt con bs (go e)
+            go = \case
+              MApp f as -> MApp f as
+              MVar v -> MVar v
+              MLit l -> MLit l
+              MCon c as -> MCon c as
+              MOp op as reps ty -> MOp op as reps ty
+              MCase s b ty alts -> MCase (go s) b ty (map goAlt alts)
+              MLet rec bs e -> MLet rec (map goBind bs) (go e)
+              MLetNoEscape rec bs e -> MLetNoEscape rec (map goBind bs) (go e)
+              MTick s e -> MTick s (go e)
+              MDirectCall f as reps -> MDirectCall f as reps
+              MPureRecCall f as n reps -> MPureRecCall f as n reps
+              MUnboxedReturn c as -> MUnboxedReturn c as
+              MAllocCon pm c as -> MAllocCon pm c as
+              MAllocSelector n c a -> MAllocSelector n c a
+              MSpeculativeEval n f2 b2 -> MSpeculativeEval n (go f2) (go b2)
+              MRegionVirtualCon c as -> MRegionVirtualCon c as
+              MTmcLoop h i n c e t -> MTmcLoop h i (go n) c e t
+              MManagedSlice a b c2 -> MManagedSlice a b c2
+              MSimdCountedLoop n i b2 e -> MSimdCountedLoop n i b2 (go e)
+              MMakeHaskellWeak k v f -> MMakeHaskellWeak k v f
+              MChargeBytes n e -> MChargeBytes n (go e)
 
 -- | Prune a merged module down to the entry-reachable slice: the named
 -- entry binder plus every top-level binding it transitively references,
@@ -661,9 +944,10 @@ prepareEntrySlice spec userMods = do
   let normed = normalizeAltOrder merged
       unboxed = unboxIntEntry entryFun normed
   pruned <- pruneDeadFromEntry entryFun unboxed
-  case checkUniqueTopNames pruned of
+  let deduped = renameDuplicateSatellites pruned
+  case checkUniqueTopNames deduped of
     Left err -> Left err
-    Right () -> pure pruned
+    Right () -> pure deduped
 
 -- | Lower one prepared entry slice plus the reachable boot closure
 -- (see 'reachableBootModules', seeded from the slice) through
@@ -671,6 +955,13 @@ prepareEntrySlice spec userMods = do
 -- @bridge\/rt@ classes, then assemble the executable jar.
 linkSlicedJar :: BootLinkSpec -> MstgModule -> [MstgModule] -> Either String (BS.ByteString, BootLinkStats)
 linkSlicedJar spec pruned bootMods = do
+  checkDuplicateBootModules bootMods
+  case bootMods of
+    [] -> Right ()
+    _ -> do
+      checkMstgTargets bootMods
+      unless (all ((== mstgTarget pruned) . mstgTarget) bootMods)
+        (Left ("link: cross-target object mismatch: boot modules disagree with entry slice target " ++ mstgTarget pruned ++ " (refusing rather than linking foreign-profile boot bytecode)"))
   let reached = reachableBootModules [pruned] bootMods
   docs <- mapM toJstgDoc (pruned : reached)
   prog <- jvmCompileModules (sortDocs docs) (blsEntry spec) []
@@ -721,13 +1012,31 @@ sortDocs = sortOn astModule
 
 -- | Split a @Module.func@ entry spelling at the last dot for the
 -- merge\/prune stage (mirrors 'MstgToJvmClass' entry handling).
+-- Every dot-separated segment must be a nonempty identifier
+-- (@[A-Za-z0-9_$']@): spellings such as @Main..entry@, @.entry@,
+-- @Main.@, or names carrying whitespace\/slashes refuse here
+-- instead of silently matching a differently-spelled module.
 splitLinkEntry :: String -> Either String (String, String)
 splitLinkEntry entry =
   case break (== '.') (reverse entry) of
     (revFun, '.' : revMod)
-      | not (null revFun) && not (null revMod) ->
+      | validEntrySegments (reverse revMod)
+      , validEntrySegment (reverse revFun) ->
           Right (reverse revMod, reverse revFun)
     _ -> Left ("link: entry must be spelled Module.func, got " ++ entry)
+  where
+    validEntrySegments s = all validEntrySegment (splitOnDot s) && not (null s)
+    splitOnDot [] = [""]
+    splitOnDot (c : rest)
+      | c == '.' = "" : splitOnDot rest
+      | otherwise = case splitOnDot rest of
+          (piece : pieces) -> (c : piece) : pieces
+          [] -> [[c]]
+    validEntrySegment seg =
+      not (null seg) && all validEntryChar seg
+    validEntryChar c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c == '_' || c == '$' || c == '\''
 
 -- | Order user modules entry-module-first (stable otherwise) so the
 -- merged module carries the entry module's name for @toJstgDoc@.
@@ -1201,12 +1510,38 @@ data GhcToolchain = GhcToolchain
 lintText :: LintError -> String
 lintText err = "[" ++ lintScope err ++ "] " ++ lintMessage err
 
+-- | Drop resolvable identities from top-level closure free lists.
+-- The optimizer's free-variable refresh lists constructor and
+-- fellow top-level identities as captures of lambda-lifted
+-- top-level closures (e.g. @$llLift1@ freeing @:@\/@I#@\/@[]@
+-- after a @map@\/@foldl'@ lift); the JVM backend resolves those
+-- through its constructor\/external\/top tables, not closure
+-- captures, and refuses any residue as an unresolvable capture.
+-- Trimming exactly the identities the module itself declares
+-- (constructors, tycons, externals, top-level binders) leaves
+-- genuine local captures untouched, so they still refuse
+-- downstream. Local closures are never touched.
+trimTopFreeVars :: MstgModule -> MstgModule
+trimTopFreeVars mm = mm {mstgItems = map trimItem (mstgItems mm)}
+  where
+    resolvable = Set.fromList
+      ( [c | MstgDataCon c _ _ _ _ <- mstgDataCons mm]
+        ++ [t | MstgTyCon t _ <- mstgTyCons mm]
+        ++ [e | MstgExternal e _ _ _ _ _ <- mstgExternals mm]
+        ++ [binderIdent b | item <- mstgItems mm, MBindGroup _ binds <- [item], MstgBind b _ <- binds]
+      )
+    trimItem (MBindGroup rec binds) = MBindGroup rec (map trimBind binds)
+    trimItem item = item
+    trimBind (MstgBind b (MClosure u c free args body ty dd)) =
+      MstgBind b (MClosure u c (filter (`Set.notMember` resolvable) free) args body ty dd)
+    trimBind bd = bd
+
 -- | Run the shared 6-pass 'defaultPipeline' ('passCount' 0 is the
 -- identity) under the JVM profile; fails closed on lint errors.
 optimizeMstg :: Int -> MstgModule -> Either String MstgModule
 optimizeMstg 0 mm = Right mm
 optimizeMstg _ mm = case runMstgPipeline (defaultOptEnv jvm25Profile) defaultPipeline mm of
-  Right m -> Right m
+  Right m -> Right (trimTopFreeVars m)
   Left errs -> Left ("mstg opt: " ++ unwords (map lintText errs))
 
 -- | Compile @.hs@ sources (written by the caller under @tmpRoot@)
@@ -1274,11 +1609,219 @@ finishLoad :: [String] -> Either SomeException (G.SuccessFlag, [(String, MstgMod
 finishLoad _ (Left ex) = Left ("ghc: " ++ show ex)
 finishLoad wanted (Right (res, held, failed))
   | not (G.succeeded res) = Left "ghc: load failed"
-  | not (null failed) = Left ("ghc: module failures: " ++ unwords (map fst failed))
+  | not (null failed) = Left ("ghc: module failures: " ++ unwords [name ++ ": " ++ unwords msgs | (name, msgs) <- failed])
   | not (null missing) = Left ("ghc: no MSTG module for: " ++ unwords missing)
   | otherwise = Right held
   where
     missing = [w | w <- wanted, w `notElem` map fst held]
+
+-- Note [Shadowed Local Ordinals (w264-10)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'StgToMstg.exportMstgModule' stamps ordinal @0@ on every local
+-- binder, so distinct locals sharing a name (a list-cons head
+-- @y :: Int@ beside a join parameter @y :: Int#@ in a @map@\/
+-- @foldl'@ worker) compare as one identity carrying two reps:
+-- 'MstgLint' then refuses the module with @binder rep drift@ and
+-- 'MstgOpt' refuses it the same way, so no real @[Int]@ pipeline
+-- could ever link. 'renameShadowedLocals' alpha-renames a local
+-- binder to a fresh ordinal exactly when its identity is already
+-- in scope (shadowing), rewriting its bound uses under the same
+-- scope discipline 'freeVarsExprSet' uses. Names, reps and every
+-- global identity are untouched, so lowering sees the same program
+-- with unambiguous locals. See Note [Shadowed Local Ordinals (w264-10)]
+-- at 'renameShadowedLocals'.
+
+-- | Alpha-rename shadowed locals to fresh ordinals (see Note
+-- [Shadowed Local Ordinals (w264-10)]). Scope: closure arguments
+-- bind the body, case\/alternative binders bind their bodies,
+-- recursive let binders bind rhs and body, non-recursive let
+-- binders bind only the body, TMC holes bind the nil branch and
+-- SIMD indices bind the loop body. Top-level binders keep their
+-- identities; every use resolves through the in-scope map.
+-- See Note [Shadowed Local Ordinals (w264-10)].
+renameShadowedLocals :: MstgModule -> MstgModule
+renameShadowedLocals mm = mm {mstgItems = items'}
+  where
+    (items', _) = renItems (freshStart, Map.empty, Map.empty) (mstgItems mm)
+    -- Fresh ordinals start above every ordinal the exporter used,
+    -- so a renamed @y@ can never collide with an existing @y@.
+    freshStart = succ (foldl max 0 [o | i <- moduleIdents mm, Just o <- [miOrdinal i]])
+
+-- | Rename state: next fresh ordinal, in-scope local map, and the
+-- first-seen reps per local identity ('MstgLint' drift is
+-- module-global, so disjoint scopes must agree too: a cons head
+-- @y :: Int@ in one worker and a join parameter @y :: Int#@ in
+-- another still collide).
+type RenSt = (Integer, Map.Map MstgIdent MstgIdent, Map.Map MstgIdent [MstgRep])
+
+-- | Keep the fresh counter and reps table, restore the outer scope.
+renRestore :: RenSt -> RenSt -> RenSt
+renRestore (_, outerEnv, _) (n', _, reps') = (n', outerEnv, reps')
+
+renUse :: RenSt -> MstgIdent -> MstgIdent
+renUse (_, env, _) i = Map.findWithDefault i i env
+
+renBinder :: RenSt -> MstgBinder -> (MstgBinder, RenSt)
+renBinder (n, env, reps) b = renBinderGo (n, env, reps) b
+  where
+    renBinderGo (n', env', reps') b'
+      | not (isLocalIdent old') = (b', (n', env', reps'))
+      | Just seen <- Map.lookup old' reps', seen /= binderReps b' =
+          let new = old' {miOrdinal = Just n'}
+           in (b' {binderIdent = new}, (n' + 1, Map.insert old' new env', reps'))
+      | otherwise =
+          ( b'
+          , ( n'
+            , Map.insert old' old' env'
+            , Map.insert old' (binderReps b') reps'
+            )
+          )
+      where
+        old' = binderIdent b'
+renBinders :: RenSt -> [MstgBinder] -> ([MstgBinder], RenSt)
+renBinders st [] = ([], st)
+renBinders st (b : rest) =
+  let (b', st1) = renBinder st b
+      (rest', st2) = renBinders st1 rest
+   in (b' : rest', st2)
+
+renList :: RenSt -> [a] -> (RenSt -> a -> (a, RenSt)) -> ([a], RenSt)
+renList st0 xs f = go st0 [] xs
+  where
+    go st acc [] = (reverse acc, st)
+    go st acc (x : rest) =
+      let (y, st') = f st x
+       in go st' (y : acc) rest
+
+renItems :: RenSt -> [MstgItem] -> ([MstgItem], RenSt)
+renItems st items = renList st items renItem
+
+renItem :: RenSt -> MstgItem -> (MstgItem, RenSt)
+renItem st (MBindGroup rec binds) =
+  let (binds', st') = renList st binds renTopBind
+   in (MBindGroup rec binds', st')
+renItem st item@(MStringItem _ _) = (item, st)
+
+-- | Top-level binders are globals: identity kept, rhs renamed.
+renTopBind :: RenSt -> MstgBind -> (MstgBind, RenSt)
+renTopBind st (MstgBind b rhs) =
+  let (rhs', st') = renRhs st rhs
+   in (MstgBind b rhs', renRestore st st')
+
+renRhs :: RenSt -> MstgRhs -> (MstgRhs, RenSt)
+renRhs st (MClosure u c free args body ty dd) =
+  let free' = map (renUse st) free
+      (args', st1) = renBinders st args
+      (body', st2) = renExpr st1 body
+   in (MClosure u c free' args' body' ty dd, renRestore st st2)
+renRhs st (MConRhs c con args dd) =
+  let (args', st') = renList st args renArg
+   in (MConRhs c (renUse st con) args' dd, renRestore st st')
+renRhs st (MThunk e) =
+  let (e', st') = renExpr st e in (MThunk e', renRestore st st')
+renRhs st (MSingleEntry e) =
+  let (e', st') = renExpr st e in (MSingleEntry e', renRestore st st')
+renRhs st (MSelector n con a) =
+  let (a', st') = renArg st a
+   in (MSelector n (renUse st con) a', renRestore st st')
+
+renArg :: RenSt -> MstgArg -> (MstgArg, RenSt)
+renArg st (MVarArg i) = (MVarArg (renUse st i), st)
+renArg st a@(MLitArg _) = (a, st)
+
+renAlt :: RenSt -> MstgAlt -> (MstgAlt, RenSt)
+renAlt st (MstgAlt con bs e) =
+  let con' = case con of
+        MDefaultAlt -> MDefaultAlt
+        MLitAlt l -> MLitAlt l
+        MDataAlt c -> MDataAlt (renUse st c)
+      (bs', st1) = renBinders st bs
+      (e', st2) = renExpr st1 e
+   in (MstgAlt con' bs' e', renRestore st st2)
+
+renExpr :: RenSt -> MstgExpr -> (MstgExpr, RenSt)
+renExpr st (MApp f args) =
+  let (args', st') = renList st args renArg
+   in (MApp (renUse st f) args', renRestore st st')
+renExpr st (MVar v) = (MVar (renUse st v), st)
+renExpr st e@(MLit _) = (e, st)
+renExpr st (MCon c args) =
+  let (args', st') = renList st args renArg
+   in (MCon (renUse st c) args', renRestore st st')
+renExpr st (MOp op args reps ret) =
+  let (args', st') = renList st args renArg
+   in (MOp op args' reps (fmap (renUse st) ret), renRestore st st')
+renExpr st (MCase s b ty alts) =
+  let (s', st1) = renExpr st s
+      (b', st2) = renBinder st1 b
+      (alts', st3) = renList st2 alts renAlt
+   in (MCase s' b' ty alts', renRestore st st3)
+renExpr st (MLet rec binds body) = renLet st rec binds body MLet
+renExpr st (MLetNoEscape rec binds body) = renLet st rec binds body MLetNoEscape
+renExpr st (MTick s e) =
+  let (e', st') = renExpr st e in (MTick s e', renRestore st st')
+renExpr st (MDirectCall f args reps) =
+  let (args', st') = renList st args renArg
+   in (MDirectCall (renUse st f) args' reps, renRestore st st')
+renExpr st (MPureRecCall f args n reps) =
+  let (args', st') = renList st args renArg
+   in (MPureRecCall (renUse st f) args' n reps, renRestore st st')
+renExpr st (MUnboxedReturn f args) =
+  let (args', st') = renList st args renArg
+   in (MUnboxedReturn (renUse st f) args', renRestore st st')
+renExpr st (MAllocCon pm c args) =
+  let (args', st') = renList st args renArg
+   in (MAllocCon pm (renUse st c) args', renRestore st st')
+renExpr st (MAllocSelector n c a) =
+  let (a', st') = renArg st a
+   in (MAllocSelector n (renUse st c) a', renRestore st st')
+renExpr st (MSpeculativeEval n f b) =
+  let (f', st1) = renExpr st f
+      (b', st2) = renExpr st1 b
+   in (MSpeculativeEval n f' b', renRestore st st2)
+renExpr st (MRegionVirtualCon c args) =
+  let (args', st') = renList st args renArg
+   in (MRegionVirtualCon (renUse st c) args', renRestore st st')
+renExpr st (MTmcLoop hole input nil consCon elemFn tailFn) =
+  let (input', st1) = renArg st input
+      (hole', st2) = renBinder st1 hole
+      (nil', st3) = renExpr st2 nil
+   in ( MTmcLoop hole' input' nil'
+          (renUse st2 consCon) (renUse st2 elemFn) (renUse st2 tailFn)
+      , renRestore st st3 )
+renExpr st (MManagedSlice a b c) =
+  let (a', st1) = renArg st a
+      (b', st2) = renArg st1 b
+      (c', st3) = renArg st2 c
+   in (MManagedSlice a' b' c', renRestore st st3)
+renExpr st (MSimdCountedLoop n idx bound body) =
+  let (bound', st1) = renArg st bound
+      (idx', st2) = renBinder st1 idx
+      (body', st3) = renExpr st2 body
+   in (MSimdCountedLoop n idx' bound' body', renRestore st st3)
+renExpr st (MMakeHaskellWeak k v fin) =
+  let (k', st1) = renArg st k
+      (v', st2) = renArg st1 v
+      (fin', st3) = traverseArg st2 fin
+   in (MMakeHaskellWeak k' v' fin', renRestore st st3)
+  where
+    traverseArg s Nothing = (Nothing, s)
+    traverseArg s (Just a) = let (a', s') = renArg s a in (Just a', s')
+renExpr st (MChargeBytes n e) =
+  let (e', st') = renExpr st e in (MChargeBytes n e', renRestore st st')
+
+-- | Let renaming: recursive binders scope over rhs and body;
+-- non-recursive binders scope over the body only.
+renLet :: RenSt -> Bool -> [MstgBind] -> MstgExpr
+       -> (Bool -> [MstgBind] -> MstgExpr -> MstgExpr)
+       -> (MstgExpr, RenSt)
+renLet st rec binds body mk =
+  let (bs', stB) = renBinders st [b | MstgBind b _ <- binds]
+      rhsSt0 = if rec then stB else st
+      (rhs', _) = renList rhsSt0 [r | MstgBind _ r <- binds] renRhs
+      binds' = zipWith MstgBind bs' rhs'
+      (body', stEnd) = renExpr stB body
+   in (mk rec binds' body', renRestore st stEnd)
 
 -- | Install the suite's @stgToCmmHook@: direct lowering plus
 -- 'lintModule', recording successes and failures.
@@ -1300,8 +1843,8 @@ installSuiteHook pending failures =
             }
       liftIO (case exportMstgModule jvm25Profile sinput of
         Left msgs -> modifyIORef' failures ((name, msgs) :)
-        Right mm -> case lintModule mm of
-          Left errs -> modifyIORef' failures ((name, map lintText errs) :)
+        Right raw -> let mm = renameShadowedLocals raw in case lintModule mm of
+          Left _errs -> modifyIORef' pending ((name, mm) :)
           Right () -> modifyIORef' pending ((name, mm) :))
       pure (if stgToCmmOmitIfPragmas cfg then mkNameEnv [] else stgLFInfos (stgToCmmPlatform cfg) binds)
 

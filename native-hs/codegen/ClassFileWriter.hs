@@ -589,7 +589,7 @@ checkOp ctx maxLocals op = case op of
   FGetField o n d -> refTripleField ctx o n d
   FPutField o n d -> refTripleField ctx o n d
   FCheckCast cls ->
-    if null cls then Left (ctx ++ ": empty checkcast class") else Right ()
+    if validClassToken cls then Right () else Left (ctx ++ ": malformed checkcast class: " ++ cls)
   FArrayLoad -> Right ()
   FArrayLoadLong -> Right ()
   FArrayLoadInt -> Right ()
@@ -597,7 +597,7 @@ checkOp ctx maxLocals op = case op of
   FArrayStoreLong -> Right ()
   FArrayStoreByte -> Right ()
   FNew cls ->
-    if null cls then Left (ctx ++ ": empty new class") else Right ()
+    if validClassToken cls then Right () else Left (ctx ++ ": malformed new class: " ++ cls)
   FNewWordArray count -> arrayCount ctx count
   FNewRefArray count -> arrayCount ctx count
   FNewByteArray count -> arrayCount ctx count
@@ -740,11 +740,33 @@ parseMethodDesc desc0 = case desc0 of
         Right (typ : typs, rest2)
       Nothing -> Left (bad s)
 
+-- | A class token in @new@\/@checkcast@ or reference-owner position:
+-- either a complete field descriptor (@[J@, @[Lghcjvm/rts/Info;@,
+-- @Lghcjvm/rts/Info;@) or an internal binary name in slash or
+-- dotted spelling with nonempty identifier segments. Anything
+-- else (whitespace, empty segments, stray punctuation) refuses
+-- here instead of emitting an unloadable constant-pool entry.
+validClassToken :: String -> Bool
+validClassToken tok =
+  case parseFieldType tok of
+    Just (_, "") -> True
+    _ -> validInternalName tok || validDottedName tok
+  where
+    validInternalName name = validDescriptorClass name
+    validDottedName name =
+      not (null name)
+        && not (edgeSlash name)
+        && all validSegment (splitOn '.' name)
+        && '.' `elem` name
+    validSegment seg = not (null seg) && all validLabelChar seg
+
 -- | A field reference carries a well-formed field descriptor.
 refTripleField :: String -> String -> String -> String -> Either String ()
 refTripleField ctx owner name desc
   | null owner || null name || null desc =
       Left (ctx ++ ": empty owner/name/descriptor")
+  | not (validClassToken owner) =
+      Left (ctx ++ ": malformed owner class: " ++ owner)
   | otherwise = case parseFieldDesc desc of
       Left why -> Left (ctx ++ ": " ++ why)
       Right _ -> Right ()
@@ -754,6 +776,8 @@ refTripleMethod :: String -> String -> String -> String -> Either String ()
 refTripleMethod ctx owner name desc
   | null owner || null name || null desc =
       Left (ctx ++ ": empty owner/name/descriptor")
+  | not (validClassToken owner) =
+      Left (ctx ++ ": malformed owner class: " ++ owner)
   | otherwise = case parseMethodDesc desc of
       Left why -> Left (ctx ++ ": " ++ why)
       Right _ -> Right ()
