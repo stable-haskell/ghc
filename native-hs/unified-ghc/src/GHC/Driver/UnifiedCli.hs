@@ -38,7 +38,7 @@ import Control.Exception (IOException, evaluate, try)
 import Control.Monad (replicateM)
 import Data.Char (digitToInt, isDigit, isSpace, toLower)
 import Data.Either (isLeft)
-import Data.List (isPrefixOf, isSuffixOf, sort)
+import Data.List (foldl', isPrefixOf, isSuffixOf, sort)
 import GHC.Driver.UnifiedFlags
   ( emptyUnifiedFlags
   , parseUnifiedFlags
