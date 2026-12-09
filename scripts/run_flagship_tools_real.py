@@ -56,6 +56,18 @@ the Wave 1 flagship matrix (``alex``/``happy``/``hscolour`` across
 every variant in ``VARIANTS`` is built. ``stock``/``stock-stable-ghc``
 pins and commands are unchanged by selection.
 
+``--ingest-into <status.json>`` merges the receipt's ``BUILT`` /
+``PREBUILT_VERIFIED`` records into ``docs/reports/
+flagship-apps-status.json`` with provenance checks (exact real binary
+SHA-256, executed CLI probe output, canonical variant key; any
+synthetic/mock pass is refused fail-closed). Sibling apps and variants
+are preserved; probe/``apps`` content is never rewritten.
+``--render-dashboard`` re-renders the FLAGSHIP-DASHBOARD artifacts
+after a successful ingest. ``--dispatch-linux-9`` stages the drivers
+plus tarball pins onto ``x86_64-linux-9`` via ``scripts/remote_ssh.sh
+--rsync``, runs ``--check --host x86_64-linux-9`` there, fetches the
+remote receipt back, and ingests it when ``--ingest-into`` is given.
+
 The Nix store root honors ``NIX_STORE_DIR`` (default ``/nix/store``)
 so Linux-9 discovery never depends on hardcoded macOS paths.
 ``hscolour`` is a pinned offline source (``hscolour-1.25`` in
@@ -96,6 +108,18 @@ from compiler_variants import VARIANT_BY_KEY  # noqa: E402
 DEFAULT_RECEIPT = ROOT / "docs" / "reports" / "flagship-tools-real-receipt.json"
 PINS_FILE = ROOT / "nix" / "hackage-tarballs.nix"
 ORACLE_MANIFEST = ROOT / "artifacts" / "native-ghc" / "manifest.json"
+DEFAULT_STATUS = ROOT / "docs" / "reports" / "flagship-apps-status.json"
+DASHBOARD_SCRIPT = ROOT / "scripts" / "render_flagship_dashboard.py"
+REMOTE_SSH = ROOT / "scripts" / "remote_ssh.sh"
+REMOTE_STAGE_DIR = "/tmp/flagship-tools-remote"
+
+#: Markers that disqualify an ingest candidate as synthetic (never merged
+#: into ``flagship-apps-status.json``). The scan runs over the candidate
+#: entry's JSON; any hit fails the entry closed.
+_SYNTHETIC_RE = re.compile(
+    r"mock|synthetic|fake|stub|simulat|fabricat|placeholder|dummy|"
+    r"prebaked|hard-?coded-output",
+    re.IGNORECASE)
 
 #: Variants in scope for this slice (canonical keys from
 #: ``scripts/compiler_variants.py``). ``stock``/``stock-stable-ghc``
@@ -1808,6 +1832,377 @@ def validate_receipt(doc: dict) -> list[str]:
     return problems
 
 
+def _refuse_synthetic_candidate(tname: str, variant: str,
+                                payload: dict) -> str | None:
+    """Refuse a synthetic/mock ingest candidate (fail closed).
+
+    Returns a refusal reason when the candidate's JSON carries a
+    synthetic marker (``mock``/``synthetic``/``fake``/``stub``/...) or
+    when its binary identity is not an exact 64-hex SHA-256; ``None``
+    means the candidate passes this gate (deeper provenance checks
+    still apply in ``build_ingest_entries``).
+    """
+    try:
+        blob = json.dumps(payload, sort_keys=True)
+    except (TypeError, ValueError):
+        return "candidate not JSON-serializable; refused"
+    hit = _SYNTHETIC_RE.search(blob)
+    if hit:
+        return (f"synthetic marker {hit.group(0)!r} in candidate; "
+                "mock/synthetic passes are never ingested")
+    return None
+
+
+def _cli_probe_evidence(tname: str, rec: dict,
+                        entry_functional: dict | None = None
+                        ) -> tuple[str | None, str]:
+    """Extract executed-CLI probe evidence from a tool variant record.
+
+    Returns ``(binary_sha256, probe_summary)``; ``binary_sha256`` is
+    ``None`` when the record names no real executed binary. A record
+    counts as CLI-probed only when a real binary ran end to end: for
+    ``alex``/``happy`` that is ``tests.total > 0`` with every produced
+    ``*.bin`` program exiting 0 (``cases`` carry per-program
+    ``stdout_sha256``); for ``hscolour``/``ShellCheck`` it is a live
+    ``functional`` check (``--version`` plus a rendered/corpus run).
+    Shared-binary records (``PREBUILT_VERIFIED`` with
+    ``functional_ref``) carry no per-variant evidence, so the entry-level
+    ``functional`` check (``entry_functional``) is accepted as fallback.
+    """
+    binary_sha: str | None = None
+    binary = rec.get("binary") if isinstance(rec, dict) else None
+    if isinstance(binary, dict) and isinstance(
+            binary.get("sha256"), str):
+        binary_sha = binary["sha256"]
+    functional = rec.get("functional") if isinstance(rec, dict) else None
+    if not isinstance(functional, dict):
+        functional = entry_functional
+    if isinstance(functional, dict):
+        for key in ("binary_sha256",):
+            val = functional.get(key)
+            if isinstance(val, str) and re.fullmatch(r"[0-9a-f]{64}", val):
+                binary_sha = val
+        version = str(functional.get("version", ""))
+        if tname == "hscolour":
+            render = str(functional.get("render_sha256", ""))
+            if (version and "HsColour" in version
+                    and re.fullmatch(r"[0-9a-f]{64}", render)
+                    and int(functional.get("render_bytes") or 0) > 0):
+                return binary_sha, f"hscolour {version.splitlines()[0][:80]}"
+        elif tname == "ShellCheck":
+            total = int(functional.get("total") or 0)
+            failed = int(functional.get("failed") or 0)
+            if (version and "0.11.0" in version and total > 0
+                    and failed == 0):
+                return (binary_sha,
+                        f"shellcheck {version.splitlines()[0][:80]} "
+                        f"corpus={total}")
+        else:
+            if version:
+                return binary_sha, version.splitlines()[0][:80]
+    tests = rec.get("tests") if isinstance(rec, dict) else None
+    if isinstance(tests, dict):
+        total = int(tests.get("total") or 0)
+        failed = int(tests.get("failed") or 0)
+        passed = int(tests.get("passed") or 0)
+        cases = tests.get("cases") if isinstance(
+            tests.get("cases"), list) else []
+        if (total > 0 and failed == 0 and passed == total and cases
+                and all(isinstance(c, dict)
+                        and c.get("exit_code") == 0
+                        and not c.get("timed_out")
+                        and re.fullmatch(r"[0-9a-f]{64}",
+                                         str(c.get("stdout_sha256", "")))
+                        for c in cases)):
+            return binary_sha, f"upstream-suite {passed}/{total} exit 0"
+    return None, ""
+
+
+def build_ingest_entries(doc: dict) -> tuple[dict, list[str]]:
+    """Provenance-checked ingest candidates from a tools receipt.
+
+    Only ``BUILT``/``PREBUILT_VERIFIED`` records become candidates, and
+    only when they name (1) an exact real binary SHA-256, (2) executed
+    CLI probe output (upstream suite exit 0 or live ``--version`` +
+    functional check), and (3) a canonical ``compiler_variants.py``
+    variant key. Anything synthetic, unprobed, hash-malformed, or
+    off-key is refused fail-closed. Returns ``({app: {variant:
+    entry}}``, ``problems``); an empty map with problems means nothing
+    is ingestible.
+    """
+    problems: list[str] = []
+    if not isinstance(doc, dict):
+        return {}, ["receipt is not an object"]
+    if doc.get("tool") != TOOL:
+        return {}, [f"ingest refused: tool drift: {doc.get('tool')!r}"]
+    if doc.get("schema") != SCHEMA:
+        return {}, [f"ingest refused: schema drift: {doc.get('schema')!r}"]
+    # Note [legacy host-absent receipts]: receipts written before the
+    # ``--host`` schema addition carry no host identity. They are
+    # ingestible only when ``overall == "pass"`` (i.e. ``validate_receipt``
+    # passed at write time) and their entries record ``host: None``
+    # with a ``legacy-no-host`` marker — a host is never invented, so a
+    # Linux-9 run can never be mislabeled ``local`` or vice versa. Any
+    # *present but unknown* host is still refused fail-closed.
+    host = doc.get("host") if isinstance(doc.get("host"), dict) else {}
+    host_name: str | None = _normalize_host(str(host.get("name", "")))
+    legacy_no_host = False
+    if host.get("name") is None:
+        if doc.get("overall") != "pass":
+            return {}, ["ingest refused: host-absent receipt without "
+                        "overall pass"]
+        host_name = None
+        legacy_no_host = True
+    elif host_name not in KNOWN_HOSTS:
+        return {}, [f"ingest refused: unknown host "
+                    f"{host.get('name')!r}"]
+    entries: dict[str, dict[str, dict]] = {}
+    tools = doc.get("tools")
+    if not isinstance(tools, dict):
+        return {}, ["ingest refused: tools is not an object"]
+    for spec in TOOLS:
+        tname = spec["name"]
+        entry = tools.get(tname)
+        if not isinstance(entry, dict):
+            continue
+        variants = entry.get("variants")
+        if not isinstance(variants, dict):
+            continue
+        for variant, rec in variants.items():
+            if variant not in VARIANT_BY_KEY:
+                problems.append(f"{tname}/{variant}: ingest refused: "
+                                "unknown variant key")
+                continue
+            if not isinstance(rec, dict) or rec.get("status") not in (
+                    "BUILT", "PREBUILT_VERIFIED"):
+                continue
+            refusal = _refuse_synthetic_candidate(tname, variant, rec)
+            if refusal is not None:
+                problems.append(f"{tname}/{variant}: ingest refused: "
+                                f"{refusal}")
+                continue
+            entry_functional = entry.get("functional")
+            if not isinstance(entry_functional, dict):
+                entry_functional = None
+            binary_sha, probe = _cli_probe_evidence(
+                tname, rec, entry_functional)
+            if binary_sha is None or not probe:
+                problems.append(
+                    f"{tname}/{variant}: ingest refused: no executed "
+                    "CLI probe evidence (suite exit 0 or live "
+                    "functional check required)")
+                continue
+            if not re.fullmatch(r"[0-9a-f]{64}", binary_sha):
+                problems.append(
+                    f"{tname}/{variant}: ingest refused: malformed "
+                    "binary SHA-256")
+                continue
+            comp = rec.get("compiler") if isinstance(
+                rec.get("compiler"), dict) else {}
+            comp_path = str(comp.get("path", "")) if comp else ""
+            if comp and not comp_path.startswith(
+                    str(_store_root()).rstrip("/") + "/"):
+                problems.append(
+                    f"{tname}/{variant}: ingest refused: non-store "
+                    f"compiler (INV-FFI-004): {comp_path}")
+                continue
+            src = entry.get("source") if isinstance(
+                entry.get("source"), dict) else {}
+            build = rec.get("build") if isinstance(
+                rec.get("build"), dict) else {}
+            tests = rec.get("tests") if isinstance(
+                rec.get("tests"), dict) else {}
+            candidate: dict = {
+                "app": tname,
+                "variant": variant,
+                "status": ("BUILT+TESTED" if rec.get("status") == "BUILT"
+                           else "PREBUILT_VERIFIED"),
+                "phase": "full-upstream-build",
+                "tool": TOOL,
+                "tool_version": TOOL_VERSION,
+                "host": host_name,
+                "compiler": comp_path or None,
+                "compiler_version": (comp.get("version") if comp
+                                     else None),
+                "output_sha256": binary_sha,
+                "tarball": spec.get("tarball"),
+                "tarball_sha256": (src.get("sha256") if isinstance(
+                    src.get("sha256"), str) else None),
+                "source_provenance": src.get("provenance"),
+                "build_command": list(build.get("command", [])),
+                "build_exit": build.get("exit_code"),
+                "test_command": list(tests.get("command", [])) or None,
+                "test_exit": tests.get("exit_code"),
+                "test_passed": tests.get("passed"),
+                "test_failed": tests.get("failed"),
+                "cli_probe": probe,
+            }
+            entries.setdefault(tname, {})[variant] = candidate
+    return entries, problems
+
+
+def merge_tools_receipt_into_status(
+        doc: dict, status_path: Path = DEFAULT_STATUS) -> list[str]:
+    """Merge provenance-checked tool builds into ``flagship-apps-status.json``.
+
+    Only entries that pass ``build_ingest_entries`` (exact binary
+    SHA-256, executed CLI probe, canonical variant key, no synthetic
+    markers) reach ``full_builds[app][variant]``. Sibling variants and
+    apps outside this receipt are preserved verbatim; existing probe /
+    ``apps`` / ``ffm_boundary`` content is never rewritten. A
+    ``tools_real_ingest`` provenance record names the ingesting tool,
+    host, and overall verdict. Refusals fail closed (non-empty return)
+    and write nothing.
+    """
+    entries, problems = build_ingest_entries(doc)
+    if problems:
+        return problems
+    if not entries:
+        return ["ingest refused: receipt holds no BUILT/"
+                "PREBUILT_VERIFIED tool records"]
+    try:
+        status_doc = json.loads(status_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return [f"ingest refused: status document unreadable: {exc}"]
+    if not isinstance(status_doc, dict):
+        return ["ingest refused: status document is not an object"]
+    full = status_doc.get("full_builds")
+    if not isinstance(full, dict):
+        return ["ingest refused: status full_builds is not an object"]
+    for app, per in entries.items():
+        merged = dict(full.get(app, {}) or {})
+        merged.update(per)
+        full[app] = merged
+    status_doc["full_builds"] = full
+    host = doc.get("host") if isinstance(doc.get("host"), dict) else {}
+    legacy = host.get("name") is None
+    status_doc["tools_real_ingest"] = {
+        "tool": TOOL,
+        "tool_version": TOOL_VERSION,
+        "host": host.get("name"),
+        "legacy_no_host": legacy,
+        "overall": doc.get("overall"),
+        "apps": sorted(entries),
+    }
+    status_path.write_text(
+        json.dumps(status_doc, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8")
+    return []
+
+
+def render_dashboard() -> dict:
+    """Re-render FLAGSHIP-DASHBOARD artifacts after a successful ingest.
+
+    Runs ``scripts/render_flagship_dashboard.py --check`` argv-style in
+    its own process session with a bounded timeout; the dashboard
+    script reads ``flagship-apps-status.json`` itself, so no record
+    crosses the boundary except the exit code and tail output.
+    """
+    return _run_child([sys.executable, str(DASHBOARD_SCRIPT), "--check"],
+                      cwd=ROOT, timeout=SHORT_TIMEOUT)
+
+
+def dispatch_linux9(*, variant: str | None = None,
+                    timeout: float = 600.0) -> dict:
+    """Run the Wave 1 probe on ``x86_64-linux-9`` and fetch its receipt.
+
+    Stages the two driver scripts plus the tarball pins into
+    ``/tmp/flagship-tools-remote`` on the builder via
+    ``scripts/remote_ssh.sh --rsync`` (incremental, never a full
+    tarball), runs ``--check --host x86_64-linux-9`` there under a
+    bounded timeout, and fetches the remote receipt back. Returns a
+    record with the staged paths, the remote command, and the local
+    path of the fetched receipt (``None`` when the leg failed). All
+    failures are fail-closed records, never silent skips.
+    """
+    record: dict = {"host": HOST_LINUX_9, "staged": [],
+                    "remote_command": [], "fetched_receipt": None,
+                    "problems": []}
+    stage = REMOTE_STAGE_DIR
+    local_files = [
+        (ROOT / "scripts" / "run_flagship_tools_real.py",
+         f"{stage}/scripts/run_flagship_tools_real.py"),
+        (ROOT / "scripts" / "compiler_variants.py",
+         f"{stage}/scripts/compiler_variants.py"),
+        (PINS_FILE, f"{stage}/nix/hackage-tarballs.nix"),
+    ]
+    for local, _remote in local_files:
+        if not local.is_file():
+            record["problems"].append(f"stage source missing: {local}")
+            return record
+    # Note [one rsync per file]: rsync refuses a source list mixing
+    # local paths and ``host:path`` remotes (``remote file in list of
+    # local sources``), so each staged file gets its own bounded
+    # ``--rsync`` call instead of one combined argv.
+    mkdir_rec = _run_child(
+        [str(REMOTE_SSH), "--timeout", str(int(timeout)), HOST_LINUX_9,
+         "mkdir", "-p", f"{stage}/scripts", f"{stage}/nix"],
+        cwd=ROOT, timeout=timeout)
+    if mkdir_rec["exit_code"] != 0 or mkdir_rec["timed_out"]:
+        record["problems"].append("remote stage mkdir failed")
+        record["rsync_stderr_tail"] = mkdir_rec["stderr"][-500:]
+        return record
+    staged: list[str] = []
+    for local, remote in local_files:
+        rsync_rec = _run_child(
+            [str(REMOTE_SSH), "--rsync", "-az", str(local),
+             f"{HOST_LINUX_9}:{remote}"], cwd=ROOT, timeout=timeout)
+        if rsync_rec["exit_code"] != 0 or rsync_rec["timed_out"]:
+            record["rsync_failed_file"] = remote
+            record["rsync_stderr_tail"] = rsync_rec["stderr"][-500:]
+            record["problems"].append(
+                f"remote stage rsync failed for {remote}")
+            return record
+        staged.append(remote)
+    record["staged"] = staged
+    # Note [remote interpreter discovery]: the builder's non-interactive
+    # PATH has no ``python3`` (NixOS); resolve a store interpreter
+    # dynamically instead of hardcoding a store hash (INV-FFI-004).
+    py_rec = _run_child(
+        [str(REMOTE_SSH), "--timeout", str(int(timeout)), HOST_LINUX_9,
+         "ls -d /nix/store/*python3-*/bin/python3"],
+        cwd=ROOT, timeout=timeout)
+    py_cands = sorted(
+        line.strip() for line in py_rec["stdout"].splitlines()
+        if line.strip().endswith("/bin/python3"))
+    if py_rec["exit_code"] != 0 or not py_cands:
+        record["problems"].append("remote python3 discovery failed")
+        record["remote_stderr_tail"] = py_rec["stderr"][-500:]
+        return record
+    record["remote_python"] = py_cands[0]
+    remote_cmd = [str(REMOTE_SSH), "--timeout", str(int(timeout)),
+                  HOST_LINUX_9, py_cands[0],
+                  f"{stage}/scripts/run_flagship_tools_real.py",
+                  "--check", "--host", HOST_LINUX_9,
+                  "--receipt", f"{stage}/flagship-tools-real-receipt.json"]
+    if variant:
+        remote_cmd += ["--variant", variant]
+    record["remote_command"] = remote_cmd
+    run_rec = _run_child(remote_cmd, cwd=ROOT, timeout=timeout + 60.0)
+    record["remote"] = {k: run_rec[k] for k in
+                        ("command", "exit_code", "wall_seconds",
+                         "timed_out")}
+    record["remote_stdout_tail"] = run_rec["stdout"][-1000:]
+    record["remote_stderr_tail"] = run_rec["stderr"][-500:]
+    if run_rec["exit_code"] != 0 or run_rec["timed_out"]:
+        record["problems"].append("remote --check failed")
+        return record
+    fetched = Path(tempfile.gettempdir()) / (
+        "flagship-tools-real-receipt-linux-9.json")
+    fetch_rec = _run_child(
+        [str(REMOTE_SSH), "--rsync", "-az",
+         f"{HOST_LINUX_9}:{stage}/flagship-tools-real-receipt.json",
+         str(fetched)], cwd=ROOT, timeout=timeout)
+    record["fetch"] = {k: fetch_rec[k] for k in
+                       ("command", "exit_code", "wall_seconds",
+                        "timed_out")}
+    if fetch_rec["exit_code"] != 0 or fetch_rec["timed_out"]:
+        record["problems"].append("remote receipt fetch failed")
+        return record
+    record["fetched_receipt"] = str(fetched)
+    return record
+
+
 def dry_run_status(*, tarball_dir: Path | None,
                    stock_ghc: str | None, oracle_ghc: str | None,
                    host: str,
@@ -1973,12 +2368,37 @@ def main(argv: list[str] | None = None) -> int:
                          "and comma-separated (e.g. --variant wave1 or "
                          "--variant stock,ghc-ng-ncg,ghc-ng-llvm,"
                          "temurin-jar). Default: all variants.")
+    ap.add_argument("--ingest-into", default=None,
+                    help="ingest the receipt into a flagship-apps-status.json "
+                         "document with provenance checks (exact binary "
+                         "SHA-256, executed CLI probe, canonical variant "
+                         "key; synthetic/mock passes refused). With --check, "
+                         "ingests the just-written receipt; without --check, "
+                         "ingests the existing file at --receipt.")
+    ap.add_argument("--render-dashboard", action="store_true",
+                    help="re-render FLAGSHIP-DASHBOARD artifacts "
+                         "(render_flagship_dashboard.py --check) after a "
+                         "successful ingest")
+    ap.add_argument("--dispatch-linux-9", action="store_true",
+                    help="run the Wave 1 probe on x86_64-linux-9 via "
+                         "scripts/remote_ssh.sh (stage, remote --check "
+                         "--host x86_64-linux-9, fetch receipt) and ingest "
+                         "the fetched receipt when --ingest-into is given")
     args = ap.parse_args(argv)
     if args.check and args.dry_run:
         print("error: --check and --dry-run are mutually exclusive",
               file=sys.stderr)
         return 2
-    if not args.check and not args.dry_run:
+    if args.dispatch_linux_9 and args.dry_run:
+        print("error: --dispatch-linux-9 needs a live remote run, not "
+              "--dry-run", file=sys.stderr)
+        return 2
+    if args.render_dashboard and not args.ingest_into:
+        print("error: --render-dashboard requires --ingest-into",
+              file=sys.stderr)
+        return 2
+    if not args.check and not args.dry_run and not args.ingest_into \
+            and not args.dispatch_linux_9:
         ap.print_help()
         return 2
     try:
@@ -1991,6 +2411,41 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    if args.dispatch_linux_9:
+        variant_arg = ",".join(selected) if selected else "wave1"
+        dispatched = dispatch_linux9(variant=variant_arg)
+        print(json.dumps(
+            {k: v for k, v in dispatched.items() if k != "problems"},
+            indent=2, sort_keys=True, default=str))
+        for problem in dispatched.get("problems", []):
+            print(f"problem: {problem}", file=sys.stderr)
+        if dispatched.get("problems") or not dispatched.get(
+                "fetched_receipt"):
+            return 1
+        if args.ingest_into:
+            try:
+                fetched_doc = json.loads(
+                    Path(dispatched["fetched_receipt"]).read_text(
+                        encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                print(f"problem: fetched receipt unreadable: {exc}",
+                      file=sys.stderr)
+                return 1
+            ingest_problems = merge_tools_receipt_into_status(
+                fetched_doc, Path(args.ingest_into))
+            for problem in ingest_problems:
+                print(f"problem: {problem}", file=sys.stderr)
+            if ingest_problems:
+                return 1
+            print(f"ingested: {args.ingest_into}")
+            if args.render_dashboard:
+                dash = render_dashboard()
+                print(f"dashboard: exit={dash['exit_code']}")
+                if dash["exit_code"] != 0 or dash["timed_out"]:
+                    print(f"problem: dashboard render failed: "
+                          f"{dash['stderr'][-500:]}", file=sys.stderr)
+                    return 1
+        return 0
     if args.dry_run:
         plan, problems = dry_run_status(
             tarball_dir=tarball_dir, stock_ghc=args.stock_ghc,
@@ -1998,6 +2453,28 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(plan, indent=2, sort_keys=True))
         for problem in problems:
             print(f"problem: {problem}", file=sys.stderr)
+        return 0
+    if args.ingest_into and not args.check:
+        try:
+            only_doc = json.loads(
+                Path(args.receipt).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            print(f"error: receipt unreadable: {exc}", file=sys.stderr)
+            return 2
+        ingest_problems = merge_tools_receipt_into_status(
+            only_doc, Path(args.ingest_into))
+        for problem in ingest_problems:
+            print(f"problem: {problem}", file=sys.stderr)
+        if ingest_problems:
+            return 1
+        print(f"ingested: {args.ingest_into}")
+        if args.render_dashboard:
+            dash = render_dashboard()
+            print(f"dashboard: exit={dash['exit_code']}")
+            if dash["exit_code"] != 0 or dash["timed_out"]:
+                print(f"problem: dashboard render failed: "
+                      f"{dash['stderr'][-500:]}", file=sys.stderr)
+                return 1
         return 0
     with tempfile.TemporaryDirectory(
             prefix="flagship-tools-real-") as tmp:
@@ -2016,7 +2493,24 @@ def main(argv: list[str] | None = None) -> int:
     for problem in all_problems:
         print(f"problem: {problem}", file=sys.stderr)
     print(f"overall: {doc['overall']} receipt: {receipt}")
-    return 0 if doc["overall"] == "pass" else 1
+    if doc["overall"] != "pass":
+        return 1
+    if args.ingest_into:
+        ingest_problems = merge_tools_receipt_into_status(
+            doc, Path(args.ingest_into))
+        for problem in ingest_problems:
+            print(f"problem: {problem}", file=sys.stderr)
+        if ingest_problems:
+            return 1
+        print(f"ingested: {args.ingest_into}")
+        if args.render_dashboard:
+            dash = render_dashboard()
+            print(f"dashboard: exit={dash['exit_code']}")
+            if dash["exit_code"] != 0 or dash["timed_out"]:
+                print(f"problem: dashboard render failed: "
+                      f"{dash['stderr'][-500:]}", file=sys.stderr)
+                return 1
+    return 0
 
 
 if __name__ == "__main__":
