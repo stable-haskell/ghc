@@ -162,12 +162,34 @@ class W258Linux9DriverTriad(unittest.TestCase):
     def test_positive_remote_argv_uses_remote_ssh_canonical_host(self):
         """Remote execution routes via remote_ssh.sh (never local build)."""
         argv = driver.w258_remote_matrix_argv(
-            "linux-9", ["stock", "temurin-jar"], "L0")
+            "linux-9", ["stock", "temurin-jar"], "L0",
+            driver.W258_REMOTE_CHECKOUT, ["text"])
         self.assertEqual(Path(argv[0]), REPO / "scripts" / "remote_ssh.sh")
         self.assertEqual(argv[1], "x86_64-linux-9")
-        self.assertIn("scripts/run_stackage_matrix.py", argv)
+        self.assertIn("nix", argv)
+        self.assertIn("develop", argv)
+        script = driver.W258_REMOTE_CHECKOUT + "/scripts/run_stackage_matrix.py"
+        self.assertIn(script, argv)
+        self.assertIn("--packages", argv)
+        self.assertEqual(argv[argv.index("--packages") + 1], "text")
         self.assertIn("--variant", argv)
         self.assertLess(argv.index("--variant"), len(argv) - 1)
+        with self.assertRaises(ValueError):
+            driver.w258_remote_matrix_argv(
+                "linux-9", ["stock"], "L0",
+                driver.W258_REMOTE_CHECKOUT, [])
+
+    def test_positive_remote_epoch_output_parses(self):
+        """Well-formed sha256sum output yields the producer epoch."""
+        lines = []
+        for component, paths in driver.PKG_CAS_EPOCH_COMPONENTS.items():
+            for rel in paths:
+                lines.append("a" * 63 + "0  %s/%s"
+                             % (driver.W258_REMOTE_CHECKOUT, rel))
+        epoch = driver.parse_remote_epoch_output("\n".join(lines) + "\n")
+        self.assertEqual(sorted(epoch),
+                         sorted(driver.PKG_CAS_EPOCH_COMPONENTS))
+        self.assertTrue(all(len(v) == 12 for v in epoch.values()))
 
     def test_positive_same_epoch_reemit_merges_executed_cells(self):
         """Same-epoch re-emit keeps executed cells (additive, no clobber)."""
@@ -193,6 +215,17 @@ class W258Linux9DriverTriad(unittest.TestCase):
         self.assertEqual(merged["cells"][key]["status"], "PASS")
 
     # -- negative (-) ------------------------------------------------------
+
+    def test_negative_remote_epoch_output_refused(self):
+        """Malformed or incomplete epoch output never stamps a receipt."""
+        with self.assertRaises(ValueError):
+            driver.parse_remote_epoch_output(
+                "not-a-digest  /build/x/scripts/compiler_variants.py\n")
+        with self.assertRaises(ValueError):
+            driver.parse_remote_epoch_output(
+                "sha256sum: cannot access missing: No such file\n")
+        with self.assertRaises(ValueError):
+            driver.parse_remote_epoch_output("")
 
     def test_negative_unknown_duplicate_variant_refused(self):
         """Unknown and duplicated variant keys fail closed."""

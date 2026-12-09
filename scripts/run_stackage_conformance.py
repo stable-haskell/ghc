@@ -626,6 +626,11 @@ W258_WANTED_VARIANTS = frozenset({
 #: Remote receipt path (relative to the host scratch root) written by
 #: the remote matrix run and fetched home with ``--rsync``.
 W258_REMOTE_RECEIPT_NAME = "w258-l0-receipt.json"
+#: Checkout on the builder the remote matrix slice runs from. The remote
+#: home directory carries no repo, and bare ``python3`` is absent from
+#: the default PATH, so the slice runs inside the checkout's offline Nix
+#: dev shell (``nix develop --offline``) via absolute script paths.
+W258_REMOTE_CHECKOUT = "/build/jvm-ghc-linux9-clean"
 
 #: INV-COMP-008 epoch components: pinned source files whose bytes define
 #: the ``.pkg-cas`` cache epoch (compiler/RTS/codegen/CAS-schema SHAs).
@@ -1115,31 +1120,107 @@ def w258_remote_receipt_path(host: str) -> str:
     return default_remote_work(normalize_remote_host(host)) + "/" + W258_REMOTE_RECEIPT_NAME
 
 
+def _w258_remote_nix_prefix(checkout: str) -> list[str]:
+    """``nix develop --offline`` prefix running commands in *checkout*.
+
+    The experimental features ride as two separate single-word flags:
+    ``remote_ssh.sh`` re-joins argv through the remote shell, so any
+    space inside one argv element would be re-split on the far side.
+    """
+    return ["nix", "--extra-experimental-features", "nix-command",
+            "--extra-experimental-features", "flakes",
+            "develop", "--offline", checkout, "--command"]
+
+
 def w258_remote_matrix_argv(host: str, variants: list[str],
-                            layer: str) -> list[str]:
+                            layer: str, checkout: str,
+                            packages: list[str]) -> list[str]:
     """``remote_ssh.sh`` argv running the matrix L0 slice on *host*.
 
-    Pure argv construction; nothing is executed. Forwards the canonical
+    Pure argv construction; nothing is executed. Runs inside the
+    checkout's offline Nix dev shell (absolute script path: the remote
+    home directory carries no repo and bare ``python3`` is absent from
+    the default PATH) and forwards the explicit package pin names (so
+    the executed slice is exactly the planned set), the canonical
     variant list, layer, and remote host so the remote run stamps honest
     same-arch provenance (cf. the matrix remote-host execution gate).
     """
+    if not packages:
+        raise ValueError("no packages selected for the remote matrix slice")
     canonical_host = normalize_remote_host(host)
-    cmd = ["python3", "scripts/run_stackage_matrix.py",
-           "--layer", layer,
-           "--remote-host", canonical_host,
-           "--out", w258_remote_receipt_path(canonical_host)]
+    cmd = _w258_remote_nix_prefix(checkout) + [
+        "python3", checkout + "/scripts/run_stackage_matrix.py",
+        "--packages", ",".join(packages),
+        "--layer", layer,
+        "--remote-host", canonical_host,
+        "--out", w258_remote_receipt_path(canonical_host)]
     for variant in variants:
         cmd += ["--variant", variant]
     return remote_ssh_argv(canonical_host, *cmd)
 
 
-def w258_remote_epoch_argv(host: str) -> list[str]:
-    """``remote_ssh.sh`` argv probing the remote checkout's epoch."""
+def w258_remote_epoch_argv(host: str, checkout: str) -> list[str]:
+    """``remote_ssh.sh`` argv hashing the remote checkout's epoch files."""
     canonical_host = normalize_remote_host(host)
+    rels: list[str] = []
+    for paths in PKG_CAS_EPOCH_COMPONENTS.values():
+        rels.extend(paths)
     return remote_ssh_argv(
-        canonical_host, "python3",
-        "scripts/run_stackage_conformance.py", "epoch",
+        canonical_host,
+        *(_w258_remote_nix_prefix(checkout)
+          + ["sha256sum"] + [checkout + "/" + rel for rel in sorted(set(rels))]),
     )
+
+
+def parse_remote_epoch_output(text: str) -> dict[str, str]:
+    """Parse ``sha256sum`` output into a ``pkg_cas_epoch`` mapping.
+
+    Every pinned epoch component file must be present exactly once;
+    anything else (missing files, malformed lines, ``sha256sum``
+    diagnostics) raises ``ValueError`` (fail closed: never stamp an
+    unverified epoch on a live receipt).
+    """
+    rel_for_component = {
+        rel: component
+        for component, paths in PKG_CAS_EPOCH_COMPONENTS.items()
+        for rel in paths
+    }
+    digests: dict[str, str] = {}
+    for line in str(text).splitlines():
+        parts = line.strip().split()
+        if len(parts) != 2:
+            raise ValueError("bad sha256sum line %r" % (line,))
+        digest, path = parts
+        if (len(digest) != 64
+                or any(c not in "0123456789abcdef" for c in digest)):
+            raise ValueError("bad sha256sum digest %r" % (line,))
+        for rel, component in rel_for_component.items():
+            if path == rel or path.endswith("/" + rel):
+                if component in digests:
+                    raise ValueError(
+                        "duplicate epoch component %r" % (component,))
+                digests[component] = digest[:EPOCH_DIGEST_LEN]
+    missing = sorted(set(PKG_CAS_EPOCH_COMPONENTS) - set(digests))
+    if missing:
+        raise ValueError("remote epoch missing components: %s"
+                         % (", ".join(missing),))
+    return digests
+
+
+def fetch_remote_epoch(host: str, checkout: str,
+                       timeout_secs: int = 300) -> dict[str, str]:
+    """Hash the remote checkout's epoch files (fail closed)."""
+    proc = subprocess.run(w258_remote_epoch_argv(host, checkout),
+                          timeout=timeout_secs, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True)
+    if proc.returncode != 0:
+        raise ValueError(
+            "remote epoch probe failed (rc=%d): %s"
+            % (proc.returncode, proc.stderr.strip()[-500:]))
+    try:
+        return parse_remote_epoch_output(proc.stdout)
+    except ValueError as exc:
+        raise ValueError("unverifiable remote epoch: %s" % (exc,))
 
 
 def w258_rsync_receipt_argv(host: str, local_path: Path) -> list[str]:
@@ -1159,6 +1240,7 @@ def run_w258_linux9_l0(*, remote_host: str | None, linux9: bool,
                        packages_file: Path | None,
                        emit_receipt: Path | None,
                        pkg_cas_dir: Path | None,
+                       remote_checkout: str | None,
                        force_refresh: bool, dry_run: bool, execute: bool,
                        timeout_secs: int) -> int:
     """Plan (and optionally execute) the Linux L0 live campaign."""
@@ -1175,6 +1257,7 @@ def run_w258_linux9_l0(*, remote_host: str | None, linux9: bool,
                 "--packages-file"
             )
         epoch = compute_pkg_cas_epoch()
+        checkout = (remote_checkout or "").strip() or W258_REMOTE_CHECKOUT
     except ValueError as exc:
         print("error: %s" % (exc,), file=sys.stderr)
         return 2
@@ -1221,13 +1304,25 @@ def run_w258_linux9_l0(*, remote_host: str | None, linux9: bool,
             return 2
         print("receipt: wrote %s (%d cells)" % (
             emit_receipt, doc["summary"]["cells_total"]))
-    print("remote-matrix: " + " ".join(w258_remote_matrix_argv(
-        host, variants, layer)))
+    names = sorted({name for name, _ in pins})
+    try:
+        matrix_argv = w258_remote_matrix_argv(
+            host, variants, layer, checkout, names)
+    except ValueError as exc:
+        print("error: %s" % (exc,), file=sys.stderr)
+        return 2
+    print("remote-matrix: " + " ".join(matrix_argv))
     if not execute:
         print("dry-run: planned only; pass --execute to run on %s" % (host,))
         return 0
-    proc = subprocess.run(w258_remote_matrix_argv(host, variants, layer),
-                          timeout=timeout_secs)
+    try:
+        remote_epoch = fetch_remote_epoch(host, checkout)
+    except ValueError as exc:
+        print("error: %s" % (exc,), file=sys.stderr)
+        return 2
+    print("remote-epoch: %s (checkout %s)"
+          % (epoch_fingerprint(remote_epoch), checkout))
+    proc = subprocess.run(matrix_argv, timeout=timeout_secs)
     if proc.returncode != 0:
         print("error: remote matrix run failed (rc=%d)" % proc.returncode,
               file=sys.stderr)
@@ -1255,10 +1350,11 @@ def run_w258_linux9_l0(*, remote_host: str | None, linux9: bool,
     if problems:
         return 2
     if emit_receipt is not None:
-        remote_doc["pkg_cas_epoch"] = dict(epoch)
-        remote_doc["pkg_cas_epoch_fingerprint"] = epoch_fingerprint(epoch)
+        remote_doc["pkg_cas_epoch"] = dict(remote_epoch)
+        remote_doc["pkg_cas_epoch_fingerprint"] = epoch_fingerprint(
+            remote_epoch)
         problems = emit_w258_receipt(
-            emit_receipt, remote_doc, current_epoch=epoch,
+            emit_receipt, remote_doc, current_epoch=remote_epoch,
             expected_host=host, expected_layer=layer,
             force_refresh=True,
         )
@@ -1347,6 +1443,9 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--pkg-cas-dir", type=Path, default=None,
                    help="cached package receipts gated by the epoch "
                    "(stale entries refused, never served)")
+    w.add_argument("--remote-checkout", default=W258_REMOTE_CHECKOUT,
+                   help="repo checkout on the builder the remote slice "
+                   "runs from (default: %s)" % W258_REMOTE_CHECKOUT)
     w.add_argument("--force-refresh", action="store_true",
                    help="quarantine stale cached receipts and re-emit fresh "
                    "instead of refusing")
@@ -1404,6 +1503,7 @@ def main(argv: list[str] | None = None) -> int:
             target_variants=args.target_variant, layer_raw=args.layer,
             package_args=args.package, packages_file=args.packages_file,
             emit_receipt=args.emit_receipt, pkg_cas_dir=args.pkg_cas_dir,
+            remote_checkout=args.remote_checkout,
             force_refresh=args.force_refresh, dry_run=args.dry_run,
             execute=args.execute, timeout_secs=args.timeout)
     if args.command == "diff-triage":
