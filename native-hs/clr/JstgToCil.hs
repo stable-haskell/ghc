@@ -79,6 +79,8 @@ module JstgToCil
   , lowerDocLenient
   , lowerBootAssembly
   , lowerBootAssemblyWithEntry
+  , lowerDocsStrict
+  , lowerDocsWithEntryStrict
   , refusalClass
   , sanitizeName
   , sanitizeNameB7
@@ -414,6 +416,33 @@ lowerBootAssemblyWithEntry :: String -> String -> [Ast.AstDoc]
   -> Either String (CilAssembly, [(String, String)])
 lowerBootAssemblyWithEntry entry asmName docs =
   lowerBootAssemblyEntry (Just entry) asmName docs
+
+-- | Strict joint lowering of several documents into one assembly
+-- (see 'lowerBootAssembly'): any per-binding refusal fails the whole
+-- lowering closed instead of emitting a link stub, so a runnable
+-- multi-module program never silently executes a stub body. An empty
+-- document list or assembly name refuses as well.
+lowerDocsStrict :: String -> [Ast.AstDoc] -> Either String CilAssembly
+lowerDocsStrict asmName docs = strictJoint Nothing asmName docs
+
+-- | Strict joint lowering with a runnable entry point (see
+-- 'lowerBootAssemblyWithEntry' and 'lowerDocsStrict').
+lowerDocsWithEntryStrict :: String -> String -> [Ast.AstDoc]
+  -> Either String CilAssembly
+lowerDocsWithEntryStrict entry asmName docs =
+  strictJoint (Just entry) asmName docs
+
+strictJoint :: Maybe String -> String -> [Ast.AstDoc]
+  -> Either String CilAssembly
+strictJoint ment asmName docs = do
+  when (null asmName) (Left "lowerDocsStrict: empty assembly name")
+  when (null docs) (Left "lowerDocsStrict: empty document list")
+  (asm, refusals) <- lowerBootAssemblyEntry ment asmName docs
+  case refusals of
+    [] -> Right asm
+    _ -> Left ("lowerDocsStrict: joint lowering refused "
+      ++ show (length refusals) ++ " binding(s): "
+      ++ show (take 3 refusals))
 
 -- | Entry-optional worker behind 'lowerBootAssembly' and
 -- 'lowerBootAssemblyWithEntry'.
@@ -9193,6 +9222,7 @@ data CanonBuiltin
   | CanonIntegerSub
   | CanonIntegerDiv
   | CanonIntegerFromWord
+  | CanonShowInt
   | CanonIOError
   deriving (Eq, Show)
 
@@ -9255,6 +9285,11 @@ matchCanonBuiltin fun args =
       "unpackAppendCStringUtf8#", [_, _]) -> Just CanonUnpackAppend
     (Just "ghc-internal", Just "GHC.Internal.Base", "eqString", [_, _]) ->
       Just CanonEqString
+    -- See Note [Canonical Show Int Rendering]: the @Show Int@
+    -- worker that survives @-O1@ in @print@\/@show@ code.
+    (Just "ghc-internal", Just "GHC.Internal.Show", fname, [_, _])
+      | fname == "$fShowCallStack_itos'" || fname == "$fShow_itos'" ->
+        Just CanonShowInt
     (Just "ghc-internal", Just "GHC.Internal.Base", "map", [_, _]) ->
       Just CanonMap
     (Just "ghc-internal", Just "GHC.Internal.List", "zip", [_, _]) ->
@@ -9444,6 +9479,7 @@ lowerCanonBuiltin builtin args = case builtin of
   CanonCtz64 -> lowerDictWord64 lowerCtz64 args
   CanonByteSwap64 -> lowerDictWord64W lowerByteSwap64 args
   CanonMaxBoundWord64 -> lowerMaxBoundWord64 args
+  CanonShowInt -> lowerShowInt args
 
 -- Note [Canonical Integer Bitwise and Addition]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -10347,6 +10383,44 @@ lowerPutStr [hdlA, strA, nlA, _] = do
       ++ unitCarrier)
 lowerPutStr _ =
   throwL "hPutStr2 needs exactly (handle, string, newline, state)"
+
+-- Note [Canonical Show Int Rendering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- At @-O1@, @print@\/@show@ on an 'Int' simplifies to the base
+-- worker @GHC.Internal.Show.$fShowCallStack_itos'@ applied to the
+-- unboxed value and a seed spine (@[]@ from @print@). That worker is
+-- external to any home program, so the joint lowerer previously
+-- stubbed it and the stub's null spine died in 'spineToString' at
+-- runtime. The canonical lane renders the decimal text with
+-- @System.Int64.ToString()@ (exact for every 'Int64', including
+-- negatives and @minBound@) and materializes the digits as a real
+-- @[Char]@ spine over the seed via 'dotnetStringToSpine', so the
+-- surrounding @hPutStr2@\/@putStrLn@ machinery is unchanged. The
+-- numeric argument coerces through the same 'TInt64' lane as the
+-- power workers; a boxed non-'Int' cell or any other arity fails
+-- closed through 'coerceTo'.
+
+-- | 'System.Object.ToString()' on a boxed 'Int64' (the boxed call
+-- verifies where a byref instance call on the raw value would not).
+objectToStringSite :: CallSite
+objectToStringSite =
+  CallSite sysObject "ToString" True [] TString []
+
+-- | Lower @$fShow_itos'@ (value, seed): decimal digits of the value
+-- as a @[Char]@ spine over the seed.
+lowerShowInt :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerShowInt [numA, seedA] = do
+  (numTy, numCode) <- lowerArg numA
+  num64 <- case coerceTo TInt64 (numTy, numCode) of
+    Left err -> throwL err
+    Right code -> return code
+  (seedTy, seedCode) <- lowerArg seedA
+  seedObj <- case coerceTo TObject (seedTy, seedCode) of
+    Left err -> throwL err
+    Right code -> return code
+  dotnetStringToSpine (num64 ++ [IBox TInt64, ICallVirt objectToStringSite]) seedObj
+lowerShowInt _ =
+  throwL "show Int worker needs exactly (Int#, seed)"
 
 -- | Lower 'hSetBuffering1' to a no-op returning the unit carrier:
 -- the framework writers buffer correctly without mode switches.

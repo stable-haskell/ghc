@@ -714,6 +714,16 @@ checkEntryPoint typeMap ep = do
       ++ epMethod ep)) Right
     (lookupMethod td (epMethod ep))
   check (metStatic m) "entry point method must be static"
+  -- The CLR host resolves the entry token only for @void Main()@ or
+  -- @void Main(string[])@; any other shape verifies structurally yet
+  -- fails to launch under @dotnet@, so it refuses here instead. This
+  -- matters for joint multi-module assemblies whose dedicated entry
+  -- type is synthesized by the lowerer (see Note [Boot Assembly
+  -- Entry] in "JstgToCil"), never by hand.
+  check (metReturn m == TVoid
+    && (null (metParams m)
+      || metParams m == [("args", TSzArray TString)]))
+    "entry point method must be void Main() or void Main(string[])"
   case metPInvoke m of
     Nothing -> Right ()
     Just _ -> Left "CilDllWriter: entry point method must be managed"

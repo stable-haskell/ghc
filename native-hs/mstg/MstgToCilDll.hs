@@ -31,6 +31,11 @@ module MstgToCilDll
   , bridgeAssemblyName
   , regionMethod
   , mstgToDllWithRegions
+  , mstgModulesToCilAssembly
+  , mstgModulesToCilAssemblyEntry
+  , mstgModulesToDll
+  , mstgModulesToDllEntry
+  , mstgModulesToDllWithEntry
   ) where
 
 import Data.Word (Word32)
@@ -60,7 +65,10 @@ import JstgToCil
   , lowerDocLenient
   , lowerDocWithEntry
   , lowerDocWithName
+  , lowerDocsStrict
+  , lowerDocsWithEntryStrict
   )
+import qualified Jstg.Ast as Ast
 import MstgAst
 import MstgBridge (toJstgDoc)
 import MstgLint (LintError (..))
@@ -159,6 +167,84 @@ maxStackBridgeDll = maxStackVerify
 -- | Execute one bridged kernel method on the object-heap CIL oracle.
 evalBridgeMethod :: BS.ByteString -> String -> [Integer] -> Either String OracleValue
 evalBridgeMethod = evalMethod
+
+-- ------------------------------------------------- Multi-module (w268-09)
+--
+-- Note [Multi-Module Joint Lowering in the Binary Bridge]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A multi-module program (@Lib -> Main@) cannot ride the
+-- single-document path: each 'MstgModule' bridges to its own JSTG
+-- document, and only the joint lowerer ('JstgToCil.lowerDocsStrict' \/
+-- 'JstgToCil.lowerDocsWithEntryStrict') plans every binding in one
+-- callee\/Pap namespace, so a cross-module reference dispatched from
+-- @Main@ resolves to the callee's home code class instead of refusing
+-- as an unknown external. The strict wrappers fail closed on any
+-- per-binding refusal (no link stubs in a runnable image), on an empty
+-- module list, and on duplicate modules (rejected by the joint
+-- planner). The entry variant synthesizes the dedicated
+-- @<assembly>.Entry@ type (see Note [Boot Assembly Entry] in
+-- "JstgToCil"); 'CilDllWriter' then re-checks that its @Main@ has the
+-- host-resolvable @void Main(string[])@ shape before emission. The
+-- emitted image uses the AnyCPU envelope ('writeDllAnyCpu') so
+-- CoreCLR executes it live on this host, and every emission is gated
+-- by 'verifyBridgeDll' ('PeCliVerifier.verifyDll').
+
+-- | Lower several MSTG modules jointly into one CIL assembly named
+-- @asmName@ (see Note [Multi-Module Joint Lowering in the Binary
+-- Bridge]). An empty module list refuses.
+mstgModulesToCilAssembly :: String -> [MstgModule] -> Either String CilAssembly
+mstgModulesToCilAssembly asmName mms = do
+  docs <- mstgDocs mms
+  lowerDocsStrict asmName docs
+
+-- | Joint lowering with a runnable entry point: the named entry
+-- binding (preferably the @:Main@ binder) becomes invokable through
+-- the dedicated @Entry@ type's public static @Main(string[])@.
+mstgModulesToCilAssemblyEntry
+  :: String -> String -> [MstgModule] -> Either String CilAssembly
+mstgModulesToCilAssemblyEntry entry asmName mms = do
+  docs <- mstgDocs mms
+  lowerDocsWithEntryStrict entry asmName docs
+
+mstgDocs :: [MstgModule] -> Either String [Ast.AstDoc]
+mstgDocs [] = Left "mstgModulesToCilAssembly: empty module list"
+mstgDocs mms = mapM toJstgDoc mms
+
+-- | Lower several MSTG modules jointly to a verified AnyCPU @.dll@.
+mstgModulesToDll :: String -> [MstgModule] -> Either String BS.ByteString
+mstgModulesToDll asmName mms = do
+  asm <- mstgModulesToCilAssembly asmName mms
+  dll <- writeDllAnyCpu asm
+  case verifyBridgeDll dll of
+    Left why -> Left ("mstgModulesToDll: emitted dll failed verification: " ++ why)
+    Right _ -> Right dll
+
+-- | Joint lowering to a verified AnyCPU @.dll@ with a runnable entry
+-- point (see 'mstgModulesToCilAssemblyEntry').
+mstgModulesToDllEntry
+  :: String -> String -> [MstgModule] -> Either String BS.ByteString
+mstgModulesToDllEntry entry asmName mms = do
+  asm <- mstgModulesToCilAssemblyEntry entry asmName mms
+  dll <- writeDllAnyCpu asm
+  case verifyBridgeDll dll of
+    Left why -> Left ("mstgModulesToDllEntry: emitted dll failed verification: " ++ why)
+    Right _ -> Right dll
+
+-- | Optimized joint variant: run the pass pipeline under the CLR
+-- profile per module (lint boundaries as in 'mstgToDllWith'), then
+-- lower jointly and emit the runnable @.dll@.
+mstgModulesToDllWithEntry
+  :: TargetProfile -> [MstgToDo] -> String -> String -> [MstgModule]
+  -> Either String BS.ByteString
+mstgModulesToDllWithEntry profile passes entry asmName mms = do
+  optimized <- mapM (optOne profile passes) mms
+  mstgModulesToDllEntry entry asmName optimized
+  where
+    optOne prof ps mm = case runMstgPipeline (defaultOptEnv prof) ps mm of
+      Left errs -> Left ("mstgModulesToDllWithEntry: opt lint failed: "
+        ++ unlines (map showLint (take 3 errs)))
+      Right mod2 -> Right mod2
+    showLint err = "[" ++ lintScope err ++ "] " ++ lintMessage err
 
 -- ------------------------------------------------- EH regions (w265-09)
 --
