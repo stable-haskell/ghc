@@ -79,6 +79,7 @@ module WasmGcHeapLowering
   , checkClosureShapes
   , structFieldCount
   , checkStructFieldAccess
+  , checkBlockTypeArity
   , checkBrOnCastEdge
   , checkReturnCallTypes
   , checkTailPositions
@@ -592,6 +593,49 @@ checkStructFieldAccess flat mod_ =
                     ++ " declared fields of struct "
                     ++ show t
                 )
+
+-- Note [Multi-result block types in heap lowering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Multi-value arms ('MstgToWasmGc' See Note [Multi-result case arms
+-- in WasmGC]) annotate their done\/matched blocks with a
+-- @BT_Type@ index naming a registered @[] -> lanes@ signature.
+-- 'checkBlockTypeArity' walks every function body (nested bodies
+-- included, via the same explicit traversal as
+-- 'checkStructFieldAccess') and admits a @BT_Type@ block, loop or
+-- if only when its index resolves to a function type; a dangling or
+-- non-function index is an arity skew the value stack checks cannot
+-- name, so it fails closed with the @heap-lowering:@ prefix before
+-- emission. Inline @BT_Val@\/@BT_Empty@ annotations need no table
+-- lookup and always pass.
+--
+-- | Admit every @BT_Type@ block annotation in a module: the index
+-- must resolve to a function type in the flattened type table
+-- (See Note [Multi-result block types in heap lowering]).
+checkBlockTypeArity :: WasmModule -> Either String ()
+checkBlockTypeArity mod_ = mapM_ (checkBody . wfBody) (wmFuncs mod_)
+  where
+    flat = flattenTypes (wmTypes mod_)
+    checkBody [] = Right ()
+    checkBody (instr : rest) = checkInstr instr >> checkBody rest
+    checkKids [] = Right ()
+    checkKids (kids : more) = checkBody kids >> checkKids more
+    checkInstr :: Instr -> Either String ()
+    checkInstr instr = case instr of
+      I_Block bt kids -> checkBlock bt >> checkBody kids
+      I_Loop bt kids -> checkBlock bt >> checkBody kids
+      I_If bt th el -> checkBlock bt >> checkBody th >> checkBody el
+      _ -> case tailSites instr of
+        (_, kids) -> checkKids kids
+    checkBlock :: BlockType -> Either String ()
+    checkBlock (BT_Type idx) = case lookupFuncSig flat idx of
+      Just _ -> Right ()
+      Nothing ->
+        heapErr
+          ( "block type index is not a function signature: "
+              ++ show idx
+          )
+    checkBlock (BT_Val _) = Right ()
+    checkBlock BT_Empty = Right ()
 
 -- | Refuse any directed cycle in the flattened supertype graph.
 -- Out-of-range edges are skipped here: the structural verifier owns

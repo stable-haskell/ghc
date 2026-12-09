@@ -1199,7 +1199,16 @@ finishBlock cx outer entry rs st3
        in if length have == length rs
               && and (zipWith (\v e -> matchOp cx v e) have (reverse rs))
             then Right (St (reverse (map Just rs) ++ below) True outer)
-            else Left "block result type mismatch"
+            else
+              if length have /= length rs
+                then
+                  Left
+                    ( "block result arity mismatch: have "
+                        ++ show (length have)
+                        ++ " want "
+                        ++ show (length rs)
+                    )
+                else Left "block result type mismatch"
   | otherwise = Right (St (reverse (map Just rs) ++ below) True outer)
   where
     s = stStack st3
@@ -1836,7 +1845,16 @@ checkFunc cx (FuncType ps rs) f =
           if length (stStack st1) == length rs
             && and (zipWith (\v e -> matchOp cx v e) (stStack st1) (reverse rs))
             then Right ()
-            else Left ("function body result type mismatch: have " ++ show (stStack st1) ++ " want " ++ show (reverse rs))
+            else
+              if length (stStack st1) /= length rs
+                then
+                  Left
+                    ( "function body result arity mismatch: have "
+                        ++ show (length (stStack st1))
+                        ++ " want "
+                        ++ show (length rs)
+                    )
+                else Left ("function body result type mismatch: have " ++ show (stStack st1) ++ " want " ++ show (reverse rs))
         else Right ()
 
 -- | Check declarative coverage: every 'ref.func' target must be listed

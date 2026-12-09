@@ -88,7 +88,13 @@
 --   and sum constructors are declared with @UnboxedLayout@
 --   (See Note [Unboxed layouts in WasmGC]): declarations are accepted and
 --   arity-checked, values only flow through 'MUnboxedReturn' \/
---   'MMultiAlt' lanes, and every heap use is refused.
+--   'MMultiAlt' lanes, and every heap use is refused. Real GHC STG
+--   spells construction as 'MCon' on the unboxed constructor, so
+--   'compileWith' first lowers those spellings to 'MUnboxedReturn'
+--   (See Note [Unboxed constructor multi-value lowering in WasmGC]);
+--   tail prim\/alg\/poly cases whose arms return unboxed lanes lower
+--   to multi-result blocks (See Note [Multi-result case arms in
+--   WasmGC]).
 -- * Intrinsics ('MPrimOp' spellings outside the evaluator's vocabulary,
 --   parity-exempt by design): @wasmByteArrayNew#@, @wasmByteArraySet#@
 --   (leaves @i64@ 0), @wasmByteArrayGet#@, @wasmByteArrayLen#@,
@@ -212,7 +218,7 @@ import WasmGcAst
   , WasmMem (..)
   , WasmModule (..)
   )
-import WasmGcHeapLowering (optWasmModuleB3)
+import WasmGcHeapLowering (checkBlockTypeArity, optWasmModuleB3)
 import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normalizeModuleForWasmGc, squeezeDeadTopsB10)
 
 -- ------------------------------------------------------------ utilities
@@ -584,6 +590,41 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- lane-compatible — carries a different descriptor, tag and field
 -- layout. Non-syntactic scrutinees (calls, primops) carry no static
 -- constructor, so only the lane-arity gate applies to them.
+--
+-- Note [Unboxed constructor multi-value lowering in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'StgToMstg' spells every unboxed-tuple construction as a plain
+-- 'MCon' on the @UnboxedLayout@ constructor (the STG @StgConApp@
+-- shape), and the optimizer worker tier only rewrites it to
+-- 'MUnboxedReturn' when the full 'MstgOpt' pipeline runs. Without
+-- that pass the heap gates refused every such module with
+-- @unboxed constructor cannot be heap-allocated@, so general
+-- GHC-compiled modules with @(# Int#, Int# #)@ returns could not join
+-- the default multi-target set. 'lowerUnboxedCons' closes the gap
+-- inside this backend: at the head of 'compileWith' it rewrites
+-- 'MCon'\/'MAllocCon'\/'MRegionVirtualCon' on unboxed constructors to
+-- 'MUnboxedReturn' (zero-arity @(# #)@ included: zero lanes), and a
+-- single-data-alternative 'MAlgAlt' case over an unboxed constructor
+-- to 'MMultiAlt', so every downstream table (discovery, results,
+-- constraints, layout, codegen) already speaks the multi-value
+-- vocabulary. Heap positions ('MConRhs', selectors, algebraic
+-- alternatives over heap constructors) are untouched and keep their
+-- fail-closed refusals; lane sorts still come from use-site binders
+-- and arity skew still refuses in 'conLaneArity' consumers.
+--
+-- Note [Multi-result case arms in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A tail prim\/alg\/poly case whose arms return unboxed lanes (a
+-- producer branching between @(# a, b #)@ values) carries the
+-- enclosing function's whole result list on every arm. 'caseResults'
+-- threads that list (non-tail positions keep the legacy single
+-- @i64@ dummy), 'checkArmSorts' joins arms against it lane-wise,
+-- and 'blockTypeFor' maps it to a block type: @BT_Empty@ for zero
+-- lanes, @BT_Val@ for one, and @BT_Type@ of the pre-registered
+-- @[] -> lanes@ signature ('resolveSigs' registers one per distinct
+-- non-single result list, appended after all function signatures so
+-- existing indices are stable) for many. Single-result cases emit
+-- byte-identical code to before.
 --
 -- Note [Lifted heap references in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2706,7 +2747,7 @@ tailLanes te callee env expr = case expr of
 -- Unknown declarations (synthetic thunks) keep @[RInt]@. The
 -- hypothesis only seeds a join that otherwise fails closed, and
 -- code generation rechecks every arm and tail against the joined
--- signature ('checkArmSort', 'checkTail'), so a stale declaration
+-- signature ('checkArmSorts', 'checkTail'), so a stale declaration
 -- can only refuse, never miscompile. Keyed strictly on declared
 -- representation spellings, never on benchmark, workload, or library
 -- symbols. See Note [Recursive result hypotheses use declared reps]
@@ -3070,9 +3111,30 @@ resolveSigs te defs rawParams results funOrder cons = do
   ordered <- topoClasses skels
   (sigIdx, groups, sigTypes, canon) <- emitClasses ordered [] [] Map.empty Map.empty (recLen te)
   (_sigIdx, groups2, sigTypes2, funTypes) <- emitFuns classOf groups sigIdx sigTypes canon
+  -- See Note [Multi-result case arms in WasmGC]: register one
+  -- @[] -> lanes@ block signature per distinct non-single result
+  -- list, appended after every function signature so existing type
+  -- indices stay stable.
+  let (groups3, sigTypes3) = registerMultiResultSigs groups2 sigTypes2
   paramSorts <- mapM (resolveParam classOf canon) nodes
-  return (Map.fromList paramSorts, funTypes, groups2, sigTypes2)
+  return (Map.fromList paramSorts, funTypes, groups3, sigTypes3)
   where
+    registerMultiResultSigs groups0 sigTypes0 =
+      let (gs, sts, _) =
+            foldl registerOne (groups0, sigTypes0, nextIdx)
+              (nub [rs | rs <- Map.elems results, length rs /= 1])
+       in (gs, sts)
+      where
+        nextIdx = case Map.keys sigTypes0 of
+          [] -> recLen te
+          ks -> maximum ks + 1
+        registerOne (gs, sts, nxt) rs
+          | FuncType [] rs `elem` Map.elems sts = (gs, sts, nxt)
+          | otherwise =
+              ( gs ++ [RecGroup [SubType True [] (CT_Func (FuncType [] rs))]]
+              , Map.insert nxt (FuncType [] rs) sts
+              , nxt + 1
+              )
     classSkel classOf constMap (root, _) = do
       funs <- case Map.lookup root constMap of
         Just funs -> Right funs
@@ -5263,23 +5325,24 @@ cmpPrimCase ctx env scrut binder alts isTail = do
     -- (See Note [Exhaustive cases without a default in WasmGC]),
     -- so the fallthrough traps.
     Nothing -> Right ([I_Unreachable], [], [])
-  resultT <- case isTail of
-    True -> singleResult env True
+  results <- case isTail of
+    True -> Right (envResults env)
     False -> case defSorts of
-      [sort] -> Right sort
+      [sort] -> Right [sort]
       [] -> case litAlts of
         ((_, rhs0) : _) -> do
           (_, s0) <- cmpExpr ctx env rhs0 False
           case s0 of
-            [sort] -> Right sort
+            [sort] -> Right [sort]
             _ -> refuse "case alternatives must produce exactly one value"
         [] -> refuse "case needs at least one alternative"
       _ -> refuse "default alternative must produce exactly one value"
+  bt <- blockTypeFor ctx results
   base <- case mDef of
-    Just _ -> cmpDefaultArmCode ctx env defBinders binderIdx (laneSort lane) resultT (defCode, defSorts)
+    Just _ -> cmpDefaultArmCode ctx env defBinders binderIdx (laneSort lane) results (defCode, defSorts)
     Nothing -> Right [I_Unreachable]
-  chain <- foldr (wrapLit lane binderIdx resultT) (Right base) litAlts
-  return (scrutCode ++ [I_LocalSet binderIdx] ++ chain, [resultT])
+  chain <- foldr (wrapLit lane binderIdx results bt) (Right base) litAlts
+  return (scrutCode ++ [I_LocalSet binderIdx] ++ chain, results)
   where
     laneSort LaneI64 = VT_I64
     laneSort LaneF64 = VT_F64
@@ -5312,48 +5375,50 @@ cmpPrimCase ctx env scrut binder alts isTail = do
       RubbishLit _ -> Nothing
       LabelLit _ _ -> Nothing
       StringLit _ -> Nothing
-    wrapLit LaneI64 binderIdx resultT (Left lit, rhs) restM = do
+    wrapLit LaneI64 binderIdx results bt (Left lit, rhs) restM = do
       n <- litInt lit
-      wrapEq binderIdx resultT [I_I64Const n, I_I64Eq] rhs restM
-    wrapLit LaneF64 binderIdx resultT (Right lit, rhs) restM = do
+      wrapEq binderIdx results bt [I_I64Const n, I_I64Eq] rhs restM
+    wrapLit LaneF64 binderIdx results bt (Right lit, rhs) restM = do
       x <- litDouble lit
-      wrapEq binderIdx resultT [I_F64Const x, I_F64Eq] rhs restM
-    wrapLit _ _ _ _ _ = refuse "literal alternative sort disagrees with scrutinee"
-    wrapEq binderIdx resultT test rhs restM = do
+      wrapEq binderIdx results bt [I_F64Const x, I_F64Eq] rhs restM
+    wrapLit _ _ _ _ _ _ = refuse "literal alternative sort disagrees with scrutinee"
+    wrapEq binderIdx results bt test rhs restM = do
       rest <- restM
       (rhsCode, rhsSorts) <- cmpExpr ctx env rhs isTail
-      _ <- checkArmSort ctx env resultT (rhsCode, rhsSorts)
-      return ([I_LocalGet binderIdx] ++ test ++ [I_If (BT_Val resultT) rhsCode rest])
+      _ <- checkArmSorts ctx env results (rhsCode, rhsSorts)
+      return ([I_LocalGet binderIdx] ++ test ++ [I_If bt rhsCode rest])
 
--- | Check a case arm against the case result: an 'unreachable'
+-- | Check a case arm against the case results: an 'unreachable'
 -- trap arm (See Note [Bottom globals trap in WasmGC] and
 -- See Note [Exhaustive cases without a default in WasmGC]) validates at any
 -- result type, so only genuinely value-producing arms are checked.
-checkArmSort :: Ctx -> Env -> ValType -> ([Instr], [ValType]) -> Either String ()
-checkArmSort ctx env resultT (rhsCode, rhsSorts) = case rhsCode of
+-- (See Note [Multi-result case arms in WasmGC].)
+checkArmSorts :: Ctx -> Env -> [ValType] -> ([Instr], [ValType]) -> Either String ()
+checkArmSorts ctx env results (rhsCode, rhsSorts) = case rhsCode of
   [I_Unreachable] -> Right ()
-  _ -> case rhsSorts of
-    [sort] | heapSubtypeOf (cxTe ctx) sort resultT -> Right ()
-    _ -> refuse ("case alternatives disagree: resultT=" ++ show resultT ++ " rhsSorts=" ++ show rhsSorts ++ " in " ++ show (envKey env))
+  _ -> case length rhsSorts == length results
+        && and (zipWith (heapSubtypeOf (cxTe ctx)) rhsSorts results) of
+    True -> Right ()
+    False -> refuse ("case alternatives disagree: results=" ++ show results ++ " rhsSorts=" ++ show rhsSorts ++ " in " ++ show (envKey env))
 
 -- | Compile the default arm: optionally bind the scrutinee value,
 -- then the right-hand side.
-cmpDefaultArm :: Ctx -> Env -> MstgAlt -> Word32 -> ValType -> ValType -> Bool -> Either String [Instr]
-cmpDefaultArm ctx env (MstgAlt _ binders rhs) binderIdx scrutSort resultT isTail = do
+cmpDefaultArm :: Ctx -> Env -> MstgAlt -> Word32 -> ValType -> [ValType] -> Bool -> Either String [Instr]
+cmpDefaultArm ctx env (MstgAlt _ binders rhs) binderIdx scrutSort results isTail = do
   (rhsCode, rhsSorts) <- cmpExpr ctx env rhs isTail
-  cmpDefaultArmCode ctx env binders binderIdx scrutSort resultT (rhsCode, rhsSorts)
+  cmpDefaultArmCode ctx env binders binderIdx scrutSort results (rhsCode, rhsSorts)
 
 -- | Bind the default alternative around already-compiled code (used
 -- when the caller compiles the default first to learn its sorts).
-cmpDefaultArmCode :: Ctx -> Env -> [MstgBinder] -> Word32 -> ValType -> ValType -> ([Instr], [ValType]) -> Either String [Instr]
-cmpDefaultArmCode ctx env binders binderIdx scrutSort resultT (rhsCode, rhsSorts) = do
+cmpDefaultArmCode :: Ctx -> Env -> [MstgBinder] -> Word32 -> ValType -> [ValType] -> ([Instr], [ValType]) -> Either String [Instr]
+cmpDefaultArmCode ctx env binders binderIdx scrutSort results (rhsCode, rhsSorts) = do
   prefix <- case binders of
     [] -> Right []
     [single] -> do
       idx <- stackIdxOf ctx env single scrutSort
       return [I_LocalGet binderIdx, I_LocalSet idx]
     _ -> refuse "default alternative binds at most one variable"
-  _ <- checkArmSort ctx env resultT (rhsCode, rhsSorts)
+  _ <- checkArmSorts ctx env results (rhsCode, rhsSorts)
   return (prefix ++ rhsCode)
 
 -- | Look up a plain local index, verifying its sort.
@@ -5365,13 +5430,24 @@ stackIdxOf _ctx env binder expected = case Map.lookup (binderIdent binder) (envV
   Just _ -> refuse "binder is not a plain local"
   Nothing -> refuse ("unbound variable: " ++ show (binderIdent binder))
 
--- | The single result sort for value and tail positions.
-singleResult :: Env -> Bool -> Either String ValType
-singleResult env isTail = case isTail of
-  False -> Right VT_I64
-  True -> case envResults env of
-    [sort] -> Right sort
-    _ -> refuse "multi-result if is unsupported"
+-- | The case result sorts for value and tail positions
+-- (See Note [Multi-result case arms in WasmGC]): tail positions
+-- carry the enclosing function's whole result list; value positions
+-- keep the legacy single @i64@ dummy callers already handle.
+caseResults :: Env -> Bool -> [ValType]
+caseResults env isTail = case isTail of
+  False -> [VT_I64]
+  True -> envResults env
+
+-- | The block type carrying a case result list: empty for zero
+-- lanes, inline for one, the pre-registered @[] -> lanes@ signature
+-- for many (See Note [Multi-result case arms in WasmGC]).
+blockTypeFor :: Ctx -> [ValType] -> Either String BlockType
+blockTypeFor _ [] = Right BT_Empty
+blockTypeFor _ [single] = Right (BT_Val single)
+blockTypeFor ctx rs = case [idx | (idx, sig) <- Map.toList (cxSigTypes ctx), sig == FuncType [] rs] of
+  idx : _ -> Right (BT_Type idx)
+  [] -> refuse "multi-result block type is not a registered signature"
 
 -- Note [ADT br_on_cast/br_table dispatch in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -5428,16 +5504,16 @@ cmpAlgCase ctx env scrut tycon binder alts isTail = do
     [sort] | isClosureSort (cxTe ctx) sort ->
       Right [I_RefCast (RefType False (HT_Var tyIdx))]
     _ -> refuse "algebraic case scrutinee sort disagrees"
-  resultT <- singleResult env isTail
+  let results = caseResults env isTail
   base <- case mDef of
-    Just d -> cmpDefaultArm ctx env d binderIdx tySort resultT isTail
+    Just d -> cmpDefaultArm ctx env d binderIdx tySort results isTail
     -- No trailing default: the case is exhaustive
     -- (See Note [Exhaustive cases without a default in WasmGC]),
     -- so the fallthrough traps.
     Nothing -> Right [I_Unreachable]
-  prepared <- mapM (prepareArm binderIdx resultT) dataAlts
-  chain <- dispatchArms binderIdx tyIdx resultT prepared base
-  return (scrutCode ++ scrutCast ++ [I_LocalSet binderIdx] ++ chain, [resultT])
+  prepared <- mapM (prepareArm binderIdx results) dataAlts
+  chain <- dispatchArms binderIdx tyIdx results prepared base
+  return (scrutCode ++ scrutCast ++ [I_LocalSet binderIdx] ++ chain, results)
   where
     splitAlts [] = refuse "case needs at least one alternative"
     splitAlts xs = case splitLastWasm xs of
@@ -5461,7 +5537,7 @@ cmpAlgCase ctx env scrut tycon binder alts isTail = do
     -- One prepared arm: stored tag, constructor type index, and the
     -- field-projection plus right-hand-side code (dispatch wrappers
     -- in 'dispatchArms' add the narrowing prefix per shape).
-    prepareArm binderIdx resultT (con, binders, rhs) = do
+    prepareArm binderIdx results (con, binders, rhs) = do
       let te2 = cxTe ctx
       cidx <- orRefuse (Map.lookup con (teConIdx te2)) ("unknown constructor: " ++ show con)
       fields <- heapFieldsOf te2 con
@@ -5474,7 +5550,7 @@ cmpAlgCase ctx env scrut tycon binder alts isTail = do
         False -> refuse "alt binder count disagrees with constructor field count"
       fieldSets <- concat <$> mapM (fieldSet cidx binderIdx) (zip3 [1 ..] binders fields)
       (rhsCode, rhsSorts) <- cmpExpr ctx env rhs isTail
-      _ <- checkArmSort ctx env resultT (rhsCode, rhsSorts)
+      _ <- checkArmSorts ctx env results (rhsCode, rhsSorts)
       return (tag, cidx, fieldSets ++ rhsCode)
     -- Trapping narrowing prefix (dense shape): @br_on_cast@ to the
     -- matched block carries the cast reference out of it; the
@@ -5492,10 +5568,12 @@ cmpAlgCase ctx env scrut tycon binder alts isTail = do
     -- dispatch in WasmGC]): dense tags take the nested-block
     -- @br_table@ switch, everything else the sequential
     -- @br_on_cast@ matched-block chain. No arms keep the base.
-    dispatchArms _binderIdx _tyIdx _resultT [] base = Right base
-    dispatchArms binderIdx tyIdx resultT prepared base = case denseBase (map tagOf prepared) of
-      Just lo -> Right (denseDispatch binderIdx tyIdx resultT lo prepared base)
-      Nothing -> foldr (wrapData binderIdx tyIdx resultT) (Right base) prepared
+    dispatchArms _binderIdx _tyIdx _results [] base = Right base
+    dispatchArms binderIdx tyIdx results prepared base = do
+      bt <- blockTypeFor ctx results
+      case denseBase (map tagOf prepared) of
+        Just lo -> Right (denseDispatch binderIdx tyIdx bt lo prepared base)
+        Nothing -> foldr (wrapData binderIdx tyIdx bt) (Right base) prepared
       where
         tagOf (tag, _, _) = tag
     denseBase tags = case tags of
@@ -5511,8 +5589,8 @@ cmpAlgCase ctx env scrut tycon binder alts isTail = do
     -- default code. Each arm (and the default) ends by branching
     -- to the done block carrying its result, unless it already
     -- terminates (tail call, return, trap).
-    denseDispatch binderIdx tyIdx resultT lo prepared base =
-      [I_Block (BT_Val resultT) nest]
+    denseDispatch binderIdx tyIdx bt lo prepared base =
+      [I_Block bt nest]
       where
         n = length prepared
         -- @br_table@ indexes by @tag - lo@, so arms enter the switch
@@ -5542,7 +5620,7 @@ cmpAlgCase ctx env scrut tycon binder alts isTail = do
     -- Sequential chain (sparse/repeated tags): matched-block
     -- @br_on_cast@ with a null marker on fallthrough, then
     -- @ref.is_null@ selects the remaining arms.
-    wrapData binderIdx tyIdx resultT (_, cidx, body) restM = do
+    wrapData binderIdx tyIdx bt (_, cidx, body) restM = do
       rest <- restM
       let matched =
             I_Block (BT_Val (VT_Ref (RefType True (HT_Var cidx))))
@@ -5555,7 +5633,7 @@ cmpAlgCase ctx env scrut tycon binder alts isTail = do
         [ matched
         , I_LocalTee binderIdx
         , I_RefIsNull
-        , I_If (BT_Val resultT) rest body
+        , I_If bt rest body
         ]
     fieldSet cidx scrutIdx (fidx, fieldBinder, raw) = do
       sort <- concreteSort (cxTe ctx) raw
@@ -5583,9 +5661,9 @@ cmpPolyCase ctx env scrut binder alts isTail = do
     _ -> Right ()
   _ <- checkBinderRep binder scrutRaw
   binderIdx <- stackIdxOf ctx env binder scrutSort
-  resultT <- singleResult env isTail
-  base <- cmpDefaultArm ctx env alt binderIdx scrutSort resultT isTail
-  return (scrutCode ++ [I_LocalSet binderIdx] ++ base, [resultT])
+  let results = caseResults env isTail
+  base <- cmpDefaultArm ctx env alt binderIdx scrutSort results isTail
+  return (scrutCode ++ [I_LocalSet binderIdx] ++ base, results)
 
 -- | Compile a multi-value case over an unboxed return or multi-value call.
 cmpMultiCase :: Ctx -> Env -> MstgBinder -> Integer -> MstgExpr -> [MstgAlt] -> Bool -> Either String ([Instr], [ValType])
@@ -9522,6 +9600,58 @@ globalPapKey :: MstgIdent -> Int -> String
 globalPapKey fun k =
   "global$" ++ maybe "" id (miModule fun) ++ "$" ++ miName fun ++ "$" ++ show k
 
+-- | Lower unboxed-constructor spellings to multi-value returns
+-- (See Note [Unboxed constructor multi-value lowering in WasmGC]):
+-- 'MCon'\/'MAllocCon'\/'MRegionVirtualCon' on an @UnboxedLayout@
+-- constructor (or a wired-in @(#@ name) becomes 'MUnboxedReturn',
+-- and a single-data-alternative 'MAlgAlt' case naming an unboxed
+-- constructor becomes 'MMultiAlt' over its binder count. Total and
+-- shape-only: heap spellings, selectors and 'MConRhs' pass through
+-- untouched so their existing gates keep refusing fail-closed.
+lowerUnboxedCons :: MstgModule -> MstgModule
+lowerUnboxedCons mod_ = mod_ {mstgItems = map goItem (mstgItems mod_)}
+  where
+    unboxedCons =
+      Set.fromList
+        [ con
+        | MstgDataCon con _ _ _ (UnboxedLayout _) <- mstgDataCons mod_
+        ]
+    isUnboxedCon con =
+      con `Set.member` unboxedCons || take 2 (miName con) == "(#"
+    goItem (MBindGroup rec binds) =
+      MBindGroup rec [MstgBind b (goRhs r) | MstgBind b r <- binds]
+    goItem item = item
+    goRhs (MClosure u c free args body ty dd) =
+      MClosure u c free args (goExpr body) ty dd
+    goRhs (MThunk body) = MThunk (goExpr body)
+    goRhs (MSingleEntry body) = MSingleEntry (goExpr body)
+    goRhs rhs = rhs
+    goExpr (MCon con args)
+      | isUnboxedCon con = MUnboxedReturn con args
+    goExpr (MAllocCon _ con args)
+      | isUnboxedCon con = MUnboxedReturn con args
+    goExpr (MRegionVirtualCon con args)
+      | isUnboxedCon con = MUnboxedReturn con args
+    goExpr (MCase scrut binder altType alts) =
+      let scrut' = goExpr scrut
+          alts' =
+            [ MstgAlt c bs (goExpr rhs) | MstgAlt c bs rhs <- alts ]
+          altType' = case (altType, alts') of
+            (MAlgAlt _, [MstgAlt (MDataAlt con) bs _])
+              | isUnboxedCon con ->
+                  MMultiAlt (fromIntegral (length bs))
+            _ -> altType
+       in MCase scrut' binder altType' alts'
+    goExpr (MLet rec binds body) =
+      MLet rec [MstgBind b (goRhs r) | MstgBind b r <- binds] (goExpr body)
+    goExpr (MLetNoEscape rec binds body) =
+      MLetNoEscape rec [MstgBind b (goRhs r) | MstgBind b r <- binds] (goExpr body)
+    goExpr (MTick s body) = MTick s (goExpr body)
+    goExpr (MChargeBytes n body) = MChargeBytes n (goExpr body)
+    goExpr (MSpeculativeEval n fast slow) =
+      MSpeculativeEval n (goExpr fast) (goExpr slow)
+    goExpr expr = expr
+
 compileWith :: TargetProfile -> MstgModule -> MstgIdent -> [(String, MstgIdent)] -> Either String WasmModule
 compileWith profile mod_ entry exportSpecs = do
   -- Site-collection failures surface as compiler refusals so every
@@ -9555,7 +9685,7 @@ compileWith profile mod_ entry exportSpecs = do
   -- Tier-2 partial-application structs are declared and lowered
   -- innermost so the float machinery sees the eventual apply sites
   -- (See Note [Tier-2 partial-application dispatch in WasmGC]).
-  modPap <- optPapEta (normalizeModuleForWasmGc mod_)
+  modPap <- optPapEta (lowerUnboxedCons (normalizeModuleForWasmGc mod_))
   let modN = optKnownCon (optKnownLit (optCopyProp (optDeadLet (optFloatClosures (optBaseHelpers modPap)))))
   te <- buildTypeEnv modN
   let tops = collectTops modN
@@ -9670,9 +9800,8 @@ compileWith profile mod_ entry exportSpecs = do
       [] -> Right []
       _ -> Right [WasmElem allIdxs]
   specExports <- mapM (specExport ctx) exportSpecs
-  return
-    WasmModule
-      { wmTypes = teRecGroup te : sigGroups
+  let wmod = WasmModule
+        { wmTypes = teRecGroup te : sigGroups
       , wmImports = [WasmImport jsImportModule (jieField e) (jieSig e) | e <- plan]
           ++ case usesPrint of
             -- See Note [Standard output in WasmGC].
@@ -9694,6 +9823,11 @@ compileWith profile mod_ entry exportSpecs = do
           True -> [WasmMem printMemoryPages printMemoryPages]
           False -> []
       }
+  -- See Note [Multi-result block types in heap lowering]: every
+  -- multi-result block annotation emitted above must name a
+  -- registered function signature, fail-closed before emission.
+  _ <- checkBlockTypeArity wmod
+  return wmod
   where
     dedup = foldr (\x acc -> case x `elem` acc of True -> acc; False -> x : acc) []
     vetoCyclic cyclic ((key, _), cls) = case cls of
