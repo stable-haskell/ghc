@@ -1027,7 +1027,7 @@ public final class PosixFdOps {
     }
   }
 
-  /**
+  /*
    * Note [W257 Fcntl Dup Tty Seek]
    *
    * <p>The {@code withFile} fd row that died 15+ times in job-1692 ran
