@@ -122,7 +122,12 @@ OOT_TARBALLS: dict[str, str] = {
     "containers-0.8": "containers-0.8.tar.gz",
     "deepseq-1.5.1.0": "deepseq-1.5.1.0.tar.gz",
     "exceptions-0.10.11": "exceptions-0.10.11.tar.gz",
+    "directory-1.3.10.0": "directory-1.3.10.0.tar.gz",
+    "filepath-1.5.4.0": "filepath-1.5.4.0.tar.gz",
     "mtl-2.3.1": "mtl-2.3.1.tar.gz",
+    "process-1.6.29.0": "process-1.6.29.0.tar.gz",
+    "time-1.15": "time-1.15.tar.gz",
+    "unix-2.8.8.0": "unix-2.8.8.0.tar.gz",
     "stm-2.5.3.1": "stm-2.5.3.1.tar.gz",
     "pretty-1.1.3.6": "pretty-1.1.3.6.tar.gz",
     "text-2.1.3": "text-2.1.3.tar.gz",
@@ -137,6 +142,8 @@ OOT_SRC_SUBDIR: dict[str, str] = {
     "containers-0.8": "src",
     "pretty-1.1.3.6": "src",
     "text-2.1.3": "src",
+    # time keeps its library under `lib/` (cabal `hs-source-dirs: lib`).
+    "time-1.15": "lib",
 }
 
 # In-tree units whose closure modules share same-unit imports: they compile
@@ -144,6 +151,11 @@ OOT_SRC_SUBDIR: dict[str, str] = {
 # via the one-module `_build_plain` path used for the standalone base docs.
 IN_TREE_BATCH_UNITS: frozenset[str] = frozenset({
     "ghc-boot-9.14",
+    # ghc-compact's two exposed modules share same-unit imports
+    # (Serialized imports Compact); as a batch their recorded hashes are
+    # self-consistent and a stale Compact document rebuilds whole-unit
+    # via the OOT_REQUIRED_CONTENT canaries below (w266-08).
+    "ghc-compact-0.1.0.0",
 })
 
 # Per-unit optimization flags, mirroring the package's own library build
@@ -219,6 +231,21 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
     # `$fEqDoc1`); a Show-less document must trip the same whole-unit
     # rebuild. Fresh full-batch documents define both (measured), so
     # healthy trees stay a zero-cost no-op.
+    # `ghc-compact-0.1.0.0`: live w266 darwin-5 shard refused
+    # `GHC.Compact.compactAdd`/`compactSize` (`T17044`, `compact_share`)
+    # although a Compact document was present: a stale document built
+    # by an older recipe lacks those exported binders yet passes the
+    # mere-existence check forever (no canary existed for this unit).
+    # Fresh `-O1` documents define both (measured with the pinned
+    # frontend). The quoted-binder markers cannot be satisfied by
+    # primop references (`compactAdd#`) or sibling names
+    # (`compactAddWithSharing`), so a binder-less document trips the
+    # whole-unit batch rebuild. `importCompact` guards Serialized.
+    "ghc-compact-0.1.0.0": [
+        ("GHC.Compact.jstg.json", '"name":"compactAdd"'),
+        ("GHC.Compact.jstg.json", '"name":"compactSize"'),
+        ("GHC.Compact.Serialized.jstg.json", '"name":"importCompact"'),
+    ],
     "pretty-1.1.3.6": [
         (
             "pretty-1.1.3.6_Text.PrettyPrint.HughesPJ.jstg.json",
@@ -266,6 +293,17 @@ OOT_EXTRA_FLAGS: dict[str, list[str]] = {
     # error on `#`). The remaining package extensions (`BangPatterns`,
     # `DeriveGeneric`) ride per-file `LANGUAGE` pragmas in the sources.
     "pretty-1.1.3.6": ["-cpp"],
+    # filepath's Posix/Windows modules are `#include "Internal.hs"`
+    # templates (legacy String path: pure base imports only, no
+    # os-string); they need the C preprocessor, like pretty above.
+    "filepath-1.5.4.0": ["-cpp"],
+    # time's cabal uses `default-language: GHC2021` plus PatternSynonyms/
+    # LambdaCase/ViewPatterns default-extensions. The builder's
+    # `-XHaskell2010` (via `_plain_flags`, applied before these) makes
+    # the pinned frontend reject postpositive `qualified` imports and
+    # `pattern` exports; restating the package language after it
+    # (measured) restores the package's own parse.
+    "time-1.15": ["-XGHC2021", "-XPatternSynonyms", "-XLambdaCase", "-XViewPatterns"],
 }
 
 
@@ -579,6 +617,10 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # Imports (MVar, GHC.Exts, GHC.IO) are boot-covered; compactNew#/compactAdd#
     # primops are already admitted by the compiler with RTS graph support.
     ("GHC.Compact.jstg.json", "ghc-compact-0.1.0.0", "libraries/ghc-compact", "GHC.Compact"),
+    # The package's second exposed module: `compact_serialize` imports
+    # GHC.Compact.Serialized, which had no spec at all (w266-08). It
+    # imports GHC.Compact same-unit, so both ride the in-tree batch.
+    ("GHC.Compact.Serialized.jstg.json", "ghc-compact-0.1.0.0", "libraries/ghc-compact", "GHC.Compact.Serialized"),
     # ghc-internal (extra stock-testsuite bindings; GHC.Internal.TH.Syntax
     # is deliberately absent: 5544 bindings exceed the Stage-1 class
     # footprint, refused under ADR 0012 section 1 "Stage 2: shard classes",
@@ -748,6 +790,68 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # under `src/` (OOT_SRC_SUBDIR) in the pinned hackage tarball.
     ("exceptions-0.10.11_Control.Monad.Catch.jstg.json", "exceptions-0.10.11", "libraries/exceptions", "Control.Monad.Catch"),
     ("exceptions-0.10.11_Control.Monad.Catch.Pure.jstg.json", "exceptions-0.10.11", "libraries/exceptions", "Control.Monad.Catch.Pure"),
+    # filepath-1.5.4.0 (out-of-tree batch, `-cpp`): pure legacy String
+    # modules only. `System.FilePath` re-exports Posix on this platform
+    # and compiled references resolve to the defining Posix/Windows
+    # binders. The OsPath modules are excluded: they need the
+    # `os-string` unit, which no spec registers. Every module below
+    # was measured to emit through the pinned frontend as one batch.
+    ("filepath-1.5.4.0_System.FilePath.jstg.json", "filepath-1.5.4.0", "libraries/filepath", "System.FilePath"),
+    ("filepath-1.5.4.0_System.FilePath.Posix.jstg.json", "filepath-1.5.4.0", "libraries/filepath", "System.FilePath.Posix"),
+    ("filepath-1.5.4.0_System.FilePath.Windows.jstg.json", "filepath-1.5.4.0", "libraries/filepath", "System.FilePath.Windows"),
+    # time-1.15 (out-of-tree batch, `lib/` layout): the pure core --
+    # Calendar/Day, Clock.Internal UTCTime/DiffTime, Format class and
+    # LocalTime internals -- whose transitive same-unit imports avoid
+    # foreign imports, generated-config includes and `.hsc` sources
+    # (measured: the whole 26-module batch emits). Excluded, and
+    # transitively excluded: Clock.System/Clock.POSIX/Clock.TAI,
+    # LocalTime.Internal.Foreign/ZonedTime, the Data.Time/Data.Time.Clock/
+    # Data.Time.Format umbrellas (they pull `HsTimeConfig.h`/C stubs
+    # such as `clock_gettime` via HsTime.c, which no spec may fake).
+    ("time-1.15_Data.Format.jstg.json", "time-1.15", "libraries/time", "Data.Format"),
+    ("time-1.15_Data.Time.Calendar.CalendarDiffDays.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.CalendarDiffDays"),
+    ("time-1.15_Data.Time.Calendar.Days.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.Days"),
+    ("time-1.15_Data.Time.Calendar.Gregorian.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.Gregorian"),
+    ("time-1.15_Data.Time.Calendar.Julian.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.Julian"),
+    ("time-1.15_Data.Time.Calendar.JulianYearDay.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.JulianYearDay"),
+    ("time-1.15_Data.Time.Calendar.Month.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.Month"),
+    ("time-1.15_Data.Time.Calendar.MonthDay.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.MonthDay"),
+    ("time-1.15_Data.Time.Calendar.OrdinalDate.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.OrdinalDate"),
+    ("time-1.15_Data.Time.Calendar.Private.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.Private"),
+    ("time-1.15_Data.Time.Calendar.Quarter.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.Quarter"),
+    ("time-1.15_Data.Time.Calendar.Types.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.Types"),
+    ("time-1.15_Data.Time.Calendar.Week.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.Week"),
+    ("time-1.15_Data.Time.Calendar.WeekDate.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.WeekDate"),
+    ("time-1.15_Data.Time.Clock.Internal.AbsoluteTime.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.Internal.AbsoluteTime"),
+    ("time-1.15_Data.Time.Clock.Internal.DiffTime.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.Internal.DiffTime"),
+    ("time-1.15_Data.Time.Clock.Internal.NominalDiffTime.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.Internal.NominalDiffTime"),
+    ("time-1.15_Data.Time.Clock.Internal.POSIXTime.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.Internal.POSIXTime"),
+    ("time-1.15_Data.Time.Clock.Internal.UTCTime.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.Internal.UTCTime"),
+    ("time-1.15_Data.Time.Clock.Internal.UniversalTime.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.Internal.UniversalTime"),
+    ("time-1.15_Data.Time.Format.Format.Class.jstg.json", "time-1.15", "libraries/time", "Data.Time.Format.Format.Class"),
+    ("time-1.15_Data.Time.Format.Internal.jstg.json", "time-1.15", "libraries/time", "Data.Time.Format.Internal"),
+    ("time-1.15_Data.Time.Format.Locale.jstg.json", "time-1.15", "libraries/time", "Data.Time.Format.Locale"),
+    ("time-1.15_Data.Time.Format.Parse.Class.jstg.json", "time-1.15", "libraries/time", "Data.Time.Format.Parse.Class"),
+    ("time-1.15_Data.Time.LocalTime.Internal.TimeOfDay.jstg.json", "time-1.15", "libraries/time", "Data.Time.LocalTime.Internal.TimeOfDay"),
+    ("time-1.15_Data.Time.LocalTime.Internal.TimeZone.jstg.json", "time-1.15", "libraries/time", "Data.Time.LocalTime.Internal.TimeZone"),
+    # directory-1.3.10.0 (out-of-tree batch): only the two pure
+    # Haskell modules emit cleanly. System.Directory/Internal/Config
+    # need the generated HsDirectoryConfig.h and the `.hsc` Posix
+    # module (measured failure), so directory-operation tests stay
+    # explicitly unclosed rather than breaking the batch.
+    ("directory-1.3.10.0_System.Directory.Internal.Common.jstg.json", "directory-1.3.10.0", "libraries/directory", "System.Directory.Internal.Common"),
+    ("directory-1.3.10.0_System.Directory.Internal.Prelude.jstg.json", "directory-1.3.10.0", "libraries/directory", "System.Directory.Internal.Prelude"),
+    # unix-2.8.8.0 (out-of-tree batch): System.Posix.Error is the only
+    # pure `.hs` module (Errno + throw helpers over Foreign.C types).
+    # Everything else is `.hsc` or CApiFFI over package C stubs
+    # (System.Posix.Time measured failing on missing HsUnix.h).
+    ("unix-2.8.8.0_System.Posix.Error.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Error"),
+    # process-1.6.29.0 (out-of-tree batch; pinned 9.14.1 boot version):
+    # the two pure Haskell helpers. System.Process/Internals/Cmd and
+    # CommunicationHandle pull the runProcess/fork-exec C sources and
+    # `.hsc` modules, so process-spawning tests stay unclosed.
+    ("process-1.6.29.0_System.Process.Common.jstg.json", "process-1.6.29.0", "libraries/process", "System.Process.Common"),
+    ("process-1.6.29.0_System.Process.Environment.OsString.jstg.json", "process-1.6.29.0", "libraries/process", "System.Process.Environment.OsString"),
 ]
 
 
