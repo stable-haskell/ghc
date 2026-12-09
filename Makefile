@@ -1396,7 +1396,7 @@ canonical-multibackend-build: ## Build the Track F canonical multibackend compil
 	timeout -k 60 1800 "$(PINNED_GHC)" --make -O1 -Wall -Werror -hide-all-packages \
 	  -package ghc -package ghc-boot -package ghc-boot-th \
 	  -package base -package bytestring -package containers -package directory -package filepath \
-	 -inative-hs/driver -inative-hs/mstg \
+	 -inative-hs/driver -inative-hs/mstg -inative-hs/ghcd \
 	 -inative-hs/clr -inative-hs/wasmgc \
 	 -inative-hs/llvm \
 	 -inative-hs/jstg -inative-hs/codegen \
