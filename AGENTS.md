@@ -317,6 +317,13 @@ release completion claims still require their actual technical outcomes.
   `native-hs/wasmgc/`, `native-hs/ghcd/`) to produce ONE unified `ghc` binary
   emitting real, externally verified `.jar` / `.bc` / `.il` / `.wasm` binaries
   in-process.
+- **Keep Serializable, Resumable IR Stages in Unified `ghc` (`ghc | ghc | ghc`):**
+  Moving compilation in-memory inside unified `ghc` does **not** retire our
+  serializable IR boundaries. Unified `ghc` MUST keep `-ddump-mstg` (and sibling
+  stage dump/emit flags for `.bmstg`/`.mstg`/etc.) AND allow the `ghc` frontend
+  to read/re-enter serialized IRs (files or stdin/stdout pipes) so every phase
+  remains composable as `ghc | ghc | ghc | ghc` for fuzzing, phase testing, and
+  minimal reproducer isolation.
 - **Staged Fleet Focus (`10` rolling `muse-ember-1.1` slots):**
   1. **Phase 1 (Current):** **4 slots Pixel Conformance** (permanent `jvm/rts/`,
      live 3-Mac sharded warm-socket sweeps, unmasking `rc=3` -> `7,000+` PASS)
