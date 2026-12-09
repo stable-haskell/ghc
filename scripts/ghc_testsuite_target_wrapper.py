@@ -31,8 +31,11 @@ fail-closed (INV-TEST-002/003): cross binaries are never executed
 directly here.
 GHC_JVM_TEST_RUNTIME_PROFILE must name an absolute caller-owned runtime.sb.
 The current supported host is Darwin: exec sandbox-exec -f PROFILE Java
--Xmx1g -XX:ActiveProcessorCount=4 -jar TARGET once, with no unsandboxed
-fallback or dynamically generated profile.
+-Xmx4g -XX:ActiveProcessorCount=4 -jar TARGET once, with no unsandboxed
+fallback or dynamically generated profile. GHC_JVM_RUNNER_HEAP (shared
+with the compiler adapter's resident worker and the upstream runner)
+overrides the -Xmx4g target heap; a blank/unset knob keeps the default
+and a malformed value refuses fail-closed instead of launching.
 
 Pinned GHC 2c2ebfa8a18a017f023d3681efc98e6731281abd, testlib.py
 simple_run/runCmd: the driver prefixes this wrapper to the target command,
@@ -42,7 +45,8 @@ execve preserves cwd, PID, process group and the eventual Java status/signal.
 
 The packaged JarMain records/validates entry and runMainIO and uses the normal
 explicit-stack/Loader/shutdown path. Reexec performs its existing genuine exec
-for -Xrs. The adapter supplies the fixed 1GiB heap and four-processor test caps;
+for -Xrs. The adapter supplies the 4GiB default heap (overridable via
+GHC_JVM_RUNNER_HEAP, malformed values refused) and four-processor test caps;
 no user JVM options are accepted here. Profiling RTS controls are honored, not refused: ``+RTS -p`` arms the
 headed ``.prof`` cost-centre report, ``+RTS -xc`` arms exception
 backtraces, and ``-po PATH`` routes the report (all mapped onto
@@ -255,6 +259,41 @@ def runtime_profile(env: Mapping[str, str]) -> str:
     # Existence/ownership is not admission. The outer controller must bind
     # these profile bytes and its allowed inputs before invoking the harness.
     return raw
+
+
+#: Target-JVM heap knob (shared name with the compiler adapter's
+#: ``RESIDENT_WORKER_HEAP_ENV`` and the upstream runner's
+#: ``RUNNER_JVM_HEAP_ENV``, so one setting bounds every sub-JVM). The
+#: default keeps large tests inside a bounded heap instead of
+#: OOM-killing on the JVM default (job-1693: ``T13727k`` died on the
+#: old ``-Xmx1g`` target cap); an explicit value must be a plain
+#: ``-Xmx`` flag or the route refuses fail-closed.
+TARGET_JVM_HEAP_ENV = "GHC_JVM_RUNNER_HEAP"
+TARGET_JVM_HEAP_DEFAULT = "-Xmx4g"
+
+#: ``-Xmx`` heap shape the target spawn accepts (mirrors the adapter and
+#: bench-harness shape: digits plus an optional single unit suffix).
+_TARGET_JVM_HEAP_RE = re.compile(r"-Xmx[0-9]+[kKmMgGtT]?$")
+
+
+def target_heap(env: Mapping[str, str]) -> str:
+    """Heap flag for the target JVM (explicit value or ``-Xmx4g``).
+
+    A blank/unset knob takes the deterministic default; an explicit
+    value must be a plain ``-Xmx`` flag or the route refuses
+    fail-closed rather than spawning an unbounded or corrupt JVM.
+    Pure and unit-testable: ``main`` splices the result between the
+    launcher path and ``-XX:ActiveProcessorCount=4``.
+    """
+    raw = env.get(TARGET_JVM_HEAP_ENV, "")
+    if not isinstance(raw, str) or not raw.strip():
+        return TARGET_JVM_HEAP_DEFAULT
+    flag = raw.strip()
+    if _TARGET_JVM_HEAP_RE.fullmatch(flag) is None:
+        raise Refused(
+            'target JVM misconfigured: %s must be a plain -Xmx flag, got %r'
+            % (TARGET_JVM_HEAP_ENV, raw))
+    return flag
 
 
 # In-JAR prim-bounds marker (Option A): the compiler bakes exactly this
@@ -730,12 +769,14 @@ def main(argv: Sequence[str] | None = None,
             restore_python_signals()
             # Inherit fd 0/1/2, cwd and process group. Never spawn, pipe,
             # wait, normalize a status, select an entry, or add program
-            # flags. The fixed test JVM caps precede -jar and cannot be
-            # replaced by program args; translated profiling properties
-            # ride between the caps and -jar, and the consumed +RTS
-            # bracket never reaches the program.
+            # flags. The test JVM caps precede -jar and cannot be
+            # replaced by program args (the heap rides target_heap:
+            # -Xmx4g by default, explicit GHC_JVM_RUNNER_HEAP when set,
+            # malformed values refused by target_heap); translated
+            # profiling properties ride between the caps and -jar, and
+            # the consumed +RTS bracket never reaches the program.
             exec_path = SANDBOX_EXEC
-            exec_argv = [SANDBOX_EXEC, "-f", profile, str(java), "-Xmx1g",
+            exec_argv = [SANDBOX_EXEC, "-f", profile, str(java), target_heap(env),
                          "-XX:ActiveProcessorCount=4", *rts_opts,
                          *marker_opts,
                          "-jar", target, *program_args]

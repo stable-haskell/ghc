@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -66,7 +67,7 @@ import java.util.stream.Stream;
  * ({@code ghcjvm.compiler.Main --require-entry --jar}, {@code
  * ghcjvm.compiler.AssembleExecutable}) as bounded {@code java}
  * subprocesses on the pinned install trees under the build lease
- * ({@code -Xmx1g -XX:ActiveProcessorCount=4}); no JNI, {@code
+ * ({@code -Xmx4g -XX:ActiveProcessorCount=4}); no JNI, {@code
  * Unsafe}, or private JVM APIs are involved. Inside the resident
  * worker (see {@link #inProcessBuildJvm}) the same tool argv runs
  * in-process through {@code Main.run}/{@code AssembleExecutable.run},
@@ -85,11 +86,62 @@ import java.util.stream.Stream;
  */
 public final class DriverPipeline {
   /**
-   * The build lease every build JVM runs under: heap 1g plus four
-   * CPUs, exactly the reference build-JVM flags.
+   * The default build lease every build JVM runs under: heap 4g plus
+   * four CPUs, exactly the reference build-JVM flags (job-1693:
+   * sub-JVMs OOM-killed under the old 1g cap). The effective lease
+   * honors {@link #BUILD_JVM_HEAP_ENV}; see {@link #buildJvmOpts}.
    */
   public static final List<String> BUILD_JVM_OPTS =
-      List.of("-Xmx1g", "-XX:ActiveProcessorCount=4");
+      List.of("-Xmx4g", "-XX:ActiveProcessorCount=4");
+
+  /**
+   * Build-JVM heap knob, shared with the testsuite compiler
+   * adapter's resident worker spawn and the upstream runner (same
+   * name, so one setting bounds every sub-JVM).
+   */
+  static final String BUILD_JVM_HEAP_ENV = "GHC_JVM_RUNNER_HEAP";
+
+  /** Default heap flag for every build JVM ({@code -Xmx4g}). */
+  static final String BUILD_JVM_HEAP_DEFAULT = "-Xmx4g";
+
+  /**
+   * Accepted {@code -Xmx} heap shape: digits plus an optional single
+   * unit suffix (mirrors the adapter and bench-harness shape).
+   */
+  static final Pattern BUILD_JVM_HEAP_RE =
+      Pattern.compile("-Xmx[0-9]+[kKmMgGtT]?");
+
+  /**
+   * Effective heap flag for every build JVM: the explicit {@link
+   * #BUILD_JVM_HEAP_ENV} value when set, otherwise {@link
+   * #BUILD_JVM_HEAP_DEFAULT}. A malformed explicit value throws
+   * {@link IllegalStateException}; {@link #run} converts it to a
+   * failed result before any stage spawns, so a corrupt flag never
+   * launches an unbounded JVM.
+   */
+  static String buildJvmHeap() {
+    String raw = System.getenv(BUILD_JVM_HEAP_ENV);
+    if (raw == null || raw.strip().isEmpty()) {
+      return BUILD_JVM_HEAP_DEFAULT;
+    }
+    String flag = raw.strip();
+    if (!BUILD_JVM_HEAP_RE.matcher(flag).matches()) {
+      throw new IllegalStateException(
+          "build JVM misconfigured: " + BUILD_JVM_HEAP_ENV
+              + " must be a plain -Xmx flag, got '" + raw + "'");
+    }
+    return flag;
+  }
+
+  /**
+   * Effective build-JVM lease flags: the default {@link
+   * #BUILD_JVM_OPTS} pair with the heap slot resolved through {@link
+   * #buildJvmHeap}. Non-build-JVM callers ({@link PruneSeam}) keep
+   * reading the default constant directly.
+   */
+  static List<String> buildJvmOpts() {
+    return List.of(buildJvmHeap(), "-XX:ActiveProcessorCount=4");
+  }
 
   /** The repo's own assembly flag enabling native access. */
   private static final String NATIVE_ACCESS_FLAG = "--enable-native-access=ALL-UNNAMED";
@@ -256,6 +308,16 @@ public final class DriverPipeline {
     } catch (IOException e) {
       return failed(request, diagnostics, message(e));
     }
+    // Effective build-JVM lease gate (job-1693): a malformed explicit
+    // heap knob fails closed here as a failed result, before any stage
+    // spawns, so a corrupt flag can never launch an unbounded JVM.
+    String buildHeap;
+    try {
+      buildHeap = buildJvmHeap();
+    } catch (IllegalStateException e) {
+      return failed(request, diagnostics, e.getMessage());
+    }
+    diagnostics.note("build-jvm-heap", buildHeap);
 
     Path workStage = null;
     Path publishStage = null;
@@ -1206,7 +1268,7 @@ public final class DriverPipeline {
         + (extraJvmArgs == null ? 0 : extraJvmArgs.size())
         + 2 * refDocs.size() + documents.size());
     argv.add(resources.javaExe().toString());
-    argv.addAll(BUILD_JVM_OPTS);
+    argv.addAll(buildJvmOpts());
     if (extraJvmArgs != null) {
       argv.addAll(extraJvmArgs);
     }
@@ -1287,7 +1349,7 @@ public final class DriverPipeline {
     List<String> argv = new ArrayList<>(19 + 2 * bootPrograms.size());
     argv.add(resources.javaExe().toString());
     argv.add(NATIVE_ACCESS_FLAG);
-    argv.addAll(BUILD_JVM_OPTS);
+    argv.addAll(buildJvmOpts());
     argv.add("-cp");
     argv.add(PruneSeam.buildClasspath(resources));
     argv.add("ghcjvm.compiler.AssembleExecutable");
