@@ -718,6 +718,158 @@ final class PureWorkerLowering {
       // were removed: duplicate keys crash Map.ofEntries at class init.
       );
 
+  /**
+   * W257-01: pure Pixel foreign legs wired into {@code $pure} workers.
+   *
+   * <p>The POSIX open-flag family ({@code __hscore_o_*} nullary consts),
+   * the descriptor-flag const ({@code __hscore_f_getfd}), and the two
+   * stat-mode predicates ({@code __hscore_s_isreg}, {@code
+   * __hscore_s_isdir}) are total, synchronous, and effect-free: they read
+   * no heap object, park no fiber, touch no errno cell, and allocate
+   * nothing. The emitter routes them to the matching {@link
+   * ghcjvm.rts.PosixOpenFlags} legs (static fields for the consts,
+   * {@code s_isreg}/{@code s_isdir} helpers for the predicates), so a
+   * {@code $pure} worker observes the exact host ABI integers the eager
+   * path links.
+   *
+   * <p>Every other W257-01 label stays refused here: the fcntl downcall
+   * ({@code c_fcntl}) performs a syscall, the diagnostics ({@code
+   * debugBelch}/{@code debugBelch2}) write stderr, the GC hooks ({@code
+   * performGC}/{@code performMajorGC}) sequence through a void state
+   * edge {@code $pure} cannot express, the MVar leg ({@code
+   * hsTryPutMVar002C}) needs a fiber plus a mutable cell, the directory
+   * legs ({@code __hscore_mkdir}, {@code readdir}, {@code opendir},
+   * {@code closedir}, {@code realpath}, {@code getcwd}) thread strings
+   * and handles through state, and {@code absentSumFieldError} raises.
+   * See {@link #PIXEL_REFUSED_FOREIGN} and the {@code $jvmDirect}
+   * companion in {@code JvmDirectWorkerLowering}.
+   */
+  private static final Map<String, String> PIXEL_CONST_FIELDS = Map.ofEntries(
+      Map.entry("__hscore_o_nonblock", "O_NONBLOCK"),
+      Map.entry("__hscore_o_noctty", "O_NOCTTY"),
+      Map.entry("__hscore_o_wronly", "O_WRONLY"),
+      Map.entry("__hscore_o_append", "O_APPEND"),
+      Map.entry("__hscore_o_rdwr", "O_RDWR"),
+      Map.entry("__hscore_o_rdonly", "O_RDONLY"),
+      Map.entry("__hscore_o_creat", "O_CREAT"),
+      Map.entry("__hscore_o_excl", "O_EXCL"),
+      Map.entry("__hscore_o_trunc", "O_TRUNC"),
+      Map.entry("__hscore_o_binary", "O_BINARY"),
+      Map.entry("__hscore_f_getfd", "F_GETFD"));
+
+  /** W257-01: stat-mode predicate labels to {@code PosixOpenFlags} methods. */
+  private static final Map<String, String> PIXEL_PRED_METHODS = Map.of(
+      "__hscore_s_isreg", "s_isreg",
+      "__hscore_s_isdir", "s_isdir");
+
+  /**
+   * W257-01: Pixel labels explicitly refused in {@code $pure} workers
+   * (effectful, throwing, fiber-coupled, or void-sequenced; the eager
+   * path and the {@code $jvmDirect} worker own them instead).
+   */
+  private static final Set<String> PIXEL_REFUSED_FOREIGN = Set.of(
+      "c_fcntl",
+      "absentSumFieldError",
+      "debugBelch", "debugBelch2",
+      "performGC", "performMajorGC",
+      "hsTryPutMVar002C",
+      "__hscore_mkdir", "readdir", "opendir", "closedir", "realpath", "getcwd");
+
+  /**
+   * W257-01: whether {@code a} carries the erased state token a nullary
+   * Pixel const takes: the wired global {@code void#} (either Prim
+   * unit) or a void rubbish literal. Scope-bound void formals never
+   * appear here (nullary consts only take the global token), so no
+   * scope lookup is needed.
+   */
+  private static boolean isPixelVoidToken(Arg a) {
+    if (a instanceof VarArg va) {
+      return va.id() != null && "void#".equals(va.id().name())
+          && ("GHC.Internal.Prim".equals(va.id().module())
+              || "GHC.Prim".equals(va.id().module()));
+    }
+    if (a instanceof LitArg la) {
+      return la.lit() != null && "rubbish".equals(la.lit().kind());
+    }
+    return false;
+  }
+
+  /**
+   * W257-01: whether {@code op} is an admitted nullary Pixel const
+   * ({@code foreign ccall unsafe static} function of {@code (void#)}
+   * to {@code [INT32]} under a {@link #PIXEL_CONST_FIELDS} label).
+   * Every other conv, safety, target, function flag, arity, or result
+   * rep stays refused.
+   */
+  private static boolean isPixelConstOp(OpE op) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    if (!PIXEL_CONST_FIELDS.containsKey(op.op().name())
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 1
+        || !isPixelVoidToken(op.args().get(0))) {
+      return false;
+    }
+    return op.resultReps() != null && op.resultReps().equals(List.of(Rep.INT32));
+  }
+
+  /**
+   * W257-01: whether {@code op} is an admitted Pixel stat-mode
+   * predicate ({@code foreign ccall unsafe static} function of a
+   * scalar word mode plus the erased token to {@code [INT32]} under a
+   * {@link #PIXEL_PRED_METHODS} label). The mode rides the long lane
+   * and narrows to {@code int} at the call, exactly like the eager
+   * mode-test legs.
+   */
+  private static boolean isPixelPredOp(OpE op, Map<String, Rep> scope) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    if (!PIXEL_PRED_METHODS.containsKey(op.op().name())
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 2) {
+      return false;
+    }
+    Rep mode = argRepStatic(op.args().get(0), scope);
+    if (mode == null || mode.isVoid() || mode.isRef()) {
+      return false;
+    }
+    if (!isPixelVoidToken(op.args().get(1))) {
+      return false;
+    }
+    return op.resultReps() != null && op.resultReps().equals(List.of(Rep.INT32));
+  }
+
+  /**
+   * W257-01: scope-free lane of an argument for the Pixel predicate
+   * gate: a scope-bound word rep, or a word-lane literal. Mirrors
+   * {@link #argRep} without needing a Scan instance.
+   */
+  private static Rep argRepStatic(Arg a, Map<String, Rep> scope) {
+    if (a instanceof VarArg va) {
+      return scope == null ? null : scope.get(va.id().key());
+    }
+    if (a instanceof LitArg la) {
+      Long w = litWordOrNull(la.lit());
+      if (w == null) {
+        return null;
+      }
+      return Rep.INT;
+    }
+    return null;
+  }
+
   /** W16-5a: binary lane-preserving primop to JVM arithmetic/bitop. */
   private static final Map<String, Consumer<CodeBuilder>> BINARY_EMIT = Map.ofEntries(
       Map.entry("+#", (Consumer<CodeBuilder>) CodeBuilder::ladd),
@@ -2791,7 +2943,14 @@ final class PureWorkerLowering {
 
     boolean primOp(OpE op, Map<String, Rep> scope) {
       if (!"primop".equals(op.op().k())) {
-        return false;
+        // W257-01: pure Pixel foreign legs (open-flag consts, stat-mode
+        // predicates) admit here. The explicitly effectful set stays
+        // refused even if a label ever appears in both tables (the
+        // refusal wins fail-closed); every other foreign label refuses.
+        if (op.op() != null && PIXEL_REFUSED_FOREIGN.contains(op.op().name())) {
+          return false;
+        }
+        return isPixelConstOp(op) || isPixelPredOp(op, scope);
       }
       if ("reallyUnsafePtrEquality#".equals(op.op().name())) {
         return ptrEqOp(op, scope);
@@ -3734,6 +3893,13 @@ final class PureWorkerLowering {
 
     boolean appRef(App app, Map<String, Rep> scope, Set<String> eval) {
       String key = app.fun().key();
+      // W257-01: raising has no channel in a $pure worker (the raw
+      // convention carries no status), so the absent-sum-field panic
+      // always stays on the eager path, which raises exactly. Refusing
+      // here keeps the caller eager instead of miscompiling the raise.
+      if (app.fun() != null && "absentSumFieldError".equals(app.fun().name())) {
+        return deny("APP_ABSENT_SUM");
+      }
       if (scope.containsKey(key)) {
         return app.args().isEmpty();
       }
@@ -5258,6 +5424,16 @@ final class PureWorkerLowering {
 
   /** W16-5a: runtime linkage reachable from generated {@code $pureRec} bodies. */
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
+  /**
+   * W257-01: Pixel open-flag/mode legs reachable from generated {@code
+   * $pure} bodies. {@code PosixOpenFlags} is a pure-Java constants
+   * class, so its static fields and predicate helpers link exactly
+   * like the {@code java.lang.Long} helpers above.
+   */
+  private static final ClassDesc CD_PIXEL_POSIX = ClassDesc.of("ghcjvm.rts.PosixOpenFlags");
+  /** W257-01: {@code s_isreg(int)}/{@code s_isdir(int)} descriptor. */
+  private static final MethodTypeDesc MT_PIXEL_PRED =
+      MethodTypeDesc.of(CD_boolean, CD_int);
   /**
    * W34I: {@code $pureRec} cold-step refill and elision gate. {@code
    * JvmDirectSupport} is on the {@code Loader} runtime allowlist, so
@@ -6946,6 +7122,13 @@ final class PureWorkerLowering {
     }
 
     void primOp(OpE op) throws Codegen.Failure {
+      // W257-01: pure Pixel foreign legs evaluate through the dedicated
+      // PosixOpenFlags emitter below (Scan admitted exactly these
+      // shapes, re-validated fail-closed at the site).
+      if (op.op() != null && "foreign".equals(op.op().k())) {
+        pixelForeign(op);
+        return;
+      }
       // W19-1: the exact-pow2 div peephole fires inside workers too: the
       // rewritten multiply is bit-identical and stays total.
       java.util.Optional<OpE> fused = FloatLaneLowering.tryDivPow2(op);
@@ -7113,6 +7296,47 @@ final class PureWorkerLowering {
         }
         case DIVCONST -> constDiv(op, def);
       }
+    }
+
+    /**
+     * W257-01: evaluate an admitted pure Pixel foreign leg in value
+     * position, leaving the canonical answer on the stack. Nullary
+     * consts read the matching {@code PosixOpenFlags} static field;
+     * stat-mode predicates narrow the long-lane mode to {@code int}
+     * and call the matching helper. INT32 results ride the long lane
+     * ({@code i2l} convention, as in the families). Scan admitted
+     * exactly these shapes; every guard below stays as a backstop, so
+     * anything else fails loudly instead of mislinking.
+     */
+    void pixelForeign(OpE op) throws Codegen.Failure {
+      String label = op.op() == null ? null : op.op().name();
+      if (label == null) {
+        throw refuseBadPrimop("<null>");
+      }
+      String field = PIXEL_CONST_FIELDS.get(label);
+      if (field != null) {
+        if (!isPixelConstOp(op)) {
+          throw refuseDetail("bad pixel const", label);
+        }
+        m.cb.getstatic(CD_PIXEL_POSIX, field, CD_int);
+        m.cb.i2l();
+        return;
+      }
+      String pred = PIXEL_PRED_METHODS.get(label);
+      if (pred != null) {
+        if (op.args() == null || op.args().size() != 2
+            || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+          throw refuseDetail("bad pixel predicate", label);
+        }
+        loadArg(op.args().get(0));
+        m.cb.l2i();
+        m.cb.invokestatic(CD_PIXEL_POSIX, pred, MT_PIXEL_PRED);
+        // The boolean answer is already 0/1 on the stack; widen to the
+        // long lane like every other INT32 result.
+        m.cb.i2l();
+        return;
+      }
+      throw refuseDetail("bad pixel foreign", label);
     }
 
     /**

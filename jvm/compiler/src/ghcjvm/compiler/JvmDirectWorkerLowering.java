@@ -3751,6 +3751,320 @@ final class JvmDirectWorkerLowering {
       "eq_thread", "cmp_thread", "rts_getThreadId");
 
   /**
+   * W257-01: Pixel foreign legs wired into {@code $jvmDirect} workers.
+   *
+   * <p>Three routing classes, all sound by construction:
+   *
+   * <ul>
+   *   <li>Pure query legs (the {@code __hscore_o_*} nullary consts, {@code
+   *   __hscore_f_getfd}, and the {@code __hscore_s_isreg} / {@code
+   *   __hscore_s_isdir} mode predicates) evaluate inline to the matching
+   *   {@link ghcjvm.rts.PosixOpenFlags} static fields and helpers. They
+   *   read no heap object, park no fiber, and touch no errno cell, so
+   *   they are replay-safe in every position.</li>
+   *   <li>The fcntl downcall ({@code c_fcntl}) evaluates inline to the
+   *   existing synchronous {@link ghcjvm.rts.PosixFdOps}{@code
+   *   .fcntlRead}/{@code .fcntlWrite} legs (referenced read-only; the
+   *   sibling lane owns that file). {@code PosixOpenFlags} supplies the
+   *   {@code F_*} command consts this call threads.</li>
+   *   <li>The advisory GC hooks ({@code performGC}, {@code
+   *   performMajorGC}) sequence through a void {@code multi} case to
+   *   the matching {@link ghcjvm.rts.RtsErrorAndMonadOps} legs. The
+   *   legs never throw and never assume collection happened
+   *   (INV-HEAP-002); a worker abort followed by eager re-execution
+   *   only double-counts an advisory hint, which no semantic consumer
+   *   observes.</li>
+   *   <li>Everything else ({@code W257_DEOPT_FOREIGN}: diagnostics,
+   *   MVar, directory/process handles, and the absent-sum panic) is a
+   *   deopt edge: the caller stays admitted and the emitter aborts
+   *   before the site, so the eager machine executes the effect (or
+   *   raises) exactly once. Speculation must never duplicate stderr
+   *   output, filesystem mutation, handle allocation, cell mutation,
+   *   or a Haskell raise.</li>
+   * </ul>
+   */
+  static final Map<String, String> W257_PIXEL_CONST_FIELDS = Map.ofEntries(
+      Map.entry("__hscore_o_nonblock", "O_NONBLOCK"),
+      Map.entry("__hscore_o_noctty", "O_NOCTTY"),
+      Map.entry("__hscore_o_wronly", "O_WRONLY"),
+      Map.entry("__hscore_o_append", "O_APPEND"),
+      Map.entry("__hscore_o_rdwr", "O_RDWR"),
+      Map.entry("__hscore_o_rdonly", "O_RDONLY"),
+      Map.entry("__hscore_o_creat", "O_CREAT"),
+      Map.entry("__hscore_o_excl", "O_EXCL"),
+      Map.entry("__hscore_o_trunc", "O_TRUNC"),
+      Map.entry("__hscore_o_binary", "O_BINARY"),
+      Map.entry("__hscore_f_getfd", "F_GETFD"));
+
+  /** W257-01: stat-mode predicate labels to {@code PosixOpenFlags} methods. */
+  static final Map<String, String> W257_PIXEL_PRED_METHODS = Map.of(
+      "__hscore_s_isreg", "s_isreg",
+      "__hscore_s_isdir", "s_isdir");
+
+  /**
+   * W257-01: advisory GC hook labels routed to {@code
+   * RtsErrorAndMonadOps}. {@code performBlockingMajorGC} has no leg
+   * there and stays on the eager path.
+   */
+  static final Set<String> W257_GC_LABELS = Set.of("performGC", "performMajorGC");
+
+  /**
+   * W257-01: Pixel foreign labels that deoptimize in {@code $jvmDirect}
+   * workers (admit the caller, abort before the site). Observable
+   * effects and raises execute exactly once on the eager path (the
+   * sibling lane owns the eager {@code Codegen} legs).
+   *
+   * <p>Two owner groups, one abort discipline:
+   *
+   * <ul>
+   *   <li>{@link ghcjvm.rts.RtsErrorAndMonadOps} owns the absent-sum
+   *   panic, the stderr diagnostics, and the MVar try-put leg;</li>
+   *   <li>{@link ghcjvm.rts.DirectoryAndProcessOps} owns the
+   *   directory-handle and path legs ({@code mkdir}, {@code opendir} /
+   *   {@code readdir} / {@code closedir}, {@code realpath}, {@code
+   *   getcwd}).</li>
+   * </ul>
+   */
+  static final Set<String> W257_DEOPT_RTSERR = Set.of(
+      "absentSumFieldError",
+      "debugBelch", "debugBelch2",
+      "hsTryPutMVar002C");
+
+  /** W257-01: deopt labels owned by {@code DirectoryAndProcessOps}. */
+  static final Set<String> W257_DEOPT_DIRPROC = Set.of(
+      "__hscore_mkdir", "readdir", "opendir", "closedir", "realpath", "getcwd");
+
+  /** W257-01: whether {@code label} names an admitted Pixel const. */
+  static boolean isW257PixelConstLabel(String label) {
+    return label != null && W257_PIXEL_CONST_FIELDS.containsKey(label);
+  }
+
+  /** W257-01: {@code PosixOpenFlags} field for a const label, else null. */
+  static String w257PixelConstField(String label) {
+    return label == null ? null : W257_PIXEL_CONST_FIELDS.get(label);
+  }
+
+  /** W257-01: {@code PosixOpenFlags} helper for a predicate label, else null. */
+  static String w257PixelPredMethod(String label) {
+    return label == null ? null : W257_PIXEL_PRED_METHODS.get(label);
+  }
+
+  /** W257-01: whether {@code label} names an admitted GC hook. */
+  static boolean isW257GcLabel(String label) {
+    return label != null && W257_GC_LABELS.contains(label);
+  }
+
+  /** W257-01: whether {@code label} names a Pixel deopt edge (either owner). */
+  static boolean isW257DeoptForeignLabel(String label) {
+    return label != null
+        && (W257_DEOPT_RTSERR.contains(label) || W257_DEOPT_DIRPROC.contains(label));
+  }
+
+  /**
+   * W257-01: whether an argument is the erased state token in a
+   * scope-free Pixel shape check: the wired global {@code void#}
+   * (either Prim unit) or a void rubbish literal.
+   */
+  static boolean isW257VoidToken(Arg a) {
+    if (a instanceof VarArg va) {
+      return va.id() != null && "void#".equals(va.id().name())
+          && ("GHC.Internal.Prim".equals(va.id().module())
+              || "GHC.Prim".equals(va.id().module()));
+    }
+    if (a instanceof LitArg la) {
+      return la.lit() != null && "rubbish".equals(la.lit().kind());
+    }
+    return false;
+  }
+
+  /**
+   * W257-01: scope-free lane of a Pixel shape-check argument: a
+   * scope-bound rep, or {@code INT} for a numeric literal.
+   */
+  static Rep w257ArgLane(Arg a, Map<String, Rep> scope) {
+    if (a instanceof VarArg va) {
+      return scope == null ? null : scope.get(va.id().key());
+    }
+    if (a instanceof LitArg la) {
+      if (la.lit() == null || !"number".equals(la.lit().kind())) {
+        return null;
+      }
+      return Rep.INT;
+    }
+    return null;
+  }
+
+  /** W257-01: whether a lane is a plain scalar word lane. */
+  static boolean isW257WordLane(Rep r) {
+    return r != null && !r.isVoid() && !r.isRef();
+  }
+
+  /**
+   * W257-01: whether {@code op} is an admitted nullary Pixel const
+   * ({@code foreign ccall unsafe static} function of {@code (void#)}
+   * to {@code [INT32]}).
+   */
+  static boolean isW257PixelConstOp(OpE op) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    if (!isW257PixelConstLabel(op.op().name())
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 1
+        || !isW257VoidToken(op.args().get(0))) {
+      return false;
+    }
+    return op.resultReps() != null && op.resultReps().equals(List.of(Rep.INT32));
+  }
+
+  /**
+   * W257-01: whether {@code op} is an admitted Pixel stat-mode
+   * predicate ({@code foreign ccall unsafe static} function of a
+   * scalar word mode plus the erased token to {@code [INT32]}).
+   * Lanes resolve through {@code lanes} (the Scan scope view or the
+   * emitter {@code foreignArgRep} view).
+   */
+  static boolean isW257PixelPredOp(OpE op, Function<Arg, Rep> lanes) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    if (w257PixelPredMethod(op.op().name()) == null
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 2) {
+      return false;
+    }
+    if (lanes == null || !isW257WordLane(lanes.apply(op.args().get(0)))) {
+      return false;
+    }
+    if (!isW257VoidToken(op.args().get(1))) {
+      return false;
+    }
+    return op.resultReps() != null && op.resultReps().equals(List.of(Rep.INT32));
+  }
+
+  /**
+   * W257-01: whether {@code op} is the admitted two-argument fcntl
+   * read shape ({@code foreign ccall unsafe static c_fcntl} of {@code
+   * (int32, int32, void#)} to {@code [INT32]}), routed to {@code
+   * PosixFdOps.fcntlRead}.
+   */
+  static boolean isW257FcntlReadOp(OpE op, Function<Arg, Rep> lanes) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    if (!"c_fcntl".equals(op.op().name())
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 3) {
+      return false;
+    }
+    if (lanes == null
+        || !isW257WordLane(lanes.apply(op.args().get(0)))
+        || !isW257WordLane(lanes.apply(op.args().get(1)))) {
+      return false;
+    }
+    if (!isW257VoidToken(op.args().get(2))) {
+      return false;
+    }
+    return op.resultReps() != null && op.resultReps().equals(List.of(Rep.INT32));
+  }
+
+  /**
+   * W257-01: whether {@code op} is the admitted three-argument fcntl
+   * write shape ({@code foreign ccall unsafe static c_fcntl} of
+   * {@code (int32, int32, int32, void#)} to {@code [INT32]}), routed
+   * to {@code PosixFdOps.fcntlWrite}. Address-carrying ({@code F_OFD_*}
+   * lock) shapes stay refused.
+   */
+  static boolean isW257FcntlWriteOp(OpE op, Function<Arg, Rep> lanes) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    if (!"c_fcntl".equals(op.op().name())
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 4) {
+      return false;
+    }
+    if (lanes == null) {
+      return false;
+    }
+    for (int i = 0; i < 3; i++) {
+      if (!isW257WordLane(lanes.apply(op.args().get(i)))) {
+        return false;
+      }
+    }
+    if (!isW257VoidToken(op.args().get(3))) {
+      return false;
+    }
+    return op.resultReps() != null && op.resultReps().equals(List.of(Rep.INT32));
+  }
+
+  /**
+   * W257-01: whether {@code op} is an admitted advisory GC hook
+   * ({@code foreign ccall safe static} function of {@code (void#)}
+   * with no results, sequenced through a void {@code multi} case).
+   */
+  static boolean isW257GcOp(OpE op) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    if (!isW257GcLabel(op.op().name())
+        || !"ccall".equals(op.op().conv())
+        || !"safe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 1
+        || !isW257VoidToken(op.args().get(0))) {
+      return false;
+    }
+    return op.resultReps() != null && op.resultReps().isEmpty();
+  }
+
+  /**
+   * W257-01: whether {@code op} is a Pixel deopt edge (a {@code
+   * foreign} op under a {@link #W257_DEOPT_RTSERR} or {@link
+   * #W257_DEOPT_DIRPROC} label). Shape is deliberately unchecked
+   * beyond the foreign kind: the emitter aborts before evaluating
+   * anything, so the eager machine executes every admitted shape
+   * exactly.
+   */
+  static boolean isW257DeoptForeignOp(OpE op) {
+    return op != null && op.op() != null && "foreign".equals(op.op().k())
+        && isW257DeoptForeignLabel(op.op().name());
+  }
+
+  /**
+   * W257-01: whether {@code fun} is the absent-sum-field panic. The
+   * match is name-only (every GHC profile defines exactly one such
+   * binding): the edge only ever deoptimizes to the eager path, so a
+   * wider match can only decline speculation, never miscompile.
+   */
+  static boolean isAbsentSumCall(Ident fun) {
+    return fun != null && "absentSumFieldError".equals(fun.name());
+  }
+
+  /**
    * W29V: atomic state primops also admitted through {@code (#,#)} pair
    * {@code multi} cases (the real frontend shape for stateful primops:
    * {@code case casIntArray# ... of (# s', x #)}). Single-result
@@ -4476,6 +4790,12 @@ final class JvmDirectWorkerLowering {
             && app2.args().isEmpty()) {
           return Rep.LIFTED;
         }
+        // W257-01: the absent-sum panic answers whatever the context
+        // demands (it never returns); LIFTED agrees with every arm,
+        // mirroring the divZeroError bottom edge.
+        if (isAbsentSumCall(app2.fun()) && app2.args().isEmpty()) {
+          return Rep.LIFTED;
+        }
       }
       if (e instanceof CaseE c) {
         if (c.altType() != null && "multi".equals(c.altType().t())) {
@@ -4674,8 +4994,18 @@ final class JvmDirectWorkerLowering {
       if (isDirectUserUnsafeForeignOp(op)) {
         return userUnsafeForeignOp(op, scope);
       }
-      if (!"primop".equals(op.op().k())) {
-        return false;
+      if (op.op() == null || !"primop".equals(op.op().k())) {
+        // W257-01: Pixel value legs (open-flag consts, stat-mode
+        // predicates, fcntl shapes) evaluate inline; deopt labels
+        // admit with an abort edge (single-result sites only; void
+        // and multi-result sequencing uses the multi-case path).
+        Function<Arg, Rep> lanes = a -> w257ArgLane(a, scope);
+        return isW257PixelConstOp(op)
+            || isW257PixelPredOp(op, lanes)
+            || isW257FcntlReadOp(op, lanes)
+            || isW257FcntlWriteOp(op, lanes)
+            || (isW257DeoptForeignOp(op)
+                && op.resultReps() != null && op.resultReps().size() == 1);
       }
       String name = op.op().name();
       if (ARRAY_READ_RESULT.containsKey(name)) {
@@ -5223,6 +5553,12 @@ final class JvmDirectWorkerLowering {
         return powImplArgs(app, scope);
       }
       if (isDivZeroCall(app.fun()) || isOverflowCall(app.fun())) {
+        return app.args().isEmpty();
+      }
+      // W257-01: the absent-sum-field panic is a deopt edge with a
+      // lifted lane (a cold raise the emitter aborts before, so the
+      // eager machine raises exactly, mirroring divZeroError).
+      if (isAbsentSumCall(app.fun())) {
         return app.args().isEmpty();
       }
       // W31: dynamic higher-order calls admitted as bounce edges (the
@@ -5852,6 +6188,85 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
+     * W257-01: admit a {@code multi} case sequencing an advisory GC
+     * hook. The single arm is the void tuple ({@code (##)}) binding
+     * nothing; the arm body carries the case value. The hook itself
+     * is advisory (never throws, never parks), so sequencing it here
+     * is total exactly like {@link #userForeignVoidCase}.
+     */
+    boolean pixelGcCase(CaseE c, Alt a, OpE op, Map<String, Rep> scope,
+        Set<String> eval) {
+      if (!isW257GcOp(op)) {
+        return false;
+      }
+      if (!"(##)".equals(a.con().name())) {
+        return false;
+      }
+      if (a.binders() != null && !a.binders().isEmpty()) {
+        return false;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      Set<String> innerEval = new HashSet<>(eval);
+      if (!expr(a.rhs(), inner, innerEval)) {
+        return false;
+      }
+      return laneOf(a.rhs(), inner) != null;
+    }
+
+    /**
+     * W257-01: admit a {@code multi} case over a Pixel deopt edge. A
+     * void scrutinee sequences through {@code (##)} binding nothing;
+     * a single-result scrutinee sequences through {@code MkSolo#}
+     * binding exactly the declared result lane (mirroring {@link
+     * #bindUserForeignMulti}). The arm body carries the case value.
+     * The emitter aborts before the site, so the admitted binder
+     * shapes only need to agree statically; they never execute.
+     */
+    boolean pixelDeoptCase(CaseE c, Alt a, OpE op, Map<String, Rep> scope,
+        Set<String> eval) {
+      if (!isW257DeoptForeignOp(op)) {
+        return false;
+      }
+      if (op.resultReps() == null) {
+        return false;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      Set<String> innerEval = new HashSet<>(eval);
+      if (op.resultReps().isEmpty()) {
+        if (!"(##)".equals(a.con().name())) {
+          return false;
+        }
+        if (a.binders() != null && !a.binders().isEmpty()) {
+          return false;
+        }
+      } else if (op.resultReps().size() == 1) {
+        if (!"MkSolo#".equals(a.con().name())) {
+          return false;
+        }
+        if (a.binders() == null || a.binders().size() != 1) {
+          return false;
+        }
+        List<Rep> breps = a.binders().get(0).reps();
+        Rep res = op.resultReps().get(0);
+        if (breps == null || breps.size() != 1 || !breps.get(0).equals(res)) {
+          return false;
+        }
+        bindUserForeignMulti(inner, c, a, op);
+        for (String k : inner.keySet()) {
+          if (!scope.containsKey(k)) {
+            innerEval.add(k);
+          }
+        }
+      } else {
+        return false;
+      }
+      if (!expr(a.rhs(), inner, innerEval)) {
+        return false;
+      }
+      return laneOf(a.rhs(), inner) != null;
+    }
+
+    /**
      * W24b: admit a {@code multi} case sequencing one stateful primop.
      * The scrutinee must be an admitted state op; the single arm binds
      * exactly the non-state results (in order, lanes matching) and the
@@ -5878,6 +6293,17 @@ final class JvmDirectWorkerLowering {
           return userForeignCase(c, a, op, scope, eval);
         }
         return userForeignVoidCase(c, a, op, scope, eval);
+      }
+      // W257-01: advisory GC hooks sequence through a void multi
+      // case; Pixel deopt labels admit with an abort edge.
+      if (op.op() != null && "foreign".equals(op.op().k())) {
+        if (isW257GcOp(op)) {
+          return pixelGcCase(c, a, op, scope, eval);
+        }
+        if (isW257DeoptForeignOp(op)) {
+          return pixelDeoptCase(c, a, op, scope, eval);
+        }
+        return false;
       }
       if (!"primop".equals(op.op().k())) {
         return false;
@@ -8799,6 +9225,31 @@ final class JvmDirectWorkerLowering {
   /** Wave 34A: {@code ThreadObserveOps} handle for the {@code $w!!} fast path. */
   private static final ClassDesc CD_THREAD_OBS =
       ClassDesc.of("ghcjvm.rts.ThreadObserveOps");
+  /**
+   * W257-01: Pixel runtime linkage reachable from generated {@code
+   * $jvmDirect} bodies. {@code PosixOpenFlags} and {@code
+   * RtsErrorAndMonadOps} are pure-Java (no fiber, no park); {@code
+   * PosixFdOps} carries the synchronous fcntl legs (referenced
+   * read-only; the sibling lane owns that file).
+   */
+  private static final ClassDesc CD_PIXEL_POSIX =
+      ClassDesc.of("ghcjvm.rts.PosixOpenFlags");
+  private static final ClassDesc CD_PIXEL_RTSERR =
+      ClassDesc.of("ghcjvm.rts.RtsErrorAndMonadOps");
+  private static final ClassDesc CD_PIXEL_FDOPS =
+      ClassDesc.of("ghcjvm.rts.PosixFdOps");
+  /** W257-01: {@code s_isreg(int)}/{@code s_isdir(int)} descriptor. */
+  private static final MethodTypeDesc MT_PIXEL_PRED =
+      MethodTypeDesc.of(CD_boolean, CD_int);
+  /** W257-01: {@code fcntlRead(long, long)} descriptor. */
+  private static final MethodTypeDesc MT_PIXEL_FCNTL_READ =
+      MethodTypeDesc.of(CD_int, CD_long, CD_long);
+  /** W257-01: {@code fcntlWrite(long, long, long)} descriptor. */
+  private static final MethodTypeDesc MT_PIXEL_FCNTL_WRITE =
+      MethodTypeDesc.of(CD_int, CD_long, CD_long, CD_long);
+  /** W257-01: advisory GC hook descriptor. */
+  private static final MethodTypeDesc MT_PIXEL_GC =
+      MethodTypeDesc.of(CD_void);
   /** Wave 34A: the ephemeral unboxed pair carrier. */
   private static final ClassDesc CD_UNBOXED_RR =
       ClassDesc.of("ghcjvm.rts.UnboxedRet$RetRR");
@@ -10569,6 +11020,13 @@ final class JvmDirectWorkerLowering {
         deoptCall(app);
         return;
       }
+      // W257-01: the absent-sum panic deoptimizes exactly like the
+      // divZeroError edge (Scan admitted it with a lifted lane, so
+      // the eager machine raises here).
+      if (isAbsentSumCall(app.fun()) && app.args().isEmpty()) {
+        deoptCall(app);
+        return;
+      }
       // W31: dynamic higher-order calls never reach value position
       // except through an admitted case scrutinee (handled in
       // wordCase/refCase): anything else here is an internal
@@ -10657,6 +11115,12 @@ final class JvmDirectWorkerLowering {
       }
       if ((isDivZeroCall(app.fun()) || isOverflowCall(app.fun()))
           && app.args().isEmpty()) {
+        deoptCall(app);
+        return;
+      }
+      // W257-01: absent-sum panic in tail position (see the value
+      // path above).
+      if (isAbsentSumCall(app.fun()) && app.args().isEmpty()) {
         deoptCall(app);
         return;
       }
@@ -11041,6 +11505,17 @@ final class JvmDirectWorkerLowering {
       // (pure ThreadId# reads stay replay-safe; admitted unsafe-scalar C
       // downcalls execute inline with pre/post async gates).
       if (op.op() != null && "foreign".equals(op.op().k())) {
+        // W257-01: Pixel legs route before the generic user-foreign
+        // path (their labels never overlap the dedicated set, so order
+        // is documentation, not disambiguation).
+        if (isW257PixelConstOp(op)
+            || isW257PixelPredOp(op, this::foreignArgRep)
+            || isW257FcntlReadOp(op, this::foreignArgRep)
+            || isW257FcntlWriteOp(op, this::foreignArgRep)
+            || isW257DeoptForeignOp(op)) {
+          pixelValueForeign(op);
+          return;
+        }
         if (isThreadForeignOp(op)) {
           threadForeignOp(op);
         } else {
@@ -11760,6 +12235,148 @@ final class JvmDirectWorkerLowering {
       }
       loadLocal(out);
       canonicalizeForeignResult(res);
+    }
+
+    /**
+     * W257-01: abort before a Pixel deopt site (the eager machine
+     * executes the effect or raise exactly once). Mirrors {@link
+     * #deoptCall} for foreign ops: no argument is evaluated, so the
+     * abort carries an empty operand stack like every other {@code
+     * abortLab} predecessor.
+     */
+    void pixelDeopt() {
+      refAbort();
+      m.cb.goto_(abortLab);
+      terminal();
+      throw new DeadCode();
+    }
+
+    /**
+     * W257-01: evaluate an admitted Pixel value leg inline, leaving
+     * the canonical answer on the stack. Nullary consts read the
+     * matching {@code PosixOpenFlags} static field; stat-mode
+     * predicates narrow the long-lane mode and call the matching
+     * helper; fcntl shapes call the synchronous {@code PosixFdOps}
+     * legs; deopt labels abort before the site. INT32 results ride
+     * the long lane ({@code i2l} convention). Scan admitted exactly
+     * these shapes; every guard below stays as a backstop.
+     */
+    void pixelValueForeign(OpE op) throws Codegen.Failure {
+      String label = op.op() == null ? null : op.op().name();
+      if (label == null) {
+        throw refuseDetail("bad pixel foreign", "<null>");
+      }
+      String field = w257PixelConstField(label);
+      if (field != null) {
+        if (!isW257PixelConstOp(op)) {
+          throw refuseDetail("bad pixel const", label);
+        }
+        m.cb.getstatic(CD_PIXEL_POSIX, field, CD_int);
+        m.cb.i2l();
+        return;
+      }
+      String pred = w257PixelPredMethod(label);
+      if (pred != null) {
+        if (!isW257PixelPredOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad pixel predicate", label);
+        }
+        loadArg(op.args().get(0));
+        m.cb.l2i();
+        m.cb.invokestatic(CD_PIXEL_POSIX, pred, MT_PIXEL_PRED);
+        m.cb.i2l();
+        return;
+      }
+      if ("c_fcntl".equals(label)) {
+        if (isW257FcntlReadOp(op, this::foreignArgRep)) {
+          loadArg(op.args().get(0));
+          loadArg(op.args().get(1));
+          m.cb.invokestatic(CD_PIXEL_FDOPS, "fcntlRead", MT_PIXEL_FCNTL_READ);
+          m.cb.i2l();
+          return;
+        }
+        if (isW257FcntlWriteOp(op, this::foreignArgRep)) {
+          loadArg(op.args().get(0));
+          loadArg(op.args().get(1));
+          loadArg(op.args().get(2));
+          m.cb.invokestatic(CD_PIXEL_FDOPS, "fcntlWrite", MT_PIXEL_FCNTL_WRITE);
+          m.cb.i2l();
+          return;
+        }
+        throw refuseDetail("bad pixel fcntl", label);
+      }
+      if (isW257DeoptForeignOp(op)) {
+        pixelDeopt();
+        return;
+      }
+      throw refuseDetail("bad pixel foreign", label);
+    }
+
+    /**
+     * W257-01: sequence an admitted Pixel void {@code multi} case
+     * through its {@code (##)} arm. Advisory GC hooks execute inline
+     * via the matching {@code RtsErrorAndMonadOps} leg; deopt labels
+     * abort before the site. The arm then lowers in value or tail
+     * position exactly like {@link #userForeignVoidMulti}.
+     */
+    void pixelVoidMulti(CaseE c, OpE op, boolean tail) throws Codegen.Failure {
+      if (c.alts() == null || c.alts().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: pixel void needs one arm");
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.con() == null
+          || !"(##)".equals(a.con().name())) {
+        throw new Codegen.Failure("jvmDirect: bad pixel void alternative");
+      }
+      if (a.binders() != null && !a.binders().isEmpty()) {
+        throw new Codegen.Failure("jvmDirect: bad pixel void binders");
+      }
+      if (op.resultReps() == null || !op.resultReps().isEmpty()) {
+        throw new Codegen.Failure("jvmDirect: bad pixel void results");
+      }
+      String label = op.op() == null ? null : op.op().name();
+      if (isW257GcOp(op)) {
+        if (!("performGC".equals(label) || "performMajorGC".equals(label))) {
+          throw refuseDetail("bad pixel gc", label);
+        }
+        m.cb.invokestatic(CD_PIXEL_RTSERR, label, MT_PIXEL_GC);
+      } else if (isW257DeoptForeignOp(op)) {
+        pixelDeopt();
+      } else {
+        throw refuseDetail("bad pixel void", label);
+      }
+      if (tail) {
+        tail(a.rhs());
+      } else {
+        value(a.rhs());
+      }
+    }
+
+    /**
+     * W257-01: sequence an admitted single-result Pixel deopt {@code
+     * multi} case through its {@code MkSolo#} arm. The emitter aborts
+     * before the site; the arm binders were proved by {@link
+     * #pixelDeoptCase} so the arm lowers directly in value or tail
+     * position.
+     */
+    void pixelDeoptMulti(CaseE c, OpE op, boolean tail) throws Codegen.Failure {
+      if (c.alts() == null || c.alts().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: pixel deopt needs one arm");
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.con() == null
+          || !"MkSolo#".equals(a.con().name())) {
+        throw new Codegen.Failure("jvmDirect: bad pixel deopt alternative");
+      }
+      if (!isW257DeoptForeignOp(op)
+          || op.resultReps() == null || op.resultReps().size() != 1) {
+        throw refuseDetail("bad pixel deopt", op.op() == null ? "<null>" : op.op().name());
+      }
+      pixelDeopt();
+      if (tail) {
+        tail(a.rhs());
+      } else {
+        value(a.rhs());
+      }
     }
 
     /**
@@ -12877,6 +13494,22 @@ final class JvmDirectWorkerLowering {
           userForeignVoidMulti(c, op, tail);
         }
         return;
+      }
+      // W257-01: advisory GC hooks and void Pixel deopt edges
+      // sequence through (##); single-result deopt edges through
+      // MkSolo# (the emitter aborts before the site in both).
+      if (op.op() != null && "foreign".equals(op.op().k())) {
+        if (isW257GcOp(op)
+            || (isW257DeoptForeignOp(op)
+                && op.resultReps() != null && op.resultReps().isEmpty())) {
+          pixelVoidMulti(c, op, tail);
+          return;
+        }
+        if (isW257DeoptForeignOp(op)) {
+          pixelDeoptMulti(c, op, tail);
+          return;
+        }
+        throw refuseDetail("multi case over", op.op().name());
       }
       if (!"primop".equals(op.op().k())) {
         throw new Codegen.Failure("jvmDirect: multi case needs a primop scrutinee");
