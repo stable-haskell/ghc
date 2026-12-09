@@ -62,6 +62,7 @@ import glob
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import signal
@@ -213,6 +214,13 @@ BLOCKER_DEPS = "missing-build-deps-offline"
 BLOCKER_TOOLCHAIN = "variant-toolchain-unavailable"
 BLOCKER_TESTSUITE = "test-suite-failed"
 BLOCKER_LINK = "native-link-blocked"
+#: Canonical honest-offline-source code (``INV-TEST-004`` family):
+#: ``missing-hackage-tarball`` is the concrete tarball leg of
+#: ``MISSING_OFFLINE_SOURCE``. Both validate; new receipts prefer the
+#: canonical code while historic tarball receipts keep validating.
+BLOCKER_MISSING_SOURCE = "MISSING_OFFLINE_SOURCE"
+BLOCKED_STATUSES = ("BLOCKED",)
+HONEST_STATUSES = ("BUILT+TESTED", "BLOCKED")
 
 COMPILE_TIMEOUT = 900.0
 RUN_TIMEOUT = 300.0
@@ -847,9 +855,46 @@ def _sanitized_env() -> dict[str, str]:
     return env
 
 
+#: Hadrian tokens refused in every child argv (Hadrian-free
+#: Cabal/GHC invocation: ``cabal`` / ``ghc`` / ``./Setup`` only).
+HADRIAN_TOKENS = ("hadrian",)
+
+#: Canonical remote-builder alias for Hermetic Linux x86_64 runs.
+LINUX_X86_64_BUILDER = "x86_64-linux-9"
+LINUX_X86_64_SHORT = "linux-9"
+
+#: Build-system identity recorded in every receipts document.
+BUILD_SYSTEM = "hadrian-free (cabal/ghc + ./Setup; never Hadrian)"
+
+
+def host_platform_tag() -> str:
+    """``<arch>-<os>`` for this host (e.g. ``x86_64-linux``)."""
+    return f"{platform.machine()}-{sys.platform}"
+
+
+def is_linux_x86_64() -> bool:
+    """True on Hermetic Linux x86_64 (``x86_64-linux-9`` family)."""
+    return sys.platform.startswith("linux") and platform.machine() == "x86_64"
+
+
+def assert_hadrian_free(argv: list[str] | tuple[str, ...]) -> None:
+    """Refuse any child invocation routed through Hadrian.
+
+    Raises ``ValueError`` when any argv token names ``hadrian``
+    (case-insensitive basename match). All builds in this tool run
+    through ``cabal`` / ``ghc`` / ``./Setup`` only.
+    """
+    for token in argv:
+        if Path(str(token)).name.lower() in HADRIAN_TOKENS:
+            raise ValueError(
+                f"Hadrian invocation refused: {token!r} "
+                "(Hadrian-free Cabal/GHC builds only)")
+
+
 def _run_child(argv: list[str], *, cwd: Path, timeout: float,
                extra_env: dict[str, str] | None = None,
                stdin_bytes: bytes = b"") -> subprocess.CompletedProcess[bytes]:
+    assert_hadrian_free(argv)
     env = _sanitized_env()
     if extra_env:
         env.update(extra_env)
@@ -962,20 +1007,36 @@ def _all_tarball_dirs(first: Path | None) -> list[Path]:
     return ([first] if first is not None else []) + rest
 
 
+def store_ghc_candidates() -> list[str]:
+    """Hermetic offline GHC bindir candidates (no hardcoded hashes).
+
+    Nix ``/nix/store`` globs only (hash-agnostic, so Darwin and
+    Hermetic Linux x86_64 stores resolve identically), then
+    user-local ``~/.ghcup`` bindirs, then ``PATH``. No network, no
+    hash pins: every candidate still needs ``ghc-pkg`` beside it
+    plus a real ``--version`` probe at the call site.
+    """
+    cands = sorted(glob.glob("/nix/store/*-ghc-*/bin/ghc"))
+    cands += sorted(glob.glob(
+        os.path.expanduser("~/.ghcup/ghc/*/bin/ghc")))
+    which = shutil.which("ghc")
+    if which:
+        cands.append(which)
+    return cands
+
+
 def find_full_ghc() -> Path | None:
     """Locate a Setup-capable stock GHC 9.14 (ships ``ghc-pkg``).
 
     The pinned oracle bindir carries ``ghc`` only, so ``Setup
     configure`` (which requires ``ghc-pkg``) cannot run under it.
-    This host carries a realized stock GHC 9.14.1 with a full bindir;
-    it serves the ``stock`` variant while the oracle serves the probe
-    matrix. Both identities are recorded verbatim in every receipt.
+    Hermetic discovery across Darwin and Linux x86_64
+    (``x86_64-linux-9``): realized ``/nix/store`` bindirs (never a
+    hardcoded hash), then ``~/.ghcup``, then ``PATH``. It serves the
+    ``stock`` variant while the oracle serves the probe matrix. Both
+    identities are recorded verbatim in every receipt.
     """
-    known = Path("/nix/store/cl4yyabnr48mw07ysydiq00lm7605sjk-ghc-9.14.1"
-                 "/bin/ghc")
-    if known.exists() and known.parent.joinpath("ghc-pkg").exists():
-        return known
-    for cand in sorted(glob.glob("/nix/store/*-ghc-9.14*/bin/ghc")):
+    for cand in store_ghc_candidates():
         if "oracle" in cand:
             continue
         if Path(cand).parent.joinpath("ghc-pkg").exists():
@@ -1136,6 +1197,48 @@ def find_store_cabal() -> Path | None:
 # INV-FFI-004 provenance checks (pure, offline)
 # ---------------------------------------------------------------------------
 
+def stock_nixpkgs_libsodium_paths() -> list[str]:
+    """Realized stock-nixpkgs ``libsodium`` store paths (never cardano).
+
+    Hermetic ``/nix/store`` glob (hash-agnostic: Darwin and Linux
+    x86_64 identical). ``libsodium-vrf`` (the iohk-nix VRF fork) is
+    excluded: only the stock ``nixpkgs`` spelling counts. Presence
+    here is a refusal signal for ``cardano-node``, never a substitute
+    crypto provider (``INV-TEST-004`` honest-``BLOCKED``, never a toy
+    probe pass).
+    """
+    return sorted(
+        p for p in glob.glob("/nix/store/*-libsodium-[0-9]*")
+        if "vrf" not in p and not p.endswith(".drv"))
+
+
+def cardano_crypto_provenance_ok(crypto_report: dict) -> tuple[bool, str]:
+    """``True`` only when the iohk-nix crypto triple backs cardano.
+
+    Fails closed when any of ``blst`` / ``secp256k1`` /
+    ``libsodium-vrf`` has no realized store path, when the overlay
+    schema is not ``iohkNix.overlays.crypto``, or when the
+    stock-nixpkgs-libsodium refusal flag is absent. Stock nixpkgs
+    ``libsodium`` is NEVER an acceptable cardano provider, even when
+    realized on disk.
+    """
+    realized = (crypto_report or {}).get("realized_store_paths", {})
+    missing = [lib for lib in ("libsodium-vrf", "secp256k1", "blst")
+               if not realized.get(lib)]
+    if missing:
+        return False, ("cardano crypto missing iohk-nix store paths: "
+                       + ", ".join(missing)
+                       + " (never stock nixpkgs libsodium)")
+    if CRYPTO_OVERLAY not in str((crypto_report or {}).get("overlay", "")):
+        return False, (f"cardano crypto overlay is not {CRYPTO_OVERLAY} "
+                       "(stock nixpkgs libsodium refused)")
+    if not (crypto_report or {}).get(
+            "refuses_stock_nixpkgs_libsodium_for_cardano"):
+        return False, "stock-nixpkgs-libsodium refusal flag absent"
+    return True, ("cardano crypto via iohkNix.overlays.crypto "
+                  "(blst/secp256k1/libsodium-vrf; "
+                  "stock nixpkgs libsodium refused)")
+
 def check_ffi_provenance() -> tuple[dict, list[str]]:
     """Verify native-lib provenance pins; fail closed on violation.
 
@@ -1153,9 +1256,7 @@ def check_ffi_provenance() -> tuple[dict, list[str]]:
         realized[lib] = paths
         if not paths:
             problems.append(f"no realized /nix/store path for {lib}")
-    stock_sodium = sorted(
-        p for p in glob.glob("/nix/store/*-libsodium-[0-9]*")
-        if "vrf" not in p and not p.endswith(".drv"))
+    stock_sodium = stock_nixpkgs_libsodium_paths()
     for prefix in REFUSED_PREFIXES:
         if Path(prefix).exists():
             # Presence alone is not use; linkage is checked per build
@@ -1734,13 +1835,14 @@ def readiness_result(app: str, variant: str, ghc: Path | None,
     native_ok = True
     notes: list[str] = []
     if app == "cardano-node":
-        for lib, paths in crypto_report["realized_store_paths"].items():
-            if not paths:
-                native_ok = False
-                notes.append(f"{lib}: no realized store path")
-        if not crypto_report.get("refuses_stock_nixpkgs_libsodium_for_cardano"):
+        ok, detail = cardano_crypto_provenance_ok(crypto_report)
+        if not ok:
             native_ok = False
-            notes.append("stock-nixpkgs-libsodium refusal missing")
+            notes.append(detail)
+        for lib, paths in crypto_report.get(
+                "realized_store_paths", {}).items():
+            if not paths:
+                notes.append(f"{lib}: no realized store path")
     if app == "simplex-chat":
         sodium = sorted(
             p for p in glob.glob("/nix/store/*libsodium*")
@@ -2234,12 +2336,17 @@ def collect_builds(run_builds: bool = True,
                         "no JVM toolchain on this host (java -version "
                         "failed); JVM-backend build stays pending",
                         compiler=str(ghc))
+        cabal = find_store_cabal()
         doc = {
             "schema": SCHEMA,
             "tool": TOOL,
             "tool_version": TOOL_VERSION,
             "phase": "full-upstream-build",
             "inv": "INV-FFI-004",
+            "build_system": BUILD_SYSTEM,
+            "host_platform": host_platform_tag(),
+            "linux_builder": LINUX_X86_64_BUILDER,
+            "cabal": str(cabal) if cabal else "",
             "compat": dict(M.COMPAT_PROFILE),
             "ffi_provenance": crypto_report,
             "builds": builds,
@@ -2247,6 +2354,44 @@ def collect_builds(run_builds: bool = True,
         return doc, problems
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+
+
+def dry_run_plan(apps: list[str] | None = None) -> dict:
+    """Offline plan for ``--dry-run`` (no children, no writes).
+
+    Resolves the app filter, the host platform tag, the hermetic
+    toolchain candidates (paths only, never executed), the realized
+    offline store dirs, and each app's offline-source kind
+    (``tarball``/``missing``). Executing the plan would run
+    Hadrian-free ``cabal``/``ghc``/``./Setup`` builds only; a missing
+    source plans an honest ``MISSING_OFFLINE_SOURCE``/``BLOCKED``
+    receipt, never a probe substitution.
+    """
+    selected = list(apps) if apps is not None else list(ALL_APPS)
+    tarball_dirs = find_tarball_dirs()
+    sources: dict[str, dict] = {}
+    for app in selected:
+        src = resolve_app_source(app, PINNED[app],
+                                 tarball_dirs=tarball_dirs)
+        sources[app] = {
+            "kind": src["kind"],
+            "nix_pin": src["nix_pin"],
+            "blocker": (None if src["kind"] == "tarball"
+                        else BLOCKER_MISSING_SOURCE),
+        }
+    return {
+        "tool": TOOL,
+        "dry_run": True,
+        "phase": "full-upstream-build",
+        "build_system": BUILD_SYSTEM,
+        "host_platform": host_platform_tag(),
+        "linux_builder": LINUX_X86_64_BUILDER,
+        "apps": selected,
+        "toolchain_candidates": store_ghc_candidates(),
+        "cabal": str(find_store_cabal() or ""),
+        "tarball_dirs": [str(d) for d in tarball_dirs],
+        "sources": sources,
+    }
 
 
 def validate_builds(doc: dict) -> list[str]:
@@ -2276,9 +2421,11 @@ def validate_builds(doc: dict) -> list[str]:
             if rec.get("phase") != "full-upstream-build":
                 problems.append(f"{app}/{variant}: phase not "
                                 "full-upstream-build (probe substitution?)")
-            if rec.get("status") not in ("BUILT+TESTED", "BLOCKED"):
+            if rec.get("status") not in HONEST_STATUSES:
                 problems.append(f"{app}/{variant}: bad status "
-                                f"{rec.get('status')!r}")
+                                f"{rec.get('status')!r} "
+                                "(toy probes never substitute: "
+                                "BUILT+TESTED or BLOCKED only)")
             if rec.get("status") == "BUILT+TESTED":
                 if not rec.get("tarball_sha256") or not _SHA_RE.match(
                         rec.get("tarball_sha256", "")):
@@ -2298,7 +2445,8 @@ def validate_builds(doc: dict) -> list[str]:
                 blocker = rec.get("blocker") or {}
                 if blocker.get("code") not in (
                         BLOCKER_TARBALL, BLOCKER_DEPS, BLOCKER_TOOLCHAIN,
-                        BLOCKER_TESTSUITE, BLOCKER_LINK, "missing-package"):
+                        BLOCKER_TESTSUITE, BLOCKER_LINK, "missing-package",
+                        BLOCKER_MISSING_SOURCE):
                     problems.append(f"{app}/{variant}: bad blocker code "
                                     f"{blocker.get('code')!r}")
     ffi = doc.get("ffi_provenance", {})
@@ -2397,6 +2545,9 @@ def _cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-builds", action="store_true",
                         help="skip executing builds (provenance/structure "
                              "validation only)")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="print the offline build plan without "
+                             "executing builds or writing receipts")
     parser.add_argument("--app", default="all",
                         help="comma-separated app subset "
                              f"({','.join(ALL_APPS)}) or 'all' "
@@ -2419,6 +2570,10 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         parser.error(str(exc))
         return 2
+    if args.dry_run:
+        plan = dry_run_plan(selected)
+        print(json.dumps(plan, indent=2, sort_keys=True))
+        return 0
     doc, problems = collect_builds(run_builds=not args.no_builds,
                                    apps=selected)
     if not doc:
