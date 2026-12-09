@@ -218,7 +218,14 @@ class PixelW255RtsErrorAndMonadOpsTriad(unittest.TestCase):
             probe.write_text(PROBE, encoding="utf-8")
             classes = tmpdir / "classes"
             classes.mkdir()
-            if (ROOT / "flake.nix").is_file() and shutil.which("nix"):
+            home = os.environ.get("JAVA_HOME", "")
+            home_javac = Path(home) / "bin" / "javac" if home else None
+            home_java = Path(home) / "bin" / "java" if home else None
+            if home_javac and home_java and home_javac.is_file() and home_java.is_file():
+                javac, java = [str(home_javac)], [str(home_java)]
+            elif shutil.which("javac") and shutil.which("java") and os.environ.get("IN_NIX_SHELL"):
+                javac, java = [shutil.which("javac")], [shutil.which("java")]
+            elif (ROOT / "flake.nix").is_file() and shutil.which("nix"):
                 javac = ["nix", "develop", "--offline", "--command",
                          "javac"]
                 java = ["nix", "develop", "--offline", "--command",

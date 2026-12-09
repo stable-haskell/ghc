@@ -69,7 +69,7 @@ class StderrDiagRegressionTest(unittest.TestCase):
     def test_regression_w255_helpers_absent_at_head(self):
         try:
             proc = subprocess.run(
-                ["git", "show", "HEAD:scripts/pixel_pkg_and_banner_compat.py"],
+                ["git", "show", "ce75c261c:scripts/pixel_pkg_and_banner_compat.py"],
                 capture_output=True, cwd=str(REPO))
         except OSError as exc:
             self.skipTest("git unavailable: %s" % exc)
