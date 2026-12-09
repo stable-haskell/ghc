@@ -1,7 +1,5 @@
 {-# LANGUAGE CPP #-}
-{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE NondecreasingIndentation #-}
-{-# LANGUAGE TypeApplications #-}
 
 {-# OPTIONS_GHC -Wno-incomplete-record-updates #-}
 
@@ -58,9 +56,8 @@ import Data.Foldable (toList)
 import Trace.Hpc.Mix
 #endif
 
+import Data.Bifunctor (second)
 import Data.List.NonEmpty (NonEmpty (..))
-import GHC.Tc.Types.Evidence (HsWrapper)
-import Unsafe.Coerce (unsafeCoerce)
 import Data.Set (Set)
 import qualified Data.Set as Set
 
@@ -321,23 +318,14 @@ addTickLHsBind (L pos (funBind@(FunBind { fun_id = L _ id, fun_matches = matches
              else
                 return Nothing
 
+  let mbCons = maybe Prelude.id (:)
   return $ L pos $ funBind { fun_matches = mg
-                           , fun_ext = addFunTick tick (fun_ext funBind) }
+                           , fun_ext = second (tick `mbCons`) (fun_ext funBind) }
   } }
   where
-    -- XFunBind GhcTc is (HsWrapper, [CoreTickish]). MicroHs does not
-    -- reduce that family, so Bifunctor.second cannot see the pair.
-    consFunTick :: CoreTickish -> a -> a
-    consFunTick t ext =
-      let (wrap, ticks) = unsafeCoerce ext :: (HsWrapper, [CoreTickish])
-      in unsafeCoerce (wrap, t : ticks)
-
-    addFunTick Nothing ext = ext
-    addFunTick (Just t) ext = consFunTick t ext
-
     -- See Note [Record-selector ticks]
     tick_rec_sel tick =
-      pure $ L pos $ funBind { fun_ext = consFunTick tick (fun_ext funBind) }
+      pure $ L pos $ funBind { fun_ext = second (tick :) (fun_ext funBind) }
 
 
 -- Note [Record-selector ticks]
@@ -371,11 +359,7 @@ addTickLHsBind (L pos (funBind@(FunBind { fun_id = L _ id, fun_matches = matches
 -- TODO: Revisit this
 addTickLHsBind (L pos (pat@(PatBind { pat_lhs = lhs
                                     , pat_rhs = rhs
-                                    , pat_ext = ext}))) = do
-  -- XPatBind GhcTc is (Type, ([CoreTickish], [[CoreTickish]])).
-  -- MicroHs does not reduce that family, so the pair pattern does not match.
-  let (grhs_ty, initial_ticks) =
-        unsafeCoerce ext :: (Type, ([CoreTickish], [[CoreTickish]]))
+                                    , pat_ext = (grhs_ty, initial_ticks)}))) = do
 
   let simplePatId = isSimplePat lhs
 
@@ -403,21 +387,13 @@ addTickLHsBind (L pos (pat@(PatBind { pat_lhs = lhs
     patvar_tickss <- case simplePatId of
       Just{} -> return initial_patvar_tickss
       Nothing -> do
-        -- MicroHs leaves collectPatBinders at [IdP a]: no CollectPass,
-        -- and no NamedThing. The PatBind is GhcTc, so the binders are Ids.
-#if defined(__MHS__)
-        let patvars = map getOccString
-              (mhsTcIds (collectPatBinders @GhcTc CollNoDictBinders
-                           (unsafeCoerce lhs :: LPat GhcTc)))
-#else
         let patvars = map getOccString (collectPatBinders CollNoDictBinders lhs)
-#endif
         patvar_ticks <- mapM (\v -> bindTick density v (locA pos) fvs) patvars
         return
           (zipWith mbCons patvar_ticks
                           (initial_patvar_tickss ++ repeat []))
 
-    return $ L pos $ pat' { pat_ext = unsafeCoerce (grhs_ty, (rhs_ticks, patvar_tickss)) }
+    return $ L pos $ pat' { pat_ext = (grhs_ty, (rhs_ticks, patvar_tickss)) }
 
 -- Only internal stuff, not from source, uses VarBind, so we ignore it.
 addTickLHsBind var_bind@(L _ (VarBind {})) = return var_bind
@@ -622,7 +598,7 @@ addTickHsExpr (HsIf x e1 e2 e3) =
                 (addTickLHsExprOptAlt True e3)
 addTickHsExpr (HsMultiIf ty alts)
   = do { let isOneOfMany = case alts of { (_ :| []) -> False; _ -> True; }
-       ; alts' <- mapM (mhsTravL (addTickGRHS isOneOfMany False False)) alts
+       ; alts' <- mapM (traverse $ addTickGRHS isOneOfMany False False) alts
        ; return $ HsMultiIf ty alts' }
 addTickHsExpr (HsLet x binds e) =
         bindLocals binds $ do
@@ -676,7 +652,7 @@ addTickHsExpr (HsProc x pat cmdtop) =
       bindLocals pat $
         liftM2 (HsProc x)
                 (addTickLPat pat)
-                (mhsTravL addTickHsCmdTop cmdtop)
+                (traverse (addTickHsCmdTop) cmdtop)
 addTickHsExpr (XExpr (WrapExpr w e)) =
         liftM (XExpr . WrapExpr w) $
               (addTickHsExpr e)        -- Explicitly no tick on inside
@@ -733,7 +709,7 @@ addTickMatchGroup :: Bool{-is lambda-} -> MatchGroup GhcTc (LHsExpr GhcTc)
 addTickMatchGroup is_lam mg@(MG { mg_alts = L l matches, mg_ext = ctxt }) = do
   let isOneOfMany = matchesOneOfMany matches
       isDoExp     = isDoExpansionGenerated $ mg_origin ctxt
-  matches' <- mapM (mhsTravL (addTickMatch isOneOfMany is_lam isDoExp)) matches
+  matches' <- mapM (traverse (addTickMatch isOneOfMany is_lam isDoExp)) matches
   return $ mg { mg_alts = L l matches' }
 
 addTickMatch :: Bool -> Bool -> Bool {-Is this Do Expansion-} ->  Match GhcTc (LHsExpr GhcTc)
@@ -749,7 +725,7 @@ addTickGRHSs :: Bool -> Bool -> Bool -> GRHSs GhcTc (LHsExpr GhcTc)
 addTickGRHSs isOneOfMany isLambda isDoExp (GRHSs x guarded local_binds) =
   bindLocals local_binds $ do
     local_binds' <- addTickHsLocalBinds local_binds
-    guarded' <- mapM (mhsTravL (addTickGRHS isOneOfMany isLambda isDoExp)) guarded
+    guarded' <- mapM (traverse (addTickGRHS isOneOfMany isLambda isDoExp)) guarded
     return $ GRHSs x guarded' local_binds'
 
 addTickGRHS :: Bool -> Bool -> Bool -> GRHS GhcTc (LHsExpr GhcTc)
@@ -790,7 +766,7 @@ addTickLStmts' :: (Maybe (Bool -> BoxLabel)) -> [ExprLStmt GhcTc] -> TM a
                -> TM ([ExprLStmt GhcTc], a)
 addTickLStmts' isGuard lstmts res
   = bindLocals lstmts $
-    do { lstmts' <- mapM (mhsTravL (addTickStmt isGuard)) lstmts
+    do { lstmts' <- mapM (traverse (addTickStmt isGuard)) lstmts
        ; a <- res
        ; return (lstmts', a) }
 
@@ -862,63 +838,20 @@ addTickApplicativeArg
 addTickApplicativeArg isGuard (op, arg) =
   liftM2 (,) (addTickSyntaxExpr hpcSrcSpan op) (addTickArg arg)
  where
-  addTickArg :: ApplicativeArg GhcTc -> TM (ApplicativeArg GhcTc)
   addTickArg (ApplicativeArgOne m_fail pat expr isBody) =
-#if defined(__MHS__)
-    -- XApplicativeArgOne stays a type family, so mapM finds no
-    -- Traversable instance. Tick the Maybe payload and cast it back.
-    -- The constructor itself must be checked at ApplicativeArg GhcTc.
-    -- Wrapping it in unsafeCoerce leaves the pass variable free, and
-    -- the expr field then stays the unreduced XRec a (HsExpr a), which
-    -- rejects the ticked GenLocated HsExpr. GHC.Tc.Gen.Match builds
-    -- this constructor the same way.
-    let pat'  = unsafeCoerce pat    :: LPat GhcTc
-        expr' = unsafeCoerce expr   :: LHsExpr GhcTc
-        fail' = unsafeCoerce m_fail :: Maybe (SyntaxExpr GhcTc)
-    in bindLocals pat' $ do
-         fail'' <- mapM (addTickSyntaxExpr hpcSrcSpan) fail'
-         pat''  <- addTickLPat pat'
-         expr'' <- addTickLHsExpr expr'
-         let arg :: ApplicativeArg GhcTc
-             arg = ApplicativeArgOne
-                     { xarg_app_arg_one = unsafeCoerce fail''
-                     , app_arg_pattern  = pat''
-                     , arg_expr         = expr''
-                     , is_body_stmt     = isBody
-                     }
-         pure arg
-#else
     bindLocals pat $
       ApplicativeArgOne
         <$> mapM (addTickSyntaxExpr hpcSrcSpan) m_fail
         <*> addTickLPat pat
         <*> addTickLHsExpr expr
         <*> pure isBody
-#endif
   addTickArg (ApplicativeArgMany x stmts ret pat ctxt) =
-#if defined(__MHS__)
-    -- MicroHs instantiates this constructor's pass as SyntaxExprTc, so
-    -- the payloads are not HsExpr/LPat GhcTc. Tick them at GhcTc and
-    -- cast the rebuilt argument. A type signature is not a cast here:
-    -- the constructor result stays SyntaxExprTc unless unsafeCoerce'd.
-    let pat'   = unsafeCoerce pat   :: LPat GhcTc
-        stmts' = unsafeCoerce stmts :: [ExprLStmt GhcTc]
-        ret'   = unsafeCoerce ret   :: HsExpr GhcTc
-    in bindLocals pat' $ do
-         stmts'' <- addTickLStmts isGuard stmts'
-         expr'   <- unLoc <$> addTickLHsExpr (L (noAnnSrcSpan hpcSrcSpan) ret')
-         pat''   <- addTickLPat pat'
-         pure (unsafeCoerce
-                 (ApplicativeArgMany (unsafeCoerce x) stmts'' expr' pat'' ctxt)
-                 :: ApplicativeArg GhcTc)
-#else
     bindLocals pat $
       ApplicativeArgMany x
         <$> addTickLStmts isGuard stmts
         <*> (unLoc <$> addTickLHsExpr (L (noAnnSrcSpan hpcSrcSpan) ret))
         <*> addTickLPat pat
         <*> pure ctxt
-#endif
 
 addTickStmtAndBinders :: Maybe (Bool -> BoxLabel) -> ParStmtBlock GhcTc GhcTc
                       -> TM (ParStmtBlock GhcTc GhcTc)
@@ -954,7 +887,7 @@ addTickHsIPBinds :: HsIPBinds GhcTc -> TM (HsIPBinds GhcTc)
 addTickHsIPBinds (IPBinds dictbinds ipbinds) =
         liftM2 IPBinds
                 (return dictbinds)
-                (mapM (mhsTravL addTickIPBind) ipbinds)
+                (mapM (traverse (addTickIPBind)) ipbinds)
 
 addTickIPBind :: IPBind GhcTc -> TM (IPBind GhcTc)
 addTickIPBind (IPBind x nm e) =
@@ -1028,7 +961,7 @@ addTickHsCmd (HsCmdArrForm x e f cmdtop) =
         liftM3 (HsCmdArrForm x)
                (addTickLHsExpr e)
                (return f)
-               (mapM (mhsTravL addTickHsCmdTop) cmdtop)
+               (mapM (traverse (addTickHsCmdTop)) cmdtop)
 
 addTickHsCmd (XCmd (HsWrap w cmd)) =
   liftM XCmd $
@@ -1040,7 +973,7 @@ addTickHsCmd (XCmd (HsWrap w cmd)) =
 addTickCmdMatchGroup :: MatchGroup GhcTc (LHsCmd GhcTc)
                      -> TM (MatchGroup GhcTc (LHsCmd GhcTc))
 addTickCmdMatchGroup mg@(MG { mg_alts = (L l matches) }) = do
-  matches' <- mapM (mhsTravL addTickCmdMatch) matches
+  matches' <- mapM (traverse addTickCmdMatch) matches
   return $ mg { mg_alts = L l matches' }
 
 addTickCmdMatch :: Match GhcTc (LHsCmd GhcTc) -> TM (Match GhcTc (LHsCmd GhcTc))
@@ -1053,7 +986,7 @@ addTickCmdGRHSs :: GRHSs GhcTc (LHsCmd GhcTc) -> TM (GRHSs GhcTc (LHsCmd GhcTc))
 addTickCmdGRHSs (GRHSs x guarded local_binds) =
   bindLocals local_binds $ do
     local_binds' <- addTickHsLocalBinds local_binds
-    guarded' <- mapM (mhsTravL addTickCmdGRHS) guarded
+    guarded' <- mapM (traverse addTickCmdGRHS) guarded
     return $ GRHSs x guarded' local_binds'
 
 addTickCmdGRHS :: GRHS GhcTc (LHsCmd GhcTc) -> TM (GRHS GhcTc (LHsCmd GhcTc))
@@ -1074,7 +1007,7 @@ addTickLCmdStmts' :: [LStmt GhcTc (LHsCmd GhcTc)] -> TM a
                   -> TM ([LStmt GhcTc (LHsCmd GhcTc)], a)
 addTickLCmdStmts' lstmts res
   = bindLocals lstmts $ do
-        lstmts' <- mapM (mhsTravL addTickCmdStmt) lstmts
+        lstmts' <- mapM (traverse addTickCmdStmt) lstmts
         a <- res
         return (lstmts', a)
 
@@ -1458,80 +1391,20 @@ class CollectFldBinders a where
   collectFldBinds :: a -> IdEnv Id
 
 instance CollectBinders (LocatedA (Pat GhcTc)) where
-#if defined(__MHS__)
-  collectBinds pat =
-    mhsTcIds (collectPatBinders @GhcTc CollNoDictBinders
-                (unsafeCoerce pat :: LPat GhcTc))
-#else
   collectBinds = collectPatBinders CollNoDictBinders
-#endif
 instance CollectBinders [LocatedA (Pat GhcTc)] where
-#if defined(__MHS__)
-  collectBinds pats =
-    mhsTcIds (collectPatsBinders @GhcTc CollNoDictBinders
-                (unsafeCoerce pats :: [LPat GhcTc]))
-#else
   collectBinds = collectPatsBinders CollNoDictBinders
-#endif
 instance CollectBinders (HsLocalBinds GhcTc) where
-#if defined(__MHS__)
-  collectBinds bnds =
-    mhsTcIds (collectLocalBinders @'Typechecked CollNoDictBinders
-                (unsafeCoerce bnds
-                   :: HsLocalBindsLR (GhcPass 'Typechecked) (GhcPass 'Typechecked)))
-#else
   collectBinds = collectLocalBinders CollNoDictBinders
-#endif
 instance CollectBinders [LocatedA (Stmt GhcTc (LocatedA (HsExpr GhcTc)))] where
-#if defined(__MHS__)
-  collectBinds stmts =
-    mhsTcIds (collectLStmtsBinders @'Typechecked CollNoDictBinders
-                (unsafeCoerce stmts :: [ExprLStmt GhcTc]))
-#else
   collectBinds = collectLStmtsBinders CollNoDictBinders
-#endif
 instance CollectBinders [LocatedA (Stmt GhcTc (LocatedA (HsCmd GhcTc)))] where
-#if defined(__MHS__)
-  collectBinds stmts =
-    mhsTcIds (collectLStmtsBinders @'Typechecked CollNoDictBinders
-                (unsafeCoerce stmts :: [CmdLStmt GhcTc]))
-#else
   collectBinds = collectLStmtsBinders CollNoDictBinders
-#endif
-
--- Collectors return [IdP p]. GHC reduces that to [Id] at GhcTc. MicroHs
--- does not, so getOccString and CollectBinders see [IdP a].
-#if defined(__MHS__)
-mhsTcIds :: a -> [Id]
-mhsTcIds = unsafeCoerce
-mhsId :: a -> Id
-mhsId = unsafeCoerce
--- XRec (GhcPass p) does not reduce to GenLocated, so Traversable is missing.
--- `l` is Anno a. Rebuilding `L l y` at XRec GhcTc b wants Anno b, and
--- MicroHs will not equate the two annotations. The span is stored as-is.
-mhsTravL :: (a -> TM b) -> XRec GhcTc a -> TM (XRec GhcTc b)
-mhsTravL f (L l x) = do
-  y <- f x
-  return (unsafeCoerce (L l y))
-#else
-mhsTcIds :: [Id] -> [Id]
-mhsTcIds = Prelude.id
-mhsId :: Id -> Id
-mhsId = Prelude.id
-mhsTravL :: Traversable t => (a -> TM b) -> t a -> TM (t b)
-mhsTravL = traverse
-#endif
 
 instance (CollectFldBinders a) => CollectFldBinders [a] where
   collectFldBinds = foldr (flip plusVarEnv . collectFldBinds) emptyVarEnv
 instance (CollectFldBinders e) => CollectFldBinders (GenLocated l e) where
   collectFldBinds = collectFldBinds . unLoc
-#if defined(__MHS__)
--- XRec does not reduce to GenLocated, so LPat misses the instance above.
-instance CollectFldBinders (LPat GhcTc) where
-  collectFldBinds lp =
-    collectFldBinds (unLoc (unsafeCoerce lp :: LocatedA (Pat GhcTc)))
-#endif
 instance CollectFldBinders (Pat GhcTc) where
   collectFldBinds ConPat{ pat_args = RecCon HsRecFields{ rec_flds, rec_dotdot } } =
     collectFldBinds rec_flds `plusVarEnv` plusVarEnvList (zipWith fld_bnds [0..] rec_flds)
@@ -1540,8 +1413,7 @@ instance CollectFldBinders (Pat GhcTc) where
           fld_bnds n (L _ HsFieldBind{ hfbLHS = L _ FieldOcc{ foLabel = L _ sel }
                                      , hfbRHS = L _ (VarPat _ (L _ var))
                                      , hfbPun })
-            -- VarPat / FieldOcc carry IdP. MicroHs does not reduce that to Id.
-            | hfbPun || n >= n_explicit = unitVarEnv (mhsId var) (mhsId sel)
+            | hfbPun || n >= n_explicit = unitVarEnv var sel
           fld_bnds _ _ = emptyVarEnv
   collectFldBinds ConPat{ pat_args = PrefixCon pats } = collectFldBinds pats
   collectFldBinds ConPat{ pat_args = InfixCon p1 p2 } = collectFldBinds [p1, p2]
@@ -1596,12 +1468,5 @@ instance CollectFldBinders (Stmt GhcTc e) where
   collectFldBinds LastStmt{} = emptyVarEnv
   collectFldBinds BodyStmt{} = emptyVarEnv
 instance CollectFldBinders (ApplicativeArg GhcTc) where
-#if defined(__MHS__)
-  collectFldBinds (ApplicativeArgOne _ pat _ _) =
-    collectFldBinds (unsafeCoerce pat :: LPat GhcTc)
-  collectFldBinds (ApplicativeArgMany _ _ _ pat _) =
-    collectFldBinds (unsafeCoerce pat :: LPat GhcTc)
-#else
   collectFldBinds ApplicativeArgOne{ app_arg_pattern } = collectFldBinds app_arg_pattern
   collectFldBinds ApplicativeArgMany{ bv_pattern } = collectFldBinds bv_pattern
-#endif

@@ -3041,7 +3041,11 @@ loadUnqualIfaces hsc_env ictxt
 -}
 
 -- | Dump, with a banner, if -ddump-rn
+#if defined(__MHS__)
+rnDump :: Outputable a => a -> TcRn ()
+#else
 rnDump :: (Outputable a, Data a) => a -> TcRn ()
+#endif
 rnDump rn = dumpOptTcRn Opt_D_dump_rn "Renamer" FormatHaskell (ppr rn)
 
 tcDump :: TcGblEnv -> TcRn ()

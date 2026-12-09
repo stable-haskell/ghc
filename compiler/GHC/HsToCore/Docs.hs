@@ -1,7 +1,5 @@
 -- | Extract docs from the renamer output so they can be serialized.
-{-# LANGUAGE CPP #-}
 {-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE ViewPatterns #-}
 {-# LANGUAGE RecordWildCards #-}
@@ -332,15 +330,13 @@ getMainDeclBinder _ _ = []
 -- AST.
 -- See also Note [default method Name] in GHC.Iface.Recomp
 sigNameNoLoc :: forall a . (UnXRec a, HasOccName (IdP a)) => OccEnv (IdP a) -> Sig a -> [IdP a]
--- Bare unXRec @a instantiates the payload at a fresh variable. A where
--- after the last equation is not in scope for the earlier ones.
-sigNameNoLoc _   (TypeSig    _   ns _)         = map (unXRec @a :: XRec a (IdP a) -> IdP a) ns
-sigNameNoLoc _   (ClassOpSig _ False ns _)     = map (unXRec @a :: XRec a (IdP a) -> IdP a) ns
-sigNameNoLoc env (ClassOpSig _ True  ns _)     = mapMaybe (lookupOccEnv env . mkDefaultMethodOcc . occName) (map (unXRec @a :: XRec a (IdP a) -> IdP a) ns)
-sigNameNoLoc _   (PatSynSig  _   ns _)         = map (unXRec @a :: XRec a (IdP a) -> IdP a) ns
-sigNameNoLoc _   (SpecSig    _   n _ _)        = [(unXRec @a :: XRec a (IdP a) -> IdP a) n]
-sigNameNoLoc _   (InlineSig  _   n _)          = [(unXRec @a :: XRec a (IdP a) -> IdP a) n]
-sigNameNoLoc _   (FixSig _ (FixitySig _ ns _)) = map (unXRec @a :: XRec a (IdP a) -> IdP a) ns
+sigNameNoLoc _   (TypeSig    _   ns _)         = map (unXRec @a) ns
+sigNameNoLoc _   (ClassOpSig _ False ns _)     = map (unXRec @a) ns
+sigNameNoLoc env (ClassOpSig _ True  ns _)     = mapMaybe (lookupOccEnv env . mkDefaultMethodOcc . occName) $ map (unXRec @a) ns
+sigNameNoLoc _   (PatSynSig  _   ns _)         = map (unXRec @a) ns
+sigNameNoLoc _   (SpecSig    _   n _ _)        = [unXRec @a n]
+sigNameNoLoc _   (InlineSig  _   n _)          = [unXRec @a n]
+sigNameNoLoc _   (FixSig _ (FixitySig _ ns _)) = map (unXRec @a) ns
 sigNameNoLoc _   _                             = []
 
 -- Extract the source location where an instance is defined. This is used
@@ -363,15 +359,6 @@ getInstLoc = \case
   TyFamInstD _ (TyFamInstDecl
     { tfid_eqn = FamEqn { feqn_tycon = L l _ }}) -> locA l
 
-#if defined(__MHS__)
--- MicroHs does not pin the `feqn_tycon` location through the `do`-block
--- generator pattern by inference alone (the sibling `data_fams` gets away
--- with it only because using `defn` pins the equation type). Match the
--- whole equation against its known type so the inner location is concrete
--- for `locA` (same shape as `mhsLocB` in `GHC.Tc.TyCl.Class`).
-mhsFamEqnLoc :: FamEqn GhcRn (LHsType GhcRn) -> SrcSpan
-mhsFamEqnLoc (FamEqn { feqn_tycon = L l _ }) = locA l
-#endif
 -- | Get all subordinate declarations inside a declaration, and their docs.
 -- A subordinate declaration is something like the associate type or data
 -- family of a type class.
@@ -387,12 +374,8 @@ subordinates env instMap decl = case decl of
                , feqn_rhs   = defn }} <- unLoc <$> cid_datafam_insts d
       [ (n, [], IM.empty) | Just n <- [lookupSrcSpan (locA l) instMap] ] ++ dataSubs defn
     ty_fams = do
-      TyFamInstDecl { tfid_eqn = _eqn@(FamEqn { feqn_tycon = L l _ }) } <- unLoc <$> cid_tyfam_insts d
-#if defined(__MHS__)
-      [ (n, [], IM.empty) | Just n <- [lookupSrcSpan (mhsFamEqnLoc _eqn) instMap] ]
-#else
+      TyFamInstDecl { tfid_eqn = FamEqn { feqn_tycon = L l _ } } <- unLoc <$> cid_tyfam_insts d
       [ (n, [], IM.empty) | Just n <- [lookupSrcSpan (locA l) instMap] ]
-#endif
     in data_fams ++ ty_fams
 
   InstD _ (DataFamInstD _ (DataFamInstDecl d))
@@ -553,17 +536,14 @@ ungroup (HsGroup {..}) =
 -- | Collect docs and attach them to the right declarations.
 --
 -- A declaration may have multiple doc strings attached to it.
--- Every caller passes GhcRn. A polymorphic LHsDecl stays XRec, while
--- the GhcRn list has already reduced to GenLocated. unLoc is unXRec
--- for that pass.
-collectDocs :: [LHsDecl GhcRn] -> [(LHsDecl GhcRn, [HsDoc GhcRn])]
+collectDocs :: forall p. UnXRec p => [LHsDecl p] -> [(LHsDecl p, [HsDoc p])]
 -- ^ This is an example.
 collectDocs = go [] Nothing
   where
     go docs mprev decls = case (decls, mprev) of
-      ((unLoc -> DocD _ (DocCommentNext s)) : ds, Nothing)   -> go (unLoc s:docs) Nothing ds
-      ((unLoc -> DocD _ (DocCommentNext s)) : ds, Just prev) -> finished prev docs $ go [unLoc s] Nothing ds
-      ((unLoc -> DocD _ (DocCommentPrev s)) : ds, mprev)     -> go (unLoc s:docs) mprev ds
+      ((unXRec @p -> DocD _ (DocCommentNext s)) : ds, Nothing)   -> go (unLoc s:docs) Nothing ds
+      ((unXRec @p -> DocD _ (DocCommentNext s)) : ds, Just prev) -> finished prev docs $ go [unLoc s] Nothing ds
+      ((unXRec @p -> DocD _ (DocCommentPrev s)) : ds, mprev)     -> go (unLoc s:docs) mprev ds
       (d                                  : ds, Nothing)   -> go docs (Just d) ds
       (d                                  : ds, Just prev) -> finished prev docs $ go [] (Just d) ds
       ([]                                     , Nothing)   -> []
@@ -572,8 +552,8 @@ collectDocs = go [] Nothing
     finished decl docs rest = (decl, reverse docs) : rest
 
 -- | Filter out declarations that we don't handle in Haddock
-filterDecls :: [(LHsDecl GhcRn, doc)] -> [(LHsDecl GhcRn, doc)]
-filterDecls = filter (isHandled . unLoc . fst)
+filterDecls :: forall p doc. UnXRec p => [(LHsDecl p, doc)] -> [(LHsDecl p, doc)]
+filterDecls = filter (isHandled . unXRec @p . fst)
   where
     isHandled (ForD _ (ForeignImport {})) = True
     isHandled (TyClD {})  = True
@@ -587,14 +567,12 @@ filterDecls = filter (isHandled . unLoc . fst)
 
 
 -- | Go through all class declarations and filter their sub-declarations
-filterClasses :: [(LHsDecl GhcRn, doc)] -> [(LHsDecl GhcRn, doc)]
--- XRec (GhcPass 'Renamed) does not reduce far enough for Functor.
-filterClasses = map (first mapDecl)
+filterClasses :: forall p doc. (IsPass p) => [(LHsDecl (GhcPass p), doc)] -> [(LHsDecl (GhcPass p), doc)]
+filterClasses = map (first (fmap filterClass))
   where
-    mapDecl (L l d) = L l (filterClass d)
     filterClass (TyClD x c@(ClassDecl {})) =
       TyClD x $ c { tcdSigs =
-        filter (liftA2 (||) (isUserSig . unLoc) (isMinimalLSig @GhcRn)) (tcdSigs c) }
+        filter (liftA2 (||) (isUserSig . unLoc) isMinimalLSig) (tcdSigs c) }
     filterClass d = d
 
 -- | Was this signature given by the user?

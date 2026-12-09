@@ -3045,13 +3045,7 @@ type WarnsAndErrs = (Bag SDoc, Bag SDoc)
 -- Lint.hs with optimistation on.
 type LResult a = (# MaybeUB a, WarnsAndErrs #)
 
-#if defined(__MHS__)
--- MicroHs does not expand LResult or WarnsAndErrs in a pattern-synonym
--- signature, so the unboxed-pair builder does not match.
-pattern LResult :: MaybeUB a -> (Bag SDoc, Bag SDoc) -> (# MaybeUB a, (Bag SDoc, Bag SDoc) #)
-#else
 pattern LResult :: MaybeUB a -> WarnsAndErrs -> LResult a
-#endif
 pattern LResult m w = (# m, w #)
 {-# COMPLETE LResult #-}
 

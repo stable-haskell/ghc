@@ -64,9 +64,6 @@ import GHC.Iface.Ext.Utils
 
 import GHC.Unit.Module            ( ml_hs_file )
 import GHC.Unit.Module.ModSummary
-#if defined(__MHS__)
-import Unsafe.Coerce              ( unsafeCoerce )
-#endif
 
 import qualified Data.Array as A
 import qualified Data.ByteString as BS
@@ -801,12 +798,8 @@ data HiePassEv p where
   HieRn :: HiePassEv 'Renamed
   HieTc :: HiePassEv 'Typechecked
 
--- MicroHs cannot resolve the cyclic superclass for HiePass 'Renamed.
-class (
-#if !defined(__MHS__)
-        HiePass (NoGhcTcPass p),
-#endif
-        NoGhcTcPass p ~ 'Renamed
+class ( HiePass (NoGhcTcPass p)
+      , NoGhcTcPass p ~ 'Renamed
       , ModifyState (IdGhcP p)
       , Data (GRHS  (GhcPass p) (LocatedA (HsExpr (GhcPass p))))
       , Data (Match (GhcPass p) (LocatedA (HsExpr (GhcPass p))))
@@ -906,15 +899,7 @@ instance ( HiePass p
         , toHie alts
         ]
     where origin = case hiePass @p of
-#if defined(__MHS__)
-             -- MicroHs cannot reduce the open family `XMG` for generic `p`
-             -- (no GADT refinement of `hiePass @p`): the `HieRn` extension
-             -- already holds an `Origin` value (`XMG GhcRn x = Origin`
-             -- definitionally), so coerce it directly. Same value GHC uses.
-             HieRn -> unsafeCoerce (mg_ext mg)
-#else
              HieRn -> mg_ext mg
-#endif
              HieTc -> mg_origin $ mg_ext mg
 
 setOrigin :: Origin -> NodeOrigin -> NodeOrigin
@@ -1452,11 +1437,7 @@ instance HiePass p => ToHie (RScoped (HsLocalBinds (GhcPass p))) where
                       valBinds
         ]
 
-#if defined(__MHS__)
-scopeHsLocaLBinds :: forall p. HsLocalBinds (GhcPass p) -> Scope
-#else
 scopeHsLocaLBinds :: HsLocalBinds (GhcPass p) -> Scope
-#endif
 scopeHsLocaLBinds (HsValBinds _ (ValBinds _ bs sigs))
   = foldr combineScopes NoScope (bsScope ++ sigsScope)
   where
@@ -1468,11 +1449,7 @@ scopeHsLocaLBinds (HsValBinds _ (XValBindsLR (NValBinds bs sigs)))
   = foldr combineScopes NoScope (bsScope ++ sigsScope)
   where
     bsScope :: [Scope]
-#if defined(__MHS__)
-    bsScope = map (mkScope . getLoc) (concatMap snd bs :: [LHsBind (GhcPass p)])
-#else
     bsScope = map (mkScope . getLoc) $ concatMap snd bs
-#endif
     sigsScope :: [Scope]
     sigsScope = map (mkScope . getLocA) sigs
 

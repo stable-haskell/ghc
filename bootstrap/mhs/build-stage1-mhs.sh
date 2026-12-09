@@ -124,6 +124,7 @@ echo "mhs heap: MHS_HEAP=${MHS_HEAP:-700M} MHS_STACK=${MHS_STACK:-64M} ($MHS_OS)
 MHS_RTS=(+RTS -H"${MHS_HEAP:-700M}" -K"${MHS_STACK:-64M}" -RTS)
 
 MHS_INCLUDES=(
+  -i"$ROOT/bootstrap/mhs/stage1-stubs"
   -i"$ROOT/compiler"
   -i"$ROOT/ghc"
   -i"$ROOT/libraries/ghc-boot"
