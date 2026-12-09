@@ -304,3 +304,32 @@ Report those mechanical blockers separately; do not change tests or fabricate
 qualification to hide them. In BUILD use the focused product checks rather
 than making an unrelated process repair the slice's prerequisite. Goal and
 release completion claims still require their actual technical outcomes.
+
+## Active Strategic Sequence & Zero-Toy-Compiler Mandate (User Decision, 2026-12-09)
+
+- **Zero Toy-Compiler / Toy-AST Islands (Hard Ban):** Never create or extend
+  standalone `base`-only toy parsers, `rawSystem "ghc"` wrapper facades, or
+  ASCII text-dump pseudo-backends (such as the retired `native-hs/unified-ghc*`
+  experiment). Real Goal 0037 (`unified-ghc-single-binary`, strictly
+  **Hadrian-free** Cabal/Make) MUST link the real GHC 9.14 compiler library
+  (`HsSyn` / `Core` / `StgTopBinding`) directly into our real Haskell binary
+  emitters (`MstgToJvmClass.hs`, `JstgToCil.hs`, `MstgToLlvm.hs`,
+  `native-hs/wasmgc/`, `native-hs/ghcd/`) to produce ONE unified `ghc` binary
+  emitting real, externally verified `.jar` / `.bc` / `.il` / `.wasm` binaries
+  in-process.
+- **Staged Fleet Focus (`10` rolling `muse-ember-1.1` slots):**
+  1. **Phase 1 (Current):** **4 slots Pixel Conformance** (permanent `jvm/rts/`,
+     live 3-Mac sharded warm-socket sweeps, unmasking `rc=3` -> `7,000+` PASS)
+     + **6 slots Real Unified GHC** (kill/retire the toy `native-hs/unified-ghc*`
+     packages and wire real GHC 9.14 `StgTopBinding` -> real binary emitters
+     in-process).
+  2. **Phase 2 (Next — after Unified GHC emits real `.jar`s in-process):**
+     **6 slots Performance** (optimizing the real unified compiler & permanent
+     `jvm/rts/` so perf work never conflicts with retiring `jvm/compiler/`).
+  3. **Phase 3 (After Perf):** **6 slots Flagships + Stackage 9.14** (built
+     end-to-end with the real unified compiler, never the old split pipeline).
+- **Anti-Theater Rule:** No new Stackage L1–L3 or Flagship Wave 2–4
+  preflight/planner/triage scripts ahead of live builds; keep `INV-QUAL-007`
+  triads concise (`<=150` LOC behavioral tests) and keep `>=40%` of wave LOC in
+  real compiler/RTS code.
+
