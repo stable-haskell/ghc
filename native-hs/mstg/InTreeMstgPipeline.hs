@@ -73,6 +73,7 @@ module InTreeMstgPipeline
   , persistCompiledModules
   , compileModulesWithCas
   , linkCompiledJar
+  , linkCompiledJarStrict
   ) where
 
 import Control.Exception (SomeException, try)
@@ -1603,4 +1604,29 @@ linkCompiledJar :: Bool -> String -> [CompiledModule] -> Either String BS.ByteSt
 linkCompiledJar doLint entry mods = do
   merged <- mergeForLink doLint entry (map cmOptimized mods)
   emitJarBytes merged entry
+
+-- | Strict multi-module link (w267-06): refuse deterministically, with
+-- no jar bytes, when the module set is empty, names collide, a home
+-- import recorded in 'cmImports' is absent from the set (an unlinked
+-- external module: linking only @Main@ when it imports @Lib@ must fail
+-- closed here, not degrade to external stubs at run time), or the
+-- entry names no top-level binder of the merged unit. This is the
+-- link boundary 'PureJvmBootLinker' builds on; 'linkCompiledJar'
+-- above keeps its historical lenient entry resolution for existing
+-- callers.
+-- See Note [W267 Strict Multi-Module Link Closure].
+linkCompiledJarStrict :: Bool -> String -> [CompiledModule] -> Either String BS.ByteString
+linkCompiledJarStrict doLint entry mods
+  | null mods = Left "link-strict: no input modules"
+  | not (null dupes) = Left ("link-strict: duplicate module(s): " ++ intercalate ", " dupes)
+  | not (null missing) =
+      Left ("link-strict: unlinked external module(s): " ++ intercalate ", " missing)
+  | otherwise = do
+      merged <- mergeForLink doLint entry (map cmOptimized mods)
+      _ <- resolveEntryStrict entry merged
+      emitJarBytes merged entry
+  where
+    names = map cmName mods
+    dupes = [n | n <- nubSort names, length (filter (== n) names) > 1]
+    missing = nubSort [imp | m <- mods, (imp, _) <- cmImports m, imp `notElem` names]
 

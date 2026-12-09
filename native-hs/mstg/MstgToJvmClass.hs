@@ -2260,6 +2260,15 @@ buildExtInfos owner exts = Map.fromList
 -- row. The stub ignores its arguments and returns the type default;
 -- the adapter delegates 'apply' straight to the stub, so exact,
 -- under-, over-, and value-position uses share one calling shape.
+-- Known pure base externals are the exception: the boxed-@Int@ 'Num'
+-- operations (@$fNumInt_$czp$@/@$czm$@/@$czt$@, i.e. @+@/@-@/@*@ after
+-- 'Closure.escapeBase') are total functions of the @Izh@ carrier, so
+-- their stubs emit real @Izh@ arithmetic instead of the type default.
+-- A null stub result there sent multi-module programs whose @Int@
+-- arithmetic crossed a partial application (no unboxed worker) into
+-- the case default arm, re-entering the entry thunk forever
+-- (w267-06 regression). Unknown externals keep the honest stub.
+-- See Note [W267 Real Base Int Num Externals].
 emitExternalStubs :: String -> [AstExternal] -> CState
                   -> Either String ([AsmMethod], [(String, BS.ByteString)], CState)
 emitExternalStubs owner exts st = do
@@ -2269,8 +2278,15 @@ emitExternalStubs owner exts st = do
   Right (methods, classes, st)
   where
     dedupe = Map.elems . Map.fromList . map (\e@(AstExternal ident _ _ _ _ _) -> (identName ident, e))
-    extMethod info = Right (AsmMethod (eiMethod info) extStubDesc 0x0009 2 [VRef, VRef]
-      (zeroOps (eiRet info) ++ boxOps (eiRet info) ++ [OAReturn]) [])
+    extMethod info = Right (case intNumOpOf (eiMethod info) of
+      Just binop -> case Map.lookup "I#" (csCons st) of
+        Just (ConInfo (Just izh) _ _ _) ->
+          AsmMethod (eiMethod info) extStubDesc 0x0009 3 [VRef, VRef, VInt]
+            (intNumBody izh binop) []
+        _ -> stubMethod info
+      Nothing -> stubMethod info)
+    stubMethod info = AsmMethod (eiMethod info) extStubDesc 0x0009 2 [VRef, VRef]
+      (zeroOps (eiRet info) ++ boxOps (eiRet info) ++ [OAReturn]) []
     extAdapter info = do
       let cls = eiFun info
           ctor = AsmMethod "<init>" "()V" 0x0001 1 [VRef]
@@ -2283,6 +2299,27 @@ emitExternalStubs owner exts st = do
             , OAReturn ] []
       bytes <- assembleClassWith cls "bridge/rt/Fun" [] [ctor, arityM, applyM]
       Right (cls, bytes)
+
+-- | The boxed-@Int@ 'Num' operation an external stub method
+-- implements for real, matched on the sanitized stub name
+-- (@ext_\<escaped\>__a2@): @+@ escapes to @$czp$@, @-@ to @$czm$@,
+-- @*@ to @$czt$@. Anything else keeps the honest type-default stub.
+intNumOpOf :: String -> Maybe Op
+intNumOpOf method
+  | "$fNumInt_" `isInfixOf` method && "$czp" `isInfixOf` method = Just OIAdd
+  | "$fNumInt_" `isInfixOf` method && "$czm" `isInfixOf` method = Just OISub
+  | "$fNumInt_" `isInfixOf` method && "$czt" `isInfixOf` method = Just OIMul
+  | otherwise = Nothing
+
+-- | Real boxed-@Int@ arithmetic for one 'Num' stub: unbox both
+-- @Object[]@ arguments through the @Izh@ carrier (@f0:I@), apply the
+-- integer operation, and re-box the result in a fresh @Izh@.
+intNumBody :: String -> Op -> [Op]
+intNumBody izh binop =
+  [ OLoadRef 0, OConstInt 0, OAALoad, OCheckCast izh, OGetField izh "f0" "I"
+  , OLoadRef 0, OConstInt 1, OAALoad, OCheckCast izh, OGetField izh "f0" "I"
+  , binop, OStoreInt 2
+  , ONew izh, ODup, OLoadInt 2, OInvokeSpecial izh "<init>" "(I)V", OAReturn ]
 
 -- | Compile one document plus entry\/args to class bytes. Returns
 -- @[(binary-name, bytes)]@ with the main class first.
