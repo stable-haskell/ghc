@@ -1,5 +1,8 @@
 
 {-# LANGUAGE CPP #-}
+#if defined(__MHS__)
+{-# LANGUAGE DataKinds #-}
+#endif
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE MonadComprehensions #-}
 {-# LANGUAGE OverloadedLists #-}
@@ -330,7 +333,15 @@ getViewPat _                 = panic "getViewPat"
 -- | Use this pattern synonym to match on a 'ViewPat'.
 --
 -- N.B.: View patterns can occur inside HsExpansions.
+#if defined(__MHS__)
+-- A pattern-synonym signature does not expand the GhcTc synonym, so
+-- it disagrees with getTcViewPat's expanded GhcPass 'Typechecked.
+pattern TcViewPat :: HsExpr (GhcPass 'Typechecked)
+                  -> Pat (GhcPass 'Typechecked)
+                  -> Pat (GhcPass 'Typechecked)
+#else
 pattern TcViewPat :: HsExpr GhcTc -> Pat GhcTc -> Pat GhcTc
+#endif
 pattern TcViewPat viewExpr pat <- (getTcViewPat -> (viewExpr, pat))
 
 getTcViewPat :: Pat GhcTc -> (HsExpr GhcTc, Pat GhcTc)
