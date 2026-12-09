@@ -269,6 +269,10 @@ def build_steps(args: argparse.Namespace, out: Path) -> int:
     all_docs = [*boot_docs, *docs]
     v = noted_step(args, "validator", [sys.executable, "-m", "jstg2", *all_docs], ROOT)
     if v.returncode != 0:
+        # See Note [W263 validator exit-3 attribution].
+        print(f"ghc_jvm: validator refused: lane=validator rc={v.returncode} "
+              f"lib_docs={len(boot_docs)} user_docs={len(docs)}",
+              file=sys.stderr, flush=True)
         return 3
     # Bound prebuilt boot archive reuse: when the checkout ships an
     # archive bound to the current jars (strict manifest, index, and
@@ -1914,6 +1918,34 @@ def check_receipt(tools: dict[str, Path], verbose: bool = False) -> tuple[bool, 
     return r.returncode == 0, line
 
 
+# Note [W263 validator exit-3 attribution]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Pixel's temurin-jar JUnit bucketed 368 compile_and_run failures as
+# bare ``bad exit code (3)``. Exit 3 has two independent owners: this
+# validator refusal and the JVM run lane's link-refused verdict
+# (relayed through the testsuite target wrapper's exec, never minted
+# by the wrapper itself). The compile-side sites were bare or silent,
+# so a validator dying with empty output (or a library fingerprint
+# mismatch) was indistinguishable from a run-lane refusal.
+# ``_validator_refusal`` now attributes every compile-side refusal
+# (lane, validator rc, doc counts, cause) on stderr while keeping the
+# exit-3 contract and success-path silence byte-identical.
+def _validator_refusal(lane: str, rc: int | None, lib_count: int, user_count: int,
+                       cause: str | None = None) -> None:
+    """Attribute one validator refusal on stderr (see Note [W263 validator exit-3 attribution]).
+
+    Printed on every refusal path so a bare exit 3 is never the only
+    diagnostic: a silently dying validator (crash/signal/import
+    failure, empty relayed output) and a library fingerprint
+    mismatch both name their lane here. Success paths print nothing,
+    preserving byte-identical quiet builds.
+    """
+    detail = f"lane={lane} rc={rc} lib_docs={lib_count} user_docs={user_count}"
+    if cause is not None:
+        detail += f" cause={cause}"
+    print(f"{DEMO_PROG}: validator refused: {detail}", file=sys.stderr, flush=True)
+
+
 def validate_docs(tools: dict[str, Path], lib_docs: list[str], user_docs: list[str], timeout: float,
                   mark, done, verbose: bool = False) -> int:
     """Validate library + fresh user docs; 0 on success, 3 on refusal.
@@ -1932,7 +1964,12 @@ def validate_docs(tools: dict[str, Path], lib_docs: list[str], user_docs: list[s
     fresh, _ = check_receipt(tools, verbose)
     if fresh and before is not None:
         if not user_docs:
-            return 0 if docs_fingerprint(lib_docs) == before else 3
+            if docs_fingerprint(lib_docs) == before:
+                return 0
+            # See Note [W263 validator exit-3 attribution].
+            _validator_refusal("validator[receipt]", None, len(lib_docs),
+                               len(user_docs), "library-changed")
+            return 3
         mark("validator[receipt]")
         # -B: the validator imports live in the installed tree, which is
         # fingerprinted before/after acceptance; it must never gain caches.
@@ -1941,6 +1978,9 @@ def validate_docs(tools: dict[str, Path], lib_docs: list[str], user_docs: list[s
                             quiet_ok=not verbose)
         done("validator[receipt]")
         if v.returncode != 0:
+            # See Note [W263 validator exit-3 attribution].
+            _validator_refusal("validator[receipt]", v.returncode,
+                               len(lib_docs), len(user_docs))
             return 3
         if docs_fingerprint(lib_docs) == before:
             return 0
@@ -1952,10 +1992,16 @@ def validate_docs(tools: dict[str, Path], lib_docs: list[str], user_docs: list[s
                         quiet_ok=not verbose)
     done("validator[full]")
     if v.returncode != 0:
+        # See Note [W263 validator exit-3 attribution].
+        _validator_refusal("validator[full]", v.returncode,
+                           len(lib_docs), len(user_docs))
         return 3
     if docs_fingerprint(lib_docs) != before:
         print(f"{DEMO_PROG}: library unreadable or changed during validation; refusing",
               file=sys.stderr, flush=True)
+        # See Note [W263 validator exit-3 attribution].
+        _validator_refusal("validator[full]", None, len(lib_docs),
+                           len(user_docs), "library-changed")
         return 3
     return 0
 
