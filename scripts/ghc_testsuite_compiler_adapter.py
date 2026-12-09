@@ -1039,6 +1039,51 @@ _PIXEL_W173_TOGGLES = (
     "-fno-do-eta-reduction", "-fignore-asserts", "-fno-ignore-asserts",
 )
 
+# Note [Adapter allocator and loop codegen toggles]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The job-1702 Pixel drain (``codeGen/should_compile`` ``T23002``,
+# ``codeGen/should_run`` ``T22798`` / ``T24295a`` / ``T24295b`` /
+# ``T26537``) carries ``-fregs-graph`` (graph-colouring register
+# allocator) and ``-floopification`` (Cmm loopification) on the
+# command line. Both are ordinary ``flagSpec`` entries in GHC 9.14
+# ``Session.hs`` (``Opt_RegsGraph``, ``Opt_Loopification``) acting
+# on Core/STG/Cmm before the JSTG handoff, exactly like the riding
+# ``_PIXEL_W173_TOGGLES`` / ``_OPTIMIZER_TOGGLES`` families: they
+# are pipeline options orthogonal to the JVM backend, the execution
+# model, and the package surface, and the pinned real-GHC frontend
+# validates each loudly, identically to stock. They ride verbatim
+# (order and repeats kept). Exact spellings only: the unevidenced
+# reverse polarities (``-fno-regs-graph``, ``-fno-loopification``)
+# and every neighboring native codegen selector (``-fasm`` /
+# ``-fllvm`` / ``-fvia-c`` / ``-fPIC``, pinned refused by the w172
+# and w258 triads) stay refused -- no polarity or namespace escape.
+# See Note [Adapter allocator and loop codegen toggles] at the
+# branch in :func:`compile_arguments`.
+_ALLOCATOR_LOOP_TOGGLES = (
+    "-fregs-graph", "-floopification",
+)
+
+# Note [Adapter unique-seed value flags]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The job-1702 Pixel drain (``polykinds/should_compile`` ``T11362``,
+# ``determinism`` ``determ004``) carries unique-supply seeds on the
+# command line (``-dunique-increment=-1 -dinitial-unique=16777215``,
+# ``-dinitial-unique=8388608 -dunique-increment=-1``). Both are
+# ordinary ``intSuffix`` debug flags in GHC 9.14 ``Session.hs``
+# (``uniqueIncrement``, ``initialUnique``): pure determinism
+# metadata with no effect on the execution model, the package
+# surface, or golden comparison beyond the byte-identical dumps the
+# pinned frontend already emits. Both spellings ride under one
+# shared signed-decimal grammar (the only shapes live rows carry;
+# the pinned frontend parses the forwarded spelling loudly with
+# ``reads``, exactly like ``-dppr-cols``), and anything else --
+# bare, empty, non-decimal, or whitespace/NUL-carrying payloads --
+# refuses fail-closed. No other ``-d`` ``=`` spelling rides here.
+# See Note [Adapter unique-seed value flags] at the branch in
+# :func:`compile_arguments`.
+_UNIQUE_SEED_INT_RE = re.compile(r"[+-]?[0-9]+")
+_UNIQUE_SEED_PREFIXES = ("-dunique-increment=", "-dinitial-unique=")
+
 # Note [Adapter upstream default TEST_HC_OPTS]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # Upstream ``testsuite/mk/test.mk`` passes ``TEST_HC_OPTS`` on EVERY
@@ -1833,7 +1878,9 @@ def compile_arguments(argv: list[str]) -> list[str]:
     flags]), demand/arity and
     specialisation optimizer spellings (``_OPTIMIZER_TOGGLES``; see
     Note [Adapter demand/arity optimizer toggles] and Note [Adapter
-    specialisation optimizer toggles]), the exact
+    specialisation optimizer toggles]), the allocator and loop
+    codegen spellings (``_ALLOCATOR_LOOP_TOGGLES``; see Note
+    [Adapter allocator and loop codegen toggles]), the exact
     preprocessing spelling (``_CPP_FLAGS``), the ``-haddock``
     doc-mode spelling (``_HADDOCK_FLAGS``), the
     ``-fhide-source-paths`` rendering spelling
@@ -1886,7 +1933,10 @@ def compile_arguments(argv: list[str]) -> list[str]:
     Note [Adapter home-unit identity value flag]), the
     pretty-printing width
     value flag (``-dppr-cols`` ``=``-joined and joined spellings;
-    see Note [Adapter pretty-printing width value flag]),
+    see Note [Adapter pretty-printing width value flag]), the
+    unique-seed value flags (``-dunique-increment=`` /
+    ``-dinitial-unique=`` signed-decimal payloads; see Note
+    [Adapter unique-seed value flags]),
     joined ``-i<dir>`` import paths
     (``parser:T17045b`` multimod rows), safe C-compiler warning
     controls (``-optc`` glued / ``=``-joined / value-flag spellings
@@ -1901,9 +1951,11 @@ def compile_arguments(argv: list[str]) -> list[str]:
     (``-ddump-tc-trace``, ...), the interpreter toggle
     (``-fexternal-interpreter``) and neighboring unlisted ``-f``
     toggles (``-fshow-valid-hole-fits``, ``-fno-distinct-constructor-tables``,
+    ``-fno-regs-graph``, ``-fno-loopification``,
     ...), optimizer/codegen
     toggles beyond the evidenced ``_CODEGEN_TOGGLES`` /
-    ``_INFO_TABLE_TOGGLES`` / ``_OPTIMIZER_TOGGLES`` spellings,
+    ``_INFO_TABLE_TOGGLES`` / ``_OPTIMIZER_TOGGLES`` /
+    ``_ALLOCATOR_LOOP_TOGGLES`` spellings,
     profiling/threaded/dynamic
     flags (other than the evidenced ``-fhpc`` coverage spelling,
     which rides via ``_HPC_FLAGS``), the GHCi flag
@@ -1943,9 +1995,10 @@ def compile_arguments(argv: list[str]) -> list[str]:
     ``-Werror=<unpinned-group>``, ``-Wwarn=...``,
     ``-Wno-error=<unpinned-name>``), other ``=``-payload
     spellings beyond the pinned ``=never`` / ``=always`` rendering
-    pairs, the evidenced ``-with-rtsopts=`` value form, and the
+    pairs, the evidenced ``-with-rtsopts=`` value form, the
     ``-dppr-cols`` width value lane (see Note [Adapter
-    pretty-printing width value flag])
+    pretty-printing width value flag]), and the unique-seed value
+    lane (see Note [Adapter unique-seed value flags])
     (``-frefinement-level-hole-fits=2``, ``-rtsopts=all``),
     non-``.hs`` inputs
     (``.lhs``, ``.hs-boot``, ``.cmm``: literate tests run under the
@@ -2048,6 +2101,11 @@ def compile_arguments(argv: list[str]) -> list[str]:
                 or arg in _PIXEL_W173_TOGGLES \
                 or _REFINEMENT_LEVEL_RE.fullmatch(arg) is not None:
             # See Note [Pixel adapter flag classification].
+            forwarded.append(arg)
+        elif arg in _ALLOCATOR_LOOP_TOGGLES:
+            # See Note [Adapter allocator and loop codegen toggles]:
+            # exact allocator/loop spellings; the pinned frontend
+            # validates each loudly.
             forwarded.append(arg)
         elif arg in _HPC_FLAGS:
             # See Note [Adapter HPC coverage flag]: exact coverage
@@ -2444,6 +2502,24 @@ def compile_arguments(argv: list[str]) -> list[str]:
                 raise AdapterError(
                     '-dppr-cols needs one nonempty decimal integer payload '
                     '(no blank/whitespace/NUL/newline input)')
+            forwarded.append(arg)  # exact value spelling; real GHC validates
+        elif arg.startswith(_UNIQUE_SEED_PREFIXES):
+            # See Note [Adapter unique-seed value flags]: the
+            # ``=``-joined seed spellings ride whole under the
+            # shared signed-decimal grammar (the live-row
+            # evidence); an empty, non-decimal, or
+            # NUL/newline/whitespace-carrying payload refuses.
+            # Exact prefixes only: no generic ``-d`` ``=`` escape,
+            # and the bare flag (no ``=``) refuses on the generic
+            # lane below, exactly like bare ``-dppr-cols``.
+            _seed_name, _, _seed_payload = arg.partition("=")
+            if not _seed_payload \
+                    or any(c in _seed_payload for c in '\0\r\n \t') \
+                    or _UNIQUE_SEED_INT_RE.fullmatch(_seed_payload) is None:
+                raise AdapterError(
+                    '%s needs one nonempty signed decimal integer payload '
+                    '(no blank/whitespace/NUL/newline input)'
+                    % (_seed_name + "="))
             forwarded.append(arg)  # exact value spelling; real GHC validates
         elif arg == '--backpack':
             # Note [Adapter Backpack lane refusal]: Backpack
