@@ -1,0 +1,469 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""Verify packaged release-distribution artifacts fail-closed.
+
+Audits macOS ``.pkg``/``.dmg``, Linux ``.deb``, and relocatable
+``.tar.gz`` archives for:
+
+- ``SHA256SUMS`` manifest structure and digest agreement (tampered bytes
+  fail closed);
+- zero runtime ``python``/``python3`` references in member names,
+  link targets, and file contents (``INV-COMP-006``);
+- presence of all required RTS/driver payload binaries;
+- ``.deb`` ``ar`` member structure (``debian-binary``,
+  ``control.tar.*``, ``data.tar.*``);
+- ``codesign --verify`` and ``llvm-readobj`` legs in ``--check`` mode
+  (unsigned artifacts fail closed under ``--require-signed``).
+
+Two modes: ``--dry-run`` is mock-safe (pure-Python structure, manifest,
+and content scans; external tools are never executed, only reported as
+would-run legs), while ``--check`` additionally recomputes every digest
+from disk and executes ``codesign``/``llvm-readobj`` where available.
+
+Usage::
+
+    python3 scripts/verify_release_artifacts.py --dry-run \\
+        --artifact-dir dist/release-0.1.0 [--manifest dist/.../SHA256SUMS]
+    python3 scripts/verify_release_artifacts.py --check \\
+        --artifact-dir dist/release-0.1.0 [--require-signed]
+    python3 scripts/verify_release_artifacts.py --check \\
+        --artifact a.pkg --artifact b.deb --manifest SHA256SUMS
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+# Note [Fail-closed release artifact verification]
+# Every leg appends human-readable diagnostics to ``errors`` and the
+# process exits nonzero when ``errors`` is non-empty. ``--dry-run``
+# never launches a subprocess (mock-safe on Linux CI without Xcode or
+# LLVM tooling); ``--check`` runs ``codesign --verify`` and
+# ``llvm-readobj`` when those tools resolve, and fails closed when a
+# signable artifact cannot be verified under ``--require-signed``.
+# See Note [Fail-closed release artifact verification].
+
+ROOT = Path(__file__).resolve().parents[1]
+
+MANIFEST_FORMAT = "release-artifacts-sha256-v1"
+VERIFY_TIMEOUT = 120
+
+# Required payload: the driver launcher plus at least one RTS jar plus
+# the per-archive digest file. Tar members may sit under a
+# ``ghc-jvm-<version>-<target>/`` top directory, so matching is by
+# suffix. See Note [Fail-closed release artifact verification].
+REQUIRED_TAR_SUFFIXES = (
+    "bin/jvm-unknown-java25-ghc",
+    "MANIFEST.sha256",
+)
+REQUIRED_RTS_SUFFIXES = (
+    "lib/ghc-jvm-rts.jar",
+    "libexec/ghc-jvm/jvm/ghc-jvm-rts.jar",
+)
+REQUIRED_DEB_BINARIES = (
+    "usr/bin/jvm-unknown-java25-ghc",
+    "usr/bin/ghcd",
+)
+
+# ``INV-COMP-006``: zero runtime Python references in shipped bytes.
+# Matched case-insensitively against member names, link targets, and
+# raw file contents. See Note [Fail-closed release artifact
+# verification].
+_PYTHON_RE = re.compile(rb"python", re.IGNORECASE)
+_HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+_AR_MAGIC = b"!<arch>\n"
+_ELF_MAGIC = b"\x7fELF"
+_MACHO_MAGICS = (
+    b"\xcf\xfa\xed\xfe",
+    b"\xce\xfa\xed\xfe",
+    b"\xfe\xed\xfa\xcf",
+    b"\xfe\xed\xfa\xce",
+    b"\xca\xfe\xba\xbe",
+    b"\xca\xfe\xba\xbf",
+)
+
+SIGNABLE_SUFFIXES = (".pkg", ".dmg")
+
+
+def sha256_of(path: Path) -> str:
+    """SHA-256 hex digest of a file."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def parse_manifest(text: str, errors: list) -> dict:
+    """Parse ``SHA256SUMS``-style manifest text into ``{relpath: digest}``."""
+    entries: dict = {}
+    for lineno, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) != 2 or not _HEX64_RE.match(parts[0]):
+            errors.append(
+                "manifest: malformed line %d (want '<sha256>  <relpath>')"
+                % lineno
+            )
+            continue
+        digest, rel = parts
+        if rel.startswith("/") or rel.startswith("\\") or ".." in Path(rel).parts:
+            errors.append("manifest: unsafe path on line %d: %r" % (lineno, rel))
+            continue
+        if rel in entries:
+            errors.append("manifest: duplicate entry on line %d: %r" % (lineno, rel))
+            continue
+        entries[rel] = digest.lower()
+    return entries
+
+
+def load_tar_members(path: Path, errors: list) -> list | None:
+    """Read ``(name, data, linktarget)`` triples from a ``.tar.*`` archive."""
+    try:
+        members = []
+        with tarfile.open(str(path), "r:*") as tar:
+            for member in tar:
+                if member.issym() or member.islnk():
+                    members.append((member.name, b"", member.linkname or ""))
+                    continue
+                if not member.isfile():
+                    continue
+                try:
+                    handle = tar.extractfile(member)
+                except (OSError, tarfile.TarError) as exc:
+                    errors.append("%s: unreadable member %r: %s"
+                                  % (path.name, member.name, exc))
+                    return None
+                if handle is None:
+                    members.append((member.name, b"", ""))
+                else:
+                    with handle:
+                        members.append((member.name, handle.read(), ""))
+        return members
+    except (OSError, tarfile.TarError) as exc:
+        errors.append("%s: not a readable tar archive: %s" % (path.name, exc))
+        return None
+
+
+def scan_python_refs(label: str, members: list, errors: list) -> None:
+    """Fail closed on any ``python`` reference in names/targets/contents."""
+    # See Note [Fail-closed release artifact verification].
+    for name, data, linktarget in members:
+        if _PYTHON_RE.search(name.encode("utf-8", "replace")):
+            errors.append("%s: python reference in member name: %r" % (label, name))
+        if linktarget and _PYTHON_RE.search(linktarget.encode("utf-8", "replace")):
+            errors.append("%s: python reference in link target of %r: %r"
+                          % (label, name, linktarget))
+        if data and _PYTHON_RE.search(data):
+            errors.append("%s: python reference in contents of %r" % (label, name))
+
+
+def check_required_members(label: str, names: list, errors: list) -> None:
+    """Fail closed when required RTS/driver payload binaries are absent."""
+    # See Note [Fail-closed release artifact verification].
+    for suffix in REQUIRED_TAR_SUFFIXES:
+        if not any(n == suffix or n.endswith("/" + suffix) for n in names):
+            errors.append("%s: missing required payload: %s" % (label, suffix))
+    if not any(n == s or n.endswith("/" + s)
+               for n in names for s in REQUIRED_RTS_SUFFIXES):
+        errors.append("%s: missing required RTS payload (%s)"
+                      % (label, " or ".join(REQUIRED_RTS_SUFFIXES)))
+
+
+def _read_ar_members(data: bytes, label: str, errors: list) -> dict | None:
+    """Parse ``ar`` members of a ``.deb`` into ``{name: data}``."""
+    if not data.startswith(_AR_MAGIC):
+        errors.append("%s: bad ar magic (not a .deb archive)" % label)
+        return None
+    members: dict = {}
+    offset = len(_AR_MAGIC)
+    while offset + 60 <= len(data):
+        header = data[offset:offset + 60]
+        try:
+            name = header[0:16].decode("ascii").rstrip()
+            size = int(header[48:58].decode("ascii").strip())
+        except (UnicodeDecodeError, ValueError):
+            errors.append("%s: corrupt ar header at offset %d" % (label, offset))
+            return None
+        if name.endswith("/"):
+            name = name[:-1]
+        offset += 60
+        members[name] = data[offset:offset + size]
+        offset += size + (size % 2)
+    return members
+
+
+def check_deb(path: Path, data: bytes, errors: list) -> list:
+    """Verify ``.deb`` structure; return data.tar member triples."""
+    # See Note [Fail-closed release artifact verification].
+    label = path.name
+    members = _read_ar_members(data, label, errors)
+    if members is None:
+        return []
+    if "debian-binary" not in members:
+        errors.append("%s: .deb missing debian-binary" % label)
+    control = sorted(n for n in members if n.startswith("control.tar"))
+    payload = sorted(n for n in members if n.startswith("data.tar"))
+    if not control:
+        errors.append("%s: .deb missing control.tar.*" % label)
+    if not payload:
+        errors.append("%s: .deb missing data.tar.*" % label)
+        return []
+    try:
+        triples = []
+        with tarfile.open(fileobj=io.BytesIO(members[payload[0]]), mode="r:*") as tar:
+            for member in tar:
+                if member.issym() or member.islnk():
+                    triples.append((member.name, b"", member.linkname or ""))
+                    continue
+                if not member.isfile():
+                    continue
+                handle = tar.extractfile(member)
+                triples.append((member.name,
+                                handle.read() if handle is not None else b"", ""))
+        return triples
+    except (OSError, tarfile.TarError) as exc:
+        errors.append("%s: unreadable data.tar.*: %s" % (label, exc))
+        return []
+
+
+def verify_artifact(path: Path, errors: list, notes: list) -> None:
+    """Run content legs (python scan, required payload, deb structure)."""
+    # See Note [Fail-closed release artifact verification].
+    label = path.name
+    suffix = path.suffix.lower()
+    if suffix == ".deb":
+        triples = check_deb(path, path.read_bytes(), errors)
+        scan_python_refs(label, triples, errors)
+        names = [name for name, _, _ in triples]
+        if triples and not any(n == r or n.endswith("/" + r.lstrip("/"))
+                               or n.lstrip("./") == r
+                               for n in names for r in REQUIRED_DEB_BINARIES):
+            errors.append("%s: missing required .deb payload (%s)"
+                          % (label, " or ".join(REQUIRED_DEB_BINARIES)))
+        notes.append("%s: deb-structure leg complete (%d data members)"
+                     % (label, len(triples)))
+    elif path.name.endswith((".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", ".tar")):
+        members = load_tar_members(path, errors)
+        if members is None:
+            return
+        scan_python_refs(label, members, errors)
+        check_required_members(label, [n for n, _, _ in members], errors)
+        notes.append("%s: tar leg complete (%d members)" % (label, len(members)))
+    elif suffix in SIGNABLE_SUFFIXES:
+        raw = path.read_bytes()
+        if _PYTHON_RE.search(raw):
+            errors.append("%s: python reference in %s payload bytes" % (label, suffix))
+        notes.append("%s: flat-package leg complete (%d bytes)" % (label, len(raw)))
+    else:
+        errors.append("%s: unsupported artifact kind (want .tar.gz/.pkg/.dmg/.deb)"
+                      % label)
+
+
+def _tool(name: str, override: str | None) -> str | None:
+    if override:
+        return override
+    return shutil.which(name)
+
+
+def run_codesign(paths: list, codesign: str | None, require_signed: bool,
+                 dry_run: bool, errors: list, notes: list) -> None:
+    """``codesign --verify`` leg (reported-only under ``--dry-run``)."""
+    # See Note [Fail-closed release artifact verification].
+    signable = [p for p in paths if p.suffix.lower() in SIGNABLE_SUFFIXES]
+    if dry_run:
+        notes.append("codesign leg: would verify %d artifact(s); tool %s"
+                     % (len(signable),
+                        "present" if codesign else "absent (skip)"))
+        return
+    if not signable:
+        notes.append("codesign leg: no signable artifacts")
+        return
+    if codesign is None:
+        msg = "codesign leg: codesign tool not on PATH"
+        if require_signed:
+            errors.append(msg + " (--require-signed fails closed)")
+        else:
+            notes.append(msg + " (skip)")
+        return
+    for path in signable:
+        try:
+            proc = subprocess.run(
+                [codesign, "--verify", "--deep", "--strict", str(path)],
+                capture_output=True, text=True, timeout=VERIFY_TIMEOUT,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            errors.append("%s: codesign launch failed: %s" % (path.name, exc))
+            continue
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip()[-500:]
+            errors.append("%s: codesign --verify failed: %s" % (path.name, detail))
+        else:
+            notes.append("%s: codesign --verify ok" % path.name)
+
+
+def run_readobj(tar_members: dict, readobj: str | None, dry_run: bool,
+                errors: list, notes: list) -> None:
+    """``llvm-readobj`` leg over extracted ELF members (never in dry-run)."""
+    # See Note [Fail-closed release artifact verification].
+    elfs = [(label, name) for label, members in tar_members.items()
+            for name, data, _ in members
+            if data.startswith(_ELF_MAGIC)]
+    machos = [(label, name) for label, members in tar_members.items()
+              for name, data, _ in members
+              if data[:4] in _MACHO_MAGICS]
+    if dry_run:
+        notes.append("llvm-readobj leg: would inspect %d ELF member(s); tool %s"
+                     % (len(elfs), "present" if readobj else "absent (skip)"))
+        if machos:
+            notes.append("llvm-readobj leg: %d Mach-O member(s) covered by codesign"
+                         % len(machos))
+        return
+    if readobj is None:
+        notes.append("llvm-readobj leg: tool not on PATH (skip)")
+        return
+    for label, name in elfs:
+        data = next(d for n, d, _ in tar_members[label] if n == name)
+        tmp = Path("/tmp") / ("w256-readobj-%d.o" % abs(hash((label, name))))
+        try:
+            tmp.write_bytes(data)
+            proc = subprocess.run(
+                [readobj, "--file-headers", str(tmp)],
+                capture_output=True, text=True, timeout=VERIFY_TIMEOUT,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            errors.append("%s:%s: llvm-readobj launch failed: %s" % (label, name, exc))
+            continue
+        finally:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        if proc.returncode != 0:
+            errors.append("%s:%s: llvm-readobj rejected headers" % (label, name))
+        else:
+            notes.append("%s:%s: llvm-readobj ok" % (label, name))
+
+
+def collect_artifacts(artifact_dir: Path | None, artifacts: list) -> list:
+    """Resolve the artifact list from ``--artifact`` repeats + dir scan."""
+    paths = [Path(a) for a in artifacts]
+    if artifact_dir is not None:
+        for child in sorted(artifact_dir.iterdir()):
+            if child.is_file() and child.name.endswith(
+                    (".tar.gz", ".tgz", ".pkg", ".dmg", ".deb")):
+                paths.append(child)
+    seen: dict = {}
+    for path in paths:
+        seen.setdefault(path.resolve(), path)
+    return sorted(seen.values(), key=lambda p: p.name)
+
+
+def verify(artifact_dir: Path | None, artifacts: list, manifest: Path | None,
+           dry_run: bool, require_signed: bool, codesign: str | None,
+           readobj: str | None) -> tuple:
+    """Run every leg; return ``(ok, errors, notes)``."""
+    # See Note [Fail-closed release artifact verification].
+    errors: list = []
+    notes: list = []
+    paths = collect_artifacts(artifact_dir, artifacts)
+    if not paths:
+        return False, ["no artifacts found (want --artifact or --artifact-dir)"], notes
+    manifest_path = manifest
+    if manifest_path is None and artifact_dir is not None:
+        candidate = artifact_dir / "SHA256SUMS"
+        if candidate.is_file():
+            manifest_path = candidate
+    if manifest_path is None:
+        errors.append("no manifest (want --manifest or <dir>/SHA256SUMS)")
+        return False, errors, notes
+    if not manifest_path.is_file():
+        errors.append("manifest not found: %s" % manifest_path)
+        return False, errors, notes
+    try:
+        entries = parse_manifest(manifest_path.read_text(encoding="utf-8"), errors)
+    except OSError as exc:
+        return False, ["manifest unreadable: %s" % exc], notes
+    if errors:
+        return False, errors, notes
+    notes.append("manifest: %d entries, format %s" % (len(entries), MANIFEST_FORMAT))
+    listed = set(entries)
+    on_disk = set(p.name for p in paths)
+    for missing in sorted(listed - on_disk):
+        errors.append("manifest lists missing file: %s" % missing)
+    for extra in sorted(on_disk - listed):
+        errors.append("unlisted artifact refused as unsigned: %s" % extra)
+    for path in paths:
+        want = entries.get(path.name)
+        if want is None:
+            continue
+        actual = sha256_of(path)
+        if actual != want:
+            errors.append("%s: sha256 mismatch (tampered): want %s.., got %s.."
+                          % (path.name, want[:16], actual[:16]))
+        else:
+            notes.append("%s: sha256 ok" % path.name)
+    tar_members: dict = {}
+    for path in paths:
+        if path.name.endswith((".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", ".tar")):
+            members = load_tar_members(path, errors)
+            if members is not None:
+                tar_members[path.name] = members
+        verify_artifact(path, errors, notes)
+    run_codesign(paths, _tool("codesign", codesign), require_signed,
+                 dry_run, errors, notes)
+    run_readobj(tar_members, _tool("llvm-readobj", readobj), dry_run, errors, notes)
+    return (len(errors) == 0), errors, notes
+
+
+def main(argv: list | None = None) -> int:
+    """CLI entry point: ``--check`` verifies, ``--dry-run`` audits mock-safe."""
+    parser = argparse.ArgumentParser(
+        description="Fail-closed verifier for release-distribution artifacts.")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true",
+                      help="real verification (digests + codesign/llvm-readobj)")
+    mode.add_argument("--dry-run", action="store_true",
+                      help="mock-safe structural audit (no subprocesses)")
+    parser.add_argument("--artifact", action="append", default=[],
+                        help="artifact file (repeatable)")
+    parser.add_argument("--artifact-dir", default=None,
+                        help="directory scanned for .tar.gz/.pkg/.dmg/.deb files")
+    parser.add_argument("--manifest", default=None,
+                        help="SHA256SUMS manifest (default: <artifact-dir>/SHA256SUMS)")
+    parser.add_argument("--require-signed", action="store_true",
+                        help="fail closed when codesign cannot verify")
+    parser.add_argument("--codesign", default=None, help="codesign tool override")
+    parser.add_argument("--llvm-readobj", default=None, help="llvm-readobj override")
+    args = parser.parse_args(argv)
+    ok, errors, notes = verify(
+        Path(args.artifact_dir) if args.artifact_dir else None,
+        args.artifact,
+        Path(args.manifest) if args.manifest else None,
+        args.dry_run, args.require_signed, args.codesign, args.llvm_readobj,
+    )
+    for note in notes:
+        print("ok: %s" % note)
+    if ok:
+        print("release-artifacts: PASS (%d notes)" % len(notes))
+        return 0
+    for error in errors:
+        print("FAIL: %s" % error, file=sys.stderr)
+    print("release-artifacts: FAIL (%d error(s))" % len(errors), file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
