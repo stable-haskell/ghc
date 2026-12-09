@@ -3222,7 +3222,7 @@ _SUPERVISOR_TRAILER_RE = re.compile(
 # like GHC) keeps every progress byte for the verbose goldens
 # (``driver/T20030``) that pin them.
 _MAKE_PROGRESS_RE = re.compile(
-    rb"(?m)^\[\d+ of \d+\] (?:Compiling|Linking)\b[^\r\n]*\r?\n?")
+    rb"(?m)^\[\d+ of \d+\] (?:Compiling|Linking|Processing)\b[^\r\n]*\r?\n?")
 
 _VERBOSE_LEVEL_RE = re.compile(r"-v[0-9]+")
 
@@ -3246,10 +3246,11 @@ def _keep_make_progress(argv: list[str]) -> bool:
 
 
 def strip_make_progress(data: bytes) -> bytes:
-    """Drop ``[N of M] Compiling/Linking`` progress lines; identity otherwise.
+    """Drop ``[N of M] Compiling/Linking/Processing`` lines; identity otherwise.
 
-    Removes whole lines anchored at ``^[N of M] Compiling`` or
-    ``Linking`` (including the line ending), leaving every other byte
+    Removes whole lines anchored at ``^[N of M] Compiling``/
+    ``Linking``/``Processing`` (including the line ending), leaving
+    every other byte
     -- diagnostics, warnings, dumps -- byte-identical for the golden
     compare. Inputs without that anchored shape return byte-identical.
     """
@@ -3306,7 +3307,7 @@ def forward_compiler_stderr(data: bytes, keep_progress: bool = False) -> bytes:
     """Forward one compiler stderr blob GHC-faithfully.
 
     Unwrap the owned frontend-failure envelope, drop quiet-mode
-    ``[N of M] Compiling/Linking`` progress unless ``keep_progress``
+    ``[N of M] Compiling/Linking/Processing`` progress unless ``keep_progress``
     (explicit ``-v1`` and friends), and return genuine GHC
     diagnostics byte-identical via
     :func:`pixel_pkg_and_banner_compat.passthrough_stderr`
@@ -3329,7 +3330,7 @@ def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
     through :func:`strip_make_progress` and stderr through
     :func:`normalize_cli_stderr` plus :func:`strip_make_progress` so
     the fixed CLI wrapper and the quiet-mode ``[N of M]
-    Compiling/Linking`` progress lines are stripped before the
+    Compiling/Linking/Processing`` progress lines are stripped before the
     upstream driver compares against golden ``.stderr`` files (see
     Note [Adapter compile-mode make-progress stderr silence]).
     Explicit verbosity (``-v1`` and friends) keeps progress on both

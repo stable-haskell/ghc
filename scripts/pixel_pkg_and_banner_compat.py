@@ -747,7 +747,7 @@ def wrapper_refusal_suffix(message: str) -> str | None:
 # (:func:`passthrough_stderr`): they never strip, rewrite, or weaken
 # any normalizer (INV-TEST-001/003). Seam chrome (frontend-failure
 # envelope headers, ``supervisor: tool-terminal`` markers,
-# ``--- stdout ---`` sections, ``[N of M] Compiling/Linking``
+# ``--- stdout ---`` sections, ``[N of M] Compiling/Linking/Processing``
 # progress, ``UNSUPPORTED``/``unsupported`` refusal lines) is *not* a
 # real diagnostic and classifies ``False`` so it keeps flowing to the
 # owning seam's stripper instead of being mistaken for GHC output.
