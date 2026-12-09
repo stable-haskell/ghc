@@ -3087,6 +3087,7 @@ public final class Admission {
               // boxed (LIFTED/UNLIFTED); modify's a/c results narrow to
               // lifted. Both run before the generic poly acceptance.
               atomicSwapShape(op);
+              casMutVarShape(op);
               atomicModifyShape(op);
               // HEAPADDR: addrToAny# a_levpoly result narrows to exact
               // boxed (LIFTED/UNLIFTED/BOXED). Runs before the generic
@@ -6449,6 +6450,30 @@ public final class Admission {
         if (!isBoxed(old)) {
           refuse("primop atomicSwapMutVar# result 0 (old) expects a lifted or unlifted (boxed)"
               + " value, got " + old.name());
+        }
+      }
+    }
+
+    /**
+     * W267-02: {@code casMutVar#} old/new (args 1/2) and witness (doc
+     * result 1) are pinned {@code a_levpoly} (BOXED levity): exactly
+     * LIFTED, UNLIFTED, or BOXED. The generic poly acceptance admits any
+     * non-void lane, so an INT/ADDR payload would otherwise reach the
+     * reference-lane emitter far from the primop site (atomicSwapShape /
+     * tvarBoxedShape precedent). Only narrows full shapes.
+     */
+    void casMutVarShape(OpE op) throws Refusal {
+      if (!"casMutVar#".equals(op.op().name())) {
+        return;
+      }
+      for (int i = 1; i <= 2 && i < op.args().size(); i++) {
+        tvarBoxedArg("casMutVar#", op, i, i == 1 ? "old" : "new");
+      }
+      if (op.resultReps().size() == 2) {
+        Rep r = op.resultReps().get(1);
+        if (!isBoxedOrBoxedKind(r)) {
+          refuse("primop casMutVar# result 1 (witness) expects a lifted or unlifted (boxed)"
+              + " value, got " + r.name());
         }
       }
     }

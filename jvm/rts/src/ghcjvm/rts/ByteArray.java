@@ -2712,6 +2712,23 @@ public final class ByteArray {
     }
   }
 
+  /**
+   * Atomic fetch-and-NAND ({@code new = ~(old & operand)}); returns the old
+   * value. No single-instruction VarHandle NAND exists, so this loops on
+   * {@link #casWord}: each attempt recomputes from a fresh {@link
+   * #atomicReadWord} witness and linearizes at the winning CX (lock-free:
+   * an attempt fails only when a concurrent store changes the cell).
+   * Bounds/frozen/lifted refusals are inherited from both legs.
+   */
+  public long fetchNandWord(int i, long operand) {
+    for (;;) {
+      long old = atomicReadWord(i);
+      if (casWord(i, old, ~(old & operand)) == old) {
+        return old;
+      }
+    }
+  }
+
   // --- Narrow 8/16-bit cover CX (W5; package-private pin-serialized seam). ---
 
   /**

@@ -23597,6 +23597,35 @@ final class Codegen {
     }
   }
 
+  /**
+   * W267-02: boxed-levity backstop for {@code casMutVar#} (Admission
+   * {@code casMutVarShape} is primary; see {@code tvarBoxedBackstop}).
+   * Old/new operands and the witness must ride reference lanes; a word
+   * lane refuses here with the boxed expectation named, never an aload
+   * on a word slot.
+   */
+  private static void casMutVarBackstop(OpE op, Method m) throws Failure {
+    if (!"casMutVar#".equals(op.op().name())) {
+      return;
+    }
+    for (int i = 1; i <= 2 && i < op.args().size(); i++) {
+      if (op.args().get(i) instanceof VarArg va) {
+        Rep documented = m.repEnv.get(va.id().key());
+        if (documented != null && !isBoxedKind(documented)) {
+          throw new Failure("primop casMutVar# argument " + i
+              + " expects a lifted or unlifted (boxed) value, got " + documented.name());
+        }
+      }
+    }
+    if (op.resultReps().size() == 2) {
+      Rep documented = op.resultReps().get(1);
+      if (!isBoxedKind(documented)) {
+        throw new Failure("primop casMutVar# result 1 expects a lifted or unlifted"
+            + " (boxed) value, got " + documented.name());
+      }
+    }
+  }
+
   /** BOXED levity incl. abstract BOXED; word/addr/vec lanes are not boxed. */
   private static boolean isBoxedKind(Rep rep) {
     return rep.kind() == Rep.Kind.LIFTED || rep.kind() == Rep.Kind.UNLIFTED
@@ -23644,6 +23673,7 @@ final class Codegen {
     // payload positions must ride reference lanes; a word/addr documented
     // rep refuses here with the boxed expectation named, never misemitted.
     tvarBoxedBackstop(op, m);
+    casMutVarBackstop(op, m);
     int[] argSlots = new int[spec.argSlots()];
     int ai = 0;
     for (int i = 0; i < args.size(); i++) {

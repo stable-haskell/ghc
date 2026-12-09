@@ -879,6 +879,15 @@ public final class ByteArrayOps {
     return asBA(ba).fetchXorWord(elem(i, 8), v);
   }
 
+  /** Atomic fetch-and-NAND ({@code new = ~(old & operand)}); returns old. */
+  public static long fetchNandWord(Object ba, long i, long v) {
+    return asBA(ba).fetchNandWord(elem(i, 8), v);
+  }
+
+  public static long fetchNandWord(ByteArray ba, long i, long v) {
+    return asBA(ba).fetchNandWord(elem(i, 8), v);
+  }
+
   private static int elem(long i, int width) {
     // Refuse silent wrap of index×width (BA-8 / AR-7 sibling).
     // Wave 29AK: hot atomic lanes pass small non-negative element indices
