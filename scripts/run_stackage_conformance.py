@@ -62,6 +62,10 @@ SUPPORTED_REMOTE_HOSTS = frozenset(
 #: Scratch root for the Linux L0 campaign (cf. remote_preflight, which
 #: probes ``/build`` on linux-9 and ``/tmp`` on the Darwin Macs).
 LINUX_REMOTE_WORK = "/build/jvm-ghc-stackage"
+#: Native GHC installed on the Linux-9 builder (``/build`` scratch
+#: toolchain, cf. the offline ``/build/cabal-store``): the stock
+#: variant resolves ``ghc`` here before falling back to PATH.
+LINUX9_NATIVE_GHC_BIN = "/build/linux9-native-ghc/bin/ghc"
 
 
 def normalize_remote_host(host: str | None) -> str:
@@ -120,6 +124,21 @@ def remote_nix_store_root(host: str) -> str:
     return "/nix/store"
 
 
+def linux9_native_ghc_bin(host: str, prog: str = "ghc") -> str | None:
+    """Linux-9 native toolchain path for *prog* (``None`` off linux-9).
+
+    Pure path construction: ``/build/linux9-native-ghc/bin/<prog>`` on
+    the canonical Linux builder, ``None`` everywhere else so Darwin
+    lookups stay exactly the historical ``PATH`` lookup.
+    """
+    name = str(prog).strip()
+    if not name or "/" in name:
+        return None
+    if not is_linux_host(host):
+        return None
+    return "/build/linux9-native-ghc/bin/" + name
+
+
 def remote_toolchain_candidates(host: str, prog: str) -> list[str]:
     """Absolute candidate paths for toolchain program *prog* on *host*.
 
@@ -135,11 +154,15 @@ def remote_toolchain_candidates(host: str, prog: str) -> list[str]:
     if "/" in name:
         return [name]
     if is_linux_host(host):
-        return [
+        candidates = [
             "/run/current-system/sw/bin/" + name,
             os.path.expanduser("~/.nix-profile/bin/" + name),
-            name,
         ]
+        native = linux9_native_ghc_bin(host, name) if name == "ghc" else None
+        if native is not None:
+            candidates.append(native)
+        candidates.append(name)
+        return candidates
     return [name]
 
 
@@ -1057,16 +1080,54 @@ def build_w258_receipt(*, packages: list[tuple[str, str]],
         "remote_arch": matrix.host_os_arch(canonical_host),
         "pkg_cas_epoch": dict(epoch),
         "pkg_cas_epoch_fingerprint": epoch_fingerprint(epoch),
+        "epoch_sha256": hashlib.sha256(
+            epoch_fingerprint(epoch).encode("utf-8")).hexdigest(),
     }
 
 
 def verify_w258_receipt(doc: dict, *, expected_host: str,
-                        expected_layer: str) -> list[str]:
-    """Run the ingest fail-closed gates over one driver receipt."""
+                        expected_layer: str,
+                        expected_epoch: dict[str, str] | None = None
+                        ) -> list[str]:
+    """Run the ingest fail-closed gates over one driver receipt.
+
+    With *expected_epoch* given, the exact ``INV-COMP-008`` epoch gate
+    (document epoch/fingerprint/sha256 pin) runs first and a drifted
+    receipt never reaches the ingest checks.
+    """
+    if expected_epoch is not None:
+        matrix = _load_matrix_driver()
+        problems = matrix.ingest_epoch_problems(
+            doc, expected_epoch=expected_epoch)
+        if problems:
+            return problems
     ingest = _load_ingest_gate()
     return ingest.check_receipt(
         doc, expected_host=expected_host, expected_layer=expected_layer
     )
+
+
+def ingest_w258_into_summary(doc: dict, target: Path, *,
+                             epoch: dict[str, str],
+                             expected_host: str,
+                             expected_layer: str,
+                             receipts: list[str] | None = None
+                             ) -> list[str]:
+    """Ingest *doc* into the summary at *target* (``[]`` = written).
+
+    Delegates to the matrix driver's fail-closed ingest (exact epoch
+    plus the real ``ingest_stackage_results`` gates); a refusal leaves
+    *target* untouched and is reported as a problem string.
+    """
+    matrix = _load_matrix_driver()
+    try:
+        matrix.ingest_docs_into_summary(
+            [doc], target, expected_host=expected_host,
+            expected_layer=expected_layer, expected_epoch=epoch,
+            receipts=receipts)
+    except ValueError as exc:
+        return [str(exc)]
+    return []
 
 
 def emit_w258_receipt(out_path: Path, doc: dict, *,
@@ -1149,6 +1210,8 @@ def w258_remote_matrix_argv(host: str, variants: list[str],
         raise ValueError("no packages selected for the remote matrix slice")
     canonical_host = normalize_remote_host(host)
     cmd = _w258_remote_nix_prefix(checkout) + [
+        "env",
+        "RUN_STAMAGE_MATRIX_TOOLCHAIN_GHC=" + LINUX9_NATIVE_GHC_BIN,
         "python3", checkout + "/scripts/run_stackage_matrix.py",
         "--packages", ",".join(packages),
         "--layer", layer,
@@ -1242,7 +1305,9 @@ def run_w258_linux9_l0(*, remote_host: str | None, linux9: bool,
                        pkg_cas_dir: Path | None,
                        remote_checkout: str | None,
                        force_refresh: bool, dry_run: bool, execute: bool,
-                       timeout_secs: int) -> int:
+                       timeout_secs: int,
+                       ingest_into: Path | None = None,
+                       epoch_pin: str | None = None) -> int:
     """Plan (and optionally execute) the Linux L0 live campaign."""
     try:
         host = resolve_w258_host(remote_host, linux9)
@@ -1257,6 +1322,19 @@ def run_w258_linux9_l0(*, remote_host: str | None, linux9: bool,
                 "--packages-file"
             )
         epoch = compute_pkg_cas_epoch()
+        pin = (epoch_pin or "").strip().lower() or None
+        if pin is not None and (len(pin) != 64 or any(
+                c not in "0123456789abcdef" for c in pin)):
+            raise ValueError(
+                "bad --epoch %r, want a 64-hex sha256 of the pkg-cas "
+                "epoch fingerprint" % (epoch_pin,))
+        current_sha = hashlib.sha256(
+            epoch_fingerprint(epoch).encode("utf-8")).hexdigest()
+        if pin is not None and pin != current_sha:
+            raise ValueError(
+                "stale-pkg-cas-epoch: current epoch sha256 %s != "
+                "pinned --epoch %s; refusing to plan or ingest"
+                % (current_sha, pin))
         checkout = (remote_checkout or "").strip() or W258_REMOTE_CHECKOUT
     except ValueError as exc:
         print("error: %s" % (exc,), file=sys.stderr)
@@ -1304,6 +1382,27 @@ def run_w258_linux9_l0(*, remote_host: str | None, linux9: bool,
             return 2
         print("receipt: wrote %s (%d cells)" % (
             emit_receipt, doc["summary"]["cells_total"]))
+    if ingest_into is not None and not execute:
+        source_doc = doc
+        if emit_receipt is not None and emit_receipt.is_file():
+            try:
+                source_doc = json.loads(
+                    emit_receipt.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                print("error: emitted receipt unreadable for ingest: %s"
+                      % (exc,), file=sys.stderr)
+                return 2
+        problems = ingest_w258_into_summary(
+            source_doc, ingest_into, epoch=epoch,
+            expected_host=host, expected_layer=layer,
+            receipts=[str(emit_receipt)] if emit_receipt is not None
+            else ["run_stackage_conformance linux9-l0 (planned)"])
+        for problem in problems:
+            print(problem, file=sys.stderr)
+        if problems:
+            return 2
+        print("ingested %d cells -> %s" % (
+            len(source_doc.get("cells", {})), ingest_into))
     names = sorted({name for name, _ in pins})
     try:
         matrix_argv = w258_remote_matrix_argv(
@@ -1349,10 +1448,11 @@ def run_w258_linux9_l0(*, remote_host: str | None, linux9: bool,
         print(problem, file=sys.stderr)
     if problems:
         return 2
+    remote_doc["pkg_cas_epoch"] = dict(remote_epoch)
+    remote_doc["pkg_cas_epoch_fingerprint"] = epoch_fingerprint(remote_epoch)
+    remote_doc["epoch_sha256"] = hashlib.sha256(
+        epoch_fingerprint(remote_epoch).encode("utf-8")).hexdigest()
     if emit_receipt is not None:
-        remote_doc["pkg_cas_epoch"] = dict(remote_epoch)
-        remote_doc["pkg_cas_epoch_fingerprint"] = epoch_fingerprint(
-            remote_epoch)
         problems = emit_w258_receipt(
             emit_receipt, remote_doc, current_epoch=remote_epoch,
             expected_host=host, expected_layer=layer,
@@ -1364,6 +1464,18 @@ def run_w258_linux9_l0(*, remote_host: str | None, linux9: bool,
             return 2
         print("receipt: wrote %s (%d cells)" % (
             emit_receipt, len(remote_doc.get("cells", {}))))
+    if ingest_into is not None:
+        problems = ingest_w258_into_summary(
+            remote_doc, ingest_into, epoch=remote_epoch,
+            expected_host=host, expected_layer=layer,
+            receipts=[str(emit_receipt)] if emit_receipt is not None
+            else ["run_stackage_conformance linux9-l0 (remote receipt)"])
+        for problem in problems:
+            print(problem, file=sys.stderr)
+        if problems:
+            return 2
+        print("ingested %d cells -> %s" % (
+            len(remote_doc.get("cells", {})), ingest_into))
     return 0
 
 
@@ -1440,6 +1552,16 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--emit-receipt", type=Path, default=None,
                    help="matrix-schema receipt path consumable by "
                    "ingest_stackage_results.py")
+    w.add_argument("--ingest-into", type=Path, default=None,
+                   help="also ingest this run's verified receipt into "
+                   "the Stackage summary at this path (schema of "
+                   "docs/reports/stackage-matrix-runs.json) after the "
+                   "exact INV-COMP-008 epoch + ingest gates; the "
+                   "summary is untouched when verification refuses")
+    w.add_argument("--epoch", default=None,
+                   help="pinned 64-hex sha256 of the expected .pkg-cas "
+                   "epoch fingerprint (INV-COMP-008); a drifted pin "
+                   "refuses before any receipt is emitted or ingested")
     w.add_argument("--pkg-cas-dir", type=Path, default=None,
                    help="cached package receipts gated by the epoch "
                    "(stale entries refused, never served)")
@@ -1505,7 +1627,8 @@ def main(argv: list[str] | None = None) -> int:
             emit_receipt=args.emit_receipt, pkg_cas_dir=args.pkg_cas_dir,
             remote_checkout=args.remote_checkout,
             force_refresh=args.force_refresh, dry_run=args.dry_run,
-            execute=args.execute, timeout_secs=args.timeout)
+            execute=args.execute, timeout_secs=args.timeout,
+            ingest_into=args.ingest_into, epoch_pin=args.epoch)
     if args.command == "diff-triage":
         try:
             remote_host = normalize_remote_host(args.remote_host)

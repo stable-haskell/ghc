@@ -117,6 +117,10 @@ SUPPORTED_REMOTE_HOSTS = frozenset(
 #: Scratch root for the Linux L0 campaign (cf. remote_preflight, which
 #: probes ``/build`` on linux-9 and ``/tmp`` on the Darwin Macs).
 LINUX_REMOTE_WORK = "/build/jvm-ghc-stackage"
+#: Native GHC installed on the Linux-9 builder (``/build`` scratch
+#: toolchain, cf. the offline ``/build/cabal-store``): the stock
+#: variant resolves ``ghc`` here before falling back to PATH.
+LINUX9_NATIVE_GHC_BIN = "/build/linux9-native-ghc/bin/ghc"
 #: Historical Darwin campaign scratch root (cf.
 #: ``run_stackage_conformance.REMOTE_WORK``).
 DARWIN_REMOTE_WORK = "/private/tmp/jvm-ghc-wo-exp3-stackage"
@@ -203,6 +207,21 @@ def remote_nix_store_root(host: str | None) -> str:
     return "/nix/store"
 
 
+def linux9_native_ghc_bin(host: str | None, prog: str = "ghc") -> str | None:
+    """Linux-9 native toolchain path for *prog* (``None`` off linux-9).
+
+    Pure path construction: ``/build/linux9-native-ghc/bin/<prog>`` on
+    the canonical Linux builder, ``None`` everywhere else so Darwin
+    and local lookups stay exactly the historical ``PATH`` lookup.
+    """
+    name = str(prog).strip()
+    if not name or "/" in name:
+        return None
+    if not is_linux_host(host):
+        return None
+    return "/build/linux9-native-ghc/bin/" + name
+
+
 def remote_toolchain_candidates(
     host: str | None, prog: str
 ) -> list[str]:
@@ -220,11 +239,15 @@ def remote_toolchain_candidates(
     if "/" in name:
         return [name]
     if is_linux_host(host):
-        return [
+        candidates = [
             "/run/current-system/sw/bin/" + name,
             os.path.expanduser("~/.nix-profile/bin/" + name),
-            name,
         ]
+        native = linux9_native_ghc_bin(host, name) if name == "ghc" else None
+        if native is not None:
+            candidates.append(native)
+        candidates.append(name)
+        return candidates
     return [name]
 
 
@@ -255,7 +278,8 @@ def remote_driver_command(host: str, argv: list[str]) -> list[str]:
     """
     forward = {"--wave", "--packages", "--all", "--all-layer", "--epoch",
                "--shard", "--jobs", "--timeout", "--out", "--variant",
-               "--layer", "--dry-run", "--check", "--list-packages"}
+               "--layer", "--dry-run", "--check", "--list-packages",
+               "--ingest-into"}
     flag_only = {"--all", "--all-layer", "--dry-run", "--check",
                  "--list-packages"}
     forwarded: list[str] = []
@@ -860,6 +884,166 @@ def stale_partial_problems(
     return problems
 
 CELL_STATUSES = ("PASS", "FAIL", "BLOCKED", "MISSING_SDIST", "PENDING")
+
+
+def _load_ingest_gate():
+    """Import ``ingest_stackage_results`` (fail closed when unavailable)."""
+    try:
+        from scripts import ingest_stackage_results as ingest  # type: ignore[no-redef]
+        return ingest
+    except ImportError:
+        pass
+    try:
+        import ingest_stackage_results as ingest  # type: ignore[no-redef]
+        return ingest
+    except ImportError as exc:
+        raise ValueError(
+            "ingest_stackage_results gate unavailable: %s" % (exc,))
+
+
+def ingest_epoch_problems(
+    doc: object, expected_epoch: dict[str, str] | None = None
+) -> list[str]:
+    """Exact ``INV-COMP-008`` epoch gate for one receipt (``[]`` = fresh).
+
+    The document must carry ``pkg_cas_epoch`` exactly equal to the
+    expected epoch (the current process epoch by default), the
+    matching fingerprint, and the matching ``epoch_sha256`` pin; any
+    cell carrying a non-``None`` epoch field must agree. Missing or
+    drifted stamps are stale and never served.
+    """
+    want = dict(expected_epoch) if expected_epoch is not None \
+        else compute_matrix_epoch()
+    want_sha = epoch_sha256(want)
+    if not isinstance(doc, dict):
+        return ["stale-pkg-cas-epoch: receipt is not a JSON object"]
+    problems: list[str] = []
+    got_epoch = doc.get("pkg_cas_epoch")
+    if not isinstance(got_epoch, dict) or got_epoch != want:
+        problems.append(
+            "stale-pkg-cas-epoch: receipt epoch %s != current %s; "
+            "refusing to ingest stale receipts"
+            % (got_epoch, epoch_fingerprint(want)))
+    got_fp = doc.get("pkg_cas_epoch_fingerprint")
+    if got_fp != epoch_fingerprint(want):
+        problems.append(
+            "stale-pkg-cas-epoch: receipt epoch fingerprint %r != %r"
+            % (got_fp, epoch_fingerprint(want)))
+    got_sha = doc.get("epoch_sha256")
+    if got_sha != want_sha:
+        problems.append(
+            "stale-pkg-cas-epoch: receipt epoch_sha256 %r != %r"
+            % (got_sha, want_sha))
+    cells = doc.get("cells")
+    if isinstance(cells, dict):
+        for key in sorted(cells):
+            cell = cells[key]
+            if not isinstance(cell, dict):
+                continue
+            cell_epoch = cell.get("pkg_cas_epoch")
+            if cell_epoch is not None and cell_epoch != want:
+                problems.append(
+                    "stale-pkg-cas-epoch: cell %r epoch != current epoch"
+                    % (key,))
+            cell_sha = cell.get("epoch_sha256")
+            if cell_sha is not None and cell_sha != want_sha:
+                problems.append(
+                    "stale-pkg-cas-epoch: cell %r epoch_sha256 %r != %r"
+                    % (key, cell_sha, want_sha))
+    return problems
+
+
+def verify_ingest_receipt(
+    doc: dict,
+    *,
+    expected_host: str | None = None,
+    expected_layer: str | None = None,
+    expected_epoch: dict[str, str] | None = None,
+) -> list[str]:
+    """Epoch + real ingest gates over one receipt (``[]`` = admissible)."""
+    problems = ingest_epoch_problems(doc, expected_epoch=expected_epoch)
+    if problems:
+        return problems
+    ingest = _load_ingest_gate()
+    return ingest.check_receipt(
+        doc, expected_host=expected_host, expected_layer=expected_layer)
+
+
+def ingest_docs_into_summary(
+    docs: list[dict],
+    target: str | Path,
+    *,
+    expected_host: str | None = None,
+    expected_layer: str | None = None,
+    expected_epoch: dict[str, str] | None = None,
+    receipts: list[str] | None = None,
+) -> dict:
+    """Verify *docs* and merge them additively into the summary at *target*.
+
+    Every receipt must pass :func:`verify_ingest_receipt` (exact epoch
+    plus the real ``ingest_stackage_results`` gates) before anything
+    is written; an existing target at a drifted epoch, a non-matrix
+    target, or an unreadable target refuses with the file untouched.
+    Returns the merged summary document (also written to *target*).
+    """
+    import copy as _copy
+
+    want = dict(expected_epoch) if expected_epoch is not None \
+        else compute_matrix_epoch()
+    if not docs:
+        raise ValueError("no receipts to ingest")
+    refused: list[str] = []
+    for i, doc in enumerate(docs):
+        for problem in verify_ingest_receipt(
+                doc, expected_host=expected_host,
+                expected_layer=expected_layer, expected_epoch=want):
+            refused.append("receipt #%d: %s" % (i, problem))
+    if refused:
+        raise ValueError(
+            "refusing to ingest %d receipt problem(s): %s"
+            % (len(refused), "; ".join(refused)))
+    ingest = _load_ingest_gate()
+    out = Path(target)
+    existing: dict | None = None
+    if out.is_file():
+        try:
+            existing = json.loads(out.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ValueError(
+                "existing --ingest-into %s is unreadable: %s; "
+                "refusing to overwrite" % (out, exc))
+        if not isinstance(existing, dict) or not isinstance(
+                existing.get("cells"), dict):
+            raise ValueError("existing summary has no cells mapping")
+        # A target carrying epoch stamps must agree exactly; a legacy
+        # unstamped target merges once and is stamped below.
+        have_epoch = existing.get("pkg_cas_epoch")
+        have_sha = existing.get("epoch_sha256")
+        if have_epoch is not None and have_epoch != want:
+            raise ValueError(
+                "stale-pkg-cas-epoch: existing summary epoch %s != "
+                "current %s; refusing to merge"
+                % (have_epoch, epoch_fingerprint(want)))
+        if have_sha is not None and have_sha != epoch_sha256(want):
+            raise ValueError(
+                "stale-pkg-cas-epoch: existing summary epoch_sha256 "
+                "%r != %r; refusing to merge"
+                % (have_sha, epoch_sha256(want)))
+    merged = ingest.ingest_into_summary(
+        _copy.deepcopy(docs), _copy.deepcopy(existing),
+        receipts=list(receipts) if receipts is not None
+        else ["run_stackage_matrix --ingest-into"],
+        expected_host=expected_host, expected_layer=expected_layer)
+    merged["pkg_cas_epoch"] = dict(want)
+    merged["pkg_cas_epoch_fingerprint"] = epoch_fingerprint(want)
+    merged["epoch_sha256"] = epoch_sha256(want)
+    for cell in merged.get("cells", {}).values():
+        if isinstance(cell, dict) and cell.get("pkg_cas_epoch") is None:
+            attach_epoch(cell, want)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(merged, indent=2, sort_keys=True) + "\n",
+                   encoding="utf-8")
+    return merged
 
 
 def _esc_cmd(argv: list[str]) -> str:
@@ -1892,6 +2076,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--timeout", type=float, default=600.0)
     ap.add_argument("--out", default=str(DEFAULT_OUT_REL))
+    ap.add_argument("--ingest-into", default=None,
+                    help="also ingest this run's verified receipt into "
+                    "the Stackage summary at this path (schema of "
+                    "docs/reports/stackage-matrix-runs.json) after the "
+                    "exact INV-COMP-008 epoch + ingest gates; the "
+                    "summary is untouched when verification refuses. "
+                    "Execution/merge modes only (never --dry-run/--check)")
     ap.add_argument("--sdist-dir", default=None,
                     help="reserved: staged sdist directory probe")
     ap.add_argument("--merge-shards", nargs="+", default=None,
@@ -1938,6 +2129,13 @@ def main(argv: list[str] | None = None) -> int:
         print("error: %s" % exc, file=sys.stderr)
         return 2
     remote_arch = host_os_arch(remote_host)
+
+    if args.ingest_into is not None and (
+            args.check or args.dry_run or args.list_packages):
+        print("error: --ingest-into needs an execution or --merge-shards "
+              "run, not --check/--dry-run/--list-packages; refusing",
+              file=sys.stderr)
+        return 2
 
     if args.check:
         # Preflight gate: no cell executes here. With no selector flags
@@ -2062,9 +2260,28 @@ def main(argv: list[str] | None = None) -> int:
             "remote_arch": remote_arch,
         }
         out = Path(args.out)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(merged_doc, indent=2, sort_keys=True) + "\n",
-                       encoding="utf-8")
+        ingest_same_out = False
+        if args.ingest_into is not None:
+            ingest_path = Path(args.ingest_into)
+            ingest_same_out = ingest_path.resolve() == out.resolve()
+            try:
+                merged_summary = ingest_docs_into_summary(
+                    [merged_doc], ingest_path,
+                    expected_host=remote_host,
+                    expected_layer=layer if layer is not None else None,
+                    expected_epoch=merged_epoch,
+                    receipts=sorted(set(paths)))
+            except ValueError as exc:
+                print(f"error: refusing to ingest merged shards: {exc}",
+                      file=sys.stderr)
+                return 2
+            print(f"ingested merged shards: "
+                  f"{merged_summary['summary']['cells_total']} cells "
+                  f"-> {ingest_path}")
+        if not ingest_same_out:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(merged_doc, indent=2, sort_keys=True) + "\n",
+                           encoding="utf-8")
         print(f"merged {len(docs)} shard(s): {summary['cells_total']} cells, "
               f"{summary['conflicts_resolved']} conflicts resolved -> {out}")
         return 0
@@ -2231,8 +2448,24 @@ def main(argv: list[str] | None = None) -> int:
         doc["remote_arch"] = remote_arch
         if layer is not None:
             doc["layer"] = layer
-    out.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n",
-                   encoding="utf-8")
+    ingest_same_out = False
+    if args.ingest_into is not None:
+        ingest_path = Path(args.ingest_into)
+        ingest_same_out = ingest_path.resolve() == out.resolve()
+        try:
+            ingest_docs_into_summary(
+                [doc], ingest_path, expected_host=remote_host,
+                expected_layer=layer, expected_epoch=current_epoch,
+                receipts=[str(out)])
+        except ValueError as exc:
+            print(f"error: refusing to ingest into {ingest_path}: {exc}",
+                  file=sys.stderr)
+            return 2
+        print(f"ingested {doc['summary']['cells_total']} cells "
+              f"-> {ingest_path}")
+    if not ingest_same_out:
+        out.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n",
+                       encoding="utf-8")
     counts = doc["summary"]["status_counts"]
     print(f"wrote {out}: {doc['summary']['cells_total']} cells "
           f"({', '.join(f'{k}={counts.get(k, 0)}' for k in CELL_STATUSES)})")
