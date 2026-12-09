@@ -471,6 +471,245 @@ def _resolve_const_ref(
     return by_file.get((rel, token))
 
 
+# Python `UPPER = "GHC_..."` env-constant fields.  Single-line simple and
+# tuple-of-literals forms, plus `ALIAS = OTHER_CONST` chains resolved to a
+# fixpoint.  Definitions that span lines, hold non-string elements, or
+# disagree on one name fail closed (the name keeps today's literal-only
+# mention accounting instead of inventing reads).
+PY_CONST_SIMPLE_RE = re.compile(
+    r"^\s*(?P<ident>_?[A-Z][A-Z0-9_]*)\s*(?::\s*[^=]+)?=\s*"
+    r"\"(?P<name>GHC_[A-Z0-9_]+)\"\s*(?:#.*)?$"
+)
+PY_CONST_TUPLE_RE = re.compile(
+    r"^\s*(?P<ident>_?[A-Z][A-Z0-9_]*)\s*(?::\s*[^=]+)?=\s*"
+    r"\((?P<body>[^()#]*)\)\s*(?:#.*)?$"
+)
+PY_CONST_ALIAS_RE = re.compile(
+    r"^\s*(?P<ident>_?[A-Z][A-Z0-9_]*)\s*=\s*"
+    r"(?P<other>_?[A-Z][A-Z0-9_]*)\s*(?:#.*)?$"
+)
+PY_TUPLE_LIT_RE = re.compile(r"\"(?P<name>GHC_[A-Z0-9_]+)\"")
+# `for <var> in <TUPLE_CONST>:` loop aliases (e.g. `for key in USE_VARS:`).
+# One loop variable routinely iterates several different constants in one
+# file, so aliases are indent-scoped intervals, never file-scoped names.
+PY_FOR_ALIAS_RE = re.compile(
+    r"^(?P<indent>\s*)for\s+(?P<var>[a-z_][A-Za-z0-9_]*)\s+in\s+"
+    r"(?P<ident>_?[A-Z][A-Z0-9_]*)\s*:"
+)
+# Accessor-position uses of a constant/alias (read vs set mirrors the
+# literal ENV_GET_RES / ENV_SET_RES role split).
+PY_CONST_GET_RE = re.compile(
+    r"\.get\(\s*(?P<ref>[A-Za-z_][A-Za-z0-9_]*)\s*(?P<rest>,[^)]*)?\)"
+)
+PY_CONST_POP_RE = re.compile(
+    r"\.pop\(\s*(?P<ref>[A-Za-z_][A-Za-z0-9_]*)\s*(?P<rest>,[^)]*)?\)"
+)
+PY_CONST_SETDEFAULT_RE = re.compile(
+    r"\.setdefault\(\s*(?P<ref>[A-Za-z_][A-Za-z0-9_]*)\s*,"
+)
+# Subscript position: stores resolve on any receiver (every observed
+# `MAP[CONST] = ...` shapes an env map), but reads mirror the literal
+# `os.environ["LIT"]` rule and resolve only on `os.environ` itself, so
+# indexing a non-env mapping with a constant (e.g. an inventory lookup
+# `by_name[CONST]` in a test) degrades to a mention instead of a read.
+PY_CONST_SUBSCRIPT_RE = re.compile(
+    r"(?P<obj>[A-Za-z_][A-Za-z0-9_.]*)\s*"
+    r"\[\s*(?P<ref>[A-Za-z_][A-Za-z0-9_]*)\s*\](?P<eq>\s*=(?!=))?"
+)
+PY_CONST_TOKEN_RE = re.compile(r"\b_?[A-Z][A-Z0-9_]*\b")
+PY_STRING_LIT_RE = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'")
+
+
+def _valid_env_name(name: str) -> bool:
+    """Mirror the fail-closed exclusions in the per-line ``add`` gate."""
+    return not (
+        name.endswith("_") or name == "GHC_JVM" or name.startswith("GHC_PATHS_")
+    )
+
+
+def collect_python_env_constants(
+    root: Path, rels: list[str], raw_cache: dict[str, bytes | None] | None = None
+) -> tuple[dict[tuple[str, str], tuple], dict[tuple[str, str], list]]:
+    """Map Python env-constant fields to their ``GHC_*`` flag names.
+
+    Scans every scanned ``*.py`` file for ``IDENT = "GHC..."`` and
+    ``IDENT = ("GHC_A", "GHC_B", ...)`` fields plus ``IDENT = OTHER``
+    alias chains.  Returns ``(by_file, loop_alias)`` where ``by_file``
+    maps ``(rel, IDENT)`` to the tuple of flag names and ``loop_alias``
+    maps ``(rel, var)`` to a list of ``(start, end, names)`` indent
+    intervals: one ``for <var> in <TUPLE_CONST>:`` loop binds ``var``
+    from the line after the ``for`` up to (excluding) the first
+    subsequent non-blank, non-comment line at or below the ``for``
+    indent.  The same variable iterating several constants yields
+    disjoint intervals; uses on the ``for`` line itself (single-line
+    loops) resolve too.  A name with conflicting values in one file
+    maps to no flag, and aliases whose collection never resolves stay
+    invisible.  Names are file-scoped (one Python module cannot rebind
+    another's field, the same convention as the Java pass where only
+    same-file unqualified or class-qualified references resolve), so
+    the same name with different values in different files resolves
+    file-locally instead of poisoning either file.  ``raw_cache`` is
+    filled exactly like the Java pass so the later line scan decodes
+    from memory.
+    """
+    by_file: dict[tuple[str, str], tuple | None] = {}
+    loop_intervals: dict[tuple[str, str], list] = {}
+
+    def put(table: dict, key: tuple[str, str], names: tuple) -> None:
+        if key in table:
+            if table[key] != names:
+                table[key] = None  # conflicting definitions: unresolvable
+        else:
+            table[key] = names
+
+    def is_code(line: str) -> bool:
+        stripped = line.strip()
+        return bool(stripped) and not stripped.startswith("#")
+
+    pending_alias: list[tuple[str, str, str]] = []  # (rel, ident, other)
+    pending_for: list[tuple[str, str, int, int, str]] = []  # (rel, var, lineno, indent, ident)
+    for rel in rels:
+        if not rel.endswith(".py"):
+            continue
+        try:
+            raw = (root / rel).read_bytes()
+        except OSError:
+            if raw_cache is not None:
+                raw_cache[rel] = None
+            continue
+        if raw_cache is not None:
+            raw_cache[rel] = raw
+        if b"\x00" in raw or b"GHC_" not in raw:
+            continue
+        decoded = raw.decode("utf-8", errors="replace").splitlines()
+        for lineno, line in enumerate(decoded, start=1):
+            m = PY_CONST_SIMPLE_RE.match(line)
+            if m:
+                if _valid_env_name(m.group("name")) and m.group("name") != "GHC_JVM":
+                    put(by_file, (rel, m.group("ident")), (m.group("name"),))
+                continue
+            m = PY_CONST_TUPLE_RE.match(line)
+            if m:
+                names = tuple(
+                    n.group("name")
+                    for n in PY_TUPLE_LIT_RE.finditer(m.group("body"))
+                    if _valid_env_name(n.group("name"))
+                )
+                rest = PY_TUPLE_LIT_RE.sub("", m.group("body"))
+                if names and not rest.replace(",", "").strip():
+                    put(by_file, (rel, m.group("ident")), names)
+                continue
+            m = PY_FOR_ALIAS_RE.match(line)
+            if m:
+                indent = len(m.group("indent").replace("\t", "        "))
+                pending_for.append(
+                    (rel, m.group("var"), lineno, indent, m.group("ident"))
+                )
+                continue
+            m = PY_CONST_ALIAS_RE.match(line)
+            if m and m.group("other") != m.group("ident"):
+                pending_alias.append((rel, m.group("ident"), m.group("other")))
+        # Indent scopes are per file: close each pending `for` whose end
+        # falls inside this file before moving on.
+        open_fors = [e for e in pending_for if e[0] == rel]
+        for (frel, var, start, indent, ident) in open_fors:
+            end: int | None = None
+            for n in range(start, len(decoded)):
+                text = decoded[n]
+                if not is_code(text):
+                    continue
+                probe = len(text) - len(text.lstrip())
+                if probe <= indent:
+                    end = n + 1  # 1-based line number ending the scope
+                    break
+            pending_for.remove((frel, var, start, indent, ident))
+            target = None  # resolved after alias chains below
+            loop_intervals.setdefault((frel, var), []).append(
+                [start, end or (len(decoded) + 1), ident, target]
+            )
+    for _ in range(3):  # alias chains resolve to a fixpoint, cycles drop out
+        progressed = False
+        for rel, ident, other in pending_alias:
+            if (rel, ident) in by_file:
+                continue
+            target = by_file.get((rel, other))
+            if target is not None:
+                by_file[(rel, ident)] = target
+                progressed = True
+        if not progressed:
+            break
+    for key, intervals in loop_intervals.items():
+        rel = key[0]
+        kept = []
+        for start, end, ident, _target in intervals:
+            names = by_file.get((rel, ident))
+            if names is not None:
+                kept.append((start, end, names))
+        loop_intervals[key] = kept
+    drop_consts = {k: v for k, v in by_file.items() if v is not None}
+    drop_alias = {k: v for k, v in loop_intervals.items() if v}
+    return drop_consts, drop_alias
+
+
+# Haskell top-level `ident = "GHC_..."` env-constant bindings.  Haskell
+# top-level names are distinctive lowerCamelCase bindings; identical
+# names holding identical values merge repo-wide (conflicting values
+# fail closed), so same-file and cross-module `lookupEnv ident` reads
+# resolve with one table.  Function parameters and let-bindings never
+# enter the table: only top-level `ident = "LIT"` lines qualify.
+HS_CONST_DEF_RE = re.compile(
+    r"^\s*(?P<ident>[a-z][A-Za-z0-9_']*)\s*=\s*"
+    r"\"(?P<name>GHC_[A-Z0-9_]+)\"\s*(?:--.*)?$"
+)
+HS_CONST_USE_RE = re.compile(
+    r"(?P<acc>lookupEnv|getEnv|setEnv)\s+"
+    r"(?P<ref>[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*)"
+)
+HS_CONST_TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*")
+HS_STRING_LIT_RE = re.compile(r"\"(?:[^\"\\]|\\.)*\"")
+HS_SIGDEF_LINE_RE = re.compile(r"^\s*[a-z][A-Za-z0-9_']*\s*(::|=(?!=))")
+
+
+def collect_haskell_env_constants(
+    root: Path, rels: list[str], raw_cache: dict[str, bytes | None] | None = None
+) -> dict[str, str]:
+    """Map Haskell env-constant bindings to their ``GHC_*`` flag names.
+
+    Scans every scanned ``*.hs`` file for top-level ``ident = "GHC..."``
+    bindings.  Returns ``{ident: name}``; an ident with conflicting
+    values across the repo maps to no flag.  ``raw_cache`` is filled
+    exactly like the Java pass so the later line scan decodes from
+    memory.
+    """
+    table: dict[str, str | None] = {}
+    for rel in rels:
+        if not rel.endswith(".hs"):
+            continue
+        try:
+            raw = (root / rel).read_bytes()
+        except OSError:
+            if raw_cache is not None:
+                raw_cache[rel] = None
+            continue
+        if raw_cache is not None:
+            raw_cache[rel] = raw
+        if b"\x00" in raw or b"GHC_" not in raw:
+            continue
+        for line in raw.decode("utf-8", errors="replace").splitlines():
+            m = HS_CONST_DEF_RE.match(line)
+            if not m:
+                continue
+            if not _valid_env_name(m.group("name")):
+                continue
+            ident, name = m.group("ident"), m.group("name")
+            if ident in table:
+                if table[ident] != name:
+                    table[ident] = None  # conflicting values: unresolvable
+            else:
+                table[ident] = name
+    return {k: v for k, v in table.items() if v is not None}
+
+
 def scan_root(root: Path) -> dict[tuple[str, str], Flag]:
     """Scan *root* and return {(kind, name): Flag} with every occurrence."""
     flags: dict[tuple[str, str], Flag] = {}
@@ -485,13 +724,24 @@ def scan_root(root: Path) -> dict[tuple[str, str], Flag]:
         return flags[key]
 
     rels = iter_scan_files(root)
-    # Raw-byte cache: the constant table pass already reads every *.java
-    # file, so the line scan below decodes those bytes from memory instead
-    # of reading each file a second time.
+    # Raw-byte cache: the constant table passes already read every *.java,
+    # *.py, and *.hs file, so the line scan below decodes those bytes from
+    # memory instead of reading each file a second time.
     raw_cache: dict[str, bytes | None] = {}
     const_by_file, const_by_qual = collect_java_property_constants(
         root, rels, raw_cache=raw_cache
     )
+    py_by_file, py_loop_alias = collect_python_env_constants(
+        root, rels, raw_cache=raw_cache
+    )
+    hs_consts = collect_haskell_env_constants(root, rels, raw_cache=raw_cache)
+    # Per-file Python ident sets for the dispatch prefilter (constant idents
+    # plus loop aliases; alias vars alone never produce bare mentions).
+    py_idents: dict[str, frozenset] = {}
+    for rel, ident in list(py_by_file) + list(py_loop_alias):
+        py_idents.setdefault(rel, set()).add(ident)
+    for rel in py_idents:
+        py_idents[rel] = frozenset(py_idents[rel])
     for rel in rels:
         if rel in raw_cache:
             raw = raw_cache.pop(rel)
@@ -505,7 +755,17 @@ def scan_root(root: Path) -> dict[tuple[str, str], Flag]:
             # Constant-reference lines name the field, not the literal:
             # every collected identifier contains PROP, except MARKER*.
             want_const = rel.endswith(".java") and ("PROP" in line or "MARKER" in line)
-            if not (want_prop or want_env or want_flag or want_const):
+            # Python/Haskell env-constant uses name the binding, not the
+            # literal, so the dispatch prefilter checks the collected idents.
+            want_pyconst = (
+                rel.endswith(".py")
+                and rel in py_idents
+                and any(ident in line for ident in py_idents[rel])
+            )
+            want_hsconst = rel.endswith(".hs") and any(
+                ident in line for ident in hs_consts
+            )
+            if not (want_prop or want_env or want_flag or want_const or want_pyconst or want_hsconst):
                 continue
             seen: set[tuple[str, str, str]] = set()  # (kind, name, role-class)
 
@@ -633,6 +893,87 @@ def scan_root(root: Path) -> dict[tuple[str, str], Flag]:
                         if ("sysprop", name, "read") in seen or ("sysprop", name, "override") in seen:
                             continue
                         add("sysprop", name, "mention", True, "const-ref")
+            if want_pyconst:
+                # --- reads/writes through Python `UPPER = "GHC_..."` constants ---
+                def py_names(token: str, accessor: bool) -> tuple:
+                    token = token.strip()
+                    names = py_by_file.get((rel, token))
+                    if names is not None:
+                        return names
+                    # Loop variables (`for key in TUPLE_CONST:`) resolve only
+                    # in accessor position within their indent scope (the
+                    # `for` line itself included for single-line loops),
+                    # never as bare mentions.  Nested same-name loops pick
+                    # the innermost containing interval.
+                    if accessor:
+                        for start, end, anames in reversed(
+                            py_loop_alias.get((rel, token), ())
+                        ):
+                            if start <= lineno < end:
+                                return anames
+                    return ()
+
+                for m in PY_CONST_GET_RE.finditer(line):
+                    for name in py_names(m.group("ref"), True):
+                        rest = m.group("rest")
+                        detail = "get"
+                        if rest:
+                            dm = DEFAULT_LIT_RE.match(rest)
+                            detail = "get=" + (_strip_quotes(dm.group("lit")) if dm else rest.strip())
+                        add("env", name, "read", True, detail)
+                for m in PY_CONST_POP_RE.finditer(line):
+                    for name in py_names(m.group("ref"), True):
+                        add("env", name, "set", True, "pop")
+                for m in PY_CONST_SETDEFAULT_RE.finditer(line):
+                    for name in py_names(m.group("ref"), True):
+                        add("env", name, "set", True, "setdefault")
+                for m in PY_CONST_SUBSCRIPT_RE.finditer(line):
+                    for name in py_names(m.group("ref"), True):
+                        if m.group("eq"):
+                            add("env", name, "set", True, "subscript-store")
+                        elif m.group("obj") == "os.environ":
+                            add("env", name, "read", True, "subscript")
+                # --- bare constant references (e.g. `% (RESIDENT_WORKER_HEAP_ENV, raw)`) ---
+                # Literal-valued definition lines are counted via their
+                # literal above; import lines never read a flag.  Alias
+                # definitions (`ALIAS = OTHER_CONST`) keep the RHS mention.
+                if (
+                    not line.lstrip().startswith(("import ", "from "))
+                    and not PY_CONST_SIMPLE_RE.match(line)
+                    and not PY_CONST_TUPLE_RE.match(line)
+                ):
+                    code = PY_STRING_LIT_RE.sub('""', line)
+                    for m in PY_CONST_TOKEN_RE.finditer(code):
+                        for name in py_names(m.group(0), False):
+                            if ("env", name, "read") in seen or ("env", name, "override") in seen:
+                                continue
+                            add("env", name, "mention", True, "const-ref")
+            if want_hsconst:
+                # --- reads/writes through Haskell `ident = "GHC_..."` bindings ---
+                def hs_name(token: str) -> str | None:
+                    return hs_consts.get(token.split(".")[-1])
+
+                for m in HS_CONST_USE_RE.finditer(line):
+                    name = hs_name(m.group("ref"))
+                    if name is None:
+                        continue
+                    if m.group("acc") == "setEnv":
+                        add("env", name, "set", True, "setEnv")
+                    else:
+                        add("env", name, "read", True, "get")
+                # --- bare binding references (e.g. error-message context) ---
+                # Signature/definition lines are counted via their literal
+                # above; anything starting with the binding name and `::`
+                # or a single `=` is the signature or definition itself.
+                if not HS_SIGDEF_LINE_RE.match(line):
+                    code = HS_STRING_LIT_RE.sub('""', line)
+                    for m in HS_CONST_TOKEN_RE.finditer(code):
+                        name = hs_name(m.group(0))
+                        if name is None:
+                            continue
+                        if ("env", name, "read") in seen or ("env", name, "override") in seen:
+                            continue
+                        add("env", name, "mention", True, "const-ref")
             if want_env:
                 # --- environment toggles ---
                 for rx in ENV_GET_RES:
@@ -762,6 +1103,7 @@ KEEP_DIAG_EXACT = frozenset(
         "ghcjvm.tracejit",
         "ghcjvm.rts.traceJit",
         "ghcjvm.rts.profOutput",
+        "ghcjvm.rts.stackLimit",
         "ghcjvm.jfr.causal",
         "ghcjvm.jfr.maxThunkDepth",
         "ghcjvm.bench.metrics",
