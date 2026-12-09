@@ -124,6 +124,24 @@ module JstgToCil
   , mkIlAsyncCatch
   , checkIlTryCatch
   , renderIlTryCatch
+  , ilRaiseInstrs
+  , mkIlRaiseCatch
+  , mkIlStructuredCatch
+  , checkIlAtomicInstr
+  , checkIlAtomicInstrs
+  , ilInterlockedCompareExchangeObj
+  , ilInterlockedExchangeObj
+  , ilVolatileReadObj
+  , ilVolatileWriteObj
+  , mutVarCellSite
+  , mvarCellSite
+  , mvarFullSite
+  , ilMutVarAtomicRead
+  , ilMutVarAtomicWrite
+  , ilMutVarCompareExchange
+  , ilMutVarExchange
+  , ilMVarAtomicPeek
+  , ilMVarAtomicIsEmpty
   ) where
 
 import CilAst
@@ -157,6 +175,8 @@ import CilAst
   , sysMath
   , sysMathF
   , sysObject
+  , sysInterlocked
+  , sysVolatile
   , version0000
   )
 import Control.Monad (foldM, when)
@@ -13477,6 +13497,7 @@ checkIlMethod asm td m = do
       _ <- ilCheckedPeak m
       checkIlTailParity m
       lmap <- ilLabelMap (metBody m)
+      checkIlAtomicInstrs (metBody m)
       mapM_ (checkIlTargets lmap) (metBody m)
       mapM_ (checkIlOperands m) (metBody m)
       _ <- ilEntryHere asm td m
@@ -14509,6 +14530,7 @@ ilFragmentExit :: Int -> [CilInstr] -> Either String (Maybe Int, Int)
 ilFragmentExit entry instrs = do
   let (_defs, real) = ilStripLabels instrs
   mapM_ ilFragmentInstrShape real
+  ilMVarCellGuard real
   when (null real && entry == 0) (Left "il: empty protected fragment")
   flow (Map.singleton 0 entry) [0] 0 Nothing
   where
@@ -14516,8 +14538,10 @@ ilFragmentExit entry instrs = do
     ilFragmentInstrShape instr = case instr of
       IRet -> Left "il: ret inside protected region"
       ITail _ -> Left "il: tail. call inside protected region"
-      IVolatile inner -> ilFragmentInstrShape inner
-      _ -> return ()
+      IVolatile inner -> do
+        checkIlAtomicInstr instr
+        ilFragmentInstrShape inner
+      _ -> checkIlAtomicInstr instr
     flow :: Map.Map Int Int -> [Int] -> Int -> Maybe Int
       -> Either String (Maybe Int, Int)
     flow depths work peak mExit = case work of
@@ -14643,3 +14667,250 @@ ilFragmentLine lmap instr = case instr of
     Just i -> Right (ilLabelName i ++ ":")
   _ -> fmap ("    " ++) (ilInstrText lmap instr)
 
+-- ------------------------------------------------- Atomic IL + structured EH
+--
+-- Note [Atomic IL Fragments and Structured Raise/Catch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The binary primop paths keep their cooperative carriers
+-- ('lowerCatch' walks the explicit catch-frame stack, 'raise#'
+-- returns an 'HsExn' carrier, 'casMutVar#' calls the canonical
+-- 'GhcMutVar.CompareExchange'): @CilAst@ models no SEH for the
+-- binary writer (see Note [IL Protected Regions]), the sim oracle
+-- executes the RTS bodies, and INV-STACK-001..005 keep Haskell
+-- exception state on the explicit fiber stack, never in CIL SEH.
+-- This section adds the structured text-level spellings over the
+-- same 'IlTryCatch' regions, plus the atomic fragment spellings a
+-- region (or a whole method) may contain, gated fail-closed:
+--
+-- * 'ilRaiseInstrs' appends @throw@ to a payload fragment (the
+--   structured @raise#@ spelling); 'mkIlRaiseCatch' builds the
+--   region whose try body is that raise fragment, and
+--   'mkIlStructuredCatch' is the general action/handler region (the
+--   @catch#@ shape). 'checkIlTryCatch' remains the stack-balance
+--   verifier: the try body must leave exactly the result arity
+--   (or throw on every path), the catch body is entered at depth 1
+--   with the exception object, and unbalanced merges, underflow,
+--   outside-fragment labels, @ret@ and @tail.@ inside fragments
+--   refuse.
+--
+-- * Atomic fragments target the RTS cells directly:
+--   'ilMutVarAtomicRead'\/'ilMutVarAtomicWrite' are the @volatile.@
+--   field lanes of @GhcMutVar.cell@ (acquire load \/ release store,
+--   mirroring 'GhcMutVar.Read'\/'Write'); 'ilMutVarCompareExchange'
+--   and 'ilMutVarExchange' take the field address (@ldflda cell@)
+--   and call @Interlocked.CompareExchange<object>@ \/
+--   @Exchange<object>@ with the location first, new value second,
+--   comparand last, leaving the previously stored value -- the
+--   direct-CIL spelling of @casMutVar#@\/@atomicSwapMutVar#@
+--   (stack effect: @mv, addr, new, expected@ at peak 4 over the
+--   incoming fragment, returning one object). The four framework
+--   callsites mirror the RTS Thunk sites exactly: generic
+--   instantiation @<object>@ over the open 'TMVar' 0 definition and
+--   a by-reference (@ref@) location parameter -- a by-value
+--   declaration resolves to no method on CoreCLR.
+--
+-- * 'GhcMVar' is a two-field cell (@cell@ + @full@) whose invariant
+--   is monitor-mediated in the RTS (see Note [Blocking MVar Takes]
+--   in "GhcClrRtsGen"): only the @volatile.@ lanes are fragment-
+--   spelled here ('ilMVarAtomicPeek', 'ilMVarAtomicIsEmpty'), and
+--   'ilMVarCellGuard' refuses a bare Interlocked CAS\/exchange on
+--   the @GhcMVar.cell@ field address -- a cell-only atomic would
+--   publish a payload while @full@ still reads empty (or vice
+--   versa), silently desyncing the pair. Full\/empty transitions
+--   stay with the 'GhcMVar' monitor methods.
+--
+-- * 'checkIlAtomicInstr'\/'checkIlAtomicInstrs' is the fail-closed
+--   gate, wired into 'checkIlMethod' (whole-method rendering via
+--   'checkIlAssembly', so 'renderIl' refuses malformed atomic
+--   traffic in any emitted assembly, RTS helpers included) and
+--   into protected-region fragments ('ilFragmentInstrShape' plus
+--   'ilMVarCellGuard' in 'ilFragmentExit'). It refuses: a
+--   @volatile.@ prefix on anything but a memory-access instruction
+--   (@ldfld@\/@stfld@\/@ldsfld@\/@stsfld@\/@ldind.*@\/@stind.*@ --
+--   ECMA-335 admits @volatile.@ only there, never on @call@);
+--   any @Interlocked.CompareExchange@\/@Exchange@ or
+--   @Volatile.Read@\/@Write@ callsite that is not exactly the
+--   canonical generic-<object> by-ref shape (by-value locations
+--   die at runtime with @MissingMethodException@); and any other
+--   @Interlocked@\/@Volatile@ method name, which this tier does
+--   not model. External verification (INV-QUAL-002) runs over the
+--   emitted text when @ilasm@\/@ilverify@ are available; the
+--   structural stack verifier plus the binary writer's checks are
+--   the always-on oracle.
+
+-- | Field site of the 'GhcMutVar' object cell.
+mutVarCellSite :: FieldRefSite
+mutVarCellSite = FieldRefSite mutVarRef "cell" TObject
+
+-- | Field site of the 'GhcMVar' payload cell.
+mvarCellSite :: FieldRefSite
+mvarCellSite = FieldRefSite mvarRef "cell" TObject
+
+-- | Field site of the 'GhcMVar' full\/empty flag.
+mvarFullSite :: FieldRefSite
+mvarFullSite = FieldRefSite mvarRef "full" TInt32
+
+-- | @Interlocked.CompareExchange<object>@: location (@ref object@),
+-- new value, comparand; returns the previous value. Mirrors the
+-- RTS Thunk claiming site (see Note [Atomic IL Fragments and
+-- Structured Raise/Catch]).
+ilInterlockedCompareExchangeObj :: CallSite
+ilInterlockedCompareExchangeObj = CallSite sysInterlocked "CompareExchange"
+  False [TObject] (TMVar 0) [TByRef (TMVar 0), TMVar 0, TMVar 0]
+
+-- | @Interlocked.Exchange<object>@: location (@ref object@), new
+-- value; returns the previous value.
+ilInterlockedExchangeObj :: CallSite
+ilInterlockedExchangeObj = CallSite sysInterlocked "Exchange"
+  False [TObject] (TMVar 0) [TByRef (TMVar 0), TMVar 0]
+
+-- | @Volatile.Read<object>@: acquire load of a @ref object@ cell.
+ilVolatileReadObj :: CallSite
+ilVolatileReadObj = CallSite sysVolatile "Read"
+  False [TObject] (TMVar 0) [TByRef (TMVar 0)]
+
+-- | @Volatile.Write<object>@: release store into a @ref object@
+-- cell.
+ilVolatileWriteObj :: CallSite
+ilVolatileWriteObj = CallSite sysVolatile "Write"
+  False [TObject] TVoid [TByRef (TMVar 0), TMVar 0]
+
+-- | @MutVar#@ acquire read fragment: @mv@ then @volatile.@ load of
+-- the cell (the 'GhcMutVar.Read' lane).
+ilMutVarAtomicRead :: [CilInstr] -> [CilInstr]
+ilMutVarAtomicRead mvCode =
+  mvCode ++ [IVolatile (ILdFld mutVarCellSite)]
+
+-- | @MutVar#@ release write fragment: @mv@, value, then @volatile.@
+-- store of the cell (the 'GhcMutVar.Write' lane).
+ilMutVarAtomicWrite :: [CilInstr] -> [CilInstr] -> [CilInstr]
+ilMutVarAtomicWrite mvCode valCode =
+  mvCode ++ valCode ++ [IVolatile (IStFld mutVarCellSite)]
+
+-- | Direct @casMutVar#@ fragment: the cell field address, the new
+-- value, then the expected value, into
+-- @Interlocked.CompareExchange<object>@; leaves the previously
+-- stored value (the winner test is @prev == expected@).
+ilMutVarCompareExchange :: [CilInstr] -> [CilInstr] -> [CilInstr]
+  -> [CilInstr]
+ilMutVarCompareExchange mvCode expectedCode newCode =
+  mvCode ++ [ILdFldA mutVarCellSite] ++ newCode ++ expectedCode
+  ++ [ICall ilInterlockedCompareExchangeObj]
+
+-- | Direct @atomicSwapMutVar#@ fragment: the cell field address
+-- and the new value into @Interlocked.Exchange<object>@; leaves
+-- the previously stored value.
+ilMutVarExchange :: [CilInstr] -> [CilInstr] -> [CilInstr]
+ilMutVarExchange mvCode newCode =
+  mvCode ++ [ILdFldA mutVarCellSite] ++ newCode
+  ++ [ICall ilInterlockedExchangeObj]
+
+-- | @MVar#@ peek fragment: @volatile.@ load of the payload cell
+-- (the 'GhcMVar.Peek' lane; the @full@ flag decides validity).
+ilMVarAtomicPeek :: [CilInstr] -> [CilInstr]
+ilMVarAtomicPeek mvCode =
+  mvCode ++ [IVolatile (ILdFld mvarCellSite)]
+
+-- | @MVar#@ emptiness fragment: @volatile.@ load of the @full@
+-- flag (the 'GhcMVar.IsEmpty' lane).
+ilMVarAtomicIsEmpty :: [CilInstr] -> [CilInstr]
+ilMVarAtomicIsEmpty mvCode =
+  mvCode ++ [IVolatile (ILdFld mvarFullSite)]
+
+-- | Structured @raise#@ fragment: push the payload, then @throw@.
+-- Every path through the fragment throws, so a region whose try
+-- body is exactly this fragment needs no try-exit leave edge (see
+-- 'ilBodyFlow').
+ilRaiseInstrs :: [CilInstr] -> [CilInstr]
+ilRaiseInstrs payloadCode = payloadCode ++ [IThrow]
+
+-- | Build a raise\/catch region: the try body is the structured
+-- @raise#@ fragment over @payloadCode@, the catch body is the
+-- handler fragment entered with the thrown exception on the stack.
+mkIlRaiseCatch :: [CilInstr] -> [CilInstr] -> CilType -> IlTryCatch
+mkIlRaiseCatch payloadCode handlerCode result = IlTryCatch
+  (IlInstrs (ilRaiseInstrs payloadCode)) mscorlibExceptionRef
+  (IlInstrs handlerCode) result
+
+-- | Build a structured action\/handler region (the @catch#@ shape):
+-- the try body is the action fragment, the catch body is the
+-- handler entered with the thrown exception. Identical in shape to
+-- 'mkIlTryCatch'; the name marks the concurrency/exception use,
+-- where the action fragment typically carries atomic fragments
+-- such as 'ilMutVarCompareExchange'.
+mkIlStructuredCatch :: [CilInstr] -> [CilInstr] -> CilType -> IlTryCatch
+mkIlStructuredCatch = mkIlTryCatch
+
+-- | Fail-closed atomic gate for one instruction (see Note
+-- [Atomic IL Fragments and Structured Raise/Catch]): @volatile.@
+-- only on memory accesses, canonical Interlocked\/Volatile
+-- signatures only, everything else untouched passes.
+checkIlAtomicInstr :: CilInstr -> Either String ()
+checkIlAtomicInstr instr = case instr of
+  IVolatile inner -> case inner of
+    ILdFld _ -> Right ()
+    IStFld _ -> Right ()
+    ILdSFld _ -> Right ()
+    IStSFld _ -> Right ()
+    ILdInd _ -> Right ()
+    IStInd _ -> Right ()
+    _ -> Left "il: volatile. prefix on non-memory-access instruction"
+  ICall site -> checkIlAtomicSite site
+  ICallVirt site -> checkIlAtomicSite site
+  _ -> return ()
+
+-- | Canonical-shape gate for one call site: framework
+-- @Interlocked@\/@Volatile@ types must match the four canonical
+-- generic-<object> by-ref shapes exactly; any other method on
+-- those types refuses closed.
+checkIlAtomicSite :: CallSite -> Either String ()
+checkIlAtomicSite site
+  | csType site == sysInterlocked = case csMethod site of
+      "CompareExchange"
+        | site == ilInterlockedCompareExchangeObj -> Right ()
+        | otherwise ->
+            Left "il: Interlocked.CompareExchange signature mismatch"
+      "Exchange"
+        | site == ilInterlockedExchangeObj -> Right ()
+        | otherwise ->
+            Left "il: Interlocked.Exchange signature mismatch"
+      name -> Left ("il: unsupported Interlocked method: " ++ name)
+  | csType site == sysVolatile = case csMethod site of
+      "Read"
+        | site == ilVolatileReadObj -> Right ()
+        | otherwise -> Left "il: Volatile.Read signature mismatch"
+      "Write"
+        | site == ilVolatileWriteObj -> Right ()
+        | otherwise -> Left "il: Volatile.Write signature mismatch"
+      name -> Left ("il: unsupported Volatile method: " ++ name)
+  | otherwise = Right ()
+
+-- | Fail-closed atomic gate for an instruction sequence: every
+-- instruction passes 'checkIlAtomicInstr', and a bare Interlocked
+-- CAS\/exchange on the 'GhcMVar' cell field address refuses (the
+-- cell\/full pair is monitor-mediated; see 'ilMVarCellGuard').
+checkIlAtomicInstrs :: [CilInstr] -> Either String ()
+checkIlAtomicInstrs instrs = do
+  mapM_ checkIlAtomicInstr instrs
+  ilMVarCellGuard instrs
+
+-- | Refuse an Interlocked CAS\/Exchange fed by the 'GhcMVar' cell
+-- field address later in the same fragment: the two-field MVar
+-- invariant cannot be updated by a cell-only atomic. Conservative
+-- and fail-closed: the address and the call need not be adjacent.
+ilMVarCellGuard :: [CilInstr] -> Either String ()
+ilMVarCellGuard = go False
+  where
+    go :: Bool -> [CilInstr] -> Either String ()
+    go _ [] = Right ()
+    go seenCell (instr : rest)
+      | seenCell && ilIsInterlockedCall instr =
+          Left ("il: MVar cell atomic update refused: cell/full pair "
+            ++ "is monitor-mediated (GhcMVar)")
+      | otherwise = go (seenCell || instr == ILdFldA mvarCellSite) rest
+    ilIsInterlockedCall :: CilInstr -> Bool
+    ilIsInterlockedCall (ICall site) =
+      csType site == sysInterlocked
+    ilIsInterlockedCall (ICallVirt site) =
+      csType site == sysInterlocked
+    ilIsInterlockedCall _ = False
