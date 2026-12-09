@@ -946,6 +946,7 @@ testsuiteForwardFlags =
   , "-fstatic-argument-transformation", "-fkeep-auto-rules"
   , "-fforce-recomp", "-fpedantic-bottoms"
   , "-fno-local-float-out-top-level", "-fsolve-constant-dicts"
+  , "-fno-max-relevant-binds"
   ]
 
 -- | Numeric @-f\<name\>=\<N\>@ toggles the testsuite forwards
@@ -966,7 +967,7 @@ isNumericFFlag arg = any check numericFPrefixes
 numericFPrefixes :: [String]
 numericFPrefixes =
   [ "-freduction-depth=", "-frefinement-level-hole-fits="
-  , "-fmax-pmcheck-models=", "-fppr-cols=" ]
+  , "-fmax-pmcheck-models=", "-fppr-cols=", "-fmax-relevant-binds=" ]
 
 -- See Note [Unified backend handoff] in 'UnifiedCli'.
 -- | Whether the token is a unified-driver backend spelling. The five
@@ -1028,6 +1029,7 @@ warningNames =
   , "incomplete-record-selectors", "incomplete-record-updates"
   , "incomplete-uni-patterns", "invalid-haddock"
   , "missing-home-modules", "missing-methods", "missing-signatures"
+  , "missed-specialisations"
   , "name-shadowing"
   , "overlapping-patterns", "overflowed-literals"
   , "partial-type-signatures", "prepositive-qualified-module"

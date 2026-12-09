@@ -149,7 +149,7 @@ class GhcCliError(AdapterError):
 # ``flagSuggestions``/``fuzzyLookup``) renders GHC's banner.
 # Everything else -- non-``-f`` unknowns, suggestion-free unknowns --
 # keeps the pinned refusals byte-identical.
-_FLAG_LANE_BASES = ('-dppr-cols',)
+_FLAG_LANE_BASES = ('-dppr-cols', '-fmax-relevant-binds')
 _KNOWN_FLAG_SPELLINGS_CACHE: frozenset[str] | None = None
 
 
@@ -1153,6 +1153,13 @@ _PIXEL_W172_TOGGLES = (
 )
 _DEBUG_INFO_FLAGS = ("-g0", "-g1", "-g2", "-g3")
 _REFINEMENT_LEVEL_RE = re.compile(r"-frefinement-level-hole-fits=[0-9]+")
+# ``-fmax-relevant-binds=<n>`` / ``-fno-max-relevant-binds`` (w268):
+# ordinary GHC ``intSuffix`` diagnostic-width toggle (pinned GHC 9.14
+# ``--show-options`` lists both spellings); the frontend parses the
+# payload loudly, so only the 1..9 digit grammar rides here and every
+# malformed payload (empty, signed, non-decimal, bare) refuses.
+_MAX_RELEVANT_BINDS_RE = re.compile(r"-fmax-relevant-binds=[0-9]{1,9}")
+_MAX_RELEVANT_BINDS_OFF = "-fno-max-relevant-binds"
 
 # Demand/arity optimizer spellings evidenced by live upstream
 # ``all.T`` rows (see Note [Adapter demand/arity optimizer toggles]):
@@ -1615,12 +1622,15 @@ def _is_target_name(arg: str) -> bool:
 # Pure frontend controls pinned by GHC 9.14 ``Session.hs``
 # (``setWarningGroup`` / ``Opt_WarnIsError``); the pinned frontend
 # validates each loudly, including turning the member's own warnings
-# into errors under ``-Werror``. The remaining groups (``-Wextra``,
-# ``-Weverything``, ``-Wdefault``, ``-Wcompat``, ...) have no live
-# ``simple_build`` row and stay refused.
+# into errors under ``-Werror``. ``-Wdefault`` / ``-Weverything`` and
+# their ``-Wno-`` variants ride too (w268): pinned GHC 9.14 registers
+# both groups (``--show-options``) and the native CLI already forwards
+# them, so the frontend validates each loudly; ``-Wextra`` /
+# ``-Wcompat`` still stay refused here.
 # See Note [Pixel adapter w173 boot libraries and warning groups].
 _WARNING_GROUPS = (
     "-W", "-Wall", "-Werror",
+    "-Wdefault", "-Wno-default", "-Weverything", "-Wno-everything",
 )
 
 # WarningFlag names pinned by GHC 9.14
@@ -1667,6 +1677,7 @@ _WARNING_NAMES = (
     "incomplete-record-selectors", "incomplete-record-updates",
     "incomplete-uni-patterns", "invalid-haddock",
     "missing-home-modules", "missing-methods", "missing-signatures",
+    "missed-specialisations",
     "name-shadowing",
     "overlapping-patterns", "overflowed-literals",
     "partial-type-signatures", "prepositive-qualified-module",
@@ -2449,6 +2460,8 @@ def compile_arguments(argv: list[str],
             forwarded.append(arg)  # exact codegen spelling; real GHC validates
         elif arg in _PIXEL_W172_TOGGLES or arg in _DEBUG_INFO_FLAGS \
                 or arg in _PIXEL_W173_TOGGLES \
+                or arg == _MAX_RELEVANT_BINDS_OFF \
+                or _MAX_RELEVANT_BINDS_RE.fullmatch(arg) is not None \
                 or _REFINEMENT_LEVEL_RE.fullmatch(arg) is not None:
             # See Note [Pixel adapter flag classification].
             forwarded.append(arg)

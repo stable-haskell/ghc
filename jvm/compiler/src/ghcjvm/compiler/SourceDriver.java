@@ -68,7 +68,15 @@ public final class SourceDriver {
    *     {@code ghc}-binary default (see the {@code Request} note)
    * @param extraFrontendArgs caller-supplied GHC flags forwarded
    *     verbatim to the frontend after {@code opt}: {@code -d},
-   *     {@code -f}, {@code -W}, {@code -X} single tokens, the boolean
+   *     {@code -f}, {@code -W}, {@code -X} single tokens (the
+   *     namespaced-token rule below, so the w268 check/warning lane
+   *     {@code -Wunused-packages}, {@code -Wunused-imports},
+   *     {@code -Wall-missed-specialisations},
+   *     {@code -Wmissed-specialisations}, {@code -Wdefault} /
+   *     {@code -Weverything} variants, and
+   *     {@code -fmax-relevant-binds=<n>} / {@code -fno-max-relevant-binds}
+   *     ride exactly like the adapter/native-CLI spellings, with the
+   *     frontend validating each loudly), the boolean
    *     {@code -w}/{@code -cpp}/{@code -haddock}/{@code -no-hs-main}/
    *     {@code -static}/{@code -hide-all-packages}/{@code -prof}
    *     shapes, joined {@code -D}/{@code -U}/{@code -I}/{@code -i}
