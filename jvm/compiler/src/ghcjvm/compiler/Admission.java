@@ -238,6 +238,20 @@ public final class Admission {
   static final String FD_SET_ERRNO_LABEL = "__hscore_set_errno";
 
   /**
+   * W260 I/O-manager control-fd row: the exact {@code foreign ccall unsafe
+   * static} function {@code setIOManagerControlFd} (base {@code
+   * GHC.Internal.Event.Thread}, {@code CInt -> IO ()}), the control-fd
+   * twin of the admitted wakeup row above (the remaining
+   * {@code TimerManager.cleanup1} / {@code cleanupManager} leaf:
+   * cleanup publishes {@code -1} on the timer-control, io-control, and
+   * wakeup cells). Shape {@code (int32, void#) -> []}. Lowers to the
+   * record-only {@code EventManagerStore.setIOManagerControlFd} leg
+   * (the JVM scheduler never parks on fds; no park, errno untouched).
+   * Every other conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String IO_MANAGER_CONTROL_FD_LABEL = "setIOManagerControlFd";
+
+  /**
    * HELLO-FFI fd row: the exact {@code foreign ccall safe static}
    * function shape {@code base_strerror_r(int32, addr, word64-lit 512,
    * void#) -> int32} from {@code GHC.Internal.Foreign.C.Error} (the
@@ -955,11 +969,28 @@ public final class Admission {
    * the name is empty; fresh owned NUL-terminated read-only C string
    * when present; no park, no errno, no native profile needed). Every
    * other conv, safety, target, label, function flag, arity, or rep
-   * stays refused; in particular {@code setenv}, {@code putenv},
-   * {@code unsetenv}, and {@code system} are not admitted by this row
-   * and stay refused.
+   * stays refused; {@code putenv} and {@code system} stay refused
+   * outright (the write rows below admit only {@code setenv} /
+   * {@code __hsbase_unsetenv}).
    */
   static final String GETENV_LABEL = "getenv";
+
+  /**
+   * W260 environment write rows (T5930): the exact {@code foreign ccall
+   * unsafe static} functions {@code setenv(addr, addr, int32, void#)
+   * -> int32} (POSIX {@code setenv(name, value, overwrite)}; the
+   * overwrite lane is CInt, i.e. int32, never word64) and {@code
+   * __hsbase_unsetenv(addr, void#) -> int32} (the HsBase {@code
+   * unsetenv} twin; the plain {@code unsetenv} label stays refused).
+   * Lowers to the synchronous {@code ghcjvm.rts.EnvOps} guest-overlay
+   * legs ({@code 0} on success, {@code -1} on an empty or {@code '='}
+   * name; see EnvOps). Every other conv, safety, target, label,
+   * function flag, arity, or rep stays refused (in particular a
+   * word64 overwrite lane, a void result, and pointer-to-struct
+   * returns all stay refused).
+   */
+  static final String SETENV_LABEL = "setenv";
+  static final String UNSETENV_LABEL = "__hsbase_unsetenv";
 
   /**
    * LIBM foreign rows: the exact {@code foreign ccall unsafe static}
@@ -2884,10 +2915,10 @@ public final class Admission {
               // every other foreign op still dies in needFeature (ADR 0015).
               // See Note [A8T-2 Spec anchor]: this arm must not call
               // Primops.spec (unchecked throw once ffi is supported).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdSetErrno(op) || timerManagerControlFd(op) || ioManagerWakeupFd(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdSetErrno(op) || timerManagerControlFd(op) || ioManagerWakeupFd(op) || ioManagerControlFd(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
           || freeHaskellFunPtrForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fcntlOfdLock(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
-      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || debugErrLn(op)) {
+      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || debugErrLn(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -3646,6 +3677,15 @@ public final class Admission {
     }
 
     /**
+     * W260 I/O-manager control-fd row (see {@link #timerManagerControlFd}
+     * for the shared shape): exact {@code foreign ccall unsafe static}
+     * {@code (int32, void#) -> []} under {@code setIOManagerControlFd}.
+     */
+    boolean ioManagerControlFd(OpE op) {
+      return voidInt32Foreign(op, IO_MANAGER_CONTROL_FD_LABEL);
+    }
+
+    /**
      * W254 errno-setter row: the write twin of {@link #fdGetErrno}
      * (see {@link #timerManagerControlFd} for the shared shape).
      */
@@ -4394,6 +4434,53 @@ public final class Admission {
         return false;
       }
       return foreignToken(argReps(op.args().get(1)));
+    }
+
+    /**
+     * W260 environment write rows (T5930): exact {@code foreign ccall
+     * unsafe static} {@code setenv(addr, addr, int32, void#) -> int32}
+     * and {@code __hsbase_unsetenv(addr, void#) -> int32}. The
+     * overwrite lane is int32 (CInt), never word64; the result is the
+     * int32 C status, never void or addr. Any other label, conv,
+     * safety, target, function flag, arity, or rep stays refused.
+     */
+    boolean setenvForeign(OpE op) {
+      Op o = op.op();
+      if (!SETENV_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4
+          || !ONE_INT32.equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))
+          || !ONE_INT32.equals(argReps(op.args().get(2)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(3));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /** W260 unsetenv row (see {@link #setenvForeign}). */
+    boolean unsetenvForeign(OpE op) {
+      Op o = op.op();
+      if (!UNSETENV_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !ONE_INT32.equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 
     /**

@@ -481,6 +481,11 @@ final class Codegen {
       MethodTypeDesc.of(CD_long, CD_long, CD_long);
   static final ClassDesc CD_ENVOPS = ClassDesc.of("ghcjvm.rts.EnvOps");
   static final MethodTypeDesc MT_ENVOPS_GETENV = MethodTypeDesc.of(CD_ADDR, CD_ADDR);
+  static final MethodTypeDesc MT_ENVOPS_SETENV =
+      MethodTypeDesc.of(CD_int, CD_ADDR, CD_ADDR, CD_long);
+  static final MethodTypeDesc MT_ENVOPS_UNSETENV = MethodTypeDesc.of(CD_int, CD_ADDR);
+  static final MethodTypeDesc MT_EVENTMANAGERSTORE_SET_IO_CONTROL_FD =
+      MethodTypeDesc.of(CD_void, CD_int);
   static final ClassDesc CD_CSTRINGOPS = ClassDesc.of("ghcjvm.rts.CStringOps");
   static final MethodTypeDesc MT_CSTRINGOPS_STRLEN =
       MethodTypeDesc.of(CD_long, CD_ADDR);
@@ -28813,6 +28818,8 @@ final class Codegen {
       emitTimerManagerControlFd(op, k, m);
     } else if (Admission.IO_MANAGER_WAKEUP_FD_LABEL.equals(label)) {
       emitIOManagerWakeupFd(op, k, m);
+    } else if (Admission.IO_MANAGER_CONTROL_FD_LABEL.equals(label)) {
+      emitIOManagerControlFd(op, k, m);
     } else if (Admission.FD_SET_ERRNO_LABEL.equals(label)) {
       emitFdSetErrno(op, k, m);
     } else if (Admission.FD_OPEN_LABEL.equals(label)) {
@@ -28898,6 +28905,10 @@ final class Codegen {
       emitMemcpyCopy(op, k, m);
     } else if (Admission.GETENV_LABEL.equals(label)) {
       emitGetenvForeign(op, k, m);
+    } else if (Admission.SETENV_LABEL.equals(label)) {
+      emitSetenvForeign(op, k, m);
+    } else if (Admission.UNSETENV_LABEL.equals(label)) {
+      emitUnsetenvForeign(op, k, m);
     } else if (Admission.isLibmLabel(label)) {
       emitLibmForeign(op, k, m);
     } else if (Admission.STRLEN_LABEL.equals(label)) {
@@ -30702,8 +30713,8 @@ final class Codegen {
    */
   private void emitTimerManagerControlFd(OpE op, Cont k, Method m) throws Failure {
     emitVoidInt32Foreign(
-        op, k, m, Admission.TIMER_MANAGER_CONTROL_FD_LABEL,
-        "setTimerManagerControlFd", MT_POSIXFDOPS_SET_TIMER_CONTROL_FD);
+        op, k, m, Admission.TIMER_MANAGER_CONTROL_FD_LABEL, CD_POSIXFDOPS,
+        "setTimerManagerControlFd", MT_POSIXFDOPS_SET_TIMER_CONTROL_FD, false);
   }
 
   /**
@@ -30712,8 +30723,22 @@ final class Codegen {
    */
   private void emitIOManagerWakeupFd(OpE op, Cont k, Method m) throws Failure {
     emitVoidInt32Foreign(
-        op, k, m, Admission.IO_MANAGER_WAKEUP_FD_LABEL,
-        "setIOManagerWakeupFd", MT_POSIXFDOPS_SET_IO_WAKEUP_FD);
+        op, k, m, Admission.IO_MANAGER_WAKEUP_FD_LABEL, CD_POSIXFDOPS,
+        "setIOManagerWakeupFd", MT_POSIXFDOPS_SET_IO_WAKEUP_FD, false);
+  }
+
+  /**
+   * W260 I/O-manager control-fd row (see {@link #emitTimerManagerControlFd}):
+   * the record-only {@code EventManagerStore.setIOManagerControlFd(int)}
+   * leg — the {@code TimerManager.cleanup1} {@code -1} publish homes here
+   * (that store owns the io-control cell; the timer/wakeup twins home in
+   * {@code PosixFdOps}). The int32 lane narrows with {@code l2i} (the
+   * store cell is a plain 32-bit int, matching the native wraparound).
+   */
+  private void emitIOManagerControlFd(OpE op, Cont k, Method m) throws Failure {
+    emitVoidInt32Foreign(
+        op, k, m, Admission.IO_MANAGER_CONTROL_FD_LABEL, CD_EVENTMANAGERSTORE,
+        "setIOManagerControlFd", MT_EVENTMANAGERSTORE_SET_IO_CONTROL_FD, true);
   }
 
   /**
@@ -30723,8 +30748,8 @@ final class Codegen {
    */
   private void emitFdSetErrno(OpE op, Cont k, Method m) throws Failure {
     emitVoidInt32Foreign(
-        op, k, m, Admission.FD_SET_ERRNO_LABEL,
-        "setErrno", MT_POSIXFDOPS_SET_ERRNO);
+        op, k, m, Admission.FD_SET_ERRNO_LABEL, CD_POSIXFDOPS,
+        "setErrno", MT_POSIXFDOPS_SET_ERRNO, false);
   }
 
   /**
@@ -30733,8 +30758,8 @@ final class Codegen {
    * -> void} leg. Backstop guards mirror the admission row exactly.
    */
   private void emitVoidInt32Foreign(
-      OpE op, Cont k, Method m, String wantLabel, String method,
-      java.lang.constant.MethodTypeDesc mt) throws Failure {
+      OpE op, Cont k, Method m, String wantLabel, ClassDesc cd, String method,
+      java.lang.constant.MethodTypeDesc mt, boolean narrowInt) throws Failure {
     String label = op.op().name();
     if (!wantLabel.equals(label)
         || !"ccall".equals(op.op().conv())
@@ -30753,7 +30778,10 @@ final class Codegen {
     ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
     CodeBuilder cb = m.cb;
     load(v, cb);
-    cb.invokestatic(CD_POSIXFDOPS, method, mt);
+    if (narrowInt) {
+      cb.l2i();
+    }
+    cb.invokestatic(cd, method, mt);
     deliver(List.of(), k, m);
   }
 
@@ -31813,6 +31841,79 @@ final class Codegen {
     cb.invokestatic(CD_ENVOPS, "getenv", MT_ENVOPS_GETENV);
     Local out = m.alloc(true);
     cb.astore(out.slot());
+    deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /**
+   * W260 environment write rows (T5930): the exact {@code setenv(addr,
+   * addr, int32, void#) -> int32} and {@code __hsbase_unsetenv(addr,
+   * void#) -> int32} shapes into the synchronous {@code EnvOps}
+   * guest-overlay legs (0 on success, -1 on an empty or {@code '='}
+   * name; no park, no errno, pure-JDK). Name/value lanes ride
+   * references (checked to {@code Addr}); the CInt overwrite lane
+   * rides the long lane (narrowed by the callee with an out-of-lane
+   * refusal backstop); the C int result returns via the i2l
+   * convention. Admission has already refused every other shape
+   * (notably a word64 overwrite, a void result, and the plain {@code
+   * unsetenv} label); the guards below stay as backstops.
+   */
+  private void emitSetenvForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.SETENV_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 4
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    Val name = argVal(op.args().get(0), m);
+    Val value = argVal(op.args().get(1), m);
+    Val overwrite = argVal(op.args().get(2), m);
+    Arg token = op.args().get(3);
+    if (!name.ref() || !value.ref() || overwrite.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 128);
+    CodeBuilder cb = m.cb;
+    load(name, cb);
+    cb.checkcast(CD_ADDR);
+    load(value, cb);
+    cb.checkcast(CD_ADDR);
+    load(overwrite, cb);
+    cb.invokestatic(CD_ENVOPS, "setenv", MT_ENVOPS_SETENV);
+    Local out = m.alloc(false);
+    cb.i2l();
+    cb.lstore(out.slot());
+    deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /** W260 unsetenv row (see {@link #emitSetenvForeign}). */
+  private void emitUnsetenvForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.UNSETENV_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    Val name = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (!name.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(name, cb);
+    cb.checkcast(CD_ADDR);
+    cb.invokestatic(CD_ENVOPS, "unsetenv", MT_ENVOPS_UNSETENV);
+    Local out = m.alloc(false);
+    cb.i2l();
+    cb.lstore(out.slot());
     deliver(List.of(new Val(out, null)), k, m);
   }
 
