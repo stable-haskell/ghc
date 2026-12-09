@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# Goal 0037 Phase A: Hadrian-free two-stage build of the unified ghc driver.
+#
+#   make -f mk/goal0037-stage12.mk stage1 stage2
+#
+# Stage 1 builds native-hs/unified-ghc with the pinned GHC; stage 2 rebuilds
+# the same package USING the stage-1 binary as its Haskell compiler (the
+# stage-1 compile passthrough forwards to the real driver, so a green stage 2
+# proves the fold compiles itself). Pure Cabal project files plus make,
+# kept Hadrian-free: no separate build-script layer anywhere in this file.
+#
+# This makefile is standalone: ROOT derives from its own path, so it works
+# from any CWD. It never touches the shared Makefile (Goal 0037 isolation).
+
+ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
+
+# Toolchain: honour the repo PINNED_GHC convention, then ghcup, then PATH.
+GHC ?= $(or $(PINNED_GHC),$(wildcard $(HOME)/.ghcup/bin/ghc),$(shell command -v ghc 2>/dev/null))
+CABAL ?= $(or $(wildcard $(HOME)/.ghcup/bin/cabal),$(shell command -v cabal 2>/dev/null))
+GHC_PKG := $(patsubst %ghc,%ghc-pkg,$(GHC))
+
+BUILD := $(ROOT)/.build/goal0037
+STAGE1_DIR := $(BUILD)/dist-stage1
+STAGE2_DIR := $(BUILD)/dist-stage2
+STAGE1_BIN := $(BUILD)/stage1/unified-ghc
+STAGE2_BIN := $(BUILD)/stage2/unified-ghc
+
+CABAL_FLAGS_1 = --project-file=$(ROOT)/cabal.project.stage1 --builddir=$(STAGE1_DIR) --with-compiler=$(GHC)
+CABAL_FLAGS_2 = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(STAGE2_DIR) --with-compiler=$(STAGE1_BIN) --with-hc-pkg=$(GHC_PKG)
+
+.DEFAULT_GOAL := all
+
+.PHONY: all stage1 stage2 self-check clean check-tools
+
+all: stage1 stage2 ## Build both stages (default).
+
+check-tools: ## Fail closed when the Haskell toolchain is missing.
+	@command -v "$(GHC)" >/dev/null 2>&1 || { echo "goal0037: no GHC found (set GHC= or PINNED_GHC=)" >&2; exit 1; }
+	@command -v "$(CABAL)" >/dev/null 2>&1 || { echo "goal0037: no cabal found (set CABAL=)" >&2; exit 1; }
+
+stage1: check-tools ## Stage 1: build unified-ghc with the pinned GHC.
+	@"$(CABAL)" build $(CABAL_FLAGS_1) exe:unified-ghc
+	@mkdir -p "$(dir $(STAGE1_BIN))"
+	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_1) exe:unified-ghc 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE1_BIN)"
+	@"$(STAGE1_BIN)" --self-check
+
+stage2: stage1 ## Stage 2: rebuild unified-ghc using the stage-1 binary.
+	@UNIFIED_GHC_REAL_GHC="$(GHC)" "$(CABAL)" build $(CABAL_FLAGS_2) exe:unified-ghc
+	@mkdir -p "$(dir $(STAGE2_BIN))"
+	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_2) exe:unified-ghc 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE2_BIN)"
+	@"$(STAGE2_BIN)" --self-check
+	@"$(STAGE2_BIN)" --version
+
+self-check: stage2 ## Run the stage-2 resident acceptance probes.
+	@"$(STAGE2_BIN)" --health
+
+clean: ## Remove Goal 0037 stage outputs (under ignored .build/).
+	@rm -rf "$(BUILD)"

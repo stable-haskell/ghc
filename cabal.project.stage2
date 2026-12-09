@@ -1,0 +1,17 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Goal 0037 Phase A, stage 2: Hadrian-free Cabal rebuild of the unified
+-- ghc driver BY the stage-1 binary (bootstrap fold).
+--
+-- The caller passes --with-compiler=<stage1 unified-ghc> (and the
+-- matching --with-hc-pkg); see mk/goal0037-stage12.mk. The stage-1
+-- binary forwards every compiler argv to the real GHC driver, so the
+-- stage-2 build exercises the unified compile passthrough end to end:
+-- a green stage 2 proves the fold can compile itself. The compiler is
+-- deliberately NOT pinned here so this file stays portable across
+-- checkouts (covered by the same Hadrian-free gate).
+packages: native-hs/unified-ghc
+
+write-ghc-environment-files: never
+
+package unified-ghc
+  ghc-options: -O1

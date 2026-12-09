@@ -1,0 +1,40 @@
+cabal-version:      2.4
+-- SPDX-License-Identifier: Apache-2.0
+-- Build description for the unified single-binary @ghc@ driver.
+-- Goal 0037 Phase A: one Hadrian-free Cabal executable folding the
+-- standalone @ghcd@ entrypoint into @ghc@ (--daemon / serve / --lsp /
+-- --dap / --mcp served in-process, normal modes forwarded).
+-- Compiled with the pinned GHC 9.14 toolchain, e.g.:
+--   cabal build --project-file=cabal.project.stage1 exe:unified-ghc
+name:               unified-ghc
+version:            0.1.0.0
+synopsis:           Unified single-binary ghc driver: compiler dispatcher plus in-process --daemon/--lsp/--dap/--mcp
+description:
+  One executable folding the resident @ghcd@ surfaces into the @ghc@
+  driver (Goal 0037 Phase A, INV-COMP-006\/007). Exact daemon shapes
+  reuse the frozen @GHC.Driver.Daemon@ argv contract and are served
+  in-process over stdio; every other argv is forwarded verbatim to the
+  underlying GHC driver. Zero Python in the built binary.
+license:            Apache-2.0
+author:             Moritz Angermann
+maintainer:         moritz@zw3rk.com
+category:           Compiler
+build-type:         Simple
+
+common warnings
+  ghc-options:      -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns
+                    -Wincomplete-record-updates -Widentities
+                    -Wredundant-constraints -Wmissing-export-lists
+  default-language: Haskell2010
+
+executable unified-ghc
+  import:           warnings
+  main-is:          Main.hs
+  hs-source-dirs:   app src ../ghcd
+  other-modules:
+      GHC.Driver.UnifiedCli
+    , GHC.Driver.Daemon
+  build-depends:
+      base >= 4.18 && < 5
+    , directory
+    , process

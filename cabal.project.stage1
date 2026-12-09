@@ -1,0 +1,19 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Goal 0037 Phase A, stage 1: Hadrian-free Cabal build of the unified
+-- ghc driver.
+--
+-- Stage 1 compiles @native-hs/unified-ghc@ with the pinned
+-- system GHC (the caller passes --with-compiler; see
+-- mk/goal0037-stage12.mk). The output binary becomes the Haskell
+-- compiler for stage 2, so stage 1 must already serve the
+-- compile-mode passthrough plus the full resident surface set.
+--
+-- Stage assembly is pure Cabal project files plus
+-- mk/goal0037-stage12.mk, kept Hadrian-free by the negative gate in
+-- tests/foundation/test_goal0037_w254_fold_ghcd_triad.py.
+packages: native-hs/unified-ghc
+
+write-ghc-environment-files: never
+
+package unified-ghc
+  ghc-options: -O1
