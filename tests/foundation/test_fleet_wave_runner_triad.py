@@ -276,12 +276,10 @@ class PositiveTests(unittest.TestCase):
                 else:
                     self.assertIn("notify-batch", events)
 
-    def test_max_slots_default_is_fourteen(self):
-        # Slice w254: the fleet runs 14 concurrent lanes by default.
-        # The constructor default and the CLI default must agree, and
-        # the valid range stays 1..16 (heavy ghc/make build-lock
-        # serialization is enforced by the pool lanes, not relaxed).
-        self.assertEqual(fwr.parse_args([]).max_slots, 14)
+    def test_max_slots_default_is_twenty(self):
+        # Local fleet runs 20-24 concurrent muse lanes (default 20, cap 24;
+        # heavy ghc/make builds serialize behind the build lock or offload to linux-9).
+        self.assertEqual(fwr.parse_args([]).max_slots, 20)
         with tempfile.TemporaryDirectory() as tmp:
             r = fwr.FleetWaveRunner(
                 backlog_path=str(Path(tmp) / "backlog.jsonl"),
@@ -289,18 +287,18 @@ class PositiveTests(unittest.TestCase):
                 golden_build=str(Path(tmp) / "golden-build"),
                 provider_state=str(Path(tmp) / "provider_state.json"),
             )
-            self.assertEqual(r.max_slots, 14)
-            self.assertEqual(len(r._free_slots), 14)
+            self.assertEqual(r.max_slots, 20)
+            self.assertEqual(len(r._free_slots), 20)
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):
                 make_runner(tmp, max_slots=0)
             with self.assertRaises(ValueError):
-                make_runner(tmp, max_slots=17)
+                make_runner(tmp, max_slots=25)
         with self.assertRaises(SystemExit):
             fwr.parse_args(["--max-slots", "0"])
         with self.assertRaises(SystemExit):
-            fwr.parse_args(["--max-slots", "17"])
-        self.assertEqual(fwr.parse_args(["--max-slots", "16"]).max_slots, 16)
+            fwr.parse_args(["--max-slots", "25"])
+        self.assertEqual(fwr.parse_args(["--max-slots", "24"]).max_slots, 24)
         self.assertEqual(fwr.parse_args(["--max-slots", "1"]).max_slots, 1)
 
     def test_dry_run_main(self):
@@ -366,7 +364,7 @@ class NegativeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 make_runner(tmp, max_slots=0)
             with self.assertRaises(ValueError):
-                make_runner(tmp, max_slots=17)
+                make_runner(tmp, max_slots=25)
             with self.assertRaises(SystemExit):
                 fwr.parse_args(["--max-slots", "0"])
             with self.assertRaises(SystemExit):

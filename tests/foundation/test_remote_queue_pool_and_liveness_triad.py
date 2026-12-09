@@ -198,10 +198,9 @@ class TestPoolSelectionTriad(unittest.TestCase):
                                                "P1", 60))
         self.assertTrue(rq._pool_eligible("mac-pool", POOL3))
         self.assertTrue(rq._pool_eligible("any-mac", POOL5))
-        # w254-03: darwin-1 joined MAC_POOL_HOSTS, so the default pool
-        # routes there too (narrow with REMOTE_MAC_POOL to avoid it).
-        self.assertTrue(rq._pool_eligible("mac-pool",
-                                          "aarch64-darwin-1.lan"))
+        # darwin-1 is excluded from MAC_POOL_HOSTS (Apple VirtualMachine load).
+        self.assertFalse(rq._pool_eligible("mac-pool",
+                                           "aarch64-darwin-1.lan"))
         self.assertFalse(rq._pool_eligible("any", POOL3))
 
     # --- Negative (-) ---

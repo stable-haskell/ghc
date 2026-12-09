@@ -339,6 +339,7 @@ class AgentQuotasNegativeTest(unittest.TestCase):
             env = {"CODEXBAR_CLI": os.path.join(tmp, "no-such-cli"),
                    "PATH": tmp}
             with mock.patch.dict(os.environ, env, clear=False), \
+                 mock.patch.object(aq, "_PTY_FALLBACK_BIN_DIRS", ()), \
                  mock.patch.object(aq, "LKG_PATH", Path(tmp) / "no-lkg.json"):
                 self.assertIsNone(aq.find_cli())
                 result = aq.probe_agent_quotas(timeout_s=2.0)

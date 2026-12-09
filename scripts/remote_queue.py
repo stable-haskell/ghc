@@ -84,13 +84,12 @@ REMOTE_HOSTS = (
 # stays strictly the Darwin builders so a ``mac-pool``/``any-mac`` job
 # can never land on Linux (and ``linux-pool``/``any-linux`` never on a
 # Mac): pool eligibility is resolved per affinity family, never shared.
-# Note [Fourth Mac joins the pool (w254-03)]: the idle
-# ``aarch64-darwin-1.lan`` builder (95.7 GiB free) joins
-# ``MAC_POOL_HOSTS`` so sharded Pixel campaigns (``--shard k/4``) spread
-# over four Macs. ``MAC_POOL_DEFAULT`` follows the full fleet; narrow it
-# per campaign with ``REMOTE_MAC_POOL`` when a shard must avoid darwin-1.
+# Note [Mac pool membership (darwin-3/4/5 only)]: ``aarch64-darwin-1.lan``
+# is saturated by an Apple VirtualMachine and must remain excluded from
+# ``MAC_POOL_HOSTS`` / ``MAC_POOL_DEFAULT``; sharded Pixel campaigns
+# (``--shard k/3``) run 3-way across ``aarch64-darwin-{3,4,5}.lan``.
+# ``REMOTE_MAC_POOL`` can still narrow per campaign.
 MAC_POOL_HOSTS = (
-    "aarch64-darwin-1.lan",
     "aarch64-darwin-3.lan",
     "aarch64-darwin-4.lan",
     "aarch64-darwin-5.lan",
@@ -108,7 +107,7 @@ TERMINAL = ("done", "done_with_failures", "failed", "cancelled")
 # Note [Dynamic Mac pool (Slice A1)]: jobs enqueued with
 # ``host_affinity`` in ``POOL_ALIASES`` ("mac-pool"/"any-mac") stay queued
 # under that affinity until dispatch resolves them onto a concrete pool
-# host. The default pool is darwin-1/3/4/5; ``REMOTE_MAC_POOL``
+# host. The default pool is darwin-3/4/5; ``REMOTE_MAC_POOL``
 # (comma-separated) overrides it. Dispatch never double-books a host that
 # already runs a job, and every candidate must pass the
 # ``DEFAULT_MIN_FREE_DISK_GB`` free-disk floor.

@@ -549,9 +549,14 @@ def parse_codexbar_payload(raw_json: str,
 # disables PTY probing; ``AGENT_QUOTAS_PTY_BIN_<PROVIDER>`` overrides the
 # CLI binary (tests); ``AGENT_QUOTAS_PTY_TIMEOUT_S`` caps the per-provider
 # PTY budget.
-_PTY_TIMEOUT_S = 6.0
+_PTY_TIMEOUT_S = 9.0
 _PTY_MAX_BYTES = 256 * 1024
 _PTY_SEND_DELAY_S = 1.5
+_PTY_FALLBACK_BIN_DIRS = (
+    "/etc/profiles/per-user/angerman/bin",
+    "~/.nix-profile/bin",
+)
+_CODEXBAR_UNSUPPORTED = frozenset({"grok"})
 
 _PTY_PRINT_COMMANDS: dict[str, tuple[str, ...]] = {
     "claude": ("claude", "-p", "/usage"),
@@ -571,6 +576,15 @@ _PTY_TUI_SEND = "/usage\r"
 _ANSI_CSI_RE = _re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]")
 _ANSI_OSC_RE = _re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _EMAIL_RE = _re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")
+
+# ``Weekly limit (SuperGrok Heavy)████░░░░░░40%Resets: December 10, 12:00`` —
+# the live ``grok`` TUI dashboard renders plan in parens + unicode block
+# progress bar directly before ``<used>%`` + ``Resets: <desc>``, sometimes
+# followed by a braille spinner or status bar separator.
+_PTY_WEEKLY_PAREN_PLAN_RE = _re.compile(
+    r"[Ww]eekly\s+limit\s*\((?P<plan>[^)\n\r]{1,60})\)"
+    r"[^\d%\n\r]{0,80}(?P<used>\d+(?:\.\d+)?)\s*%\s*"
+    r"[Rr]esets?:?\s*(?P<reset>[^\n\r\u2500-\u259f\u2800-\u28ff]{1,80})")
 
 # ``<Plan words> <used>% Resets: <desc>`` — e.g. the grok TUI
 # ``SuperGrok Heavy 39% Resets: December 10, 12:00`` line.
@@ -646,6 +660,12 @@ def _resolve_pty_cmd(provider: str,
                 return (override,) + tuple(cmd[1:])
             return None
         found = _shutil.which(cmd[0])
+        if not found:
+            for bindir in _PTY_FALLBACK_BIN_DIRS:
+                cand = _Path(bindir).expanduser() / cmd[0]
+                if cand.is_file() and _os.access(str(cand), _os.X_OK):
+                    found = str(cand)
+                    break
         if not found:
             return None
         return (found,) + tuple(cmd[1:])
@@ -874,6 +894,18 @@ def parse_pty_usage(provider: str, text: object) -> dict:
                                                            or "Weekly")
             reset = " ".join(str(match.group("reset")).split())
             _add(_pty_window(used, reset, "", name, 10080.0))
+        for match in _PTY_WEEKLY_PAREN_PLAN_RE.finditer(scrubbed):
+            raw_plan = " ".join(str(match.group("plan")).split())
+            if "@" in raw_plan:
+                continue
+            try:
+                used = max(0.0, min(100.0, float(match.group("used"))))
+            except (TypeError, ValueError):
+                continue
+            reset = " ".join(str(match.group("reset")).split())
+            _add(_pty_window(used, reset, "", "Weekly", 10080.0))
+            if not plan:
+                plan = _clean_str(raw_plan, 80)
         for match in _PTY_PLAN_PERCENT_RESET_RE.finditer(scrubbed):
             raw_plan = " ".join(str(match.group("plan")).split())
             if "@" in raw_plan:
@@ -1062,14 +1094,27 @@ def _probe_codexbar(cli: str, provider: str,
 
 def _probe_one(cli: str, provider: str,
                timeout_s: float = 15.0) -> dict:
-    """Probe one provider: codexbar first, then native PTY (never raises).
+    """Probe one provider: codexbar first (where supported), then native PTY.
 
     A successful codexbar card (``status == "ok"`` with windows) is
-    returned directly. Otherwise the native headless PTY ``/usage`` probe
-    is attempted within its own short budget; a usable PTY card wins,
-    else the codexbar card is kept so ``_apply_lkg`` can serve stale
-    cache below it.
+    returned directly. Providers without codexbar support (``grok``)
+    skip CodexBarCLI entirely and go straight to native headless PTY
+    ``/usage``. Other failures fall back to native PTY and then LKG.
     """
+    prov = str(provider or "").strip().lower()
+    if prov in _CODEXBAR_UNSUPPORTED:
+        try:
+            pty_card = _probe_pty(prov, timeout_s)
+        except Exception:
+            pty_card = None
+        if (isinstance(pty_card, dict)
+                and pty_card.get("status") == "ok"
+                and pty_card.get("windows")):
+            return pty_card
+        return normalize_entry(
+            {"provider": prov,
+             "error": {"message": "pty probe failed or timed out"}},
+            provider_fallback=prov)
     try:
         card = _probe_codexbar(cli, provider, timeout_s)
     except Exception as exc:

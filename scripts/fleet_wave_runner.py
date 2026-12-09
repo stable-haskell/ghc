@@ -677,7 +677,7 @@ class FleetWaveRunner:
         worktree_root: str | Path,
         golden_build: str | Path,
         provider_state: str | Path,
-        max_slots: int = 14,
+        max_slots: int = 20,
         low_watermark: int = 6,
         harvest_batch: int = 4,
         auto_harvest: bool = False,
@@ -689,8 +689,8 @@ class FleetWaveRunner:
         pool_root: str | Path | None = None,
         status_path: str | Path | None = None,
     ) -> None:
-        if not 1 <= int(max_slots) <= 16:
-            raise ValueError("--max-slots must be in 1..16")
+        if not 1 <= int(max_slots) <= 24:
+            raise ValueError("--max-slots must be in 1..24")
         self.backlog_path = Path(backlog_path)
         self.worktree_root = Path(worktree_root)
         self.golden_build = Path(golden_build)
@@ -1183,7 +1183,7 @@ def parse_args(argv: List[str] | None = None) -> argparse.Namespace:
     """Parse CLI flags (fail-closed on invalid values)."""
     ap = argparse.ArgumentParser(description="Sliding-window fleet wave runner.")
     ap.add_argument("--backlog", default=DEFAULT_BACKLOG)
-    ap.add_argument("--max-slots", "--slots", dest="max_slots", type=int, default=14)
+    ap.add_argument("--max-slots", "--slots", dest="max_slots", type=int, default=20)
     ap.add_argument("--golden-build", default=DEFAULT_GOLDEN_BUILD)
     ap.add_argument("--provider-state", default=DEFAULT_PROVIDER_STATE)
     ap.add_argument("--worktree-root", default=DEFAULT_WORKTREE_ROOT)
@@ -1204,8 +1204,8 @@ def parse_args(argv: List[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--slot-timeout", type=int, default=DEFAULT_SLOT_TIMEOUT_S)
     ap.add_argument("--poll-interval", type=float, default=DEFAULT_POLL_INTERVAL_S)
     args = ap.parse_args(argv)
-    if not 1 <= int(args.max_slots) <= 16:
-        ap.error("--max-slots must be in 1..16")
+    if not 1 <= int(args.max_slots) <= 24:
+        ap.error("--max-slots must be in 1..24")
     if int(args.low_watermark) < 0:
         ap.error("--low-watermark must be >= 0")
     if int(args.harvest_batch) < 1:

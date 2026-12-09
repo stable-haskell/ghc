@@ -1659,128 +1659,6 @@ def collect_remotes(repo: Path, probe: bool,
     return result
 
 
-# Note [Remote linux-9 fleet lanes (w254-12)]: the 16-lane
-# ``x86_64-linux-9`` fleet is reconciled out-of-band by
-# ``scripts/fleet_remote_reconcile.py status`` into
-# ``/tmp/jvm-ghc-events/remote-fleet-linux9.json`` (atomic temp+rename).
-# These readers ingest that snapshot read-only and fail closed to an empty
-# lane list so a missing/stale/corrupt file never breaks the dashboard.
-REMOTE_FLEET_LINUX9_HOST = "x86_64-linux-9"
-REMOTE_FLEET_LINUX9_PATH = Path("/tmp/jvm-ghc-events/remote-fleet-linux9.json")
-REMOTE_FLEET_MAX_LANES = 16
-REMOTE_FLEET_STALE_AFTER_S = 600.0
-
-
-def collect_remote_fleet_linux9(
-    path: Path | None = None,
-) -> dict:
-    """Read the linux-9 remote-fleet snapshot (never raises).
-
-    Returns ``{"host": ..., "lanes": [...], "updated_at": ...,
-    "stale": bool}`` with at most ``REMOTE_FLEET_MAX_LANES`` sanitized
-    lane dicts (``slot``, ``task``, ``branch``, ``elapsed_s``,
-    ``state``). Missing/corrupt content yields zero lanes.
-    """
-    src = Path(path) if path is not None else REMOTE_FLEET_LINUX9_PATH
-    empty: dict = {"host": REMOTE_FLEET_LINUX9_HOST, "lanes": [],
-                   "updated_at": "", "stale": True}
-    try:
-        raw = src.read_text(encoding="utf-8")
-    except OSError:
-        return dict(empty)
-    try:
-        data = json.loads(raw)
-    except (ValueError, TypeError):
-        return dict(empty)
-    if not isinstance(data, dict):
-        return dict(empty)
-    lanes_raw = data.get("lanes")
-    if not isinstance(lanes_raw, list):
-        lanes_raw = []
-    lanes: list[dict] = []
-    for entry in lanes_raw[:REMOTE_FLEET_MAX_LANES]:
-        if not isinstance(entry, dict):
-            continue
-        try:
-            slot = int(entry.get("slot", len(lanes)))
-        except (TypeError, ValueError):
-            continue
-        if slot < 0 or slot >= REMOTE_FLEET_MAX_LANES:
-            continue
-        try:
-            elapsed = float(entry.get("elapsed_s", 0.0))
-        except (TypeError, ValueError):
-            elapsed = 0.0
-        lanes.append({
-            "slot": slot,
-            "task": str(entry.get("task", "") or "")[:160],
-            "branch": str(entry.get("branch", "") or "")[:160],
-            "elapsed_s": max(0.0, elapsed),
-            "state": str(entry.get("state", "") or "")[:32],
-        })
-    lanes.sort(key=lambda lane: lane["slot"])
-    try:
-        updated_at = str(data.get("updated_at", "") or "")
-    except Exception:
-        updated_at = ""
-    stale = True
-    try:
-        mtime = src.stat().st_mtime
-        import time as _time
-        stale = (_time.time() - mtime) > REMOTE_FLEET_STALE_AFTER_S
-    except OSError:
-        stale = True
-    return {"host": REMOTE_FLEET_LINUX9_HOST, "lanes": lanes,
-            "updated_at": updated_at, "stale": stale}
-
-
-def render_remote_fleet_lanes(fleet: dict | None = None) -> str:
-    """Render the linux-9 remote-fleet lane table (never raises)."""
-    try:
-        snap = fleet if isinstance(fleet, dict) else collect_remote_fleet_linux9()
-        lanes = snap.get("lanes") if isinstance(snap, dict) else None
-        lanes = lanes if isinstance(lanes, list) else []
-        stale = bool(snap.get("stale", True)) if isinstance(snap, dict) else True
-        host = str(snap.get("host", REMOTE_FLEET_LINUX9_HOST)
-                   ) if isinstance(snap, dict) else REMOTE_FLEET_LINUX9_HOST
-        rows = []
-        for lane in lanes:
-            if not isinstance(lane, dict):
-                continue
-            state = str(lane.get("state", "") or "")
-            dot = {"active": "g", "idle": "s",
-                   "offline": "r"}.get(state, "s")
-            rows.append(
-                "<tr>"
-                f'<td class="mono">linux-9/slot-{int(lane.get("slot", 0))}</td>'
-                f'<td class="mono">{_esc(lane.get("task", ""))}</td>'
-                f'<td class="mono">{_esc(lane.get("branch", ""))}</td>'
-                f'<td class="mono">{_esc(_fmt_queue_elapsed(lane.get("elapsed_s")))}</td>'
-                f'<td><span class="pill slate"><span class="dot {dot}">'
-                f"</span>{_esc(state or 'unknown')}</span></td></tr>")
-        if not rows:
-            body = ('<p class="k-sub">No active linux-9 fleet lanes reported '
-                    '(run <span class="mono">fleet_remote_reconcile.py status</span>).</p>')
-        else:
-            body = (
-                '<table><thead><tr><th>Lane</th><th>Task</th>'
-                '<th>Branch</th><th>Elapsed</th><th>State</th></tr></thead>'
-                f"<tbody>{''.join(rows)}</tbody></table>")
-        badge = ("stale" if stale else "live")
-        return (
-            '<div id="remote-fleet-linux9-panel">'
-            '<h3 class="block">Remote Fleet '
-            f'<span class="mono host-badge" title="{_esc(host)}">'
-            f'{_esc(host)}</span> '
-            f'<span class="pill slate">{_esc(badge)} &middot; '
-            f'{len(rows)}/{REMOTE_FLEET_MAX_LANES} lanes</span></h3>'
-            f'<div data-remote-fleet="1">{body}</div></div>')
-    except Exception:
-        return ('<div id="remote-fleet-linux9-panel">'
-                '<h3 class="block">Remote Fleet</h3>'
-                '<p class="k-sub">Remote fleet status unavailable.</p></div>')
-
-
 def _parse_disk_kb_line(line: str) -> dict | None:
     """Parse ``DISK_KB:<total_kb>:<used_kb>:<avail_kb>:<cap_pct>`` from ``df -Pk``.
 
@@ -5278,7 +5156,6 @@ def build_context(repo: Path, probe: bool,
         "islands": islands, "consolidation": collect_consolidation(repo),
         "todo": todo, "flags": flags,
         "commits": commits, "worktrees": worktrees, "remotes": remotes,
-        "remote_fleet_linux9": collect_remote_fleet_linux9(),
         "queue": _queue_snapshot_for_render(repo),
         "activity_signals": collect_activity_signals(),
         "pixel_series": collect_pixel_series(repo),
@@ -6683,14 +6560,9 @@ def render_worktrees(ctx: dict) -> str:
     # INSIDE the page header (right-aligned on the title row) so quotas
     # are visible on page load; the Remote Hosts section keeps only host
     # cards + the queue panel.
-    try:
-        fleet_panel = render_remote_fleet_lanes()
-    except Exception:
-        fleet_panel = ""
     return (
         f'<h3 class="block">Remote Hosts &middot; {probed}</h3>{host_cards}'
         f'{queue_panel}'
-        f'{fleet_panel}'
         f'<h3 class="block">Local Worktrees and Rolling Muse Queue</h3>{table}')
 
 
@@ -7554,7 +7426,6 @@ def render_snapshot(ctx: dict) -> dict:
         "recent_commits": ctx["commits"]["recent"],
         "worktrees": ctx["worktrees"],
         "remotes": ctx["remotes"],
-        "remote_fleet_linux9": ctx.get("remote_fleet_linux9") or {},
         "queue": ctx.get("queue") or {},
         "breakdown": ctx["breakdown"],
         "tracks": ctx["tracks"],

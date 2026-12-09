@@ -91,13 +91,13 @@ def _idle(host, disk_gb):
     return {"host": host, "state": "idle", "disk_avail_gb": disk_gb}
 
 
-class FourMacPoolTriad(unittest.TestCase):
-    """Regression/+/− for darwin-1 joining the Mac pool."""
+class ThreeMacPoolTriad(unittest.TestCase):
+    """Regression/+/− keeping saturated darwin-1 out of the 3-Mac pool."""
 
-    def test_regression_all_four_busy_pool_job_stays_queued(self) -> None:
-        """Busy 4-Mac pool keeps the mac-pool job queued for dispatch."""
+    def test_regression_all_three_busy_pool_job_stays_queued(self) -> None:
+        """Busy 3-Mac pool (darwin-3/4/5) keeps mac-pool queued even if darwin-1 looks idle."""
         with tempfile.TemporaryDirectory() as td:
-            jobs = [_running("job-0001", D1), _running("job-0002", D3),
+            jobs = [_running("job-0002", D3),
                     _running("job-0003", D4), _running("job-0004", D5),
                     _queued("job-0005", "pixel-suite", "mac-pool")]
             sf = _state_file(td, jobs)
@@ -116,36 +116,37 @@ class FourMacPoolTriad(unittest.TestCase):
             self.assertEqual(by_id["job-0005"]["status"], "queued")
             self.assertIsNone(by_id["job-0005"]["assigned_host"])
 
-    def test_regression_pool_family_separation_holds_with_four_macs(
+    def test_regression_pool_family_separation_holds_with_three_macs(
             self) -> None:
-        """mac-pool never lands on Linux; linux-pool never on a Mac."""
+        """mac-pool never lands on Linux or darwin-1; linux-pool never on a Mac."""
         self.assertNotIn(LINUX, rq.MAC_POOL_HOSTS)
+        self.assertNotIn(D1, rq.MAC_POOL_HOSTS)
         self.assertFalse(rq._pool_eligible("mac-pool", LINUX))
-        for mac in (D1, D3, D4, D5):
+        self.assertFalse(rq._pool_eligible("mac-pool", D1))
+        for mac in (D3, D4, D5):
             self.assertFalse(rq._pool_eligible("linux-pool", mac))
             self.assertTrue(rq._pool_eligible("mac-pool", mac))
 
-    def test_positive_darwin1_joins_default_pool_and_wins_on_disk(
+    def test_positive_default_pool_routes_darwin345_on_disk(
             self) -> None:
-        """darwin-1 (95.7 GiB free) is pooled and wins disk ranking."""
-        self.assertIn(D1, rq.MAC_POOL_HOSTS)
-        self.assertIn(D1, rq.MAC_POOL_DEFAULT)
+        """Default pool uses darwin-3/4/5 only and picks highest free disk."""
+        self.assertNotIn(D1, rq.MAC_POOL_HOSTS)
+        self.assertNotIn(D1, rq.MAC_POOL_DEFAULT)
         with mock.patch.dict(os.environ, {"REMOTE_MAC_POOL": ""}):
-            self.assertIn(D1, rq.mac_pool_candidates())
+            self.assertEqual(list(rq.mac_pool_candidates()), [D3, D4, D5])
         state = {"jobs": []}
-        probes = {D1: 95.7, D3: 60.0, D4: 70.0, D5: 80.0}
+        probes = {D3: 60.0, D4: 70.0, D5: 80.0}
         host, reason = rq.select_pool_host(
-            state, [D3, D4, D5, D1],
+            state, [D3, D4, D5],
             disk_probe_fn=lambda h: probes[h])
-        self.assertEqual(host, D1)
+        self.assertEqual(host, D5)
         self.assertEqual(reason, "")
 
-    def test_positive_freed_darwin1_takes_pool_job(self) -> None:
-        """darwin-3/4/5 busy, darwin-1 idle: the pool job lands on it."""
+    def test_positive_freed_darwin3_takes_pool_job(self) -> None:
+        """darwin-4/5 busy, darwin-3 idle (darwin-1 ignored): lands on darwin-3."""
         with tempfile.TemporaryDirectory() as td:
-            jobs = [_running("job-0001", D3), _running("job-0002", D4),
-                    _running("job-0003", D5),
-                    _queued("job-0004", "pixel-shard-1-4", "mac-pool")]
+            jobs = [_running("job-0002", D4), _running("job-0003", D5),
+                    _queued("job-0004", "pixel-shard-1-3", "mac-pool")]
             sf = _state_file(td, jobs)
             hosts = [_idle(D1, 95.7), _idle(D3, 60.0),
                      _idle(D4, 70.0), _idle(D5, 80.0)]
@@ -156,15 +157,17 @@ class FourMacPoolTriad(unittest.TestCase):
                     launcher=lambda _sf, j, h: launched.append(
                         (j["id"], h)) or True)
             self.assertEqual(len(assigned), 1)
-            self.assertEqual(assigned[0]["host"], D1)
+            self.assertEqual(assigned[0]["host"], D3)
             st = json.loads(Path(sf).read_text(encoding="utf-8"))
             by_id = {j["id"]: j for j in st["jobs"]}
-            self.assertEqual(by_id["job-0004"]["assigned_host"], D1)
+            self.assertEqual(by_id["job-0004"]["assigned_host"], D3)
 
-    def test_negative_pool_refuses_linux_affinity_for_mac_job(self) -> None:
-        """A mac-pool job is never eligible on the Linux builder."""
+    def test_negative_pool_refuses_linux_and_darwin1_for_mac_job(self) -> None:
+        """A mac-pool job is never eligible on Linux or saturated darwin-1."""
         self.assertFalse(rq._pool_eligible("mac-pool", LINUX))
         self.assertFalse(rq._pool_eligible("any-mac", LINUX))
+        self.assertFalse(rq._pool_eligible("mac-pool", D1))
+        self.assertFalse(rq._pool_eligible("any-mac", D1))
 
 
 class DoneWithFailuresTriad(unittest.TestCase):

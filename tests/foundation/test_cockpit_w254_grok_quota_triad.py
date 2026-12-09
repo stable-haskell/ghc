@@ -259,7 +259,7 @@ class W254NegativeTest(unittest.TestCase):
                 tmp, "CodexBarCLI",
                 "#!/bin/sh\ncat <<'EOF'\n"
                 + json.dumps([{
-                    "provider": "grok",
+                    "provider": "claude",
                     "usage": {
                         "primary": {
                             "usedPercent": 39,
@@ -268,17 +268,17 @@ class W254NegativeTest(unittest.TestCase):
                             "resetDescription": "December 10, 12:00",
                         },
                     },
-                    "rateWindowLabels": {"primary": "SuperGrok Heavy"},
+                    "rateWindowLabels": {"primary": "Weekly"},
                 }]) + "\nEOF\n")
             first = aq.probe_agent_quotas(
-                providers=["grok"], timeout_s=10.0,
+                providers=["claude"], timeout_s=10.0,
                 cli_path=good, lkg_path=lkg)
             self.assertEqual(first["providers"][0]["status"], "ok")
             slow = _write_shim(tmp, "SlowCLI", "#!/bin/sh\nsleep 30\n")
             env = {"AGENT_QUOTAS_NO_PTY": "1"}
             with mock.patch.dict(os.environ, env, clear=False):
                 second = aq.probe_agent_quotas(
-                    providers=["grok"], timeout_s=1.0,
+                    providers=["claude"], timeout_s=1.0,
                     cli_path=slow, lkg_path=lkg)
             card = second["providers"][0]
             self.assertEqual(card["status"], "ok")
@@ -322,6 +322,87 @@ class W254RegressionTest(unittest.TestCase):
             "grok", "Weekly limit remaining 61%\n")
         self.assertEqual(other["status"], "ok")
         self.assertEqual(other["windows"][0]["used_pct"], 39.0)
+
+    def test_positive_grok_live_tui_bar_shape_and_skips_codexbar(self) -> None:
+        raw_bar = (
+            "⠙Weekly limit (SuperGrok Heavy)"
+            "████████████░░░░░░░░░░░░░░░░░░40%"
+            "Resets: December 10, 12:00⠹⠸"
+        )
+        card = aq.parse_pty_usage("grok", raw_bar)
+        self.assertEqual(card["status"], "ok")
+        self.assertEqual(card["plan"], "SuperGrok Heavy")
+        self.assertEqual(card["windows"][0]["used_pct"], 40.0)
+        self.assertEqual(card["windows"][0]["remaining_pct"], 60.0)
+        self.assertEqual(card["windows"][0]["reset_desc"], "December 10, 12:00")
+        with mock.patch.object(aq, "_probe_codexbar",
+                               side_effect=AssertionError("must skip codexbar")), \
+                mock.patch.object(aq, "_probe_pty", return_value=card):
+            got = aq._probe_one("codexbar", "grok", 9.0)
+        self.assertEqual(got["status"], "ok")
+        self.assertEqual(got["plan"], "SuperGrok Heavy")
+
+    def test_positive_resolve_pty_cmd_fallback_bindir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = _write_shim(tmp, "grok", "#!/bin/sh\nexit 0\n")
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("AGENT_QUOTAS_PTY_BIN_GROK", None)
+                with mock.patch.object(aq._shutil, "which", return_value=None), \
+                        mock.patch.object(aq, "_PTY_FALLBACK_BIN_DIRS", (tmp,)):
+                    self.assertEqual(
+                        aq._resolve_pty_cmd("grok", ("grok",)), (fake,))
+
+    def test_positive_cockpit_renders_five_quota_cards_with_grok(self) -> None:
+        import importlib.util as _ilu
+        import threading as _th
+
+        def _load(name: str):
+            spec = _ilu.spec_from_file_location(
+                name, ROOT / "scripts" / (name + ".py"))
+            mod = _ilu.module_from_spec(spec)
+            sys.modules[name] = mod
+            spec.loader.exec_module(mod)
+            return mod
+
+        rpd = _load("render_project_dashboard")
+        srv = _load("cockpit_server")
+        five = ["muse", "antigravity", "claude", "codex", "grok"]
+        self.assertEqual([p for p, _, _ in rpd._QUOTA_STATIC_PROVIDERS], five)
+        html = rpd.render_quotas_panel()
+        for prov in five:
+            self.assertIn('data-quota-provider="%s"' % prov, html)
+        self.assertEqual(html.count("data-quota-provider="), 5)
+
+        calls: dict = {}
+
+        class _AQ:
+            @staticmethod
+            def probe_agent_quotas(**kwargs):
+                calls.update(kwargs)
+                return {"providers": [
+                    {"provider": p} for p in kwargs.get("providers", [])]}
+
+        state = srv.CockpitState.__new__(srv.CockpitState)
+        state.lock = _th.Lock()
+        state.quotas = {}
+        state.last_quota_probe = 0.0
+        saved = sys.modules.get("scripts.agent_quotas")
+        parent = sys.modules.get("scripts")
+        saved_attr = getattr(parent, "agent_quotas", None) if parent else None
+        sys.modules["scripts.agent_quotas"] = _AQ  # type: ignore[assignment]
+        if parent is not None:
+            parent.agent_quotas = _AQ  # type: ignore[attr-defined]
+        try:
+            srv.probe_quotas(state)
+        finally:
+            if saved is not None:
+                sys.modules["scripts.agent_quotas"] = saved
+            else:
+                sys.modules.pop("scripts.agent_quotas", None)
+            if parent is not None and saved_attr is not None:
+                parent.agent_quotas = saved_attr  # type: ignore[attr-defined]
+        self.assertEqual(list(calls.get("providers", [])), five)
+        self.assertEqual([p["provider"] for p in state.quotas["providers"]], five)
 
     def test_regression_all_hanging_probes_stay_bounded(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
