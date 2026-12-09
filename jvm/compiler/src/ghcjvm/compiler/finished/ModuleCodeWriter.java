@@ -1718,7 +1718,27 @@ public final class ModuleCodeWriter {
 
   /** Additive REF case profile. The owned-info push distinguishes it from
    * legacy word pairs, including malformed REF geometry. Source semantics remain owned by the native
-   * join; these are closed physical geometry and complete frame-edge gates. */
+   * join; these are closed physical geometry and complete frame-edge gates.
+   * See Note [REF case word-frame boundary] below for which word ops the
+   * group gate admits.
+   *
+   * <p>Note [REF case word-frame boundary]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A REF case group declares no word frame anywhere: the entry and every
+   * resume pin {@code incomingW == 0} and {@code savedW == 0}, so code that
+   * consumes word-frame state can only be a mixed-profile corruption. The
+   * producer never emits such a consumer here: every {@code popW} in
+   * generated code sits in a resume whose own block declares the matching
+   * saved or incoming words, and the shared {@code Fiber.w} bank only
+   * carries declared frame words. This gate therefore refuses {@code
+   * popW} and {@code Fiber.w} traffic in the group while admitting plain
+   * long locals. Unboxing a boxed scrutinee ({@code checkcast Con$W1} +
+   * {@code getfield w0} + {@code lstore}, admitted per method by
+   * {@code checkW1ReadWindows}), dispatching on the unboxed value
+   * ({@code lload} + compare/switch), and unboxed arm arithmetic all run
+   * in method-private long locals without touching the frame, so valid
+   * boxed-REF cases with unboxed arms (notably the literal-Int
+   * {@code T12433} shape) carry them and must verify. */
   private static boolean isRefCaseCandidate(
       List<FinishedModuleReplay.FinishedMethod> methods, List<Integer> positions) {
     var first = methods.get(positions.get(0)).infos().get(0);
@@ -1750,13 +1770,14 @@ public final class ModuleCodeWriter {
         checkRefCaseResumeGeometry(info, ctx);
         labels.add(info.index());
       }
+      // See Note [REF case word-frame boundary]: long locals are
+      // method-private arm arithmetic, not frame state; only word-frame
+      // consumers (popW, Fiber.w bank traffic) mix the REF profile.
       List<FinishedModuleReplay.Op> code = method.code();
       for (int i = 0; i < code.size(); i++) {
         var op = code.get(i);
         if ((op instanceof FinishedModuleReplay.FieldOp field
                 && field.owner().equals("ghcjvm.rts.Fiber") && field.name().equals("w"))
-            || (op instanceof FinishedModuleReplay.LoadOp load && load.op().equals("lload"))
-            || (op instanceof FinishedModuleReplay.StoreOp store && store.op().equals("lstore"))
             || (op instanceof FinishedModuleReplay.InvokeOp call
                 && call.owner().equals("ghcjvm.rts.Fiber") && call.name().equals("popW"))) {
           throw new FinishedModuleReplay.FinishedRefused("REF case mixes a word-frame profile at " + ctx);
