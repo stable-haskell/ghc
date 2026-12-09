@@ -521,12 +521,14 @@ def build_parser() -> argparse.ArgumentParser:
     """CLI: ``dispatch`` / ``collect`` with shared ``--dry-run``."""
     parent = argparse.ArgumentParser(add_help=False)
     parent.add_argument("--dry-run", action="store_true",
+                        default=argparse.SUPPRESS,
                         help="print the plan without syncing, enqueueing, "
                              "fetching, merging, or ingesting")
     parser = argparse.ArgumentParser(
         description="3-Mac sharded Pixel dispatch + JUnit merge + "
                     "auto-ingest (darwin-3/4/5 only; darwin-1 excluded).",
         parents=[parent])
+    parser.set_defaults(dry_run=False)
     sub = parser.add_subparsers(dest="subcommand", required=True)
 
     d = sub.add_parser("dispatch", parents=[parent],
