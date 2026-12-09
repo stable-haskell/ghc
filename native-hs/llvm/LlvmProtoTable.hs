@@ -28,6 +28,14 @@
 -- * Calling-convention clashes with no authoritative definition are
 --   reported as 'ProtoConflict'; the first-seen convention is kept so
 --   the output stays serializable.
+-- * Parameter-count (arity) disagreement is irreconcilable (see
+--   Note [Arity-Conflict Canonicalization]): it is reported as an
+--   @"arity"@ 'ProtoConflict' (the first-seen parameter list is kept,
+--   mirroring the callconv rule) and call sites whose argument count
+--   is incompatible with the canonical prototype are left
+--   unrewritten, so canonicalization never manufactures a call whose
+--   argument count disagrees with its function type (which
+--   @opt -passes=verify@ rejects).
 module LlvmProtoTable
   ( CanonicalFuncProto (..)
   , ProtoTable
@@ -130,23 +138,56 @@ generalizeRet TyVoid r = r
 generalizeRet r TyVoid = r
 generalizeRet a b = generalizeLane a b
 
+-- Note [Arity-Conflict Canonicalization]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Parameter-count (arity) disagreement across one symbol's candidate
+-- prototypes is irreconcilable: no single function type can serve
+-- both a 1-argument and a 2-argument call site (vararg-compatible
+-- shapes aside, see 'rewriteCall'). The pre-fix merger silently
+-- padded to the longest parameter list and 'rewriteCall' then
+-- truncated every shorter call to that type via 'zipWith', emitting
+-- calls whose argument count disagrees with their function type.
+-- That bitcode sails through 'lintModule' and 'auditModuleQuality'
+-- (both compare only the call's type field, which trivially agrees
+-- after the rewrite) and is rejected only by the external oracles
+-- (@opt -passes=verify@: "Insufficient operands to call"). The fix
+-- reports the clash as an @"arity"@ 'ProtoConflict' (the first-seen
+-- parameter list is kept, mirroring the callconv rule, so the table
+-- stays total and serializable), fails closed in the lowering and
+-- linking gates that refuse on any conflict, and leaves incompatible
+-- call sites unrewritten (see 'rewriteCall') so no consumer can
+-- manufacture the mismatch. Same-arity width\/callconv merging is
+-- unchanged.
+--
 -- | Merge two observed prototypes. Returns the merged prototype plus
--- 'True' when the calling conventions clashed irreconcilably.
+-- the irreconcilable clash kinds (@"callconv"@ and\/or @"arity"@;
+-- empty when the merge is clean). See Note [Arity-Conflict
+-- Canonicalization].
 mergeProto :: CanonicalFuncProto -> CanonicalFuncProto
-           -> (CanonicalFuncProto, Bool)
+           -> (CanonicalFuncProto, [String])
 mergeProto p q =
-  let n = max (length (cfpParams p)) (length (cfpParams q))
+  let ccClash = cfpCC p /= cfpCC q
+      arityClash = length (cfpParams p) /= length (cfpParams q)
+      n = max (length (cfpParams p)) (length (cfpParams q))
       pad xs = xs ++ repeat (TyInt 64)
       ps = zipWith generalizeLane (take n (pad (cfpParams p)))
                                     (take n (pad (cfpParams q)))
   in ( CanonicalFuncProto
          { cfpRet     = generalizeRet (cfpRet p) (cfpRet q)
-         , cfpParams  = ps
+         -- On arity clash no parameter list is authoritative: keep
+         -- the first-seen shape (mirroring the callconv rule) and let
+         -- the reported conflict fail the lowering\/linking gates.
+         , cfpParams  = if arityClash then cfpParams p else ps
          , cfpVarArgs = cfpVarArgs p || cfpVarArgs q
          , cfpCC      = cfpCC p
          }
-     , cfpCC p /= cfpCC q
+     , [k | (k, bad) <- [("callconv", ccClash), ("arity", arityClash)]
+          , bad]
      )
+
+-- | First-seen-ordered union of clash-kind tags (tiny lists only).
+unionKinds :: [String] -> [String] -> [String]
+unionKinds xs ys = xs ++ [y | y <- ys, not (y `elem` xs)]
 
 -- ---------------------------------------------------------------------------
 -- * Table construction
@@ -202,21 +243,34 @@ buildProtoTable iface m = (table, conflicts)
             in case cands of
               []     -> (CanonicalFuncProto TyVoid [] False CCC, [])
               (p:ps) ->
-                let (merged, clashed) = mergeAll (p, False) ps
-                    step (acc, c) q =
-                      let (mrg, clash) = mergeProto acc q
-                      in (mrg, c || clash)
+                let (merged, kinds) = mergeAll (p, []) ps
+                    step (acc, ks) q =
+                      let (mrg, k) = mergeProto acc q
+                      in (mrg, unionKinds ks k)
                     -- Total: explicit strict recursion over candidates (no bare 'foldl'').
                     mergeAll acc [] = acc
                     mergeAll acc (q : rest) =
                       let acc' = step acc q in acc' `seq` mergeAll acc' rest
                     ccList = map cfpCC cands
-                    conf = if clashed
-                      then [ ProtoConflict name ["callconv"]
-                             ("call-site calling conventions disagree: "
-                               ++ show ccList ++ "; keeping "
-                               ++ show (cfpCC merged)) ]
-                      else []
+                    arities = map (length . cfpParams) cands
+                    -- See Note [Arity-Conflict Canonicalization]: the
+                    -- pure-callconv shape below is byte-identical to
+                    -- the pre-fix message; arity clashes spell out
+                    -- both dimensions.
+                    conf = case kinds of
+                      [] -> []
+                      ["callconv"] ->
+                        [ ProtoConflict name ["callconv"]
+                            ("call-site calling conventions disagree: "
+                              ++ show ccList ++ "; keeping "
+                              ++ show (cfpCC merged)) ]
+                      _ ->
+                        [ ProtoConflict name kinds
+                            ("call-site prototypes disagree: conventions "
+                              ++ show ccList ++ ", arities "
+                              ++ show arities ++ "; keeping "
+                              ++ show (cfpCC merged) ++ "/"
+                              ++ show (length (cfpParams merged))) ]
                 in (merged, conf)
     resolved = Map.fromSet resolve names
     table = Map.map fst resolved
@@ -241,18 +295,31 @@ adaptArg (TyInt w) (ValConstTy _ (ConstInt _ n)) =
   ValConst (ConstInt (TyInt w) n)
 adaptArg _ v = v
 
--- | Rewrite one call site to the canonical prototype.
+-- | Rewrite one call site to the canonical prototype. A call site is
+-- rewritten only when its argument count is compatible with the
+-- canonical parameter list (exact match, or at least as many
+-- arguments as fixed parameters for vararg prototypes, whose extras
+-- ride the 'repeat' tail of 'ps' below). Anything else is left
+-- untouched: rewriting it would manufacture a call whose argument
+-- count disagrees with its function type (see Note [Arity-Conflict
+-- Canonicalization]).
 rewriteCall :: ProtoTable -> LlvmInst -> LlvmInst
 rewriteCall table inst = case inst of
   ICall tk _ _ (ValGlobal name) args attrs ->
     case Map.lookup name table of
-      Just p ->
-        let ft = protoFuncType p
-            ps = cfpParams p ++ repeat (TyInt 64)
-            args' = zipWith adaptArg ps args
-        in ICall tk (cfpCC p) ft (ValGlobal name) args' attrs
+      Just p
+        | callArityOk p args ->
+            let ft = protoFuncType p
+                ps = cfpParams p ++ repeat (TyInt 64)
+                args' = zipWith adaptArg ps args
+            in ICall tk (cfpCC p) ft (ValGlobal name) args' attrs
+        | otherwise -> inst
       Nothing -> inst
   _ -> inst
+  where
+    callArityOk p as
+      | cfpVarArgs p = length as >= length (cfpParams p)
+      | otherwise = length as == length (cfpParams p)
 
 -- | Rewrite one function: merge duplicate symbols (definition beats
 -- declaration, otherwise first wins) and reset placeholder
