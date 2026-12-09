@@ -924,6 +924,20 @@ public final class Admission {
   static final String FINALIZER_FREE_LABEL = "free";
 
   /**
+   * W261 {@code createAdjustor} row: the exact {@code foreign ccall unsafe
+   * static} function shape {@code (addr, addr, addr, void#) -> addr}
+   * observed in pinned JSTG ({@code GHC.Internal.Ptr} {@code mkFunPtr}
+   * worker: {@code makeStablePtr#} carrier, wrapper function-label literal,
+   * type-string {@code Addr#}, state token; no integer cconv argument in
+   * the GHC 9.14 shape). Lowers to the synchronous {@link
+   * ghcjvm.rts.MallocOps#createAdjustor} leg (FFM upcall stub over the
+   * stable-pointer closure; the wrapper pointer is never materialized on
+   * this target). Every other conv/safety/target/label/arity/rep stays
+   * refused.
+   */
+  static final String CREATE_ADJUSTOR_LABEL = "createAdjustor";
+
+  /**
    * UTF8-HANDLES memmove row: the exact {@code foreign ccall unsafe
    * static} function {@code memmove} with shape {@code (addr, addr,
    * word64, void#) -> addr} observed in the pinned UTF8 closure JSTG
@@ -2916,10 +2930,25 @@ public final class Admission {
               // See Note [A8T-2 Spec anchor]: this arm must not call
               // Primops.spec (unchecked throw once ffi is supported).
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdSetErrno(op) || timerManagerControlFd(op) || ioManagerWakeupFd(op) || ioManagerControlFd(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
-          || freeHaskellFunPtrForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fcntlOfdLock(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
+          || freeHaskellFunPtrForeign(op) || createAdjustorForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fcntlOfdLock(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
       || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || debugErrLn(op)) {
-                for (Arg a : op.args()) {
+                boolean adjustor = createAdjustorForeign(op);
+                for (int ai = 0; ai < op.args().size(); ai++) {
+                  Arg a = op.args().get(ai);
+                  // W261: createAdjustor arg 1 is the wrapper function-label
+                  // literal; the JVM stub never materializes it, so it is
+                  // admitted positionally here (any other label literal, in
+                  // any other position or op, still refuses in arg()).
+                  if (adjustor
+                      && ai == 1
+                      && a instanceof LitArg la
+                      && "label".equals(la.lit().kind())
+                      && "function".equals(la.lit().labelWhat())
+                      && la.lit().labelName() != null
+                      && !la.lit().labelName().isEmpty()) {
+                    continue;
+                  }
                   arg(a, env);
                 }
                 reps(op.resultReps(), "result");
@@ -4321,6 +4350,34 @@ public final class Admission {
         return false;
       }
       return foreignToken(argReps(op.args().get(1)));
+    }
+
+    /**
+     * W261 {@code createAdjustor} row: exact {@code foreign ccall unsafe
+     * static} function {@code (addr, addr, addr, void#) -> addr} under the
+     * pinned label. Args 0/1/2 are the stable-pointer carrier, wrapper
+     * pointer, and type-string lanes (all {@code addr}); arg 3 is the
+     * state token. Any other label, conv, safety, target, function flag,
+     * arity (including the hypothetical 5-arg cconv-prefixed shape), or
+     * rep stays refused. See {@link #CREATE_ADJUSTOR_LABEL}.
+     */
+    boolean createAdjustorForeign(OpE op) {
+      Op o = op.op();
+      if (!CREATE_ADJUSTOR_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4
+          || !ONE_ADDR.equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))
+          || !ONE_ADDR.equals(argReps(op.args().get(2)))) {
+        return false;
+      }
+      return foreignToken(argReps(op.args().get(3)));
     }
 
     /** Word64-or-Int64 size lane (both ride the long lane). */

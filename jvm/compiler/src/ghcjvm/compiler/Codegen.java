@@ -442,6 +442,9 @@ final class Codegen {
       MethodTypeDesc.of(CD_ADDR, CD_ADDR, CD_long);
   static final MethodTypeDesc MT_MALLOCOPS_FREE_HASKELL_FUN_PTR =
       MethodTypeDesc.of(CD_void, CD_ADDR);
+  static final MethodTypeDesc MT_MALLOCOPS_CREATE_ADJUSTOR =
+      MethodTypeDesc.of(CD_ADDR, CD_Object, CD_ADDR, CD_ADDR);
+  static final MethodTypeDesc MT_ADDR_NULL_ADDR = MethodTypeDesc.of(CD_ADDR);
   static final MethodTypeDesc MT_MALLOCOPS_FINALIZER_FREE =
       MethodTypeDesc.of(CD_ADDR);
   static final MethodTypeDesc MT_MALLOCOPS_RESOLVE_LABEL =
@@ -28899,6 +28902,11 @@ final class Codegen {
       // the pinned emitters; any safe/interruptible shape admitted via
       // userForeign falls through to emitUserForeign below.
       emitAllocExtended(op, k, m);
+    } else if (Admission.CREATE_ADJUSTOR_LABEL.equals(label)
+        && "unsafe".equals(op.op().safety())) {
+      // W261: only the exact unsafe createAdjustor shape takes the pinned
+      // emitter; every other shape Admission refused never reaches here.
+      emitCreateAdjustor(op, k, m);
     } else if (Admission.MEMMOVE_LABEL.equals(label)) {
       emitMemmoveCopy(op, k, m);
     } else if (Admission.MEMCPY_LABEL.equals(label)) {
@@ -31714,6 +31722,64 @@ final class Codegen {
       load(size, cb);
       cb.invokestatic(CD_MALLOCOPS, "realloc", MT_MALLOCOPS_REALLOC);
     }
+    Local out = m.alloc(true);
+    cb.astore(out.slot());
+    deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /**
+   * W261 {@code createAdjustor} row: the exact {@code (addr, addr, addr,
+   * void#) -> addr} shape into the synchronous {@code
+   * MallocOps.createAdjustor} leg. Arg 0 (the {@code makeStablePtr#}
+   * carrier) rides as an opaque {@code Object} — it is a stable-pointer
+   * carrier in the {@code addr} lane, never an {@code Addr}, so it is
+   * deliberately not checkcast. Arg 1 (the wrapper function-label
+   * literal) is never materialized: a function label with a non-empty
+   * name passes {@code Addr.nullAddr()} in its place (the JVM upcall stub
+   * binds the closure directly and ignores {@code wptr}); any other
+   * arg-1 form loads as a plain {@code Addr}. Admission has already
+   * refused every other shape; the guards below stay as backstops.
+   */
+  private void emitCreateAdjustor(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.CREATE_ADJUSTOR_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 4
+        || !List.of(Rep.ADDR).equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    Val hptr = argVal(op.args().get(0), m);
+    Arg warg = op.args().get(1);
+    boolean wrapperLabel =
+        warg instanceof LitArg la
+            && "label".equals(la.lit().kind())
+            && "function".equals(la.lit().labelWhat())
+            && la.lit().labelName() != null
+            && !la.lit().labelName().isEmpty();
+    Val wptr = wrapperLabel ? null : argVal(warg, m);
+    Val typeStr = argVal(op.args().get(2), m);
+    Arg token = op.args().get(3);
+    if (!hptr.ref()
+        || (wptr != null && !wptr.ref())
+        || !typeStr.ref()
+        || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    load(hptr, cb);
+    if (wrapperLabel) {
+      cb.invokestatic(CD_ADDR, "nullAddr", MT_ADDR_NULL_ADDR);
+    } else {
+      load(wptr, cb);
+      cb.checkcast(CD_ADDR);
+    }
+    load(typeStr, cb);
+    cb.checkcast(CD_ADDR);
+    cb.invokestatic(CD_MALLOCOPS, "createAdjustor", MT_MALLOCOPS_CREATE_ADJUSTOR);
     Local out = m.alloc(true);
     cb.astore(out.slot());
     deliver(List.of(new Val(out, null)), k, m);

@@ -6848,6 +6848,38 @@ public final class MallocOps {
             symbol));
   }
 
+  /**
+   * W261 pinned {@code createAdjustor} leg for the compiled path: the exact
+   * GHC 9.14 {@code foreign import ccall unsafe static createAdjustor} shape
+   * {@code (addr, addr, addr, void#) -> addr} observed in pinned JSTG
+   * ({@code GHC.Internal.Ptr.$wmkFunPtr...}: stable-pointer carrier, wrapper
+   * function label, type-string {@code Addr#}, state token), lowered by
+   * {@code Codegen.emitCreateAdjustor}. There is no integer cconv argument
+   * in the 9.14 shape (the cconv-prefixed spelling is only the generic
+   * {@code invokeForeign} adapter's {@code args.length >= 4} arm above).
+   *
+   * <p>{@code hptr} rides as an opaque {@code Object}: the compiled
+   * {@code makeStablePtr#} result is a {@code StableTable.StablePtr} carrier
+   * in the {@code addr} lane, never an {@link Addr}, so this leg must not
+   * checkcast it. {@code wptr} is the native wrapper-function pointer the
+   * C adjustor would enter; on this target the FFM upcall stub binds the
+   * Haskell closure directly, so {@code wptr} is accepted and ignored
+   * (null tolerated — the compiled lowering passes {@code nullAddr} for the
+   * wrapper label literal it deliberately never materializes).
+   * {@code typeStr} is the type-string {@link Addr} the stub reads its
+   * descriptor from. A null {@code hptr} or {@code typeStr} refuses loudly
+   * (fail closed) instead of building a stub over nothing.
+   */
+  public static Addr createAdjustor(Object hptr, Addr wptr, Addr typeStr) {
+    if (hptr == null) {
+      throw new IllegalStateException("REFUSED: createAdjustor of null stable pointer");
+    }
+    if (typeStr == null) {
+      throw new IllegalStateException("REFUSED: createAdjustor of null type string");
+    }
+    return createAdjustorStub(hptr, typeStr);
+  }
+
   private static Addr createAdjustorStub(Object hptr, Object typeStrArg) {
     String typeDesc = readCStringArg(typeStrArg);
     if (typeDesc == null || typeDesc.isEmpty()) {
