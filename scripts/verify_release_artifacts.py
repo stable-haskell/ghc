@@ -33,6 +33,15 @@ Usage::
         --artifact-dir dist/release-0.1.0 [--require-signed]
     python3 scripts/verify_release_artifacts.py --check \\
         --artifact a.pkg --artifact b.deb --manifest SHA256SUMS
+    python3 scripts/verify_release_artifacts.py --check \\
+        --artifact-dir dist/release-0.1.0 --unified-ghc-bin PATH/unified-ghc
+
+``--unified-ghc-bin PATH`` (Goal 0037 single-binary compiler) adds the
+native ``unified-ghc`` executable as a first-class artifact: it must be
+listed in the manifest with a matching digest, carry a Mach-O/ELF header
+(verified via ``codesign``/``llvm-readobj`` in ``--check`` mode), and be
+free of zero-Python/placeholder markers (``INV-COMP-006``). A missing or
+malformed unified binary fails closed with a diagnostic, never a crash.
 """
 
 from __future__ import annotations
@@ -137,6 +146,29 @@ _MACHO_MAGICS = (
 )
 
 SIGNABLE_SUFFIXES = (".pkg", ".dmg")
+
+# Note [Unified-ghc single binary artifact]
+# Goal 0037: the single-binary ``unified-ghc`` compiler is an extensionless
+# native Mach-O/ELF executable. ``--unified-ghc-bin`` registers it as an
+# artifact in its own right: manifest listing + digest agreement, native
+# magic, zero-Python/placeholder scan (INV-COMP-006), and header legs --
+# ELF via ``llvm-readobj``, Mach-O via ``codesign`` (INV-QUAL-002) --
+# instead of the ``unsupported artifact kind`` refusal a bare binary
+# previously hit. Missing/malformed inputs fail closed cleanly.
+# See Note [Unified-ghc single binary artifact].
+UNIFIED_GHC_NAME = "unified-ghc"
+
+
+def native_kind(data: bytes) -> str | None:
+    """Classify raw ``data`` by header magic: Mach-O, ELF, or None.
+
+    See Note [Unified-ghc single binary artifact].
+    """
+    if data[:4] in _MACHO_MAGICS:
+        return "Mach-O"
+    if data.startswith(_ELF_MAGIC):
+        return "ELF"
+    return None
 
 
 def sha256_of(path: Path) -> str:
@@ -320,6 +352,32 @@ def check_deb(path: Path, data: bytes, errors: list) -> list:
         return []
 
 
+def verify_unified_binary(path: Path, errors: list, notes: list) -> None:
+    """Run the bare-native-binary leg for a unified-ghc artifact.
+
+    Fails closed when the bytes carry no Mach-O/ELF magic (malformed)
+    or any zero-Python/placeholder marker (INV-COMP-006).
+    See Note [Unified-ghc single binary artifact].
+    """
+    label = path.name
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        errors.append("%s: unified-ghc unreadable: %s" % (label, exc))
+        return
+    kind = native_kind(raw)
+    if kind is None:
+        errors.append(
+            "%s: unified-ghc is not a native Mach-O/ELF binary "
+            "(malformed unified-ghc)" % label)
+        return
+    members = [(label, raw, "")]
+    scan_python_refs(label, members, errors)
+    scan_placeholders(label, members, errors)
+    notes.append("%s: unified-ghc leg complete (%s, %d bytes)"
+                 % (label, kind, len(raw)))
+
+
 def verify_artifact(path: Path, errors: list, notes: list) -> None:
     """Run content legs (python scan, required payload, deb structure)."""
     # See Note [Fail-closed release artifact verification].
@@ -355,6 +413,10 @@ def verify_artifact(path: Path, errors: list, notes: list) -> None:
             errors.append("%s: unverified placeholder binary refused in %s payload"
                           % (label, suffix))
         notes.append("%s: flat-package leg complete (%d bytes)" % (label, len(raw)))
+    elif suffix == "":
+        # See Note [Unified-ghc single binary artifact]: extensionless
+        # explicit artifacts are bare native binaries (unified-ghc).
+        verify_unified_binary(path, errors, notes)
     else:
         errors.append("%s: unsupported artifact kind (want .tar.gz/.pkg/.dmg/.deb)"
                       % label)
@@ -367,10 +429,22 @@ def _tool(name: str, override: str | None) -> str | None:
 
 
 def run_codesign(paths: list, codesign: str | None, require_signed: bool,
-                 dry_run: bool, errors: list, notes: list) -> None:
-    """``codesign --verify`` leg (reported-only under ``--dry-run``)."""
+                 dry_run: bool, errors: list, notes: list,
+                 unified_paths: list | None = None) -> None:
+    """``codesign --verify`` leg (reported-only under ``--dry-run``).
+
+    See Note [Unified-ghc single binary artifact]: Mach-O unified-ghc
+    binaries join the signable set alongside ``.pkg``/``.dmg``.
+    """
     # See Note [Fail-closed release artifact verification].
     signable = [p for p in paths if p.suffix.lower() in SIGNABLE_SUFFIXES]
+    for path in unified_paths or []:
+        try:
+            head = path.read_bytes()[:4]
+        except OSError:
+            continue
+        if head in _MACHO_MAGICS and path not in signable:
+            signable.append(path)
     if dry_run:
         notes.append("codesign leg: would verify %d artifact(s); tool %s"
                      % (len(signable),
@@ -402,9 +476,28 @@ def run_codesign(paths: list, codesign: str | None, require_signed: bool,
             notes.append("%s: codesign --verify ok" % path.name)
 
 
+def _unified_entries(unified_paths: list | None) -> list:
+    """``(name, data)`` pairs for readable unified-ghc binaries.
+
+    See Note [Unified-ghc single binary artifact].
+    """
+    entries = []
+    for path in unified_paths or []:
+        try:
+            entries.append((path.name, path.read_bytes()))
+        except OSError:
+            continue
+    return entries
+
+
 def run_readobj(tar_members: dict, readobj: str | None, dry_run: bool,
-                errors: list, notes: list) -> None:
-    """``llvm-readobj`` leg over extracted ELF members (never in dry-run)."""
+                errors: list, notes: list,
+                unified_paths: list | None = None) -> None:
+    """``llvm-readobj`` leg over extracted ELF members (never in dry-run).
+
+    See Note [Unified-ghc single binary artifact]: ELF unified-ghc
+    binaries are inspected here too; Mach-O ones stay with codesign.
+    """
     # See Note [Fail-closed release artifact verification].
     elfs = [(label, name) for label, members in tar_members.items()
             for name, data, _ in members
@@ -412,18 +505,29 @@ def run_readobj(tar_members: dict, readobj: str | None, dry_run: bool,
     machos = [(label, name) for label, members in tar_members.items()
               for name, data, _ in members
               if data[:4] in _MACHO_MAGICS]
+    unified = _unified_entries(unified_paths)
+    unified_elfs = [(name, name) for name, data in unified
+                    if data.startswith(_ELF_MAGIC)]
+    unified_machos = [(name, name) for name, data in unified
+                      if data[:4] in _MACHO_MAGICS]
     if dry_run:
         notes.append("llvm-readobj leg: would inspect %d ELF member(s); tool %s"
-                     % (len(elfs), "present" if readobj else "absent (skip)"))
-        if machos:
+                     % (len(elfs) + len(unified_elfs),
+                        "present" if readobj else "absent (skip)"))
+        if machos or unified_machos:
             notes.append("llvm-readobj leg: %d Mach-O member(s) covered by codesign"
-                         % len(machos))
+                         % (len(machos) + len(unified_machos)))
         return
     if readobj is None:
         notes.append("llvm-readobj leg: tool not on PATH (skip)")
         return
-    for label, name in elfs:
-        data = next(d for n, d, _ in tar_members[label] if n == name)
+    unified_data = dict(unified)
+    subjects = [(label, name, next(d for n, d, _ in tar_members[label]
+                                   if n == name))
+                for label, name in elfs]
+    subjects += [(label, name, unified_data[name])
+                 for label, name in unified_elfs]
+    for label, name, data in subjects:
         tmp = Path("/tmp") / ("w256-readobj-%d.o" % abs(hash((label, name))))
         try:
             tmp.write_bytes(data)
@@ -447,7 +551,8 @@ def run_readobj(tar_members: dict, readobj: str | None, dry_run: bool,
 
 def run_native_headers(tar_members: dict, readobj: str | None,
                        codesign: str | None, require_signed: bool,
-                       dry_run: bool, errors: list, notes: list) -> None:
+                       dry_run: bool, errors: list, notes: list,
+                       unified_paths: list | None = None) -> None:
     """Classify Mach-O/ELF members by magic; enforce signed verification.
 
     Pure-Python header classification always runs (INV-QUAL-002). Under
@@ -462,6 +567,13 @@ def run_native_headers(tar_members: dict, readobj: str | None,
     machos = [(label, name) for label, members in tar_members.items()
               for name, data, _ in members
               if data[:4] in _MACHO_MAGICS]
+    # See Note [Unified-ghc single binary artifact]: the bare unified
+    # binary counts alongside archive members in every header leg.
+    for name, data in _unified_entries(unified_paths):
+        if data.startswith(_ELF_MAGIC):
+            elfs.append((name, name))
+        elif data[:4] in _MACHO_MAGICS:
+            machos.append((name, name))
     if dry_run:
         notes.append("native-headers leg: %d ELF + %d Mach-O member(s) by magic"
                      % (len(elfs), len(machos)))
@@ -479,9 +591,17 @@ def run_native_headers(tar_members: dict, readobj: str | None,
                           % len(machos))
 
 
-def collect_artifacts(artifact_dir: Path | None, artifacts: list) -> list:
-    """Resolve the artifact list from ``--artifact`` repeats + dir scan."""
+def collect_artifacts(artifact_dir: Path | None, artifacts: list,
+                      unified_ghc_bin: Path | None = None) -> list:
+    """Resolve the artifact list from ``--artifact`` repeats + dir scan.
+
+    See Note [Unified-ghc single binary artifact]: ``unified_ghc_bin``
+    is appended verbatim (even when missing, so ``verify`` can fail
+    closed with a clean diagnostic) and de-duplicated by resolved path.
+    """
     paths = [Path(a) for a in artifacts]
+    if unified_ghc_bin is not None:
+        paths.append(Path(unified_ghc_bin))
     if artifact_dir is not None:
         for child in sorted(artifact_dir.iterdir()):
             if child.is_file() and child.name.endswith(
@@ -495,14 +615,31 @@ def collect_artifacts(artifact_dir: Path | None, artifacts: list) -> list:
 
 def verify(artifact_dir: Path | None, artifacts: list, manifest: Path | None,
            dry_run: bool, require_signed: bool, codesign: str | None,
-           readobj: str | None) -> tuple:
-    """Run every leg; return ``(ok, errors, notes)``."""
+           readobj: str | None,
+           unified_ghc_bin: Path | None = None) -> tuple:
+    """Run every leg; return ``(ok, errors, notes)``.
+
+    See Note [Unified-ghc single binary artifact]: a missing unified
+    binary (or any missing artifact) fails closed cleanly before any
+    digest leg touches the filesystem.
+    """
     # See Note [Fail-closed release artifact verification].
     errors: list = []
     notes: list = []
-    paths = collect_artifacts(artifact_dir, artifacts)
+    paths = collect_artifacts(artifact_dir, artifacts, unified_ghc_bin)
     if not paths:
         return False, ["no artifacts found (want --artifact or --artifact-dir)"], notes
+    unified_paths = ([Path(unified_ghc_bin)]
+                     if unified_ghc_bin is not None else [])
+    missing_paths = [p for p in paths if not p.is_file()]
+    if missing_paths:
+        for path in missing_paths:
+            if unified_paths and path.resolve() == unified_paths[0].resolve():
+                errors.append(
+                    "unified-ghc: --unified-ghc-bin missing file: %s" % path)
+            else:
+                errors.append("%s: artifact missing: %s" % (path.name, path))
+        return False, errors, notes
     manifest_path = manifest
     if manifest_path is None and artifact_dir is not None:
         candidate = artifact_dir / "SHA256SUMS"
@@ -547,10 +684,12 @@ def verify(artifact_dir: Path | None, artifacts: list, manifest: Path | None,
     resolved_codesign = _tool("codesign", codesign)
     resolved_readobj = _tool("llvm-readobj", readobj)
     run_codesign(paths, resolved_codesign, require_signed,
-                 dry_run, errors, notes)
-    run_readobj(tar_members, resolved_readobj, dry_run, errors, notes)
+                 dry_run, errors, notes, unified_paths=unified_paths)
+    run_readobj(tar_members, resolved_readobj, dry_run, errors, notes,
+                unified_paths=unified_paths)
     run_native_headers(tar_members, resolved_readobj, resolved_codesign,
-                       require_signed, dry_run, errors, notes)
+                       require_signed, dry_run, errors, notes,
+                       unified_paths=unified_paths)
     return (len(errors) == 0), errors, notes
 
 
@@ -603,6 +742,9 @@ def main(argv: list | None = None) -> int:
                         help="fail closed when codesign cannot verify")
     parser.add_argument("--codesign", default=None, help="codesign tool override")
     parser.add_argument("--llvm-readobj", default=None, help="llvm-readobj override")
+    parser.add_argument("--unified-ghc-bin", default=None,
+                        help="Goal 0037 single-binary unified-ghc native "
+                             "executable to verify as an artifact")
     parser.add_argument("--receipt", default=None,
                         help="write a live JSON receipt here (INV-TEST-005)")
     args = parser.parse_args(argv)
@@ -611,11 +753,13 @@ def main(argv: list | None = None) -> int:
         args.artifact,
         Path(args.manifest) if args.manifest else None,
         args.dry_run, args.require_signed, args.codesign, args.llvm_readobj,
+        Path(args.unified_ghc_bin) if args.unified_ghc_bin else None,
     )
     if args.receipt:
         paths = collect_artifacts(
             Path(args.artifact_dir) if args.artifact_dir else None,
-            args.artifact)
+            args.artifact,
+            Path(args.unified_ghc_bin) if args.unified_ghc_bin else None)
         write_receipt(Path(args.receipt),
                       "check" if args.check else "dry-run",
                       paths, ok, errors, notes)

@@ -29,9 +29,17 @@ Usage::
 
     python3 scripts/package_release_bundle.py --collect \\
         --dist-dir dist --bundle-dir out/bundle --version 0.1.0 \\
-        [--targets darwin-arm64 ...] [--extra NAME=PATH ...]
+        [--targets darwin-arm64 ...] [--extra NAME=PATH ...] \\
+        [--unified-ghc-bin PATH]
     python3 scripts/package_release_bundle.py --verify \\
-        --bundle-dir out/bundle --version 0.1.0
+        --bundle-dir out/bundle --version 0.1.0 [--unified-ghc-bin PATH]
+
+``--unified-ghc-bin PATH`` (Goal 0037 single-binary compiler) stages the
+native ``unified-ghc`` executable into the bundle at ``--collect`` time
+(manifest kind ``unified-ghc`` plus a top-level ``unified_ghc`` binding)
+and, at ``--verify`` time, additionally requires the staged bytes to match
+the given source binary. Missing, non-native (non Mach-O/ELF), or
+zero-Python-violating (``INV-COMP-006``) inputs fail closed in both modes.
 """
 
 from __future__ import annotations
@@ -120,6 +128,22 @@ _MACHO_MAGICS = (
 )
 _ELF_MAGIC = b"\x7fELF"
 
+# Note [Unified-ghc single binary]
+# Goal 0037: the single-binary ``unified-ghc`` compiler ships as one
+# native Mach-O/ELF executable staged flat in the bundle under the fixed
+# name ``unified-ghc`` (kind ``unified-ghc``). ``--collect`` refuses a
+# missing, non-native, or zero-Python-violating (INV-COMP-006) source
+# before binding; ``--verify`` re-checks the staged native magic, runs
+# ``llvm-readobj --file-headers`` on it (Mach-O additionally via the
+# ``codesign`` leg, INV-QUAL-002), smoke-runs ``--version``, and -- when
+# ``--unified-ghc-bin`` is given at verify time -- requires digest
+# agreement with that source. Bundles collected before this leg carry no
+# ``unified_ghc`` manifest key and verify as "none declared" unless the
+# flag demands one, in which case verification fails closed.
+# See Note [Unified-ghc single binary].
+UNIFIED_GHC_NAME = "unified-ghc"
+UNIFIED_GHC_KIND = "unified-ghc"
+
 
 def archive_name(version: str, target: str) -> str:
     """Release archive file name for ``version``/``target``."""
@@ -153,6 +177,19 @@ def is_native_executable(path: Path) -> bool:
     """Whether ``path`` is a native binary smoke candidate (Mach-O/ELF)."""
     head = magic_of(path)
     return head in _MACHO_MAGICS or head == _ELF_MAGIC
+
+
+def native_kind(path: Path) -> str | None:
+    """Classify ``path`` by header magic: ``Mach-O``, ``ELF``, or None.
+
+    See Note [Unified-ghc single binary].
+    """
+    head = magic_of(path)
+    if head in _MACHO_MAGICS:
+        return "Mach-O"
+    if head == _ELF_MAGIC:
+        return "ELF"
+    return None
 
 
 def scan_payload_bytes(name: str, data: bytes, errors: list, where: str) -> None:
@@ -229,11 +266,15 @@ def parse_extra(spec: str) -> tuple:
 
 
 def collect_bundle(dist_dir: Path, bundle_dir: Path, version: str,
-                   targets: list, extras: list) -> Path:
+                   targets: list, extras: list,
+                   unified_ghc_bin: Path | None = None) -> Path:
     """Stage archives + extras into ``bundle_dir`` and bind them.
 
     Refuses a non-empty ``bundle_dir`` so a bundle never mixes runs.
-    Returns the manifest path.
+    ``unified_ghc_bin`` optionally stages the Goal 0037 single-binary
+    ``unified-ghc`` (see Note [Unified-ghc single binary]); a missing,
+    non-native, or zero-Python-violating source fails closed before
+    binding. Returns the manifest path.
     """
     if bundle_dir.exists() and any(bundle_dir.iterdir()):
         raise ValueError("error: --bundle-dir exists and is not empty: %s"
@@ -257,6 +298,27 @@ def collect_bundle(dist_dir: Path, bundle_dir: Path, version: str,
         shutil.copymode(src, dst)
         staged.append((dst.name, "archive", target, target))
     seen = {name for name, _, _, _ in staged}
+    # See Note [Unified-ghc single binary]: stage the single-binary
+    # compiler before extras so an ``--extra unified-ghc=...`` collides
+    # as a duplicate instead of shadowing the bound binary.
+    if unified_ghc_bin is not None:
+        src = Path(unified_ghc_bin)
+        if not src.is_file():
+            raise ValueError(
+                "error: --unified-ghc-bin missing file: %s" % src)
+        scan_payload_bytes(UNIFIED_GHC_NAME, src.read_bytes(), hygiene,
+                           "collect unified-ghc %s" % src.name)
+        if hygiene:
+            raise ValueError("error: %s" % "; ".join(hygiene))
+        if native_kind(src) is None:
+            raise ValueError(
+                "error: --unified-ghc-bin is not a native Mach-O/ELF "
+                "binary: %s" % src)
+        dst = bundle_dir / UNIFIED_GHC_NAME
+        shutil.copyfile(src, dst)
+        shutil.copymode(src, dst)
+        staged.append((dst.name, UNIFIED_GHC_KIND, "local", "local"))
+        seen.add(dst.name)
     for spec in extras:
         name, src = parse_extra(spec)
         if not src.is_file():
@@ -310,12 +372,25 @@ def collect_bundle(dist_dir: Path, bundle_dir: Path, version: str,
         "sha256": sha256_of(sums_path),
     })
     rows.sort(key=lambda row: row["relpath"])
+    # See Note [Unified-ghc single binary]: top-level binding mirroring
+    # the ``unified-ghc`` artifact row (null when none was staged).
+    unified_rows = [r for r in rows if r["relpath"] == UNIFIED_GHC_NAME]
+    unified_binding = None
+    if unified_rows:
+        row = unified_rows[0]
+        unified_binding = {
+            "relpath": row["relpath"],
+            "kind": row["kind"],
+            "size": row["size"],
+            "sha256": row["sha256"],
+        }
     manifest = {
         "format": MANIFEST_FORMAT,
         "version": version,
         # See Note [Bundle manifest self-exclusion]: the manifest binds
         # SHA256SUMS but never itself.
         "targets": sorted(targets),
+        "unified_ghc": unified_binding,
         "artifacts": rows,
     }
     manifest_path = bundle_dir / MANIFEST_NAME
@@ -591,7 +666,9 @@ def verify_smoke(bundle_dir: Path, manifest: dict, errors: list,
         return
     ran = 0
     for row in manifest.get("artifacts", []):
-        if row.get("kind") != "executable":
+        # See Note [Unified-ghc single binary]: the staged unified-ghc
+        # is smoke-run exactly like any other staged native executable.
+        if row.get("kind") not in ("executable", UNIFIED_GHC_KIND):
             continue
         relpath = row.get("relpath", "")
         path = bundle_dir / relpath
@@ -619,7 +696,103 @@ def verify_smoke(bundle_dir: Path, manifest: dict, errors: list,
         notes.append("smoke: no native executables staged (nothing to run)")
 
 
-def verify_bundle(bundle_dir: Path, version: str) -> tuple:
+def _declared_unified(manifest: dict) -> dict | None:
+    """Resolve the declared unified-ghc binding from a manifest.
+
+    Prefers the top-level ``unified_ghc`` key; falls back to an artifact
+    row of kind ``unified-ghc`` so hand-assembled manifests still bind.
+    See Note [Unified-ghc single binary].
+    """
+    declared = manifest.get("unified_ghc")
+    if isinstance(declared, dict) and declared.get("relpath"):
+        return declared
+    for row in manifest.get("artifacts", []):
+        if row.get("kind") == UNIFIED_GHC_KIND:
+            return {
+                "relpath": row.get("relpath", UNIFIED_GHC_NAME),
+                "kind": UNIFIED_GHC_KIND,
+                "size": row.get("size"),
+                "sha256": row.get("sha256"),
+            }
+    return None
+
+
+def verify_unified_ghc(bundle_dir: Path, manifest: dict,
+                       unified_ghc_bin: Path | None, errors: list,
+                       notes: list) -> None:
+    """Verify the staged Goal 0037 ``unified-ghc`` binary (INV-QUAL-002).
+
+    Re-checks native Mach-O/ELF magic on the staged bytes, runs
+    ``llvm-readobj --file-headers`` when available (Mach-O binaries are
+    additionally covered by the ``codesign`` leg), and -- when
+    ``unified_ghc_bin`` is given -- requires that source to exist, be
+    native and zero-Python clean, and digest-match the staged binary.
+    See Note [Unified-ghc single binary].
+    """
+    if manifest is None:
+        return
+    declared = _declared_unified(manifest)
+    if declared is None:
+        if unified_ghc_bin is not None:
+            errors.append(
+                "unified-ghc: --unified-ghc-bin given but bundle "
+                "manifest declares no unified-ghc")
+        else:
+            notes.append("unified-ghc: none declared in bundle manifest")
+        return
+    relpath = declared.get("relpath", UNIFIED_GHC_NAME)
+    staged = bundle_dir / relpath
+    if not staged.is_file():
+        errors.append("unified-ghc: staged binary missing: %s" % relpath)
+        return
+    kind = native_kind(staged)
+    if kind is None:
+        errors.append(
+            "unified-ghc: staged binary is not a native Mach-O/ELF "
+            "binary: %s" % relpath)
+        return
+    notes.append("unified-ghc: staged %s binary %s (%d bytes)"
+                 % (kind, relpath, staged.stat().st_size))
+    if declared.get("size") is not None \
+            and declared["size"] != staged.stat().st_size:
+        errors.append("unified-ghc: size mismatch: %s" % relpath)
+    if declared.get("sha256") is not None \
+            and declared["sha256"] != sha256_of(staged):
+        errors.append("unified-ghc: digest mismatch: %s" % relpath)
+    readobj = shutil.which("llvm-readobj")
+    if readobj is None:
+        notes.append("unified-ghc: llvm-readobj not on PATH "
+                     "(magic-only header check)")
+    elif _run([readobj, "--file-headers", str(staged)], errors,
+              "unified-ghc llvm-readobj %s" % relpath, VERIFY_TIMEOUT):
+        notes.append("unified-ghc: llvm-readobj accepted %s headers"
+                     % relpath)
+    if unified_ghc_bin is not None:
+        source = Path(unified_ghc_bin)
+        if not source.is_file():
+            errors.append(
+                "unified-ghc: --unified-ghc-bin missing file: %s" % source)
+            return
+        source_errors: list = []
+        scan_payload_bytes(UNIFIED_GHC_NAME, source.read_bytes(),
+                           source_errors, "unified-ghc --unified-ghc-bin")
+        errors.extend(source_errors)
+        if native_kind(source) is None:
+            errors.append(
+                "unified-ghc: --unified-ghc-bin is not a native "
+                "Mach-O/ELF binary: %s" % source)
+            return
+        if sha256_of(source) != sha256_of(staged):
+            errors.append(
+                "unified-ghc: --unified-ghc-bin digest mismatch with "
+                "staged unified-ghc: %s" % relpath)
+        else:
+            notes.append(
+                "unified-ghc: --unified-ghc-bin matches staged binary")
+
+
+def verify_bundle(bundle_dir: Path, version: str,
+                  unified_ghc_bin: Path | None = None) -> tuple:
     """Audit a bundle directory; return ``(errors, notes)``."""
     errors: list = []
     notes: list = []
@@ -630,6 +803,8 @@ def verify_bundle(bundle_dir: Path, version: str) -> tuple:
     verify_hygiene(bundle_dir, manifest, errors, notes)
     verify_archives(bundle_dir, manifest, errors, notes)
     verify_native_headers(bundle_dir, manifest, errors, notes)
+    verify_unified_ghc(bundle_dir, manifest, unified_ghc_bin,
+                       errors, notes)
     verify_codesign(bundle_dir, manifest, errors, notes)
     verify_smoke(bundle_dir, manifest, errors, notes)
     return errors, notes
@@ -690,6 +865,10 @@ def parse_args(argv=None):
     parser.add_argument("--targets", nargs="*", default=list(TARGETS),
                         choices=list(TARGETS))
     parser.add_argument("--extra", action="append", default=[])
+    parser.add_argument("--unified-ghc-bin", default=None,
+                        help="Goal 0037 single-binary unified-ghc: stage "
+                             "it at --collect; require digest agreement "
+                             "with the staged binary at --verify")
     parser.add_argument("--receipt", default=None,
                         help="write a live JSON verification receipt here")
     return parser.parse_args(argv)
@@ -718,7 +897,8 @@ def main(argv=None) -> int:
             extras = list(args.extra or [])
             manifest_path = collect_bundle(
                 Path(args.dist_dir), bundle_dir, args.version,
-                list(args.targets), extras)
+                list(args.targets), extras,
+                Path(args.unified_ghc_bin) if args.unified_ghc_bin else None)
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 2
@@ -729,7 +909,9 @@ def main(argv=None) -> int:
                           manifest, [], ["collect: %s" % manifest_path])
             print("receipt: %s" % args.receipt)
         return 0
-    errors, notes = verify_bundle(bundle_dir, args.version)
+    errors, notes = verify_bundle(
+        bundle_dir, args.version,
+        Path(args.unified_ghc_bin) if args.unified_ghc_bin else None)
     manifest = None
     if args.receipt:
         manifest = verify_manifest(bundle_dir, args.version, [], [])
