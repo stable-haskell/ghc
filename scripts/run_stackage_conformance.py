@@ -16,8 +16,11 @@ Thin, honest orchestration around the pure-Haskell
   the foundation report suite.
 
 Heavy builds and JVM legs run on the remote campaign host
-(``aarch64-darwin-3.lan``) via ``scripts/remote_ssh.sh``; this script
-never builds locally.
+(``aarch64-darwin-3.lan`` by default, ``x86_64-linux-9`` for the Linux
+L0 campaign) via ``scripts/remote_ssh.sh`` (``BatchMode=yes``); this
+script never builds locally. Pass ``--remote-host`` to select the
+campaign host; Linux hosts resolve ``x86_64-linux`` Nix store and
+``stable-ghc-ng-9.14`` compiler paths (see :func:`host_os_arch`).
 """
 from __future__ import annotations
 
@@ -36,6 +39,121 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SNAPSHOT = ROOT / "nix" / "stackage-914-snapshot.json"
 REMOTE_HOST = "aarch64-darwin-3.lan"
 REMOTE_WORK = "/private/tmp/jvm-ghc-wo-exp3-stackage"
+
+# Note [x86_64-linux-9 campaign host]: the Linux L0 campaign runs on
+# the Hetzner NixOS builder (canonical alias ``x86_64-linux-9``, short
+# form ``linux-9``), reached via ``scripts/remote_ssh.sh`` exactly like
+# the Darwin Macs (``BatchMode=yes`` keepalives enforced there; the
+# alias rewrite to the builder SSH target lives in
+# ``scripts/remote_ssh.py``). ``REMOTE_HOST`` stays the default so
+# existing Darwin invocations are byte-identical.
+LINUX_REMOTE_HOST = "x86_64-linux-9"
+LINUX_REMOTE_SHORT_ALIAS = "linux-9"
+DARWIN_REMOTE_HOSTS = frozenset({
+    "aarch64-darwin-3.lan",
+    "aarch64-darwin-4.lan",
+    "aarch64-darwin-5.lan",
+})
+SUPPORTED_REMOTE_HOSTS = frozenset(
+    {REMOTE_HOST, LINUX_REMOTE_HOST, LINUX_REMOTE_SHORT_ALIAS}
+    | DARWIN_REMOTE_HOSTS
+)
+
+#: Scratch root for the Linux L0 campaign (cf. remote_preflight, which
+#: probes ``/build`` on linux-9 and ``/tmp`` on the Darwin Macs).
+LINUX_REMOTE_WORK = "/build/jvm-ghc-stackage"
+
+
+def normalize_remote_host(host: str | None) -> str:
+    """Canonical campaign host for ``--remote-host`` (fail closed).
+
+    ``None`` means the default campaign host; ``linux-9`` normalizes
+    to ``x86_64-linux-9`` (cf. ``remote_ssh.normalize_host_alias``).
+    Anything outside ``SUPPORTED_REMOTE_HOSTS`` raises ``ValueError``
+    so a typo never silently targets the wrong machine.
+    """
+    if host is None:
+        return REMOTE_HOST
+    name = str(host).strip()
+    if not name:
+        return REMOTE_HOST
+    if name == LINUX_REMOTE_SHORT_ALIAS:
+        return LINUX_REMOTE_HOST
+    if name in SUPPORTED_REMOTE_HOSTS:
+        return name
+    raise ValueError(
+        "unknown --remote-host %r, want one of %s"
+        % (host, ", ".join(sorted(SUPPORTED_REMOTE_HOSTS)))
+    )
+
+
+def is_linux_host(host: str) -> bool:
+    """True when *host* is the Linux builder (after alias normalization)."""
+    return normalize_remote_host(host) == LINUX_REMOTE_HOST
+
+
+def host_os_arch(host: str) -> str:
+    """``<arch>-<os>`` tag driving store/compiler path resolution.
+
+    ``x86_64-linux`` on the Linux builder, ``aarch64-darwin`` on the
+    Macs — the same vocabulary ``remote_preflight`` reports as
+    ``os_arch``. Pure function; no host is contacted.
+    """
+    return "x86_64-linux" if is_linux_host(host) else "aarch64-darwin"
+
+
+def default_remote_work(host: str) -> str:
+    """Campaign scratch root for *host* (``/build`` on Linux, ``/tmp`` Mac)."""
+    if is_linux_host(host):
+        return LINUX_REMOTE_WORK
+    return REMOTE_WORK
+
+
+def remote_nix_store_root(host: str) -> str:
+    """Nix store root on *host* (``/nix/store`` on both families).
+
+    Arch-aware hook: Linux L0 builds consume the ``x86_64-linux`` Nix
+    store while Darwin builds consume the ``aarch64-darwin`` store, so
+    callers must resolve per-host rather than hardcoding one family.
+    """
+    _ = host
+    return "/nix/store"
+
+
+def remote_toolchain_candidates(host: str, prog: str) -> list[str]:
+    """Absolute candidate paths for toolchain program *prog* on *host*.
+
+    Probed in order by the caller; the first existing entry wins and a
+    missing toolchain stays honestly ``PENDING``/``MISSING_SDIST``
+    (never invented). Linux builders resolve through the standard
+    NixOS profile paths (``stable-ghc-ng-9.14`` included) before
+    ``PATH``; Darwin keeps the historical ``PATH`` lookup unchanged.
+    """
+    name = str(prog).strip()
+    if not name:
+        return []
+    if "/" in name:
+        return [name]
+    if is_linux_host(host):
+        return [
+            "/run/current-system/sw/bin/" + name,
+            os.path.expanduser("~/.nix-profile/bin/" + name),
+            name,
+        ]
+    return [name]
+
+
+def remote_ssh_argv(host: str, *remote_cmd: str) -> list[str]:
+    """argv reaching *host* via ``scripts/remote_ssh.sh``.
+
+    The wrapper enforces ``BatchMode=yes`` plus keepalive/timeout
+    discipline; callers must pass the canonical host (never a raw IP).
+    """
+    return [
+        str(ROOT / "scripts" / "remote_ssh.sh"),
+        normalize_remote_host(host),
+        *remote_cmd,
+    ]
 
 # Wave 4 differential test-suite taxonomy. The Haskell runner
 # (``stackage-diff-triage``) and every dashboard match on these exact
@@ -492,6 +610,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="directory of already-fetched tarballs")
 
     r = sub.add_parser("run-all", help="run the campaign binary")
+    r.add_argument("--remote-host", default=REMOTE_HOST,
+                   help="campaign host: aarch64-darwin-{3,4,5}.lan (default: "
+                   "%s), x86_64-linux-9 (or linux-9) for the Linux L0 "
+                   "campaign" % REMOTE_HOST)
     r.add_argument("--binary", type=Path, required=True)
     r.add_argument("--snapshot", type=Path, default=DEFAULT_SNAPSHOT)
     r.add_argument("--sdists", type=Path, required=True)
@@ -509,6 +631,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--report-dir", type=Path, required=True)
 
     d = sub.add_parser("diff-triage", help="run one seeded differential suite")
+    d.add_argument("--remote-host", default=REMOTE_HOST,
+                   help="campaign host (default: %s); x86_64-linux-9 "
+                   "(or linux-9) for the Linux L0 campaign" % REMOTE_HOST)
     d.add_argument("--binary", type=Path, required=True)
     d.add_argument("--native-bin", type=Path, required=True)
     d.add_argument("--target-bin", type=Path, required=True)
@@ -532,6 +657,15 @@ def main(argv: list[str] | None = None) -> int:
             print("missing-sdist:" + name)
         return 0
     if args.command == "run-all":
+        try:
+            remote_host = normalize_remote_host(args.remote_host)
+        except ValueError as exc:
+            print("error: %s" % exc, file=sys.stderr)
+            return 2
+        print("remote: host=%s arch=%s work=%s store=%s" % (
+            remote_host, host_os_arch(remote_host),
+            default_remote_work(remote_host),
+            remote_nix_store_root(remote_host)))
         tiers = [t for t in args.tiers.replace(",", " ").split() if t]
         return run_all(args.binary, args.snapshot, args.sdists, args.work,
                        args.report_dir, args.cabal_dir, tiers, args.timeout)
@@ -546,6 +680,15 @@ def main(argv: list[str] | None = None) -> int:
             print(problem)
         return 1 if problems else 0
     if args.command == "diff-triage":
+        try:
+            remote_host = normalize_remote_host(args.remote_host)
+        except ValueError as exc:
+            print("error: %s" % exc, file=sys.stderr)
+            return 2
+        print("remote: host=%s arch=%s work=%s store=%s" % (
+            remote_host, host_os_arch(remote_host),
+            default_remote_work(remote_host),
+            remote_nix_store_root(remote_host)))
         code = run_diff_triage(args.binary, args.native_bin,
                                args.target_bin, args.package, args.suite,
                                args.work, args.report_dir, args.seed,

@@ -28,6 +28,10 @@ Usage::
         --out docs/reports/stackage-matrix-runs.json
     python3 scripts/run_stackage_matrix.py --all --dry-run
     python3 scripts/run_stackage_matrix.py --wave 0 --list-packages
+    python3 scripts/run_stackage_matrix.py --layer L0 --all --dry-run \\
+        --remote-host x86_64-linux-9
+    python3 scripts/run_stackage_matrix.py --wave 0 --list-packages \\
+        --remote-host x86_64-linux-9
 
 Note [Probe-kernel build semantics]:
   A matrix cell compiles and runs a small deterministic per-package probe
@@ -80,6 +84,197 @@ except ImportError:
 REPO = Path(__file__).resolve().parents[1]
 CONFORMANCE_REL = Path("docs/reports/stackage-914-conformance.json")
 DEFAULT_OUT_REL = Path("docs/reports/stackage-matrix-runs.json")
+
+# Note [x86_64-linux-9 campaign host]: the Linux L0 campaign (wave 0 /
+# all 71 Stackage packages) runs on the Hetzner NixOS builder
+# (canonical alias ``x86_64-linux-9``, short form ``linux-9``), reached
+# via ``scripts/remote_ssh.sh`` exactly like the Darwin Macs
+# (``BatchMode=yes`` keepalives enforced there; the alias rewrite to
+# the builder SSH target lives in ``scripts/remote_ssh.py``). ``None``
+# means local execution wherever the driver runs. Linux hosts resolve
+# ``x86_64-linux`` Nix store and ``stable-ghc-ng-9.14`` compiler paths
+# (see :func:`host_os_arch`); real upstream sdist builds plus
+# ``exitcode-stdio-1.0`` tests run there with honest
+# ``PENDING``/``BLOCKED``/``MISSING_SDIST`` for anything absent (never
+# faked ``PASS``).
+LINUX_REMOTE_HOST = "x86_64-linux-9"
+LINUX_REMOTE_SHORT_ALIAS = "linux-9"
+DARWIN_REMOTE_HOSTS = frozenset({
+    "aarch64-darwin-3.lan",
+    "aarch64-darwin-4.lan",
+    "aarch64-darwin-5.lan",
+})
+SUPPORTED_REMOTE_HOSTS = frozenset(
+    {LINUX_REMOTE_HOST, LINUX_REMOTE_SHORT_ALIAS}
+    | DARWIN_REMOTE_HOSTS
+)
+
+#: Scratch root for the Linux L0 campaign (cf. remote_preflight, which
+#: probes ``/build`` on linux-9 and ``/tmp`` on the Darwin Macs).
+LINUX_REMOTE_WORK = "/build/jvm-ghc-stackage"
+#: Historical Darwin campaign scratch root (cf.
+#: ``run_stackage_conformance.REMOTE_WORK``).
+DARWIN_REMOTE_WORK = "/private/tmp/jvm-ghc-wo-exp3-stackage"
+
+
+def normalize_remote_host(host: str | None) -> str | None:
+    """Canonical ``--remote-host`` (fail closed; ``None`` stays local).
+
+    ``linux-9`` normalizes to ``x86_64-linux-9`` (cf.
+    ``remote_ssh.normalize_host_alias``). Anything outside
+    ``SUPPORTED_REMOTE_HOSTS`` raises ``ValueError`` so a typo never
+    silently targets the wrong machine.
+    """
+    if host is None:
+        return None
+    name = str(host).strip()
+    if not name:
+        return None
+    if name == LINUX_REMOTE_SHORT_ALIAS:
+        return LINUX_REMOTE_HOST
+    if name in SUPPORTED_REMOTE_HOSTS:
+        return name
+    raise ValueError(
+        "unknown --remote-host %r, want one of %s"
+        % (host, ", ".join(sorted(SUPPORTED_REMOTE_HOSTS)))
+    )
+
+
+def is_linux_host(host: str | None) -> bool:
+    """True when *host* is the Linux builder (after alias normalization)."""
+    return normalize_remote_host(host) == LINUX_REMOTE_HOST
+
+
+def local_os_arch() -> str:
+    """``<arch>-<os>`` of the machine executing this driver.
+
+    Normalizes ``arm64`` to ``aarch64`` so local Macs compare equal to
+    ``aarch64-darwin`` campaign hosts; pure function of the platform.
+    """
+    import platform as _platform
+
+    machine = _platform.machine().lower()
+    machine = {"arm64": "aarch64"}.get(machine, machine)
+    system = {"darwin": "darwin", "linux": "linux"}.get(
+        sys.platform, sys.platform
+    )
+    return "%s-%s" % (machine, system)
+
+
+def host_os_arch(host: str | None) -> str:
+    """``<arch>-<os>`` tag driving store/compiler path resolution.
+
+    ``x86_64-linux`` on the Linux builder, ``aarch64-darwin`` on the
+    Macs — the same vocabulary ``remote_preflight`` reports as
+    ``os_arch`` — and the local machine's arch when *host* is
+    ``None``. Pure function; no host is contacted.
+    """
+    if host is None:
+        return local_os_arch()
+    return "x86_64-linux" if is_linux_host(host) else "aarch64-darwin"
+
+
+def default_remote_work(host: str | None) -> str | None:
+    """Campaign scratch root for *host* (``None`` means local scratch).
+
+    ``/build`` on the Linux builder, the historical ``/private/tmp``
+    root on the Darwin Macs.
+    """
+    if host is None:
+        return None
+    if is_linux_host(host):
+        return LINUX_REMOTE_WORK
+    return DARWIN_REMOTE_WORK
+
+
+def remote_nix_store_root(host: str | None) -> str:
+    """Nix store root for *host* (``/nix/store`` on every family).
+
+    Arch-aware hook: Linux L0 builds consume the ``x86_64-linux`` Nix
+    store while Darwin builds consume the ``aarch64-darwin`` store, so
+    callers must resolve per-host rather than hardcoding one family.
+    """
+    _ = host
+    return "/nix/store"
+
+
+def remote_toolchain_candidates(
+    host: str | None, prog: str
+) -> list[str]:
+    """Absolute candidate paths for toolchain program *prog* for *host*.
+
+    Probed in order by the caller; the first existing entry wins and a
+    missing toolchain stays honestly ``PENDING`` (never invented).
+    Linux builders resolve through the standard NixOS profile paths
+    (``stable-ghc-ng-9.14`` included) before ``PATH``; local/Darwin
+    keeps the historical ``PATH`` lookup unchanged.
+    """
+    name = str(prog).strip()
+    if not name:
+        return []
+    if "/" in name:
+        return [name]
+    if is_linux_host(host):
+        return [
+            "/run/current-system/sw/bin/" + name,
+            os.path.expanduser("~/.nix-profile/bin/" + name),
+            name,
+        ]
+    return [name]
+
+
+def remote_ssh_argv(host: str, *remote_cmd: str) -> list[str]:
+    """argv reaching *host* via ``scripts/remote_ssh.sh``.
+
+    The wrapper enforces ``BatchMode=yes`` plus keepalive/timeout
+    discipline; callers must pass the canonical host (never a raw IP).
+    """
+    resolved = normalize_remote_host(host)
+    assert resolved is not None  # fail closed: a host is required here
+    return [
+        str(REPO / "scripts" / "remote_ssh.sh"),
+        resolved,
+        *remote_cmd,
+    ]
+
+
+def remote_driver_command(host: str, argv: list[str]) -> list[str]:
+    """Re-run-this-driver command for *host* via ``remote_ssh.sh``.
+
+    Forwards the L0 selection flags (``--wave``/``--packages``/``--all``,
+    ``--shard``, ``--jobs``, ``--timeout``, ``--out``, ``--variant``,
+    ``--layer``) so an operator on the wrong machine gets the exact
+    copy-pasteable remote invocation instead of misattributed local
+    results. Pure argv construction; nothing is executed.
+    """
+    forward = {"--wave", "--packages", "--all", "--shard", "--jobs",
+               "--timeout", "--out", "--variant", "--layer",
+               "--dry-run", "--check", "--list-packages"}
+    flag_only = {"--all", "--dry-run", "--check", "--list-packages"}
+    forwarded: list[str] = []
+    skip_next = False
+    for i, token in enumerate(argv):
+        if skip_next:
+            skip_next = False
+            continue
+        if token.startswith("--") and "=" in token:
+            key = token.split("=", 1)[0]
+            if key in forward:
+                forwarded.append(token)
+            continue
+        if token in forward:
+            forwarded.append(token)
+            if token not in flag_only:
+                if i + 1 < len(argv) and not argv[i + 1].startswith("--"):
+                    forwarded.append(argv[i + 1])
+                    skip_next = True
+            continue
+    return [
+        *remote_ssh_argv(host),
+        "python3",
+        "scripts/run_stackage_matrix.py",
+        *forwarded,
+    ]
 
 # Note [B3 matrix single-pass variant probes]: ``parse_variants`` and
 # ``select_packages`` probed the canonical ``VARIANT_ORDER`` tuple
@@ -1358,6 +1553,15 @@ def main(argv: list[str] | None = None) -> int:
                     "VARIANT_ORDER key or a,b (default: all variants). "
                     "Results merge additively into --out so existing "
                     "executed cells are never overwritten.")
+    ap.add_argument("--remote-host", default=None,
+                    help="campaign host for the L0 run: "
+                    "x86_64-linux-9 (or linux-9) for the Linux L0 "
+                    "campaign, aarch64-darwin-{3,4,5}.lan for Darwin "
+                    "(default: local execution). Selection modes "
+                    "(--dry-run/--list-packages/--check) resolve "
+                    "Linux store/compiler paths without executing; "
+                    "execution on a mismatched host fails closed with "
+                    "the exact remote_ssh.sh command to run instead.")
     args = ap.parse_args(argv)
 
     repo = REPO
@@ -1367,6 +1571,12 @@ def main(argv: list[str] | None = None) -> int:
         print(str(exc), file=sys.stderr)
         return 2
     layer = parse_layer(args.layer)
+    try:
+        remote_host = normalize_remote_host(args.remote_host)
+    except ValueError as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return 2
+    remote_arch = host_os_arch(remote_host)
 
     if args.check:
         # Preflight gate: no cell executes here. With no selector flags
@@ -1400,6 +1610,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"check: toolchain missing, cells stay PENDING here "
               f"({len(missing)}): "
               f"{', '.join(missing) if missing else 'none'}")
+        print(f"check: remote target: {remote_host or 'local'} "
+              f"({remote_arch})")
+        if remote_host is not None:
+            print(f"check: remote work: {default_remote_work(remote_host)} "
+                  f"store: {remote_nix_store_root(remote_host)}")
         if problems:
             print("stackage-matrix --check FAILED:")
             for problem in problems:
@@ -1442,6 +1657,8 @@ def main(argv: list[str] | None = None) -> int:
             "variants": variants,
             "cells": cells,
             "summary": summary,
+            "remote_host": remote_host,
+            "remote_arch": remote_arch,
         }
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -1469,9 +1686,11 @@ def main(argv: list[str] | None = None) -> int:
                   f"{pkg['profile']}\t{pkg.get('layer', 'L0')}")
         if args.dry_run:
             label = f"shard {shard_label}" if shard_label else "unsharded"
+            suffix = (f", remote={remote_host} ({remote_arch})"
+                      if remote_host is not None else "")
             print(f"dry-run: {len(selected)} packages x {len(variants)} "
                   f"variants = {len(selected) * len(variants)} cells "
-                  f"({label}, {layer_label}, jobs={args.jobs})")
+                  f"({label}, {layer_label}, jobs={args.jobs}{suffix})")
         return 0
 
     if args.jobs < 1:
@@ -1481,8 +1700,30 @@ def main(argv: list[str] | None = None) -> int:
         print("error: --timeout must be > 0", file=sys.stderr)
         return 2
 
+    # Note [Remote-host execution gate]: cells execute in-process
+    # wherever this driver runs, and per-cell provenance records the
+    # executing host. Executing here for a *different* arch family
+    # would misattribute results to the remote host (INV-TEST-002), so
+    # a mismatched --remote-host fails closed with the exact
+    # copy-pasteable remote_ssh.sh command instead. Run this driver on
+    # the target (or a same-arch machine) with the same --remote-host
+    # to execute the Linux L0 campaign there.
+    here = local_os_arch()
+    if remote_host is not None and remote_arch != here:
+        print(f"error: --remote-host {remote_host} targets {remote_arch}, "
+              f"but this driver runs on {here}; refusing to execute "
+              "here to avoid misattributed provenance",
+              file=sys.stderr)
+        cmd = remote_driver_command(
+            remote_host, list(argv) if argv is not None else sys.argv[1:])
+        print("run on the target instead:", file=sys.stderr)
+        print("  " + " ".join(cmd), file=sys.stderr)
+        return 2
+
     doc = run_shard(selected, variants, timeout=args.timeout, jobs=args.jobs,
                     shard_label=shard_label)
+    doc["remote_host"] = remote_host
+    doc["remote_arch"] = remote_arch
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     if out.is_file():
@@ -1502,6 +1743,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: existing --out {out} is not a matrix doc "
                   f"({exc}); refusing to overwrite", file=sys.stderr)
             return 2
+        doc["remote_host"] = remote_host
+        doc["remote_arch"] = remote_arch
     out.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n",
                    encoding="utf-8")
     counts = doc["summary"]["status_counts"]
