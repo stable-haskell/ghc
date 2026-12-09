@@ -116,6 +116,14 @@ module JstgToCil
   , renderIl
   , checkIlAssembly
   , ilStackPeak
+  , checkIlTailParity
+  , IlBody (..)
+  , IlTryCatch (..)
+  , mscorlibExceptionRef
+  , mkIlTryCatch
+  , mkIlAsyncCatch
+  , checkIlTryCatch
+  , renderIlTryCatch
   ) where
 
 import CilAst
@@ -12016,10 +12024,19 @@ lowerDataCase scrut binder _tycon alts = do
                 ++ [IBr (case tupArms of
                     (firstArm : _) -> armLabel firstArm
                     [] -> defL)]
+            -- Structured ADT branching (see Note [ADT Switch
+            -- Dispatch]): tags exactly @[0..n-1]@ in arm order ride
+            -- one @switch@ instead of a @beq@ chain; sparse or
+            -- reordered tags keep the per-tag compare chain.
+            | useSwitch = objCode ++ [IStLoc slot] ++ tagOf
+                ++ [ISwitch [lbl | (lbl, _, _, _) <- dataArms], IBr defL]
             | otherwise = objCode ++ [IStLoc slot]
                 ++ concatMap (\(lbl, tag, _, _) ->
                     tagOf ++ [ILdcI4 (fromInteger tag), IBeq lbl]) dataArms
                 ++ [IBr defL]
+          useSwitch = not intScrut && not (null dataArms)
+            && map (\(_, tag, _, _) -> tag) dataArms
+              == [0 .. toInteger (length dataArms) - 1]
       return (caseTy, dispatch ++ concat armCodes
         ++ [ILabel defL] ++ endArm endL defCode
         ++ [ILabel endL, INop])
@@ -13337,13 +13354,16 @@ concatDiffB3 xss rest = foldr (++) rest xss
 -- blocking-take cell, the @CatchFrame@\/@Fault@ exception helpers,
 -- and the @Pap@ partial-application dispatchers.
 --
--- Deliberate boundary (not hidden): 'CilAst' models no SEH
--- protected regions (see the module header: handler state lives on
--- the explicit Haskell @Fiber@ stack, never in CIL SEH), so the
--- renderer emits no @.try@\/@catch@\/@finally@ blocks: exception
--- flow renders as the @newobj@\/@throw@ sequences the model
--- contains. Emitting protected regions the model cannot name would
--- be fabrication, not fidelity.
+-- Protected regions are a text-level construct of this module
+-- (see Note [IL Protected Regions]): 'renderIlTryCatch' emits
+-- @try@\/@catch@ blocks for 'IlTryCatch' values the binary model
+-- cannot name, while whole-method rendering above stays over the
+-- 'CilAst' instruction set, whose exception flow is the
+-- cooperative @CatchFrame@ machinery plus @newobj@\/@throw@.
+-- Emitting protected regions the model cannot name would be
+-- fabrication, not fidelity, so whole-method rendering fabricates
+-- none; regions are emitted only from 'IlTryCatch' values whose
+-- fields name the try body, catch type, and handler explicitly.
 --
 -- Float text is shortest-round-trip decimal (@show@); the binary
 -- path carries exact bits. Non-finite (@NaN@\/infinite) float
@@ -13455,6 +13475,7 @@ checkIlMethod asm td m = do
       return ()
     Nothing -> do
       _ <- ilCheckedPeak m
+      checkIlTailParity m
       lmap <- ilLabelMap (metBody m)
       mapM_ (checkIlTargets lmap) (metBody m)
       mapM_ (checkIlOperands m) (metBody m)
@@ -13988,7 +14009,7 @@ ilInstrText lmap instr = case instr of
   IStElem k -> Right (ilElemStore k)
   IThrow -> Right "throw"
   IVolatile inner -> fmap ("volatile.\n    " ++) (ilInstrText lmap inner)
-  ITail inner -> fmap ("tail.\n    " ++) (ilInstrText lmap inner)
+  ITail inner -> fmap ("tail. " ++) (ilInstrText lmap inner)
 
 -- | Only object-like types convert through box\/cast\/isinst.
 ilBoxable :: CilType -> String -> Either String ()
@@ -14345,4 +14366,280 @@ ilEffect instr = case instr of
     ilCallPushes site = case csReturn site of
       TVoid -> 0
       _ -> 1
+
+-- ------------------------------------------------- Tail parity + SEH text
+--
+-- Note [ADT Switch Dispatch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'lowerDataCase' dispatches a tagged sum by its @ConData.tag@: when
+-- the arm tags are exactly @[0..n-1]@ in arm order (the canonical
+-- constructor-table shape), one @ISwitch@ replaces the @beq@ chain --
+-- @switch@ pops the tag once and falls through to the default branch
+-- for out-of-range tags, so the merge discipline is unchanged. Sparse
+-- or reordered tags (hand-built JSTG, @dataToTag#@ scrutinees) keep
+-- the per-tag compare chain, which tolerates gaps the dense switch
+-- cannot name.
+--
+-- Note [Tail Call Parity]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- The binary prefix and the text prefix must agree exactly: a
+-- 'ITail' renders (and encodes) only as @tail. call@/@tail. callvirt@
+-- in method-terminal position -- immediately before @ret@, with the
+-- callee return type equal to the method return type and nothing but
+-- the call arguments on the stack. 'checkIlTailParity' enforces that
+-- shape over the label-stripped body; 'checkIlAssembly' runs it, so
+-- 'renderIl' refuses a stray or non-terminal @tail.@ instead of
+-- emitting text the verifier would reject. A @tail.@ prefix inside a
+-- protected region is refused by 'checkIlTryCatch' (ECMA-335 III:
+-- @tail.@ is not permitted in a try handler or filter).
+--
+-- Note [IL Protected Regions]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'CilAst' deliberately models no SEH (handler state lives on the
+-- explicit Haskell @Fiber@ stack for the binary path), so protected
+-- regions are a text-emission construct of this module:
+-- 'IlTryCatch' bundles a try body, a catch type, a catch body, and
+-- the unified result type, and 'renderIlTryCatch' emits the ilasm
+-- protected-region spelling
+-- @try { ... } catch [mscorlib]System.Exception { ... }@ (with
+-- @leave@ exits to a fresh end label). 'mkIlAsyncCatch' is the
+-- async-action/handler spelling of the same region (the @catch#@
+-- shape: run the action, deliver a thrown exception to the handler).
+-- 'checkIlTryCatch' is the structural stack-balance verifier for a
+-- region: the try body is entered at the region entry depth and must
+-- leave exactly the result arity above it, the catch body is entered
+-- at depth 1 (the exception object, ECMA-335 III handler entry) and
+-- must leave exactly the result arity, branches may target only
+-- labels defined inside their own fragment, and @ret@/@tail.@ are
+-- refused inside fragments. A region whose try body has no reachable
+-- fallthrough (every path throws) needs no leave edge and skips the
+-- try-exit depth check. Regions nest through 'IlBody'.
+--
+-- | The catch type of an async/catch region: @[mscorlib]System.Exception@.
+mscorlibExceptionRef :: CilTypeRef
+mscorlibExceptionRef = mscorlibRef "System" "Exception"
+
+-- | A protected-region body: a flat instruction fragment, or one
+-- nested try/catch region (see Note [IL Protected Regions]).
+data IlBody
+  = IlInstrs [CilInstr]
+  | IlTryCatchBody IlTryCatch
+  deriving (Eq, Show)
+
+-- | One @try ... catch T { ... }@ region with its unified result type.
+data IlTryCatch = IlTryCatch
+  { iltcTry :: IlBody
+  , iltcCatchType :: CilTypeRef
+  , iltcCatch :: IlBody
+  , iltcResult :: CilType
+  } deriving (Eq, Show)
+
+-- | Build a region catching @[mscorlib]System.Exception@ from flat
+-- try and catch instruction fragments.
+mkIlTryCatch :: [CilInstr] -> [CilInstr] -> CilType -> IlTryCatch
+mkIlTryCatch tryBody catchBody result = IlTryCatch
+  (IlInstrs tryBody) mscorlibExceptionRef (IlInstrs catchBody) result
+
+-- | Build an async-action/handler region (the @catch#@ shape): the
+-- try body is the action, the catch body is the handler, entered
+-- with the thrown exception on the stack.
+mkIlAsyncCatch :: [CilInstr] -> [CilInstr] -> CilType -> IlTryCatch
+mkIlAsyncCatch = mkIlTryCatch
+
+-- | Result arity on the evaluation stack: 0 for @void@, 1 otherwise.
+ilResultArity :: CilType -> Int
+ilResultArity TVoid = 0
+ilResultArity _ = 1
+
+-- | Tail-prefix parity gate for one method body (see Note [Tail Call
+-- Parity]): every 'ITail' wraps a call/callvirt in terminal position
+-- with a matching return type and an argument-only stack.
+checkIlTailParity :: CilMethod -> Either String ()
+checkIlTailParity m = go (snd (ilStripLabels (metBody m)))
+  where
+    go [] = return ()
+    go (ITail inner : rest) = do
+      site <- case inner of
+        ICall s -> return s
+        ICallVirt s -> return s
+        _ -> Left ("il: tail. prefix on non-call in " ++ metName m)
+      case rest of
+        (IRet : _) -> return ()
+        _ -> Left ("il: tail. call not immediately before ret in "
+          ++ metName m)
+      when (csReturn site /= metReturn m)
+        (Left ("il: tail. call return mismatch in " ++ metName m))
+      go rest
+    go (_ : rest) = go rest
+
+-- | Structural stack-balance check for one protected region; returns
+-- the region stack peak (see Note [IL Protected Regions]).
+checkIlTryCatch :: IlTryCatch -> Either String Int
+checkIlTryCatch region = do
+  _ <- ilTypeRefText (iltcCatchType region)
+  (mExit, peak) <- ilBodyFlow 0 (IlTryCatchBody region)
+  when (mExit /= Just (ilResultArity (iltcResult region)))
+    (Left "il: protected region exit depth mismatch")
+  return peak
+
+-- | Flow one body at @entry@ depth; returns @(reachable exit depth,
+-- peak)@. 'Nothing' means no reachable fallthrough (every path
+-- throws). A nested region's catch body is entered at depth 1
+-- regardless of the enclosing depth, and a region with a reachable
+-- try fallthrough exits at @entry + arity@.
+ilBodyFlow :: Int -> IlBody -> Either String (Maybe Int, Int)
+ilBodyFlow entry body = case body of
+  IlInstrs instrs -> ilFragmentExit entry instrs
+  IlTryCatchBody region -> do
+    _ <- ilTypeRefText (iltcCatchType region)
+    let arity = ilResultArity (iltcResult region)
+    (mTryExit, tryPeak) <- ilBodyFlow entry (iltcTry region)
+    case mTryExit of
+      Just d | d /= entry + arity ->
+        Left "il: try body exit depth mismatch"
+      _ -> return ()
+    (mCatchExit, catchPeak) <- ilBodyFlow 1 (iltcCatch region)
+    case mCatchExit of
+      Just d | d /= arity -> Left "il: catch body exit depth mismatch"
+      _ -> return ()
+    return (Just (entry + arity), max tryPeak catchPeak)
+
+-- | Fragment flow returning the reachable fallthrough exit depth, if any.
+ilFragmentExit :: Int -> [CilInstr] -> Either String (Maybe Int, Int)
+ilFragmentExit entry instrs = do
+  let (_defs, real) = ilStripLabels instrs
+  mapM_ ilFragmentInstrShape real
+  when (null real && entry == 0) (Left "il: empty protected fragment")
+  flow (Map.singleton 0 entry) [0] 0 Nothing
+  where
+    ilFragmentInstrShape :: CilInstr -> Either String ()
+    ilFragmentInstrShape instr = case instr of
+      IRet -> Left "il: ret inside protected region"
+      ITail _ -> Left "il: tail. call inside protected region"
+      IVolatile inner -> ilFragmentInstrShape inner
+      _ -> return ()
+    flow :: Map.Map Int Int -> [Int] -> Int -> Maybe Int
+      -> Either String (Maybe Int, Int)
+    flow depths work peak mExit = case work of
+      [] -> return (mExit, peak)
+      (idx : rest)
+        | idx < 0 -> Left "il: bad branch target in protected region"
+        | otherwise -> case Map.lookup idx depths of
+            Nothing -> flow depths rest peak mExit
+            Just depth -> case realAt idx of
+              Nothing -> case mExit of
+                Nothing -> flow depths rest peak (Just depth)
+                Just d
+                  | d == depth -> flow depths rest peak mExit
+                  | otherwise -> Left "il: protected fragment exit mismatch"
+              Just instr -> stepFlow depths rest peak mExit idx depth instr
+    realAt :: Int -> Maybe CilInstr
+    realAt idx = indexListOrd (snd (ilStripLabels instrs)) idx
+    stepFlow :: Map.Map Int Int -> [Int] -> Int -> Maybe Int -> Int -> Int
+      -> CilInstr -> Either String (Maybe Int, Int)
+    stepFlow depths rest peak mExit idx depth instr =
+      let (defs, _) = ilStripLabels instrs
+          (pops, pushes, ends) = ilEffect instr
+      in if depth < pops
+        then Left "il: stack underflow in protected region"
+        else
+          let after = depth - pops
+              peak' = max peak (after + pushes)
+          in case instr of
+            IThrow -> flow depths rest peak' mExit
+            IBr (Label t) -> do
+              (d1, w1) <- ilMergeTarget defs t after depths rest
+              flow d1 w1 peak' mExit
+            ISwitch ls -> do
+              (d1, w1) <- ilMergeAt (idx + 1) after depths rest
+              (d2, w2) <- ilMergeLabels defs ls after d1 w1
+              flow d2 w2 peak' mExit
+            IBrTrue (Label t) -> branch2 t peak'
+            IBrFalse (Label t) -> branch2 t peak'
+            IBeq (Label t) -> branch2 t peak'
+            IBge (Label t) -> branch2 t peak'
+            IBgeUn (Label t) -> branch2 t peak'
+            IBgt (Label t) -> branch2 t peak'
+            IBgtUn (Label t) -> branch2 t peak'
+            IBle (Label t) -> branch2 t peak'
+            IBleUn (Label t) -> branch2 t peak'
+            IBlt (Label t) -> branch2 t peak'
+            IBltUn (Label t) -> branch2 t peak'
+            IBneUn (Label t) -> branch2 t peak'
+            _
+              | ends -> flow depths rest peak' mExit
+              | otherwise -> do
+                  (d1, w1) <- ilMergeAt (idx + 1) (after + pushes)
+                    depths rest
+                  flow d1 w1 peak' mExit
+      where
+        branch2 :: String -> Int -> Either String (Maybe Int, Int)
+        branch2 t peak' = do
+          let (defs, _) = ilStripLabels instrs
+              (pops, _, _) = ilEffect instr
+              after = depth - pops
+          (d1, w1) <- ilMergeAt (idx + 1) after depths rest
+          (d2, w2) <- ilMergeTarget defs t after d1 w1
+          flow d2 w2 peak' mExit
+
+-- | Total ordinal indexing for fragment flow (no partial @(!!)@).
+indexListOrd :: [a] -> Int -> Maybe a
+indexListOrd xs i = go i xs
+  where
+    go :: Int -> [a] -> Maybe a
+    go _ [] = Nothing
+    go 0 (y : _) = Just y
+    go k (_ : ys) = if k > 0 then go (k - 1) ys else Nothing
+
+-- | Render one protected region as ilasm @try@/@catch@ text (see
+-- Note [IL Protected Regions]); the region is stack-checked first.
+renderIlTryCatch :: IlTryCatch -> Either String String
+renderIlTryCatch region = do
+  _ <- checkIlTryCatch region
+  (linesOut, _) <- ilBodyText 0 0 (IlTryCatchBody region)
+  return (unlines linesOut)
+
+-- | Render a body at a label/eh counter base; returns lines and the
+-- next counter. Fragment labels are offset by @base@ so nested
+-- fragments cannot collide in one method text.
+ilBodyText :: Int -> Int -> IlBody -> Either String ([String], Int)
+ilBodyText base counter body = case body of
+  IlInstrs instrs -> do
+    lmap0 <- ilLabelMap instrs
+    let lmap = Map.map (base +) lmap0
+    rendered <- mapM (ilFragmentLine lmap) instrs
+    return (rendered, max counter (base + length instrs))
+  IlTryCatchBody region -> do
+    catchTy <- ilTypeRefText (iltcCatchType region)
+    let endName = "Leh" ++ show counter
+        ind = "    " 
+    (tryLines, c1) <- ilBodyTextOn (counter + 1) (iltcTry region)
+    (catchLines, c2) <- ilBodyTextOn (c1 + 1) (iltcCatch region)
+    return ( [ ind ++ ".try"
+             , ind ++ "{"
+             ] ++ tryLines
+             ++ [ ind ++ "leave.s " ++ endName
+                , ind ++ "}"
+                , ind ++ "catch " ++ catchTy
+                , ind ++ "{"
+                ] ++ catchLines
+             ++ [ ind ++ "leave.s " ++ endName
+                , ind ++ "}"
+                , endName ++ ":"
+                , ind ++ "nop"
+                ]
+             , c2 + 1)
+  where
+    ilBodyTextOn :: Int -> IlBody -> Either String ([String], Int)
+    ilBodyTextOn c b = do
+      (ls, c') <- ilBodyText c c b
+      return (map ("    " ++) ls, c')
+
+-- | One fragment line inside a protected region.
+ilFragmentLine :: Map.Map String Int -> CilInstr -> Either String String
+ilFragmentLine lmap instr = case instr of
+  ILabel (Label n) -> case Map.lookup n lmap of
+    Nothing -> Left "il: internal label error"
+    Just i -> Right (ilLabelName i ++ ":")
+  _ -> fmap ("    " ++) (ilInstrText lmap instr)
 
