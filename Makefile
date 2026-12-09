@@ -7837,19 +7837,19 @@ check-multiarch-native: ## Build and run the unified 6-target multi-architecture
 	MSTG_MULTIARCH_CLI="$(BUILD_ROOT)/native-cli/bin/mstg-multiarch-native" \
 	  timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/multiarch-native-check" +RTS -N2 -M1024m -RTS
 
-check-stg-multitarget: ## Build and run the unified GHC.StgToMstg -> 6-target pure-Haskell compiler driver suite (547 assertions)
+check-stg-multitarget: ## Build and run the unified GHC.StgToMstg -> 8-target pure-Haskell compiler driver suite (547 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/stg-mt-drv-obj" "$(BUILD_ROOT)/native-cli/stg-mt-chk-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
-	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
+	timeout -k 10 300 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package ghc -package ghc-boot -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
-	 -inative-hs/mstg -inative-hs/clr -inative-hs/codegen -inative-hs/jstg \
+	 -inative-hs/mstg -inative-hs/clr -inative-hs/codegen -inative-hs/jstg -inative-hs/llvm -inative-hs/wasmgc \
 	  -main-is Main native-hs/mstg/StgMultiTargetDriver.hs \
 	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/stg-mt-drv-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-stg-multitarget"; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package ghc -package ghc-boot -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
-	 -inative-hs/mstg -inative-hs/clr -inative-hs/codegen -inative-hs/jstg \
+	 -inative-hs/mstg -inative-hs/clr -inative-hs/codegen -inative-hs/jstg -inative-hs/llvm -inative-hs/wasmgc \
 	  -main-is Main native-hs/mstg/StgMultiTargetCheck.hs \
 	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/stg-mt-chk-obj" \

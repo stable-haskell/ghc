@@ -19,12 +19,24 @@
 --   @LC_CODE_SIGNATURE@ included by the writer),
 -- * @arm64-elf@: 'MstgToArm64Atoms' + @ElfWriter@ (@ELF64@ PIE),
 -- * @x86_64-elf@: 'MstgToX86_64Atoms' + 'emitX86Elf' (@ELF64@ PIE),
--- * @x86_64-pe@: 'MstgToX86_64Atoms' + 'emitX86Pe' (@PE32+@).
+-- * @x86_64-pe@: 'MstgToX86_64Atoms' + 'emitX86Pe' (@PE32+@),
+-- * @wasm-gc@ (opt-in, not in @all@): 'MstgToWasmGc' (@compileModule@) +
+--   'WasmGcBinaryWriter' (@writeWasm@), verified with 'WasmGcVerifier'
+--   (@verifyWasmGcBytes@),
+-- * @llvm-bc@: 'MstgBridge.toJstgDoc' + 'MstgToLlvmBitcode.lowerDocWith'
+--   (internal zero-cast\/prototype audit) + 'LlvmBitcodeWriter.encodeModule'
+--   (wrapperless @BC@ bitcode; externally re-verified with
+--   @llvm-as@\/@opt -passes=verify@ per @INV-QUAL-002@).
 --
 -- Every backend emission is structurally verified in pure Haskell before
 -- the bytes are returned (JVM @PK@ magic, CIL internal verification,
--- Mach-O\/ELF\/PE verifier round trip). No subprocess is ever spawned
--- (@INV-COMP-006@); no @.jstg.json@ is read or written.
+-- Mach-O\/ELF\/PE verifier round trip, WasmGC verifier round trip, LLVM
+-- bitcode magic after the lowerer's internal audit). No subprocess is ever
+-- spawned (@INV-COMP-006@); no @.jstg.json@ is read or written. The whole
+-- fan-out is one in-process @StgTopBinding -> MstgModule -> MstgOpt@ pass:
+-- the driver hook calls 'StgToMstg.exportMstgModule' directly, and every
+-- target below consumes that same linked\/pruned module (see
+-- @StgMultiTargetDriver@).
 --
 -- Link constraints (fail-closed): after pruning to the entry slice,
 -- top-level @miName@s must be unique (every backend keys its symbol
@@ -66,20 +78,30 @@ import MachOWriter (emitMachOWithGot)
 import MstgAst
 import MstgLint (LintError (..), lintModule)
 import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
+import LlvmBitcodeWriter (encodeModule)
+import MstgBridge (toJstgDoc)
 import MstgToArm64Atoms (CompiledNative (..), compileMstgModuleWithEntry)
 import MstgToCilDll (mstgToDll)
 import MstgToJvmClass (jvmAssembleJar, mstgToJvmProgram)
+import MstgToLlvmBitcode (lowerDocWith)
+import MstgToWasmGc (compileModule)
 import MstgToX86_64Atoms (compileX86ModuleWithEntry)
 import PeCoffVerifier (verifyPeWithGot)
 import PeCoffWriter (PeArch (..), PeKind (..))
+import WasmGcBinaryWriter (writeWasm)
+import WasmGcVerifier (verifyWasmGcBytes)
 import X86_64ImageEmit (emitX86Elf, emitX86Pe)
 
 -- ---------------------------------------------------------------------------
 -- Targets
 -- ---------------------------------------------------------------------------
 
--- | The five backend target families (ARM64 and x86-64 each cover two
--- object formats, so @all@ emits six artifacts).
+-- | The backend target families (ARM64 and x86-64 each cover two
+-- object formats). @all@ emits seven artifacts: the original six
+-- plus @llvm-bc@. @wasm-gc@ dispatches opt-in only: the WasmGC
+-- lowerer honestly refuses unboxed-tuple returns (observed on the
+-- tuple kernel: @unboxed constructor cannot be heap-allocated@), so
+-- folding it into @all@ would regress the multi-target suite.
 data MultiTarget
   = TargetJvmJar
   | TargetCilDll
@@ -87,11 +109,17 @@ data MultiTarget
   | TargetArm64Elf
   | TargetX86_64Elf
   | TargetX86_64Pe
+  | TargetWasmGc
+  | TargetLlvmBc
   deriving (Eq, Ord, Show, Enum, Bounded)
 
--- | Every target, in stable emission order.
+-- | The @all@ target set, in stable emission order (see the
+-- 'MultiTarget' note: @wasm-gc@ is opt-in, not part of @all@).
 allTargets :: [MultiTarget]
-allTargets = [minBound .. maxBound]
+allTargets =
+  [ TargetJvmJar, TargetCilDll, TargetArm64Macho, TargetArm64Elf
+  , TargetX86_64Elf, TargetX86_64Pe, TargetLlvmBc
+  ]
 
 -- | CLI spelling of one target.
 targetName :: MultiTarget -> String
@@ -102,6 +130,8 @@ targetName = \case
   TargetArm64Elf -> "arm64-elf"
   TargetX86_64Elf -> "x86_64-elf"
   TargetX86_64Pe -> "x86_64-pe"
+  TargetWasmGc -> "wasm-gc"
+  TargetLlvmBc -> "llvm-bc"
 
 -- | Artifact filename suffix (including the dot) for @--target=all@ mode.
 targetSuffix :: MultiTarget -> String
@@ -112,14 +142,16 @@ targetSuffix = \case
   TargetArm64Elf -> ".arm64.elf"
   TargetX86_64Elf -> ".x86_64.elf"
   TargetX86_64Pe -> ".x86_64.exe"
+  TargetWasmGc -> ".wasm"
+  TargetLlvmBc -> ".bc"
 
 -- | Parse @--target@: one concrete name or @all@.
 parseTargets :: String -> Either String [MultiTarget]
 parseTargets "all" = Right allTargets
 parseTargets name =
-  case [t | t <- allTargets, targetName t == name] of
+  case [t | t <- [minBound .. maxBound], targetName t == name] of
     [t] -> Right [t]
-    _ -> Left ("unknown --target: " ++ name ++ " (want jvm-jar|cil-dll|arm64-macho|arm64-elf|x86_64-elf|x86_64-pe|all)")
+    _ -> Left ("unknown --target: " ++ name ++ " (want jvm-jar|cil-dll|arm64-macho|arm64-elf|x86_64-elf|x86_64-pe|wasm-gc|llvm-bc|all)")
 
 -- | Optimizer profile per target. JVM and CLR keep their managed
 -- profiles; both native families optimize under the LLVM Phase B
@@ -127,6 +159,7 @@ parseTargets name =
 targetProfile :: MultiTarget -> TargetProfile
 targetProfile TargetJvmJar = jvm25Profile
 targetProfile TargetCilDll = clr10Profile
+targetProfile TargetWasmGc = wasmGcProfile
 targetProfile _ = llvmPhaseBProfile
 
 -- ---------------------------------------------------------------------------
@@ -1004,10 +1037,91 @@ emitForTarget target mm entry = atTarget target $ case target of
     img <- emitX86Pe cn
     _ <- verifyPeWithGot PeAmd64 PeExe img
     Right img
+  TargetWasmGc -> do
+    ident <- resolveEntryClosure entry mm
+    wmod <- compileModule wasmGcProfile mm ident
+    let img = writeWasm wmod
+    _ <- verifyWasmGcBytes img
+    if take 4 (BS.unpack img) == [0x00, 0x61, 0x73, 0x6D]
+      then Right img
+      else Left "wasm-gc: emitted module lacks wasm magic"
+  TargetLlvmBc -> do
+    -- Genuine LLVM bitcode: bridge to a JSTG document, lower with the
+    -- entry as the C entry point ('lowerDocWith' runs the zero-cast /
+    -- prototype audit internally and fails closed), then serialize
+    -- wrapperless bitcode. External @llvm-as@ / @opt -passes=verify@
+    -- re-verification happens in the triad suite (INV-QUAL-002); no
+    -- subprocess is spawned here (INV-COMP-006).
+    doc <- toJstgDoc (normalizeHeapReps mm)
+    lmod <- lowerDocWith (Just entry) doc
+    let img = encodeModule lmod
+    if take 4 (BS.unpack img) == [0x42, 0x43, 0xC0, 0xDE]
+      then Right img
+      else Left "llvm-bc: emitted bitcode lacks BC magic"
   where
     atTarget t action = case action of
       Left err -> Left (targetName t ++ ": " ++ err)
       Right x -> Right x
+
+-- | Resolve the WasmGC entry closure identity: the named top-level
+-- closure, failing closed when the entry names no top-level closure
+-- ('MstgToWasmGc.compileModule' keys its top map by identity, so a
+-- name-only guess would silently lower the wrong binder).
+resolveEntryClosure :: String -> MstgModule -> Either String MstgIdent
+resolveEntryClosure entry mm =
+  case [binderIdent b | MBindGroup _ binds <- mstgItems mm, MstgBind b (MClosure {}) <- binds, miName (binderIdent b) == entry] of
+    (ident : _) -> Right ident
+    [] -> Left ("wasm-gc: entry is not a top-level closure: " ++ entry)
+
+-- | Map heap-representation spellings to the @lifted@ dialect the LLVM
+-- lowerer ('MstgToLlvmBitcode') speaks: @ref:*@ and @fun@ become
+-- @lifted@ (mirrors 'MstgOmniTarget.normalizeHeapReps', kept local so
+-- this pipeline's build closure stays exactly its backend set). Only
+-- representation spellings change; binding structure, sharing and
+-- evaluation order are untouched.
+normalizeHeapReps :: MstgModule -> MstgModule
+normalizeHeapReps mm =
+  mm {mstgItems = map normItem (mstgItems mm), mstgDataCons = map normCon (mstgDataCons mm)}
+  where
+    normRep (MstgRep spelling)
+      | spelling == "fun" = MstgRep "lifted"
+      | take 4 spelling == "ref:" = MstgRep "lifted"
+      | otherwise = MstgRep spelling
+    normBinder binder = binder {binderReps = map normRep (binderReps binder)}
+    normItem (MBindGroup rec binds) = MBindGroup rec (map normBind binds)
+    normItem (MStringItem binder str) = MStringItem (normBinder binder) str
+    normBind (MstgBind binder rhs) = MstgBind (normBinder binder) (normRhs rhs)
+    normRhs (MClosure u c free args body tr dd) =
+      MClosure u c free (map normBinder args) (normExpr body) (fmap (map normRep) tr) dd
+    normRhs (MConRhs c con args ticks) = MConRhs c con (map normArg args) ticks
+    normRhs (MThunk body) = MThunk (normExpr body)
+    normRhs (MSingleEntry body) = MSingleEntry (normExpr body)
+    normRhs (MSelector n con arg) = MSelector n con (normArg arg)
+    normArg (MLitArg lit) = MLitArg (normLit lit)
+    normArg arg = arg
+    normLit (RubbishLit reps) = RubbishLit (map normRep reps)
+    normLit lit = lit
+    normExpr (MCase scrut binder ty alts) =
+      MCase (normExpr scrut) (normBinder binder) (normAltTy ty) (map normAlt alts)
+    normExpr (MLet rec binds body) = MLet rec (map normBind binds) (normExpr body)
+    normExpr (MLetNoEscape rec binds body) = MLetNoEscape rec (map normBind binds) (normExpr body)
+    normExpr (MTick t body) = MTick t (normExpr body)
+    normExpr (MOp op args reps res) = MOp op (map normArg args) (map normRep reps) res
+    normExpr (MDirectCall fun args reps) = MDirectCall fun (map normArg args) (map normRep reps)
+    normExpr (MPureRecCall fun args n reps) = MPureRecCall fun (map normArg args) n (map normRep reps)
+    normExpr (MSpeculativeEval n a b) = MSpeculativeEval n (normExpr a) (normExpr b)
+    normExpr (MTmcLoop binder arg body x y z) =
+      MTmcLoop (normBinder binder) (normArg arg) (normExpr body) x y z
+    normExpr (MSimdCountedLoop n binder arg body) =
+      MSimdCountedLoop n (normBinder binder) (normArg arg) (normExpr body)
+    normExpr (MChargeBytes n body) = MChargeBytes n (normExpr body)
+    normExpr other = other
+    normAltTy (MPrimAlt rep) = MPrimAlt (normRep rep)
+    normAltTy ty = ty
+    normAlt (MstgAlt con binders body) = MstgAlt con (map normBinder binders) (normExpr body)
+    normCon (MstgDataCon con ty tag arity layout) = MstgDataCon con ty tag arity (normLayout layout)
+    normLayout (FieldReps reps) = FieldReps (map normRep reps)
+    normLayout layout = layout
 
 -- | Normalize pinned-GHC STG shapes for the register-lane native codegens
 -- ('MstgToArm64Atoms' and 'MstgToX86_64Atoms'):

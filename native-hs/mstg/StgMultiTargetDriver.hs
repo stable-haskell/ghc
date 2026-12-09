@@ -36,8 +36,12 @@
 -- * @--target=arm64-elf -o out@ (@ELF64@ PIE),
 -- * @--target=x86_64-elf -o out@ (@ELF64@ PIE),
 -- * @--target=x86_64-pe -o out@ (@PE32+@),
--- * @--target=all --out-dir DIR [--stem NAME]@ (all six artifacts from a
---   single GHC frontend pass).
+-- * @--target=wasm-gc -o out.wasm@ (verified @WasmGC@ module),
+-- * @--target=llvm-bc -o out.bc@ (wrapperless LLVM bitcode, internally
+--   audited by @MstgToLlvmBitcode@; externally verifiable with
+--   @llvm-as@\/@opt -passes=verify@),
+-- * @--target=all --out-dir DIR [--stem NAME]@ (seven artifacts from a
+--   single GHC frontend pass; @wasm-gc@ dispatches opt-in only).
 --
 -- @--emit-bmstg DIR@ additionally writes the exact per-target emitted
 -- module (@<stem>.<target>.bmstg@, interface-completed). @-O0@\/@-O1@\/@-O2@
@@ -213,7 +217,7 @@ usage msg = do
   hPutStrLn stderr "       (every long option also accepts --key=value)"
   hPutStrLn stderr "       [--opt-mstg] [--dmstg-lint | --no-dmstg-lint]"
   hPutStrLn stderr "       GHC-FLAGS... FILES..."
-  hPutStrLn stderr "       T = jvm-jar|cil-dll|arm64-macho|arm64-elf|x86_64-elf|x86_64-pe"
+  hPutStrLn stderr "       T = jvm-jar|cil-dll|arm64-macho|arm64-elf|x86_64-elf|x86_64-pe|wasm-gc|llvm-bc|all"
   exitWith (ExitFailure 2)
 
 -- | Flags whose effect on the hook path has not been measured. Mirrors the
