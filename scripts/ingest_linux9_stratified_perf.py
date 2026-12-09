@@ -1,0 +1,392 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Fail-closed ingestor for Linux9 stratified perf receipts (INV-TEST-004).
+
+Reads one receipt written by ``scripts/run_linux9_stratified_perf.py``
+(``ghcjvm-linux9-stratified-perf-receipt-v1``), re-verifies every cell
+against the INV-TEST-004 same-source contract, and merges the verified
+paired cells into the ``perf-history.json`` ledger (via
+``perf_dashboard.load_history`` / ``upsert_snapshot`` /
+``save_history``) as one ``linux9-stratified`` snapshot.
+
+A cell ingests as ``ok`` only when it proves same-source provenance:
+a present, well-formed ``canonical_source_sha256`` shared by the
+native baseline and every target (``llvm``, ``clr``, ``wasmgc``,
+``temurin-jar``, ``graal-jar``), a passing 2-seed canary
+(``seeded_canary_passed is True``: byte-identical native/target
+stdout on every seed, stdout differing across seeds so prebaked
+constant output cannot pass), both timings recorded, and a ratio
+consistent with those timings. Honest
+``unsupported-canonical-gap`` cells merge as ``unsupported`` and
+record no timings. Every other terminal status merges as
+``compile_error`` and carries no ratio.
+
+Refusal is fail-closed (exit 2, history untouched): wrong schema,
+synthetic/hand-emitted kernel fingerprints anywhere in the receipt,
+a non-``x86_64-linux`` platform, zero cells, a counts/cells
+disagreement, an unknown variant/tier/status, a missing or
+malformed provenance SHA, a failing canary on a ``paired`` claim, a
+stdout-mismatch claim masquerading as paired, timings on a gap
+cell, a ratio on a non-paired cell, or an inconsistent ratio.
+
+``--dry-run`` verifies without writing. ``--history`` names the
+ledger to merge into (default ``docs/reports/perf-history.json``).
+A receipt whose verified cells contain no paired measurements
+ingests honestly (exit 0) but leaves the ledger untouched: an
+honest all-gap outcome proves nothing to trend.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+DRIVER_DIR = Path(__file__).resolve().parent
+if str(DRIVER_DIR) not in sys.path:
+    sys.path.insert(0, str(DRIVER_DIR))
+
+import perf_dashboard as dash  # noqa: E402
+import run_canonical_multibackend as cmb  # noqa: E402
+import run_linux9_stratified_perf as runner  # noqa: E402
+
+RECEIPT_SCHEMA = runner.RECEIPT_SCHEMA
+CANONICAL_PLATFORM = runner.CANONICAL_PLATFORM
+HISTORY_DEFAULT = dash.DEFAULT_HISTORY
+
+KNOWN_STATUSES = frozenset({
+    cmb.STATUS_PAIRED,
+    cmb.STATUS_GAP,
+    cmb.STATUS_NATIVE_FAILED,
+    cmb.STATUS_MISMATCH,
+    cmb.STATUS_TARGET_EXEC_FAILED,
+    cmb.STATUS_TIMEOUT,
+})
+
+_SHA256_HEX_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+
+_RATIO_TOLERANCE = 1e-6
+
+
+def _refuse(reason: str) -> tuple[None, str]:
+    return None, f"INV-TEST-004: {reason}"
+
+
+def _check_ratio_consistency(cell: dict) -> str | None:
+    """Refusal reason when a paired ratio disagrees with its timings."""
+    native_ms = cell.get("native_ms")
+    target_ms = cell.get("target_ms")
+    ratio = cell.get("ratio_target_over_native")
+    for name, value in (("native_ms", native_ms),
+                        ("target_ms", target_ms)):
+        if not isinstance(value, (int, float)) or value < 0:
+            return f"{name} is not a valid timing; refusing ingest"
+    if isinstance(native_ms, (int, float)) and native_ms == 0:
+        return "native_ms is zero: no ratio can be proven; refusing ingest"
+    if not isinstance(ratio, (int, float)) or ratio < 0:
+        return ("ratio_target_over_native is not a valid ratio; "
+                "refusing ingest")
+    expected = float(target_ms) / float(native_ms)  # type: ignore[arg-type]
+    if abs(float(ratio) - expected) > _RATIO_TOLERANCE * max(1.0, expected):
+        return ("ratio_target_over_native disagrees with "
+                "target_ms/native_ms: mismatched outputs or fabricated "
+                "timings suspected; refusing ingest")
+    return None
+
+
+def _check_stdout_digests(cell: dict) -> str | None:
+    """Refusal reason when pinned per-side stdout digests diverge."""
+    for native_key, target_key in dash.STDOUT_DIGEST_PAIRS:
+        native_out = cell.get(native_key)
+        target_out = cell.get(target_key)
+        if native_out is None and target_out is None:
+            continue
+        if native_out != target_out:
+            return (f"{native_key} != {target_key}: stdout digests "
+                    "differ between native and target; refusing ingest")
+    return None
+
+
+def _check_paired_cell(cell: dict, where: str) -> str | None:
+    """Refusal reason for an invalid ``paired`` linux9 cell, else None."""
+    sha = cell.get("canonical_source_sha256")
+    if not isinstance(sha, str) or not _SHA256_HEX_RE.match(sha):
+        return (f"{where}: missing or malformed canonical_source_sha256: "
+                "same-source provenance is required; refusing ingest")
+    if cell.get("seeded_canary_passed") is not True:
+        return (f"{where}: seeded_canary_passed is not True: identical "
+                "argv, byte-identical stdout on two distinct seeds, and "
+                "seed-varying output are required; refusing ingest")
+    problem = _check_stdout_digests(cell)
+    if problem is not None:
+        return f"{where}: {problem}"
+    return _check_ratio_consistency(cell)
+
+
+def _check_gap_cell(cell: dict, where: str) -> str | None:
+    """Refusal reason for an invalid gap cell, else None."""
+    sha = cell.get("canonical_source_sha256")
+    if not isinstance(sha, str) or not _SHA256_HEX_RE.match(sha):
+        return (f"{where}: missing or malformed canonical_source_sha256 "
+                "on a gap cell; refusing ingest")
+    for metric in ("native_ms", "target_ms", "ratio_target_over_native"):
+        if metric in cell and cell[metric] is not None:
+            return (f"{where}: gap cell carries {metric}: honest gaps "
+                    "record no timings; refusing ingest")
+    note = cell.get("note")
+    if not isinstance(note, str) or not note:
+        return (f"{where}: gap cell lacks an honest note naming the "
+                "missing toolchain; refusing ingest")
+    return None
+
+
+def verify_receipt(receipt: object) -> tuple[dict | None, str]:
+    """Verify a linux9 stratified receipt; return ``(verdict, reason)``.
+
+    ``(None, reason)`` is the fail-closed refusal: the caller must not
+    touch the history ledger. ``(verdict, reason)`` carries the
+    verified per-cell verdicts plus the snapshot payload to merge.
+    """
+    if not isinstance(receipt, dict):
+        return _refuse("receipt is not a JSON object; refusing ingest")
+    if receipt.get("schema") != RECEIPT_SCHEMA:
+        return _refuse(
+            f"receipt schema {receipt.get('schema')!r} is not "
+            f"{RECEIPT_SCHEMA!r}; refusing ingest")
+    markers = dash.payload_has_synthetic_markers(receipt)
+    if markers:
+        return _refuse(
+            f"synthetic-corpus fingerprints {markers} in stratified "
+            "receipt: hand-emitted kernels are never ingested; "
+            "refusing ingest")
+    platform = receipt.get("platform")
+    if platform != CANONICAL_PLATFORM:
+        return _refuse(
+            f"platform {platform!r} is not {CANONICAL_PLATFORM!r}: "
+            "stratified linux9 receipts never merge off-platform "
+            "measurements; refusing ingest")
+    cells = receipt.get("cells")
+    if not isinstance(cells, list) or not cells:
+        return _refuse("receipt carries no cells; nothing proven, "
+                       "refusing ingest")
+    counts = receipt.get("counts")
+    if isinstance(counts, dict) and counts.get("cells") != len(cells):
+        return _refuse(
+            f"receipt counts.cells={counts.get('cells')} disagrees with "
+            f"{len(cells)} cell records; refusing ingest")
+
+    verdict_cells: list[dict] = []
+    seen: set[str] = set()
+    for index, cell in enumerate(cells):
+        where = f"cell #{index}"
+        if not isinstance(cell, dict):
+            return _refuse(f"{where} is not an object; refusing ingest")
+        status = cell.get("status")
+        if status not in KNOWN_STATUSES:
+            return _refuse(
+                f"{where} has unknown status {status!r}; refusing ingest")
+        benchmark = cell.get("benchmark")
+        tier = cell.get("tier")
+        variant = cell.get("variant")
+        if not benchmark or not tier or not variant:
+            return _refuse(
+                f"{where} misses benchmark/tier/variant; refusing ingest")
+        if variant not in runner.MATRIX_VARIANTS:
+            return _refuse(
+                f"{where} names unknown variant {variant!r}; "
+                "refusing ingest")
+        if tier not in runner.STRATIFIED_TIERS:
+            return _refuse(
+                f"{where} names unknown tier {tier!r}; refusing ingest")
+        key = f"{benchmark}:{tier}:{variant}"
+        if key in seen:
+            return _refuse(
+                f"{where} duplicates stratified cell {key!r}; "
+                "refusing ingest")
+        seen.add(key)
+        verdict = cmb.cell_verdict(status)
+        entry: dict = {
+            "benchmark": benchmark,
+            "tier": tier,
+            "variant": variant,
+            "verdict": verdict,
+        }
+        if verdict == cmb.VERDICT_OK:
+            problem = _check_paired_cell(cell, f"{where} ({key})")
+            if problem is not None:
+                return _refuse(problem)
+            entry["canonical_source_sha256"] = cell[
+                "canonical_source_sha256"]
+            entry["native_ms"] = cell["native_ms"]
+            entry["target_ms"] = cell["target_ms"]
+            entry["ratio_target_over_native"] = cell[
+                "ratio_target_over_native"]
+        elif verdict == cmb.VERDICT_UNSUPPORTED:
+            if status != cmb.STATUS_GAP:
+                return _refuse(
+                    f"{where} ({key}): status {status!r} is not an "
+                    "honest stratified gap; refusing ingest")
+            problem = _check_gap_cell(cell, f"{where} ({key})")
+            if problem is not None:
+                return _refuse(problem)
+            entry["canonical_source_sha256"] = cell[
+                "canonical_source_sha256"]
+            entry["note"] = str(cell.get("note", ""))
+        else:
+            if "ratio_target_over_native" in cell:
+                return _refuse(
+                    f"{where} ({key}): status {status!r} carries a "
+                    "ratio without pairing; refusing ingest")
+            sha = cell.get("canonical_source_sha256")
+            if sha is not None and (
+                    not isinstance(sha, str)
+                    or not _SHA256_HEX_RE.match(sha)):
+                return _refuse(
+                    f"{where} ({key}): malformed "
+                    "canonical_source_sha256; refusing ingest")
+            if sha is not None:
+                entry["canonical_source_sha256"] = sha
+            entry["note"] = str(cell.get("note", ""))
+        verdict_cells.append(entry)
+
+    ok_cells = [c for c in verdict_cells
+                if c["verdict"] == cmb.VERDICT_OK]
+    verdict_counts = {
+        cmb.VERDICT_OK: sum(1 for c in verdict_cells
+                            if c["verdict"] == cmb.VERDICT_OK),
+        cmb.VERDICT_UNSUPPORTED: sum(
+            1 for c in verdict_cells
+            if c["verdict"] == cmb.VERDICT_UNSUPPORTED),
+        cmb.VERDICT_COMPILE_ERROR: sum(
+            1 for c in verdict_cells
+            if c["verdict"] == cmb.VERDICT_COMPILE_ERROR),
+    }
+    verdict = {
+        "cells": verdict_cells,
+        "ok_cells": ok_cells,
+        "verdict_counts": verdict_counts,
+        "platform": CANONICAL_PLATFORM,
+    }
+    return verdict, (f"verified {len(verdict_cells)} stratified cell(s): "
+                     f"{verdict_counts[cmb.VERDICT_OK]} ok, "
+                     f"{verdict_counts[cmb.VERDICT_UNSUPPORTED]} "
+                     "unsupported, "
+                     f"{verdict_counts[cmb.VERDICT_COMPILE_ERROR]} "
+                     "compile_error")
+
+
+def build_snapshot(receipt: dict, verdict: dict) -> dict:
+    """Assemble the ``perf-history.json`` snapshot for verified cells."""
+    ok_cells = verdict["ok_cells"]
+    ratios = [float(c["ratio_target_over_native"]) for c in ok_cells]
+    try:
+        summary = dash.summarize_ratios(ratios)
+        geomean = summary.get("geomean")
+        median = summary.get("median")
+    except (ValueError, AttributeError):
+        geomean, median = None, None
+    stamp = receipt.get("timestamp")
+    if not isinstance(stamp, str) or not stamp:
+        stamp = datetime.datetime.now(
+            datetime.timezone.utc).isoformat()
+    digest = hashlib.sha256(
+        json.dumps(verdict["cells"], sort_keys=True,
+                   default=str).encode()).hexdigest()[:16]
+    snapshot_id = f"linux9-stratified-{stamp}-{digest}"
+    history_cells: dict = {}
+    for cell in ok_cells:
+        key = f"{cell['benchmark']}:{cell['tier']}:{cell['variant']}"
+        history_cells[key] = {
+            "benchmark": cell["benchmark"],
+            "tier": cell["tier"],
+            "variant": cell["variant"],
+            "platform": CANONICAL_PLATFORM,
+            "native_ms": cell["native_ms"],
+            "target_ms": cell["target_ms"],
+            "ratio_target_over_native": cell[
+                "ratio_target_over_native"],
+            "canonical_source_sha256": cell[
+                "canonical_source_sha256"],
+        }
+    return {
+        "id": snapshot_id,
+        "timestamp": stamp,
+        "commit": str(receipt.get("commit", "unknown")),
+        "label": f"linux9-stratified-perf ({CANONICAL_PLATFORM})",
+        "method": {
+            "runner": "run_linux9_stratified_perf",
+            "provenance_mode": cmb.PROVENANCE_MODE_CANONICAL,
+            "tiers": receipt.get("invocation", {}).get("tiers", []),
+            "variants": receipt.get("invocation", {}).get("variants", []),
+        },
+        "host": receipt.get("host"),
+        "suite_summary": {
+            "paired_cells": len(ok_cells),
+            "geomean_ratio": geomean,
+            "median_ratio": median,
+        },
+        "cells": history_cells,
+    }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        description="Fail-closed ingest of a Linux9 stratified perf "
+                    "receipt into perf-history.json (INV-TEST-004).")
+    ap.add_argument("--in", dest="receipt_in", required=True,
+                    help="stratified receipt JSON from "
+                         "run_linux9_stratified_perf.py")
+    ap.add_argument("--history", default=str(HISTORY_DEFAULT),
+                    help="perf-history.json ledger to merge into")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="verify only; never write the ledger")
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        receipt = json.loads(
+            Path(args.receipt_in).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"ingest_linux9_stratified_perf: cannot read receipt: "
+              f"{exc}", file=sys.stderr)
+        return 2
+    verdict, reason = verify_receipt(receipt)
+    if verdict is None:
+        print(f"ingest_linux9_stratified_perf: {reason}",
+              file=sys.stderr)
+        return 2
+    if args.dry_run:
+        print(f"ingest_linux9_stratified_perf: {reason} (dry-run, "
+              f"ledger untouched)")
+        return 0
+    if not verdict["ok_cells"]:
+        print(f"ingest_linux9_stratified_perf: {reason}; no paired "
+              f"cells, ledger untouched")
+        return 0
+    try:
+        history = dash.load_history(args.history)
+    except ValueError as exc:
+        print(f"ingest_linux9_stratified_perf: refusing ledger: "
+              f"{exc}", file=sys.stderr)
+        return 2
+    snapshot = build_snapshot(receipt, verdict)
+    try:
+        dash.upsert_snapshot(history, snapshot)
+    except ValueError as exc:
+        print(f"ingest_linux9_stratified_perf: refusing snapshot: "
+              f"{exc}", file=sys.stderr)
+        return 2
+    dash.save_history(args.history, history)
+    print(f"ingest_linux9_stratified_perf: {reason} -> "
+          f"{args.history} snapshot {snapshot['id']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
