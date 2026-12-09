@@ -3952,6 +3952,34 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
+   * W262-01: whether {@code op} is the admitted pinned {@code getpid}
+   * shape ({@code foreign ccall unsafe static} function of {@code
+   * (void#)} to {@code [INT32]} under {@link Admission#GETPID_LABEL}).
+   * The leg ({@code PosixPidOps.getpid}) is pure-JDK, synchronous, and
+   * effect-free (no heap read, no fiber, no errno cell), so it
+   * evaluates inline in a {@code $jvmDirect} worker and is
+   * replay-safe. Every other conv, safety, target, function flag,
+   * arity, or result rep stays refused.
+   */
+  static boolean isW262GetpidOp(OpE op) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    if (!Admission.GETPID_LABEL.equals(op.op().name())
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 1
+        || !isW257VoidToken(op.args().get(0))) {
+      return false;
+    }
+    return op.resultReps() != null && op.resultReps().equals(List.of(Rep.INT32));
+  }
+
+  /**
    * W257-01: whether {@code op} is an admitted Pixel stat-mode
    * predicate ({@code foreign ccall unsafe static} function of a
    * scalar word mode plus the erased token to {@code [INT32]}).
@@ -5750,6 +5778,7 @@ final class JvmDirectWorkerLowering {
         // evaluate inline alongside them; void legs sequence through
         // the multi-case path below.
         return isW257PixelConstOp(op)
+            || isW262GetpidOp(op)
             || isW257PixelPredOp(op, lanes)
             || isW257FcntlReadOp(op, lanes)
             || isW257FcntlWriteOp(op, lanes)
@@ -10269,6 +10298,12 @@ final class JvmDirectWorkerLowering {
    */
   private static final ClassDesc CD_PIXEL_POSIX =
       ClassDesc.of("ghcjvm.rts.PosixOpenFlags");
+  /** W262-01: {@code PosixPidOps} for the pinned getpid leg in {@code $jvmDirect} bodies. */
+  private static final ClassDesc CD_PIXEL_PID =
+      ClassDesc.of("ghcjvm.rts.PosixPidOps");
+  /** W262-01: {@code int getpid()} descriptor. */
+  private static final MethodTypeDesc MT_PIXEL_GETPID =
+      MethodTypeDesc.of(CD_int);
   private static final ClassDesc CD_PIXEL_RTSERR =
       ClassDesc.of("ghcjvm.rts.RtsErrorAndMonadOps");
   private static final ClassDesc CD_PIXEL_FDOPS =
@@ -12661,6 +12696,7 @@ final class JvmDirectWorkerLowering {
         // path (their labels never overlap the dedicated set, so order
         // is documentation, not disambiguation).
         if (isW257PixelConstOp(op)
+            || isW262GetpidOp(op)
             || isW257PixelPredOp(op, this::foreignArgRep)
             || isW257FcntlReadOp(op, this::foreignArgRep)
             || isW257FcntlWriteOp(op, this::foreignArgRep)
@@ -13541,6 +13577,14 @@ final class JvmDirectWorkerLowering {
           throw refuseDetail("bad pixel const", label);
         }
         m.cb.getstatic(CD_PIXEL_POSIX, field, CD_int);
+        m.cb.i2l();
+        return;
+      }
+      if (Admission.GETPID_LABEL.equals(label)) {
+        if (!isW262GetpidOp(op)) {
+          throw refuseDetail("bad pixel getpid", label);
+        }
+        m.cb.invokestatic(CD_PIXEL_PID, "getpid", MT_PIXEL_GETPID);
         m.cb.i2l();
         return;
       }

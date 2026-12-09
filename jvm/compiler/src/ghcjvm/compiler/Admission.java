@@ -553,6 +553,21 @@ public final class Admission {
   static final String DEBUG_ERR_LN_LABEL = "debugErrLn";
 
   /**
+   * W262-01 getpid row: the pinned {@code foreign ccall unsafe static}
+   * function {@code getpid} of {@code GHC.Internal.System.Posix.Internals}
+   * ({@code c_getpid :: IO CPid}; {@code CPid} is {@code CInt}, i.e.
+   * {@code int32}, on the pinned Unix profile) with shape {@code
+   * (void#) -> int32}. GHC 9.14 base declares it {@code unsafe} (never
+   * {@code safe}), so the safe/interruptible twins stay refused exactly
+   * like the sibling nullary consts. Lowers to the pure-JDK {@link
+   * ghcjvm.rts.PosixPidOps#getpid} leg (no downcall, no errno cell, no
+   * park). Every other conv, safety, target, label, function flag,
+   * arity, or rep stays refused (in particular a 0-arg shape, a 64-bit
+   * or float/addr result, and any non-void token).
+   */
+  static final String GETPID_LABEL = "getpid";
+
+  /**
    * HELLO-FFI signal row: exact label for pinned {@code stg_sig_install}
    * (TopHandler installHandler, unsafe ccall static). Lowers to the
    * synchronous {@code PosixSignalOps.install} leg (NULL-mask path only:
@@ -2932,7 +2947,7 @@ public final class Admission {
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdSetErrno(op) || timerManagerControlFd(op) || ioManagerWakeupFd(op) || ioManagerControlFd(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
           || freeHaskellFunPtrForeign(op) || createAdjustorForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fcntlOfdLock(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
-      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || debugErrLn(op)) {
+      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || debugErrLn(op) || getpidForeign(op)) {
                 boolean adjustor = createAdjustorForeign(op);
                 for (int ai = 0; ai < op.args().size(); ai++) {
                   Arg a = op.args().get(ai);
@@ -5166,6 +5181,29 @@ public final class Admission {
       }
       List<Rep> token = argReps(op.args().get(0));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * W262-01 getpid row: the exact {@code foreign ccall unsafe static}
+     * function {@code getpid} ({@code c_getpid :: IO CPid}) with shape
+     * {@code (void#) -> int32}. Any other label, conv, safety (in
+     * particular the {@code safe}/{@code interruptible} twins GHC base
+     * never emits), target, function flag, arity (in particular a
+     * 0-arg shape or a non-void token), or rep (in particular
+     * int64/float/addr results) stays refused.
+     */
+    boolean getpidForeign(OpE op) {
+      Op o = op.op();
+      if (!GETPID_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 1
+          || !ONE_INT32.equals(op.resultReps())) {
+        return false;
+      }
+      return foreignToken(argReps(op.args().get(0)));
     }
 
     /**

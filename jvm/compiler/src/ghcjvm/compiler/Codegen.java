@@ -684,6 +684,10 @@ final class Codegen {
    * CString/MBA decode in emitted code (public RTS + JDK APIs only).
    */
   static final ClassDesc CD_POSIXOPENFLAGS = ClassDesc.of("ghcjvm.rts.PosixOpenFlags");
+  /** W262-01: {@code PosixPidOps} descriptor for the pinned getpid leg. */
+  static final ClassDesc CD_POSIXPIDOPS = ClassDesc.of("ghcjvm.rts.PosixPidOps");
+  /** W262-01: {@code int getpid()} descriptor. */
+  static final MethodTypeDesc MT_POSIX_GETPID = MethodTypeDesc.of(CD_int);
   static final ClassDesc CD_DIRECTORYANDPROCESSOPS =
       ClassDesc.of("ghcjvm.rts.DirectoryAndProcessOps");
   static final MethodTypeDesc MT_DIRECTORY_UNLINK =
@@ -28811,6 +28815,8 @@ final class Codegen {
       emitDirRealpath(op, k, m);
     } else if (Admission.DEBUG_ERR_LN_LABEL.equals(label)) {
       emitDebugErrLn(op, k, m);
+    } else if (Admission.GETPID_LABEL.equals(label)) {
+      emitGetpidForeign(op, k, m);
     } else if (Admission.FCNTL_READ_LABEL.equals(label)) {
       emitFcntlRead(op, k, m);
     } else if (Admission.FCNTL_WRITE_LABEL.equals(label)) {
@@ -30414,6 +30420,38 @@ final class Codegen {
       cb.i2l();
     }
     Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * W262-01 getpid row: the exact {@code getpid(void#) -> int32} shape
+   * into the synchronous pure-JDK {@code PosixPidOps.getpid} leg (no
+   * downcall, no errno cell, no park; the leg itself refuses a
+   * non-positive or {@code int32}-overflowing pid). The C int result
+   * rides the i2l convention. Admission has already refused every
+   * other shape; the guards below stay as backstops.
+   */
+  private void emitGetpidForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.GETPID_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 1
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    Arg token = op.args().get(0);
+    if (!zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 32);
+    CodeBuilder cb = m.cb;
+    cb.invokestatic(CD_POSIXPIDOPS, "getpid", MT_POSIX_GETPID);
+    Local result = m.alloc(false);
+    cb.i2l();
     cb.lstore(result.slot());
     deliver(List.of(new Val(result, null)), k, m);
   }

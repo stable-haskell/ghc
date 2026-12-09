@@ -839,6 +839,34 @@ final class PureWorkerLowering {
   }
 
   /**
+   * W262-01: whether {@code op} is the admitted pinned {@code getpid}
+   * shape ({@code foreign ccall unsafe static} function of {@code
+   * (void#)} to {@code [INT32]} under {@link Admission#GETPID_LABEL}).
+   * The leg ({@code PosixPidOps.getpid}) is pure-JDK, synchronous, and
+   * effect-free: it reads no heap object, parks no fiber, touches no
+   * errno cell, and allocates nothing, so it is replay-safe in a
+   * {@code $pure} value leg. Every other conv, safety, target,
+   * function flag, arity, or result rep stays refused.
+   */
+  private static boolean isPixelGetpidOp(OpE op) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    if (!Admission.GETPID_LABEL.equals(op.op().name())
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 1
+        || !isPixelVoidToken(op.args().get(0))) {
+      return false;
+    }
+    return op.resultReps() != null && op.resultReps().equals(List.of(Rep.INT32));
+  }
+
+  /**
    * W257-01: whether {@code op} is an admitted Pixel stat-mode
    * predicate ({@code foreign ccall unsafe static} function of a
    * scalar word mode plus the erased token to {@code [INT32]} under a
@@ -3392,6 +3420,7 @@ final class PureWorkerLowering {
           return false;
         }
         return isPixelConstOp(op)
+            || isPixelGetpidOp(op)
             || isPixelPredOp(op, scope)
             || isAllocCallocOp(op, scope)
             || isAllocReallocOp(op, scope)
@@ -5920,6 +5949,11 @@ final class PureWorkerLowering {
    * like the {@code java.lang.Long} helpers above.
    */
   private static final ClassDesc CD_PIXEL_POSIX = ClassDesc.of("ghcjvm.rts.PosixOpenFlags");
+  /** W262-01: {@code PosixPidOps} for the pinned getpid leg in {@code $pure} bodies. */
+  private static final ClassDesc CD_PIXEL_PID = ClassDesc.of("ghcjvm.rts.PosixPidOps");
+  /** W262-01: {@code int getpid()} descriptor. */
+  private static final MethodTypeDesc MT_PIXEL_GETPID =
+      MethodTypeDesc.of(CD_int);
   /** W257-01: {@code s_isreg(int)}/{@code s_isdir(int)} descriptor. */
   private static final MethodTypeDesc MT_PIXEL_PRED =
       MethodTypeDesc.of(CD_boolean, CD_int);
@@ -7931,6 +7965,14 @@ final class PureWorkerLowering {
           throw refuseDetail("bad pixel const", label);
         }
         m.cb.getstatic(CD_PIXEL_POSIX, field, CD_int);
+        m.cb.i2l();
+        return;
+      }
+      if (Admission.GETPID_LABEL.equals(label)) {
+        if (!isPixelGetpidOp(op)) {
+          throw refuseDetail("bad pixel getpid", label);
+        }
+        m.cb.invokestatic(CD_PIXEL_PID, "getpid", MT_PIXEL_GETPID);
         m.cb.i2l();
         return;
       }
