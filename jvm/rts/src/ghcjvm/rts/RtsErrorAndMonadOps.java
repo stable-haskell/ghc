@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.nio.charset.StandardCharsets;
+import java.util.IllegalFormatException;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Fail-closed RTS support for link-refused Pixel closures: error raising,
+ * stderr diagnostics, bounded GC hooks, MVar try-put, and Control.Monad
+ * thunk fast helpers (Goal 0005 lane w255-05).
+ *
+ * <p>Each method below names a codegen link target for which no linked
+ * Haskell closure exists in the current Pixel closure set. Instead of
+ * letting generated code die with a JVM linkage error ({@code
+ * NoSuchMethodError} / {@code UnsatisfiedLinkError}) or a raw JVM crash,
+ * the lowering maps those references onto these spec-faithful Java legs:
+ * Haskell failures surface as Haskell values/exceptions, diagnostics go
+ * to fd 2, and GC entry points stay advisory-only.
+ *
+ * <p>Failure policy: contract violations (null fibers, null cells, null
+ * formats) refuse loudly with {@link NullPointerException} naming the
+ * argument; malformed format strings degrade to a literal emission (the
+ * diagnostic itself must never crash the RTS); host GC hints are
+ * best-effort and never throw.
+ *
+ * <p>INV-HEAP-002: the host JVM owns physical allocation and reclamation.
+ * {@link #performGC} / {@link #performMajorGC} only record an advisory
+ * request and issue a best-effort {@code System.gc()} hint. They never
+ * force collection, never assume collection happened, and never crash
+ * when the host ignores the hint.
+ */
+public final class RtsErrorAndMonadOps {
+  private RtsErrorAndMonadOps() {}
+
+  /** Haskell {@code ErrorCall} tag carried by {@link #absentSumFieldError}. */
+  public static final String ERROR_CALL_TAG = "ErrorCall";
+
+  /** Rendered text of the no-argument {@link #absentSumFieldError}. */
+  public static final String ABSENT_SUM_FIELD_MESSAGE = "absent sum field";
+
+  /**
+   * Raises {@code Control.Exception.Base.absentSumFieldError} as a clean
+   * Haskell {@code ErrorCall} instead of a JVM crash or link refusal.
+   *
+   * <p>Returns the exception so generated code throws it at the use
+   * site ({@code throw RtsErrorAndMonadOps.absentSumFieldError()}).
+   * The tag is {@code ErrorCall} and the payload is the canonical
+   * message; the top handler renders it like any other Haskell error.
+   *
+   * @return the {@code ErrorCall} failure to throw; never null
+   */
+  public static HaskellRuntimeException absentSumFieldError() {
+    return new HaskellRuntimeException(ERROR_CALL_TAG, ABSENT_SUM_FIELD_MESSAGE);
+  }
+
+  /**
+   * Field-naming variant of {@link #absentSumFieldError()}.
+   *
+   * @param field the absent sum field name; null refuses closed
+   * @return the {@code ErrorCall} failure to throw; never null
+   * @throws NullPointerException when {@code field} is null
+   */
+  public static HaskellRuntimeException absentSumFieldError(String field) {
+    if (field == null) {
+      throw new NullPointerException("field");
+    }
+    if (field.isEmpty()) {
+      return absentSumFieldError();
+    }
+    return new HaskellRuntimeException(
+        ERROR_CALL_TAG, ABSENT_SUM_FIELD_MESSAGE + ": " + field);
+  }
+
+  /**
+   * Formatted stderr diagnostic ({@code debugBelch} C leg, String level).
+   *
+   * <p>The format follows {@link String#format} conversions. A malformed
+   * format never crashes the RTS: the raw format text is emitted
+   * literally instead. The record is the rendered bytes plus a single
+   * {@code '\n'} on {@link System#err} (UTF-8), flushed before return.
+   *
+   * @param fmt the format string; null refuses closed
+   * @param args format arguments; a null array refuses closed, null
+   *     elements render as {@code "null"}
+   * @throws NullPointerException when {@code fmt} or {@code args} is null
+   */
+  public static void debugBelch(String fmt, Object... args) {
+    if (fmt == null) {
+      throw new NullPointerException("fmt");
+    }
+    if (args == null) {
+      throw new NullPointerException("args");
+    }
+    String rendered;
+    try {
+      rendered = String.format(fmt, args);
+    } catch (IllegalFormatException malformed) {
+      rendered = fmt;
+    }
+    emitLine(rendered);
+  }
+
+  /**
+   * Two-string stderr diagnostic ({@code debugBelch2} C leg, String
+   * level). Emits {@code s + t} plus a single {@code '\n'} on {@link
+   * System#err} (UTF-8), flushed before return.
+   *
+   * @param s the first string; null refuses closed
+   * @param t the second string; null refuses closed
+   * @throws NullPointerException when {@code s} or {@code t} is null
+   */
+  public static void debugBelch2(String s, String t) {
+    if (s == null) {
+      throw new NullPointerException("s");
+    }
+    if (t == null) {
+      throw new NullPointerException("t");
+    }
+    emitLine(s + t);
+  }
+
+  /** Advisory GC requests observed since process start. */
+  private static final AtomicLong GC_HINTS = new AtomicLong();
+
+  /** Advisory major-GC requests observed since process start. */
+  private static final AtomicLong MAJOR_GC_HINTS = new AtomicLong();
+
+  /**
+   * Bounded {@code performGC} hook (INV-HEAP-002). Records one advisory
+   * request and issues a best-effort {@code System.gc()} hint. Never
+   * assumes collection happened; never throws.
+   */
+  public static void performGC() {
+    GC_HINTS.incrementAndGet();
+    System.gc();
+  }
+
+  /**
+   * Bounded {@code performMajorGC} hook (INV-HEAP-002). Same advisory
+   * contract as {@link #performGC}; the host JVM has no nursery/major
+   * distinction observable from here, so both legs issue the same hint.
+   * Never throws.
+   */
+  public static void performMajorGC() {
+    MAJOR_GC_HINTS.incrementAndGet();
+    System.gc();
+  }
+
+  /** Number of {@link #performGC} requests observed. */
+  public static long gcHintCount() {
+    return GC_HINTS.get();
+  }
+
+  /** Number of {@link #performMajorGC} requests observed. */
+  public static long majorGcHintCount() {
+    return MAJOR_GC_HINTS.get();
+  }
+
+  /**
+   * Link leg for the otherwise link-refused {@code hs_tryPutMVar,} Pixel
+   * closure: synchronous fast try-put, spec-faithful to
+   * {@code tryPutMVar} (true when the value was installed, false on a
+   * full cell or any fast-path miss that must take the slow path).
+   *
+   * <p>A null {@code value} is accepted (stored via the cell encoding,
+   * exactly like the direct {@code MVar} fast path). Null fiber or cell
+   * refuse closed instead of crashing.
+   *
+   * @param f the calling fiber; null refuses closed
+   * @param mvar the target cell; null refuses closed
+   * @param value the value to install; null is accepted
+   * @return true when the value was installed without parking
+   * @throws NullPointerException when {@code f} or {@code mvar} is null
+   */
+  public static boolean hsTryPutMVar002C(Fiber f, MVar mvar, Object value) {
+    if (f == null) {
+      throw new NullPointerException("f");
+    }
+    if (mvar == null) {
+      throw new NullPointerException("mvar");
+    }
+    return mvar.tryPutSyncFast(f, value);
+  }
+
+  /**
+   * {@code Control.Monad} thunk fast helper: true exactly when {@code x}
+   * needs no forcing. Non-thunk values are WHNF by construction; a
+   * {@link Thunk} counts only in {@link Thunk#INDIRECTION} state.
+   * Never forces, never mutates.
+   *
+   * @param x the value to test; null refuses closed
+   * @return true when {@code x} is already a value
+   * @throws NullPointerException when {@code x} is null
+   */
+  public static boolean thunkIsEvaluated(Object x) {
+    if (x == null) {
+      throw new NullPointerException("x");
+    }
+    if (!(x instanceof Thunk t)) {
+      return true;
+    }
+    return t.stateAcquire() == Thunk.INDIRECTION;
+  }
+
+  /**
+   * {@code Control.Monad} thunk fast helper: one-step indirection
+   * chase. An evaluated {@link Thunk} yields its published payload;
+   * anything else rides through unchanged. Never forces, never mutates.
+   *
+   * @param x the value to peek through; null refuses closed
+   * @return the payload of an evaluated thunk, else {@code x} itself
+   * @throws NullPointerException when {@code x} is null
+   */
+  public static Object thunkFastPayload(Object x) {
+    if (x == null) {
+      throw new NullPointerException("x");
+    }
+    if (x instanceof Thunk t && t.stateAcquire() == Thunk.INDIRECTION) {
+      return t.payload();
+    }
+    return x;
+  }
+
+  /** Emits one UTF-8 line plus {@code '\n'} to stderr, flushed. */
+  private static void emitLine(String body) {
+    byte[] raw = body.getBytes(StandardCharsets.UTF_8);
+    byte[] line = new byte[raw.length + 1];
+    System.arraycopy(raw, 0, line, 0, raw.length);
+    line[raw.length] = '\n';
+    synchronized (System.err) {
+      System.err.write(line, 0, line.length);
+      System.err.flush();
+    }
+  }
+}
