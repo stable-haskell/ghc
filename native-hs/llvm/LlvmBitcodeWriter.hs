@@ -2473,10 +2473,40 @@ buildEnv m = (Env
     ctab = Map.map (Map.size names +) ctab0
     secs = collectSections m
 
+-- | Note [W265-08 Writer Call Arity]: refuse, at encode time, a call
+-- whose argument count disagrees with its own @TyFun@ type, instead
+-- of emitting bitcode only the external verifier can refuse. Vararg
+-- calls may carry extra arguments; fixed calls must match exactly.
+checkCallArity :: LlvmModule -> ()
+checkCallArity m = goFuncs (modFuncs m)
+  where
+    goFuncs [] = ()
+    goFuncs (f : rest) = case funBody f of
+      Just blocks -> goBlocks f blocks `seq` goFuncs rest
+      Nothing -> goFuncs rest
+    goBlocks _ [] = ()
+    goBlocks f (blk : blks) = goInsts f (blockInsts blk) `seq` goBlocks f blks
+    goInsts _ [] = ()
+    goInsts f (inst : insts) = checkInst f inst `seq` goInsts f insts
+    checkInst f (ICall _ _ ty callee args _) = case ty of
+      TyFun _ params vararg
+        | length args /= length params && not vararg ->
+            werr ("call argument count mismatch in " ++ funName f
+                  ++ ": callee " ++ show callee ++ " wants "
+                  ++ show (length params) ++ ", got " ++ show (length args))
+        | vararg && length args < length params ->
+            werr ("call argument count mismatch in " ++ funName f
+                  ++ ": vararg callee " ++ show callee ++ " wants at least "
+                  ++ show (length params) ++ ", got " ++ show (length args))
+        | otherwise -> ()
+      _ -> werr ("call with non-function type in " ++ funName f
+                 ++ ": " ++ show ty)
+    checkInst _ _ = ()
+
 -- | Encode a module to LLVM bitcode bytes. Deterministic: the same
 -- 'LlvmModule' always yields byte-identical output.
 encodeModule :: LlvmModule -> ByteString
-encodeModule m = runBW $ do
+encodeModule m = checkCallArity m `seq` runBW $ do
   emitMagic
   -- Identification block.
   enterBlock identBlock 2

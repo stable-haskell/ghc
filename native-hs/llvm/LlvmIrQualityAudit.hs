@@ -510,13 +510,69 @@ auditModuleQualityWith ex m
         dupSet = Map.keysSet (Map.filter (> 1) counts)
     protoIssues = concatMap checkFunc fns
     checkFunc f = case funBody f of
-      Just blocks -> concatMap (checkBlock (funName f)) blocks
+      Just blocks -> concatMap (checkBlock f) blocks
       Nothing -> []
-    checkBlock caller blk =
-      [ CallPrototypeMismatch caller detail
-      | ICall _ cc ty (ValGlobal name) _ _ <- blockInsts blk
-      , detail <- checkCall name cc ty
+    -- Note [W265-08 Call Argument Skew]: the prototype check compares
+    -- the call's declared type against the target, but a call whose
+    -- @callTy@ agrees can still pass a value of the wrong scalar type
+    -- (e.g. an @i32@ constant to an @i64@ parameter), which only the
+    -- external verifier used to catch. Compare each known-typed
+    -- argument against scalar (@TyInt@/@TyFloat@/@TyDouble@)
+    -- parameters; unknown value types stay unknown and pass, exactly
+    -- as in 'funcTypeEnv', so the leg cannot misfire on unresolvable
+    -- temporaries.
+    checkBlock f blk =
+      [ CallPrototypeMismatch (funName f) detail
+      | ICall _ cc ty (ValGlobal name) args _ <- blockInsts blk
+      , detail <- checkCall name cc ty ++ checkArgSkew f name args
       ]
+    checkArgSkew f name args = case Map.lookup name fnMap of
+      Just target ->
+        let (atys, _) = funcTypeEnv fnNames f
+            -- Note [W266-03 Tmp Numbering]: 'ValTmp' indices count
+            -- only result-producing instructions ('producesResult',
+            -- mirroring the writer), so this leg builds its own
+            -- environment with that numbering; 'funcTypeEnv' counts
+            -- every instruction and would misresolve temporaries
+            -- after any store/branch.
+            insts = case funBody f of
+              Just blocks -> concatMap blockInsts blocks
+              Nothing -> []
+            itys = buildTy Map.empty 0 insts
+            buildTy env _ [] = env
+            buildTy env k (i : is) =
+              let r (ValArg n) = Map.lookup n atys
+                  r (ValTmp j) = Map.lookup j env
+                  r (ValConst c) = constTypeOf c
+                  r (ValConstTy t _) = Just t
+                  r (ValGlobal g)
+                    | Map.member g fnNames = Just TyPtr
+                    | otherwise = Nothing
+                  k' = if producesResult i then k + 1 else k
+              in case instResultTypeOf r i of
+                   Just t | producesResult i ->
+                     buildTy (Map.insert k t env) k' is
+                   _ -> buildTy env k' is
+            valTy (ValArg n) = Map.lookup n atys
+            valTy (ValTmp j) = Map.lookup j itys
+            valTy (ValConst c) = constTypeOf c
+            valTy (ValConstTy t _) = Just t
+            valTy _ = Nothing
+            isScalar (TyInt _) = True
+            isScalar TyFloat = True
+            isScalar TyDouble = True
+            isScalar _ = False
+            skewed (pty, arg) = isScalar pty
+              && case valTy arg of
+                   Just aty -> aty /= pty
+                   Nothing -> False
+        in [ "callee " ++ name ++ ": arg " ++ show k
+               ++ " type skew: " ++ show (valTy arg)
+               ++ " /= param " ++ show pty
+           | (k, pty, arg) <- zip3 ([0 ..] :: [Int]) (map fst (funParams target)) args
+           , skewed (pty, arg)
+           ]
+      Nothing -> []
     checkCall name cc ty = case Map.lookup name fnMap of
       Just target
         | cc /= funCallConv target ->

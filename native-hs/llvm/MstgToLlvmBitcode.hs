@@ -3994,6 +3994,18 @@ lowerPrimop ctx name args rets tycon = case name of
   "or64#" -> intBinop False BOr
   "xor64#" -> intBinop False BXor
   "not64#" -> intNot
+  -- 'Int64#' bitwise spellings (w265-08): GHC 9.14's 'Bits' instances
+  -- reach the machine ops through 'and64#' etc., but hand-written MSTG
+  -- and sibling producers spell the fixed-width family directly; the
+  -- signed flag is inert for and/or/xor/not (two's-complement lanes).
+  "andInt64#" -> intBinop True BAnd
+  "orInt64#" -> intBinop True BOr
+  "xorInt64#" -> intBinop True BXor
+  "notInt64#" -> intNot
+  "andWord64#" -> intBinop False BAnd
+  "orWord64#" -> intBinop False BOr
+  "xorWord64#" -> intBinop False BXor
+  "notWord64#" -> intNot
   -- 'Word64#' comparisons (unsigned, like 'Word#').
   "eqWord64#" -> intCmp False ICmpEq
   "neWord64#" -> intCmp False ICmpNe
