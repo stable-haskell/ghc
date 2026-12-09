@@ -10,6 +10,7 @@ import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * FFI-A POSIX fd operations (Goal 0024): narrow libc lanes for the Hello205
@@ -52,6 +53,11 @@ import java.util.concurrent.ConcurrentHashMap;
  *   F_OFD_GETLK} query, and the {@code F_UNLCK} release over the
  *   Linux-layout {@code struct flock} storage). See Note [W253 OFD File
  *   Locking] below.</li>
+ * <li>W254 timer/wakeup/errno rows: the direct {@code ccall unsafe}
+ *   setters {@code setTimerManagerControlFd} and {@code
+ *   setIOManagerWakeupFd} ({@code (int32,void#)->[]} each) and {@code
+ *   __hscore_set_errno} ({@code (int32,void#)->[]}). See Note [W254
+ *   Timer Wakeup Errno] below.</li>
  * </ul>
  *
  * <p>Note [W250 Fcntl Open]
@@ -1428,5 +1434,88 @@ public final class PosixFdOps {
   private static IllegalStateException refuseOpenNoNul(long remaining) {
     return new IllegalStateException(
         "REFUSED: PosixFdOps open path has no NUL in " + remaining + " bytes");
+  }
+
+  /**
+   * Note [W254 Timer Wakeup Errno]
+   *
+   * <p>The RTS event manager owns two kernel fds per process: the timer
+   * manager's control fd (timerfd/eventfd the manager polls) and the I/O
+   * manager's wakeup fd (the eventfd that wakes a blocked poll). Base
+   * publishes them through two synchronous setters ({@code
+   * GHC.Internal.Event.TimerManager.setTimerManagerControlFd} and {@code
+   * GHC.Internal.Event.Thread.setIOManagerWakeupFd}, each {@code CInt ->
+   * IO ()}); the native setters just store the int ({@code
+   * rts/Event.c}), so this backend stores them in two process-wide
+   * atomics instead of a downcall. The registry answers identically on
+   * every host (no kernel object is created here; the fds themselves are
+   * created and owned by the Haskell side exactly as on native).
+   *
+   * <p>{@code -1} is the native disabled sentinel (no manager bound yet)
+   * and the initial value of both cells; any other int32 value,
+   * including {@code 0}/{@code 1}/{@code 2}, stores verbatim (the
+   * program owns its fds, exactly like {@link #close}). Out-of-int32
+   * lane values refuse loudly before any store. The setters never
+   * consult or publish {@link DeviceErrno}: a registry publish is not a
+   * syscall and C {@code errno} is untouched, matching native.
+   *
+   * <p>{@code __hscore_set_errno} ({@code
+   * GHC.Internal.Foreign.C.Error}, {@code CInt -> IO ()}) writes the
+   * same fiber/host cell {@code __hscore_get_errno} reads ({@link
+   * DeviceErrno}): set-then-get round-trips, and a later failing
+   * downcall overwrites the cell exactly like C. No native {@code
+   * errno} is published (there is no downcall on this leg); the
+   * int32 lane is enforced like the fd setters.
+   */
+  private static final AtomicInteger TIMER_MANAGER_CONTROL_FD = new AtomicInteger(-1);
+
+  /** The I/O-manager wakeup fd registry cell; {@code -1} while unbound. */
+  private static final AtomicInteger IO_MANAGER_WAKEUP_FD = new AtomicInteger(-1);
+
+  /**
+   * {@code setTimerManagerControlFd(int32)}: publish the timer-manager
+   * control fd. No park, no downcall, errno untouched.
+   */
+  public static void setTimerManagerControlFd(long fd) {
+    TIMER_MANAGER_CONTROL_FD.set(checkedRegistryFd(fd, "setTimerManagerControlFd"));
+  }
+
+  /** Reads back the last published timer-manager control fd ({@code -1} while unbound). */
+  public static int getTimerManagerControlFd() {
+    return TIMER_MANAGER_CONTROL_FD.get();
+  }
+
+  /**
+   * {@code setIOManagerWakeupFd(int32)}: publish the I/O-manager wakeup
+   * fd. No park, no downcall, errno untouched.
+   */
+  public static void setIOManagerWakeupFd(long fd) {
+    IO_MANAGER_WAKEUP_FD.set(checkedRegistryFd(fd, "setIOManagerWakeupFd"));
+  }
+
+  /** Reads back the last published I/O-manager wakeup fd ({@code -1} while unbound). */
+  public static int getIOManagerWakeupFd() {
+    return IO_MANAGER_WAKEUP_FD.get();
+  }
+
+  /**
+   * {@code __hscore_set_errno(int32)}: write the fiber/host errno cell.
+   * No park, no downcall; the write itself is the errno effect.
+   */
+  public static void setErrno(long value) {
+    if (value != (int) value) {
+      throw new IllegalStateException(
+          "REFUSED: PosixFdOps setErrno value " + value + " outside the int32 lane");
+    }
+    DeviceErrno.set((int) value);
+  }
+
+  /** Narrows a registry fd with an out-of-lane refusal backstop. */
+  private static int checkedRegistryFd(long fd, String what) {
+    if (fd != (int) fd) {
+      throw new IllegalStateException(
+          "REFUSED: PosixFdOps " + what + " fd " + fd + " outside the int32 lane");
+    }
+    return (int) fd;
   }
 }

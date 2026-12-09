@@ -210,6 +210,34 @@ public final class Admission {
   static final String FD_ERRNO_LABEL = "__hscore_get_errno";
 
   /**
+   * W254 timer/wakeup/errno rows: exact {@code foreign ccall unsafe
+   * static} labels for the three direct RTS/base C symbols the Pixel
+   * {@code temurin-jar} sweep refuses ({@code setTimerManagerControlFd}
+   * 69 hits, {@code setIOManagerWakeupFd} 54 hits, {@code
+   * __hscore_set_errno} 48 hits):
+   * <ul>
+   *   <li>{@code setTimerManagerControlFd}: the RTS event-manager
+   *   control-fd setter (base {@code GHC.Internal.Event.TimerManager},
+   *   {@code CInt -> IO ()}). Shape {@code (int32, void#) -> []}.</li>
+   *   <li>{@code setIOManagerWakeupFd}: the RTS I/O-manager wakeup-fd
+   *   setter (base {@code GHC.Internal.Event.Thread}, {@code CInt ->
+   *   IO ()}). Shape {@code (int32, void#) -> []}.</li>
+   *   <li>{@code __hscore_set_errno}: the base errno setter
+   *   ({@code GHC.Internal.Foreign.C.Error}, {@code CInt -> IO ()},
+   *   the write twin of the admitted {@link #FD_ERRNO_LABEL} read
+   *   row). Shape {@code (int32, void#) -> []}.</li>
+   * </ul>
+   * Lowers to the synchronous {@code PosixFdOps} legs (in-process
+   * atomic fd registry for the two setters, the fiber/host errno cell
+   * write for the setter; no park, errno set only by the setter
+   * itself). Every other conv/safety/target/label/arity/rep stays
+   * refused.
+   */
+  static final String TIMER_MANAGER_CONTROL_FD_LABEL = "setTimerManagerControlFd";
+  static final String IO_MANAGER_WAKEUP_FD_LABEL = "setIOManagerWakeupFd";
+  static final String FD_SET_ERRNO_LABEL = "__hscore_set_errno";
+
+  /**
    * HELLO-FFI fd row: the exact {@code foreign ccall safe static}
    * function shape {@code base_strerror_r(int32, addr, word64-lit 512,
    * void#) -> int32} from {@code GHC.Internal.Foreign.C.Error} (the
@@ -2766,7 +2794,7 @@ public final class Admission {
               // every other foreign op still dies in needFeature (ADR 0015).
               // See Note [A8T-2 Spec anchor]: this arm must not call
               // Primops.spec (unchecked throw once ffi is supported).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdSetErrno(op) || timerManagerControlFd(op) || ioManagerWakeupFd(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
           || freeHaskellFunPtrForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fcntlOfdLock(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
       || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || libmForeign(op)) {
@@ -3503,6 +3531,59 @@ public final class Admission {
     }
 
     /**
+     * W254 timer/wakeup/errno rows: exact {@code foreign ccall unsafe
+     * static} {@code (int32, void#) -> []} shapes under the three
+     * pinned labels (see {@link #TIMER_MANAGER_CONTROL_FD_LABEL}).
+     * The fd/value rides the int32 lane; the token is the VOID state
+     * token; the result is empty ({@code IO ()}). The two fd setters
+     * and the errno setter share one shape predicate each (the label
+     * is the only difference); every other conv, safety, target,
+     * label, function flag, arity, or rep stays refused (in
+     * particular the safe/interruptible/capi twins and any
+     * non-empty result).
+     */
+    boolean timerManagerControlFd(OpE op) {
+      return voidInt32Foreign(op, TIMER_MANAGER_CONTROL_FD_LABEL);
+    }
+
+    /**
+     * W254 I/O-manager wakeup-fd row (see {@link #timerManagerControlFd}).
+     */
+    boolean ioManagerWakeupFd(OpE op) {
+      return voidInt32Foreign(op, IO_MANAGER_WAKEUP_FD_LABEL);
+    }
+
+    /**
+     * W254 errno-setter row: the write twin of {@link #fdGetErrno}
+     * (see {@link #timerManagerControlFd} for the shared shape).
+     */
+    boolean fdSetErrno(OpE op) {
+      return voidInt32Foreign(op, FD_SET_ERRNO_LABEL);
+    }
+
+    /**
+     * Shared W254 void-setter shape: exact {@code foreign ccall unsafe
+     * static} {@code (int32, void#) -> []} under one pinned label.
+     */
+    boolean voidInt32Foreign(OpE op, String label) {
+      Op o = op.op();
+      if (!label.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !List.of().equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
      * HELLO-FFI fd row: exact {@code foreign ccall unsafe static}
      * {@code rtsSupportsBoundThreads} with the VOID token only and
      * an INT result. Any other label, conv, safety, target,
@@ -4143,12 +4224,20 @@ public final class Admission {
 
     /**
      * EVENT-ARRAY memcpy row: exact {@code foreign ccall unsafe
-     * static} function {@code (addr, addr, word64|int64, void#) ->
-     * addr} under the pinned label. The bases stay reference-lane and
-     * the length accepts either word64 or int64 (both ride the long
-     * lane; negative int64 lengths refuse at runtime in the leg). Any
-     * other label, conv, safety, target, function flag, arity, or rep
-     * stays refused.
+     * static} function {@code (addr, addr, intlen, void#) -> addr}
+     * under the pinned label, where {@code intlen} is any single C
+     * integer lane (see {@link #intSizeLane}): the pinned
+     * boot-archive shapes pass {@code word64}/{@code int64}, while
+     * base call sites passing C size types ({@code CSize} as {@code
+     * word}, {@code CInt} as {@code int32}, plain {@code Int#} as
+     * {@code int}) arrive on the narrower lanes the Pixel {@code
+     * temurin-jar} sweep refuses (28 hits, all {@code memcpy}). The
+     * bases stay reference-lane; every integer lane rides the long
+     * lane at the call site and negative signed lengths refuse at
+     * runtime in the leg. Any other label, conv, safety, target,
+     * function flag, arity, or rep stays refused (in particular
+     * float/double lanes, which do not ride the long lane, and any
+     * non-addr result).
      */
     boolean memcpyCopy(OpE op) {
       Op o = op.op();
@@ -4165,11 +4254,30 @@ public final class Admission {
           || !ONE_ADDR.equals(argReps(op.args().get(1)))) {
         return false;
       }
-      List<Rep> len = argReps(op.args().get(2));
-      if (!(ONE_WORD64.equals(len) || ONE_INT64.equals(len))) {
+      if (!intSizeLane(argReps(op.args().get(2)))) {
         return false;
       }
       return foreignToken(argReps(op.args().get(3)));
+    }
+
+    /**
+     * W254 memcpy length lane: any single C integer rep ({@code int},
+     * {@code int8}, {@code int16}, {@code int32}, {@code int64},
+     * {@code word}, {@code word8}, {@code word16}, {@code word32},
+     * {@code word64}). All ride the long lane at the call site, so
+     * the {@code (J)} length edge in {@link Codegen#emitMemcpyCopy}
+     * needs no conversion; negative signed values refuse at runtime
+     * in {@code MemMoveOps.move}/{@code AddrCopyOps}. Float, double,
+     * vector, reference, and void lanes stay refused.
+     */
+    boolean intSizeLane(List<Rep> reps) {
+      if (reps == null || reps.size() != 1) {
+        return false;
+      }
+      return switch (reps.get(0).kind()) {
+        case INT, INT8, INT16, INT32, INT64, WORD, WORD8, WORD16, WORD32, WORD64 -> true;
+        default -> false;
+      };
     }
 
     /**

@@ -599,6 +599,12 @@ final class Codegen {
       MethodTypeDesc.of(CD_int, CD_long, CD_long, CD_ADDR);
   static final MethodTypeDesc MT_POSIXFDOPS_OPEN =
       MethodTypeDesc.of(CD_int, CD_ADDR, CD_long, CD_long);
+  static final MethodTypeDesc MT_POSIXFDOPS_SET_TIMER_CONTROL_FD =
+      MethodTypeDesc.of(CD_void, CD_long);
+  static final MethodTypeDesc MT_POSIXFDOPS_SET_IO_WAKEUP_FD =
+      MethodTypeDesc.of(CD_void, CD_long);
+  static final MethodTypeDesc MT_POSIXFDOPS_SET_ERRNO =
+      MethodTypeDesc.of(CD_void, CD_long);
   static final MethodTypeDesc MT_POSIXFDTABLE_LOCK =
       MethodTypeDesc.of(CD_int, CD_int, CD_long, CD_long, CD_int);
   static final MethodTypeDesc MT_THREADLABELOPS_ISTHREADED =
@@ -28677,6 +28683,12 @@ final class Codegen {
       emitFcntlWrite(op, k, m);
     } else if (Admission.FCNTL_OFD_LOCK_LABEL.equals(label)) {
       emitFcntlOfdLock(op, k, m);
+    } else if (Admission.TIMER_MANAGER_CONTROL_FD_LABEL.equals(label)) {
+      emitTimerManagerControlFd(op, k, m);
+    } else if (Admission.IO_MANAGER_WAKEUP_FD_LABEL.equals(label)) {
+      emitIOManagerWakeupFd(op, k, m);
+    } else if (Admission.FD_SET_ERRNO_LABEL.equals(label)) {
+      emitFdSetErrno(op, k, m);
     } else if (Admission.FD_OPEN_LABEL.equals(label)) {
       emitFdOpen(op, k, m);
     } else if (Admission.FD_LOCK_LABEL.equals(label)) {
@@ -30250,6 +30262,78 @@ final class Codegen {
   }
 
   /**
+   * W254 timer/wakeup/errno rows: the exact {@code (int32, void#) ->
+   * []} shapes into the synchronous {@code PosixFdOps} legs. The
+   * int32 value rides the long lane (narrowed by the callee with an
+   * out-of-lane refusal backstop); the VOID token carries no code;
+   * the empty result delivers no values. The timer control-fd and
+   * I/O wakeup-fd publish into the in-process atomic registry (the
+   * event-manager poll loop reads them without a downcall); the
+   * errno setter writes the fiber/host errno cell the {@code
+   * __hscore_get_errno} leg reads. No park, no libc call, no errno
+   * capture on the fd setters; the errno setter IS the errno write.
+   * Admission has already refused every other shape (notably the
+   * safe/interruptible/capi twins and any non-empty result); the
+   * guards below stay as backstops.
+   */
+  private void emitTimerManagerControlFd(OpE op, Cont k, Method m) throws Failure {
+    emitVoidInt32Foreign(
+        op, k, m, Admission.TIMER_MANAGER_CONTROL_FD_LABEL,
+        "setTimerManagerControlFd", MT_POSIXFDOPS_SET_TIMER_CONTROL_FD);
+  }
+
+  /**
+   * W254 I/O-manager wakeup-fd row (see {@link
+   * #emitTimerManagerControlFd}).
+   */
+  private void emitIOManagerWakeupFd(OpE op, Cont k, Method m) throws Failure {
+    emitVoidInt32Foreign(
+        op, k, m, Admission.IO_MANAGER_WAKEUP_FD_LABEL,
+        "setIOManagerWakeupFd", MT_POSIXFDOPS_SET_IO_WAKEUP_FD);
+  }
+
+  /**
+   * W254 errno-setter row: the write twin of the {@code
+   * __hscore_get_errno} leg (see {@link #emitTimerManagerControlFd}
+   * for the shared shape).
+   */
+  private void emitFdSetErrno(OpE op, Cont k, Method m) throws Failure {
+    emitVoidInt32Foreign(
+        op, k, m, Admission.FD_SET_ERRNO_LABEL,
+        "setErrno", MT_POSIXFDOPS_SET_ERRNO);
+  }
+
+  /**
+   * Shared W254 void-setter emitter: the exact {@code (int32, void#)
+   * -> []} shape into a synchronous {@code PosixFdOps.(method)(long)
+   * -> void} leg. Backstop guards mirror the admission row exactly.
+   */
+  private void emitVoidInt32Foreign(
+      OpE op, Cont k, Method m, String wantLabel, String method,
+      java.lang.constant.MethodTypeDesc mt) throws Failure {
+    String label = op.op().name();
+    if (!wantLabel.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of().equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    Val v = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (v.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    load(v, cb);
+    cb.invokestatic(CD_POSIXFDOPS, method, mt);
+    deliver(List.of(), k, m);
+  }
+
+  /**
    * W250 open row: the exact {@code __hscore_open(addr, int32, word16,
    * void#) -> int32} shape into the synchronous {@code PosixFdOps.open}
    * leg (direct {@code open(2)}; mirror commit, errno on -1; see Note
@@ -31229,9 +31313,11 @@ final class Codegen {
 
   /**
    * EVENT-ARRAY memcpy row: the exact {@code (addr dst, addr src,
-   * word64|int64 len, void#) -> addr} shape into the synchronous {@code
-   * MemMoveOps.move} leg (leased native spans, oversized-unsigned
-   * refusal, overlap-safe copy, no park, no errno). {@code memmove}
+   * intlen, void#) -> addr} shape (any C integer length lane per {@code
+   * Admission.intSizeLane}, all riding the long lane) into the
+   * synchronous {@code MemMoveOps.move} leg (leased native spans,
+   * oversized-unsigned refusal, overlap-safe copy, no park, no errno).
+   * {@code memmove}
    * semantics are a sound superset of the non-overlapping {@code
    * memcpy} precondition, so the leg, the C-order lanes, and the
    * original-dst identity match {@link #emitMemmoveCopy} exactly; only
