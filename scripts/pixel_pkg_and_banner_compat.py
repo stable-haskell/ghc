@@ -217,6 +217,23 @@ del _unit, _mods, _mod
 #: do not match it either, so it flows through both seams intact.
 STAGED_PACKAGES_ENV = "GHC_JVM_STAGED_PACKAGES"
 
+# Note [W260 should_fail banner parity]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Pixel temurin-jar ``junit.xml``: ``44x`` should_fail rows carry the
+# frontend's own usage banner (``unknown or incomplete flag: -g3`` +
+# lowercase ``usage: ...`` ending ``forwards to the real frontend
+# with the other compiler flags.``), plus ``-Wfoobar`` (``[GHC-93741]``
+# unrecognised-warning-flag), ``-trust`` / ``-fpackage-trust``
+# (``[GHC-83552] -fpackage-trust ignored``) and ``-package pkg (Mod
+# as Alias)`` rows. The genuine ``on the commandline:`` GHC
+# diagnostics and the ``Can't parse package flag:`` refusal classify
+# as real diagnostics (byte-identical passthrough); the frontend
+# usage banner is seam chrome -- named by
+# :data:`FRONTEND_USAGE_MARKER`, never a real diagnostic, earning
+# only the GHC ``Usage:`` trailer on the wrapper seam. Alias
+# bindings are exposed for classification; the frontend keeps the
+# genuine ambiguity/parse verdicts (package09e, prime aliases).
+
 #: GHC's own usage trailer (``GHC.Utils.Panic`` ``GhcException``
 #: ``Show`` instance for ``UsageError``/``CmdLineError``), pinned
 #: against the in-repo ground truth (``.../test_frontend_cli_...``
@@ -365,6 +382,63 @@ def split_package_value(value: object) -> tuple[str, str]:
     if tail and _PACKAGE_SUFFIX_RE.fullmatch(tail) is None:
         raise PackageRefusal(f"cannot satisfy -package {value!r}")
     return head, tail
+
+
+#: One renaming item inside the suffix (grammar mirrors
+#: :data:`_PACKAGE_ITEM`; the base is captured for binding extraction).
+_PACKAGE_BINDING_ITEM_RE = re.compile(
+    r"([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)"
+    r"(?: +as +([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*))?")
+
+
+def package_alias_bindings(value: object) -> tuple[tuple[str, str], ...]:
+    """Validated ``(module, alias)`` bindings of one ``-package`` value.
+
+    ``containers (Data.Map as Map, Data.Set)`` binds
+    ``(("Data.Map", "Map"), ("Data.Set", "Data.Set"))`` -- a thinning
+    item binds its module to itself. Bare units and empty renaming
+    lists bind nothing. The value is validated exactly like
+    :func:`parse_package_argv` under the default adapter profile
+    (malformed suffixes and unresolvable base units alike refuse
+    with ``cannot satisfy``). Duplicate aliases are *reported* by
+    :func:`duplicate_package_aliases`, never refused here: the
+    pinned frontend owns the genuine ambiguity verdict and its
+    wording (``package09e``: ``Ambiguous module name 'M'``).
+    """
+    head, tail = split_package_value(value)
+    if not is_resolvable_unit(head):
+        raise PackageRefusal(f"cannot satisfy -package {value}")
+    if not tail:
+        return ()
+    inner = tail[tail.index("(") + 1:tail.rindex(")")]
+    bindings: list[tuple[str, str]] = []
+    for item in inner.split(","):
+        item = item.strip(" ")
+        if not item:
+            continue
+        match = _PACKAGE_BINDING_ITEM_RE.fullmatch(item)
+        if match is None:  # pragma: no cover - suffix already validated
+            raise PackageRefusal(f"cannot satisfy -package {value!r}")
+        module = match.group(1)
+        bindings.append((module, match.group(2) or module))
+    return tuple(bindings)
+
+
+def duplicate_package_aliases(value: object) -> tuple[str, ...]:
+    """Sorted aliases bound more than once by one ``-package`` value.
+
+    Classification only (see :func:`package_alias_bindings`): a
+    duplicate alias is a genuine frontend error, never a silent
+    staging success and never a ``cannot satisfy`` refusal invented
+    on this seam.
+    """
+    seen: set[str] = set()
+    duplicates: set[str] = set()
+    for _module, alias in package_alias_bindings(value):
+        if alias in seen:
+            duplicates.add(alias)
+        seen.add(alias)
+    return tuple(sorted(duplicates))
 
 
 def _check_value(value: object, evidence: frozenset[str]) -> str:
@@ -528,6 +602,43 @@ def missing_arg_banner(flag: str, prog: str = "ghc") -> str:
             f"{GHC_USAGE_TRAILER}")
 
 
+#: Safe Haskell trust value flags (``HasArg`` in GHC's ``Session.hs``):
+#: a bare trailing ``-trust``/``-distrust`` is GHC's missing-argument
+#: shape (see :func:`missing_arg_banner`); ``-fpackage-trust`` ignored
+#: without a Safe Haskell flag is the ``[GHC-83552]`` command-line
+#: warning classified by :func:`is_commandline_diagnostic_text`.
+TRUST_FLAG_NAMES: tuple[str, ...] = ("-trust", "-distrust")
+
+
+def unrecognised_warning_flag_banner(flag: str, *,
+                                     error: bool = False) -> str:
+    """Genuine GHC ``[GHC-93741]`` unrecognised-warning-flag banner.
+
+    Warning shape (``driver:T11429a``, exit 0):
+    ``on the commandline: warning: [GHC-93741]
+    [-Wunrecognised-warning-flags]`` + indented body. Error shape
+    (``T11429c`` plus ``-Werror``, exit 1): ``error:`` severity and
+    the ``Werror=unrecognised-warning-flags`` group tag. Sibling
+    command-line diagnostics (``[GHC-83552] -fpackage-trust
+    ignored``) share the ``on the commandline:`` location but are
+    never rendered here. ``flag`` must be one ``-W<name>`` word (no
+    whitespace/NUL/CR/LF, nonempty name): anything else raises
+    :class:`ValueError` -- this renderer never invents a banner for
+    a flag GHC would call something else.
+    """
+    if not isinstance(flag, str) or not flag.startswith("-W") \
+            or len(flag) <= 2 or any(c in flag for c in " \0\r\n\t"):
+        raise ValueError(f"not a -W warning flag: {flag!r}")
+    if error:
+        head = ("on the commandline: error: [GHC-93741] "
+                "[-Wunrecognised-warning-flags, "
+                "Werror=unrecognised-warning-flags]")
+    else:
+        head = ("on the commandline: warning: [GHC-93741] "
+                "[-Wunrecognised-warning-flags]")
+    return f"{head}\n    unrecognised warning flag: {flag}"
+
+
 def format_wrapper_refusal(exc: BaseException | str) -> str:
     """The wrapper's ``UNSUPPORTED`` first line, byte-identical.
 
@@ -542,11 +653,17 @@ def wrapper_refusal_suffix(message: str) -> str | None:
 
     Returns :data:`GHC_USAGE_TRAILER` exactly when ``message`` is the
     wrapper's own usage refusal (``usage: ghc_testsuite_target_wrapper.py
-    TARGET ...``: the empty-argv shape); ``None`` for every
+    TARGET ...``: the empty-argv shape) or the frontend's usage
+    banner (:func:`is_frontend_usage_banner`: ``unknown or incomplete
+    flag: ...`` + lowercase ``usage:`` + :data:`FRONTEND_USAGE_MARKER`,
+    the w260 ``44x`` should_fail shape); ``None`` for every
     transport/JDK/target/RTS refusal, whose single ``UNSUPPORTED``
-    line stays byte-identical so existing golden pins hold.
+    line stays byte-identical so existing golden pins hold. Partial
+    usage shapes (any leg missing) earn no trailer.
     """
     if message.startswith("usage:"):
+        return GHC_USAGE_TRAILER
+    if is_frontend_usage_banner(message):
         return GHC_USAGE_TRAILER
     return None
 
@@ -612,6 +729,47 @@ _GHC_CLI_BANNER_RE = re.compile(
 )
 
 
+#: Command-line-located GHC diagnostic head: ``on the commandline:``
+#: optionally carrying a ``warning:``/``error:`` severity word (the
+#: junit-normalised golden strips it), then a ``[GHC-NNNNN]`` code.
+_COMMANDLINE_DIAGNOSTIC_RE = re.compile(
+    r"^on the commandline: (?:(?:warning|error): )?\[GHC-\d+\]",
+    re.MULTILINE,
+)
+
+#: ``[GHC-93741]`` unrecognised-warning-flag head (either severity
+#: shape, or the severity-less normalised shape) plus its exact body.
+_UNRECOGNISED_WARNING_FLAG_RE = re.compile(
+    r"^on the commandline: (?:(?:warning|error): )?\[GHC-93741\] "
+    r"\[-Wunrecognised-warning-flags(?:, Werror=unrecognised-warning-flags)?\]\r?\n"
+    r"    unrecognised warning flag: -W\S+",
+    re.MULTILINE,
+)
+
+#: ``[GHC-83552]`` package-trust-ignored head plus its exact body
+#: (``-fpackage-trust ignored; must be specified with a Safe Haskell
+#: flag`` -- the bare ``-trust`` missing-argument shape is the CLI
+#: banner lane, never this warning).
+_PACKAGE_TRUST_IGNORED_RE = re.compile(
+    r"^on the commandline: (?:(?:warning|error): )?\[GHC-83552\]\r?\n"
+    r"    -fpackage-trust ignored; must be specified with a Safe "
+    r"Haskell flag",
+    re.MULTILINE,
+)
+
+#: GHC's unparseable ``-package`` value refusal (``<command line>:
+#: Can't parse package flag: <value>``, exit 1).
+_PACKAGE_FLAG_PARSE_ERROR_RE = re.compile(
+    r"^<command line>: Can't parse package flag: \S",
+    re.MULTILINE,
+)
+
+#: The frontend's own usage-banner tail sentence (seam chrome owned
+#: by the frontend CLI, never GHC diagnostic bytes).
+FRONTEND_USAGE_MARKER = (
+    "forwards to the real frontend with the other compiler flags.")
+
+
 def _as_bytes(data: bytes | str | object) -> bytes | None:
     """Raw stderr bytes for classification, or ``None`` when not classifiable."""
     if isinstance(data, bytes):
@@ -651,6 +809,65 @@ def is_ghc_cli_banner_text(data: bytes | str) -> bool:
     return _GHC_CLI_BANNER_RE.search(raw.decode("utf-8", errors="replace")) is not None
 
 
+def _decoded(data: bytes | str) -> str | None:
+    raw = _as_bytes(data)
+    if not raw:
+        return None
+    return raw.decode("utf-8", errors="replace")
+
+
+def is_commandline_diagnostic_text(data: bytes | str) -> bool:
+    """True exactly for an ``on the commandline: [GHC-NNNNN]`` head line.
+
+    Shape only (severity word optional -- the normalised golden
+    strips it): the ``[GHC-93741]``/``[GHC-83552]`` specifics below
+    additionally pin their exact bodies before
+    :func:`is_real_ghc_diagnostic` trusts the text.
+    """
+    text = _decoded(data)
+    return text is not None and _COMMANDLINE_DIAGNOSTIC_RE.search(text) is not None
+
+
+def is_unrecognised_warning_flag_text(data: bytes | str) -> bool:
+    """True exactly for the ``[GHC-93741]`` unrecognised-warning-flag pair.
+
+    Head (either severity shape or the severity-less normalised
+    shape) *and* the exact ``unrecognised warning flag: -W<name>``
+    body -- either leg alone, or the American ``unrecognized``
+    spelling, never matches.
+    """
+    text = _decoded(data)
+    return text is not None \
+        and _UNRECOGNISED_WARNING_FLAG_RE.search(text) is not None
+
+
+def is_package_flag_parse_error_text(data: bytes | str) -> bool:
+    """True exactly for ``<command line>: Can't parse package flag: <value>``."""
+    text = _decoded(data)
+    return text is not None \
+        and _PACKAGE_FLAG_PARSE_ERROR_RE.search(text) is not None
+
+
+def is_frontend_usage_banner(data: bytes | str) -> bool:
+    """True exactly for the frontend CLI's own usage banner (seam chrome).
+
+    All three legs required: an ``unknown or incomplete flag:`` first
+    line, a lowercase ``usage:`` line (GHC's trailer is capitalised
+    ``Usage: For basic information`` and never matches), and
+    :data:`FRONTEND_USAGE_MARKER`. Any leg missing is a partial text
+    and classifies ``False`` -- fail closed, never chrome by guess.
+    """
+    text = _decoded(data)
+    if text is None:
+        return False
+    lines = text.splitlines()
+    if not lines or not lines[0].startswith("unknown or incomplete flag:"):
+        return False
+    if FRONTEND_USAGE_MARKER not in text:
+        return False
+    return any(line.startswith("usage:") for line in lines[1:])
+
+
 def is_ghc_location_diagnostic(data: bytes | str) -> bool:
     """True exactly for stderr carrying a ``File.hs:L:C:`` diagnostic line."""
     raw = _as_bytes(data)
@@ -664,18 +881,29 @@ def is_real_ghc_diagnostic(data: bytes | str) -> bool:
 
     Any one of: a ``File.hs:L:C:`` location diagnostic, a
     module-resolution sentence, the ``[-Wmissing-home-modules]`` tag,
-    or a GHC CLI banner. Seam chrome (envelope headers, supervisor
-    markers, stdout sections, make-progress lines, ``UNSUPPORTED`` /
-    ``unsupported`` refusals, empty output) is ``False``.
+    a GHC CLI banner, a ``[GHC-93741]`` unrecognised-warning-flag
+    pair, a ``[GHC-83552]`` package-trust-ignored pair, or a
+    ``Can't parse package flag:`` refusal. The frontend usage
+    banner is seam chrome and is ``False`` even when its body
+    carries usage wording (checked first, fail closed). Seam chrome
+    (envelope headers, supervisor markers, stdout sections,
+    make-progress lines, ``UNSUPPORTED`` / ``unsupported``
+    refusals, empty output) is ``False``.
     """
     raw = _as_bytes(data)
     if not raw:
         return False
+    if is_frontend_usage_banner(raw):
+        return False
+    text = raw.decode("utf-8", errors="replace")
     return (
         is_ghc_location_diagnostic(raw)
         or is_module_resolution_error(raw)
         or is_missing_home_modules_warning(raw)
         or is_ghc_cli_banner_text(raw)
+        or _UNRECOGNISED_WARNING_FLAG_RE.search(text) is not None
+        or _PACKAGE_TRUST_IGNORED_RE.search(text) is not None
+        or _PACKAGE_FLAG_PARSE_ERROR_RE.search(text) is not None
     )
 
 
