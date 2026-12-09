@@ -820,7 +820,9 @@ final class JvmDirectWorkerLowering {
   /** W29V: whether a body contains a statically gated unsafe C downcall. */
   private static boolean mentionsUserForeignOp(Expr e) {
     if (e instanceof OpE op) {
-      return isDirectUserUnsafeForeignOp(op);
+      // W259: dirty alloc/event/fd legs take the same strict entry lane
+      // (multi-fiber entry with low fuel refuses before any effect).
+      return isDirectUserUnsafeForeignOp(op) || isW259DirtyForeignOp(op);
     }
     if (e instanceof TickE t) {
       return mentionsUserForeignOp(t.body());
@@ -885,7 +887,10 @@ final class JvmDirectWorkerLowering {
   /** W29V: whether a body contains a statically gated irreversible op. */
   private static boolean mentionsIrreversibleOp(Expr e) {
     if (e instanceof OpE op) {
-      return isDirectUserUnsafeForeignOp(op) || isDirectMutatingAtomicOp(op);
+      // W259: the dirty alloc/event/fd legs join the irreversible set
+      // (their eager re-execution after an abort would diverge).
+      return isDirectUserUnsafeForeignOp(op) || isDirectMutatingAtomicOp(op)
+          || isW259DirtyForeignOp(op);
     }
     if (e instanceof TickE t) {
       return mentionsIrreversibleOp(t.body());
@@ -1031,7 +1036,10 @@ final class JvmDirectWorkerLowering {
       return seqState(t.body(), selfKey, resolve, in, tail);
     }
     if (e instanceof OpE op) {
-      if (isDirectUserUnsafeForeignOp(op)) {
+      // W259: dirty alloc/event/fd legs sequence exactly like unsafe C
+      // downcalls (same accepted raise-during-effect race, same atomic
+      // firewall).
+      if (isDirectUserUnsafeForeignOp(op) || isW259DirtyForeignOp(op)) {
         // Back-to-back downcalls admit: no abort point sits between
         // them (only the accepted raise-during-C race, shared with a
         // single downcall). Atomic dirt first refuses below instead:
@@ -1124,8 +1132,11 @@ final class JvmDirectWorkerLowering {
       // via userForeignMulti/userForeignVoidMulti tail arms). Every
       // other multi arm stays non-tail: state sequencing, CAS pairs,
       // and atomic multis never transfer.
+      // W259: dirty alloc/event/fd multis transfer the same way (the
+      // emitter lowers them via the W259 tail arms below); clean W259
+      // multis stay non-tail like the set_errno precedent.
       boolean foreignMulti = c.scrut() instanceof OpE fop
-          && isDirectUserUnsafeForeignOp(fop);
+          && (isDirectUserUnsafeForeignOp(fop) || isW259DirtyForeignOp(fop));
       boolean armTail = tail && (foreignMulti
           || c.altType() == null || !"multi".equals(c.altType().t()));
       for (Alt a : c.alts()) {
@@ -3682,6 +3693,9 @@ final class JvmDirectWorkerLowering {
    * takes these paths: the eager dedicated emitters keep their exact
    * semantics and the worker falls back instead. Referenced (not copied)
    * so a rename fails the build instead of silently changing routing.
+   * W259: the pinned alloc/event/fd rows stay in this set (they never
+   * take the generic indy downcall) and lower through the dedicated
+   * W259 worker emitters instead, into the same RTS legs Codegen calls.
    */
   static final Set<String> DEDICATED_FOREIGN_LABELS = Set.of(
       Admission.H1_WRITE_LABEL,
@@ -4173,6 +4187,464 @@ final class JvmDirectWorkerLowering {
   static boolean isW258SetErrnoOp(OpE op, Function<Arg, Rep> lanes) {
     return isW258ForeignShape(
         op, "__hscore_set_errno", lanes, 1, List.of());
+  }
+
+  /**
+   * W259: whether a lane is a 64-bit size lane ({@code word64} or {@code
+   * int64}, mirroring {@link Admission}'s {@code isWord64orInt64}: both
+   * ride the long lane; negative int64 sizes refuse at runtime in the
+   * leg, never in the gate).
+   */
+  static boolean isW259SizeLane(Rep r) {
+    return Rep.WORD64.equals(r) || Rep.INT64.equals(r);
+  }
+
+  /** W259: whether a lane is the reference {@code ADDR} carrier lane. */
+  static boolean isW259AddrLane(Rep r) {
+    return Rep.ADDR.equals(r);
+  }
+
+  /** W259: whether a lane is the {@code INT32} C-int lane. */
+  static boolean isW259Int32Lane(Rep r) {
+    return Rep.INT32.equals(r);
+  }
+
+  /**
+   * W259: shared shape check for the pinned alloc/event/fd foreign rows
+   * below: {@code foreign ccall unsafe static} under one exact label
+   * with the function flag set. The arity, lanes, and results stay with
+   * the per-label gate so each refusal names its own row.
+   */
+  private static boolean isW259CcallUnsafeStatic(OpE op, String label) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    return label.equals(op.op().name())
+        && "ccall".equals(op.op().conv())
+        && "unsafe".equals(op.op().safety())
+        && "static".equals(op.op().target())
+        && Boolean.TRUE.equals(op.op().isFunction());
+  }
+
+  /**
+   * W259: whether {@code op} is the admitted {@code calloc} shape
+   * ({@code foreign ccall unsafe static} {@code (word64|int64,
+   * word64|int64, void#) -> addr}, mirroring {@link Admission#callocForeign}).
+   * Lowers inline to {@code MallocOps.calloc} (owner-rooted zeroed
+   * storage; the leg refuses negative/overflowing sizes loudly).
+   */
+  static boolean isW259CallocOp(OpE op, Function<Arg, Rep> lanes) {
+    if (!isW259CcallUnsafeStatic(op, Admission.CALLOC_LABEL)) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 3
+        || !ONE_ADDR_EQUALS(op.resultReps())) {
+      return false;
+    }
+    if (lanes == null
+        || !isW259SizeLane(lanes.apply(op.args().get(0)))
+        || !isW259SizeLane(lanes.apply(op.args().get(1)))) {
+      return false;
+    }
+    return isW257VoidToken(op.args().get(2));
+  }
+
+  /**
+   * W259: whether {@code op} is the admitted {@code realloc} shape
+   * ({@code foreign ccall unsafe static} {@code (addr, word64|int64,
+   * void#) -> addr}, mirroring {@link Admission#reallocForeign}).
+   * Lowers inline to {@code MallocOps.realloc} (C realloc semantics;
+   * the leg refuses negative sizes, interior pointers, and closed
+   * segments loudly). Replay-divergent (the worker may close the
+   * caller's segment), so this is a firewall-tracked dirty op.
+   */
+  static boolean isW259ReallocOp(OpE op, Function<Arg, Rep> lanes) {
+    if (!isW259CcallUnsafeStatic(op, Admission.REALLOC_LABEL)) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 3
+        || !ONE_ADDR_EQUALS(op.resultReps())) {
+      return false;
+    }
+    if (lanes == null
+        || !isW259AddrLane(lanes.apply(op.args().get(0)))
+        || !isW259SizeLane(lanes.apply(op.args().get(1)))) {
+      return false;
+    }
+    return isW257VoidToken(op.args().get(2));
+  }
+
+  /**
+   * W259: whether {@code op} is the admitted {@code
+   * freeHaskellFunctionPtr} shape ({@code foreign ccall unsafe static}
+   * {@code (addr, void#) -> []}, mirroring {@link
+   * Admission#freeHaskellFunPtrForeign}). Sequences through a void
+   * {@code multi} case into {@code MallocOps.freeHaskellFunPtr} (null
+   * is a silent no-op; unknown handles refuse loudly). Replay-divergent
+   * (a replay after abort refuses the released handle), so this is a
+   * firewall-tracked dirty op.
+   */
+  static boolean isW259FreeHaskellFunPtrOp(OpE op, Function<Arg, Rep> lanes) {
+    if (!isW259CcallUnsafeStatic(op, Admission.FREE_HASKELL_FUN_PTR_LABEL)) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 2
+        || op.resultReps() == null || !op.resultReps().isEmpty()) {
+      return false;
+    }
+    if (lanes == null || !isW259AddrLane(lanes.apply(op.args().get(0)))) {
+      return false;
+    }
+    return isW257VoidToken(op.args().get(1));
+  }
+
+  /**
+   * W259: whether an {@code OpE} result list is exactly one {@code
+   * ADDR} (the shared result shape of the pinned single-result
+   * reference legs below).
+   */
+  private static boolean ONE_ADDR_EQUALS(List<Rep> reps) {
+    return reps != null && reps.equals(List.of(Rep.ADDR));
+  }
+
+  /**
+   * W259: whether {@code op} is the admitted 5-argument {@code lockFile}
+   * shape ({@code foreign ccall unsafe static} {@code (word64, word64,
+   * word64, int32, void#) -> int32}, mirroring {@link Admission#fdLock}).
+   * Lowers inline to {@code PosixFdTable.lockFile(int, long, long, int)}
+   * (in-process reader/writer tracking; -1 on conflict). Replay-divergent
+   * (a replay after abort re-reports the held lock), so this is a
+   * firewall-tracked dirty op.
+   */
+  static boolean isW259LockFileOp(OpE op, Function<Arg, Rep> lanes) {
+    if (!isW259CcallUnsafeStatic(op, Admission.FD_LOCK_LABEL)) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 5
+        || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+      return false;
+    }
+    if (lanes == null
+        || !Rep.WORD64.equals(lanes.apply(op.args().get(0)))
+        || !Rep.WORD64.equals(lanes.apply(op.args().get(1)))
+        || !Rep.WORD64.equals(lanes.apply(op.args().get(2)))
+        || !isW259Int32Lane(lanes.apply(op.args().get(3)))) {
+      return false;
+    }
+    return isW257VoidToken(op.args().get(4));
+  }
+
+  /**
+   * W259: whether {@code op} is the admitted {@code unlockFile} shape
+   * ({@code foreign ccall unsafe static} {@code (word64, void#) ->
+   * int32}, mirroring {@link Admission#fdUnlock}). Lowers inline to
+   * {@code PosixFdTable.unlockFile(long)} (0 on release, 1 when the fd
+   * was not locked). Replay-divergent (a replay after abort re-reports
+   * the released hold), so this is a firewall-tracked dirty op.
+   */
+  static boolean isW259UnlockFileOp(OpE op, Function<Arg, Rep> lanes) {
+    if (!isW259CcallUnsafeStatic(op, Admission.FD_UNLOCK_LABEL)) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 2
+        || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+      return false;
+    }
+    if (lanes == null || !Rep.WORD64.equals(lanes.apply(op.args().get(0)))) {
+      return false;
+    }
+    return isW257VoidToken(op.args().get(1));
+  }
+
+  /**
+   * W259: shared shape check for the pinned fcntl wrapper rows below:
+   * {@code foreign capi static} under one exact wrapper label with the
+   * function flag set and one exact safety. Arity, lanes, and results
+   * stay with the per-label gate.
+   */
+  private static boolean isW259FcntlWrapper(OpE op, String label, String safety) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    return label.equals(op.op().name())
+        && "capi".equals(op.op().conv())
+        && safety.equals(op.op().safety())
+        && "static".equals(op.op().target())
+        && Boolean.TRUE.equals(op.op().isFunction());
+  }
+
+  /**
+   * W259: whether {@code op} is the admitted fcntl-read wrapper shape
+   * (the ZC17 {@code foreign capi unsafe static} {@code (int32, int32,
+   * void#) -> int32}, mirroring {@link Admission#fcntlRead}). Lowers
+   * inline to {@code PosixFdOps.fcntlRead} (two-arg commands; errno on
+   * -1). Pure query: replay repeats the same read.
+   */
+  static boolean isW259FcntlReadOp(OpE op, Function<Arg, Rep> lanes) {
+    if (!isW259FcntlWrapper(op, Admission.FCNTL_READ_LABEL, "unsafe")) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 3
+        || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+      return false;
+    }
+    if (lanes == null
+        || !isW259Int32Lane(lanes.apply(op.args().get(0)))
+        || !isW259Int32Lane(lanes.apply(op.args().get(1)))) {
+      return false;
+    }
+    return isW257VoidToken(op.args().get(2));
+  }
+
+  /**
+   * W259: whether {@code op} is the admitted fcntl-write wrapper shape
+   * (the ZC16 {@code foreign capi unsafe static} {@code (int32, int32,
+   * int64, void#) -> int32}, mirroring {@link Admission#fcntlWrite}).
+   * Lowers inline to {@code PosixFdOps.fcntlWrite} (three-arg commands;
+   * errno on -1). Flag stores replay to the same state.
+   */
+  static boolean isW259FcntlWriteOp(OpE op, Function<Arg, Rep> lanes) {
+    if (!isW259FcntlWrapper(op, Admission.FCNTL_WRITE_LABEL, "unsafe")) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 4
+        || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+      return false;
+    }
+    if (lanes == null
+        || !isW259Int32Lane(lanes.apply(op.args().get(0)))
+        || !isW259Int32Lane(lanes.apply(op.args().get(1)))
+        || !Rep.INT64.equals(lanes.apply(op.args().get(2)))) {
+      return false;
+    }
+    return isW257VoidToken(op.args().get(3));
+  }
+
+  /**
+   * W259: whether {@code op} is the admitted OFD-lock wrapper shape
+   * (the ZC0 {@code foreign capi interruptible static} {@code (int32,
+   * int32, addr, void#) -> int32}, mirroring {@link
+   * Admission#fcntlOfdLock}). The blocking {@code F_OFD_SETLKW} wait
+   * must stay killable on the eager machine, so workers never execute
+   * it inline: this is a deopt edge (the emitter aborts before the
+   * site and the eager machine runs {@code PosixFdOps.fcntlOfdLock}
+   * exactly once).
+   */
+  static boolean isW259FcntlOfdLockOp(OpE op, Function<Arg, Rep> lanes) {
+    if (!isW259FcntlWrapper(op, Admission.FCNTL_OFD_LOCK_LABEL, "interruptible")) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 4
+        || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+      return false;
+    }
+    if (lanes == null
+        || !isW259Int32Lane(lanes.apply(op.args().get(0)))
+        || !isW259Int32Lane(lanes.apply(op.args().get(1)))
+        || !isW259AddrLane(lanes.apply(op.args().get(2)))) {
+      return false;
+    }
+    return isW257VoidToken(op.args().get(3));
+  }
+
+  /**
+   * W259: whether {@code op} is one of the admitted event/timer manager
+   * store shapes ({@code foreign ccall unsafe static} {@code (addr,
+   * void#) -> addr} under the three pinned store labels, mirroring
+   * {@link Admission#eventManagerStore}). Lowers inline to the matching
+   * {@code EventManagerStore} first-winner leg. First-winner replay is
+   * idempotent (a replay observes the same winner), so these stay out
+   * of the sequencing firewall.
+   */
+  static boolean isW259EventManagerStoreOp(OpE op, Function<Arg, Rep> lanes) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    String label = op.op().name();
+    if (!Admission.EVENT_MANAGER_STORE_LABEL.equals(label)
+        && !Admission.TIMER_MANAGER_STORE_LABEL.equals(label)
+        && !Admission.SIGNAL_HANDLER_STORE_LABEL.equals(label)) {
+      return false;
+    }
+    if (!"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 2
+        || !ONE_ADDR_EQUALS(op.resultReps())) {
+      return false;
+    }
+    if (lanes == null || !isW259AddrLane(lanes.apply(op.args().get(0)))) {
+      return false;
+    }
+    return isW257VoidToken(op.args().get(1));
+  }
+
+  /**
+   * W259: whether {@code op} is one of the admitted IO-manager-thread
+   * store shapes ({@code foreign ccall unsafe static} {@code (addr,
+   * void#) -> addr} under the two pinned IO-thread labels, mirroring
+   * {@link Admission#ioManagerThreadStore}). Lowers inline to the
+   * matching {@code IOManagerThreadStore} first-winner leg (same
+   * replay-idempotent contract as the event-manager stores above).
+   */
+  static boolean isW259IOManagerThreadStoreOp(OpE op, Function<Arg, Rep> lanes) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    String label = op.op().name();
+    if (!Admission.EVENT_IO_MANAGER_THREAD_STORE_LABEL.equals(label)
+        && !Admission.TIMER_IO_MANAGER_THREAD_STORE_LABEL.equals(label)) {
+      return false;
+    }
+    if (!"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 2
+        || !ONE_ADDR_EQUALS(op.resultReps())) {
+      return false;
+    }
+    if (lanes == null || !isW259AddrLane(lanes.apply(op.args().get(0)))) {
+      return false;
+    }
+    return isW257VoidToken(op.args().get(1));
+  }
+
+  /**
+   * W259: whether {@code op} is the admitted timer-manager control-fd
+   * shape ({@code foreign ccall unsafe static} {@code (int32, void#) ->
+   * []} under {@code setTimerManagerControlFd}, mirroring {@link
+   * Admission#timerManagerControlFd}). Sequences through a void {@code
+   * multi} case into {@code PosixFdOps.setTimerManagerControlFd}
+   * (record-only publish; replay publishes the same value).
+   */
+  static boolean isW259TimerControlFdOp(OpE op, Function<Arg, Rep> lanes) {
+    if (!isW259CcallUnsafeStatic(op, Admission.TIMER_MANAGER_CONTROL_FD_LABEL)) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 2
+        || op.resultReps() == null || !op.resultReps().isEmpty()) {
+      return false;
+    }
+    if (lanes == null || !isW259Int32Lane(lanes.apply(op.args().get(0)))) {
+      return false;
+    }
+    return isW257VoidToken(op.args().get(1));
+  }
+
+  /**
+   * W259: whether {@code op} is the admitted IO-manager wakeup-fd shape
+   * ({@code foreign ccall unsafe static} {@code (int32, void#) -> []}
+   * under {@code setIOManagerWakeupFd}, mirroring {@link
+   * Admission#ioManagerWakeupFd}). Sequences through a void {@code
+   * multi} case into {@code PosixFdOps.setIOManagerWakeupFd} (same
+   * record-only, replay-idempotent contract as the timer control fd).
+   */
+  static boolean isW259IoWakeupFdOp(OpE op, Function<Arg, Rep> lanes) {
+    if (!isW259CcallUnsafeStatic(op, Admission.IO_MANAGER_WAKEUP_FD_LABEL)) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 2
+        || op.resultReps() == null || !op.resultReps().isEmpty()) {
+      return false;
+    }
+    if (lanes == null || !isW259Int32Lane(lanes.apply(op.args().get(0)))) {
+      return false;
+    }
+    return isW257VoidToken(op.args().get(1));
+  }
+
+  /**
+   * W259: whether {@code op} is a firewall-tracked dirty foreign op
+   * (an inline leg whose eager re-execution after an abort would
+   * diverge: {@code realloc} may close the caller's segment, {@code
+   * freeHaskellFunPtr} releases its handle, {@code lockFile}/{@code
+   * unlockFile} re-report the held lock, and {@code calloc} hands out
+   * a fresh segment per execution). Callers stay admitted; the
+   * sequencing walk marks the pass dirty exactly like an unsafe C
+   * downcall, so a later bounce refuses the worker and the eager
+   * machine executes the effect exactly once.
+   */
+  static boolean isW259DirtyForeignOp(OpE op) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    String label = op.op().name();
+    return Admission.CALLOC_LABEL.equals(label)
+        || Admission.REALLOC_LABEL.equals(label)
+        || Admission.FREE_HASKELL_FUN_PTR_LABEL.equals(label)
+        || Admission.FD_LOCK_LABEL.equals(label)
+        || Admission.FD_UNLOCK_LABEL.equals(label);
+  }
+
+  /**
+   * W259: whether {@code lit} is the pinned {@code &free} function
+   * label ({@code foreign import ccall unsafe "&free" finalizerFree},
+   * mirroring {@link Admission#FINALIZER_FREE_LABEL} and {@link
+   * Codegen#loadLabelLiteral}). Lowers to {@code
+   * MallocOps.finalizerFreeAddress} with the {@code ADDR} lane.
+   */
+  static boolean isFinalizerFreeLit(Lit lit) {
+    return lit != null
+        && "label".equals(lit.kind())
+        && Admission.FINALIZER_FREE_LABEL.equals(lit.labelName())
+        && "function".equals(lit.labelWhat());
+  }
+
+  /**
+   * W259: whether {@code op} is a W259 void leg sequencing through a
+   * void {@code multi} case (the release/publish rows: {@code
+   * freeHaskellFunctionPtr}, the timer control fd, the IO wakeup fd).
+   */
+  static boolean isW259VoidMultiOp(OpE op, Function<Arg, Rep> lanes) {
+    return isW259FreeHaskellFunPtrOp(op, lanes)
+        || isW259TimerControlFdOp(op, lanes)
+        || isW259IoWakeupFdOp(op, lanes);
+  }
+
+  /**
+   * W259: whether {@code op} is a W259 single-result leg sequencing
+   * through a {@code MkSolo#} multi case or evaluating in value
+   * position (the allocate/query/store rows below).
+   */
+  static boolean isW259ValueMultiOp(OpE op, Function<Arg, Rep> lanes) {
+    return isW259CallocOp(op, lanes)
+        || isW259ReallocOp(op, lanes)
+        || isW259LockFileOp(op, lanes)
+        || isW259UnlockFileOp(op, lanes)
+        || isW259FcntlReadOp(op, lanes)
+        || isW259FcntlWriteOp(op, lanes)
+        || isW259EventManagerStoreOp(op, lanes)
+        || isW259IOManagerThreadStoreOp(op, lanes);
+  }
+
+  /**
+   * W259: label-only routing for W259 single-result multi arms (used
+   * by the scope-free {@link Scan#bindMulti} path: admission proved
+   * the full shape, so the label routes the binder here and the
+   * declared result reps supply the lane).
+   */
+  static boolean isW259ValueMultiLabel(OpE op) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    String label = op.op().name();
+    return Admission.CALLOC_LABEL.equals(label)
+        || Admission.REALLOC_LABEL.equals(label)
+        || Admission.FD_LOCK_LABEL.equals(label)
+        || Admission.FD_UNLOCK_LABEL.equals(label)
+        || Admission.FCNTL_READ_LABEL.equals(label)
+        || Admission.FCNTL_WRITE_LABEL.equals(label)
+        || Admission.EVENT_MANAGER_STORE_LABEL.equals(label)
+        || Admission.TIMER_MANAGER_STORE_LABEL.equals(label)
+        || Admission.SIGNAL_HANDLER_STORE_LABEL.equals(label)
+        || Admission.EVENT_IO_MANAGER_THREAD_STORE_LABEL.equals(label)
+        || Admission.TIMER_IO_MANAGER_THREAD_STORE_LABEL.equals(label);
   }
 
   /**
@@ -4719,6 +5191,12 @@ final class JvmDirectWorkerLowering {
         return nullaryOrStaticRefLane(va.id());
       }
       if (a instanceof LitArg la) {
+        // W259: the pinned &free function label carries the ADDR lane
+        // (a reference field may hold it; word lanes refuse it since
+        // ADDR isRef).
+        if (isFinalizerFreeLit(la.lit())) {
+          return Rep.ADDR;
+        }
         return litLane(la.lit());
       }
       return null;
@@ -4817,6 +5295,10 @@ final class JvmDirectWorkerLowering {
 
     Rep laneOf(Expr e, Map<String, Rep> scope) {
       if (e instanceof LitE le) {
+        // W259: the pinned &free function label carries the ADDR lane.
+        if (isFinalizerFreeLit(le.lit())) {
+          return Rep.ADDR;
+        }
         return litLane(le.lit());
       }
       if (e instanceof OpE op) {
@@ -5001,6 +5483,12 @@ final class JvmDirectWorkerLowering {
 
     boolean exprInner(Expr e, Map<String, Rep> scope, Set<String> eval) {
       if (e instanceof LitE l) {
+        // W259: the pinned &free function label rides the ADDR lane
+        // (MallocOps.finalizerFreeAddress); every other non-word
+        // literal stays refused.
+        if (isFinalizerFreeLit(l.lit())) {
+          return true;
+        }
         if (litWord(l.lit()) == null) {
           return deny("LIT");
         }
@@ -5125,6 +5613,12 @@ final class JvmDirectWorkerLowering {
         // evaluate inline alongside them; set_errno sequences through
         // the void multi-case path below.
         Function<Arg, Rep> lanes = a -> w257ArgLane(a, scope);
+        // W259: the pinned alloc/event/fd value legs (calloc/realloc
+        // into MallocOps, lockFile/unlockFile into PosixFdTable, the
+        // ZC17/ZC16 fcntl wrappers into PosixFdOps, the event/timer
+        // manager and IO-thread stores, and the OFD-lock deopt edge)
+        // evaluate inline alongside them; void legs sequence through
+        // the multi-case path below.
         return isW257PixelConstOp(op)
             || isW257PixelPredOp(op, lanes)
             || isW257FcntlReadOp(op, lanes)
@@ -5134,8 +5628,17 @@ final class JvmDirectWorkerLowering {
             || isW258IsattyOp(op, lanes)
             || isW258Lseek64Op(op, lanes)
             || isW258GetErrnoOp(op)
+            || isW259CallocOp(op, lanes)
+            || isW259ReallocOp(op, lanes)
+            || isW259LockFileOp(op, lanes)
+            || isW259UnlockFileOp(op, lanes)
+            || isW259FcntlReadOp(op, lanes)
+            || isW259FcntlWriteOp(op, lanes)
+            || isW259EventManagerStoreOp(op, lanes)
+            || isW259IOManagerThreadStoreOp(op, lanes)
             || (isW257DeoptForeignOp(op)
-                && op.resultReps() != null && op.resultReps().size() == 1);
+                && op.resultReps() != null && op.resultReps().size() == 1)
+            || isW259FcntlOfdLockOp(op, lanes);
       }
       String name = op.op().name();
       if (ARRAY_READ_RESULT.containsKey(name)) {
@@ -6230,6 +6733,14 @@ final class JvmDirectWorkerLowering {
         bindUserForeignMulti(inner, c, a, op);
         return;
       }
+      // W259: pinned single-result alloc/event/fd multis bind like
+      // user-foreign multis (admission proved the full shape; the
+      // label routes the binder and the declared reps supply the
+      // lane). Void and deopt multis bind nothing.
+      if (isW259ValueMultiLabel(op)) {
+        bindW259ValueMulti(inner, c, a, op);
+        return;
+      }
       if (!"primop".equals(op.op().k())) {
         return;
       }
@@ -6456,6 +6967,137 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
+     * W259: bind a W259 single-result {@code MkSolo#} arm: the arm
+     * binder carries the declared result lane (ADDR for the
+     * allocate/store rows, INT32 for the lock/fcntl rows), and the
+     * case binder aliases it when it names the same lane. Mirrors
+     * {@link #bindUserForeignMulti}; used by both the admission walk
+     * and the scope-free {@link #bindMulti} path.
+     */
+    void bindW259ValueMulti(Map<String, Rep> inner, CaseE c, Alt a, OpE op) {
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        return;
+      }
+      Rep res = op.resultReps().get(0);
+      if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
+          && c.binder().reps().get(0).equals(res)) {
+        inner.put(c.binder().id().key(), res);
+      }
+      if (a.binders() != null && a.binders().size() == 1) {
+        List<Rep> breps = a.binders().get(0).reps();
+        if (breps != null && breps.size() == 1 && breps.get(0).equals(res)) {
+          inner.put(a.binders().get(0).id().key(), res);
+        }
+      }
+    }
+
+    /**
+     * W259: admit a {@code multi} case sequencing a W259 void leg (the
+     * release/publish rows: {@code freeHaskellFunctionPtr}, the timer
+     * control fd, the IO wakeup fd). The single arm is the void tuple
+     * ({@code (##)}) binding nothing; the arm body carries the case
+     * value. Mirrors {@link #pixelSetErrnoCase}.
+     */
+    boolean pixelW259VoidCase(CaseE c, Alt a, OpE op, Map<String, Rep> scope,
+        Set<String> eval) {
+      if (!isW259VoidMultiOp(op, a2 -> w257ArgLane(a2, scope))) {
+        return false;
+      }
+      if (!"(##)".equals(a.con().name())) {
+        return false;
+      }
+      if (a.binders() != null && !a.binders().isEmpty()) {
+        return false;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      Set<String> innerEval = new HashSet<>(eval);
+      if (!expr(a.rhs(), inner, innerEval)) {
+        return false;
+      }
+      return laneOf(a.rhs(), inner) != null;
+    }
+
+    /**
+     * W259: admit a {@code multi} case sequencing a W259 single-result
+     * leg (the allocate/query/store rows). The single arm is {@code
+     * MkSolo#} binding exactly the declared result lane (ADDR or
+     * INT32); the arm body carries the case value. Mirrors {@link
+     * #userForeignCase}.
+     */
+    boolean pixelW259ValueCase(CaseE c, Alt a, OpE op, Map<String, Rep> scope,
+        Set<String> eval) {
+      if (!isW259ValueMultiOp(op, a2 -> w257ArgLane(a2, scope))) {
+        return false;
+      }
+      if (!"MkSolo#".equals(a.con().name())) {
+        return false;
+      }
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        return false;
+      }
+      Rep res = op.resultReps().get(0);
+      if (a.binders() == null || a.binders().size() != 1) {
+        return false;
+      }
+      List<Rep> breps = a.binders().get(0).reps();
+      if (breps == null || breps.size() != 1 || !breps.get(0).equals(res)) {
+        return false;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      Set<String> innerEval = new HashSet<>(eval);
+      bindW259ValueMulti(inner, c, a, op);
+      for (String k : inner.keySet()) {
+        if (!scope.containsKey(k)) {
+          innerEval.add(k);
+        }
+      }
+      if (!expr(a.rhs(), inner, innerEval)) {
+        return false;
+      }
+      return laneOf(a.rhs(), inner) != null;
+    }
+
+    /**
+     * W259: admit a {@code multi} case over the OFD-lock deopt edge.
+     * The single-result scrutinee sequences through {@code MkSolo#}
+     * binding exactly the declared INT32 lane (mirroring {@link
+     * #pixelDeoptCase}). The emitter aborts before the site, so the
+     * eager machine runs {@code PosixFdOps.fcntlOfdLock} exactly once.
+     */
+    boolean pixelW259OfdCase(CaseE c, Alt a, OpE op, Map<String, Rep> scope,
+        Set<String> eval) {
+      if (!isW259FcntlOfdLockOp(op, a2 -> w257ArgLane(a2, scope))) {
+        return false;
+      }
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        return false;
+      }
+      if (!"MkSolo#".equals(a.con().name())) {
+        return false;
+      }
+      if (a.binders() == null || a.binders().size() != 1) {
+        return false;
+      }
+      List<Rep> breps = a.binders().get(0).reps();
+      Rep res = op.resultReps().get(0);
+      if (breps == null || breps.size() != 1 || !breps.get(0).equals(res)) {
+        return false;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      Set<String> innerEval = new HashSet<>(eval);
+      bindUserForeignMulti(inner, c, a, op);
+      for (String k : inner.keySet()) {
+        if (!scope.containsKey(k)) {
+          innerEval.add(k);
+        }
+      }
+      if (!expr(a.rhs(), inner, innerEval)) {
+        return false;
+      }
+      return laneOf(a.rhs(), inner) != null;
+    }
+
+    /**
      * W257-01: admit a {@code multi} case over a Pixel deopt edge. A
      * void scrutinee sequences through {@code (##)} binding nothing;
      * a single-result scrutinee sequences through {@code MkSolo#}
@@ -6546,6 +7188,19 @@ final class JvmDirectWorkerLowering {
         }
         if (isW258SetErrnoOp(op, a2 -> w257ArgLane(a2, scope))) {
           return pixelSetErrnoCase(c, a, op, scope, eval);
+        }
+        // W259: pinned alloc/event/fd legs sequence through multi
+        // cases (void legs through (##), single-result legs through
+        // MkSolo# binding the declared lane); the OFD-lock wrapper is
+        // a deopt edge aborting before the site.
+        if (isW259VoidMultiOp(op, a2 -> w257ArgLane(a2, scope))) {
+          return pixelW259VoidCase(c, a, op, scope, eval);
+        }
+        if (isW259ValueMultiOp(op, a2 -> w257ArgLane(a2, scope))) {
+          return pixelW259ValueCase(c, a, op, scope, eval);
+        }
+        if (isW259FcntlOfdLockOp(op, a2 -> w257ArgLane(a2, scope))) {
+          return pixelW259OfdCase(c, a, op, scope, eval);
         }
         if (isW257DeoptForeignOp(op)) {
           return pixelDeoptCase(c, a, op, scope, eval);
@@ -9539,6 +10194,45 @@ final class JvmDirectWorkerLowering {
   /** W258-05: {@code __hscore_set_errno(long)} descriptor. */
   private static final MethodTypeDesc MT_PIXEL_SET_ERRNO =
       MethodTypeDesc.of(CD_void, CD_long);
+  /**
+   * W259: pinned alloc/event/fd legs reachable from generated {@code
+   * $jvmDirect} bodies. All are synchronous RTS legs (no fiber, no
+   * park, errno only where the eager row sets it). The class
+   * descriptors are local (same JLS 8.3.3 forward-reference reason as
+   * {@code CD_W258_ADDR}, and {@code CD_MALLOCOPS}/{@code CD_ADDR}
+   * live below this block); {@code CD_W258_ADDR} names the same
+   * runtime class for the Addr-typed descriptors, and the fcntl and
+   * fd-publish descriptors reuse the identical W257/W258 shapes.
+   */
+  private static final ClassDesc CD_W259_MALLOC =
+      ClassDesc.of("ghcjvm.rts.MallocOps");
+  private static final ClassDesc CD_W259_FDTABLE =
+      ClassDesc.of("ghcjvm.rts.PosixFdTable");
+  private static final ClassDesc CD_W259_EVTSTORE =
+      ClassDesc.of("ghcjvm.rts.EventManagerStore");
+  private static final ClassDesc CD_W259_IOSTORE =
+      ClassDesc.of("ghcjvm.rts.IOManagerThreadStore");
+  /** W259: {@code calloc(long, long)} descriptor. */
+  private static final MethodTypeDesc MT_W259_CALLOC =
+      MethodTypeDesc.of(CD_W258_ADDR, CD_long, CD_long);
+  /** W259: {@code realloc(Addr, long)} descriptor. */
+  private static final MethodTypeDesc MT_W259_REALLOC =
+      MethodTypeDesc.of(CD_W258_ADDR, CD_W258_ADDR, CD_long);
+  /** W259: {@code freeHaskellFunPtr(Addr)} descriptor. */
+  private static final MethodTypeDesc MT_W259_FREE_HP =
+      MethodTypeDesc.of(CD_void, CD_W258_ADDR);
+  /** W259: {@code finalizerFreeAddress()} descriptor. */
+  private static final MethodTypeDesc MT_W259_FINALIZER_FREE =
+      MethodTypeDesc.of(CD_W258_ADDR);
+  /** W259: {@code lockFile(int, long, long, int)} descriptor. */
+  private static final MethodTypeDesc MT_W259_LOCK =
+      MethodTypeDesc.of(CD_int, CD_int, CD_long, CD_long, CD_int);
+  /** W259: {@code unlockFile(long)} descriptor. */
+  private static final MethodTypeDesc MT_W259_UNLOCK =
+      MethodTypeDesc.of(CD_int, CD_long);
+  /** W259: {@code getOrSet*(Object)} descriptor (both manager stores). */
+  private static final MethodTypeDesc MT_W259_GETORSET =
+      MethodTypeDesc.of(CD_Object, CD_Object);
   /** Wave 34A: the ephemeral unboxed pair carrier. */
   private static final ClassDesc CD_UNBOXED_RR =
       ClassDesc.of("ghcjvm.rts.UnboxedRet$RetRR");
@@ -10043,7 +10737,14 @@ final class JvmDirectWorkerLowering {
         }
         loadLocal(l);
       } else if (a instanceof LitArg la) {
-        EmitterSupport.pushLong(m.cb, litWord(la.lit()));
+        // W259: the pinned &free label may ride a reference field or
+        // carrier (Scan proved the ADDR lane above).
+        if (isFinalizerFreeLit(la.lit())) {
+          m.cb.invokestatic(CD_W259_MALLOC, "finalizerFreeAddress",
+              MT_W259_FINALIZER_FREE);
+        } else {
+          EmitterSupport.pushLong(m.cb, litWord(la.lit()));
+        }
       } else {
         throw new Codegen.Failure("jvmDirect: bad argument");
       }
@@ -10337,6 +11038,14 @@ final class JvmDirectWorkerLowering {
     /** Evaluate {@code e} to one stack value of the lane the gate proved. */
     void value(Expr e) throws Codegen.Failure {
       if (e instanceof LitE l) {
+        // W259: the pinned &free function label lowers to the
+        // MallocOps.finalizerFreeAddress leg (the libc free address
+        // the C-finalizer leg routes to free), mirroring Codegen.
+        if (isFinalizerFreeLit(l.lit())) {
+          m.cb.invokestatic(CD_W259_MALLOC, "finalizerFreeAddress",
+              MT_W259_FINALIZER_FREE);
+          return;
+        }
         EmitterSupport.pushLong(m.cb, litWord(l.lit()));
         return;
       }
@@ -11818,6 +12527,16 @@ final class JvmDirectWorkerLowering {
           fdValueForeign(op);
           return;
         }
+        // W259: pinned single-result alloc/event/fd legs (plus the
+        // OFD-lock deopt edge) evaluate through the dedicated W259
+        // emitter below; void legs sequence through the void
+        // multi-case path. Scan admitted exactly these shapes,
+        // re-validated fail-closed at the site.
+        if (isW259ValueMultiOp(op, this::foreignArgRep)
+            || isW259FcntlOfdLockOp(op, this::foreignArgRep)) {
+          w259ValueForeign(op);
+          return;
+        }
         if (isThreadForeignOp(op)) {
           threadForeignOp(op);
         } else {
@@ -12775,6 +13494,135 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
+     * W259: evaluate an admitted pinned single-result alloc/event/fd
+     * leg inline, leaving the canonical answer on the stack. {@code
+     * calloc}/{@code realloc} run the {@code MallocOps} owner-rooted
+     * legs; {@code lockFile}/{@code unlockFile} run the {@code
+     * PosixFdTable} registry legs (fd narrowing with {@code l2i},
+     * matching the native wraparound); the ZC17/ZC16 wrappers run the
+     * synchronous {@code PosixFdOps.fcntlRead}/{@code .fcntlWrite}
+     * legs; the manager stores run the first-winner {@code
+     * EventManagerStore}/{@code IOManagerThreadStore} legs. ADDR
+     * results ride the reference lane; INT32 results ride the long
+     * lane ({@code i2l} convention). The OFD-lock wrapper is a deopt
+     * edge (the blocking wait stays on the eager machine). Scan
+     * admitted exactly these shapes; every guard below stays as a
+     * backstop, so anything else fails loudly instead of mislinking.
+     */
+    void w259ValueForeign(OpE op) throws Codegen.Failure {
+      String label = op.op() == null ? null : op.op().name();
+      if (label == null) {
+        throw refuseDetail("bad w259 foreign", "<null>");
+      }
+      if (Admission.CALLOC_LABEL.equals(label)) {
+        if (!isW259CallocOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w259 calloc", label);
+        }
+        loadArg(op.args().get(0));
+        loadArg(op.args().get(1));
+        m.cb.invokestatic(CD_W259_MALLOC, "calloc", MT_W259_CALLOC);
+        return;
+      }
+      if (Admission.REALLOC_LABEL.equals(label)) {
+        if (!isW259ReallocOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w259 realloc", label);
+        }
+        loadArg(op.args().get(0));
+        m.cb.checkcast(CD_W258_ADDR);
+        loadArg(op.args().get(1));
+        m.cb.invokestatic(CD_W259_MALLOC, "realloc", MT_W259_REALLOC);
+        return;
+      }
+      if (Admission.FD_LOCK_LABEL.equals(label)) {
+        if (!isW259LockFileOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w259 lockFile", label);
+        }
+        loadArg(op.args().get(0));
+        m.cb.l2i();
+        loadArg(op.args().get(1));
+        loadArg(op.args().get(2));
+        loadArg(op.args().get(3));
+        m.cb.l2i();
+        m.cb.invokestatic(CD_W259_FDTABLE, "lockFile", MT_W259_LOCK);
+        m.cb.i2l();
+        return;
+      }
+      if (Admission.FD_UNLOCK_LABEL.equals(label)) {
+        if (!isW259UnlockFileOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w259 unlockFile", label);
+        }
+        loadArg(op.args().get(0));
+        m.cb.invokestatic(CD_W259_FDTABLE, "unlockFile", MT_W259_UNLOCK);
+        m.cb.i2l();
+        return;
+      }
+      if (Admission.FCNTL_READ_LABEL.equals(label)) {
+        if (!isW259FcntlReadOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w259 fcntl wrapper", label);
+        }
+        loadArg(op.args().get(0));
+        loadArg(op.args().get(1));
+        m.cb.invokestatic(CD_PIXEL_FDOPS, "fcntlRead", MT_PIXEL_FCNTL_READ);
+        m.cb.i2l();
+        return;
+      }
+      if (Admission.FCNTL_WRITE_LABEL.equals(label)) {
+        if (!isW259FcntlWriteOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w259 fcntl wrapper", label);
+        }
+        loadArg(op.args().get(0));
+        loadArg(op.args().get(1));
+        loadArg(op.args().get(2));
+        m.cb.invokestatic(CD_PIXEL_FDOPS, "fcntlWrite", MT_PIXEL_FCNTL_WRITE);
+        m.cb.i2l();
+        return;
+      }
+      if (Admission.EVENT_MANAGER_STORE_LABEL.equals(label)
+          || Admission.TIMER_MANAGER_STORE_LABEL.equals(label)
+          || Admission.SIGNAL_HANDLER_STORE_LABEL.equals(label)) {
+        if (!isW259EventManagerStoreOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w259 event store", label);
+        }
+        String method;
+        if (Admission.EVENT_MANAGER_STORE_LABEL.equals(label)) {
+          method = "getOrSetSystemEventThread";
+        } else if (Admission.TIMER_MANAGER_STORE_LABEL.equals(label)) {
+          method = "getOrSetSystemTimerThread";
+        } else {
+          method = "getOrSetGHCConcSignalSignalHandlerStore";
+        }
+        loadArg(op.args().get(0));
+        m.cb.checkcast(CD_Object);
+        m.cb.invokestatic(CD_W259_EVTSTORE, method, MT_W259_GETORSET);
+        return;
+      }
+      if (Admission.EVENT_IO_MANAGER_THREAD_STORE_LABEL.equals(label)
+          || Admission.TIMER_IO_MANAGER_THREAD_STORE_LABEL.equals(label)) {
+        if (!isW259IOManagerThreadStoreOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w259 io thread store", label);
+        }
+        String method;
+        if (Admission.EVENT_IO_MANAGER_THREAD_STORE_LABEL.equals(label)) {
+          method = "getOrSetSystemEventThreadIOManagerThreadStore";
+        } else {
+          method = "getOrSetSystemTimerThreadIOManagerThreadStore";
+        }
+        loadArg(op.args().get(0));
+        m.cb.checkcast(CD_Object);
+        m.cb.invokestatic(CD_W259_IOSTORE, method, MT_W259_GETORSET);
+        return;
+      }
+      if (Admission.FCNTL_OFD_LOCK_LABEL.equals(label)) {
+        if (!isW259FcntlOfdLockOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w259 ofd lock", label);
+        }
+        pixelDeopt();
+        return;
+      }
+      throw refuseDetail("bad w259 foreign", label);
+    }
+
+    /**
      * W257-01: sequence an admitted Pixel void {@code multi} case
      * through its {@code (##)} arm. Advisory GC hooks execute inline
      * via the matching {@code RtsErrorAndMonadOps} leg; deopt labels
@@ -12866,6 +13714,165 @@ final class JvmDirectWorkerLowering {
       if (!isW257DeoptForeignOp(op)
           || op.resultReps() == null || op.resultReps().size() != 1) {
         throw refuseDetail("bad pixel deopt", op.op() == null ? "<null>" : op.op().name());
+      }
+      pixelDeopt();
+      if (tail) {
+        tail(a.rhs());
+      } else {
+        value(a.rhs());
+      }
+    }
+
+    /**
+     * W259: sequence an admitted W259 void leg through its {@code
+     * multi} case over {@code (##)}. {@code freeHaskellFunPtr} runs
+     * the {@code MallocOps} release leg (the carrier rides the
+     * reference lane as a plain {@code Object} cast to {@code Addr});
+     * the timer control fd and IO wakeup fd run the {@code
+     * PosixFdOps} publish legs. The arm then lowers in value or tail
+     * position exactly like {@link #pixelSetErrnoMulti}.
+     */
+    void w259VoidMulti(CaseE c, OpE op, boolean tail) throws Codegen.Failure {
+      if (c.alts() == null || c.alts().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: w259 void needs one arm");
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.con() == null
+          || !"(##)".equals(a.con().name())) {
+        throw new Codegen.Failure("jvmDirect: bad w259 void alternative");
+      }
+      if (a.binders() != null && !a.binders().isEmpty()) {
+        throw new Codegen.Failure("jvmDirect: bad w259 void binders");
+      }
+      if (op.resultReps() == null || !op.resultReps().isEmpty()) {
+        throw new Codegen.Failure("jvmDirect: bad w259 void results");
+      }
+      String label = op.op() == null ? null : op.op().name();
+      if (Admission.FREE_HASKELL_FUN_PTR_LABEL.equals(label)) {
+        if (!isW259FreeHaskellFunPtrOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w259 freeHaskellFunPtr", label);
+        }
+        loadArg(op.args().get(0));
+        m.cb.checkcast(CD_W258_ADDR);
+        m.cb.invokestatic(CD_W259_MALLOC, "freeHaskellFunPtr", MT_W259_FREE_HP);
+      } else if (Admission.TIMER_MANAGER_CONTROL_FD_LABEL.equals(label)) {
+        if (!isW259TimerControlFdOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w259 timer control fd", label);
+        }
+        loadArg(op.args().get(0));
+        m.cb.invokestatic(CD_PIXEL_FDOPS, "setTimerManagerControlFd", MT_PIXEL_SET_ERRNO);
+      } else if (Admission.IO_MANAGER_WAKEUP_FD_LABEL.equals(label)) {
+        if (!isW259IoWakeupFdOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w259 io wakeup fd", label);
+        }
+        loadArg(op.args().get(0));
+        m.cb.invokestatic(CD_PIXEL_FDOPS, "setIOManagerWakeupFd", MT_PIXEL_SET_ERRNO);
+      } else {
+        throw refuseDetail("bad w259 void", label);
+      }
+      if (tail) {
+        tail(a.rhs());
+      } else {
+        value(a.rhs());
+      }
+    }
+
+    /**
+     * W259: sequence an admitted W259 single-result leg through its
+     * {@code multi} case over {@code MkSolo#}. The leg evaluates via
+     * {@link #w259ValueForeign} (leaving the canonical answer on the
+     * stack), binds to the single arm binder plus the case binder when
+     * it names the same lane, and the arm lowers in value or tail
+     * position exactly like {@link #userForeignMulti}.
+     */
+    void w259ValueMulti(CaseE c, OpE op, boolean tail) throws Codegen.Failure {
+      if (c.alts() == null || c.alts().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: w259 value needs one arm");
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.con() == null
+          || !"MkSolo#".equals(a.con().name())) {
+        throw new Codegen.Failure("jvmDirect: bad w259 value alternative");
+      }
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: bad w259 value results");
+      }
+      Rep res = op.resultReps().get(0);
+      if (a.binders() == null || a.binders().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: bad w259 value binders");
+      }
+      List<Rep> breps = a.binders().get(0).reps();
+      if (breps == null || breps.size() != 1 || !breps.get(0).equals(res)) {
+        throw new Codegen.Failure("jvmDirect: bad w259 value binders");
+      }
+      if (!isW259ValueMultiOp(op, this::foreignArgRep)) {
+        throw refuseDetail("bad w259 value", op.op() == null ? "<null>" : op.op().name());
+      }
+      w259ValueForeign(op);
+      List<String> added = new ArrayList<>();
+      List<Codegen.Local> prevs = new ArrayList<>();
+      // W259: the arm/case result lanes ride laneEnv for later downcalls.
+      List<String> laneAdded = new ArrayList<>();
+      List<Rep> lanePrevs = new ArrayList<>();
+      Codegen.Local resultTmp = tmp(res);
+      storeLocal(resultTmp);
+      added.add(a.binders().get(0).id().key());
+      prevs.add(env.put(a.binders().get(0).id().key(), resultTmp));
+      putLane(a.binders().get(0).id().key(), res, laneAdded, lanePrevs);
+      if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
+          && !c.binder().reps().get(0).isVoid() && c.binder().reps().get(0).equals(res)) {
+        Codegen.Local t = tmp(res);
+        loadLocal(resultTmp);
+        storeLocal(t);
+        added.add(c.binder().id().key());
+        prevs.add(env.put(c.binder().id().key(), t));
+        putLane(c.binder().id().key(), res, laneAdded, lanePrevs);
+      }
+      try {
+        if (tail) {
+          tail(a.rhs());
+        } else {
+          value(a.rhs());
+        }
+      } finally {
+        restoreLanes(laneAdded, lanePrevs);
+        for (int i = 0; i < added.size(); i++) {
+          if (prevs.get(i) == null) {
+            env.remove(added.get(i));
+          } else {
+            env.put(added.get(i), prevs.get(i));
+          }
+        }
+      }
+    }
+
+    /**
+     * W259: sequence the OFD-lock deopt edge through its {@code
+     * multi} case over {@code MkSolo#}. The emitter aborts before the
+     * site (the arm binder shape only needs to agree statically, like
+     * {@link #pixelDeoptMulti}); the eager machine runs {@code
+     * PosixFdOps.fcntlOfdLock} exactly once.
+     */
+    void w259OfdMulti(CaseE c, OpE op, boolean tail) throws Codegen.Failure {
+      if (c.alts() == null || c.alts().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: w259 ofd needs one arm");
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.con() == null
+          || !"MkSolo#".equals(a.con().name())) {
+        throw new Codegen.Failure("jvmDirect: bad w259 ofd alternative");
+      }
+      if (!isW259FcntlOfdLockOp(op, this::foreignArgRep)
+          || op.resultReps() == null || op.resultReps().size() != 1) {
+        throw refuseDetail("bad w259 ofd", op.op() == null ? "<null>" : op.op().name());
+      }
+      Rep res = op.resultReps().get(0);
+      if (a.binders() == null || a.binders().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: bad w259 ofd binders");
+      }
+      List<Rep> breps = a.binders().get(0).reps();
+      if (breps == null || breps.size() != 1 || !breps.get(0).equals(res)) {
+        throw new Codegen.Failure("jvmDirect: bad w259 ofd binders");
       }
       pixelDeopt();
       if (tail) {
@@ -14005,6 +15012,22 @@ final class JvmDirectWorkerLowering {
         // RtsErrorAndMonadOps leg (Scan admitted the shape above).
         if (isW258SetErrnoOp(op, this::foreignArgRep)) {
           pixelSetErrnoMulti(c, op, tail);
+          return;
+        }
+        // W259: pinned void legs sequence through (##) into the
+        // MallocOps/PosixFdOps legs; single-result legs through
+        // MkSolo#; the OFD-lock deopt edge aborts before the site
+        // (Scan admitted every shape above).
+        if (isW259VoidMultiOp(op, this::foreignArgRep)) {
+          w259VoidMulti(c, op, tail);
+          return;
+        }
+        if (isW259ValueMultiOp(op, this::foreignArgRep)) {
+          w259ValueMulti(c, op, tail);
+          return;
+        }
+        if (isW259FcntlOfdLockOp(op, this::foreignArgRep)) {
+          w259OfdMulti(c, op, tail);
           return;
         }
         if (isW257DeoptForeignOp(op)) {
