@@ -78,6 +78,16 @@ stdout in the receipt (``wave1_e2e`` per variant). A nonzero exit, a
 missing/empty/echoed output, or placeholder/mock text in the product
 refuses the variant fail-closed (``INV-TEST-004``/``INV-TEST-005``).
 
+``hscolour`` renders via its required attached form ``-html -o<path>``
+and its ``--version`` check is case-insensitive (real 1.25 prints
+``hscolour 1.25``). ShellCheck 0.11.0 is discovered store-only (store
+glob, then a store-resolved ``shellcheck`` on ``PATH``); when absent
+offline (e.g. not pre-realized on ``x86_64-linux-9``) a Wave 1 run
+records honest ``MISSING_OFFLINE_SOURCE`` without failing the
+``alex``/``happy``/``hscolour`` gate, unless ``--require-shellcheck``
+is given. Real functional ShellCheck checks run whenever a 0.11.0
+binary is present.
+
 ``--linux9`` is shorthand for ``--host x86_64-linux-9``.
 ``--target-variant`` restricts the matrix exactly like ``--variant``
 (both may be given; the union is built). ``--ghc PATH`` pins the
@@ -1057,13 +1067,27 @@ def _build_hscolour(src: Path, ghc: Path, out_bin: Path,
     return rec
 
 
+def _hscolour_render_argv(binary: Path, input_path: Path,
+                          out_path: Path) -> list[str]:
+    """Real ``hscolour`` render argv: ``-html`` + attached ``-o<path>``.
+
+    Real ``HsColour`` 1.25 requires the output flag attached to its
+    argument (``-o<path>``); the two-arg ``-o <path>`` form is refused
+    by the real binary (senior RCA, ``job-1709`` Wave 1 run). HTML
+    mode is explicit via ``-html``.
+    """
+    return [str(binary), "-html", f"-o{out_path}", str(input_path)]
+
+
 def _check_hscolour(binary: Path, work: Path, path: str) -> tuple[dict,
                                                                  list[str]]:
     """Run live functional checks with a real ``hscolour`` binary.
 
     ``hscolour`` ships no upstream test suite; the check runs the real
     binary (``--version`` plus colorizing a sample Haskell file) and
-    requires exit 0 with the sample identifier echoed through.
+    requires exit 0 with the sample identifier echoed through rendered
+    HTML. Real 1.25 prints ``hscolour 1.25`` (lowercase), so the
+    version check is case-insensitive.
     """
     problems: list[str] = []
     work.mkdir(parents=True, exist_ok=True)
@@ -1076,15 +1100,16 @@ def _check_hscolour(binary: Path, work: Path, path: str) -> tuple[dict,
                      timeout=SHORT_TIMEOUT)
     version = (ver["stdout"] + ver["stderr"]).strip()
     out_path = work / "Sample.html"
-    run = _run_child([str(binary), str(sample), "-o", str(out_path)],
+    run = _run_child(_hscolour_render_argv(binary, sample, out_path),
                      cwd=work, timeout=SHORT_TIMEOUT,
                      extra_env={"PATH": path})
     rendered = ""
     if out_path.is_file():
         rendered = out_path.read_text(encoding="utf-8", errors="replace")
-    ok_version = ver["exit_code"] == 0 and "HsColour" in version
+    ok_version = ver["exit_code"] == 0 and "hscolour" in version.lower()
     ok_run = (run["exit_code"] == 0 and not run["timed_out"]
-              and "hello" in rendered)
+              and "hello" in rendered
+              and "<" in rendered and ">" in rendered)
     if not ok_version:
         problems.append(f"unexpected --version: {version!r}")
     if not ok_run:
@@ -1185,7 +1210,13 @@ def _run_wave1_e2e(*, tool: str, binary: Path, input_file: Path,
     out_path = work / f"E2E_{input_file.stem}{suffix}"
     if out_path.exists():
         out_path.unlink()
-    rec = _run_child([str(binary), str(input_file), "-o", str(out_path)],
+    if tool == "hscolour":
+        # Real HsColour requires ``-html`` + attached ``-o<path>``
+        # (see ``_hscolour_render_argv``); alex/happy take ``-o <path>``.
+        argv = _hscolour_render_argv(binary, input_file, out_path)
+    else:
+        argv = [str(binary), str(input_file), "-o", str(out_path)]
+    rec = _run_child(argv,
                      cwd=work, timeout=SHORT_TIMEOUT,
                      extra_env={"PATH": path})
     if rec["timed_out"]:
@@ -1529,6 +1560,66 @@ def _parse_shellcheck_codes(text: str) -> frozenset[str]:
     return frozenset(codes)
 
 
+def _discover_shellcheck() -> tuple[Path | None, dict]:
+    """Locate a real ShellCheck 0.11.0 binary, store-only (``INV-FFI-004``).
+
+    Discovery order: (1) the realized store binary
+    ``*-ShellCheck-0.11.0/bin/shellcheck`` under the store root
+    (``NIX_STORE_DIR`` honored via ``_store_glob``); (2) a
+    ``shellcheck`` on ``PATH`` whose resolved target lies under the
+    store root (e.g. a Nix profile symlink staged by
+    ``nixpkgs#shellcheck`` in a dev shell). A non-store ``PATH``
+    candidate is recorded as refused, never executed. Returns
+    ``(binary_or_None, info)``; ``info`` records every route
+    attempted so an absent binary stays an honest
+    ``MISSING_OFFLINE_SOURCE`` (e.g. on ``x86_64-linux-9`` where
+    0.11.0 may not be pre-realized) instead of a guessed path.
+    """
+    root = str(_store_root()).rstrip("/")
+    pattern = f"{root}/*-ShellCheck-0.11.0/bin/shellcheck"
+    info: dict = {"discovery": None,
+                  "store_globs_attempted": [pattern],
+                  "path_candidate": None,
+                  "path_store_resolved": False}
+    hits = sorted(p for p in _store_glob(pattern) if Path(p).is_file())
+    if hits:
+        info["discovery"] = "nix-store"
+        return Path(hits[0]).resolve(), info
+    candidate = shutil.which("shellcheck")
+    if candidate is not None:
+        info["path_candidate"] = candidate
+        resolved_root = _store_root().resolve()
+        resolved = Path(candidate).resolve()
+        if str(resolved).startswith(str(resolved_root) + "/") \
+                and resolved.is_file():
+            info["path_store_resolved"] = True
+            info["discovery"] = "path-store-resolved"
+            return resolved, info
+    return None, info
+
+
+def _shellcheck_required(selected: tuple[str, ...] | None,
+                         *, wave1_e2e: bool = False,
+                         require_shellcheck: bool = False) -> bool:
+    """Whether an absent ShellCheck must fail the run.
+
+    ShellCheck is not a Wave 1 tool (``WAVE1_TOOLS`` is
+    ``alex``/``happy``/``hscolour``): a Wave 1 selection
+    (``--variant wave1``) or a ``--wave1-e2e`` run records honest
+    ``MISSING_OFFLINE_SOURCE`` for ShellCheck without failing the
+    Wave 1 gate. An explicit ``--require-shellcheck`` always
+    requires it, as does any non-Wave-1 selection (including the
+    historical default of every variant).
+    """
+    if require_shellcheck:
+        return True
+    if wave1_e2e:
+        return False
+    if selected is not None and set(selected) == set(WAVE1_VARIANTS):
+        return False
+    return True
+
+
 def _check_shellcheck(binary: Path, work: Path, path: str) -> tuple[dict, list[str]]:
     """Run live functional checks with the real store ``shellcheck``."""
     problems: list[str] = []
@@ -1614,7 +1705,8 @@ def collect_status(*, tarball_dir: Path | None,
                    host: str = HOST_LOCAL,
                    selected: tuple[str, ...] | None = None,
                    wave1_e2e: bool = False,
-                   ghc_overrides: dict[str, str] | None = None
+                   ghc_overrides: dict[str, str] | None = None,
+                   require_shellcheck: bool = False
                    ) -> tuple[dict, list[str]]:
     """Build every available tool per selected variant; assemble the receipt.
 
@@ -1848,28 +1940,31 @@ def collect_status(*, tarball_dir: Path | None,
                 entry["cross_variant_stdout_match"] = False
         elif tname == "ShellCheck":
             entry["kind"] = "prebuilt-store-binary"
+            binary, discovery = _discover_shellcheck()
             entry["source"] = {
                 "status": "MISSING_OFFLINE_SOURCE",
                 "reason": "no ShellCheck sdist in offline tarball dir; "
                           "rebuild from source not possible offline",
                 "tarball_dir_glob": "ShellCheck-*.tar.gz",
+                "discovery": discovery,
             }
-            prebuilt = sorted(
-                p for p in _store_glob(
-                    "/nix/store/*-ShellCheck-0.11.0/bin/shellcheck")
-                if Path(p).is_file())
+            shellcheck_is_required = _shellcheck_required(
+                selected, wave1_e2e=wave1_e2e,
+                require_shellcheck=require_shellcheck)
             native_wanted = [v for v in wanted if v in NATIVE_ROLES]
-            if not prebuilt:
-                problems.append(
-                    "ShellCheck: no 0.11.0 binary in "
-                    f"{_store_root()}")
+            if binary is None:
+                if shellcheck_is_required:
+                    problems.append(
+                        "ShellCheck: no 0.11.0 binary in "
+                        f"{_store_root()}")
+                # Not required (Wave 1 gate): honest
+                # ``MISSING_OFFLINE_SOURCE`` only, never a problem.
                 entry["functional"] = None
                 for variant in native_wanted:
                     entry["variants"][variant] = {
                         "status": "MISSING_OFFLINE_SOURCE",
                         "reason": "no source offline; no prebuilt binary"}
             else:
-                binary = Path(prebuilt[0])
                 functional, fproblems = _check_shellcheck(
                     binary, scratch / "work-shellcheck", path)
                 problems.extend(fproblems)
@@ -2140,6 +2235,9 @@ def collect_status(*, tarball_dir: Path | None,
         "wave1_variants": list(WAVE1_VARIANTS),
         "wave1_tools": list(WAVE1_TOOLS),
         "wave1_e2e": wave1_e2e,
+        "shellcheck_required": _shellcheck_required(
+            selected, wave1_e2e=wave1_e2e,
+            require_shellcheck=require_shellcheck),
         "pins_file": str(PINS_FILE),
         "tarball_dir": str(tarball_dir) if tarball_dir else None,
         "tools": tools,
@@ -2357,7 +2455,7 @@ def _cli_probe_evidence(tname: str, rec: dict,
         version = str(functional.get("version", ""))
         if tname == "hscolour":
             render = str(functional.get("render_sha256", ""))
-            if (version and "HsColour" in version
+            if (version and "hscolour" in version.lower()
                     and re.fullmatch(r"[0-9a-f]{64}", render)
                     and int(functional.get("render_bytes") or 0) > 0):
                 return binary_sha, f"hscolour {version.splitlines()[0][:80]}"
@@ -2614,7 +2712,8 @@ def render_dashboard() -> dict:
 def dispatch_linux9(*, variant: str | None = None,
                     timeout: float = 600.0,
                     stage_dir: str | None = None,
-                    wave1_e2e: bool = False) -> dict:
+                    wave1_e2e: bool = False,
+                    require_shellcheck: bool = False) -> dict:
     """Run the Wave 1 probe on ``x86_64-linux-9`` and fetch its receipt.
 
     Stages the two driver scripts plus the tarball pins into
@@ -2694,6 +2793,8 @@ def dispatch_linux9(*, variant: str | None = None,
         remote_cmd += ["--variant", variant]
     if wave1_e2e:
         remote_cmd += ["--wave1-e2e"]
+    if require_shellcheck:
+        remote_cmd += ["--require-shellcheck"]
     if any("muse" in str(a) for a in remote_cmd):
         record["remote_command"] = remote_cmd
         record["remote_runs_muse"] = True
@@ -2730,7 +2831,8 @@ def dry_run_status(*, tarball_dir: Path | None,
                    stock_ghc: str | None, oracle_ghc: str | None,
                    host: str,
                    selected: tuple[str, ...] | None = None,
-                   wave1_e2e: bool = False
+                   wave1_e2e: bool = False,
+                   require_shellcheck: bool = False
                    ) -> tuple[dict, list[str]]:
     """Resolve toolchains/tarballs/pins; print the plan without building.
 
@@ -2873,6 +2975,9 @@ def dry_run_status(*, tarball_dir: Path | None,
         "wave1_variants": list(WAVE1_VARIANTS),
         "wave1_tools": list(WAVE1_TOOLS),
         "wave1_e2e": wave1_e2e,
+        "shellcheck_required": _shellcheck_required(
+            selected, wave1_e2e=wave1_e2e,
+            require_shellcheck=require_shellcheck),
         "e2e_inputs": e2e_inputs,
         "sources": sources,
         "suites": suites,
@@ -2927,6 +3032,14 @@ def main(argv: list[str] | None = None) -> int:
                     help="arm the Wave 1 end-to-end CLI probe stage "
                          "(real tool binary generates .hs/.html from a "
                          "real input; SHA-256 recorded per variant)")
+    ap.add_argument("--require-shellcheck", action="store_true",
+                    help="fail the run when no real ShellCheck 0.11.0 "
+                         "binary is discoverable in the Nix store; "
+                         "without it, a --variant wave1 / --wave1-e2e "
+                         "run records honest MISSING_OFFLINE_SOURCE "
+                         "for ShellCheck instead of failing the Wave 1 "
+                         "gate (real checks still run whenever a "
+                         "0.11.0 binary is present)")
     ap.add_argument("--linux9", action="store_true",
                     help="shorthand for --host x86_64-linux-9")
     ap.add_argument("--target-variant", action="append", default=None,
@@ -2982,7 +3095,8 @@ def main(argv: list[str] | None = None) -> int:
         variant_arg = ",".join(selected) if selected else "wave1"
         dispatched = dispatch_linux9(
             variant=variant_arg, stage_dir=args.remote_workdir,
-            wave1_e2e=args.wave1_e2e)
+            wave1_e2e=args.wave1_e2e,
+            require_shellcheck=args.require_shellcheck)
         print(json.dumps(
             {k: v for k, v in dispatched.items() if k != "problems"},
             indent=2, sort_keys=True, default=str))
@@ -3019,7 +3133,8 @@ def main(argv: list[str] | None = None) -> int:
         plan, problems = dry_run_status(
             tarball_dir=tarball_dir, stock_ghc=args.stock_ghc,
             oracle_ghc=args.oracle_ghc, host=host, selected=selected,
-            wave1_e2e=args.wave1_e2e)
+            wave1_e2e=args.wave1_e2e,
+            require_shellcheck=args.require_shellcheck)
         print(json.dumps(plan, indent=2, sort_keys=True))
         for problem in problems:
             print(f"problem: {problem}", file=sys.stderr)
@@ -3052,7 +3167,8 @@ def main(argv: list[str] | None = None) -> int:
             tarball_dir=tarball_dir, stock_ghc=args.stock_ghc,
             oracle_ghc=args.oracle_ghc, scratch=Path(tmp), host=host,
             selected=selected, wave1_e2e=args.wave1_e2e,
-            ghc_overrides=ghc_overrides)
+            ghc_overrides=ghc_overrides,
+            require_shellcheck=args.require_shellcheck)
     validation = validate_receipt(doc)
     all_problems = sorted(set(problems) | set(validation))
     doc["overall"] = "pass" if not all_problems else "fail"
