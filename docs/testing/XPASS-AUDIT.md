@@ -86,3 +86,73 @@ controls are explicitly unverified rather than counted as clean
 passes. The 473 live XPASS count itself is **unverified here**
 (no junit in this worktree); the follow-up is to re-run this
 selection against `pixel-out/temurin-jar/junit.xml` once present.
+
+## w265-03 addendum — live JUnit audit (supersedes the limit above)
+
+Provenance: master `pixel-out/temurin-jar/junit.xml` read read-only
+(7,921 cases; suite timestamp 2026-12-09) plus
+`pixel-out/temurin-jar/summary.txt`. Exactly **473** rows carry
+`failure type="unexpected pass" message="unexpected"` (JUnit keeps
+the class in the `type` attribute; `message` alone reads
+`unexpected`). All 20 rows below were verified present with that
+exact type/message, way `normal`:
+
+- `ann01` — annotations/should_compile, `req_th`, compile.
+- `annfail01` … `annfail13` (13 rows) — annotations/should_fail,
+  `req_th`, compile_fail / multimod_compile_fail.
+- `T10306`, `T10596` — th/, compile; `T10638` — th/, compile_fail.
+- `overloadedrecfldsrun04` — overloadedrecflds/should_run,
+  `req_th` (+ `js_broken(24886)`, a no-op off the JS arch).
+- `NoFieldSelectors` — overloadedrecflds/should_compile, `req_th`.
+- `T10826` — annotations/should_fail, `req_th`, compile_fail
+  (the should_fail representative).
+
+Controls: `overloadedrecflds*` should_fail rows are *not* XPASS —
+11 pass cleanly and 5 fail loudly (`unexpected failure` /
+`stderr mismatch`, e.g. `overloadedrecfldsfail04|06|10|11|12`).
+
+### Why upstream emitted `unexpected pass` (observed, not inferred)
+
+None of the 20 carries an upstream `expect_broken` (checked in the
+pinned 9.14.1 `all.T` files). The mechanism is testlib's
+`req_th` → `req_interp`: with `config.have_interp` false,
+`req_th` sets `opts.expect = 'fail'`, and any passing result then
+classifies as unexpected pass (`_expect_pass` false). The jar
+adapter truthfully reports `Have interpreter=NO` (PureTH evaluates
+splices in the frontend compiler; there is no GHCi), and
+`run_upstream_runtests.py` forwarded that as
+`config.have_interp=False`. Hence, per shape: `ann01` compiles
+cleanly → XPASS; `annfail01` … correctly *fails* to compile
+(compile_fail `passed=True`) → XPASS; `th/` rows inherit
+`setTestOpts(req_th)` dir-wide (th/all.T line 10) despite their
+per-test `normal` setup → XPASS. Symmetrically, every genuinely
+failing req_th test was masked as an expected failure — invisible
+in JUnit. `config.have_ext_interp` (= `have_RTS_linker`, also NO)
+is not involved: it only gates ext-interp ways.
+
+### Fix (runner only; no upstream `.T`, golden, or expect_broken touched)
+
+`scripts/run_upstream_runtests.py` now mirrors the w255
+upstreamable patch (`patches/ghc-9.14/0001-...have_th...`) on the
+*staged* driver copy: `apply_have_th_gate_to_staged_driver`
+rewrites pristine `req_th` to consult `config.have_th` (unset →
+historical `have_interp` derivation, JS carve-out preserved;
+`req_interp` and `expect_broken` untouched), and `build_argv`
+emits `-e config.have_th=True` only for jar targets
+(`temurin-jar`/`graal-jar`/`jvm*`), leaving `config.have_interp`
+probed/false. Verified by executing the runner: the rewrite
+returns 1 then 0 (idempotent) on a copy of the real 9.14.1
+`testlib.py` and the result compiles; non-pristine drivers are
+refused unchanged. Triad:
+`tests/foundation/test_pixel_w265_live_xpass_triage_triad.py`
+(regression: pristine replica XPASSes all live shapes, fixed lane
+PASSes them and unmasks failures to FAIL; positive: jar-only
+emission, legacy equivalence when `have_th` unset; negative:
+`expect_broken(10306)` still XPASS/XFAIL, `have_th=False` still
+expect-fail, mangled driver refused).
+
+Expected effect on the next live run: the req_th-driven share of
+the 473 collapses to plain PASS (or loud FAIL where TH genuinely
+fails); direct `expect_broken`/`req_interp`-only XPASS rows are
+unaffected and remain triageable upstream. This audit does not
+relabel any live row retroactively.

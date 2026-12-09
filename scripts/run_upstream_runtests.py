@@ -2394,6 +2394,74 @@ def normalize_stock_stable_ghc_expectations(staged, target):
     return (files_rewritten, replacements)
 
 
+# Note [Jar-lane have_th gate (staged driver rewrite)]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The jar frontend evaluates TH splices/annotations itself (PureTH)
+# while truthfully reporting no GHCi interpreter (adapter ``--info``
+# ``Have interpreter=NO``). Upstream 9.14.1 ``req_th`` funnels into
+# ``req_interp``, so ``config.have_interp=False`` forces
+# ``expect='fail'`` on every req_th test: genuinely passing TH tests
+# surface as UNEXPECTED_PASS (473 live temurin-jar rows: ann01,
+# annfail01..13, th/ dir-wide via ``setTestOpts(req_th)``) and failing
+# ones are masked as expected failures. This mirrors the w255
+# upstreamable patch (``patches/ghc-9.14/0001-...have_th...``) in
+# miniature, applied only to the *staged* driver copy: ``req_th``
+# consults ``config.have_th`` (unset -> ``config.have_interp``,
+# exactly the historical behaviour, JS carve-out untouched), while
+# ``req_interp``/``expect_broken`` are never touched. A driver that
+# is already gated (upstream patch applied) or whose pristine anchor
+# is absent is left byte-identical (warned, fail-open like the
+# stock-stable-ghc normalisation above); a writable in-place tree is
+# never mutated. ``build_argv`` emits ``config.have_th=True`` only
+# for jar targets, where it is inert on a pristine driver.
+_HAVE_TH_PRISTINE_ANCHOR = (
+    "    if js_arch():\n        return normal;\n\n"
+    "    req_interp(name, opts);\n")
+_HAVE_TH_GATED_ANCHOR = (
+    "    if js_arch():\n        return normal;\n\n"
+    "    _have_th = getattr(config, 'have_th', None)\n"
+    "    if _have_th is None:\n"
+    "        _have_th = config.have_interp\n"
+    "    if not _have_th:\n"
+    "        opts.expect = 'fail'\n")
+
+
+def apply_have_th_gate_to_staged_driver(staged_top):
+    """Gate staged ``req_th`` on ``config.have_th`` (see Note above).
+
+    Returns 1 when the staged ``driver/testlib.py`` was rewritten, 0
+    when left byte-identical (already gated/patched, missing, or the
+    pristine anchor is absent/duplicated -- warned, never guessed).
+    """
+    path = Path(staged_top) / "driver" / "testlib.py"
+    if not path.is_file():
+        _warn("have-th gate: no staged driver at %s; req_th keeps "
+              "the historical have_interp classification" % path)
+        return 0
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        _warn("have-th gate: cannot read %s: %s" % (path, exc))
+        return 0
+    if _HAVE_TH_GATED_ANCHOR in text or "def have_th(" in text:
+        return 0
+    if text.count(_HAVE_TH_PRISTINE_ANCHOR) != 1:
+        _warn("have-th gate: pristine req_th anchor not found exactly "
+              "once in %s; leaving the staged driver unchanged" % path)
+        return 0
+    if path.is_symlink():
+        path.unlink()
+    try:
+        path.chmod(path.stat().st_mode | stat.S_IWUSR)
+        path.write_text(text.replace(_HAVE_TH_PRISTINE_ANCHOR,
+                                     _HAVE_TH_GATED_ANCHOR, 1),
+                        encoding="utf-8")
+    except OSError as exc:
+        _warn("have-th gate: cannot rewrite %s: %s" % (path, exc))
+        return 0
+    return 1
+
+
 def have_gdb_readelf():
     """Probe gdb/readelf presence (mirrors test.mk HAVE_GDB/HAVE_READELF)."""
     return bool(shutil.which("gdb")), bool(shutil.which("readelf"))
@@ -3556,6 +3624,13 @@ def build_argv(args, facts, tools):
              "-e", "config.libdir=r%s" % repr(facts["libdir"]),
              "-e", "config.have_gdb=%s" % tools["have_gdb"],
              "-e", "config.have_readelf=%s" % tools["have_readelf"]]
+    if is_jar_target(getattr(args, "target", "")):
+        # See Note [Jar-lane have_th gate (staged driver rewrite)]:
+        # jar-lane TH runs in the frontend (PureTH) without GHCi, so
+        # advertise have_th while have_interp stays probed (false).
+        # Inert on a pristine driver; effective on the staged gated
+        # driver (or a tree carrying the w255 upstream patch).
+        argv += ["-e", "config.have_th=True"]
     if args.timeout is not None:
         argv += ["-e", "config.timeout=%d" % args.timeout]
     if args.speed is not None:
@@ -5049,6 +5124,10 @@ def main(argv=None) -> int:
         if rewritten:
             print("stable-ghc-normalise: %d file(s), %d path(s) "
                   "Hadrian -> Cabal prefix" % (rewritten, replacements))
+        # See Note [Jar-lane have_th gate (staged driver rewrite)].
+        if is_jar_target(args.target) and \
+                apply_have_th_gate_to_staged_driver(staged):
+            print("have-th-gate: staged req_th consults config.have_th")
         args.rootdir = _redirect_rootdirs_into_staged(
             args.rootdir, args.ghc_src, src_top, staged)
         print("staged-top: %s -> %s" % (src_top, staged))
@@ -5069,6 +5148,11 @@ def main(argv=None) -> int:
                 args.summary_file = str(
                     Path(staged_root) / Path(args.summary_file).name)
         print("staged-top: %s -> %s" % (src_top, staged))
+    if staged is None and is_jar_target(args.target):
+        _warn("jar lane without a staged copy: config.have_th=True "
+              "is inert on a pristine driver (a writable tree is "
+              "never mutated), so req_th tests keep the historical "
+              "have_interp classification")
     # Jar-backend runs delegate TEST_HC through the compiler adapter:
     # the raw prefix wrapper answers no --info and cannot serve as
     # the driver's compiler seam (Slot-9-owned adapter; this runner
