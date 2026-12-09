@@ -127,6 +127,10 @@ stdenv.mkDerivation {
       mkdir -p "$GHC_JVM_OPTP_CG_ARGV_CAPTURE_DIR"
     ''}
     mkdir -p "$CABAL_DIR" _build/cabal/bin _build/packages/hackage.haskell.org
+    # Ensure offline Cabal 3.17 never calls initSecureRepo / DNS lookup on hackage.haskell.org
+    cat > "$CABAL_DIR/config" <<'EOF'
+active-repositories: :none
+EOF
     # P-DET-STOREDIR E1: nonce-free Cabal store under $out. Symlink the
     # Makefile STORE_DIR so GHC1/STAGE1_PATH still resolve.
     mkdir -p "$out/cabal-store/stage1" "$out/cabal-store/stage2"

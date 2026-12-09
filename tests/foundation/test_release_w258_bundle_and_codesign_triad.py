@@ -53,7 +53,11 @@ BUILDER_PATH = ROOT / "scripts" / "build_relocatable_archive.py"
 VERSION = "0.1.0"
 TARGETS = ("darwin-arm64", "linux-x86_64")
 FAKE_JAR = b"PK\x03\x04fake-real-jar-bytes-for-w258"
-FAKE_ELF = b"\x7fELF" + b"\x00" * 60
+FAKE_ELF = (
+    b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8 +
+    b"\x02\x00\x3e\x00\x01\x00\x00\x00" + b"\x00" * 28 +
+    b"\x40\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+)
 FAKE_MACHO = b"\xcf\xfa\xed\xfe" + b"\x00" * 60
 
 
