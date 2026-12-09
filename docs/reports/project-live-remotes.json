@@ -2,9 +2,9 @@
   "hosts": [
     {
       "detail": "reachable, queue idle",
-      "disk_avail_gb": 95.8,
+      "disk_avail_gb": 94.7,
       "disk_total_gb": 460.4,
-      "disk_used_gb": 329.9,
+      "disk_used_gb": 330.0,
       "disk_used_pct": 78,
       "eta": "",
       "host": "aarch64-darwin-1.lan",
@@ -12,21 +12,21 @@
       "state": "idle"
     },
     {
-      "detail": "-B /private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys",
-      "disk_avail_gb": 46.2,
+      "detail": "reachable, queue idle",
+      "disk_avail_gb": 45.6,
       "disk_total_gb": 228.3,
-      "disk_used_gb": 142.4,
+      "disk_used_gb": 143.0,
       "disk_used_pct": 76,
       "eta": "",
       "host": "aarch64-darwin-3.lan",
       "progress_pct": null,
-      "state": "active"
+      "state": "idle"
     },
     {
-      "detail": "-B /private/tmp/jvm-ghc-d4-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys",
-      "disk_avail_gb": 42.6,
+      "detail": "-c \"import os,shutil,subprocess,sys\\ndef _nix_ok():\\n  try:\\n  import shutil as _sh\\n  if not (os.path.isfile('flake.nix",
+      "disk_avail_gb": 42.0,
       "disk_total_gb": 228.3,
-      "disk_used_gb": 151.0,
+      "disk_used_gb": 151.5,
       "disk_used_pct": 79,
       "eta": "",
       "host": "aarch64-darwin-4.lan",
@@ -35,10 +35,10 @@
     },
     {
       "detail": "-B /private/tmp/jvm-ghc-d5-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys",
-      "disk_avail_gb": 70.4,
+      "disk_avail_gb": 69.1,
       "disk_total_gb": 228.3,
-      "disk_used_gb": 136.4,
-      "disk_used_pct": 66,
+      "disk_used_gb": 137.6,
+      "disk_used_pct": 67,
       "eta": "",
       "host": "aarch64-darwin-5.lan",
       "progress_pct": null,
