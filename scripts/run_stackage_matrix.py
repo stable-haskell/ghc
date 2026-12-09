@@ -19,6 +19,11 @@ Usage::
 
     python3 scripts/run_stackage_matrix.py --all --jobs 8 \\
         --out docs/reports/stackage-matrix-runs.json
+    python3 scripts/run_stackage_matrix.py --layer L0 --all-layer \\
+        --variant stock --variant ghc-ng-ncg --variant temurin-jar \\
+        --variant graal-jar --epoch <sha256> \\
+        --remote-host x86_64-linux-9 --jobs 8 \\
+        --out docs/reports/stackage-matrix-runs.json
     python3 scripts/run_stackage_matrix.py --all --jobs 8 \\
         --variant stock-stable-ghc --variant temurin-jar \\
         --out docs/reports/stackage-matrix-runs.json
@@ -241,16 +246,18 @@ def remote_ssh_argv(host: str, *remote_cmd: str) -> list[str]:
 def remote_driver_command(host: str, argv: list[str]) -> list[str]:
     """Re-run-this-driver command for *host* via ``remote_ssh.sh``.
 
-    Forwards the L0 selection flags (``--wave``/``--packages``/``--all``,
-    ``--shard``, ``--jobs``, ``--timeout``, ``--out``, ``--variant``,
-    ``--layer``) so an operator on the wrong machine gets the exact
-    copy-pasteable remote invocation instead of misattributed local
-    results. Pure argv construction; nothing is executed.
+    Forwards the L0 selection flags (``--wave``/``--packages``/``--all``/
+    ``--all-layer``/``--epoch``, ``--shard``, ``--jobs``, ``--timeout``,
+    ``--out``, ``--variant``, ``--layer``) so an operator on the wrong
+    machine gets the exact copy-pasteable remote invocation instead of
+    misattributed local results. Pure argv construction; nothing is
+    executed.
     """
-    forward = {"--wave", "--packages", "--all", "--shard", "--jobs",
-               "--timeout", "--out", "--variant", "--layer",
-               "--dry-run", "--check", "--list-packages"}
-    flag_only = {"--all", "--dry-run", "--check", "--list-packages"}
+    forward = {"--wave", "--packages", "--all", "--all-layer", "--epoch",
+               "--shard", "--jobs", "--timeout", "--out", "--variant",
+               "--layer", "--dry-run", "--check", "--list-packages"}
+    flag_only = {"--all", "--all-layer", "--dry-run", "--check",
+                 "--list-packages"}
     forwarded: list[str] = []
     skip_next = False
     for i, token in enumerate(argv):
@@ -419,6 +426,9 @@ def _attach_provenance(cell: dict, effective_bin: str | None) -> dict:
     """
     cell["compiler_bin"] = _resolve_compiler_bin(effective_bin)
     cell["compiler_version"] = _provenance_version(cell, effective_bin)
+    comp_sha, rts_sha = compiler_rts_shas(effective_bin)
+    cell["compiler_sha256"] = comp_sha
+    cell["rts_sha256"] = rts_sha
     cell["commit"] = _repo_commit()
     try:
         cell["host"] = socket.gethostname()
@@ -552,6 +562,302 @@ LLVM_TOOLS: tuple[str, ...] = ("opt", "llc")
 def missing_llvm_tools() -> list[str]:
     """Names of absent ``ghc -fllvm`` helpers (pure PATH probe, no execution)."""
     return [tool for tool in LLVM_TOOLS if shutil.which(tool) is None]
+
+
+# Note [w259 L0 real-matrix wave]: the full 71-package L0
+# dependency-ordered wave (``--layer L0 --all-layer``) adds three
+# fail-closed surfaces without changing existing selection, probe, or
+# merge behavior: ``--epoch <sha256>`` pins the expected ``.pkg-cas``
+# epoch (``INV-COMP-008``); offline ``cabal``/``ghc-pkg`` store
+# resolution stays pure path/argv construction per host (never
+# executed here); executed cells carry exact ``compiler_sha256`` /
+# ``rts_sha256`` byte hashes. Partial or stale cached claims are
+# refused (never merged, never overwritten).
+W259_WANTED_VARIANTS = frozenset({"stock", "ghc-ng-ncg", "temurin-jar",
+                                  "graal-jar"})
+
+#: INV-COMP-008 epoch components for the matrix driver: the same pinned
+#: source bytes as the live driver (compiler/RTS/codegen/CAS-schema),
+#: so a matrix receipt epoch and a live-driver receipt epoch agree.
+MATRIX_EPOCH_COMPONENTS: dict[str, list[str]] = {
+    "compiler": ["scripts/compiler_variants.py"],
+    "rts": ["scripts/run_stackage_conformance.py"],
+    "codegen": ["scripts/run_stackage_matrix.py"],
+    "cas-schema": ["scripts/ingest_stackage_results.py"],
+}
+MATRIX_EPOCH_DIGEST_LEN = 12
+
+#: Pinned RTS manifest hashed into every executed cell's ``rts_sha256``.
+RTS_PIN_REL = "scripts/run_stackage_conformance.py"
+
+_EPOCH_CACHE: dict[str, object] = {"done": False, "root": "", "value": None}
+
+
+def canonical_w259_variants() -> list[str]:
+    """Canonical L0 real-matrix variants in ``VARIANT_ORDER`` order."""
+    return [k for k in VARIANT_ORDER if k in W259_WANTED_VARIANTS]
+
+
+def _component_digest(rel_paths: list[str], root: Path) -> str:
+    """12-hex digest of pinned component file bytes (``INV-COMP-008``).
+
+    An unreadable file contributes a stable ``absent:<rel>`` marker so
+    the epoch stays deterministic while still changing when the file
+    appears.
+    """
+    h = hashlib.sha256()
+    for rel in sorted(rel_paths):
+        try:
+            blob = (Path(root) / rel).read_bytes()
+        except OSError:
+            blob = ("absent:" + rel).encode("utf-8")
+        h.update(len(blob).to_bytes(8, "big"))
+        h.update(blob)
+    return h.hexdigest()[:MATRIX_EPOCH_DIGEST_LEN]
+
+
+def compute_matrix_epoch(root: Path = REPO) -> dict[str, str]:
+    """Current ``{component: 12-hex}`` ``.pkg-cas`` epoch.
+
+    Pure function of the pinned compiler/RTS/codegen/CAS-schema source
+    bytes; any drift changes the epoch so stale cached receipts
+    deterministically miss instead of being served. The ``REPO``
+    result is cached per process (same discipline as ``_COMMIT_CACHE``).
+    """
+    if _EPOCH_CACHE.get("done") and _EPOCH_CACHE.get("root") == str(root):
+        cached = _EPOCH_CACHE.get("value")
+        assert isinstance(cached, dict)
+        return dict(cached)  # type: ignore[return-value]
+    base = Path(root)
+    epoch = {
+        component: _component_digest(paths, base)
+        for component, paths in MATRIX_EPOCH_COMPONENTS.items()
+    }
+    if str(root) == str(REPO):
+        _EPOCH_CACHE["done"] = True
+        _EPOCH_CACHE["root"] = str(root)
+        _EPOCH_CACHE["value"] = dict(epoch)
+    return epoch
+
+
+def epoch_fingerprint(epoch: dict[str, str]) -> str:
+    """Canonical short fingerprint string for one epoch mapping."""
+    return "-".join("%s=%s" % (k, epoch[k]) for k in sorted(epoch))
+
+
+def epoch_sha256(epoch: dict[str, str]) -> str:
+    """Full SHA-256 pin over the canonical epoch fingerprint."""
+    return hashlib.sha256(epoch_fingerprint(epoch).encode("utf-8")).hexdigest()
+
+
+def parse_epoch(raw: str | None) -> str | None:
+    """Validate ``--epoch``; ``None``/blank means unpinned.
+
+    Returns the normalized 64-hex pin. Anything else raises
+    ``ValueError`` (fail closed, never a guessed epoch).
+    """
+    if raw is None:
+        return None
+    text = str(raw).strip().lower()
+    if not text:
+        return None
+    if len(text) != 64 or any(
+            c not in "0123456789abcdef" for c in text):
+        raise ValueError(
+            "bad --epoch %r, want a 64-hex sha256 of the "
+            "pkg-cas epoch fingerprint" % (raw,)
+        )
+    return text
+
+
+def _sha256_file_bytes(path: Path) -> str | None:
+    """Full SHA-256 of one file's bytes; ``None`` when unreadable."""
+    try:
+        digest = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+def compiler_rts_shas(
+    effective_bin: str | None, root: Path = REPO
+) -> tuple[str | None, str | None]:
+    """Exact ``(compiler_sha256, rts_sha256)`` for one executed cell.
+
+    ``compiler_sha256`` hashes the resolved toolchain binary bytes;
+    ``rts_sha256`` hashes the pinned RTS manifest (``RTS_PIN_REL``).
+    Either is ``None`` when the bytes are unavailable here (never
+    fabricated, ``INV-TEST-002``).
+    """
+    compiler_sha: str | None = None
+    resolved = _resolve_compiler_bin(effective_bin)
+    if resolved is not None:
+        cand = Path(resolved)
+        if cand.is_file():
+            compiler_sha = _sha256_file_bytes(cand)
+    return (compiler_sha, _sha256_file_bytes(Path(root) / RTS_PIN_REL))
+
+
+def attach_epoch(cell: dict, epoch: dict[str, str]) -> dict:
+    """Stamp the ``.pkg-cas`` epoch onto one cell (executed or not)."""
+    cell["pkg_cas_epoch"] = dict(epoch)
+    cell["pkg_cas_epoch_fingerprint"] = epoch_fingerprint(epoch)
+    cell["epoch_sha256"] = epoch_sha256(epoch)
+    return cell
+
+
+def cabal_store_dir(host: str | None) -> str:
+    """Offline ``cabal`` store root for *host* (pure; env override wins).
+
+    The Linux builder uses its scratch ``/build`` store; every other
+    host keeps the historical ``~/.cabal/store`` default.
+    """
+    override = os.environ.get("CABAL_STORE_DIR", "").strip()
+    if override:
+        return override
+    if is_linux_host(host):
+        return "/build/cabal-store"
+    return os.path.expanduser("~/.cabal/store")
+
+
+def ghc_package_db(host: str | None) -> str:
+    """Offline ``ghc-pkg`` package database for *host* (pure)."""
+    override = os.environ.get("GHC_PACKAGE_DB", "").strip()
+    if override:
+        return override
+    return cabal_store_dir(host) + "/package.db"
+
+
+def cabal_offline_argv(host: str | None, *extra: str) -> list[str]:
+    """``cabal --offline`` argv resolving the per-host store (pure).
+
+    The ``cabal`` program itself resolves through the same per-host
+    toolchain candidates as every other driver probe (NixOS profile
+    paths on the Linux builder, ``PATH`` elsewhere); nothing is
+    executed here.
+    """
+    cands = remote_toolchain_candidates(host, "cabal")
+    cabal = cands[0] if cands else "cabal"
+    return [cabal, "--offline", "--store-dir=" + cabal_store_dir(host),
+            *extra]
+
+
+def ghc_pkg_db_argv(host: str | None) -> list[str]:
+    """``ghc-pkg list`` argv against the offline package db (pure)."""
+    cands = remote_toolchain_candidates(host, "ghc-pkg")
+    ghc_pkg = cands[0] if cands else "ghc-pkg"
+    return [ghc_pkg, "list", "--package-db=" + ghc_package_db(host)]
+
+
+def offline_store_status(host: str | None) -> dict[str, object]:
+    """Resolved offline store surface for *host* (never executes).
+
+    ``cabal_found``/``ghc_pkg_found`` are honest ``PATH`` probes for
+    local reporting; on a remote host the target side resolves them
+    when the driver runs there (never guessed here).
+    """
+    cabal_argv = cabal_offline_argv(host)
+    ghc_pkg_argv = ghc_pkg_db_argv(host)
+    return {
+        "store_dir": cabal_store_dir(host),
+        "package_db": ghc_package_db(host),
+        "cabal_argv": cabal_argv,
+        "ghc_pkg_argv": ghc_pkg_argv,
+        "cabal_found": shutil.which(cabal_argv[0]) is not None,
+        "ghc_pkg_found": shutil.which(ghc_pkg_argv[0]) is not None,
+    }
+
+
+def check_offline_store(host: str | None) -> list[str]:
+    """Fail-closed shape gate for offline store resolution.
+
+    Returns problems; ``[]`` means the store resolves. Tool absence
+    is host-dependent and is reported by the caller as ``PENDING``,
+    never a failure here (so ``--check`` stays green without a
+    toolchain, exactly like the toolchain report).
+    """
+    try:
+        store = cabal_store_dir(host)
+        db = ghc_package_db(host)
+        cabal_argv = cabal_offline_argv(host)
+        ghc_pkg_argv = ghc_pkg_db_argv(host)
+    except ValueError as exc:
+        return ["bad offline-store host: %s" % (exc,)]
+    problems: list[str] = []
+    if not store.strip():
+        problems.append("offline cabal store dir is empty")
+    if not db.strip():
+        problems.append("offline ghc-pkg package db is empty")
+    if "--offline" not in cabal_argv:
+        problems.append("cabal argv lost its --offline pin")
+    if not any(a.startswith("--package-db=") for a in ghc_pkg_argv):
+        problems.append("ghc-pkg argv lost its --package-db pin")
+    if not any(a.startswith("--store-dir=") for a in cabal_argv):
+        problems.append("cabal argv lost its --store-dir pin")
+    return problems
+
+
+def expected_cell_keys(
+    packages: list[str], variants: list[str]
+) -> set[str]:
+    """Canonical ``(package, variant)`` cell keys for a full-wave claim."""
+    return {"%s\0%s" % (name, variant)
+            for name in packages for variant in variants}
+
+
+def stale_partial_problems(
+    doc: dict,
+    *,
+    expected_sha: str | None,
+    expected_keys: set[str] | None = None,
+    require_complete: bool = False,
+) -> list[str]:
+    """Fail-closed freshness/completeness gate for one cached receipt.
+
+    ``[]`` means the cached doc may be merged: its ``epoch_sha256``
+    matches the pinned epoch (when pinned) and — for a claimed-full
+    wave (``require_complete``) — every expected cell key is present
+    with a current-epoch stamp. Stale or partial claims are never
+    served (``INV-COMP-008``).
+    """
+    problems: list[str] = []
+    if expected_sha is not None:
+        got = doc.get("epoch_sha256")
+        if got != expected_sha:
+            problems.append(
+                "stale-pkg-cas-epoch: cached epoch_sha256 %r != "
+                "expected %r; refusing to serve stale claims "
+                "(re-emit at the current epoch)" % (got, expected_sha)
+            )
+    if require_complete:
+        cells = doc.get("cells")
+        if not isinstance(cells, dict):
+            problems.append("partial-claim: receipt has no cells mapping")
+            return problems
+        if expected_keys is not None:
+            missing = sorted(k for k in expected_keys if k not in cells)
+            if missing:
+                problems.append(
+                    "partial-claim: %d expected cell(s) absent "
+                    "(e.g. %s); refusing partial claims"
+                    % (len(missing), ", ".join(missing[:3]))
+                )
+        if expected_sha is not None:
+            stale = sorted(
+                k for k, c in cells.items()
+                if not isinstance(c, dict)
+                or c.get("epoch_sha256") != expected_sha
+            )
+            if stale:
+                problems.append(
+                    "stale-pkg-cas-epoch: %d cell(s) with drifted or "
+                    "missing epoch (e.g. %s); refusing stale claims"
+                    % (len(stale), ", ".join(stale[:3]))
+                )
+    return problems
 
 CELL_STATUSES = ("PASS", "FAIL", "BLOCKED", "MISSING_SDIST", "PENDING")
 
@@ -948,6 +1254,12 @@ def _stamp_cell_lane92(cell: dict) -> dict:
     """
     if not str(cell.get("layer", "")) in STACKAGE_LAYERS:
         cell["layer"] = "L0"
+    # Backfill for pre-epoch records (Lane 92 compatible): missing
+    # epoch/SHA fields stay honestly ``None`` (never backfilled blind).
+    for _key in ("pkg_cas_epoch", "pkg_cas_epoch_fingerprint",
+                 "epoch_sha256", "compiler_sha256", "rts_sha256"):
+        if _key not in cell:
+            cell[_key] = None
     for key, value in compile_telemetry_summary(cell).items():
         if cell.get(key) is None:
             cell[key] = value
@@ -982,13 +1294,16 @@ def run_cell(
     build_argv: list[str] | None = None,
     test_argv: list[str] | None = None,
     expected_stdout: str | None = None,
+    epoch: dict[str, str] | None = None,
 ) -> dict:
     """Execute one ``(package, variant)`` cell; never invent telemetry.
 
     ``build_argv``/``test_argv`` inject an explicit real command (used by
     tests on hosts without a Haskell toolchain); the default path probes
     the variant toolchain and compiles the per-package probe kernel.
-    Timeouts kill the whole process group (no orphans).
+    ``epoch`` pins the ``.pkg-cas`` epoch stamped onto the cell
+    (``None`` means the current process epoch). Timeouts kill the whole
+    process group (no orphans).
     """
     name, version = pkg["name"], pkg["version"]
     key = f"{name}\0{variant_key}"
@@ -1023,6 +1338,11 @@ def run_cell(
         "diff_vs_stock": "UNRUN",
         "compiler_bin": None,
         "compiler_version": None,
+        "compiler_sha256": None,
+        "rts_sha256": None,
+        "pkg_cas_epoch": None,
+        "pkg_cas_epoch_fingerprint": None,
+        "epoch_sha256": None,
         "commit": None,
         "host": None,
         "products": [],
@@ -1053,6 +1373,8 @@ def run_cell(
         for s in pkg.get("suites", [])
     ]
     cell["suites"] = list(legacy_suites)
+    attach_epoch(cell, dict(epoch) if epoch is not None
+                 else compute_matrix_epoch())
 
     # Note [Unmapped-variant PENDING]: a variant key with no entry in
     # ``VARIANT_TOOLCHAIN`` has no known driver on any host, so the cell
@@ -1295,9 +1617,15 @@ def run_shard(
     jobs: int,
     shard_label: str | None,
     scratch_parent: str | None = None,
+    epoch: dict[str, str] | None = None,
 ) -> dict:
-    """Execute every ``(package, variant)`` cell with bounded concurrency."""
+    """Execute every ``(package, variant)`` cell with bounded concurrency.
+
+    ``epoch`` pins the ``.pkg-cas`` epoch stamped onto every cell and
+    the shard doc (``None`` means the current process epoch).
+    """
     cells: dict[str, dict] = {}
+    active_epoch = dict(epoch) if epoch is not None else compute_matrix_epoch()
     started = time.monotonic()
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(jobs, 1)) as ex:
         future_to_key = {}
@@ -1309,6 +1637,7 @@ def run_shard(
                     variant,
                     timeout=timeout,
                     scratch_parent=scratch_parent,
+                    epoch=active_epoch,
                 )
                 future_to_key[fut] = f"{pkg['name']}\0{variant}"
         for fut in concurrent.futures.as_completed(future_to_key):
@@ -1341,6 +1670,11 @@ def run_shard(
                     "diff_vs_stock": "PENDING",
                     "compiler_bin": None,
                     "compiler_version": None,
+                    "compiler_sha256": None,
+                    "rts_sha256": None,
+                    "pkg_cas_epoch": None,
+                    "pkg_cas_epoch_fingerprint": None,
+                    "epoch_sha256": None,
                     "commit": None,
                     "host": None,
                     "compile_wall_s": None,
@@ -1367,6 +1701,9 @@ def run_shard(
         "shard": shard_label,
         "packages": sorted({p["name"] for p in selected}),
         "variants": list(variants),
+        "pkg_cas_epoch": dict(active_epoch),
+        "pkg_cas_epoch_fingerprint": epoch_fingerprint(active_epoch),
+        "epoch_sha256": epoch_sha256(active_epoch),
         "cells": ordered,
         "summary": {
             "cells_total": len(ordered),
@@ -1450,6 +1787,14 @@ def merge_slice_into_existing(
          if str(c.get("variant")) in order},
         key=lambda k: order[k],
     )
+    # Epoch provenance follows the fresh slice (fail closed: a merged
+    # doc never silently keeps a drifted epoch; callers pinning
+    # ``--epoch`` re-verify via :func:`stale_partial_problems`).
+    merged_epoch = new_doc.get("pkg_cas_epoch")
+    if not isinstance(merged_epoch, dict):
+        merged_epoch = existing.get("pkg_cas_epoch")
+    if not isinstance(merged_epoch, dict):
+        merged_epoch = compute_matrix_epoch()
     return {
         "schema": SCHEMA,
         "tool": TOOL,
@@ -1457,6 +1802,9 @@ def merge_slice_into_existing(
         "shard": f"merged+{shard_label}" if shard_label else "merged",
         "packages": sorted({k.split("\0")[0] for k in cells}),
         "variants": merged_variants,
+        "pkg_cas_epoch": dict(merged_epoch),
+        "pkg_cas_epoch_fingerprint": epoch_fingerprint(merged_epoch),
+        "epoch_sha256": epoch_sha256(merged_epoch),
         "cells": cells,
         "summary": summary,
     }
@@ -1532,6 +1880,14 @@ def main(argv: list[str] | None = None) -> int:
                     help="comma-separated package subset")
     ap.add_argument("--all", action="store_true",
                     help="run all smoke-set packages")
+    ap.add_argument("--all-layer", action="store_true",
+                    help="run every package of the selected --layer in "
+                    "dependency (wave) order; needs an explicit --layer "
+                    "L0..L3 and is mutually exclusive with --packages")
+    ap.add_argument("--epoch", default=None,
+                    help="pinned 64-hex sha256 of the expected .pkg-cas "
+                    "epoch fingerprint (INV-COMP-008); a drifted epoch or "
+                    "a stale/partial cached --out is refused fail-closed")
     ap.add_argument("--shard", default=None, help="K/N shard slice")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--timeout", type=float, default=600.0)
@@ -1576,6 +1932,11 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
+    try:
+        expected_sha = parse_epoch(args.epoch)
+    except ValueError as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return 2
     remote_arch = host_os_arch(remote_host)
 
     if args.check:
@@ -1615,6 +1976,23 @@ def main(argv: list[str] | None = None) -> int:
         if remote_host is not None:
             print(f"check: remote work: {default_remote_work(remote_host)} "
                   f"store: {remote_nix_store_root(remote_host)}")
+        store = offline_store_status(remote_host)
+        print(f"check: offline cabal store: {store['store_dir']} "
+              f"(cabal {'present' if store['cabal_found'] else 'absent'}, "
+              f"ghc-pkg {'present' if store['ghc_pkg_found'] else 'absent'})")
+        print(f"check: cabal offline argv: {_esc_cmd(store['cabal_argv'])}")  # type: ignore[arg-type]
+        print(f"check: ghc-pkg db argv: {_esc_cmd(store['ghc_pkg_argv'])}")  # type: ignore[arg-type]
+        current_epoch = compute_matrix_epoch()
+        current_sha = epoch_sha256(current_epoch)
+        print(f"check: pkg-cas epoch: {epoch_fingerprint(current_epoch)}")
+        print(f"check: epoch sha256: {current_sha} "
+              f"(pinned: {expected_sha or 'none'})")
+        if expected_sha is not None and current_sha != expected_sha:
+            problems.append(
+                "stale-pkg-cas-epoch: current epoch sha256 "
+                f"{current_sha} != pinned --epoch {expected_sha}"
+            )
+        problems.extend(check_offline_store(remote_host))
         if problems:
             print("stackage-matrix --check FAILED:")
             for problem in problems:
@@ -1647,7 +2025,27 @@ def main(argv: list[str] | None = None) -> int:
         if not docs:
             print("error: no shard documents to merge", file=sys.stderr)
             return 2
+        if expected_sha is not None:
+            stale: list[str] = []
+            for path, doc in zip(sorted(set(paths)), docs):
+                for problem in stale_partial_problems(
+                        doc, expected_sha=expected_sha):
+                    stale.append(f"{path}: {problem}")
+            if stale:
+                print("error: refusing to merge stale-epoch shard(s):",
+                      file=sys.stderr)
+                for problem in stale:
+                    print(f"  - {problem}", file=sys.stderr)
+                return 2
         cells, summary = merge_shards(docs)
+        merged_epoch: dict[str, str] | None = None
+        for doc in docs:
+            cand = doc.get("pkg_cas_epoch")
+            if isinstance(cand, dict) and cand:
+                merged_epoch = dict(cand)
+                break
+        if merged_epoch is None:
+            merged_epoch = compute_matrix_epoch()
         merged_doc = {
             "schema": SCHEMA,
             "tool": TOOL,
@@ -1655,6 +2053,9 @@ def main(argv: list[str] | None = None) -> int:
             "shard": "merged",
             "packages": sorted({k.split("\0")[0] for k in cells}),
             "variants": variants,
+            "pkg_cas_epoch": dict(merged_epoch),
+            "pkg_cas_epoch_fingerprint": epoch_fingerprint(merged_epoch),
+            "epoch_sha256": epoch_sha256(merged_epoch),
             "cells": cells,
             "summary": summary,
             "remote_host": remote_host,
@@ -1668,8 +2069,17 @@ def main(argv: list[str] | None = None) -> int:
               f"{summary['conflicts_resolved']} conflicts resolved -> {out}")
         return 0
 
-    if not args.all and not args.packages and not args.wave:
-        print("error: need one of --all, --packages, or --wave",
+    if args.all_layer and args.packages:
+        print("error: --all-layer is mutually exclusive with --packages",
+              file=sys.stderr)
+        return 2
+    if args.all_layer and layer is None:
+        print("error: --all-layer needs an explicit --layer L0..L3",
+              file=sys.stderr)
+        return 2
+    if not args.all and not args.all_layer and not args.packages \
+            and not args.wave:
+        print("error: need one of --all, --all-layer, --packages, or --wave",
               file=sys.stderr)
         return 2
     smoke = load_smoke_set(repo)
@@ -1688,9 +2098,13 @@ def main(argv: list[str] | None = None) -> int:
             label = f"shard {shard_label}" if shard_label else "unsharded"
             suffix = (f", remote={remote_host} ({remote_arch})"
                       if remote_host is not None else "")
+            if expected_sha is not None:
+                suffix += f", epoch={expected_sha[:12]}"
+            outlet = offline_store_status(remote_host)["store_dir"]
             print(f"dry-run: {len(selected)} packages x {len(variants)} "
                   f"variants = {len(selected) * len(variants)} cells "
-                  f"({label}, {layer_label}, jobs={args.jobs}{suffix})")
+                  f"({label}, {layer_label}, jobs={args.jobs}{suffix}, "
+                  f"store={outlet})")
         return 0
 
     if args.jobs < 1:
@@ -1720,11 +2134,54 @@ def main(argv: list[str] | None = None) -> int:
         print("  " + " ".join(cmd), file=sys.stderr)
         return 2
 
+    # Note [Pinned-epoch preflight]: with ``--epoch`` the current source
+    # epoch must match before any cell executes; otherwise this run
+    # would stamp a drifted epoch and every downstream gate would have
+    # to refuse it. Fail closed here with ``--out`` untouched.
+    current_epoch = compute_matrix_epoch()
+    if expected_sha is not None \
+            and epoch_sha256(current_epoch) != expected_sha:
+        print(f"error: stale-pkg-cas-epoch: current epoch sha256 "
+              f"{epoch_sha256(current_epoch)} != pinned --epoch "
+              f"{expected_sha}; refusing to execute", file=sys.stderr)
+        return 2
+    out = Path(args.out)
+    # A claimed-full wave (``--all-layer`` without wave/shard slicing)
+    # must cover every expected cell with a current-epoch stamp; shards
+    # and slices stay legitimately partial until merged.
+    require_complete = bool(args.all_layer) and not args.wave \
+        and shard is None and not args.packages
+    wanted_keys = expected_cell_keys(
+        sorted({p["name"] for p in selected}), variants) \
+        if require_complete else None
+    if out.is_file() and expected_sha is not None:
+        # Pre-execution stale-cache gate (INV-COMP-008): never merge
+        # into, and never overwrite, a drifted cached receipt.
+        try:
+            cached = json.loads(out.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            print(f"error: existing --out {out} is unreadable: {exc}; "
+                  "refusing to overwrite", file=sys.stderr)
+            return 2
+        if not isinstance(cached, dict):
+            print(f"error: existing --out {out} is not a matrix doc; "
+                  "refusing to overwrite", file=sys.stderr)
+            return 2
+        gate = stale_partial_problems(
+            cached, expected_sha=expected_sha,
+            expected_keys=wanted_keys, require_complete=require_complete)
+        if gate:
+            print(f"error: refusing stale/partial cached --out {out}:",
+                  file=sys.stderr)
+            for problem in gate:
+                print(f"  - {problem}", file=sys.stderr)
+            return 2
     doc = run_shard(selected, variants, timeout=args.timeout, jobs=args.jobs,
-                    shard_label=shard_label)
+                    shard_label=shard_label, epoch=current_epoch)
+    if layer is not None:
+        doc["layer"] = layer
     doc["remote_host"] = remote_host
     doc["remote_arch"] = remote_arch
-    out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     if out.is_file():
         # Additive slice merge: a ``--variant`` slice must never clobber
@@ -1737,14 +2194,43 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: existing --out {out} is unreadable: {exc}; "
                   "refusing to overwrite", file=sys.stderr)
             return 2
+        if expected_sha is not None:
+            gate = stale_partial_problems(
+                existing, expected_sha=expected_sha,
+                expected_keys=wanted_keys,
+                require_complete=require_complete)
+            if gate:
+                print(f"error: refusing stale/partial cached --out {out}:",
+                      file=sys.stderr)
+                for problem in gate:
+                    print(f"  - {problem}", file=sys.stderr)
+                return 2
         try:
             doc = merge_slice_into_existing(existing, doc, shard_label)
         except ValueError as exc:
             print(f"error: existing --out {out} is not a matrix doc "
                   f"({exc}); refusing to overwrite", file=sys.stderr)
             return 2
+        if expected_sha is not None and doc.get("epoch_sha256") \
+                != expected_sha:
+            print(f"error: stale-pkg-cas-epoch: merged doc epoch "
+                  f"{doc.get('epoch_sha256')!r} != pinned --epoch "
+                  f"{expected_sha}; refusing to write", file=sys.stderr)
+            return 2
+        if require_complete and wanted_keys is not None:
+            gate = stale_partial_problems(
+                doc, expected_sha=expected_sha,
+                expected_keys=wanted_keys, require_complete=True)
+            if gate:
+                print(f"error: refusing partial merged --out {out}:",
+                      file=sys.stderr)
+                for problem in gate:
+                    print(f"  - {problem}", file=sys.stderr)
+                return 2
         doc["remote_host"] = remote_host
         doc["remote_arch"] = remote_arch
+        if layer is not None:
+            doc["layer"] = layer
     out.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n",
                    encoding="utf-8")
     counts = doc["summary"]["status_counts"]
