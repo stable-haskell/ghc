@@ -27,9 +27,18 @@
 -- 'GHC.Driver.UnifiedCasLinker.linkAndVerify' under the strict
 -- INV-COMP-008 epoch binding. Both link as Cabal libraries
 -- (Hadrian-free, zero Python).
+-- Goal 0037 Phase F wires the 'GHC.Driver.UnifiedDaemon' resident
+-- epoch binding and upstream-GHC compatibility probes into the
+-- driver: '--health FINGERPRINT' and '--stop-stale FINGERPRINT'
+-- enforce the deterministic compiler\/RTS\/CAS epoch fingerprint,
+-- the supervisor answers 'epoch'\/'handshake', the framed and MCP
+-- surfaces auto-reject mismatched-epoch clients, and '--info',
+-- '--print-libdir', '--show-iface FILE' forward verbatim to the
+-- underlying GHC driver for byte-exact output contracts.
 -- See Note [Unified GHC dispatch].
 -- See Note [D1 flags and package-db wiring].
 -- See Note [E1 in-process compile and CAS link wiring].
+-- See Note [F daemon epoch and GHC compatibility wiring].
 module GHC.Driver.UnifiedCli
   ( UnifiedMode (..)
   , classifyUnifiedArgs
@@ -78,6 +87,21 @@ import GHC.Driver.UnifiedCasLinker
   , casPut
   )
 import qualified GHC.Driver.UnifiedCasLinker as CasLinker
+import GHC.Driver.UnifiedDaemon
+  ( CompatProbe (..)
+  , DaemonExt (..)
+  , activeDaemonEpoch
+  , activeDaemonEpochFingerprint
+  , checkPresenter
+  , checkRequestEpoch
+  , classifyDaemonExt
+  , daemonEpochFingerprint
+  , epochErrorCode
+  , handleSupervisorEpoch
+  , isWellFormedFingerprint
+  , renderCompatArgv
+  , renderDaemonEpochError
+  )
 import GHC.Driver.UnifiedFlags
   ( emptyUnifiedFlags
   , parseUnifiedFlags
@@ -124,9 +148,14 @@ import GHC.Driver.Daemon
 -- (Goal 0037 folds @ghcd@ / serve INTO @ghc@) and is pinned by the
 -- @test_goal0037_w254_fold_ghcd_triad.py@ parity legs.
 --
--- Anything else is either a near-miss daemon invocation (it mentions a
--- daemon token but does not classify: combined modes, a dangling
--- @--seed@, a flag in seed position) or a normal compiler invocation.
+-- Anything else is either a Phase-F extension shape (an epoch-bound
+-- @--health FINGERPRINT@ or @--stop-stale FINGERPRINT@, or an
+-- upstream-GHC @--info@\/@--print-libdir@\/@--show-iface@ probe,
+-- classified by 'GHC.Driver.UnifiedDaemon.classifyDaemonExt'; see
+-- Note [F daemon epoch and GHC compatibility wiring]), a near-miss
+-- daemon invocation (it mentions a daemon token but does not
+-- classify: combined modes, a dangling @--seed@, a flag in seed
+-- position) or a normal compiler invocation.
 -- Near misses are refused fail-closed with 'daemonUsage' on stderr so
 -- a typo can never silently become a compile; every other argv is
 -- forwarded verbatim to the underlying GHC driver, whose exit code is
@@ -134,14 +163,19 @@ import GHC.Driver.Daemon
 -- it names neither a resident surface nor a compilation.
 
 -- | What one argv spells: a resident daemon mode shared with @ghcd@,
--- the Phase-A resident supervisor, or a normal compiler invocation
--- forwarded to the underlying GHC driver.
+-- the Phase-A resident supervisor, a Phase-E in-process frontend or
+-- CAS link request, a Phase-F epoch query or upstream-GHC probe, or
+-- a normal compiler invocation forwarded to the underlying GHC
+-- driver.
 -- See Note [Unified GHC dispatch].
+-- See Note [F daemon epoch and GHC compatibility wiring].
 data UnifiedMode
   = UnifiedDaemon DaemonMode
   | UnifiedServe
   | UnifiedCompileInproc [String]
   | UnifiedLinkCas [String]
+  | UnifiedDaemonExt DaemonExt
+  | UnifiedGhcCompat CompatProbe
   | UnifiedCompile [String]
   deriving (Eq, Show)
 
@@ -150,7 +184,7 @@ data UnifiedMode
 -- See Note [Unified GHC dispatch].
 -- See Note [D1 flags and package-db wiring].
 unifiedUsage :: String
-unifiedUsage = "usage: unified-ghc (--daemon | serve | --lsp | --dap | --mcp [--seed FILE]... | --version | --health | --self-check | --show-flags [FLAG]... | --resolve-pkgs PRESENTER [--db DIR]... [-- PKGFLAG]... | --compile-inproc [--target TARGET] FILE | --link-cas PRESENTER [--put UID=CONTENT]... [--unit ID[:DEP1,DEP2]]... | <ghc-args>...)"
+unifiedUsage = "usage: unified-ghc (--daemon | serve | --lsp | --dap | --mcp [--seed FILE]... | --version | --health [FINGERPRINT] | --stop-stale FINGERPRINT | --self-check | --info | --print-libdir | --show-iface FILE | --show-flags [FLAG]... | --resolve-pkgs PRESENTER [--db DIR]... [-- PKGFLAG]... | --compile-inproc [--target TARGET] FILE | --link-cas PRESENTER [--put UID=CONTENT]... [--unit ID[:DEP1,DEP2]]... | <ghc-args>...)"
 
 -- | Banner for the resident supervisor, printed once to stderr: it is
 -- machine-readable on stdout-safe stderr and never pollutes the line
@@ -172,9 +206,25 @@ classifyUnifiedArgs args =
   case classifyDaemonArgs args of
     Right daemonMode -> Right (UnifiedDaemon daemonMode)
     Left _usage ->
-      if any isDaemonToken args
-        then Left daemonUsage
-        else Right (UnifiedCompile args)
+      case classifyDaemonExt args of
+        Nothing ->
+          if any isDaemonToken args
+            then Left daemonUsage
+            else Right (UnifiedCompile args)
+        Just extResult ->
+          case extResult of
+            Left diagnostic -> Left diagnostic
+            Right ext -> Right (toUnifiedExt ext)
+
+-- | Map a well-shaped Phase-F extension to its serving mode:
+-- compatibility probes forward to the underlying driver, epoch
+-- queries are served in-process.
+-- See Note [F daemon epoch and GHC compatibility wiring].
+toUnifiedExt :: DaemonExt -> UnifiedMode
+toUnifiedExt ext =
+  case ext of
+    ExtCompat probe -> UnifiedGhcCompat probe
+    _other -> UnifiedDaemonExt ext
 
 -- | Tokens that mark an argv as daemon-shaped: when such an argv does
 -- not classify, it is a typo to refuse, never a compile to forward.
@@ -207,7 +257,85 @@ serveUnified mode =
     UnifiedServe -> serveSupervisor
     UnifiedCompileInproc compileArgs -> serveCompileInproc compileArgs
     UnifiedLinkCas linkArgs -> serveLinkCas linkArgs
+    UnifiedDaemonExt ext -> serveDaemonExt ext
+    UnifiedGhcCompat probe -> serveGhcCompat probe
     UnifiedCompile compilerArgs -> forwardToGhc compilerArgs
+
+-- Phase F: daemon epoch queries and upstream-GHC compatibility probes.
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Note [F daemon epoch and GHC compatibility wiring]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase F serves two more shape families in-process, classified by
+-- 'GHC.Driver.UnifiedDaemon.classifyDaemonExt' after the frozen
+-- daemon shapes (which keep their exact meanings) and before the
+-- near-miss daemon refusal, so no new shape can silently become a
+-- forwarded compile:
+--
+-- * @--health FINGERPRINT@ checks the presenter against the active
+--   compiler\/RTS\/CAS epoch ('checkPresenter') and prints the shared
+--   'ghcdHealth' line only on a match; @--stop-stale FINGERPRINT@
+--   reports @epoch: fresh@ on a match. Both fail closed with a
+--   'renderDaemonEpochError' diagnostic on stderr, zero stdout
+--   bytes, and exit 1 on a malformed or stale presenter.
+-- * @--info@, @--print-libdir@, and @--show-iface FILE@ forward
+--   verbatim to the underlying GHC driver ('forwardToGhc'), so their
+--   output contracts match standard GHC byte-for-byte by
+--   construction; a missing driver fails closed the same way a
+--   forwarded compile does.
+--
+-- The resident protocol enforces the same binding: the supervisor
+-- answers @epoch@ (the active fingerprint) and @handshake
+-- FINGERPRINT@ (@ok@, else a fixed rejection line, loop continues),
+-- while the framed LSP\/DAP loops and the MCP loop reject any
+-- request body carrying a malformed or stale @epoch@ field with a
+-- JSON-RPC @epochErrorCode@ error (notifications without an id stay
+-- silent). Bodies without an @epoch@ field behave exactly as before.
+-- No environment variable carries the binding: the active epoch is
+-- embedded at compile time and clients present over CLI operands,
+-- supervisor commands, or JSON-RPC fields.
+
+-- | Serve an epoch-bound daemon query: check the presenter and print
+-- exactly one stdout line on a match, else refuse fail-closed.
+-- See Note [F daemon epoch and GHC compatibility wiring].
+serveDaemonExt :: DaemonExt -> IO ExitCode
+serveDaemonExt ext =
+  case ext of
+    ExtHealthEpoch presenter -> serveHealthEpoch presenter
+    ExtStopStale presenter -> serveStopStale presenter
+    ExtCompat probe -> serveGhcCompat probe
+
+-- | Serve @--health FINGERPRINT@: print the shared health line only
+-- when the presenter matches the active epoch.
+-- See Note [F daemon epoch and GHC compatibility wiring].
+serveHealthEpoch :: String -> IO ExitCode
+serveHealthEpoch presenter =
+  case checkPresenter activeDaemonEpoch presenter of
+    Left err -> do
+      hPutStrLn stderr (renderDaemonEpochError err)
+      return (ExitFailure 1)
+    Right () -> do
+      putStrLn ghcdHealth
+      return ExitSuccess
+
+-- | Serve @--stop-stale FINGERPRINT@: report freshness against the
+-- active epoch. A match prints one @epoch: fresh@ line and exits 0;
+-- anything else fails closed with the epoch diagnostic.
+-- See Note [F daemon epoch and GHC compatibility wiring].
+serveStopStale :: String -> IO ExitCode
+serveStopStale presenter =
+  case checkPresenter activeDaemonEpoch presenter of
+    Left err -> do
+      hPutStrLn stderr (renderDaemonEpochError err)
+      return (ExitFailure 1)
+    Right () -> do
+      putStrLn ("unified-ghc epoch: fresh (" ++ activeDaemonEpochFingerprint ++ ")")
+      return ExitSuccess
+
+-- | Serve an upstream-GHC compatibility probe by forwarding the
+-- exact probe argv to the underlying GHC driver.
+-- See Note [F daemon epoch and GHC compatibility wiring].
+serveGhcCompat :: CompatProbe -> IO ExitCode
+serveGhcCompat probe = forwardToGhc (renderCompatArgv probe)
 
 -- | Dispatch a shared daemon mode. Probes print and exit; resident
 -- surfaces loop on stdio until EOF or their quit token.
@@ -786,20 +914,25 @@ supervisorLoop = do
       hPutStrLn stderr "unified-ghc serve: over-long command line; refusing"
       return (ExitFailure 1)
     Right (Just line) ->
-      case words line of
-        ["version"] -> do
-          putStrLn ghcdVersion
+      case handleSupervisorEpoch (words line) of
+        Just reply -> do
+          putStrLn reply
           supervisorLoop
-        ["health"] -> do
-          putStrLn ghcdHealth
-          supervisorLoop
-        ["ping"] -> do
-          putStrLn "pong"
-          supervisorLoop
-        ["quit"] -> return ExitSuccess
-        _other -> do
-          putStrLn "error: unknown command"
-          supervisorLoop
+        Nothing ->
+          case words line of
+            ["version"] -> do
+              putStrLn ghcdVersion
+              supervisorLoop
+            ["health"] -> do
+              putStrLn ghcdHealth
+              supervisorLoop
+            ["ping"] -> do
+              putStrLn "pong"
+              supervisorLoop
+            ["quit"] -> return ExitSuccess
+            _other -> do
+              putStrLn "error: unknown command"
+              supervisorLoop
 
 -- Bounded line reader.
 -- ~~~~~~~~~~~~~~~~~~~~
@@ -984,9 +1117,36 @@ trimSpaces text = dropWhile isSpace (reverse (dropWhile isSpace (reverse text)))
 renderFrame :: String -> String
 renderFrame body = "Content-Length: " ++ show (length body) ++ "\r\n\r\n" ++ body
 
--- | Dispatch one framed body on either surface.
+-- | Dispatch one framed body on either surface. A body carrying a
+-- malformed or stale @epoch@ field is rejected with a JSON-RPC
+-- 'epochErrorCode' error (or absorbed silently when it carries no
+-- id); bodies without an @epoch@ field dispatch exactly as before.
+-- See Note [F daemon epoch and GHC compatibility wiring].
 handleFramed :: FramedSurface -> Bool -> String -> (Maybe String, FramedNext)
 handleFramed surface seenShutdown body =
+  case checkRequestEpoch activeDaemonEpoch body of
+    Left msg -> rejectStaleEpoch surface seenShutdown body msg
+    Right () -> dispatchFramed surface seenShutdown body
+
+-- | Reject a framed body whose @epoch@ field failed: an id-carrying
+-- request gets the fixed error envelope, a notification stays
+-- silent. Either way the loop continues on the same state.
+-- See Note [F daemon epoch and GHC compatibility wiring].
+rejectStaleEpoch :: FramedSurface -> Bool -> String -> String -> (Maybe String, FramedNext)
+rejectStaleEpoch surface seenShutdown body msg =
+  case extractId body of
+    Just raw -> (Just (reject raw), FramedContinue seenShutdown)
+    Nothing -> (Nothing, FramedContinue seenShutdown)
+  where
+    reject raw =
+      case surface of
+        LspSurface -> lspError raw epochErrorCode msg
+        DapSurface -> dapError raw epochErrorCode msg
+
+-- | Dispatch one epoch-clean framed body on either surface.
+-- See Note [F daemon epoch and GHC compatibility wiring].
+dispatchFramed :: FramedSurface -> Bool -> String -> (Maybe String, FramedNext)
+dispatchFramed surface seenShutdown body =
   case extractMethod body of
     Nothing -> (Nothing, FramedContinue seenShutdown)
     Just method ->
@@ -1215,14 +1375,25 @@ mcpLoop = do
         Nothing -> return ()
       mcpLoop
 
--- | Dispatch one MCP line to at most one reply line.
+-- | Dispatch one MCP line to at most one reply line. A line
+-- carrying a malformed or stale @epoch@ field is rejected with a
+-- JSON-RPC 'epochErrorCode' error (or absorbed silently when it
+-- carries no id); lines without an @epoch@ field dispatch exactly
+-- as before.
+-- See Note [F daemon epoch and GHC compatibility wiring].
 handleMcpLine :: String -> Maybe String
 handleMcpLine line =
-  case (extractMethod line, extractId line) of
-    (Just method, Just raw) -> Just (dispatchMcp method raw)
-    (Just _method, Nothing) -> Nothing
-    (Nothing, Just raw) -> Just (mcpError raw (-32700) "Parse error")
-    (Nothing, Nothing) -> Just (mcpError "null" (-32700) "Parse error")
+  case checkRequestEpoch activeDaemonEpoch line of
+    Left msg ->
+      case extractId line of
+        Just raw -> Just (mcpError raw epochErrorCode msg)
+        Nothing -> Nothing
+    Right () ->
+      case (extractMethod line, extractId line) of
+        (Just method, Just raw) -> Just (dispatchMcp method raw)
+        (Just _method, Nothing) -> Nothing
+        (Nothing, Just raw) -> Just (mcpError raw (-32700) "Parse error")
+        (Nothing, Nothing) -> Just (mcpError "null" (-32700) "Parse error")
 
 -- | Dispatch one MCP request with an id to its reply.
 dispatchMcp :: String -> String -> String
@@ -1259,6 +1430,17 @@ runSelfCheck = do
     else do
       mapM_ (hPutStrLn stderr . ("unified-ghc self-check FAILED: " ++)) failures
       return (ExitFailure 1)
+
+-- | One deterministic mismatched peer for a fingerprint: flip the
+-- first hex digit (so a 64-hex input stays 64-hex and mismatches).
+-- The empty case answers a fixed short peer (still rejected, as
+-- malformed), keeping the helper total.
+-- See Note [F daemon epoch and GHC compatibility wiring].
+stalePeer :: String -> String
+stalePeer fp =
+  case fp of
+    [] -> replicate 63 '0'
+    c : cs -> (if c == '0' then '1' else '0') : cs
 
 -- | The self-check corpus: name each invariant once.
 selfChecks :: [(String, Bool)]
@@ -1324,6 +1506,38 @@ selfChecks =
                 case linkAndVerify epoch (epochFingerprint epoch) store units of
                   Left _err -> False
                   Right ordered -> map homeId ordered == ["B", "A"])
+  , check "classify --health FP" (classifyUnifiedArgs ["--health", activeDaemonEpochFingerprint] == Right (UnifiedDaemonExt (ExtHealthEpoch activeDaemonEpochFingerprint)))
+  , check "classify --stop-stale FP" (classifyUnifiedArgs ["--stop-stale", activeDaemonEpochFingerprint] == Right (UnifiedDaemonExt (ExtStopStale activeDaemonEpochFingerprint)))
+  , check "refuse bare --stop-stale" (isLeft (classifyUnifiedArgs ["--stop-stale"]))
+  , check "refuse --stop-stale arity" (isLeft (classifyUnifiedArgs ["--stop-stale", "a", "b"])
+      && isLeft (classifyUnifiedArgs ["--health", "a", "b"]))
+  , check "classify --info" (classifyUnifiedArgs ["--info"] == Right (UnifiedGhcCompat CompatInfo))
+  , check "classify --print-libdir" (classifyUnifiedArgs ["--print-libdir"] == Right (UnifiedGhcCompat CompatPrintLibdir))
+  , check "classify --show-iface" (classifyUnifiedArgs ["--show-iface", "Foo.hi"] == Right (UnifiedGhcCompat (CompatShowIface "Foo.hi")))
+  , check "refuse bare --show-iface" (isLeft (classifyUnifiedArgs ["--show-iface"])
+      && isLeft (classifyUnifiedArgs ["--info", "extra"])
+      && isLeft (classifyUnifiedArgs ["--print-libdir", "extra"]))
+  , check "compat argv renders" (renderCompatArgv CompatInfo == ["--info"]
+      && renderCompatArgv CompatPrintLibdir == ["--print-libdir"]
+      && renderCompatArgv (CompatShowIface "Foo.hi") == ["--show-iface", "Foo.hi"])
+  , check "epoch fingerprint well-formed" (isWellFormedFingerprint activeDaemonEpochFingerprint
+      && length activeDaemonEpochFingerprint == 64)
+  , check "epoch fingerprint deterministic" (daemonEpochFingerprint activeDaemonEpoch == activeDaemonEpochFingerprint
+      && checkPresenter activeDaemonEpoch activeDaemonEpochFingerprint == Right ())
+  , check "epoch rejects stale" (isLeft (checkPresenter activeDaemonEpoch (stalePeer activeDaemonEpochFingerprint)))
+  , check "epoch rejects malformed" (isLeft (checkPresenter activeDaemonEpoch "not-hex")
+      && isLeft (checkPresenter activeDaemonEpoch (replicate 63 'a'))
+      && not (isWellFormedFingerprint "ABC"))
+  , check "request epoch absent proceeds" (checkRequestEpoch activeDaemonEpoch "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}" == Right ())
+  , check "request epoch match proceeds" (checkRequestEpoch activeDaemonEpoch ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"epoch\":\"" ++ activeDaemonEpochFingerprint ++ "\"}") == Right ())
+  , check "request epoch stale rejects" (isLeft (checkRequestEpoch activeDaemonEpoch ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"epoch\":\"" ++ stalePeer activeDaemonEpochFingerprint ++ "\"}"))
+      && isLeft (checkRequestEpoch activeDaemonEpoch "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"epoch\":\"nope\"}"))
+  , check "supervisor epoch prints fingerprint" (handleSupervisorEpoch ["epoch"] == Just activeDaemonEpochFingerprint)
+  , check "supervisor handshake ok" (handleSupervisorEpoch ["handshake", activeDaemonEpochFingerprint] == Just "ok")
+  , check "supervisor handshake stale" (handleSupervisorEpoch ["handshake", stalePeer activeDaemonEpochFingerprint] == Just "error: stale epoch; refusing"
+      && handleSupervisorEpoch ["handshake"] == Just "error: malformed epoch handshake (wants handshake FINGERPRINT)")
+  , check "mcp stale epoch rejects" (handleMcpLine ("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"ping\",\"epoch\":\"" ++ stalePeer activeDaemonEpochFingerprint ++ "\"}") == Just ("{\"jsonrpc\":\"2.0\",\"id\":9,\"error\":{\"code\":-32000,\"message\":\"stale epoch; refusing\"}}"))
+  , check "mcp epoch notification silent" (handleMcpLine ("{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"epoch\":\"" ++ stalePeer activeDaemonEpochFingerprint ++ "\"}") == Nothing)
   ]
   where
     check name ok = (name, ok)
