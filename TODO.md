@@ -2,12 +2,13 @@
 
 <!-- BEGIN:TRACKS-SYNC -->
 
-Active Tracks: 9/28 open (19/28 DONE) · Open Slices: 42 (canonical source: docs/reports/project-tracks.json)
+Active Tracks: 10/28 open (18/28 DONE) · Open Slices: 45 (canonical source: docs/reports/project-tracks.json)
 
 **Open Tracks** (`status != "DONE"`)
 
 | Track | Priority | Status | Eng% | Prod% | Open slices |
 | --- | --- | --- | --- | --- | --- |
+| `qual-consolidation` | P1 | ACTIVE | 100 | 100 | 3 |
 | `perf-parity-100pct` | P2 | ACTIVE | 80 | 52 | 7 |
 | `testsuite-pixel` | P0 | QUALIFYING | 99 | 60 | 10 |
 | `mstg-multibackend` | P0 | PROD CUTOVER | 99 | 82 | 3 |
@@ -22,6 +23,9 @@ Active Tracks: 9/28 open (19/28 DONE) · Open Slices: 42 (canonical source: docs
 
 | Track | Slice | State | Class | Est(min) | Dep | Title |
 | --- | --- | --- | --- | --- | --- | --- |
+| `qual-consolidation` | `qual:unified-phaseAB-refold` | IN_FLIGHT | M | 120 | none | Fold unified-ghc/-backend/-targets/-services/-mcp Phase A/B packages into the unified GHC.* hierarchy (INV-COMP-007; Cabal/Makefile stage1/stage2 only, zero Hadrian) |
+| `qual-consolidation` | `qual:layout-repin-resync` | DEP_GATED | M | 60 | qual:unified-phaseAB-refold | Re-pin native-hs home layout + flag-sprawl registry resync with audit_flag_sprawl.py --check green |
+| `qual-consolidation` | `qual:consolidation-guardrails` | READY_PARALLEL | L | 30 | none | Consolidation guardrail triad green (closeout/s7/s8 + w256 reopen) with check_all_dashboards thresholds unchanged |
 | `perf-parity-100pct` | `perf:suite37-warm-temurin` | IN_FLIGHT | M | 240 | none | Suite-37 warm Temurin 25: 37/37 cells <2.0x (currently 24/37; drain exception-catch-unwind:async 9.56x, stm-contended-bank 7.90x, sync 7.47x, bignum 7.19x, mvar 4.96x) |
 | `perf-parity-100pct` | `perf:suite37-warm-graal` | IN_FLIGHT | X | 120 | none | Suite-37 warm GraalVM 25: 37/37 full coverage & <2.0x longitudinal parity with Temurin |
 | `perf-parity-100pct` | `perf:cold-startup-aot` | IN_FLIGHT | X | 120 | none | Suite-37 cold-startup & AOT floor (Temurin + Graal): full 37/37 sweeps with separated aot_train_ms/jvm_startup_ms vs inner compute |
