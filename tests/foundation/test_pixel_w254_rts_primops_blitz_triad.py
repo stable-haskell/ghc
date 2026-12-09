@@ -506,12 +506,12 @@ MUTANTS: tuple[tuple[str, str, str, str, str, str,
     ("AtoWord", "", "primcall", "aToWordzh", "", "", 1, "word"),
     ("UpToTag", "", "primcall", "reallyUnsafePtrEqualityUpToTag", "", "", 2,
      "int"),
-    ("SetTimerFd", "", "foreign", "setTimerManagerControlFd", "ccall",
-     "unsafe", (("fd", "int32"),), None),
-    ("SetWakeupFd", "", "foreign", "setIOManagerWakeupFd", "ccall",
-     "unsafe", (("fd", "int32"),), None),
-    ("SetErrno", "", "foreign", "__hscore_set_errno", "ccall", "unsafe",
-     (("e", "int32"),), None),
+    ("SetTimerFd", "SetTimerFd", "foreign", "setTimerManagerControlFd", "ccall",
+     "unsafe", (("fd", "addr"),), None),
+    ("SetWakeupFd", "SetWakeupFd", "foreign", "setIOManagerWakeupFd", "ccall",
+     "unsafe", (("fd", "addr"),), None),
+    ("SetErrno", "SetErrno", "foreign", "__hscore_set_errno", "ccall", "unsafe",
+     (("e", "addr"),), None),
 )
 
 PROBE_LINK_JAVA = r"""
