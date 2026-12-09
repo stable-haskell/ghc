@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-# Goal 0037 Phase A: Hadrian-free two-stage build of the unified ghc driver.
+# Goal 0037 Phase C1: Hadrian-free two-stage build of the unified ghc driver.
 #
 #   make -f mk/goal0037-stage12.mk stage1 stage2
 #
-# Stage 1 builds native-hs/unified-ghc with the pinned GHC; stage 2 rebuilds
-# the same package USING the stage-1 binary as its Haskell compiler (the
-# stage-1 compile passthrough forwards to the real driver, so a green stage 2
-# proves the fold compiles itself). Pure Cabal project files plus make,
-# kept Hadrian-free: no separate build-script layer anywhere in this file.
+# Stage 1 builds native-hs/unified-ghc (plus its linked-in leg packages:
+# unified-ghc-backend, unified-ghc-targets, unified-ghc-services,
+# unified-ghc-mcp) with the pinned GHC; stage 2 rebuilds the same
+# five-package closure USING the stage-1 binary as its Haskell compiler
+# (the stage-1 compile passthrough forwards to the real driver, so a green
+# stage 2 proves the fold compiles itself, legs and services included).
+# Pure Cabal project files plus make, kept Hadrian-free: no separate
+# build-script layer anywhere in this file.
 #
 # This makefile is standalone: ROOT derives from its own path, so it works
 # from any CWD. It never touches the shared Makefile (Goal 0037 isolation).
@@ -53,6 +56,8 @@ stage2: stage1 ## Stage 2: rebuild unified-ghc using the stage-1 binary.
 
 self-check: stage2 ## Run the stage-2 resident acceptance probes.
 	@"$(STAGE2_BIN)" --health
+	@"$(STAGE2_BIN)" --list-targets | grep -q "^legs-linked: 5$$"
+	@"$(STAGE2_BIN)" --list-targets | grep -q "^spawns-subprocess: no$$"
 
 clean: ## Remove Goal 0037 stage outputs (under ignored .build/).
 	@rm -rf "$(BUILD)"

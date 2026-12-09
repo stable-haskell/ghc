@@ -1,20 +1,28 @@
 cabal-version:      2.4
 -- SPDX-License-Identifier: Apache-2.0
 -- Build description for the unified single-binary @ghc@ driver.
--- Goal 0037 Phase A: one Hadrian-free Cabal executable folding the
--- standalone @ghcd@ entrypoint into @ghc@ (--daemon / serve / --lsp /
--- --dap / --mcp served in-process, normal modes forwarded).
+-- Goal 0037 Phase C1: one Hadrian-free Cabal executable folding the
+-- standalone @ghcd@ entrypoint plus all five backend legs (NCG, LLVM,
+-- JVM, CLR, WasmGC) and both resident service legs into @ghc@:
+-- --target / --backend / --list-targets dispatch the legs in-process
+-- (--daemon / serve / --lsp / --dap / --mcp stay served in-process,
+-- normal modes forwarded).
 -- Compiled with the pinned GHC 9.14 toolchain, e.g.:
 --   cabal build --project-file=cabal.project.stage1 exe:unified-ghc
 name:               unified-ghc
 version:            0.1.0.0
-synopsis:           Unified single-binary ghc driver: compiler dispatcher plus in-process --daemon/--lsp/--dap/--mcp
+synopsis:           Unified single-binary ghc driver: five backend legs plus in-process --daemon/--lsp/--dap/--mcp
 description:
-  One executable folding the resident @ghcd@ surfaces into the @ghc@
-  driver (Goal 0037 Phase A, INV-COMP-006\/007). Exact daemon shapes
+  One executable folding the resident @ghcd@ surfaces plus every
+  backend and service leg into the @ghc@ driver (Goal 0037 Phase C1,
+  INV-COMP-006\/007). Exact daemon shapes
   reuse the frozen @GHC.Driver.Daemon@ argv contract and are served
-  in-process over stdio; every other argv is forwarded verbatim to the
-  underlying GHC driver. Zero Python in the built binary.
+  in-process over stdio; @--target@ / @--backend@ / @--list-targets@
+  negotiate the linked-in NCG, LLVM, JVM, CLR, and WasmGC legs
+  in-process via the @unified-ghc-backend@, @unified-ghc-targets@,
+  @unified-ghc-services@, and @unified-ghc-mcp@ libraries; every other
+  argv is forwarded verbatim to the underlying GHC driver. Zero Python
+  in the built binary.
 license:            Apache-2.0
 author:             Moritz Angermann
 maintainer:         moritz@zw3rk.com
@@ -38,3 +46,7 @@ executable unified-ghc
       base >= 4.18 && < 5
     , directory
     , process
+    , unified-ghc-backend
+    , unified-ghc-targets
+    , unified-ghc-services
+    , unified-ghc-mcp
