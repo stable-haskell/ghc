@@ -1,0 +1,136 @@
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 09 Dec 2026 00:00:00 +0000
+Subject: [PATCH] testsuite: separate `have_th` from `have_interp` in `req_th`
+
+Template Haskell needs a way to run compile-time code.  On most
+platforms that is the interpreter (`config.have_interp`), but a
+backend with its own splice evaluator can support TH without GHCi:
+today that is the JavaScript backend, which supports TH even in the
+stage1 compiler while reporting `have_interp=False`, via a
+`js_arch()` carve-out in `req_th`.  Any further such backend (e.g. a
+JVM backend evaluating splices in PureTH with `have_interp=False`)
+currently has no way to advertise TH support: `req_th` funnels
+through `req_interp`, so every `req_th` test gets `expect='fail'`
+and genuinely-passing TH tests surface as `UNEXPECTED_PASS`
+instead of `PASS`.
+
+Generalize the `js_arch()` carve-out into a `config.have_th` gate,
+distinct from `config.have_interp`:
+
+* `testsuite/driver/testglobals.py`: new `config.have_th` field,
+  defaulting to `None`, meaning "derive from the interpreter, with
+  the historical JavaScript exception" (see `have_th()` in
+  testlib.py).  Backends that evaluate TH splices without GHCi set
+  it explicitly, e.g. via `runtests.py -e "config.have_th=True"`.
+* `testsuite/driver/testlib.py`: new `have_th()` helper resolving
+  the effective gate, and `req_th` consults it instead of calling
+  `req_interp`.  `req_interp` itself is untouched, so genuinely
+  interpreter-only tests (GHCi sessions, `req_bco`, `req_plugins`,
+  `omit_ghci` callers) keep the exact historical behavior.
+
+Behavior preservation: with `config.have_th=None` (the default,
+i.e. every existing configuration, since no build system sets the
+new field yet) the new `req_th` is line-for-line equivalent to the
+old one:
+
+  ============================  ============  ================
+  configuration                 old `req_th`  new `req_th`
+  ============================  ============  ================
+  js_arch=True (any have_interp) run, no omit  run, no omit
+  js_arch=False, have_interp=T   run (+ omit*)  run (+ omit*)
+  js_arch=False, have_interp=F   expect='fail'  expect='fail'
+  ============================  ============  ================
+
+  (* the `ghc_dynamic()` `_omit_ways(['profasm','profthreaded'])`
+  still applies afterwards, exactly as before.)
+
+New capability (opt-in only): `config.have_th=True` with
+`config.have_interp=False` runs `req_th` tests as plain `run`
+(subject to the unchanged `ghc_dynamic()` omit), while
+`config.have_th=False` marks them `expect='fail'` even where the
+interpreter exists.  No `.T` file changes are required in either
+direction.
+
+Goal-0005-Category: none
+---
+ testsuite/driver/testglobals.py |  9 +++++++++
+ testsuite/driver/testlib.py     | 45 ++++++++++++++++++++++++++++++++++---------
+ 2 files changed, 43 insertions(+), 11 deletions(-)
+
+diff --git a/testsuite/driver/testglobals.py b/testsuite/driver/testglobals.py
+--- a/testsuite/driver/testglobals.py
++++ b/testsuite/driver/testglobals.py
+@@ -140,5 +140,14 @@ class TestConfig:
+         # Do we have interpreter support?
+         self.have_interp = False
+ 
++        # Do we have Template Haskell support? `None` (the default)
++        # keeps the historical behavior: TH rides on the interpreter,
++        # except on the JavaScript backend (see `have_th` in
++        # testsuite/driver/testlib.py). Backends that evaluate TH
++        # splices without GHCi (e.g. via an external interpreter or a
++        # staged evaluator) set this explicitly, e.g. via
++        # `runtests.py -e "config.have_th=True"`.
++        self.have_th = None # type: Optional[bool]
++
+         # Are we cross-compiling?
+         self.cross = False
+diff --git a/testsuite/driver/testlib.py b/testsuite/driver/testlib.py
+--- a/testsuite/driver/testlib.py
++++ b/testsuite/driver/testlib.py
+@@ -322,21 +322,44 @@ def req_th( name, opts ):
+     # JS backend doesn't support asm
+     js_skip(name, opts)
+
++def have_th() -> bool:
++    """
++    Whether Template Haskell splices can run on this configuration.
++
++    This is distinct from `config.have_interp` (GHCi): most backends run
++    TH splices in the interpreter, but backends with their own splice
++    evaluator (historically the JavaScript backend, which supports TH
++    even in the stage1 compiler without GHCi) advertise that via
++    `config.have_th` instead. `None` (the default) preserves the
++    historical behavior exactly: TH rides on the interpreter, except on
++    the JavaScript backend.
++    """
++    if config.have_th is not None:
++        return config.have_th
++    return config.have_interp or js_arch()
++
+ def req_th( name, opts ):
+     """
+-    Mark a test as requiring TemplateHaskell. In addition to having interpreter
+-    support, currently this means that we don't run the test in the profasm when
+-    when GHC is dynamically-linked since we can't load profiled objects in this
+-    case.
++    Mark a test as requiring TemplateHaskell. In addition to having
++    Template Haskell support (see `have_th`), currently this means that
++    we don't run the test in the profasm when when GHC is
++    dynamically-linked since we can't load profiled objects in this
++    case.
+     """
+
+-    # The JS target always supports TH, even in the stage1 compiler
+-    # However it doesn't support the "Interpreter" yet (GHCi).
+-    # So specifically enables TH here for JS.
+-    if js_arch():
+-        return normal;
+-
+-    req_interp(name, opts);
++    # Template Haskell needs a way to run compile-time code. On most
++    # platforms that is the interpreter, but backends with their own
++    # splice evaluator advertise that via `config.have_th`, so `req_th`
++    # must not funnel through `req_interp` (genuinely
++    # interpreter-only tests keep using `req_interp` directly).
++    if have_th():
++        # The JS target always supports TH, even in the stage1 compiler
++        # However it doesn't support the "Interpreter" yet (GHCi).
++        # So specifically enables TH here for JS.
++        if js_arch():
++            return normal;
++    else:
++        opts.expect = 'fail'
+ 
+     if ghc_dynamic():
+         return _omit_ways(name, opts, ['profasm', 'profthreaded'])
