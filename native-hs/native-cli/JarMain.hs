@@ -397,8 +397,12 @@ usage prog =
     ++ "  forwarded; contradictions refuse.\n"
     ++ "  See Note [Unified native-CLI package stack].\n"
     ++ "  -W<group> and -Wno-<group> (default, extra, all, everything, compat,\n"
-    ++ "  unused-binds) and -Wwarn are forwarded; custom -Wx-... names refuse.\n"
+    ++ "  unused-binds) and -Wwarn are forwarded; valid custom -Wx-<cat>\n"
+    ++ "  names are forwarded. Unknown -W/-f flags refuse compactly\n"
+    ++ "  (single line, no usage); -trust/-distrust PKG, -trust=<pkg>,\n"
+    ++ "  -distrust-all-packages/-fpackage-trust are forwarded.\n"
     ++ "  See Note [Unified native-CLI warning groups].\n"
+    ++ "  See Note [Unified native-CLI Safe Haskell trust].\n"
     ++ "  -O3 selects -O2 like GHC (the last level wins); -O4.. and -Odph refuse.\n"
     ++ "  See Note [Unified native-CLI optimisation levels].\n"
     ++ "  -X<Ext>/-XNo<Ext> take any GHC 9.14 extension; unknown names refuse.\n"
@@ -644,6 +648,11 @@ parseArgs argv = go argv emptyOpts
     go ("-package-db" : []) _ = Left "missing value for -package-db"
     go ("-package-env" : v : rest) opts = stackValue "-package-env" True v rest opts
     go ("-package-env" : []) _ = Left "missing value for -package-env"
+    -- See Note [Unified native-CLI Safe Haskell trust] below.
+    go ("-trust" : v : rest) opts = trustValue "-trust" v rest opts
+    go ("-trust" : []) _ = Left "missing value for -trust"
+    go ("-distrust" : v : rest) opts = trustValue "-distrust" v rest opts
+    go ("-distrust" : []) _ = Left "missing value for -distrust"
     go ("-ignore-dot-ghci" : _) _ =
       Left "unsupported GHCi flag -ignore-dot-ghci; no interpreter lane (use -fno-code lane flags)"
     go (arg : rest) opts
@@ -660,10 +669,15 @@ parseArgs argv = go argv emptyOpts
       | Just (flag, payload) <- joinedPassthrough arg = passValue flag payload rest opts
       | Just dir <- stripPrefix "-L" arg = passDir "-L" dir rest opts
       | Just lib <- stripPrefix "-l" arg, isLibName lib = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
+      | isTrustJoined arg =
+          if null (trustJoinedPayload arg) || any (`elem` "\0\r\n") (trustJoinedPayload arg)
+            then Left ("trust flag needs a nonempty package payload (no blank/NUL/CR/LF input), got: " ++ arg)
+            else go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | arg `elem` testsuiteForwardFlags = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isNumericFFlag arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isLanguageToggle arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isWarningFlag arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
+      | isCustomWarningFlag arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isWarningErrorPayload arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isWarningControl arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isOptcWarning arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
@@ -750,6 +764,14 @@ parseArgs argv = go argv emptyOpts
           Left (name ++ " needs one nonempty value (no NUL/newline smuggling)")
       | "-" `isPrefixOf` v && not (dashOk && v == "-") =
           Left (name ++ " needs a path, not a flag, got: " ++ show v)
+      | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ [name, v]})
+    -- | One Safe Haskell trust value (@-trust PKG@, @-distrust PKG@):
+    -- nonempty, not flag-led, free of NUL/CR/LF; package renaming
+    -- suffixes ride in the single value word. Mirrors the adapter.
+    trustValue :: String -> String -> [String] -> JarCliOpts -> Either String JarCliOpts
+    trustValue name v rest opts
+      | null v || "-" `isPrefixOf` v || any (`elem` "\0\r\n") v =
+          Left (name ++ " needs one nonempty package value, not a flag, blank, or NUL/CR/LF input")
       | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ [name, v]})
     addSource arg rest opts
       | null (coSource opts) = go rest (opts {coSource = arg})
@@ -914,6 +936,8 @@ testsuiteForwardFlags =
   -- See Note [Unified native-CLI harmless -f toggles].
   , "-funbox-strict-fields", "-fno-unbox-strict-fields"
   , "-finfo-table-map", "-fno-info-table-map", "-fpackage-trust"
+  -- See Note [Unified native-CLI Safe Haskell trust] below.
+  , "-distrust-all-packages", "-trust-all-packages", "-package-trust"
   , "-fregs-graph", "-floopification", "-ffull-laziness"
   , "-fno-ignore-asserts", "-fno-break-points"
   , "-fwrite-if-simplified-core", "-forig-thunk-info"
@@ -1046,6 +1070,54 @@ isWarningFlag arg =
   any (`isPrefixOf` arg) ["-Wno-", "-W"]
     && (let name = drop (if "-Wno-" `isPrefixOf` arg then 5 else 2) arg
         in name `elem` warningNames || name `elem` warningGroups)
+
+-- | Whether the token is a valid custom warning category spelling
+-- (@-W\<cat\>@\/@-Wno-\<cat\>@ with @cat = x-\<chars\>@, letters,
+-- digits, apostrophes and dashes). Mirrors the adapter's
+-- @_is_custom_warning_flag@; the pinned frontend validates loudly.
+-- See Note [Unified native-CLI Safe Haskell trust] below.
+isCustomWarningFlag :: String -> Bool
+isCustomWarningFlag arg = any check ["-Wno-", "-W"]
+  where
+    check prefix
+      | prefix `isPrefixOf` arg = isCustomWarningCategory (drop (length prefix) arg)
+      | otherwise = False
+
+-- | GHC @validWarningCategory@ custom shape (minus @deprecations@,
+-- which stays on the pinned refusal path like the adapter).
+isCustomWarningCategory :: String -> Bool
+isCustomWarningCategory v = case stripPrefix "x-" v of
+  Just rest -> not (null rest) && all isCategoryChar rest
+  Nothing -> False
+  where
+    isCategoryChar c =
+      ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+        || ('0' <= c && c <= '9') || c == '\'' || c == '-'
+
+-- | Whether the token is a joined Safe Haskell trust spelling
+-- (@-trust=\<pkg\>@\/@-distrust=\<pkg\>@).
+-- See Note [Unified native-CLI Safe Haskell trust] below.
+isTrustJoined :: String -> Bool
+isTrustJoined arg =
+  "-trust=" `isPrefixOf` arg || "-distrust=" `isPrefixOf` arg
+
+-- | Payload of a joined trust spelling (empty when not joined).
+trustJoinedPayload :: String -> String
+trustJoinedPayload arg = case dropWhile (/= '=') arg of
+  ('=' : rest) -> rest
+  _ -> ""
+
+-- | Whether a parse refusal is an unknown @-W@\/@-f@ flag: these
+-- answer with the compact single-line diagnostic only (no usage
+-- banner), matching GHC-style flag refusal under the testsuite
+-- adapter. Every other refusal keeps the usage beside it.
+-- See Note [Unified native-CLI Safe Haskell trust] below.
+isCompactFlagRefusal :: String -> Bool
+isCompactFlagRefusal why =
+  any (`isPrefixOf` why)
+    [ "unknown or incomplete flag: -W"
+    , "unknown or incomplete flag: -f"
+    ]
 
 -- | Whether the token is a pinned GHC warning-error payload.
 -- Exactly @-Werror=\<name\>@\/@-Wno-error=\<name\>@ with @name@ in
@@ -2043,6 +2115,27 @@ runJar opts job = do
 -- @-O@\/@-O0@\/@-O1@\/@-O2@ and @-X\<Ext\>@ are unchanged. Probes
 -- keep precedence; no subprocess is spawned (INV-COMP-006).
 --
+-- Note [Unified native-CLI Safe Haskell trust]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- w267 (pixel Check01..10 / ExportWarnings rows): the adapter already
+-- forwards Safe Haskell trust flags and valid custom warning
+-- categories, but this CLI refused them here with
+-- ``unknown or incomplete flag`` plus the full usage banner on
+-- stderr. Now @-trust PKG@\/@-distrust PKG@ (and the @=@-joined
+-- spellings, nonempty payload, never flag-led) and the exact toggles
+-- @-distrust-all-packages@, @-trust-all-packages@,
+-- @-package-trust@ (@-fpackage-trust@ already rode) forward verbatim
+-- in CLI order; the pinned frontend validates each loudly. Valid
+-- custom categories @-Wx-<cat>@\/@-Wno-x-<cat>@
+-- ('isCustomWarningFlag', the adapter's grammar) likewise forward,
+-- superseding the closed-vocabulary refusal of custom names in
+-- Note [Unified native-CLI warning groups]; invalid category shapes
+-- stay refused. Unknown @-W@\/@-f@ refusals print the single-line
+-- diagnostic only ('isCompactFlagRefusal', exit 2, no usage banner),
+-- matching GHC-style compact flag refusal; @--help@ and every other
+-- refusal keep the full usage. Probes keep precedence; no subprocess
+-- is spawned (INV-COMP-006).
+--
 -- Note [Unified native-CLI language extensions]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Phase B11 validates @-X\<Ext\>@ against the full GHC 9.14
@@ -2379,7 +2472,10 @@ mainWith prog argv =
         else case parseArgs argv of
         Left why -> do
           hPutStrLn stderr why
-          hPutStrLn stderr (usage prog)
+          -- Unknown -W/-f flags answer compactly (GHC-style single
+          -- line, no usage banner); all other refusals keep usage.
+          -- See Note [Unified native-CLI Safe Haskell trust] below.
+          if isCompactFlagRefusal why then pure () else hPutStrLn stderr (usage prog)
           exitWith (ExitFailure 2)
         -- Unified native-CLI plan (Phase B4): the forwarded
         -- compiler words plan through the shared

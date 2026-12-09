@@ -1092,6 +1092,12 @@ _HPC_FLAGS = (
 _SAFE_HASKELL_TOGGLES = (
     "-fpackage-trust",
     "-distrust-all-packages",
+    # w267: the Check*/ExportWarnings pixel rows also arrive spelled
+    # ``-trust-all-packages`` / ``-package-trust``; ride them verbatim
+    # like their real-GHC siblings above -- the pinned frontend
+    # validates each loudly (no generic toggle escape).
+    "-trust-all-packages",
+    "-package-trust",
 )
 
 # Note [Pixel adapter flag classification]
