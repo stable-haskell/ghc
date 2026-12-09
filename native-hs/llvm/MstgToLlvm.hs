@@ -68,6 +68,19 @@ module MstgToLlvm
   , validateByteArraySize
   , validateShiftAmount
   , auditShiftAndIntWidths
+  , FloatPrimop (..)
+  , floatPrimopByName
+  , lowerFloatBinop
+  , lowerFloatNegate
+  , lowerFloatCmp
+  , WidePrimop (..)
+  , widePrimopByName
+  , lowerWideBinop
+  , lowerWideCmp
+  , lowerWideNegate
+  , lowerWideNot
+  , lowerMustTailSeq
+  , auditFloatWideTail
   ) where
 
 import LlvmBitcodeAst
@@ -749,3 +762,308 @@ auditShiftAndIntWidths m =
     isShiftOp BLShr = True
     isShiftOp BAShr = True
     isShiftOp _ = False
+
+-- Note [W268 Float/Wide/Tail Parity]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'MstgToLlvmBitcode' already lowers @Float#@\/@Double#@ arithmetic,
+-- fixed-width @Int64#@\/@Word64#@ ops and guaranteed tail calls; this
+-- section pins the fail-closed policy layer for that lane in one
+-- auditable place (mirroring Note [W267-07 ByteArray and Shift
+-- Validation]): 'floatPrimopByName'\/'widePrimopByName' classify the
+-- GHC 9.14 spellings (wordish @plusFloat#@ plus canonical symbolic
+-- @+##@ family), the @lower*@ emitters refuse lane\/operator
+-- mismatches instead of growing a silent default, and
+-- 'auditFloatWideTail' -- run by 'LlvmBitcodeWriter.encodeModule'
+-- before any bytes are emitted -- refuses a float binop on an
+-- integer lane (or an integer binop on a float lane), an ordered
+-- comparison on the wrong lane, a trunc\/extend to the wrong float
+-- lane, and a @musttail@ call that is variadic, crosses calling
+-- conventions\/prototypes, or is not immediately followed by the
+-- @ret@ that carries it. LLVM's verifier rejects all of these too,
+-- but only after corrupt bitcode has been written; the audit refuses
+-- at encode time, deterministically.
+--
+-- | One IEEE floating-point primop shape at a pinned lane.
+data FloatPrimop
+  = FpBinop !Binop
+  | FpNegate
+  | FpCmp !FCmpPred
+  deriving (Eq, Show)
+
+fpTable :: [(String, LlvmType, FloatPrimop)]
+fpTable =
+  [ ("plusFloat#", TyFloat, FpBinop BFAdd)
+  , ("minusFloat#", TyFloat, FpBinop BFSub)
+  , ("timesFloat#", TyFloat, FpBinop BFMul)
+  , ("divideFloat#", TyFloat, FpBinop BFDiv)
+  , ("negateFloat#", TyFloat, FpNegate)
+  , ("eqFloat#", TyFloat, FpCmp FCmpOeq)
+  , ("neFloat#", TyFloat, FpCmp FCmpUne)
+  , ("ltFloat#", TyFloat, FpCmp FCmpOlt)
+  , ("leFloat#", TyFloat, FpCmp FCmpOle)
+  , ("gtFloat#", TyFloat, FpCmp FCmpOgt)
+  , ("geFloat#", TyFloat, FpCmp FCmpOge)
+  , ("plusDouble#", TyDouble, FpBinop BFAdd)
+  , ("minusDouble#", TyDouble, FpBinop BFSub)
+  , ("timesDouble#", TyDouble, FpBinop BFMul)
+  , ("divideDouble#", TyDouble, FpBinop BFDiv)
+  , ("negateDouble#", TyDouble, FpNegate)
+  , ("eqDouble#", TyDouble, FpCmp FCmpOeq)
+  , ("neDouble#", TyDouble, FpCmp FCmpUne)
+  , ("ltDouble#", TyDouble, FpCmp FCmpOlt)
+  , ("leDouble#", TyDouble, FpCmp FCmpOle)
+  , ("gtDouble#", TyDouble, FpCmp FCmpOgt)
+  , ("geDouble#", TyDouble, FpCmp FCmpOge)
+  , ("+##", TyDouble, FpBinop BFAdd)
+  , ("-##", TyDouble, FpBinop BFSub)
+  , ("*##", TyDouble, FpBinop BFMul)
+  , ("/##", TyDouble, FpBinop BFDiv)
+  , ("==##", TyDouble, FpCmp FCmpOeq)
+  , ("/=##", TyDouble, FpCmp FCmpUne)
+  , ("<##", TyDouble, FpCmp FCmpOlt)
+  , ("<=##", TyDouble, FpCmp FCmpOle)
+  , (">##", TyDouble, FpCmp FCmpOgt)
+  , (">=##", TyDouble, FpCmp FCmpOge)
+  ]
+
+-- | Classify a floating-point primop spelling with its lane;
+-- 'Nothing' for any other primop (never a silent default).
+floatPrimopByName :: String -> Maybe (LlvmType, FloatPrimop)
+floatPrimopByName name = lookup name [ (n, (t, p)) | (n, t, p) <- fpTable ]
+
+isFloatLaneType :: LlvmType -> Bool
+isFloatLaneType t = case t of
+  TyFloat -> True
+  TyDouble -> True
+  TyVector _ e -> isFloatLaneType e
+  _ -> False
+
+isFloatBinop :: Binop -> Bool
+isFloatBinop op = case op of
+  BFAdd -> True
+  BFSub -> True
+  BFMul -> True
+  BFDiv -> True
+  BFRem -> True
+  _ -> False
+
+isIntBinop :: Binop -> Bool
+isIntBinop op = case op of
+  BAdd -> True
+  BSub -> True
+  BMul -> True
+  BUDiv -> True
+  BSDiv -> True
+  BURem -> True
+  BSRem -> True
+  BShl -> True
+  BLShr -> True
+  BAShr -> True
+  BAnd -> True
+  BOr -> True
+  BXor -> True
+  _ -> False
+
+floatLaneRefusal :: String -> LlvmType -> Either String ()
+floatLaneRefusal what ty
+  | isFloatLaneType ty = Right ()
+  | otherwise = Left ("MstgToLlvm: " ++ what ++ " on non-float type: " ++ show ty)
+
+-- | Lower one float\/double binary op, failing closed when the
+-- operator is not a float binop or the lane is not @float@\/@double@.
+lowerFloatBinop :: Binop -> LlvmType -> LlvmValue -> LlvmValue -> Either String LlvmInst
+lowerFloatBinop op ty a b
+  | not (isFloatBinop op) =
+      Left ("MstgToLlvm: non-float binop lowered as float: " ++ show op)
+  | otherwise = case floatLaneRefusal "float binop" ty of
+      Left e -> Left e
+      Right () -> Right (IBinop op [] ty a b)
+
+-- | Lower @fneg@ at a float\/double lane.
+lowerFloatNegate :: LlvmType -> LlvmValue -> Either String LlvmInst
+lowerFloatNegate ty a = case floatLaneRefusal "fneg" ty of
+  Left e -> Left e
+  Right () -> Right (IFNeg ty a)
+
+-- | Lower an ordered float comparison at a float\/double lane.
+lowerFloatCmp :: FCmpPred -> LlvmType -> LlvmValue -> LlvmValue -> Either String LlvmInst
+lowerFloatCmp fpred ty a b = case floatLaneRefusal "fcmp" ty of
+  Left e -> Left e
+  Right () -> Right (FCmp fpred ty a b)
+
+-- | One fixed-width 64-bit primop shape (lane pinned to @i64@).
+data WidePrimop
+  = WBinop !Binop
+  | WNegate
+  | WNot
+  | WCmp !ICmpPred
+  deriving (Eq, Show)
+
+wideTable :: [(String, WidePrimop)]
+wideTable =
+  [ ("plusInt64#", WBinop BAdd), ("subInt64#", WBinop BSub)
+  , ("timesInt64#", WBinop BMul), ("quotInt64#", WBinop BSDiv)
+  , ("remInt64#", WBinop BSRem), ("negateInt64#", WNegate)
+  , ("andInt64#", WBinop BAnd), ("orInt64#", WBinop BOr)
+  , ("xorInt64#", WBinop BXor), ("notInt64#", WNot)
+  , ("eqInt64#", WCmp ICmpEq), ("neInt64#", WCmp ICmpNe)
+  , ("ltInt64#", WCmp ICmpSlt), ("leInt64#", WCmp ICmpSle)
+  , ("gtInt64#", WCmp ICmpSgt), ("geInt64#", WCmp ICmpSge)
+  , ("plusWord64#", WBinop BAdd), ("subWord64#", WBinop BSub)
+  , ("timesWord64#", WBinop BMul), ("quotWord64#", WBinop BUDiv)
+  , ("remWord64#", WBinop BURem), ("andWord64#", WBinop BAnd)
+  , ("orWord64#", WBinop BOr), ("xorWord64#", WBinop BXor)
+  , ("notWord64#", WNot)
+  , ("eqWord64#", WCmp ICmpEq), ("neWord64#", WCmp ICmpNe)
+  , ("ltWord64#", WCmp ICmpUlt), ("leWord64#", WCmp ICmpUle)
+  , ("gtWord64#", WCmp ICmpUgt), ("geWord64#", WCmp ICmpUge)
+  , ("uncheckedShiftL64#", WBinop BShl)
+  , ("uncheckedShiftRL64#", WBinop BLShr)
+  , ("uncheckedIShiftL64#", WBinop BShl)
+  , ("uncheckedIShiftRA64#", WBinop BAShr)
+  , ("uncheckedIShiftRL64#", WBinop BLShr)
+  ]
+
+-- | Classify a @Int64#@\/@Word64#@ primop spelling; 'Nothing' for
+-- any other primop.
+widePrimopByName :: String -> Maybe WidePrimop
+widePrimopByName = (`lookup` wideTable)
+
+-- | Lower one @i64@ binary op, failing closed on float operators.
+lowerWideBinop :: Binop -> LlvmValue -> LlvmValue -> Either String LlvmInst
+lowerWideBinop op a b
+  | isFloatBinop op =
+      Left ("MstgToLlvm: float binop lowered on i64 lane: " ++ show op)
+  | isIntBinop op = Right (IBinop op [] (TyInt 64) a b)
+  | otherwise = Left ("MstgToLlvm: unknown wide binop: " ++ show op)
+
+-- | Lower one @i64@ comparison.
+lowerWideCmp :: ICmpPred -> LlvmValue -> LlvmValue -> Either String LlvmInst
+lowerWideCmp ipred a b = Right (ICmp ipred (TyInt 64) a b)
+
+-- | Lower @negateInt64#@ as @sub 0 x@ on @i64@ (two's-complement
+-- negation).
+lowerWideNegate :: LlvmValue -> LlvmInst
+lowerWideNegate a =
+  IBinop BSub [] (TyInt 64) (ValConst (ConstInt (TyInt 64) 0)) a
+
+-- | Lower @notInt64#@\/@notWord64#@ as @xor -1 x@ on @i64@.
+lowerWideNot :: LlvmValue -> LlvmInst
+lowerWideNot a =
+  IBinop BXor [] (TyInt 64) (ValConst (ConstInt (TyInt 64) (-1))) a
+
+-- | Lower a guaranteed tail-call sequence: the @musttail@ call
+-- immediately followed by the @ret@ carrying its result
+-- (@resultTmp@ is the call's result index). Fails closed unless
+-- 'classifyTail' grades the site @musttail@, the callee prototype
+-- is exactly the caller prototype (return and parameters), the
+-- call is non-variadic, and 'auditTier3' accepts the call.
+lowerMustTailSeq :: TailSite -> LlvmType -> LlvmValue -> [LlvmValue] -> Int -> Either String [LlvmInst]
+lowerMustTailSeq site ft callee args resultTmp
+  | classifyTail site /= TailMustTail =
+      Left "MstgToLlvm: tail site does not grade musttail"
+  | otherwise = case ft of
+      TyFun ret params vararg
+        | vararg ->
+            Left "MstgToLlvm: musttail call to a variadic function type"
+        | ret /= tsCallerRet site ->
+            Left "MstgToLlvm: musttail return type disagrees with caller"
+        | length args /= length params ->
+            Left ("MstgToLlvm: musttail arity disagrees: prototype needs "
+              ++ show (length params) ++ " args, got " ++ show (length args))
+        | otherwise -> case auditTier3 site CcDirect [] call of
+            Just e -> Left e
+            Nothing -> Right [call, IRet (Just (ret, ValTmp resultTmp))]
+        where
+          calleeCc = tsCalleeCc site
+          call = ICall TailMustTail calleeCc ft callee args []
+      _ -> Left "MstgToLlvm: musttail call with a non-function type"
+
+-- | Fail-closed audit over a whole module (See Note [W268
+-- Float\/Wide\/Tail Parity]): float binops only on float lanes,
+-- integer binops only on integer lanes, @fneg@\/@fcmp@ only on float
+-- lanes, @icmp@ never on a float lane, @fptrunc@\/@fpext@ only to
+-- their pinned lanes, and every @musttail@ call non-variadic,
+-- same-convention, exact-caller-prototype and immediately followed
+-- by the carrying @ret@ in the same block. 'Nothing' when clean.
+auditFloatWideTail :: LlvmModule -> Maybe String
+auditFloatWideTail m = goFuncs (modFuncs m)
+  where
+    goFuncs [] = Nothing
+    goFuncs (f : rest) = case auditFunc f of
+      Just e -> Just e
+      Nothing -> goFuncs rest
+    auditFunc f = case funBody f of
+      Nothing -> Nothing
+      Just blocks -> firstJustMay [ auditBlock f blk | blk <- blocks ]
+    firstJustMay [] = Nothing
+    firstJustMay (Just e : _) = Just e
+    firstJustMay (Nothing : rest) = firstJustMay rest
+    auditBlock f blk = goInsts (blockInsts blk)
+      where
+        goInsts [] = Nothing
+        goInsts (inst : rest) = case auditInst f inst rest of
+          Just e -> Just e
+          Nothing -> goInsts rest
+    auditInst f inst rest = case inst of
+      IBinop op _ ty _ _
+        | isFloatBinop op ->
+            if isFloatLaneType ty
+              then Nothing
+              else Just ("MstgToLlvm: float binop " ++ show op
+                ++ " on non-float type: " ++ show ty)
+        | isIntBinop op ->
+            if isIntLaneTy ty
+              then Nothing
+              else Just ("MstgToLlvm: integer binop " ++ show op
+                ++ " on non-integer type: " ++ show ty)
+        | otherwise -> Nothing
+      IFNeg ty _ ->
+        if isFloatLaneType ty
+          then Nothing
+          else Just ("MstgToLlvm: fneg on non-float type: " ++ show ty)
+      FCmp _ ty _ _ ->
+        if isFloatLaneType ty
+          then Nothing
+          else Just ("MstgToLlvm: fcmp on non-float type: " ++ show ty)
+      ICmp _ ty _ _ ->
+        if isFloatLaneType ty
+          then Just ("MstgToLlvm: icmp on float type: " ++ show ty)
+          else Nothing
+      ICast CFPTrunc _ dest ->
+        if elemTy dest == TyFloat
+          then Nothing
+          else Just ("MstgToLlvm: fptrunc must target float, got: " ++ show dest)
+      ICast CFPExt _ dest ->
+        if elemTy dest == TyDouble
+          then Nothing
+          else Just ("MstgToLlvm: fpext must target double, got: " ++ show dest)
+      ICast _ _ _ -> Nothing
+      ICall TailMustTail cc ft _ args _ ->
+        auditMustTail f cc ft args rest
+      ICall _ _ _ _ _ _ -> Nothing
+      _ -> Nothing
+    elemTy (TyVector _ e) = e
+    elemTy t = t
+    isIntLaneTy (TyInt _) = True
+    isIntLaneTy (TyVector _ (TyInt _)) = True
+    isIntLaneTy _ = False
+    auditMustTail f cc ft args rest = case ft of
+      TyFun ret params vararg
+        | vararg ->
+            Just "MstgToLlvm: musttail call to a variadic function type"
+        | cc /= funCallConv f ->
+            Just "MstgToLlvm: musttail call convention disagrees with caller"
+        | ret /= funRetType f ->
+            Just "MstgToLlvm: musttail return type disagrees with caller"
+        | params /= map fst (funParams f) ->
+            Just "MstgToLlvm: musttail prototype disagrees with caller"
+        | length args /= length params ->
+            Just "MstgToLlvm: musttail arity disagrees with prototype"
+        | otherwise -> case rest of
+            (IRet (Just (rTy, _)) : _)
+              | rTy == ret -> Nothing
+              | otherwise ->
+                  Just "MstgToLlvm: musttail ret type disagrees with call"
+            _ -> Just "MstgToLlvm: musttail call not followed by carrying ret"
+      _ -> Just "MstgToLlvm: musttail call with a non-function type"
