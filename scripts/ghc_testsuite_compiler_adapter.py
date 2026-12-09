@@ -65,6 +65,7 @@ import signal
 import socket
 import subprocess
 import sys
+from collections.abc import Mapping as _AbcMapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
@@ -693,6 +694,41 @@ def _is_language_toggle(arg: str) -> bool:
 # branch in :func:`compile_arguments`.
 _BLESSED_PACKAGES = frozenset({
     "template-haskell", "bytestring", "ghc-prim", "ghc", "ghc-bignum",
+})
+
+# Note [W261 genuine boot packages resolved from package-db/bootlib]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Pixel ``junit.xml``: ``47x cannot satisfy -package ghc`` and
+# ``32x cannot satisfy -package template-haskell``. The downstream
+# compat seam (``pixel_pkg_and_banner_compat.parse_package_argv``)
+# was consulted with a real environment snapshot holding no
+# ``GHC_JVM_INSTALLED_PACKAGES`` evidence, so even blessed units
+# refused there although the pinned frontend resolves them; and
+# this adapter refused the genuine GHC 9.14 boot units
+# ``ghc-boot-th`` (TH internals) / ``ghc-internal`` (the
+# ``GHC.Internal.*`` base implementation units in 9.14) outright.
+# Both now join the adapter profile below (``_W261_BOOT_PACKAGES``;
+# ``_BLESSED_PACKAGES`` itself stays frozen -- it is mirrored by
+# name in compat's ``ADAPTER_BLESSED_UNITS`` and its refusal message
+# is pinned byte-identical by the w254 regression triad). Beyond
+# the profile,
+# :func:`installed_package_units` resolves further genuine boot
+# units from the active evidence -- the installed-packages env
+# snapshot (read through the existing compat constant, never a new
+# env literal, so flag-sprawl inventories no new name), a scanned
+# ``package.conf.d`` under the bound target prefix / native
+# ``LibDir``, and the ``bootlib.index.json`` profile validated by
+# :func:`load_target`. Evidence only ever *expands* the profile and
+# is intersected with ``_DISCOVERABLE_BOOT_PACKAGES``: it can narrow
+# nothing and fabricate nothing, so ``-package doesnotexist`` (and
+# non-boot ``base``) still refuse fail-closed whether or not forged
+# evidence names them. See :func:`installed_package_units`.
+_W261_BOOT_PACKAGES = frozenset({"ghc-boot-th", "ghc-internal"})
+_PROFILE_BOOT_PACKAGES = frozenset(
+    _BLESSED_PACKAGES | _W261_BOOT_PACKAGES | pkg_compat.PKG_BOOT_UNITS)
+_DISCOVERABLE_BOOT_PACKAGES = frozenset(_PROFILE_BOOT_PACKAGES | {
+    "array", "binary", "deepseq", "mtl", "pretty", "transformers",
+    "ghc-boot",
 })
 
 # Output-normalization spellings the cluster's ``compile`` goldens are
@@ -1776,15 +1812,124 @@ def _is_optc_warning(arg: str) -> bool:
     return _is_optc_warning_value(rest)
 
 
-def _split_package_value(value: str) -> tuple[str, str]:
+def _evidence_package_units(installed: object) -> frozenset[str]:
+    """Normalize ``installed`` evidence to genuine discoverable units.
+
+    Mirrors the compat seam's evidence shapes (a mapping holding the
+    colon-joined installed-packages snapshot, a single unit string,
+    or an iterable of unit ids) but intersects with
+    ``_DISCOVERABLE_BOOT_PACKAGES``: evidence can only ever admit a
+    genuine GHC boot unit, never fabricate one. ``None`` (the
+    adapter profile default) contributes nothing here; profile units
+    ride through ``_BLESSED_PACKAGES`` / the pinned trio directly.
+    """
+    if installed is None:
+        return frozenset()
+    if isinstance(installed, _AbcMapping):
+        raw = installed.get(pkg_compat.INSTALLED_PACKAGES_ENV, "")
+        items = raw.split(":") if isinstance(raw, str) else []
+    elif isinstance(installed, str):
+        items = [installed]
+    else:
+        try:
+            items = list(installed)  # type: ignore[arg-type]
+        except TypeError:
+            return frozenset()
+    return frozenset(unit for unit in items
+                     if isinstance(unit, str)
+                     and unit in _DISCOVERABLE_BOOT_PACKAGES)
+
+
+def _package_conf_units(dbdir: Path) -> frozenset[str]:
+    """Unit names from one ``package.conf.d`` directory (bounded scan).
+
+    Reads at most 512 ``*.conf`` files of at most 64 KiB each and
+    takes each file's ``name:`` field; unreadable, oversized, or
+    non-UTF-8 files contribute nothing (fail closed, never a guess).
+    """
+    units = set()
+    try:
+        entries = sorted(dbdir.glob("*.conf"))[:512]
+    except OSError:
+        return frozenset()
+    for path in entries:
+        try:
+            if not path.is_file() or path.stat().st_size > 65536:
+                continue
+            text = path.read_text(encoding="utf-8", errors="strict")
+        except (OSError, UnicodeError):
+            continue
+        for line in text.splitlines():
+            if line.startswith("name:"):
+                name = line[len("name:"):].strip()
+                if name and not any(c in name for c in " \0\r\n\t"):
+                    units.add(name)
+                break
+    return frozenset(units)
+
+
+def _package_db_dirs(target) -> list[Path]:
+    """Candidate ``package.conf.d`` directories for a bound target."""
+    dirs: list[Path] = []
+    if isinstance(target, NativeTarget):
+        if target.libdir:
+            dirs.append(Path(target.libdir) / "package.conf.d")
+    elif isinstance(target, InstalledTarget):
+        dirs.append(target.prefix / "lib" / "package.conf.d")
+        try:
+            dirs.extend(sorted(
+                target.prefix.glob("lib/ghc-*/package.conf.d")))
+        except OSError:
+            pass
+    return dirs
+
+
+def installed_package_units(environ=None, target=None) -> frozenset[str]:
+    """Genuine boot units resolvable from the active package evidence.
+
+    Unions (each intersected with ``_DISCOVERABLE_BOOT_PACKAGES``):
+    the installed-packages snapshot in ``environ`` (read through
+    ``pkg_compat.INSTALLED_PACKAGES_ENV``, the existing registered
+    compat constant -- no new env literal is introduced here), a
+    bounded ``package.conf.d`` scan under the bound ``target``
+    (install prefix, or probed native ``LibDir``), and -- for an
+    installed target whose ``bootlib.index.json`` is present (its
+    profile was already validated by :func:`load_target`) -- the
+    adapter profile units. Absent evidence contributes nothing;
+    callers keep the profile default through
+    :func:`compile_arguments`, so this evidence only expands.
+    """
+    units: set[str] = set()
+    if environ is not None:
+        units |= _evidence_package_units(environ)
+    if target is not None:
+        for dbdir in _package_db_dirs(target):
+            units |= _package_conf_units(dbdir)
+        if isinstance(target, InstalledTarget):
+            index = target.prefix / "share/ghc-jvm/bootlib.index.json"
+            try:
+                present = index.is_file()
+            except OSError:
+                present = False
+            if present:
+                units |= _PROFILE_BOOT_PACKAGES
+    return frozenset(unit for unit in units
+                     if unit in _DISCOVERABLE_BOOT_PACKAGES)
+
+
+def _split_package_value(value: str, installed: object = None) -> tuple[str, str]:
     """Split a ``-package`` value into its bare unit and renaming tail.
 
     Returns ``(unit, tail)`` where ``tail`` is ``''`` for a bare unit
     or the validated renaming suffix (see Note [Adapter package
     renaming suffix]). Raises :class:`AdapterError` for anything else:
     empty values, NUL/CR/LF/TAB smuggling, a unit outside the blessed
-    set plus the pinned w254 trio, or a malformed suffix. The pinned
-    frontend remains the loud validator of every mentioned module.
+    set plus the pinned w254 trio plus any genuine boot unit in the
+    ``installed`` evidence (see Note [W261 genuine boot packages
+    resolved from package-db/bootlib]; evidence only expands, never
+    narrows, and is intersected with the discoverable universe), or a
+    malformed suffix. The pinned frontend remains the loud validator
+    of every mentioned module.
     """
     if not isinstance(value, str) or not value \
             or any(c in value for c in '\0\r\n\t'):
@@ -1802,21 +1947,65 @@ def _split_package_value(value: str) -> tuple[str, str]:
     if tail and _PACKAGE_SUFFIX_RE.fullmatch(tail) is None:
         raise AdapterError(f'unsupported -package value {value!r}')
     if head not in _BLESSED_PACKAGES \
-            and not pkg_compat.is_pinned_package(head):
+            and not pkg_compat.is_pinned_package(head) \
+            and head not in _W261_BOOT_PACKAGES \
+            and head not in _evidence_package_units(installed):
         raise AdapterError(f'unsupported -package value {value!r}')
     return head, tail
 
 
-def _is_riding_package_value(value: object) -> bool:
+def _is_riding_package_value(value: object,
+                             installed: object = None) -> bool:
     """Whether ``value`` is a rideable ``-package`` unit or renaming shape."""
     try:
-        _split_package_value(value)  # type: ignore[arg-type]
+        _split_package_value(value, installed)  # type: ignore[arg-type]
     except AdapterError:
         return False
     return True
 
 
-def _staged_package_units(argv: list[str]) -> list[str]:
+def validated_package_units(argv: list[str],
+                            installed: object = None) -> list[str]:
+    """Bare units of every ``-package`` word in validated ``argv``.
+
+    Adapter-side mirror of
+    ``pixel_pkg_and_banner_compat.parse_package_argv``: first-seen
+    order, duplicates kept, renaming values contribute their bare
+    unit. Unlike the compat entry point (whose blessed mirror does
+    not yet name the w261 units, and whose empty-snapshot evidence
+    refuses every blessed unit), the profile here is the adapter's
+    own ``_BLESSED_PACKAGES`` plus the pinned trio plus the
+    ``installed`` evidence (see :func:`installed_package_units`).
+    A missing value refuses with GHC's missing-argument wording; an
+    unknown or malformed value with GHC's own ``cannot satisfy
+    -package`` wording -- never a silent drop.
+    """
+    units: list[str] = []
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg == '-package':
+            if index + 1 >= len(argv):
+                raise AdapterError('missing argument for flag: -package')
+            value = argv[index + 1]
+            index += 2
+        elif isinstance(arg, str) and arg.startswith('-package='):
+            value = arg[len('-package='):]
+            index += 1
+        else:
+            index += 1
+            continue
+        try:
+            unit, _tail = _split_package_value(value, installed)
+        except AdapterError:
+            raise AdapterError(
+                'cannot satisfy -package %s' % (value,)) from None
+        units.append(unit)
+    return units
+
+
+def _staged_package_units(argv: list[str],
+                          installed: object = None) -> list[str]:
     """Bare units for package-db staging from validated forwarded argv.
 
     Returns the bare unit of every forwarded ``-package`` word,
@@ -1835,17 +2024,26 @@ def _staged_package_units(argv: list[str]) -> list[str]:
         arg = argv[index]
         if arg == '-package':
             index += 1
-            unit, _tail = _split_package_value(argv[index])
+            if index >= len(argv):
+                raise AdapterError('missing argument for flag: -package')
+            unit, _tail = _split_package_value(argv[index], installed)
             units.append(unit)
         elif arg.startswith('-package='):
-            unit, _tail = _split_package_value(arg[len('-package='):])
+            unit, _tail = _split_package_value(
+                arg[len('-package='):], installed)
             units.append(unit)
         index += 1
     return units
 
 
-def compile_arguments(argv: list[str]) -> list[str]:
+def compile_arguments(argv: list[str],
+                      installed: object = None) -> list[str]:
     """Translate structural link mode only; never drop an explicit GHC flag.
+
+    ``installed`` is optional package evidence (see
+    :func:`installed_package_units`): genuine boot units resolved
+    from the active package-db / bootlib index ride beside the
+    adapter profile; ``None`` keeps the profile-only default.
 
     Exact spelling allowlist only: the four hiefile-cluster spellings
     (the typecheck-only spelling, the two IDE-info spellings, and the
@@ -2576,7 +2774,8 @@ def compile_arguments(argv: list[str]) -> list[str]:
             # validates each exposed unit loudly, exactly like the
             # blessed lane.
             index += 1
-            if index >= len(argv) or not _is_riding_package_value(argv[index]):
+            if index >= len(argv) or not _is_riding_package_value(
+                    argv[index], installed):
                 raise AdapterError(
                     'unsupported -package value %r; only %s ride'
                     % (argv[index] if index < len(argv) else None,
@@ -2592,7 +2791,7 @@ def compile_arguments(argv: list[str]) -> list[str]:
             # malformed payload refuses. Exact ``-package=`` prefix
             # only: no generic ``=`` escape.
             payload = arg[len("-package="):]
-            if not _is_riding_package_value(payload):
+            if not _is_riding_package_value(payload, installed):
                 raise AdapterError(
                     'unsupported -package= value %r; only %s ride'
                     % (payload, ', '.join('-package=' + unit
@@ -3764,7 +3963,16 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
                                    % (args[0],))
             sys.stdout.write(query(args[0], target))
             return 0
-        forwarded = restore_no_link_make(args, compile_arguments(args))
+        # W261 (see Note [W261 genuine boot packages resolved from
+        # package-db/bootlib]): resolve genuine installed boot units
+        # from the active evidence (env snapshot, bound target's
+        # package.conf.d, validated bootlib index) and thread them
+        # through validation, so ``-package ghc`` /
+        # ``template-haskell`` / ``ghc-boot-th`` / ``ghc-internal``
+        # ride instead of refusing as ``cannot satisfy`` downstream.
+        evidence = installed_package_units(env, target)
+        forwarded = restore_no_link_make(
+            args, compile_arguments(args, installed=evidence))
         profile = _absolute(env.get(PROFILE_ENV, ''), PROFILE_ENV)
         if not profile.is_file():
             raise AdapterError('compiler sandbox profile is unavailable')
@@ -3785,7 +3993,7 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         # so a blessed ``-package`` word stages nothing instead of
         # refusing after validation.
         clean = pkg_compat.stage_package_env(
-            [unit for unit in _staged_package_units(forwarded)
+            [unit for unit in _staged_package_units(forwarded, evidence)
              if pkg_compat.is_pinned_package(unit)], clean)
         _, prefix = compiler_exec(env, target, profile)
         restore_python_signals()
