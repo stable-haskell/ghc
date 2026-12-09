@@ -48,13 +48,16 @@ import json
 import os
 import platform
 import re
+import select
 import shlex
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -4352,6 +4355,50 @@ def _strip_resident_daemon_env(env, lifecycle) -> dict:
     return stripped
 
 
+#: Daemon-routing keys mirrored inline (``DAEMON_ENV_VARS`` in
+#: ``ghc_daemon_lifecycle``) for the path where the lifecycle module
+#: itself is unavailable: the strip must not depend on importing the
+#: very module whose absence is being handled, or a requested daemon
+#: would leak its keys to every child compile.
+_DAEMON_STRIP_FALLBACK_VARS = (
+    "GHC_USE_DAEMON", "GHC_JVM_USE_DAEMON",
+    "GHC_NO_DAEMON", "GHC_JVM_NO_DAEMON",
+    "GHC_DAEMON_SOCKET", "GHC_JVM_DAEMON_SOCKET",
+)
+
+#: Truthy enable spellings (mirrors ``ghc_daemon_lifecycle``).
+_TRUTHY_ENV_VALUES = ("1", "true", "yes", "on")
+
+
+def _daemon_requested_inline(env) -> bool:
+    """Daemon opt-in check that never imports the lifecycle module.
+
+    Mirrors ``daemon_enabled`` (any ``NO_*`` key holding a non-empty
+    value other than ``0`` disables) over the lifecycle enable keys
+    plus the pixel ``RESIDENT_DAEMON_EXTRA_STRIP_VARS`` opt-in.
+    """
+    for key in ("GHC_NO_DAEMON", "GHC_JVM_NO_DAEMON"):
+        raw = env.get(key, "")
+        if isinstance(raw, str) and raw.strip() and raw.strip() != "0":
+            return False
+    for key in ("GHC_USE_DAEMON", "GHC_JVM_USE_DAEMON",
+                *RESIDENT_DAEMON_EXTRA_STRIP_VARS):
+        raw = env.get(key, "")
+        if isinstance(raw, str) \
+                and raw.strip().lower() in _TRUTHY_ENV_VALUES:
+            return True
+    return False
+
+
+def _strip_daemon_env_fallback(env) -> dict:
+    """Copy of ``env`` minus every daemon-routing key (no lifecycle)."""
+    stripped = dict(env)
+    for key in (*_DAEMON_STRIP_FALLBACK_VARS,
+                *RESIDENT_DAEMON_EXTRA_STRIP_VARS):
+        stripped.pop(key, None)
+    return stripped
+
+
 def _with_runner_heap_default(env) -> dict:
     """``env`` carrying the runner-JVM heap default when unset.
 
@@ -4409,6 +4456,12 @@ def maybe_start_managed_daemon(args, env):
     except ImportError as exc:
         _warn("resident daemon lifecycle unavailable (%s); "
               "continuing without per-run daemon management" % (exc,))
+        if _daemon_requested_inline(env):
+            # Requested but unmanageable: strip inline (the module
+            # that owns the canonical strip set is the one missing)
+            # so children never dial a dead daemon.
+            return None, _with_runner_heap_default(
+                _strip_daemon_env_fallback(env))
         return None, _with_runner_heap_default(env)
     if not is_jar_target(args.target):
         return None, _with_runner_heap_default(env)
@@ -4439,6 +4492,453 @@ def maybe_start_managed_daemon(args, env):
           % (socket_path,))
     return daemon, _with_runner_heap_default(
         lifecycle.daemon_env_for_run(env, socket_path))
+
+
+#: Resident-worker env contract shared with the compiler adapter
+#: (``RESIDENT_WORKER_ENV`` / ``RESIDENT_WORKER_CLASSPATH_ENV`` /
+#: ``RESIDENT_WORKER_MAIN`` there; repeated here so this runner never
+#: imports Slot-9-owned modules). The socket path travels in the
+#: EXISTING ``GHC_JVM_RESIDENT_WORKER`` value (path-like = socket
+#: mode in the adapter), never a new ``GHC_JVM_*`` env name, so
+#: ``audit_flag_sprawl`` inventories no new flag.
+RESIDENT_WORKER_ENV = "GHC_JVM_RESIDENT_WORKER"
+RESIDENT_WORKER_CLASSPATH_ENV = "GHC_JVM_WORKER_CLASSPATH"
+RESIDENT_WORKER_MAIN = "ghcjvm.compiler.driver.ResidentSourceWorker"
+RESIDENT_WORKER_SOCKET_NAME = "resident-worker.sock"
+
+#: Bounded waits (seconds) for the managed resident worker: startup
+#: readiness mirrors the warm pool's spawn bound; one proxied
+#: request may wait out the worker's own request bound plus slack
+#: (mirrors ``RESIDENT_WORKER_TIMEOUT_MS`` in the adapter), and
+#: shutdown stays inside a short terminate grace.
+RESIDENT_WORKER_START_TIMEOUT_S = 120.0
+RESIDENT_WORKER_REQUEST_TIMEOUT_S = 630.0
+RESIDENT_WORKER_STOP_TIMEOUT_S = 10.0
+
+#: Unix socket path bound (macOS ``sun_path``; mirrors
+#: ``ghc_daemon_lifecycle.MAX_SOCKET_PATH_BYTES``).
+RESIDENT_WORKER_MAX_SOCKET_BYTES = 104
+
+#: Plain ``-Xmx`` heap shape (mirrors the adapter's
+#: ``_RESIDENT_WORKER_HEAP_RE``): digits plus an optional unit.
+_RUNNER_WORKER_HEAP_RE = re.compile(r"-Xmx[0-9]+[kKmMgGtT]?$")
+
+
+class ResidentWorkerUnavailable(RuntimeError):
+    """The managed resident worker could not serve (cold fallback)."""
+
+
+def _resident_worker_mode(env):
+    """``"spawn"`` / ``"pinned"`` / None from the worker env value.
+
+    A truthy shorthand opts into a runner-spawned persistent
+    worker; an absolute path pins an operator-owned socket
+    (probe-only, never spawned or stopped here); anything else is
+    disabled and keeps the legacy cold path byte-identical.
+    """
+    raw = env.get(RESIDENT_WORKER_ENV, "")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    value = raw.strip()
+    if value.lower() in _TRUTHY_ENV_VALUES:
+        return "spawn"
+    if Path(value).is_absolute():
+        return "pinned"
+    return None
+
+
+def _strip_resident_worker_env(env) -> dict:
+    """Copy of ``env`` without the worker-routing key (cold fallback)."""
+    stripped = dict(env)
+    stripped.pop(RESIDENT_WORKER_ENV, None)
+    return stripped
+
+
+def _probe_resident_socket(sock_path: str, timeout_s: float = 5.0) -> bool:
+    """Bounded ping over a Unix socket; True only on a clean answer."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(timeout_s)
+            conn.connect(sock_path)
+            conn.sendall(b'{"op":"ping"}\n')
+            data = b""
+            while b"\n" not in data:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+    except (OSError, ValueError):
+        return False
+    try:
+        reply = json.loads(data.split(b"\n", 1)[0].decode("utf-8"))
+    except (UnicodeError, ValueError):
+        return False
+    return isinstance(reply, dict) and (
+        reply.get("ok") is True or "rc" in reply)
+
+
+# Note [Resident worker lifecycle for managed runs]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# When the operator opts into the resident worker
+# (``GHC_JVM_RESIDENT_WORKER`` truthy shorthand), the driver run
+# manages ONE persistent ``ResidentSourceWorker`` JVM for the whole
+# sweep instead of paying a cold spawn per test: the worker speaks
+# its stdio JSONL protocol to a runner-side relay thread, which
+# fronts it with a Unix socket at ``<per-run dir>/resident-worker.sock``
+# (the Java worker itself is stdio-only; the relay forwards whole
+# JSONL lines verbatim, serialized by a lock because the worker is
+# single-flight). The pinned socket path is exported back through
+# the same env value (path-like), and the per-test adapter serves
+# compiles over the socket directly. Startup is bounded (spawn
+# ping, then a socket ping) and every failure warns once and
+# continues cold with the worker key stripped (a copy; the
+# caller's env is never mutated). ``stop()`` closes the listener,
+# terminates the worker, and removes the state dir; ``main`` stops
+# it in ``finally`` beside the daemon. An operator-pinned socket
+# value is probe-only (adopted when live, stripped when dead),
+# mirroring the daemon's pinned mode. No new CLI flags and no new
+# env names: enablement, classpath, heap, and socket all travel
+# via the existing curated contract. The persistent worker serves
+# under its spawn-time env, so the adapter keeps staged compiles
+# on the one-shot route (see Note [Adapter resident worker route]).
+class ManagedResidentWorker:
+    """Per-run persistent worker + Unix-socket relay lifecycle."""
+
+    def __init__(self, worker_argv, environ, tmpdir=None,
+                 start_timeout_s=RESIDENT_WORKER_START_TIMEOUT_S) -> None:
+        self._argv = list(worker_argv)
+        self._environ = dict(environ)
+        self._tmpdir = tmpdir
+        self._start_timeout_s = float(start_timeout_s)
+        self._proc = None
+        self._listener = None
+        self._thread = None
+        self._state_dir = None
+        self._socket = None
+        self._active = False
+        self._stopped = threading.Event()
+        self._lock = threading.Lock()
+
+    @property
+    def socket_path(self):
+        """The socket this run pinned (None until :meth:`start`)."""
+        return self._socket
+
+    def start(self):
+        """Spawn, ping, bind, and probe; return the socket path.
+
+        Raises :class:`ResidentWorkerUnavailable` on any failure
+        (state dir, spawn, spawn ping, bind, or socket probe), after
+        tearing the partial start down so no JVM or dir leaks.
+        """
+        if self._active:
+            assert self._socket is not None
+            return self._socket
+        base = (self._tmpdir or self._environ.get("TMPDIR")
+                or os.environ.get("TMPDIR") or "/tmp")
+        try:
+            self._state_dir = Path(
+                tempfile.mkdtemp(prefix="ghc-worker-", dir=base))
+        except OSError as exc:
+            raise ResidentWorkerUnavailable(
+                "cannot create worker state dir under %r: %s"
+                % (base, exc)) from exc
+        self._socket = str(self._state_dir / RESIDENT_WORKER_SOCKET_NAME)
+        if any(c in self._socket for c in ("\0", "\r", "\n")) \
+                or len(self._socket.encode("utf-8")) \
+                > RESIDENT_WORKER_MAX_SOCKET_BYTES:
+            self._cleanup_dir()
+            raise ResidentWorkerUnavailable(
+                "worker socket path is unusable: %r" % (self._socket,))
+        log_path = self._state_dir / "worker.log"
+        try:
+            handle = log_path.open("wb")
+        except OSError as exc:
+            self._cleanup_dir()
+            raise ResidentWorkerUnavailable(
+                "cannot open worker log %s: %s" % (log_path, exc)) from exc
+        spawn_env = dict(os.environ)
+        spawn_env.update(self._environ)
+        try:
+            self._proc = subprocess.Popen(
+                list(self._argv), stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=handle, text=True,
+                encoding="utf-8", errors="replace",
+                start_new_session=True, env=spawn_env)
+        except OSError as exc:
+            handle.close()
+            self._cleanup_dir()
+            raise ResidentWorkerUnavailable(
+                "worker spawn failed: %s" % (exc,)) from exc
+        finally:
+            try:
+                handle.close()
+            except OSError:
+                pass
+        try:
+            reply = self._stdio_request(
+                {"op": "ping"}, self._start_timeout_s)
+            if not (isinstance(reply, dict) and reply.get("ok") is True):
+                raise ResidentWorkerUnavailable(
+                    "worker failed its spawn ping: %r" % (reply,))
+            listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            listener.bind(self._socket)
+            listener.listen(16)
+            listener.settimeout(0.2)
+            self._listener = listener
+            self._thread = threading.Thread(
+                target=self._serve_loop, name="resident-worker-relay",
+                daemon=True)
+            self._thread.start()
+            if not _probe_resident_socket(self._socket):
+                raise ResidentWorkerUnavailable(
+                    "worker socket did not answer a ping: %s"
+                    % (self._socket,))
+        except ResidentWorkerUnavailable:
+            self.stop()
+            raise
+        except (OSError, ValueError) as exc:
+            self.stop()
+            raise ResidentWorkerUnavailable(
+                "worker failed to start: %s" % (exc,)) from exc
+        self._active = True
+        return self._socket
+
+    def _stdio_request(self, payload, wait_s):
+        """One JSONL round trip on the worker's stdio (bounded)."""
+        proc = self._proc
+        if proc is None or proc.stdin is None or proc.stdout is None:
+            raise ResidentWorkerUnavailable("worker is not spawned")
+        line = json.dumps(payload, separators=(",", ":"))
+        try:
+            proc.stdin.write(line + "\n")
+            proc.stdin.flush()
+        except (OSError, ValueError) as exc:
+            raise ResidentWorkerUnavailable(
+                "worker stdin write failed: %s" % (exc,)) from exc
+        ready, _, _ = select.select([proc.stdout], [], [], wait_s)
+        if not ready:
+            raise ResidentWorkerUnavailable(
+                "no worker response within %.1fs" % (wait_s,))
+        text = proc.stdout.readline()
+        if not text or not text.strip():
+            raise ResidentWorkerUnavailable("worker closed stdout")
+        try:
+            reply = json.loads(text.strip())
+        except ValueError as exc:
+            raise ResidentWorkerUnavailable(
+                "worker sent a non-JSON line: %s" % (exc,)) from exc
+        if not isinstance(reply, dict):
+            raise ResidentWorkerUnavailable("worker reply is not an object")
+        return reply
+
+    def _serve_loop(self) -> None:
+        listener = self._listener
+        if listener is None:
+            return
+        while not self._stopped.is_set():
+            try:
+                conn, _ = listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            try:
+                self._handle_conn(conn)
+            except (OSError, ValueError, ResidentWorkerUnavailable):
+                pass
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+    def _handle_conn(self, conn) -> None:
+        with conn.makefile("rwb") as fh:
+            while not self._stopped.is_set():
+                raw = fh.readline()
+                if not raw:
+                    return
+                if not raw.strip():
+                    continue
+                # The worker is single-flight: serialize the whole
+                # round trip so concurrent adapter connections can
+                # never interleave on its stdio protocol stream.
+                with self._lock:
+                    reply = self._stdio_request(
+                        json.loads(raw.decode("utf-8")),
+                        RESIDENT_WORKER_REQUEST_TIMEOUT_S)
+                fh.write((json.dumps(reply, separators=(",", ":"))
+                          + "\n").encode("utf-8"))
+                fh.flush()
+
+    def stop(self) -> None:
+        """Close the relay, terminate the worker, remove the dir."""
+        self._stopped.set()
+        self._active = False
+        listener, self._listener = self._listener, None
+        if listener is not None:
+            try:
+                listener.close()
+            except OSError:
+                pass
+        thread, self._thread = self._thread, None
+        if thread is not None:
+            thread.join(timeout=5)
+        proc, self._proc = self._proc, None
+        if proc is not None:
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                except (OSError, ProcessLookupError):
+                    pass
+                try:
+                    proc.wait(timeout=RESIDENT_WORKER_STOP_TIMEOUT_S)
+                except (OSError, subprocess.SubprocessError):
+                    try:
+                        proc.kill()
+                    except (OSError, ProcessLookupError):
+                        pass
+                    try:
+                        proc.wait(timeout=RESIDENT_WORKER_STOP_TIMEOUT_S)
+                    except (OSError, subprocess.SubprocessError):
+                        pass
+            for stream in (proc.stdin, proc.stdout):
+                try:
+                    if stream is not None:
+                        stream.close()
+                except (OSError, ValueError):
+                    pass
+        self._cleanup_dir()
+
+    def _cleanup_dir(self) -> None:
+        if self._state_dir is not None:
+            shutil.rmtree(self._state_dir, ignore_errors=True)
+        self._state_dir = None
+
+    def close(self) -> None:
+        """Idempotent shutdown plus owned-dir cleanup."""
+        self.stop()
+
+    def __enter__(self) -> "ManagedResidentWorker":
+        self.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+
+def _resident_worker_java(env):
+    """Recorded-JDK ``java`` for the spawn, or None (never a PATH guess).
+
+    ``JAVA_HOME`` first (the runner env binds the JDK, as the
+    adapter's target does), then the ``java`` beside a ``javac`` on
+    the env's PATH. Anything else refuses fail-closed to cold.
+    """
+    home = env.get("JAVA_HOME", "")
+    if isinstance(home, str) and home.strip():
+        cand = Path(home.strip()) / "bin" / "java"
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return cand
+    javac = shutil.which("javac", path=env.get("PATH") or None)
+    if javac:
+        cand = Path(javac).resolve().parent / "java"
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+def _resident_worker_spawn_argv(env, java):
+    """Worker spawn argv, or ``(None, reason)`` when unconfigurable."""
+    raw_cp = env.get(RESIDENT_WORKER_CLASSPATH_ENV, "")
+    if not isinstance(raw_cp, str) or not raw_cp.strip() \
+            or any(c in raw_cp for c in ("\0", "\r", "\n")):
+        return None, "%s must name the worker classpath" \
+            % (RESIDENT_WORKER_CLASSPATH_ENV,)
+    entries = [e for e in raw_cp.strip().split(os.pathsep) if e.strip()]
+    if not entries:
+        return None, "%s must name the worker classpath" \
+            % (RESIDENT_WORKER_CLASSPATH_ENV,)
+    for entry in entries:
+        if not Path(entry).is_absolute() or not Path(entry).exists():
+            return None, "classpath entry is not an existing absolute " \
+                "path: %r" % (entry,)
+    heap_raw = env.get(RUNNER_JVM_HEAP_ENV, "")
+    if isinstance(heap_raw, str) and heap_raw.strip():
+        heap = heap_raw.strip()
+        if _RUNNER_WORKER_HEAP_RE.fullmatch(heap) is None:
+            return None, "%s must be a plain -Xmx flag, got %r" \
+                % (RUNNER_JVM_HEAP_ENV, heap_raw)
+    else:
+        heap = RUNNER_JVM_HEAP_DEFAULT
+    return [str(java), heap, "-cp", os.pathsep.join(entries),
+            RESIDENT_WORKER_MAIN], ""
+
+
+def maybe_start_resident_worker(args, env):
+    """Start the per-run resident worker; return ``(worker, env)``.
+
+    ``worker`` is a started ``ManagedResidentWorker`` (its socket
+    already pinned into the returned env under the existing worker
+    key) or None when the route is disabled, inapplicable,
+    probe-only (operator pin adopted), or unavailable. Every
+    requested-but-unavailable path warns once and returns a
+    worker-stripped copy (cold/one-shot fallback in the adapter);
+    disabled/inapplicable paths return the env untouched apart
+    from the shared runner-JVM heap default. See Note [Resident
+    worker lifecycle for managed runs].
+    """
+    if not is_jar_target(args.target):
+        return None, _with_runner_heap_default(env)
+    mode = _resident_worker_mode(env)
+    if mode is None:
+        return None, _with_runner_heap_default(env)
+    if mode == "pinned":
+        sock = env.get(RESIDENT_WORKER_ENV, "").strip()
+        if any(c in sock for c in ("\0", "\r", "\n")) \
+                or len(sock.encode("utf-8")) \
+                > RESIDENT_WORKER_MAX_SOCKET_BYTES \
+                or not _probe_resident_socket(sock):
+            _warn("resident worker socket %r is not live; continuing "
+                  "with the cold compile" % (sock,))
+            return None, _with_runner_heap_default(
+                _strip_resident_worker_env(env))
+        return None, _with_runner_heap_default(env)
+    java = _resident_worker_java(env)
+    if java is None:
+        _warn("resident worker enabled but no usable JDK java "
+              "(JAVA_HOME or javac sibling); continuing with the "
+              "cold compile")
+        return None, _with_runner_heap_default(
+            _strip_resident_worker_env(env))
+    worker_argv, reason = _resident_worker_spawn_argv(env, java)
+    if worker_argv is None:
+        _warn("resident worker misconfigured (%s); continuing with "
+              "the cold compile" % (reason,))
+        return None, _with_runner_heap_default(
+            _strip_resident_worker_env(env))
+    spawn_env = dict(env)
+    native = env.get(COMPILER_ADAPTER_ENV, "") \
+        if Path(args.hc).name == COMPILER_ADAPTER_FILENAME else args.hc
+    if native and Path(native).name == JVM_COMPILER_BASENAME:
+        # The worker JVM discovers its install tree from
+        # GHC_JVM_HOME; derive the prefix from the bound compiler
+        # exactly as the daemon path resolves it (caller value wins).
+        spawn_env.setdefault(
+            "GHC_JVM_HOME", str(Path(native).resolve().parent.parent))
+    worker = ManagedResidentWorker(worker_argv, spawn_env)
+    try:
+        socket_path = worker.start()
+    except (ResidentWorkerUnavailable, OSError, ValueError) as exc:
+        _warn("resident worker unavailable (%s); continuing with "
+              "the cold compile" % (exc,))
+        return None, _with_runner_heap_default(
+            _strip_resident_worker_env(env))
+    print("run_upstream_runtests: resident worker serving on %s"
+          % (socket_path,))
+    managed = _with_runner_heap_default(dict(env))
+    managed[RESIDENT_WORKER_ENV] = socket_path
+    return worker, managed
 
 
 def main(argv=None) -> int:
@@ -4824,10 +5324,18 @@ def main(argv=None) -> int:
     # normal and exception exits never leak a serve child or a state
     # dir; outputs/ingest handling below is unchanged.
     daemon, env = maybe_start_managed_daemon(args, env)
+    # See Note [Resident worker lifecycle for managed runs]: the
+    # per-run resident worker (if any) is stopped in the finally
+    # below beside the daemon, so normal and exception exits never
+    # leak the worker JVM, its socket, or its state dir.
+    worker = None
     try:
+        worker, env = maybe_start_resident_worker(args, env)
         proc = subprocess.run(build_driver_launch_argv(argv), env=env,
                               check=False, preexec_fn=_driver_preexec_fn())
     finally:
+        if worker is not None:
+            worker.stop()
         if daemon is not None:
             daemon.stop()
     outputs_rc = ensure_driver_outputs(args, proc.returncode)

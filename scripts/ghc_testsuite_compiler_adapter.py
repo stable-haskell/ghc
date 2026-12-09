@@ -62,6 +62,7 @@ import os
 import re
 import shlex
 import signal
+import socket
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -3300,8 +3301,28 @@ RESIDENT_WORKER_MAIN = "ghcjvm.compiler.driver.ResidentSourceWorker"
 #: any non-truthy value) keeps the deterministic cold subprocess path
 #: byte-identical. Set to ``1``/``true``/``yes``/``on`` (trimmed,
 #: case-insensitive, mirroring ``ghc_daemon_lifecycle``) only where
-#: the worker build serves the forwarded compile surface.
+#: the worker build serves the forwarded compile surface. An absolute
+#: socket path value instead selects the persistent Unix-socket
+#: worker the runner managed for the sweep (see Note [Adapter
+#: resident worker route]): the path travels in this EXISTING
+#: registered value, never a new ``GHC_JVM_*`` env name, so
+#: ``audit_flag_sprawl`` inventories no new flag.
 RESIDENT_WORKER_ENV = "GHC_JVM_RESIDENT_WORKER"
+
+#: Unix-socket route bounds: the path bound mirrors
+#: ``ghc_daemon_lifecycle.MAX_SOCKET_PATH_BYTES`` (macOS
+#: ``sun_path``); the connect bound keeps a dead socket a fast
+#: fallback instead of a hang, and the response slack mirrors the
+#: warm pool's ``RESPONSE_SLACK_S`` past the request timeout.
+RESIDENT_WORKER_SOCKET_MAX_BYTES = 104
+RESIDENT_WORKER_SOCKET_CONNECT_TIMEOUT_S = 5.0
+RESIDENT_WORKER_SOCKET_SLACK_S = 30.0
+RESIDENT_WORKER_SOCKET_MAX_RESPONSE_BYTES = 64 * 1024 * 1024
+
+#: Worker rc when the per-request bound fires (mirrors
+#: ``testsuite_warm_worker.TIMEOUT_RC``; the worker halted itself,
+#: so the compile did not happen and the caller falls back).
+RESIDENT_WORKER_TIMEOUT_RC = 124
 
 #: Explicit worker classpath (``os.pathsep``-separated jars/dirs) used
 #: for the resident worker spawn. Required when the route is enabled;
@@ -3344,6 +3365,99 @@ def _resident_worker_enabled(clean: dict[str, str]) -> bool:
     raw = clean.get(RESIDENT_WORKER_ENV, "")
     return (isinstance(raw, str)
             and raw.strip().lower() in ("1", "true", "yes", "on"))
+
+
+def _resident_worker_socket(clean: dict[str, str]) -> str | None:
+    """Unix-socket path from the worker value, or None (one-shot/off).
+
+    Only an absolute path selects the socket route; truthy
+    shorthands stay on the one-shot stdio spawn and every other
+    value keeps the legacy disabled semantics. An absolute but
+    unusable path (embedded NUL/newline, over the ``sun_path``
+    bound) is invalid explicit configuration and refuses
+    fail-closed, mirroring the daemon socket validation.
+    """
+    raw = clean.get(RESIDENT_WORKER_ENV, "")
+    if not isinstance(raw, str):
+        return None
+    value = raw.strip()
+    if not value or value.lower() in ("1", "true", "yes", "on"):
+        return None
+    if not Path(value).is_absolute():
+        return None
+    if any(c in value for c in ("\0", "\r", "\n")):
+        raise AdapterError(
+            'resident worker misconfigured: socket path carries '
+            'NUL/newline; refusing %r' % (value,))
+    if len(value.encode("utf-8")) > RESIDENT_WORKER_SOCKET_MAX_BYTES:
+        raise AdapterError(
+            'resident worker misconfigured: socket path exceeds %d '
+            'bytes: %r' % (RESIDENT_WORKER_SOCKET_MAX_BYTES, value))
+    return value
+
+
+class _SocketWorkerError(RuntimeError):
+    """The Unix-socket worker could not serve (caller falls back)."""
+
+
+def _run_via_resident_socket(sock_path: str, argv: list[str], cwd: str,
+                             timeout_ms: int) -> tuple[int, str, str]:
+    """Serve one compile over the live Unix socket; raise on no-serve.
+
+    Speaks the resident worker's JSONL protocol directly (one
+    request line, one response line, then close), so a warm
+    persistent worker answers in ~1ms of transport instead of a
+    fresh JVM spawn. Any transport, framing, or shape failure
+    raises :class:`_SocketWorkerError` and the caller falls back;
+    a served verdict -- including a failing compile's ``rc`` --
+    returns verbatim and is never treated as a transport failure.
+    """
+    payload = {"id": 1, "argv": list(argv), "cwd": cwd,
+               "timeout_ms": int(timeout_ms)}
+    line = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+    wait_s = max(1.0, int(timeout_ms) / 1000.0
+                 + RESIDENT_WORKER_SOCKET_SLACK_S)
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(RESIDENT_WORKER_SOCKET_CONNECT_TIMEOUT_S)
+            conn.connect(sock_path)
+            conn.sendall(line)
+            conn.settimeout(wait_s)
+            while b"\n" not in b"".join(chunks):
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > RESIDENT_WORKER_SOCKET_MAX_RESPONSE_BYTES:
+                    raise _SocketWorkerError("response exceeds the size bound")
+    except _SocketWorkerError:
+        raise
+    except (OSError, ValueError) as exc:
+        raise _SocketWorkerError(
+            "socket %r unreachable: %s" % (sock_path, exc)) from exc
+    raw = b"".join(chunks)
+    text_line = raw.split(b"\n", 1)[0]
+    if not text_line.strip():
+        raise _SocketWorkerError("socket closed without a response line")
+    try:
+        text = text_line.decode("utf-8", errors="strict")
+        response = json.loads(text)
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise _SocketWorkerError(
+            "socket sent an unusable response: %s" % (exc,)) from exc
+    if not isinstance(response, dict):
+        raise _SocketWorkerError("socket response is not an object")
+    rc = response.get("rc")
+    stdout = response.get("stdout", "")
+    stderr = response.get("stderr", "")
+    if not isinstance(rc, int) or isinstance(rc, bool):
+        raise _SocketWorkerError("socket rc is not an int: %r" % (rc,))
+    if not isinstance(stdout, str) or not isinstance(stderr, str):
+        raise _SocketWorkerError("socket stdio is not a string")
+    return rc, stdout, stderr
 
 
 def resident_worker_heap(clean: dict[str, str]) -> str:
@@ -3435,6 +3549,23 @@ def resident_worker_argv(clean: dict[str, str],
 # compile. Worker responses carry the exact ``(rc, stdout, stderr)``
 # the cold run would have produced, so the same output normalization
 # applies before forwarding.
+# Unix-socket route: a path-like ``GHC_JVM_RESIDENT_WORKER`` value
+# (the runner-managed persistent worker, see
+# ``run_upstream_runtests.ManagedResidentWorker``) is tried first --
+# one JSONL request over the live socket, ~1ms of transport with no
+# JVM spawn. A served verdict forwards verbatim (compile errors are
+# never swallowed or retried cold). Only no-serve outcomes fall
+# back: unreachable socket, unusable response, or the worker's own
+# timeout ``rc 124`` (its JVM halted) degrade first to the one-shot
+# stdio spawn below and then to the cold compile, each quietly
+# (off-stream diag, zero adapter stderr). In socket mode the
+# one-shot fallback is best-effort: a missing warm module or an
+# unconfigurable spawn also lands on the cold path instead of
+# refusing, because the socket -- not the spawn -- was the
+# configured route. Compiles carrying per-compile staged-package
+# env never take the socket: a persistent worker's env is fixed at
+# spawn time, while the one-shot spawn carries this compile's
+# bindings (see ``_WORKER_SPAWN_ENV_KEYS``).
 def maybe_run_via_resident_worker(argv: list[str], clean: dict[str, str],
                                   target: InstalledTarget | NativeTarget,
                                   ) -> tuple[int, str, str] | None:
@@ -3445,14 +3576,75 @@ def maybe_run_via_resident_worker(argv: list[str], clean: dict[str, str],
     cold fallback recorded off-stream). Raises :class:`AdapterError`
     only for invalid explicit configuration.
     """
-    if not _resident_worker_enabled(clean):
+    sock_path = _resident_worker_socket(clean)
+    if sock_path is None and not _resident_worker_enabled(clean):
         return None
     if not isinstance(target, InstalledTarget):
         raise AdapterError(
             'resident worker misconfigured: jar routes only')
+    if sock_path is not None:
+        staged = clean.get(pkg_compat.STAGED_PACKAGES_ENV, "")
+        if isinstance(staged, str) and staged.strip():
+            _emit_daemon_fallback_diag(
+                clean,
+                'ghc-testsuite compiler adapter: resident worker '
+                'socket skipped for staged compile; falling back to '
+                'the one-shot worker')
+        else:
+            try:
+                served = _run_via_resident_socket(
+                    sock_path, list(argv), os.getcwd(),
+                    RESIDENT_WORKER_TIMEOUT_MS)
+            except _SocketWorkerError as exc:
+                _emit_daemon_fallback_diag(
+                    clean,
+                    'ghc-testsuite compiler adapter: resident worker '
+                    'socket unavailable; falling back to the one-shot '
+                    'worker (%s)' % (exc,))
+            else:
+                if served[0] == RESIDENT_WORKER_TIMEOUT_RC:
+                    _emit_daemon_fallback_diag(
+                        clean,
+                        'ghc-testsuite compiler adapter: resident '
+                        'worker socket failed to serve; falling back '
+                        'to the one-shot worker')
+                else:
+                    return served
+    try:
+        return _run_via_one_shot_worker(argv, clean, target,
+                                        best_effort=sock_path is not None)
+    except AdapterError:
+        if sock_path is None:
+            raise
+        _emit_daemon_fallback_diag(
+            clean,
+            'ghc-testsuite compiler adapter: resident worker '
+            'one-shot fallback unavailable; falling back to the '
+            'cold compile')
+        return None
+
+
+def _run_via_one_shot_worker(argv: list[str], clean: dict[str, str],
+                             target: InstalledTarget,
+                             best_effort: bool = False,
+                             ) -> tuple[int, str, str] | None:
+    """One-shot stdio spawn body of :func:`maybe_run_via_resident_worker`.
+
+    ``best_effort`` (socket route configured) converts an
+    unavailable warm module into a quiet cold fallback instead of
+    a fail-closed refusal; spawn-argv misconfiguration still
+    raises :class:`AdapterError` for the caller to degrade.
+    """
     try:
         import testsuite_warm_worker as _warm
     except ImportError as error:
+        if best_effort:
+            _emit_daemon_fallback_diag(
+                clean,
+                'ghc-testsuite compiler adapter: resident worker '
+                'one-shot fallback unavailable; falling back to the '
+                'cold compile (%s)' % (error,))
+            return None
         raise AdapterError(
             'resident worker requested but testsuite_warm_worker is '
             'unavailable: %s' % (error,)) from error
