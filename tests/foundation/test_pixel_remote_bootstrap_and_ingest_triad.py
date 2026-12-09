@@ -724,6 +724,95 @@ class IngestPositiveTest(IngestBase):
                                    "failed": 2, "unexpected_pass": 1,
                                    "skipped": 1, "expected": 1})
 
+    def test_regression_pixel_auto_ingest_forwards_sibling_summary_txt(self) -> None:
+        """Regression (cockpit feedback 2026-12-09): sibling summary.txt next
+        to junit.xml must be fetched and passed via --runtests-summary."""
+        summary_src = self.junit.parent / "summary.txt"
+        summary_src.write_text(
+            "SUMMARY for test run started at Tue Dec  8 14:36:19 2026\n"
+            "4:10:00 spent to go through\n"
+            "   10835 total tests\n",
+            encoding="utf-8",
+        )
+        seen = []
+
+        def fake_run(argv, **kwargs):
+            seen.append(list(argv))
+            return self.ok_run()
+
+        code, _out, _err, _ = self.run_main(
+            ["--host", "local", "--remote-junit", str(self.junit),
+             "--variant", "temurin-jar", "--way", "normal",
+             "--local-dir", str(self.local_dir),
+             "--skip-dashboard-refresh"],
+            run_side_effect=fake_run,
+        )
+        self.assertEqual(code, 0)
+        ingest_cmd = next(c for c in seen if "ingest" in c)
+        self.assertIn("--runtests-summary", ingest_cmd)
+        idx = ingest_cmd.index("--runtests-summary")
+        self.assertEqual(ingest_cmd[idx + 1], str(self.local_dir / "summary.txt"))
+        self.assertIn("SUMMARY for test run",
+                      (self.local_dir / "summary.txt").read_text(encoding="utf-8"))
+
+    def test_positive_matrix_ingest_auto_discovers_sibling_summary_txt(self) -> None:
+        """Positive (+): testsuite_pixel_matrix.build_store auto-discovers
+        sibling summary.txt when --runtests-summary is omitted."""
+        from scripts import testsuite_pixel_matrix as tpm
+
+        work = self.tmp / "auto-disc"
+        work.mkdir()
+        junit = work / "junit.xml"
+        junit.write_text(SAMPLE_JUNIT, encoding="utf-8")
+        (work / "summary.txt").write_text(
+            "SUMMARY for test run started at Tue Dec  8 14:36:19 2026\n"
+            "1:00:00 spent to go through\n"
+            "       7 total tests\n",
+            encoding="utf-8",
+        )
+        cat = work / "catalog.json"
+        cat.write_text(
+            json.dumps({
+                "schema": tpm.SCHEMA,
+                "tests": [{"id": f"s/t{i}", "n": f"t{i}", "s": "s"}
+                          for i in range(1, 8)],
+            }),
+            encoding="utf-8",
+        )
+        store = tpm.build_runs(
+            str(cat),
+            runtests_junit=str(junit),
+            runtests_summary=None,
+            target="temurin-jar",
+            way="normal",
+            commit="deadbeef9",
+        )
+        self.assertEqual(len(store["runs"]), 1)
+        self.assertIn("SUMMARY for test run started at Tue Dec  8 14:36:19 2026",
+                      store["runs"][0].get("summary_text", ""))
+
+    def test_negative_pixel_auto_ingest_succeeds_without_summary_txt(self) -> None:
+        """Negative (-): absent or empty sibling summary.txt never fails
+        ingest and omits --runtests-summary."""
+        summary_src = self.junit.parent / "summary.txt"
+        summary_src.write_text("", encoding="utf-8")
+        seen = []
+
+        def fake_run(argv, **kwargs):
+            seen.append(list(argv))
+            return self.ok_run()
+
+        code, _out, _err, _ = self.run_main(
+            ["--host", "local", "--remote-junit", str(self.junit),
+             "--variant", "temurin-jar", "--way", "normal",
+             "--local-dir", str(self.local_dir),
+             "--skip-dashboard-refresh"],
+            run_side_effect=fake_run,
+        )
+        self.assertEqual(code, 0)
+        ingest_cmd = next(c for c in seen if "ingest" in c)
+        self.assertNotIn("--runtests-summary", ingest_cmd)
+
     def test_local_ingest_emits_json_plus_three_lines(self) -> None:
         seen = []
 

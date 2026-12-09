@@ -2180,8 +2180,13 @@ def build_runs(catalog_path, ledger_path=None, campaign_path=None,
     if runtests_junit is not None or runtests_summary is not None:
         if runtests_junit is None:
             raise ValueError("--runtests-summary requires --from-runtests")
+        effective_summary = runtests_summary
+        if effective_summary is None:
+            sibling = Path(runtests_junit).parent / "summary.txt"
+            if sibling.is_file() and sibling.stat().st_size > 0:
+                effective_summary = str(sibling)
         runs.extend(ingest_runtests(runtests_junit, by_id,
-                                    summary_path=runtests_summary,
+                                    summary_path=effective_summary,
                                     target=target, way=way,
                                     commit=commit or "UNKNOWN",
                                     source_way=source_way))

@@ -227,6 +227,47 @@ def fetch_junit(host: str, remote_junit: str, dest: Path) -> None:
         fail("rsync pull from %s failed: %s" % (host, tail_text))
 
 
+def _sibling_summary_path(remote_junit: str) -> str:
+    """Return sibling ``summary.txt`` path next to *remote_junit*."""
+    parent = os.path.dirname(remote_junit)
+    return os.path.join(parent, "summary.txt") if parent else "summary.txt"
+
+
+def fetch_summary_optional(host: str, remote_junit: str, dest: Path) -> bool:
+    """Best-effort pull of sibling ``summary.txt`` next to *remote_junit*.
+
+    Returns ``True`` iff *dest* was populated with non-empty content.
+    Missing remote ``summary.txt`` never fails ingest, so legacy runs
+    without a summary file remain ingestible.
+    """
+    remote_summary = _sibling_summary_path(remote_junit)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        try:
+            dest.unlink()
+        except OSError:
+            pass
+    if host == "local":
+        src = Path(remote_summary)
+        if not src.is_file() or src.stat().st_size == 0:
+            return False
+        shutil.copyfile(str(src), str(dest))
+        return dest.is_file() and dest.stat().st_size > 0
+    if not REMOTE_SSH.is_file():
+        return False
+    argv = [sys.executable, str(REMOTE_SSH),
+            "--timeout", str(FETCH_TIMEOUT_S),
+            "--rsync", "-az",
+            host + ":" + remote_summary, str(dest)]
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True,
+                              timeout=FETCH_TIMEOUT_S + 60)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    return (proc.returncode == 0 and dest.is_file()
+            and dest.stat().st_size > 0)
+
+
 def summarize_junit(path: Path, way: Optional[str] = None) -> Dict[str, int]:
     """Validate *path* fail-closed and tally testcase outcomes.
 
@@ -425,6 +466,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         if store.is_file() else None
 
     fetch_junit(args.host, args.remote_junit, dest)
+    summary_dest = local_dir / "summary.txt"
+    if fetch_summary_optional(args.host, args.remote_junit, summary_dest):
+        ingest_argv += ["--runtests-summary", str(summary_dest)]
     try:
         tallies = summarize_junit(dest, source_way)
     except ValueError as exc:
