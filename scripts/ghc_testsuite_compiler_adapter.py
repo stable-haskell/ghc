@@ -854,6 +854,30 @@ _W263_DISCOVERABLE_BOOT_PACKAGES = frozenset({
 _DISCOVERABLE_BOOT_PACKAGES = frozenset(
     _DISCOVERABLE_BOOT_PACKAGES | _W263_DISCOVERABLE_BOOT_PACKAGES)
 
+# Note [W266 adapter parity with JarMain.bootPackages]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Live 3-Mac temurin-jar/normal shards (16400df9c) still refused
+# ``directory`` / ``exceptions`` / ``parsec`` / ``transformers``
+# unevidenced -- the w262 discoverable units rode only with
+# package-db evidence, and the refusal message listed them as
+# riding. The native CLI's exact-match ``bootPackages`` already
+# admits the full GHC 9.14 boot set unevidenced, so demand and
+# supply disagreed on this seam. All of ``_W266_BOOT_PACKAGES``
+# (JarMain's 26, ``template-haskell`` being its ``blessedPackage``,
+# plus ``jvm-boot``) now ride unevidenced in both ``-package``
+# spellings; the evidence/discoverable constants above are
+# unchanged for staging. Admission stays exact bare-unit matching:
+# versioned forms (``ghc-9.14``, ``containers-0.8``) are not units
+# and refuse, as do unknown/empty values; ``-package-id`` /
+# ``-package-db`` / ``-hide-package`` stay refused fail-closed.
+_W266_BOOT_PACKAGES = frozenset({
+    "jvm-boot", "template-haskell", "bytestring", "ghc-prim", "ghc",
+    "ghc-bignum", "stm", "containers", "array", "binary", "deepseq",
+    "directory", "exceptions", "filepath", "ghc-boot", "ghc-boot-th",
+    "ghc-heap", "ghc-internal", "mtl", "parsec", "pretty", "process",
+    "text", "time", "transformers", "unix", "base",
+})
+
 # Output-normalization spellings the cluster's ``compile`` goldens are
 # recorded under: ``-dsuppress-uniques`` (74 ``th/`` + 8
 # ``deriving/should_compile`` members), ``-dsuppress-idinfo`` /
@@ -2069,9 +2093,7 @@ def _split_package_value(value: str, installed: object = None) -> tuple[str, str
     head, tail = prefix.group(0), value[prefix.end():]
     if tail and _PACKAGE_SUFFIX_RE.fullmatch(tail) is None:
         raise AdapterError(f'unsupported -package value {value!r}')
-    if head not in _BLESSED_PACKAGES \
-            and not pkg_compat.is_pinned_package(head) \
-            and head not in _W261_BOOT_PACKAGES \
+    if head not in _W266_BOOT_PACKAGES \
             and head not in _evidence_package_units(installed):
         raise AdapterError(f'unsupported -package value {value!r}')
     return head, tail
@@ -2904,7 +2926,7 @@ def compile_arguments(argv: list[str],
                     % (argv[index] if index < len(argv) else None,
                        ', '.join('-package ' + unit
                                  for unit in sorted(
-                                     _DISCOVERABLE_BOOT_PACKAGES))))
+                                     _W266_BOOT_PACKAGES))))
             forwarded.extend([arg, argv[index]])
         elif arg.startswith("-package="):
             # The ``=``-joined spelling rides whole under the same
@@ -2920,7 +2942,7 @@ def compile_arguments(argv: list[str],
                     'unsupported -package= value %r; only %s ride'
                     % (payload, ', '.join('-package=' + unit
                                           for unit in sorted(
-                                              _DISCOVERABLE_BOOT_PACKAGES))))
+                                              _W266_BOOT_PACKAGES))))
             forwarded.append(arg)  # exact value spelling; real GHC validates
         elif arg == "-working-dir":
             # Note [Adapter working-directory value flag]
