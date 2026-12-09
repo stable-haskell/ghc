@@ -39,6 +39,16 @@ module GHC.Driver.UnifiedPkgDb
   , validateEpoch
   , topoSortUnits
   , resolveAndValidate
+  , parsePackageDb
+  , resolveUnitClosure
+  , resolveClosureAndValidate
+  , topoOrderedModules
+  , LinkPlan (..)
+  , emptyLinkPlan
+  , parseLinkArgs
+  , renderLinkPlan
+  , linkPlanForUnits
+  , expandPkgRoot
   ) where
 
 import Data.Bits (complement, shiftL, shiftR, xor, (.&.), (.|.))
@@ -75,6 +85,7 @@ data PkgDbError
   | DbCycle [String]
   | DbDuplicateUnitId String
   | DbEpoch EpochError
+  | DbBadLinkArg String
   deriving (Eq, Show)
 
 -- | Render a 'PkgDbError' for diagnostics (never on stdout).
@@ -89,6 +100,7 @@ renderPkgDbError err = case err of
   DbCycle uids -> "cyclic unit dependencies: " ++ intercalate " " uids
   DbDuplicateUnitId uid -> "duplicate unit id: " ++ uid
   DbEpoch e -> renderEpochError e
+  DbBadLinkArg tok -> "bad link argument: " ++ tok
 
 -- | Epoch validation failures (see Note [PkgDb epoch binding]).
 data EpochError
@@ -331,6 +343,10 @@ data PkgUnit = PkgUnit
   , unitDepends :: [String]
   , unitExposed :: Bool
   , unitModules :: [String]
+  , unitLibraryDirs :: [String]
+  , unitHsLibraries :: [String]
+  , unitExtraLibraries :: [String]
+  , unitFrameworks :: [String]
   } deriving (Eq, Show)
 
 -- | Canonical rendering of a 'PkgUnit' (fixed field order; see the
@@ -343,6 +359,10 @@ renderConf unit = unlines
   , "depends: " ++ unwords (unitDepends unit)
   , "exposed: " ++ (if unitExposed unit then "True" else "False")
   , "exposed-modules: " ++ unwords (unitModules unit)
+  , "library-dirs: " ++ unwords (unitLibraryDirs unit)
+  , "hs-libraries: " ++ unwords (unitHsLibraries unit)
+  , "extra-libraries: " ++ unwords (unitExtraLibraries unit)
+  , "frameworks: " ++ unwords (unitFrameworks unit)
   ]
 
 -- | Parse one @.conf@ unit entry.  Blank lines are ignored; every
@@ -358,7 +378,11 @@ parseConf input = do
   uid <- requireToken "id" fields
   depends <- optionalWords "depends" fields
   exposed <- parseExposed fields
-  modules_ <- optionalWords "exposed-modules" fields
+  modules_ <- optionalModules fields
+  libDirs <- optionalWords "library-dirs" fields
+  hsLibs <- optionalWords "hs-libraries" fields
+  extraLibs <- optionalWords "extra-libraries" fields
+  frameworks_ <- optionalWords "frameworks" fields
   return
     (PkgUnit
       { unitName = name
@@ -367,22 +391,44 @@ parseConf input = do
       , unitDepends = depends
       , unitExposed = exposed
       , unitModules = modules_
+      , unitLibraryDirs = libDirs
+      , unitHsLibraries = hsLibs
+      , unitExtraLibraries = extraLibs
+      , unitFrameworks = frameworks_
       })
 
 -- | Collect @key: value@ fields, rejecting malformed lines and
--- duplicate keys.
+-- duplicate keys.  Real boot @.conf@ files wrap long values onto
+-- indented continuation lines: a line beginning with a space or tab
+-- extends the previous field (joined with one space), and a
+-- continuation before any field fails closed.  Blank lines are
+-- ignored, so continuations after a blank line still extend the
+-- last field, matching the wrapped descriptions in boot files.
 collectFields :: [String] -> Either PkgDbError [(String, String)]
 collectFields rawLines = go (filter (not . null . trim) rawLines) []
   where
     go :: [String] -> [(String, String)] -> Either PkgDbError [(String, String)]
     go [] acc = Right (reverse acc)
-    go (ln : rest) acc = case splitField ln of
-      Nothing -> Left (DbParseError ("bad conf line: " ++ ln))
-      Just (k, v)
-        | null k -> Left (DbParseError ("empty conf key: " ++ ln))
-        | k `elem` map fst acc ->
-            Left (DbParseError ("duplicate conf key: " ++ k))
-        | otherwise -> go rest ((k, v) : acc)
+    go (ln : rest) acc
+      | isIndented ln = case acc of
+          [] -> Left
+            (DbParseError ("continuation without field: " ++ trim ln))
+          ((k, v) : acc') ->
+            go rest ((k, appendValue v (trim ln)) : acc')
+      | otherwise = case splitField ln of
+          Nothing -> Left (DbParseError ("bad conf line: " ++ ln))
+          Just (k, v)
+            | null k -> Left (DbParseError ("empty conf key: " ++ ln))
+            | k `elem` map fst acc ->
+                Left (DbParseError ("duplicate conf key: " ++ k))
+            | otherwise -> go rest ((k, v) : acc)
+    isIndented :: String -> Bool
+    isIndented ln = case ln of
+      (c : _) -> c == ' ' || c == '\t'
+      [] -> False
+    appendValue :: String -> String -> String
+    appendValue [] cont = cont
+    appendValue value cont = value ++ " " ++ cont
 
 -- | Split a @key: value@ line on the first colon; the value is
 -- trimmed, and may be empty.
@@ -391,21 +437,85 @@ splitField line = case break (== ':') line of
   (_, []) -> Nothing
   (k, _ : v) -> Just (trim k, trim v)
 
--- | Require a non-empty single-token field.
+-- | Require a non-empty single-token field.  A value wrapped in
+-- double quotes (as boot files emit for paths) is unquoted first.
 requireToken :: String -> [(String, String)] -> Either PkgDbError String
 requireToken key fields = case lookup key fields of
   Nothing -> Left (DbParseError ("missing conf key: " ++ key))
-  Just v
-    | isToken v -> Right v
-    | otherwise -> Left (DbParseError ("bad conf value for " ++ key ++ ": " ++ v))
+  Just raw ->
+    let v = unquote raw
+    in if isToken v
+         then Right v
+         else Left (DbParseError ("bad conf value for " ++ key ++ ": " ++ raw))
 
--- | Optional space-separated token list (missing key means @[]@).
+-- | Strip one layer of surrounding double quotes, if present.
+unquote :: String -> String
+unquote value = case value of
+  ('"' : rest)
+    | not (null rest) && last rest == '"' -> init rest
+  _other -> value
+
+-- | Optional whitespace-separated token list (missing key means
+-- @[]@).  Tokens may be double-quoted; every token must be a single
+-- whitespace-free token or parsing fails closed.
 optionalWords :: String -> [(String, String)] -> Either PkgDbError [String]
 optionalWords key fields = case lookup key fields of
   Nothing -> Right []
-  Just v
-    | all isToken (words v) -> Right (words v)
-    | otherwise -> Left (DbParseError ("bad conf value for " ++ key ++ ": " ++ v))
+  Just v ->
+    let toks = splitConfWords False v
+    in if all isToken toks
+         then Right toks
+         else Left (DbParseError ("bad conf value for " ++ key ++ ": " ++ v))
+
+-- | Optional @exposed-modules@ list: comma- and whitespace-separated
+-- module names as boot files emit them, including re-export entries
+-- of the form @Module from unit-id:Module@, which contribute the
+-- re-exported name.  A dangling @from@ fails closed.
+optionalModules :: [(String, String)] -> Either PkgDbError [String]
+optionalModules fields = case lookup "exposed-modules" fields of
+  Nothing -> Right []
+  Just v -> resolveFrom v (splitConfWords True v)
+  where
+    resolveFrom :: String -> [String] -> Either PkgDbError [String]
+    resolveFrom value toks = case toks of
+      [] -> Right []
+      ("from" : _rest) ->
+        Left (DbParseError ("bad exposed-modules value: " ++ value))
+      (tok : "from" : _reexport : rest)
+        | isToken tok -> (tok :) <$> resolveFrom value rest
+      (_tok : "from" : []) ->
+        Left (DbParseError ("bad exposed-modules value: " ++ value))
+      (tok : rest)
+        | isToken tok -> (tok :) <$> resolveFrom value rest
+        | otherwise ->
+            Left (DbParseError ("bad exposed-modules value: " ++ value))
+
+-- | Split a conf value into tokens on whitespace (and, when the
+-- flag is set, commas), honouring double quotes: quoted text forms
+-- one token with the quotes removed.  Empty tokens are dropped.
+splitConfWords :: Bool -> String -> [String]
+splitConfWords splitCommas = go False [] []
+  where
+    go :: Bool -> String -> [String] -> String -> [String]
+    go _inQuote cur acc [] = reverse (pushConfToken cur acc)
+    go inQuote cur acc (c : rest)
+      | c == '"' = go (not inQuote) cur acc rest
+      | not inQuote && isConfSeparator splitCommas c =
+          go inQuote [] (pushConfToken cur acc) rest
+      | otherwise = go inQuote (c : cur) acc rest
+
+-- | Separator predicate for 'splitConfWords'.
+isConfSeparator :: Bool -> Char -> Bool
+isConfSeparator splitCommas sep =
+  sep == ' ' || sep == '\t' || sep == '\r'
+    || (splitCommas && sep == ',')
+
+-- | Push the reversed current token onto the accumulator, dropping
+-- empty tokens.
+pushConfToken :: String -> [String] -> [String]
+pushConfToken curRev acc = case reverse curRev of
+  [] -> acc
+  tok -> tok : acc
 
 -- | Parse the @exposed@ field (missing means exposed).
 parseExposed :: [(String, String)] -> Either PkgDbError Bool
@@ -652,3 +762,296 @@ resolveAndValidate epoch presenter args units = do
   ordered <- topoSortUnits units
   flags <- parsePkgArgs args
   resolveVisibility flags ordered
+
+-- ---------------------------------------------------------------------------
+-- Boot package-db sets, unit closure, and module order
+-- ---------------------------------------------------------------------------
+
+-- Note [PkgDb boot sets and closure]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A boot @package.conf.d@ directory is a set of single-unit @.conf@
+-- files.  'parsePackageDb' parses the concatenated form used by
+-- loaders that read a whole directory at once: entries separated by
+-- a line containing only @---@, each entry parsed by 'parseConf',
+-- duplicate unit ids refused.  Input order is preserved (directory
+-- readers sort file names before concatenating, so results are
+-- deterministic).
+--
+-- 'resolveUnitClosure' is the linking view of visibility: the units
+-- named by the flags (or every exposed unit by default) plus their
+-- full transitive @depends@ closure, including hidden dependencies
+-- such as the RTS unit, ordered dependencies-first by
+-- 'topoSortUnits'.  A dependency on a unit absent from the db is
+-- 'DbDanglingDep' and closes the whole query: no partial closure is
+-- ever returned.  'resolveAndValidate' keeps its visibility-only
+-- meaning; 'resolveClosureAndValidate' adds the closure under the
+-- same INV-COMP-008 epoch gate.  See Note [PkgDb epoch binding].
+-- See Note [PkgDb link plan].
+
+-- | Parse a concatenated boot package-db text (entries separated by
+-- @---@ lines) into units in input order, refusing malformed entries
+-- and duplicate unit ids.  An empty text parses to an empty db.
+parsePackageDb :: String -> Either PkgDbError [PkgUnit]
+parsePackageDb input = do
+  units <- mapM parseConf (splitConfChunks (lines input))
+  checkDuplicateUnitIds units
+  return units
+
+-- | Split concatenated conf text on @---@ separator lines, dropping
+-- chunks with no non-blank lines.
+splitConfChunks :: [String] -> [String]
+splitConfChunks rawLines = map unlines (filter (any (not . null . trim)) chunks)
+  where
+    chunks = go rawLines
+    go :: [String] -> [[String]]
+    go [] = [[]]
+    go (ln : rest)
+      | trim ln == "---" = [] : go rest
+      | otherwise = case go rest of
+          (chunk : more) -> (ln : chunk) : more
+          [] -> [[ln]]
+
+-- | Refuse a unit list carrying the same unit id twice.
+checkDuplicateUnitIds :: [PkgUnit] -> Either PkgDbError ()
+checkDuplicateUnitIds units = go (sort (map unitId units))
+  where
+    go :: [String] -> Either PkgDbError ()
+    go ids = case ids of
+      (a : b : rest)
+        | a == b -> Left (DbDuplicateUnitId a)
+        | otherwise -> go (b : rest)
+      _ -> Right ()
+
+-- | Resolve the transitive unit closure named by the flags (see
+-- Note [PkgDb boot sets and closure]): named or exposed units plus
+-- every transitive dependency, dependencies first.  Unknown
+-- packages\/ids, dangling dependencies, duplicates, and cycles all
+-- fail closed with no partial unit list.
+-- See Note [PkgDb boot sets and closure].
+resolveUnitClosure :: [PkgFlag] -> [PkgUnit] -> Either PkgDbError [PkgUnit]
+resolveUnitClosure flags units = do
+  visible <- resolveVisibility flags units
+  closure <- collectClosure units visible
+  topoSortUnits closure
+
+-- | Collect roots plus their transitive dependencies from the db.
+collectClosure :: [PkgUnit] -> [PkgUnit] -> Either PkgDbError [PkgUnit]
+collectClosure units roots = go [] (map unitId roots)
+  where
+    go :: [PkgUnit] -> [String] -> Either PkgDbError [PkgUnit]
+    go acc todo = case todo of
+      [] -> Right acc
+      (uid : rest)
+        | uid `elem` map unitId acc -> go acc rest
+        | otherwise -> case filter (matchesId uid) units of
+            [] -> Left (DbUnknownUnitId uid)
+            (unit : _) -> case filter (not . knownId) (unitDepends unit) of
+              (dep : _) -> Left (DbDanglingDep uid dep)
+              [] -> go (unit : acc) (unitDepends unit ++ rest)
+    matchesId :: String -> PkgUnit -> Bool
+    matchesId uid unit = unitId unit == uid
+    knownId :: String -> Bool
+    knownId dep = dep `elem` map unitId units
+
+-- | Flatten exposed modules in topological unit order: dependencies
+-- before dependents, each unit's modules in declared order.  This
+-- is the multi-module order a frontend walks when it loads units
+-- stub-first.  Dangling dependencies, duplicates, and cycles fail
+-- closed via 'topoSortUnits'.
+-- See Note [PkgDb boot sets and closure].
+topoOrderedModules :: [PkgUnit] -> Either PkgDbError [(String, String)]
+topoOrderedModules units = do
+  ordered <- topoSortUnits units
+  return [(unitId unit, modu) | unit <- ordered, modu <- unitModules unit]
+
+-- | The INV-COMP-008 closure gate: validate the presenting epoch,
+-- then resolve the transitive unit closure dependencies-first.  Any
+-- failure closes the whole query with no partial unit list.
+-- See Note [PkgDb boot sets and closure].
+-- See Note [PkgDb epoch binding].
+resolveClosureAndValidate
+  :: PkgEpoch -> String -> [String] -> [PkgUnit] -> Either PkgDbError [PkgUnit]
+resolveClosureAndValidate epoch presenter args units = do
+  case validateEpoch epoch presenter of
+    Left e -> Left (DbEpoch e)
+    Right () -> Right ()
+  flags <- parsePkgArgs args
+  resolveUnitClosure flags units
+
+-- ---------------------------------------------------------------------------
+-- C FFI link plans
+-- ---------------------------------------------------------------------------
+
+-- Note [PkgDb link plan]
+-- ~~~~~~~~~~~~~~~~~~~~~~
+-- 'parseLinkArgs' extracts the link-relevant slice of a C FFI command
+-- line into a 'LinkPlan': object and archive operands, @-L@ library
+-- search dirs (joined or separate), @-l@ libraries (joined, separate,
+-- and the @-l:name@ exact-archive form), @-framework@ names, and
+-- verbatim @-Wl,@ operands.  Anything else -- a dangling @-L@\/@-l@\/
+-- @-framework@, an operand beginning with @-@, an unknown flag, or a
+-- bare operand that is not an object\/archive file -- fails closed
+-- with 'DbBadLinkArg' so a malformed link line can never silently
+-- drop a library.  Object operands are recognised by extension
+-- (@.o@, @.a@, @.so@, @.dylib@, @.obj@, @.lo@).
+--
+-- 'linkPlanForUnits' merges a resolved unit closure into a plan for
+-- static linking: unit @library-dirs@ (with @${pkgroot}@ expanded
+-- against the caller's root) join the search path, then libraries
+-- render dependents-first (reverse topological order, the order a
+-- static linker must see archives) as @hs-libraries@, the explicit
+-- plan libraries in their given order, and @extra-libraries@.
+-- 'renderLinkPlan' emits the canonical argv: objects, @-L@ dirs,
+-- @-l@ libs, frameworks, then other operands.  See
+-- Note [PkgDb boot sets and closure].
+
+-- | A C FFI link plan extracted from command-line operands and\/or
+-- package units (see Note [PkgDb link plan]).
+data LinkPlan = LinkPlan
+  { planObjects :: [String]
+  , planLibDirs :: [String]
+  , planLibs :: [String]
+  , planFrameworks :: [String]
+  , planOther :: [String]
+  } deriving (Eq, Show)
+
+-- | The empty link plan.
+emptyLinkPlan :: LinkPlan
+emptyLinkPlan = LinkPlan [] [] [] [] []
+
+-- | Extract a 'LinkPlan' from C FFI link operands, fail-closed on
+-- any malformed or unrecognised operand.
+-- See Note [PkgDb link plan].
+parseLinkArgs :: [String] -> Either PkgDbError LinkPlan
+parseLinkArgs = go emptyLinkPlan
+  where
+    go :: LinkPlan -> [String] -> Either PkgDbError LinkPlan
+    go plan toks = case toks of
+      [] -> Right plan
+      ("-L" : rest) -> case rest of
+        (dir : rest')
+          | validOperand dir -> go (addLibDir plan dir) rest'
+        _other -> Left (DbBadLinkArg "-L")
+      ("-l" : rest) -> case rest of
+        (lib : rest')
+          | validLibName lib -> go (addLib plan lib) rest'
+        _other -> Left (DbBadLinkArg "-l")
+      ("-framework" : rest) -> case rest of
+        (name : rest')
+          | validOperand name -> go (addFramework plan name) rest'
+        _other -> Left (DbBadLinkArg "-framework")
+      (tok : rest)
+        | "-framework" `isPrefixOf` tok ->
+            let name = drop 10 tok
+            in if validOperand name
+                 then go (addFramework plan name) rest
+                 else Left (DbBadLinkArg tok)
+        | "-L" `isPrefixOf` tok ->
+            let dir = drop 2 tok
+            in if validOperand dir
+                 then go (addLibDir plan dir) rest
+                 else Left (DbBadLinkArg tok)
+        | "-l" `isPrefixOf` tok ->
+            let lib = drop 2 tok
+            in if validLibName lib
+                 then go (addLib plan lib) rest
+                 else Left (DbBadLinkArg tok)
+        | "-Wl," `isPrefixOf` tok && isToken tok ->
+            go (addOther plan tok) rest
+        | isObjectToken tok -> go (addObject plan tok) rest
+        | otherwise -> Left (DbBadLinkArg tok)
+    addObject :: LinkPlan -> String -> LinkPlan
+    addObject plan tok =
+      plan { planObjects = planObjects plan ++ [tok] }
+    addLibDir :: LinkPlan -> String -> LinkPlan
+    addLibDir plan dir =
+      plan { planLibDirs = planLibDirs plan ++ [dir] }
+    addLib :: LinkPlan -> String -> LinkPlan
+    addLib plan lib = plan { planLibs = planLibs plan ++ [lib] }
+    addFramework :: LinkPlan -> String -> LinkPlan
+    addFramework plan name =
+      plan { planFrameworks = planFrameworks plan ++ [name] }
+    addOther :: LinkPlan -> String -> LinkPlan
+    addOther plan tok = plan { planOther = planOther plan ++ [tok] }
+
+-- | A usable link operand: a non-empty single token not beginning
+-- with @-@ (a following flag can never be swallowed as an operand).
+validOperand :: String -> Bool
+validOperand tok = isToken tok && not ("-" `isPrefixOf` tok)
+
+-- | A usable library name: a valid operand, or the exact-archive
+-- form @:name@ with a non-empty name.
+validLibName :: String -> Bool
+validLibName lib = case lib of
+  (':' : rest) -> isToken rest
+  _other -> validOperand lib
+
+-- | True for object\/archive operands recognised by extension.
+isObjectToken :: String -> Bool
+isObjectToken tok =
+  isToken tok && not ("-" `isPrefixOf` tok) && any (`isSuffixOf` tok) extensions
+  where
+    extensions = [".o", ".a", ".so", ".dylib", ".obj", ".lo"]
+    isSuffixOf :: String -> String -> Bool
+    isSuffixOf suffix word =
+      drop (length word - length suffix) word == suffix
+      && length suffix <= length word
+
+-- | Deduplicate a token list preserving first occurrence order.
+dedupPreserve :: [String] -> [String]
+dedupPreserve = go []
+  where
+    go :: [String] -> [String] -> [String]
+    go _seen [] = []
+    go seen (tok : rest)
+      | tok `elem` seen = go seen rest
+      | otherwise = tok : go (tok : seen) rest
+
+-- | Expand every @${pkgroot}@ placeholder in a path template
+-- against the given package root (boot files spell install-relative
+-- dirs this way).
+expandPkgRoot :: String -> String -> String
+expandPkgRoot root template = go template
+  where
+    placeholder = "${pkgroot}"
+    go :: String -> String
+    go [] = []
+    go rest@(c : cs)
+      | placeholder `isPrefixOf` rest =
+          root ++ go (drop (length placeholder) rest)
+      | otherwise = c : go cs
+
+-- | Merge a resolved unit closure into a link plan (see
+-- Note [PkgDb link plan]): expanded unit library dirs join the
+-- search path, and unit Haskell\/extra libraries render
+-- dependents-first around the plan's explicit libraries.
+-- See Note [PkgDb link plan].
+linkPlanForUnits :: String -> [PkgUnit] -> LinkPlan -> LinkPlan
+linkPlanForUnits pkgroot closure plan = LinkPlan
+  { planObjects = planObjects plan
+  , planLibDirs =
+      dedupPreserve
+        (planLibDirs plan
+          ++ map (expandPkgRoot pkgroot)
+               (concatMap unitLibraryDirs closure))
+  , planLibs =
+      concatMap unitHsLibraries (reverse closure)
+        ++ planLibs plan
+        ++ concatMap unitExtraLibraries (reverse closure)
+  , planFrameworks =
+      dedupPreserve
+        (planFrameworks plan
+          ++ concatMap unitFrameworks (reverse closure))
+  , planOther = planOther plan
+  }
+
+-- | Render a link plan as canonical argv: objects, @-L@ dirs,
+-- @-l@ libs, @-framework@ pairs, then other operands verbatim.
+-- See Note [PkgDb link plan].
+renderLinkPlan :: LinkPlan -> [String]
+renderLinkPlan plan =
+  planObjects plan
+    ++ map ("-L" ++) (planLibDirs plan)
+    ++ map ("-l" ++) (planLibs plan)
+    ++ concatMap (\name -> ["-framework", name]) (planFrameworks plan)
+    ++ planOther plan

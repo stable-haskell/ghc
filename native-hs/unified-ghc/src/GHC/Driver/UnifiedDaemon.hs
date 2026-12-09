@@ -50,11 +50,17 @@ module GHC.Driver.UnifiedDaemon
   , classifyDaemonExt
   , handleSupervisorEpoch
   , checkRequestEpoch
+  , WorkerBinding (..)
+  , WorkerEpochError (..)
+  , renderWorkerEpochError
+  , mkWorkerBinding
+  , validateWorkerBinding
+  , validateWorkerPool
   ) where
 
 import Data.Bits ((.&.), shiftR, xor)
 import Data.Char (intToDigit, isHexDigit, isSpace)
-import Data.List (isPrefixOf)
+import Data.List (isPrefixOf, sort)
 import qualified Data.List as List (foldl')
 import Data.Word (Word64)
 
@@ -360,3 +366,99 @@ readEpochQuoted text =
     scan ('\\' : []) _acc = Nothing
     scan ('"' : _cs) acc = Just (reverse acc)
     scan (c : cs) acc = scan cs (c : acc)
+
+-- Note [Worker epoch binding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Resident worker processes join the daemon under the same
+-- INV-COMP-008 epoch as their supervisor: a 'WorkerBinding' pairs a
+-- worker id with the fingerprint it presents and the worker
+-- generation it was started against.  'validateWorkerBinding'
+-- requires -- in order -- a well-formed fingerprint shape, the
+-- current expected generation, and a byte-exact match with
+-- 'daemonEpochFingerprint' of the active epoch; anything else is a
+-- 'WorkerEpochError'.  'validateWorkerPool' validates every worker
+-- and refuses duplicate worker ids, failing the whole pool closed:
+-- a pool with one stale worker is never partially admitted, so no
+-- stale bytecode or metadata can be served by a surviving worker.
+-- See Note [Daemon epoch binding].
+
+-- | One resident worker's epoch presentation: identity, presenting
+-- fingerprint, and startup generation.
+-- See Note [Worker epoch binding].
+data WorkerBinding = WorkerBinding
+  { workerId :: !String
+  , workerFingerprint :: !String
+  , workerGeneration :: !Int
+  } deriving (Eq, Show)
+
+-- | Why a worker presentation was rejected.
+-- See Note [Worker epoch binding].
+data WorkerEpochError
+  = WorkerMalformed String
+  | WorkerStale String
+  | WorkerDuplicateWorker String
+  | WorkerStaleGeneration String Int Int
+  deriving (Eq, Show)
+
+-- | Render a worker epoch rejection as a @unified-ghc:@ diagnostic.
+-- See Note [Worker epoch binding].
+renderWorkerEpochError :: WorkerEpochError -> String
+renderWorkerEpochError err =
+  case err of
+    WorkerMalformed detail ->
+      "unified-ghc: malformed worker epoch (" ++ detail ++ ")"
+    WorkerStale wid ->
+      "unified-ghc: stale worker epoch for worker " ++ wid ++ "; refusing"
+    WorkerDuplicateWorker wid ->
+      "unified-ghc: duplicate worker " ++ wid ++ "; refusing"
+    WorkerStaleGeneration wid expected got ->
+      "unified-ghc: stale generation for worker " ++ wid
+        ++ " (wants " ++ show expected ++ ", got " ++ show got ++ "); refusing"
+
+-- | Bind a worker presentation, refusing empty or whitespace-bearing
+-- ids, malformed fingerprint shapes, and negative generations.
+-- See Note [Worker epoch binding].
+mkWorkerBinding :: String -> String -> Int -> Either WorkerEpochError WorkerBinding
+mkWorkerBinding wid presenter generation
+  | not validId =
+      Left (WorkerMalformed "worker id is empty or carries whitespace")
+  | not (isWellFormedFingerprint presenter) =
+      Left (WorkerMalformed "fingerprint is not 64 hex characters")
+  | generation < 0 =
+      Left (WorkerMalformed "generation is negative")
+  | otherwise = Right (WorkerBinding wid presenter generation)
+  where
+    validId = not (null wid) && all (not . isSpace) wid
+
+-- | Validate one worker against the expected epoch and generation.
+-- See Note [Worker epoch binding].
+validateWorkerBinding
+  :: DaemonEpoch -> Int -> WorkerBinding -> Either WorkerEpochError ()
+validateWorkerBinding epoch expectedGen binding
+  | not (isWellFormedFingerprint (workerFingerprint binding)) =
+      Left (WorkerMalformed "fingerprint is not 64 hex characters")
+  | workerGeneration binding /= expectedGen =
+      Left
+        (WorkerStaleGeneration
+          (workerId binding) expectedGen (workerGeneration binding))
+  | workerFingerprint binding /= daemonEpochFingerprint epoch =
+      Left (WorkerStale (workerId binding))
+  | otherwise = Right ()
+
+-- | Validate a whole worker pool fail-closed: every worker must
+-- pass 'validateWorkerBinding' and worker ids must be unique.  On
+-- success the pool is returned in its given order.
+-- See Note [Worker epoch binding].
+validateWorkerPool
+  :: DaemonEpoch -> Int -> [WorkerBinding] -> Either WorkerEpochError [WorkerBinding]
+validateWorkerPool epoch expectedGen bindings = do
+  mapM_ (validateWorkerBinding epoch expectedGen) bindings
+  checkDuplicateWorkers (sort (map workerId bindings))
+  return bindings
+  where
+    checkDuplicateWorkers :: [String] -> Either WorkerEpochError ()
+    checkDuplicateWorkers ids = case ids of
+      (a : b : rest)
+        | a == b -> Left (WorkerDuplicateWorker a)
+        | otherwise -> checkDuplicateWorkers (b : rest)
+      _ -> Right ()
