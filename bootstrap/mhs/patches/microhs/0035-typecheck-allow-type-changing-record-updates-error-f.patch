@@ -1,0 +1,92 @@
+From 992a7b4db677eb1f14192f3be28ed469a8af2bf8 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 9 Dec 2026 11:40:14 +0900
+Subject: [PATCH] typecheck: allow type-changing record updates, error for
+ constructors lacking the field
+
+---
+ src/MicroHs/TypeCheck.hs | 11 ++++++++---
+ tests/RecUpdType.hs      | 20 ++++++++++++++++++++
+ tests/RecUpdType.ref     |  3 +++
+ tests/all.tests          |  1 +
+ 4 files changed, 32 insertions(+), 3 deletions(-)
+ create mode 100644 tests/RecUpdType.hs
+ create mode 100644 tests/RecUpdType.ref
+
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index a88a2e77..0032db81 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -4080,7 +4080,11 @@ dsUpdateCase (qi, ddef) e ies = chkUsed . ECase e <$> mapM mkArm cs
+         _                      -> impossiblePP ddef
+     tret = tApps qi (map tVarK vks)
+     cti = [ (qualIdent defMn c, either length length ets + if null ctx then 0 else 1) | Constr _ ctx c _ ets <- cs ]
+-    mkArm (Constr _ _ _ _ (Left _)) = return (x, oneAlt x) where x = EVar $ mkIdentSLoc loc "x"
++    -- A constructor without all the updated fields has no result in the
++    -- updated type (it may differ from the input type), so as in Haskell
++    -- it is a run-time error rather than an identity arm.
++    updErr = eAppI (mkBuiltin loc "error")
++                   (ELit loc (LStr $ "No match in record update: " ++ unwords (map unIdent (nub (map fst ies)))))
+     mkArm (Constr evks ectx c _ ets) = do
+       let qc = qualIdent defMn c
+           fs = either (const []) (map fst) ets
+@@ -4093,9 +4097,10 @@ dsUpdateCase (qi, ddef) e ies = chkUsed . ECase e <$> mapM mkArm cs
+           cty = EForall QExpl vks $ EForall QExpl evks $ addConstraints ectx $ foldr (tArrow . snd) tret ts
+       cty' <- expandSyn cty
+       let qcon = EQVar con cty'
+-          xs = [ EVar $ mkIdentSLoc loc $ "x$" ++ show i | i <- [1..length fs] ]
++          xs = [ EVar $ mkIdentSLoc loc $ "x$" ++ show i | i <- [1..length ts] ]
+           fld x i = fromMaybe x $ lookup i ies
+-      return (eApps qcon xs, oneAlt $ eApps qcon (zipWith fld xs fs))
++          hasAll = all (`elem` fs) (map fst ies)
++      return (eApps qcon xs, oneAlt $ if hasAll then eApps qcon (zipWith fld xs fs) else updErr)
+     chkUsed a = case map fst ies \\ [ f | Constr _ _ _ _ (Right fs) <- cs, (f, _) <- fs ] of
+                   [] -> a
+                   f:_ -> errorMessage loc $ "Unknown field " ++ show f
+diff --git a/tests/RecUpdType.hs b/tests/RecUpdType.hs
+new file mode 100644
+index 00000000..8d2dba2b
+--- /dev/null
++++ b/tests/RecUpdType.hs
+@@ -0,0 +1,20 @@
++module RecUpdType(main) where
++import Control.Exception
++
++-- A record update may change a type parameter; constructors without the
++-- updated field fail at run time (Haskell 2010).
++data R a = R1 { val :: a, tag :: Int }
++         | R2 { tag :: Int }
++         | R3
++
++main :: IO ()
++main = do
++  let r = R1 { val = 'x', tag = 1 }
++      r' = r { val = True }
++  case r' of
++    R1 b t -> print (b, t)
++    _      -> putStrLn "other"
++  print (tag (R2 { tag = 7 }) )
++  -- R3 has no 'val' field, so the update fails at run time.
++  e <- try (evaluate (case (R3 :: R Char) { val = True } of { R3 -> 0; _ -> 1 :: Int }))
++  putStrLn (either (\(ErrorCall _) -> "recUpdError") show e)
+diff --git a/tests/RecUpdType.ref b/tests/RecUpdType.ref
+new file mode 100644
+index 00000000..8e072aa9
+--- /dev/null
++++ b/tests/RecUpdType.ref
+@@ -0,0 +1,3 @@
++(True,1)
++7
++recUpdError
+diff --git a/tests/all.tests b/tests/all.tests
+index 8f92d5b0..388d399c 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -163,3 +163,4 @@ PromTypeable
+ SemiEqns
+ FamBranch
+ FamInj
++RecUpdType
+-- 
+2.54.0
+

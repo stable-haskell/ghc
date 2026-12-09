@@ -30,3 +30,6 @@
 0030-Require-owning-class-instances-for-associated-family.patch	simplify	Require owning class instances for associated family
 0031-typecheck-tolerate-boot-family-reregistration.patch	typecheck	Tolerate identical family re-registration from hs-boot
 0032-typecheck-expand-nested-record-pattern-puns.patch	typecheck	Expand puns and wildcards inside nested record patterns
+0033-typecheck-apply-GADT-branch-facts-before-reducing-fa.patch	typecheck	Apply GADT branch facts before reducing families and accept a definite open-family match
+0034-typecheck-improve-stuck-equalities-through-injectivi.patch	typecheck	Improve stuck equalities through injectivity annotations
+0035-typecheck-allow-type-changing-record-updates-error-f.patch	typecheck	Allow type-changing record updates and error when a constructor lacks the field
