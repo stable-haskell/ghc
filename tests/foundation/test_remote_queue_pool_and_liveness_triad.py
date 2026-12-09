@@ -198,8 +198,10 @@ class TestPoolSelectionTriad(unittest.TestCase):
                                                "P1", 60))
         self.assertTrue(rq._pool_eligible("mac-pool", POOL3))
         self.assertTrue(rq._pool_eligible("any-mac", POOL5))
-        self.assertFalse(rq._pool_eligible("mac-pool",
-                                           "aarch64-darwin-1.lan"))
+        # w254-03: darwin-1 joined MAC_POOL_HOSTS, so the default pool
+        # routes there too (narrow with REMOTE_MAC_POOL to avoid it).
+        self.assertTrue(rq._pool_eligible("mac-pool",
+                                          "aarch64-darwin-1.lan"))
         self.assertFalse(rq._pool_eligible("any", POOL3))
 
     # --- Negative (-) ---
@@ -403,7 +405,9 @@ class TestPixelCompletionTriad(unittest.TestCase):
                 self.assertEqual(rq.cmd_complete(args), 0)
             st = json.loads(sf.read_text(encoding="utf-8"))
             hit = {j["id"]: j for j in st["jobs"]}["job-0403"]
-            self.assertEqual(hit["status"], "done")
+            # w254-03: pixel rc=1 with junit.xml completes explicitly as
+            # done_with_failures (terminal, never a clean done).
+            self.assertEqual(hit["status"], "done_with_failures")
             self.assertEqual(hit["pixel_outcome"],
                              "completed_with_test_failures")
             self.assertEqual(hit["pixel_junit_path"],

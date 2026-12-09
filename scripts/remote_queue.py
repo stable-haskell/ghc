@@ -16,7 +16,7 @@ Schema (``schema_version: 1``)::
     {"schema_version": 1, "updated_at": ..., "jobs": [
       {"id": "job-0001", "label": ..., "cmd": ...,
        "host_affinity": "any|<host>", "priority": "P0|P1|P2",
-       "status": "queued|running|done|failed|cancelled",
+       "status": "queued|running|done|done_with_failures|failed|cancelled",
        "assigned_host": null, "remote_log": null,
        "enqueued_at": ..., "started_at": null, "finished_at": null,
        "rc": null, "timeout_s": 3600}]}
@@ -80,11 +80,17 @@ REMOTE_HOSTS = (
 # Note [x86_64-linux-9 builder wiring]: the Hetzner NixOS builder joins
 # the remote fleet as a directly addressable host (``--host
 # x86_64-linux-9``) and as its own single-host dynamic pool
-# (``--host linux-pool`` / ``--host any-linux``). ``MAC_POOL_HOSTS`` stays
-# strictly the three Darwin builders so a ``mac-pool``/``any-mac`` job can
-# never land on Linux (and ``linux-pool``/``any-linux`` never on a Mac):
-# pool eligibility is resolved per affinity family, never shared.
+# (``--host linux-pool`` / ``--host any-linux``). ``MAC_POOL_HOSTS``
+# stays strictly the Darwin builders so a ``mac-pool``/``any-mac`` job
+# can never land on Linux (and ``linux-pool``/``any-linux`` never on a
+# Mac): pool eligibility is resolved per affinity family, never shared.
+# Note [Fourth Mac joins the pool (w254-03)]: the idle
+# ``aarch64-darwin-1.lan`` builder (95.7 GiB free) joins
+# ``MAC_POOL_HOSTS`` so sharded Pixel campaigns (``--shard k/4``) spread
+# over four Macs. ``MAC_POOL_DEFAULT`` follows the full fleet; narrow it
+# per campaign with ``REMOTE_MAC_POOL`` when a shard must avoid darwin-1.
 MAC_POOL_HOSTS = (
+    "aarch64-darwin-1.lan",
     "aarch64-darwin-3.lan",
     "aarch64-darwin-4.lan",
     "aarch64-darwin-5.lan",
@@ -95,13 +101,14 @@ LINUX_POOL_HOSTS = (
 
 PRIORITIES = ("P0", "P1", "P2")
 PRIORITY_RANK = {"P0": 0, "P1": 1, "P2": 2}
-STATUSES = ("queued", "running", "done", "failed", "cancelled")
-TERMINAL = ("done", "failed", "cancelled")
+STATUSES = ("queued", "running", "done", "done_with_failures", "failed",
+            "cancelled")
+TERMINAL = ("done", "done_with_failures", "failed", "cancelled")
 
 # Note [Dynamic Mac pool (Slice A1)]: jobs enqueued with
 # ``host_affinity`` in ``POOL_ALIASES`` ("mac-pool"/"any-mac") stay queued
 # under that affinity until dispatch resolves them onto a concrete pool
-# host. The default pool is darwin-3/4/5; ``REMOTE_MAC_POOL``
+# host. The default pool is darwin-1/3/4/5; ``REMOTE_MAC_POOL``
 # (comma-separated) overrides it. Dispatch never double-books a host that
 # already runs a job, and every candidate must pass the
 # ``DEFAULT_MIN_FREE_DISK_GB`` free-disk floor.
@@ -126,7 +133,14 @@ REMOTE_PS_MARKERS = ("runtests", "jvm-unknown", "ghc", "java", "make", "nix")
 # Note [Pixel rc=1 auto-ingest (Slice A1)]: a pixel job (label contains
 # "pixel" or ``job["pixel_junit"]`` set) exiting ``rc == 1`` with a produced
 # ``junit.xml`` path is test failures, NOT an infra crash -- outcome
-# ``completed_with_test_failures``, no ``[SENIOR RCA ESCALATION]``.
+# ``completed_with_test_failures`` (job ``status`` ``done_with_failures``),
+# no ``[SENIOR RCA ESCALATION]``.
+# Note [done_with_failures (w254-03)]: Pixel ``rc == 1`` with a produced
+# ``junit.xml`` completes as the explicit terminal state
+# ``done_with_failures`` (a member of ``TERMINAL``, retained by
+# ``_prune_completed`` and counted by ``snapshot``): green ``done`` stays
+# reserved for ``rc == 0``, so viewers never mistake a red pixel run for
+# a clean build. Non-pixel ``rc != 0`` still completes ``failed``.
 PIXEL_JUNIT_JOB_KEYS = ("pixel_junit", "remote_junit", "junit_xml", "junit")
 
 # Note [B3 membership sets]: ``TERMINAL``/``PRIORITIES``/``REMOTE_HOSTS``
@@ -141,7 +155,8 @@ SCHEMA_VERSION = 1
 DEFAULT_STATE_FILE = "/tmp/jvm-ghc-events/remote-queue.json"
 STATE_ENV_VAR = "JVM_GHC_REMOTE_QUEUE_FILE"
 MAX_TIMEOUT_S = 21600
-# Completed (done/failed/cancelled) jobs retained for cockpit history.
+# Completed (done/done_with_failures/failed/cancelled) jobs retained for
+# cockpit history.
 KEEP_COMPLETED = 20
 # Coordinator tmux pane woken when a builder job finishes.
 WAKE_PANE = "jvm-ghc-hydrogen-coordinator"
@@ -516,7 +531,8 @@ def cmd_cancel(args: argparse.Namespace) -> int:
 
 
 def cmd_complete(args: argparse.Namespace) -> int:
-    """Mark a running job done (rc 0) or failed (rc != 0)."""
+    """Mark a running job done (rc 0), done_with_failures (pixel rc 1 with
+    junit.xml), or failed (any other rc != 0)."""
     try:
         rc = int(args.rc)
     except (TypeError, ValueError):
@@ -535,8 +551,9 @@ def cmd_complete(args: argparse.Namespace) -> int:
                              "not running; refusing to complete")
             # Note [Pixel rc=1 completion (Slice A1)]: a pixel job with
             # rc==1 and a produced junit.xml is test failures, not an
-            # infra crash -- record done + pixel_outcome instead of
-            # failed so it never escalates to [SENIOR RCA ESCALATION].
+            # infra crash -- record done_with_failures + pixel_outcome
+            # instead of failed so it never escalates to
+            # [SENIOR RCA ESCALATION] and never reads as a clean done.
             pixel_kind: str | None = None
             pixel_junit_hit: str | None = None
             try:
@@ -550,7 +567,7 @@ def cmd_complete(args: argparse.Namespace) -> int:
             except Exception:
                 pixel_kind = None
             if pixel_kind is not None:
-                job["status"] = "done"
+                job["status"] = "done_with_failures"
                 job["pixel_outcome"] = pixel_kind
                 if pixel_junit_hit:
                     job["pixel_junit_path"] = pixel_junit_hit
@@ -594,8 +611,8 @@ def snapshot(state_file: str | Path | None = None) -> dict:
     except Exception:
         state = _empty_state()
     now = time.time()
-    counts = {"queued": 0, "running": 0, "done": 0, "failed": 0,
-              "cancelled": 0}
+    counts = {"queued": 0, "running": 0, "done": 0,
+              "done_with_failures": 0, "failed": 0, "cancelled": 0}
     queued: list[dict] = []
     running: list[dict] = []
     recent: list[dict] = []

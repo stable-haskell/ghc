@@ -689,6 +689,90 @@ def apply_shard(items, spec):
                          % (spec, len(ordered)))
     return picked
 
+
+# Note [Shard discovery without --only (w254-03)]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``--shard K/N`` without ``--only`` shards the DISCOVERED full test list
+# instead of refusing: every ``*.T`` file under the run's rootdirs is
+# scanned for top-level ``test('NAME', ...)`` declarations, the sorted
+# unique names are sliced by :func:`apply_shard`, and the slice travels
+# as ``--only`` names to the driver (staging later only rewrites
+# rootdir paths, never test names, so pre-staging discovery stays
+# exact).  Comment lines (``# test(...``) never match the anchored
+# pattern; path-like declarations fail closed at ingest validation.
+# An empty discovery (missing tree, no ``*.T`` files) raises
+# ``ValueError`` so the run fails closed instead of running the whole
+# suite on every shard.
+_TEST_DECL_RE = re.compile(r"^\s*test\(\s*['\"]([^'\"]+)['\"]",
+                           re.MULTILINE)
+
+
+def discover_full_test_list(ghc_src, rootdirs=None):
+    """Sorted unique ``test('NAME')`` names under the run's rootdirs.
+
+    ``rootdirs`` defaults to :func:`discover_default_rootdirs`
+    (*ghc_src*).  Unreadable files, non-directories, and path-like
+    declarations are skipped fail-closed (never invent a test name).
+    Raises ``ValueError`` when nothing is discovered.
+    """
+    roots = (list(rootdirs) if rootdirs
+             else discover_default_rootdirs(ghc_src))
+    names: set[str] = set()
+    for root in roots:
+        try:
+            base = Path(root)
+        except (TypeError, ValueError):
+            continue
+        try:
+            is_dir = base.is_dir()
+        except OSError:
+            continue
+        if not is_dir:
+            continue
+        try:
+            t_files = sorted(base.rglob("*.T"))
+        except OSError:
+            continue
+        for t_file in t_files:
+            try:
+                text = t_file.read_text(encoding="utf-8")
+            except (OSError, ValueError, UnicodeDecodeError):
+                continue
+            for match in _TEST_DECL_RE.finditer(text):
+                name = match.group(1).strip()
+                if (name and ".." not in name and "/" not in name
+                        and "\\" not in name and "\0" not in name):
+                    names.add(name)
+    ordered = sorted(names)
+    if not ordered:
+        raise ValueError(
+            "--shard without --only discovered no tests under %s "
+            "(missing tree or no *.T test declarations? pass --only or "
+            "check --ghc-src/--rootdir)" % (roots,))
+    return ordered
+
+
+def resolve_shard_selection(args):
+    """Resolve ``--shard K/N`` to the concrete ``--only`` selection.
+
+    With ``--only`` the selection slices as before; without it the
+    full discovered test list (see Note [Shard discovery without
+    --only (w254-03)]) is sliced instead, so ``--shard`` no longer
+    requires ``--only``.  Prints the discovery counts on the
+    discovered path.  Raises ``ValueError`` on a malformed spec, an
+    empty discovery, or an empty slice.
+    """
+    if getattr(args, "only", None):
+        return apply_shard(args.only, args.shard)
+    wanted = (list(args.rootdir) if getattr(args, "rootdir", None)
+              else discover_default_rootdirs(args.ghc_src))
+    full = validate_only_names(
+        discover_full_test_list(args.ghc_src, wanted))
+    picked = apply_shard(full, args.shard)
+    print("shard %s: discovered %d tests, selected %d"
+          % (args.shard, len(full), len(picked)))
+    return picked
+
 # ``TEST_HC_OPTS`` from upstream ``testsuite/mk/test.mk`` (minus
 # ``$(EXTRA_HC_OPTS)``): lint everything, keep output byte-stable and
 # caret/link-free.  ``$EXTRA_HC_OPTS`` content is appended when set.
@@ -3487,9 +3571,11 @@ def parse_args(argv=None):
                              "traversal is refused)")
     parser.add_argument("--shard", default=None, metavar="K/N",
                         help="run shard K of N over the sorted --only "
-                             "selection (1-based; repeat the run with "
-                             "every K and merge via --ingest-into to "
-                             "resume; empty shards fail closed)")
+                             "selection, or over the full discovered test "
+                             "list when --only is omitted (1-based; repeat "
+                             "the run with every K and merge via "
+                             "--ingest-into to resume; empty shards fail "
+                             "closed)")
     parser.add_argument("--dry-run", action="store_true",
                         help="print the driver argv without executing it")
     parser.add_argument("--ingest-into", default=None, metavar="RUNS_JSON",
@@ -4246,11 +4332,8 @@ def main(argv=None) -> int:
     args.driver_way, args.driver_opt_flag = resolve_driver_way(args.way)
     args.only = validate_only_names(args.only)
     if args.shard is not None:
-        if not args.only:
-            raise SystemExit("--shard requires --only: pass the test/directory "
-                             "selection to slice (e.g. --only T10582 --shard 1/4)")
         try:
-            args.only = apply_shard(args.only, args.shard)
+            args.only = resolve_shard_selection(args)
         except ValueError as exc:
             raise SystemExit(str(exc))
     if args.cluster_report and not args.ingest_into:

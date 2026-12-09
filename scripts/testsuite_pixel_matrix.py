@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import copy
 import gzip
 import hashlib
 import html
@@ -23,6 +24,7 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 import zlib
 from datetime import datetime, timezone
@@ -997,6 +999,101 @@ def parse_runtests_junit(junit_path):
     return [(d, t, w, r)
             for (d, t, w, r, _detail)
             in parse_runtests_junit_with_details(junit_path)]
+
+
+# Note [Shard JUnit merge (w254-03)]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Four-Mac sharded Pixel campaigns (``--shard k/4`` in
+# ``scripts/run_upstream_runtests.py``) produce one ``junit.xml`` per
+# shard, but ``ingest --from-runtests`` takes exactly one JUnit per
+# ``(commit, target, way)`` run -- and its same-``run_id`` replace guard
+# refuses a partial re-ingest, so feeding shards one by one can never
+# accumulate.  :func:`merge_shard_junits` unions the shard documents
+# into one deterministic merged JUnit that ingests as a single full
+# run: inputs process in sorted-path order, ``<testcase>`` elements are
+# carried over verbatim (deep copies, so per-test diagnostics, timings,
+# and ``classname`` spellings survive byte-identical), duplicates key
+# on ``(test, way)`` with FAIL-wins severity
+# (``FAIL > unexpected_pass > fail_expected > PASS > SKIPPED``;
+# ties keep the first sorted input), and the merged
+# ``<testsuite>`` counters are recomputed from the winners.  Output
+# cases sort by ``(test, way)`` so re-merging is byte-stable.
+# Anything malformed (missing/empty input list, unreadable XML, a
+# testcase without a name) raises ``ValueError`` -- a merged run must
+# never silently drop a shard.
+_MERGE_SEVERITY = {"FAIL": 4, "unexpected_pass": 3, "fail_expected": 2,
+                   "PASS": 1, "SKIPPED": 0}
+
+
+def merge_shard_junits(junit_paths, out_path):
+    """Merge shard JUnit XML files into one deterministic JUnit document.
+
+    ``junit_paths`` names at least one shard ``junit.xml``;
+    ``out_path`` receives the merged ``<testsuites>`` document and is
+    returned as ``str``.  Raises ``ValueError`` on an empty input
+    list, an unreadable/malformed shard, a nameless testcase, an
+    empty merge, or an unwritable output.
+    """
+    inputs = [str(p) for p in (junit_paths or [])]
+    if not inputs:
+        raise ValueError("merge-shard-junits: no shard JUnit files given")
+    winners: dict[tuple[str, str], tuple[int, str, object]] = {}
+    for shard in sorted(inputs):
+        try:
+            entries = parse_runtests_junit_with_details(shard)
+        except ValueError as exc:
+            raise ValueError("merge-shard-junits: %s" % (exc,))
+        try:
+            root = ET.fromstring(_read_sanitized_junit_bytes(shard))
+        except ET.ParseError as exc:
+            raise ValueError("malformed JUnit XML %s: %s" % (shard, exc))
+        elements = list(root.iter("testcase"))
+        if len(elements) != len(entries):
+            raise ValueError(
+                "merge-shard-junits: %s parsed %d cases but holds %d "
+                "<testcase> elements; refusing" % (shard, len(entries),
+                                                  len(elements)))
+        for (_d, test, way, raw, _detail), elem in zip(entries, elements):
+            rank = _MERGE_SEVERITY.get(raw, -1)
+            key = (test, way)
+            prev = winners.get(key)
+            if prev is None or rank > prev[0]:
+                winners[key] = (rank, shard, elem)
+    if not winners:
+        raise ValueError("merge-shard-junits: %d shard file(s) hold no "
+                         "testcases; refusing an empty merge"
+                         % (len(inputs),))
+    suite = ET.Element("testsuite", {"name": "merged-shards"})
+    failures = errors = skipped = 0
+    for test, way in sorted(winners):
+        _rank, _shard, elem = winners[(test, way)]
+        clone = copy.deepcopy(elem)
+        suite.append(clone)
+        has_failure = clone.find("failure") is not None
+        has_error = clone.find("error") is not None
+        if has_failure:
+            failures += 1
+        if has_error:
+            errors += 1
+        if clone.find("skipped") is not None:
+            skipped += 1
+    suite.set("tests", str(len(winners)))
+    suite.set("failures", str(failures))
+    suite.set("errors", str(errors))
+    suite.set("skipped", str(skipped))
+    doc = ET.Element("testsuites")
+    doc.append(suite)
+    try:
+        ET.indent(doc)
+    except (AttributeError, ValueError, TypeError):
+        pass
+    try:
+        ET.ElementTree(doc).write(str(out_path), encoding="utf-8",
+                                  xml_declaration=True)
+    except (OSError, ValueError, TypeError) as exc:
+        raise ValueError("merge-shard-junits: cannot write %s: %s"
+                         % (out_path, exc))
+    return str(out_path)
 
 
 def parse_runtests_summary(summary_path):
@@ -6491,21 +6588,37 @@ def _resolve_ingest_commit(commit, target=None):
 
 
 def cmd_ingest(args):
+    shard_paths = list(getattr(args, "from_runtests_shard", None) or [])
+    has_runtests = args.from_runtests is not None or bool(shard_paths)
     if args.from_runtests is not None and (not args.target or not args.way):
         raise SystemExit("ingest: --from-runtests requires --target and --way")
-    if (getattr(args, "source_way", None) is not None
-            and args.from_runtests is None):
+    if shard_paths and (not args.target or not args.way):
+        raise SystemExit(
+            "ingest: --from-runtests-shard requires --target and --way")
+    if (getattr(args, "source_way", None) is not None and not has_runtests):
         raise SystemExit("ingest: --source-way requires --from-runtests")
+    tmpd = None
     try:
+        runtests_junit = args.from_runtests
+        if shard_paths:
+            # Shard JUnits merge into one deterministic document first
+            # (see Note [Shard JUnit merge (w254-03)]): the merged run
+            # ingests as a single full run, never as partial columns.
+            tmpd = tempfile.TemporaryDirectory(prefix="pixel-merge-")
+            merged = str(Path(tmpd.name) / "merged-junit.xml")
+            inputs = (([args.from_runtests] if args.from_runtests else [])
+                      + shard_paths)
+            merge_shard_junits(inputs, merged)
+            runtests_junit = merged
         resolved_commit = (
             _resolve_ingest_commit(args.commit, args.target)
-            if args.from_runtests is not None
+            if has_runtests
             else (args.commit or "UNKNOWN")
         )
         runs = build_runs(args.catalog, ledger_path=args.ledger,
                           campaign_path=args.campaign, stock_path=args.stock,
                           matrix_run_paths=args.matrix_run,
-                          runtests_junit=args.from_runtests,
+                          runtests_junit=runtests_junit,
                           runtests_summary=args.runtests_summary,
                           target=args.target, way=args.way,
                           commit=resolved_commit,
@@ -6513,6 +6626,9 @@ def cmd_ingest(args):
                           merge_store_paths=args.merge_store)
     except ValueError as exc:
         raise SystemExit("ingest: %s" % exc)
+    finally:
+        if tmpd is not None:
+            tmpd.cleanup()
     out = Path(args.out)
     if out.is_file():
         # Merge into the existing store instead of clobbering it: the
@@ -6778,6 +6894,12 @@ def main(argv=None):
     p.add_argument("--from-runtests", default=None, metavar="JUNIT_XML",
                    help="upstream runtests.py JUnit XML for one "
                         "(target, way) run (requires --target/--way)")
+    p.add_argument("--from-runtests-shard", default=None, action="append",
+                   metavar="JUNIT_XML",
+                   help="shard JUnit XML from a --shard K/N run "
+                        "(repeatable; shards merge deterministically via "
+                        "merge_shard_junits and ingest as one full run; "
+                        "requires --target/--way)")
     p.add_argument("--runtests-summary", default=None, metavar="SUMMARY_TXT",
                    help="upstream runtests.py --summary-file text "
                         "(requires --from-runtests)")

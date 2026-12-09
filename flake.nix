@@ -145,6 +145,39 @@
             GHC_JVM_FLAGSHIP_NATIVE_MANIFEST = "${flagshipNative.manifestDrv}";
             GHC_JVM_FLAGSHIP_CRYPTO_PROVENANCE = flagshipNative.cryptoProvenance;
           };
+          # Hermetic Pixel-runner shell (w254-03): everything a clean
+          # fast Pixel run needs, pinned via nixpkgs -- pinned JDK 25,
+          # Python, gnumake, coreutils, gnused/findutils, nix itself,
+          # and the GHC source-tree tools (bootstrap GHC, autoconf
+          # stack, git).  Separate from ``default`` so existing
+          # ``nix develop`` keeps working unchanged:
+          # ``nix develop --ignore-environment .#pixel-runner``.
+          pixel-runner = pkgs.mkShell {
+            name = "ghc-jvm-pixel-runner";
+            packages = with pkgs; [
+              temurin-bin-25
+              python312
+              python312Packages.jsonschema
+              gnumake
+              coreutils
+              gnused
+              findutils
+              nix
+              git
+              haskell.compiler.ghc984
+              autoconf
+              automake
+              libtool
+              pkg-config
+              gmp
+              ncurses
+              zlib
+            ];
+            JAVA_HOME = "${pkgs.temurin-bin-25}";
+            GHC0 = "${pkgs.haskell.compiler.ghc984}/bin/ghc";
+            GHC_JVM_PROFILE = "stable-ghc-9.14";
+            GHC_JVM_SRC = "${ghc-src}";
+          };
           default = pkgs.mkShell {
             name = "ghc-jvm";
             packages = with pkgs; [
