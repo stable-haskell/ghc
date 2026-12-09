@@ -1522,18 +1522,18 @@ def collect_worktrees(repo: Path) -> list[dict]:
         p_str = e["path"]
         if "/.muse/worktrees/" in p_str:
             continue
-        is_fleet_tmp = _is_fleet_tmp_worktree(p_str)
-        if p_str.startswith(("/tmp/", "/private/tmp/")) and not is_fleet_tmp:
-            continue
         try:
             rp = str(Path(p_str).resolve())
         except OSError:
             continue
         if rp == root_str:
             continue
-        if (rp.startswith(root_str + "/.worktrees/")
-                or rp.startswith(root_str + "/.build/fleet/")
-                or _is_fleet_tmp_worktree(rp)):
+        is_repo_fleet = (rp.startswith(root_str + "/.worktrees/")
+                         or rp.startswith(root_str + "/.build/fleet/"))
+        is_fleet_tmp = _is_fleet_tmp_worktree(p_str) or _is_fleet_tmp_worktree(rp)
+        if p_str.startswith(("/tmp/", "/private/tmp/")) and not (is_fleet_tmp or is_repo_fleet):
+            continue
+        if is_repo_fleet or is_fleet_tmp:
             kept.append(e)
     # Detect live muse/build CWDs via lsof + ps (bounded, best-effort).
     ps_full = _run(["ps", "-ax", "-o", "pid=,command="], timeout=10) or ""

@@ -98,13 +98,29 @@ def _write(path: Path, text: str, executable: bool = False) -> None:
 
 
 def _write_clean_jar(path: Path) -> None:
+    import shutil
     path.parent.mkdir(parents=True, exist_ok=True)
+    main_cls: bytes | None = None
+    if shutil.which("javac") or os.environ.get("JAVA_HOME"):
+        from tests.foundation._jvm_test_cache import cached_javac
+        src_dir = path.parent / "_jar_src"
+        src_dir.mkdir(parents=True, exist_ok=True)
+        main_java = src_dir / "Main.java"
+        main_java.write_text(
+            'public class Main { public static void main(String[] a) { System.out.println("ok"); } }\n',
+            encoding="utf-8",
+        )
+        cls_dir = cached_javac([main_java], extra_flags=())
+        main_cls = (cls_dir / "Main.class").read_bytes()
     with zipfile.ZipFile(path, "w",
                          compression=zipfile.ZIP_DEFLATED) as jar:
         jar.writestr("META-INF/MANIFEST.MF",
                      "Manifest-Version: 1.0\nMain-Class: Main\n")
-        jar.writestr("com/example/Main.class",
-                     b"\xca\xfe\xba\xbe\x00\x00\x00\x3dFakeMain")
+        if main_cls is not None:
+            jar.writestr("Main.class", main_cls)
+        else:
+            jar.writestr("Main.class",
+                         b"\xca\xfe\xba\xbe\x00\x00\x00\x3dFakeMain")
 
 
 def _clean_prefix(work: Path) -> Path:

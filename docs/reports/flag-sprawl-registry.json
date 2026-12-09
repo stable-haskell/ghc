@@ -35,13 +35,13 @@
     ]
   },
   "summary": {
-    "total": 422,
+    "total": 425,
     "keep-user": 47,
-    "keep-diagnostic": 97,
+    "keep-diagnostic": 99,
     "retire-commit-default": 40,
-    "retire-dead": 238,
+    "retire-dead": 239,
     "sysprop": 103,
-    "env": 305,
+    "env": 308,
     "compiler-flag": 14
   },
   "flags": [
@@ -53,7 +53,7 @@
       "default": "driver default linker (aot and cas-condy are the exercised modes)",
       "production_reads": 13,
       "production_mentions": 0,
-      "test_refs": 15,
+      "test_refs": 16,
       "override_refs": 0,
       "hot_reads": 13,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:473",
@@ -235,6 +235,12 @@
           "line": 212,
           "role": "read",
           "detail": "flag"
+        },
+        {
+          "file": "tests/foundation/test_goal0037_w259_phase_f_daemon_epoch_triad.py",
+          "line": 517,
+          "role": "read",
+          "detail": "flag"
         }
       ]
     },
@@ -246,7 +252,7 @@
       "default": "off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)",
       "production_reads": 136,
       "production_mentions": 0,
-      "test_refs": 17,
+      "test_refs": 18,
       "override_refs": 0,
       "hot_reads": 12,
       "first_hot_read": "native-hs/codegen/Arm32DirectCodegenCheck.hs:1237",
@@ -513,7 +519,7 @@
       "default": "false (opt-in pure-Haskell MSTG 3.0 -> ClassFile v69 standalone JAR backend with embedded bridge/rt/* RTS)",
       "production_reads": 25,
       "production_mentions": 0,
-      "test_refs": 0,
+      "test_refs": 1,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -666,6 +672,12 @@
         {
           "file": "native-hs/driver/CliHelpAndCompletionsCheck.hs",
           "line": 318,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "tests/foundation/test_goal0037_w259_phase_f_daemon_epoch_triad.py",
+          "line": 522,
           "role": "read",
           "detail": "flag"
         }
@@ -1811,7 +1823,7 @@
       "default": "[] (no extra CLR flags forwarded)",
       "production_reads": 5,
       "production_mentions": 0,
-      "test_refs": 0,
+      "test_refs": 1,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -1846,6 +1858,12 @@
           "line": 524,
           "role": "read",
           "detail": "flag"
+        },
+        {
+          "file": "tests/foundation/test_goal0037_w259_phase_f_daemon_epoch_triad.py",
+          "line": 521,
+          "role": "read",
+          "detail": "flag"
         }
       ]
     },
@@ -1857,7 +1875,7 @@
       "default": "[] (no extra JVM flags forwarded)",
       "production_reads": 18,
       "production_mentions": 0,
-      "test_refs": 8,
+      "test_refs": 9,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -2016,6 +2034,12 @@
         {
           "file": "tests/e2e/test_wave12_thin_launcher.py",
           "line": 959,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "tests/foundation/test_goal0037_w259_phase_f_daemon_epoch_triad.py",
+          "line": 520,
           "role": "read",
           "detail": "flag"
         }
@@ -2691,7 +2715,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3660,
+          "line": 3736,
           "role": "mention",
           "detail": "mention"
         },
@@ -3247,7 +3271,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3131,
+          "line": 3207,
           "role": "mention",
           "detail": "mention"
         },
@@ -3573,7 +3597,7 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2782,
+          "line": 2858,
           "role": "mention",
           "detail": "mention"
         },
@@ -6235,7 +6259,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3132,
+          "line": 3208,
           "role": "mention",
           "detail": "mention"
         },
@@ -7917,7 +7941,7 @@
       "default": "str(FRONTEND",
       "production_reads": 0,
       "production_mentions": 2,
-      "test_refs": 103,
+      "test_refs": 104,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -8050,6 +8074,12 @@
           "detail": "get"
         },
         {
+          "file": "tests/foundation/test_mb_w259_llvm_opt_verify_e2e_triad.py",
+          "line": 615,
+          "role": "read",
+          "detail": "get"
+        },
+        {
           "file": "tests/foundation/test_pixel_p3_next_cluster_triad.py",
           "line": 143,
           "role": "read",
@@ -8154,12 +8184,6 @@
         {
           "file": "tests/foundation/test_testsuite_fail_bucket_12c_triad.py",
           "line": 404,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_testsuite_fail_bucket_13b_triad.py",
-          "line": 126,
           "role": "mention",
           "detail": "mention"
         }
@@ -8993,7 +9017,7 @@
       "default": "unset",
       "production_reads": 6,
       "production_mentions": 70,
-      "test_refs": 182,
+      "test_refs": 184,
       "override_refs": 5,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:23",
@@ -9127,13 +9151,13 @@
         },
         {
           "file": "native-hs/native-cli/JarMain.hs",
-          "line": 1847,
+          "line": 1875,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/native-cli/JarMain.hs",
-          "line": 2110,
+          "line": 2138,
           "role": "mention",
           "detail": "mention"
         },
@@ -9302,6 +9326,46 @@
           "line": 208,
           "role": "mention",
           "detail": "mention"
+        }
+      ]
+    },
+    {
+      "name": "GHC_JVM_INSTALLED_PACKAGES",
+      "kind": "env",
+      "bucket": "keep-diagnostic",
+      "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
+      "default": "unset",
+      "production_reads": 1,
+      "production_mentions": 3,
+      "test_refs": 0,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "scripts/pixel_pkg_and_banner_compat.py",
+          "line": 121,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_pkg_and_banner_compat.py",
+          "line": 272,
+          "role": "mention",
+          "detail": "const-ref"
+        },
+        {
+          "file": "scripts/pixel_pkg_and_banner_compat.py",
+          "line": 281,
+          "role": "read",
+          "detail": "get="
+        },
+        {
+          "file": "scripts/pixel_pkg_and_banner_compat.py",
+          "line": 449,
+          "role": "mention",
+          "detail": "const-ref"
         }
       ]
     },
@@ -13477,7 +13541,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2775,
+          "line": 2851,
           "role": "mention",
           "detail": "mention"
         },
@@ -13911,19 +13975,19 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3228,
+          "line": 3304,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3268,
+          "line": 3344,
           "role": "read",
           "detail": "get="
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3342,
+          "line": 3418,
           "role": "mention",
           "detail": "mention"
         },
@@ -14013,7 +14077,7 @@
       "default": "unset",
       "production_reads": 3,
       "production_mentions": 11,
-      "test_refs": 17,
+      "test_refs": 30,
       "override_refs": 1,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java:102",
@@ -14027,19 +14091,19 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3240,
+          "line": 3316,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3280,
+          "line": 3356,
           "role": "read",
           "detail": "get="
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3287,
+          "line": 3363,
           "role": "mention",
           "detail": "const-ref"
         },
@@ -14208,6 +14272,54 @@
         {
           "file": "tests/foundation/test_pixel_w258_stderr_and_o2_runner_triad.py",
           "line": 49,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_adapter_flags_and_heap_triad.py",
+          "line": 399,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_adapter_flags_and_heap_triad.py",
+          "line": 401,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_adapter_flags_and_heap_triad.py",
+          "line": 402,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_adapter_flags_and_heap_triad.py",
+          "line": 403,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_adapter_flags_and_heap_triad.py",
+          "line": 412,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_adapter_flags_and_heap_triad.py",
+          "line": 414,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_adapter_flags_and_heap_triad.py",
+          "line": 418,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_adapter_flags_and_heap_triad.py",
+          "line": 433,
           "role": "mention",
           "detail": "mention"
         }
@@ -14678,7 +14790,7 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 4,
+      "production_mentions": 5,
       "test_refs": 12,
       "override_refs": 2,
       "hot_reads": 0,
@@ -14687,7 +14799,7 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2495,
+          "line": 2571,
           "role": "mention",
           "detail": "mention"
         },
@@ -14701,23 +14813,29 @@
           "file": "scripts/pixel_pkg_and_banner_compat.py",
           "line": 117,
           "role": "mention",
+          "detail": "const-ref"
+        },
+        {
+          "file": "scripts/pixel_pkg_and_banner_compat.py",
+          "line": 218,
+          "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_pkg_and_banner_compat.py",
-          "line": 214,
+          "line": 479,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "scripts/pixel_pkg_and_banner_compat.py",
-          "line": 224,
+          "line": 492,
           "role": "set",
           "detail": "pop"
         },
         {
           "file": "scripts/pixel_pkg_and_banner_compat.py",
-          "line": 226,
+          "line": 494,
           "role": "set",
           "detail": "subscript-store"
         },
@@ -17127,19 +17245,19 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3044,
+          "line": 3120,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3130,
+          "line": 3206,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3172,
+          "line": 3248,
           "role": "mention",
           "detail": "mention"
         },
@@ -17293,49 +17411,49 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3047,
+          "line": 3123,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3054,
+          "line": 3130,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3119,
+          "line": 3195,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3120,
+          "line": 3196,
           "role": "read",
           "detail": "get="
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3131,
+          "line": 3207,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3172,
+          "line": 3248,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3212,
+          "line": 3288,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3213,
+          "line": 3289,
           "role": "set",
           "detail": "pop"
         },
@@ -18161,7 +18279,7 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 3,
-      "test_refs": 8,
+      "test_refs": 10,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -18169,25 +18287,25 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3233,
+          "line": 3309,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3305,
+          "line": 3381,
           "role": "read",
           "detail": "get="
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3310,
+          "line": 3386,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3316,
+          "line": 3392,
           "role": "mention",
           "detail": "const-ref"
         },
@@ -18236,6 +18354,18 @@
         {
           "file": "tests/foundation/test_pixel_w258_adapter_wfoo_and_worker_triad.py",
           "line": 587,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_adapter_flags_and_heap_triad.py",
+          "line": 434,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_adapter_flags_and_heap_triad.py",
+          "line": 439,
           "role": "mention",
           "detail": "mention"
         }
@@ -18828,6 +18958,34 @@
       ]
     },
     {
+      "name": "GHC_PACKAGE_DB",
+      "kind": "env",
+      "bucket": "keep-diagnostic",
+      "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
+      "default": "unset",
+      "production_reads": 1,
+      "production_mentions": 0,
+      "test_refs": 1,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "scripts/run_stackage_matrix.py",
+          "line": 728,
+          "role": "read",
+          "detail": "get="
+        },
+        {
+          "file": "tests/foundation/test_stackage_w259_l0_real_matrix_triad.py",
+          "line": 228,
+          "role": "mention",
+          "detail": "mention"
+        }
+      ]
+    },
+    {
       "name": "GHC_PACKAGE_PATH",
       "kind": "env",
       "bucket": "keep-diagnostic",
@@ -18885,7 +19043,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2774,
+          "line": 2850,
           "role": "mention",
           "detail": "mention"
         },
@@ -19930,6 +20088,76 @@
         {
           "file": "tests/foundation/test_aarch64_ncg_slice11_triad.py",
           "line": 777,
+          "role": "mention",
+          "detail": "mention"
+        }
+      ]
+    },
+    {
+      "name": "GHC_RENAMED",
+      "kind": "env",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 9,
+      "override_refs": 1,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/foundation/test_pixel_w259_pkg_rename_and_banner_triad.py",
+          "line": 84,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_pkg_rename_and_banner_triad.py",
+          "line": 84,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_pkg_rename_and_banner_triad.py",
+          "line": 108,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_pkg_rename_and_banner_triad.py",
+          "line": 169,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_pkg_rename_and_banner_triad.py",
+          "line": 203,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_pkg_rename_and_banner_triad.py",
+          "line": 204,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_pkg_rename_and_banner_triad.py",
+          "line": 221,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_pkg_rename_and_banner_triad.py",
+          "line": 265,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_pkg_rename_and_banner_triad.py",
+          "line": 266,
           "role": "mention",
           "detail": "mention"
         }
@@ -21123,31 +21351,31 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3060,
+          "line": 3136,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3065,
+          "line": 3141,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3089,
+          "line": 3165,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3098,
+          "line": 3174,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3099,
+          "line": 3175,
           "role": "read",
           "detail": "get="
         },
@@ -21199,31 +21427,31 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3062,
+          "line": 3138,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3066,
+          "line": 3142,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3077,
+          "line": 3153,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3078,
+          "line": 3154,
           "role": "read",
           "detail": "get="
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3088,
+          "line": 3164,
           "role": "mention",
           "detail": "mention"
         },
@@ -21451,7 +21679,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 7,
-      "test_refs": 0,
+      "test_refs": 1,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -21465,43 +21693,49 @@
         },
         {
           "file": "scripts/pixel_pkg_and_banner_compat.py",
-          "line": 124,
+          "line": 236,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_pkg_and_banner_compat.py",
-          "line": 124,
+          "line": 236,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/pixel_pkg_and_banner_compat.py",
-          "line": 246,
+          "line": 514,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_pkg_and_banner_compat.py",
-          "line": 260,
+          "line": 528,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_pkg_and_banner_compat.py",
-          "line": 275,
+          "line": 543,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_pkg_and_banner_compat.py",
-          "line": 282,
+          "line": 550,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_pkg_and_banner_compat.py",
-          "line": 303,
+          "line": 571,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_pkg_rename_and_banner_triad.py",
+          "line": 158,
           "role": "mention",
           "detail": "mention"
         }
@@ -21637,19 +21871,19 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3043,
+          "line": 3119,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3130,
+          "line": 3206,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 3172,
+          "line": 3248,
           "role": "mention",
           "detail": "mention"
         },
@@ -22237,33 +22471,33 @@
       "default": "false",
       "production_reads": 60,
       "production_mentions": 0,
-      "test_refs": 744,
+      "test_refs": 745,
       "override_refs": 502,
       "hot_reads": 60,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:2159",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:2180",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 2159,
+          "line": 2180,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 27359,
+          "line": 27366,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 28890,
+          "line": 28959,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 33749,
+          "line": 33818,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -23369,7 +23603,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1293,
+          "line": 1297,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -23446,18 +23680,18 @@
       "test_refs": 17,
       "override_refs": 14,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1709",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1713",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1696,
+          "line": 1700,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1709,
+          "line": 1713,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -23576,24 +23810,24 @@
       "test_refs": 13,
       "override_refs": 13,
       "hot_reads": 2,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:6030",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:6034",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6021,
+          "line": 6025,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6030,
+          "line": 6034,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6033,
+          "line": 6037,
           "role": "read",
           "detail": "parseBoolean(getProperty)=false"
         },
@@ -24481,7 +24715,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 22352,
+          "line": 22359,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -24915,7 +25149,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1290,
+          "line": 1294,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -25146,30 +25380,30 @@
       "test_refs": 40,
       "override_refs": 43,
       "hot_reads": 3,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:213",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:217",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 202,
+          "line": 206,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 213,
+          "line": 217,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 216,
+          "line": 220,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 253,
+          "line": 257,
           "role": "mention",
           "detail": "const-ref"
         },
@@ -25402,18 +25636,18 @@
       "test_refs": 27,
       "override_refs": 30,
       "hot_reads": 2,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:236",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:240",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 236,
+          "line": 240,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 239,
+          "line": 243,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -25779,13 +26013,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5995,
+          "line": 5999,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 12174,
+          "line": 12181,
           "role": "override",
           "detail": "-D=false"
         },
@@ -25969,13 +26203,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5985,
+          "line": 5989,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 12150,
+          "line": 12157,
           "role": "override",
           "detail": "-D=false."
         },
@@ -26106,24 +26340,24 @@
       "test_refs": 6,
       "override_refs": 9,
       "hot_reads": 2,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:6013",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:6017",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6004,
+          "line": 6008,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6013,
+          "line": 6017,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6016,
+          "line": 6020,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -26293,7 +26527,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6969,
+          "line": 6973,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -26484,30 +26718,30 @@
       "test_refs": 5,
       "override_refs": 7,
       "hot_reads": 3,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:353",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:357",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 343,
+          "line": 347,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 353,
+          "line": 357,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 356,
+          "line": 360,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 366,
+          "line": 370,
           "role": "mention",
           "detail": "const-ref"
         },
@@ -26588,24 +26822,24 @@
       "test_refs": 3,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:6245",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:6249",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6235,
+          "line": 6239,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6242,
+          "line": 6246,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6245,
+          "line": 6249,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -26637,7 +26871,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 4,
+      "test_refs": 7,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -26664,6 +26898,24 @@
         {
           "file": "tests/foundation/test_pixel_w258_errno_and_ptr_lowering_triad.py",
           "line": 832,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_heap_closures_and_getenv_triad.py",
+          "line": 992,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_jvmdirect_alloc_event_triad.py",
+          "line": 1069,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_pure_alloc_and_lock_triad.py",
+          "line": 990,
           "role": "mention",
           "detail": "literal"
         }
@@ -28517,7 +28769,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6239,
+          "line": 6243,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -29625,7 +29877,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 11289,
+          "line": 11296,
           "role": "override",
           "detail": "-D=false."
         },
@@ -29867,7 +30119,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 2,
+      "test_refs": 5,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -29882,6 +30134,24 @@
         {
           "file": "tests/foundation/test_pixel_w258_errno_and_ptr_lowering_triad.py",
           "line": 783,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_heap_closures_and_getenv_triad.py",
+          "line": 991,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_jvmdirect_alloc_event_triad.py",
+          "line": 1021,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_pixel_w259_pure_alloc_and_lock_triad.py",
+          "line": 941,
           "role": "mention",
           "detail": "literal"
         }
@@ -30154,18 +30424,18 @@
       "test_refs": 14,
       "override_refs": 13,
       "hot_reads": 4,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:25807",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:25814",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 25802,
+          "line": 25809,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 25807,
+          "line": 25814,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -31267,7 +31537,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5996,
+          "line": 6000,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -32640,18 +32910,18 @@
       "test_refs": 24,
       "override_refs": 24,
       "hot_reads": 8,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:33092",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:33161",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 33088,
+          "line": 33157,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 33092,
+          "line": 33161,
           "role": "read",
           "detail": "System.getProperty=false"
         },

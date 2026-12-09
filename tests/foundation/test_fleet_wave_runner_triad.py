@@ -887,5 +887,97 @@ class S2RegressionTests(unittest.TestCase):
             self.assertNotIn("/private/tmp/pytest-of-user/wt", raw_paths)
 
 
+class NeonAuditSpeedupTriadTests(unittest.TestCase):
+    """INV-QUAL-007 (+/-/regression) tests for Speedup (2) runner bottlenecks."""
+
+    def test_positive_validate_preserves_model_and_effort_and_hot_reload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bp = write_backlog_lines(tmp, [
+                json.dumps({
+                    "id": "t1", "branch": "b1", "prompt_file": "/tmp/p1.md",
+                    "owned_paths": ["src/a"], "priority": 5,
+                    "model": "muse-spark-1.3", "reasoning_effort": "high",
+                })
+            ])
+            r = make_runner(tmp, backlog_path=bp, max_slots=2)
+            r.load()
+            self.assertEqual(r.pending[0].get("model"), "muse-spark-1.3")
+            self.assertEqual(r.pending[0].get("reasoning_effort"), "high")
+            # Append a second task after initial load -> hot reload picks it up cleanly.
+            Path(bp).write_text(
+                Path(bp).read_text(encoding="utf-8") +
+                json.dumps({"id": "t2", "branch": "b2", "prompt_file": "/tmp/p2.md",
+                            "owned_paths": ["src/b"], "priority": 9}) + "\n",
+                encoding="utf-8",
+            )
+            added = r.reload_backlog_if_changed()
+            self.assertEqual(added, 1)
+            self.assertEqual([t["id"] for t in r.pending], ["t2", "t1"])
+
+    def test_positive_notify_uses_wake_coordinator_and_nix_env_preloaded(self):
+        seen = {}
+
+        def fake_run(cmd, **kw):
+            seen["cmd"] = list(cmd)
+            return mock.Mock(returncode=0)
+
+        self.assertTrue(fwr.notify_coordinator("hi", _run=fake_run, slot="w260-01"))
+        self.assertIn("wake_coordinator.py", " ".join(seen["cmd"]))
+        self.assertIn("emit", seen["cmd"])
+
+        with tempfile.TemporaryDirectory() as td:
+            jbin = Path(td) / "bin"
+            jbin.mkdir()
+            jc = jbin / "javac"
+            jc.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            jc.chmod(0o755)
+            called = []
+            env = fwr.resolve_worker_nix_env(
+                ROOT, base_env={"JAVA_HOME": str(td), "PATH": str(jbin)},
+                _run=lambda *a, **k: called.append(1),
+            )
+            self.assertEqual(called, [])
+            self.assertEqual(env["JAVA_HOME"], str(td))
+
+    def test_negative_invalid_effort_or_corrupt_hot_reload_fails_safely(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bp = write_backlog_lines(tmp, [
+                json.dumps({"id": "t1", "branch": "b1", "prompt_file": "/tmp/p1.md",
+                            "owned_paths": ["src/a"]})
+            ])
+            r = make_runner(tmp, backlog_path=bp, max_slots=1)
+            r.load()
+            Path(bp).write_text("{corrupt json\n", encoding="utf-8")
+            self.assertEqual(r.reload_backlog_if_changed(), 0)
+            self.assertEqual([t["id"] for t in r.pending], ["t1"])
+            with self.assertRaises(fwr.BacklogError):
+                fwr.validate_task({
+                    "id": "bad", "branch": "b", "prompt_file": "/tmp/p",
+                    "owned_paths": ["src/a"], "reasoning_effort": "bogus",
+                }, 1)
+
+    def test_regression_no_git_fetch_origin_and_no_exhausted_cascade_on_zero_rc(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            (repo / "src").mkdir(parents=True)
+            slot = Path(tmp) / "slot"
+            slot.mkdir()
+            cmds = []
+
+            def fake_run(cmd, **kw):
+                cmds.append(list(cmd))
+                return mock.Mock(returncode=0)
+
+            self.assertTrue(fwr.recycle_pool_slot(repo, slot, "w260-01", ["src"], _run=fake_run))
+            self.assertFalse(any("fetch" in c for c in cmds), f"unexpected fetch: {cmds}")
+            # rc=0 output containing "exhausted" must NOT trigger quota cascade!
+            r = make_runner(tmp, max_slots=1)
+            with fast_launch():
+                r.launch_task(make_task("t1", ["src/a"]), "muse",
+                              _spawn=lambda *a, **k: FakeProc(0, "pattern match exhausted"))
+                self.assertEqual(r.handle_finished_slot("t1", "Quota exhausted", 0), "done")
+                self.assertFalse(fwr.is_quota_failure("pattern match exhausted"))
+
+
 if __name__ == "__main__":
     unittest.main()

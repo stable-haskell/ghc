@@ -67,15 +67,15 @@ VALID_MUSE_EFFORTS: Tuple[str, ...] = (
     "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
 )
 
-# Substrings matched case-insensitively against combined worker output.
+# Substrings matched case-insensitively against combined worker output (on rc != 0).
 QUOTA_SIGNATURES: Tuple[str, ...] = (
     "quota",
+    "quota exhausted",
     "429",
     "rate limit",
     "rate_limit",
     "ratelimit",
     "too many requests",
-    "exhausted",
     "insufficient credits",
 )
 
@@ -151,7 +151,14 @@ def validate_task(obj: Any, lineno: int) -> Dict[str, Any]:
     verify_cmd = obj.get("verify_cmd", "")
     if verify_cmd is not None and not isinstance(verify_cmd, str):
         raise BacklogError("line %d: 'verify_cmd' must be a string" % lineno)
-    return {
+    task_model = obj.get("model")
+    if task_model is not None and (not isinstance(task_model, str) or not task_model.strip()):
+        raise BacklogError("line %d: 'model' must be a non-empty string" % lineno)
+    effort = obj.get("reasoning_effort")
+    if effort is not None:
+        if not isinstance(effort, str) or effort.strip() not in VALID_MUSE_EFFORTS:
+            raise BacklogError("line %d: invalid 'reasoning_effort' %r" % (lineno, effort))
+    out: Dict[str, Any] = {
         "id": task_id.strip(),
         "branch": branch.strip(),
         "sparse_dirs": [d.strip() for d in sparse_dirs if d.strip()],
@@ -161,6 +168,11 @@ def validate_task(obj: Any, lineno: int) -> Dict[str, Any]:
         "owned_paths": [p.strip() for p in owned_paths if isinstance(p, str) and p.strip()],
         "priority": priority,
     }
+    if isinstance(task_model, str):
+        out["model"] = task_model.strip()
+    if isinstance(effort, str):
+        out["reasoning_effort"] = effort.strip()
+    return out
 
 
 def load_backlog(path: str | Path) -> List[Dict[str, Any]]:
@@ -435,16 +447,6 @@ def recycle_pool_slot(
     if not is_pool_slot_valid(p, timeout_s=timeout_s, _run=_run):
         return False
     run = _run or subprocess.run
-    # Best-effort refresh from the local master ref; failure is non-fatal
-    # because the forced checkout below still pins the slot to HEAD.
-    try:
-        run(
-            ["git", "-C", str(p), "fetch", "--quiet", "origin"],
-            capture_output=True, text=True,
-            timeout=timeout_s, check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        pass
     cmds: List[List[str]] = [
         ["git", "-C", str(p), "checkout", "-f", "-B", branch.strip(), "HEAD"],
         ["git", "-C", str(p), "clean", "-fdx", "-e", ".build"],
@@ -590,27 +592,67 @@ def resolve_coordinator_pane(timeout_s: float = 5.0) -> Optional[str]:
         return None
 
 
+def resolve_worker_nix_env(
+    repo_root: str | Path,
+    base_env: Dict[str, str] | None = None,
+    timeout_s: float = 60.0,
+    _run: Callable[..., Any] | None = None,
+) -> Dict[str, str]:
+    """Resolve Nix devShell JAVA_HOME/PATH once so workers skip nested ``nix develop``."""
+    env = dict(base_env if base_env is not None else os.environ)
+    java_home = env.get("JAVA_HOME", "").strip()
+    if java_home and (Path(java_home) / "bin" / "javac").is_file() and shutil.which("javac", path=env.get("PATH")):
+        return env
+    run = _run or subprocess.run
+    probe_cmd = [
+        "nix", "develop", "--offline", str(repo_root), "--command",
+        sys.executable, "-c",
+        "import json,os; keys=('JAVA_HOME','PATH','NIX_PROFILES','IN_NIX_SHELL','LD_LIBRARY_PATH'); "
+        "print(json.dumps({k:os.environ[k] for k in keys if k in os.environ}))",
+    ]
+    try:
+        proc = run(probe_cmd, capture_output=True, text=True, timeout=timeout_s, check=False)
+        if proc is not None and getattr(proc, "returncode", 1) == 0:
+            parsed = json.loads(str(getattr(proc, "stdout", "") or "{}"))
+            if isinstance(parsed, dict):
+                for k, v in parsed.items():
+                    if isinstance(v, str) and v:
+                        env[k] = v
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        pass
+    return env
+
+
 def notify_coordinator(
     message: str,
     timeout_s: float = 5.0,
     _resolve: Callable[[], Optional[str]] | None = None,
     _run: Callable[..., Any] | None = None,
+    queue: str = "muse",
+    slot: str | None = None,
+    rc: int = 0,
 ) -> bool:
-    """Emit one wakeup event to the Hydrogen coordinator pane."""
+    """Emit one coalesced wakeup event via ``scripts/wake_coordinator.py emit``."""
     text = str(message or "").strip()
     if not text:
         return False
-    resolve = _resolve or (lambda: resolve_coordinator_pane(timeout_s=timeout_s))
-    try:
-        pane = resolve()
-    except Exception:
-        return False
-    if not pane:
-        return False
+    if _resolve is not None:
+        try:
+            pane = _resolve()
+        except Exception:
+            return False
+        if not pane:
+            return False
+    wake_script = REPO_ROOT / "scripts" / "wake_coordinator.py"
     run = _run or subprocess.run
     try:
         proc = run(
-            ["tmux", "display-message", "-t", str(pane), text],
+            [
+                sys.executable, str(wake_script), "emit",
+                "--queue", str(queue),
+                "--slot", str(slot or text),
+                "--rc", str(int(rc)),
+            ],
             capture_output=True, text=True, timeout=timeout_s, check=False,
         )
         return bool(proc is not None and getattr(proc, "returncode", 1) == 0)
@@ -733,6 +775,9 @@ class FleetWaveRunner:
         # popped on launch and pushed back on reap; pool worktrees persist.
         self._free_slots: List[int] = list(range(self.max_slots))
         self._slot_by_task: Dict[str, int] = {}
+        self._seen_task_ids: set[str] = set()
+        self._backlog_sig: tuple[int, int] | None = None
+        self._worker_env: Dict[str, str] | None = None
         # Note [Injectable spawn]: tests pass a fake ``_spawn`` to
         # ``launch_task``; it is remembered so quota-cascade relaunches
         # inside ``reap_finished`` reuse it instead of forking a real
@@ -745,8 +790,42 @@ class FleetWaveRunner:
 
     def load(self) -> List[Dict[str, Any]]:
         """Load backlog into the pending queue."""
-        self.pending = load_backlog(self.backlog_path)
+        tasks = load_backlog(self.backlog_path)
+        self.pending = tasks
+        self._seen_task_ids = {t["id"] for t in tasks}
+        try:
+            st = self.backlog_path.stat()
+            self._backlog_sig = (int(st.st_mtime_ns), int(st.st_size))
+        except OSError:
+            self._backlog_sig = None
         return self.pending
+
+    def reload_backlog_if_changed(self) -> int:
+        """Hot-reload newly appended tasks from ``self.backlog_path``."""
+        try:
+            st = self.backlog_path.stat()
+        except OSError:
+            return 0
+        sig = (int(st.st_mtime_ns), int(st.st_size))
+        if sig == self._backlog_sig:
+            return 0
+        try:
+            latest = load_backlog(self.backlog_path)
+        except (BacklogError, OSError):
+            return 0
+        self._backlog_sig = sig
+        added = 0
+        for task in latest:
+            tid = task["id"]
+            if tid in self._seen_task_ids or tid in self.active:
+                continue
+            self._seen_task_ids.add(tid)
+            self.pending.append(task)
+            added += 1
+        if added:
+            self.pending.sort(key=lambda t: (-float(t["priority"]), t["id"]))
+            self.low_notified = False
+        return added
 
     def active_tasks(self) -> List[Dict[str, Any]]:
         """Return the task dicts of currently busy slots."""
@@ -867,29 +946,15 @@ class FleetWaveRunner:
         self._slot_by_task[task["id"]] = idx
         return (True, worktree, idx)
 
-    def launch_task(
+    def _spawn_prepared(
         self,
         task: Dict[str, Any],
         provider: str,
+        worktree: Path,
+        pool_idx: Optional[int],
         _spawn: Callable[..., Any] | None = None,
     ) -> bool:
-        """Launch one worker; on dry-run record a placeholder slot."""
-        if task["id"] in self.active:
-            return False
-        if self.dry_run:
-            worktree = self.worktree_for(task)
-            self.active[task["id"]] = ActiveSlot(task, provider, worktree, None)
-            self.write_status()
-            return True
-        if not self.pool_mode:
-            try:
-                self.worktree_root.mkdir(parents=True, exist_ok=True)
-            except OSError:
-                return False
-        ok, worktree, pool_idx = self._prepare_worktree(task)
-        if not ok:
-            return False
-        warm_clone_build(self.golden_build, worktree)
+        """Spawn *task* inside an already-prepared *worktree*."""
         try:
             cmd = build_provider_command(provider, task, self.slot_timeout_s)
         except ValueError:
@@ -901,6 +966,9 @@ class FleetWaveRunner:
         spawn = _spawn or self._default_spawn or subprocess.Popen
         log_path: Path | None = None
         log_fh: Any = None
+        spawn_kw: Dict[str, Any] = {}
+        if self._worker_env is not None:
+            spawn_kw["env"] = self._worker_env
         try:
             if spawn is subprocess.Popen:
                 logs_dir = self.worktree_root / "_logs"
@@ -912,17 +980,17 @@ class FleetWaveRunner:
                 proc = spawn(
                     cmd, cwd=str(worktree),
                     stdout=log_fh, stderr=subprocess.STDOUT, text=True,
-                    start_new_session=True,
+                    start_new_session=True, **spawn_kw,
                 )
             else:
                 proc = spawn(
                     cmd, cwd=str(worktree),
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                    start_new_session=True,
+                    start_new_session=True, **spawn_kw,
                 )
         except (OSError, ValueError, TypeError):
-            # A fake _spawn in tests may not accept start_new_session;
-            # retry once without it so injected doubles keep working.
+            # A fake _spawn in tests may not accept start_new_session/env;
+            # retry once without them so injected doubles keep working.
             try:
                 if spawn is subprocess.Popen or _spawn is None:
                     raise
@@ -952,25 +1020,169 @@ class FleetWaveRunner:
         self.write_status()
         return True
 
+    def launch_task(
+        self,
+        task: Dict[str, Any],
+        provider: str,
+        _spawn: Callable[..., Any] | None = None,
+    ) -> bool:
+        """Launch one worker; on dry-run record a placeholder slot."""
+        if task["id"] in self.active:
+            return False
+        if self.dry_run:
+            worktree = self.worktree_for(task)
+            self.active[task["id"]] = ActiveSlot(task, provider, worktree, None)
+            self.write_status()
+            return True
+        if not self.pool_mode:
+            try:
+                self.worktree_root.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                return False
+        ok, worktree, pool_idx = self._prepare_worktree(task)
+        if not ok:
+            return False
+        warm_clone_build(self.golden_build, worktree)
+        return self._spawn_prepared(task, provider, worktree, pool_idx, _spawn=_spawn)
+
+    def _prepare_and_warm_slot(
+        self, task: Dict[str, Any], idx: Optional[int]
+    ) -> Tuple[bool, Path, Optional[int]]:
+        """Thread-safe worktree checkout + warm CoW clone for a preallocated slot."""
+        if not self.pool_mode:
+            worktree = self.worktree_root / (
+                sanitize_name(task["id"]) + "--" + sanitize_name(task["branch"]))
+            if not create_worktree(
+                self.repo_root, task["branch"], worktree, task["sparse_dirs"]
+            ):
+                return (False, worktree, None)
+            warm_clone_build(self.golden_build, worktree)
+            return (True, worktree, None)
+        assert idx is not None
+        worktree = self.pool_slot(idx)
+        if worktree.is_dir():
+            ok = recycle_pool_slot(
+                self.repo_root, worktree, task["branch"],
+                list(task.get("sparse_dirs", [])),
+            )
+        elif worktree.exists():
+            ok = False
+        else:
+            ok = init_pool_slot(self.repo_root, worktree)
+            if ok and [d for d in task.get("sparse_dirs", []) if str(d or "").strip()]:
+                ok = recycle_pool_slot(
+                    self.repo_root, worktree, task["branch"],
+                    list(task.get("sparse_dirs", [])),
+                ) if is_pool_slot_valid(worktree) else ok
+        if not ok:
+            return (False, worktree, idx)
+        warm_clone_build(self.golden_build, worktree)
+        return (True, worktree, idx)
+
     def try_refill(
         self, provider: str, _spawn: Callable[..., Any] | None = None
     ) -> int:
-        """Launch launchable tasks until slots are full; return launch count."""
-        launched = 0
-        failed_this_pass: List[tuple[int, Dict[str, Any]]] = []
-        while len(self.active) < self.max_slots:
-            idx = find_launchable_index(self.pending, self.active_tasks())
+        """Launch launchable tasks until slots are full (parallel worktree prep)."""
+        batch: List[Tuple[int, Dict[str, Any]]] = []
+        staged_active: List[Dict[str, Any]] = list(self.active_tasks())
+        max_add = max(0, self.max_slots - len(self.active))
+        if max_add <= 0 or not self.pending:
+            return 0
+        remaining: List[Dict[str, Any]] = list(self.pending)
+        picked_orig: List[Tuple[int, Dict[str, Any]]] = []
+        # Identify non-conflicting batch without popping until committed.
+        idx_map = list(range(len(self.pending)))
+        while len(picked_orig) < max_add:
+            idx = find_launchable_index(remaining, staged_active)
             if idx is None:
                 break
-            task = self.pending.pop(idx)
-            if not self.launch_task(task, provider, _spawn=_spawn):
-                # Requeue failed launches after checking remaining slots so
-                # one broken slot/task never starves the other lanes.
-                failed_this_pass.append((idx, task))
+            orig_i = idx_map.pop(idx)
+            task = remaining.pop(idx)
+            staged_active.append(task)
+            picked_orig.append((orig_i, task))
+        if not picked_orig:
+            return 0
+        # Pop selected items from self.pending cleanly.
+        picked_ids = {t["id"] for _, t in picked_orig}
+        self.pending = [t for t in self.pending if t["id"] not in picked_ids]
+
+        # Single-task or overridden launch_task (unit tests) falls back cleanly.
+        if (
+            len(picked_orig) <= 1
+            or self.dry_run
+            or type(self).launch_task is not FleetWaveRunner.launch_task
+            or getattr(self.launch_task, "__func__", None) is not FleetWaveRunner.launch_task
+        ):
+            launched = 0
+            failed_this_pass: List[Tuple[int, Dict[str, Any]]] = []
+            for orig_i, task in picked_orig:
+                if not self.launch_task(task, provider, _spawn=_spawn):
+                    failed_this_pass.append((orig_i, task))
+                    continue
+                launched += 1
+            for orig_i, task in reversed(failed_this_pass):
+                self.pending.insert(min(orig_i, len(self.pending)), task)
+            return launched
+
+        # Multi-task parallel worktree prep in pool/worktree mode.
+        if self.pool_mode:
+            try:
+                self.pool_root.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                for orig_i, task in reversed(picked_orig):
+                    self.pending.insert(min(orig_i, len(self.pending)), task)
+                return 0
+        else:
+            try:
+                self.worktree_root.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                for orig_i, task in reversed(picked_orig):
+                    self.pending.insert(min(orig_i, len(self.pending)), task)
+                return 0
+
+        allocated: List[Tuple[int, Dict[str, Any], Optional[int]]] = []
+        failed_pre: List[Tuple[int, Dict[str, Any]]] = []
+        for orig_i, task in picked_orig:
+            if self.pool_mode:
+                s_idx = self._alloc_slot()
+                if s_idx is None:
+                    failed_pre.append((orig_i, task))
+                    continue
+                allocated.append((orig_i, task, s_idx))
+            else:
+                allocated.append((orig_i, task, None))
+
+        results: Dict[str, Tuple[bool, Path, Optional[int]]] = {}
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=max(1, min(8, len(allocated)))
+        ) as ex:
+            fut_map = {
+                ex.submit(self._prepare_and_warm_slot, task, s_idx): (orig_i, task, s_idx)
+                for orig_i, task, s_idx in allocated
+            }
+            for fut, (orig_i, task, s_idx) in fut_map.items():
+                try:
+                    results[task["id"]] = fut.result()
+                except (OSError, ValueError, RuntimeError):
+                    results[task["id"]] = (False, Path(""), s_idx)
+
+        launched = 0
+        for orig_i, task, s_idx in allocated:
+            ok, wt, p_idx = results[task["id"]]
+            if not ok:
+                if p_idx is not None and p_idx not in self._free_slots:
+                    self._free_slots.append(p_idx)
+                    self._free_slots.sort()
+                failed_pre.append((orig_i, task))
+                continue
+            if p_idx is not None:
+                self._slot_by_task[task["id"]] = p_idx
+            if not self._spawn_prepared(task, provider, wt, p_idx, _spawn=_spawn):
+                failed_pre.append((orig_i, task))
                 continue
             launched += 1
-        for orig_idx, task in reversed(failed_this_pass):
-            self.pending.insert(min(orig_idx, len(self.pending)), task)
+        for orig_i, task in reversed(failed_pre):
+            self.pending.insert(min(orig_i, len(self.pending)), task)
         return launched
 
     def _collect_output(self, slot: ActiveSlot) -> str:
@@ -1001,7 +1213,7 @@ class FleetWaveRunner:
         slot = self.active.get(task_id)
         if slot is None:
             return "unknown"
-        if is_quota_failure(output):
+        if returncode != 0 and is_quota_failure(output):
             nxt = cascade_next(slot.provider)
             if nxt is not None:
                 record_failover(self.provider_state, nxt)
@@ -1095,12 +1307,15 @@ class FleetWaveRunner:
     def run(self, max_cycles: int | None = None) -> int:
         """Run until backlog and slots drain (or stop requested)."""
         self.load()
+        if self._worker_env is None and not self.dry_run:
+            self._worker_env = resolve_worker_nix_env(self.repo_root)
         if self.pool_mode:
             self.ensure_pool()
         self.write_status()
         provider = resolve_active_provider(self.provider_state)
         cycles = 0
         while not self._stop:
+            self.reload_backlog_if_changed()
             provider = resolve_active_provider(self.provider_state)
             self.try_refill(provider)
             self.reap_finished()

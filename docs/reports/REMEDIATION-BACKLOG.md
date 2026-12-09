@@ -16,8 +16,8 @@ idle-slot fillers for Tier 2 dispatcher consumption via
 
 ## Summary
 
-- total items: 94
-- P2 regression alerts: 47
+- total items: 93
+- P2 regression alerts: 46
 - P3 idle-slot fillers: 47
 
 ## Remediation delta (commit-over-commit)
@@ -39,7 +39,7 @@ SKIPPED/BLOCKED counts as neither fixed nor eliminated.
 | `stock-stable-ghc/optasm` | `runtests:stock-stable-ghc:optasm:12a5cc2a6` -> `runtests:stock-stable-ghc:optasm:f15f85748` | 84 | 0 | +84 | 0 | 0 |
 | `stock-stable-ghc/threaded1` | `runtests:stock-stable-ghc:threaded1:5a41bfe24` -> `runtests:stock-stable-ghc:threaded1:f15f85748` | 56 | 0 | +56 | 0 | 0 |
 | `stock-stable-ghc/threaded2` | `runtests:stock-stable-ghc:threaded2:501036873` -> `runtests:stock-stable-ghc:threaded2:f15f85748` | 53 | 0 | +53 | 0 | 0 |
-| `temurin-jar/O2` | `runtests:temurin-jar:O2:5d4954f05` -> `runtests:temurin-jar:O2:9a69ddc67` | 195 | 1 | +194 | 0 | 0 |
+| `temurin-jar/O2` | `runtests:temurin-jar:O2:9a69ddc67` -> `runtests:temurin-jar:O2:9c4f5ddfd` | 1 | 0 | +1 | 0 | 0 |
 | `temurin-jar/normal` | `runtests:temurin-jar:normal:477d92864` -> `runtests:temurin-jar:normal:ce75c261c` | 1 | 40 | -39 | 0 | 0 |
 | `temurin-jar/opt` | `runtests:temurin-jar:opt:6a30cb2fc` -> `runtests:temurin-jar:opt:0b032d521` | 5285 | 0 | +5285 | 0 | 0 |
 
@@ -59,7 +59,7 @@ SKIPPED/BLOCKED counts as neither fixed nor eliminated.
 
 - `stock-stable-ghc/threaded2` top improved suites: rts (17), hsc2hs (9), ffi (8), driver (4), typecheck (3); top regressed suites: (none).
 
-- `temurin-jar/O2` top improved suites: rename (44), typecheck (24), simplCore (22), module (21), overloadedrecflds (14); top regressed suites: splice-imports (1).
+- `temurin-jar/O2` top improved suites: driver (1); top regressed suites: (none).
 
 - `temurin-jar/normal` top improved suites: driver (1); top regressed suites: quotes (35), pmcheck (2), cmm (1), simplCore (1), warnings (1).
 
@@ -113,56 +113,55 @@ SKIPPED/BLOCKED counts as neither fixed nor eliminated.
 | 42 | `ts-regression-temurin-jar-normal-quotes-tth-top-splice` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TTH_top_splice [temurin-jar/normal] |
 | 43 | `ts-regression-temurin-jar-normal-simplcore-should-compile-t23864` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T23864 [temurin-jar/normal] |
 | 44 | `ts-regression-temurin-jar-normal-warnings-should-compile-t23212` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_compile:T23212 [temurin-jar/normal] |
-| 45 | `ts-regression-temurin-jar-o2-splice-imports-si34` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI34 [temurin-jar/O2] |
-| 46 | `perf-suite-regression-rb-tree-map-default` | P2 | perf_suite | regression | 89.36 | 35 | Perf wave regression: rb-tree-map:default (+9.4% vs prev wave) |
-| 47 | `perf-suite-regression-bignum-arith-show-arith` | P2 | perf_suite | regression | 89.11 | 35 | Perf wave regression: bignum-arith-show:arith (+9.1% vs prev wave) |
-| 48 | `ts-cluster-normal-backpack-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: backpack FAIL (135 tests, temurin-jar/normal) |
-| 49 | `ts-cluster-normal-codegen-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: codeGen FAIL (71 tests, temurin-jar/normal) |
-| 50 | `ts-cluster-normal-driver-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: driver FAIL (60 tests, temurin-jar/normal) |
-| 51 | `ts-cluster-normal-ffi-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: ffi FAIL (49 tests, temurin-jar/normal) |
-| 52 | `ts-cluster-normal-quotes-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: quotes FAIL (40 tests, temurin-jar/normal) |
-| 53 | `ts-cluster-normal-rts-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: rts FAIL (68 tests, temurin-jar/normal) |
-| 54 | `ts-cluster-normal-safehaskell-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: safeHaskell FAIL (35 tests, temurin-jar/normal) |
-| 55 | `ts-cluster-o2-backpack-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: backpack FAIL (135 tests, temurin-jar/O2) |
-| 56 | `ts-cluster-o2-codegen-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: codeGen FAIL (66 tests, temurin-jar/O2) |
-| 57 | `ts-cluster-o2-driver-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: driver FAIL (61 tests, temurin-jar/O2) |
-| 58 | `ts-cluster-o2-ffi-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: ffi FAIL (48 tests, temurin-jar/O2) |
-| 59 | `ts-cluster-o2-rts-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: rts FAIL (35 tests, temurin-jar/O2) |
-| 60 | `ts-cluster-o2-safehaskell-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: safeHaskell FAIL (35 tests, temurin-jar/O2) |
-| 61 | `ts-cluster-o2-th-unexpected-pass` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: th UNEXPECTED_PASS (370 tests, temurin-jar/O2) |
-| 62 | `ts-cluster-o2-typecheck-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: typecheck FAIL (36 tests, temurin-jar/O2) |
-| 63 | `perf-nofib-outlier-simple` | P3 | perf_nofib | outlier | 79.37 | 35 | NoFib outlier: simple (58.75x) |
-| 64 | `ts-cluster-normal-typecheck-fail` | P3 | testsuite | cluster | 78.0 | 30 | Gap cluster: typecheck FAIL (28 tests, temurin-jar/normal) |
-| 65 | `perf-nofib-outlier-fluid` | P3 | perf_nofib | outlier | 76.72 | 35 | NoFib outlier: fluid (53.45x) |
-| 66 | `perf-nofib-outlier-anna` | P3 | perf_nofib | outlier | 74.52 | 35 | NoFib outlier: anna (49.03x) |
-| 67 | `ts-cluster-normal-warnings-fail` | P3 | testsuite | cluster | 74.0 | 30 | Gap cluster: warnings FAIL (24 tests, temurin-jar/normal) |
-| 68 | `ts-cluster-o2-warnings-fail` | P3 | testsuite | cluster | 73.0 | 30 | Gap cluster: warnings FAIL (23 tests, temurin-jar/O2) |
-| 69 | `perf-nofib-outlier-sphere` | P3 | perf_nofib | outlier | 70.43 | 35 | NoFib outlier: sphere (40.85x) |
-| 70 | `perf-nofib-outlier-rewrite` | P3 | perf_nofib | outlier | 70.1 | 35 | NoFib outlier: rewrite (40.19x) |
-| 71 | `perf-nofib-outlier-mate` | P3 | perf_nofib | outlier | 69.86 | 35 | NoFib outlier: mate (39.72x) |
-| 72 | `ts-cluster-normal-annotations-unexpected-pass` | P3 | testsuite | cluster | 69.0 | 30 | Gap cluster: annotations UNEXPECTED_PASS (19 tests, temurin-jar/normal) |
-| 73 | `ts-cluster-o2-annotations-unexpected-pass` | P3 | testsuite | cluster | 69.0 | 30 | Gap cluster: annotations UNEXPECTED_PASS (19 tests, temurin-jar/O2) |
-| 74 | `perf-nofib-outlier-scs` | P3 | perf_nofib | outlier | 68.88 | 35 | NoFib outlier: scs (37.77x) |
-| 75 | `perf-nofib-outlier-cacheprof` | P3 | perf_nofib | outlier | 68.37 | 35 | NoFib outlier: cacheprof (36.74x) |
-| 76 | `perf-nofib-outlier-parser` | P3 | perf_nofib | outlier | 68.25 | 35 | NoFib outlier: parser (36.49x) |
-| 77 | `perf-nofib-outlier-paraffins` | P3 | perf_nofib | outlier | 68.14 | 35 | NoFib outlier: paraffins (36.27x) |
-| 78 | `perf-nofib-outlier-prolog` | P3 | perf_nofib | outlier | 68.09 | 35 | NoFib outlier: prolog (36.17x) |
-| 79 | `perf-nofib-outlier-exact-reals` | P3 | perf_nofib | outlier | 68.02 | 35 | NoFib outlier: exact-reals (36.04x) |
-| 80 | `perf-nofib-outlier-puzzle` | P3 | perf_nofib | outlier | 67.87 | 35 | NoFib outlier: puzzle (35.74x) |
-| 81 | `perf-nofib-outlier-hidden` | P3 | perf_nofib | outlier | 67.75 | 35 | NoFib outlier: hidden (35.49x) |
-| 82 | `perf-nofib-outlier-hpg` | P3 | perf_nofib | outlier | 67.75 | 35 | NoFib outlier: hpg (35.50x) |
-| 83 | `perf-suite-outlier-bignum-arith-show-arith` | P3 | perf_suite | outlier | 59.92 | 35 | Slow warm cell: bignum-arith-show:arith (9.92x) |
-| 84 | `perf-suite-outlier-bernoulli-default` | P3 | perf_suite | outlier | 57.18 | 35 | Slow warm cell: bernoulli:default (7.18x) |
-| 85 | `perf-suite-outlier-stm-contended-bank-default` | P3 | perf_suite | outlier | 57.18 | 35 | Slow warm cell: stm-contended-bank:default (7.18x) |
-| 86 | `perf-suite-outlier-mvar-pingpong-default` | P3 | perf_suite | outlier | 54.59 | 35 | Slow warm cell: mvar-pingpong:default (4.59x) |
-| 87 | `perf-suite-outlier-bignum-arith-show-show` | P3 | perf_suite | outlier | 54.57 | 35 | Slow warm cell: bignum-arith-show:show (4.57x) |
-| 88 | `perf-suite-outlier-primes-default` | P3 | perf_suite | outlier | 54.37 | 35 | Slow warm cell: primes:default (4.37x) |
-| 89 | `perf-suite-outlier-word-bitops-wrapper` | P3 | perf_suite | outlier | 54.37 | 35 | Slow warm cell: word-bitops:wrapper (4.37x) |
-| 90 | `perf-suite-outlier-atomic-primops-cas-default` | P3 | perf_suite | outlier | 53.74 | 35 | Slow warm cell: atomic-primops-cas:default (3.74x) |
-| 91 | `perf-suite-outlier-integer-divmod-default` | P3 | perf_suite | outlier | 53.23 | 35 | Slow warm cell: integer-divmod:default (3.23x) |
-| 92 | `perf-suite-outlier-ffi-downcall-upcall-foreignptr-finalize` | P3 | perf_suite | outlier | 53.07 | 35 | Slow warm cell: ffi-downcall-upcall:foreignptr-finalize (3.07x) |
-| 93 | `perf-suite-outlier-thread-ring-default` | P3 | perf_suite | outlier | 52.91 | 35 | Slow warm cell: thread-ring:default (2.91x) |
-| 94 | `perf-suite-outlier-ffi-downcall-upcall-unsafe-downcall` | P3 | perf_suite | outlier | 52.47 | 35 | Slow warm cell: ffi-downcall-upcall:unsafe-downcall (2.47x) |
+| 45 | `perf-suite-regression-rb-tree-map-default` | P2 | perf_suite | regression | 89.36 | 35 | Perf wave regression: rb-tree-map:default (+9.4% vs prev wave) |
+| 46 | `perf-suite-regression-bignum-arith-show-arith` | P2 | perf_suite | regression | 89.11 | 35 | Perf wave regression: bignum-arith-show:arith (+9.1% vs prev wave) |
+| 47 | `ts-cluster-normal-backpack-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: backpack FAIL (135 tests, temurin-jar/normal) |
+| 48 | `ts-cluster-normal-codegen-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: codeGen FAIL (71 tests, temurin-jar/normal) |
+| 49 | `ts-cluster-normal-driver-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: driver FAIL (60 tests, temurin-jar/normal) |
+| 50 | `ts-cluster-normal-ffi-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: ffi FAIL (49 tests, temurin-jar/normal) |
+| 51 | `ts-cluster-normal-quotes-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: quotes FAIL (40 tests, temurin-jar/normal) |
+| 52 | `ts-cluster-normal-rts-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: rts FAIL (68 tests, temurin-jar/normal) |
+| 53 | `ts-cluster-normal-safehaskell-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: safeHaskell FAIL (35 tests, temurin-jar/normal) |
+| 54 | `ts-cluster-o2-backpack-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: backpack FAIL (135 tests, temurin-jar/O2) |
+| 55 | `ts-cluster-o2-codegen-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: codeGen FAIL (66 tests, temurin-jar/O2) |
+| 56 | `ts-cluster-o2-driver-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: driver FAIL (60 tests, temurin-jar/O2) |
+| 57 | `ts-cluster-o2-ffi-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: ffi FAIL (48 tests, temurin-jar/O2) |
+| 58 | `ts-cluster-o2-rts-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: rts FAIL (35 tests, temurin-jar/O2) |
+| 59 | `ts-cluster-o2-safehaskell-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: safeHaskell FAIL (35 tests, temurin-jar/O2) |
+| 60 | `ts-cluster-o2-th-unexpected-pass` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: th UNEXPECTED_PASS (370 tests, temurin-jar/O2) |
+| 61 | `ts-cluster-o2-typecheck-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: typecheck FAIL (36 tests, temurin-jar/O2) |
+| 62 | `perf-nofib-outlier-simple` | P3 | perf_nofib | outlier | 79.37 | 35 | NoFib outlier: simple (58.75x) |
+| 63 | `ts-cluster-normal-typecheck-fail` | P3 | testsuite | cluster | 78.0 | 30 | Gap cluster: typecheck FAIL (28 tests, temurin-jar/normal) |
+| 64 | `perf-nofib-outlier-fluid` | P3 | perf_nofib | outlier | 76.72 | 35 | NoFib outlier: fluid (53.45x) |
+| 65 | `perf-nofib-outlier-anna` | P3 | perf_nofib | outlier | 74.52 | 35 | NoFib outlier: anna (49.03x) |
+| 66 | `ts-cluster-normal-warnings-fail` | P3 | testsuite | cluster | 74.0 | 30 | Gap cluster: warnings FAIL (24 tests, temurin-jar/normal) |
+| 67 | `ts-cluster-o2-warnings-fail` | P3 | testsuite | cluster | 73.0 | 30 | Gap cluster: warnings FAIL (23 tests, temurin-jar/O2) |
+| 68 | `perf-nofib-outlier-sphere` | P3 | perf_nofib | outlier | 70.43 | 35 | NoFib outlier: sphere (40.85x) |
+| 69 | `perf-nofib-outlier-rewrite` | P3 | perf_nofib | outlier | 70.1 | 35 | NoFib outlier: rewrite (40.19x) |
+| 70 | `perf-nofib-outlier-mate` | P3 | perf_nofib | outlier | 69.86 | 35 | NoFib outlier: mate (39.72x) |
+| 71 | `ts-cluster-normal-annotations-unexpected-pass` | P3 | testsuite | cluster | 69.0 | 30 | Gap cluster: annotations UNEXPECTED_PASS (19 tests, temurin-jar/normal) |
+| 72 | `ts-cluster-o2-annotations-unexpected-pass` | P3 | testsuite | cluster | 69.0 | 30 | Gap cluster: annotations UNEXPECTED_PASS (19 tests, temurin-jar/O2) |
+| 73 | `perf-nofib-outlier-scs` | P3 | perf_nofib | outlier | 68.88 | 35 | NoFib outlier: scs (37.77x) |
+| 74 | `perf-nofib-outlier-cacheprof` | P3 | perf_nofib | outlier | 68.37 | 35 | NoFib outlier: cacheprof (36.74x) |
+| 75 | `perf-nofib-outlier-parser` | P3 | perf_nofib | outlier | 68.25 | 35 | NoFib outlier: parser (36.49x) |
+| 76 | `perf-nofib-outlier-paraffins` | P3 | perf_nofib | outlier | 68.14 | 35 | NoFib outlier: paraffins (36.27x) |
+| 77 | `perf-nofib-outlier-prolog` | P3 | perf_nofib | outlier | 68.09 | 35 | NoFib outlier: prolog (36.17x) |
+| 78 | `perf-nofib-outlier-exact-reals` | P3 | perf_nofib | outlier | 68.02 | 35 | NoFib outlier: exact-reals (36.04x) |
+| 79 | `perf-nofib-outlier-puzzle` | P3 | perf_nofib | outlier | 67.87 | 35 | NoFib outlier: puzzle (35.74x) |
+| 80 | `perf-nofib-outlier-hidden` | P3 | perf_nofib | outlier | 67.75 | 35 | NoFib outlier: hidden (35.49x) |
+| 81 | `perf-nofib-outlier-hpg` | P3 | perf_nofib | outlier | 67.75 | 35 | NoFib outlier: hpg (35.50x) |
+| 82 | `perf-suite-outlier-bignum-arith-show-arith` | P3 | perf_suite | outlier | 59.92 | 35 | Slow warm cell: bignum-arith-show:arith (9.92x) |
+| 83 | `perf-suite-outlier-bernoulli-default` | P3 | perf_suite | outlier | 57.18 | 35 | Slow warm cell: bernoulli:default (7.18x) |
+| 84 | `perf-suite-outlier-stm-contended-bank-default` | P3 | perf_suite | outlier | 57.18 | 35 | Slow warm cell: stm-contended-bank:default (7.18x) |
+| 85 | `perf-suite-outlier-mvar-pingpong-default` | P3 | perf_suite | outlier | 54.59 | 35 | Slow warm cell: mvar-pingpong:default (4.59x) |
+| 86 | `perf-suite-outlier-bignum-arith-show-show` | P3 | perf_suite | outlier | 54.57 | 35 | Slow warm cell: bignum-arith-show:show (4.57x) |
+| 87 | `perf-suite-outlier-primes-default` | P3 | perf_suite | outlier | 54.37 | 35 | Slow warm cell: primes:default (4.37x) |
+| 88 | `perf-suite-outlier-word-bitops-wrapper` | P3 | perf_suite | outlier | 54.37 | 35 | Slow warm cell: word-bitops:wrapper (4.37x) |
+| 89 | `perf-suite-outlier-atomic-primops-cas-default` | P3 | perf_suite | outlier | 53.74 | 35 | Slow warm cell: atomic-primops-cas:default (3.74x) |
+| 90 | `perf-suite-outlier-integer-divmod-default` | P3 | perf_suite | outlier | 53.23 | 35 | Slow warm cell: integer-divmod:default (3.23x) |
+| 91 | `perf-suite-outlier-ffi-downcall-upcall-foreignptr-finalize` | P3 | perf_suite | outlier | 53.07 | 35 | Slow warm cell: ffi-downcall-upcall:foreignptr-finalize (3.07x) |
+| 92 | `perf-suite-outlier-thread-ring-default` | P3 | perf_suite | outlier | 52.91 | 35 | Slow warm cell: thread-ring:default (2.91x) |
+| 93 | `perf-suite-outlier-ffi-downcall-upcall-unsafe-downcall` | P3 | perf_suite | outlier | 52.47 | 35 | Slow warm cell: ffi-downcall-upcall:unsafe-downcall (2.47x) |
 
 ## Evidence notes
 
@@ -210,7 +209,6 @@ SKIPPED/BLOCKED counts as neither fixed nor eliminated.
 - `ts-regression-temurin-jar-normal-quotes-tth-top-splice`: {"detail_note": "unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TTH_top_splice.run/TTH_top_splice.stderr.normalised 2026-12-08 21:00:01.730065369 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TTH_top_splice.run/TTH_top_splice.comp.stderr.normalised 2026-12-08 21:00:01.730209290 -0800 @@ -1,5 +1,13 @@ -TTH_top_splice.hs:6:7: [GHC-26759] - Unexpected top-level splice. - In the typed Templa", "facet": "temurin-jar/normal", "latest_commit": "ce75c261c", "latest_run_id": "runtests:temurin-jar:normal:ce75c261c", "latest_status": "FAIL", "prev_commit": "477d92864", "prev_run_id": "runtests:temurin-jar:normal:477d92864", "prev_status": "PASS", "test": "quotes:TTH_top_splice"}
 - `ts-regression-temurin-jar-normal-simplcore-should-compile-t23864`: {"detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199", "facet": "temurin-jar/normal", "latest_commit": "ce75c261c", "latest_run_id": "runtests:temurin-jar:normal:ce75c261c", "latest_status": "FAIL", "prev_commit": "477d92864", "prev_run_id": "runtests:temurin-jar:normal:477d92864", "prev_status": "PASS", "test": "simplCore/should_compile:T23864"}
 - `ts-regression-temurin-jar-normal-warnings-should-compile-t23212`: {"detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 202", "facet": "temurin-jar/normal", "latest_commit": "ce75c261c", "latest_run_id": "runtests:temurin-jar:normal:ce75c261c", "latest_status": "FAIL", "prev_commit": "477d92864", "prev_run_id": "runtests:temurin-jar:normal:477d92864", "prev_status": "PASS", "test": "warnings/should_compile:T23212"}
-- `ts-regression-temurin-jar-o2-splice-imports-si34`: {"detail_note": "unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.wy6Fut/jvm-ghc-runtests-top-ejxa30eg/testsuite/tests/splice-imports/SI34.run/SI34.stderr.normalised 2026-12-08 17:58:15.852756969 -0800 +++ /tmp/nix-shell.wy6Fut/jvm-ghc-runtests-top-ejxa30eg/testsuite/tests/splice-imports/SI34.run/SI34.comp.stderr.normalised 2026-12-08 17:58:15.852818011 -0800 @@ -1,3 +0,0 @@ -[1 of 3] Compiling SI34M1 ( SI34M1.hs, nothing ) -[2 of 3] Compiling SI34M2 ( SI34M2.hs, nothing ) -[3 of 3] Com", "facet": "temurin-jar/O2", "latest_commit": "9a69ddc67", "latest_run_id": "runtests:temurin-jar:O2:9a69ddc67", "latest_status": "FAIL", "prev_commit": "5d4954f05", "prev_run_id": "runtests:temurin-jar:O2:5d4954f05", "prev_status": "PASS", "test": "splice-imports:SI34"}
 - `perf-suite-regression-rb-tree-map-default`: {"cell": "rb-tree-map:default", "latest_snapshot": "2026-12-06-post-9ed229a39-s65", "latest_warm_ratio": 1.9831948659059573, "prev_snapshot": "2026-12-02-post-527db397b-w94z", "prev_warm_ratio": 1.8134292282819697, "regression_pct": 9.36}
 - `perf-suite-regression-bignum-arith-show-arith`: {"cell": "bignum-arith-show:arith", "latest_snapshot": "2026-12-06-post-9ed229a39-s65", "latest_warm_ratio": 9.921174284837821, "prev_snapshot": "2026-12-02-post-527db397b-w94z", "prev_warm_ratio": 9.093163073771333, "regression_pct": 9.11}
 - `ts-cluster-normal-backpack-fail`: {"affected_count": 135, "facet": "temurin-jar/normal", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:normal:ce75c261c", "sample_tests": ["backpack/reexport:bkpreex01", "backpack/reexport:bkpreex02", "backpack/reexport:bkpreex06", "backpack/reexport:bkpreex07", "backpack/reexport:bkpreex08"], "suggested_slice_id": "rem-ts-backpack-fail-normal", "testsuite_subdir": "backpack"}
@@ -220,25 +218,25 @@ SKIPPED/BLOCKED counts as neither fixed nor eliminated.
 - `ts-cluster-normal-quotes-fail`: {"affected_count": 40, "facet": "temurin-jar/normal", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:normal:ce75c261c", "sample_tests": ["quotes:LiftErrMsg", "quotes:LiftErrMsgTyped", "quotes:QQError", "quotes:T10384", "quotes:T17857"], "suggested_slice_id": "rem-ts-quotes-fail", "testsuite_subdir": "quotes"}
 - `ts-cluster-normal-rts-fail`: {"affected_count": 68, "facet": "temurin-jar/normal", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:normal:ce75c261c", "sample_tests": ["rts/T25198:T25198", "rts/continuations:T23513", "rts/continuations:cont_missing_prompt_err", "rts/continuations:cont_stack_overflow", "rts/flags/T17720:T17720a"], "suggested_slice_id": "rem-ts-rts-fail", "testsuite_subdir": "rts"}
 - `ts-cluster-normal-safehaskell-fail`: {"affected_count": 35, "facet": "temurin-jar/normal", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:normal:ce75c261c", "sample_tests": ["safeHaskell/check/pkg01:ImpSafe01", "safeHaskell/check/pkg01:ImpSafe02", "safeHaskell/check/pkg01:ImpSafe03", "safeHaskell/check/pkg01:ImpSafe04", "safeHaskell/check:Check01"], "suggested_slice_id": "rem-ts-safehaskell-fail-normal", "testsuite_subdir": "safeHaskell"}
-- `ts-cluster-o2-backpack-fail`: {"affected_count": 135, "facet": "temurin-jar/O2", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:O2:9a69ddc67", "sample_tests": ["backpack/reexport:bkpreex01", "backpack/reexport:bkpreex02", "backpack/reexport:bkpreex06", "backpack/reexport:bkpreex07", "backpack/reexport:bkpreex08"], "suggested_slice_id": "rem-ts-backpack-fail", "testsuite_subdir": "backpack"}
-- `ts-cluster-o2-codegen-fail`: {"affected_count": 66, "facet": "temurin-jar/O2", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:O2:9a69ddc67", "sample_tests": ["codeGen/should_compile:T10518", "codeGen/should_compile:T10667", "codeGen/should_compile:T14373", "codeGen/should_compile:T14373a", "codeGen/should_compile:T14373b"], "suggested_slice_id": "rem-ts-codegen-fail-o2", "testsuite_subdir": "codeGen"}
-- `ts-cluster-o2-driver-fail`: {"affected_count": 61, "facet": "temurin-jar/O2", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:O2:9a69ddc67", "sample_tests": ["driver/T12062:T12062", "driver/T20030/test1:T20030_test1", "driver/T20030/test2:T20030_test2", "driver/T20030/test3:T20030_test3", "driver/T20030/test4:T20030_test4"], "suggested_slice_id": "rem-ts-driver-fail", "testsuite_subdir": "driver"}
-- `ts-cluster-o2-ffi-fail`: {"affected_count": 48, "facet": "temurin-jar/O2", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:O2:9a69ddc67", "sample_tests": ["ffi/should_compile:T11983", "ffi/should_fail:UnsafeReenter", "ffi/should_run:PrimFFIInt16", "ffi/should_run:PrimFFIInt32", "ffi/should_run:PrimFFIInt8"], "suggested_slice_id": "rem-ts-ffi-fail-o2", "testsuite_subdir": "ffi"}
-- `ts-cluster-o2-rts-fail`: {"affected_count": 35, "facet": "temurin-jar/O2", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:O2:9a69ddc67", "sample_tests": ["rts/T25198:T25198", "rts/continuations:cont_missing_prompt_err", "rts/flags:T20006", "rts/ipe/T24005:t24005", "rts/ipe:ipeMap"], "suggested_slice_id": "rem-ts-rts-fail-o2", "testsuite_subdir": "rts"}
-- `ts-cluster-o2-safehaskell-fail`: {"affected_count": 35, "facet": "temurin-jar/O2", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:O2:9a69ddc67", "sample_tests": ["safeHaskell/check/pkg01:ImpSafe01", "safeHaskell/check/pkg01:ImpSafe02", "safeHaskell/check/pkg01:ImpSafe03", "safeHaskell/check/pkg01:ImpSafe04", "safeHaskell/check:Check01"], "suggested_slice_id": "rem-ts-safehaskell-fail", "testsuite_subdir": "safeHaskell"}
-- `ts-cluster-o2-th-unexpected-pass`: {"affected_count": 370, "facet": "temurin-jar/O2", "failure_status": "UNEXPECTED_PASS", "latest_run_id": "runtests:temurin-jar:O2:9a69ddc67", "sample_tests": ["th/overloaded:TH_overloaded_constraints", "th/overloaded:TH_overloaded_constraints_fail", "th/overloaded:TH_overloaded_no_instance", "th/should_compile/T13949:T13949", "th/should_compile/T24081:T24081"], "suggested_slice_id": "rem-ts-th-unexpected-pass", "testsuite_subdir": "th"}
-- `ts-cluster-o2-typecheck-fail`: {"affected_count": 36, "facet": "temurin-jar/O2", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:O2:9a69ddc67", "sample_tests": ["typecheck/T12441:T12441", "typecheck/T16127:T16127", "typecheck/no_skolem_info:T20232", "typecheck/should_compile:InstanceWarnings", "typecheck/should_compile:T13943"], "suggested_slice_id": "rem-ts-typecheck-fail", "testsuite_subdir": "typecheck"}
+- `ts-cluster-o2-backpack-fail`: {"affected_count": 135, "facet": "temurin-jar/O2", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd", "sample_tests": ["backpack/reexport:bkpreex01", "backpack/reexport:bkpreex02", "backpack/reexport:bkpreex06", "backpack/reexport:bkpreex07", "backpack/reexport:bkpreex08"], "suggested_slice_id": "rem-ts-backpack-fail", "testsuite_subdir": "backpack"}
+- `ts-cluster-o2-codegen-fail`: {"affected_count": 66, "facet": "temurin-jar/O2", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd", "sample_tests": ["codeGen/should_compile:T10518", "codeGen/should_compile:T10667", "codeGen/should_compile:T14373", "codeGen/should_compile:T14373a", "codeGen/should_compile:T14373b"], "suggested_slice_id": "rem-ts-codegen-fail-o2", "testsuite_subdir": "codeGen"}
+- `ts-cluster-o2-driver-fail`: {"affected_count": 60, "facet": "temurin-jar/O2", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd", "sample_tests": ["driver/T12062:T12062", "driver/T20030/test1:T20030_test1", "driver/T20030/test2:T20030_test2", "driver/T20030/test3:T20030_test3", "driver/T20030/test4:T20030_test4"], "suggested_slice_id": "rem-ts-driver-fail", "testsuite_subdir": "driver"}
+- `ts-cluster-o2-ffi-fail`: {"affected_count": 48, "facet": "temurin-jar/O2", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd", "sample_tests": ["ffi/should_compile:T11983", "ffi/should_fail:UnsafeReenter", "ffi/should_run:PrimFFIInt16", "ffi/should_run:PrimFFIInt32", "ffi/should_run:PrimFFIInt8"], "suggested_slice_id": "rem-ts-ffi-fail-o2", "testsuite_subdir": "ffi"}
+- `ts-cluster-o2-rts-fail`: {"affected_count": 35, "facet": "temurin-jar/O2", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd", "sample_tests": ["rts/T25198:T25198", "rts/continuations:cont_missing_prompt_err", "rts/flags:T20006", "rts/ipe/T24005:t24005", "rts/ipe:ipeMap"], "suggested_slice_id": "rem-ts-rts-fail-o2", "testsuite_subdir": "rts"}
+- `ts-cluster-o2-safehaskell-fail`: {"affected_count": 35, "facet": "temurin-jar/O2", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd", "sample_tests": ["safeHaskell/check/pkg01:ImpSafe01", "safeHaskell/check/pkg01:ImpSafe02", "safeHaskell/check/pkg01:ImpSafe03", "safeHaskell/check/pkg01:ImpSafe04", "safeHaskell/check:Check01"], "suggested_slice_id": "rem-ts-safehaskell-fail", "testsuite_subdir": "safeHaskell"}
+- `ts-cluster-o2-th-unexpected-pass`: {"affected_count": 370, "facet": "temurin-jar/O2", "failure_status": "UNEXPECTED_PASS", "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd", "sample_tests": ["th/overloaded:TH_overloaded_constraints", "th/overloaded:TH_overloaded_constraints_fail", "th/overloaded:TH_overloaded_no_instance", "th/should_compile/T13949:T13949", "th/should_compile/T24081:T24081"], "suggested_slice_id": "rem-ts-th-unexpected-pass", "testsuite_subdir": "th"}
+- `ts-cluster-o2-typecheck-fail`: {"affected_count": 36, "facet": "temurin-jar/O2", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd", "sample_tests": ["typecheck/T12441:T12441", "typecheck/T16127:T16127", "typecheck/no_skolem_info:T20232", "typecheck/should_compile:InstanceWarnings", "typecheck/should_compile:T13943"], "suggested_slice_id": "rem-ts-typecheck-fail", "testsuite_subdir": "typecheck"}
 - `perf-nofib-outlier-simple`: {"benchmark": "simple", "category": "spectral", "jvm_ms": 4645.354, "latest_snapshot": "2026-12-06-post-9ed229a39-s65", "native_ms": 79.076, "ratio": 58.745434771612125}
 - `ts-cluster-normal-typecheck-fail`: {"affected_count": 28, "facet": "temurin-jar/normal", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:normal:ce75c261c", "sample_tests": ["typecheck/T12441:T12441", "typecheck/T16127:T16127", "typecheck/no_skolem_info:T20232", "typecheck/should_compile:InstanceWarnings", "typecheck/should_compile:T13943"], "suggested_slice_id": "rem-ts-typecheck-fail-normal", "testsuite_subdir": "typecheck"}
 - `perf-nofib-outlier-fluid`: {"benchmark": "fluid", "category": "real", "jvm_ms": 3417.554, "latest_snapshot": "2026-12-06-post-9ed229a39-s65", "native_ms": 63.941, "ratio": 53.44855413584398}
 - `perf-nofib-outlier-anna`: {"benchmark": "anna", "category": "real", "jvm_ms": 4618.093, "latest_snapshot": "2026-12-06-post-9ed229a39-s65", "native_ms": 94.184, "ratio": 49.03267009258473}
 - `ts-cluster-normal-warnings-fail`: {"affected_count": 24, "facet": "temurin-jar/normal", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:normal:ce75c261c", "sample_tests": ["warnings/should_compile/T13727:T13727a", "warnings/should_compile/T13727:T13727b", "warnings/should_compile/T13727:T13727c", "warnings/should_compile/T13727:T13727d", "warnings/should_compile/T13727:T13727e"], "suggested_slice_id": "rem-ts-warnings-fail", "testsuite_subdir": "warnings"}
-- `ts-cluster-o2-warnings-fail`: {"affected_count": 23, "facet": "temurin-jar/O2", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:O2:9a69ddc67", "sample_tests": ["warnings/should_compile/T13727:T13727a", "warnings/should_compile/T13727:T13727b", "warnings/should_compile/T13727:T13727c", "warnings/should_compile/T13727:T13727d", "warnings/should_compile/T13727:T13727e"], "suggested_slice_id": "rem-ts-warnings-fail-o2", "testsuite_subdir": "warnings"}
+- `ts-cluster-o2-warnings-fail`: {"affected_count": 23, "facet": "temurin-jar/O2", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd", "sample_tests": ["warnings/should_compile/T13727:T13727a", "warnings/should_compile/T13727:T13727b", "warnings/should_compile/T13727:T13727c", "warnings/should_compile/T13727:T13727d", "warnings/should_compile/T13727:T13727e"], "suggested_slice_id": "rem-ts-warnings-fail-o2", "testsuite_subdir": "warnings"}
 - `perf-nofib-outlier-sphere`: {"benchmark": "sphere", "category": "spectral", "jvm_ms": 3715.114, "latest_snapshot": "2026-12-06-post-9ed229a39-s65", "native_ms": 90.936, "ratio": 40.85416116829418}
 - `perf-nofib-outlier-rewrite`: {"benchmark": "rewrite", "category": "spectral", "jvm_ms": 2442.043, "latest_snapshot": "2026-12-06-post-9ed229a39-s65", "native_ms": 60.761, "ratio": 40.19096130741759}
 - `perf-nofib-outlier-mate`: {"benchmark": "mate", "category": "spectral", "jvm_ms": 1931.282, "latest_snapshot": "2026-12-06-post-9ed229a39-s65", "native_ms": 48.622, "ratio": 39.72033235983711}
 - `ts-cluster-normal-annotations-unexpected-pass`: {"affected_count": 19, "facet": "temurin-jar/normal", "failure_status": "UNEXPECTED_PASS", "latest_run_id": "runtests:temurin-jar:normal:ce75c261c", "sample_tests": ["annotations/should_compile:T14129", "annotations/should_compile:T19374a", "annotations/should_compile:ann01", "annotations/should_fail:T10826", "annotations/should_fail:T19374b"], "suggested_slice_id": "rem-ts-annotations-unexpected-pass-normal", "testsuite_subdir": "annotations"}
-- `ts-cluster-o2-annotations-unexpected-pass`: {"affected_count": 19, "facet": "temurin-jar/O2", "failure_status": "UNEXPECTED_PASS", "latest_run_id": "runtests:temurin-jar:O2:9a69ddc67", "sample_tests": ["annotations/should_compile:T14129", "annotations/should_compile:T19374a", "annotations/should_compile:ann01", "annotations/should_fail:T10826", "annotations/should_fail:T19374b"], "suggested_slice_id": "rem-ts-annotations-unexpected-pass", "testsuite_subdir": "annotations"}
+- `ts-cluster-o2-annotations-unexpected-pass`: {"affected_count": 19, "facet": "temurin-jar/O2", "failure_status": "UNEXPECTED_PASS", "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd", "sample_tests": ["annotations/should_compile:T14129", "annotations/should_compile:T19374a", "annotations/should_compile:ann01", "annotations/should_fail:T10826", "annotations/should_fail:T19374b"], "suggested_slice_id": "rem-ts-annotations-unexpected-pass", "testsuite_subdir": "annotations"}
 - `perf-nofib-outlier-scs`: {"benchmark": "scs", "category": "real", "jvm_ms": 2971.371, "latest_snapshot": "2026-12-06-post-9ed229a39-s65", "native_ms": 78.674, "ratio": 37.7681444950047}
 - `perf-nofib-outlier-cacheprof`: {"benchmark": "cacheprof", "category": "real", "jvm_ms": 2895.871, "latest_snapshot": "2026-12-06-post-9ed229a39-s65", "native_ms": 78.816, "ratio": 36.742171640276084}
 - `perf-nofib-outlier-parser`: {"benchmark": "parser", "category": "real", "jvm_ms": 2331.147, "latest_snapshot": "2026-12-06-post-9ed229a39-s65", "native_ms": 63.879, "ratio": 36.493166768421545}
