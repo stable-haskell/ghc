@@ -1,9 +1,9 @@
+cabal-version:      2.4
 -- SPDX-License-Identifier: Apache-2.0
 -- Declarative description of the unified GHC.* umbrella package (Lane 38).
 -- The repository builds these units with direct pinned-GHC invocations
 -- (see tests/foundation/test_qual_unified_ghc_triad.py); this file records
 -- the same module/package shape for Cabal consumers.
-cabal-version:      2.4
 name:               ghc-jvm-umbrella
 version:            0.1.0.0
 synopsis:           Unified GHC.* umbrella: Cas hashing, DeclScc, PureTH, PkgCas, Ghcd
@@ -33,6 +33,7 @@ common warnings
 library
   import:           warnings
   hs-source-dirs:   .
+                    ../codegen
                     ../ghcd
   exposed-modules:
       GhcJvmUmbrella
@@ -46,6 +47,8 @@ library
       GHC.Driver.Backend.JVM
       GHC.Driver.Backend.CLR
       GHC.Driver.Backend.WasmGC
+      JarWriter
+      JvmEmitVerify
       UnifiedBackendPipeline
       PureThAst
       PkgCasFormat

@@ -50,6 +50,7 @@ module InTreeMstgPipeline
   , loadIrModule
   , applyOptPasses
   , mergeForLink
+  , emitClassBytes
   , emitJarBytes
   , emitDllBytes
   , emitDllEntry
@@ -88,6 +89,11 @@ import qualified GHC as G
 -- boundary below needs the real @backendName :: Backend ->
 -- BackendName@ over @DynFlags@, never the registry one.
 import "ghc" GHC.Driver.Backend (backendName)
+-- The unified JVM leg (native-hs/mstg): owns the last in-process
+-- mile from lowered class bytes to a verified runnable jar.
+-- See Note [W263b Real MSTG JVM Jar Emission] in
+-- GHC.Driver.Backend.JVM.
+import qualified GHC.Driver.Backend.JVM as JvmBackend
 import GHC.Driver.Backend.Internal (BackendName (..))
 import GHC.Driver.Env (hsc_HUG, hsc_logger)
 import GHC.Driver.Monad (getSession)
@@ -161,7 +167,7 @@ import MstgDriverPipeline (decodeDriverInput, resolveInputFormat, resolvePasses)
 import MstgLint (LintError (..), lintModule)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, defaultPipeline, runMstgPipeline)
 import MstgToCilDll (mstgToDll, mstgToDllEntry)
-import MstgToJvmClass (jvmAssembleJar, mstgToJvmProgram)
+import MstgToJvmClass (JvmProgram (..), mstgToJvmProgram)
 import MstgToLlvmBitcode (lowerDocWith)
 import MstgTotal (lastMay)
 import WasmGcClosureLayout (emitAndVerify, layoutClosureModule)
@@ -985,12 +991,51 @@ linkForEmit want mm = do
   linked <- mergeForLink False entry [mm]
   Right (linked, entry)
 
+-- | Lower one normalized MSTG module to the verified JVM class
+-- files of the real @StgTopBinding -> MSTG -> MstgToJvmClass@ path:
+-- the requested entry is validated by the JVM leg and bound
+-- strictly to a top-level binder ('resolveEntryStrict', never a
+-- silent fallback to another binder), the module is link-normalized
+-- from that entry, lowered in memory, and every emitted class
+-- clears the JVM leg's per-class gate (non-empty, @0xCAFEBABE@,
+-- @ClassFile v69@, readable constant pool) before any byte leaves
+-- this function. Empty, malformed, or unbound entries fail closed
+-- with no class bytes at all.
+-- See Note [W263b Real MSTG JVM Jar Emission] in
+-- GHC.Driver.Backend.JVM.
+emitClassBytes :: MstgModule -> String -> Either String [(String, BS.ByteString)]
+emitClassBytes mm want = do
+  prog <- strictJvmProgram mm want
+  Right (jvmClasses prog)
+
 -- | Runnable @ClassFile v69@ @.jar@ bytes with a manifest @Main-Class@:
--- the entry closure is evaluated and its @Int@ result printed.
+-- the entry closure is evaluated and its @Int@ result printed. The
+-- entry is strict (see 'emitClassBytes'): an empty, malformed, or
+-- unbound entry name refuses with no jar bytes, never a jar that
+-- runs a different binder than the caller named. Jar assembly and
+-- archive re-verification belong to the JVM leg
+-- ('JvmBackend.emitBackendJar'): gate, deterministic STORED pack,
+-- structural re-check of the finished bytes. No external @java@,
+-- @javac@, @jar@ tool, host-compiler, or Java-compiler subprocess is
+-- involved at any point ('INV-COMP-006'); HotSpot @-Xverify:all@
+-- execution is the live second leg at test time ('INV-QUAL-002').
 emitJarBytes :: MstgModule -> String -> Either String BS.ByteString
 emitJarBytes mm want = do
-  (linked, entry) <- linkForEmit want mm
-  mstgToJvmProgram linked entry [] >>= jvmAssembleJar
+  prog <- strictJvmProgram mm want
+  JvmBackend.emitBackendJar (jvmMainClass prog) (jvmClasses prog)
+
+-- | Strict JVM lowering shared by 'emitClassBytes' and
+-- 'emitJarBytes': validate the entry spelling, bind it strictly
+-- to a top-level binder, link-normalize from it, lower through
+-- 'MstgToJvmClass', and gate the emitted classes at the JVM leg.
+strictJvmProgram :: MstgModule -> String -> Either String JvmProgram
+strictJvmProgram mm want = do
+  entry0 <- JvmBackend.validateBackendEntry want
+  entry <- resolveEntryStrict entry0 mm
+  linked <- mergeForLink False entry [mm]
+  prog <- mstgToJvmProgram linked entry []
+  _ <- JvmBackend.verifyBackendClasses (jvmMainClass prog) (jvmClasses prog)
+  Right prog
 
 -- | Verified @PE32+@ CIL @.dll@ bytes plus the runtimeconfig sidecar is
 -- the driver's job; here the bare verified @.dll@ image. The module is
