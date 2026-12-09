@@ -44,6 +44,7 @@ module GHC.Driver.UnifiedPkgDb
 import Data.Bits (complement, shiftL, shiftR, xor, (.&.), (.|.))
 import Data.Char (ord)
 import Data.List (intercalate, isPrefixOf, sort)
+import qualified Data.List as List (foldl')
 import Data.Word (Word32, Word8)
 
 -- Note [PkgDb epoch binding]
@@ -177,7 +178,7 @@ padBytes bytes = bytes ++ [0x80] ++ zeroes ++ lengthBytes
 
 -- | Compress padded bytes into the eight SHA-256 state words.
 sha256 :: [Word8] -> [Word32]
-sha256 padded = foldl' compress initialState (blocksOf64 padded)
+sha256 padded = List.foldl' compress initialState (blocksOf64 padded)
 
 -- | Split bytes into 64-byte blocks (input is a multiple of 64 after
 -- 'padBytes'; a short tail can only arise from misuse and is dropped
@@ -194,7 +195,7 @@ compress st block = zipWith (+) st [a', b', c', d', e', f', g', h']
     sched :: [Word32]
     sched = buildSchedule (blockWords block)
     (a', b', c', d', e', f', g', h') =
-      foldl' roundStep (listToState st) (zip shaConstants sched)
+      List.foldl' roundStep (listToState st) (zip shaConstants sched)
 
 -- | Convert a state list back to its eight working variables; a
 -- malformed state list degrades to the initial constants so the
@@ -262,7 +263,7 @@ blockWords :: [Word8] -> [Word32]
 blockWords block = map wordAt [0 .. 15]
   where
     wordAt :: Int -> Word32
-    wordAt i = foldl' step 0 (take 4 (drop (i * 4) block ++ repeat 0))
+    wordAt i = List.foldl' step 0 (take 4 (drop (i * 4) block ++ repeat 0))
     step :: Word32 -> Word8 -> Word32
     step acc b = acc * 256 + fromIntegral b
 
