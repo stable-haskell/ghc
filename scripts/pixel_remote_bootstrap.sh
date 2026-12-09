@@ -195,7 +195,7 @@ if [[ -n "${REPO_SYNC_BUNDLE}" && "${DRY_RUN}" != "1" && "${PIXEL_BOOTSTRAP_RESY
   git fetch "${REPO_SYNC_BUNDLE}" refs/heads/master \
     || fail "git fetch refs/heads/master from '${REPO_SYNC_BUNDLE}' failed"
   git reset --hard FETCH_HEAD || fail "git reset --hard FETCH_HEAD failed"
-  git clean -fdx -e .build -e .cache || fail "git clean -fdx failed"
+  git clean -fdx -e .build -e .cache -e pixel-out || fail "git clean -fdx failed"
   log "synced checkout to bundle '${REPO_SYNC_BUNDLE}' (refs/heads/master)"
   # job-1635 fix: the reset above may have rewritten this very script file, so
   # the current bash image (fixed byte offset) is stale. Re-exec the freshly

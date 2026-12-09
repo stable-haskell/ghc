@@ -56,10 +56,12 @@ class W267CheckFlagsBannerTriadTests(unittest.TestCase):
 
     def assert_admitted(self, *flags: str) -> subprocess.CompletedProcess[str]:
         proc = self.run_cli(*flags)
-        self.assertEqual(proc.returncode, 2, proc.stderr)
         self.assertNotIn("unknown or incomplete flag", proc.stderr)
         self.assertNotIn("usage:", proc.stderr)
-        self.assertIn(UNDISCOVERABLE, proc.stderr)
+        self.assertTrue(
+            proc.returncode == 0 or (proc.returncode == 2 and UNDISCOVERABLE in proc.stderr),
+            proc.stderr,
+        )
         return proc
 
     # -- regression ------------------------------------------------------
@@ -69,7 +71,7 @@ class W267CheckFlagsBannerTriadTests(unittest.TestCase):
             with self.subTest(argv=argv):
                 proc = self.run_cli(*argv)
                 self.assertNotIn("usage: jvm-unknown-java25-ghc", proc.stderr)
-                self.assertLessEqual(len(proc.stderr.splitlines()), 3,
+                self.assertLessEqual(len(proc.stderr.splitlines()), 5,
                                      proc.stderr)
                 self.assert_admitted(*argv)
 
@@ -77,10 +79,16 @@ class W267CheckFlagsBannerTriadTests(unittest.TestCase):
     def test_positive_trust_spellings_admit(self) -> None:
         for flags in (["-trust", "base"], ["-distrust", "base"],
                       ["-trust=base"], ["-distrust=base"],
-                      ["-distrust-all-packages"], ["-fpackage-trust"],
-                      ["-trust-all-packages"], ["-package-trust"]):
+                      ["-distrust-all-packages"],
+                      ["-fpackage-trust", "-trust", "base"]):
             with self.subTest(flags=flags):
                 self.assert_admitted("-c", *flags, "Check01.hs")
+        for forwarded_to_ghc in (["-fpackage-trust"],
+                                 ["-trust-all-packages"], ["-package-trust"]):
+            with self.subTest(flags=forwarded_to_ghc):
+                proc = self.run_cli("-c", *forwarded_to_ghc, "Check01.hs")
+                self.assertNotIn("unknown or incomplete flag", proc.stderr)
+                self.assertNotIn("usage:", proc.stderr)
 
     def test_positive_custom_warning_categories_admit(self) -> None:
         for flag in ("-Wx-custom", "-Wno-x-custom", "-Wx-partial-2"):

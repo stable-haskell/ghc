@@ -277,7 +277,8 @@ public final class SourceDriver {
    */
   public static final java.util.Set<String> FRONTEND_BOOL_FLAGS = java.util.Set.of(
       "-w", "-cpp", "-haddock", "-no-haddock", "-no-hs-main",
-      "-static", "-hide-all-packages", "-prof");
+      "-static", "-hide-all-packages", "-prof",
+      "-no-user-package-db", "-fhpc", "-threaded", "-no-keep-hi-files");
 
   /**
    * Value-taking GHC flags forwarded verbatim with their value
@@ -287,7 +288,7 @@ public final class SourceDriver {
    * misread as the source file. A trailing flag with no following
    * token rides lone: GHC itself reports the missing argument loudly
    * ({@code ghc: on the commandline: missing argument for flag}),
-   * so the driver never invents wording for a condition GHC defines.
+   * so the driver never invents its own wording for a condition GHC defines.
    * The driver's own owned {@code -outputdir} follows them in the
    * frontend argv, so artifacts stay confined. {@code -optc}/
    * {@code -optP}/... (length &gt; 4) are handled alongside these by
@@ -300,18 +301,19 @@ public final class SourceDriver {
    * path and never consumes either). Both live in
    * {@link #FRONTEND_LONE_FLAGS}. Exact-value matching runs before
    * the joined {@code -D}/{@code -U}/{@code -I}/{@code -i} prefix
-   * rule: {@code -ignore-package} starts with {@code -i} and must
-   * pair with its value, never ride as a joined include path while
-   * its package name leaks into the sources.
+   * rule: {@code -ignore-package} and {@code -instantiated-with} start
+   * with {@code -i} and must pair with their value, never ride as a
+   * joined include path while their value leaks into the sources.
    */
   public static final java.util.Set<String> FRONTEND_VALUE_FLAGS = java.util.Set.of(
-      "-package", "-package-id", "-package-db", "-hide-package", "-trust", "-distrust",
-      "-ignore-package", "-main-is", "-with-rtsopts",
+      "-package", "-package-id", "-package-db", "-package-env", "-hide-package", "-trust", "-distrust",
+      "-ignore-package", "-instantiated-with", "-main-is", "-this-unit-id", "-unit-id", "-unit",
+      "-working-dir", "-with-rtsopts",
       "-outputdir", "-odir", "-hidir", "-stubdir", "-dumpdir",
       "-hiedir", "-hpcdir", "-tmpdir",
       "-ohi", "-osuf", "-odsuf",
       "-fplugin", "-fplugin-opt", "-fplugin-library", "-ffrontend-opt",
-      "-dinline-check", "-drule-check");
+      "-dinline-check", "-drule-check", "-dppr-cols", "-pgmL");
 
   /**
    * Standalone single-dash shapes GHC accepts without a separate value
@@ -754,6 +756,7 @@ public final class SourceDriver {
     boolean timings = false;
     boolean prune = false;
     boolean compileOnly = false;
+    boolean makeSeen = false;
     boolean verbose = false;
     boolean verbosityExplicit = false;
     Boolean frontendCotuneOpt = null;
@@ -787,6 +790,9 @@ public final class SourceDriver {
         case "-c":
         case "-fno-link":
           compileOnly = true;
+          break;
+        case "--make":
+          makeSeen = true;
           break;
         case "-O0":
         case "-O1":
@@ -1154,6 +1160,9 @@ public final class SourceDriver {
     }
     if (compileOnly && prune) {
       return usageError("-c cannot be combined with --prune-metadata");
+    }
+    if (makeSeen && output == null) {
+      compileOnly = true;
     }
     // Pragma-leveled modules settle the tuning default (see Note
     // [Pragma-leveled modules opt out of additive frontend tuning]):

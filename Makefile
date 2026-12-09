@@ -3835,7 +3835,7 @@ native-compiler-policy-check-build: ## Strict single-job build of the per-stage 
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/compilerpolicycheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/compiler-policy-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package unix \
+	  -package base -package containers -package directory -package filepath -package unix \
 	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix compiler-policy-check \
 	  native-hs/driver/CompilerPolicyCheck.hs \
