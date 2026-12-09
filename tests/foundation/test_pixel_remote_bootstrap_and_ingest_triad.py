@@ -813,6 +813,22 @@ class IngestPositiveTest(IngestBase):
         ingest_cmd = next(c for c in seen if "ingest" in c)
         self.assertNotIn("--runtests-summary", ingest_cmd)
 
+    def test_short_hash_uniform_9_chars_triad(self) -> None:
+        """Triad (+ / - / regression, cockpit feedback 2026-12-09):
+        _short_hash renders 12-char and 40-char SHAs at a uniform 9 chars
+        so span.uhash aligns with 9-char --short commits."""
+        from scripts import testsuite_pixel_matrix as tpm
+
+        # Regression: 12-char stored SHAs (8aec8382272a, beb27862965e) normalize to 9 chars.
+        self.assertEqual(tpm._short_hash("8aec8382272a"), "8aec83822")
+        self.assertEqual(tpm._short_hash("beb27862965e"), "beb278629")
+        # Positive (+): 9-char and 40-char SHAs both yield 9 chars.
+        self.assertEqual(tpm._short_hash("9a69ddc67"), "9a69ddc67")
+        self.assertEqual(tpm._short_hash("9a69ddc67" + "0" * 31), "9a69ddc67")
+        # Negative (-): empty -> '?' and UNBOUND:* preserved verbatim.
+        self.assertEqual(tpm._short_hash(""), "?")
+        self.assertEqual(tpm._short_hash("UNBOUND:demo"), "UNBOUND:demo")
+
     def test_local_ingest_emits_json_plus_three_lines(self) -> None:
         seen = []
 

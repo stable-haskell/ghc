@@ -5657,7 +5657,7 @@ def _short_hash(commit):
         return "?"
     if commit.startswith("UNBOUND:"):
         return commit
-    return commit[:12]
+    return commit[:9]
 
 
 # --------------------------------------------------------------------------
