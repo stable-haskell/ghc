@@ -3757,6 +3757,7 @@ final class JvmDirectWorkerLowering {
       Admission.MALLOC_LABEL, Admission.FREE_LABEL, Admission.MEMMOVE_LABEL,
       Admission.MEMCPY_LABEL, Admission.GETENV_LABEL,
       Admission.SETENV_LABEL, Admission.UNSETENV_LABEL,
+      Admission.TIMER_MANAGER_CONTROL_FD_LABEL, Admission.IO_MANAGER_WAKEUP_FD_LABEL,
       Admission.IO_MANAGER_CONTROL_FD_LABEL, CREATE_ADJUSTOR_LABEL,
       Admission.STRLEN_LABEL,
       Admission.FLOAT_NAN_LABEL, Admission.FLOAT_INFINITE_LABEL,

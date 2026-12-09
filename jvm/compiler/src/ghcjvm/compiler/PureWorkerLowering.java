@@ -1094,12 +1094,21 @@ final class PureWorkerLowering {
    * Admission#fdSetErrno}) and, since W261, {@code
    * setIOManagerControlFd} ({@code foreign ccall unsafe static} function
    * of {@code (int32, void#)} with no results, mirroring {@code
-   * Admission#ioManagerControlFd}). All sequence through a void {@code
-   * multi} case (never value position); anything else is null.
+   * Admission#ioManagerControlFd}) and, since W263, {@code
+   * setTimerManagerControlFd} / {@code setIOManagerWakeupFd} ({@code
+   * foreign ccall unsafe static} functions of {@code (int32, void#)}
+   * with no results, mirroring {@code Admission#timerManagerControlFd}
+   * / {@code Admission#ioManagerWakeupFd}; the live {@code T12852}
+   * {@code TimerManager.cleanup1} / {@code $wloop} and
+   * {@code Event.Thread.ensureIOManagerIsRunning2} shapes). All sequence
+   * through a void {@code multi} case (never value position); anything
+   * else is null.
    *
    * @return the admitted label ({@code Admission#FREE_HASKELL_FUN_PTR_LABEL},
-   *     {@code Admission#FD_SET_ERRNO_LABEL} or {@code
-   *     Admission#IO_MANAGER_CONTROL_FD_LABEL}), or null
+   *     {@code Admission#FD_SET_ERRNO_LABEL},
+   *     {@code Admission#IO_MANAGER_CONTROL_FD_LABEL},
+   *     {@code Admission#TIMER_MANAGER_CONTROL_FD_LABEL} or {@code
+   *     Admission#IO_MANAGER_WAKEUP_FD_LABEL}), or null
    */
   static String voidForeignKind(OpE op, Map<String, Rep> scope) {
     if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
@@ -1143,6 +1152,26 @@ final class PureWorkerLowering {
       }
       return isPixelVoidToken(op.args().get(1))
           ? Admission.IO_MANAGER_CONTROL_FD_LABEL : null;
+    }
+    if (Admission.TIMER_MANAGER_CONTROL_FD_LABEL.equals(op.op().name())) {
+      if (op.args() == null || op.args().size() != 2) {
+        return null;
+      }
+      if (!Rep.INT32.equals(exactForeignArgRep(op.args().get(0), scope))) {
+        return null;
+      }
+      return isPixelVoidToken(op.args().get(1))
+          ? Admission.TIMER_MANAGER_CONTROL_FD_LABEL : null;
+    }
+    if (Admission.IO_MANAGER_WAKEUP_FD_LABEL.equals(op.op().name())) {
+      if (op.args() == null || op.args().size() != 2) {
+        return null;
+      }
+      if (!Rep.INT32.equals(exactForeignArgRep(op.args().get(0), scope))) {
+        return null;
+      }
+      return isPixelVoidToken(op.args().get(1))
+          ? Admission.IO_MANAGER_WAKEUP_FD_LABEL : null;
     }
     return null;
   }
@@ -6021,6 +6050,15 @@ final class PureWorkerLowering {
   /** W261: {@code setIOManagerControlFd(int)} descriptor. */
   private static final MethodTypeDesc MT_PURE_SET_IO_CONTROL_FD =
       MethodTypeDesc.of(CD_void, CD_int);
+  /** W263: {@code PosixFdOps} class for the timer/wakeup fd legs. */
+  private static final ClassDesc CD_PURE_FDOPS =
+      ClassDesc.of("ghcjvm.rts.PosixFdOps");
+  /** W263: {@code setTimerManagerControlFd(long)} descriptor. */
+  private static final MethodTypeDesc MT_PURE_SET_TIMER_CONTROL_FD =
+      MethodTypeDesc.of(CD_void, CD_long);
+  /** W263: {@code setIOManagerWakeupFd(long)} descriptor. */
+  private static final MethodTypeDesc MT_PURE_SET_IO_WAKEUP_FD =
+      MethodTypeDesc.of(CD_void, CD_long);
   /** W261: {@code MallocOps.invokeForeign(String, String, Object[])} descriptor. */
   private static final MethodTypeDesc MT_PURE_INVOKE_FOREIGN = MethodTypeDesc.of(CD_Object,
       ClassDesc.of("java.lang.String"), ClassDesc.of("java.lang.String"),
@@ -8254,7 +8292,10 @@ final class PureWorkerLowering {
      * W259-02: run one admitted void foreign effect ({@code
      * freeHaskellFunPtr} into {@code MallocOps}, {@code
      * __hscore_set_errno} into {@code RtsErrorAndMonadOps}, since W261
-     * {@code setIOManagerControlFd} into {@code EventManagerStore}): all
+     * {@code setIOManagerControlFd} into {@code EventManagerStore}, since
+     * W263 {@code setTimerManagerControlFd} / {@code setIOManagerWakeupFd}
+     * into {@code PosixFdOps} -- the same long legs the eager
+     * {@code Codegen} and {@code $jvmDirect} paths call): all
      * are synchronous, need no fiber, and fail closed at runtime (unknown
      * FunPtr handles and out-of-lane errno values refuse loudly).
      * Scan admitted the exact Admission shapes; every guard below
@@ -8298,6 +8339,32 @@ final class PureWorkerLowering {
         }
         m.cb.invokestatic(CD_PURE_EVTSTORE, "setIOManagerControlFd",
             MT_PURE_SET_IO_CONTROL_FD);
+        return;
+      }
+      if (Admission.TIMER_MANAGER_CONTROL_FD_LABEL.equals(label)) {
+        checkPureForeignHead(op, label, 2);
+        if (op.resultReps() == null || !op.resultReps().isEmpty()) {
+          throw refuseDetail("bad pixel void foreign result", label);
+        }
+        loadPureWordArg(op.args().get(0), label);
+        if (!isVoidActual(op.args().get(1))) {
+          throw new Codegen.Failure(label + " argument lanes");
+        }
+        m.cb.invokestatic(CD_PURE_FDOPS, "setTimerManagerControlFd",
+            MT_PURE_SET_TIMER_CONTROL_FD);
+        return;
+      }
+      if (Admission.IO_MANAGER_WAKEUP_FD_LABEL.equals(label)) {
+        checkPureForeignHead(op, label, 2);
+        if (op.resultReps() == null || !op.resultReps().isEmpty()) {
+          throw refuseDetail("bad pixel void foreign result", label);
+        }
+        loadPureWordArg(op.args().get(0), label);
+        if (!isVoidActual(op.args().get(1))) {
+          throw new Codegen.Failure(label + " argument lanes");
+        }
+        m.cb.invokestatic(CD_PURE_FDOPS, "setIOManagerWakeupFd",
+            MT_PURE_SET_IO_WAKEUP_FD);
         return;
       }
       throw refuseDetail("bad pixel void foreign", label);
@@ -9031,12 +9098,18 @@ final class PureWorkerLowering {
         return;
       }
       // W259-02: a void multi case over an admitted void foreign leg
-      // (freeHaskellFunPtr, __hscore_set_errno) runs the effect once,
-      // then lowers the (##) arm body.
+      // (freeHaskellFunPtr, __hscore_set_errno; W261/W263 also the
+      // setIOManagerControlFd / setTimerManagerControlFd /
+      // setIOManagerWakeupFd fd setters) runs the effect once, then
+      // lowers the (##) arm body. Scan admitted the exact shape via
+      // voidForeignKind; emitVoidForeignEffect re-validates fail-closed.
       if (c.scrut() instanceof OpE fop
           && "foreign".equals(fop.op().k())
           && (Admission.FREE_HASKELL_FUN_PTR_LABEL.equals(fop.op().name())
-              || Admission.FD_SET_ERRNO_LABEL.equals(fop.op().name()))) {
+              || Admission.FD_SET_ERRNO_LABEL.equals(fop.op().name())
+              || Admission.IO_MANAGER_CONTROL_FD_LABEL.equals(fop.op().name())
+              || Admission.TIMER_MANAGER_CONTROL_FD_LABEL.equals(fop.op().name())
+              || Admission.IO_MANAGER_WAKEUP_FD_LABEL.equals(fop.op().name()))) {
         voidForeignMulti(c, fop, tail);
         return;
       }
@@ -9526,11 +9599,15 @@ final class PureWorkerLowering {
         return;
       }
       // W259-02: a void foreign multi nested in a $unboxed body runs the
-      // effect once, then the (##) arm body carries the multi result.
+      // effect once, then the (##) arm body carries the multi result
+      // (W261/W263 fd setters included; see the kase dispatch above).
       if (c.scrut() instanceof OpE fop
           && "foreign".equals(fop.op().k())
           && (Admission.FREE_HASKELL_FUN_PTR_LABEL.equals(fop.op().name())
-              || Admission.FD_SET_ERRNO_LABEL.equals(fop.op().name()))) {
+              || Admission.FD_SET_ERRNO_LABEL.equals(fop.op().name())
+              || Admission.IO_MANAGER_CONTROL_FD_LABEL.equals(fop.op().name())
+              || Admission.TIMER_MANAGER_CONTROL_FD_LABEL.equals(fop.op().name())
+              || Admission.IO_MANAGER_WAKEUP_FD_LABEL.equals(fop.op().name()))) {
         voidForeignMultiInMulti(c, fop, lanes);
         return;
       }
