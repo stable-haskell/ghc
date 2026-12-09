@@ -950,24 +950,13 @@ def cluster_family(suite_top):
     return "other"
 
 
-def parse_junit_tallies(path):
-    """Parse one upstream ``runtests.py`` JUnit file fail-closed.
+def _junit_entries(path):
+    """``(name, outcome)`` per testcase in one JUnit file, fail-closed.
 
-    Returns the ``pixel_auto_ingest.summarize_junit`` tally shape
-    (``testcases`` / ``passed`` / ``failed`` / ``unexpected_pass`` /
-    ``skipped`` / ``expected``) with byte-identical classification:
-    ``<skipped/>`` is skipped; a ``<failure>``/``<error>`` whose
-    ``type`` names an unexpected pass is an unexpected pass; an
-    ``unexpected failure`` type matches first (it contains
-    ``expected fail`` as a substring); then ``expected fail`` /
-    ``fragile``; any other failure is a failure; a bare testcase is a
-    pass.  Control bytes illegal in XML 1.0 are stripped before parsing
-    (exactly like the ingestor), tags compare by local name so a
-    namespaced producer validates, and a whitespace-only testcase name
-    counts as nameless.  Unreadable files, malformed XML, a wrong root,
-    a nameless testcase, or a zero-testcase file raises
-    :class:`StoreError` -- never a partial tally -- so triage ranking
-    cannot silently misread a truncated ingest artifact.
+    Classification is byte-identical to ``pixel_auto_ingest`` /
+    ``parse_junit_tallies`` (see there).  Raises :class:`StoreError`
+    on unreadable files, malformed XML, a wrong root, a nameless
+    testcase, or a zero-testcase file.
     """
     import re as _re
     import xml.etree.ElementTree as _ET
@@ -990,8 +979,7 @@ def parse_junit_tallies(path):
         raise StoreError("malformed JUnit XML %s: root is <%s>, want "
                          "<testsuite> or <testsuites>"
                          % (path, _local(root.tag)))
-    tallies = {"testcases": 0, "passed": 0, "failed": 0,
-               "unexpected_pass": 0, "skipped": 0, "expected": 0}
+    entries = []
     for testcase in root.iter():
         if _local(testcase.tag) != "testcase":
             continue
@@ -999,7 +987,6 @@ def parse_junit_tallies(path):
         if not name or not name.strip():
             raise StoreError("malformed JUnit XML %s: testcase without "
                              "a name" % (path,))
-        tallies["testcases"] += 1
         outcome = "passed"
         for child in testcase:
             if _local(child.tag) == "skipped":
@@ -1017,10 +1004,70 @@ def parse_junit_tallies(path):
                     outcome = "expected"
                     break
                 outcome = "failed"
-        tallies[outcome] += 1
-    if tallies["testcases"] == 0:
+        entries.append((name, outcome))
+    if not entries:
         raise StoreError("empty JUnit XML %s: zero testcases, refusing "
                          "triage tally" % (path,))
+    return entries
+
+
+# FAIL-wins severity for multi-shard dedupe, mirroring
+# ``pixel_auto_ingest._MERGE_SEVERITY``: a test recorded in several
+# shards counts once, by its most severe landing.
+_JUNIT_MERGE_SEVERITY = {"failed": 4, "unexpected_pass": 3, "expected": 2,
+                         "passed": 1, "skipped": 0}
+
+
+def parse_junit_tallies(path):
+    """Parse one upstream ``runtests.py`` JUnit file fail-closed.
+
+    Returns the ``pixel_auto_ingest.summarize_junit`` tally shape
+    (``testcases`` / ``passed`` / ``failed`` / ``unexpected_pass`` /
+    ``skipped`` / ``expected``) with byte-identical classification
+    (see :func:`_junit_entries`).  Unreadable files, malformed XML, a
+    wrong root, a nameless testcase, or a zero-testcase file raises
+    :class:`StoreError` -- never a partial tally -- so triage ranking
+    cannot silently misread a truncated ingest artifact.
+    """
+    tallies = {"testcases": 0, "passed": 0, "failed": 0,
+               "unexpected_pass": 0, "skipped": 0, "expected": 0}
+    for _name, outcome in _junit_entries(path):
+        tallies["testcases"] += 1
+        tallies[outcome] += 1
+    return tallies
+
+
+def parse_junit_tallies_multi(paths):
+    """Tally repeatable shard JUnits as one merged run, fail-closed.
+
+    Shards process in sorted-path order; duplicate testcase names
+    keep the FAIL-wins severity winner (``failed`` >
+    ``unexpected_pass`` > ``expected`` > ``passed`` > ``skipped``, ties
+    keep the first sorted input), mirroring
+    ``pixel_auto_ingest.merge_shard_junits`` so the analyzer tallies
+    exactly the population the ingestor stored.  An empty path list,
+    or any unreadable/malformed/nameless/empty shard, raises
+    :class:`StoreError` -- never a partial tally.
+    """
+    inputs = [str(p) for p in (paths or [])]
+    if not inputs:
+        raise StoreError("no shard JUnit files given, refusing "
+                         "multi-shard triage tally")
+    winners: dict = {}
+    for shard in sorted(inputs):
+        for name, outcome in _junit_entries(shard):
+            rank = _JUNIT_MERGE_SEVERITY[outcome]
+            prev = winners.get(name)
+            if prev is None or rank > prev[0]:
+                winners[name] = (rank, outcome)
+    if not winners:
+        raise StoreError("%d shard file(s) hold no testcases, refusing "
+                         "multi-shard triage tally" % len(inputs))
+    tallies = {"testcases": 0, "passed": 0, "failed": 0,
+               "unexpected_pass": 0, "skipped": 0, "expected": 0}
+    for _rank, outcome in winners.values():
+        tallies["testcases"] += 1
+        tallies[outcome] += 1
     return tallies
 
 

@@ -20,6 +20,7 @@ goes through ``scripts/remote_ssh.py`` (never bare interactive ``ssh``).
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 import re
@@ -102,6 +103,44 @@ def normalize_way(way: str) -> str:
     return way
 
 
+def resolve_source_way(way: str, explicit: Optional[str] = None) -> str:
+    """Evidence way for *way*, auto-mapping repo-level ways up front.
+
+    An explicit ``--source-way`` always wins (normalized).  Otherwise
+    repo-level optimized ways whose upstream evidence is labeled
+    ``normal`` (``O2``/``O1``/``opt`` via :data:`REPO_LEVEL_EVIDENCE_WAYS`,
+    after :func:`normalize_way` folds ``O1`` to ``opt``) map to that
+    evidence way cleanly -- before validation, tallying, ingest argv
+    construction, and dry-run reporting -- instead of a post-hoc
+    fallback that mutates the ingest command after the fact.  Every
+    other way is its own evidence way.
+    """
+    if explicit is not None:
+        return normalize_way(explicit)
+    normalized = normalize_way(way)
+    return REPO_LEVEL_EVIDENCE_WAYS.get(normalized, normalized)
+
+
+def _is_same_file(src: Path, dest: Path) -> bool:
+    """True when *src* and *dest* resolve to the same file.
+
+    ``Path.resolve`` folds ``.``/``..`` spellings and symlinks (the
+    production ``--host local`` re-ingest of ``--local-dir/junit.xml``
+    in place); ``samefile`` additionally catches hardlinks when both
+    paths exist.  Copying a file onto itself raises
+    :class:`shutil.SameFileError`, so callers skip the copy instead.
+    """
+    try:
+        if src.resolve() == dest.resolve():
+            return True
+    except (OSError, RuntimeError):
+        pass
+    try:
+        return src.exists() and dest.exists() and os.path.samefile(src, dest)
+    except OSError:
+        return False
+
+
 def canonical_variant(variant: str) -> str:
     """Canonical stored-matrix label for a ``--variant`` key.
 
@@ -159,9 +198,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--host", required=True,
                         help="'local' or a remote pixel host "
                              "(e.g. darwin-3, aarch64-darwin-4.lan)")
-    parser.add_argument("--remote-junit", required=True,
+    parser.add_argument("--remote-junit", default=None,
                         help="junit.xml path on the host "
-                             "(local path when --host local)")
+                             "(local path when --host local; required "
+                             "unless --shard-xml is given)")
+    parser.add_argument("--shard-xml", action="append", default=None,
+                        metavar="JUNIT_XML",
+                        help="shard junit.xml path on the host "
+                             "(repeatable; local path when --host local; "
+                             "shards merge deterministically with the "
+                             "primary junit into one full run)")
     parser.add_argument("--variant", required=True,
                         help="canonical compiler variant key")
     parser.add_argument("--way", required=True,
@@ -185,10 +231,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def validate_args(args: argparse.Namespace) -> None:
-    if not args.host.strip():
+    if not isinstance(args.host, str) or not args.host.strip():
         fail("--host must not be empty")
-    if not args.remote_junit.strip():
-        fail("--remote-junit must not be empty")
+    shard_xml = list(getattr(args, "shard_xml", None) or [])
+    remote_junit = getattr(args, "remote_junit", None)
+    if not isinstance(remote_junit, str) or not remote_junit.strip():
+        if not shard_xml:
+            fail("--remote-junit must not be empty "
+                 "(or pass at least one --shard-xml)")
+        remote_junit = None
+    for shard in shard_xml:
+        if not isinstance(shard, str) or not shard.strip():
+            fail("--shard-xml must not be empty")
     if args.variant not in CANONICAL_VARIANTS | LEGACY_TARGETS:
         fail("unknown --variant %r" % (args.variant,))
     if args.way not in PIXEL_WAYS:
@@ -205,6 +259,10 @@ def fetch_junit(host: str, remote_junit: str, dest: Path) -> None:
         src = Path(remote_junit)
         if not src.is_file():
             fail("local junit %s is not a file" % remote_junit)
+        # Re-ingesting --local-dir/junit.xml in place: copying the file
+        # onto itself raises SameFileError; it is already at dest.
+        if _is_same_file(src, dest):
+            return
         shutil.copyfile(str(src), str(dest))
         return
     if not REMOTE_SSH.is_file():
@@ -242,16 +300,23 @@ def fetch_summary_optional(host: str, remote_junit: str, dest: Path) -> bool:
     """
     remote_summary = _sibling_summary_path(remote_junit)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists():
+    local_src = Path(remote_summary) if host == "local" else None
+    # When dest already is the sibling summary (local re-ingest in
+    # place), unlinking/copying would destroy or refuse the source:
+    # leave it untouched and report its content.
+    same_file = local_src is not None and _is_same_file(local_src, dest)
+    if dest.exists() and not same_file:
         try:
             dest.unlink()
         except OSError:
             pass
     if host == "local":
-        src = Path(remote_summary)
+        src = local_src
+        assert src is not None
         if not src.is_file() or src.stat().st_size == 0:
             return False
-        shutil.copyfile(str(src), str(dest))
+        if not same_file:
+            shutil.copyfile(str(src), str(dest))
         return dest.is_file() and dest.stat().st_size > 0
     if not REMOTE_SSH.is_file():
         return False
@@ -352,6 +417,135 @@ def summarize_junit(path: Path, way: Optional[str] = None) -> Dict[str, int]:
     return tallies
 
 
+# Note [Shard JUnit merge at ingest]: mirror
+# ``merge_shard_junits`` in ``scripts/testsuite_pixel_matrix.py`` so the
+# ingestor's merged document is the document the matrix ingestor would
+# have built from the same shards: inputs in sorted-path order,
+# duplicate ``(test, way)`` keys keep the FAIL-wins severity winner
+# (failed > unexpected_pass > expected > passed > skipped; ties keep
+# the first sorted input), winners sort by ``(test, way)``, and suite
+# counters recompute from the winners.  All shards parse before any
+# output is written, so merging onto an input path cannot truncate it.
+_MERGE_SEVERITY = {"failed": 4, "unexpected_pass": 3, "expected": 2,
+                   "passed": 1, "skipped": 0}
+
+
+def _testcase_outcome(testcase) -> str:
+    """Outcome label for one ``<testcase>`` (mirrors summarize_junit)."""
+    for child in testcase:
+        local = _local(child.tag)
+        if local == "skipped":
+            return "skipped"
+        if local in ("failure", "error"):
+            ftype = (child.get("type") or "").casefold()
+            if "unexpected pass" in ftype:
+                return "unexpected_pass"
+            if "unexpected failure" in ftype:
+                return "failed"
+            if "expected fail" in ftype or "fragile" in ftype:
+                return "expected"
+            return "failed"
+    return "passed"
+
+
+def _dedup_paths(paths) -> List[Path]:
+    """Paths deduped by resolved location, first spelling kept."""
+    seen = set()
+    out: List[Path] = []
+    for p in paths:
+        path = Path(p)
+        try:
+            key = str(path.resolve())
+        except (OSError, RuntimeError):
+            key = str(path)
+        if key not in seen:
+            seen.add(key)
+            out.append(path)
+    return out
+
+
+def merge_shard_junits(junit_paths, out_path) -> Path:
+    """Merge shard JUnit files into one deterministic JUnit document.
+
+    ``junit_paths`` names at least one shard; ``out_path`` receives
+    the merged ``<testsuites>`` document (returned as ``Path``).
+    Raises ``ValueError`` on an empty input list, an unreadable or
+    malformed shard, a wrong root, a nameless testcase, an empty
+    merge, or an unwritable output -- never a partial merge: nothing
+    is written unless every shard parsed cleanly.
+    """
+    inputs = _dedup_paths([str(p) for p in (junit_paths or [])])
+    if not inputs:
+        raise ValueError("merge-shard-junits: no shard JUnit files given")
+    winners: Dict[tuple, tuple] = {}
+    for shard in sorted(inputs, key=str):
+        try:
+            raw = shard.read_bytes()
+        except OSError as exc:
+            raise ValueError("merge-shard-junits: cannot read %s: %s"
+                             % (shard, exc))
+        try:
+            root = ET.fromstring(_JUNIT_ILLEGAL_BYTES_RE.sub(b"", raw))
+        except ET.ParseError as exc:
+            raise ValueError("malformed JUnit XML %s: %s" % (shard, exc))
+        if _local(root.tag) not in ("testsuite", "testsuites"):
+            raise ValueError("malformed JUnit XML %s: root is <%s>, want "
+                             "<testsuite> or <testsuites>"
+                             % (shard, _local(root.tag)))
+        for testcase in root.iter():
+            if _local(testcase.tag) != "testcase":
+                continue
+            name = testcase.get("name")
+            if not name or not name.strip():
+                raise ValueError("malformed JUnit XML %s: testcase "
+                                 "without a name" % (shard,))
+            match = _TESTCASE_NAME_RE.match(name)
+            if match:
+                key = (match.group("test"), match.group("way"))
+            else:
+                key = (name, testcase.get("classname") or "normal")
+            rank = _MERGE_SEVERITY[_testcase_outcome(testcase)]
+            prev = winners.get(key)
+            if prev is None or rank > prev[0]:
+                winners[key] = (rank, copy.deepcopy(testcase))
+    if not winners:
+        raise ValueError("merge-shard-junits: %d shard file(s) hold no "
+                         "testcases; refusing an empty merge"
+                         % len(inputs))
+    out = Path(out_path)
+    suite = ET.Element("testsuite", {"name": "merged-shards"})
+    failures = errors = skipped = 0
+    for _test, _way in sorted(winners):
+        _rank, clone = winners[(_test, _way)]
+        suite.append(clone)
+        for child in clone:
+            local = _local(child.tag)
+            if local == "failure":
+                failures += 1
+            elif local == "error":
+                errors += 1
+            elif local == "skipped":
+                skipped += 1
+    suite.set("tests", str(len(winners)))
+    suite.set("failures", str(failures))
+    suite.set("errors", str(errors))
+    suite.set("skipped", str(skipped))
+    doc = ET.Element("testsuites")
+    doc.append(suite)
+    try:
+        ET.indent(doc)
+    except (AttributeError, ValueError, TypeError):
+        pass
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        ET.ElementTree(doc).write(str(out), encoding="utf-8",
+                                  xml_declaration=True)
+    except (OSError, ValueError, TypeError) as exc:
+        raise ValueError("merge-shard-junits: cannot write %s: %s"
+                         % (out_path, exc))
+    return out
+
+
 def run_checked(argv: List[str], timeout_s: int, label: str) -> str:
     """Run *argv* with an explicit timeout; fail closed on any error."""
     try:
@@ -416,11 +610,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     # See Note [W180 way normalization]: the stored facet, the tally
     # filter, and every report carry the canonical key.
     way = normalize_way(args.way)
-    source_way = normalize_way(args.source_way) \
-        if getattr(args, "source_way", None) is not None else way
+    # Auto-map --source-way up front (O2/O1/opt -> normal evidence)
+    # unless explicitly overridden; see resolve_source_way.
+    source_way = resolve_source_way(
+        args.way, getattr(args, "source_way", None))
+    shard_xml = list(getattr(args, "shard_xml", None) or [])
     local_dir = Path(args.local_dir) if args.local_dir \
         else REPO / "pixel-out" / args.variant
     dest = local_dir / "junit.xml"
+    shard_dests = [local_dir / "shards" / ("shard-%02d.xml" % (i + 1))
+                   for i in range(len(shard_xml))]
     store = Path(os.environ.get(STORE_ENV_VAR) or str(DEFAULT_STORE))
     catalog = Path(os.environ.get(CATALOG_ENV_VAR)
                    or str(DEFAULT_CATALOG))
@@ -440,20 +639,34 @@ def main(argv: Optional[List[str]] = None) -> int:
                     "--summary", str(cluster_summary)]
     refresh_argv = [sys.executable, str(REFRESH)]
 
+    def _fetch_line(remote: str, target: Path) -> str:
+        if args.host == "local":
+            return "FETCH: " + " ".join(["cp", remote, str(target)])
+        argv = [os.path.basename(str(REMOTE_SSH)),
+                "--timeout", str(FETCH_TIMEOUT_S),
+                "--rsync", "-az",
+                args.host + ":" + remote, str(target)]
+        return "FETCH: " + " ".join(argv)
+
     if args.dry_run:
         print("HOST=%s" % args.host)
-        print("REMOTE_JUNIT=%s" % args.remote_junit)
+        print("REMOTE_JUNIT=%s" % (args.remote_junit or "(shards only)"))
         print("VARIANT=%s" % args.variant)
         print("WAY=%s" % way)
+        print("SOURCE_WAY=%s" % source_way)
+        for shard, shard_dest in zip(shard_xml, shard_dests):
+            print("SHARD_XML=%s -> %s" % (shard, shard_dest))
         print("COMMIT=%s" % (args.commit or "(auto HEAD)"))
         print("LOCAL_DIR=%s" % local_dir)
-        fetch_argv = [os.path.basename(str(REMOTE_SSH)),
-                      "--timeout", str(FETCH_TIMEOUT_S),
-                      "--rsync", "-az",
-                      args.host + ":" + args.remote_junit, str(dest)]
-        if args.host == "local":
-            fetch_argv = ["cp", args.remote_junit, str(dest)]
-        print("FETCH: " + " ".join(fetch_argv))
+        if args.remote_junit:
+            print(_fetch_line(args.remote_junit, dest))
+        for shard, shard_dest in zip(shard_xml, shard_dests):
+            print(_fetch_line(shard, shard_dest))
+        if shard_xml:
+            print("MERGE: " + " ".join(
+                ["merge-shard-junits"]
+                + ([str(dest)] if args.remote_junit else [])
+                + [str(d) for d in shard_dests] + ["->", str(dest)]))
         print("INGEST: " + " ".join(ingest_argv))
         print("CLUSTERS: " + " ".join(cluster_argv))
         if not args.skip_dashboard_refresh:
@@ -465,24 +678,46 @@ def main(argv: Optional[List[str]] = None) -> int:
     before = facet_counts(store, args.variant, way) \
         if store.is_file() else None
 
-    fetch_junit(args.host, args.remote_junit, dest)
+    fetched_shards: List[Path] = []
+    if args.remote_junit:
+        fetch_junit(args.host, args.remote_junit, dest)
+    for shard, shard_dest in zip(shard_xml, shard_dests):
+        fetch_junit(args.host, shard, shard_dest)
+        fetched_shards.append(shard_dest)
+    if fetched_shards:
+        # Merge primary + shards into the single dest document the
+        # matrix ingestor consumes; fails closed before any ingest.
+        merge_inputs = ([dest] if args.remote_junit else []) \
+            + fetched_shards
+        try:
+            merge_shard_junits(merge_inputs, dest)
+        except ValueError as exc:
+            fail(str(exc))
     summary_dest = local_dir / "summary.txt"
-    if fetch_summary_optional(args.host, args.remote_junit, summary_dest):
+    if args.remote_junit and fetch_summary_optional(
+            args.host, args.remote_junit, summary_dest):
         ingest_argv += ["--runtests-summary", str(summary_dest)]
     try:
         tallies = summarize_junit(dest, source_way)
     except ValueError as exc:
-        if getattr(args, "source_way", None) is None \
-                and way in REPO_LEVEL_EVIDENCE_WAYS:
-            fallback_way = REPO_LEVEL_EVIDENCE_WAYS[way]
-            try:
-                tallies = summarize_junit(dest, fallback_way)
-            except ValueError:
-                fail(str(exc))
-            source_way = fallback_way
-            ingest_argv += ["--source-way", source_way]
-        else:
+        # Auto-mapped evidence way absent (e.g. evidence genuinely
+        # labeled with the facet way itself): fall back to the facet
+        # way and rewrite the ingest argv to match, unless the user
+        # pinned --source-way explicitly.
+        if getattr(args, "source_way", None) is not None \
+                or source_way == way:
             fail(str(exc))
+        try:
+            tallies = summarize_junit(dest, way)
+        except ValueError:
+            fail(str(exc))
+        source_way = way
+        if "--source-way" in ingest_argv:
+            idx = ingest_argv.index("--source-way")
+            if source_way != way:
+                ingest_argv[idx + 1] = source_way
+            else:
+                del ingest_argv[idx:idx + 2]
 
     run_checked(ingest_argv, INGEST_TIMEOUT_S, "pixel-matrix ingest")
 
@@ -527,7 +762,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         "junit": str(dest),
         "passed": tallies["passed"],
         "remote_junit": args.remote_junit,
+        "shard_xml": [str(p) for p in fetched_shards],
         "skipped": tallies["skipped"],
+        "source_way": source_way,
         "store": str(store),
         "testcases": tallies["testcases"],
         "unexpected_pass": tallies["unexpected_pass"],
@@ -538,9 +775,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     short_commit = result["commit"]
     if len(short_commit) > 12:
         short_commit = short_commit[:12]
+    remote_label = args.remote_junit or (
+        shard_xml[0] if shard_xml else "(shards only)")
     line1 = "pixel-ingest %s/%s@%s from %s:%s -> %s" % (
         args.variant, way, short_commit, args.host,
-        args.remote_junit, dest)
+        remote_label, dest)
     line2 = "PASS %d FAIL %d UNEXPECTED_PASS %d (%d testcases, %d skipped)" % (
         tallies["passed"], tallies["failed"],
         tallies["unexpected_pass"], tallies["testcases"],
