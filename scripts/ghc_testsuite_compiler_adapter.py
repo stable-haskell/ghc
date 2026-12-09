@@ -1344,10 +1344,12 @@ _WORKDIR_COMPONENT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*")
 # ``parsePackageArg`` stops at a space or paren the same way.
 _PACKAGE_UNIT_PREFIX_RE = re.compile(r"[^ ()]+")
 # One dotted uppercase-led module path (every component
-# uppercase-led, exactly like Haskell source). Shared by the renaming
-# suffix below; the bare ``-unit`` / ``-main-is`` lanes keep their own
-# grammars.
-_PACKAGE_MOD = r"[A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)*"
+# uppercase-led, exactly like Haskell source, primes included:
+# a Haskell ``modid`` admits trailing ``'`` and so do the sibling
+# ``-unit`` / ``-main-is`` lanes here -- the pinned frontend
+# validates every mentioned module loudly). Shared by the renaming
+# suffix below.
+_PACKAGE_MOD = r"[A-Z][A-Za-z0-9_']*(\.[A-Z][A-Za-z0-9_']*)*"
 # One renaming item: ``Mod`` or ``Mod as Alias`` (the exact lowercase
 # ``as`` keyword; ``As`` / a missing alias is not an item).
 _PACKAGE_ITEM = _PACKAGE_MOD + "( +as +" + _PACKAGE_MOD + ")?"
@@ -1357,7 +1359,9 @@ _PACKAGE_ITEM = _PACKAGE_MOD + "( +as +" + _PACKAGE_MOD + ")?"
 # more comma-separated items with no trailing comma (GHC's ``sepBy``
 # rejects those too). ``fullmatch``ed against the value tail, so
 # unbalanced parens, a ``with`` without parens, or trailing words
-# never match.
+# never match. Module components admit Haskell ``'`` primes (see
+# ``_PACKAGE_MOD``); lowercase-led paths, ``As``, tab-separated
+# words, and empty units still refuse exactly like before.
 _PACKAGE_SUFFIX_RE = re.compile(
     r" *(with *)?\( *(" + _PACKAGE_ITEM + r"( *, *" + _PACKAGE_ITEM
     + r")*)? *\)")
@@ -3246,6 +3250,18 @@ RESIDENT_WORKER_TIMEOUT_MS = 600000
 #: harness shape: digits plus an optional single unit suffix).
 _RESIDENT_WORKER_HEAP_RE = re.compile(r"-Xmx[0-9]+[kKmMgGtT]?$")
 
+#: Spawn-env keys the single-request worker pool inherits from the
+#: compiler ``clean`` env (see Note [Adapter resident worker route]).
+#: ``GHC_JVM_HOME`` / ``JAVA_HOME`` bind the install the worker
+#: discovers (never ambient tools); the staged-packages key carries
+#: this compile's pinned-unit staging, which :func:`main` sets in
+#: ``clean`` after validation. Minimal on purpose: the pool serves
+#: exactly one compile then closes, so spawn-time env IS this
+#: compile's env -- ambient inheritance alone would compile under
+#: stale or missing bindings.
+_WORKER_SPAWN_ENV_KEYS: tuple[str, ...] = (
+    "GHC_JVM_HOME", "JAVA_HOME", pkg_compat.STAGED_PACKAGES_ENV)
+
 
 def _resident_worker_enabled(clean: dict[str, str]) -> bool:
     """True when the env opts into the resident worker route."""
@@ -3326,16 +3342,23 @@ def resident_worker_argv(clean: dict[str, str],
 # opt-in (``GHC_JVM_RESIDENT_WORKER``) defaults OFF, so the cold
 # subprocess path stays byte-identical unless the operator enables
 # the route where the worker build serves the forwarded surface.
-# Every worker-side failure (spawn refusal, wire corruption, timeout,
-# unusable response) falls back to the deterministic cold compile
-# QUIETLY (same off-stream diag discipline as the daemon fallback:
-# upstream compares adapter stderr byte-for-byte against goldens), so
-# the route never hangs and never alters artifacts. Only an invalid
-# explicit configuration (non-jar route, bad classpath, bad heap
-# flag, unavailable worker module) refuses fail-closed with
-# ``AdapterError`` before any compile. Worker responses carry the
-# exact ``(rc, stdout, stderr)`` the cold run would have produced, so
-# the same output normalization applies before forwarding.
+# Every worker-side failure (spawn refusal, wire corruption, timeout
+# -- including a raw transport error outside the pool's own wrapper,
+# such as a dead-pipe ``OSError`` from ``readline`` -- unusable
+# response) falls back to the deterministic cold compile QUIETLY
+# (same off-stream diag discipline as the daemon fallback: upstream
+# compares adapter stderr byte-for-byte against goldens), so the
+# route never hangs and never alters artifacts. The single-request
+# pool spawns with this compile's bindings (install home, recorded
+# JDK, staged pinned units from the ``clean`` env -- see
+# ``_WORKER_SPAWN_ENV_KEYS``), merged onto the process env, so the
+# worker never compiles under ambient-or-missing bindings while the
+# cold path uses ``clean``. Only an invalid explicit configuration
+# (non-jar route, bad classpath, bad heap flag, unavailable worker
+# module) refuses fail-closed with ``AdapterError`` before any
+# compile. Worker responses carry the exact ``(rc, stdout, stderr)``
+# the cold run would have produced, so the same output normalization
+# applies before forwarding.
 def maybe_run_via_resident_worker(argv: list[str], clean: dict[str, str],
                                   target: InstalledTarget | NativeTarget,
                                   ) -> tuple[int, str, str] | None:
@@ -3358,11 +3381,33 @@ def maybe_run_via_resident_worker(argv: list[str], clean: dict[str, str],
             'resident worker requested but testsuite_warm_worker is '
             'unavailable: %s' % (error,)) from error
     worker_argv = resident_worker_argv(clean, target)
-    pool = _warm.WarmCompilerPool(worker_argv=worker_argv)
+    # The pool serves exactly one compile then closes, so the spawn
+    # env carries this compile's bindings (install home, recorded
+    # JDK, staged pinned units) merged onto the process env -- see
+    # _WORKER_SPAWN_ENV_KEYS. Without them the worker would compile
+    # under ambient (possibly missing or stale) bindings while the
+    # cold path uses `clean`.
+    worker_env = {key: clean[key] for key in _WORKER_SPAWN_ENV_KEYS
+                  if isinstance(clean.get(key), str) and clean[key]}
+    try:
+        pool = _warm.WarmCompilerPool(worker_argv=worker_argv,
+                                      env=worker_env or None)
+    except (_warm.WarmWorkerError, OSError, ValueError) as exc:
+        _emit_daemon_fallback_diag(
+            clean,
+            'ghc-testsuite compiler adapter: resident worker unavailable; '
+            'falling back to the cold compile (%s)' % (exc,))
+        return None
     try:
         rc, out, err = pool.compile(list(argv), os.getcwd(),
                                     RESIDENT_WORKER_TIMEOUT_MS)
-    except _warm.WarmWorkerError as exc:
+    except (_warm.WarmWorkerError, OSError, ValueError) as exc:
+        # WarmWorkerError is the pool's own transport signal; raw
+        # OSError/ValueError is the same wire failing outside the
+        # pool's wrapper (e.g. a readline on a dead pipe) -- either
+        # way no compile happened, so fall back cold quietly rather
+        # than failing the test on transport. Invalid explicit
+        # configuration already refused fail-closed above.
         _emit_daemon_fallback_diag(
             clean,
             'ghc-testsuite compiler adapter: resident worker unavailable; '
