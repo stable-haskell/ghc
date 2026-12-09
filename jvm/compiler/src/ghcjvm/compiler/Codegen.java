@@ -144,6 +144,10 @@ final class Codegen {
       MethodTypeDesc.of(CD_int.arrayType());
   static final ClassDesc CD_HEAP_CLOSURE_OPS = ClassDesc.of("ghcjvm.rts.HeapClosureOps");
   static final MethodTypeDesc MT_CONSTRUCTOR_SIZE_WORDS = MethodTypeDesc.of(CD_int, CD_INFO);
+  static final ClassDesc CD_CLOSUREPTROPS = ClassDesc.of("ghcjvm.rts.ClosurePtrOps");
+  static final MethodTypeDesc MT_CLOSUREPTR_AWORDZH = MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object);
+  static final MethodTypeDesc MT_HEAPCLOSURE_AREBOXES =
+      MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_Object);
   static final MethodTypeDesc MT_CHARGE_AFTER_SUCCESS = MethodTypeDesc.of(CD_void, CD_FIBER, CD_long);
   // W27: MallocOps.registerStaticPtr(long, long, Con) — emitted only for a
   // multi-word StaticPtr-constructor allocation site (see isStaticPtrConSite).
@@ -8009,6 +8013,9 @@ final class Codegen {
           } else if (Admission.PANIC_PRIMCALL_LABEL.equals(op.op().name())
               || Admission.ABSENT_ERROR_PRIMCALL_LABEL.equals(op.op().name())) {
             emitPanicPrimcall(op, k, m);
+          } else if (Admission.ATO_WORD_PRIMCALL_LABEL.equals(op.op().name())
+              || Admission.PTR_EQ_UPTOTAG_PRIMCALL_LABEL.equals(op.op().name())) {
+            emitHeapClosuresPrimcall(op, k, m);
           } else {
             emitStackDecode(op, k, m);
           }
@@ -28508,6 +28515,68 @@ final class Codegen {
     cb.labelBinding(notFault);
     cb.pop();
     deliver(List.of(), k, m);
+  }
+
+  /**
+   * Heap-closure pointer-view primcalls: the exact {@code aToWordzh}
+   * {@code (boxed) -> word} and {@code reallyUnsafePtrEqualityUpToTag}
+   * {@code (boxed, boxed) -> int} shapes into the synchronous {@code
+   * ClosurePtrOps.aToWordzh} / {@code HeapClosureOps.areBoxesEqual} fiber
+   * legs. The identity word (never {@code 0}) or the {@code 1}/{@code 0}
+   * verdict arrives in {@code f.w[0]}; the int status dispatches FAULT
+   * immediately (progArgv precedent) so a non-closure carrier faults the
+   * fiber with the {@code REFUSED} needle instead of forging an identity
+   * (INV-HEAP-005). Nothing is entered, forced, or unwrapped. Admission
+   * has already refused every other shape; the guards below stay as
+   * backstops.
+   */
+  private void emitHeapClosuresPrimcall(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    boolean isWord;
+    if (Admission.ATO_WORD_PRIMCALL_LABEL.equals(label)) {
+      isWord = true;
+    } else if (Admission.PTR_EQ_UPTOTAG_PRIMCALL_LABEL.equals(label)) {
+      isWord = false;
+    } else {
+      throw refusePrimcallReached(label);
+    }
+    if (!Admission.CLONE_STACK_UNIT.equals(op.op().unit())
+        || op.args().size() != (isWord ? 1 : 2)
+        || !List.of(isWord ? Rep.WORD : Rep.INT).equals(op.resultReps())) {
+      throw refusePrimcallReached(label);
+    }
+    Val a = argVal(op.args().get(0), m);
+    if (!a.ref()) {
+      throw new Failure(label + " argument lanes");
+    }
+    Val b = null;
+    if (!isWord) {
+      b = argVal(op.args().get(1), m);
+      if (!b.ref()) {
+        throw new Failure(label + " argument lanes");
+      }
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    load(a, cb);
+    if (!isWord) {
+      load(b, cb);
+      cb.invokestatic(CD_HEAP_CLOSURE_OPS, "areBoxesEqual", MT_HEAPCLOSURE_AREBOXES);
+    } else {
+      cb.invokestatic(CD_CLOSUREPTROPS, "aToWordzh", MT_CLOSUREPTR_AWORDZH);
+    }
+    Label notFault = cb.newLabel();
+    cb.dup();
+    ldcInt(cb, Abi.FAULT);
+    cb.if_icmpne(notFault);
+    cb.ireturn();
+    cb.labelBinding(notFault);
+    cb.pop();
+    loadW(cb, 0);
+    Local out = m.alloc(false);
+    cb.lstore(out.slot());
+    deliver(List.of(new Val(out, null)), k, m);
   }
 
   /** Resolved decode actuals: snapshot ref local + optional offset word local. */

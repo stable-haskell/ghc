@@ -615,6 +615,27 @@ public final class Admission {
   static final String ABSENT_ERROR_PRIMCALL_LABEL = "stg_absentErrorzh";
 
   /**
+   * Heap-closure pointer-view rows: exact labels for the two pinned {@code
+   * foreign import prim} pointer views behind {@code
+   * GHC.Internal.Heap.Closures} ({@code aToWordzh}, {@code
+   * reallyUnsafePtrEqualityUpToTag}). They arrive as k=primcall
+   * (PrimCallConv desugars via dsPrimCall, not FCallOp). Lower to the
+   * synchronous {@code ClosurePtrOps.aToWordzh} / {@code
+   * HeapClosureOps.areBoxesEqual} fiber legs (identity words and reference
+   * identity; nothing is entered, forced, or unwrapped; non-closure
+   * carriers FAULT with the {@code REFUSED} needle). Only the exact
+   * shapes admit: {@code aToWordzh} is {@code (BOXED) -> [WORD]}, {@code
+   * reallyUnsafePtrEqualityUpToTag} is {@code (BOXED, BOXED) -> [INT]}
+   * (each BOXED lane is exactly LIFTED or UNLIFTED, mirroring the
+   * admitted {@code reallyUnsafePtrEquality#} gate), under unit {@code
+   * ghc-internal}. Every other label/unit/arity/rep stays refused; in
+   * particular ADDR, word, float, and vector lanes refuse (no arbitrary
+   * pointer casts, per INV-HEAP-005).
+   */
+  static final String ATO_WORD_PRIMCALL_LABEL = "aToWordzh";
+  static final String PTR_EQ_UPTOTAG_PRIMCALL_LABEL = "reallyUnsafePtrEqualityUpToTag";
+
+  /**
    * Boot-closure rint rows: exact labels for the two pinned rounding
    * helpers ({@code libraries/ghc-internal/cbits/primFloat.c}: {@code
    * rintDouble}, {@code rintFloat}, unsafe ccall static). Pure at the
@@ -2876,10 +2897,12 @@ public final class Admission {
               }
             }
             case "primcall" -> {
-              // ka7 stack-clone seam + Hello StackDecode seam: exact bind
-              // only. prim-call stays out of Features.SUPPORTED, so every
-              // other primcall still dies in needFeature.
-              if (cloneMyStack(op) || stackDecodePrimcall(op) || allocCounterPrimcall(op) || panicPrimcall(op)) {
+              // ka7 stack-clone seam + Hello StackDecode seam + heap-closure
+              // pointer-view seam: exact bind only. prim-call stays out of
+              // Features.SUPPORTED, so every other primcall still dies in
+              // needFeature.
+              if (cloneMyStack(op) || stackDecodePrimcall(op) || allocCounterPrimcall(op) || panicPrimcall(op)
+                  || heapClosuresPrimcall(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -5771,8 +5794,10 @@ public final class Admission {
      * f0035d50; pinned foreign import prim signatures). Every label is
      * k=primcall/unit=ghc-internal with exact actual counts, exact
      * actual reps (UNLIFTED snapshot, WORD offset), and exact ORDERED
-     * result vectors (WORD != INT, WORD32 != WORD). aToWordzh stays
-     * refused (held: no native-bits fiction); the primcall spelling of
+     * result vectors (WORD != INT, WORD32 != WORD). aToWordzh is not
+     * admitted here (stack snapshots carry no native-bits fiction); it
+     * admits under the heap-closure row ({@link #heapClosuresPrimcall})
+     * instead. The primcall spelling of
      * lookupIPE stays refused while the foreign ccall form admits via
      * ipeForeign (IPE-META-001, target-defined registry provenance).
      * The 4 absent BCO/RET_FUN getters admit here and lower
@@ -5872,6 +5897,44 @@ public final class Admission {
       }
       List<Rep> token = argReps(op.args().get(1));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * Heap-closure pointer-view primcalls: exact binds for the two pinned
+     * {@code foreign import prim} pointer views behind {@code
+     * GHC.Internal.Heap.Closures} (unit {@code ghc-internal}): {@code
+     * aToWordzh} is {@code (BOXED) -> [WORD]}, {@code
+     * reallyUnsafePtrEqualityUpToTag} is {@code (BOXED, BOXED) -> [INT]}.
+     * Each BOXED actual is exactly one LIFTED or UNLIFTED lane (mirroring
+     * the admitted {@code reallyUnsafePtrEquality#} gate): ADDR, word,
+     * float, vector, void, and unknown lanes refuse, so no arbitrary
+     * pointer cast admits (INV-HEAP-005). A same-label site from another
+     * unit stays refused.
+     */
+    boolean heapClosuresPrimcall(OpE op) {
+      Op o = op.op();
+      if (!CLONE_STACK_UNIT.equals(o.unit())) {
+        return false;
+      }
+      if (ATO_WORD_PRIMCALL_LABEL.equals(o.name())) {
+        return op.args().size() == 1
+            && ONE_WORD.equals(op.resultReps())
+            && isBoxedRef(argReps(op.args().get(0)));
+      }
+      if (PTR_EQ_UPTOTAG_PRIMCALL_LABEL.equals(o.name())) {
+        return op.args().size() == 2
+            && ONE_INT.equals(op.resultReps())
+            && isBoxedRef(argReps(op.args().get(0)))
+            && isBoxedRef(argReps(op.args().get(1)));
+      }
+      return false;
+    }
+
+    /** One single-lane LIFTED or UNLIFTED (boxed) actual; null when unknown. */
+    static boolean isBoxedRef(List<Rep> have) {
+      return have != null
+          && have.size() == 1
+          && (have.get(0).kind() == Rep.Kind.LIFTED || have.get(0).kind() == Rep.Kind.UNLIFTED);
     }
 
     /** An argument's representations, where they are known: a literal's type, or a local binder's. */
