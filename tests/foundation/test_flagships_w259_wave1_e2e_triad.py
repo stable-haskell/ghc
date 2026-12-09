@@ -83,6 +83,12 @@ def _make_fake_run(output_text: str, *, exit_code: int = 0,
         if "-o" in args and write_output:
             out = Path(args[args.index("-o") + 1])
             out.write_text(output_text, encoding="utf-8")
+        elif write_output:
+            # Real hscolour requires the attached ``-o<path>`` form.
+            attached = [a for a in args if a.startswith("-o") and len(a) > 2]
+            if attached:
+                Path(attached[0][2:]).write_text(output_text,
+                                                 encoding="utf-8")
         return {"command": args, "exit_code": exit_code,
                 "stdout": "generated ok\n", "stderr": "",
                 "wall_seconds": 0.1, "timed_out": timed_out}

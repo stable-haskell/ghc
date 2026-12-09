@@ -17,8 +17,16 @@ where a real nix-built store binary exists (``ShellCheck`` 0.11.0) the
 script runs live functional checks against that hash-verified binary
 and labels it ``prebuilt-store-binary``.
 
-``temurin-jar`` is recorded ``BLOCKED_JVM_COMPILER`` for every tool:
-no JVM-hosted 9.14 compiler artifact exists in ``/nix/store``.
+``temurin-jar`` resolves a live ghc-style JVM compiler driver
+(``--jar-compiler`` / ``LINUX9_JAR_COMPILER`` env /
+``.build/install/bin/jvm-unknown-java25-ghc`` / native-cli build /
+``PATH``; see ``_resolve_jar_compiler``) and, when one is genuinely
+present, compiles the real upstream Wave 1 tools to ``.jar`` and runs
+them via ``java -jar`` (``--version`` + Wave 1 e2e), comparing stdout
+byte-identically against ``stock`` (``INV-TEST-004``). It is recorded
+``BLOCKED_JVM_COMPILER`` only when no such executable resolves --
+never synthesized. Receipts carry the real ``git rev-parse HEAD``
+commit SHA (``commit_sha``) when the checkout is a git tree.
 
 Kernel probes (Haskell reimplementations compiled with the oracle) are
 never substituted: every passing record names a real upstream source
@@ -92,7 +100,8 @@ binary is present.
 ``--target-variant`` restricts the matrix exactly like ``--variant``
 (both may be given; the union is built). ``--ghc PATH`` pins the
 compiler for exactly one selected native variant (store-enforced,
-``INV-FFI-004``); ``temurin-jar`` stays honestly blocked. With
+``INV-FFI-004``); ``--jar-compiler PATH`` (or ``LINUX9_JAR_COMPILER``)
+pins the ghc-style JVM driver for ``temurin-jar`` instead. With
 ``--dry-run`` the e2e inputs resolve to names only (nothing builds).
 ``--remote-workdir`` sets the Linux-9 staging dir (default
 ``/build/jvm-ghc-flagships``); the remote leg never runs ``muse``,
@@ -201,8 +210,9 @@ _SYNTHETIC_RE = re.compile(
 #: ``scripts/compiler_variants.py``). ``stock``/``stock-stable-ghc``
 #: pins are unchanged; ``ghc-ng-ncg``/``ghc-ng-llvm`` resolve the
 #: pinned ``ghc-ng`` store compiler with an explicit backend flag
-#: (``-fasm``/``-fllvm``), and ``temurin-jar`` stays honestly
-#: ``BLOCKED_JVM_COMPILER`` (no JVM-hosted 9.14 artifact in store).
+#: (``-fasm``/``-fllvm``), and ``temurin-jar`` resolves a live
+#: ghc-style JVM driver (``_resolve_jar_compiler``), staying honestly
+#: ``BLOCKED_JVM_COMPILER`` only when none resolves.
 VARIANTS = ("stock", "stock-stable-ghc", "ghc-ng-ncg", "ghc-ng-llvm",
             "temurin-jar")
 
@@ -224,6 +234,21 @@ _VARIANT_BACKEND_ARGV: dict[str, tuple[str, ...]] = {
     "ghc-ng-ncg": ("-fasm",),
     "ghc-ng-llvm": ("-fllvm",),
 }
+
+#: Live ghc-style JVM (``.hs -> .jar``) driver for ``temurin-jar``:
+#: ``--jar-compiler`` wins, then ``LINUX9_JAR_COMPILER``, then the
+#: in-tree install/native-cli builds, then ``PATH`` (mirrors
+#: ``scripts/run_linux9_stratified_perf.py:discover_jar_compiler``).
+#: Set-but-unresolvable fails closed; unset-and-absent returns
+#: ``None`` (honest ``BLOCKED_JVM_COMPILER``, never synthesized).
+JAR_COMPILER_ENV = "LINUX9_JAR_COMPILER"
+JAR_COMPILER_BINARY = "jvm-unknown-java25-ghc"
+JAR_COMPILER_CANDIDATES = (
+    Path(".build") / "install" / "bin" / JAR_COMPILER_BINARY,
+    Path(".build") / "native-cli" / "bin" / JAR_COMPILER_BINARY,
+    Path(".build") / "native-cli" / "bin" / (JAR_COMPILER_BINARY
+                                             + "-native"),
+)
 
 #: Tools in scope with the flagship-pinned versions.
 TOOLS = (
@@ -581,9 +606,9 @@ def _apply_ghc_override(selected: tuple[str, ...],
 
     Fail closed unless ``--ghc`` names the single native compiler it
     replaces: ambiguous (several native ``--target-variant`` keys) or
-    JVM-only (``temurin-jar`` stays honestly blocked) selections are
-    refused, and the path itself must resolve under the Nix store
-    (``INV-FFI-004``).
+    JVM-only selections are refused (``temurin-jar`` takes
+    ``--jar-compiler`` instead), and the path itself must resolve
+    under the Nix store (``INV-FFI-004``).
     """
     if not ghc:
         return {}
@@ -591,10 +616,85 @@ def _apply_ghc_override(selected: tuple[str, ...],
     if len(native) != 1:
         raise SystemExit(
             "error: --ghc needs exactly one native --target-variant "
-            f"(got {', '.join(native) or 'none'}; temurin-jar stays "
-            "BLOCKED_JVM_COMPILER)")
+            f"(got {', '.join(native) or 'none'}; use --jar-compiler "
+            "for temurin-jar)")
     _refuse_unless_store(ghc, what=f"{native[0]} compiler")
     return {native[0]: ghc}
+
+
+def _resolve_jar_compiler(explicit: str | None = None) -> Path | None:
+    """Resolve a live ghc-style JVM driver, or ``None`` if absent.
+
+    Precedence: ``explicit`` (``--jar-compiler``) > ``LINUX9_JAR_COMPILER``
+    env > ``ROOT/.build/install/bin/jvm-unknown-java25-ghc`` >
+    ``ROOT/.build/native-cli/bin/jvm-unknown-java25-ghc[-native]`` >
+    ``PATH``. An explicit/env value that does not resolve to an
+    executable file fails closed (``SystemExit``); only a genuinely
+    absent driver returns ``None`` (the caller then records honest
+    ``BLOCKED_JVM_COMPILER``). Unlike native compilers the jar driver
+    is a repo-local install artifact, so no store check applies.
+    """
+    candidate = explicit or os.environ.get(JAR_COMPILER_ENV)
+    if candidate:
+        p = Path(candidate)
+        if not p.is_absolute() and not p.is_file():
+            p = ROOT / candidate
+        found = p if (p.is_file() and os.access(p, os.X_OK)) else None
+        if found is None:
+            which = shutil.which(candidate)
+            found = Path(which) if which else None
+        if found is None:
+            raise SystemExit(
+                f"error: jar compiler {candidate!r} does not resolve "
+                f"(want --jar-compiler / {JAR_COMPILER_ENV} naming an "
+                f"executable ghc-style {JAR_COMPILER_BINARY} driver)")
+        return found
+    for rel in JAR_COMPILER_CANDIDATES:
+        in_tree = ROOT / rel
+        if in_tree.is_file() and os.access(in_tree, os.X_OK):
+            return in_tree
+    which = shutil.which(JAR_COMPILER_BINARY)
+    return Path(which) if which else None
+
+
+def _jar_compiler_version(jar_compiler: Path) -> str:
+    """Live ``--version`` string of a jar driver; fail closed if broken."""
+    rec = _run_child([str(jar_compiler), "--version"], cwd=ROOT,
+                     timeout=SHORT_TIMEOUT)
+    version = (rec["stdout"] + rec["stderr"]).strip()
+    if rec["exit_code"] != 0 or not version:
+        raise SystemExit(
+            f"error: jar compiler broken: {jar_compiler}: {version!r}")
+    return version
+
+
+def _is_jar_compiler_record(variant: str, comp: dict) -> bool:
+    """True when a compiler record names a resolved jar driver."""
+    if variant != "temurin-jar" or not isinstance(comp, dict):
+        return False
+    if comp.get("jar_compiler"):
+        return True
+    return Path(str(comp.get("path", ""))).name in (
+        JAR_COMPILER_BINARY, JAR_COMPILER_BINARY + "-native")
+
+
+def _git_head_sha() -> str | None:
+    """Real ``git rev-parse HEAD`` SHA of this checkout, or ``None``.
+
+    ``None`` only when not a git tree / git unavailable / malformed
+    output -- a SHA is never invented.
+    """
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=str(ROOT),
+            capture_output=True, text=True, timeout=SHORT_TIMEOUT,
+            env=_sanitized_env())
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    sha = proc.stdout.strip().lower()
+    if proc.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40,64}", sha):
+        return None
+    return sha
 
 
 def _resolve_compiler(role: str, override: str | None) -> tuple[Path, str]:
@@ -1068,7 +1168,8 @@ def _build_hscolour(src: Path, ghc: Path, out_bin: Path,
 
 
 def _hscolour_render_argv(binary: Path, input_path: Path,
-                          out_path: Path) -> list[str]:
+                          out_path: Path,
+                          prefix: tuple[str, ...] = ()) -> list[str]:
     """Real ``hscolour`` render argv: ``-html`` + attached ``-o<path>``.
 
     Real ``HsColour`` 1.25 requires the output flag attached to its
@@ -1076,11 +1177,13 @@ def _hscolour_render_argv(binary: Path, input_path: Path,
     by the real binary (senior RCA, ``job-1709`` Wave 1 run). HTML
     mode is explicit via ``-html``.
     """
-    return [str(binary), "-html", f"-o{out_path}", str(input_path)]
+    return [*prefix, str(binary), "-html", f"-o{out_path}",
+            str(input_path)]
 
 
-def _check_hscolour(binary: Path, work: Path, path: str) -> tuple[dict,
-                                                                 list[str]]:
+def _check_hscolour(binary: Path, work: Path, path: str,
+                    prefix: tuple[str, ...] = ()) -> tuple[dict,
+                                                           list[str]]:
     """Run live functional checks with a real ``hscolour`` binary.
 
     ``hscolour`` ships no upstream test suite; the check runs the real
@@ -1096,11 +1199,12 @@ def _check_hscolour(binary: Path, work: Path, path: str) -> tuple[dict,
         "module Sample where\n\nhello :: String -> String\n"
         "hello name = \"Hello, \" ++ name ++ \"!\"\n",
         encoding="utf-8")
-    ver = _run_child([str(binary), "--version"], cwd=work,
+    ver = _run_child([*prefix, str(binary), "--version"], cwd=work,
                      timeout=SHORT_TIMEOUT)
     version = (ver["stdout"] + ver["stderr"]).strip()
     out_path = work / "Sample.html"
-    run = _run_child(_hscolour_render_argv(binary, sample, out_path),
+    run = _run_child(_hscolour_render_argv(binary, sample, out_path,
+                                           prefix),
                      cwd=work, timeout=SHORT_TIMEOUT,
                      extra_env={"PATH": path})
     rendered = ""
@@ -1186,7 +1290,9 @@ def _wave1_e2e_inputs(tool: str, src: Path,
 
 def _run_wave1_e2e(*, tool: str, binary: Path, input_file: Path,
                    origin: str, work: Path,
-                   path: str) -> tuple[dict | None, list[str]]:
+                   path: str,
+                   launcher: tuple[str, ...] = ()
+                   ) -> tuple[dict | None, list[str]]:
     """Run the real built tool on a real input; return ``(record, problems)``.
 
     ``alex``/``happy`` generate ``.hs`` from the grammar file;
@@ -1213,9 +1319,11 @@ def _run_wave1_e2e(*, tool: str, binary: Path, input_file: Path,
     if tool == "hscolour":
         # Real HsColour requires ``-html`` + attached ``-o<path>``
         # (see ``_hscolour_render_argv``); alex/happy take ``-o <path>``.
-        argv = _hscolour_render_argv(binary, input_file, out_path)
+        argv = _hscolour_render_argv(binary, input_file, out_path,
+                                     launcher)
     else:
-        argv = [str(binary), str(input_file), "-o", str(out_path)]
+        argv = [*launcher, str(binary), str(input_file), "-o",
+                str(out_path)]
     rec = _run_child(argv,
                      cwd=work, timeout=SHORT_TIMEOUT,
                      extra_env={"PATH": path})
@@ -1508,6 +1616,217 @@ def _build_and_test(*, name: str, src: Path, lib_src: Path | None,
     return record, problems
 
 
+def _build_jar_tool(name: str, src: Path, lib_src: Path | None,
+                    jar_compiler: Path, out_jar: Path, autogen: Path,
+                    path: str) -> dict:
+    """Compile one real upstream tool to ``.jar`` with the JVM driver.
+
+    Ghc-style invocation mirroring the native recipes' include paths,
+    stanza extensions, and harness ``Paths_*`` modules, but producing
+    ``<tool>.jar`` via ``<jar-compiler> -O2 ... -o <tool>.jar`` (no
+    ``--make``/``-rtsopts``: the JVM driver does not speak them, and
+    ``happy``'s native-only ``unlit`` resolution is not applicable).
+    A driver refusal is returned as-is (fail closed by the caller).
+    """
+    if name == "alex":
+        _write_paths_module(autogen / "Paths_alex.hs", "Paths_alex",
+                            (3, 5, 4, 0), src / "data")
+        argv = [str(jar_compiler), "-O2",
+                f"-i{src / 'src'}", f"-i{autogen}",
+                "-XHaskell2010", "-XDeriveFunctor", "-XPatternSynonyms",
+                "-XScopedTypeVariables", "-XTupleSections",
+                str(src / "src" / "Main.hs"), "-o", str(out_jar)]
+    elif name == "happy":
+        assert lib_src is not None
+        _write_paths_module(autogen / "Paths_happy.hs", "Paths_happy",
+                            (2, 1, 7), None)
+        happy_paths = autogen / "Happy"
+        happy_paths.mkdir(parents=True, exist_ok=True)
+        _write_paths_module(happy_paths / "Paths.hs", "Happy.Paths",
+                            (2, 1, 7), lib_src / "data")
+        incs = ([f"-i{src / 'app'}"]
+                + [f"-i{lib_src / d}"
+                   for d in ("grammar/src", "frontend/src", "tabular/src",
+                             "backend-lalr/src", "backend-glr/src")])
+        argv = [str(jar_compiler), "-O2", *incs, f"-i{autogen}",
+                "-XHaskell98", "-XCPP", "-XMagicHash", "-XFlexibleContexts",
+                "-XNamedFieldPuns", "-XPatternGuards",
+                str(src / "app" / "Main.lhs"), "-o", str(out_jar)]
+    elif name == "hscolour":
+        cabal_name, main_is, lang_flag = _cabal_exe_info(src)
+        ext_flags, cpp_flags = _cabal_exe_extra_flags(src)
+        argv = [str(jar_compiler), "-O2", f"-i{src}", f"-i{autogen}",
+                lang_flag, *ext_flags, *cpp_flags,
+                str(src / main_is), "-o", str(out_jar)]
+        rec = _run_child(argv, cwd=src, timeout=COMPILE_TIMEOUT,
+                         extra_env={"PATH": path})
+        rec["cabal_file"] = cabal_name
+        rec["main_is"] = main_is
+        rec["stanza_ext_flags"] = ext_flags
+        rec["stanza_cpp_flags"] = cpp_flags
+        return rec
+    else:
+        raise SystemExit(f"error: no jar build recipe for {name}")
+    return _run_child(argv, cwd=src, timeout=COMPILE_TIMEOUT,
+                      extra_env={"PATH": path})
+
+
+def _build_and_test_jar(*, name: str, src: Path, lib_src: Path | None,
+                        jar_compiler: Path, jar_version: str, java: str,
+                        work: Path, path: str) -> tuple[dict, list[str]]:
+    """Build one tool to ``.jar``; run real ``java -jar`` CLI checks.
+
+    Evidence is the live ``--version`` probe plus the Wave 1 e2e
+    generation (always run for the jar leg: it is the CLI evidence),
+    executed as ``java -jar <tool>.jar``. The upstream
+    ``tests/Makefile`` suite needs a native binary plus a native
+    ``HC``, so it is not run here; ``tests`` stays ``None`` and the
+    note says so. Any failure flips the record to ``BUILD_FAILED``.
+    """
+    problems: list[str] = []
+    work.mkdir(parents=True, exist_ok=True)
+    autogen = work / "autogen"
+    autogen.mkdir(exist_ok=True)
+    out_jar = work / f"{name}.jar"
+    build = _build_jar_tool(name, src, lib_src, jar_compiler, out_jar,
+                            autogen, path)
+    launcher = (java, "-jar")
+    record: dict = {
+        "status": "BUILD_FAILED",
+        "compiler": {"path": str(jar_compiler), "version": jar_version,
+                     "variant": "temurin-jar",
+                     "backend": VARIANT_BY_KEY["temurin-jar"].backend,
+                     "backend_argv": [], "jar_compiler": True,
+                     "java": java},
+        "build": {k: build[k] for k in
+                  ("command", "exit_code", "wall_seconds", "timed_out")},
+        "build_stderr_tail": build["stderr"][-1000:],
+        "binary": None, "tests": None, "functional": None, "note": "",
+    }
+    if build["exit_code"] != 0 or build["timed_out"] or not out_jar.is_file():
+        problems.append(f"{name}/temurin-jar: jar build failed "
+                        f"(exit={build['exit_code']})")
+        record["note"] = (f"Real upstream {name} jar build with the JVM "
+                          "compiler driver failed (fail closed).")
+        return record, problems
+    record["binary"] = {"sha256": _sha256_file(out_jar),
+                        "ephemeral_scratch": True, "jar": True}
+    ver = _run_child([java, "-jar", str(out_jar), "--version"],
+                     cwd=work, timeout=SHORT_TIMEOUT,
+                     extra_env={"PATH": path})
+    ver_text = (ver["stdout"] + ver["stderr"]).strip()
+    record["version"] = {
+        "command": ver["command"], "exit_code": ver["exit_code"],
+        "timed_out": ver["timed_out"], "wall_seconds": ver["wall_seconds"],
+        "stdout_sha256": hashlib.sha256(
+            ver["stdout"].encode("utf-8")).hexdigest(),
+        "stdout_bytes": len(ver["stdout"].encode("utf-8"))}
+    if ver["exit_code"] != 0 or ver["timed_out"] or not ver_text:
+        problems.append(f"{name}/temurin-jar: java -jar --version failed "
+                        f"(exit={ver['exit_code']})")
+        record["note"] = (f"Real upstream {name}.jar built but its "
+                          "java -jar --version check failed (fail closed).")
+        return record, problems
+    record["functional"] = {
+        "binary": str(out_jar), "binary_sha256": record["binary"]["sha256"],
+        "version": ver_text,
+        "version_record": {k: ver[k] for k in
+                           ("command", "exit_code", "wall_seconds")}}
+    if name == "hscolour":
+        functional, fproblems = _check_hscolour(
+            out_jar, work / "functional", path, prefix=launcher)
+        problems.extend(f"{name}/temurin-jar: {p}" for p in fproblems)
+        record["functional"] = functional
+        if fproblems:
+            record["note"] = (f"Real upstream {name}.jar built but its "
+                              "java -jar functional check failed.")
+            return record, problems
+    e2e_input, origin = _wave1_e2e_inputs(name, src, work / "e2e-input")
+    e2e, e2e_problems = _run_wave1_e2e(
+        tool=name, binary=out_jar, input_file=e2e_input, origin=origin,
+        work=work / "e2e", path=path, launcher=launcher)
+    if e2e is None:
+        problems.extend(f"{name}/temurin-jar: {p}" for p in e2e_problems)
+        record["note"] = (f"Real upstream {name}.jar built but its "
+                          "java -jar e2e CLI check failed (fail closed).")
+        return record, problems
+    record["wave1_e2e"] = e2e
+    record["status"] = "BUILT"
+    record["note"] = (
+        f"Real upstream {name} compiled to {name}.jar with the JVM "
+        f"compiler driver; java -jar --version and Wave 1 e2e "
+        f"({e2e['input_file']} -> {e2e['output_file']}) ran end to end. "
+        "Upstream tests/Makefile not run (needs a native binary/HC).")
+    return record, problems
+
+
+def _apply_jar_stock_comparison(*, name: str, entry: dict, src: Path,
+                                scratch: Path, path: str,
+                                problems: list[str]) -> None:
+    """Compare a BUILT jar record's stdout against ``stock`` (INV-TEST-004).
+
+    Runs the stock binary's ``--version`` and (when stock ran without
+    ``--wave1-e2e``) its e2e generation now, then requires byte-identical
+    stdout SHA-256 for both probes. No stock baseline or any mismatch
+    flips the jar record to ``BUILD_FAILED`` fail-closed.
+    """
+    jar_rec = entry.get("variants", {}).get("temurin-jar")
+    if not isinstance(jar_rec, dict) or jar_rec.get("status") != "BUILT":
+        return
+    stock_rec = entry.get("variants", {}).get("stock")
+    stock_bin = scratch / f"work-{name}-stock" / name
+    comparison: dict = {"status": "NO_STOCK_BASELINE",
+                        "version_stdout_match": None,
+                        "e2e_stdout_match": None}
+    jar_rec["stock_comparison"] = comparison
+    if (not isinstance(stock_rec, dict)
+            or stock_rec.get("status") != "BUILT"
+            or not stock_bin.is_file()):
+        problems.append(f"{name}/temurin-jar: no stock baseline for "
+                        "INV-TEST-004 stdout comparison (fail closed)")
+        jar_rec["status"] = "BUILD_FAILED"
+        jar_rec["note"] += " Stock stdout comparison unavailable."
+        return
+    stock_e2e = stock_rec.get("wave1_e2e")
+    if not isinstance(stock_e2e, dict):
+        e2e_input, origin = _wave1_e2e_inputs(
+            name, src, scratch / f"work-{name}-stock" / "e2e-input")
+        stock_e2e, e2e_problems = _run_wave1_e2e(
+            tool=name, binary=stock_bin, input_file=e2e_input,
+            origin=origin,
+            work=scratch / f"work-{name}-stock" / "e2e", path=path)
+        if stock_e2e is None:
+            problems.extend(f"{name}/stock: {p}" for p in e2e_problems)
+            jar_rec["status"] = "BUILD_FAILED"
+            jar_rec["note"] += " Stock e2e baseline failed."
+            return
+        stock_rec["wave1_e2e"] = stock_e2e
+    stock_ver = _run_child([str(stock_bin), "--version"],
+                           cwd=stock_bin.parent, timeout=SHORT_TIMEOUT,
+                           extra_env={"PATH": path})
+    stock_ver_sha = hashlib.sha256(
+        stock_ver["stdout"].encode("utf-8")).hexdigest()
+    jar_e2e = jar_rec.get("wave1_e2e") or {}
+    comparison["version_stdout_match"] = (
+        stock_ver["exit_code"] == 0
+        and jar_rec.get("version", {}).get("stdout_sha256") == stock_ver_sha)
+    comparison["e2e_stdout_match"] = (
+        jar_e2e.get("stdout_sha256") == stock_e2e.get("stdout_sha256"))
+    comparison["e2e_output_match"] = (
+        jar_e2e.get("output_sha256") == stock_e2e.get("output_sha256"))
+    comparison["stock_binary_sha256"] = _sha256_file(stock_bin)
+    if comparison["version_stdout_match"] and comparison["e2e_stdout_match"]:
+        comparison["status"] = "MATCH"
+        jar_rec["note"] += (" Stock comparison: --version and e2e stdout "
+                            "byte-identical to stock.")
+        return
+    comparison["status"] = "MISMATCH"
+    problems.append(f"{name}/temurin-jar: stdout differs from stock "
+                    "(INV-TEST-004; fail closed)")
+    jar_rec["status"] = "BUILD_FAILED"
+    jar_rec["note"] += " Stock stdout comparison mismatched (fail closed)."
+
+
 #: ShellCheck functional corpus: filename -> (script text, expected codes).
 #: Each case runs the REAL nix-built ``shellcheck`` binary; expectations
 #: are black-box diagnostic-code sets, not reimplementation probes.
@@ -1680,7 +1999,8 @@ def _check_shellcheck(binary: Path, work: Path, path: str) -> tuple[dict, list[s
     return functional, problems
 
 
-def _blocked_jvm(java_bin: str | None, java_version: str) -> dict:
+def _blocked_jvm(java_bin: str | None, java_version: str,
+                 jar_compiler: str | None = None) -> dict:
     root = str(_store_root()).rstrip("/")
     attempted = [f"{root}/*ghc*jar*", f"{root}/*ghc-on-jvm*",
                  f"{root}/*ghc-jvm-compiler*"]
@@ -1688,12 +2008,18 @@ def _blocked_jvm(java_bin: str | None, java_version: str) -> dict:
         p for hits in (_store_glob(pat) for pat in attempted)
         for p in hits
         if not p.endswith(".drv"))
+    candidates = [str(ROOT / rel) for rel in JAR_COMPILER_CANDIDATES]
     return {
         "status": "BLOCKED_JVM_COMPILER",
         "compiler": None,
-        "reason": f"no JVM-hosted 9.14 compiler artifact in {root}; "
-                  "temurin-jar compilation not yet available",
+        "reason": "no live JVM compiler resolves via --jar-compiler / "
+                  f"{JAR_COMPILER_ENV} / .build/install/bin/"
+                  f"{JAR_COMPILER_BINARY} / native-cli / PATH and no "
+                  f"JVM-hosted 9.14 artifact in {root}; genuinely "
+                  "absent, never synthesized",
         "jvm_present": {"java": java_bin, "version": java_version},
+        "jar_compiler_attempted": [jar_compiler or f"${JAR_COMPILER_ENV}"]
+        + candidates + [JAR_COMPILER_BINARY],
         "store_globs_attempted": attempted,
         "store_glob_hits": globs,
     }
@@ -1706,15 +2032,17 @@ def collect_status(*, tarball_dir: Path | None,
                    selected: tuple[str, ...] | None = None,
                    wave1_e2e: bool = False,
                    ghc_overrides: dict[str, str] | None = None,
-                   require_shellcheck: bool = False
+                   require_shellcheck: bool = False,
+                   jar_compiler: str | None = None
                    ) -> tuple[dict, list[str]]:
     """Build every available tool per selected variant; assemble the receipt.
 
     ``selected`` is canonical variant keys (see
     ``_parse_variant_selection``); ``None`` keeps every variant in
     ``VARIANTS``. Native roles resolve their pinned store compiler;
-    ``temurin-jar`` (and any other non-native canonical key) is
-    recorded honestly without building.
+    ``temurin-jar`` resolves a live JVM jar driver (``jar_compiler``
+    argument > env > in-tree > PATH) and builds via ``java -jar``,
+    or is recorded honestly ``BLOCKED_JVM_COMPILER`` when absent.
     """
     host = _normalize_host(host)
     wanted = tuple(selected) if selected else VARIANTS
@@ -1762,6 +2090,26 @@ def collect_status(*, tarball_dir: Path | None,
                          timeout=SHORT_TIMEOUT)
         java_version = (rec["stdout"] + rec["stderr"]).strip().splitlines()
         java_version = java_version[0] if java_version else ""
+    # Live jar driver for temurin-jar: set-but-unresolvable or a broken
+    # --version is a named problem (fail closed); genuinely absent (or
+    # no java to run its jars) leaves jar_info None -> BLOCKED records.
+    jar_info: dict | None = None
+    if "temurin-jar" in wanted:
+        try:
+            resolved_jar = _resolve_jar_compiler(jar_compiler)
+        except SystemExit as exc:
+            problems.append(str(exc))
+            resolved_jar = None
+        if resolved_jar is not None and java is None:
+            problems.append("temurin-jar: java missing; cannot run "
+                            "java -jar (fail closed)")
+        elif resolved_jar is not None:
+            try:
+                jar_info = {"path": resolved_jar,
+                            "version": _jar_compiler_version(resolved_jar),
+                            "java": java}
+            except SystemExit as exc:
+                problems.append(str(exc))
 
     sources: dict[str, dict] = {}
     unpacked: dict[str, Path] = {}
@@ -1865,8 +2213,33 @@ def collect_status(*, tarball_dir: Path | None,
                 entry["suite"] = _describe_suite(unpacked[tname], tname)
             for variant in wanted:
                 if variant == "temurin-jar":
-                    entry["variants"][variant] = _blocked_jvm(
-                        java, java_version)
+                    if jar_info is None:
+                        entry["variants"][variant] = _blocked_jvm(
+                            java, java_version, jar_compiler)
+                    elif (src_rec.get("status") != "VERIFIED"
+                          or tname not in unpacked):
+                        entry["variants"][variant] = {
+                            "status": "MISSING_OFFLINE_SOURCE",
+                            "reason": src_rec.get(
+                                "reason", "source not verified")}
+                    elif tname == "happy" and (
+                            "happy-lib" not in unpacked
+                            or sources.get("happy-lib", {}).get("status")
+                            != "VERIFIED"):
+                        entry["variants"][variant] = {
+                            "status": "MISSING_OFFLINE_SOURCE",
+                            "reason": "happy-lib source not verified offline"}
+                    else:
+                        jrec, jproblems = _build_and_test_jar(
+                            name=tname, src=unpacked[tname],
+                            lib_src=unpacked.get("happy-lib"),
+                            jar_compiler=jar_info["path"],
+                            jar_version=jar_info["version"],
+                            java=jar_info["java"],
+                            work=scratch / f"work-{tname}-temurin-jar",
+                            path=path)
+                        problems.extend(jproblems)
+                        entry["variants"][variant] = jrec
                     continue
                 if variant not in NATIVE_ROLES:
                     entry["variants"][variant] = {
@@ -1938,6 +2311,10 @@ def collect_status(*, tarball_dir: Path | None,
                 # absent; record ``False`` (never omit the key) so the
                 # triad asserts a verdict instead of raising ``KeyError``.
                 entry["cross_variant_stdout_match"] = False
+            if tname in unpacked:
+                _apply_jar_stock_comparison(
+                    name=tname, entry=entry, src=unpacked[tname],
+                    scratch=scratch, path=path, problems=problems)
         elif tname == "ShellCheck":
             entry["kind"] = "prebuilt-store-binary"
             binary, discovery = _discover_shellcheck()
@@ -1986,8 +2363,17 @@ def collect_status(*, tarball_dir: Path | None,
                             f"ShellCheck/{variant}: functional checks failed")
             for variant in wanted:
                 if variant == "temurin-jar":
-                    entry["variants"][variant] = _blocked_jvm(
-                        java, java_version)
+                    if jar_info is None:
+                        entry["variants"][variant] = _blocked_jvm(
+                            java, java_version, jar_compiler)
+                    else:
+                        # No ShellCheck sdist offline to jar-compile;
+                        # the prebuilt binary is native, never relabeled.
+                        entry["variants"][variant] = {
+                            "status": "MISSING_OFFLINE_SOURCE",
+                            "reason": "no ShellCheck sdist offline to "
+                                      "compile with the jar compiler; "
+                                      "prebuilt binary is native"}
                 elif variant not in NATIVE_ROLES:
                     entry["variants"][variant] = {
                         "status": "BLOCKED_COMPILER",
@@ -2013,8 +2399,20 @@ def collect_status(*, tarball_dir: Path | None,
                 entry["suite"] = _describe_suite(unpacked[tname], tname)
                 for variant in wanted:
                     if variant == "temurin-jar":
-                        entry["variants"][variant] = _blocked_jvm(
-                            java, java_version)
+                        if jar_info is None:
+                            entry["variants"][variant] = _blocked_jvm(
+                                java, java_version, jar_compiler)
+                        else:
+                            jrec, jproblems = _build_and_test_jar(
+                                name=tname, src=unpacked[tname],
+                                lib_src=None,
+                                jar_compiler=jar_info["path"],
+                                jar_version=jar_info["version"],
+                                java=jar_info["java"],
+                                work=scratch / f"work-{tname}-temurin-jar",
+                                path=path)
+                            problems.extend(jproblems)
+                            entry["variants"][variant] = jrec
                         continue
                     if variant not in NATIVE_ROLES:
                         entry["variants"][variant] = {
@@ -2102,8 +2500,11 @@ def collect_status(*, tarball_dir: Path | None,
                                 f"{e2e['output_file']} exit 0.")
                     entry["variants"][variant] = record
                 built = [r for v, r in entry["variants"].items()
-                         if v in NATIVE_ROLES and isinstance(r, dict)
-                         and r.get("status") == "BUILT"]
+                         if (v in NATIVE_ROLES or v == "temurin-jar")
+                         and isinstance(r, dict)
+                         and r.get("status") == "BUILT"
+                         and isinstance(r.get("functional"), dict)
+                         and r["functional"].get("render_sha256")]
                 if len(built) >= 2:
                     renders = {r["functional"]["render_sha256"]
                                for r in built}
@@ -2114,6 +2515,9 @@ def collect_status(*, tarball_dir: Path | None,
                     entry["cross_variant_render_match"] = match
                 else:
                     entry["cross_variant_render_match"] = False
+                _apply_jar_stock_comparison(
+                    name=tname, entry=entry, src=unpacked[tname],
+                    scratch=scratch, path=path, problems=problems)
             elif exe_hits:
                 entry["kind"] = "prebuilt-store-binary"
                 entry["source"] = {
@@ -2149,8 +2553,15 @@ def collect_status(*, tarball_dir: Path | None,
                         entry["wave1_e2e"] = e2e
                 for variant in wanted:
                     if variant == "temurin-jar":
-                        entry["variants"][variant] = _blocked_jvm(
-                            java, java_version)
+                        if jar_info is None:
+                            entry["variants"][variant] = _blocked_jvm(
+                                java, java_version, jar_compiler)
+                        else:
+                            entry["variants"][variant] = {
+                                "status": "MISSING_OFFLINE_SOURCE",
+                                "reason": "no hscolour sdist offline to "
+                                          "compile with the jar compiler; "
+                                          "prebuilt binary is native"}
                         continue
                     if variant not in NATIVE_ROLES:
                         entry["variants"][variant] = {
@@ -2190,8 +2601,14 @@ def collect_status(*, tarball_dir: Path | None,
                 }
                 for variant in wanted:
                     if variant == "temurin-jar":
-                        entry["variants"][variant] = _blocked_jvm(
-                            java, java_version)
+                        if jar_info is None:
+                            entry["variants"][variant] = _blocked_jvm(
+                                java, java_version, jar_compiler)
+                        else:
+                            entry["variants"][variant] = {
+                                "status": "MISSING_OFFLINE_SOURCE",
+                                "reason": "no hscolour sdist offline to "
+                                          "compile with the jar compiler"}
                         continue
                     if variant not in NATIVE_ROLES:
                         entry["variants"][variant] = {
@@ -2219,6 +2636,11 @@ def collect_status(*, tarball_dir: Path | None,
 
     doc = {
         "schema": SCHEMA, "tool": TOOL, "tool_version": TOOL_VERSION,
+        "commit_sha": _git_head_sha(),
+        "jar_compiler": ({"path": str(jar_info["path"]),
+                          "version": jar_info["version"],
+                          "java": jar_info["java"]}
+                         if jar_info else None),
         "compat": _compat_profile(),
         "host": {
             "name": host,
@@ -2258,6 +2680,9 @@ def validate_receipt(doc: dict) -> list[str]:
         problems.append(f"schema drift: {doc.get('schema')!r}")
     if doc.get("tool") != TOOL:
         problems.append(f"tool drift: {doc.get('tool')!r}")
+    sha = doc.get("commit_sha")
+    if sha is not None and not re.fullmatch(r"[0-9a-f]{40,64}", str(sha)):
+        problems.append(f"commit_sha malformed: {sha!r}")
     host = doc.get("host")
     if host is not None:
         if not isinstance(host, dict):
@@ -2315,7 +2740,8 @@ def validate_receipt(doc: dict) -> list[str]:
             comp = rec.get("compiler")
             if isinstance(comp, dict) and comp.get("path"):
                 prefix = str(_store_root()).rstrip("/") + "/"
-                if not str(comp["path"]).startswith(prefix):
+                if (not str(comp["path"]).startswith(prefix)
+                        and not _is_jar_compiler_record(variant, comp)):
                     problems.append(
                         f"{tname}/{variant}: non-store compiler refused "
                         f"(INV-FFI-004): {comp['path']}")
@@ -2574,7 +3000,8 @@ def build_ingest_entries(doc: dict) -> tuple[dict, list[str]]:
                 rec.get("compiler"), dict) else {}
             comp_path = str(comp.get("path", "")) if comp else ""
             if comp and not comp_path.startswith(
-                    str(_store_root()).rstrip("/") + "/"):
+                    str(_store_root()).rstrip("/") + "/") \
+                    and not _is_jar_compiler_record(variant, comp):
                 problems.append(
                     f"{tname}/{variant}: ingest refused: non-store "
                     f"compiler (INV-FFI-004): {comp_path}")
@@ -2713,7 +3140,8 @@ def dispatch_linux9(*, variant: str | None = None,
                     timeout: float = 600.0,
                     stage_dir: str | None = None,
                     wave1_e2e: bool = False,
-                    require_shellcheck: bool = False) -> dict:
+                    require_shellcheck: bool = False,
+                    jar_compiler: str | None = None) -> dict:
     """Run the Wave 1 probe on ``x86_64-linux-9`` and fetch its receipt.
 
     Stages the two driver scripts plus the tarball pins into
@@ -2729,7 +3157,8 @@ def dispatch_linux9(*, variant: str | None = None,
     """
     record: dict = {"host": HOST_LINUX_9, "staged": [],
                     "remote_command": [], "fetched_receipt": None,
-                    "problems": [],
+                    "problems": [], "commit_sha": _git_head_sha(),
+                    "jar_compiler": jar_compiler,
                     "stage_dir": stage_dir or WAVE1_REMOTE_WORKDIR,
                     "remote_runs_muse": False}
     stage = stage_dir or WAVE1_REMOTE_WORKDIR
@@ -2795,6 +3224,8 @@ def dispatch_linux9(*, variant: str | None = None,
         remote_cmd += ["--wave1-e2e"]
     if require_shellcheck:
         remote_cmd += ["--require-shellcheck"]
+    if jar_compiler:
+        remote_cmd += ["--jar-compiler", jar_compiler]
     if any("muse" in str(a) for a in remote_cmd):
         record["remote_command"] = remote_cmd
         record["remote_runs_muse"] = True
@@ -2832,7 +3263,8 @@ def dry_run_status(*, tarball_dir: Path | None,
                    host: str,
                    selected: tuple[str, ...] | None = None,
                    wave1_e2e: bool = False,
-                   require_shellcheck: bool = False
+                   require_shellcheck: bool = False,
+                   jar_compiler: str | None = None
                    ) -> tuple[dict, list[str]]:
     """Resolve toolchains/tarballs/pins; print the plan without building.
 
@@ -2882,6 +3314,25 @@ def dry_run_status(*, tarball_dir: Path | None,
             compilers[role] = {"path": None, "version": None,
                                "status": "BLOCKED", "reason": str(exc)}
             problems.append(f"{role}: {exc}")
+    if "temurin-jar" in wanted:
+        try:
+            resolved_jar = _resolve_jar_compiler(jar_compiler)
+            if resolved_jar is None:
+                compilers["temurin-jar"] = {
+                    "path": None, "version": None,
+                    "status": "BLOCKED_JVM_COMPILER",
+                    "reason": "no live JVM compiler resolves via "
+                    "--jar-compiler / env / in-tree / PATH"}
+            else:
+                compilers["temurin-jar"] = {
+                    "path": str(resolved_jar),
+                    "version": _jar_compiler_version(resolved_jar),
+                    "status": "RESOLVED", "jar_compiler": True}
+        except (SystemExit, OSError) as exc:
+            compilers["temurin-jar"] = {
+                "path": None, "version": None, "status": "BLOCKED",
+                "reason": str(exc)}
+            problems.append(f"temurin-jar: {exc}")
     sources: dict[str, dict] = {}
     if tarball_dir is not None and tarball_dir.is_dir():
         for spec in TOOLS:
@@ -2955,6 +3406,7 @@ def dry_run_status(*, tarball_dir: Path | None,
     plan = {
         "tool": TOOL,
         "mode": "dry-run",
+        "commit_sha": _git_head_sha(),
         "compat": _compat_profile(),
         "host": {
             "name": host,
@@ -3049,7 +3501,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ghc", default=None,
                     help="pinned compiler override for the single "
                          "selected native variant (store-enforced, "
-                         "INV-FFI-004; temurin-jar stays blocked)")
+                         "INV-FFI-004)")
+    ap.add_argument("--jar-compiler", default=None,
+                    help="live ghc-style JVM jar compiler for "
+                         "temurin-jar (wins over LINUX9_JAR_COMPILER "
+                         "env, .build/install/bin/"
+                         "jvm-unknown-java25-ghc, native-cli, PATH; "
+                         "set-but-unresolvable fails closed)")
     ap.add_argument("--remote-workdir", default=WAVE1_REMOTE_WORKDIR,
                     help="remote staging dir on x86_64-linux-9 "
                          f"(default: {WAVE1_REMOTE_WORKDIR})")
@@ -3096,7 +3554,8 @@ def main(argv: list[str] | None = None) -> int:
         dispatched = dispatch_linux9(
             variant=variant_arg, stage_dir=args.remote_workdir,
             wave1_e2e=args.wave1_e2e,
-            require_shellcheck=args.require_shellcheck)
+            require_shellcheck=args.require_shellcheck,
+            jar_compiler=args.jar_compiler)
         print(json.dumps(
             {k: v for k, v in dispatched.items() if k != "problems"},
             indent=2, sort_keys=True, default=str))
@@ -3134,7 +3593,8 @@ def main(argv: list[str] | None = None) -> int:
             tarball_dir=tarball_dir, stock_ghc=args.stock_ghc,
             oracle_ghc=args.oracle_ghc, host=host, selected=selected,
             wave1_e2e=args.wave1_e2e,
-            require_shellcheck=args.require_shellcheck)
+            require_shellcheck=args.require_shellcheck,
+            jar_compiler=args.jar_compiler)
         print(json.dumps(plan, indent=2, sort_keys=True))
         for problem in problems:
             print(f"problem: {problem}", file=sys.stderr)
@@ -3168,7 +3628,8 @@ def main(argv: list[str] | None = None) -> int:
             oracle_ghc=args.oracle_ghc, scratch=Path(tmp), host=host,
             selected=selected, wave1_e2e=args.wave1_e2e,
             ghc_overrides=ghc_overrides,
-            require_shellcheck=args.require_shellcheck)
+            require_shellcheck=args.require_shellcheck,
+            jar_compiler=args.jar_compiler)
     validation = validate_receipt(doc)
     all_problems = sorted(set(problems) | set(validation))
     doc["overall"] = "pass" if not all_problems else "fail"
