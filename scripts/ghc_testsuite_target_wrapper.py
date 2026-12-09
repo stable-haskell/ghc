@@ -799,10 +799,10 @@ def main(argv: Sequence[str] | None = None,
         # pixel_pkg_and_banner_compat: the UNSUPPORTED first line stays
         # byte-identical (existing triads pin it); usage-shaped
         # refusals additionally carry GHC's own Usage: trailer.
-        print(format_wrapper_refusal(exc), file=sys.stderr)
+        print(format_wrapper_refusal(exc), file=sys.stderr, flush=True)
         suffix = wrapper_refusal_suffix(str(exc))
         if suffix is not None:
-            print(suffix, file=sys.stderr)
+            print(suffix, file=sys.stderr, flush=True)
         return 2
     raise RuntimeError("execve returned without replacing the process")
 

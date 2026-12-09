@@ -101,7 +101,10 @@ public final class PrePruneValidate {
       }
       Files.write(tmp, jarBytes);
       return validateSnapshotFile(tmp, jarBytes);
-    } catch (IOException e) {
+    } catch (IOException | SecurityException e) {
+      // A denied temp dir (sandboxed TMPDIR outside the writable work
+      // root, verified w264: rc5 path) must stay a loud typed load
+      // refusal, never an uncaught SecurityException crashing rc1.
       System.err.println("ghc-jvm: load failed: cannot snapshot: " + e.getMessage());
       return new Validation(Abi.EXIT_LOAD, null);
     } finally {
@@ -148,6 +151,12 @@ public final class PrePruneValidate {
     } catch (Json.Refused e) {
       System.err.println("ghc-jvm: link refused: entry.json: " + e.getMessage());
       return new Validation(Abi.EXIT_LINK, null);
+    } catch (RuntimeException e) {
+      // Malformed entry records can surface unchecked (bad casts in the
+      // strict record walk); keep the typed loud contract (exit 5)
+      // instead of an uncaught crash that reads as a bare non-zero.
+      System.err.println("ghc-jvm: load failed: entry.json: " + e);
+      return new Validation(Abi.EXIT_LOAD, null);
     }
     // (2) Full Linker validation of the ORIGINAL archive, exactly as
     // Main.runPackaged performs it (same map, same constructor, same

@@ -396,7 +396,9 @@ public final class JarMain {
           raw = lazy.fetch(ENTRY_RESOURCE);
         } catch (IOException e) {
           NativeAssets.releasePackagedAssets(ownedDir);
-          System.err.println("ghc-jvm: link refused: jar has no " + ENTRY_RESOURCE);
+          MallocOps.flushCStdioIfNeeded();
+          System.err.println("ghc-jvm: link refused: jar has no " + ENTRY_RESOURCE
+              + " (jar: " + appJar + ")");
           return Abi.EXIT_LINK;
         }
         // Reader tolerance: the frozen fixture form is canonical bytes plus
@@ -414,14 +416,18 @@ public final class JarMain {
         String entryRefusal = checkEntryRecord(record);
         if (entryRefusal != null) {
           NativeAssets.releasePackagedAssets(ownedDir);
-          System.err.println("ghc-jvm: link refused: entry.json: " + entryRefusal);
+          MallocOps.flushCStdioIfNeeded();
+          System.err.println("ghc-jvm: link refused: entry.json: " + entryRefusal
+              + " (jar: " + appJar + ")");
           return Abi.EXIT_LINK;
         }
         declaringModule = (String) record.get("declaring_module");
         rootId = Json.obj(record.get("entry"), "entry");
       } catch (Json.Refused e) {
         NativeAssets.releasePackagedAssets(ownedDir);
-        System.err.println("ghc-jvm: link refused: entry.json: " + e.getMessage());
+        MallocOps.flushCStdioIfNeeded();
+        System.err.println("ghc-jvm: link refused: entry.json: " + e.getMessage()
+            + " (jar: " + appJar + ")");
         return Abi.EXIT_LINK;
       } finally {
         entryMetadataPhase.close();

@@ -821,7 +821,7 @@ public final class Main {
       }
     } catch (Linker.Refused e) {
       MallocOps.flushCStdioIfNeeded();
-      System.err.println("ghc-jvm: link refused: " + e.getMessage());
+      System.err.println("ghc-jvm: link refused: " + e.getMessage() + " (jar: " + jar + ")");
       return hsExit(Abi.EXIT_LINK);
     } catch (Loader.Rejected | Json.Refused | IOException e) {
       MallocOps.flushCStdioIfNeeded();
@@ -1074,7 +1074,8 @@ public final class Main {
       }
     } catch (Linker.Refused e) {
       MallocOps.flushCStdioIfNeeded();
-      System.err.println("ghc-jvm: link refused: " + e.getMessage());
+      System.err.println("ghc-jvm: link refused: " + e.getMessage()
+          + " (jar: " + jarPath + ")");
       return hsExit(Abi.EXIT_LINK);
     } catch (Loader.Rejected | Json.Refused e) {
       // Wave 35C: the caller owns the jar view, so fetch failures already
