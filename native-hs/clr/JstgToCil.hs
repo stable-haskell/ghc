@@ -5143,8 +5143,14 @@ statefulCode primop vals = case (primop, vals) of
   ("writeTVar#", [tv, val]) ->
     directUnit <$> typedCall "writeTVar#" stmTVarWrite
       [TClass ghcTVarRef, TObject] [tv, val]
+  -- The retry sentinel is a control signal, never a value: it must
+  -- reach the enclosing 'atomically#'/'catchRetry#' discriminator as
+  -- the raw 'HsExn' carrier (see Note [STM Transaction Boundaries]).
+  -- Pairing it (the 'PairIt' value convention) would wrap it in a
+  -- struct pair the discriminator reads as a pure value, silently
+  -- disabling the discard-and-alternative/re-execute arms.
   ("retry#", []) ->
-    Right (PairIt, TObject, [ICall stmTxnCurrent, ICall stmTxnRetry])
+    Right (AlreadyPaired, TObject, [ICall stmTxnCurrent, ICall stmTxnRetry])
   ("raise#", [val]) -> raiseExn val
   ("raiseIO#", [val]) -> raiseExn val
   ("throwTo#", [_, val]) -> do
@@ -7958,18 +7964,20 @@ casLaneBody name lane arrC subC old new = do
 -- (@HsThread.Spawn@ verifies the child action but never schedules
 -- it), so no preemptive writer can interleave the read-compare-write
 -- (see the CAS rationale at 'lowerCasIntArray'). The call leaves
--- exactly the observed cell contents on the stack; the trailing
--- re-pair keeps the payload in both carrier lanes for the one- and
--- two-binder multi-case shapes (see Note [Erased-State Result
--- Carrier]). True multi-threaded atomicity (a locked or interlocked
--- cell lane) arrives with the scheduler and its memory model, at
--- which point the RTS method is the lane's implementation rather
--- than its caller.
+-- exactly the observed cell contents on the stack; the arm pairs it
+-- once into both carrier lanes for the one- and two-binder
+-- multi-case shapes (see Note [Erased-State Result Carrier]) and
+-- declares the struct carrier honestly: the value is pure (never an
+-- 'HsExn'), so the struct-typed projection path serves it with no
+-- heap traffic. True multi-threaded atomicity (a locked or
+-- interlocked cell lane) arrives with the scheduler and its memory
+-- model, at which point the RTS method is the lane's implementation
+-- rather than its caller.
 --
 -- | Lower @casMutVar# mv expected new@: reference-compare the cell
 -- against the expected value, replacing it only on equality, and
--- return the previously stored value through the duplicating erased-state
--- carrier.
+-- return the previously stored value through the duplicating
+-- erased-state carrier.
 lowerCasMutVar :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerCasMutVar args = case args of
   [mvA, expA, newA] -> do
@@ -7988,7 +7996,7 @@ lowerCasMutVar args = case args of
     let body = mv ++ expected ++ new ++ [ICall mutVarCas]
     case boxToObject (TObject, body) of
       Left err -> throwL err
-      Right boxed -> return (TObject, repairDupState boxed)
+      Right boxed -> return (vtType vt2OODesc, repairDupState boxed)
   _ -> throwL "primop arity mismatch: casMutVar#"
 
 -- | Call a known function with leading arguments plus a null state
@@ -8080,6 +8088,17 @@ repairState val = [ILdNull] ++ val ++ [INewObj (vtCtor vt2OODesc)]
 repairDupState :: [CilInstr] -> [CilInstr]
 repairDupState val = val ++ [IDup, INewObj (vtCtor vt2OODesc)]
 
+-- | Pair a reference payload into the legacy boxed 'ValueTuple2'
+-- carrier (see Note [STM Transaction Boundaries]): the
+-- exception-capable STM combinators ('atomically#', 'catch#',
+-- 'catchRetry#') promise @object@ results that may carry either a
+-- pure pair or a short-circuiting 'HsExn' carrier, so both arms must
+-- converge as genuine heap references -- a struct value and a
+-- carrier reference never merge on one verifiable stack slot, and
+-- class-token projections only hit boxed pairs.
+pairBoxed :: [CilInstr] -> [CilInstr]
+pairBoxed val = val ++ [IDup, INewObj valueTuple2Ctor]
+
 -- | Normalize a value-tuple struct call result to the legacy
 -- two-object carrier: stash the struct, re-box both lanes in order,
 -- and pair them. Stateful combinators project lanes off the result,
@@ -8098,6 +8117,32 @@ vtCarrierSuffix what key desc = do
     ++ [ILdLoc tmp, ILdFld (vtItem1 desc)] ++ first
     ++ [ILdLoc tmp, ILdFld (vtItem2 desc)] ++ second
     ++ [INewObj valueTuple2Ctor])
+
+-- Note [Object-Return Carrier Honesty]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A method that promises @object@ but whose body is a value-tuple
+-- struct would deliver a bare struct value where every consumer
+-- expects a genuine heap reference: class-token projections (@ldfld@
+-- on @ValueTuple2.item1\/item2@) miss the struct's field rows in the
+-- oracle and on real CoreCLR alike (observed as @uninitialized
+-- instance field ... on ... .ctor@ across every STM kernel whose
+-- action worker pairs its result, including the previously passing
+-- @stmCommit@\/@stmRetry@ shapes). 'normMethodRet' re-pairs those
+-- struct results into the legacy boxed 'ValueTuple2' at the method
+-- boundary -- the same normalization 'vtCarrierSuffix' performs at
+-- struct-typed call sites -- so every @object@-typed value is a
+-- genuine reference downstream. Pure struct-typed paths (stateful
+-- primop pairs, two-rep workers) keep their zero-heap structs
+-- untouched; only the struct-as-object lie is repaired, and any
+-- other mismatch keeps the existing 'finishBody' refusal.
+normMethodRet :: CilType -> String -> (CilType, [CilInstr])
+  -> Lower (CilType, [CilInstr])
+normMethodRet ret key (have@(TValueType _), code)
+  | ret == TObject
+  , Just desc <- vtDescOfType have =
+      fmap (\suffix -> (TObject, code ++ suffix))
+        (vtCarrierSuffix "method" key desc)
+normMethodRet _ _ body = return body
 
 -- | Push the action as an explicit update frame (popped after the
 -- call, reverted by 'raise#' on the exception path): the action is
@@ -8129,8 +8174,28 @@ frameAction what fun = case fun of
       Right c -> return c
     return (pushed ++ [ICall updatePush], [ICall updatePop])
 
+-- Note [STM Transaction Boundaries]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @atomically#@ runs its action under a fresh transaction and commits
+-- exactly when the action delivers a pure value: the result carrier
+-- is discriminated exactly like 'lowerCatch' ('HsExnIsExn'). A pure
+-- value commits (flushing tentative writes) and returns through the
+-- boxed pair carrier; any exception discards (rolling tentative
+-- writes back) and propagates the carrier itself so an enclosing
+-- 'catch#' observes it -- committing on the exception path would
+-- both publish partial writes and swallow the exception into a
+-- value. A 'retry#' (tag-1) sentinel discards and re-executes from a
+-- fresh transaction: the single-capability blocking approximation
+-- (no preemptive writer exists on this tier, so a bare top-level
+-- retry spins exactly where native code would block). The pure arm
+-- pairs into the legacy boxed 'ValueTuple2' (see 'pairBoxed'), never
+-- the struct carrier: the result may be an 'HsExn' reference, and a
+-- struct value and a carrier reference never merge verifiably.
+--
 -- | Lower @atomically# act s@: run the action under a fresh
--- transaction and commit.
+-- transaction, committing on a pure value and aborting (discard plus
+-- propagate) on an exception; retry re-executes (see Note [STM
+-- Transaction Boundaries]).
 lowerAtomically :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerAtomically args = case args of
   [act] -> go act
@@ -8141,15 +8206,35 @@ lowerAtomically args = case args of
       call <- callStatefulFun "atomically" act []
       (push, pop) <- frameAction "atomically" act
       txn <- freshSlot (TClass stmTxnRef)
+      r <- freshSlot TObject
       val <- freshSlot TObject
+      loopL <- freshLabel "atomically$loop"
+      pureL <- freshLabel "atomically$pure"
+      exnL <- freshLabel "atomically$exn"
+      doneL <- freshLabel "atomically$done"
       return (TObject,
-        [ ICall stmTxnNew, IDup, IStLoc txn, ICall stmTxnBegin ]
-          ++ push ++ call ++ pop ++ [ILdFld valueTuple2Item2, IStLoc val]
-          ++ [ILdLoc txn, ICall stmTxnCommit, ICall stmTxnEnd]
-          ++ repairDupState [ILdLoc val])
+        [ ILabel loopL
+        , ICall stmTxnNew, IDup, IStLoc txn, ICall stmTxnBegin ]
+          ++ push ++ call ++ pop ++ [IStLoc r]
+          ++ [ ILdLoc r, ICall hsExnIsExn, IBrFalse pureL
+             , ILdLoc r, ICall hsExnTagOf, ILdcI4 1, ICeq
+             , IBrFalse exnL
+             , ILdLoc txn, ICall stmTxnDiscard, ICall stmTxnEnd
+             , IBr loopL
+             , ILabel pureL
+             , ILdLoc r, ILdFld valueTuple2Item2, IStLoc val
+             , ILdLoc txn, ICall stmTxnCommit, ICall stmTxnEnd ]
+          ++ pairBoxed [ILdLoc val] ++ [IBr doneL]
+          ++ [ ILabel exnL
+             , ILdLoc txn, ICall stmTxnDiscard, ICall stmTxnEnd
+             , ILdLoc r, ILabel doneL ])
 
 -- | Lower @catch# act handler s@: push a catch frame, run the
 -- action, and on an 'HsExn' carrier run the handler on the payload.
+-- The pure value pairs into the boxed carrier (see Note [STM
+-- Transaction Boundaries]): an exception propagating through the
+-- handler keeps its carrier shape, so both arms converge as genuine
+-- references.
 lowerCatch :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerCatch args = case args of
   [act, handler] -> go act handler
@@ -8180,7 +8265,7 @@ lowerCatch args = case args of
           ++ callH ++ [ILdFld valueTuple2Item2, IStLoc v, IBr done]
           ++ [ ILabel noExn, ILdLoc r, ILdFld valueTuple2Item2
              , IStLoc v, ILabel done ]
-          ++ repairDupState [ILdLoc v])
+          ++ pairBoxed [ILdLoc v])
 
 -- | Lower @catchRetry#@\/@catchSTM# m1 m2 s@: run @m1@ tentatively
 -- under a fresh transaction; on the tag-1 retry sentinel discard it
@@ -8188,6 +8273,12 @@ lowerCatch args = case args of
 -- it so @m1@'s writes persist. Without the tentative scope @m1@'s
 -- writes would commit directly and the discard could never roll them
 -- back (the @stmRetry@ leak: @7 + 99 = 106@ instead of @7 + 1 = 8@).
+-- A genuine exception in @m1@ (any tag but 1) discards and propagates
+-- past @m2@: committing would publish partial writes, and running
+-- the alternative would swallow the failure. The @m2@ result is
+-- discriminated the same way, so an exception there propagates
+-- instead of projecting a value off the carrier. Pure arms pair into
+-- the boxed carrier (see Note [STM Transaction Boundaries]).
 lowerCatchRetry :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerCatchRetry args = case args of
   [m1, m2] -> go m1 m2
@@ -8198,22 +8289,29 @@ lowerCatchRetry args = case args of
       call1 <- callStatefulFun "retry-handler" m1 []
       call2 <- callStatefulFun "retry-handler" m2 []
       r <- freshSlot TObject
-      v <- freshSlot TObject
       txn <- freshSlot (TClass stmTxnRef)
       take1 <- freshLabel "orelse$take1"
+      m2ok <- freshLabel "orelse$altok"
+      exn1 <- freshLabel "orelse$exn"
       done <- freshLabel "orelse$done"
       return (TObject,
         [ ICall stmTxnNew, IDup, IStLoc txn, ICall stmTxnBegin ]
           ++ call1 ++ [IStLoc r]
           ++ [ ILdLoc r, ICall hsExnIsExn, IBrFalse take1
              , ILdLoc r, ICall hsExnTagOf, ILdcI4 1, ICeq
-             , IBrFalse take1
+             , IBrFalse exn1
              , ILdLoc txn, ICall stmTxnDiscard ]
-          ++ call2 ++ [ILdFld valueTuple2Item2, IStLoc v, IBr done]
-          ++ [ ILabel take1, ILdLoc txn, ICall stmTxnCommit
-             , ILdLoc r, ILdFld valueTuple2Item2
-             , IStLoc v, ILabel done ]
-          ++ repairDupState [ILdLoc v])
+          ++ call2 ++ [IStLoc r]
+          ++ [ ILdLoc r, ICall hsExnIsExn, IBrFalse m2ok
+             , ILdLoc r, IBr done
+             , ILabel m2ok ]
+          ++ pairBoxed [ILdLoc r, ILdFld valueTuple2Item2] ++ [IBr done]
+          ++ [ ILabel take1
+             , ILdLoc txn, ICall stmTxnCommit ]
+          ++ pairBoxed [ILdLoc r, ILdFld valueTuple2Item2] ++ [IBr done]
+          ++ [ ILabel exn1
+             , ILdLoc txn, ICall stmTxnDiscard
+             , ILdLoc r, ILabel done ])
 
 -- | Lower @maskAsyncExceptions#@\/@maskUninterruptible# act s@:
 -- mask, run the action, then surface a queued async as an 'HsExn'
@@ -12588,16 +12686,19 @@ lowerPlan codeRef papHost table conMap tyconMap lenient ctx paps exts extVals pl
   case bpBind plan of
   Ast.AstBind _ (Ast.AstConRhs _ con cargs _) -> do
     let env = mkEnv Map.empty False TObject Nothing
-    (lowered, _, stubs, used) <- execLower env (mapM lowerArg cargs)
-    (cty, ccode) <- case Map.lookup (conKey con) conMap of
-      Just shape -> lowerConShape (conKey con) shape lowered
-      Nothing -> conObj False lowered
-    finalCode <- finishBody TObject (cty, ccode)
+    (body, methodLocals, stubs, used) <- execLower env (do
+      lowered <- mapM lowerArg cargs
+      shaped <- case Map.lookup (conKey con) conMap of
+        Just shape -> either throwL return
+          (lowerConShape (conKey con) shape lowered)
+        Nothing -> either throwL return (conObj False lowered)
+      normMethodRet TObject (bpEmit plan) shaped)
+    finalCode <- finishBody TObject body
     -- All lowered methods are static: call sites carry @hasThis =
     -- False@ and argument 0 is the first parameter (no @this@).
     -- Residual typed stubs requested during lowering are appended.
     Right ((CilMethod (bpEmit plan) TObject [] True True False
-      True [] Nothing (finalCode ++ [IRet]) Nothing False
+      True methodLocals Nothing (finalCode ++ [IRet]) Nothing False
       : map stubMethodFor (Map.toList stubs)), used)
   Ast.AstBind _ (Ast.AstClosure _ _ _ _ cbody _ _) -> do
     let params = bpParams plan
@@ -12608,8 +12709,9 @@ lowerPlan codeRef papHost table conMap tyconMap lenient ctx paps exts extVals pl
       else do
         let loopL = Label (bpEmit plan ++ "$loop")
             env = mkEnv ptypes False (bpRet plan) (Just loopL)
-        (body, methodLocals, stubs, used) <- execLower env (lowerExpr cbody)
-        finalCode <- finishBody (bpRet plan) body
+        (rawBody, methodLocals, stubs, used) <- execLower env
+          (lowerExpr cbody >>= normMethodRet (bpRet plan) (bpEmit plan))
+        finalCode <- finishBody (bpRet plan) rawBody
         Right ((CilMethod (bpEmit plan) (bpRet plan) params True True False
           True methodLocals Nothing ([ILabel loopL] ++ finalCode ++ [IRet]) Nothing False
           : map stubMethodFor (Map.toList stubs)), used)
@@ -12640,8 +12742,9 @@ lowerWorker codeRef papHost table conMap tyconMap lenient ctx paps exts extVals
         True (bpDirect plan) conMap tyconMap lenient (bpCont plan)
         (lcxSigs ctx) paps [] exts
         extVals (bpRet plan) (Just loopL)
-  (lowered, methodLocals, stubs, used) <- execLower env (lowerExpr body)
-  finalCode <- finishBody (bpRet plan) lowered
+  (rawBody, methodLocals, stubs, used) <- execLower env
+    (lowerExpr body >>= normMethodRet (bpRet plan) (bpEmit plan))
+  finalCode <- finishBody (bpRet plan) rawBody
   let guard =
         [ ILdArg depthIdx
         , ILdcI4 (fromIntegral maxClrDirectDepth :: Int32)
