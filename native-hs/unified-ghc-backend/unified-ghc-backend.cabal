@@ -1,10 +1,10 @@
+cabal-version:      2.4
 -- SPDX-License-Identifier: Apache-2.0
 -- Declarative description of the Phase B1 Hadrian-free unified
 -- backend package (Goal 0037, INV-COMP-007): the in-process
 -- GHC.Driver.Backend.JVM descriptor with the default-on
 -- jvm-backend-hook-check gate. Only base is used: no Python
 -- (INV-COMP-006) and no build-description evaluation at dispatch time.
-cabal-version:      2.4
 name:               unified-ghc-backend
 version:            0.1.0.0
 synopsis:           Hadrian-free unified JVM backend descriptor (Goal 0037 Phase B1)
@@ -36,6 +36,8 @@ library
   hs-source-dirs:   src
   exposed-modules:
       GHC.Driver.Backend.JVM
+      GHC.Driver.Backend.CLR
+      GHC.Driver.Backend.WasmGC
   build-depends:
       base >= 4.18 && < 5
 
@@ -43,6 +45,7 @@ executable jvm-backend-hook-check
   import:           warnings
   main-is:          JvmBackendHookCheck.hs
   hs-source-dirs:   src
+  other-modules:    GHC.Driver.Backend.JVM
   build-depends:
       base >= 4.18 && < 5
     , unified-ghc-backend
