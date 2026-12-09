@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TypeFamilies   #-}
 
@@ -105,8 +106,15 @@ dsTransStmt (TransStmt { trS_form = form, trS_stmts = stmts, trS_bndrs = binderM
         to_bndrs_tup_ty = mkBigCoreTupTy to_bndrs_tys
 
     -- Desugar an inner comprehension which outputs a list of tuples of the "from" binders
+#if defined(__MHS__)
+    -- noSyntaxExpr stays SyntaxExprGhc a. This block is GhcTc, and the
+    -- constructor field is SyntaxExprTc.
+    let mhsReturn = NoSyntaxExprTc
+#else
+    let mhsReturn = noSyntaxExpr
+#endif
     (expr', from_tup_ty) <- dsInnerListComp (ParStmtBlock noExtField stmts
-                                                        from_bndrs noSyntaxExpr)
+                                                        from_bndrs mhsReturn)
 
     -- Work out what arguments should be supplied to that expression: i.e. is an extraction
     -- function required? If so, create that desugared function and add to arguments
