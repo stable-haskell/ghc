@@ -16,8 +16,8 @@ idle-slot fillers for Tier 2 dispatcher consumption via
 
 ## Summary
 
-- total items: 95
-- P2 regression alerts: 48
+- total items: 94
+- P2 regression alerts: 47
 - P3 idle-slot fillers: 47
 
 ## Remediation delta (commit-over-commit)
@@ -31,7 +31,7 @@ SKIPPED/BLOCKED counts as neither fixed nor eliminated.
 
 | facet | prev -> latest | FIXED | REGRESSED | net | UNBLOCKED | TIMEOUT_ELIMINATED |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `graal-jar/normal` | `runtests:graal-jar:normal:5d4954f05` -> `runtests:graal-jar:normal:9a69ddc67` | 196 | 1 | +195 | 0 | 0 |
+| `graal-jar/normal` | `runtests:graal-jar:normal:9a69ddc67` -> `runtests:graal-jar:normal:3bbb4f3df` | 1 | 0 | +1 | 0 | 0 |
 | `graal-jar/opt` | `runtests:graal-jar:opt:172ec458d` -> `runtests:graal-jar:opt:884c2d332` | 5377 | 0 | +5377 | 0 | 0 |
 | `stock-stable-ghc/ghci` | `runtests:stock-stable-ghc:ghci:5dcc81258` -> `runtests:stock-stable-ghc:ghci:f15f85748` | 49 | 0 | +49 | 0 | 0 |
 | `stock-stable-ghc/ghci-opt` | `runtests:stock-stable-ghc:ghci-opt:5dcc81258` -> `runtests:stock-stable-ghc:ghci-opt:f15f85748` | 54 | 0 | +54 | 0 | 0 |
@@ -43,7 +43,7 @@ SKIPPED/BLOCKED counts as neither fixed nor eliminated.
 | `temurin-jar/normal` | `runtests:temurin-jar:normal:477d92864` -> `runtests:temurin-jar:normal:ce75c261c` | 1 | 40 | -39 | 0 | 0 |
 | `temurin-jar/opt` | `runtests:temurin-jar:opt:6a30cb2fc` -> `runtests:temurin-jar:opt:0b032d521` | 5285 | 0 | +5285 | 0 | 0 |
 
-- `graal-jar/normal` top improved suites: rename (44), typecheck (25), simplCore (22), module (21), overloadedrecflds (14); top regressed suites: splice-imports (1).
+- `graal-jar/normal` top improved suites: driver (1); top regressed suites: (none).
 
 - `graal-jar/opt` top improved suites: typecheck (1511), indexed-types (393), parser (373), rename (367), polykinds (224); top regressed suites: (none).
 
@@ -73,97 +73,96 @@ SKIPPED/BLOCKED counts as neither fixed nor eliminated.
 | 2 | `perf-suite-regression-primes-default` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: primes:default (+77.6% vs prev wave) |
 | 3 | `perf-suite-regression-tail-sum-integer-tail` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: tail-sum:integer-tail (+37.7% vs prev wave) |
 | 4 | `perf-suite-regression-word-bitops-direct` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: word-bitops:direct (+15.0% vs prev wave) |
-| 5 | `ts-regression-graal-jar-normal-splice-imports-si34` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI34 [graal-jar/normal] |
-| 6 | `ts-regression-temurin-jar-normal-cmm-should-compile-t20725` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: cmm/should_compile:T20725 [temurin-jar/normal] |
-| 7 | `ts-regression-temurin-jar-normal-pmcheck-should-compile-pmc009` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: pmcheck/should_compile:pmc009 [temurin-jar/normal] |
-| 8 | `ts-regression-temurin-jar-normal-pmcheck-should-compile-t24824` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: pmcheck/should_compile:T24824 [temurin-jar/normal] |
-| 9 | `ts-regression-temurin-jar-normal-quotes-lifterrmsg` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:LiftErrMsg [temurin-jar/normal] |
-| 10 | `ts-regression-temurin-jar-normal-quotes-lifterrmsgtyped` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:LiftErrMsgTyped [temurin-jar/normal] |
-| 11 | `ts-regression-temurin-jar-normal-quotes-qqerror` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:QQError [temurin-jar/normal] |
-| 12 | `ts-regression-temurin-jar-normal-quotes-t10384` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T10384 [temurin-jar/normal] |
-| 13 | `ts-regression-temurin-jar-normal-quotes-t17857` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T17857 [temurin-jar/normal] |
-| 14 | `ts-regression-temurin-jar-normal-quotes-t18103` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T18103 [temurin-jar/normal] |
-| 15 | `ts-regression-temurin-jar-normal-quotes-t18521` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T18521 [temurin-jar/normal] |
-| 16 | `ts-regression-temurin-jar-normal-quotes-t20472-quotes` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T20472_quotes [temurin-jar/normal] |
-| 17 | `ts-regression-temurin-jar-normal-quotes-t20688` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T20688 [temurin-jar/normal] |
-| 18 | `ts-regression-temurin-jar-normal-quotes-t21619` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T21619 [temurin-jar/normal] |
-| 19 | `ts-regression-temurin-jar-normal-quotes-t2931` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T2931 [temurin-jar/normal] |
-| 20 | `ts-regression-temurin-jar-normal-quotes-t4056` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T4056 [temurin-jar/normal] |
-| 21 | `ts-regression-temurin-jar-normal-quotes-t4169` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T4169 [temurin-jar/normal] |
-| 22 | `ts-regression-temurin-jar-normal-quotes-t4170` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T4170 [temurin-jar/normal] |
-| 23 | `ts-regression-temurin-jar-normal-quotes-t5721` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T5721 [temurin-jar/normal] |
-| 24 | `ts-regression-temurin-jar-normal-quotes-t6062` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T6062 [temurin-jar/normal] |
-| 25 | `ts-regression-temurin-jar-normal-quotes-t8455` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T8455 [temurin-jar/normal] |
-| 26 | `ts-regression-temurin-jar-normal-quotes-t8759a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T8759a [temurin-jar/normal] |
-| 27 | `ts-regression-temurin-jar-normal-quotes-t9824` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T9824 [temurin-jar/normal] |
-| 28 | `ts-regression-temurin-jar-normal-quotes-th-abstractfamily` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_abstractFamily [temurin-jar/normal] |
-| 29 | `ts-regression-temurin-jar-normal-quotes-th-bracket1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_bracket1 [temurin-jar/normal] |
-| 30 | `ts-regression-temurin-jar-normal-quotes-th-bracket2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_bracket2 [temurin-jar/normal] |
-| 31 | `ts-regression-temurin-jar-normal-quotes-th-bracket3` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_bracket3 [temurin-jar/normal] |
-| 32 | `ts-regression-temurin-jar-normal-quotes-th-double-splice` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_double_splice [temurin-jar/normal] |
-| 33 | `ts-regression-temurin-jar-normal-quotes-th-localname` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_localname [temurin-jar/normal] |
-| 34 | `ts-regression-temurin-jar-normal-quotes-th-nested-splice` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_nested_splice [temurin-jar/normal] |
-| 35 | `ts-regression-temurin-jar-normal-quotes-th-reifytype1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_reifyType1 [temurin-jar/normal] |
-| 36 | `ts-regression-temurin-jar-normal-quotes-th-reifytype2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_reifyType2 [temurin-jar/normal] |
-| 37 | `ts-regression-temurin-jar-normal-quotes-th-repe1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_repE1 [temurin-jar/normal] |
-| 38 | `ts-regression-temurin-jar-normal-quotes-th-repe3` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_repE3 [temurin-jar/normal] |
-| 39 | `ts-regression-temurin-jar-normal-quotes-th-scope` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_scope [temurin-jar/normal] |
-| 40 | `ts-regression-temurin-jar-normal-quotes-th-tf2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_tf2 [temurin-jar/normal] |
-| 41 | `ts-regression-temurin-jar-normal-quotes-th-top-splice` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_top_splice [temurin-jar/normal] |
-| 42 | `ts-regression-temurin-jar-normal-quotes-th-typed-csp` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_typed_csp [temurin-jar/normal] |
-| 43 | `ts-regression-temurin-jar-normal-quotes-tth-top-splice` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TTH_top_splice [temurin-jar/normal] |
-| 44 | `ts-regression-temurin-jar-normal-simplcore-should-compile-t23864` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T23864 [temurin-jar/normal] |
-| 45 | `ts-regression-temurin-jar-normal-warnings-should-compile-t23212` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_compile:T23212 [temurin-jar/normal] |
-| 46 | `ts-regression-temurin-jar-o2-splice-imports-si34` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI34 [temurin-jar/O2] |
-| 47 | `perf-suite-regression-rb-tree-map-default` | P2 | perf_suite | regression | 89.36 | 35 | Perf wave regression: rb-tree-map:default (+9.4% vs prev wave) |
-| 48 | `perf-suite-regression-bignum-arith-show-arith` | P2 | perf_suite | regression | 89.11 | 35 | Perf wave regression: bignum-arith-show:arith (+9.1% vs prev wave) |
-| 49 | `ts-cluster-normal-backpack-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: backpack FAIL (135 tests, temurin-jar/normal) |
-| 50 | `ts-cluster-normal-codegen-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: codeGen FAIL (71 tests, temurin-jar/normal) |
-| 51 | `ts-cluster-normal-driver-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: driver FAIL (60 tests, temurin-jar/normal) |
-| 52 | `ts-cluster-normal-ffi-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: ffi FAIL (49 tests, temurin-jar/normal) |
-| 53 | `ts-cluster-normal-quotes-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: quotes FAIL (40 tests, temurin-jar/normal) |
-| 54 | `ts-cluster-normal-rts-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: rts FAIL (68 tests, temurin-jar/normal) |
-| 55 | `ts-cluster-normal-safehaskell-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: safeHaskell FAIL (35 tests, temurin-jar/normal) |
-| 56 | `ts-cluster-o2-backpack-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: backpack FAIL (135 tests, temurin-jar/O2) |
-| 57 | `ts-cluster-o2-codegen-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: codeGen FAIL (66 tests, temurin-jar/O2) |
-| 58 | `ts-cluster-o2-driver-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: driver FAIL (61 tests, temurin-jar/O2) |
-| 59 | `ts-cluster-o2-ffi-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: ffi FAIL (48 tests, temurin-jar/O2) |
-| 60 | `ts-cluster-o2-rts-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: rts FAIL (35 tests, temurin-jar/O2) |
-| 61 | `ts-cluster-o2-safehaskell-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: safeHaskell FAIL (35 tests, temurin-jar/O2) |
-| 62 | `ts-cluster-o2-th-unexpected-pass` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: th UNEXPECTED_PASS (370 tests, temurin-jar/O2) |
-| 63 | `ts-cluster-o2-typecheck-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: typecheck FAIL (36 tests, temurin-jar/O2) |
-| 64 | `perf-nofib-outlier-simple` | P3 | perf_nofib | outlier | 79.37 | 35 | NoFib outlier: simple (58.75x) |
-| 65 | `ts-cluster-normal-typecheck-fail` | P3 | testsuite | cluster | 78.0 | 30 | Gap cluster: typecheck FAIL (28 tests, temurin-jar/normal) |
-| 66 | `perf-nofib-outlier-fluid` | P3 | perf_nofib | outlier | 76.72 | 35 | NoFib outlier: fluid (53.45x) |
-| 67 | `perf-nofib-outlier-anna` | P3 | perf_nofib | outlier | 74.52 | 35 | NoFib outlier: anna (49.03x) |
-| 68 | `ts-cluster-normal-warnings-fail` | P3 | testsuite | cluster | 74.0 | 30 | Gap cluster: warnings FAIL (24 tests, temurin-jar/normal) |
-| 69 | `ts-cluster-o2-warnings-fail` | P3 | testsuite | cluster | 73.0 | 30 | Gap cluster: warnings FAIL (23 tests, temurin-jar/O2) |
-| 70 | `perf-nofib-outlier-sphere` | P3 | perf_nofib | outlier | 70.43 | 35 | NoFib outlier: sphere (40.85x) |
-| 71 | `perf-nofib-outlier-rewrite` | P3 | perf_nofib | outlier | 70.1 | 35 | NoFib outlier: rewrite (40.19x) |
-| 72 | `perf-nofib-outlier-mate` | P3 | perf_nofib | outlier | 69.86 | 35 | NoFib outlier: mate (39.72x) |
-| 73 | `ts-cluster-normal-annotations-unexpected-pass` | P3 | testsuite | cluster | 69.0 | 30 | Gap cluster: annotations UNEXPECTED_PASS (19 tests, temurin-jar/normal) |
-| 74 | `ts-cluster-o2-annotations-unexpected-pass` | P3 | testsuite | cluster | 69.0 | 30 | Gap cluster: annotations UNEXPECTED_PASS (19 tests, temurin-jar/O2) |
-| 75 | `perf-nofib-outlier-scs` | P3 | perf_nofib | outlier | 68.88 | 35 | NoFib outlier: scs (37.77x) |
-| 76 | `perf-nofib-outlier-cacheprof` | P3 | perf_nofib | outlier | 68.37 | 35 | NoFib outlier: cacheprof (36.74x) |
-| 77 | `perf-nofib-outlier-parser` | P3 | perf_nofib | outlier | 68.25 | 35 | NoFib outlier: parser (36.49x) |
-| 78 | `perf-nofib-outlier-paraffins` | P3 | perf_nofib | outlier | 68.14 | 35 | NoFib outlier: paraffins (36.27x) |
-| 79 | `perf-nofib-outlier-prolog` | P3 | perf_nofib | outlier | 68.09 | 35 | NoFib outlier: prolog (36.17x) |
-| 80 | `perf-nofib-outlier-exact-reals` | P3 | perf_nofib | outlier | 68.02 | 35 | NoFib outlier: exact-reals (36.04x) |
-| 81 | `perf-nofib-outlier-puzzle` | P3 | perf_nofib | outlier | 67.87 | 35 | NoFib outlier: puzzle (35.74x) |
-| 82 | `perf-nofib-outlier-hidden` | P3 | perf_nofib | outlier | 67.75 | 35 | NoFib outlier: hidden (35.49x) |
-| 83 | `perf-nofib-outlier-hpg` | P3 | perf_nofib | outlier | 67.75 | 35 | NoFib outlier: hpg (35.50x) |
-| 84 | `perf-suite-outlier-bignum-arith-show-arith` | P3 | perf_suite | outlier | 59.92 | 35 | Slow warm cell: bignum-arith-show:arith (9.92x) |
-| 85 | `perf-suite-outlier-bernoulli-default` | P3 | perf_suite | outlier | 57.18 | 35 | Slow warm cell: bernoulli:default (7.18x) |
-| 86 | `perf-suite-outlier-stm-contended-bank-default` | P3 | perf_suite | outlier | 57.18 | 35 | Slow warm cell: stm-contended-bank:default (7.18x) |
-| 87 | `perf-suite-outlier-mvar-pingpong-default` | P3 | perf_suite | outlier | 54.59 | 35 | Slow warm cell: mvar-pingpong:default (4.59x) |
-| 88 | `perf-suite-outlier-bignum-arith-show-show` | P3 | perf_suite | outlier | 54.57 | 35 | Slow warm cell: bignum-arith-show:show (4.57x) |
-| 89 | `perf-suite-outlier-primes-default` | P3 | perf_suite | outlier | 54.37 | 35 | Slow warm cell: primes:default (4.37x) |
-| 90 | `perf-suite-outlier-word-bitops-wrapper` | P3 | perf_suite | outlier | 54.37 | 35 | Slow warm cell: word-bitops:wrapper (4.37x) |
-| 91 | `perf-suite-outlier-atomic-primops-cas-default` | P3 | perf_suite | outlier | 53.74 | 35 | Slow warm cell: atomic-primops-cas:default (3.74x) |
-| 92 | `perf-suite-outlier-integer-divmod-default` | P3 | perf_suite | outlier | 53.23 | 35 | Slow warm cell: integer-divmod:default (3.23x) |
-| 93 | `perf-suite-outlier-ffi-downcall-upcall-foreignptr-finalize` | P3 | perf_suite | outlier | 53.07 | 35 | Slow warm cell: ffi-downcall-upcall:foreignptr-finalize (3.07x) |
-| 94 | `perf-suite-outlier-thread-ring-default` | P3 | perf_suite | outlier | 52.91 | 35 | Slow warm cell: thread-ring:default (2.91x) |
-| 95 | `perf-suite-outlier-ffi-downcall-upcall-unsafe-downcall` | P3 | perf_suite | outlier | 52.47 | 35 | Slow warm cell: ffi-downcall-upcall:unsafe-downcall (2.47x) |
+| 5 | `ts-regression-temurin-jar-normal-cmm-should-compile-t20725` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: cmm/should_compile:T20725 [temurin-jar/normal] |
+| 6 | `ts-regression-temurin-jar-normal-pmcheck-should-compile-pmc009` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: pmcheck/should_compile:pmc009 [temurin-jar/normal] |
+| 7 | `ts-regression-temurin-jar-normal-pmcheck-should-compile-t24824` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: pmcheck/should_compile:T24824 [temurin-jar/normal] |
+| 8 | `ts-regression-temurin-jar-normal-quotes-lifterrmsg` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:LiftErrMsg [temurin-jar/normal] |
+| 9 | `ts-regression-temurin-jar-normal-quotes-lifterrmsgtyped` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:LiftErrMsgTyped [temurin-jar/normal] |
+| 10 | `ts-regression-temurin-jar-normal-quotes-qqerror` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:QQError [temurin-jar/normal] |
+| 11 | `ts-regression-temurin-jar-normal-quotes-t10384` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T10384 [temurin-jar/normal] |
+| 12 | `ts-regression-temurin-jar-normal-quotes-t17857` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T17857 [temurin-jar/normal] |
+| 13 | `ts-regression-temurin-jar-normal-quotes-t18103` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T18103 [temurin-jar/normal] |
+| 14 | `ts-regression-temurin-jar-normal-quotes-t18521` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T18521 [temurin-jar/normal] |
+| 15 | `ts-regression-temurin-jar-normal-quotes-t20472-quotes` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T20472_quotes [temurin-jar/normal] |
+| 16 | `ts-regression-temurin-jar-normal-quotes-t20688` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T20688 [temurin-jar/normal] |
+| 17 | `ts-regression-temurin-jar-normal-quotes-t21619` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T21619 [temurin-jar/normal] |
+| 18 | `ts-regression-temurin-jar-normal-quotes-t2931` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T2931 [temurin-jar/normal] |
+| 19 | `ts-regression-temurin-jar-normal-quotes-t4056` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T4056 [temurin-jar/normal] |
+| 20 | `ts-regression-temurin-jar-normal-quotes-t4169` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T4169 [temurin-jar/normal] |
+| 21 | `ts-regression-temurin-jar-normal-quotes-t4170` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T4170 [temurin-jar/normal] |
+| 22 | `ts-regression-temurin-jar-normal-quotes-t5721` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T5721 [temurin-jar/normal] |
+| 23 | `ts-regression-temurin-jar-normal-quotes-t6062` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T6062 [temurin-jar/normal] |
+| 24 | `ts-regression-temurin-jar-normal-quotes-t8455` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T8455 [temurin-jar/normal] |
+| 25 | `ts-regression-temurin-jar-normal-quotes-t8759a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T8759a [temurin-jar/normal] |
+| 26 | `ts-regression-temurin-jar-normal-quotes-t9824` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T9824 [temurin-jar/normal] |
+| 27 | `ts-regression-temurin-jar-normal-quotes-th-abstractfamily` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_abstractFamily [temurin-jar/normal] |
+| 28 | `ts-regression-temurin-jar-normal-quotes-th-bracket1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_bracket1 [temurin-jar/normal] |
+| 29 | `ts-regression-temurin-jar-normal-quotes-th-bracket2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_bracket2 [temurin-jar/normal] |
+| 30 | `ts-regression-temurin-jar-normal-quotes-th-bracket3` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_bracket3 [temurin-jar/normal] |
+| 31 | `ts-regression-temurin-jar-normal-quotes-th-double-splice` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_double_splice [temurin-jar/normal] |
+| 32 | `ts-regression-temurin-jar-normal-quotes-th-localname` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_localname [temurin-jar/normal] |
+| 33 | `ts-regression-temurin-jar-normal-quotes-th-nested-splice` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_nested_splice [temurin-jar/normal] |
+| 34 | `ts-regression-temurin-jar-normal-quotes-th-reifytype1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_reifyType1 [temurin-jar/normal] |
+| 35 | `ts-regression-temurin-jar-normal-quotes-th-reifytype2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_reifyType2 [temurin-jar/normal] |
+| 36 | `ts-regression-temurin-jar-normal-quotes-th-repe1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_repE1 [temurin-jar/normal] |
+| 37 | `ts-regression-temurin-jar-normal-quotes-th-repe3` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_repE3 [temurin-jar/normal] |
+| 38 | `ts-regression-temurin-jar-normal-quotes-th-scope` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_scope [temurin-jar/normal] |
+| 39 | `ts-regression-temurin-jar-normal-quotes-th-tf2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_tf2 [temurin-jar/normal] |
+| 40 | `ts-regression-temurin-jar-normal-quotes-th-top-splice` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_top_splice [temurin-jar/normal] |
+| 41 | `ts-regression-temurin-jar-normal-quotes-th-typed-csp` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TH_typed_csp [temurin-jar/normal] |
+| 42 | `ts-regression-temurin-jar-normal-quotes-tth-top-splice` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:TTH_top_splice [temurin-jar/normal] |
+| 43 | `ts-regression-temurin-jar-normal-simplcore-should-compile-t23864` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T23864 [temurin-jar/normal] |
+| 44 | `ts-regression-temurin-jar-normal-warnings-should-compile-t23212` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_compile:T23212 [temurin-jar/normal] |
+| 45 | `ts-regression-temurin-jar-o2-splice-imports-si34` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI34 [temurin-jar/O2] |
+| 46 | `perf-suite-regression-rb-tree-map-default` | P2 | perf_suite | regression | 89.36 | 35 | Perf wave regression: rb-tree-map:default (+9.4% vs prev wave) |
+| 47 | `perf-suite-regression-bignum-arith-show-arith` | P2 | perf_suite | regression | 89.11 | 35 | Perf wave regression: bignum-arith-show:arith (+9.1% vs prev wave) |
+| 48 | `ts-cluster-normal-backpack-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: backpack FAIL (135 tests, temurin-jar/normal) |
+| 49 | `ts-cluster-normal-codegen-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: codeGen FAIL (71 tests, temurin-jar/normal) |
+| 50 | `ts-cluster-normal-driver-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: driver FAIL (60 tests, temurin-jar/normal) |
+| 51 | `ts-cluster-normal-ffi-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: ffi FAIL (49 tests, temurin-jar/normal) |
+| 52 | `ts-cluster-normal-quotes-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: quotes FAIL (40 tests, temurin-jar/normal) |
+| 53 | `ts-cluster-normal-rts-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: rts FAIL (68 tests, temurin-jar/normal) |
+| 54 | `ts-cluster-normal-safehaskell-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: safeHaskell FAIL (35 tests, temurin-jar/normal) |
+| 55 | `ts-cluster-o2-backpack-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: backpack FAIL (135 tests, temurin-jar/O2) |
+| 56 | `ts-cluster-o2-codegen-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: codeGen FAIL (66 tests, temurin-jar/O2) |
+| 57 | `ts-cluster-o2-driver-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: driver FAIL (61 tests, temurin-jar/O2) |
+| 58 | `ts-cluster-o2-ffi-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: ffi FAIL (48 tests, temurin-jar/O2) |
+| 59 | `ts-cluster-o2-rts-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: rts FAIL (35 tests, temurin-jar/O2) |
+| 60 | `ts-cluster-o2-safehaskell-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: safeHaskell FAIL (35 tests, temurin-jar/O2) |
+| 61 | `ts-cluster-o2-th-unexpected-pass` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: th UNEXPECTED_PASS (370 tests, temurin-jar/O2) |
+| 62 | `ts-cluster-o2-typecheck-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: typecheck FAIL (36 tests, temurin-jar/O2) |
+| 63 | `perf-nofib-outlier-simple` | P3 | perf_nofib | outlier | 79.37 | 35 | NoFib outlier: simple (58.75x) |
+| 64 | `ts-cluster-normal-typecheck-fail` | P3 | testsuite | cluster | 78.0 | 30 | Gap cluster: typecheck FAIL (28 tests, temurin-jar/normal) |
+| 65 | `perf-nofib-outlier-fluid` | P3 | perf_nofib | outlier | 76.72 | 35 | NoFib outlier: fluid (53.45x) |
+| 66 | `perf-nofib-outlier-anna` | P3 | perf_nofib | outlier | 74.52 | 35 | NoFib outlier: anna (49.03x) |
+| 67 | `ts-cluster-normal-warnings-fail` | P3 | testsuite | cluster | 74.0 | 30 | Gap cluster: warnings FAIL (24 tests, temurin-jar/normal) |
+| 68 | `ts-cluster-o2-warnings-fail` | P3 | testsuite | cluster | 73.0 | 30 | Gap cluster: warnings FAIL (23 tests, temurin-jar/O2) |
+| 69 | `perf-nofib-outlier-sphere` | P3 | perf_nofib | outlier | 70.43 | 35 | NoFib outlier: sphere (40.85x) |
+| 70 | `perf-nofib-outlier-rewrite` | P3 | perf_nofib | outlier | 70.1 | 35 | NoFib outlier: rewrite (40.19x) |
+| 71 | `perf-nofib-outlier-mate` | P3 | perf_nofib | outlier | 69.86 | 35 | NoFib outlier: mate (39.72x) |
+| 72 | `ts-cluster-normal-annotations-unexpected-pass` | P3 | testsuite | cluster | 69.0 | 30 | Gap cluster: annotations UNEXPECTED_PASS (19 tests, temurin-jar/normal) |
+| 73 | `ts-cluster-o2-annotations-unexpected-pass` | P3 | testsuite | cluster | 69.0 | 30 | Gap cluster: annotations UNEXPECTED_PASS (19 tests, temurin-jar/O2) |
+| 74 | `perf-nofib-outlier-scs` | P3 | perf_nofib | outlier | 68.88 | 35 | NoFib outlier: scs (37.77x) |
+| 75 | `perf-nofib-outlier-cacheprof` | P3 | perf_nofib | outlier | 68.37 | 35 | NoFib outlier: cacheprof (36.74x) |
+| 76 | `perf-nofib-outlier-parser` | P3 | perf_nofib | outlier | 68.25 | 35 | NoFib outlier: parser (36.49x) |
+| 77 | `perf-nofib-outlier-paraffins` | P3 | perf_nofib | outlier | 68.14 | 35 | NoFib outlier: paraffins (36.27x) |
+| 78 | `perf-nofib-outlier-prolog` | P3 | perf_nofib | outlier | 68.09 | 35 | NoFib outlier: prolog (36.17x) |
+| 79 | `perf-nofib-outlier-exact-reals` | P3 | perf_nofib | outlier | 68.02 | 35 | NoFib outlier: exact-reals (36.04x) |
+| 80 | `perf-nofib-outlier-puzzle` | P3 | perf_nofib | outlier | 67.87 | 35 | NoFib outlier: puzzle (35.74x) |
+| 81 | `perf-nofib-outlier-hidden` | P3 | perf_nofib | outlier | 67.75 | 35 | NoFib outlier: hidden (35.49x) |
+| 82 | `perf-nofib-outlier-hpg` | P3 | perf_nofib | outlier | 67.75 | 35 | NoFib outlier: hpg (35.50x) |
+| 83 | `perf-suite-outlier-bignum-arith-show-arith` | P3 | perf_suite | outlier | 59.92 | 35 | Slow warm cell: bignum-arith-show:arith (9.92x) |
+| 84 | `perf-suite-outlier-bernoulli-default` | P3 | perf_suite | outlier | 57.18 | 35 | Slow warm cell: bernoulli:default (7.18x) |
+| 85 | `perf-suite-outlier-stm-contended-bank-default` | P3 | perf_suite | outlier | 57.18 | 35 | Slow warm cell: stm-contended-bank:default (7.18x) |
+| 86 | `perf-suite-outlier-mvar-pingpong-default` | P3 | perf_suite | outlier | 54.59 | 35 | Slow warm cell: mvar-pingpong:default (4.59x) |
+| 87 | `perf-suite-outlier-bignum-arith-show-show` | P3 | perf_suite | outlier | 54.57 | 35 | Slow warm cell: bignum-arith-show:show (4.57x) |
+| 88 | `perf-suite-outlier-primes-default` | P3 | perf_suite | outlier | 54.37 | 35 | Slow warm cell: primes:default (4.37x) |
+| 89 | `perf-suite-outlier-word-bitops-wrapper` | P3 | perf_suite | outlier | 54.37 | 35 | Slow warm cell: word-bitops:wrapper (4.37x) |
+| 90 | `perf-suite-outlier-atomic-primops-cas-default` | P3 | perf_suite | outlier | 53.74 | 35 | Slow warm cell: atomic-primops-cas:default (3.74x) |
+| 91 | `perf-suite-outlier-integer-divmod-default` | P3 | perf_suite | outlier | 53.23 | 35 | Slow warm cell: integer-divmod:default (3.23x) |
+| 92 | `perf-suite-outlier-ffi-downcall-upcall-foreignptr-finalize` | P3 | perf_suite | outlier | 53.07 | 35 | Slow warm cell: ffi-downcall-upcall:foreignptr-finalize (3.07x) |
+| 93 | `perf-suite-outlier-thread-ring-default` | P3 | perf_suite | outlier | 52.91 | 35 | Slow warm cell: thread-ring:default (2.91x) |
+| 94 | `perf-suite-outlier-ffi-downcall-upcall-unsafe-downcall` | P3 | perf_suite | outlier | 52.47 | 35 | Slow warm cell: ffi-downcall-upcall:unsafe-downcall (2.47x) |
 
 ## Evidence notes
 
@@ -171,7 +170,6 @@ SKIPPED/BLOCKED counts as neither fixed nor eliminated.
 - `perf-suite-regression-primes-default`: {"cell": "primes:default", "latest_snapshot": "2026-12-06-post-9ed229a39-s65", "latest_warm_ratio": 4.371768604857361, "prev_snapshot": "2026-12-02-post-527db397b-w94z", "prev_warm_ratio": 2.461031556497539, "regression_pct": 77.64}
 - `perf-suite-regression-tail-sum-integer-tail`: {"cell": "tail-sum:integer-tail", "latest_snapshot": "2026-12-06-post-9ed229a39-s65", "latest_warm_ratio": 0.1256529552860761, "prev_snapshot": "2026-12-02-post-527db397b-w94z", "prev_warm_ratio": 0.09124007622183641, "regression_pct": 37.72}
 - `perf-suite-regression-word-bitops-direct`: {"cell": "word-bitops:direct", "latest_snapshot": "2026-12-06-post-9ed229a39-s65", "latest_warm_ratio": 0.14759682615438321, "prev_snapshot": "2026-12-02-post-527db397b-w94z", "prev_warm_ratio": 0.1283159235810329, "regression_pct": 15.03}
-- `ts-regression-graal-jar-normal-splice-imports-si34`: {"detail_note": "unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.22HzQR/jvm-ghc-runtests-top-p17zkuoe/testsuite/tests/splice-imports/SI34.run/SI34.stderr.normalised 2026-12-08 17:27:58.003701289 -0800 +++ /tmp/nix-shell.22HzQR/jvm-ghc-runtests-top-p17zkuoe/testsuite/tests/splice-imports/SI34.run/SI34.comp.stderr.normalised 2026-12-08 17:27:58.003767790 -0800 @@ -1,3 +0,0 @@ -[1 of 3] Compiling SI34M1 ( SI34M1.hs, nothing ) -[2 of 3] Compiling SI34M2 ( SI34M2.hs, nothing ) -[3 of 3] Com", "facet": "graal-jar/normal", "latest_commit": "9a69ddc67", "latest_run_id": "runtests:graal-jar:normal:9a69ddc67", "latest_status": "FAIL", "prev_commit": "5d4954f05", "prev_run_id": "runtests:graal-jar:normal:5d4954f05", "prev_status": "PASS", "test": "splice-imports:SI34"}
 - `ts-regression-temurin-jar-normal-cmm-should-compile-t20725`: {"detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199", "facet": "temurin-jar/normal", "latest_commit": "ce75c261c", "latest_run_id": "runtests:temurin-jar:normal:ce75c261c", "latest_status": "FAIL", "prev_commit": "477d92864", "prev_run_id": "runtests:temurin-jar:normal:477d92864", "prev_status": "PASS", "test": "cmm/should_compile:T20725"}
 - `ts-regression-temurin-jar-normal-pmcheck-should-compile-pmc009`: {"detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199", "facet": "temurin-jar/normal", "latest_commit": "ce75c261c", "latest_run_id": "runtests:temurin-jar:normal:ce75c261c", "latest_status": "FAIL", "prev_commit": "477d92864", "prev_run_id": "runtests:temurin-jar:normal:477d92864", "prev_status": "PASS", "test": "pmcheck/should_compile:pmc009"}
 - `ts-regression-temurin-jar-normal-pmcheck-should-compile-t24824`: {"detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199", "facet": "temurin-jar/normal", "latest_commit": "ce75c261c", "latest_run_id": "runtests:temurin-jar:normal:ce75c261c", "latest_status": "FAIL", "prev_commit": "477d92864", "prev_run_id": "runtests:temurin-jar:normal:477d92864", "prev_status": "PASS", "test": "pmcheck/should_compile:T24824"}

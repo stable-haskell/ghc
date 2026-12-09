@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `d9a65336e` - master - Generated 2026-12-09 07:26 UTC.
+HEAD `6c2517eb1` - master - Generated 2026-12-09 07:50 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 196 (75.0% [x]); flags: 144 permanent, 277 slated for retirement
-- Fleet: 202 commits / 24h; 19 worktrees tracked
+- Fleet: 188 commits / 24h; 19 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 202 commits; 7d: 1464; 14d: 2712; 28d: 3565; 56d: 7015; Since 2026-08-20: 9,856 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 188 commits; 7d: 1465; 14d: 2713; 28d: 3566; 56d: 7016; Since 2026-08-20: 9,857 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -130,6 +130,7 @@ Capacity and priority: P0 unblockers: 10 slices (9 IN_FLIGHT, 1 READY_PARALLEL);
 
 ## Recent master Landings
 
+- `6c2517eb1` 2026-12-09 16:27 [PIXEL] reports: ingest pixel temurin-jar/normal @ ce75c261c (6379 PASS / 1054 FAIL / 93 XPASS)
 - `d9a65336e` 2026-12-09 15:42 [STACKAGE] tests(w257): fix pre-slice base lookup, hscolour fixture cabal, and nix ghc path
 - `a2e779e88` 2026-12-09 15:35 [CONSOLIDATION] docs(flag-sprawl): commit updated FLAG-SPRAWL-AUDIT.md
 - `d679fc5bc` 2026-12-09 15:16 [PERF] docs(flag-sprawl): refresh registry metrics after Wave 257 merges
@@ -165,7 +166,6 @@ Capacity and priority: P0 unblockers: 10 slices (9 IN_FLIGHT, 1 READY_PARALLEL);
 - `8d3a17d6e` 2026-12-09 13:00 [GEN] feat(w256-11): Goal 0037 Phase C4 zero-Python and zero-Hadrian mechanical gate
 - `72343b9f7` 2026-12-09 12:56 [CAS/IR] w256-10: Goal 0037 Phase C3 native .conf/.pkg-cas package-db resolver
 - `1fa725aa7` 2026-12-09 13:03 [GEN] Goal 0037 Phase C2: native GHC-compatible CLI flags and response-file parser
-- `67dd09123` 2026-12-09 13:17 [GEN] w256-08: wire all 5 backend legs + LSP/DAP/MCP into unified ghc single binary (Goal 0037 Phase C1)
 
 ## Dependency Graph
 
@@ -241,43 +241,43 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed toolchain-liblink-alpha1 doneC
-    class closed-loop-remediation jvm-performance mstg-multibackend perf-parity-100pct qual-consolidation stackage-conformance testsuite-pixel unified-ghc-single-binary workC
+    class closed-loop-remediation mstg-multibackend perf-parity-100pct qual-consolidation stackage-conformance testsuite-pixel unified-ghc-single-binary workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 35.1h (done ~2026-12-10 18:31 UTC); total work: 104.7h; effective parallelism: 3.0x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 35.1h (done ~2026-12-10 18:55 UTC); total work: 104.7h; effective parallelism: 3.0x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
 Estimate calibration: 0.62x median actual/est over 276 samples (MAE 25.6m); calibrated ETA ~21.7h; P50 (nominal) ETA ~35.1h / P80 (conservative) ETA ~60.4h (80th-pct ratio 1.07x).
 
-- testsuite-pixel/pixel:temurin-jar: -178h26m -> +0h05m on Local-1 [P0 M 139m (raw 240m · M 0.58x)]
+- testsuite-pixel/pixel:temurin-jar: -178h50m -> +0h05m on Local-1 [P0 M 139m (raw 240m · M 0.58x)]
 - unified-ghc-single-binary/unified:fold-ghcd-into-ghc: +0h00m -> +1h09m on Local-10 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-dotnet: -177h56m -> +0h05m on Local-11 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-llvm: -177h56m -> +0h05m on Local-12 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-wasmgc: -177h56m -> +0h05m on Local-2 [P0 M 69m (raw 120m · M 0.58x)]
-- qual-consolidation/qual:unified-phaseAB-refold: -7h26m -> +0h05m on Local-3 [P1 M 69m (raw 120m · M 0.58x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -167h56m -> +0h05m on Local-4 [P2 M 87m (raw 150m · M 0.58x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -168h26m -> +0h05m on Local-5 [P2 M 139m (raw 240m · M 0.58x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -177h56m -> +0h05m on Local-6 [P2 M 23m (raw 40m · M 0.58x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -177h56m -> +0h05m on Local-7 [P2 M 20m (raw 35m · M 0.58x)]
+- mstg-multibackend/mb-dotnet: -178h20m -> +0h05m on Local-11 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-llvm: -178h20m -> +0h05m on Local-12 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-wasmgc: -178h20m -> +0h05m on Local-2 [P0 M 69m (raw 120m · M 0.58x)]
+- qual-consolidation/qual:unified-phaseAB-refold: -7h50m -> +0h05m on Local-3 [P1 M 69m (raw 120m · M 0.58x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -168h20m -> +0h05m on Local-4 [P2 M 87m (raw 150m · M 0.58x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -168h50m -> +0h05m on Local-5 [P2 M 139m (raw 240m · M 0.58x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -178h20m -> +0h05m on Local-6 [P2 M 23m (raw 40m · M 0.58x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -178h20m -> +0h05m on Local-7 [P2 M 20m (raw 35m · M 0.58x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h52m on Local-8 [P1 M 52m (raw 90m · M 0.58x)]
 - flagship-apps/flagship:happy: +0h00m -> +0h52m on Local-9 [P1 M 52m (raw 90m · M 0.58x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -172h26m -> +0h05m on Remote-1 [P0 X 150m]
-- testsuite-pixel/pixel:ghc-ng-ncg: -172h26m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -185h26m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:ghc-ng-llvm: -172h50m -> +0h05m on Remote-1 [P0 X 150m]
+- testsuite-pixel/pixel:ghc-ng-ncg: -172h50m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -185h50m -> +0h05m on Remote-3 [P0 X 60m]
 - flagship-apps/flagship:hscolour: +0h20m -> +1h12m on Local-7 [P1 M 52m (raw 90m · M 0.58x)]
 - qual-consolidation/qual:consolidation-guardrails: +0h23m -> +0h45m on Local-6 [P1 L 22m (raw 30m · L 0.74x)]
 - release-distribution/dist-flake-nix-source-builds: +0h45m -> +1h52m on Local-6 [P2 L 67m (raw 90m · L 0.74x)]
 - perf-parity-100pct/perf:compiler-self-perf: +0h52m -> +1h44m on Local-8 [P2 M 52m (raw 90m · M 0.58x)]
 - release-distribution/dist-curl-sh-installer: +0h52m -> +1h27m on Local-9 [P2 M 35m (raw 60m · M 0.58x)]
-- testsuite-pixel/pixel:stock-stable-ghc: -185h26m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -185h50m -> +0h05m on Remote-3 [P0 X 60m]
 - qual-consolidation/qual:layout-repin-resync: +1h09m -> +1h44m on Local-10 [P1 M 35m (raw 60m · M 0.58x)]
 - release-distribution/dist-flake-nix-static-prebuilds: +1h09m -> +1h44m on Local-11 [P2 M 35m (raw 60m · M 0.58x)]
 - perf-parity-100pct/perf:nofib-118-sub2x: +1h27m -> +4h20m on Local-12 [P2 M 173m (raw 300m · M 0.58x)]
-- stackage-conformance/stackage-l0-core-71: -177h56m -> +0h05m on Remote-2 [P2 X 90m] [critical]
-- perf-parity-100pct/perf:cold-startup-aot: -167h56m -> +0h05m on Remote-3 [P2 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -167h56m -> +0h05m on Remote-1 [P2 X 120m]
+- stackage-conformance/stackage-l0-core-71: -178h20m -> +0h05m on Remote-2 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:cold-startup-aot: -168h20m -> +0h05m on Remote-3 [P2 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -168h20m -> +0h05m on Remote-1 [P2 X 120m]
 - unified-ghc-single-binary/unified:haskell-jvm-backend: +3h30m -> +9h30m on Remote-2 [P0 X 360m]
 - testsuite-pixel/pixel:clr: +4h00m -> +8h00m on Remote-3 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h30m -> +8h30m on Remote-1 [P0 X 240m]
@@ -299,6 +299,7 @@ Estimate calibration: 0.62x median actual/est over 276 samples (MAE 25.6m); cali
 
 ## Recent master Landings
 
+- `6c2517eb1` 2026-12-09 16:27 [PIXEL] reports: ingest pixel temurin-jar/normal @ ce75c261c (6379 PASS / 1054 FAIL / 93 XPASS)
 - `d9a65336e` 2026-12-09 15:42 [STACKAGE] tests(w257): fix pre-slice base lookup, hscolour fixture cabal, and nix ghc path
 - `a2e779e88` 2026-12-09 15:35 [CONSOLIDATION] docs(flag-sprawl): commit updated FLAG-SPRAWL-AUDIT.md
 - `d679fc5bc` 2026-12-09 15:16 [PERF] docs(flag-sprawl): refresh registry metrics after Wave 257 merges
@@ -334,19 +335,18 @@ Estimate calibration: 0.62x median actual/est over 276 samples (MAE 25.6m); cali
 - `8d3a17d6e` 2026-12-09 13:00 [GEN] feat(w256-11): Goal 0037 Phase C4 zero-Python and zero-Hadrian mechanical gate
 - `72343b9f7` 2026-12-09 12:56 [CAS/IR] w256-10: Goal 0037 Phase C3 native .conf/.pkg-cas package-db resolver
 - `1fa725aa7` 2026-12-09 13:03 [GEN] Goal 0037 Phase C2: native GHC-compatible CLI flags and response-file parser
-- `67dd09123` 2026-12-09 13:17 [GEN] w256-08: wire all 5 backend legs + LSP/DAP/MCP into unified ghc single binary (Goal 0037 Phase C1)
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: idle - reachable, queue idle
-- aarch64-darwin-4.lan: active - -c "import os,shutil,subprocess,sys\ndef _nix_ok():\n  try:\n  import shutil as _sh\n  if not (os.path.isfile('flake.nix
+- aarch64-darwin-3.lan: active - -B /private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
+- aarch64-darwin-4.lan: idle - reachable, queue idle
 - aarch64-darwin-5.lan: active - -B /private/tmp/jvm-ghc-d5-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
 
 ## Remote Build Queue
 
 Running 2, queued 1, done 0, failed 17, cancelled 3.
-- job-1703: [P0] pixel-graal-normal-3bbb4f3df on aarch64-darwin-4.lan: running
 - job-1704: [P0] pixel-temurin-O2-9c4f5ddfd on aarch64-darwin-5.lan: running
+- job-1706: [P0] pixel-temurin-normal-6c2517eb1 on aarch64-darwin-3.lan: running
 - job-1705: [P0] linux9-p0-goal0037-build-native914-perf-flagships on x86_64-linux-9: queued
 
