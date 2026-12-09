@@ -41,7 +41,7 @@ MAKE_BIN="${MAKE_BIN:-make}"
 ORIG_ARGS=("$@")
 
 VARIANT="" WAY="" OUT_DIR="" PREFIX=".build" INSTALL_PREFIX="" SNAPSHOT_FROM=""
-DAEMON_MODE="on" DRY_RUN=0 TIMEOUT_S=21600
+DAEMON_MODE="on" DRY_RUN=0 TIMEOUT_S=21600 SHARD=""
 REPO_SYNC_BUNDLE="${REPO_SYNC_BUNDLE:-}" ALLOW_RAW_SRC_SYMLINK=0
 
 PIXEL_VARIANTS="temurin-jar graal-jar stock stock-stable-ghc ghc-ng-ncg ghc-ng-llvm"
@@ -49,9 +49,10 @@ PIXEL_WAYS="normal opt optasm optllvm O1 O2 prof profasm profthreaded threaded1 
 
 usage() {
   cat >&2 <<'EOF'
-usage: pixel_remote_bootstrap.sh --variant <v> --way <w> [--out-dir DIR] [--prefix DIR] [--install-prefix DIR] [--snapshot-from DIR] [--repo-sync-bundle FILE] [--allow-raw-src-symlink] [--no-daemon] [--dry-run] [--timeout-s SECS]
+usage: pixel_remote_bootstrap.sh --variant <v> --way <w> [--out-dir DIR] [--prefix DIR] [--install-prefix DIR] [--snapshot-from DIR] [--repo-sync-bundle FILE] [--allow-raw-src-symlink] [--no-daemon] [--dry-run] [--timeout-s SECS] [--shard K/N]
   variant: temurin-jar | graal-jar | stock | stock-stable-ghc | ghc-ng-ncg | ghc-ng-llvm
   way:     normal | opt | optasm | optllvm | O1 | O2 | prof | profasm | profthreaded | threaded1 | threaded2 | threaded2_O2 | ghci | ghci-opt
+  shard:   optional K/N (1-based, 1 <= K <= N) forwarded as `-- --shard K/N` to pixel.sh for 3-Mac sharded sweeps; heap defaults to JAVA_TOOL_OPTIONS=-Xmx4g
   defaults: --prefix .build, --install-prefix /tmp/ghc-jvm-install-<variant>-<way>, --timeout-s 21600 (6h cap), daemon ON (ghcd speedup)
   host-agnostic: --snapshot-from defaults to the first /private/tmp/d{3,4,5}-boot-snap carrying validation-receipt.json + bootlib.index.json;
     the checkout defaults to the first live /private/tmp/jvm-ghc-d{3,4,5}-clean (or /tmp/...) repo; ${PREFIX}/frontend auto-links to the newest /nix/store/*-ghc-jvm-frontend-0.1
@@ -81,6 +82,9 @@ while [[ $# -gt 0 ]]; do
     --no-daemon) DAEMON_MODE="off"; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --timeout-s) TIMEOUT_S="${2:-}"; shift 2 ;;
+    --shard)
+      [[ -n "${2:-}" ]] || fail "--shard needs a K/N value (got empty; want K/N, e.g. 1/3)"
+      SHARD="${2}"; shift 2 ;;
     --help | -h) usage ;;
     --*) fail "unknown flag '$1'" ;;
     *) fail "unexpected argument '$1'" ;;
@@ -102,6 +106,25 @@ case "${TIMEOUT_S}" in
 esac
 if [[ "${TIMEOUT_S}" -gt 21600 ]]; then
   fail "--timeout-s ${TIMEOUT_S} exceeds the 6h cap (21600)"
+fi
+# ---- Optional --shard K/N for 3-Mac sharded sweeps (w257-06) ----
+# Validated fail-closed: shape ^\d+/\d+$ (bash: ^[0-9]+/[0-9]+$) and
+# 1 <= K <= N. Forwarded verbatim as `-- --shard K/N` to pixel.sh, which
+# passes it through to run_upstream_runtests.py.
+if [[ -n "${SHARD}" ]]; then
+  if [[ ! "${SHARD}" =~ ^[0-9]+/[0-9]+$ ]]; then
+    fail "--shard '${SHARD}' is malformed (want K/N, 1-based, e.g. 1/3)"
+  fi
+  _shard_k="${SHARD%%/*}"
+  _shard_n="${SHARD##*/}"
+  # Strip leading zeros safely in base 10 (08 would trip octal parsing).
+  _shard_k="$((10#${_shard_k}))"
+  _shard_n="$((10#${_shard_n}))"
+  if [[ "${_shard_n}" -lt 1 || "${_shard_k}" -lt 1 || "${_shard_k}" -gt "${_shard_n}" ]]; then
+    fail "--shard '${SHARD}' out of range (want 1 <= K <= N, N >= 1)"
+  fi
+  SHARD="${_shard_k}/${_shard_n}"
+  unset _shard_k _shard_n
 fi
 [[ -n "${OUT_DIR}" ]] || OUT_DIR="pixel-out/${VARIANT}"
 [[ -n "${INSTALL_PREFIX}" ]] || INSTALL_PREFIX="/tmp/ghc-jvm-install-${VARIANT}-${WAY}"
@@ -940,13 +963,30 @@ if [[ "${VARIANT}" == "graal-jar" ]]; then
   unset _graal_ok
 fi
 
+# ---- Sub-JVM heap default via JAVA_TOOL_OPTIONS (w256-01/w257-06) ----
+# Heap-bounds the ResidentSourceWorker pool JVM on every shard, mirroring
+# `scripts/pixel_3mac_orchestrator.py` (`WORKER_XMX=-Xmx4g`). Default when
+# unset/blank; an explicit caller value always wins (never overwritten).
+if [[ -z "${JAVA_TOOL_OPTIONS:-}" ]]; then
+  export JAVA_TOOL_OPTIONS="-Xmx4g"
+else
+  export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS}"
+fi
+
 # ---- Resolve the pixel.sh handoff (ghcd daemon mode travels via env) ----
 GITREV="$(git rev-parse HEAD 2>/dev/null || true)"
 [[ -n "${GITREV}" ]] || fail "cannot read git HEAD for the pixel.sh @<gitrev> freshness guard"
 PIXEL_ARGS=("${PIXEL_SH}" "${VARIANT}@${GITREV}" "${WAY}" --out-dir "${OUT_DIR}")
 PIXEL_CMD="env -u PYTHONPATH nix develop --offline --command ${PIXEL_SH} ${VARIANT}@${GITREV} ${WAY} --out-dir ${OUT_DIR}"
+if [[ -n "${SHARD}" ]]; then
+  PIXEL_ARGS+=(-- --shard "${SHARD}")
+  PIXEL_CMD="${PIXEL_CMD} -- --shard ${SHARD}"
+fi
 if [[ "${VARIANT}" == "graal-jar" && -n "${GRAAL_JDK_FOUND:-}" && -z "${IN_NIX_SHELL:-}" ]]; then
   PIXEL_CMD="env -u PYTHONPATH nix develop --offline --command bash -c 'export JAVA_HOME=\"${GRAAL_JDK_FOUND}\"; export MAKE=\"${MAKE}\"; export PATH=\"${GRAAL_JDK_FOUND}/bin:\$PATH\"; exec \"\$@\"' -- ${PIXEL_SH} ${VARIANT}@${GITREV} ${WAY} --out-dir ${OUT_DIR}"
+  if [[ -n "${SHARD}" ]]; then
+    PIXEL_CMD="${PIXEL_CMD} -- --shard ${SHARD}"
+  fi
 fi
 
 if [[ "${DRY_RUN}" == "1" ]]; then
@@ -960,10 +1000,13 @@ DAEMON_MODE=${DAEMON_MODE}
 TIMEOUT_S=${TIMEOUT_S}
 TIMEOUT_BIN=${TIMEOUT_BIN:-<none>}
 MAKE=${MAKE:-<none>}
+SHARD=${SHARD:-<none>}
+JAVA_TOOL_OPTIONS=${JAVA_TOOL_OPTIONS}
 CMD: ${TIMEOUT_BIN:-timeout} ${TIMEOUT_S} ${PIXEL_CMD}
 EOF
   exit 0
 fi
+export JAVA_TOOL_OPTIONS
 
 log "staging boot-archive + bound native receipt under ${PREFIX}"
 ensure_frontend_link
