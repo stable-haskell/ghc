@@ -30,6 +30,9 @@ module GHC.Rename.Expr (
    ) where
 
 import GHC.Prelude hiding (head, init, last, scanl, tail)
+#if defined(__MHS__)
+import Unsafe.Coerce ( unsafeCoerce )
+#endif
 import GHC.Hs
 
 import GHC.Tc.Errors.Types
@@ -2185,8 +2188,16 @@ mkStmtTreeOptimal stmts =
                | left_cost > right_cost
                -> ((StmtTreeOne (stmt_arr ! lo), 1), (right,right_cost))
                | otherwise ->
+#if defined(__MHS__)
+                 -- Monad comprehensions are list-only here, and the
+                 -- in-scope minimumBy is Foldable1.minimumBy. Map the
+                 -- NonEmpty so the argument stays Foldable1.
+                 minimumBy (comparing cost)
+                   (fmap (\k -> (arr ! (lo,k), arr ! (k+1,hi))) ks)
+#else
                  minimumBy (comparing cost)
                  [ (arr ! (lo,k), arr ! (k+1,hi)) | k <- ks ]
+#endif
            where
              (left, left_cost) = arr ! (lo,hi-1)
              (right, right_cost) = arr ! (lo+1,hi)
@@ -2440,13 +2451,26 @@ definitelyLazyPattern (L loc pat) =
     EmbTyPat{}  -> True
     InvisPat{}  -> True
 
-    XPat ext        -> case ghcPass @p of
-      GhcRn
-        | HsPatExpanded _ p <- ext
-        -> definitelyLazyPattern (L loc p)
-      GhcTc -> case ext of
-        ExpansionPat _ p -> definitelyLazyPattern (L loc p)
-        CoPat {} -> panic "definitelyLazyPattern: CoPat"
+    XPat ext        ->
+#if defined(__MHS__)
+      -- XXPat (GhcPass p) does not reduce inside the case.
+      case ghcPass @p of
+        GhcRn -> case unsafeCoerce ext :: HsPatExpansion (Pat GhcRn) (Pat GhcRn) of
+          HsPatExpanded _ p ->
+            definitelyLazyPattern (L loc (unsafeCoerce p :: Pat (GhcPass p)))
+        GhcTc -> case unsafeCoerce ext :: XXPatGhcTc of
+          ExpansionPat _ p ->
+            definitelyLazyPattern (L loc (unsafeCoerce p :: Pat (GhcPass p)))
+          CoPat {} -> panic "definitelyLazyPattern: CoPat"
+#else
+      case ghcPass @p of
+        GhcRn
+          | HsPatExpanded _ p <- ext
+          -> definitelyLazyPattern (L loc p)
+        GhcTc -> case ext of
+          ExpansionPat _ p -> definitelyLazyPattern (L loc p)
+          CoPat {} -> panic "definitelyLazyPattern: CoPat"
+#endif
 
 {-
 Note [ApplicativeDo and refutable patterns]
