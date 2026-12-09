@@ -1,8 +1,8 @@
+cabal-version:      2.4
 -- SPDX-License-Identifier: Apache-2.0
 -- Build description for the unified single-binary @ghcd@ entrypoint.
 -- Compiled with the pinned GHC 9.14 oracle:
 --   ghc -O1 -Wall -Werror --make
-cabal-version:      2.4
 name:               ghcd
 version:            0.1.0.0
 synopsis:           Unified ghcd daemon: --lsp, --dap, --mcp, --version, --self-check
@@ -54,6 +54,7 @@ executable ghcd
     , GhcDiagnosticsJson
     , GhcParserExtractor
     , SurfaceSyntax
+    , SurfaceRecords
     , GHC.Driver.Daemon
   -- IncrementalChecker seals HSig/HSem with OS SHA-256: OpenSSL on Linux.
   if os(linux)

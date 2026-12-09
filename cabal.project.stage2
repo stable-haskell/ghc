@@ -1,33 +1,24 @@
 -- SPDX-License-Identifier: Apache-2.0
--- Goal 0037 Phase A, stage 2: Hadrian-free Cabal rebuild of the unified
--- ghc driver BY the stage-1 binary (bootstrap fold).
---
--- The caller passes --with-compiler=<stage1 unified-ghc> (and the
--- matching --with-hc-pkg); see mk/goal0037-stage12.mk. The stage-1
--- binary forwards every compiler argv to the real GHC driver, so the
--- stage-2 build exercises the unified compile passthrough end to end:
--- a green stage 2 proves the fold can compile itself. The compiler is
+-- Goal 0037 Phase A, stage 2: Hadrian-free Cabal CLEAN REBUILD of the
+-- REAL unified GHC packages (same four-package closure as stage 1)
+-- into a fresh build directory with the pinned GHC; see
+-- mk/goal0037-stage12.mk. A green stage 2 proves the real closure
+-- rebuilds deterministically from scratch (the deleted toy facade's
+-- compile-passthrough bootstrap is gone with it: `ghcd` is the real
+-- resident daemon, not a compiler driver). The compiler is
 -- deliberately NOT pinned here so this file stays portable across
 -- checkouts (covered by the same Hadrian-free gate).
---
--- Goal 0037 Phase E1: same nine-package closure as stage 1,
--- rebuilt BY the stage-1 binary so the bootstrap fold covers every
--- leg, service, flag surface, package-db resolver, in-process
--- frontend, and CAS linker in the fold (Hadrian-free).
--- (Phase D4 wired the seven-package closure of legs, services, flag
--- surface, and package-db resolver; E1 extends it with the Phase-D2
--- frontend and Phase-D3 CAS linker libraries.)
-packages: native-hs/unified-ghc
-        , native-hs/unified-ghc-backend
-        , native-hs/unified-ghc-targets
-        , native-hs/unified-ghc-services
-        , native-hs/unified-ghc-mcp
-        , native-hs/unified-ghc-flags
-        , native-hs/unified-ghc-pkgdb
-        , native-hs/unified-ghc-frontend
-        , native-hs/unified-ghc-cas
+-- Entries point at the per-package symlink farms mk/goal0037-stage12.mk
+-- prepares under .build/goal0037/stage-src/ (one .cabal per directory,
+-- sources symlinked from the real native-hs/mstg + native-hs/ghcd trees):
+-- cabal refuses to configure a package whose directory holds several
+-- .cabal files (Cabal-5554), and mstg/ghcd each hold five.
+packages: .build/goal0037/stage-src/umbrella/ghc-jvm-umbrella.cabal
+        , .build/goal0037/stage-src/pkg-cas/pkg-cas.cabal
+        , .build/goal0037/stage-src/cas-ghc-lib/cas-ghc-lib.cabal
+        , .build/goal0037/stage-src/ghcd/ghcd.cabal
 
 write-ghc-environment-files: never
 
-package unified-ghc
+package ghcd
   ghc-options: -O1

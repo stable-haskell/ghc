@@ -224,7 +224,7 @@ extractGhcModule :: String
                  -> Either String Module
 extractGhcModule fallback lmod = do
   let m = unLoc lmod
-  modName <- case H.hsmodName m of
+  modNameStr <- case H.hsmodName m of
     Nothing -> Right fallback
     Just lmn -> Right (moduleNameString (unLoc lmn))
   exports <- case H.hsmodExports m of
@@ -236,7 +236,7 @@ extractGhcModule fallback lmod = do
   declss <- mapM (extractDecl . unLoc) (H.hsmodDecls m)
   -- See Note [Record Syntax Desugaring] in 'SurfaceRecords'.
   lowerRecords Module
-    { modName = modName
+    { modName = modNameStr
     , modExports = exports
     , modImports = imports
     , modDecls = concat declss

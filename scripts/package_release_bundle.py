@@ -30,12 +30,14 @@ Usage::
     python3 scripts/package_release_bundle.py --collect \\
         --dist-dir dist --bundle-dir out/bundle --version 0.1.0 \\
         [--targets darwin-arm64 ...] [--extra NAME=PATH ...] \\
-        [--unified-ghc-bin PATH]
+        [--ghcd-bin PATH]
     python3 scripts/package_release_bundle.py --verify \\
-        --bundle-dir out/bundle --version 0.1.0 [--unified-ghc-bin PATH]
+        --bundle-dir out/bundle --version 0.1.0 [--ghcd-bin PATH]
 
-``--unified-ghc-bin PATH`` (Goal 0037 single-binary compiler) stages the
-native ``unified-ghc`` executable into the bundle at ``--collect`` time
+``--ghcd-bin PATH`` (alias ``--unified-ghc-bin`` kept for back-compat;
+Goal 0037 REAL single binary: the ``ghcd`` executable built from
+``native-hs/ghcd/ghcd.cabal`` by ``mk/goal0037-stage12.mk``) stages the
+native binary into the bundle at ``--collect`` time
 (manifest kind ``unified-ghc`` plus a top-level ``unified_ghc`` binding)
 and, at ``--verify`` time, additionally requires the staged bytes to match
 the given source binary. Missing, non-native (non Mach-O/ELF), or
@@ -129,9 +131,11 @@ _MACHO_MAGICS = (
 _ELF_MAGIC = b"\x7fELF"
 
 # Note [Unified-ghc single binary]
-# Goal 0037: the single-binary ``unified-ghc`` compiler ships as one
-# native Mach-O/ELF executable staged flat in the bundle under the fixed
-# name ``unified-ghc`` (kind ``unified-ghc``). ``--collect`` refuses a
+# Goal 0037: the single-binary compiler ships as one native Mach-O/ELF
+# executable staged flat in the bundle under the fixed name
+# ``unified-ghc`` (kind ``unified-ghc``; the w264-04 real source binary
+# is ``ghcd`` from ``native-hs/ghcd/ghcd.cabal`` -- the staged name and
+# manifest keys are kept for back-compat). ``--collect`` refuses a
 # missing, non-native, or zero-Python-violating (INV-COMP-006) source
 # before binding; ``--verify`` re-checks the staged native magic, runs
 # ``llvm-readobj --file-headers`` on it (Mach-O additionally via the
@@ -865,10 +869,13 @@ def parse_args(argv=None):
     parser.add_argument("--targets", nargs="*", default=list(TARGETS),
                         choices=list(TARGETS))
     parser.add_argument("--extra", action="append", default=[])
-    parser.add_argument("--unified-ghc-bin", default=None,
-                        help="Goal 0037 single-binary unified-ghc: stage "
-                             "it at --collect; require digest agreement "
-                             "with the staged binary at --verify")
+    parser.add_argument("--ghcd-bin", "--unified-ghc-bin",
+                        dest="unified_ghc_bin", default=None,
+                        help="Goal 0037 REAL ghcd binary "
+                             "(native-hs/ghcd/ghcd.cabal): stage it at "
+                             "--collect under the back-compat staged "
+                             "name; require digest agreement with the "
+                             "staged binary at --verify")
     parser.add_argument("--receipt", default=None,
                         help="write a live JSON verification receipt here")
     return parser.parse_args(argv)

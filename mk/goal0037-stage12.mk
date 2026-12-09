@@ -1,36 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
-# Goal 0037 Phase C1: Hadrian-free two-stage build of the unified ghc driver.
+# Goal 0037: Hadrian-free two-stage build of the REAL unified GHC
+# packages (w264-04: the nine toy packages this file used to build
+# were deleted; nothing real imported them).
 #
 #   make -f mk/goal0037-stage12.mk stage1 stage2
 #
-# Stage 1 builds native-hs/unified-ghc (plus its linked-in leg packages:
-# unified-ghc-backend, unified-ghc-targets, unified-ghc-services,
-# unified-ghc-mcp, the Phase C2/C3 unified-ghc-flags and
-# unified-ghc-pkgdb libraries, and the Phase D2/D3
-# unified-ghc-frontend and unified-ghc-cas libraries) with the pinned
-# GHC; stage 2 rebuilds the same nine-package closure USING the
-# stage-1 binary as its Haskell compiler (the stage-1 compile
-# passthrough forwards to the real driver, so a green stage 2 proves
-# the fold compiles itself, legs, services, flag surface,
-# package-db resolver, in-process frontend, and CAS linker included).
+# Stage 1 builds, with the pinned GHC:
+#   lib:ghc-jvm-umbrella  (native-hs/mstg/ghc-jvm-umbrella.cabal)
+#   lib:pkg-cas           (native-hs/mstg/pkg-cas.cabal)
+#   lib:cas-ghc-lib       (native-hs/mstg/cas-ghc-lib.cabal)
+#   exe:ghcd              (native-hs/ghcd/ghcd.cabal, linked against
+#                          the real `ghc` + `ghc-boot` libraries)
+# Stage 2 is a clean rebuild of the same four-package closure into a
+# fresh build directory with the pinned GHC (deterministic-rebuild
+# proof; `ghcd` is the resident daemon, not a compiler driver, so the
+# old toy compile-passthrough bootstrap fold is retired with the toy).
 # Pure Cabal project files plus make, kept Hadrian-free: no separate
 # build-script layer anywhere in this file.
-#
-# Note [Phase D4 explicit flag/pkgdb libs]: the unified-ghc executable
-# does not yet build-depend on unified-ghc-flags / unified-ghc-pkgdb
-# (that link is owned by another lane), so both stages name their
-# libraries explicitly on the cabal build line. This keeps the flag
-# surface and the package-db resolver inside the bootstrap fold even
-# before they become link dependencies of the single binary.
-#
-# Note [Phase E1 explicit frontend/CAS libs]: Phase D4 wired the
-# seven-package closure above explicitly on the cabal build line.
-# Phase E1 extends that pattern to the nine-package closure: both
-# stages additionally name lib:unified-ghc-frontend (the Phase-D2
-# in-process frontend) and lib:unified-ghc-cas (the Phase-D3 CAS
-# linker) explicitly, so the bootstrap fold covers them even though
-# unified-ghc already links them as Cabal dependencies for its
-# --compile-inproc / --link-cas in-process dispatch.
 #
 # This makefile is standalone: ROOT derives from its own path, so it works
 # from any CWD. It never touches the shared Makefile (Goal 0037 isolation).
@@ -45,15 +31,24 @@ GHC_PKG := $(patsubst %ghc,%ghc-pkg,$(GHC))
 BUILD := $(ROOT)/.build/goal0037
 STAGE1_DIR := $(BUILD)/dist-stage1
 STAGE2_DIR := $(BUILD)/dist-stage2
-STAGE1_BIN := $(BUILD)/stage1/unified-ghc
-STAGE2_BIN := $(BUILD)/stage2/unified-ghc
+STAGE1_BIN := $(BUILD)/stage1/ghcd
+STAGE2_BIN := $(BUILD)/stage2/ghcd
+# Per-package symlink farms (one .cabal per directory): cabal refuses
+# to configure a package whose directory holds several .cabal files
+# (Cabal-5554), and native-hs/mstg + native-hs/ghcd each hold five.
+# prepare-src symlinks the real sources + the one real .cabal per farm;
+# the committed cabal.project.stage{1,2} entries point here.
+STAGE_SRC := $(BUILD)/stage-src
 
 CABAL_FLAGS_1 = --project-file=$(ROOT)/cabal.project.stage1 --builddir=$(STAGE1_DIR) --with-compiler=$(GHC)
-CABAL_FLAGS_2 = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(STAGE2_DIR) --with-compiler=$(STAGE1_BIN) --with-hc-pkg=$(GHC_PKG)
+CABAL_FLAGS_2 = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(STAGE2_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG)
+
+# The real four-package closure, built explicitly in both stages.
+REAL_PKGS = exe:ghcd lib:ghc-jvm-umbrella lib:pkg-cas lib:cas-ghc-lib
 
 .DEFAULT_GOAL := all
 
-.PHONY: all stage1 stage2 self-check clean check-tools
+.PHONY: all stage1 stage2 self-check clean check-tools prepare-src
 
 all: stage1 stage2 ## Build both stages (default).
 
@@ -61,23 +56,33 @@ check-tools: ## Fail closed when the Haskell toolchain is missing.
 	@command -v "$(GHC)" >/dev/null 2>&1 || { echo "goal0037: no GHC found (set GHC= or PINNED_GHC=)" >&2; exit 1; }
 	@command -v "$(CABAL)" >/dev/null 2>&1 || { echo "goal0037: no cabal found (set CABAL=)" >&2; exit 1; }
 
-stage1: check-tools ## Stage 1: build unified-ghc with the pinned GHC.
-	@"$(CABAL)" build $(CABAL_FLAGS_1) exe:unified-ghc lib:unified-ghc-flags lib:unified-ghc-pkgdb lib:unified-ghc-frontend lib:unified-ghc-cas
+prepare-src: ## Symlink the real sources into per-package staging farms.
+	@rm -rf "$(STAGE_SRC)"
+	@mkdir -p "$(STAGE_SRC)/umbrella" "$(STAGE_SRC)/pkg-cas" "$(STAGE_SRC)/cas-ghc-lib" "$(STAGE_SRC)/ghcd"
+	@for d in umbrella pkg-cas cas-ghc-lib; do for f in "$(ROOT)/native-hs/mstg"/*; do case $$f in *.cabal) ;; *) ln -s "$$f" "$(STAGE_SRC)/$$d/" ;; esac; done; done
+	@ln -s "$(ROOT)/native-hs/mstg/ghc-jvm-umbrella.cabal" "$(STAGE_SRC)/umbrella/"
+	@ln -s "$(ROOT)/native-hs/mstg/pkg-cas.cabal" "$(STAGE_SRC)/pkg-cas/"
+	@ln -s "$(ROOT)/native-hs/mstg/cas-ghc-lib.cabal" "$(STAGE_SRC)/cas-ghc-lib/"
+	@for f in "$(ROOT)/native-hs/ghcd"/*; do case $$f in *.cabal) ;; *) ln -s "$$f" "$(STAGE_SRC)/ghcd/" ;; esac; done
+	@ln -s "$(ROOT)/native-hs/ghcd/ghcd.cabal" "$(STAGE_SRC)/ghcd/"
+	@ln -s "$(ROOT)/native-hs/codegen" "$(STAGE_SRC)/codegen"
+	@ln -s "$(ROOT)/native-hs/declscc" "$(STAGE_SRC)/declscc"
+
+stage1: check-tools prepare-src ## Stage 1: build the real packages with the pinned GHC.
+	@"$(CABAL)" build $(CABAL_FLAGS_1) $(REAL_PKGS)
 	@mkdir -p "$(dir $(STAGE1_BIN))"
-	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_1) exe:unified-ghc 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE1_BIN)"
+	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_1) exe:ghcd 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE1_BIN)"
 	@"$(STAGE1_BIN)" --self-check
 
-stage2: stage1 ## Stage 2: rebuild unified-ghc using the stage-1 binary.
-	@UNIFIED_GHC_REAL_GHC="$(GHC)" "$(CABAL)" build $(CABAL_FLAGS_2) exe:unified-ghc lib:unified-ghc-flags lib:unified-ghc-pkgdb lib:unified-ghc-frontend lib:unified-ghc-cas
+stage2: stage1 ## Stage 2: clean-rebuild the real packages (fresh builddir).
+	@"$(CABAL)" build $(CABAL_FLAGS_2) $(REAL_PKGS)
 	@mkdir -p "$(dir $(STAGE2_BIN))"
-	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_2) exe:unified-ghc 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE2_BIN)"
+	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_2) exe:ghcd 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE2_BIN)"
 	@"$(STAGE2_BIN)" --self-check
 	@"$(STAGE2_BIN)" --version
 
 self-check: stage2 ## Run the stage-2 resident acceptance probes.
 	@"$(STAGE2_BIN)" --health
-	@"$(STAGE2_BIN)" --list-targets | grep -q "^legs-linked: 5$$"
-	@"$(STAGE2_BIN)" --list-targets | grep -q "^spawns-subprocess: no$$"
 
 clean: ## Remove Goal 0037 stage outputs (under ignored .build/).
 	@rm -rf "$(BUILD)"

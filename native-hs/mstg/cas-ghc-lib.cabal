@@ -1,9 +1,9 @@
+cabal-version:      2.4
 -- SPDX-License-Identifier: Apache-2.0
 -- Declarative description of the cas-ghc-lib package (Lane 23).
 -- The repository builds these units with direct pinned-GHC invocations
 -- (see tests/foundation/test_cas_ghc_lib_triad.py); this file records
 -- the same module/package shape for Cabal consumers.
-cabal-version:      2.4
 name:               cas-ghc-lib
 version:            0.1.0.0
 synopsis:           Unified GHC.Core.Cas / GHC.Driver.DeclScc content-addressing namespace

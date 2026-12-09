@@ -4,11 +4,13 @@
 
 Syncs the local checkout to the pinned ``x86_64-linux-9`` builder
 (``/build/jvm-ghc-linux9-clean``) via ``scripts/remote_ssh.sh``, runs
-``make -f mk/goal0037-stage12.mk stage1 stage2`` (seven-package closure:
-the unified driver, four leg/service packages, plus the Phase C2 flag
-surface ``unified-ghc-flags`` and the Phase C3 package-db resolver
-``unified-ghc-pkgdb``) plus ``--version`` / ``--daemon`` / backend smoke
-checks there, and writes one atomic JSON receipt. The driver is a
+``make -f mk/goal0037-stage12.mk stage1 stage2`` (the REAL
+four-package closure: ``ghc-jvm-umbrella``, ``pkg-cas`` and
+``cas-ghc-lib`` libraries from ``native-hs/mstg`` plus the real
+``exe:ghcd`` from ``native-hs/ghcd`` linked against the ``ghc``
+library; w264-04 deleted the nine toy packages this driver used to
+name) plus ``ghcd --version`` / ``--health`` / ``--self-check``
+smoke checks there, and writes one atomic JSON receipt. The driver is a
 Hadrian-free refusal guard: it never invokes the legacy builder itself
 and fails closed (nonzero exit, diagnostic on stderr, ``fail`` receipt)
 when any forbidden build-system mention, any unwired unified package,
@@ -40,20 +42,22 @@ REMOTE_DIR_DEFAULT = "/build/jvm-ghc-linux9-clean"
 STAGE_MAKEFILE = "mk/goal0037-stage12.mk"
 LOCAL_STAGE_FILES = ("cabal.project.stage1", "cabal.project.stage2")
 
-# Note [Phase D4 seven-package closure]: every unified package that must
-# ride the stage1/stage2 bootstrap fold. Both project files must name all
-# of them (checked locally by preflight and remotely by the build shell);
-# the makefile additionally builds the flag/pkgdb libraries explicitly
-# because the unified-ghc executable does not yet build-depend on them.
-UNIFIED_STAGE_PACKAGES = (
-    "native-hs/unified-ghc",
-    "native-hs/unified-ghc-backend",
-    "native-hs/unified-ghc-targets",
-    "native-hs/unified-ghc-services",
-    "native-hs/unified-ghc-mcp",
-    "native-hs/unified-ghc-flags",
-    "native-hs/unified-ghc-pkgdb",
+# Note [Real four-package closure]: every REAL package that must ride
+# the stage1/stage2 build. Both project files must name all of them
+# (checked locally by preflight and remotely by the build shell). The
+# makefile additionally names exe:ghcd and the three libraries
+# explicitly on its cabal build lines. (w264-04: the nine toy packages
+# this tuple used to name were deleted; nothing real imported them.)
+# Entries are the per-package staging farms the makefile prepares
+# (one .cabal per directory; sources symlinked from the real trees).
+REAL_STAGE_PACKAGES = (
+    ".build/goal0037/stage-src/umbrella/ghc-jvm-umbrella.cabal",
+    ".build/goal0037/stage-src/pkg-cas/pkg-cas.cabal",
+    ".build/goal0037/stage-src/cas-ghc-lib/cas-ghc-lib.cabal",
+    ".build/goal0037/stage-src/ghcd/ghcd.cabal",
 )
+# Back-compat alias for older importers of the old constant name.
+UNIFIED_STAGE_PACKAGES = REAL_STAGE_PACKAGES
 RECEIPT_SCHEMA = "ghcjvm-goal0037-linux9-stage12-receipt-v1"
 RECEIPT_DEFAULT = ".build/goal0037/linux9-stage12-receipt.json"
 
@@ -153,11 +157,10 @@ def assert_text_clean(text: str, what: str) -> None:
 
 
 def find_missing_packages(text: str) -> list[str]:
-    """Unified packages absent from a stage project file (empty = wired).
+    """Real stage packages absent from a project file (empty = wired).
 
-    Token-exact: ``native-hs/unified-ghc`` is a string prefix of the leg
-    entries, so substring search would pass a file that wires only the
-    legs. Only ``packages:`` / leading-comma entries count.
+    Token-exact: only ``packages:`` / leading-comma entries count, so
+    a comment merely naming a package does not pass the gate.
     """
     present: set[str] = set()
     for line in text.splitlines():
@@ -170,7 +173,7 @@ def find_missing_packages(text: str) -> list[str]:
             continue
         if token:
             present.add(token.split()[0])
-    return [pkg for pkg in UNIFIED_STAGE_PACKAGES if pkg not in present]
+    return [pkg for pkg in REAL_STAGE_PACKAGES if pkg not in present]
 
 
 def build_remote_shell(remote_dir: str) -> str:
@@ -183,29 +186,20 @@ def build_remote_shell(remote_dir: str) -> str:
         f"grep -q '{pkg}$' cabal.project.stage2 || "
         f'{{ echo "goal0037-stage12: cabal.project.stage2 misses {pkg}"'
         " >&2; exit 1; }\n"
-        for pkg in UNIFIED_STAGE_PACKAGES
+        for pkg in REAL_STAGE_PACKAGES
     )
     return (
         "set -euo pipefail\n"
         f"cd {quoted}\n"
         + wiring_probes +
         f"make -f {STAGE_MAKEFILE} stage1 stage2\n"
-        'STAGE1_BIN=".build/goal0037/stage1/unified-ghc"\n'
-        'STAGE2_BIN=".build/goal0037/stage2/unified-ghc"\n'
+        'STAGE1_BIN=".build/goal0037/stage1/ghcd"\n'
+        'STAGE2_BIN=".build/goal0037/stage2/ghcd"\n'
         'test -x "$STAGE1_BIN"\n'
         'test -x "$STAGE2_BIN"\n'
         '"$STAGE2_BIN" --version\n'
         '"$STAGE2_BIN" --health\n'
-        'printf \'version\\nhealth\\npping\\nquit\\n\' | "$STAGE2_BIN" --daemon\n'
-        'if command -v ghc >/dev/null 2>&1; then\n'
-        '  printf \'main = putStrLn "stage12-ok"\\n\' > /tmp/goal0037-stage12-hello.hs\n'
-        '  "$STAGE2_BIN" --make /tmp/goal0037-stage12-hello.hs'
-        " -o /tmp/goal0037-stage12-hello\n"
-        "  /tmp/goal0037-stage12-hello\n"
-        "else\n"
-        '  echo "goal0037-stage12: no remote ghc for backend compile smoke" >&2\n'
-        "  exit 1\n"
-        "fi\n"
+        '"$STAGE2_BIN" --self-check\n'
     )
 
 
@@ -232,7 +226,7 @@ def preflight_local(repo_root: Path) -> dict:
             missing = find_missing_packages(text)
             if missing:
                 notes["violations"].append(
-                    f"{name} misses unified packages: {', '.join(missing)}"
+                    f"{name} misses real stage packages: {', '.join(missing)}"
                 )
                 continue
         notes["checked"].append(name)
@@ -315,10 +309,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             f"checks to {CANONICAL_HOST} and write an atomic JSON receipt."
         ),
         epilog=(
-            "Remote command: unified-package wiring probes for all seven "
+            "Remote command: real-package wiring probes for all four "
             "stage packages, then make -f mk/goal0037-stage12.mk stage1 "
-            "stage2 plus stage2 --version / --health / --daemon and a "
-            "backend compile smoke; sync is additive rsync (never --delete)."
+            "stage2 plus stage2 ghcd --version / --health / --self-check; "
+            "sync is additive rsync (never --delete)."
         ),
     )
     parser.add_argument("--host", default=CANONICAL_HOST,

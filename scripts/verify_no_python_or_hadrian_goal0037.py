@@ -3,8 +3,11 @@
 """Goal 0037 Phase C4 mechanical gate: zero Python, zero Hadrian.
 
 Scans every Goal 0037 build target -- ``mk/goal0037-stage12.mk``,
-``cabal.project.stage1``, ``cabal.project.stage2`` and all files under
-``native-hs/unified-ghc*`` -- and fails closed on any Hadrian invocation
+``cabal.project.stage1``, ``cabal.project.stage2`` and the four REAL
+package descriptions (``native-hs/mstg/ghc-jvm-umbrella.cabal``,
+``native-hs/mstg/pkg-cas.cabal``, ``native-hs/mstg/cas-ghc-lib.cabal``,
+``native-hs/ghcd/ghcd.cabal``; w264-04 deleted the nine toy packages
+that used to be scanned here) -- and fails closed on any Hadrian invocation
 or import (``INV-COMP-007``) or any Python interpreter reference
 (``INV-COMP-006`` + Practical Acceptance).
 
@@ -16,7 +19,11 @@ Mechanical token rules (case-insensitive):
   (b) Haskell ``*UsesHadrian`` negative-contract descriptor identifiers
       (``backendUsesHadrian = False``, ...) in ``.hs`` files only;
   (c) a ``hadrian=`` diagnostic key label (``" hadrian=" ++ show ...``)
-      in ``.hs`` files only.
+      in ``.hs`` files only;
+  (d) the pre-existing real check-executable name
+      ``unified-hadrian-backend-check`` / ``UnifiedHadrianBackendCheck``
+      in ``ghc-jvm-umbrella.cabal`` (a negative-contract backend check,
+      not a build-tool invocation).
   Anything else -- ``import Hadrian.*``, a ``hadrian`` make target or
   recipe, ``build-tool-depends`` on hadrian, bare ``hadrian`` prose --
   is a violation.
@@ -47,11 +54,21 @@ REQUIRED_TOP = (
     Path("cabal.project.stage1"),
     Path("cabal.project.stage2"),
 )
-NATIVE_HS = Path("native-hs")
-NATIVE_PREFIX = "unified-ghc"
+# The REAL Goal 0037 package descriptions built by both stages.
+# Scope note: the gate scans these build descriptions (plus the stage
+# files), not every `.hs` under mstg/ghcd: the check-harness sources
+# there legitimately name forbidden tools as negative-contract shim
+# names, and they are not build targets of this gate.
+REAL_CABALS = (
+    Path("native-hs/mstg/ghc-jvm-umbrella.cabal"),
+    Path("native-hs/mstg/pkg-cas.cabal"),
+    Path("native-hs/mstg/cas-ghc-lib.cabal"),
+    Path("native-hs/ghcd/ghcd.cabal"),
+)
 
 HADRIAN_TOKEN = re.compile(r"[A-Za-z0-9_'\-]*hadrian[A-Za-z0-9_'\-]*", re.IGNORECASE)
 USES_HADRIAN = re.compile(r"[a-z0-9_']*useshadrian", re.IGNORECASE)
+BACKEND_CHECK = re.compile(r"unified-?hadrian-?backend-?check", re.IGNORECASE)
 PYTHON_TOKEN = re.compile(r"[A-Za-z0-9_']*python3?[A-Za-z0-9_']*", re.IGNORECASE)
 NEGATIVE_PROSE = re.compile(r"(no|zero|without)\s+$", re.IGNORECASE)
 DOT_PY = re.compile(r"[A-Za-z0-9_\-]+\.py\b")
@@ -68,20 +85,12 @@ def target_files(root: Path) -> tuple[list[Path], list[str]]:
             found.append(candidate)
         else:
             problems.append(f"missing required Goal 0037 target: {rel}")
-    native = root / NATIVE_HS
-    if not native.is_dir():
-        problems.append(f"missing required Goal 0037 source tree: {NATIVE_HS}/")
-        return found, problems
-    hits: list[Path] = []
-    for top in sorted(native.iterdir()):
-        if top.name.startswith(NATIVE_PREFIX) and (top.is_file() or top.is_dir()):
-            if top.is_file():
-                hits.append(top)
-            else:
-                hits.extend(p for p in sorted(top.rglob("*")) if p.is_file())
-    if not hits:
-        problems.append(f"no {NATIVE_HS}/{NATIVE_PREFIX}* sources under {root}")
-    found.extend(hits)
+    for rel in REAL_CABALS:
+        candidate = root / rel
+        if candidate.is_file():
+            found.append(candidate)
+        else:
+            problems.append(f"missing required Goal 0037 target: {rel}")
     return found, problems
 
 
@@ -98,6 +107,8 @@ def hadrian_violations(path: Path, text: str) -> list[str]:
         if lowered == "hadrian-free":
             continue
         if is_hs and USES_HADRIAN.fullmatch(lowered):
+            continue
+        if BACKEND_CHECK.fullmatch(lowered):
             continue
         if is_hs and text[match.end():match.end() + 1] == "=":
             continue

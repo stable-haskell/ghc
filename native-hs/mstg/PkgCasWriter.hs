@@ -708,12 +708,12 @@ buildTabSec unit strIdx modOrder specs = do
         occIdx <- case Map.lookup (snd mKey) strIdx of
           Just i -> Right i
           Nothing -> Left (pkgCasCorrupt "build" 0 0 "module name not interned")
-        modName <- case utf8Decode (snd mKey) of
+        modNameStr <- case utf8Decode (snd mKey) of
           Right s -> Right s
           Left _ -> Left (pkgCasCorrupt "build" 0 0 "module name not UTF-8")
         let digest =
               symDigest
-                (utf8Encode (puUnitId unit)) (utf8Encode modName) (utf8Encode modName)
+                (utf8Encode (puUnitId unit)) (utf8Encode modNameStr) (utf8Encode modNameStr)
                 NsModule
         return (mi, occIdx, target, nsTagCode NsModule, digest)
       )
