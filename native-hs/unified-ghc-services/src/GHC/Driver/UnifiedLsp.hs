@@ -43,7 +43,10 @@ module GHC.Driver.UnifiedLsp
   , newLspService
   , diagnosticsFor
   , hoverAt
+  , definitionAt
+  , isValidLspUri
   , didOpenDocument
+  , didChangeDocument
   , upsertDoc
   , renderPublishDiagnostics
   , handleLspBody
@@ -84,7 +87,18 @@ import Numeric (showHex)
 -- document leg: @textDocument\/didOpen@ upserts @(uri, text)@ into the
 -- session via 'upsertDoc' (extracted by 'didOpenDocument'), stays
 -- silent like @initialized@ even when it carries an @id@, and later
--- @hover@ and pull diagnostics read the opened text.
+-- @hover@ and pull diagnostics read the opened text. Phase w261 adds
+-- @textDocument\/didChange@: a full-sync change (the advertised
+-- @textDocumentSync: 1@) replaces the stored text and answers with a
+-- @textDocument\/publishDiagnostics@ push for the rescanned text;
+-- ranged (incremental) changes refuse whole rather than applying
+-- partially. @textDocument\/definition@ locates the first
+-- whole-word occurrence of the symbol at the cursor other than the
+-- cursor occurrence itself. Document methods validate the
+-- @textDocument.uri@ with 'isValidLspUri': a request carrying an
+-- @id@ and a missing, mistyped, or malformed URI answers @-32602@
+-- (Invalid params) deterministically, while malformed JSON keeps
+-- @-32700@ and out-of-range positions keep the null result.
 --
 -- Note [Daemon epoch binding]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -710,6 +724,72 @@ hoverAt facts text line char =
     indexLine (l : _) 0 = Just l
     indexLine (_ : ls) n = indexLine ls (n - 1)
 
+-- | The word under @(line, character)@ in a document, paired with
+-- the column where the word starts; 'Nothing' for out-of-range
+-- lines and non-word cursors.
+-- See Note [Unified LSP framing].
+wordAtPosition :: String -> Int -> Int -> Maybe (String, Int)
+wordAtPosition text line char =
+  case indexLineL (splitOnNewline text) line of
+    Nothing -> Nothing
+    Just docLine ->
+      let (left, right) = splitAt char docLine
+          leftWord = reverse (takeWhile isWordChar (reverse left))
+          rightWord = takeWhile isWordChar right
+          word = leftWord ++ rightWord
+      in if null word
+        then Nothing
+        else Just (word, length left - length leftWord)
+  where
+    indexLineL [] _ = Nothing
+    indexLineL (l : _) 0 = Just l
+    indexLineL (_ : ls) n = indexLineL ls (n - 1)
+
+-- | Whole-word occurrences of a symbol in one line, as
+-- @(startColumn, endColumn)@ pairs in reading order.
+-- See Note [Unified LSP framing].
+wordOccurrencesInLine :: String -> String -> [(Int, Int)]
+wordOccurrencesInLine target = go 0
+  where
+    go _ [] = []
+    go pos (c : cs)
+      | isWordChar c =
+        let (word, rest) = span isWordChar (c : cs)
+            end = pos + length word
+            here = if word == target then [(pos, end)] else []
+        in here ++ go end rest
+      | otherwise = go (pos + 1) cs
+
+-- | Locate the definition of the symbol under @(line, character)@:
+-- the first whole-word occurrence of that symbol in the document
+-- other than the occurrence under the cursor (falling back to the
+-- cursor occurrence when it is the only one). Returns
+-- @(line, startCharacter, endCharacter)@; 'Nothing' when there is
+-- no word under the cursor.
+-- See Note [Unified LSP framing].
+definitionAt :: String -> Int -> Int -> Maybe (Int, Int, Int)
+definitionAt text line char =
+  case wordAtPosition text line char of
+    Nothing -> Nothing
+    Just (word, wordStart) ->
+      let occurrences =
+            concatMap
+              ( \indexed ->
+                  let (n, docLine) = indexed
+                  in
+                    [ (n, s, e)
+                    | (s, e) <- wordOccurrencesInLine word docLine
+                    ]
+              )
+              (zip [0 ..] (splitOnNewline text))
+          cursorOccurrence (n, s, _) = n == line && s == wordStart
+      in case filter (not . cursorOccurrence) occurrences of
+        (first : _) -> Just first
+        [] ->
+          case occurrences of
+            (first : _) -> Just first
+            [] -> Nothing
+
 -- | Whether a character belongs to a hoverable symbol.
 isWordChar :: Char -> Bool
 isWordChar c =
@@ -739,6 +819,69 @@ didOpenDocument val =
   of
     (Just (JStr uri), Just (JStr text)) -> Just (uri, text)
     _ -> Nothing
+
+-- | Whether a string is a well-formed document URI for this
+-- service: a lowercase scheme (@[a-z][a-z0-9+.-]*@, e.g. @file@ or
+-- @untitled@), a @://@ separator (or @:@ for opaque schemes such as
+-- @untitled:Untitled-1@), a non-empty remainder, and no spaces or
+-- control characters anywhere. Anything else refuses fail-closed
+-- with @-32602@ at the dispatch layer.
+-- See Note [Unified LSP framing].
+isValidLspUri :: String -> Bool
+isValidLspUri uri =
+  case break (== ':') uri of
+    (scheme, ':' : rest) ->
+      isValidScheme scheme
+        && validRemainder rest
+        && all uriCharOk uri
+    _ -> False
+  where
+    isValidScheme [] = False
+    isValidScheme (c : cs) =
+      (c >= 'a' && c <= 'z') && all schemeChar cs
+    schemeChar c =
+      (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+        || c == '+' || c == '.' || c == '-'
+    validRemainder ('/' : '/' : more) = not (null more)
+    validRemainder more = not (null more)
+    uriCharOk c = ord c > 0x20 && ord c /= 0x7F && c /= '"'
+
+-- | Extract @(uri, text)@ from a @textDocument\/didChange@ body: the
+-- @params.textDocument.uri@ plus the final full-sync entry of
+-- @params.contentChanges@ (each entry must carry a string @text@
+-- and no @range@; ranged incremental changes refuse whole).
+-- Anything else is 'Nothing' and the change is dropped untouched.
+-- See Note [Unified LSP framing].
+didChangeDocument :: JVal -> Maybe (String, String)
+didChangeDocument val =
+  case
+    ( jPath ["params", "textDocument", "uri"] val
+    , jPath ["params", "contentChanges"] val
+    )
+  of
+    (Just (JStr uri), Just (JArr changes)) ->
+      case fullSyncTexts changes of
+        Nothing -> Nothing
+        Just [] -> Nothing
+        Just texts -> Just (uri, lastText texts)
+    _ -> Nothing
+  where
+    lastText [] = ""
+    lastText [one] = one
+    lastText (_ : rest) = lastText rest
+    fullSyncTexts [] = Just []
+    fullSyncTexts (change : rest) =
+      case changeText change of
+        Nothing -> Nothing
+        Just text ->
+          case fullSyncTexts rest of
+            Nothing -> Nothing
+            Just more -> Just (text : more)
+    changeText (JObj pairs) =
+      case (assocLookupJ "text" pairs, assocLookupJ "range" pairs) of
+        (Just (JStr text), Nothing) -> Just text
+        _ -> Nothing
+    changeText _ = Nothing
 
 -- | Upsert @(uri, text)@ into the open-document list: a matching @uri@
 -- is replaced in place, otherwise the pair is appended. Total.
@@ -781,6 +924,7 @@ initializeResult :: String -> String
 initializeResult idRaw =
   "{\"jsonrpc\":\"2.0\",\"id\":" ++ idRaw
     ++ ",\"result\":{\"capabilities\":{\"hoverProvider\":true"
+    ++ ",\"definitionProvider\":true"
     ++ ",\"diagnosticProvider\":{},\"textDocumentSync\":1}"
     ++ ",\"serverInfo\":{\"name\":\"unified-ghc\",\"version\":\"Phase-B3a\"}}}"
 
@@ -838,8 +982,12 @@ handleLspBody svc body =
       (LspService initialized True docs facts, replyOpt mid shutdownResult)
     dispatch "exit" _ _ = (svc, [])
     dispatch "textDocument/hover" mid val = gated mid (hoverReply mid val)
+    dispatch "textDocument/definition" mid val =
+      gated mid (definitionReply mid val)
     dispatch "textDocument/diagnostic" mid val = gated mid (diagReply mid val)
-    dispatch "textDocument/didOpen" mid val = gated mid (didOpenSilent val)
+    dispatch "textDocument/didOpen" mid val = gated mid (didOpenReply mid val)
+    dispatch "textDocument/didChange" mid val =
+      gated mid (didChangeReply mid val)
     dispatch _ mid _ =
       case mid of
         Nothing -> (svc, [])
@@ -859,33 +1007,131 @@ handleLspBody svc body =
               , replyOpt mid
                 (\i -> rpcError (Just i) (-32002) "Server not initialized")
               )
+    uriOf val =
+      case jPath ["params", "textDocument", "uri"] val of
+        Just (JStr uri) -> Just uri
+        _ -> Nothing
+    invalidParamsReply mid message =
+      case mid of
+        Nothing -> (svc, [])
+        Just i -> (svc, [rpcError (Just i) (-32602) message])
     hoverReply mid val =
       case mid of
         Nothing -> (svc, [])
         Just i ->
-          case hoverResult val of
+          case uriOf val of
             Nothing ->
-              ( svc
-              , [ "{\"jsonrpc\":\"2.0\",\"id\":" ++ i
-                    ++ ",\"result\":null}"
-                ]
-              )
-            Just markdown ->
-              ( svc
-              , [ "{\"jsonrpc\":\"2.0\",\"id\":" ++ i
-                    ++ ",\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\""
-                    ++ jsonEscape markdown ++ "\"}}}"
-                ]
-              )
+              invalidParamsReply mid
+                "Invalid params: missing textDocument.uri"
+            Just uri
+              | not (isValidLspUri uri) ->
+                invalidParamsReply mid "Invalid params: invalid URI"
+              | otherwise ->
+                case hoverResult val of
+                  Nothing ->
+                    ( svc
+                    , [ "{\"jsonrpc\":\"2.0\",\"id\":" ++ i
+                          ++ ",\"result\":null}"
+                      ]
+                    )
+                  Just markdown ->
+                    ( svc
+                    , [ "{\"jsonrpc\":\"2.0\",\"id\":" ++ i
+                          ++ ",\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\""
+                          ++ jsonEscape markdown ++ "\"}}}"
+                      ]
+                    )
+    definitionReply mid val =
+      case mid of
+        Nothing -> (svc, [])
+        Just i ->
+          case uriOf val of
+            Nothing ->
+              invalidParamsReply mid
+                "Invalid params: missing textDocument.uri"
+            Just uri
+              | not (isValidLspUri uri) ->
+                invalidParamsReply mid "Invalid params: invalid URI"
+              | otherwise ->
+                case definitionResult val of
+                  Nothing ->
+                    ( svc
+                    , [ "{\"jsonrpc\":\"2.0\",\"id\":" ++ i
+                          ++ ",\"result\":null}"
+                      ]
+                    )
+                  Just (defLine, defStart, defEnd) ->
+                    ( svc
+                    , [ "{\"jsonrpc\":\"2.0\",\"id\":" ++ i
+                          ++ ",\"result\":{\"uri\":\"" ++ jsonEscape uri
+                          ++ "\",\"range\":{\"start\":{\"line\":"
+                          ++ show defLine
+                          ++ ",\"character\":" ++ show defStart
+                          ++ "},\"end\":{\"line\":" ++ show defLine
+                          ++ ",\"character\":" ++ show defEnd ++ "}}}"
+                      ]
+                    )
+    definitionResult val =
+      case
+        ( jPath ["params", "textDocument", "uri"] val
+        , jPath ["params", "position", "line"] val
+        , jPath ["params", "position", "character"] val
+        )
+      of
+        (Just (JStr uri), Just (JNum lineRaw), Just (JNum charRaw)) ->
+          case (parseDecimal lineRaw, parseDecimal charRaw) of
+            (Just line, Just char) ->
+              case assocLookup uri docs of
+                Just text -> definitionAt text line char
+                Nothing -> Nothing
+            _ -> Nothing
+        _ -> Nothing
     diagReply mid val =
       case mid of
         Nothing -> (svc, [])
-        Just i -> (svc, [renderDiagnosticPull i (diagItems val)])
-    didOpenSilent val =
+        Just i ->
+          case uriOf val of
+            Nothing ->
+              invalidParamsReply mid
+                "Invalid params: missing textDocument.uri"
+            Just uri
+              | isValidLspUri uri ->
+                (svc, [renderDiagnosticPull i (diagItems val)])
+              | otherwise ->
+                invalidParamsReply mid "Invalid params: invalid URI"
+    didOpenReply mid val =
       case didOpenDocument val of
-        Nothing -> (svc, [])
-        Just (uri, text) ->
-          (LspService initialized shutdown (upsertDoc docs uri text) facts, [])
+        Just (uri, text)
+          | isValidLspUri uri ->
+            (LspService initialized shutdown (upsertDoc docs uri text) facts, [])
+        Just _ ->
+          invalidParamsReply mid "Invalid params: invalid URI"
+        Nothing ->
+          case mid of
+            Nothing -> (svc, [])
+            Just _ ->
+              invalidParamsReply mid
+                "Invalid params: malformed textDocument/didOpen"
+    didChangeReply mid val =
+      case didChangeDocument val of
+        Just (uri, text)
+          | isValidLspUri uri ->
+            ( LspService initialized shutdown (upsertDoc docs uri text) facts
+            , [renderPublishDiagnostics uri (diagnosticsFor uri text)]
+            )
+        Just _ ->
+          invalidParamsReply mid "Invalid params: invalid URI"
+        Nothing ->
+          case mid of
+            Nothing -> (svc, [])
+            Just _ ->
+              ( svc
+              , [ rpcError
+                    mid
+                    (-32602)
+                    "Invalid params: malformed textDocument/didChange"
+                ]
+              )
     hoverResult val =
       case
         ( jPath ["params", "textDocument", "uri"] val

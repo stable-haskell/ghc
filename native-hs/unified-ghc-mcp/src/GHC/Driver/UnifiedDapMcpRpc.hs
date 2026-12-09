@@ -24,12 +24,16 @@ module GHC.Driver.UnifiedDapMcpRpc
   , rpcIdRawOf
   , rpcStringField
   , rpcStringArrayField
+  , rpcIntField
+  , isRpcHexFingerprint
     -- * DAP JSON-RPC leg
   , handleDapRpcBody
   , runDapRpcSession
     -- * MCP JSON-RPC leg
   , handleMcpRpcBody
   , runMcpRpcSession
+  , handleMcpRpcBodyEpoch
+  , runMcpRpcSessionEpoch
   ) where
 
 import Data.Char (chr, isDigit, isSpace, ord)
@@ -62,6 +66,19 @@ import GHC.Driver.UnifiedDapMcp
 -- answers @-32600@; notifications (no @id@) still transition but emit
 -- no bytes. DAP @threads@ answers the pinned 'dapThreadList' once
 -- launched. Two runs of one framed script emit byte-identical bytes.
+-- Phase w261 serves DAP @variables@ at this layer (the pinned state
+-- machine has no variables store): once @launch@ed, the root
+-- @variablesReference@ @0@ answers the deterministic empty variable
+-- list, unknown references and a missing or mistyped reference
+-- answer @-32602@, and pre-launch or post-disconnect traffic keeps
+-- the @-32002@\/@-32600@ state codes. MCP @tools\/call@ gains an
+-- epoch gate in 'handleMcpRpcBodyEpoch': the call must present the
+-- bound SHA-256 fingerprint in its @epoch@ param, validated exactly
+-- like the LSP epoch binding (canonical 64-digit lowercase hex);
+-- missing or malformed epochs answer @-32602@, stale or malformed
+-- bound fingerprints answer @-32001@, and a gated refusal never
+-- dispatches the tool or changes the session state. The ungated
+-- 'handleMcpRpcBody' keeps its Phase E2 behaviour.
 
 -- | How one RPC frame can fail: the session ends nonzero with zero
 -- further stdout bytes.
@@ -389,6 +406,42 @@ rpcStringArrayField body key =
                 (']' : _) -> Just [str]
                 _ -> Nothing
 
+-- | A named integer field anywhere in the body: an optional @-@
+-- followed by digits only (fractions and exponents refuse, as do
+-- missing keys and non-number values). Used for the DAP
+-- @variablesReference@ param.
+-- See Note [Unified DAP MCP RPC framing].
+rpcIntField :: String -> String -> Maybe Int
+rpcIntField body key =
+  case afterKeyColon body key of
+    Nothing -> Nothing
+    Just after ->
+      case parseRpcNumber after of
+        Nothing -> Nothing
+        Just (lexeme, _) -> integerLexeme lexeme
+  where
+    integerLexeme ('-' : digits) =
+      case naturalLexeme digits of
+        Nothing -> Nothing
+        Just n -> Just (negate n)
+    integerLexeme lexeme = naturalLexeme lexeme
+    naturalLexeme [] = Nothing
+    naturalLexeme lexeme
+      | all isDigit lexeme = Just (foldDigits lexeme 0)
+      | otherwise = Nothing
+    foldDigits [] acc = acc
+    foldDigits (c : cs) acc =
+      foldDigits cs (acc * 10 + (ord c - ord '0'))
+
+-- | Canonical epoch fingerprint shape: exactly 64 lowercase hex
+-- digits, the same rule the LSP epoch binding enforces.
+-- See Note [Unified DAP MCP RPC framing].
+isRpcHexFingerprint :: String -> Bool
+isRpcHexFingerprint fp = length fp == 64 && all isLowerHexRpc fp
+  where
+    isLowerHexRpc c =
+      (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+
 -- | Escape a string for JSON rendering.
 escapeRpc :: String -> String
 escapeRpc [] = []
@@ -444,6 +497,14 @@ rpcResultBody :: String -> String -> String
 rpcResultBody idRaw result =
   "{\"jsonrpc\":\"2.0\",\"id\":" ++ idRaw
     ++ ",\"result\":\"" ++ escapeRpc result ++ "\"}"
+
+-- | JSON-RPC success body for a rendered @id@ and a pre-rendered
+-- JSON result value (the DAP @variables@ answer is an object, not
+-- the string results the pinned state machine returns).
+-- See Note [Unified DAP MCP RPC framing].
+rpcObjectResultBody :: String -> String -> String
+rpcObjectResultBody idRaw resultJson =
+  "{\"jsonrpc\":\"2.0\",\"id\":" ++ idRaw ++ ",\"result\":" ++ resultJson ++ "}"
 
 -- | JSON-RPC error body; a missing @id@ renders null.
 -- See Note [Unified DAP MCP RPC framing].
@@ -520,6 +581,64 @@ mcpRequestFor "tools/call" body =
 mcpRequestFor "shutdown" _ = McpShutdown
 mcpRequestFor name _ = McpUnknown name
 
+-- | Answer one DAP @variables@ request at the RPC layer. The root
+-- reference @0@ is the only known reference and answers the pinned
+-- empty variable list; state refusals mirror the state machine
+-- (@-32002@ before launch, @-32600@ after disconnect) and a missing,
+-- mistyped, negative, or unknown reference answers @-32602@. The
+-- session state never changes.
+-- See Note [Unified DAP MCP RPC framing].
+dapVariablesReply :: DapState -> String -> (DapState, [String])
+dapVariablesReply st body =
+  case rpcIdRawOf body of
+    Nothing -> (st, [])
+    Just i ->
+      case st of
+        DapDisconnected ->
+          ( st
+          , [ rpcErrorBody
+                (Just i)
+                (-32600)
+                "dap refused: session disconnected (got variables)"
+            ]
+          )
+        DapUninitialized ->
+          ( st
+          , [ rpcErrorBody
+                (Just i)
+                (-32002)
+                "dap refused: initialize first (got variables)"
+            ]
+          )
+        DapInitialized ->
+          ( st
+          , [ rpcErrorBody
+                (Just i)
+                (-32002)
+                "dap refused: launch first (got variables)"
+            ]
+          )
+        DapLaunched ->
+          case rpcIntField body "variablesReference" of
+            Just 0 ->
+              (st, [rpcObjectResultBody i "{\"variables\":[]}"])
+            Just _ ->
+              ( st
+              , [ rpcErrorBody
+                    (Just i)
+                    (-32602)
+                    "Invalid params: unknown variablesReference"
+                ]
+              )
+            Nothing ->
+              ( st
+              , [ rpcErrorBody
+                    (Just i)
+                    (-32602)
+                    "Invalid params: missing variablesReference"
+                ]
+              )
+
 -- | Handle one DAP JSON-RPC body: the new state plus zero or one
 -- reply body (notifications never reply). Malformed JSON answers
 -- @-32700@; missing methods answer @-32600@; unknown methods answer
@@ -535,25 +654,30 @@ handleDapRpcBody st body =
           Nothing -> (st, [])
           Just i -> (st, [rpcErrorBody (Just i) (-32600) "Invalid request"])
       Just method ->
-        if method == "initialize"
-          || method == "launch"
-          || method == "threads"
-          || method == "evaluate"
-          || method == "disconnect"
-          then
-            let cmd = dapCommandFor method body
-                (stNext, resp) = dapHandleCommand st cmd
-            in case rpcIdRawOf body of
-              Nothing -> (stNext, [])
-              Just i ->
-                case resp of
-                  DapOk msg -> (stNext, [rpcResultBody i msg])
-                  DapRefused reason ->
-                    (stNext, [rpcErrorBody (Just i) (dapRefusedCode st) reason])
-          else case rpcIdRawOf body of
-            Nothing -> (st, [])
-            Just i ->
-              (st, [rpcErrorBody (Just i) (-32601) "Method not found"])
+        if method == "variables"
+          then dapVariablesReply st body
+          else
+            if method == "initialize"
+              || method == "launch"
+              || method == "threads"
+              || method == "evaluate"
+              || method == "disconnect"
+              then
+                let cmd = dapCommandFor method body
+                    (stNext, resp) = dapHandleCommand st cmd
+                in case rpcIdRawOf body of
+                  Nothing -> (stNext, [])
+                  Just i ->
+                    case resp of
+                      DapOk msg -> (stNext, [rpcResultBody i msg])
+                      DapRefused reason ->
+                        ( stNext
+                        , [rpcErrorBody (Just i) (dapRefusedCode st) reason]
+                        )
+              else case rpcIdRawOf body of
+                Nothing -> (st, [])
+                Just i ->
+                  (st, [rpcErrorBody (Just i) (-32601) "Method not found"])
 
 -- | Handle one MCP JSON-RPC body with the same envelope codes as
 -- 'handleDapRpcBody'.
@@ -586,6 +710,38 @@ handleMcpRpcBody st body =
             Nothing -> (st, [])
             Just i ->
               (st, [rpcErrorBody (Just i) (-32601) "Method not found"])
+
+-- | Handle one MCP JSON-RPC body with the @tools\/call@ epoch gate:
+-- a @tools\/call@ must present the bound fingerprint (canonical
+-- 64-digit lowercase hex) in its @epoch@ param. A missing epoch
+-- answers @-32602@, a malformed presented epoch answers @-32602@,
+-- a stale presented epoch or a malformed bound fingerprint answers
+-- @-32001@, and every gated refusal preserves the session state
+-- without dispatching the tool (notifications stay silent and
+-- likewise never dispatch). Every other method delegates to
+-- 'handleMcpRpcBody' unchanged.
+-- See Note [Unified DAP MCP RPC framing].
+handleMcpRpcBodyEpoch :: String -> McpState -> String -> (McpState, [String])
+handleMcpRpcBodyEpoch expectedFp st body =
+  case rpcMethodOf body of
+    Just "tools/call" -> gatedCall
+    _ -> handleMcpRpcBody st body
+  where
+    gatedCall =
+      case rpcStringField body "epoch" of
+        Nothing -> refuse (-32602) "Invalid params: missing epoch"
+        Just presented
+          | not (isRpcHexFingerprint expectedFp) ->
+            refuse (-32001) "stale epoch: bound fingerprint malformed"
+          | not (isRpcHexFingerprint presented) ->
+            refuse (-32602) "Invalid params: malformed epoch"
+          | presented /= expectedFp ->
+            refuse (-32001) "stale epoch"
+          | otherwise -> handleMcpRpcBody st body
+    refuse code message =
+      case rpcIdRawOf body of
+        Nothing -> (st, [])
+        Just i -> (st, [rpcErrorBody (Just i) code message])
 
 -- | Drive a framed DAP session to completion: the final state, the
 -- process exit code, all framed stdout bytes, and any stderr
@@ -628,5 +784,28 @@ runMcpRpcSession st input = go st input []
             )
           Right (body, remaining) ->
             let (curNext, replies) = handleMcpRpcBody cur body
+                outNext = reverse (map frameRpcBody replies) ++ out
+            in go curNext remaining outNext
+
+-- | Drive a framed MCP session with the epoch gate on every
+-- @tools\/call@ (see 'handleMcpRpcBodyEpoch') and the same frame
+-- discipline as 'runMcpRpcSession'.
+-- See Note [Unified DAP MCP RPC framing].
+runMcpRpcSessionEpoch
+  :: String -> McpState -> String -> (McpState, Int, String, String)
+runMcpRpcSessionEpoch expectedFp st input = go st input []
+  where
+    go cur rest out =
+      if null rest
+        then (cur, 0, concat (reverse out), "")
+        else case parseRpcFrame rest of
+          Left err ->
+            ( cur
+            , 1
+            , concat (reverse out)
+            , "unified-ghc --mcp: malformed frame: " ++ renderRpcFrameError err ++ "\n"
+            )
+          Right (body, remaining) ->
+            let (curNext, replies) = handleMcpRpcBodyEpoch expectedFp cur body
                 outNext = reverse (map frameRpcBody replies) ++ out
             in go curNext remaining outNext
