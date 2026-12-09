@@ -43,6 +43,8 @@ module PkgCasReader
   , checkProjection
   , packEpochRoot
   , checkPackTarget
+  , checkBmstgMagic
+  , verifyPackBmstg
   ) where
 
 import Control.Exception (IOException, try)
@@ -1638,6 +1640,30 @@ checkPackTarget expected pack
   | otherwise =
       Left (pkgCasCorrupt "target" 0x6C 4
         ("target mismatch: want " ++ show expected ++ " got " ++ show (packTarget pack)))
+
+-- | Fail closed unless @bytes@ carry the canonical @.bmstg@ magic and
+-- version (@BMSTG\\x03\\x00\\x00@): a truncated (shorter than the magic),
+-- flipped-magic, or empty pipe sidecar is refused before any digest or
+-- lint work, so a corrupt stream can never be served as a module.
+checkBmstgMagic :: B.ByteString -> Either PkgCasError ()
+checkBmstgMagic bytes
+  | B.unpack (B.take 8 bytes) == [0x42, 0x4D, 0x53, 0x54, 0x47, 0x03, 0x00, 0x00] = Right ()
+  | otherwise =
+      Left (pkgCasCorrupt "bmstg" 0 (fromIntegral (B.length bytes))
+        "bad .bmstg magic/version (want BMSTG\\x03\\x00\\x00)")
+
+-- | Bind a pack to one @.bmstg@ stream: magic\/version must be canonical
+-- and the pack interface hash must equal @sha256@ of the exact stream
+-- bytes. This is the epoch\/target-bound re-entry check for pipe stages
+-- (@ghc | ghc@): a stream from another epoch, another target pack, or a
+-- flipped sidecar fails closed here, never decoding downstream.
+verifyPackBmstg :: Pack -> B.ByteString -> Either PkgCasError ()
+verifyPackBmstg pack bytes = do
+  checkBmstgMagic bytes
+  if packIface pack == sha256 bytes
+    then Right ()
+    else Left (pkgCasCorrupt "bmstg" 0 (fromIntegral (B.length bytes))
+      "pack interface hash does not match bmstg stream")
 
 -- | Full pack verification (@--verify-pack-full@): every section SHA-256,
 -- every record, every index self-probe, every blob hash. This is the only

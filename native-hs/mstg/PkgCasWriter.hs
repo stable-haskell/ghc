@@ -21,6 +21,8 @@ module PkgCasWriter
   , loadCasModule
   , targetCasFingerprint
   , casTargetKey
+  , storeCasModuleTarget
+  , loadCasModuleTarget
   ) where
 
 import Control.Exception (IOException, try)
@@ -39,7 +41,7 @@ import Foreign.C.Error (throwErrnoIfMinus1_)
 import Foreign.C.Types (CInt (..))
 import PkgCasFormat
 import PkgCasHash (h2Of, posHash, sha256, symDigest, toHexLower, xxh3_64)
-import PkgCasReader (MmapMode (ForcePRead), closePack, openPkgCas, packIface, verifyPackFull)
+import PkgCasReader (MmapMode (ForcePRead), checkBmstgMagic, closePack, openPkgCas, packIface, verifyPackFull)
 import System.Directory (createDirectoryIfMissing, doesFileExist, doesDirectoryExist, renameFile)
 import System.FilePath ((</>), takeDirectory)
 import System.Posix.IO (closeFd, defaultFileFlags, openFd, OpenMode (ReadOnly))
@@ -1491,5 +1493,41 @@ loadCasModule dir fp unitId source depKeys = do
                   Left "cas-refuse: pack interface hash does not match bmstg sidecar"
               | otherwise ->
                   Right (CasLoaded key (casKeyHex key) pkgPath bmstgBytes hiBytes))
+
+-- | Target-bound store for pipe stages: the epoch fingerprint is bound
+-- to @target@ via 'targetCasFingerprint' (so the key equals
+-- 'casTargetKey' for the same inputs, and a wrong-target or stale-epoch
+-- load derives a different, missing key), an empty target is refused,
+-- and the @.bmstg@ stream must carry canonical magic before any file
+-- is written. The unit header digests must match the target-bound
+-- fingerprint, exactly as for 'storeCasModule' with that fingerprint.
+storeCasModuleTarget
+  :: FilePath -> CasFingerprint -> String -> String -> B.ByteString -> [B.ByteString]
+  -> B.ByteString -> B.ByteString -> PkgCasUnit
+  -> IO (Either PkgCasError CasStoreResult)
+storeCasModuleTarget dir fp target unitId source depKeys bmstg hi unit
+  | null target =
+      pure (Left (pkgCasCorrupt "cas-store" 0 0 "empty target (want jvm|llvm-bc|wasmgc|clr|...)"))
+  | otherwise = case checkBmstgMagic bmstg of
+      Left err -> pure (Left err)
+      Right () -> storeCasModule dir (targetCasFingerprint fp target) unitId source depKeys bmstg hi unit
+
+-- | Target-bound load for pipe stages: mirrors 'storeCasModuleTarget'
+-- (same 'targetCasFingerprint' binding, hence the same key and the
+-- same stored bytes a direct target-bound store wrote), refuses an
+-- empty target, and re-checks the loaded @.bmstg@ sidecar's magic so
+-- a stream that lost its header on disk fails closed at re-entry.
+loadCasModuleTarget
+  :: FilePath -> CasFingerprint -> String -> String -> B.ByteString -> [B.ByteString]
+  -> IO (Either String CasLoaded)
+loadCasModuleTarget dir fp target unitId source depKeys
+  | null target = pure (Left "cas-refuse: empty target")
+  | otherwise = do
+      loaded <- loadCasModule dir (targetCasFingerprint fp target) unitId source depKeys
+      pure (case loaded of
+        Left msg -> Left msg
+        Right cl -> case checkBmstgMagic (clBmstg cl) of
+          Left err -> Left ("cas-refuse: " ++ pceReason err)
+          Right () -> Right cl)
 
 

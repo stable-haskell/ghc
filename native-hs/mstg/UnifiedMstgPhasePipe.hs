@@ -78,6 +78,10 @@ module UnifiedMstgPhasePipe
   , StagePipeOpts (..)
   , defaultStagePipeOpts
   , parseStagePipeArgs
+  , decodeBmstgStreamChecked
+  , readBmstgStdinChecked
+  , writeBmstgStdoutBytes
+  , writeBytesStdout
   , HsUnit (..)
   , lowerHsSources
   ) where
@@ -95,7 +99,8 @@ import MstgAst
 import MstgTotal (indexList)
 import MstgBridge (fromJstgDoc)
 import MstgCasHasher (hashRaw, hashToHex)
-import MstgCodec (freezeBinary, freezeText, thawBinary, thawText, utf8ToString)
+import MstgCodec (freezeBinary, freezeText, thawAny, thawBinary, thawText, utf8ToString)
+import System.IO (hFlush, hSetBinaryMode, stdin, stdout)
 import MstgDriverPipeline (driverOutputName, parseOptMstg, resolvePasses)
 import MstgLint (lintModule)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, runMstgPipeline)
@@ -650,47 +655,128 @@ lowerHsSources jobs files = do
       })
 
 -- ---------------------------------------------------------------------------
--- Composable pipe stages: --from-mstg / --dump-mstg-stdout
+-- Composable pipe stages: --from-mstg[-] / --dump-bmstg[-] / --to-target
 -- ---------------------------------------------------------------------------
 
--- | Stage flags layered over 'PipeOptions' without changing its
--- positional shape: @--from-mstg@ reads one stdin @.mstg@\/@.bmstg@
--- stream (auto-detected by 'thawAny' semantics in the driver),
--- @--dump-mstg-stdout@ / @--dump-bmstg-stdout@ write the canonical
--- freeze to stdout so stages compose as @ghc | ghc | ghc@.
+-- | Stage flags layered over 'PipeOptions': @--from-mstg@ (optionally
+-- with a separate or @=@-attached @-@ operand, meaning stdin) reads one
+-- stdin @.mstg@\/@.bmstg@ stream, auto-detected ('thawAny' semantics);
+-- @--dump-bmstg -@ / @-ddump-bmstg@, @--dump-mstg -@ / @-ddump-mstg@ and
+-- the @--dump-*-stdout@ spellings write the canonical freeze to stdout;
+-- @--to-target=@ selects the single backend emitted by the stage
+-- (@jvm@, @llvm-bc@, @wasmgc@, @clr@, or a canonical name; validated by
+-- @StgMultiTargetPipeline.parsePipeTarget@, stored raw here so this
+-- module stays free of the backend closure). Stages compose as
+-- @ghc --dump-bmstg - \| ghc --from-mstg - --to-target=jvm@.
 data StagePipeOpts = StagePipeOpts
   { spoFromMstgStdout :: Bool
   , spoDumpStdout :: Bool
   , spoDumpBinary :: Bool
   , spoPipeOpts :: PipeOptions
+  , spoToTarget :: Maybe String
   } deriving (Eq, Show)
 
--- | Defaults: no stdin re-entry, no stdout dump.
+-- | Defaults: no stdin re-entry, no stdout dump, no target selection.
 defaultStagePipeOpts :: StagePipeOpts
-defaultStagePipeOpts = StagePipeOpts False False False defaultPipeOptions
+defaultStagePipeOpts = StagePipeOpts False False False defaultPipeOptions Nothing
 
 -- | Parse stage flags (extracted before the base parser, which
 -- refuses unknown @-@ flags) plus the ordinary pipe flags and inputs.
+-- A lone @-@ operand of @--from-mstg@ \/ @--dump-bmstg@ \/ @--dump-mstg@
+-- is consumed as the stdin\/stdout marker, never collected as an input
+-- path; empty @=@ operands and a missing @--to-target@ operand fail
+-- closed. After @--@ nothing is extracted.
 parseStagePipeArgs :: [String] -> Either String (StagePipeOpts, [FilePath])
 parseStagePipeArgs args = do
-  let (fromStdin, dumpOut, dumpBin, rest) = extract defaultStagePipeOpts args
+  (acc, rest) <- extract defaultStagePipeOpts args
   (po, paths) <- parsePipeArgs rest
-  Right (StagePipeOpts fromStdin dumpOut dumpBin po, paths)
+  Right (acc {spoPipeOpts = po}, paths)
   where
-    extract acc [] = (spoFromMstgStdout acc, spoDumpStdout acc, spoDumpBinary acc, [])
-    extract acc ("--" : rest) =
-      let (f, d, b, rs) = extract acc rest
-       in (f, d, b, "--" : rs)
+    extract acc [] = Right (acc, [])
+    extract acc ("--" : rest) = (\(a, rs) -> (a, "--" : rs)) <$> extract acc rest
     extract acc (arg : rest)
-      | arg == "--from-mstg" =
-          let (f, d, b, rs) = extract (acc {spoFromMstgStdout = True}) rest
-           in (f, d, b, rs)
+      | arg == "--to-target" = case rest of
+          [] -> Left "missing argument to flag --to-target"
+          (val : more)
+            | null val -> Left "empty argument to flag --to-target"
+            | otherwise -> extract (acc {spoToTarget = Just val}) more
+      | "--to-target=" `isPrefixOf` arg =
+          let val = drop (length "--to-target=") arg
+          in if null val
+            then Left "empty argument to flag --to-target"
+            else extract (acc {spoToTarget = Just val}) rest
+      | arg == "--from-mstg" = case rest of
+          ("-" : more) -> extract (acc {spoFromMstgStdout = True}) more
+          _ -> extract (acc {spoFromMstgStdout = True}) rest
+      | "--from-mstg=" `isPrefixOf` arg =
+          let val = drop (length "--from-mstg=") arg
+          in if null val
+            then Left "empty argument to flag --from-mstg"
+            else if val == "-"
+              then extract (acc {spoFromMstgStdout = True}) rest
+              else (\(a, rs) -> (a {spoFromMstgStdout = False}, val : rs))
+                     <$> extract acc rest
+      | arg == "--dump-bmstg" || arg == "-ddump-bmstg" = case rest of
+          ("-" : more) -> extract (acc {spoDumpStdout = True, spoDumpBinary = True}) more
+          _ -> extract (acc {spoDumpStdout = True, spoDumpBinary = True}) rest
+      | "--dump-bmstg=" `isPrefixOf` arg =
+          let val = drop (length "--dump-bmstg=") arg
+          in if val == "-"
+            then extract (acc {spoDumpStdout = True, spoDumpBinary = True}) rest
+            else Left ("refused --dump-bmstg operand " ++ show val ++ " (want - for stdout)")
+      | arg == "--dump-mstg" || arg == "-ddump-mstg" = case rest of
+          ("-" : more) -> extract (acc {spoDumpStdout = True, spoDumpBinary = False}) more
+          _ -> extract (acc {spoDumpStdout = True, spoDumpBinary = False}) rest
+      | "--dump-mstg=" `isPrefixOf` arg =
+          let val = drop (length "--dump-mstg=") arg
+          in if val == "-"
+            then extract (acc {spoDumpStdout = True, spoDumpBinary = False}) rest
+            else Left ("refused --dump-mstg operand " ++ show val ++ " (want - for stdout)")
       | arg == "--dump-mstg-stdout" =
-          let (f, d, b, rs) = extract (acc {spoDumpStdout = True, spoDumpBinary = False}) rest
-           in (f, d, b, rs)
+          extract (acc {spoDumpStdout = True, spoDumpBinary = False}) rest
       | arg == "--dump-bmstg-stdout" =
-          let (f, d, b, rs) = extract (acc {spoDumpStdout = True, spoDumpBinary = True}) rest
-           in (f, d, b, rs)
-      | otherwise =
-          let (f, d, b, rs) = extract acc rest
-           in (f, d, b, arg : rs)
+          extract (acc {spoDumpStdout = True, spoDumpBinary = True}) rest
+      | otherwise = (\(a, rs) -> (a, arg : rs)) <$> extract acc rest
+
+-- | Checked stream decode for pipe re-entry (the single stdin door):
+-- an empty stream fails closed; a leading @BMSTG@ selects the binary
+-- codec and anything else is canonical @.mstg@ text ('thawAny'); in
+-- both cases the re-freeze must equal the input byte-for-byte and the
+-- module must pass the deterministic lint boundary before any backend
+-- or optimizer sees it.
+decodeBmstgStreamChecked :: BS.ByteString -> Either String MstgModule
+decodeBmstgStreamChecked bytes
+  | BS.null bytes = Left "bmstg pipe: empty stream"
+  | BS.take 5 bytes == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47] =
+      decodeBmstgBytesChecked bytes
+  | otherwise = do
+      mm <- thawAny bytes
+      if freezeText mm == bytes
+        then lintChecked mm
+        else Left "bmstg pipe: re-frozen .mstg bytes differ from input (not canonical)"
+
+-- | Read the whole stdin stream in binary mode and decode it with
+-- 'decodeBmstgStreamChecked'. Truncated input fails in the thaw, never
+-- partially: the stream is consumed strictly to EOF first.
+readBmstgStdinChecked :: IO (Either String MstgModule)
+readBmstgStdinChecked = do
+  hSetBinaryMode stdin True
+  bytes <- go BS.empty
+  pure (decodeBmstgStreamChecked bytes)
+  where
+    go acc = do
+      chunk <- BS.hGet stdin 65536
+      if BS.null chunk then pure acc else go (acc `BS.append` chunk)
+
+-- | Write exact bytes to stdout in binary mode and flush, so a target
+-- artifact (@-o -@) or a @.bmstg@ dump (@--dump-bmstg -@) reaches the
+-- next pipe stage byte-clean, with no text-mode translation.
+writeBytesStdout :: BS.ByteString -> IO ()
+writeBytesStdout bytes = do
+  hSetBinaryMode stdout True
+  BS.hPut stdout bytes
+  hFlush stdout
+
+-- | Write a canonical @.bmstg@ stream to stdout (@--dump-bmstg -@).
+writeBmstgStdoutBytes :: BS.ByteString -> IO ()
+writeBmstgStdoutBytes = writeBytesStdout

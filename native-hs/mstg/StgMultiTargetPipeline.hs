@@ -58,6 +58,8 @@ module StgMultiTargetPipeline
   , compileModulesToTargets
   , compileModulesToTargetsCached
   , compileBmstgToTargets
+  , compileBmstgStreamToTarget
+  , parsePipeTarget
   , dumpBmstgStdout
   , EpochCache (..)
   , emptyEpochCache
@@ -154,13 +156,35 @@ targetSuffix = \case
   TargetWasmGc -> ".wasm"
   TargetLlvmBc -> ".bc"
 
--- | Parse @--target@: one concrete name or @all@.
+-- | Parse @--target@: one concrete name or @all@. The composable-pipe
+-- spellings @jvm@, @clr@, @wasmgc@ and @llvm@ are aliases of the
+-- canonical @jvm-jar@, @cil-dll@, @wasm-gc@ and @llvm-bc@ names, so a
+-- stage can be written @--to-target=jvm@ without knowing the canonical
+-- artifact names; both spellings derive identical artifacts and keys.
 parseTargets :: String -> Either String [MultiTarget]
 parseTargets "all" = Right allTargets
 parseTargets name =
-  case [t | t <- [minBound .. maxBound], targetName t == name] of
+  case [t | t <- [minBound .. maxBound], targetName t == name || pipeTargetAlias t name] of
     [t] -> Right [t]
-    _ -> Left ("unknown --target: " ++ name ++ " (want jvm-jar|cil-dll|arm64-macho|arm64-elf|x86_64-elf|x86_64-pe|wasm-gc|llvm-bc|all)")
+    _ -> Left ("unknown --target: " ++ name ++ " (want jvm-jar|cil-dll|arm64-macho|arm64-elf|x86_64-elf|x86_64-pe|wasm-gc|llvm-bc|all|jvm|clr|wasmgc|llvm)")
+  where
+    pipeTargetAlias TargetJvmJar "jvm" = True
+    pipeTargetAlias TargetCilDll "clr" = True
+    pipeTargetAlias TargetWasmGc "wasmgc" = True
+    pipeTargetAlias TargetLlvmBc "llvm" = True
+    pipeTargetAlias _ _ = False
+
+-- | Parse @--to-target=@ for one pipe stage: exactly one backend.
+-- @all@, the empty string, and unknown spellings fail closed, because
+-- a stdout stream can carry one artifact only. Accepts every spelling
+-- 'parseTargets' accepts (canonical names plus pipe aliases).
+parsePipeTarget :: String -> Either String MultiTarget
+parsePipeTarget "" = Left "empty --to-target (want jvm|llvm-bc|wasmgc|clr)"
+parsePipeTarget "all" = Left "--to-target=all refused: a pipe stage emits exactly one target to stdout"
+parsePipeTarget name = case parseTargets name of
+  Right [t] -> Right t
+  Right _ -> Left "--to-target refused: a pipe stage emits exactly one target"
+  Left err -> Left err
 
 -- | Optimizer profile per target. JVM and CLR keep their managed
 -- profiles; both native families optimize under the LLVM Phase B
@@ -1100,7 +1124,9 @@ compileModulesToTargetsCached fp cache0 opts mms = do
 
 -- | Canonical @.bmstg@ freeze of the merged\/pruned module for a
 -- @ghc --dump-mstg-stdout@ pipe stage: merge+normalize+unbox+prune,
--- then 'freezeBinary'. Fail closed on any link\/prune refusal.
+-- lint the pruned module when the lint boundary is on (so the dump
+-- never emits a stream the re-entry lint would refuse), then
+-- 'freezeBinary'. Fail closed on any link\/prune\/lint refusal.
 dumpBmstgStdout :: PipelineOpts -> [MstgModule] -> Either String BS.ByteString
 dumpBmstgStdout opts mms = do
   merged <- mergeMstgModules mms
@@ -1108,25 +1134,54 @@ dumpBmstgStdout opts mms = do
       unboxed = unboxIntEntry (poEntry opts) normed
   pruned <- pruneDeadFromEntry (poEntry opts) unboxed
   checkUniqueTopNames pruned
-  Right (freezeBinary pruned)
+  linted <-
+    if poLint opts
+      then case lintModule pruned of
+        Left errs -> Left ("bmstg-dump: lint: " ++ unlines (take 3 (map fmtLint errs)))
+        Right () -> Right pruned
+      else Right pruned
+  Right (freezeBinary linted)
 
--- | Pipe-stage entry (@ghc --from-mstg@): each stdin @.bmstg@ stream
--- is thawed (bad magic\/version, truncation and trailing bytes fail
--- closed in 'thawBinary'), its canonical re-freeze must equal the
--- input, and it must pass lint before any backend runs. Decoded
--- modules then compile exactly as the direct path.
-compileBmstgToTargets :: PipelineOpts -> [BS.ByteString] -> Either String [TargetArtifact]
-compileBmstgToTargets opts streams = do
-  mms <- mapM decodeChecked streams
-  compileModulesToTargets opts mms
-  where
-    decodeChecked bytes = do
+-- | Checked @.bmstg@ decode for pipe re-entry: thaw (bad
+-- magic\/version, truncation and trailing bytes fail closed in
+-- 'thawBinary'), demand the canonical re-freeze equals the input, and
+-- pass the deterministic lint boundary unconditionally (even under
+-- @poLint=False@: a stream entering a stage is untrusted input).
+decodeBmstgCheckedLint :: BS.ByteString -> Either String MstgModule
+decodeBmstgCheckedLint bytes
+  | BS.null bytes = Left "bmstg: empty stream"
+  | otherwise = do
       mm <- thawBinary bytes
       if freezeBinary mm == bytes
         then case lintModule mm of
           Left errs -> Left ("bmstg: lint: " ++ unlines (take 3 (map fmtLint errs)))
           Right () -> Right mm
         else Left "bmstg: re-frozen bytes differ from input (not canonical)"
+
+-- | Pipe-stage entry (@ghc --from-mstg@): each stdin @.bmstg@ stream
+-- is decoded by 'decodeBmstgCheckedLint' before any backend runs.
+-- Decoded modules then compile exactly as the direct path.
+compileBmstgToTargets :: PipelineOpts -> [BS.ByteString] -> Either String [TargetArtifact]
+compileBmstgToTargets opts streams = do
+  mms <- mapM decodeBmstgCheckedLint streams
+  compileModulesToTargets opts mms
+
+-- | Single-stream pipe stage (@ghc --dump-bmstg - \| ghc --from-mstg -
+-- --to-target=jvm@): decode one @.bmstg@ stream (canonical + lint via
+-- 'decodeBmstgCheckedLint'), compile it for exactly @target@ through
+-- the direct path, and verify the artifact magic. The bytes are
+-- identical to the direct compile for that target, because this is the
+-- direct path over the thawed module, not a second emitter.
+compileBmstgStreamToTarget
+  :: PipelineOpts -> MultiTarget -> BS.ByteString -> Either String BS.ByteString
+compileBmstgStreamToTarget opts target stream = do
+  mm <- decodeBmstgCheckedLint stream
+  arts <- compileModulesToTargets opts {poTargets = [target]} [mm]
+  case arts of
+    [TargetArtifact _ bytes _] -> do
+      verifyArtifactMagic target bytes
+      Right bytes
+    _ -> Left (targetName target ++ ": pipe stage produced no artifact")
 
 fmtLint :: LintError -> String
 fmtLint err = "[" ++ lintScope err ++ "] " ++ lintMessage err
