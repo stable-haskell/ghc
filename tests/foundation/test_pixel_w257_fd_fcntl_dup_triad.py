@@ -176,6 +176,20 @@ def _fix_parent(marker: str, rel: str) -> str:
     return "HEAD"
 
 
+def _lane_base() -> str:
+    """Pre-fix base of this lane: parent of the commit that introduced
+    the new ``c_fcntl`` envelope. Kept-leg markers must already be
+    present there (they predate this lane)."""
+    rel = str(FDOPS.relative_to(ROOT))
+    for line in _git("log", "--reverse", "--format=%H %P", "-S",
+                     "int c_fcntl(long fd",
+                     "--", rel).splitlines():
+        fields = line.strip().split()
+        if len(fields) >= 2:
+            return fields[1]
+    return "HEAD"
+
+
 def _jdk() -> tuple[str, str]:
     """Verified (javac, java) pair, or raise SkipTest when unavailable.
 
@@ -563,12 +577,12 @@ def _register_markers() -> None:
                  marker: str = marker, rel: str = rel) -> None:
             self.assertIn(marker, path.read_text(encoding="utf-8"),
                           "preserved leg lost: %r" % marker)
-            parent = _fix_parent(marker, rel)
-            if parent == "HEAD":
+            base = _lane_base()
+            if base == "HEAD":
                 return
-            before = _git("show", "%s:%s" % (parent, rel))
+            before = _git("show", "%s:%s" % (base, rel))
             self.assertIn(marker, before,
-                          "kept marker %r missing pre-fix" % marker)
+                          "kept marker %r missing at lane base" % marker)
 
         add(PixelRegression, "test_reg_kept_marker_%02d" % index, test)
 
