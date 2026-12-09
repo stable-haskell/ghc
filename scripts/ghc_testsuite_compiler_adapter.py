@@ -2843,6 +2843,215 @@ def maybe_route_via_daemon(clean: dict[str, str], prefix: list[str],
     return fallback
 
 
+#: Resident worker entry point (see
+#: ``jvm/compiler/src/ghcjvm/compiler/driver/ResidentSourceWorker.java``):
+#: one JVM serves many consecutive compile requests over stdio JSONL, so
+#: a campaign pays one cold start instead of one JVM per test.
+RESIDENT_WORKER_MAIN = "ghcjvm.compiler.driver.ResidentSourceWorker"
+
+#: Opt-in toggle for the resident worker route. Default OFF: unset (or
+#: any non-truthy value) keeps the deterministic cold subprocess path
+#: byte-identical. Set to ``1``/``true``/``yes``/``on`` (trimmed,
+#: case-insensitive, mirroring ``ghc_daemon_lifecycle``) only where
+#: the worker build serves the forwarded compile surface.
+RESIDENT_WORKER_ENV = "GHC_JVM_RESIDENT_WORKER"
+
+#: Explicit worker classpath (``os.pathsep``-separated jars/dirs) used
+#: for the resident worker spawn. Required when the route is enabled;
+#: discovery from the prefix is deliberately not guessed.
+RESIDENT_WORKER_CLASSPATH_ENV = "GHC_JVM_WORKER_CLASSPATH"
+
+#: Runner-JVM heap knob (shared name with the upstream runner's
+#: ``RUNNER_JVM_HEAP_ENV`` there, so one setting governs both). The
+#: default keeps large compiles inside a bounded heap instead of
+#: OOM-killing on the JVM default; an explicit value must be a plain
+#: ``-Xmx`` flag or the route refuses fail-closed.
+RESIDENT_WORKER_HEAP_ENV = "GHC_JVM_RUNNER_HEAP"
+RESIDENT_WORKER_HEAP_DEFAULT = "-Xmx4g"
+
+#: Bound for one worker request (the worker answers ``rc 124`` and
+#: halts itself at its own bound; this client-side bound only covers
+#: scheduling jitter past it). Upstream driver timeouts own the kill
+#: before this is ever reached in production.
+RESIDENT_WORKER_TIMEOUT_MS = 600000
+
+#: ``-Xmx`` heap shape the worker spawn accepts (mirrors the bench
+#: harness shape: digits plus an optional single unit suffix).
+_RESIDENT_WORKER_HEAP_RE = re.compile(r"-Xmx[0-9]+[kKmMgGtT]?$")
+
+
+def _resident_worker_enabled(clean: dict[str, str]) -> bool:
+    """True when the env opts into the resident worker route."""
+    raw = clean.get(RESIDENT_WORKER_ENV, "")
+    return (isinstance(raw, str)
+            and raw.strip().lower() in ("1", "true", "yes", "on"))
+
+
+def resident_worker_heap(clean: dict[str, str]) -> str:
+    """Heap flag for the worker JVM (explicit value or ``-Xmx4g``).
+
+    A blank/unset knob takes the deterministic default; an explicit
+    value must be a plain ``-Xmx`` flag or the route refuses
+    fail-closed rather than spawning an unbounded or corrupt JVM.
+    """
+    raw = clean.get(RESIDENT_WORKER_HEAP_ENV, "")
+    if not isinstance(raw, str) or not raw.strip():
+        return RESIDENT_WORKER_HEAP_DEFAULT
+    flag = raw.strip()
+    if _RESIDENT_WORKER_HEAP_RE.fullmatch(flag) is None:
+        raise AdapterError(
+            'resident worker misconfigured: %s must be a plain -Xmx flag, got %r'
+            % (RESIDENT_WORKER_HEAP_ENV, raw))
+    return flag
+
+
+def resident_worker_argv(clean: dict[str, str],
+                         target: InstalledTarget | NativeTarget) -> list[str]:
+    """Spawn argv for the resident worker JVM.
+
+    Only jar (installed) routes serve the worker; native routes never
+    spawn a JVM. The classpath knob is required and every entry must
+    exist (fail closed on a misconfigured opt-in); the java comes
+    from the bound target's recorded JDK, and the heap rides from
+    :func:`resident_worker_heap` (``-Xmx4g`` by default) so large
+    compiles stay bounded.
+    """
+    if not isinstance(target, InstalledTarget):
+        raise AdapterError(
+            'resident worker misconfigured: jar routes only')
+    raw_cp = clean.get(RESIDENT_WORKER_CLASSPATH_ENV, "")
+    if (not isinstance(raw_cp, str) or not raw_cp.strip()
+            or "\0" in raw_cp or "\r" in raw_cp or "\n" in raw_cp):
+        raise AdapterError(
+            'resident worker misconfigured: %s must name the worker '
+            'classpath' % (RESIDENT_WORKER_CLASSPATH_ENV,))
+    entries = [entry for entry in raw_cp.strip().split(os.pathsep)
+               if entry.strip()]
+    if not entries:
+        raise AdapterError(
+            'resident worker misconfigured: %s must name the worker '
+            'classpath' % (RESIDENT_WORKER_CLASSPATH_ENV,))
+    for entry in entries:
+        if not Path(entry).is_absolute():
+            raise AdapterError(
+                'resident worker misconfigured: classpath entry must be '
+                'absolute, got %r' % (entry,))
+        if not Path(entry).exists():
+            raise AdapterError(
+                'resident worker misconfigured: classpath entry does not '
+                'exist: %r' % (entry,))
+    java = target.java_home / "bin/java"
+    if not java.is_file() or not os.access(java, os.X_OK):
+        raise AdapterError(
+            'resident worker misconfigured: recorded Java executable is '
+            'unavailable')
+    return [str(java), resident_worker_heap(clean),
+            "-cp", os.pathsep.join(entries), RESIDENT_WORKER_MAIN]
+
+
+# Note [Adapter resident worker route]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The one-shot adapter serves exactly one compile per process, so the
+# worker pool below spans a single request: spawn the
+# ``ResidentSourceWorker`` JVM, serve one compile over its stdio JSONL
+# protocol, then close the pool (killing the worker) in ``finally`` --
+# no orphan JVM ever survives the adapter, idle or otherwise. The
+# opt-in (``GHC_JVM_RESIDENT_WORKER``) defaults OFF, so the cold
+# subprocess path stays byte-identical unless the operator enables
+# the route where the worker build serves the forwarded surface.
+# Every worker-side failure (spawn refusal, wire corruption, timeout,
+# unusable response) falls back to the deterministic cold compile
+# QUIETLY (same off-stream diag discipline as the daemon fallback:
+# upstream compares adapter stderr byte-for-byte against goldens), so
+# the route never hangs and never alters artifacts. Only an invalid
+# explicit configuration (non-jar route, bad classpath, bad heap
+# flag, unavailable worker module) refuses fail-closed with
+# ``AdapterError`` before any compile. Worker responses carry the
+# exact ``(rc, stdout, stderr)`` the cold run would have produced, so
+# the same output normalization applies before forwarding.
+def maybe_run_via_resident_worker(argv: list[str], clean: dict[str, str],
+                                  target: InstalledTarget | NativeTarget,
+                                  ) -> tuple[int, str, str] | None:
+    """Serve one compile through the resident worker, or None to go cold.
+
+    Returns None when the route is disabled (cold path proceeds
+    unchanged) or when the worker is unreachable/misbehaving (quiet
+    cold fallback recorded off-stream). Raises :class:`AdapterError`
+    only for invalid explicit configuration.
+    """
+    if not _resident_worker_enabled(clean):
+        return None
+    if not isinstance(target, InstalledTarget):
+        raise AdapterError(
+            'resident worker misconfigured: jar routes only')
+    try:
+        import testsuite_warm_worker as _warm
+    except ImportError as error:
+        raise AdapterError(
+            'resident worker requested but testsuite_warm_worker is '
+            'unavailable: %s' % (error,)) from error
+    worker_argv = resident_worker_argv(clean, target)
+    pool = _warm.WarmCompilerPool(worker_argv=worker_argv)
+    try:
+        rc, out, err = pool.compile(list(argv), os.getcwd(),
+                                    RESIDENT_WORKER_TIMEOUT_MS)
+    except _warm.WarmWorkerError as exc:
+        _emit_daemon_fallback_diag(
+            clean,
+            'ghc-testsuite compiler adapter: resident worker unavailable; '
+            'falling back to the cold compile (%s)' % (exc,))
+        return None
+    finally:
+        pool.close()
+    if rc is None or rc == _warm.TIMEOUT_RC:
+        # ``None`` means no worker could serve; ``124`` means the
+        # request hit the worker's own bound and the worker halted
+        # itself (the supervisor contract respawns lazily). Either
+        # way the compile did not happen: fall back cold rather than
+        # reporting a verdict the compiler never produced.
+        _emit_daemon_fallback_diag(
+            clean,
+            'ghc-testsuite compiler adapter: resident worker failed to '
+            'serve; falling back to the cold compile')
+        return None
+    if not isinstance(out, str) or not isinstance(err, str):
+        _emit_daemon_fallback_diag(
+            clean,
+            'ghc-testsuite compiler adapter: resident worker sent an '
+            'unusable response; falling back to the cold compile')
+        return None
+    return rc, out, err
+
+
+def forward_worker_result(result: tuple[int, str, str],
+                          argv: list[str]) -> int:
+    """Forward a served worker ``(rc, stdout, stderr)``; preserve exit.
+
+    Applies the same output normalization as the cold path (progress
+    stripping on both streams, CLI-envelope unwrapping on stderr) so
+    goldens compare byte-identical whichever route served. Raw worker
+    text is strict UTF-8 by protocol; undecodable bytes fail closed.
+    """
+    rc, out, err = result
+    try:
+        out_b = out.encode("utf-8", errors="strict")
+        err_b = err.encode("utf-8", errors="strict")
+    except UnicodeError as error:
+        raise AdapterError(
+            'resident worker sent non-UTF-8 output: %s' % (error,)) from error
+    keep = _keep_make_progress(argv)
+    if not keep:
+        out_b = strip_make_progress(out_b)
+        err_b = strip_make_progress(normalize_cli_stderr(err_b))
+    else:
+        err_b = normalize_cli_stderr(err_b)
+    sys.stdout.buffer.write(out_b)
+    sys.stdout.buffer.flush()
+    sys.stderr.buffer.write(err_b)
+    sys.stderr.buffer.flush()
+    return rc
+
+
 def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     env = dict(os.environ if environ is None else environ)
@@ -2879,6 +3088,14 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         # validated and, when the daemon is unavailable, stripped for
         # a deterministic cold fallback.
         clean = maybe_route_via_daemon(clean, prefix, target)
+        # Resident worker route (see Note [Adapter resident worker
+        # route]): when the operator opts in, the forwarded compile
+        # argv is served through the warm worker pool instead of the
+        # cold subprocess; a disabled route or any worker-side failure
+        # returns None and the cold path below runs unchanged.
+        worked = maybe_run_via_resident_worker(forwarded, clean, target)
+        if worked is not None:
+            return forward_worker_result(worked, forwarded)
         # Run (not exec) so the fixed CLI failure wrapper is stripped
         # from stderr (see Note [Adapter testsuite stderr normalization])
         # before the upstream driver compares it against golden .stderr

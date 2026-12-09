@@ -4087,24 +4087,97 @@ def ingest_and_report(args) -> int:
     return 0
 
 
+# Pixel opt-in key for the installed compiler's embedded daemon
+# client (see ``GHCD_USE_VARS`` in the Slot-9-owned compiler
+# adapter; repeated here so this runner never imports Slot-9-owned
+# modules). It travels with the lifecycle keys below: leaving it set
+# while the managed daemon is down would make every child compile
+# dial a dead daemon, so the strip set covers it too.
+RESIDENT_DAEMON_EXTRA_STRIP_VARS = ("GHC_JVM_USE_GHCD",)
+
+#: Runner-JVM heap knob shared with the compiler adapter's resident
+#: worker spawn (``RESIDENT_WORKER_HEAP_ENV`` there; same name here
+#: so one setting governs both). The default keeps large compiles
+#: and test runs inside a bounded heap instead of OOM-killing on the
+#: JVM default; an explicit caller value always wins (never
+#: overwritten). Plain ``-Xmx`` shape only; anything else is the
+#: adapter's refusal, never silently corrected here.
+RUNNER_JVM_HEAP_ENV = "GHC_JVM_RUNNER_HEAP"
+RUNNER_JVM_HEAP_DEFAULT = "-Xmx4g"
+
+
+def _resident_daemon_requested(env) -> bool:
+    """True when the env opts into the managed resident daemon.
+
+    The lifecycle keys (``GHC_USE_DAEMON``/``GHC_JVM_USE_DAEMON``)
+    plus the pixel-flow opt-in above (same truthy spellings the
+    lifecycle honors); anything else is cold by default.
+    """
+    for key in RESIDENT_DAEMON_EXTRA_STRIP_VARS:
+        raw = env.get(key, "")
+        if isinstance(raw, str) and raw.strip().lower() in (
+                "1", "true", "yes", "on"):
+            return True
+    try:
+        import ghc_daemon_lifecycle as lifecycle
+    except ImportError:
+        return False
+    return bool(lifecycle.daemon_enabled(env))
+
+
+def _strip_resident_daemon_env(env, lifecycle) -> dict:
+    """Copy of ``env`` with every daemon-routing key removed.
+
+    Covers the lifecycle contract set plus the pixel opt-in above so
+    child compiles fall back to the deterministic cold path instead
+    of dialing a dead daemon. Never mutates its input; the heap knob
+    (see ``RUNNER_JVM_HEAP_ENV``) is always preserved.
+    """
+    stripped = lifecycle.strip_daemon_env(dict(env))
+    for key in RESIDENT_DAEMON_EXTRA_STRIP_VARS:
+        stripped.pop(key, None)
+    return stripped
+
+
+def _with_runner_heap_default(env) -> dict:
+    """``env`` carrying the runner-JVM heap default when unset.
+
+    Mutates and returns the passed dict (the driver child env this
+    runner owns); an explicit caller value is never overwritten, and
+    a blank value keeps the deterministic ``-Xmx4g`` default rather
+    than an empty flag.
+    """
+    raw = env.get(RUNNER_JVM_HEAP_ENV, "")
+    if not isinstance(raw, str) or not raw.strip():
+        env[RUNNER_JVM_HEAP_ENV] = RUNNER_JVM_HEAP_DEFAULT
+    return env
+
+
 # Note [Resident daemon lifecycle for managed runs]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # When the operator opts into the resident compiler daemon
 # (``GHC_USE_DAEMON``/``GHC_JVM_USE_DAEMON``, see
-# ``ghc_daemon_lifecycle``), the driver run manages one daemon for
+# ``ghc_daemon_lifecycle``, plus the pixel-flow ``GHC_JVM_USE_GHCD``
+# opt-in), the driver run manages one daemon for
 # the whole campaign instead of paying a cold JVM per test: a
 # per-run socket/state dir is created under caller temp, the daemon
 # is served proactively with a bounded readiness wait, the pinned
 # socket is exported to the driver (hence to every per-test adapter
 # invocation, which self-routes and probes per compile), and the
 # daemon is stopped and the state dir removed afterwards. Any
-# lifecycle failure warns once and continues with the env untouched
-# (per-test adapter probing still applies, falling back to the cold
-# compile deterministically). Native/non-jar targets never manage a
+# lifecycle failure warns once and continues with the daemon keys
+# stripped (a copy; the caller's env is never mutated), so child
+# compiles fall back to the deterministic cold compile instead of
+# dialing a dead daemon. Disabled or inapplicable (non-jar) runs
+# keep the env untouched apart from the shared runner-JVM heap
+# default. Native/non-jar targets never manage a
 # daemon. No new CLI flags: enablement, socket, target, and
 # compiler-id all travel via the existing curated env contract, so
 # flags, oracle behavior, and goldens stay byte-identical
-# (INV-TEST-001/003). A runner lost to SIGKILL leaves the detached
+# (INV-TEST-001/003). Every returned env (success, bypass, and
+# failure) carries the ``GHC_JVM_RUNNER_HEAP`` default (``-Xmx4g``
+# unless the caller pins another value) so runner JVMs stay bounded.
+# A runner lost to SIGKILL leaves the detached
 # serve child to its idle self-exit (binary default 60s); normal and
 # exception exits always stop it in ``finally`` below.
 def maybe_start_managed_daemon(args, env):
@@ -4112,40 +4185,47 @@ def maybe_start_managed_daemon(args, env):
 
     ``daemon`` is a started ``ManagedDaemon`` (its socket already
     pinned into the returned env) or None when the daemon is
-    disabled, inapplicable, or unavailable. The env is only mutated
-    on success; every failure warns once and returns it untouched.
+    disabled, inapplicable, or unavailable. Success pins the socket
+    via the lifecycle helper; every requested-but-unavailable path
+    warns once and returns a daemon-stripped copy (cold fallback);
+    disabled/inapplicable paths return the env untouched. All paths
+    ensure the shared ``-Xmx4g`` runner-JVM heap default.
     """
     try:
         import ghc_daemon_lifecycle as lifecycle
     except ImportError as exc:
         _warn("resident daemon lifecycle unavailable (%s); "
               "continuing without per-run daemon management" % (exc,))
-        return None, env
+        return None, _with_runner_heap_default(env)
     if not is_jar_target(args.target):
-        return None, env
-    if not lifecycle.daemon_enabled(env):
-        return None, env
+        return None, _with_runner_heap_default(env)
+    if not _resident_daemon_requested(env):
+        return None, _with_runner_heap_default(env)
     native = env.get(COMPILER_ADAPTER_ENV, "") \
         if Path(args.hc).name == COMPILER_ADAPTER_FILENAME else args.hc
     if not native or not Path(native).is_absolute() or \
             not Path(native).is_file():
         _warn("resident daemon enabled but no usable installed compiler "
-              "(%r); continuing without per-run daemon management" % (native,))
-        return None, env
+              "(%r); continuing with the cold compile" % (native,))
+        return None, _with_runner_heap_default(
+            _strip_resident_daemon_env(env, lifecycle))
     try:
         daemon = lifecycle.ManagedDaemon(native, env)
         socket_path = daemon.start()
     except lifecycle.DaemonUnavailable as exc:
-        _warn("resident daemon unavailable (%s); continuing without "
-              "per-run daemon management" % (exc,))
-        return None, env
+        _warn("resident daemon unavailable (%s); continuing with "
+              "the cold compile" % (exc,))
+        return None, _with_runner_heap_default(
+            _strip_resident_daemon_env(env, lifecycle))
     except (OSError, ValueError) as exc:
-        _warn("resident daemon failed to start (%s); continuing without "
-              "per-run daemon management" % (exc,))
-        return None, env
+        _warn("resident daemon failed to start (%s); continuing with "
+              "the cold compile" % (exc,))
+        return None, _with_runner_heap_default(
+            _strip_resident_daemon_env(env, lifecycle))
     print("run_upstream_runtests: resident daemon serving on %s"
           % (socket_path,))
-    return daemon, lifecycle.daemon_env_for_run(env, socket_path)
+    return daemon, _with_runner_heap_default(
+        lifecycle.daemon_env_for_run(env, socket_path))
 
 
 def main(argv=None) -> int:
