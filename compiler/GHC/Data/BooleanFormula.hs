@@ -35,9 +35,6 @@ import GHC.Hs.Extension (GhcPass (..), OutputableBndrId)
 import GHC.Hs.Extension (IdGhcP)
 #endif
 import Language.Haskell.Syntax.Extension (Anno, LIdP, IdP)
-#if defined(__MHS__)
-import Language.Haskell.Syntax.Extension (XRec)
-#endif
 import Language.Haskell.Syntax.BooleanFormula
 
 
@@ -153,10 +150,9 @@ eval f (Parens x) = eval f (unLoc x)
 -- through the 'LIdP' synonym to the interface-stored expanded form;
 -- spell the constraint expanded (same meaning). Likewise, map the
 -- 'L' constructor directly instead of 'fmap' (see 'bfMap' above).
--- The 'XRec' spelling covers the 'Eq (LBooleanFormula ...)' wanted,
--- which MicroHs does not expand past 'XRec'.
-simplify :: forall p. (Eq (GenLocated (Anno (IdGhcP p)) (IdGhcP p)),
-                       Eq (XRec (GhcPass p) (BooleanFormula (GhcPass p))))
+-- Do not mention Eq (XRec _ (BooleanFormula _)): that constraint loops
+-- with Eq (BooleanFormula) and MicroHs leaves it stuck.
+simplify :: forall p. Eq (GenLocated (Anno (IdGhcP p)) (IdGhcP p))
           => (LIdP (GhcPass p) ->  Maybe Bool)
           -> BooleanFormula (GhcPass p)
           -> BooleanFormula (GhcPass p)
@@ -183,10 +179,9 @@ simplify f (Parens x) = simplify f (unLoc x)
 -- if it is, returns Nothing
 -- if it is not, return (Just remainder)
 #if defined(__MHS__)
--- As in 'simplify' above: spell the constraints expanded for MicroHs,
+-- As in 'simplify' above: spell the constraint expanded for MicroHs,
 -- and instantiate the recursive call at the same rigid pass.
-isUnsatisfied :: forall p. (Eq (GenLocated (Anno (IdGhcP p)) (IdGhcP p)),
-                            Eq (XRec (GhcPass p) (BooleanFormula (GhcPass p))))
+isUnsatisfied :: forall p. Eq (GenLocated (Anno (IdGhcP p)) (IdGhcP p))
 #else
 isUnsatisfied :: Eq (LIdP (GhcPass p))
 #endif
