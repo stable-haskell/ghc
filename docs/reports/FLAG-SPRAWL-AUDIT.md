@@ -14,13 +14,13 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | keep-user | 47 | Supported user-facing runtime/driver contract. |
 | keep-diagnostic | 100 | Load-bearing diagnostic/verification/profiling or harness switch. |
 | retire-commit-default | 40 | Experimental wave/ISO switch; commit to one default, delete the branch. |
-| retire-dead | 239 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **426** | across 1496 production references |
+| retire-dead | 240 | Unread/orphaned; delete lookup and plumbing. |
+| **total** | **427** | across 1497 production references |
 
 | Kind | Count |
 | --- | --- |
 | sysprop | 103 |
-| env | 309 |
+| env | 310 |
 | compiler-flag | 14 |
 
 ## Priority Hot-Path Retirement Candidates
@@ -31,14 +31,14 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `ghcjvm.fastRuntime` | 28 | 28 | `unset` | `jvm/rts/src/ghcjvm/rts/Apply.java:36` | Commit to `unset`; delete the property lookup and the non-default branch guarded by `ghcjvm.fastRuntime`. |
 | 2 | `ghcjvm.pkgCasDir` | 8 | 8 | `unset` | `jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:841` | Commit to `unset`; delete the property lookup and the non-default branch guarded by `ghcjvm.pkgCasDir`. |
-| 3 | `ghcjvm.w34q.disable` | 8 | 8 | `false` | `jvm/compiler/src/ghcjvm/compiler/Codegen.java:33262` | Commit to `false`; delete the property lookup and the non-default branch guarded by `ghcjvm.w34q.disable`. |
+| 3 | `ghcjvm.w34q.disable` | 8 | 8 | `false` | `jvm/compiler/src/ghcjvm/compiler/Codegen.java:33328` | Commit to `false`; delete the property lookup and the non-default branch guarded by `ghcjvm.w34q.disable`. |
 | 4 | `ghcjvm.codegen.selectorThunk` | 6 | 6 | `true` | `jvm/compiler/src/ghcjvm/compiler/SelectorThunkLowering.java:79` | Commit to `true`; delete the property lookup and the non-default branch guarded by `ghcjvm.codegen.selectorThunk`. |
 | 5 | `ghcjvm.rts.selectorThunk` | 6 | 6 | `true` | `jvm/compiler/src/ghcjvm/compiler/SelectorThunkLowering.java:82` | Commit to `true`; delete the property lookup and the non-default branch guarded by `ghcjvm.rts.selectorThunk`. |
 | 6 | `ghcjvm.codegen.jvmDirectMaxDepth` | 5 | 5 | `unset` | `jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:156` | Commit to `unset`; delete the property lookup and the non-default branch guarded by `ghcjvm.codegen.jvmDirectMaxDepth`. |
 | 7 | `ghcjvm.opt.jstg` | 5 | 5 | `default` | `jvm/compiler/src/ghcjvm/compiler/Main.java:123` | Commit to `default`; delete the property lookup and the non-default branch guarded by `ghcjvm.opt.jstg`. |
 | 8 | `ghcjvm.codegen.jvmDirect` | 4 | 4 | `unset` | `jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:153` | Commit to `unset`; delete the property lookup and the non-default branch guarded by `ghcjvm.codegen.jvmDirect`. |
 | 9 | `ghcjvm.codegen.singleEntryThunk` | 4 | 4 | `true` | `jvm/compiler/src/ghcjvm/compiler/SingleEntryThunkLowering.java:63` | Commit to `true`; delete the property lookup and the non-default branch guarded by `ghcjvm.codegen.singleEntryThunk`. |
-| 10 | `ghcjvm.rts.directThunkForce` | 4 | 4 | `true` | `jvm/compiler/src/ghcjvm/compiler/Codegen.java:25819` | Commit to `true`; delete the property lookup and the non-default branch guarded by `ghcjvm.rts.directThunkForce`. |
+| 10 | `ghcjvm.rts.directThunkForce` | 4 | 4 | `true` | `jvm/compiler/src/ghcjvm/compiler/Codegen.java:25822` | Commit to `true`; delete the property lookup and the non-default branch guarded by `ghcjvm.rts.directThunkForce`. |
 | 11 | `ghcjvm.codegen.prof` | 3 | 3 | `false` | `jvm/compiler/src/ghcjvm/compiler/Codegen.java:217` | Commit to `false`; delete the property lookup and the non-default branch guarded by `ghcjvm.codegen.prof`. |
 | 12 | `ghcjvm.codegen.refusalHistogram` | 3 | 3 | `unset` | `jvm/compiler/src/ghcjvm/compiler/RefusalHistogram.java:31` | Commit to `unset`; delete the property lookup and the non-default branch guarded by `ghcjvm.codegen.refusalHistogram`. |
 | 13 | `ghcjvm.codegen.tailBudget` | 3 | 3 | `unset` | `jvm/compiler/src/ghcjvm/compiler/ImmediateContAndTailLowering.java:57` | Commit to `unset`; delete the property lookup and the non-default branch guarded by `ghcjvm.codegen.tailBudget`. |
@@ -187,7 +187,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_GOAL_STATE` | env | keep-diagnostic | `str(ROOT` | 2 | 3 | 0 | 0 |
 | `GHC_JVM_HOME` | env | keep-user | `unset` | 78 | 184 | 5 | 3 |
 | `GHC_JVM_INNER_TIMER_STDERR` | env | keep-diagnostic | `unset` | 7 | 1 | 0 | 3 |
-| `GHC_JVM_INSTALLED_PACKAGES` | env | keep-diagnostic | `unset` | 4 | 0 | 0 | 0 |
+| `GHC_JVM_INSTALLED_PACKAGES` | env | keep-diagnostic | `unset` | 5 | 2 | 0 | 0 |
 | `GHC_JVM_INSTALL_LAYOUT_MAKEFILE` | env | retire-dead | `str(ROOT` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_INSTALL_PREFIX` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_INTDIV_CHECK_CLASSES` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
@@ -263,7 +263,8 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_PURETH` | env | keep-diagnostic | `unset` | 12 | 23 | 0 | 4 |
 | `GHC_JVM_PYTHON_ASSETS_FIXTURE` | env | retire-dead | `unset` | 0 | 8 | 0 | 0 |
 | `GHC_JVM_REAL_COMPILER` | env | keep-user | `DEFAULT_COMPILER` | 3 | 3 | 0 | 0 |
-| `GHC_JVM_RESIDENT_WORKER` | env | keep-diagnostic | `unset` | 11 | 13 | 2 | 0 |
+| `GHC_JVM_RESIDENT_WORKER` | env | keep-diagnostic | `unset` | 11 | 14 | 2 | 0 |
+| `GHC_JVM_RESIDENT_WORKER_SOCK` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_JVM_RTS_CLASSES_DIR` | env | keep-diagnostic | `unset` | 2 | 0 | 0 | 0 |
 | `GHC_JVM_RUNNER_HEAP` | env | keep-diagnostic | `unset` | 16 | 33 | 1 | 1 |
 | `GHC_JVM_SCHED_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
@@ -408,7 +409,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.codegen.unboxedPrimThunk` | sysprop | retire-commit-default | `false` | 3 | 5 | 7 | 3 |
 | `ghcjvm.codegen.wideConSubclasses` | sysprop | retire-dead | `unset` | 0 | 1 | 1 | 0 |
 | `ghcjvm.codegen.wideFlatThunk` | sysprop | retire-commit-default | `unset` | 1 | 3 | 2 | 1 |
-| `ghcjvm.compiler` | sysprop | retire-dead | `unset` | 0 | 7 | 0 | 0 |
+| `ghcjvm.compiler` | sysprop | retire-dead | `unset` | 0 | 8 | 0 | 0 |
 | `ghcjvm.driver.inProcessBuildJvm` | sysprop | retire-commit-default | `false` | 3 | 7 | 4 | 3 |
 | `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `unset` | 28 | 590 | 460 | 28 |
 | `ghcjvm.ffi.allowJavaFfi` | sysprop | retire-dead | `unset` | 0 | 6 | 5 | 0 |
@@ -449,7 +450,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.reexec.granted` | sysprop | retire-dead | `unset` | 0 | 5 | 5 | 0 |
 | `ghcjvm.reexec.xrs` | sysprop | keep-user | `unset` | 5 | 47 | 63 | 3 |
 | `ghcjvm.regionEscape` | sysprop | retire-commit-default | `true` | 1 | 35 | 29 | 1 |
-| `ghcjvm.rts` | sysprop | retire-dead | `unset` | 0 | 5 | 0 | 0 |
+| `ghcjvm.rts` | sysprop | retire-dead | `unset` | 0 | 6 | 0 | 0 |
 | `ghcjvm.rts.counters` | sysprop | keep-diagnostic | `unset` | 2 | 75 | 74 | 2 |
 | `ghcjvm.rts.directThunkForce` | sysprop | retire-commit-default | `true` | 4 | 14 | 13 | 4 |
 | `ghcjvm.rts.fastRuntime` | sysprop | retire-commit-default | `false` | 0 | 76 | 75 | 0 |

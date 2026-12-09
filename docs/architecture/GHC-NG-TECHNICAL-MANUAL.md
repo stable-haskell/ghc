@@ -330,11 +330,11 @@ All optimization passes are strictly general-purpose algebraic rewrites — zero
 
 | Metric (Same-Source `.hs` Benchmarks) | Pre-Wave-1 Baseline | Latest Measured Wave |
 |---|---|---|
-| Snapshot ID | `2026-11-09-pre-wave1` | `2026-12-06-post-8468f4175-s66` |
-| Paired Tier 1-3 Cells | 33 | 36 |
-| Temurin 25 Warm Geomean (vs Stock Native) | 67.89x | **1.42x** |
-| Temurin 25 Tier 1 / Tier 2 / Tier 3 Warm | 32.85x / 68.94x / 144.79x | **0.79x** / 1.58x / 2.17x |
-| GraalVM 25 Warm Geomean (Tier 1-3) | not measured | **2.19x** |
+| Snapshot ID | `2026-11-09-pre-wave1` | `linux9-stratified-2026-12-09T10:49:05.295311+00:00-9e9f95d6ca9f41c0` |
+| Paired Tier 1-3 Cells | 33 | 78 |
+| Temurin 25 Warm Geomean (vs Stock Native) | 67.89x | **n/a** |
+| Temurin 25 Tier 1 / Tier 2 / Tier 3 Warm | 32.85x / 68.94x / 144.79x | **n/a** / n/a / n/a |
+| GraalVM 25 Warm Geomean (Tier 1-3) | not measured | **n/a** |
 | Upstream NoFib Norm Geomean (Temurin / GraalVM) | baseline fast only | n/a (0/0) / n/a (0/0) |
 
 [^ch05-1]: Resumable IR architecture, codec, linter, and pipe driver: `docs/architecture/RESUMABLE-ROUNDTRIPPABLE-IRS.md`, `native-hs/mstg/MstgCodec.hs`, `native-hs/mstg/MstgLint.hs`, `native-hs/mstg/ResumableIrPipeMain.hs`.
@@ -397,7 +397,7 @@ All native C/C++ libraries (`zlib`, `gmp`, `libffi`, `sqlite`, and `cardano-node
 | **Haskell Stack** | Heap-allocated `StgTSO` stack (`Sp`) | Explicit `Fiber` stack + bounded `$jvmDirect` (`1024`) & per-kind `Fiber` bounds (`24/256/640`) |
 | **Concurrency** | M:N green threads (`Capability` + `StgTSO`) | M:N RTS `Fiber`s on `Capability`s (zero `Thread.interrupt` semantics) |
 | **Native Interop** | Direct C ABI / `libffi` | Standard JDK 25 FFM (`Linker`/`MemorySegment`) + pinned Nix-flake libraries |
-| **JIT Tier Comparison** | Ahead-of-time NCG (`-fasm`) / LLVM | **Temurin 25 (HotSpot C2):** `1.42x` Tier 1–3 warm geomean (`0.79x` Tier 1), `n/a` NoFib norm (0/0); **GraalVM 25:** `2.19x` Tier 1–3 warm geomean, `n/a` NoFib norm (0/0) (snapshot `2026-12-06-post-8468f4175-s66`, host `aarch64-darwin-3`, `docs/reports/perf-history.json`) |
+| **JIT Tier Comparison** | Ahead-of-time NCG (`-fasm`) / LLVM | **Temurin 25 (HotSpot C2):** `n/a` Tier 1–3 warm geomean (`n/a` Tier 1), `n/a` NoFib norm (0/0); **GraalVM 25:** `n/a` Tier 1–3 warm geomean, `n/a` NoFib norm (0/0) (snapshot `linux9-stratified-2026-12-09T10:49:05.295311+00:00-9e9f95d6ca9f41c0`, host `linux-9`, `docs/reports/perf-history.json`) |
 
 [^ch06-1]: Pure-Haskell & JDK 25 bytecode emitters: `native-hs/codegen/ClassFileWriter.hs`, `native-hs/codegen/ExecutableJarAssembler.hs`, `jvm/compiler/src/ghcjvm/compiler/Codegen.java`, `jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java`.
 [^ch06-2]: Explicit `Fiber` stack, dispatcher ABI, and direct-call bounds (ADR-0002, ADR-0012): `jvm/rts/src/ghcjvm/rts/Fiber.java`, `jvm/rts/src/ghcjvm/rts/JvmDirectSupport.java`, `jvm/rts/src/ghcjvm/rts/Dispatcher.java`, `jvm/rts/src/ghcjvm/rts/Capability.java`, `jvm/rts/src/ghcjvm/rts/ContinuationCapture.java`, `docs/adr/0002-explicit-semantic-stack.md`, `docs/adr/0012-dispatcher-execution-abi.md`.
@@ -561,7 +561,7 @@ Every head-to-head `(target / native)` ratio ingested into the [performance hist
 - **Mandatory `+`/`-`/Regression test triad:** Every discovered defect ships in the same commit with (1) an exact failing-first regression reproducer, (2) positive valid boundary and real-corpus cases, and (3) negative malformed/adversarial refusal cases proving fail-closed behavior.
 - **Flag-sprawl governance:** Every compiler flag, environment variable, and JVM system property is audited in the [flag-sprawl registry](docs/reports/flag-sprawl-registry.json)[^ch09-3] so superseded experimental switches are retired rather than accumulated:
 
-- **Flag-Sprawl Registry (`docs/reports/flag-sprawl-registry.json`):** `393` audited switches — `47` keep-user, `78` keep-diagnostic, `40` retire-commit-default, `228` retire-dead.
+- **Flag-Sprawl Registry (`docs/reports/flag-sprawl-registry.json`):** `427` audited switches — `47` keep-user, `100` keep-diagnostic, `40` retire-commit-default, `240` retire-dead.
 
 - **Cross-dashboard consistency gate:** Automated HTML/JSON and external `node --check` JS validation gates verify JSON receipts, template hygiene, canonical variant ordering, and cross-panel mathematical consistency across all cockpit dashboards.[^ch09-4]
 
@@ -575,15 +575,16 @@ Every head-to-head `(target / native)` ratio ingested into the [performance hist
 
 The live status summary below is generated directly from [project tracks](docs/reports/project-tracks.json)[^ch09-5]:
 
-**28 Total Tracks** (ACTIVE: 6, DONE: 19, ISOLATED: 1, PROD CUTOVER: 1, QUALIFYING: 1). Open / Non-`DONE` Tracks:
+**28 Total Tracks** (ACTIVE: 7, DONE: 18, ISOLATED: 1, PROD CUTOVER: 1, QUALIFYING: 1). Open / Non-`DONE` Tracks:
 
 | Track ID | Title | Status | Engine % | Prod % |
 |---|---|---|---|---|
+| `qual-consolidation` | native-hs/* Island Consolidation and Flag-Sprawl Retirement | `ACTIVE` | 100% | 100% |
 | `perf-parity-100pct` | Full-Coverage Performance Parity (<2.0x / ~1.0x across Suite-37, NoFib-118, Cold/AOT & Multi-Backend) | `ACTIVE` | 80% | 52% |
 | `testsuite-pixel` | Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | `QUALIFYING` | 99% | 60% |
 | `mstg-multibackend` | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | `PROD CUTOVER` | 99% | 82% |
 | `stackage-conformance` | Stackage 9.14 Snapshot Build and Differential test-suite Campaign | `ACTIVE` | 99% | 25% |
-| `flagship-apps` | Full Upstream Flagship Applications (alex, happy, hscolour, ShellCheck, cabal-install, pandoc, ghcup, simplex-chat, cardano-node) | `ACTIVE` | 85% | 10% |
+| `flagship-apps` | Full Upstream Flagship Applications (alex, happy, hscolour, pandoc, postgrest, xmonad, aura, agda, cardano-node) | `ACTIVE` | 85% | 10% |
 | `release-distribution` | Release & High-Fidelity Multi-Platform Distribution (.deb/APT, .rpm/DNF, ghcup, Prebuilts, flake.nix static+source, curl|sh, Windows/macOS, OCI) | `ACTIVE` | 85% | 55% |
 | `dependent-haskell` | Dependent Haskell (Isolated Add-On Branch) | `ISOLATED` | 90% | 90% |
 | `closed-loop-remediation` | Closed-Loop P2/P3 Perf & Testsuite Remediation + Deep RTS Stress Suite | `ACTIVE` | 70% | 60% |

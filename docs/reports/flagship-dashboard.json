@@ -50,6 +50,9 @@
             "timed_out": false
           },
           "label": "Stock GHC 9.14",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 11.109,
@@ -92,6 +95,9 @@
             "timed_out": false
           },
           "label": "Stock Stable GHC",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 10.578,
@@ -134,6 +140,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (NCG)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 9.188,
@@ -176,6 +185,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (LLVM)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 3.438,
@@ -218,6 +230,9 @@
             "timed_out": false
           },
           "label": "Temurin (.jar)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for cabal-install / temurin-jar: toolchain unavailable on this host: /usr/bin/java -version exited 1; no build telemetry recorded yet.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -251,6 +266,9 @@
             "timed_out": false
           },
           "label": "Temurin (NCG)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 45.172,
@@ -293,6 +311,9 @@
             "timed_out": false
           },
           "label": "Temurin (LLVM)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 7.0,
           "peak_rss_mb": 45.188,
@@ -335,6 +356,9 @@
             "timed_out": false
           },
           "label": "GraalVM (.jar)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for cabal-install / graal-jar: toolchain unavailable on this host: /usr/bin/java -version exited 1; no build telemetry recorded yet.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -365,6 +389,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (WasmGC)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for this target.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -395,6 +422,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (CLR .NET 10)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for this target.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -469,6 +499,9 @@
             "timed_out": false
           },
           "label": "Stock GHC 9.14",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 11.109,
@@ -511,6 +544,9 @@
             "timed_out": false
           },
           "label": "Stock Stable GHC",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 10.578,
@@ -553,6 +589,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (NCG)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 9.188,
@@ -595,6 +634,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (LLVM)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 3.438,
@@ -637,6 +679,9 @@
             "timed_out": false
           },
           "label": "Temurin (.jar)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for ghcup / temurin-jar: toolchain unavailable on this host: /usr/bin/java -version exited 1; no build telemetry recorded yet.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -670,6 +715,9 @@
             "timed_out": false
           },
           "label": "Temurin (NCG)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 45.172,
@@ -712,6 +760,9 @@
             "timed_out": false
           },
           "label": "Temurin (LLVM)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 7.0,
           "peak_rss_mb": 45.188,
@@ -754,6 +805,9 @@
             "timed_out": false
           },
           "label": "GraalVM (.jar)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for ghcup / graal-jar: toolchain unavailable on this host: /usr/bin/java -version exited 1; no build telemetry recorded yet.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -784,6 +838,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (WasmGC)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for this target.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -814,6 +871,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (CLR .NET 10)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for this target.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -888,6 +948,9 @@
             "timed_out": false
           },
           "label": "Stock GHC 9.14",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 11.109,
@@ -930,6 +993,9 @@
             "timed_out": false
           },
           "label": "Stock Stable GHC",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 10.578,
@@ -972,6 +1038,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (NCG)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 9.188,
@@ -1014,6 +1083,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (LLVM)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 3.438,
@@ -1056,6 +1128,9 @@
             "timed_out": false
           },
           "label": "Temurin (.jar)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for pandoc / temurin-jar: toolchain unavailable on this host: /usr/bin/java -version exited 1; no build telemetry recorded yet.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -1089,6 +1164,9 @@
             "timed_out": false
           },
           "label": "Temurin (NCG)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 45.172,
@@ -1131,6 +1209,9 @@
             "timed_out": false
           },
           "label": "Temurin (LLVM)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 7.0,
           "peak_rss_mb": 45.188,
@@ -1173,6 +1254,9 @@
             "timed_out": false
           },
           "label": "GraalVM (.jar)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for pandoc / graal-jar: toolchain unavailable on this host: /usr/bin/java -version exited 1; no build telemetry recorded yet.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -1203,6 +1287,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (WasmGC)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for this target.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -1233,6 +1320,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (CLR .NET 10)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for this target.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -1297,6 +1387,9 @@
             "timed_out": false
           },
           "label": "Stock GHC 9.14",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 11.109,
@@ -1339,6 +1432,9 @@
             "timed_out": false
           },
           "label": "Stock Stable GHC",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 10.578,
@@ -1381,6 +1477,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (NCG)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 9.188,
@@ -1423,6 +1522,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (LLVM)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 3.438,
@@ -1465,6 +1567,9 @@
             "timed_out": false
           },
           "label": "Temurin (.jar)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for simplex-chat / temurin-jar: toolchain unavailable on this host: /usr/bin/java -version exited 1; no build telemetry recorded yet.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -1498,6 +1603,9 @@
             "timed_out": false
           },
           "label": "Temurin (NCG)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 45.172,
@@ -1540,6 +1648,9 @@
             "timed_out": false
           },
           "label": "Temurin (LLVM)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 7.0,
           "peak_rss_mb": 45.188,
@@ -1582,6 +1693,9 @@
             "timed_out": false
           },
           "label": "GraalVM (.jar)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for simplex-chat / graal-jar: toolchain unavailable on this host: /usr/bin/java -version exited 1; no build telemetry recorded yet.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -1612,6 +1726,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (WasmGC)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for this target.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -1642,6 +1759,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (CLR .NET 10)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for this target.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -1706,6 +1826,9 @@
             "timed_out": false
           },
           "label": "Stock GHC 9.14",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 11.109,
@@ -1748,6 +1871,9 @@
             "timed_out": false
           },
           "label": "Stock Stable GHC",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 10.578,
@@ -1790,6 +1916,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (NCG)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 9.188,
@@ -1832,6 +1961,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (LLVM)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 3.438,
@@ -1874,6 +2006,9 @@
             "timed_out": false
           },
           "label": "Temurin (.jar)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for cardano-node / temurin-jar: toolchain unavailable on this host: /usr/bin/java -version exited 1; no build telemetry recorded yet.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -1907,6 +2042,9 @@
             "timed_out": false
           },
           "label": "Temurin (NCG)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 45.172,
@@ -1949,6 +2087,9 @@
             "timed_out": false
           },
           "label": "Temurin (LLVM)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 7.0,
           "peak_rss_mb": 45.188,
@@ -1991,6 +2132,9 @@
             "timed_out": false
           },
           "label": "GraalVM (.jar)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for cardano-node / graal-jar: toolchain unavailable on this host: /usr/bin/java -version exited 1; no build telemetry recorded yet.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -2021,6 +2165,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (WasmGC)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for this target.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -2051,6 +2198,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (CLR .NET 10)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for this target.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -2115,6 +2265,9 @@
             "timed_out": false
           },
           "label": "Stock GHC 9.14",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 11.109,
@@ -2157,6 +2310,9 @@
             "timed_out": false
           },
           "label": "Stock Stable GHC",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 10.578,
@@ -2199,6 +2355,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (NCG)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 9.188,
@@ -2241,6 +2400,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (LLVM)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 3.438,
@@ -2283,6 +2445,9 @@
             "timed_out": false
           },
           "label": "Temurin (.jar)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for alex / temurin-jar: toolchain unavailable on this host: /usr/bin/java -version exited 1; no build telemetry recorded yet.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -2316,6 +2481,9 @@
             "timed_out": false
           },
           "label": "Temurin (NCG)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 45.172,
@@ -2358,6 +2526,9 @@
             "timed_out": false
           },
           "label": "Temurin (LLVM)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 7.0,
           "peak_rss_mb": 45.188,
@@ -2400,6 +2571,9 @@
             "timed_out": false
           },
           "label": "GraalVM (.jar)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for alex / graal-jar: toolchain unavailable on this host: /usr/bin/java -version exited 1; no build telemetry recorded yet.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -2430,6 +2604,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (WasmGC)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for this target.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -2460,6 +2637,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (CLR .NET 10)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for this target.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -2524,6 +2704,9 @@
             "timed_out": false
           },
           "label": "Stock GHC 9.14",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 11.109,
@@ -2566,6 +2749,9 @@
             "timed_out": false
           },
           "label": "Stock Stable GHC",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 10.578,
@@ -2608,6 +2794,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (NCG)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 9.188,
@@ -2650,6 +2839,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (LLVM)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 3.438,
@@ -2692,6 +2884,9 @@
             "timed_out": false
           },
           "label": "Temurin (.jar)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for happy / temurin-jar: toolchain unavailable on this host: /usr/bin/java -version exited 1; no build telemetry recorded yet.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -2725,6 +2920,9 @@
             "timed_out": false
           },
           "label": "Temurin (NCG)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 45.172,
@@ -2767,6 +2965,9 @@
             "timed_out": false
           },
           "label": "Temurin (LLVM)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 7.0,
           "peak_rss_mb": 45.188,
@@ -2809,6 +3010,9 @@
             "timed_out": false
           },
           "label": "GraalVM (.jar)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for happy / graal-jar: toolchain unavailable on this host: /usr/bin/java -version exited 1; no build telemetry recorded yet.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -2839,6 +3043,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (WasmGC)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for this target.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -2869,6 +3076,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (CLR .NET 10)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for this target.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -2933,6 +3143,9 @@
             "timed_out": false
           },
           "label": "Stock GHC 9.14",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 11.109,
@@ -2975,6 +3188,9 @@
             "timed_out": false
           },
           "label": "Stock Stable GHC",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 10.578,
@@ -3017,6 +3233,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (NCG)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 9.188,
@@ -3059,6 +3278,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (LLVM)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 3.438,
@@ -3101,6 +3323,9 @@
             "timed_out": false
           },
           "label": "Temurin (.jar)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for hscolour / temurin-jar: toolchain unavailable on this host: /usr/bin/java -version exited 1; no build telemetry recorded yet.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -3134,6 +3359,9 @@
             "timed_out": false
           },
           "label": "Temurin (NCG)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 45.172,
@@ -3176,6 +3404,9 @@
             "timed_out": false
           },
           "label": "Temurin (LLVM)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 7.0,
           "peak_rss_mb": 45.188,
@@ -3218,6 +3449,9 @@
             "timed_out": false
           },
           "label": "GraalVM (.jar)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for hscolour / graal-jar: toolchain unavailable on this host: /usr/bin/java -version exited 1; no build telemetry recorded yet.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -3248,6 +3482,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (WasmGC)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for this target.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -3278,6 +3515,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (CLR .NET 10)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for this target.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -3342,6 +3582,9 @@
             "timed_out": false
           },
           "label": "Stock GHC 9.14",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 11.109,
@@ -3384,6 +3627,9 @@
             "timed_out": false
           },
           "label": "Stock Stable GHC",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 10.578,
@@ -3426,6 +3672,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (NCG)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 9.188,
@@ -3468,6 +3717,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (LLVM)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 3.438,
@@ -3510,6 +3762,9 @@
             "timed_out": false
           },
           "label": "Temurin (.jar)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for ShellCheck / temurin-jar: toolchain unavailable on this host: /usr/bin/java -version exited 1; no build telemetry recorded yet.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -3543,6 +3798,9 @@
             "timed_out": false
           },
           "label": "Temurin (NCG)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 0.0,
           "peak_rss_mb": 45.172,
@@ -3585,6 +3843,9 @@
             "timed_out": false
           },
           "label": "Temurin (LLVM)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
           "peak_cpu_pct": 7.0,
           "peak_rss_mb": 45.188,
@@ -3627,6 +3888,9 @@
             "timed_out": false
           },
           "label": "GraalVM (.jar)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for ShellCheck / graal-jar: toolchain unavailable on this host: /usr/bin/java -version exited 1; no build telemetry recorded yet.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -3657,6 +3921,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (WasmGC)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for this target.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -3687,6 +3954,9 @@
             "timed_out": false
           },
           "label": "ghc-ng (CLR .NET 10)",
+          "live_badge": "",
+          "live_badge_class": "slate",
+          "live_refused": false,
           "note": "No build telemetry recorded yet for this target.",
           "peak_cpu_pct": null,
           "peak_rss_mb": null,
@@ -3712,7 +3982,22 @@
       "version": "0.11.0"
     }
   ],
-  "generated_utc": "2026-12-09 05:04 UTC",
+  "generated_utc": "2026-12-09 11:35 UTC",
+  "live_wave1": {
+    "freshness": {
+      "age_seconds": null,
+      "badge": "UNKNOWN AGE",
+      "stale": false,
+      "timestamp": null,
+      "warning": "UNKNOWN AGE: live receipt carries no timestamp"
+    },
+    "present": true,
+    "receipt_problems": [],
+    "refusals": [],
+    "rows": [],
+    "rows_accepted": 0,
+    "rows_refused": 0
+  },
   "schema_version": 2,
   "source": {
     "file": "docs/reports/flagship-apps-status.json"

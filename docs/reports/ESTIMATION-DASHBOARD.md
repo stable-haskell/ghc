@@ -1,6 +1,6 @@
 # Estimation Model and Loss Over Time
 
-Generated 2026-12-08 17:10 UTC; walk-forward, zero lookahead.
+Generated 2026-12-09 11:35 UTC; walk-forward, zero lookahead.
 
 - Samples: 276 (2026-11-27 to 2026-12-08)
 - MAE raw vs calibrated: 25.6m vs 21.0m (18.0% delta)

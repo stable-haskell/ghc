@@ -157,6 +157,34 @@ class RegressionTests(unittest.TestCase):
         self.assertIsNone(verdict, reason)
         self.assertIn("stdout", reason)
 
+    def test_failed_cell_with_null_ratio_does_not_block_paired_ingest(
+            self) -> None:
+        """Regression: emitted error cells carry ratio=None and still allow paired cells."""
+        err_cell = _gap("fib", "ghc-ng-llvm", SHA_A)
+        err_cell["status"] = "target-execute-failed"
+        err_cell["note"] = "llvm-targets missing on host"
+        receipt = _receipt([_paired("fib", "stock", SHA_A), err_cell])
+        verdict, reason = ingestor.verify_receipt(receipt)
+        self.assertIsNotNone(verdict, reason)
+        self.assertEqual(verdict["verdict_counts"]["ok"], 1)
+        self.assertEqual(verdict["verdict_counts"]["compile_error"], 1)
+
+    def test_multi_workload_argv_variants_distinct_and_duplicate_refused(
+            self) -> None:
+        """Regression: distinct --variant=<w> argv workloads ingest cleanly; duplicates refuse."""
+        c1 = _paired("higher-order-pap", "stock", SHA_A, 1.2, 1.2)
+        c1["argv"] = ["--warmup=1", "--items=50000", "--variant=opaque-pap"]
+        c2 = _paired("higher-order-pap", "stock", SHA_A, 0.35, 0.32)
+        c2["argv"] = ["--warmup=1", "--items=50000", "--variant=fusion"]
+        verdict, reason = ingestor.verify_receipt(_receipt([c1, c2]))
+        self.assertIsNotNone(verdict, reason)
+        assert verdict is not None
+        self.assertEqual(len(verdict["ok_cells"]), 2)
+        dup_verdict, dup_reason = ingestor.verify_receipt(
+            _receipt([c1, dict(c1)]))
+        self.assertIsNone(dup_verdict, dup_reason)
+        self.assertIn("duplicates", dup_reason)
+
     def test_matching_stdout_digests_still_pair(self) -> None:
         """Regression guard: agreeing digests keep a valid cell green."""
         digest = hashlib.sha256(b"fib 7\n").hexdigest()

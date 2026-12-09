@@ -1,8 +1,9 @@
 # STACKAGE-DASHBOARD — L0 71-package, 10-variant build & telemetry status (L1: 300 · L2: 1k · L3: 3.5k+ full)
 
-Generated 2026-12-05 07:11 UTC; sources `docs/reports/stackage-matrix-runs.json` + `docs/reports/stackage-914-conformance.json`.
+Generated 2026-12-09 11:35 UTC; sources `docs/reports/stackage-matrix-runs.json` + `docs/reports/stackage-914-conformance.json`.
 
 Canonical variants (from `scripts/compiler_variants.py`, `VARIANT_ORDER`; all in principle cross-compilers): stock (Stock); stock-stable-ghc (Stable GHC); ghc-ng-ncg (ghc-ng NCG); ghc-ng-llvm (ghc-ng LLVM); temurin-jar (Temurin .jar); temurin-ncg (Temurin NCG); temurin-llvm (Temurin LLVM); graal-jar (Graal .jar); ghc-ng-wasmgc (WasmGC); ghc-ng-clr (CLR .NET 10) (`stock` is the ground-truth oracle column).
+
 
 Packages: 71; cells executed: 142/710 (568 pending, 0 blocked, 0 missing-sdist).
 

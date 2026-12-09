@@ -72,6 +72,24 @@ _SHA256_HEX_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 _RATIO_TOLERANCE = 1e-6
 
 
+def _cell_workload_tag(cell: dict) -> str | None:
+    """Return benchmark sub-workload (e.g. ``--variant=opaque-pap``) if present."""
+    for field in ("workload", "case"):
+        val = cell.get(field)
+        if isinstance(val, str) and val:
+            return val
+    argv = cell.get("argv")
+    if isinstance(argv, list):
+        for i, arg in enumerate(argv):
+            if not isinstance(arg, str):
+                continue
+            if arg.startswith("--variant=") and len(arg) > len("--variant="):
+                return arg.split("=", 1)[1]
+            if arg == "--variant" and i + 1 < len(argv) and isinstance(argv[i + 1], str) and argv[i + 1]:
+                return argv[i + 1]
+    return None
+
+
 def _refuse(reason: str) -> tuple[None, str]:
     return None, f"INV-TEST-004: {reason}"
 
@@ -202,7 +220,9 @@ def verify_receipt(receipt: object) -> tuple[dict | None, str]:
         if tier not in runner.STRATIFIED_TIERS:
             return _refuse(
                 f"{where} names unknown tier {tier!r}; refusing ingest")
-        key = f"{benchmark}:{tier}:{variant}"
+        workload_tag = _cell_workload_tag(cell)
+        key = (f"{benchmark}:{workload_tag}:{tier}:{variant}"
+               if workload_tag else f"{benchmark}:{tier}:{variant}")
         if key in seen:
             return _refuse(
                 f"{where} duplicates stratified cell {key!r}; "
@@ -214,6 +234,7 @@ def verify_receipt(receipt: object) -> tuple[dict | None, str]:
             "tier": tier,
             "variant": variant,
             "verdict": verdict,
+            "cell_key": key,
         }
         if verdict == cmb.VERDICT_OK:
             problem = _check_paired_cell(cell, f"{where} ({key})")
@@ -237,7 +258,7 @@ def verify_receipt(receipt: object) -> tuple[dict | None, str]:
                 "canonical_source_sha256"]
             entry["note"] = str(cell.get("note", ""))
         else:
-            if "ratio_target_over_native" in cell:
+            if cell.get("ratio_target_over_native") is not None:
                 return _refuse(
                     f"{where} ({key}): status {status!r} carries a "
                     "ratio without pairing; refusing ingest")
@@ -299,7 +320,9 @@ def build_snapshot(receipt: dict, verdict: dict) -> dict:
     snapshot_id = f"linux9-stratified-{stamp}-{digest}"
     history_cells: dict = {}
     for cell in ok_cells:
-        key = f"{cell['benchmark']}:{cell['tier']}:{cell['variant']}"
+        key = cell.get("cell_key") or (
+            f"{cell['benchmark']}:{cell['tier']}:{cell['variant']}"
+        )
         history_cells[key] = {
             "benchmark": cell["benchmark"],
             "tier": cell["tier"],
