@@ -49,6 +49,13 @@ resolves toolchains/tarballs/pins and prints the execution plan as
 JSON to stdout without building (a cross-host plan is allowed there;
 the plan records whether it could execute here).
 
+``--variant`` (repeatable, comma-separated) restricts the matrix to
+canonical ``compiler_variants.py`` keys; ``--variant wave1`` selects
+the Wave 1 flagship matrix (``alex``/``happy``/``hscolour`` across
+``stock``/``ghc-ng-ncg``/``ghc-ng-llvm``/``temurin-jar``). Omitted,
+every variant in ``VARIANTS`` is built. ``stock``/``stock-stable-ghc``
+pins and commands are unchanged by selection.
+
 The Nix store root honors ``NIX_STORE_DIR`` (default ``/nix/store``)
 so Linux-9 discovery never depends on hardcoded macOS paths.
 ``hscolour`` is a pinned offline source (``hscolour-1.25`` in
@@ -90,9 +97,33 @@ DEFAULT_RECEIPT = ROOT / "docs" / "reports" / "flagship-tools-real-receipt.json"
 PINS_FILE = ROOT / "nix" / "hackage-tarballs.nix"
 ORACLE_MANIFEST = ROOT / "artifacts" / "native-ghc" / "manifest.json"
 
-#: Variants in scope for this P1 slice (canonical keys from
-#: ``scripts/compiler_variants.py``).
-VARIANTS = ("stock", "stock-stable-ghc", "temurin-jar")
+#: Variants in scope for this slice (canonical keys from
+#: ``scripts/compiler_variants.py``). ``stock``/``stock-stable-ghc``
+#: pins are unchanged; ``ghc-ng-ncg``/``ghc-ng-llvm`` resolve the
+#: pinned ``ghc-ng`` store compiler with an explicit backend flag
+#: (``-fasm``/``-fllvm``), and ``temurin-jar`` stays honestly
+#: ``BLOCKED_JVM_COMPILER`` (no JVM-hosted 9.14 artifact in store).
+VARIANTS = ("stock", "stock-stable-ghc", "ghc-ng-ncg", "ghc-ng-llvm",
+            "temurin-jar")
+
+#: Wave 1 flagship matrix (w257-12): tools ``alex``/``happy``/
+#: ``hscolour`` across ``stock``/``ghc-ng-ncg``/``ghc-ng-llvm``/
+#: ``temurin-jar``. Select it with ``--variant wave1`` (alias) or the
+#: explicit four-key spelling; ``--variant`` omitted keeps every
+#: variant in ``VARIANTS`` (``stock-stable-ghc`` included).
+WAVE1_TOOLS = ("alex", "happy", "hscolour")
+WAVE1_VARIANTS = ("stock", "ghc-ng-ncg", "ghc-ng-llvm", "temurin-jar")
+
+#: Native roles built with a real store ``ghc --make`` per variant.
+NATIVE_ROLES = ("stock", "stock-stable-ghc", "ghc-ng-ncg", "ghc-ng-llvm")
+
+#: Explicit backend flags for the ``ghc-ng`` variants. ``stock`` and
+#: ``stock-stable-ghc`` keep their byte-identical historical commands
+#: (no extra flags), so oracle pins are never weakened.
+_VARIANT_BACKEND_ARGV: dict[str, tuple[str, ...]] = {
+    "ghc-ng-ncg": ("-fasm",),
+    "ghc-ng-llvm": ("-fllvm",),
+}
 
 #: Tools in scope with the flagship-pinned versions.
 TOOLS = (
@@ -384,11 +415,73 @@ def _store_tarball_fallback(name: str) -> Path | None:
     return Path(cands[0]) if cands else None
 
 
+#: Store globs (hash-agnostic, ``INV-FFI-004``) probed for the
+#: pinned ``ghc-ng`` compiler backing ``ghc-ng-ncg``/``ghc-ng-llvm``.
+_GHC_NG_GLOBS = ("/*-ghc-ng-*/bin/ghc", "/*-stable-ghc-ng-*/bin/ghc",
+                 "/*-ghc-9.14*-ng-*/bin/ghc")
+
+
+def _resolve_ghc_ng(role: str) -> Path:
+    """First executable ``ghc-ng`` store binary for ``role``.
+
+    Hash-agnostic globs only (never a hardcoded store hash); no
+    candidate fails closed with a ``variant-toolchain-unavailable``
+    ``SystemExit`` the caller records as honest ``BLOCKED_COMPILER``.
+    """
+    cands: list[str] = []
+    for pat in _GHC_NG_GLOBS:
+        cands.extend(
+            p for p in _store_glob(f"/nix/store{pat}")
+            if Path(p).is_file() and os.access(p, os.X_OK))
+    if not cands:
+        raise SystemExit(
+            f"error: no {role} compiler in {_store_root()} "
+            "(variant-toolchain-unavailable)")
+    return Path(sorted(cands)[0])
+
+
+def _parse_variant_selection(raw: list[str] | None) -> tuple[str, ...]:
+    """Resolve ``--variant`` flags to canonical variant keys.
+
+    ``None``/empty keeps every variant in ``VARIANTS`` (historical
+    default, ``stock-stable-ghc`` included). Flags are repeatable and
+    comma-separated; ``wave1`` is the Wave 1 matrix alias
+    (``stock,ghc-ng-ncg,ghc-ng-llvm,temurin-jar``). Unknown keys fail
+    closed with ``SystemExit`` (CLI maps to exit 2). Duplicates are
+    dropped, order preserved.
+    """
+    if not raw:
+        return VARIANTS
+    wanted: list[str] = []
+    for item in raw:
+        for part in item.split(","):
+            key = part.strip()
+            if not key:
+                continue
+            if key == "wave1":
+                for wave_key in WAVE1_VARIANTS:
+                    if wave_key not in wanted:
+                        wanted.append(wave_key)
+                continue
+            if key not in VARIANT_BY_KEY:
+                raise SystemExit(
+                    f"error: unknown --variant: {key} "
+                    f"(expected one of: {', '.join(VARIANT_BY_KEY)}, "
+                    "or wave1)")
+            if key not in wanted:
+                wanted.append(key)
+    if not wanted:
+        raise SystemExit("error: --variant given with no variant keys")
+    return tuple(wanted)
+
+
 def _resolve_compiler(role: str, override: str | None) -> tuple[Path, str]:
     """Resolve a pinned native compiler; fail closed off-store.
 
     ``stock`` is the nixpkgs GHC 9.14.1 store build; ``stock-stable-ghc``
-    is the canonical oracle bound in ``artifacts/native-ghc/manifest.json``.
+    is the canonical oracle bound in ``artifacts/native-ghc/manifest.json``;
+    ``ghc-ng-ncg``/``ghc-ng-llvm`` resolve the pinned ``ghc-ng`` store
+    build (backend flags are applied by the build recipes, not here).
     """
     if override:
         ghc = _refuse_unless_store(override, what=f"{role} compiler")
@@ -403,6 +496,8 @@ def _resolve_compiler(role: str, override: str | None) -> tuple[Path, str]:
             raise SystemExit(
                 f"error: no stock ghc-9.14.1 in {_store_root()}")
         ghc = Path(cands[0])
+    elif role in ("ghc-ng-ncg", "ghc-ng-llvm"):
+        ghc = _resolve_ghc_ng(role)
     else:
         raise SystemExit(f"error: unknown compiler role: {role}")
     _refuse_unless_store(str(ghc), what=f"{role} compiler")
@@ -511,7 +606,8 @@ def _check_system_libs(libs: list[str]) -> list[str]:
 
 
 def _build_alex(src: Path, ghc: Path, out_bin: Path,
-                autogen: Path) -> dict:
+                autogen: Path,
+                backend_argv: tuple[str, ...] = ()) -> dict:
     """Compile the real upstream alex executable with ``ghc --make``."""
     _write_paths_module(autogen / "Paths_alex.hs", "Paths_alex",
                         (3, 5, 4, 0), src / "data")
@@ -523,6 +619,7 @@ def _build_alex(src: Path, ghc: Path, out_bin: Path,
     # for ``Main.hs``) would break modules that upstream builds
     # without it.
     argv = [str(ghc), "--make", "-O1", "-rtsopts",
+            *backend_argv,
             f"-i{src / 'src'}", f"-i{autogen}",
             "-XHaskell2010",
             "-XDeriveFunctor", "-XPatternSynonyms",
@@ -572,7 +669,8 @@ def _resolve_unlit(ghc: Path) -> tuple[list[str], dict | None]:
 
 
 def _build_happy(src: Path, lib_src: Path, ghc: Path, out_bin: Path,
-                 autogen: Path) -> dict:
+                 autogen: Path,
+                 backend_argv: tuple[str, ...] = ()) -> dict:
     """Compile the real upstream happy executable with ``ghc --make``."""
     _write_paths_module(autogen / "Paths_happy.hs", "Paths_happy",
                         (2, 1, 7), None)
@@ -589,6 +687,7 @@ def _build_happy(src: Path, lib_src: Path, ghc: Path, out_bin: Path,
     # the same reason (see Note [Cabal extension semantics] above).
     unlit_argv, unlit_prov = _resolve_unlit(ghc)
     argv = [str(ghc), "--make", "-O1", "-rtsopts", *incs,
+            *backend_argv,
             f"-i{autogen}", *unlit_argv,
             "-XHaskell98", "-XCPP", "-XMagicHash", "-XFlexibleContexts",
             "-XNamedFieldPuns", "-XPatternGuards",
@@ -700,7 +799,8 @@ def _cabal_exe_info(top: Path) -> tuple[str, str, str]:
 
 
 def _build_hscolour(src: Path, ghc: Path, out_bin: Path,
-                    autogen: Path) -> dict:
+                    autogen: Path,
+                    backend_argv: tuple[str, ...] = ()) -> dict:
     """Compile the real upstream hscolour executable with ``ghc --make``.
 
     Entry point and language come from the sdist's own ``.cabal``
@@ -709,7 +809,8 @@ def _build_hscolour(src: Path, ghc: Path, out_bin: Path,
     (see ``_check_hscolour``), recorded as ``functional-check``.
     """
     cabal_name, main_is, lang_flag = _cabal_exe_info(src)
-    argv = [str(ghc), "--make", "-O1", "-rtsopts", f"-i{src}",
+    argv = [str(ghc), "--make", "-O1", "-rtsopts", *backend_argv,
+            f"-i{src}",
             f"-i{autogen}", lang_flag, str(src / main_is),
             "-o", str(out_bin)]
     rec = _run_child(argv, cwd=src, timeout=COMPILE_TIMEOUT)
@@ -867,20 +968,27 @@ def _build_and_test(*, name: str, src: Path, lib_src: Path | None,
     autogen = work / "autogen"
     autogen.mkdir(exist_ok=True)
     out_bin = work / name
+    backend_argv = _VARIANT_BACKEND_ARGV.get(variant, ())
     if name == "alex":
-        build = _build_alex(src, ghc, out_bin, autogen)
+        build = _build_alex(src, ghc, out_bin, autogen,
+                            backend_argv=backend_argv)
         tool_env = {"ALEX": str(out_bin)}
         target = "tests"
     elif name == "happy":
         assert lib_src is not None
-        build = _build_happy(src, lib_src, ghc, out_bin, autogen)
+        build = _build_happy(src, lib_src, ghc, out_bin, autogen,
+                             backend_argv=backend_argv)
         tool_env = {"HAPPY": str(out_bin)}
         target = "all"
     else:
         raise SystemExit(f"error: no build recipe for {name}")
     record: dict = {
         "status": "BUILD_FAILED",
-        "compiler": {"path": str(ghc), "version": ghc_version},
+        "compiler": {"path": str(ghc), "version": ghc_version,
+                     "variant": variant,
+                     "backend": VARIANT_BY_KEY.get(variant).backend
+                     if variant in VARIANT_BY_KEY else "unknown",
+                     "backend_argv": list(backend_argv)},
         "build": {k: build[k] for k in
                   ("command", "exit_code", "wall_seconds", "timed_out")},
         "build_stderr_tail": build["stderr"][-1000:],
@@ -1082,9 +1190,19 @@ def _blocked_jvm(java_bin: str | None, java_version: str) -> dict:
 def collect_status(*, tarball_dir: Path | None,
                    stock_ghc: str | None, oracle_ghc: str | None,
                    scratch: Path,
-                   host: str = HOST_LOCAL) -> tuple[dict, list[str]]:
-    """Build every available tool per variant; assemble the receipt."""
+                   host: str = HOST_LOCAL,
+                   selected: tuple[str, ...] | None = None
+                   ) -> tuple[dict, list[str]]:
+    """Build every available tool per selected variant; assemble the receipt.
+
+    ``selected`` is canonical variant keys (see
+    ``_parse_variant_selection``); ``None`` keeps every variant in
+    ``VARIANTS``. Native roles resolve their pinned store compiler;
+    ``temurin-jar`` (and any other non-native canonical key) is
+    recorded honestly without building.
+    """
     host = _normalize_host(host)
+    wanted = tuple(selected) if selected else VARIANTS
     problems: list[str] = []
     try:
         pins = _parse_pins(PINS_FILE)
@@ -1106,12 +1224,20 @@ def collect_status(*, tarball_dir: Path | None,
                 f"helper tool missing in {_store_root()}: {key}")
     path = _tool_path(tool_bins)
     compilers: dict[str, dict] = {}
-    for role in ("stock", "stock-stable-ghc"):
+    for role in wanted:
+        if role not in NATIVE_ROLES:
+            continue
         try:
-            ghc, version = _resolve_compiler(
-                role, stock_ghc if role == "stock" else oracle_ghc)
+            override = (stock_ghc if role == "stock"
+                        else oracle_ghc if role == "stock-stable-ghc"
+                        else None)
+            ghc, version = _resolve_compiler(role, override)
             compilers[role] = {"path": ghc, "version": version}
-        except SystemExit as exc:
+        except (SystemExit, OSError) as exc:
+            # Note [missing oracle manifest]: sparse checkouts may lack
+            # ``artifacts/native-ghc/manifest.json``; like the dry-run
+            # path, record an honest ``BLOCKED_COMPILER`` instead of
+            # letting ``FileNotFoundError`` escape as a traceback.
             problems.append(f"{role}: {exc}")
     java = shutil.which("java")
     java_version = ""
@@ -1221,7 +1347,19 @@ def collect_status(*, tarball_dir: Path | None,
             if (src_rec.get("status") == "VERIFIED"
                     and tname in unpacked):
                 entry["suite"] = _describe_suite(unpacked[tname], tname)
-            for variant in ("stock", "stock-stable-ghc"):
+            for variant in wanted:
+                if variant == "temurin-jar":
+                    entry["variants"][variant] = _blocked_jvm(
+                        java, java_version)
+                    continue
+                if variant not in NATIVE_ROLES:
+                    entry["variants"][variant] = {
+                        "status": "BLOCKED_COMPILER",
+                        "reason": f"{variant} not implemented in "
+                                  "flagship-tools slice"}
+                    problems.append(
+                        f"{tname}/{variant}: variant not implemented")
+                    continue
                 if (src_rec.get("status") != "VERIFIED"
                         or variant not in compilers):
                     if variant not in compilers:
@@ -1253,34 +1391,36 @@ def collect_status(*, tarball_dir: Path | None,
                 problems.extend(bproblems)
                 entry["variants"][variant] = rec
             # Note [cross-variant stdout agreement]: the same upstream
-            # test programs must print byte-identical stdout under both
-            # native compilers; a divergence is a real difference.
-            va, vb = (entry["variants"].get("stock"),
-                      entry["variants"].get("stock-stable-ghc"))
-            if (isinstance(va, dict) and isinstance(vb, dict)
-                    and va.get("status") == "BUILT"
-                    and vb.get("status") == "BUILT"):
-                ma = {c["name"]: c["stdout_sha256"]
-                      for c in va["tests"]["cases"]}
-                mb = {c["name"]: c["stdout_sha256"]
-                      for c in vb["tests"]["cases"]}
-                if ma != mb:
-                    diff = sorted(k for k in set(ma) | set(mb)
-                                  if ma.get(k) != mb.get(k))
+            # test programs must print byte-identical stdout under every
+            # selected native compiler (``stock`` vs ``stock-stable-ghc``
+            # historically; now also ``ghc-ng-ncg``/``ghc-ng-llvm``);
+            # a divergence is a real difference.
+            built = {v: r for v, r in entry["variants"].items()
+                     if v in NATIVE_ROLES and isinstance(r, dict)
+                     and r.get("status") == "BUILT"}
+            if len(built) >= 2:
+                maps = {v: {c["name"]: c["stdout_sha256"]
+                            for c in r["tests"]["cases"]}
+                        for v, r in built.items()}
+                first = next(iter(maps.values()))
+                if all(m == first for m in maps.values()):
+                    entry["cross_variant_stdout_match"] = True
+                else:
+                    names = sorted({k for m in maps.values() for k in m})
+                    diff = sorted(
+                        k for k in names
+                        if any(m.get(k) != first.get(k)
+                               for m in maps.values()))
                     problems.append(
                         f"{tname}: cross-variant stdout differs: "
                         f"{', '.join(diff[:5])}")
                     entry["cross_variant_stdout_match"] = False
-                else:
-                    entry["cross_variant_stdout_match"] = True
             else:
-                # Note [cross-variant stdout agreement]: when either
-                # variant did not build, comparability itself is absent;
-                # record ``False`` (never omit the key) so the triad
-                # asserts a verdict instead of raising ``KeyError``.
+                # Note [cross-variant stdout agreement]: with fewer than
+                # two built native variants, comparability itself is
+                # absent; record ``False`` (never omit the key) so the
+                # triad asserts a verdict instead of raising ``KeyError``.
                 entry["cross_variant_stdout_match"] = False
-            entry["variants"]["temurin-jar"] = _blocked_jvm(java,
-                                                            java_version)
         elif tname == "ShellCheck":
             entry["kind"] = "prebuilt-store-binary"
             entry["source"] = {
@@ -1293,12 +1433,13 @@ def collect_status(*, tarball_dir: Path | None,
                 p for p in _store_glob(
                     "/nix/store/*-ShellCheck-0.11.0/bin/shellcheck")
                 if Path(p).is_file())
+            native_wanted = [v for v in wanted if v in NATIVE_ROLES]
             if not prebuilt:
                 problems.append(
                     "ShellCheck: no 0.11.0 binary in "
                     f"{_store_root()}")
                 entry["functional"] = None
-                for variant in ("stock", "stock-stable-ghc"):
+                for variant in native_wanted:
                     entry["variants"][variant] = {
                         "status": "MISSING_OFFLINE_SOURCE",
                         "reason": "no source offline; no prebuilt binary"}
@@ -1309,7 +1450,7 @@ def collect_status(*, tarball_dir: Path | None,
                 problems.extend(fproblems)
                 entry["functional"] = functional
                 ok = (functional["failed"] == 0 and not fproblems)
-                for variant in ("stock", "stock-stable-ghc"):
+                for variant in native_wanted:
                     entry["variants"][variant] = {
                         "status": ("PREBUILT_VERIFIED"
                                    if ok else "PREBUILT_FAILED"),
@@ -1323,8 +1464,17 @@ def collect_status(*, tarball_dir: Path | None,
                     if not ok:
                         problems.append(
                             f"ShellCheck/{variant}: functional checks failed")
-            entry["variants"]["temurin-jar"] = _blocked_jvm(java,
-                                                            java_version)
+            for variant in wanted:
+                if variant == "temurin-jar":
+                    entry["variants"][variant] = _blocked_jvm(
+                        java, java_version)
+                elif variant not in NATIVE_ROLES:
+                    entry["variants"][variant] = {
+                        "status": "BLOCKED_COMPILER",
+                        "reason": f"{variant} not implemented in "
+                                  "flagship-tools slice"}
+                    problems.append(
+                        f"ShellCheck/{variant}: variant not implemented")
         elif tname == "hscolour":
             src_rec = sources.get(
                 tname, {"status": "MISSING_OFFLINE_SOURCE",
@@ -1341,7 +1491,19 @@ def collect_status(*, tarball_dir: Path | None,
                 entry["kind"] = "real-upstream-build"
                 entry["source"] = src_rec
                 entry["suite"] = _describe_suite(unpacked[tname], tname)
-                for variant in ("stock", "stock-stable-ghc"):
+                for variant in wanted:
+                    if variant == "temurin-jar":
+                        entry["variants"][variant] = _blocked_jvm(
+                            java, java_version)
+                        continue
+                    if variant not in NATIVE_ROLES:
+                        entry["variants"][variant] = {
+                            "status": "BLOCKED_COMPILER",
+                            "reason": f"{variant} not implemented in "
+                                      "flagship-tools slice"}
+                        problems.append(
+                            f"{tname}/{variant}: variant not implemented")
+                        continue
                     if variant not in compilers:
                         entry["variants"][variant] = {
                             "status": "BLOCKED_COMPILER",
@@ -1353,13 +1515,18 @@ def collect_status(*, tarball_dir: Path | None,
                     autogen = work / "autogen"
                     autogen.mkdir(exist_ok=True)
                     out_bin = work / tname
-                    build = _build_hscolour(unpacked[tname], ghc,
-                                           out_bin, autogen)
+                    build = _build_hscolour(
+                        unpacked[tname], ghc, out_bin, autogen,
+                        backend_argv=_VARIANT_BACKEND_ARGV.get(variant, ()))
                     record: dict = {
                         "status": "BUILD_FAILED",
                         "compiler": {
                             "path": str(ghc),
-                            "version": compilers[variant]["version"]},
+                            "version": compilers[variant]["version"],
+                            "variant": variant,
+                            "backend": VARIANT_BY_KEY[variant].backend,
+                            "backend_argv": list(
+                                _VARIANT_BACKEND_ARGV.get(variant, ()))},
                         "build": {k: build[k] for k in
                                   ("command", "exit_code", "wall_seconds",
                                    "timed_out")},
@@ -1394,13 +1561,13 @@ def collect_status(*, tarball_dir: Path | None,
                         f"{variant} compiler; live functional check "
                         f"(--version + sample render) ran end to end.")
                     entry["variants"][variant] = record
-                va, vb = (entry["variants"].get("stock"),
-                          entry["variants"].get("stock-stable-ghc"))
-                if (isinstance(va, dict) and isinstance(vb, dict)
-                        and va.get("status") == "BUILT"
-                        and vb.get("status") == "BUILT"):
-                    match = (va["functional"]["render_sha256"]
-                             == vb["functional"]["render_sha256"])
+                built = [r for v, r in entry["variants"].items()
+                         if v in NATIVE_ROLES and isinstance(r, dict)
+                         and r.get("status") == "BUILT"]
+                if len(built) >= 2:
+                    renders = {r["functional"]["render_sha256"]
+                               for r in built}
+                    match = len(renders) == 1
                     if not match:
                         problems.append(
                             f"{tname}: cross-variant render differs")
@@ -1423,7 +1590,19 @@ def collect_status(*, tarball_dir: Path | None,
                 problems.extend(f"hscolour: {p}" for p in fproblems)
                 entry["functional"] = functional
                 ok = not fproblems
-                for variant in ("stock", "stock-stable-ghc"):
+                for variant in wanted:
+                    if variant == "temurin-jar":
+                        entry["variants"][variant] = _blocked_jvm(
+                            java, java_version)
+                        continue
+                    if variant not in NATIVE_ROLES:
+                        entry["variants"][variant] = {
+                            "status": "BLOCKED_COMPILER",
+                            "reason": f"{variant} not implemented in "
+                                      "flagship-tools slice"}
+                        problems.append(
+                            f"hscolour/{variant}: variant not implemented")
+                        continue
                     entry["variants"][variant] = {
                         "status": ("PREBUILT_VERIFIED"
                                    if ok else "PREBUILT_FAILED"),
@@ -1450,13 +1629,21 @@ def collect_status(*, tarball_dir: Path | None,
                     "store_exe_hits": exe_hits,
                     "store_lib_hits": lib_hits[:10],
                 }
-                for variant in ("stock", "stock-stable-ghc"):
+                for variant in wanted:
+                    if variant == "temurin-jar":
+                        entry["variants"][variant] = _blocked_jvm(
+                            java, java_version)
+                        continue
+                    if variant not in NATIVE_ROLES:
+                        entry["variants"][variant] = {
+                            "status": "BLOCKED_COMPILER",
+                            "reason": f"{variant} not implemented in "
+                                      "flagship-tools slice"}
+                        continue
                     entry["variants"][variant] = {
                         "status": "MISSING_OFFLINE_SOURCE",
                         "reason": "no source offline; no nix-built exe "
                                   f"in {store_root} (library only)"}
-            entry["variants"]["temurin-jar"] = _blocked_jvm(java,
-                                                            java_version)
         tools[tname] = entry
 
     oracle_info: dict = {}
@@ -1484,7 +1671,10 @@ def collect_status(*, tarball_dir: Path | None,
         "variants": [
             {"key": key, "label": VARIANT_BY_KEY[key].label,
              "description": VARIANT_BY_KEY[key].description}
-            for key in VARIANTS],
+            for key in wanted],
+        "selected_variants": list(wanted),
+        "wave1_variants": list(WAVE1_VARIANTS),
+        "wave1_tools": list(WAVE1_TOOLS),
         "pins_file": str(PINS_FILE),
         "tarball_dir": str(tarball_dir) if tarball_dir else None,
         "tools": tools,
@@ -1535,7 +1725,13 @@ def validate_receipt(doc: dict) -> list[str]:
         if "probe" in json.dumps(entry).lower():
             problems.append(f"{tname}: probe-kernel record forbidden")
         variants = entry.get("variants", {})
-        for variant in VARIANTS:
+        declared = [v.get("key") for v in doc.get("variants", [])
+                    if isinstance(v, dict) and v.get("key")]
+        declared = declared or list(VARIANTS)
+        for unknown in declared:
+            if unknown not in VARIANT_BY_KEY:
+                problems.append(f"{tname}: unknown variant key {unknown!r}")
+        for variant in declared:
             rec = variants.get(variant)
             if not isinstance(rec, dict):
                 problems.append(f"{tname}/{variant}: record missing")
@@ -1614,7 +1810,9 @@ def validate_receipt(doc: dict) -> list[str]:
 
 def dry_run_status(*, tarball_dir: Path | None,
                    stock_ghc: str | None, oracle_ghc: str | None,
-                   host: str) -> tuple[dict, list[str]]:
+                   host: str,
+                   selected: tuple[str, ...] | None = None
+                   ) -> tuple[dict, list[str]]:
     """Resolve toolchains/tarballs/pins; print the plan without building.
 
     No compiler is invoked beyond ``--version``, no tarball is
@@ -1623,8 +1821,10 @@ def dry_run_status(*, tarball_dir: Path | None,
     honestly missing), the upstream suite runner each verified source
     would execute, and whether the plan could execute on this machine
     (``can_execute_here`` with a remote command when it cannot).
+    ``selected`` restricts the planned variants (default: all).
     """
     host = _normalize_host(host)
+    wanted = tuple(selected) if selected else VARIANTS
     problems: list[str] = []
     try:
         pins = _parse_pins(PINS_FILE)
@@ -1642,10 +1842,14 @@ def dry_run_status(*, tarball_dir: Path | None,
         found = _resolve_store_bin(pattern, exe)
         tool_bins[key] = {"path": str(found) if found else None}
     compilers: dict[str, dict] = {}
-    for role in ("stock", "stock-stable-ghc"):
+    for role in wanted:
+        if role not in NATIVE_ROLES:
+            continue
         try:
-            ghc, version = _resolve_compiler(
-                role, stock_ghc if role == "stock" else oracle_ghc)
+            override = (stock_ghc if role == "stock"
+                        else oracle_ghc if role == "stock-stable-ghc"
+                        else None)
+            ghc, version = _resolve_compiler(role, override)
             compilers[role] = {"path": str(ghc), "version": version,
                                "status": "RESOLVED"}
         except (SystemExit, OSError) as exc:
@@ -1733,6 +1937,9 @@ def dry_run_status(*, tarball_dir: Path | None,
         "compilers": compilers,
         "tool_bins": tool_bins,
         "tarball_dir": str(tarball_dir) if tarball_dir else None,
+        "selected_variants": list(wanted),
+        "wave1_variants": list(WAVE1_VARIANTS),
+        "wave1_tools": list(WAVE1_TOOLS),
         "sources": sources,
         "suites": suites,
         "notes": ("no builds ran; sources hash-verified only; "
@@ -1761,6 +1968,11 @@ def main(argv: list[str] | None = None) -> int:
                     help="override stock compiler (refusal tests only)")
     ap.add_argument("--oracle-ghc", default=None,
                     help="override oracle compiler (refusal tests only)")
+    ap.add_argument("--variant", action="append", default=None,
+                    help="restrict to canonical variant key(s); repeatable "
+                         "and comma-separated (e.g. --variant wave1 or "
+                         "--variant stock,ghc-ng-ncg,ghc-ng-llvm,"
+                         "temurin-jar). Default: all variants.")
     args = ap.parse_args(argv)
     if args.check and args.dry_run:
         print("error: --check and --dry-run are mutually exclusive",
@@ -1774,6 +1986,7 @@ def main(argv: list[str] | None = None) -> int:
             args.host) if args.check else _normalize_host(args.host)
         if host not in KNOWN_HOSTS:
             raise SystemExit(f"error: unknown --host: {args.host}")
+        selected = _parse_variant_selection(args.variant)
         tarball_dir = _resolve_tarball_dir(args.tarball_dir)
     except SystemExit as exc:
         print(str(exc), file=sys.stderr)
@@ -1781,7 +1994,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         plan, problems = dry_run_status(
             tarball_dir=tarball_dir, stock_ghc=args.stock_ghc,
-            oracle_ghc=args.oracle_ghc, host=host)
+            oracle_ghc=args.oracle_ghc, host=host, selected=selected)
         print(json.dumps(plan, indent=2, sort_keys=True))
         for problem in problems:
             print(f"problem: {problem}", file=sys.stderr)
@@ -1790,7 +2003,8 @@ def main(argv: list[str] | None = None) -> int:
             prefix="flagship-tools-real-") as tmp:
         doc, problems = collect_status(
             tarball_dir=tarball_dir, stock_ghc=args.stock_ghc,
-            oracle_ghc=args.oracle_ghc, scratch=Path(tmp), host=host)
+            oracle_ghc=args.oracle_ghc, scratch=Path(tmp), host=host,
+            selected=selected)
     validation = validate_receipt(doc)
     all_problems = sorted(set(problems) | set(validation))
     doc["overall"] = "pass" if not all_problems else "fail"
