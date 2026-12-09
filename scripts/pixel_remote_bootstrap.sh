@@ -126,6 +126,23 @@ if [[ -n "${SHARD}" ]]; then
   SHARD="${_shard_k}/${_shard_n}"
   unset _shard_k _shard_n
 fi
+
+# ---- INV-COMP-008: stop stale ghcd / ResidentSourceWorker on entry ----
+# A daemon/worker serving a previous compiler/RTS epoch must never
+# survive into a new bootstrap run (INV-COMP-008.1): sweep both process
+# shapes unconditionally here, before any staging or handoff. Seam:
+# PIXEL_BOOTSTRAP_NO_STALE_KILL=1 skips the sweep (hermetic tests).
+stop_stale_daemons() {
+  if [[ "${PIXEL_BOOTSTRAP_NO_STALE_KILL:-0}" == "1" ]]; then
+    return 0
+  fi
+  command -v pkill >/dev/null 2>&1 || return 0
+  pkill -f "ghcd.*--daemon" 2>/dev/null || true
+  pkill -f "ResidentSourceWorker" 2>/dev/null || true
+  log "stopped stale ghcd/ResidentSourceWorker processes (INV-COMP-008 entry sweep)"
+}
+stop_stale_daemons
+
 [[ -n "${OUT_DIR}" ]] || OUT_DIR="pixel-out/${VARIANT}"
 [[ -n "${INSTALL_PREFIX}" ]] || INSTALL_PREFIX="/tmp/ghc-jvm-install-${VARIANT}-${WAY}"
 
@@ -826,6 +843,78 @@ _sha256_file() {
   fi
 }
 
+# ---- INV-COMP-008: deterministic source boot epoch ----
+# SHA-256 over the sorted "<file-sha256>  <repo-relative-path>" lines of
+# every epoch source: jvm/rts/src, jvm/compiler/src, jvm/validator/src
+# (*.java) and the native-hs compiler/validator trees driver/codegen/
+# ghcd (*.hs). Missing trees (sparse checkouts) contribute nothing, so
+# the epoch stays deterministic per checked-out source set. The epoch
+# is compared against ${PREFIX}/boot-archive/.boot-epoch.sha256 (and
+# the snapshot receipt epoch); stale cached boot-archive JARs are
+# refused (removed) so `prepare-boot-archive` rebuilds and re-stamps.
+compute_boot_epoch() {
+  local _root _d _files="" _line _sha _lines=""
+  _root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+  for _d in jvm/rts/src jvm/compiler/src jvm/validator/src; do
+    [[ -d "${_root}/${_d}" ]] || continue
+    _files+="$(cd "${_root}" && find "${_d}" -type f -name '*.java' -print | LC_ALL=C sort)"$'\n'
+  done
+  for _d in native-hs/driver native-hs/codegen native-hs/ghcd; do
+    [[ -d "${_root}/${_d}" ]] || continue
+    _files+="$(cd "${_root}" && find "${_d}" -type f -name '*.hs' -print | LC_ALL=C sort)"$'\n'
+  done
+  while IFS= read -r _line; do
+    [[ -n "${_line}" ]] || continue
+    _sha="$(_sha256_file "${_root}/${_line}" || true)"
+    _lines+="${_sha}  ${_line}"$'\n'
+  done <<< "${_files}"
+  if command -v shasum >/dev/null 2>&1; then
+    printf '%s' "${_lines}" | shasum -a 256 | awk '{print $1}'
+  elif command -v sha256sum >/dev/null 2>&1; then
+    printf '%s' "${_lines}" | sha256sum | awk '{print $1}'
+  else
+    printf '%s' "${_lines}" | shasum -a 256 2>/dev/null | awk '{print $1}' || true
+  fi
+}
+
+# Snapshot receipt epoch: .boot-epoch.sha256 stamp (snapshot root or
+# its boot-archive/) wins, else the validation-receipt.json
+# boot_epoch_sha256 field (top level or one nesting level). Empty
+# when the snapshot carries no epoch (legacy snapshots).
+snapshot_boot_epoch() {
+  local _snap="${SNAPSHOT_FROM:-}" _f
+  [[ -n "${_snap}" ]] || return 0
+  for _f in "${_snap}/.boot-epoch.sha256" "${_snap}/boot-archive/.boot-epoch.sha256"; do
+    if [[ -f "${_f}" ]]; then
+      awk 'NR==1{print $1}' "${_f}"
+      return 0
+    fi
+  done
+  if [[ -f "${_snap}/validation-receipt.json" ]]; then
+    "${PYTHON}" -c '
+import json, sys
+try:
+    doc = json.load(open(sys.argv[1]))
+except Exception:
+    raise SystemExit(0)
+keys = ("boot_epoch_sha256", "bootEpochSha256", "epoch_sha256", "boot_epoch")
+def find(d):
+    if isinstance(d, dict):
+        for k in keys:
+            v = d.get(k)
+            if isinstance(v, str) and v.strip():
+                return v.strip()
+        for v in d.values():
+            r = find(v)
+            if r:
+                return r
+    return ""
+print(find(doc))
+' "${_snap}/validation-receipt.json" 2>/dev/null || true
+  fi
+  return 0
+}
+
 ensure_frontend_link() {
   local want_sha=""
   if [[ -n "${SNAPSHOT_FROM}" && -f "${SNAPSHOT_FROM}/bootlib.index.json" ]]; then
@@ -989,6 +1078,35 @@ if [[ "${VARIANT}" == "graal-jar" && -n "${GRAAL_JDK_FOUND:-}" && -z "${IN_NIX_S
   fi
 fi
 
+# ---- INV-COMP-008: boot-epoch state vs cached archive + snapshot ----
+BOOT_EPOCH="$(compute_boot_epoch || true)"
+BOOT_EPOCH_FILE="${PREFIX}/boot-archive/.boot-epoch.sha256"
+BOOT_ARCHIVE_JAR="${PREFIX}/boot-archive/boot-archive.jar"
+BOOT_EPOCH_CACHED=""
+if [[ -f "${BOOT_EPOCH_FILE}" ]]; then
+  BOOT_EPOCH_CACHED="$(awk 'NR==1{print $1}' "${BOOT_EPOCH_FILE}" 2>/dev/null || true)"
+fi
+if [[ -f "${BOOT_ARCHIVE_JAR}" ]]; then
+  if [[ -n "${BOOT_EPOCH}" && "${BOOT_EPOCH_CACHED}" == "${BOOT_EPOCH}" ]]; then
+    BOOT_EPOCH_STATE="fresh"
+  else
+    BOOT_EPOCH_STATE="stale"
+  fi
+else
+  BOOT_EPOCH_STATE="absent"
+fi
+SNAPSHOT_BOOT_EPOCH_VALUE="$(snapshot_boot_epoch || true)"
+if [[ -z "${SNAPSHOT_BOOT_EPOCH_VALUE}" ]]; then
+  SNAPSHOT_BOOT_EPOCH_STATE="unknown"
+elif [[ -n "${BOOT_EPOCH}" && "${SNAPSHOT_BOOT_EPOCH_VALUE}" == "${BOOT_EPOCH}" ]]; then
+  SNAPSHOT_BOOT_EPOCH_STATE="fresh"
+else
+  SNAPSHOT_BOOT_EPOCH_STATE="stale"
+fi
+if [[ -n "${BOOT_EPOCH}" ]]; then
+  export GHC_JVM_BOOT_EPOCH_SHA="${BOOT_EPOCH}"
+fi
+
 if [[ "${DRY_RUN}" == "1" ]]; then
   cat <<EOF
 PYTHON=${PYTHON}
@@ -1001,6 +1119,11 @@ TIMEOUT_S=${TIMEOUT_S}
 TIMEOUT_BIN=${TIMEOUT_BIN:-<none>}
 MAKE=${MAKE:-<none>}
 SHARD=${SHARD:-<none>}
+BOOT_EPOCH=${BOOT_EPOCH:-<none>}
+BOOT_EPOCH_STATE=${BOOT_EPOCH_STATE}
+BOOT_EPOCH_CACHED=${BOOT_EPOCH_CACHED:-<none>}
+SNAPSHOT_BOOT_EPOCH=${SNAPSHOT_BOOT_EPOCH_VALUE:-<none>}
+SNAPSHOT_BOOT_EPOCH_STATE=${SNAPSHOT_BOOT_EPOCH_STATE}
 JAVA_TOOL_OPTIONS=${JAVA_TOOL_OPTIONS}
 CMD: ${TIMEOUT_BIN:-timeout} ${TIMEOUT_S} ${PIXEL_CMD}
 EOF
@@ -1009,8 +1132,33 @@ fi
 export JAVA_TOOL_OPTIONS
 
 log "staging boot-archive + bound native receipt under ${PREFIX}"
+# ---- INV-COMP-008: refuse stale cached boot-archive JARs ----
+# On epoch mismatch (or a JAR with no epoch stamp) the cached archive
+# is never reused: remove it + its manifest/stamp so the
+# `prepare-boot-archive` stage below cleanly rebuilds, then stamp the
+# freshly computed epoch. A snapshot whose receipt epoch mismatches
+# the current sources is likewise refused (cleared; seed fallback).
+if [[ "${BOOT_EPOCH_STATE}" == "stale" ]]; then
+  log "refusing stale cached boot-archive JARs under ${PREFIX}/boot-archive (epoch ${BOOT_EPOCH_CACHED:-<missing>} != current ${BOOT_EPOCH:-<unknown>}); prepare-boot-archive will rebuild + stamp .boot-epoch.sha256"
+  chmod -R u+w "${PREFIX}/boot-archive" 2>/dev/null || true
+  rm -f "${BOOT_ARCHIVE_JAR}" "${BOOT_ARCHIVE_JAR}.sha256" \
+    "${PREFIX}/boot-archive/boot-archive-manifest.json" \
+    "${BOOT_EPOCH_FILE}" 2>/dev/null || true
+fi
+if [[ "${SNAPSHOT_BOOT_EPOCH_STATE}" == "stale" ]]; then
+  log "refusing stale --snapshot-from '${SNAPSHOT_FROM}' (snapshot epoch ${SNAPSHOT_BOOT_EPOCH_VALUE} != current ${BOOT_EPOCH:-<unknown>}); falling back to seed rebuild"
+  SNAPSHOT_FROM=""
+fi
 ensure_frontend_link
 stage_receipt
+# Stamp the epoch the freshly rebuilt boot-archive was produced from
+# (INV-COMP-008.3): subsequent runs reuse the cache only on match.
+if [[ -n "${BOOT_EPOCH}" ]]; then
+  mkdir -p "${PREFIX}/boot-archive" || fail "cannot create '${PREFIX}/boot-archive' for epoch stamp"
+  printf '%s\n' "${BOOT_EPOCH}" > "${BOOT_EPOCH_FILE}" \
+    || fail "cannot stamp boot epoch '${BOOT_EPOCH_FILE}'"
+  log "stamped boot epoch ${BOOT_EPOCH} -> ${BOOT_EPOCH_FILE}"
+fi
 
 # ---- INV-COMP-008 ghcd/.pkg-cas epoch (Speed S4) ----
 # Fingerprint the freshly staged compiler/RTS jars; a ghcd serving a previous
@@ -1046,6 +1194,7 @@ if [[ "${DAEMON_MODE}" == "on" && "${DRY_RUN}" != "1" ]]; then
       log "stale ghcd epoch ${_prev_epoch} != ${GHC_JVM_EPOCH_SHA}; stopping stale ghcd"
       if command -v pkill >/dev/null 2>&1; then
         pkill -f "ghcd.*--daemon" 2>/dev/null || true
+        pkill -f "ResidentSourceWorker" 2>/dev/null || true
         sleep 2
       fi
     fi

@@ -98,8 +98,11 @@ def check_hosts(hosts) -> list:
     """Validate the shard-host list fail-closed.
 
     Refuses when ``darwin-1`` appears anywhere, when the count is not
-    exactly 3, or when a host entry is blank.  Returns the hosts as a
-    list in shard order.
+    exactly 3, when a host entry is blank, or when any host is outside
+    the ``aarch64-darwin-{3,4,5}.lan`` allowlist (``MAC_HOSTS``).
+    Returns the hosts as a list in shard order (shard ``k`` runs on
+    the ``k``-th host; the default order pairs 1/3, 2/3, 3/3 with
+    darwin-3/4/5).
     """
     ordered = [str(h) for h in (hosts or [])]
     for host in ordered:
@@ -115,6 +118,11 @@ def check_hosts(hosts) -> list:
     if len(set(ordered)) != N_SHARDS:
         fail("refusing: shard hosts must be %d distinct Macs, got %r"
              % (N_SHARDS, ordered))
+    for host in ordered:
+        if host not in MAC_HOSTS:
+            fail("refusing: %r is not an allowed shard host; 3-Mac "
+                 "Pixel sharding runs strictly on %s (darwin-3/4/5 ONLY)"
+                 % (host, ", ".join(MAC_HOSTS)))
     return ordered
 
 
