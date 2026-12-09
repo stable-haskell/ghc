@@ -11,8 +11,10 @@
 module MstgCodec
   ( freezeBinary
   , thawBinary
+  , roundTripBinaryBytes
   , freezeText
   , thawText
+  , thawAny
   , binaryMagic
   , stringToUtf8
   , utf8ToString
@@ -880,12 +882,40 @@ getModule cursor = do
 -- module with no trailing bytes.
 thawBinary :: BS.ByteString -> Either String MstgModule
 thawBinary bytes
-  | BS.take (BS.length binaryMagic) bytes /= binaryMagic = Left "bad .bmstg magic"
+  | BS.take (BS.length binaryMagic) bytes /= binaryMagic =
+      Left (if BS.take 5 bytes == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47]
+              then "bad .bmstg magic/version (want BMSTG\\x03\\x00\\x00)"
+              else "bad .bmstg magic")
   | otherwise = do
       (mm, Cursor _ pos _) <- getModule (Cursor bytes (BS.length binaryMagic) 0)
       if pos == BS.length bytes
         then Right mm
         else Left "trailing bytes after .bmstg module"
+
+-- | Canonical binary round trip: thaw the bytes and re-freeze, demanding
+-- byte identity with the input. A canonical @.bmstg@ frame satisfies this
+-- exactly (minimal ULEB128 and no trailing bytes are enforced by
+-- 'thawBinary'); anything else is refused with its thaw error or a
+-- mismatch diagnostic. This is the idempotence leg of the resumable-IR
+-- pipe contract: @freezeBinary (thawBinary b) == b@ for every accepted
+-- stream, so @pipe1 | pipe2@ re-emits the single-shot bytes.
+roundTripBinaryBytes :: BS.ByteString -> Either String MstgModule
+roundTripBinaryBytes bytes = do
+  mm <- thawBinary bytes
+  if freezeBinary mm == bytes
+    then Right mm
+    else Left "round-trip: re-frozen .bmstg bytes differ from the input (not canonical)"
+
+-- | Auto-detecting thaw for resumable-IR streams: a leading @BMSTG@
+-- selects the binary codec (magic\/version, truncation, trailing bytes
+-- and non-canonical lengths all fail closed in 'thawBinary'); anything
+-- else is decoded as canonical @.mstg@ text ('thawText'). This is the
+-- single re-entry door for @--from-mstg@ \/ @-@ pipe stages, so a stage
+-- never needs to know which projection the previous stage emitted.
+thawAny :: BS.ByteString -> Either String MstgModule
+thawAny bytes
+  | BS.take 5 bytes == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47] = thawBinary bytes
+  | otherwise = thawText bytes
 
 -- Canonical S-expression text codec.
 

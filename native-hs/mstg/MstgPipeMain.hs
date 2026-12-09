@@ -2,17 +2,31 @@
 -- | @mstg-opt@: standalone @MSTG -> MSTG@ Unix pipe filter.
 --
 -- @mstg-opt [--passes=p1,p2,...] [--target=jvm|clr|llvm|wasmgc]
--- [--in-format=jstg|mstg|bmstg] [--out-format=mstg|bmstg|jstg]
--- [--dmstg-lint] [IN] [-o OUT]@
+-- [--in-format=auto|jstg|mstg|bmstg] [--out-format=mstg|bmstg|jstg]
+-- [--from-mstg[=IN|-]] [--dump-mstg|-ddump-mstg] [--dump-bmstg|-ddump-bmstg]
+-- [--dmstg-lint] [IN|-] [-o OUT|-]@
 --
 -- Reads one module from @IN@ (or @stdin@), lifts JSTG inputs, runs the
 -- requested composable pass pipeline under @-dmstg-lint@ when asked, and
 -- writes the result to @OUT@ (or @stdout@). @--passes=@ with an empty list
 -- runs zero passes; the default is the full default pipeline.
+--
+-- Resumable-IR streaming (Goal 0037): the default input format is
+-- @auto@ ('MstgCodec.thawAny': @BMSTG@ magic selects binary, anything
+-- else canonical text), and @--from-mstg[=IN|-]@ is the explicit
+-- re-entry spelling of the same door, so stages compose as
+-- @ghc | ghc | ghc@ over @.mstg@\/@.bmstg@ pipes with no format flag
+-- plumbing between stages. @-o -@ is @stdout@ (never a file named
+-- @-@). @-ddump-mstg@\/@--dump-mstg@ writes the canonical text dump
+-- and @-ddump-bmstg@\/@--dump-bmstg@ the clean binary freeze of the
+-- result module to @stderr@, so @stdout@ stays a byte-clean IR stream
+-- for the next stage. Corrupt headers, truncation, version mismatch
+-- and trailing bytes fail closed before any output byte is emitted.
 module Main (main) where
 
 import qualified Data.ByteString as BS
-import Data.List (intercalate)
+import Control.Exception (IOException, try)
+import Data.List (intercalate, isPrefixOf)
 import Jstg.Ast
 import Jstg.Json (JVal (..), parseJson)
 import MstgAst hiding (DoubleBits, FieldReps, FloatBits, UnboxedLayout, binderExported, binderIdent, binderReps, repSpelling)
@@ -25,7 +39,7 @@ import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
-data Format = FJstg | FMstg | FBmstg
+data Format = FJstg | FMstg | FBmstg | FAuto
   deriving (Eq, Show)
 
 data Options = Options
@@ -34,6 +48,8 @@ data Options = Options
   , optInFormat :: Format
   , optOutFormat :: Format
   , optLint :: Bool
+  , optDumpMstg :: Bool
+  , optDumpBmstg :: Bool
   , optInput :: Maybe FilePath
   , optOutput :: Maybe FilePath
   }
@@ -43,9 +59,11 @@ defaultOptions =
   Options
     { optPasses = Nothing
     , optTarget = "jvm25"
-    , optInFormat = FMstg
+    , optInFormat = FAuto
     , optOutFormat = FMstg
     , optLint = False
+    , optDumpMstg = False
+    , optDumpBmstg = False
     , optInput = Nothing
     , optOutput = Nothing
     }
@@ -55,6 +73,7 @@ parseFormat text = case text of
   "jstg" -> Right FJstg
   "mstg" -> Right FMstg
   "bmstg" -> Right FBmstg
+  "auto" -> Right FAuto
   _ -> Left ("unknown format: " ++ text)
 
 -- | Split on a separator: one 'break' per field, so every input
@@ -76,7 +95,22 @@ parseArgs = go defaultOptions
     go _ ["-o"] = Left "missing output path after -o"
     go opts ("-o" : path : rest) = go (opts {optOutput = Just path}) rest
     go opts ("--dmstg-lint" : rest) = go (opts {optLint = True}) rest
+    go opts ("-ddump-mstg" : rest) = go (opts {optDumpMstg = True}) rest
+    go opts ("--dump-mstg" : rest) = go (opts {optDumpMstg = True}) rest
+    go opts ("-ddump-bmstg" : rest) = go (opts {optDumpBmstg = True}) rest
+    go opts ("--dump-bmstg" : rest) = go (opts {optDumpBmstg = True}) rest
+    -- @--from-mstg@: resumable-IR re-entry in auto format. The separate
+    -- operand form consumes a following plain path or @-@ (stdin); a
+    -- following flag (or end of argv) leaves the input as stdin.
+    go opts ("--from-mstg" : rest) = case rest of
+      (val : more)
+        | val == "-" || not ("-" `isPrefixOf` val) ->
+            withFrom opts (Just val) more
+      _ -> withFrom opts (Just "-") rest
     go opts (flag : rest) = case break (== '=') flag of
+      ("--from-mstg", '=' : val)
+        | null val -> Left "empty argument to --from-mstg"
+        | otherwise -> withFrom opts (Just val) rest
       ("--passes", '=' : names) ->
         go (opts {optPasses = Just (if null names then [] else splitOn ',' names)}) rest
       ("--target", '=' : target) -> go (opts {optTarget = target}) rest
@@ -90,6 +124,11 @@ parseArgs = go defaultOptions
       _ -> case optInput opts of
         Nothing -> go (opts {optInput = Just flag}) rest
         Just _ -> Left "at most one input path"
+    withFrom opts mInput rest = case (optInput opts, mInput) of
+      (Just _, _) -> Left "at most one input path"
+      (_, Just "") -> Left "empty argument to --from-mstg"
+      (_, src) ->
+        go (opts {optInFormat = FAuto, optInput = src}) rest
 
 knownPasses :: [(String, MstgToDo)]
 knownPasses =
@@ -129,6 +168,7 @@ targetFor name = case name of
 
 decodeInput :: Format -> TargetProfile -> BS.ByteString -> Either String MstgModule
 decodeInput format profile bytes = case format of
+  FAuto -> thawAny bytes
   FBmstg -> thawBinary bytes
   FMstg -> thawText bytes
   FJstg -> do
@@ -139,6 +179,7 @@ decodeInput format profile bytes = case format of
 
 encodeOutput :: Format -> MstgModule -> Either String BS.ByteString
 encodeOutput format mm = case format of
+  FAuto -> Left "auto is an input-only format (want --out-format=mstg|bmstg|jstg)"
   FBmstg -> Right (freezeBinary mm)
   FMstg -> Right (freezeText mm)
   FJstg -> do
@@ -157,7 +198,11 @@ main = do
   input <- case optInput opts of
     Nothing -> BS.getContents
     Just "-" -> BS.getContents
-    Just path -> BS.readFile path
+    Just path -> do
+      res <- try (BS.readFile path) :: IO (Either IOException BS.ByteString)
+      case res of
+        Left ex -> failWith ("cannot read input " ++ path ++ ": " ++ show ex)
+        Right bytes -> return bytes
   mm <- either failWith return (decodeInput (optInFormat opts) profile input)
   let env = (defaultOptEnv profile) {envLint = optLint opts}
       applied = envModify env passes
@@ -167,9 +212,20 @@ main = do
       if optLint opts
         then hPutStrLn stderr ("mstg-opt: lint ok (" ++ show (length (lintErrors mod2)) ++ " errors)")
         else return ()
+      -- Dumps go to stderr, never stdout: stdout is the IR stream the
+      -- next pipe stage reads, and a dump interleaved there would
+      -- corrupt it. The text dump is the canonical freezeText form;
+      -- the binary dump is the clean freezeBinary frame.
+      if optDumpMstg opts
+        then BS.hPutStr stderr (freezeText mod2)
+        else return ()
+      if optDumpBmstg opts
+        then BS.hPutStr stderr (freezeBinary mod2)
+        else return ()
       output <- either failWith return (encodeOutput (optOutFormat opts) mod2)
       case optOutput opts of
         Nothing -> BS.putStr output
+        Just "-" -> BS.putStr output
         Just path -> BS.writeFile path output
   where
     showLint err = "  [" ++ lintScope err ++ "] " ++ lintMessage err

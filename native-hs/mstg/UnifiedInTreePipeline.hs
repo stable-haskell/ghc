@@ -17,9 +17,17 @@
 -- Supported flags (TODO.md:76):
 --
 -- * @-ddump-mstg-core@: dump the post-optimization module and continue.
--- * @-ddump-mstg@: dump the pre-optimization module.
+-- * @-ddump-mstg@ \/ @--dump-mstg@: dump the pre-optimization module.
+-- * @-ddump-bmstg@ \/ @--dump-bmstg@: dump the post-optimization module
+--   as a clean binary @.bmstg@ frame.
 -- * @--mstg-out DIR@: write per-module canonical @.mstg@ files.
 -- * @.mstg@ \/ @.bmstg@ inputs, @-x mstg@ \/ @-x bmstg@ overrides.
+-- * @--from-mstg[=IN|-]@: resumable-IR re-entry (Goal 0037): auto-detect
+--   @.bmstg@ vs @.mstg@ bytes from a file or @stdin@ (@-@), so in-memory
+--   stages compose as @ghc | ghc | ghc@ with byte-identical results.
+--   The caller reads @stdin@ and passes its bytes as the @-@ input to
+--   'resolveInTreeInputs' ('decodeResumableBytes'); 'encodeResumableBytes'
+--   re-freezes either projection for the next stage.
 -- * @-dmstg-lint@ (default) \/ @-fno-mstg-lint@: lint boundary switch.
 -- * @--opt-mstg[=PASSES]@: 'MstgOpt' pass selection (default: full).
 --
@@ -39,6 +47,8 @@ module UnifiedInTreePipeline
   , parseInTreeFlags
   , InTreeInputs (..)
   , resolveInTreeInputs
+  , decodeResumableBytes
+  , encodeResumableBytes
   , compileInTreeModules
   , applyInTreeOpt
   , writeInTreeOutputs
@@ -101,7 +111,7 @@ import GHC.Types.SourceError (throwErrors)
 import JvmRtsAbi (RtsAbi, defaultRtsAbi, parseRtsAbi)
 import MstgAst (MstgModule (..), jvm25Profile)
 import MstgBridge (toJstgDoc)
-import MstgCodec (freezeText)
+import MstgCodec (freezeBinary, freezeText, thawAny)
 import MstgDriverPipeline (resolvePasses)
 import UnifiedReuse (ReuseReport (..), emptyReuseReport, writeBytesReuse)
 import MstgLint (LintError (..), lintMessage, lintModule, lintScope)
@@ -167,6 +177,14 @@ data InTreeOptions = InTreeOptions
   , itoRegenCodegen :: Bool
   -- ^ @--regen-codegen@: force re-emission and refresh cached
   -- entries (mutually exclusive with @--reuse-abi@).
+  , itoFromMstg :: Maybe FilePath
+  -- ^ @--from-mstg[=IN|-]@: resumable-IR re-entry source in auto
+  -- format (@Just \"-\"@ is @stdin@, whose bytes the caller supplies
+  -- to 'resolveInTreeInputs' under the name @\"-\"@; 'Nothing' means
+  -- ordinary positional inputs).
+  , itoDumpBmstg :: Bool
+  -- ^ @-ddump-bmstg@ (and the @--dump-bmstg@ alias): dump the
+  -- post-optimization module as a clean binary @.bmstg@ frame.
   } deriving (Eq, Show)
 
 -- | Defaults: no dumps, no @--mstg-out@, default pipeline, lint on.
@@ -181,12 +199,16 @@ defaultInTreeOptions = InTreeOptions
   , itoRtsAbi = defaultRtsAbi
   , itoReuseAbi = False
   , itoRegenCodegen = False
+  , itoFromMstg = Nothing
+  , itoDumpBmstg = False
   }
 
 -- | Parse in-tree driver flags plus input paths. Unknown flags are
 -- refused; the first @--@ ends flag parsing (remaining arguments are
--- paths). @-@ (stdin) is refused here: callers read stdin themselves
--- and pass bytes via 'resolveInTreeInputs'.
+-- paths). A bare @-@ (stdin) positional is refused here: stdin enters
+-- resumable-IR mode through @--from-mstg -@, and callers read stdin
+-- themselves, passing its bytes via 'resolveInTreeInputs' under the
+-- name @\"-\"@ (auto-detected by 'decodeResumableBytes').
 parseInTreeFlags :: [String] -> Either String (InTreeOptions, [FilePath])
 parseInTreeFlags = go defaultInTreeOptions []
   where
@@ -195,7 +217,20 @@ parseInTreeFlags = go defaultInTreeOptions []
     go opts paths (arg : rest)
       | arg == "-ddump-mstg-core" = go (opts {itoDumpMstgCore = True}) paths rest
       | arg == "-ddump-mstg" = go (opts {itoDumpMstg = True}) paths rest
+      | arg == "--dump-mstg" = go (opts {itoDumpMstg = True}) paths rest
+      | arg == "-ddump-bmstg" = go (opts {itoDumpBmstg = True}) paths rest
+      | arg == "--dump-bmstg" = go (opts {itoDumpBmstg = True}) paths rest
       | arg == "-ddump-jstg" = go (opts {itoDumpMstg = True}) paths rest
+      | arg == "--from-mstg" = case rest of
+          (val : more)
+            | val == "-" || not ("-" `isPrefixOf` val) ->
+                withFrom opts (Just val) paths more
+          _ -> withFrom opts (Just "-") paths rest
+      | "--from-mstg=" `isPrefixOf` arg =
+          let val = drop (length "--from-mstg=") arg
+          in if null val
+            then Left "empty argument to --from-mstg"
+            else withFrom opts (Just val) paths rest
       | arg == "-dmstg-lint" = go (opts {itoLint = True}) paths rest
       | arg == "-fno-mstg-lint" = go (opts {itoLint = False}) paths rest
       | arg == "--reuse-abi" = go (opts {itoReuseAbi = True}) paths rest
@@ -224,9 +259,23 @@ parseInTreeFlags = go defaultInTreeOptions []
       | otherwise = go opts (arg : paths) rest
     need1 _ [] _ = Left "missing argument to flag"
     need1 _ (val : more) k = k val more
+    -- @--from-mstg@ records the resumable-IR source and selects the
+    -- @auto@ decode door unless an explicit @-x@ was already given
+    -- (a later @-x@ still wins by ordinary parse order). At most one
+    -- source: a second @--from-mstg@ fails closed here.
+    withFrom opts mSrc paths rest = case (itoFromMstg opts, mSrc) of
+      (Just _, _) -> Left "at most one --from-mstg source"
+      (_, Just "") -> Left "empty argument to --from-mstg"
+      (_, src) -> go (opts {itoFromMstg = src, itoLangOverride = autoLang}) paths rest
+        where
+          autoLang = case itoLangOverride opts of
+            Nothing -> Just "auto"
+            current -> current
     finish opts paths
       | itoReuseAbi opts && itoRegenCodegen opts =
           Left "cannot combine --reuse-abi with --regen-codegen"
+      | itoFromMstg opts /= Nothing && not (null paths) =
+          Left "cannot combine --from-mstg with positional inputs"
       | otherwise = Right (opts, paths)
     splitOpt [] = []
     splitOpt txt =
@@ -267,21 +316,47 @@ data InTreeInputs = InTreeInputs
   -- ^ Raw file bytes.
   } deriving (Eq, Show)
 
+-- | Auto-detecting resumable-IR decode: @BMSTG@ magic selects the
+-- binary codec, anything else canonical @.mstg@ text (both fail
+-- closed on corrupt headers, truncation, version mismatch and
+-- trailing bytes). This is the pure re-entry door behind
+-- @--from-mstg@ \/ @-@ streaming: pipe stages in, in-memory stage out.
+decodeResumableBytes :: BS.ByteString -> Either String MstgModule
+decodeResumableBytes = thawAny
+
+-- | Re-freeze a module for the next pipe stage: 'True' emits the
+-- clean binary @.bmstg@ frame, 'False' the canonical @.mstg@ text.
+-- Round-trip idempotence: @encodeResumableBytes b (thaw result)@
+-- reproduces the single-shot bytes of the same projection.
+encodeResumableBytes :: Bool -> MstgModule -> BS.ByteString
+encodeResumableBytes True = freezeBinary
+encodeResumableBytes False = freezeText
+
 -- | Decode named IR inputs under the target profile and the @-x@
 -- override. @.hs@ inputs are refused here: they enter through
--- 'compileInTreeModules' (PhaseHs).
+-- 'compileInTreeModules' (PhaseHs). The stdin name @\"-\"@ and the
+-- @\"auto\"@ override (set by @--from-mstg@) decode through
+-- 'decodeResumableBytes' plus the same lint boundary as every other
+-- serialized input, since a suffix cannot be read off a stream.
 resolveInTreeInputs
   :: LinkTarget -> Maybe String -> [InTreeInputs] -> Either String [(FilePath, MstgModule)]
 resolveInTreeInputs target langOpt = mapM decodeOne
   where
     profile = linkTargetProfile target
-    decodeOne (InTreeInputs name bytes) = case resolveInputLang langOpt name of
+    decodeOne (InTreeInputs name bytes)
+      | name == "-" || langOpt == Just "auto" = decodeAuto name bytes
+      | otherwise = case resolveInputLang langOpt name of
+          Left err -> Left (name ++ ": " ++ err)
+          Right LangHs -> Left (name ++ ": .hs inputs need compileInTreeModules (PhaseHs)")
+          Right LangLhs -> Left (name ++ ": .lhs inputs need compileInTreeModules (PhaseHs)")
+          Right lang -> case decodeInputBytes profile lang bytes of
+            Left err -> Left (name ++ ": " ++ err)
+            Right mm -> Right (name, mm)
+    decodeAuto name bytes = case decodeResumableBytes bytes of
       Left err -> Left (name ++ ": " ++ err)
-      Right LangHs -> Left (name ++ ": .hs inputs need compileInTreeModules (PhaseHs)")
-      Right LangLhs -> Left (name ++ ": .lhs inputs need compileInTreeModules (PhaseHs)")
-      Right lang -> case decodeInputBytes profile lang bytes of
-        Left err -> Left (name ++ ": " ++ err)
-        Right mm -> Right (name, mm)
+      Right mm -> case lintModule mm of
+        Left errs -> Left (name ++ ": " ++ unlines (map lintText errs))
+        Right () -> Right (name, mm)
 
 -- ---------------------------------------------------------------------------
 -- GHC session: post-unarise STG capture through public Hooks
@@ -500,15 +575,18 @@ writeInTreeOutputs opts workdir mods = do
           wantOut = itoMstgOut opts /= Nothing
           wantPre = itoDumpMstg opts
           wantPost = itoDumpMstgCore opts
+          wantBin = itoDumpBmstg opts
           reuse = itoReuseAbi opts
       r1 <- if wantOut then writeCounted reuse (outDir </> base) (freezeText post) else pure (Right emptyReuseReport)
       r2 <- if wantPre then writeCounted reuse (outDir </> base ++ ".dump-mstg") (freezeText pre) else pure (Right emptyReuseReport)
       r3 <- if wantPost then writeCounted reuse (outDir </> base ++ ".dump-mstg-core") (freezeText post) else pure (Right emptyReuseReport)
-      pure (add3 r1 r2 r3)
-    add3 (Right a) (Right b) (Right c) = Right (add (add a b) c)
-    add3 (Left err) _ _ = Left err
-    add3 _ (Left err) _ = Left err
-    add3 _ _ (Left err) = Left err
+      r4 <- if wantBin then writeCounted reuse (outDir </> base ++ ".dump-bmstg") (freezeBinary post) else pure (Right emptyReuseReport)
+      pure (add4 r1 r2 r3 r4)
+    add4 (Right a) (Right b) (Right c) (Right d) = Right (add (add (add a b) c) d)
+    add4 (Left err) _ _ _ = Left err
+    add4 _ (Left err) _ _ = Left err
+    add4 _ _ (Left err) _ = Left err
+    add4 _ _ _ (Left err) = Left err
     writeCounted reuse path bytes = do
       res <- writeBytesReuse reuse path bytes
       pure (case res of
