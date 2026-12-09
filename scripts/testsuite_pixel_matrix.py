@@ -5423,31 +5423,62 @@ def conformance_progress_card_html(catalog, runs_data):
     if not payload["series"]:
         return (head + "<div class=\"prog-empty\">"
                 "No conformance runs recorded yet</div>\n</section>\n")
-    legend = ""
+    targets_order = []
+    groups_order = []
+    cells = {}
     for si, entry in enumerate(payload["series"]):
-        if entry["dash"] == "6,3":
-            style = "dashed"
-        elif entry["dash"] == "2,3":
-            style = "dotted"
-        else:
-            style = "solid"
-        nm = ("%s / %s" % ("{:,}".format(entry["latest_passed"]),
-                           "{:,}".format(entry["latest_applicable"])))
-        legend += ("<button type=\"button\" class=\"prog-leg\" "
-                   "data-series=\"%d\" aria-pressed=\"true\" "
-                   "title=\"%s \u00b7 %s: %s (%.1f%%): toggle series\">"
-                   "<span class=\"psw\" style=\"background:%s\"></span>"
-                   "<span class=\"pstyle\" style=\"border-top:2px %s %s\">"
-                   "</span>%s \u00b7 %s <b>%.1f%%</b> "
-                   "<span class=\"pnm\">%s</span></button>"
-                   % (si,
-                      html.escape(str(entry["target"])),
-                      html.escape(way_group_title(entry["group"])),
-                      html.escape(nm), entry["latest_pct"],
-                      entry["color"], style, entry["color"],
-                      html.escape(str(entry["target"])),
-                      html.escape(way_group_title(entry["group"])),
-                      entry["latest_pct"], html.escape(nm)))
+        tgt = str(entry["target"])
+        grp = entry["group"]
+        if tgt not in targets_order:
+            targets_order.append(tgt)
+        if grp not in groups_order:
+            groups_order.append(grp)
+        cells[(tgt, grp)] = (si, entry)
+    thead_cols = "".join(
+        "<th scope=\"col\">%s</th>" % html.escape(way_group_title(g))
+        for g in groups_order
+    )
+    tbody_rows = []
+    for tgt in targets_order:
+        tds = []
+        for grp in groups_order:
+            hit = cells.get((tgt, grp))
+            if hit is None:
+                tds.append("<td class=\"prog-leg-empty\">\u2014</td>")
+                continue
+            si, entry = hit
+            if entry["dash"] == "6,3":
+                style = "dashed"
+            elif entry["dash"] == "2,3":
+                style = "dotted"
+            else:
+                style = "solid"
+            nm = ("%s / %s" % ("{:,}".format(entry["latest_passed"]),
+                               "{:,}".format(entry["latest_applicable"])))
+            tds.append(
+                "<td><button type=\"button\" class=\"prog-leg\" "
+                "data-series=\"%d\" aria-pressed=\"true\" "
+                "title=\"%s \u00b7 %s: %s (%.1f%%): toggle series\">"
+                "<span class=\"psw\" style=\"background:%s\"></span>"
+                "<span class=\"pstyle\" style=\"border-top:2px %s %s\">"
+                "</span><b>%.1f%%</b> "
+                "<span class=\"pnm\">%s</span></button></td>"
+                % (si,
+                   html.escape(tgt),
+                   html.escape(way_group_title(grp)),
+                   html.escape(nm), entry["latest_pct"],
+                   entry["color"], style, entry["color"],
+                   entry["latest_pct"], html.escape(nm))
+            )
+        tbody_rows.append(
+            "<tr><th scope=\"row\">%s</th>%s</tr>"
+            % (html.escape(tgt), "".join(tds))
+        )
+    legend_table = (
+        "<table class=\"prog-leg-tbl\">"
+        "<thead><tr><th scope=\"col\">Target</th>" + thead_cols + "</tr></thead>"
+        "<tbody>" + "".join(tbody_rows) + "</tbody></table>"
+    )
     # Note: the legend and scale toggles live in ``_PROGRESS_JS``, which
     # the page appends to the single viewer ``<script>`` bundle (the
     # hover-escape triad pins exactly seven ``</script>`` closers per
@@ -5455,7 +5486,7 @@ def conformance_progress_card_html(catalog, runs_data):
     return (
         head + _progress_svg(payload)
         + "\n<div class=\"prog-legend\" role=\"group\" "
-        "aria-label=\"Progress series legend\">" + legend + "</div>\n"
+        "aria-label=\"Progress series legend\">" + legend_table + "</div>\n"
         "</section>\n")
 
 
@@ -6253,14 +6284,27 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            "height:auto;margin-top:8px}\n"
            ".prog-scale{display:flex;gap:6px;align-items:center;"
            "margin-top:8px}\n"
-           ".prog-legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}\n"
-           ".prog-leg{display:inline-flex;align-items:center;gap:6px;"
-           "background:var(--bg-page);color:var(--text-primary);"
-           "border:1px solid var(--border-hairline);border-radius:999px;"
-           "padding:2px 10px;font-size:11px;cursor:pointer}\n"
-           ".prog-leg .psw{display:inline-block;width:10px;height:10px;"
-           "border-radius:2px}\n"
-           ".prog-leg .pstyle{display:inline-block;width:18px}\n"
+           ".prog-legend{overflow-x:auto;margin-top:8px}\n"
+           ".prog-leg-tbl{width:100%;border-collapse:collapse;font-size:11px}\n"
+           ".prog-leg-tbl th,.prog-leg-tbl td{"
+           "border:1px solid var(--border-hairline);padding:4px 6px;"
+           "text-align:center;vertical-align:middle}\n"
+           ".prog-leg-tbl thead th{background:var(--bg-page);"
+           "color:var(--text-muted);font-weight:600;white-space:nowrap}\n"
+           ".prog-leg-tbl tbody th{text-align:left;white-space:nowrap;"
+           "font-family:ui-monospace,SFMono-Regular,Menlo,monospace;"
+           "background:var(--bg-page);color:var(--text-primary)}\n"
+           ".prog-leg-empty{color:var(--text-muted)}\n"
+           ".prog-leg{display:inline-flex;align-items:center;gap:5px;"
+           "background:transparent;color:var(--text-primary);"
+           "border:1px solid transparent;border-radius:6px;"
+           "padding:2px 6px;font-size:11px;cursor:pointer;white-space:nowrap}\n"
+           ".prog-leg:hover{border-color:var(--border-strong);"
+           "background:var(--bg-page)}\n"
+           ".prog-leg[aria-pressed=\"false\"]{opacity:0.42}\n"
+           ".prog-leg .psw{display:inline-block;width:9px;height:9px;"
+           "border-radius:2px;flex:none}\n"
+           ".prog-leg .pstyle{display:inline-block;width:14px;flex:none}\n"
            ".prog-leg b{font-variant-numeric:tabular-nums}\n"
            ".prog-leg .pnm{color:var(--text-muted);"
            "font-variant-numeric:tabular-nums}\n"

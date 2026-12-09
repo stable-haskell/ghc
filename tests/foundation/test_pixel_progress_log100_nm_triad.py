@@ -196,8 +196,41 @@ class FailClosedTest(unittest.TestCase):
         self.assertEqual(payload["series"], [])
         doc = tpm.render_html(catalog, runs_data)
         self.assertIn("No conformance runs recorded yet", doc)
+        self.assertNotIn('<table class="prog-leg-tbl">', doc)
         self.assertNotIn("NaN", doc)
         self.assertNotIn("isNaN", doc)
+
+    def test_progress_legend_renders_target_by_way_table_triad(self):
+        """Triad (+ / - / regression, cockpit feedback 2026-12-09):
+        Progress series legend renders as a Target x Way table (.prog-leg-tbl)
+        with interactive .prog-leg toggles and em-dash empty cells."""
+        catalog = _mini_catalog(4)
+        ids = [t["id"] for t in catalog["tests"]]
+        runs_data = {"runs": [
+            {"run_id": "r1", "commit": "aaa111111",
+             "timestamp": "2026-01-01T00:00:00Z",
+             "target": "stock", "way": "normal",
+             "outcomes": {ids[0]: "PASS", ids[1]: "PASS", ids[2]: "PASS", ids[3]: "PASS"}},
+            {"run_id": "r2", "commit": "aaa111111",
+             "timestamp": "2026-01-01T01:00:00Z",
+             "target": "stock", "way": "opt",
+             "outcomes": {ids[0]: "PASS", ids[1]: "PASS", ids[2]: "FAIL:exit", ids[3]: "PASS"}},
+            {"run_id": "r3", "commit": "bbb222222",
+             "timestamp": "2026-01-02T00:00:00Z",
+             "target": "temurin-jar", "way": "normal",
+             "outcomes": {ids[0]: "PASS", ids[1]: "PASS", ids[2]: "PASS", ids[3]: "FAIL:exit"}},
+        ]}
+        doc = tpm.render_html(catalog, runs_data)
+        legend = doc.split('<div class="prog-legend"')[1].split("</div>")[0]
+        # Regression: rendered as a table with Target header and way columns.
+        self.assertIn('<table class="prog-leg-tbl">', legend)
+        self.assertIn('<th scope="col">Target</th>', legend)
+        self.assertIn('<th scope="col">Normal</th>', legend)
+        # Positive (+): interactive toggle buttons preserved + sparse cell gets em-dash.
+        self.assertEqual(legend.count('class="prog-leg"'), 3)
+        self.assertIn('<td class="prog-leg-empty">\u2014</td>', legend)
+        self.assertIn('<th scope="row">stock</th>', legend)
+        self.assertIn('<th scope="row">temurin-jar</th>', legend)
 
 
 if __name__ == "__main__":
