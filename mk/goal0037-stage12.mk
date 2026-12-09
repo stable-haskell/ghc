@@ -5,12 +5,21 @@
 #
 # Stage 1 builds native-hs/unified-ghc (plus its linked-in leg packages:
 # unified-ghc-backend, unified-ghc-targets, unified-ghc-services,
-# unified-ghc-mcp) with the pinned GHC; stage 2 rebuilds the same
-# five-package closure USING the stage-1 binary as its Haskell compiler
-# (the stage-1 compile passthrough forwards to the real driver, so a green
-# stage 2 proves the fold compiles itself, legs and services included).
+# unified-ghc-mcp, and the Phase C2/C3 unified-ghc-flags and
+# unified-ghc-pkgdb libraries) with the pinned GHC; stage 2 rebuilds
+# the same seven-package closure USING the stage-1 binary as its Haskell
+# compiler (the stage-1 compile passthrough forwards to the real driver,
+# so a green stage 2 proves the fold compiles itself, legs, services,
+# flag surface, and package-db resolver included).
 # Pure Cabal project files plus make, kept Hadrian-free: no separate
 # build-script layer anywhere in this file.
+#
+# Note [Phase D4 explicit flag/pkgdb libs]: the unified-ghc executable
+# does not yet build-depend on unified-ghc-flags / unified-ghc-pkgdb
+# (that link is owned by another lane), so both stages name their
+# libraries explicitly on the cabal build line. This keeps the flag
+# surface and the package-db resolver inside the bootstrap fold even
+# before they become link dependencies of the single binary.
 #
 # This makefile is standalone: ROOT derives from its own path, so it works
 # from any CWD. It never touches the shared Makefile (Goal 0037 isolation).
@@ -42,13 +51,13 @@ check-tools: ## Fail closed when the Haskell toolchain is missing.
 	@command -v "$(CABAL)" >/dev/null 2>&1 || { echo "goal0037: no cabal found (set CABAL=)" >&2; exit 1; }
 
 stage1: check-tools ## Stage 1: build unified-ghc with the pinned GHC.
-	@"$(CABAL)" build $(CABAL_FLAGS_1) exe:unified-ghc
+	@"$(CABAL)" build $(CABAL_FLAGS_1) exe:unified-ghc lib:unified-ghc-flags lib:unified-ghc-pkgdb
 	@mkdir -p "$(dir $(STAGE1_BIN))"
 	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_1) exe:unified-ghc 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE1_BIN)"
 	@"$(STAGE1_BIN)" --self-check
 
 stage2: stage1 ## Stage 2: rebuild unified-ghc using the stage-1 binary.
-	@UNIFIED_GHC_REAL_GHC="$(GHC)" "$(CABAL)" build $(CABAL_FLAGS_2) exe:unified-ghc
+	@UNIFIED_GHC_REAL_GHC="$(GHC)" "$(CABAL)" build $(CABAL_FLAGS_2) exe:unified-ghc lib:unified-ghc-flags lib:unified-ghc-pkgdb
 	@mkdir -p "$(dir $(STAGE2_BIN))"
 	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_2) exe:unified-ghc 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE2_BIN)"
 	@"$(STAGE2_BIN)" --self-check

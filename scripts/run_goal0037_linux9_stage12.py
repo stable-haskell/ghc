@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Goal 0037 Phase C (w255-12): remote Hadrian-free stage1/stage2 offload driver.
+"""Goal 0037 Phase C/D (w255-12, w257-11): remote Hadrian-free stage1/stage2 offload driver.
 
 Syncs the local checkout to the pinned ``x86_64-linux-9`` builder
 (``/build/jvm-ghc-linux9-clean``) via ``scripts/remote_ssh.sh``, runs
-``make -f mk/goal0037-stage12.mk stage1 stage2`` plus ``--version`` /
-``--daemon`` / backend smoke checks there, and writes one atomic JSON
-receipt. The driver is a Hadrian-free refusal guard: it never invokes
-the legacy builder itself and fails closed (nonzero exit, diagnostic
-on stderr, ``fail`` receipt) when any forbidden build-system mention
-or unpinned host leaks into the offload path.
+``make -f mk/goal0037-stage12.mk stage1 stage2`` (seven-package closure:
+the unified driver, four leg/service packages, plus the Phase C2 flag
+surface ``unified-ghc-flags`` and the Phase C3 package-db resolver
+``unified-ghc-pkgdb``) plus ``--version`` / ``--daemon`` / backend smoke
+checks there, and writes one atomic JSON receipt. The driver is a
+Hadrian-free refusal guard: it never invokes the legacy builder itself
+and fails closed (nonzero exit, diagnostic on stderr, ``fail`` receipt)
+when any forbidden build-system mention, any unwired unified package,
+or any unpinned host leaks into the offload path.
 
 Standard library only. Local unit checks stay deterministic by
 injecting a fake ``run_cmd``; only real runs touch the network.
@@ -36,6 +39,21 @@ SHORT_ALIAS = "linux-9"
 REMOTE_DIR_DEFAULT = "/build/jvm-ghc-linux9-clean"
 STAGE_MAKEFILE = "mk/goal0037-stage12.mk"
 LOCAL_STAGE_FILES = ("cabal.project.stage1", "cabal.project.stage2")
+
+# Note [Phase D4 seven-package closure]: every unified package that must
+# ride the stage1/stage2 bootstrap fold. Both project files must name all
+# of them (checked locally by preflight and remotely by the build shell);
+# the makefile additionally builds the flag/pkgdb libraries explicitly
+# because the unified-ghc executable does not yet build-depend on them.
+UNIFIED_STAGE_PACKAGES = (
+    "native-hs/unified-ghc",
+    "native-hs/unified-ghc-backend",
+    "native-hs/unified-ghc-targets",
+    "native-hs/unified-ghc-services",
+    "native-hs/unified-ghc-mcp",
+    "native-hs/unified-ghc-flags",
+    "native-hs/unified-ghc-pkgdb",
+)
 RECEIPT_SCHEMA = "ghcjvm-goal0037-linux9-stage12-receipt-v1"
 RECEIPT_DEFAULT = ".build/goal0037/linux9-stage12-receipt.json"
 
@@ -134,12 +152,43 @@ def assert_text_clean(text: str, what: str) -> None:
         )
 
 
+def find_missing_packages(text: str) -> list[str]:
+    """Unified packages absent from a stage project file (empty = wired).
+
+    Token-exact: ``native-hs/unified-ghc`` is a string prefix of the leg
+    entries, so substring search would pass a file that wires only the
+    legs. Only ``packages:`` / leading-comma entries count.
+    """
+    present: set[str] = set()
+    for line in text.splitlines():
+        token = line.strip()
+        if token.startswith(","):
+            token = token[1:].strip()
+        elif token.startswith("packages:"):
+            token = token[len("packages:"):].strip()
+        else:
+            continue
+        if token:
+            present.add(token.split()[0])
+    return [pkg for pkg in UNIFIED_STAGE_PACKAGES if pkg not in present]
+
+
 def build_remote_shell(remote_dir: str) -> str:
     """Remote build + smoke shell (single ssh payload, Hadrian-free)."""
     quoted = shlex.quote(remote_dir)
+    wiring_probes = "".join(
+        f"grep -q '{pkg}$' cabal.project.stage1 || "
+        f'{{ echo "goal0037-stage12: cabal.project.stage1 misses {pkg}"'
+        " >&2; exit 1; }\n"
+        f"grep -q '{pkg}$' cabal.project.stage2 || "
+        f'{{ echo "goal0037-stage12: cabal.project.stage2 misses {pkg}"'
+        " >&2; exit 1; }\n"
+        for pkg in UNIFIED_STAGE_PACKAGES
+    )
     return (
         "set -euo pipefail\n"
         f"cd {quoted}\n"
+        + wiring_probes +
         f"make -f {STAGE_MAKEFILE} stage1 stage2\n"
         'STAGE1_BIN=".build/goal0037/stage1/unified-ghc"\n'
         'STAGE2_BIN=".build/goal0037/stage2/unified-ghc"\n'
@@ -171,16 +220,22 @@ def preflight_local(repo_root: Path) -> dict:
             )
             continue
         try:
-            spans = find_forbidden_spans(
-                path.read_text(encoding="utf-8", errors="replace")
-            )
+            text = path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
             notes["violations"].append(f"{name} unreadable: {exc}")
             continue
+        spans = find_forbidden_spans(text)
         if spans:
             notes["violations"].append(f"{name}: {spans[0]!r}")
-        else:
-            notes["checked"].append(name)
+            continue
+        if name in LOCAL_STAGE_FILES:
+            missing = find_missing_packages(text)
+            if missing:
+                notes["violations"].append(
+                    f"{name} misses unified packages: {', '.join(missing)}"
+                )
+                continue
+        notes["checked"].append(name)
     return notes
 
 
@@ -260,9 +315,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             f"checks to {CANONICAL_HOST} and write an atomic JSON receipt."
         ),
         epilog=(
-            "Remote command: make -f mk/goal0037-stage12.mk stage1 stage2 "
-            "plus stage2 --version / --health / --daemon and a backend "
-            "compile smoke; sync is additive rsync (never --delete)."
+            "Remote command: unified-package wiring probes for all seven "
+            "stage packages, then make -f mk/goal0037-stage12.mk stage1 "
+            "stage2 plus stage2 --version / --health / --daemon and a "
+            "backend compile smoke; sync is additive rsync (never --delete)."
         ),
     )
     parser.add_argument("--host", default=CANONICAL_HOST,

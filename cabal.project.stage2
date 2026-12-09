@@ -10,14 +10,17 @@
 -- deliberately NOT pinned here so this file stays portable across
 -- checkouts (covered by the same Hadrian-free gate).
 --
--- Goal 0037 Phase C1: same five-package closure as stage 1, rebuilt
--- BY the stage-1 binary so the bootstrap fold covers every leg and
--- service linked into the single binary (Hadrian-free).
+-- Goal 0037 Phase C1/D4: same seven-package closure as stage 1,
+-- rebuilt BY the stage-1 binary so the bootstrap fold covers every
+-- leg, service, flag surface, and package-db resolver in the fold
+-- (Hadrian-free).
 packages: native-hs/unified-ghc
         , native-hs/unified-ghc-backend
         , native-hs/unified-ghc-targets
         , native-hs/unified-ghc-services
         , native-hs/unified-ghc-mcp
+        , native-hs/unified-ghc-flags
+        , native-hs/unified-ghc-pkgdb
 
 write-ghc-environment-files: never
 

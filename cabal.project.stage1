@@ -12,15 +12,19 @@
 -- mk/goal0037-stage12.mk, kept Hadrian-free by the negative gate in
 -- tests/foundation/test_goal0037_w254_fold_ghcd_triad.py.
 --
--- Goal 0037 Phase C1: the single binary links all five backend legs
+-- Goal 0037 Phase C1/D4: the single binary links all five backend legs
 -- and both resident service legs in-process, so stage 1 also builds
--- the leg packages below (Hadrian-free, zero Python runtime in the
+-- the leg packages below, plus the Phase C2 flag surface
+-- (unified-ghc-flags) and the Phase C3 package-db resolver
+-- (unified-ghc-pkgdb) (Hadrian-free, zero Python runtime in the
 -- built binary per INV-COMP-006/007).
 packages: native-hs/unified-ghc
         , native-hs/unified-ghc-backend
         , native-hs/unified-ghc-targets
         , native-hs/unified-ghc-services
         , native-hs/unified-ghc-mcp
+        , native-hs/unified-ghc-flags
+        , native-hs/unified-ghc-pkgdb
 
 write-ghc-environment-files: never
 
