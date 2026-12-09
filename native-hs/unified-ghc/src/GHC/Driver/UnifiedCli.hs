@@ -39,8 +39,10 @@
 -- See Note [D1 flags and package-db wiring].
 -- See Note [E1 in-process compile and CAS link wiring].
 -- See Note [F daemon epoch and GHC compatibility wiring].
+-- See Note [Phase G driver probes].
 module GHC.Driver.UnifiedCli
   ( UnifiedMode (..)
+  , DriverProbe (..)
   , classifyUnifiedArgs
   , unifiedUsage
   , runUnified
@@ -103,10 +105,18 @@ import GHC.Driver.UnifiedDaemon
   , renderDaemonEpochError
   )
 import GHC.Driver.UnifiedFlags
-  ( emptyUnifiedFlags
+  ( FlagError (..)
+  , defaultVerbosity
+  , emptyUnifiedFlags
+  , helpText
   , parseUnifiedFlags
+  , parseVerbosity
   , renderFlagError
   , renderUnifiedSummary
+  , renderVerbosityBanner
+  , supportedExtensions
+  , supportedLanguages
+  , supportedOptions
   )
 import GHC.Driver.UnifiedPkgDb
   ( EpochError (..)
@@ -176,7 +186,21 @@ data UnifiedMode
   | UnifiedLinkCas [String]
   | UnifiedDaemonExt DaemonExt
   | UnifiedGhcCompat CompatProbe
+  | UnifiedDriverProbe DriverProbe
   | UnifiedCompile [String]
+  deriving (Eq, Show)
+
+-- | Upstream driver probes served in-process (Phase G): help text,
+-- the option inventory, supported languages\/extensions, the
+-- forwarded global package-db path, and bare verbosity.
+-- See Note [Phase G driver probes].
+data DriverProbe
+  = ProbeHelp
+  | ProbeShowOptions
+  | ProbeSupportedExtensions
+  | ProbeSupportedLanguages
+  | ProbePrintGlobalPackageDb
+  | ProbeVerbosity !Int
   deriving (Eq, Show)
 
 -- | Usage line for the unified binary: resident surfaces plus the
@@ -184,13 +208,38 @@ data UnifiedMode
 -- See Note [Unified GHC dispatch].
 -- See Note [D1 flags and package-db wiring].
 unifiedUsage :: String
-unifiedUsage = "usage: unified-ghc (--daemon | serve | --lsp | --dap | --mcp [--seed FILE]... | --version | --health [FINGERPRINT] | --stop-stale FINGERPRINT | --self-check | --info | --print-libdir | --show-iface FILE | --show-flags [FLAG]... | --resolve-pkgs PRESENTER [--db DIR]... [-- PKGFLAG]... | --compile-inproc [--target TARGET] FILE | --link-cas PRESENTER [--put UID=CONTENT]... [--unit ID[:DEP1,DEP2]]... | <ghc-args>...)"
+unifiedUsage = "usage: unified-ghc (--daemon | serve | --lsp | --dap | --mcp [--seed FILE]... | --version | --health [FINGERPRINT] | --stop-stale FINGERPRINT | --self-check | --help | --show-options | --supported-extensions | --supported-languages | --print-global-package-db | -v[N] | --info | --print-libdir | --show-iface FILE | --show-flags [FLAG]... | --resolve-pkgs PRESENTER [--db DIR]... [-- PKGFLAG]... | --compile-inproc [--target TARGET] FILE | --link-cas PRESENTER [--put UID=CONTENT]... [--unit ID[:DEP1,DEP2]]... | <ghc-args>...)"
 
 -- | Banner for the resident supervisor, printed once to stderr: it is
 -- machine-readable on stdout-safe stderr and never pollutes the line
 -- protocol on stdout.
 unifiedServeBanner :: String
 unifiedServeBanner = "unified-ghc serve: ready (daemon lsp dap mcp)"
+
+-- Note [Phase G driver probes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase G classifies the remaining upstream driver probes before
+-- the compile passthrough, after the frozen daemon shapes:
+-- @--help@, @--show-options@, @--supported-extensions@,
+-- @--supported-languages@, @--print-global-package-db@ and a bare
+-- @-v@\/@-vN@\/@-v=N@ token. Help, the option inventory and the
+-- supported lists render in-process from
+-- 'GHC.Driver.UnifiedFlags' (no subprocess, so they answer with no
+-- driver installed); @--print-global-package-db@ names an
+-- installation path this binary does not embed, so it forwards
+-- verbatim like the Phase-F @--print-libdir@ probe. A bare
+-- verbosity token reproduces upstream's banner + @no input files@
+-- refusal on stderr with exit 1 and zero stdout bytes (@-v0@ omits
+-- the banner). Arity and spelling failures fail closed
+-- in-process: surplus operands refuse with a @takes no operands@
+-- diagnostic, @=@-attached bare probes refuse as unrecognised
+-- flags, and malformed @-v@ tokens refuse as malformed integer
+-- arguments -- the exact @ghc-9.14@ shapes via 'renderFlagError'.
+-- @-v@ combined with sources stays a forwarded compile; only the
+-- exact single-token shape (and a leading malformed @-v@ token)
+-- is claimed here.
+--
+-- See Note [Phase G driver probes].
 
 -- | Classify raw argv. 'Right' names the in-process mode to serve or
 -- the compiler argv to forward; 'Left' carries the usage line for a
@@ -206,15 +255,68 @@ classifyUnifiedArgs args =
   case classifyDaemonArgs args of
     Right daemonMode -> Right (UnifiedDaemon daemonMode)
     Left _usage ->
-      case classifyDaemonExt args of
+      case classifyDriverProbe args of
+        Just probeResult -> probeResult
         Nothing ->
-          if any isDaemonToken args
-            then Left daemonUsage
-            else Right (UnifiedCompile args)
-        Just extResult ->
-          case extResult of
-            Left diagnostic -> Left diagnostic
-            Right ext -> Right (toUnifiedExt ext)
+          case classifyDaemonExt args of
+            Nothing ->
+              if any isDaemonToken args
+                then Left daemonUsage
+                else Right (UnifiedCompile args)
+            Just extResult ->
+              case extResult of
+                Left diagnostic -> Left diagnostic
+                Right ext -> Right (toUnifiedExt ext)
+
+-- | Classify a Phase-G driver probe argv. 'Nothing' is not a probe
+-- shape (callers fall through to the Phase-F extensions and the
+-- compile passthrough); 'Just (Left diagnostic)' is a probe shape
+-- with malformed operands, refused fail-closed in-process.
+-- See Note [Phase G driver probes].
+classifyDriverProbe :: [String] -> Maybe (Either String UnifiedMode)
+classifyDriverProbe args =
+  case args of
+    ["--help"] -> probe ProbeHelp
+    ["--show-options"] -> probe ProbeShowOptions
+    ["--supported-extensions"] -> probe ProbeSupportedExtensions
+    ["--supported-languages"] -> probe ProbeSupportedLanguages
+    ["--print-global-package-db"] -> probe ProbePrintGlobalPackageDb
+    [arg]
+      | Just level <- verbosityOf arg -> probe (ProbeVerbosity level)
+      | "-v" `isPrefixOf` arg ->
+          Just (Left (renderFlagError "unified-ghc" (MalformedIntArgument arg)))
+      | Just _flag <- bareProbeEquals arg ->
+          Just (Left (renderFlagError "unified-ghc" (UnrecognisedFlag arg)))
+    (arg : _extra : _more)
+      | isBareProbe arg ->
+          Just (Left ("unified-ghc: " ++ arg ++ " takes no operands"))
+      | Just _flag <- bareProbeEquals arg ->
+          Just (Left (renderFlagError "unified-ghc" (UnrecognisedFlag arg)))
+      | "-v" `isPrefixOf` arg && not (verbosityToken arg) ->
+          Just (Left (renderFlagError "unified-ghc" (MalformedIntArgument arg)))
+    _other -> Nothing
+  where
+    probe p = Just (Right (UnifiedDriverProbe p))
+    verbosityOf arg
+      | arg == "-v" = Just defaultVerbosity
+      | otherwise = parseVerbosity arg
+    verbosityToken arg =
+      case verbosityOf arg of
+        Just _level -> True
+        Nothing -> False
+    isBareProbe arg = arg `elem` bareProbes
+    bareProbeEquals arg =
+      case filter (`isPrefixOf` arg) (map (++ "=") bareProbes) of
+        (prefix : _rest) -> Just prefix
+        [] -> Nothing
+    bareProbes =
+      [ "--help"
+      , "--show-options"
+      , "--supported-extensions"
+      , "--supported-languages"
+      , "--print-global-package-db"
+      , "--print-libdir"
+      ]
 
 -- | Map a well-shaped Phase-F extension to its serving mode:
 -- compatibility probes forward to the underlying driver, epoch
@@ -259,7 +361,42 @@ serveUnified mode =
     UnifiedLinkCas linkArgs -> serveLinkCas linkArgs
     UnifiedDaemonExt ext -> serveDaemonExt ext
     UnifiedGhcCompat probe -> serveGhcCompat probe
+    UnifiedDriverProbe probe -> serveDriverProbe probe
     UnifiedCompile compilerArgs -> forwardToGhc compilerArgs
+
+-- | Serve a Phase-G driver probe: help, options and supported
+-- lists render in-process from the linked-in flag surface; the
+-- global package-db path forwards verbatim (installation-owned);
+-- a bare verbosity token reproduces upstream's stderr banner plus
+-- @no input files@ refusal with zero stdout bytes.
+-- See Note [Phase G driver probes].
+serveDriverProbe :: DriverProbe -> IO ExitCode
+serveDriverProbe probe =
+  case probe of
+    ProbeHelp -> printText helpText
+    ProbeShowOptions -> printText (unlines supportedOptions)
+    ProbeSupportedExtensions -> printText (unlines supportedExtensions)
+    ProbeSupportedLanguages -> printText (unlines supportedLanguages)
+    ProbePrintGlobalPackageDb -> forwardToGhc ["--print-global-package-db"]
+    ProbeVerbosity level -> serveVerbosityAlone level
+  where
+    printText text = do
+      putStr text
+      return ExitSuccess
+
+-- | Serve a bare @-v@ token with no input files, exactly as
+-- upstream: banner (levels >= 1) then the @no input files@
+-- diagnostic, both on stderr, exit 1.
+-- See Note [Phase G driver probes].
+serveVerbosityAlone :: Int -> IO ExitCode
+serveVerbosityAlone level = do
+  let banner = renderVerbosityBanner level
+  if null banner
+    then return ()
+    else hPutStrLn stderr banner
+  hPutStrLn stderr "unified-ghc: no input files"
+  hPutStrLn stderr "Usage: For basic information, try the `--help' option."
+  return (ExitFailure 1)
 
 -- Phase F: daemon epoch queries and upstream-GHC compatibility probes.
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1520,6 +1657,34 @@ selfChecks =
   , check "compat argv renders" (renderCompatArgv CompatInfo == ["--info"]
       && renderCompatArgv CompatPrintLibdir == ["--print-libdir"]
       && renderCompatArgv (CompatShowIface "Foo.hi") == ["--show-iface", "Foo.hi"])
+  , check "classify --help" (classifyUnifiedArgs ["--help"] == Right (UnifiedDriverProbe ProbeHelp))
+  , check "classify --show-options" (classifyUnifiedArgs ["--show-options"] == Right (UnifiedDriverProbe ProbeShowOptions))
+  , check "classify --supported-extensions" (classifyUnifiedArgs ["--supported-extensions"] == Right (UnifiedDriverProbe ProbeSupportedExtensions))
+  , check "classify --supported-languages" (classifyUnifiedArgs ["--supported-languages"] == Right (UnifiedDriverProbe ProbeSupportedLanguages))
+  , check "classify --print-global-package-db" (classifyUnifiedArgs ["--print-global-package-db"] == Right (UnifiedDriverProbe ProbePrintGlobalPackageDb))
+  , check "classify -v bare" (classifyUnifiedArgs ["-v"] == Right (UnifiedDriverProbe (ProbeVerbosity 3))
+      && classifyUnifiedArgs ["-v0"] == Right (UnifiedDriverProbe (ProbeVerbosity 0))
+      && classifyUnifiedArgs ["-v=2"] == Right (UnifiedDriverProbe (ProbeVerbosity 2))
+      && classifyUnifiedArgs ["-v999"] == Right (UnifiedDriverProbe (ProbeVerbosity 5)))
+  , check "refuse probe surplus" (isLeft (classifyUnifiedArgs ["--help", "extra"])
+      && isLeft (classifyUnifiedArgs ["--supported-languages", "extra"])
+      && isLeft (classifyUnifiedArgs ["--print-global-package-db", "extra"]))
+  , check "refuse probe equals" (isLeft (classifyUnifiedArgs ["--help=foo"])
+      && isLeft (classifyUnifiedArgs ["--show-options=foo"]))
+  , check "refuse malformed -v" (isLeft (classifyUnifiedArgs ["-vX"])
+      && isLeft (classifyUnifiedArgs ["-v2x", "Main.hs"])
+      && isLeft (classifyUnifiedArgs ["-v="]))
+  , check "verbosity banner" (renderVerbosityBanner 0 == ""
+      && renderVerbosityBanner 3 == "Glasgow Haskell Compiler (Stable Haskell Edition), Version 9.14, stage 2 booted by GHC version 9.14")
+  , check "driver probe lists" (take 1 supportedExtensions == ["Haskell98"]
+      && "GHC2024" `elem` supportedExtensions
+      && supportedLanguages == supportedExtensions
+      && "-v" `elem` supportedOptions
+      && "--help" `elem` supportedOptions
+      && length supportedOptions > 1000)
+  , check "help text covers probes" ("--print-global-package-db" `elem` words helpText
+      && "--show-options" `elem` words helpText)
+  , check "classify -v with source forwards" (classifyUnifiedArgs ["-v2", "Main.hs"] == Right (UnifiedCompile ["-v2", "Main.hs"]))
   , check "epoch fingerprint well-formed" (isWellFormedFingerprint activeDaemonEpochFingerprint
       && length activeDaemonEpochFingerprint == 64)
   , check "epoch fingerprint deterministic" (daemonEpochFingerprint activeDaemonEpoch == activeDaemonEpochFingerprint
