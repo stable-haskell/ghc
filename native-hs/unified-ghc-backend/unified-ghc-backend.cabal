@@ -39,6 +39,7 @@ library
       GHC.Driver.Backend.CLR
       GHC.Driver.Backend.WasmGC
       GHC.Driver.Backend.TargetProfile
+      GHC.Driver.Backend.NcgEmitter
   build-depends:
       base >= 4.18 && < 5
 

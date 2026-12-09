@@ -10,7 +10,9 @@
 -- triple into one 'RoutedLowering', refusing unknown spellings,
 -- mismatched backend/target pairs, malformed triples, and arches
 -- the leg cannot lower; 'renderRoutedLowering' renders the
--- deterministic lowering bytes.
+-- deterministic lowering bytes; 'routeNcgAsmTarget' routes one
+-- @NCG@ assembly request at the real emitter
+-- (@GHC.Driver.Backend.NcgEmitter@) triples and flavors.
 --
 -- Everything here runs in-process in linked-in Haskell: no Python
 -- (@INV-COMP-006@), no build-description evaluation at dispatch time,
@@ -27,6 +29,9 @@ module GHC.Driver.Backend.TargetRouting
   , parseRoutingTarget
   , routeTargetLowering
   , renderRoutedLowering
+  , routingNcgAsmTriples
+  , routingNcgAsmFlavor
+  , routeNcgAsmTarget
   , targetRoutingUsesHadrian
   ) where
 
@@ -176,6 +181,47 @@ renderRoutedLowering routed =
     , "linker-hook: " ++ routingLinkerHook (routedLeg routed)
     ]
 
+-- | Assembly triples the real @NCG@ emitter
+-- (@GHC.Driver.Backend.NcgEmitter@) lowers: @aarch64-apple-darwin@
+-- (Mach-O, AAPCS64) and @x86_64-unknown-linux@ (ELF, System V AMD64
+-- ABI). In target order.
+-- See Note [Target Routing].
+routingNcgAsmTriples :: [String]
+routingNcgAsmTriples = ["aarch64-apple-darwin", "x86_64-unknown-linux"]
+
+-- | Object\/ABI flavor the real @NCG@ emitter produces for an
+-- assembly triple: @macho-aapcs64@ for @aarch64-apple-darwin@ and
+-- @elf-sysv@ for @x86_64-unknown-linux@. Anything else fails closed;
+-- a managed triple is refused rather than routed at a native
+-- emitter.
+-- See Note [Target Routing].
+routingNcgAsmFlavor :: String -> Either String String
+routingNcgAsmFlavor triple = case triple of
+  "aarch64-apple-darwin" -> Right "macho-aapcs64"
+  "x86_64-unknown-linux" -> Right "elf-sysv"
+  other ->
+    Left
+      ( "routing: no NCG assembly flavor for triple: " ++ show other
+          ++ " (refusing; want aarch64-apple-darwin|x86_64-unknown-linux)"
+      )
+
+-- | Route one @NCG@ assembly request: the leg must be the @NCG@ leg
+-- and the triple must name an assembly target the real emitter
+-- lowers. A foreign leg, a managed triple, and an unknown triple
+-- all fail closed before any byte is described, so one leg's object
+-- is never routed at another leg's emitter.
+-- See Note [Target Routing].
+routeNcgAsmTarget :: BackendLeg -> String -> Either String String
+routeNcgAsmTarget leg triple
+  | leg /= NcgLeg =
+      Left
+        ( "routing: leg "
+            ++ backendLegName leg
+            ++ " cannot drive NCG assembly emission"
+            ++ " (refusing rather than routing one leg's object at another leg's emitter)"
+        )
+  | otherwise = routingNcgAsmFlavor triple
+
 -- | 'False': the router negotiates in-process with no
 -- build-description evaluation at dispatch time.
 -- See Note [Target Routing].
@@ -190,9 +236,13 @@ targetRoutingUsesHadrian = False
 -- canonical @--target@ selector ('parseRoutingTarget'), the
 -- backend/target/triple agreement ('routeTargetLowering' with its
 -- arch check against the registry capability matrix), and the
--- deterministic lowering bytes ('renderRoutedLowering'). Every entry
+-- deterministic lowering bytes ('renderRoutedLowering'), and
+-- the real-@NCG@ assembly wiring ('routingNcgAsmTriples' with
+-- 'routingNcgAsmFlavor' and 'routeNcgAsmTarget', agreeing the
+-- emitter's closed triple set with the @NCG@ leg). Every entry
 -- point is total and fail-closed: unknown spellings, mismatched
--- pairs, malformed triples on either side, and out-of-set arches are
+-- pairs, malformed triples on either side, out-of-set arches, and
+-- foreign legs or managed triples routed at the native emitter are
 -- 'Left', never a silent default, a silent drop, or a misrouted
 -- emission.
 -- See Note [Target Routing].
