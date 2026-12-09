@@ -121,7 +121,9 @@ OOT_TARBALLS: dict[str, str] = {
     "bytestring-0.12.2.0": "bytestring-0.12.2.0.tar.gz",
     "containers-0.8": "containers-0.8.tar.gz",
     "deepseq-1.5.1.0": "deepseq-1.5.1.0.tar.gz",
+    "exceptions-0.10.11": "exceptions-0.10.11.tar.gz",
     "mtl-2.3.1": "mtl-2.3.1.tar.gz",
+    "stm-2.5.3.1": "stm-2.5.3.1.tar.gz",
     "pretty-1.1.3.6": "pretty-1.1.3.6.tar.gz",
     "text-2.1.3": "text-2.1.3.tar.gz",
     "transformers-0.6.1.2": "transformers-0.6.1.2.tar.gz",
@@ -131,6 +133,7 @@ OOT_TARBALLS: dict[str, str] = {
 # package root (their `include/` directory, when present, stays at the root).
 OOT_SRC_SUBDIR: dict[str, str] = {
     "binary-0.8.9.3": "src",
+    "exceptions-0.10.11": "src",
     "containers-0.8": "src",
     "pretty-1.1.3.6": "src",
     "text-2.1.3": "src",
@@ -161,6 +164,8 @@ OOT_OPT_FLAGS: dict[str, list[str]] = {
         "-fspec-constr-count=6",
     ],
     "containers-0.8": ["-O2"],
+    # exceptions' `.cabal` library stanza carries `ghc-options: -O2`.
+    "exceptions-0.10.11": ["-O2"],
 }
 
 
@@ -195,6 +200,13 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
     # `Data.Array.Base` document without it refuses `Main.main_sat#1`.
     "array-0.5.8.0": [
         ("Data.Array.Base.jstg.json", "$fMArraySTArrayeST0"),
+        # `dynamic002(normal)`: `Data.Array.Base.$tcUArray from unit
+        # array-0.5.8.0 is not in the program`. The `UArray` TyCon
+        # representation lives in this same document; a stale Base
+        # document carrying the MArray DFun but no `$tcUArray` passes
+        # the marker above yet still refuses every Typeable-generating
+        # client reference. Same whole-unit rebuild trigger.
+        ("Data.Array.Base.jstg.json", "$tcUArray"),
     ],
     # `pretty-1.1.3.6`: `ado001`/`ado-optimal` need the `Eq Doc`
     # instance DFun `Text.PrettyPrint.HughesPJ.$fEqDoc1` (suffixed: the
@@ -548,6 +560,12 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("Data.Array.MArray.jstg.json", "array-0.5.8.0", "libraries/array", "Data.Array.MArray"),
     ("Data.Array.ST.Safe.jstg.json", "array-0.5.8.0", "libraries/array", "Data.Array.ST.Safe"),
     ("Data.Array.ST.jstg.json", "array-0.5.8.0", "libraries/array", "Data.Array.ST"),
+    # Storable trio: exposed by array's `.cabal` but previously absent
+    # from the specs, so any `Data.Array.Storable` importer refused as
+    # "not in the program" exactly like the pre-tarball bytestring gap.
+    ("Data.Array.Storable.jstg.json", "array-0.5.8.0", "libraries/array", "Data.Array.Storable"),
+    ("Data.Array.Storable.Internals.jstg.json", "array-0.5.8.0", "libraries/array", "Data.Array.Storable.Internals"),
+    ("Data.Array.Storable.Safe.jstg.json", "array-0.5.8.0", "libraries/array", "Data.Array.Storable.Safe"),
     ("Data.Array.Unboxed.jstg.json", "array-0.5.8.0", "libraries/array", "Data.Array.Unboxed"),
     ("Data.Array.Unsafe.jstg.json", "array-0.5.8.0", "libraries/array", "Data.Array.Unsafe"),
     ("Data.Array.jstg.json", "array-0.5.8.0", "libraries/array", "Data.Array"),
@@ -703,6 +721,33 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("pretty-1.1.3.6_Text.PrettyPrint.Annotated.jstg.json", "pretty-1.1.3.6", "libraries/pretty", "Text.PrettyPrint.Annotated"),
     ("pretty-1.1.3.6_Text.PrettyPrint.Annotated.HughesPJ.jstg.json", "pretty-1.1.3.6", "libraries/pretty", "Text.PrettyPrint.Annotated.HughesPJ"),
     ("pretty-1.1.3.6_Text.PrettyPrint.Annotated.HughesPJClass.jstg.json", "pretty-1.1.3.6", "libraries/pretty", "Text.PrettyPrint.Annotated.HughesPJClass"),
+    # stm-2.5.3.1 (out-of-tree batch, tarball-backed): the 207-document
+    # boot snapshot ships no STM support, so every testsuite program
+    # importing Control.Concurrent.STM.* (stm/, primops UnliftedTVar*,
+    # concurrent/*) failed link admission with "value
+    # Control.Concurrent.STM.TVar.… from unit stm-2.5.3.1 is not in
+    # the program". Module set is exactly stm's `.cabal` exposed
+    # modules plus its one other-module, Control.Sequential.STM,
+    # which TVar.hs and Control.Monad.STM import same-unit (so it rides
+    # the single batch; a partial batch would record `.hi` hashes).
+    # No module name collides with a boot or driver-vendored document.
+    ("stm-2.5.3.1_Control.Concurrent.STM.jstg.json", "stm-2.5.3.1", "libraries/stm", "Control.Concurrent.STM"),
+    ("stm-2.5.3.1_Control.Concurrent.STM.TArray.jstg.json", "stm-2.5.3.1", "libraries/stm", "Control.Concurrent.STM.TArray"),
+    ("stm-2.5.3.1_Control.Concurrent.STM.TBQueue.jstg.json", "stm-2.5.3.1", "libraries/stm", "Control.Concurrent.STM.TBQueue"),
+    ("stm-2.5.3.1_Control.Concurrent.STM.TChan.jstg.json", "stm-2.5.3.1", "libraries/stm", "Control.Concurrent.STM.TChan"),
+    ("stm-2.5.3.1_Control.Concurrent.STM.TMVar.jstg.json", "stm-2.5.3.1", "libraries/stm", "Control.Concurrent.STM.TMVar"),
+    ("stm-2.5.3.1_Control.Concurrent.STM.TQueue.jstg.json", "stm-2.5.3.1", "libraries/stm", "Control.Concurrent.STM.TQueue"),
+    ("stm-2.5.3.1_Control.Concurrent.STM.TSem.jstg.json", "stm-2.5.3.1", "libraries/stm", "Control.Concurrent.STM.TSem"),
+    ("stm-2.5.3.1_Control.Concurrent.STM.TVar.jstg.json", "stm-2.5.3.1", "libraries/stm", "Control.Concurrent.STM.TVar"),
+    ("stm-2.5.3.1_Control.Monad.STM.jstg.json", "stm-2.5.3.1", "libraries/stm", "Control.Monad.STM"),
+    ("stm-2.5.3.1_Control.Sequential.STM.jstg.json", "stm-2.5.3.1", "libraries/stm", "Control.Sequential.STM"),
+    # exceptions-0.10.11 (out-of-tree batch, src/ layout, `-O2` per its
+    # `.cabal`): Control.Monad.Catch.* importers (exceptions tests,
+    # stm retry/catchSTM clients) refused identically for want of a
+    # closure document. Exactly the two exposed modules; sources live
+    # under `src/` (OOT_SRC_SUBDIR) in the pinned hackage tarball.
+    ("exceptions-0.10.11_Control.Monad.Catch.jstg.json", "exceptions-0.10.11", "libraries/exceptions", "Control.Monad.Catch"),
+    ("exceptions-0.10.11_Control.Monad.Catch.Pure.jstg.json", "exceptions-0.10.11", "libraries/exceptions", "Control.Monad.Catch.Pure"),
 ]
 
 

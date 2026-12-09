@@ -157,6 +157,34 @@ public final class RtsErrorAndMonadOps {
     return MAJOR_GC_HINTS.get();
   }
 
+  /** Advisory blocking-major-GC requests observed since process start. */
+  private static final AtomicLong BLOCKING_MAJOR_GC_HINTS = new AtomicLong();
+
+  /**
+   * Bounded {@code performBlockingMajorGC} hook (INV-HEAP-002): the
+   * third {@code System.Mem} GC entry point, completing the
+   * {@code performGC} / {@code performMajorGC} trio this class already
+   * legs. The compiler's direct-worker lane documented this leg as
+   * absent ({@code performBlockingMajorGC has no leg there and stays
+   * on the eager path}): a {@code $jvmDirect} body naming it had no
+   * synchronous RTS target and always deoptimized to the eager
+   * {@code Weak.performGc} yield. Same advisory contract as its
+   * siblings: record one request, issue a best-effort {@code
+   * System.gc()} hint, never assume collection happened, never throw.
+   * "Blocking" is a GHC-side scheduling property (the eager path
+   * still services the owed weak pass at its safe point); this leg
+   * claims no host-JVM blocking guarantee beyond the hint.
+   */
+  public static void performBlockingMajorGC() {
+    BLOCKING_MAJOR_GC_HINTS.incrementAndGet();
+    System.gc();
+  }
+
+  /** Number of {@link #performBlockingMajorGC} requests observed. */
+  public static long blockingMajorGcHintCount() {
+    return BLOCKING_MAJOR_GC_HINTS.get();
+  }
+
   /**
    * W258-05: the {@code __hscore_set_errno} leg ({@code
    * GHC.Internal.Foreign.C.Error.resetErrno}, job-1692: the missing
