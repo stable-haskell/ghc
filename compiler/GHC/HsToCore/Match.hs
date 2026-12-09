@@ -440,10 +440,10 @@ tidyEqnInfo v eqn@(EqnMatch { eqn_pat = (L loc pat) }) = do
 
 #if defined(__MHS__)
 -- collectPatBinders stays [IdP a]. The binders are Ids.
-mhsPatIds :: Pat GhcTc -> [Id]
+mhsPatIds :: LPat GhcTc -> [Id]
 mhsPatIds pat = unsafeCoerce (collectPatBinders @GhcTc CollNoDictBinders pat)
 #else
-mhsPatIds :: Pat GhcTc -> [Id]
+mhsPatIds :: LPat GhcTc -> [Id]
 mhsPatIds = collectPatBinders CollNoDictBinders
 #endif
 
