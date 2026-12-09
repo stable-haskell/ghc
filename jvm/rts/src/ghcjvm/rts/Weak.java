@@ -1466,7 +1466,14 @@ public final class Weak {
       throw new NullPointerException("performGC fiber");
     }
     Arrays.fill(f.r, null);
-    f.next = ContinueResume.frame();
+    // Preserve an installed ResumePoint (the emitted-code contract above):
+    // the pass services at the YIELD boundary and the fiber must wake at
+    // its own return point so post-GC finalizer checks (weak001) resume
+    // the caller, never a generic continue. Only a missing/plain next
+    // takes the shared ContinueResume frame (see bounceIfTriggered).
+    if (!Dispatcher.hasResumeNext(f.next)) {
+      f.next = ContinueResume.frame();
+    }
     requestPass();
     return Abi.YIELD;
   }

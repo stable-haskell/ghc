@@ -724,12 +724,24 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
     return jvm_opts, prog_args
 
 
+# Wrapper-only launch knobs consumed from the raw env before execve and
+# never meaningful to the guest program: the cross emulator selection
+# (already resolved into argv[0]) and the target heap override (already
+# spliced into the java argv). The guest must not observe them
+# (getEnvironment parity); benign per-test variables set for pre_cmd
+# recipes and the test itself (TEST_HC_OPTS, TEST_HC, GHCRTS channel,
+# GHC_JVM_TEST_COMPILER/RUNTIME_PROFILE/VARIANT harness records, ...)
+# forward unchanged per the pinned shared-helper contract.
+HARNESS_ONLY_NAMES = frozenset({EMULATOR_ENV, TARGET_JVM_HEAP_ENV})
+
+
 def child_environment(env: Mapping[str, str]) -> dict[str, str]:
     """Preserve benign per-test variables; strip credentials and VM injection."""
     return {key: value for key, value in env.items()
             if not matches_deny(key, DEFAULT_DENY_PATTERNS)
             and key.upper() not in INJECTION_NAMES
             and key.upper() not in CREDENTIAL_NAMES
+            and key.upper() not in HARNESS_ONLY_NAMES
             and not re.fullmatch(r"CARGO_REGISTRIES_.+_TOKEN", key.upper())
             and not key.upper().startswith(("DYLD_", "LD_"))}
 

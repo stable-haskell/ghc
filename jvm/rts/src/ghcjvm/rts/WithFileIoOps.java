@@ -119,6 +119,7 @@ public final class WithFileIoOps {
     private final String operation;
     private final String path;
     private final int errno;
+    private final String detail;
 
     IoError(String operation, String path, int errno, String message, Throwable cause) {
       // C errno semantics (mirrors DeviceWrite/PosixFdOps): a failing call
@@ -130,6 +131,12 @@ public final class WithFileIoOps {
       this.operation = operation;
       this.path = path;
       this.errno = errno;
+      this.detail = message == null || message.isEmpty() ? "IO error" : message;
+    }
+
+    /** Detail text (the part after {@code path: operation:}), for re-annotation. */
+    String detail() {
+      return detail;
     }
 
     /** GHC operation name, e.g. {@code "openFile"}. */
@@ -267,8 +274,13 @@ public final class WithFileIoOps {
    * {@link IoError}/{@code EINVAL} (never {@code IllegalArgumentException}).
    */
   public static Mode parseMode(String mode) throws IoError {
+    return parseMode(mode, "openFile");
+  }
+
+  /** {@link #parseMode(String)} under a caller operation name (bracket routes). */
+  public static Mode parseMode(String mode, String operation) throws IoError {
     if (mode == null) {
-      throw new IoError("openFile", "", EINVAL, "null IOMode", null);
+      throw new IoError(operation, "", EINVAL, "null IOMode", null);
     }
     String m = mode.trim();
     if (m.equalsIgnoreCase("ReadMode") || m.equals("r")) {
@@ -283,7 +295,7 @@ public final class WithFileIoOps {
     if (m.equalsIgnoreCase("ReadWriteMode") || m.equals("r+")) {
       return Mode.READ_WRITE;
     }
-    throw new IoError("openFile", "", EINVAL, "unknown IOMode: " + mode, null);
+    throw new IoError(operation, "", EINVAL, "unknown IOMode: " + mode, null);
   }
 
   /**
@@ -372,23 +384,27 @@ public final class WithFileIoOps {
       throw new IoError("hGetContents", entry.path, EBADF, "handle is not readable", null);
     }
     try {
-      long size = entry.channel.size();
-      long position = entry.channel.position();
-      long remaining = Math.max(0L, size - position);
-      if (remaining > Integer.MAX_VALUE) {
-        throw new IoError("hGetContents", entry.path, EINVAL, "file too large", null);
-      }
-      ByteBuffer buffer = ByteBuffer.allocate((int) remaining);
-      while (buffer.hasRemaining()) {
-        int n = entry.channel.read(buffer);
+      // Read until EOF, never from a size snapshot: a non-regular channel
+      // (FIFO/pipe/device — the blocking-FD lane) reports size 0 while
+      // bytes are still arriving, and a growing regular file outruns its
+      // snapshot. EOF is the read return -1 only.
+      java.io.ByteArrayOutputStream collected = new java.io.ByteArrayOutputStream();
+      ByteBuffer chunk = ByteBuffer.allocate(8192);
+      while (true) {
+        chunk.clear();
+        int n = entry.channel.read(chunk);
         if (n < 0) {
           break;
         }
+        if (n == 0) {
+          continue;
+        }
+        if (collected.size() + n > Integer.MAX_VALUE) {
+          throw new IoError("hGetContents", entry.path, EINVAL, "file too large", null);
+        }
+        collected.write(chunk.array(), 0, n);
       }
-      buffer.flip();
-      byte[] out = new byte[buffer.remaining()];
-      buffer.get(out);
-      return out;
+      return collected.toByteArray();
     } catch (IoError e) {
       throw e;
     } catch (IOException e) {
@@ -647,26 +663,45 @@ public final class WithFileIoOps {
    * close failure after a successful {@code use} is thrown.
    */
   public static <T> T withFile(String path, String mode, HandleUse<T> use) throws Exception {
-    return bracket(path, parseMode(mode), false, false, "withFile", use);
+    return bracket(path, parseMode(mode, "withFile"), false, false, "withFile", use);
   }
 
   /** Bracket with binary (untranslated) handles. */
   public static <T> T withBinaryFile(String path, String mode, HandleUse<T> use)
       throws Exception {
-    return bracket(path, parseMode(mode), true, false, "withBinaryFile", use);
+    return bracket(path, parseMode(mode, "withBinaryFile"), true, false, "withBinaryFile", use);
   }
 
   /** Bracket with the blocking flag set (the {@code withFileBlocking} route). */
   public static <T> T withFileBlocking(String path, String mode, HandleUse<T> use)
       throws Exception {
-    return bracket(path, parseMode(mode), false, true, "withFileBlocking", use);
+    return bracket(path, parseMode(mode, "withFileBlocking"), false, true, "withFileBlocking", use);
   }
 
   /** Bracket with explicit binary/blocking flags (shared implementation). */
   public static <T> T withFileEx(
       String path, String mode, boolean binary, boolean blocking, HandleUse<T> use)
       throws Exception {
-    return bracket(path, parseMode(mode), binary, blocking, "withFile", use);
+    return bracket(path, parseMode(mode, "withFile"), binary, blocking, "withFile", use);
+  }
+
+  /*
+   * Note [Bracket operation annotation]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Native {@code withFile}/{@code withBinaryFile}/{@code withFileBlocking}
+   * annotate an open failure with the bracket operation itself
+   * ({@code test.txt: withFile: does not exist (...)}, the pinned
+   * {@code withFile001}/{@code withFileBlocking001} stderr), never
+   * {@code openFile}. The bracket therefore re-annotates an open
+   * {@link IoError} under its own operation name (same path, errno and
+   * detail, cause preserved). A failure from the {@code use} action is
+   * never re-annotated: {@code withBinaryFile002} pins the inner
+   * {@code fail "test"} propagating as the bare inner exception
+   * ({@code user error (test)}), so only the open leg is rewritten
+   * (See Note [WithFile structured errors]).
+   */
+  private static IoError annotate(IoError failure, String operation) {
+    return new IoError(operation, failure.path(), failure.errno(), failure.detail(), failure);
   }
 
   private static <T> T bracket(
@@ -676,7 +711,13 @@ public final class WithFileIoOps {
     if (use == null) {
       throw new IoError(operation, path == null ? "" : path, EINVAL, "null use action", null);
     }
-    Handle handle = open(path, mode, binary, blocking);
+    Handle handle;
+    try {
+      handle = open(path, mode, binary, blocking);
+    } catch (IoError openFailure) {
+      // See Note [Bracket operation annotation].
+      throw annotate(openFailure, operation);
+    }
     Throwable primary = null;
     try {
       return use.apply(handle);

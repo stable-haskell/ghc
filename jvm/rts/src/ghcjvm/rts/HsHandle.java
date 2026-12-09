@@ -78,16 +78,45 @@ public final class HsHandle implements AutoCloseable {
     return evaluate(closure);
   }
 
+  /*
+   * Note [HsHandle nested-invoke carrier]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A foreign callback may itself invoke a handle (callback-from-callback,
+   * the hs_try_putmvar002 shape: C threads calling back into Haskell,
+   * whose action calls back out again). The inner invoke must not unbind
+   * the outer carrier: bindCarrier/unbindCarrier(0) publish and clear the
+   * process-global single-carrier registration for THIS thread, so an
+   * inner unbind would silently drop the outer run's carrier lane
+   * mid-flight. Only the outermost invoke on a thread binds/unbinds; a
+   * nested invoke still gets its own Scheduler/Fiber (fresh explicit
+   * stack, INV-STACK-001..005) but rides the outer carrier binding.
+   */
+  private static final ThreadLocal<int[]> INVOKE_DEPTH = ThreadLocal.withInitial(() -> new int[1]);
+
   private static Object evaluate(Closure closure) {
+    int[] depth = INVOKE_DEPTH.get();
+    boolean outermost = depth[0] == 0;
     Scheduler scheduler = new Scheduler(1);
-    scheduler.bindCarrier(0);
+    if (outermost) {
+      scheduler.bindCarrier(0);
+    }
+    depth[0]++;
     try {
       Fiber fiber = scheduler.newFiber(0);
       fiber.next = new EnterRoot(closure).entry();
       scheduler.runUntilIdle();
       return finish(fiber);
     } finally {
-      scheduler.unbindCarrier(0);
+      depth[0]--;
+      if (outermost) {
+        scheduler.unbindCarrier(0);
+      } else {
+        // The inner scheduler's idle unbind cleared the process-global
+        // single-carrier registration for this thread; restore the outer
+        // run's registration so the outer fiber resumes on its carrier
+        // lane (see Note [HsHandle nested-invoke carrier]).
+        RtsSwitchPoints.registerSingleCarrier(Thread.currentThread());
+      }
     }
   }
 
