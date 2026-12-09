@@ -56,6 +56,13 @@ module StgMultiTargetPipeline
   , defaultPipelineOpts
   , TargetArtifact (..)
   , compileModulesToTargets
+  , compileModulesToTargetsCached
+  , compileBmstgToTargets
+  , dumpBmstgStdout
+  , EpochCache (..)
+  , emptyEpochCache
+  , epochCacheKey
+  , verifyArtifactMagic
   , mergeMstgModules
   , normalizeAltOrder
   , unboxIntEntry
@@ -76,7 +83,9 @@ import ElfWriter (ElfKind (..), ElfMachine (..), emitElfWithGot)
 import MachOVerifier (verifyMachOWithGot)
 import MachOWriter (emitMachOWithGot)
 import MstgAst
+import MstgCodec (freezeBinary, thawBinary)
 import MstgLint (LintError (..), lintModule)
+import PkgCasWriter (CasFingerprint, casKeyHex, casTargetKey)
 import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
 import LlvmBitcodeWriter (encodeModule)
 import MstgBridge (toJstgDoc)
@@ -1000,6 +1009,124 @@ compileModulesToTargets opts mms = do
           else Right linted
       bytes <- emitForTarget target optimized (poEntry opts)
       Right (TargetArtifact target bytes optimized)
+
+-- ---------------------------------------------------------------------------
+-- Epoch-cached multi-target compile + composable @.bmstg@ pipe entry
+-- ---------------------------------------------------------------------------
+
+-- | In-memory epoch cache: verified artifact bytes keyed by
+-- 'epochCacheKey'. The on-disk @.pkg-cas@ store ('PkgCasWriter')
+-- uses the same key derivation for module units.
+newtype EpochCache = EpochCache {unEpochCache :: Map.Map String BS.ByteString}
+  deriving (Eq, Show)
+
+-- | The empty epoch cache.
+emptyEpochCache :: EpochCache
+emptyEpochCache = EpochCache Map.empty
+
+-- | INV-COMP-008 + target epoch key for one (fingerprint, target,
+-- merged module, entry, opt\/lint shape): a stale epoch, another
+-- target, or a different entry\/shape derives a different key.
+epochCacheKey :: CasFingerprint -> MultiTarget -> PipelineOpts -> MstgModule -> String
+epochCacheKey fp target opts mm =
+  casKeyHex (casTargetKey fp (targetName target) unitId (freezeBinary mm) [])
+  where
+    unitId = mstgUnit mm ++ "/" ++ mstgName mm ++ "@" ++ poEntry opts
+      ++ if poOptMstg opts then "/opt" else "/noopt"
+      ++ if poLint opts then "/lint" else "/nolint"
+
+-- | Fail closed unless @bytes@ carry the magic of @target@'s family:
+-- a cache hit serving another target's bytes is refused, never
+-- returned as this target's artifact.
+verifyArtifactMagic :: MultiTarget -> BS.ByteString -> Either String ()
+verifyArtifactMagic target bytes = case target of
+  TargetJvmJar -> need [0x50, 0x4B, 0x03, 0x04] "PK"
+  TargetCilDll -> need [0x4D, 0x5A] "MZ"
+  TargetWasmGc -> need [0x00, 0x61, 0x73, 0x6D] "wasm"
+  TargetLlvmBc -> need [0x42, 0x43, 0xC0, 0xDE] "BC"
+  TargetArm64Macho ->
+    if BS.unpack (BS.take 4 bytes) `elem` [[0xCF, 0xFA, 0xED, 0xFE], [0xFE, 0xED, 0xFA, 0xCF]]
+      then Right ()
+      else Left (targetName target ++ ": cached artifact lacks Mach-O magic")
+  _ -> need [0x7F, 0x45, 0x4C, 0x46] "ELF"
+  where
+    need magic label
+      | BS.unpack (BS.take (length magic) bytes) == magic = Right ()
+      | otherwise =
+          Left (targetName target ++ ": cached artifact lacks " ++ label ++ " magic (target mismatch)")
+
+-- | 'compileModulesToTargets' with epoch caching: each target's
+-- verified artifact is stored under its 'epochCacheKey'; a hit is
+-- served only after 'verifyArtifactMagic' for the requested
+-- target, a miss emits via the direct path. Stale epoch or
+-- cross-target requests miss by construction (new key) and
+-- recompile; corrupt cached bytes under a correct key fail closed.
+compileModulesToTargetsCached
+  :: CasFingerprint -> EpochCache -> PipelineOpts -> [MstgModule]
+  -> Either String ([TargetArtifact], EpochCache)
+compileModulesToTargetsCached fp cache0 opts mms = do
+  merged <- mergeMstgModules mms
+  let normed = normalizeAltOrder merged
+      unboxed = unboxIntEntry (poEntry opts) normed
+  pruned <- pruneDeadFromEntry (poEntry opts) unboxed
+  checkUniqueTopNames pruned
+  go pruned cache0 (poTargets opts) []
+  where
+    go _pruned cache [] acc = Right (reverse acc, cache)
+    go pruned cache (target : rest) acc = do
+      let prof = targetProfile target
+          scoped = pruned {mstgTarget = tpName prof}
+      linted <-
+        if poLint opts
+          then case lintModule scoped of
+            Left errs -> Left (targetName target ++ ": lint: " ++ unlines (take 3 (map fmtLint errs)))
+            Right () -> Right scoped
+          else Right scoped
+      optimized <-
+        if poOptMstg opts
+          then case runMstgPipeline (defaultOptEnv prof) defaultPipeline linted of
+            Left errs -> Left (targetName target ++ ": opt: " ++ unlines (take 3 (map fmtLint errs)))
+            Right mm2 -> Right mm2
+          else Right linted
+      let key = epochCacheKey fp target opts optimized
+      case Map.lookup key (unEpochCache cache) of
+        Just hit -> do
+          verifyArtifactMagic target hit
+          go pruned cache rest (TargetArtifact target hit optimized : acc)
+        Nothing -> do
+          bytes <- emitForTarget target optimized (poEntry opts)
+          let cache' = EpochCache (Map.insert key bytes (unEpochCache cache))
+          go pruned cache' rest (TargetArtifact target bytes optimized : acc)
+
+-- | Canonical @.bmstg@ freeze of the merged\/pruned module for a
+-- @ghc --dump-mstg-stdout@ pipe stage: merge+normalize+unbox+prune,
+-- then 'freezeBinary'. Fail closed on any link\/prune refusal.
+dumpBmstgStdout :: PipelineOpts -> [MstgModule] -> Either String BS.ByteString
+dumpBmstgStdout opts mms = do
+  merged <- mergeMstgModules mms
+  let normed = normalizeAltOrder merged
+      unboxed = unboxIntEntry (poEntry opts) normed
+  pruned <- pruneDeadFromEntry (poEntry opts) unboxed
+  checkUniqueTopNames pruned
+  Right (freezeBinary pruned)
+
+-- | Pipe-stage entry (@ghc --from-mstg@): each stdin @.bmstg@ stream
+-- is thawed (bad magic\/version, truncation and trailing bytes fail
+-- closed in 'thawBinary'), its canonical re-freeze must equal the
+-- input, and it must pass lint before any backend runs. Decoded
+-- modules then compile exactly as the direct path.
+compileBmstgToTargets :: PipelineOpts -> [BS.ByteString] -> Either String [TargetArtifact]
+compileBmstgToTargets opts streams = do
+  mms <- mapM decodeChecked streams
+  compileModulesToTargets opts mms
+  where
+    decodeChecked bytes = do
+      mm <- thawBinary bytes
+      if freezeBinary mm == bytes
+        then case lintModule mm of
+          Left errs -> Left ("bmstg: lint: " ++ unlines (take 3 (map fmtLint errs)))
+          Right () -> Right mm
+        else Left "bmstg: re-frozen bytes differ from input (not canonical)"
 
 fmtLint :: LintError -> String
 fmtLint err = "[" ++ lintScope err ++ "] " ++ lintMessage err

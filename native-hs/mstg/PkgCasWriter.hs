@@ -19,6 +19,8 @@ module PkgCasWriter
   , CasLoaded (..)
   , storeCasModule
   , loadCasModule
+  , targetCasFingerprint
+  , casTargetKey
   ) where
 
 import Control.Exception (IOException, try)
@@ -1279,6 +1281,27 @@ casSourceKey fp unitId source depKeys = sha256 $
 -- | Lowercase hex rendering of a store key (the on-disk entry name).
 casKeyHex :: B.ByteString -> String
 casKeyHex = toHexLower
+
+-- Note [Target-Bound Cas Epoch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The INV-COMP-008 triple binds compiler\/RTS\/codegen, but a
+-- multi-target compile emits one artifact per backend from the same
+-- module: keying only on the triple would let a @jvm-jar@ entry be
+-- served where an @llvm-bc@ artifact was requested. Binding the
+-- target name into the codegen digest ('targetCasFingerprint')
+-- makes every target's epoch key distinct, so a wrong-target or
+-- stale-epoch lookup derives a different (missing) key and can
+-- never serve another target's bytes. Same fingerprint + same
+-- target + same source\/deps derives the identical key (cache hit).
+targetCasFingerprint :: CasFingerprint -> String -> CasFingerprint
+targetCasFingerprint fp target = fp
+  { cfCodegen = sha256 (utf8Encode ("target/" ++ target) `B.append` cfCodegen fp) }
+
+-- | Store key bound to fingerprint, CAS schema, target, unit id,
+-- exact source bytes, and sorted dependency keys.
+casTargetKey :: CasFingerprint -> String -> String -> B.ByteString -> [B.ByteString] -> B.ByteString
+casTargetKey fp target unitId source depKeys =
+  casSourceKey (targetCasFingerprint fp target) unitId source depKeys
 
 -- | The four entry paths under a CAS directory for one key.
 casEntryPaths :: FilePath -> B.ByteString -> (FilePath, FilePath, FilePath, FilePath)

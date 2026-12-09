@@ -42,6 +42,7 @@ module PkgCasReader
   , packSccHashes
   , checkProjection
   , packEpochRoot
+  , checkPackTarget
   ) where
 
 import Control.Exception (IOException, try)
@@ -1625,6 +1626,18 @@ packEpochRoot pack = case packCodeBase pack of
           case e of
             Left err -> return (Left err)
             Right entry -> go (i + 1) ((ceMstg entry, ceEpoch entry) : acc)
+
+-- | Fail closed unless the pack's header target tuple
+-- @(backend, bits, purity, reserved)@ at @0x6C@ equals the caller's
+-- expected target: a pack built for another target must never be
+-- reused under this target's epoch, however well-formed its bytes.
+checkPackTarget
+  :: (Word8, Word8, Word8, Word8) -> Pack -> Either PkgCasError ()
+checkPackTarget expected pack
+  | packTarget pack == expected = Right ()
+  | otherwise =
+      Left (pkgCasCorrupt "target" 0x6C 4
+        ("target mismatch: want " ++ show expected ++ " got " ++ show (packTarget pack)))
 
 -- | Full pack verification (@--verify-pack-full@): every section SHA-256,
 -- every record, every index self-probe, every blob hash. This is the only

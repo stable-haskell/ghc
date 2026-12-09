@@ -69,6 +69,15 @@ module UnifiedMstgPhasePipe
   , casProbe
   , casStoreModules
   , sccLayerDigest
+  , encodeBmstgBytes
+  , decodeBmstgBytesChecked
+  , casEpochKey
+  , casLookupEpoch
+  , casInsertEpoch
+  , casProbeEpoch
+  , StagePipeOpts (..)
+  , defaultStagePipeOpts
+  , parseStagePipeArgs
   , HsUnit (..)
   , lowerHsSources
   ) where
@@ -90,6 +99,7 @@ import MstgCodec (freezeBinary, freezeText, thawBinary, thawText, utf8ToString)
 import MstgDriverPipeline (driverOutputName, parseOptMstg, resolvePasses)
 import MstgLint (lintModule)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, runMstgPipeline)
+import PkgCasWriter (CasFingerprint, casKeyHex, casTargetKey)
 
 -- ---------------------------------------------------------------------------
 -- Phase table: StgToMstg -> MstgOpt
@@ -537,6 +547,48 @@ casStoreModules store (mm : rest) =
   let store' = casInsert store mm
    in store' `seq` casStoreModules store' rest
 
+-- | Freeze one module to canonical @.bmstg@ bytes for a pipe stage
+-- (@ghc --dump-mstg-stdout | ghc --from-mstg@): the freeze is the
+-- whole contract, decoding re-thaws and demands byte identity.
+encodeBmstgBytes :: MstgModule -> BS.ByteString
+encodeBmstgBytes = freezeBinary
+
+-- | Checked @.bmstg@ decode for pipe stages: thaw (magic\/version,
+-- truncation and trailing bytes fail closed in 'thawBinary'), demand
+-- the canonical re-freeze equals the input, and pass the lint
+-- boundary. Module\/ADT\/target metadata rides in the freeze, so a
+-- checked round trip loses nothing across stages.
+decodeBmstgBytesChecked :: BS.ByteString -> Either String MstgModule
+decodeBmstgBytesChecked bytes = do
+  mm <- thawBinary bytes
+  if freezeBinary mm == bytes
+    then lintChecked mm
+    else Left "bmstg pipe: re-frozen bytes differ from input (not canonical)"
+
+-- | INV-COMP-008 epoch key for one (fingerprint, target, module):
+-- hex 'casTargetKey' over the module's canonical @.bmstg@ bytes.
+-- A stale epoch or a different target derives a different key.
+casEpochKey :: CasFingerprint -> String -> MstgModule -> String
+casEpochKey fp target mm =
+  casKeyHex (casTargetKey fp target (mstgUnit mm ++ "/" ++ mstgName mm) (freezeBinary mm) [])
+
+-- | Epoch-scoped lookup: a hit binds fingerprint, schema, target
+-- and exact module bytes; anything else is a miss, never a serve.
+casLookupEpoch :: CasFingerprint -> String -> CasStore -> MstgModule -> Maybe BS.ByteString
+casLookupEpoch fp target (CasStore store) mm = Map.lookup (casEpochKey fp target mm) store
+
+-- | Insert bytes under their epoch key.
+casInsertEpoch :: CasFingerprint -> String -> CasStore -> MstgModule -> BS.ByteString -> CasStore
+casInsertEpoch fp target (CasStore store) mm bytes =
+  CasStore (Map.insert (casEpochKey fp target mm) bytes store)
+
+-- | Split modules into epoch misses with hit\/miss accounting.
+casProbeEpoch :: CasFingerprint -> String -> CasStore -> [MstgModule] -> ([MstgModule], CasStats)
+casProbeEpoch fp target store mms = (misses, CasStats hits (length misses))
+  where
+    misses = [mm | mm <- mms, casLookupEpoch fp target store mm == Nothing]
+    hits = length mms - length misses
+
 -- | Digest of one topo layer: OS SHA-256 over the member canonical
 -- bytes concatenated in ascending digest order, so layer order and file
 -- layout never affect the key. ('MstgModule' has no 'Ord'; the
@@ -596,3 +648,49 @@ lowerHsSources jobs files = do
       , huSccCount = length (Decl.duSccWork unit)
       , huModuleCount = length (Decl.duModules unit)
       })
+
+-- ---------------------------------------------------------------------------
+-- Composable pipe stages: --from-mstg / --dump-mstg-stdout
+-- ---------------------------------------------------------------------------
+
+-- | Stage flags layered over 'PipeOptions' without changing its
+-- positional shape: @--from-mstg@ reads one stdin @.mstg@\/@.bmstg@
+-- stream (auto-detected by 'thawAny' semantics in the driver),
+-- @--dump-mstg-stdout@ / @--dump-bmstg-stdout@ write the canonical
+-- freeze to stdout so stages compose as @ghc | ghc | ghc@.
+data StagePipeOpts = StagePipeOpts
+  { spoFromMstgStdout :: Bool
+  , spoDumpStdout :: Bool
+  , spoDumpBinary :: Bool
+  , spoPipeOpts :: PipeOptions
+  } deriving (Eq, Show)
+
+-- | Defaults: no stdin re-entry, no stdout dump.
+defaultStagePipeOpts :: StagePipeOpts
+defaultStagePipeOpts = StagePipeOpts False False False defaultPipeOptions
+
+-- | Parse stage flags (extracted before the base parser, which
+-- refuses unknown @-@ flags) plus the ordinary pipe flags and inputs.
+parseStagePipeArgs :: [String] -> Either String (StagePipeOpts, [FilePath])
+parseStagePipeArgs args = do
+  let (fromStdin, dumpOut, dumpBin, rest) = extract defaultStagePipeOpts args
+  (po, paths) <- parsePipeArgs rest
+  Right (StagePipeOpts fromStdin dumpOut dumpBin po, paths)
+  where
+    extract acc [] = (spoFromMstgStdout acc, spoDumpStdout acc, spoDumpBinary acc, [])
+    extract acc ("--" : rest) =
+      let (f, d, b, rs) = extract acc rest
+       in (f, d, b, "--" : rs)
+    extract acc (arg : rest)
+      | arg == "--from-mstg" =
+          let (f, d, b, rs) = extract (acc {spoFromMstgStdout = True}) rest
+           in (f, d, b, rs)
+      | arg == "--dump-mstg-stdout" =
+          let (f, d, b, rs) = extract (acc {spoDumpStdout = True, spoDumpBinary = False}) rest
+           in (f, d, b, rs)
+      | arg == "--dump-bmstg-stdout" =
+          let (f, d, b, rs) = extract (acc {spoDumpStdout = True, spoDumpBinary = True}) rest
+           in (f, d, b, rs)
+      | otherwise =
+          let (f, d, b, rs) = extract acc rest
+           in (f, d, b, arg : rs)
