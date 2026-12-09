@@ -14,6 +14,16 @@
 -- Any other argument shape is refused fail-closed: usage goes to stderr
 -- and the process exits nonzero without starting any surface.
 -- See Note [Unified CLI dispatch].
+--
+-- Compatibility shim (INV-COMP-007, w264): the canonical in-process
+-- entry is the unified @\<triple\>-ghc@ binary
+-- (@UnifiedMstgDriverMain@ -> @UnifiedGhcdDaemon.runLiveProtocolMode@ /
+-- @daemonDispatch@), which serves @--daemon@, @--lsp@, @--dap@ and
+-- @--mcp@ from the same handler modules in one process. This standalone
+-- binary remains only so existing @ghcd@ callers keep working; it is
+-- classified by the same shared 'GHC.Driver.Daemon' contract and must
+-- not grow modes the unified binary does not also serve.
+-- See Note [W264 Unified Ghcd Fold] in 'UnifiedMstgDriverMain'.
 module Main (main) where
 
 import qualified Data.ByteString as B

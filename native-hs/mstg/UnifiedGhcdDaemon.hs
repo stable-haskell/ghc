@@ -192,7 +192,7 @@ import System.Process
 import MstgTotal (hexDigitChar)
 import Text.Read (readMaybe)
 
-import UnifiedCliFlags (CliFlags (..), DaemonMode (..), protocolModeCount)
+import UnifiedCliFlags (CliFlags (..), DaemonMode (..), daemonProtocolConflict, protocolModeCount)
 import UnifiedTargetSettings (TargetTriple, ghcInfoFields, targetProgramName)
 
 -- Multi-protocol consolidation imports: every mode dispatches to its
@@ -1801,6 +1801,8 @@ runPkgCasMode path = do
 -- See Note [Unified Ghcd Multi-Protocol Consolidation].
 dispatchProtocolMode :: CliFlags -> IO (Maybe (Int, String))
 dispatchProtocolMode flags
+  | daemonProtocolConflict flags =
+      return (Just (1, "unified-ghcd: cannot combine --daemon with --lsp/--dap/--mcp\n"))
   | protocolModeCount flags > 1 =
       return (Just (1, "unified-ghcd: cannot combine --lsp with --dap or --mcp\n"))
   | flagLsp flags =
@@ -1863,7 +1865,10 @@ dispatchProtocolMode flags
 --   'PkgCasReader' ('runPkgCasMode').
 -- * @--emit-legacy-hi@ runs the real 'LegacyHiProjector' pipeline.
 --
--- Conflicting protocol flags fail closed with exit 1 before any I/O.
+-- Conflicting protocol flags (and an engaged @--daemon@ mode meeting
+-- any protocol mode, 'daemonProtocolConflict') fail closed with exit 1
+-- before any I/O. See Note [W264 Unified Ghcd Fold] in
+-- 'UnifiedMstgDriverMain'.
 -- @-dynamic-too@\/@-dynload@ are accepted single-pass PIC no-ops
 -- ('WayErasure.acceptDynamicToo' strips them in 'parseCliFlags') and
 -- are ignored here. Returns 'Nothing' when no protocol\/tool mode is
@@ -1876,6 +1881,9 @@ dispatchProtocolMode flags
 -- See Note [Unified Ghcd Live Subprocess Dispatch].
 runLiveProtocolMode :: CliFlags -> IO (Maybe Int)
 runLiveProtocolMode flags
+  | daemonProtocolConflict flags = do
+      hPutStrLn stderr "unified-ghcd: cannot combine --daemon with --lsp/--dap/--mcp: daemon and protocol modes are mutually exclusive"
+      return (Just 1)
   | protocolModeCount flags > 1 = do
       hPutStrLn stderr "unified-ghcd: cannot combine --lsp with --dap or --mcp: at most one protocol mode"
       return (Just 1)

@@ -139,11 +139,13 @@ import UnifiedMultiTargetLink
   )
 import UnifiedTargetSettings
   ( TargetTriple (..)
+  , backendLegName
   , ghcInfoFields
   , mstgAbiVersion
   , printLibdir
   , profRefusal
   , stopRefusal
+  , targetBackendLeg
   , targetFromProgramName
   , targetProgramName
   )
@@ -297,6 +299,31 @@ usageText = unlines
   , "  -fallow-js-ffi       admit JavaScript host calls on wasm32-wasi-wasmgc-ghc"
   , "  -fno-allow-*-ffi     re-close the matching capability (default: closed)"
   ]
+
+-- | The @--backend@ leg this target-bound binary is compiled for.
+boundBackendLeg :: TargetTriple -> String
+boundBackendLeg = backendLegName . targetBackendLeg
+
+-- | Fail-closed @--backend@ agreement check (INV-COMP-007): an explicit
+-- @--backend=\<leg\>@ that names another leg conflicts with this
+-- binary's bound target and is refused before any protocol, daemon, or
+-- compile work starts. 'Nothing' (no @--backend@) selects the bound leg.
+-- See Note [W264 Unified Ghcd Fold].
+backendMismatch :: TargetTriple -> CliFlags -> Maybe String
+backendMismatch target flags = case flagBackend flags of
+  Nothing -> Nothing
+  Just leg
+    | leg == boundBackendLeg target -> Nothing
+    | otherwise ->
+        Just
+          ( "conflicting --backend '"
+              ++ leg
+              ++ "' with bound target '"
+              ++ targetProgramName target
+              ++ "' (backend "
+              ++ boundBackendLeg target
+              ++ ")"
+          )
 
 -- | Bound link target for each compiler triple.
 boundLink :: TargetTriple -> LinkTarget
@@ -713,6 +740,8 @@ runCompile target cwd argv stdinBs = do
                 return (failShot 1 "error: internal: -prof accepted on a vanilla compiler\n")
           | flagStop flags == Just StopC -> return (refuseStop target "-C")
           | flagStop flags == Just StopAsm -> return (refuseStop target "-S")
+          | Just mismatch <- backendMismatch target flags ->
+              return (failShot 1 ("error: " ++ mismatch ++ "\n"))
           | otherwise -> do
               settingsCheck <- resolveTopDir exePath cwd (flagGhcSettings flags)
               case settingsCheck of
@@ -1054,21 +1083,43 @@ main = do
           Left err -> emitShot (failShot 1 ("error: " ++ err ++ "\n" ++ usageText))
           Right pp -> case parseCliFlags (ppArgs pp) of
             Left err -> emitShot (failShot 1 ("error: " ++ err ++ "\n" ++ usageText))
-            Right flags0 -> do
-              liveResult <- runLiveProtocolMode flags0
-              case liveResult of
-                Just code ->
-                  exitWith (if code == 0 then ExitSuccess else ExitFailure code)
-                Nothing -> do
-                  handled <- daemonDispatch expArgs flags0 target (serverRunner target)
-                  unless handled $ do
-                    stdinBs <- if hasStdinSource (ppArgs pp)
-                      then BS.getContents
-                      else return BS.empty
-                    cwd <- getCurrentDirectory
-                    emitShot =<< runCompile target cwd expArgs stdinBs
+            Right flags0 -> case backendMismatch target flags0 of
+              Just mismatch
+                | not (ppHelp pp) && not (ppVersion pp) ->
+                    emitShot (failShot 1 ("error: " ++ mismatch ++ "\n" ++ usageText))
+              _ -> do
+                liveResult <- runLiveProtocolMode flags0
+                case liveResult of
+                  Just code ->
+                    exitWith (if code == 0 then ExitSuccess else ExitFailure code)
+                  Nothing -> do
+                    handled <- daemonDispatch expArgs flags0 target (serverRunner target)
+                    unless handled $ do
+                      stdinBs <- if hasStdinSource (ppArgs pp)
+                        then BS.getContents
+                        else return BS.empty
+                      cwd <- getCurrentDirectory
+                      emitShot =<< runCompile target cwd expArgs stdinBs
 
 {-
+Note [W264 Unified Ghcd Fold]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The standalone @ghcd@ split is folded into this binary
+(INV-COMP-007): @--daemon@ family dispatches through
+'daemonDispatch', @--lsp@\/@--dap@\/@--mcp@ through
+'runLiveProtocolMode' (real ghcd handler modules, in-process, zero
+Python), and conflicting combinations fail closed in
+'parseCliFlags' plus the 'backendMismatch' bound-leg check here:
+an explicit @--backend=\<leg\>@ naming another leg than this
+binary's target is refused in both 'main' (before protocol\/
+daemon dispatch) and 'runCompile' (the daemon server's compile
+path), while informational probes (@--help@\/@--version@) stay
+reachable. The legacy standalone @ghcd@ binary
+(@native-hs\/ghcd\/GhcdMain.hs@) is a compatibility shim over the
+same handler modules and classified by the same shared
+@GHC.Driver.Daemon@ contract.
+See Note [W264 Unified Ghcd Fold].
+
 Note [B3 Mstg Omni Perf]
 ~~~~~~~~~~~~~~~~~~~~~~~~
 B3 linearizes the driver's per-module scans with byte-identical
