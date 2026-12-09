@@ -1093,9 +1093,16 @@ public final class PosixFdOps {
   /**
    * {@code FD_CLOEXEC}: 1 on every profile. Pure constant, errno untouched.
    * See Note [W257 Fcntl Dup Tty Seek].
+   *
+   * <p>Note [W266 FD_CLOEXEC lane]: the pinned {@code __hscore_fd_cloexec}
+   * JSTG result rep is INT64 (Admission {@code openDirConst}, the
+   * MallocOps plan returning {@code 1L}, and Codegen's INT64 lane with no
+   * i2l), unlike the INT32 fcntl/open-flag consts above. This leg
+   * therefore rides the long lane; an {@code int} return here is a
+   * descriptor mismatch for every INT64-lane caller.
    */
-  public static int fdCloexec() {
-    return 1;
+  public static long fdCloexec() {
+    return 1L;
   }
 
   /**
