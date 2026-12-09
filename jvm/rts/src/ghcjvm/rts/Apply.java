@@ -26,14 +26,14 @@ public final class Apply {
   /**
    * W9-4: pure-performance fast paths (in-place stack drain, register-lane
    * fill elision, fuel-decrement YIELD/CONTINUE, and the evaluated-thunk
-   * indirection shortcut below) run when user FFI is allowed <em>or</em> the
-   * packaged runtime pre-armed fast mode ({@code -Dghcjvm.fastRuntime=true},
-   * set by {@code JarMain}/nofib before RTS classes initialize). Every
-   * {@code f.checking} guard stays intact: checking fibers always clear
-   * unused register lanes and never take the shortcut.
+   * indirection shortcut below). The fast paths are committed permanently
+   * (w263b-02 retired the startup property that used to gate them; the
+   * packaged runtime always ran with them armed): no property lookup
+   * remains on any apply path. Every {@code f.checking} guard stays
+   * intact: checking fibers always clear unused register lanes and never
+   * take the shortcut.
    */
-  private static final boolean FAST_RUNTIME =
-      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
+  private static final boolean FAST_RUNTIME = true;
 
   /** Bounded hops chased when resolving evaluated-thunk indirections. */
   private static final int INDIRECTION_HOPS = 8;

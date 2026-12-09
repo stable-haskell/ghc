@@ -61,6 +61,15 @@ SELF_REL = Path("scripts/audit_flag_sprawl.py")
 # (kind, name) buckets.  ``kind`` is one of "sysprop", "env", "compiler-flag".
 BUCKETS = ("keep-user", "keep-diagnostic", "retire-commit-default", "retire-dead")
 
+# Dead-entry pruning (w263b-02): env/sysprop names with zero production
+# occurrences (no production read, mention, set, or override) are test-only
+# phantoms, not product flags, and are pruned from the inventory instead of
+# accumulating as retire-dead registry rows.  ``classify`` is unchanged (its
+# retire-dead verdict still describes such a flag when called directly);
+# compiler flags keep their test-only rows because they are the driver
+# contract, and any flag with a production occurrence stays inventoried.
+PRUNED_DEAD_KINDS = frozenset({"env", "sysprop"})
+
 # ---------------------------------------------------------------------------
 # Occurrence model
 # ---------------------------------------------------------------------------
@@ -1288,6 +1297,7 @@ def build_inventory(flags: dict[tuple[str, str], Flag]) -> list[Entry]:
         bucket, rationale = classify(flag)
         # Single pass over occurrences: all counters, the values set, the
         # defining rows (with side resolved once), and the first-hot minimum.
+        prod_count = 0
         prod_reads = 0
         prod_mentions = 0
         test_refs = 0
@@ -1299,6 +1309,8 @@ def build_inventory(flags: dict[tuple[str, str], Flag]) -> list[Entry]:
         for o in flag.occurrences:
             side = side_of(o.path)
             prod = side == "prod"
+            if prod:
+                prod_count += 1
             if prod and o.role == "read":
                 prod_reads += 1
             if prod and o.role == "mention":
@@ -1321,6 +1333,8 @@ def build_inventory(flags: dict[tuple[str, str], Flag]) -> list[Entry]:
                 if best_hot is None or key < best_hot:
                     best_hot = key
         defining_rows.sort(key=lambda row: (row[0], row[1], row[2], row[3]))
+        if bucket == "retire-dead" and kind in PRUNED_DEAD_KINDS and prod_count == 0:
+            continue  # w263b-02: prune dead test-only entry (see PRUNED_DEAD_KINDS)
         entries.append(
             Entry(
                 kind=kind,
@@ -1484,7 +1498,10 @@ def render_report(entries: list[Entry]) -> str:
         "sites. Compiler flags match `-fjvm-*`, `-fclr-*`, `--link-mode*`, "
         "`--opt-mstg*`, `-dmstg-*`, `-optjvm`/`-optclr`, `-fno-jvm-launcher`. "
         "Counts are per (file, line, role) occurrences; defaults are the first-seen "
-        "(file, line) read default. Hot-path reads are production reads/mentions in "
+        "(file, line) read default. Dead test-only env/sysprop names with zero "
+        "production occurrences (w263b-02) are pruned from this inventory rather "
+        "than inventoried as retire-dead rows; compiler flags and every flag "
+        "with a production occurrence remain. Hot-path reads are production reads/mentions in "
         "`*/rts/src/*`, `*/compiler/src/*`, or `*Codegen*`/`*Thunk*`/`*Closure*`/ "
         "`*PAP*`/`*Stg*` files."
     )

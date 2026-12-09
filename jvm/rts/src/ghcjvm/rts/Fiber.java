@@ -5167,14 +5167,17 @@ public final class Fiber implements Stack {
   public static final int MAX_THUNK_DIRECT_DEPTH = 640;
 
   /**
-   * Wave 29H: folded once at class load from the startup-time flag, exactly
-   * like {@code CatchFrame} fast-path gating. The live {@link
-   * Scheduler#isAllowUserFfi} fallback preserves mid-JVM property toggles
-   * when {@code ghcjvm.fastRuntime} is unset.
+   * Wave 29H: the fast gates are committed permanently (w263b-02 retired
+   * the startup property that used to fold them at class load; the
+   * packaged runtime always ran with them armed). No property lookup
+   * remains: {@link #isFastOrAllowUserFfi} folds to true and {@link
+   * Scheduler#isAllowUserFfi} — the user-facing FFI contract — is
+   * consulted only where FFI permission itself is decided, never as a
+   * fast-path gate.
    */
-  static final boolean FAST_RUNTIME = Boolean.getBoolean("ghcjvm.fastRuntime");
+  static final boolean FAST_RUNTIME = true;
 
-  /** Wave 29H: fast gates open now (startup fold) or live (FFI toggle). */
+  /** Wave 29H: fast gates are permanently open (committed default). */
   static boolean isFastOrAllowUserFfi() {
     return FAST_RUNTIME || Scheduler.isAllowUserFfi();
   }
@@ -5313,23 +5316,14 @@ public final class Fiber implements Stack {
   }
 
   /**
-   * Wave 32D: startup-folded constant under {@code -Dghcjvm.fastRuntime=true}
-   * (unless {@code -Dghcjvm.rts.releaseBoundedTail=false} was passed at JVM
-   * startup), paired with {@link #releaseBoundedTailFlag} so default-mode
-   * tests can toggle via {@link #refreshReleaseBoundedTailFlag()} with zero
-   * {@code System.getProperty} lookup on the hot return path.
+   * Wave 32D / w263b-02: bounded-tail release is committed permanently.
+   * The startup properties that used to gate it (default release-on,
+   * opt-out only) are retired: no property lookup remains on the hot
+   * return path and the budget unit is always refunded. Retained for
+   * source compatibility; the release is unconditional now.
    */
-  private static final boolean FAST_RELEASE_BOUNDED_TAIL =
-      Boolean.getBoolean("ghcjvm.fastRuntime")
-          && !"false".equalsIgnoreCase(System.getProperty("ghcjvm.rts.releaseBoundedTail"));
-
-  private static volatile boolean releaseBoundedTailFlag =
-      Boolean.parseBoolean(System.getProperty("ghcjvm.rts.releaseBoundedTail", "true"));
-
-  /** Re-syncs {@link #releaseBoundedTailFlag} from system properties (test hook). */
   public static void refreshReleaseBoundedTailFlag() {
-    releaseBoundedTailFlag =
-        Boolean.parseBoolean(System.getProperty("ghcjvm.rts.releaseBoundedTail", "true"));
+    // No-op: w263b-02 committed the release-on default permanently.
   }
 
   /**
@@ -5341,9 +5335,6 @@ public final class Fiber implements Stack {
    * links that share the release emission).
    */
   public void leaveBoundedTail() {
-    if (!FAST_RELEASE_BOUNDED_TAIL && !releaseBoundedTailFlag) {
-      return;
-    }
     Capability c = mountedCap;
     if (c == null) {
       Scheduler s = scheduler;

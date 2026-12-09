@@ -39,25 +39,26 @@ public final class Scheduler implements Waker {
    * cannot corrupt or lose entries. All Scheduler appends also hold
    * {@link RtsLock#LOCK}; resource classes may append via the synchronized list.
    */
+  // w263b-02: the fast runtime is committed permanently, so the trace is
+  // always the discarding list (the former fast-mode production shape);
+  // no property lookup remains on the construction or dispatch paths.
   public final List<String> trace =
-      (Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime"))
-          ? new java.util.AbstractList<String>() {
-              @Override
-              public boolean add(String s) {
-                return false;
-              }
+      new java.util.AbstractList<String>() {
+        @Override
+        public boolean add(String s) {
+          return false;
+        }
 
-              @Override
-              public String get(int index) {
-                throw new IndexOutOfBoundsException();
-              }
+        @Override
+        public String get(int index) {
+          throw new IndexOutOfBoundsException();
+        }
 
-              @Override
-              public int size() {
-                return 0;
-              }
-            }
-          : Collections.synchronizedList(new ArrayList<>());
+        @Override
+        public int size() {
+          return 0;
+        }
+      };
 
   /**
    * True exactly when {@link #trace} retains entries. Guards per-step
@@ -65,8 +66,8 @@ public final class Scheduler implements Waker {
    * is a discarding list, so building {@code "run " + id} strings would
    * allocate on every dispatch for nothing.
    */
-  private final boolean recordTrace =
-      !(Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime"));
+  // w263b-02: committed fast runtime — the trace never retains entries.
+  private final boolean recordTrace = false;
 
   /**
    * Wave 29I: package-private read of {@link #recordTrace} for event
@@ -99,27 +100,22 @@ public final class Scheduler implements Waker {
   public final List<Capability> caps = new ArrayList<>();
 
   /**
-   * W35B v2 (Gate-2): {@code ghcjvm.fastRuntime} sampled once at scheduler
-   * construction. {@code JarMain} sets the property at startup before any
-   * {@code Scheduler} exists, so the MVar wake hot path ({@code postWake} →
-   * {@link #postHandoffWake} per hand-off) skips the per-call
-   * {@code System.getProperty} ({@code ConcurrentHashMap}) lookup. Mid-JVM
-   * {@code ghcjvm.allowUserFfi} toggles are still honoured live via
-   * {@link #isAllowUserFfi()} in the bypass gate.
+   * W35B v2 (Gate-2) / w263b-02: the fast regime is committed permanently
+   * (the startup property that used to be sampled once here is retired),
+   * so every gate reading this field folds to true and the MVar wake hot
+   * path ({@code postWake} → {@link #postHandoffWake} per hand-off) pays
+   * one final-field load and zero property lookups. The user-facing FFI
+   * contract ({@link #isAllowUserFfi}) is untouched: it still decides FFI
+   * permission live, never a fast-path gate.
    */
   private final boolean fastRuntimeAtInit;
 
   /**
-   * Wave B3: construction-pinned raw {@code ghcjvm.fastRuntime} flag for
-   * the direct-handoff slot (See Note [B3 Direct Handoff Slot]). Unlike
-   * {@link #fastRuntimeAtInit} — which includes the {@code
-   * ghcjvm.allowUserFfi} leg via {@link #isFastRuntime()} — this samples
-   * only the raw fastRuntime property ({@link #isFastRuntimeCached()}),
-   * so untraced manual-driving harnesses (ffi-only profiles) keep the
-   * full run queue while the fused production regime skips the
-   * push/pop round-trip. Final: the hot hand-off pays one field read,
-   * never a property lookup. Not a new flag (INV-QUAL-008): no new
-   * property, no new CLI surface, same existing {@code ghcjvm.*} name.
+   * Wave B3 / w263b-02: direct-handoff slot arming (See Note [B3 Direct
+   * Handoff Slot]). Formerly the construction-pinned raw fast-mode
+   * property; the gate is now committed (always armed, like production
+   * always ran with it armed). Final: the hot hand-off pays one field
+   * read, never a property lookup.
    */
   private final boolean handoffSlotArmed;
 
@@ -175,17 +171,13 @@ public final class Scheduler implements Waker {
    * only on single-capability schedulers (the fill gate requires {@code
    * singleCap}), so multi-capability behavior is untouched.
    *
-   * <p>Production fused-regime only (the fill gate requires {@link
-   * #handoffSlotArmed}, the construction-pinned raw {@code
-   * ghcjvm.fastRuntime} flag). The fused batch chain in {@link
-   * #stepCapabilityBatch} is selected by the wider {@link
-   * #fastRuntimeAtInit} (which includes the {@code ghcjvm.allowUserFfi}
-   * leg); the slot deliberately uses the narrower raw probe so that
-   * untraced manual-driving harnesses (ffi-only profiles) keep the run
-   * queue as the complete observable queue: test scaffolding inspects
-   * and surgically drains {@code runq} directly, and idle/deadlock
-   * audits enumerate it. Production wake/switch hops skip the push/pop
-   * round-trip instead. The gate reads a final field, so the hot
+   * <p>w263b-02: the fused regime is committed permanently (the fill
+   * gate {@link #handoffSlotArmed} and the batch-chain gate {@link
+   * #fastRuntimeAtInit} are both always armed, exactly as production
+   * ran with the retired startup property armed). Every leg that
+   * inspects run-queue occupancy already observes the slot (See Note
+   * [B3 Handoff Visibility]), so wake/switch hops skip the push/pop
+   * round-trip unconditionally. The gates read final fields, so the hot
    * hand-off pays no extra probe (no benchmark, symbol, or workload
    * names anywhere on this path, INV-QUAL-006).
    *
@@ -573,67 +565,31 @@ public final class Scheduler implements Waker {
     return snap.enabled();
   }
 
-  /**
-   * W35B: snapshot cache for {@code ghcjvm.fastRuntime} (same pattern as
-   * {@link #allowUserFfiCache}): {@link #isFastRuntime} sits on the MVar
-   * wake hot path ({@code MVar.postWake} → {@link #postHandoffWake} per
-   * hand-off), and {@link Boolean#getBoolean} re-reads + parses the system
-   * property on every call. Steady state is one volatile read + reference
-   * compare; mid-JVM toggles are honoured on the next call. W35B v2 adds
-   * {@link #fastRuntimeAtInit} so the bypass gate skips even this lookup
-   * when the JVM started with fast runtime enabled.
-   */
-  private record FastRuntimeSnap(String raw, boolean enabled) {}
-
-  private static volatile FastRuntimeSnap fastRuntimeCache = freshFastRuntimeSnap();
-
-  private static FastRuntimeSnap freshFastRuntimeSnap() {
-    String raw = System.getProperty("ghcjvm.fastRuntime");
-    return new FastRuntimeSnap(raw, "true".equalsIgnoreCase(raw));
-  }
-
-  static boolean isFastRuntimeCached() {
-    String cur = System.getProperty("ghcjvm.fastRuntime");
-    FastRuntimeSnap snap = fastRuntimeCache;
-    String raw = snap.raw();
-    if (cur != raw && (cur == null || !cur.equals(raw))) {
-      snap = new FastRuntimeSnap(cur, "true".equalsIgnoreCase(cur));
-      fastRuntimeCache = snap;
-    }
-    return snap.enabled();
-  }
+  // w263b-02: the fastRuntimeSnap snapshot cache is deleted with the flag.
 
   /**
    * Note [Scheduler Fast-Runtime Single Probe]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-   * Every hot dispatch-turn path samples the fast-runtime profile through
-   * {@code fastRuntimeAtInit || isFastRuntime()} evaluated at most once per
-   * turn and threads the resulting local instead of re-probing mid-turn.
-   * The instance flag is sampled
-   * once at construction ({@code JarMain} sets the property before any
-   * {@code Scheduler} exists), so packaged runs pay one final-field load
-   * and zero {@code System.getProperty} table locks per turn; when the flag
-   * is false the live probe below still runs, so a mid-JVM toggle takes
-   * effect on the next probe (at latest the next turn, never mid-dispatch,
-   * matching the Wave 29AS toggle granularity). Reordering the static OR
-   * legs and short-circuiting at call sites change no verdict: the
-   * predicate stays a pure OR of the same two live reads, and it gates
-   * only tracing, storage-release, and wake-routing fast paths — never
-   * {@code throwTo} delivery, masking, interruptibility, or TSO waking
-   * (INV-STACK-001..005, INV-RTS-001..004). Zero benchmark, symbol, or
-   * workload names appear on any of these paths (INV-QUAL-006).
+   * w263b-02: the fast regime is committed permanently. This predicate
+   * was the single live probe every hot dispatch-turn path sampled
+   * through {@code fastRuntimeAtInit || isFastRuntime()}; it now folds
+   * to {@code true} with zero property lookups on any path (the former
+   * snapshot cache and its per-call {@code System.getProperty} re-read
+   * are deleted). It gates only tracing, storage-release, and
+   * wake-routing fast paths — never {@code throwTo} delivery, masking,
+   * interruptibility, or TSO waking (INV-STACK-001..005,
+   * INV-RTS-001..004). Zero benchmark, symbol, or workload names appear
+   * on any of these paths (INV-QUAL-006).
    *
-   * <p>Pure-performance fast path (Perf Wave 9-6 Part A): true when the
-   * harness grants user FFI OR the packaged {@code JarMain} fast runtime
-   * is enabled. Preserves 100% of {@link #isAllowUserFfi} behavior when
-   * {@code ghcjvm.fastRuntime} is unset (unit tests); enables the
-   * discarding trace, {@code recordTrace == false}, and fast
-   * {@link #ackThrowers} paths when {@code ghcjvm.fastRuntime=true}.
-   * Never a permission check: Loader/FFI verification still reads
-   * {@code ghcjvm.allowUserFfi} alone.
+   * <p>Pure-performance fast path (Perf Wave 9-6 Part A), committed:
+   * the discarding trace, {@code recordTrace == false}, and fast
+   * {@link #ackThrowers} paths are always on, exactly as the packaged
+   * runtime ran with the retired startup property armed. Never a
+   * permission check: Loader/FFI verification still reads {@link
+   * #isAllowUserFfi} alone.
    */
   static boolean isFastRuntime() {
-    return isFastRuntimeCached() || isAllowUserFfi();
+    return true;
   }
 
   /**
@@ -1071,8 +1027,9 @@ public final class Scheduler implements Waker {
     if (ncaps < 1) {
       throw new IllegalArgumentException("ncaps");
     }
-    this.fastRuntimeAtInit = isFastRuntime();
-    this.handoffSlotArmed = isFastRuntimeCached();
+    // w263b-02: committed fast regime — both gates always armed.
+    this.fastRuntimeAtInit = true;
+    this.handoffSlotArmed = true;
     if (ncaps > 1) {
       // W13-0: starting with a second capability ends single-capability
       // speculation at a global safepoint (idempotent; later starts are free).
@@ -4533,24 +4490,13 @@ public final class Scheduler implements Waker {
     // into one lock section (see tryBeginFastDispatch). Any non-trivial
     // shape returns null and runs the exact slow path below.
     //
-    // Wave 29AS: single live fast-runtime observation per step. The two
-    // System.getProperty probes inside isFastRuntime() each take a
-    // synchronized property-table lock; re-reading them below for the
-    // ingress cadence would pay that pair twice per slow-path step. A
-    // mid-step toggle takes effect on the next step at the latest, which
-    // matches the honored toggle granularity (toggles apply between steps,
-    // never mid-dispatch).
-    //
-    // Wave 29AV (local baton handoff): short-circuit through
-    // fastRuntimeAtInit (sampled once at construction) exactly like the
-    // MVar wake gates (postHandoffWakeLocked/tryDirectWakeLocked), so the
-    // hot BLOCK/wake/dequeue turn — the woken peer already sits on this
-    // capability's local runq head via the fused direct-wake enqueue, with
-    // no cross-capability steal probe and no carrier park/unpark churn on
-    // this path — pays zero property-table locks per step in production.
-    // When the JVM started without fast runtime the init flag is false and
-    // the live probe below runs, so unit tests without the fast-runtime
-    // flags keep exact behavior.
+    // Wave 29AS/29AV + w263b-02: single fast-runtime observation per step,
+    // now committed — fastRuntimeAtInit is always armed and isFastRuntime()
+    // folds to true, so the hot BLOCK/wake/dequeue turn — the woken peer
+    // already sits on this capability's local runq head via the fused
+    // direct-wake enqueue, with no cross-capability steal probe and no
+    // carrier park/unpark churn on this path — pays zero property-table
+    // locks per step, in production and in tests alike.
     boolean fastRt = fastRuntimeAtInit || isFastRuntime();
     if (fastRt
         && !recordTrace
