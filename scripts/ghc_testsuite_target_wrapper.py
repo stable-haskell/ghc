@@ -85,6 +85,11 @@ import zipfile
 
 from agent_env import DEFAULT_DENY_PATTERNS, matches_deny
 
+from pixel_pkg_and_banner_compat import (
+    format_wrapper_refusal,
+    wrapper_refusal_suffix,
+)
+
 COMPILER_ENV = "GHC_JVM_TEST_COMPILER"
 COMPILER_NAME = "jvm-unknown-java25-ghc"
 PROFILE_ENV = "GHC_JVM_TEST_RUNTIME_PROFILE"
@@ -729,7 +734,14 @@ def main(argv: Sequence[str] | None = None,
             exec_argv = [emulator, target, *program_args]
         os.execve(exec_path, exec_argv, clean)
     except (Refused, OSError, UnicodeError, ValueError) as exc:
-        print(f"ghc-testsuite-target-wrapper: UNSUPPORTED: {exc}", file=sys.stderr)
+        # See Note [W254 pkg and banner compat] in
+        # pixel_pkg_and_banner_compat: the UNSUPPORTED first line stays
+        # byte-identical (existing triads pin it); usage-shaped
+        # refusals additionally carry GHC's own Usage: trailer.
+        print(format_wrapper_refusal(exc), file=sys.stderr)
+        suffix = wrapper_refusal_suffix(str(exc))
+        if suffix is not None:
+            print(suffix, file=sys.stderr)
         return 2
     raise RuntimeError("execve returned without replacing the process")
 
