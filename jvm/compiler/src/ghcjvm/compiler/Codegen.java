@@ -559,6 +559,8 @@ final class Codegen {
   static final ClassDesc CD_ERRORBELCHOPS = ClassDesc.of("ghcjvm.rts.ErrorBelchOps");
   static final MethodTypeDesc MT_ERRORBELCHOPS_BELCH2 =
       MethodTypeDesc.of(CD_void, CD_FIBER, CD_Object, CD_Object);
+  static final MethodTypeDesc MT_ERRORBELCHOPS_ABSENT_SUM =
+      MethodTypeDesc.of(CD_int, CD_FIBER);
   static final ClassDesc CD_PROGRAMARGV = ClassDesc.of("ghcjvm.rts.ProgramArgv");
   static final MethodTypeDesc MT_PROGRAMARGV_FILL =
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_Object, CD_PROGRAMARGV);
@@ -15131,6 +15133,17 @@ final class Codegen {
       ExceptionFamily.emitRaiseAlias(m.cb, ExceptionFamily.placeholderFor(f.name()));
       return;
     }
+    // W268 synthetic bottom: a zero-argument call of
+    // absentSumFieldError whose defining Panic binding is absent from
+    // the program emits the ErrorBelchOps absent leg inline (faults
+    // the fiber, never falls through on FAULT), exactly like the
+    // raise-alias lane above. Module-present programs keep the
+    // normal call path below byte-identically.
+    if (top == null && args.isEmpty() && Admission.isAbsentSumBottom(f)) {
+      emitAbsentSumBottom(m.cb);
+      deliver(List.of(), k, m);
+      return;
+    }
     if (top == null || top.kind() != Admission.TopKind.FUNCTION) {
       if (!args.isEmpty()) {
         if (top != null && top.kind() == Admission.TopKind.THUNK) {
@@ -23279,6 +23292,9 @@ final class Codegen {
 
   private void conApp(ConE c, Cont k, Method m) throws Failure {
     Constructor con = doc.constructors().get(c.con().key());
+    if (con == null && admission != null) {
+      con = admission.siblingConstructor(c.con());
+    }
     if (con == null) {
       throw new Failure("constructor " + c.con() + " has no descriptor");
     }
@@ -27420,11 +27436,36 @@ final class Codegen {
     };
   }
 
+  /**
+   * W268 synthetic bottom (see Admission.ABSENT_SUM_MODULE): emit the
+   * {@code ErrorBelchOps.absentSumFieldError} leg on the running
+   * fiber (slot 1) and dispatch FAULT immediately (panic-primcall
+   * precedent). Falls through only if the leg ever returns a
+   * non-FAULT status, which it cannot for a non-null fiber.
+   */
+  private void emitAbsentSumBottom(CodeBuilder cb) {
+    cb.aload(1);
+    cb.invokestatic(CD_ERRORBELCHOPS, "absentSumFieldError", MT_ERRORBELCHOPS_ABSENT_SUM);
+    Label notFault = cb.newLabel();
+    cb.dup();
+    ldcInt(cb, Abi.FAULT);
+    cb.if_icmpne(notFault);
+    cb.ireturn();
+    cb.labelBinding(notFault);
+    cb.pop();
+  }
+
   /** Load a static value (a static constructor binding, CAF, or a nullary constructor) into a new local. */
   private Val staticVal(Ident id, Method m) throws Failure {
     Admission.Top top = admission.top(id);
     if (top != null && top.kind() == Admission.TopKind.FUNCTION) {
       return functionVal(id, top, m);
+    }
+    if (top == null && Admission.isAbsentSumBottom(id)) {
+      // W268 synthetic bottom in value position: the entered bottom
+      // faults here (target-defined eager edge for the absent-module
+      // fallback; module-present programs never reach this lane).
+      emitAbsentSumBottom(m.cb);
     }
     String key = id.key();
     String kind = "binding";
@@ -28991,6 +29032,9 @@ final class Codegen {
         || Admission.O_RDWR_LABEL.equals(label)
         || Admission.O_APPEND_LABEL.equals(label)
         || Admission.O_CREAT_LABEL.equals(label)
+        || Admission.O_CLOEXEC_LABEL.equals(label)
+        || Admission.O_NOFOLLOW_LABEL.equals(label)
+        || Admission.O_DIRECTORY_LABEL.equals(label)
         || Admission.O_NOCTTY_LABEL.equals(label)) {
       emitFcntlConst(op, k, m);
     } else if (Admission.O_EXCL_LABEL.equals(label)
@@ -30459,6 +30503,12 @@ final class Codegen {
       method = "oCreat";
     } else if (Admission.O_NOCTTY_LABEL.equals(label)) {
       method = "oNoctty";
+    } else if (Admission.O_CLOEXEC_LABEL.equals(label)) {
+      method = "oCloexec";
+    } else if (Admission.O_NOFOLLOW_LABEL.equals(label)) {
+      method = "oNofollow";
+    } else if (Admission.O_DIRECTORY_LABEL.equals(label)) {
+      method = "oDirectory";
     } else {
       throw refuseForeignReached(label);
     }
@@ -33798,6 +33848,12 @@ final class Codegen {
 
   private void allocate(Ident conId, List<Arg> args, Method m, boolean escaping) throws Failure {
     Constructor con = doc.constructors().get(conId.key());
+    if (con == null && admission != null) {
+      // W268 knot closure: mirror Admission.con()'s sibling fallback
+      // for a constructor (e.g. repeat's (:)) defined in another
+      // program module whose descriptor this document does not carry.
+      con = admission.siblingConstructor(conId);
+    }
     List<Rep> fields = boxedFields(con, conId);
     if (args.size() != fields.size()) {
       throw new Failure("constructor " + conId + " has " + args.size()
@@ -34578,6 +34634,11 @@ final class Codegen {
     for (String key :
         RegionEscapeLowering.manifestConstructorKeys(doc.constructors(), cons.keySet(), allRefs)) {
       Constructor c = doc.constructors().get(key);
+      if (c == null && admission != null) {
+        // W268 knot closure: manifest the sibling descriptor (e.g.
+        // repeat's (:) in GHC.Internal.Types) this document lacks.
+        c = admission.siblingConstructorByKey(key);
+      }
       if (c == null) {
         throw new Failure("constructor " + key + " has no descriptor");
       }

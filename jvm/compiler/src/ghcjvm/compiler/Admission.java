@@ -479,6 +479,21 @@ public final class Admission {
   static final String O_APPEND_LABEL = "__hscore_o_append";
   static final String O_CREAT_LABEL = "__hscore_o_creat";
   static final String O_NOCTTY_LABEL = "__hscore_o_noctty";
+  /**
+   * W268 rc=3 flag rows: the remaining pinned {@code __hscore_o_*}
+   * nullary consts ({@code __hscore_o_cloexec}, {@code
+   * __hscore_o_nofollow}, {@code __hscore_o_directory}), same exact
+   * {@code foreign ccall unsafe static} {@code (void#) -> int32} shape
+   * as {@link #O_NONBLOCK_LABEL}, values pinned per OS in {@link
+   * ghcjvm.rts.PosixOpenFlags} (Darwin {@code <sys/fcntl.h>}, Linux
+   * asm-generic) and lowered through the {@code PosixFdOps} const legs.
+   * Every other label/conv/safety/target/function-flag/arity/rep
+   * (including {@code __hscore_o_sync}/{@code __hscore_o_dsync}, which
+   * no pinned import declares) stays refused.
+   */
+  static final String O_CLOEXEC_LABEL = "__hscore_o_cloexec";
+  static final String O_NOFOLLOW_LABEL = "__hscore_o_nofollow";
+  static final String O_DIRECTORY_LABEL = "__hscore_o_directory";
   static final String FD_OPEN_LABEL = "__hscore_open";
   static final String FD_LOCK_LABEL = "lockFile";
   static final String RTS_ISTHREADED_LABEL = "rts_isThreaded";
@@ -642,6 +657,32 @@ public final class Admission {
    */
   static final String PANIC_PRIMCALL_LABEL = "stg_paniczh";
   static final String ABSENT_ERROR_PRIMCALL_LABEL = "stg_absentErrorzh";
+
+  /**
+   * W268 rc=3 synthetic-bottom row: the exact identity of
+   * {@code GHC.Internal.Prim.Panic.absentSumFieldError} (the
+   * strictness-generated zero-argument bottom, {@code panicError
+   * "entered absent sum field!"}). When the defining module is absent
+   * from the program (or binds nothing under this identity), value
+   * and zero-argument call uses admit as a synthetic bottom --
+   * Codegen emits the {@code ErrorBelchOps.absentSumFieldError} leg
+   * inline naming no binding (raise-alias precedent) -- instead of
+   * refusing the whole reachable closure at link. When the module is
+   * present with the real binding, the normal path applies unchanged.
+   * Any other name/module/unit, and any application with arguments,
+   * stays refused.
+   */
+  static final String ABSENT_SUM_MODULE = "GHC.Internal.Prim.Panic";
+  static final String ABSENT_SUM_UNIT = "ghc-internal";
+  static final String ABSENT_SUM_NAME = "absentSumFieldError";
+
+  /** Exact synthetic-bottom identity test (module, unit, name). */
+  static boolean isAbsentSumBottom(Ident id) {
+    return id != null
+        && ABSENT_SUM_NAME.equals(id.name())
+        && ABSENT_SUM_MODULE.equals(id.module())
+        && ABSENT_SUM_UNIT.equals(id.unit());
+  }
 
   /**
    * Heap-closure pointer-view rows: exact labels for the two pinned {@code
@@ -1590,6 +1631,47 @@ public final class Admission {
     return programDoc(module) != null;
   }
 
+  /**
+   * W268: the descriptor for a constructor defined in a sibling
+   * program module, resolved through that module's own document
+   * (overlay-first, unit-checked), or null when no program document
+   * describes it. Package seam for Codegen's allocate path, which
+   * mirrors the Admission {@code con()} fallback for knot
+   * constructors a workers-only document does not carry.
+   */
+  Constructor siblingConstructor(Ident id) {
+    if (id == null || id.module() == null) {
+      return null;
+    }
+    Doc owner = programDoc(id.module());
+    if (owner == null || !owner.unit().equals(id.unit())) {
+      return null;
+    }
+    return owner.constructors().get(id.key());
+  }
+
+  /**
+   * W268: sibling-descriptor fallback by canonical identity key
+   * (overlay-first), for Codegen's manifest emission, which iterates
+   * constructor keys after emission. The key embeds unit and module,
+   * so a hit in any program document is the owning descriptor.
+   */
+  Constructor siblingConstructorByKey(String key) {
+    for (Doc d : overlayProgram.values()) {
+      Constructor c = d.constructors().get(key);
+      if (c != null) {
+        return c;
+      }
+    }
+    for (Doc d : program.values()) {
+      Constructor c = d.constructors().get(key);
+      if (c != null) {
+        return c;
+      }
+    }
+    return null;
+  }
+
   /** OPT-12: overlay-first program lookup (overlay shadows base on same key). */
   private Doc programDoc(String module) {
     Doc d = overlayProgram.get(module);
@@ -2314,6 +2396,16 @@ public final class Admission {
     Constructor con(Ident id) throws Refusal {
       Constructor c = doc.constructors().get(id.key());
       if (c == null) {
+        // W268 rc=3 knot closure: a recursive constructor knot may name
+        // a constructor defined in a sibling program module (repeat's
+        // (:) lives in GHC.Internal.Types) whose descriptor this
+        // workers-only document does not carry. Resolve it through the
+        // owning program document (the mixed-knot classification
+        // already does); agree() below still referees tag/fields/tycon
+        // against the owner, and a descriptor found nowhere refuses.
+        c = siblingConstructor(id);
+      }
+      if (c == null) {
         refuse("constructor " + id + " has no descriptor");
       }
       agree(c);
@@ -2886,6 +2978,10 @@ public final class Admission {
             && ExceptionFamily.isRaiseAlias(id.unit(), id.module(), id.name())) {
           return;
         }
+        // W268 synthetic bottom: see ABSENT_SUM_MODULE.
+        if (owner == null && isAbsentSumBottom(id)) {
+          return;
+        }
         refuse("value " + id + " from unit " + id.unit() + " is not in the program");
       }
       Top t = top(id);
@@ -2895,6 +2991,10 @@ public final class Admission {
         // identity the external way so the verdict does not depend on whether
         // that module happens to be in the program.
         if (externalValue(id)) {
+          return;
+        }
+        // W268 synthetic bottom (module present, binding absent).
+        if (isAbsentSumBottom(id)) {
           return;
         }
         refuse("program binding " + id + " not found");
@@ -5196,6 +5296,9 @@ public final class Admission {
           && !O_RDWR_LABEL.equals(name)
           && !O_APPEND_LABEL.equals(name)
           && !O_CREAT_LABEL.equals(name)
+          && !O_CLOEXEC_LABEL.equals(name)
+          && !O_NOFOLLOW_LABEL.equals(name)
+          && !O_DIRECTORY_LABEL.equals(name)
           && !O_NOCTTY_LABEL.equals(name)) {
         return false;
       }

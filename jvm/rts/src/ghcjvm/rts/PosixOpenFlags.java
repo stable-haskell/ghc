@@ -79,6 +79,12 @@ public final class PosixOpenFlags {
   public static final int DARWIN_O_EXCL = 0x800;
   /** Darwin {@code O_NOCTTY}. */
   public static final int DARWIN_O_NOCTTY = 0x20000;
+  /** Darwin {@code O_NOFOLLOW} (<sys/fcntl.h>). */
+  public static final int DARWIN_O_NOFOLLOW = 0x100;
+  /** Darwin {@code O_DIRECTORY} (<sys/fcntl.h>). */
+  public static final int DARWIN_O_DIRECTORY = 0x100000;
+  /** Darwin {@code O_CLOEXEC} (<sys/fcntl.h>). */
+  public static final int DARWIN_O_CLOEXEC = 0x1000000;
   /** Darwin {@code sizeof(struct stat)} (64-bit). */
   public static final int DARWIN_SIZEOF_STAT = 144;
   /** Darwin {@code sizeof(struct termios)}. */
@@ -99,6 +105,12 @@ public final class PosixOpenFlags {
   public static final int LINUX_O_EXCL = 0x80;
   /** Linux {@code O_NOCTTY}. */
   public static final int LINUX_O_NOCTTY = 0x100;
+  /** Linux {@code O_NOFOLLOW} (asm-generic: 0400000 octal). */
+  public static final int LINUX_O_NOFOLLOW = 0x20000;
+  /** Linux {@code O_DIRECTORY} (asm-generic: 0200000 octal). */
+  public static final int LINUX_O_DIRECTORY = 0x10000;
+  /** Linux {@code O_CLOEXEC} (asm-generic: 02000000 octal). */
+  public static final int LINUX_O_CLOEXEC = 0x80000;
   /** Linux {@code sizeof(struct stat)} (x86_64 glibc; aarch64 uses 128). */
   public static final int LINUX_SIZEOF_STAT_X86_64 = 144;
   /** Linux {@code sizeof(struct stat)} (aarch64 glibc). */
@@ -126,6 +138,15 @@ public final class PosixOpenFlags {
   /** Host-resolved {@code O_TRUNC}. */
   public static final int O_TRUNC = resolveHost(
       DARWIN_O_TRUNC, LINUX_O_TRUNC);
+  /** Host-resolved {@code O_NOFOLLOW}. */
+  public static final int O_NOFOLLOW = resolveHost(
+      DARWIN_O_NOFOLLOW, LINUX_O_NOFOLLOW);
+  /** Host-resolved {@code O_DIRECTORY}. */
+  public static final int O_DIRECTORY = resolveHost(
+      DARWIN_O_DIRECTORY, LINUX_O_DIRECTORY);
+  /** Host-resolved {@code O_CLOEXEC}. */
+  public static final int O_CLOEXEC = resolveHost(
+      DARWIN_O_CLOEXEC, LINUX_O_CLOEXEC);
   /** Host-resolved {@code sizeof(struct stat)}. */
   public static final int SIZEOF_STAT = resolveStatSize();
   /** Host-resolved {@code sizeof(struct termios)}. */
@@ -218,6 +239,15 @@ public final class PosixOpenFlags {
       case "o_nonblock":
       case "O_NONBLOCK":
         return darwin ? DARWIN_O_NONBLOCK : LINUX_O_NONBLOCK;
+      case "o_nofollow":
+      case "O_NOFOLLOW":
+        return darwin ? DARWIN_O_NOFOLLOW : LINUX_O_NOFOLLOW;
+      case "o_directory":
+      case "O_DIRECTORY":
+        return darwin ? DARWIN_O_DIRECTORY : LINUX_O_DIRECTORY;
+      case "o_cloexec":
+      case "O_CLOEXEC":
+        return darwin ? DARWIN_O_CLOEXEC : LINUX_O_CLOEXEC;
       case "f_getfd":
       case "F_GETFD":
         return F_GETFD;

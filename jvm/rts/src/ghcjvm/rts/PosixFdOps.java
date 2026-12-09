@@ -1588,6 +1588,21 @@ public final class PosixFdOps {
     return PosixSignalOps.oNoctty();
   }
 
+  /** {@code O_NOFOLLOW}: the OS-pinned bit. Pure constant, errno untouched. */
+  public static int oNofollow() {
+    return PosixOpenFlags.O_NOFOLLOW;
+  }
+
+  /** {@code O_DIRECTORY}: the OS-pinned bit. Pure constant, errno untouched. */
+  public static int oDirectory() {
+    return PosixOpenFlags.O_DIRECTORY;
+  }
+
+  /** {@code O_CLOEXEC}: the OS-pinned bit. Pure constant, errno untouched. */
+  public static int oCloexec() {
+    return PosixOpenFlags.O_CLOEXEC;
+  }
+
   /** B3 I/O hot-path cold outlining: cold out-of-int32-lane open-flags refusal. */
   private static IllegalStateException refuseOpenFlags(long flags) {
     return new IllegalStateException(

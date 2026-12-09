@@ -136,6 +136,26 @@ public final class ErrorBelchOps {
   }
 
   /**
+   * The {@code GHC.Internal.Prim.Panic.absentSumFieldError} bottom leg
+   * (w268 rc=3 closure): faults the fiber with GHC's static message
+   * {@code "entered absent sum field!"} (the {@code lvl} string of
+   * {@code GHC.Internal.Prim.Panic}, reached natively via {@code
+   * stg_paniczh}) and returns {@link Abi#FAULT}, exactly like {@code
+   * CStringOps.panic}. Codegen emits this leg inline only for the
+   * synthetic-bottom shape (defining module absent from the program);
+   * module-present programs keep the ordinary Panic-module call path.
+   *
+   * @param f the running fiber; null refuses loudly
+   * @return {@link Abi#FAULT}
+   */
+  public static int absentSumFieldError(Fiber f) {
+    if (f == null) {
+      throw new IllegalStateException("REFUSED: absentSumFieldError with null Fiber");
+    }
+    return f.fault("entered absent sum field!");
+  }
+
+  /**
    * The scheduler-owned program-name metadata for the {@code "prog: "}
    * prefix, or null when the prefix must be omitted: a null fiber, a
    * null scheduler, or a null/empty program name all omit. Package
