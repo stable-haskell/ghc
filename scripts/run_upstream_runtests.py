@@ -3294,9 +3294,14 @@ def test_mk_env_bundle(*, test_hc, ghc_pkg, hp2ps, hpc, runghc, test_cc,
     version-skewed substitute); ``SKIP_PERF_TESTS=YES`` is present
     exactly when perf tests are skipped.  The same pairs feed
     ``--dry-run`` output and the real child env, so the printed recipe
-    is the executed recipe (``TEST_HC_OPTS`` itself travels to driver
-    compilations via the ``-e ghc_compiler_always_flags=`` channel in
-    the argv below, exactly as ``test.mk`` translates it).
+    is the executed recipe: ``TEST_HC_OPTS`` (the validated
+    ``ghc_compiler_always_flags`` string) is exported verbatim into
+    the driver child env, exactly as ``test.mk`` exports it for its
+    sub-makes (see Note [TEST_HC_OPTS parity for makefile recipes
+    (w256-03)]).  (``TEST_HC`` alone differs: the child env carries
+    the single-token recipe shim from
+    :func:`test_hc_shim_for_make` while the bundle keeps the
+    multi-token driver channel.)
     """
     bundle = [
         ("TEST_HC", test_hc),
@@ -3310,6 +3315,58 @@ def test_mk_env_bundle(*, test_hc, ghc_pkg, hp2ps, hpc, runghc, test_cc,
     if skip_perf_tests:
         bundle.append(("SKIP_PERF_TESTS", "YES"))
     return bundle
+
+
+# Note [TEST_HC_OPTS parity for makefile recipes (w256-03)]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The w256 ``[pre_cmd failed: 2]`` cluster (``T4198``, ``T2615``,
+# ``process007``, ``process011``, ``multipleHomeUnits_o-files``,
+# ``size_hello_obj`` with ``FileNotFoundError: .../size_hello_obj.o``
+# in stats, ``size_hello_artifact_gzip``,
+# ``size_hello_unicode_gzip``) matches a recipe/stats flag split in
+# the driver child environment this runner assembles: every
+# ``pre_cmd``/``makefile_test`` recipe re-enters make, and upstream
+# ``testsuite/mk/test.mk`` exports ``TEST_HC_OPTS`` for those
+# sub-makes, but the runner never set it -- the ``--dry-run`` bundle
+# advertised ``TEST_HC_OPTS=<validated always_flags>`` while the real
+# child env inherited the worker's ambient ``TEST_HC_OPTS`` verbatim
+# (unvalidated: the :func:`validate_always_flags_for_multimod` gate
+# only sees the driver ``-e ghc_compiler_always_flags=`` channel).
+# A stale worker value (e.g. an ``-o``/``-odir``/``-outputdir``
+# spelling, or flags from another toolchain) then compiles each
+# recipe differently from the driver: make exits 2 (``[pre_cmd
+# failed: 2]``) or the ``.o`` lands outside the test directory so the
+# stats phase dies with ``FileNotFoundError`` on the expected
+# artifact.  :func:`resolve_recipe_test_hc_opts` therefore exports the
+# composed, validated ``always_flags`` string (the same value the
+# driver channel and the ``--dry-run`` bundle already carry) into the
+# child env, warning once when a divergent inherited value is
+# replaced (same stale-env discipline as ``$GHC_PKG``/``$HSC2HS``/
+# ``$RUNGHC`` in :func:`resolve_ghc_pkg` et al.; the documented extra
+# flag channels ``$EXTRA_HC_OPTS``/``--always-flags`` already flow
+# into ``always_flags``, so no customization is lost).  No upstream
+# ``.T``/golden/normalizer surface is touched: only the recipe
+# environment changes, toward byte parity with ``test.mk``.
+def resolve_recipe_test_hc_opts(always_flags, inherited=None):
+    """Effective ``TEST_HC_OPTS`` for the driver child environment.
+
+    Always the composed, validated ``ghc_compiler_always_flags``
+    string (see Note [TEST_HC_OPTS parity for makefile recipes
+    (w256-03)] and :func:`validate_always_flags_for_multimod`): a
+    divergent inherited ``TEST_HC_OPTS`` warns (naming the ignored
+    value) and is replaced, so ``pre_cmd`` recipes can never compile
+    under stale worker flags while the driver uses the validated
+    channel.  ``inherited`` defaults to the live ``$TEST_HC_OPTS``.
+    Returns ``always_flags`` unchanged.
+    """
+    if inherited is None:
+        inherited = os.environ.get("TEST_HC_OPTS", "")
+    if inherited and inherited != always_flags:
+        _warn("ignoring divergent $TEST_HC_OPTS=%r: pre_cmd recipes run "
+              "with the validated ghc_compiler_always_flags %r "
+              "(pass extra flags via $EXTRA_HC_OPTS or --always-flags)"
+              % (inherited, always_flags))
+    return always_flags
 
 
 # Note [Zero-Hadrian/Cabal tool guard]
@@ -4630,9 +4687,14 @@ def main(argv=None) -> int:
     # Export the resolved recipe companions so makefile recipes find
     # a same-toolchain interpreter (runghc/, T17171a/b) and C compiler
     # instead of failing on the oracle's missing ``bin/runghc``.
-    # ``TEST_HC_OPTS`` itself is deliberately NOT exported: it travels
-    # via the ``-e ghc_compiler_always_flags=`` driver channel
-    # (``test.mk`` translates its own ``TEST_HC_OPTS`` the same way).
+    # See Note [TEST_HC_OPTS parity for makefile recipes (w256-03)]:
+    # ``TEST_HC_OPTS`` is the SAME validated flag string the driver
+    # channel carries (``args.always_flags`` == the bundle's
+    # ``TEST_HC_OPTS``), exported so ``pre_cmd`` recipes compile under
+    # the identical flags instead of a stale worker value -- exactly
+    # as ``test.mk`` exports it for its sub-makes.
+    env["TEST_HC_OPTS"] = resolve_recipe_test_hc_opts(
+        args.always_flags, env.get("TEST_HC_OPTS", ""))
     if runghc:
         env["RUNGHC"] = runghc
     if test_cc:
