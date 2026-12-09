@@ -1,0 +1,198 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | The unified target-lowering router of the Hadrian-free unified
+-- backend (Goal 0037 Phase E3, @INV-COMP-007@).
+--
+-- 'routingTriple', 'routingObjectFormat', and 'routingLinkerHook'
+-- pin the @INV-COMP-003@ profile of every registry leg;
+-- 'parseRoutingTarget' resolves a @--target@ spelling
+-- (@jvm|llvm|ncg|clr|wasmgc@); 'routeTargetLowering' agrees a
+-- @--backend@ spelling with a @--target@ spelling and a target
+-- triple into one 'RoutedLowering', refusing unknown spellings,
+-- mismatched backend/target pairs, malformed triples, and arches
+-- the leg cannot lower; 'renderRoutedLowering' renders the
+-- deterministic lowering bytes.
+--
+-- Everything here runs in-process in linked-in Haskell: no Python
+-- (@INV-COMP-006@), no build-description evaluation at dispatch time,
+-- and no toolchain subprocess is ever spawned by this router
+-- ('targetRoutingUsesHadrian').
+--
+-- See Note [Target Routing].
+module GHC.Driver.Backend.TargetRouting
+  ( RoutedLowering (..)
+  , routingTriple
+  , routingObjectFormat
+  , routingLinkerHook
+  , routingProfileRow
+  , parseRoutingTarget
+  , routeTargetLowering
+  , renderRoutedLowering
+  , targetRoutingUsesHadrian
+  ) where
+
+import GHC.Driver.Backend.Registry
+  ( BackendLeg (..)
+  , BackendTriple (..)
+  , backendLegName
+  , legSupportsArch
+  , parseBackendLeg
+  , parseBackendTriple
+  , renderBackendTriple
+  )
+
+-- | One routed lowering: the agreed leg with its validated target
+-- triple. The object format and linker hook follow from the leg, so
+-- the rendering always means exactly what was accepted.
+-- See Note [Target Routing].
+data RoutedLowering = RoutedLowering
+  { routedLeg :: BackendLeg
+  , routedTriple :: BackendTriple
+  }
+  deriving (Eq, Show)
+
+-- | Canonical @INV-COMP-003@ target triple of a leg: the triple the
+-- compatibility claim names for that leg's objects.
+-- See Note [Target Routing].
+routingTriple :: BackendLeg -> String
+routingTriple NcgLeg = "aarch64-apple-darwin"
+routingTriple LlvmLeg = "llvm-bitcode"
+routingTriple JvmLeg = "jvm-unknown-java25"
+routingTriple ClrLeg = "clr-unknown-clr10"
+routingTriple WasmGcLeg = "wasm32-unknown-wasmgc"
+
+-- | Object file format emitted by a leg: the @INV-COMP-003@ format
+-- the compatibility claim names beside the target triple.
+-- See Note [Target Routing].
+routingObjectFormat :: BackendLeg -> String
+routingObjectFormat NcgLeg = "o"
+routingObjectFormat LlvmLeg = "bc"
+routingObjectFormat JvmLeg = "class"
+routingObjectFormat ClrLeg = "il"
+routingObjectFormat WasmGcLeg = "wasm"
+
+-- | Linker hook consuming a leg's object: the in-process entry that
+-- assembles the leg's image from its object files.
+-- See Note [Target Routing].
+routingLinkerHook :: BackendLeg -> String
+routingLinkerHook NcgLeg = "cc"
+routingLinkerHook LlvmLeg = "llvm-link"
+routingLinkerHook JvmLeg = "jar"
+routingLinkerHook ClrLeg = "ilasm"
+routingLinkerHook WasmGcLeg = "wasm-ld"
+
+-- | Render one routing-profile row: @\<name\>  \<triple\>
+-- \<object-format\>  \<linker-hook\>@.
+-- See Note [Target Routing].
+routingProfileRow :: BackendLeg -> String
+routingProfileRow leg =
+  backendLegName leg
+    ++ "  "
+    ++ routingTriple leg
+    ++ "  "
+    ++ routingObjectFormat leg
+    ++ "  "
+    ++ routingLinkerHook leg
+
+-- | Resolve a @--target@ spelling to its leg. Only the five
+-- canonical spellings resolve; anything else fails closed with no
+-- silent default leg.
+-- See Note [Target Routing].
+parseRoutingTarget :: String -> Either String BackendLeg
+parseRoutingTarget spelling = case spelling of
+  "ncg" -> Right NcgLeg
+  "llvm" -> Right LlvmLeg
+  "jvm" -> Right JvmLeg
+  "clr" -> Right ClrLeg
+  "wasmgc" -> Right WasmGcLeg
+  other ->
+    Left
+      ( "routing: unknown target: " ++ show other
+          ++ " (want ncg|llvm|jvm|clr|wasmgc)"
+      )
+
+-- | Refuse a backend/target pair naming different legs: one leg's
+-- object is never routed under another leg's lowering.
+-- See Note [Target Routing].
+checkRoutingAgreement :: BackendLeg -> BackendLeg -> Either String BackendLeg
+checkRoutingAgreement backend target
+  | backend == target = Right backend
+  | otherwise =
+      Left
+        ( "routing: backend "
+            ++ backendLegName backend
+            ++ " cannot lower target "
+            ++ backendLegName target
+            ++ " (refusing rather than emitting one leg's object under another leg's ABI)"
+        )
+
+-- | Blame a malformed triple on the target side of the request.
+-- See Note [Target Routing].
+prefixTargetSide :: Either String value -> Either String value
+prefixTargetSide (Right val) = Right val
+prefixTargetSide (Left err) = Left ("target " ++ err)
+
+-- | Refuse a leg asked to lower an architecture outside its closed
+-- set, naming the offending arch.
+-- See Note [Target Routing].
+checkRoutingArch :: BackendLeg -> BackendTriple -> Either String ()
+checkRoutingArch leg triple
+  | legSupportsArch leg (tripleArch triple) = Right ()
+  | otherwise =
+      Left
+        ( "routing: leg "
+            ++ backendLegName leg
+            ++ " does not support arch "
+            ++ show (tripleArch triple)
+            ++ " of "
+            ++ renderBackendTriple triple
+        )
+
+-- | Agree a @--backend@ spelling with a @--target@ spelling and a
+-- target triple into one routed lowering: both spellings parse and
+-- name the same leg, the triple is well-formed, and the leg lowers
+-- its arch. Anything else fails closed before any byte is
+-- described.
+-- See Note [Target Routing].
+routeTargetLowering :: String -> String -> String -> Either String RoutedLowering
+routeTargetLowering backendRaw targetRaw tripleRaw = do
+  backend <- parseBackendLeg backendRaw
+  target <- parseRoutingTarget targetRaw
+  leg <- checkRoutingAgreement backend target
+  triple <- prefixTargetSide (parseBackendTriple tripleRaw)
+  checkRoutingArch leg triple
+  Right (RoutedLowering leg triple)
+
+-- | Render the deterministic lowering bytes for an agreed routing:
+-- fixed field order, so the bytes depend only on the accepted
+-- lowering and never on lane completion order.
+-- See Note [Target Routing].
+renderRoutedLowering :: RoutedLowering -> String
+renderRoutedLowering routed =
+  unlines
+    [ "routed-target-version: 1"
+    , "leg: " ++ backendLegName (routedLeg routed)
+    , "triple: " ++ renderBackendTriple (routedTriple routed)
+    , "object-format: " ++ routingObjectFormat (routedLeg routed)
+    , "linker-hook: " ++ routingLinkerHook (routedLeg routed)
+    ]
+
+-- | 'False': the router negotiates in-process with no
+-- build-description evaluation at dispatch time.
+-- See Note [Target Routing].
+targetRoutingUsesHadrian :: Bool
+targetRoutingUsesHadrian = False
+
+-- Note [Target Routing]
+-- ~~~~~~~~~~~~~~~~~~~~~
+-- One module owns the four facts the single binary needs to route
+-- every leg through one lowering contract: the per-leg profile
+-- ('routingTriple' with its object format and linker hook), the
+-- canonical @--target@ selector ('parseRoutingTarget'), the
+-- backend/target/triple agreement ('routeTargetLowering' with its
+-- arch check against the registry capability matrix), and the
+-- deterministic lowering bytes ('renderRoutedLowering'). Every entry
+-- point is total and fail-closed: unknown spellings, mismatched
+-- pairs, malformed triples on either side, and out-of-set arches are
+-- 'Left', never a silent default, a silent drop, or a misrouted
+-- emission.
+-- See Note [Target Routing].

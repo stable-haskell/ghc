@@ -40,6 +40,7 @@ library
       GHC.Driver.Backend.LLVM
     , GHC.Driver.Backend.NCG
     , GHC.Driver.Backend.Registry
+    , GHC.Driver.Backend.TargetRouting
   build-depends:
       base >= 4.18 && < 5
 
@@ -53,3 +54,16 @@ executable llvm-ncg-hooks-check
     , GHC.Driver.Backend.Registry
   build-depends:
       base >= 4.18 && < 5
+
+executable target-routing-check
+  import:           warnings
+  main-is:          TargetRoutingCheck.hs
+  hs-source-dirs:   src
+  other-modules:
+      GHC.Driver.Backend.LLVM
+    , GHC.Driver.Backend.NCG
+    , GHC.Driver.Backend.Registry
+    , GHC.Driver.Backend.TargetRouting
+  build-depends:
+      base >= 4.18 && < 5
+    , unified-ghc-targets
