@@ -1211,15 +1211,11 @@ readExtraClosureGrants = do
   dirPaths <- case dir of
     "" -> pure []
     d -> do
+      -- Granting the directory root itself emits (allow file-read* (subpath d))
+      -- in CompilerPolicy, covering every closure .jstg.json without blowing
+      -- the 512-entry maxPathCount sandbox cap when 200+ closure modules are staged.
       ok <- doesDirectoryExist d
-      if not ok
-        then pure []
-        else do
-          listed <- try (listDirectory d) :: IO (Either IOException [FilePath])
-          case listed of
-            Left _ -> pure [d]
-            Right entries ->
-              pure (d : sort [d </> e | e <- entries, ".jstg.json" `isSuffixOf` e])
+      pure [d | ok]
   jarPaths <- case jar of
     "" -> pure []
     j -> do
@@ -4100,10 +4096,10 @@ javaStageInputs
 javaStageInputs layout supInvocation supTarget toolInvocation toolTarget
     stage jstgDir (toolReads, pathVar) =
   StageInputs
-    { readablePaths = sort (toolReads ++ [stage, jstgDir, takeDirectory (takeDirectory toolTarget),
-        rtsClasses layout, nativeDir layout, licensesDir layout])
+    { readablePaths = sort (dedupePaths (toolReads ++ [stage, jstgDir, takeDirectory (takeDirectory toolTarget),
+        rtsClasses layout, nativeDir layout, licensesDir layout]))
     , writableRoots = [stage]
-    , allowedExecs = [supInvocation, supTarget, toolInvocation, toolTarget,
+    , allowedExecs = dedupePaths [supInvocation, supTarget, toolInvocation, toolTarget,
         "/usr/bin/env", "/usr/bin/sandbox-exec"]
     , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("HOME", stage), ("TMPDIR", stage)]
     }

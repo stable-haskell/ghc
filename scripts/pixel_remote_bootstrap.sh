@@ -1221,6 +1221,23 @@ export GHC_SRC="${GHC_SRC_DIR}"
 export GHC_PKG
 export TEST_HC="${TEST_HC:-${INSTALL_PREFIX}/bin/jvm-unknown-java25-ghc}"
 export GHC_JVM_DEMO_CMD="${GHC_JVM_DEMO_CMD:-${TEST_HC}}"
+if [[ "${VARIANT}" == *-jar && -z "${GHC_JVM_WORKER_CLASSPATH:-}" ]]; then
+  _rw_base="$(cd "${INSTALL_PREFIX}/libexec/ghc-jvm" 2>/dev/null && pwd -P || true)"
+  if [[ -n "${_rw_base}" ]]; then
+    _rw_cp=""
+    for _rw_jar in "${_rw_base}"/jvm/*.jar "${_rw_base}"/deps/*.jar; do
+      if [[ -f "${_rw_jar}" ]]; then
+        _rw_cp="${_rw_cp:+${_rw_cp}:}${_rw_jar}"
+      fi
+    done
+    if [[ -n "${_rw_cp}" ]]; then
+      export GHC_JVM_WORKER_CLASSPATH="${_rw_cp}"
+      log "resolved GHC_JVM_WORKER_CLASSPATH under '${_rw_base}'"
+    fi
+    unset _rw_jar _rw_cp
+  fi
+  unset _rw_base
+fi
 if [[ "${DAEMON_MODE}" == "on" ]]; then
   export GHC_JVM_USE_DAEMON="${GHC_JVM_USE_DAEMON:-1}"
   export GHC_JVM_USE_GHCD="${GHC_JVM_USE_GHCD:-1}"

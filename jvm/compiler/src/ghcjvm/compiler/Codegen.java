@@ -30579,10 +30579,8 @@ final class Codegen {
     ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
     CodeBuilder cb = m.cb;
     cb.getstatic(CD_POSIXOPENFLAGS, field, CD_int);
-    if (!cloexec) {
-      // INT32 results ride long lanes (i2l convention, as in the families).
-      cb.i2l();
-    }
+    // PosixOpenFlags constants are all CD_int and GHC locals ride long lanes.
+    cb.i2l();
     Local result = m.alloc(false);
     cb.lstore(result.slot());
     deliver(List.of(new Val(result, null)), k, m);
@@ -30852,6 +30850,8 @@ final class Codegen {
     cb.pop();
     cb.goto_(trimmed);
     cb.labelBinding(hasNul);
+    ldcInt(cb, 0);
+    cb.swap();
     cb.invokevirtual(CD_String, "substring", MT_STRING_SUBSTRING);
     cb.labelBinding(trimmed);
     cb.ldc("");
