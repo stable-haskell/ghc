@@ -763,12 +763,28 @@ checkField f = do
   check (not (null (fldName f))) "empty field name"
   check (not (isVoidType (fldType f))) "void field type"
 
+-- Note [Tier-3 Runtime Delegate Bodies]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every method housed in a @MulticastDelegate@ subclass that is not a
+-- @P\/Invoke@ leaf (the Tier-3 @ffi-downcall-upcall:callback@ @CbDel@
+-- @.ctor@\/@Invoke@ pair) is runtime-provided: ECMA-335 II.14.6
+-- mandates @ImplFlags = runtime@ with @RVA = 0@ and an empty body.
+-- 'isRuntimeManaged' therefore classifies by shape alone (delegate
+-- home, no leaf); 'checkMethod' then refuses every non-conforming
+-- shape fail-closed (non-instance, non-empty body, locals,
+-- 'metUnmanagedCallersOnly'). Classifying by body contents instead
+-- would let a body-bearing @.ctor@ slide into the ordinary-method arm,
+-- where validation passes it and the image silently misdescribes the
+-- runtime-provided method -- the exact silent-drop 'writeDllWith'
+-- performs on classified methods it excludes from body layout.
+--
 -- | Validate one method under the policy: signature, locals, then every
 -- instruction. A 'metPInvoke' method is an unmanaged-leaf downcall: it
 -- must be static and non-virtual with an empty body and no locals. A
 -- runtime method of a @MulticastDelegate@ subclass ('isRuntimeManaged')
 -- is the dual case: an instance method with an empty body and no locals
--- whose implementation the runtime provides (ECMA-335 II.14.6).
+-- whose implementation the runtime provides (ECMA-335 II.14.6, see
+-- Note [Tier-3 Runtime Delegate Bodies]).
 checkMethod
   :: ClrHostFfiPolicy
   -> Set.Set (String, String)
@@ -791,6 +807,7 @@ checkMethod policy localSet memberIdx parent m = do
     Nothing
       | isRuntimeManaged parent m -> do
           check (not (metStatic m)) "runtime method must be an instance method"
+          check (null (metBody m)) "runtime method must have no body"
           check (null (metLocals m)) "runtime method must have no locals"
           check (not (metUnmanagedCallersOnly m))
             "runtime method must not be unmanaged-callers-only"
@@ -2161,17 +2178,20 @@ needsSuppressGcTransition m = case metPInvoke m of
       TGenericInst _ _ -> False
       TMVar _ -> False
 
--- | True for the runtime-provided methods of a
--- @System.MulticastDelegate@ subclass (the @.ctor(object, native int)@
--- and @Invoke@ pair): ECMA-335 II.14.6 mandates @ImplFlags = runtime@
+-- | True for the methods of a @System.MulticastDelegate@ subclass
+-- that the runtime must provide (the @.ctor(object, native int)@ and
+-- @Invoke@ pair): ECMA-335 II.14.6 mandates @ImplFlags = runtime@
 -- (@0x0003@) with @RVA = 0@ and an empty body, exactly like the
--- P/Invoke leaves but without any @ImplMap@ row.
+-- P/Invoke leaves but without any @ImplMap@ row. The predicate
+-- classifies by shape only (delegate home, no 'metPInvoke' leaf):
+-- 'checkMethod' refuses the non-conforming shapes fail-closed (see
+-- Note [Tier-3 Runtime Delegate Bodies]), so every method classified
+-- here that reaches emission is genuinely bodiless with @RVA = 0@.
 isRuntimeManaged :: CilTypeDef -> CilMethod -> Bool
 isRuntimeManaged td m =
   ctrNamespace (tdExtends td) == "System"
   && ctrName (tdExtends td) == "MulticastDelegate"
   && metPInvoke m == Nothing
-  && null (metBody m)
 
 -- | @SuppressGCTransitionAttribute@ value blob: prolog plus zero
 -- fixed and zero named arguments.
