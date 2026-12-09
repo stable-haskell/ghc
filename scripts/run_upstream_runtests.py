@@ -3429,16 +3429,41 @@ def _has_forbidden_tool_token(token) -> bool:
     return False
 
 
+# Note [build_argv caller-composed defaults]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# :func:`main` composes ``--config-file`` from ``--ghc-src`` before
+# calling, but legacy direct callers (acknowledged in
+# ``test_absent_target_keeps_historical_default``) arrive with the
+# ``parse_args`` default (``None``).  Emitting that ``None`` verbatim
+# poisons the argv (a ``None`` element: ``TypeError`` on join, exec
+# failure downstream -- the same crash shape as an unset way
+# translation), so the exact default :func:`main` applies is resolved
+# here at the single choke point instead of forwarded.  An explicit
+# value (every in-repo direct caller that sets one, and every
+# ``main`` flow) rides byte-identical; a missing ``--ghc-src``
+# fails closed with main's own message instead of a ``TypeError``
+# from ``Path(None)``.
 def build_argv(args, facts, tools):
-    """Assemble the exact upstream driver argv; never touches Hadrian/Cabal."""
+    """Assemble the exact upstream driver argv; never touches Hadrian/Cabal.
+
+    ``--config-file`` defaults to ``<ghc-src>/testsuite/config/ghc``
+    when the caller left it unset (see Note [build_argv
+    caller-composed defaults]); an explicit value rides verbatim.
+    """
+    if not getattr(args, "ghc_src", None):
+        raise SystemExit("no GHC source tree: pass --ghc-src or set $GHC_SRC")
     ghc_src = Path(args.ghc_src)
     driver = ghc_src / "testsuite" / "driver" / "runtests.py"
     top = Path(args.top) if args.top else ghc_src / "testsuite"
     rootdirs = (list(args.rootdir or [])
                 or discover_default_rootdirs(args.ghc_src))
     python = args.python or os.environ.get("PYTHON") or sys.executable
+    # See Note [build_argv caller-composed defaults].
+    configured = getattr(args, "config_file", None)
+    config_file = (configured if configured is not None
+                   else str(ghc_src / "testsuite" / "config" / "ghc"))
     argv = [python, "-B", "-u", str(driver),
-            "--config-file", args.config_file,
+            "--config-file", config_file,
             "--top", str(top)]
     for rootdir in rootdirs:
         argv += ["--rootdir", rootdir]
