@@ -1532,6 +1532,12 @@ final class BigNatFastArithShow {
     if ((b1 | b0) == 0L) {
       return a1 == 0L ? new long[] {a0} : new long[] {a0, a1};
     }
+    // w263b: both magnitudes single-limb — scalar 64-bit Stein loop, no
+    // 128-bit strip/shift staging (gcd64 is total on nonzero operands here).
+    if (a1 == 0L && b1 == 0L) {
+      long g = gcd64(a0, b0);
+      return g == 0L ? new long[] {0L} : new long[] {g};
+    }
     int za = a0 != 0L ? Long.numberOfTrailingZeros(a0) : 64 + Long.numberOfTrailingZeros(a1);
     int zb = b0 != 0L ? Long.numberOfTrailingZeros(b0) : 64 + Long.numberOfTrailingZeros(b1);
     int s = Math.min(za, zb);
@@ -1685,7 +1691,16 @@ final class BigNatFastArithShow {
   // `(p3:p2:p1:p0)` in scalar locals (zero allocation). Exact column sums
   // with carry counting (the `mulMag2x2` idiom): the true product below
   // `2^256` always fits, so the top column needs no overflow guard.
-  private static long[] mul22(long a1, long a0, long b1, long b0) {
+  // w263b: 1x1 scalar product `(hi:lo)` in registers; exact-length 2-limb
+  // result (the schoolbook alen+blen shape), one allocation, no acc array.
+  static long[] mul11(long a0, long b0) {
+    return new long[] {a0 * b0, Math.unsignedMultiplyHigh(a0, b0)};
+  }
+
+  // w263b: widened to package scope so BigNatOps.mulLimbsSchoolbook's 2x2
+  // lane reuses this column-sum kernel (exact 4-limb shape) instead of the
+  // generic acc-loop. Semantics unchanged.
+  static long[] mul22(long a1, long a0, long b1, long b0) {
     long p0 = a0 * b0;
     long h00 = Math.unsignedMultiplyHigh(a0, b0);
     long m1 = a0 * b1;

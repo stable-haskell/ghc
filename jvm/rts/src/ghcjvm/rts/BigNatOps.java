@@ -4310,6 +4310,36 @@ public final class BigNatOps {
    * the true carry exactly.
    */
   static long[] mulLimbsSchoolbook(long[] a, int alen, long[] b, int blen) {
+    // w263b scalar lanes (exact alen+blen length preserved): 1x1 and 2x2 in
+    // registers, 1xn as a single unboxed carry chain. Result array is the
+    // only allocation (it escapes); no zero-filled acc + nested-loop flush.
+    if (alen == 1 && blen == 1) {
+      return BigNatFastArithShow.mul11(a[0], b[0]);
+    }
+    if (alen == 2 && blen == 2) {
+      return BigNatFastArithShow.mul22(a[1], a[0], b[1], b[0]);
+    }
+    if (alen == 1 || blen == 1) {
+      if (alen == 0 || blen == 0) {
+        return new long[alen + blen];
+      }
+      final long s = alen == 1 ? a[0] : b[0];
+      final long[] m = alen == 1 ? b : a;
+      final int mn = alen == 1 ? blen : alen;
+      long[] out = new long[mn + 1];
+      if (s != 0L) {
+        long carry = 0L;
+        for (int i = 0; i < mn; i++) {
+          long pLo = s * m[i];
+          long sum = pLo + carry;
+          carry = Math.unsignedMultiplyHigh(s, m[i])
+              + (Long.compareUnsigned(sum, pLo) < 0 ? 1L : 0L);
+          out[i] = sum;
+        }
+        out[mn] = carry;
+      }
+      return out;
+    }
     long[] acc = new long[alen + blen];
     for (int i = 0; i < alen; i++) {
       // Hoist the row operand out of the inner loop: one load of a[i]
@@ -6723,30 +6753,142 @@ public final class BigNatOps {
     return n << 6;
   }
 
-  /** Logical right shift of a trimmed limb array by {@code n} bits. */
-  private static long[] shrLimbsCopy(long[] a, int n, int shift) {
+  /**
+   * Logical right shift of a trimmed limb array by {@code shift} bits.
+   * w263b: 1/2-limb shapes run unboxed in scalar longs; wider shapes probe
+   * the exact trimmed length from the top limbs before allocating, so the
+   * result is the only allocation (the old code allocated {@code rn} limbs
+   * then a second trimmed copy whenever the shift dropped the top limb).
+   * Input never mutated; result trimmed (empty for zero).
+   */
+  static long[] shrLimbsCopy(long[] a, int n, int shift) {
+    if (n <= 0) {
+      return new long[0];
+    }
     int wordShift = shift >>> 6;
     int bitShift = shift & 63;
     if (wordShift >= n) {
       return new long[0];
     }
+    if (n <= 2) {
+      if (bitShift == 0) {
+        int eff = effOf(a, n) - wordShift;
+        return eff <= 0 ? new long[0] : Arrays.copyOfRange(a, wordShift, wordShift + eff);
+      }
+      int m = n - wordShift;
+      long v0 = a[wordShift] >>> bitShift;
+      if (m == 1) {
+        return v0 == 0L ? new long[0] : new long[] {v0};
+      }
+      long v1 = a[wordShift + 1] >>> bitShift;
+      v0 |= a[wordShift + 1] << (64 - bitShift);
+      return v1 != 0L ? new long[] {v0, v1} : v0 == 0L ? new long[0] : new long[] {v0};
+    }
     int rn = n - wordShift;
-    long[] out = new long[rn];
+    int eff = rn;
     if (bitShift == 0) {
-      System.arraycopy(a, wordShift, out, 0, rn);
+      while (eff > 0 && a[wordShift + eff - 1] == 0L) {
+        eff--;
+      }
     } else {
-      for (int i = 0; i < rn; i++) {
+      while (eff > 0) {
+        int src = wordShift + eff - 1;
+        long limb = a[src] >>> bitShift
+            | (src + 1 < n ? a[src + 1] << (64 - bitShift) : 0L);
+        if (limb != 0L) {
+          break;
+        }
+        eff--;
+      }
+    }
+    if (eff == 0) {
+      return new long[0];
+    }
+    long[] out = new long[eff];
+    if (bitShift == 0) {
+      System.arraycopy(a, wordShift, out, 0, eff);
+    } else {
+      for (int i = 0; i < eff; i++) {
         long lo = a[i + wordShift] >>> bitShift;
         long hi = (i + wordShift + 1 < n) ? (a[i + wordShift + 1] << (64 - bitShift)) : 0L;
         out[i] = lo | hi;
       }
     }
-    int eff = rn;
-    while (eff > 0 && out[eff - 1] == 0L) {
-      eff--;
-    }
-    return eff == rn ? out : Arrays.copyOf(out, eff);
+    return out;
   }
+
+  // w263b: scalar 128-bit helpers for the <=2-limb GCD lane (registers only).
+  private static int ctz128(long hi, long lo) {
+    return lo != 0L ? Long.numberOfTrailingZeros(lo) : 64 + Long.numberOfTrailingZeros(hi);
+  }
+
+  private static long shr128Limb(long hi, long lo, int s, boolean wantHi) {
+    if (s == 0) {
+      return wantHi ? hi : lo;
+    }
+    if (s >= 64) {
+      return wantHi ? 0L : hi >>> (s - 64);
+    }
+    return wantHi ? hi >>> s : (lo >>> s) | (hi << (64 - s));
+  }
+
+  /** Trimmed {@code (g1:g0) << s} for a GCD of <2^128 inputs (fits 2 limbs). */
+  private static long[] shl128Trimmed(long g1, long g0, int s) {
+    if ((g1 | g0) == 0L) {
+      return new long[0];
+    }
+    if (s == 0) {
+      return g1 == 0L ? new long[] {g0} : new long[] {g0, g1};
+    }
+    if (s >= 64) {
+      return new long[] {0L, g0 << (s - 64)};
+    }
+    long r0 = g0 << s;
+    long r1 = (g1 << s) | (g0 >>> (64 - s));
+    return r1 == 0L ? new long[] {r0} : new long[] {r0, r1};
+  }
+
+  /**
+   * w263b: register-only GCD for nonzero magnitudes below 2^128: strip the
+   * common power of two in scalars, finish 1-limb pairs with the scalar
+   * Stein word loop, wider pairs with the register Lehmer Euclid, then a
+   * scalar shift back. Only the trimmed result allocates (Lehmer's array
+   * on the 2-limb lane). Bit-identical to the array Stein core.
+   */
+  private static long[] gcdScalar2(long a1, long a0, long b1, long b0) {
+    int za = ctz128(a1, a0);
+    int zb = ctz128(b1, b0);
+    int s = Math.min(za, zb);
+    long u1 = shr128Limb(a1, a0, za, true);
+    long u0 = shr128Limb(a1, a0, za, false);
+    long v1 = shr128Limb(b1, b0, zb, true);
+    long v0 = shr128Limb(b1, b0, zb, false);
+    if (u1 == 0L && v1 == 0L) {
+      return shl128Trimmed(0L, gcdWordUnsigned(u0, v0), s);
+    }
+    long[] g = gcdLehmer2(u1, u0, v1, v0);
+    long g1 = g.length > 1 ? g[1] : 0L;
+    return shl128Trimmed(g1, g[0], s);
+  }
+
+  /**
+   * w263b: capability-local (ThreadLocal) Stein working buffers for wide
+   * {@link #gcdLimbsPure} calls: borrowed inputs are copied here instead of
+   * allocating a fresh pair per call. Primitive arrays only (no closures
+   * retained, INV-HEAP-002). The depth guard fails safe to fresh copies on
+   * any re-entrant call on the same thread, so scratch can never be
+   * corrupted by a nested GCD. Results never alias scratch:
+   * {@link #gcdReduceInPlace} exits only via {@link #shlTrimmed}, which
+   * allocates its output in {@link #shiftLeftLimbs}.
+   */
+  private static final class GcdScratch {
+    final long[] u = new long[GCD_LIMB_CAP];
+    final long[] v = new long[GCD_LIMB_CAP];
+    int depth;
+  }
+
+  private static final ThreadLocal<GcdScratch> GCD_SCRATCH =
+      ThreadLocal.withInitial(GcdScratch::new);
 
   /**
    * Pure-limb Stein GCD of trimmed magnitudes, or {@code null} when either
@@ -6773,6 +6915,28 @@ public final class BigNatOps {
     }
     if (an > GCD_LIMB_CAP || bn > GCD_LIMB_CAP) {
       return null;
+    }
+    // w263b: 1-limb scalar Stein on primitive longs; <=2 limbs register-only
+    // via gcdScalar2. Zero working copies (was: two Arrays.copyOf + strip).
+    if (an == 1 && bn == 1) {
+      long g = gcdWordUnsigned(a[0], b[0]);
+      return g == 0L ? new long[0] : new long[] {g};
+    }
+    if (an <= 2 && bn <= 2) {
+      return gcdScalar2(an > 1 ? a[1] : 0L, a[0], bn > 1 ? b[1] : 0L, b[0]);
+    }
+    // w263b: wide borrowed inputs rent ThreadLocal scratch (depth-guarded
+    // against re-entry) instead of two fresh working copies per call.
+    GcdScratch sc = GCD_SCRATCH.get();
+    if (sc.depth == 0) {
+      sc.depth = 1;
+      try {
+        System.arraycopy(a, 0, sc.u, 0, an);
+        System.arraycopy(b, 0, sc.v, 0, bn);
+        return gcdReduceInPlace(sc.u, an, sc.v, bn);
+      } finally {
+        sc.depth = 0;
+      }
     }
     return gcdReduceInPlace(Arrays.copyOf(a, an), an, Arrays.copyOf(b, bn), bn);
   }
@@ -6806,6 +6970,14 @@ public final class BigNatOps {
     }
     if (an > GCD_LIMB_CAP || bn > GCD_LIMB_CAP) {
       return null;
+    }
+    // w263b: same scalar lanes as gcdLimbsPure (inputs consumed either way).
+    if (an == 1 && bn == 1) {
+      long g = gcdWordUnsigned(a[0], b[0]);
+      return g == 0L ? new long[0] : new long[] {g};
+    }
+    if (an <= 2 && bn <= 2) {
+      return gcdScalar2(an > 1 ? a[1] : 0L, a[0], bn > 1 ? b[1] : 0L, b[0]);
     }
     return gcdReduceInPlace(a, an, b, bn);
   }
@@ -7530,24 +7702,42 @@ public final class BigNatOps {
     }
     int bitShift = n & 63;
     int rn = an - wordShift;
-    long[] out = new long[rn];
+    // w263b: probe exact trimmed length from the top limbs before allocating
+    // (B3 trim preserved; the old rn-array + trimmed copy is gone). The
+    // <=2-limb shapes ride shrLimbsCopy's unboxed scalar lane.
+    if (an <= 2) {
+      return shrLimbsCopy(a, an, n);
+    }
+    int eff = rn;
     if (bitShift == 0) {
-      System.arraycopy(a, wordShift, out, 0, rn);
+      while (eff > 0 && a[wordShift + eff - 1] == 0L) {
+        eff--;
+      }
     } else {
-      for (int i = 0; i < rn; i++) {
+      while (eff > 0) {
+        int src = wordShift + eff - 1;
+        long limb = a[src] >>> bitShift
+            | (src + 1 < an ? a[src + 1] << (64 - bitShift) : 0L);
+        if (limb != 0L) {
+          break;
+        }
+        eff--;
+      }
+    }
+    if (eff == 0) {
+      return new long[0];
+    }
+    long[] out = new long[eff];
+    if (bitShift == 0) {
+      System.arraycopy(a, wordShift, out, 0, eff);
+    } else {
+      for (int i = 0; i < eff; i++) {
         long lo = a[i + wordShift] >>> bitShift;
         long hi = (i + wordShift + 1 < an) ? (a[i + wordShift + 1] << (64 - bitShift)) : 0L;
         out[i] = lo | hi;
       }
     }
-    // B3: a right shift can zero the top limb (top < 2^shift); trim here so
-    // the result is exact and the downstream pack wraps with zero copy.
-    // General shape rule, never a value gate.
-    int eff = rn;
-    while (eff > 0 && out[eff - 1] == 0L) {
-      eff--;
-    }
-    return eff == rn ? out : Arrays.copyOf(out, eff);
+    return out;
   }
 
   /**
@@ -9478,7 +9668,19 @@ public final class BigNatOps {
   }
 
   /** Unsigned multi-limb subtraction on logical limb counts, requires {@code a[0..an) >= b[0..bn)}. */
-  private static long[] subMag(long[] a, int an, long[] b, int bn) {
+  static long[] subMag(long[] a, int an, long[] b, int bn) {
+    // w263b scalar lanes: unboxed borrow recurrence, exact an-length result
+    // preserved (callers trim/pack over an). Precondition a>=b as before.
+    if (an == 1) {
+      return new long[] {a[0] - (bn > 0 ? b[0] : 0L)};
+    }
+    if (an == 2) {
+      long b0 = bn > 0 ? b[0] : 0L;
+      long b1 = bn > 1 ? b[1] : 0L;
+      long d0 = a[0] - b0;
+      long br = Long.compareUnsigned(a[0], b0) < 0 ? 1L : 0L;
+      return new long[] {d0, a[1] - b1 - br};
+    }
     long[] out = new long[an];
     long borrow = 0;
     for (int i = 0; i < an; i++) {
