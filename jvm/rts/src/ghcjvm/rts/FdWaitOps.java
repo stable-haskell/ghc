@@ -464,6 +464,216 @@ public final class FdWaitOps {
     return pollReadyLoop(fd, write, infinite, endNanos, msecs);
   }
 
+  // ---- w264: pinned GHC.Event poll/kqueue/kevent foreign legs ----
+
+  private static final int ENOSYS = 78;
+  private static final long MAX_NFDS = 1_000_000L;
+
+  private record KqueueBinding(MethodHandle kqueue, MethodHandle kevent) {}
+
+  private static volatile KqueueBinding KQUEUE_BOUND;
+  private static volatile boolean KQUEUE_TRIED;
+
+  private static MemorySegment segmentFor(Object arg, long bytes, String leg) {
+    if (arg == null) {
+      if (bytes == 0L) {
+        return MemorySegment.NULL;
+      }
+      throw new IllegalStateException("REFUSED: " + leg + " null Addr with nonzero length");
+    }
+    if (!(arg instanceof Addr)) {
+      throw new IllegalStateException("REFUSED: " + leg + " non-Addr argument");
+    }
+    MemorySegment seg = MallocOps.criticalNativeArg(arg, bytes);
+    if (seg == null) {
+      throw new IllegalStateException("REFUSED: " + leg + " Addr outside live native span");
+    }
+    return seg;
+  }
+
+  /**
+   * w264: exact pinned {@code poll(2)} leg for {@code c_poll}: one native
+   * call over the caller's {@code pollfd[]} buffer (8 bytes/entry), rc
+   * verbatim (-1 with {@link DeviceErrno} on failure, EINTR included;
+   * callers loop). {@code nfds==0} with a missing native binding falls
+   * back to a pure-JDK sleep (null poll is a timeout sleep in C).
+   */
+  @SuppressWarnings("restricted")
+  public static int nativePoll(Object addr, long nfds, long timeoutMs) {
+    if (nfds < 0L || nfds > MAX_NFDS) {
+      DeviceErrno.set(22);
+      return -1;
+    }
+    if (timeoutMs < Integer.MIN_VALUE || timeoutMs > Integer.MAX_VALUE) {
+      throw new IllegalStateException("REFUSED: nativePoll timeout outside int32 lane");
+    }
+    MethodHandle poll;
+    try {
+      poll = bound().poll();
+    } catch (IllegalStateException noNative) {
+      if (nfds != 0L) {
+        throw noNative;
+      }
+      return sleepPollFallback(timeoutMs);
+    }
+    MemorySegment seg = nfds == 0L
+        ? MemorySegment.NULL
+        : segmentFor(addr, nfds * POLLFD_BYTES, "nativePoll");
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(Linker.Option.captureStateLayout());
+      int rc = (int) poll.invokeExact(state, seg, (int) nfds, (int) timeoutMs);
+      if (rc < 0) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException ise) {
+      throw ise;
+    } catch (Throwable t) {
+      throw new IllegalStateException("FdWaitOps: nativePoll call failed", t);
+    }
+  }
+
+  private static int sleepPollFallback(long timeoutMs) {
+    long remaining = timeoutMs;
+    try {
+      while (remaining < 0L) {
+        Thread.sleep(50L);
+      }
+      while (remaining > 0L) {
+        long slice = Math.min(remaining, 50L);
+        Thread.sleep(slice);
+        remaining -= slice;
+      }
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      DeviceErrno.set(EINTR);
+      return -1;
+    }
+    return 0;
+  }
+
+  @SuppressWarnings("restricted")
+  private static int capturedErrno(MemorySegment state) {
+    try {
+      return state.get(ValueLayout.JAVA_INT, 0L);
+    } catch (RuntimeException e) {
+      return EINTR;
+    }
+  }
+
+  @SuppressWarnings("restricted")
+  private static KqueueBinding kqueueBound() {
+    if (KQUEUE_TRIED) {
+      return KQUEUE_BOUND;
+    }
+    synchronized (BIND_LOCK) {
+      if (KQUEUE_TRIED) {
+        return KQUEUE_BOUND;
+      }
+      KqueueBinding hit = null;
+      Linker linker = Linker.nativeLinker();
+      FunctionDescriptor kqDesc = FunctionDescriptor.of(ValueLayout.JAVA_INT);
+      FunctionDescriptor keventDesc = FunctionDescriptor.of(ValueLayout.JAVA_INT,
+          ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT,
+          ValueLayout.ADDRESS, ValueLayout.ADDRESS);
+      FunctionDescriptor closeDesc = FunctionDescriptor.of(
+          ValueLayout.JAVA_INT, ValueLayout.JAVA_INT);
+      outer:
+      for (String candidate : PosixLibcLookup.candidates()) {
+        SymbolLookup lookup;
+        try {
+          lookup = SymbolLookup.libraryLookup(candidate, Arena.global());
+        } catch (RuntimeException e) {
+          continue;
+        }
+        try {
+          MethodHandle kqueue = linker.downcallHandle(
+              lookup.findOrThrow("kqueue"), kqDesc, Linker.Option.captureCallState("errno"));
+          MethodHandle kevent = null;
+          try {
+            kevent = linker.downcallHandle(lookup.findOrThrow("kevent"), keventDesc,
+                Linker.Option.captureCallState("errno"));
+          } catch (RuntimeException | Error absent) {
+            kevent = null;
+          }
+          try (Arena arena = Arena.ofConfined()) {
+            MemorySegment state = arena.allocate(Linker.Option.captureStateLayout());
+            int fd = (int) kqueue.invokeExact(state);
+            if (fd < 0) {
+              continue outer;
+            }
+            try {
+              MethodHandle close = linker.downcallHandle(
+                  lookup.findOrThrow("close"), closeDesc);
+              close.invokeExact(fd);
+            } catch (Throwable ignored) {
+              // Probe fd deliberately leaked only if close itself is absent.
+            }
+          }
+          hit = new KqueueBinding(kqueue, kevent);
+          break;
+        } catch (RuntimeException | Error absent) {
+          hit = null;
+        } catch (Throwable t) {
+          throw new IllegalStateException("FdWaitOps: kqueue bind self-check failed", t);
+        }
+      }
+      KQUEUE_BOUND = hit;
+      KQUEUE_TRIED = true;
+      return hit;
+    }
+  }
+
+  /** w264: pinned {@code kqueue()} leg; -1 (ENOSYS) where libc lacks it. */
+  public static int nativeKqueue() {
+    KqueueBinding b = kqueueBound();
+    if (b == null) {
+      DeviceErrno.set(ENOSYS);
+      return -1;
+    }
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(Linker.Option.captureStateLayout());
+      int fd = (int) b.kqueue().invokeExact(state);
+      if (fd < 0) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return fd;
+    } catch (Throwable t) {
+      throw new IllegalStateException("FdWaitOps: nativeKqueue call failed", t);
+    }
+  }
+
+  /** w264: pinned {@code kevent()} leg; -1 (ENOSYS) where libc lacks it. */
+  public static int nativeKevent(long kqfd, Object changelist, long nchanges,
+      Object eventlist, Object timespec) {
+    if (kqfd < Integer.MIN_VALUE || kqfd > Integer.MAX_VALUE
+        || nchanges < 0L || nchanges > MAX_NFDS) {
+      DeviceErrno.set(EBADF);
+      return -1;
+    }
+    KqueueBinding b = kqueueBound();
+    if (b == null || b.kevent() == null) {
+      DeviceErrno.set(ENOSYS);
+      return -1;
+    }
+    MemorySegment changeSeg = segmentFor(changelist, 0L, "nativeKevent changelist");
+    MemorySegment eventSeg = segmentFor(eventlist, 0L, "nativeKevent eventlist");
+    MemorySegment tsSeg = segmentFor(timespec, 0L, "nativeKevent timespec");
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(Linker.Option.captureStateLayout());
+      int rc = (int) b.kevent().invokeExact(state, (int) kqfd, changeSeg,
+          (int) nchanges, eventSeg, tsSeg);
+      if (rc < 0) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException ise) {
+      throw ise;
+    } catch (Throwable t) {
+      throw new IllegalStateException("FdWaitOps: nativeKevent call failed", t);
+    }
+  }
+
   /**
    * B3 I/O hot-path cold outlining: the per-iteration poll body of {@link
    * #pollReady}, out of line so the entry above stays under C2

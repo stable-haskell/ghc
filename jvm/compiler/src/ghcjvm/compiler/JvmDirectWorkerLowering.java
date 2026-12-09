@@ -3723,6 +3723,7 @@ final class JvmDirectWorkerLowering {
       Admission.FD_READ_UNSAFE_LABEL, Admission.FD_WRITE_UNSAFE_LABEL,
       Admission.FD_READ_SAFE_LABEL, Admission.FD_WRITE_SAFE_LABEL,
       Admission.FD_READY_LABEL, Admission.FD_DUP_LABEL, Admission.FD_UNLOCK_LABEL,
+      Admission.POLL_LABEL, Admission.KQUEUE_LABEL, Admission.KEVENT_LABEL,
       Admission.FD_CLOSE_LABEL, Admission.STDIO_PUTCHAR_LABEL,
       Admission.FD_ISATTY_LABEL, Admission.FD_LSEEK_LABEL,
       Admission.SEEK_SET_LABEL, Admission.SEEK_CUR_LABEL, Admission.SEEK_END_LABEL,
@@ -4701,6 +4702,73 @@ final class JvmDirectWorkerLowering {
     return isW257VoidToken(op.args().get(3));
   }
 
+  /** w264: nfds/nchanges count lane (word32|int32, mirroring Admission). */
+  static boolean isW264CountLane(Rep r) {
+    return Rep.WORD32.equals(r) || Rep.INT32.equals(r);
+  }
+
+  /**
+   * w264: whether {@code op} is the admitted {@code poll} shape
+   * ({@code foreign ccall unsafe static} {@code (addr, word32|int32,
+   * int32, void#) -> int32}, mirroring {@link Admission#pollFdWait}).
+   * Lowers inline to {@code FdWaitOps.nativePoll}; the safe twin stays
+   * on the eager machine (scan refuses it here). Dirty-tracked: a
+   * replayed poll re-blocks, so sequencing never re-executes it.
+   */
+  static boolean isW264PollOp(OpE op, Function<Arg, Rep> lanes) {
+    if (!isW259CcallUnsafeStatic(op, Admission.POLL_LABEL)) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 4
+        || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+      return false;
+    }
+    if (lanes == null || !isW259AddrLane(lanes.apply(op.args().get(0)))
+        || !isW264CountLane(lanes.apply(op.args().get(1)))
+        || !isW259Int32Lane(lanes.apply(op.args().get(2)))) {
+      return false;
+    }
+    return isW257VoidToken(op.args().get(3));
+  }
+
+  /** w264: admitted {@code kqueue} shape ({@code (void#) -> int32} or {@code () -> int32}). */
+  static boolean isW264KqueueOp(OpE op, Function<Arg, Rep> lanes) {
+    if (!isW259CcallUnsafeStatic(op, Admission.KQUEUE_LABEL)) {
+      return false;
+    }
+    if (op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+      return false;
+    }
+    if (op.args() == null || op.args().isEmpty()) {
+      return true;
+    }
+    return op.args().size() == 1 && isW257VoidToken(op.args().get(0));
+  }
+
+  /** w264: admitted {@code kevent} shape ({@code (int32, addr, word32|int32, addr, addr, void#) -> int32}). */
+  static boolean isW264KeventOp(OpE op, Function<Arg, Rep> lanes) {
+    if (!isW259CcallUnsafeStatic(op, Admission.KEVENT_LABEL)) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 6
+        || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+      return false;
+    }
+    if (lanes == null || !isW259Int32Lane(lanes.apply(op.args().get(0)))
+        || !isW259AddrLane(lanes.apply(op.args().get(1)))
+        || !isW264CountLane(lanes.apply(op.args().get(2)))
+        || !isW259AddrLane(lanes.apply(op.args().get(3)))
+        || !isW259AddrLane(lanes.apply(op.args().get(4)))) {
+      return false;
+    }
+    return isW257VoidToken(op.args().get(5));
+  }
+
+  /** w264: single-result poll/kqueue/kevent legs (value + multi). */
+  static boolean isW264ValueMultiOp(OpE op, Function<Arg, Rep> lanes) {
+    return isW264PollOp(op, lanes) || isW264KqueueOp(op, lanes) || isW264KeventOp(op, lanes);
+  }
+
   /**
    * W261: whether {@code op} is a W261 single-result leg sequencing
    * through a {@code MkSolo#} multi case or evaluating in value position
@@ -4733,7 +4801,10 @@ final class JvmDirectWorkerLowering {
         || Admission.FREE_HASKELL_FUN_PTR_LABEL.equals(label)
         || Admission.FD_LOCK_LABEL.equals(label)
         || Admission.FD_UNLOCK_LABEL.equals(label)
-        || CREATE_ADJUSTOR_LABEL.equals(label);
+        || CREATE_ADJUSTOR_LABEL.equals(label)
+        || Admission.POLL_LABEL.equals(label)
+        || Admission.KQUEUE_LABEL.equals(label)
+        || Admission.KEVENT_LABEL.equals(label);
   }
 
   /**
@@ -4776,7 +4847,8 @@ final class JvmDirectWorkerLowering {
         || isW259FcntlWriteOp(op, lanes)
         || isW259EventManagerStoreOp(op, lanes)
         || isW259IOManagerThreadStoreOp(op, lanes)
-        || isW261ValueMultiOp(op, lanes);
+        || isW261ValueMultiOp(op, lanes)
+        || isW264ValueMultiOp(op, lanes);
   }
 
   /**
@@ -4803,7 +4875,10 @@ final class JvmDirectWorkerLowering {
         || Admission.TIMER_IO_MANAGER_THREAD_STORE_LABEL.equals(label)
         || Admission.SETENV_LABEL.equals(label)
         || Admission.UNSETENV_LABEL.equals(label)
-        || CREATE_ADJUSTOR_LABEL.equals(label);
+        || CREATE_ADJUSTOR_LABEL.equals(label)
+        || Admission.POLL_LABEL.equals(label)
+        || Admission.KQUEUE_LABEL.equals(label)
+        || Admission.KEVENT_LABEL.equals(label);
   }
 
   /**
@@ -5799,6 +5874,9 @@ final class JvmDirectWorkerLowering {
             || isW261SetenvOp(op, lanes)
             || isW261UnsetenvOp(op, lanes)
             || isW261CreateAdjustorOp(op, lanes)
+            || isW264PollOp(op, lanes)
+            || isW264KqueueOp(op, lanes)
+            || isW264KeventOp(op, lanes)
             || (isW257DeoptForeignOp(op)
                 && op.resultReps() != null && op.resultReps().size() == 1)
             || isW259FcntlOfdLockOp(op, lanes);
@@ -10420,6 +10498,14 @@ final class JvmDirectWorkerLowering {
   /** W261: {@code MallocOps.invokeForeign(String, String, Object[])} descriptor. */
   private static final MethodTypeDesc MT_W261_INVOKE_FOREIGN = MethodTypeDesc.of(CD_Object,
       CD_String, CD_String, ClassDesc.ofDescriptor("[Ljava/lang/Object;"));
+  /** w264: {@code FdWaitOps} poll/kqueue/kevent descriptors. */
+  private static final ClassDesc CD_W264_FDWAITOPS =
+      ClassDesc.of("ghcjvm.rts.FdWaitOps");
+  private static final MethodTypeDesc MT_W264_NATIVEPOLL =
+      MethodTypeDesc.of(CD_int, CD_W258_ADDR, CD_long, CD_long);
+  private static final MethodTypeDesc MT_W264_NATIVEKQUEUE = MethodTypeDesc.of(CD_int);
+  private static final MethodTypeDesc MT_W264_NATIVEKEVENT =
+      MethodTypeDesc.of(CD_int, CD_long, CD_W258_ADDR, CD_long, CD_W258_ADDR, CD_W258_ADDR);
   /** W261: {@code MallocOps.resolveLabel(String)} descriptor. */
   private static final MethodTypeDesc MT_W261_RESOLVE_LABEL =
       MethodTypeDesc.of(CD_W258_ADDR, CD_String);
@@ -13888,6 +13974,42 @@ final class JvmDirectWorkerLowering {
         m.cb.aastore();
         m.cb.invokestatic(CD_W259_MALLOC, "invokeForeign", MT_W261_INVOKE_FOREIGN);
         m.cb.checkcast(CD_W258_ADDR);
+        return;
+      }
+      if (Admission.POLL_LABEL.equals(label)) {
+        if (!isW264PollOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w264 poll", label);
+        }
+        loadArg(op.args().get(0));
+        m.cb.checkcast(CD_W258_ADDR);
+        loadArg(op.args().get(1));
+        loadArg(op.args().get(2));
+        m.cb.invokestatic(CD_W264_FDWAITOPS, "nativePoll", MT_W264_NATIVEPOLL);
+        m.cb.i2l();
+        return;
+      }
+      if (Admission.KQUEUE_LABEL.equals(label)) {
+        if (!isW264KqueueOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w264 kqueue", label);
+        }
+        m.cb.invokestatic(CD_W264_FDWAITOPS, "nativeKqueue", MT_W264_NATIVEKQUEUE);
+        m.cb.i2l();
+        return;
+      }
+      if (Admission.KEVENT_LABEL.equals(label)) {
+        if (!isW264KeventOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w264 kevent", label);
+        }
+        loadArg(op.args().get(0));
+        loadArg(op.args().get(1));
+        m.cb.checkcast(CD_W258_ADDR);
+        loadArg(op.args().get(2));
+        loadArg(op.args().get(3));
+        m.cb.checkcast(CD_W258_ADDR);
+        loadArg(op.args().get(4));
+        m.cb.checkcast(CD_W258_ADDR);
+        m.cb.invokestatic(CD_W264_FDWAITOPS, "nativeKevent", MT_W264_NATIVEKEVENT);
+        m.cb.i2l();
         return;
       }
       if (Admission.FCNTL_OFD_LOCK_LABEL.equals(label)) {

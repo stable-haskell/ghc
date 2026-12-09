@@ -631,6 +631,14 @@ final class Codegen {
       MethodTypeDesc.of(CD_int, CD_long, CD_long, CD_long);
   static final MethodTypeDesc MT_FDWAITOPS_FDREADYSAFE =
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_long, CD_long, CD_long);
+  /** w264: {@code FdWaitOps.nativePoll(Addr, long, long) -> int}. */
+  static final MethodTypeDesc MT_FDWAITOPS_NATIVEPOLL =
+      MethodTypeDesc.of(CD_int, CD_ADDR, CD_long, CD_long);
+  /** w264: {@code FdWaitOps.nativeKqueue() -> int}. */
+  static final MethodTypeDesc MT_FDWAITOPS_NATIVEKQUEUE = MethodTypeDesc.of(CD_int);
+  /** w264: {@code FdWaitOps.nativeKevent(long, Addr, long, Addr, Addr) -> int}. */
+  static final MethodTypeDesc MT_FDWAITOPS_NATIVEKEVENT =
+      MethodTypeDesc.of(CD_int, CD_long, CD_ADDR, CD_long, CD_ADDR, CD_ADDR);
   static final MethodTypeDesc MT_CLEAR_BANK = MethodTypeDesc.ofDescriptor("()V");
   static final MethodTypeDesc MT_DEVICE_ERRNO_GET = MethodTypeDesc.of(CD_int);
   static final ClassDesc CD_STRERROROPS = ClassDesc.of("ghcjvm.rts.StrerrorOps");
@@ -28964,6 +28972,10 @@ final class Codegen {
       emitHsFreeStablePtr(op, k, m);
     } else if (Admission.FD_WRITE_SAFE_LABEL.equals(label)) {
       emitFdWriteSafe(op, k, m);
+    } else if (Admission.POLL_LABEL.equals(label)
+        || Admission.KQUEUE_LABEL.equals(label)
+        || Admission.KEVENT_LABEL.equals(label)) {
+      emitFdWaitNativeForeign(op, k, m);
     } else if (Admission.FD_READY_LABEL.equals(label)) {
       if ("safe".equals(op.op().safety())) {
         emitFdReadySafe(op, k, m);
@@ -32783,13 +32795,84 @@ final class Codegen {
   }
 
   /**
-   * HELLO-FFI fd row: the exact unsafe {@code fdReady(int32,
-   * word8, int64, word8, void#)} shape into the synchronous {@code
-   * FdWaitOps.pollReady} leg (1/0/-1 on the int lane, widened to
-   * the long lane; errno captured on -1). isSock rides a checked
-   * word lane but is not passed (ignored on POSIX, native-
-   * identical). Admission has already refused every other shape;
-   * the guards below stay as backstops. Synchronous unsafe call.
+   * w264: exact pinned {@code poll}/{@code kqueue}/{@code kevent} shapes
+   * into the synchronous {@code FdWaitOps.nativePoll/nativeKqueue/
+   * nativeKevent} legs (int result widened to the long lane). Admission
+   * has already refused every other conv/safety/target/arity/rep; the
+   * guards below stay as backstops. Safe and unsafe both lower
+   * synchronously: these are event-manager-thread syscalls with no
+   * callbacks, so holding the capability across the call is sound.
+   */
+  private void emitFdWaitNativeForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    boolean shapeOk = "ccall".equals(op.op().conv())
+        && ("unsafe".equals(op.op().safety()) || "safe".equals(op.op().safety()))
+        && "static".equals(op.op().target())
+        && Boolean.TRUE.equals(op.op().isFunction())
+        && List.of(Rep.INT32).equals(op.resultReps());
+    CodeBuilder cb = m.cb;
+    if (Admission.POLL_LABEL.equals(label)) {
+      shapeOk = shapeOk && op.args().size() == 4;
+    } else if (Admission.KQUEUE_LABEL.equals(label)) {
+      shapeOk = shapeOk && (op.args().size() == 0 || op.args().size() == 1);
+    } else if (Admission.KEVENT_LABEL.equals(label)) {
+      shapeOk = shapeOk && op.args().size() == 6;
+    } else {
+      shapeOk = false;
+    }
+    if (!shapeOk) {
+      throw refuseForeignReached(label);
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 128);
+    if (Admission.POLL_LABEL.equals(label)) {
+      Val buf = argVal(op.args().get(0), m);
+      Val nfds = argVal(op.args().get(1), m);
+      Val timeout = argVal(op.args().get(2), m);
+      if (!buf.ref() || nfds.ref() || timeout.ref()
+          || !zeroWidthArg(op.args().get(3), m)) {
+        throw new Failure(label + " argument lanes");
+      }
+      load(buf, cb);
+      cb.checkcast(CD_ADDR);
+      load(nfds, cb);
+      load(timeout, cb);
+      cb.invokestatic(CD_FDWAITOPS, "nativePoll", MT_FDWAITOPS_NATIVEPOLL);
+    } else if (Admission.KQUEUE_LABEL.equals(label)) {
+      if (op.args().size() == 1 && !zeroWidthArg(op.args().get(0), m)) {
+        throw new Failure(label + " argument lanes");
+      }
+      cb.invokestatic(CD_FDWAITOPS, "nativeKqueue", MT_FDWAITOPS_NATIVEKQUEUE);
+    } else {
+      Val kqfd = argVal(op.args().get(0), m);
+      Val change = argVal(op.args().get(1), m);
+      Val nchanges = argVal(op.args().get(2), m);
+      Val events = argVal(op.args().get(3), m);
+      Val timespec = argVal(op.args().get(4), m);
+      if (kqfd.ref() || !change.ref() || nchanges.ref() || !events.ref()
+          || !timespec.ref() || !zeroWidthArg(op.args().get(5), m)) {
+        throw new Failure(label + " argument lanes");
+      }
+      load(kqfd, cb);
+      load(change, cb);
+      cb.checkcast(CD_ADDR);
+      load(nchanges, cb);
+      load(events, cb);
+      cb.checkcast(CD_ADDR);
+      load(timespec, cb);
+      cb.checkcast(CD_ADDR);
+      cb.invokestatic(CD_FDWAITOPS, "nativeKevent", MT_FDWAITOPS_NATIVEKEVENT);
+    }
+    Local result = m.alloc(false);
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI fd row: the exact unsafe {@code fdReady(int32, word8,
+   * int64, word8, void#)} shape into {@code FdWaitOps.pollReady}
+   * (see the w264 sibling emitter above for the shared contract).
+   * Synchronous unsafe call.
    */
   private void emitFdReadyUnsafe(OpE op, Cont k, Method m) throws Failure {
     String label = op.op().name();

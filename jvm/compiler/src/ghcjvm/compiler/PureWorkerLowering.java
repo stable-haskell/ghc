@@ -792,7 +792,11 @@ final class PureWorkerLowering {
       "hsTryPutMVar002C",
       "__hscore_mkdir", "readdir", "opendir", "closedir", "realpath", "getcwd",
       "dup", "dup2", "isatty", "lseek64",
-      "__hscore_set_errno", "__hscore_get_errno");
+      "__hscore_set_errno", "__hscore_get_errno",
+      // w264: poll/kqueue/kevent are blocking syscalls threading Addr
+      // buffers; $pure is effect-free with no Addr lane, so they stay
+      // refused here (eager Codegen and $jvmDirect own them).
+      "poll", "kqueue", "kevent");
 
   /**
    * W257-01: whether {@code a} carries the erased state token a nullary

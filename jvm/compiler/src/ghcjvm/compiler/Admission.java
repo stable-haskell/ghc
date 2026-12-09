@@ -1313,6 +1313,24 @@ public final class Admission {
   static final String FD_READY_LABEL = "fdReady";
 
   /**
+   * w264 Pixel rows: exact pinned {@code GHC.Internal.Event.Poll}
+   * {@code c_poll} ({@code poll}), {@code GHC.Internal.Event.KQueue}
+   * {@code c_kqueue} ({@code kqueue}) and {@code c_kevent}
+   * ({@code kevent}) foreign shapes. {@code poll} is {@code (addr,
+   * word32|int32 nfds, int32 timeout, void#) -> int32} (nfds_t is
+   * word32/int32 across pinned profiles; both lanes admit, every
+   * other lane refuses); {@code kqueue} is {@code (void#) -> int32}
+   * (a 0-arg twin also admits); {@code kevent} is {@code (int32 kqfd,
+   * addr changelist, word32|int32 nchanges, addr eventlist, addr
+   * timespec, void#) -> int32}. Safety safe|unsafe selects only the
+   * lowering leg (both synchronous into {@code FdWaitOps}); every
+   * other conv/target/function-flag/arity/rep stays refused.
+   */
+  static final String POLL_LABEL = "poll";
+  static final String KQUEUE_LABEL = "kqueue";
+  static final String KEVENT_LABEL = "kevent";
+
+  /**
    * ka7 stack-clone seam (contract review 0bc928b7): exact primcall bind
    * only, {@code (stg_cloneMyStackzh, ghc-internal, [VOID] -> [UNLIFTED]}.
    * Any other label, unit, arity, or lane stays a refusal; in particular a
@@ -2947,7 +2965,7 @@ public final class Admission {
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdSetErrno(op) || timerManagerControlFd(op) || ioManagerWakeupFd(op) || ioManagerControlFd(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
           || freeHaskellFunPtrForeign(op) || createAdjustorForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fcntlOfdLock(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
-      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || debugErrLn(op) || getpidForeign(op)) {
+      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || debugErrLn(op) || getpidForeign(op) || pollFdWait(op) || kqueueFdWait(op) || keventFdWait(op)) {
                 boolean adjustor = createAdjustorForeign(op);
                 for (int ai = 0; ai < op.args().size(); ai++) {
                   Arg a = op.args().get(ai);
@@ -5835,6 +5853,65 @@ public final class Admission {
         return false;
       }
       List<Rep> token = argReps(op.args().get(4));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /** w264: exact pinned {@code poll} shape (see {@link #POLL_LABEL}). */
+    boolean pollFdWait(OpE op) {
+      Op o = op.op();
+      if (!POLL_LABEL.equals(o.name()) || !"ccall".equals(o.conv())
+          || !("unsafe".equals(o.safety()) || "safe".equals(o.safety()))
+          || !"static".equals(o.target()) || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4 || !ONE_INT32.equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))
+          || !(ONE_WORD32.equals(argReps(op.args().get(1)))
+              || ONE_INT32.equals(argReps(op.args().get(1))))
+          || !ONE_INT32.equals(argReps(op.args().get(2)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(3));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /** w264: exact pinned {@code kqueue} shape (see {@link #KQUEUE_LABEL}). */
+    boolean kqueueFdWait(OpE op) {
+      Op o = op.op();
+      if (!KQUEUE_LABEL.equals(o.name()) || !"ccall".equals(o.conv())
+          || !("unsafe".equals(o.safety()) || "safe".equals(o.safety()))
+          || !"static".equals(o.target()) || !Boolean.TRUE.equals(o.isFunction())
+          || !ONE_INT32.equals(op.resultReps())) {
+        return false;
+      }
+      if (op.args().isEmpty()) {
+        return true;
+      }
+      if (op.args().size() != 1) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(0));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /** w264: exact pinned {@code kevent} shape (see {@link #KEVENT_LABEL}). */
+    boolean keventFdWait(OpE op) {
+      Op o = op.op();
+      if (!KEVENT_LABEL.equals(o.name()) || !"ccall".equals(o.conv())
+          || !("unsafe".equals(o.safety()) || "safe".equals(o.safety()))
+          || !"static".equals(o.target()) || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 6 || !ONE_INT32.equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))
+          || !(ONE_WORD32.equals(argReps(op.args().get(2)))
+              || ONE_INT32.equals(argReps(op.args().get(2))))
+          || !ONE_ADDR.equals(argReps(op.args().get(3)))
+          || !ONE_ADDR.equals(argReps(op.args().get(4)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(5));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 
