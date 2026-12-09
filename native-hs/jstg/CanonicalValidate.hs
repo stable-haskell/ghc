@@ -49,7 +49,7 @@ validateCanonicalDoc source = case preflight source of
 -- Uncovered at the old 512 bound).
 -- The 2048 bound admits ~680 such statements (4x the observed live
 -- failure; the committed VecStructLaneEntry corpus peaks at 596)
--- while staying a hard fail-closed cap: fuel (262144 opens+commas)
+-- while staying a hard fail-closed cap: fuel (1048576 opens+commas)
 -- and text (4MiB) are raised with width, per-container width is
 -- 131072 commas (see Note [Pixel JSTG bounds] in BoundedInput and
 -- Note [Canonical validation bounds] below), and every deeper
@@ -59,7 +59,7 @@ validateCanonicalDoc source = case preflight source of
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The preflight enforces four finite, fail-closed caps before the
 -- existing recursive parser sees input: at most 4194304 source
--- characters (text), 262144 opens plus commas (fuel), 2048
+-- characters (text), 1048576 opens plus commas (fuel), 2048
 -- simultaneously open containers (depth), and 131072 commas in any
 -- single container (width); see Note [Pixel JSTG bounds] in
 -- BoundedInput for the shared values. Exceeding any cap is refused
@@ -79,10 +79,21 @@ validateCanonicalDoc source = case preflight source of
 -- 18,508-wide GHC.Internal.Classes boot module), so the text gate
 -- and the tree decoder agree on what fits up to 131072 entries per
 -- container. Fuel still bounds the total: even a max-width
--- container costs at most 131073 fuel against the 262144 budget, and
+-- container costs at most 131073 fuel against the 1048576 budget, and
 -- only multi-giant documents past the fuel budget -- still refused
 -- fail-closed with the same Uncovered needle -- route to the boot
--- pipeline. The decoder counts entries where the preflight counts
+-- pipeline.
+-- The 1048576 fuel budget (4x the retired 262144) is the total-module
+-- limit: large real pinned-frontend modules carry far more than
+-- 262144 opens plus commas spread across the whole document while no
+-- single container exceeds the 131072 width cap (live P0: valid Pixel
+-- modules refused with the shared width/token needle, which also
+-- covers total fuel exhaustion). Fuel counts opens plus commas, at
+-- most ~2 per decoded tree node, so the budget covers every document
+-- the tree decoder admits (envMaxNodes = 262145 needs at most
+-- ~524290 fuel) with headroom, while width still binds first on
+-- single-container extremes and comma-dense pathological documents
+-- (up to ~2M commas fit in 4MiB) still refuse fail-closed. The decoder counts entries where the preflight counts
 -- commas, so a 131073-entry scalar container is the single
 -- documented edge the preflight admits and the decoder refuses
 -- fail-closed. Depth, escape, BOM, non-scalar and text checks are
@@ -106,7 +117,7 @@ validateCanonicalDoc source = case preflight source of
 preflight :: String -> Either Verdict ()
 preflight source
   | length (take 4194305 source) > 4194304 = Left (Uncovered "canonical text length bound exceeded")
-  | otherwise = scan 262144 [] False 0 source
+  | otherwise = scan 1048576 [] False 0 source
   where
     scan :: Int -> [(Char, Int)] -> Bool -> Int -> String -> Either Verdict ()
     scan _ _ True _ [] = bad "unterminated string"

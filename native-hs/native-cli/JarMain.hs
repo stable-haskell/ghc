@@ -142,7 +142,7 @@ import SupervisedCapture (CaptureCaps (..))
 import System.Directory (canonicalizePath, doesFileExist, getCurrentDirectory, getFileSize)
 import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitWith)
-import System.FilePath ((</>), takeBaseName)
+import System.FilePath ((</>), takeBaseName, takeDirectory)
 import System.IO (hFlush, hPutStrLn, stderr, stdout)
 import Text.Read (readMaybe)
 
@@ -663,7 +663,7 @@ parseArgs argv = go argv emptyOpts
       -- Bare @-i@ empties the import path like GHC (Note [Unified
       -- native-CLI build mode]); it still rides in CLI order.
       | arg == "-i" = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg], coIncludeDirs = []})
-      | isIncludeDir arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg], coIncludeDirs = coIncludeDirs opts ++ [drop 2 arg]})
+      | isIncludeDir arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg], coIncludeDirs = coIncludeDirs opts ++ splitIncludeRoots (drop 2 arg)})
       | isWithRtsoptsEq arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isJobsFlag arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isRtsoptsPolicy arg || isCppDefine arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
@@ -1073,6 +1073,25 @@ isIncludeDir arg = case arg of
   where
     isPathChar c = c /= '\0' && c /= '\r' && c /= '\n' && c /= ' ' && c /= '\t'
 
+-- Note [Colon-separated -i search roots]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC treats an @-i\<dirs\>@ payload as a search path: several roots
+-- may ride in one word separated by the platform separator (@:@ on
+-- POSIX). The old parser kept the payload whole, so @-isrc:obj@
+-- searched a single literal @src:obj/@ directory and a module living
+-- in @src/@ was refused with @cannot resolve module@ even though the
+-- real frontend resolves it (live P0: Pixel link-lane compiles with
+-- @-main-is@\/@-outputdir@ layout). 'splitIncludeRoots' recovers
+-- GHC's reading: split on @:@, drop empty components (the driver cwd
+-- stays the final fallback in 'resolveSource', never a positional
+-- root), keep CLI order. Single-root payloads are byte-identical to
+-- before, and the raw word still rides verbatim into 'coGhcArgs' for
+-- the real frontend.
+splitIncludeRoots :: String -> [FilePath]
+splitIncludeRoots payload = case break (== ':') payload of
+  (root, []) -> [root | not (null root)]
+  (root, _ : rest) -> [root | not (null root)] ++ splitIncludeRoots rest
+
 -- | Whether the token is the @=@-joined RTS default-options
 -- spelling. Mirrors the adapter's @-with-rtsopts=@ lane: exact
 -- prefix only, nonempty payload, no NUL/newline smuggling.
@@ -1422,19 +1441,24 @@ data ResolvedPaths = ResolvedPaths
 -- resolves once up front) and default the output beside it. Module
 -- names resolve exactly like GHC resolves them: dots map to
 -- directory separators plus @.hs@, searched under each @-i\<dir\>@
--- root (then the driver cwd). A resolution failure refuses fail-closed
--- (exit 2): the input names no compilable file. A file that exists
--- but cannot canonicalize keeps the absolute spelling and later
--- stages refuse fail-closed.
+-- root (colon-separated payloads split per Note [Colon-separated -i
+-- search roots], then the driver cwd). Module-name extras additionally
+-- fall back to the entry source's own directory, mirroring GHC's
+-- --make finder rule for sibling helpers; explicit @-i@ roots and the
+-- driver cwd always win over that implicit fallback, so every input
+-- that resolves today resolves to the same file. A resolution failure
+-- refuses fail-closed (exit 2): the input names no compilable file.
+-- A file that exists but cannot canonicalize keeps the absolute
+-- spelling and later stages refuse fail-closed.
 resolvePaths :: JarCliOpts -> IO (Either String ResolvedPaths)
 resolvePaths opts = do
   cwd <- getCurrentDirectory
   let incRoots = map (absolutizeDir cwd) (coIncludeDirs opts)
-  entry <- resolveSource cwd incRoots (coSource opts)
+  entry <- resolveSource cwd incRoots [] (coSource opts)
   case entry of
     Left why -> return (Left why)
     Right (display, src) -> do
-      extras <- mapM (resolveSource cwd incRoots) (coExtraSources opts)
+      extras <- mapM (resolveSource cwd incRoots [takeDirectory src]) (coExtraSources opts)
       case sequence extras of
         Left why -> return (Left why)
         Right pairs -> do
@@ -1466,9 +1490,13 @@ absolutizeDir cwd dir
 -- | Resolve one CLI source positional to its (caller spelling,
 -- canonical absolute) pair. @.hs@ spellings resolve against the
 -- driver cwd; module names search @<dots-to-slashes>.hs@ under every
--- @-i@ root, then the driver cwd (GHC's own search order).
-resolveSource :: FilePath -> [FilePath] -> FilePath -> IO (Either String (FilePath, FilePath))
-resolveSource cwd incRoots raw
+-- @-i@ root, then the driver cwd, then the caller-supplied fallback
+-- roots (GHC's own search order; the entry source's directory rides
+-- as the fallback for extras, never for the entry itself). The
+-- candidate list is deduplicated, so the refusal still names every
+-- distinct root searched exactly once.
+resolveSource :: FilePath -> [FilePath] -> [FilePath] -> FilePath -> IO (Either String (FilePath, FilePath))
+resolveSource cwd incRoots fallbackRoots raw
   | ".hs" `isSuffixOf` raw = do
       let absolute
             | isAbsolutePath raw = raw
@@ -1477,7 +1505,7 @@ resolveSource cwd incRoots raw
       return (Right (raw, either (const absolute) id resolved))
   | isModuleName raw = do
       let rel = map dotToSlash raw ++ ".hs"
-          candidates = [root </> rel | root <- incRoots ++ [cwd]]
+          candidates = nub [root </> rel | root <- incRoots ++ [cwd] ++ fallbackRoots]
       found <- firstExisting candidates
       case found of
         Nothing -> return (Left ("cannot resolve module " ++ show raw ++ "; searched " ++ show candidates))
