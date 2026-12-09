@@ -417,6 +417,30 @@ def _oot_tarball_root(unit_id: str, cache_dir: Path) -> Path | None:
     return None
 
 
+def _oot_module_source(pkg_root: Path, unit_id: str, mod_name: str) -> Path | None:
+    """Source file for `mod_name` under `pkg_root`, `.hs` preferred.
+
+    W268-03: `.hsc` sources are resolved too (unix/directory/process are
+    mostly `.hsc`); the frontend's GHC driver preprocesses them via
+    hsc2hs when the target is passed as the `.hsc` file. Returns `None`
+    when neither spelling exists under the package root (or its `src/`
+    subdir, where one applies).
+    """
+    stem = mod_name.replace(".", "/")
+    sub = OOT_SRC_SUBDIR.get(unit_id, "")
+    bases = [pkg_root / sub, pkg_root] if sub else [pkg_root]
+    for base in bases:
+        for ext in (".hs", ".hsc"):
+            cand = base / (stem + ext)
+            if cand.is_file():
+                return cand
+    return None
+
+
+def _root_holds_module(root: Path, unit_id: str, mod_name: str) -> bool:
+    return _oot_module_source(root, unit_id, mod_name) is not None
+
+
 def _oot_src_root(
     unit_id: str, src_rel: str, mod_name: str,
     fallback_roots: dict[str, Path] | None = None,
@@ -428,24 +452,16 @@ def _oot_src_root(
     caller-supplied tarball `fallback_roots` (same layout probing).
     Returns `None` when no root holds the module source.
     """
-    rel = mod_name.replace(".", "/") + ".hs"
     pinned = PINNED_SOURCE / src_rel
-    if (pinned / rel).is_file():
+    if _root_holds_module(pinned, unit_id, mod_name):
         return pinned
     for root in OOT_SOURCES.get(unit_id, []):
-        if (root / rel).is_file():
-            return root
-        sub = OOT_SRC_SUBDIR.get(unit_id, "")
-        if sub and (root / sub / rel).is_file():
+        if _root_holds_module(root, unit_id, mod_name):
             return root
     if fallback_roots:
         root = fallback_roots.get(unit_id)
-        if root is not None:
-            if (root / rel).is_file():
-                return root
-            sub = OOT_SRC_SUBDIR.get(unit_id, "")
-            if sub and (root / sub / rel).is_file():
-                return root
+        if root is not None and _root_holds_module(root, unit_id, mod_name):
+            return root
     return None
 
 
@@ -455,11 +471,110 @@ def _oot_module_dir(pkg_root: Path, unit_id: str, mod_name: str) -> Path:
     Most out-of-tree packages keep modules at the root; containers, binary
     and text nest them under `src/` (checked by `_oot_src_root` first).
     """
-    rel = mod_name.replace(".", "/") + ".hs"
     sub = OOT_SRC_SUBDIR.get(unit_id, "")
-    if sub and (pkg_root / sub / rel).is_file():
+    stem = mod_name.replace(".", "/")
+    if sub and any((pkg_root / sub / (stem + ext)).is_file()
+                   for ext in (".hs", ".hsc")):
         return pkg_root / sub
     return pkg_root
+
+
+#: Out-of-tree units whose modules are (mostly) `.hsc` and need the
+#: generated-config headers hsc2hs/GHC preprocessing requires
+#: (`HsUnixConfig.h`, `HsDirectoryConfig.h`, `HsProcessConfig.h`).
+#: Their batches get the generated-include dirs from
+#: `_oot_generated_includes` and a fail-soft per-module retry (loudly
+#: reported) so one unpreprocessable module cannot crash the whole
+#: closure build; every other unit keeps the raise-on-failure batch.
+OOT_HSC_UNITS: frozenset[str] = frozenset({
+    "unix-2.8.8.0",
+    "directory-1.3.10.0",
+    "process-1.6.29.0",
+})
+
+
+def _oot_generated_includes(unit_id: str) -> list[str]:
+    """Generated-config include dirs for `unit_id` under the pinned oracle.
+
+    Mirrors the ghc-internal recipe's stage-dir layout: the oracle's
+    installed `lib/<triple>/<unit>/include` (e.g. process `runProcess.h`,
+    unix `HsUnix.h`) and its stage2 generated build dir
+    (`HsUnixConfig.h`, `HsDirectoryConfig.h`, `HsProcessConfig.h`) are
+    the only two places those headers exist. Missing dirs are omitted;
+    the batch then fails loudly for that unit alone (see dispatch).
+    """
+    if unit_id not in OOT_HSC_UNITS:
+        return []
+    oracle = PINNED_GHC.parent.parent
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def _add(cand: Path) -> None:
+        if cand.is_dir() and str(cand) not in seen:
+            seen.add(str(cand)); out.append(str(cand))
+
+    for lib in sorted((oracle / "lib").glob("*")):
+        for cand in sorted(lib.glob(unit_id + "*")):
+            _add(cand / "include")
+        # HsFFI.h (rts include) is required by HsUnix.h/HsDirectoryConfig.h
+        # consumers under hsc2hs; without it preprocessing dies outright.
+        for cand in sorted(lib.glob("rts-*")):
+            _add(cand / "include")
+    for stage in sorted(oracle.glob("stage*/build/host/*")):
+        for cand in sorted(stage.glob(unit_id + "*")):
+            _add(cand / "build" / "include")
+            _add(cand / "build")
+            # cabal_macros.h (MIN_VERSION_* for the package's deps).
+            _add(cand / "build" / "autogen")
+    return out
+
+
+def _find_hsc2hs() -> Path | None:
+    """Locate an `hsc2hs` binary for `.hsc` preprocessing (W268-03).
+
+    The frontend rejects `.hsc` targets directly ("not a module name
+    or a source file", measured), so the builder preprocesses each
+    `.hsc` to a generated `.hs`. Preference: `$HSC2HS_BIN`, the pinned
+    oracle's libdir bin, PATH, then a stock ghc-9.14 store closure.
+    """
+    override = os.environ.get("HSC2HS_BIN", "")
+    if override and Path(override).is_file():
+        return Path(override)
+    oracle = PINNED_GHC.parent.parent
+    for cand in sorted(oracle.glob("lib/*/bin/hsc2hs")) + sorted(
+            oracle.glob("lib/ghc-*/bin/hsc2hs")):
+        if cand.is_file():
+            return cand
+    on_path = shutil.which("hsc2hs")
+    if on_path:
+        return Path(on_path)
+    try:
+        for cand in sorted(Path("/nix/store").glob("*-ghc-9.14.1/bin/hsc2hs")):
+            if cand.is_file():
+                return cand
+    except OSError:
+        pass
+    return None
+
+
+def _hsc_template() -> Path | None:
+    cand = PINNED_GHC.parent.parent / "lib" / "template-hsc.h"
+    return cand if cand.is_file() else None
+
+
+def _unit_cabal_macros(unit_id: str) -> Path | None:
+    """Per-package `cabal_macros.h` under the oracle stage autogen dirs.
+
+    Cabal builds force-include it (`-optP-include`), which is what
+    defines `MIN_VERSION_<dep>` for the `#if` lines in unix/directory/
+    process `.hsc` sources; without the forced include hsc2hs dies on
+    those lines (measured). Returns the first existing candidate.
+    """
+    for inc in _oot_generated_includes(unit_id):
+        cand = Path(inc) / "cabal_macros.h"
+        if cand.is_file():
+            return cand
+    return None
 
 
 def _oot_include_dirs(pkg_root: Path, unit_id: str, mod_name: str) -> list[str]:
@@ -685,6 +800,38 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("containers-0.8_Utils.Containers.Internal.PtrEquality.jstg.json", "containers-0.8", "libraries/containers", "Utils.Containers.Internal.PtrEquality"),
     ("containers-0.8_Utils.Containers.Internal.StrictMaybe.jstg.json", "containers-0.8", "libraries/containers", "Utils.Containers.Internal.StrictMaybe"),
     ("containers-0.8_Utils.Containers.Internal.StrictPair.jstg.json", "containers-0.8", "libraries/containers", "Utils.Containers.Internal.StrictPair"),
+    # W268-03: the remaining exposed modules plus the one other-module
+    # (`Utils.Containers.Internal.State`, imported by Data.Sequence.*)
+    # that the pre-existing spec set left out. The NOTE above stands for
+    # the Internal-resolved references it measured; this completes the
+    # spec set to exactly the containers-0.8 `.cabal` exposed-modules
+    # (measured from the pinned tarball) so wrapper-referencing programs
+    # link too. The set is now exactly the
+    # containers-0.8 `.cabal` exposed-modules + other-modules, all pure
+    # `.hs` under `src/` (measured from the pinned tarball); they ride
+    # the same `-O2` batch above.
+    ("containers-0.8_Data.Containers.ListUtils.jstg.json", "containers-0.8", "libraries/containers", "Data.Containers.ListUtils"),
+    ("containers-0.8_Data.Graph.jstg.json", "containers-0.8", "libraries/containers", "Data.Graph"),
+    ("containers-0.8_Data.IntMap.jstg.json", "containers-0.8", "libraries/containers", "Data.IntMap"),
+    ("containers-0.8_Data.IntMap.Internal.Debug.jstg.json", "containers-0.8", "libraries/containers", "Data.IntMap.Internal.Debug"),
+    ("containers-0.8_Data.IntMap.Lazy.jstg.json", "containers-0.8", "libraries/containers", "Data.IntMap.Lazy"),
+    ("containers-0.8_Data.IntMap.Merge.Lazy.jstg.json", "containers-0.8", "libraries/containers", "Data.IntMap.Merge.Lazy"),
+    ("containers-0.8_Data.IntMap.Merge.Strict.jstg.json", "containers-0.8", "libraries/containers", "Data.IntMap.Merge.Strict"),
+    ("containers-0.8_Data.IntMap.Strict.jstg.json", "containers-0.8", "libraries/containers", "Data.IntMap.Strict"),
+    ("containers-0.8_Data.IntSet.jstg.json", "containers-0.8", "libraries/containers", "Data.IntSet"),
+    ("containers-0.8_Data.IntSet.Internal.IntTreeCommons.jstg.json", "containers-0.8", "libraries/containers", "Data.IntSet.Internal.IntTreeCommons"),
+    ("containers-0.8_Data.Map.jstg.json", "containers-0.8", "libraries/containers", "Data.Map"),
+    ("containers-0.8_Data.Map.Internal.Debug.jstg.json", "containers-0.8", "libraries/containers", "Data.Map.Internal.Debug"),
+    ("containers-0.8_Data.Map.Lazy.jstg.json", "containers-0.8", "libraries/containers", "Data.Map.Lazy"),
+    ("containers-0.8_Data.Map.Merge.Lazy.jstg.json", "containers-0.8", "libraries/containers", "Data.Map.Merge.Lazy"),
+    ("containers-0.8_Data.Map.Merge.Strict.jstg.json", "containers-0.8", "libraries/containers", "Data.Map.Merge.Strict"),
+    ("containers-0.8_Data.Map.Strict.jstg.json", "containers-0.8", "libraries/containers", "Data.Map.Strict"),
+    ("containers-0.8_Data.Map.Strict.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Map.Strict.Internal"),
+    ("containers-0.8_Data.Set.jstg.json", "containers-0.8", "libraries/containers", "Data.Set"),
+    ("containers-0.8_Data.Sequence.jstg.json", "containers-0.8", "libraries/containers", "Data.Sequence"),
+    ("containers-0.8_Data.Sequence.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Sequence.Internal"),
+    ("containers-0.8_Data.Sequence.Internal.Sorting.jstg.json", "containers-0.8", "libraries/containers", "Data.Sequence.Internal.Sorting"),
+    ("containers-0.8_Utils.Containers.Internal.State.jstg.json", "containers-0.8", "libraries/containers", "Utils.Containers.Internal.State"),
     # bytestring-0.12.2.0 (out-of-tree batch)
     ("bytestring-0.12.2.0_Data.ByteString.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString"),
     ("bytestring-0.12.2.0_Data.ByteString.Char8.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Char8"),
@@ -863,24 +1010,93 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("time-1.15_Data.Time.Format.Parse.Class.jstg.json", "time-1.15", "libraries/time", "Data.Time.Format.Parse.Class"),
     ("time-1.15_Data.Time.LocalTime.Internal.TimeOfDay.jstg.json", "time-1.15", "libraries/time", "Data.Time.LocalTime.Internal.TimeOfDay"),
     ("time-1.15_Data.Time.LocalTime.Internal.TimeZone.jstg.json", "time-1.15", "libraries/time", "Data.Time.LocalTime.Internal.TimeZone"),
-    # directory-1.3.10.0 (out-of-tree batch): only the two pure
-    # Haskell modules emit cleanly. System.Directory/Internal/Config
-    # need the generated HsDirectoryConfig.h and the `.hsc` Posix
-    # module (measured failure), so directory-operation tests stay
-    # explicitly unclosed rather than breaking the batch.
+    # directory-1.3.10.0 (out-of-tree batch, W268-03 completed): every
+    # POSIX library module in the pinned tarball. `.hsc` modules
+    # (Posix, C_utimensat) resolve via `_oot_module_source` and their
+    # generated HsDirectoryConfig.h via `_oot_generated_includes`;
+    # System.Directory.Internal.Windows is the mingw-conditional
+    # sibling of Posix and is excluded on this platform. Cross-unit
+    # imports (unix, filepath/os-string, time, file-io) resolve to the
+    # oracle's installed `.hi` files.
+    ("directory-1.3.10.0_System.Directory.jstg.json", "directory-1.3.10.0", "libraries/directory", "System.Directory"),
+    ("directory-1.3.10.0_System.Directory.OsPath.jstg.json", "directory-1.3.10.0", "libraries/directory", "System.Directory.OsPath"),
+    ("directory-1.3.10.0_System.Directory.Internal.jstg.json", "directory-1.3.10.0", "libraries/directory", "System.Directory.Internal"),
+    ("directory-1.3.10.0_System.Directory.Internal.C_utimensat.jstg.json", "directory-1.3.10.0", "libraries/directory", "System.Directory.Internal.C_utimensat"),
     ("directory-1.3.10.0_System.Directory.Internal.Common.jstg.json", "directory-1.3.10.0", "libraries/directory", "System.Directory.Internal.Common"),
+    ("directory-1.3.10.0_System.Directory.Internal.Config.jstg.json", "directory-1.3.10.0", "libraries/directory", "System.Directory.Internal.Config"),
+    ("directory-1.3.10.0_System.Directory.Internal.Posix.jstg.json", "directory-1.3.10.0", "libraries/directory", "System.Directory.Internal.Posix"),
     ("directory-1.3.10.0_System.Directory.Internal.Prelude.jstg.json", "directory-1.3.10.0", "libraries/directory", "System.Directory.Internal.Prelude"),
-    # unix-2.8.8.0 (out-of-tree batch): System.Posix.Error is the only
-    # pure `.hs` module (Errno + throw helpers over Foreign.C types).
-    # Everything else is `.hsc` or CApiFFI over package C stubs
-    # (System.Posix.Time measured failing on missing HsUnix.h).
+    # unix-2.8.8.0 (out-of-tree batch, W268-03 completed): every library
+    # module in the pinned tarball (53, mostly `.hsc`). Generated
+    # HsUnixConfig.h/HsUnix.h resolve via `_oot_generated_includes`
+    # plus the tarball `include/` dir; the batch is fail-soft
+    # per-module (loudly reported) as for directory/process.
+    ("unix-2.8.8.0_System.Posix.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix"),
+    ("unix-2.8.8.0_System.Posix.ByteString.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.ByteString"),
+    ("unix-2.8.8.0_System.Posix.ByteString.FilePath.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.ByteString.FilePath"),
+    ("unix-2.8.8.0_System.Posix.Directory.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Directory"),
+    ("unix-2.8.8.0_System.Posix.Directory.ByteString.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Directory.ByteString"),
+    ("unix-2.8.8.0_System.Posix.Directory.Common.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Directory.Common"),
+    ("unix-2.8.8.0_System.Posix.Directory.Fd.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Directory.Fd"),
+    ("unix-2.8.8.0_System.Posix.Directory.Internals.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Directory.Internals"),
+    ("unix-2.8.8.0_System.Posix.Directory.PosixPath.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Directory.PosixPath"),
+    ("unix-2.8.8.0_System.Posix.DynamicLinker.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.DynamicLinker"),
+    ("unix-2.8.8.0_System.Posix.DynamicLinker.ByteString.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.DynamicLinker.ByteString"),
+    ("unix-2.8.8.0_System.Posix.DynamicLinker.Common.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.DynamicLinker.Common"),
+    ("unix-2.8.8.0_System.Posix.DynamicLinker.Module.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.DynamicLinker.Module"),
+    ("unix-2.8.8.0_System.Posix.DynamicLinker.Module.ByteString.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.DynamicLinker.Module.ByteString"),
+    ("unix-2.8.8.0_System.Posix.DynamicLinker.Prim.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.DynamicLinker.Prim"),
+    ("unix-2.8.8.0_System.Posix.Env.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Env"),
+    ("unix-2.8.8.0_System.Posix.Env.ByteString.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Env.ByteString"),
+    ("unix-2.8.8.0_System.Posix.Env.Internal.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Env.Internal"),
+    ("unix-2.8.8.0_System.Posix.Env.PosixString.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Env.PosixString"),
     ("unix-2.8.8.0_System.Posix.Error.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Error"),
-    # process-1.6.29.0 (out-of-tree batch; pinned 9.14.1 boot version):
-    # the two pure Haskell helpers. System.Process/Internals/Cmd and
-    # CommunicationHandle pull the runProcess/fork-exec C sources and
-    # `.hsc` modules, so process-spawning tests stay unclosed.
+    ("unix-2.8.8.0_System.Posix.Fcntl.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Fcntl"),
+    ("unix-2.8.8.0_System.Posix.Files.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Files"),
+    ("unix-2.8.8.0_System.Posix.Files.ByteString.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Files.ByteString"),
+    ("unix-2.8.8.0_System.Posix.Files.Common.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Files.Common"),
+    ("unix-2.8.8.0_System.Posix.Files.PosixString.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Files.PosixString"),
+    ("unix-2.8.8.0_System.Posix.IO.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.IO"),
+    ("unix-2.8.8.0_System.Posix.IO.ByteString.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.IO.ByteString"),
+    ("unix-2.8.8.0_System.Posix.IO.Common.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.IO.Common"),
+    ("unix-2.8.8.0_System.Posix.IO.PosixString.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.IO.PosixString"),
+    ("unix-2.8.8.0_System.Posix.PosixPath.FilePath.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.PosixPath.FilePath"),
+    ("unix-2.8.8.0_System.Posix.PosixString.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.PosixString"),
+    ("unix-2.8.8.0_System.Posix.Process.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Process"),
+    ("unix-2.8.8.0_System.Posix.Process.ByteString.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Process.ByteString"),
+    ("unix-2.8.8.0_System.Posix.Process.Common.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Process.Common"),
+    ("unix-2.8.8.0_System.Posix.Process.Internals.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Process.Internals"),
+    ("unix-2.8.8.0_System.Posix.Process.PosixString.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Process.PosixString"),
+    ("unix-2.8.8.0_System.Posix.Resource.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Resource"),
+    ("unix-2.8.8.0_System.Posix.Semaphore.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Semaphore"),
+    ("unix-2.8.8.0_System.Posix.SharedMem.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.SharedMem"),
+    ("unix-2.8.8.0_System.Posix.Signals.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Signals"),
+    ("unix-2.8.8.0_System.Posix.Signals.Exts.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Signals.Exts"),
+    ("unix-2.8.8.0_System.Posix.Temp.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Temp"),
+    ("unix-2.8.8.0_System.Posix.Temp.ByteString.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Temp.ByteString"),
+    ("unix-2.8.8.0_System.Posix.Temp.PosixString.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Temp.PosixString"),
+    ("unix-2.8.8.0_System.Posix.Terminal.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Terminal"),
+    ("unix-2.8.8.0_System.Posix.Terminal.ByteString.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Terminal.ByteString"),
+    ("unix-2.8.8.0_System.Posix.Terminal.Common.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Terminal.Common"),
+    ("unix-2.8.8.0_System.Posix.Terminal.PosixString.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Terminal.PosixString"),
+    ("unix-2.8.8.0_System.Posix.Time.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Time"),
+    ("unix-2.8.8.0_System.Posix.Unistd.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.Unistd"),
+    ("unix-2.8.8.0_System.Posix.User.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.User"),
+    ("unix-2.8.8.0_System.Posix.User.ByteString.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.User.ByteString"),
+    ("unix-2.8.8.0_System.Posix.User.Common.jstg.json", "unix-2.8.8.0", "libraries/unix", "System.Posix.User.Common"),
+    # process-1.6.29.0 (out-of-tree batch, W268-03 completed; pinned
+    # 9.14.1 boot version): every POSIX library module in the pinned
+    # tarball. CommunicationHandle.Internal is `.hsc`; HsProcessConfig.h
+    # resolves via `_oot_generated_includes`. Windows/JavaScript
+    # siblings are platform/arch-conditional and excluded.
+    ("process-1.6.29.0_System.Cmd.jstg.json", "process-1.6.29.0", "libraries/process", "System.Cmd"),
+    ("process-1.6.29.0_System.Process.jstg.json", "process-1.6.29.0", "libraries/process", "System.Process"),
     ("process-1.6.29.0_System.Process.Common.jstg.json", "process-1.6.29.0", "libraries/process", "System.Process.Common"),
+    ("process-1.6.29.0_System.Process.CommunicationHandle.jstg.json", "process-1.6.29.0", "libraries/process", "System.Process.CommunicationHandle"),
+    ("process-1.6.29.0_System.Process.CommunicationHandle.Internal.jstg.json", "process-1.6.29.0", "libraries/process", "System.Process.CommunicationHandle.Internal"),
     ("process-1.6.29.0_System.Process.Environment.OsString.jstg.json", "process-1.6.29.0", "libraries/process", "System.Process.Environment.OsString"),
+    ("process-1.6.29.0_System.Process.Internals.jstg.json", "process-1.6.29.0", "libraries/process", "System.Process.Internals"),
+    ("process-1.6.29.0_System.Process.Posix.jstg.json", "process-1.6.29.0", "libraries/process", "System.Process.Posix"),
 ]
 
 
@@ -1153,7 +1369,8 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
                 shutil.move(str(emitted), str(closure_dir / out_name))
 
         def _build_oot_batch(
-            unit_id: str, batch: list[tuple[str, str, Path, str]]
+            unit_id: str, batch: list[tuple[str, str, Path, str]],
+            gen_specs: list[tuple[str, str, Path, str]] | None = None,
         ) -> None:
             # One frontend invocation for a whole out-of-tree unit: GHC
             # orders the batch's same-unit dependencies internally, so the
@@ -1175,11 +1392,51 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
                     if inc not in seen_incs:
                         seen_incs.add(inc)
                         inc_dirs.append(inc)
-            targets = [
-                str(_oot_module_dir(pkg_root, unit_id, mod_name)
-                    / (mod_name.replace(".", "/") + ".hs"))
-                for _out_name, _unit, pkg_root, mod_name in batch
-            ]
+            for inc in _oot_generated_includes(unit_id):
+                if inc not in seen_incs:
+                    seen_incs.add(inc); inc_dirs.append(inc)
+            targets = []
+            gen_root = tmp_path / "hsc-gen" / unit_id
+            gen_root.mkdir(parents=True, exist_ok=True)
+            hsc2hs = _find_hsc2hs() if unit_id in OOT_HSC_UNITS else None
+            template = _hsc_template()
+            # Per-module retries pass the full unit as gen_specs so every
+            # sibling `.hsc` is preprocessed into gen_root (the frontend
+            # cannot read the pkg-root `.hsc` files as sources).
+            for _out_name, _unit, pkg_root, mod_name in (gen_specs or batch):
+                src = _oot_module_source(pkg_root, unit_id, mod_name)
+                if src is not None and src.suffix == ".hsc":
+                    if hsc2hs is None:
+                        raise subprocess.CalledProcessError(
+                            127, "hsc2hs (required for %s)" % src)
+                    gen = gen_root / (mod_name.replace(".", "/") + ".hs")
+                    gen.parent.mkdir(parents=True, exist_ok=True)
+                    hargv = [str(hsc2hs)]
+                    if template is not None:
+                        hargv.append("--template=%s" % template)
+                    macros = _unit_cabal_macros(unit_id)
+                    if macros is not None:
+                        hargv.append(f"--include={macros}")
+                    hargv += [f"-I{inc}" for inc in inc_dirs]
+                    hargv += [str(src), "-o", str(gen)]
+                    try:
+                        subprocess.run(hargv, check=True, capture_output=True,
+                                       text=True, timeout=300)
+                    except subprocess.CalledProcessError as exc:
+                        print("build_testsuite_closure: hsc2hs refused %s "
+                              "(%s): %s" % (src, unit_id,
+                                           ((exc.stderr or "")[-400:])),
+                              file=sys.stderr)
+            for _out_name, _unit, pkg_root, mod_name in batch:
+                src = _oot_module_source(pkg_root, unit_id, mod_name)
+                if src is not None and src.suffix == ".hsc":
+                    gen = gen_root / (mod_name.replace(".", "/") + ".hs")
+                    if gen.is_file():
+                        targets.append(str(gen))
+                else:
+                    targets.append(str(src) if src is not None else str(
+                        _oot_module_dir(pkg_root, unit_id, mod_name)
+                        / (mod_name.replace(".", "/") + ".hs")))
             argv = [
                 str(frontend),
                 "--jstg-out", str(stage_out),
@@ -1188,12 +1445,20 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
                 "-this-unit-id", unit_id,
                 *_plain_flags(unit_id),
                 *OOT_EXTRA_FLAGS.get(unit_id, []),
+                f"-i{gen_root}",
                 f"-i{mod_dir}",
                 *[f"-I{inc}" for inc in inc_dirs],
                 "-outputdir", str(obj_dir),
                 *targets,
             ]
-            subprocess.run(argv, check=True, capture_output=True, text=True, timeout=600)
+            try:
+                subprocess.run(argv, check=True, capture_output=True, text=True, timeout=600)
+            except subprocess.CalledProcessError as exc:
+                detail = ((exc.stderr or "") + (exc.stdout or ""))[-2000:]
+                if detail:
+                    print("build_testsuite_closure: %s frontend refusal:\n%s"
+                          % (unit_id, detail), file=sys.stderr)
+                raise
             for out_name, _unit, _src_root, mod_name in batch:
                 emitted = stage_out / f"{mod_name}.jstg.json"
                 if emitted.is_file():
@@ -1307,7 +1572,26 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
                 print("build_testsuite_closure: skipped %s" % line,
                       file=sys.stderr)
         for unit_id, batch in oot_batches.items():
-            _build_oot_batch(unit_id, batch)
+            if unit_id not in OOT_HSC_UNITS:
+                _build_oot_batch(unit_id, batch)
+                continue
+            # `.hsc` units (unix/directory/process): one batch failure
+            # (missing hsc2hs/generated header on this host) must not
+            # crash the whole closure build. Retry per module, report
+            # every failure loudly on stderr, keep what emitted.
+            try:
+                _build_oot_batch(unit_id, batch)
+            except subprocess.CalledProcessError:
+                print("build_testsuite_closure: %s batch failed; "
+                      "retrying per module" % unit_id, file=sys.stderr)
+                for spec in batch:
+                    try:
+                        _build_oot_batch(unit_id, [spec], gen_specs=batch)
+                    except subprocess.CalledProcessError:
+                        print("build_testsuite_closure: skipped %s (%s): "
+                              "frontend refused %s"
+                              % (spec[0], unit_id, spec[3]),
+                              file=sys.stderr)
         for unit_id, batch in in_tree_batches.items():
             _build_in_tree_batch(unit_id, batch)
 
