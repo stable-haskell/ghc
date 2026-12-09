@@ -1,0 +1,32 @@
+cabal-version: 2.4
+-- SPDX-License-Identifier: Apache-2.0
+name: unified-ghc-cas
+version: 0.1.0.0
+synopsis: In-process .pkg-cas artifact linker (Goal 0037 Phase D3)
+description:
+  Deterministic epoch-keyed @.pkg-cas@ artifact linker for the unified
+  @ghc@ executable (see @INV-COMP-007@): @INV-COMP-008@ key derivation
+  binding compiler+RTS+codegen+CAS-schema fingerprints, atomic
+  in-process CAS object put/get, and closed-world link-order
+  verification failing closed on stale epochs or missing home units.
+  Hadrian-free, base-only (see @INV-COMP-006@).
+license: Apache-2.0
+author: Moritz Angermann
+maintainer: moritz@zw3rk.com
+category: Development
+build-type: Simple
+
+library
+  exposed-modules: GHC.Driver.UnifiedCasLinker
+  hs-source-dirs: src
+  build-depends: base >= 4.10 && < 5
+  default-language: Haskell2010
+  ghc-options:
+    -Wall
+    -Werror
+    -Wcompat
+    -Wincomplete-uni-patterns
+    -Wincomplete-record-updates
+    -Widentities
+    -Wredundant-constraints
+    -Wmissing-export-lists
