@@ -86,6 +86,9 @@ import GHC.Types.Unique
 import GHC.Types.Unique.DFM
 
 import Control.Monad ( zipWithM, unless )
+#if defined(__MHS__)
+import Unsafe.Coerce (unsafeCoerce)
+#endif
 import Data.List.NonEmpty (NonEmpty(..), nonEmpty)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map as Map
@@ -435,6 +438,15 @@ tidyEqnInfo v eqn@(EqnMatch { eqn_pat = (L loc pat) }) = do
   (wrap, pat') <- tidy1 v (not . isGoodSrcSpan . locA $ loc) pat
   return (wrap, eqn{eqn_pat = L loc pat' })
 
+#if defined(__MHS__)
+-- collectPatBinders stays [IdP a]. The binders are Ids.
+mhsPatIds :: Pat GhcTc -> [Id]
+mhsPatIds pat = unsafeCoerce (collectPatBinders @GhcTc CollNoDictBinders pat)
+#else
+mhsPatIds :: Pat GhcTc -> [Id]
+mhsPatIds = collectPatBinders CollNoDictBinders
+#endif
+
 tidy1 :: Id                  -- The Id being scrutinised
       -> Bool                -- `True` if the pattern was generated, `False` if it was user-written
       -> Pat GhcTc           -- The pattern against which it is to be matched
@@ -479,7 +491,7 @@ tidy1 v _ (LazyPat _ pat)
     -- Doing this check during type-checking is unsatisfactory because we may
     -- not fully know the zonked types yet. We sure do here.
   = putSrcSpanDs (getLocA pat) $
-    do  { let unlifted_bndrs = filter (isUnliftedType . idType) (collectPatBinders CollNoDictBinders pat)
+    do  { let unlifted_bndrs = filter (isUnliftedType . idType) (mhsPatIds pat)
             -- NB: the binders can't be representation-polymorphic, so we're OK to call isUnliftedType
         ; unless (null unlifted_bndrs) $
           diagnosticDs (DsLazyPatCantBindVarsOfUnliftedType unlifted_bndrs)
