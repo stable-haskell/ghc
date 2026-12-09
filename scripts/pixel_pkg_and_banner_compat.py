@@ -52,6 +52,7 @@ bytes alongside the unchanged ``UNSUPPORTED`` marker.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 
 # Note [W254 pinned boot packages]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -62,7 +63,62 @@ import re
 # (``template-haskell``, ``bytestring``, ``ghc-prim``, ``ghc``,
 # ``ghc-bignum``), which this module mirrors by name only and never
 # imports: the adapter file is owned by another slot.
+# Note [W259 installed boot units and package renaming suffix]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Pixel follow-up: live upstream rows carry ``-package`` values this
+# module refused with ``cannot satisfy`` although the real toolchain
+# resolves them:
+#
+# * the renaming/thinning suffix: ``-package "containers (Data.Map as
+#   Map, Data.Set)"``, ``-package "ghc (GHC.Hs.Type as GHC.Hs.MyTypes,
+#   GHC.Hs.Utils)"`` (likewise ``ghc (GHC.Types.Unique.FM as
+#   Prelude)``). GHC's ``parsePackageFlag`` parses ``pkg_arg [with]
+#   [(renamings)]`` where each renaming is ``Mod [as Alias]``,
+#   comma-separated. This module mirrors that grammar (see
+#   :func:`split_package_value`, an independent mirror of the
+#   adapter's own ``_split_package_value`` which this module never
+#   imports): the bare unit feeds staging, the suffix never reaches
+#   the env. Unbalanced parens, a ``with`` without parens, lowercase
+#   module paths, a capitalized ``As``, a missing alias, a trailing
+#   comma, or NUL/CR/LF/TAB smuggling refuse fail-closed exactly like
+#   an unpinned unit;
+# * installed boot units: ``-package ghc-prim`` / ``-package
+#   bytestring`` / ``-package template-haskell`` / ``-package ghc``
+#   (plus ``ghc-bignum``), mirrored from the adapter's own
+#   ``_BLESSED_PACKAGES`` allowlist by name only (see
+#   :data:`ADAPTER_BLESSED_UNITS`). They resolve exactly when present
+#   in the configured package-db / adapter profile (see the
+#   ``installed`` evidence parameter): genuinely missing base units
+#   (``boguspkg``, ``base``, ``array``, ...) still refuse with GHC's
+#   own ``cannot satisfy`` wording, and the exposed-module table below
+#   lists only real boot-library modules (the pinned frontend remains
+#   the loud validator of every mentioned module). Nothing is ever
+#   fabricated: a unit outside the pinned trio plus the blessed
+#   mirror refuses no matter what evidence is offered.
+#
+# INV-TEST-001/003: no oracle, golden, threshold, or adapter pin is
+# touched here. ``is_pinned_package`` keeps its exact trio meaning
+# (the adapter's staging filter depends on it); only the refusal
+# *wording* on this seam gains GHC-matching bytes alongside the
+# unchanged ``UNSUPPORTED`` marker.
 PKG_BOOT_UNITS = frozenset({"stm", "containers", "text"})
+
+#: Mirror of the adapter's own ``_BLESSED_PACKAGES`` allowlist, by
+#: name only (never imported: the adapter file is owned by another
+#: lane). Exactly the boot units the pinned frontend resolves
+#: directly on this lane; membership here is the configured compiler
+#: adapter profile that :func:`is_resolvable_unit` consults.
+ADAPTER_BLESSED_UNITS = frozenset({
+    "template-haskell", "bytestring", "ghc-prim", "ghc", "ghc-bignum",
+})
+
+#: Env key carrying the configured package-db snapshot: the sorted
+#: colon-joined unit list evidencing which blessed boot units are
+#: installed (same shape as :data:`STAGED_PACKAGES_ENV`). Callers may
+#: pass an env mapping holding this key as the ``installed``
+#: evidence to :func:`parse_package_argv` and friends; names outside
+#: :data:`ADAPTER_BLESSED_UNITS` are ignored, never honored.
+INSTALLED_PACKAGES_ENV = "GHC_JVM_INSTALLED_PACKAGES"
 
 # Real exposed modules evidencing resolution on the pinned frontend
 # tree (the ``Could not load module Data.Map`` / ``Data.IntMap``
@@ -98,14 +154,59 @@ PKG_EXPOSED_MODULES: dict[str, tuple[str, ...]] = {
     ),
 }
 
-#: Reverse index: module -> owning pinned unit. Built once; a module
-#: naming two pinned units would be a pin error, so the build below
-#: refuses duplicates loudly at import time.
+#: Real exposed modules evidencing blessed boot-unit resolution.
+#: Same contract as :data:`PKG_EXPOSED_MODULES`: only genuine
+#: boot-library module names the pinned frontend resolves (it remains
+#: the loud validator of every mentioned module). Tuples, never
+#: mutated; resolving a blessed unit additionally requires presence
+#: evidence (see :func:`is_resolvable_unit`), so this table alone
+#: never fabricates an installed unit.
+ADAPTER_BLESSED_MODULES: dict[str, tuple[str, ...]] = {
+    "ghc-prim": (
+        "GHC.Prim",
+        "GHC.Types",
+        "GHC.CString",
+        "GHC.Magic",
+        "GHC.Tuple",
+    ),
+    "bytestring": (
+        "Data.ByteString",
+        "Data.ByteString.Lazy",
+        "Data.ByteString.Char8",
+        "Data.ByteString.Short",
+    ),
+    "template-haskell": (
+        "Language.Haskell.TH",
+        "Language.Haskell.TH.Syntax",
+        "Language.Haskell.TH.Lib",
+        "Language.Haskell.TH.Quote",
+    ),
+    "ghc": (
+        "GHC.Hs",
+        "GHC.Hs.Type",
+        "GHC.Hs.Utils",
+        "GHC.Types.Unique.FM",
+    ),
+    "ghc-bignum": (
+        "GHC.Num.BigNat",
+        "GHC.Num.Integer",
+        "GHC.Num.Natural",
+    ),
+}
+
+#: Reverse index: module -> owning pinned or blessed unit. Built
+#: once; a module naming two units would be a pin error, so the build
+#: below refuses duplicates loudly at import time.
 MODULE_OWNER: dict[str, str] = {}
 for _unit, _mods in PKG_EXPOSED_MODULES.items():
     for _mod in _mods:
         if _mod in MODULE_OWNER:  # pragma: no cover - pin invariant
             raise AssertionError(f"duplicate pinned module {_mod!r}")
+        MODULE_OWNER[_mod] = _unit
+for _unit, _mods in ADAPTER_BLESSED_MODULES.items():
+    for _mod in _mods:
+        if _mod in MODULE_OWNER:  # pragma: no cover - pin invariant
+            raise AssertionError(f"duplicate blessed module {_mod!r}")
         MODULE_OWNER[_mod] = _unit
 del _unit, _mods, _mod
 
@@ -121,6 +222,17 @@ STAGED_PACKAGES_ENV = "GHC_JVM_STAGED_PACKAGES"
 #: against the in-repo ground truth (``.../test_frontend_cli_...``
 #: asserts the ``Usage:`` line; ``.../test_testsuite_fail_bucket_...``
 #: asserts the missing-argument message plus trailer).
+#:
+#: Note [W259 banner audit]: the pixel follow-up cited ~44
+#: ``should_fail`` stderr rows ending in ``forwards to the real
+#: frontend with the other compiler flags.``. That sentence matches
+#: no string owned by this module nor any ``scripts/`` seam text, so
+#: the audit tightens nothing here: both banners stay byte-identical
+#: to the pinned GHC ground truth, locked by the adapter-parity
+#: assertions in
+#: ``test_pixel_w259_pkg_rename_and_banner_triad.py`` (the adapter's
+#: live ``GhcCliError`` texts equal these renderers exactly, exit 1
+#: with no adapter prefix).
 GHC_USAGE_TRAILER = "Usage: For basic information, try the `--help' option."
 
 
@@ -132,65 +244,217 @@ def is_pinned_package(unit: str) -> bool:
     """True exactly for the pinned ``stm``/``containers``/``text`` unit ids.
 
     Case-sensitive, no whitespace/NUL tolerance: ``Stm``,
-    ``stm ``, ``containers-0.8`` are not pinned units.
+    ``stm ``, ``containers-0.8`` are not pinned units. Unchanged by
+    w259: the adapter's staging filter depends on this exact trio.
     """
     return unit in PKG_BOOT_UNITS
 
 
-def exposed_modules(unit: str) -> tuple[str, ...]:
-    """Real exposed modules evidencing ``unit`` resolution.
+def is_blessed_boot_unit(unit: str) -> bool:
+    """True exactly for the adapter-profile blessed boot units.
 
-    Raises :class:`PackageRefusal` with GHC's own ``cannot satisfy``
-    wording for anything outside the pin.
+    Membership in :data:`ADAPTER_BLESSED_UNITS` (``template-haskell``,
+    ``bytestring``, ``ghc-prim``, ``ghc``, ``ghc-bignum``), mirrored
+    by name only from the adapter's own allowlist. Case-sensitive,
+    no whitespace tolerance; a renaming suffix is not a unit id and
+    never matches here (see :func:`split_package_value`).
+    """
+    return unit in ADAPTER_BLESSED_UNITS
+
+
+def _evidence_units(installed: object) -> frozenset[str]:
+    """Normalize ``installed`` presence evidence to a blessed subset.
+
+    * ``None``: the configured compiler adapter profile itself, i.e.
+      the full :data:`ADAPTER_BLESSED_UNITS` mirror (the profile
+      under which live pixel rows evidence these units installed);
+    * a :class:`~collections.abc.Mapping`: an env snapshot holding
+      the colon-joined :data:`INSTALLED_PACKAGES_ENV` list;
+    * any other iterable: explicit unit ids (a single string counts
+      as one unit, never as characters).
+    Names outside the blessed mirror are dropped, never honored, so
+    evidence can narrow acceptance but never fabricate a unit.
+    """
+    if installed is None:
+        return frozenset(ADAPTER_BLESSED_UNITS)
+    if isinstance(installed, Mapping):
+        raw = installed.get(INSTALLED_PACKAGES_ENV, "")
+        items = raw.split(":") if isinstance(raw, str) else []
+    elif isinstance(installed, str):
+        items = [installed]
+    else:
+        try:
+            items = list(installed)  # type: ignore[arg-type]
+        except TypeError:
+            raise PackageRefusal(
+                f"cannot satisfy -package {installed!r}") from None
+        items = [u for u in items if isinstance(u, str)]
+    return frozenset(u for u in items if u in ADAPTER_BLESSED_UNITS)
+
+
+def is_resolvable_unit(unit: object, installed: object = None) -> bool:
+    """True exactly when ``unit`` (bare id or full renaming value) resolves.
+
+    The pinned trio always resolves; a blessed boot unit resolves
+    exactly when present in the ``installed`` evidence (see
+    :func:`_evidence_units`). Anything else -- genuinely missing
+    base units, malformed values, non-strings -- is ``False``, never
+    an exception: callers needing GHC's wording use
+    :func:`exposed_modules` / :func:`parse_package_argv`.
     """
     try:
-        return PKG_EXPOSED_MODULES[unit]
-    except (KeyError, TypeError):
+        base, _tail = split_package_value(unit)
+    except PackageRefusal:
+        return False
+    if base in PKG_BOOT_UNITS:
+        return True
+    return base in _evidence_units(installed)
+
+
+# Note [W259 package renaming suffix grammar]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Independent mirror of the adapter's own ``_split_package_value``
+# (which this module never imports): GHC's ``parsePackageFlag``
+# parses ``pkg_arg [with] [(renamings)]`` where each renaming is
+# ``Mod [as Alias]``, comma-separated. The bare unit is the leading
+# space/paren-free run (``match``, never ``fullmatch``); the suffix
+# is grammar, never a per-test module list: dotted uppercase-led
+# module paths (every component uppercase-led, exactly like Haskell
+# source, trailing ``'`` primes admitted like the sibling ``-unit``
+# / ``-main-is`` lanes), the exact lowercase ``as`` keyword, the
+# exact lowercase ``with`` keyword, single ASCII spaces (a shell word
+# can only carry other whitespace via quoting, which refuses
+# fail-closed like every other value lane), comma separators with no
+# trailing comma, and balanced parens. The pinned frontend validates
+# every mentioned module loudly (unknown modules fail there, never
+# here). Malformed suffixes (unbalanced parens, ``with`` without
+# parens, lowercase module paths, ``As`` / missing alias, trailing
+# commas, empty units, NUL/newline/TAB smuggling) refuse exactly
+# like an unpinned unit.
+_PACKAGE_UNIT_PREFIX_RE = re.compile(r"[^ ()]+")
+#: One dotted uppercase-led module path (``GHC.Hs.Type``, ``Data.Map``).
+_PACKAGE_MOD = r"[A-Z][A-Za-z0-9_']*(\.[A-Z][A-Za-z0-9_']*)*"
+#: One renaming item: ``Mod`` or ``Mod as Alias`` (exact lowercase ``as``).
+_PACKAGE_ITEM = _PACKAGE_MOD + "( +as +" + _PACKAGE_MOD + ")?"
+#: The optional renaming suffix (``fullmatch``ed against the value tail).
+_PACKAGE_SUFFIX_RE = re.compile(
+    r" *(with *)?\( *(" + _PACKAGE_ITEM + r"( *, *" + _PACKAGE_ITEM
+    + r")*)? *\)")
+
+
+def split_package_value(value: object) -> tuple[str, str]:
+    """Split one ``-package`` value into ``(bare_unit, suffix)``.
+
+    ``containers (Data.Map as Map, Data.Set)`` splits to
+    ``("containers", " (Data.Map as Map, Data.Set)")``; a bare
+    ``ghc-prim`` splits to ``("ghc-prim", "")``. Malformed values
+    (empty, non-string, NUL/CR/LF/TAB smuggling, leading
+    space/paren, unbalanced parens, ``with`` without parens, or any
+    other suffix-grammar violation) refuse fail-closed with GHC's
+    own ``cannot satisfy -package`` wording. The base unit's
+    *presence* is decided by the caller (:func:`is_resolvable_unit`,
+    :func:`exposed_modules`, ...), never here.
+    """
+    if not isinstance(value, str) or not value \
+            or any(c in value for c in "\0\r\n\t"):
+        raise PackageRefusal(f"cannot satisfy -package {value!r}")
+    prefix = _PACKAGE_UNIT_PREFIX_RE.match(value)
+    if prefix is None:
+        raise PackageRefusal(f"cannot satisfy -package {value!r}")
+    head, tail = prefix.group(0), value[prefix.end():]
+    if tail and _PACKAGE_SUFFIX_RE.fullmatch(tail) is None:
+        raise PackageRefusal(f"cannot satisfy -package {value!r}")
+    return head, tail
+
+
+def _check_value(value: object, evidence: frozenset[str]) -> str:
+    """Validate one ``-package`` value; return its bare unit.
+
+    Splits the renaming suffix (see :func:`split_package_value`),
+    then gates the base unit: the pinned trio always rides, a
+    blessed boot unit rides exactly when present in ``evidence``.
+    Anything else refuses with GHC's own ``cannot satisfy -package``
+    wording naming the full offending value, so a typo or a
+    genuinely missing unit can never stage a silent lane.
+    """
+    if isinstance(value, str) and value:
+        head, _tail = split_package_value(value)
+        if head in PKG_BOOT_UNITS or head in evidence:
+            return head
+        raise PackageRefusal(f"cannot satisfy -package {value}")
+    if isinstance(value, str):
+        raise PackageRefusal(f"cannot satisfy -package {value!r}")
+    raise PackageRefusal(f"cannot satisfy -package {value!r}")
+
+
+def exposed_modules(unit: str, installed: object = None) -> tuple[str, ...]:
+    """Real exposed modules evidencing ``unit`` resolution.
+
+    Accepts a bare unit id or a full renaming value (the suffix is
+    split and ignored: staging records units, never modules). The
+    pinned trio always resolves; a blessed boot unit resolves
+    exactly when present in the ``installed`` evidence (see
+    :func:`_evidence_units`). Raises :class:`PackageRefusal` with
+    GHC's own ``cannot satisfy`` wording for anything else -- no
+    module list is ever invented for a unit outside the pin plus the
+    blessed mirror.
+    """
+    try:
+        head, _tail = split_package_value(unit)
+    except PackageRefusal:
         raise PackageRefusal(f"cannot satisfy -package {unit}") from None
+    if head in PKG_EXPOSED_MODULES:
+        return PKG_EXPOSED_MODULES[head]
+    if head in ADAPTER_BLESSED_MODULES \
+            and head in _evidence_units(installed):
+        return ADAPTER_BLESSED_MODULES[head]
+    raise PackageRefusal(f"cannot satisfy -package {unit}") from None
 
 
 def module_owner(module: str) -> str | None:
-    """Owning pinned unit for ``module`` (``Data.Map`` -> ``containers``).
+    """Owning pinned or blessed unit for ``module``.
 
-    ``None`` when no pinned unit exposes it: the caller, not this
-    table, decides whether that is a hidden-package error or a
+    ``Data.Map`` -> ``containers``, ``GHC.Hs.Type`` -> ``ghc``.
+    ``None`` when no resolvable unit exposes it: the caller, not
+    this table, decides whether that is a hidden-package error or a
     genuine missing module.
     """
     return MODULE_OWNER.get(module)
 
 
-def _check_unit(unit: object) -> str:
-    """Validate one unit id exactly; refuse anything else fail-closed."""
-    if not isinstance(unit, str) or not unit:
-        raise PackageRefusal(f"cannot satisfy -package {unit!r}")
-    if unit != unit.strip() or any(c in unit for c in "\0\r\n \t"):
-        raise PackageRefusal(f"cannot satisfy -package {unit!r}")
-    if unit not in PKG_BOOT_UNITS:
-        raise PackageRefusal(f"cannot satisfy -package {unit}")
-    return unit
-
-
-def package_clauses(unit: str) -> list[str]:
+def package_clauses(unit: str, installed: object = None) -> list[str]:
     """GHC ``HasArg`` space-form clauses staging ``unit``: ``[-package, unit]``.
 
-    The pinned frontend validates each exposed unit loudly, exactly
-    like the adapter's blessed-unit lane; unknown units refuse with
-    GHC's own ``cannot satisfy -package`` wording.
+    Accepts a bare unit id or a full renaming value, forwarded
+    verbatim (exactly like the adapter's blessed-unit lane, which
+    rides the whole shell word so the real frontend parses the
+    suffix). The pinned frontend validates each exposed unit loudly;
+    unknown units refuse with GHC's own ``cannot satisfy -package``
+    wording.
     """
-    return ["-package", _check_unit(unit)]
+    _check_value(unit, _evidence_units(installed))
+    return ["-package", unit]
 
 
-def parse_package_argv(argv: list[str]) -> list[str]:
-    """Collect pinned units from ``-package U`` / ``-package=U`` argv words.
+def parse_package_argv(argv: list[str],
+                       installed: object = None) -> list[str]:
+    """Collect bare units from ``-package U`` / ``-package=U`` argv words.
 
     Returns the staged unit list in first-seen order (duplicates
     kept: GHC accepts repeats and the frontend validates each).
-    A missing value refuses with GHC's missing-argument wording, an
-    unknown value with ``cannot satisfy``; ``-package-db``,
-    ``-package-id``, ``-hide-package`` never match the exact
-    ``-package`` / ``-package=`` prefix and are left for the caller
-    (they refuse on their own lane).
+    Renaming values contribute their bare unit (``containers (Data.Map
+    as Map, Data.Set)`` -> ``containers``). The pinned trio always
+    rides; a blessed boot unit rides exactly when present in the
+    ``installed`` evidence (``None``: the configured adapter profile;
+    a mapping: the :data:`INSTALLED_PACKAGES_ENV` snapshot; an
+    iterable: explicit unit ids). A missing value refuses with GHC's
+    missing-argument wording, an unknown value or a malformed suffix
+    with ``cannot satisfy``; ``-package-db``, ``-package-id``,
+    ``-hide-package`` never match the exact ``-package`` /
+    ``-package=`` prefix and are left for the caller (they refuse on
+    their own lane).
     """
+    evidence = _evidence_units(installed)
     units: list[str] = []
     index = 0
     while index < len(argv):
@@ -198,28 +462,32 @@ def parse_package_argv(argv: list[str]) -> list[str]:
         if arg == "-package":
             if index + 1 >= len(argv):
                 raise PackageRefusal("missing argument for flag: -package")
-            units.append(_check_unit(argv[index + 1]))
+            units.append(_check_value(argv[index + 1], evidence))
             index += 2
         elif arg.startswith("-package="):
-            units.append(_check_unit(arg[len("-package="):]))
+            units.append(_check_value(arg[len("-package="):], evidence))
             index += 1
         else:
             index += 1
     return units
 
 
-def stage_package_env(units: list[str], env: dict[str, str]) -> dict[str, str]:
-    """Stage pinned ``units`` cleanly into the package-db env.
+def stage_package_env(units: list[str], env: dict[str, str],
+                      installed: object = None) -> dict[str, str]:
+    """Stage resolvable ``units`` cleanly into the package-db env.
 
     Returns a copy of ``env`` with ``STAGED_PACKAGES_ENV`` set to the
-    sorted colon-joined unit list (``containers:stm``); the input is
-    never mutated. Every unit is validated exactly (see
-    :func:`_check_unit`): unknown units refuse with ``cannot
-    satisfy``, so a typo can never stage a silent empty lane. An
-    empty unit list returns a copy with the key removed (unstaged).
+    sorted colon-joined bare unit list (``containers:stm``);
+    renaming values contribute their bare unit, the suffix never
+    reaching the env. The input is never mutated. Every unit is
+    validated exactly (see :func:`_check_value`): unknown units
+    refuse with ``cannot satisfy``, so a typo can never stage a
+    silent empty lane. An empty unit list returns a copy with the key
+    removed (unstaged).
     """
+    evidence = _evidence_units(installed)
     staged = dict(env)
-    checked = [_check_unit(unit) for unit in units]
+    checked = [_check_value(unit, evidence) for unit in units]
     if not checked:
         staged.pop(STAGED_PACKAGES_ENV, None)
         return staged
