@@ -74,8 +74,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * {@code {"op":"shutdown"}} replies {@code {"ok":true,...}} and closes
  * the listener; EOF on a connection closes only that connection.
  * SIGTERM/EOF cleanup deletes the socket file. A stale socket file
- * from a dead daemon is unlinked before bind; a non-socket path or a
- * relative path is refused fail-closed (exit 2). Request timeouts keep
+ * from a dead daemon is unlinked before bind, but a socket path that
+ * still accepts a connection is live-owned and is refused fail-closed
+ * (exit 2) instead of being unlinked from under its owner
+ * (INV-COMP-008 epoch discipline); a non-socket path or a
+ * relative path is likewise refused. Request timeouts keep
  * the stdio semantics exactly: emit {@code rc 124}, then halt so the
  * supervisor respawns a clean JVM.
  *
@@ -162,7 +165,14 @@ public final class ResidentSourceWorker {
             + "a socket, refusing: " + socketPath);
         System.exit(2);
       }
-      // Stale socket from a dead daemon: unlink before bind.
+      // A connectable socket is live-owned (INV-COMP-008): refuse
+      // rather than unlink it from under the serving worker. Only a
+      // refused probe (dead daemon) may unlink the stale file.
+      if (socketAcceptsConnection(socketPath)) {
+        System.err.println("resident worker: --socket path is "
+            + "live-owned, refusing: " + socketPath);
+        System.exit(2);
+      }
       Files.delete(socketPath);
     }
     ExecutorService exec = newCompileExecutor();
@@ -209,6 +219,17 @@ public final class ResidentSourceWorker {
       connections.shutdownNow();
       exec.shutdownNow();
       Files.deleteIfExists(socketPath);
+    }
+  }
+
+  /** True when a live worker accepts connections at {@code socketPath}. */
+  private static boolean socketAcceptsConnection(Path socketPath) {
+    try (SocketChannel probe = SocketChannel.open(
+        StandardProtocolFamily.UNIX)) {
+      probe.connect(UnixDomainSocketAddress.of(socketPath));
+      return true;
+    } catch (IOException | RuntimeException e) {
+      return false;
     }
   }
 

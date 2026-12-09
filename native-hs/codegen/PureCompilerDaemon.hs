@@ -74,6 +74,7 @@ import Control.Concurrent.MVar
   )
 import qualified Control.Concurrent.MVar as MVar
 import Control.Concurrent.QSem (QSem, newQSem, signalQSem, waitQSem)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Control.Exception (IOException, bracket_, catch, finally, try)
 import Control.Monad (when)
 import Data.Bits (shiftL, shiftR, xor, (.&.))
@@ -1296,23 +1297,6 @@ runDaemonServe locateRepo runner cfg = do
     -- Another daemon instance already holds the lifetime lock for this socket.
     exitWith ExitSuccess
   (`finally` c_ghcd_flock_release lockFd) $ do
-    cacheResult <- preloadBootCache
-      (repo </> ".build/boot-archive/boot-archive.jar")
-      (Just (repo </> ".build/boot-archive/boot-links-stored.jar"))
-      (repo </> ".build/deps/bcprov-jdk18on-1.83.jar")
-      (repo </> ".build/jvm/rts")
-      (Just (repo </> ".build/boot-archive/native"))
-      (Just (repo </> ".build/boot-archive/licenses"))
-    bootCache <- case cacheResult of
-      Left why -> do
-        hPutStrLn stderr ("jvm-unknown-java25-ghc: daemon boot cache preload failed: " ++ why)
-        exitWith (ExitFailure 1)
-      Right c -> return c
-    let warmEntries =
-          length (pbcBootEntries bootCache)
-            + length (pbcStoredLinks bootCache)
-            + length (pbcDepEntries bootCache)
-            + length (pbcRtsEntries bootCache)
     sem <- newQSem maxJobs
     -- Wave 18 warm layers: the content-addressed artifact cache plus
     -- an optional persistent Stage-2 worker pool (only when
@@ -1335,17 +1319,61 @@ runDaemonServe locateRepo runner cfg = do
       }
     pidC <- c_ghcd_getpid
     let pid = fromIntegral pidC :: Int
+    -- Note [Early listen before boot preload]
+    -- Bind+listen BEFORE preloading the boot cache. Preload time is
+    -- load-sensitive and was observed beyond the Python lifecycle's
+    -- 120 s readiness bound under Pixel load (job-1706/job-1707:
+    -- "daemon did not answer within 120s on ghcd.sock; continuing
+    -- with cold compile"), turning sweeps into cold unsharded runs.
+    -- Status/stop are answered immediately (warm_boot_entries reads
+    -- 0 from 'warmRef' while warming); compile handlers block on
+    -- 'bootCacheVar' until the forked preload fills it and fail
+    -- closed (rc 1 frame) when preload fails. 'bootDoneRef' keeps
+    -- the idle/stop exit from firing mid-preload.
     listenFd <- withCString sockPath (\cs -> c_ghcd_unix_listen cs 128)
     when (listenFd < 0) $ do
       hPutStrLn stderr ("jvm-unknown-java25-ghc: daemon failed to listen on socket: " ++ sockPath)
       exitWith (ExitFailure 1)
+    bootCacheVar <- MVar.newEmptyMVar
+    warmRef <- newIORef 0
+    bootDoneRef <- newIORef False
+    _ <- forkIO $ do
+      -- 'try' so a throwing preload still fills 'bootCacheVar'
+      -- (compile handlers fail closed rc 1 instead of blocking).
+      preloadResult <- try (preloadBootCache
+        (repo </> ".build/boot-archive/boot-archive.jar")
+        (Just (repo </> ".build/boot-archive/boot-links-stored.jar"))
+        (repo </> ".build/deps/bcprov-jdk18on-1.83.jar")
+        (repo </> ".build/jvm/rts")
+        (Just (repo </> ".build/boot-archive/native"))
+        (Just (repo </> ".build/boot-archive/licenses")))
+        :: IO (Either IOException (Either String PreloadedBootCache))
+      let cacheResult = case preloadResult of
+            Left ex -> Left (show ex)
+            Right r -> r
+      case cacheResult of
+        Left why -> do
+          hPutStrLn stderr ("jvm-unknown-java25-ghc: daemon boot cache preload failed: " ++ why)
+          MVar.putMVar bootCacheVar (Left why)
+          writeIORef bootDoneRef True
+          modifyMVar_ stateVar (\st -> return st { dsStopping = True })
+        Right c -> do
+          writeIORef warmRef
+            (length (pbcBootEntries c)
+              + length (pbcStoredLinks c)
+              + length (pbcDepEntries c)
+              + length (pbcRtsEntries c))
+          MVar.putMVar bootCacheVar (Right c)
+          writeIORef bootDoneRef True
+          now <- getMonotonicTimeNSec
+          modifyMVar_ stateVar (\st -> return st { dsLastActivityNs = now })
     let cleanupSocket = do
           c_ghcd_close_fd listenFd
           _ <- withCString sockPath c_ghcd_unlink_socket
           maybe (return ()) closeWorkerPool stage2Pool
           return ()
     (`finally` cleanupSocket) $ do
-      acceptLoop runner listenFd pid maxJobs idleMs warmEntries repo bootCache sem stateVar jarCache compilerId stage2Pool
+      acceptLoop runner listenFd pid maxJobs idleMs warmRef bootDoneRef repo bootCacheVar sem stateVar jarCache compilerId stage2Pool
       waitForActiveJobs stateVar
 
 waitForActiveJobs :: MVar DaemonState -> IO ()
@@ -1361,17 +1389,21 @@ acceptLoop
   -> Int
   -> Int
   -> Int
-  -> Int
+  -> IORef Int
+  -> IORef Bool
   -> FilePath
-  -> PreloadedBootCache
+  -> MVar (Either String PreloadedBootCache)
   -> QSem
   -> MVar DaemonState
   -> MVar JarCache
   -> String
   -> Maybe WorkerPool
   -> IO ()
-acceptLoop runner listenFd pid maxJobs idleMs warmEntries repo bootCache sem stateVar jarCache compilerId stage2Pool = do
+acceptLoop runner listenFd pid maxJobs idleMs warmRef bootDoneRef repo bootCacheVar sem stateVar jarCache compilerId stage2Pool = do
   st0 <- readMVar stateVar
+  bootDone <- readIORef bootDoneRef
+  -- Explicit stop (or preload-failure stop) exits promptly even
+  -- mid-preload; only the idle exit below waits for 'bootDone'.
   if dsStopping st0 && dsActiveJobs st0 == 0
     then return ()
     else do
@@ -1384,19 +1416,19 @@ acceptLoop runner listenFd pid maxJobs idleMs warmEntries repo bootCache sem sta
           let idleElapsedMs = fromIntegral ((now - dsLastActivityNs st) `div` 1000000) :: Int
               shouldExit =
                 (dsStopping st && dsActiveJobs st == 0)
-                  || (dsActiveJobs st == 0 && idleElapsedMs >= idleMs)
+                  || (bootDone && dsActiveJobs st == 0 && idleElapsedMs >= idleMs)
           if shouldExit
             then return ()
-            else acceptLoop runner listenFd pid maxJobs idleMs warmEntries repo bootCache sem stateVar jarCache compilerId stage2Pool
+            else acceptLoop runner listenFd pid maxJobs idleMs warmRef bootDoneRef repo bootCacheVar sem stateVar jarCache compilerId stage2Pool
         else if clientFd < 0
           then return ()
           else do
             now <- getMonotonicTimeNSec
             modifyMVar_ stateVar (\st -> return (if dsStopping st then st else st { dsLastActivityNs = now }))
             _ <- forkIO $
-              handleClient runner clientFd pid maxJobs warmEntries repo bootCache sem stateVar jarCache compilerId stage2Pool
+              handleClient runner clientFd pid maxJobs warmRef repo bootCacheVar sem stateVar jarCache compilerId stage2Pool
                 `finally` c_ghcd_close_fd clientFd
-            acceptLoop runner listenFd pid maxJobs idleMs warmEntries repo bootCache sem stateVar jarCache compilerId stage2Pool
+            acceptLoop runner listenFd pid maxJobs idleMs warmRef bootDoneRef repo bootCacheVar sem stateVar jarCache compilerId stage2Pool
 
 -- | Serve one Stage-2-shaped request through the warm worker pool.
 -- 'Nothing' means the pool is absent, the request is not
@@ -1433,16 +1465,16 @@ handleClient
   -> CInt
   -> Int
   -> Int
-  -> Int
+  -> IORef Int
   -> FilePath
-  -> PreloadedBootCache
+  -> MVar (Either String PreloadedBootCache)
   -> QSem
   -> MVar DaemonState
   -> MVar JarCache
   -> String
   -> Maybe WorkerPool
   -> IO ()
-handleClient runner clientFd pid maxJobs warmEntries repo bootCache sem stateVar jarCache compilerId stage2Pool = do
+handleClient runner clientFd pid maxJobs warmRef repo bootCacheVar sem stateVar jarCache compilerId stage2Pool = do
   frameResult <- readFrame clientFd
   case frameResult of
     Left _ -> return ()
@@ -1450,6 +1482,7 @@ handleClient runner clientFd pid maxJobs warmEntries repo bootCache sem stateVar
       | tag == tagStatusReq -> do
           st <- readMVar stateVar
           (entries, bytes, _) <- jarCacheStats jarCache
+          warmEntries <- readIORef warmRef
           _ <- writeFrame clientFd tagStatusResp (formatStatusJson pid maxJobs warmEntries entries bytes st)
           return ()
       | tag == tagStopReq -> do
@@ -1457,103 +1490,112 @@ handleClient runner clientFd pid maxJobs warmEntries repo bootCache sem stateVar
           modifyMVar_ stateVar (\st -> return (st { dsStopping = True, dsLastActivityNs = now }))
           _ <- writeFrame clientFd tagStopResp (formatStopJson pid)
           return ()
-      | tag == tagCompileReq ->
-          case decodeCompileReq payload of
+      | tag == tagCompileReq -> do
+          bootResult <- readMVar bootCacheVar
+          case bootResult of
             Left why -> do
-              let errBs = case encodeUtf8 ("jvm-unknown-java25-ghc: daemon protocol error: " ++ why ++ "\n") of
+              let errBs = case encodeUtf8 ("jvm-unknown-java25-ghc: daemon boot cache preload failed: " ++ why ++ "\n") of
                     Right bs -> bs
                     Left _ -> BS.empty
               _ <- writeFrame clientFd tagCompileResp (encodeCompileResp 1 BS.empty errBs)
               return ()
-            Right (clientCwd, rawArgv, stdinBytes) -> do
-              let normArgv = normalizeDaemonArgv rawArgv
-              key <- jarCacheKey compilerId clientCwd normArgv stdinBytes
-              cached <- lookupJarCache jarCache key
-              case cached of
-                Just triple -> completeRequest triple True
-                Nothing -> do
-                  staged <- withActiveJob
-                    (tryStage2Worker stage2Pool clientCwd normArgv stdinBytes)
-                  case staged of
-                    Just triple@(c, o, e) -> do
-                      when (c == 0) (insertJarCache jarCache key c o e)
-                      completeRequest triple False
-                    Nothing -> do
-                      (code, outBs, errBs) <- runOneShot clientCwd normArgv stdinBytes
-                      when (code == 0) (insertJarCache jarCache key code outBs errBs)
-                      _ <- writeFrame clientFd tagCompileResp (encodeCompileResp code outBs errBs)
-                      return ()
-              where
-                -- | Record a finished request (cache hit or warm-worker
-                -- result) that never became an active runner job.
-                completeRequest (c, o, e) hitCache = do
-                  modifyMVar_ stateVar $ \st -> do
-                    now <- getMonotonicTimeNSec
-                    return st
-                      { dsCompletedJobs = dsCompletedJobs st + 1
-                      , dsCacheHits = dsCacheHits st + (if hitCache then 1 else 0)
-                      , dsLastActivityNs = now
-                      }
-                  _ <- writeFrame clientFd tagCompileResp (encodeCompileResp c o e)
+            Right bootCache ->
+              case decodeCompileReq payload of
+                Left why -> do
+                  let errBs = case encodeUtf8 ("jvm-unknown-java25-ghc: daemon protocol error: " ++ why ++ "\n") of
+                        Right bs -> bs
+                        Left _ -> BS.empty
+                  _ <- writeFrame clientFd tagCompileResp (encodeCompileResp 1 BS.empty errBs)
                   return ()
-                -- | Run an action as a bounded active job with
-                -- peak\/idle accounting, even when it fails.
-                withActiveJob action = bracket_ (waitQSem sem) (signalQSem sem) $ do
-                  modifyMVar_ stateVar $ \st -> do
-                    now <- getMonotonicTimeNSec
-                    let active' = dsActiveJobs st + 1
-                        peak' = max (dsPeakActiveJobs st) active'
-                    return st
-                      { dsActiveJobs = active'
-                      , dsPeakActiveJobs = peak'
-                      , dsLastActivityNs = now
-                      }
-                  res <- action `finally` modifyMVar_ stateVar (\st -> do
-                    now <- getMonotonicTimeNSec
-                    return st
-                      { dsActiveJobs = max 0 (dsActiveJobs st - 1)
-                      , dsLastActivityNs = now
-                      })
-                  return res
-                -- | The historical one-shot runner path, unchanged.
-                runOneShot clientCwd0 normArgv0 stdinBytes0 =
-                  bracket_ (waitQSem sem) (signalQSem sem) $ do
-                  modifyMVar_ stateVar $ \st -> do
-                    now <- getMonotonicTimeNSec
-                    let active' = dsActiveJobs st + 1
-                        peak' = max (dsPeakActiveJobs st) active'
-                    return st
-                      { dsActiveJobs = active'
-                      , dsPeakActiveJobs = peak'
-                      , dsLastActivityNs = now
-                      }
-                  jobResult <- try (runner repo (Just bootCache) clientCwd0 normArgv0 stdinBytes0)
-                    :: IO (Either IOException (Int, BS.ByteString, BS.ByteString, Bool))
-                  case jobResult of
-                    Left ex -> do
-                      modifyMVar_ stateVar $ \st -> do
-                        now <- getMonotonicTimeNSec
-                        return st
-                          { dsActiveJobs = max 0 (dsActiveJobs st - 1)
-                          , dsCompletedJobs = dsCompletedJobs st + 1
-                          , dsLastActivityNs = now
-                          }
-                      let msg = "jvm-unknown-java25-ghc: internal daemon error: " ++ show ex ++ "\n"
-                          errBytes = case encodeUtf8 msg of
-                            Right b -> b
-                            Left _ -> BS.empty
-                      return (1, BS.empty, errBytes)
-                    Right (c, o, e, hitCache) -> do
-                      modifyMVar_ stateVar $ \st -> do
-                        now <- getMonotonicTimeNSec
-                        return st
-                          { dsActiveJobs = max 0 (dsActiveJobs st - 1)
-                          , dsCompletedJobs = dsCompletedJobs st + 1
-                          , dsCacheHits = dsCacheHits st + (if hitCache then 1 else 0)
-                          , dsLastActivityNs = now
-                          }
-                      return (c, o, e)
+                Right (clientCwd, rawArgv, stdinBytes) -> do
+                  let normArgv = normalizeDaemonArgv rawArgv
+                  key <- jarCacheKey compilerId clientCwd normArgv stdinBytes
+                  cached <- lookupJarCache jarCache key
+                  case cached of
+                    Just triple -> completeRequest triple True
+                    Nothing -> do
+                      staged <- withActiveJob
+                        (tryStage2Worker stage2Pool clientCwd normArgv stdinBytes)
+                      case staged of
+                        Just triple@(c, o, e) -> do
+                          when (c == 0) (insertJarCache jarCache key c o e)
+                          completeRequest triple False
+                        Nothing -> do
+                          (code, outBs, errBs) <- runOneShot bootCache clientCwd normArgv stdinBytes
+                          when (code == 0) (insertJarCache jarCache key code outBs errBs)
+                          _ <- writeFrame clientFd tagCompileResp (encodeCompileResp code outBs errBs)
+                          return ()
       | otherwise -> return ()
+  where
+    -- | Record a finished request (cache hit or warm-worker
+    -- result) that never became an active runner job.
+    completeRequest (c, o, e) hitCache = do
+      modifyMVar_ stateVar $ \st -> do
+        now <- getMonotonicTimeNSec
+        return st
+          { dsCompletedJobs = dsCompletedJobs st + 1
+          , dsCacheHits = dsCacheHits st + (if hitCache then 1 else 0)
+          , dsLastActivityNs = now
+          }
+      _ <- writeFrame clientFd tagCompileResp (encodeCompileResp c o e)
+      return ()
+    -- | Run an action as a bounded active job with
+    -- peak\/idle accounting, even when it fails.
+    withActiveJob action = bracket_ (waitQSem sem) (signalQSem sem) $ do
+      modifyMVar_ stateVar $ \st -> do
+        now <- getMonotonicTimeNSec
+        let active' = dsActiveJobs st + 1
+            peak' = max (dsPeakActiveJobs st) active'
+        return st
+          { dsActiveJobs = active'
+          , dsPeakActiveJobs = peak'
+          , dsLastActivityNs = now
+          }
+      res <- action `finally` modifyMVar_ stateVar (\st -> do
+        now <- getMonotonicTimeNSec
+        return st
+          { dsActiveJobs = max 0 (dsActiveJobs st - 1)
+          , dsLastActivityNs = now
+          })
+      return res
+    -- | The historical one-shot runner path, unchanged.
+    runOneShot bootCache clientCwd0 normArgv0 stdinBytes0 =
+      bracket_ (waitQSem sem) (signalQSem sem) $ do
+      modifyMVar_ stateVar $ \st -> do
+        now <- getMonotonicTimeNSec
+        let active' = dsActiveJobs st + 1
+            peak' = max (dsPeakActiveJobs st) active'
+        return st
+          { dsActiveJobs = active'
+          , dsPeakActiveJobs = peak'
+          , dsLastActivityNs = now
+          }
+      jobResult <- try (runner repo (Just bootCache) clientCwd0 normArgv0 stdinBytes0)
+        :: IO (Either IOException (Int, BS.ByteString, BS.ByteString, Bool))
+      case jobResult of
+        Left ex -> do
+          modifyMVar_ stateVar $ \st -> do
+            now <- getMonotonicTimeNSec
+            return st
+              { dsActiveJobs = max 0 (dsActiveJobs st - 1)
+              , dsCompletedJobs = dsCompletedJobs st + 1
+              , dsLastActivityNs = now
+              }
+          let msg = "jvm-unknown-java25-ghc: internal daemon error: " ++ show ex ++ "\n"
+              errBytes = case encodeUtf8 msg of
+                Right b -> b
+                Left _ -> BS.empty
+          return (1, BS.empty, errBytes)
+        Right (c, o, e, hitCache) -> do
+          modifyMVar_ stateVar $ \st -> do
+            now <- getMonotonicTimeNSec
+            return st
+              { dsActiveJobs = max 0 (dsActiveJobs st - 1)
+              , dsCompletedJobs = dsCompletedJobs st + 1
+              , dsCacheHits = dsCacheHits st + (if hitCache then 1 else 0)
+              , dsLastActivityNs = now
+              }
+          return (c, o, e)
 
 -- ------------------------------------------------------------ thin client
 
@@ -1617,9 +1659,11 @@ Under heavy concurrent host load (multiple parallel workers/compiles), cold
 preload was observed to take ~50s before binding @ghcd.sock@, causing the
 prior 1200 * 25ms (30s) polling budget to time out in client compiles and
 @ClassFileWriterCheck.testZeroPythonNativeGhcdDaemon@. Raising the budget to
-4800 attempts (120s) preserves instant return when the socket binds early
+7200 attempts (180s) preserves instant return when the socket binds early
 while tolerating loaded cold starts. Negative attempt counts also guard
 with @<= 0@ so invalid retry budgets fail closed instead of recursing.
+The socket now binds before preload (see Note [Early listen before boot
+preload]), so this budget only bounds the connect race, not preload.
 -}
 
 waitForDaemonSocket :: FilePath -> Int -> IO (Either String CInt)

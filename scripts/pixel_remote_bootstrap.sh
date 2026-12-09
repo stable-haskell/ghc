@@ -1062,6 +1062,19 @@ else
   export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS}"
 fi
 
+# ---- Arm the Unix-socket ResidentSourceWorker warm fallback (w263b-01) ----
+# Sharded jar sweeps carry GHC_JVM_RESIDENT_WORKER=1 so the runner spawns
+# one persistent ResidentSourceWorker JVM (-Xmx4g via JAVA_TOOL_OPTIONS
+# above) behind its Unix-socket relay and pins the socket path into the
+# run env: when ghcd misses its readiness bound under load, compiles fall
+# back to the warm pool instead of 4.5h cold unsharded runs (job-1706/1707).
+# A caller-preset value (truthy spawn shorthand or an operator-pinned
+# socket path) always wins untouched; non-jar/non-sharded runs unchanged.
+if [[ -n "${SHARD}" && "${VARIANT}" == *-jar && -z "${GHC_JVM_RESIDENT_WORKER:-}" ]]; then
+  export GHC_JVM_RESIDENT_WORKER="1"
+  log "armed resident worker warm fallback for shard ${SHARD} (GHC_JVM_RESIDENT_WORKER=1, JAVA_TOOL_OPTIONS=${JAVA_TOOL_OPTIONS})"
+fi
+
 # ---- Resolve the pixel.sh handoff (ghcd daemon mode travels via env) ----
 GITREV="$(git rev-parse HEAD 2>/dev/null || true)"
 [[ -n "${GITREV}" ]] || fail "cannot read git HEAD for the pixel.sh @<gitrev> freshness guard"
@@ -1125,6 +1138,7 @@ BOOT_EPOCH_CACHED=${BOOT_EPOCH_CACHED:-<none>}
 SNAPSHOT_BOOT_EPOCH=${SNAPSHOT_BOOT_EPOCH_VALUE:-<none>}
 SNAPSHOT_BOOT_EPOCH_STATE=${SNAPSHOT_BOOT_EPOCH_STATE}
 JAVA_TOOL_OPTIONS=${JAVA_TOOL_OPTIONS}
+RESIDENT_WORKER=${GHC_JVM_RESIDENT_WORKER:-<unset>}
 CMD: ${TIMEOUT_BIN:-timeout} ${TIMEOUT_S} ${PIXEL_CMD}
 EOF
   exit 0
