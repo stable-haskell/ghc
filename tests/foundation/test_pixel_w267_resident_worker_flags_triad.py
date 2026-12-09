@@ -101,8 +101,11 @@ class ResidentWorkerFlagsPositiveTest(unittest.TestCase):
         for flag in ("\"-no-user-package-db\"", "\"-package-env\"", "\"-this-unit-id\"",
                      "\"-instantiated-with\"", "\"--make\""):
             self.assertIn(flag, src)
-        self.assertIn("git clean -fdx -e .build -e .cache -e pixel-out",
-                      BOOTSTRAP_SH.read_text(encoding="utf-8"))
+        boot = BOOTSTRAP_SH.read_text(encoding="utf-8")
+        self.assertIn("git clean -fdx -e .build -e .cache -e pixel-out", boot)
+        self.assertIn("rts-build-fast validator-build-fast compiler-build-fast", boot)
+        self.assertLess(boot.index("rts-build-fast validator-build-fast compiler-build-fast"),
+                        boot.index("run_stage_make prepare-demo-stage"))
 
 
 class ResidentWorkerFlagsNegativeTest(unittest.TestCase):

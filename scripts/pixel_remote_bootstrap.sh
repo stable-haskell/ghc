@@ -985,6 +985,7 @@ stage_receipt() {
   if [[ -d "${INSTALL_PREFIX}" ]]; then
     chmod -R u+w "${INSTALL_PREFIX}" 2>/dev/null || true
   fi
+  run_stage_make rts-build-fast validator-build-fast compiler-build-fast "BUILD_ROOT=${PREFIX}"
   if [[ -n "${SNAPSHOT_FROM}" ]]; then
     [[ -f "${SNAPSHOT_FROM}/bootlib.index.json" ]] \
       || fail "--snapshot-from '${SNAPSHOT_FROM}' lacks bootlib.index.json"
