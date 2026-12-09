@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `9a69ddc67` - master - Generated 2026-12-08 23:44 UTC.
+HEAD `ff7ee40af` - master - Generated 2026-12-09 02:22 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 196 (75.0% [x]); flags: 131 permanent, 268 slated for retirement
-- Fleet: 224 commits / 24h; 11 worktrees tracked
+- Fleet: 206 commits / 24h; 19 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 224 commits; 7d: 1371; 14d: 2619; 28d: 3472; 56d: 6922; Since 2026-08-20: 9,763 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 206 commits; 7d: 1394; 14d: 2642; 28d: 3495; 56d: 6945; Since 2026-08-20: 9,786 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -28,14 +28,13 @@ Last 24h: 224 commits; 7d: 1371; 14d: 2619; 28d: 3472; 56d: 6922; Since 2026-08-
 | Full-Coverage Performance Parity (<2.0x / ~1.0x across Suite-37, NoFib-118, Cold/AOT & Multi-Backend) | ACTIVE | 80% | 52% | Warm geomean 1.48x (24/37 <2.0x, 13/37 <1.0x); NoFib slow Temurin 6.825x (-20.3% vs wave40); Lane 105 AOT/compute separation (ac35838d7); 39 real INV-TEST-004 multibackend cells (9197985e9) | 13/37 warm cells >=2.0x (top: exception-catch-unwind:async 9.56x, stm-contended-bank 7.90x), 5-10 missing NoFib cells, NoFib slow 6.83x -> <2.0x, and full multi-backend/cold-AOT coverage |
 | Stackage 9.14 Snapshot Build and Differential test-suite Campaign | ACTIVE | 99% | 25% | Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims | Climb the Wave 5+ topological package build order and shim the C-FFI surface (zlib/cborg/sqlite). |
 | Full Upstream Flagship Applications (alex, happy, hscolour, ShellCheck, cabal-install, pandoc, ghcup, simplex-chat, cardano-node) | ACTIVE | 85% | 10% | CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc + flag-simplex + --check 5/5 & 4/4 MATCH + final-signoff/simplex-live/cardano-live triads green | Kernel probes are complete (flagship-probes); full upstream executable builds + upstream test-suites across canonical variants remain open per app. |
-| Upstream-GHC-Identical Single-Binary Build (Goal 0037: Fold ghcd + Eliminate Frontend/Backend Split) | ACTIVE | 35% | 0% | Goal 0037 + INV-COMP-007 established; ghcd unified (--lsp/--dap/--mcp) and native-hs/* consolidated to 12 homes; CLR/WasmGC/LLVM/NCG writers already in Haskell | alpha.2 target (post-alpha.1): fold ghcd into ghc, port JVM .class/.jar emitter & MstgOpt into in-process Haskell GHC.Driver.Backend.JVM, and build identically via ./boot && ./configure && hadrian/build |
+| Upstream-GHC-Identical Single-Binary Build (Goal 0037: Fold ghcd + Eliminate Frontend/Backend Split) | ACTIVE | 35% | 0% | Goal 0037 + INV-COMP-007 established; ghcd unified (--lsp/--dap/--mcp) and native-hs/* consolidated to 12 homes; CLR/WasmGC/LLVM/NCG writers already in Haskell | alpha.2 target (un-gated): fold ghcd into ghc, port JVM .class/.jar emitter & MstgOpt into in-process Haskell GHC.Driver.Backend.JVM, and build via Hadrian-free Cabal/Makefile (cabal.project.stage1/stage2, zero Hadrian) |
 | Dependent Haskell (Isolated Add-On Branch) | ISOLATED | 90% | 90% | 3650/3650 checks green (Java 25, CoreCLR 10, WasmGC, ARM64 Mach-O) | Kept strictly off master per repo policy; no cutover work scheduled. |
 | Content-Addressed Core/MSTG (H_sem + H_mstg) and .hs-Boot-Free DeclSCC Frontend | DONE | 100% | 100% | Slices 1-4 (1857+41+199+8) + DeclSCC 998/998 6-target green + driver wire (69b9c3ee7) + boot207 qual (f0a32e8eb) + cas-ghc-lib + cas-default-on | Complete: wired CAS driver on by default with 207 boot-archive modules on DeclSCC. |
 | Cost-Centre Stacks (CCS), -prof Ways, and Causal Laziness JFR Telemetry | DONE | 100% | 100% | Zero-byte CID + JFR 199/199 + CostCentreStack/-xc/.prof (8a00c36a7) + frontend wire (dd41d2429) + ccs-qual-corpus | Complete: CCS frame wiring and prof/profasm/profthreaded ways landed (eae522e6c, 222c25065). |
 | PureTH Hermetic IO-Free Template Haskell (Zero iserv) | DONE | 100% | 100% | PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired + S6 burndown (5b1846c43) + S7 corpus (2270097e4) + pureth-pixel-unblock | None — PureTH 100/100 complete (default-on in driver with opt-out). |
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | DONE | 100% | 100% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951) + pkgcas-dynamic-too | Complete: WO-P1 zero-/tmp default-on cutover landed (16f0697ee). |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | DONE | 100% | 100% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4) + fuzz207 + install cutover | Complete: GreenCst commutation proven over 207 boot modules; single ghcd binary is the default install. |
-| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | DONE | 100% | 100% | 228 -> 12 dirs (100.0% retired toward GHC.* hierarchy) | None -- qual-consolidation closed: 12 unified homes restored (d13b6a56c) + 384 flag-sprawl registry verified via audit --check. |
 | JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | DONE | 100% | 100% | 1.42x warm 36/36 Temurin (13/36 <1.0x, 23/36 <2.0x) | Complete: perf-tier5 and perf-w41-promo landed and verified (18300eef6, 3c62da1cf). |
 | Flagship Kernel Probes & FFM Boundary Admission Harness (10/10 Probes) | DONE | 100% | 100% | 10/10 kernel probes byte-identical + FFM boundary contract pins + flagship-dashboard telemetry matrix (54/72 probed, 18/18 triad green). | Complete (kernel probes & harness done; full upstream app builds tracked individually under flagship-apps). |
 | Core JVM Compiler, RTS, Explicit Stack, STM/Async, Weak/Ephemerons, and FFM (Goals 0000-0035) | DONE | 100% | 100% | Zero-Python jvm-unknown-java25-ghc + 207/207 boot-archive + full RTS/FFM stack | Complete. |
@@ -49,10 +48,11 @@ Last 24h: 224 commits; 7d: 1371; 14d: 2619; 28d: 3472; 56d: 6922; Since 2026-08-
 | Native Codegen & Image Writer Hardening (AArch64 PAC/BTI, s390x VX/TLS, PowerPC64 ELFv2, DWARFv5) | DONE | 100% | 100% | AArch64 S6-8 (PAC/BTI, SVE, chained-fixup GOT) + s390x S8-10 (VX SIMD, FMA, stack-clash, dynamic CFA) + PowerPC64 S11 (ELFv2 PLT/IFUNC/TLS) + image-writer DWARFv5/Universal Mach-O |  |
 | .pkg-cas v2 — Distributed CAS, Merkle Sync, SLSA Provenance & Trained Compression | DONE | 100% | 100% | .pkg-cas Slices 14-17 (Merkle proofs, signed tombstone GC, self-healing mirror, SLSA/in-toto provenance, trained-dict compression) + DeclSCC 1,000-module .hie cache |  |
 | Alpha.1 Toolchain Cleanup: Standalone liblink + Abolish ghc-toolchain & system-cxx-std-lib | DONE | 100% | 100% | Both patches git apply --check clean with zero offset against live stable-ghc-9.14@7eb9fecf6; patched tree shows no system-cxx-std-lib/try_libs/INVOKE_GHC_TOOLCHAIN probing; standalone TU compiles -Werror with libc-only undefs and 3-symbol ABI; dlopen smoke + refusal legs green; 32/32 triad tests OK (2 honest ghc-absent skips). | Complete: cutover verified inside live stable-ghc-9.14 tree; full Hadrian/Cabal build remains future remote-builder work, not a cutover gate. |
+| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | DONE | 99% | 99% | 228 -> 14 dirs (99.1% retired toward GHC.* hierarchy) | None -- qual-consolidation closed: 12 unified homes restored (d13b6a56c) + 384 flag-sprawl registry verified via audit --check. |
 
-Work-breakdown audit: 15 IN_FLIGHT, 15 READY_PARALLEL, 12 DEP_GATED across 8 incomplete tracks.
+Work-breakdown audit: 16 IN_FLIGHT, 15 READY_PARALLEL, 11 DEP_GATED across 9 incomplete tracks.
 
-Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); class L 1, M 17, H 0, X 24; ~7035 min total (H/X serialized on build lock).
+Capacity and priority: P0 unblockers: 10 slices (9 IN_FLIGHT, 1 READY_PARALLEL); class L 1, M 17, H 0, X 24; ~7035 min total (H/X serialized on build lock).
 
 - perf-parity-100pct: P2 - 7 slices [M 240m, X 120m, X 120m, M 150m, M 300m, X 240m, M 90m]
 - testsuite-pixel: P0 - 10 slices [X 60m, X 60m, X 120m, X 150m, M 240m, X 180m, X 180m, X 180m, X 240m, X 240m]
@@ -129,6 +129,29 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `ff7ee40af` 2026-12-09 10:43 [PERF] w254-10: unify GHC probe util, drop w238 diff ceiling, add linux9 stratified perf runner
+- `c3e60a27a` 2026-12-09 10:43 [STACKAGE] w254-02b: wire pkg/banner compat into adapter + boot triad reconcile + wire triad
+- `c18a9f64e` 2026-12-09 10:55 [GEN] w254: live Grok PTY quota probe, local-only 20-24 muse slots, exclude darwin-1, fix canonical -i order
+- `eb26c0976` 2026-12-09 10:00 [GEN] w254: harden flagship real builds for linux-9, Hadrian-free, FFI-004
+- `3f44b19be` 2026-12-09 10:04 [GEN] w254: fleet max-slots 14 default; Goal 0037 Phase B1 JVM backend hook
+- `cf917ed40` 2026-12-09 10:10 [GEN] w254-12: Grok quota card + linux-9 remote-fleet cockpit visibility
+- `bc67e9cbb` 2026-12-09 09:54 [GEN] w254-11: native 5-provider headless PTY /usage quotas with grok + triad
+- `3708368e1` 2026-12-09 09:50 [PIXEL] w254-09: --remote-host x86_64-linux-9 for Stackage L0 matrix + conformance drivers
+- `74fe91bf8` 2026-12-09 10:26 [GEN] w254-08: real flagships on x86_64-linux-9 + offline hscolour provisioning
+- `a80d85fb4` 2026-12-09 10:05 [CONSOLIDATION] Goal 0037 Phase A: fold ghcd into one unified ghc binary (Hadrian-free stage1/stage2)
+- `cb229caa4` 2026-12-09 09:46 [GEN] w254-04: triage 455 temurin-jar UNEXPECTED_PASS as stale req_interp expectation + triad
+- `4a975efff` 2026-12-09 09:49 [PIXEL] w254-03: 4-Mac pixel sharding queue (darwin-1 pool, done_with_failures, shard discovery/JUnit merge, pixel-runner shell) + triad
+- `4534bd617` 2026-12-09 10:08 [GEN] chore(todo): sync TODO.md TRACKS-SYNC with un-gated Goal 0037 tracks
+- `0ae8b83c3` 2026-12-09 10:08 [CONSOLIDATION] fix(tracks): use valid IN_FLIGHT slice state for unified:fold-ghcd-into-ghc and sync TODO.md
+- `4dbe636bb` 2026-12-09 09:50 [CONSOLIDATION] build: add -inative-hs/ghcd to canonical-multibackend-build for UnifiedCli
+- `08584aac4` 2026-12-09 09:36 [RTS] w254-06: stage pinned -package stm/containers/text + GHC usage-banner compat + triad
+- `6f9c0219c` 2026-12-09 09:35 [GEN] w254-02: strip daemon env on managed-run failure + resident worker pool wiring + triad
+- `4cbdb0ff9` 2026-12-09 09:08 [GEN] Admit mixed recursive constructor+pure-closure knots without user FFI
+- `6d9448030` 2026-12-09 08:58 [CONSOLIDATION] chore(tracks): un-gate Goal 0037 (unified:fold-ghcd-into-ghc READY) and specify Hadrian-free Cabal/Makefile build
+- `92a633322` 2026-12-09 08:05 [MULTIBACKEND] w253-06: narrow LLVM-lane exception gates (IOException/ErrorCall) + hygiene triad
+- `d085bbbd8` 2026-12-09 07:36 [GEN] w253-01: admit/lower/run LinuxOFD fcntl lock leg (ZC0 interruptible) + triad
+- `a2120b93b` 2026-12-09 08:45 [RTS] reports: ingest graal-jar/normal + temurin-jar/O2 @ 5d4954f05
+- `330a622ca` 2026-12-09 08:44 [CONSOLIDATION] w248-05: plan word-fold totality + Linux-9 build/SourceToJar/triad fixes
 - `9a69ddc67` 2026-12-09 06:37 [GEN] w252-09: pin calloc/realloc/finalizerFree/freeHaskellFunctionPtr + triad
 - `74fc6ef78` 2026-12-09 06:31 [CAS/IR] w252-08: INV-QUAL-004 strict export lists for remaining jstg + declscc modules + triad
 - `9e57b2b1b` 2026-12-09 06:30 [PIXEL] fix(pixel-w252-closure): canary HughesPJ Show DFun for ado001/pretty link + triad
@@ -142,29 +165,6 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 - `b3642f678` 2026-12-09 06:18 [GEN] fix(w252-07): silence quiet-mode [N of M] Compiling progress on compile stderr
 - `f094b95d3` 2026-12-09 05:31 [GEN] w250-01: admit/link/run withFile fcntl+open legs (__hscore_f_getfl P0) + triad
 - `cc0b44a38` 2026-12-09 06:18 [MULTIBACKEND] w252: fix ghcd SHA256 link, clr-batch2 transitive lcrypto, and wasmgc-live marker (job-1688)
-- `06e0ca250` 2026-12-09 05:36 [GEN] w251-03: INV-QUAL-004 strict totality for tail-b mstg checks + triad
-- `5ecc78265` 2026-12-09 05:26 [CONSOLIDATION] fix(w251-02): strict total recursion for MSTG tail-A folds + triad
-- `0f7d33982` 2026-12-09 05:31 [GEN] w249-04: complete native-CLI totality triad with B10 O3-clamp parity
-- `d25910a4c` 2026-12-09 05:40 [GEN] w248: MSTG core strict totality (Goal 0005 / INV-QUAL-004)
-- `2690cc68f` 2026-12-09 05:23 [GEN] w248: unified driver core slice strict totality (Goal 0005 / INV-QUAL-004)
-- `30cc620cf` 2026-12-09 05:32 [GEN] w247: unified MSTG pipeline tail strict totality (Goal 0005 / INV-QUAL-004)
-- `9201c4772` 2026-12-09 05:39 [GEN] w247-02: strict-totality triad hardened for Linux-9 portability
-- `96434257a` 2026-12-09 05:18 [GEN] w251: fix ghcd transitive -optl-lcrypto and pin w238 diff ceiling (job-1687)
-- `b8c320965` 2026-12-09 05:05 [PERF] Wave 251 slot w251-01: strict totality over driver checks triad
-- `ec9a7a570` 2026-12-09 05:05 [PERF] Wave 250 slot w250-06: Codegen Check.hs strict totality + INV-QUAL-007 triad
-- `a0fefcfed` 2026-12-09 04:50 [PERF] Wave 250 slot w250-03: INV-QUAL-004 strict totality + INV-QUAL-007 triad for WasmGC batch 2
-- `eec8b4c6e` 2026-12-09 04:52 [MULTIBACKEND] w250-02: INV-QUAL-004 totality for WasmGC batch 1 + triad
-- `4d9f75adb` 2026-12-09 05:03 [GEN] w248: codegen partials slice A totality plus triad (slot-08)
-- `ced3d8002` 2026-12-09 05:05 [CONSOLIDATION] w248: codegen fold totality triad plus strict totality for owned slice
-- `59c3916cb` 2026-12-09 05:07 [GEN] w248-01: Linux-9 non-darwin 9.14 portability for w242 omni-phase triad
-- `e4835a94b` 2026-12-09 04:37 [GEN] w250-05: INV-QUAL-004 strict totality for ppc64/s390x sim oracles + triad
-- `25faa8f89` 2026-12-09 04:38 [GEN] w249-08: complete INV-QUAL-004 strict totality + INV-QUAL-007 triad
-- `cb7d42b74` 2026-12-09 04:40 [GEN] w249-07: totality batch 1 — strict tail-recursive appendB3 in Tier1-4 plus triad
-- `9a78b680d` 2026-12-09 04:47 [CONSOLIDATION] w250: use _safe_isfile/_safe_glob and native-hs/tests artifact scan (job-1686)
-- `70f6d14e8` 2026-12-09 04:27 [PERF] Wave 250 slot w250-04: INV-QUAL-004 strict totality + INV-QUAL-007 triad
-- `01f2b3444` 2026-12-09 04:34 [MULTIBACKEND] w249-06: complete LLVM batch-2 strict totality + INV-QUAL-007 triad
-- `93b2cc231` 2026-12-09 04:33 [CONSOLIDATION] w249-03: strict-totality port of ghcd fold sites + INV-QUAL-007 triad
-- `c2ac2817f` 2026-12-09 02:50 [MULTIBACKEND] w249-05: INV-QUAL-004 totality for LLVM batch 1 + triad
 
 ## Dependency Graph
 
@@ -177,7 +177,7 @@ flowchart LR
     pure-th["PureTH (Zero iserv) (100/100)"]
     zero-io-pkg-cas["Zero-IO .pkg-cas Driver (100/100)"]
     ghcd-daemon["ghcd Daemon (LSP/DAP/MCP) (100/100)"]
-    qual-consolidation["Island + Flag Consolidation (100/100)"]
+    qual-consolidation["Island + Flag Consolidation (99/99)"]
     jvm-performance["JVM Perf (Waves <2x/<1x) (100/100)"]
     perf-parity-100pct["Perf Parity (Suite/NoFib) (80/52 · P2)"]
     testsuite-pixel["Pixel Matrix (10,796) (99/60 · P0)"]
@@ -237,65 +237,87 @@ flowchart LR
     ghcd-daemon --> unified-ghc-single-binary
     qual-consolidation --> unified-ghc-single-binary
     mstg-multibackend --> unified-ghc-single-binary
-    release-distribution --> unified-ghc-single-binary
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed toolchain-liblink-alpha1 doneC
-    class closed-loop-remediation mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel workC
+    class closed-loop-remediation mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel unified-ghc-single-binary workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 42.7h (done ~2026-12-10 18:28 UTC); total work: 102.6h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 35.1h (done ~2026-12-10 13:27 UTC); total work: 102.6h; effective parallelism: 2.9x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
-Estimate calibration: 0.62x median actual/est over 276 samples (MAE 25.6m); calibrated ETA ~26.5h; P50 (nominal) ETA ~42.7h / P80 (conservative) ETA ~73.6h (80th-pct ratio 1.07x).
+Estimate calibration: 0.62x median actual/est over 276 samples (MAE 25.6m); calibrated ETA ~21.7h; P50 (nominal) ETA ~35.1h / P80 (conservative) ETA ~60.4h (80th-pct ratio 1.07x).
 
-- testsuite-pixel/pixel:temurin-jar: -170h44m -> +0h05m on Local-1 [P0 M 139m (raw 240m · M 0.58x)]
-- mstg-multibackend/mb-dotnet: -170h14m -> +0h05m on Local-10 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-llvm: -170h14m -> +0h05m on Local-11 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-wasmgc: -170h14m -> +0h05m on Local-12 [P0 M 69m (raw 120m · M 0.58x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -160h14m -> +0h05m on Local-2 [P2 M 87m (raw 150m · M 0.58x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -160h44m -> +0h05m on Local-3 [P2 M 139m (raw 240m · M 0.58x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -170h14m -> +0h05m on Local-4 [P2 M 23m (raw 40m · M 0.58x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -170h14m -> +0h05m on Local-5 [P2 M 20m (raw 35m · M 0.58x)]
-- flagship-apps/flagship:alex: +0h00m -> +0h52m on Local-6 [P1 M 52m (raw 90m · M 0.58x)]
-- flagship-apps/flagship:happy: +0h00m -> +0h52m on Local-7 [P1 M 52m (raw 90m · M 0.58x)]
-- flagship-apps/flagship:hscolour: +0h00m -> +0h52m on Local-8 [P1 M 52m (raw 90m · M 0.58x)]
-- release-distribution/dist-flake-nix-source-builds: +0h00m -> +1h07m on Local-9 [P2 L 67m (raw 90m · L 0.74x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -164h44m -> +0h05m on Remote-1 [P0 X 150m]
-- testsuite-pixel/pixel:ghc-ng-ncg: -164h44m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -177h44m -> +0h05m on Remote-3 [P0 X 60m]
-- perf-parity-100pct/perf:compiler-self-perf: +0h20m -> +1h12m on Local-5 [P2 M 52m (raw 90m · M 0.58x)]
-- release-distribution/dist-curl-sh-installer: +0h23m -> +0h58m on Local-4 [P2 M 35m (raw 60m · M 0.58x)]
-- release-distribution/dist-flake-nix-static-prebuilds: +0h52m -> +1h27m on Local-6 [P2 M 35m (raw 60m · M 0.58x)]
-- testsuite-pixel/pixel:stock-stable-ghc: -177h44m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:temurin-jar: -173h22m -> +0h05m on Local-1 [P0 M 139m (raw 240m · M 0.58x)]
+- unified-ghc-single-binary/unified:fold-ghcd-into-ghc: +0h00m -> +1h09m on Local-10 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-dotnet: -172h52m -> +0h05m on Local-11 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-llvm: -172h52m -> +0h05m on Local-12 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-wasmgc: -172h52m -> +0h05m on Local-2 [P0 M 69m (raw 120m · M 0.58x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -162h52m -> +0h05m on Local-3 [P2 M 87m (raw 150m · M 0.58x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -163h22m -> +0h05m on Local-4 [P2 M 139m (raw 240m · M 0.58x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -172h52m -> +0h05m on Local-5 [P2 M 23m (raw 40m · M 0.58x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -172h52m -> +0h05m on Local-6 [P2 M 20m (raw 35m · M 0.58x)]
+- flagship-apps/flagship:alex: +0h00m -> +0h52m on Local-7 [P1 M 52m (raw 90m · M 0.58x)]
+- flagship-apps/flagship:happy: +0h00m -> +0h52m on Local-8 [P1 M 52m (raw 90m · M 0.58x)]
+- flagship-apps/flagship:hscolour: +0h00m -> +0h52m on Local-9 [P1 M 52m (raw 90m · M 0.58x)]
+- testsuite-pixel/pixel:ghc-ng-llvm: -167h22m -> +0h05m on Remote-1 [P0 X 150m]
+- testsuite-pixel/pixel:ghc-ng-ncg: -167h22m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -180h22m -> +0h05m on Remote-3 [P0 X 60m]
+- release-distribution/dist-flake-nix-source-builds: +0h20m -> +1h27m on Local-6 [P2 L 67m (raw 90m · L 0.74x)]
+- perf-parity-100pct/perf:compiler-self-perf: +0h23m -> +1h15m on Local-5 [P2 M 52m (raw 90m · M 0.58x)]
+- release-distribution/dist-curl-sh-installer: +0h52m -> +1h27m on Local-7 [P2 M 35m (raw 60m · M 0.58x)]
+- release-distribution/dist-flake-nix-static-prebuilds: +0h52m -> +1h27m on Local-8 [P2 M 35m (raw 60m · M 0.58x)]
+- testsuite-pixel/pixel:stock-stable-ghc: -180h22m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:nofib-118-sub2x: +1h27m -> +4h20m on Local-10 [P2 M 173m (raw 300m · M 0.58x)]
-- stackage-conformance/stackage-l0-core-71: -170h14m -> +0h05m on Remote-2 [P2 X 90m] [critical]
-- perf-parity-100pct/perf:cold-startup-aot: -160h14m -> +0h05m on Remote-3 [P2 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -160h14m -> +0h05m on Remote-1 [P2 X 120m]
-- testsuite-pixel/pixel:clr: +3h30m -> +7h30m on Remote-2 [P0 X 240m]
-- testsuite-pixel/pixel:wasmgc: +4h00m -> +8h00m on Remote-3 [P0 X 240m]
-- testsuite-pixel/pixel:graal-jar: +4h30m -> +7h30m on Remote-1 [P0 X 180m]
-- testsuite-pixel/pixel:temurin-llvm: +7h30m -> +10h30m on Remote-1 [P0 X 180m]
-- testsuite-pixel/pixel:temurin-ncg: +7h30m -> +10h30m on Remote-2 [P0 X 180m]
-- flagship-apps/flagship:cardano-node: +8h00m -> +16h00m on Remote-3 [P1 X 480m]
-- flagship-apps/flagship:simplex-chat: +10h30m -> +15h30m on Remote-1 [P1 X 300m]
-- flagship-apps/flagship:cabal-install: +10h30m -> +14h30m on Remote-2 [P1 X 240m]
-- flagship-apps/flagship:pandoc: +14h30m -> +18h30m on Remote-2 [P1 X 240m]
-- flagship-apps/flagship:ghcup: +15h30m -> +18h30m on Remote-1 [P1 X 180m]
-- flagship-apps/flagship:ShellCheck: +16h00m -> +18h00m on Remote-3 [P1 X 120m]
-- stackage-conformance/stackage-l1-app-closure-300: +18h00m -> +21h00m on Remote-3 [P2 X 180m] [critical]
-- perf-parity-100pct/perf:multibackend-radar: +18h30m -> +22h30m on Remote-1 [P2 X 240m]
-- stackage-conformance/stackage-l2-midtier-1000: +21h00m -> +25h00m on Remote-2 [P2 X 240m] [critical]
-- stackage-conformance/stackage-l3-full-3500: +25h00m -> +31h00m on Remote-1 [P2 X 360m] [critical]
-- release-distribution/dist-live-signed-release-cut: +31h00m -> +31h35m on Local-1 [P2 M 35m (raw 60m · M 0.58x)] [critical]
-- unified-ghc-single-binary/unified:fold-ghcd-into-ghc: +31h35m -> +32h44m on Local-1 [P0 M 69m (raw 120m · M 0.58x)] [critical]
-- unified-ghc-single-binary/unified:haskell-jvm-backend: +32h44m -> +38h44m on Remote-1 [P0 X 360m] [critical]
-- unified-ghc-single-binary/unified:hadrian-upstream-build: +38h44m -> +42h44m on Remote-1 [P0 X 240m] [critical]
+- stackage-conformance/stackage-l0-core-71: -172h52m -> +0h05m on Remote-2 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:cold-startup-aot: -162h52m -> +0h05m on Remote-3 [P2 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -162h52m -> +0h05m on Remote-1 [P2 X 120m]
+- unified-ghc-single-binary/unified:haskell-jvm-backend: +3h30m -> +9h30m on Remote-2 [P0 X 360m]
+- testsuite-pixel/pixel:clr: +4h00m -> +8h00m on Remote-3 [P0 X 240m]
+- testsuite-pixel/pixel:wasmgc: +4h30m -> +8h30m on Remote-1 [P0 X 240m]
+- testsuite-pixel/pixel:graal-jar: +8h00m -> +11h00m on Remote-3 [P0 X 180m]
+- testsuite-pixel/pixel:temurin-llvm: +8h30m -> +11h30m on Remote-1 [P0 X 180m]
+- unified-ghc-single-binary/unified:hadrian-upstream-build: +9h30m -> +13h30m on Remote-2 [P0 X 240m]
+- testsuite-pixel/pixel:temurin-ncg: +11h00m -> +14h00m on Remote-3 [P0 X 180m]
+- flagship-apps/flagship:cardano-node: +11h30m -> +19h30m on Remote-1 [P1 X 480m]
+- flagship-apps/flagship:simplex-chat: +13h30m -> +18h30m on Remote-2 [P1 X 300m]
+- flagship-apps/flagship:cabal-install: +14h00m -> +18h00m on Remote-3 [P1 X 240m]
+- flagship-apps/flagship:pandoc: +18h00m -> +22h00m on Remote-3 [P1 X 240m]
+- flagship-apps/flagship:ghcup: +18h30m -> +21h30m on Remote-2 [P1 X 180m]
+- flagship-apps/flagship:ShellCheck: +19h30m -> +21h30m on Remote-1 [P1 X 120m]
+- stackage-conformance/stackage-l1-app-closure-300: +21h30m -> +24h30m on Remote-1 [P2 X 180m] [critical]
+- perf-parity-100pct/perf:multibackend-radar: +21h30m -> +25h30m on Remote-2 [P2 X 240m]
+- stackage-conformance/stackage-l2-midtier-1000: +24h30m -> +28h30m on Remote-1 [P2 X 240m] [critical]
+- stackage-conformance/stackage-l3-full-3500: +28h30m -> +34h30m on Remote-1 [P2 X 360m] [critical]
+- release-distribution/dist-live-signed-release-cut: +34h30m -> +35h05m on Local-1 [P2 M 35m (raw 60m · M 0.58x)] [critical]
 
 ## Recent master Landings
 
+- `ff7ee40af` 2026-12-09 10:43 [PERF] w254-10: unify GHC probe util, drop w238 diff ceiling, add linux9 stratified perf runner
+- `c3e60a27a` 2026-12-09 10:43 [STACKAGE] w254-02b: wire pkg/banner compat into adapter + boot triad reconcile + wire triad
+- `c18a9f64e` 2026-12-09 10:55 [GEN] w254: live Grok PTY quota probe, local-only 20-24 muse slots, exclude darwin-1, fix canonical -i order
+- `eb26c0976` 2026-12-09 10:00 [GEN] w254: harden flagship real builds for linux-9, Hadrian-free, FFI-004
+- `3f44b19be` 2026-12-09 10:04 [GEN] w254: fleet max-slots 14 default; Goal 0037 Phase B1 JVM backend hook
+- `cf917ed40` 2026-12-09 10:10 [GEN] w254-12: Grok quota card + linux-9 remote-fleet cockpit visibility
+- `bc67e9cbb` 2026-12-09 09:54 [GEN] w254-11: native 5-provider headless PTY /usage quotas with grok + triad
+- `3708368e1` 2026-12-09 09:50 [PIXEL] w254-09: --remote-host x86_64-linux-9 for Stackage L0 matrix + conformance drivers
+- `74fe91bf8` 2026-12-09 10:26 [GEN] w254-08: real flagships on x86_64-linux-9 + offline hscolour provisioning
+- `a80d85fb4` 2026-12-09 10:05 [CONSOLIDATION] Goal 0037 Phase A: fold ghcd into one unified ghc binary (Hadrian-free stage1/stage2)
+- `cb229caa4` 2026-12-09 09:46 [GEN] w254-04: triage 455 temurin-jar UNEXPECTED_PASS as stale req_interp expectation + triad
+- `4a975efff` 2026-12-09 09:49 [PIXEL] w254-03: 4-Mac pixel sharding queue (darwin-1 pool, done_with_failures, shard discovery/JUnit merge, pixel-runner shell) + triad
+- `4534bd617` 2026-12-09 10:08 [GEN] chore(todo): sync TODO.md TRACKS-SYNC with un-gated Goal 0037 tracks
+- `0ae8b83c3` 2026-12-09 10:08 [CONSOLIDATION] fix(tracks): use valid IN_FLIGHT slice state for unified:fold-ghcd-into-ghc and sync TODO.md
+- `4dbe636bb` 2026-12-09 09:50 [CONSOLIDATION] build: add -inative-hs/ghcd to canonical-multibackend-build for UnifiedCli
+- `08584aac4` 2026-12-09 09:36 [RTS] w254-06: stage pinned -package stm/containers/text + GHC usage-banner compat + triad
+- `6f9c0219c` 2026-12-09 09:35 [GEN] w254-02: strip daemon env on managed-run failure + resident worker pool wiring + triad
+- `4cbdb0ff9` 2026-12-09 09:08 [GEN] Admit mixed recursive constructor+pure-closure knots without user FFI
+- `6d9448030` 2026-12-09 08:58 [CONSOLIDATION] chore(tracks): un-gate Goal 0037 (unified:fold-ghcd-into-ghc READY) and specify Hadrian-free Cabal/Makefile build
+- `92a633322` 2026-12-09 08:05 [MULTIBACKEND] w253-06: narrow LLVM-lane exception gates (IOException/ErrorCall) + hygiene triad
+- `d085bbbd8` 2026-12-09 07:36 [GEN] w253-01: admit/lower/run LinuxOFD fcntl lock leg (ZC0 interruptible) + triad
+- `a2120b93b` 2026-12-09 08:45 [RTS] reports: ingest graal-jar/normal + temurin-jar/O2 @ 5d4954f05
+- `330a622ca` 2026-12-09 08:44 [CONSOLIDATION] w248-05: plan word-fold totality + Linux-9 build/SourceToJar/triad fixes
 - `9a69ddc67` 2026-12-09 06:37 [GEN] w252-09: pin calloc/realloc/finalizerFree/freeHaskellFunctionPtr + triad
 - `74fc6ef78` 2026-12-09 06:31 [CAS/IR] w252-08: INV-QUAL-004 strict export lists for remaining jstg + declscc modules + triad
 - `9e57b2b1b` 2026-12-09 06:30 [PIXEL] fix(pixel-w252-closure): canary HughesPJ Show DFun for ado001/pretty link + triad
@@ -309,41 +331,17 @@ Estimate calibration: 0.62x median actual/est over 276 samples (MAE 25.6m); cali
 - `b3642f678` 2026-12-09 06:18 [GEN] fix(w252-07): silence quiet-mode [N of M] Compiling progress on compile stderr
 - `f094b95d3` 2026-12-09 05:31 [GEN] w250-01: admit/link/run withFile fcntl+open legs (__hscore_f_getfl P0) + triad
 - `cc0b44a38` 2026-12-09 06:18 [MULTIBACKEND] w252: fix ghcd SHA256 link, clr-batch2 transitive lcrypto, and wasmgc-live marker (job-1688)
-- `06e0ca250` 2026-12-09 05:36 [GEN] w251-03: INV-QUAL-004 strict totality for tail-b mstg checks + triad
-- `5ecc78265` 2026-12-09 05:26 [CONSOLIDATION] fix(w251-02): strict total recursion for MSTG tail-A folds + triad
-- `0f7d33982` 2026-12-09 05:31 [GEN] w249-04: complete native-CLI totality triad with B10 O3-clamp parity
-- `d25910a4c` 2026-12-09 05:40 [GEN] w248: MSTG core strict totality (Goal 0005 / INV-QUAL-004)
-- `2690cc68f` 2026-12-09 05:23 [GEN] w248: unified driver core slice strict totality (Goal 0005 / INV-QUAL-004)
-- `30cc620cf` 2026-12-09 05:32 [GEN] w247: unified MSTG pipeline tail strict totality (Goal 0005 / INV-QUAL-004)
-- `9201c4772` 2026-12-09 05:39 [GEN] w247-02: strict-totality triad hardened for Linux-9 portability
-- `96434257a` 2026-12-09 05:18 [GEN] w251: fix ghcd transitive -optl-lcrypto and pin w238 diff ceiling (job-1687)
-- `b8c320965` 2026-12-09 05:05 [PERF] Wave 251 slot w251-01: strict totality over driver checks triad
-- `ec9a7a570` 2026-12-09 05:05 [PERF] Wave 250 slot w250-06: Codegen Check.hs strict totality + INV-QUAL-007 triad
-- `a0fefcfed` 2026-12-09 04:50 [PERF] Wave 250 slot w250-03: INV-QUAL-004 strict totality + INV-QUAL-007 triad for WasmGC batch 2
-- `eec8b4c6e` 2026-12-09 04:52 [MULTIBACKEND] w250-02: INV-QUAL-004 totality for WasmGC batch 1 + triad
-- `4d9f75adb` 2026-12-09 05:03 [GEN] w248: codegen partials slice A totality plus triad (slot-08)
-- `ced3d8002` 2026-12-09 05:05 [CONSOLIDATION] w248: codegen fold totality triad plus strict totality for owned slice
-- `59c3916cb` 2026-12-09 05:07 [GEN] w248-01: Linux-9 non-darwin 9.14 portability for w242 omni-phase triad
-- `e4835a94b` 2026-12-09 04:37 [GEN] w250-05: INV-QUAL-004 strict totality for ppc64/s390x sim oracles + triad
-- `25faa8f89` 2026-12-09 04:38 [GEN] w249-08: complete INV-QUAL-004 strict totality + INV-QUAL-007 triad
-- `cb7d42b74` 2026-12-09 04:40 [GEN] w249-07: totality batch 1 — strict tail-recursive appendB3 in Tier1-4 plus triad
-- `9a78b680d` 2026-12-09 04:47 [CONSOLIDATION] w250: use _safe_isfile/_safe_glob and native-hs/tests artifact scan (job-1686)
-- `70f6d14e8` 2026-12-09 04:27 [PERF] Wave 250 slot w250-04: INV-QUAL-004 strict totality + INV-QUAL-007 triad
-- `01f2b3444` 2026-12-09 04:34 [MULTIBACKEND] w249-06: complete LLVM batch-2 strict totality + INV-QUAL-007 triad
-- `93b2cc231` 2026-12-09 04:33 [CONSOLIDATION] w249-03: strict-totality port of ghcd fold sites + INV-QUAL-007 triad
-- `c2ac2817f` 2026-12-09 02:50 [MULTIBACKEND] w249-05: INV-QUAL-004 totality for LLVM batch 1 + triad
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - -B /private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
+- aarch64-darwin-3.lan: idle - reachable, queue idle
 - aarch64-darwin-4.lan: active - -B /private/tmp/jvm-ghc-d4-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
 - aarch64-darwin-5.lan: active - -B /private/tmp/jvm-ghc-d5-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
 
 ## Remote Build Queue
 
-Running 3, queued 0, done 1, failed 17, cancelled 2.
-- job-1692: [P0] pixel-temurin-normal-477d92864 on aarch64-darwin-3.lan: running
+Running 2, queued 0, done 1, failed 17, cancelled 2.
 - job-1693: [P0] pixel-graal-normal-9a69ddc67 on aarch64-darwin-4.lan: running
 - job-1694: [P0] pixel-temurin-O2-9a69ddc67 on aarch64-darwin-5.lan: running
 
