@@ -87,6 +87,14 @@ KNOWN_WAYS = frozenset({
 SYNC_TIMEOUT_S = 900
 ENQUEUE_TIMEOUT_S = 21600
 
+#: Heavy untracked dirs that must never ride the tree sync (live runs
+#: timed out at 900s shipping >1.2 GiB of agent scratch/oracle/worktrees).
+RSYNC_EXCLUDES = (
+    ".build/", "pixel-out/", ".git/", "dist-newstyle/", "agent-scratch/",
+    "oracle/", ".worktrees/", ".muse/", ".cas/", "spikes/", "reports/",
+    ".cache/",
+)
+
 
 def fail(message: str):
     """Fail closed with exit 2 (plans print nothing else on refusal)."""
@@ -219,10 +227,12 @@ def build_enqueue_argv(label: str, host: str, cmd: str, priority: str,
 
 def build_sync_argv(host: str, remote_dir: str) -> list:
     """``remote_ssh.sh --rsync`` argv syncing the clean tree to one Mac."""
-    return [str(REMOTE_SSH), "--timeout", str(SYNC_TIMEOUT_S),
-            "--rsync", "-az", "--delete",
-            "--exclude", ".build/", "--exclude", "pixel-out/",
-            "--exclude", ".git/", str(REPO) + "/", host + ":" + remote_dir]
+    argv = [str(REMOTE_SSH), "--timeout", str(SYNC_TIMEOUT_S),
+            "--rsync", "-az", "--delete"]
+    for pattern in RSYNC_EXCLUDES:
+        argv += ["--exclude", pattern]
+    argv += [str(REPO) + "/", host + ":" + remote_dir]
+    return argv
 
 
 def build_fetch_argv(host: str, remote_junit: str, dest: str) -> list:

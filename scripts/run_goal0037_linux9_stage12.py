@@ -65,7 +65,14 @@ MAX_REMOTE_TIMEOUT_SECS = 1800
 DEFAULT_REMOTE_TIMEOUT_SECS = 1500
 DEFAULT_SYNC_TIMEOUT_SECS = 600
 
-RSYNC_EXCLUDES = (".git/", ".build/", "dist-newstyle/")
+# Note [Heavy untracked dirs]: agent scratch/oracle/worktrees/caches and
+# build outputs must never ride the rsync (live runs timed out at 600s
+# shipping >1.2 GiB of untracked state; .cache also raised chmod errors).
+RSYNC_EXCLUDES = (
+    ".git/", ".build/", "dist-newstyle/", "agent-scratch/", "oracle/",
+    ".worktrees/", ".muse/", ".cas/", "spikes/", "pixel-out/", "reports/",
+    ".cache/",
+)
 
 # Note [Hadrian-free refusal guard]: the forbidden-token pattern below
 # is a never-invoke refusal guard, not a build coupling. The only
@@ -192,7 +199,17 @@ def build_remote_shell(remote_dir: str) -> str:
         "set -euo pipefail\n"
         f"cd {quoted}\n"
         + wiring_probes +
+        # Note [NixOS bare-PATH make]: bare SSH on x86_64-linux-9 lacks
+        # make/cabal; fall back to the flake devshell (offline) so the
+        # exact same make line runs with a complete PATH.
+        "if command -v make >/dev/null 2>&1; then\n"
         f"make -f {STAGE_MAKEFILE} stage1 stage2\n"
+        "else\n"
+        "nix develop --offline . --command bash -lc "
+        f"'make -f {STAGE_MAKEFILE} stage1 stage2'\n"
+        "fi\n"
+        'echo "goal0037-stage12 smoke: ghcd --version --health '
+        '--self-check (--daemon/--make modes covered by ghcd triads)"\n'
         'STAGE1_BIN=".build/goal0037/stage1/ghcd"\n'
         'STAGE2_BIN=".build/goal0037/stage2/ghcd"\n'
         'test -x "$STAGE1_BIN"\n'
