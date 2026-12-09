@@ -2,6 +2,7 @@
 package ghcjvm.rts;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.IllegalFormatException;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -287,6 +288,75 @@ public final class RtsErrorAndMonadOps {
       return t.payload();
     }
     return x;
+  }
+
+  /**
+   * W267-04: validates a static-pointer key ({@code GHC.StaticPtr.StaticKey},
+   * a two-word fingerprint) and returns a defensive copy. The
+   * {@code CgStaticPointers}/{@code DsStaticPointers}/
+   * {@code GcStaticPointers} pixel lane reaches
+   * {@code GHC.Internal.StaticPtr.unsafeLookupStaticPtr} through this
+   * word-pair shape (native leg: {@code hs_spt_lookup}); a malformed key
+   * must refuse closed here instead of indexing a truncated fingerprint
+   * into the static-pointer table.
+   *
+   * @param key the two-word fingerprint; null refuses closed
+   * @return a copy of {@code key}; never the caller's array
+   * @throws NullPointerException when {@code key} is null
+   * @throws IllegalArgumentException with {@code REFUSED} when
+   *     {@code key.length != 2}
+   */
+  public static long[] requireStaticKey(long[] key) {
+    if (key == null) {
+      throw new NullPointerException("key");
+    }
+    if (key.length != 2) {
+      throw new IllegalArgumentException(
+          "REFUSED: RtsErrorAndMonadOps requireStaticKey length " + key.length
+              + " (a StaticKey is exactly two fingerprint words)");
+    }
+    return key.clone();
+  }
+
+  /**
+   * W267-04: fingerprint equality for {@link #requireStaticKey}-shaped
+   * keys. Both keys are validated first (null or wrong length refuses
+   * closed, never a silent mismatch); equal fingerprints compare true.
+   *
+   * @param a the first key; null refuses closed
+   * @param b the second key; null refuses closed
+   * @return true exactly when both fingerprint words agree
+   */
+  public static boolean staticKeyEquals(long[] a, long[] b) {
+    return Arrays.equals(requireStaticKey(a), requireStaticKey(b));
+  }
+
+  /**
+   * W267-04: fail-closed static-pointer lookup over a registered
+   * fingerprint/closure pair, mirroring the {@code hs_spt_lookup} miss
+   * contract: a fingerprint miss returns null (the Haskell {@code Maybe}
+   * {@code Nothing} leg), a hit returns the registered closure. A null
+   * registered closure is a contract violation, not a miss: it refuses
+   * closed instead of masquerading as an absent static pointer.
+   *
+   * @param key the lookup fingerprint; null refuses closed
+   * @param registeredKey the registered fingerprint; null refuses closed
+   * @param registered the closure registered under
+   *     {@code registeredKey}; null refuses closed on a hit
+   * @return {@code registered} on a fingerprint hit, null on a miss
+   * @throws NullPointerException when any argument in contract position
+   *     is null (keys always; {@code registered} on a hit)
+   * @throws IllegalArgumentException with {@code REFUSED} when a key is
+   *     not exactly two words
+   */
+  public static Object lookupStaticPtr(long[] key, long[] registeredKey, Object registered) {
+    if (!staticKeyEquals(key, registeredKey)) {
+      return null;
+    }
+    if (registered == null) {
+      throw new NullPointerException("registered");
+    }
+    return registered;
   }
 
   /** Emits one UTF-8 line plus {@code '\n'} to stderr, flushed. */

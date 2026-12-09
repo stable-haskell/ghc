@@ -246,6 +246,35 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
         ("GHC.Compact.jstg.json", '"name":"compactSize"'),
         ("GHC.Compact.Serialized.jstg.json", '"name":"importCompact"'),
     ],
+    # `base-4.22.0.0`: live w267 pixel rc=3 refusals (`CompareLength`,
+    # `First-Semigroup-sconcat`) name binders a stale-but-present base
+    # document may lack: `Data.List.compareLength` (and its NonEmpty
+    # twin, `CompareLength`) and `Data.Semigroup.$fSemigroupFirst_$csconcat`
+    # (`First-Semigroup-sconcat`). Neither unit is a batch unit with a
+    # canary, so mere document presence suppressed rebuild forever (the
+    # ghc-compact pattern above). Quoted-binder markers cannot be met
+    # by primop/worker references (`$wcompareLength` alone); fresh `-O1`
+    # documents define both wrappers (measured in the fleet closure).
+    "base-4.22.0.0": [
+        ("base-4.22.0.0_Data.List.jstg.json", '"name":"compareLength"'),
+        ("Data.List.NonEmpty.jstg.json", '"name":"compareLength"'),
+        ("base-4.22.0.0_Data.Semigroup.jstg.json", "$fSemigroupFirst_$csconcat"),
+    ],
+    # `ghc-internal`: `CgStaticPointers`/`DsStaticPointers`/
+    # `GcStaticPointers`/`ListStaticPointers` reach
+    # `GHC.Internal.StaticPtr.deRefStaticPtr`/`unsafeLookupStaticPtr`/
+    # `staticPtrKeys` through the `GHC.StaticPtr` re-export (references
+    # resolve to the defining module). A stale StaticPtr document
+    # lacking the wrapper binders (only `$wunsafeLookupStaticPtr`
+    # workers present) refuses every such Main at link. Fresh `-O1`
+    # recipe documents define all three (measured); the canary forces
+    # the whole unit through the generated-first internal recipe
+    # (see the `ghc-internal` routing in `ensure_testsuite_closure`).
+    "ghc-internal": [
+        ("GHC.Internal.StaticPtr.jstg.json", '"name":"deRefStaticPtr"'),
+        ("GHC.Internal.StaticPtr.jstg.json", '"name":"unsafeLookupStaticPtr"'),
+        ("GHC.Internal.StaticPtr.jstg.json", '"name":"staticPtrKeys"'),
+    ],
     "pretty-1.1.3.6": [
         (
             "pretty-1.1.3.6_Text.PrettyPrint.HughesPJ.jstg.json",
@@ -1203,7 +1232,12 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
         # as one batch (recorded same-unit hashes are then self-consistent
         # by construction, like the out-of-tree batches below).
         in_tree_batches: dict[str, list[tuple[str, str, Path, str]]] = {}
-        internal = [s for s in work if s[1] == "ghc-internal"]
+        # Whole-unit `ghc-internal` rebuilds (canary-stale, w267-04) ride
+        # the generated-first internal recipe below, never the plain
+        # out-of-tree batch (no `BIGNUM_NATIVE`/generated headers there);
+        # missing specs keep the same recipe. The two lists are disjoint
+        # (`work` already excludes rebuild specs).
+        internal = [s for s in work + rebuild_specs if s[1] == "ghc-internal"]
         others = [s for s in work if s[1] != "ghc-internal"]
         oot_batches: dict[str, list[tuple[str, str, Path, str]]] = {}
         # Tarball-backed source roots for the out-of-tree units this run
@@ -1225,6 +1259,8 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
         # and new alike) joins one batch, so the unit's recorded
         # same-unit hashes are the batch's own by construction.
         for out_name, unit_id, src_rel, mod_name in rebuild_specs:
+            if unit_id == "ghc-internal":
+                continue  # internal recipe below (see partition comment)
             if unit_id in IN_TREE_BATCH_UNITS:
                 src_root = PINNED_SOURCE / src_rel
                 in_tree_batches.setdefault(unit_id, []).append(
