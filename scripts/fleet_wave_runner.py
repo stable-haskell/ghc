@@ -58,10 +58,14 @@ COORDINATOR_ROLE = "jvm-ghc-hydrogen-coordinator"
 
 PROVIDER_ORDER: Tuple[str, ...] = ("muse", "claude", "grok")
 PROVIDER_MODELS: Dict[str, str] = {
-    "muse": "muse-spark-1.3",
+    "muse": "muse-ember-1.1",
     "claude": "sonnet-5.5",
     "grok": "grok-4.7",
 }
+DEFAULT_MUSE_REASONING_EFFORT = "medium"
+VALID_MUSE_EFFORTS: Tuple[str, ...] = (
+    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+)
 
 # Substrings matched case-insensitively against combined worker output.
 QUOTA_SIGNATURES: Tuple[str, ...] = (
@@ -236,10 +240,16 @@ def build_provider_command(
     else:
         prompt_args = ["--prompt", str(task.get("prompt") or "")]
     if provider == "muse":
+        task_model = str(task.get("model") or "").strip() or model
+        effort = str(
+            task.get("reasoning_effort") or DEFAULT_MUSE_REASONING_EFFORT
+        ).strip()
+        if effort not in VALID_MUSE_EFFORTS:
+            raise ValueError("invalid reasoning_effort: %r" % effort)
         return [
             "timeout", timeout_s, "muse", "exec", "--yolo",
-            "--parallel-tool-calls", "--model", model,
-            "--contributor-mode", "on", "--reasoning-effort", "high",
+            "--parallel-tool-calls", "--model", task_model,
+            "--contributor-mode", "on", "--reasoning-effort", effort,
         ] + prompt_args
     if provider == "claude":
         return ["timeout", timeout_s, "claude", "--model", model] + prompt_args

@@ -144,7 +144,7 @@ def audit_muse_ps_lines(lines: list[str]) -> dict:
             foreign += 1
             continue
         live += 1
-        if "muse-spark-1.3" not in line:
+        if ("muse-ember-1.1" not in line and "muse-spark-1.3" not in line):
             wrong_model.append(line[:120])
         if "--no-session-log" in line:
             no_log.append(line[:120])

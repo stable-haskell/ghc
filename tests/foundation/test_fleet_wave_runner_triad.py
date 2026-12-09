@@ -161,10 +161,21 @@ class PositiveTests(unittest.TestCase):
         task = make_task("t1", ["src/a"], prompt_file="/tmp/p1.md")
         muse_cmd = fwr.build_provider_command("muse", task, 3600)
         self.assertEqual(muse_cmd[:2], ["timeout", "3600"])
-        self.assertIn("muse-spark-1.3", muse_cmd)
+        self.assertIn("muse-ember-1.1", muse_cmd)
         self.assertIn("--parallel-tool-calls", muse_cmd)
         self.assertIn("--reasoning-effort", muse_cmd)
+        self.assertIn("medium", muse_cmd)
         self.assertIn("/tmp/p1.md", muse_cmd)
+        hi_task = make_task("t1h", ["src/a"], prompt_file="/tmp/p1.md")
+        hi_task["model"] = "muse-spark-1.3"
+        hi_task["reasoning_effort"] = "high"
+        hi_cmd = fwr.build_provider_command("muse", hi_task, 1800)
+        self.assertIn("muse-spark-1.3", hi_cmd)
+        self.assertIn("high", hi_cmd)
+        bad_effort = make_task("t1b", ["src/a"], prompt_file="/tmp/p1.md")
+        bad_effort["reasoning_effort"] = "bogus"
+        with self.assertRaises(ValueError):
+            fwr.build_provider_command("muse", bad_effort, 60)
         claude_cmd = fwr.build_provider_command("claude", task, 60)
         self.assertIn("sonnet-5.5", claude_cmd)
         self.assertEqual(claude_cmd[:2], ["timeout", "60"])

@@ -134,7 +134,7 @@ class RcaWorkerPositiveTest(unittest.TestCase):
             self.assertTrue(res.get("ok"))
             self.assertEqual(res.get("status"), "planned")
             cmd = res["cmd"]
-            self.assertIn("muse-spark-1.3", " ".join(cmd))
+            self.assertIn("muse-ember-1.1", " ".join(cmd))
             self.assertIn("300", cmd)
             prompt = Path(res["prompt_path"]).read_text(encoding="utf-8")
         # Log tail is embedded so the agent can do real forensics.

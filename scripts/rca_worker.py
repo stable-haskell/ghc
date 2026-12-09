@@ -44,7 +44,7 @@ except ImportError:  # pragma: no cover - non-POSIX fallback
 _JOB_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 
 MAX_CONCURRENT_RCA = 2
-MUSE_MODEL = "muse-spark-1.3"
+MUSE_MODEL = "muse-ember-1.1"
 MUSE_TIMEOUT_S = 300
 
 RCA_DIR_ENV = "JVM_GHC_BUILDER_RCA_DIR"
