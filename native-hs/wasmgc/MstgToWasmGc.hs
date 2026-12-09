@@ -180,6 +180,7 @@ import MstgAst
   , MstgRep (..)
   , MstgRhs (..)
   , MstgTyCon (..)
+  , PubMode (..)
   , TargetProfile (..)
   , boundBindersItem
   , freeVarsExprSet
@@ -1650,6 +1651,14 @@ data RawSort
   | RSyncCell
   | RExtern
   | RRawFun
+  -- | Bare-funcref field sort for Tier-2 partial-application closures
+  -- (See Note [Tier-2 partial-application dispatch in WasmGC]): a
+  -- captured or carried function value whose concrete signature is
+  -- resolved after the type group is built, so the field stays
+  -- signature-agnostic and the use site casts to the resolved
+  -- signature. Only synthetic @\0pap@ constructor fields may carry
+  -- it; binder positions never do.
+  | RRawFunBare
   deriving (Eq, Show)
 
 -- | Parse one binder-rep spelling. Unknown spellings fail closed.
@@ -1659,6 +1668,7 @@ parseRep rep@(MstgRep spelling)
   | spelling == "char" = Right RInt
   | spelling == "double" || spelling == "float" = Right RDouble
   | spelling == "fun" = Right RRawFun
+  | spelling == "funcref" = Right RRawFunBare
   | isHeapRep rep = Right RLifted
   | spelling == "ref:ByteArr" = Right RByteArr
   | spelling == "ref:MutVar" = Right RMutVar
@@ -1891,6 +1901,12 @@ buildTypeEnv mod_ = do
       RSmallArr -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       RSyncCell -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       RRawFun -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
+      -- Tier-2 partial-application fields (See Note [Tier-2
+      -- partial-application dispatch in WasmGC]): synthetic @\0pap@
+      -- constructors carry their function argument in a bare-funcref
+      -- field, resolved by cast at the apply site. User constructors
+      -- never spell it (only this pass emits @"funcref"@ reps).
+      RRawFunBare -> Right (FieldType False (ST_Val (VT_Ref (RefType True HT_Func))))
       -- Zero-width void never arises in field layouts (one spelling per
       -- field; See Note [Zero-width void binders in WasmGC]).
       RVoid -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
@@ -1934,6 +1950,12 @@ buildTypeEnv mod_ = do
       RSmallArr -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RSyncCell -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RRawFun -> refuse ("higher-order fields unsupported: " ++ show con)
+      -- Tier-2 partial-application fields (See Note [Tier-2
+      -- partial-application dispatch in WasmGC]): only synthetic
+      -- @\0pap@ constructors may carry bare-funcref fields.
+      RRawFunBare
+        | isPapConName (miName con) -> Right ()
+        | otherwise -> refuse ("higher-order fields unsupported: " ++ show con)
       -- Zero-width void never arises in field layouts (one spelling per
       -- field; See Note [Zero-width void binders in WasmGC]).
       RVoid -> refuse ("only self-recursive ref fields supported: " ++ show con)
@@ -2429,6 +2451,9 @@ inferArmEnv te scrutSorts binder altType (MstgAlt altCon binders _) =
         RSyncCell -> refuse "primitive case scrutinee must produce one int or double"
         RExtern -> refuse "primitive case scrutinee must produce one int or double"
         RRawFun -> refuse "primitive case scrutinee must produce one int or double"
+        -- Bare-funcref Pap slots never scrutinize as primitives
+        -- (See Note [Tier-2 partial-application dispatch in WasmGC]).
+        RRawFunBare -> refuse "primitive case scrutinee must produce one int or double"
         -- Zero-width void carries no scrutinee value
         -- (See Note [Zero-width void binders in WasmGC]).
         RVoid -> refuse "primitive case scrutinee must produce one int or double"
@@ -3523,6 +3548,10 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
             raw <- totalIndexWasmRefuse fields field "selector field out of range"
             _ <- case raw of
               RRawFun -> refuse "higher-order fields unsupported"
+              -- Bare-funcref Pap slots never materialize as locals:
+              -- apply bodies select captures only (See Note [Tier-2
+              -- partial-application dispatch in WasmGC]).
+              RRawFunBare -> refuse "higher-order fields unsupported"
               RInt -> Right ()
               RDouble -> Right ()
               RLifted -> Right ()
@@ -3650,6 +3679,9 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       _ <- checkBinderRep binder raw
       _ <- case raw of
         RRawFun -> refuse "higher-order binders only in parameter positions"
+        -- Bare-funcref Pap slots never bind as case variables
+        -- (See Note [Tier-2 partial-application dispatch in WasmGC]).
+        RRawFunBare -> refuse "higher-order binders only in parameter positions"
         RInt -> Right ()
         RDouble -> Right ()
         RLifted -> Right ()
@@ -3967,6 +3999,31 @@ cmpCallArg :: Ctx -> Env -> ValType -> MstgArg -> Either String [Instr]
 cmpCallArg ctx env expected arg = case expected of
   VT_I64 -> cmpIntArg ctx env arg
   VT_F64 -> cmpDblArg ctx env arg
+  -- Tier-2 partial-application fields (See Note [Tier-2
+  -- partial-application dispatch in WasmGC]): a bare-funcref position
+  -- accepts any function value; the apply site casts to the resolved
+  -- signature. Pap structs are heap references, never funcrefs, so
+  -- they stay refused here exactly like any other non-function. This
+  -- case precedes the general nullable-reference case because Pap
+  -- fields are nullable bare funcrefs.
+  VT_Ref (RefType _ HT_Func) -> case arg of
+    MVarArg ident
+      | isLocalIdent ident -> case Map.lookup ident (envVars env) of
+          Just (VIFun _ _ _) -> cmpVarCode
+          _ -> refuse "higher-order argument must be a function"
+      | otherwise -> do
+          key <- orRefuse (Map.lookup ident (cxGlobOf ctx)) ("unknown function: " ++ show ident)
+          def <- orRefuse (Map.lookup key (cxDefs ctx)) "unknown function"
+          _ <- case null (fdBinders def) of
+            False -> Right ()
+            True -> refuse "pap function argument must be a function"
+          fidx <- orRefuse (Map.lookup key (cxFunIdx ctx)) "unknown function"
+          return [I_RefFunc fidx]
+      where
+        cmpVarCode = do
+          (code, _) <- cmpVar ctx env ident
+          return code
+    MLitArg _ -> refuse "higher-order argument must be a function"
   VT_Ref (RefType True _) -> cmpRefArg ctx env expected arg
   VT_Ref (RefType False (HT_Var sigIdx)) -> case arg of
     MVarArg ident
@@ -5757,7 +5814,24 @@ collectRefFuncs ctx order = dedup <$> concat <$> mapM (walkDef ctx) order
           MChargeBytes _ sub -> walkExpr params sub
           MSpeculativeEval _ fast _ -> walkExpr params fast
           MUnboxedReturn _ _ -> Right []
-          MAllocCon _ _ _ -> Right []
+          MAllocCon _ con args
+            -- Pap creation carries its target as a bare funcref
+            -- (See Note [Tier-2 partial-application dispatch in
+            -- WasmGC]): the target needs a declarative element entry
+            -- exactly like a funcref argument does, or the verifier
+            -- rejects the 'ref.func' the field code emits.
+            | isPapConName (miName con) -> case args of
+                MVarArg ident : _
+                  | isLocalIdent ident -> case Map.lookup (key, ident) (cxLiftBind ctx_) of
+                      Just name -> do
+                        lkey <- orRefuse (Map.lookup name (cxLiftKey ctx_)) "unknown lifted function"
+                        return [lkey]
+                      Nothing -> Right []
+                  | otherwise -> case Map.lookup ident (cxGlobOf ctx_) of
+                      Just gkey -> Right [gkey]
+                      Nothing -> refuse ("unknown function: " ++ show ident)
+                _ -> refuse "pap allocation without a function slot"
+            | otherwise -> Right []
           MAllocSelector _ _ _ -> Right []
           MRegionVirtualCon _ _ -> Right []
           MTmcLoop _ _ _ _ _ _ -> refuse "MTmcLoop is unsupported"
@@ -8508,6 +8582,789 @@ specExport ctx (jsName, ident) = do
         refuse ("export " ++ jsName ++ " exposes higher-order values to JavaScript")
       _ -> Right ()
 
+-- ------------------------------------------------- Tier-2 ap/pap dispatch
+--
+-- Note [Tier-2 partial-application dispatch in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Tier-1 covers saturated calls: direct calls and calls through
+-- resolved funcref signatures, including saturated higher-order
+-- application (the @higherOrderPap@ kernel shape). Tier-2 covers
+-- GHC STG's surviving mis-saturated applications of known globals:
+-- GHC eta-expands known-arity heads (CoreToStg arity-raising), so
+-- the under-saturated shapes that reach the backend are
+-- nullary-held partial applications of known globals that escape
+-- floating (@let f = add2 10 in ...@, which GHC keeps as a
+-- @StgRhsClosure [] (StgApp ...)@ PAP when it cannot inline it).
+-- The JVM backend lowers these through @Pap@ nodes with a chained
+-- @Pap.apply@ dispatcher and the CLR backend through @Pap@ classes
+-- with per-assembly @PapApplyK@ methods; the WasmGC lane dispatches
+-- them through per-shape heap closures with one synthesized apply
+-- function each.
+--
+-- Fast arity (saturated sites) keeps the exact stock lowering,
+-- byte-identical: direct @call@\/@call_ref@ against the resolved
+-- signature. Slow apply is a pure MSTG-to-MSTG lowering inside
+-- 'optPapEta', so every downstream pass (float, copy-propagation,
+-- constraint collection, layout, code generation) observes ordinary
+-- first-order nodes and needs no Pap-specific case:
+--
+-- * Pap creation: an under-saturated site @F a1..ak@ (@0 < k < N@)
+--   of a known global (binder-count arity @N@) with first-order
+--   captures becomes @MAllocCon $Pap_T_k(F, a1..ak)@, a first-order
+--   heap struct (tag, bare-funcref function slot, native capture
+--   fields) subtyping @$Closure@. The struct carries everything the
+--   apply function needs; no funcref ever flows through a heap
+--   position untyped, and no uniform boxing is required because
+--   capture sorts are static per shape.
+-- * Pap apply: @p m1..mj@ where @p@ is Pap-typed in the same
+--   function and @j@ equals the missing count becomes @MDirectCall
+--   pap_apply_T_k(p, m1..mj)@. A nullary-held global Pap @f@ applies
+--   through a per-holder forcing apply function (@MDirectCall
+--   pap_gapply_f(m1..mj)@), which calls @f@ to materialize the
+--   struct (a nullary global is materialized by calling it, never
+--   by naming it) and delegates to the struct apply function. The
+--   synthesized struct apply function unpacks the captures with
+--   stock selectors and saturates the target directly; the
+--   bare-funcref slot is carried for identity and never called
+--   through. Captures of literal-valued nullary globals inline
+--   their literal at creation sites for the same reason.
+--
+-- Everything else fails closed with a dedicated @slow-apply:@
+-- refusal in 'vetPapModule' (never a miscompile): residual global
+-- under-saturation (unsupported capture, void, or external head),
+-- nullary-held Paps that could not be lowered, over- and
+-- under-applied Paps, Pap values in primop\/unboxed-return\/
+-- higher-order-argument\/selector\/scrutinee positions, and
+-- @MPureRecCall@ mis-saturation. Pap structs never cross function
+-- boundaries as applicable values: a Pap returned or stored flows
+-- opaquely as a heap reference, and applying it outside its
+-- creating function refuses. Deliberately out of scope (kept on the
+-- stock refusals, never miscompiled): mis-saturated applications of
+-- unknown (parameter) heads, whose arity is unknown before
+-- signature resolution; over-saturated first-order calls, which
+-- keep the stock arity refusal; and nested Pap-of-Pap (a partial
+-- apply of a Pap refuses as under-applied).
+--
+-- Synthetic identities use a @\0pap@ name infix, which GHC-emitted
+-- names cannot contain, so user code can never collide with or
+-- forge them. Determinism: shapes are discovered in body-traversal
+-- order and deduplicated by key, declarations are appended in
+-- module-item order, apply functions are appended in shape-key
+-- order, and every downstream table derives from the same extended
+-- module.
+
+-- | The @\0pap@ name infix marking synthetic partial-application
+-- identities. NUL cannot appear in GHC-emitted names.
+papInfix :: String
+papInfix = "\0pap"
+
+-- | True for synthetic Pap tycon\/constructor\/helper names.
+isPapName :: String -> Bool
+isPapName hay = go hay
+  where
+    needle = papInfix
+    go [] = null needle
+    go rest@(_ : xs)
+      | startsWith needle rest = True
+      | otherwise = go xs
+    startsWith [] _ = True
+    startsWith _ [] = False
+    startsWith (x : xs) (y : ys) = x == y && startsWith xs ys
+
+-- | True for a synthetic Pap constructor name.
+isPapConName :: String -> Bool
+isPapConName = isPapName
+
+-- | Synthetic Pap tycon ident for a shape key.
+papTyconIdent :: String -> MstgIdent
+papTyconIdent key = MstgIdent Nothing Nothing "t" (papInfix ++ "ty$" ++ key) Nothing Nothing
+
+-- | Synthetic Pap constructor ident for a shape key.
+papConIdent :: String -> MstgIdent
+papConIdent key = MstgIdent Nothing Nothing "c" (papInfix ++ "con$" ++ key) Nothing Nothing
+
+-- | Synthetic Pap apply-function ident, inheriting the target's
+-- global qualification so call resolution treats it as global.
+papApplyIdent :: MstgIdent -> Int -> MstgIdent
+papApplyIdent target k =
+  target { miName = papInfix ++ "apply$" ++ miName target ++ "$" ++ show k }
+
+-- | Synthetic forcing apply-function ident for a nullary-held Pap,
+-- inheriting the holder's global qualification. Keyed by holder
+-- (module, name, and ordinal), so distinct holders never collide.
+papGApplyIdent :: MstgIdent -> PapShape -> MstgIdent
+papGApplyIdent holder shape =
+  holder
+    { miName =
+        papInfix
+          ++ "gapply$"
+          ++ maybe "" id (miModule holder)
+          ++ "$"
+          ++ miName holder
+          ++ "$"
+          ++ show (maybe 0 id (miOrdinal holder))
+          ++ "$"
+          ++ psKey shape
+    }
+
+-- | A partial-application shape: one struct type plus one apply
+-- function. @psKey@ is the declaration key, @psMissing@ the number
+-- of still-missing arguments, @psCapReps@ the capture field reps
+-- (also the capture binder reps in the synthesized apply function),
+-- @psCapArgs@ the lowered capture arguments stored by creation
+-- sites, @psMissReps@ the missing-argument binder reps (the target
+-- formals past the supplied prefix), @psResReps@ the target result
+-- reps, and @psUpdate@/@psCcs@/@psDeadEnd@ the target closure header
+-- copied onto the synthesized apply function.
+data PapShape = PapShape
+  { psKey :: String
+  , psTycon :: MstgIdent
+  , psCon :: MstgIdent
+  , psApply :: MstgIdent
+  , psTarget :: MstgIdent
+  , psSupplied :: Int
+  , psMissing :: Int
+  , psCapReps :: [MstgRep]
+  , psCapArgs :: [MstgArg]
+  , psMissReps :: [MstgRep]
+  , psResReps :: Maybe [MstgRep]
+  , psUpdate :: String
+  , psCcs :: String
+  , psDeadEnd :: Maybe Bool
+  } deriving (Eq, Show)
+
+-- | One discovered under-saturated site class: the declaration key,
+-- the global target, the supplied count, the capture field reps, and
+-- the lowered capture arguments (globals inline to literals).
+data PapSite = PapSite
+  { siteKey :: String
+  , siteTarget :: MstgIdent
+  , siteSupplied :: Int
+  , siteCapReps :: [MstgRep]
+  , siteCapArgs :: [MstgArg]
+  } deriving (Eq, Show)
+
+-- | Declare Pap structs for every statically known under-saturated
+-- site class (See Note [Tier-2 partial-application dispatch in
+-- WasmGC]). Global heads resolve by binder count immediately.
+-- Externals, bottoms, print builtins, parameter heads, @MPureRecCall@
+-- sites, and scrutinee positions are left for the slow-apply vet
+-- pass. The walk is total: anything unclassifiable is skipped, never
+-- refused.
+papDeclare :: MstgModule -> (MstgModule, [PapSite])
+papDeclare mod_ = (mod_ { mstgTyCons = mstgTyCons mod_ ++ tyDecls, mstgDataCons = mstgDataCons mod_ ++ conDecls }, sites)
+  where
+    tops = collectTops mod_
+    declared = Set.fromList
+      [ miName ty | MstgTyCon ty _ <- mstgTyCons mod_, isPapName (miName ty) ]
+    sites = nubByKey (concatMap (walkTop tops) (mstgItems mod_))
+    nubByKey = go Set.empty
+      where
+        go _ [] = []
+        go seen (site : rest)
+          | Set.member (siteKey site) seen = go seen rest
+          | Set.member (miName (papTyconIdent (siteKey site))) declared = go seen rest
+          | otherwise = site : go (Set.insert (siteKey site) seen) rest
+    tyDecls = [MstgTyCon (papTyconIdent (siteKey site)) [(papConIdent (siteKey site), 1)] | site <- sites]
+    conDecls =
+      [ MstgDataCon (papConIdent (siteKey site)) (papTyconIdent (siteKey site)) 1
+          (fromIntegral (1 + length (siteCapReps site)))
+          (FieldReps (MstgRep "funcref" : siteCapReps site))
+      | site <- sites
+      ]
+    walkTop topMap item = case item of
+      MStringItem _ _ -> []
+      MBindGroup _ binds -> concatMap (walkTopBind topMap) binds
+    walkTopBind topMap (MstgBind binder rhs) =
+      walkTopRhs topMap (Map.singleton (binderIdent binder) (headOrVoid (binderReps binder))) rhs
+    walkTopRhs topMap env rhs = case rhs of
+      MClosure _ _ _ args body _ _ ->
+        walkExpr topMap (foldr (\param acc -> Map.insert (binderIdent param) (headOrVoid (binderReps param)) acc) env args) body
+      MThunk sub -> walkExpr topMap env sub
+      MSingleEntry sub -> walkExpr topMap env sub
+      _ -> []
+    walkBind topMap env (MstgBind binder rhs) =
+      walkRhs topMap (Map.insert (binderIdent binder) (headOrVoid (binderReps binder)) env) rhs
+    headOrVoid [] = MstgRep "void"
+    headOrVoid (rep : _) = rep
+    walkRhs topMap env rhs = case rhs of
+      MClosure _ _ _ args body _ _ ->
+        walkExpr topMap (foldr (\param acc -> Map.insert (binderIdent param) (headOrVoid (binderReps param)) acc) env args) body
+      MThunk sub -> walkExpr topMap env sub
+      MSingleEntry sub -> walkExpr topMap env sub
+      _ -> []
+    walkExpr topMap env expr = case expr of
+      MApp fun args -> walkCall topMap env fun args
+      MDirectCall fun args _ -> walkCall topMap env fun args
+      MPureRecCall _ _ _ _ -> []
+      MVar _ -> []
+      MLit _ -> []
+      MCon _ _ -> []
+      MOp _ _ _ _ -> []
+      MCase scrut _ _ alts ->
+        concatMap (walkExpr topMap env) (scrut : [rhs | MstgAlt _ _ rhs <- alts])
+      MLet _ binds body ->
+        concatMap (walkBind topMap env) binds ++ walkExpr topMap env body
+      MLetNoEscape _ binds body ->
+        concatMap (walkBind topMap env) binds ++ walkExpr topMap env body
+      MTick _ sub -> walkExpr topMap env sub
+      MUnboxedReturn _ _ -> []
+      MAllocCon _ _ _ -> []
+      MAllocSelector _ _ _ -> []
+      MSpeculativeEval _ fast slow -> walkExpr topMap env fast ++ walkExpr topMap env slow
+      MRegionVirtualCon _ _ -> []
+      MTmcLoop _ _ _ _ _ _ -> []
+      MManagedSlice _ _ _ -> []
+      MSimdCountedLoop _ _ _ body -> walkExpr topMap env body
+      MMakeHaskellWeak _ _ _ -> []
+      MChargeBytes _ body -> walkExpr topMap env body
+    walkCall topMap env fun args
+      | isWasmBottom fun = []
+      | isItosIdent fun || isHPutStr2Ident fun = []
+      | length args == 0 = []
+      -- Only known-global heads declare structs (See Note [Tier-2
+      -- partial-application dispatch in WasmGC]): a parameter head's
+      -- arity is unknown before signature resolution, so its
+      -- mis-saturated sites keep the stock arity refusal.
+      | not (isLocalIdent fun) = case Map.lookup fun topMap of
+          Just (binders, _, _)
+            | length args < length binders ->
+                case capArgs topMap env args of
+                  Just (caps, lowered) ->
+                    [PapSite (globalPapKey fun (length args)) fun (length args) caps lowered]
+                  Nothing -> []
+          _ -> []
+      | otherwise = []
+    -- | Capture fields and their lowered arguments for the supplied
+    -- args: locals contribute their declared rep (@fun@ becomes the
+    -- bare @funcref@ field) unchanged, literals their lane spelling
+    -- unchanged, and literal-valued nullary globals inline their
+    -- literal (a global reference is not a materializable value, so
+    -- the literal itself is captured). Voids, function values, and
+    -- anything else skip the site (such fields are refused
+    -- downstream, so they must never be declared).
+    capArgs _ _ [] = Just ([], [])
+    capArgs topMap env (arg : rest) = case (capArg topMap env arg, capArgs topMap env rest) of
+      (Just (rep, lowered), Just (reps, loweredRest))
+        | repSpelling rep /= "void" -> Just (rep : reps, lowered : loweredRest)
+      _ -> Nothing
+    capArg topMap env arg = case arg of
+      MLitArg lit -> Just (litRep lit, arg)
+      MVarArg ident
+        | isLocalIdent ident -> case Map.lookup ident env of
+            Just rep
+              | repSpelling rep == "fun" -> Just (MstgRep "funcref", arg)
+              | repSpelling rep == "void" -> Nothing
+              | otherwise -> Just (rep, arg)
+            Nothing -> Nothing
+        | otherwise -> globalArg topMap ident
+    litRep lit = case lit of
+      NumberLit _ _ -> MstgRep "int"
+      CharLit _ -> MstgRep "int"
+      DoubleBits _ -> MstgRep "double"
+      FloatBits _ -> MstgRep "double"
+      _ -> MstgRep "void"
+    -- | Capture of a global: function-typed globals become bare
+    -- funcrefs (rejected at shape resolution); literal-valued
+    -- nullary globals inline their literal through transparent
+    -- variable chains (a global reference is not a materializable
+    -- value, so the literal itself is captured); anything else is
+    -- unknown and skips the site.
+    globalArg topMap ident = case Map.lookup ident topMap of
+      Just (binders, _, _)
+        | not (null binders) -> Just (MstgRep "funcref", MVarArg ident)
+      Just ([], body, _) -> globalValArg topMap body [ident]
+      _ -> Nothing
+    globalValArg topMap body seen = case body of
+      MLit lit -> case litRep lit of
+        rep
+          | repSpelling rep == "void" -> Nothing
+          | otherwise -> Just (rep, MLitArg lit)
+      MVar inner
+        | inner `elem` seen -> Nothing
+        | otherwise -> case Map.lookup inner topMap of
+            Just ([], innerBody, _) -> globalValArg topMap innerBody (inner : seen)
+            _ -> Nothing
+      _ -> Nothing
+
+-- | Right-hand sides of top-level bindings by ident (every item,
+-- including non-closure bindings, so shape resolution sees the exact
+-- 'MClosure' a Pap target was declared with).
+papRhsTops :: MstgModule -> Map.Map MstgIdent (MstgBinder, MstgRhs)
+papRhsTops mod_ =
+  Map.fromList
+    [ (binderIdent binder, (binder, rhs))
+    | MBindGroup _ binds <- mstgItems mod_
+    , MstgBind binder rhs <- binds
+    ]
+
+-- | First-order capture rep check (See Note [Tier-2
+-- partial-application dispatch in WasmGC]): plain lanes and heap
+-- references lower by stock machinery; function and void captures
+-- have no shape and stay for the dedicated slow-apply refusal.
+papCapRep :: MstgRep -> Maybe RawSort
+papCapRep rep = case parseRep rep of
+  Right RInt -> Just RInt
+  Right RDouble -> Just RDouble
+  Right RLifted -> Just RLifted
+  Right (RRefTy ty) -> Just (RRefTy ty)
+  Right RByteArr -> Just RByteArr
+  Right RMutVar -> Just RMutVar
+  Right RSmallArr -> Just RSmallArr
+  Right RSyncCell -> Just RSyncCell
+  Right RExtern -> Just RExtern
+  _ -> Nothing
+
+-- | Resolve one declared site to a lowering shape. Returns 'Nothing'
+-- (leaving every site of the class for the dedicated slow-apply
+-- refusal) when the target is not a top-level closure of matching
+-- arity, a capture is higher-order or void, or a rep fails to parse.
+papShape :: Map.Map MstgIdent (MstgBinder, MstgRhs) -> PapSite -> Maybe PapShape
+papShape rhsMap site = case Map.lookup target rhsMap of
+  Just (_, MClosure upd ccs _ formals _ resReps deadEnd)
+    | k > 0
+    , k < length formals
+    , length (siteCapReps site) == k
+    , length (siteCapArgs site) == k
+    , Just _ <- mapM papCapRep (siteCapReps site) ->
+        Just PapShape
+          { psKey = siteKey site
+          , psTycon = papTyconIdent (siteKey site)
+          , psCon = papConIdent (siteKey site)
+          , psApply = papApplyIdent target k
+          , psTarget = target
+          , psSupplied = k
+          , psMissing = length formals - k
+          , psCapReps = siteCapReps site
+          , psCapArgs = siteCapArgs site
+          , psMissReps = drop k (map (headOrVoid . binderReps) formals)
+          , psResReps = resReps
+          , psUpdate = upd
+          , psCcs = ccs
+          , psDeadEnd = deadEnd
+          }
+  _ -> Nothing
+  where
+    target = siteTarget site
+    k = siteSupplied site
+    headOrVoid [] = MstgRep "void"
+    headOrVoid (rep : _) = rep
+
+-- | Tier-2 partial-application lowering pass (See Note [Tier-2
+-- partial-application dispatch in WasmGC]): declares one synthetic
+-- @\0pap@ tycon plus constructor per under-saturated site class,
+-- rewrites creation sites to heap allocations and apply sites to
+-- direct calls of one synthesized apply function per class, appends
+-- the apply functions, then vets every residual mis-saturated site
+-- with a dedicated slow-apply refusal. Saturated programs gain no
+-- declarations and rewrite to themselves.
+optPapEta :: MstgModule -> Either String MstgModule
+optPapEta mod_ = do
+  let (withDecls, sites) = papDeclare mod_
+      rhsMap = papRhsTops withDecls
+      shapes = Map.fromList [(psKey shape, shape) | site <- sites, Just shape <- [papShape rhsMap site]]
+      byCon = Map.fromList [(psCon shape, shape) | shape <- Map.elems shapes]
+      nullary = papNullary tops0 shapes
+      tops0 = collectTops withDecls
+      created = map (rewritePapItem shapes nullary byCon) (mstgItems withDecls)
+      applyBinds = map papApplyBind (Map.elems shapes)
+      gapplyBinds = [papGApplyBind holder shape | (holder, shape) <- Map.toList nullary]
+      newBinds = applyBinds ++ gapplyBinds
+      withApply = withDecls { mstgItems = created ++ [MBindGroup False newBinds | not (null newBinds)] }
+  vetPapModule withApply tops0 shapes nullary byCon
+  return withApply
+
+-- | Nullary top-level bindings holding a Pap: a nullary closure whose
+-- body is an under-saturated application of a shaped global head.
+-- Applying such a binding with exactly the missing count lowers to
+-- the shape's apply function; anything else fails closed in the vet
+-- pass. Single-level only: chains through 'MVar' stay refused.
+papNullary :: Map.Map MstgIdent TopInfo -> Map.Map String PapShape -> Map.Map MstgIdent PapShape
+papNullary tops shapes =
+  Map.fromList
+    [ (ident, shape)
+    | (ident, ([], body, _)) <- Map.toList tops
+    , Just shape <- [papBodyShape body]
+    ]
+  where
+    -- Top-level closures are always 'MClosure' ('collectTops' drops
+    -- every other right-hand side), so a nullary body is already the
+    -- bare application.
+    papBodyShape body = case body of
+      MApp fun args -> papSiteShape fun (length args)
+      MDirectCall fun args _ -> papSiteShape fun (length args)
+      _ -> Nothing
+    papSiteShape fun k
+      | not (isLocalIdent fun) = Map.lookup (globalPapKey fun k) shapes
+      | otherwise = Nothing
+
+-- | One synthesized apply function per shape (See Note [Tier-2
+-- partial-application dispatch in WasmGC]): unpacks the captures
+-- with stock selectors, then saturates the target with captures plus
+-- the missing arguments. All binders are invented inside this
+-- closed function, so no capture or shadowing analysis is needed.
+papApplyBind :: PapShape -> MstgBind
+papApplyBind shape =
+  MstgBind
+    (MstgBinder (psApply shape) [] Nothing)
+    (MClosure (psUpdate shape) (psCcs shape) [] (papParam : missParams) body (psResReps shape) (psDeadEnd shape))
+  where
+    papTyRep = MstgRep ("ref:" ++ miName (psTycon shape))
+    papParam = MstgBinder (MstgIdent Nothing Nothing "v" "papself" Nothing (Just 1)) [papTyRep] Nothing
+    capBinders =
+      [ MstgBinder (MstgIdent Nothing Nothing "v" ("papcap" ++ show i) Nothing (Just (i + 1))) [rep] Nothing
+      | (i, rep) <- zip ([1 ..] :: [Integer]) (psCapReps shape)
+      ]
+    missParams =
+      [ MstgBinder (MstgIdent Nothing Nothing "v" ("papmiss" ++ show i) Nothing (Just (i + 1000))) [rep] Nothing
+      | (i, rep) <- zip ([1 ..] :: [Integer]) (psMissReps shape)
+      ]
+    body = foldr mkLet saturate (zip [1 ..] capBinders)
+    saturate = MApp (psTarget shape) (map (MVarArg . binderIdent) (capBinders ++ missParams))
+    mkLet (i, cap) rest = MLet False [MstgBind cap (MSelector i (psCon shape) (MVarArg (binderIdent papParam)))] rest
+
+-- | One forcing apply function per nullary-held Pap (See Note [Tier-2
+-- partial-application dispatch in WasmGC]): calls the holder to
+-- materialize the struct, then delegates to the shape's struct apply
+-- function. All binders are invented inside this closed function, so
+-- no capture or shadowing analysis is needed.
+papGApplyBind :: MstgIdent -> PapShape -> MstgBind
+papGApplyBind holder shape =
+  MstgBind
+    (MstgBinder (papGApplyIdent holder shape) [] Nothing)
+    (MClosure (psUpdate shape) (psCcs shape) [] missParams body (psResReps shape) (psDeadEnd shape))
+  where
+    forced = MstgBinder (MstgIdent Nothing Nothing "v" "papgforce" Nothing (Just 3000)) [liftedPapRep] Nothing
+    liftedPapRep = MstgRep "lifted"
+    missParams =
+      [ MstgBinder (MstgIdent Nothing Nothing "v" ("papgmiss" ++ show i) Nothing (Just (i + 3000))) [rep] Nothing
+      | (i, rep) <- zip ([1 ..] :: [Integer]) (psMissReps shape)
+      ]
+    body =
+      MLet False [MstgBind forced (MThunk (MApp holder []))]
+        (MDirectCall (psApply shape) (MVarArg (binderIdent forced) : map (MVarArg . binderIdent) missParams) (maybe [] id (psResReps shape)))
+
+-- | Rewrite one module item: creation sites become heap allocations
+-- of the shape's constructor, apply sites become direct calls of the
+-- shape's apply function. Total: anything unclassifiable is left
+-- untouched for the vet pass.
+rewritePapItem :: Map.Map String PapShape -> Map.Map MstgIdent PapShape -> Map.Map MstgIdent PapShape -> MstgItem -> MstgItem
+rewritePapItem shapes nullary byCon item = case item of
+  MStringItem _ _ -> item
+  MBindGroup rec binds -> MBindGroup rec (map rewriteBind binds)
+  where
+    rewriteBind (MstgBind binder rhs) = MstgBind binder (rewriteRhs Map.empty rhs)
+    rewriteRhs env rhs = case rhs of
+      MClosure upd ccs free args body res dead ->
+        MClosure upd ccs free args (rewriteExpr (foldr (Map.delete . binderIdent) env args) body) res dead
+      MThunk sub -> MThunk (rewriteExpr env sub)
+      MSingleEntry sub -> MSingleEntry (rewriteExpr env sub)
+      _ -> rhs
+    rewriteLet env (MstgBind binder rhs) =
+      let rhsBody = rewriteRhs env rhs
+          envBody = case papBoundRhs byCon rhsBody of
+            Just shape -> Map.insert (binderIdent binder) shape (Map.delete (binderIdent binder) env)
+            Nothing -> Map.delete (binderIdent binder) env
+       in (MstgBind binder rhsBody, envBody)
+    rewriteExpr env expr = case expr of
+      MApp fun args -> rewriteCall MApp fun args (Left ()) env
+      MDirectCall fun args reps -> rewriteCall (\f as -> MDirectCall f as reps) fun args (Right reps) env
+      MPureRecCall _ _ _ _ -> expr
+      MVar _ -> expr
+      MLit _ -> expr
+      MCon _ _ -> expr
+      MOp _ _ _ _ -> expr
+      MUnboxedReturn _ _ -> expr
+      MAllocCon _ _ _ -> expr
+      MAllocSelector _ _ _ -> expr
+      MRegionVirtualCon _ _ -> expr
+      MTmcLoop _ _ _ _ _ _ -> expr
+      MManagedSlice _ _ _ -> expr
+      MSimdCountedLoop n binder cnt body ->
+        MSimdCountedLoop n binder cnt (rewriteExpr (Map.delete (binderIdent binder) env) body)
+      MMakeHaskellWeak _ _ _ -> expr
+      MChargeBytes n body -> MChargeBytes n (rewriteExpr env body)
+      MTick tag sub -> MTick tag (rewriteExpr env sub)
+      MSpeculativeEval n fast slow -> MSpeculativeEval n (rewriteExpr env fast) slow
+      MCase scrut binder altType alts ->
+        MCase (rewriteExpr env scrut) binder altType (map rewriteAlt alts)
+        where
+          envScrut = Map.delete (binderIdent binder) env
+          rewriteAlt (MstgAlt con binders rhs) =
+            MstgAlt con binders (rewriteExpr (foldr (Map.delete . binderIdent) envScrut binders) rhs)
+      MLet rec binds body -> case binds of
+        [bind] ->
+          let (bindBody, envBody) = rewriteLet env bind
+           in MLet rec [bindBody] (rewriteExpr envBody body)
+        _ ->
+          let bindsBody = [MstgBind binder (rewriteRhs env rhs) | MstgBind binder rhs <- binds]
+              envBody = foldr (Map.delete . binderIdent . (\(MstgBind binder _) -> binder)) env binds
+           in MLet rec bindsBody (rewriteExpr envBody body)
+      MLetNoEscape rec binds body -> case binds of
+        [bind] ->
+          let (bindBody, envBody) = rewriteLet env bind
+           in MLetNoEscape rec [bindBody] (rewriteExpr envBody body)
+        _ ->
+          let bindsBody = [MstgBind binder (rewriteRhs env rhs) | MstgBind binder rhs <- binds]
+              envBody = foldr (Map.delete . binderIdent . (\(MstgBind binder _) -> binder)) env binds
+           in MLetNoEscape rec bindsBody (rewriteExpr envBody body)
+    -- | One call site: Pap-typed heads (same-function Pap bindings,
+    -- then nullary-held global Paps) with exactly the missing count
+    -- become direct apply calls; shaped global under-saturation
+    -- becomes a heap allocation; everything else is untouched.
+    rewriteCall rebuild fun args resReps env =
+      case papHeadShape env fun (length args) of
+        Just (Left shape) -> MDirectCall (psApply shape) (MVarArg fun : args) (papApplyReps resReps shape)
+        Just (Right (holder, shape)) -> MDirectCall (papGApplyIdent holder shape) args (papApplyReps resReps shape)
+        Nothing -> case papSiteLookup fun (length args) of
+          Just shape -> MAllocCon InitPlain (psCon shape) (MVarArg fun : psCapArgs shape)
+          Nothing -> rebuild fun args
+    -- | Same-function Pap bindings apply through the struct apply
+    -- function ('Left'); nullary-held global Paps apply through a
+    -- per-holder forcing apply function ('Right'), since a nullary
+    -- global is materialized by calling it, never by naming it.
+    papHeadShape env fun n = case Map.lookup fun env of
+      Just shape
+        | n == psMissing shape -> Just (Left shape)
+      _ -> case Map.lookup fun nullary of
+        Just shape
+          | n == psMissing shape -> Just (Right (fun, shape))
+        _ -> Nothing
+    papSiteLookup fun n
+      | not (isLocalIdent fun) = Map.lookup (globalPapKey fun n) shapes
+      | otherwise = Nothing
+    papApplyReps resReps shape = case resReps of
+      Right reps -> reps
+      Left _ -> maybe [] id (psResReps shape)
+
+-- | The Pap shape a right-hand side binds locally: a thunk (or
+-- nullary closure, or single-entry) wrapping a Pap allocation. Only
+-- same-function apply sites consult this environment.
+papBoundRhs :: Map.Map MstgIdent PapShape -> MstgRhs -> Maybe PapShape
+papBoundRhs byCon rhs = case rhs of
+  MThunk sub -> papAllocShape sub
+  MSingleEntry sub -> papAllocShape sub
+  MClosure _ _ _ [] body _ _ -> papAllocShape body
+  _ -> Nothing
+  where
+    papAllocShape body = case body of
+      MAllocCon _ con _
+        | isPapConName (miName con) -> Map.lookup con byCon
+      _ -> Nothing
+
+-- | Vet every residual mis-saturated site with a dedicated slow-apply
+-- refusal (See Note [Tier-2 partial-application dispatch in
+-- WasmGC]). Runs after lowering, so anything reaching this pass is a
+-- shape the lowering could not represent; saturated programs pass
+-- silently.
+vetPapModule :: MstgModule -> Map.Map MstgIdent TopInfo -> Map.Map String PapShape -> Map.Map MstgIdent PapShape -> Map.Map MstgIdent PapShape -> Either String ()
+vetPapModule mod_ tops shapes nullary byCon = mapM_ vetItem (mstgItems mod_)
+  where
+    papCons = Map.keysSet byCon
+    papRef = Map.union (papBoundShapes mod_ byCon) nullary
+    failedPaps = papFailedNullary tops shapes
+    vetItem item = case item of
+      MStringItem _ _ -> Right ()
+      MBindGroup _ binds -> mapM_ vetBind binds
+    vetBind (MstgBind _ rhs) = case rhs of
+      MClosure _ _ _ args body _ _ -> vetExpr (length args) body
+      MThunk sub -> vetExpr 0 sub
+      MSingleEntry sub -> vetExpr 0 sub
+      _ -> Right ()
+    -- | One expression: residual mis-saturation fails closed with a
+    -- dedicated slow-apply refusal; saturated and lowered sites
+    -- recurse silently. Bare arguments need no walk (variables and
+    -- literals carry no sites); every argument-carrying position with
+    -- a Pap restriction has its own dedicated check.
+    vetExpr arity expr = case expr of
+      MApp fun args -> vetCall fun args >> vetCallArgs fun args
+      MDirectCall fun args _ -> vetCall fun args >> vetCallArgs fun args
+      MPureRecCall fun args _ _ -> vetRecCall fun args >> vetCallArgs fun args
+      MVar _ -> Right ()
+      MLit _ -> Right ()
+      MCon _ _ -> Right ()
+      MOp _ args _ _ -> vetPrimArgs args
+      MUnboxedReturn _ args -> vetPrimArgs args
+      MAllocCon _ _ _ -> Right ()
+      MRegionVirtualCon _ _ -> Right ()
+      MAllocSelector _ con scrut -> vetSelRhs con scrut
+      MCase scrut _ altType alts -> vetScrut scrut altType >> vetExpr arity scrut >> mapM_ vetAlt alts
+      MLet _ binds body -> mapM_ vetLetBind binds >> vetExpr arity body
+      MLetNoEscape _ binds body -> mapM_ vetLetBind binds >> vetExpr arity body
+      MTick _ sub -> vetExpr arity sub
+      MChargeBytes _ sub -> vetExpr arity sub
+      MSpeculativeEval _ fast _ -> vetExpr arity fast
+      MSimdCountedLoop _ _ _ body -> vetExpr arity body
+      MTmcLoop _ _ _ _ _ _ -> Right ()
+      MManagedSlice _ _ _ -> Right ()
+      MMakeHaskellWeak _ _ _ -> Right ()
+      where
+        vetAlt (MstgAlt _ _ rhs) = vetExpr arity rhs
+        vetLetBind (MstgBind _ rhs) = case rhs of
+          MClosure _ _ _ cargs body _ _ -> vetExpr (length cargs) body
+          MThunk sub -> vetExpr arity sub
+          MSingleEntry sub -> vetExpr arity sub
+          MSelector _ con scrut -> vetSelRhs con scrut
+          _ -> Right ()
+    -- | Pap values never flow through primop or unboxed-return
+    -- positions (those lanes are scalar by construction).
+    vetPrimArgs args = mapM_ vetPrimArg args
+    vetPrimArg arg = case arg of
+      MVarArg ident -> case Map.lookup ident papRef of
+        Just _ -> refuse ("slow-apply: pap value in scalar position: " ++ show ident)
+        Nothing -> Right ()
+      MLitArg _ -> Right ()
+    -- | Selecting from a Pap with a non-Pap constructor fails
+    -- closed; Pap-constructor selectors only arise in synthesized
+    -- apply bodies.
+    vetSelRhs con scrut = case scrut of
+      MVarArg ident -> case Map.lookup ident papRef of
+        Just _
+          | Set.member con papCons -> Right ()
+          | otherwise -> refuse ("slow-apply: pap value in selector scrutinee: " ++ show ident)
+        Nothing -> Right ()
+      MLitArg _ -> Right ()
+    -- | A Pap-typed scrutinee only flows opaquely through a
+    -- single-default polymorphic case; every other case kind over a
+    -- Pap fails closed here instead of in a downstream sort check.
+    vetScrut scrut altType = case scrut of
+      MVar ident -> case (Map.lookup ident papRef, altType) of
+        (Just _, MPolyAlt) -> Right ()
+        (Just _, _) -> refuse ("slow-apply: pap value in case scrutinee: " ++ show ident)
+        _ -> Right ()
+      _ -> Right ()
+    -- | One call head: Pap-typed heads are fully lowered, so any
+    -- residual application refuses; shaped global under-saturation
+    -- cannot survive lowering, so any residual one has no shape.
+    -- Nullary calls materialize (they force the holder) and stay
+    -- silent here; the stock call path checks them.
+    vetCall fun args
+      | null args = Right ()
+      | otherwise = case Map.lookup fun papRef of
+      Just shape ->
+        refuse
+          ( "slow-apply: pap value applied with "
+              ++ show (length args)
+              ++ " argument(s), shape needs "
+              ++ show (psMissing shape)
+              ++ " (paps apply only in their creating function with all missing arguments at once): "
+              ++ show fun
+          )
+      Nothing
+        | isLocalIdent fun -> Right ()
+        | otherwise -> case Map.lookup fun tops of
+            Just (formals, _, _)
+              | length args > 0
+              , length args < length formals ->
+                  case Set.member fun failedPaps of
+                    True ->
+                      refuse
+                        ( "slow-apply: pap held by "
+                            ++ show fun
+                            ++ " could not be lowered (unsupported capture or head): "
+                            ++ show fun
+                        )
+                    False ->
+                      refuse
+                        ( "slow-apply: under-saturated call of "
+                            ++ show fun
+                            ++ " with "
+                            ++ show (length args)
+                            ++ " of "
+                            ++ show (length formals)
+                            ++ " arguments has no lowered pap shape (unsupported capture, void, or external head)"
+                        )
+            _ -> Right ()
+    -- | Higher-order argument positions never receive Pap values: a
+    -- Pap struct is a heap reference, never a function.
+    vetCallArgs fun args = case (isLocalIdent fun, Map.lookup fun tops) of
+      (False, Just (formals, _, _)) ->
+        mapM_ vetFunArg (zip [0 ..] args)
+        where
+          vetFunArg (idx, MVarArg ident) = case (totalIndexWasm formals idx, Map.lookup ident papRef) of
+            (Just formal, Just _)
+              | repSpelling (headOrVoid (binderReps formal)) == "fun" ->
+                  refuse ("slow-apply: pap value in higher-order argument position: " ++ show ident)
+            _ -> Right ()
+          vetFunArg (_, MLitArg _) = Right ()
+          headOrVoid [] = MstgRep "void"
+          headOrVoid (rep : _) = rep
+      _ -> Right ()
+    -- | Mis-saturated self-recursion has no Pap shape: recursion
+    -- through a Pap would need a fresh shape per unrolling.
+    vetRecCall fun args = case Map.lookup fun tops of
+      Just (formals, _, _)
+        | length args /= length formals ->
+            refuse
+              ( "slow-apply: mis-saturated recursive call of "
+                  ++ show fun
+                  ++ " with "
+                  ++ show (length args)
+                  ++ " of "
+                  ++ show (length formals)
+                  ++ " arguments"
+              )
+      _ -> Right ()
+
+-- | Every ident bound (at any nesting) to a Pap allocation, with its
+-- shape. The creating-function apply sites are already lowered, so
+-- any residual application of these idents fails closed in the vet
+-- pass.
+papBoundShapes :: MstgModule -> Map.Map MstgIdent PapShape -> Map.Map MstgIdent PapShape
+papBoundShapes mod_ byCon = Map.fromList (concatMap collectItem (mstgItems mod_))
+  where
+    collectItem item = case item of
+      MStringItem _ _ -> []
+      MBindGroup _ binds -> concatMap collectBind binds
+    collectBind (MstgBind binder rhs) = case papBoundRhs byCon rhs of
+      Just shape -> [(binderIdent binder, shape)]
+      Nothing -> case rhs of
+        MClosure _ _ _ _ body _ _ -> collectExpr body
+        MThunk sub -> collectExpr sub
+        MSingleEntry sub -> collectExpr sub
+        _ -> []
+    collectExpr expr = case expr of
+      MCase scrut _ _ alts -> collectExpr scrut ++ concatMap collectAlt alts
+      MLet _ binds body -> concatMap collectBind binds ++ collectExpr body
+      MLetNoEscape _ binds body -> concatMap collectBind binds ++ collectExpr body
+      MTick _ sub -> collectExpr sub
+      MChargeBytes _ sub -> collectExpr sub
+      MSpeculativeEval _ fast _ -> collectExpr fast
+      MSimdCountedLoop _ _ _ body -> collectExpr body
+      _ -> []
+    collectAlt (MstgAlt _ _ rhs) = collectExpr rhs
+
+-- | Nullary bindings that LOOK like held Paps but have no lowering
+-- shape (unsupported capture or head): applying them fails closed
+-- with a dedicated refusal instead of the stock over-saturation one.
+papFailedNullary :: Map.Map MstgIdent TopInfo -> Map.Map String PapShape -> Set.Set MstgIdent
+papFailedNullary tops shapes =
+  Set.fromList
+    [ ident
+    | (ident, ([], body, _)) <- Map.toList tops
+    , Just (fun, k) <- [papHeldUnder body]
+    , Nothing <- [papHeldShape fun k]
+    ]
+  where
+    -- Same shape as 'papNullary': top-level bodies are bare
+    -- expressions, so a held Pap is the bare application itself.
+    papHeldUnder body = papHeldCall body
+    papHeldCall sub = case sub of
+      MApp fun args
+        | not (isLocalIdent fun) -> Just (fun, length args)
+      MDirectCall fun args _
+        | not (isLocalIdent fun) -> Just (fun, length args)
+      _ -> Nothing
+    papHeldShape fun k = case Map.lookup fun tops of
+      Just (formals, _, _)
+        | k > 0 && k < length formals -> Map.lookup (globalPapKey fun k) shapes
+      _ -> Nothing
+
+-- | Declaration key for a global under-saturated site class.
+globalPapKey :: MstgIdent -> Int -> String
+globalPapKey fun k =
+  "global$" ++ maybe "" id (miModule fun) ++ "$" ++ miName fun ++ "$" ++ show k
+
 compileWith :: TargetProfile -> MstgModule -> MstgIdent -> [(String, MstgIdent)] -> Either String WasmModule
 compileWith profile mod_ entry exportSpecs = do
   -- Site-collection failures surface as compiler refusals so every
@@ -8538,7 +9395,11 @@ compileWith profile mod_ entry exportSpecs = do
   -- downstream pass observes closed local closures, and closed
   -- base-library helpers materialize innermost
   -- (See Note [Base-library helpers in WasmGC]).
-  let modN = optKnownCon (optKnownLit (optCopyProp (optDeadLet (optFloatClosures (optBaseHelpers (normalizeModuleForWasmGc mod_))))))
+  -- Tier-2 partial-application structs are declared and lowered
+  -- innermost so the float machinery sees the eventual apply sites
+  -- (See Note [Tier-2 partial-application dispatch in WasmGC]).
+  modPap <- optPapEta (normalizeModuleForWasmGc mod_)
+  let modN = optKnownCon (optKnownLit (optCopyProp (optDeadLet (optFloatClosures (optBaseHelpers modPap)))))
   te <- buildTypeEnv modN
   let tops = collectTops modN
   _ <- orRefuse (Map.lookup entry tops) "unknown entry closure"
@@ -8875,6 +9736,9 @@ valSortsResolved te idxToRaw callee env expr = case expr of
       goSorts (foldr (uncurry Map.insert) env extVals) rhs
     concreteVarPair _ (ident, raw) = case raw of
       RRawFun -> refuse "higher-order binders only in parameter positions"
+      -- Bare-funcref Pap slots never bind as case variables
+      -- (See Note [Tier-2 partial-application dispatch in WasmGC]).
+      RRawFunBare -> refuse "higher-order binders only in parameter positions"
       RInt -> fmap ((,) ident) (concreteSort te raw)
       RDouble -> fmap ((,) ident) (concreteSort te raw)
       RLifted -> fmap ((,) ident) (concreteSort te raw)
@@ -9022,5 +9886,10 @@ concreteSort te raw = case raw of
   RSmallArr -> Right (VT_Ref (RefType True (HT_Var (teSmallArrIdx te))))
   RSyncCell -> Right (VT_Ref (RefType True (HT_Var (teSyncCellIdx te))))
   RExtern -> Right (VT_Ref (RefType True HT_Extern))
+  -- Tier-2 partial-application fields (See Note [Tier-2
+  -- partial-application dispatch in WasmGC]): bare-funcref fields
+  -- hold any function value; the apply site casts to the resolved
+  -- signature.
+  RRawFunBare -> Right (VT_Ref (RefType True HT_Func))
   RRawFun -> refuse "higher-order sorts only allowed in parameter positions"
 
