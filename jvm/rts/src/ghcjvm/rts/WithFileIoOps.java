@@ -1,0 +1,649 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.NotDirectoryException;
+import java.nio.file.OpenOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Safe {@code withFile} / {@code withBinaryFile} / {@code withFileBlocking}
+ * handle lane (Goal 0005 w256-02).
+ *
+ * <p>Diagnosis: {@code job-1692} and {@code job-1669} hit {@code bad exit
+ * code (3)} across {@code withFile001/002}, {@code withBinaryFile001/002}
+ * and {@code withFileBlocking001/002} ({@code libraries/base/tests/IO}):
+ * a raw uncaught Java exception on the open/close/flush path escapes the
+ * primop lowering and the launcher maps it to {@link Abi#EXIT_LINK}.
+ * Every entry here fails closed with a structured {@link IoError} (an
+ * {@link IOException}, catchable by Haskell {@code catch} and rendered by
+ * the top handler as an {@code IOError}), never a raw uncaught exception.
+ *
+ * <p>Semantics (GHC {@code GHC.Internal.IO.Handle.Text} / {@code
+ * GHC.Internal.System.IO}: {@code withFile :: FilePath -> IOMode ->
+ * (Handle -> IO r) -> IO r}):
+ * <ul>
+ *   <li>Bracket: the {@code use} action runs between open and close; close
+ *   runs exactly once even when {@code use} throws, the primary failure is
+ *   preserved, and a close failure on the exceptional path is attached as
+ *   suppressed (never masking the primary). An open failure never runs
+ *   {@code use}. Close is idempotent: double close is a silent no-op.</li>
+ *   <li>Binary vs text: binary handles move bytes unchanged; text handles
+ *   apply universal-newline translation (read: {@code CRLF}/{@code CR}
+ *   become {@code LF}; write: {@code LF} becomes {@code CRLF}).</li>
+ *   <li>Non-blocking flag: recorded per handle. {@code withFileBlocking}
+ *   opens with the blocking flag set; the other entries open non-blocking.
+ *   Regular-file channels perform blocking I/O regardless; the flag is the
+ *   handle's declared mode, queryable and settable, and never leaks an
+ *   OS error for a mode the platform cannot honor.</li>
+ * </ul>
+ *
+ * <p>Threading and roots (INV-STACK-001..005, INV-HEAP-001/002): handles
+ * are plain table ids; no {@link Closure} escapes (INV-HEAP-005). The
+ * table is a process-global {@link ConcurrentHashMap}; every public entry
+ * is thread-safe. Blocking I/O here runs on the calling thread; the
+ * capability-releasing async legs ({@link SafeIoOps}) are untouched.
+ */
+public final class WithFileIoOps {
+  private WithFileIoOps() {}
+
+  /*
+   * Note [WithFile handle identity]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A Handle is a thin wrapper over a monotonically increasing int id in
+   * HANDLES. The id is stable for the handle's lifetime; after close the
+   * entry is removed and the id never reused while a live reference could
+   * observe it (the counter never wraps within a process lifetime: it
+   * faults closed at Integer.MAX_VALUE). Use-after-close and unknown ids
+   * fail closed with IoError/EBADF, never a NullPointerException (See Note
+   * [WithFile structured errors]).
+   */
+
+  /*
+   * Note [WithFile structured errors]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The historic rc=3 came from raw Throwables (NullPointerException on a
+   * missing entry, UncheckedIOException from NIO, SecurityException from
+   * the sandbox) escaping into the launcher, which maps them to
+   * Abi.EXIT_LINK. Every public entry below catches those and rethrows a
+   * single structured type, IoError, carrying the GHC operation name
+   * ("openFile", "hClose", "hFlush", ...), the path, and a POSIX errno so
+   * Haskell catch sees one catchable IOException shape. Validation of
+   * null/empty/unknown inputs likewise throws IoError/EINVAL rather than
+   * NullPointerException/IllegalArgumentException (See Note [WithFile
+   * handle identity]).
+   */
+
+  /** GHC {@code IOMode}: {@code ReadMode} / {@code WriteMode} / {@code AppendMode} / {@code ReadWriteMode}. */
+  public enum Mode {
+    READ,
+    WRITE,
+    APPEND,
+    READ_WRITE
+  }
+
+  /**
+   * Structured handle failure: the only checked failure any entry in this
+   * class throws. Carries the GHC operation name, the path, and a POSIX
+   * errno (0 when the failure has no errno meaning, e.g. a closed-handle
+   * logic refusal still reports EBADF like native GHC).
+   */
+  public static final class IoError extends IOException {
+    private static final long serialVersionUID = 1L;
+    private final String operation;
+    private final String path;
+    private final int errno;
+
+    IoError(String operation, String path, int errno, String message, Throwable cause) {
+      super(renderMessage(operation, path, errno, message), cause);
+      this.operation = operation;
+      this.path = path;
+      this.errno = errno;
+    }
+
+    /** GHC operation name, e.g. {@code "openFile"}. */
+    public String operation() {
+      return operation;
+    }
+
+    /** Target path as passed to open, or the empty string when unknown. */
+    public String path() {
+      return path;
+    }
+
+    /** POSIX errno (2 {@code ENOENT}, 13 {@code EACCES}, 9 {@code EBADF}, ...). */
+    public int errno() {
+      return errno;
+    }
+
+    /** Exception type line the top handler renders (mirrors the base IOError). */
+    public static String ioErrorType() {
+      return "ghc-internal:GHC.Internal.IO.Exception.IOError";
+    }
+
+    /** Haskell-style report: {@code path: operation: message (errno=N)}. */
+    public String toReport() {
+      return getMessage();
+    }
+
+    private static String renderMessage(String operation, String path, int errno, String message) {
+      String who = path == null || path.isEmpty() ? "<handle>" : path;
+      String what = operation == null || operation.isEmpty() ? "IO" : operation;
+      String why = message == null || message.isEmpty() ? "IO error" : message;
+      return who + ": " + what + ": " + why + " (errno=" + errno + ")";
+    }
+  }
+
+  /** No such file or directory. */
+  public static final int ENOENT = 2;
+  /** Permission denied. */
+  public static final int EACCES = 13;
+  /** Bad file descriptor (also used for use-after-close, like native GHC). */
+  public static final int EBADF = 9;
+  /** File exists. */
+  public static final int EEXIST = 17;
+  /** Invalid argument. */
+  public static final int EINVAL = 22;
+  /** Is a directory. */
+  public static final int EISDIR = 21;
+  /** Not a directory. */
+  public static final int ENOTDIR = 20;
+  /** Input/output error. */
+  public static final int EIO = 5;
+  /** No space left on device. */
+  public static final int ENOSPC = 28;
+  /** Broken pipe. */
+  public static final int EPIPE = 32;
+
+  /** One open handle: the channel plus its declared mode bits. */
+  public static final class Handle implements AutoCloseable {
+    private final int id;
+    private final String path;
+    private final Mode mode;
+    private final boolean binary;
+
+    private Handle(int id, String path, Mode mode, boolean binary) {
+      this.id = id;
+      this.path = path;
+      this.mode = mode;
+      this.binary = binary;
+    }
+
+    /** Stable table id (never reused while observable). */
+    public int id() {
+      return id;
+    }
+
+    /** Target path as passed to open. */
+    public String path() {
+      return path;
+    }
+
+    /** Open mode. */
+    public Mode mode() {
+      return mode;
+    }
+
+    /** True for binary (untranslated) handles. */
+    public boolean binary() {
+      return binary;
+    }
+
+    /**
+     * Idempotent close: repeated calls are silent no-ops and never fail.
+     * A genuine channel-close failure throws {@link IoError}.
+     */
+    @Override
+    public void close() throws IoError {
+      WithFileIoOps.close(this);
+    }
+  }
+
+  /** The {@code use} leg of the bracket: receives the open handle. */
+  public interface HandleUse<T> {
+    T apply(Handle handle) throws Exception;
+  }
+
+  private static final ConcurrentHashMap<Integer, Entry> HANDLES = new ConcurrentHashMap<>();
+  private static final AtomicInteger NEXT_ID = new AtomicInteger(1);
+
+  private static final class Entry {
+    final FileChannel channel;
+    final String path;
+    final Mode mode;
+    final boolean binary;
+    volatile boolean blocking;
+    volatile boolean closed;
+
+    Entry(FileChannel channel, String path, Mode mode, boolean binary, boolean blocking) {
+      this.channel = channel;
+      this.path = path;
+      this.mode = mode;
+      this.binary = binary;
+      this.blocking = blocking;
+    }
+  }
+
+  /**
+   * Parse a GHC {@code IOMode} spelling. Accepts the constructor names
+   * ({@code ReadMode}, {@code WriteMode}, {@code AppendMode}, {@code
+   * ReadWriteMode}, case-insensitive) and the short spellings ({@code r},
+   * {@code w}, {@code a}, {@code r+}). Anything else fails closed with
+   * {@link IoError}/{@code EINVAL} (never {@code IllegalArgumentException}).
+   */
+  public static Mode parseMode(String mode) throws IoError {
+    if (mode == null) {
+      throw new IoError("openFile", "", EINVAL, "null IOMode", null);
+    }
+    String m = mode.trim();
+    if (m.equalsIgnoreCase("ReadMode") || m.equals("r")) {
+      return Mode.READ;
+    }
+    if (m.equalsIgnoreCase("WriteMode") || m.equals("w")) {
+      return Mode.WRITE;
+    }
+    if (m.equalsIgnoreCase("AppendMode") || m.equals("a")) {
+      return Mode.APPEND;
+    }
+    if (m.equalsIgnoreCase("ReadWriteMode") || m.equals("r+")) {
+      return Mode.READ_WRITE;
+    }
+    throw new IoError("openFile", "", EINVAL, "unknown IOMode: " + mode, null);
+  }
+
+  /**
+   * Open a handle: text mode ({@code binary == false}), caller-chosen
+   * blocking flag. Never returns a half-open handle: a channel-open
+   * failure removes the table entry before throwing.
+   */
+  public static Handle open(String path, String mode, boolean binary, boolean blocking)
+      throws IoError {
+    return open(path, parseMode(mode), binary, blocking);
+  }
+
+  /** Open a handle with a parsed mode. */
+  public static Handle open(String path, Mode mode, boolean binary, boolean blocking)
+      throws IoError {
+    String clean = checkedPath(path, "openFile");
+    if (mode == null) {
+      throw new IoError("openFile", clean, EINVAL, "null IOMode", null);
+    }
+    int id = NEXT_ID.getAndIncrement();
+    if (id <= 0) {
+      throw new IoError("openFile", clean, EINVAL, "handle table exhausted", null);
+    }
+    FileChannel channel;
+    try {
+      channel = FileChannel.open(Path.of(clean), openOptions(mode));
+    } catch (IoError e) {
+      throw e;
+    } catch (NoSuchFileException e) {
+      throw new IoError("openFile", clean, ENOENT, "does not exist", e);
+    } catch (AccessDeniedException e) {
+      throw new IoError("openFile", clean, EACCES, "permission denied", e);
+    } catch (FileAlreadyExistsException e) {
+      throw new IoError("openFile", clean, EEXIST, "file already exists", e);
+    } catch (NotDirectoryException e) {
+      throw new IoError("openFile", clean, ENOTDIR, "not a directory", e);
+    } catch (IOException e) {
+      throw new IoError("openFile", clean, errnoFor(e), e.getMessage(), e);
+    } catch (RuntimeException e) {
+      throw new IoError("openFile", clean, errnoFor(e), e.getMessage(), e);
+    }
+    Entry entry = new Entry(channel, clean, mode, binary, blocking);
+    HANDLES.put(id, entry);
+    return new Handle(id, clean, mode, binary);
+  }
+
+  /**
+   * Idempotent close: closing an already-closed or unknown handle is a
+   * silent no-op (bracket cleanup must never fail). A genuine channel
+   * failure throws {@link IoError}.
+   */
+  public static void close(Handle handle) throws IoError {
+    if (handle == null) {
+      throw new IoError("hClose", "", EINVAL, "null handle", null);
+    }
+    Entry entry = HANDLES.remove(handle.id);
+    if (entry == null) {
+      return;
+    }
+    entry.closed = true;
+    try {
+      entry.channel.close();
+    } catch (IOException e) {
+      throw new IoError("hClose", entry.path, errnoFor(e), e.getMessage(), e);
+    } catch (RuntimeException e) {
+      throw new IoError("hClose", entry.path, errnoFor(e), e.getMessage(), e);
+    }
+  }
+
+  /** Flush buffered output; fails closed with {@link IoError} on a closed handle. */
+  public static void flush(Handle handle) throws IoError {
+    Entry entry = liveEntry(handle, "hFlush");
+    try {
+      entry.channel.force(false);
+    } catch (IOException e) {
+      throw new IoError("hFlush", entry.path, errnoFor(e), e.getMessage(), e);
+    } catch (RuntimeException e) {
+      throw new IoError("hFlush", entry.path, errnoFor(e), e.getMessage(), e);
+    }
+  }
+
+  /** Read bytes from the current position to end-of-file. */
+  public static byte[] readAll(Handle handle) throws IoError {
+    Entry entry = liveEntry(handle, "hGetContents");
+    if (entry.mode == Mode.WRITE || entry.mode == Mode.APPEND) {
+      throw new IoError("hGetContents", entry.path, EBADF, "handle is not readable", null);
+    }
+    try {
+      long size = entry.channel.size();
+      long position = entry.channel.position();
+      long remaining = Math.max(0L, size - position);
+      if (remaining > Integer.MAX_VALUE) {
+        throw new IoError("hGetContents", entry.path, EINVAL, "file too large", null);
+      }
+      ByteBuffer buffer = ByteBuffer.allocate((int) remaining);
+      while (buffer.hasRemaining()) {
+        int n = entry.channel.read(buffer);
+        if (n < 0) {
+          break;
+        }
+      }
+      buffer.flip();
+      byte[] out = new byte[buffer.remaining()];
+      buffer.get(out);
+      return out;
+    } catch (IoError e) {
+      throw e;
+    } catch (IOException e) {
+      throw new IoError("hGetContents", entry.path, errnoFor(e), e.getMessage(), e);
+    } catch (RuntimeException e) {
+      throw new IoError("hGetContents", entry.path, errnoFor(e), e.getMessage(), e);
+    }
+  }
+
+  /** Read the whole file and apply the handle's newline translation. */
+  public static String readAllText(Handle handle) throws IoError {
+    Entry entry = liveEntry(handle, "hGetContents");
+    byte[] raw = readAll(handle);
+    return translateForRead(new String(raw, StandardCharsets.UTF_8), entry.binary);
+  }
+
+  /** Write bytes at the current position. */
+  public static void writeAll(Handle handle, byte[] bytes) throws IoError {
+    Entry entry = liveEntry(handle, "hPutStr");
+    if (entry.mode == Mode.READ) {
+      throw new IoError("hPutStr", entry.path, EBADF, "handle is not writable", null);
+    }
+    if (bytes == null) {
+      throw new IoError("hPutStr", entry.path, EINVAL, "null bytes", null);
+    }
+    try {
+      ByteBuffer buffer = ByteBuffer.wrap(bytes);
+      while (buffer.hasRemaining()) {
+        entry.channel.write(buffer);
+      }
+    } catch (IOException e) {
+      throw new IoError("hPutStr", entry.path, errnoFor(e), e.getMessage(), e);
+    } catch (RuntimeException e) {
+      throw new IoError("hPutStr", entry.path, errnoFor(e), e.getMessage(), e);
+    }
+  }
+
+  /** Write text applying the handle's newline translation. */
+  public static void writeAllText(Handle handle, String text) throws IoError {
+    Entry entry = liveEntry(handle, "hPutStr");
+    if (text == null) {
+      throw new IoError("hPutStr", entry.path, EINVAL, "null text", null);
+    }
+    writeAll(handle, translateForWrite(text, entry.binary).getBytes(StandardCharsets.UTF_8));
+  }
+
+  /** Set the handle's declared blocking flag (recorded intent; see class note). */
+  public static void setBlocking(Handle handle, boolean blocking) throws IoError {
+    Entry entry = liveEntry(handle, "hSetBuffering");
+    entry.blocking = blocking;
+  }
+
+  /** Query the handle's declared blocking flag. */
+  public static boolean isBlocking(Handle handle) throws IoError {
+    return liveEntry(handle, "hGetBuffering").blocking;
+  }
+
+  /**
+   * Read-side newline translation: binary handles pass text through
+   * unchanged; text handles map {@code CRLF} and lone {@code CR} to
+   * {@code LF} (universal newlines).
+   */
+  public static String translateForRead(String text, boolean binary) {
+    if (binary || text == null || text.isEmpty()) {
+      return text;
+    }
+    StringBuilder out = new StringBuilder(text.length());
+    int i = 0;
+    while (i < text.length()) {
+      char c = text.charAt(i);
+      if (c == '\r') {
+        out.append('\n');
+        if (i + 1 < text.length() && text.charAt(i + 1) == '\n') {
+          i += 2;
+        } else {
+          i += 1;
+        }
+      } else {
+        out.append(c);
+        i += 1;
+      }
+    }
+    return out.toString();
+  }
+
+  /**
+   * Write-side newline translation: binary handles pass text through
+   * unchanged; text handles map {@code LF} (and pre-existing {@code CRLF},
+   * without doubling) to {@code CRLF}.
+   */
+  public static String translateForWrite(String text, boolean binary) {
+    if (binary || text == null || text.isEmpty()) {
+      return text;
+    }
+    StringBuilder out = new StringBuilder(text.length() + 8);
+    int i = 0;
+    while (i < text.length()) {
+      char c = text.charAt(i);
+      if (c == '\r' && i + 1 < text.length() && text.charAt(i + 1) == '\n') {
+        out.append("\r\n");
+        i += 2;
+      } else if (c == '\n') {
+        out.append("\r\n");
+        i += 1;
+      } else if (c == '\r') {
+        out.append("\r\n");
+        i += 1;
+      } else {
+        out.append(c);
+        i += 1;
+      }
+    }
+    return out.toString();
+  }
+
+  /**
+   * Bracket: open (text mode), run {@code use}, close exactly once. An
+   * open failure never runs {@code use}. A {@code use} failure still
+   * closes; a close failure there is suppressed onto the primary. A
+   * close failure after a successful {@code use} is thrown.
+   */
+  public static <T> T withFile(String path, String mode, HandleUse<T> use) throws Exception {
+    return bracket(path, parseMode(mode), false, false, "withFile", use);
+  }
+
+  /** Bracket with binary (untranslated) handles. */
+  public static <T> T withBinaryFile(String path, String mode, HandleUse<T> use)
+      throws Exception {
+    return bracket(path, parseMode(mode), true, false, "withBinaryFile", use);
+  }
+
+  /** Bracket with the blocking flag set (the {@code withFileBlocking} route). */
+  public static <T> T withFileBlocking(String path, String mode, HandleUse<T> use)
+      throws Exception {
+    return bracket(path, parseMode(mode), false, true, "withFileBlocking", use);
+  }
+
+  /** Bracket with explicit binary/blocking flags (shared implementation). */
+  public static <T> T withFileEx(
+      String path, String mode, boolean binary, boolean blocking, HandleUse<T> use)
+      throws Exception {
+    return bracket(path, parseMode(mode), binary, blocking, "withFile", use);
+  }
+
+  private static <T> T bracket(
+      String path, Mode mode, boolean binary, boolean blocking, String operation,
+      HandleUse<T> use)
+      throws Exception {
+    if (use == null) {
+      throw new IoError(operation, path == null ? "" : path, EINVAL, "null use action", null);
+    }
+    Handle handle = open(path, mode, binary, blocking);
+    Throwable primary = null;
+    try {
+      return use.apply(handle);
+    } catch (Throwable t) {
+      primary = t;
+      throw t;
+    } finally {
+      try {
+        close(handle);
+      } catch (IoError closeFailure) {
+        if (primary != null) {
+          primary.addSuppressed(closeFailure);
+        } else {
+          throw closeFailure;
+        }
+      }
+    }
+  }
+
+  /** Map a failure to its POSIX errno for the structured report. */
+  public static int errnoFor(Throwable failure) {
+    if (failure instanceof NoSuchFileException) {
+      return ENOENT;
+    }
+    if (failure instanceof AccessDeniedException) {
+      return EACCES;
+    }
+    if (failure instanceof FileAlreadyExistsException) {
+      return EEXIST;
+    }
+    if (failure instanceof NotDirectoryException) {
+      return ENOTDIR;
+    }
+    if (failure instanceof java.nio.file.FileSystemException e) {
+      String reason = e.getReason();
+      if (reason != null) {
+        if (reason.contains("Is a directory")) {
+          return EISDIR;
+        }
+        if (reason.contains("No space left")) {
+          return ENOSPC;
+        }
+        if (reason.contains("Broken pipe")) {
+          return EPIPE;
+        }
+      }
+      return EIO;
+    }
+    if (failure instanceof java.io.FileNotFoundException) {
+      return ENOENT;
+    }
+    if (failure instanceof IOException) {
+      return EIO;
+    }
+    if (failure instanceof SecurityException) {
+      return EACCES;
+    }
+    if (failure instanceof IllegalArgumentException) {
+      return EINVAL;
+    }
+    return EIO;
+  }
+
+  /** Live table entry or a structured EBADF (never null, never NPE). */
+  private static Entry liveEntry(Handle handle, String operation) throws IoError {
+    if (handle == null) {
+      throw new IoError(operation, "", EINVAL, "null handle", null);
+    }
+    Entry entry = HANDLES.get(handle.id);
+    if (entry == null || entry.closed) {
+      throw new IoError(operation, handle.path, EBADF, "handle is closed", null);
+    }
+    return entry;
+  }
+
+  private static String checkedPath(String path, String operation) throws IoError {
+    if (path == null || path.isEmpty()) {
+      throw new IoError(operation, path == null ? "" : path, EINVAL, "empty path", null);
+    }
+    if (path.indexOf('\0') >= 0) {
+      throw new IoError(operation, path, EINVAL, "path contains NUL", null);
+    }
+    return path;
+  }
+
+  private static OpenOption[] openOptions(Mode mode) throws IoError {
+    List<OpenOption> options = new ArrayList<>(4);
+    switch (mode) {
+      case READ -> options.add(StandardOpenOption.READ);
+      case WRITE -> {
+        options.add(StandardOpenOption.WRITE);
+        options.add(StandardOpenOption.CREATE);
+        options.add(StandardOpenOption.TRUNCATE_EXISTING);
+      }
+      case APPEND -> {
+        options.add(StandardOpenOption.WRITE);
+        options.add(StandardOpenOption.CREATE);
+        options.add(StandardOpenOption.APPEND);
+      }
+      case READ_WRITE -> {
+        options.add(StandardOpenOption.READ);
+        options.add(StandardOpenOption.WRITE);
+        options.add(StandardOpenOption.CREATE);
+      }
+      default -> throw new IoError("openFile", "", EINVAL, "unknown IOMode", null);
+    }
+    return options.toArray(new OpenOption[0]);
+  }
+
+  /** Test-only: drop every open entry (channels are closed best-effort). */
+  public static void resetForTests() {
+    for (Integer id : List.copyOf(HANDLES.keySet())) {
+      Entry entry = HANDLES.remove(id);
+      if (entry != null) {
+        entry.closed = true;
+        try {
+          entry.channel.close();
+        } catch (IOException | RuntimeException ignored) {
+          // Best-effort test reset: never throws.
+        }
+      }
+    }
+  }
+
+  /** Test-only: number of currently open handles. */
+  public static int openHandleCountForTests() {
+    return HANDLES.size();
+  }
+}
