@@ -785,13 +785,21 @@ _DIAGNOSTIC_TOGGLES = (
 # ``rep-poly`` compile_fail goldens), ``-fprint-equality-relations``
 # (two ``partial-sigs`` goldens) and the negative polarity
 # ``-fno-print-explicit-kinds`` (a ``dependent`` compile_fail
-# golden).
+# golden). The w257 drain evidenced one further ordinary
+# ``flagSpec`` spelling the same way (``Session.hs``: ``flagSpec
+# "print-unicode-syntax"`` the pinned frontend validates loudly):
+# ``-fprint-unicode-syntax`` (``typecheck`` / ``polykinds`` unicode
+# goldens render with unicode syntax). Exact spelling only: the
+# unevidenced reverse polarity (``-fno-print-unicode-syntax``) and
+# every ``=``-payload shape stay refused -- no polarity or namespace
+# escape.
 _PRINT_TOGGLES = (
     "-fprint-explicit-foralls", "-fprint-explicit-kinds",
     "-fprint-explicit-runtime-reps", "-fprint-expanded-synonyms",
     "-fprint-typechecker-elaboration",
     "-fprint-explicit-coercions", "-fprint-equality-relations",
     "-fno-print-explicit-kinds",
+    "-fprint-unicode-syntax",
 )
 
 # Exact lint spellings evidenced by live upstream ``all.T`` rows:
