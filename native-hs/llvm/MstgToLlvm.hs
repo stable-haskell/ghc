@@ -62,6 +62,12 @@ module MstgToLlvm
   , strategyEncodable
   , resolveRoots
   , auditTier3
+  , ByteArrayPrimop (..)
+  , byteArrayPrimopByName
+  , isMutableByteArrayPrimop
+  , validateByteArraySize
+  , validateShiftAmount
+  , auditShiftAndIntWidths
   ) where
 
 import LlvmBitcodeAst
@@ -611,3 +617,135 @@ auditTier3 site cc foreigns inst = case inst of
     foreignProtoMismatch callee r ps = case lookupForeign callee of
       Just f -> fcRet f /= r || fcParams f /= ps
       Nothing -> False
+
+-- Note [W267-07 ByteArray and Shift Validation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The @ByteArray#@ lane (See Note [ByteArray Buffers] in
+-- @MstgToLlvmBitcode@) lowers @newByteArray#@ to a zeroed heap buffer
+-- carrying its exact byte count, @writeInt8Array#@ to an @i8@ store
+-- and @indexInt8Array#@ to an @i8@ load plus sign extension; boxed
+-- multi-constructor ADTs (@Either@, lists) ride the ordinary tagged
+-- object layout. This module pins the fail-closed policy layer for
+-- that shape: 'byteArrayPrimopByName' is total (unknown spellings are
+-- 'Nothing', never a silent default), mutable primops are exactly
+-- the ones taking a @MutableByteArray#@, a requested byte-array size
+-- must be non-negative when statically known, and -- the writer-side
+-- half, 'auditShiftAndIntWidths' -- a constant shift amount must lie
+-- in @[0, width)@ and every integer type width in the module must
+-- lie in @[1, 16777216]@ (the writer's 'TyInt' bound). LLVM itself
+-- verifies an overshift as poison, so without this audit corrupt
+-- bitcode with a meaningless shift or a bogus type id would encode
+-- cleanly and only fail (or silently mis-execute) downstream;
+-- 'LlvmBitcodeWriter.encodeModule' runs the audit before emitting
+-- any bytes.
+
+-- | The @ByteArray#@ primops this lane lowers (See Note
+-- [W267-07 ByteArray and Shift Validation]).
+data ByteArrayPrimop
+  = BaNew
+  | BaWriteInt8
+  | BaIndexInt8
+  | BaFreeze
+  | BaSizeOf
+  | BaGetSizeOfMutable
+  deriving (Eq, Ord, Enum, Bounded, Show)
+
+-- | Classify a primop spelling; 'Nothing' for any other primop.
+byteArrayPrimopByName :: String -> Maybe ByteArrayPrimop
+byteArrayPrimopByName "newByteArray#" = Just BaNew
+byteArrayPrimopByName "writeInt8Array#" = Just BaWriteInt8
+byteArrayPrimopByName "indexInt8Array#" = Just BaIndexInt8
+byteArrayPrimopByName "unsafeFreezeByteArray#" = Just BaFreeze
+byteArrayPrimopByName "sizeofByteArray#" = Just BaSizeOf
+byteArrayPrimopByName "getSizeofMutableByteArray#" = Just BaGetSizeOfMutable
+byteArrayPrimopByName _ = Nothing
+
+-- | Whether the primop mutates a @MutableByteArray#@.
+isMutableByteArrayPrimop :: ByteArrayPrimop -> Bool
+isMutableByteArrayPrimop BaNew = True
+isMutableByteArrayPrimop BaWriteInt8 = True
+isMutableByteArrayPrimop BaFreeze = True
+isMutableByteArrayPrimop BaIndexInt8 = False
+isMutableByteArrayPrimop BaSizeOf = False
+isMutableByteArrayPrimop BaGetSizeOfMutable = False
+
+-- | A statically known @newByteArray#@ byte count must be
+-- non-negative; negative sizes refuse instead of truncating to a
+-- huge allocation request.
+validateByteArraySize :: Integer -> Either String ()
+validateByteArraySize n
+  | n >= 0 = Right ()
+  | otherwise = Left ("MstgToLlvm: newByteArray# negative size: " ++ show n)
+
+-- | A constant shift amount must lie in @[0, width)@ for an
+-- integer type of the given width, and the width itself must be a
+-- valid integer width (See Note [W267-07 ByteArray and Shift
+-- Validation]).
+validateShiftAmount :: Int -> Integer -> Either String ()
+validateShiftAmount width amount
+  | width < 1 || width > 16777216 =
+      Left ("MstgToLlvm: shift on invalid integer width: " ++ show width)
+  | amount < 0 || amount >= toInteger width =
+      Left ("MstgToLlvm: shift amount out of range: " ++ show amount
+        ++ " for i" ++ show width)
+  | otherwise = Right ()
+
+-- | Fail-closed audit over a whole module: every integer type width
+-- in global, alias and function signatures must be in
+-- @[1, 16777216]@, every pointer address space must be
+-- non-negative, and every constant shift (@shl@\/@lshr@\/@ashr@ with
+-- a literal amount) must satisfy 'validateShiftAmount'. 'Nothing'
+-- when the module is clean.
+auditShiftAndIntWidths :: LlvmModule -> Maybe String
+auditShiftAndIntWidths m =
+  firstJust [ auditType (globType g) | g <- modGlobals m ]
+  `orElse` firstJust [ auditType (aliasType a) | a <- modAliases m ]
+  `orElse` firstJust (concatMap auditFunc (modFuncs m))
+  where
+    orElse (Just e) _ = Just e
+    orElse Nothing other = other
+    firstJust [] = Nothing
+    firstJust (Just e : _) = Just e
+    firstJust (Nothing : rest) = firstJust rest
+    auditType :: LlvmType -> Maybe String
+    auditType t = case t of
+      TyInt n
+        | n >= 1 && n <= 16777216 -> Nothing
+        | otherwise -> Just ("MstgToLlvm: integer width out of range: " ++ show n)
+      TyPtrAddr a
+        | a >= 0 -> Nothing
+        | otherwise -> Just ("MstgToLlvm: negative pointer address space: " ++ show a)
+      TyArray _ e -> auditType e
+      TyVector _ e -> auditType e
+      TyStruct _ es -> firstJust (map auditType es)
+      TyFun r ps _ -> firstJust (auditType r : map auditType ps)
+      TyVoid -> Nothing
+      TyFloat -> Nothing
+      TyDouble -> Nothing
+      TyPtr -> Nothing
+      TyLabel -> Nothing
+      TyMetadata -> Nothing
+    auditFunc :: LlvmFunc -> [Maybe String]
+    auditFunc f = auditType (funRetType f)
+      : [ auditType t | (t, _) <- funParams f ]
+      ++ [ auditInst f inst
+         | blk <- maybe [] id (funBody f)
+         , inst <- blockInsts blk
+         ]
+    auditInst :: LlvmFunc -> LlvmInst -> Maybe String
+    auditInst _ inst = case inst of
+      IBinop op _ (TyInt w) _ amount
+        | isShiftOp op -> case amount of
+            ValConst (ConstInt _ n) ->
+              either Just (\() -> Nothing) (validateShiftAmount w n)
+            ValConstTy _ (ConstInt _ n) ->
+              either Just (\() -> Nothing) (validateShiftAmount w n)
+            _ -> Nothing
+        | otherwise -> Nothing
+      IBinop _ _ ty _ _ -> auditType ty
+      _ -> Nothing
+    isShiftOp :: Binop -> Bool
+    isShiftOp BShl = True
+    isShiftOp BLShr = True
+    isShiftOp BAShr = True
+    isShiftOp _ = False

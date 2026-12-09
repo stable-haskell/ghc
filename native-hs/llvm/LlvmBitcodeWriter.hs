@@ -28,6 +28,7 @@ module LlvmBitcodeWriter
 
 import Bitstream
 import LlvmBitcodeAst
+import MstgToLlvm (auditShiftAndIntWidths)
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
@@ -2503,10 +2504,22 @@ checkCallArity m = goFuncs (modFuncs m)
                  ++ ": " ++ show ty)
     checkInst _ _ = ()
 
+-- | Note [W267-07 Writer Shift and Type Audit]: refuse, at encode
+-- time, a module whose integer type widths are out of range, whose
+-- pointer address spaces are negative, or whose constant shift
+-- amounts fall outside @[0, width)@ (See Note [W267-07 ByteArray
+-- and Shift Validation] in 'MstgToLlvm'). LLVM verifies an
+-- overshift as poison, so this audit is the only fail-closed gate
+-- between a corrupt in-memory module and silently-poisoned bitcode.
+checkModuleAudit :: LlvmModule -> ()
+checkModuleAudit m = case auditShiftAndIntWidths m of
+  Just e -> werr e
+  Nothing -> ()
+
 -- | Encode a module to LLVM bitcode bytes. Deterministic: the same
 -- 'LlvmModule' always yields byte-identical output.
 encodeModule :: LlvmModule -> ByteString
-encodeModule m = checkCallArity m `seq` runBW $ do
+encodeModule m = checkModuleAudit m `seq` checkCallArity m `seq` runBW $ do
   emitMagic
   -- Identification block.
   enterBlock identBlock 2
