@@ -78,6 +78,7 @@ module JstgToCil
   , totalLast
   , lowerDocLenient
   , lowerBootAssembly
+  , lowerBootAssemblyWithEntry
   , refusalClass
   , sanitizeName
   , sanitizeNameB7
@@ -365,7 +366,25 @@ lowerDocLenient doc = do
 -- Phase-2B boot leg requires the refusal list to be empty.
 lowerBootAssembly :: String -> [Ast.AstDoc]
   -> Either String (CilAssembly, [(String, String)])
-lowerBootAssembly asmName docs = do
+lowerBootAssembly asmName docs = lowerBootAssemblyEntry Nothing asmName docs
+
+-- | Lower a multi-document boot assembly into an explicitly named
+-- assembly with a runnable entry point: a public static
+-- @Main(string[])@ on a dedicated @<asmName>.Entry@ type that invokes
+-- the linked entry closure in its home code class (see Note [Boot
+-- Assembly Entry]). Canonical multi-module Tier-2 programs (helper
+-- modules plus @Main@) need this: the entry-less assembly stays the
+-- default for every other caller.
+lowerBootAssemblyWithEntry :: String -> String -> [Ast.AstDoc]
+  -> Either String (CilAssembly, [(String, String)])
+lowerBootAssemblyWithEntry entry asmName docs =
+  lowerBootAssemblyEntry (Just entry) asmName docs
+
+-- | Entry-optional worker behind 'lowerBootAssembly' and
+-- 'lowerBootAssemblyWithEntry'.
+lowerBootAssemblyEntry :: Maybe String -> String -> [Ast.AstDoc]
+  -> Either String (CilAssembly, [(String, String)])
+lowerBootAssemblyEntry ment asmName docs = do
   when (null asmName) (Left "lowerDoc: empty assembly name")
   let sorted = sortOn (\d -> (Ast.astUnit d, Ast.astModule d)) docs
   checkDistinct "duplicate boot module: "
@@ -428,8 +447,11 @@ lowerBootAssembly asmName docs = do
       homes = sortOn (\r -> (ctrNamespace r, ctrName r))
         (Map.keys byHome)
       codeDefs = [codeDef home (byHome Map.! home) | home <- homes]
+  (entryDefs, entryPoint) <-
+    bootEntryDef ment asmName plans homeOf refusals homeMeta
   Right (CilAssembly asmName version0000
-    (Rts.rtsTypeDefs ++ (papHostDef : codeDefs)) Nothing, refusals)
+    (Rts.rtsTypeDefs ++ (papHostDef : codeDefs) ++ entryDefs)
+    entryPoint, refusals)
   where
     stubsForDoc :: CilTypeRef -> Ast.AstDoc -> [CilMethod]
     stubsForDoc home d =
@@ -483,6 +505,71 @@ lowerBootAssembly asmName docs = do
           Just v2
             | v2 == v -> Right acc
             | otherwise -> Left (prefix ++ show k)
+
+-- Note [Boot Assembly Entry]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'lowerBootAssemblyEntry' with no entry name preserves the legacy
+-- entry-less boot assembly byte-for-byte (no extra type, 'Nothing'
+-- entry point). With an entry name, the worker resolves the entry
+-- binding across the joint plan list exactly like 'canonEntryMethod'
+-- (missing or ambiguous refuses closed, preferring a @:Main@
+-- binder), then refuses when that binding itself was lowered to a
+-- link stub: running the entry against a stub body would silently
+-- execute the type default. Otherwise it emits a dedicated
+-- @<asmName>.Entry@ type carrying a public static @Main(string[])@
+-- that pushes entry-parameter defaults and invokes the entry closure
+-- in its home code class. The dedicated type keeps home classes
+-- untouched, so an entry never collides with a same-named user
+-- method; a module code class already claiming @<asmName>.Entry@
+-- refuses closed instead of shadowing it.
+--
+-- | Synthesize the runnable entry type for a multi-document boot
+-- assembly (see Note [Boot Assembly Entry]): the entry-less case
+-- contributes no types and no entry point.
+bootEntryDef :: Maybe String -> String -> [BindingPlan]
+  -> Map.Map String CilTypeRef -> [(String, String)]
+  -> Map.Map CilTypeRef (String, String, [CilMethod])
+  -> Either String ([CilTypeDef], Maybe CilEntryPoint)
+bootEntryDef Nothing _ _ _ _ _ = Right ([], Nothing)
+bootEntryDef (Just entry) asmName plans homeOf refusals homeMeta = do
+  plan <- case [p | p <- plans, bpName p == entry] of
+    [] -> Left ("canonical entry not found: " ++ entry)
+    [p] -> Right p
+    cands -> case [p | p <- cands, bootBinderModule p == Just ":Main"] of
+      [p] -> Right p
+      _ -> Left ("canonical entry ambiguous: " ++ entry)
+  case lookup entry refusals of
+    Just why -> Left ("boot entry refused: " ++ entry ++ ": " ++ why)
+    Nothing -> return ()
+  home <- case Map.lookup (planKey plan) homeOf of
+    Just h -> Right h
+    Nothing -> Left ("internal: no home class for " ++ planKey plan)
+  when (any (\ (ns, nm, _) -> ns == asmName && nm == bootEntryType)
+    (Map.elems homeMeta))
+    (Left "boot entry collides with a module code class: Entry")
+  let params = bpParams plan
+      ret = bpRet plan
+      site = CallSite home (bpEmit plan) False [] ret (map snd params)
+      callBody = concatMap defaultFor (map snd params) ++ [ICall site]
+      tailPop = if ret == TVoid then [] else [IPop]
+      mainMeth = CilMethod "Main" TVoid [("args", TSzArray TString)]
+        True True False True [] Nothing (callBody ++ tailPop ++ [IRet])
+        Nothing False
+      entryDef = CilTypeDef
+        { tdNamespace = asmName
+        , tdName = bootEntryType
+        , tdPublic = True
+        , tdSealed = True
+        , tdAbstract = False
+        , tdExtends = sysObject
+        , tdFields = []
+        , tdMethods = [mainMeth]
+        }
+  return ([entryDef], Just (CilEntryPoint asmName bootEntryType "Main"))
+  where
+    bootEntryType = "Entry"
+    bootBinderModule p = case bpBind p of
+      Ast.AstBind binder _ -> Ast.identModule (Ast.binderIdent binder)
 
 -- | Drop duplicate method names (first wins): real methods precede
 -- stubs, and external stubs are deduplicated by name.
