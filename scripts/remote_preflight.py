@@ -369,15 +369,22 @@ _DARWIN_JOB_MARKERS = ("darwin", "aarch64-darwin", "macos", "mac-pool",
                        "any-mac")
 
 
+def _is_native_oracle_bootstrap_job(job: dict) -> bool:
+    """True when the job builds/bootstraps the native oracle itself."""
+    cmd = str(job.get("cmd", "")).lower()
+    return (".#native-ghc" in cmd) or ("bootstrap-native-oracle" in cmd)
+
+
 def host_satisfies_job(caps: dict, job: dict | None) -> tuple[bool, list[str]]:
     """Check probed capabilities against a job's inferred requirements.
 
     ``pixel`` jobs require the pinned GHC 9.14, the frontend, and a validated
     boot snapshot (plus Graal when ``graal`` appears); jobs mentioning
-    ``native`` require the native oracle; ``temurin`` jobs require Temurin.
-    A job naming an OS family (label or host affinity) refuses a host of
-    the other family (See Note [x86_64-linux-9 OS-family routing]).
-    Returns ``(ok, missing)`` where ``missing`` names the unmet keys.
+    ``native`` require the native oracle unless the job itself bootstraps
+    ``.#native-ghc`` (e.g. ``job-1705`` on ``x86_64-linux-9``); ``temurin``
+    jobs require Temurin. A job naming an OS family (label or host affinity)
+    refuses a host of the other family (See Note [x86_64-linux-9 OS-family
+    routing]). Returns ``(ok, missing)`` where ``missing`` names the unmet keys.
     """
     if not isinstance(caps, dict) or not caps.get("reachable"):
         return False, ["unreachable"]
@@ -397,7 +404,8 @@ def host_satisfies_job(caps: dict, job: dict | None) -> tuple[bool, list[str]]:
             missing.append("has_graal")
         if "temurin" in text and not caps.get("has_temurin"):
             missing.append("has_temurin")
-    if "native" in text and not caps.get("has_native_oracle"):
+    if ("native" in text and not _is_native_oracle_bootstrap_job(job)
+            and not caps.get("has_native_oracle")):
         missing.append("has_native_oracle")
     os_arch = str(caps.get("os_arch") or "").lower()
     if os_arch:

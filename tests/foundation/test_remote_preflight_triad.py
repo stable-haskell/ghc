@@ -333,6 +333,18 @@ class Layer2SatisfiesJobTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(missing, ["has_native_oracle"])
 
+    def test_positive_oracle_bootstrap_exempt_from_native_oracle(self) -> None:
+        """job-1705 regression: nix build .#native-ghc produces the oracle itself."""
+        ok, missing = rp.host_satisfies_job(
+            _caps(has_native_oracle=False, os_arch="x86_64-linux"),
+            {
+                "label": "linux9-p0-goal0037-build-native914-perf-flagships",
+                "cmd": "cd /build/jvm-ghc-linux9-clean && nix build -L .#native-ghc -o /build/linux9-native-ghc",
+            },
+        )
+        self.assertTrue(ok, f"unexpected missing={missing}")
+        self.assertEqual(missing, [])
+
     def test_positive_non_pixel_job_needs_no_toolchain(self) -> None:
         ok, _ = rp.host_satisfies_job(
             _caps(has_ghc_914=False, has_frontend=False, boot_snap=None),

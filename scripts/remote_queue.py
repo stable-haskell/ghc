@@ -1486,6 +1486,14 @@ def detect_pixel_junit_completion(job: dict, rc: int,
             "reason": reason}
 
 
+def _record_job_refusal(job: dict, reason: str) -> None:
+    """Attach the latest refusal reason to *job* in memory (written on revert)."""
+    try:
+        job["_last_refusal_reason"] = str(reason)
+    except Exception:
+        pass
+
+
 def _launch(state_file: str, job: dict, host: str, repo: Path = REPO,
             min_free_disk_gb: float | None = None,
             caps_probe_fn=None, lock_ssh_fn=None) -> bool:
@@ -1494,9 +1502,11 @@ def _launch(state_file: str, job: dict, host: str, repo: Path = REPO,
     disk_ok, avail_gb = _check_remote_disk_gb(host, min_gb, repo=repo)
     if not disk_ok:
         avail_s = f"{avail_gb:.1f} GiB" if avail_gb is not None else "unknown"
+        reason = f"low disk ({avail_s} free < {min_gb:.1f} GiB min)"
+        _record_job_refusal(job, reason)
         sys.stderr.write(
             f"remote_queue: refusing dispatch of {job.get('id')} to {host}: "
-            f"low disk ({avail_s} free < {min_gb:.1f} GiB min)\n")
+            f"{reason}\n")
         return False
     # Note [Layer 2 preflight (Speed S4)]: capability check plus the stale
     # .git/index.lock guard (job-1460) via scripts/remote_preflight.py. A
@@ -1508,19 +1518,22 @@ def _launch(state_file: str, job: dict, host: str, repo: Path = REPO,
             probe = caps_probe_fn or _preflight.probe_host_capabilities
             caps = probe(host)
         except Exception as exc:
+            reason = f"capability probe failed ({exc})"
+            _record_job_refusal(job, reason)
             sys.stderr.write(
                 f"remote_queue: refusing dispatch of {job.get('id')} to "
-                f"{host}: capability probe failed ({exc})\n")
+                f"{host}: {reason}\n")
             return False
         try:
             capable, missing = _preflight.host_satisfies_job(caps, job)
         except Exception:
             capable, missing = False, ["capability check error"]
         if not capable:
+            reason = f"host lacks job capabilities ({', '.join(missing)})"
+            _record_job_refusal(job, reason)
             sys.stderr.write(
                 f"remote_queue: refusing dispatch of {job.get('id')} to "
-                f"{host}: host lacks job capabilities "
-                f"({', '.join(missing)})\n")
+                f"{host}: {reason}\n")
             return False
         try:
             needs_lock_guard = bool(isinstance(caps, dict)
@@ -1533,15 +1546,18 @@ def _launch(state_file: str, job: dict, host: str, repo: Path = REPO,
                 cleared = _preflight.clear_stale_index_lock(
                     host, caps.get("repo_dir"), ssh_fn=lock_ssh_fn)
             except Exception as exc:
+                reason = f"index.lock guard failed ({exc})"
+                _record_job_refusal(job, reason)
                 sys.stderr.write(
                     f"remote_queue: refusing dispatch of {job.get('id')} "
-                    f"to {host}: index.lock guard failed ({exc})\n")
+                    f"to {host}: {reason}\n")
                 return False
             if not cleared:
+                reason = "live git holds .git/index.lock; leaving queued"
+                _record_job_refusal(job, reason)
                 sys.stderr.write(
                     f"remote_queue: refusing dispatch of {job.get('id')} "
-                    f"to {host}: live git holds .git/index.lock; "
-                    f"leaving queued\n")
+                    f"to {host}: {reason}\n")
                 return False
     script = repo / "scripts" / "remote_ssh.sh"
     remote_log = str(job.get("remote_log") or "")
@@ -1550,9 +1566,12 @@ def _launch(state_file: str, job: dict, host: str, repo: Path = REPO,
         proc = subprocess.run(
             [str(script), "--bg", remote_log, host, wrapped],
             cwd=str(repo), capture_output=True, text=True, timeout=120)
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        _record_job_refusal(job, f"remote_ssh --bg error: {exc}")
         return False
     if proc.returncode != 0:
+        _record_job_refusal(
+            job, f"remote_ssh --bg exited {proc.returncode}")
         return False
     # Lightweight detached local supervisor: polls the remote log for the
     # DONE trailer, then records complete + wakes the coordinator once.
@@ -1647,9 +1666,11 @@ def dispatch_once(hosts: list[dict] | None = None,
                 pick["status"] = "running"
                 pick["assigned_host"] = host
                 pick["started_at"] = time.time()
+                pick.pop("last_refusal_reason", None)
+                pick.pop("last_refusal_at", None)
                 pick["remote_log"] = (
                     f"/tmp/jvm-ghc-events/builders/{pick.get('id')}.log")
-                to_launch.append((dict(pick), host))
+                to_launch.append((pick, host))
                 assignments.append({"id": pick.get("id"), "host": host,
                                     "dry_run": False})
                 busy.add(host)
@@ -1663,10 +1684,14 @@ def dispatch_once(hosts: list[dict] | None = None,
         for job, host in to_launch:
             try:
                 ok = bool(launch(str(path), job, host))
-            except Exception:
+            except Exception as exc:
+                _record_job_refusal(job, f"launch exception: {exc}")
                 ok = False
             if not ok:
-                # Launch failed: revert to queued so the job is not stuck.
+                reason = str(job.get("_last_refusal_reason")
+                             or "dispatch refused by preflight or SSH launch")
+                # Launch failed: revert to queued so the job is not stuck,
+                # and persist last_refusal_reason for cockpit/triage visibility.
                 try:
                     with _locked_state(path, exclusive=True) as guard:
                         st = guard.state
@@ -1676,6 +1701,8 @@ def dispatch_once(hosts: list[dict] | None = None,
                             hit["status"] = "queued"
                             hit["assigned_host"] = None
                             hit["started_at"] = None
+                            hit["last_refusal_reason"] = reason
+                            hit["last_refusal_at"] = time.time()
                         guard.commit(st)
                 except (OSError, _CorruptState):
                     pass
