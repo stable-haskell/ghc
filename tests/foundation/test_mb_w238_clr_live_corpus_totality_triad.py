@@ -76,15 +76,15 @@ skipped as unusable.
 
 from __future__ import annotations
 
-import glob as _glob
-import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _ghc_probe_util as _probe  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 CLR = ROOT / "native-hs" / "clr"
@@ -369,6 +369,16 @@ class MbW238Static(unittest.TestCase):
                     self.assertIn(marker, text,
                                   "total helper drift in " + name)
 
+    def test_crypto_gate_stays_empty(self) -> None:
+        """Positive: the owned slice links no crypto (shared gate empty)."""
+        self.assertEqual(_CRYPTO_EXTRA, [],
+                         "owned CLR slice must stay crypto-link-free")
+        self.assertEqual(
+            _probe.crypto_link_flags({"SHA256"}, "linux"),
+            ["-optl-lcrypto"])
+        self.assertEqual(
+            _probe.crypto_link_flags({"SHA256"}, "darwin"), [])
+
     def test_negative_static_refusal_markers(self) -> None:
         """Negative (static): refusal evidence never decreases per module."""
         for name, floor in REFUSAL_MIN.items():
@@ -386,149 +396,29 @@ def _code_lines_text(text: str) -> list[str]:
     ]
 
 
-def _safe_is_file(path: Path) -> bool:
-    """``is_file`` that fails closed on unreadable parents."""
-    try:
-        return path.is_file()
-    except OSError:
-        return False
-
-
-def _safe_exists(path: Path) -> bool:
-    """``exists`` that fails closed on unreadable parents."""
-    try:
-        return path.exists()
-    except OSError:
-        return False
-
-
-def _safe_glob(pattern: str) -> list[str]:
-    """``glob`` that fails closed on store-layout errors."""
-    try:
-        return sorted(_glob.glob(pattern))
-    except OSError:
-        return []
-
-
-def _all_ghc_binaries() -> list[str]:
-    """Every usable GHC on the box: env pins, PATH names, ghcup/nix fallbacks."""
-    cands: list[str] = []
-    for env in ("PINNED_GHC", "PINNED_GHC_984", "PINNED_GHC_914"):
-        pinned = os.environ.get(env)
-        try:
-            if pinned and _safe_exists(Path(pinned)):
-                cands.append(pinned)
-        except OSError:
-            continue
-    for name in ("ghc", "ghc-9.14.1", "ghc-9.14", "ghc-9.8.4"):
-        found = shutil.which(name)
-        if found:
-            cands.append(found)
-    home = Path.home() / ".ghcup" / "ghc"
-    for ver in ("9.14.1", "9.14.0", "9.8.4"):
-        probe = home / ver / "bin" / ("ghc-" + ver)
-        # .ghcup parents may be unreadable here; fail closed per candidate.
-        try:
-            if _safe_is_file(probe):
-                cands.append(str(probe))
-        except OSError:
-            continue
-    for pattern in ("/nix/store/*-ghc-9.8.4*/bin/ghc-*",
-                    "/nix/store/*-ghc-9.8.4*/bin/ghc",
-                    "/nix/store/*ghc-9.14*/bin/ghc-*",
-                    "/nix/store/*ghc-9.14*/bin/ghc"):
-        # /nix/store entries may be unreadable; each probe fails closed.
-        try:
-            hits = _safe_glob(pattern)
-        except OSError:
-            continue
-        for hit in hits:
-            try:
-                if _safe_is_file(Path(hit)):
-                    cands.append(hit)
-            except OSError:
-                continue
-    seen: list[str] = []
-    for cand in cands:
-        try:
-            real = str(Path(cand).resolve())
-        except OSError:
-            continue
-        if real not in seen:
-            seen.append(real)
-    return seen
-
-
-def _ghc_version(ghc: str) -> str:
-    try:
-        proc = subprocess.run([ghc, "--version"], capture_output=True,
-                              text=True, timeout=60)
-    except OSError:
-        return "unknown"
-    match = re.search(r"(\d+)\.(\d+)\.(\d+)", proc.stdout)
-    return match.group(0) if match else "unknown"
-
-
-_CANARY_SRC = ("{-# LANGUAGE CPP #-}\n"
-               "module Canary (canary) where\n"
-               "canary :: Int\n"
-               "canary = 1\n")
-
-# Toolchain-program repair for a GHC whose bundled ``gcc`` lookup is
-# broken in the current environment (ghcup bindists inside ``nix
-# develop``, where the C toolchain is ``cc``/``cpp`` wrappers and GHC
-# forwards ``-Werror`` to the preprocessor, turning the wrapper's
-# ``-L`` notices into hard errors). Warning set untouched: these
-# flags only select which preprocessor/compiler/assembler/linker
-# programs run, and ``-optP-Qunused-arguments`` only silences the
-# driver's unused-argument notices under the forwarded ``-Werror``.
-_PGM_REPAIR = ["-pgmP", "cpp -traditional", "-optP-Qunused-arguments",
-               "-pgmc", "cc", "-pgma", "cc", "-pgml", "cc"]
-
-_repair_cache: dict[str, list[str]] = {}
+# GHC discovery, dual-version resolution, toolchain repair, and the
+# Linux ``-optl-lcrypto`` gate are unified in ``_ghc_probe_util``
+# (Wave 254, Item 4): the aliases below keep this module's call
+# sites unchanged. This slice never closes over OS crypto, so the
+# shared gate stays provably empty here; live builds still route
+# through it so a future crypto import cannot lose its link flag.
+_safe_is_file = _probe.safe_isfile
+_safe_exists = _probe.safe_exists
+_safe_glob = _probe.safe_glob
+_all_ghc_binaries = _probe.all_ghc_binaries
+_ghc_version = _probe.ghc_version
+_PGM_REPAIR = _probe.PGM_REPAIR
 
 
 def _repair_flags_for(ghc: str) -> list[str]:
-    """Extra toolchain-program flags iff this GHC needs them here."""
-    if ghc in _repair_cache:
-        return _repair_cache[ghc]
-    workdir = Path(tempfile.mkdtemp(prefix="w238-ghc-canary-"))
-    src = workdir / "Canary.hs"
-    src.write_text(_CANARY_SRC, encoding="utf-8")
-    objdir = workdir / "obj"
-    objdir.mkdir(parents=True, exist_ok=True)
-    plain = [ghc, "--make", "-fno-code", "-v0", "-c", str(src),
-             "-outputdir", str(objdir)]
-    if subprocess.run(plain, cwd=str(ROOT), capture_output=True,
-                       text=True, timeout=180).returncode == 0:
-        _repair_cache[ghc] = []
-        return []
-    retry = [ghc, "--make", "-fno-code", "-v0", *_PGM_REPAIR,
-             "-c", str(src), "-outputdir", str(objdir)]
-    if subprocess.run(retry, cwd=str(ROOT), capture_output=True,
-                       text=True, timeout=180).returncode == 0:
-        _repair_cache[ghc] = list(_PGM_REPAIR)
-        return list(_PGM_REPAIR)
-    _repair_cache[ghc] = ["__unusable__"]
-    return ["__unusable__"]
+    return _probe.repair_flags_for(ghc, ROOT)
 
 
 def _usable_families() -> dict[str, tuple[str, list[str]]]:
-    """One working ``(binary, repair-flags)`` pair per GHC family."""
-    families: dict[str, tuple[str, list[str]]] = {}
-    for binary in _all_ghc_binaries():
-        version = _ghc_version(binary)
-        parts = version.split(".")
-        if len(parts) < 2:
-            continue
-        family = ".".join(parts[:2])
-        if family in families:
-            continue
-        repair = _repair_flags_for(binary)
-        if repair == ["__unusable__"]:
-            continue
-        families[family] = (binary, repair)
-    return families
+    return _probe.usable_families(_probe.all_ghc_binaries(), ROOT)
+
+
+_CRYPTO_EXTRA = _probe.crypto_link_flags(set(OWNED), search_dirs=[CLR])
 
 
 def _strict_object_paths(names: list[str], objdir: Path) -> list[tuple[str, Path, Path]]:
@@ -578,7 +468,7 @@ def _strict_object_compile(ghc: str, repair: list[str],
     shared.mkdir(parents=True, exist_ok=True)
     if libs:
         cmd = [ghc, "--make", *STRICT_FLAGS, *repair,
-               *INCLUDE_DIRS, "-c",
+               *INCLUDE_DIRS, *_CRYPTO_EXTRA, "-c",
                *("native-hs/clr/" + n for n in libs),
                "-outputdir", str(shared),
                "-hidir", str(shared),
@@ -594,7 +484,7 @@ def _strict_object_compile(ghc: str, repair: list[str],
         sub.mkdir(parents=True, exist_ok=True)
         out = sub / "Main.o"
         cmd = [ghc, "--make", *STRICT_FLAGS, *repair,
-               *INCLUDE_DIRS, "-c", "native-hs/clr/" + name,
+               *INCLUDE_DIRS, *_CRYPTO_EXTRA, "-c", "native-hs/clr/" + name,
                "-outputdir", str(sub),
                "-hidir", str(sub),
                "-odir", str(sub),
@@ -798,7 +688,7 @@ class MbW238Strict(unittest.TestCase):
             objdir.mkdir(parents=True, exist_ok=True)
             out = probe_dir / "w238-probe"
             cmd = [binary, "--make", *STRICT_FLAGS, *repair,
-                   *INCLUDE_DIRS, str(probe_dir / "Main.hs"),
+                   *INCLUDE_DIRS, *_CRYPTO_EXTRA, str(probe_dir / "Main.hs"),
                    "-outputdir", str(objdir),
                    "-hidir", str(objdir),
                    "-odir", str(objdir),
