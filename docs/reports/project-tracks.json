@@ -803,24 +803,24 @@
         "python3 scripts/run_flagship_apps_matrix.py --check"
       ],
       "delivered": [
-        "CLI differential acceptance harness",
+        "CLI differential probe harness (probe scope; acceptance runs ship in flagship-apps)",
         "alex/happy/hscolour slices landed",
         "ShellCheck slice landed",
         "simplex-chat and cardano-node admission closures landed (35e5b0993)",
-        "flag-shellcheck: ShellCheck full qualification (est 30m / actual 27m, 2026-11-27)",
-        "flag-cabal-pandoc: cabal-install + pandoc end-to-end builds (est 60m / actual 31m, 2026-11-27)",
-        "flag-ghcup: ghcup end-to-end CLI build & differential acceptance (est 30m / actual 15m, 2026-11-27)",
-        "flag-simplex: simplex-chat live loopback SMP/XFTP parity + FFM contract shims (est 90m / actual 17m, 2026-11-28)",
-        "flag-cardano: UTxO/CBOR/WHNF/loopback + FFM crypto boundary parity (cbae4041f) (est 120m / actual 22m, 2026-11-28)",
-        "flag-final-signoff: eco_cabal_install.py + eco_pandoc.py --check fast verification (native-oracle slice legs, byte-pinned) + final-signoff triad (test_flagship_final_signoff_triad, 15 tests) (est 15m / actual 12m, 2026-11-28)",
-        "flag-final-signoff: eco_cabal_install.py (5/5) + eco_pandoc.py (4/4) --check + final-signoff triad 15/15 (a1403a53c, est 15m / actual 14m, 2026-11-28)"
+        "flag-shellcheck: ShellCheck kernel-probe pass (probe scope; complete executable link ships in flagship-apps) (est 30m / actual 27m, 2026-11-27)",
+        "flag-cabal-pandoc: cabal-install + pandoc kernel-probe slices (probe scope; complete app builds ship in flagship-apps) (est 60m / actual 31m, 2026-11-27)",
+        "flag-ghcup: ghcup download-plan kernel probe & differential check (probe scope; complete executable link ships in flagship-apps) (est 30m / actual 15m, 2026-11-27)",
+        "flag-simplex: simplex-chat loopback SMP/XFTP probe parity + FFM contract shims (probe scope; complete app build ships in flagship-apps) (est 90m / actual 17m, 2026-11-28)",
+        "flag-cardano: UTxO/CBOR/WHNF/loopback probe + FFM crypto boundary parity (cbae4041f) (probe scope; complete node build ships in flagship-apps) (est 120m / actual 22m, 2026-11-28)",
+        "flag-final-signoff: eco_cabal_install.py + eco_pandoc.py --check fast verification (native-oracle slice legs, byte-pinned) + probe signoff triad (test_flagship_final_signoff_triad, 15 tests) (est 15m / actual 12m, 2026-11-28)",
+        "flag-final-signoff: eco_cabal_install.py (5/5) + eco_pandoc.py (4/4) --check + probe signoff triad 15/15 (a1403a53c, est 15m / actual 14m, 2026-11-28)"
       ],
-      "evidence": "10/10 kernel probes byte-identical + FFM boundary contract pins + flagship-dashboard telemetry matrix (54/72 probed, 18/18 triad green).",
-      "blocker": "Complete (kernel probes & harness done; full upstream app builds tracked individually under flagship-apps).",
+      "evidence": "PROBE-SCOPED DONE: 10/10 kernel probes byte-identical + FFM boundary contract pins + flagship-dashboard telemetry matrix (54/72 probed, 18/18 triad green). End-to-end shipped state lives in flagship-apps (ACTIVE/P1), not here.",
+      "blocker": "Complete as probes (kernel probes & harness done; full upstream app builds + test-suites tracked per app under flagship-apps sub_tracks).",
       "missing_to_100": []
     },
     {
-      "blocker": "Kernel probes are complete (flagship-probes); full upstream executable builds + upstream test-suites across canonical variants remain open per app.",
+      "blocker": "Kernel probes are complete (flagship-probes); per-app end-to-end state in sub_tracks below (9 cards); full upstream executable builds + upstream test-suites across canonical variants remain open per app.",
       "checks": [
         "python3 scripts/eco_cabal_install.py --check",
         "python3 scripts/eco_pandoc.py --check"
@@ -839,7 +839,7 @@
         "flag-final-signoff: eco_cabal_install.py (5/5) + eco_pandoc.py (4/4) --check + final-signoff triad 15/15 (a1403a53c, est 15m / actual 14m, 2026-11-28)"
       ],
       "engine_pct": 85,
-      "evidence": "CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc + flag-simplex + --check 5/5 & 4/4 MATCH + final-signoff/simplex-live/cardano-live triads green",
+      "evidence": "CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc + flag-simplex + --check 5/5 & 4/4 MATCH + final-signoff/simplex-live/cardano-live triads green; per-app end-to-end state in sub_tracks (9 cards); parent pct tracks harness + landed slices, not the card mean",
       "id": "flagship-apps",
       "invariants": [
         "INV-QUAL-002",
@@ -927,7 +927,90 @@
         "scripts/eco_pandoc.py"
       ],
       "status": "ACTIVE",
-      "title": "Full Upstream Flagship Applications (alex, happy, hscolour, ShellCheck, cabal-install, pandoc, ghcup, simplex-chat, cardano-node)",
+      "sub_tracks": [
+        {
+          "id": "flagship:alex",
+          "title": "alex end-to-end: full upstream build + test-suite",
+          "status": "ACTIVE",
+          "engine_pct": 30,
+          "prod_pct": 0,
+          "evidence": "library-driver in docs/reports/flagship-dashboard.json (codegen still needs a staged binary for its own test suite); no full upstream executable ships (target_pass 0)",
+          "blocker": "Staged binary plus full upstream alex build + test-suite across canonical variants remain open."
+        },
+        {
+          "id": "flagship:happy",
+          "title": "happy end-to-end: full upstream build + test-suite",
+          "status": "ACTIVE",
+          "engine_pct": 30,
+          "prod_pct": 0,
+          "evidence": "library-driver in docs/reports/flagship-dashboard.json (grammar staging needs CPP plus MagicHash handling); no full upstream executable ships (target_pass 0)",
+          "blocker": "CPP/MagicHash staging plus full upstream happy build + test-suite across canonical variants remain open."
+        },
+        {
+          "id": "flagship:hscolour",
+          "title": "hscolour end-to-end: full upstream build + test-suite",
+          "status": "ACTIVE",
+          "engine_pct": 30,
+          "prod_pct": 0,
+          "evidence": "library-driver in docs/reports/flagship-dashboard.json (top-level dispatcher pulls backends the loader refuses); no full upstream executable ships (target_pass 0)",
+          "blocker": "Dispatcher/loader refusal plus full upstream hscolour build + test-suite across canonical variants remain open."
+        },
+        {
+          "id": "flagship:pandoc",
+          "title": "pandoc end-to-end: full upstream build + test-suite",
+          "status": "ACTIVE",
+          "engine_pct": 60,
+          "prod_pct": 0,
+          "evidence": "renderer kernel probe passes per docs/reports/flagship-dashboard.json (citeproc/skylighting fringe stays a static audit until linked); no full upstream executable ships (target_pass 0)",
+          "blocker": "citeproc/skylighting fringe link plus full upstream pandoc build + test-suite across canonical variants remain open."
+        },
+        {
+          "id": "flagship:postgrest",
+          "title": "postgrest end-to-end: full upstream build + test-suite",
+          "status": "UNSTARTED",
+          "engine_pct": 0,
+          "prod_pct": 0,
+          "evidence": "no live receipt; not in the docs/reports/flagship-dashboard.json 9-app matrix",
+          "blocker": "Full upstream postgrest build + test-suite not yet attempted; no probe receipt."
+        },
+        {
+          "id": "flagship:xmonad",
+          "title": "xmonad end-to-end: full upstream build + test-suite",
+          "status": "UNSTARTED",
+          "engine_pct": 0,
+          "prod_pct": 0,
+          "evidence": "no live receipt; not in the docs/reports/flagship-dashboard.json 9-app matrix",
+          "blocker": "Full upstream xmonad build + test-suite not yet attempted; no probe receipt."
+        },
+        {
+          "id": "flagship:aura",
+          "title": "aura end-to-end: full upstream build + test-suite",
+          "status": "UNSTARTED",
+          "engine_pct": 0,
+          "prod_pct": 0,
+          "evidence": "no live receipt; not in the docs/reports/flagship-dashboard.json 9-app matrix",
+          "blocker": "Full upstream aura build + test-suite not yet attempted; no probe receipt."
+        },
+        {
+          "id": "flagship:agda",
+          "title": "agda end-to-end: full upstream build + test-suite",
+          "status": "UNSTARTED",
+          "engine_pct": 0,
+          "prod_pct": 0,
+          "evidence": "no live receipt; not in the docs/reports/flagship-dashboard.json 9-app matrix",
+          "blocker": "Full upstream agda build + test-suite not yet attempted; no probe receipt."
+        },
+        {
+          "id": "flagship:cardano-node",
+          "title": "cardano-node end-to-end: full upstream build + test-suite",
+          "status": "ACTIVE",
+          "engine_pct": 50,
+          "prod_pct": 0,
+          "evidence": "frame/WHNF loopback probe passes per docs/reports/flagship-dashboard.json (CEK machine, weak references, and compact regions stay blocked under the pure profile); no full upstream executable ships (target_pass 0)",
+          "blocker": "CEK/weak-ref/compact-region FFM boundary plus full upstream cardano-node build + test-suite (iohk-nix blst/secp256k1/libsodium-vrf) remain open."
+        }
+      ],
+      "title": "Full Upstream Flagship Applications (alex, happy, hscolour, pandoc, postgrest, xmonad, aura, agda, cardano-node)",
       "depends_on": [
         "flagship-probes"
       ],

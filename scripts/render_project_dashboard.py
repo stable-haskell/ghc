@@ -282,17 +282,25 @@ def collect_pixel(repo: Path) -> dict:
     return out
 
 
+# Note [Island-retirement source presence]: ``native-hs/`` may be absent
+# in sparse worktrees (or unreadable). ``source_present`` records whether
+# any live directory signal was observed; enrichment must never fabricate
+# progress from an absent source (See enrich_tracks).
 def collect_islands(repo: Path) -> dict:
     native = repo / NATIVE_HS_REL
     try:
-        current = sum(1 for p in sorted(native.iterdir()) if p.is_dir())
+        present = native.is_dir()
+        current = sum(1 for p in sorted(native.iterdir()) if p.is_dir()) \
+            if present else 0
     except OSError:
+        present = False
         current = 0
     retired = max(0, PEAK_NATIVE_HS - current)
     span = max(1, PEAK_NATIVE_HS - BASELINE_NATIVE_HS)
     return {
         "current": current, "peak": PEAK_NATIVE_HS,
         "retired_pct": 100.0 * retired / span,
+        "source_present": present,
     }
 
 
@@ -1814,6 +1822,49 @@ def validate_tracks(tracks: list[dict]) -> list[str]:
             for key in ("id", "title", "state"):
                 if key not in m:
                     errors.append(f"{where}: slice missing {key}")
+        # Note [Per-app sub-cards]: a track may carry ``sub_tracks`` --
+        # explicit per-app visibility cards (e.g. ``flagship:<app>``).
+        # Sub-cards are display-only: they never enter the Gantt, the
+        # capacity roll-up, or any aggregate pct. Validation fails closed
+        # on malformed cards so ``--check`` covers the new surface.
+        subs = t.get("sub_tracks", [])
+        if subs is None:
+            subs = []
+        if not isinstance(subs, list):
+            errors.append(f"{where}: sub_tracks must be a list of objects")
+            subs = []
+        seen_subs: set[str] = set()
+        for s in subs:
+            if not isinstance(s, dict):
+                errors.append(f"{where}: sub_tracks entry must be an object")
+                continue
+            for key in ("id", "title", "status", "engine_pct", "prod_pct",
+                        "evidence", "blocker"):
+                if key not in s:
+                    errors.append(f"{where}: sub_tracks entry missing {key}")
+            sid = s.get("id")
+            if not isinstance(sid, str) or not sid:
+                errors.append(
+                    f"{where}: sub_tracks entry needs a non-empty id")
+            else:
+                if sid in seen_subs:
+                    errors.append(
+                        f"{where}: duplicate sub_tracks id {sid!r}")
+                seen_subs.add(sid)
+                if sid in ids:
+                    errors.append(
+                        f"{where}: sub_tracks id {sid!r} collides with a "
+                        f"top-level track id")
+            if s.get("status") not in STATUSES:
+                errors.append(
+                    f"{where}: unknown sub_tracks status "
+                    f"{s.get('status')!r}")
+            for key in ("engine_pct", "prod_pct"):
+                v = s.get(key)
+                if not isinstance(v, (int, float)) or isinstance(v, bool) \
+                        or not (0 <= v <= 100):
+                    errors.append(
+                        f"{where}: sub_tracks {key} {v!r} not in 0..100")
         st = t.get("short_title")
         if st is not None and (not isinstance(st, str) or not st.strip()
                                or len(st) > 28):
@@ -1850,17 +1901,31 @@ def validate_tracks(tracks: list[dict]) -> list[str]:
     return errors
 
 
+# Note [Island-retirement enrichment guard]: the raw ``engine_pct`` /
+# ``prod_pct`` on an ``island-retirement`` track is the re-pin target,
+# not a claim -- the live ``native-hs/`` count decides. When no live
+# source was observed (sparse worktree, unreadable dir), the raw values
+# and raw evidence are kept untouched: enrichment must never fabricate
+# progress from an absent source. The recomputed value is clamped into
+# 0..100 regardless so an over-folded layout can never emit an
+# out-of-range pct that fails ``--check``.
+# (See Note [Island-retirement source presence].)
 def enrich_tracks(tracks: list[dict], ctx: dict) -> list[dict]:
     enriched = []
     for t in tracks:
         t = dict(t)
         if t.get("compute") == "island-retirement":
-            pct = round(ctx["islands"]["retired_pct"], 1)
-            t["engine_pct"] = pct
-            t["prod_pct"] = pct
-            t["evidence"] = (
-                f"{PEAK_NATIVE_HS} -> {ctx['islands']['current']} dirs "
-                f"({pct:.1f}% retired toward GHC.* hierarchy)")
+            islands = ctx.get("islands") or {}
+            present = islands.get(
+                "source_present", islands.get("current", 0) > 0)
+            if present:
+                pct = round(islands.get("retired_pct", 0.0), 1)
+                pct = min(100.0, max(0.0, pct))
+                t["engine_pct"] = pct
+                t["prod_pct"] = pct
+                t["evidence"] = (
+                    f"{PEAK_NATIVE_HS} -> {islands.get('current', 0)} dirs "
+                    f"({pct:.1f}% retired toward GHC.* hierarchy)")
         if t["id"] == "jvm-performance" and ctx["perf"]["warm_geomean"]:
             p = ctx["perf"]
             t["evidence"] = (
@@ -6984,6 +7049,24 @@ def render_tracks(ctx: dict) -> str:
                           for s in t.get("sources", []))
         checks = "".join(f"<li><code>{_esc(c)}</code></li>"
                          for c in t.get("checks", []))
+        # Per-app sub-cards (See Note [Per-app sub-cards]): display-only
+        # per-app visibility rows. They reuse the track pill
+        # styles (no new CSS/JS) and never use the ``track-row`` class so
+        # track counts and JS filters keep counting top-level tracks.
+        subcards = "".join(
+            f"<li>{status_pill(str(s.get('status', '')))} "
+            f"<strong>{_esc(s.get('id', ''))}</strong> "
+            f"Engine {float(s.get('engine_pct', 0)):.0f}% / "
+            f"Prod {float(s.get('prod_pct', 0)):.0f}% &middot; "
+            f"{_esc(s.get('evidence', ''))} "
+            f"<span class=\"t-tags\">Blocker: "
+            f"{_esc(s.get('blocker', ''))}</span></li>"
+            for s in t.get("sub_tracks", []) or []
+            if isinstance(s, dict))
+        subcards_block = (
+            "<div><h4>Per-App End-to-End Sub-Cards (visibility only; "
+            "parent % is not their mean)</h4>"
+            f"<ul>{subcards}</ul></div>" if subcards else "")
         rows.append(
             f'<details class="track-row" id="track-{_esc(t["id"])}" '
             f'data-status="{_esc(t["status"])}" '
@@ -7004,6 +7087,7 @@ def render_tracks(ctx: dict) -> str:
             '<div class="drawer">'
             f"<div><h4>Delivered Architecture and Proofs</h4><ul>{delivered}</ul></div>"
             f"<div><h4>Remaining Work Breakdown to 100%</h4><ul>{missing or '<li>Complete.</li>'}</ul></div>"
+            f"{subcards_block}"
             f"<div><h4>Key Source Paths and Check Targets</h4><ul>{sources}{checks}</ul></div>"
             "</div></details>")
     thead = (
@@ -7248,6 +7332,26 @@ def render_md(ctx: dict) -> str:
         lines.append(
             f"| {t['title']} | {t['status']} | {float(t['engine_pct']):.0f}% | "
             f"{float(t['prod_pct']):.0f}% | {t['evidence']} | {t['blocker']} |")
+    # Per-app sub-cards (See Note [Per-app sub-cards]): display-only
+    # per-app rows for tracks carrying ``sub_tracks``. Parent aggregate
+    # pcts are never recomputed from sub-cards.
+    for t in sorted(ctx["tracks"], key=_track_display_key):
+        subs = [s for s in t.get("sub_tracks", []) or []
+                if isinstance(s, dict)]
+        if not subs:
+            continue
+        lines += ["",
+                  f"### {t['id']} Per-App Sub-Cards (visibility only; "
+                  f"parent {float(t['engine_pct']):.0f}% / "
+                  f"{float(t['prod_pct']):.0f}% is not their mean)",
+                  ""]
+        for s in subs:
+            lines.append(
+                f"- `{s.get('id', '')}` ({s.get('status', '')}, Engine "
+                f"{float(s.get('engine_pct', 0)):.0f}% / Prod "
+                f"{float(s.get('prod_pct', 0)):.0f}%): "
+                f"{s.get('evidence', '')} "
+                f"Blocker: {s.get('blocker', '')}")
     b = ctx["breakdown"]
     cap = ctx.get("capacity") or capacity_summary(ctx["tracks"])
     cc = cap["class_counts"]
