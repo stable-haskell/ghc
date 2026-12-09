@@ -516,6 +516,62 @@ class TestWave1E2ENegative(E2EBase):
         self.assertNotEqual(record["problems"], [])
 
 
+class TestStoreCcPositive(E2EBase):
+    def test_store_cc_prefers_wrapper_and_leads_child_path(self) -> None:
+        seen: list[tuple[str, str]] = []
+
+        def fake_resolve(pattern: str, exe: str) -> object:
+            seen.append((pattern, exe))
+            if "gcc-wrapper" in pattern and exe == "cc":
+                return Path("/nix/store/w-gcc-wrapper/bin/cc")
+            return None
+
+        with mock.patch.object(M, "_resolve_store_bin",
+                               side_effect=fake_resolve):
+            cc = M._resolve_store_cc()
+        self.assertEqual(cc, Path("/nix/store/w-gcc-wrapper/bin/cc"))
+        self.assertEqual(seen[0],
+                         ("/nix/store/*-gcc-wrapper-*/bin", "cc"))
+        path = M._tool_path({"cc": cc, "make": None, "diff": None,
+                             "sed": None, "coreutils": None})
+        first = path.split(":")[0]
+        self.assertEqual(first, "/nix/store/w-gcc-wrapper/bin")
+        self.assertEqual(M._missing_helpers(
+            {"cc": cc, "make": Path("/x")}), [])
+
+
+class TestStoreCcNegative(E2EBase):
+    def test_missing_cc_fails_closed_with_named_problem(self) -> None:
+        problems = M._missing_helpers(
+            {"cc": None, "make": Path("/nix/store/m/bin/make")})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("cc", problems[0])
+        self.assertIn("helper tool missing", problems[0])
+        with mock.patch.object(M, "_resolve_store_bin",
+                               return_value=None):
+            self.assertIsNone(M._resolve_store_cc())
+
+
+class TestStoreCcRegression(E2EBase):
+    def test_child_path_guarantees_store_cc_when_run_proceeds(self) -> None:
+        """Repaired gap (Linux-9 live run): without a store ``cc`` dir
+        on the child ``PATH``, GHC aborts with ``could not execute:
+        `gcc'`` on hosts whose ambient ``PATH`` has no C compiler. A
+        run proceeds only when ``cc`` resolved (no missing-helper
+        problem) and that dir leads the child ``PATH``."""
+        cc = Path("/nix/store/w-gcc-wrapper/bin/cc")
+        self.assertEqual(
+            M._missing_helpers({"cc": cc, "make": Path("/x")}), [])
+        path = M._tool_path({"cc": cc, "make": Path("/x/make"),
+                             "diff": None, "sed": None,
+                             "coreutils": None})
+        self.assertTrue(path.split(":")[0].endswith("/bin"))
+        self.assertIn(str(cc.parent), path.split(":"))
+        # And the refusal leg: nothing resolved means nothing proceeds.
+        self.assertNotEqual(
+            M._missing_helpers({"cc": None, "make": None}), [])
+
+
 class TestWave1E2ERegression(E2EBase):
     def test_wave1_e2e_record_schema_stable(self) -> None:
         binary, input_file, work = _e2e_files(self.tmp.name, "happy")

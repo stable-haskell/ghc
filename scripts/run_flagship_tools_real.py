@@ -626,6 +626,38 @@ def _resolve_store_bin(pattern: str, exe: str) -> Path | None:
     return None
 
 
+def _resolve_store_cc() -> Path | None:
+    """Store C compiler for GHC's C preprocessor stage (``INV-FFI-004``).
+
+    Prefers a ``gcc-wrapper`` ``cc`` (wrapper ``bin/`` carries both
+    ``cc`` and ``gcc``), then wrapper ``gcc``, then a bare store
+    ``gcc``. ``None`` means no store C compiler exists and the run
+    must fail closed (a remote non-interactive ``PATH`` typically has
+    no ambient ``cc`` at all; GHC aborts with ``could not execute:
+    `gcc'`` instead of compiling).
+    """
+    for pattern, exe in (("/nix/store/*-gcc-wrapper-*/bin", "cc"),
+                         ("/nix/store/*-gcc-wrapper-*/bin", "gcc"),
+                         ("/nix/store/*-gcc-*/bin", "gcc")):
+        found = _resolve_store_bin(pattern, exe)
+        if found is not None:
+            return found
+    return None
+
+
+def _missing_helpers(tool_bins: dict[str, Path | None]) -> list[str]:
+    """Fail-closed problems for store helper tools that did not resolve.
+
+    ``cc`` is required like ``make``/``diff``/``sed``/``coreutils``:
+    without a store C compiler on the child ``PATH``, GHC's C
+    preprocessor stage aborts (``could not execute: `gcc'``) on hosts
+    whose ambient ``PATH`` has no ``cc`` (e.g. the Linux-9 builder's
+    non-interactive shell).
+    """
+    return [f"helper tool missing in {_store_root()}: {key}"
+            for key, val in tool_bins.items() if val is None]
+
+
 def _store_hash(path: Path) -> str:
     """``nix-store -q --hash`` identity of a store path (or ``unknown``)."""
     try:
@@ -1132,9 +1164,14 @@ def _validate_wave1_e2e(rec: dict) -> list[str]:
 
 
 def _tool_path(tool_bins: dict[str, Path | None]) -> str:
-    """``PATH`` with pinned store helper tools first (``INV-FFI-004``)."""
+    """``PATH`` with pinned store helper tools first (``INV-FFI-004``).
+
+    The store ``cc`` dir comes first: GHC's C preprocessor stage
+    shells out to ``gcc``, and remote non-interactive shells have no
+    ambient C compiler.
+    """
     dirs: list[str] = []
-    for key in ("make", "diff", "sed", "coreutils"):
+    for key in ("cc", "make", "diff", "sed", "coreutils"):
         p = tool_bins.get(key)
         if p is not None:
             dirs.append(str(Path(p).parent))
@@ -1501,11 +1538,9 @@ def collect_status(*, tarball_dir: Path | None,
         "sed": _resolve_store_bin("/nix/store/*-gnused-*/bin", "sed"),
         "coreutils": _resolve_store_bin("/nix/store/*-coreutils-*/bin",
                                         "rm"),
+        "cc": _resolve_store_cc(),
     }
-    for key, val in tool_bins.items():
-        if val is None:
-            problems.append(
-                f"helper tool missing in {_store_root()}: {key}")
+    problems.extend(_missing_helpers(tool_bins))
     path = _tool_path(tool_bins)
     compilers: dict[str, dict] = {}
     for role in wanted:
@@ -2626,6 +2661,8 @@ def dry_run_status(*, tarball_dir: Path | None,
             ("coreutils", "/nix/store/*-coreutils-*/bin", "rm")):
         found = _resolve_store_bin(pattern, exe)
         tool_bins[key] = {"path": str(found) if found else None}
+    cc = _resolve_store_cc()
+    tool_bins["cc"] = {"path": str(cc) if cc else None}
     compilers: dict[str, dict] = {}
     for role in wanted:
         if role not in NATIVE_ROLES:
