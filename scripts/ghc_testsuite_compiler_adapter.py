@@ -68,6 +68,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
+try:
+    import pixel_pkg_and_banner_compat as pkg_compat
+except ImportError:
+    # File-loaded without scripts/ on sys.path (several triads load
+    # this module by path): fall back to the sibling directory beside
+    # this file, mirroring the test loaders. Never silently dropped: a
+    # still-missing module propagates the ImportError, since without
+    # the pinned table there is no evidence to admit new units.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import pixel_pkg_and_banner_compat as pkg_compat
+
 PINNED_SOURCE = Path('/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source')
 PINNED_REV = '2c2ebfa8a18a017f023d3681efc98e6731281abd'
 GHC_CONFIG_SHA256 = 'ebcd7e709f6efe0cf149d7fd36fa8a99f4aa3763fd3b28a4015b391c6582ed08'
@@ -102,6 +113,21 @@ NATIVE_BACKENDS = {'ghc-ng-ncg': 'ncg', 'ghc-ng-llvm': 'llvm',
 
 class AdapterError(ValueError):
     """Unsupported invocation or missing/incompatible setup; never a pass."""
+
+
+class GhcCliError(AdapterError):
+    """A GHC-CLI-shaped refusal carrying exact GHC banner bytes.
+
+    ``str()`` is the banner itself (``ghc: unrecognised flag: ...`` /
+    ``ghc: on the commandline: missing argument for flag: ...`` plus
+    the ``Usage:`` trailer, rendered by
+    :mod:`pixel_pkg_and_banner_compat`), with no adapter prefix, so
+    :func:`main` emits it verbatim with GHC's exit code 1 and
+    ``should_fail`` goldens compare byte-identical. A subclass of
+    :class:`AdapterError` so ``except AdapterError`` sweeps keep
+    catching it; only the exit-code/message mapping differs. See Note
+    [W254 pinned boot-package and CLI-banner compat].
+    """
 
 
 @dataclass(frozen=True)
@@ -636,6 +662,14 @@ def _is_language_toggle(arg: str) -> bool:
 # and those pins must change in one slice (INV-TEST-003).  Frontend
 # acceptance is also not proof of JVM-link support (the
 # ``testsuite-closure`` holds only a partial ``containers`` subset).
+# W254 update (see Note [W254 pinned boot-package and CLI-banner
+# compat]): exactly ``stm`` / ``containers`` / ``text`` now ride (both
+# ``-package`` spellings), staged into the package-db env by
+# ``pixel_pkg_and_banner_compat.stage_package_env``; the
+# w147/w173/pkg pins on those three units move with this slice, while
+# every other unit above (``array``, ``binary``, ``deepseq``, ``mtl``,
+# ``pretty``, ``transformers``) keeps the byte-identical refusal, as
+# do the warning-group categories.
 # ``-fhpc`` rides via ``_HPC_FLAGS``; ``-fasm`` / ``-fllvm`` /
 # ``-fvia-c`` / ``-trust`` / ``-fpackage-trust`` / ``-Wx-custom``
 # payload escapes stay refused as before.
@@ -848,11 +882,11 @@ _HPC_FLAGS = (
 #     * ``-trust`` / ``-distrust`` / ``-fpackage-trust``: every live row
 #       couples them with ``-package-db`` (refused: no package database
 #       on this lane), so admitting them alone unblocks no row.
-#     * ``-package stm`` / ``-package containers`` (and every other
-#       value outside ``_BLESSED_PACKAGES``): no evidence the pinned
-#       frontend tree resolves those units on this lane; admitting them
-#       would turn a clear refusal into a late resolution error.  A
-#       later slice owns them with its own pin update.
+#     * every other value outside ``_BLESSED_PACKAGES`` and the pinned
+#       w254 trio (``-package stm`` / ``containers`` / ``text`` now
+#       ride and stage; see Note [W254 pinned boot-package and
+#       CLI-banner compat]): admitting an unevidenced unit would turn
+#       a clear refusal into a late resolution error.
 #     * unknown ``-W`` names and ``-Werror=x-...`` payloads (``-Wfoo``):
 #       INV-TEST-003.  Valid ``x-`` custom categories keep riding via
 #       Note [Adapter custom warning categories] (unchanged).
@@ -1586,8 +1620,9 @@ def compile_arguments(argv: list[str]) -> list[str]:
     GHC ``-X`` language toggles (``-X<Name>`` / ``-XNo<Name>``, leading
     uppercase) and the blessed boot-unit spellings (``-package`` /
     ``-package=`` for ``template-haskell`` / ``bytestring`` /
-    ``ghc-prim`` / ``ghc`` / ``ghc-bignum``, plus ``-working-dir`` /
-    ``-working-dir=``) ride
+    ``ghc-prim`` / ``ghc`` / ``ghc-bignum``, plus the pinned w254 trio
+    ``stm`` / ``containers`` / ``text`` staged into the package-db env,
+    plus ``-working-dir`` / ``-working-dir=``) ride
     verbatim too: every upstream ``th/`` / ``quotes/`` /
     ``quasiquotation/`` member carries them via ``extra_hc_opts``,
     and the pinned frontend validates each loudly. The cluster's
@@ -1640,9 +1675,10 @@ def compile_arguments(argv: list[str]) -> list[str]:
     ``-W<cat>`` / ``-Wno-<cat>`` spellings for valid ``x-`` custom
     warning categories (see ``_is_custom_warning_flag``),
     ``-unit`` / ``-main-is`` value pairs (multiple-home-unit and
-    module entry-point rows), the blessed boot-unit value flag
-    (``-package`` space and ``=`` spellings; see Note [Adapter
-    blessed boot-package value flag]), the working-directory value
+    module entry-point rows), the blessed boot-unit value flag plus
+    the pinned w254 trio (``-package`` space and ``=`` spellings; see
+    Note [Adapter blessed boot-package value flag] and Note [W254
+    pinned boot-package and CLI-banner compat]), the working-directory value
     flag (``-working-dir`` space and ``=`` spellings; see Note
     [Adapter working-directory value flag]), the home-unit identity
     value flag (``-this-unit-id`` space and ``=`` spellings; see
@@ -1711,13 +1747,22 @@ def compile_arguments(argv: list[str]) -> list[str]:
     ``foreign import ccall`` companion can never link into the
     packaged JAR -- and every other non-``.hs`` positional keeps the
     generic link-profile refusal), unblessed ``-package`` /
-    ``-package=`` values (``foo``, ``boguspkg``, ``containers``,
-    ``base``, ...), malformed ``-working-dir`` / ``-working-dir=``
+    ``-package=`` values (``foo``, ``boguspkg``, ``base``, ...; the
+    pinned w254 trio ``stm`` / ``containers`` / ``text`` rides both
+    spellings and stages, see Note [W254 pinned boot-package and
+    CLI-banner compat]), malformed ``-working-dir`` / ``-working-dir=``
     values (missing, flag-led, absolute, traversal, blank,
     whitespace/NUL-carrying), and any other ``-working-dir``
     neighbor still refuse here (see
     ``test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape``),
     exactly like the pre-existing ``-dcore-lint``/``-v0`` exact entries.
+    Two GHC-CLI-shaped refusals instead emit GHC's own banner bytes
+    with GHC's exit code 1 (``GhcCliError``; ``should_fail`` goldens
+    compare stderr): a trailing bare ``-I`` with no include directory
+    (driver:T12625) and any otherwise-unknown ``--long`` flag; a
+    ``-I`` with a value, joined ``-I<dir>`` spellings, bare ``--``,
+    and single-dash unknowns (``-bogus-new-flag``) keep the lane
+    refusals above.
     The ``+RTS ... -RTS`` word bracket rides verbatim in order (see
     Note [Adapter RTS bracket forwarding]): only a NUL/CR/LF smuggled
     inside a bracket word refuses here.
@@ -2206,7 +2251,7 @@ def compile_arguments(argv: list[str]) -> list[str]:
             # -- never a per-test value list, never a generic
             # ``-package`` escape (``-package-db``,
             # ``-package-id`` stay refused; unknown units like
-            # ``foo`` / ``boguspkg`` / ``containers`` refuse; see
+            # ``foo`` / ``boguspkg`` refuse; see
             # Note [Adapter explicit package visibility flag] for
             # the ``-hide-all-packages`` lane). The space form
             # consumes the next token literally (a following source
@@ -2216,8 +2261,26 @@ def compile_arguments(argv: list[str]) -> list[str]:
             # refuses here). The pinned frontend validates each
             # exposed unit loudly. Pure package surface: no codegen,
             # no execution model.
+            # Note [W254 pinned boot-package and CLI-banner compat]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # Strategic Pivot Item 3(c): ~49 pixel rows die on
+            # ``-package stm`` / ``containers`` / ``text``
+            # (surfacing as ``Could not load module Data.Map`` /
+            # ``Data.IntMap`` and unresolved STM/Text imports).
+            # Exactly those three pinned units (see
+            # ``pixel_pkg_and_banner_compat.PKG_BOOT_UNITS``) ride
+            # both ``-package`` spellings verbatim; :func:`main`
+            # stages them into the package-db env
+            # (``stage_package_env`` records the sorted colon-joined
+            # list under ``GHC_JVM_STAGED_PACKAGES``). Genuinely
+            # unpinned values (``foo`` / ``boguspkg`` / ``base`` /
+            # ``array`` / ..., and missing values) keep the
+            # byte-identical refusal below. The pinned frontend
+            # validates each exposed unit loudly, exactly like the
+            # blessed lane.
             index += 1
-            if index >= len(argv) or argv[index] not in _BLESSED_PACKAGES:
+            if index >= len(argv) or (argv[index] not in _BLESSED_PACKAGES
+                                      and not pkg_compat.is_pinned_package(argv[index])):
                 raise AdapterError(
                     'unsupported -package value %r; only %s ride'
                     % (argv[index] if index < len(argv) else None,
@@ -2231,7 +2294,8 @@ def compile_arguments(argv: list[str]) -> list[str]:
             # refuses. Exact ``-package=`` prefix only: no generic
             # ``=`` escape.
             payload = arg[len("-package="):]
-            if payload not in _BLESSED_PACKAGES:
+            if payload not in _BLESSED_PACKAGES \
+                    and not pkg_compat.is_pinned_package(payload):
                 raise AdapterError(
                     'unsupported -package= value %r; only %s ride'
                     % (payload, ', '.join('-package=' + unit
@@ -2339,6 +2403,25 @@ def compile_arguments(argv: list[str]) -> list[str]:
             # diverge from stock (see Note [Adapter RTS bracket
             # forwarding] above and the receiving-end contract).
             forwarded.append(arg)
+        elif arg == '-I' and index + 1 >= len(argv):
+            # Bare trailing ``-I`` carries no include directory: GHC's
+            # own missing-argument shape (driver:T12625), emitted with
+            # GHC's banner and exit 1 (see Note [W254 pinned
+            # boot-package and CLI-banner compat]). ``-I`` with a
+            # value, and every joined ``-I<dir>`` spelling, stay on
+            # the C-toolchain refusal below (batch4 pin).
+            raise GhcCliError(pkg_compat.missing_arg_banner('-I'))
+        elif arg.startswith('--') and len(arg) > 2:
+            # No other ``--`` flag rides this seam (``--make`` matched
+            # above, ``--backpack`` with its lane signal, queries never
+            # reach here): GHC itself calls these ``unrecognised``, so
+            # ``should_fail`` goldens get GHC's banner and exit 1
+            # instead of the adapter's exit-2 refusal (see Note [W254
+            # pinned boot-package and CLI-banner compat]).
+            # Single-dash unknowns keep the lane refusal below
+            # (batch5 pin: ``-bogus-new-flag``), as do bare ``--``
+            # and ``-I`` with a value.
+            raise GhcCliError(pkg_compat.unknown_flag_banner(arg))
         elif arg.startswith('-'):
             raise AdapterError(f'unsupported compiler flag {arg!r}; not dropped or translated')
         elif arg.endswith('.hs') and not any(c in arg for c in '\0\r\n'):
@@ -3052,6 +3135,21 @@ def forward_worker_result(result: tuple[int, str, str],
     return rc
 
 
+def render_cli_error(error: BaseException) -> tuple[int, str]:
+    """Exit code and exact stderr text for a refused invocation.
+
+    A :class:`GhcCliError` renders GHC's own banner bytes verbatim
+    with GHC's exit code 1 (no adapter prefix, so ``should_fail``
+    goldens compare byte-identical); every other failure keeps the
+    adapter's exit-2 ``ghc-testsuite compiler adapter: ...`` line.
+    Pure mapping (no I/O): :func:`main` writes the text and returns
+    the code.
+    """
+    if isinstance(error, GhcCliError):
+        return 1, '%s\n' % (error,)
+    return 2, 'ghc-testsuite compiler adapter: %s\n' % (error,)
+
+
 def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     env = dict(os.environ if environ is None else environ)
@@ -3079,6 +3177,14 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         # owned test root before launch. Exec preserves stdin/stdout/stderr,
         # exit and signal behavior; upstream timeout + outer guard own cleanup.
         clean = compiler_environment(env, target)
+        # W254 pinned boot packages (see Note [W254 pinned
+        # boot-package and CLI-banner compat]): record the forwarded
+        # pinned units in the package-db env (sorted, colon-joined).
+        # ``compile_arguments`` already refused every unpinned unit
+        # above, so no new refusal can arise here; an empty unit list
+        # simply clears the key.
+        clean = pkg_compat.stage_package_env(
+            pkg_compat.parse_package_argv(forwarded), clean)
         _, prefix = compiler_exec(env, target, profile)
         restore_python_signals()
         # Resident daemon route (see Note [Adapter resident daemon
@@ -3103,8 +3209,9 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         # run_compiler_and_forward.
         return run_compiler_and_forward([*prefix, *forwarded], clean)
     except (AdapterError, OSError, UnicodeError, json.JSONDecodeError, RecursionError) as error:
-        print(f'ghc-testsuite compiler adapter: {error}', file=sys.stderr)
-        return 2
+        code, text = render_cli_error(error)
+        sys.stderr.write(text)
+        return code
 
 
 def selected_way(argv: list[str]) -> str:

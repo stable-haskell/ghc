@@ -354,6 +354,16 @@ class PositiveArchiveAndDaemonTest(unittest.TestCase):
                 target = _installed_target(stub)
                 clean = {"PATH": "/bin:/usr/bin", "GHC_JVM_USE_DAEMON": "1",
                          "GHC_DAEMON_SOCKET": str(tmp / "d.sock")}
+                # Bounded readiness wait: the serve child needs a
+                # process spawn before its pid file answers status;
+                # probing immediately races it (flaky
+                # pass-through). Mirrors the lifecycle's own
+                # readiness discipline, never unbounded.
+                deadline = time.monotonic() + 20.0
+                while not lifecycle.probe_daemon([str(stub)], clean):
+                    if time.monotonic() >= deadline:
+                        self.fail("stub daemon never answered status")
+                    time.sleep(0.1)
                 with redirect_stderr(io.StringIO()) as err:
                     routed = adapter.maybe_route_via_daemon(
                         clean, [str(stub)], target)
@@ -460,15 +470,18 @@ class NegativeFailClosedTest(unittest.TestCase):
                 ["/bin/stub"], target)
 
     def test_adapter_falls_back_cold_when_daemon_dead(self):
-        # Deterministic cold fallback: one stderr line, daemon keys
-        # stripped, every other env entry preserved, command unchanged.
+        # Deterministic cold fallback: QUIET (upstream compares the
+        # adapter stderr byte-for-byte against goldens, so nothing may
+        # be written there; the opt-in diag log / verbose gate carries
+        # the record instead), daemon keys stripped, every other env
+        # entry preserved, command unchanged.
         target = _installed_target(Path("/bin/stub"))
         clean = {"PATH": "/bin:/usr/bin", "GHC_JVM_USE_DAEMON": "1",
                  "GHC_DAEMON_SOCKET": "/tmp/px-ghcd-dead-test.sock",
                  "KEEP": "yes"}
         with redirect_stderr(io.StringIO()) as err:
             routed = adapter.maybe_route_via_daemon(clean, ["/bin/false"], target)
-        self.assertIn("falling back to the cold compile", err.getvalue())
+        self.assertEqual(err.getvalue(), "")
         self.assertNotIn("GHC_JVM_USE_DAEMON", routed)
         self.assertNotIn("GHC_DAEMON_SOCKET", routed)
         self.assertEqual(routed["PATH"], "/bin:/usr/bin")
@@ -477,15 +490,27 @@ class NegativeFailClosedTest(unittest.TestCase):
         self.assertIn("GHC_JVM_USE_DAEMON", clean)
 
     def test_runner_warns_and_continues_cold_on_lifecycle_failure(self):
+        # Pivot Item 2(a) contract (6f9c0219c): a requested-but-dead
+        # managed daemon warns once and continues with a
+        # daemon-stripped env copy (cold fallback) instead of keeping
+        # the daemon keys and dialing a dead daemon. Every return also
+        # carries the shared runner-JVM heap default.
         runner = _runner_mod()
         args = type("Args", (), {})()
         args.target = "temurin-jar"
         args.hc = "/bin/false"
-        env = {"GHC_JVM_USE_DAEMON": "1"}
+        env = {"GHC_JVM_USE_DAEMON": "1", "KEEP": "yes"}
         with redirect_stderr(io.StringIO()):
             daemon, kept = runner.maybe_start_managed_daemon(args, dict(env))
         self.assertIsNone(daemon)
-        self.assertEqual(kept.get("GHC_JVM_USE_DAEMON"), "1")
+        self.assertNotIn("GHC_JVM_USE_DAEMON", kept)
+        self.assertNotIn("GHC_DAEMON_SOCKET", kept)
+        self.assertNotIn("GHC_JVM_DAEMON_SOCKET", kept)
+        self.assertNotIn("GHC_JVM_USE_GHCD", kept)
+        self.assertEqual(kept.get("KEEP"), "yes")
+        self.assertEqual(kept.get(runner.RUNNER_JVM_HEAP_ENV), "-Xmx4g")
+        # The caller's env is never mutated by the failure path.
+        self.assertEqual(env, {"GHC_JVM_USE_DAEMON": "1", "KEEP": "yes"})
 
     def test_lifecycle_self_check_green(self):
         self.assertEqual(lifecycle.main(["--self-check"]), 0)
