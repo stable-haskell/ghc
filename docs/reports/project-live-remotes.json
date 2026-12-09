@@ -2,7 +2,7 @@
   "hosts": [
     {
       "detail": "reachable, queue idle",
-      "disk_avail_gb": 94.4,
+      "disk_avail_gb": 94.5,
       "disk_total_gb": 460.4,
       "disk_used_gb": 330.2,
       "disk_used_pct": 78,
@@ -35,9 +35,9 @@
     },
     {
       "detail": "-B /private/tmp/jvm-ghc-d5-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys",
-      "disk_avail_gb": 68.2,
+      "disk_avail_gb": 68.0,
       "disk_total_gb": 228.3,
-      "disk_used_gb": 138.6,
+      "disk_used_gb": 138.7,
       "disk_used_pct": 68,
       "eta": "",
       "host": "aarch64-darwin-5.lan",

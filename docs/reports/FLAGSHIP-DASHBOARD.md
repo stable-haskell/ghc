@@ -1,10 +1,10 @@
 # FLAGSHIP-DASHBOARD — nine-app, 10-variant build & telemetry status
 
-Generated 2026-12-09 11:35 UTC; source `docs/reports/flagship-apps-status.json`.
+Generated 2026-12-09 13:04 UTC; source `docs/reports/flagship-apps-status.json`.
 
 Canonical variants (from `scripts/compiler_variants.py`, `VARIANT_ORDER`; all in principle cross-compilers): stock (Stock); stock-stable-ghc (Stable GHC); ghc-ng-ncg (ghc-ng NCG); ghc-ng-llvm (ghc-ng LLVM); temurin-jar (Temurin .jar); temurin-ncg (Temurin NCG); temurin-llvm (Temurin LLVM); graal-jar (Graal .jar); ghc-ng-wasmgc (WasmGC); ghc-ng-clr (CLR .NET 10).
 
-Apps passing: 9/9; build products verified: 12; test-suite: 10/10; CLI byte-identical apps: 6/6; target cells with telemetry: 54/90 (36 pending, 0 fail).
+Probe stubs passing: 9/9; Target-built apps passing: 0/9; build products verified: 12; test-suite: 10/10; CLI byte-identical apps: 6/6; target cells with telemetry: 54/90 (36 pending, 0 fail).
 
 | app | Stock | Stable GHC | ghc-ng NCG | ghc-ng LLVM | Temurin .jar | Temurin NCG | Temurin LLVM | Graal .jar | WasmGC | CLR .NET 10 | probe suite |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

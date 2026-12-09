@@ -3982,22 +3982,7 @@
       "version": "0.11.0"
     }
   ],
-  "generated_utc": "2026-12-09 11:35 UTC",
-  "live_wave1": {
-    "freshness": {
-      "age_seconds": null,
-      "badge": "UNKNOWN AGE",
-      "stale": false,
-      "timestamp": null,
-      "warning": "UNKNOWN AGE: live receipt carries no timestamp"
-    },
-    "present": true,
-    "receipt_problems": [],
-    "refusals": [],
-    "rows": [],
-    "rows_accepted": 0,
-    "rows_refused": 0
-  },
+  "generated_utc": "2026-12-09 13:04 UTC",
   "schema_version": 2,
   "source": {
     "file": "docs/reports/flagship-apps-status.json"
@@ -4011,6 +3996,7 @@
     "probe_pass_pct": 100.0,
     "probe_total": 10,
     "products_verified": 12,
+    "target_apps_built": 0,
     "target_blocked": 0,
     "target_cells_total": 90,
     "target_fail": 0,

@@ -96,10 +96,11 @@ def _gap(benchmark: str, variant: str, sha: str) -> dict:
     }
 
 
-def _receipt(cells: list[dict]) -> dict:
+def _receipt(cells: list[dict], *, commit: str = "deadbeefcafe") -> dict:
     return {
         "schema": "ghcjvm-linux9-stratified-perf-receipt-v1",
         "timestamp": "2026-12-09T00:00:00+00:00",
+        "commit": commit,
         "host": "x86_64-linux-9",
         "platform": "x86_64-linux",
         "toolchain": {"ghc": "9.14.1"},
@@ -184,6 +185,18 @@ class RegressionTests(unittest.TestCase):
             _receipt([c1, dict(c1)]))
         self.assertIsNone(dup_verdict, dup_reason)
         self.assertIn("duplicates", dup_reason)
+
+    def test_topline_refuses_unknown_commit_and_zero_jvm_cells(self) -> None:
+        """Decision #3: top-line perf-history refuses commit=unknown or 0-JVM receipts."""
+        bad_commit = _receipt([_paired("fib", "temurin-jar", SHA_A)], commit="unknown")
+        self.assertIsNotNone(ingestor._require_topline_completeness(
+            bad_commit, {"ok_cells": bad_commit["cells"]}, ingestor.HISTORY_DEFAULT))
+        zero_jvm = _receipt([_paired("fib", "stock", SHA_A)], commit="abc1234")
+        self.assertIsNotNone(ingestor._require_topline_completeness(
+            zero_jvm, {"ok_cells": zero_jvm["cells"]}, ingestor.HISTORY_DEFAULT))
+        good_jvm = _receipt([_paired("fib", "temurin-jar", SHA_A)], commit="abc1234")
+        self.assertIsNone(ingestor._require_topline_completeness(
+            good_jvm, {"ok_cells": good_jvm["cells"]}, ingestor.HISTORY_DEFAULT))
 
     def test_matching_stdout_digests_still_pair(self) -> None:
         """Regression guard: agreeing digests keep a valid cell green."""

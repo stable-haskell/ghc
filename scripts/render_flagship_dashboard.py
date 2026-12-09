@@ -830,9 +830,18 @@ def summarize(records: list[dict]) -> dict:
     cli_ok = sum(1 for r in records if r["cli_byte_identical"])
     cli_apps = sum(1 for r in records if r["probes_total"] > 0)
     cells = [t for r in records for t in r["targets"]]
+    target_apps_built = sum(
+        1 for r in records
+        if any(
+            t["variant"] not in ("stock", "stock-stable-ghc")
+            and t["status"] == "PASS"
+            for t in r["targets"]
+        )
+    )
     return {
         "apps_total": len(records),
         "apps_passing": passing,
+        "target_apps_built": target_apps_built,
         "products_verified": verified,
         "probe_pass": probe_pass,
         "probe_total": probe_total,
@@ -1530,7 +1539,8 @@ def render_markdown(generated: str, records: list[dict], summary: dict) -> str:
         "",
         *_live_lines,
     ] + [
-        f"Apps passing: {summary['apps_passing']}/{summary['apps_total']}; "
+        f"Probe stubs passing: {summary['apps_passing']}/{summary['apps_total']}; "
+        f"Target-built apps passing: {summary.get('target_apps_built', 0)}/{summary['apps_total']}; "
         f"build products verified: {summary['products_verified']}; "
         f"test-suite: {summary['probe_pass']}/{summary['probe_total']}; "
         f"CLI byte-identical apps: {summary['cli_byte_identical_apps']}/"

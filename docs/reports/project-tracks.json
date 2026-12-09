@@ -160,7 +160,7 @@
       "priority": "DONE"
     },
     {
-      "blocker": "Complete: GreenCst commutation proven over 207 boot modules; single ghcd binary is the default install.",
+      "blocker": "Reopened 2026-12-09 (INV-TEST-005): live Pixel job-1706/1707 logged 'daemon did not answer within 120s on ghcd.sock; continuing with cold compile'.",
       "checks": [
         "make check-ghcd",
         "python3 -m unittest tests.foundation.test_ghcd_daemon"
@@ -177,7 +177,7 @@
         "ghcd-fuzz207: 207-boot-module GreenCst random-edit commutation fuzzing (est 30m / actual 25m, 2026-11-27)",
         "ghcd-install-cutover: default install cut over to single ghcd binary; legacy binaries retired (est 25m / actual 23m, 2026-11-27)"
       ],
-      "engine_pct": 100,
+      "engine_pct": 85,
       "evidence": "GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4) + fuzz207 + install cutover",
       "id": "ghcd-daemon",
       "invariants": [
@@ -185,22 +185,31 @@
         "INV-QUAL-001",
         "INV-QUAL-003"
       ],
-      "missing_to_100": [],
-      "prod_pct": 100,
+      "missing_to_100": [
+        {
+          "id": "ghcd-live-pixel-warm",
+          "title": "Fix ghcd 120s socket timeout & verify warm 3-Mac sharded Pixel sweep (<60m)",
+          "state": "IN_FLIGHT",
+          "resource_class": "M",
+          "est_min": 60,
+          "dep": "none"
+        }
+      ],
+      "prod_pct": 60,
       "sources": [
         "native-hs/ghcd",
         "native-hs/probes"
       ],
-      "status": "DONE",
+      "status": "ACTIVE",
       "title": "Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp)",
       "depends_on": [
         "done-resumable-irs"
       ],
       "short_title": "ghcd Daemon (LSP/DAP/MCP)",
-      "priority": "DONE"
+      "priority": "P0"
     },
     {
-      "blocker": "Reopened 2026-12-09 per INV-TEST-005: Goal 0037 Phase A/B added unified-ghc/-backend/-targets/-services/-mcp under native-hs/ (228 -> 17 dirs, ~97.7% retired), so DONE no longer holds. Gate thresholds unchanged; final consolidation (refold into GHC.* hierarchy + layout re-pin) tracked below.",
+      "blocker": "INV-TEST-005 reset: 9 frozen toy native-hs/unified-ghc* dirs + 280 unretired flags (427 total; target <200).",
       "checks": [
         "python3 scripts/audit_flag_sprawl.py --check",
         "python3 -m unittest tests.foundation.test_flag_sprawl_audit"
@@ -227,7 +236,7 @@
         "qual-fold-3-stray-dirs: folded liblink/toolchain/timermanager back into native-hs/driver/ restoring 12 unified homes (d13b6a56c, est 30m / actual 18m, 2026-11-29)",
         "qual-w256-reopen: reopened ACTIVE/P1 per INV-TEST-005 after Goal 0037 Phase A/B added 5 unified-ghc-* packages (17 dirs, ~97.7% retired); gate thresholds unchanged, final consolidation tracked in missing_to_100 (2026-12-09)"
       ],
-      "engine_pct": 100,
+      "engine_pct": 55,
       "evidence": "dynamic: computed live from native-hs/* count and flag-sprawl registry (overwritten at render; raw 100 is the re-pin target, not a claim)",
       "id": "qual-consolidation",
       "invariants": [
@@ -264,7 +273,7 @@
           "dep": "none"
         }
       ],
-      "prod_pct": 100,
+      "prod_pct": 40,
       "sources": [
         "native-hs",
         "docs/reports/flag-sprawl-registry.json",
@@ -280,7 +289,7 @@
       "priority": "P1"
     },
     {
-      "blocker": "Complete: perf-tier5 and perf-w41-promo landed and verified (18300eef6, 3c62da1cf).",
+      "blocker": "Reopened 2026-12-09 (INV-TEST-005): GraalVM warm regressed 1.23x -> 2.19x, Temurin 1.42x (13/37 >=2.0x), NoFib slow 6.83x, 3.5d stale.",
       "checks": [
         "make bench-check",
         "python3 -m unittest tests.bench.test_audit_perf_dashboard"
@@ -298,7 +307,7 @@
         "p2-conc-unwind-perf: Fiber park/cancel cold-arm outlines for conc-unwind regressions (39893e50a, est 35m / actual 58m, 2026-11-28)",
         "perf-w41-promo: promoted iso-w41-01/05 Round-2 winners to default-on with guard + 52/52 tests (3c62da1cf, est 90m / actual 95m, 2026-11-28)"
       ],
-      "engine_pct": 100,
+      "engine_pct": 60,
       "evidence": "dynamic: enriched live from docs/reports/perf-history.json",
       "id": "jvm-performance",
       "invariants": [
@@ -307,21 +316,30 @@
         "INV-QUAL-006",
         "INV-TEST-004"
       ],
-      "missing_to_100": [],
-      "prod_pct": 100,
+      "missing_to_100": [
+        {
+          "id": "perf-bisect-graal-2x",
+          "title": "Bisect wave-39 (1.23x) -> s66 (2.19x) Graal regression, fresh quiet-host INV-TEST-004 sweep, BigNat scalar + cross-module $direct",
+          "state": "IN_FLIGHT",
+          "resource_class": "M",
+          "est_min": 120,
+          "dep": "none"
+        }
+      ],
+      "prod_pct": 40,
       "sources": [
         "benchmarks/suite",
         "docs/reports/perf-history.json",
         "scripts/run_nofib.py"
       ],
-      "status": "DONE",
+      "status": "ACTIVE",
       "title": "JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native)",
       "depends_on": [
         "cas-declscc",
         "done-perf-provenance-auditor"
       ],
       "short_title": "JVM Perf (Waves <2x/<1x)",
-      "priority": "DONE"
+      "priority": "P0"
     },
     {
       "id": "perf-parity-100pct",
@@ -424,7 +442,7 @@
       "cadence": "recurring"
     },
     {
-      "blocker": "Per-variant 100% all-ways pixel closure across stock, stock-stable-ghc, ghc-ng-ncg/llvm, temurin/graal-jar, temurin-ncg/llvm, clr, and wasmgc (INV-TEST-005)",
+      "blocker": "INV-TEST-005 reset: temurin-jar/normal 6,421 PASS / 1,020 FAIL / 473 XPASS; 368 opaque rc=3; 4.5h cold unsharded until warm ghcd + 3-Mac sharded.",
       "checks": [
         "make check-pixel-matrix",
         "python3 -m unittest tests.foundation.test_testsuite_pixel_matrix"
@@ -491,7 +509,7 @@
         "pixel-o2-codegen-timeout: FreshScope union O2 speedup (dce45f8c0, est 45m / actual 39m, 2026-11-29)",
         "pixel-o2-module-skipped: way-gated parity for gap clusters (013d79134, 2026-11-29)"
       ],
-      "engine_pct": 99,
+      "engine_pct": 75,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
       "id": "testsuite-pixel",
       "invariants": [
@@ -604,7 +622,7 @@
       "cadence": "recurring"
     },
     {
-      "blocker": "INV-TEST-004/005 real .hs -> MSTG -> Target qualification across CoreCLR .NET 10 (P0 slot8), LLVM Phase B (slot6), and WasmGC (slot10)",
+      "blocker": "INV-TEST-005 reset: CLR=5/39, WasmGC=5/39, LLVM=28/39 (73.3x outlier); 0 cold/Stackage/Flagships/Pixel on non-JVM targets.",
       "checks": [
         "make check-multibackend",
         "python3 -m unittest tests.foundation.test_canonical_multibackend_phase3"
@@ -630,7 +648,7 @@
         "clr-papapply2-trampoline: Pap-mediated tail-cycle trampoline -> 28/28 live .NET 10 (ef9e35a6d, 2026-11-29)",
         "mb-s390x: s390x backend rebase, E2E pipeline triad + NCG Note xref triad integrated on master (794d7ca30, b96bce981, 2026-12-02)"
       ],
-      "engine_pct": 99,
+      "engine_pct": 60,
       "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2",
       "id": "mstg-multibackend",
       "invariants": [
@@ -668,7 +686,7 @@
           "started_at": "2026-12-01T21:30:00Z"
         }
       ],
-      "prod_pct": 82,
+      "prod_pct": 25,
       "sources": [
         "native-hs/canonical-multibackend",
         "native-hs/cil-writer",
@@ -676,7 +694,7 @@
         "native-hs/llvm-bitcode",
         "native-hs/multiarch-native"
       ],
-      "status": "PROD CUTOVER",
+      "status": "ACTIVE",
       "title": "MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x)",
       "depends_on": [
         "done-llvm-bitcode-got",
@@ -688,7 +706,7 @@
       "priority": "P0"
     },
     {
-      "blocker": "Climb the Wave 5+ topological package build order and shim the C-FFI surface (zlib/cborg/sqlite).",
+      "blocker": "INV-TEST-005 reset: stock & stock-stable-ghc L0=71/71 PASS; 0/71 L0 built on temurin-jar, graal-jar, ghc-ng-*, CLR, or WasmGC; L1-L3=0.",
       "checks": [
         "make check-stackage-conformance",
         "native-hs/stackage-conformance"
@@ -721,7 +739,7 @@
         "stackage-w5b-wave8: exact installed unit IDs + boot linking (ae62d7d36, est 45m / actual 28m, 2026-11-29)",
         "stackage-w5a-core-text: hide other-modules from wave unit registration (4959a809c, 2026-11-29)"
       ],
-      "engine_pct": 99,
+      "engine_pct": 45,
       "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims",
       "id": "stackage-conformance",
       "invariants": [
@@ -764,7 +782,7 @@
           "dep": "stackage-l2-midtier-1000"
         }
       ],
-      "prod_pct": 25,
+      "prod_pct": 5,
       "sources": [
         "native-hs/stackage-conformance",
         "docs/reports/stackage-914-conformance.json"
@@ -787,8 +805,7 @@
       "prod_pct": 100,
       "engine_pct": 100,
       "depends_on": [
-        "testsuite-pixel",
-        "mstg-multibackend"
+        "testsuite-pixel"
       ],
       "invariants": [
         "INV-QUAL-002",
@@ -820,7 +837,7 @@
       "missing_to_100": []
     },
     {
-      "blocker": "Kernel probes are complete (flagship-probes); per-app end-to-end state in sub_tracks below (9 cards); full upstream executable builds + upstream test-suites across canonical variants remain open per app.",
+      "blocker": "INV-TEST-005 reset: 0/9 built on JVM/ghc-ng; only alex/happy/hscolour built on stock/stock-stable-ghc; ShellCheck missing offline source; 4/9 UNSTARTED.",
       "checks": [
         "python3 scripts/eco_cabal_install.py --check",
         "python3 scripts/eco_pandoc.py --check"
@@ -838,7 +855,7 @@
         "flag-final-signoff: eco_cabal_install.py + eco_pandoc.py --check fast verification (native-oracle slice legs, byte-pinned) + final-signoff triad (test_flagship_final_signoff_triad, 15 tests) (est 15m / actual 12m, 2026-11-28)",
         "flag-final-signoff: eco_cabal_install.py (5/5) + eco_pandoc.py (4/4) --check + final-signoff triad 15/15 (a1403a53c, est 15m / actual 14m, 2026-11-28)"
       ],
-      "engine_pct": 85,
+      "engine_pct": 30,
       "evidence": "CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc + flag-simplex + --check 5/5 & 4/4 MATCH + final-signoff/simplex-live/cardano-live triads green; per-app end-to-end state in sub_tracks (9 cards); parent pct tracks harness + landed slices, not the card mean",
       "id": "flagship-apps",
       "invariants": [
@@ -920,7 +937,7 @@
           "dep": "none"
         }
       ],
-      "prod_pct": 10,
+      "prod_pct": 5,
       "sources": [
         "scripts/eco_cabal_install.py",
         "scripts/eco_ghcup.py",
@@ -959,7 +976,7 @@
           "id": "flagship:pandoc",
           "title": "pandoc end-to-end: full upstream build + test-suite",
           "status": "ACTIVE",
-          "engine_pct": 60,
+          "engine_pct": 15,
           "prod_pct": 0,
           "evidence": "renderer kernel probe passes per docs/reports/flagship-dashboard.json (citeproc/skylighting fringe stays a static audit until linked); no full upstream executable ships (target_pass 0)",
           "blocker": "citeproc/skylighting fringe link plus full upstream pandoc build + test-suite across canonical variants remain open."
@@ -1004,7 +1021,7 @@
           "id": "flagship:cardano-node",
           "title": "cardano-node end-to-end: full upstream build + test-suite",
           "status": "ACTIVE",
-          "engine_pct": 50,
+          "engine_pct": 15,
           "prod_pct": 0,
           "evidence": "frame/WHNF loopback probe passes per docs/reports/flagship-dashboard.json (CEK machine, weak references, and compact regions stay blocked under the pure profile); no full upstream executable ships (target_pass 0)",
           "blocker": "CEK/weak-ref/compact-region FFM boundary plus full upstream cardano-node build + test-suite (iohk-nix blst/secp256k1/libsodium-vrf) remain open."
@@ -1493,10 +1510,10 @@
       "id": "toolchain-liblink-alpha1",
       "title": "Alpha.1 Toolchain Cleanup: Standalone liblink + Abolish ghc-toolchain & system-cxx-std-lib",
       "short_title": "liblink & Toolchain Cleanup",
-      "priority": "DONE",
-      "status": "DONE",
-      "prod_pct": 100,
-      "engine_pct": 100,
+      "priority": "P1",
+      "status": "ACTIVE",
+      "prod_pct": 50,
+      "engine_pct": 80,
       "depends_on": [],
       "invariants": [
         "INV-QUAL-001",
@@ -1519,8 +1536,17 @@
         "alpha1-stable-ghc-ng-cutover: both patches verified against live stable-ghc-9.14@7eb9fecf6 (abolish hunk refreshed 246->245, zero-offset --check) + patched-tree dlopen smoke + 15/15 cutover triad, 32/32 with siblings (est 60m / actual 35m, 2026-12-01)"
       ],
       "evidence": "Both patches git apply --check clean with zero offset against live stable-ghc-9.14@7eb9fecf6; patched tree shows no system-cxx-std-lib/try_libs/INVOKE_GHC_TOOLCHAIN probing; standalone TU compiles -Werror with libc-only undefs and 3-symbol ABI; dlopen smoke + refusal legs green; 32/32 triad tests OK (2 honest ghc-absent skips).",
-      "blocker": "Complete: cutover verified inside live stable-ghc-9.14 tree; full Hadrian/Cabal build remains future remote-builder work, not a cutover gate.",
-      "missing_to_100": []
+      "blocker": "Reopened 2026-12-09 (INV-TEST-005): verified via git apply --check only; full Hadrian-free Cabal/Makefile build against stable-ghc-ng-9.14 remains.",
+      "missing_to_100": [
+        {
+          "id": "alpha1-full-build",
+          "title": "Execute full Hadrian-free stable-ghc-ng-9.14 build verifying liblink & abolished ghc-toolchain",
+          "state": "IN_FLIGHT",
+          "resource_class": "M",
+          "est_min": 90,
+          "dep": "none"
+        }
+      ]
     },
     {
       "id": "unified-ghc-single-binary",
@@ -1529,7 +1555,7 @@
       "status": "ACTIVE",
       "priority": "P0",
       "milestone": "alpha.2",
-      "engine_pct": 35,
+      "engine_pct": 10,
       "prod_pct": 0,
       "depends_on": [
         "ghcd-daemon",
@@ -1556,7 +1582,7 @@
         "make check-no-python"
       ],
       "evidence": "Goal 0037 + INV-COMP-007 established; ghcd unified (--lsp/--dap/--mcp) and native-hs/* consolidated to 12 homes; CLR/WasmGC/LLVM/NCG writers already in Haskell",
-      "blocker": "alpha.2 target (un-gated): fold ghcd into ghc, port JVM .class/.jar emitter & MstgOpt into in-process Haskell GHC.Driver.Backend.JVM, and build via Hadrian-free Cabal/Makefile (cabal.project.stage1/stage2, zero Hadrian)",
+      "blocker": "INV-TEST-005 reset: native-hs/unified-ghc* frozen (base-only toy AST + rawSystem wrapper); Goal 0037 pivoted onto real GHC StgTopBinding -> InTreeMstgPipeline -> MstgToJvmClass/JstgToCil/MstgToLlvm/wasmgc.",
       "delivered": [
         "INV-COMP-007 + Goal 0037 specification registered (2026-12-02)",
         "Prerequisites complete: ghcd single daemon binary (0be295bd9), native-hs/* consolidated to 12 unified homes (d13b6a56c), zero-Python CLI verified"

@@ -356,6 +356,32 @@ def build_snapshot(receipt: dict, verdict: dict) -> dict:
     }
 
 
+def _require_topline_completeness(receipt: dict, verdict: dict,
+                                history_path: object) -> str | None:
+    """Refuse incomplete or uncommitted receipts on the top-line ledger.
+
+    A receipt with commit missing/'unknown'/'unrecorded' or zero paired JVM
+    cells ('temurin-jar'/'graal-jar') cannot overwrite top-line perf-history.json
+    (Decision #3 INV-TEST-004/005).
+    """
+    try:
+        is_topline = Path(str(history_path)).resolve() == HISTORY_DEFAULT.resolve()
+    except OSError:
+        is_topline = Path(str(history_path)).name == HISTORY_DEFAULT.name
+    if not is_topline:
+        return None
+    commit = str(receipt.get("commit") or "").strip()
+    if not commit or commit.lower() in ("unknown", "unrecorded"):
+        return ("INV-TEST-004/005: refusing top-line perf-history.json ingest "
+                f"with commit={commit!r}; pin a real git SHA")
+    jvm_variants = {"temurin-jar", "graal-jar"}
+    if not any(c.get("variant") in jvm_variants for c in verdict.get("ok_cells", [])):
+        return ("INV-TEST-004/005: refusing top-line perf-history.json ingest "
+                "with 0 paired JVM cells (native-only runs belong in a separate "
+                "ledger or after JVM provisioning)")
+    return None
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         description="Fail-closed ingest of a Linux9 stratified perf "
@@ -392,6 +418,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ingest_linux9_stratified_perf: {reason}; no paired "
               f"cells, ledger untouched")
         return 0
+    topline_err = _require_topline_completeness(receipt, verdict, args.history)
+    if topline_err is not None:
+        print(f"ingest_linux9_stratified_perf: {topline_err}", file=sys.stderr)
+        return 2
     try:
         history = dash.load_history(args.history)
     except ValueError as exc:

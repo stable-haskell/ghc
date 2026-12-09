@@ -2,30 +2,35 @@
 
 <!-- BEGIN:TRACKS-SYNC -->
 
-Active Tracks: 10/28 open (18/28 DONE) · Open Slices: 45 (canonical source: docs/reports/project-tracks.json)
+Active Tracks: 13/28 open (15/28 DONE) · Open Slices: 48 (canonical source: docs/reports/project-tracks.json)
 
 **Open Tracks** (`status != "DONE"`)
 
 | Track | Priority | Status | Eng% | Prod% | Open slices |
 | --- | --- | --- | --- | --- | --- |
-| `qual-consolidation` | P1 | ACTIVE | 100 | 100 | 3 |
+| `ghcd-daemon` | P0 | ACTIVE | 85 | 60 | 1 |
+| `qual-consolidation` | P1 | ACTIVE | 55 | 40 | 3 |
+| `jvm-performance` | P0 | ACTIVE | 60 | 40 | 1 |
 | `perf-parity-100pct` | P2 | ACTIVE | 80 | 52 | 7 |
-| `testsuite-pixel` | P0 | QUALIFYING | 99 | 60 | 10 |
-| `mstg-multibackend` | P0 | PROD CUTOVER | 99 | 82 | 3 |
-| `stackage-conformance` | P2 | ACTIVE | 99 | 25 | 4 |
-| `flagship-apps` | P1 | ACTIVE | 85 | 10 | 9 |
+| `testsuite-pixel` | P0 | QUALIFYING | 75 | 60 | 10 |
+| `mstg-multibackend` | P0 | ACTIVE | 60 | 25 | 3 |
+| `stackage-conformance` | P2 | ACTIVE | 45 | 5 | 4 |
+| `flagship-apps` | P1 | ACTIVE | 30 | 5 | 9 |
 | `release-distribution` | P2 | ACTIVE | 85 | 55 | 4 |
 | `dependent-haskell` | P2 | ISOLATED | 90 | 90 | 0 |
 | `closed-loop-remediation` | P2 | ACTIVE | 70 | 60 | 2 |
-| `unified-ghc-single-binary` | P0 | ACTIVE | 35 | 0 | 3 |
+| `toolchain-liblink-alpha1` | P1 | ACTIVE | 80 | 50 | 1 |
+| `unified-ghc-single-binary` | P0 | ACTIVE | 10 | 0 | 3 |
 
 **Open Slices** (`missing_to_100[]`; only Slices are scheduled on the Gantt)
 
 | Track | Slice | State | Class | Est(min) | Dep | Title |
 | --- | --- | --- | --- | --- | --- | --- |
+| `ghcd-daemon` | `ghcd-live-pixel-warm` | IN_FLIGHT | M | 60 | none | Fix ghcd 120s socket timeout & verify warm 3-Mac sharded Pixel sweep (<60m) |
 | `qual-consolidation` | `qual:unified-phaseAB-refold` | IN_FLIGHT | M | 120 | none | Fold unified-ghc/-backend/-targets/-services/-mcp Phase A/B packages into the unified GHC.* hierarchy (INV-COMP-007; Cabal/Makefile stage1/stage2 only, zero Hadrian) |
 | `qual-consolidation` | `qual:layout-repin-resync` | DEP_GATED | M | 60 | qual:unified-phaseAB-refold | Re-pin native-hs home layout + flag-sprawl registry resync with audit_flag_sprawl.py --check green |
 | `qual-consolidation` | `qual:consolidation-guardrails` | READY_PARALLEL | L | 30 | none | Consolidation guardrail triad green (closeout/s7/s8 + w256 reopen) with check_all_dashboards thresholds unchanged |
+| `jvm-performance` | `perf-bisect-graal-2x` | IN_FLIGHT | M | 120 | none | Bisect wave-39 (1.23x) -> s66 (2.19x) Graal regression, fresh quiet-host INV-TEST-004 sweep, BigNat scalar + cross-module $direct |
 | `perf-parity-100pct` | `perf:suite37-warm-temurin` | IN_FLIGHT | M | 240 | none | Suite-37 warm Temurin 25: 37/37 cells <2.0x (currently 24/37; drain exception-catch-unwind:async 9.56x, stm-contended-bank 7.90x, sync 7.47x, bignum 7.19x, mvar 4.96x) |
 | `perf-parity-100pct` | `perf:suite37-warm-graal` | IN_FLIGHT | X | 120 | none | Suite-37 warm GraalVM 25: 37/37 full coverage & <2.0x longitudinal parity with Temurin |
 | `perf-parity-100pct` | `perf:cold-startup-aot` | IN_FLIGHT | X | 120 | none | Suite-37 cold-startup & AOT floor (Temurin + Graal): full 37/37 sweeps with separated aot_train_ms/jvm_startup_ms vs inner compute |
@@ -65,6 +70,7 @@ Active Tracks: 10/28 open (18/28 DONE) · Open Slices: 45 (canonical source: doc
 | `release-distribution` | `dist-live-signed-release-cut` | DEP_GATED | M | 60 | none | Live signed/notarized alpha.1 release cut (Apple .pkg notarization, live APT/DNF/ghcup hosting, Windows .msi test, flake.nix & curl\|sh E2E) |
 | `closed-loop-remediation` | `rem-p2-perf-sub2x` | IN_FLIGHT | M | 40 | none | Drain remaining >=2.0x suite cells & P2 perf regressions via remediation-backlog.json |
 | `closed-loop-remediation` | `rem-p3-pixel-clusters` | IN_FLIGHT | M | 35 | none | Drain top stock=PASS vs jvm!=PASS testsuite clusters (--next-filler) |
+| `toolchain-liblink-alpha1` | `alpha1-full-build` | IN_FLIGHT | M | 90 | none | Execute full Hadrian-free stable-ghc-ng-9.14 build verifying liblink & abolished ghc-toolchain |
 | `unified-ghc-single-binary` | `unified:fold-ghcd-into-ghc` | IN_FLIGHT | M | 120 |  | Phase A (alpha.2): Fold ghcd (--daemon/--lsp/--dap/--mcp) directly into unified ghc binary |
 | `unified-ghc-single-binary` | `unified:haskell-jvm-backend` | DEP_GATED | X | 360 | unified:fold-ghcd-into-ghc | Phase B1 (alpha.2): In-process Haskell GHC.Driver.Backend.JVM (.class/.jar emitter + MstgOpt + BootArchive parity) |
 | `unified-ghc-single-binary` | `unified:hadrian-upstream-build` | DEP_GATED | X | 240 | unified:haskell-jvm-backend | Phase B2 (alpha.2): Full Hadrian-free Cabal/Makefile single-binary stable-ghc-ng-9.14 build & retire external jvm/compiler/ split |
