@@ -83,6 +83,79 @@ def has_req_th_gate(test: dict) -> bool:
     return isinstance(gates, list) and "req_th" in gates
 
 
+#: Suites whose ``all.T`` carries an unconditional top-level
+#: ``setTestOpts(req_th)``, which the upstream driver composes file-wide
+#: (``executeSetups([thisdir_settings, setup], ...)`` runs the file
+#: setups before the per-test setup, so every test in the file is
+#: ``req_th``-gated even when its own ``test(...)`` line names no gate).
+#: Verified against the pinned 9.14 tree: ``testsuite/tests/th/all.T``
+#: lines 7-10 (``def f...`` + ``setTestOpts(f)`` + ``setTestOpts(req_th)``)
+#: and ``testsuite/tests/th/overloaded/all.T`` lines 9-10 (same shape).
+#: The committed catalog records only per-test gates, so these tests
+#: show no ``req_th`` in ``g`` while the lane evaluates them as
+#: ``req_th`` (see Note [Temurin XPASS is stale req_interp expectation]).
+FILE_SCOPED_REQ_TH_SUITES = frozenset({"th", "th/overloaded"})
+
+
+def has_effective_req_th_gate(test: dict) -> bool:
+    """True when the lane evaluates *test* as ``req_th``-gated.
+
+    Inline catalog ``req_th`` gates plus the file-scoped
+    ``setTestOpts(req_th)`` suites above. This is the expectation the
+    upstream driver enforces (``req_th`` -> ``req_interp`` ->
+    ``expect='fail'`` when ``config.have_interp`` is false), so it is
+    the honest gate model for lane-verdict triage; the bare catalog
+    ``g`` list undercounts it by the whole ``th`` suite.
+    """
+    if has_req_th_gate(test):
+        return True
+    return test.get("s", "") in FILE_SCOPED_REQ_TH_SUITES
+
+
+# Note [Temurin XPASS is stale req_interp expectation]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The 455 ``UNEXPECTED_PASS`` cells on ``temurin-jar:normal`` (365
+# ``th/``, 19 ``annotations/``, 27 ``should_fail``) are genuine
+# upstream-lane verdicts (JUnit ``type="unexpected pass"``, ingested
+# verbatim per INV-TEST-001), not a repo overlay: no ``gated_goal_0014``
+# or ``expect_broken`` overlay exists in ``scripts/`` (the eligibility
+# tag never feeds an expectation), and the pinned ``.T`` files carry no
+# per-test markers for these cells. The expectation comes from
+# upstream's own gate chain: the file-scoped ``setTestOpts(req_th)``
+# above (plus inline ``req_th``/``req_interp`` elsewhere) funnels into
+# ``req_interp`` (``testlib.py``: ``if not config.have_interp:
+# opts.expect = 'fail'``), and the JVM lane honestly reports
+# ``config.have_interp=False`` (hermetic PureTH, zero iserv). PureTH now
+# genuinely passes these cells (365/365 executed ``th`` cells pass;
+# ``should_fail`` XPASS means testlib saw the required compile
+# rejection, i.e. no exit-0 masking), so the stale interp expectation
+# surfaces them as unexpected passes while stock (``have_interp=True``)
+# reports plain PASS. Lifting that expectation lane-side (``have_interp``
+# or ``.T``) is out of scope for this script; this module's honest
+# share is to model the effective gate truthfully so triage stops
+# misreading catalog-gateless ``th`` cells as unconditioned passes.
+#
+# Blocker record (no owned path changes the lane verdict; verified
+# 2026-12-09 against the pinned 9.14 tree and this repo's scripts):
+# the verdict inputs are (1) upstream ``.T``/``testlib.py`` semantics
+# (protected by INV-TEST-001/003; the only upstream-side fix is
+# generalizing the ``js_arch()`` carve-out in ``req_th`` -- the JS
+# backend precedent for "TH-capable without an interpreter" -- to a
+# ``have_th`` distinct from ``have_interp``, in the GHC tree, not here);
+# (2) the lane's honest ``config.have_interp=False`` (adapter-owned and
+# forbidden here; reporting True would be false and would un-skip
+# hundreds of genuinely interp-dependent tests into real FAILs);
+# (3) verbatim ingest (``ingest_runtests`` uses ``apply_gates=False`` by
+# design, pinned by ``test_runtests_verbatim_verdicts_triad.py`` --
+# reclassifying XPASS to PASS there would fake results); the catalog
+# ``e``/``g`` fields feed no expectation anywhere (eligibility never
+# reaches ``classify_ingested``), so catalog edits cannot move verdicts
+# either. The fail-closed arm is intact lane-side: a ``compile_fail``
+# test that compiles cleanly (exit 0) can never become XPASS -- raw
+# failure maps only to FAIL/EXPECTED_BROKEN -- and the pinned run shows
+# 121 such FAILs firing loudly on genuinely unhandled rejections.
+
+
 def in_th_family(test: dict) -> bool:
     suite = test.get("s", "")
     if suite == "th" or suite.startswith("th/"):
@@ -255,10 +328,18 @@ def run_burndown(
     table = []
     bucket_ids: dict[str, list[str]] = {PURE: [], IMPURE: [], REIFY: []}
     req_th_gated = 0
+    file_scoped_req_th = 0
     th_family = 0
     for test in universe:
         if has_req_th_gate(test):
             req_th_gated += 1
+        elif has_effective_req_th_gate(test):
+            # File-scoped setTestOpts(req_th): the lane evaluates the
+            # test as req_th-gated while the catalog records no inline
+            # gate (see Note [Temurin XPASS is stale req_interp
+            # expectation]). Counted separately so --check-era reports
+            # stay comparable and the model gap stays visible.
+            file_scoped_req_th += 1
         if in_th_family(test):
             th_family += 1
         bucket, reason = classify(test)
@@ -288,14 +369,24 @@ def run_burndown(
         "universe": {
             "total": len(universe),
             "req_th_gated": req_th_gated,
+            "file_scoped_req_th": file_scoped_req_th,
+            "effective_req_th_gated": req_th_gated + file_scoped_req_th,
             "th_family": th_family,
         },
         "notes": [
             "The work order cites ~334 req_th tests; the live catalog carries "
-            "161 req_th-gated tests plus the 480-test th suite, 16 "
+            "161 inline req_th-gated tests plus the 480-test th suite, 16 "
             "quasiquotation tests and 3 template-haskell library tests "
             "(657 universe tests after overlap). The classifier covers the "
-            "full TH/QQ universe, a superset of every req_th-gated test.",
+            "full TH/QQ universe, a superset of every req_th-gated test. "
+            "Effective req_th is 646: the 161 inline gates plus 485 tests "
+            "under file-scoped setTestOpts(req_th) (th/all.T, "
+            "th/overloaded/all.T), which the catalog does not record per "
+            "test but the lane enforces (req_th -> req_interp -> "
+            "expect='fail' while have_interp is false; see the module Note "
+            "[Temurin XPASS is stale req_interp expectation]). The 455 "
+            "temurin-jar UNEXPECTED_PASS cells are genuine passes under "
+            "that stale expectation, not overlay artifacts.",
             "T-numbered tests carry no effect signal in catalog metadata, so "
             "they default to pure-admitted candidate. Enforcement is the "
             "fail-closed PureThImpurityGate: the verification phase proves "
