@@ -1455,7 +1455,7 @@
         {
           "id": "unified:fold-ghcd-into-ghc",
           "title": "Phase A (alpha.2): Fold ghcd (--daemon/--lsp/--dap/--mcp) directly into unified ghc binary",
-          "state": "READY",
+          "state": "IN_FLIGHT",
           "resource_class": "M",
           "est_min": 120
         },
