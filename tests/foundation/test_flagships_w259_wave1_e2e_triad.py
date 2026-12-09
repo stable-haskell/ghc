@@ -572,6 +572,146 @@ class TestStoreCcRegression(E2EBase):
             M._missing_helpers({"cc": None, "make": None}), [])
 
 
+CC_PATH = "/nix/store/w-gcc-wrapper/bin:/usr/bin:/bin"
+
+
+def _recipe_srcs(tmp: str) -> dict[str, Path]:
+    """Minimal fake sdist layout the build recipes accept (children stubbed)."""
+    work = Path(tmp) / "recipes"
+    work.mkdir(parents=True)
+    ghc = work / "ghc"
+    ghc.write_bytes(b"fake-ghc")
+    autogen = work / "autogen"
+    autogen.mkdir(parents=True)
+    alex_src = work / "asrc"
+    (alex_src / "src").mkdir(parents=True)
+    (alex_src / "src" / "Main.hs").write_text("module Main where\n",
+                                              encoding="utf-8")
+    happy_src = work / "hsrc"
+    (happy_src / "app").mkdir(parents=True)
+    (happy_src / "app" / "Main.lhs").write_text("module Main where\n",
+                                                encoding="utf-8")
+    happy_lib = work / "hlib"
+    (happy_lib / "data").mkdir(parents=True)
+    colour_src = work / "csrc"
+    colour_src.mkdir(parents=True)
+    (colour_src / "hscolour.cabal").write_text(
+        "cabal-version: 2.4\nname: hscolour\nversion: 1.25\n"
+        "executable hscolour\n  main-is: E2E.hs\n"
+        "  default-language: Haskell2010\n",
+        encoding="utf-8")
+    (colour_src / "E2E.hs").write_text("module Main where\n",
+                                       encoding="utf-8")
+    return {"work": work, "ghc": ghc, "autogen": autogen,
+            "alex_src": alex_src, "happy_src": happy_src,
+            "happy_lib": happy_lib, "colour_src": colour_src}
+
+
+class TestBuildPathForwardingPositive(E2EBase):
+    def test_build_recipes_forward_store_path_to_compiler(self) -> None:
+        """Every ``ghc --make`` recipe runs the compiler child with the
+        store-helper ``PATH`` (leading with the store ``cc`` dir)."""
+        srcs = _recipe_srcs(self.tmp.name)
+        calls: list[tuple[list[str], dict]] = []
+
+        def fake_run(argv: list[str], **kwargs: object) -> dict:
+            args = [str(a) for a in argv]
+            calls.append((args, dict(kwargs)))
+            if args[-1] == "--print-libdir":
+                return {"command": args, "exit_code": 0,
+                        "stdout": "/tmp/fakelib\n", "stderr": "",
+                        "wall_seconds": 0.1, "timed_out": False}
+            return {"command": args, "exit_code": 0, "stdout": "ok\n",
+                    "stderr": "", "wall_seconds": 0.1, "timed_out": False}
+
+        out_bin = srcs["work"] / "tool"
+        with mock.patch.object(M, "_run_child", side_effect=fake_run), \
+                mock.patch.object(M, "_resolve_unlit",
+                                   return_value=([], None)):
+            M._build_alex(srcs["alex_src"], srcs["ghc"], out_bin,
+                          srcs["autogen"], CC_PATH)
+            M._build_happy(srcs["happy_src"], srcs["happy_lib"],
+                           srcs["ghc"], out_bin, srcs["autogen"], CC_PATH)
+            M._build_hscolour(srcs["colour_src"], srcs["ghc"], out_bin,
+                              srcs["autogen"], CC_PATH)
+        make_calls = [c for c in calls if "--make" in c[0]]
+        self.assertEqual(len(make_calls), 3)
+        for _args, kwargs in make_calls:
+            env = kwargs.get("extra_env")
+            self.assertIsInstance(env, dict)
+            assert isinstance(env, dict)
+            self.assertEqual(env.get("PATH"), CC_PATH)
+            self.assertTrue(
+                env["PATH"].split(":")[0].endswith("gcc-wrapper/bin"))
+
+
+class TestBuildPathForwardingNegative(E2EBase):
+    def test_cpp_stage_failure_surfaced_with_stderr_tail(self) -> None:
+        """The pre-fix symptom (``could not execute: `gcc'``) is never
+        silent: the record keeps exit 1 and the stderr tail."""
+        srcs = _recipe_srcs(self.tmp.name)
+
+        def fake_fail(argv: list[str], **kwargs: object) -> dict:
+            args = [str(a) for a in argv]
+            if args[-1] == "--print-libdir":
+                return {"command": args, "exit_code": 0,
+                        "stdout": "/tmp/fakelib\n", "stderr": "",
+                        "wall_seconds": 0.1, "timed_out": False}
+            return {"command": args, "exit_code": 1, "stdout": "",
+                    "stderr": "ghc: Haskell C pre-processor: "
+                              "could not execute: `gcc'",
+                    "wall_seconds": 0.2, "timed_out": False}
+
+        out_bin = srcs["work"] / "tool"
+        with mock.patch.object(M, "_run_child", side_effect=fake_fail), \
+                mock.patch.object(M, "_resolve_unlit",
+                                   return_value=([], None)):
+            rec = M._build_alex(srcs["alex_src"], srcs["ghc"], out_bin,
+                                srcs["autogen"], CC_PATH)
+        self.assertEqual(rec["exit_code"], 1)
+        self.assertIn("could not execute", rec["stderr"])
+
+
+class TestBuildPathForwardingRegression(E2EBase):
+    def test_no_compiler_child_runs_on_ambient_path(self) -> None:
+        """Repaired gap (Linux-9 live run): the recipes used to invoke
+        ``ghc --make`` with the ambient environment, so the builder's
+        ``PATH``-less shell aborted on CPP modules. Every compiler
+        child must now carry the store ``PATH`` explicitly."""
+        srcs = _recipe_srcs(self.tmp.name)
+        seen: list[dict] = []
+
+        def fake_run(argv: list[str], **kwargs: object) -> dict:
+            args = [str(a) for a in argv]
+            seen.append(dict(kwargs))
+            if args[-1] == "--print-libdir":
+                return {"command": args, "exit_code": 0,
+                        "stdout": "/tmp/fakelib\n", "stderr": "",
+                        "wall_seconds": 0.1, "timed_out": False}
+            return {"command": args, "exit_code": 0, "stdout": "ok\n",
+                    "stderr": "", "wall_seconds": 0.1, "timed_out": False}
+
+        out_bin = srcs["work"] / "tool"
+        with mock.patch.object(M, "_run_child", side_effect=fake_run), \
+                mock.patch.object(M, "_resolve_unlit",
+                                   return_value=([], None)):
+            M._build_alex(srcs["alex_src"], srcs["ghc"], out_bin,
+                          srcs["autogen"], CC_PATH)
+            M._build_happy(srcs["happy_src"], srcs["happy_lib"],
+                           srcs["ghc"], out_bin, srcs["autogen"], CC_PATH)
+            M._build_hscolour(srcs["colour_src"], srcs["ghc"], out_bin,
+                              srcs["autogen"], CC_PATH)
+        # Three ``ghc --make`` children (the libdir probe is stubbed
+        # out: it needs no tools, absolute ``ghc`` path). Every compiler
+        # child carries the store PATH; none runs on ambient env.
+        self.assertEqual(len(seen), 3)
+        for kwargs in seen:
+            env = kwargs.get("extra_env")
+            self.assertIsNotNone(env)
+            assert env is not None
+            self.assertEqual(env.get("PATH"), CC_PATH)
+
+
 class TestWave1E2ERegression(E2EBase):
     def test_wave1_e2e_record_schema_stable(self) -> None:
         binary, input_file, work = _e2e_files(self.tmp.name, "happy")

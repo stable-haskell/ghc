@@ -742,9 +742,14 @@ def _check_system_libs(libs: list[str]) -> list[str]:
 
 
 def _build_alex(src: Path, ghc: Path, out_bin: Path,
-                autogen: Path,
+                autogen: Path, path: str,
                 backend_argv: tuple[str, ...] = ()) -> dict:
-    """Compile the real upstream alex executable with ``ghc --make``."""
+    """Compile the real upstream alex executable with ``ghc --make``.
+
+    ``path`` is the store-helper ``PATH`` (leading with the store
+    ``cc`` dir): ``ghc --make`` shells out to ``gcc`` for CPP modules
+    and remote non-interactive shells have no ambient C compiler.
+    """
     _write_paths_module(autogen / "Paths_alex.hs", "Paths_alex",
                         (3, 5, 4, 0), src / "data")
     # Note [Cabal extension semantics]: only ``default-extensions``
@@ -761,7 +766,8 @@ def _build_alex(src: Path, ghc: Path, out_bin: Path,
             "-XDeriveFunctor", "-XPatternSynonyms",
             "-XScopedTypeVariables", "-XTupleSections",
             str(src / "src" / "Main.hs"), "-o", str(out_bin)]
-    rec = _run_child(argv, cwd=src, timeout=COMPILE_TIMEOUT)
+    rec = _run_child(argv, cwd=src, timeout=COMPILE_TIMEOUT,
+                     extra_env={"PATH": path})
     return rec
 
 
@@ -805,9 +811,14 @@ def _resolve_unlit(ghc: Path) -> tuple[list[str], dict | None]:
 
 
 def _build_happy(src: Path, lib_src: Path, ghc: Path, out_bin: Path,
-                 autogen: Path,
+                 autogen: Path, path: str,
                  backend_argv: tuple[str, ...] = ()) -> dict:
-    """Compile the real upstream happy executable with ``ghc --make``."""
+    """Compile the real upstream happy executable with ``ghc --make``.
+
+    ``path`` is the store-helper ``PATH`` (see ``_build_alex``): the
+    ``happy`` sources need ``-XCPP`` and the builder shell has no
+    ambient ``gcc``.
+    """
     _write_paths_module(autogen / "Paths_happy.hs", "Paths_happy",
                         (2, 1, 7), None)
     happy_paths = autogen / "Happy"
@@ -829,7 +840,8 @@ def _build_happy(src: Path, lib_src: Path, ghc: Path, out_bin: Path,
             "-XNamedFieldPuns", "-XPatternGuards",
             "-Wall", "-Wno-incomplete-uni-patterns",
             str(src / "app" / "Main.lhs"), "-o", str(out_bin)]
-    rec = _run_child(argv, cwd=src, timeout=COMPILE_TIMEOUT)
+    rec = _run_child(argv, cwd=src, timeout=COMPILE_TIMEOUT,
+                     extra_env={"PATH": path})
     if unlit_prov is not None:
         rec["unlit_provenance"] = unlit_prov
     return rec
@@ -935,7 +947,7 @@ def _cabal_exe_info(top: Path) -> tuple[str, str, str]:
 
 
 def _build_hscolour(src: Path, ghc: Path, out_bin: Path,
-                    autogen: Path,
+                    autogen: Path, path: str,
                     backend_argv: tuple[str, ...] = ()) -> dict:
     """Compile the real upstream hscolour executable with ``ghc --make``.
 
@@ -943,13 +955,15 @@ def _build_hscolour(src: Path, ghc: Path, out_bin: Path,
     executable stanza (see ``_cabal_exe_info``); ``hscolour`` ships no
     upstream test suite, so verification is a live functional check
     (see ``_check_hscolour``), recorded as ``functional-check``.
+    ``path`` is the store-helper ``PATH`` (see ``_build_alex``).
     """
     cabal_name, main_is, lang_flag = _cabal_exe_info(src)
     argv = [str(ghc), "--make", "-O1", "-rtsopts", *backend_argv,
             f"-i{src}",
             f"-i{autogen}", lang_flag, str(src / main_is),
             "-o", str(out_bin)]
-    rec = _run_child(argv, cwd=src, timeout=COMPILE_TIMEOUT)
+    rec = _run_child(argv, cwd=src, timeout=COMPILE_TIMEOUT,
+                     extra_env={"PATH": path})
     rec["cabal_file"] = cabal_name
     rec["main_is"] = main_is
     return rec
@@ -1273,13 +1287,13 @@ def _build_and_test(*, name: str, src: Path, lib_src: Path | None,
     out_bin = work / name
     backend_argv = _VARIANT_BACKEND_ARGV.get(variant, ())
     if name == "alex":
-        build = _build_alex(src, ghc, out_bin, autogen,
+        build = _build_alex(src, ghc, out_bin, autogen, path,
                             backend_argv=backend_argv)
         tool_env = {"ALEX": str(out_bin)}
         target = "tests"
     elif name == "happy":
         assert lib_src is not None
-        build = _build_happy(src, lib_src, ghc, out_bin, autogen,
+        build = _build_happy(src, lib_src, ghc, out_bin, autogen, path,
                              backend_argv=backend_argv)
         tool_env = {"HAPPY": str(out_bin)}
         target = "all"
@@ -1839,7 +1853,7 @@ def collect_status(*, tarball_dir: Path | None,
                     autogen.mkdir(exist_ok=True)
                     out_bin = work / tname
                     build = _build_hscolour(
-                        unpacked[tname], ghc, out_bin, autogen,
+                        unpacked[tname], ghc, out_bin, autogen, path,
                         backend_argv=_VARIANT_BACKEND_ARGV.get(variant, ()))
                     record: dict = {
                         "status": "BUILD_FAILED",
