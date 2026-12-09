@@ -212,9 +212,12 @@ rn_utbracket (VarBr _ is_value_name rdr_name)
        ; let name = greName gre
        ; if is_value_name then checkThLocalNameNoLift loc_name else checkThLocalTyName gre
        ; check_namespace is_value_name $ greName gre
-       -- Same payload as fmap (greName . unwrapUserRdr) loc_name. Building
-       -- it with L keeps the functor at GenLocated; rnLIdP pins LIdP.
-       ; return (VarBr noExtField is_value_name (rnLIdP (L (l2l (locA rdr_name)) name)), unitFV name) }
+       -- Same payload as fmap (greName . unwrapUserRdr) loc_name. The
+       -- annotation has to be pinned: rnLIdP's argument is fully
+       -- polymorphic, so l2l cannot see HasAnnotation otherwise.
+       ; let loc_id :: LocatedN Name
+             loc_id = L (l2l (locA rdr_name)) name
+       ; return (VarBr noExtField is_value_name (rnLIdP loc_id), unitFV name) }
 
 rn_utbracket (ExpBr _ e) = do { (e', fvs) <- rnLExpr e
                                 ; return (ExpBr noExtField e', fvs) }
