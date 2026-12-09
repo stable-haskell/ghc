@@ -8,11 +8,12 @@
 --   native-hs/mstg/ghc-jvm-umbrella.cabal  library ghc-jvm-umbrella
 --   native-hs/mstg/pkg-cas.cabal           library pkg-cas (+ PkgCasCheck)
 --   native-hs/mstg/cas-ghc-lib.cabal       library cas-ghc-lib
---   native-hs/ghcd/ghcd.cabal              executable ghcd, linked
---     against the real `ghc` + `ghc-boot` libraries (the resident
---     --lsp/--dap/--mcp daemon surface).
--- Stage 1 must already produce a working `ghcd` binary (its
--- --self-check is the stage acceptance probe in the makefile).
+--   native-hs/ghcd/ghcd.cabal              executables ghcd + ghc,
+--     linked against the real `ghc` + `ghc-boot` libraries (resident
+--     --daemon/--lsp/--dap/--mcp surface, --version/--info probes,
+--     in-process --backend routing; Hadrian-free, macOS/Linux).
+-- Stage 1 must already produce working `ghcd` + `ghc` binaries
+-- (their --self-check/--info probes are the stage acceptance checks).
 -- Entries point at the per-package symlink farms mk/goal0037-stage12.mk
 -- prepares under .build/goal0037/stage-src/ (one .cabal per directory,
 -- sources symlinked from the real native-hs/mstg + native-hs/ghcd trees):

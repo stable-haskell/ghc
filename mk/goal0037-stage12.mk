@@ -9,12 +9,14 @@
 #   lib:ghc-jvm-umbrella  (native-hs/mstg/ghc-jvm-umbrella.cabal)
 #   lib:pkg-cas           (native-hs/mstg/pkg-cas.cabal)
 #   lib:cas-ghc-lib       (native-hs/mstg/cas-ghc-lib.cabal)
-#   exe:ghcd              (native-hs/ghcd/ghcd.cabal, linked against
-#                          the real `ghc` + `ghc-boot` libraries)
+#   exe:ghcd, exe:ghc     (native-hs/ghcd/ghcd.cabal, linked against
+#                          the real `ghc` + `ghc-boot` libraries; both
+#                          share GhcdMain.hs: --daemon/--lsp/--dap/--mcp,
+#                          --version/--info, --backend routing)
 # Stage 2 is a clean rebuild of the same four-package closure into a
 # fresh build directory with the pinned GHC (deterministic-rebuild
-# proof; `ghcd` is the resident daemon, not a compiler driver, so the
-# old toy compile-passthrough bootstrap fold is retired with the toy).
+# proof). Works on macOS and NixOS Linux: toolchain via PINNED_GHC /
+# ghcup / PATH, Linux OpenSSL crypto handled in ghcd.cabal.
 # Pure Cabal project files plus make, kept Hadrian-free: no separate
 # build-script layer anywhere in this file.
 #
@@ -33,6 +35,8 @@ STAGE1_DIR := $(BUILD)/dist-stage1
 STAGE2_DIR := $(BUILD)/dist-stage2
 STAGE1_BIN := $(BUILD)/stage1/ghcd
 STAGE2_BIN := $(BUILD)/stage2/ghcd
+STAGE1_GHC_BIN := $(BUILD)/stage1/ghc
+STAGE2_GHC_BIN := $(BUILD)/stage2/ghc
 # Per-package symlink farms (one .cabal per directory): cabal refuses
 # to configure a package whose directory holds several .cabal files
 # (Cabal-5554), and native-hs/mstg + native-hs/ghcd each hold five.
@@ -44,7 +48,7 @@ CABAL_FLAGS_1 = --project-file=$(ROOT)/cabal.project.stage1 --builddir=$(STAGE1_
 CABAL_FLAGS_2 = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(STAGE2_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG)
 
 # The real four-package closure, built explicitly in both stages.
-REAL_PKGS = exe:ghcd lib:ghc-jvm-umbrella lib:pkg-cas lib:cas-ghc-lib
+REAL_PKGS = exe:ghcd exe:ghc lib:ghc-jvm-umbrella lib:pkg-cas lib:cas-ghc-lib
 
 .DEFAULT_GOAL := all
 
@@ -72,17 +76,26 @@ stage1: check-tools prepare-src ## Stage 1: build the real packages with the pin
 	@"$(CABAL)" build $(CABAL_FLAGS_1) $(REAL_PKGS)
 	@mkdir -p "$(dir $(STAGE1_BIN))"
 	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_1) exe:ghcd 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE1_BIN)"
+	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_1) exe:ghc 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE1_GHC_BIN)"
 	@"$(STAGE1_BIN)" --self-check
+	@"$(STAGE1_GHC_BIN)" --self-check
+	@"$(STAGE1_GHC_BIN)" --info
+	@"$(STAGE1_GHC_BIN)" --backend jvm
 
 stage2: stage1 ## Stage 2: clean-rebuild the real packages (fresh builddir).
 	@"$(CABAL)" build $(CABAL_FLAGS_2) $(REAL_PKGS)
 	@mkdir -p "$(dir $(STAGE2_BIN))"
 	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_2) exe:ghcd 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE2_BIN)"
+	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_2) exe:ghc 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE2_GHC_BIN)"
 	@"$(STAGE2_BIN)" --self-check
 	@"$(STAGE2_BIN)" --version
+	@"$(STAGE2_GHC_BIN)" --version
+	@"$(STAGE2_GHC_BIN)" --info
+	@"$(STAGE2_GHC_BIN)" --list-backends
 
 self-check: stage2 ## Run the stage-2 resident acceptance probes.
 	@"$(STAGE2_BIN)" --health
+	@"$(STAGE2_GHC_BIN)" --backend bogus 2>/dev/null && { echo "goal0037: bogus backend accepted" >&2; exit 1; } || true
 
 clean: ## Remove Goal 0037 stage outputs (under ignored .build/).
 	@rm -rf "$(BUILD)"

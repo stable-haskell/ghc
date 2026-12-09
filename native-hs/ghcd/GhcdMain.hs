@@ -7,7 +7,11 @@
 -- > ghcd --lsp         Content-Length-framed LSP 3.17 loop ('LspServer.handleJson')
 -- > ghcd --dap         Content-Length-framed DAP loop ('GhcdDapEngine')
 -- > ghcd --mcp [--seed FILE]...  newline-delimited MCP loop ('GhcdMcpJsonRpc')
--- > ghcd --version     print the version line and exit 0
+-- > ghc  --daemon      line-command daemon loop (version/health/ping/quit)
+-- > ghc  --version     print the version line and exit 0
+-- > ghc  --info        print build/backend/platform info and exit 0
+-- > ghc  --backend B...  in-process backend routing (canonical order)
+-- > ghc  --list-backends  print the backend registry and exit 0
 -- > ghcd --health      print the health line and exit 0
 -- > ghcd --self-check   deterministic offline smoke test, exit 0 or 1
 --
@@ -35,6 +39,7 @@ import Data.List (isInfixOf, isPrefixOf, isSuffixOf, partition, sort)
 
 import Data.Word (Word8)
 import System.Environment (getArgs)
+import qualified System.Info as SI
 import System.Exit (exitFailure, exitSuccess)
 import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
                   hGetLine, hPutStrLn, hSetBuffering,
@@ -244,19 +249,161 @@ dedupSortedMain (x : y : rest)
 main :: IO ()
 main = do
   args <- getArgs
-  case classifyDaemonArgs args of
-    Right DaemonVersion -> putStrLn ghcdVersion
-    Right DaemonHealth -> putStrLn ghcdHealth
-    Right DaemonSelfCheck -> selfCheck
-    Right DaemonLsp -> serveLsp
-    Right DaemonDap -> serveDap
-    Right (DaemonMcp seeds) -> serveMcp seeds
-    Left _usage -> refuse args
+  case args of
+    ["--info"] -> mapM_ putStrLn infoLines
+    ["--help"] -> mapM_ putStrLn unifiedUsageLines
+    ["-h"] -> mapM_ putStrLn unifiedUsageLines
+    ["--daemon"] -> serveDaemon
+    ["--list-backends"] -> mapM_ (putStrLn . backendLine) backendRegistry
+    ["--list-targets"] -> mapM_ (putStrLn . backendLine) backendRegistry
+    ("--backend" : bs) -> backendRoute "--backend" bs
+    ("--target" : bs) -> backendRoute "--target" bs
+    [a] | Just b <- backendEqValue a -> backendRoute "--backend" [b]
+    _other -> daemonDispatch args
   where
     refuse got = do
       hPutStrLn stderr ("ghcd: refusing unknown mode " ++ show got)
       hPutStrLn stderr daemonUsage
+      mapM_ (hPutStrLn stderr) (drop 1 unifiedUsageLines)
       exitFailure
+    daemonDispatch got = case classifyDaemonArgs got of
+      Right DaemonVersion -> putStrLn ghcdVersion
+      Right DaemonHealth -> putStrLn ghcdHealth
+      Right DaemonSelfCheck -> selfCheck
+      Right DaemonLsp -> serveLsp
+      Right DaemonDap -> serveDap
+      Right (DaemonMcp seeds) -> serveMcp seeds
+      Left _usage -> refuse got
+
+-- Note [Unified exe:ghc surface]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @exe:ghc@ shares this main with @exe:ghcd@ (Goal 0037, w268): the
+-- shapes above (@--daemon@, @--info@, @--help@, backend routing) are
+-- served in-process before the shared daemon classifier runs, so
+-- @--lsp@/@--dap@/@--mcp@/@--version@/@--health@/@--self-check@ keep
+-- byte-identical meanings on both binaries. Backend routing is
+-- all-or-nothing: a missing, empty, unknown, or canonically duplicate
+-- operand refuses with no stdout bytes. See Note [Unified CLI dispatch].
+
+unifiedUsageLines :: [String]
+unifiedUsageLines =
+  [ daemonUsage
+  , "usage: ghc (--daemon | --lsp | --dap | --mcp [--seed FILE]... | --version | --info | --help | --backend BACKEND... | --list-backends)"
+  ]
+
+infoLines :: [String]
+infoLines =
+  [ ghcdVersion
+  , "backends: ncg llvm jvm clr wasmgc"
+  , "modes: --daemon --lsp --dap --mcp --version --health --info --help --self-check --backend --target --list-backends --list-targets"
+  , "os: " ++ SI.os
+  , "arch: " ++ SI.arch
+  , "build: cabal in-process (macOS/Linux)"
+  ]
+
+-- | Host NCG triple for this build (macOS vs Linux), e.g.
+-- @aarch64-apple-darwin@ or @aarch64-unknown-linux@.
+ncgTriple :: String
+ncgTriple = case SI.os of
+  "darwin" -> SI.arch ++ "-apple-darwin"
+  "linux" -> SI.arch ++ "-unknown-linux"
+  _other -> SI.arch ++ "-unknown-" ++ SI.os
+
+-- | Backend registry in canonical dispatch order: name, target, out-kind.
+backendRegistry :: [(String, String, String)]
+backendRegistry =
+  [ ("ncg", ncgTriple, "native")
+  , ("llvm", "llvm-bitcode", "bc")
+  , ("jvm", "jvm-unknown-java25", "jar")
+  , ("clr", "clr-unknown-clr10", "dll")
+  , ("wasmgc", "wasm32-unknown-wasmgc", "wasm")
+  ]
+
+backendLine :: (String, String, String) -> String
+backendLine (name, triple, kind) = name ++ "  " ++ triple ++ "  " ++ kind
+
+-- | Canonical backend name for a spelling/alias, 'Nothing' if unknown.
+canonicalBackend :: String -> Maybe String
+canonicalBackend s = case s of
+  "ncg" -> Just "ncg"
+  "llvm" -> Just "llvm"
+  "llvm-phaseB" -> Just "llvm"
+  "jvm" -> Just "jvm"
+  "jvm25" -> Just "jvm"
+  "jvm-unknown-java25" -> Just "jvm"
+  "clr" -> Just "clr"
+  "clr10" -> Just "clr"
+  "clr-unknown-clr10" -> Just "clr"
+  "wasmgc" -> Just "wasmgc"
+  "wasm" -> Just "wasmgc"
+  "wasm32-unknown-wasmgc" -> Just "wasmgc"
+  _other -> Nothing
+
+-- | Value of a @--backend=B@ / @--target=B@ token, if that is the shape.
+backendEqValue :: String -> Maybe String
+backendEqValue a
+  | "--backend=" `isPrefixOf` a = Just (drop (length "--backend=") a)
+  | "--target=" `isPrefixOf` a = Just (drop (length "--target=") a)
+  | otherwise = Nothing
+
+-- | Resolve operands to canonical names or a refusal reason.
+resolveBackends :: String -> [String] -> Either String [String]
+resolveBackends flag = go [] []
+  where
+    go _seen acc [] = Right acc
+    go seen acc (b : bs) = case canonicalBackend b of
+      Nothing -> Left (flag ++ ": unknown backend: " ++ b)
+      Just c
+        | c `elem` seen -> Left (flag ++ ": duplicate backend: " ++ b)
+        | otherwise -> go (c : seen) (c : acc) bs
+
+-- | In-process backend routing: print selected registry rows in
+-- canonical order, or refuse fail-closed with no stdout bytes.
+backendRoute :: String -> [String] -> IO ()
+backendRoute flag [] = refuseBackend (flag ++ ": missing backend operand")
+backendRoute flag bs
+  | any null bs = refuseBackend (flag ++ ": empty backend operand")
+  | otherwise = case resolveBackends flag bs of
+      Left msg -> refuseBackend msg
+      Right names ->
+        mapM_ (putStrLn . backendLine)
+          [row | row@(name, _t, _k) <- backendRegistry, name `elem` names]
+
+refuseBackend :: String -> IO ()
+refuseBackend msg = do
+  hPutStrLn stderr ("ghc: refusing: " ++ msg)
+  mapM_ (hPutStrLn stderr) unifiedUsageLines
+  exitFailure
+
+-- | Line-command daemon loop for @--daemon@: @version@, @health@,
+-- @ping@, @info@ answered per line; @quit@/@exit@/EOF ends the loop;
+-- anything else is @error: unknown command@ and the loop continues.
+serveDaemon :: IO ()
+serveDaemon = do
+  r <- try go :: IO (Either SomeException ())
+  case r of
+    Left _e -> return ()
+    Right () -> return ()
+  where
+    go = do
+      hSetBuffering stdin LineBuffering
+      hSetBuffering stdout LineBuffering
+      loop
+    loop = do
+      done <- isEOF
+      if done
+        then return ()
+        else do
+          line <- hGetLine stdin
+          case line of
+            "quit" -> return ()
+            "exit" -> return ()
+            "version" -> putStrLn ghcdVersion >> loop
+            "health" -> putStrLn ghcdHealth >> loop
+            "ping" -> putStrLn "pong" >> loop
+            "info" -> mapM_ putStrLn infoLines >> loop
+            "" -> loop
+            _other -> putStrLn "error: unknown command" >> loop
 
 -- ------------------------------------------------------------ LSP
 
@@ -1093,12 +1240,18 @@ initStore seeds = do
       (hsTexts, wsTexts) =
         partition (\p -> ".hs" `isSuffixOf` fst p) texts
       mWs = applySteps step Map.empty wsTexts
-  eHs <- loadHsWorkspace Nothing hsTexts
-  mHs <- case eHs of
-    Left err -> do
-      hPutStr stderr ("seed " ++ renderHsLoadError err)
-      exitFailure
-    Right ws -> pure (Map.fromList (hswDecls ws))
+  -- No .hs seeds: skip the GHC session entirely. Opening one to load
+  -- zero files derives libdir from the executable path, so a copied
+  -- stage binary (stage1/stage2 farms) would fail startup spuriously.
+  mHs <- if null hsTexts
+    then pure Map.empty
+    else do
+      eHs <- loadHsWorkspace Nothing hsTexts
+      case eHs of
+        Left err -> do
+          hPutStr stderr ("seed " ++ renderHsLoadError err)
+          exitFailure
+        Right ws -> pure (Map.fromList (hswDecls ws))
   let m0 = Map.union mWs mHs
   _ <- baseEpoch store files (Map.toList m0)
   pure (RpcEnv store)

@@ -5,12 +5,15 @@ cabal-version:      2.4
 --   ghc -O1 -Wall -Werror --make
 name:               ghcd
 version:            0.1.0.0
-synopsis:           Unified ghcd daemon: --lsp, --dap, --mcp, --version, --self-check
+synopsis:           Unified ghc/ghcd: --daemon, --lsp, --dap, --mcp, --version, --info, --self-check
 description:
-  One executable exposing all three resident ghcd surfaces over stdio
-  (LSP 3.17 via LspServer, DAP via GhcdDapEngine framing and dispatch,
-  MCP JSON-RPC via GhcdMcpJson and the epoch store) plus a deterministic
-  offline self-check. Unknown modes are refused fail-closed.
+  Two executables (ghc and ghcd) sharing GhcdMain.hs, exposing all
+  three resident surfaces over stdio (LSP 3.17 via LspServer, DAP via
+  GhcdDapEngine framing and dispatch, MCP JSON-RPC via GhcdMcpJson and
+  the epoch store), the line-command --daemon loop, --version/--info
+  probes, and in-process --backend/--target routing, plus a
+  deterministic offline self-check. Unknown modes fail closed.
+  Hadrian-free Cabal build on macOS and Linux, in-process only.
 license:            Apache-2.0
 author:             Moritz Angermann
 maintainer:         moritz@zw3rk.com
@@ -24,6 +27,46 @@ common warnings
   default-language: Haskell2010
 
 executable ghcd
+  import:           warnings
+  main-is:          GhcdMain.hs
+  hs-source-dirs:   .
+                    ../codegen
+                    ../declscc
+  build-depends:
+      base >= 4.18 && < 5
+    , bytestring
+    , containers
+    , ghc
+    , ghc-boot
+  other-modules:
+      GreenCst
+    , IncrementalChecker
+    , SidecarShard
+    , GhcdSlice9
+    , LspServer
+    , GhcdDapJson
+    , GhcdDapEngine
+    , GotInfoLayout
+    , GhcdMcpJson
+    , GhcdMcpTypes
+    , GhcdMcpCore
+    , GhcdMcpEpoch
+    , GhcdMcpTools
+    , GhcdMcpHs
+    , GhcdMcpJsonRpc
+    , GhcDiagnosticsJson
+    , GhcParserExtractor
+    , SurfaceSyntax
+    , SurfaceRecords
+    , GHC.Driver.Daemon
+  -- IncrementalChecker seals HSig/HSem with OS SHA-256: OpenSSL on Linux.
+  if os(linux)
+    extra-libraries: crypto
+
+-- Unified @ghc@ executable (Goal 0037, w268): same main/modules/deps
+-- as @exe:ghcd@ above; GhcdMain additionally serves --daemon, --info,
+-- --help and in-process --backend/--target routing on both binaries.
+executable ghc
   import:           warnings
   main-is:          GhcdMain.hs
   hs-source-dirs:   .
