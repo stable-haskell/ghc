@@ -68,6 +68,27 @@ plus tarball pins onto ``x86_64-linux-9`` via ``scripts/remote_ssh.sh
 --rsync``, runs ``--check --host x86_64-linux-9`` there, fetches the
 remote receipt back, and ingests it when ``--ingest-into`` is given.
 
+``--wave1-e2e`` arms the Wave 1 end-to-end CLI probe stage: every
+``BUILT`` variant additionally runs its real tool binary against a
+real input (``alex``: ``tests/*.x -> .hs`` from the upstream sdist;
+``happy``: ``tests/*.y -> .hs``, excluding the suite's own refusal
+grammars; ``hscolour``: ``.hs -> .html``) and records the exact
+SHA-256 of the input file, the generated output, and the captured
+stdout in the receipt (``wave1_e2e`` per variant). A nonzero exit, a
+missing/empty/echoed output, or placeholder/mock text in the product
+refuses the variant fail-closed (``INV-TEST-004``/``INV-TEST-005``).
+
+``--linux9`` is shorthand for ``--host x86_64-linux-9``.
+``--target-variant`` restricts the matrix exactly like ``--variant``
+(both may be given; the union is built). ``--ghc PATH`` pins the
+compiler for exactly one selected native variant (store-enforced,
+``INV-FFI-004``); ``temurin-jar`` stays honestly blocked. With
+``--dry-run`` the e2e inputs resolve to names only (nothing builds).
+``--remote-workdir`` sets the Linux-9 staging dir (default
+``/build/jvm-ghc-flagships``); the remote leg never runs ``muse``,
+only the staged driver via a discovered store ``python3`` under a
+bounded ``scripts/remote_ssh.sh`` timeout.
+
 The Nix store root honors ``NIX_STORE_DIR`` (default ``/nix/store``)
 so Linux-9 discovery never depends on hardcoded macOS paths.
 ``hscolour`` is a pinned offline source (``hscolour-1.25`` in
@@ -112,6 +133,38 @@ DEFAULT_STATUS = ROOT / "docs" / "reports" / "flagship-apps-status.json"
 DASHBOARD_SCRIPT = ROOT / "scripts" / "render_flagship_dashboard.py"
 REMOTE_SSH = ROOT / "scripts" / "remote_ssh.sh"
 REMOTE_STAGE_DIR = "/tmp/flagship-tools-remote"
+
+#: Canonical Wave 1 remote staging dir on ``x86_64-linux-9``
+#: (``--remote-workdir`` default; ``REMOTE_STAGE_DIR`` stays only as
+#: the legacy fallback constant).
+WAVE1_REMOTE_WORKDIR = "/build/jvm-ghc-flagships"
+
+#: Happy refusal grammars: the upstream suite feeds these to ``happy``
+#: expecting a nonzero exit, so the e2e stage never uses them as
+#: generation inputs.
+_HAPPY_E2E_DENYLIST = frozenset({"error001.y", "bogus-token.y"})
+
+#: Embedded fallback e2e inputs, used only when the unpacked sdist
+#: ships no suitable ``tests/*.x`` / ``tests/*.y`` / ``*.hs`` file.
+#: Each is a real minimal grammar/program for the tool at hand
+#: (never a mock); sdist files are always preferred.
+_WAVE1_E2E_FALLBACK_ALEX = (
+    "E2E_Tiny.x",
+    b'{\nmodule E2ETiny (scan) where\n}\n\n%wrapper "basic"\n\n'
+    b'$alpha = [a-zA-Z]+\n\ntokens :-\n\n  $alpha  { \\s -> s }\n'
+    b'  .       { \\_ -> "" }\n{\nscan :: String -> [String]\n'
+    b'scan = alexScanTokens\n}\n',
+)
+_WAVE1_E2E_FALLBACK_HAPPY = (
+    "E2E_Tiny.y",
+    b'{\nmodule E2ETiny where\n}\n\n%name parseTiny\n%tokentype { Char }\n'
+    b'%token\n  \'a\' { \'a\' }\n\n%%\n\nStart : \'a\'  { () }\n\n{\n}\n',
+)
+_WAVE1_E2E_FALLBACK_HSCOLOUR = (
+    "E2E_Sample.hs",
+    b'module E2ESample where\n\nhello :: String -> String\n'
+    b'hello name = "Hello, " ++ name ++ "!"\n',
+)
 
 #: Markers that disqualify an ingest candidate as synthetic (never merged
 #: into ``flagship-apps-status.json``). The scan runs over the candidate
@@ -499,6 +552,28 @@ def _parse_variant_selection(raw: list[str] | None) -> tuple[str, ...]:
     return tuple(wanted)
 
 
+def _apply_ghc_override(selected: tuple[str, ...],
+                        ghc: str | None) -> dict[str, str]:
+    """Map ``--ghc PATH`` to exactly one selected native variant role.
+
+    Fail closed unless ``--ghc`` names the single native compiler it
+    replaces: ambiguous (several native ``--target-variant`` keys) or
+    JVM-only (``temurin-jar`` stays honestly blocked) selections are
+    refused, and the path itself must resolve under the Nix store
+    (``INV-FFI-004``).
+    """
+    if not ghc:
+        return {}
+    native = [v for v in selected if v in NATIVE_ROLES]
+    if len(native) != 1:
+        raise SystemExit(
+            "error: --ghc needs exactly one native --target-variant "
+            f"(got {', '.join(native) or 'none'}; temurin-jar stays "
+            "BLOCKED_JVM_COMPILER)")
+    _refuse_unless_store(ghc, what=f"{native[0]} compiler")
+    return {native[0]: ghc}
+
+
 def _resolve_compiler(role: str, override: str | None) -> tuple[Path, str]:
     """Resolve a pinned native compiler; fail closed off-store.
 
@@ -506,8 +581,13 @@ def _resolve_compiler(role: str, override: str | None) -> tuple[Path, str]:
     is the canonical oracle bound in ``artifacts/native-ghc/manifest.json``;
     ``ghc-ng-ncg``/``ghc-ng-llvm`` resolve the pinned ``ghc-ng`` store
     build (backend flags are applied by the build recipes, not here).
+    An explicit ``--ghc`` override replaces the pinned binary of any
+    single native role (still store-enforced, ``INV-FFI-004``).
     """
     if override:
+        if role not in NATIVE_ROLES:
+            raise SystemExit(
+                f"error: --ghc override not supported for {role}")
         ghc = _refuse_unless_store(override, what=f"{role} compiler")
     elif role == "stock-stable-ghc":
         manifest = json.loads(ORACLE_MANIFEST.read_text(encoding="utf-8"))
@@ -896,6 +976,161 @@ def _check_hscolour(binary: Path, work: Path, path: str) -> tuple[dict,
     return functional, problems
 
 
+def _wave1_e2e_input_name(tool: str, src: Path) -> str | None:
+    """First suitable e2e input filename inside the unpacked sdist.
+
+    ``alex`` uses the first ``tests/*.x`` grammar, ``happy`` the first
+    ``tests/*.y`` grammar outside the refusal denylist, ``hscolour``
+    the first top-level ``*.hs`` source. ``None`` selects the embedded
+    fallback (see ``_wave1_e2e_inputs``).
+    """
+    if tool == "alex":
+        cands = sorted(p.name for p in (src / "tests").glob("*.x"))
+    elif tool == "happy":
+        cands = sorted(p.name for p in (src / "tests").glob("*.y")
+                       if p.name not in _HAPPY_E2E_DENYLIST)
+    elif tool == "hscolour":
+        cands = sorted(p.name for p in src.glob("*.hs"))
+    else:
+        raise SystemExit(f"error: no e2e input rule for {tool}")
+    return cands[0] if cands else None
+
+
+def _wave1_e2e_inputs(tool: str, src: Path,
+                      work: Path) -> tuple[Path, str]:
+    """Resolve the real e2e input file for ``tool``.
+
+    Returns ``(path, origin)`` where ``origin`` is ``"sdist-tests"``
+    (the upstream sdist's own grammar/source, used in place, never
+    modified) or ``"embedded-fallback"`` (materialized under ``work``,
+    only when the sdist ships no suitable file).
+    """
+    work.mkdir(parents=True, exist_ok=True)
+    if tool == "alex":
+        sub, fallback = Path("tests"), _WAVE1_E2E_FALLBACK_ALEX
+    elif tool == "happy":
+        sub, fallback = Path("tests"), _WAVE1_E2E_FALLBACK_HAPPY
+    elif tool == "hscolour":
+        sub, fallback = Path("."), _WAVE1_E2E_FALLBACK_HSCOLOUR
+    else:
+        raise SystemExit(f"error: no e2e input rule for {tool}")
+    name = _wave1_e2e_input_name(tool, src)
+    if name is not None:
+        cand = src / sub / name
+        if cand.is_file():
+            return cand, "sdist-tests"
+    fname, content = fallback
+    dest = work / fname
+    dest.write_bytes(content)
+    return dest, "embedded-fallback"
+
+
+def _run_wave1_e2e(*, tool: str, binary: Path, input_file: Path,
+                   origin: str, work: Path,
+                   path: str) -> tuple[dict | None, list[str]]:
+    """Run the real built tool on a real input; return ``(record, problems)``.
+
+    ``alex``/``happy`` generate ``.hs`` from the grammar file;
+    ``hscolour`` renders ``.html`` from Haskell source. The record
+    carries the exact SHA-256 of the input file, the generated output,
+    and the captured stdout. ``None`` plus problems on any failure:
+    nonzero exit, timeout, missing/empty output, byte-identical echo
+    (a no-op mock that copies input to output), or placeholder/mock
+    text in the product (``INV-TEST-004``/``INV-TEST-005``: a stub that
+    prints canned text instead of generating is refused, never
+    recorded as a pass).
+    """
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        input_bytes = input_file.read_bytes()
+    except OSError as exc:
+        return None, [f"{tool}: e2e input unreadable: {exc}"]
+    if not input_bytes:
+        return None, [f"{tool}: e2e input empty: {input_file.name}"]
+    suffix = ".html" if tool == "hscolour" else ".hs"
+    out_path = work / f"E2E_{input_file.stem}{suffix}"
+    if out_path.exists():
+        out_path.unlink()
+    rec = _run_child([str(binary), str(input_file), "-o", str(out_path)],
+                     cwd=work, timeout=SHORT_TIMEOUT,
+                     extra_env={"PATH": path})
+    if rec["timed_out"]:
+        return None, [f"{tool}: e2e run timed out ({input_file.name})"]
+    if rec["exit_code"] != 0:
+        return None, [f"{tool}: e2e run failed "
+                      f"(exit={rec['exit_code']}, input={input_file.name})"]
+    if not out_path.is_file():
+        return None, [f"{tool}: e2e produced no output "
+                      f"({out_path.name} missing)"]
+    try:
+        out_bytes = out_path.read_bytes()
+    except OSError as exc:
+        return None, [f"{tool}: e2e output unreadable: {exc}"]
+    if not out_bytes:
+        return None, [f"{tool}: e2e output empty ({out_path.name})"]
+    if out_bytes == input_bytes:
+        return None, [f"{tool}: e2e output echoes input "
+                      "(no-op mock refused)"]
+    text = out_bytes.decode("utf-8", "replace")
+    hit = _SYNTHETIC_RE.search(text)
+    if hit:
+        return None, [f"{tool}: e2e output carries placeholder marker "
+                      f"{hit.group(0)!r} (mock refused)"]
+    lowered = text.lower()
+    if tool == "alex" and "alex" not in lowered:
+        return None, [f"{tool}: e2e output lacks generated lexer content"]
+    if tool == "happy" and "happy" not in lowered:
+        return None, [f"{tool}: e2e output lacks generated parser content"]
+    if tool == "hscolour" and ("<" not in text or ">" not in text):
+        return None, [f"{tool}: e2e output is not rendered HTML"]
+    return {
+        "tool": tool,
+        "binary": str(binary),
+        "binary_sha256": _sha256_file(binary),
+        "input_file": input_file.name,
+        "input_origin": origin,
+        "input_sha256": hashlib.sha256(input_bytes).hexdigest(),
+        "input_bytes": len(input_bytes),
+        "command": [str(a) for a in rec["command"]],
+        "exit_code": rec["exit_code"],
+        "timed_out": rec["timed_out"],
+        "wall_seconds": rec["wall_seconds"],
+        "output_file": out_path.name,
+        "output_sha256": hashlib.sha256(out_bytes).hexdigest(),
+        "output_bytes": len(out_bytes),
+        "stdout_sha256": hashlib.sha256(
+            rec["stdout"].encode("utf-8")).hexdigest(),
+        "stdout_bytes": len(rec["stdout"].encode("utf-8")),
+    }, []
+
+
+def _validate_wave1_e2e(rec: dict) -> list[str]:
+    """Shape/contract checks for one variant's ``wave1_e2e`` record.
+
+    Only called when the record carries ``wave1_e2e``; absence keeps
+    legacy receipts valid. A present-but-tampered probe (malformed
+    SHAs, failed exit, empty product) is a problem, never silently
+    dropped.
+    """
+    problems: list[str] = []
+    e2e = rec.get("wave1_e2e")
+    if e2e is None:
+        return []
+    if not isinstance(e2e, dict):
+        return ["wave1_e2e is not an object"]
+    for key in ("input_sha256", "output_sha256", "stdout_sha256",
+                "binary_sha256"):
+        if not re.fullmatch(r"[0-9a-f]{64}", str(e2e.get(key, ""))):
+            problems.append(f"wave1_e2e: malformed {key}")
+    if e2e.get("exit_code") != 0 or e2e.get("timed_out"):
+        problems.append("wave1_e2e: probe did not exit 0")
+    if not e2e.get("output_bytes"):
+        problems.append("wave1_e2e: empty generated product")
+    if not e2e.get("input_bytes"):
+        problems.append("wave1_e2e: empty probe input")
+    return problems
+
+
 def _tool_path(tool_bins: dict[str, Path | None]) -> str:
     """``PATH`` with pinned store helper tools first (``INV-FFI-004``)."""
     dirs: list[str] = []
@@ -985,8 +1220,15 @@ def _summarize_cases(cases: list[dict]) -> tuple[int, int]:
 def _build_and_test(*, name: str, src: Path, lib_src: Path | None,
                     ghc: Path, ghc_version: str, variant: str,
                     work: Path, path: str,
-                    stdlib_deps: list[str]) -> tuple[dict, list[str]]:
-    """Build one tool with one variant compiler and run upstream tests."""
+                    stdlib_deps: list[str],
+                    wave1_e2e: bool = False) -> tuple[dict, list[str]]:
+    """Build one tool with one variant compiler and run upstream tests.
+
+    With ``wave1_e2e``, a ``BUILT`` record additionally runs the real
+    tool binary against a real sdist grammar (``alex``/``happy``) and
+    records input/output/stdout SHA-256 in ``wave1_e2e``; an e2e
+    failure flips the record to ``BUILD_FAILED`` fail-closed.
+    """
     problems: list[str] = []
     work.mkdir(parents=True, exist_ok=True)
     autogen = work / "autogen"
@@ -1077,6 +1319,22 @@ def _build_and_test(*, name: str, src: Path, lib_src: Path | None,
         f"Real upstream {name} built from sdist with {variant} compiler; "
         f"upstream tests/Makefile ran end to end "
         f"(generate -> {variant}-ghc -> execute).")
+    if record["status"] == "BUILT" and wave1_e2e:
+        e2e_input, origin = _wave1_e2e_inputs(
+            name, src, work / "e2e-input")
+        e2e, e2e_problems = _run_wave1_e2e(
+            tool=name, binary=out_bin, input_file=e2e_input,
+            origin=origin, work=work / "e2e", path=path)
+        if e2e is None:
+            problems.extend(f"{name}/{variant}: {p}"
+                            for p in e2e_problems)
+            record["status"] = "BUILD_FAILED"
+            record["note"] += " Wave 1 e2e CLI probe failed (fail closed)."
+        else:
+            record["wave1_e2e"] = e2e
+            record["note"] += (
+                f" Wave 1 e2e: {e2e['input_file']} -> "
+                f"{e2e['output_file']} exit 0.")
     return record, problems
 
 
@@ -1215,7 +1473,9 @@ def collect_status(*, tarball_dir: Path | None,
                    stock_ghc: str | None, oracle_ghc: str | None,
                    scratch: Path,
                    host: str = HOST_LOCAL,
-                   selected: tuple[str, ...] | None = None
+                   selected: tuple[str, ...] | None = None,
+                   wave1_e2e: bool = False,
+                   ghc_overrides: dict[str, str] | None = None
                    ) -> tuple[dict, list[str]]:
     """Build every available tool per selected variant; assemble the receipt.
 
@@ -1252,9 +1512,12 @@ def collect_status(*, tarball_dir: Path | None,
         if role not in NATIVE_ROLES:
             continue
         try:
-            override = (stock_ghc if role == "stock"
-                        else oracle_ghc if role == "stock-stable-ghc"
-                        else None)
+            override = ((ghc_overrides or {}).get(role)
+                        if (ghc_overrides or {}).get(role) is not None
+                        else (stock_ghc if role == "stock"
+                              else oracle_ghc
+                              if role == "stock-stable-ghc"
+                              else None))
             ghc, version = _resolve_compiler(role, override)
             compilers[role] = {"path": ghc, "version": version}
         except (SystemExit, OSError) as exc:
@@ -1411,7 +1674,8 @@ def collect_status(*, tarball_dir: Path | None,
                     ghc=ghc,
                     ghc_version=compilers[variant]["version"],
                     variant=variant, work=scratch / f"work-{tname}-{variant}",
-                    path=path, stdlib_deps=stdlib_deps[tname])
+                    path=path, stdlib_deps=stdlib_deps[tname],
+                    wave1_e2e=wave1_e2e)
                 problems.extend(bproblems)
                 entry["variants"][variant] = rec
             # Note [cross-variant stdout agreement]: the same upstream
@@ -1584,6 +1848,26 @@ def collect_status(*, tarball_dir: Path | None,
                         f"Real upstream {tname} built from sdist with "
                         f"{variant} compiler; live functional check "
                         f"(--version + sample render) ran end to end.")
+                    if record["status"] == "BUILT" and wave1_e2e:
+                        e2e_input, origin = _wave1_e2e_inputs(
+                            tname, unpacked[tname], work / "e2e-input")
+                        e2e, e2e_problems = _run_wave1_e2e(
+                            tool=tname, binary=out_bin,
+                            input_file=e2e_input, origin=origin,
+                            work=work / "e2e", path=path)
+                        if e2e is None:
+                            problems.extend(
+                                f"{tname}/{variant}: {p}"
+                                for p in e2e_problems)
+                            record["status"] = "BUILD_FAILED"
+                            record["note"] += (
+                                " Wave 1 e2e CLI probe failed "
+                                "(fail closed).")
+                        else:
+                            record["wave1_e2e"] = e2e
+                            record["note"] += (
+                                f" Wave 1 e2e: {e2e['input_file']} -> "
+                                f"{e2e['output_file']} exit 0.")
                     entry["variants"][variant] = record
                 built = [r for v, r in entry["variants"].items()
                          if v in NATIVE_ROLES and isinstance(r, dict)
@@ -1614,6 +1898,23 @@ def collect_status(*, tarball_dir: Path | None,
                 problems.extend(f"hscolour: {p}" for p in fproblems)
                 entry["functional"] = functional
                 ok = not fproblems
+                if ok and wave1_e2e:
+                    e2e_w = scratch / "work-hscolour-e2e"
+                    e2e_w.mkdir(parents=True, exist_ok=True)
+                    e2e_name, e2e_bytes = _WAVE1_E2E_FALLBACK_HSCOLOUR
+                    e2e_input = e2e_w / e2e_name
+                    e2e_input.write_bytes(e2e_bytes)
+                    e2e, e2e_problems = _run_wave1_e2e(
+                        tool="hscolour", binary=binary,
+                        input_file=e2e_input,
+                        origin="embedded-fallback",
+                        work=e2e_w / "out", path=path)
+                    if e2e is None:
+                        problems.extend(
+                            f"hscolour: {p}" for p in e2e_problems)
+                        ok = False
+                    else:
+                        entry["wave1_e2e"] = e2e
                 for variant in wanted:
                     if variant == "temurin-jar":
                         entry["variants"][variant] = _blocked_jvm(
@@ -1637,6 +1938,8 @@ def collect_status(*, tarball_dir: Path | None,
                                 "Functional checks ran live.",
                         "functional_ref": True,
                     }
+                    if wave1_e2e and ok and entry.get("wave1_e2e"):
+                        entry["variants"][variant]["wave1_e2e_ref"] = True
                     if not ok:
                         problems.append(
                             f"hscolour/{variant}: functional checks failed")
@@ -1699,6 +2002,7 @@ def collect_status(*, tarball_dir: Path | None,
         "selected_variants": list(wanted),
         "wave1_variants": list(WAVE1_VARIANTS),
         "wave1_tools": list(WAVE1_TOOLS),
+        "wave1_e2e": wave1_e2e,
         "pins_file": str(PINS_FILE),
         "tarball_dir": str(tarball_dir) if tarball_dir else None,
         "tools": tools,
@@ -1788,6 +2092,13 @@ def validate_receipt(doc: dict) -> list[str]:
                             r"[0-9a-f]{64}", val):
                         problems.append(
                             f"{tname}/{variant}: malformed {key}")
+            for e2e_problem in _validate_wave1_e2e(rec):
+                problems.append(f"{tname}/{variant}: {e2e_problem}")
+        entry_e2e = entry.get("wave1_e2e")
+        if entry_e2e is not None:
+            for e2e_problem in _validate_wave1_e2e(
+                    {"wave1_e2e": entry_e2e}):
+                problems.append(f"{tname}: entry {e2e_problem}")
         if entry.get("suite") is not None:
             suite = entry["suite"]
             if not isinstance(suite, dict):
@@ -1854,26 +2165,50 @@ def _refuse_synthetic_candidate(tname: str, variant: str,
 
 
 def _cli_probe_evidence(tname: str, rec: dict,
-                        entry_functional: dict | None = None
+                        entry_functional: dict | None = None,
+                        entry_e2e: dict | None = None
                         ) -> tuple[str | None, str]:
     """Extract executed-CLI probe evidence from a tool variant record.
 
     Returns ``(binary_sha256, probe_summary)``; ``binary_sha256`` is
-    ``None`` when the record names no real executed binary. A record
-    counts as CLI-probed only when a real binary ran end to end: for
-    ``alex``/``happy`` that is ``tests.total > 0`` with every produced
-    ``*.bin`` program exiting 0 (``cases`` carry per-program
+    ``None`` when the record names no real executed binary. A Wave 1
+    e2e probe (``wave1_e2e``: real tool binary generating ``.hs`` /
+    ``.html`` from a real input, exit 0, exact input/output/stdout
+    SHA-256) is the strongest evidence and wins when clean. Otherwise a
+    record counts as CLI-probed only when a real binary ran end to end:
+    for ``alex``/``happy`` that is ``tests.total > 0`` with every
+    produced ``*.bin`` program exiting 0 (``cases`` carry per-program
     ``stdout_sha256``); for ``hscolour``/``ShellCheck`` it is a live
     ``functional`` check (``--version`` plus a rendered/corpus run).
     Shared-binary records (``PREBUILT_VERIFIED`` with
-    ``functional_ref``) carry no per-variant evidence, so the entry-level
-    ``functional`` check (``entry_functional``) is accepted as fallback.
+    ``functional_ref``/``wave1_e2e_ref``) carry no per-variant
+    evidence, so the entry-level ``functional``/``wave1_e2e`` checks
+    (``entry_functional``/``entry_e2e``) are accepted as fallback.
     """
     binary_sha: str | None = None
     binary = rec.get("binary") if isinstance(rec, dict) else None
     if isinstance(binary, dict) and isinstance(
             binary.get("sha256"), str):
         binary_sha = binary["sha256"]
+    e2e = rec.get("wave1_e2e") if isinstance(rec, dict) else None
+    if not isinstance(e2e, dict):
+        e2e = entry_e2e
+    if isinstance(e2e, dict):
+        e2e_clean = (
+            e2e.get("exit_code") == 0 and not e2e.get("timed_out")
+            and all(re.fullmatch(r"[0-9a-f]{64}", str(e2e.get(k, "")))
+                    for k in ("input_sha256", "output_sha256",
+                              "stdout_sha256", "binary_sha256"))
+            and int(e2e.get("output_bytes") or 0) > 0
+            and int(e2e.get("input_bytes") or 0) > 0)
+        if e2e_clean:
+            val = e2e.get("binary_sha256")
+            if isinstance(val, str) and re.fullmatch(
+                    r"[0-9a-f]{64}", val):
+                binary_sha = val
+            return (binary_sha,
+                    f"wave1-e2e {tname} {e2e.get('input_file')}->"
+                    f"{e2e.get('output_file')} exit 0")
     functional = rec.get("functional") if isinstance(rec, dict) else None
     if not isinstance(functional, dict):
         functional = entry_functional
@@ -1984,8 +2319,11 @@ def build_ingest_entries(doc: dict) -> tuple[dict, list[str]]:
             entry_functional = entry.get("functional")
             if not isinstance(entry_functional, dict):
                 entry_functional = None
+            entry_e2e = entry.get("wave1_e2e")
+            if not isinstance(entry_e2e, dict):
+                entry_e2e = None
             binary_sha, probe = _cli_probe_evidence(
-                tname, rec, entry_functional)
+                tname, rec, entry_functional, entry_e2e)
             if binary_sha is None or not probe:
                 problems.append(
                     f"{tname}/{variant}: ingest refused: no executed "
@@ -2012,6 +2350,29 @@ def build_ingest_entries(doc: dict) -> tuple[dict, list[str]]:
                 rec.get("build"), dict) else {}
             tests = rec.get("tests") if isinstance(
                 rec.get("tests"), dict) else {}
+            e2e = rec.get("wave1_e2e") if isinstance(
+                rec.get("wave1_e2e"), dict) else entry_e2e
+            if "wave1_e2e" in rec and not isinstance(
+                    rec.get("wave1_e2e"), dict):
+                problems.append(
+                    f"{tname}/{variant}: ingest refused: malformed "
+                    "wave1_e2e probe (not an object)")
+                continue
+            if isinstance(e2e, dict):
+                e2e_ok = (
+                    e2e.get("exit_code") == 0
+                    and not e2e.get("timed_out")
+                    and all(re.fullmatch(r"[0-9a-f]{64}",
+                                         str(e2e.get(k, "")))
+                            for k in ("input_sha256", "output_sha256",
+                                      "stdout_sha256", "binary_sha256"))
+                    and int(e2e.get("output_bytes") or 0) > 0
+                    and int(e2e.get("input_bytes") or 0) > 0)
+                if not e2e_ok:
+                    problems.append(
+                        f"{tname}/{variant}: ingest refused: malformed "
+                        "or failed wave1_e2e probe")
+                    continue
             candidate: dict = {
                 "app": tname,
                 "variant": variant,
@@ -2037,6 +2398,17 @@ def build_ingest_entries(doc: dict) -> tuple[dict, list[str]]:
                 "test_failed": tests.get("failed"),
                 "cli_probe": probe,
             }
+            if isinstance(e2e, dict):
+                candidate["wave1_e2e_input"] = e2e.get("input_file")
+                candidate["wave1_e2e_input_sha256"] = e2e.get(
+                    "input_sha256")
+                candidate["wave1_e2e_output"] = e2e.get("output_file")
+                candidate["wave1_e2e_output_sha256"] = e2e.get(
+                    "output_sha256")
+                candidate["wave1_e2e_stdout_sha256"] = e2e.get(
+                    "stdout_sha256")
+                candidate["wave1_e2e_command"] = list(
+                    e2e.get("command", []))
             entries.setdefault(tname, {})[variant] = candidate
     return entries, problems
 
@@ -2103,22 +2475,28 @@ def render_dashboard() -> dict:
 
 
 def dispatch_linux9(*, variant: str | None = None,
-                    timeout: float = 600.0) -> dict:
+                    timeout: float = 600.0,
+                    stage_dir: str | None = None,
+                    wave1_e2e: bool = False) -> dict:
     """Run the Wave 1 probe on ``x86_64-linux-9`` and fetch its receipt.
 
     Stages the two driver scripts plus the tarball pins into
-    ``/tmp/flagship-tools-remote`` on the builder via
+    ``stage_dir`` (default ``WAVE1_REMOTE_WORKDIR``) on the builder via
     ``scripts/remote_ssh.sh --rsync`` (incremental, never a full
     tarball), runs ``--check --host x86_64-linux-9`` there under a
     bounded timeout, and fetches the remote receipt back. Returns a
     record with the staged paths, the remote command, and the local
     path of the fetched receipt (``None`` when the leg failed). All
-    failures are fail-closed records, never silent skips.
+    failures are fail-closed records, never silent skips. The remote
+    leg runs only the staged driver (never ``muse``): a remote command
+    naming ``muse`` is refused fail-closed.
     """
     record: dict = {"host": HOST_LINUX_9, "staged": [],
                     "remote_command": [], "fetched_receipt": None,
-                    "problems": []}
-    stage = REMOTE_STAGE_DIR
+                    "problems": [],
+                    "stage_dir": stage_dir or WAVE1_REMOTE_WORKDIR,
+                    "remote_runs_muse": False}
+    stage = stage_dir or WAVE1_REMOTE_WORKDIR
     local_files = [
         (ROOT / "scripts" / "run_flagship_tools_real.py",
          f"{stage}/scripts/run_flagship_tools_real.py"),
@@ -2177,6 +2555,14 @@ def dispatch_linux9(*, variant: str | None = None,
                   "--receipt", f"{stage}/flagship-tools-real-receipt.json"]
     if variant:
         remote_cmd += ["--variant", variant]
+    if wave1_e2e:
+        remote_cmd += ["--wave1-e2e"]
+    if any("muse" in str(a) for a in remote_cmd):
+        record["remote_command"] = remote_cmd
+        record["remote_runs_muse"] = True
+        record["problems"].append(
+            "remote leg must never run muse; refused")
+        return record
     record["remote_command"] = remote_cmd
     run_rec = _run_child(remote_cmd, cwd=ROOT, timeout=timeout + 60.0)
     record["remote"] = {k: run_rec[k] for k in
@@ -2206,7 +2592,8 @@ def dispatch_linux9(*, variant: str | None = None,
 def dry_run_status(*, tarball_dir: Path | None,
                    stock_ghc: str | None, oracle_ghc: str | None,
                    host: str,
-                   selected: tuple[str, ...] | None = None
+                   selected: tuple[str, ...] | None = None,
+                   wave1_e2e: bool = False
                    ) -> tuple[dict, list[str]]:
     """Resolve toolchains/tarballs/pins; print the plan without building.
 
@@ -2216,7 +2603,10 @@ def dry_run_status(*, tarball_dir: Path | None,
     honestly missing), the upstream suite runner each verified source
     would execute, and whether the plan could execute on this machine
     (``can_execute_here`` with a remote command when it cannot).
-    ``selected`` restricts the planned variants (default: all).
+    ``selected`` restricts the planned variants (default: all). With
+    ``wave1_e2e`` the plan additionally names the e2e input each
+    verified tool would generate from (sdist grammar/source, or
+    ``embedded-fallback``), still without building.
     """
     host = _normalize_host(host)
     wanted = tuple(selected) if selected else VARIANTS
@@ -2291,6 +2681,7 @@ def dry_run_status(*, tarball_dir: Path | None,
     with tempfile.TemporaryDirectory(
             prefix="flagship-tools-dry-run-") as tmp:
         suites: dict[str, dict] = {}
+        e2e_inputs: dict[str, dict] = {}
         for spec in TOOLS:
             rec = sources.get(spec["name"], {})
             if rec.get("status") != "VERIFIED":
@@ -2309,6 +2700,13 @@ def dry_run_status(*, tarball_dir: Path | None,
                     "reason": f"unpack refused (fail closed): {exc}"}
                 continue
             suites[spec["name"]] = _describe_suite(top, spec["name"])
+            if wave1_e2e and spec["name"] in WAVE1_TOOLS:
+                input_name = _wave1_e2e_input_name(spec["name"], top)
+                e2e_inputs[spec["name"]] = {
+                    "input": input_name or "embedded-fallback",
+                    "origin": ("sdist-tests" if input_name is not None
+                               else "embedded-fallback"),
+                }
     can_execute = (host == HOST_LOCAL or
                    (sys.platform.startswith("linux")
                     and platform.machine() == "x86_64"
@@ -2335,6 +2733,8 @@ def dry_run_status(*, tarball_dir: Path | None,
         "selected_variants": list(wanted),
         "wave1_variants": list(WAVE1_VARIANTS),
         "wave1_tools": list(WAVE1_TOOLS),
+        "wave1_e2e": wave1_e2e,
+        "e2e_inputs": e2e_inputs,
         "sources": sources,
         "suites": suites,
         "notes": ("no builds ran; sources hash-verified only; "
@@ -2384,6 +2784,23 @@ def main(argv: list[str] | None = None) -> int:
                          "scripts/remote_ssh.sh (stage, remote --check "
                          "--host x86_64-linux-9, fetch receipt) and ingest "
                          "the fetched receipt when --ingest-into is given")
+    ap.add_argument("--wave1-e2e", action="store_true",
+                    help="arm the Wave 1 end-to-end CLI probe stage "
+                         "(real tool binary generates .hs/.html from a "
+                         "real input; SHA-256 recorded per variant)")
+    ap.add_argument("--linux9", action="store_true",
+                    help="shorthand for --host x86_64-linux-9")
+    ap.add_argument("--target-variant", action="append", default=None,
+                    help="same as --variant (repeatable, comma-separated; "
+                         "the union of --variant and --target-variant "
+                         "is built)")
+    ap.add_argument("--ghc", default=None,
+                    help="pinned compiler override for the single "
+                         "selected native variant (store-enforced, "
+                         "INV-FFI-004; temurin-jar stays blocked)")
+    ap.add_argument("--remote-workdir", default=WAVE1_REMOTE_WORKDIR,
+                    help="remote staging dir on x86_64-linux-9 "
+                         f"(default: {WAVE1_REMOTE_WORKDIR})")
     args = ap.parse_args(argv)
     if args.check and args.dry_run:
         print("error: --check and --dry-run are mutually exclusive",
@@ -2401,19 +2818,32 @@ def main(argv: list[str] | None = None) -> int:
             and not args.dispatch_linux_9:
         ap.print_help()
         return 2
+    if args.linux9 and args.host != HOST_LOCAL:
+        print("error: --linux9 conflicts with an explicit --host "
+              f"(got {args.host!r})", file=sys.stderr)
+        return 2
+    if args.ghc and (args.stock_ghc or args.oracle_ghc):
+        print("error: --ghc conflicts with --stock-ghc/--oracle-ghc "
+              "(one compiler override per role)", file=sys.stderr)
+        return 2
     try:
+        host_arg = HOST_LINUX_9 if args.linux9 else args.host
         host = _check_host_gate(
-            args.host) if args.check else _normalize_host(args.host)
+            host_arg) if args.check else _normalize_host(host_arg)
         if host not in KNOWN_HOSTS:
-            raise SystemExit(f"error: unknown --host: {args.host}")
-        selected = _parse_variant_selection(args.variant)
+            raise SystemExit(f"error: unknown --host: {host_arg}")
+        selected = _parse_variant_selection(
+            (args.variant or []) + (args.target_variant or []) or None)
+        ghc_overrides = _apply_ghc_override(selected, args.ghc)
         tarball_dir = _resolve_tarball_dir(args.tarball_dir)
     except SystemExit as exc:
         print(str(exc), file=sys.stderr)
         return 2
     if args.dispatch_linux_9:
         variant_arg = ",".join(selected) if selected else "wave1"
-        dispatched = dispatch_linux9(variant=variant_arg)
+        dispatched = dispatch_linux9(
+            variant=variant_arg, stage_dir=args.remote_workdir,
+            wave1_e2e=args.wave1_e2e)
         print(json.dumps(
             {k: v for k, v in dispatched.items() if k != "problems"},
             indent=2, sort_keys=True, default=str))
@@ -2449,7 +2879,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         plan, problems = dry_run_status(
             tarball_dir=tarball_dir, stock_ghc=args.stock_ghc,
-            oracle_ghc=args.oracle_ghc, host=host, selected=selected)
+            oracle_ghc=args.oracle_ghc, host=host, selected=selected,
+            wave1_e2e=args.wave1_e2e)
         print(json.dumps(plan, indent=2, sort_keys=True))
         for problem in problems:
             print(f"problem: {problem}", file=sys.stderr)
@@ -2481,7 +2912,8 @@ def main(argv: list[str] | None = None) -> int:
         doc, problems = collect_status(
             tarball_dir=tarball_dir, stock_ghc=args.stock_ghc,
             oracle_ghc=args.oracle_ghc, scratch=Path(tmp), host=host,
-            selected=selected)
+            selected=selected, wave1_e2e=args.wave1_e2e,
+            ghc_overrides=ghc_overrides)
     validation = validate_receipt(doc)
     all_problems = sorted(set(problems) | set(validation))
     doc["overall"] = "pass" if not all_problems else "fail"
