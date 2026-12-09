@@ -17,6 +17,14 @@ cabal-version:      2.4
 -- straight into the executable from their sibling source trees (the
 -- same Hadrian-free pattern as the frozen @../ghcd@ tree), so this
 -- package needs no new external dependency.
+-- Goal 0037 Phase E1: the driver additionally links the Phase-D2
+-- in-process frontend (@GHC.Driver.InProcFrontend@:
+-- --compile-inproc runs HsSyn -> Core -> STG -> MSTG 3.0 in-process)
+-- and the Phase-D3 CAS linker (@GHC.Driver.UnifiedCasLinker@:
+-- --link-cas verifies closed-world link order under the strict
+-- INV-COMP-008 epoch binding) as proper Cabal library dependencies
+-- (Hadrian-free, zero Python in the built binary per INV-COMP-006/007),
+-- so both ride the stage1/stage2 bootstrap fold.
 -- Compiled with the pinned GHC 9.14 toolchain, e.g.:
 --   cabal build --project-file=cabal.project.stage1 exe:unified-ghc
 name:               unified-ghc
@@ -34,8 +42,11 @@ description:
   parses the closed Phase-C2 flag surface via @GHC.Driver.UnifiedFlags@
   and @--resolve-pkgs@ resolves package visibility via
   @GHC.Driver.UnifiedPkgDb@, both compiled in from their sibling source
-  trees; every other argv is forwarded verbatim to the underlying GHC
-  driver. Zero Python in the built binary.
+  trees; @--compile-inproc@ runs the Phase-D2 in-process frontend via
+  @GHC.Driver.InProcFrontend@ and @--link-cas@ verifies closed-world
+  link order via @GHC.Driver.UnifiedCasLinker@, both linked as Cabal
+  libraries; every other argv is forwarded verbatim to the underlying
+  GHC driver. Zero Python in the built binary.
 license:            Apache-2.0
 author:             Moritz Angermann
 maintainer:         moritz@zw3rk.com
@@ -62,6 +73,8 @@ executable unified-ghc
     , directory
     , process
     , unified-ghc-backend
+    , unified-ghc-cas
+    , unified-ghc-frontend
     , unified-ghc-targets
     , unified-ghc-services
     , unified-ghc-mcp

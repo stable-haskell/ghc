@@ -18,6 +18,10 @@
 -- (unified-ghc-flags) and the Phase C3 package-db resolver
 -- (unified-ghc-pkgdb) (Hadrian-free, zero Python runtime in the
 -- built binary per INV-COMP-006/007).
+-- Goal 0037 Phase E1: the nine-package closure additionally wires
+-- the Phase D2 in-process frontend (unified-ghc-frontend) and the
+-- Phase D3 CAS linker (unified-ghc-cas) into the fold, so
+-- --compile-inproc and --link-cas dispatch in-process from stage 1.
 packages: native-hs/unified-ghc
         , native-hs/unified-ghc-backend
         , native-hs/unified-ghc-targets
@@ -25,6 +29,8 @@ packages: native-hs/unified-ghc
         , native-hs/unified-ghc-mcp
         , native-hs/unified-ghc-flags
         , native-hs/unified-ghc-pkgdb
+        , native-hs/unified-ghc-frontend
+        , native-hs/unified-ghc-cas
 
 write-ghc-environment-files: never
 

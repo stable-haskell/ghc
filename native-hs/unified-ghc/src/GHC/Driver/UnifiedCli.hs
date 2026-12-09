@@ -20,8 +20,16 @@
 -- in-process, while 'serveResolvePkgs' resolves package visibility
 -- over @.conf@ units under the strict epoch binding. Both libraries
 -- compile straight into this executable (Hadrian-free, zero Python).
+-- Goal 0037 Phase E1 wires the Phase-D2 in-process frontend and the
+-- Phase-D3 CAS linker into the driver: 'serveCompileInproc' runs
+-- 'GHC.Driver.InProcFrontend.runInProcFrontend' in-process, while
+-- 'serveLinkCas' verifies closed-world link order through
+-- 'GHC.Driver.UnifiedCasLinker.linkAndVerify' under the strict
+-- INV-COMP-008 epoch binding. Both link as Cabal libraries
+-- (Hadrian-free, zero Python).
 -- See Note [Unified GHC dispatch].
 -- See Note [D1 flags and package-db wiring].
+-- See Note [E1 in-process compile and CAS link wiring].
 module GHC.Driver.UnifiedCli
   ( UnifiedMode (..)
   , classifyUnifiedArgs
@@ -32,6 +40,12 @@ module GHC.Driver.UnifiedCli
   , splitEpochTriple
   , serveShowFlags
   , serveResolvePkgs
+  , serveCompileInproc
+  , serveLinkCas
+  , parseCompileArgs
+  , parseLinkArgs
+  , splitCasEpochQuad
+  , LinkRequest (..)
   ) where
 
 import Control.Exception (IOException, evaluate, try)
@@ -40,6 +54,30 @@ import Data.Char (digitToInt, isDigit, isSpace, toLower)
 import Data.Either (isLeft)
 import Data.List (isPrefixOf, isSuffixOf, sort)
 import qualified Data.List as List (foldl')
+import GHC.Driver.InProcFrontend
+  ( FrontendConfig (..)
+  , FrontendSource (..)
+  , defaultFrontendConfig
+  , renderFrontendError
+  , renderMstgModule
+  , runInProcFrontend
+  )
+import GHC.Driver.UnifiedCasLinker
+  ( CasEpoch
+  , CasError (..)
+  , CasObject (..)
+  , CasStore
+  , HomeUnit (..)
+  , deriveCasKey
+  , emptyCasStore
+  , epochFingerprint
+  , linkAndVerify
+  , mkCasEpoch
+  , renderCasError
+  , renderCasKey
+  , casPut
+  )
+import qualified GHC.Driver.UnifiedCasLinker as CasLinker
 import GHC.Driver.UnifiedFlags
   ( emptyUnifiedFlags
   , parseUnifiedFlags
@@ -102,6 +140,8 @@ import GHC.Driver.Daemon
 data UnifiedMode
   = UnifiedDaemon DaemonMode
   | UnifiedServe
+  | UnifiedCompileInproc [String]
+  | UnifiedLinkCas [String]
   | UnifiedCompile [String]
   deriving (Eq, Show)
 
@@ -110,7 +150,7 @@ data UnifiedMode
 -- See Note [Unified GHC dispatch].
 -- See Note [D1 flags and package-db wiring].
 unifiedUsage :: String
-unifiedUsage = "usage: unified-ghc (--daemon | serve | --lsp | --dap | --mcp [--seed FILE]... | --version | --health | --self-check | --show-flags [FLAG]... | --resolve-pkgs PRESENTER [--db DIR]... [-- PKGFLAG]... | <ghc-args>...)"
+unifiedUsage = "usage: unified-ghc (--daemon | serve | --lsp | --dap | --mcp [--seed FILE]... | --version | --health | --self-check | --show-flags [FLAG]... | --resolve-pkgs PRESENTER [--db DIR]... [-- PKGFLAG]... | --compile-inproc [--target TARGET] FILE | --link-cas PRESENTER [--put UID=CONTENT]... [--unit ID[:DEP1,DEP2]]... | <ghc-args>...)"
 
 -- | Banner for the resident supervisor, printed once to stderr: it is
 -- machine-readable on stdout-safe stderr and never pollutes the line
@@ -126,6 +166,8 @@ classifyUnifiedArgs :: [String] -> Either String UnifiedMode
 classifyUnifiedArgs [] = Left unifiedUsage
 classifyUnifiedArgs ["--daemon"] = Right UnifiedServe
 classifyUnifiedArgs ["serve"] = Right UnifiedServe
+classifyUnifiedArgs ("--compile-inproc" : rest) = Right (UnifiedCompileInproc rest)
+classifyUnifiedArgs ("--link-cas" : rest) = Right (UnifiedLinkCas rest)
 classifyUnifiedArgs args =
   case classifyDaemonArgs args of
     Right daemonMode -> Right (UnifiedDaemon daemonMode)
@@ -163,6 +205,8 @@ serveUnified mode =
   case mode of
     UnifiedDaemon daemonMode -> serveDaemon daemonMode
     UnifiedServe -> serveSupervisor
+    UnifiedCompileInproc compileArgs -> serveCompileInproc compileArgs
+    UnifiedLinkCas linkArgs -> serveLinkCas linkArgs
     UnifiedCompile compilerArgs -> forwardToGhc compilerArgs
 
 -- | Dispatch a shared daemon mode. Probes print and exit; resident
@@ -410,6 +454,300 @@ readPkgDbDirs dirs = go dirs
               case moreOutcome of
                 Left diagnostic -> return (Left diagnostic)
                 Right moreTexts -> return (Right (content : moreTexts))
+
+-- In-process compilation and CAS linking: `--compile-inproc` / `--link-cas`.
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Note [E1 in-process compile and CAS link wiring]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase E1 serves two more shapes in-process from the linked-in
+-- Phase-D2 ('GHC.Driver.InProcFrontend') and Phase-D3
+-- ('GHC.Driver.UnifiedCasLinker') libraries, dispatched by
+-- 'classifyUnifiedArgs' before the Phase-A fallback so no new shape
+-- can silently become a forwarded compile:
+--
+-- * @--compile-inproc [--target TARGET] FILE@ reads one Haskell
+--   module source file and runs the full in-process pipeline
+--   ('runInProcFrontend' over 'defaultFrontendConfig' retargeted at
+--   @TARGET@, defaulting to @jvm25@), rendering canonical MSTG 3.0
+--   ('renderMstgModule') on stdout. A missing or unreadable file, a
+--   surplus operand, an unknown target, and every pipeline refusal
+--   fail closed on stderr with zero stdout bytes and exit 1.
+-- * @--link-cas PRESENTER [--put UID=CONTENT]... [--unit ID[:DEP1,DEP2]]...@
+--   inserts every @--put@ object into an atomic in-process CAS
+--   ('casPut' from 'emptyCasStore'), derives each unit's artifact key
+--   ('deriveCasKey'), and verifies closed-world link order
+--   ('linkAndVerify') under the expected epoch, printing one linked
+--   unit id per line on stdout. The expected epoch quadruple comes
+--   from @UNIFIED_GHC_CAS_EPOCH@ as @compiler:rts:codegen:schema@
+--   ('splitCasEpochQuad' plus 'mkCasEpoch'); a missing or malformed
+--   binding, a malformed presenting fingerprint, a stale epoch, a
+--   duplicate @--put@, a unit without put content, and every
+--   closed-world violation fail closed before any order is printed.
+--
+-- Everything runs in linked-in Haskell: no subprocess calls,
+-- Hadrian-free, zero Python.
+
+-- | One @--link-cas@ request: the presenting epoch fingerprint, the
+-- @--put@ objects (unit identity to exact bytes), and the @--unit@
+-- link specs (unit identity to dependency identities).
+-- See Note [E1 in-process compile and CAS link wiring].
+data LinkRequest = LinkRequest
+  { lrqPresenter :: !String
+  , lrqPuts :: ![(String, String)]
+  , lrqUnits :: ![(String, [String])]
+  } deriving (Eq, Show)
+
+-- | Name of the environment variable carrying the expected CAS epoch
+-- quadruple (@compiler:rts:codegen:schema@).
+-- See Note [E1 in-process compile and CAS link wiring].
+casEpochEnv :: String
+casEpochEnv = "UNIFIED_GHC_CAS_EPOCH"
+
+-- | Default @--compile-inproc@ target profile (the in-process
+-- frontend default, shared so the two can never drift).
+-- See Note [E1 in-process compile and CAS link wiring].
+defaultCompileTarget :: String
+defaultCompileTarget = fcTarget defaultFrontendConfig
+
+-- | Split an expected-epoch binding @compiler:rts:codegen:schema@
+-- into its quadruple. Anything else is 'Nothing' (callers fail
+-- closed with 'EpochBadExpected').
+-- See Note [E1 in-process compile and CAS link wiring].
+splitCasEpochQuad :: String -> Maybe (String, String, String, String)
+splitCasEpochQuad raw =
+  case break (== ':') raw of
+    (compiler, ':' : rest1) ->
+      case break (== ':') rest1 of
+        (rts, ':' : rest2) ->
+          case break (== ':') rest2 of
+            (codegen, ':' : schema)
+              | not (null schema) && ':' `notElem` schema ->
+                  Just (compiler, rts, codegen, schema)
+            _other -> Nothing
+        _other -> Nothing
+    _other -> Nothing
+
+-- | Parse @--compile-inproc@ operands: an optional @--target@
+-- profile followed by exactly one source file. Anything else fails
+-- closed with the stderr diagnostic to print.
+-- See Note [E1 in-process compile and CAS link wiring].
+parseCompileArgs :: [String] -> Either String (String, FilePath)
+parseCompileArgs [] =
+  Left "unified-ghc: --compile-inproc wants a source file ([--target TARGET] FILE)"
+parseCompileArgs ["--target"] =
+  Left "unified-ghc: --compile-inproc --target wants a target profile"
+parseCompileArgs ["--target", _target] =
+  Left "unified-ghc: --compile-inproc wants a source file ([--target TARGET] FILE)"
+parseCompileArgs ("--target" : target : file : []) =
+  checkCompileFile target file
+parseCompileArgs ("--target" : _target : _file : _extra : _more) =
+  Left "unified-ghc: --compile-inproc takes at most one source file"
+parseCompileArgs [file] = checkCompileFile defaultCompileTarget file
+parseCompileArgs (_first : _second : _more) =
+  Left "unified-ghc: --compile-inproc takes at most one source file"
+
+-- | Check one parsed @--compile-inproc@ target/file pair: empty
+-- profiles, empty files, and flag-shaped operands fail closed.
+-- See Note [E1 in-process compile and CAS link wiring].
+checkCompileFile :: String -> FilePath -> Either String (String, FilePath)
+checkCompileFile target file
+  | null target =
+      Left "unified-ghc: --compile-inproc --target wants a non-empty target profile"
+  | "-" `isPrefixOf` target =
+      Left ("unified-ghc: --compile-inproc: unexpected flag " ++ show target ++ " (wants [--target TARGET] FILE)")
+  | null file =
+      Left "unified-ghc: --compile-inproc wants a non-empty source file"
+  | "-" `isPrefixOf` file =
+      Left ("unified-ghc: --compile-inproc: unexpected flag " ++ show file ++ " (wants [--target TARGET] FILE)")
+  | otherwise = Right (target, file)
+
+-- | Split one @UID=CONTENT@ put spec on the first @=@; empty sides
+-- fail closed (callers print the shape diagnostic).
+-- See Note [E1 in-process compile and CAS link wiring].
+splitPutSpec :: String -> Maybe (String, String)
+splitPutSpec spec =
+  case break (== '=') spec of
+    (uid, '=' : content)
+      | not (null uid) && not (null content) -> Just (uid, content)
+    _other -> Nothing
+
+-- | Split one comma-separated dependency list; the empty list is
+-- @[""]@ so a trailing colon fails closed in 'splitUnitSpec'.
+-- The strict left fold keeps memory bounded on long dep lists.
+-- See Note [E1 in-process compile and CAS link wiring].
+splitComma :: String -> [String]
+splitComma text = reverse (map reverse (List.foldl' step [""] text))
+  where
+    step :: [String] -> Char -> [String]
+    step [] char = [[char]]
+    step (cur : rest) char
+      | char == ',' = "" : cur : rest
+      | otherwise = (char : cur) : rest
+
+-- | Split one @ID[:DEP1,DEP2]@ unit spec; empty identities and empty
+-- dependency names fail closed (callers print the shape diagnostic).
+-- See Note [E1 in-process compile and CAS link wiring].
+splitUnitSpec :: String -> Maybe (String, [String])
+splitUnitSpec spec =
+  case break (== ':') spec of
+    (uid, rest)
+      | null uid -> Nothing
+      | null rest -> Just (uid, [])
+      | otherwise ->
+          let deps = splitComma (drop 1 rest)
+          in if null deps || any null deps then Nothing else Just (uid, deps)
+
+-- | Parse @--link-cas@ operands: a presenting epoch fingerprint,
+-- then any number of @--put UID=CONTENT@ and @--unit
+-- ID[:DEP1,DEP2]@ pairs. Anything else fails closed with the stderr
+-- diagnostic to print.
+-- See Note [E1 in-process compile and CAS link wiring].
+parseLinkArgs :: [String] -> Either String LinkRequest
+parseLinkArgs [] =
+  Left "unified-ghc: --link-cas wants a presenting epoch fingerprint (64 hex characters)"
+parseLinkArgs (presenter : rest) = go rest [] []
+  where
+    go :: [String] -> [(String, String)] -> [(String, [String])] -> Either String LinkRequest
+    go [] puts units = Right (LinkRequest presenter (reverse puts) (reverse units))
+    go ("--put" : spec : more) puts units =
+      case splitPutSpec spec of
+        Nothing ->
+          Left ("unified-ghc: --link-cas: malformed --put " ++ show spec ++ " (wants UID=CONTENT)")
+        Just (uid, content)
+          | uid `elem` map fst puts ->
+              Left ("unified-ghc: --link-cas: duplicate --put for unit " ++ show uid)
+          | otherwise -> go more ((uid, content) : puts) units
+    go ("--put" : []) _puts _units =
+      Left "unified-ghc: --link-cas --put wants UID=CONTENT"
+    go ("--unit" : spec : more) puts units =
+      case splitUnitSpec spec of
+        Nothing ->
+          Left ("unified-ghc: --link-cas: malformed --unit " ++ show spec ++ " (wants ID[:DEP1,DEP2])")
+        Just parsed -> go more puts (parsed : units)
+    go ("--unit" : []) _puts _units =
+      Left "unified-ghc: --link-cas --unit wants ID[:DEP1,DEP2]"
+    go (tok : _more) _puts _units =
+      Left ("unified-ghc: --link-cas: unexpected argument " ++ show tok ++ " (wants --put UID=CONTENT or --unit ID[:DEP1,DEP2])")
+
+-- | Serve @--compile-inproc ...@: read one module source file, run
+-- the in-process frontend pipeline, and render canonical MSTG 3.0
+-- on stdout. Every failure prints a diagnostic on stderr with zero
+-- stdout bytes and exits 1.
+-- See Note [E1 in-process compile and CAS link wiring].
+serveCompileInproc :: [String] -> IO ExitCode
+serveCompileInproc compileArgs =
+  case parseCompileArgs compileArgs of
+    Left diagnostic -> do
+      hPutStrLn stderr diagnostic
+      return (ExitFailure 1)
+    Right (target, file) -> do
+      contentOutcome <- try (readFile file) :: IO (Either IOException String)
+      case contentOutcome of
+        Left _err -> do
+          hPutStrLn stderr ("unified-ghc: cannot read source file " ++ show file)
+          return (ExitFailure 1)
+        Right content -> do
+          forced <- try (evaluate (length content)) :: IO (Either IOException Int)
+          case forced of
+            Left _err -> do
+              hPutStrLn stderr ("unified-ghc: cannot read source file " ++ show file)
+              return (ExitFailure 1)
+            Right _length ->
+              let cfg = defaultFrontendConfig { fcTarget = target }
+              in case runInProcFrontend cfg (FrontendSource content) of
+                Left ferr -> do
+                  hPutStrLn stderr ("unified-ghc: " ++ renderFrontendError ferr)
+                  return (ExitFailure 1)
+                Right mstg -> do
+                  putStr (renderMstgModule mstg)
+                  return ExitSuccess
+
+-- | Insert @--put@ objects into an atomic in-process CAS under an
+-- epoch. Bad unit ids and empty contents fail closed with the store
+-- unchanged.
+-- See Note [E1 in-process compile and CAS link wiring].
+buildCasStore :: CasEpoch -> [(String, String)] -> Either CasError CasStore
+buildCasStore epoch puts = go emptyCasStore puts
+  where
+    go :: CasStore -> [(String, String)] -> Either CasError CasStore
+    go store [] = Right store
+    go store ((uid, content) : more) =
+      case casPut store epoch (CasObject uid content) of
+        Left err -> Left err
+        Right (storeNext, _key) -> go storeNext more
+
+-- | Derive one home unit per @--unit@ spec from its @--put@
+-- content. Units without put content fail closed with no partial
+-- unit list.
+-- See Note [E1 in-process compile and CAS link wiring].
+buildHomeUnits :: CasEpoch -> [(String, String)] -> [(String, [String])] -> Either CasError [HomeUnit]
+buildHomeUnits epoch puts specs = go specs
+  where
+    go :: [(String, [String])] -> Either CasError [HomeUnit]
+    go [] = Right []
+    go ((uid, deps) : more) =
+      case lookup uid puts of
+        Nothing -> Left (CasMissingObject uid "(no --put content for unit)")
+        Just content ->
+          let unit = HomeUnit uid deps (renderCasKey (deriveCasKey epoch uid content))
+          in case go more of
+            Left err -> Left err
+            Right rest -> Right (unit : rest)
+
+-- | Load the expected CAS epoch quadruple from
+-- 'UNIFIED_GHC_CAS_EPOCH' (@compiler:rts:codegen:schema@). A missing
+-- or malformed binding fails closed with the stderr diagnostic to
+-- print.
+-- See Note [E1 in-process compile and CAS link wiring].
+loadCasEpoch :: IO (Either String CasEpoch)
+loadCasEpoch = do
+  wanted <- lookupEnv casEpochEnv
+  case wanted of
+    Just raw
+      | not (null raw) ->
+          case splitCasEpochQuad raw of
+            Just (compiler, rts, codegen, schema) ->
+              case mkCasEpoch compiler rts codegen schema of
+                Left epochErr -> return (Left ("unified-ghc: " ++ CasLinker.renderEpochError epochErr))
+                Right epoch -> return (Right epoch)
+            Nothing ->
+              return (Left ("unified-ghc: " ++ CasLinker.renderEpochError (CasLinker.EpochBadExpected (casEpochEnv ++ " must be compiler:rts:codegen:schema"))))
+    _missing ->
+      return (Left ("unified-ghc: " ++ casEpochEnv ++ " is not set (wants compiler:rts:codegen:schema)"))
+
+-- | Serve @--link-cas ...@: insert @--put@ objects, derive unit
+-- keys, and verify closed-world link order under the
+-- 'UNIFIED_GHC_CAS_EPOCH' expected-epoch binding. Linked unit ids
+-- print one per line on stdout; every failure prints a diagnostic
+-- on stderr with zero stdout bytes and exits 1.
+-- See Note [E1 in-process compile and CAS link wiring].
+serveLinkCas :: [String] -> IO ExitCode
+serveLinkCas linkArgs =
+  case parseLinkArgs linkArgs of
+    Left diagnostic -> refuse diagnostic
+    Right request -> do
+      epochOutcome <- loadCasEpoch
+      case epochOutcome of
+        Left diagnostic -> refuse diagnostic
+        Right epoch ->
+          case buildCasStore epoch (lrqPuts request) of
+            Left casErr -> refuseCas casErr
+            Right store ->
+              case buildHomeUnits epoch (lrqPuts request) (lrqUnits request) of
+                Left casErr -> refuseCas casErr
+                Right units ->
+                  case linkAndVerify epoch (lrqPresenter request) store units of
+                    Left casErr -> refuseCas casErr
+                    Right ordered -> do
+                      putStr (unlines (map homeId ordered))
+                      return ExitSuccess
+  where
+    refuse :: String -> IO ExitCode
+    refuse diagnostic = do
+      hPutStrLn stderr diagnostic
+      return (ExitFailure 1)
+    refuseCas :: CasError -> IO ExitCode
+    refuseCas casErr = refuse ("unified-ghc: " ++ renderCasError casErr)
 
 -- Resident supervisor: `--daemon` / `serve`.
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -958,6 +1296,34 @@ selfChecks =
   , check "resolve-pkgs refuses stray flag" (parseResolveArgs ["fp", "-package"] /= Right (PkgResolveRequest "fp" [] ["-package"]))
   , check "epoch triple splits" (splitEpochTriple "a:b:c" == Just ("a", "b", "c"))
   , check "epoch triple rejects" (splitEpochTriple "a:b" == Nothing && splitEpochTriple "a:b:c:d" == Nothing && splitEpochTriple "a::" == Nothing)
+  , check "classify --compile-inproc" (classifyUnifiedArgs ["--compile-inproc", "M.hs"] == Right (UnifiedCompileInproc ["M.hs"]))
+  , check "classify --link-cas" (classifyUnifiedArgs ["--link-cas", "fp"] == Right (UnifiedLinkCas ["fp"]))
+  , check "compile-inproc parses file" (parseCompileArgs ["Main.hs"] == Right (defaultCompileTarget, "Main.hs"))
+  , check "compile-inproc parses target" (parseCompileArgs ["--target", "clr10", "M.hs"] == Right ("clr10", "M.hs"))
+  , check "compile-inproc refuses empty" (isLeft (parseCompileArgs []))
+  , check "compile-inproc refuses extra file" (isLeft (parseCompileArgs ["A.hs", "B.hs"]))
+  , check "compile-inproc refuses flag file" (isLeft (parseCompileArgs ["--target", "jvm25", "--oops"]))
+  , check "link-cas parses puts and units" (parseLinkArgs ["fp", "--put", "A=a-bytes", "--unit", "A"] == Right (LinkRequest "fp" [("A", "a-bytes")] [("A", [])]))
+  , check "link-cas refuses empty" (isLeft (parseLinkArgs []))
+  , check "link-cas refuses stray token" (isLeft (parseLinkArgs ["fp", "--bogus"]))
+  , check "link-cas refuses duplicate put" (isLeft (parseLinkArgs ["fp", "--put", "A=x", "--put", "A=y"]))
+  , check "cas quad splits" (splitCasEpochQuad "a:b:c:d" == Just ("a", "b", "c", "d"))
+  , check "cas quad rejects" (splitCasEpochQuad "a:b:c" == Nothing && splitCasEpochQuad "a:b:c:d:e" == Nothing && splitCasEpochQuad "a:b:c:" == Nothing)
+  , check "inproc pipeline renders mstg" (case runInProcFrontend defaultFrontendConfig (FrontendSource "module Main where\nmain = 42\n") of
+      Right mstg -> "mstg-version: 3.0\n" `isPrefixOf` renderMstgModule mstg
+      Left _err -> False)
+  , check "cas link orders deps" (case mkCasEpoch (replicate 64 'a') (replicate 64 'b') (replicate 64 'c') "cas-schema/1" of
+      Left _err -> False
+      Right epoch ->
+        case buildCasStore epoch [("B", "b-bytes"), ("A", "a-bytes")] of
+          Left _err -> False
+          Right store ->
+            case buildHomeUnits epoch [("B", "b-bytes"), ("A", "a-bytes")] [("A", ["B"]), ("B", [])] of
+              Left _err -> False
+              Right units ->
+                case linkAndVerify epoch (epochFingerprint epoch) store units of
+                  Left _err -> False
+                  Right ordered -> map homeId ordered == ["B", "A"])
   ]
   where
     check name ok = (name, ok)
