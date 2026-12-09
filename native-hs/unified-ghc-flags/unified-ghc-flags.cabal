@@ -1,0 +1,53 @@
+cabal-version:      2.4
+-- SPDX-License-Identifier: Apache-2.0
+-- Native GHC-compatible CLI flags and response-file parser
+-- (Goal 0037 Phase C2, INV-COMP-007): the closed Phase-C2 flag surface
+-- (--make, --show-iface, --info, --print-libdir,
+-- --supported-extensions, --numeric-version, -B, -o, -outputdir,
+-- -odir, -hidir, -O levels, @response-files with a hard nesting bound
+-- and cycle refusal) with exact GHC diagnostic shapes. Hadrian-free:
+-- plain Cabal Simple build, base plus the directory boot library only,
+-- no Python (INV-COMP-006).
+name:               unified-ghc-flags
+version:            0.1.0.0
+synopsis:           Native GHC-compatible CLI flags and response-file parser (Goal 0037 Phase C2)
+description:
+  Closed Phase-C2 flag surface for the single unified binary
+  (INV-COMP-007): mode selectors, path flags and optimisation levels
+  parsed left-to-right with last-occurrence wins, @response-file@
+  splicing bounded by a hard nesting depth with include-cycle refusal,
+  and fail-closed GHC-exact diagnostics for unrecognised flags, missing
+  arguments and malformed integer arguments. The library needs only
+  base; the self-check driver additionally uses the directory boot
+  library for its temporary response files. No Python, no Hadrian, no
+  build-description evaluation at dispatch time.
+license:            Apache-2.0
+author:             Moritz Angermann
+maintainer:         moritz@zw3rk.com
+category:           Compiler
+build-type:         Simple
+
+common warnings
+  ghc-options:      -O1 -Wall -Werror -Wcompat
+                    -Wincomplete-uni-patterns
+                    -Wincomplete-record-updates -Widentities
+                    -Wredundant-constraints -Wmissing-export-lists
+  default-language: Haskell2010
+
+library
+  import:           warnings
+  hs-source-dirs:   src
+  exposed-modules:
+      GHC.Driver.UnifiedFlags
+  build-depends:
+      base >= 4.18 && < 5
+
+executable unified-flags-check
+  import:           warnings
+  main-is:          UnifiedFlagsCheck.hs
+  hs-source-dirs:   src
+  other-modules:
+      GHC.Driver.UnifiedFlags
+  build-depends:
+      base >= 4.18 && < 5
+    , directory >= 1.3 && < 1.4
