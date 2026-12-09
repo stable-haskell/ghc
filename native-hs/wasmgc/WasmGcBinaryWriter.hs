@@ -62,6 +62,7 @@ module WasmGcBinaryWriter
   ( writeWasm
   , writeWasmEither
   , checkConstBounds
+  , checkDispatchBounds
   , assignImportTypes
   , planSections
   , isCanonicalOrder
@@ -267,6 +268,109 @@ checkConstBounds mod_ =
       I_MemorySize -> Right ()
       I_MemoryGrow -> Right ()
 
+-- Note [W262 dispatch immediate bounds in the WasmGC writer]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkConstBounds' pins integer literals, but the ADT dispatch
+-- immediates are just as easy to mis-emit past the end of their
+-- tables: a @br_on_cast@ naming a missing type index, a
+-- @br_table@/@br_on_cast@ label deeper than the enclosing blocks,
+-- a @struct.get@ field past the struct's field count, or a
+-- @ref.func@ with no declarative element-segment (call-table)
+-- cover. All of them LEB128-encode fine yet every external engine
+-- rejects the module. 'checkDispatchBounds' walks every body (and
+-- global initializer) with its label depth and refuses each shape
+-- fail closed with the @writer:@ prefix, before the structural
+-- verifier runs (whose type rules stay authoritative for operand
+-- typing). Effective struct field counts follow the supertype
+-- chain so inherited fields (the tag word at field 0) are in
+-- bounds for constructor subtypes. See Note [W262 dispatch
+-- immediate bounds in the WasmGC writer].
+--
+-- | Refuse out-of-range dispatch immediates fail closed: type
+-- indices in @br_on_cast@\/@ref.cast@\/@struct.*@\/@array.*@\/
+-- @call_ref@, label depths in @br@\/@br_if@\/@br_table@\/
+-- @br_on_cast@, struct field indices, and @ref.func@ indices
+-- without call-table cover (See Note [W262 dispatch immediate
+-- bounds in the WasmGC writer]).
+checkDispatchBounds :: WasmModule -> Either String ()
+checkDispatchBounds mod_ =
+  mapM_ (checkBody 0) (map wfBody (wmFuncs mod_))
+    >> mapM_ (checkBody 0) (map wgInit (wmGlobals mod_))
+  where
+    flat = flattenTypes (wmTypes mod_)
+    nTypes = fromIntegral (length flat) :: Word32
+    nFuncs = fromIntegral (length (wmImports mod_) + length (wmFuncs mod_)) :: Word32
+    elemIdxs = concatMap weFuncIdxs (wmElems mod_)
+    checkHeap rt = case rtHeap rt of
+      HT_Var idx
+        | idx < nTypes -> Right ()
+        | otherwise -> Left ("writer: heap type index out of range: " ++ show idx)
+      _ -> Right ()
+    checkTypeIdx what idx
+      | idx < nTypes = Right ()
+      | otherwise = Left ("writer: " ++ what ++ " type index out of range: " ++ show idx)
+    checkLabel depth what lab
+      | lab < fromIntegral depth = Right ()
+      | otherwise =
+          Left ("writer: " ++ what ++ " label out of range: " ++ show lab)
+    -- Field bound for one struct type: the larger of its own field
+    -- list and the supertype-chain total (encodings either repeat
+    -- inherited fields or list only new ones); a cycle or a
+    -- non-struct supertype refuses instead of looping.
+    fieldBound seen idx
+      | idx `elem` seen = Left ("writer: cyclic supertype chain at type: " ++ show idx)
+      | otherwise = case indexList flat (fromIntegral idx) of
+          Nothing -> Left ("writer: struct type index out of range: " ++ show idx)
+          Just sub -> case stComp sub of
+            CT_Struct own -> do
+              supers <- mapM (fieldBound (idx : seen)) (stSupers sub)
+              Right (length own + sum supers)
+            _ -> Left ("writer: field access on non-struct type: " ++ show idx)
+    -- The bound above is the own-plus-chain total: exact for
+    -- new-fields-only subtype encodings, and widened by the
+    -- inherited prefix for repeat-inherited encodings like ours;
+    -- the verifier keeps the exact field typing authoritative.
+    checkField idx fld = do
+      bound <- fieldBound [] idx
+      case fromIntegral fld < bound of
+        True -> Right ()
+        False -> Left ("writer: struct field index out of range: " ++ show fld
+          ++ " on type " ++ show idx)
+    checkBody :: Int -> [Instr] -> Either String ()
+    checkBody depth instrs = mapM_ (checkOne depth) instrs
+    checkOne depth instr = case instr of
+      I_Block _ xs -> checkBody (depth + 1) xs
+      I_Loop _ xs -> checkBody (depth + 1) xs
+      I_If _ xs ys -> checkBody (depth + 1) xs >> checkBody (depth + 1) ys
+      I_Br lab -> checkLabel depth "br" lab
+      I_BrIf lab -> checkLabel depth "br_if" lab
+      I_BrTable labs def -> checkLabel depth "br_table" def >> mapM_ (checkLabel depth "br_table") labs
+      I_BrOnCast lab rt1 rt2 ->
+        checkLabel depth "br_on_cast" lab >> checkHeap rt1 >> checkHeap rt2
+      I_StructGet t f -> checkField t f
+      I_StructGetS t f -> checkField t f
+      I_StructGetU t f -> checkField t f
+      I_StructSet t f -> checkField t f
+      I_StructNew t -> checkTypeIdx "struct.new" t
+      I_StructNewDefault t -> checkTypeIdx "struct.new_default" t
+      I_ArrayNew t -> checkTypeIdx "array.new" t
+      I_ArrayNewDefault t -> checkTypeIdx "array.new_default" t
+      I_ArrayGet t -> checkTypeIdx "array.get" t
+      I_ArrayGetS t -> checkTypeIdx "array.get_s" t
+      I_ArrayGetU t -> checkTypeIdx "array.get_u" t
+      I_ArraySet t -> checkTypeIdx "array.set" t
+      I_RefTest rt -> checkHeap rt
+      I_RefCast rt -> checkHeap rt
+      I_CallRef t -> checkTypeIdx "call_ref" t
+      I_ReturnCallRef t -> checkTypeIdx "return_call_ref" t
+      I_RefFunc f
+        | f >= nFuncs ->
+            Left ("writer: ref.func index out of range: " ++ show f)
+        | f `elem` elemIdxs -> Right ()
+        | otherwise ->
+            Left ("writer: ref.func without declarative element cover: " ++ show f)
+      _ -> Right ()
+
 -- | Inclusive @s32@ literal bounds (@-2^31@ to @2^31 - 1@).
 i32ConstMin, i32ConstMax :: Integer
 i32ConstMin = -(2 ^ (31 :: Int))
@@ -299,9 +403,11 @@ i64ConstMax = 2 ^ (63 :: Int) - 1
 checkEmitBounds :: WasmModule -> Either String ()
 checkEmitBounds mod_ = case checkConstBounds mod_ of
   Left err -> Left err
-  Right () -> case verifyWasmModule mod_ of
-    Left verr -> Left ("writer: " ++ verr)
-    Right _ -> Right ()
+  Right () -> case checkDispatchBounds mod_ of
+    Left err -> Left err
+    Right () -> case verifyWasmModule mod_ of
+      Left verr -> Left ("writer: " ++ verr)
+      Right _ -> Right ()
 
 -- | Checked emission: refuse out-of-range integer literals before
 -- serialising (See Note [Const varint bounds in the WasmGC writer]).

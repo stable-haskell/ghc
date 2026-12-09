@@ -22,6 +22,9 @@ module WasmGcClosureLayout
   ( ClosureKind (..)
   , ClosureDesc (..)
   , ClosureLayout (..)
+  , AdtConDesc (..)
+  , AdtGroupDesc (..)
+  , DispatchCensus (..)
   , closureKindCounts
   , fieldHistogram
   , censusPacked
@@ -31,19 +34,35 @@ module WasmGcClosureLayout
   , probeExternalValidatorNames
   , maxClosureFields
   , checkClosureFieldCounts
+  , adtGroupsOf
+  , dispatchCensus
+  , callTableIdxs
+  , checkCallTable
   ) where
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
-import Data.List (sort)
+import Data.List (nub, sort)
 import Data.Word (Word32)
 
-import MstgAst (MstgIdent, MstgModule, TargetProfile)
+import MstgAst
+  ( MstgConLayout (..)
+  , MstgDataCon (..)
+  , MstgIdent
+  , MstgModule (..)
+  , MstgTyCon (..)
+  , TargetProfile
+  )
 import MstgToWasmGc (compileModule)
 import WasmGcAst
   ( CompositeType (..)
+  , FieldType (..)
+  , HeapType (..)
   , Instr (..)
+  , RefType (..)
+  , StorageType (..)
   , SubType (..)
+  , ValType (..)
   , WasmElem (..)
   , WasmFunc (..)
   , WasmModule (..)
@@ -314,3 +333,250 @@ checkClosureFieldCounts lay
       if any ((== CK_Fun) . cdKind) descs
         then Right ()
         else Left "refuse-wasmgc: closure layout names no FUN descriptor"
+
+-- Note [W262 ADT subtyping groups and call table]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The leading @rec@ group of a lowered module encodes every
+-- multi-constructor ADT as a subtyping family: a per-tycon base
+-- struct (@$Ty_\<name\>@: supertype @[0]@, one immutable @i32@ tag
+-- field) and one constructor struct per heap constructor
+-- (supertype @[base]@, tag field first, then payload fields).
+-- 'adtGroupsOf' reads that family back against the real MSTG
+-- declarations (tycon order is the base order, constructor order
+-- is the flattened order) and refuses fail closed on any drift: a
+-- missing base, a constructor whose supertype edge was dropped or
+-- retargeted, a tag field that is not first, a field count that
+-- disagrees with the declared arity, or duplicate\/negative tags.
+-- 'dispatchCensus' counts the typed-dispatch sites
+-- (@br_on_cast@, @br_table@, @struct.get@, @ref.func@) the lowering
+-- emitted and refuses out-of-range type indices or label depths.
+-- 'checkCallTable' pins the indirect-call table: every
+-- @ref.func@ in every body must name a defined function covered
+-- by the declarative element segment. All refusals carry the
+-- @refuse-wasmgc:@ prefix.
+-- See Note [W262 ADT subtyping groups and call table].
+
+-- | One heap constructor of an ADT group: MSTG identity, flattened
+-- type index, stored tag, total struct field count (tag word plus
+-- payload), and declared supertype edges.
+data AdtConDesc = AdtConDesc
+  { acCon :: MstgIdent
+  , acIdx :: Word32
+  , acTag :: Integer
+  , acFields :: Int
+  , acSupers :: [Word32]
+  } deriving (Eq, Show)
+
+-- | One per-tycon ADT family in the leading @rec@ group: the tycon,
+-- its base struct index, and its constructor subtypes in
+-- declaration order.
+data AdtGroupDesc = AdtGroupDesc
+  { agTycon :: MstgIdent
+  , agBaseIdx :: Word32
+  , agCons :: [AdtConDesc]
+  } deriving (Eq, Show)
+
+-- | Typed-dispatch site census over every function body.
+data DispatchCensus = DispatchCensus
+  { dcBrOnCast :: Int
+  , dcBrTable :: Int
+  , dcStructGet :: Int
+  , dcRefFunc :: Int
+  } deriving (Eq, Show)
+
+i32TagField :: FieldType
+i32TagField = FieldType False (ST_Val VT_I32)
+
+-- | Read the ADT subtyping families of a lowered module against
+-- its MSTG declarations (See Note [W262 ADT subtyping groups and
+-- call table]). Fails closed with @refuse-wasmgc:@ on any drift.
+adtGroupsOf :: MstgModule -> WasmModule -> Either String [AdtGroupDesc]
+adtGroupsOf mod_ wmod = do
+  let flat = flattenTypes (wmTypes wmod)
+      bases =
+        [ idx
+        | (idx, sub) <- zip [0 ..] flat
+        , idx >= 2
+        , stSupers sub == [0]
+        , stComp sub == CT_Struct [i32TagField]
+        ]
+      tys = mstgTyCons mod_
+  case length bases == length tys of
+    True -> Right ()
+    False ->
+      Left
+        ( "refuse-wasmgc: adt base count disagrees with declared tycons: "
+            ++ show (length bases)
+            ++ " bases, "
+            ++ show (length tys)
+            ++ " tycons"
+        )
+  mapM (groupOf flat) (zip bases tys)
+  where
+    groupOf flat (baseIdx, MstgTyCon ty pairs) = do
+      heapCons <- mapM heapDeclOf pairs
+      let declared = [(con, tag, arity) | Just (con, tag, arity) <- heapCons]
+          members =
+            [ (idx, sub)
+            | (idx, sub) <- zip [0 ..] flat
+            , stSupers sub == [baseIdx]
+            ]
+      case length members == length declared of
+        True -> Right ()
+        False ->
+          Left
+            ( "refuse-wasmgc: constructor subtype count disagrees for tycon: "
+                ++ show ty
+            )
+      descs <- mapM (descOf baseIdx) (zip declared members)
+      checkGroupTags descs
+      Right (AdtGroupDesc ty baseIdx descs)
+    -- Heap constructors only: unboxed declarations carry no heap
+    -- subtype and drop out (Nothing); undeclared names refuse.
+    heapDeclOf (con, _pairTag) = case lookupDecl con of
+      Nothing ->
+        Left ("refuse-wasmgc: undeclared constructor in adt layout: " ++ show con)
+      Just (MstgDataCon _ _ tag arity (FieldReps _)) -> Right (Just (con, tag, arity))
+      Just (MstgDataCon _ _ _ _ (UnboxedLayout _)) -> Right Nothing
+    lookupDecl con =
+      case [d | d@(MstgDataCon dc _ _ _ _) <- mstgDataCons mod_, dc == con] of
+        (d : _) -> Just d
+        [] -> Nothing
+    descOf baseIdx ((con, tag, arity), (idx, sub)) = do
+      fields <- case stComp sub of
+        CT_Struct fs -> Right fs
+        _ ->
+          Left
+            ( "refuse-wasmgc: constructor subtype is not a struct: "
+                ++ show con
+            )
+      case fields of
+        (firstField : _)
+          | firstField == i32TagField -> Right ()
+          | otherwise ->
+              Left
+                ( "refuse-wasmgc: constructor tag field is not first: "
+                    ++ show con
+                )
+        [] ->
+          Left
+            ( "refuse-wasmgc: constructor struct has no tag field: "
+                ++ show con
+            )
+      case length fields == fromIntegral arity + 1 of
+        True -> Right ()
+        False ->
+          Left
+            ( "refuse-wasmgc: constructor field count disagrees with arity: "
+                ++ show con
+            )
+      case stSupers sub == [baseIdx] of
+        True -> Right ()
+        False ->
+          Left
+            ( "refuse-wasmgc: constructor supertype edge drifted: "
+                ++ show con
+            )
+      Right (AdtConDesc con idx tag (length fields) (stSupers sub))
+    checkGroupTags heapCons = do
+      mapM_ checkTag heapCons
+      case length (nub (map acTag heapCons)) == length heapCons of
+        True -> Right ()
+        False -> Left "refuse-wasmgc: duplicate constructor tags in adt layout"
+      where
+        checkTag desc
+          | acTag desc < 0 =
+              Left ("refuse-wasmgc: negative constructor tag in adt layout: " ++ show (acCon desc))
+          | otherwise = Right ()
+
+-- | Count typed-dispatch sites in every function body, refusing
+-- out-of-range type indices, label depths, or function indices
+-- (See Note [W262 ADT subtyping groups and call table]).
+dispatchCensus :: WasmModule -> Either String DispatchCensus
+dispatchCensus wmod = do
+  counts <- mapM (censusBody 0) (map wfBody (wmFuncs wmod))
+  let (casts, tables, gets, refs) =
+        foldr addCounts (0, 0, 0, 0) counts
+  Right (DispatchCensus casts tables gets refs)
+  where
+    addCounts (a, b, c, d) (x, y, z, w) = (a + x, b + y, c + z, d + w)
+    flat = flattenTypes (wmTypes wmod)
+    nTypes = fromIntegral (length flat) :: Word32
+    nFuncs = fromIntegral (length (wmImports wmod) + length (wmFuncs wmod)) :: Word32
+    checkHeap rt = case rtHeap rt of
+      HT_Var idx
+        | idx < nTypes -> Right ()
+        | otherwise ->
+            Left ("refuse-wasmgc: dispatch heap type index out of range: " ++ show idx)
+      _ -> Right ()
+    checkLabel depth lab
+      | lab < fromIntegral depth = Right ()
+      | otherwise =
+          Left ("refuse-wasmgc: dispatch label out of range: " ++ show lab)
+    censusBody :: Int -> [Instr] -> Either String (Int, Int, Int, Int)
+    censusBody _depth [] = Right (0, 0, 0, 0)
+    censusBody depth (instr : rest) = do
+      (a, b, c, d) <- censusOne depth instr
+      (a', b', c', d') <- censusBody depth rest
+      Right (a + a', b + b', c + c', d + d')
+    censusOne depth instr = case instr of
+      I_Block _ xs -> censusBody (depth + 1) xs
+      I_Loop _ xs -> censusBody (depth + 1) xs
+      I_If _ xs ys -> do
+        (a, b, c, d) <- censusBody (depth + 1) xs
+        (a', b', c', d') <- censusBody (depth + 1) ys
+        Right (a + a', b + b', c + c', d + d')
+      I_BrOnCast lab rt1 rt2 -> do
+        checkLabel depth lab
+        checkHeap rt1
+        checkHeap rt2
+        Right (1, 0, 0, 0)
+      I_BrTable labs def -> do
+        checkLabel depth def
+        mapM_ (checkLabel depth) labs
+        Right (0, 1, 0, 0)
+      I_StructGet _ _ -> Right (0, 0, 1, 0)
+      I_StructGetS _ _ -> Right (0, 0, 1, 0)
+      I_StructGetU _ _ -> Right (0, 0, 1, 0)
+      I_RefFunc f
+        | f < nFuncs -> Right (0, 0, 0, 1)
+        | otherwise ->
+            Left ("refuse-wasmgc: ref.func index out of range: " ++ show f)
+      _ -> Right (0, 0, 0, 0)
+
+-- | The indirect-call table: declarative element-segment function
+-- indices in first-use order, deduplicated.
+callTableIdxs :: WasmModule -> [Word32]
+callTableIdxs wmod =
+  foldr (\idx acc -> case idx `elem` acc of True -> acc; False -> idx : acc) []
+    (concatMap weFuncIdxs (wmElems wmod))
+
+-- | Pin the call table: every @ref.func@ in every body must name
+-- an in-range function covered by the element segment. Returns
+-- the covered indices (See Note [W262 ADT subtyping groups and
+-- call table]).
+checkCallTable :: WasmModule -> Either String [Word32]
+checkCallTable wmod = do
+  _ <- dispatchCensus wmod
+  let covered = callTableIdxs wmod
+      nFuncs = fromIntegral (length (wmImports wmod) + length (wmFuncs wmod)) :: Word32
+      refs = concatMap (refFuncsIn . wfBody) (wmFuncs wmod)
+  mapM_ (checkOne covered nFuncs) refs
+  Right covered
+  where
+    refFuncsIn = concatMap one
+      where
+        one (I_RefFunc idx) = [idx]
+        one (I_Block _ xs) = concatMap one xs
+        one (I_Loop _ xs) = concatMap one xs
+        one (I_If _ xs ys) = concatMap one xs ++ concatMap one ys
+        one _ = []
+    checkOne covered nFuncs idx
+      | idx >= nFuncs =
+          Left ("refuse-wasmgc: ref.func index out of range: " ++ show idx)
+      | idx `elem` covered = Right ()
+      | otherwise =
+          Left
+            ( "refuse-wasmgc: ref.func without call-table cover: "
+                ++ show idx
+            )

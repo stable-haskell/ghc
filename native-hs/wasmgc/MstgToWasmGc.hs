@@ -64,8 +64,12 @@
 --   default traps, See Note [Exhaustive cases without a default in
 --   WasmGC]); 'MCase' 'MAlgAlt' with 'MDataAlt' plus an optional
 --   trailing 'MDefaultAlt' over declared constructors
---   (tag dispatch via @struct.get 0@ plus an if-chain; fields are read
---   through a @ref.cast@ to the constructor type, then bound to locals);
+--   (typed dispatch over the @rec@-group subtyping relation: a
+--   nested-block @br_table@ tag switch with per-arm @br_on_cast@
+--   narrowing for dense tags, a sequential @br_on_cast@ matched
+--   chain otherwise; fields are read through a @ref.cast@ to the
+--   constructor type, then bound to locals;
+--   See Note [ADT br_on_cast/br_table dispatch in WasmGC]);
 --   'MCase' 'MPolyAlt' with exactly one 'MDefaultAlt' (the polymorphic
 --   @seq@-shape 'StgToMstg' emits for cases GHC leaves untagged;
 --   See Note [Polymorphic default cases in WasmGC]): the scrutinee is
@@ -1814,6 +1818,7 @@ buildTypeEnv mod_ = do
       tyIdx = Map.fromList [(ty, idx) | (Right ty, idx) <- Map.toList idxOf]
       conIdx = Map.fromList [(con, idx) | (Left con, idx) <- Map.toList idxOf]
   mapM_ (checkTyconPairs parentMap) (mstgTyCons mod_)
+  mapM_ (checkTyconTags conInfos) (mstgTyCons mod_)
   subs <- mapM (subOf tyIdx fieldMap parentMap) entries
   let fullSubs =
         [ SubType False [] (CT_Struct [i32Field])
@@ -1879,6 +1884,21 @@ buildTypeEnv mod_ = do
             | otherwise ->
                 refuse ("constructor listed under wrong tycon: " ++ show con)
           Nothing -> refuse ("tycon names undeclared constructor: " ++ show con)
+    -- See Note [ADT br_on_cast/br_table dispatch in WasmGC]: the
+    -- nested-block @br_table@ switch indexes arms by stored tag, so
+    -- per-tycon tags must be non-negative and distinct before any
+    -- dispatch shape is chosen; duplicates would make the switch
+    -- (and the tag field itself) ambiguous.
+    checkTyconTags conInfos (MstgTyCon ty _pairs) = do
+      let tags = [(con, tag) | (con, parent, tag, _, _) <- conInfos, parent == ty]
+      mapM_ checkTag tags
+      case length (nub (map snd tags)) == length tags of
+        True -> Right ()
+        False -> refuse ("duplicate constructor tags for tycon: " ++ show ty)
+      where
+        checkTag (con, tag)
+          | tag < 0 = refuse ("constructor tag must be non-negative: " ++ show con)
+          | otherwise = Right ()
     subOf tyIdx fieldMap parentMap entry = case entry of
       Right _ -> Right (SubType False [0] (CT_Struct [i32Field]))
       Left con -> do
@@ -5353,8 +5373,44 @@ singleResult env isTail = case isTail of
     [sort] -> Right sort
     _ -> refuse "multi-result if is unsupported"
 
--- | Compile an algebraic case: the scrutinee is bound, then tag
--- dispatch over the bound reference with per-arm field projections.
+-- Note [ADT br_on_cast/br_table dispatch in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Multi-constructor algebraic cases dispatch on the GC subtyping
+-- relation of the leading @rec@ group (See Note [Lifted heap
+-- references in WasmGC]): each constructor struct subtypes its
+-- per-tycon base struct (@$Ty_\<name\>@, one immutable @i32@ tag
+-- field), so the bound scrutinee has the base type and every arm
+-- narrows it safely. Two shapes, chosen only by the stored tags
+-- (never by names or workload):
+--
+-- * dense tags (the arm tags are a contiguous range): the tag word
+--   is read once with @struct.get@ at the base type, normalised by
+--   the minimum tag, and switched with one @br_table@ whose targets
+--   are the nested arm blocks (branching to an arm block lands
+--   right after it, at that arm's code; out-of-range tags branch to
+--   the innermost default block and land at the default code or
+--   trap). Each arm then narrows the scrutinee with a trapping
+--   @br_on_cast@ block (teeing the cast reference back into the
+--   scrutinee local) before its @struct.get@ field reads, so a tag
+--   that lied about the concrete type traps instead of reading the
+--   wrong struct layout.
+-- * sparse or repeated tags: a sequential chain of matched
+--   @br_on_cast@ blocks (fallthrough pushes a null marker of the
+--   constructor type, tested with @ref.is_null@) with the remaining
+--   arms in the @if@ else branch, preserving first-match order.
+--
+-- Per-tycon tags are validated non-negative and distinct in
+-- 'buildTypeEnv' (See Note [ADT br_on_cast/br_table dispatch in
+-- WasmGC]); a repeated alternative falls back to the sequential
+-- chain, whose first-match semantics match the old tag if-chain.
+-- A null scrutinee traps at the initial downcast or the arm
+-- narrowing @unreachable@, never reaching a field read.
+-- See Note [ADT br_on_cast/br_table dispatch in WasmGC].
+--
+-- | Compile an algebraic case: the scrutinee is bound, then typed
+-- constructor dispatch over the bound reference with per-arm field
+-- projections (See Note [ADT br_on_cast/br_table dispatch in
+-- WasmGC]).
 cmpAlgCase :: Ctx -> Env -> MstgExpr -> MstgIdent -> MstgBinder -> [MstgAlt] -> Bool -> Either String ([Instr], [ValType])
 cmpAlgCase ctx env scrut tycon binder alts isTail = do
   let te = cxTe ctx
@@ -5379,7 +5435,8 @@ cmpAlgCase ctx env scrut tycon binder alts isTail = do
     -- (See Note [Exhaustive cases without a default in WasmGC]),
     -- so the fallthrough traps.
     Nothing -> Right [I_Unreachable]
-  chain <- foldr (wrapData binderIdx tyIdx resultT) (Right base) dataAlts
+  prepared <- mapM (prepareArm binderIdx resultT) dataAlts
+  chain <- dispatchArms binderIdx tyIdx resultT prepared base
   return (scrutCode ++ scrutCast ++ [I_LocalSet binderIdx] ++ chain, [resultT])
   where
     splitAlts [] = refuse "case needs at least one alternative"
@@ -5401,20 +5458,105 @@ cmpAlgCase ctx env scrut tycon binder alts isTail = do
         False -> refuse "data alternative from a different tycon"
       return (con, binders, rhs)
     checkData _ = refuse "expected data alternatives"
-    wrapData binderIdx tyIdx resultT (con, binders, rhs) restM = do
-      rest <- restM
+    -- One prepared arm: stored tag, constructor type index, and the
+    -- field-projection plus right-hand-side code (dispatch wrappers
+    -- in 'dispatchArms' add the narrowing prefix per shape).
+    prepareArm binderIdx resultT (con, binders, rhs) = do
       let te2 = cxTe ctx
       cidx <- orRefuse (Map.lookup con (teConIdx te2)) ("unknown constructor: " ++ show con)
       fields <- heapFieldsOf te2 con
       tag <- orRefuse (Map.lookup con (teConTag te2)) ("unknown constructor: " ++ show con)
+      _ <- case tag >= 0 && tag <= 2147483647 of
+        True -> Right ()
+        False -> refuse "constructor tag out of i32 range"
       _ <- case length binders == length fields of
         True -> Right ()
         False -> refuse "alt binder count disagrees with constructor field count"
       fieldSets <- concat <$> mapM (fieldSet cidx binderIdx) (zip3 [1 ..] binders fields)
       (rhsCode, rhsSorts) <- cmpExpr ctx env rhs isTail
       _ <- checkArmSort ctx env resultT (rhsCode, rhsSorts)
-      let getTag = [I_LocalGet binderIdx, I_StructGet tyIdx 0, I_I32Const tag, I_I32Eq]
-      return (getTag ++ [I_If (BT_Val resultT) (fieldSets ++ rhsCode) rest])
+      return (tag, cidx, fieldSets ++ rhsCode)
+    -- Trapping narrowing prefix (dense shape): @br_on_cast@ to the
+    -- matched block carries the cast reference out of it; the
+    -- fallthrough (wrong concrete type or null) drops and traps.
+    narrowArm binderIdx tyIdx cidx =
+      [ I_Block (BT_Val (VT_Ref (RefType True (HT_Var cidx))))
+          [ I_LocalGet binderIdx
+          , I_BrOnCast 0 (RefType True (HT_Var tyIdx)) (RefType True (HT_Var cidx))
+          , I_Drop
+          , I_Unreachable
+          ]
+      , I_LocalSet binderIdx
+      ]
+    -- Dispatch over prepared arms (See Note [ADT br_on_cast/br_table
+    -- dispatch in WasmGC]): dense tags take the nested-block
+    -- @br_table@ switch, everything else the sequential
+    -- @br_on_cast@ matched-block chain. No arms keep the base.
+    dispatchArms _binderIdx _tyIdx _resultT [] base = Right base
+    dispatchArms binderIdx tyIdx resultT prepared base = case denseBase (map tagOf prepared) of
+      Just lo -> Right (denseDispatch binderIdx tyIdx resultT lo prepared base)
+      Nothing -> foldr (wrapData binderIdx tyIdx resultT) (Right base) prepared
+      where
+        tagOf (tag, _, _) = tag
+    denseBase tags = case tags of
+      [] -> Nothing
+      _ | sortOn id tags == [minimum tags .. minimum tags + fromIntegral (length tags - 1)] ->
+          Just (minimum tags)
+        | otherwise -> Nothing
+    -- Nested empty arm blocks inside the done block: the switch
+    -- site sits in the innermost (default) block, so fallthrough
+    -- reaches it first and every @br_table@ target is a label of
+    -- arity 0. Branching to an arm block lands right after it, at
+    -- that arm's code; branching to the default block lands at the
+    -- default code. Each arm (and the default) ends by branching
+    -- to the done block carrying its result, unless it already
+    -- terminates (tail call, return, trap).
+    denseDispatch binderIdx tyIdx resultT lo prepared base =
+      [I_Block (BT_Val resultT) nest]
+      where
+        n = length prepared
+        -- @br_table@ indexes by @tag - lo@, so arms enter the switch
+        -- in ascending tag order regardless of alternative order.
+        arms = [(cidx, narrowArm binderIdx tyIdx cidx ++ body) | (_, cidx, body) <- sortOn (\(t, _, _) -> t) prepared]
+        site =
+          [I_LocalGet binderIdx, I_StructGet tyIdx 0]
+            ++ (if lo /= 0 then [I_I32Const lo, I_I32Sub] else [])
+            ++ [ I_BrTable [fromIntegral (n - k) | k <- [0 .. n - 1]] 0
+               , I_Unreachable
+               ]
+        innerDefault =
+          [I_Block BT_Empty site]
+            ++ base
+            ++ [I_Br (fromIntegral n) | not (armTerminates base)]
+        nest = foldr nestArm innerDefault (zip [(0 :: Int) ..] arms)
+        nestArm (ix, (_, body)) acc =
+          [I_Block BT_Empty acc] ++ body ++ [I_Br (fromIntegral ix) | not (armTerminates body)]
+    armTerminates body = case reverse body of
+      (I_ReturnCall _ : _) -> True
+      (I_ReturnCallRef _ : _) -> True
+      (I_Return : _) -> True
+      (I_Unreachable : _) -> True
+      (I_Br _ : _) -> True
+      (I_BrTable _ _ : _) -> True
+      _ -> False
+    -- Sequential chain (sparse/repeated tags): matched-block
+    -- @br_on_cast@ with a null marker on fallthrough, then
+    -- @ref.is_null@ selects the remaining arms.
+    wrapData binderIdx tyIdx resultT (_, cidx, body) restM = do
+      rest <- restM
+      let matched =
+            I_Block (BT_Val (VT_Ref (RefType True (HT_Var cidx))))
+              [ I_LocalGet binderIdx
+              , I_BrOnCast 0 (RefType True (HT_Var tyIdx)) (RefType True (HT_Var cidx))
+              , I_Drop
+              , I_RefNull (HT_Var cidx)
+              ]
+      return
+        [ matched
+        , I_LocalTee binderIdx
+        , I_RefIsNull
+        , I_If (BT_Val resultT) rest body
+        ]
     fieldSet cidx scrutIdx (fidx, fieldBinder, raw) = do
       sort <- concreteSort (cxTe ctx) raw
       idx <- stackIdxOf ctx env fieldBinder sort
@@ -5756,6 +5898,21 @@ exportNamesUniqueB3 specs =
   Set.size (Set.fromList (map fst specs)) == length specs
 
 -- ------------------------------------------------------------ ref.funcs
+
+-- | Every @ref.func@ index in one instruction tree, in traversal
+-- order (call-table census over compiled bodies).
+refFuncIdxsInInstrs :: [Instr] -> [Word32]
+refFuncIdxsInInstrs = concatMap one
+  where
+    one (I_RefFunc idx) = [idx]
+    one (I_Block _ xs) = refFuncIdxsInInstrs xs
+    one (I_Loop _ xs) = refFuncIdxsInInstrs xs
+    one (I_If _ xs ys) = refFuncIdxsInInstrs xs ++ refFuncIdxsInInstrs ys
+    one _ = []
+
+-- | Deduplicate indices keeping first-use order.
+dedupWasmIdx :: [Word32] -> [Word32]
+dedupWasmIdx = foldr (\idx acc -> case idx `elem` acc of True -> acc; False -> idx : acc) []
 
 -- | All functions passed by reference, in first-use order: global or
 -- lifted functions appearing as arguments in higher-order positions.
@@ -9494,11 +9651,24 @@ compileWith profile mod_ entry exportSpecs = do
   funcs <- mapM (cmpFunc ctx) funOrder
   entryIdx <- orRefuse (Map.lookup (FKTop entryEff) (cxFunIdx ctx)) "unknown entry closure"
   globals <- buildGlobals ctx funOrder
-  elemSeg <- case refFuncs of
-    [] -> Right []
-    keys -> do
-      idxs <- mapM (\key -> orRefuse (Map.lookup key (cxFunIdx ctx)) "unknown function") keys
-      return [WasmElem idxs]
+  -- Call-table element emission (See Note [ADT br_on_cast/br_table
+  -- dispatch in WasmGC]): the declarative segment lists every
+  -- function a compiled body materialises with @ref.func@. The
+  -- MSTG-level collection above keeps its first-use order; any
+  -- body-emitted @ref.func@ it missed (lifted-let closures, PAP
+  -- targets, indirect closure arguments) is appended in body
+  -- order, and an out-of-range index refuses fail closed.
+  elemSeg <- do
+    walked <- mapM (\key -> orRefuse (Map.lookup key (cxFunIdx ctx)) "unknown function") refFuncs
+    let emitted = dedupWasmIdx (concatMap (refFuncIdxsInInstrs . wfBody) funcs)
+        total = nImp + fromIntegral (length funcs)
+    _ <- case all (< total) emitted of
+      True -> Right ()
+      False -> refuse "ref.func index out of range in compiled bodies"
+    let allIdxs = walked ++ [idx | idx <- emitted, idx `notElem` walked]
+    case allIdxs of
+      [] -> Right []
+      _ -> Right [WasmElem allIdxs]
   specExports <- mapM (specExport ctx) exportSpecs
   return
     WasmModule
