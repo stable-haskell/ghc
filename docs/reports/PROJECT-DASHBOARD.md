@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `2e06ee3fe` - master - Generated 2026-12-09 03:08 UTC.
+HEAD `2f81e80e8` - master - Generated 2026-12-09 03:49 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 196 (75.0% [x]); flags: 131 permanent, 268 slated for retirement
-- Fleet: 204 commits / 24h; 21 worktrees tracked
+- Fleet: 200 commits / 24h; 15 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 204 commits; 7d: 1414; 14d: 2662; 28d: 3515; 56d: 6965; Since 2026-08-20: 9,806 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 200 commits; 7d: 1418; 14d: 2666; 28d: 3519; 56d: 6969; Since 2026-08-20: 9,810 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -129,6 +129,10 @@ Capacity and priority: P0 unblockers: 10 slices (9 IN_FLIGHT, 1 READY_PARALLEL);
 
 ## Recent master Landings
 
+- `2f81e80e8` 2026-12-09 12:43 [RTS] w256-05: pure-Java DirectoryAndProcessOps RTS shims + INV-QUAL-007 triad
+- `2a7e6ec16` 2026-12-09 12:34 [GEN] w254-06b: admit timer/wakeup/errno foreign rows + memcpy triad
+- `144b146d2` 2026-12-09 12:23 [RTS] test(w255): fix post-cherry-pick base rev in stderr compat triad and reuse nix JAVA_HOME in rts probe
+- `3bbb4f3df` 2026-12-09 12:09 [PIXEL] reports: ingest pixel graal-jar/normal @ 9a69ddc67 (6418 PASS / 1023 FAIL / +195)
 - `2e06ee3fe` 2026-12-09 11:52 [GEN] w255-19: drop WASI start section; single _start execution per command module
 - `68055199e` 2026-12-09 11:45 [MULTIBACKEND] w255-18: CoreCLR Tier-2 canonical multi-module entry fix + triad
 - `dff1521cf` 2026-12-09 11:31 [PERF] w255-17: Linux-9 stratified perf receipt ingestor (INV-TEST-004)
@@ -161,10 +165,6 @@ Capacity and priority: P0 unblockers: 10 slices (9 IN_FLIGHT, 1 READY_PARALLEL);
 - `a80d85fb4` 2026-12-09 10:05 [CONSOLIDATION] Goal 0037 Phase A: fold ghcd into one unified ghc binary (Hadrian-free stage1/stage2)
 - `cb229caa4` 2026-12-09 09:46 [GEN] w254-04: triage 455 temurin-jar UNEXPECTED_PASS as stale req_interp expectation + triad
 - `4a975efff` 2026-12-09 09:49 [PIXEL] w254-03: 4-Mac pixel sharding queue (darwin-1 pool, done_with_failures, shard discovery/JUnit merge, pixel-runner shell) + triad
-- `4534bd617` 2026-12-09 10:08 [GEN] chore(todo): sync TODO.md TRACKS-SYNC with un-gated Goal 0037 tracks
-- `0ae8b83c3` 2026-12-09 10:08 [CONSOLIDATION] fix(tracks): use valid IN_FLIGHT slice state for unified:fold-ghcd-into-ghc and sync TODO.md
-- `4dbe636bb` 2026-12-09 09:50 [CONSOLIDATION] build: add -inative-hs/ghcd to canonical-multibackend-build for UnifiedCli
-- `08584aac4` 2026-12-09 09:36 [RTS] w254-06: stage pinned -package stm/containers/text + GHC usage-banner compat + triad
 
 ## Dependency Graph
 
@@ -246,34 +246,34 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 35.1h (done ~2026-12-10 14:13 UTC); total work: 102.6h; effective parallelism: 2.9x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 35.1h (done ~2026-12-10 14:54 UTC); total work: 102.6h; effective parallelism: 2.9x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
 Estimate calibration: 0.62x median actual/est over 276 samples (MAE 25.6m); calibrated ETA ~21.7h; P50 (nominal) ETA ~35.1h / P80 (conservative) ETA ~60.4h (80th-pct ratio 1.07x).
 
-- testsuite-pixel/pixel:temurin-jar: -174h08m -> +0h05m on Local-1 [P0 M 139m (raw 240m · M 0.58x)]
+- testsuite-pixel/pixel:temurin-jar: -174h49m -> +0h05m on Local-1 [P0 M 139m (raw 240m · M 0.58x)]
 - unified-ghc-single-binary/unified:fold-ghcd-into-ghc: +0h00m -> +1h09m on Local-10 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-dotnet: -173h38m -> +0h05m on Local-11 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-llvm: -173h38m -> +0h05m on Local-12 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-wasmgc: -173h38m -> +0h05m on Local-2 [P0 M 69m (raw 120m · M 0.58x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -163h38m -> +0h05m on Local-3 [P2 M 87m (raw 150m · M 0.58x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -164h08m -> +0h05m on Local-4 [P2 M 139m (raw 240m · M 0.58x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -173h38m -> +0h05m on Local-5 [P2 M 23m (raw 40m · M 0.58x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -173h38m -> +0h05m on Local-6 [P2 M 20m (raw 35m · M 0.58x)]
+- mstg-multibackend/mb-dotnet: -174h19m -> +0h05m on Local-11 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-llvm: -174h19m -> +0h05m on Local-12 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-wasmgc: -174h19m -> +0h05m on Local-2 [P0 M 69m (raw 120m · M 0.58x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -164h19m -> +0h05m on Local-3 [P2 M 87m (raw 150m · M 0.58x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -164h49m -> +0h05m on Local-4 [P2 M 139m (raw 240m · M 0.58x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -174h19m -> +0h05m on Local-5 [P2 M 23m (raw 40m · M 0.58x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -174h19m -> +0h05m on Local-6 [P2 M 20m (raw 35m · M 0.58x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h52m on Local-7 [P1 M 52m (raw 90m · M 0.58x)]
 - flagship-apps/flagship:happy: +0h00m -> +0h52m on Local-8 [P1 M 52m (raw 90m · M 0.58x)]
 - flagship-apps/flagship:hscolour: +0h00m -> +0h52m on Local-9 [P1 M 52m (raw 90m · M 0.58x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -168h08m -> +0h05m on Remote-1 [P0 X 150m]
-- testsuite-pixel/pixel:ghc-ng-ncg: -168h08m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -181h08m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:ghc-ng-llvm: -168h49m -> +0h05m on Remote-1 [P0 X 150m]
+- testsuite-pixel/pixel:ghc-ng-ncg: -168h49m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -181h49m -> +0h05m on Remote-3 [P0 X 60m]
 - release-distribution/dist-flake-nix-source-builds: +0h20m -> +1h27m on Local-6 [P2 L 67m (raw 90m · L 0.74x)]
 - perf-parity-100pct/perf:compiler-self-perf: +0h23m -> +1h15m on Local-5 [P2 M 52m (raw 90m · M 0.58x)]
 - release-distribution/dist-curl-sh-installer: +0h52m -> +1h27m on Local-7 [P2 M 35m (raw 60m · M 0.58x)]
 - release-distribution/dist-flake-nix-static-prebuilds: +0h52m -> +1h27m on Local-8 [P2 M 35m (raw 60m · M 0.58x)]
-- testsuite-pixel/pixel:stock-stable-ghc: -181h08m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -181h49m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:nofib-118-sub2x: +1h27m -> +4h20m on Local-10 [P2 M 173m (raw 300m · M 0.58x)]
-- stackage-conformance/stackage-l0-core-71: -173h38m -> +0h05m on Remote-2 [P2 X 90m] [critical]
-- perf-parity-100pct/perf:cold-startup-aot: -163h38m -> +0h05m on Remote-3 [P2 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -163h38m -> +0h05m on Remote-1 [P2 X 120m]
+- stackage-conformance/stackage-l0-core-71: -174h19m -> +0h05m on Remote-2 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:cold-startup-aot: -164h19m -> +0h05m on Remote-3 [P2 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -164h19m -> +0h05m on Remote-1 [P2 X 120m]
 - unified-ghc-single-binary/unified:haskell-jvm-backend: +3h30m -> +9h30m on Remote-2 [P0 X 360m]
 - testsuite-pixel/pixel:clr: +4h00m -> +8h00m on Remote-3 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h30m -> +8h30m on Remote-1 [P0 X 240m]
@@ -295,6 +295,10 @@ Estimate calibration: 0.62x median actual/est over 276 samples (MAE 25.6m); cali
 
 ## Recent master Landings
 
+- `2f81e80e8` 2026-12-09 12:43 [RTS] w256-05: pure-Java DirectoryAndProcessOps RTS shims + INV-QUAL-007 triad
+- `2a7e6ec16` 2026-12-09 12:34 [GEN] w254-06b: admit timer/wakeup/errno foreign rows + memcpy triad
+- `144b146d2` 2026-12-09 12:23 [RTS] test(w255): fix post-cherry-pick base rev in stderr compat triad and reuse nix JAVA_HOME in rts probe
+- `3bbb4f3df` 2026-12-09 12:09 [PIXEL] reports: ingest pixel graal-jar/normal @ 9a69ddc67 (6418 PASS / 1023 FAIL / +195)
 - `2e06ee3fe` 2026-12-09 11:52 [GEN] w255-19: drop WASI start section; single _start execution per command module
 - `68055199e` 2026-12-09 11:45 [MULTIBACKEND] w255-18: CoreCLR Tier-2 canonical multi-module entry fix + triad
 - `dff1521cf` 2026-12-09 11:31 [PERF] w255-17: Linux-9 stratified perf receipt ingestor (INV-TEST-004)
@@ -327,22 +331,18 @@ Estimate calibration: 0.62x median actual/est over 276 samples (MAE 25.6m); cali
 - `a80d85fb4` 2026-12-09 10:05 [CONSOLIDATION] Goal 0037 Phase A: fold ghcd into one unified ghc binary (Hadrian-free stage1/stage2)
 - `cb229caa4` 2026-12-09 09:46 [GEN] w254-04: triage 455 temurin-jar UNEXPECTED_PASS as stale req_interp expectation + triad
 - `4a975efff` 2026-12-09 09:49 [PIXEL] w254-03: 4-Mac pixel sharding queue (darwin-1 pool, done_with_failures, shard discovery/JUnit merge, pixel-runner shell) + triad
-- `4534bd617` 2026-12-09 10:08 [GEN] chore(todo): sync TODO.md TRACKS-SYNC with un-gated Goal 0037 tracks
-- `0ae8b83c3` 2026-12-09 10:08 [CONSOLIDATION] fix(tracks): use valid IN_FLIGHT slice state for unified:fold-ghcd-into-ghc and sync TODO.md
-- `4dbe636bb` 2026-12-09 09:50 [CONSOLIDATION] build: add -inative-hs/ghcd to canonical-multibackend-build for UnifiedCli
-- `08584aac4` 2026-12-09 09:36 [RTS] w254-06: stage pinned -package stm/containers/text + GHC usage-banner compat + triad
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
 - aarch64-darwin-3.lan: active - -B /private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
-- aarch64-darwin-4.lan: idle - reachable, queue idle
-- aarch64-darwin-5.lan: active - -B /private/tmp/jvm-ghc-d5-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
+- aarch64-darwin-4.lan: active - -B /private/tmp/jvm-ghc-d4-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
+- aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 2, queued 1, done 1, failed 17, cancelled 2.
-- job-1694: [P0] pixel-temurin-O2-9a69ddc67 on aarch64-darwin-5.lan: running
+Running 2, queued 1, done 0, failed 18, cancelled 2.
 - job-1702: [P0] pixel-temurin-normal-ce75c261c on aarch64-darwin-3.lan: running
+- job-1703: [P0] pixel-graal-normal-3bbb4f3df on aarch64-darwin-4.lan: running
 - job-1701: [P0] linux9-p0-goal0037-perf-flagships-ff7ee40af on x86_64-linux-9: queued
 
