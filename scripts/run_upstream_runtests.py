@@ -363,6 +363,30 @@ _MULTIMOD_UNIT_FLAGS = (
     "--unit", "--unit-id",
 )
 
+# Note [Pixel P0 w255 backpack lane: shared always-flags must not elaborate Backpack]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The same shared-channel corruption as Note [Pixel P0 w183 multimod]
+# above, one lane over: upstream ``backpack_compile`` elaborates
+# exactly one ``.bkp`` recipe per test invocation (the 135-test
+# Backpack cluster that reads ``FAIL`` on the ``temurin-jar`` /
+# ``graal-jar`` lanes because Backpack elaboration has no JVM target
+# lane).  A ``--backpack`` token (or a stray ``.bkp`` recipe
+# positional) in the shared ``ghc_compiler_always_flags`` channel
+# would prepend Backpack elaboration to EVERY test compile on the
+# lane: each ``backpack_compile`` row then elaborates the wrong
+# recipe (or twice), and every non-Backpack row inherits a lane
+# refusal that is not its own verdict.  Per-test ``--backpack``
+# invocations issued by the driver itself travel verbatim to TEST_HC
+# (this guard never sees them; the compiler seam owns that verdict).
+# Only the shared channel is guarded here, fail-closed with the
+# ``backpack_compile`` lane named.  ``--backpack`` takes its recipe
+# as the next argv word (never ``=``) on the GHC CLI the upstream
+# runner issues, but the ``=`` spelling is refused identically so no
+# spelling smuggles elaboration into the shared channel.
+_MULTIMOD_BACKPACK_FLAGS = (
+    "--backpack",
+)
+
 
 def validate_always_flags_for_multimod(always_flags):
     """Fail closed when shared always-flags corrupt multimod/multiunit isolation.
@@ -374,8 +398,14 @@ def validate_always_flags_for_multimod(always_flags):
     (:data:`_MULTIMOD_UNIT_FLAGS`, bare or ``flag=value``), and any
     output-dir token (:data:`_MULTIMOD_OUTPUT_DIR_FLAGS`, bare,
     ``flag=value``, or glued ``-o<file>`` outside the ``-opt*``
-    phase-option family).  Unparseable quoting fails closed too.
-    Returns the input unchanged otherwise.
+    phase-option family).  Refuses (``SystemExit`` naming the
+    ``backpack_compile`` lane) any Backpack lane token
+    (:data:`_MULTIMOD_BACKPACK_FLAGS`, bare or ``flag=value``) and
+    any stray ``.bkp`` recipe positional: a shared ``--backpack``
+    would re-identify every test compile as Backpack elaboration
+    (see Note [Pixel P0 w255 backpack lane: shared always-flags
+    must not elaborate Backpack]).  Unparseable quoting fails
+    closed too.  Returns the input unchanged otherwise.
     """
     if always_flags is None:
         # Unset (``parse_args`` default; :func:`main` composes the real
@@ -411,6 +441,21 @@ def validate_always_flags_for_multimod(always_flags):
                     "refusing shared unit identity %r in "
                     "ghc_compiler_always_flags: multiunit_compile assigns "
                     "unit flags per test" % (token,))
+        # See Note [Pixel P0 w255 backpack lane: shared always-flags
+        # must not elaborate Backpack]: a shared --backpack (any
+        # spelling) or .bkp recipe would elaborate Backpack for EVERY
+        # test compile, the backpack-shaped whole-lane corruption.
+        for flag in _MULTIMOD_BACKPACK_FLAGS:
+            if token == flag or token.startswith(flag + "="):
+                raise SystemExit(
+                    "refusing shared Backpack lane %r in "
+                    "ghc_compiler_always_flags: backpack_compile "
+                    "elaborates one .bkp recipe per test" % (token,))
+        if token.endswith(".bkp"):
+            raise SystemExit(
+                "refusing shared Backpack recipe %r in "
+                "ghc_compiler_always_flags: backpack_compile names "
+                "its recipe per test" % (token,))
         for flag in _MULTIMOD_OUTPUT_DIR_FLAGS:
             if token == flag or token.startswith(flag + "="):
                 raise SystemExit(

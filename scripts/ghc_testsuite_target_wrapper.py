@@ -366,7 +366,10 @@ def detect_target_kind(target: str) -> str:
     ``check_target`` still validates); ``\\x7fELF`` selects the qemu route;
     ``MZ`` selects the wine route. Anything else -- missing files, shell
     scripts, empty or truncated images -- raises :class:`Refused`, never
-    a guessed execution.
+    a guessed execution. A Backpack recipe (``.bkp``) misrouted here as
+    the run target refuses with the ``backpack_compile`` lane named
+    (see Note [Pixel P0 w255 backpack run target]) instead of the
+    generic message: recipes elaborate per test, they never execute.
     """
     if not target or "\0" in target:
         raise Refused("target must be the existing produced test executable")
@@ -381,6 +384,23 @@ def detect_target_kind(target: str) -> str:
         return "elf"
     if magic[:2] == b"PK":
         return "jar"
+    # Note [Pixel P0 w255 backpack run target]
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # File magic owns the route above: a real packaged JAR keeps the
+    # ``jar`` lane whatever its file name.  Only the fallthrough --
+    # no JAR/ELF/PE magic -- consults the name, and only for the
+    # Backpack recipe suffix: a ``.bkp`` file is a
+    # ``backpack_compile`` elaboration input, never a produced test
+    # executable, so running it (directly or under an emulator)
+    # would mis-execute guest text.  The lane-named refusal keeps the
+    # existing :class:`Refused` shape (``UNSUPPORTED`` first line
+    # plus the GHC ``Usage:`` trailer from
+    # ``pixel_pkg_and_banner_compat``), so the verdict class is
+    # unchanged -- only the diagnosis names the lane.
+    if str(target).endswith(".bkp"):
+        raise Refused("target is a Backpack recipe (.bkp), not a produced "
+                      "test executable: backpack_compile elaborates one "
+                      f"recipe per test, it never executes: {target}")
     raise Refused("target is neither a packaged JAR (PK) nor a "
                   f"cross-compiled ELF/PE executable: {target}")
 
