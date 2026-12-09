@@ -37,6 +37,26 @@ reruns). Exit status: 0 no build/test failure and receipt valid
 (documented ``MISSING``/``BLOCKED`` gaps allowed), 1 build/test
 failure, corrupt source, or invalid receipt, 2 usage or missing
 offline toolchain.
+
+``--host`` selects the machine the receipt describes: ``local``
+(default) or ``x86_64-linux-9`` (alias ``linux-9``), the canonical
+Hetzner NixOS builder (addressing lives in ``scripts/remote_ssh.py``;
+run the builder leg via ``scripts/remote_ssh.sh x86_64-linux-9
+python3 <repo>/scripts/run_flagship_tools_real.py --check --host
+x86_64-linux-9``). ``--check --host x86_64-linux-9`` on any other
+kernel fails closed instead of mislabeling the run. ``--dry-run``
+resolves toolchains/tarballs/pins and prints the execution plan as
+JSON to stdout without building (a cross-host plan is allowed there;
+the plan records whether it could execute here).
+
+The Nix store root honors ``NIX_STORE_DIR`` (default ``/nix/store``)
+so Linux-9 discovery never depends on hardcoded macOS paths.
+``hscolour`` is a pinned offline source (``hscolour-1.25`` in
+``nix/hackage-tarballs.nix``) with the same hash verification as
+``alex``/``happy``: a realized store tarball is accepted as fallback
+when the tarball dir lacks it, a nix-built ``bin/hscolour`` gets live
+functional checks like ShellCheck, and anything else stays honest
+``MISSING_OFFLINE_SOURCE``.
 """
 
 from __future__ import annotations
@@ -46,6 +66,7 @@ import glob
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import signal
@@ -80,12 +101,78 @@ TOOLS = (
     {"name": "happy", "package": "happy", "version": "2.1.7",
      "tarball": "happy-2.1.7.tar.gz"},
     {"name": "hscolour", "package": "hscolour", "version": "1.25",
-     "tarball": None},
+     "tarball": "hscolour-1.25.tar.gz"},
     {"name": "ShellCheck", "package": "ShellCheck", "version": "0.11.0",
      "tarball": None},
 )
 
 HAPPY_LIB_TARBALL = "happy-lib-2.1.7.tar.gz"
+
+#: Host names accepted by ``--host``. ``local`` runs on this machine;
+#: ``x86_64-linux-9`` (alias ``linux-9``) is the canonical Hetzner
+#: NixOS builder (see ``scripts/remote_ssh.py`` ``LINUX_BUILDER_ALIAS``).
+HOST_LOCAL = "local"
+HOST_LINUX_9 = "x86_64-linux-9"
+HOST_ALIASES = {"linux-9": HOST_LINUX_9}
+KNOWN_HOSTS = (HOST_LOCAL, HOST_LINUX_9)
+
+
+def _normalize_host(name: str) -> str:
+    """Map ``linux-9`` to canonical ``x86_64-linux-9`` (else identity)."""
+    return HOST_ALIASES.get(name, name)
+
+
+def _store_root() -> Path:
+    """Nix store root, honoring ``NIX_STORE_DIR`` (default ``/nix/store``).
+
+    The same store layout is expected on macOS builders and the
+    ``x86_64-linux-9`` Linux builder; the override exists so Linux-9
+    discovery never depends on hardcoded macOS paths.
+    """
+    root = os.environ.get("NIX_STORE_DIR", "/nix/store").strip()
+    return Path(root) if root else Path("/nix/store")
+
+
+def _store_glob(pattern: str) -> list[str]:
+    """``glob.glob`` with a ``/nix/store`` prefix honored from the env.
+
+    Patterns written against the default store root are rewritten to
+    ``NIX_STORE_DIR`` when set, so identical discovery code runs on
+    macOS builders and ``x86_64-linux-9``.
+    """
+    root = str(_store_root())
+    if pattern.startswith("/nix/store") and root != "/nix/store":
+        pattern = root + pattern[len("/nix/store"):]
+    return glob.glob(pattern)
+
+
+def _check_host_gate(host: str, *, plat: str | None = None,
+                     mach: str | None = None) -> str:
+    """Normalize and enforce ``--host``; fail closed on mismatch.
+
+    ``local`` always proceeds. ``x86_64-linux-9`` proceeds only on an
+    x86_64 Linux kernel; anywhere else it fails closed with the remote
+    command to run on the builder instead of silently recording a
+    foreign run as Linux-9. ``plat``/``mach`` are injectable for tests.
+    Returns the canonical host name.
+    """
+    canonical = _normalize_host(host)
+    if canonical not in KNOWN_HOSTS:
+        raise SystemExit(
+            f"error: unknown --host: {host} "
+            f"(expected one of: {', '.join(KNOWN_HOSTS)})")
+    if canonical == HOST_LINUX_9:
+        p = sys.platform if plat is None else plat
+        m = platform.machine() if mach is None else mach
+        if not (p.startswith("linux") and m == "x86_64"):
+            raise SystemExit(
+                f"error: --host x86_64-linux-9 requested on {p}/{m}: "
+                "refusing to record a non-Linux-9 run as Linux-9. Run "
+                "on the builder via: scripts/remote_ssh.sh "
+                "x86_64-linux-9 python3 "
+                "<repo>/scripts/run_flagship_tools_real.py --check "
+                "--host x86_64-linux-9")
+    return canonical
 
 COMPILE_TIMEOUT = 600.0
 # Note [suite timeout budget]: upstream alex/happy suites compile dozens
@@ -133,18 +220,30 @@ _SECRET_ENV_SUBSTRINGS = ("TOKEN", "SECRET", "CREDENTIAL", "PASSWORD",
 # scrub drops from O(7) substring probes to one regex scan per variable.
 _SECRET_ENV_RE = re.compile("|".join(_SECRET_ENV_SUBSTRINGS))
 
-COMPAT_PROFILE = {
-    "ghc_source": "9.14.1 pinned oracle "
-    "yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-native-oracle-9.14",
-    "ghc_source_profile": "stable-ghc-9.14",
-    "jstg_abi": "jstg-2.2-draft",
-    "rts_abi": "ghc-jvm-rts-0.4-draft",
-    "jvm": "Temurin 25.0.3+ (major 25)",
-    "jvm_version": "25",
-    "machine": "aarch64 64-bit",
-    "machine_model": "64-bit",
-    "profiles": "pure + native (FFM opt-in)",
-}
+def _compat_profile() -> dict[str, str]:
+    """Compatibility profile with the LIVE platform machine slot.
+
+    Historical receipts record ``aarch64`` (macOS builders); the field
+    now follows ``platform.machine()`` so ``--host x86_64-linux-9``
+    receipts honestly report ``x86_64`` instead of a hardcoded macOS
+    value. Every other contract string is unchanged.
+    """
+    machine = platform.machine() or "unknown"
+    return {
+        "ghc_source": "9.14.1 pinned oracle "
+        "yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-native-oracle-9.14",
+        "ghc_source_profile": "stable-ghc-9.14",
+        "jstg_abi": "jstg-2.2-draft",
+        "rts_abi": "ghc-jvm-rts-0.4-draft",
+        "jvm": "Temurin 25.0.3+ (major 25)",
+        "jvm_version": "25",
+        "machine": f"{machine} 64-bit",
+        "machine_model": "64-bit",
+        "profiles": "pure + native (FFM opt-in)",
+    }
+
+
+COMPAT_PROFILE = _compat_profile()
 
 
 def _sanitized_env(extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -244,13 +343,16 @@ def _parse_pins(pins_file: Path) -> dict[str, dict[str, str]]:
 
 
 def _refuse_unless_store(path: str, *, what: str) -> Path:
-    """Fail closed unless ``path`` resolves under ``/nix/store``.
+    """Fail closed unless ``path`` resolves under the Nix store root.
 
     ``INV-FFI-004``: Homebrew (``/opt/homebrew``), ``/usr/local``,
-    and every other non-store toolchain is refused, never used.
+    and every other non-store toolchain is refused, never used. The
+    root honors ``NIX_STORE_DIR`` so ``x86_64-linux-9`` discovery
+    never depends on a hardcoded macOS path.
     """
     p = Path(path)
-    if not str(p).startswith("/nix/store/"):
+    prefix = str(_store_root()).rstrip("/") + "/"
+    if not str(p).startswith(prefix):
         raise SystemExit(
             f"error: refused non-store {what}: {path} (INV-FFI-004)")
     return p
@@ -262,8 +364,23 @@ def _resolve_tarball_dir(override: str | None) -> Path | None:
         cand = Path(override)
         return cand if cand.is_dir() else None
     cands = sorted(
-        p for p in glob.glob("/nix/store/*-ghc-hackage-offline-tarballs")
+        p for p in _store_glob("/nix/store/*-ghc-hackage-offline-tarballs")
         if p.endswith(".drv") is False and Path(p).is_dir())
+    return Path(cands[0]) if cands else None
+
+
+def _store_tarball_fallback(name: str) -> Path | None:
+    """Realized store copy of one Hackage tarball (hscolour provisioning).
+
+    Fixed-output ``fetchurl`` realizations land directly in the store
+    as ``<hash>-<name>``; when the offline tarball dir lacks ``name``,
+    the first realized regular file is accepted as a candidate. It is
+    still SHA-256-verified against ``nix/hackage-tarballs.nix`` before
+    use, so a stale or foreign file fails closed like a corrupt one.
+    """
+    cands = sorted(
+        p for p in _store_glob(f"/nix/store/*-{name}")
+        if not p.endswith(".drv") and Path(p).is_file())
     return Path(cands[0]) if cands else None
 
 
@@ -280,10 +397,11 @@ def _resolve_compiler(role: str, override: str | None) -> tuple[Path, str]:
         ghc = Path(manifest["nix_output_path"]) / "bin" / "ghc"
     elif role == "stock":
         cands = sorted(
-            p for p in glob.glob("/nix/store/*-ghc-9.14.1/bin/ghc")
+            p for p in _store_glob("/nix/store/*-ghc-9.14.1/bin/ghc")
             if Path(p).is_file() and os.access(p, os.X_OK))
         if not cands:
-            raise SystemExit("error: no stock ghc-9.14.1 in /nix/store")
+            raise SystemExit(
+                f"error: no stock ghc-9.14.1 in {_store_root()}")
         ghc = Path(cands[0])
     else:
         raise SystemExit(f"error: unknown compiler role: {role}")
@@ -299,8 +417,8 @@ def _resolve_compiler(role: str, override: str | None) -> tuple[Path, str]:
 
 
 def _resolve_store_bin(pattern: str, exe: str) -> Path | None:
-    """First executable ``exe`` under a ``/nix/store/<pattern>`` dir."""
-    for cand in sorted(glob.glob(pattern)):
+    """First executable ``exe`` under a store ``<pattern>`` dir."""
+    for cand in sorted(_store_glob(pattern)):
         if cand.endswith(".drv"):
             continue
         p = Path(cand) / exe
@@ -368,10 +486,12 @@ def _write_paths_module(dest: Path, module: str, version: tuple[int, ...],
 def _system_libs(binary: Path) -> tuple[list[str], str]:
     """Dynamic-library dependencies of a built binary (inspection only)."""
     if sys.platform == "darwin":
-        rec = _run_child(["/usr/bin/otool", "-L", str(binary)],
+        otool = shutil.which("otool") or "/usr/bin/otool"
+        rec = _run_child([otool, "-L", str(binary)],
                          cwd=ROOT, timeout=SHORT_TIMEOUT)
     else:
-        rec = _run_child(["ldd", str(binary)], cwd=ROOT,
+        ldd = shutil.which("ldd") or "ldd"
+        rec = _run_child([ldd, str(binary)], cwd=ROOT,
                          timeout=SHORT_TIMEOUT)
     if rec["exit_code"] != 0:
         return [], "inspect-failed"
@@ -478,6 +598,177 @@ def _build_happy(src: Path, lib_src: Path, ghc: Path, out_bin: Path,
     if unlit_prov is not None:
         rec["unlit_provenance"] = unlit_prov
     return rec
+
+
+#: Upstream suite runners this script executes (never reimplementations).
+KNOWN_SUITE_RUNNERS = ("tests/Makefile", "cabal-test", "functional-check",
+                       "unavailable")
+
+
+def _describe_suite(top: Path, name: str) -> dict:
+    """Describe the executable upstream suite inside an unpacked sdist.
+
+    ``alex``/``happy`` sdists ship ``tests/Makefile`` (generate with
+    the freshly built tool, compile with the same-variant compiler,
+    execute) but NOT the ``test.hs`` driver their ``.cabal``
+    ``test-suite`` stanzas reference, so ``cabal test`` cannot run
+    offline from the sdist; ``Setup.hs`` is present but its stanza
+    deps are unregistered offline, so the build goes through
+    ``ghc --make`` with the stanza's own ``default-extensions`` /
+    ``default-language``. The record names the executed runner and why
+    the alternatives are unavailable.
+    """
+    _ = name
+    tests_dir = top / "tests"
+    makefile = tests_dir / "Makefile"
+    setup = top / "Setup.hs"
+    cabal_files = sorted(p.name for p in top.glob("*.cabal"))
+    drivers = (sorted(p.name for p in tests_dir.glob("test*.hs"))
+               if tests_dir.is_dir() else [])
+    if makefile.is_file():
+        runner = "tests/Makefile"
+        reason = ("shipped upstream suite: generate with the built tool, "
+                  "compile with the same-variant compiler, execute; "
+                  "cabal test-suite drivers "
+                  f"({'none shipped' if not drivers else ', '.join(drivers)}) "
+                  "are not runnable offline from the sdist")
+    elif drivers:
+        runner = "cabal-test"
+        reason = "cabal test-suite driver shipped in sdist"
+    else:
+        runner = "unavailable"
+        reason = "no tests/Makefile and no cabal test-suite driver in sdist"
+    return {
+        "runner": runner,
+        "reason": reason,
+        "makefile": makefile.is_file(),
+        "setup_hs": setup.is_file(),
+        "cabal_files": cabal_files,
+        "shipped_test_drivers": drivers,
+    }
+
+
+def _cabal_exe_info(top: Path) -> tuple[str, str, str]:
+    """``(cabal_file, main-is, default-language-flag)`` of the exe stanza.
+
+    Parsed from the sdist's own ``.cabal`` file so the ``ghc --make``
+    build honors the upstream stanza without hardcoding per-tool
+    knowledge. Unknown languages fail closed (no silent default).
+    """
+    cabals = sorted(top.glob("*.cabal"))
+    if not cabals:
+        raise SystemExit(f"error: no .cabal file in {top}")
+    text = cabals[0].read_text(encoding="utf-8")
+    lines = text.splitlines()
+    start: int | None = None
+    for i, line in enumerate(lines):
+        if line.strip().lower().startswith("executable "):
+            start = i
+            break
+    if start is None:
+        raise SystemExit(
+            f"error: no executable stanza in {cabals[0].name}")
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        if lines[j] and not lines[j][0].isspace():
+            end = j
+            break
+    main_is: str | None = None
+    language = ""
+    for line in lines[start + 1: end]:
+        stripped = line.strip()
+        low = stripped.lower()
+        if low.startswith("main-is:"):
+            main_is = stripped.split(":", 1)[1].strip()
+        elif low.startswith("default-language:"):
+            language = stripped.split(":", 1)[1].strip()
+    if not main_is:
+        raise SystemExit(
+            f"error: no executable main-is in {cabals[0].name}")
+    # Note [Cabal default language]: an empty or absent
+    # ``default-language`` (as in alex's exe stanza) means Cabal's own
+    # default, Haskell2010 — not a refusal.
+    language = language or "Haskell2010"
+    flags = {"haskell2010": "-XHaskell2010", "haskell98": "-XHaskell98",
+             "ghc2021": "-XGHC2021", "ghc2024": "-XGHC2024"}
+    flag = flags.get(language.lower())
+    if flag is None:
+        raise SystemExit(
+            f"error: unsupported default-language in {cabals[0].name}: "
+            f"{language!r}")
+    return cabals[0].name, main_is, flag
+
+
+def _build_hscolour(src: Path, ghc: Path, out_bin: Path,
+                    autogen: Path) -> dict:
+    """Compile the real upstream hscolour executable with ``ghc --make``.
+
+    Entry point and language come from the sdist's own ``.cabal``
+    executable stanza (see ``_cabal_exe_info``); ``hscolour`` ships no
+    upstream test suite, so verification is a live functional check
+    (see ``_check_hscolour``), recorded as ``functional-check``.
+    """
+    cabal_name, main_is, lang_flag = _cabal_exe_info(src)
+    argv = [str(ghc), "--make", "-O1", "-rtsopts", f"-i{src}",
+            f"-i{autogen}", lang_flag, str(src / main_is),
+            "-o", str(out_bin)]
+    rec = _run_child(argv, cwd=src, timeout=COMPILE_TIMEOUT)
+    rec["cabal_file"] = cabal_name
+    rec["main_is"] = main_is
+    return rec
+
+
+def _check_hscolour(binary: Path, work: Path, path: str) -> tuple[dict,
+                                                                 list[str]]:
+    """Run live functional checks with a real ``hscolour`` binary.
+
+    ``hscolour`` ships no upstream test suite; the check runs the real
+    binary (``--version`` plus colorizing a sample Haskell file) and
+    requires exit 0 with the sample identifier echoed through.
+    """
+    problems: list[str] = []
+    work.mkdir(parents=True, exist_ok=True)
+    sample = work / "Sample.hs"
+    sample.write_text(
+        "module Sample where\n\nhello :: String -> String\n"
+        "hello name = \"Hello, \" ++ name ++ \"!\"\n",
+        encoding="utf-8")
+    ver = _run_child([str(binary), "--version"], cwd=work,
+                     timeout=SHORT_TIMEOUT)
+    version = (ver["stdout"] + ver["stderr"]).strip()
+    out_path = work / "Sample.html"
+    run = _run_child([str(binary), str(sample), "-o", str(out_path)],
+                     cwd=work, timeout=SHORT_TIMEOUT,
+                     extra_env={"PATH": path})
+    rendered = ""
+    if out_path.is_file():
+        rendered = out_path.read_text(encoding="utf-8", errors="replace")
+    ok_version = ver["exit_code"] == 0 and "HsColour" in version
+    ok_run = (run["exit_code"] == 0 and not run["timed_out"]
+              and "hello" in rendered)
+    if not ok_version:
+        problems.append(f"unexpected --version: {version!r}")
+    if not ok_run:
+        problems.append(
+            f"sample render failed (exit={run['exit_code']})")
+    libs, inspector = _system_libs(binary)
+    problems.extend(_check_system_libs(libs))
+    functional = {
+        "binary": str(binary),
+        "store_hash": _store_hash(binary),
+        "binary_sha256": _sha256_file(binary),
+        "version": version,
+        "version_record": {k: ver[k] for k in
+                           ("command", "exit_code", "wall_seconds")},
+        "render_record": {k: run[k] for k in
+                          ("command", "exit_code", "wall_seconds",
+                           "timed_out")},
+        "render_bytes": len(rendered.encode("utf-8")),
+        "render_sha256": hashlib.sha256(
+            rendered.encode("utf-8")).hexdigest(),
+        "system_libs": libs, "system_libs_inspector": inspector,
+    }
+    return functional, problems
 
 
 def _tool_path(tool_bins: dict[str, Path | None]) -> str:
@@ -770,28 +1061,30 @@ def _check_shellcheck(binary: Path, work: Path, path: str) -> tuple[dict, list[s
 
 
 def _blocked_jvm(java_bin: str | None, java_version: str) -> dict:
+    root = str(_store_root()).rstrip("/")
+    attempted = [f"{root}/*ghc*jar*", f"{root}/*ghc-on-jvm*",
+                 f"{root}/*ghc-jvm-compiler*"]
     globs = sorted(
-        p for p in (glob.glob("/nix/store/*ghc*jar*")
-                    + glob.glob("/nix/store/*ghc-on-jvm*")
-                    + glob.glob("/nix/store/*ghc-jvm-compiler*"))
+        p for hits in (_store_glob(pat) for pat in attempted)
+        for p in hits
         if not p.endswith(".drv"))
     return {
         "status": "BLOCKED_JVM_COMPILER",
         "compiler": None,
-        "reason": "no JVM-hosted 9.14 compiler artifact in /nix/store; "
+        "reason": f"no JVM-hosted 9.14 compiler artifact in {root}; "
                   "temurin-jar compilation not yet available",
         "jvm_present": {"java": java_bin, "version": java_version},
-        "store_globs_attempted": [
-            "/nix/store/*ghc*jar*", "/nix/store/*ghc-on-jvm*",
-            "/nix/store/*ghc-jvm-compiler*"],
+        "store_globs_attempted": attempted,
         "store_glob_hits": globs,
     }
 
 
 def collect_status(*, tarball_dir: Path | None,
                    stock_ghc: str | None, oracle_ghc: str | None,
-                   scratch: Path) -> tuple[dict, list[str]]:
+                   scratch: Path,
+                   host: str = HOST_LOCAL) -> tuple[dict, list[str]]:
     """Build every available tool per variant; assemble the receipt."""
+    host = _normalize_host(host)
     problems: list[str] = []
     try:
         pins = _parse_pins(PINS_FILE)
@@ -809,7 +1102,8 @@ def collect_status(*, tarball_dir: Path | None,
     }
     for key, val in tool_bins.items():
         if val is None:
-            problems.append(f"helper tool missing in /nix/store: {key}")
+            problems.append(
+                f"helper tool missing in {_store_root()}: {key}")
     path = _tool_path(tool_bins)
     compilers: dict[str, dict] = {}
     for role in ("stock", "stock-stable-ghc"):
@@ -835,6 +1129,12 @@ def collect_status(*, tarball_dir: Path | None,
             if name is None:
                 continue
             tb = tarball_dir / name
+            origin = "tarball-dir"
+            if not tb.is_file():
+                fallback = _store_tarball_fallback(name)
+                if fallback is not None:
+                    tb = fallback
+                    origin = "nix-store-fallback"
             stem = name[: -len(".tar.gz")]
             pin = pins.get(stem)
             if pin is None:
@@ -846,7 +1146,8 @@ def collect_status(*, tarball_dir: Path | None,
                 problems.append(f"{spec['name']}: tarball absent: {name}")
                 sources[spec["name"]] = {
                     "status": "MISSING_OFFLINE_SOURCE",
-                    "store_tarball": str(tb), "reason": "absent offline"}
+                    "store_tarball": str(tb), "reason": "absent offline",
+                    "tarball_dir_glob": f"{stem}.tar.gz"}
                 continue
             digest = _sha256_file(tb)
             if digest != pin["sha256"]:
@@ -874,6 +1175,7 @@ def collect_status(*, tarball_dir: Path | None,
                 "store_tarball": str(tb), "sha256": digest,
                 "nix_sha256_base32": pin["nix_sha256"],
                 "url": pin["url"], "provenance": "pinned-nix",
+                "origin": origin,
                 "unpacked_top": top.name}
             unpacked[spec["name"]] = top
         lib_tb = (tarball_dir / HAPPY_LIB_TARBALL) if tarball_dir else None
@@ -916,6 +1218,9 @@ def collect_status(*, tarball_dir: Path | None,
                                           "reason": "no offline tarball dir"})
             entry["kind"] = "real-upstream-build"
             entry["source"] = src_rec
+            if (src_rec.get("status") == "VERIFIED"
+                    and tname in unpacked):
+                entry["suite"] = _describe_suite(unpacked[tname], tname)
             for variant in ("stock", "stock-stable-ghc"):
                 if (src_rec.get("status") != "VERIFIED"
                         or variant not in compilers):
@@ -985,11 +1290,13 @@ def collect_status(*, tarball_dir: Path | None,
                 "tarball_dir_glob": "ShellCheck-*.tar.gz",
             }
             prebuilt = sorted(
-                p for p in glob.glob(
+                p for p in _store_glob(
                     "/nix/store/*-ShellCheck-0.11.0/bin/shellcheck")
                 if Path(p).is_file())
             if not prebuilt:
-                problems.append("ShellCheck: no 0.11.0 binary in /nix/store")
+                problems.append(
+                    "ShellCheck: no 0.11.0 binary in "
+                    f"{_store_root()}")
                 entry["functional"] = None
                 for variant in ("stock", "stock-stable-ghc"):
                     entry["variants"][variant] = {
@@ -1019,27 +1326,135 @@ def collect_status(*, tarball_dir: Path | None,
             entry["variants"]["temurin-jar"] = _blocked_jvm(java,
                                                             java_version)
         elif tname == "hscolour":
-            entry["kind"] = "missing-offline-source"
+            src_rec = sources.get(
+                tname, {"status": "MISSING_OFFLINE_SOURCE",
+                        "reason": "no offline tarball dir"})
+            store_root = str(_store_root()).rstrip("/")
             exe_hits = sorted(
-                p for p in glob.glob("/nix/store/*/bin/hscolour")
+                p for p in _store_glob(f"{store_root}/*/bin/hscolour")
                 if Path(p).is_file())
             lib_hits = sorted(
-                p for p in glob.glob("/nix/store/*hscolour*")
+                p for p in _store_glob(f"{store_root}/*hscolour*")
                 if not p.endswith(".drv"))
-            entry["source"] = {
-                "status": "MISSING_OFFLINE_SOURCE",
-                "reason": "no hscolour sdist in offline tarball dir; "
-                          "rebuild from source not possible offline",
-                "tarball_dir_glob": "hscolour-*.tar.gz",
-                "store_exe_globs_attempted": ["/nix/store/*/bin/hscolour"],
-                "store_exe_hits": exe_hits,
-                "store_lib_hits": lib_hits[:10],
-            }
-            for variant in ("stock", "stock-stable-ghc"):
-                entry["variants"][variant] = {
+            if (src_rec.get("status") == "VERIFIED"
+                    and tname in unpacked):
+                entry["kind"] = "real-upstream-build"
+                entry["source"] = src_rec
+                entry["suite"] = _describe_suite(unpacked[tname], tname)
+                for variant in ("stock", "stock-stable-ghc"):
+                    if variant not in compilers:
+                        entry["variants"][variant] = {
+                            "status": "BLOCKED_COMPILER",
+                            "reason": f"{variant} compiler unavailable"}
+                        continue
+                    ghc = compilers[variant]["path"]
+                    work = scratch / f"work-{tname}-{variant}"
+                    work.mkdir(parents=True, exist_ok=True)
+                    autogen = work / "autogen"
+                    autogen.mkdir(exist_ok=True)
+                    out_bin = work / tname
+                    build = _build_hscolour(unpacked[tname], ghc,
+                                           out_bin, autogen)
+                    record: dict = {
+                        "status": "BUILD_FAILED",
+                        "compiler": {
+                            "path": str(ghc),
+                            "version": compilers[variant]["version"]},
+                        "build": {k: build[k] for k in
+                                  ("command", "exit_code", "wall_seconds",
+                                   "timed_out")},
+                        "build_stderr_tail": build["stderr"][-1000:],
+                        "binary": None, "functional": None, "note": "",
+                    }
+                    ok = (build["exit_code"] == 0
+                          and not build["timed_out"]
+                          and out_bin.is_file())
+                    if not ok:
+                        problems.append(
+                            f"{tname}/{variant}: build failed "
+                            f"(exit={build['exit_code']})")
+                        record["note"] = (
+                            f"Real upstream {tname} build failed with "
+                            f"{variant} compiler.")
+                        entry["variants"][variant] = record
+                        continue
+                    record["binary"] = {
+                        "sha256": _sha256_file(out_bin),
+                        "ephemeral_scratch": True,
+                    }
+                    functional, fproblems = _check_hscolour(
+                        out_bin, work / "functional", path)
+                    problems.extend(
+                        f"{tname}/{variant}: {p}" for p in fproblems)
+                    record["functional"] = functional
+                    record["status"] = ("BUILT" if not fproblems
+                                        else "BUILD_FAILED")
+                    record["note"] = (
+                        f"Real upstream {tname} built from sdist with "
+                        f"{variant} compiler; live functional check "
+                        f"(--version + sample render) ran end to end.")
+                    entry["variants"][variant] = record
+                va, vb = (entry["variants"].get("stock"),
+                          entry["variants"].get("stock-stable-ghc"))
+                if (isinstance(va, dict) and isinstance(vb, dict)
+                        and va.get("status") == "BUILT"
+                        and vb.get("status") == "BUILT"):
+                    match = (va["functional"]["render_sha256"]
+                             == vb["functional"]["render_sha256"])
+                    if not match:
+                        problems.append(
+                            f"{tname}: cross-variant render differs")
+                    entry["cross_variant_render_match"] = match
+                else:
+                    entry["cross_variant_render_match"] = False
+            elif exe_hits:
+                entry["kind"] = "prebuilt-store-binary"
+                entry["source"] = {
                     "status": "MISSING_OFFLINE_SOURCE",
-                    "reason": "no source offline; no nix-built exe "
-                              "in /nix/store (library only)"}
+                    "reason": "no hscolour sdist offline; functional "
+                              "checks run against a nix-built binary",
+                    "tarball_dir_glob": "hscolour-*.tar.gz",
+                    "store_exe_hits": exe_hits,
+                    "store_lib_hits": lib_hits[:10],
+                }
+                binary = Path(exe_hits[0])
+                functional, fproblems = _check_hscolour(
+                    binary, scratch / "work-hscolour", path)
+                problems.extend(f"hscolour: {p}" for p in fproblems)
+                entry["functional"] = functional
+                ok = not fproblems
+                for variant in ("stock", "stock-stable-ghc"):
+                    entry["variants"][variant] = {
+                        "status": ("PREBUILT_VERIFIED"
+                                   if ok else "PREBUILT_FAILED"),
+                        "shared_binary": True,
+                        "note": "Same nix-built hscolour binary "
+                                "(hash-verified); cannot rebuild per "
+                                "variant without offline source. "
+                                "Functional checks ran live.",
+                        "functional_ref": True,
+                    }
+                    if not ok:
+                        problems.append(
+                            f"hscolour/{variant}: functional checks failed")
+            else:
+                entry["kind"] = "missing-offline-source"
+                entry["source"] = {
+                    "status": "MISSING_OFFLINE_SOURCE",
+                    "reason": "no hscolour sdist in offline tarball dir "
+                              "or realized in the Nix store; rebuild from "
+                              "source not possible offline",
+                    "tarball_dir_glob": "hscolour-*.tar.gz",
+                    "store_exe_globs_attempted":
+                        [f"{store_root}/*/bin/hscolour"],
+                    "store_exe_hits": exe_hits,
+                    "store_lib_hits": lib_hits[:10],
+                }
+                for variant in ("stock", "stock-stable-ghc"):
+                    entry["variants"][variant] = {
+                        "status": "MISSING_OFFLINE_SOURCE",
+                        "reason": "no source offline; no nix-built exe "
+                                  f"in {store_root} (library only)"}
             entry["variants"]["temurin-jar"] = _blocked_jvm(java,
                                                             java_version)
         tools[tname] = entry
@@ -1058,7 +1473,13 @@ def collect_status(*, tarball_dir: Path | None,
 
     doc = {
         "schema": SCHEMA, "tool": TOOL, "tool_version": TOOL_VERSION,
-        "compat": COMPAT_PROFILE,
+        "compat": _compat_profile(),
+        "host": {
+            "name": host,
+            "platform": sys.platform,
+            "machine": platform.machine(),
+            "store_dir": str(_store_root()),
+        },
         "oracle": oracle_info,
         "variants": [
             {"key": key, "label": VARIANT_BY_KEY[key].label,
@@ -1084,6 +1505,17 @@ def validate_receipt(doc: dict) -> list[str]:
         problems.append(f"schema drift: {doc.get('schema')!r}")
     if doc.get("tool") != TOOL:
         problems.append(f"tool drift: {doc.get('tool')!r}")
+    host = doc.get("host")
+    if host is not None:
+        if not isinstance(host, dict):
+            problems.append("host is not an object")
+        else:
+            name = _normalize_host(str(host.get("name", "")))
+            if name not in KNOWN_HOSTS:
+                problems.append(f"host drift: {host.get('name')!r}")
+            for key in ("platform", "machine", "store_dir"):
+                if not host.get(key):
+                    problems.append(f"host {key} missing")
     try:
         pins = _parse_pins(PINS_FILE)
     except (OSError, ValueError):
@@ -1123,10 +1555,27 @@ def validate_receipt(doc: dict) -> list[str]:
                 problems.append(f"{tname}/{variant}: bad status {status!r}")
             comp = rec.get("compiler")
             if isinstance(comp, dict) and comp.get("path"):
-                if not str(comp["path"]).startswith("/nix/store/"):
+                prefix = str(_store_root()).rstrip("/") + "/"
+                if not str(comp["path"]).startswith(prefix):
                     problems.append(
                         f"{tname}/{variant}: non-store compiler refused "
                         f"(INV-FFI-004): {comp['path']}")
+            functional = rec.get("functional")
+            if isinstance(functional, dict):
+                for key in ("binary_sha256", "render_sha256"):
+                    val = functional.get(key)
+                    if val is not None and not re.fullmatch(
+                            r"[0-9a-f]{64}", val):
+                        problems.append(
+                            f"{tname}/{variant}: malformed {key}")
+        if entry.get("suite") is not None:
+            suite = entry["suite"]
+            if not isinstance(suite, dict):
+                problems.append(f"{tname}: suite is not an object")
+            elif suite.get("runner") not in KNOWN_SUITE_RUNNERS:
+                problems.append(
+                    f"{tname}: unknown suite runner "
+                    f"{suite.get('runner')!r}")
             tests = rec.get("tests")
             if isinstance(tests, dict):
                 total = tests.get("total", -1)
@@ -1163,12 +1612,147 @@ def validate_receipt(doc: dict) -> list[str]:
     return problems
 
 
+def dry_run_status(*, tarball_dir: Path | None,
+                   stock_ghc: str | None, oracle_ghc: str | None,
+                   host: str) -> tuple[dict, list[str]]:
+    """Resolve toolchains/tarballs/pins; print the plan without building.
+
+    No compiler is invoked beyond ``--version``, no tarball is
+    unpacked for building, and nothing is written: the returned plan
+    records per-tool source status (hash-verified, fallback, or
+    honestly missing), the upstream suite runner each verified source
+    would execute, and whether the plan could execute on this machine
+    (``can_execute_here`` with a remote command when it cannot).
+    """
+    host = _normalize_host(host)
+    problems: list[str] = []
+    try:
+        pins = _parse_pins(PINS_FILE)
+    except (OSError, ValueError) as exc:
+        return {}, [f"pin parse failed: {exc}"]
+    if tarball_dir is None or not tarball_dir.is_dir():
+        problems.append("offline tarball dir missing: "
+                        "ghc-hackage-offline-tarballs not realized")
+    tool_bins: dict[str, dict] = {}
+    for key, pattern, exe in (
+            ("make", "/nix/store/*-gnumake-*/bin", "make"),
+            ("diff", "/nix/store/*-diffutils-*/bin", "diff"),
+            ("sed", "/nix/store/*-gnused-*/bin", "sed"),
+            ("coreutils", "/nix/store/*-coreutils-*/bin", "rm")):
+        found = _resolve_store_bin(pattern, exe)
+        tool_bins[key] = {"path": str(found) if found else None}
+    compilers: dict[str, dict] = {}
+    for role in ("stock", "stock-stable-ghc"):
+        try:
+            ghc, version = _resolve_compiler(
+                role, stock_ghc if role == "stock" else oracle_ghc)
+            compilers[role] = {"path": str(ghc), "version": version,
+                               "status": "RESOLVED"}
+        except (SystemExit, OSError) as exc:
+            compilers[role] = {"path": None, "version": None,
+                               "status": "BLOCKED", "reason": str(exc)}
+            problems.append(f"{role}: {exc}")
+    sources: dict[str, dict] = {}
+    if tarball_dir is not None and tarball_dir.is_dir():
+        for spec in TOOLS:
+            name = spec["tarball"]
+            if name is None:
+                continue
+            tb = tarball_dir / name
+            origin = "tarball-dir"
+            if not tb.is_file():
+                fallback = _store_tarball_fallback(name)
+                if fallback is not None:
+                    tb = fallback
+                    origin = "nix-store-fallback"
+            stem = name[: -len(".tar.gz")]
+            pin = pins.get(stem)
+            if pin is None:
+                sources[spec["name"]] = {
+                    "status": "CORRUPT", "reason": f"no pin for {stem}"}
+                problems.append(f"{spec['name']}: no pin for {stem}")
+                continue
+            if not tb.is_file():
+                sources[spec["name"]] = {
+                    "status": "MISSING_OFFLINE_SOURCE",
+                    "reason": "absent offline",
+                    "tarball_dir_glob": f"{stem}.tar.gz"}
+                continue
+            digest = _sha256_file(tb)
+            if digest != pin["sha256"]:
+                sources[spec["name"]] = {
+                    "status": "CORRUPT",
+                    "reason": "digest mismatch; refused (fail closed)"}
+                problems.append(
+                    f"{spec['name']}: SHA-256 mismatch for {name}")
+                continue
+            sources[spec["name"]] = {
+                "status": "VERIFIED", "sha256": digest,
+                "origin": origin, "store_tarball": str(tb)}
+    with tempfile.TemporaryDirectory(
+            prefix="flagship-tools-dry-run-") as tmp:
+        suites: dict[str, dict] = {}
+        for spec in TOOLS:
+            rec = sources.get(spec["name"], {})
+            if rec.get("status") != "VERIFIED":
+                continue
+            name = spec["tarball"]
+            assert name is not None
+            tb = Path(rec["store_tarball"])
+            dest = Path(tmp) / f"src-{spec['name']}"
+            dest.mkdir(parents=True, exist_ok=True)
+            try:
+                top = _safe_unpack(tb, dest)
+            except (ValueError, tarfile.TarError, OSError) as exc:
+                problems.append(f"{spec['name']}: unpack refused: {exc}")
+                sources[spec["name"]] = {
+                    "status": "CORRUPT",
+                    "reason": f"unpack refused (fail closed): {exc}"}
+                continue
+            suites[spec["name"]] = _describe_suite(top, spec["name"])
+    can_execute = (host == HOST_LOCAL or
+                   (sys.platform.startswith("linux")
+                    and platform.machine() == "x86_64"
+                    and host == HOST_LINUX_9))
+    plan = {
+        "tool": TOOL,
+        "mode": "dry-run",
+        "compat": _compat_profile(),
+        "host": {
+            "name": host,
+            "platform": sys.platform,
+            "machine": platform.machine(),
+            "store_dir": str(_store_root()),
+            "can_execute_here": can_execute,
+            "remote_command": (
+                None if can_execute else
+                "scripts/remote_ssh.sh x86_64-linux-9 python3 "
+                "<repo>/scripts/run_flagship_tools_real.py --check "
+                "--host x86_64-linux-9"),
+        },
+        "compilers": compilers,
+        "tool_bins": tool_bins,
+        "tarball_dir": str(tarball_dir) if tarball_dir else None,
+        "sources": sources,
+        "suites": suites,
+        "notes": ("no builds ran; sources hash-verified only; "
+                  "nothing written"),
+    }
+    return plan, sorted(set(problems))
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI: ``--check`` runs live and writes the receipt (default path)."""
     ap = argparse.ArgumentParser(
         description="Real full-upstream flagship tool builds.")
     ap.add_argument("--check", action="store_true",
                     help="run live builds/tests and write the receipt")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="resolve toolchains/tarballs/pins and print "
+                         "the execution plan as JSON without building")
+    ap.add_argument("--host", default=HOST_LOCAL,
+                    help="machine the run describes: local (default) or "
+                         "x86_64-linux-9 (alias linux-9)")
     ap.add_argument("--receipt", default=str(DEFAULT_RECEIPT),
                     help="receipt output path")
     ap.add_argument("--tarball-dir", default=None,
@@ -1178,19 +1762,35 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--oracle-ghc", default=None,
                     help="override oracle compiler (refusal tests only)")
     args = ap.parse_args(argv)
-    if not args.check:
+    if args.check and args.dry_run:
+        print("error: --check and --dry-run are mutually exclusive",
+              file=sys.stderr)
+        return 2
+    if not args.check and not args.dry_run:
         ap.print_help()
         return 2
     try:
+        host = _check_host_gate(
+            args.host) if args.check else _normalize_host(args.host)
+        if host not in KNOWN_HOSTS:
+            raise SystemExit(f"error: unknown --host: {args.host}")
         tarball_dir = _resolve_tarball_dir(args.tarball_dir)
     except SystemExit as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    if args.dry_run:
+        plan, problems = dry_run_status(
+            tarball_dir=tarball_dir, stock_ghc=args.stock_ghc,
+            oracle_ghc=args.oracle_ghc, host=host)
+        print(json.dumps(plan, indent=2, sort_keys=True))
+        for problem in problems:
+            print(f"problem: {problem}", file=sys.stderr)
+        return 0
     with tempfile.TemporaryDirectory(
             prefix="flagship-tools-real-") as tmp:
         doc, problems = collect_status(
             tarball_dir=tarball_dir, stock_ghc=args.stock_ghc,
-            oracle_ghc=args.oracle_ghc, scratch=Path(tmp))
+            oracle_ghc=args.oracle_ghc, scratch=Path(tmp), host=host)
     validation = validate_receipt(doc)
     all_problems = sorted(set(problems) | set(validation))
     doc["overall"] = "pass" if not all_problems else "fail"

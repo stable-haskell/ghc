@@ -67,6 +67,17 @@
     url = "https://hackage.haskell.org/package/happy-lib-2.1.7/happy-lib-2.1.7.tar.gz";
     sha256 = "0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn";
   };
+  # Strategic Pivot Item 4 (w254-08): offline hscolour provisioning.
+  # Hash corroborated two independent ways from the nixpkgs fixed-output
+  # derivation for hscolour-1.25 (``mirror://hackage/hscolour-1.25.tar.gz``):
+  # the derivation ``__json`` hash field AND the ATerm output-hash tuple
+  # both name ``0z679khnmb6as1zcdb44n9qjk7in32jpm4ldscpqg7jrapd31kjl``,
+  # which decodes (nix base32, LSB-first) to sha256
+  # ``54ce30da55599e872fd38d927aa518369e2971b284acc67ed0caac6ae14cc77c``.
+  "hscolour-1.25" = fetchurl {
+    url = "https://hackage.haskell.org/package/hscolour-1.25/hscolour-1.25.tar.gz";
+    sha256 = "0z679khnmb6as1zcdb44n9qjk7in32jpm4ldscpqg7jrapd31kjl";
+  };
   "haskeline-0.8.3.0" = fetchurl {
     url = "https://hackage.haskell.org/package/haskeline-0.8.3.0/haskeline-0.8.3.0.tar.gz";
     sha256 = "119mcjmmxg18qvj8mbyn4dw0ashh3ypgbgy16ngn8pzxyj0x4mwi";
