@@ -690,7 +690,13 @@ mapExp f   (CmmUnsafeForeignCall tgt fs as)      = CmmUnsafeForeignCall (mapFore
 mapExp _ l@(CmmBranch _)                         = l
 mapExp f   (CmmCondBranch e ti fi l)             = CmmCondBranch (f e) ti fi l
 mapExp f   (CmmSwitch e ids)                     = CmmSwitch (f e) ids
+#if defined(__MHS__)
+-- Rebuilding CmmCall positionally: a record update on this GADT
+-- constructor makes MicroHs equate the Open and Closed indices.
+mapExp f   (CmmCall tgt k regs out res upd)      = CmmCall (f tgt) k regs out res upd
+#else
 mapExp f   n@CmmCall {cml_target=tgt}            = n{cml_target = f tgt}
+#endif
 mapExp f   (CmmForeignCall tgt fs as succ ret_args updfr intrbl) = CmmForeignCall (mapForeignTarget f tgt) fs (map f as) succ ret_args updfr intrbl
 
 mapExpDeep :: (CmmExpr -> CmmExpr) -> CmmNode e x -> CmmNode e x
