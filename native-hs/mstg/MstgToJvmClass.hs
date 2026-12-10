@@ -5095,14 +5095,20 @@ cAlgChain slot join alts st = do
     assemble _ [] s = Right ([], s)
     assemble uni ((_, info, armType, armOps) : rest) s = do
       let (next, s0) = freshLabel "conNext" s
-      (tailOps, s1) <- assemble uni rest s0
+          (lok, s0') = freshLabel "conWrapOk" s0
+      (tailOps, s1) <- assemble uni rest s0'
       let checkOps
             | ciUnboxed info = case ciArity info of
                 0 -> [OLoadRef slot, OIfNonNull next]
                 _ -> []
-            | otherwise = case ciClass info of
-                Nothing -> [OLoadRef slot, OIfNonNull next]
-                Just cls -> [OLoadRef slot, OInstanceOf cls, OIfEq next, OLoadRef slot, OCheckCast cls]
+            | otherwise = case (ciClass info, wrapperCarrier info) of
+                (Just cls, Just (wrapCls, _, _)) ->
+                  [ OLoadRef slot, OInstanceOf cls, OIfNe lok
+                  , OLoadRef slot, OInstanceOf wrapCls, OIfEq next
+                  , OLabel lok, OLoadRef slot ]
+                (Just cls, Nothing) ->
+                  [OLoadRef slot, OInstanceOf cls, OIfEq next, OLoadRef slot, OCheckCast cls]
+                (Nothing, _) -> [OLoadRef slot, OIfNonNull next]
       Right (checkOps ++ armOps ++ coerceOps armType uni ++ [OGoto join, OLabel next] ++ tailOps, s1)
 
 -- | Scalar constructor case: dispatch over tycon tags.
@@ -5155,6 +5161,21 @@ cAlgTagCase tycon scrutOps slot alts st = do
 -- | Project an unboxed constructor carrier into field binders.
 cProjectUnboxed :: Int -> ConInfo -> [AstBinder] -> CState -> Either String ([Op], CState)
 cProjectUnboxed slot info binders st = cProjectCarrier (ciArity info) slot binders st
+
+-- | JDK wrapper carrier for a single-numeric-field boxed constructor
+-- (w271-s9b): @(wrapper class, unwrap method, descriptor)@. A boxed
+-- @Int@\/@Word@\/@Double@ scrutinee may arrive either as its data
+-- carrier (@Izh@) or as a plain @java.lang.Integer@\/@Long@\/
+-- @Double@ (bare-int producers box through @valueOf@ at a reference
+-- boundary, notably nested-case workers returning shared nullary
+-- tops), so constructor dispatch accepts either carrier and field
+-- extraction unwraps whichever arrived.
+wrapperCarrier :: ConInfo -> Maybe (String, String, String)
+wrapperCarrier info = case (ciClass info, ciFields info) of
+  (Just _, [VInt]) -> Just ("java/lang/Integer", "intValue", "()I")
+  (Just _, [VLong]) -> Just ("java/lang/Long", "longValue", "()J")
+  (Just _, [VDouble]) -> Just ("java/lang/Double", "doubleValue", "()D")
+  _ -> Nothing
 
 -- | Compile a let group: non-recursive groups keep the strict
 -- scalar-kernel behaviour (nullary closures evaluated once into a
@@ -5513,6 +5534,9 @@ cExtractFields
   :: Int -> ConInfo -> [AstBinder] -> CState -> Either String (CState, [Op])
 cExtractFields _slot info binders st
   | ciUnboxed info = bindDefaults binders st []
+  | (Just cls, Just (wrapCls, wrapMethod, wrapDesc), (binder : rest)) <-
+      (ciClass info, wrapperCarrier info, binders)
+  , [fieldType] <- ciFields info = extractWrapped cls wrapCls wrapMethod wrapDesc fieldType binder rest
   | otherwise = case ciClass info of
       Nothing -> bindDefaults binders st []
       -- The caller leaves the checked object on the stack: consume it
@@ -5521,6 +5545,30 @@ cExtractFields _slot info binders st
       Just cls -> go cls 0 binders st []
   where
     fields = ciFields info
+    -- Single numeric field arriving as either carrier (see
+    -- 'wrapperCarrier'): unwrap a JDK wrapper directly, otherwise
+    -- read the data-carrier field. Stack-neutral like 'go': the
+    -- checked object is consumed into a temp and dropped there.
+    extractWrapped cls wrapCls wrapMethod wrapDesc fieldType binder rest = do
+      let want = binderWant binder
+      (fieldSlot, s1) <- allocLocal binder want st
+      let (tmp, s2) = freshTemp VRef s1
+          (lf, s3) = freshLabel "wrapField" s2
+          (ld, s4) = freshLabel "wrapDone" s3
+          -- Park the checked object in a temp so both carriers join
+          -- at 'ld' with the same single-element stack (the field
+          -- value): a two-element merge frame is mis-recorded by
+          -- the emitter's frame walk (observed reversed at 'ld').
+          fieldOps = [ OStoreRef tmp
+                     , OLoadRef tmp, OInstanceOf wrapCls, OIfEq lf
+                     , OLoadRef tmp, OCheckCast wrapCls
+                     , OInvokeVirtual wrapCls wrapMethod wrapDesc, OGoto ld
+                     , OLabel lf, OLoadRef tmp, OCheckCast cls
+                     , OGetField cls "f0" (fieldDesc fieldType)
+                     , OLabel ld ]
+                ++ coerceOps fieldType want ++ [storeTyped fieldSlot want]
+      (s5, tailOps) <- bindDefaults rest s4 []
+      Right (s5, fieldOps ++ tailOps)
     binderWant binder = case binderReps binder of
       (rep : _) -> repType rep
       [] -> VRef

@@ -158,6 +158,7 @@ import MstgAst
   , MstgExpr (..)
   , MstgIdent (..)
   , MstgItem (..)
+  , MstgLit (..)
   , MstgModule (..)
   , MstgRep (..)
   , MstgRhs (..)
@@ -950,9 +951,52 @@ unboxIntCaseScrutinees mm = mm {mstgItems = map goItem (mstgItems mm)}
       ]
     isIntTop (MClosure _ _ _ [] _ (Just [rep]) _) = isIntSpelling (repSpelling rep)
     isIntTop _ = False
+    -- Bare-integer tops of any arity (w271-s9b): a top closure whose
+    -- every result path is a bare integer once the nullary int tops
+    -- above are unboxed (nested StgCase alternatives returning shared
+    -- nullary tops are the motivating shape). Fixed point seeded by
+    -- 'intTops'; such tops are retyped to a bare @int@ result and
+    -- their @I#@-scrutinizing cases revealed as primitive below.
+    topBodies =
+      [ (binderIdent binder, body)
+      | item <- mstgItems mm
+      , MBindGroup _ binds <- [item]
+      , MstgBind binder (MClosure _ _ _ _ body _ _) <- binds
+      ]
+    bareTops = closeBare (length topBodies + 1) intTops
+    closeBare 0 s = s
+    closeBare n s =
+      let s' = foldr addBare s topBodies
+       in if Set.size s' == Set.size s then s else closeBare (n - 1) s'
+    addBare (ident, body) acc
+      | bareExpr acc body = Set.insert ident acc
+      | otherwise = acc
+    bareExpr s = \case
+      MLit (NumberLit rep _) -> isIntSpelling rep
+      MVar ident -> ident `Set.member` s
+      MApp fun _ -> fun `Set.member` s
+      MDirectCall fun _ _ -> fun `Set.member` s
+      MPureRecCall fun _ _ _ -> fun `Set.member` s
+      MCase _ _ _ alts -> not (null alts) && all (\(MstgAlt _ _ body) -> bareExpr s body) alts
+      MLet _ _ body -> bareExpr s body
+      MLetNoEscape _ _ body -> bareExpr s body
+      MTick _ body -> bareExpr s body
+      MChargeBytes _ body -> bareExpr s body
+      MSpeculativeEval _ fast slow -> bareExpr s fast && bareExpr s slow
+      MOp _ _ reps _ -> case reps of
+        [rep] -> isIntSpelling (repSpelling rep)
+        _ -> False
+      _ -> False
     goItem (MBindGroup rec binds) = MBindGroup rec (map goBind binds)
     goItem item = item
-    goBind (MstgBind binder rhs) = MstgBind binder (goRhs rhs)
+    goBind (MstgBind binder rhs) = MstgBind binder' (goRhs rhs')
+      where
+        (binder', rhs')
+          | binderIdent binder `Set.member` bareTops = retypeBare binder rhs
+          | otherwise = (binder, rhs)
+    retypeBare b (MClosure uu cc free args body _ dd) =
+      (b {binderReps = [MstgRep "int"]}, MClosure uu cc free args body (Just [MstgRep "int"]) dd)
+    retypeBare b rhs = (b, rhs)
     goRhs (MClosure uu cc free args body ty dd) =
       MClosure uu cc free args (goExpr body) ty dd
     goRhs (MThunk body) = MThunk (goExpr body)
@@ -983,8 +1027,8 @@ unboxIntCaseScrutinees mm = mm {mstgItems = map goItem (mstgItems mm)}
     singleRep binder = case binderReps binder of
       [rep] -> repSpelling rep
       _ -> ""
-    isIntTopCall (MApp fun _) = fun `Set.member` intTops
-    isIntTopCall (MVar fun) = fun `Set.member` intTops
+    isIntTopCall (MApp fun _) = fun `Set.member` bareTops
+    isIntTopCall (MVar fun) = fun `Set.member` bareTops
     isIntTopCall _ = False
     enterTop (MVar fun) = MApp fun []
     enterTop scrut = scrut
@@ -1001,7 +1045,12 @@ mergeForLink doLint entry mms = do
   merged <- mergeMstgModules mms
   let normalized = callNullaryTops (normalizeAltOrder merged)
       unboxed = unboxIntEntry entry normalized
-      linked = totalizeCaseDefaults (unboxIntCaseScrutinees (unboxNullaryIntTops unboxed))
+      -- Reveal bare-int scrutinees (w271-s9b), then unbox the entry
+      -- again: a single-call entry scrutinizing a bare-int worker
+      -- only becomes a bare-integer producer after the reveal, and
+      -- 'unboxIntEntry' is a no-op on entries already unboxed.
+      revealed = unboxIntCaseScrutinees (unboxNullaryIntTops unboxed)
+      linked = totalizeCaseDefaults (unboxIntEntry entry revealed)
   pruned <- pruneDeadFromEntry entry linked
   _ <- checkUniqueTopNames pruned
   if doLint
