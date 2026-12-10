@@ -7,6 +7,7 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.NotDirectoryException;
 import java.nio.file.OpenOption;
@@ -194,6 +195,8 @@ public final class WithFileIoOps {
   public static final int EPIPE = 32;
   /** Illegal seek (29 on Linux and Darwin). */
   public static final int ESPIPE = 29;
+  /** Resource busy: GHC {@code ResourceBusy} ("file is locked"). */
+  public static final int EBUSY = 16;
 
   /** One open handle: the channel plus its declared mode bits. */
   public static final class Handle implements AutoCloseable {
@@ -247,14 +250,120 @@ public final class WithFileIoOps {
   private static final ConcurrentHashMap<Integer, Entry> HANDLES = new ConcurrentHashMap<>();
   private static final AtomicInteger NEXT_ID = new AtomicInteger(1);
 
+  /*
+   * Note [WithFile GHC locking and duplication]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * GHC's mkFD locks every regular file: exclusive for any mode but
+   * ReadMode, shared for ReadMode ({@code lockFile}); a conflicting open
+   * fails {@code ResourceBusy} ("file is locked") before any truncation
+   * (openFile005/007). The lock is therefore taken before the channel
+   * opens and released by close (release first, #7646 discipline).
+   * Keys are real paths so spellings of one inode share one lock.
+   * duplicateTo mirrors dup2: the target adopts the source's entry
+   * state and a refcounted hold (never a fresh conflicting lock), and
+   * closing the source afterwards leaves the target usable.
+   */
+
+  private static final Object LOCK_MUTEX = new Object();
+  private static final ConcurrentHashMap<Object, int[]> FILE_LOCKS = new ConcurrentHashMap<>();
+
+  private static Object lockKeyFor(String clean) {
+    try {
+      Path abs = Path.of(clean).toAbsolutePath().normalize();
+      try {
+        return abs.toRealPath().toString();
+      } catch (IOException | RuntimeException e) {
+        Path parent = abs.getParent();
+        if (parent == null) {
+          return abs.toString();
+        }
+        try {
+          return parent.toRealPath().resolve(abs.getFileName()).toString();
+        } catch (IOException | RuntimeException e2) {
+          return abs.toString();
+        }
+      }
+    } catch (RuntimeException e) {
+      return clean;
+    }
+  }
+
+  /** Caller holds LOCK_MUTEX. Returns false on a GHC locking conflict. */
+  private static boolean tryLockLocked(Object key, boolean forWriting) {
+    int[] counts = FILE_LOCKS.get(key);
+    int readers = counts == null ? 0 : counts[0];
+    int writers = counts == null ? 0 : counts[1];
+    if (forWriting ? (readers + writers > 0) : (writers > 0)) {
+      return false;
+    }
+    if (counts == null) {
+      counts = new int[2];
+      FILE_LOCKS.put(key, counts);
+    }
+    counts[forWriting ? 1 : 0]++;
+    return true;
+  }
+
+  /** Caller holds LOCK_MUTEX. Unconditional refcount (duplicateTo). */
+  private static void addLockRefLocked(Object key, boolean forWriting) {
+    int[] counts = FILE_LOCKS.get(key);
+    if (counts == null) {
+      counts = new int[2];
+      FILE_LOCKS.put(key, counts);
+    }
+    counts[forWriting ? 1 : 0]++;
+  }
+
+  /** Caller holds LOCK_MUTEX. */
+  private static void releaseLockKeyLocked(Object key, boolean forWriting) {
+    int[] counts = FILE_LOCKS.get(key);
+    if (counts == null) {
+      return;
+    }
+    int idx = forWriting ? 1 : 0;
+    if (counts[idx] > 0) {
+      counts[idx]--;
+    }
+    if (counts[0] == 0 && counts[1] == 0) {
+      FILE_LOCKS.remove(key, counts);
+    }
+  }
+
+  /** Caller holds LOCK_MUTEX. */
+  private static void releaseLockLocked(Entry entry) {
+    if (!entry.lockHeld || entry.lockKey == null) {
+      return;
+    }
+    entry.lockHeld = false;
+    releaseLockKeyLocked(entry.lockKey, entry.lockForWriting);
+  }
+
+  private static void releaseLock(Entry entry) {
+    synchronized (LOCK_MUTEX) {
+      releaseLockLocked(entry);
+    }
+  }
+
+  private static void releaseLockKey(Object key, boolean forWriting) {
+    synchronized (LOCK_MUTEX) {
+      releaseLockKeyLocked(key, forWriting);
+    }
+  }
+
   private static final class Entry {
-    final FileChannel channel;
-    final String path;
-    final Mode mode;
-    final boolean binary;
+    // Volatile (not final) so duplicateTo can re-point a target entry at
+    // the source's open description, mirroring dup2 (see the method).
+    volatile FileChannel channel;
+    volatile String path;
+    volatile Mode mode;
+    volatile boolean binary;
     volatile boolean blocking;
     volatile BufferMode buffering;
+    volatile long bufferChunkSize;
     volatile boolean closed;
+    Object lockKey;
+    boolean lockForWriting;
+    boolean lockHeld;
     // One-byte peek from isEof on a non-seekable channel (see Note
     // [WithFile isEof on non-seekable channels]); drained first by readAll.
     byte peeked;
@@ -323,25 +432,57 @@ public final class WithFileIoOps {
     if (id <= 0) {
       throw new IoError("openFile", clean, EINVAL, "handle table exhausted", null);
     }
+    // GHC mkFD refuses directories before locking (openFile003: the
+    // ReadMode spelling keeps mkFD's lowercase detail, the others ride
+    // the open syscall's EISDIR). Lock next, before any truncation
+    // (openFile007), so a refused open never touches the file.
+    Path target = Path.of(clean);
+    boolean isDir;
+    try {
+      isDir = Files.isDirectory(target);
+    } catch (RuntimeException e) {
+      isDir = false;
+    }
+    if (isDir) {
+      throw new IoError("openFile", clean, EISDIR,
+          mode == Mode.READ ? "is a directory" : "Is a directory", null);
+    }
+    Object lockKey = lockKeyFor(clean);
+    boolean forWriting = mode != Mode.READ;
+    synchronized (LOCK_MUTEX) {
+      if (!tryLockLocked(lockKey, forWriting)) {
+        throw new IoError("openFile", clean, EBUSY, "file is locked", null);
+      }
+    }
     FileChannel channel;
     try {
-      channel = FileChannel.open(Path.of(clean), openOptions(mode));
+      channel = FileChannel.open(target, openOptions(mode));
     } catch (IoError e) {
+      releaseLockKey(lockKey, forWriting);
       throw e;
     } catch (NoSuchFileException e) {
+      releaseLockKey(lockKey, forWriting);
       throw new IoError("openFile", clean, ENOENT, "does not exist", e);
     } catch (AccessDeniedException e) {
+      releaseLockKey(lockKey, forWriting);
       throw new IoError("openFile", clean, EACCES, "permission denied", e);
     } catch (FileAlreadyExistsException e) {
+      releaseLockKey(lockKey, forWriting);
       throw new IoError("openFile", clean, EEXIST, "file already exists", e);
     } catch (NotDirectoryException e) {
+      releaseLockKey(lockKey, forWriting);
       throw new IoError("openFile", clean, ENOTDIR, "not a directory", e);
     } catch (IOException e) {
+      releaseLockKey(lockKey, forWriting);
       throw new IoError("openFile", clean, errnoFor(e), e.getMessage(), e);
     } catch (RuntimeException e) {
+      releaseLockKey(lockKey, forWriting);
       throw new IoError("openFile", clean, errnoFor(e), e.getMessage(), e);
     }
     Entry entry = new Entry(channel, clean, mode, binary, blocking);
+    entry.lockKey = lockKey;
+    entry.lockForWriting = forWriting;
+    entry.lockHeld = true;
     HANDLES.put(id, entry);
     return new Handle(id, clean, mode, binary);
   }
@@ -360,6 +501,8 @@ public final class WithFileIoOps {
       return;
     }
     entry.closed = true;
+    // Release the GHC file lock first (#7646), then close the channel.
+    releaseLock(entry);
     try {
       entry.channel.close();
     } catch (IOException e) {
@@ -526,6 +669,11 @@ public final class WithFileIoOps {
     if (whence == null) {
       throw new IoError("hSeek", entry.path, EINVAL, "null seek mode", null);
     }
+    // GHC AppendHandle is never seekable (hSeek004); the channel would
+    // silently ignore the position, so refuse exactly like hSeek does.
+    if (entry.mode == Mode.APPEND) {
+      throw new IoError("hSeek", entry.path, ESPIPE, "handle is not seekable", null);
+    }
     try {
       long target;
       switch (whence) {
@@ -538,6 +686,9 @@ public final class WithFileIoOps {
         throw new IoError("hSeek", entry.path, EINVAL, "negative seek position", null);
       }
       entry.channel.position(target);
+      // A successful seek discards buffered read state (GHC flushes the
+      // char/byte buffers), including any isEof peek byte.
+      entry.hasPeeked = false;
     } catch (IoError e) {
       throw e;
     } catch (ArithmeticException | IllegalArgumentException e) {
@@ -546,6 +697,30 @@ public final class WithFileIoOps {
       throw new IoError("hSeek", entry.path, errnoFor(e), e.getMessage(), e);
     } catch (RuntimeException e) {
       throw new IoError("hSeek", entry.path, errnoFor(e), e.getMessage(), e);
+    }
+  }
+
+  /**
+   * Seekability probe (GHC {@code hIsSeekable}): append handles are
+   * never seekable; other handles probe the channel position (a
+   * non-seekable channel answers {@code false}, like the native
+   * RegularFile/RawDevice test). Closed handles refuse with EBADF.
+   */
+  public static boolean isSeekable(Handle handle) throws IoError {
+    Entry entry = liveEntry(handle, "hIsSeekable");
+    if (entry.mode == Mode.APPEND) {
+      return false;
+    }
+    try {
+      entry.channel.position();
+      return true;
+    } catch (IOException e) {
+      if (errnoFor(e) == ESPIPE) {
+        return false;
+      }
+      throw new IoError("hIsSeekable", entry.path, errnoFor(e), e.getMessage(), e);
+    } catch (RuntimeException e) {
+      throw new IoError("hIsSeekable", entry.path, errnoFor(e), e.getMessage(), e);
     }
   }
 
@@ -646,16 +821,163 @@ public final class WithFileIoOps {
 
   /** Set the handle's buffering mode (GHC {@code hSetBuffering}). */
   public static void setBuffering(Handle handle, BufferMode mode) throws IoError {
+    setBuffering(handle, mode, 0L);
+  }
+
+  /**
+   * Set buffering with an explicit block size (GHC
+   * {@code BlockBuffering (Just n)}; {@code chunkSize == 0} is
+   * {@code BlockBuffering Nothing}). GHC refuses {@code n <= 0} as an
+   * illegal operation (hSetBuffering003); this lane refuses any
+   * negative size with EINVAL and records the size only for block
+   * buffering. Writes go straight to the channel in this lane, so
+   * there is no pending write buffer to flush on a mode switch.
+   */
+  public static void setBuffering(Handle handle, BufferMode mode, long chunkSize)
+      throws IoError {
     Entry entry = liveEntry(handle, "hSetBuffering");
     if (mode == null) {
       throw new IoError("hSetBuffering", entry.path, EINVAL, "null BufferMode", null);
     }
+    if (chunkSize < 0L) {
+      throw new IoError("hSetBuffering", entry.path, EINVAL,
+          "invalid buffer size: " + chunkSize, null);
+    }
     entry.buffering = mode;
+    entry.bufferChunkSize = mode == BufferMode.BLOCK_BUFFERING ? chunkSize : 0L;
   }
 
   /** Query the handle's buffering mode (files default to block buffering). */
   public static BufferMode getBuffering(Handle handle) throws IoError {
     return liveEntry(handle, "hGetBuffering").buffering;
+  }
+
+  /** Block-buffer chunk size (0 = {@code BlockBuffering Nothing}). */
+  public static long getBufferChunkSize(Handle handle) throws IoError {
+    return liveEntry(handle, "hGetBuffering").bufferChunkSize;
+  }
+
+  /**
+   * Readiness probe (GHC {@code hReady} / {@code hWaitForInput h 0}):
+   * true when a peeked byte is buffered or unread input remains.
+   * Requires a readable handle; write-only handles refuse with EBADF
+   * and closed handles with EBADF. On a non-seekable channel the probe
+   * peeks one byte (held for the next read, as in {@link #isEof});
+   * regular files answer from position/size without consuming input,
+   * and EOF answers false.
+   */
+  public static boolean ready(Handle handle) throws IoError {
+    Entry entry = liveEntry(handle, "hReady");
+    if (entry.mode == Mode.WRITE || entry.mode == Mode.APPEND) {
+      throw new IoError("hReady", entry.path, EBADF, "handle is not readable", null);
+    }
+    if (entry.hasPeeked) {
+      return true;
+    }
+    try {
+      return entry.channel.position() < entry.channel.size();
+    } catch (IOException e) {
+      if (errnoFor(e) != ESPIPE) {
+        throw new IoError("hReady", entry.path, errnoFor(e), e.getMessage(), e);
+      }
+      try {
+        ByteBuffer one = ByteBuffer.allocate(1);
+        int n = entry.channel.read(one);
+        if (n <= 0) {
+          return false;
+        }
+        one.flip();
+        entry.peeked = one.get();
+        entry.hasPeeked = true;
+        return true;
+      } catch (IOException peekFailure) {
+        throw new IoError("hReady", entry.path, errnoFor(peekFailure), peekFailure.getMessage(), peekFailure);
+      } catch (RuntimeException peekFailure) {
+        throw new IoError("hReady", entry.path, errnoFor(peekFailure), peekFailure.getMessage(), peekFailure);
+      }
+    } catch (RuntimeException e) {
+      throw new IoError("hReady", entry.path, errnoFor(e), e.getMessage(), e);
+    }
+  }
+
+  /**
+   * Duplicate one handle onto another (GHC {@code hDuplicateTo}): the
+   * target adopts the source's open description (path, mode, binary,
+   * buffering, position) under a refcounted hold of the source's file
+   * lock; the source stays open and closing it leaves the target
+   * usable. Duplicating a handle onto itself is a no-op. Either handle
+   * closed refuses with EBADF; a failed channel open leaves the target
+   * untouched.
+   */
+  public static void duplicateTo(Handle src, Handle dst) throws IoError {
+    Entry s = liveEntry(src, "hDuplicateTo");
+    Entry d = liveEntry(dst, "hDuplicateTo");
+    if (src.id == dst.id) {
+      return;
+    }
+    long srcPos = -1L;
+    if (s.mode != Mode.APPEND) {
+      try {
+        srcPos = s.channel.position();
+      } catch (IOException e) {
+        if (errnoFor(e) != ESPIPE) {
+          throw new IoError("hDuplicateTo", s.path, errnoFor(e), e.getMessage(), e);
+        }
+        // Non-seekable source: the fresh channel simply starts here.
+      } catch (RuntimeException e) {
+        throw new IoError("hDuplicateTo", s.path, errnoFor(e), e.getMessage(), e);
+      }
+    }
+    FileChannel fresh;
+    try {
+      // No CREATE/TRUNCATE here: dup2 re-points at the already-open
+      // description; reopening must not modify the file.
+      java.util.List<OpenOption> dupOptions = new ArrayList<>(2);
+      switch (s.mode) {
+        case READ -> dupOptions.add(StandardOpenOption.READ);
+        case WRITE, APPEND -> dupOptions.add(StandardOpenOption.WRITE);
+        case READ_WRITE -> {
+          dupOptions.add(StandardOpenOption.READ);
+          dupOptions.add(StandardOpenOption.WRITE);
+        }
+        default -> throw new IoError("hDuplicateTo", s.path, EINVAL, "unknown IOMode", null);
+      }
+      if (s.mode == Mode.APPEND) {
+        dupOptions.add(StandardOpenOption.APPEND);
+      }
+      fresh = FileChannel.open(Path.of(s.path), dupOptions.toArray(new OpenOption[0]));
+      if (srcPos >= 0L && s.mode != Mode.APPEND) {
+        fresh.position(srcPos);
+      }
+    } catch (IOException e) {
+      throw new IoError("hDuplicateTo", s.path, errnoFor(e), e.getMessage(), e);
+    } catch (RuntimeException e) {
+      throw new IoError("hDuplicateTo", s.path, errnoFor(e), e.getMessage(), e);
+    }
+    FileChannel old = d.channel;
+    boolean srcWriting = s.mode != Mode.READ;
+    synchronized (LOCK_MUTEX) {
+      addLockRefLocked(s.lockKey, srcWriting);
+      releaseLockLocked(d);
+    }
+    d.channel = fresh;
+    d.path = s.path;
+    d.mode = s.mode;
+    d.binary = s.binary;
+    d.blocking = s.blocking;
+    d.buffering = s.buffering;
+    d.bufferChunkSize = s.bufferChunkSize;
+    d.hasPeeked = false;
+    d.lockKey = s.lockKey;
+    d.lockForWriting = srcWriting;
+    d.lockHeld = true;
+    try {
+      old.close();
+    } catch (IOException e) {
+      throw new IoError("hDuplicateTo", d.path, errnoFor(e), e.getMessage(), e);
+    } catch (RuntimeException e) {
+      throw new IoError("hDuplicateTo", d.path, errnoFor(e), e.getMessage(), e);
+    }
   }
 
   /**
@@ -979,6 +1301,9 @@ public final class WithFileIoOps {
     if (errno == ESPIPE) {
       return "Illegal seek";
     }
+    if (errno == EBUSY) {
+      return "resource busy";
+    }
     return "Unknown error";
   }
 
@@ -1030,6 +1355,9 @@ public final class WithFileIoOps {
 
   /** Test-only: drop every open entry (channels are closed best-effort). */
   public static void resetForTests() {
+    synchronized (LOCK_MUTEX) {
+      FILE_LOCKS.clear();
+    }
     for (Integer id : List.copyOf(HANDLES.keySet())) {
       Entry entry = HANDLES.remove(id);
       if (entry != null) {
