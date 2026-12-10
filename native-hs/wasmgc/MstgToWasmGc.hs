@@ -440,6 +440,31 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- Value-only arities after 'stripVoidStateArgs' (2, 2, 3), single
 -- @int@ lane sorts, stock refusal messages on arity mismatch.
 
+-- Note [Scalar-width byte-array accessors in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The wider scalar twins @indexWord16Array#@\/@readWord16Array#@\/
+-- @writeWord16Array#@, the 32- and 64-bit spellings, the machine
+-- @Word#@\/@Int#@ spellings (@indexWordArray#@ etc., 8 bytes), the
+-- signed @Int16#@\/@Int32#@\/@Int64#@ spellings, @Char#@ and
+-- @WideChar#@ (4 bytes, unsigned code points) and @Double#@
+-- (8 bytes, bitcast through @i64@) lower onto @$ByteArr@ by
+-- little-endian assembly: a read of width @n@ emits @n@
+-- @array.get_u@ lanes at byte offset @idx * n + k@ combined with
+-- shifts and ors ('wideGetC' in 'cmpIntrinsic'), a write emits
+-- @n@ @array.set@ lanes of successive shifted value bytes
+-- ('wideSetC'), yielding @i64@ 0. Signed widths below 8 bytes
+-- sign-extend by shift-left then arithmetic shift-right, exactly
+-- the @Int8@ lane discipline widened. Native GHC reads and
+-- writes these accessors in machine byte order; this target is
+-- little-endian (the pinned host profile), so the assembly order
+-- matches the differential oracle. Element indices are in
+-- element units; an out-of-range element traps in the first
+-- out-of-bounds lane access (fail closed). The @Float#@ twins
+-- stay refused: @Float#@ rides the widened @f64@ lane here and
+-- this subset has no @f32@ reinterpret lane to recover the
+-- stored 32-bit pattern. The vector spellings (@indexWord16X8Array#@
+-- etc.) and the @Addr#@-based copies stay refused.
+--
 -- Note [Mutable byte reads and sizes in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Real @.hs@ buffer code reads back what it wrote and asks how long
@@ -2337,6 +2362,22 @@ intrinsicArgCounts =
   , ("readWord8Array#", 2), ("sizeofByteArray#", 1)
   -- See Note [Signed byte-array indexing in WasmGC].
   , ("indexInt8Array#", 2), ("readInt8Array#", 2), ("writeInt8Array#", 3)
+  -- See Note [Scalar-width byte-array accessors in WasmGC]:
+  -- value-only counts after 'stripVoidStateArgs' like every
+  -- other state primop row.
+  , ("indexWord16Array#", 2), ("readWord16Array#", 2), ("writeWord16Array#", 3)
+  , ("indexWord32Array#", 2), ("readWord32Array#", 2), ("writeWord32Array#", 3)
+  , ("indexWord64Array#", 2), ("readWord64Array#", 2), ("writeWord64Array#", 3)
+  , ("indexWordArray#", 2), ("readWordArray#", 2), ("writeWordArray#", 3)
+  , ("indexInt16Array#", 2), ("readInt16Array#", 2), ("writeInt16Array#", 3)
+  , ("indexInt32Array#", 2), ("readInt32Array#", 2), ("writeInt32Array#", 3)
+  , ("indexInt64Array#", 2), ("readInt64Array#", 2), ("writeInt64Array#", 3)
+  , ("indexIntArray#", 2)
+  , ("indexCharArray#", 2), ("readCharArray#", 2), ("writeCharArray#", 3)
+  , ("indexWideCharArray#", 2), ("readWideCharArray#", 2)
+  , ("writeWideCharArray#", 3)
+  , ("indexDoubleArray#", 2), ("readDoubleArray#", 2)
+  , ("writeDoubleArray#", 3)
   , ("sizeofMutableByteArray#", 1), ("getSizeofMutableByteArray#", 1)
   -- See Note [Sequential integer-array atomics in WasmGC]: arities
   -- are counted after 'stripVoidStateArgs' like every other state
@@ -3465,6 +3506,20 @@ rawValueSorts te callee env expr = case expr of
           | name == "readWord8Array#" -> Right [RInt]
           -- See Note [Signed byte-array indexing in WasmGC].
           | name `elem` ["indexInt8Array#", "readInt8Array#", "writeInt8Array#"] -> Right [RInt]
+          -- See Note [Scalar-width byte-array accessors in WasmGC].
+          | name `elem` [ "indexWord16Array#", "readWord16Array#", "writeWord16Array#"
+                        , "indexWord32Array#", "readWord32Array#", "writeWord32Array#"
+                        , "indexWord64Array#", "readWord64Array#", "writeWord64Array#"
+                        , "indexWordArray#", "readWordArray#", "writeWordArray#"
+                        , "indexInt16Array#", "readInt16Array#", "writeInt16Array#"
+                        , "indexInt32Array#", "readInt32Array#", "writeInt32Array#"
+                        , "indexInt64Array#", "readInt64Array#", "writeInt64Array#"
+                        , "indexIntArray#", "writeIntArray#"
+                        , "indexCharArray#", "readCharArray#", "writeCharArray#"
+                        , "indexWideCharArray#", "readWideCharArray#"
+                        , "writeWideCharArray#" ] -> Right [RInt]
+          | name `elem` ["indexDoubleArray#", "readDoubleArray#", "writeDoubleArray#"]
+              -> if name == "writeDoubleArray#" then Right [RInt] else Right [RDouble]
           | name == "sizeofByteArray#" -> Right [RInt]
           | name == "sizeofMutableByteArray#" -> Right [RInt]
           | name == "getSizeofMutableByteArray#" -> Right [RInt]
@@ -6495,6 +6550,59 @@ cmpIntrinsic ctx env name args isTail = do
         cellCode <- cmpRefArg ctx env cellRef cell
         valCode <- cmpRefArg ctx env valSort val
         return (cellCode ++ valCode ++ [I_StructSet cellIdx 1, I_I64Const 0], [VT_I64])
+      -- See Note [Scalar-width byte-array accessors in WasmGC]:
+      -- little-endian assemble/disassemble over the packed-i8
+      -- @$ByteArr@ lane. Operand fragments are effect-free per
+      -- (See Note [Quotient guards]), so re-emitting the array,
+      -- index and value fragments per byte is sound. Out-of-range
+      -- element indices trap in @array.get_u@/@array.set@.
+      wideGetC :: Int -> Bool -> [Instr] -> [Instr] -> [Instr]
+      wideGetC n signed arrCode idxCode =
+        let byteAt :: Int -> [Instr]
+            byteAt k = arrCode ++ idxCode
+              ++ [ I_I64Const (fromIntegral n), I_I64Mul
+                 , I_I64Const (fromIntegral k), I_I64Add, I_I32WrapI64
+                 , I_ArrayGetU (teByteArrIdx te), I_I64ExtendI32U ]
+            assemble = foldl
+              (\acc k -> acc ++ byteAt k
+                ++ [I_I64Const (fromIntegral (8 * k)), I_I64Shl, I_I64Or])
+              (byteAt 0) [1 .. n - 1]
+            signExt
+              | signed && n < 8 =
+                  [ I_I64Const (fromIntegral (64 - 8 * n)), I_I64Shl
+                  , I_I64Const (fromIntegral (64 - 8 * n)), I_I64ShrS ]
+              | otherwise = []
+        in assemble ++ signExt
+      wideSetC :: Int -> [Instr] -> [Instr] -> [Instr] -> [Instr]
+      wideSetC n arrCode idxCode valCode =
+        concatMap storeAt [0 .. n - 1] ++ [I_I64Const 0]
+        where
+          storeAt :: Int -> [Instr]
+          storeAt k = arrCode ++ idxCode
+            ++ [ I_I64Const (fromIntegral n), I_I64Mul
+               , I_I64Const (fromIntegral k), I_I64Add, I_I32WrapI64 ]
+            ++ valCode
+            ++ [ I_I64Const (fromIntegral (8 * k)), I_I64ShrU, I_I32WrapI64
+               , I_ArraySet (teByteArrIdx te) ]
+      wideGet :: Int -> Bool -> MstgArg -> MstgArg -> Either String ([Instr], [ValType])
+      wideGet n signed arr idx = do
+        arrCode <- cmpRefArg ctx env byteRef arr
+        idxCode <- cmpIntArg ctx env idx
+        return (wideGetC n signed arrCode idxCode, [VT_I64])
+      wideSet :: Int -> MstgArg -> MstgArg -> MstgArg -> Either String ([Instr], [ValType])
+      wideSet n arr idx val = do
+        arrCode <- cmpRefArg ctx env byteRef arr
+        idxCode <- cmpIntArg ctx env idx
+        valCode <- cmpIntArg ctx env val
+        return (wideSetC n arrCode idxCode valCode, [VT_I64])
+      wideReadArm :: Int -> Bool -> Either String ([Instr], [ValType])
+      wideReadArm n signed = case args of
+        [arr, idx] -> wideGet n signed arr idx
+        _ -> refuse "intrinsic arity disagrees"
+      wideWriteArm :: Int -> Either String ([Instr], [ValType])
+      wideWriteArm n = case args of
+        [arr, idx, val] -> wideSet n arr idx val
+        _ -> refuse "intrinsic arity disagrees"
   (code, sorts) <- case name of
     "wasmByteArrayNew#" -> case args of
       [size] -> do
@@ -6571,6 +6679,55 @@ cmpIntrinsic ctx env name args isTail = do
         idxCode <- wrap <$> cmpIntArg ctx env idx
         valCode <- wrap <$> cmpIntArg ctx env val
         return (arrCode ++ idxCode ++ valCode ++ [I_ArraySet (teByteArrIdx te), I_I64Const 0], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    -- See Note [Scalar-width byte-array accessors in WasmGC].
+    "indexWord16Array#" -> wideReadArm 2 False
+    "readWord16Array#" -> wideReadArm 2 False
+    "writeWord16Array#" -> wideWriteArm 2
+    "indexWord32Array#" -> wideReadArm 4 False
+    "readWord32Array#" -> wideReadArm 4 False
+    "writeWord32Array#" -> wideWriteArm 4
+    "indexWord64Array#" -> wideReadArm 8 False
+    "readWord64Array#" -> wideReadArm 8 False
+    "writeWord64Array#" -> wideWriteArm 8
+    "indexWordArray#" -> wideReadArm 8 False
+    "readWordArray#" -> wideReadArm 8 False
+    "writeWordArray#" -> wideWriteArm 8
+    "indexInt16Array#" -> wideReadArm 2 True
+    "readInt16Array#" -> wideReadArm 2 True
+    "writeInt16Array#" -> wideWriteArm 2
+    "indexInt32Array#" -> wideReadArm 4 True
+    "readInt32Array#" -> wideReadArm 4 True
+    "writeInt32Array#" -> wideWriteArm 4
+    "indexInt64Array#" -> wideReadArm 8 True
+    "readInt64Array#" -> wideReadArm 8 True
+    "writeInt64Array#" -> wideWriteArm 8
+    "indexIntArray#" -> wideReadArm 8 True
+    "readIntArray#" -> wideReadArm 8 True
+    "writeIntArray#" -> wideWriteArm 8
+    "indexCharArray#" -> wideReadArm 4 False
+    "readCharArray#" -> wideReadArm 4 False
+    "writeCharArray#" -> wideWriteArm 4
+    "indexWideCharArray#" -> wideReadArm 4 False
+    "readWideCharArray#" -> wideReadArm 4 False
+    "writeWideCharArray#" -> wideWriteArm 4
+    "indexDoubleArray#" -> case args of
+      [arr, idx] -> do
+        (code, _) <- wideGet 8 False arr idx
+        return (code ++ [I_F64ReinterpretI64], [VT_F64])
+      _ -> refuse "intrinsic arity disagrees"
+    "readDoubleArray#" -> case args of
+      [arr, idx] -> do
+        (code, _) <- wideGet 8 False arr idx
+        return (code ++ [I_F64ReinterpretI64], [VT_F64])
+      _ -> refuse "intrinsic arity disagrees"
+    "writeDoubleArray#" -> case args of
+      [arr, idx, val] -> do
+        arrCode <- cmpRefArg ctx env byteRef arr
+        idxCode <- cmpIntArg ctx env idx
+        valCode <- cmpDblArg ctx env val
+        return (wideSetC 8 arrCode idxCode
+          (valCode ++ [I_I64ReinterpretF64]), [VT_I64])
       _ -> refuse "intrinsic arity disagrees"
     "sizeofByteArray#" -> case args of
       [arr] -> do
@@ -13516,6 +13673,20 @@ valSortsResolved te idxToRaw callee env expr = case expr of
         | name == "readWord8Array#" -> Right [VT_I64]
         -- See Note [Signed byte-array indexing in WasmGC].
         | name `elem` ["indexInt8Array#", "readInt8Array#", "writeInt8Array#"] -> Right [VT_I64]
+        -- See Note [Scalar-width byte-array accessors in WasmGC].
+        | name `elem` [ "indexWord16Array#", "readWord16Array#", "writeWord16Array#"
+                      , "indexWord32Array#", "readWord32Array#", "writeWord32Array#"
+                      , "indexWord64Array#", "readWord64Array#", "writeWord64Array#"
+                      , "indexWordArray#", "readWordArray#", "writeWordArray#"
+                      , "indexInt16Array#", "readInt16Array#", "writeInt16Array#"
+                      , "indexInt32Array#", "readInt32Array#", "writeInt32Array#"
+                      , "indexInt64Array#", "readInt64Array#", "writeInt64Array#"
+                      , "indexIntArray#", "writeIntArray#"
+                      , "indexCharArray#", "readCharArray#", "writeCharArray#"
+                      , "indexWideCharArray#", "readWideCharArray#"
+                      , "writeWideCharArray#" ] -> Right [VT_I64]
+        | name `elem` ["indexDoubleArray#", "readDoubleArray#"] -> Right [VT_F64]
+        | name == "writeDoubleArray#" -> Right [VT_I64]
         | name == "sizeofByteArray#" -> Right [VT_I64]
         | name == "sizeofMutableByteArray#" -> Right [VT_I64]
         | name == "getSizeofMutableByteArray#" -> Right [VT_I64]

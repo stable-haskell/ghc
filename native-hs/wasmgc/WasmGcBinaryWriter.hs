@@ -289,6 +289,18 @@ checkConstBounds mod_ =
 -- bounds for constructor subtypes. See Note [W262 dispatch
 -- immediate bounds in the WasmGC writer].
 --
+-- Note [W275 array and struct immediate kinds in the WasmGC writer]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @array.new@\/@get@\/@set@ and @struct.new@ immediates were
+-- bounds-checked only against the type table length, so an
+-- @array.get_u@ naming a struct type (or a @struct.new@ naming
+-- @$ByteArr@) encoded fine and failed only in an external
+-- engine. 'checkArrayType'\/'checkStructType' now also pin the
+-- composite kind, refusing fail closed with the @writer:@
+-- prefix before the structural verifier runs (whose operand
+-- typing stays authoritative, See Note [W262 dispatch
+-- immediate bounds in the WasmGC writer]).
+--
 -- | Refuse out-of-range dispatch immediates fail closed: type
 -- indices in @br_on_cast@\/@ref.cast@\/@struct.*@\/@array.*@\/
 -- @call_ref@, label depths in @br@\/@br_if@\/@br_table@\/
@@ -316,6 +328,21 @@ checkDispatchBounds mod_ =
     checkTypeIdx what idx
       | idx < nTypes = Right ()
       | otherwise = Left ("writer: " ++ what ++ " type index out of range: " ++ show idx)
+    -- Bounds-refusal for heap-op immediates (See Note [W275 array
+    -- and struct immediate kinds in the WasmGC writer]): an
+    -- @array.*@ op must name an array composite type and a
+    -- @struct.new*@ op a struct composite type; naming the
+    -- wrong kind encodes fine but every engine rejects it.
+    checkArrayType what idx = do
+      _ <- checkTypeIdx what idx
+      case stComp <$> indexList flat (fromIntegral idx) of
+        Just (CT_Array _) -> Right ()
+        _ -> Left ("writer: " ++ what ++ " on non-array type: " ++ show idx)
+    checkStructType what idx = do
+      _ <- checkTypeIdx what idx
+      case stComp <$> indexList flat (fromIntegral idx) of
+        Just (CT_Struct _) -> Right ()
+        _ -> Left ("writer: " ++ what ++ " on non-struct type: " ++ show idx)
     checkLabel depth what lab
       | lab < fromIntegral depth = Right ()
       | otherwise =
@@ -370,14 +397,14 @@ checkDispatchBounds mod_ =
       I_StructGetS t f -> checkField t f
       I_StructGetU t f -> checkField t f
       I_StructSet t f -> checkField t f
-      I_StructNew t -> checkTypeIdx "struct.new" t
-      I_StructNewDefault t -> checkTypeIdx "struct.new_default" t
-      I_ArrayNew t -> checkTypeIdx "array.new" t
-      I_ArrayNewDefault t -> checkTypeIdx "array.new_default" t
-      I_ArrayGet t -> checkTypeIdx "array.get" t
-      I_ArrayGetS t -> checkTypeIdx "array.get_s" t
-      I_ArrayGetU t -> checkTypeIdx "array.get_u" t
-      I_ArraySet t -> checkTypeIdx "array.set" t
+      I_StructNew t -> checkStructType "struct.new" t
+      I_StructNewDefault t -> checkStructType "struct.new_default" t
+      I_ArrayNew t -> checkArrayType "array.new" t
+      I_ArrayNewDefault t -> checkArrayType "array.new_default" t
+      I_ArrayGet t -> checkArrayType "array.get" t
+      I_ArrayGetS t -> checkArrayType "array.get_s" t
+      I_ArrayGetU t -> checkArrayType "array.get_u" t
+      I_ArraySet t -> checkArrayType "array.set" t
       I_RefTest rt -> checkHeap rt
       I_RefCast rt -> checkHeap rt
       I_CallRef t -> checkTypeIdx "call_ref" t
