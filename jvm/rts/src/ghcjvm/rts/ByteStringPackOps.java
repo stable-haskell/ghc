@@ -184,19 +184,31 @@ public final class ByteStringPackOps {
     // `demand == -1`, so `limit` below admits exactly the inputs the old
     // two-condition guard admitted, with one comparison per element.
     int limit = demand >= 0 ? demand : buf.length;
+    // `cur` is always already unwrapped on loop entry (the spine head is
+    // unwrapped once above and every tail is unwrapped at the bottom), so
+    // the nil test reads the unwrapped value directly instead of paying a
+    // second unwrapIndirection+instanceof per element; the common direct
+    // Con.W1 head likewise skips the unwrap call (identical verdict: the
+    // fallback leg below is the old unwrap path for thunk-wrapped heads).
     Object cur = ListOps.unwrapIndirection(spine);
     int i = 0;
     while (true) {
-      if (isNil(cur, nilInfo, nilVal)) {
+      if (cur == nilVal || (cur instanceof Con nc && nc.info == nilInfo)) {
         return (demand < 0 || demand == i) ? i : -1;
       }
       if (i >= limit) {
         return -1;
       }
-      if (!(ListOps.unwrapIndirection(cur) instanceof Con.R2 cell) || cell.info != consInfo) {
+      if (!(cur instanceof Con.R2 cell) || cell.info != consInfo) {
         return -1;
       }
-      if (!(ListOps.unwrapIndirection(cell.r0) instanceof Con.W1 w) || w.info != w8Info) {
+      Con.W1 w;
+      if (cell.r0 instanceof Con.W1 direct && direct.info == w8Info) {
+        w = direct;
+      } else if (ListOps.unwrapIndirection(cell.r0) instanceof Con.W1 uw
+          && uw.info == w8Info) {
+        w = uw;
+      } else {
         return -1;
       }
       buf[i] = (byte) (w.w0 & 0xFFL);
@@ -241,12 +253,4 @@ public final class ByteStringPackOps {
     f.r[0] = bs;
   }
 
-  /** Nil test: the registered static box, or any constructor with the nil descriptor. */
-  private static boolean isNil(Object v, Info nilInfo, Object nilVal) {
-    Object u = ListOps.unwrapIndirection(v);
-    if (u == nilVal) {
-      return true;
-    }
-    return u instanceof Con c && c.info == nilInfo;
-  }
 }

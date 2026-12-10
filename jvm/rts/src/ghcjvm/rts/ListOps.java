@@ -2744,6 +2744,10 @@ final class ListOps {
       return DONE;
     }
     Con.W1[] prefixBoxes = new Con.W1[endLast];
+    // Parallel unboxed codepoints so the match rescan below runs the
+    // vectorized Arrays.mismatch lane (MemchrIntrinsic) instead of a
+    // scalar per-element compare over boxed cells.
+    int[] prefixCps = new int[endLast];
     Object pCur = firstCons;
     for (int i = 0; i < endLast; i++) {
       // Slot5 TMC fix: the R2 fast path reads direct fields; sealed TmcR2
@@ -2760,19 +2764,14 @@ final class ListOps {
         return NO_PROGRESS;
       }
       prefixBoxes[i] = pw;
+      prefixCps[i] = (int) pw.w0;
       pCur = consTail(pCons);
     }
     int[] matchStarts = new int[matchCount];
     int mc = 0;
     int pos = 0;
     while (pos + needleLen <= endLast && mc < matchCount) {
-      boolean eq = true;
-      for (int j = 0; j < needleLen; j++) {
-        if ((int) prefixBoxes[pos + j].w0 != needleCps[j]) {
-          eq = false;
-          break;
-        }
-      }
+      boolean eq = MemchrIntrinsic.mismatch(prefixCps, pos, needleCps, 0, needleLen) == needleLen;
       if (eq) {
         matchStarts[mc++] = pos;
         pos += needleLen;

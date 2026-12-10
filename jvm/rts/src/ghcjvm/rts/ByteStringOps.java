@@ -119,6 +119,97 @@ final class ByteStringOps {
   }
 
   /**
+   * Try a {@code Data.ByteString.elemIndex} scan over evaluated operands:
+   * the first index of {@code needleWord} (an already-unboxed
+   * {@code Word8} value in {@code [0,255]}) in the {@code BS} payload, via
+   * the word-SWAR {@link MemchrIntrinsic} lane over the one validated
+   * owner span (static {@code byte[]} literal or open
+   * {@code NativeSegment}). Same fail-closed contract as
+   * {@link #tryIndexByte}: thunks, descriptor mismatches, out-of-span
+   * lengths, exotic profiles, a needle outside {@code [0,255]}, and
+   * absence of the needle all decline with {@link #NO_PROGRESS} (the
+   * ordinary STG body evaluates and raises the exact reference
+   * not-found error); the success path publishes a fresh {@code I#} box.
+   */
+  static int tryElemIndexByte(
+      Fiber f,
+      Object bs,
+      long needleWord,
+      Info bsInfo,
+      Info fptrInfo,
+      Info idxInfo,
+      boolean unpackedBs) {
+    if (declineUpFront(f, idxInfo) || needleWord < 0L || needleWord > 0xFFL) {
+      return NO_PROGRESS;
+    }
+    if (!(ListOps.unwrapIndirection(bs) instanceof Con c) || c.info != bsInfo) {
+      return NO_PROGRESS;
+    }
+    Addr contents;
+    long n;
+    try {
+      if (c.wordCount() < 1) {
+        return NO_PROGRESS;
+      }
+      n = c.word(0);
+      if (unpackedBs) {
+        if (c.refCount() < 1 || !(c.ref(0) instanceof Addr a)) {
+          return NO_PROGRESS;
+        }
+        contents = a;
+      } else {
+        if (c.refCount() < 1 || !(c.ref(0) instanceof Con fp)
+            || fp.info != fptrInfo) {
+          return NO_PROGRESS;
+        }
+        if (fp.refCount() < 1 || !(fp.ref(0) instanceof Addr a)) {
+          return NO_PROGRESS;
+        }
+        contents = a;
+      }
+    } catch (RuntimeException e) {
+      return NO_PROGRESS;
+    }
+    if (n < 0L) {
+      return NO_PROGRESS;
+    }
+    // One validated owner span, then the SWAR scan (no per-byte carrier
+    // dispatch). The ForeignPtr/`bs` owner stays reachable across the
+    // scan via the reachability fence, exactly like tryIndexByte.
+    long hit;
+    try {
+      byte needle = (byte) needleWord;
+      Object owner = contents.owner;
+      long base = contents.token;
+      if (owner instanceof byte[] bytes) {
+        if (base < 0L || base > bytes.length || n > bytes.length - base
+            || n > Integer.MAX_VALUE) {
+          return NO_PROGRESS;
+        }
+        hit = MemchrIntrinsic.indexOf(bytes, (int) base, (int) n, needle);
+      } else if (owner instanceof NativeSegment seg && !seg.isClosed()) {
+        if (base < 0L || n > seg.byteSize() - base) {
+          return NO_PROGRESS;
+        }
+        hit = MemchrIntrinsic.indexOf(seg.segmentOpen(), base, n, needle);
+      } else {
+        return NO_PROGRESS;
+      }
+    } catch (RuntimeException e) {
+      return NO_PROGRESS;
+    } finally {
+      java.lang.ref.Reference.reachabilityFence(bs);
+    }
+    if (hit < 0L) {
+      return NO_PROGRESS;
+    }
+    f.r[0] = new Con.W1(idxInfo, hit);
+    AllocationCharge.chargeAfterSuccess(f, idxInfo.chargeBytes);
+    f.fuel--;
+    return DONE;
+  }
+
+  /**
    * Note [Index fast-path inline budget]: the up-front decline guard and
    * the boxing/allocation tail live out of line so the bounds-check/read
    * core of {@link #tryIndexByte} stays small for C2/Graal inlining. Same
