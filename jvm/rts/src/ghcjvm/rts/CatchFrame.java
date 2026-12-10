@@ -3051,7 +3051,7 @@ public final class CatchFrame extends Code {
     private static Object resolveRtsExceptionCaf(Object arg) {
       // Wave 30C: every placeholder checked below is a 0-field Con.C0,
       // while real Haskell SomeException values are at least Con.R2, so a
-      // single class-word compare rejects user exceptions before the eight
+      // single class-word compare rejects user exceptions before the ten
       // identity comparisons below (verified against RtsExceptions).
       if (!(arg instanceof Con.C0)) {
         return null;
@@ -3081,6 +3081,14 @@ public final class CatchFrame extends Code {
       } else if (arg == RtsExceptions.blockedIndefinitelyOnSTM()) {
         key =
             "GHC.Internal.IO.Exception.{\"entity\":\"binding\",\"module\":\"GHC.Internal.IO.Exception\",\"name\":\"blockedIndefinitelyOnSTM\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}";
+      } else if (arg == RtsExceptions.nestedAtomically()) {
+        // w273-s3e: without this arm the placeholder reached the Haskell
+        // handler unsubstituted and faulted on its SomeException cast.
+        key =
+            "GHC.Internal.Control.Exception.Base.{\"entity\":\"binding\",\"module\":\"GHC.Internal.Control.Exception.Base\",\"name\":\"nestedAtomically\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}";
+      } else if (arg == RtsExceptions.cannotCompactFunction()) {
+        key =
+            "GHC.Internal.IO.Exception.{\"entity\":\"binding\",\"module\":\"GHC.Internal.IO.Exception\",\"name\":\"cannotCompactFunction\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}";
       }
       return key == null ? null : CafRegistry.lookup(key);
     }
