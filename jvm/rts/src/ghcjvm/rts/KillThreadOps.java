@@ -76,8 +76,9 @@ package ghcjvm.rts;
 public final class KillThreadOps {
   private KillThreadOps() {}
 
-  private static final boolean FAST_RUNTIME =
-      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
+  // Committed on (w271-s3a): completes the w263b-02 retirement
+  // Scheduler.isFastRuntime already folded; see the matching note in MVar.
+  private static final boolean FAST_RUNTIME = true;
 
   /**
    * Wave 35A: startup fold of the plain {@code -Dghcjvm.allowUserFfi=true}

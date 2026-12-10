@@ -1576,14 +1576,17 @@ public final class Main {
   }
 
   /**
-   * Pure-performance fast path (Perf Wave 9-6 Part A): true when the
-   * harness grants user FFI OR the packaged {@code JarMain} fast runtime
-   * is enabled. Never a permission check: Loader/FFI verification still
-   * reads {@code ghcjvm.allowUserFfi} alone.
+   * Pure-performance fast path (Perf Wave 9-6 Part A), committed on
+   * (w271-s3a): completes the w263b-02 retirement {@link
+   * Scheduler#isFastRuntime} already folded, so the root-drive step cap
+   * and stop-on-root-done no longer depend on the retired startup
+   * property being armed (the {@code -cp ghcjvm.rts.Main} lane never
+   * arms it, which capped concurrent roots at the 100k-step slow lane).
+   * Never a permission check: Loader/FFI verification still reads
+   * {@code ghcjvm.allowUserFfi} alone.
    */
   static boolean isFastRuntime() {
-    return Boolean.getBoolean("ghcjvm.allowUserFfi")
-        || Boolean.getBoolean("ghcjvm.fastRuntime");
+    return true;
   }
 
   private static int stepCap() {

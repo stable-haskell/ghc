@@ -10,13 +10,13 @@ public final class CatchRetryFrame extends Code {
   private CatchRetryFrame() {}
 
   /**
-   * Wave 29E fast-mode flag, mirroring {@link CatchFrame} (packaged runtime
-   * pre-armed via {@code -Dghcjvm.fastRuntime=true}; user-FFI builds take
-   * every fast path). Checking fibers always bounce so they keep exercising
-   * the exact frame + {@code Dispatcher} extent verification.
+   * Wave 29E fast-mode flag, committed on (w271-s3a): completes the
+   * w263b-02 retirement {@link Scheduler#isFastRuntime} already folded;
+   * see the matching note in {@link MVar}. Checking fibers always bounce
+   * so they keep exercising the exact frame + {@code Dispatcher} extent
+   * verification.
    */
-  private static final boolean FAST_RUNTIME =
-      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
+  private static final boolean FAST_RUNTIME = true;
 
   private static final CatchRetryFrame CODE = new CatchRetryFrame();
   /** Stack: leftChild, right, outer, phase(w), Info. */

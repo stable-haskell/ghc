@@ -1122,13 +1122,14 @@ public final class MVar implements Blocker {
   public static final Object FAST_MISS = new Object();
 
   /**
-   * W10-6 fast-mode flag, mirroring {@link Apply} (packaged runtime
-   * pre-armed via {@code -Dghcjvm.fastRuntime=true}; user-FFI builds take
-   * every fast path). Checking fibers always miss so they keep exercising
+   * W10-6 fast-mode flag, committed on (w271-s3a): completes the w263b-02
+   * retirement {@link Scheduler#isFastRuntime} already folded, so the
+   * sync-fast gate no longer depends on the retired startup property
+   * being armed by the launcher (the {@code -cp ghcjvm.rts.Main} lane
+   * never arms it). Checking fibers always miss so they keep exercising
    * the exact frame + clearResultBank extent verification.
    */
-  private static final boolean FAST_RUNTIME =
-      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
+  private static final boolean FAST_RUNTIME = true;
 
   /**
    * Gate shared by the three W10-6 fast paths. Miss (false / {@link
