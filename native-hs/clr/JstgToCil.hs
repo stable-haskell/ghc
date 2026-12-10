@@ -82,6 +82,9 @@ module JstgToCil
   , lowerDocsStrict
   , lowerDocsWithEntryStrict
   , refusalClass
+  , pinvokeModuleEntry
+  , isStaticPInvokeCall
+  , pinvokeRetType
   , sanitizeName
   , sanitizeNameB7
   , sanitizeNameB7Str
@@ -3183,6 +3186,121 @@ lowerCMemory label args _ = case (label, stripVoidArgs args) of
         ++ boundedBody nSlot nullL doneL)
     maxI32 = fromIntegral (maxBound :: Int32)
 
+-- Note [Static PInvoke Foreign Calls]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Generic safe\\/unsafe static @ccall@ (function target) lowers to a
+-- deterministic unmanaged-leaf 'CilMethod' carrying a 'CilPInvoke'
+-- declaration: the writer emits @MethodDef.PinvokeImpl@ plus sorted
+-- @ModuleRef@/@ImplMap@ rows (ECMA-335 II.22.20). The clock,
+-- encode-double, atan2 and C-memory families keep priority above;
+-- everything else falls to 'lowerForeignStub' (strict refusal).
+-- Module derivation is label-driven and total: @<module>:<entry>@
+-- splits explicitly, a bare entry symbol names the C library @libc@
+-- by default. Flags are @NoMangle|CharSetAnsi|CallConvCdecl@
+-- (unsafe leaf) plus @SupportsLastError@ for @safe@ (see
+-- 'ClrFfiLowering.lowerFfi' and 'CilDllWriter.pinvokeFlagsCdeclSafe').
+-- Admission is exact: @ccall@, @safe@\\/@unsafe@, function target,
+-- non-empty NUL-free entry, no varargs marker, marshalable scalar
+-- result reps ([]\/64-bit\/32-bit integers, @double@). Arguments must
+-- lower to blittable scalar lanes. Dynamic targets, varargs markers
+-- and data (non-function) targets refuse fail-closed in every mode.
+
+-- | Split a static foreign label into (module, entry).
+pinvokeModuleEntry :: String -> (String, String)
+pinvokeModuleEntry label = case break (== ':') label of
+  (modName, ':' : entry)
+    | not (null modName) && not (null entry) -> (modName, entry)
+  _ -> ("libc", label)
+
+-- | Blittable scalar lane admitted at a P/Invoke boundary.
+isPinType :: CilType -> Bool
+isPinType t = case t of
+  TInt32 -> True
+  TInt64 -> True
+  TFloat32 -> True
+  TFloat64 -> True
+  TNativeInt -> True
+  TUInt8 -> True
+  _ -> False
+
+-- | Marshalable scalar result type for a P/Invoke leaf.
+pinvokeRetType :: [Ast.AstRep] -> Maybe CilType
+pinvokeRetType reps = case reps of
+  [] -> Just TVoid
+  [rep] -> case Ast.repSpelling rep of
+    "int64" -> Just TInt64
+    "word64" -> Just TInt64
+    "int" -> Just TInt64
+    "word" -> Just TInt64
+    "int32" -> Just TInt32
+    "word32" -> Just TInt32
+    "int16" -> Just TInt32
+    "word16" -> Just TInt32
+    "int8" -> Just TInt32
+    "word8" -> Just TInt32
+    "char" -> Just TInt32
+    "bool" -> Just TInt32
+    "double" -> Just TFloat64
+    _ -> Nothing
+  _ -> Nothing
+
+-- | True when a label carries an explicit varargs marker.
+hasVarargMarker :: String -> Bool
+hasVarargMarker label = "..." `isInfixOf` label where
+  isInfixOf needle hay = any (needle `isPrefixOf`) (tails' hay)
+  tails' [] = [[]]
+  tails' s@(_ : rest) = s : tails' rest
+
+-- | Exact-shape admission for generic static P/Invoke lowering
+-- (see Note [Static PInvoke Foreign Calls]).
+isStaticPInvokeCall :: String -> String -> String -> Bool -> [Ast.AstRep] -> Bool
+isStaticPInvokeCall conv safety label isFunc reps =
+  conv == "ccall"
+    && (safety == "unsafe" || safety == "safe")
+    && isFunc
+    && not (null (snd (pinvokeModuleEntry label)))
+    && '\0' `notElem` label
+    && not (hasVarargMarker label)
+    && case pinvokeRetType reps of
+      Just ret -> ret == TVoid || isPinType ret
+      Nothing -> False
+
+-- | Lower an admitted static @ccall@ to a call of a registered
+-- P/Invoke leaf in the code class (see Note [Static PInvoke Foreign
+-- Calls]): arguments coerce to their blittable lanes, the leaf
+-- carries no body, and identical declarations dedup by method name.
+lowerStaticPInvoke :: String -> String -> [Ast.AstArg] -> [Ast.AstRep]
+  -> Lower (CilType, [CilInstr])
+lowerStaticPInvoke safety label args reps = do
+  env <- askEnv
+  lowered <- mapM lowerArg (stripVoidArgs args)
+  ret <- case pinvokeRetType reps of
+    Just r -> return r
+    Nothing -> throwL ("unsupported foreign operation: " ++ label)
+  params <- case mapM pinParam lowered of
+    Left err -> throwL err
+    Right here -> return here
+  let (modName, entry) = pinvokeModuleEntry label
+      flags | safety == "safe" = 0x0243
+            | otherwise = 0x0203
+      mname = stubName
+        ("PInvoke_" ++ stubRetTag ret ++ "_" ++ safety ++ "_")
+        entry (length params)
+      leaf = CilMethod mname ret
+        (zip ["pin" ++ show i | i <- [1 :: Int ..]] params)
+        True True False True [] Nothing [] (Just (CilPInvoke modName entry flags)) False
+      site = CallSite (leCode env) mname False [] ret params
+  requestPInvoke mname leaf
+  coerced <- case mapM (uncurry coerceTo) (zip params lowered) of
+    Left err -> throwL err
+    Right here -> return here
+  return (ret, concat coerced ++ [ICall site])
+  where
+    pinParam (ty, _)
+      | isPinType ty = Right ty
+      | otherwise = Left ("unsupported foreign operation: " ++ label
+          ++ " (unmarshalable PInvoke argument)")
+
 lowerPrimStub :: String -> [Ast.AstRep] -> [(CilType, [CilInstr])] -> Bool
   -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerPrimStub name reps lowered hadNull bare = do
@@ -4223,6 +4341,7 @@ data LSt = LSt
   , lsLabels :: Int
   , lsStubs :: Map.Map String (CilType, [CilType])
   , lsUsedPaps :: Set.Set Int
+  , lsPInvokes :: Map.Map String CilMethod
   }
 
 -- | Record a residual typed-stub need (@PrimStub_@\/@ExtStub_@ methods
@@ -4233,6 +4352,13 @@ requestStub :: String -> CilType -> [CilType] -> Lower ()
 requestStub name ret params = Lower (\_ st ->
   Right ((), st { lsStubs =
     Map.insertWith (\_ old -> old) name (ret, params) (lsStubs st) }))
+
+-- | Record a static P/Invoke leaf need (see Note [Static PInvoke
+-- Foreign Calls]): first request wins, deterministic in plan order.
+requestPInvoke :: String -> CilMethod -> Lower ()
+requestPInvoke name leaf = Lower (\_ st ->
+  Right ((), st { lsPInvokes =
+    Map.insertWith (\_ old -> old) name leaf (lsPInvokes st) }))
 
 -- | A typed default value for a stub body.
 defaultFor :: CilType -> [CilInstr]
@@ -4346,10 +4472,10 @@ bindVar key slot = Lower (\_ st ->
 
 -- | Run a top-level lowering step with fresh state.
 execLower :: LEnv -> Lower a
-  -> Either String (a, [CilLocal], Map.Map String (CilType, [CilType]), Set.Set Int)
-execLower env (Lower g) = case g env (LSt [] Map.empty 0 Map.empty Set.empty) of
+  -> Either String (a, [CilLocal], Map.Map String (CilType, [CilType]), Set.Set Int, Map.Map String CilMethod)
+execLower env (Lower g) = case g env (LSt [] Map.empty 0 Map.empty Set.empty Map.empty) of
   Left err -> Left err
-  Right (a, st) -> Right (a, lsLocals st, lsStubs st, lsUsedPaps st)
+  Right (a, st) -> Right (a, lsLocals st, lsStubs st, lsUsedPaps st, lsPInvokes st)
 
 -- | Resolve a parameter or let-bound local (nothing else).
 localRef :: String -> Lower (Maybe (CilType, [CilInstr]))
@@ -4708,8 +4834,10 @@ lowerExpr expr = case expr of
             Left _ -> lowerPrimStub name reps lowered (hadNullState args) bare
     Ast.PrimCall label unit ->
       lowerForeignStub (label ++ "@" ++ unit) args reps
+    -- See Note [Static PInvoke Foreign Calls]: dynamic targets have
+    -- no static ImplMap row and refuse fail-closed in every mode.
     Ast.ForeignDynamic conv safety ->
-      lowerForeignStub ("dyndispatch_" ++ conv ++ "_" ++ safety) args reps
+      throwL ("unsupported foreign dynamic operation: " ++ conv ++ " " ++ safety)
     -- See Note [Foreign Clock Calls]: the monotonic-clock family
     -- lowers to direct @Stopwatch@ calls. See Note [Foreign
     -- Encode-Double Calls]: the Bignum float-encoding helpers lower
@@ -4726,7 +4854,11 @@ lowerExpr expr = case expr of
             then lowerAtan2Call label args
           else if isCMemoryCall conv safety label isFunc args reps
             then lowerCMemory label args reps
-            else lowerForeignStub label args reps
+            else if hasVarargMarker label
+              then throwL ("unsupported varargs foreign operation: " ++ label)
+              else if isStaticPInvokeCall conv safety label isFunc reps
+                then lowerStaticPInvoke safety label args reps
+                else lowerForeignStub label args reps
   Ast.AstCase scrut binder altType alts ->
     lowerCase scrut binder altType alts
   Ast.AstLet isRec binds body -> lowerLets isRec binds body
@@ -13529,7 +13661,7 @@ lowerPlan codeRef papHost table conMap tyconMap lenient ctx paps exts extVals pl
   case bpBind plan of
   Ast.AstBind _ (Ast.AstConRhs _ con cargs _) -> do
     let env = mkEnv Map.empty False TObject Nothing
-    (body, methodLocals, stubs, used) <- execLower env (do
+    (body, methodLocals, stubs, used, pinvokes) <- execLower env (do
       lowered <- mapM lowerArg cargs
       shaped <- case Map.lookup (conKey con) conMap of
         Just shape -> either throwL return
@@ -13542,7 +13674,7 @@ lowerPlan codeRef papHost table conMap tyconMap lenient ctx paps exts extVals pl
     -- Residual typed stubs requested during lowering are appended.
     Right ((CilMethod (bpEmit plan) TObject [] True True False
       True methodLocals Nothing (finalCode ++ [IRet]) Nothing False
-      : map stubMethodFor (Map.toList stubs)), used)
+      : map stubMethodFor (Map.toList stubs) ++ map snd (Map.toList pinvokes)), used)
   Ast.AstBind _ (Ast.AstClosure _ _ _ _ cbody _ _) -> do
     let params = bpParams plan
         ptypes = paramSlots params
@@ -13552,12 +13684,12 @@ lowerPlan codeRef papHost table conMap tyconMap lenient ctx paps exts extVals pl
       else do
         let loopL = Label (bpEmit plan ++ "$loop")
             env = mkEnv ptypes False (bpRet plan) (Just loopL)
-        (rawBody, methodLocals, stubs, used) <- execLower env
+        (rawBody, methodLocals, stubs, used, pinvokes) <- execLower env
           (lowerExpr cbody >>= normMethodRet (bpRet plan) (bpEmit plan))
         finalCode <- finishBody (bpRet plan) rawBody
         Right ((CilMethod (bpEmit plan) (bpRet plan) params True True False
           True methodLocals Nothing ([ILabel loopL] ++ finalCode ++ [IRet]) Nothing False
-          : map stubMethodFor (Map.toList stubs)), used)
+          : map stubMethodFor (Map.toList stubs) ++ map snd (Map.toList pinvokes)), used)
   where
     mkEnv :: Map.Map String (Word32, CilType) -> Bool -> CilType
       -> Maybe Label -> LEnv
@@ -13585,7 +13717,7 @@ lowerWorker codeRef papHost table conMap tyconMap lenient ctx paps exts extVals
         True (bpDirect plan) conMap tyconMap lenient (bpCont plan)
         (lcxSigs ctx) paps [] exts
         extVals (bpRet plan) (Just loopL)
-  (rawBody, methodLocals, stubs, used) <- execLower env
+  (rawBody, methodLocals, stubs, used, pinvokes) <- execLower env
     (lowerExpr body >>= normMethodRet (bpRet plan) (bpEmit plan))
   finalCode <- finishBody (bpRet plan) rawBody
   let guard =
@@ -13614,7 +13746,7 @@ lowerWorker codeRef papHost table conMap tyconMap lenient ctx paps exts extVals
   wrapCode <- finishBody (bpRet plan) (bpRet plan, forward)
   let wrapper = CilMethod (bpEmit plan) (bpRet plan) params True True False
         True [] Nothing (wrapCode ++ [IRet]) Nothing False
-  Right ((worker : wrapper : map stubMethodFor (Map.toList stubs)), used)
+  Right ((worker : wrapper : map stubMethodFor (Map.toList stubs) ++ map snd (Map.toList pinvokes)), used)
 
 -- Note [Tail call verification]
 -- A @tail.@-prefixed call verifies only when @ret@ is the very next

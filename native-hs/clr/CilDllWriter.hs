@@ -25,6 +25,8 @@ module CilDllWriter
   , writeDllWith
   , PeFlavor (..)
   , pinvokeFlagsCdecl
+  , pinvokeFlagsCdeclSafe
+  , checkPInvokeDecl
   , compactBlobTableB3
   , canonicalBlobTableB3
   , blobDedupSavingsB3
@@ -325,6 +327,26 @@ titleAttrFor _policy refs
 -- C charset: @NoMangle | CharSetAnsi | CallConvCdecl@.
 pinvokeFlagsCdecl :: Word32
 pinvokeFlagsCdecl = 0x0001 .|. 0x0002 .|. 0x0200
+
+-- | @PInvokeMap@ flags for a safe cdecl leaf downcall: the unsafe
+-- cdecl bits plus @SupportsLastError@ (@0x0040@), so the caller can
+-- observe @Marshal.GetLastPInvokeError@ after a safe transition.
+-- See Note [Static PInvoke Foreign Calls] in "JstgToCil".
+pinvokeFlagsCdeclSafe :: Word32
+pinvokeFlagsCdeclSafe = pinvokeFlagsCdecl .|. 0x0040
+
+-- | Validate one P/Invoke declaration before it reaches an
+-- @ImplMap@ row: flags (see 'checkPInvokeFlags'), non-empty module
+-- and entry names, and no NUL byte in either name (the @#Strings@
+-- heap is NUL-terminated, so a NUL would silently truncate the
+-- import the runtime resolves).
+checkPInvokeDecl :: CilPInvoke -> Either String ()
+checkPInvokeDecl pinv = do
+  check (not (null (piModule pinv))) "empty pinvoke module"
+  check (not (null (piEntry pinv))) "empty pinvoke entry point"
+  check ('\0' `notElem` piModule pinv) "NUL byte in pinvoke module"
+  check ('\0' `notElem` piEntry pinv) "NUL byte in pinvoke entry point"
+  checkPInvokeFlags (piFlags pinv)
 
 -- | Every @PInvokeMap@ attribute bit ECMA-335 II.23.1.8 defines:
 -- @NoMangle@ (0x0001), @CharSet@ mask (0x0007), @BestFit@ mask
@@ -847,9 +869,7 @@ checkMethod policy localSet memberIdx parent m = do
       check (not (metVirtual m)) "pinvoke method must be non-virtual"
       check (null (metBody m)) "pinvoke method must have no body"
       check (null (metLocals m)) "pinvoke method must have no locals"
-      check (not (null (piModule pinv))) "empty pinvoke module"
-      check (not (null (piEntry pinv))) "empty pinvoke entry point"
-      checkPInvokeFlags (piFlags pinv)
+      checkPInvokeDecl pinv
   where
     checkSigType :: CilType -> Either String ()
     checkSigType t = do
@@ -2779,8 +2799,15 @@ emitTables policy asm model rvas = do
   asmRefRows <- mapM asmRefRowBytes (zip (moAsmRefNames model) pktIdxs)
   moduleRows <- mapM moduleRefRowBytes (moModuleRefs model)
   let pinvokeMethods = sortBy
-        (comparing (\(td, m) -> Map.lookup (methodKey td m) (moMethodRow model)))
+        (comparing pinvokeSortKey)
         [(td, m) | (td, m) <- moAllMethods model, isPInvoke m]
+      -- Deterministic ImplMap row order (see Note [Static PInvoke
+      -- Foreign Calls] in "JstgToCil"): by (module, entry), then by
+      -- MethodDef row as tiebreak for aliases of one import.
+      pinvokeSortKey (td, m) = case metPInvoke m of
+        Just pinv -> (piModule pinv, piEntry pinv,
+          Map.findWithDefault 0 (methodKey td m) (moMethodRow model))
+        Nothing -> ("", "", 0)
   implRows <- mapM (implMapRowBytes encW wMemberForwarded wImportScope
     moduleRefRow (moMethodRow model)) pinvokeMethods
   msRows <- mapM (methodSpecRowBytes encW wMethodDefOrRef) (moMethodSpecKeys model)
