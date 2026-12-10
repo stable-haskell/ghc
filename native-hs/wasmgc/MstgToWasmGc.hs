@@ -143,7 +143,14 @@
 --   direct-call preconditions -- float to top level before discovery
 --   (See Note [Floated capturing closures in WasmGC], See Note
 --   [Floated recursive groups in WasmGC]); groups with value uses,
---   void captures, or unresolvable captures stay refused.
+--   void captures, or unresolvable captures stay refused. Recursive
+--   groups float on saturated uses alone even without captures
+--   (See Note [Capture-free mutual letrec in WasmGC]), emitted
+--   @return_call_ref@ bounce sites are censused against the bounded
+--   trampoline budget (See Note [Bounded tail bounces in WasmGC]),
+--   and multi-use nullary top-level CAFs force once through
+--   deterministic one-shot init globals (See Note [Multi-CAF
+--   one-shot init globals in WasmGC]).
 -- * 'MStringItem' items are ignored. Everything else (foreign calls,
 --   'MPrimCall', 'MManagedSlice', 'MMakeHaskellWeak', 'MTmcLoop',
 --   'MSimdCountedLoop', unknown primops, multi-result primops, unknown
@@ -226,6 +233,7 @@ import WasmGcAst
   , WasmMem (..)
   , WasmModule (..)
   )
+import WasmGcCallbackTable (checkTailBounceSites)
 import WasmGcHeapLowering (checkBlockTypeArity, optWasmModuleB3)
 import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normalizeModuleForWasmGc, squeezeDeadTopsB10)
 
@@ -5359,6 +5367,8 @@ data Ctx = Ctx
   , cxIdxToRaw :: Map.Map Word32 RawSort
   , cxUsesPrint :: Bool
   , cxUsesExit :: Bool
+  , cxCafs :: Map.Map FunKey (Word32, Word32)
+  , cxCafOrder :: [FunKey]
   }
 
 -- Note [Lifted bodies with lets and cases in WasmGC]
@@ -5492,6 +5502,90 @@ forceSeq state val thunk scratch =
       ]
   ]
 
+-- | CAF one-shot force sequence (See Note [Multi-CAF one-shot init
+-- globals in WasmGC]): like 'forceSeq' but stack-based (call, publish
+-- through the value global, read it back), so no scratch local is
+-- needed at arbitrary call sites and any single result sort works.
+cafForceSeq :: Word32 -> Word32 -> Word32 -> ValType -> [Instr]
+cafForceSeq state val thunk sort =
+  [ I_GlobalGet state
+  , I_I32Const 0
+  , I_I32Eq
+  , I_If
+      (BT_Val sort)
+      [ I_I32Const 1
+      , I_GlobalSet state
+      , I_Call thunk
+      , I_GlobalSet val
+      , I_I32Const 2
+      , I_GlobalSet state
+      , I_GlobalGet val
+      ]
+      [ I_GlobalGet state
+      , I_I32Const 1
+      , I_I32Eq
+      , I_If (BT_Val sort) [I_Unreachable] [I_GlobalGet val]
+      ]
+  ]
+
+-- | The zero\/null initializer of one CAF value global (See Note
+-- [Multi-CAF one-shot init globals in WasmGC]).
+cafInitInstr :: ValType -> Either String Instr
+cafInitInstr sort = case sort of
+  VT_I32 -> Right (I_I32Const 0)
+  VT_I64 -> Right (I_I64Const 0)
+  VT_F64 -> Right (I_F64Const 0)
+  VT_Ref (RefType False _) ->
+    refuse "internal: funcref CAF selected for one-shot globals"
+  VT_Ref (RefType _ heap) -> Right (I_RefNull heap)
+
+-- | Value uses of every identity in one expression (See Note
+-- [Multi-CAF one-shot init globals in WasmGC]): 'MVar' nodes and
+-- 'MVarArg' arguments at any depth, including let-bound closure and
+-- thunk bodies. Call heads are not value uses; they are censused
+-- separately through 'funTargetsInExpr'.
+cafValueUses :: MstgExpr -> Map.Map MstgIdent Int
+cafValueUses expr = case expr of
+  MVar ident -> Map.singleton ident 1
+  MApp _ args -> cafArgUses args
+  MCon _ args -> cafArgUses args
+  MOp _ args _ _ -> cafArgUses args
+  MCase scrut _ _ alts ->
+    foldl mergeUses (cafValueUses scrut)
+      [cafValueUses rhs | MstgAlt _ _ rhs <- alts]
+  MLet _ binds body -> cafBindUses binds body
+  MLetNoEscape _ binds body -> cafBindUses binds body
+  MTick _ sub -> cafValueUses sub
+  MDirectCall _ args _ -> cafArgUses args
+  MPureRecCall _ args _ _ -> cafArgUses args
+  MUnboxedReturn _ args -> cafArgUses args
+  MAllocCon _ _ args -> cafArgUses args
+  MAllocSelector _ _ arg -> cafArgUses [arg]
+  MSpeculativeEval _ fast slow ->
+    mergeUses (cafValueUses fast) (cafValueUses slow)
+  MRegionVirtualCon _ args -> cafArgUses args
+  MTmcLoop _ arg nil _ _ _ ->
+    mergeUses (cafArgUses [arg]) (cafValueUses nil)
+  MManagedSlice a b c -> cafArgUses [a, b, c]
+  MSimdCountedLoop _ _ arg body ->
+    mergeUses (cafArgUses [arg]) (cafValueUses body)
+  MMakeHaskellWeak a b mf ->
+    cafArgUses ([a, b] ++ maybe [] (\m -> [m]) mf)
+  MChargeBytes _ sub -> cafValueUses sub
+  MLit _ -> Map.empty
+  where
+    mergeUses acc other = Map.unionWith (+) acc other
+    cafArgUses args = foldl mergeUses Map.empty
+      [Map.singleton ident 1 | MVarArg ident <- args]
+    cafBindUses binds body =
+      foldl mergeUses (cafValueUses body) [cafRhsUses rhs | MstgBind _ rhs <- binds]
+    cafRhsUses rhs = case rhs of
+      MClosure _ _ _ _ sub _ _ -> cafValueUses sub
+      MThunk sub -> cafValueUses sub
+      MSingleEntry sub -> cafValueUses sub
+      MConRhs _ _ args _ -> cafArgUses args
+      MSelector _ _ arg -> cafArgUses [arg]
+
 -- Note [Nullary globals as values in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- A top-level nullary closure referenced as a value (the @*_sat@
@@ -5599,6 +5693,11 @@ cmpVar ctx env ident
                 fidx <- orRefuse (Map.lookup key (cxFunIdx ctx)) "unknown function"
                 results <- orRefuse (Map.lookup key (cxFunResults ctx)) "unknown function results"
                 case results of
+                  -- See Note [Multi-CAF one-shot init globals in
+                  -- WasmGC]: a selected CAF forces through its
+                  -- one-shot globals instead of calling per use.
+                  [sort] | Just (cafState, cafVal) <- Map.lookup key (cxCafs ctx) ->
+                    Right (cafForceSeq cafState cafVal fidx sort, sort)
                   [sort] -> Right ([I_Call fidx], sort)
                   _ -> refuse "global function used as a value"
           _ -> refuse "global function used as a value"
@@ -9004,6 +9103,20 @@ refFuncIdxsInInstrs = concatMap one
     one (I_If _ xs ys) = refFuncIdxsInInstrs xs ++ refFuncIdxsInInstrs ys
     one _ = []
 
+-- | Signature indices of every @return_call_ref@ bounce site in one
+-- instruction list, descending nested blocks (See Note [Bounded tail
+-- bounces in WasmGC]).
+returnCallRefIdxsInInstrs :: [Instr] -> [Word32]
+returnCallRefIdxsInInstrs = concatMap one
+  where
+    one (I_ReturnCallRef idx) = [idx]
+    one (I_Block _ xs) = returnCallRefIdxsInInstrs xs
+    one (I_Loop _ xs) = returnCallRefIdxsInInstrs xs
+    one (I_If _ xs ys) =
+      returnCallRefIdxsInInstrs xs ++ returnCallRefIdxsInInstrs ys
+    one (I_TryTable _ _ xs) = returnCallRefIdxsInInstrs xs
+    one _ = []
+
 -- | Deduplicate indices keeping first-use order.
 dedupWasmIdx :: [Word32] -> [Word32]
 dedupWasmIdx = foldr (\idx acc -> case idx `elem` acc of True -> acc; False -> idx : acc) []
@@ -10852,9 +10965,9 @@ tryFloatClosure
   -> MstgExpr
   -> FloatSt
   -> Maybe (MstgExpr, FloatSt)
-tryFloatClosure top reps env shadow _rec binder rhs body st = case rhs of
+tryFloatClosure top reps env shadow rec binder rhs body st = case rhs of
   MClosure upd ccs _free args cbody treps dead ->
-    case floatClosureArgs reps env shadow binder args cbody body of
+    case floatClosureArgs reps env shadow rec binder args cbody body of
       Nothing -> Nothing
       Just capBinders
         | isLocalIdent (binderIdent top) -> Nothing
@@ -10930,6 +11043,62 @@ tryFloatClosure top reps env shadow _rec binder rhs body st = case rhs of
 -- uses, and nested binders are tracked during descent exactly as
 -- for single floats).
 
+-- Note [Capture-free mutual letrec in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A recursive let group whose members capture nothing and are never
+-- primop actions (the textbook local @evenF@\/@oddF@ pair, or a
+-- single self-recursive worker) previously met the @cannot lift@
+-- refusal at discovery: every sibling name is a free local of the
+-- other bodies, so no member is closed. 'tryFloatClosure' and
+-- 'tryFloatGroup' now float such recursive groups on their saturated
+-- direct uses alone (the @rec@ arm above): each member becomes a
+-- fresh top-level closure with an empty capture prefix, self and
+-- mutual calls rewrite to the fresh tops, and the whole group stays
+-- all-or-nothing exactly as for capturing groups. Nonrecursive
+-- groups keep the old capturer\/action requirements because
+-- discovery already lifts their closed members, so no previously
+-- compiling program changes shape. Tail calls between the floated
+-- members then lower to @return_call@ directly (or
+-- @return_call_ref@ when a member flows through a funcref formal),
+-- and the emitted bounce sites are censused against the bounded
+-- trampoline budget (See Note [Bounded tail bounces in WasmGC]).
+-- See Note [Capture-free mutual letrec in WasmGC].
+--
+-- Note [Bounded tail bounces in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every @return_call_ref@ site in the compiled module is censused
+-- by signature index after code generation and admitted through
+-- 'checkTailBounceSites' ('WasmGcCallbackTable'): the index must
+-- stay inside the module signature table and the per-shape site
+-- count must stay within @maxTailBounces@. A mutually recursive
+-- signature class therefore bounces through a bounded, registered
+-- trampoline shape set instead of an unbounded collection of
+-- indirect tail sites; over-budget shapes refuse fail closed with
+-- the @callback-table:@ detail under the stock @refuse-wasmgc:@
+-- marker. Ordinary @return_call@ sites (direct targets) need no
+-- census: their index is resolved from the function table itself.
+-- See Note [Bounded tail bounces in WasmGC].
+--
+-- Note [Multi-CAF one-shot init globals in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A nullary top-level closure referenced as a value (a CAF) used to
+-- materialize by calling its function at every use, so a CAF with
+-- effectful primops in its body (a shared @MutVar#@ cell, a counted
+-- increment) re-evaluated per use instead of once. 'compileWith'
+-- now selects the deterministic multi-CAF set -- nullary tops, other
+-- than the entry, with a single result sort, at least two value uses
+-- across the reachable bodies, and no call-head uses (a direct call
+-- would bypass the cache) -- in function order, and allocates two
+-- module globals per selected CAF after the memo cells and the mask
+-- global: an @i32@ state (0 = unevaluated, 1 = black hole, 2 =
+-- published) and a value cell of the result sort, zero\/null
+-- initialized. 'cmpVar' forces through 'cafForceSeq': claim
+-- 0->1, call once, publish, then read the cache; a re-entrant use
+-- traps on state 1. Selection is a pure function of the reachable
+-- definitions, so global indices are deterministic; CAFs outside
+-- the set keep the stock call-per-use materialization.
+-- See Note [Multi-CAF one-shot init globals in WasmGC].
+--
 -- | One group member selected for the float (See Note [Floated
 -- recursive groups in WasmGC]).
 data GroupPlan = GroupPlan
@@ -10959,12 +11128,12 @@ tryFloatGroup
   -> MstgExpr
   -> FloatSt
   -> Maybe ([MstgBind], MstgExpr, FloatSt)
-tryFloatGroup top reps env shadow _rec binds body st =
+tryFloatGroup top reps env shadow rec binds body st =
   case mapM asClosure binds of
     Nothing -> Nothing
     Just infos
       | isLocalIdent (binderIdent top) -> Nothing
-      | otherwise -> case groupFloatArgs reps env shadow infos body of
+      | otherwise -> case groupFloatArgs reps env shadow rec infos body of
           Nothing -> Nothing
           Just plans
             | null plans -> Nothing
@@ -10986,16 +11155,19 @@ tryFloatGroup top reps env shadow _rec binds body st =
 -- float, and capture-free members with saturated uses join them so
 -- floated bodies never reference a residual sibling -- but only when
 -- at least one capturing member floats, so groups that already
--- compile (all members closed) stay exactly as before. Returns
--- 'Nothing' when the group must stay.
+-- compile (all members closed) stay exactly as before. A recursive
+-- group with no capturer floats on saturated uses alone (See Note
+-- [Capture-free mutual letrec in WasmGC]). Returns 'Nothing' when
+-- the group must stay.
 groupFloatArgs
   :: Map.Map MstgIdent MstgBinder
   -> Map.Map MstgIdent (MstgIdent, [MstgBinder])
   -> Set.Set MstgIdent
+  -> Bool
   -> [(MstgBinder, MstgRhs, [MstgBinder], MstgExpr)]
   -> MstgExpr
   -> Maybe [GroupPlan]
-groupFloatArgs reps env shadow infos body = case mapM perMember infos of
+groupFloatArgs reps env shadow rec infos body = case mapM perMember infos of
   Nothing -> Nothing
   Just elected ->
     let capturers = [plan | (plan, True, _) <- elected]
@@ -11003,8 +11175,18 @@ groupFloatArgs reps env shadow infos body = case mapM perMember infos of
         -- it has a saturated use to rewrite: dead companions stay
         -- residual and lift at discovery exactly as before.
         companions = [plan | (plan, False, uses) <- elected, uses > 0]
-    in case capturers of
-      [] -> Nothing
+        -- See Note [Capture-free mutual letrec in WasmGC]: a recursive
+        -- group whose members only call each other (no captures, no
+        -- action uses) still meets the @cannot lift@ refusal at
+        -- discovery, because each sibling is a free local of the
+        -- others. Such a group floats on its saturated uses alone;
+        -- nonrecursive groups keep the capturer requirement because
+        -- discovery already lifts their closed members.
+    in case (capturers, rec) of
+      ([], True) -> case companions of
+        [] -> Nothing
+        _ -> Just companions
+      ([], False) -> Nothing
       _ -> Just (capturers ++ companions)
   where
     members = Set.fromList [binderIdent b | (b, _, _, _) <- infos]
@@ -11149,12 +11331,13 @@ floatClosureArgs
   :: Map.Map MstgIdent MstgBinder
   -> Map.Map MstgIdent (MstgIdent, [MstgBinder])
   -> Set.Set MstgIdent
+  -> Bool
   -> MstgBinder
   -> [MstgBinder]
   -> MstgExpr
   -> MstgExpr
   -> Maybe [MstgBinder]
-floatClosureArgs reps env shadow binder args cbody body
+floatClosureArgs reps env shadow rec binder args cbody body
   | null args = Nothing
   | otherwise =
       let argIdents = map binderIdent args
@@ -11189,9 +11372,13 @@ floatClosureArgs reps env shadow binder args cbody body
                 -- signal (See Note [Action closures through state
                 -- primops in WasmGC]): a closed action must reach top
                 -- level for the direct call, while any other closed
-                -- closure stays exactly as before.
+                -- closure stays exactly as before. A recursive
+                -- capture-free closure floats on its saturated uses
+                -- alone (See Note [Capture-free mutual letrec in
+                -- WasmGC]): discovery cannot lift it because its own
+                -- name is a free local of its body.
                 True -> case caps of
-                  [] -> case aBody + aRest > 0 of
+                  [] -> case aBody + aRest > 0 || rec of
                     True -> Just []
                     False -> Nothing
                   _ -> Just capBinders
@@ -13436,6 +13623,34 @@ compileWith profile mod_ entry exportSpecs = do
           False -> 0 :: Word32
       rawRes2 = foldr (\tkey acc -> Map.insert tkey [RInt] acc) rawRes thunkKeys
       valRes2 = foldr (\tkey acc -> Map.insert tkey [VT_I64] acc) valRes thunkKeys
+      -- See Note [Multi-CAF one-shot init globals in WasmGC]: the
+      -- deterministic CAF set in function order, selected by a pure
+      -- census over the reachable bodies.
+      cafValueCounts =
+        foldl (Map.unionWith (+)) (Map.empty :: Map.Map MstgIdent Int)
+          [cafValueUses (fdBody def) | def <- Map.elems allDefs2]
+      cafCallCounts =
+        foldl (Map.unionWith (+)) (Map.empty :: Map.Map MstgIdent Int)
+          [ Map.singleton target (1 :: Int)
+          | def <- Map.elems allDefs2
+          , target <- funTargetsInExpr (fdBody def)
+          ]
+      cafKeys0 = [key | key <- funOrder, cafQualifies key]
+      cafQualifies key = case key of
+        FKTop ident ->
+          ident /= entryEff
+            && cafNullary key
+            && cafSingleSort key
+            && Map.findWithDefault 0 ident cafValueCounts >= 2
+            && Map.findWithDefault 0 ident cafCallCounts == 0
+        FKLifted _ -> False
+      cafNullary key = case Map.lookup key allDefs2 of
+        Just def -> null (fdBinders def)
+        Nothing -> False
+      cafSingleSort key = case Map.lookup key valRes2 of
+        Just [VT_Ref (RefType False _)] -> False
+        Just [_sort] -> True
+        _ -> False
   rawParams <- mapM (paramRawsOf te) allDefs2
   cons <- fmap (foldr appendConstraints noConstraints) (mapM (collectWalk te rawRes2 allDefs2 globOf (discLiftBind disc) deferredSites) funOrder)
   (paramSorts, funTypeIdx, sigGroups, sigTypes) <- resolveSigs te allDefs2 rawParams valRes2 funOrder cons
@@ -13462,11 +13677,38 @@ compileWith profile mod_ entry exportSpecs = do
           , cxIdxToRaw = idxToRaw
           , cxUsesPrint = usesPrint
           , cxUsesExit = usesExit
+          , cxCafs = Map.empty
+          , cxCafOrder = []
           }
   (layouts, _) <- foldLayouts ctx0 classMap thunkNames cyclic funOrder 0
-  let ctx = ctx0 {cxLayouts = layouts}
+  -- See Note [Multi-CAF one-shot init globals in WasmGC]: CAF cells
+  -- trail the memo cells and the mask global, in function order.
+  let cafBase =
+        sum [2 * fromIntegral (length (layMemos layout)) | layout <- Map.elems layouts]
+          + case usesMask (Map.elems allDefs2) of
+              True -> 1
+              False -> 0 :: Word32
+      cafMap =
+        Map.fromList
+          (zipWith (\key base -> (key, (base, base + 1))) cafKeys0
+            [cafBase, cafBase + 2 ..])
+      ctx = ctx0 {cxLayouts = layouts, cxCafs = cafMap, cxCafOrder = cafKeys0}
   refFuncs <- collectRefFuncs ctx funOrder
   funcs <- mapM (cmpFunc ctx) funOrder
+  -- See Note [Bounded tail bounces in WasmGC]: census the emitted
+  -- @return_call_ref@ sites by signature shape and refuse any shape
+  -- outside the module signature table or above the trampoline
+  -- budget before the module is assembled.
+  let bounceSigCount =
+        fromIntegral (sum [length subs | RecGroup subs <- teRecGroup te : sigGroups]) :: Word32
+      bounceCounts =
+        foldl (\acc sie -> Map.insertWith (+) sie 1 acc) Map.empty
+          (concatMap (returnCallRefIdxsInInstrs . wfBody) funcs)
+  _ <- mapM_
+    (\(sigIdx, sites) -> case checkTailBounceSites bounceSigCount sigIdx sites of
+       Left err -> refuse err
+       Right () -> Right ())
+    (Map.toList bounceCounts)
   entryIdx <- orRefuse (Map.lookup (FKTop entryEff) (cxFunIdx ctx)) "unknown entry closure"
   globals <- buildGlobals ctx funOrder
   -- Call-table element emission (See Note [ADT br_on_cast/br_table
@@ -13581,11 +13823,22 @@ compileWith profile mod_ entry exportSpecs = do
         ]
     buildGlobals ctx order = do
       memoGlobals <- concat <$> mapM (globOfKey ctx) order
+      -- See Note [Multi-CAF one-shot init globals in WasmGC]: CAF
+      -- cells trail the mask global, two per selected CAF in
+      -- function order.
+      cafGlobals <- concat <$> mapM (cafGlob ctx) (cxCafOrder ctx)
       -- See Note [Masking state in WasmGC]: the mask-state global
       -- trails all memo cells.
       case usesMask (Map.elems (cxDefs ctx)) of
-        True -> Right (memoGlobals ++ [WasmGlobal True VT_I64 [I_I64Const 0]])
-        False -> Right memoGlobals
+        True -> Right (memoGlobals ++ [WasmGlobal True VT_I64 [I_I64Const 0]] ++ cafGlobals)
+        False -> Right (memoGlobals ++ cafGlobals)
+    cafGlob ctx key = do
+      _cells <- orRefuse (Map.lookup key (cxCafs ctx)) "unknown CAF cells"
+      sort <- case Map.lookup key (cxFunResults ctx) of
+        Just [resultSort] -> Right resultSort
+        _ -> refuse "internal: CAF without a single result sort"
+      initInstr <- cafInitInstr sort
+      Right [WasmGlobal True VT_I32 [I_I32Const 0], WasmGlobal True sort [initInstr]]
     globOfKey ctx key = do
       def <- orRefuse (Map.lookup key (cxDefs ctx)) "unknown function"
       layout <- orRefuse (Map.lookup key (cxLayouts ctx)) "unknown function layout"

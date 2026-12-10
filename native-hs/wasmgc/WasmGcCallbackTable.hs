@@ -75,6 +75,13 @@ module WasmGcCallbackTable
   , checkDispatchNull
   , checkTokenSealed
   , checkReentry
+  , TailBounce (..)
+  , maxTailBounces
+  , encodeTailBounce
+  , decodeTailBounceAt
+  , checkTailBounce
+  , checkTailBounces
+  , checkTailBounceSites
   ) where
 
 import Data.Word (Word8, Word32)
@@ -634,3 +641,91 @@ checkReentry mask token = do
     CbMaskedInterruptible -> Right tid
     CbMaskedUninterruptible ->
       cbErr "re-entrant callback violates maskAsync uninterruptible frame"
+
+-- ---------------------------------------------------------------------------
+-- Bounded tail-bounce trampoline descriptors
+-- ---------------------------------------------------------------------------
+
+-- Note [Bounded tail bounces in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A tail call through a @funcref@ local (@return_call_ref@) re-enters
+-- the trampoline with only a type index pinning the target shape: a
+-- mutually recursive signature class can name arbitrarily many bounce
+-- sites, and an out-of-range index jumps into an unrelated function.
+-- 'TailBounce' registers one bounce target shape against an explicit
+-- per-site budget, and 'checkTailBounce'\/'checkTailBounces' refuse a
+-- type index outside the canonical signature table or a budget above
+-- 'maxTailBounces' before any bounce is admitted. The budget bound is
+-- checked on 'Integer' inputs at the API boundary by construction
+-- (both fields are 'Word32' counts of sites already materialized in
+-- the module, so no arithmetic can wrap past the cap).
+-- See Note [Bounded tail bounces in WasmGC] in 'MstgToWasmGc', where
+-- the compiled module's @return_call_ref@ sites are validated against
+-- this descriptor before emission.
+--
+-- | One registered tail-bounce target: the canonical signature index
+-- a @return_call_ref@ site bounces through, and the maximum number of
+-- bounce sites the trampoline admits for that shape.
+data TailBounce = TailBounce
+  { tbSig :: Word32
+  , tbBudget :: Word32
+  } deriving (Eq, Show)
+
+-- | The largest bounce budget any single trampoline shape may carry.
+maxTailBounces :: Word32
+maxTailBounces = 1024
+
+-- | Encode one bounce descriptor: signature index then budget.
+encodeTailBounce :: TailBounce -> [Word8]
+encodeTailBounce bounce =
+  L.encodeU32 (tbSig bounce) ++ L.encodeU32 (tbBudget bounce)
+
+-- | Decode one bounce descriptor at an offset, refusing truncation.
+decodeTailBounceAt :: ByteString -> Int -> Either String (TailBounce, Int)
+decodeTailBounceAt bs off = do
+  (sig, afterSig) <- readU32At bs off
+  (budget, final) <- readU32At bs afterSig
+  Right (TailBounce sig budget, final)
+
+-- | Admit one bounce target: its signature index must name a
+-- canonical signature and its budget must stay within
+-- 'maxTailBounces' (and be nonzero, since a zero-budget bounce can
+-- never fire).
+checkTailBounce :: [CbSig] -> TailBounce -> Either String ()
+checkTailBounce sigs bounce = do
+  _ <- sigAt sigs (tbSig bounce)
+  if tbBudget bounce == 0
+    then cbErr ("tail bounce budget is zero: " ++ show (tbSig bounce))
+    else if tbBudget bounce > maxTailBounces
+      then cbErr ("tail bounce budget above trampoline bound: "
+        ++ show (tbBudget bounce))
+      else Right ()
+
+-- | Admit a whole bounce table (See Note [Bounded tail bounces in
+-- WasmGC]): every descriptor must pass 'checkTailBounce' and no two
+-- descriptors may register the same signature shape twice.
+checkTailBounces :: [CbSig] -> [TailBounce] -> Either String ()
+checkTailBounces sigs bounces = do
+  mapM_ (checkTailBounce sigs) bounces
+  case duplicates (map tbSig bounces) of
+    [] -> Right ()
+    (dup : _) -> cbErr ("duplicate tail bounce signature: " ++ show dup)
+  where
+    duplicates :: [Word32] -> [Word32]
+    duplicates [] = []
+    duplicates (sig : rest)
+      | sig `elem` rest = sig : duplicates rest
+      | otherwise = duplicates rest
+
+-- | Admit one compiled @return_call_ref@ bounce census: the type
+-- index must stay inside the module signature table and the number
+-- of bounce sites for that shape must stay within the trampoline
+-- budget. This is the form 'MstgToWasmGc' applies to the sites it
+-- actually emitted (See Note [Bounded tail bounces in WasmGC]).
+checkTailBounceSites :: Word32 -> Word32 -> Word32 -> Either String ()
+checkTailBounceSites sigCount sigIdx sites
+  | sigIdx >= sigCount =
+      cbErr ("return_call_ref type index out of range: " ++ show sigIdx)
+  | sites > maxTailBounces =
+      cbErr ("tail bounce sites above trampoline bound: " ++ show sites)
+  | otherwise = Right ()
