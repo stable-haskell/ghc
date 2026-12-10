@@ -2530,31 +2530,49 @@ checkModuleAudit m = case auditShiftAndIntWidths m of
       Just e -> werr e
       Nothing -> ()
 
--- Note [W275 Deterministic Rodata Order]
--- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
--- Constant globals (static rodata) are emitted in canonical name
--- order regardless of caller list or map iteration order: the sorted
--- constant globals refill the constant slots of 'modGlobals' in
--- order, leaving every non-constant global in its slot. Value ids,
--- string-table interning and constant numbering all walk the
--- canonical module, so a permuted rodata list encodes to identical
--- bytes (zero host timestamps: the identification epoch stays 0).
-canonicalRodataModule :: LlvmModule -> LlvmModule
-canonicalRodataModule m = m { modGlobals = refill sortedConsts (modGlobals m) }
+-- Note [W275/W276 Deterministic Symbol Order]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every symbol table is emitted in canonical name order regardless
+-- of caller list or map iteration order: globals, functions and
+-- aliases are each sorted by name, superseding the W275 rodata-only
+-- refill (constant globals are therefore also name-sorted, now
+-- among all globals). Value ids, type/attribute/section first-use
+-- numbering, string-table interning and constant numbering all walk
+-- the canonical module, so any permutation of the three lists
+-- encodes to identical bytes (zero host timestamps: the
+-- identification epoch stays 0). Linkage is never a sort key and
+-- never collapses symbols: 'checkDuplicateSymbols' refuses any
+-- name shared across (or within) the tables -- including an
+-- external global vs an internal function of the same name -- so
+-- the name sort is total on accepted modules and external vs
+-- internal/private linkage encodes exactly as given.
+canonicalModule :: LlvmModule -> LlvmModule
+canonicalModule m = m
+  { modGlobals = sortBy (comparing globName) (modGlobals m)
+  , modFuncs   = sortBy (comparing funName) (modFuncs m)
+  , modAliases = sortBy (comparing aliasName) (modAliases m)
+  }
+
+-- | Refuse duplicate symbol names across the shared
+-- global/function/alias namespace (See Note
+-- [W275/W276 Deterministic Symbol Order]): 'collectNames' would
+-- otherwise silently collapse the later entry onto the earlier id.
+checkDuplicateSymbols :: LlvmModule -> ()
+checkDuplicateSymbols m = go Set.empty symbols
   where
-    sortedConsts = sortBy (comparing rodataKey)
-      [ g | g <- modGlobals m, globIsConst g ]
-    rodataKey g = (globName g, show (globType g), show (globInit g))
-    refill [] gs = gs
-    refill _ [] = []
-    refill (r : rs) (g : gs)
-      | globIsConst g = r : refill rs gs
-      | otherwise = g : refill (r : rs) gs
+    symbols = [ (globName g, show (globLinkage g)) | g <- modGlobals m ]
+           ++ [ (funName f, show (funLinkage f)) | f <- modFuncs m ]
+           ++ [ (aliasName a, show (aliasLinkage a)) | a <- modAliases m ]
+    go _ [] = ()
+    go seen ((n, lnk) : rest)
+      | Set.member n seen =
+          werr ("duplicate symbol name: " ++ show n ++ " (" ++ lnk ++ " linkage)")
+      | otherwise = go (Set.insert n seen) rest
 
 -- | Encode a module to LLVM bitcode bytes. Deterministic: the same
 -- 'LlvmModule' always yields byte-identical output.
 encodeModule :: LlvmModule -> ByteString
-encodeModule m0 = checkModuleAudit m `seq` checkCallArity m `seq` runBW $ do
+encodeModule m0 = checkModuleAudit m `seq` checkCallArity m `seq` checkDuplicateSymbols m `seq` runBW $ do
   emitMagic
   -- Identification block.
   enterBlock identBlock 2
@@ -2570,7 +2588,7 @@ encodeModule m0 = checkModuleAudit m `seq` checkCallArity m `seq` runBW $ do
   emitAbbrev blobAid [AVBlob strBytesAll]
   exitBlock
   where
-    m = canonicalRodataModule m0
+    m = canonicalModule m0
     producer = "Muse Spark LLVM bitcode writer"
     (env0, strBytesAll) = buildEnv m
     emitModule = do

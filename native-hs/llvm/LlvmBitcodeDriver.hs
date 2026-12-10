@@ -41,7 +41,7 @@ import qualified Data.ByteString as BS
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef
-import Data.List (stripPrefix)
+import Data.List (sort, stripPrefix)
 import qualified Data.Set as Set
 import System.Directory (createDirectoryIfMissing, doesFileExist, renameFile)
 import System.Environment (getArgs)
@@ -433,9 +433,13 @@ writeLlvmConfig cfgDir triple layout = do
 -- module name for determinism. Absolute clang path, so minimal @PATH@
 -- is fine.
 compileBitcodeObjs :: Opts -> FilePath -> FilePath -> [String] -> IO [FilePath]
-compileBitcodeObjs opts outDir objDir names = do
+compileBitcodeObjs opts outDir objDir names0 = do
   createDirectoryIfMissing True objDir
-  mapM compileOne names
+  -- Note [W276 sorted object order]: sort here, not only at the
+  -- call site, so clang/link inputs are name-ordered (bit-identical
+  -- link order) even if a caller passes an unsorted module list;
+  -- duplicate names stay adjacent and fail at clang as before.
+  mapM compileOne (sort names0)
   where
     thinArgs = case optThinLto opts of
       False -> []
