@@ -709,6 +709,16 @@ runMulti opts = do
 -- header (major 3) on @BMSTG@ streams before thaw, mirroring
 -- @ghc-ir-pipe@.
 --
+-- Note [W274 LLVM determinism and corrupt-pipe refusal]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'encodeModule' over the pure lowering is byte-identical across
+-- repeats, stdin/file input, binary/text thaw, and every accepted
+-- @-O@ spelling; @--dump-mstg@ text rides stderr only, so stdout
+-- bitcode stays clean. Corrupt streams (truncation, header or
+-- payload bitflip, trailing bytes) refuse at 'checkBmstgHeader'
+-- or 'thawAny' before any stdout byte or output file is written.
+-- Pinned by @test_goal0037_w274_llvm_determinism_fuzz_triad.py@.
+--
 -- Note [Resumable LLVM Pipe]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The pipe stage composes as @producer --dump-mstg | ghc-ir-pipe

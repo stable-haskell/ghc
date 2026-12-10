@@ -665,6 +665,17 @@ errors and zero new flags (INV-QUAL-006):
 -}
 
 {-
+Note [W274 LLVM determinism and corrupt-pipe refusal]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+@emit-target --target=llvm@ serializes the pure lowering with
+'encodeModule', so repeated runs and binary/text thaw spellings of
+one module emit byte-identical @.bc@. 'thawMstgPipe' gates every
+MSTG thaw: corrupt streams (truncation, header or payload bitflip,
+trailing bytes) refuse with empty stdout before any emission.
+Pinned by @test_goal0037_w274_llvm_determinism_fuzz_triad.py@.
+-}
+
+{-
 Note [W272 pipe opt levels]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 The @-O0@/@-O1@/@-O2@ level door (last wins, @-O@/@--opt-mstg@ spell
