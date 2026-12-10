@@ -1238,17 +1238,33 @@ bmstgLengthChecked n
         )
   | otherwise = Right ()
 
+-- Note [Normalized .bmstg decode for deterministic fanout]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The checked doors return 'normalizeBmstgBinderUniques' of the thawed
+-- module, not the module as thawed. Alpha-variant producers (same source,
+-- different local uniques) freeze to different @.bmstg@ bytes, and some
+-- backends (WasmGC measured at w276-s8d) embed those uniques in their
+-- artifacts, so fanning out the as-thawed module is not deterministic
+-- across producers. Acceptance is unchanged in kind: the input must be
+-- the canonical freeze of the thawed module or of its normalization
+-- ('encodeBmstgBytes' output); anything else still refuses. Normalizing
+-- on decode makes every downstream stage (opt, encode, per-target
+-- compile) a function of the alpha-equivalence class only.
+
 -- | Checked @.bmstg@ decode for pipe stages: size bound, then thaw
 -- (magic\/version, truncation and trailing bytes fail closed in
 -- 'thawBinary'), demand the canonical re-freeze equals the input,
--- and pass the lint boundary. Module\/ADT\/target metadata rides in
--- the freeze, so a checked round trip loses nothing across stages.
+-- pass the lint boundary, and return the binder-normalized module
+-- (see Note [Normalized .bmstg decode for deterministic fanout]).
+-- Module\/ADT\/target metadata rides in the freeze, so a checked
+-- round trip loses nothing across stages.
 decodeBmstgBytesChecked :: BS.ByteString -> Either String MstgModule
 decodeBmstgBytesChecked bytes = do
   bmstgLengthChecked (BS.length bytes)
   mm <- thawBinary bytes
-  if freezeBinary mm == bytes
-    then lintChecked mm
+  let normalized = normalizeBmstgBinderUniques mm
+  if freezeBinary mm == bytes || freezeBinary normalized == bytes
+    then lintChecked normalized
     else Left "bmstg pipe: re-frozen bytes differ from input (not canonical)"
 
 -- | Exception-safe 'decodeBmstgBytesChecked': any crash (index,
@@ -1538,9 +1554,10 @@ parseStagePipeArgs args = do
 -- | Checked stream decode for pipe re-entry (the single stdin door):
 -- an empty stream fails closed; a leading @BMSTG@ selects the binary
 -- codec and anything else is canonical @.mstg@ text ('thawAny'); in
--- both cases the re-freeze must equal the input byte-for-byte and the
--- module must pass the deterministic lint boundary before any backend
--- or optimizer sees it.
+-- both cases the re-freeze must equal the input byte-for-byte, the
+-- module must pass the deterministic lint boundary, and the returned
+-- module is binder-normalized (see Note [Normalized .bmstg decode for
+-- deterministic fanout]) before any backend or optimizer sees it.
 decodeBmstgStreamChecked :: BS.ByteString -> Either String MstgModule
 decodeBmstgStreamChecked bytes = do
   bmstgLengthChecked (BS.length bytes)
@@ -1552,7 +1569,7 @@ decodeBmstgStreamChecked bytes = do
         else do
           mm <- thawAny bytes
           if freezeText mm == bytes
-            then lintChecked mm
+            then lintChecked (normalizeBmstgBinderUniques mm)
             else Left "bmstg pipe: re-frozen .mstg bytes differ from input (not canonical)"
 
 -- | Read the stdin stream in binary mode (bounded: past

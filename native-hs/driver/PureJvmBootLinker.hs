@@ -60,6 +60,7 @@ module PureJvmBootLinker
   , manifestHeaders
   , manifestMainClass
   , loadBootModules
+  , decodeBootModuleFile
   , bootAbiMajor
   , checkBootAbi
   , checkBootEpoch
@@ -122,7 +123,7 @@ import GHC.Types.SourceError (throwErrors)
 import Jstg.Ast (AstDoc, astModule)
 import MstgAst (MstgModule (..), MstgIdent (..), MstgBinder (..), MstgArg (..), MstgAlt (..), MstgAltCon (..), MstgAltType (..), MstgExpr (..), MstgRhs (..), MstgBind (..), MstgItem (..), MstgDataCon (..), MstgTyCon (..), MstgExternal (..), MstgRep (..), freeVarsRhsSet, isLocalIdent, jvm25Profile)
 import MstgBridge (toJstgDoc)
-import MstgCodec (thawBinary, thawText)
+import MstgCodec (freezeBinary, freezeText, thawBinary, thawText)
 import MstgLint (LintError (..), lintModule)
 import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
 import MstgToJvmClass (JvmProgram (..), jvmCompileModules)
@@ -1455,7 +1456,9 @@ manifestHeaders payload = reverse (flush cur acc)
 -- or @.mstg@ text) found recursively under a directory, sorted by
 -- path for determinism. A missing directory decodes to @[]@ (the
 -- caller falls back to the embedded boot probe module); undecodable
--- files fail closed.
+-- files fail closed. Every file passes the checked boundary in
+-- 'decodeBootModuleFile' before it may enter a link: as-thawed bytes
+-- and unlinted modules no longer load silently (w276-s8d).
 loadBootModules :: FilePath -> Int -> IO (Either String [MstgModule])
 loadBootModules dir cap
   | null dir = pure (Right [])
@@ -1480,9 +1483,34 @@ loadBootModules dir cap
         else pure [p | takeExtension p == ".bmstg" || takeExtension p == ".mstg"]
     decodeOne path = do
       bytes <- BS.readFile path
-      pure (case takeExtension path of
-        ".bmstg" -> thawBinary bytes
-        _ -> thawText bytes)
+      pure (decodeBootModuleFile path bytes)
+
+-- | Checked boot-archive decode for one file: size bound (matching the
+-- pipe bound in @UnifiedMstgPhasePipe@), thaw, demand the canonical
+-- re-freeze (@freezeBinary@\/@freezeText@) equals the file bytes, and
+-- pass the deterministic lint boundary. Failures name the file so a
+-- corrupt archive entry is locatable; no module is returned partially.
+decodeBootModuleFile :: FilePath -> BS.ByteString -> Either String MstgModule
+decodeBootModuleFile path bytes
+  | BS.length bytes > 268435456 =
+      Left ("boot archive: " ++ path ++ ": exceeds 268435456-byte bound")
+  | otherwise = case takeExtension path of
+      ".bmstg" -> do
+        mm <- thawBinary bytes
+        if freezeBinary mm == bytes
+          then lintBootModule path mm
+          else Left ("boot archive: " ++ path ++ ": re-frozen .bmstg differs from file (not canonical)")
+      _ -> do
+        mm <- thawText bytes
+        if freezeText mm == bytes
+          then lintBootModule path mm
+          else Left ("boot archive: " ++ path ++ ": re-frozen .mstg differs from file (not canonical)")
+
+-- | Lint one boot-archive module, tagging any refusal with its file.
+lintBootModule :: FilePath -> MstgModule -> Either String MstgModule
+lintBootModule path mm = case lintModule mm of
+  Left errs -> Left ("boot archive: " ++ path ++ ": lint: " ++ unwords (map lintText errs))
+  Right _ -> Right mm
 
 -- | The @Main-Class@ header of a jar manifest.
 manifestMainClass :: BS.ByteString -> Either String String
