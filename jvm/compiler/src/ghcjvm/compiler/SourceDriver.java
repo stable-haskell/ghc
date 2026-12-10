@@ -76,7 +76,12 @@ public final class SourceDriver {
    *     {@code -Weverything} variants, and
    *     {@code -fmax-relevant-binds=<n>} / {@code -fno-max-relevant-binds}
    *     ride exactly like the adapter/native-CLI spellings, with the
-   *     frontend validating each loudly), the boolean
+   *     frontend validating each loudly; the w274 diagnostic booleans
+   *     {@code -Werror} / {@code -Wwarnings-deprecations} /
+   *     {@code -fshow-warning-groups} /
+   *     {@code -fno-diagnostics-show-caret} (and negations) ride the
+   *     exact-match {@code FRONTEND_BOOL_FLAGS} lane verbatim, so
+   *     frontend stderr stays byte-identical to stock GHC), the boolean
    *     {@code -w}/{@code -cpp}/{@code -haddock}/{@code -no-hs-main}/
    *     {@code -static}/{@code -hide-all-packages}/{@code -prof}
    *     shapes, joined {@code -D}/{@code -U}/{@code -I}/{@code -i}
@@ -539,7 +544,17 @@ public final class SourceDriver {
       "-no-auto-link-packages", "-no-rtsopts", "-no-rtsopts-suggestions",
       "-auto", "-auto-all", "-caf-all", "-no-auto", "-no-auto-all",
       "-no-caf-all", "-#include", "-Rghc-timing",
-      "-relative-dynlib-paths", "-copy-libs-when-linking");
+      "-relative-dynlib-paths", "-copy-libs-when-linking",
+      // W274: diagnostic-rendering booleans (stock ghc 9.14
+      // --show-options, verified -c): -Werror promotes warnings to
+      // errors, -fshow-warning-groups annotates "(in -Wall)",
+      // -fno-diagnostics-show-caret drops caret blocks, and
+      // -Wwarnings-deprecations enables the deprecations group.
+      // Exact-match here guarantees byte-identical frontend stderr;
+      // bare -Wno-error is not a GHC flag and stays frontend-refused.
+      "-Werror", "-Wwarnings-deprecations", "-Wno-warnings-deprecations",
+      "-fshow-warning-groups", "-fno-show-warning-groups",
+      "-fdiagnostics-show-caret", "-fno-diagnostics-show-caret");
 
   /**
    * Value-taking GHC flags forwarded verbatim with their value
