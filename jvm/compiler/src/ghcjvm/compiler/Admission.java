@@ -3443,7 +3443,7 @@ public final class Admission {
                           + (want.isVoid() ? "void (State#)" : "non-void")
                           + ", got " + have.name());
                     }
-                  } else if (!Objects.equals(have, want)) {
+                  } else if (!sameWordLane(have, want)) {
                     refuse("primop " + opName + " result " + i + " expects " + want.name()
                         + ", got " + have.name());
                   }
@@ -7036,7 +7036,7 @@ public final class Admission {
         }
         return;
       }
-      if (have.size() != 1 || !Objects.equals(have.get(0), want)) {
+      if (have.size() != 1 || !sameWordLane(have.get(0), want)) {
         refuse("primop " + name + " argument " + i + " expects " + want.name()
             + ", got " + repNames(have));
       }
@@ -7266,7 +7266,7 @@ public final class Admission {
       }
       Closure callee = (Closure) t.bind().rhs();
       List<Rep> have = callee.typeReps();
-      if (concrete(have) && !have.equals(want)) {
+      if (concrete(have) && !argumentRepsAgree(want, have)) {
         // Revision 3 tail-bottom (owner-resolved 2.2): a saturated tail
         // call to a resolved dead_end-marked callee with present concrete
         // reps on both sides never returns normally, so the mismatch
@@ -7489,11 +7489,34 @@ public final class Admission {
     return reps != null && !reps.isEmpty() && !reps.contains(Rep.BOXED);
   }
 
+  /**
+   * W273-s2e: the 64-bit word lane carries both {@code Int#} and {@code Word#}
+   * bit patterns identically on this target (one long slot, sign-blind lane
+   * load/store), and GHC's unariser emits exactly that interchange for
+   * unboxed-sum tags: the tag formal is {@code Word#} while the tag literal
+   * and the tag case binder are {@code Int#} (unboxedsums3/6/9/11), and the
+   * UnalignedAddrPrimOps offset/value lanes cross the same pair through
+   * {@code word2Int#}-shaped conversions. Agreement is therefore exact
+   * equality extended by the single {@code INT}/{@code WORD} swap; every
+   * other rep pair (sized lanes, float/double, reference lanes) still
+   * requires equality, so stale caller/callee tables keep refusing.
+   */
+  static boolean sameWordLane(Rep a, Rep b) {
+    return Objects.equals(a, b)
+        || (a.kind() == Rep.Kind.INT && b.kind() == Rep.Kind.WORD)
+        || (a.kind() == Rep.Kind.WORD && b.kind() == Rep.Kind.INT);
+  }
+
   /** Empty and singleton VOID are the two supported zero-width encodings. */
   private static boolean argumentRepsAgree(List<Rep> want, List<Rep> have) {
     boolean wantVoid = want.isEmpty() || want.equals(ONE_VOID);
     boolean haveVoid = have.isEmpty() || have.equals(ONE_VOID);
-    return wantVoid ? haveVoid : want.equals(have);
+    if (wantVoid || haveVoid) {
+      return wantVoid ? haveVoid : want.equals(have);
+    }
+    return want.size() == have.size()
+        && java.util.stream.IntStream.range(0, want.size())
+            .allMatch(i -> sameWordLane(want.get(i), have.get(i)));
   }
 
   private static List<String> fieldNames(Constructor c) {
