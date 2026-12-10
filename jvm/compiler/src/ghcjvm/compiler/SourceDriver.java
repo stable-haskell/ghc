@@ -304,11 +304,13 @@ public final class SourceDriver {
    * compiles is retained as an independent route, not a requirement.
    *
    * <p>Resolution is cached single-entry keyed on the raw
-   * ``(docs, jar)`` pair: the expensive boot-disjointness discovery
-   * re-runs only when the pair changes, while the directory listing
-   * is re-read on every hit (a changed, unset, or replaced binding
-   * therefore never serves stale documents). Unset on both sides is
-   * the legacy behaviour, byte-identical.
+   * ``(docs, jar)`` pair (length-prefixed, never newline-joined): the
+   * directory listing is re-read on every hit (a changed, unset, or
+   * replaced binding therefore never serves stale documents), and a
+   * hit revalidates the archive's existence and boot-disjointness
+   * exactly as a cold resolve does (w275) -- the cache memoizes the
+   * resolved value, never the refusal verdicts. Unset on both sides
+   * is the legacy behaviour, byte-identical.
    */
   /** Env var naming the optional extra library-closure document directory. */
   public static final String EXTRA_CLOSURE_DOCS_DIR_ENV = "GHC_JVM_EXTRA_CLOSURE_DOCS_DIR";
@@ -386,12 +388,23 @@ public final class SourceDriver {
           + " from " + EXTRA_CLOSURE_DOCS_DIR_ENV + " is missing or not a directory; refusing");
     }
     java.util.List<Path> docs = listClosureDocs(docsPath);
-    String key = dir + "\n" + jar;
+    // Length-prefixed key (see Note [Extra closure env wiring]): a
+    // newline-joined pair aliases distinct (dir, jar) spellings.
+    String key = dir.length() + ":" + dir + jar.length() + ":" + jar;
+    Path jarPath = Path.of(jar);
     ExtraClosure hit = cachedClosure;
     if (hit != null && key.equals(cachedClosureKey) && hit.docs().equals(docs)) {
+      // A warm hit revalidates exactly what a cold resolve refuses on
+      // (w275): the archive must still be a regular file and the
+      // documents must still be boot-disjoint, or a resident JVM would
+      // serve a closure a deletion or boot-snapshot swap invalidated.
+      if (!java.nio.file.Files.isRegularFile(jarPath)) {
+        throw new IllegalStateException("optional library closure jar " + jar
+            + " from " + EXTRA_CLOSURE_JAR_ENV + " is missing; refusing");
+      }
+      refuseBootClash(docs);
       return java.util.Optional.of(hit);
     }
-    Path jarPath = Path.of(jar);
     if (!java.nio.file.Files.isRegularFile(jarPath)) {
       throw new IllegalStateException("optional library closure jar " + jar
           + " from " + EXTRA_CLOSURE_JAR_ENV + " is missing; refusing");

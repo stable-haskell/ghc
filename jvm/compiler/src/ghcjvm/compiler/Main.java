@@ -387,9 +387,12 @@ public final class Main {
    */
   public static int run(String[] argv) {
     // Per-request isolation: drop any cross-JAR worker index a previous
-    // in-process compile installed in this JVM. compileProgram installs
+    // in-process compile installed in this JVM, and drop this run's own
+    // index on return (see the finally below). compileProgram installs
     // this run's own index before emitting, and the cas-condy store lane
-    // below still observes it within this run, exactly as cold.
+    // still observes it within this run, exactly as cold; without the
+    // return-side clear a warm JVM would keep serving this request's
+    // static twins to later in-process compiles (cold JVM: empty).
     Codegen.CrossJarWorkers.setActive(Map.of());
     Trace trace = null;
     for (int i = 0; i < argv.length; i++) {
@@ -409,6 +412,10 @@ public final class Main {
       return run(argv, trace);
     } finally {
       end(total);
+      // Return-side isolation (see the start-of-run clear above): no
+      // request's worker index outlives its request in a resident JVM,
+      // on success, refusal, or throw alike.
+      Codegen.CrossJarWorkers.setActive(Map.of());
     }
   }
 
