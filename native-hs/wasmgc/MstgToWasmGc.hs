@@ -103,7 +103,12 @@
 --   (@newByteArray#@, @writeWord8Array#@, @indexWord8Array#@,
 --   @copyByteArray#@, @compareByteArrays#@, @unsafeFreezeByteArray#@,
 --   @readWord8Array#@, @sizeofByteArray#@, @sizeofMutableByteArray#@,
---   @getSizeofMutableByteArray#@;
+--   @getSizeofMutableByteArray#@,
+--   @copyMutableByteArrayNonOverlapping#@, @resizeMutableByteArray#@,
+--   @unsafeThawByteArray#@, @newPinnedByteArray#@,
+--   @newAlignedPinnedByteArray#@ (See Note [ByteArray resize and
+--   pinned allocation in WasmGC]) and @atomicSwapMutVar#@ on the
+--   @$SyncCell@ lane (See Note [Atomic MutVar swap in WasmGC]);
 --   See Note [Heap byte arrays in WasmGC],
 --   See Note [Mutable byte reads and sizes in WasmGC]), which erase
 --   @State#@ the same way. Real @ByteArray#@\/@MutableByteArray#@
@@ -296,6 +301,56 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- before any write, and out-of-range spans trap in @array.get_u@ \/
 -- @array.set@ (fail closed; bytes written before the trap are not
 -- rolled back, as for the other loop lanes). Both yield @i64@ 0.
+--
+-- Note [ByteArray resize and pinned allocation in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @resizeMutableByteArray# arr n@ (arity 2 after state erasure)
+-- allocates a fresh @$ByteArr@ of length @n@ and copies the
+-- @min(len arr, n)@ prefix into it ('byteResizeLoop'): the fresh
+-- array is stashed in the per-frame slice slot ('laySliceTmp',
+-- allocated after the heap-string slots exactly when a resize site
+-- appears, so resize-free modules keep their locals), the prefix
+-- length is the unsigned minimum of the old length and @n@, and the
+-- copied prefix follows the counted-loop discipline of
+-- 'byteCopyLoop' (effect-free operand fragments re-emitted per
+-- iteration). The remainder stays zero-filled, as for
+-- @newByteArray#@: GHC leaves it uninitialized and reads of it are
+-- out of contract on every lane. A negative or oversized @n@ traps
+-- in @array.new_default@ before any copy (fail closed). GHC may
+-- shrink in place and invalidate the source alias; this lane always
+-- returns a fresh array, so source aliases keep their old contents
+-- and length (using the source after a resize is out of contract).
+-- @copyMutableByteArrayNonOverlapping#@ (arity 5) is the
+-- no-overlap-tolerant twin of @copyMutableByteArray#@ and lowers to
+-- the same overlap-safe 'byteMoveLoop'. @unsafeThawByteArray#@
+-- (arity 1) is the identity, exactly like its freeze twin: frozen
+-- and mutable arrays share @$ByteArr@ storage here, so thaw aliases
+-- the frozen array. @newPinnedByteArray#@ (arity 1) and
+-- @newAlignedPinnedByteArray#@ (arity 2, size then alignment) are
+-- @array.new_default@ like @newByteArray#@: pinning and alignment
+-- are address guarantees no primop on this lane can observe (there
+-- is no @Addr#@ lane and the @$ByteArr@ reference never escapes as
+-- a raw address), so the alignment operand fragment is dropped.
+-- @shrinkMutableByteArray#@ stays refused: shrinking in place
+-- would change the length observed through every alias, which a
+-- bare @$ByteArr@ reference cannot record.
+--
+-- Note [Atomic MutVar swap in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @atomicSwapMutVar# cell new@ (arity 2 after state erasure)
+-- stores @new@ into the @$SyncCell@ value slot and yields the
+-- previous value, on the sequential lane of
+-- (See Note [Sequential synchronisation cells in WasmGC]): the old
+-- value is read first and stays under the store operands on the
+-- stack (@struct.get@ then @struct.set@), so no scratch local is
+-- needed and the cell fragment (effect-free) is simply re-emitted.
+-- The result sort is the cell value sort ('cellValueSort'):
+-- unboxed values refuse exactly like @readMutVar#@. The
+-- function-taking spellings (@atomicModifyMutVar_#@,
+-- @atomicModifyMutVar2#@, @atomicModifyMutVar#@) and the
+-- reference-equality spellings (@casMutVar#@, @sameMutVar#@) stay
+-- refused: this lane has no @ref.eq@ instruction and no
+-- function-valued primop call convention.
 --
 -- Note [Boxed small arrays in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1777,6 +1832,11 @@ intrinsicArgCounts =
   , ("compareByteArrays#", 5), ("unsafeFreezeByteArray#", 1)
   -- See Note [Bulk byte-array operations in WasmGC].
   , ("copyMutableByteArray#", 5), ("setByteArray#", 4)
+  -- See Note [ByteArray resize and pinned allocation in WasmGC]:
+  -- value-only counts after 'stripVoidStateArgs'.
+  , ("copyMutableByteArrayNonOverlapping#", 5)
+  , ("resizeMutableByteArray#", 2), ("unsafeThawByteArray#", 1)
+  , ("newPinnedByteArray#", 1), ("newAlignedPinnedByteArray#", 2)
   -- See Note [Boxed small arrays in WasmGC]: value-only counts.
   , ("newSmallArray#", 2), ("readSmallArray#", 2), ("writeSmallArray#", 3)
   , ("indexSmallArray#", 2), ("sizeofSmallArray#", 1)
@@ -1808,6 +1868,8 @@ intrinsicArgCounts =
   -- separate @putMVar#@ (See Note [Sequential synchronisation cells
   -- in WasmGC]), so both empty-cell spellings share arity 0.
   , ("newMutVar#", 1), ("readMutVar#", 1), ("writeMutVar#", 2)
+  -- See Note [Atomic MutVar swap in WasmGC].
+  , ("atomicSwapMutVar#", 2)
   , ("newMVar#", 0), ("newEmptyMVar#", 0), ("takeMVar#", 1)
   , ("putMVar#", 2), ("readMVar#", 1), ("isEmptyMVar#", 1)
   , ("newTVar#", 1), ("readTVar#", 1), ("readTVarIO#", 1)
@@ -2865,6 +2927,9 @@ rawValueSorts te callee env expr = case expr of
           | name == "copyMutableByteArray#" -> Right [RInt]
           | name == "setByteArray#" -> Right [RInt]
           | name == "unsafeFreezeByteArray#" -> Right [RByteArr]
+          -- See Note [ByteArray resize and pinned allocation in WasmGC].
+          | name == "copyMutableByteArrayNonOverlapping#" -> Right [RInt]
+          | name `elem` ["resizeMutableByteArray#", "unsafeThawByteArray#", "newPinnedByteArray#", "newAlignedPinnedByteArray#"] -> Right [RByteArr]
           -- See Note [Boxed small arrays in WasmGC].
           | name == "newSmallArray#" -> Right [RSmallArr]
           | name == "unsafeFreezeSmallArray#" -> Right [RSmallArr]
@@ -2899,7 +2964,7 @@ rawValueSorts te callee env expr = case expr of
           -- See Note [Sequential synchronisation cells in WasmGC].
           | name `elem` ["newMutVar#", "newMVar#", "newEmptyMVar#", "newTVar#"] ->
               Right [RSyncCell]
-          | name `elem` ["readMutVar#", "readTVar#", "readTVarIO#", "readMVar#", "takeMVar#", "atomically#", "maskAsyncExceptions#", "unmaskAsyncExceptions#", "maskUninterruptible#", "retry#"] ->
+          | name `elem` ["readMutVar#", "readTVar#", "readTVarIO#", "readMVar#", "takeMVar#", "atomically#", "maskAsyncExceptions#", "unmaskAsyncExceptions#", "maskUninterruptible#", "retry#", "atomicSwapMutVar#"] ->
               cellValueSort resReps
           | name `elem` ["writeMutVar#", "writeTVar#", "putMVar#", "isEmptyMVar#", "getMaskingState#"] ->
               Right [RInt]
@@ -4060,6 +4125,7 @@ data LaySt = LaySt
   , lsPutStrTmpUsed :: Bool
   , lsDtosTmpUsed :: Bool
   , lsStrTmpUsed :: Bool
+  , lsSliceTmpUsed :: Bool
   , lsGlob :: Word32
   }
 
@@ -4099,6 +4165,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       , lsPutStrTmpUsed = False
       , lsDtosTmpUsed = False
       , lsStrTmpUsed = False
+      , lsSliceTmpUsed = False
       , lsGlob = globBase
       }
     foldParams st [] = Right st
@@ -4206,10 +4273,21 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
             False -> (locals4, Nothing)
             True -> ( locals4 ++ [closureSort te, closureSort te, closureSort te]
                     , Just (strBase, strBase + 1, strBase + 2) )
+          -- See Note [ByteArray resize and pinned allocation in
+          -- WasmGC]: the resize destination slot follows the
+          -- heap-string slots, so resize-free modules keep their
+          -- locals byte-identical.
+          sliceBase = strBase + case strTmp of
+            Nothing -> 0
+            Just _ -> 3
+          byteRefSort = VT_Ref (RefType True (HT_Var (teByteArrIdx te)))
+          (locals6, sliceTmp) = case lsSliceTmpUsed st of
+            False -> (locals5, Nothing)
+            True -> (locals5 ++ [byteRefSort], Just sliceBase)
       return
         ( Layout
             { layParamCount = paramCount
-            , layLocals = locals5
+            , layLocals = locals6
             , layVars = vars
             , layMemos = lsMemos st
             , layNeedsScratch = lsScratchUsed st
@@ -4219,6 +4297,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
             , layPutStrTmp = putStrTmp
             , layDtosTmp = dtosTmp
             , layStrTmp = strTmp
+            , laySliceTmp = sliceTmp
             , layLets = lsLets st
             }
         , lsGlob st
@@ -4319,9 +4398,14 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
     markLoop st (MPrimOp name)
       | name `elem` [ "copyByteArray#", "compareByteArrays#"
                     , "copyMutableByteArray#", "setByteArray#"
+                    , "copyMutableByteArrayNonOverlapping#"
                     -- See Note [Boxed array copy in WasmGC].
                     , "copyArray#" ] =
           st {lsLoopTmpUsed = True}
+      -- See Note [ByteArray resize and pinned allocation in WasmGC]:
+      -- resize needs the loop index and the slice destination slot.
+      | name == "resizeMutableByteArray#" =
+          st {lsLoopTmpUsed = True, lsSliceTmpUsed = True}
       -- See Note [Masking state in WasmGC]: mask implementations
       -- spill the old state to a per-frame slot.
       | name == "maskAsyncExceptions#"
@@ -4541,6 +4625,7 @@ data Layout = Layout
   , layPutStrTmp :: Maybe (Word32, Word32)
   , layDtosTmp :: Maybe (Word32, Word32, Word32, Word32, Word32, Word32, Word32)
   , layStrTmp :: Maybe (Word32, Word32, Word32)
+  , laySliceTmp :: Maybe Word32
   , layLets :: Map.Map MstgIdent LetClass
   } deriving (Show)
 
@@ -4784,6 +4869,13 @@ deferredBodyOf ctx env ident = do
 cmpVar :: Ctx -> Env -> MstgIdent -> Either String ([Instr], ValType)
 cmpVar ctx env ident
   | isWasmBottom ident = Right ([I_Unreachable], VT_I64)
+  -- See Note [Zero-width void binders in WasmGC]: the global state
+  -- tokens ('realWorld#' produced by @runRW#@ float-out, plus the
+  -- legacy @void#@\\/ @void@ spellings) are zero-width; at a use
+  -- site they materialize as the @i64@ dummy lane every void
+  -- position already carries, never as a heap reference (callers
+  -- sort-check the lane, so a reference use still refuses).
+  | miName ident `elem` ["void#", "void", "realWorld#"] = Right ([I_I64Const 0], VT_I64)
   -- See Note [Deferred effect thunks in WasmGC]: a deferred thunk
   -- evaluates its body here, at the use site, in the current
   -- environment (capture locals are the same slots), and yields
@@ -5229,6 +5321,15 @@ loopTmpOf ctx env = do
   layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
   orRefuse (layLoopTmp layout) "internal: byte loop without a scratch local"
 
+-- | Resize destination slot for 'byteResizeLoop' (See Note
+-- [ByteArray resize and pinned allocation in WasmGC]): allocated by
+-- the layout builder exactly when the function uses
+-- @resizeMutableByteArray#@.
+sliceTmpOf :: Ctx -> Env -> Either String Word32
+sliceTmpOf ctx env = do
+  layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
+  orRefuse (laySliceTmp layout) "internal: byte resize without a slice local"
+
 -- | Mask-save local for the mask implementations (See Note [Masking
 -- state in WasmGC]): allocated by the layout builder exactly when
 -- the function uses a mask primop.
@@ -5330,6 +5431,8 @@ syncCellPrimops =
   , "atomically#", "maskAsyncExceptions#", "unmaskAsyncExceptions#"
   , "maskUninterruptible#", "retry#"
   , "writeMutVar#", "writeTVar#", "putMVar#", "isEmptyMVar#", "getMaskingState#"
+  -- See Note [Atomic MutVar swap in WasmGC].
+  , "atomicSwapMutVar#"
   ]
 
 -- | Whether any top-level binding of the module uses a
@@ -5497,6 +5600,39 @@ byteSetLoop ctx env ti tmp arr off n val = do
                )
              ]
          , I_I64Const 0
+         ]
+    )
+
+-- | See Note [ByteArray resize and pinned allocation in WasmGC]:
+-- fresh-array resize copying the @min(len src, newLen)@ prefix and
+-- yielding the new array. The destination is allocated first (a
+-- negative or oversized length traps there, before any copy) and
+-- stashed in the slice slot; the loop then follows 'byteCopyLoop'
+-- with the bound re-evaluated per iteration from pure fragments.
+byteResizeLoop :: Ctx -> Env -> Word32 -> Word32 -> Word32 -> MstgArg -> MstgArg -> Either String [Instr]
+byteResizeLoop ctx env ti tmp slot src newLen = do
+  let byteRef = VT_Ref (RefType True (HT_Var ti))
+  lenCode <- cmpIntArg ctx env newLen
+  srcCode <- cmpRefArg ctx env byteRef src
+  let srcLen = srcCode ++ [I_ArrayLen, I_I64ExtendI32U]
+      minCode =
+        [ I_Block (BT_Val VT_I64)
+            (srcLen ++ lenCode ++ [I_I64LtU, I_If (BT_Val VT_I64) srcLen lenCode])
+        ]
+      idx0 = [I_I64Const 0, I_LocalGet tmp, I_I64Add, I_I32WrapI64]
+  return
+    ( lenCode ++ [I_I32WrapI64, I_ArrayNewDefault ti, I_LocalSet slot]
+      ++ [I_I64Const 0, I_LocalSet tmp]
+      ++ [ I_Block BT_Empty
+             [ I_Loop BT_Empty
+               ( [I_LocalGet tmp] ++ minCode ++ [I_I64GeU, I_BrIf 1]
+                 ++ [I_LocalGet slot] ++ idx0
+                 ++ srcCode ++ idx0
+                 ++ [I_ArrayGetU ti, I_ArraySet ti]
+                 ++ [I_LocalGet tmp, I_I64Const 1, I_I64Add, I_LocalSet tmp, I_Br 0]
+               )
+             ]
+         , I_LocalGet slot
          ]
     )
 
@@ -5721,6 +5857,38 @@ cmpIntrinsic ctx env name args isTail = do
         code <- byteMoveLoop ctx env (teByteArrIdx te) tmp src soff dst doff n
         return (code, [VT_I64])
       _ -> refuse "intrinsic arity disagrees"
+    -- See Note [ByteArray resize and pinned allocation in WasmGC]:
+    -- the non-overlapping copy is the overlap-safe move, thaw is
+    -- the freeze identity, and pinned allocation drops pinning and
+    -- alignment (unobservable address guarantees on this lane).
+    "copyMutableByteArrayNonOverlapping#" -> case args of
+      [src, soff, dst, doff, n] -> do
+        tmp <- loopTmpOf ctx env
+        code <- byteMoveLoop ctx env (teByteArrIdx te) tmp src soff dst doff n
+        return (code, [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "resizeMutableByteArray#" -> case args of
+      [src, newLen] -> do
+        tmp <- loopTmpOf ctx env
+        slot <- sliceTmpOf ctx env
+        code <- byteResizeLoop ctx env (teByteArrIdx te) tmp slot src newLen
+        return (code, [byteRef])
+      _ -> refuse "intrinsic arity disagrees"
+    "unsafeThawByteArray#" -> case args of
+      [arr] -> do
+        arrCode <- cmpRefArg ctx env byteRef arr
+        return (arrCode, [byteRef])
+      _ -> refuse "intrinsic arity disagrees"
+    "newPinnedByteArray#" -> case args of
+      [size] -> do
+        sizeCode <- cmpIntArg ctx env size
+        return (wrap sizeCode ++ [I_ArrayNewDefault (teByteArrIdx te)], [byteRef])
+      _ -> refuse "intrinsic arity disagrees"
+    "newAlignedPinnedByteArray#" -> case args of
+      [size, _align] -> do
+        sizeCode <- cmpIntArg ctx env size
+        return (wrap sizeCode ++ [I_ArrayNewDefault (teByteArrIdx te)], [byteRef])
+      _ -> refuse "intrinsic arity disagrees"
     "setByteArray#" -> case args of
       [arr, off, n, val] -> do
         tmp <- loopTmpOf ctx env
@@ -5834,6 +6002,14 @@ cmpIntrinsic ctx env name args isTail = do
       _ -> refuse "intrinsic arity disagrees"
     "writeMutVar#" -> case args of
       [cell, val] -> syncSet cell val
+      _ -> refuse "intrinsic arity disagrees"
+    -- See Note [Atomic MutVar swap in WasmGC]: read the old value
+    -- first (it stays under the store operands), then store.
+    "atomicSwapMutVar#" -> case args of
+      [cell, val] -> do
+        cellCode <- cmpRefArg ctx env cellRef cell
+        valCode <- cmpRefArg ctx env valSort val
+        return (cellCode ++ [I_StructGet cellIdx 1] ++ cellCode ++ valCode ++ [I_StructSet cellIdx 1], [valSort])
       _ -> refuse "intrinsic arity disagrees"
     "writeTVar#" -> case args of
       [cell, val] -> syncSet cell val
@@ -11696,6 +11872,9 @@ valSortsResolved te idxToRaw callee env expr = case expr of
         | name == "copyMutableByteArray#" -> Right [VT_I64]
         | name == "setByteArray#" -> Right [VT_I64]
         | name == "unsafeFreezeByteArray#" -> Right [byteArrSort]
+        -- See Note [ByteArray resize and pinned allocation in WasmGC].
+        | name == "copyMutableByteArrayNonOverlapping#" -> Right [VT_I64]
+        | name `elem` ["resizeMutableByteArray#", "unsafeThawByteArray#", "newPinnedByteArray#", "newAlignedPinnedByteArray#"] -> Right [byteArrSort]
         -- See Note [Boxed small arrays in WasmGC].
         | name == "newSmallArray#" -> Right [smallArrSort]
         | name == "unsafeFreezeSmallArray#" -> Right [smallArrSort]
@@ -11732,7 +11911,7 @@ valSortsResolved te idxToRaw callee env expr = case expr of
         -- See Note [Sequential synchronisation cells in WasmGC].
         | name `elem` ["newMutVar#", "newMVar#", "newEmptyMVar#", "newTVar#"] ->
             Right [syncCellSort]
-        | name `elem` ["readMutVar#", "readTVar#", "readTVarIO#", "readMVar#", "takeMVar#", "atomically#", "maskAsyncExceptions#", "unmaskAsyncExceptions#", "maskUninterruptible#", "retry#"] ->
+        | name `elem` ["readMutVar#", "readTVar#", "readTVarIO#", "readMVar#", "takeMVar#", "atomically#", "maskAsyncExceptions#", "unmaskAsyncExceptions#", "maskUninterruptible#", "retry#", "atomicSwapMutVar#"] ->
             cellValueSortResolved te resReps
         | name `elem` ["writeMutVar#", "writeTVar#", "putMVar#", "isEmptyMVar#", "getMaskingState#"] ->
             Right [VT_I64]
