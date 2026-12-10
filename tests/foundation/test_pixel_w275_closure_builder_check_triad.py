@@ -88,22 +88,25 @@ class ClosureThTransitive(unittest.TestCase):
         self.assertIn("--verify-loader", src); self.assertIn("ghcjvm.compiler.LoaderCheck", src)
 
 
+GOOD_CLASS = b"\xca\xfe\xba\xbe\x00\x00\x00\x41" + b"\x00" * 32
 class VerifyLoader(unittest.TestCase):
-    def _fake(self, rc):
-        return lambda argv, **kw: subprocess.CompletedProcess(argv, rc, "", "")
-    def test_positive_valid_zip_and_loadercheck(self):
+    def test_positive_valid_library_jar(self):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "closure-archive.jar"
-            with zipfile.ZipFile(p, "w") as z: z.writestr("A.class", b"\xca\xfe\xba\xbe")
-            self.assertTrue(jar.verify_loader("java", ("c.jar", "r.jar"), p, runner=self._fake(0)))
+            with zipfile.ZipFile(p, "w") as z:
+                z.writestr("hs/u/A.class", GOOD_CLASS); z.writestr("hs/u/A.link.json", "{}")
+            self.assertTrue(jar.verify_loader("java", ("c.jar", "r.jar"), p))
             argv = jar.loader_check_argv("java", ("c.jar", "r.jar"), p)
             self.assertIn("ghcjvm.compiler.LoaderCheck", argv); self.assertIn("--program", argv)
-    def test_negative_nonjar_and_loadercheck_failure(self):
+    def test_negative_nonjar_badclass_and_no_manifest(self):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "closure-archive.jar"; p.write_text("not a jar", encoding="utf-8")
-            self.assertFalse(jar.verify_loader("java", ("c.jar",), p, runner=self._fake(0)))
-            with zipfile.ZipFile(p, "w") as z: z.writestr("A.class", b"x")
-            self.assertFalse(jar.verify_loader("java", ("c.jar",), p, runner=self._fake(1)))
+            self.assertFalse(jar.verify_loader("java", ("c.jar",), p))
+            with zipfile.ZipFile(p, "w") as z:
+                z.writestr("hs/u/A.class", b"x"); z.writestr("hs/u/A.link.json", "{}")
+            self.assertFalse(jar.verify_loader("java", ("c.jar",), p))
+            with zipfile.ZipFile(p, "w") as z: z.writestr("hs/u/A.class", GOOD_CLASS)
+            self.assertFalse(jar.verify_loader("java", ("c.jar",), p))
 
 
 class CombinatorGuardShape(unittest.TestCase):

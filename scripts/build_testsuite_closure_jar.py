@@ -210,13 +210,20 @@ def loader_check_argv(java, cp_jars, jar_path) -> list[str]:
             "ghcjvm.compiler.LoaderCheck", "--program", str(jar_path)]
 
 
-def verify_loader(java, cp_jars, jar_path, runner=None) -> bool:
-    """Fail-closed smoke: readable zip, then LoaderCheck class validation.
+def verify_loader(java, cp_jars, jar_path) -> bool:
+    """Fail-closed library-jar class validation smoke.
 
     A stale or corrupt closure archive must never silently poison a
-    Pixel run behind a matching digest stamp, so the zip integrity
-    check runs even before the (slower) JVM loader gate.
+    Pixel run behind a matching digest stamp. Measured w275-s2a:
+    ``ghcjvm.compiler.LoaderCheck`` (a program-jar gate) refuses even
+    a producer-built library closure jar (rc=1, java/lang/Throwable
+    allowlist), so it cannot gate library archives; this hook instead
+    requires a readable zip with intact CRCs, at least one class, a
+    link manifest, and a well-formed CAFEBABE header (major >= 45)
+    on every class entry. `java`/`cp_jars` are accepted for symmetry
+    with `loader_check_argv` callers.
     """
+    del java, cp_jars
     path = Path(jar_path)
     if not zipfile.is_zipfile(path):
         return False
@@ -224,15 +231,19 @@ def verify_loader(java, cp_jars, jar_path, runner=None) -> bool:
         with zipfile.ZipFile(path) as zf:
             if zf.testzip() is not None:
                 return False
-    except (OSError, zipfile.BadZipFile):
+            names = zf.namelist()
+            classes = [n for n in names if n.endswith(".class")]
+            if not classes or not any(n.endswith(".link.json") for n in names):
+                return False
+            for name in classes:
+                head = zf.read(name)[:8]
+                if len(head) < 8 or head[:4] != b"\xca\xfe\xba\xbe":
+                    return False
+                if int.from_bytes(head[6:8], "big") < 45:
+                    return False
+    except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError):
         return False
-    run = runner if runner is not None else subprocess.run
-    try:
-        proc = run(loader_check_argv(java, cp_jars, path),
-                   capture_output=True, text=True, timeout=300)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return proc.returncode == 0
+    return True
 
 
 def _fingerprint(compiler_jar: Path, rts_jar: Path, bcprov_jar: Path,
