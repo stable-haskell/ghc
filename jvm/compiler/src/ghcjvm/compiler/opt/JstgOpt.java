@@ -160,13 +160,15 @@ public final class JstgOpt {
       if (out == null) {
         throw new IllegalStateException("pass " + p.name() + " returned null");
       }
-      carryFacts(prev, out);
       // A pass that returns the identical reference changed no bytes: the
       // pre-pass verification (which covered this exact object) still
       // holds, so the post-pass re-verify is skipped. Any new object is
       // still verified below, exactly as before.
       // See Note [Identity-stable no-op passes].
       boolean same = (out == prev);
+      if (!same) {
+        carryFacts(prev, out);
+      }
       doc = out;
       if (c.lintEnabled() && !same) {
         verifyAfterPass(p, out);
@@ -178,29 +180,67 @@ public final class JstgOpt {
   static final int MAX_MODULE_SPEC_TOP_BINDS = 900;
   static final int MAX_MODULE_SPEC_AST_NODES = 60_000;
 
+  /*
+   * Note [Module-spec budget identity memo]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * {@link #exceedsModuleSpecBudget} is a pure function of an immutable
+   * {@code Doc} (JSTG records; see Note [Identity-stable no-op passes]),
+   * but the walk costs up to {@value #MAX_MODULE_SPEC_AST_NODES} node
+   * visits, and every duplicating pass (constructor-specialize,
+   * known-hof-specialize, small-wrapper-inline) pays it once per pipeline
+   * run — re-walking the identical document object whenever an earlier
+   * pass was a no-op or rewrote little. On near-limit modules (the
+   * {@code T13704b} / {@code T15646} / {@code TooManyDeltas} shapes) that
+   * repeated census dominates the compile budget without ever changing
+   * its answer. The bounded per-thread identity memo below collapses
+   * repeat sightings of the same {@code Doc} object to one walk: the key
+   * is identity (no structural hash), the map is cleared wholesale past
+   * {@link #SPEC_BUDGET_MEMO_CAP} entries so retention stays bounded, and
+   * a miss or eviction only ever costs recomputation of the same boolean,
+   * so results are deterministic regardless of sighting order.
+   */
+
+  /** Per-thread identity memo bound for the module-spec budget verdict. */
+  private static final int SPEC_BUDGET_MEMO_CAP = 64;
+
+  /** Per-thread {@code Doc}-identity → budget-verdict memo (see note above). */
+  private static final ThreadLocal<IdentityHashMap<Doc, Boolean>> SPEC_BUDGET_MEMO =
+      ThreadLocal.withInitial(IdentityHashMap::new);
+
   /**
    * Fail-closed structural headroom gate for code-duplicating optimization
    * passes: modules already exceeding {@value #MAX_MODULE_SPEC_TOP_BINDS}
    * top-level bindings or {@value #MAX_MODULE_SPEC_AST_NODES} expression nodes
    * skip duplicating specialization so Stage-1 classes stay within {@code
-   * ClassLimits.POOL_SAFE}.
+   * ClassLimits.POOL_SAFE}. See Note [Module-spec budget identity memo].
    */
   public static boolean exceedsModuleSpecBudget(Doc doc) {
     if (doc == null) {
       throw new IllegalArgumentException("doc is null");
     }
+    IdentityHashMap<Doc, Boolean> memo = SPEC_BUDGET_MEMO.get();
+    Boolean hit = memo.get(doc);
+    if (hit != null) {
+      return hit;
+    }
+    boolean result = exceedsModuleSpecBudgetUncached(doc);
+    if (memo.size() > SPEC_BUDGET_MEMO_CAP) {
+      memo.clear();
+    }
+    memo.put(doc, result);
+    return result;
+  }
+
+  /** Uncached single-walk census behind {@link #exceedsModuleSpecBudget}. */
+  private static boolean exceedsModuleSpecBudgetUncached(Doc doc) {
     int topBinds = 0;
+    int[] count = {0};
     for (Item it : doc.bindings()) {
       if (it instanceof BindGroup bg) {
         topBinds += bg.binds().size();
         if (topBinds > MAX_MODULE_SPEC_TOP_BINDS) {
           return true;
         }
-      }
-    }
-    int[] count = {0};
-    for (Item it : doc.bindings()) {
-      if (it instanceof BindGroup bg) {
         for (Bind b : bg.binds()) {
           if (b.rhs() instanceof Closure cl
               && countNodesExceeded(cl.body(), count, MAX_MODULE_SPEC_AST_NODES + 1)) {
@@ -465,17 +505,21 @@ public final class JstgOpt {
     // rebuilt binds. Identity covers passes that reuse Bind objects;
     // scope maps cover in-place nested rewrites.
     IdentityHashMap<Bind, Bind> identityOld = new IdentityHashMap<>();
-    Map<String, Bind> oldTopBinds = new LinkedHashMap<>();
-    Map<String, Map<String, Bind>> oldByTopScope = new LinkedHashMap<>();
+    // Order-free lookup maps: only get/put are ever issued (never iterated),
+    // so HashMap filing is observationally identical to the old ordered maps.
+    Map<String, Bind> oldTopBinds = new HashMap<>();
+    Map<String, Map<String, Bind>> oldByTopScope = new HashMap<>();
     for (Item item : from.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
           identityOld.put(b, b);
           String topKey = b.binder().id().key();
           oldTopBinds.put(topKey, b);
-          Map<String, Bind> scope =
-              oldByTopScope.computeIfAbsent(topKey, k -> new LinkedHashMap<>());
-          collectOldNested(b, scope, identityOld);
+          // The per-top scope map is created lazily by collectOldNested on
+          // the first nested bind (see below): most top binds nest nothing,
+          // and the old eager computeIfAbsent allocated an empty map per
+          // top bind per rewriting pass on binder-heavy modules.
+          collectOldNested(b, topKey, oldByTopScope, identityOld);
         }
       }
     }
@@ -610,30 +654,35 @@ public final class JstgOpt {
     }
   }
 
-  /** File every nested bind of one old top-level bind into its scope map. */
-  private static void collectOldNested(
-      Bind b, Map<String, Bind> scope, IdentityHashMap<Bind, Bind> identityOld) {
+  /**
+   * File every nested bind of one old top-level bind into its scope map,
+   * creating that scope map only when a nested bind is actually found (a
+   * missing scope reads identically to an empty one in {@code carryOne}).
+   */
+  private static void collectOldNested(Bind b, String topKey,
+      Map<String, Map<String, Bind>> oldByTopScope, IdentityHashMap<Bind, Bind> identityOld) {
     if (b.rhs() instanceof Closure c) {
-      collectOldNestedExpr(c.body(), scope, identityOld);
+      collectOldNestedExpr(c.body(), topKey, oldByTopScope, identityOld);
     }
   }
 
-  private static void collectOldNestedExpr(
-      Expr e, Map<String, Bind> scope, IdentityHashMap<Bind, Bind> identityOld) {
+  private static void collectOldNestedExpr(Expr e, String topKey,
+      Map<String, Map<String, Bind>> oldByTopScope, IdentityHashMap<Bind, Bind> identityOld) {
     if (e instanceof CaseE c) {
-      collectOldNestedExpr(c.scrut(), scope, identityOld);
+      collectOldNestedExpr(c.scrut(), topKey, oldByTopScope, identityOld);
       for (var a : c.alts()) {
-        collectOldNestedExpr(a.rhs(), scope, identityOld);
+        collectOldNestedExpr(a.rhs(), topKey, oldByTopScope, identityOld);
       }
     } else if (e instanceof LetE l) {
       for (Bind b : l.binds()) {
         identityOld.put(b, b);
-        scope.put(b.binder().id().key(), b);
-        collectOldNested(b, scope, identityOld);
+        oldByTopScope.computeIfAbsent(topKey, k -> new HashMap<>())
+            .put(b.binder().id().key(), b);
+        collectOldNested(b, topKey, oldByTopScope, identityOld);
       }
-      collectOldNestedExpr(l.body(), scope, identityOld);
+      collectOldNestedExpr(l.body(), topKey, oldByTopScope, identityOld);
     } else if (e instanceof TickE t) {
-      collectOldNestedExpr(t.body(), scope, identityOld);
+      collectOldNestedExpr(t.body(), topKey, oldByTopScope, identityOld);
     }
   }
 

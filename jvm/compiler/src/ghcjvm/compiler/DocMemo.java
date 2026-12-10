@@ -7,6 +7,7 @@ import ghcjvm.compiler.opt.OptCtx;
 import ghcjvm.rts.Json;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -82,9 +83,14 @@ final class DocMemo {
   /** Sum of source-byte lengths of the entries currently in PARSED. */
   static long PARSED_BYTES_RETAINED;
 
-  /** Per-key source-byte lengths mirroring PARSED (same monitor). */
-  private static final Map<String, Integer> PARSED_SIZES =
-      new LinkedHashMap<>(64, 0.75f, true);
+  /**
+   * Per-key source-byte lengths mirroring PARSED (same monitor). Plain
+   * {@link HashMap}: entries are only put/got/removed here, never iterated,
+   * so the access-order linking the old {@code LinkedHashMap} paid on every
+   * probe (including the {@link #parsedSourceSize} read on each optimize)
+   * bought no eviction order — LRU order lives solely in {@link #PARSED}.
+   */
+  private static final Map<String, Integer> PARSED_SIZES = new HashMap<>();
 
   private static final Map<String, Doc> PARSED = new LinkedHashMap<>(64, 0.75f, true) {
     @java.io.Serial private static final long serialVersionUID = 1L;
@@ -116,9 +122,12 @@ final class DocMemo {
   /** Sum of charged source bytes of the entries currently in OPTIMIZED. */
   static long OPTIMIZED_BYTES_RETAINED;
 
-  /** Per-key charged source bytes mirroring OPTIMIZED (same monitor). */
-  private static final Map<OptKey, Integer> OPTIMIZED_SIZES =
-      new LinkedHashMap<>(64, 0.75f, true);
+  /**
+   * Per-key charged source bytes mirroring OPTIMIZED (same monitor). Plain
+   * {@link HashMap} for the same reason as {@link #PARSED_SIZES}: never
+   * iterated, so access-order linking would be pure per-probe churn.
+   */
+  private static final Map<OptKey, Integer> OPTIMIZED_SIZES = new HashMap<>();
 
   private static final Map<OptKey, Doc> OPTIMIZED = new LinkedHashMap<>(64, 0.75f, true) {
     @java.io.Serial private static final long serialVersionUID = 1L;
