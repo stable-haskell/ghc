@@ -30,6 +30,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import zipfile
@@ -42,7 +43,129 @@ from build_testsuite_closure import ensure_testsuite_closure
 COMPILER_NAME = "jvm-unknown-java25-ghc"
 CLOSURE_JAR_NAME = "closure-archive.jar"
 CLOSURE_DIGEST_NAME = "closure-archive.digest"
+REFUSAL_AUDIT_NAME = "closure-archive.refusals.json"
 BUILD_TIMEOUT_SECS = 1800
+
+# Note [Closure refusal audit]: the compiler diagnoses one
+# ``ghc-jvm-compiler: <module>: refused <binding>: <reason>`` line per
+# refused binding on stderr (Main.emitOne) yet still exits 0 for a library
+# jar, so a regression in a watched unit (text/bytestring/containers/unix/
+# process/directory) used to surface only as a downstream pixel rc=3.
+# ``audit_refusals`` records every refusal deterministically (sorted,
+# every compiled document present, zero counts explicit) beside the jar;
+# ``--require-zero-refusals`` fail-closes on any watched refusal.
+_REFUSAL_RE = re.compile(r"^ghc-jvm-compiler: (\S+): refused (\S+): (.*)$")
+_REFUSAL_SUFFIX = ".jstg.json"
+WATCHED_PACKAGES = ("text", "bytestring", "containers", "unix", "process", "directory")
+
+
+def _doc_stem(path: Path) -> str:
+    name = path.name
+    return name[: -len(_REFUSAL_SUFFIX)] if name.endswith(_REFUSAL_SUFFIX) else path.stem
+
+
+def module_name_of(stem: str) -> str:
+    """Haskell module name from a closure document stem.
+
+    Stems are ``<unit>_<Module>`` for out-of-tree units (unit ids carry
+    hyphens/dots, never ``_``) or the bare module name otherwise.
+    """
+    head, sep, tail = stem.partition("_")
+    if sep and tail[:1].isupper():
+        return tail
+    return stem
+
+
+def watched_package(stem: str, module: str) -> str | None:
+    """Watched-package label for a closure document, or None."""
+    if stem.startswith("containers-") or module.startswith(
+            ("Data.Map", "Data.Set", "Data.IntMap", "Data.IntSet",
+             "Data.Sequence", "Data.Tree", "Data.Graph")):
+        return "containers"
+    if module == "Data.Text" or module.startswith("Data.Text."):
+        return "text"
+    if module == "Data.ByteString" or module.startswith("Data.ByteString."):
+        return "bytestring"
+    if module.startswith("System.Posix"):
+        return "unix"
+    if module.startswith("System.Process"):
+        return "process"
+    if module.startswith("System.Directory"):
+        return "directory"
+    return None
+
+
+def classify_refusal_reason(reason: str) -> str:
+    """Deterministic refusal category from the compiler's reason text."""
+    if "not in the program" in reason:
+        return "missing-binding"
+    if reason.startswith("primop"):
+        return "primop"
+    if "unsupported" in reason:
+        return "unsupported"
+    if "refused" in reason:
+        return "opt-refusal"
+    return "other"
+
+
+def audit_refusals(stderr_text: str, doc_paths) -> dict:
+    """Per-module refusal audit over every compiled closure document.
+
+    Pure and deterministic: modules keyed by sorted document stem (all
+    inputs present, refusals empty when clean), refusals sorted by
+    (binding, reason), watched counts covering every watched package.
+    Stderr lines naming a module with no input document are recorded
+    under that module name so nothing is silently dropped.
+    """
+    modules: dict[str, dict] = {}
+    by_module: dict[str, str] = {}
+    for path in doc_paths:
+        stem = _doc_stem(Path(path))
+        module = module_name_of(stem)
+        modules[stem] = {"module": module, "watched": watched_package(stem, module),
+                         "refusals": []}
+        by_module.setdefault(module, stem)
+    for line in (stderr_text or "").splitlines():
+        match = _REFUSAL_RE.match(line.strip())
+        if match is None:
+            continue
+        module, binding, reason = match.groups()
+        stem = by_module.get(module)
+        if stem is None:
+            stem = module
+            modules[stem] = {"module": module,
+                             "watched": watched_package(stem, module), "refusals": []}
+            by_module[module] = stem
+        modules[stem]["refusals"].append(
+            {"binding": binding, "category": classify_refusal_reason(reason),
+             "reason": reason})
+    watched = {label: 0 for label in WATCHED_PACKAGES}
+    refused = 0
+    for entry in modules.values():
+        entry["refusals"].sort(key=lambda r: (r["binding"], r["reason"]))
+        if entry["refusals"]:
+            refused += 1
+        if entry["watched"] is not None:
+            watched[entry["watched"]] += len(entry["refusals"])
+    return {"schema": "closure-refusal-audit-1", "docs": len(modules),
+            "refused_docs": refused, "watched_refusals": watched,
+            "modules": {stem: modules[stem] for stem in sorted(modules)}}
+
+
+def audit_json(audit: dict) -> str:
+    """Canonical audit rendering: sorted keys, stable bytes."""
+    return json.dumps(audit, sort_keys=True, indent=2) + "\n"
+
+
+def zero_refusal_refuses(audit: dict, *, strict: bool) -> bool:
+    """True when strict zero-refusal mode must fail on a watched refusal."""
+    return bool(strict) and sum(audit.get("watched_refusals", {}).values()) > 0
+
+
+def refusal_audit_summary(audit: dict) -> str:
+    watched = " ".join(f"{k}={v}" for k, v in sorted(audit["watched_refusals"].items()))
+    return (f"refusal audit: {audit['refused_docs']}/{audit['docs']} modules refused; "
+            f"watched {watched}")
 
 
 def _sha_file(path: Path) -> str:
@@ -278,9 +401,17 @@ def main() -> int:
                              "archive, rebuilding on failure) so a stale/bad "
                              "closure-archive.jar cannot silently poison "
                              "runs (see also $GHC_JVM_VERIFY_LOADER=1)")
+    parser.add_argument("--require-zero-refusals", action="store_true",
+                        help="fail closed when the refusal audit records any "
+                             "refused binding in a watched package (text/"
+                             "bytestring/containers/unix/process/directory); "
+                             "the audit is always recorded beside the jar "
+                             "(see also $GHC_JVM_REQUIRE_ZERO_CLOSURE_REFUSALS=1)")
     args = parser.parse_args()
     strict_th = args.require_th_support or os.environ.get(
         "GHC_JVM_REQUIRE_TH_SUPPORT", "") == "1"
+    strict_zero = args.require_zero_refusals or os.environ.get(
+        "GHC_JVM_REQUIRE_ZERO_CLOSURE_REFUSALS", "") == "1"
     verify = args.verify_loader or os.environ.get(
         "GHC_JVM_VERIFY_LOADER", "") == "1"
 
@@ -381,6 +512,26 @@ def main() -> int:
         proc = subprocess.run(argv, capture_output=True, text=True, timeout=BUILD_TIMEOUT_SECS)
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"closure-archive: compiler spawn failed: {exc}", file=sys.stderr)
+        return 1
+    # Deterministic refusal audit over every compiled document (see Note
+    # [Closure refusal audit]); recorded even on compiler failure so the
+    # classification survives the rc!=0 tail below.
+    audit = audit_refusals(proc.stderr or "", closure_docs)
+    audit_path = closure_dir / REFUSAL_AUDIT_NAME
+    try:
+        audit_path.write_text(audit_json(audit), encoding="utf-8")
+    except OSError as exc:
+        print(f"closure-archive: refusal audit write failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"closure-archive: {refusal_audit_summary(audit)}; recorded in {audit_path}",
+          file=sys.stderr)
+    if zero_refusal_refuses(audit, strict=strict_zero):
+        print("closure-archive: watched-package refusals present; refusing "
+              "(--require-zero-refusals)", file=sys.stderr)
+        try:
+            tmp_jar.unlink()
+        except OSError:
+            pass
         return 1
     if proc.returncode != 0 or not tmp_jar.is_file():
         tail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip().splitlines()

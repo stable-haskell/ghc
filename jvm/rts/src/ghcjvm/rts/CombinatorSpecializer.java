@@ -1039,9 +1039,14 @@ public final class CombinatorSpecializer {
   // therefore must never match a clone synthesized for the zero-capture
   // profiled shape: fun identity alone would misapply the entry with the
   // captured formal still supplied. Every hit guard (guardDict,
-  // guardWidePap, scanExtract, methodOf) re-checks the zero-capture
-  // method shape the profiler required at observe time; mismatch misses
-  // to the generic path with identical semantics.
+  // guardWidePap, scanExtract, methodOf, guardKont) re-checks the
+  // zero-capture method shape the profiler required at observe time;
+  // mismatch misses to the generic path with identical semantics.
+  // W276-s2a: guardKont was the one guard left open -- a bind-chain
+  // continuation Pap carrying captured lanes (containers/binary HOF
+  // continuations capture their accumulator/buffer lanes) hit the fused
+  // clone and bypassed those captures; methodOf likewise returned any
+  // zero-capture Pap at the slot without dict-info/method-fun identity.
   /**
    * Bytecode-reachable guard: {@code dictObj} is a {@link Con} with
    * {@code info == classData[2]} whose {@code slot} holds a zero-capture
@@ -1098,26 +1103,37 @@ public final class CombinatorSpecializer {
 
   /**
    * Re-fetch the guarded method {@link Pap} (immutable {@link Con} field).
-   * Public so hidden-class bytecode links without a nestmate.
+   * Same class-data layout as {@link #guardDict}: {@code data[2]} is the
+   * dictionary {@link Info}, {@code data[3]} the method fun; both are
+   * re-verified here so an unguarded caller cannot mis-fetch a sibling
+   * slot (see Note [Typed HOF captured-lane guard]). Public so
+   * hidden-class bytecode links without a nestmate.
    */
   public static Pap methodOf(List<Object> data, Object dictObj, int slot) {
     if (!(dictObj instanceof Con dict)) {
+      return null;
+    }
+    if (dict.info != data.get(2)) {
       return null;
     }
     if (slot < 0 || slot >= dict.refCount()) {
       return null;
     }
     Object m = dict.ref(slot);
-    // Zero-capture only: see Note [Typed HOF captured-lane guard].
-    return m instanceof Pap mp && mp.wordCount() == 0 && mp.refCount() == 0 ? mp : null;
+    // Zero-capture + fun identity: see Note [Typed HOF captured-lane guard].
+    return m instanceof Pap mp && mp.fun == data.get(3)
+        && mp.wordCount() == 0 && mp.refCount() == 0 ? mp : null;
   }
 
   /**
-   * Bytecode-reachable continuation guard: {@code k} targets the expected method. Public so
-   * hidden-class bytecode links without a nestmate.
+   * Bytecode-reachable continuation guard: {@code k} is a zero-capture
+   * {@link Pap} targeting the expected method (see Note [Typed HOF
+   * captured-lane guard]). Public so hidden-class bytecode links without
+   * a nestmate.
    */
   public static boolean guardKont(Object k, Object expectedFun) {
-    return k instanceof Pap kp && kp.fun == expectedFun;
+    return k instanceof Pap kp && kp.fun == expectedFun
+        && kp.wordCount() == 0 && kp.refCount() == 0;
   }
 
   // ----------------------------------------------------------------- seams
