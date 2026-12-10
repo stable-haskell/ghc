@@ -79,6 +79,7 @@ module InTreeMstgPipeline
   , linkCompiledJar
   , linkCompiledJarStrict
   , lowerFfiNative
+  , lowerMutablePrimops
   , checkExplicitStackClasses
   ) where
 
@@ -1385,7 +1386,7 @@ strictJvmProgram mm want = do
   entry <- resolveEntryStrict entry0 mm
   linked0 <- mergeForLink False entry [mm]
   linked <- lowerFfiNative linked0
-  prog <- mstgToJvmProgram linked entry []
+  prog <- mstgToJvmProgram (lowerMutablePrimops linked) entry []
   _ <- JvmBackend.verifyBackendClasses (jvmMainClass prog) (jvmClasses prog)
   _ <- checkExplicitStackClasses prog
   Right prog
@@ -1490,6 +1491,249 @@ lowerFfiNative mm = do
         hasStateToken = case lastMay args of
           Just (MVarArg i) -> miName i `elem` ["void#", "realWorld#"]
           _ -> False
+
+-- | Mutable-cell primops with exact sequential MSTG rewrites over the
+-- already-lowered cell operations (retained w275-s9c delta, kept local
+-- to this pipeline until 'JvmClosureLower' gains the classifier):
+-- each plan names the rewrite 'lowerMutablePrimops' applies before JVM
+-- emission. Concurrency primops with no sequential reading (@fork#@,
+-- @casMutVar#@) are deliberately absent and stay refused.
+data MutablePlan
+  = PlanIsEmptyMVar
+  | PlanTryPutMVar
+  | PlanTryReadMVar
+  | PlanTryTakeMVar
+  | PlanAtomicModify2
+  | PlanAtomicModify_
+  | PlanAtomicSwap
+  deriving (Eq, Show)
+
+-- | Sequential rewrite plan for one primop name, if it has one.
+mutablePlanFor :: String -> Maybe MutablePlan
+mutablePlanFor "isEmptyMVar#" = Just PlanIsEmptyMVar
+mutablePlanFor "tryPutMVar#" = Just PlanTryPutMVar
+mutablePlanFor "tryReadMVar#" = Just PlanTryReadMVar
+mutablePlanFor "tryTakeMVar#" = Just PlanTryTakeMVar
+mutablePlanFor "atomicModifyMutVar2#" = Just PlanAtomicModify2
+mutablePlanFor "atomicModifyMutVar_#" = Just PlanAtomicModify_
+mutablePlanFor "atomicSwapMutVar#" = Just PlanAtomicSwap
+mutablePlanFor _ = Nothing
+
+-- | Sequential lowering of mutable-cell primops (see Note [W275
+-- Sequential Mutable Primop Lowering]): rewrite each planned primop
+-- site -- a case over the primop's carrier, in the exact shape GHC
+-- emits -- into the read\/write\/flag sequence over the cell primops
+-- the JVM lane lowers exactly. Total and fail-soft: a site whose
+-- carrier shape, arity, or tuple constructors do not match the plan
+-- is left untouched for the boot linker to refuse honestly.
+lowerMutablePrimops :: MstgModule -> MstgModule
+lowerMutablePrimops mm = mm {mstgItems = map goItem (mstgItems mm)}
+  where
+    cons = tupleConsOf (mstgDataCons mm)
+    goItem (MBindGroup rec binds) = MBindGroup rec (map goBind binds)
+    goItem item = item
+    goBind (MstgBind b rhs) = MstgBind b (goRhs rhs)
+    goRhs (MClosure u ccs free args body tr dead) =
+      MClosure u ccs free args (goExpr body) tr dead
+    goRhs (MThunk e) = MThunk (goExpr e)
+    goRhs (MSingleEntry e) = MSingleEntry (goExpr e)
+    goRhs rhs = rhs
+    goExpr (MCase (MOp (MPrimOp pn) args reps _) _ _altTy [MstgAlt (MDataAlt con) fields body])
+      | Just plan <- mutablePlanFor pn
+      , Just rewritten <- planRewrite cons plan args reps con fields (goExpr body) =
+          rewritten
+    goExpr (MCase e b t alts) =
+      MCase (goExpr e) b t (map goAlt alts)
+    goExpr (MLet r binds e) = MLet r (map goBind binds) (goExpr e)
+    goExpr (MLetNoEscape r binds e) =
+      MLetNoEscape r (map goBind binds) (goExpr e)
+    goExpr (MTick n e) = MTick n (goExpr e)
+    goExpr (MSpeculativeEval n e1 e2) =
+      MSpeculativeEval n (goExpr e1) (goExpr e2)
+    goExpr (MTmcLoop b a e i1 i2 i3) =
+      MTmcLoop b a (goExpr e) i1 i2 i3
+    goExpr (MSimdCountedLoop n idx bound e) =
+      MSimdCountedLoop n idx bound (goExpr e)
+    goExpr (MChargeBytes n e) = MChargeBytes n (goExpr e)
+    goExpr e = e
+    goAlt (MstgAlt con binders e) = MstgAlt con binders (goExpr e)
+
+-- | Unboxed-tuple constructors of one module, by name.
+data TupleCons = TupleCons
+  { tcSolo :: Maybe (MstgIdent, MstgIdent)
+  , tcUnit :: Maybe MstgIdent
+  , tcPair :: Maybe (MstgIdent, MstgIdent)
+  }
+
+tupleConsOf :: [MstgDataCon] -> TupleCons
+tupleConsOf dcons = TupleCons
+  { tcSolo = findCon "MkSolo#"
+  , tcUnit = fmap fst (findCon "(##)")
+  , tcPair = findCon "(,)"
+  }
+  where
+    findCon name =
+      case [(c, t) | MstgDataCon c t _ _ _ <- dcons, miName c == name] of
+        (hit : _) -> Just hit
+        [] -> Nothing
+
+repLiftedM :: MstgRep
+repLiftedM = MstgRep "lifted"
+
+repIntM :: MstgRep
+repIntM = MstgRep "int"
+
+-- | One planned rewrite: sequential cell operations ending in the
+-- original continuation with the original result binders bound.
+-- 'Nothing' refuses the shape (the site is left for the linker).
+-- Flag binders are bound as case binders over the @eqAddr#@ result
+-- (never as let-thunks), so consumers read a bare integer local.
+planRewrite :: TupleCons -> MutablePlan -> [MstgArg] -> [MstgRep]
+            -> MstgIdent -> [MstgBinder] -> MstgExpr -> Maybe MstgExpr
+planRewrite cons plan args _reps _con fields body = case plan of
+  PlanIsEmptyMVar -> case (args, fields, tcSolo cons) of
+    ([mv, st], [flagB], Just (soloCon, _)) ->
+      let payB = freshFor "w275pay" [repLiftedM]
+          flagCase = MCase
+            (prim "eqAddr#" [later payB, MLitArg NullAddrLit] [repIntM])
+            flagB (MPrimAlt repIntM) [MstgAlt MDefaultAlt [] body]
+      in Just (soloCase soloCon payB
+        (prim "readMVar#" [mv, st] [repLiftedM]) flagCase)
+    _ -> Nothing
+  PlanTryPutMVar -> case (args, fields, tcSolo cons, tcUnit cons) of
+    ([mv, val, st], [flagB], Just (soloCon, _), Just unitCon) ->
+      let payB = freshFor "w275pay" [repLiftedM]
+          nullEq = prim "eqAddr#" [MLitArg NullAddrLit, MLitArg NullAddrLit] [repIntM]
+          putE = voidCase unitCon
+            (prim "putMVar#" [mv, val, st] [])
+            (MCase nullEq flagB (MPrimAlt repIntM) [MstgAlt MDefaultAlt [] body])
+          fullE = MCase (prim "eqAddr#" [later payB, MLitArg NullAddrLit] [repIntM])
+            flagB (MPrimAlt repIntM) [MstgAlt MDefaultAlt [] body]
+          flagCase = MCase (prim "eqAddr#" [later payB, MLitArg NullAddrLit] [repIntM])
+            (freshFor "w275eq" [repIntM]) (MPrimAlt repIntM)
+            [ MstgAlt MDefaultAlt [] fullE
+            , MstgAlt (MLitAlt (NumberLit "int" "1")) [] putE ]
+      in Just (soloCase soloCon payB
+        (prim "readMVar#" [mv, st] [repLiftedM]) flagCase)
+    _ -> Nothing
+  PlanTryReadMVar -> case (args, fields, tcSolo cons) of
+    ([mv, st], [flagB, valB], Just (soloCon, _)) ->
+      -- Flag is 1 when present: 1 - (payload == null). The lane's
+      -- address-compare lowers every spelling as equality, so the
+      -- negation is an explicit integer subtraction.
+      let eqB = freshFor "w275eq" [repIntM]
+          flagE = MCase (prim "-#" [MLitArg (NumberLit "int" "1"), later eqB] [repIntM])
+            flagB (MPrimAlt repIntM) [MstgAlt MDefaultAlt [] body]
+          flagCase = MCase (prim "eqAddr#" [later valB, MLitArg NullAddrLit] [repIntM])
+            eqB (MPrimAlt repIntM) [MstgAlt MDefaultAlt [] flagE]
+      in Just (soloCase soloCon valB
+        (prim "readMVar#" [mv, st] [repLiftedM]) flagCase)
+    _ -> Nothing
+  PlanTryTakeMVar -> case (args, fields, tcSolo cons) of
+    ([mv, st], [flagB, valB], Just (soloCon, _)) ->
+      let valRep = case binderReps valB of
+            (r : _) -> [r]
+            [] -> [repLiftedM]
+          eqB = freshFor "w275eq" [repIntM]
+          withFlag cont = MCase
+            (prim "-#" [MLitArg (NumberLit "int" "1"), later eqB] [repIntM])
+            flagB (MPrimAlt repIntM) [MstgAlt MDefaultAlt [] cont]
+          takeE = soloCase soloCon (freshFor "w275disc" valRep)
+            (prim "takeMVar#" [mv, st] valRep) (withFlag body)
+          -- eqAddr is 1 exactly when empty (null payload): the
+          -- inverted flag is 0 there and the cell stays untouched.
+          flagCase = MCase (prim "eqAddr#" [later valB, MLitArg NullAddrLit] [repIntM])
+            eqB (MPrimAlt repIntM)
+            [ MstgAlt (MLitAlt (NumberLit "int" "1")) [] (withFlag body)
+            , MstgAlt MDefaultAlt [] (withFlag takeE) ]
+      in Just (soloCase soloCon valB
+        (prim "readMVar#" [mv, st] [repLiftedM]) flagCase)
+    _ -> Nothing
+  PlanAtomicModify2 -> case (args, fields, tcSolo cons, tcUnit cons, tcPair cons) of
+    -- Result fields are [old, pair]: the second field is the whole
+    -- value @f old@ returns (the new\/result pair), bound here as the
+    -- pair case binder so the continuation's own pair case sees the
+    -- same object the primop would have returned.
+    ([mv, MVarArg funId, st], [oldB, pairB], Just (soloCon, _), Just unitCon, Just (pairCon, pairTy)) ->
+      let newB = freshFor "w275new" (binderReps pairB)
+          resB = freshFor "w275res" (binderReps pairB)
+          writeE = voidCase unitCon
+            (prim "writeMutVar#" [mv, later newB, st] []) body
+          pairCase = MCase (MApp funId [MVarArg (binderIdent oldB)])
+            pairB (MAlgAlt pairTy)
+            [MstgAlt (MDataAlt pairCon) [newB, resB] writeE]
+      in Just (soloCase soloCon oldB
+        (prim "readMutVar#" [mv, st] [repLiftedM]) pairCase)
+    _ -> Nothing
+  PlanAtomicModify_ -> case (args, fields, tcSolo cons, tcUnit cons) of
+    -- @f :: a -> a@ returns the new value directly; result fields are
+    -- [old, new]. Bind the function result as a default-case binder,
+    -- write it, then alias the new binder to it for the continuation.
+    ([mv, MVarArg funId, st], [oldB, newB], Just (soloCon, _), Just unitCon) ->
+      let tmpB = freshFor "w275tmp" (binderReps newB)
+          writeE = voidCase unitCon
+            (prim "writeMutVar#" [mv, later tmpB, st] [])
+            (MLet False [MstgBind newB (MThunk (MVar (binderIdent tmpB)))] body)
+          resultCase = MCase (MApp funId [MVarArg (binderIdent oldB)])
+            tmpB MPolyAlt [MstgAlt MDefaultAlt [] writeE]
+      in Just (soloCase soloCon oldB
+        (prim "readMutVar#" [mv, st] [repLiftedM]) resultCase)
+    _ -> Nothing
+  PlanAtomicSwap -> case (args, fields, tcSolo cons, tcUnit cons) of
+    ([mv, newArg, st], [oldB], Just (soloCon, _), Just unitCon) ->
+      let writeE = voidCase unitCon
+            (prim "writeMutVar#" [mv, newArg, st] []) body
+      in Just (soloCase soloCon oldB
+        (prim "readMutVar#" [mv, st] [repLiftedM]) writeE)
+    _ -> Nothing
+  where
+    prim n as rs = MOp (MPrimOp n) as rs Nothing
+    later b = MVarArg (binderIdent b)
+    soloCase soloCon fieldB scrut cont = MCase scrut
+      (freshFor "w275car1" (binderReps fieldB)) (MMultiAlt 1)
+      [MstgAlt (MDataAlt soloCon) [fieldB] cont]
+    voidCase unitCon scrut cont = MCase scrut
+      (freshFor "w275car0" []) (MMultiAlt 0)
+      [MstgAlt (MDataAlt unitCon) [] cont]
+    -- Fresh binders avoid every identifier free in the continuation
+    -- or bound by the rewritten site, so sequential stages can never
+    -- capture a user variable of the same spelling.
+    -- Site-unique suffix from the result binders (distinct per site
+    -- in one function): reusing one fresh identity at several sites
+    -- makes the backend allocate one slot for binders written on
+    -- different branches, which fails verification.
+    freshFor base reps = freshBinder takenSet (base ++ siteTag) reps
+    siteTag = concatMap (\b -> miName (binderIdent b)
+      ++ maybe "x" show (miOrdinal (binderIdent b))) fields
+    takenSet = Set.unions
+      (freeVarsExprSet body
+        : [laterIdent a | a <- args]
+        ++ [Set.singleton (binderIdent b) | b <- fields])
+    laterIdent (MVarArg i) = Set.singleton i
+    laterIdent (MLitArg _) = Set.empty
+
+{-
+Note [W275 Sequential Mutable Primop Lowering]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The JVM lane lowers the sequential cell primops exactly
+(@newMutVar#@\/@readMutVar#@\/@writeMutVar#@ over the volatile
+@MutVar@ carrier, @newMVar#@\/@putMVar#@\/@takeMVar#@ over the @HsMVar@
+cell): an empty @MVar@ payload reads as null. The flag and atomic
+families had no honest lowering -- @tryPutMVar#'@s flag lane and
+@atomicModifyMutVar2#'@s retry loop fell to carrier defaults -- so
+the boot linker refused sequential @IORef@\/@MVar@ programs
+(@tryPutMVar@, @isEmptyMVar@, @atomicModifyIORef'@) outright.
+'lowerMutablePrimops' rewrites those sites (plans in
+'mutablePlanFor' above) into the exact sequential
+read\/compare\/write sequences over the lowered primops, at the
+strict JVM emission boundary ('strictJvmProgram') and in the driver
+before the linker refusal scan, so fresh compiles and resumed units
+lower identically. The rewrite is single-threaded sequential
+semantics: it is exact for the lane's cell model (null payload =
+empty, volatile publication on write) and claims no concurrent
+atomicity -- @fork#@ and @casMutVar#@ have no sequential reading and
+stay refused fail-closed with no jar bytes.
+-}
 
 {-
 Note [W274-s9d FfiNative Downcall Lowering]

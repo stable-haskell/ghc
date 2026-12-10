@@ -44,6 +44,7 @@ import InTreeMstgPipeline
   , emitJarBytes
   , emitWasmBytes
   , loadIrModule
+  , lowerMutablePrimops
   , mergeForLink
   , parseInTreeTarget
   , targetProfileOf
@@ -279,7 +280,7 @@ main = do
         , itcPluginOpts = defaultMstgPluginOptions
         }
   createDirectoryIfMissing True (doWorkDir opts)
-  mods <-
+  mods0 <-
     if any isHsInput inputs
       then do
         unless (all isHsInput inputs) (failWith "cannot mix .hs sources with resume-from-IR inputs")
@@ -290,6 +291,11 @@ main = do
           mm <- either failWith pure =<< loadIrModule profile (doLangOverride opts) p
           mm2 <- either (failWith . unlines) pure (applyOptPasses cfg mm)
           pure (compiledModuleOfIr p mm mm2)
+  -- Sequential mutable primops lower here, before the linker's
+  -- unsupported-primop refusal scan below, so tryPut/isEmpty/
+  -- atomicModify programs link in-process instead of refusing
+  -- (see Note [W275 Sequential Mutable Primop Lowering]).
+  let mods = map (\m -> m {cmOptimized = lowerMutablePrimops (cmOptimized m)}) mods0
   _ <- writeMstgOutputs (doMstgOut opts) (doBmstgOut opts) (doDump opts) mods
   entry <- case doEntry opts of
     Just explicit -> pure explicit
