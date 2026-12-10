@@ -83,10 +83,16 @@ module GhcdMcpTools
   , validateFillArgs
   , validateEquivArgs
   , validateSpeculateArgs
+    -- * W277-s5c per-query flags/package-db isolation
+  , McpQuery (..)
+  , defaultMcpQuery
+  , validateQueryArgs
+  , querySealOf
+  , checkResidentEpochQ
   ) where
 
 import Control.Concurrent.MVar (MVar, readMVar)
-import Data.Char (isAlphaNum)
+import Data.Char (isAlphaNum, isControl, isSpace)
 import Data.List (intercalate, sort, sortOn, isPrefixOf, isSuffixOf)
 -- (Total strict recursion replaces the qualified strict fold; see below.)
 import Data.Map.Strict (Map)
@@ -2289,3 +2295,122 @@ validateSpeculateArgs edits
          then Left ("replacement: oversized replacement (limit "
            ++ show maxToolTextBytes ++ " chars)")
          else Right rep
+
+-- ---------------------------------------------------------------------------
+-- W277-s5c per-query flags/package-db isolation (INV-COMP-008)
+-- ---------------------------------------------------------------------------
+--
+-- Note [W277-s5c MCP warm-cache isolation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Resident MCP state is sealed under the daemon epoch fingerprint
+-- (compiler + RTS ABI + opt tier + target triple, 64 lowercase hex)
+-- and a per-query seal over that call's flags/package selection.
+-- 'validateQueryArgs' refuses malformed selections fail-closed
+-- (flag-like or whitespace-bearing package-db operands, invalid
+-- package names by the W274 shape, unknown opt tiers);
+-- 'querySealOf' renders the canonical length-prefixed seal the
+-- caller hands to 'DaemonWarmCache.planWarmRecompileForEpochQ';
+-- 'checkResidentEpochQ' refuses epoch or seal mismatches before any
+-- snapshot is touched. Nothing here mutates resident state: a
+-- per-query selection lives only in that call's 'McpQuery' and its
+-- seal, and a seal change forces warm-cache invalidation instead of
+-- leaking bytecode across selections. The 64-hex shape check is
+-- local (mirroring 'GhcdMcpEpoch') so the standalone @ghcd-mcp@
+-- package stays dependency-free; the unified binary binds the same
+-- strings through 'DaemonWarmCache'.
+--
+-- See Note [W277-s5c MCP warm-cache isolation] at 'validateQueryArgs',
+-- 'querySealOf' and 'checkResidentEpochQ'.
+
+-- | One call's compile flags / package selection. Plain data: it is
+-- validated by 'validateQueryArgs' and reduced to a seal by
+-- 'querySealOf'; it is never stored in resident session state.
+data McpQuery = McpQuery
+  { mqPackageDbs :: [String]
+  , mqPackages :: [String]
+  , mqHideAll :: Bool
+  , mqOptTier :: String
+  } deriving (Eq, Show)
+
+-- | The empty selection: no package-dbs, no packages, nothing hidden,
+-- no opt tier. See Note [W277-s5c MCP warm-cache isolation].
+defaultMcpQuery :: McpQuery
+defaultMcpQuery = McpQuery [] [] False ""
+
+-- | Validate one query's selection fail-closed. See Note
+-- [W277-s5c MCP warm-cache isolation].
+validateQueryArgs :: McpQuery -> Either String McpQuery
+validateQueryArgs q = do
+  mapM_ checkDb (mqPackageDbs q)
+  mapM_ checkPkg (mqPackages q)
+  checkOpt (mqOptTier q)
+  pure q
+  where
+    checkDb db
+      | null db = Left "package-db: empty operand"
+      | flagLike db =
+          Left ("package-db: flag-like operand refused: " ++ db)
+      | any (\c -> isSpace c || isControl c) db =
+          Left ("package-db: whitespace/control operand refused: " ++ db)
+      | otherwise = Right ()
+    checkPkg pkg
+      | validMcpPkgName pkg = Right ()
+      | otherwise =
+          Left ("package: invalid package name refused: " ++ pkg)
+    checkOpt tier
+      | tier `elem` ["", "0", "1", "2"] = Right ()
+      | otherwise =
+          Left ("opt tier: unknown opt tier refused: " ++ tier)
+    flagLike ('-' : _rest) = True
+    flagLike _other = False
+
+-- | W274 package-name shape (see Note [W274
+-- -package-db/-package/-hide-all-packages] in 'GhcdMain'): nonempty,
+-- not flag-like, alphanumerics plus @- . _ +@. Local copy keeps this
+-- module dependency-free for the standalone @ghcd-mcp@ package.
+validMcpPkgName :: String -> Bool
+validMcpPkgName [] = False
+validMcpPkgName ('-' : _rest) = False
+validMcpPkgName s = all (\c -> isAlphaNum c || c == '-' || c == '.'
+  || c == '_' || c == '+') s
+
+-- | Canonical length-prefixed seal of a validated query, for
+-- 'DaemonWarmCache.planWarmRecompileForEpochQ'. Length-prefixing
+-- makes the encoding unambiguous across field boundaries. See Note
+-- [W277-s5c MCP warm-cache isolation].
+querySealOf :: McpQuery -> String
+querySealOf q =
+  "mcp-query/v1\n" ++ field (mqOptTier q)
+  ++ field (show (length (mqPackageDbs q)))
+  ++ concatMap field (mqPackageDbs q)
+  ++ field (show (length (mqPackages q)))
+  ++ concatMap field (mqPackages q)
+  ++ (if mqHideAll q then "1\n" else "0\n")
+  where
+    field f = show (length f) ++ ":" ++ f ++ "\n"
+
+-- | Well-formed daemon epoch fingerprint: exactly 64 lowercase hex
+-- chars (local copy; see Note [W277-s5c MCP warm-cache isolation]).
+validMcpEpochFp :: String -> Bool
+validMcpEpochFp fp =
+  length fp == 64
+    && all (\c -> ('0' <= c && c <= '9') || ('a' <= c && c <= 'f')) fp
+
+-- | Resident epoch+seal handshake for one tool call: malformed
+-- presented fingerprints, epoch mismatches and seal mismatches
+-- refuse fail-closed, mutating nothing. See Note [W277-s5c MCP
+-- warm-cache isolation].
+checkResidentEpochQ :: String -> String -> String -> String
+                    -> Either String ()
+checkResidentEpochQ residentFp residentSeal presentedFp presentedSeal
+  | not (validMcpEpochFp presentedFp) =
+      Left "daemon epoch refused: malformed fingerprint"
+  | null residentFp =
+      Left "daemon epoch refused: unbound resident epoch"
+  | residentFp /= presentedFp =
+      Left ("daemon epoch mismatch: resident " ++ residentFp
+        ++ " presented " ++ presentedFp)
+  | residentSeal /= presentedSeal =
+      Left ("warm cache query seal mismatch: resident "
+        ++ residentSeal ++ " presented " ++ presentedSeal)
+  | otherwise = Right ()
