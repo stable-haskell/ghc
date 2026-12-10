@@ -76,8 +76,11 @@ module MstgToLlvm
   , auditTier3
   , ByteArrayPrimop (..)
   , byteArrayPrimopByName
+  , byteArrayPrimopArity
   , isMutableByteArrayPrimop
+  , validateByteArrayPrimop
   , validateByteArraySize
+  , validateUnboxedSumLayout
   , validateShiftAmount
   , auditShiftAndIntWidths
   , FloatPrimop (..)
@@ -866,6 +869,41 @@ auditTier3 site cc foreigns inst = case inst of
 -- 'LlvmBitcodeWriter.encodeModule' runs the audit before emitting
 -- any bytes.
 
+-- Note [W277 Unboxed Sums and ByteArray Bulk Policy]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- An unboxed sum @(# a | b #)@ reaches this backend with layout kind
+-- @\"sum\"@, a constructor tag and a declared rep arity: the tag alone
+-- selects the alternative, and every payload slot is a field of that
+-- alternative. 'validateUnboxedSumLayout' is the fail-closed gate:
+-- only the @\"sum\"@ kind, a non-negative tag and a payload count
+-- equal to the declared arity lower; anything else refuses instead
+-- of silently dropping the tag (a bare payload struct cannot be
+-- distinguished by a tag switch). The @ByteArray#@ bulk lane
+-- (@copyByteArray#@, @copyMutableByteArray#@, @copyAddrToByteArray#@,
+-- @setByteArray#@, @compareByteArrays#@) and the byte index lane
+-- (@indexWord8Array#@, plus the @indexByteArray#@ alias spelling)
+-- ride the same exact-count buffers as the W267-07 lane (See Note
+-- [W267-07 ByteArray and Shift Validation]): 'byteArrayPrimopArity'
+-- pins each spelling's argument count (state token included) and
+-- 'validateByteArrayPrimop' refuses unknown spellings and arity
+-- drift before any instruction is emitted.
+-- See Note [W277 Unboxed Sums and ByteArray Bulk Policy] at
+-- 'validateUnboxedSumLayout' and 'validateByteArrayPrimop'.
+
+-- | Validate one unboxed-sum constructor application (See Note
+-- [W277 Unboxed Sums and ByteArray Bulk Policy]): kind @\"sum\"@,
+-- non-negative tag, payload count equal to declared rep arity.
+validateUnboxedSumLayout :: String -> Integer -> Integer -> Int -> Either String ()
+validateUnboxedSumLayout kind tag arity payloadCount
+  | kind /= "sum" =
+      Left ("MstgToLlvm: unboxed sum layout kind is not sum: " ++ kind)
+  | tag < 0 =
+      Left ("MstgToLlvm: unboxed sum negative tag: " ++ show tag)
+  | arity < 0 || toInteger payloadCount /= arity =
+      Left ("MstgToLlvm: unboxed sum arity mismatch: declared "
+        ++ show arity ++ ", applied to " ++ show payloadCount)
+  | otherwise = Right ()
+
 -- | The @ByteArray#@ primops this lane lowers (See Note
 -- [W267-07 ByteArray and Shift Validation]).
 data ByteArrayPrimop
@@ -877,6 +915,14 @@ data ByteArrayPrimop
   | BaGetSizeOfMutable
   | BaContents
   | BaMutableContents
+  | BaIndexWord8
+  | BaIndexByteArray
+  | BaCopy
+  | BaCopyMutable
+  | BaCopyAddrToByteArray
+  | BaSet
+  | BaCompare
+  | BaSizeOfMutable
   deriving (Eq, Ord, Enum, Bounded, Show)
 
 -- | Classify a primop spelling; 'Nothing' for any other primop.
@@ -886,10 +932,52 @@ byteArrayPrimopByName "writeInt8Array#" = Just BaWriteInt8
 byteArrayPrimopByName "indexInt8Array#" = Just BaIndexInt8
 byteArrayPrimopByName "unsafeFreezeByteArray#" = Just BaFreeze
 byteArrayPrimopByName "sizeofByteArray#" = Just BaSizeOf
+byteArrayPrimopByName "sizeofMutableByteArray#" = Just BaSizeOfMutable
 byteArrayPrimopByName "getSizeofMutableByteArray#" = Just BaGetSizeOfMutable
 byteArrayPrimopByName "byteArrayContents#" = Just BaContents
 byteArrayPrimopByName "mutableByteArrayContents#" = Just BaMutableContents
+byteArrayPrimopByName "indexWord8Array#" = Just BaIndexWord8
+byteArrayPrimopByName "indexByteArray#" = Just BaIndexByteArray
+byteArrayPrimopByName "copyByteArray#" = Just BaCopy
+byteArrayPrimopByName "copyMutableByteArray#" = Just BaCopyMutable
+byteArrayPrimopByName "copyAddrToByteArray#" = Just BaCopyAddrToByteArray
+byteArrayPrimopByName "setByteArray#" = Just BaSet
+byteArrayPrimopByName "compareByteArrays#" = Just BaCompare
 byteArrayPrimopByName _ = Nothing
+
+-- | Argument count (state token included where the primop is
+-- effectful) pinned per spelling (See Note [W277 Unboxed Sums and
+-- ByteArray Bulk Policy]).
+byteArrayPrimopArity :: ByteArrayPrimop -> Int
+byteArrayPrimopArity BaNew = 2
+byteArrayPrimopArity BaWriteInt8 = 4
+byteArrayPrimopArity BaIndexInt8 = 2
+byteArrayPrimopArity BaFreeze = 2
+byteArrayPrimopArity BaSizeOf = 1
+byteArrayPrimopArity BaGetSizeOfMutable = 1
+byteArrayPrimopArity BaContents = 1
+byteArrayPrimopArity BaMutableContents = 1
+byteArrayPrimopArity BaIndexWord8 = 2
+byteArrayPrimopArity BaIndexByteArray = 2
+byteArrayPrimopArity BaCopy = 6
+byteArrayPrimopArity BaCopyMutable = 6
+byteArrayPrimopArity BaCopyAddrToByteArray = 5
+byteArrayPrimopArity BaSet = 5
+byteArrayPrimopArity BaCompare = 5
+byteArrayPrimopArity BaSizeOfMutable = 1
+
+-- | Fail closed on an unknown @ByteArray#@ spelling or an argument
+-- count drift (See Note [W277 Unboxed Sums and ByteArray Bulk
+-- Policy]).
+validateByteArrayPrimop :: String -> Int -> Either String ()
+validateByteArrayPrimop name argc = case byteArrayPrimopByName name of
+  Nothing ->
+    Left ("MstgToLlvm: unknown ByteArray# primop: " ++ name)
+  Just ba
+    | byteArrayPrimopArity ba == argc -> Right ()
+    | otherwise ->
+        Left ("MstgToLlvm: ByteArray# primop " ++ name ++ " needs "
+          ++ show (byteArrayPrimopArity ba) ++ " args, got " ++ show argc)
 
 -- | Whether the primop mutates a @MutableByteArray#@.
 isMutableByteArrayPrimop :: ByteArrayPrimop -> Bool
@@ -901,6 +989,14 @@ isMutableByteArrayPrimop BaSizeOf = False
 isMutableByteArrayPrimop BaGetSizeOfMutable = False
 isMutableByteArrayPrimop BaContents = False
 isMutableByteArrayPrimop BaMutableContents = True
+isMutableByteArrayPrimop BaIndexWord8 = False
+isMutableByteArrayPrimop BaIndexByteArray = False
+isMutableByteArrayPrimop BaCopy = True
+isMutableByteArrayPrimop BaCopyMutable = True
+isMutableByteArrayPrimop BaCopyAddrToByteArray = True
+isMutableByteArrayPrimop BaSet = True
+isMutableByteArrayPrimop BaCompare = False
+isMutableByteArrayPrimop BaSizeOfMutable = False
 
 -- | A statically known @newByteArray#@ byte count must be
 -- non-negative; negative sizes refuse instead of truncating to a

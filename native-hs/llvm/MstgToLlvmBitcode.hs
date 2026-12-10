@@ -208,6 +208,7 @@ import MstgToLlvm
   ( FfiSafety (..)
   , ForeignCall (..)
   , auditFloatHeapClosureCc
+  , byteArrayPrimopByName
   , foreignPtrCall
   , handlerFrameType
   , lowerArrayLoad
@@ -218,9 +219,11 @@ import MstgToLlvm
   , lowerSwitchJumpTable
   , lowerTagPrimop
   , validateArrayElemType
+  , validateByteArrayPrimop
   , validateCatchHandlerArity
   , validateCellType
   , validateRaiseArity
+  , validateUnboxedSumLayout
   )
 import LlvmTypedClosureBuilder (Cb, gepField, runCbFrom)
 import LlvmProtoTable
@@ -1162,6 +1165,7 @@ effectfulPrimops =
   , "writeAddrArray#"
   , "indexAddrArray#"
   , "indexWord8Array#"
+  , "indexByteArray#"
   , "readWord8Array#"
   , "writeWord8Array#"
   , "sizeofByteArray#"
@@ -3249,6 +3253,15 @@ lowerCon ctx con args = do
   (tag, arity) <- findCon ctx con
   payloads <- mapM (lowerConArg ctx) args
   case conLayoutOf ctx con of
+    -- Unboxed sum (@(# a | b #)@, See Note [W277 Unboxed Sums and
+    -- ByteArray Bulk Policy] in 'MstgToLlvm'): the tag selects the
+    -- alternative, so the value is the tagged heap object for every
+    -- payload count. A bare payload struct would drop the tag and
+    -- misdispatch multi-field alternatives; validate arity first.
+    Just (UnboxedLayout kind) | kind == "sum" -> do
+      _ <- eitherFail
+        (validateUnboxedSumLayout kind tag arity (length payloads))
+      allocObject (intConst i64 tag) payloads
     Just (UnboxedLayout _) | length payloads /= 1 ->
       buildStruct (map snd payloads) payloads
     Just (UnboxedLayout _)
@@ -4121,7 +4134,25 @@ lowerPrimop
   -> [LlvmType]
   -> Maybe AstIdent
   -> M (LlvmValue, LlvmType)
-lowerPrimop ctx name args rets tycon = case name of
+lowerPrimop ctx name args rets tycon = do
+  -- 'ByteArray#' bulk/index lane gate (See Note [W277 Unboxed Sums
+  -- and ByteArray Bulk Policy] in 'MstgToLlvm'): spellings classified
+  -- by the policy table with arity drift refuse here, before any
+  -- bulk instruction is emitted.
+  case byteArrayPrimopByName name of
+    Just _ -> eitherFail (validateByteArrayPrimop name (length args))
+    Nothing -> pure ()
+  lowerPrimopDispatch ctx name args rets tycon
+
+-- | Primop dispatch proper (see 'lowerPrimop' for the policy gate).
+lowerPrimopDispatch
+  :: Ctx
+  -> String
+  -> [(LlvmValue, LlvmType)]
+  -> [LlvmType]
+  -> Maybe AstIdent
+  -> M (LlvmValue, LlvmType)
+lowerPrimopDispatch ctx name args rets tycon = case name of
   -- Signed integer arithmetic.
   "+#" -> intBinop True BAdd
   "-#" -> intBinop True BSub
@@ -4499,6 +4530,7 @@ lowerPrimop ctx name args rets tycon = case name of
   -- and one shared narrow family ('Int16# '/'Word16#',
   -- 'Int32# '/'Word32#').
   "indexWord8Array#" -> indexByteLane
+  "indexByteArray#" -> indexByteLane
   "readWord8Array#" -> readByteLane
   "writeWord8Array#" -> writeByteLane
   "indexInt8Array#" -> indexByteLane
@@ -6707,6 +6739,20 @@ soloMultiAlt [AstAlt DefaultAlt [] _, AstAlt con binders rhs] =
   Just (con, binders, rhs)
 soloMultiAlt _ = Nothing
 
+-- | Whether every alternative is a data alternative of an unboxed-sum
+-- constructor (See Note [W277 Unboxed Sums and ByteArray Bulk Policy]
+-- in 'MstgToLlvm'): such a 'MultiAlt' case dispatches on the marked
+-- tag exactly like an 'AlgAlt' case, instead of refusing as a
+-- multi-lane tuple projection.
+isUnboxedSumAlts :: Ctx -> [AstAlt] -> Bool
+isUnboxedSumAlts ctx alts = case alts of
+  (_ : _ : _) -> all isSumAlt alts
+  _ -> False
+  where
+    isSumAlt (AstAlt (DataAlt ident) _ _) =
+      conLayoutOf ctx ident == Just (UnboxedLayout "sum")
+    isSumAlt _ = False
+
 -- | Single-lane object type pinned by a one-field-unwrap case: a
 -- single-alternative case scrutinizing exactly one lifted value
 -- through a data alternative ('MkSolo#'-style state-pair unwraps and
@@ -6755,11 +6801,25 @@ lowerCaseVal ctx scrut binder alttype alts = do
             _ -> do
               bindSoloPayload ctx con (sv, st) binders
               lowerVal ctx rhs
-      Nothing ->
-        lowerFail
-          ("MstgToLlvmBitcode: MultiAlt needs exactly one alternative; got arity="
-            ++ show arity ++ " alts="
-            ++ take 600 (show (map altHead alts)))
+      Nothing
+        | isUnboxedSumAlts ctx alts -> do
+            -- Unboxed-sum 'MultiAlt' (See Note [W277 Unboxed Sums and
+            -- ByteArray Bulk Policy] in 'MstgToLlvm'): tagged switch.
+            (obj, hasObj, tag) <- algScrut ctx binder (sv, st)
+            assigned <- assignAltBlocks alts
+            (defBlock, needsTrap) <- defaultName assigned
+            tagCases <- mapM (tagCase ctx)
+              [entry | entry@(_, AstAlt (DataAlt _) _ _) <- assigned]
+            _ <- emit (ISwitch i64 tag defBlock tagCases)
+            if needsTrap
+              then trapBlock defBlock
+              else pure ()
+            lowerJoinedAlts ctx (sv, st) (bindAlgAlts ctx obj hasObj) assigned
+        | otherwise ->
+            lowerFail
+              ("MstgToLlvmBitcode: MultiAlt needs exactly one alternative; got arity="
+                ++ show arity ++ " alts="
+                ++ take 600 (show (map altHead alts)))
       where
         altHead (AstAlt con bs _) = show con ++ "/" ++ show (length bs)
     PrimAlt rep -> do
@@ -8603,11 +8663,25 @@ lowerCaseTail ctx self sig scrut binder alttype alts = do
             _ -> do
               bindSoloPayload ctx con (sv, st) binders
               lowerTail ctx self sig rhs
-      Nothing ->
-        lowerFail
-          ("MstgToLlvmBitcode: MultiAlt needs exactly one alternative; got arity="
-            ++ show arity ++ " alts="
-            ++ take 600 (show (map altHead alts)))
+      Nothing
+        | isUnboxedSumAlts ctx alts -> do
+            -- Unboxed-sum 'MultiAlt' in tail position: tagged switch
+            -- exactly like the 'AlgAlt' arm below.
+            (obj, hasObj, tag) <- algScrut ctx binder (sv, st)
+            assigned <- assignAltBlocks alts
+            (defBlock, needsTrap) <- defaultName assigned
+            tagCases <- mapM (tagCase ctx)
+              [entry | entry@(_, AstAlt (DataAlt _) _ _) <- assigned]
+            _ <- emit (ISwitch i64 tag defBlock tagCases)
+            if needsTrap
+              then trapBlock defBlock
+              else pure ()
+            mapM_ (tailAlt (sv, st) (bindAlgebraic obj hasObj)) assigned
+        | otherwise ->
+            lowerFail
+              ("MstgToLlvmBitcode: MultiAlt needs exactly one alternative; got arity="
+                ++ show arity ++ " alts="
+                ++ take 600 (show (map altHead alts)))
       where
         altHead (AstAlt con bs _) = show con ++ "/" ++ show (length bs)
     PrimAlt rep -> do
