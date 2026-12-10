@@ -437,12 +437,75 @@ parsePeHeaders bs = do
       ++ show (BS.length bs) ++ " does not end at the last section raw data "
       ++ show rawEnd ++ " (trailing or truncated bytes refuse)")
     else Right ()
+  -- See Note [Section Layout Refusal]: overlapping section ranges (or
+  -- raw data aliasing the PE headers) are refused; the first-match RVA
+  -- mapping would otherwise silently alias one section's bytes as
+  -- another's on a bit-flipped section header.
+  checkSectionLayout (opt + sizeOpt + numSecs * 40) secs
   Right (PeHeaders secs cliRva cliSize)
+
+-- Note [Section Layout Refusal]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A bit-flipped section header can point two sections at the same
+-- bytes; the first-match RVA mapping would then alias them silently.
+-- These images are deterministic writer output, whose sections are
+-- pairwise disjoint and start past the headers, so any overlap (raw,
+-- virtual, or against the headers) refuses here.
+--
+-- | Pairwise section-layout refusal (See Note [Section Layout
+-- Refusal]): no two sections may share raw-file or virtual bytes, and
+-- no raw range may alias the PE headers region @[0,headerEnd)@.
+-- Ranges are compared as 'Int's, so a @0xFFFFFFFF@ size cannot wrap a
+-- 'Word32' top back onto a neighbouring section.
+checkSectionLayout :: Int -> [SectionInfo] -> Either String ()
+checkSectionLayout headerEnd = go []
+  where
+    go :: [SectionInfo] -> [SectionInfo] -> Either String ()
+    go _ [] = Right ()
+    go seen (s : rest) = do
+      checkHeaderOverlap s
+      mapM_ (checkPair s) seen
+      go (s : seen) rest
+    rawRange :: SectionInfo -> (Int, Int)
+    rawRange s =
+      (fromIntegral (secRawPtr s), fromIntegral (secRawSize s))
+    virtRange :: SectionInfo -> (Int, Int)
+    virtRange s =
+      ( fromIntegral (secRva s)
+      , max (fromIntegral (secVSize s)) (fromIntegral (secRawSize s)) )
+    overlaps :: (Int, Int) -> (Int, Int) -> Bool
+    overlaps (a, la) (b, lb) =
+      la > 0 && lb > 0 && a < b + lb && b < a + la
+    checkHeaderOverlap :: SectionInfo -> Either String ()
+    checkHeaderOverlap s =
+      let (start, len) = rawRange s
+      in if len > 0 && start < headerEnd
+        then Left ("section '" ++ secName s ++ "' raw range ["
+          ++ show start ++ ",+" ++ show len
+          ++ ") overlaps the PE headers [0," ++ show headerEnd ++ ")")
+        else Right ()
+    checkPair :: SectionInfo -> SectionInfo -> Either String ()
+    checkPair s o
+      | overlaps (rawRange s) (rawRange o) =
+          Left ("section '" ++ secName s ++ "' raw range overlaps section '"
+            ++ secName o ++ "' raw range")
+      | overlaps (virtRange s) (virtRange o) =
+          Left ("section '" ++ secName s ++ "' virtual range overlaps section '"
+            ++ secName o ++ "' virtual range")
+      | otherwise = Right ()
 
 parseCliHeader :: ByteString -> [SectionInfo] -> Word32 -> Word32
   -> Either String (CliHeaderInfo, Int)
-parseCliHeader bs secs cliRva _cliSize = do
-  _ <- checkRangeInRaw secs cliRva 72 "CLI header"
+parseCliHeader bs secs cliRva cliSize = do
+  -- The data-directory size is load-bearing, not advisory: the writer
+  -- emits exactly the 72-byte COR20 header, so any other declared
+  -- size is a bit-flipped directory and refuses (previously the
+  -- parameter was ignored and 73..2^32-1 verified clean).
+  if cliSize /= 72
+    then Left ("CLI data directory size is " ++ show cliSize
+      ++ " (expected 72)")
+    else Right ()
+  _ <- checkRangeInRaw secs cliRva cliSize "CLI header"
   coff <- rvaToFile secs cliRva "CLI header"
   c <- getSlice bs coff 72
   if BS.length c /= 72
@@ -454,10 +517,29 @@ parseCliHeader bs secs cliRva _cliSize = do
     else Right ()
   majRt <- getU16le bs (coff + 4)
   minRt <- getU16le bs (coff + 6)
+  -- Deterministic writer COR20 pin (2.5): a flipped runtime version
+  -- header refuses instead of verifying clean.
+  if (majRt, minRt) /= (2, 5)
+    then Left ("CLI runtime version is " ++ show majRt ++ "."
+      ++ show minRt ++ " (expected 2.5)")
+    else Right ()
   mdRva <- getU32le bs (coff + 8)
   mdSize <- getU32le bs (coff + 12)
   flags <- getU32le bs (coff + 16)
+  -- ECMA-335 II.25.3.1 flag bits; ILONLY is load-bearing for the
+  -- deterministic writer images this verifier accepts, and any bit
+  -- outside the defined set is a flipped header.
+  if flags .&. 0x00000001 == 0 || flags .&. complement 0x0003001F /= 0
+    then Left ("CLI flags 0x" ++ hex8 flags
+      ++ " must set ILONLY and no undefined bits (expected 0x0003001F mask)")
+    else Right ()
   entryTok <- getU32le bs (coff + 20)
+  -- Bytes 24..71 (resource/strong-name/code-manager/vtable/export/
+  -- native-header directories) are all zero in writer images.
+  extBytes <- getSlice bs (coff + 24) 48
+  if BS.any (/= 0) extBytes
+    then Left "CLI header extension bytes [24,72) must be zero (deterministic PE)"
+    else Right ()
   mdFile <- rvaToFile secs mdRva "CLI MetaData"
   let mdEnd = mdFile + fromIntegral mdSize :: Int
   if mdEnd > BS.length bs
@@ -2615,6 +2697,17 @@ verifyDll bs = do
     else Right ()
   walkLengthHeap "#Blob" heapB
   env <- parseTables heapT heapS heapU (BS.length heapG) heapB
+  -- CLI entry point (when present) must be a MethodDef token naming
+  -- an existing row; a flipped token byte otherwise verified clean.
+  let epTok = cliEntryPoint cli
+      epRow = epTok .&. 0xFFFFFF
+  if epTok == 0
+      || (epTok `shiftR` 24 == 0x06 && epRow >= 1
+        && epRow <= fromIntegral (lookupRows env 6))
+    then Right ()
+    else Left ("CLI entry point token 0x" ++ hex8 epTok
+      ++ " is not zero or a MethodDef row in 1.."
+      ++ show (lookupRows env 6))
   -- See Note [Deterministic PE]: first #GUID entry must equal the
   -- deterministicGuid of the Assembly row name.
   asmName <- case teAssemblyNames env of

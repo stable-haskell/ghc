@@ -72,15 +72,23 @@ runStdoutPipe opts input = do
   case resolveClrIrFormat overrides input of
     Left why -> fail2 why
     Right format -> do
-      bytesE <- try (if input == "-" then BS.getContents else BS.readFile input)
+      -- Force the (lazy) pipe bytes to EOF inside the 'try': a
+      -- truncated stdin pipe then refuses here as exit 2 with no
+      -- stdout, instead of escaping as a lazy-IO exception mid-decode.
+      bytesE <- try (do
+                      bs <- if input == "-" then BS.getContents else BS.readFile input
+                      _ <- evaluate (BS.length bs)
+                      pure bs)
         :: IO (Either SomeException BS.ByteString)
       case bytesE of
         Left err -> fail2 ("clr --from-bmstg: cannot read " ++ input ++ ": " ++ show err)
         Right bytes -> do
-          resumed <- resumableDllFromBytes format bytes
-          case resumed of
-            Left why -> fail2 why
-            Right dll -> do
+          resumedE <- try (resumableDllFromBytes format bytes)
+            :: IO (Either SomeException (Either String BS.ByteString))
+          case resumedE of
+            Left err -> fail2 ("clr --from-bmstg: corrupt bmstg input " ++ input ++ ": " ++ show err)
+            Right (Left why) -> fail2 why
+            Right (Right dll) -> do
               _ <- evaluate (BS.length dll)
               BS.putStr dll
               pure 0
