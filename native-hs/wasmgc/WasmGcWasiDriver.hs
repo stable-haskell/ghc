@@ -32,9 +32,10 @@
 --   the analysis is over MSTG shapes, so any future program with the
 --   same shape pairs too.
 -- * 'synthesizeWasiCli' links the really-compiled kernel 'WasmModule'
---   with the five @wasi_snapshot_preview1@ imports it names
---   (@args_sizes_get@, @args_get@, @fd_write@, @clock_time_get@,
---   @proc_exit@), one fixed 2-page linear memory (See Note [WASI
+--   with the seven @wasi_snapshot_preview1@ imports it names
+--   (@args_sizes_get@, @args_get@, @environ_sizes_get@,
+--   @environ_get@, @fd_write@, @clock_time_get@, @proc_exit@), one
+--   fixed 2-page linear memory (See Note [WASI
 --   linear-memory operators] in 'WasmGcAst'), and a synthesized
 --   @_start@ that replicates the harness driver exactly: the same
 --   @--warmup@\/@--iterations@\/@--seed@\/@--key=value@ argv grammar
@@ -181,12 +182,17 @@ import WasmGcVerifier (verifyWasmGcBytes)
 wasiImportModule :: String
 wasiImportModule = "wasi_snapshot_preview1"
 
--- | The five WASI imports the synthesized @_start@ needs, in fixed
--- link order (indices 0..4).
+-- | The seven WASI imports the synthesized @_start@ needs, in fixed
+-- link order (indices 0..6). The @environ_*@ pair mirrors the
+-- @args_*@ discipline: sizes first (bounded, fail closed past the
+-- cap), then the bulk fill into fixed slots (See Note [WASI
+-- paired-CLI memory map]).
 wasiImportNames :: [String]
 wasiImportNames =
   [ "args_sizes_get"
   , "args_get"
+  , "environ_sizes_get"
+  , "environ_get"
   , "fd_write"
   , "clock_time_get"
   , "proc_exit"
@@ -203,26 +209,39 @@ wasiCliMemoryPages = 2
 -- constants baked into the synthesized @_start@:
 --
 -- * @0x0000@ argc (i32), @0x0004@ argv buffer size (i32);
+-- * @0x0008@ environ count (i32), @0x000C@ environ buffer size (i32);
 -- * @0x0010@ argv pointer array (64 slots, 256 B);
 -- * @0x0200@ argv string buffer (8 KiB);
 -- * @0x3000@ split-token array (128 @(ptr,len)@ entries, 1 KiB);
+-- * @0x3400@ environ pointer array (64 slots, 256 B);
+-- * @0x3500@ environ string buffer (@2816@ B, bounded);
 -- * @0x4000@ line buffer (256 B, one line at a time);
 -- * @0x4100@ fd_write iov (8 B) plus nwritten cell (4 B);
 -- * @0x4110@ clock_time_get result cell (8 B).
 -- ---------------------------------------------------------------------------
 
-memArgc, memBufSize, memArgv, memArgBuf, memTok, memLine, memIov, memClock :: Word32
+memArgc, memBufSize, memEnvCount, memEnvBufSize :: Word32
 memArgc = 0x0000
 memBufSize = 0x0004
+memEnvCount = 0x0008
+memEnvBufSize = 0x000C
+
+memArgv, memArgBuf, memTok, memEnvPtrs, memEnvBuf :: Word32
 memArgv = 0x0010
 memArgBuf = 0x0200
 memTok = 0x3000
+memEnvPtrs = 0x3400
+memEnvBuf = 0x3500
+
+memLine, memIov, memClock :: Word32
 memLine = 0x4000
 memIov = 0x4100
 memClock = 0x4110
 
-maxRawArgs :: Word32
+maxRawArgs, maxRawEnv, maxEnvBufBytes :: Word32
 maxRawArgs = 64
+maxRawEnv = 64
+maxEnvBufBytes = memLine - memEnvBuf
 
 maxTokens :: Word32
 maxTokens = 128
@@ -1639,6 +1658,14 @@ sigArgsSizesGet = FuncType [VT_I32, VT_I32] [VT_I32]
 sigArgsGet :: FuncType
 sigArgsGet = FuncType [VT_I32, VT_I32] [VT_I32]
 
+-- | @environ_sizes_get(count_ptr, buf_len_ptr) -> errno@.
+sigEnvironSizesGet :: FuncType
+sigEnvironSizesGet = FuncType [VT_I32, VT_I32] [VT_I32]
+
+-- | @environ_get(env_ptrs, env_buf) -> errno@.
+sigEnvironGet :: FuncType
+sigEnvironGet = FuncType [VT_I32, VT_I32] [VT_I32]
+
 -- | @fd_write(fd, iovs, iovs_len, nwritten_ptr) -> errno@.
 sigFdWrite :: FuncType
 sigFdWrite = FuncType [VT_I32, VT_I32, VT_I32, VT_I32] [VT_I32]
@@ -1651,11 +1678,13 @@ sigClockGet = FuncType [VT_I32, VT_I64, VT_I32] [VT_I32]
 sigProcExit :: FuncType
 sigProcExit = FuncType [VT_I32] []
 
--- | The five WASI imports in fixed link order.
+-- | The seven WASI imports in fixed link order.
 wasiImports :: [WasmImport]
 wasiImports =
   [ WasmImport wasiImportModule "args_sizes_get" sigArgsSizesGet
   , WasmImport wasiImportModule "args_get" sigArgsGet
+  , WasmImport wasiImportModule "environ_sizes_get" sigEnvironSizesGet
+  , WasmImport wasiImportModule "environ_get" sigEnvironGet
   , WasmImport wasiImportModule "fd_write" sigFdWrite
   , WasmImport wasiImportModule "clock_time_get" sigClockGet
   , WasmImport wasiImportModule "proc_exit" sigProcExit
@@ -1715,12 +1744,14 @@ i32c v = I_I32Const v
 i64c :: Integer -> Instr
 i64c v = I_I64Const v
 
--- | Resolved function indices in the final linked module: the five
--- WASI imports occupy 0..4, kernel functions follow, then the four
+-- | Resolved function indices in the final linked module: the seven
+-- WASI imports occupy 0..6, kernel functions follow, then the four
 -- helpers, then @_start@.
 data Link = Link
   { fiSizes :: Word32
   , fiGet :: Word32
+  , fiEnvSizes :: Word32
+  , fiEnvGet :: Word32
   , fiWrite :: Word32
   , fiClock :: Word32
   , fiExit :: Word32
@@ -2084,11 +2115,32 @@ mkPrologue lk spec =
      , I_Call (fiGet lk)
      ]
   ++ checkErrno lk
+  ++ environPrologue lk
   ++ [i64c 5, I_LocalSet bW, i64c 15, I_LocalSet bN, i64c 0, I_LocalSet bS]
   ++ concat
        [ [i64c def, I_LocalSet (bP j)]
        | (j, (_, def)) <- zip [0 ..] (psParams spec)
        ]
+
+-- | Environ prologue: @environ_sizes_get@\/@environ_get@ into the
+-- fixed slots, bounded exactly like the argv lane (past the cap
+-- exits 1 before the host can overrun the buffer). The harness
+-- itself reads no environment, but the boundary is populated
+-- deterministically and fail closed rather than left unwired.
+environPrologue :: Link -> [Instr]
+environPrologue lk =
+  [ i32c (fromIntegral memEnvCount), i32c (fromIntegral memEnvBufSize)
+  , I_Call (fiEnvSizes lk)
+  ]
+  ++ checkErrno lk
+  ++ ld32at memEnvCount
+  ++ [i32c (fromIntegral (maxRawEnv + 1)), I_I32GtU, I_If BT_Empty (exitWith lk 1) []]
+  ++ ld32at memEnvBufSize
+  ++ [i32c (fromIntegral maxEnvBufBytes), I_I32GtU, I_If BT_Empty (exitWith lk 1) []]
+  ++ [ i32c (fromIntegral memEnvPtrs), i32c (fromIntegral memEnvBuf)
+     , I_Call (fiEnvGet lk)
+     ]
+  ++ checkErrno lk
 
 -- | Split raw argv (skipping index 0) on the first @=@ into the
 -- token array, exactly like 'BenchmarkHarness.splitEqArg'.
@@ -2346,7 +2398,7 @@ mkStart lk spec =
   mkPrologue lk spec ++ mkSplit lk ++ mkWalk lk spec ++ mkMain lk spec
 
 -- | Link one really-compiled kernel module into a runnable WASI CLI
--- module: prepend the five host imports (shifting existing function
+-- module: prepend the seven host imports (shifting existing function
 -- indices), append four helpers plus @_start@, export @_start@ and
 -- set it as the start function, and declare the fixed 2-page linear
 -- memory. The kernel export (@main@) is preserved. Deterministic:
@@ -2377,9 +2429,11 @@ synthesizeWasiCli kmod spec = do
         Link
           { fiSizes = 0
           , fiGet = 1
-          , fiWrite = 2
-          , fiClock = 3
-          , fiExit = 4
+          , fiEnvSizes = 2
+          , fiEnvGet = 3
+          , fiWrite = 4
+          , fiClock = 5
+          , fiExit = 6
           , fiKernel = fromIntegral (length wasiImports) + kIdx
           , fiStrlen = fromIntegral (length wasiImports + nk)
           , fiParse = fromIntegral (length wasiImports + nk + 1)

@@ -63,6 +63,8 @@ module WasmGcBinaryWriter
   , writeWasmEither
   , checkConstBounds
   , checkDispatchBounds
+  , checkWasiImports
+  , wasiSignatureFor
   , assignImportTypes
   , planSections
   , isCanonicalOrder
@@ -449,6 +451,58 @@ i64ConstMax = 2 ^ (63 :: Int) - 1
 -- behaviour (wrapping consts, emitting anything) for
 -- byte-compatibility.
 
+-- Note [W277 WASI host-boundary signatures in the WasmGC writer]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A @wasi_snapshot_preview1@ import with a wrong signature (or an
+-- unknown name) encodes fine as LEB128 and only fails when a host
+-- engine links it -- or worse, silently disagrees with the host
+-- ABI. 'wasiSignatureFor' pins the deterministic host boundary the
+-- drivers rely on: the @args_*@\/@environ_*@ pairs (@(i32,i32) ->
+-- i32@), @clock_time_get@ (@(i32,i64,i32) -> i32@), plus the stdio
+-- and exit shapes already admitted by 'WasmGcAbiImport'. The
+-- checked emission gate refuses any other preview1 name or shape
+-- fail closed with the @writer:@ prefix before the verifier runs
+-- (whose structural rules stay authoritative). Imports from every
+-- other module are untouched. See Note [W277 WASI host-boundary
+-- signatures in the WasmGC writer].
+--
+-- | The exact Preview 1 signature for a host-boundary import name,
+-- or 'Nothing' when the name is outside the admitted boundary.
+wasiSignatureFor :: String -> Maybe FuncType
+wasiSignatureFor name = lookup name wasiPreview1Signatures
+  where
+    pairSig = FuncType [VT_I32, VT_I32] [VT_I32]
+    ioSig = FuncType [VT_I32, VT_I32, VT_I32, VT_I32] [VT_I32]
+    wasiPreview1Signatures :: [(String, FuncType)]
+    wasiPreview1Signatures =
+      [ ("args_sizes_get", pairSig)
+      , ("args_get", pairSig)
+      , ("environ_sizes_get", pairSig)
+      , ("environ_get", pairSig)
+      , ("clock_res_get", pairSig)
+      , ("fd_write", ioSig)
+      , ("fd_read", ioSig)
+      , ("clock_time_get", FuncType [VT_I32, VT_I64, VT_I32] [VT_I32])
+      , ("proc_exit", FuncType [VT_I32] [])
+      ]
+
+-- | Refuse a @wasi_snapshot_preview1@ import outside the pinned
+-- host boundary, or carrying a signature other than the exact
+-- Preview 1 shape (See Note [W277 WASI host-boundary signatures
+-- in the WasmGC writer]).
+checkWasiImports :: WasmModule -> Either String ()
+checkWasiImports mod_ = mapM_ checkOne (wmImports mod_)
+  where
+    checkOne imp
+      | wiModule imp /= "wasi_snapshot_preview1" = Right ()
+      | otherwise = case wasiSignatureFor (wiName imp) of
+          Nothing ->
+            Left ("writer: wasi import outside host boundary: " ++ wiName imp)
+          Just want
+            | wiType imp == want -> Right ()
+            | otherwise ->
+                Left ("writer: wasi import signature mismatch: " ++ wiName imp)
+
 -- | Checked-emission gate: out-of-range integer literals first, then
 -- every structural refusal the verifier reports
 -- (See Note [W194-07 checked emission verifies first]).
@@ -457,9 +511,11 @@ checkEmitBounds mod_ = case checkConstBounds mod_ of
   Left err -> Left err
   Right () -> case checkDispatchBounds mod_ of
     Left err -> Left err
-    Right () -> case verifyWasmModule mod_ of
-      Left verr -> Left ("writer: " ++ verr)
-      Right _ -> Right ()
+    Right () -> case checkWasiImports mod_ of
+      Left err -> Left err
+      Right () -> case verifyWasmModule mod_ of
+        Left verr -> Left ("writer: " ++ verr)
+        Right _ -> Right ()
 
 -- | Checked emission: refuse out-of-range integer literals before
 -- serialising (See Note [Const varint bounds in the WasmGC writer]).
