@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.util.concurrent.atomic.AtomicReference;
+
 /**
  * Fork-family ops home (ADR 0023): the {@code threadStatus#} status mapping.
  *
@@ -55,6 +57,21 @@ package ghcjvm.rts;
  * state); {@link #isTerminated} is the dead-TSO predicate for callers that
  * must refuse post-DONE mutation; {@link #status} maps DONE fibers to the
  * pinned finished rows instead of reading wait state.
+ *
+ * <p>forkOS association (pixel w276, INV-FFI-002/INV-RTS-001): {@link
+ * #forkOS_createThread} forks the child unbound, then binds it to a fresh
+ * dedicated platform carrier (created, not started), a {@link BoundTask},
+ * and a {@link BoundThread} scope -- atomically from the caller's view: any
+ * failure rolls the child's {@code osBound} back and rethrows, leaving no
+ * half-bound fiber. {@link #forkOS_entry} is the carrier-side bracket open
+ * (carrier thread only); the scheduler dispatch loop that runs the child on
+ * that carrier is the integrator's, invoked between entry and {@link
+ * #forkOS_exit} (whose detach refusal keeps the scope entered rather than
+ * silently unbinding under an outstanding transfer). {@link
+ * #isCurrentThreadBound(Fiber, BoundTask, BoundThread)} is the composed
+ * {@code isCurrentThreadBound#} proof: the {@code osBound} flag AND the
+ * task's carrier identity AND an entered bound scope on the calling
+ * thread -- a flagged fiber evaluated off its carrier answers {@code 0}.
  */
 public final class ThreadOps {
   private ThreadOps() {}
@@ -201,7 +218,204 @@ public final class ThreadOps {
     throw unmappedBlockedOn(b);
   }
 
+  /**
+   * One forkOS association: the bound child fiber, its {@link BoundTask},
+   * its {@link BoundThread} scope, and its dedicated (unstarted at
+   * creation) platform carrier thread. All four are fixed at creation;
+   * nulls refuse in the canonical constructor.
+   */
+  public record ForkOsThread(Fiber fiber, BoundTask task, BoundThread bound, Thread carrier) {
+    public ForkOsThread {
+      if (fiber == null) {
+        throw refuseNullForkOs("ThreadOps.ForkOsThread fiber");
+      }
+      if (task == null) {
+        throw refuseNullForkOs("ThreadOps.ForkOsThread task");
+      }
+      if (bound == null) {
+        throw refuseNullForkOs("ThreadOps.ForkOsThread bound");
+      }
+      if (carrier == null) {
+        throw refuseNullForkOs("ThreadOps.ForkOsThread carrier");
+      }
+    }
+  }
+
+  /** {@code forkOS_createThread} without a carrier body (association only). */
+  public static ForkOsThread forkOS_createThread(Fiber parent, Object action) {
+    return forkOS_createThread(parent, action, null);
+  }
+
+  /**
+   * {@code forkOS_createThread}: fork {@code action} unbound from a live,
+   * scheduler-owned {@code parent}, then associate the child with a fresh
+   * dedicated platform carrier, {@link BoundTask}, and {@link BoundThread}
+   * scope. The carrier thread is created (its target brackets {@code
+   * carrierBody} with {@link #forkOS_entry}/{@link #forkOS_exit}) but NOT
+   * started here: the integrator starts it when its dispatch loop is ready.
+   * Validation (null parent/action, DONE parent, schedulerless parent)
+   * precedes any fork or thread creation; an attach failure rolls the
+   * child's {@code osBound} back before rethrowing. Scheduling remains an
+   * RTS concept (INV-RTS-001): no Java interruption or virtual thread is
+   * involved in the carrier's lifecycle.
+   */
+  public static ForkOsThread forkOS_createThread(Fiber parent, Object action, Runnable carrierBody) {
+    if (parent == null) {
+      throw refuseNullForkOs("ThreadOps.forkOS_createThread parent");
+    }
+    if (action == null) {
+      throw refuseNullForkOs("ThreadOps.forkOS_createThread action");
+    }
+    if (parent.state == FiberState.DONE) {
+      throw refuseDoneParent();
+    }
+    if (parent.scheduler == null) {
+      throw refuseNoScheduler();
+    }
+    Fiber child = ForkOps.fork(parent, action).fiber;
+    BoundThread bound = new BoundThread(parent.scheduler.trace);
+    BoundTask task = new BoundTask();
+    AtomicReference<ForkOsThread> self = new AtomicReference<>();
+    Thread carrier =
+        new Thread(
+            () -> runBoundCarrier(self.get(), carrierBody), "ghcjvm-forkOS-" + child.id);
+    carrier.setDaemon(false);
+    ForkOsThread association = new ForkOsThread(child, task, bound, carrier);
+    self.set(association);
+    child.osBound = true;
+    try {
+      task.attach(child, carrier);
+    } catch (RuntimeException e) {
+      child.osBound = false;
+      throw e;
+    }
+    return association;
+  }
+
+  /**
+   * Carrier-side bracket open: entered only on the association's own
+   * carrier thread, for its live child fiber. Enters the bound scope and
+   * verifies the task's composed proof; a mismatch exits the scope again
+   * before refusing, so no half-entered state survives. Returns the child.
+   */
+  public static Fiber forkOS_entry(ForkOsThread association) {
+    if (association == null) {
+      throw refuseNullForkOs("ThreadOps.forkOS_entry association");
+    }
+    if (Thread.currentThread() != association.carrier()) {
+      throw refuseForeignCarrier("entry");
+    }
+    if (association.fiber().state == FiberState.DONE) {
+      throw refuseDoneParent();
+    }
+    association.bound().enter(association.fiber());
+    if (!association.task().isCurrentThreadBound(association.fiber(), Thread.currentThread())) {
+      association.bound().exit();
+      throw refuseEntryMismatch();
+    }
+    return association.fiber();
+  }
+
+  /**
+   * Carrier-side bracket close: detaches the task first (refusing while a
+   * transfer is outstanding or a slot is installed -- the scope then stays
+   * entered, fail-closed, for the caller's finally/ACK path), then exits
+   * the bound scope, dropping {@code osBound} and the carrier record.
+   */
+  public static void forkOS_exit(ForkOsThread association) {
+    if (association == null) {
+      throw refuseNullForkOs("ThreadOps.forkOS_exit association");
+    }
+    if (Thread.currentThread() != association.carrier()) {
+      throw refuseForeignCarrier("exit");
+    }
+    if (!association.task().detach(Thread.currentThread())) {
+      throw refuseExitOutstanding();
+    }
+    association.bound().exit();
+  }
+
+  /**
+   * Composed {@code isCurrentThreadBound#}: {@code 1L} exactly when {@code
+   * current} is flagged {@code osBound}, is {@code task}'s attached bound
+   * fiber on the calling carrier thread, and {@code bound}'s scope is
+   * entered on this thread. A null task/bound is no evidence ({@code 0L});
+   * a null fiber fails closed like {@link #myThreadId}.
+   */
+  public static long isCurrentThreadBound(Fiber current, BoundTask task, BoundThread bound) {
+    if (current == null) {
+      throw refuseNullForkOs("ThreadOps.isCurrentThreadBound fiber");
+    }
+    if (task == null || bound == null) {
+      return 0L;
+    }
+    boolean proven =
+        current.osBound
+            && task.isCurrentThreadBound(current, Thread.currentThread())
+            && bound.isCurrentThreadBound();
+    return proven ? 1L : 0L;
+  }
+
+  /**
+   * The created carrier's target: bracket {@code body} (the integrator's
+   * dispatch loop; null = association proof only) with entry/exit. The
+   * body's failure is primary; an exit failure is suppressed onto it.
+   */
+  private static void runBoundCarrier(ForkOsThread association, Runnable body) {
+    forkOS_entry(association);
+    Throwable primary = null;
+    try {
+      if (body != null) {
+        body.run();
+      }
+    } catch (Throwable t) {
+      primary = t;
+    }
+    try {
+      forkOS_exit(association);
+    } catch (Throwable t) {
+      if (primary == null) {
+        primary = t;
+      } else {
+        primary.addSuppressed(t);
+      }
+    }
+    if (primary instanceof RuntimeException re) {
+      throw re;
+    }
+    if (primary instanceof Error err) {
+      throw err;
+    }
+    if (primary != null) {
+      throw new RuntimeException(primary);
+    }
+  }
+
   /** Cold refusal builders: the hot entries above carry zero string concats. */
+
+  private static NullPointerException refuseNullForkOs(String what) {
+    return new NullPointerException(what);
+  }
+
+  private static IllegalStateException refuseDoneParent() {
+    return new IllegalStateException("ThreadOps.forkOS: dead parent or fiber");
+  }
+
+  private static IllegalStateException refuseNoScheduler() {
+    return new IllegalStateException("ThreadOps.forkOS_createThread: parent has no scheduler");
+  }
+
+  private static IllegalStateException refuseForeignCarrier(String bracket) {
+    return new IllegalStateException("ThreadOps.forkOS_" + bracket + ": not the bound carrier");
+  }
+
+  private static IllegalStateException refuseEntryMismatch() {
+    return new IllegalStateException("ThreadOps.forkOS_entry: task carrier proof mismatch");
+  }
+
+  private static IllegalStateException refuseExitOutstanding() {
+    return new IllegalStateException("ThreadOps.forkOS_exit: transfer outstanding or slot installed");
+  }
   private static NullPointerException refuseNullHolder() {
     return new NullPointerException("ThreadOps.status holder");
   }

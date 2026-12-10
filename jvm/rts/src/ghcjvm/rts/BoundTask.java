@@ -377,7 +377,8 @@ public final class BoundTask {
 
   /**
    * Attach one OS-bound fiber to its task carrier. One-shot: a second attach
-   * refuses. The fiber must be OS-bound ({@code osBound}); flag mismatches
+   * refuses. The fiber must be OS-bound ({@code osBound}) and live (not
+   * DONE); flag mismatches
    * refuse loudly here as mechanics, but no pthread/TLS identity proof is
    * claimed (that matrix runs after coordinator wiring).
    */
@@ -395,6 +396,9 @@ public final class BoundTask {
       if (!fiber.osBound) {
         throw failState("BoundTask.attach: fiber is not OS-bound");
       }
+      if (fiber.state == FiberState.DONE) {
+        throw failState("BoundTask.attach: fiber is DONE");
+      }
       boundFiber = fiber;
       boundCarrier = task;
     }
@@ -411,6 +415,81 @@ public final class BoundTask {
   public Thread boundCarrier() {
     synchronized (monitor) {
       return boundCarrier;
+    }
+  }
+
+  /**
+   * Detach the bound fiber (fail-closed cleanup, INV-FFI-002): only the
+   * attached carrier may detach itself, only with no transfer outstanding
+   * (OFFERED/HELD must revoke/ACK first) and no installed slot (the owner
+   * wake-apply clears it first). On success the fiber's {@code osBound}
+   * binding is dropped and the task returns to a clean IDLE (epoch kept, so
+   * generations stay monotonic). Every refusal is without mutation.
+   */
+  public boolean detach(Thread carrier) {
+    if (carrier == null) {
+      throw failNull("BoundTask.detach carrier");
+    }
+    synchronized (monitor) {
+      if (carrier != boundCarrier) {
+        return false;
+      }
+      if (phase == Phase.OFFERED || phase == Phase.HELD || slot != null) {
+        return false;
+      }
+      clearBoundLocked();
+      return true;
+    }
+  }
+
+  /**
+   * Dead-carrier cleanup: when the attached carrier thread has TERMINATED
+   * (an unstarted or live carrier is never "dead"), detach exactly as
+   * {@link #detach} would on success -- subject to the same outstanding
+   * transfer / installed-slot refusals, without mutation. Returns true iff
+   * the association was cleared.
+   */
+  public boolean detachIfCarrierDead() {
+    synchronized (monitor) {
+      if (boundCarrier == null || boundCarrier.getState() != Thread.State.TERMINATED) {
+        return false;
+      }
+      if (phase == Phase.OFFERED || phase == Phase.HELD || slot != null) {
+        return false;
+      }
+      clearBoundLocked();
+      return true;
+    }
+  }
+
+  /** Clear the association; caller holds {@code monitor} and has refused outstanding work. */
+  private void clearBoundLocked() {
+    if (boundFiber != null) {
+      boundFiber.osBound = false;
+    }
+    boundFiber = null;
+    boundCarrier = null;
+    helperCarrier = null;
+    returnPending = false;
+    phase = Phase.IDLE;
+  }
+
+  /**
+   * Composed carrier proof for {@code isCurrentThreadBound#}: true exactly
+   * when {@code fiber} is the attached bound fiber, still flagged {@code
+   * osBound}, and {@code thread} is its attached carrier. Unlike the
+   * flag-only read, a flagged fiber naming any other thread -- or any
+   * other fiber on the carrier -- answers false. Nulls refuse loudly.
+   */
+  public boolean isCurrentThreadBound(Fiber fiber, Thread thread) {
+    if (fiber == null) {
+      throw failNull("BoundTask.isCurrentThreadBound fiber");
+    }
+    if (thread == null) {
+      throw failNull("BoundTask.isCurrentThreadBound thread");
+    }
+    synchronized (monitor) {
+      return fiber == boundFiber && fiber.osBound && thread == boundCarrier;
     }
   }
 
