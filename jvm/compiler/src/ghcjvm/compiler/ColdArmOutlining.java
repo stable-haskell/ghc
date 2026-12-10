@@ -16,6 +16,7 @@ import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.Lit;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
@@ -30,7 +31,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
 
@@ -426,7 +426,7 @@ public final class ColdArmOutlining {
     // would mint an unreachable top-level bind (pool/method growth and
     // a dead entry block) for zero dispatch saving. Shadowed arms stay
     // inline in both tiers; live arms keep the exact prior decision.
-    boolean[] shadowed = shadowedArms(alts);
+    boolean[] shadowed = shadowedArms(alts, ctx.doc.constructors());
     int seq = ctx.caseSeq++;
     Bind[] lifts = new Bind[n];
     // Tier 1 (unchanged): lift every heavy arm in arm order.
@@ -516,40 +516,76 @@ public final class ColdArmOutlining {
   }
 
   /**
-   * Arms that can never be selected: every arm after a {@code default}
-   * arm, and any {@code lit}/{@code data} arm whose pattern duplicates
-   * an earlier live arm of the same case. Conservative float/char
-   * literal identity follows {@code Lit} equality (kind, type, value);
-   * a {@code data} arm without a constructor is never treated as a
-   * duplicate.
+   * Arms that can never be selected. w276-s1b: real JSTG puts the
+   * {@code default} alternative FIRST (text and containers at -O0/-O2),
+   * and {@code Codegen} partitions it out before dispatch, so a default
+   * shadows nothing: only duplicate {@code lit} words / {@code data}
+   * constructors-or-tags (dead by first-match, mirroring Codegen's
+   * switch-key and tag equivalence) and every default but the last
+   * (Codegen's partition keeps the last) are shadowed. A {@code data}
+   * arm without a constructor is never treated as a duplicate.
    */
-  private static boolean[] shadowedArms(List<Alt> alts) {
+  private static boolean[] shadowedArms(List<Alt> alts,
+      Map<String, Jstg.Constructor> ctors) {
     boolean[] shadowed = new boolean[alts.size()];
-    boolean sawDefault = false;
+    int defaults = 0;
+    for (Alt a : alts) {
+      if ("default".equals(a.c())) {
+        defaults++;
+      }
+    }
+    Set<Object> litSeen = new LinkedHashSet<>();
+    Set<String> conSeen = new LinkedHashSet<>();
+    Set<Integer> tagSeen = new LinkedHashSet<>();
+    int defaultSeen = 0;
     for (int i = 0; i < alts.size(); i++) {
       Alt a = alts.get(i);
-      if (sawDefault) {
-        shadowed[i] = true;
-        continue;
-      }
       if ("default".equals(a.c())) {
-        sawDefault = true;
+        shadowed[i] = ++defaultSeen < defaults;
         continue;
       }
-      for (int j = 0; j < i && !shadowed[i]; j++) {
-        Alt b = alts.get(j);
-        if (shadowed[j] || a.c() == null || !a.c().equals(b.c())) {
-          continue;
-        }
-        if ("lit".equals(a.c())) {
-          shadowed[i] = Objects.equals(a.lit(), b.lit());
-        } else if ("data".equals(a.c())) {
-          shadowed[i] = a.con() != null && b.con() != null
-              && a.con().key().equals(b.con().key());
+      if ("lit".equals(a.c()) && a.lit() != null) {
+        shadowed[i] = !litSeen.add(litKey(a.lit()));
+      } else if ("data".equals(a.c()) && a.con() != null) {
+        Jstg.Constructor desc = ctors == null ? null : ctors.get(a.con().key());
+        boolean dup = conSeen.contains(a.con().key())
+            || (desc != null && tagSeen.contains(desc.tag()));
+        shadowed[i] = dup;
+        conSeen.add(a.con().key());
+        if (desc != null) {
+          tagSeen.add(desc.tag());
         }
       }
     }
     return shadowed;
+  }
+
+  /** Codegen-equivalent literal identity: word for number/char, value for float/double. */
+  private static Object litKey(Lit l) {
+    try {
+      switch (l.kind()) {
+        case "number" -> {
+          return "n:" + (l.type() != null && l.type().startsWith("word")
+              ? Long.parseUnsignedLong(l.value()) : Long.parseLong(l.value()));
+        }
+        case "char" -> {
+          return "n:" + Long.parseLong(l.value());
+        }
+        case "double" -> {
+          double v = Double.longBitsToDouble(Long.parseUnsignedLong(l.bits(), 16));
+          return "d:" + Double.doubleToLongBits(v == 0.0 ? 0.0 : v);
+        }
+        case "float" -> {
+          float v = Float.intBitsToFloat((int) Long.parseLong(l.bits(), 16));
+          return "f:" + Float.floatToIntBits(v == 0f ? 0f : v);
+        }
+        default -> {
+          return l;
+        }
+      }
+    } catch (RuntimeException e) {
+      return l;
+    }
   }
 
   private static String liftName(String fun, int seq, int arm) {

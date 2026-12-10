@@ -26790,12 +26790,43 @@ final class Codegen {
     }
     Alt deflt = null;
     List<Alt> alts = new ArrayList<>();
+    // w276-s1b: drop later duplicate lit-word / data-tag arms (dead by
+    // first-match in both the legacy chains and the JVM switches) before
+    // dispatch, so no dead arm body is emitted and switch eligibility
+    // keys on the live arms alone. The default (conventionally first in
+    // real JSTG) is partitioned out and shadows nothing. Dropped data
+    // constructors stay registered for the linker; a missing descriptor
+    // keeps its arm (the legacy path below refuses exactly as before).
+    Set<Object> seenLit = "prim".equals(t) ? new HashSet<>() : null;
+    Set<String> seenCon = "alg".equals(t) ? new HashSet<>() : null;
+    Set<Integer> seenTag = "alg".equals(t) ? new HashSet<>() : null;
     for (Alt a : c.alts()) {
       if (a.c().equals("default")) {
         deflt = a;
-      } else {
-        alts.add(a);
+        continue;
       }
+      if (seenLit != null && "lit".equals(a.c()) && a.lit() != null) {
+        Object key = switchLitKey(a.lit());
+        if (key != null && !seenLit.add(key)) {
+          continue;
+        }
+      }
+      if (seenCon != null && "data".equals(a.c()) && a.con() != null) {
+        Constructor dc = doc.constructors().get(a.con().key());
+        boolean dup = seenCon.contains(a.con().key())
+            || (dc != null && seenTag.contains(dc.tag()));
+        seenCon.add(a.con().key());
+        if (dc != null) {
+          seenTag.add(dc.tag());
+        }
+        if (dup) {
+          if (dc != null) {
+            cons.computeIfAbsent(a.con().key(), x -> cons.size());
+          }
+          continue;
+        }
+      }
+      alts.add(a);
     }
     switch (t) {
       case "poly" -> {
@@ -26958,11 +26989,35 @@ final class Codegen {
   }
 
   /**
+   * w276-s1b: first-match identity of a {@code prim} literal arm, or
+   * {@code null} when the arm is never deduplicated (string/label/
+   * rubbish kinds keep every arm). Number/char arms share the word
+   * lane the legacy compare and the JVM switch both dispatch on;
+   * float/double arms compare by value (-0.0 matches 0.0).
+   */
+  private static Object switchLitKey(Lit l) throws Failure {
+    return switch (l.kind()) {
+      case "number", "char" -> "n:" + literal(l).word();
+      case "double" -> {
+        double v = Double.longBitsToDouble(literal(l).word());
+        yield "d:" + Double.doubleToLongBits(v == 0.0 ? 0.0 : v);
+      }
+      case "float" -> {
+        float v = Float.intBitsToFloat((int) (long) literal(l).word());
+        yield "f:" + Float.floatToIntBits(v == 0f ? 0f : v);
+      }
+      default -> null;
+    };
+  }
+
+  /**
    * W11-1: switch keys for a {@code prim} case, or null when the legacy
    * compare chain must run. Applies only with three or more alternatives,
    * only to integer/word/char literals (never float/double/string/addr),
    * only when every key fits int32 (so no 64-bit truncation alias), and
-   * only without duplicate keys (first-match semantics preserved exactly).
+   * only without duplicate keys (first-match semantics preserved exactly;
+   * the w276-s1b partition drops duplicates before dispatch, so the
+   * duplicate check here is a fail-safe).
    */
   private static List<Long> switchKeys(List<Alt> alts) throws Failure {
     if (alts.size() < 3) {
