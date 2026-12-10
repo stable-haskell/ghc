@@ -58,6 +58,8 @@ module UnifiedMstgPhasePipe
   , runMstgOptPhaseLint
   , eliminateDeadBindings
   , inlineSmallWrappers
+  , foldDuplicateBindings
+  , specializeKnownConstructors
   , cleanupOptModule
   , mstgOutputName
   , moduleKey
@@ -463,13 +465,350 @@ inlineSmallWrappers mm
     cleanBindUnder blocked rec binds (MstgBind binder rhs) =
       MstgBind binder (cleanRhs (blocked `Set.union` if rec then extendBinds binds (Set.singleton (binderIdent binder)) else Set.singleton (binderIdent binder)) rhs)
 
--- | Abort note guard: both cleanups are lint-guarded -- a malformed
+-- | Fold duplicate local bindings (common-subexpression elimination at
+-- binding granularity, see Note [Lint-Guarded Cleanup]): a local
+-- binding whose right-hand side is structurally equal to an earlier
+-- kept binding in the same 'MLet'\/'MLetNoEscape' group, or to a kept
+-- binding of an enclosing group still in scope (same binder reps, no
+-- reference to the folding group, no tick\/charge\/weak\/foreign
+-- effect), drops, and every unshadowed use of its binder is retargeted
+-- at the keeper. Top-level binders are roots and never fold.
+foldDuplicateBindings :: MstgModule -> MstgModule
+foldDuplicateBindings mm
+  | malformedBinderInput mm = mm
+  | otherwise = mm {mstgItems = map cleanItem (mstgItems mm)}
+  where
+    cleanItem (MBindGroup rec binds) = MBindGroup rec (map (cleanBind Map.empty) binds)
+    cleanItem item = item
+    cleanBind env (MstgBind b rhs) = MstgBind b (cleanRhs env rhs)
+    cleanRhs env (MClosure u c free args body tr dd) = MClosure u c free args (cleanExpr env body) tr dd
+    cleanRhs env (MThunk body) = MThunk (cleanExpr env body)
+    cleanRhs env (MSingleEntry body) = MSingleEntry (cleanExpr env body)
+    cleanRhs _ rhs = rhs
+    cleanExpr env = \case
+      MCase scrut b ty alts -> MCase (cleanExpr env scrut) b ty [MstgAlt con bs (cleanExpr env bd) | MstgAlt con bs bd <- alts]
+      MLet rec binds body -> foldLet MLet env rec binds body
+      MLetNoEscape rec binds body -> foldLet MLetNoEscape env rec binds body
+      MTick s body -> MTick s (cleanExpr env body)
+      MSpeculativeEval n fast fb -> MSpeculativeEval n (cleanExpr env fast) (cleanExpr env fb)
+      MTmcLoop hole input nil con ef tf -> MTmcLoop hole input (cleanExpr env nil) con ef tf
+      MSimdCountedLoop n idx bound body -> MSimdCountedLoop n idx bound (cleanExpr env body)
+      MChargeBytes n body -> MChargeBytes n (cleanExpr env body)
+      e -> e
+    -- Enclosing-group index: (rhs, binder reps) -> keeper identity.
+    -- Entries flow only into the body scope of the binding group, so
+    -- a keeper is always in scope where a fold retargets uses to it
+    -- (same-identity shadowing is malformed and guarded above).
+    entriesOf binds = Map.fromList [((rhs, binderReps b), binderIdent b) | MstgBind b rhs <- binds]
+    foldLet mk env rec binds body =
+      let rhsEnv = if rec then Map.union (entriesOf binds) env else env
+          binds0 = map (cleanBind rhsEnv) binds
+          (binds1, ren1) = withinFold binds0
+          binds2 = [MstgBind b (renameRhs ren1 Set.empty rhs) | MstgBind b rhs <- binds1]
+          body1 = renameExpr ren1 Set.empty (cleanExpr (Map.union (entriesOf binds2) env) body)
+          (binds3, ren2) = crossFold env binds2
+          body2 = renameExpr ren2 Set.empty body1
+          binds4 = [MstgBind b (renameRhs ren2 Set.empty rhs) | MstgBind b rhs <- binds3]
+       in if null binds4 then body2 else mk rec binds4 body2
+    withinFold binds =
+      let groupIds = Set.fromList [binderIdent b | MstgBind b _ <- binds]
+          foldable rhs = fxFreeRhs rhs && Set.null (freeVarsRhsStrict rhs `Set.intersection` groupIds)
+          step (accKept, seen, accRen) bind@(MstgBind binder rhs)
+            | not (foldable rhs) = (bind : accKept, seen, accRen)
+            | otherwise = case Map.lookup (rhs, binderReps binder) seen of
+                Just keeper -> (accKept, seen, (binderIdent binder, keeper) : accRen)
+                Nothing -> (bind : accKept, Map.insert (rhs, binderReps binder) (binderIdent binder) seen, accRen)
+          (keptRev, _, renRev) = foldl step ([], Map.empty, []) binds
+       in (reverse keptRev, Map.fromList renRev)
+    crossFold env binds =
+      let groupIds = Set.fromList [binderIdent b | MstgBind b _ <- binds]
+          foldableBind (MstgBind _ rhs) =
+            fxFreeRhs rhs && Set.null (freeVarsRhsStrict rhs `Set.intersection` groupIds)
+          step (accKept, accRen) bind@(MstgBind binder rhs)
+            | foldableBind bind = case Map.lookup (rhs, binderReps binder) env of
+                Just keeper
+                  | keeper `Set.notMember` groupIds -> (accKept, (binderIdent binder, keeper) : accRen)
+                _ -> (bind : accKept, accRen)
+            | otherwise = (bind : accKept, accRen)
+          (keptRev, renRev) = foldl step ([], []) binds
+       in (reverse keptRev, Map.fromList renRev)
+    -- Effect-free for sharing: no tick, charge, weak-pointer or
+    -- foreign\/prim-call node anywhere in the right-hand side.
+    fxFreeRhs rhs = case rhs of
+      MClosure _ _ _ _ body _ _ -> fxFreeExpr body
+      MConRhs _ _ args _ -> all fxFreeArg args
+      MThunk body -> fxFreeExpr body
+      MSingleEntry body -> fxFreeExpr body
+      MSelector _ _ scrut -> fxFreeArg scrut
+    fxFreeArg (MVarArg _) = True
+    fxFreeArg (MLitArg _) = True
+    fxFreeExpr = \case
+      MTick _ _ -> False
+      MChargeBytes _ _ -> False
+      MMakeHaskellWeak _ _ _ -> False
+      MOp (MPrimOp _) args _ _ -> all fxFreeArg args
+      MOp _ _ _ _ -> False
+      MApp _ args -> all fxFreeArg args
+      MCon _ args -> all fxFreeArg args
+      MCase scrut _ _ alts -> fxFreeExpr scrut && all fxFreeAlt alts
+      MLet _ binds body -> all fxFreeBind binds && fxFreeExpr body
+      MLetNoEscape _ binds body -> all fxFreeBind binds && fxFreeExpr body
+      MSpeculativeEval _ fast fb -> fxFreeExpr fast && fxFreeExpr fb
+      MTmcLoop _ input nil _ _ _ -> fxFreeArg input && fxFreeExpr nil
+      MSimdCountedLoop _ _ bound body -> fxFreeArg bound && fxFreeExpr body
+      MDirectCall _ args _ -> all fxFreeArg args
+      MPureRecCall _ args _ _ -> all fxFreeArg args
+      MUnboxedReturn _ args -> all fxFreeArg args
+      MAllocCon _ _ args -> all fxFreeArg args
+      MAllocSelector _ _ scrut -> fxFreeArg scrut
+      MRegionVirtualCon _ args -> all fxFreeArg args
+      MManagedSlice a b c -> all fxFreeArg [a, b, c]
+      _ -> True
+    fxFreeAlt (MstgAlt _ _ body) = fxFreeExpr body
+    fxFreeBind (MstgBind _ rhs) = fxFreeRhs rhs
+    renId ren blocked ident
+      | ident `Set.member` blocked = ident
+      | otherwise = Map.findWithDefault ident ident ren
+    renArg ren blocked arg = case arg of
+      MVarArg v -> MVarArg (renId ren blocked v)
+      MLitArg lit -> MLitArg lit
+    extend bs blocked = blocked `Set.union` Set.fromList (map binderIdent bs)
+    extendBinds binds blocked = extend [b | MstgBind b _ <- binds] blocked
+    dedupeFree = go Set.empty
+      where
+        go _ [] = []
+        go seen (x : xs)
+          | x `Set.member` seen = go seen xs
+          | otherwise = x : go (Set.insert x seen) xs
+    renameRhs ren blocked rhs = case rhs of
+      MClosure u c free args body tr dd ->
+        MClosure u c (dedupeFree (map (renId ren blocked) free)) args
+          (renameExpr ren (extend args blocked) body) tr dd
+      MConRhs c con args ticks -> MConRhs c con (map (renArg ren blocked) args) ticks
+      MThunk body -> MThunk (renameExpr ren blocked body)
+      MSingleEntry body -> MSingleEntry (renameExpr ren blocked body)
+      MSelector field con scrut -> MSelector field con (renArg ren blocked scrut)
+    renameBinds ren blocked binds =
+      [MstgBind b (renameRhs ren (extendBinds binds blocked) rhs) | MstgBind b rhs <- binds]
+    renameExpr ren blocked = \case
+      MVar v -> MVar (renId ren blocked v)
+      MApp fun args -> MApp (renId ren blocked fun) (map (renArg ren blocked) args)
+      MCon con args -> MCon con (map (renArg ren blocked) args)
+      MOp op args reps tycon -> MOp op (map (renArg ren blocked) args) reps tycon
+      MCase scrut b ty alts ->
+        MCase (renameExpr ren blocked scrut) b ty
+          [MstgAlt con bs (renameExpr ren (extend (b : bs) blocked) bd) | MstgAlt con bs bd <- alts]
+      MLet rec binds body -> MLet rec (renameBinds ren blocked binds) (renameExpr ren (extendBinds binds blocked) body)
+      MLetNoEscape rec binds body ->
+        MLetNoEscape rec (renameBinds ren blocked binds) (renameExpr ren (extendBinds binds blocked) body)
+      MTick s body -> MTick s (renameExpr ren blocked body)
+      MDirectCall fun args reps -> MDirectCall (renId ren blocked fun) (map (renArg ren blocked) args) reps
+      MPureRecCall fun args depth reps ->
+        MPureRecCall (renId ren blocked fun) (map (renArg ren blocked) args) depth reps
+      MUnboxedReturn con args -> MUnboxedReturn con (map (renArg ren blocked) args)
+      MAllocCon mode con args -> MAllocCon mode con (map (renArg ren blocked) args)
+      MAllocSelector field con scrut -> MAllocSelector field con (renArg ren blocked scrut)
+      MSpeculativeEval n fast fb -> MSpeculativeEval n (renameExpr ren blocked fast) (renameExpr ren blocked fb)
+      MRegionVirtualCon con args -> MRegionVirtualCon con (map (renArg ren blocked) args)
+      MTmcLoop hole input nil cons ef tf ->
+        MTmcLoop hole (renArg ren blocked input) (renameExpr ren (extend [hole] blocked) nil)
+          (renId ren blocked cons) (renId ren blocked ef) (renId ren blocked tf)
+      MManagedSlice a b c -> MManagedSlice (renArg ren blocked a) (renArg ren blocked b) (renArg ren blocked c)
+      MSimdCountedLoop n idx bound body ->
+        MSimdCountedLoop n idx (renArg ren blocked bound) (renameExpr ren (extend [idx] blocked) body)
+      MMakeHaskellWeak k v fin -> MMakeHaskellWeak (renArg ren blocked k) (renArg ren blocked v) (fmap (renArg ren blocked) fin)
+      MChargeBytes n body -> MChargeBytes n (renameExpr ren blocked body)
+      e -> e
+
+-- | Specialize cases on known constructors (see Note [Lint-Guarded
+-- Cleanup]): a case whose scrutinee is a manifest constructor
+-- ('MCon'\/'MAllocCon'\/'MRegionVirtualCon'\/'MUnboxedReturn'), or a
+-- variable bound in an enclosing let or at top level to a manifest
+-- constructor right-hand side, folds to the matching alternative with
+-- field binders substituted by the constructor arguments
+-- (capture-avoiding; abandoned on capture risk, arity mismatch, or
+-- when neither a matching nor a default alternative exists). A still
+-- referenced case binder is rebound by a lazy let over the scrutinee
+-- value. This runs in the lint-guarded cleanup, so it also applies to
+-- zero-pass (@--opt-mstg=none@) compiles.
+specializeKnownConstructors :: MstgModule -> MstgModule
+specializeKnownConstructors mm
+  | malformedBinderInput mm = mm
+  | otherwise = mm {mstgItems = map specItem (mstgItems mm)}
+  where
+    topEnv = knownEnv [b | MBindGroup _ binds <- mstgItems mm, b <- binds]
+    specItem (MBindGroup rec binds) =
+      MBindGroup rec (map (specBind (groupEnv rec binds topEnv)) binds)
+    specItem item = item
+    specBind env (MstgBind b rhs) = MstgBind b (specRhs env rhs)
+    specRhs env (MClosure u c free args body tr dd) =
+      MClosure u c free args (specExpr (withoutBinders env args) body) tr dd
+    specRhs env (MThunk body) = MThunk (specExpr env body)
+    specRhs env (MSingleEntry body) = MSingleEntry (specExpr env body)
+    specRhs _ rhs = rhs
+    withoutBinders env bs = Map.withoutKeys env (Set.fromList (map binderIdent bs))
+    withoutBinds env binds = withoutIds env [binderIdent b | MstgBind b _ <- binds]
+    withoutIds env ids = Map.withoutKeys env (Set.fromList ids)
+    groupEnv rec binds env
+      | rec = Map.union (knownEnv binds) env
+      | otherwise = withoutBinds env binds
+    knownEnv binds = Map.fromList [kv | MstgBind b rhs <- binds, kv <- knownOf (binderIdent b) rhs]
+    knownOf ident rhs = case rhs of
+      MConRhs _ con args _ -> [(ident, (con, args))]
+      MThunk body -> knownExpr ident body
+      MSingleEntry body -> knownExpr ident body
+      _ -> []
+    knownExpr ident = \case
+      MCon con args -> [(ident, (con, args))]
+      MAllocCon _ con args -> [(ident, (con, args))]
+      MRegionVirtualCon con args -> [(ident, (con, args))]
+      MUnboxedReturn con args -> [(ident, (con, args))]
+      _ -> []
+    specExpr env = \case
+      MCase scrut b ty alts -> specCase env scrut b ty alts
+      MLet rec binds body -> specLet MLet env rec binds body
+      MLetNoEscape rec binds body -> specLet MLetNoEscape env rec binds body
+      MTick s body -> MTick s (specExpr env body)
+      MSpeculativeEval n fast fb -> MSpeculativeEval n (specExpr env fast) (specExpr env fb)
+      MTmcLoop hole input nil con ef tf -> MTmcLoop hole input (specExpr (withoutBinders env [hole]) nil) con ef tf
+      MSimdCountedLoop n idx bound body -> MSimdCountedLoop n idx bound (specExpr (withoutBinders env [idx]) body)
+      MChargeBytes n body -> MChargeBytes n (specExpr env body)
+      e -> e
+    specLet mk env rec binds body =
+      let binds' = map (specBind (groupEnv rec binds env)) binds
+          bodyEnv = Map.union (knownEnv binds') (withoutBinds env binds)
+       in mk rec binds' (specExpr bodyEnv body)
+    specCase env scrut binder altTy alts =
+      let scrut' = specExpr env scrut
+          alts' = [MstgAlt con bs (specExpr (withoutIds env (binderIdent binder : map binderIdent bs)) bd) | MstgAlt con bs bd <- alts]
+          fallback = MCase scrut' binder altTy alts'
+       in case (altTy, knownScrut env scrut') of
+            (MAlgAlt _, Just (con, args, valueExpr)) -> foldKnown binder valueExpr con args alts' fallback
+            _ -> fallback
+    knownScrut env scrut = case scrut of
+      MCon con args -> Just (con, args, scrut)
+      MAllocCon _ con args -> Just (con, args, scrut)
+      MRegionVirtualCon con args -> Just (con, args, scrut)
+      MUnboxedReturn con args -> Just (con, args, scrut)
+      MVar v -> case Map.lookup v env of
+        Just (con, args) -> Just (con, args, MVar v)
+        Nothing -> Nothing
+      _ -> Nothing
+    foldKnown binder valueExpr con args alts fallback =
+      case [(bs, rhs) | MstgAlt (MDataAlt c) bs rhs <- alts, c == con, length bs == length args] of
+        ((bs, rhs) : _) ->
+          -- A matching alternative exists: never fall through to a
+          -- default arm on guard or capture failure (wrong branch).
+          if length (Set.fromList (map binderIdent bs)) /= length bs
+            then fallback
+            else case substArgs (zip (map binderIdent bs) args) rhs of
+              Nothing -> fallback
+              Just rhs2 -> rebindCase binder valueExpr rhs2 fallback
+        [] -> case [rhs | MstgAlt MDefaultAlt [] rhs <- alts] of
+                (rhs : _) -> rebindCase binder valueExpr rhs fallback
+                [] -> fallback
+    rebindCase binder valueExpr body fallback
+      | binderIdent binder `Set.notMember` freeVarsExprSet body = body
+      | binderIdent binder `Set.member` freeVarsExprSet valueExpr = fallback
+      | otherwise = MLet False [MstgBind binder (MThunk valueExpr)] body
+    -- Capture-avoiding substitution of case field binders by the
+    -- constructor arguments: 'Nothing' abandons the fold when a
+    -- replacement variable is rebound at an occurrence site (mirrors
+    -- 'MstgOpt' case-of-known-constructor substitution).
+    substArgs pairs = go Set.empty
+      where
+        pairMap = Map.fromList pairs
+        dangerous = Set.fromList [v | (_, MVarArg v) <- pairs]
+        targets = Set.fromList (map fst pairs)
+        go blocked expr = case expr of
+          MVar v
+            | v `Set.member` blocked -> Just expr
+            | otherwise -> case Map.lookup v pairMap of
+                Just (MVarArg v2)
+                  | v2 `Set.member` blocked -> Nothing
+                  | otherwise -> Just (MVar v2)
+                Just (MLitArg lit) -> Just (MLit lit)
+                Nothing -> Just expr
+          MLit _ -> Just expr
+          MApp fun args -> MApp <$> substFun blocked fun <*> mapM (substA blocked) args
+          MCon con args -> MCon con <$> mapM (substA blocked) args
+          MOp op args reps tycon -> MOp op <$> mapM (substA blocked) args <*> pure reps <*> pure tycon
+          MCase scrut b ty alts ->
+            MCase <$> go blocked scrut <*> pure b <*> pure ty
+              <*> mapM (substAlt (extendB b blocked)) alts
+          MLet rec binds body ->
+            MLet rec <$> mapM (substBind blocked) binds <*> go (extendBindsS binds blocked) body
+          MLetNoEscape rec binds body ->
+            MLetNoEscape rec <$> mapM (substBind blocked) binds <*> go (extendBindsS binds blocked) body
+          MTick tick body -> MTick tick <$> go blocked body
+          MDirectCall fun args reps -> MDirectCall <$> substFun blocked fun <*> mapM (substA blocked) args <*> pure reps
+          MPureRecCall fun args depth reps ->
+            MPureRecCall <$> substFun blocked fun <*> mapM (substA blocked) args <*> pure depth <*> pure reps
+          MUnboxedReturn con args -> MUnboxedReturn con <$> mapM (substA blocked) args
+          MAllocCon mode con args -> MAllocCon mode con <$> mapM (substA blocked) args
+          MAllocSelector field con scrut -> MAllocSelector field con <$> substA blocked scrut
+          MSpeculativeEval budget fast fallback ->
+            MSpeculativeEval budget <$> go blocked fast <*> go blocked fallback
+          MRegionVirtualCon con args -> MRegionVirtualCon con <$> mapM (substA blocked) args
+          MTmcLoop hole input nil cons elemFn tailFn ->
+            MTmcLoop hole <$> substA blocked input <*> go (extendB hole blocked) nil
+              <*> pure cons <*> substFun blocked elemFn <*> substFun blocked tailFn
+          MManagedSlice a b c -> MManagedSlice <$> substA blocked a <*> substA blocked b <*> substA blocked c
+          MSimdCountedLoop w idx bound body ->
+            MSimdCountedLoop w idx <$> substA blocked bound <*> go (extendB idx blocked) body
+          MMakeHaskellWeak k v fin ->
+            MMakeHaskellWeak <$> substA blocked k <*> substA blocked v <*> traverse (substA blocked) fin
+          MChargeBytes n body -> MChargeBytes n <$> go blocked body
+        substFun blocked2 fun
+          | fun `Set.member` blocked2 = Just fun
+          | otherwise = case Map.lookup fun pairMap of
+              Just (MVarArg v2)
+                | v2 `Set.member` blocked2 -> Nothing
+                | otherwise -> Just v2
+              _ -> Just fun
+        substA blocked2 arg = case arg of
+          MVarArg v
+            | v `Set.member` blocked2 -> Just arg
+            | otherwise -> case Map.lookup v pairMap of
+                Just (MVarArg v2)
+                  | v2 `Set.member` blocked2 -> Nothing
+                  | otherwise -> Just (MVarArg v2)
+                Just litArg@(MLitArg _) -> Just litArg
+                Nothing -> Just arg
+          MLitArg _ -> Just arg
+        extendB binder blocked2 =
+          if binderIdent binder `Set.member` dangerous || binderIdent binder `Set.member` targets
+            then Set.insert (binderIdent binder) blocked2
+            else blocked2
+        extendBindsS binds blocked2 = foldr extendB blocked2 [binder | MstgBind binder _ <- binds]
+        substAlt blocked2 (MstgAlt con binders rhs) =
+          MstgAlt con binders <$> go (foldr extendB blocked2 binders) rhs
+        substBind blocked2 (MstgBind binder rhs) =
+          MstgBind binder <$> substRhs (extendB binder blocked2) rhs
+        substRhs blocked2 rhs = case rhs of
+          MClosure u c free args body tr dd ->
+            MClosure u c <$> mapM (substFree blocked2) free <*> pure args
+              <*> go (foldr extendB blocked2 args) body <*> pure tr <*> pure dd
+          MConRhs c con args ticks -> MConRhs c con <$> mapM (substA blocked2) args <*> pure ticks
+          MThunk body -> MThunk <$> go blocked2 body
+          MSingleEntry body -> MSingleEntry <$> go blocked2 body
+          MSelector field con scrut -> MSelector field con <$> substA blocked2 scrut
+        substFree blocked2 v
+          | v `Set.member` blocked2 = Just v
+          | otherwise = case Map.lookup v pairMap of
+              Just (MVarArg v2)
+                | v2 `Set.member` blocked2 -> Nothing
+                | otherwise -> Just v2
+              _ -> Just v
+
+-- | Abort note guard: all cleanups are lint-guarded -- a malformed
 -- binder module ('malformedBinderInput': shadowing or rep drift) is
 -- returned unchanged, and under @-dmstg-lint@ the pipeline then refuses
--- it before pass 0. 'cleanupOptModule' composes wrapper inlining then
+-- it before pass 0. 'cleanupOptModule' composes wrapper inlining,
+-- duplicate-binding folding, constructor specialization, then
 -- dead-binding elimination; it is idempotent on clean modules.
 cleanupOptModule :: MstgModule -> MstgModule
-cleanupOptModule mm = eliminateDeadBindings (inlineSmallWrappers mm)
+cleanupOptModule mm = eliminateDeadBindings (specializeKnownConstructors (foldDuplicateBindings (inlineSmallWrappers mm)))
 
 -- Note [Lint-Guarded Cleanup]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -482,6 +821,13 @@ cleanupOptModule mm = eliminateDeadBindings (inlineSmallWrappers mm)
 -- Wrapper inlining is shape-only: exact in-order forwarding, empty
 -- capture, declared callee, arity at the site, no shadowing -- never
 -- keyed on binder names, so it cannot special-case a benchmark.
+-- Duplicate-binding folding is likewise shape-only: structurally
+-- equal right-hand sides in one local group, equal binder reps, no
+-- group self-reference, no effectful node. Constructor specialization
+-- folds only manifest-constructor scrutinees (direct or let\/top
+-- bound) to the matching alternative under capture-avoiding
+-- substitution, abandoning the fold on any doubt. All four cleanups
+-- are re-checked by the @-dmstg-lint@ boundary after composing.
 
 -- | Run the 'PhaseMstgOpt' pipeline: the selected passes (default: the
 -- full 6-pass pipeline) under the target profile with the lint boundary

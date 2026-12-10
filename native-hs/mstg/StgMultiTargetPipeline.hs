@@ -86,6 +86,8 @@ module StgMultiTargetPipeline
   , cleanupOptModule
   , eliminateDeadBindings
   , inlineSmallWrappers
+  , foldDuplicateBindings
+  , specializeKnownConstructors
   ) where
 
 import qualified Data.ByteString as BS
@@ -103,7 +105,7 @@ import MstgCodec (freezeBinary, thawBinary)
 import MstgLint (LintError (..), lintModule)
 import PkgCasHash (sha256)
 import PkgCasWriter (CasDagPlan (..), CasFingerprint, CasIfaceDagSpec (..), casBundleKey, casFourTargets, casKeyHex, casTargetKey, loadCasBundle, planCasDagIface, storeCasBundle)
-import UnifiedMstgPhasePipe (CasDagModulePlan (..), casDagPlanModules, casDagUnitId, cleanupOptModule, eliminateDeadBindings, inlineSmallWrappers, moduleDepKeys, moduleKey)
+import UnifiedMstgPhasePipe (CasDagModulePlan (..), casDagPlanModules, casDagUnitId, cleanupOptModule, eliminateDeadBindings, foldDuplicateBindings, inlineSmallWrappers, moduleDepKeys, moduleKey, specializeKnownConstructors)
 import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
 import LlvmBitcodeWriter (encodeModule)
 import MstgBridge (toJstgDoc)
