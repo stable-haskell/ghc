@@ -6,18 +6,19 @@
 -- and writes the verified @.wasm@ atomically. Pure Haskell, zero
 -- external tool or Python calls.
 --
--- @mstg-wasmgc [--opt-mstg 0|6|all] [--entry name] [-o OUT.wasm] [IN]@
+-- @mstg-wasmgc [--opt-mstg 0|6|all] [--entry name] [-o OUT.wasm]
+--             [--from-mstg[=IN|-]] [IN]@
 module Main where
 
 import Control.Exception (SomeException, try)
 import qualified Data.ByteString as BS
-import Data.List (isSuffixOf)
+import Data.List (isPrefixOf, isSuffixOf)
 import Data.Word (Word8)
 import qualified Jstg.Ast as JA
 import Jstg.Json (parseJson)
 import MstgAst
 import MstgBridge (fromJstgDoc)
-import MstgCodec (thawBinary, thawText, utf8ToString)
+import MstgCodec (roundTripBinaryBytes, thawText, utf8ToString)
 import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
 import MstgToWasmGc (compileModule)
 import System.Directory (removeFile, renameFile)
@@ -32,10 +33,11 @@ data Options = Options
   , optEntry :: String
   , optOutput :: Maybe FilePath
   , optInput :: Maybe FilePath
+  , optFromMstg :: Bool
   }
 
 defaultOptions :: Options
-defaultOptions = Options "all" "main" Nothing Nothing
+defaultOptions = Options "all" "main" Nothing Nothing False
 
 -- Note [B3 WasmGC Emit Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -54,11 +56,41 @@ parseArgs = go defaultOptions
       | otherwise = Left ("unknown --opt-mstg: " ++ v ++ " (want 0|6|all)")
     go opts ("--entry" : v : rest) = go (opts {optEntry = v}) rest
     go opts ("-o" : v : rest) = go (opts {optOutput = Just v}) rest
-    go _ (flag : _)
-      | isFlag flag = Left ("unknown flag: " ++ flag)
-    go opts (path : rest) = case optInput opts of
+    -- Note [Resumable --from-mstg in the WasmGC driver]
+    -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    -- Resumable-IR re-entry mirrors the sibling pipe stages
+    -- (@MstgPipeMain@ \/ @UnifiedInTreePipeline@): @--from-mstg@ takes
+    -- an optional separate operand (a plain path or @-@ for stdin; a
+    -- following flag or end of argv leaves the input as stdin), the
+    -- @--from-mstg=IN@ spelling requires a non-empty value, and the
+    -- source is single-use: a second @--from-mstg@ or a positional
+    -- input alongside it fails closed before any byte is read.
+    go opts ("--from-mstg" : rest) = case rest of
+      (val : more)
+        | val == "-" || not (isFlag val) -> withFrom val more
+      _ -> withFrom "-" rest
+      where
+        withFrom src more = case optInput opts of
+          Just _ -> Left "at most one --from-mstg source"
+          Nothing -> go (opts {optInput = Just src, optFromMstg = True}) more
+    go opts ("-" : rest) = case optInput opts of
       Just _ -> Left "at most one input file"
-      Nothing -> go (opts {optInput = Just path}) rest
+      Nothing -> go (opts {optInput = Just "-"}) rest
+    go opts (flag : rest)
+      | isFlag flag = case fromMstgVal flag of
+          Just "" -> Left "empty argument to --from-mstg"
+          Just val -> case optInput opts of
+            Just _ -> Left "at most one --from-mstg source"
+            Nothing -> go (opts {optInput = Just val, optFromMstg = True}) rest
+          Nothing -> Left ("unknown flag: " ++ flag)
+    go opts (path : rest) = case (optFromMstg opts, optInput opts) of
+      (True, _) -> Left "cannot combine --from-mstg with positional inputs"
+      (_, Just _) -> Left "at most one input file"
+      _ -> go (opts {optInput = Just path}) rest
+    fromMstgVal :: String -> Maybe String
+    fromMstgVal flag
+      | "--from-mstg=" `isPrefixOf` flag = Just (drop (length "--from-mstg=") flag)
+      | otherwise = Nothing
     -- See Note [B3 WasmGC Emit Perf]: dash test without allocating
     -- a prefix.
     isFlag :: String -> Bool
@@ -68,15 +100,26 @@ parseArgs = go defaultOptions
 failWith :: String -> IO a
 failWith msg = hPutStrLn stderr ("mstg-wasmgc: " ++ msg) >> exitFailure
 
+-- Note [Canonical .bmstg refusal in the WasmGC driver]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every binary path below (.bmstg suffix, BMSTG magic, or a
+-- @--from-mstg@ stream) decodes through 'roundTripBinaryBytes':
+-- thaw, then demand the re-frozen bytes equal the input. Bad
+-- magic\/version, truncation, trailing bytes and non-canonical
+-- lengths therefore fail closed with no output, matching the
+-- @ghc --from-mstg@ pipe contract in 'StgMultiTargetPipeline'.
+-- See Note [Resumable --from-mstg in the WasmGC driver].
+
 -- | Read one 'MstgModule' from raw bytes: BMSTG magic tries binary,
 -- a leading @\{@ tries JSTG JSON, otherwise MSTG S-expression text.
--- A @.jstg.json@ suffix forces the JSTG path.
+-- A @.jstg.json@ suffix forces the JSTG path. See Note [Canonical
+-- .bmstg refusal in the WasmGC driver].
 decodeInput :: Maybe FilePath -> BS.ByteString -> Either String MstgModule
 decodeInput path bytes
   | maybe False (".jstg.json" `isSuffixOf`) path = decodeJstg
-  | maybe False (".bmstg" `isSuffixOf`) path = thawBinary bytes
+  | maybe False (".bmstg" `isSuffixOf`) path = roundTripBinaryBytes bytes
   | maybe False (".mstg" `isSuffixOf`) path = thawText bytes
-  | BS.isPrefixOf magic bytes = thawBinary bytes
+  | BS.isPrefixOf magic bytes = roundTripBinaryBytes bytes
   | otherwise = case dropSpace (BS.unpack bytes) of
       (0x7B : _) -> decodeJstg
       _ -> thawText bytes
@@ -127,7 +170,11 @@ main = do
   input <- case optInput opts of
     Nothing -> BS.getContents
     Just "-" -> BS.getContents
-    Just path -> BS.readFile path
+    Just path -> do
+      readBack <- try (BS.readFile path) :: IO (Either SomeException BS.ByteString)
+      case readBack of
+        Left err -> failWith ("cannot read input " ++ path ++ ": " ++ show err)
+        Right bytes -> return bytes
   mm0 <- either failWith return (decodeInput (optInput opts) input)
   mm <- case optPasses opts of
     "0" -> return mm0
