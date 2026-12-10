@@ -6,8 +6,8 @@
 -- and writes the verified @.wasm@ atomically. Pure Haskell, zero
 -- external tool or Python calls.
 --
--- @mstg-wasmgc [--opt-mstg 0|6|all] [--entry name] [-o OUT.wasm]
---             [--from-mstg[=IN|-]] [IN]@
+-- @mstg-wasmgc [-O0|-O1|-O2|--opt-mstg[=0|6|all|none]] [--entry name]
+--             [-o OUT.wasm] [--from-mstg[=IN|-]] [IN]@
 module Main where
 
 import Control.Exception (SomeException, try)
@@ -51,9 +51,23 @@ parseArgs :: [String] -> Either String Options
 parseArgs = go defaultOptions
   where
     go opts [] = Right opts
+    -- Note [W273 driver -O level spellings]
+    -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    -- Pipe chains carry an optimization level on every stage
+    -- (@-O0@/@-O1@/@-O2@, plus @-O@ and @--opt-mstg[@=0|6|all|none@]),
+    -- so this driver accepts the same level door as the sibling
+    -- resumable stages instead of refusing @-O*@ as unknown flags.
+    -- @-O0@ selects no pipeline; @-O@/@-O1@/@-O2@ select the default
+    -- pipeline (the last level flag wins). The legacy separate-arg
+    -- @--opt-mstg 0|6|all@ forms keep working; a bare @--opt-mstg@
+    -- not followed by one of those values means "all" and leaves the
+    -- next argument to normal parsing. Any other @-O*@ or
+    -- @--opt-mstg=*@ refuses fail-closed.
     go opts ("--opt-mstg" : v : rest)
-      | v == "0" || v == "6" || v == "all" = go (opts {optPasses = v}) rest
-      | otherwise = Left ("unknown --opt-mstg: " ++ v ++ " (want 0|6|all)")
+      | v == "0" = go (opts {optPasses = "0"}) rest
+      | v == "6" || v == "all" = go (opts {optPasses = "all"}) rest
+      | otherwise = go (opts {optPasses = "all"}) (v : rest)
+    go opts ("--opt-mstg" : rest) = go (opts {optPasses = "all"}) rest
     go opts ("--entry" : v : rest) = go (opts {optEntry = v}) rest
     go opts ("-o" : v : rest) = go (opts {optOutput = Just v}) rest
     -- Note [Resumable --from-mstg in the WasmGC driver]
@@ -77,16 +91,36 @@ parseArgs = go defaultOptions
       Just _ -> Left "at most one input file"
       Nothing -> go (opts {optInput = Just "-"}) rest
     go opts (flag : rest)
-      | isFlag flag = case fromMstgVal flag of
-          Just "" -> Left "empty argument to --from-mstg"
-          Just val -> case optInput opts of
-            Just _ -> Left "at most one --from-mstg source"
-            Nothing -> go (opts {optInput = Just val, optFromMstg = True}) rest
-          Nothing -> Left ("unknown flag: " ++ flag)
+      | isFlag flag = case optLevelFlag flag of
+          -- See Note [W273 driver -O level spellings].
+          Just (Right lvl) -> go (opts {optPasses = lvl}) rest
+          Just (Left err) -> Left err
+          _ -> case fromMstgVal flag of
+            Just "" -> Left "empty argument to --from-mstg"
+            Just val -> case optInput opts of
+              Just _ -> Left "at most one --from-mstg source"
+              Nothing -> go (opts {optInput = Just val, optFromMstg = True}) rest
+            Nothing -> Left ("unknown flag: " ++ flag)
     go opts (path : rest) = case (optFromMstg opts, optInput opts) of
       (True, _) -> Left "cannot combine --from-mstg with positional inputs"
       (_, Just _) -> Left "at most one input file"
       _ -> go (opts {optInput = Just path}) rest
+    -- See Note [W273 driver -O level spellings]: accepted levels
+    -- normalize to "0" (no pipeline) or "all" (default pipeline);
+    -- any other -O* or --opt-mstg=* flag is a loud refusal, never
+    -- silently ignored.
+    optLevelFlag :: String -> Maybe (Either String String)
+    optLevelFlag flag
+      | flag == "-O0" || flag == "--opt-mstg=none" || flag == "--opt-mstg=0"
+          = Just (Right "0")
+      | flag == "-O" || flag == "-O1" || flag == "-O2"
+          || flag == "--opt-mstg=all" || flag == "--opt-mstg=6"
+          = Just (Right "all")
+      | "-O" `isPrefixOf` flag
+          = Just (Left ("unknown optimization level: " ++ flag))
+      | "--opt-mstg=" `isPrefixOf` flag
+          = Just (Left ("unknown --opt-mstg level: " ++ flag))
+      | otherwise = Nothing
     fromMstgVal :: String -> Maybe String
     fromMstgVal flag
       | "--from-mstg=" `isPrefixOf` flag = Just (drop (length "--from-mstg=") flag)
