@@ -176,6 +176,11 @@ public final class PerfRtsFpVecB3Check {
       // shrunk-cap pin in sizesLeg (five tables, no ASCII-family stores).
       return true;
     }
+    if (cls.endsWith("ErrorBelchOps") && method.equals("expandFormat")) {
+      // Cold belch format parser (w272-px3): runs once per fd-2 emit,
+      // never on a classify/vec lane; 437 B is its real .class size.
+      return true;
+    }
     return cls.endsWith("SimdVectorOps")
         && (method.equals("selfTest")
             || method.equals("indexOfByteVector") || method.equals("sumUnsignedBytesVector"));
@@ -197,7 +202,10 @@ public final class PerfRtsFpVecB3Check {
     // (only reached on the emit-failure or refuse path, never on a hot
     // classify/vec lane loop).
     return cls.endsWith("ErrorBelchOps")
-        && (method.equals("prefixBytes") || method.equals("badFormat")
+        && (method.equals("expandFormat") || method.equals("appendLiteral")
+            || method.equals("numericArg") || method.equals("numericAddrValue")
+            || method.equals("formatNumeric") || method.equals("parseNumericText")
+            || method.equals("prefixBytes") || method.equals("badFormat")
             || method.equals("fault") || method.equals("stripRefused")
             || method.equals("nonAddrCarrier") || method.equals("pureAddr")
             || method.equals("staticPayloadFailed") || method.equals("staticNoNul")
@@ -341,7 +349,7 @@ public final class PerfRtsFpVecB3Check {
     check("api-floatclassify-5", countPublic("ghcjvm.rts.FloatClassifyOps") == 5, "");
     check("api-doubleclassify-5", countPublic("ghcjvm.rts.DoubleClassifyOps") == 5, "");
     check("api-primfloatencode-6", countPublic("ghcjvm.rts.PrimFloatEncodeOps") == 6, "");
-    check("api-errorbelch-4", countPublic("ghcjvm.rts.ErrorBelchOps") == 4, "");
+    check("api-errorbelch-6", countPublic("ghcjvm.rts.ErrorBelchOps") == 6, "");
     check("api-arith-5", countPublic("ghcjvm.rts.VecArithOps") == 5, "");
     check("api-fma-1", countPublic("ghcjvm.rts.VecFmaOps") == 1, "");
     check("api-integral-2", countPublic("ghcjvm.rts.VecIntegralOps") == 2, "");
@@ -1028,13 +1036,30 @@ public final class PerfRtsFpVecB3Check {
       byte[] back = ErrorBelchOps.readCString(base, "message");
       check("errorbelch-native-cstring", Arrays.equals(back, new byte[] {'o', 'k'}), "");
     }
-    // Format gate: only the exact "%s" bytes pass; anything else refuses
-    // before any byte is emitted (no stderr output on this path).
+    // Format gate (w272-px3/w273-s1b): real C formats (%d/%lld/%x/%p)
+    // expand over the single message argument via the pure expandFormat
+    // seam; true carrier/format faults refuse before any byte is emitted.
     Addr goodFmt = Addr.staticBytes(new byte[] {'%', 's', 0});
-    Addr badFmt = Addr.staticBytes(new byte[] {'%', 'd', 0});
     Addr msgAddr = Addr.staticBytes(new byte[] {'m', 0});
-    expectMsg("errorbelch-fmt-refusal", IllegalStateException.class, "REFUSED:",
-        () -> ErrorBelchOps.errorBelch2(null, badFmt, msgAddr));
+    Addr numAddr = Addr.staticBytes(new byte[] {'4', '2', 0});
+    check("errorbelch-fmt-pctd",
+        Arrays.equals(ErrorBelchOps.expandFormat(new byte[] {'%', 'd'}, numAddr),
+            new byte[] {'4', '2'}), "");
+    check("errorbelch-fmt-pctlld-pure",
+        Arrays.equals(ErrorBelchOps.expandFormat(new byte[] {'%', 'l', 'l', 'd'}, Addr.pure(-5L)),
+            new byte[] {'-', '5'}), "");
+    check("errorbelch-fmt-pctx-pure",
+        Arrays.equals(ErrorBelchOps.expandFormat(new byte[] {'%', 'x'}, Addr.pure(255L)),
+            new byte[] {'f', 'f'}), "");
+    expectMsg("errorbelch-pctd-null-refusal", IllegalStateException.class, "REFUSED:",
+        () -> ErrorBelchOps.expandFormat(new byte[] {'%', 'd'}, null));
+    expectMsg("errorbelch-pcts-pure-refusal", IllegalStateException.class, "PURE Addr",
+        () -> ErrorBelchOps.expandFormat(new byte[] {'%', 's'}, Addr.pure(3L)));
+    expectMsg("errorbelch-pcts-unterm-refusal", IllegalStateException.class, "no observed NUL",
+        () -> ErrorBelchOps.expandFormat(new byte[] {'%', 's'},
+            Addr.staticBytes(new byte[] {'a', 'b', 'c'})));
+    expectMsg("errorbelch-pctd-nonnumeric-refusal", IllegalStateException.class, "not a numeric",
+        () -> ErrorBelchOps.expandFormat(new byte[] {'%', 'd'}, msgAddr));
     expectMsg("errorbelch-nonaddr-refusal", IllegalStateException.class, "REFUSED:",
         () -> ErrorBelchOps.errorBelch2(null, "nope", msgAddr));
     expectMsg("errorbelch-nulladdr-refusal", IllegalStateException.class, "REFUSED:",

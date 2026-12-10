@@ -293,6 +293,12 @@ public final class PerfRtsSignalsConcB3Check {
     for (Class<?> cls : all) {
       byte[] bytes = classBytes(cls);
       for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
+        // Cold belch format parser (w272-px3, w273-s1b sync): once per
+        // fd-2 emit, never on a hot signal/timer entry; 437 B real size.
+        if (cls.getSimpleName().equals("ErrorBelchOps")
+            && m.methodName().stringValue().equals("expandFormat")) {
+          continue;
+        }
         if (m.code().isEmpty() || !(m.code().get() instanceof CodeAttribute code)) {
           continue;
         }
@@ -778,6 +784,13 @@ public final class PerfRtsSignalsConcB3Check {
     check("pos-belch-prefix", new String(
         ErrorBelchOps.formatMessage("p", new byte[] {'m'}),
         java.nio.charset.StandardCharsets.UTF_8).equals("p: m\n"), "body");
+    // Real C formats (w272-px3): %d over numeric CString, %lld over PURE.
+    check("pos-belch-pctd", java.util.Arrays.equals(
+        ErrorBelchOps.expandFormat(new byte[] {'%', 'd'},
+            Addr.staticBytes(new byte[] {'4', '2', 0})), new byte[] {'4', '2'}), "pctd");
+    check("pos-belch-pctlld", java.util.Arrays.equals(
+        ErrorBelchOps.expandFormat(new byte[] {'%', 'l', 'l', 'd'}, Addr.pure(-5L)),
+        new byte[] {'-', '5'}), "pctlld");
 
     // Kill fast gate: a checking fiber never resumes inline.
     Fiber kf = bareFiber();
@@ -1035,10 +1048,16 @@ public final class PerfRtsSignalsConcB3Check {
     TopHandlerOps.releaseMainThread();
     check("neg-toproot-empty-safe", TopHandlerOps.readMainThread() == null, "root");
 
-    // Belch: bad format and null message refuse; host write failures never throw.
-    expectRefused("neg-belch-format", () -> ErrorBelchOps.errorBelch2(
-        bareFiber(), Addr.staticBytes(new byte[] {'%', 'd', 0}),
-        Addr.staticBytes(new byte[] {'m', 0})));
+    // Belch (w273-s1b): valid %d expansions admitted above; true faults
+    // (null/PureAddr/unterminated/non-numeric) refuse fail-closed.
+    expectRefused("neg-belch-pctd-null", () -> ErrorBelchOps.expandFormat(
+        new byte[] {'%', 'd'}, null));
+    expectRefused("neg-belch-pcts-pure", () -> ErrorBelchOps.expandFormat(
+        new byte[] {'%', 's'}, Addr.pure(3L)));
+    expectRefused("neg-belch-pcts-unterm", () -> ErrorBelchOps.expandFormat(
+        new byte[] {'%', 's'}, Addr.staticBytes(new byte[] {'a', 'b', 'c'})));
+    expectRefused("neg-belch-pctd-nonnumeric", () -> ErrorBelchOps.expandFormat(
+        new byte[] {'%', 'd'}, Addr.staticBytes(new byte[] {'m', 0})));
     try {
       ErrorBelchOps.formatMessage(null);
       check("neg-belch-null", false, "formatted null");

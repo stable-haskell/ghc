@@ -217,6 +217,11 @@ public final class PerfRtsThreadOpsB3Check {
         if (name.equals("<clinit>")) {
           continue;
         }
+        // Cold belch format parser (w272-px3, w273-s1b sync): once per
+        // fd-2 emit, never on a hot thread-ops entry; 437 B real size.
+        if (owner.equals("ErrorBelchOps") && name.equals("expandFormat")) {
+          continue;
+        }
         final int[] size = {0};
         final int[] indy = {0};
         mm.code().ifPresent((CodeModel code) -> {
@@ -706,6 +711,16 @@ public final class PerfRtsThreadOpsB3Check {
           java.util.Arrays.equals(ErrorBelchOps.readCString(seg.addr(1), "message"), bytes("i")),
           "read");
     }
+    // Real C formats (w272-px3): %d/%lld/%x expand over the single arg.
+    check("belch-fmt-pctd",
+        java.util.Arrays.equals(ErrorBelchOps.expandFormat(bytes("%d"),
+            Addr.staticBytes(bytes("42\0"))), bytes("42")), "pctd");
+    check("belch-fmt-pctlld-pure",
+        java.util.Arrays.equals(ErrorBelchOps.expandFormat(bytes("%lld"), Addr.pure(-5L)),
+            bytes("-5")), "pctlld");
+    check("belch-fmt-pctx-pure",
+        java.util.Arrays.equals(ErrorBelchOps.expandFormat(bytes("%x"), Addr.pure(255L)),
+            bytes("ff")), "pctx");
   }
 
   // --- Positive (+): the direct strerror leg. ---
@@ -924,7 +939,15 @@ public final class PerfRtsThreadOpsB3Check {
   }
 
   private static void negativeBelch() {
-    refusesMsg("neg-belch-bad-format", IllegalStateException.class, "only \"%s\" is supported",
+    // w273-s1b: valid %d/%lld/%x admitted in belchRows; true faults refuse.
+    refusesMsg("neg-belch-pctd-null", IllegalStateException.class, "REFUSED:",
+        () -> ErrorBelchOps.expandFormat(bytes("%d"), null));
+    refusesMsg("neg-belch-pcts-pure", IllegalStateException.class, "PURE Addr",
+        () -> ErrorBelchOps.expandFormat(bytes("%s"), Addr.pure(3L)));
+    refusesMsg("neg-belch-pcts-unterm", IllegalStateException.class, "no observed NUL",
+        () -> ErrorBelchOps.expandFormat(bytes("%s"),
+            Addr.staticBytes(bytes("abc"))));
+    refusesMsg("neg-belch-pctd-nonnumeric", IllegalStateException.class, "not a numeric",
         () -> ErrorBelchOps.errorBelch2(fiber(),
             Addr.staticBytes(bytes("%d\0")), Addr.staticBytes(bytes("m\0"))));
     refusesMsg("neg-belch-null-msg", IllegalStateException.class, "null message",
