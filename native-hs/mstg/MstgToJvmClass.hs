@@ -1361,8 +1361,21 @@ encodeOps (op : ops) pool = do
 -- @athrow@\/loop code with frames). Reachability from roots prunes
 -- exactly the ops whose only inbound edges are dead, and handlers
 -- survive only when their whole protected range is reachable.
+--
+-- Note [Handler seeding (w275)]: handlers are not unconditional
+-- reachability roots. Seeding every handler label up front lets a
+-- dead handler body fall through into a back-edge that re-enters
+-- its own protected range (a dead fuel-bounce loop around a
+-- @catch#@), so the range test passes on a set the handler itself
+-- inflated and the dead cycle (with its exception-table entry and
+-- handler frame) survived to layout. Qualification therefore
+-- starts from the entry-only reachable set and grows: a handler
+-- joins only when its protected range is already reachable, and
+-- iteration repeats because a handler body may itself contain the
+-- protected range of a nested handler. The kept set grows
+-- monotonically over a finite list, so the fixpoint terminates.
 stripDeadOps :: [ExHandler] -> [Op] -> ([Op], [ExHandler])
-stripDeadOps handlers0 ops0 = prune handlers0
+stripDeadOps handlers0 ops0 = prune []
   where
     total = length ops0
     indexed = zip [0 ..] ops0
@@ -1387,13 +1400,24 @@ stripDeadOps handlers0 ops0 = prune handlers0
           keptLabels = Set.fromList
             [nm | i <- Set.toList seen, Just op <- [Map.lookup i opAt], Just nm <- [labelOf op]]
           rangeHit h = case (Map.lookup (ehStart h) labelIdx, Map.lookup (ehEnd h) labelIdx) of
-            (Just s, Just e) -> any (\i -> s <= i && i < e) (Set.toList seen)
+            (Just s, Just e) -> s `Set.member` seen
+              && any (\i -> s <= i && i < e) (Set.toList seen)
             _ -> False
+          knownLabels h = ehStart h `Map.member` labelIdx
+            && ehEnd h `Map.member` labelIdx
+            && ehHandler h `Map.member` labelIdx
+          -- Entry-seeded qualification (Note [Handler seeding
+          -- (w275)]): the candidate pool is every handler, not the
+          -- previously kept set, and a handler whose end label is
+          -- its own handler label (the @catch#@ shape) needs no
+          -- seen-end proof yet -- seeding it makes that label a
+          -- root of the next round. The kept set grows
+          -- monotonically, so equal lengths mean the fixpoint.
           hs' = [ h
-                | h <- hs
+                | h <- handlers0
+                , knownLabels h
                 , ehStart h `Set.member` keptLabels
-                , ehEnd h `Set.member` keptLabels
-                , ehHandler h `Set.member` keptLabels
+                , ehEnd h == ehHandler h || ehEnd h `Set.member` keptLabels
                 , ehStart h /= ehEnd h
                 , rangeHit h
                 ]
