@@ -2,9 +2,9 @@
   "hosts": [
     {
       "detail": "reachable, queue idle",
-      "disk_avail_gb": 94.8,
+      "disk_avail_gb": 94.7,
       "disk_total_gb": 460.4,
-      "disk_used_gb": 329.9,
+      "disk_used_gb": 330.0,
       "disk_used_pct": 78,
       "eta": "",
       "host": "aarch64-darwin-1.lan",
@@ -12,33 +12,33 @@
       "state": "idle"
     },
     {
-      "detail": "reachable, queue idle",
-      "disk_avail_gb": 44.1,
+      "detail": "-B /private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys",
+      "disk_avail_gb": 37.3,
       "disk_total_gb": 228.3,
-      "disk_used_gb": 144.5,
-      "disk_used_pct": 77,
+      "disk_used_gb": 151.2,
+      "disk_used_pct": 81,
       "eta": "",
       "host": "aarch64-darwin-3.lan",
       "progress_pct": null,
-      "state": "idle"
+      "state": "active"
     },
     {
-      "detail": "reachable, queue idle",
-      "disk_avail_gb": 40.4,
+      "detail": "-B /private/tmp/jvm-ghc-d4-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys",
+      "disk_avail_gb": 33.9,
       "disk_total_gb": 228.3,
-      "disk_used_gb": 153.1,
-      "disk_used_pct": 80,
+      "disk_used_gb": 159.7,
+      "disk_used_pct": 83,
       "eta": "",
       "host": "aarch64-darwin-4.lan",
       "progress_pct": null,
-      "state": "idle"
+      "state": "active"
     },
     {
       "detail": "reachable, queue idle",
-      "disk_avail_gb": 66.5,
+      "disk_avail_gb": 65.7,
       "disk_total_gb": 228.3,
-      "disk_used_gb": 140.2,
-      "disk_used_pct": 68,
+      "disk_used_gb": 141.1,
+      "disk_used_pct": 69,
       "eta": "",
       "host": "aarch64-darwin-5.lan",
       "progress_pct": null,

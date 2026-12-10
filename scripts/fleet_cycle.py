@@ -63,7 +63,7 @@ def collect_ready_pixel_runs(apply: bool = False) -> List[Dict[str, Any]]:
     jobs = qdata if isinstance(qdata, list) else qdata.get("jobs", [])
     groups: Dict[tuple[str, str], List[Dict[str, Any]]] = {}
     for j in jobs:
-        name = str(j.get("name", ""))
+        name = str(j.get("label") or j.get("name") or "")
         for variant in ("temurin-jar", "graal-jar"):
             prefix = f"pixel-{variant}-normal-shard-"
             if prefix in name:
@@ -73,12 +73,16 @@ def collect_ready_pixel_runs(apply: bool = False) -> List[Dict[str, Any]]:
                     k_s, n_s, rev = parts
                     groups.setdefault((variant, rev), []).append({**j, "k": int(k_s), "n": int(n_s)})
     results: List[Dict[str, Any]] = []
-    for (variant, rev), items in sorted(groups.items(), key=lambda x: max(i.get("id", "") for i in x[1])):
+    seen_variants: set[str] = set()
+    for (variant, rev), items in sorted(groups.items(), key=lambda x: max(i.get("id", "") for i in x[1]), reverse=True):
+        if variant in seen_variants:
+            continue
         expected = items[0]["n"]
         if len({i["k"] for i in items}) < expected:
             continue
         if any(i.get("status") in ("running", "queued") for i in items):
             continue
+        seen_variants.add(variant)
         stamp = REPO / ".build" / f"pixel-ingested-{variant}-{rev}"
         if stamp.exists():
             continue
@@ -91,7 +95,7 @@ def collect_ready_pixel_runs(apply: bool = False) -> List[Dict[str, Any]]:
         xmls: List[Path] = []
         ok = True
         for item in sorted(items, key=lambda x: x["k"]):
-            host = str(item.get("assigned") or item.get("host") or "")
+            host = str(item.get("assigned_host") or item.get("assigned") or item.get("host") or "")
             tag, idx = HOST_DIR.get(host, ("", item["k"]))
             rdir = f"/private/tmp/jvm-ghc-{tag}-clean/pixel-out/{variant}-shard-{idx}"
             sdir = out_dir / f"shard-{item['k']}"
