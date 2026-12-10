@@ -303,6 +303,22 @@ public final class DriverPipeline {
     diagnostics.note("resources", "home=" + resources.installHome()
         + " bootDocs=" + resources.bootDocs().size()
         + " frontend=" + resources.toolHashes().get("frontend"));
+    // Optional extra closure (see Note [Extra closure env wiring] in
+    // {@code SourceDriver}): resolve fail-closed after discovery, so a
+    // half/missing pair or a boot-module clash refuses here instead of
+    // surfacing as an unattributed "not in the program" link refusal.
+    // The argv builders below re-read the same cached binding, so the
+    // compile-only and link lanes consume exactly this resolution.
+    Optional<SourceDriver.ExtraClosure> extraClosure;
+    try {
+      extraClosure = SourceDriver.resolveExtraClosure();
+    } catch (IllegalStateException e) {
+      return refused(request, diagnostics, e.getMessage());
+    }
+    if (extraClosure.isPresent()) {
+      diagnostics.note("extra-closure", "docs=" + extraClosure.get().docs().size()
+          + " jar=" + extraClosure.get().jar());
+    }
     try {
       checkJava25(resources);
     } catch (IOException e) {
@@ -460,7 +476,12 @@ public final class DriverPipeline {
         // exact compiler output and skips the compiler subprocess;
         // the loader check, publish gate, and publish below still run
         // over the restored bytes.
-        PkgCasReady pkgCasReady = pkgCasBefore(request, resources, userDocs, diagnostics);
+        // The program-cache key binds fresh bytes plus the boot snapshot
+        // only, never the extra-closure documents, so a closure-backed
+        // compile bypasses the cache exactly like the bound archive lane.
+        PkgCasReady pkgCasReady = extraClosure.isPresent()
+            ? new PkgCasReady(null, null)
+            : pkgCasBefore(request, resources, userDocs, diagnostics);
         if (pkgCasReady.failure() != null) {
           return failed(request, diagnostics, pkgCasReady.failure());
         }
@@ -569,6 +590,10 @@ public final class DriverPipeline {
       if (bootArchive.isPresent()) {
         diagnostics.note("pkg-cas",
             "bypassed on bound archive lane (thin program jar)");
+        linkCache = null;
+      } else if (extraClosure.isPresent()) {
+        diagnostics.note("pkg-cas",
+            "bypassed with extra closure (cache key excludes closure docs)");
         linkCache = null;
       } else {
         PkgCasReady linkPkgCas = pkgCasBefore(request, resources, freshDocs, diagnostics);
@@ -1023,7 +1048,9 @@ public final class DriverPipeline {
    * non-{@code Main} modules compile without an entry record, and passes
    * the boot snapshot as reference-only documents: loaded for symbol
    * resolution, {@code Admission}, and {@code agree}, but never
-   * compiled. The link lane passes no reference documents.
+   * compiled. The link lane passes the bound boot snapshot (or none on
+   * the legacy lane); either way extra-closure documents append as
+   * further reference documents (see Note [Extra closure consumption]).
    */
   static List<String> compileArgv(
       Resources resources, Path programJar, List<Path> documents, List<Path> refDocs,
@@ -1133,6 +1160,36 @@ public final class DriverPipeline {
     }
   }
 
+  /*
+   * Note [Extra closure consumption]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * ``{@link SourceDriver#resolveExtraClosure()}`` validates and caches
+   * the optional ``GHC_JVM_EXTRA_CLOSURE_*`` pair (properties first, then
+   * environment; a blank property opts out). This pipeline is the sole
+   * consumer that turns the binding into argv: {@link #compileToolArgv}
+   * appends its documents as ``--ref-doc`` after the caller's reference
+   * documents on both lanes, and {@link #assembleToolArgv} appends its
+   * jar as a further ``--program`` after the bound boot archive, exactly
+   * as ``SourceToJar`` and the boot archive are treated. Unset is the
+   * legacy byte-identical argv. A half/missing pair throws the resolver's
+   * ``IllegalStateException`` naming the variable; {@link #run} resolves
+   * once after discovery and converts it to a refusal before any stage,
+   * and the program cache is bypassed while a closure is present because
+   * its key binds fresh bytes plus the boot snapshot only.
+   */
+
+  /** Extra-closure reference documents for argv (empty when unconfigured). */
+  private static List<Path> extraClosureRefDocs() {
+    return SourceDriver.resolveExtraClosure()
+        .map(SourceDriver.ExtraClosure::docs).orElse(List.of());
+  }
+
+  /** Extra-closure program jars for argv (empty when unconfigured). */
+  private static List<Path> extraClosurePrograms() {
+    return SourceDriver.resolveExtraClosure()
+        .map(closure -> List.<Path>of(closure.jar())).orElse(List.of());
+  }
+
   /**
    * The compiler tool argv the child {@code java} would receive after
    * its launcher prefix ({@code java}, lease flags, {@code -cp},
@@ -1143,16 +1200,28 @@ public final class DriverPipeline {
   static List<String> compileToolArgv(
       Path programJar, List<Path> documents, List<Path> refDocs,
       boolean requireEntry) {
+    List<Path> closureDocs = extraClosureRefDocs();
     // Exact capacity: no resizing copy while the argv assembles (see
     // Note [Driver boot publish throughput] in {@code Resources}).
     List<String> argv = new ArrayList<>(
-        (requireEntry ? 1 : 0) + 2 * refDocs.size() + 2 + documents.size());
+        (requireEntry ? 1 : 0) + 2 * (refDocs.size() + closureDocs.size())
+            + 2 + documents.size());
     if (requireEntry) {
       argv.add("--require-entry");
     }
     for (Path refDoc : refDocs) {
       argv.add("--ref-doc");
       argv.add(refDoc.toAbsolutePath().toString());
+    }
+    // Extra closure documents ride after the caller's reference docs on
+    // both lanes (compile-only boot snapshot and link-lane bound boot
+    // or legacy empty set), mirroring ``SourceToJar``: loaded for symbol
+    // resolution, never compiled. See Note [Extra closure consumption].
+    for (Path refDoc : closureDocs) {
+      if (!refDocs.contains(refDoc)) {
+        argv.add("--ref-doc");
+        argv.add(refDoc.toAbsolutePath().toString());
+      }
     }
     argv.add("--jar");
     argv.add(programJar.toAbsolutePath().toString());
@@ -1303,16 +1372,28 @@ public final class DriverPipeline {
    */
   static List<String> assembleToolArgv(
       Resources resources, Path programJar, Path building, List<Path> bootPrograms) {
+    List<Path> closurePrograms = extraClosurePrograms();
     // Exact capacity: 2 for the entry program, 2 per prebuilt program,
     // 8 for the four fixed flag/value pairs (see the throughput Note in
     // {@code Resources}).
-    List<String> argv = new ArrayList<>(12 + 2 * bootPrograms.size());
+    List<String> argv = new ArrayList<>(
+        12 + 2 * (bootPrograms.size() + closurePrograms.size()));
     argv.add("--program");
     argv.add(programJar.toAbsolutePath().toString());
     for (Path bootProgram : bootPrograms) {
       argv.add("--program");
       argv.add(Objects.requireNonNull(bootProgram, "bootPrograms element")
           .toAbsolutePath().toString());
+    }
+    // The prebuilt closure archive merges as a further ``--program``
+    // after the bound boot archive, exactly as the boot archive itself
+    // rides and mirroring ``SourceToJar``. See Note [Extra closure
+    // consumption].
+    for (Path closureProgram : closurePrograms) {
+      if (!bootPrograms.contains(closureProgram)) {
+        argv.add("--program");
+        argv.add(closureProgram.toAbsolutePath().toString());
+      }
     }
     argv.add("--rts");
     argv.add(resources.rtsClasses().toString());

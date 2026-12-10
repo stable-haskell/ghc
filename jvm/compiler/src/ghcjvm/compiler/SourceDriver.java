@@ -283,25 +283,20 @@ public final class SourceDriver {
    * duplicating a boot module; every refusal names the offending
    * variable.
    *
-   * <p><b>Remaining seam (concrete blocker).</b> Publishing is not
-   * linking: the ``--ref-doc`` and ``--program`` argv are built only
-   * inside ``driver.DriverPipeline`` (the link lane's
-   * ``linkRefDocs``/``bootPrograms`` selection and the compile-only
-   * lane's reference documents, fed through ``compileToolArgv`` /
-   * ``assembleToolArgv``), and no code there reads these properties
-   * yet -- so a resident compile whose program references a
-   * closure-only binding still refuses at the compiler stage until
-   * that file consumes {@link #resolveExtraClosure()} (append its
-   * docs to the reference documents and its jar to the assembly
-   * programs, exactly as the bound boot archive is treated). No
-   * seam reachable from the files this slice may touch can inject
-   * documents instead: phase hooks fire after the fresh-document
-   * list is collected (and the publish gate fires after the refusal),
-   * ``GHC_JVM_HOME`` discovery reads the immutable process
-   * environment, and the frozen {@code Request} shape is built by
-   * the pipeline itself. The adapter's w271 cold fallback therefore
-   * remains the serving route for closure-backed ``-package``
-   * compiles until the pipeline consumes the binding.
+   * <p><b>Consumed by the pipeline (w273).</b> Publishing is not
+   * linking, so ``driver.DriverPipeline`` itself consumes
+   * {@link #resolveExtraClosure()}: ``compileToolArgv`` appends the
+   * closure documents as ``--ref-doc`` after the caller's reference
+   * documents on both lanes (compile-only boot snapshot and link-lane
+   * ``linkRefDocs``), and ``assembleToolArgv`` appends the closure jar
+   * as a further ``--program`` after the bound boot archive in
+   * ``bootPrograms`` -- exactly as the bound boot archive is treated.
+   * The pipeline resolves once after resource discovery (fail-closed
+   * refusal before any stage) and bypasses the program cache while a
+   * closure is present, since the cache key excludes closure documents.
+   * See Note [Extra closure consumption] in ``DriverPipeline``. The
+   * adapter's w271 cold fallback for closure-backed ``-package``
+   * compiles is retained as an independent route, not a requirement.
    *
    * <p>Resolution is cached single-entry keyed on the raw
    * ``(docs, jar)`` pair: the expensive boot-disjointness discovery
