@@ -7,6 +7,25 @@
 -- applies @--opt=p1,p2@ endomorphic passes, and writes the result to
 -- stdout (binary or S-expression); @--lower-next@ instead advances
 -- one cross-phase lowering (@core->stg->ustg->cmm@).
+--
+-- Multi-stage MSTG composition (Goal 0037 w271-s10c): three further
+-- phases compose over stdin\/stdout pipes across both backends:
+--
+-- > ghc-ir-pipe --phase=stg-to-mstg   --target=jvm|llvm
+-- >   | ghc-ir-pipe --phase=opt-mstg  --target=jvm|llvm [--opt=p1,p2]
+-- >   | ghc-ir-pipe --phase=emit-target --target=jvm|llvm --entry=NAME
+--
+-- @stg-to-mstg@ thaws a @BUST@ (post-unarise) or @BSTG@ module
+-- (unarised in-pipe), bridges it via 'ustgToJstgDoc' into MSTG 3.0,
+-- and freezes @BMSTG@ binary (default) or canonical text
+-- (@--out-fmt=sexpr@). @opt-mstg@ thaws any MSTG stream
+-- ('thawAny'), runs the 'MstgOpt' pipeline (default or @--opt=@
+-- selection; unknown pass names fail closed), and refreezes.
+-- @emit-target@ lowers the (optimized) MSTG module in-process to a
+-- runnable JVM @.jar@ ('MstgToJvmClass') or LLVM bitcode
+-- ('MstgToLlvmBitcode' + 'LlvmBitcodeWriter', the same library the
+-- standalone @mstg-llvm-driver@ uses) and writes the artifact bytes
+-- to stdout. All failures exit nonzero with nothing on stdout.
 module Main (main) where
 
 import qualified Data.ByteString as BS
@@ -15,8 +34,16 @@ import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 import DualWireCodec
+import LlvmBitcodeWriter (encodeModule)
+import MstgAst (MstgModule, TargetProfile, jvm25Profile, llvmPhaseBProfile)
+import MstgBridge (fromJstgDoc, toJstgDoc)
 import MstgCodec (freezeBinary, freezeText, thawAny)
 import qualified MstgLint as ML
+import MstgOpt
+  ( MstgOptEnv (..), MstgToDo, defaultOptEnv, defaultPipeline, passName,
+    passStrictConProjection, runMstgPipeline )
+import MstgToJvmClass (jvmAssembleJar, mstgToJvmProgram)
+import MstgToLlvmBitcode (lowerDocWith)
 import PhaseIrs
 import PhaseLinter
 import PhasePipeline
@@ -38,11 +65,13 @@ data Cfg = Cfg
   , cfgOutFmt :: Fmt
   , cfgLowerNext :: Bool
   , cfgDumpMstg :: Bool
+  , cfgTarget :: String
+  , cfgEntry :: String
   } deriving (Show)
 
 parseArgs :: [String] -> Either String Cfg
 parseArgs args = do
-  let (mPhase, mOpts, mIn, mOut, lint, lower, fromMstg, dump) = walk args
+  let (mPhase, mOpts, mIn, mOut, lint, lower, fromMstg, dump, mTgt, mEntry) = walk args
   -- See Note [Resumable LLVM Pipe]: bare @--from-mstg@ selects the
   -- mstg phase so @--dump-mstg | --from-mstg@ composes without
   -- repeating @--phase=mstg@.
@@ -52,26 +81,31 @@ parseArgs args = do
     (Nothing, False) -> Left "missing --phase=..."
   inFmt <- parseFmt (fromMaybe "" mIn)
   outFmt <- parseFmt (fromMaybe "" mOut)
-  return (Cfg phase (commaSplit (fromMaybe "" mOpts)) lint inFmt outFmt lower dump)
+  return (Cfg phase (commaSplit (fromMaybe "" mOpts)) lint inFmt outFmt
+    lower dump (fromMaybe "" mTgt) (fromMaybe "main" mEntry))
   where
     -- See Note [B3 Mstg Omni Perf]: argv is walked once, keeping the
     -- first value per flag kind (was four full-list scans plus two
     -- 'elem' scans: O(6N)).
-    walk :: [String] -> (Maybe String, Maybe String, Maybe String, Maybe String, Bool, Bool, Bool, Bool)
-    walk = go Nothing Nothing Nothing Nothing False False False False
-    go ph op inf outf li lo fm dm [] = (ph, op, inf, outf, li, lo, fm, dm)
-    go ph op inf outf li lo fm dm (a : rest) =
+    walk :: [String] -> (Maybe String, Maybe String, Maybe String, Maybe String, Bool, Bool, Bool, Bool, Maybe String, Maybe String)
+    walk = go Nothing Nothing Nothing Nothing False False False False Nothing Nothing
+    go ph op inf outf li lo fm dm tg en [] = (ph, op, inf, outf, li, lo, fm, dm, tg, en)
+    go ph op inf outf li lo fm dm tg en (a : rest) =
       case pickPrefix "--phase=" a of
-        Just v -> go (firstTo ph v) op inf outf li lo fm dm rest
+        Just v -> go (firstTo ph v) op inf outf li lo fm dm tg en rest
         Nothing -> case pickPrefix "--opt=" a of
-          Just v -> go ph (firstTo op v) inf outf li lo fm dm rest
+          Just v -> go ph (firstTo op v) inf outf li lo fm dm tg en rest
           Nothing -> case pickPrefix "--in-fmt=" a of
-            Just v -> go ph op (firstTo inf v) outf li lo fm dm rest
+            Just v -> go ph op (firstTo inf v) outf li lo fm dm tg en rest
             Nothing -> case pickPrefix "--out-fmt=" a of
-              Just v -> go ph op inf (firstTo outf v) li lo fm dm rest
-              Nothing -> go ph op inf outf (li || a == "--lint")
-                (lo || a == "--lower-next") (fm || a == "--from-mstg")
-                (dm || a == "--dump-mstg") rest
+              Just v -> go ph op inf (firstTo outf v) li lo fm dm tg en rest
+              Nothing -> case pickPrefix "--target=" a of
+                Just v -> go ph op inf outf li lo fm dm (firstTo tg v) en rest
+                Nothing -> case pickPrefix "--entry=" a of
+                  Just v -> go ph op inf outf li lo fm dm tg (firstTo en v) rest
+                  Nothing -> go ph op inf outf (li || a == "--lint")
+                    (lo || a == "--lower-next") (fm || a == "--from-mstg")
+                    (dm || a == "--dump-mstg") tg en rest
     firstTo :: Maybe String -> String -> Maybe String
     firstTo Nothing v = Just v
     firstTo cur _ = cur
@@ -116,6 +150,62 @@ thawUstg SExpr bs = parseSTree (bytesToString bs) >>= fromTree
 thawCmm :: Fmt -> BS.ByteString -> Either String CmmModule
 thawCmm Bin bs = decodeBinary "BCMM" bs >>= fromTree
 thawCmm SExpr bs = parseSTree (bytesToString bs) >>= fromTree
+
+-- | Target profile for the MSTG stages: @llvm@ selects the LLVM
+-- Phase B profile; @jvm@ (and an absent target on the IR-to-IR
+-- stages) selects JVM 25. @emit-target@ validates the target
+-- strictly before emission (see 'emitTargetBytes').
+profileForTarget :: String -> TargetProfile
+profileForTarget "llvm" = llvmPhaseBProfile
+profileForTarget _other = jvm25Profile
+
+-- | Thaw @stg-to-mstg@ input: a post-unarise @BUST@ module directly,
+-- or a pre-unarise @BSTG@ module unarised in-pipe (the canonical
+-- MSTG handoff is post-unarise either way).
+thawUstgOrStg :: Fmt -> BS.ByteString -> Either String UstgModule
+thawUstgOrStg Bin bs = case thawUstg Bin bs of
+  Right u -> Right u
+  Left _err -> thawStg Bin bs >>= unariseStg
+thawUstgOrStg SExpr bs = do
+  t <- parseSTree (bytesToString bs)
+  case fromTree t of
+    Right u -> Right u
+    Left _err -> (fromTree t :: Either String StgModule) >>= unariseStg
+
+freezeMstg :: Fmt -> MstgModule -> BS.ByteString
+freezeMstg Bin = freezeBinary
+freezeMstg SExpr = freezeText
+
+-- | Resolve @opt-mstg@ pass names (empty selection = default
+-- pipeline; @all@\/@none@ spell the ends). Unknown names fail
+-- closed, mirroring 'installToDos' for the PhaseIrs pipelines.
+resolveMstgPasses :: [String] -> Either String [MstgToDo]
+resolveMstgPasses [] = Right defaultPipeline
+resolveMstgPasses names = concat <$> mapM expand names
+  where
+    known = defaultPipeline ++ [passStrictConProjection]
+    expand "all" = Right defaultPipeline
+    expand "none" = Right []
+    expand n = case filter ((== n) . passName) known of
+      (p : _) -> Right [p]
+      [] -> Left ("opt-mstg: unknown pass " ++ n)
+
+-- | Emit a finished artifact: JVM runs the real
+-- 'MstgToJvmClass' jar assembler; LLVM bridges to a JSTG document,
+-- lowers with 'lowerDocWith', and serializes wrapperless bitcode
+-- via 'encodeModule' (magic-checked, as in
+-- @StgMultiTargetPipeline@). Any other target fails closed.
+emitTargetBytes :: Cfg -> MstgModule -> Either String BS.ByteString
+emitTargetBytes cfg mm = case cfgTarget cfg of
+  "jvm" -> mstgToJvmProgram mm (cfgEntry cfg) [] >>= jvmAssembleJar
+  "llvm" -> do
+    doc <- toJstgDoc mm
+    lmod <- lowerDocWith (Just (cfgEntry cfg)) doc
+    let img = encodeModule lmod
+    if BS.unpack (BS.take 4 img) == [0x42, 0x43, 0xC0, 0xDE]
+      then Right img
+      else Left "llvm: emitted bitcode lacks BC magic"
+  other -> Left ("emit-target needs --target=jvm|llvm, got: " ++ other)
 
 bytesToString :: BS.ByteString -> String
 bytesToString = map (toEnum . fromEnum) . BS.unpack
@@ -231,6 +321,30 @@ runCfg cfg = do
               _ -> emitOut (cfgOutFmt cfg) (case cfgOutFmt cfg of
                 Bin -> freezeBinary m
                 SExpr -> freezeText m)
+    "stg-to-mstg" -> case thawUstgOrStg (cfgInFmt cfg) raw of
+      Left e -> failEth e
+      Right u -> do
+        if cfgLint cfg then checkLint "ustg" (ustgLint u) else return ()
+        case fromJstgDoc (profileForTarget (cfgTarget cfg))
+               (ustgToJstgDoc u) of
+          Left e -> failEth e
+          Right mm -> BS.putStr (freezeMstg (cfgOutFmt cfg) mm)
+    "opt-mstg" -> case thawAny raw of
+      Left e -> failEth e
+      Right mm -> case resolveMstgPasses (cfgOpts cfg) of
+        Left e -> failEth e
+        Right passes ->
+          let env = (defaultOptEnv (profileForTarget (cfgTarget cfg)))
+                { envLint = cfgLint cfg }
+          in case runMstgPipeline env passes mm of
+               Left errs -> failEth
+                 ("opt-mstg lint failed: " ++ unlines (map show errs))
+               Right mm2 -> BS.putStr (freezeMstg (cfgOutFmt cfg) mm2)
+    "emit-target" -> case thawAny raw of
+      Left e -> failEth e
+      Right mm -> case emitTargetBytes cfg mm of
+        Left e -> failEth e
+        Right bytes -> BS.putStr bytes
     other -> hPutStrLn stderr ("ghc-ir-pipe: unknown phase " ++ other)
       >> exitFailure
   where
