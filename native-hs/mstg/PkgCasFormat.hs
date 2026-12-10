@@ -96,6 +96,7 @@ module PkgCasFormat
   , alignUp64
   , alignUp64Checked
   , listAt
+  , firstDuplicate
     -- * Little-endian codec
   , putU16le
   , putU32le
@@ -130,6 +131,7 @@ import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Char (ord)
+import Data.List (sort)
 import Data.Word (Word8, Word16, Word32, Word64)
 
 -- ------------------------------------------------------------ magic/version
@@ -425,6 +427,20 @@ listAt xs i
     go [] _ = Nothing
     go (y : _) 0 = Just y
     go (_ : rest) k = go rest (k - 1)
+
+-- | First duplicated key in a list, if any (smallest such key).
+-- Index builders shared by the in-memory loader and the file-backed
+-- reader refuse on 'Just' instead of letting a later 'Map.fromList'
+-- row silently shadow an earlier one.
+-- See Note [PkgCas Stacked Package-DB Shadowing] in PkgCasUnitLoader.
+firstDuplicate :: Ord a => [a] -> Maybe a
+firstDuplicate xs = go (sort xs)
+  where
+    go [] = Nothing
+    go [_] = Nothing
+    go (a : b : rest)
+      | a == b = Just a
+      | otherwise = go (b : rest)
 
 -- ------------------------------------------------------------ LE codec
 

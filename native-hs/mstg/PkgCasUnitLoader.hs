@@ -62,6 +62,22 @@
 -- codes, corrupt tables, and ABI-version skew all fail closed with
 -- 'PkgCasError'. The section-count bound grows to 4..11 to admit the new
 -- section alongside the ten v1 sections.
+--
+-- Note [PkgCas Stacked Package-DB Shadowing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'resolveStackedUnitPacks' takes DB layers in priority order (head =
+-- topmost): the highest layer carrying a unit-id wins, lower copies are
+-- shadowed and excluded entirely, so a shadowed copy's edges never pull
+-- providers. Shadowing is an explicit layer rule, never an accident of
+-- list order: duplicates within one layer, duplicate self-hashes, or a
+-- pack whose self-hash does not match its unit-id bytes (a corrupt
+-- index, refused by 'checkUnitPackIndex') fail closed before any
+-- 'Map.fromList' by-hash\/by-id index is built — a later row must never
+-- silently shadow an earlier one. Winners then go through
+-- 'resolveUnitPacks' (epoch agreement, known providers, deterministic
+-- Kahn order), so stacked resolution is a pure function of the layer
+-- set. 'PkgCasReader.resolveStackedPacks' mirrors the same rule over
+-- file-backed packs.
 module PkgCasUnitLoader
   ( UnitAbi (..)
   , UnitPack (..)
@@ -77,6 +93,8 @@ module PkgCasUnitLoader
   , resolveWayView
   , resolveWayViewByCode
   , resolveUnitPacks
+  , resolveStackedUnitPacks
+  , checkUnitPackIndex
   , sameEpoch
   , epochMismatch
   , lookupUnitSymbol
@@ -786,25 +804,42 @@ validateMemSlots h2bytes slots cap modCount strCount modRanges sccCount =
                     then Left (pkgCasCorrupt "mem-TAB" 0 0 "slot record out of range")
                     else Right ()
 
--- | First duplicate unit id in a list, if any.
-duplicateUid :: [String] -> Maybe String
-duplicateUid uids = go (sortBy compare uids)
-  where
-    go [] = Nothing
-    go [_] = Nothing
-    go (a : b : rest)
-      | a == b = Just a
-      | otherwise = go (b : rest)
+-- | Refuse a pack whose in-memory index disagrees with itself: the
+-- unit-id string must be the UTF-8 decoding of the unit-id bytes and
+-- the self-hash must be @sha256@ of those bytes. A hand-built or
+-- corrupted record otherwise enters the by-hash index under a key no
+-- dependent can derive, silently shadowing or orphaning the real one.
+-- See Note [PkgCas Stacked Package-DB Shadowing].
+checkUnitPackIndex :: UnitPack -> Either PkgCasError ()
+checkUnitPackIndex p = do
+  uidStr <- utf8Decode (upUnitIdBytes p)
+  if uidStr /= upUnitId p
+    then Left (pkgCasCorrupt "mem-resolve" 0 0 ("unitId index mismatch: " ++ upUnitId p))
+    else Right ()
+  if sha256 (upUnitIdBytes p) /= upSelfHash p
+    then Left (pkgCasCorrupt "mem-resolve" 0 0 ("selfHash index mismatch: " ++ upUnitId p))
+    else Right ()
 
--- | Deterministic multi-unit resolution, dependencies first.
--- Fails closed on duplicate unit ids, ABI\/version skew, unknown
--- providers, and dependency cycles.
--- See Note [PkgCas Multi-Unit Resolution Order].
-resolveUnitPacks :: [UnitPack] -> Either PkgCasError [UnitPack]
-resolveUnitPacks packs = do
-  case duplicateUid (map upUnitId packs) of
+-- | Refuse duplicate unit-ids or self-hashes within one pack set.
+-- See Note [PkgCas Stacked Package-DB Shadowing].
+checkUniquePacks :: [UnitPack] -> Either PkgCasError ()
+checkUniquePacks packs = do
+  mapM_ checkUnitPackIndex packs
+  case firstDuplicate (map upUnitId packs) of
     Just d -> Left (pkgCasCorrupt "mem-resolve" 0 0 ("duplicate unit: " ++ d))
     Nothing -> Right ()
+  case firstDuplicate (map upSelfHash packs) of
+    Just hh -> Left (pkgCasCorrupt "mem-resolve" 0 0 ("duplicate unit hash: " ++ toHexLower hh))
+    Nothing -> Right ()
+
+-- | Deterministic multi-unit resolution, dependencies first.
+-- Fails closed on corrupt indices, duplicate unit ids, ABI\/version
+-- skew, unknown providers, and dependency cycles.
+-- See Note [PkgCas Multi-Unit Resolution Order] and
+-- Note [PkgCas Stacked Package-DB Shadowing].
+resolveUnitPacks :: [UnitPack] -> Either PkgCasError [UnitPack]
+resolveUnitPacks packs = do
+  checkUniquePacks packs
   case packs of
     [] -> Right []
     (first : _) -> do
@@ -836,6 +871,23 @@ resolveUnitPacks packs = do
     toPack byUid u = case Map.lookup u byUid of
       Just p -> Right p
       Nothing -> Left (pkgCasCorrupt "mem-resolve" 0 0 ("unknown unit: " ++ u))
+
+-- | Resolve a stack of package-DB layers (head = topmost layer).
+-- The highest layer carrying a unit-id wins; lower copies are
+-- shadowed and excluded. Duplicates within a single layer or corrupt
+-- pack indices refuse; winners then resolve exactly as
+-- 'resolveUnitPacks' (epoch, providers, deterministic order).
+-- See Note [PkgCas Stacked Package-DB Shadowing].
+resolveStackedUnitPacks :: [[UnitPack]] -> Either PkgCasError [UnitPack]
+resolveStackedUnitPacks layers = do
+  mapM_ checkUniquePacks layers
+  resolveUnitPacks (winners layers)
+  where
+    winners = go []
+    go _ [] = []
+    go seen (layer : rest) =
+      let fresh = [p | p <- layer, upUnitId p `notElem` seen]
+       in fresh ++ go (seen ++ map upUnitId fresh) rest
 
 -- | Drop adjacent duplicates from a sorted string list.
 dedupStrs :: [String] -> [String]

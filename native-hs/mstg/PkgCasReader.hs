@@ -40,6 +40,8 @@ module PkgCasReader
   , readLibs
   , readHoles
   , resolveExport
+  , resolveStackedPacks
+  , checkPackTocIndex
   , verifyPackFull
   , packSccHashes
   , checkProjection
@@ -1913,6 +1915,46 @@ checkCasMetaProfile metaText tripleHash rtsAbiHash optLevel
   | casMetaValues "optlevel" metaText /= [show optLevel] =
       Left (pkgCasCorrupt "cas-meta" 0 0 "optlevel binding mismatch")
   | otherwise = Right ()
+
+-- | Refuse a pack whose TOC index disagrees with itself: duplicate
+-- section tags (the 'packSections' map would silently keep the last
+-- row), an empty unit-id, or a unit-id\/section map that lost the UNIT
+-- row. Open-built packs already satisfy this; the check guards
+-- hand-assembled or corrupted records entering stacked resolution.
+-- See Note [PkgCas Stacked Package-DB Shadowing] in PkgCasUnitLoader.
+checkPackTocIndex :: Pack -> Either PkgCasError ()
+checkPackTocIndex pk = do
+  if B.null (packUnitId pk)
+    then Left (pkgCasCorrupt "stacked" 0 0 "empty unitId index")
+    else Right ()
+  case firstDuplicate (map teTag (packToc pk)) of
+    Just tg -> Left (pkgCasCorrupt "stacked" 0 0 ("duplicate TOC section tag: " ++ show tg))
+    Nothing -> Right ()
+  case Map.lookup tagUNIT (packSections pk) of
+    Just _ -> Right ()
+    Nothing -> Left (pkgCasCorrupt "stacked" 0 0 "missing UNIT section index")
+
+-- | Resolve a stack of package-DB layers (head = topmost) over
+-- file-backed packs: the highest layer carrying a unit-id wins, lower
+-- copies are shadowed. Duplicates within one layer and corrupt TOC
+-- indices refuse. Winners are returned sorted by unit-id bytes, a pure
+-- function of the layer set. Mirrors 'PkgCasUnitLoader.resolveStackedUnitPacks'.
+-- See Note [PkgCas Stacked Package-DB Shadowing] in PkgCasUnitLoader.
+resolveStackedPacks :: [[Pack]] -> Either PkgCasError [Pack]
+resolveStackedPacks layers = do
+  mapM_ checkLayer layers
+  Right (sortBy (comparing packUnitId) (winners layers))
+  where
+    checkLayer layer = do
+      mapM_ checkPackTocIndex layer
+      case firstDuplicate (map packUnitId layer) of
+        Just uid -> Left (pkgCasCorrupt "stacked" 0 0 ("duplicate unit in layer: " ++ show uid))
+        Nothing -> Right ()
+    winners = go []
+    go _ [] = []
+    go seen (layer : rest) =
+      let fresh = [pk | pk <- layer, packUnitId pk `notElem` seen]
+       in fresh ++ go (seen ++ map packUnitId fresh) rest
 
 -- | Full pack verification (@--verify-pack-full@): every section SHA-256,
 -- every record, every index self-probe, every blob hash. This is the only
