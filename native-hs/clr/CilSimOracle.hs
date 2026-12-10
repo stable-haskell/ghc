@@ -77,9 +77,13 @@
 -- never wrapping); @GhcTVar@\/@StmTxn@ run an explicit transaction
 -- log with read-your-writes, commit-merge, and discard-rollback;
 -- @HsExn@ mints tag-@0@\/tag-@1@ carriers tested by membership;
--- @HsStablePtr@ mints integer keys; @CatchFrame@ counts regions;
--- @MaskFrame@ nests masking with a pending-@throwTo#@ queue surfaced
--- at safe points; @UpdateFrame@ balances forced regions (popping an
+-- @HsStablePtr@ mints integer keys; @CatchFrame@ and @MaskFrame@
+-- maintain explicit serial stacks on the Haskell frame stack (push
+-- mints a fresh serial, pop must match the innermost frame, and a
+-- top-level return with frames still live fails loudly as
+-- unbalanced); @MaskFrame@ additionally carries the
+-- pending-@throwTo#@ queue surfaced at safe points;
+-- @UpdateFrame@ balances forced regions (popping an
 -- empty stack is loud; @UpdateRevertCurrent@ is mark-only so the
 -- trailing pop stays balanced). @HsWeak@ needs no dispatch: @.ctor@,
 -- @DeRefPair@, and @Die@ are real verifiable bodies. Methods with
@@ -444,9 +448,10 @@ data RtsState = RtsState
   , rtsTxnStack :: [TxnFrame]
   , rtsStableNext :: Int
   , rtsStable :: IntMap.IntMap (Int, OracleValue)
-  , rtsMaskDepth :: Int
+  , rtsMaskStack :: [Int]
   , rtsPending :: [OracleValue]
-  , rtsCatchDepth :: Int
+  , rtsCatchStack :: [Int]
+  , rtsFrameNext :: Int
   , rtsUpdates :: [OracleValue]
   , rtsExns :: IntMap.IntMap (Integer, OracleValue)
   } deriving (Eq, Show)
@@ -460,9 +465,10 @@ emptyRtsState = RtsState
   , rtsTxnStack = []
   , rtsStableNext = 1
   , rtsStable = IntMap.empty
-  , rtsMaskDepth = 0
+  , rtsMaskStack = []
   , rtsPending = []
-  , rtsCatchDepth = 0
+  , rtsCatchStack = []
+  , rtsFrameNext = 1
   , rtsUpdates = []
   , rtsExns = IntMap.empty
   }
@@ -1101,23 +1107,30 @@ nativeStable meth params heap store pc = case meth of
       ++ show n ++ " argument(s), found " ++ show (length params)
       ++ " (offset " ++ show pc ++ ")")
 
--- | Catch frames: explicit-Haskell-stack markers, counted only (the
--- value-level carrier discipline needs no oracle unwinding).
+-- | Mint a fresh frame serial and push it on the given stack.
+pushFrame :: (RtsState -> [Int]) -> (RtsState -> [Int] -> RtsState)
+  -> RtsState -> RtsState
+pushFrame get put s =
+  (put s (rtsFrameNext s : get s)) { rtsFrameNext = rtsFrameNext s + 1 }
+
+-- | Catch frames: explicit-Haskell-stack markers (serial stack; the
+-- value-level carrier discipline needs no oracle unwinding, but the
+-- frame discipline itself is audited: empty pop and top-level leaks
+-- are loud).
 nativeCatch :: String -> [OracleValue] -> Heap -> FieldStore -> Int
   -> Either String (Heap, FieldStore, Maybe OracleValue)
 nativeCatch meth params heap store pc = case meth of
   "CatchPush" -> case params of
     [] -> Right (retVoid
-      (withRts heap (\s -> s { rtsCatchDepth = rtsCatchDepth s + 1 })) store)
+      (withRts heap (pushFrame rtsCatchStack
+        (\s stk -> s { rtsCatchStack = stk }))) store)
     _ -> arity 0
   "CatchPop" -> case params of
-    [] -> do
-      let d = rtsCatchDepth (hpRts heap)
-      if d <= 0
-        then Left ("CilSimOracle: CatchPop with no catch frame"
-          ++ " (offset " ++ show pc ++ ")")
-        else Right (retVoid
-          (withRts heap (\s -> s { rtsCatchDepth = d - 1 })) store)
+    [] -> case rtsCatchStack (hpRts heap) of
+      [] -> Left ("CilSimOracle: CatchPop with no catch frame"
+        ++ " (offset " ++ show pc ++ ")")
+      (_ : stk) -> Right (retVoid
+        (withRts heap (\s -> s { rtsCatchStack = stk })) store)
     _ -> arity 0
   _ -> Left ("CilSimOracle: CatchFrame." ++ meth
     ++ " is not implemented in the oracle (offset " ++ show pc ++ ")")
@@ -1136,24 +1149,25 @@ nativeMask :: String -> [OracleValue] -> Heap -> FieldStore -> Int
 nativeMask meth params heap store pc = case meth of
   "MaskDepth" -> case params of
     [] -> Right (retVal heap store
-      (VInt (fromIntegral (rtsMaskDepth (hpRts heap)))))
+      (VInt (fromIntegral (length (rtsMaskStack (hpRts heap))))))
     _ -> arity 0
   "MaskPush" -> case params of
     [] -> Right (retVoid
-      (withRts heap (\s -> s { rtsMaskDepth = rtsMaskDepth s + 1 })) store)
+      (withRts heap (pushFrame rtsMaskStack
+        (\s stk -> s { rtsMaskStack = stk }))) store)
     _ -> arity 0
   "MaskPop" -> case params of
     [] -> do
       let rts = hpRts heap
-      if rtsMaskDepth rts <= 0
-        then Left ("CilSimOracle: MaskPop with no mask frame"
+      case rtsMaskStack rts of
+        [] -> Left ("CilSimOracle: MaskPop with no mask frame"
           ++ " (offset " ++ show pc ++ ")")
-        else case rtsPending rts of
+        (_ : stk) -> case rtsPending rts of
           [] -> Right (retVal
-            (withRts heap (\s -> s { rtsMaskDepth = rtsMaskDepth s - 1 }))
+            (withRts heap (\s -> s { rtsMaskStack = stk }))
             store VNull)
           (q : qs) -> Right (retVal
-            (withRts heap (\s -> s { rtsMaskDepth = rtsMaskDepth s - 1
+            (withRts heap (\s -> s { rtsMaskStack = stk
               , rtsPending = qs })) store q)
     _ -> arity 0
   "MaskEnqueue" -> case params of
@@ -2155,6 +2169,18 @@ stepOne env ds store heap fr rest fuel = do
             nextHeap heap2 caller rest
           _ -> Left ("CilSimOracle: newobj token 0x" ++ showHex32 token
             ++ " is not a MethodDef/MemberRef token")
+      -- Top-level audit: a return that leaks catch\/mask frames
+      -- strands explicit-Haskell-stack state the caller can never
+      -- pop; that is a lowering bug, never a pass.
+      checkTop :: Either String ()
+      checkTop =
+        let rts = hpRts heap
+            nc = length (rtsCatchStack rts)
+            nm = length (rtsMaskStack rts)
+        in if nc == 0 && nm == 0 then Right ()
+           else Left ("CilSimOracle: unbalanced explicit Haskell stack"
+             ++ " at top-level return (catch frames=" ++ show nc
+             ++ ", mask frames=" ++ show nm ++ ")")
       doReturn :: Either String OracleValue
       doReturn = do
         let wantVoid = sigRetVoid (mcSig (frCode fr))
@@ -2167,7 +2193,7 @@ stepOne env ds store heap fr rest fuel = do
             -- @SetByte@-into-@SetWord@. Only a top-level void entry
             -- reports 'VUnit'.
             Nothing -> case rest of
-              [] -> Right VUnit
+              [] -> checkTop >> Right VUnit
               (caller : rest2) ->
                 machine fuel1 env ds store heap (caller : rest2)
           (False, [v]) -> deliver v
@@ -2181,7 +2207,7 @@ stepOne env ds store heap fr rest fuel = do
           VInt a -> intGuard a
           _ -> Right 0
         case rest of
-          [] -> Right v
+          [] -> checkTop >> Right v
           (caller : rest2) ->
             machine fuel1 env ds store heap
               (caller { frStack = v : frStack caller } : rest2)

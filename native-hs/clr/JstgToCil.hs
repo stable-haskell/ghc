@@ -8615,12 +8615,36 @@ lowerAtomically args = case args of
              , ILdLoc txn, ICall stmTxnDiscard, ICall stmTxnEnd
              , ILdLoc r, ILabel doneL ])
 
+-- | Peek at the pending-async queue head into @q@ through a balanced
+-- @MaskPush@\/@MaskPop@ pair (null when empty). Callers gate on the
+-- current masking state; the pair never changes the net depth, so a
+-- peek is safe at any safe point.
+peekPending :: Word32 -> [CilInstr]
+peekPending q = [ICall maskPush, ICall maskPop, IStLoc q]
+
+-- Note [Explicit-Stack Async Delivery]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Async delivery is cooperative (@INV-RTS-001@\/@002@): @throwTo#@
+-- only enqueues ('MaskEnqueue'), and pending payloads surface as
+-- 'HsExn' carriers at safe points, never through host SEH and never
+-- by preemption. The safe points lowered here are: @catch#@ entry
+-- and @catch#@ action exit (only while unmasked), @mask*@ exit
+-- (@MaskPop@), and @unmask*@ entry\/exit (the unmasked region).
+-- @lowerUnmask@ pops every outer mask level for the action (a
+-- non-null pop delivers at entry, skipping the action), restores
+-- the saved depth on both paths, and surfaces newly queued payloads
+-- at exit only when the saved depth was zero. A synchronous carrier
+-- result never absorbs a queued payload: @lowerMask@ re-enqueues it
+-- (tail-most, so multi-payload FIFO order can rotate) and
+-- @lowerCatch@ leaves it queued behind the carrier.
+--
 -- | Lower @catch# act handler s@: push a catch frame, run the
 -- action, and on an 'HsExn' carrier run the handler on the payload.
 -- The pure value pairs into the boxed carrier (see Note [STM
 -- Transaction Boundaries]): an exception propagating through the
 -- handler keeps its carrier shape, so both arms converge as genuine
--- references.
+-- references. See Note [Explicit-Stack Async Delivery] for the
+-- entry\/exit pending-delivery checks bracketing the action.
 lowerCatch :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerCatch args = case args of
   [act, handler] -> go act handler
@@ -8642,14 +8666,35 @@ lowerCatch args = case args of
         Ast.AstVar h | isForkIO2Ident h ->
           return ([ILdLoc e] ++ [ICall forkIO2Site])
         _ -> callStatefulFun "catch" handler [(TObject, [ILdLoc e])]
+      q <- freshSlot TObject
       noExn <- freshLabel "catch$pure"
       done <- freshLabel "catch$done"
       hPure <- freshLabel "catch$handler$pure"
       hExn <- freshLabel "catch$handler$exn"
       endL <- freshLabel "catch$end"
+      runL <- freshLabel "catch$run"
+      afterL <- freshLabel "catch$after"
       return (TObject,
-        [ICall catchPush] ++ push ++ callA ++ pop
-          ++ [IStLoc r, ICall catchPop]
+        [ICall catchPush]
+          -- Entry safe point (unmasked only): a queued async becomes
+          -- the action result carrier, so the handler below runs
+          -- without executing the action at all.
+          ++ [ ICall maskDepth, ILdcI4 0, ICeq, IBrFalse runL ]
+          ++ peekPending q
+          ++ [ ILdLoc q, IBrFalse runL
+             , ILdLoc q, ICall hsExnNew, IStLoc r, IBr afterL
+             , ILabel runL ]
+          ++ push ++ callA ++ pop ++ [IStLoc r]
+          -- Exit safe point: a pure action that queued an async
+          -- (throwTo# to this thread) surfaces it instead of its
+          -- value; a synchronous carrier keeps priority and the
+          -- payload stays queued for the enclosing safe point.
+          ++ [ ILdLoc r, ICall hsExnIsExn, IBrTrue afterL
+             , ICall maskDepth, ILdcI4 0, ICeq, IBrFalse afterL ]
+          ++ peekPending q
+          ++ [ ILdLoc q, IBrFalse afterL
+             , ILdLoc q, ICall hsExnNew, IStLoc r
+             , ILabel afterL, ICall catchPop ]
           ++ [ ILdLoc r, ICall hsExnIsExn, IBrFalse noExn
              , ILdLoc r, ICall hsExnPayloadOf, IStLoc e ]
           -- A handler that itself throws (nested catch#) returns the
@@ -8727,36 +8772,81 @@ lowerMask args = case args of
       noQ <- freshLabel "mask$noq"
       pureL <- freshLabel "mask$pure"
       done <- freshLabel "mask$done"
+      keepL <- freshLabel "mask$keep"
       return (TObject,
         [ICall maskPush] ++ push ++ call ++ pop ++ [IStLoc r]
           ++ [ ICall maskPop, IStLoc q
              , ILdLoc r, ICall hsExnIsExn, IBrFalse pureL
-             , ILdLoc r, IBr done
+             -- Synchronous carrier wins, but the popped pending
+             -- payload is not absorbed: re-enqueue it for the next
+             -- safe point (see Note [Explicit-Stack Async Delivery]).
+             , ILdLoc q, IBrFalse keepL, ILdLoc q, ICall maskEnqueue
+             , ILabel keepL, ILdLoc r, IBr done
              , ILabel pureL
              , ILdLoc q, IBrFalse noQ
              , ILdLoc q, ICall hsExnNew, IBr done
              , ILabel noQ ]
-          ++ repairDupState [ILdLoc r, ILdFld valueTuple2Item2]
+          -- Pure arm returns the boxed carrier (pairBoxed), like
+          -- 'lowerCatch': consumers read ValueTuple2 class fields
+          -- off the declared TObject result, never struct lanes.
+          ++ pairBoxed [ILdLoc r, ILdFld valueTuple2Item2]
           ++ [ILabel done, INop])
 
--- | Lower @unmaskAsyncExceptions# act s@: run the action without
--- pushing a mask frame (an outer mask still queues deliveries).
+-- | Lower @unmaskAsyncExceptions# act s@: run the action at mask
+-- depth zero. The saved depth is popped level by level first (each
+-- @MaskPop@ on a queued payload delivers at entry: the depth is
+-- restored and the action never runs), the action then executes
+-- unmasked so nested safe points deliver, and the saved depth is
+-- pushed back on every path. See Note [Explicit-Stack Async
+-- Delivery].
 lowerUnmask :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerUnmask args = case args of
   [act] -> go act
   [act, _] -> go act
   _ -> throwL "primop arity mismatch: unmaskAsyncExceptions#"
   where
-    go act = do
+    go act = localEnv clearProtectedTail $ do
       call <- callStatefulFun "mask" act []
+      (push, pop) <- frameAction "mask" act
+      saved <- freshSlot TInt32
       r <- freshSlot TObject
-      noExn <- freshLabel "unmask$pure"
-      done <- freshLabel "unmask$done"
+      q <- freshSlot TObject
+      popL <- freshLabel "unmask$pop"
+      deliverL <- freshLabel "unmask$deliver"
+      pushDL <- freshLabel "unmask$pushd"
+      deliverDoneL <- freshLabel "unmask$deliverdone"
+      runL <- freshLabel "unmask$run"
+      pushL <- freshLabel "unmask$push"
+      afterL <- freshLabel "unmask$after"
+      pureL <- freshLabel "unmask$pure"
+      noSurfL <- freshLabel "unmask$nosurf"
+      doneL <- freshLabel "unmask$done"
       return (TObject,
-        call ++ [ IStLoc r, ILdLoc r, ICall hsExnIsExn, IBrFalse noExn
-                , ILdLoc r, IBr done, ILabel noExn ]
-          ++ repairDupState [ILdLoc r, ILdFld valueTuple2Item2]
-          ++ [IBr done, ILabel done, INop])
+        [ ICall maskDepth, IStLoc saved
+        , ILabel popL, ICall maskDepth, ILdcI4 0, ICeq, IBrTrue runL
+        , ICall maskPop, IStLoc q, ILdLoc q, IBrTrue deliverL, IBr popL
+        , ILabel deliverL
+        , ILabel pushDL, ICall maskDepth, ILdLoc saved, IClt
+        , IBrFalse deliverDoneL, ICall maskPush, IBr pushDL
+        , ILabel deliverDoneL, ILdLoc q, ICall hsExnNew, IBr doneL
+        , ILabel runL ]
+          ++ push ++ call ++ pop ++ [IStLoc r]
+          ++ [ ILabel pushL, ICall maskDepth, ILdLoc saved, IClt
+             , IBrFalse afterL, ICall maskPush, IBr pushL
+             , ILabel afterL
+             , ILdLoc r, ICall hsExnIsExn, IBrFalse pureL
+             , ILdLoc r, IBr doneL
+             , ILabel pureL
+             -- Surface payloads queued during the action only when
+             -- the region was entered unmasked (saved depth zero);
+             -- inside an outer mask they stay queued for its exit.
+             , ILdLoc saved, ILdcI4 0, ICeq, IBrFalse noSurfL ]
+          ++ peekPending q
+          ++ [ ILdLoc q, IBrFalse noSurfL
+             , ILdLoc q, ICall hsExnNew, IBr doneL
+             , ILabel noSurfL ]
+          ++ pairBoxed [ILdLoc r, ILdFld valueTuple2Item2]
+          ++ [IBr doneL, ILabel doneL, INop])
 
 -- | Lower @runRW# act s@: the action's own pair is already the
 -- result, so no re-pairing.
