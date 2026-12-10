@@ -59,9 +59,9 @@ REAL_PKGS = exe:ghcd exe:ghc lib:ghc-jvm-umbrella lib:pkg-cas lib:cas-ghc-lib
 
 .DEFAULT_GOAL := all
 
-.PHONY: all stage1 stage2 self-check clean check-tools prepare-src multi-module-check stage12-pkg-check stage1-multilib-check target-dispatch-check
+.PHONY: all stage1 stage2 self-check clean check-tools prepare-src multi-module-check stage12-pkg-check stage1-multilib-check target-dispatch-check make-multitarget-check
 
-all: stage1 stage2 target-dispatch-check ## Build both stages (default).
+all: stage1 stage2 target-dispatch-check make-multitarget-check ## Build both stages (default).
 
 check-tools: ## Fail closed when the Haskell toolchain is missing.
 	@command -v "$(GHC)" >/dev/null 2>&1 || { echo "goal0037: no GHC found (set GHC= or PINNED_GHC=)" >&2; exit 1; }
@@ -179,6 +179,35 @@ target-dispatch-check: stage1 ## Smoke --target={jvm,llvm,clr,wasmgc,ncg} + alia
 	@rm -f "$(BUILD)/target-dispatch/bogus.bin"
 	@cd "$(BUILD)/target-dispatch" && PATH="$(BUILD)/target-dispatch/poison-empty" "$(STAGE1_GHC_BIN)" --target=bogus -o bogus.bin Hello.hs 2>/dev/null && { echo "goal0037: bogus target accepted (dispatch)" >&2; exit 1; } || true
 	@test ! -e "$(BUILD)/target-dispatch/bogus.bin" || { echo "goal0037: bogus target left artifact (dispatch)" >&2; exit 1; }
+
+# W276-s5b: --make -hidir/-odir over a 2-module package for every
+# target door (poisoned PATH: in-process only, no Python/Hadrian, no
+# ghc/javac subprocess; java runs solely the emitted jvm jar).
+make-multitarget-check: stage1 ## Smoke --make -hidir/-odir 2-module package across jvm/llvm/clr/wasmgc.
+	@command -v java >/dev/null 2>&1 || { echo "goal0037: no java found for make-multitarget-check" >&2; exit 1; }
+	@mkdir -p "$(BUILD)/make-multitarget/poison-empty"
+	@printf 'module Lib where\nanswer = 40 + 2\n' > "$(BUILD)/make-multitarget/Lib.hs"
+	@printf 'module Main where\nimport Lib\nentry = Lib.answer\n' > "$(BUILD)/make-multitarget/Main.hs"
+	@cd "$(BUILD)/make-multitarget" && for t in jvm llvm clr wasmgc; do \
+	  case $$t in jvm) suf=.jar; n=2; magic=PK;; llvm) suf=.bc; n=2; magic=BC;; clr) suf=.dll; n=2; magic=MZ;; wasmgc) suf=.wasm; n=4; magic=asm;; esac; \
+	  PATH="$(BUILD)/make-multitarget/poison-empty" "$(STAGE1_GHC_BIN)" --make --target=$$t -hidir hi-$$t -odir od-$$t Main.hs || { echo "goal0037: --make $$t failed" >&2; exit 1; }; \
+	  test -f hi-$$t/Lib.hi -a -f hi-$$t/Main.hi || { echo "goal0037: --make $$t lacks per-module .hi files" >&2; exit 1; }; \
+	  grep -qx 'module: Lib' hi-$$t/Lib.hi && grep -qx 'binders: answer' hi-$$t/Lib.hi || { echo "goal0037: --make $$t Lib.hi content wrong" >&2; exit 1; }; \
+	  grep -qx 'module: Main' hi-$$t/Main.hi && grep -qx 'binders: entry' hi-$$t/Main.hi || { echo "goal0037: --make $$t Main.hi content wrong" >&2; exit 1; }; \
+	  test -s od-$$t/entry$$suf || { echo "goal0037: --make $$t artifact missing in -odir" >&2; exit 1; }; \
+	  head -c $$n od-$$t/entry$$suf | grep -q "$$magic" || { echo "goal0037: --make $$t artifact lacks magic" >&2; exit 1; }; \
+	done
+	@java -jar "$(BUILD)/make-multitarget/od-jvm/entry.jar" > "$(BUILD)/make-multitarget/run.out" 2>/dev/null || { echo "goal0037: make-multitarget jvm jar failed to run" >&2; exit 1; }
+	@grep -qx 42 "$(BUILD)/make-multitarget/run.out" || { echo "goal0037: make-multitarget jar output != 42" >&2; exit 1; }
+	@cd "$(BUILD)/make-multitarget" && PATH="$(BUILD)/make-multitarget/poison-empty" "$(STAGE1_GHC_BIN)" --make --target=jvm -hidirhi-att -odirod-att Main.hs || { echo "goal0037: attached -hidir/-odir forms refused" >&2; exit 1; }
+	@test -f "$(BUILD)/make-multitarget/hi-att/Lib.hi" -a -f "$(BUILD)/make-multitarget/hi-att/Main.hi" || { echo "goal0037: attached forms lack per-module .hi files" >&2; exit 1; }
+	@cmp "$(BUILD)/make-multitarget/od-jvm/entry.jar" "$(BUILD)/make-multitarget/od-att/entry.jar" || { echo "goal0037: attached-form jar differs from pair-form jar" >&2; exit 1; }
+	@rm -rf "$(BUILD)/make-multitarget/od-bogus" "$(BUILD)/make-multitarget/hi-bogus"
+	@cd "$(BUILD)/make-multitarget" && PATH="$(BUILD)/make-multitarget/poison-empty" "$(STAGE1_GHC_BIN)" --make --target=bogus -hidir hi-bogus -odir od-bogus Main.hs 2>/dev/null && { echo "goal0037: bogus --make target accepted" >&2; exit 1; } || true
+	@test ! -e "$(BUILD)/make-multitarget/od-bogus/entry.jar" -a ! -e "$(BUILD)/make-multitarget/hi-bogus/Main.hi" || { echo "goal0037: bogus --make target left artifacts" >&2; exit 1; }
+	@printf 'module NoImp where\nimport NoSuchModuleXYZ\nentry = 1\n' > "$(BUILD)/make-multitarget/NoImp.hs"
+	@cd "$(BUILD)/make-multitarget" && PATH="$(BUILD)/make-multitarget/poison-empty" "$(STAGE1_GHC_BIN)" --make --target=jvm -hidir hi-bogus -odir od-bogus NoImp.hs 2>/dev/null && { echo "goal0037: --make missing import accepted" >&2; exit 1; } || true
+	@test ! -e "$(BUILD)/make-multitarget/od-bogus/entry.jar" || { echo "goal0037: --make missing import left artifact" >&2; exit 1; }
 
 self-check: stage2 ## Run the stage-2 resident acceptance probes.
 	@"$(STAGE2_BIN)" --health

@@ -667,7 +667,8 @@ isTargetCompileArgs args = case targetArgRest args of
         || "--entry=" `isPrefixOf` a || "--out-dir=" `isPrefixOf` a
         || "--stem=" `isPrefixOf` a || "-odir=" `isPrefixOf` a
         || "--odir=" `isPrefixOf` a || "-hidir=" `isPrefixOf` a
-        || "--hidir=" `isPrefixOf` a || any (`isSuffixOf` a) inputSuffixes
+        || "--hidir=" `isPrefixOf` a || "-hidir" `isPrefixOf` a
+        || "-odir" `isPrefixOf` a || any (`isSuffixOf` a) inputSuffixes
 
 -- Note [W271 -O / --opt-mstg parity]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -904,6 +905,10 @@ parseCompileOpts = go defaultCompileCfg []
       | Just ("db", Just v) <- pkgFlagOf a = optEq cfg inputs "-package-db" v rest (\v c -> c {ccPkgDbs = ccPkgDbs c ++ [v]})
       | Just ("pkg", Just v) <- pkgFlagOf a = optEq cfg inputs "-package" v rest (\v c -> c {ccPackages = ccPackages c ++ [v]})
       | Just ("hide", Just v) <- pkgFlagOf a = Left ("-hide-all-packages takes no argument: " ++ v)
+      | "-hidir" `isPrefixOf` a && length a > 6 =
+          go (cfg {ccHiDir = Just (drop 6 a)}) inputs rest
+      | "-odir" `isPrefixOf` a && length a > 5 =
+          go (cfg {ccObjDir = Just (drop 5 a)}) inputs rest
       | a == "-" || not ("-" `isPrefixOf` a) = go cfg (a : inputs) rest
       | otherwise = Left ("unknown compile flag: " ++ a)
     needOpt _cfg _inputs flag [] _k = Left ("missing argument to flag " ++ flag)
@@ -1068,6 +1073,45 @@ emitHiFiles cfg hints modules = case ccHiDir cfg of
                 >> B.writeFile path (hiTextFor modN mm)) :: IO (Either SomeException ())
       case r of
         Left e -> refuseBackend ("compile: cannot write interface " ++ path
+          ++ ": " ++ show e) >> exitFailure
+        Right () -> pure ()
+
+-- | @GHCD-HI 1@ text for one module with explicit unit and binders.
+-- See Note [W276 --make multi-target].
+hiTextForBinders :: String -> String -> [String] -> B.ByteString
+hiTextForBinders modN unit binders =
+  let hdr = [ "GHCD-HI 1"
+            , "module: " ++ modN
+            , "unit: " ++ unit
+            , "binders: " ++ case dedupSortedMain (sort binders) of
+                [] -> "-"
+                bs -> joinCommaMain bs
+            ]
+  in B8.pack (concatMap (++ "\n") (hdr ++ ["abi-hash: " ++ hiAbiHash hdr]))
+
+-- | Unit string of the combined @--make@ lowering (every module of the
+-- graph shares it). See Note [W276 --make multi-target].
+makeUnitOf :: [MstgModule] -> String
+makeUnitOf (m : _ms) = mstgUnit m
+makeUnitOf [] = ""
+
+-- | One @.hi@ per discovered module (not per lowered unit): the graph
+-- was lowered as a single unit, so module identity and binders come
+-- from 'ModInfo'. See Note [W276 --make multi-target].
+emitMakeHiFiles :: CompileCfg -> String -> [ModInfo] -> IO ()
+emitMakeHiFiles cfg unit infos = case ccHiDir cfg of
+  Nothing -> pure ()
+  Just dir -> mapM_ (emitOne dir) infos
+  where
+    emitOne d info = do
+      let rel = map (\c -> if c == '.' then '/' else c) (modName info)
+          path = d </> (rel ++ ".hi")
+      r <- try (createDirectoryIfMissing True (takeDirectory path)
+                >> B.writeFile path (hiTextForBinders (modName info) unit
+                                       (modBinders info)))
+             :: IO (Either SomeException ())
+      case r of
+        Left e -> refuseBackend ("make: cannot write interface " ++ path
           ++ ": " ++ show e) >> exitFailure
         Right () -> pure ()
 
@@ -1256,6 +1300,20 @@ emitArtifacts cfg arts
 -- mirroring the stage default); unknown flags, @-@ roots and
 -- serialized roots refuse with no stdout bytes.
 -- See Note [Unified multi-target / pipe dispatch].
+--
+-- Note [W276 --make multi-target -hidir/-odir]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @exe:ghc --make --target=B -hidir DIR -odir DIR@ over a multi-module
+-- package (B in jvm\/llvm\/clr\/wasmgc, via 'resolveCompileTarget')
+-- writes one artifact per target at @<odir>\/entry<suffix>@ and ONE
+-- @GHCD-HI 1@ interface PER DISCOVERED MODULE at
+-- @<hidir>\/<Module\/Path>.hi@ ('emitMakeHiFiles': module names and
+-- binders from 'ModInfo', unit from the combined lowering). The graph
+-- lowers as one unit, so the older per-unit emission wrote only the
+-- first module's interface. Attached @-hidirDIR@\/@-odirDIR@ spellings
+-- (alongside pair and @=@ forms) parse on both compile doors and
+-- dispatch; @-odir@ never masquerades as the @-o@ attached form.
+-- See Note [W272 --make source-graph dispatch].
 
 -- | @--make@ or @-c@ before any @--@ selects the make door. Stage
 -- flags still win (checked first in 'main'), so pipe stages that
@@ -1323,6 +1381,10 @@ parseMakeOpts = go defaultMakeCfg []
       | Just ("db", Just v) <- pkgFlagOf a = optEq cfg inputs "-package-db" v rest (\v c -> c {mkCfg = (mkCfg c) {ccPkgDbs = ccPkgDbs (mkCfg c) ++ [v]}})
       | Just ("pkg", Just v) <- pkgFlagOf a = optEq cfg inputs "-package" v rest (\v c -> c {mkCfg = (mkCfg c) {ccPackages = ccPackages (mkCfg c) ++ [v]}})
       | Just ("hide", Just v) <- pkgFlagOf a = Left ("-hide-all-packages takes no argument: " ++ v)
+      | "-hidir" `isPrefixOf` a && length a > 6 =
+          go (cfg {mkCfg = (mkCfg cfg) {ccHiDir = Just (drop 6 a)}}) inputs rest
+      | "-odir" `isPrefixOf` a && length a > 5 =
+          go (cfg {mkCfg = (mkCfg cfg) {ccObjDir = Just (drop 5 a)}}) inputs rest
       | "-o" `isPrefixOf` a && length a > 2 =
           go (cfg {mkCfg = (mkCfg cfg) {ccOut = Just (drop 2 a)}}) inputs rest
       | "-i" `isPrefixOf` a && length a > 2 =
@@ -1342,6 +1404,7 @@ data ModInfo = ModInfo
   { modName :: String
   , modPath :: FilePath
   , modImports :: [String]
+  , modBinders :: [String]
   } deriving (Eq, Show)
 
 trimBoth :: String -> String
@@ -1394,6 +1457,32 @@ importsOf srcLines =
     dropQuals ("safe" : more) = dropQuals more
     dropQuals ws = ws
 
+-- | Top-level value binders of one source file: the leading token of
+-- each column-0 declaration line whose first character is lowercase or
+-- @__@ and which is not a keyword or comment (signature lines count
+-- once via 'dedupSortedMain'). The @--make@ graph lowers all modules
+-- as one unit, so per-module interface binders must come from the
+-- source the graph already parsed. See Note [W276 --make multi-target].
+topBindersOf :: [String] -> [String]
+topBindersOf srcLines = dedupSortedMain (sort
+  [n | line <- srcLines, Just n <- [binderOfLine line]])
+  where
+    keywords = ["module", "import", "data", "type", "newtype", "class"
+               , "instance", "deriving", "foreign", "default"
+               , "infix", "infixl", "infixr"]
+    binderOfLine (c : _rest)
+      | isSpace c = Nothing
+      | "--" `isPrefixOf` (c : _rest) = Nothing
+      | otherwise = case words (c : _rest) of
+          (w : _ws)
+            | isBinderWord w && not (w `elem` keywords) ->
+                Just (takeWhile isBinderChar w)
+          _other -> Nothing
+    binderOfLine [] = Nothing
+    isBinderWord (c : _cs) = isLower c || c == '_'
+    isBinderWord [] = False
+    isBinderChar c = isAlphaNum c || c == '_' || c == '\''
+
 readModInfo :: FilePath -> IO (Either String ModInfo)
 readModInfo path = do
   r <- try (B.readFile path) :: IO (Either SomeException B.ByteString)
@@ -1403,7 +1492,8 @@ readModInfo path = do
       Left e -> Left (path ++ ": " ++ e)
       Right txt ->
         let srcLines = map unBird (lines txt)
-        in Right (ModInfo (headerModuleOf srcLines path) path (importsOf srcLines))
+        in Right (ModInfo (headerModuleOf srcLines path) path (importsOf srcLines)
+                    (topBindersOf srcLines))
 
 -- | First @\<dir\>/\<Mod\/Path\>.hs@ (then @.lhs@) for a module name.
 resolveMakeImport :: [FilePath] -> String -> IO (Maybe FilePath)
@@ -1536,7 +1626,7 @@ makeMain args = do
       let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
           opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
       arts <- eitherOrRefuse (compileModulesToTargets opts modules)
-      emitHiFiles cfg (map modName topo) modules
+      emitMakeHiFiles cfg (makeUnitOf modules) topo
       emitArtifacts cfg arts
 
 -- | Root module names in argv order, deduplicated.
@@ -1607,7 +1697,7 @@ compileRoot mcfg cfg targets prof topo byName rootName = do
   let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
       opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
   arts <- eitherOrRefuse (compileModulesToTargets opts modules)
-  emitHiFiles cfg [rootName] modules
+  emitMakeHiFiles cfg (makeUnitOf modules) closure
   mapM_ (\(TargetArtifact t bytes _mod) -> do
            _ <- eitherOrRefuse (verifyArtifact t bytes)
            writeFileChecked (compileOnlyPath cfg stem t) bytes) arts
