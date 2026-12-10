@@ -419,7 +419,9 @@ public final class CombinatorSpecializer {
         continue;
       }
       Object m = dict.ref(s);
-      if (!(m instanceof Pap mp) || mp.fun != c.key.method()) {
+      // Zero-capture shape only (see Note [Typed HOF captured-lane guard]).
+      if (!(m instanceof Pap mp) || mp.fun != c.key.method()
+          || mp.wordCount() != 0 || mp.refCount() != 0) {
         continue;
       }
       try {
@@ -1028,10 +1030,23 @@ public final class CombinatorSpecializer {
 
   // --------------------------------------------------------- guard helpers
 
+  // Note [Typed HOF captured-lane guard]
+  //
+  // Clone templates invoke the class-data step/combinator $direct handles
+  // directly, bypassing the slot Pap's own captures. A typed $hofspec
+  // method Pap carrying captured word lanes (e.g.
+  // Data.Binary.Class.$fBinaryChar2$hofspec10 with a captured Char lane)
+  // therefore must never match a clone synthesized for the zero-capture
+  // profiled shape: fun identity alone would misapply the entry with the
+  // captured formal still supplied. Every hit guard (guardDict,
+  // guardWidePap, scanExtract, methodOf) re-checks the zero-capture
+  // method shape the profiler required at observe time; mismatch misses
+  // to the generic path with identical semantics.
   /**
    * Bytecode-reachable guard: {@code dictObj} is a {@link Con} with
-   * {@code info == classData[2]} whose {@code slot} holds a {@link Pap} with
-   * {@code fun == classData[3]}. Reads trusted metadata only; never retains
+   * {@code info == classData[2]} whose {@code slot} holds a zero-capture
+   * {@link Pap} with {@code fun == classData[3]} (see Note [Typed HOF
+   * captured-lane guard]). Reads trusted metadata only; never retains
    * guest heap. Public so hidden-class bytecode links without a nestmate.
    */
   public static boolean guardDict(List<Object> data, Object dictObj, int slot) {
@@ -1045,7 +1060,8 @@ public final class CombinatorSpecializer {
       return false;
     }
     Object m = dict.ref(slot);
-    return m instanceof Pap mp && mp.fun == data.get(3);
+    return m instanceof Pap mp && mp.fun == data.get(3)
+        && mp.wordCount() == 0 && mp.refCount() == 0;
   }
 
   /**
@@ -1076,7 +1092,8 @@ public final class CombinatorSpecializer {
       return false;
     }
     Object m = dict.ref(slot);
-    return m instanceof Pap mp && mp.fun == data.get(2);
+    return m instanceof Pap mp && mp.fun == data.get(2)
+        && mp.wordCount() == 0 && mp.refCount() == 0;
   }
 
   /**
@@ -1091,7 +1108,8 @@ public final class CombinatorSpecializer {
       return null;
     }
     Object m = dict.ref(slot);
-    return m instanceof Pap mp ? mp : null;
+    // Zero-capture only: see Note [Typed HOF captured-lane guard].
+    return m instanceof Pap mp && mp.wordCount() == 0 && mp.refCount() == 0 ? mp : null;
   }
 
   /**

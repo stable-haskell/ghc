@@ -271,6 +271,11 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
     # by primop/worker references (`$wcompareLength` alone); fresh `-O1`
     # documents define both wrappers (measured in the fleet closure).
     "base-4.22.0.0": [
+        # W275-s2a: `Data.Fixed` documents reference
+        # `GHC.Internal.TH.Syntax.$p1Quote`; a stale document lacking
+        # that reference (or built without the TH ref-doc staged) must
+        # trip the whole-unit rebuild instead of refusing at link.
+        ("Data.Fixed.jstg.json", "$p1Quote"),
         ("base-4.22.0.0_Data.List.jstg.json", '"name":"compareLength"'),
         ("Data.List.NonEmpty.jstg.json", '"name":"compareLength"'),
         ("base-4.22.0.0_Data.Semigroup.jstg.json", "$fSemigroupFirst_$csconcat"),

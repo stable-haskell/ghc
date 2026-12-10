@@ -32,6 +32,7 @@ import json
 import os
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -140,39 +141,57 @@ def _th_ref_docs(boot_docs, closure_docs, closure_dir, build_dir, prefix):
     reference `GHC.Internal.TH.Syntax`/`TH.Lib`/`TH.Lift` (unit
     `ghc-internal`), which the 207-document boot index deliberately
     lacks; without them the compiler warns on every missing unit.
-    Needed stems are inventory stems actually referenced by a closure
-    document. Each is located deterministically in the boot index,
-    the closure dir, the staged boot-archive docs, or the installed
-    prefix docs, in that order. Returns (found, missing) in inventory
-    order, deduplicated by document name.
+    Needed stems are inventory stems referenced by any compile input:
+    the extra closure documents AND the boot ref-docs (w275-s2a: boot
+    ref-doc ``Data.Fixed`` references ``GHC.Internal.TH.Syntax.$p1Quote``
+    transitively, so scanning closure docs alone missed the need and
+    Data.Fixed/Data.Array.Byte compiles failed). Located docs are
+    scanned too (fixed point: TH.Lib/Lift reference TH.Syntax), bounded
+    by the inventory size. Each stem is located deterministically in
+    the boot index, the closure dir, the staged boot-archive docs, or
+    the installed prefix docs, in that order. Returns (found, missing)
+    in inventory order, deduplicated by document name.
     """
     stems = _th_inventory_stems()
     if not stems:
         return [], []
-    blobs = []
-    for doc in closure_docs:
+
+    def _blob(doc):
         try:
-            blobs.append(doc.read_bytes())
+            return doc.read_bytes()
         except OSError:
-            blobs.append(b"")
-    needed = [s for s in stems if any(s.encode() in b for b in blobs)]
-    if not needed:
-        return [], []
+            return b""
+
+    blobs = [_blob(doc) for doc in (*boot_docs, *closure_docs)]
     by_name = {p.name: p for p in boot_docs}
     search_dirs = [closure_dir, build_dir / "boot-archive" / "docs"]
     if prefix is not None:
         search_dirs.append(prefix / "share" / "ghc-jvm" / "docs")
-    found, missing = [], []
-    for stem in needed:
-        name = f"{stem}.jstg.json"
-        hit = by_name.get(name)
-        if hit is None:
-            for directory in search_dirs:
-                candidate = directory / name
-                if candidate.is_file():
-                    hit = candidate
-                    break
-        (found if hit is not None else missing).append(hit if hit is not None else stem)
+
+    def _locate(stem):
+        hit = by_name.get(f"{stem}.jstg.json")
+        if hit is not None:
+            return hit
+        for directory in search_dirs:
+            candidate = directory / f"{stem}.jstg.json"
+            if candidate.is_file():
+                return candidate
+        return None
+
+    needed, found_by_stem = [], {}
+    for _ in range(len(stems) + 1):
+        fresh = [s for s in stems if s not in needed
+                 and any(s.encode() in b for b in blobs)]
+        if not fresh:
+            break
+        for stem in fresh:
+            needed.append(stem)
+            hit = _locate(stem)
+            if hit is not None:
+                found_by_stem[stem] = hit
+                blobs.append(_blob(hit))
+    found = [found_by_stem[s] for s in stems if s in found_by_stem]
+    missing = [s for s in stems if s in needed and s not in found_by_stem]
     return found, missing
 
 
@@ -183,6 +202,37 @@ def th_missing_refuses(missing, *, strict: bool) -> bool:
     $GHC_JVM_REQUIRE_TH_SUPPORT=1, e.g. a `--stage-th-support` validation
     run) demands fail-closed refusal."""
     return bool(missing) and strict
+
+
+def loader_check_argv(java, cp_jars, jar_path) -> list[str]:
+    """Argv for the production compile-only LoaderCheck gate over a jar."""
+    return [str(java), "-cp", os.pathsep.join(str(p) for p in cp_jars),
+            "ghcjvm.compiler.LoaderCheck", "--program", str(jar_path)]
+
+
+def verify_loader(java, cp_jars, jar_path, runner=None) -> bool:
+    """Fail-closed smoke: readable zip, then LoaderCheck class validation.
+
+    A stale or corrupt closure archive must never silently poison a
+    Pixel run behind a matching digest stamp, so the zip integrity
+    check runs even before the (slower) JVM loader gate.
+    """
+    path = Path(jar_path)
+    if not zipfile.is_zipfile(path):
+        return False
+    try:
+        with zipfile.ZipFile(path) as zf:
+            if zf.testzip() is not None:
+                return False
+    except (OSError, zipfile.BadZipFile):
+        return False
+    run = runner if runner is not None else subprocess.run
+    try:
+        proc = run(loader_check_argv(java, cp_jars, path),
+                   capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return proc.returncode == 0
 
 
 def _fingerprint(compiler_jar: Path, rts_jar: Path, bcprov_jar: Path,
@@ -211,9 +261,17 @@ def main() -> int:
                         help="fail closed when a referenced ghc-internal TH "
                              "ref-doc is absent (default: warn and proceed; "
                              "see also $GHC_JVM_REQUIRE_TH_SUPPORT=1)")
+    parser.add_argument("--verify-loader", action="store_true",
+                        help="run the LoaderCheck class-validation gate over "
+                             "the archive post-build (and over a digest-hit "
+                             "archive, rebuilding on failure) so a stale/bad "
+                             "closure-archive.jar cannot silently poison "
+                             "runs (see also $GHC_JVM_VERIFY_LOADER=1)")
     args = parser.parse_args()
     strict_th = args.require_th_support or os.environ.get(
         "GHC_JVM_REQUIRE_TH_SUPPORT", "") == "1"
+    verify = args.verify_loader or os.environ.get(
+        "GHC_JVM_VERIFY_LOADER", "") == "1"
 
     build_dir = Path(args.build_dir) if args.build_dir else (ROOT / ".build")
     closure_dir = ensure_testsuite_closure(build_dir)
@@ -287,9 +345,14 @@ def main() -> int:
         stamped = digest_path.read_text(encoding="utf-8").strip()
     except OSError:
         stamped = ""
+    cp_jars = (compiler_jar, rts_jar, bcprov_jar)
     if stamped == fingerprint and jar_path.is_file():
-        print(f"closure-archive: ready: {len(closure_docs)} modules in {jar_path} (digest match)")
-        return 0
+        if verify and not verify_loader(java, cp_jars, jar_path):
+            print("closure-archive: existing archive failed LoaderCheck; rebuilding",
+                  file=sys.stderr)
+        else:
+            print(f"closure-archive: ready: {len(closure_docs)} modules in {jar_path} (digest match)")
+            return 0
 
     tmp_jar = jar_path.with_name(CLOSURE_JAR_NAME + ".tmp")
     try:
@@ -312,6 +375,13 @@ def main() -> int:
         tail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip().splitlines()
         detail = "; ".join(line.strip() for line in tail[-4:] if line.strip())[:400]
         print(f"closure-archive: compiler failed (rc={proc.returncode}): {detail}", file=sys.stderr)
+        try:
+            tmp_jar.unlink()
+        except OSError:
+            pass
+        return 1
+    if verify and not verify_loader(java, cp_jars, tmp_jar):
+        print("closure-archive: rebuilt archive failed LoaderCheck; refusing", file=sys.stderr)
         try:
             tmp_jar.unlink()
         except OSError:
