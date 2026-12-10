@@ -89,6 +89,7 @@ module WasmGcBinaryWriter
   , putBodyB3
   , putCodeB3
   , writeWasmBuilderB3
+  , sectionSpansB278
   ) where
 
 import Data.ByteString (ByteString)
@@ -908,6 +909,57 @@ planSections secs =
 -- trailing last (See Note [B3 canonical section framing]).
 isCanonicalOrder :: [(Word8, [Word8])] -> Bool
 isCanonicalOrder secs = planSections secs == secs
+
+-- Note [W278 canonical section spans at large scale]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'planSections' canonicalises frames before emission, but a byte
+-- consumer (the '.bmstg' door, a pipe peer) needs the inverse check
+-- on bytes it did not emit: 'sectionSpansB278' walks the emitted
+-- framing -- magic/version, then @id + u32 length + payload@ per
+-- section -- returning @(section id, payload offset, payload
+-- length)@ triples, and refuses fail closed with the @writer:@
+-- prefix on bad magic, a non-canonical (overlong) length LEB128, a
+-- length running past the end of input, a duplicate or
+-- out-of-order numbered section, or a numbered section after a
+-- custom section (id 0).  At >300 functions the vec counts and
+-- section sizes cross the 2- and 3-byte LEB128 boundaries, so the
+-- walk is over byte offsets, never a per-element recount.
+--
+-- | Canonical section spans of an emitted module: @(id, payload
+-- offset, payload length)@ per section, in file order (See Note
+-- [W278 canonical section spans at large scale]).
+sectionSpansB278 :: ByteString -> Either String [(Word8, Int, Int)]
+sectionSpansB278 bs
+  | B.length bs < 8 =
+      Left "writer: section spans: bad magic/version"
+  | B.take 8 bs /= B.pack (wasmMagic ++ wasmVersion) =
+      Left "writer: section spans: bad magic/version"
+  | otherwise = go 8 [] (-1) False
+  where
+    total = B.length bs
+    refuse why = Left ("writer: section spans: " ++ why)
+    go off acc prevRank seenCustom
+      | off == total = Right (reverse acc)
+      | off > total = refuse "truncated section header"
+      | otherwise = case L.decodeU32Canonical bs (off + 1) of
+          Left err -> Left ("writer: section spans: " ++ err)
+          Right (lenW, payloadOff)
+            | endOff > total -> refuse "section length past end of input"
+            | not (orderOk sid) -> refuse "section out of canonical order"
+            | otherwise ->
+                go endOff ((sid, payloadOff, fromIntegral lenW) : acc)
+                  nextRank nextCustom
+            where
+              sid = B.index bs off
+              endOff = payloadOff + fromIntegral lenW
+              nextCustom = seenCustom || sid == 0
+              nextRank
+                | sid == 0 = prevRank
+                | otherwise = secRank sid
+              orderOk s
+                | s == 0 = True
+                | seenCustom = False
+                | otherwise = secRank s > prevRank
 
 -- Note [B3 buffered section emission and duplicate compaction]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

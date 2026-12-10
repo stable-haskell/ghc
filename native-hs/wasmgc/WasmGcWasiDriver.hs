@@ -91,7 +91,7 @@ import MstgAst
 import MstgCodec (binaryMagic, roundTripBinaryBytes)
 import MstgToWasmGc (compileModule)
 import WasmGcAst
-import WasmGcBinaryWriter (assignImportTypes, writeWasmEither)
+import WasmGcBinaryWriter (assignImportTypes, sectionSpansB278, writeWasmEither)
 import WasmGcTailAndWasiAst (shiftFuncIndices)
 import WasmGcVerifier (verifyWasmGcBytes)
 
@@ -2647,6 +2647,12 @@ lowerMstgModuleBytes entryName mm = do
   wmod <- compileModule wasmGcProfile mm entry
   bytes <- writeWasmEither wmod
   _ <- verifyWasmGcBytes bytes
+  -- See Note [W278 canonical section spans at large scale] in
+  -- 'WasmGcBinaryWriter': the emitted framing itself must walk
+  -- canonically (ascending numbered sections, custom last, minimal
+  -- LEB128 lengths) at any module scale, not only verify.
+  _ <- either (refuseWasi . ("non-canonical sections: " ++)) Right
+        (sectionSpansB278 bytes)
   bytes2 <- writeWasmEither wmod
   if bytes2 == bytes
     then Right bytes
