@@ -341,7 +341,16 @@ public final class TimerService {
     // Wave 19 Track 4: an armed timeout can interrupt an unbounded loop, so
     // arming ends the speculation before the fiber parks on the deadline.
     RtsSwitchPoints.invalidateSingleFiberUnbounded();
-    long deadline = now() + delayMs;
+    // Note [Timer deadline saturation] (mirrors TimeoutOps.arm): the raw
+    // sum wraps negative for a huge delay at a positive clock, which would
+    // fire immediately instead of never-early. Exact arithmetic saturates
+    // overflow to the matching extreme (due-or-never, never wrapped).
+    long deadline;
+    try {
+      deadline = Math.addExact(now(), delayMs);
+    } catch (ArithmeticException overflow) {
+      deadline = delayMs > 0 ? Long.MAX_VALUE : Long.MIN_VALUE;
+    }
     // W20-3 already-due fast path: delayMs <= 0 makes deadline <= now()
     // by construction, so the timer is due before it is even queued. Settle
     // it on the spot instead of waiting for the next ingress fireDue: same

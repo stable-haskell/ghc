@@ -368,6 +368,15 @@ public final class WithFileIoOps {
     // [WithFile isEof on non-seekable channels]); drained first by readAll.
     byte peeked;
     boolean hasPeeked;
+    // Helper-thread peek for ready() on a non-seekable channel (hReady002):
+    // FileChannel has no non-blocking mode and no public fd, so a daemon
+    // thread owns the blocking one-byte read; ready() bounded-joins it
+    // (prompt False when still pending) while readAll/isEof await it.
+    // peekState: 0 none, 1 pending, 2 data (peeked set), 3 EOF, 4 error.
+    volatile Thread peekThread;
+    volatile int peekState;
+    volatile Throwable peekError;
+    volatile boolean peekEof;
 
     Entry(FileChannel channel, String path, Mode mode, boolean binary, boolean blocking) {
       this.channel = channel;
@@ -530,6 +539,7 @@ public final class WithFileIoOps {
     if (entry.mode == Mode.WRITE || entry.mode == Mode.APPEND) {
       throw new IoError("hGetContents", entry.path, EBADF, "handle is not readable", null);
     }
+    awaitPeek(entry, "hGetContents");
     try {
       // Read until EOF, never from a size snapshot: a non-regular channel
       // (FIFO/pipe/device — the blocking-FD lane) reports size 0 while
@@ -689,6 +699,7 @@ public final class WithFileIoOps {
       // A successful seek discards buffered read state (GHC flushes the
       // char/byte buffers), including any isEof peek byte.
       entry.hasPeeked = false;
+      entry.peekEof = false;
     } catch (IoError e) {
       throw e;
     } catch (ArithmeticException | IllegalArgumentException e) {
@@ -724,9 +735,17 @@ public final class WithFileIoOps {
     }
   }
 
-  /** Current handle offset (GHC {@code hTell}); fails closed on a closed handle. */
+  /**
+   * Current handle offset (GHC {@code hTell}); fails closed on a closed
+   * handle. Append handles are never seekable (GHC {@code hGetPosn}
+   * refuses "handle is not seekable"), so tell refuses ESPIPE there
+   * instead of leaking the channel's raw append position.
+   */
   public static long tell(Handle handle) throws IoError {
     Entry entry = liveEntry(handle, "hTell");
+    if (entry.mode == Mode.APPEND) {
+      throw new IoError("hTell", entry.path, ESPIPE, "handle is not seekable", null);
+    }
     try {
       return entry.channel.position();
     } catch (IOException e) {
@@ -787,8 +806,16 @@ public final class WithFileIoOps {
     // non-seekable channel, peek one byte (exactly what native GHC's
     // hIsEOF does) and hold it in the entry's pushback slot for the
     // next readAll; EOF is the peek read returning -1.
+    if (entry.peekThread != null) {
+      // A ready() peek is pending: hIsEOF blocks for input like GHC, so
+      // await it (materializes hasPeeked/peekEof) instead of racing it.
+      awaitPeek(entry, "hIsEOF");
+    }
     if (entry.hasPeeked) {
       return false;
+    }
+    if (entry.peekEof) {
+      return true;
     }
     try {
       return entry.channel.position() >= entry.channel.size();
@@ -857,6 +884,74 @@ public final class WithFileIoOps {
     return liveEntry(handle, "hGetBuffering").bufferChunkSize;
   }
 
+  /** Start the single daemon peek thread for a non-seekable entry (idempotent). */
+  private static void ensurePeekThread(Entry entry) {
+    if (entry.peekThread != null) {
+      return;
+    }
+    synchronized (entry) {
+      if (entry.peekThread != null) {
+        return;
+      }
+      entry.peekState = 1;
+      entry.peekError = null;
+      Thread t = new Thread(() -> runPeek(entry), "ghcjvm-rts-peek");
+      t.setDaemon(true);
+      entry.peekThread = t;
+      t.start();
+    }
+  }
+
+  /** Blocking one-byte read owning the peek publication (see Entry note). */
+  private static void runPeek(Entry entry) {
+    try {
+      ByteBuffer one = ByteBuffer.allocate(1);
+      int n;
+      do {
+        one.clear();
+        n = entry.channel.read(one);
+      } while (n == 0);
+      if (n < 0) {
+        entry.peekState = 3;
+      } else {
+        one.flip();
+        entry.peeked = one.get();
+        entry.peekState = 2;
+      }
+    } catch (Throwable failure) {
+      entry.peekError = failure;
+      entry.peekState = 4;
+    }
+  }
+
+  /** Join a pending peek and materialize hasPeeked/peekEof from its verdict. */
+  private static void awaitPeek(Entry entry, String operation) throws IoError {
+    Thread t = entry.peekThread;
+    if (t == null) {
+      return;
+    }
+    try {
+      t.join();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IoError(operation, entry.path, EIO, "interrupted awaiting peek", e);
+    }
+    if (entry.peekState == 2) {
+      entry.hasPeeked = true;
+    } else if (entry.peekState == 3) {
+      entry.peekEof = true;
+    } else if (entry.peekState == 4) {
+      Throwable failure = entry.peekError;
+      entry.peekThread = null;
+      entry.peekState = 0;
+      entry.peekError = null;
+      throw new IoError(operation, entry.path, errnoFor(failure),
+          failure == null ? null : failure.getMessage(), failure);
+    }
+    entry.peekThread = null;
+    entry.peekState = 0;
+  }
+
   /**
    * Readiness probe (GHC {@code hReady} / {@code hWaitForInput h 0}):
    * true when a peeked byte is buffered or unread input remains.
@@ -874,27 +969,42 @@ public final class WithFileIoOps {
     if (entry.hasPeeked) {
       return true;
     }
+    if (entry.peekEof) {
+      return false;
+    }
     try {
       return entry.channel.position() < entry.channel.size();
     } catch (IOException e) {
       if (errnoFor(e) != ESPIPE) {
         throw new IoError("hReady", entry.path, errnoFor(e), e.getMessage(), e);
       }
+      // hReady002: a zero-timeout poll must answer prompt False on empty
+      // input, never block in the peek read (bug #4078 shape). The daemon
+      // peek thread owns the blocking read; a bounded join grace lets
+      // already-arrived input surface, a still-pending peek is not-ready.
+      ensurePeekThread(entry);
+      Thread t = entry.peekThread;
       try {
-        ByteBuffer one = ByteBuffer.allocate(1);
-        int n = entry.channel.read(one);
-        if (n <= 0) {
-          return false;
-        }
-        one.flip();
-        entry.peeked = one.get();
+        t.join(50L);
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+        return false;
+      }
+      if (entry.peekState == 2) {
         entry.hasPeeked = true;
         return true;
-      } catch (IOException peekFailure) {
-        throw new IoError("hReady", entry.path, errnoFor(peekFailure), peekFailure.getMessage(), peekFailure);
-      } catch (RuntimeException peekFailure) {
-        throw new IoError("hReady", entry.path, errnoFor(peekFailure), peekFailure.getMessage(), peekFailure);
       }
+      if (entry.peekState == 3) {
+        entry.peekEof = true;
+        return false;
+      }
+      if (entry.peekState == 4) {
+        Throwable failure = entry.peekError;
+        awaitPeek(entry, "hReady");
+        throw new IoError("hReady", entry.path, errnoFor(failure),
+            failure == null ? null : failure.getMessage(), failure);
+      }
+      return false;
     } catch (RuntimeException e) {
       throw new IoError("hReady", entry.path, errnoFor(e), e.getMessage(), e);
     }
@@ -968,6 +1078,9 @@ public final class WithFileIoOps {
     d.buffering = s.buffering;
     d.bufferChunkSize = s.bufferChunkSize;
     d.hasPeeked = false;
+    d.peekEof = false;
+    d.peekThread = null;
+    d.peekState = 0;
     d.lockKey = s.lockKey;
     d.lockForWriting = srcWriting;
     d.lockHeld = true;
