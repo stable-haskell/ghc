@@ -14,6 +14,11 @@
 -- > ghc-ir-pipe --phase=stg-to-mstg   --target=jvm|llvm
 -- >   | ghc-ir-pipe --phase=opt-mstg  --target=jvm|llvm [--opt=p1,p2]
 -- >   | ghc-ir-pipe --phase=emit-target --target=jvm|llvm --entry=NAME
+-- >
+-- > -- multi-module LLVM: run the first two stages per module, then
+-- > ghc-ir-pipe --phase=emit-target --target=llvm --entry-module=Main
+-- >   --from-mstg-mod Lib=Lib.bmstg --from-mstg-mod Main=- < Main.bmstg
+-- >   > prog.bc   (clang-link prog.bc; see Note [Multi-module pipe emit])
 --
 -- @stg-to-mstg@ thaws a @BUST@ (post-unarise) or @BSTG@ module
 -- (unarised in-pipe), bridges it via 'ustgToJstgDoc' into MSTG 3.0,
@@ -40,12 +45,15 @@
 module Main (main) where
 
 import qualified Data.ByteString as BS
+import Control.Exception (IOException, catch)
 import Data.Maybe (fromMaybe)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 import DualWireCodec
+import qualified Jstg.Ast as Ast
 import LlvmBitcodeWriter (encodeModule)
+import MstgLlvmMultiLink (unionAgreeing)
 import MstgAst (MstgModule, TargetProfile, jvm25Profile, llvmPhaseBProfile)
 import MstgBridge (fromJstgDoc, toJstgDoc)
 import MstgCodec (freezeBinary, freezeText, thawAny)
@@ -54,7 +62,9 @@ import MstgOpt
   ( MstgOptEnv (..), MstgToDo, defaultOptEnv, defaultPipeline, passName,
     passStrictConProjection, runMstgPipeline )
 import MstgToJvmClass (jvmAssembleJar, mstgToJvmProgram)
-import MstgToLlvmBitcode (lowerDocWith)
+import MstgToLlvmBitcode
+  ( InfoLayout (..), docInterfaceProtosFor, docSigMapFor, lowerDocWith
+  , lowerDocWithLayoutTarget, resolveTargetLayout, stripDeadMetadataBinds )
 import PhaseIrs
 import PhaseLinter
 import PhasePipeline
@@ -79,6 +89,8 @@ data Cfg = Cfg
   , cfgOptLevel :: Maybe Int
   , cfgTarget :: String
   , cfgEntry :: String
+  , cfgMstgMods :: [(String, String)]
+  , cfgEntryModule :: String
   } deriving (Show)
 
 parseArgs :: [String] -> Either String Cfg
@@ -96,8 +108,10 @@ parseArgs args = do
     (Nothing, False) -> Left "missing --phase=..."
   inFmt <- parseFmt (fromMaybe "" mIn)
   outFmt <- parseFmt (fromMaybe "" mOut)
+  (mods, entryMod) <- scanMultiMods args
   return (Cfg phase (commaSplit (fromMaybe "" mOpts)) lint inFmt outFmt
-    lower dump mLvl (fromMaybe "" mTgt) (fromMaybe "main" mEntry))
+    lower dump mLvl (fromMaybe "" mTgt) (fromMaybe "main" mEntry)
+    mods entryMod)
   where
     -- See Note [B3 Mstg Omni Perf]: argv is walked once, keeping the
     -- first value per flag kind (was four full-list scans plus two
@@ -159,6 +173,38 @@ parseArgs args = do
     commaSplit s = case break (== ',') s of
       (w, []) -> [w | not (null w)]
       (w, _ : rest) -> [w | not (null w)] ++ commaSplit rest
+    -- See Note [Multi-module pipe emit]: one extra linear scan for
+    -- the repeated '--from-mstg-mod NAME=PATH' members and the
+    -- '--entry-module' owner (both spellings; last entry wins).
+    scanMultiMods :: [String] -> Either String ([(String, String)], String)
+    scanMultiMods = goMods [] ""
+      where
+        goMods mods entry [] = Right (reverse mods, entry)
+        goMods mods entry (a : rest) = case pickPrefix "--from-mstg-mod=" a of
+          Just spec -> case break (== '=') spec of
+            (name, '=' : path)
+              | not (null name) && not (null path) ->
+                  goMods ((name, path) : mods) entry rest
+            _ -> Left "--from-mstg-mod needs NAME=PATH"
+          Nothing -> case pickPrefix "--entry-module=" a of
+            Just name
+              | null name -> Left "--entry-module needs a non-empty MODULE"
+              | otherwise -> goMods mods name rest
+            Nothing -> case a of
+              "--from-mstg-mod" -> case rest of
+                (spec : more) -> case break (== '=') spec of
+                  (name, '=' : path)
+                    | not (null name) && not (null path) ->
+                        goMods ((name, path) : mods) entry more
+                  _ -> Left "--from-mstg-mod needs NAME=PATH"
+                [] -> Left "--from-mstg-mod needs NAME=PATH"
+              "--entry-module" -> case rest of
+                (name : more)
+                  | null name ->
+                      Left "--entry-module needs a non-empty MODULE"
+                  | otherwise -> goMods mods name more
+                [] -> Left "--entry-module needs a MODULE"
+              _ -> goMods mods entry rest
 
 readStdin :: IO BS.ByteString
 readStdin = BS.getContents
@@ -283,6 +329,88 @@ emitTargetBytes cfg mm = case cfgTarget cfg of
       then Right img
       else Left "llvm: emitted bitcode lacks BC magic"
   other -> Left ("emit-target needs --target=jvm|llvm, got: " ++ other)
+
+-- | Result rep for scalar integer/word primops whose @JSTG@ result
+-- reps the Ustg bridge omits, mirroring the @lowerPrimop@ dispatch
+-- families in @MstgToLlvmBitcode@. Only the repaired (empty-reps)
+-- case consults this table; unknown, converted, narrow and
+-- floating families return 'Nothing' and keep their empty reps, so
+-- lowering still refuses them fail-closed as before.
+opResultRep :: String -> Maybe Ast.AstRep
+opResultRep name
+  | name `elem` int64Ops = Just (Ast.AstRep "int64")
+  | name `elem` intOps = Just (Ast.AstRep "int")
+  | name `elem` word64Ops = Just (Ast.AstRep "word64")
+  | name `elem` wordOps = Just (Ast.AstRep "word")
+  | otherwise = Nothing
+  where
+    int64Ops =
+      [ "plusInt64#", "subInt64#", "timesInt64#", "quotInt64#"
+      , "remInt64#", "negateInt64#", "andInt64#", "orInt64#"
+      , "xorInt64#", "notInt64#", "uncheckedIShiftL64#"
+      , "uncheckedIShiftRA64#", "uncheckedIShiftRL64#", "eqInt64#"
+      , "neInt64#", "gtInt64#", "geInt64#", "ltInt64#", "leInt64#" ]
+    intOps =
+      [ "+#", "-#", "*#", "quotInt#", "remInt#", "negateInt#"
+      , "and#", "or#", "xor#", "not#", "andI#", "orI#", "xorI#"
+      , "notI#", "uncheckedIShiftL#", "uncheckedIShiftRA#"
+      , "uncheckedIShiftRL#", "eqInt#", "neInt#", "gtInt#"
+      , "geInt#", "ltInt#", "leInt#", "==#", "/=#", "<#", "<=#"
+      , ">#", ">=#" ]
+    word64Ops =
+      [ "and64#", "or64#", "xor64#", "not64#", "andWord64#"
+      , "orWord64#", "xorWord64#", "notWord64#", "eqWord64#"
+      , "neWord64#", "gtWord64#", "geWord64#", "ltWord64#"
+      , "leWord64#", "uncheckedShiftL64#", "uncheckedShiftRL64#" ]
+    wordOps =
+      [ "plusWord#", "minusWord#", "timesWord#", "quotWord#"
+      , "remWord#", "uncheckedShiftL#", "uncheckedShiftRL#"
+      , "eqWord#", "neWord#", "gtWord#", "geWord#", "ltWord#"
+      , "leWord#" ]
+
+-- | Annotate nullary closures that lack 'Ast.closureTypeReps' with
+-- their binder's single rep, and primops that lack result reps
+-- with 'opResultRep'. Real JSTG documents carry both; the Ustg
+-- bridge omits them, so a thunk body infers an empty result list
+-- (refused by thunk lowering) and a primop result is refused for
+-- want of its one rep. For a nullary closure the binder rep is
+-- the value rep by Ustg well-formedness, so the annotation is
+-- exact; fun closures, already-annotated closures and
+-- already-repped primops are untouched.
+annotateThunkReps :: Ast.AstDoc -> Ast.AstDoc
+annotateThunkReps doc =
+  doc { Ast.astItems = map fixItem (Ast.astItems doc) }
+  where
+    fixItem (Ast.AstBindGroup rec binds) =
+      Ast.AstBindGroup rec (map fixBind binds)
+    fixItem item = item
+    fixBind (Ast.AstBind binder rhs) = Ast.AstBind binder (fixRhs binder rhs)
+    fixRhs binder rhs = case rhs of
+      Ast.AstClosure upd ccs free args body treps deadEnd ->
+        let treps' = case (args, treps) of
+              ([], Nothing) -> case Ast.binderReps binder of
+                [rep] -> Just [rep]
+                _other -> Nothing
+              _other -> treps
+        in Ast.AstClosure upd ccs free args (fixExpr body) treps' deadEnd
+      Ast.AstConRhs kind ident args mf -> Ast.AstConRhs kind ident args mf
+    fixExpr expr = case expr of
+      Ast.AstApp _ _ -> expr
+      Ast.AstLit _ -> expr
+      Ast.AstCon _ _ _ -> expr
+      Ast.AstOp (Ast.PrimOp name) args [] mid ->
+        Ast.AstOp (Ast.PrimOp name) args
+          (maybe [] (: []) (opResultRep name)) mid
+      Ast.AstOp _ _ _ _ -> expr
+      Ast.AstCase scr binder altTy alts ->
+        Ast.AstCase (fixExpr scr) binder altTy (map fixAlt alts)
+      Ast.AstLet rec binds body ->
+        Ast.AstLet rec (map fixBind binds) (fixExpr body)
+      Ast.AstLetNoEscape rec binds body ->
+        Ast.AstLetNoEscape rec (map fixBind binds) (fixExpr body)
+      Ast.AstTick tick body -> Ast.AstTick tick (fixExpr body)
+    fixAlt (Ast.AstAlt con binders body) =
+      Ast.AstAlt con binders (fixExpr body)
 
 bytesToString :: BS.ByteString -> String
 bytesToString = map (toEnum . fromEnum) . BS.unpack
@@ -421,16 +549,99 @@ runCfg cfg = do
                Left errs -> failEth
                  ("opt-mstg lint failed: " ++ unlines (map show errs))
                Right mm2 -> BS.putStr (freezeMstg (cfgOutFmt cfg) mm2)
-    "emit-target" -> case thawMstgPipe raw of
-      Left e -> failEth e
-      Right mm -> case emitTargetBytes cfg mm of
+    -- See Note [Multi-module pipe emit]: with '--from-mstg-mod'
+    -- members the LLVM leg lowers one whole-program document
+    -- (every member's items concatenated under the entry module);
+    -- without members the single-stdin-stream path is unchanged.
+    "emit-target" -> case cfgMstgMods cfg of
+      [] -> case thawMstgPipe raw of
         Left e -> failEth e
-        Right bytes -> BS.putStr bytes
+        Right mm -> case emitTargetBytes cfg mm of
+          Left e -> failEth e
+          Right bytes -> BS.putStr bytes
+      mods
+        | cfgTarget cfg /= "llvm" -> failEth
+            "emit-target: --from-mstg-mod multi-module emit needs --target=llvm"
+        | otherwise -> emitMultiMods mods raw
     other -> hPutStrLn stderr ("ghc-ir-pipe: unknown phase " ++ other)
       >> exitFailure
   where
     failEth :: String -> IO a
     failEth e = hPutStrLn stderr ("ghc-ir-pipe: " ++ e) >> exitFailure
+    -- See Note [Multi-module pipe emit]: thaw every member (at most
+    -- one stdin member), bridge to JSTG docs, union the other
+    -- members' interfaces/signatures exactly as the standalone
+    -- driver does, concatenate all items under the entry document,
+    -- and lower the whole program once -- one nursery, one GOT
+    -- table set, helpers and string tables minted once.
+    emitMultiMods :: [(String, String)] -> BS.ByteString -> IO ()
+    emitMultiMods mods raw = do
+      let names = map fst mods
+          stdinNames = [n | (n, p) <- mods, p == "-"]
+      case [n | n <- names, length (filter (== n) names) > 1] of
+        (dup : _) -> failEth ("emit-target: duplicate --from-mstg-mod module: " ++ dup)
+        [] -> pure ()
+      case stdinNames of
+        (_ : _ : _) -> failEth
+          "emit-target: at most one --from-mstg-mod member may read stdin (NAME=-)"
+        _ -> pure ()
+      if null stdinNames && not (BS.null raw)
+        then failEth
+          "emit-target: stdin bytes present but no --from-mstg-mod NAME=- member"
+        else pure ()
+      entryName <- case cfgEntryModule cfg of
+        "" -> case stdinNames of
+          [n] -> pure n
+          _ -> failEth
+            "emit-target: --entry-module MOD is required (no stdin member to infer it from)"
+        given -> pure given
+      if entryName `elem` names
+        then pure ()
+        else failEth ("emit-target: entry module not among members: " ++ entryName)
+      members <- mapM readMember mods
+      docs0 <- either failEth pure (mapM thawAndBridge members)
+      target <- either failEth pure (resolveTargetLayout Nothing)
+      entryDoc <- either failEth pure
+        (case [d | (n, d) <- zip names docs0, n == entryName] of
+          (d : _) -> Right d
+          [] -> Left ("emit-target: entry module not among members: " ++ entryName))
+      -- Interfaces/signatures are collected on the COMBINED doc:
+      -- per-member collection cannot infer an entry binder whose
+      -- body applies a cross-module callee defined in another
+      -- member (the fixpoint needs both binds in one document).
+      let combined0 = entryDoc
+            { Ast.astItems = concatMap Ast.astItems docs0
+            , Ast.astConstructors = concatMap Ast.astConstructors docs0
+            , Ast.astTycons = concatMap Ast.astTycons docs0
+            , Ast.astExternals = concatMap Ast.astExternals docs0
+            }
+      combined <- case stripDeadMetadataBinds [annotateThunkReps combined0] of
+        [d] -> pure d
+        _ -> failEth "emit-target: combined document vanished in metadata strip"
+      iface <- either failEth pure (docInterfaceProtosFor target combined)
+      sigmap <- either failEth pure (docSigMapFor target combined)
+      unionAll <- either failEth pure
+        (unionAgreeing "interface prototype" [iface])
+      unionSig <- either failEth pure (unionAgreeing "signature" [sigmap])
+      modul <- either failEth pure
+        (lowerDocWithLayoutTarget InfoFatSlot (Just (cfgEntry cfg))
+          target unionAll unionSig combined)
+      let img = encodeModule modul
+      if BS.unpack (BS.take 4 img) == [0x42, 0x43, 0xC0, 0xDE]
+        then BS.putStr img
+        else failEth "llvm: emitted bitcode lacks BC magic"
+      where
+        readMember (name, path)
+          | path == "-" = pure (name, raw)
+          | otherwise = (name,) <$> BS.readFile path `catch`
+              (\(e :: IOException) -> failEth
+                ("emit-target: cannot read member " ++ name ++ " (" ++ path
+                  ++ "): " ++ show e))
+        thawAndBridge (name, bytes) = case thawMstgPipe bytes of
+          Left e -> Left ("emit-target: member " ++ name ++ ": " ++ e)
+          Right mm -> case toJstgDoc mm of
+            Left e -> Left ("emit-target: member " ++ name ++ ": bridge: " ++ e)
+            Right doc -> Right doc
     applyOpts :: [IrToDo ir] -> ir -> ir
     applyOpts todos m = case installToDos (cfgOpts cfg) todos of
       Right passes -> runToDos passes m
@@ -472,4 +683,29 @@ thaw, optional 'MstgLint.lintModule', normalized @--dump-mstg@ on
 stderr, and format conversion on stdout. Corrupt streams refuse
 with empty stdout; @--lower-next@/@--opt@ refuse fail-closed
 because MSTG lowering lives in the LLVM driver, not here.
+-}
+
+{-
+Note [Multi-module pipe emit]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+With repeated '--from-mstg-mod NAME=PATH' (PATH '-' reads the one
+stdin stream, at most one such member) '--phase=emit-target
+--target=llvm' lowers a whole program: every member is thawed
+('thawMstgPipe') and bridged ('toJstgDoc'); the members'
+items/constructors/tycons/externals concatenate under the entry
+module's document ('--entry-module', or the stdin member when
+absent), dead metadata binds are stripped from the combined
+document, and its interface prototypes and signatures are
+collected on the combined document (unioned via 'unionAgreeing'
+as in the standalone driver). Lowering runs once via
+'lowerDocWithLayoutTarget' with the
+'--entry' binder as the main override. One whole-program lowering
+mints the nursery, GOT tables, runtime helpers and string tables
+exactly once, so cross-module calls resolve in-module (identities
+carry their GHC uniques across members) with no LlvmModule merging.
+The standalone driver remains the sealed multi-.bc path; the pipe
+form refuses '--target=jvm' multi-module emit fail-closed (JVM
+multi-module linking lives in the in-process driver, not here).
+Duplicate member names, two stdin members, stdin bytes without a
+'-' member, and a missing entry module all refuse before lowering.
 -}
