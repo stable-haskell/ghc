@@ -1207,19 +1207,31 @@ public final class SourceDriver {
    * the whole token instead of the bad part. Only dash-led tokens
    * whose every whitespace-separated part is dash-led expand; a value
    * or source spelling containing spaces is never split.
+   *
+   * <p>W275-s4d: the all-dash-led rule never expanded the defining
+   * {@code th/} pair {@code -XTemplateHaskell -package
+   * template-haskell} (the value part is not dash-led), a joined
+   * {@code +RTS ... -RTS} bracket carrying values, or a joined token
+   * ending in a bare value flag: each rode whole to the frontend as
+   * one bogus argv token (or died as a bogus source operand), so
+   * {@code th/} and {@code annotations/} {@code should_fail}
+   * diagnostics never propagated. Expansion is now value-aware: a
+   * token expands only when a left-to-right walk mirroring the
+   * parser's own consumption (value flags and bare {@code -opt*}
+   * prefixes consume the next part literally, an {@code +RTS}
+   * bracket consumes through its terminator) classifies every part;
+   * any stray non-dash-led part keeps the whole token whole, and a
+   * source spelling containing spaces is never split.
    */
   private static String[] expandJoinedFlagTokens(String[] argv) {
     java.util.List<String> out = new java.util.ArrayList<>(argv.length);
     for (String arg : argv) {
-      boolean joined = arg.length() > 1 && arg.charAt(0) == '-'
+      boolean joined = arg.length() > 1
+          && (arg.charAt(0) == '-' || arg.startsWith("+RTS"))
           && (arg.indexOf(' ') >= 0 || arg.indexOf('\t') >= 0);
       if (joined) {
         String[] parts = arg.trim().split("\\s+");
-        boolean allDashLed = parts.length > 1;
-        for (String part : parts) {
-          allDashLed &= part.length() > 1 && part.charAt(0) == '-';
-        }
-        if (allDashLed) {
+        if (parts.length > 1 && joinedPartsClassify(parts)) {
           out.addAll(java.util.List.of(parts));
           continue;
         }
@@ -1227,6 +1239,60 @@ public final class SourceDriver {
       out.add(arg);
     }
     return out.toArray(new String[0]);
+  }
+
+  /**
+   * True when every part of one joined token is classified by the
+   * same consumption walk the parser below applies (see the
+   * {@code expandJoinedFlagTokens} note): value-taking parts consume
+   * the next part literally (a trailing value flag classifies too;
+   * the parser owns its missing-argument refusal), an {@code +RTS}
+   * bracket consumes through {@code -RTS}/{@code --RTS}/{@code --}
+   * or end of token, and any other part must be dash-led. The first
+   * part must itself be dash-led or open an {@code +RTS} bracket.
+   */
+  private static boolean joinedPartsClassify(String[] parts) {
+    if (!(isDashLed(parts[0]) || parts[0].equals("+RTS"))) {
+      return false;
+    }
+    boolean inBracket = false;
+    for (int k = 0; k < parts.length; k++) {
+      String part = parts[k];
+      if (inBracket) {
+        if (part.equals("-RTS") || part.equals("--RTS") || part.equals("--")) {
+          inBracket = false;
+        }
+        continue;
+      }
+      if (part.equals("+RTS")) {
+        inBracket = true;
+        continue;
+      }
+      if (consumesJoinedValue(part)) {
+        k++;
+        continue;
+      }
+      if (!isDashLed(part)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Dash-led part shape shared by the joined-token walk (len &gt; 1). */
+  private static boolean isDashLed(String token) {
+    return token.length() > 1 && token.charAt(0) == '-';
+  }
+
+  /**
+   * True when {@code token} consumes the next argv part literally
+   * under the parser's own lanes: an exact value flag, a bare
+   * {@code -opt*} prefix, {@code -o}, or bare {@code -H}.
+   */
+  private static boolean consumesJoinedValue(String token) {
+    return FRONTEND_VALUE_FLAGS.contains(token)
+        || FRONTEND_OPT_BARE_PREFIXES.contains(token)
+        || token.equals("-o") || token.equals("-H");
   }
 
   private static int runRequest(String[] argv) {
