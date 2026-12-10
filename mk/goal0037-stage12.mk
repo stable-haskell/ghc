@@ -59,9 +59,9 @@ REAL_PKGS = exe:ghcd exe:ghc lib:ghc-jvm-umbrella lib:pkg-cas lib:cas-ghc-lib
 
 .DEFAULT_GOAL := all
 
-.PHONY: all stage1 stage2 self-check clean check-tools prepare-src multi-module-check stage12-pkg-check stage1-multilib-check
+.PHONY: all stage1 stage2 self-check clean check-tools prepare-src multi-module-check stage12-pkg-check stage1-multilib-check target-dispatch-check
 
-all: stage1 stage2 ## Build both stages (default).
+all: stage1 stage2 target-dispatch-check ## Build both stages (default).
 
 check-tools: ## Fail closed when the Haskell toolchain is missing.
 	@command -v "$(GHC)" >/dev/null 2>&1 || { echo "goal0037: no GHC found (set GHC= or PINNED_GHC=)" >&2; exit 1; }
@@ -157,6 +157,28 @@ stage12-pkg-check: stage2 ## Stage1->stage2 self-host: both exe:ghc compile a re
 	@test ! -e "$(BUILD)/multi-module-pkg/bogus.jar" || { echo "goal0037: bogus target left artifact" >&2; exit 1; }
 	@cd "$(BUILD)/multi-module-pkg" && "$(STAGE2_GHC_BIN)" --target=jvm -o bogus.jar NoImp.hs 2>/dev/null && { echo "goal0037: missing import accepted" >&2; exit 1; } || true
 	@test ! -e "$(BUILD)/multi-module-pkg/bogus.jar" || { echo "goal0037: missing import left artifact" >&2; exit 1; }
+
+# W275-s5a: ONE exe:ghc, every --target door, in-process only (the
+# poisoned PATH below proves no ghc/javac subprocess is shelled out to;
+# java appears solely to run the emitted jar). Aliases canonicalise in
+# GHC.Driver.Daemon and resolve to the host native target for ncg.
+target-dispatch-check: stage1 ## Smoke --target={jvm,llvm,clr,wasmgc,ncg} + aliases from stage1 exe:ghc.
+	@command -v java >/dev/null 2>&1 || { echo "goal0037: no java found for target-dispatch-check" >&2; exit 1; }
+	@mkdir -p "$(BUILD)/target-dispatch/poison-empty"
+	@printf 'module Hello where\nentry = 42\n' > "$(BUILD)/target-dispatch/Hello.hs"
+	@cd "$(BUILD)/target-dispatch" && PATH="$(BUILD)/target-dispatch/poison-empty" "$(STAGE1_GHC_BIN)" --target=jvm -o app.jar Hello.hs
+	@java -jar "$(BUILD)/target-dispatch/app.jar" > "$(BUILD)/target-dispatch/run.out" 2>/dev/null || { echo "goal0037: target-dispatch jar failed to run" >&2; exit 1; }
+	@grep -qx 42 "$(BUILD)/target-dispatch/run.out" || { echo "goal0037: target-dispatch jar output != 42" >&2; exit 1; }
+	@cd "$(BUILD)/target-dispatch" && PATH="$(BUILD)/target-dispatch/poison-empty" "$(STAGE1_GHC_BIN)" --target=llvm -o app.bc Hello.hs && head -c 2 app.bc | grep -q BC || { echo "goal0037: llvm artifact lacks BC magic" >&2; exit 1; }
+	@cd "$(BUILD)/target-dispatch" && PATH="$(BUILD)/target-dispatch/poison-empty" "$(STAGE1_GHC_BIN)" --target=clr -o app.dll Hello.hs && head -c 2 app.dll | grep -q MZ || { echo "goal0037: clr artifact lacks MZ magic" >&2; exit 1; }
+	@cd "$(BUILD)/target-dispatch" && PATH="$(BUILD)/target-dispatch/poison-empty" "$(STAGE1_GHC_BIN)" --target=wasmgc -o app.wasm Hello.hs && head -c 4 app.wasm | grep -q asm || { echo "goal0037: wasmgc artifact lacks wasm magic" >&2; exit 1; }
+	@cd "$(BUILD)/target-dispatch" && PATH="$(BUILD)/target-dispatch/poison-empty" "$(STAGE1_GHC_BIN)" --target=ncg -o app-native Hello.hs && { head -c 4 app-native | od -An -tx1 | tr -d ' \n' | grep -qi cffaedfe || head -c 4 app-native | od -An -tx1 | tr -d ' \n' | grep -qi 7f454c46; } || { echo "goal0037: ncg artifact lacks native magic" >&2; exit 1; }
+	@cd "$(BUILD)/target-dispatch" && PATH="$(BUILD)/target-dispatch/poison-empty" "$(STAGE1_GHC_BIN)" --target=wasm -o alias.wasm Hello.hs && cmp app.wasm alias.wasm || { echo "goal0037: wasm alias differs from wasmgc" >&2; exit 1; }
+	@cd "$(BUILD)/target-dispatch" && PATH="$(BUILD)/target-dispatch/poison-empty" "$(STAGE1_GHC_BIN)" --backend=jvm -o alias.jar Hello.hs && cmp app.jar alias.jar || { echo "goal0037: --backend=jvm door differs from --target=jvm" >&2; exit 1; }
+	@cd "$(BUILD)/target-dispatch" && PATH="$(BUILD)/target-dispatch/poison-empty" "$(STAGE1_GHC_BIN)" --make --target=ncg -o make-native Hello.hs && cmp app-native make-native || { echo "goal0037: --make ncg differs from --target=ncg" >&2; exit 1; }
+	@rm -f "$(BUILD)/target-dispatch/bogus.bin"
+	@cd "$(BUILD)/target-dispatch" && PATH="$(BUILD)/target-dispatch/poison-empty" "$(STAGE1_GHC_BIN)" --target=bogus -o bogus.bin Hello.hs 2>/dev/null && { echo "goal0037: bogus target accepted (dispatch)" >&2; exit 1; } || true
+	@test ! -e "$(BUILD)/target-dispatch/bogus.bin" || { echo "goal0037: bogus target left artifact (dispatch)" >&2; exit 1; }
 
 self-check: stage2 ## Run the stage-2 resident acceptance probes.
 	@"$(STAGE2_BIN)" --health

@@ -15,6 +15,8 @@ module GHC.Driver.Daemon
   , DaemonMode (..)
   , classifyDaemonArgs
   , seedsOf
+  , backendNames
+  , canonicalBackend
   ) where
 
 import Data.Char (isControl)
@@ -89,6 +91,48 @@ daemonUsage = "usage: ghcd (--lsp | --dap | --mcp [--seed FILE]... | --version |
 -- | MCP protocol version spoken by @--mcp@ @initialize@.
 mcpProtocolVersion :: String
 mcpProtocolVersion = "2025-06-18"
+
+-- Note [W275 unified target dispatch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The canonical backend vocabulary lives here, once, so every door of
+-- the unified @exe:ghc@ agrees: the @--backend@\/@--target@ registry
+-- probe, resident-mode trailing qualifiers, the @--target=@ compile
+-- door, @--make@, and the @--to-target=@ pipe stage all canonicalise
+-- through 'canonicalBackend' before any pipeline runs. Before w275
+-- the probe table lived in the entrypoint and the compile doors used
+-- the pipeline's narrower spelling table, so spellings the probe
+-- accepted (@ncg@, @wasm@, @jvm25@, @llvm-phaseB@, the triples) were
+-- refused at compile time -- and @ncg@, first-class in @--info@,
+-- could not compile at all. 'backendNames' is the canonical registry
+-- order; the entrypoint maps @ncg@ onto the host native target (see
+-- Note [W275 unified target dispatch] in GhcdMain).
+-- See Note [Unified CLI dispatch].
+
+-- | Canonical backend names in registry order.
+backendNames :: [String]
+backendNames = ["ncg", "llvm", "jvm", "clr", "wasmgc"]
+
+-- | Canonical backend name for a spelling/alias, 'Nothing' if unknown.
+-- See Note [W275 unified target dispatch].
+canonicalBackend :: String -> Maybe String
+canonicalBackend s = case s of
+  "ncg" -> Just "ncg"
+  "llvm" -> Just "llvm"
+  "llvm-bc" -> Just "llvm"
+  "llvm-phaseB" -> Just "llvm"
+  "jvm" -> Just "jvm"
+  "jvm-jar" -> Just "jvm"
+  "jvm25" -> Just "jvm"
+  "jvm-unknown-java25" -> Just "jvm"
+  "clr" -> Just "clr"
+  "cil-dll" -> Just "clr"
+  "clr10" -> Just "clr"
+  "clr-unknown-clr10" -> Just "clr"
+  "wasmgc" -> Just "wasmgc"
+  "wasm-gc" -> Just "wasmgc"
+  "wasm" -> Just "wasmgc"
+  "wasm32-unknown-wasmgc" -> Just "wasmgc"
+  _other -> Nothing
 
 -- | Classified daemon invocation. 'DaemonMcp' carries the ordered
 -- seed files; every other mode carries no operands.

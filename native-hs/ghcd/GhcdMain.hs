@@ -74,6 +74,8 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
 import GHC.Version (cProjectVersion)
 import GHC.Driver.Daemon
   ( DaemonMode (..)
+  , backendNames
+  , canonicalBackend
   , classifyDaemonArgs
   , daemonUsage
   , ghcdHealth
@@ -369,7 +371,7 @@ unifiedUsageLines =
 infoLines :: [String]
 infoLines =
   [ ghcdVersion
-  , "backends: ncg llvm jvm clr wasmgc"
+  , "backends: " ++ intercalate " " backendNames
   , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --from-mstg --to-target --make -c -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
   , "os: " ++ SI.os
   , "arch: " ++ SI.arch
@@ -459,26 +461,52 @@ backendRegistry =
 backendLine :: (String, String, String) -> String
 backendLine (name, triple, kind) = name ++ "  " ++ triple ++ "  " ++ kind
 
--- | Canonical backend name for a spelling/alias, 'Nothing' if unknown.
-canonicalBackend :: String -> Maybe String
-canonicalBackend s = case s of
-  "ncg" -> Just "ncg"
-  "llvm" -> Just "llvm"
-  "llvm-bc" -> Just "llvm"
-  "llvm-phaseB" -> Just "llvm"
-  "jvm" -> Just "jvm"
-  "jvm-jar" -> Just "jvm"
-  "jvm25" -> Just "jvm"
-  "jvm-unknown-java25" -> Just "jvm"
-  "clr" -> Just "clr"
-  "cil-dll" -> Just "clr"
-  "clr10" -> Just "clr"
-  "clr-unknown-clr10" -> Just "clr"
-  "wasmgc" -> Just "wasmgc"
-  "wasm-gc" -> Just "wasmgc"
-  "wasm" -> Just "wasmgc"
-  "wasm32-unknown-wasmgc" -> Just "wasmgc"
-  _other -> Nothing
+-- Note [W275 unified target dispatch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- One dispatch for every compile door of @exe:ghc@: 'resolveCompileTarget'
+-- (@--target=@\/@--backend=@ compile, @--make@) and 'resolvePipeTarget'
+-- (@--to-target=@ pipe stage) first canonicalise through
+-- 'canonicalBackend' (the shared 'GHC.Driver.Daemon' vocabulary, so the
+-- registry probe, the compile doors and the resident qualifier accept
+-- exactly the same spellings), then hand the canonical alias to the
+-- in-process pipeline ('parseTargets'\/'parsePipeTarget'). @ncg@ has no
+-- pipeline spelling of its own: it resolves to 'hostNativeTargetName',
+-- the host's native 'MultiTarget'. Spellings the daemon does not know
+-- fall through to the pipeline table verbatim, so concrete target
+-- names (@arm64-macho@, @x86_64-elf@, ...) keep working and unknown
+-- names still refuse fail-closed. No external compiler is invoked.
+-- See Note [W275 unified target dispatch] in 'GHC.Driver.Daemon' and
+-- See Note [Unified multi-target / pipe dispatch].
+
+-- | Pipeline spelling of the host native target for @ncg@: darwin
+-- aarch64 Mach-O, linux aarch64\/x86_64 ELF. Any other host falls back
+-- to @x86_64-elf@ (no x86_64 Mach-O 'MultiTarget' exists; the artifact
+-- is a cross target, still structurally verified before emission).
+hostNativeTargetName :: String
+hostNativeTargetName = case (SI.os, SI.arch) of
+  ("darwin", "aarch64") -> "arm64-macho"
+  ("linux", "aarch64") -> "arm64-elf"
+  _other -> "x86_64-elf"
+
+-- | Resolve a compile-door target spelling to pipeline targets.
+-- See Note [W275 unified target dispatch].
+resolveCompileTarget :: String -> Either String [MultiTarget]
+resolveCompileTarget "all" = parseTargets "all"
+resolveCompileTarget name = case canonicalBackend name of
+  Just "ncg" -> parseTargets hostNativeTargetName
+  Just canon -> parseTargets canon
+  Nothing -> parseTargets name
+
+-- | Resolve a @--to-target=@ spelling to exactly one pipeline target.
+-- See Note [W275 unified target dispatch].
+resolvePipeTarget :: String -> Either String MultiTarget
+resolvePipeTarget name = case canonicalBackend name of
+  Just "ncg" -> case parseTargets hostNativeTargetName of
+    Right [t] -> Right t
+    Right _targets -> Left "--to-target=ncg refused: host native spelling is not one target"
+    Left err -> Left err
+  Just canon -> parsePipeTarget canon
+  Nothing -> parsePipeTarget name
 
 -- | (flag, value) of a @--backend=B@ / @--target=B@ token, if that is
 -- the shape. The flag is preserved so refusals name the spelling used.
@@ -614,8 +642,10 @@ isStagePipeArgs args = case dropPkgTokens args of
 targetArgRest :: [String] -> Maybe (String, [String])
 targetArgRest args = case dropPkgTokens args of
     ("--target" : t : rest) -> Just (t, rest)
+    ("--backend" : t : rest) -> Just (t, rest)
     (a : rest)
       | "--target=" `isPrefixOf` a -> Just (drop (length "--target=") a, rest)
+      | "--backend=" `isPrefixOf` a -> Just (drop (length "--backend=") a, rest)
     _other -> Nothing
 
 inputSuffixes :: [String]
@@ -1138,7 +1168,7 @@ targetCompileMain args = do
   (cfg0, inputs) <- eitherOrRefuse (parseCompileOpts rest)
   let cfg = withPkgCfg pref cfg0
   _ <- validatePkgCfg (pkgCfgOfCfg cfg) >>= eitherOrRefuse
-  targets <- eitherOrRefuse (parseTargets tname)
+  targets <- eitherOrRefuse (resolveCompileTarget tname)
   prof <- case targets of
     (t : _t) -> pure (targetProfile t)
     [] -> refuseBackend "--target: no targets selected" >> exitFailure
@@ -1489,7 +1519,7 @@ makeMain args = do
     [] -> pure ()
   targets <- eitherOrRefuse $ case mkTarget mcfg of
     Nothing -> Right [TargetJvmJar]
-    Just t -> parseTargets t
+    Just t -> resolveCompileTarget t
   let searchDirs = dedupDirs (mkDirsRev mcfg ++ map takeDirectory inputs ++ ["."])
   discovered <- discoverMakeGraph searchDirs inputs
   (topo, byName) <- eitherOrRefuse discovered
@@ -1597,7 +1627,7 @@ stagePipeMain args = do
   (spo, paths) <- eitherOrRefuse (parseStagePipeArgs rest)
   pipeTarget <- case spoToTarget spo of
     Nothing -> pure Nothing
-    Just tname -> Just <$> eitherOrRefuse (parsePipeTarget tname)
+    Just tname -> Just <$> eitherOrRefuse (resolvePipeTarget tname)
   let prof = targetProfile (case pipeTarget of
         Just t -> t
         Nothing -> TargetJvmJar)
