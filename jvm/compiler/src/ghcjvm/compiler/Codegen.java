@@ -713,6 +713,24 @@ final class Codegen {
       MethodTypeDesc.of(CD_String, CD_String);
   static final MethodTypeDesc MT_DIRECTORY_WRITE_REALPATH =
       MethodTypeDesc.of(CD_ADDR, CD_ADDR, CD_String);
+  /** W275-s1b: {@code DirectoryAndProcessOps} process legs ({@code (long) -> int}). */
+  static final MethodTypeDesc MT_PROCESS_OP = MethodTypeDesc.of(CD_int, CD_long);
+  /** W275-s1b: {@code Addr.writeInt32OffAt(long, long)} for process out-pointers. */
+  static final MethodTypeDesc MT_ADDR_WRITE_INT32_OFF_AT =
+      MethodTypeDesc.of(CD_void, CD_long, CD_long);
+  /** W275-s1b: {@code Addr.writeInt8Off(long, byte)} for ASCII buffer writes. */
+  static final MethodTypeDesc MT_ADDR_WRITE_INT8_OFF =
+      MethodTypeDesc.of(CD_void, CD_long, CD_byte);
+  /** W275-s1b: {@code Addr.plus(long)} for ASCII end-pointer results. */
+  static final MethodTypeDesc MT_ADDR_PLUS = MethodTypeDesc.of(CD_ADDR, CD_long);
+  /** W275-s1b: {@code Long.toString/toUnsignedString/toHexString(long)}. */
+  static final MethodTypeDesc MT_LONG_TO_STRING = MethodTypeDesc.of(CD_String, CD_long);
+  /** W275-s1b: {@code String.length()}. */
+  static final MethodTypeDesc MT_STRING_LENGTH = MethodTypeDesc.of(CD_int);
+  /** W275-s1b: {@code String.charAt(int)}. */
+  static final MethodTypeDesc MT_STRING_CHAR_AT = MethodTypeDesc.of(CD_char, CD_int);
+  /** W275-s1b: {@code ByteArrayOps} contents legs ({@code (Object) -> Addr}). */
+  static final MethodTypeDesc MT_BYTEARRAY_CONTENTS = MethodTypeDesc.of(CD_ADDR, CD_Object);
   static final MethodTypeDesc MT_CSTRINGOPS_DECODE =
       MethodTypeDesc.of(CD_String, CD_ADDR);
   static final ClassDesc CD_BYTEARRAY = ClassDesc.of("ghcjvm.rts.ByteArray");
@@ -29534,6 +29552,12 @@ final class Codegen {
       emitSetenvForeign(op, k, m);
     } else if (Admission.UNSETENV_LABEL.equals(label)) {
       emitUnsetenvForeign(op, k, m);
+    } else if (Admission.isProcessLabel(label)) {
+      // W275-s1b: System.Process rows onto DirectoryAndProcessOps legs.
+      emitProcessForeign(op, k, m);
+    } else if (Admission.isAsciiLabel(label)) {
+      // W275-s1b: ByteString ASCII rows onto inline Long/Addr writes.
+      emitAsciiForeign(op, k, m);
     } else if (Admission.isLibmLabel(label)) {
       emitLibmForeign(op, k, m);
     } else if (Admission.STRLEN_LABEL.equals(label)) {
@@ -32478,20 +32502,310 @@ final class Codegen {
     Val src = argVal(op.args().get(1), m);
     Val len = argVal(op.args().get(2), m);
     Arg token = op.args().get(3);
-    if (!dst.ref() || !src.ref() || len.ref() || !zeroWidthArg(token, m)) {
+    // W275-s1b: Data.Array.Base bases arrive UNLIFTED (MutableByteArray# /
+    // ByteArray# carriers); convert each unlifted base through its
+    // ByteArrayOps contents leg (mutable for the destination, immutable
+    // for the source) and keep Addr bases on the checked cast.
+    Rep dstRep = userFfiArgRep(op.args().get(0), m);
+    Rep srcRep = userFfiArgRep(op.args().get(1), m);
+    boolean dstLane = Rep.ADDR.equals(dstRep) || Rep.UNLIFTED.equals(dstRep);
+    boolean srcLane = Rep.ADDR.equals(srcRep) || Rep.UNLIFTED.equals(srcRep);
+    if (!dst.ref() || !src.ref() || len.ref() || !zeroWidthArg(token, m)
+        || !dstLane || !srcLane) {
       throw new Failure(label + " argument lanes");
     }
-    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 128);
     CodeBuilder cb = m.cb;
-    load(dst, cb);
-    cb.checkcast(CD_ADDR);
-    load(src, cb);
-    cb.checkcast(CD_ADDR);
+    loadMemcpyBase(dst, Rep.UNLIFTED.equals(dstRep), true, cb);
+    loadMemcpyBase(src, Rep.UNLIFTED.equals(srcRep), false, cb);
     load(len, cb);
     cb.invokestatic(CD_MEMMOVEOPS, "move", MT_MEMMOVEOPS_MOVE);
     Local out = m.alloc(true);
     cb.astore(out.slot());
     deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /** W275-s1b memcpy base load: Addr cast, or ByteArrayOps contents leg. */
+  private void loadMemcpyBase(Val v, boolean unlifted, boolean dst, CodeBuilder cb) {
+    load(v, cb);
+    if (unlifted) {
+      cb.invokestatic(CD_BA_OPS, dst ? "mutableByteArrayContents" : "byteArrayContents",
+          MT_BYTEARRAY_CONTENTS);
+    } else {
+      cb.checkcast(CD_ADDR);
+    }
+  }
+
+  /**
+   * W275-s1b System.Process rows: {@code getProcessExitCode},
+   * {@code waitForProcess}, and {@code terminateProcess} onto the
+   * synchronous {@code DirectoryAndProcessOps} legs (poll / blocking
+   * cached wait / destroy). The Int32 handle lane rides the long lane.
+   * Out-pointer shapes map the leg result onto the native protocol:
+   * still running ({@code -2} from the poll leg) returns {@code 0},
+   * unknown/error ({@code -1}) returns {@code -1} for the caller's
+   * errno path, and an exited child writes its code through the
+   * pointer and returns {@code 1}. The two-arg wait shape and
+   * {@code terminateProcess} return the leg result directly.
+   */
+  private void emitProcessForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.isProcessLabel(label)
+        || !"ccall".equals(op.op().conv())
+        || !("unsafe".equals(op.op().safety()) || "safe".equals(op.op().safety()))
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() < 2
+        || op.args().size() > 3
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    Val handle = argVal(op.args().get(0), m);
+    if (handle.ref()) {
+      throw new Failure(label + " argument lanes");
+    }
+    boolean terminate = Admission.PROCESS_TERMINATE_LABEL.equals(label);
+    boolean getExit = Admission.PROCESS_GET_EXIT_LABEL.equals(label);
+    boolean outPointer = op.args().size() == 3;
+    if (outPointer) {
+      Val outPtr = argVal(op.args().get(1), m);
+      if (!outPtr.ref() || !zeroWidthArg(op.args().get(2), m)) {
+        throw new Failure(label + " argument lanes");
+      }
+    } else if (!zeroWidthArg(op.args().get(1), m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 192);
+    CodeBuilder cb = m.cb;
+    Local rc = m.alloc(false);
+    load(handle, cb);
+    cb.invokestatic(CD_DIRECTORYANDPROCESSOPS,
+        terminate ? "terminateProcess" : getExit ? "getProcessExitCode" : "waitForProcess",
+        MT_PROCESS_OP);
+    cb.istore(rc.slot());
+    Local out = m.alloc(false);
+    if (!outPointer) {
+      cb.iload(rc.slot());
+    } else {
+      Val outPtr = argVal(op.args().get(1), m);
+      Label exited = cb.newLabel();
+      Label ready = cb.newLabel();
+      cb.iload(rc.slot());
+      cb.iconst_0();
+      cb.if_icmpge(exited);
+      if (getExit) {
+        Label notRunning = cb.newLabel();
+        cb.iload(rc.slot());
+        cb.iconst_m1();
+        cb.iconst_1();
+        cb.isub();
+        cb.if_icmpne(notRunning);
+        cb.iconst_0();
+        cb.goto_(ready);
+        cb.labelBinding(notRunning);
+      }
+      cb.iconst_m1();
+      cb.goto_(ready);
+      cb.labelBinding(exited);
+      load(outPtr, cb);
+      cb.checkcast(CD_ADDR);
+      cb.lconst_0();
+      cb.iload(rc.slot());
+      cb.i2l();
+      cb.invokevirtual(CD_ADDR, "writeInt32OffAt", MT_ADDR_WRITE_INT32_OFF_AT);
+      cb.iconst_1();
+      cb.labelBinding(ready);
+    }
+    cb.i2l();
+    cb.lstore(out.slot());
+    deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /**
+   * W275-s1b ByteString ASCII rows: inline decimal/hex buffer writers.
+   * The value lane is normalized (Int32 sign-extended, Word32 masked),
+   * converted with {@code java.lang.Long} ({@code toString} /
+   * {@code toUnsignedString} / {@code toHexString}), and copied byte by
+   * byte through {@code Addr.writeInt8Off}; pointer-returning rows
+   * answer {@code buf.plus(len)}. The padded18 row writes the sign
+   * (when negative), zero-padding to total width 18, then the digits,
+   * and returns no result.
+   */
+  private void emitAsciiForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    boolean padded = Admission.ASCII_LL_INT_DEC_PADDED18_LABEL.equals(label);
+    if (!Admission.isAsciiLabel(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 3
+        || (padded ? !op.resultReps().isEmpty()
+            : !List.of(Rep.ADDR).equals(op.resultReps()))) {
+      throw refuseForeignReached(label);
+    }
+    Val val = argVal(op.args().get(0), m);
+    Val buf = argVal(op.args().get(1), m);
+    Arg token = op.args().get(2);
+    if (val.ref() || !buf.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 320);
+    CodeBuilder cb = m.cb;
+    Local bufLocal = m.alloc(true);
+    Local strLocal = m.alloc(true);
+    Local lenLocal = m.alloc(false);
+    Local iLocal = m.alloc(false);
+    load(buf, cb);
+    cb.checkcast(CD_ADDR);
+    cb.astore(bufLocal.slot());
+    load(val, cb);
+    if (Admission.ASCII_INT_DEC_LABEL.equals(label)) {
+      cb.l2i();
+      cb.i2l();
+    } else if (Admission.ASCII_UINT_DEC_LABEL.equals(label)
+        || Admission.ASCII_UINT_HEX_LABEL.equals(label)) {
+      cb.l2i();
+      cb.i2l();
+      cb.ldc(0xFFFFFFFFL);
+      cb.land();
+    }
+    String conv = Admission.ASCII_UINT_HEX_LABEL.equals(label)
+            || Admission.ASCII_LL_UINT_HEX_LABEL.equals(label) ? "toHexString"
+        : Admission.ASCII_UINT_DEC_LABEL.equals(label)
+            || Admission.ASCII_LL_UINT_DEC_LABEL.equals(label) ? "toUnsignedString"
+            : "toString";
+    cb.invokestatic(CD_J_LONG, conv, MT_LONG_TO_STRING);
+    cb.astore(strLocal.slot());
+    cb.aload(strLocal.slot());
+    cb.invokevirtual(CD_String, "length", MT_STRING_LENGTH);
+    cb.i2l();
+    cb.lstore(lenLocal.slot());
+    if (!padded) {
+      cb.lconst_0();
+      cb.lstore(iLocal.slot());
+      Label head = cb.newLabel();
+      Label done = cb.newLabel();
+      cb.labelBinding(head);
+      cb.lload(iLocal.slot());
+      cb.lload(lenLocal.slot());
+      cb.lcmp();
+      cb.ifge(done);
+      emitAsciiWriteByte(cb, bufLocal, iLocal, strLocal, iLocal);
+      cb.lload(iLocal.slot());
+      cb.ldc(1L);
+      cb.ladd();
+      cb.lstore(iLocal.slot());
+      cb.goto_(head);
+      cb.labelBinding(done);
+      Local out = m.alloc(true);
+      cb.aload(bufLocal.slot());
+      cb.lload(lenLocal.slot());
+      cb.invokevirtual(CD_ADDR, "plus", MT_ADDR_PLUS);
+      cb.astore(out.slot());
+      deliver(List.of(new Val(out, null)), k, m);
+      return;
+    }
+    Local posLocal = m.alloc(false);
+    Local srcLocal = m.alloc(false);
+    Local negLocal = m.alloc(false);
+    Local padLocal = m.alloc(false);
+    cb.iconst_0();
+    cb.istore(negLocal.slot());
+    Label negChecked = cb.newLabel();
+    cb.lload(lenLocal.slot());
+    cb.lconst_0();
+    cb.lcmp();
+    cb.ifle(negChecked);
+    cb.aload(strLocal.slot());
+    cb.iconst_0();
+    cb.invokevirtual(CD_String, "charAt", MT_STRING_CHAR_AT);
+    cb.sipush(45);
+    cb.if_icmpne(negChecked);
+    cb.iconst_1();
+    cb.istore(negLocal.slot());
+    cb.labelBinding(negChecked);
+    cb.lconst_0();
+    cb.lstore(posLocal.slot());
+    cb.iload(negLocal.slot());
+    cb.i2l();
+    cb.lstore(srcLocal.slot());
+    Label noSign = cb.newLabel();
+    cb.iload(negLocal.slot());
+    cb.iconst_0();
+    cb.if_icmpeq(noSign);
+    cb.aload(bufLocal.slot());
+    cb.lload(posLocal.slot());
+    cb.sipush(45);
+    cb.i2b();
+    cb.invokevirtual(CD_ADDR, "writeInt8Off", MT_ADDR_WRITE_INT8_OFF);
+    cb.lload(posLocal.slot());
+    cb.ldc(1L);
+    cb.ladd();
+    cb.lstore(posLocal.slot());
+    cb.labelBinding(noSign);
+    cb.ldc(18L);
+    cb.lload(lenLocal.slot());
+    cb.lsub();
+    cb.lstore(padLocal.slot());
+    cb.lconst_0();
+    cb.lstore(iLocal.slot());
+    Label padHead = cb.newLabel();
+    Label padDone = cb.newLabel();
+    cb.labelBinding(padHead);
+    cb.lload(iLocal.slot());
+    cb.lload(padLocal.slot());
+    cb.lcmp();
+    cb.ifge(padDone);
+    cb.aload(bufLocal.slot());
+    cb.lload(posLocal.slot());
+    cb.sipush(48);
+    cb.i2b();
+    cb.invokevirtual(CD_ADDR, "writeInt8Off", MT_ADDR_WRITE_INT8_OFF);
+    cb.lload(posLocal.slot());
+    cb.ldc(1L);
+    cb.ladd();
+    cb.lstore(posLocal.slot());
+    cb.lload(iLocal.slot());
+    cb.ldc(1L);
+    cb.ladd();
+    cb.lstore(iLocal.slot());
+    cb.goto_(padHead);
+    cb.labelBinding(padDone);
+    cb.lload(srcLocal.slot());
+    cb.lstore(iLocal.slot());
+    Label digHead = cb.newLabel();
+    Label digDone = cb.newLabel();
+    cb.labelBinding(digHead);
+    cb.lload(iLocal.slot());
+    cb.lload(lenLocal.slot());
+    cb.lcmp();
+    cb.ifge(digDone);
+    emitAsciiWriteByte(cb, bufLocal, posLocal, strLocal, iLocal);
+    cb.lload(posLocal.slot());
+    cb.ldc(1L);
+    cb.ladd();
+    cb.lstore(posLocal.slot());
+    cb.lload(iLocal.slot());
+    cb.ldc(1L);
+    cb.ladd();
+    cb.lstore(iLocal.slot());
+    cb.goto_(digHead);
+    cb.labelBinding(digDone);
+    deliver(List.of(), k, m);
+  }
+
+  /** W275-s1b ASCII copy step: {@code buf[dst] = (byte) str.charAt(src)}. */
+  private void emitAsciiWriteByte(CodeBuilder cb, Local buf, Local dst,
+      Local str, Local src) {
+    cb.aload(buf.slot());
+    cb.lload(dst.slot());
+    cb.aload(str.slot());
+    cb.lload(src.slot());
+    cb.l2i();
+    cb.invokevirtual(CD_String, "charAt", MT_STRING_CHAR_AT);
+    cb.i2b();
+    cb.invokevirtual(CD_ADDR, "writeInt8Off", MT_ADDR_WRITE_INT8_OFF);
   }
 
   /**

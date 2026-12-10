@@ -1133,8 +1133,9 @@ public final class Admission {
 
   /**
    * EVENT-ARRAY memcpy row: the exact {@code foreign ccall unsafe
-   * static} function {@code memcpy} with shape {@code (addr, addr,
-   * word64|int64, void#) -> addr} observed in the pinned boot-archive
+   * static} function {@code memcpy} with shape {@code (addr|unlifted,
+   * addr|unlifted, intlen, void#) -> addr} observed in the pinned
+   * boot-archive
    * closure JSTG ({@code GHC.Internal.Event.Array.$wunsafeCopyFromBuffer},
    * {@code $wensureCapacity'}, {@code $wcopy'}, {@code duplicate}, and
    * {@code GHC.Internal.IO.Handle.Text.memcpy} / {@code $wbufReadNBNonEmpty}
@@ -1150,6 +1151,76 @@ public final class Admission {
    * target, label, function flag, arity, or rep stays refused.
    */
   static final String MEMCPY_LABEL = "memcpy";
+
+  /**
+   * W275-s1b System.Process rows: the exact {@code foreign ccall static}
+   * functions {@code getProcessExitCode}, {@code waitForProcess}, and
+   * {@code terminateProcess} of the pinned {@code process-1.6.26.1}
+   * {@code System.Process} module (PHANDLE = CPid = Int32#; verified in
+   * the pinned package interface: {@code terminateProcess :: Int32# ->
+   * State# -> (#State#, Int32#)}, {@code getProcessExitCode :: Int32# ->
+   * Addr# -> State# -> (#State#, Int32#)} with the exit code written
+   * through the out-pointer, {@code -1} on error and {@code 0} while
+   * still running; {@code waitForProcess} carries the same out-pointer
+   * twin shape). Lowers to the synchronous {@code
+   * ghcjvm.rts.DirectoryAndProcessOps} legs ({@code getProcessExitCode}
+   * polls, {@code waitForProcess} blocks and caches, {@code
+   * terminateProcess} destroys; the emitter maps their results onto the
+   * native out-pointer protocol). The {@code waitForProcess} two-arg
+   * direct-return shape is admitted alongside the out-pointer shape.
+   * Every other label, conv, target, function flag, arity, or rep stays
+   * refused. Safety admits {@code unsafe} (the pinned declarations) and
+   * {@code safe}; {@code interruptible} stays refused.
+   */
+  static final String PROCESS_GET_EXIT_LABEL = "getProcessExitCode";
+  static final String PROCESS_WAIT_LABEL = "waitForProcess";
+  static final String PROCESS_TERMINATE_LABEL = "terminateProcess";
+
+  /**
+   * W275-s1b ByteString ASCII rows: the exact {@code foreign ccall unsafe
+   * static} functions {@code _hs_bytestring_int_dec} ({@code (int32,
+   * addr, void#) -> [addr]}, signed decimal), {@code
+   * _hs_bytestring_long_long_int_dec} ({@code (int64, addr, void#) ->
+   * [addr]}), {@code _hs_bytestring_uint_dec} ({@code (word32, addr,
+   * void#) -> [addr]}, unsigned decimal), {@code _hs_bytestring_uint_hex}
+   * ({@code (word32, addr, void#) -> [addr]}, lowercase hex), {@code
+   * _hs_bytestring_long_long_uint_dec} and {@code
+   * _hs_bytestring_long_long_uint_hex} ({@code (word64, addr, void#) ->
+   * [addr]}), and {@code _hs_bytestring_long_long_int_dec_padded18}
+   * ({@code (int64, addr, void#) -> []}, zero-padded to width 18),
+   * observed in the pinned {@code bytestring-0.12.2.0}
+   * {@code Data.ByteString.Internal.Type} interface
+   * ({@code c_int_dec} and twins; value lane first, buffer second).
+   * Lowers to inline {@code java.lang.Long} decimal/hex conversion plus
+   * {@code Addr.writeInt8Off} buffer writes in Codegen (no RTS helper
+   * exists; {@code ByteStringOps} is package-private and not
+   * Loader-allowlisted). Every other label, conv, safety, target,
+   * function flag, arity, or rep stays refused (in particular the
+   * unlisted {@code _hs_bytestring_int_dec_padded9} twin).
+   */
+  static final String ASCII_INT_DEC_LABEL = "_hs_bytestring_int_dec";
+  static final String ASCII_LL_INT_DEC_LABEL = "_hs_bytestring_long_long_int_dec";
+  static final String ASCII_UINT_DEC_LABEL = "_hs_bytestring_uint_dec";
+  static final String ASCII_UINT_HEX_LABEL = "_hs_bytestring_uint_hex";
+  static final String ASCII_LL_UINT_DEC_LABEL = "_hs_bytestring_long_long_uint_dec";
+  static final String ASCII_LL_UINT_HEX_LABEL = "_hs_bytestring_long_long_uint_hex";
+  static final String ASCII_LL_INT_DEC_PADDED18_LABEL =
+      "_hs_bytestring_long_long_int_dec_padded18";
+  static final Set<String> ASCII_LABELS = Set.of(
+      ASCII_INT_DEC_LABEL, ASCII_LL_INT_DEC_LABEL, ASCII_UINT_DEC_LABEL,
+      ASCII_UINT_HEX_LABEL, ASCII_LL_UINT_DEC_LABEL, ASCII_LL_UINT_HEX_LABEL,
+      ASCII_LL_INT_DEC_PADDED18_LABEL);
+
+  /** Whether {@code label} names one of the two W275-s1b process/ASCII rows. */
+  static boolean isProcessLabel(String label) {
+    return PROCESS_GET_EXIT_LABEL.equals(label) || PROCESS_WAIT_LABEL.equals(label)
+        || PROCESS_TERMINATE_LABEL.equals(label);
+  }
+
+  /** Whether {@code label} names one of the seven W275-s1b ASCII rows. */
+  static boolean isAsciiLabel(String label) {
+    return label != null && ASCII_LABELS.contains(label);
+  }
 
   /**
    * ENVIRONMENT getenv row: the exact {@code foreign ccall unsafe
@@ -3311,7 +3382,7 @@ public final class Admission {
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdSetErrno(op) || timerManagerControlFd(op) || ioManagerWakeupFd(op) || ioManagerControlFd(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
           || freeHaskellFunPtrForeign(op) || createAdjustorForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdLseek64(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fcntlOfdLock(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
-      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || debugErrLn(op) || debugLn(op) || getpidForeign(op) || pollFdWait(op) || kqueueFdWait(op) || keventFdWait(op) || pipe2Foreign(op)) {
+      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || debugErrLn(op) || debugLn(op) || getpidForeign(op) || pollFdWait(op) || kqueueFdWait(op) || keventFdWait(op) || pipe2Foreign(op) || processForeign(op) || asciiForeign(op)) {
                 boolean adjustor = createAdjustorForeign(op);
                 for (int ai = 0; ai < op.args().size(); ai++) {
                   Arg a = op.args().get(ai);
@@ -4831,14 +4902,103 @@ public final class Admission {
           || !ONE_ADDR.equals(op.resultReps())) {
         return false;
       }
-      if (!ONE_ADDR.equals(argReps(op.args().get(0)))
-          || !ONE_ADDR.equals(argReps(op.args().get(1)))) {
+      // W275-s1b: Data.Array.Base passes MutableByteArray#/ByteArray#
+      // (UNLIFTED carriers) instead of Addr# bases (pinned array-0.5.8.0
+      // interface: memcpy :: MutableByteArray# s -> ByteArray# -> Word64#
+      // -> Addr#). Both lanes are single reference carriers; Codegen
+      // converts unlifted bases through the ByteArrayOps contents legs.
+      if (!addrOrUnliftedLane(argReps(op.args().get(0)))
+          || !addrOrUnliftedLane(argReps(op.args().get(1)))) {
         return false;
       }
       if (!intSizeLane(argReps(op.args().get(2)))) {
         return false;
       }
       return foreignToken(argReps(op.args().get(3)));
+    }
+
+    /** W275-s1b memcpy base lane: one Addr# or one unlifted array carrier. */
+    boolean addrOrUnliftedLane(List<Rep> reps) {
+      return ONE_ADDR.equals(reps) || ONE_UNLIFTED.equals(reps);
+    }
+
+    /**
+     * W275-s1b process rows (see {@link #PROCESS_GET_EXIT_LABEL}): exact
+     * {@code foreign ccall static} shapes under the three pinned labels.
+     * The handle lane is Int32 (PHANDLE = CPid), the result is Int32, and
+     * the exit-code out-pointer (where present) is Addr. Any other label,
+     * conv, safety, target, function flag, arity, or rep stays refused.
+     */
+    boolean processForeign(OpE op) {
+      Op o = op.op();
+      String label = o.name();
+      if (!isProcessLabel(label)
+          || !"ccall".equals(o.conv())
+          || !("unsafe".equals(o.safety()) || "safe".equals(o.safety()))
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() < 2
+          || op.args().size() > 3
+          || !ONE_INT32.equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      if (PROCESS_TERMINATE_LABEL.equals(label)) {
+        return op.args().size() == 2 && foreignToken(argReps(op.args().get(1)));
+      }
+      if (PROCESS_GET_EXIT_LABEL.equals(label)) {
+        return op.args().size() == 3
+            && ONE_ADDR.equals(argReps(op.args().get(1)))
+            && foreignToken(argReps(op.args().get(2)));
+      }
+      // waitForProcess: out-pointer twin or direct-return shape.
+      if (op.args().size() == 3) {
+        return ONE_ADDR.equals(argReps(op.args().get(1)))
+            && foreignToken(argReps(op.args().get(2)));
+      }
+      return op.args().size() == 2 && foreignToken(argReps(op.args().get(1)));
+    }
+
+    /**
+     * W275-s1b ASCII rows (see {@link #ASCII_INT_DEC_LABEL}): exact
+     * {@code foreign ccall unsafe static} shapes {@code (value, addr,
+     * void#)} with the per-label value lane, returning {@code [addr]}
+     * except the padded18 twin, which returns no result. Any other
+     * label, conv, safety, target, function flag, arity, or rep stays
+     * refused.
+     */
+    boolean asciiForeign(OpE op) {
+      Op o = op.op();
+      String label = o.name();
+      if (!isAsciiLabel(label)
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 3) {
+        return false;
+      }
+      List<Rep> wantLane;
+      if (ASCII_INT_DEC_LABEL.equals(label)) {
+        wantLane = ONE_INT32;
+      } else if (ASCII_UINT_DEC_LABEL.equals(label)
+          || ASCII_UINT_HEX_LABEL.equals(label)) {
+        wantLane = ONE_WORD32;
+      } else if (ASCII_LL_UINT_DEC_LABEL.equals(label)
+          || ASCII_LL_UINT_HEX_LABEL.equals(label)) {
+        wantLane = ONE_WORD64;
+      } else {
+        wantLane = ONE_INT64;
+      }
+      boolean padded = ASCII_LL_INT_DEC_PADDED18_LABEL.equals(label);
+      if (padded ? !op.resultReps().isEmpty() : !ONE_ADDR.equals(op.resultReps())) {
+        return false;
+      }
+      return wantLane.equals(argReps(op.args().get(0)))
+          && ONE_ADDR.equals(argReps(op.args().get(1)))
+          && foreignToken(argReps(op.args().get(2)));
     }
 
     /**
