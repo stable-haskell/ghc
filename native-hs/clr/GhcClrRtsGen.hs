@@ -122,6 +122,7 @@ rtsTypeDefs =
   , ghcAddrDef
   , hsExnDef
   , hsWeakDef
+  , hsGcHandleDef
   , hsStablePtrDef
   , hsThreadDef
   , catchFrameDef
@@ -2105,6 +2106,64 @@ hsWeakDef = mkClass "HsWeak" True False
   -- finalizer invocation instead).
   , mkMethod "Die" TVoid [("weak", TClass hsWeakRef)] True
       [ ILdArg 0, ILdcI4 0, IVolatile (IStFld hsWeakAlive), IRet ]
+  ]
+
+-- -------------------------------------------------------- HsGcHandle
+
+hsGcHandleRef :: CilTypeRef
+hsGcHandleRef = rtsRef "HsGcHandle"
+
+hsGcHandleTarget :: FieldRefSite
+hsGcHandleTarget = FieldRefSite hsGcHandleRef "target" TObject
+
+hsGcHandlePinned :: FieldRefSite
+hsGcHandlePinned = FieldRefSite hsGcHandleRef "pinned" TInt32
+
+hsGcHandleFreed :: FieldRefSite
+hsGcHandleFreed = FieldRefSite hsGcHandleRef "freed" TInt32
+
+hsGcHandleCtor :: CallSite
+hsGcHandleCtor = CallSite hsGcHandleRef ".ctor" True [] TVoid
+  [TObject, TInt32]
+
+-- | FFI root handle: the handle-shaped carrier for a registered GC
+-- root (@INV-FFI-002@; @ClrFfiLowering@ pinning lifetimes). The
+-- @target@ lane is the root edge, published under @volatile.@ like
+-- @HsWeak.target@; @pinned@ records the requested pinning class;
+-- @Free@ atomically (single-capability) flips @freed@ and drops the
+-- root edge, after which @TargetOf@ reads null. No mscorlib
+-- @GCHandle@ struct is carried: like @DependentHandle@ for
+-- @HsWeak@, the object-graph shape is already handle-shaped, so the
+-- swap stays mechanical.
+hsGcHandleDef :: CilTypeDef
+hsGcHandleDef = mkClass "HsGcHandle" True False
+  [ CilField "target" TObject False True False
+  , CilField "pinned" TInt32 False True False
+  , CilField "freed" TInt32 False True False
+  ]
+  [ mkMethod ".ctor" TVoid
+      [("target", TObject), ("pinned", TInt32)] False
+      (baseCtorCall ++
+        [ ILdArg 0, ILdArg 1, IVolatile (IStFld hsGcHandleTarget)
+        , ILdArg 0, ILdArg 2, IVolatile (IStFld hsGcHandlePinned)
+        , ILdArg 0, ILdcI4 0, IVolatile (IStFld hsGcHandleFreed)
+        , IRet
+        ])
+  , mkMethod "Alloc" (TClass hsGcHandleRef)
+      [("target", TObject), ("pinned", TInt32)] True
+      [ ILdArg 0, ILdArg 1, INewObj hsGcHandleCtor, IRet ]
+  , mkMethod "TargetOf" TObject [("handle", TClass hsGcHandleRef)] True
+      [ ILdArg 0, IVolatile (ILdFld hsGcHandleFreed)
+      , IBrTrue (Label "gcHandle$freed")
+      , ILdArg 0, IVolatile (ILdFld hsGcHandleTarget), IRet
+      , ILabel (Label "gcHandle$freed")
+      , ILdNull, IRet
+      ]
+  , mkMethod "Free" TVoid [("handle", TClass hsGcHandleRef)] True
+      [ ILdArg 0, ILdcI4 1, IVolatile (IStFld hsGcHandleFreed)
+      , ILdArg 0, ILdNull, IVolatile (IStFld hsGcHandleTarget)
+      , IRet
+      ]
   ]
 
 -- -------------------------------------------------------- HsStablePtr

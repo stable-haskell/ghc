@@ -1613,6 +1613,25 @@ hsWeakDie :: CallSite
 hsWeakDie = CallSite hsWeakRef "Die" False []
   TVoid [TClass hsWeakRef]
 
+-- | @HsWeak.finalizer@ lane read by 'lowerFinalizeWeak'.
+hsWeakFinalizerSite :: FieldRefSite
+hsWeakFinalizerSite = FieldRefSite hsWeakRef "finalizer" TObject
+
+hsGcHandleRef :: CilTypeRef
+hsGcHandleRef = rtsRef "HsGcHandle"
+
+gcHandleAlloc :: CallSite
+gcHandleAlloc = CallSite hsGcHandleRef "Alloc" False []
+  (TClass hsGcHandleRef) [TObject, TInt32]
+
+gcHandleTargetOf :: CallSite
+gcHandleTargetOf = CallSite hsGcHandleRef "TargetOf" False []
+  TObject [TClass hsGcHandleRef]
+
+gcHandleFree :: CallSite
+gcHandleFree = CallSite hsGcHandleRef "Free" False []
+  TVoid [TClass hsGcHandleRef]
+
 hsStablePtrRef :: CilTypeRef
 hsStablePtrRef = rtsRef "HsStablePtr"
 
@@ -4930,6 +4949,7 @@ isStatefulPrimop name = name `elem`
   , "raise#", "raiseIO#", "throw#"
   , "throwTo#", "killThread#", "yield#", "delay#"
   , "mkWeak#", "mkWeakNoFinalizer#", "deRefWeak#", "finalizeWeak#"
+  , "makeHaskellWeak#", "gcHandleAlloc#", "gcHandleTarget#", "gcHandleFree#"
   , "makeStablePtr#", "deRefStablePtr#", "freeStablePtr#"
   , "stablePtrToInt#", "myThreadId#", "fork#", "forkOn#"
   , "labelThread#", "isCurrentThreadBound#"
@@ -5051,11 +5071,13 @@ lowerStatefulOp name reps args = do
           u <- unboxInteger v
           return [(TClass ghcBigNatRef, u)]
     _ -> return lowered
-  (mode, ty, code) <- case statefulCode name lowered' of
-    Left _ -> do
-      (ty', code') <- lowerPrimStub name reps lowered hadNull vals
-      return (AlreadyPaired, ty', code')
-    Right res -> return res
+  (mode, ty, code) <- if name == "finalizeWeak#"
+    then lowerFinalizeWeak lowered'
+    else case statefulCode name lowered' of
+      Left _ -> do
+        (ty', code') <- lowerPrimStub name reps lowered hadNull vals
+        return (AlreadyPaired, ty', code')
+      Right res -> return res
   case (mode, hadNull) of
     (AlreadyPaired, _) -> return (ty, code)
     (PairIt, True)
@@ -5378,9 +5400,33 @@ statefulCode primop vals = case (primop, vals) of
   ("deRefWeak#", [(ty, code)]) -> do
     weak <- coerceTo (TClass hsWeakRef) (ty, code)
     Right (AlreadyPaired, TObject, weak ++ [ICall hsWeakDeRefPair])
-  ("finalizeWeak#", [(ty, code)]) -> do
-    weak <- coerceTo (TClass hsWeakRef) (ty, code)
-    Right (PairIt, TVoid, weak ++ [ICall hsWeakDie])
+  -- 'finalizeWeak#' is intercepted in 'lowerStatefulOp' (it needs
+  -- the Pap host and fresh slots; see 'lowerFinalizeWeak').
+  ("makeHaskellWeak#", [key, val, fin]) -> do
+    k <- boxToObject key
+    v <- boxToObject val
+    f <- boxToObject fin
+    weak <- boxToObject (TClass hsWeakRef, k ++ v ++ f ++ [INewObj hsWeakNew])
+    Right (PairIt, TObject, weak)
+  ("makeHaskellWeak#", [key, val]) -> do
+    k <- boxToObject key
+    v <- boxToObject val
+    weak <- boxToObject (TClass hsWeakRef,
+      k ++ v ++ [ILdNull] ++ [INewObj hsWeakNew])
+    Right (PairIt, TObject, weak)
+  ("gcHandleAlloc#", [target, pinned]) -> do
+    t <- boxToObject target
+    p <- case pinned of
+      (TInt32, pcode) -> Right pcode
+      (_, pcode) -> Right (pcode ++ [IConv ConvI4])
+    h <- boxToObject (TClass hsGcHandleRef, t ++ p ++ [ICall gcHandleAlloc])
+    Right (PairIt, TObject, h)
+  ("gcHandleTarget#", [(ty, code)]) -> do
+    h <- coerceTo (TClass hsGcHandleRef) (ty, code)
+    Right (PairIt, TObject, h ++ [ICall gcHandleTargetOf])
+  ("gcHandleFree#", [(ty, code)]) -> do
+    h <- coerceTo (TClass hsGcHandleRef) (ty, code)
+    Right (PairIt, TVoid, h ++ [ICall gcHandleFree])
   ("makeStablePtr#", [val]) ->
     directObj <$> typedCall "makeStablePtr#" stableNew [TObject] [val]
   ("deRefStablePtr#", [sp]) ->
@@ -8201,6 +8247,50 @@ casLaneBody name lane arrC subC old new = do
 -- model, at which point the RTS method is the lane's implementation
 -- rather than its caller.
 --
+-- Note [FinalizeWeak Finalizer Invocation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @finalizeWeak#@ kills the weak (@HsWeak.Die@, the RTS-owned
+-- liveness flip) and then, when the @finalizer@ lane holds a @Pap@,
+-- invokes it explicitly through the per-assembly @PapApply0@
+-- dispatch on the lowering thread: never on a CLR finalizer thread
+-- (@INV-HEAP-003@, @INV-RTS-002@). Null and non-Pap lanes (boxed
+-- scalars ride the same object lane in kernels) skip the call via
+-- @isinst Pap@, which is also the guard that keeps kernel finalizers
+-- allocation-free. See Note [GCHandle Roots].
+--
+-- | Lower @finalizeWeak# wk@: kill the weak, then invoke a Pap
+-- finalizer when one is registered. Result rides the erased-state
+-- carrier like every stateful effect (void payload).
+lowerFinalizeWeak :: [(CilType, [CilInstr])]
+  -> Lower (PairMode, CilType, [CilInstr])
+lowerFinalizeWeak [(ty, code)] = do
+  weak <- case coerceTo (TClass hsWeakRef) (ty, code) of
+    Left err -> throwL err
+    Right c -> return c
+  wkS <- freshSlot (TClass hsWeakRef)
+  finS <- freshSlot TObject
+  doneL <- freshLabel "finalizeWeak$done"
+  env <- askEnv
+  let pap0 = CallSite (lePapHost env) "PapApply0" False []
+        TObject [TObject]
+      body = weak ++ [IStLoc wkS, ILdLoc wkS, ICall hsWeakDie
+        , ILdLoc wkS, ILdFld hsWeakFinalizerSite, IStLoc finS
+        , ILdLoc finS, IBrFalse doneL
+        , ILdLoc finS, IIsInst (TClass papRef), IBrFalse doneL
+        , ILdLoc finS, ICall pap0, IPop
+        , ILabel doneL]
+  return (PairIt, TVoid, body)
+lowerFinalizeWeak _ = throwL "primop arity mismatch: finalizeWeak#"
+
+-- Note [GCHandle Roots]
+-- ~~~~~~~~~~~~~~~~~~~~~
+-- @gcHandleAlloc#@\/@gcHandleTarget#@\/@gcHandleFree#@ are the
+-- internal FFI-rooting primops (the @managedSlice#@ precedent):
+-- @Alloc@ registers the target edge on an @HsGcHandle@ for the
+-- duration of a foreign call, @TargetOf@ projects it (null after
+-- @Free@), and @Free@ drops the edge. See @HsGcHandle@ in
+-- 'GhcClrRtsGen' and @INV-FFI-002@.
+
 -- | Lower @casMutVar# mv expected new@: reference-compare the cell
 -- against the expected value, replacing it only on equality, and
 -- return the previously stored value through the duplicating

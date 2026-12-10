@@ -2359,12 +2359,13 @@ stepOne env ds store heap fr rest fuel = do
     -- cast; casting an integer fails loudly instead.
     OIsInst _ -> do
       (v, stack2) <- pop1 (frStack fr) (frPc fr) "isinst"
+      -- CLI semantics: a non-reference (boxed scalar) is never an
+      -- instance of a reference type, so 'isinst' yields null rather
+      -- than refusing (the 'finalizeWeak#' Pap guard relies on it).
       case v of
-        VNull -> advance (VNull : stack2)
         VRef _ -> advance (v : stack2)
         VBigNat _ -> advance (v : stack2)
-        _ -> Left ("CilSimOracle: isinst needs a reference, found "
-          ++ show v ++ " (offset " ++ show (frPc fr) ++ ")")
+        _ -> advance (VNull : stack2)
     OCastClass _ -> do
       (v, stack2) <- pop1 (frStack fr) (frPc fr) "castclass"
       case v of
