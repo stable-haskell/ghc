@@ -277,6 +277,31 @@ runElems e n c = do
           AOBlob ->
             Left "bitcode: blob inside array is not supported"
 
+-- | Note [W275 zero-bit operand bound]: array elements of a literal
+-- or @Fixed 0@ type (and scalar @Fixed 0@ fields) consume no input
+-- bits, so a 3-byte count field could expand a 40-byte input into a
+-- multi-gigabyte operand list once a consumer forces the record
+-- (w275-s10d probe: 40-byte TRIPLE-record bomb, 1.3 GB RSS). No
+-- writer-emittable record carries more than a handful of such
+-- placeholder operands (this writer emits none); refuse records
+-- whose zero-bit operand count exceeds 'zeroBitCap' before any
+-- element list is built.
+zeroBitCap :: Int
+zeroBitCap = 64
+
+-- | True for abbreviation element types that consume zero bits.
+zeroBitElem :: AOp -> Bool
+zeroBitElem (AOLit _) = True
+zeroBitElem (AOFixed 0) = True
+zeroBitElem _ = False
+
+-- | Accumulate a zero-bit operand count, refusing past the cap.
+addZeroBit :: Int -> Int -> Either String Int
+addZeroBit acc n
+  | acc + n > zeroBitCap =
+      Left "bitcode: zero-bit operand count exceeds remaining bound"
+  | otherwise = Right (acc + n)
+
 -- | Apply an abbreviation: walk its operands, collecting values.
 --
 -- Note [B7 constant-stack abbreviations]: the walk runs in constant
@@ -286,24 +311,26 @@ runElems e n c = do
 -- instead of failing closed; the accepted @(values, blob)@ pair is
 -- unchanged.
 runOps :: [AOp] -> Cursor -> Either String ([Word64], Maybe ByteString, Cursor)
-runOps ops0 c0 = go [] ops0 c0
+runOps ops0 c0 = go [] 0 ops0 c0
   where
-    go :: [Word64] -> [AOp] -> Cursor
+    go :: [Word64] -> Int -> [AOp] -> Cursor
        -> Either String ([Word64], Maybe ByteString, Cursor)
-    go acc [] c = Right (reverse acc, Nothing, c)
-    go acc (AOLit _ : ops) c = go acc ops c
-    go acc (AOFixed w : ops) c = do
+    go acc _ [] c = Right (reverse acc, Nothing, c)
+    go acc zb (AOLit _ : ops) c = go acc zb ops c
+    go acc zb (AOFixed w : ops) c = do
       (v, c1) <- BR.readBits w c
-      go (v : acc) ops c1
-    go acc (AOVBR w : ops) c = do
+      zb1 <- addZeroBit zb (if w == 0 then 1 else 0)
+      go (v : acc) zb1 ops c1
+    go acc zb (AOVBR w : ops) c = do
       (v, c1) <- BR.readVBR w c
-      go (v : acc) ops c1
-    go acc (AOChar6 : ops) c = do
+      go (v : acc) zb ops c1
+    go acc zb (AOChar6 : ops) c = do
       (v, c1) <- BR.readBits 6 c
-      go (v : acc) ops c1
-    go acc (AOArray e : ops) c = do
+      go (v : acc) zb ops c1
+    go acc zb (AOArray e : ops) c = do
       (n64, c1) <- BR.readVBR 6 c
       n <- checkCount "array" n64
+      zb1 <- addZeroBit zb (if zeroBitElem e then n else 0)
       (elems, c2) <- runElems e n c1
       -- Total: explicit strict recursion replaces the former left
       -- fold with identical left-to-right order. It prepends the
@@ -313,8 +340,8 @@ runOps ops0 c0 = go [] ops0 c0
       let prependElems :: [Word64] -> [Word64] -> [Word64]
           prependElems !a [] = a
           prependElems !a (w : ws) = prependElems (w : a) ws
-      go (prependElems acc elems) ops c2
-    go acc (AOBlob : ops) c = do
+      go (prependElems acc elems) zb1 ops c2
+    go acc _ (AOBlob : ops) c = do
       (bs, c1) <- BR.readBlob c
       case ops of
         [] -> Right (reverse acc, Just bs, c1)
