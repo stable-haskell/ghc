@@ -64,6 +64,49 @@ SERIES_KEYS = tuple(key for key, _label, _color, _family in SERIES)
 SERIES_INFO = {key: {"label": label, "color": color, "family": family}
                for key, label, color, family in SERIES}
 
+# Historical dashboard series keys -> canonical variant keys
+# (``scripts/compiler_variants.py`` / COMPILER-VARIANTS.md). The
+# series keys stay for rendering/back-compat; provenance and new
+# consumers must use the canonical spelling.
+CANONICAL_SERIES_VARIANTS = {
+    "native": "stock",
+    "jvm_temurin": "temurin-jar",
+    "jvm_graalvm": "graal-jar",
+    "clr": "ghc-ng-clr",
+    "wasmgc": "ghc-ng-wasmgc",
+    "llvm": "ghc-ng-llvm",
+}
+
+
+def canonical_variant_for_series(series_key: str) -> str:
+    """Canonical variant key for a series key; raises on unknown keys."""
+    try:
+        canonical = CANONICAL_SERIES_VARIANTS[series_key]
+    except KeyError:
+        raise ValueError(
+            f"unknown series key {series_key!r}: want one of "
+            f"{', '.join(sorted(CANONICAL_SERIES_VARIANTS))}") from None
+    import compiler_variants as _cv  # scripts dir is on sys.path
+    if canonical not in _cv.VARIANT_BY_KEY:
+        raise ValueError(f"series key {series_key!r} maps to non-canonical "
+                         f"variant {canonical!r}")
+    return canonical
+
+
+def timing_class_for_cell(cell: dict) -> str:
+    """``warm`` only when the cell notes explicitly say warm; else unspecified.
+
+    Warm-vs-cold must never be assumed: a cell without an explicit
+    warm marker (harness warmup / warm mean) reports ``unspecified``
+    so renderers cannot silently present cold timings as warm.
+    """
+    notes = str(cell.get("notes") or "").lower()
+    if "warm" in notes:
+        return "warm"
+    if "cold" in notes:
+        return "cold"
+    return "unspecified"
+
 VALID_METHODS = frozenset({
     "native-measured",
     "perf-history",
@@ -120,6 +163,14 @@ def load_nofib_scaling_data(path: str | Path = DEFAULT_SCALING_JSON) -> dict:
                                              and _is_good(native_ms)) else None
                 throughput = (input_size / ms) if (_is_good(input_size)
                                                   and _is_good(ms)) else None
+                # INV-TEST-004: propagate the exact SHA-256 source
+                # digest (aliases mirror perf_dashboard's readers);
+                # missing digest stays None (fail-visible downstream).
+                digest = next(
+                    (cell[k] for k in ("canonical_source_sha256",
+                                       "source_sha256", "sha256")
+                     if isinstance(cell.get(k), str) and cell.get(k)),
+                    None)
                 cells[program][speed][backend] = {
                     "ms": ms,
                     "native_ms": native_ms,
@@ -130,6 +181,9 @@ def load_nofib_scaling_data(path: str | Path = DEFAULT_SCALING_JSON) -> dict:
                     "stored_throughput": cell.get("throughput"),
                     "method": cell.get("method"),
                     "stdout": cell.get("stdout"),
+                    "canonical_source_sha256": digest,
+                    "canonical_variant": CANONICAL_SERIES_VARIANTS.get(backend),
+                    "timing_class": timing_class_for_cell(cell),
                 }
     return {"programs": programs, "cells": cells, "meta": raw.get("meta", {})}
 

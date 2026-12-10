@@ -41,6 +41,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -53,6 +54,7 @@ DRIVER_DIR = Path(__file__).resolve().parent
 if str(DRIVER_DIR) not in sys.path:
     sys.path.insert(0, str(DRIVER_DIR))
 
+import compiler_variants as cv  # noqa: E402
 import run_canonical_multibackend as cmb  # noqa: E402
 import ingest_wave_results as ingest  # noqa: E402
 
@@ -61,9 +63,16 @@ CANONICAL_PLATFORM = "x86_64-linux"
 
 # Full stratified matrix (Wave 254, Item 4): every variant sweeps
 # every tier; backends that cannot lower a construct yet report an
-# honest per-cell gap instead of skipping the tier.
-MATRIX_VARIANTS = ("stock", "ghc-ng-ncg", "ghc-ng-llvm",
-                   "temurin-jar", "graal-jar")
+# honest per-cell gap instead of skipping the tier. Spellings and
+# order come from the canonical registry (``compiler_variants`` /
+# COMPILER-VARIANTS.md) -- never ad-hoc variant strings.
+_MATRIX_SUPPORTED = frozenset(
+    ("stock", "ghc-ng-ncg", "ghc-ng-llvm", "temurin-jar", "graal-jar"))
+MATRIX_VARIANTS = tuple(k for k in cv.VARIANT_ORDER
+                        if k in _MATRIX_SUPPORTED)
+if set(MATRIX_VARIANTS) != _MATRIX_SUPPORTED:  # registry drift, fail fast
+    raise ValueError(f"canonical registry lost matrix variants: "
+                     f"{sorted(_MATRIX_SUPPORTED - set(MATRIX_VARIANTS))}")
 
 # Stratified tiers mirror the canonical campaign tiers: tier1 is the
 # fast smoke set, tier2 the real set, tier3 spectral + shootout.
@@ -119,6 +128,47 @@ JAR_COMPILER_CANDIDATES = (
 CANONICAL_MULTIBACKEND_TARGETS = ("clr", "wasmgc", "llvm-pb")
 
 _FORBIDDEN_OUT = ("perf-history.json",)
+
+
+def assess_quiet_host(loadavg: tuple[float, ...], cpu_count: int,
+                      max_load_per_core: float = 1.0) -> dict:
+    """Pure quiet-host verdict: 1m load per core vs a strict threshold.
+
+    Raises ``ValueError`` on any invalid input (no/non-finite/negative
+    load, ``cpu_count < 1``, threshold ``<= 0``) so a bogus check can
+    never silently read as quiet.
+    """
+    if not isinstance(cpu_count, int) or isinstance(cpu_count, bool) \
+            or cpu_count < 1:
+        raise ValueError(f"cpu_count must be >= 1: {cpu_count!r}")
+    if not (isinstance(max_load_per_core, (int, float))
+            and not isinstance(max_load_per_core, bool)
+            and math.isfinite(max_load_per_core) and max_load_per_core > 0):
+        raise ValueError(f"max_load_per_core must be > 0 finite: "
+                         f"{max_load_per_core!r}")
+    loads = tuple(loadavg)
+    if not loads or any(not isinstance(v, (int, float))
+                        or isinstance(v, bool) or not math.isfinite(v)
+                        or v < 0 for v in loads):
+        raise ValueError(f"loadavg must be non-empty finite >= 0: {loads!r}")
+    per_core = float(loads[0]) / cpu_count
+    return {"loadavg_1m": float(loads[0]), "cpu_count": cpu_count,
+            "load_per_core": per_core,
+            "max_load_per_core": float(max_load_per_core),
+            "quiet": per_core <= float(max_load_per_core)}
+
+
+def quiet_host_snapshot(max_load_per_core: float = 1.0) -> dict:
+    """Live quiet-host snapshot (``os.getloadavg`` / ``/proc/loadavg``)."""
+    cpu_count = os.cpu_count() or 1
+    loads: tuple[float, ...]
+    getloadavg = getattr(os, "getloadavg", None)
+    if getloadavg is not None:
+        loads = tuple(float(v) for v in getloadavg())
+    else:
+        text = Path("/proc/loadavg").read_text(encoding="utf-8")
+        loads = tuple(float(tok) for tok in text.split()[:3])
+    return assess_quiet_host(loads, cpu_count, max_load_per_core)
 
 
 def variant_kind(variant: str) -> str:
@@ -615,6 +665,8 @@ def run_cell(cell: dict, variant: str, args: argparse.Namespace,
     target_by_seed: dict[int, bytes | None] = {}
     native_ms: dict[int, float] = {}
     target_ms: dict[int, float] = {}
+    wall_native_ms: dict[int, float] = {}
+    wall_target_ms: dict[int, float] = {}
     java = getattr(args, "java", "java")
     for seed in (args.seed, seed2):
         base_argv = cell_argv(cell, args, seed, harness=harness)
@@ -634,6 +686,8 @@ def run_cell(cell: dict, variant: str, args: argparse.Namespace,
                                            args.timeout, java=java,
                                            is_target=True)
         target_ms[seed] = (time.perf_counter() - start) * 1000.0
+        wall_native_ms[seed] = native_ms[seed]
+        wall_target_ms[seed] = target_ms[seed]
         if harness:
             # Sidecar timing (canonical): wall time of the whole
             # process is not the kernel timing the harness reports.
@@ -673,8 +727,25 @@ def run_cell(cell: dict, variant: str, args: argparse.Namespace,
     if not passed:
         record["status"] = cmb.STATUS_MISMATCH
         return record
-    record["native_ms"] = sum(native_ms.values()) / len(native_ms)
-    record["target_ms"] = sum(target_ms.values()) / len(target_ms)
+    # Warm/cold separation: the first-seed wall time is the cold run
+    # (process start / JIT); it is recorded but never mixed into the
+    # headline warm timing. Harness cells already exclude warmup via
+    # sidecar samples; standalone cells use the second seed's wall time.
+    record["native_cold_ms"] = wall_native_ms[args.seed]
+    record["target_cold_ms"] = wall_target_ms[args.seed]
+    if harness:
+        record["native_warm_ms"] = sum(native_ms.values()) / len(native_ms)
+        record["target_warm_ms"] = sum(target_ms.values()) / len(target_ms)
+        record["timing_class"] = "warm-harness-samples"
+        record["warmup_iterations"] = getattr(args, "warmup", 1)
+        record["iterations"] = getattr(args, "iterations", 3)
+    else:
+        record["native_warm_ms"] = wall_native_ms[seed2]
+        record["target_warm_ms"] = wall_target_ms[seed2]
+        record["timing_class"] = "warm-second-seed-wall"
+    record["cold_first_run_excluded_from_headline"] = True
+    record["native_ms"] = record["native_warm_ms"]
+    record["target_ms"] = record["target_warm_ms"]
     if record["native_ms"] > 0:
         record["ratio_target_over_native"] = (
             record["target_ms"] / record["native_ms"])
@@ -741,7 +812,12 @@ def write_receipt(results: list[dict], args: argparse.Namespace,
             "libdir": args.libdir,
             "iterations": getattr(args, "iterations", 3),
             "warmup": getattr(args, "warmup", 1),
+            "require_quiet_host": bool(
+                getattr(args, "require_quiet_host", False)),
+            "max_load_per_core": getattr(args, "max_load_per_core", 1.0),
         },
+        "quiet_host": getattr(args, "quiet_host", None)
+        or quiet_host_snapshot(getattr(args, "max_load_per_core", 1.0)),
         "counts": {
             "cells": len(results),
             "paired": paired,
@@ -849,6 +925,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="harness measured iterations per run")
     ap.add_argument("--warmup", type=int, default=1,
                     help="harness warmup iterations per run")
+    ap.add_argument("--require-quiet-host", action="store_true",
+                    help="refuse (exit 2, before compiling) when the "
+                         "1m load per core exceeds --max-load-per-core; "
+                         "the snapshot is recorded in the receipt either way")
+    ap.add_argument("--max-load-per-core", type=float, default=1.0,
+                    help="quiet-host threshold: max 1m loadavg per CPU core")
     ap.add_argument("--matrix", action="store_true",
                     help="sweep the full 5-variant x all-tier matrix")
     ap.add_argument("--out", default="",
@@ -948,10 +1030,32 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{leg['variant']} x {leg['tier']}")
         host_shown = args.host or _local_host_hint() or "local"
         print(f"matrix={len(matrix)} platform={platform} host={host_shown}")
+        try:
+            snap = quiet_host_snapshot(args.max_load_per_core)
+            print(f"quiet_host load_per_core={snap['load_per_core']:.3f} "
+                  f"quiet={snap['quiet']}")
+        except (OSError, ValueError):
+            print("quiet_host load_per_core=unavailable quiet=False")
         return 0
 
     if out_path is None:
         print("missing --out (or pass --dry-run)", file=sys.stderr)
+        return 2
+
+    try:
+        args.quiet_host = quiet_host_snapshot(args.max_load_per_core)
+    except (OSError, ValueError) as exc:
+        print(f"refusing unmeasurable quiet-host state: {exc}",
+              file=sys.stderr)
+        return 2
+    if args.require_quiet_host and not args.quiet_host["quiet"]:
+        print(f"refusing noisy host: load_per_core="
+              f"{args.quiet_host['load_per_core']:.3f} > "
+              f"max_load_per_core={args.quiet_host['max_load_per_core']} "
+              f"(loadavg_1m={args.quiet_host['loadavg_1m']}, "
+              f"cpu_count={args.quiet_host['cpu_count']}); pass "
+              f"--require-quiet-host only on a quiet host",
+              file=sys.stderr)
         return 2
 
     try:
