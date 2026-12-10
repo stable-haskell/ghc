@@ -664,16 +664,24 @@ public final class ByteArrayOps {
     return ba;
   }
 
-  /** R-8 / AR-7: out-of-int sizes fault with {@link ArithmeticException}. */
+  /**
+   * R-8 / AR-7: out-of-int sizes fault with {@link ArithmeticException}.
+   * W278: branch form instead of try/catch around an exact-conversion call
+   * (paid up to 3x per bulk copy/compare entry); the cold {@link #failSize}
+   * helper preserves the exact exception classes and messages (negative
+   * gets {@link IndexOutOfBoundsException}, above-int gets {@link
+   * ArithmeticException}, both {@code "size " + n}).
+   */
   private static int checkSize(long n) {
-    if (n < 0) {
-      throw failSizeRange(n);
+    if (n >= 0 && n <= Integer.MAX_VALUE) {
+      return (int) n;
     }
-    try {
-      return Math.toIntExact(n);
-    } catch (ArithmeticException e) {
-      throw failSizeOverflow(n);
-    }
+    throw failSize(n);
+  }
+
+  /** Cold size refusal behind {@link #checkSize} (never on a hot lane). */
+  private static RuntimeException failSize(long n) {
+    return n < 0 ? failSizeRange(n) : failSizeOverflow(n);
   }
 
   // Note [B3 Primops-CAS Inline Budget]: cold refusal builders for the

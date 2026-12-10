@@ -32,7 +32,8 @@ package ghcjvm.rts;
  * against the pinned-GHC scalar reference; NON-NaN lanes (including +0, -0,
  * +Inf, -Inf) are BIT-EXACT; NaN lanes compare {@code isNaN} ONLY
  * (payload/sign are hardware-defined, documented target-defined). No Vector
- * API is used anywhere and no speedup is claimed (scalarized baseline).
+ * API is used anywhere (scalarized baseline; see Note [W278 Hoisted Vec
+ * Lane Canonicalization]).
  *
  * <p>Fail-closed: every entry takes the concrete primop's expected {@link
  * VecCarrier.Kind} (a fixed NAMED enum constant per concrete name, bound by
@@ -104,124 +105,115 @@ public final class VecArithOps {
     return new IllegalArgumentException("vecarith negate#: " + kind + " is unsigned");
   }
 
-  private static long intAdd(VecCarrier.Kind kind, long a, long b) {
-    return VecCarrier.canonical(kind, a + b);
-  }
-
-  private static long intSub(VecCarrier.Kind kind, long a, long b) {
-    return VecCarrier.canonical(kind, a - b);
-  }
-
-  private static long intMul(VecCarrier.Kind kind, long a, long b) {
-    return VecCarrier.canonical(kind, a * b);
-  }
-
-  private static long intNeg(VecCarrier.Kind kind, long a) {
-    return VecCarrier.canonical(kind, -a);
-  }
-
-  private static long floatAdd(VecCarrier.Kind kind, long a, long b) {
-    float r = Float.intBitsToFloat((int) a) + Float.intBitsToFloat((int) b);
-    return Float.floatToRawIntBits(r) & 0xFFFF_FFFFL;
-  }
-
-  private static long floatSub(VecCarrier.Kind kind, long a, long b) {
-    float r = Float.intBitsToFloat((int) a) - Float.intBitsToFloat((int) b);
-    return Float.floatToRawIntBits(r) & 0xFFFF_FFFFL;
-  }
-
-  private static long floatMul(VecCarrier.Kind kind, long a, long b) {
-    float r = Float.intBitsToFloat((int) a) * Float.intBitsToFloat((int) b);
-    return Float.floatToRawIntBits(r) & 0xFFFF_FFFFL;
-  }
-
-  private static long floatDiv(VecCarrier.Kind kind, long a, long b) {
-    float r = Float.intBitsToFloat((int) a) / Float.intBitsToFloat((int) b);
-    return Float.floatToRawIntBits(r) & 0xFFFF_FFFFL;
-  }
-
-  private static long floatNeg(VecCarrier.Kind kind, long a) {
-    float r = -Float.intBitsToFloat((int) a);
-    return Float.floatToRawIntBits(r) & 0xFFFF_FFFFL;
-  }
-
-  private static long doubleAdd(VecCarrier.Kind kind, long a, long b) {
-    double r = Double.longBitsToDouble(a) + Double.longBitsToDouble(b);
-    return Double.doubleToRawLongBits(r);
-  }
-
-  private static long doubleSub(VecCarrier.Kind kind, long a, long b) {
-    double r = Double.longBitsToDouble(a) - Double.longBitsToDouble(b);
-    return Double.doubleToRawLongBits(r);
-  }
-
-  private static long doubleMul(VecCarrier.Kind kind, long a, long b) {
-    double r = Double.longBitsToDouble(a) * Double.longBitsToDouble(b);
-    return Double.doubleToRawLongBits(r);
-  }
-
-  private static long doubleDiv(VecCarrier.Kind kind, long a, long b) {
-    double r = Double.longBitsToDouble(a) / Double.longBitsToDouble(b);
-    return Double.doubleToRawLongBits(r);
-  }
-
-  private static long doubleNeg(VecCarrier.Kind kind, long a) {
-    double r = -Double.longBitsToDouble(a);
-    return Double.doubleToRawLongBits(r);
-  }
-
-  private interface BinaryLane {
-    long apply(VecCarrier.Kind kind, long a, long b);
-  }
-
-  private interface UnaryLane {
-    long apply(VecCarrier.Kind kind, long a);
-  }
-
-  /**
-   * B3 zero-alloc slice: lane closures are stateless singletons bound once at
-   * class init (cold). Hot entries load them with {@code getstatic} instead
-   * of materializing a lambda per call, so no {@code invokedynamic} and no
-   * per-call closure garbage sits on the arithmetic fast path.
+  /*
+   * Note [W278 Hoisted Vec Lane Canonicalization]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The lane loops below dispatch directly on the operand category selected
+   * once per call (binary32 / binary64 / signed int / unsigned int) instead
+   * of a lane-interface call per lane, and the int canonicalization
+   * constants are hoisted out of the loop: signed lanes
+   * truncate-and-re-extend via `(v << shift) >> shift` and unsigned lanes
+   * via `v & mask`, both bit-identical to {@link VecCarrier#canonical} for
+   * every elemBits (64-bit lanes use shift 0 / mask -1L, the passthrough).
+   * Float lanes keep the exact IEEE op plus raw-bits round trip. Results,
+   * refusal shapes, and lane bounds are unchanged; only per-lane dispatch
+   * and the per-lane canonical switch are gone (INV-QUAL-006: no kind- or
+   * workload-specific casing; the category split is the frozen contract).
    */
-  private static final BinaryLane INT_ADD = VecArithOps::intAdd;
-  private static final BinaryLane INT_SUB = VecArithOps::intSub;
-  private static final BinaryLane INT_MUL = VecArithOps::intMul;
-  private static final BinaryLane F32_ADD = VecArithOps::floatAdd;
-  private static final BinaryLane F32_SUB = VecArithOps::floatSub;
-  private static final BinaryLane F32_MUL = VecArithOps::floatMul;
-  private static final BinaryLane F32_DIV = VecArithOps::floatDiv;
-  private static final BinaryLane F64_ADD = VecArithOps::doubleAdd;
-  private static final BinaryLane F64_SUB = VecArithOps::doubleSub;
-  private static final BinaryLane F64_MUL = VecArithOps::doubleMul;
-  private static final BinaryLane F64_DIV = VecArithOps::doubleDiv;
-  private static final UnaryLane INT_NEG = VecArithOps::intNeg;
-  private static final UnaryLane F32_NEG = VecArithOps::floatNeg;
-  private static final UnaryLane F64_NEG = VecArithOps::doubleNeg;
-  private static final BinaryLane INT_REFUSE_DIV = VecArithOps::refuseDivInt;
+  private static final int OP_ADD = 0;
+  private static final int OP_SUB = 1;
+  private static final int OP_MUL = 2;
+  private static final int OP_DIV = 3;
 
-  /** Cold integer-divide lane refusal (only reached via the hoisted constant). */
-  private static long refuseDivInt(VecCarrier.Kind kind, long a, long b) {
-    throw divIntFail(kind);
+  private static VecCarrier binaryLanes(int op, VecCarrier xc, VecCarrier yc) {
+    VecCarrier.Kind kind = xc.kind();
+    long[] out = new long[kind.lanes];
+    if (kind.isFloat) {
+      if (kind.elemBits == 32) {
+        for (int i = 0; i < out.length; i++) {
+          float a = Float.intBitsToFloat((int) xc.lane(i));
+          float b = Float.intBitsToFloat((int) yc.lane(i));
+          float r = switch (op) {
+            case OP_ADD -> a + b;
+            case OP_SUB -> a - b;
+            case OP_MUL -> a * b;
+            case OP_DIV -> a / b;
+            default -> throw new AssertionError("vecarith op " + op);
+          };
+          out[i] = Float.floatToRawIntBits(r) & 0xFFFF_FFFFL;
+        }
+      } else {
+        for (int i = 0; i < out.length; i++) {
+          double a = Double.longBitsToDouble(xc.lane(i));
+          double b = Double.longBitsToDouble(yc.lane(i));
+          double r = switch (op) {
+            case OP_ADD -> a + b;
+            case OP_SUB -> a - b;
+            case OP_MUL -> a * b;
+            case OP_DIV -> a / b;
+            default -> throw new AssertionError("vecarith op " + op);
+          };
+          out[i] = Double.doubleToRawLongBits(r);
+        }
+      }
+    } else if (kind.signed) {
+      int shift = 64 - kind.elemBits;
+      for (int i = 0; i < out.length; i++) {
+        long a = xc.lane(i), b = yc.lane(i);
+        long raw = switch (op) {
+          case OP_ADD -> a + b;
+          case OP_SUB -> a - b;
+          case OP_MUL -> a * b;
+          case OP_DIV -> throw divIntFail(kind);
+          default -> throw new AssertionError("vecarith op " + op);
+        };
+        out[i] = (raw << shift) >> shift;
+      }
+    } else {
+      long mask = kind.elemBits == 64 ? -1L : (1L << kind.elemBits) - 1L;
+      for (int i = 0; i < out.length; i++) {
+        long a = xc.lane(i), b = yc.lane(i);
+        long raw = switch (op) {
+          case OP_ADD -> a + b;
+          case OP_SUB -> a - b;
+          case OP_MUL -> a * b;
+          case OP_DIV -> throw divIntFail(kind);
+          default -> throw new AssertionError("vecarith op " + op);
+        };
+        out[i] = raw & mask;
+      }
+    }
+    return VecCarrier.wrap(kind, out);
   }
 
-  private static VecCarrier binaryLanes(
-      String op, VecCarrier xc, VecCarrier yc,
-      BinaryLane integer, BinaryLane binary32, BinaryLane binary64) {
+  private static VecCarrier unaryLanes(VecCarrier xc) {
     VecCarrier.Kind kind = xc.kind();
-    BinaryLane lane = kind.isFloat
-        ? (kind.elemBits == 32 ? binary32 : binary64)
-        : integer;
     long[] out = new long[kind.lanes];
-    for (int i = 0; i < out.length; i++) {
-      out[i] = lane.apply(kind, xc.lane(i), yc.lane(i));
+    if (kind.isFloat) {
+      if (kind.elemBits == 32) {
+        for (int i = 0; i < out.length; i++) {
+          float r = -Float.intBitsToFloat((int) xc.lane(i));
+          out[i] = Float.floatToRawIntBits(r) & 0xFFFF_FFFFL;
+        }
+      } else {
+        for (int i = 0; i < out.length; i++) {
+          double r = -Double.longBitsToDouble(xc.lane(i));
+          out[i] = Double.doubleToRawLongBits(r);
+        }
+      }
+    } else {
+      int shift = 64 - kind.elemBits;
+      long mask = kind.elemBits == 64 ? -1L : (1L << kind.elemBits) - 1L;
+      for (int i = 0; i < out.length; i++) {
+        long v = -xc.lane(i);
+        out[i] = kind.signed ? (v << shift) >> shift : v & mask;
+      }
     }
     return VecCarrier.wrap(kind, out);
   }
 
   private static VecCarrier binary(
-      String op, VecCarrier.Kind expected, Object x, Object y,
-      BinaryLane integer, BinaryLane binary32, BinaryLane binary64) {
+      String op, VecCarrier.Kind expected, Object x, Object y, int opCode) {
     VecCarrier xc = carrier(x, op);
     VecCarrier yc = carrier(y, op);
     expectKind(op, expected, xc);
@@ -229,20 +221,7 @@ public final class VecArithOps {
     // Implied by the two expected-kind gates above; retained as an explicit
     // x-vs-y invariant before any lane is read.
     sameKind(op, xc, yc);
-    return binaryLanes(op, xc, yc, integer, binary32, binary64);
-  }
-
-  private static VecCarrier unaryLanes(
-      String op, VecCarrier xc, UnaryLane integer, UnaryLane binary32, UnaryLane binary64) {
-    VecCarrier.Kind kind = xc.kind();
-    UnaryLane lane = kind.isFloat
-        ? (kind.elemBits == 32 ? binary32 : binary64)
-        : integer;
-    long[] out = new long[kind.lanes];
-    for (int i = 0; i < out.length; i++) {
-      out[i] = lane.apply(kind, xc.lane(i));
-    }
-    return VecCarrier.wrap(kind, out);
+    return binaryLanes(opCode, xc, yc);
   }
 
   /**
@@ -250,7 +229,7 @@ public final class VecArithOps {
    * Every operand must already be the expected kind.
    */
   public static VecCarrier add(VecCarrier.Kind expected, Object x, Object y) {
-    return binary("plus#", expected, x, y, INT_ADD, F32_ADD, F64_ADD);
+    return binary("plus#", expected, x, y, OP_ADD);
   }
 
   /**
@@ -258,7 +237,7 @@ public final class VecArithOps {
    * Every operand must already be the expected kind.
    */
   public static VecCarrier sub(VecCarrier.Kind expected, Object x, Object y) {
-    return binary("minus#", expected, x, y, INT_SUB, F32_SUB, F64_SUB);
+    return binary("minus#", expected, x, y, OP_SUB);
   }
 
   /**
@@ -266,7 +245,7 @@ public final class VecArithOps {
    * Every operand must already be the expected kind.
    */
   public static VecCarrier mul(VecCarrier.Kind expected, Object x, Object y) {
-    return binary("times#", expected, x, y, INT_MUL, F32_MUL, F64_MUL);
+    return binary("times#", expected, x, y, OP_MUL);
   }
 
   /**
@@ -284,9 +263,9 @@ public final class VecArithOps {
     if (!xc.kind().isFloat) {
       throw divIntFail(xc.kind());
     }
-    // The integer lane is unreachable (guarded above) and refuses rather
-    // than silently computing something divide-like on int/word lanes.
-    return binaryLanes("divide#", xc, yc, INT_REFUSE_DIV, F32_DIV, F64_DIV);
+    // The int arms of binaryLanes refuse OP_DIV defensively; the guard
+    // above owns the refusal, so they are unreachable from here.
+    return binaryLanes(OP_DIV, xc, yc);
   }
 
   /**
@@ -300,6 +279,6 @@ public final class VecArithOps {
     if (!xc.kind().signed && !xc.kind().isFloat) {
       throw negUnsignedFail(xc.kind());
     }
-    return unaryLanes("negate#", xc, INT_NEG, F32_NEG, F64_NEG);
+    return unaryLanes(xc);
   }
 }

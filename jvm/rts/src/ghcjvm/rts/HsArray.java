@@ -174,8 +174,11 @@ public final class HsArray {
    * as {@link #unsafeFreeze}).
    */
   public HsArray freezeCopy() {
-    HsArray c = new HsArray(Arrays.copyOf(payload, logical), logical, true);
+    // W278: reuse the cloneSlice copy shape (one alloc + one arraycopy)
+    // instead of the generic Arrays.copyOf machinery.
+    HsArray c = cloneSlice(0, logical);
     VarHandle.releaseFence();
+    c.frozen = true;
     return c;
   }
 
@@ -191,7 +194,9 @@ public final class HsArray {
   }
 
   public HsArray cloneArray() {
-    return new HsArray(Arrays.copyOf(payload, payload.length), logical, false);
+    // W278: payload.clone() is the single intrinsic arraycopy for an exact
+    // Object[] (same full-capacity copy as Arrays.copyOf(payload, length)).
+    return new HsArray(payload.clone(), logical, false);
   }
 
   /** Slice clone into a fresh mutable array ({@code cloneMutableArray#} shape). */
@@ -226,7 +231,7 @@ public final class HsArray {
     if (srcOff < 0 || destOff < 0 || n < 0
         || srcOff > logical || n > logical - srcOff
         || destOff > dest.logical || n > dest.logical - destOff) {
-      throw new IndexOutOfBoundsException("copyTo");
+      throw copyToFailure();
     }
     System.arraycopy(payload, srcOff, dest.payload, destOff, n);
   }
@@ -290,6 +295,11 @@ public final class HsArray {
 
   private static IndexOutOfBoundsException shrinkFailure(int n, int logical) {
     return new IndexOutOfBoundsException("shrink " + n + " of " + logical);
+  }
+
+  /** Cold copyTo refusal (see Note [B3 Heap Cold Refusal Outlines]). */
+  private static IndexOutOfBoundsException copyToFailure() {
+    return new IndexOutOfBoundsException("copyTo");
   }
 
   private static IndexOutOfBoundsException cloneSliceFailure(int offset, int n) {
