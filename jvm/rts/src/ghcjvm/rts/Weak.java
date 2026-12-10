@@ -412,7 +412,15 @@ public final class Weak {
         // (Conc/Sync.hs:662-665), so the ThreadId# holder is a legal weak
         // key/value here; its liveness resolves to captured-fiber retention
         // in the pass, never to holder markedness.
-        || o instanceof ThreadId;
+        || o instanceof ThreadId
+        // W270: unlifted guest heap values the pass already traces as
+        // roots (PromptTag# prompt tags, StablePtr/StableName cells) are
+        // legal mkWeak# keys/values natively; rejecting them faulted
+        // closed spuriously while WeakTrace accepted them. Same
+        // no-force instanceof discipline as every lane above.
+        || o instanceof PromptTag
+        || o instanceof StableTable.StablePtr
+        || o instanceof StableTable.StableName;
   }
 
   /**

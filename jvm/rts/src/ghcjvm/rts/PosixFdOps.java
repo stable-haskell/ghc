@@ -1762,4 +1762,191 @@ public final class PosixFdOps {
     }
     return (int) fd;
   }
+
+  /*
+   * Note [W270 pipe2 leg]
+   * ~~~~~~~~~~~~~~~~~~~~~~
+   * The event-manager wakeup/control pairs are created with pipe(2)
+   * (GHC.Internal.System.Posix / Event.Manager), the one POSIX fd row
+   * this lane still lacked: every other fd verb existed, so programs
+   * reaching pipe creation link-refused at admission. pipe2(2) is
+   * bound lazily and optionally (never in the mandatory NAMES set, so
+   * a libc without it cannot fail the whole profile): pipe2 where the
+   * candidate provides it, else the pipe(2) fallback with the
+   * O_CLOEXEC/O_NONBLOCK bits applied by fcntl F_SETFD/F_SETFL — the
+   * same kernel-visible flags, answered identically on Darwin (whose
+   * libSystem symbol set varies by release) and Linux. Only the two
+   * pipe2 flag bits admit; any other bit is the kernel's EINVAL
+   * (-1, cell set, no call), never a silent truncation. The fd pair
+   * lands in an output-validated NATIVE Addr (8 bytes, two int32);
+   * success mirror-commits both numbers under the lifecycle lock
+   * exactly like open/dup, and preserves errno.
+   */
+
+  /** Lazily resolved {pipe2-or-null, pipe-or-null} handles; empty until first use. */
+  private static volatile MethodHandle[] pipeHandles;
+
+  @SuppressWarnings("restricted")
+  private static MethodHandle[] pipeHandles() {
+    MethodHandle[] h = pipeHandles;
+    if (h != null) {
+      return h;
+    }
+    synchronized (SELECT_LOCK) {
+      h = pipeHandles;
+      if (h != null) {
+        return h;
+      }
+      requireNativeAccess();
+      MethodHandle pipe2 = null;
+      MethodHandle pipe = null;
+      FunctionDescriptor desc2 = FunctionDescriptor.of(
+          ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT);
+      FunctionDescriptor desc1 = FunctionDescriptor.of(
+          ValueLayout.JAVA_INT, ValueLayout.ADDRESS);
+      for (String candidate : PosixLibcLookup.candidates()) {
+        SymbolLookup lookup;
+        try {
+          lookup = SymbolLookup.libraryLookup(candidate, Arena.global());
+        } catch (RuntimeException e) {
+          continue;
+        }
+        if (pipe2 == null) {
+          var found = lookup.find("pipe2");
+          if (found.isPresent()) {
+            try {
+              pipe2 = Linker.nativeLinker().downcallHandle(
+                  found.get(), desc2, Linker.Option.captureCallState("errno"));
+            } catch (RuntimeException e) {
+              pipe2 = null;
+            }
+          }
+        }
+        if (pipe == null) {
+          var found = lookup.find("pipe");
+          if (found.isPresent()) {
+            try {
+              pipe = Linker.nativeLinker().downcallHandle(
+                  found.get(), desc1, Linker.Option.captureCallState("errno"));
+            } catch (RuntimeException e) {
+              pipe = null;
+            }
+          }
+        }
+        if (pipe2 != null || pipe != null) {
+          break;
+        }
+      }
+      h = new MethodHandle[] {pipe2, pipe};
+      pipeHandles = h;
+      return h;
+    }
+  }
+
+  /**
+   * {@code int pipe2(int fds[2], int flags)}: creates a pipe, writes
+   * the read end at {@code fds[0]} and the write end at {@code fds[1]}
+   * (int32 lanes), returning 0. Unsupported flag bits return {@code -1}
+   * with {@code EINVAL} and no call, like the kernel; a libc with
+   * neither symbol returns {@code -1} with {@code ENOSYS}. The output
+   * Addr must be NATIVE with at least 8 bytes in span (the
+   * {@code storageSlice} output discipline); malformed storage refuses
+   * loudly before any syscall.
+   *
+   * @return 0 on success (errno preserved), or -1 with errno set
+   */
+  public static int pipe2(Addr fds, long flags) {
+    MallocOps.flushCStdioIfNeeded();
+    if (flags != (int) flags) {
+      throw refuseOpenFlags(flags);
+    }
+    int iflags = (int) flags;
+    int cloexec = PosixOpenFlags.O_CLOEXEC;
+    int nonblock = PosixSignalOps.oNonblock();
+    if ((iflags & ~(cloexec | nonblock)) != 0) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
+      return -1;
+    }
+    MemorySegment seg = storageSlicePipe2(fds);
+    MethodHandle[] h = pipeHandles();
+    if (h[0] == null && h[1] == null) {
+      DeviceErrno.set("Mac OS X".equals(System.getProperty("os.name")) ? 78 : 38);
+      return -1;
+    }
+    synchronized (PosixFdTable.lifecycleLock()) {
+      MemorySegment state = ERRNO_STATE.get();
+      int rc;
+      try {
+        if (h[0] != null) {
+          rc = (int) h[0].invokeExact(state, seg, iflags);
+        } else {
+          rc = (int) h[1].invokeExact(state, seg);
+          if (rc == 0) {
+            applyPipeFallbackFlags(seg, iflags, cloexec, nonblock);
+          }
+        }
+      } catch (IllegalStateException e) {
+        throw e;
+      } catch (Throwable t) {
+        throw failed("pipe2", t);
+      }
+      if (rc < 0) {
+        DeviceErrno.set(capturedErrno(state));
+        return -1;
+      }
+      int rfd = seg.get(ValueLayout.JAVA_INT, 0L);
+      int wfd = seg.get(ValueLayout.JAVA_INT, 4L);
+      PosixFdTable.noteOpened(rfd);
+      ofdReleaseLocked(rfd);
+      PosixFdTable.noteOpened(wfd);
+      ofdReleaseLocked(wfd);
+      return 0;
+    }
+  }
+
+  /** pipe(2) fallback flag application (see Note [W270 pipe2 leg]). */
+  private static void applyPipeFallbackFlags(
+      MemorySegment seg, int iflags, int cloexec, int nonblock) {
+    int rfd = seg.get(ValueLayout.JAVA_INT, 0L);
+    int wfd = seg.get(ValueLayout.JAVA_INT, 4L);
+    int[] pair = {rfd, wfd};
+    for (int fd : pair) {
+      if ((iflags & cloexec) != 0) {
+        fcntlWrite(fd, fcntlSetfd(), 1L);
+      }
+      if ((iflags & nonblock) != 0) {
+        int fl = fcntlRead(fd, fcntlGetfl());
+        if (fl >= 0) {
+          fcntlWrite(fd, fcntlSetfl(), (long) (fl | nonblock));
+        }
+      }
+    }
+  }
+
+  /** Output-validated 8-byte fd-pair slice for {@link #pipe2} (cold label). */
+  private static MemorySegment storageSlicePipe2(Addr fds) {
+    if (fds == null) {
+      throw refuseNullAddr("pipe2");
+    }
+    if (fds.profile() != Addr.Profile.NATIVE) {
+      throw refuseNonNative("pipe2");
+    }
+    if (!(fds.owner instanceof NativeSegment seg) || seg.isClosed()) {
+      throw refuseClosedOwner("pipe2");
+    }
+    long offset = fds.token;
+    long size = seg.byteSize();
+    if (offset < 0L
+        || Long.compareUnsigned(offset, size) > 0
+        || Long.compareUnsigned(8L, size - offset) > 0) {
+      throw refuseOverrun("pipe2", offset, 8L, size);
+    }
+    if (seg.segment().isReadOnly()) {
+      throw refuseReadOnly("pipe2");
+    }
+    if (seg.hasLiftedCells()) {
+      fds.refuseIfLiftedIntersect("PosixFdOps pipe2", offset, 8L);
+    }
+    return seg.segment().asSlice(offset, 8L);
+  }
 }

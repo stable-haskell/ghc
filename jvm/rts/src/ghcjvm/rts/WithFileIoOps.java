@@ -561,9 +561,29 @@ public final class WithFileIoOps {
     }
   }
 
-  /** File size in bytes (GHC {@code hFileSize}); valid in any open mode. */
+  /**
+   * File size in bytes (GHC {@code hFileSize}); valid in any open mode
+   * on a regular file. Native GHC refuses non-regular files
+   * ({@code inappropriate type (not a regular file)}: its seek-to-end
+   * size probe cannot run), while {@code FileChannel.size()} answers
+   * a silent 0 from fstat for a FIFO/pipe. Probe seekability with
+   * {@code position()} first (the {@code isEof} discriminator) and
+   * refuse with {@code ESPIPE} on a non-seekable channel instead of
+   * publishing the bogus zero.
+   */
   public static long fileSize(Handle handle) throws IoError {
     Entry entry = liveEntry(handle, "hFileSize");
+    try {
+      entry.channel.position();
+    } catch (IOException e) {
+      if (errnoFor(e) == ESPIPE) {
+        throw new IoError(
+            "hFileSize", entry.path, ESPIPE, "inappropriate type (not a regular file)", e);
+      }
+      throw new IoError("hFileSize", entry.path, errnoFor(e), e.getMessage(), e);
+    } catch (RuntimeException e) {
+      throw new IoError("hFileSize", entry.path, errnoFor(e), e.getMessage(), e);
+    }
     try {
       return entry.channel.size();
     } catch (IOException e) {
