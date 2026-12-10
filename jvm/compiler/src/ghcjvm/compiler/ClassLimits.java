@@ -112,6 +112,34 @@ public final class ClassLimits {
    */
   public static final int SHARD_CODE_MAX = 60000;
 
+  /**
+   * Inline dispatch weight budget for one switch (w271-s2d): a case whose
+   * residual inline arms exceed this many AST nodes must outline further
+   * arms (down to {@link #ARM_LIFT_FLOOR_WEIGHT}) until the dispatch that
+   * stays in the entry method fits, instead of refusing at
+   * {@link #METHOD_CODE_MAX} after emission. Shared with
+   * {@code ColdArmOutlining.CASE_WEIGHT_BUDGET} so the two cannot drift.
+   */
+  public static final int INLINE_CASE_WEIGHT_MAX = 400;
+
+  /**
+   * Smallest arm the adaptive second tier may outline (w271-s2d): arms
+   * below the {@code ColdArmOutlining} hot threshold (24) but at or above
+   * this floor still lift when the residual dispatch would otherwise
+   * exceed {@link #INLINE_CASE_WEIGHT_MAX}. Below the floor the call
+   * overhead outweighs the dispatch saving, so the arm stays inline.
+   */
+  public static final int ARM_LIFT_FLOOR_WEIGHT = 6;
+
+  /**
+   * Constant-pool headroom reserved per hot-condy emission (w271-s2d): a
+   * {@code CONSTANT_Dynamic} plus its name/type, bootstrap handle and
+   * UTF-8 entries costs several pool slots, so the condy gate stops at
+   * {@code POOL_SAFE - CONDY_POOL_HEADROOM} and the last emitted condy
+   * can never push the class over the Stage-1 trigger by itself.
+   */
+  public static final int CONDY_POOL_HEADROOM = 16;
+
   /** Stage-2 trigger (ADR 0012 §1 shard classes): pool entries above this refuse. */
   public static final int POOL_SAFE = 60000;
 

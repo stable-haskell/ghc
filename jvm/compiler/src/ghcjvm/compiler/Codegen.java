@@ -6060,7 +6060,8 @@ final class Codegen {
    *
    * Every hot-condy emission is gated on BOTH
    * `hotCondyEmitted < MAX_HOT_CONDY_SLOTS (256)` AND the live
-   * constant-pool size `< ClassLimits.POOL_SAFE (60_000)`; once either
+   * constant-pool size `< ClassLimits.POOL_SAFE - CONDY_POOL_HEADROOM`;
+   * once either
    * cap is reached the site falls back seamlessly to the existing
    * `infos[]`/`cons[]`/`statics[]` array load, so `veritas`-scale
    * 43k-edge modules never approach the 65,535 constant-pool limit.
@@ -6093,7 +6094,10 @@ final class Codegen {
       return false;
     }
     int pool = poolSizeForTest >= 0 ? poolSizeForTest : cb.constantPool().size();
-    return pool < ClassLimits.POOL_SAFE;
+    // w271-s2d: reserve CONDY_POOL_HEADROOM slots for this emission's own
+    // condy/name-type/bootstrap entries so the last hot condy cannot push
+    // the class over the Stage-1 POOL_SAFE trigger by itself.
+    return pool < ClassLimits.POOL_SAFE - ClassLimits.CONDY_POOL_HEADROOM;
   }
 
   /** Wave 41 (iso-w41-03): consume one hot-condy slot after emitting. */

@@ -50,7 +50,10 @@ import java.util.function.Predicate;
  * document). When an {@code alg}/{@code prim} case has many arms
  * ({@value #MIN_ARMS} or more) or exceeds a clean inline weight budget
  * ({@value #CASE_WEIGHT_BUDGET} AST nodes), each heavy arm (at or above
- * {@value #ARM_OUTLINE_MIN_WEIGHT} nodes) is lifted into a fresh
+ * {@value #ARM_OUTLINE_MIN_WEIGHT} nodes; w271-s2d tier 2 additionally
+ * lifts medium arms down to {@link ClassLimits#ARM_LIFT_FLOOR_WEIGHT}
+ * while the residual inline weight exceeds
+ * {@link ClassLimits#INLINE_CASE_WEIGHT_MAX}) is lifted into a fresh
  * module-local function {@code <fun>$arm<case>_<arm>} taking the case
  * binder plus the pattern binders plus any enclosing value locals as
  * parameters, and the arm is replaced by a saturated call. The hot switch
@@ -112,7 +115,7 @@ public final class ColdArmOutlining {
   public static final int MIN_ARMS = 8;
 
   /** Case AST weight that qualifies regardless of arm count. */
-  public static final int CASE_WEIGHT_BUDGET = 400;
+  public static final int CASE_WEIGHT_BUDGET = ClassLimits.INLINE_CASE_WEIGHT_MAX;
 
   /** Arms at or above this weight are outlined from a qualifying case. */
   public static final int ARM_OUTLINE_MIN_WEIGHT = 24;
@@ -404,20 +407,23 @@ public final class ColdArmOutlining {
     // path scans linearly.
     List<Alt> alts = c.alts();
     int n = alts.size();
-    int[] armW = null;
-    if (n >= MIN_ARMS) {
-      armW = new int[n];
-      for (int i = 0; i < n; i++) {
-        armW[i] = weight(alts.get(i).rhs());
+    int[] armW = new int[n];
+    for (int i = 0; i < n; i++) {
+      armW[i] = weight(alts.get(i).rhs());
+    }
+    if (n < MIN_ARMS) {
+      long total = 1;
+      for (int w : armW) {
+        total += w;
       }
-    } else if (weight(c) <= CASE_WEIGHT_BUDGET) {
-      return c;
+      if (total <= CASE_WEIGHT_BUDGET && weight(c) <= CASE_WEIGHT_BUDGET) {
+        return c;
+      }
     }
     int seq = ctx.caseSeq++;
-    List<Alt> out = new ArrayList<>(n);
-    boolean lifted = false;
+    Bind[] lifts = new Bind[n];
+    // Tier 1 (unchanged): lift every heavy arm in arm order.
     for (int i = 0; i < n; i++) {
-      Alt a = alts.get(i);
       // B3 misc: refused arms used to repay the O(arm) weight walk on every
       // fixpoint round before failing the excluded-set lookup. The set is
       // empty on the common single-round pass, so the guard keeps light-arm
@@ -425,23 +431,76 @@ public final class ColdArmOutlining {
       // walk for refused arms. Same decision (both predicates are pure).
       if (!ctx.excluded.isEmpty()
           && ctx.excluded.contains(liftName(ctx.funName, seq, i))) {
-        out.add(a);
         continue;
       }
-      if ((armW != null ? armW[i] : weight(a.rhs())) < ARM_OUTLINE_MIN_WEIGHT) {
-        out.add(a);
+      if (armW[i] < ARM_OUTLINE_MIN_WEIGHT) {
         continue;
       }
-      Bind lift = tryLift(ctx, seq, i, c.binder(), a, enclosing, joins);
+      Bind lift = tryLift(ctx, seq, i, c.binder(), alts.get(i), enclosing, joins);
+      if (lift != null) {
+        lifts[i] = lift;
+        ctx.added.add(lift);
+        ctx.addedKeys.add(lift.binder().id().key());
+      }
+    }
+    // Tier 2 (w271-s2d): a mega-case of many medium arms (each below the
+    // tier-1 threshold, e.g. 100 arms of weight 20 in TH.Syntax-style
+    // generated switches) previously lifted nothing and refused at
+    // METHOD_CODE_MAX after emission. While the residual inline weight
+    // exceeds the dispatch budget, lift the largest remaining liftable
+    // arm at or above the floor; unliftable arms (joins, register
+    // budget, unresolved free refs) are skipped once and stay inline.
+    long residual = 1;
+    for (int i = 0; i < n; i++) {
+      if (lifts[i] == null) {
+        residual += armW[i];
+      }
+    }
+    // Tier-1 candidates (heavy arms, lifted or refused) are settled;
+    // tier 2 only considers the medium band below the tier-1 threshold.
+    boolean[] tried = new boolean[n];
+    for (int i = 0; i < n; i++) {
+      tried[i] = armW[i] >= ARM_OUTLINE_MIN_WEIGHT;
+    }
+    while (residual > ClassLimits.INLINE_CASE_WEIGHT_MAX) {
+      int best = -1;
+      for (int i = 0; i < n; i++) {
+        if (tried[i] || armW[i] < ClassLimits.ARM_LIFT_FLOOR_WEIGHT) {
+          continue;
+        }
+        if (!ctx.excluded.isEmpty()
+            && ctx.excluded.contains(liftName(ctx.funName, seq, i))) {
+          tried[i] = true;
+          continue;
+        }
+        if (best < 0 || armW[i] > armW[best]) {
+          best = i;
+        }
+      }
+      if (best < 0) {
+        break;
+      }
+      tried[best] = true;
+      Bind lift = tryLift(ctx, seq, best, c.binder(), alts.get(best), enclosing, joins);
       if (lift == null) {
-        out.add(a);
         continue;
       }
+      lifts[best] = lift;
       ctx.added.add(lift);
       ctx.addedKeys.add(lift.binder().id().key());
-      out.add(new Alt(a.c(), a.con(), a.lit(), a.binders(),
-          new App(lift.binder().id(), callArgs(lift))));
-      lifted = true;
+      residual -= armW[best];
+    }
+    boolean lifted = false;
+    List<Alt> out = new ArrayList<>(n);
+    for (int i = 0; i < n; i++) {
+      Alt a = alts.get(i);
+      if (lifts[i] == null) {
+        out.add(a);
+      } else {
+        lifted = true;
+        out.add(new Alt(a.c(), a.con(), a.lit(), a.binders(),
+            new App(lifts[i].binder().id(), callArgs(lifts[i]))));
+      }
     }
     if (!lifted) {
       return c;
