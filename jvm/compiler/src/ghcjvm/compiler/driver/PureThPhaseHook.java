@@ -3191,6 +3191,21 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   }
 
   /**
+   * Adds one {@code -i} / {@code -I} value to {@code dirs}, splitting a
+   * path-list value on the platform path separator exactly as GHC
+   * does (oracle-verified: {@code ghc -isub:.} and {@code ghc -Iinc:.}
+   * both resolve through every segment; w273-s1e multi-unit parity).
+   * An empty segment names the invocation directory. A single-segment
+   * value adds exactly one dir, so legacy argv reads byte-identical.
+   */
+  private static void addSplitDirs(List<Path> dirs, Path cwd, String value) {
+    for (String segment : value.split(java.util.regex.Pattern.quote(
+        java.io.File.pathSeparator), -1)) {
+      dirs.add(segment.isEmpty() ? cwd : cwd.resolve(segment).normalize());
+    }
+  }
+
+  /**
    * Include dirs from {@code -I} spellings (joined {@code -Idir},
    * {@code -I=dir}, and the split {@code -I dir} shape test drivers
    * emit) plus the parent directory of any {@code -include <file>}
@@ -3208,11 +3223,11 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       if (SourceDriver.FRONTEND_VALUE_FLAGS.contains(arg)) {
         i++;
       } else if (arg.equals("-I") && i + 1 < extraArgs.size()) {
-        dirs.add(cwd.resolve(extraArgs.get(++i)).normalize());
+        addSplitDirs(dirs, cwd, extraArgs.get(++i));
       } else if (arg.startsWith("-I=") && arg.length() > 3) {
-        dirs.add(cwd.resolve(arg.substring(3)).normalize());
+        addSplitDirs(dirs, cwd, arg.substring(3));
       } else if (arg.startsWith("-I") && arg.length() > 2) {
-        dirs.add(cwd.resolve(arg.substring(2)).normalize());
+        addSplitDirs(dirs, cwd, arg.substring(2));
       } else if (arg.equals("-include") && i + 1 < extraArgs.size()) {
         addIncludeFileDir(dirs, cwd, extraArgs.get(++i));
       } else if (arg.startsWith("-include") && arg.length() > 8) {
@@ -3244,11 +3259,11 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       if (SourceDriver.FRONTEND_VALUE_FLAGS.contains(arg)) {
         i++;
       } else if (arg.equals("-i") && i + 1 < extraArgs.size()) {
-        dirs.add(cwd.resolve(extraArgs.get(++i)).normalize());
+        addSplitDirs(dirs, cwd, extraArgs.get(++i));
       } else if (arg.startsWith("-i=") && arg.length() > 3) {
-        dirs.add(cwd.resolve(arg.substring(3)).normalize());
+        addSplitDirs(dirs, cwd, arg.substring(3));
       } else if (arg.startsWith("-i") && arg.length() > 2) {
-        dirs.add(cwd.resolve(arg.substring(2)).normalize());
+        addSplitDirs(dirs, cwd, arg.substring(2));
       }
     }
     return List.copyOf(dirs);

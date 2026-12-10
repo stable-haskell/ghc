@@ -1176,7 +1176,33 @@ public final class DriverPipeline {
    * once after discovery and converts it to a refusal before any stage,
    * and the program cache is bypassed while a closure is present because
    * its key binds fresh bytes plus the boot snapshot only.
+   *
+   * <p>w273-s1e multi-unit parity: dedup is canonical (real path when
+   * the file exists, else normalized absolute), so on a multi-unit
+   * {@code --make} build referencing both the bound boot archive and
+   * the closure, a closure document/jar already riding under an
+   * aliased boot spelling (symlink, {@code ./}, {@code ..}) emits
+   * exactly one {@code --ref-doc} / {@code --program}; first spelling
+   * wins and unset-closure argv stays byte-identical.
    */
+
+  /**
+   * Canonical dedup key for one argv path: the real path when the file
+   * exists (resolving symlinks, so a boot archive reached through a
+   * symlinked install home and the same closure archive named through
+   * {@code GHC_JVM_EXTRA_CLOSURE_JAR} count once), else the normalized
+   * absolute spelling. Dedup only: emission keeps the first spelling.
+   * See Note [Extra closure consumption] (w273-s1e multi-unit parity).
+   */
+  private static String canonicalKey(Path path) {
+    Path normalized = path.toAbsolutePath().normalize();
+    try {
+      return Files.exists(normalized) ? normalized.toRealPath().toString()
+          : normalized.toString();
+    } catch (IOException e) {
+      return normalized.toString();
+    }
+  }
 
   /** Extra-closure reference documents for argv (empty when unconfigured). */
   private static List<Path> extraClosureRefDocs() {
@@ -1209,16 +1235,21 @@ public final class DriverPipeline {
     if (requireEntry) {
       argv.add("--require-entry");
     }
+    java.util.Set<String> seenRefDocs = new java.util.HashSet<>();
     for (Path refDoc : refDocs) {
+      seenRefDocs.add(canonicalKey(refDoc));
       argv.add("--ref-doc");
       argv.add(refDoc.toAbsolutePath().toString());
     }
     // Extra closure documents ride after the caller's reference docs on
     // both lanes (compile-only boot snapshot and link-lane bound boot
     // or legacy empty set), mirroring ``SourceToJar``: loaded for symbol
-    // resolution, never compiled. See Note [Extra closure consumption].
+    // resolution, never compiled. Canonical dedup (w273-s1e): a closure
+    // document already named among the boot ref-docs under an aliased
+    // spelling (symlink, ``./``, ``..``) rides once, never twice.
+    // See Note [Extra closure consumption].
     for (Path refDoc : closureDocs) {
-      if (!refDocs.contains(refDoc)) {
+      if (seenRefDocs.add(canonicalKey(refDoc))) {
         argv.add("--ref-doc");
         argv.add(refDoc.toAbsolutePath().toString());
       }
@@ -1380,17 +1411,24 @@ public final class DriverPipeline {
         12 + 2 * (bootPrograms.size() + closurePrograms.size()));
     argv.add("--program");
     argv.add(programJar.toAbsolutePath().toString());
+    // Canonical seen-set (w273-s1e): the thin program jar first, then
+    // each boot program; a closure archive naming any already-riding
+    // file under an aliased spelling merges once, never twice
+    // (duplicate ``--program`` entries merge duplicate classes).
+    java.util.Set<String> seenPrograms = new java.util.HashSet<>();
+    seenPrograms.add(canonicalKey(programJar));
     for (Path bootProgram : bootPrograms) {
+      Path checked = Objects.requireNonNull(bootProgram, "bootPrograms element");
+      seenPrograms.add(canonicalKey(checked));
       argv.add("--program");
-      argv.add(Objects.requireNonNull(bootProgram, "bootPrograms element")
-          .toAbsolutePath().toString());
+      argv.add(checked.toAbsolutePath().toString());
     }
     // The prebuilt closure archive merges as a further ``--program``
     // after the bound boot archive, exactly as the boot archive itself
     // rides and mirroring ``SourceToJar``. See Note [Extra closure
     // consumption].
     for (Path closureProgram : closurePrograms) {
-      if (!bootPrograms.contains(closureProgram)) {
+      if (seenPrograms.add(canonicalKey(closureProgram))) {
         argv.add("--program");
         argv.add(closureProgram.toAbsolutePath().toString());
       }
