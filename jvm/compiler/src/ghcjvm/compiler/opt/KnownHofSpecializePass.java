@@ -466,6 +466,9 @@ public final class KnownHofSpecializePass implements JstgPass {
 
   @Override
   public Doc apply(OptCtx ctx, Doc doc) {
+    if (JstgOpt.exceedsModuleSpecBudget(doc)) {
+      return doc;
+    }
     cloneSeq = 0;
     inlSeq = 0;
     totalClones = 0;

@@ -145,7 +145,8 @@ public final class ConstructorSpecializePass implements JstgPass {
 
   @Override
   public Doc apply(OptCtx ctx, Doc doc) {
-    if (doc.module() != null && doc.module().startsWith("GHC.Internal.Bignum.")) {
+    if ((doc.module() != null && doc.module().startsWith("GHC.Internal.Bignum."))
+        || JstgOpt.exceedsModuleSpecBudget(doc)) {
       return doc;
     }
     Ctx c = new Ctx(doc);

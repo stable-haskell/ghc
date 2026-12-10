@@ -175,6 +175,9 @@ public final class SmallWrapperInlinePass implements JstgPass {
     if (doc == null) {
       throw nullDoc();
     }
+    if (JstgOpt.exceedsModuleSpecBudget(doc)) {
+      return doc;
+    }
     OptCtx c = ctx == null ? new OptCtx() : ctx;
     // See Note [Small wrapper inline]: a key bound twice at top level
     // registers nowhere, however the sibling is shaped.

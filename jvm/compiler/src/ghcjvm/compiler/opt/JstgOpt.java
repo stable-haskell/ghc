@@ -175,6 +175,78 @@ public final class JstgOpt {
     return out;
   }
 
+  static final int MAX_MODULE_SPEC_TOP_BINDS = 900;
+  static final int MAX_MODULE_SPEC_AST_NODES = 60_000;
+
+  /**
+   * Fail-closed structural headroom gate for code-duplicating optimization
+   * passes: modules already exceeding {@value #MAX_MODULE_SPEC_TOP_BINDS}
+   * top-level bindings or {@value #MAX_MODULE_SPEC_AST_NODES} expression nodes
+   * skip duplicating specialization so Stage-1 classes stay within {@code
+   * ClassLimits.POOL_SAFE}.
+   */
+  public static boolean exceedsModuleSpecBudget(Doc doc) {
+    if (doc == null) {
+      throw new IllegalArgumentException("doc is null");
+    }
+    int topBinds = 0;
+    for (Item it : doc.bindings()) {
+      if (it instanceof BindGroup bg) {
+        topBinds += bg.binds().size();
+        if (topBinds > MAX_MODULE_SPEC_TOP_BINDS) {
+          return true;
+        }
+      }
+    }
+    int[] count = {0};
+    for (Item it : doc.bindings()) {
+      if (it instanceof BindGroup bg) {
+        for (Bind b : bg.binds()) {
+          if (b.rhs() instanceof Closure cl
+              && countNodesExceeded(cl.body(), count, MAX_MODULE_SPEC_AST_NODES + 1)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean countNodesExceeded(Expr e, int[] count, int limit) {
+    if (e == null) {
+      return false;
+    }
+    if (++count[0] >= limit) {
+      return true;
+    }
+    return switch (e) {
+      case App ignored -> false;
+      case LitE ignored -> false;
+      case ConE ignored -> false;
+      case OpE ignored -> false;
+      case TickE t -> countNodesExceeded(t.body(), count, limit);
+      case CaseE c -> {
+        if (countNodesExceeded(c.scrut(), count, limit)) {
+          yield true;
+        }
+        for (Alt a : c.alts()) {
+          if (countNodesExceeded(a.rhs(), count, limit)) {
+            yield true;
+          }
+        }
+        yield false;
+      }
+      case LetE l -> {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure cl && countNodesExceeded(cl.body(), count, limit)) {
+            yield true;
+          }
+        }
+        yield countNodesExceeded(l.body(), count, limit);
+      }
+    };
+  }
+
   /**
    * Pre-pipeline lint gate: verifies before pass 0, attributing the
    * exact first pass on violation. Cold path (see Note [Outlined lint
