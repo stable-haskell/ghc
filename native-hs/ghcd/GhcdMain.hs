@@ -20,7 +20,11 @@
 -- > ghc  --dump-bmstg - INPUT...  canonical .bmstg of the link/pruned module to stdout
 -- > ghc  --dump-mstg - INPUT...  canonical text .mstg of the same module to stdout
 -- > ghc  --from-mstg - --to-target=T  stdin .bmstg stage (UnifiedMstgPhasePipe) to one artifact
--- > ghc  --make [--target=T] [-c] [-iDIR]... [-o OUT | --out-dir DIR] [--entry E] INPUT.hs...
+-- > ghc  --make [--target=T] [-c] [-iDIR]... [-o OUT | --out-dir DIR | -odir DIR]
+-- >                         [-hidir DIR] [--entry E] INPUT.hs...  (-hidir writes
+-- >                         one GHCD-HI 1 interface file per compiled module)
+-- > ghc  --show-iface FILE  print a GHCD-HI/.mstg interface normalized, exit 0
+-- > ghc  --abi-hash FILE    print the FNV-1a64 content digest of one file
 -- >                         source-graph compile (Note [W272 --make source-graph dispatch]):
 -- >                         transitive local imports discovered in dependency order;
 -- >                         link mode routes like --target=, '-c' writes per-root
@@ -50,9 +54,11 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Control.Exception (SomeException, try)
 import Data.Char (isDigit, isLower, isSpace, isUpper)
-import Data.List (isInfixOf, isPrefixOf, isSuffixOf, partition, sort)
+import Data.Bits (xor)
+import Data.List (isInfixOf, isPrefixOf, isSuffixOf, partition, sort, stripPrefix)
 
-import Data.Word (Word8)
+import Data.Word (Word64, Word8)
+import Numeric (showHex)
 import System.Directory (createDirectoryIfMissing, doesFileExist)
 import System.Environment (getArgs)
 import System.FilePath ((</>), dropExtension, takeBaseName, takeDirectory)
@@ -173,7 +179,8 @@ import GhcdMcpJsonRpc (RpcEnv (..), dispatchOne, idOrNull, isValidId)
 import GhcdMcpTypes (NameSpaceTag (NsValue), Span (..), symIdOf)
 import MstgDriverPipeline (knownPassNames, parseOptMstg)
 import MstgAst (MstgBind (..), MstgItem (..), MstgModule, TargetProfile,
-                binderIdent, miName, mstgItems)
+                binderIdent, miName, mstgItems, mstgName, mstgUnit)
+import PkgCasHash (sha256, toHexLower)
 import MstgCodec (freezeText, utf8ToString)
 import StgMultiTargetPipeline
   ( MultiTarget (..)
@@ -321,6 +328,9 @@ main = do
       ["--list-targets"] -> mapM_ (putStrLn . backendLine) backendRegistry
       ("--backend" : bs) -> backendRoute "--backend" bs
       ("--target" : bs) -> backendRoute "--target" bs
+      ("--abi-hash" : rest) -> abiHashMain rest
+      ["--show-iface", fp] -> showIfaceMain fp
+      [a] | Just fp <- showIfaceEq a -> showIfaceMain fp
       [a] | Just (flag, b) <- backendEq a -> backendRoute flag [b]
       _other -> daemonDispatch got
     daemonDispatch got = case classifyDaemonArgs got of
@@ -345,14 +355,14 @@ main = do
 unifiedUsageLines :: [String]
 unifiedUsageLines =
   [ daemonUsage
-  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR] [--entry E] INPUT... | --make [--target=T] [-c] [-iDIR]... [-o OUT|--out-dir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
+  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] INPUT... | --make [--target=T] [-c] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
   ]
 
 infoLines :: [String]
 infoLines =
   [ ghcdVersion
   , "backends: ncg llvm jvm clr wasmgc"
-  , "modes: --daemon --lsp --dap --mcp --version --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --from-mstg --to-target --make -c -i -O0 -O1 -O2 --opt-mstg"
+  , "modes: --daemon --lsp --dap --mcp --version --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --from-mstg --to-target --make -c -i -O0 -O1 -O2 --opt-mstg -odir -hidir --show-iface --abi-hash"
   , "os: " ++ SI.os
   , "arch: " ++ SI.arch
   , "build: cabal in-process (macOS/Linux)"
@@ -544,10 +554,13 @@ isTargetCompileArgs args = case targetArgRest args of
   Nothing -> False
   where
     isCompileOperand a =
-      a `elem` ["-", "-o", "--entry", "--out-dir", "--stem", "--opt-mstg"]
+      a `elem` ["-", "-o", "--entry", "--out-dir", "--stem", "--opt-mstg",
+                "-odir", "--odir", "-hidir", "--hidir"]
         || isOptFlagLike a
         || "--entry=" `isPrefixOf` a || "--out-dir=" `isPrefixOf` a
-        || "--stem=" `isPrefixOf` a || any (`isSuffixOf` a) inputSuffixes
+        || "--stem=" `isPrefixOf` a || "-odir=" `isPrefixOf` a
+        || "--odir=" `isPrefixOf` a || "-hidir=" `isPrefixOf` a
+        || "--hidir=" `isPrefixOf` a || any (`isSuffixOf` a) inputSuffixes
 
 -- Note [W271 -O / --opt-mstg parity]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -598,10 +611,12 @@ data CompileCfg = CompileCfg
   , ccOutDir :: Maybe FilePath
   , ccStem :: Maybe String
   , ccOptLevel :: Int
+  , ccObjDir :: Maybe FilePath
+  , ccHiDir :: Maybe FilePath
   } deriving (Eq, Show)
 
 defaultCompileCfg :: CompileCfg
-defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing
 
 -- | Compile-mode options plus inputs; @-@ and bare operands are inputs,
 -- empty operands and unknown flags refuse fail-closed.
@@ -614,6 +629,10 @@ parseCompileOpts = go defaultCompileCfg []
     go cfg inputs ("--entry" : rest) = needOpt cfg inputs "--entry" rest (\v c -> c {ccEntry = v})
     go cfg inputs ("--out-dir" : rest) = needOpt cfg inputs "--out-dir" rest (\v c -> c {ccOutDir = Just v})
     go cfg inputs ("--stem" : rest) = needOpt cfg inputs "--stem" rest (\v c -> c {ccStem = Just v})
+    go cfg inputs ("-odir" : rest) = needOpt cfg inputs "-odir" rest (\v c -> c {ccObjDir = Just v})
+    go cfg inputs ("--odir" : rest) = needOpt cfg inputs "--odir" rest (\v c -> c {ccObjDir = Just v})
+    go cfg inputs ("-hidir" : rest) = needOpt cfg inputs "-hidir" rest (\v c -> c {ccHiDir = Just v})
+    go cfg inputs ("--hidir" : rest) = needOpt cfg inputs "--hidir" rest (\v c -> c {ccHiDir = Just v})
     go cfg inputs (a : rest)
       | isOptFlagLike a = case optFlagLevel a of
           Left why -> Left why
@@ -621,6 +640,10 @@ parseCompileOpts = go defaultCompileCfg []
       | "--entry=" `isPrefixOf` a = optEq cfg inputs "--entry" (drop 8 a) rest (\v c -> c {ccEntry = v})
       | "--out-dir=" `isPrefixOf` a = optEq cfg inputs "--out-dir" (drop 10 a) rest (\v c -> c {ccOutDir = Just v})
       | "--stem=" `isPrefixOf` a = optEq cfg inputs "--stem" (drop 7 a) rest (\v c -> c {ccStem = Just v})
+      | "-odir=" `isPrefixOf` a = optEq cfg inputs "-odir" (drop 6 a) rest (\v c -> c {ccObjDir = Just v})
+      | "--odir=" `isPrefixOf` a = optEq cfg inputs "--odir" (drop 8 a) rest (\v c -> c {ccObjDir = Just v})
+      | "-hidir=" `isPrefixOf` a = optEq cfg inputs "-hidir" (drop 7 a) rest (\v c -> c {ccHiDir = Just v})
+      | "--hidir=" `isPrefixOf` a = optEq cfg inputs "--hidir" (drop 8 a) rest (\v c -> c {ccHiDir = Just v})
       | a == "-" || not ("-" `isPrefixOf` a) = go cfg (a : inputs) rest
       | otherwise = Left ("unknown compile flag: " ++ a)
     needOpt _cfg _inputs flag [] _k = Left ("missing argument to flag " ++ flag)
@@ -712,6 +735,172 @@ eitherOrRefuse :: Either String a -> IO a
 eitherOrRefuse (Left e) = refuseBackend e >> exitFailure
 eitherOrRefuse (Right x) = pure x
 
+-- Note [W273 -hidir/-odir/--show-iface/--abi-hash]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC metadata flags on both compile doors (@--target=@ and @--make@,
+-- spellings @-odir@\/@--odir@ and @-hidir@\/@--hidir@, pair or @=@ form,
+-- last wins, missing\/empty operands refuse): @-odir@ is the object
+-- root -- artifacts land at @<odir>\/<stem><suffix>@ exactly as with
+-- @--out-dir@, and combining it with @-o@\/@--out-dir@ refuses (the
+-- @-o@+@--out-dir@ refusal text is unchanged). @-hidir@ writes one
+-- deterministic @GHCD-HI 1@ interface per compiled module at
+-- @<hidir>\/<Module\/Path>.hi@: version, module, unit, sorted top-level
+-- binders, then @abi-hash:@ the SHA-256 (OS library via 'PkgCasHash')
+-- of the preceding header lines; without @-hidir@ no interface file
+-- is written (existing stdout\/cwd behaviour is unchanged). The query
+-- doors mirror 'UnifiedMstgDriverMain': @--show-iface FILE@ prints the
+-- normalized interface (a @GHCD-HI 1@ file is re-rendered from its
+-- validated fields with a recomputed abi-hash; any other file must
+-- decode as a serialized MSTG module and prints its canonical text),
+-- and @--abi-hash FILE@ prints the FNV-1a64 hex digest of exactly one
+-- file's bytes. Missing, malformed, or multiple operands fail closed
+-- with nothing on stdout. See Note [Unified multi-target / pipe dispatch].
+
+joinCommaMain :: [String] -> String
+joinCommaMain [] = ""
+joinCommaMain [x] = x
+joinCommaMain (x : xs) = x ++ "," ++ joinCommaMain xs
+
+hiBindersOf :: MstgModule -> [String]
+hiBindersOf mm = dedupSortedMain (sort
+  [ miName (binderIdent b)
+  | MBindGroup _rec binds <- mstgItems mm
+  , MstgBind b _rhs <- binds
+  ])
+
+hiHeaderLines :: String -> MstgModule -> [String]
+hiHeaderLines modN mm =
+  [ "GHCD-HI 1"
+  , "module: " ++ modN
+  , "unit: " ++ mstgUnit mm
+  , "binders: " ++ case hiBindersOf mm of
+      [] -> "-"
+      bs -> joinCommaMain bs
+  ]
+
+hiAbiHash :: [String] -> String
+hiAbiHash hdr = toHexLower (sha256 (B8.pack (concatMap (++ "\n") hdr)))
+
+hiTextFor :: String -> MstgModule -> B.ByteString
+hiTextFor modN mm = B8.pack (concatMap (++ "\n") (hiHeaderLines modN mm
+  ++ ["abi-hash: " ++ hiAbiHash (hiHeaderLines modN mm)]))
+
+-- | Serialized modules carry their real-MstgModule name; a lowered .hs
+-- unit is named @Unit@, so the door's source-header hint wins there.
+emitHiFiles :: CompileCfg -> [String] -> [MstgModule] -> IO ()
+emitHiFiles cfg hints modules = case ccHiDir cfg of
+  Nothing -> pure ()
+  Just dir -> mapM_ (emitAt dir) (zip [0 ..] modules)
+  where
+    nameAt i mm = case mstgName mm of
+      "Unit" -> hintAt i
+      "" -> hintAt i
+      n -> n
+      where
+        hintAt j = case drop j hints of
+          (h : _h) | not (null h) -> h
+          _any -> mstgName mm
+    emitAt dir (i, mm) = emitOne dir (nameAt i mm) mm
+    emitOne dir modN mm = do
+      let rel = map (\c -> if c == '.' then '/' else c) modN
+          path = dir </> (rel ++ ".hi")
+      r <- try (createDirectoryIfMissing True (takeDirectory path)
+                >> B.writeFile path (hiTextFor modN mm)) :: IO (Either SomeException ())
+      case r of
+        Left e -> refuseBackend ("compile: cannot write interface " ++ path
+          ++ ": " ++ show e) >> exitFailure
+        Right () -> pure ()
+
+hiHintOf :: FilePath -> IO String
+hiHintOf p
+  | isHsInput p = do
+      r <- readModInfo p
+      pure $ case r of
+        Right info -> modName info
+        Left _e -> takeBaseName (dropExtension p)
+  | otherwise = pure ""
+
+refuseQuery :: String -> IO ()
+refuseQuery msg = hPutStrLn stderr ("ghc: refusing: " ++ msg) >> exitFailure
+
+showIfaceEq :: String -> Maybe String
+showIfaceEq a = stripPrefix "--show-iface=" a
+
+showIfaceMain :: FilePath -> IO ()
+showIfaceMain fp
+  | null fp = refuseQuery "--show-iface requires a file argument"
+  | otherwise = do
+      r <- try (B.readFile fp) :: IO (Either SomeException B.ByteString)
+      case r of
+        Left e -> refuseQuery ("--show-iface: cannot read " ++ fp ++ ": " ++ show e)
+        Right bytes -> case renderIface bytes of
+          Left why -> refuseQuery ("--show-iface: " ++ fp ++ ": " ++ why)
+          Right txt -> writeBytesStdout txt
+
+renderIface :: B.ByteString -> Either String B.ByteString
+renderIface bytes
+  | B8.pack "GHCD-HI 1\n" `B8.isPrefixOf` bytes = parseGhcdHi bytes
+  | otherwise = case decodeBmstgStreamChecked bytes of
+      Left e -> Left e
+      Right mm -> Right (freezeText mm)
+
+parseGhcdHi :: B.ByteString -> Either String B.ByteString
+parseGhcdHi bytes = case utf8ToString bytes of
+  Left e -> Left e
+  Right txt -> case lines txt of
+    [v, modL, unitL, bindL, abiL]
+      | v == "GHCD-HI 1" -> do
+          modN <- fieldOf "module: " modL
+          unit <- fieldOf "unit: " unitL
+          bindTxt <- fieldOf "binders: " bindL
+          abi <- fieldOf "abi-hash: " abiL
+          if null modN || null unit || not (isAbiHex abi)
+            then Left "malformed GHCD-HI interface fields"
+            else
+              let bs = case bindTxt of
+                    "-" -> []
+                    _any -> dedupSortedMain (sort (splitComma bindTxt))
+                  hdr = [v, "module: " ++ modN, "unit: " ++ unit,
+                         "binders: " ++ case bs of
+                           [] -> "-"
+                           _any -> joinCommaMain bs]
+              in if any null bs
+                 then Left "malformed GHCD-HI binder list"
+                 else Right (B8.pack (concatMap (++ "\n")
+                        (hdr ++ ["abi-hash: " ++ hiAbiHash hdr])))
+      | otherwise -> Left "malformed GHCD-HI interface (want 5 lines)"
+    _other -> Left "malformed GHCD-HI interface (want 5 lines)"
+  where
+    fieldOf pfx line = case stripPrefix pfx line of
+      Just v -> Right v
+      Nothing -> Left ("malformed GHCD-HI field: " ++ line)
+    isAbiHex s = length s == 64
+      && all (\c -> isDigit c || (c >= 'a' && c <= 'f')) s
+    splitComma s = case break (== ',') s of
+      (x, ',' : rest) -> x : splitComma rest
+      (x, _done) -> [x]
+
+abiHashHexMain :: B.ByteString -> String
+abiHashHexMain bytes = padLeft (showHex fnv "")
+  where
+    fnv = go 14695981039346656037 0
+    go acc i
+      | i >= B.length bytes = acc
+      | otherwise = let acc' = (acc `xor` fromIntegral (B.index bytes i))
+                            * 1099511628211 :: Word64
+                    in acc' `seq` go acc' (i + 1)
+    padLeft ds = replicate (16 - length ds) '0' ++ ds
+
+abiHashMain :: [String] -> IO ()
+abiHashMain [fp]
+  | not (null fp) && not ("-" `isPrefixOf` fp) = do
+      r <- try (B.readFile fp) :: IO (Either SomeException B.ByteString)
+      case r of
+        Left e -> refuseQuery ("--abi-hash: cannot read " ++ fp ++ ": " ++ show e)
+        Right bytes -> putStrLn (abiHashHexMain bytes)
+  | otherwise = refuseQuery "--abi-hash requires exactly one input file"
+abiHashMain _other = refuseQuery "--abi-hash requires exactly one input file"
+
 targetCompileMain :: [String] -> IO ()
 targetCompileMain args = do
   (tname, rest) <- case targetArgRest args of
@@ -725,6 +914,8 @@ targetCompileMain args = do
   modules <- loadInputs inputs prof >>= eitherOrRefuse
   let opts = PipelineOpts (ccEntry cfg) targets (ccOptLevel cfg >= 1) True
   arts <- eitherOrRefuse (compileModulesToTargets opts modules)
+  hints <- mapM hiHintOf inputs
+  emitHiFiles cfg hints modules
   emitArtifacts cfg arts
 
 -- | Write one artifact file, refusing fail-closed (clean message, no
@@ -746,31 +937,40 @@ verifyArtifact TargetX86_64Pe bytes
 verifyArtifact t bytes = verifyArtifactMagic t bytes
 
 emitArtifacts :: CompileCfg -> [TargetArtifact] -> IO ()
-emitArtifacts cfg arts = case (ccOut cfg, ccOutDir cfg) of
-  (Just _out, Just _dir) ->
-    refuseBackend "compile: at most one of -o and --out-dir" >> exitFailure
-  (Just out, Nothing) -> case arts of
-    [TargetArtifact t bytes _mod] -> do
-      _ <- eitherOrRefuse (verifyArtifact t bytes)
-      if out == "-" then writeBytesStdout bytes else writeFileChecked out bytes
-    _otherwise -> refuseBackend "compile: -o needs exactly one --target" >> exitFailure
-  (Nothing, Just dir) -> do
-    r <- try (createDirectoryIfMissing True dir) :: IO (Either SomeException ())
-    case r of
-      Left e -> refuseBackend ("compile: cannot create --out-dir " ++ dir ++ ": " ++ show e) >> exitFailure
-      Right () -> pure ()
-    let stem = case ccStem cfg of
-          Just s -> s
-          Nothing -> ccEntry cfg
-    mapM_ (\(TargetArtifact t bytes _mod) -> do
-             _ <- eitherOrRefuse (verifyArtifact t bytes)
-             writeFileChecked (dir </> (stem ++ targetSuffix t)) bytes) arts
-  (Nothing, Nothing) -> case arts of
-    [TargetArtifact t bytes _mod] -> do
-      _ <- eitherOrRefuse (verifyArtifact t bytes)
-      writeBytesStdout bytes
-    _otherwise ->
-      refuseBackend "compile: multiple targets need --out-dir DIR" >> exitFailure
+emitArtifacts cfg arts
+  | ccOut cfg /= Nothing && ccOutDir cfg /= Nothing =
+      refuseBackend "compile: at most one of -o and --out-dir" >> exitFailure
+  | ccObjDir cfg /= Nothing && (ccOut cfg /= Nothing || ccOutDir cfg /= Nothing) =
+      refuseBackend "compile: at most one of -o/--out-dir and -odir" >> exitFailure
+  | otherwise = case (ccOut cfg, effDir) of
+      (Just _out, Just _dir) ->
+        refuseBackend "compile: at most one of -o/--out-dir and -odir" >> exitFailure
+      (Just out, Nothing) -> case arts of
+        [TargetArtifact t bytes _mod] -> do
+          _ <- eitherOrRefuse (verifyArtifact t bytes)
+          if out == "-" then writeBytesStdout bytes else writeFileChecked out bytes
+        _otherwise -> refuseBackend "compile: -o needs exactly one --target" >> exitFailure
+      (Nothing, Just dir) -> do
+        r <- try (createDirectoryIfMissing True dir) :: IO (Either SomeException ())
+        case r of
+          Left e -> refuseBackend ("compile: cannot create --out-dir " ++ dir ++ ": " ++ show e) >> exitFailure
+          Right () -> pure ()
+        let stem = case ccStem cfg of
+              Just s -> s
+              Nothing -> ccEntry cfg
+        mapM_ (\(TargetArtifact t bytes _mod) -> do
+                 _ <- eitherOrRefuse (verifyArtifact t bytes)
+                 writeFileChecked (dir </> (stem ++ targetSuffix t)) bytes) arts
+      (Nothing, Nothing) -> case arts of
+        [TargetArtifact t bytes _mod] -> do
+          _ <- eitherOrRefuse (verifyArtifact t bytes)
+          writeBytesStdout bytes
+        _otherwise ->
+          refuseBackend "compile: multiple targets need --out-dir DIR" >> exitFailure
+  where
+    effDir = case ccOutDir cfg of
+      Just d -> Just d
+      Nothing -> ccObjDir cfg
 
 -- Note [W272 --make source-graph dispatch]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -827,6 +1027,10 @@ parseMakeOpts = go defaultMakeCfg []
     go cfg inputs ("--entry" : rest) = needOpt cfg inputs "--entry" rest (\v c -> c {mkCfg = (mkCfg c) {ccEntry = v}, mkEntrySet = True})
     go cfg inputs ("--out-dir" : rest) = needOpt cfg inputs "--out-dir" rest (\v c -> c {mkCfg = (mkCfg c) {ccOutDir = Just v}})
     go cfg inputs ("--stem" : rest) = needOpt cfg inputs "--stem" rest (\v c -> c {mkCfg = (mkCfg c) {ccStem = Just v}})
+    go cfg inputs ("-odir" : rest) = needOpt cfg inputs "-odir" rest (\v c -> c {mkCfg = (mkCfg c) {ccObjDir = Just v}})
+    go cfg inputs ("--odir" : rest) = needOpt cfg inputs "--odir" rest (\v c -> c {mkCfg = (mkCfg c) {ccObjDir = Just v}})
+    go cfg inputs ("-hidir" : rest) = needOpt cfg inputs "-hidir" rest (\v c -> c {mkCfg = (mkCfg c) {ccHiDir = Just v}})
+    go cfg inputs ("--hidir" : rest) = needOpt cfg inputs "--hidir" rest (\v c -> c {mkCfg = (mkCfg c) {ccHiDir = Just v}})
     go cfg inputs (a : rest)
       | isOptFlagLike a = case optFlagLevel a of
           Left why -> Left why
@@ -836,6 +1040,10 @@ parseMakeOpts = go defaultMakeCfg []
       | "--entry=" `isPrefixOf` a = optEq cfg inputs "--entry" (drop 8 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccEntry = v}, mkEntrySet = True})
       | "--out-dir=" `isPrefixOf` a = optEq cfg inputs "--out-dir" (drop 10 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccOutDir = Just v}})
       | "--stem=" `isPrefixOf` a = optEq cfg inputs "--stem" (drop 7 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccStem = Just v}})
+      | "-odir=" `isPrefixOf` a = optEq cfg inputs "-odir" (drop 6 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccObjDir = Just v}})
+      | "--odir=" `isPrefixOf` a = optEq cfg inputs "--odir" (drop 8 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccObjDir = Just v}})
+      | "-hidir=" `isPrefixOf` a = optEq cfg inputs "-hidir" (drop 7 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccHiDir = Just v}})
+      | "--hidir=" `isPrefixOf` a = optEq cfg inputs "--hidir" (drop 8 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccHiDir = Just v}})
       | "-o" `isPrefixOf` a && length a > 2 =
           go (cfg {mkCfg = (mkCfg cfg) {ccOut = Just (drop 2 a)}}) inputs rest
       | "-i" `isPrefixOf` a && length a > 2 =
@@ -1048,6 +1256,7 @@ makeMain args = do
       let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
           opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
       arts <- eitherOrRefuse (compileModulesToTargets opts modules)
+      emitHiFiles cfg (map modName topo) modules
       emitArtifacts cfg arts
 
 -- | Root module names in argv order, deduplicated.
@@ -1076,12 +1285,16 @@ dedupDirs = go []
 makeCompileOnlyMain :: MakeCfg -> CompileCfg -> [MultiTarget] -> TargetProfile
                     -> [ModInfo] -> Map.Map String ModInfo -> [String] -> IO ()
 makeCompileOnlyMain mcfg cfg targets prof topo byName rootNames = do
-  case (ccOut cfg, ccOutDir cfg) of
-    (Just _out, Just _dir) ->
+  case (ccOut cfg, ccOutDir cfg, ccObjDir cfg) of
+    (Just _out, Just _dir, _od) ->
       refuseBackend "make: at most one of -o and --out-dir" >> exitFailure
-    (Just "-", _dir) ->
+    (Just _out, _dir, Just _od) ->
+      refuseBackend "make: at most one of -o/--out-dir and -odir" >> exitFailure
+    (Nothing, Just _dir, Just _od) ->
+      refuseBackend "make: at most one of -o/--out-dir and -odir" >> exitFailure
+    (Just "-", _dir, _od) ->
       refuseBackend "make: -c refuses -o - (compile-only never writes stdout)" >> exitFailure
-    (Just _out, Nothing)
+    (Just _out, Nothing, Nothing)
       | length rootNames /= 1 || length targets /= 1 ->
           refuseBackend "make: -c -o needs exactly one root and one --target"
             >> exitFailure
@@ -1091,7 +1304,7 @@ makeCompileOnlyMain mcfg cfg targets prof topo byName rootNames = do
       | length rootNames > 1 ->
           refuseBackend "make: --stem with -c needs exactly one root" >> exitFailure
     _any -> pure ()
-  case ccOutDir cfg of
+  case (case ccOutDir cfg of Just d -> Just d; Nothing -> ccObjDir cfg) of
     Nothing -> pure ()
     Just dir -> do
       r <- try (createDirectoryIfMissing True dir) :: IO (Either SomeException ())
@@ -1114,6 +1327,7 @@ compileRoot mcfg cfg targets prof topo byName rootName = do
   let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
       opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
   arts <- eitherOrRefuse (compileModulesToTargets opts modules)
+  emitHiFiles cfg [rootName] modules
   mapM_ (\(TargetArtifact t bytes _mod) -> do
            _ <- eitherOrRefuse (verifyArtifact t bytes)
            writeFileChecked (compileOnlyPath cfg stem t) bytes) arts
@@ -1123,7 +1337,9 @@ compileOnlyPath cfg stem t = case ccOut cfg of
   Just out -> out
   Nothing -> case ccOutDir cfg of
     Just dir -> dir </> (stem ++ targetSuffix t)
-    Nothing -> stem ++ targetSuffix t
+    Nothing -> case ccObjDir cfg of
+      Just dir -> dir </> (stem ++ targetSuffix t)
+      Nothing -> stem ++ targetSuffix t
 
 stagePipeMain :: [String] -> IO ()
 stagePipeMain args = do

@@ -5,7 +5,7 @@ cabal-version:      2.4
 --   ghc -O1 -Wall -Werror --make
 name:               ghcd
 version:            0.1.0.0
-synopsis:           Unified ghc/ghcd: --daemon, --lsp, --dap, --mcp, --target, --target=B, --version, --info, --self-check
+synopsis:           Unified ghc/ghcd: --daemon, --lsp, --dap, --mcp, --target, --target=B, -odir, -hidir, --show-iface, --abi-hash, --version, --info, --self-check
 description:
   Two executables (ghc and ghcd) sharing GhcdMain.hs, exposing all
   three resident surfaces over stdio (LSP 3.17 via LspServer, DAP via
@@ -17,7 +17,9 @@ description:
   compiles (@--target={jvm,llvm-bc,wasmgc,clr,all}@ over
   StgMultiTargetPipeline) and composable .bmstg pipe stages
   (@--dump-bmstg -@ / @--from-mstg - --to-target=@ over
-  UnifiedMstgPhasePipe), plus a deterministic offline self-check.
+  UnifiedMstgPhasePipe), GHC metadata flags (@-odir@ object root,
+  @-hidir@ GHCD-HI interface emission, @--show-iface@ and @--abi-hash@
+  queries), plus a deterministic offline self-check.
   Unknown modes fail closed. No external jvm/compiler subprocess
   (INV-COMP-007) and no external compiler or interpreter is invoked.
   Hadrian-free Cabal build on macOS and Linux, in-process only.
