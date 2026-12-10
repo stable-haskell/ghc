@@ -299,7 +299,10 @@ jobs:
     name: 'Phases 4-5 cabal-mhs / ${{ matrix.plat }}'
     needs: [mhs-and-tools]
     runs-on: ${{ matrix.runs-on }}
-    timeout-minutes: 120
+    # Linux phase 5b is ~56m. Darwin -H600M -K64M swap-stalled in the
+    # first Cabal-syntax module and this 120-minute cap cancelled it
+    # (run 48402465539). 360 matches the other Darwin mhs jobs.
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
@@ -406,6 +409,20 @@ jobs:
           export PATH="$GITHUB_WORKSPACE/_build/mhs-stage1/bin:$HOME/.mcabal/bin:$PATH"
           export MHS_PREFIX="$HOME/.mcabal"
           command -v alex && alex --version
+          # build-cabal-mhs.sh hardcodes +RTS -H600M -K64M. A cell is 16
+          # bytes and the stack reservation is touched like the heap, so
+          # that pair swap-stalls the 7GB macos-latest runner (Phase 5b
+          # produced no import line for 100m). Stage 1 compiler stages
+          # use 400M/8M on Darwin for the same reason. Linux keeps 600M.
+          if [ "$(uname -s)" = "Darwin" ]; then
+            sed -i '' 's/+RTS -H600M -K64M -RTS/+RTS -H400M -K8M -RTS/g' \
+              _build/cabal-src/bootstrap/mhs/build-cabal-mhs.sh
+            if grep -n 'H600M' _build/cabal-src/bootstrap/mhs/build-cabal-mhs.sh; then
+              echo "ERROR: Darwin cabal-mhs heap was not rewritten" >&2
+              exit 1
+            fi
+            grep -n 'RTS -H' _build/cabal-src/bootstrap/mhs/build-cabal-mhs.sh
+          fi
           bootstrap/mhs/ci-time.sh run _build/timing-phase4-5.tsv \
             phase5-shims "Phase 5a — Build mhs-compat-shims pkg" -- \
             bash _build/cabal-src/bootstrap/mhs/build-cabal-mhs.sh toolchain
