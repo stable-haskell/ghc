@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -55,6 +56,13 @@ public final class DirectoryAndProcessOps {
       new ConcurrentHashMap<>();
   private static final ConcurrentMap<Long, Process> PROCS =
       new ConcurrentHashMap<>();
+
+  /** Exit status learned by a wait/poll, keyed by spawn handle. */
+  private static final ConcurrentMap<Long, Integer> EXIT_CACHE =
+      new ConcurrentHashMap<>();
+
+  /** {@link #getProcessExitCode} result while the child is still running. */
+  public static final int PROCESS_RUNNING = -2;
 
   /** Snapshot of one open directory iteration. */
   private static final class DirHandle {
@@ -393,8 +401,60 @@ public final class DirectoryAndProcessOps {
     }
   }
 
-  /** Current working directory, or {@code null} if unreadable. */
+  /** Lazily-resolved libc {@code getcwd} downcall (FFM, this class only). */
+  @SuppressWarnings("restricted")
+  private static java.lang.invoke.MethodHandle getcwdHandle() {
+    try {
+      java.lang.foreign.MemorySegment sym =
+          java.lang.foreign.Linker.nativeLinker().defaultLookup().find("getcwd").orElse(null);
+      if (sym == null) {
+        return null;
+      }
+      return java.lang.foreign.Linker.nativeLinker().downcallHandle(
+          sym,
+          java.lang.foreign.FunctionDescriptor.of(
+              java.lang.foreign.ValueLayout.ADDRESS,
+              java.lang.foreign.ValueLayout.ADDRESS,
+              java.lang.foreign.ValueLayout.JAVA_LONG));
+    } catch (RuntimeException | LinkageError e) {
+      return null;
+    }
+  }
+
+  private static final java.lang.invoke.MethodHandle GETCWD = getcwdHandle();
+
+  /**
+   * Current working directory from the live OS state, or {@code null}
+   * if unreadable. The JDK caches its startup directory (neither a
+   * {@code user.dir} property rewrite nor a native {@code chdir} is
+   * reflected by {@link Paths}), so a native {@code chdir} performed
+   * through another RTS leg would leave the property stale; the
+   * {@code getcwd(3)} downcall answers the directory the process is
+   * actually in, falling back to the {@code user.dir} property only
+   * where no native leg exists.
+   */
   public static String getcwd() {
+    if (GETCWD != null) {
+      try (var arena = java.lang.foreign.Arena.ofConfined()) {
+        @SuppressWarnings("restricted")
+        java.lang.foreign.MemorySegment buf = arena.allocate(4096L);
+        @SuppressWarnings("restricted")
+        java.lang.foreign.MemorySegment out =
+            (java.lang.foreign.MemorySegment) GETCWD.invokeExact(buf, 4096L);
+        if (out != null
+            && !out.equals(java.lang.foreign.MemorySegment.NULL)
+            && !buf.equals(java.lang.foreign.MemorySegment.NULL)) {
+          String live = buf.getString(0, StandardCharsets.UTF_8);
+          if (!live.isEmpty()) {
+            return live;
+          }
+        }
+      } catch (Throwable e) {
+        if (e instanceof InterruptedException) {
+          Thread.currentThread().interrupt();
+        }
+      }
+    }
     try {
       return System.getProperty("user.dir");
     } catch (RuntimeException e) {
@@ -468,25 +528,44 @@ public final class DirectoryAndProcessOps {
    *
    * @throws NullPointerException when {@code argv} or any element is null
    */
-  public static long spawnProcess(String[] argv, String cwd) {
+  private static ProcessBuilder builderOrNull(String[] argv, String cwd) {
     Objects.requireNonNull(argv, "argv");
     for (String a : argv) {
       Objects.requireNonNull(a, "argv element");
     }
     if (argv.length == 0) {
+      return null;
+    }
+    ProcessBuilder pb = new ProcessBuilder(argv.clone());
+    if (cwd != null && !cwd.isEmpty()) {
+      Path dir = checkedPath(cwd);
+      if (dir == null || !Files.isDirectory(dir)) {
+        return null;
+      }
+      pb.directory(dir.toFile());
+    }
+    return pb;
+  }
+
+  private static long startHandle(ProcessBuilder pb) {
+    try {
+      Process proc = pb.start();
+      long handle = NEXT_HANDLE.getAndIncrement();
+      PROCS.put(handle, proc);
+      return handle;
+    } catch (IOException | RuntimeException e) {
       return INVALID_HANDLE;
     }
+  }
+
+  public static long spawnProcess(String[] argv, String cwd) {
+    ProcessBuilder pb = builderOrNull(argv, cwd);
+    if (pb == null) {
+      return INVALID_HANDLE;
+    }
+    pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+    pb.redirectError(ProcessBuilder.Redirect.DISCARD);
     try {
-      ProcessBuilder pb = new ProcessBuilder(argv.clone());
-      pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
-      pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-      if (cwd != null && !cwd.isEmpty()) {
-        Path dir = checkedPath(cwd);
-        if (dir == null || !Files.isDirectory(dir)) {
-          return INVALID_HANDLE;
-        }
-        pb.directory(dir.toFile());
-      }
       Process proc = pb.start();
       try {
         proc.getOutputStream().close();
@@ -502,17 +581,112 @@ public final class DirectoryAndProcessOps {
   }
 
   /**
-   * Block until the process exits and report its exit code,
-   * or {@code -1} for an unknown handle (including a directory
-   * handle) or an interrupted wait.
+   * Spawn {@code argv[0]} with all three standard streams inherited
+   * from this process (the {@code System.Process} {@code Inherit}
+   * shape: {@code rawSystem "sh" ["-c", "echo testing"]} must print
+   * on the parent's stdout, not be discarded). {@code cwd} and the
+   * refusal contract match {@link #spawnProcess}.
+   *
+   * @throws NullPointerException when {@code argv} or any element is null
    */
-  public static int waitForProcessExitCode(long handle) {
+  public static long spawnProcessInherit(String[] argv, String cwd) {
+    ProcessBuilder pb = builderOrNull(argv, cwd);
+    if (pb == null) {
+      return INVALID_HANDLE;
+    }
+    pb.inheritIO();
+    return startHandle(pb);
+  }
+
+  /**
+   * Spawn {@code argv[0]} redirecting any standard stream whose fd
+   * is {@code >= 0} from/to that already-open OS descriptor (the
+   * {@code UseHandle}/pipe shapes: a redirected file handle for
+   * stdout+stderr, pipe read/write ends for a {@code cat} chain);
+   * fd {@code -1} inherits that stream. Redirection goes through
+   * {@code /dev/fd/<fd>}, which duplicates the descriptor into the
+   * child; an fd that is not open fails the spawn closed with
+   * {@link #INVALID_HANDLE}, as does any fd {@code < -1}. The caller
+   * keeps ownership of every fd and closes its own copies.
+   *
+   * @throws NullPointerException when {@code argv} or any element is null
+   */
+  public static long spawnProcessFd(String[] argv, String cwd,
+                                    int stdinFd, int stdoutFd, int stderrFd) {
+    ProcessBuilder pb = builderOrNull(argv, cwd);
+    if (pb == null || stdinFd < -1 || stdoutFd < -1 || stderrFd < -1) {
+      return INVALID_HANDLE;
+    }
+    if (stdinFd >= 0) {
+      pb.redirectInput(new File("/dev/fd/" + stdinFd));
+    }
+    if (stdoutFd >= 0) {
+      pb.redirectOutput(new File("/dev/fd/" + stdoutFd));
+    }
+    if (stderrFd >= 0) {
+      pb.redirectError(new File("/dev/fd/" + stderrFd));
+    }
+    return startHandle(pb);
+  }
+
+  private static int cacheExit(long handle, int code) {
+    Integer seen = EXIT_CACHE.putIfAbsent(handle, code);
+    return seen != null ? seen : code;
+  }
+
+  /**
+   * Non-blocking poll ({@code System.Process.getProcessExitCode}):
+   * the exit code once the child has exited (served from the exit
+   * cache when a blocking wait already learned it),
+   * {@link #PROCESS_RUNNING} while it is still alive, or {@code -1}
+   * for a negative/unknown handle (including a directory handle).
+   * Never blocks and never reaps twice.
+   */
+  public static int getProcessExitCode(long handle) {
+    if (handle <= 0) {
+      return OP_FAILED;
+    }
+    Integer cached = EXIT_CACHE.get(handle);
+    if (cached != null) {
+      return cached;
+    }
+    Process proc = PROCS.get(handle);
+    if (proc == null) {
+      return OP_FAILED;
+    }
+    if (proc.isAlive()) {
+      return PROCESS_RUNNING;
+    }
+    try {
+      return cacheExit(handle, proc.exitValue());
+    } catch (IllegalThreadStateException e) {
+      return PROCESS_RUNNING;
+    } catch (RuntimeException e) {
+      return OP_FAILED;
+    }
+  }
+
+  /**
+   * Block until the process exits and report its exit code
+   * ({@code System.Process.waitForProcess}), caching it for later
+   * polls; {@code -1} for a negative/unknown handle (including a
+   * directory handle) or an interrupted wait (not cached, the
+   * interrupt flag is restored so a retry can still reap it).
+   */
+  public static int waitForProcess(long handle) {
+    if (handle <= 0) {
+      return OP_FAILED;
+    }
+    Integer cached = EXIT_CACHE.get(handle);
+    if (cached != null) {
+      return cached;
+    }
     Process proc = PROCS.get(handle);
     if (proc == null) {
       return OP_FAILED;
     }
     try {
-      return proc.waitFor();
+      return cacheExit(handle, proc.waitFor());
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       return OP_FAILED;
@@ -520,11 +694,24 @@ public final class DirectoryAndProcessOps {
   }
 
   /**
+   * Block until the process exits and report its exit code,
+   * or {@code -1} for an unknown handle (including a directory
+   * handle) or an interrupted wait. Alias of {@link #waitForProcess}
+   * kept for the existing Pixel bridges.
+   */
+  public static int waitForProcessExitCode(long handle) {
+    return waitForProcess(handle);
+  }
+
+  /**
    * Ask the process to terminate. Returns {@code 0} when the
-   * signal was delivered, {@code -1} for an unknown handle
+   * signal was delivered, {@code -1} for a negative/unknown handle
    * (including a directory handle).
    */
   public static int terminateProcess(long handle) {
+    if (handle <= 0) {
+      return OP_FAILED;
+    }
     Process proc = PROCS.get(handle);
     if (proc == null) {
       return OP_FAILED;
@@ -535,6 +722,76 @@ public final class DirectoryAndProcessOps {
     } catch (RuntimeException e) {
       return OP_FAILED;
     }
+  }
+
+  /** OS pid of a spawned handle, or {@code -1} for negative/unknown. */
+  public static long getProcessPid(long handle) {
+    if (handle <= 0) {
+      return INVALID_HANDLE;
+    }
+    Process proc = PROCS.get(handle);
+    if (proc == null) {
+      return INVALID_HANDLE;
+    }
+    try {
+      long pid = proc.pid();
+      return pid > 0 ? pid : INVALID_HANDLE;
+    } catch (RuntimeException e) {
+      return INVALID_HANDLE;
+    }
+  }
+
+  /** Lazily-resolved libc {@code getpgid} downcall (FFM, this class only). */
+  @SuppressWarnings("restricted")
+  private static java.lang.invoke.MethodHandle getpgidHandle() {
+    try {
+      java.lang.foreign.MemorySegment sym =
+          java.lang.foreign.Linker.nativeLinker().defaultLookup().find("getpgid").orElse(null);
+      if (sym == null) {
+        return null;
+      }
+      return java.lang.foreign.Linker.nativeLinker().downcallHandle(
+          sym,
+          java.lang.foreign.FunctionDescriptor.of(
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_INT));
+    } catch (RuntimeException | LinkageError e) {
+      return null;
+    }
+  }
+
+  private static final java.lang.invoke.MethodHandle GETPGID = getpgidHandle();
+
+  /**
+   * Process-group id for an OS pid ({@code getpgid(2)}), or {@code -1}
+   * fail-closed for a non-positive/out-of-range pid, an unknown pid
+   * ({@code getpgid} refuses), or a platform with no {@code getpgid}
+   * leg. Never guesses the parent group.
+   */
+  public static long getProcessGroupIDOfPid(long pid) {
+    if (pid <= 0 || pid > Integer.MAX_VALUE || GETPGID == null) {
+      return INVALID_HANDLE;
+    }
+    try {
+      int pgid = (int) GETPGID.invokeExact((int) pid);
+      return pgid > 0 ? pgid : INVALID_HANDLE;
+    } catch (Throwable e) {
+      if (e instanceof InterruptedException) {
+        Thread.currentThread().interrupt();
+      }
+      return INVALID_HANDLE;
+    }
+  }
+
+  /**
+   * Process-group id of the child behind a spawn handle
+   * ({@code System.Posix.Process.getProcessGroupIDOf} shape), or
+   * {@code -1} for a negative/unknown handle or a child whose pid
+   * cannot be resolved or queried.
+   */
+  public static long getProcessGroupIDOf(long handle) {
+    long pid = getProcessPid(handle);
+    return pid < 0 ? INVALID_HANDLE : getProcessGroupIDOfPid(pid);
   }
 
   /** Hard-link {@code from} to {@code to}; {@code 0}/{@code -1} fail-closed. */
