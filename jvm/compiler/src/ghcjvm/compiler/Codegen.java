@@ -19894,6 +19894,7 @@ final class Codegen {
       cb.lxor();
     } else if (op == opShl || op == opShr) {
       cb.lload(ns.slot());
+      cb.l2i(); // JVM shift amounts are int; a long amount fails verification.
       if (op == opShl) {
         cb.lshl();
       } else if (signed) {
@@ -19930,6 +19931,15 @@ final class Codegen {
     if (narrow && op != opOrd) {
       cb.ldc(0xFFFFFFFFL);
       cb.land();
+      if (signed) {
+        // Signed narrow lanes are canonically sign-extended (Primops):
+        // zero-masking alone would box e.g. Int32 complement 0 as
+        // 4294967295 instead of -1 for every generic reader.
+        ldcInt(cb, 32);
+        cb.lshl();
+        ldcInt(cb, 32);
+        cb.lshr();
+      }
     }
     Local res = m.alloc(false);
     cb.lstore(res.slot());
