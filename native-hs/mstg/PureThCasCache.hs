@@ -31,6 +31,10 @@ module PureThCasCache
   , cacheLookupEpoch
   , cacheInsertEpoch
   , matchesEpoch
+  , CasError (..)
+  , validCasKey
+  , cacheInsertChecked
+  , cacheLookupTarget
   , sliceEnv
   , renderKey
   , renderEnv
@@ -118,15 +122,28 @@ data EpochError
   = EmptyCompilerFingerprint
   | EmptyRtsFingerprint
   | EmptyCodegenFingerprint
+  | BlankCompilerFingerprint
+  | BlankRtsFingerprint
+  | BlankCodegenFingerprint
   deriving (Eq, Show)
 
--- | Smart constructor: empty components refuse instead of keying
--- weakly under an underspecified epoch.
+-- | A fingerprint is blank when it carries no visible character
+-- (all whitespace) or smuggles a frame separator ('\NUL').
+blankPart :: String -> Bool
+blankPart s = all (\c -> c == ' ' || c == '\t' || c == '\n' || c == '\r') s
+  || any (== '\NUL') s
+
+-- | Smart constructor: empty or blank components refuse instead of
+-- keying weakly under an underspecified epoch. See Note
+-- [INV-COMP-008 epoch keying].
 mkEpoch :: String -> String -> String -> Either EpochError Epoch
 mkEpoch compiler rts codegen
   | null compiler = Left EmptyCompilerFingerprint
   | null rts = Left EmptyRtsFingerprint
   | null codegen = Left EmptyCodegenFingerprint
+  | blankPart compiler = Left BlankCompilerFingerprint
+  | blankPart rts = Left BlankRtsFingerprint
+  | blankPart codegen = Left BlankCodegenFingerprint
   | otherwise = Right (Epoch compiler rts codegen)
 
 -- | Length-framed epoch rendering: distinct triples never collide
@@ -194,14 +211,62 @@ matchesEpoch epoch e env k = epochSpliceKey epoch e env == k
 -- occur in the expression (plus any module-qualified roots).
 sliceEnv :: Exp -> ReifyEnv -> ReifyEnv
 sliceEnv e env =
-  let want = S.fromList (expNames e)
-      keep n = S.member n want
+  let want = expNames e
+      exactSet = S.fromList want
+      baseModSet = S.fromList [(nameBase n, nameModule n) | n <- want]
+      qualifiedBases = S.fromList
+        [nameBase n | n <- want, case nameModule n of Just _ -> True; Nothing -> False]
+      -- Qualifier-compatible match (either side unqualified, or both
+      -- equal): a splice may mention @Mod.answer@ while the snapshot
+      -- keys the unqualified @answer@ (or vice versa); exact-only
+      -- matching would slice that entry out and turn a semantic
+      -- change into a stale hit. Over-keeping costs a re-evaluation;
+      -- under-keeping is unsound. All probes are 'Set' lookups.
+      keep n = S.member n exactSet
+        || S.member (nameBase n, nameModule n) baseModSet
+        || S.member (nameBase n, Nothing) baseModSet
+        || (case nameModule n of
+              Nothing -> S.member (nameBase n) qualifiedBases
+              Just _ -> False)
   in ReifyEnv
     { envTyCons = filter (keep . fst) (envTyCons env)
     , envClasses = filter (keep . fst) (envClasses env)
     , envVars = filter (keep . fst) (envVars env)
     , envDataCons = filter (\(n, (parent, _)) -> keep n || keep parent) (envDataCons env)
     }
+
+-- | Fail-closed cache refusals for the checked accessors.
+data CasError
+  = MalformedCasKey
+  | BlankEntryTarget
+  deriving (Eq, Show)
+
+-- | A well-formed key: both halves are 64-digit lowercase hex
+-- SHA-256 digests (the 'spliceKey'/'epochSpliceKey' shape).
+validCasKey :: CasKey -> Bool
+validCasKey k = isDigest (ckExprHash k) && isDigest (ckEnvHash k)
+  where
+    isDigest s = length s == 64 && all isHexLower s
+    isHexLower c =
+      (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+
+-- | Insert refusing malformed keys and blank entry targets instead
+-- of poisoning the cache with unreachable or untyped entries.
+cacheInsertChecked :: CasKey -> CasEntry -> SpliceCache -> Either CasError SpliceCache
+cacheInsertChecked k entry cache
+  | not (validCasKey k) = Left MalformedCasKey
+  | blankPart (ceTarget entry) = Left BlankEntryTarget
+  | otherwise = Right (cacheInsert k entry cache)
+
+-- | Target-scoped lookup: a blank requested target, a malformed
+-- key, or an entry stamped for another target is a deterministic
+-- miss, never a cross-target hit.
+cacheLookupTarget :: String -> CasKey -> SpliceCache -> Maybe CasEntry
+cacheLookupTarget target k cache
+  | blankPart target || not (validCasKey k) = Nothing
+  | otherwise = case cacheLookup k cache of
+      Just entry | ceTarget entry == target -> Just entry
+      _other -> Nothing
 
 -- | All names occurring in an expression (functions, constructors,
 -- quoted names, and names inside types, patterns, and nested

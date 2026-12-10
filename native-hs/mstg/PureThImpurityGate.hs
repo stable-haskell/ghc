@@ -627,6 +627,39 @@ bannedNames =
   , (CatRunIO, "throw#", "exceptions are host effects; use total pure code")
   , (CatRunIO, "catch#", "exceptions are host effects; use total pure code")
   , (CatRunIO, "evaluate", "forcing IO values is a host effect; use pure values")
+  , (CatUnsafePerform, "unsafeFixIO", "unsafe IO escapes the hermetic boundary; express the splice purely")
+  , (CatUnsafePerform, "unsafeEquality#", "representation forgery escapes the hermetic boundary; express the splice purely")
+  , (CatUnsafePerform, "reallyUnsafePtrEquality#", "representation forgery escapes the hermetic boundary; express the splice purely")
+  , (CatRunIO, "throwIO", "exceptions are host effects; use total pure code")
+  , (CatRunIO, "forkIO", "threads are host effects; express the splice as a pure expression")
+  , (CatRunIO, "threadDelay", "timing hosts are nondeterministic; express the splice as a pure expression")
+  , (CatRunIO, "exitWith", "process exit is a host effect; return the splice value instead")
+  , (CatRunIO, "newIORef", "mutable references are host effects; use pure values")
+  , (CatRunIO, "readIORef", "mutable references are host effects; use pure values")
+  , (CatRunIO, "writeIORef", "mutable references are host effects; use pure values")
+  , (CatRunIO, "modifyIORef", "mutable references are host effects; use pure values")
+  , (CatRunIO, "modifyIORef'", "mutable references are host effects; use pure values")
+  , (CatRunIO, "atomicModifyIORef", "mutable references are host effects; use pure values")
+  , (CatRunIO, "atomicModifyIORef'", "mutable references are host effects; use pure values")
+  , (CatRunIO, "atomicWriteIORef", "mutable references are host effects; use pure values")
+  , (CatFileIO, "removeFile", "file deletes are IO; compute the output set outside the splice")
+  , (CatFileIO, "renameFile", "file moves are IO; compute the output set outside the splice")
+  , (CatFileIO, "copyFile", "file copies are IO; inline the content instead")
+  , (CatFileIO, "removePathForcibly", "file deletes are IO; compute the output set outside the splice")
+  , (CatDirIO, "removeDirectory", "directory writes are IO; create outputs outside the splice")
+  , (CatDirIO, "getTemporaryDirectory", "host layout probes are IO; pass paths in explicitly")
+  , (CatDirIO, "canonicalizePath", "host layout probes are IO; pass paths in explicitly")
+  , (CatDirIO, "makeAbsolute", "host layout probes are IO; pass paths in explicitly")
+  , (CatEnvIO, "getArgs", "argument probes are IO; pass configuration in explicitly")
+  , (CatEnvIO, "getProgName", "environment probes are IO; pass configuration in explicitly")
+  , (CatEnvIO, "unsetEnv", "environment effects are IO; configure the build outside the splice")
+  , (CatEnvIO, "findExecutable", "PATH probes are IO; pass paths in explicitly")
+  , (CatNetworkIO, "getHostName", "network access is forbidden in splices; fetch inputs before expansion")
+  , (CatProcessIO, "rawSystem", "subprocesses are forbidden in splices; compute the value purely")
+  , (CatProcessIO, "spawnProcess", "subprocesses are forbidden in splices; compute the value purely")
+  , (CatForeignPtr, "touch#", "weak-pointer lifetimes are host effects; use pure values")
+  , (CatForeignPtr, "deRefWeak#", "weak pointers pin host objects; use pure values")
+  , (CatForeignPtr, "finalizeWeak#", "finalizers run IO; use pure values")
   ]
 
 -- | Banned raw-text substrings: @(category, substring, remediation)@.
@@ -728,6 +761,39 @@ bannedSubstrings =
   , (CatRunIO, "throw#", "exceptions are host effects; use total pure code")
   , (CatRunIO, "catch#", "exceptions are host effects; use total pure code")
   , (CatRunIO, "evaluate", "forcing IO values is a host effect; use pure values")
+  , (CatUnsafePerform, "unsafeFixIO", "unsafe IO escapes the hermetic boundary; express the splice purely")
+  , (CatUnsafePerform, "unsafeEquality#", "representation forgery escapes the hermetic boundary; express the splice purely")
+  , (CatUnsafePerform, "reallyUnsafePtrEquality#", "representation forgery escapes the hermetic boundary; express the splice purely")
+  , (CatRunIO, "throwIO", "exceptions are host effects; use total pure code")
+  , (CatRunIO, "forkIO", "threads are host effects; express the splice as a pure expression")
+  , (CatRunIO, "threadDelay", "timing hosts are nondeterministic; express the splice as a pure expression")
+  , (CatRunIO, "exitWith", "process exit is a host effect; return the splice value instead")
+  , (CatRunIO, "newIORef", "mutable references are host effects; use pure values")
+  , (CatRunIO, "readIORef", "mutable references are host effects; use pure values")
+  , (CatRunIO, "writeIORef", "mutable references are host effects; use pure values")
+  , (CatRunIO, "modifyIORef", "mutable references are host effects; use pure values")
+  , (CatRunIO, "modifyIORef'", "mutable references are host effects; use pure values")
+  , (CatRunIO, "atomicModifyIORef", "mutable references are host effects; use pure values")
+  , (CatRunIO, "atomicModifyIORef'", "mutable references are host effects; use pure values")
+  , (CatRunIO, "atomicWriteIORef", "mutable references are host effects; use pure values")
+  , (CatFileIO, "removeFile", "file deletes are IO; compute the output set outside the splice")
+  , (CatFileIO, "renameFile", "file moves are IO; compute the output set outside the splice")
+  , (CatFileIO, "copyFile", "file copies are IO; inline the content instead")
+  , (CatFileIO, "removePathForcibly", "file deletes are IO; compute the output set outside the splice")
+  , (CatDirIO, "removeDirectory", "directory writes are IO; create outputs outside the splice")
+  , (CatDirIO, "getTemporaryDirectory", "host layout probes are IO; pass paths in explicitly")
+  , (CatDirIO, "canonicalizePath", "host layout probes are IO; pass paths in explicitly")
+  , (CatDirIO, "makeAbsolute", "host layout probes are IO; pass paths in explicitly")
+  , (CatEnvIO, "getArgs", "argument probes are IO; pass configuration in explicitly")
+  , (CatEnvIO, "getProgName", "environment probes are IO; pass configuration in explicitly")
+  , (CatEnvIO, "unsetEnv", "environment effects are IO; configure the build outside the splice")
+  , (CatEnvIO, "findExecutable", "PATH probes are IO; pass paths in explicitly")
+  , (CatNetworkIO, "getHostName", "network access is forbidden in splices; fetch inputs before expansion")
+  , (CatProcessIO, "rawSystem", "subprocesses are forbidden in splices; compute the value purely")
+  , (CatProcessIO, "spawnProcess", "subprocesses are forbidden in splices; compute the value purely")
+  , (CatForeignPtr, "touch#", "weak-pointer lifetimes are host effects; use pure values")
+  , (CatForeignPtr, "deRefWeak#", "weak pointers pin host objects; use pure values")
+  , (CatForeignPtr, "finalizeWeak#", "finalizers run IO; use pure values")
   ]
 
 -- | Scan one dynamic service name (primop, import, or foreign service)
@@ -761,19 +827,22 @@ classifyService s
     || "peek" `isInfixOf` s || "poke" `isInfixOf` s = CatStorable
   | "ccall" `isInfixOf` s || "stdcall" `isInfixOf` s = CatForeignImport
   | "mkWeak" `isInfixOf` s || "StablePtr" `isInfixOf` s = CatForeignPtr
+  | "getHostName" `isInfixOf` s || "getAddrInfo" `isInfixOf` s
+    || "socket" `isInfixOf` s || "connect" `isInfixOf` s = CatNetworkIO
   | "Ptr" `isInfixOf` s || "Addr" `isInfixOf` s = CatForeignPtr
   | "bitSize" `isInfixOf` s || "wordSize" `isInfixOf` s = CatWordSizeProbe
   | "Endian" `isInfixOf` s || "ByteOrder" `isInfixOf` s = CatEndiannessProbe
   | "System.Info" `isInfixOf` s = CatSystemInfo
-  | "MutVar" `isInfixOf` s || "ByteArray" `isInfixOf` s
+  | "MutVar" `isInfixOf` s || "ByteArray" `isInfixOf` s || "IORef" `isInfixOf` s
     || "MVar" `isInfixOf` s || "TVar" `isInfixOf` s
     || "STM" `isInfixOf` s || "fork" `isInfixOf` s
     || "catch" `isInfixOf` s || "mask" `isInfixOf` s
     || "throw" `isInfixOf` s = CatRunIO
   | "unsafePerformIO" `isInfixOf` s || "unsafeDupablePerformIO" `isInfixOf` s
-    || "unsafeInterleaveIO" `isInfixOf` s
+    || "unsafeInterleaveIO" `isInfixOf` s || "unsafeFixIO" `isInfixOf` s
     || "unsafeDupableInterleaveIO" `isInfixOf` s
-    || "noDuplicate" `isInfixOf` s || "unsafeCoerce" `isInfixOf` s =
+    || "noDuplicate" `isInfixOf` s || "unsafeCoerce" `isInfixOf` s
+    || "unsafeEquality" `isInfixOf` s =
       CatUnsafePerform
   | otherwise = CatRunIO
 

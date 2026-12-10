@@ -210,7 +210,7 @@ maxDepths = foldr max 0
 stmtDepth :: Stmt -> Int
 stmtDepth s = case s of
   BindS _ x -> 1 + expDepth x
-  LetS _ -> 1
+  LetS ds -> 1 + maxDepths (map decDepth ds)
   NoBindS x -> 1 + expDepth x
   ParS xss -> 1 + maxDepths (map (maxDepths . map stmtDepth) xss)
 
@@ -267,14 +267,18 @@ evalSplice cfg e = do
   v <- runModule cfg m
   Right (SpliceResult v (LitE (IntegerL v)) prims)
 
--- | Build the closed splice module (bounds checked, gate already
--- passed). A direct self-loop splice (@let v = v in v@) additionally
+-- | Build the closed splice module (bounds and impurity gate checked
+-- here, so direct callers cannot bypass 'evalSplice'). A direct
+-- self-loop splice (@let v = v in v@) additionally
 -- gets a top-level recursive spinner group, so interpretation
 -- genuinely diverges and deterministically exhausts fuel
 -- ('FuelExhausted').
 buildSpliceModule :: EvalConfig -> Exp -> Either SpliceError MstgModule
 buildSpliceModule cfg e = do
   checkBounds cfg e
+  case checkExp (ecOccurrence cfg) e of
+    GateRefused ds -> Left (GateRefusals ds)
+    GateClean -> Right ()
   case lowerSpliceExp e of
     Left msg -> Left (UnsupportedExp msg)
     Right (body, spin) ->
@@ -648,7 +652,7 @@ usedPrimops m = goItems (mstgItems m) []
       MAllocSelector _ _ _ -> rest
       MSpeculativeEval _ a b -> exprPrimsD a (exprPrimsD b rest)
       MRegionVirtualCon _ _ -> rest
-      MTmcLoop _ _ _ _ _ _ -> rest
+      MTmcLoop _ _ body _ _ _ -> exprPrimsD body rest
       MManagedSlice _ _ _ -> rest
       MSimdCountedLoop _ _ _ b -> exprPrimsD b rest
       MMakeHaskellWeak _ _ _ -> rest
