@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.io.ByteArrayOutputStream;
 import java.lang.foreign.ValueLayout;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -14,8 +15,8 @@ import java.util.HexFormat;
  * libraries/ghc-internal/cbits/PrelIOUtils.c:12-15} defines {@code void
  * errorBelch2(const char *s, char *t) { errorBelch(s,t); }} (a non-varargs
  * wrapper, because the FFI cannot call varargs functions: {@code
- * libraries/ghc-internal/src/GHC/Internal/TopHandler.hs:217}). Every
- * observed Haskell call site passes exactly {@code "%s"} as the format:
+ * libraries/ghc-internal/src/GHC/Internal/TopHandler.hs:217}). The
+ * originally observed Haskell call sites pass exactly {@code "%s"}:
  * {@code TopHandler.hs:218-226} ({@code withCAString}) and {@code
  * GHC/Internal/Conc/Sync.hs:959-963} ({@code withCString}). The default
  * hook ({@code rts/RtsMessages.c}, {@code rtsErrorMsgFn}) emits the
@@ -49,13 +50,34 @@ import java.util.HexFormat;
  * refused: past the carrier end nothing can be observed honestly, so the
  * leg refuses rather than silently truncating. This deliberately differs
  * from {@link Addr#readCharOff}, whose <em>synthesized</em> terminator at
- * exactly {@code len}/{@code size} is not accepted here. PURE addresses,
- * closed or missing NATIVE owners, out-of-range tokens, Java null, and
- * non-Addr carriers are refused loudly. Only the exact two format bytes
- * {@code "%s"} are accepted; anything else is refused loudly (there is no
- * printf engine). Message bytes are copied raw through the first NUL:
- * never decoded, never re-encoded, never formatted, so guest {@code %}
- * sequences and non-ASCII bytes stay literal.
+ * exactly {@code len}/{@code size} is not accepted here. For a {@code %s}
+ * conversion, PURE addresses, closed or missing NATIVE owners,
+ * out-of-range tokens, Java null, and non-Addr carriers are refused
+ * loudly.
+ *
+ * <p>Format handling (w272-px3, Pixel job-1782..1784 refusals
+ * {@code REFUSED: errorBelch2 format is 2 bytes (2564)} = {@code "%d"}):
+ * GHC 9.14 {@code base}/{@code ghc-internal} call sites pass real C
+ * formats beyond the {@code "%s"} stub. The format is literal text
+ * (with {@code %%} for a literal percent) containing <em>at most one</em>
+ * argument-consuming conversion over the single message operand:
+ * {@code %s} (the message CString, copied raw through the first NUL:
+ * never decoded, never re-encoded, so guest {@code %} sequences and
+ * non-ASCII bytes stay literal), or a numeric/pointer conversion
+ * {@code %d %i %u %x %X %p} with optional {@code l}/{@code ll} length
+ * (e.g. {@code %lld}, {@code %lu}, {@code %llx}). Trailing or leading
+ * literal text (including {@code %s\n}) is emitted around the converted
+ * argument, and the unconditional LF of {@link #formatMessage} still
+ * follows. A numeric argument is taken from a boxed {@link Number}, a
+ * PURE token ({@code int2Addr#}-style), or a STATIC/NATIVE CString
+ * holding decimal/hex text ({@code %p} over a live NATIVE carrier
+ * falls back to its machine word); a non-numeric CString for a numeric
+ * conversion refuses loudly, as do Java null (any conversion),
+ * MANAGED carriers, unknown or dangling specifiers ({@code %q},
+ * {@code %f}, a trailing {@code %}), multiple conversions (only one
+ * operand exists), and the empty format. A conversion-free literal
+ * format emits its literal bytes; its message operand is unused by C
+ * printf semantics but must still be non-null.
  *
  * <p>The program prefix is scheduler-owned metadata, never a mutable
  * global and never {@code System.err}: {@code f.scheduler.programName}
@@ -85,9 +107,6 @@ import java.util.HexFormat;
 public final class ErrorBelchOps {
   private ErrorBelchOps() {}
 
-  /** The only accepted format bytes: {@code "%s"}. */
-  private static final byte[] FMT_PCT_S = new byte[] {'%', 's'};
-
   /** Format bytes shown in a refusal diagnostic before elision. */
   private static final int FMT_SHOW_MAX = 64;
 
@@ -96,43 +115,205 @@ public final class ErrorBelchOps {
    *
    * @param f the calling fiber, read for scheduler program-name metadata
    *     only; null omits the prefix
-   * @param fmtAddr a STATIC or NATIVE {@link Addr} holding exactly the
-   *     two bytes {@code "%s"} plus a NUL terminator
-   * @param msgAddr a STATIC or NATIVE {@link Addr} holding the message
-   *     plus a NUL terminator
+   * @param fmtAddr a STATIC or NATIVE {@link Addr} holding the C format
+   *     plus a NUL terminator (see class notes for the supported grammar)
+   * @param msgAddr the single format argument: a STATIC or NATIVE
+   *     {@link Addr} CString for {@code %s} (or numeric text for a
+   *     numeric conversion), a PURE token or boxed {@link Number} for a
+   *     numeric conversion
    * @throws IllegalStateException with a {@code REFUSED:}-prefixed
    *     message on any carrier or format violation; host write failures
    *     never throw
    */
   public static void errorBelch2(Fiber f, Object fmtAddr, Object msgAddr) {
     MallocOps.flushCStdioIfNeeded();
-    requirePctS(readCString(fmtAddr, "format"));
-    byte[] msg = readCString(msgAddr, "message");
-    emit(formatMessage(programNameOf(f), msg));
+    byte[] fmt = readCString(fmtAddr, "format");
+    emit(formatMessage(programNameOf(f), expandFormat(fmt, msgAddr)));
   }
 
   /**
    * P2-4: the {@code debugBelch2} stderr leg. Same contract as {@link
-   * #errorBelch2}: the two address operands are NUL-terminated C strings
-   * over STATIC or NATIVE carriers, only the exact format bytes {@code "%s"}
-   * are accepted, and the body is the raw message bytes plus a single
-   * unconditional LF on fd 2. Buffered C stdio drains FIRST (via {@link
+   * #errorBelch2}: the format grammar and single-argument rule are
+   * identical, and the expanded body carries a single unconditional LF
+   * on fd 2. Buffered C stdio drains FIRST (via {@link
    * MallocOps#flushCStdioIfNeeded}), so C output before a debug belch stays
    * ordered ahead of the belch bytes.
    *
    * @param f the calling fiber, read for scheduler program-name metadata
    *     only; null omits the prefix
-   * @param fmtAddr a STATIC or NATIVE {@link Addr} holding exactly the
-   *     two bytes {@code "%s"} plus a NUL terminator
-   * @param msgAddr a STATIC or NATIVE {@link Addr} holding the message
+   * @param fmtAddr a STATIC or NATIVE {@link Addr} holding the C format
    *     plus a NUL terminator
+   * @param msgAddr the single format argument (as {@link #errorBelch2})
    */
   public static void debugBelch2(Fiber f, Object fmtAddr, Object msgAddr) {
     MallocOps.markCStdioDirty();
     MallocOps.flushCStdioIfNeeded();
-    requirePctS(readCString(fmtAddr, "format"));
-    byte[] msg = readCString(msgAddr, "message");
-    emit(formatMessage(programNameOf(f), msg));
+    byte[] fmt = readCString(fmtAddr, "format");
+    emit(formatMessage(programNameOf(f), expandFormat(fmt, msgAddr)));
+  }
+
+  /**
+   * Expands one belch format over its single message argument: literal
+   * text ({@code %%} unescapes to {@code %}) around at most one {@code %s}
+   * or numeric/pointer conversion. Package seam for exact unit assertion;
+   * the emit legs never call this without going through {@link
+   * #errorBelch2}/{@link #debugBelch2}.
+   *
+   * @throws IllegalStateException with a {@code REFUSED:}-prefixed
+   *     message on an empty/unknown/multi-conversion format or an
+   *     unusable message carrier
+   */
+  static byte[] expandFormat(byte[] fmt, Object msgAddr) {
+    if (fmt == null || fmt.length == 0) {
+      throw badFormat(fmt == null ? new byte[0] : fmt);
+    }
+    int convAt = -1;
+    int convEnd = -1;
+    int lenMod = 0;
+    char spec = 0;
+    for (int i = 0; i < fmt.length; i++) {
+      if (fmt[i] != '%') {
+        continue;
+      }
+      if (i + 1 >= fmt.length) {
+        throw badFormat(fmt);
+      }
+      char next = (char) fmt[i + 1];
+      if (next == '%') {
+        i++;
+        continue;
+      }
+      int j = i + 1;
+      int lm = 0;
+      if (next == 'l') {
+        if (i + 2 < fmt.length && fmt[i + 2] == 'l') {
+          lm = 2;
+          j = i + 3;
+        } else {
+          lm = 1;
+          j = i + 2;
+        }
+        if (j >= fmt.length) {
+          throw badFormat(fmt);
+        }
+      }
+      char sp = (char) fmt[j];
+      boolean ok = lm == 0
+          ? (sp == 's' || sp == 'd' || sp == 'i' || sp == 'u' || sp == 'x' || sp == 'X' || sp == 'p')
+          : (sp == 'd' || sp == 'i' || sp == 'u' || sp == 'x' || sp == 'X');
+      if (!ok) {
+        throw badFormat(fmt);
+      }
+      if (convAt >= 0) {
+        throw badFormat(fmt);
+      }
+      convAt = i;
+      convEnd = j + 1;
+      lenMod = lm;
+      spec = sp;
+      i = j;
+    }
+    if (convAt < 0) {
+      if (msgAddr == null) {
+        throw fault("errorBelch2 message is null (a STATIC or NATIVE Addr is required)");
+      }
+      ByteArrayOutputStream lit = new ByteArrayOutputStream(fmt.length);
+      appendLiteral(lit, fmt, 0, fmt.length);
+      return lit.toByteArray();
+    }
+    byte[] arg = spec == 's' && lenMod == 0
+        ? readCString(msgAddr, "message")
+        : numericArg(msgAddr, spec, lenMod);
+    ByteArrayOutputStream out = new ByteArrayOutputStream(fmt.length + arg.length);
+    appendLiteral(out, fmt, 0, convAt);
+    out.write(arg, 0, arg.length);
+    appendLiteral(out, fmt, convEnd, fmt.length);
+    return out.toByteArray();
+  }
+
+  /** Copies a literal span, unescaping {@code %%} to one {@code %}. */
+  private static void appendLiteral(ByteArrayOutputStream out, byte[] fmt, int from, int to) {
+    for (int i = from; i < to; i++) {
+      if (fmt[i] == '%' && i + 1 < to && fmt[i + 1] == '%') {
+        out.write('%');
+        i++;
+      } else {
+        out.write(fmt[i]);
+      }
+    }
+  }
+
+  /** The numeric/pointer argument bytes for one conversion. */
+  private static byte[] numericArg(Object msgAddr, char spec, int lenMod) {
+    long v;
+    if (msgAddr instanceof Number n) {
+      v = n.longValue();
+    } else if (msgAddr instanceof Addr a) {
+      v = numericAddrValue(a, spec);
+    } else {
+      throw nonAddrCarrier(msgAddr, "message");
+    }
+    return formatNumeric(v, spec, lenMod).getBytes(StandardCharsets.UTF_8);
+  }
+
+  private static long numericAddrValue(Addr a, char spec) {
+    switch (a.profile()) {
+      case PURE:
+        return a.token;
+      case MANAGED:
+        throw fault("errorBelch2 message is a MANAGED Addr (no machine word)");
+      default:
+        break;
+    }
+    byte[] text = readCString(a, "message");
+    Long parsed = parseNumericText(text, spec);
+    if (parsed != null) {
+      return parsed;
+    }
+    if (spec == 'p' && a.profile() == Addr.Profile.NATIVE) {
+      return a.wordBits();
+    }
+    throw fault("errorBelch2 message \"" + new String(text, StandardCharsets.UTF_8)
+        + "\" is not a numeric argument for %" + spec);
+  }
+
+  /** Parses full decimal/hex CString text as a 64-bit pattern, or null. */
+  private static Long parseNumericText(byte[] text, char spec) {
+    String s = new String(text, StandardCharsets.US_ASCII);
+    if (s.isEmpty()) {
+      return null;
+    }
+    try {
+      if (spec == 'x' || spec == 'X' || spec == 'p') {
+        String digits = (s.startsWith("0x") || s.startsWith("0X")) ? s.substring(2) : s;
+        return digits.isEmpty() ? null : Long.parseUnsignedLong(digits, 16);
+      }
+      try {
+        return Long.parseLong(s);
+      } catch (NumberFormatException overflow) {
+        return Long.parseUnsignedLong(s);
+      }
+    } catch (NumberFormatException e) {
+      return null;
+    }
+  }
+
+  private static String formatNumeric(long v, char spec, int lenMod) {
+    switch (spec) {
+      case 'd':
+      case 'i':
+        return lenMod == 0 ? Integer.toString((int) v) : Long.toString(v);
+      case 'u':
+        return lenMod == 0 ? Integer.toUnsignedString((int) v) : Long.toUnsignedString(v);
+      case 'x':
+        return lenMod == 0 ? Integer.toHexString((int) v) : Long.toHexString(v);
+      case 'X':
+        return lenMod == 0
+            ? Integer.toHexString((int) v).toUpperCase(java.util.Locale.ROOT)
+            : Long.toHexString(v).toUpperCase(java.util.Locale.ROOT);
+      default: // 'p'
+        return "0x" + Long.toHexString(v);
+    }
   }
 
   /**
@@ -267,20 +448,15 @@ public final class ErrorBelchOps {
     return (programName + ": ").getBytes(StandardCharsets.UTF_8);
   }
 
-  private static void requirePctS(byte[] fmt) {
-    if (!Arrays.equals(fmt, FMT_PCT_S)) {
-      // B3: the format diagnostic lives in a cold builder.
-      throw badFormat(fmt);
-    }
-  }
-
-  /** Cold format diagnostic: byte-identical to the pre-B3 message. */
+  /** Cold format diagnostic: keeps the byte-count/hex shape of the old stub. */
   private static IllegalStateException badFormat(byte[] fmt) {
     int shown = Math.min(fmt.length, FMT_SHOW_MAX);
     return fault("errorBelch2 format is " + fmt.length + " bytes ("
         + HexFormat.of().formatHex(fmt, 0, shown)
         + (fmt.length > shown ? "..." : "")
-        + "); only \"%s\" is supported (no printf engine)");
+        + "); unsupported format (supported: literal text with at most one of"
+        + " %s %d %i %u %x %X %p %ld %lld %lu %llu %lx %llx %% over the single"
+        + " message argument)");
   }
 
   private static byte[] readStatic(Addr a, String which) {

@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * Focused acceptance for {@link ErrorBelchOps} (Goal 0028): pure-seam
  * exactness ({@code formatMessage}, {@code programNameOf}, {@code
- * readCString}), the exact-{@code "%s"} format gate, domain refusals, and
+ * readCString}), the format gate (w272-px3 %d/%lld/%x/%p), refusals, and
  * owned-child end-to-end emission with byte-exact redirected-stderr
  * files.
  *
@@ -299,14 +299,41 @@ public final class ErrorBelchOpsCheck {
   private static void fmtGate() {
     Fiber f = bareFiber();
     Addr msg = s(nul("m"));
+    // w272-px3 regression: "%d" (2564) is a real GHC format, not a refusal.
+    // Positives go through the pure expandFormat seam (no fd-2 emission).
+    expectBytes("ebelch-fmt-pctd-cstring",
+        ErrorBelchOps.expandFormat(utf8("%d"), s(nul("42"))), utf8("42"));
+    expectBytes("ebelch-fmt-pctd-pure",
+        ErrorBelchOps.expandFormat(utf8("%d"), Addr.pure(42)), utf8("42"));
+    expectBytes("ebelch-fmt-pctlld",
+        ErrorBelchOps.expandFormat(utf8("%lld"), Addr.pure(-5000000000L)),
+        utf8("-5000000000"));
+    expectBytes("ebelch-fmt-pctu",
+        ErrorBelchOps.expandFormat(utf8("%u"), Addr.pure(-1L)), utf8("4294967295"));
+    expectBytes("ebelch-fmt-pctx",
+        ErrorBelchOps.expandFormat(utf8("%x"), Addr.pure(255)), utf8("ff"));
+    expectBytes("ebelch-fmt-pctp",
+        ErrorBelchOps.expandFormat(utf8("%p"), Addr.pure(0xabcL)), utf8("0xabc"));
+    expectBytes("ebelch-fmt-wrapped",
+        ErrorBelchOps.expandFormat(utf8("x%sz"), msg), utf8("xmz"));
+    expectBytes("ebelch-fmt-trailing-lf",
+        ErrorBelchOps.expandFormat(utf8("%s\n"), s(nul("hi"))), utf8("hi\n"));
+    expectBytes("ebelch-fmt-percent-literal",
+        ErrorBelchOps.expandFormat(utf8("%% %s"), msg), utf8("% m"));
+    expectBytes("ebelch-fmt-literal-only",
+        ErrorBelchOps.expandFormat(utf8("plain"), s(new byte[] {0})), utf8("plain"));
     expectRefused(() -> ErrorBelchOps.errorBelch2(f, s(nul("%d")), msg),
-        "ebelch-fmtgate-pctd-refused");
+        "ebelch-fmtgate-pctd-nonnumeric-refused");
+    expectRefused(() -> ErrorBelchOps.errorBelch2(f, s(nul("%q")), msg),
+        "ebelch-fmtgate-unknown-refused");
+    expectRefused(() -> ErrorBelchOps.errorBelch2(f, s(nul("%")), msg),
+        "ebelch-fmtgate-dangling-refused");
+    expectRefused(() -> ErrorBelchOps.errorBelch2(f, s(nul("%d")), null),
+        "ebelch-fmtgate-pctd-nullmsg-refused");
     expectRefused(() -> ErrorBelchOps.errorBelch2(f, s(new byte[] {0}), msg),
         "ebelch-fmtgate-empty-refused");
     expectRefused(() -> ErrorBelchOps.errorBelch2(f, s(nul("%s%s")), msg),
         "ebelch-fmtgate-doubled-refused");
-    expectRefused(() -> ErrorBelchOps.errorBelch2(f, s(nul("x%sz")), msg),
-        "ebelch-fmtgate-wrapped-refused");
     expectRefused(() -> ErrorBelchOps.errorBelch2(f, s(utf8("%s")), msg),
         "ebelch-fmtgate-unterm-refused");
     Addr fmt = s(FMT_OK);
@@ -371,13 +398,24 @@ public final class ErrorBelchOpsCheck {
             f + ",S:" + hex(new byte[] {'a', 'b', 0, 'c', 'd', 0})),
         List.of("MARKER-0", "MARKER-1", "MARKER-2", "CHILD-DONE 3"),
         utf8("p: mut\np: ro\np: ab\n"));
-    // Refusal-before-emission: the refused call writes nothing, the good
-    // call still emits, and the child still exits 0.
+    // w272-px3: real GHC formats emit cleanly (%d/%lld numeric text,
+    // %x/%p hex text, trailing-LF %s); the unconditional LF still follows.
+    runChild("ebelch-child-formats", "sched:p",
+        List.of("S:" + hex(nul("%d")) + ",S:" + hex(nul("42")),
+            "S:" + hex(nul("%lld")) + ",S:" + hex(nul("5000000000")),
+            "S:" + hex(nul("%x")) + ",S:" + hex(nul("0xff")),
+            "S:" + hex(nul("%p")) + ",S:" + hex(nul("0xabc")),
+            "S:" + hex(nul("%s\n")) + ",S:" + hex(nul("trail"))),
+        List.of("MARKER-0", "MARKER-1", "MARKER-2", "MARKER-3", "MARKER-4",
+            "CHILD-DONE 5"),
+        utf8("p: 42\np: 5000000000\np: ff\np: 0xabc\np: trail\n\n"));
+    // Refusal-before-emission: a non-numeric message for %d still refuses,
+    // writes nothing, the good call still emits, and the child exits 0.
     runChild("ebelch-child-refusal-clean", "sched:p",
         List.of("S:" + hex(nul("%d")) + ",S:" + hex(nul("bad")),
             f + ",S:" + hex(nul("good"))),
-        List.of("REFUSED-0 REFUSED: errorBelch2 format is 2 bytes (2564);"
-            + " only \"%s\" is supported (no printf engine)",
+        List.of("REFUSED-0 REFUSED: errorBelch2 message \"bad\""
+            + " is not a numeric argument for %d",
             "MARKER-1", "CHILD-DONE 2"),
         utf8("p: good\n"));
     // Missing prefix metadata degrades to omission, never to refusal.
