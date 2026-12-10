@@ -2036,7 +2036,10 @@ stepOne env ds store heap fr rest fuel = do
       -- Takes] in 'GhcClrRtsGen'): the single-threaded oracle holds
       -- no lock, so 'Enter'/'Exit'/'Pulse'/'PulseAll' are no-ops and
       -- 'Wait' reports an immediate spurious wakeup ('VInt 1'); the
-      -- caller's recheck loop decides. Matching is exact on method
+      -- caller's recheck loop decides. 'Yield' (zero arguments, bool
+      -- result) reports @1@ and 'Sleep' (one int argument, void) is
+      -- an immediate return: the oracle has no wall clock, so pacing
+      -- never changes the observed value. Matching is exact on method
       -- name, arity, and voidness; anything else falls through to
       -- 'doBaseCtor' and its loud refusal.
       doFrameworkLeaf :: Int -> Either String OracleValue
@@ -2060,6 +2063,21 @@ stepOne env ds store heap fr rest fuel = do
                 (_, stack2) <- popN 1 (frStack fr) (frPc fr) "call"
                 next (fr { frPc = frPc fr + isize
                   , frStack = VInt 1 : stack2 }) rest
+          "Yield" -> do
+            sig <- parseSigHeader (dsBlobHeap ds) sigI
+              ("framework leaf MemberRef " ++ show rid)
+            if sigParamCount sig /= 0 || sigRetVoid sig
+              then doBaseCtor rid
+              else next (fr { frPc = frPc fr + isize
+                , frStack = VInt 1 : frStack fr }) rest
+          "Sleep" -> do
+            sig <- parseSigHeader (dsBlobHeap ds) sigI
+              ("framework leaf MemberRef " ++ show rid)
+            if sigParamCount sig /= 1 || not (sigRetVoid sig)
+              then doBaseCtor rid
+              else do
+                (_, stack2) <- popN 1 (frStack fr) (frPc fr) "call"
+                next (fr { frPc = frPc fr + isize, frStack = stack2 }) rest
           _ -> doBaseCtor rid
       -- | An external @.ctor@ call is a base-constructor no-op: Day-1
       -- @.ctor@ bodies only chain to @System.Object@\/@System.Exception@

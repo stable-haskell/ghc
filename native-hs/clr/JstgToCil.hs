@@ -144,6 +144,10 @@ module JstgToCil
   , ilMutVarExchange
   , ilMVarAtomicPeek
   , ilMVarAtomicIsEmpty
+  , threadYieldSite
+  , threadSleepSite
+  , ilThreadYield
+  , ilThreadDelay
   ) where
 
 import CilAst
@@ -178,6 +182,7 @@ import CilAst
   , sysMathF
   , sysObject
   , sysInterlocked
+  , sysThread
   , sysVolatile
   , version0000
   )
@@ -1899,6 +1904,28 @@ mvarIsEmpty = CallSite mvarRef "IsEmpty" False [] TInt32 [TClass mvarRef]
 mvarTryRead :: CallSite
 mvarTryRead = CallSite mvarRef "TryRead" False []
   (TClass valueTuple2Ref) [TClass mvarRef]
+
+-- | @[mscorlib]System.Threading.Thread.Yield()@: static, bool.
+threadYieldSite :: CallSite
+threadYieldSite = CallSite sysThread "Yield" False [] TBool []
+
+-- | @[mscorlib]System.Threading.Thread.Sleep(int)@: static, void.
+threadSleepSite :: CallSite
+threadSleepSite = CallSite sysThread "Sleep" False [] TVoid [TInt32]
+
+-- | @yield#@ fragment: yield the OS thread, discard the bool result.
+ilThreadYield :: [CilInstr]
+ilThreadYield = [ICall threadYieldSite, IPop]
+
+-- | @delay#@ fragment: microseconds to milliseconds (@us \\ 1000@,
+-- truncated toward zero by @div@), clamped at zero label-free via
+-- @x * (x > 0)@ so a negative duration sleeps zero instead of
+-- raising @ArgumentOutOfRangeException@ from 'Sleep'.
+ilThreadDelay :: (CilType, [CilInstr]) -> Either String [CilInstr]
+ilThreadDelay arg = do
+  us <- coerceTo TInt64 arg
+  Right (us ++ [ILdcI8 1000, IDiv, IDup, ILdcI8 0, ICgt, IConv ConvI8
+    , IMul, IConv ConvI4, ICall threadSleepSite])
 
 -- ------------------------------------------------------------ idents
 
@@ -5371,11 +5398,10 @@ statefulCode primop vals = case (primop, vals) of
   ("killThread#", [_, val]) -> do
     exn <- boxToObject val
     Right (PairIt, TVoid, exn ++ [ICall maskEnqueue])
-  -- See Note [Concurrency Core Lowering]: pacing sleeps carry no
-  -- schedulable content on this tier, so the duration is dropped
-  -- exactly like 'yield#' and the step completes as a unit.
-  ("delay#", [_]) -> Right (PairIt, TVoid, [])
-  ("yield#", []) -> Right (PairIt, TVoid, [])
+  -- See Note [Concurrency Core Lowering]: the duration rides
+  -- 'Thread.Sleep' (microseconds clamped to whole milliseconds).
+  ("delay#", [arg]) -> directUnit <$> ilThreadDelay arg
+  ("yield#", []) -> Right (PairIt, TVoid, ilThreadYield)
   ("myThreadId#", []) ->
     directObj <$> typedCall "myThreadId#" threadCurrent [] []
   ("fork#", [action]) ->
@@ -11009,16 +11035,21 @@ lowerError args = case reverse args of
 --   primitive behind 'threadDelay' on the unbound-thread path
 --   (verified with the pinned @ghc -O2@: @threadDelay 1000@
 --   exposes @case delay# [1000# void#] of s' { (##) -> ... }@ in
---   Final STG). This tier has no timer manager or preemptive
---   scheduler (@INV-RTS-001@), so the microsecond duration carries
---   no schedulable content and is dropped exactly like 'yield#':
---   the step completes as a unit, sequencing (values, exceptions,
---   masking) is preserved, and wall-clock pacing is
---   target-defined. The bound-thread path routes through the
---   @threadDelay1@ RTS call instead, which keeps refusing loudly
---   as an unsupported foreign operation rather than silently
---   miscompiling. Any other arity refuses loudly through the
---   stateful fallthrough.
+--   Final STG). It emits 'Thread.Sleep' over the clamped whole
+--   milliseconds ('ilThreadDelay'): sequencing, exceptions, and
+--   masking are preserved, and sub-millisecond remainders truncate
+--   toward zero exactly as the @div@ lane specifies. The simulator
+--   models 'Sleep' as an immediate return (no wall clock), so tier
+--   execution stays deterministic. The bound-thread path routes
+--   through the @threadDelay1@ RTS call instead, which keeps
+--   refusing loudly as an unsupported foreign operation rather than
+--   silently miscompiling. Any other arity refuses loudly through
+--   the stateful fallthrough.
+-- * 'yield#' emits 'Thread.Yield' with its bool result popped
+--   ('ilThreadYield'): a real OS-thread yield hint, never a Haskell
+--   scheduling decision (@INV-RTS-001@ -- the explicit fiber stack
+--   still owns Haskell rescheduling; the hint only paces the host
+--   thread). The simulator's framework leaf returns @1@.
 --
 -- | Lower @throwIO dictIP dictEx payload s@ (see Note [Concurrency
 -- Core Lowering]): mirror 'raiseIO#' over the payload.

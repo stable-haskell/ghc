@@ -1326,6 +1326,20 @@ mvarFull = FieldRefSite mvarRef "full" TInt32
 -- oracle); single-threaded simulation reports the same hang as fuel
 -- exhaustion, never a fabricated value.
 
+-- Note [Blocking MVar Puts]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The symmetric half of Note [Blocking MVar Takes]: 'Put' waits
+-- while the cell is full instead of overwriting the live payload
+-- (native @putMVar#@ blocks until the cell is empty), and 'Peek'
+-- (@readMVar#@) waits while empty without clearing the cell. Both
+-- hold the same 'Monitor' hold and recheck the flag after every
+-- 'Wait', so a spurious wakeup can never store over a value or
+-- read from empty, and no lost wakeup can slip between the check
+-- and the sleep. In the single-threaded simulator 'Wait' is an
+-- immediate spurious wakeup, so a blocking 'Put' on a full cell
+-- (or 'Peek' on an empty one) exhausts fuel loudly instead of
+-- fabricating a value -- the same contract as a blocking 'Take'.
+
 -- | Blocking @MVar#@: a cell plus a full\/empty flag under a
 -- 'Monitor' hold on the cell object (see Note [Blocking MVar Takes]).
 -- @Take@ waits while empty and dequeues while full; @Put@ stores and
@@ -1352,18 +1366,37 @@ ghcMVarDef = mkClass "GhcMVar" True False
       , INewObj (CallSite mvarRef ".ctor" True [] TVoid [TObject, TInt32])
       , IRet
       ]
-  , mkMethod "Put" TVoid
-      [("mv", TClass mvarRef), ("value", TObject)] True
+  -- | Blocking put (see Note [Blocking MVar Puts]): hold the cell,
+  -- store while empty, else 'Monitor.Wait' until a 'Take' frees it.
+  , mkStaticLocals "Put" TVoid
+      [("mv", TClass mvarRef), ("value", TObject)] []
       [ ILdArg 0, ICall monitorEnterSite
+      , ILabel (Label "put$loop")
+      , ILdArg 0, IVolatile (ILdFld mvarFull), IBrTrue (Label "put$wait")
       , ILdArg 0, ILdArg 1, IVolatile (IStFld mvarCell)
       , ILdArg 0, ILdcI4 1, IVolatile (IStFld mvarFull)
       , ILdArg 0, ICall monitorPulseAllSite
       , ILdArg 0, ICall monitorExitSite
       , IRet
+      , ILabel (Label "put$wait")
+      , ILdArg 0, ICall monitorWaitSite, IPop
+      , IBr (Label "put$loop")
       ]
-  -- | Non-destructive peek for @readMVar#@ (the full flag decides).
-  , mkMethod "Peek" TObject [("mv", TClass mvarRef)] True
-      [ ILdArg 0, IVolatile (ILdFld mvarCell), IRet ]
+  -- | Non-destructive peek for @readMVar#@: waits while empty, then
+  -- returns the payload without clearing the cell (see Note
+  -- [Blocking MVar Puts]).
+  , mkStaticLocals "Peek" TObject
+      [("mv", TClass mvarRef)] [CilLocal TObject False]
+      [ ILdArg 0, ICall monitorEnterSite
+      , ILabel (Label "peek$loop")
+      , ILdArg 0, IVolatile (ILdFld mvarFull), IBrFalse (Label "peek$wait")
+      , ILdArg 0, IVolatile (ILdFld mvarCell), IStLoc 0
+      , ILdArg 0, ICall monitorExitSite
+      , ILdLoc 0, IRet
+      , ILabel (Label "peek$wait")
+      , ILdArg 0, ICall monitorWaitSite, IPop
+      , IBr (Label "peek$loop")
+      ]
   -- | @tryPutMVar#@: @1@ on success, @0@ when full. Takes the
   -- cell hold like 'Put' so a successful store always pulses (no
   -- lost wakeup for a 'Take' waiter); the failure path still
