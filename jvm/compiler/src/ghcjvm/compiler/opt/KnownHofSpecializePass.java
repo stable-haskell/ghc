@@ -640,12 +640,23 @@ public final class KnownHofSpecializePass implements JstgPass {
     if (!(bind.rhs() instanceof Closure c) || !isFunction(c) || c.deadEnd()) {
       return null;
     }
-    if (PeepholeLicmPass.occursFree(c.body(), bind.binder().id().key(), new HashSet<>())) {
+    String selfKey = bind.binder().id().key();
+    if (PeepholeLicmPass.occursFree(c.body(), selfKey, new HashSet<>())) {
       return null;
     }
+    // Derive local free variables directly from c.body() rather than
+    // trusting c.free(), which lags behind an in-place rewriteBind inside the
+    // same non-recursive let before the round-end repairLocalCapture sweep.
+    Map<String, Integer> bound = new HashMap<>((c.args().size() * 2) + 1);
+    for (Binder fa : c.args()) {
+      scopeAdd(bound, fa.id().key());
+    }
+    LinkedHashSet<String> used = new LinkedHashSet<>();
+    collectUsedKeys(c.body(), bound, used, new LinkedHashMap<>());
+    used.remove(selfKey);
     Map<String, Binder> freeBinders = new LinkedHashMap<>();
     for (Ident f : c.free()) {
-      if (!f.isLocal() || f.key().equals(bind.binder().id().key())) {
+      if (!f.isLocal() || !used.contains(f.key())) {
         continue;
       }
       Binder fb = scope.binders.get(f.key());
@@ -653,6 +664,16 @@ public final class KnownHofSpecializePass implements JstgPass {
         return null;
       }
       freeBinders.put(f.key(), fb);
+    }
+    for (String key : used) {
+      if (freeBinders.containsKey(key)) {
+        continue;
+      }
+      Binder fb = scope.binders.get(key);
+      if (fb == null || fb.reps() == null || fb.reps().isEmpty()) {
+        return null;
+      }
+      freeBinders.put(key, fb);
     }
     return new LamDef(bind, c, Map.copyOf(freeBinders));
   }
@@ -1845,6 +1866,17 @@ public final class KnownHofSpecializePass implements JstgPass {
     // Drop staging bindings that beta completion orphaned inside the clone
     // itself (See Note [Clone-body dead-bind pruning]).
     body = deepPruneDeadBinds(body);
+    // Top-level closures may never carry free local variables; fail closed if
+    // any specialization left an unbound local reference in the clone body.
+    Map<String, Integer> formalBound = new HashMap<>((shape.formals().size() * 2) + 1);
+    for (Binder fb : shape.formals()) {
+      scopeAdd(formalBound, fb.id().key());
+    }
+    LinkedHashSet<String> unboundLocals = new LinkedHashSet<>();
+    collectUsedKeys(body, formalBound, unboundLocals, new LinkedHashMap<>());
+    if (!unboundLocals.isEmpty()) {
+      return null;
+    }
     boolean selfRec =
         PeepholeLicmPass.occursFree(body, cloneId.key(), new HashSet<>());
     Closure clone = new Closure(hc.update(), hc.ccs(), List.copyOf(hc.free()),

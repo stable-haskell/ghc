@@ -2157,7 +2157,8 @@ def _replace_run(acc, run):
 def build_runs(catalog_path, ledger_path=None, campaign_path=None,
                stock_path=None, matrix_run_paths=None, runtests_junit=None,
                runtests_summary=None, target=None, way=None, commit=None,
-               source_way=None, merge_store_paths=None):
+               source_way=None, merge_store_paths=None,
+               allow_sibling_summary=True):
     """Ingest all evidence sources into a run store (lossless, read-only).
 
     ``merge_store_paths`` names already-built run stores merged in first:
@@ -2181,7 +2182,7 @@ def build_runs(catalog_path, ledger_path=None, campaign_path=None,
         if runtests_junit is None:
             raise ValueError("--runtests-summary requires --from-runtests")
         effective_summary = runtests_summary
-        if effective_summary is None:
+        if effective_summary is None and allow_sibling_summary:
             sibling = Path(runtests_junit).parent / "summary.txt"
             if sibling.is_file() and sibling.stat().st_size > 0:
                 effective_summary = str(sibling)
@@ -6639,6 +6640,9 @@ def _resolve_ingest_commit(commit, target=None):
 def cmd_ingest(args):
     shard_paths = list(getattr(args, "from_runtests_shard", None) or [])
     has_runtests = args.from_runtests is not None or bool(shard_paths)
+    if getattr(args, "no_runtests_summary", False) and args.runtests_summary:
+        raise SystemExit(
+            "ingest: --no-runtests-summary conflicts with --runtests-summary")
     if args.from_runtests is not None and (not args.target or not args.way):
         raise SystemExit("ingest: --from-runtests requires --target and --way")
     if shard_paths and (not args.target or not args.way):
@@ -6672,7 +6676,10 @@ def cmd_ingest(args):
                           target=args.target, way=args.way,
                           commit=resolved_commit,
                           source_way=getattr(args, "source_way", None),
-                          merge_store_paths=args.merge_store)
+                          merge_store_paths=args.merge_store,
+                          allow_sibling_summary=not getattr(
+                              args, "no_runtests_summary", False)
+                          and not shard_paths)
     except ValueError as exc:
         raise SystemExit("ingest: %s" % exc)
     finally:
@@ -6952,6 +6959,9 @@ def main(argv=None):
     p.add_argument("--runtests-summary", default=None, metavar="SUMMARY_TXT",
                    help="upstream runtests.py --summary-file text "
                         "(requires --from-runtests)")
+    p.add_argument("--no-runtests-summary", action="store_true",
+                   help="disable sibling summary.txt auto-discovery so merged "
+                        "shard ingests never inherit a stale summary")
     p.add_argument("--target", default=None,
                    help="matrix target label for --from-runtests")
     p.add_argument("--way", default=None,

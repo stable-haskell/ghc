@@ -291,6 +291,72 @@ def _sibling_summary_path(remote_junit: str) -> str:
     return os.path.join(parent, "summary.txt") if parent else "summary.txt"
 
 
+_SHARD_SUMMARY_METRICS = (
+    ("total tests", "total tests, which gave rise to"),
+    ("test cases", "test cases, of which"),
+    ("skipped", "were skipped"),
+    ("missing libraries", "had missing libraries"),
+    ("expected passes", "expected passes"),
+    ("expected failures", "expected failures"),
+    ("framework failures", "caused framework failures"),
+    ("framework warnings", "caused framework warnings"),
+    ("unexpected passes", "unexpected passes"),
+    ("unexpected failures", "unexpected failures"),
+    ("unexpected stat failures", "unexpected stat failures"),
+    ("fragile tests", "fragile tests"),
+)
+
+
+def merge_shard_summaries(shard_summary_paths: List[Path],
+                          out_path: Path) -> bool:
+    """Sum complete runtests shard summaries into *out_path*; False if any missing."""
+    if not shard_summary_paths:
+        return False
+    totals = {k: 0 for k, _ in _SHARD_SUMMARY_METRICS}
+    starts: List[str] = []
+    max_elapsed = ""
+    for sp in shard_summary_paths:
+        if not sp.is_file() or sp.stat().st_size == 0:
+            return False
+        lines = sp.read_text(encoding="utf-8", errors="replace").splitlines()
+        start_idx = next(
+            (i for i, ln in enumerate(lines)
+             if ln.strip().startswith("SUMMARY for test run started at ")),
+            None)
+        if start_idx is None:
+            return False
+        starts.append(lines[start_idx].strip().removeprefix(
+            "SUMMARY for test run started at ").strip())
+        if start_idx + 1 < len(lines) and "spent to go through" in lines[start_idx + 1]:
+            dur = lines[start_idx + 1].split("spent to go through", 1)[0].strip()
+            if dur > max_elapsed:
+                max_elapsed = dur
+        matched_any = False
+        for ln in lines[start_idx + 2:]:
+            s = ln.strip()
+            if s.endswith(":"):
+                break
+            for key, suffix in _SHARD_SUMMARY_METRICS:
+                if s.endswith(suffix):
+                    num = s[:-len(suffix)].strip()
+                    if num.isdigit():
+                        totals[key] += int(num)
+                        matched_any = True
+                    break
+        if not matched_any:
+            return False
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    rendered = [
+        "SUMMARY for test run started at %s (merged %d shards)"
+        % (min(starts), len(shard_summary_paths)),
+        "%s spent to go through (max shard wall)" % (max_elapsed or "0:00:00"),
+    ]
+    for key, suffix in _SHARD_SUMMARY_METRICS:
+        rendered.append("%8d %s" % (totals[key], suffix))
+    out_path.write_text("\n".join(rendered) + "\n", encoding="utf-8")
+    return True
+
+
 def fetch_summary_optional(host: str, remote_junit: str, dest: Path) -> bool:
     """Best-effort pull of sibling ``summary.txt`` next to *remote_junit*.
 
@@ -694,9 +760,33 @@ def main(argv: Optional[List[str]] = None) -> int:
         except ValueError as exc:
             fail(str(exc))
     summary_dest = local_dir / "summary.txt"
-    if args.remote_junit and fetch_summary_optional(
+    if fetched_shards:
+        # Never reuse a stale local summary.txt from an earlier run when
+        # merging shards; sum shard summaries when all exist, else force
+        # canonical synthesis via --no-runtests-summary.
+        try:
+            summary_dest.unlink()
+        except OSError:
+            pass
+        shard_summaries: List[Path] = []
+        for idx, shard in enumerate(shard_xml):
+            sdest = local_dir / "shards" / ("shard-%02d.summary.txt" % (idx + 1))
+            if fetch_summary_optional(args.host, shard, sdest):
+                shard_summaries.append(sdest)
+        if len(shard_summaries) == len(shard_xml) and merge_shard_summaries(
+                shard_summaries, summary_dest):
+            ingest_argv += ["--runtests-summary", str(summary_dest)]
+        else:
+            try:
+                summary_dest.unlink()
+            except OSError:
+                pass
+            ingest_argv += ["--no-runtests-summary"]
+    elif args.remote_junit and fetch_summary_optional(
             args.host, args.remote_junit, summary_dest):
         ingest_argv += ["--runtests-summary", str(summary_dest)]
+    else:
+        ingest_argv += ["--no-runtests-summary"]
     try:
         tallies = summarize_junit(dest, source_way)
     except ValueError as exc:
