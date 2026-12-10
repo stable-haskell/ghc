@@ -4315,30 +4315,47 @@ public final class MallocOps {
   }
 
   private static String readCStringArg(Object arg) {
-    if (arg instanceof Addr a) {
-      if (a.profile() == Addr.Profile.STATIC && a.owner instanceof byte[] bytes) {
-        int start = (int) a.token;
-        int end = start;
-        while (end < bytes.length && bytes[end] != 0) {
-          end++;
-        }
-        return new String(bytes, start, end - start, java.nio.charset.StandardCharsets.UTF_8);
-      }
-      if (a.owner instanceof NativeSegment ns) {
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-        long off = a.token;
-        long max = ns.byteSize();
-        while (off < max) {
-          byte b = ns.getByte(off++);
-          if (b == 0) {
-            break;
-          }
-          out.write(b);
-        }
-        return out.toString(java.nio.charset.StandardCharsets.UTF_8);
-      }
+    // Fail closed (w271-s3c): an out-of-span STATIC/NATIVE token or a
+    // non-Addr carrier used to surface as a raw StringIndexOutOfBounds /
+    // silent "" (which createAdjustorStub then defaulted to a void stub).
+    // Every legit caller (debugBelch2, adjustor type strings) passes a
+    // span-valid Addr; anything else is REFUSED loudly.
+    if (!(arg instanceof Addr a)) {
+      throw new IllegalStateException(
+          "REFUSED: CString arg is not an Addr: "
+              + (arg == null ? "null" : arg.getClass().getName()));
     }
-    return "";
+    if (a.profile() == Addr.Profile.STATIC && a.owner instanceof byte[] bytes) {
+      long token = a.token;
+      if (token < 0L || token > bytes.length) {
+        throw new IllegalStateException(
+            "REFUSED: CString STATIC offset out of span: " + token);
+      }
+      int start = (int) token;
+      int end = start;
+      while (end < bytes.length && bytes[end] != 0) {
+        end++;
+      }
+      return new String(bytes, start, end - start, java.nio.charset.StandardCharsets.UTF_8);
+    }
+    if (a.profile() == Addr.Profile.NATIVE && a.owner instanceof NativeSegment ns) {
+      long off = a.token;
+      long max = ns.byteSize();
+      if (off < 0L || off > max) {
+        throw new IllegalStateException("REFUSED: CString NATIVE offset out of span: " + off);
+      }
+      java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+      while (off < max) {
+        byte b = ns.getByte(off++);
+        if (b == 0) {
+          break;
+        }
+        out.write(b);
+      }
+      return out.toString(java.nio.charset.StandardCharsets.UTF_8);
+    }
+    throw new IllegalStateException(
+        "REFUSED: CString arg requires STATIC or NATIVE Addr, got " + a.profile());
   }
 
   /**
@@ -6881,10 +6898,11 @@ public final class MallocOps {
   }
 
   private static Addr createAdjustorStub(Object hptr, Object typeStrArg) {
+    // Fail closed (w271-s3c): an empty/junk type string used to default
+    // to a void stub ("v"); allocateUpcallStubInArena now validates the
+    // descriptor char-class and refuses instead.
     String typeDesc = readCStringArg(typeStrArg);
-    if (typeDesc == null || typeDesc.isEmpty()) {
-      typeDesc = "v";
-    }
+    validateAdjustorTypeDesc(typeDesc);
     java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofShared();
     Addr stubAddr = allocateUpcallStubInArena(hptr, true, typeDesc, arena);
     long rawAddr = toNativeAddress(stubAddr).address();
@@ -7152,8 +7170,38 @@ public final class MallocOps {
       case 'B', 'b' -> java.lang.foreign.ValueLayout.JAVA_BYTE;
       case 'f' -> java.lang.foreign.ValueLayout.JAVA_FLOAT;
       case 'd' -> java.lang.foreign.ValueLayout.JAVA_DOUBLE;
-      default -> java.lang.foreign.ValueLayout.JAVA_LONG;
+      // Fail closed (w271-s3c): unknown chars (and 'v' in arg position)
+      // used to silently become JAVA_LONG, building a bogus upcall
+      // descriptor (e.g. sig-style "addr,addr->int32" type strings).
+      default -> throw new IllegalStateException(
+          "REFUSED: unsupported adjustor type char '" + c + "'");
     };
+  }
+
+  /**
+   * Validate an adjustor type descriptor (w271-s3c): first char is the
+   * return class ({@code v} or a primTyDescChar), the rest are argument
+   * classes; {@code v} is return-only. Mirrors the {@code publishUserStubs}
+   * regex char-class so every upcall-stub entry point refuses malformed
+   * descriptors identically instead of guessing layouts.
+   */
+  private static void validateAdjustorTypeDesc(String typeDesc) {
+    if (typeDesc == null || typeDesc.isEmpty()) {
+      throw new IllegalStateException("REFUSED: empty adjustor type descriptor");
+    }
+    for (int i = 0; i < typeDesc.length(); i++) {
+      char c = typeDesc.charAt(i);
+      boolean ok =
+          switch (c) {
+            case 'L', 'l', 'p', 'W', 'w', 'S', 's', 'B', 'b', 'f', 'd' -> true;
+            case 'v' -> i == 0;
+            default -> false;
+          };
+      if (!ok) {
+        throw new IllegalStateException(
+            "REFUSED: unsupported adjustor type descriptor \"" + typeDesc + "\"");
+      }
+    }
   }
 
   private static Addr allocateUpcallStubInArena(
@@ -7161,7 +7209,8 @@ public final class MallocOps {
       boolean isStablePtr,
       String typeDesc,
       java.lang.foreign.Arena arena) {
-    char retChar = typeDesc.isEmpty() ? 'v' : typeDesc.charAt(0);
+    validateAdjustorTypeDesc(typeDesc);
+    char retChar = typeDesc.charAt(0);
     String argChars = typeDesc.length() > 1 ? typeDesc.substring(1) : "";
     int arity = argChars.length();
     java.lang.foreign.MemoryLayout[] paramLayouts = new java.lang.foreign.MemoryLayout[arity];
