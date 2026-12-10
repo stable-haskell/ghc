@@ -3837,6 +3837,14 @@ public final class BigNatOps {
     if (an != bn) {
       return Integer.compare(an, bn);
     }
+    // W278 scalar lane: 0/1-limb shapes decide in pure longs, skipping both
+    // guarded `wordsIfUnpinned` view fetches (no limb-array fetch at all).
+    if (an == 0) {
+      return 0;
+    }
+    if (an == 1) {
+      return Long.compareUnsigned(a.readInt64(0), b.readInt64(0));
+    }
     // B3: one view fetch per side (see Note [B3 BigNat Fast Inline Budget]);
     // short or ragged views clamp and fall back in bounds, pinned backings
     // keep the exact per-limb reads. Bit-identical verdicts on every input.
@@ -3917,19 +3925,38 @@ public final class BigNatOps {
 
   /** {@code bigNatAddWord#}: add a single unsigned 64-bit word. */
   public static boolean bigNatAddWord(Fiber f, ByteArray av, long w) {
-    long[] a = limbsOf(av);
-    int n = a.length;
+    int n = nLimbs(av);
+    if (n <= 1) {
+      // W278 scalar lane: pure-long carry, no `limbsOf` staging copy and no
+      // oversize `out[n+1]` buffer (exact 1-2 limb result backing only).
+      long a0 = n == 0 ? 0L : av.readInt64(0);
+      long s = a0 + w;
+      if (Long.compareUnsigned(s, a0) >= 0) {
+        f.r[0] = pack(new long[] {s}, 1);
+      } else {
+        f.r[0] = pack(new long[] {s, 1L}, 2);
+      }
+      return true;
+    }
+    return addWordLeg(f, av, n, w);
+  }
+
+  /** W278: general add-word leg reading limbs via one view fetch (no copy). */
+  private static boolean addWordLeg(Fiber f, ByteArray av, int n, long w) {
     long[] out = new long[n + 1];
+    long[] v = av.wordsIfUnpinned();
+    int vl = v == null ? 0 : Math.min(n, v.length);
     long carry = w;
     int i = 0;
     while (i < n && carry != 0L) {
-      long s = a[i] + carry;
-      carry = Long.compareUnsigned(s, a[i]) < 0 ? 1L : 0L;
+      long x = limbViewOrRead(av, v, vl, i);
+      long s = x + carry;
+      carry = Long.compareUnsigned(s, x) < 0 ? 1L : 0L;
       out[i] = s;
       i++;
     }
     while (i < n) {
-      out[i] = a[i];
+      out[i] = limbViewOrRead(av, v, vl, i);
       i++;
     }
     out[n] = carry;
@@ -4011,10 +4038,22 @@ public final class BigNatOps {
    * returns {@code false} when {@code a < b}.
    */
   public static boolean bigNatSubWordUnsafe(Fiber f, ByteArray av, long w) {
-    long[] a = limbsOf(av);
+    // W278: the whole leg is outlined so this entry stays a thin tail call;
+    // limbs are read via one view fetch (zero staging copy at every size).
+    return subWordUnsafeLeg(f, av, w);
+  }
+
+  /** W278: sub-word leg; scalar eff&lt;=1 lane plus view-driven borrow chain. */
+  private static boolean subWordUnsafeLeg(Fiber f, ByteArray av, long w) {
+    int n = nLimbs(av);
+    long[] v = av == null ? null : av.wordsIfUnpinned();
+    int vl = v == null ? 0 : Math.min(n, v.length);
     // D-175: decide on the effective (trimmed) limb count, not the raw one:
     // [5, 0] is one live limb smaller than 6, not "n >= 2 exceeds any word".
-    int eff = effectiveLength(a, a.length);
+    int eff = n;
+    while (eff > 0 && limbViewOrRead(av, v, vl, eff - 1) == 0L) {
+      eff--;
+    }
     if (eff == 0) {
       if (w != 0L) {
         return false;
@@ -4022,27 +4061,32 @@ public final class BigNatOps {
       f.r[0] = new ByteArray(0);
       return true;
     }
+    long a0 = limbViewOrRead(av, v, vl, 0);
     if (eff == 1) {
-      if (Long.compareUnsigned(a[0], w) < 0) {
+      if (Long.compareUnsigned(a0, w) < 0) {
         return false;
       }
-      long[] out = new long[]{a[0] - w};
-      f.r[0] = pack(out, 1);
+      f.r[0] = pack(new long[] {a0 - w}, 1);
       return true;
     }
     // eff >= 2 exceeds any single word.
     long[] out = new long[eff];
-    long s = a[0] - w;
-    long borrow = Long.compareUnsigned(s, a[0]) > 0 ? 1L : 0L;
+    long s = a0 - w;
+    long borrow = Long.compareUnsigned(s, a0) > 0 ? 1L : 0L;
     out[0] = s;
-    for (int i = 1; i < eff; i++) {
-      s = a[i] - borrow;
-      borrow = Long.compareUnsigned(s, a[i]) > 0 ? 1L : 0L;
+    int i = 1;
+    for (; i < eff; i++) {
+      long x = limbViewOrRead(av, v, vl, i);
+      s = x - borrow;
+      borrow = Long.compareUnsigned(s, x) > 0 ? 1L : 0L;
       out[i] = s;
       if (borrow == 0L) {
-        System.arraycopy(a, i + 1, out, i + 1, eff - i - 1);
+        i++;
         break;
       }
+    }
+    for (; i < eff; i++) {
+      out[i] = limbViewOrRead(av, v, vl, i);
     }
     if (borrow != 0L) {
       return false;
@@ -4233,22 +4277,36 @@ public final class BigNatOps {
 
   /** {@code bigNatMulWord#}: multiply by an unsigned 64-bit word. */
   public static boolean bigNatMulWord(Fiber f, ByteArray av, long w) {
-    long[] a = limbsOf(av);
-    if (a.length == 0 || w == 0L) {
+    int n = nLimbs(av);
+    if (n == 0 || w == 0L) {
       f.r[0] = new ByteArray(0);
       return true;
     }
-    long[] out = new long[a.length + 1];
+    if (n == 1) {
+      // W278 scalar lane: shared outlined 1x1 product (no staging copy,
+      // no oversize `out[2]` trimmed by `pack` afterwards).
+      mul11Into(f, av.readInt64(0), w);
+      return true;
+    }
+    return mulWordLeg(f, av, n, w);
+  }
+
+  /** W278: general mul-word leg reading limbs via one view fetch (no copy). */
+  private static boolean mulWordLeg(Fiber f, ByteArray av, int n, long w) {
+    long[] out = new long[n + 1];
+    long[] v = av.wordsIfUnpinned();
+    int vl = v == null ? 0 : Math.min(n, v.length);
     long carry = 0;
-    for (int i = 0; i < a.length; i++) {
-      long lo = a[i] * w;
-      long hi = Math.unsignedMultiplyHigh(a[i], w);
+    for (int i = 0; i < n; i++) {
+      long x = limbViewOrRead(av, v, vl, i);
+      long lo = x * w;
+      long hi = Math.unsignedMultiplyHigh(x, w);
       long s = lo + carry;
       long c = Long.compareUnsigned(s, lo) < 0 ? 1L : 0L;
       out[i] = s;
       carry = hi + c;
     }
-    out[a.length] = carry;
+    out[n] = carry;
     f.r[0] = pack(out, out.length);
     return true;
   }
@@ -6231,6 +6289,11 @@ public final class BigNatOps {
       return false;
     }
     int n = nLimbs(av);
+    if (n <= 1) {
+      // W278 scalar lane: one quot128 in pure longs (see quotRemWordScalar).
+      quotRemWordScalar(f, av, n, d, false);
+      return true;
+    }
     long[] q = new long[n];
     long rem = 0;
     // B3: one view fetch for the whole scan (see Note [B3 BigNat Fast
@@ -6256,6 +6319,10 @@ public final class BigNatOps {
       return false;
     }
     int n = nLimbs(av);
+    if (n <= 1) {
+      quotRemWordScalar(f, av, n, d, true);
+      return true;
+    }
     long[] q = new long[n];
     long rem = 0;
     // B3: one view fetch for the whole scan (see Note [B3 BigNat Fast
@@ -6271,6 +6338,25 @@ public final class BigNatOps {
     f.r[0] = pack(q, n);
     f.w[0] = rem;
     return true;
+  }
+
+  /**
+   * W278: scalar {@code <= 1}-limb quot/rem-word lane in pure longs: one
+   * {@code quot128(0, a0, d)} (exact unsigned {@code a0 / d} for
+   * {@code a0 < 2^64}, {@code d != 0}), remainder by multiply-subtract.
+   * Zero quotient answers the canonical empty array directly — no
+   * {@code new long[n]} quotient buffer and no trim/copy inside {@code pack}.
+   * Caller guarantees {@code d != 0}; {@code wantRem} selects the
+   * {@code bigNatQuotRemWord} register discipline ({@code f.w[0]} set only
+   * there, exactly like the general legs).
+   */
+  private static void quotRemWordScalar(Fiber f, ByteArray av, int n, long d, boolean wantRem) {
+    long a0 = n == 0 ? 0L : av.readInt64(0);
+    long q0 = quot128(0L, a0, d);
+    f.r[0] = q0 == 0L ? new ByteArray(0) : pack(new long[] {q0}, 1);
+    if (wantRem) {
+      f.w[0] = a0 - q0 * d;
+    }
   }
 
   // ------------------------------------------------------- multi quot / rem
@@ -16621,6 +16707,12 @@ public final class BigNatOps {
       return null;
     }
     int eff = probeEff(p);
+    if (eff <= 1) {
+      // W278 scalar show lane: one-limb magnitude renders in pure longs
+      // (one returned buffer, no `magLimbsCons` clone, no chunk machinery).
+      return BigNatFastArithShow.decimalBytesSingleUnsigned(
+          singleLimbMagnitude(c, eff), sign < 0);
+    }
     // P2 sub2x remediation: zero-copy magnitude view. No decimal engine
     // mutates its input (the serial engine divides a rented-scratch or
     // exact-size work copy; the divide-and-conquer splits read the input
@@ -16652,8 +16744,41 @@ public final class BigNatOps {
    * the ASCII {@code byte[]} length, or {@code -1} for invalid inputs.
    */
   public static long integerShowLength(Object n) {
+    // W278 scalar lane: eff<=1 answers from pure-long digit counting (zero
+    // allocation: no ASCII buffer, no magnitude clone), under exactly the
+    // integerToStringBytes guards; every other shape keeps the byte[] lane.
+    Con c = unwrapEvaluatedCon(n);
+    if (c != null && !isNonCanonicalBigNat(c) && !limbsTooBigCon(c, Integer.MAX_VALUE)) {
+      long p = probeValidEff(c);
+      int sign = probeSign(p);
+      if (sign != PROBE_INVALID) {
+        int eff = probeEff(p);
+        if (eff <= 1) {
+          long u = singleLimbMagnitude(c, eff);
+          long len = BigNatFastArithShow.decimalDigitsUnsigned(u);
+          return sign < 0 && u != 0L ? len + 1L : len;
+        }
+      }
+    }
     byte[] b = integerToStringBytes(n, Integer.MAX_VALUE);
     return b == null ? -1L : b.length;
+  }
+
+  /**
+   * W278: unsigned magnitude of a valid {@code eff<=1} Con in pure longs
+   * (the scalar twin of {@code magLimbsCons}'s 0/1-limb cases, including
+   * the {@code Long.MIN_VALUE} {@code W1} corner whose magnitude bit
+   * pattern is itself). Zero answers {@code 0L}.
+   */
+  private static long singleLimbMagnitude(Con c, int eff) {
+    if (eff == 0) {
+      return 0L;
+    }
+    if (c instanceof Con.W1 w) {
+      long x = w.w0;
+      return x >= 0L ? x : (x == Long.MIN_VALUE ? Long.MIN_VALUE : -x);
+    }
+    return ((ByteArray) ((Con.R1) c).r0).readInt64(0);
   }
 
   /**

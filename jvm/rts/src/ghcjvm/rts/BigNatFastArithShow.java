@@ -149,6 +149,110 @@ final class BigNatFastArithShow {
     return out;
   }
 
+  /**
+   * W278: unsigned decimal digit count of one limb in pure longs (no
+   * {@code long[]} magnitude staging, no chunk vector). Two
+   * {@code 10^19}-scaled divisions leave a {@code < 10^19} head whose width
+   * is decided by one threshold cascade; zero answers one digit
+   * ({@code "0"}), exactly like the decimal engine's empty case.
+   */
+  static int decimalDigitsUnsigned(long u) {
+    if (u == 0L) {
+      return 1;
+    }
+    long hi = Long.divideUnsigned(u, 0x8AC7230489E80000L); // 10^19
+    if (hi != 0L) {
+      // u >= 10^19 (and < 2*10^19 since u < 2^64): exactly 20 digits.
+      return 20;
+    }
+    // lo == u < 10^19, but may exceed Long.MAX_VALUE as a signed long, so
+    // every threshold test is unsigned.
+    long t = u;
+    int loDigits = 19;
+    if (Long.compareUnsigned(t, 1000000000000000000L) < 0) {
+      loDigits = 18;
+      if (Long.compareUnsigned(t, 100000000000000000L) < 0) {
+        loDigits = 17;
+        if (Long.compareUnsigned(t, 10000000000000000L) < 0) {
+          loDigits = 16;
+          if (Long.compareUnsigned(t, 1000000000000000L) < 0) {
+            loDigits = 15;
+            if (Long.compareUnsigned(t, 100000000000000L) < 0) {
+              loDigits = 14;
+              if (Long.compareUnsigned(t, 10000000000000L) < 0) {
+                loDigits = 13;
+                if (Long.compareUnsigned(t, 1000000000000L) < 0) {
+                  loDigits = 12;
+                  if (Long.compareUnsigned(t, 100000000000L) < 0) {
+                    loDigits = 11;
+                    if (Long.compareUnsigned(t, 10000000000L) < 0) {
+                      loDigits = 10;
+                      if (Long.compareUnsigned(t, 1000000000L) < 0) {
+                        loDigits = 9;
+                        if (Long.compareUnsigned(t, 100000000L) < 0) {
+                          loDigits = 8;
+                          if (Long.compareUnsigned(t, 10000000L) < 0) {
+                            loDigits = 7;
+                            if (Long.compareUnsigned(t, 1000000L) < 0) {
+                              loDigits = 6;
+                              if (Long.compareUnsigned(t, 100000L) < 0) {
+                                loDigits = 5;
+                                if (Long.compareUnsigned(t, 10000L) < 0) {
+                                  loDigits = t < 1000L ? (t < 100L ? (t < 10L ? 1 : 2) : 3) : 4;
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    return loDigits;
+  }
+
+  /**
+   * W278: exact-size ASCII decimal bytes of one unsigned limb (optional
+   * leading {@code '-'}), filled back-to-front by repeated
+   * {@code divideUnsigned} by {@code 10^9} pairs. One allocation (the
+   * returned buffer) for the whole rendering; bit-identical to the
+   * base-{@code 10^19} engine on every {@code u < 2^64}.
+   */
+  static byte[] decimalBytesSingleUnsigned(long u, boolean neg) {
+    if (u == 0L) {
+      return new byte[] {(byte) '0'};
+    }
+    int digits = decimalDigitsUnsigned(u);
+    byte[] buf = new byte[digits + (neg ? 1 : 0)];
+    int pos = buf.length;
+    long v = u;
+    while (Long.compareUnsigned(v, 1000000000L) >= 0) {
+      long q = Long.divideUnsigned(v, 1000000000L);
+      long r = v - q * 1000000000L;
+      for (int k = 0; k < 9; k++) {
+        long d = r % 10L;
+        buf[--pos] = (byte) ('0' + (int) d);
+        r /= 10L;
+      }
+      v = q;
+    }
+    while (v != 0L) {
+      long d = v % 10L;
+      buf[--pos] = (byte) ('0' + (int) d);
+      v /= 10L;
+    }
+    if (neg) {
+      buf[0] = (byte) '-';
+    }
+    return buf;
+  }
+
 
 
   private static Con packExact(Info is, Info ip, Info in, int sign, long[] out, int eff) {
