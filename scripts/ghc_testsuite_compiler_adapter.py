@@ -878,6 +878,31 @@ _W266_BOOT_PACKAGES = frozenset({
     "text", "time", "transformers", "unix", "base",
 })
 
+# Note [W271 closure-backed packages never take the resident worker]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Live Pixel row ``tcrun021``: ``call of Data.Map.Internal.fromList
+# from unit containers-0.8, which is not in the program`` although
+# the closure archive builds. The installed ``bootlib.index.json``
+# snapshot carries no containers (or stm/unix/directory/process)
+# modules, so the Java resident worker's program -- boot docs plus
+# the fresh user documents -- can never satisfy a closure-backed
+# ``-package`` reference; only the cold native CLI loads the
+# testsuite closure (``GHC_JVM_EXTRA_CLOSURE_DOCS_DIR`` documents
+# riding as ``--ref-doc``, ``GHC_JVM_EXTRA_CLOSURE_JAR`` merged as a
+# further ``--program`` at assembly, see
+# ``scripts/build_testsuite_closure_jar.py``). Admission of the
+# ``-package`` flag (frontend resolution) was never the gap: the
+# link program was. Compiles carrying one of these bare units
+# therefore fall back cold in :func:`maybe_run_via_resident_worker`
+# (quiet off-stream diag, like every other worker fallback) instead
+# of being refused by a worker that cannot link them. The set
+# mirrors ``PACKAGE_UNIT_IDS`` in ``build_testsuite_closure.py``
+# (the w269-03 guaranteed closure units); the w271 triad pins the
+# mirror so drift fails loudly in both directions.
+_CLOSURE_BACKED_PACKAGES = frozenset({
+    "containers", "stm", "unix", "directory", "process",
+})
+
 # Output-normalization spellings the cluster's ``compile`` goldens are
 # recorded under: ``-dsuppress-uniques`` (74 ``th/`` + 8
 # ``deriving/should_compile`` members), ``-dsuppress-idinfo`` /
@@ -2213,6 +2238,23 @@ def _staged_package_units(argv: list[str],
             units.append(unit)
         index += 1
     return units
+
+
+def _closure_backed_package_units(argv: list[str]) -> frozenset[str]:
+    """Closure-backed bare units named by ``-package`` words in ``argv``.
+
+    See Note [W271 closure-backed packages never take the resident
+    worker]: these units' documents live only in the testsuite
+    closure, never in the installed boot snapshot, so a worker
+    compile cannot link them. Reuses the staged-unit parse (both
+    spellings, renaming suffixes strip to the bare unit); an
+    unparseable word raises exactly as there -- fail closed, never
+    a silent worker serve. ``argv`` here is already validated by
+    :func:`compile_arguments`, so no new refusal can arise in
+    :func:`main`.
+    """
+    return frozenset(unit for unit in _staged_package_units(list(argv))
+                     if unit in _CLOSURE_BACKED_PACKAGES)
 
 
 def compile_arguments(argv: list[str],
@@ -3905,6 +3947,21 @@ _RESIDENT_WORKER_HEAP_RE = re.compile(r"-Xmx[0-9]+[kKmMgGtT]?$")
 _WORKER_SPAWN_ENV_KEYS: tuple[str, ...] = (
     "GHC_JVM_HOME", "JAVA_HOME", pkg_compat.STAGED_PACKAGES_ENV)
 
+#: Testsuite-closure opt-in keys (existing registered names, set by
+#: ``scripts/pixel.sh`` on jar lanes; see
+#: ``scripts/build_testsuite_closure_jar.py``). They are this
+#: compile's closure bindings, so the one-shot spawn inherits them
+#: from ``clean`` exactly like the staged-packages key: dropping
+#: them at spawn would silently compile under ambient (possibly
+#: stale or missing) closure bindings. Closure-backed ``-package``
+#: compiles never spawn at all (see Note [W271 closure-backed
+#: packages never take the resident worker]); the keys ride for
+#: every other compile whose program may reference closure modules.
+EXTRA_CLOSURE_DOCS_ENV = "GHC_JVM_EXTRA_CLOSURE_DOCS_DIR"
+EXTRA_CLOSURE_JAR_ENV = "GHC_JVM_EXTRA_CLOSURE_JAR"
+_WORKER_SPAWN_ENV_KEYS = _WORKER_SPAWN_ENV_KEYS + (
+    EXTRA_CLOSURE_DOCS_ENV, EXTRA_CLOSURE_JAR_ENV)
+
 
 def _resident_worker_enabled(clean: dict[str, str]) -> bool:
     """True when the env opts into the resident worker route."""
@@ -4128,6 +4185,19 @@ def maybe_run_via_resident_worker(argv: list[str], clean: dict[str, str],
     if not isinstance(target, InstalledTarget):
         raise AdapterError(
             'resident worker misconfigured: jar routes only')
+    # Note [W271 closure-backed packages never take the resident worker]
+    # (see the set definition): a closure-backed ``-package`` compile
+    # falls back cold quietly -- the worker program is boot docs plus
+    # fresh docs and holds no closure modules, while the cold native
+    # CLI honors the ``GHC_JVM_EXTRA_CLOSURE_*`` opt-in.
+    backed = _closure_backed_package_units(argv)
+    if backed:
+        _emit_daemon_fallback_diag(
+            clean,
+            'ghc-testsuite compiler adapter: closure-backed -package '
+            '%s compile takes the cold path (resident worker program '
+            'has no closure documents)' % (','.join(sorted(backed)),))
+        return None
     if sock_path is not None:
         staged = clean.get(pkg_compat.STAGED_PACKAGES_ENV, "")
         if isinstance(staged, str) and staged.strip():

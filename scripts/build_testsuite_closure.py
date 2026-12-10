@@ -199,6 +199,21 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
     ],
     "containers-0.8": [
         ("containers-0.8_Data.IntMap.Strict.Internal.jstg.json", "fromList1"),
+        # w271-s1b live ``tcrun021`` refusal: ``call of
+        # Data.Map.Internal.fromList from unit containers-0.8, which
+        # is not in the program``. A stale-but-present Internal
+        # document predating the current ``-O2`` full batch may lack
+        # the wrapper binders below (only workers present) while the
+        # IntMap canary above passes, suppressing rebuild forever.
+        # Quoted-binder markers name the wrappers the pinned sources
+        # define (`Data.Map.Internal.fromList`,
+        # `Data.Set.Internal.fromList`, `Data.Sequence.Internal.
+        # fromList`); fresh full-batch documents define them
+        # (measured in existing closure trees), so healthy trees
+        # stay a zero-cost no-op.
+        ("containers-0.8_Data.Map.Internal.jstg.json", '"name":"fromList"'),
+        ("containers-0.8_Data.Set.Internal.jstg.json", '"name":"fromList"'),
+        ("containers-0.8_Data.Sequence.Internal.jstg.json", '"name":"fromList"'),
     ],
     # Link-critical binding canaries (live `arr014` / `ado001` gaps): a
     # stale-but-present document is invisible to the `missing` check, so
