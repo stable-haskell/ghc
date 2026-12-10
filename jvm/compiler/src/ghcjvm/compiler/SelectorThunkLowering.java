@@ -187,6 +187,11 @@ final class SelectorThunkLowering {
     if (target == null || target.key() == null) {
       return Optional.empty();
     }
+    // The absent-sum synthetic bottom as scrutinee keeps the legacy case
+    // (its fault leg is Codegen's, not a selector projection to forward).
+    if (Admission.isAbsentSumBottom(target)) {
+      return Optional.empty();
+    }
     if (c.alts() == null || c.alts().size() != 1) {
       return Optional.empty();
     }
@@ -262,8 +267,24 @@ final class SelectorThunkLowering {
     // B3: one map probe (the old shape probed twice per candidate).
     String conKey = alt.con() == null ? null : alt.con().key();
     Constructor desc = conKey != null && ctors != null ? ctors.get(conKey) : null;
-    if (desc != null && desc.fieldReps() != null && desc.fieldReps().size() != binders.size()) {
-      return Optional.empty();
+    if (desc != null && desc.fieldReps() != null) {
+      if (desc.fieldReps().size() != binders.size()) {
+        return Optional.empty();
+      }
+      // Arity alone cannot vouch for the lane numbering: when the
+      // descriptor reps disagree with a single-lane binder rep (ref vs
+      // word/void), refIndex may address the wrong lane, so refuse.
+      for (int i = 0; i < binders.size(); i++) {
+        Rep dr = desc.fieldReps().get(i);
+        List<Rep> br = binders.get(i) == null ? null : binders.get(i).reps();
+        if (dr == null) {
+          return Optional.empty();
+        }
+        if (br != null && br.size() == 1 && br.get(0) != null
+            && (dr.isRef() != br.get(0).isRef() || dr.isVoid() != br.get(0).isVoid())) {
+          return Optional.empty();
+        }
+      }
     }
     // The body's free variables must be exactly {target}: a pure
     // projection with no other captures.

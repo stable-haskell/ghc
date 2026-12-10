@@ -490,6 +490,31 @@ public final class ImportDirectLowering {
   // ------------------------------------------------- per-callsite indy shape
 
   /**
+   * Note [Synthetic-only boot callees skip ImportBootstrap]: the exact
+   * {@code ghc-internal} identities whose defining module may be absent
+   * from a partial boot package -- {@code absentSumFieldError} and the
+   * Control.Monad helpers {@code unless}/{@code when} (Admission's
+   * synthetic legs) plus {@code forever}/{@code replicateM_} under the
+   * same identity shape. Minting an indy site for one would resolve a
+   * {@code $direct} the absent module never emitted (Pixel link failure)
+   * and bypass Codegen's inline legs; returning null keeps the legacy
+   * path, which owns them. Same-named user callees (other module/unit)
+   * are unaffected.
+   */
+  static boolean isSyntheticOnlyCallee(Ident callee) {
+    if (Admission.isAbsentSumBottom(callee) || Admission.isApplicativeConditional(callee)) {
+      return true;
+    }
+    return callee != null
+        && "binding".equals(callee.entity())
+        && Admission.APPLICATIVE_COND_UNIT.equals(callee.unit())
+        && Admission.APPLICATIVE_COND_MODULE.equals(callee.module())
+        && "v".equals(callee.ns())
+        && callee.ord() < 0
+        && ("forever".equals(callee.name()) || "replicateM_".equals(callee.name()));
+  }
+
+  /**
    * The {@code invokedynamic ImportBootstrap} site for one cross-module
    * direct call, or null when the caller document is not live for
    * {@code ImportBootstrap} (legacy {@code Info.invokeDirect*} path).
@@ -506,7 +531,7 @@ public final class ImportDirectLowering {
     if (!isImportBootstrapDoc(callerDoc)) {
       return null;
     }
-    if (callee.isLocal() || invokeType == null) {
+    if (callee == null || callee.isLocal() || invokeType == null || isSyntheticOnlyCallee(callee)) {
       return null;
     }
     if (callee.unit() == null || callee.unit().isEmpty()
@@ -573,7 +598,7 @@ public final class ImportDirectLowering {
     if (!isImportBootstrapDoc(callerDoc)) {
       return null;
     }
-    if (callee == null || callee.isLocal() || invokeType == null) {
+    if (callee == null || callee.isLocal() || invokeType == null || isSyntheticOnlyCallee(callee)) {
       return null;
     }
     if (callee.unit() == null || callee.unit().isEmpty()
