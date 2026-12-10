@@ -75,6 +75,12 @@ module UnifiedMstgPhasePipe
   , casLookupEpoch
   , casInsertEpoch
   , casProbeEpoch
+  , CasDagModulePlan (..)
+  , casDagUnitId
+  , casDagPlanModules
+  , casLookupDagKey
+  , casStoreDagModules
+  , casProbeDag
   , StagePipeOpts (..)
   , defaultStagePipeOpts
   , parseStagePipeArgs
@@ -104,7 +110,7 @@ import System.IO (hFlush, hSetBinaryMode, stdin, stdout)
 import MstgDriverPipeline (driverOutputName, parseOptMstg, resolvePasses)
 import MstgLint (lintModule)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, runMstgPipeline)
-import PkgCasWriter (CasFingerprint, casKeyHex, casTargetKey)
+import PkgCasWriter (CasDagPlan (..), CasDagSpec (..), CasFingerprint, casKeyHex, casTargetKey, planCasDag)
 
 -- ---------------------------------------------------------------------------
 -- Phase table: StgToMstg -> MstgOpt
@@ -593,6 +599,80 @@ casProbeEpoch fp target store mms = (misses, CasStats hits (length misses))
   where
     misses = [mm | mm <- mms, casLookupEpoch fp target store mm == Nothing]
     hits = length mms - length misses
+
+-- ------------------------------------------------------------ DAG epoch cache
+
+-- | Stable DAG unit id of one module (@\<unit\>/\<name\>@, the same
+-- spelling 'casEpochKey' uses for the whole-module key).
+casDagUnitId :: MstgModule -> String
+casDagUnitId mm = mstgUnit mm ++ "/" ++ mstgName mm
+
+-- | One module paired with its 'CasDagPlan' (effective key, effective
+-- dependency keys, topological depth).
+data CasDagModulePlan = CasDagModulePlan
+  { cdmpModule :: MstgModule
+  , cdmpPlan :: CasDagPlan
+  } deriving (Eq, Show)
+
+-- | Plan a multi-module batch: dependencies are the in-batch
+-- 'moduleDepKeys' of each module (out-of-batch references are bound
+-- by the fingerprint epoch, not by source keys), sources are the
+-- canonical freezes. Duplicate module keys, an empty target, and
+-- (via 'planCasDag') structurally broken batches fail closed; the
+-- result pairs each input module (input order) with its plan, whose
+-- depth records the dependencies-first topological layer.
+casDagPlanModules :: CasFingerprint -> String -> [MstgModule] -> Either String [CasDagModulePlan]
+casDagPlanModules fp target mms = do
+  plans <- planCasDag fp target [specOf mm | mm <- mms]
+  let byUnit = Map.fromList [(cdpUnitId p, p) | p <- plans]
+  mapM
+    ( \mm -> case Map.lookup (casDagUnitId mm) byUnit of
+        Just p -> Right (CasDagModulePlan mm p)
+        Nothing -> Left ("cas-dag: no plan for module " ++ casDagUnitId mm))
+    mms
+  where
+    inBatch = Set.fromList (map moduleKey mms)
+    specOf mm = CasDagSpec
+      { cdsUnitId = casDagUnitId mm
+      , cdsSource = freezeBinary mm
+      , cdsDeps =
+          [ mstgUnit' ++ "/" ++ mstgName'
+          | (mstgUnit', mstgName') <- Set.toList (moduleDepKeys mm)
+          , (mstgUnit', mstgName') `Set.member` inBatch
+          ]
+      }
+
+-- | DAG-epoch lookup by planned key hex; a hit binds fingerprint,
+-- target, exact module bytes, and the transitive dependency closure.
+casLookupDagKey :: CasStore -> String -> Maybe BS.ByteString
+casLookupDagKey (CasStore store) keyHex = Map.lookup keyHex store
+
+-- | Insert a whole batch under its DAG keys (canonical freezes as
+-- values): explicit strict tail recursion with a seq-forced store.
+casStoreDagModules :: CasFingerprint -> String -> CasStore -> [MstgModule] -> Either String CasStore
+casStoreDagModules fp target store mms = do
+  planned <- casDagPlanModules fp target mms
+  let step acc [] = acc
+      step (CasStore acc) (CasDagModulePlan mm p : rest) =
+        let acc' = Map.insert (cdpKeyHex p) (freezeBinary mm) acc
+         in acc' `seq` step (CasStore acc') rest
+  Right (step store planned)
+
+-- | Split a batch into DAG-epoch misses with hit\/miss accounting:
+-- an edited leaf misses itself and every transitive dependent, an
+-- untouched unrelated module still hits.
+casProbeDag :: CasFingerprint -> String -> CasStore -> [MstgModule] -> Either String ([MstgModule], CasStats)
+casProbeDag fp target store mms = do
+  planned <- casDagPlanModules fp target mms
+  let keyOf = Map.fromList [(casDagUnitId (cdmpModule p), cdpKeyHex (cdmpPlan p)) | p <- planned]
+      misses =
+        [ mm
+        | mm <- mms
+        , case Map.lookup (casDagUnitId mm) keyOf of
+            Just hex -> casLookupDagKey store hex == Nothing
+            Nothing -> True
+        ]
+  Right (misses, CasStats (length mms - length misses) (length misses))
 
 -- | Digest of one topo layer: OS SHA-256 over the member canonical
 -- bytes concatenated in ascending digest order, so layer order and file

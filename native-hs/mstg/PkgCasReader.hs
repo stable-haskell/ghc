@@ -45,6 +45,7 @@ module PkgCasReader
   , checkPackTarget
   , checkBmstgMagic
   , verifyPackBmstg
+  , checkCasMetaDag
   ) where
 
 import Control.Exception (IOException, try)
@@ -1664,6 +1665,31 @@ verifyPackBmstg pack bytes = do
     then Right ()
     else Left (pkgCasCorrupt "bmstg" 0 (fromIntegral (B.length bytes))
       "pack interface hash does not match bmstg stream")
+
+-- | All values of one @\<field\> \<value\>@ line kind in a CAS
+-- @.meta@ commit marker, in file order.
+casMetaValues :: String -> String -> [String]
+casMetaValues field content = go (lines content)
+  where
+    go [] = []
+    go (line : rest) = case break (== ' ') line of
+      (k, ' ' : v) | k == field -> v : go rest
+      _ -> go rest
+
+-- | Fail closed unless the @.meta@ DAG binding matches the caller's
+-- freshly derived epoch: exactly one @dagkey@ line equal to the
+-- expected effective key hex, and the multiset of @depkey@ lines
+-- equal to the expected effective dependency key hexes (order-free).
+-- A tampered, truncated, duplicated, or pre-DAG (binding-less) marker
+-- is refused, so a sidecar edited on disk can never resurrect a
+-- stale-epoch entry under a current key.
+checkCasMetaDag :: String -> String -> [String] -> Either PkgCasError ()
+checkCasMetaDag metaText wantKey wantDeps
+  | casMetaValues "dagkey" metaText /= [wantKey] =
+      Left (pkgCasCorrupt "cas-meta" 0 0 "dagkey binding mismatch")
+  | sortBy compare (casMetaValues "depkey" metaText) /= sortBy compare wantDeps =
+      Left (pkgCasCorrupt "cas-meta" 0 0 "depkey binding mismatch")
+  | otherwise = Right ()
 
 -- | Full pack verification (@--verify-pack-full@): every section SHA-256,
 -- every record, every index self-probe, every blob hash. This is the only

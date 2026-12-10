@@ -23,6 +23,9 @@ module PkgCasWriter
   , casTargetKey
   , storeCasModuleTarget
   , loadCasModuleTarget
+  , CasDagSpec (..)
+  , CasDagPlan (..)
+  , planCasDag
   ) where
 
 import Control.Exception (IOException, try)
@@ -30,7 +33,9 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL)
-import Data.List (sortBy)
+import Data.Graph (SCC (..), stronglyConnComp)
+import Data.List (intercalate, sort, sortBy)
+import qualified Data.Set as Set
 
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -41,7 +46,7 @@ import Foreign.C.Error (throwErrnoIfMinus1_)
 import Foreign.C.Types (CInt (..))
 import PkgCasFormat
 import PkgCasHash (h2Of, posHash, sha256, symDigest, toHexLower, xxh3_64)
-import PkgCasReader (MmapMode (ForcePRead), checkBmstgMagic, closePack, openPkgCas, packIface, verifyPackFull)
+import PkgCasReader (MmapMode (ForcePRead), checkBmstgMagic, checkCasMetaDag, closePack, openPkgCas, packIface, verifyPackFull)
 import System.Directory (createDirectoryIfMissing, doesFileExist, doesDirectoryExist, renameFile)
 import System.FilePath ((</>), takeDirectory)
 import System.Posix.IO (closeFd, defaultFileFlags, openFd, OpenMode (ReadOnly))
@@ -1305,6 +1310,137 @@ casTargetKey :: CasFingerprint -> String -> String -> B.ByteString -> [B.ByteStr
 casTargetKey fp target unitId source depKeys =
   casSourceKey (targetCasFingerprint fp target) unitId source depKeys
 
+-- ------------------------------------------------------------ module DAG
+
+-- | One module in a multi-module DAG batch: stable unit id, exact
+-- source (or canonical @.bmstg@) bytes, and in-batch dependency unit
+-- ids (self edges are dropped; unknown ids are refused).
+data CasDagSpec = CasDagSpec
+  { cdsUnitId :: String
+  , cdsSource :: B.ByteString
+  , cdsDeps :: [String]
+  } deriving (Eq, Show)
+
+-- | One planned module: its effective epoch key, the effective
+-- dependency keys to pass to 'storeCasModuleTarget'\/'loadCasModuleTarget'
+-- so the on-disk key equals 'cdpKey', and its topological depth
+-- (0 = no in-batch dependencies; cyclic SCC members share a depth).
+data CasDagPlan = CasDagPlan
+  { cdpUnitId :: String
+  , cdpKey :: B.ByteString
+  , cdpKeyHex :: String
+  , cdpDepKeys :: [B.ByteString]
+  , cdpDepth :: Int
+  } deriving (Eq, Show)
+
+-- Note [Multi-Module DAG Epoch Keys]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A per-module key over source alone cannot see a dependency edit:
+-- @B@ importing @A@ must miss when @A@ changes even though @B@'s bytes
+-- are untouched, while an unrelated @C@ must still hit. 'planCasDag'
+-- therefore keys every module over the effective keys of its direct
+-- in-batch dependencies; because each dependency key already embeds
+-- its own closure, the invalidation is transitive (leaf @A@ edit ->
+-- @B@ -> @Main@) yet confined to the dependent subgraph. Cross-module
+-- cycles (a DeclSCC SCC) have no topological order, so an SCC is
+-- condensed first: its digest binds all member sources plus the
+-- external dependency keys, and every member key embeds that digest,
+-- so editing any member invalidates exactly the SCC and its
+-- dependents. Empty target\/batch, empty or duplicate unit ids, and
+-- dependencies outside the batch fail closed: a partial DAG must
+-- never produce keys a later, fuller batch would silently reuse.
+planCasDag :: CasFingerprint -> String -> [CasDagSpec] -> Either String [CasDagPlan]
+planCasDag fp target specs
+  | null target = Left "cas-dag: empty target"
+  | null specs = Left "cas-dag: empty module batch"
+  | otherwise = do
+      mapM_ checkSpec specs
+      checkUnique (sort (map cdsUnitId specs))
+      let known = Set.fromList (map cdsUnitId specs)
+      mapM_
+        ( \s -> mapM_
+            ( \d -> if Set.member d known
+                then Right ()
+                else Left ("cas-dag: " ++ cdsUnitId s ++ " depends on unknown module " ++ d))
+            (effectiveDeps s))
+        specs
+      Right (buildPlans (targetCasFingerprint fp target) specs)
+  where
+    checkSpec s
+      | null (cdsUnitId s) = Left "cas-dag: empty unit id"
+      | otherwise = Right ()
+    checkUnique ids = mapM_ dup (zip ids (drop 1 ids))
+      where
+        dup (a, b)
+          | a == b = Left ("cas-dag: duplicate unit id " ++ a)
+          | otherwise = Right ()
+    effectiveDeps s = sort (Set.toList (Set.delete (cdsUnitId s) (Set.fromList (cdsDeps s))))
+    buildPlans tfp allSpecs =
+      let byId = Map.fromList [(cdsUnitId s, s) | s <- allSpecs]
+          depsOf uid = case Map.lookup uid byId of
+            Just s -> effectiveDeps s
+            Nothing -> []
+          sccs = stronglyConnComp [(uid, uid, depsOf uid) | uid <- sort (Map.keys byId)]
+          membersOf (AcyclicSCC u) = [u]
+          membersOf (CyclicSCC us) = sort us
+          tagged = zip [0 :: Int ..] sccs
+          sccIdxOf =
+            Map.fromList [(u, i) | (i, scc) <- tagged, u <- membersOf scc]
+          idxAt i = case lookup i tagged of
+            Just scc -> scc
+            Nothing -> AcyclicSCC ""
+          extDeps i =
+            sort
+              [ d
+              | u <- membersOf (idxAt i)
+              , d <- depsOf u
+              , case Map.lookup d sccIdxOf of
+                  Just j -> j /= i
+                  Nothing -> False
+              ]
+          -- Bounded relaxation (same total pattern as 'topoModules'):
+          -- depths only grow along condensation edges, so at most
+          -- one pass per SCC stabilises the map.
+          depths0 = Map.fromList [(i, 0) | i <- map fst tagged]
+          step cur = Map.mapWithKey (\i _ -> depthStep cur i) cur
+          depthStep cur i = case [cur Map.! j | d <- extDeps i, Just j <- [Map.lookup d sccIdxOf]] of
+            [] -> 0
+            (x : xs) -> 1 + goMax x xs
+            where
+              goMax acc [] = acc
+              goMax acc (y : ys) =
+                let acc' = if y > acc then y else acc
+                 in acc' `seq` goMax acc' ys
+          relax cur =
+            let nxt = step cur
+             in if nxt == cur then cur else relax nxt
+          depths = relax depths0
+          -- Process SCCs dependencies-first (ascending depth); an
+          -- external dependency always sits at a smaller depth.
+          order = sortBy (comparing (\i -> (depths Map.! i, i))) (map fst tagged)
+          go [] _ acc = acc
+          go (i : rest) keyOf acc =
+            let members = membersOf (idxAt i)
+                extKeys = sort [keyOf Map.! d | d <- extDeps i]
+                isCyclic = case idxAt i of
+                  CyclicSCC _ -> True
+                  AcyclicSCC _ -> False
+                sccKey =
+                  casSourceKey tfp
+                    ("scc/" ++ intercalate "+" members)
+                    (B.concat [cdsSource (byId Map.! u) | u <- members])
+                    extKeys
+                effKeys u
+                  | isCyclic = sort (extKeys ++ [sccKey])
+                  | otherwise = sort [keyOf Map.! d | d <- depsOf u]
+                mkPlan u =
+                  let k = casSourceKey tfp u (cdsSource (byId Map.! u)) (effKeys u)
+                   in CasDagPlan u k (casKeyHex k) (effKeys u) (depths Map.! i)
+                plansHere = map mkPlan members
+                keyOf' = foldl (\m p -> Map.insert (cdpUnitId p) (cdpKey p) m) keyOf plansHere
+             in go rest keyOf' (acc ++ plansHere)
+       in go order Map.empty []
+
 -- | The four entry paths under a CAS directory for one key.
 casEntryPaths :: FilePath -> B.ByteString -> (FilePath, FilePath, FilePath, FilePath)
 casEntryPaths dir key =
@@ -1329,15 +1465,22 @@ data CasLoaded = CasLoaded
   } deriving (Eq, Show)
 
 -- | @.meta@ commit-marker rendering: fingerprint and sidecar digests.
-renderMeta :: CasFingerprint -> String -> B.ByteString -> B.ByteString -> String
-renderMeta fp unitId bmstg hi = unlines
-  [ "compiler " ++ toHexLower (cfCompiler fp)
-  , "rts " ++ toHexLower (cfRts fp)
-  , "codegen " ++ toHexLower (cfCodegen fp)
-  , "bmstg " ++ toHexLower (sha256 bmstg)
-  , "hi " ++ toHexLower (sha256 hi)
-  , "unit " ++ unitId
-  ]
+-- | Meta rendering with the DAG epoch binding: one @dagkey@ line (the
+-- effective store key, embedding the transitive dependency closure)
+-- plus one sorted @depkey@ line per effective dependency key. A
+-- tampered or truncated binding fails 'checkCasMetaDag' at load.
+renderMetaDag :: CasFingerprint -> String -> B.ByteString -> B.ByteString -> B.ByteString -> [B.ByteString] -> String
+renderMetaDag fp unitId bmstg hi key depKeys = unlines
+  ( [ "compiler " ++ toHexLower (cfCompiler fp)
+    , "rts " ++ toHexLower (cfRts fp)
+    , "codegen " ++ toHexLower (cfCodegen fp)
+    , "bmstg " ++ toHexLower (sha256 bmstg)
+    , "hi " ++ toHexLower (sha256 hi)
+    , "unit " ++ unitId
+    , "dagkey " ++ toHexLower key
+    ]
+      ++ ["depkey " ++ toHexLower k | k <- sort depKeys]
+  )
 
 -- | Strict '@.meta@' lookup: the value after @\<field\> @ on its line.
 metaField :: String -> String -> Maybe String
@@ -1391,7 +1534,7 @@ storeCasModule dir fp unitId source depKeys bmstg hi unit
         createDirectoryIfMissing True dir
         let key = casSourceKey fp unitId source depKeys
             (pkgPath, bmstgPath, hiPath, metaPath) = casEntryPaths dir key
-            meta = utf8Encode (renderMeta fp unitId bmstg hi)
+            meta = utf8Encode (renderMetaDag fp unitId bmstg hi (casSourceKey fp unitId source depKeys) depKeys)
         havePkg <- doesFileExist pkgPath
         if havePkg
           then reuseEntry key pkgPath bmstgPath hiPath metaPath packBytes bmstg hi meta
@@ -1464,6 +1607,8 @@ loadCasModule dir fp unitId source depKeys = do
       || metaField "codegen" metaText /= Just (toHexLower (cfCodegen fp))
       || metaField "unit" metaText /= Just unitId =
           pure (Left "cas-refuse: meta fingerprint mismatch")
+      | either (const True) (const False) (checkCasMetaDag metaText (casKeyHex (casSourceKey fp unitId source depKeys)) (map casKeyHex depKeys)) =
+          pure (Left "cas-refuse: meta dag epoch mismatch")
       | otherwise = do
           bmstgRes <- readEntryFile "bmstg" bmstgPath
           case bmstgRes of

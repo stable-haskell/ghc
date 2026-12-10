@@ -64,6 +64,9 @@ module StgMultiTargetPipeline
   , EpochCache (..)
   , emptyEpochCache
   , epochCacheKey
+  , DagModuleReport (..)
+  , DagCompileReport (..)
+  , compileModulesToTargetsDagCached
   , verifyArtifactMagic
   , mergeMstgModules
   , normalizeAltOrder
@@ -72,6 +75,7 @@ module StgMultiTargetPipeline
   , checkUniqueTopNames
   , disambiguateTopBinders
   , countRenamed
+  , materializeWasmTopRefs
   ) where
 
 import qualified Data.ByteString as BS
@@ -87,7 +91,8 @@ import MachOWriter (emitMachOWithGot)
 import MstgAst
 import MstgCodec (freezeBinary, thawBinary)
 import MstgLint (LintError (..), lintModule)
-import PkgCasWriter (CasFingerprint, casKeyHex, casTargetKey)
+import PkgCasWriter (CasDagPlan (..), CasFingerprint, casKeyHex, casTargetKey)
+import UnifiedMstgPhasePipe (CasDagModulePlan (..), casDagPlanModules)
 import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
 import LlvmBitcodeWriter (encodeModule)
 import MstgBridge (toJstgDoc)
@@ -1000,6 +1005,99 @@ renameModule ren mm = mm
 renameIdent :: Map.Map MstgIdent MstgIdent -> MstgIdent -> MstgIdent
 renameIdent ren ident = Map.findWithDefault ident ident ren
 
+-- Note [WasmGC materialises bare top-level values]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Linking several modules can leave a home top-level nullary closure
+-- referenced in expression position as a bare 'MVar': @Main.entry@
+-- aliasing @B.fb@, @B.fb@ aliasing @A.fa@. The JVM, CIL and LLVM
+-- backends resolve such a top by identity, but the WasmGC lowerer's
+-- variable environment is locals-only, so a bare top reference refuses
+-- with @unbound variable@ even though the binding is present, linked
+-- and pruned-in (observed on the multi-module CAS DAG slice). Forcing
+-- a nullary top is exactly a nullary call, so 'materializeWasmTopRefs'
+-- rewrites every unshadowed expression-position 'MVar' naming a home
+-- nullary top ('MClosure' with no arguments, 'MThunk', 'MSingleEntry')
+-- to @MApp ident []@, for the WasmGC target only. Argument and
+-- call-head positions (higher-order passing), constructor\/selector
+-- tops, non-nullary tops, externals and shadowed locals pass through
+-- unchanged, so anything still unresolvable keeps refusing downstream
+-- fail-closed instead of being silently invented here.
+materializeWasmTopRefs :: MstgModule -> MstgModule
+materializeWasmTopRefs mm = mm {mstgItems = map matItem (mstgItems mm)}
+  where
+    nullaryTop (MstgBind _ rhs) = case rhs of
+      MClosure _ _ _ args _ _ _ -> null args
+      MThunk _ -> True
+      MSingleEntry _ -> True
+      MConRhs _ _ _ _ -> False
+      MSelector _ _ _ -> False
+    tops =
+      Set.fromList
+        [ binderIdent binder
+        | item <- mstgItems mm
+        , MBindGroup _ binds <- [item]
+        , b@(MstgBind binder _) <- binds
+        , nullaryTop b
+        ]
+    matItem item = case item of
+      MBindGroup rec binds -> MBindGroup rec (map matTopBind binds)
+      MStringItem binder bytes -> MStringItem binder bytes
+    matTopBind (MstgBind binder rhs) = MstgBind binder (matRhs Set.empty rhs)
+    matBinds locals binds =
+      let locals' = Set.union locals (Set.fromList [binderIdent b | MstgBind b _ <- binds])
+       in [MstgBind b (matRhs locals' rhs) | MstgBind b rhs <- binds]
+    matRhs locals rhs = case rhs of
+      MClosure upd ccs free args body reps dd ->
+        MClosure upd ccs free args
+          (matExpr (Set.union locals (Set.fromList (map binderIdent args))) body)
+          reps dd
+      MConRhs _ _ _ _ -> rhs
+      MThunk body -> MThunk (matExpr locals body)
+      MSingleEntry body -> MSingleEntry (matExpr locals body)
+      MSelector _ _ _ -> rhs
+    matExpr locals expr = case expr of
+      MVar ident
+        | ident `Set.member` tops && ident `Set.notMember` locals -> MApp ident []
+        | otherwise -> MVar ident
+      MApp _ _ -> expr
+      MLit _ -> expr
+      MCon _ _ -> expr
+      MOp _ _ _ _ -> expr
+      MDirectCall _ _ _ -> expr
+      MPureRecCall _ _ _ _ -> expr
+      MUnboxedReturn _ _ -> expr
+      MAllocCon _ _ _ -> expr
+      MAllocSelector _ _ _ -> expr
+      MRegionVirtualCon _ _ -> expr
+      MManagedSlice _ _ _ -> expr
+      MMakeHaskellWeak _ _ _ -> expr
+      MCase scrut binder ty alts ->
+        MCase (matExpr locals scrut) binder ty (map matAlt alts)
+        where
+          matAlt (MstgAlt con binders body) =
+            MstgAlt con binders
+              (matExpr
+                (Set.union locals
+                  (Set.fromList (binderIdent binder : map binderIdent binders)))
+                body)
+      MLet rec binds body -> MLet rec (matBinds locals binds) (matExpr locals' body)
+        where
+          locals' = Set.union locals (Set.fromList [binderIdent b | MstgBind b _ <- binds])
+      MLetNoEscape rec binds body ->
+        MLetNoEscape rec (matBinds locals binds) (matExpr locals' body)
+        where
+          locals' = Set.union locals (Set.fromList [binderIdent b | MstgBind b _ <- binds])
+      MTick tag body -> MTick tag (matExpr locals body)
+      MChargeBytes n body -> MChargeBytes n (matExpr locals body)
+      MSpeculativeEval n fast slow ->
+        MSpeculativeEval n (matExpr locals fast) (matExpr locals slow)
+      MTmcLoop hole input nil cons fun tl ->
+        MTmcLoop hole input
+          (matExpr (Set.insert (binderIdent hole) locals) nil)
+          cons fun tl
+      MSimdCountedLoop n idx bound body ->
+        MSimdCountedLoop n idx bound (matExpr (Set.insert (binderIdent idx) locals) body)
+
 -- ---------------------------------------------------------------------------
 -- Full pipeline: link, prune, lint, optimize, emit, verify
 -- ---------------------------------------------------------------------------
@@ -1122,6 +1220,96 @@ compileModulesToTargetsCached fp cache0 opts mms = do
           let cache' = EpochCache (Map.insert key bytes (unEpochCache cache))
           go pruned cache' rest (TargetArtifact target bytes optimized : acc)
 
+-- | Per-module DAG facts of one dag-cached compile (keys under the
+-- first requested target's epoch binding).
+data DagModuleReport = DagModuleReport
+  { dmrUnitId :: String
+  , dmrKeyHex :: String
+  , dmrDepth :: Int
+  } deriving (Eq, Show)
+
+-- | Report of 'compileModulesToTargetsDagCached': per-module DAG
+-- keys\/depths plus, per target, the artifact cache key and whether
+-- it was a hit in the incoming cache.
+data DagCompileReport = DagCompileReport
+  { dcrModules :: [DagModuleReport]
+  , dcrTargetKeys :: [(String, String, Bool)]
+  } deriving (Eq, Show)
+
+-- | 'compileModulesToTargets' with multi-module DAG epoch caching:
+-- the per-target artifact key derives from the entry module's
+-- effective DAG key ('casDagPlanModules', so the whole transitive
+-- dependency closure of the entry is bound) instead of the merged
+-- module's bytes alone. Editing a leaf therefore misses every
+-- dependent and the entry artifact on all targets, while an edit
+-- confined to a module outside the entry closure (or no edit at
+-- all) keeps the entry key and hits. Misses emit through the direct
+-- path (byte-identical artifacts); hits are magic-verified. The
+-- artifact module field is the linked\/pruned module. Zero targets,
+-- or an entry binder owned by zero or several input modules, fail
+-- closed.
+compileModulesToTargetsDagCached
+  :: CasFingerprint -> EpochCache -> PipelineOpts -> [MstgModule]
+  -> Either String ([TargetArtifact], EpochCache, DagCompileReport)
+compileModulesToTargetsDagCached fp cache0 opts mms
+  | null (poTargets opts) = Left "dag-cache: no targets requested"
+  | otherwise = do
+      merged <- mergeMstgModules mms
+      let normed = normalizeAltOrder merged
+          unboxed = unboxIntEntry (poEntry opts) normed
+      pruned <- pruneDeadFromEntry (poEntry opts) unboxed
+      checkUniqueTopNames pruned
+      let plannedByTarget t = casDagPlanModules fp (targetName t) mms
+          firstTarget = case poTargets opts of
+            (t : _) -> t
+            [] -> TargetJvmJar
+      firstPlans <- plannedByTarget firstTarget
+      let moduleReports =
+            [ DagModuleReport (cdpUnitId (cdmpPlan p)) (cdpKeyHex (cdmpPlan p)) (cdpDepth (cdmpPlan p))
+            | p <- firstPlans
+            ]
+          entryPlans plans =
+            [ p
+            | p <- plans
+            , any isEntryBind (bindsOfModule (cdmpModule p))
+            ]
+          bindsOfModule mm = concatMap bindsOf (mstgItems mm)
+            where
+              bindsOf (MBindGroup _ binds) = binds
+              bindsOf (MStringItem _ _) = []
+          isEntryBind (MstgBind binder _) = miName (binderIdent binder) == poEntry opts
+          shapeSuffix =
+            (if poOptMstg opts then "/opt" else "/noopt")
+              ++ (if poLint opts then "/lint" else "/nolint")
+          cacheKeyFor t rootPlan =
+            casKeyHex
+              (casTargetKey fp (targetName t)
+                (cdpUnitId rootPlan ++ "@" ++ poEntry opts ++ shapeSuffix)
+                (cdpKey rootPlan) [])
+          go [] cache acc reports = Right (reverse acc, cache, DagCompileReport moduleReports (reverse reports))
+          go (t : rest) cache acc reports = do
+            plans <- plannedByTarget t
+            root <- case entryPlans plans of
+              [only] -> Right only
+              [] -> Left ("dag-cache: no input module owns entry " ++ poEntry opts)
+              _ -> Left ("dag-cache: several input modules own entry " ++ poEntry opts)
+            let key = cacheKeyFor t (cdmpPlan root)
+            case Map.lookup key (unEpochCache cache) of
+              Just hit -> do
+                verifyArtifactMagic t hit
+                go rest cache (TargetArtifact t hit pruned : acc)
+                  ((targetName t, key, True) : reports)
+              Nothing -> do
+                arts <- compileModulesToTargets opts {poTargets = [t]} mms
+                case arts of
+                  [TargetArtifact _ bytes _] -> do
+                    verifyArtifactMagic t bytes
+                    let cache' = EpochCache (Map.insert key bytes (unEpochCache cache))
+                    go rest cache' (TargetArtifact t bytes pruned : acc)
+                      ((targetName t, key, False) : reports)
+                  _ -> Left (targetName t ++ ": dag-cache produced no artifact")
+      go (poTargets opts) cache0 [] []
+
 -- | Canonical @.bmstg@ freeze of the merged\/pruned module for a
 -- @ghc --dump-mstg-stdout@ pipe stage: merge+normalize+unbox+prune,
 -- lint the pruned module when the lint boundary is on (so the dump
@@ -1221,7 +1409,7 @@ emitForTarget target mm entry = atTarget target $ case target of
     Right img
   TargetWasmGc -> do
     ident <- resolveEntryClosure entry mm
-    wmod <- compileModule wasmGcProfile mm ident
+    wmod <- compileModule wasmGcProfile (materializeWasmTopRefs mm) ident
     let img = writeWasm wmod
     _ <- verifyWasmGcBytes img
     if take 4 (BS.unpack img) == [0x00, 0x61, 0x73, 0x6D]
