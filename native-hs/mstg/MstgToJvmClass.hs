@@ -2038,6 +2038,16 @@ assembleClassWith clsName superName fields methods = do
   _ <- if length fields > 65535
     then Left ("jvm-bridge: field count exceeds 65535 in " ++ clsName)
     else Right ()
+  -- Duplicate (name, descriptor) methods are a ClassFormatError at
+  -- load time; refuse them at assembly instead of emitting a
+  -- corrupt class (see Note [W275-s9d Duplicate Top Method Names]).
+  let keys = [(amName m, amDesc m) | m <- methods]
+      dupMethod = case [k | k <- nub keys, length (filter (== k) keys) > 1] of
+        (k : _) -> Just k
+        [] -> Nothing
+  _ <- case dupMethod of
+    Just (n, d) -> Left ("jvm-bridge: duplicate method " ++ n ++ d ++ " in " ++ clsName)
+    Nothing -> Right ()
   (methodBytes, pool5) <- emitMethods methods pool4
   (fieldBytes, pool6) <- emitFields fields pool5
   _ <- if poolNextFree pool6 > 65535
@@ -2156,6 +2166,7 @@ data CState = CState
   , csExtraMethods :: [AsmMethod]
   , csExtraClasses :: [(String, BS.ByteString)]
   , csHandlers :: [ExHandler]
+  , csTopMethodCounts :: Map.Map String Int
   } deriving (Show)
 
 -- | Fresh compiler state for one module class.
@@ -2164,7 +2175,7 @@ freshState :: Map.Map String TopInfo -> Map.Map String ConInfo -> String -> Stri
            -> CState
 freshState tops cons clsName modName globals tycons =
   CState 0 0 Map.empty tops cons clsName modName globals Map.empty tycons
-    Map.empty Map.empty Map.empty [] [] []
+    Map.empty Map.empty Map.empty [] [] [] Map.empty
 
 freshTemp :: VType -> CState -> (Int, CState)
 freshTemp vtype st =
@@ -2883,22 +2894,41 @@ compileBind binder rhs clsName st = case rhs of
         -- The static worker carries the escaped binder base: raw GHC
         -- names may hold @/@, @.@ and friends, which are illegal in
         -- method names and JAR segments. Table keys stay raw.
-        mname = Closure.escapeBase name
+        -- Distinct binders sharing one name (e.g. two @main@ tops at
+        -- different ordinals in a raw per-module doc) would emit a
+        -- duplicate method and corrupt the class file; later
+        -- occurrences take a deterministic @$dup<n>@ suffix while
+        -- name-keyed call sites keep resolving to the first method
+        -- (see Note [W275-s9d Duplicate Top Method Names]).
+        baseName = Closure.escapeBase name
+        occ = Map.findWithDefault 0 baseName (csTopMethodCounts st)
+        mname = if occ == 0 then baseName else baseName ++ "$dup" ++ show occ
         method = AsmMethod mname (tiDesc info) 0x0009
           (csNextSlot stBody) locals (ops ++ alignOps ++ [endOp]) newHandlers
-        stRestored = stBody { csHandlers = take h0 (csHandlers stBody) }
+        stRestored = stBody
+          { csHandlers = take h0 (csHandlers stBody)
+          , csTopMethodCounts = Map.insert baseName (occ + 1) (csTopMethodCounts stBody)
+          }
     case Closure.classifyClosure (length args) update of
       Closure.ThunkClosure -> do
         -- Top-level thunks materialize a 'Thunk' subclass whose
         -- 'compute' delegates to the static method, so value-position
         -- references (including cross-module ones) allocate and force it.
-        let thunkCls = Closure.thunkClassFor clsName name Nothing
+        let thunkCls = Closure.thunkClassFor clsName name (if occ == 0 then Nothing else Just occ)
         (thunkCls2, thunkBytes) <- emitTopThunkClass thunkCls clsName mname (tiDesc info) (tiRet info)
         Right (method, stRestored { csExtraClasses = csExtraClasses stRestored ++ [(thunkCls2, thunkBytes)] })
       Closure.FunClosure -> do
-        let funCls = Closure.funClassFor clsName name Nothing
+        -- Duplicate-name tops get a uniquely named delegate class
+        -- too, or the two delegates collide on @$Fun@/@$Thunk@ with
+        -- different targets and 'mergeClasses' refuses the jar.
+        let funCls = Closure.funClassFor clsName name (if occ == 0 then Nothing else Just occ)
             info1 = info { tiFunClass = Just funCls }
-            stTops = stRestored { csTops = Map.insert name info1 (csTops stRestored) }
+            -- Only the first same-name top owns the name-keyed
+            -- 'TopInfo' slot; later duplicates keep it pointing at
+            -- the first delegate class.
+            stTops = if occ == 0
+              then stRestored { csTops = Map.insert name info1 (csTops stRestored) }
+              else stRestored
         (funCls2, funBytes) <- emitFunClass funCls clsName [] mname (tiDesc info) (tiRet info)
         Right (method, stTops { csExtraClasses = csExtraClasses stTops ++ [(funCls2, funBytes)] })
   _ -> refuse "top-level non-closure binding"
@@ -6893,3 +6923,25 @@ cExtractFields _slot info binders st
       | otherwise = do
           (s1, tailOps) <- bindDefaults (binder : rest) s []
           Right (s1, ops ++ [OPop] ++ tailOps)
+
+{-
+Note [W275-s9d Duplicate Top Method Names]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A raw per-module doc (the boot-archive / @compileBootArchive@ shape)
+can carry two distinct top-level binders with the same name at
+different ordinals -- the @Main@ module's wrapper chain binds
+@main@ twice. 'compileBind' named each static worker by the escaped
+binder name alone, so both emitted a @main(Ljava/lang/Object;)@
+method into @bridge/Main@: HotSpot refuses the class with
+@ClassFormatError: Duplicate method name@, and a boot jar built
+from @.bmstg@ inputs failed verification (66 ok @/@ 1 fail) even
+though every other class linked. Name-keyed call sites already
+resolve through the first binder's 'TopInfo' ('buildTops' is a
+right fold, so the first insert wins), so later same-name tops now
+take a deterministic @$dup<n>@ method suffix (occurrence order =
+bind order, hence byte-identical across runs and input orders)
+while references keep targeting the first method. As a backstop,
+'assembleClassWith' refuses any residual duplicate
+@(name, descriptor)@ pair fail-closed instead of emitting a
+corrupt class. See Note [W275-s9d Duplicate Top Method Names].
+-}

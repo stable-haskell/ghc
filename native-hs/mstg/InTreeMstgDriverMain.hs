@@ -50,7 +50,7 @@ import InTreeMstgPipeline
   , targetProfileOf
   , writeMstgOutputs
   )
-import PureJvmBootLinker (LinkSpec (..), linkModulesJar, nonClosedReason, resolveBootEntry, unsupportedPrimopReason)
+import PureJvmBootLinker (LinkSpec (..), canonicaliseJarBytes, linkModulesJar, nonClosedReason, resolveBootEntry, unsupportedPrimopReason)
 
 -- | Parsed driver flags.
 data DriverOpts = DriverOpts
@@ -322,11 +322,16 @@ main = do
       -- on refusal) for both fresh @.hs@ compiles and resumed IR, so
       -- a missing home unit fails closed here instead of stubbing at
       -- run time. See Note [W270 Fail-Closed IR Resume].
-      jar <- case doTarget opts of
+      jarRaw <- case doTarget opts of
         TargetJvm25 ->
           either failWith (pure . fst)
             (linkModulesJar (LinkSpec entry (doLint opts)) mods)
         _ -> either failWith pure (emitJarBytes merged entry)
+      -- Canonicalise at the driver boundary so every written jar has
+      -- the one deterministic byte shape (manifest first, entries
+      -- ascending, fixed DOS stamp) regardless of linker entry
+      -- order; a malformed jar refuses here with no bytes written.
+      jar <- either failWith pure (canonicaliseJarBytes jarRaw)
       createDirectoryIfMissing True (takeDirectory jarPath)
       BS.writeFile jarPath jar
       hPutStrLn stderr ("wrote " ++ jarPath ++ " [" ++ show (BS.length jar) ++ " bytes]")
