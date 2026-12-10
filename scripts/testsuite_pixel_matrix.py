@@ -525,6 +525,30 @@ def _canon(suite, name):
     return "%s:%s" % (suite, name)
 
 
+PRE_CMD_FAILED_RAW = "BLOCKED:PRE_CMD_FAILED"
+_PRE_CMD_FAILED_RE = re.compile(r"pre[_ ]cmd\s+failed", re.IGNORECASE)
+
+
+def is_pre_cmd_failed(text):
+    """True when *text* names a ``pre_cmd failed`` harness reason.
+
+    The test never ran (setup recipe failed, e.g. the perf
+    ``size_hello_*_gzip`` cluster on darwin-4), so it routes to
+    BLOCKED -- never FAIL (a fake regression) and never
+    EXPECTED_BROKEN under gates (a masked harness failure).
+    Non-strings fail closed.  Mirrors
+    ``testsuite_expected.is_pre_cmd_failed``.
+    """
+    return isinstance(text, str) and bool(_PRE_CMD_FAILED_RE.search(text))
+
+
+def precmd_blocked_raw(raw, text):
+    """Upgrade a bare ``FAIL`` raw to the pre_cmd BLOCKED raw, else *raw*."""
+    if raw == "FAIL" and is_pre_cmd_failed(text):
+        return PRE_CMD_FAILED_RAW
+    return raw
+
+
 def normalize_raw_status(raw):
     """Canonicalize a noisy raw status (stderr-flavoured spellings).
 
@@ -1018,7 +1042,10 @@ def ingest_stock(stock_path, by_id):
 # explicit ``Expected failures:``/``Expected broken:`` section (same
 # ``<dir>  <test> [<reason>] (<way>)`` line shape) carries EXPECTED_BROKEN
 # evidence when the caller has it.  ``Framework warnings:`` is informational
-# (it never fails the driver) and records no outcome.
+# (it never fails the driver) and records no outcome.  Within a FAIL
+# section, a ``[pre_cmd failed: N]`` reason upgrades via
+# :func:`precmd_blocked_raw` to BLOCKED (see :func:`is_pre_cmd_failed`);
+# every other framework/unexpected reason stays FAIL (INV-TEST-003).
 _RUNTESTS_SUMMARY_SECTIONS = {
     "unexpected passes": "unexpected_pass",
     "unexpected failures": "FAIL",
@@ -1030,7 +1057,8 @@ _RUNTESTS_SUMMARY_SECTIONS = {
 
 # Upstream summary entry: ``   <directory>  <testname> [<reason>] (<way>)``.
 _RUNTESTS_ENTRY_RE = re.compile(
-    r"^\s*(?P<dir>\S+)\s+(?P<test>\S+)\s+\[.*\]\s+\((?P<way>[^()]+)\)\s*$")
+    r"^\s*(?P<dir>\S+)\s+(?P<test>\S+)\s+(?P<reason>\[.*\])\s+"
+    r"\((?P<way>[^()]+)\)\s*$")
 
 # Upstream JUnit testcase name: ``<testname>(<way>)``; the ``classname``
 # attribute repeats the way, never the suite directory.
@@ -1159,6 +1187,12 @@ def parse_runtests_junit_with_timings(junit_path):
                 break
             if child.tag in ("failure", "error"):
                 ftype = (child.get("type") or "").casefold()
+                detail_blob = " ".join(
+                    [child.get("type") or "", child.get("message") or "",
+                     "".join(child.itertext())])
+                if is_pre_cmd_failed(detail_blob):
+                    raw = PRE_CMD_FAILED_RAW
+                    break
                 if "unexpected pass" in ftype:
                     raw = "unexpected_pass"
                     break
@@ -1342,7 +1376,9 @@ def parse_runtests_summary(summary_path):
         match = _RUNTESTS_ENTRY_RE.match(line)
         if match and current is not None:
             entries.append((match.group("dir"), match.group("test"),
-                            match.group("way"), current))
+                            match.group("way"),
+                            precmd_blocked_raw(current,
+                                               match.group("reason"))))
     return entries
 
 

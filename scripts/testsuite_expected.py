@@ -23,6 +23,8 @@ Real FAIL verdicts are never reclassified here (INV-TEST-003).
 
 from __future__ import annotations
 
+import re
+
 RUN_LANE_RUNNERS = frozenset({
     "compile_and_run", "multimod_compile_and_run",
     "multi_compile_and_run", "warn_and_run", "run", "compile_run",
@@ -34,6 +36,27 @@ AUDITED_REQ_TH_SUITES = frozenset({
     "th/should_compile/T24081", "th/should_compile/T24870",
     "th/should_compile/T8025",
 })
+
+
+PRE_CMD_FAILED_RAW = "BLOCKED:PRE_CMD_FAILED"
+_PRE_CMD_FAILED_RE = re.compile(r"pre[_ ]cmd\s+failed", re.IGNORECASE)
+
+
+def is_pre_cmd_failed(text):
+    """True when *text* names a ``pre_cmd failed`` harness reason.
+
+    Such a test never ran (its setup recipe failed), so it must route
+    to BLOCKED, never FAIL/EXPECTED_BROKEN.  Non-strings fail closed.
+    Mirrors ``testsuite_pixel_matrix.is_pre_cmd_failed``.
+    """
+    return isinstance(text, str) and bool(_PRE_CMD_FAILED_RE.search(text))
+
+
+def precmd_blocked_raw(raw, text):
+    """Upgrade a bare ``FAIL`` raw to the pre_cmd BLOCKED raw, else *raw*."""
+    if raw == "FAIL" and is_pre_cmd_failed(text):
+        return PRE_CMD_FAILED_RAW
+    return raw
 
 
 def normalize_raw_status(raw):
