@@ -833,6 +833,25 @@ pElem bs o = do
           (fs, o3) <- pVec L.decodeU32Canonical bs o2
           Right (WasmElem fs, o3)
 
+-- Note [Bounded locals expansion in the byte verifier]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A locals run count is a u32 LEB128 immediate, so a few input bytes
+-- can name up to 2^32-1 locals ('expandLocal' would materialise that
+-- many cells the first time the checker walks the list for a
+-- @local.get@ -- a 35-byte crafted module forced a ~10 GB allocation
+-- in the w274 fuzz probe). Every other verifier count is bounded by
+-- input bytes actually consumed (one element per byte at least), but
+-- the run-length expansion is an unbounded multiplier, so the total
+-- expanded locals per body is capped before expansion: bodies past
+-- 'maxLocalsPerBody' refuse fail-closed instead of allocating.
+-- Legitimate emitted bodies carry at most a few hundred locals, so
+-- the cap changes nothing on valid modules.
+--
+-- | Maximum total expanded locals in one function body
+-- (See Note [Bounded locals expansion in the byte verifier]).
+maxLocalsPerBody :: Word32
+maxLocalsPerBody = 100000
+
 -- | Parse @n@ code bodies: @size + locals vec + instrs + 0x0B@, each
 -- consumed exactly.
 pBodies ::
@@ -845,15 +864,20 @@ pBodies bs o n = do
     then Left "code entry exceeds section"
     else do
       (locals, o2) <- pVec pLocal bs o1
-      (body, term, o3) <- pInstrs bs o2
-      if term /= 0x0B
-        then Left "unterminated function body"
-        else
-          if o3 /= end
-            then Left "code entry size mismatch"
-            else do
-              (rest, o4) <- pBodies bs end (n - 1)
-              Right ((concatMap expandLocal locals, body) : rest, o4)
+      -- See Note [Bounded locals expansion in the byte verifier]:
+      -- refuse before 'expandLocal' can materialise the runs.
+      if sum (map (toInteger . fst) locals) > toInteger maxLocalsPerBody
+        then Left "too many locals in function body"
+        else do
+          (body, term, o3) <- pInstrs bs o2
+          if term /= 0x0B
+            then Left "unterminated function body"
+            else
+              if o3 /= end
+                then Left "code entry size mismatch"
+                else do
+                  (rest, o4) <- pBodies bs end (n - 1)
+                  Right ((concatMap expandLocal locals, body) : rest, o4)
   where
     pLocal bs' o' = do
       (c, o'') <- L.decodeU32Canonical bs' o'
