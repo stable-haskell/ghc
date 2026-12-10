@@ -107,6 +107,8 @@ module MstgOptGeneral
   , countEtaSites
   , strictWorkerWrapper
   , countStrictWorkerSites
+  , localCse
+  , countCseSites
   ) where
 
 import Data.List (isSuffixOf)
@@ -5222,3 +5224,272 @@ etaReduce mm
     go n m = case etaOnce m of
       Just m2 -> go (n - 1) m2
       Nothing -> m
+
+-- Note [Safe Local Common Subexpression Elimination]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Within one straight-line chain of single-binding non-recursive
+-- @MLet@ lets, a later binding whose right-hand side is structurally
+-- identical to an earlier available binding is a recomputation: the
+-- later binder is dropped and its uses in the continuation are
+-- rewritten to the earlier binder, so the pure value is shared
+-- instead of rebuilt. Availability flows only down the let chain
+-- (through @MTick@\/@MChargeBytes@ wrappers) and resets at every
+-- barrier -- case alternatives (independent branches), closure and
+-- thunk bodies, recursive or multi-binding groups, speculative
+-- branches, and loops -- where sharing would cross a control-flow
+-- or evaluation boundary this pass does not model.
+--
+-- Soundness gates (every violation leaves the binding untouched):
+--
+-- * Both right-hand sides are eligible and equal: 'MThunk' or
+--   'MSingleEntry' over a pure expression, or a constructor
+--   right-hand side, with equal binder representations. Pure
+--   expressions ('csePure') contain only variables, non-rubbish
+--   literals, constructors over variable\/literal arguments, and
+--   whitelisted primops (exactly the 'MstgEval.evalPrimOp' family)
+--   under tick\/charge wrappers: deterministic, effect-free, and
+--   total on their arguments, so evaluating the shared thunk once
+--   instead of each duplicate observes the same value.
+-- * The duplicate binder is genuinely used in the continuation
+--   (an unused duplicate is dead-let elimination, not CSE), never
+--   occurs in function position there, and is declared in no nested
+--   closure capture list the rewrite would strand.
+-- * Neither the kept nor the dropped binder occurs free in the
+--   shared right-hand side (no self- or sibling-reference through
+--   the merge).
+-- * Join points are never merged: eligible forms exclude closures
+--   (so @"jumped-to"@ binders are ineligible by construction) and
+--   'MLetNoEscape' groups are a barrier that CSE never rewrites
+--   across. 'MstgLint' additionally refuses any join point that
+--   escapes as a value or is jumped at the wrong arity (see
+--   Note [Join-Point Preservation] in 'MstgLint').
+--
+-- Substitution ('cseSubst') replaces bare and argument occurrences
+-- of the dropped binder with the kept binder, stopping at shadowing
+-- binders of either identity. When any rewrite fires, capture lists
+-- are recomputed ('refreshFrees'), mirroring 'etaReduce'; with no
+-- site the pass is the identity. Malformed binder inputs (the
+-- 'malformedBinderInput' gate) pass through unchanged.
+localCse :: MstgModule -> MstgModule
+localCse mm
+  | malformedBinderInput mm = mm
+  | otherwise = case cseModule mm of
+      (_, 0) -> mm
+      (mm2, _) -> refreshFrees mm2
+
+-- | Number of let-chain duplicates 'localCse' would merge.
+countCseSites :: MstgModule -> Int
+countCseSites mm
+  | malformedBinderInput mm = 0
+  | otherwise = snd (cseModule mm)
+
+cseModule :: MstgModule -> (MstgModule, Int)
+cseModule mm = (mm {mstgItems = reverse itemsR}, n)
+  where
+    (itemsR, n) = strictLeft step ([], 0) (mstgItems mm)
+    step (acc, k) item =
+      let (item', k2) = cseItem item
+       in (item' : acc, k + k2)
+    cseItem (MBindGroup rec binds) =
+      let (binds', k) = cseBinds binds
+       in (MBindGroup rec binds', k)
+    cseItem other@(MStringItem _ _) = (other, 0)
+
+cseBinds :: [MstgBind] -> ([MstgBind], Int)
+cseBinds binds = (reverse bindsR, n)
+  where
+    (bindsR, n) = strictLeft step ([], 0) binds
+    step (acc, k) bind =
+      let (bind', k2) = cseBind bind
+       in (bind' : acc, k + k2)
+
+cseBind :: MstgBind -> (MstgBind, Int)
+cseBind (MstgBind binder rhs) =
+  let (rhs', k) = cseRhs rhs
+   in (MstgBind binder rhs', k)
+
+cseRhs :: MstgRhs -> (MstgRhs, Int)
+cseRhs rhs = case rhs of
+  MClosure u c free args body tr dd ->
+    let (body', k) = cseExpr [] body
+     in (MClosure u c free args body' tr dd, k)
+  MThunk body ->
+    let (body', k) = cseExpr [] body
+     in (MThunk body', k)
+  MSingleEntry body ->
+    let (body', k) = cseExpr [] body
+     in (MSingleEntry body', k)
+  MConRhs _ _ _ _ -> (rhs, 0)
+  MSelector _ _ _ -> (rhs, 0)
+
+-- | Available earlier bindings on the current let chain, in
+-- outermost-first order: @(binder identity, right-hand side, reps)@.
+type CseAvail = [(MstgIdent, MstgRhs, [MstgRep])]
+
+cseExpr :: CseAvail -> MstgExpr -> (MstgExpr, Int)
+cseExpr avail expr = case expr of
+  MLet False [MstgBind binder rhs] body ->
+    let (rhs', k1) = cseRhs rhs
+        avail' =
+          if cseEligible rhs'
+            then avail ++ [(binderIdent binder, rhs', binderReps binder)]
+            else avail
+        (body', k2) = cseExpr avail' body
+     in case cseKeepFor avail binder rhs' body' of
+          Just keep -> (cseSubst (binderIdent binder) keep body', k1 + k2 + 1)
+          Nothing -> (MLet False [MstgBind binder rhs'] body', k1 + k2)
+  MLet rec binds body ->
+    let (binds', k1) = cseBinds binds
+        (body', k2) = cseExpr [] body
+     in (MLet rec binds' body', k1 + k2)
+  MLetNoEscape rec binds body ->
+    let (binds', k1) = cseBinds binds
+        (body', k2) = cseExpr [] body
+     in (MLetNoEscape rec binds' body', k1 + k2)
+  MCase scrut binder altType alts ->
+    let (scrut', k1) = cseExpr [] scrut
+        (altsR, k2) = strictLeft stepA ([], 0) alts
+        stepA (acc, k) alt =
+          let (alt', k3) = cseAlt alt
+           in (alt' : acc, k + k3)
+        cseAlt (MstgAlt con binders rhs) =
+          let (rhs', k) = cseExpr [] rhs
+           in (MstgAlt con binders rhs', k)
+     in (MCase scrut' binder altType (reverse altsR), k1 + k2)
+  MTick tick body ->
+    let (body', k) = cseExpr avail body
+     in (MTick tick body', k)
+  MSpeculativeEval budget fast fallback ->
+    let (fast', k1) = cseExpr [] fast
+        (fallback', k2) = cseExpr [] fallback
+     in (MSpeculativeEval budget fast' fallback', k1 + k2)
+  MTmcLoop hole input nil cons elemFn tailFn ->
+    let (nil', k) = cseExpr [] nil
+     in (MTmcLoop hole input nil' cons elemFn tailFn, k)
+  MSimdCountedLoop width idx bound body ->
+    let (body', k) = cseExpr [] body
+     in (MSimdCountedLoop width idx bound body', k)
+  MChargeBytes n body ->
+    let (body', k) = cseExpr avail body
+     in (MChargeBytes n body', k)
+  _ -> (expr, 0)
+
+-- | The earlier available binder a duplicate may merge into.
+cseKeepFor :: CseAvail -> MstgBinder -> MstgRhs -> MstgExpr -> Maybe MstgIdent
+cseKeepFor avail binder rhs body
+  | not (cseEligible rhs) = Nothing
+  | dup `Set.notMember` freeVarsExprStrict body = Nothing
+  | dup `Set.member` appliedFunIdents body = Nothing
+  | dup `Set.member` closureFreeIdentsExpr body = Nothing
+  | otherwise = case keeps of
+      (keep : _) -> Just keep
+      [] -> Nothing
+  where
+    dup = binderIdent binder
+    rhsFrees = freeVarsRhsStrict rhs
+    keeps =
+      [ keep
+      | (keep, keepRhs, keepReps) <- avail
+      , keep /= dup
+      , keepRhs == rhs
+      , keepReps == binderReps binder
+      , dup `Set.notMember` rhsFrees
+      , keep `Set.notMember` rhsFrees
+      ]
+
+-- | Eligible shared forms: pure thunks and constructor values only.
+-- Closures (join points included) and selectors never merge.
+cseEligible :: MstgRhs -> Bool
+cseEligible rhs = case rhs of
+  MThunk body -> csePure body
+  MSingleEntry body -> csePure body
+  MConRhs _ _ args _ -> all cseArgPure args
+  MClosure _ _ _ _ _ _ _ -> False
+  MSelector _ _ _ -> False
+
+-- | Deterministic effect-free expressions over variables and
+-- literals: constructors and the whitelisted primop family that
+-- 'MstgEval.evalPrimOp' evaluates, under tick\/charge wrappers.
+csePure :: MstgExpr -> Bool
+csePure expr = case expr of
+  MVar _ -> True
+  MLit lit -> cseLitOk lit
+  MCon _ args -> all cseArgPure args
+  MOp (MPrimOp op) args _ _ -> op `elem` csePrimOps && all cseArgPure args
+  MOp _ _ _ _ -> False
+  MTick _ body -> csePure body
+  MChargeBytes _ body -> csePure body
+  _ -> False
+
+csePrimOps :: [String]
+csePrimOps = ["+#", "-#", "*#", "==#", "/=#", "<#", "<=#", ">#", ">=#", "negateInt#"]
+
+cseArgPure :: MstgArg -> Bool
+cseArgPure (MVarArg _) = True
+cseArgPure (MLitArg lit) = cseLitOk lit
+
+cseLitOk :: MstgLit -> Bool
+cseLitOk (RubbishLit _) = False
+cseLitOk _ = True
+
+-- | Rewrite bare and argument occurrences of @dup@ to @keep@,
+-- stopping under any binder of either identity (a kept-binder
+-- shadow would capture the rewritten occurrence). Function
+-- positions are untouched; callers gate them out beforehand.
+cseSubst :: MstgIdent -> MstgIdent -> MstgExpr -> MstgExpr
+cseSubst dup keep = go Set.empty
+  where
+    go blocked e = case e of
+      MVar v
+        | v == dup && v `Set.notMember` blocked -> MVar keep
+        | otherwise -> e
+      MApp fun args -> MApp fun (map (goArg blocked) args)
+      MLit _ -> e
+      MCon con args -> MCon con (map (goArg blocked) args)
+      MOp op args reps tycon -> MOp op (map (goArg blocked) args) reps tycon
+      MCase scrut binder altType alts ->
+        MCase (go blocked scrut) binder altType (map (goAlt blocked binder) alts)
+      MLet rec binds body ->
+        MLet rec (map (goBind blocked) binds) (go (hideBinds binds blocked) body)
+      MLetNoEscape rec binds body ->
+        MLetNoEscape rec (map (goBind blocked) binds) (go (hideBinds binds blocked) body)
+      MTick tick body -> MTick tick (go blocked body)
+      MDirectCall fun args reps -> MDirectCall fun (map (goArg blocked) args) reps
+      MPureRecCall fun args depth reps -> MPureRecCall fun (map (goArg blocked) args) depth reps
+      MUnboxedReturn con args -> MUnboxedReturn con (map (goArg blocked) args)
+      MAllocCon mode con args -> MAllocCon mode con (map (goArg blocked) args)
+      MAllocSelector field con scrut -> MAllocSelector field con (goArg blocked scrut)
+      MSpeculativeEval budget fast fallback ->
+        MSpeculativeEval budget (go blocked fast) (go blocked fallback)
+      MRegionVirtualCon con args -> MRegionVirtualCon con (map (goArg blocked) args)
+      MTmcLoop hole input nil cons elemFn tailFn ->
+        MTmcLoop hole (goArg blocked input) (go (hideOne hole blocked) nil) cons elemFn tailFn
+      MManagedSlice a b c ->
+        MManagedSlice (goArg blocked a) (goArg blocked b) (goArg blocked c)
+      MSimdCountedLoop width idx bound body ->
+        MSimdCountedLoop width idx (goArg blocked bound) (go (hideOne idx blocked) body)
+      MMakeHaskellWeak key val fin ->
+        MMakeHaskellWeak (goArg blocked key) (goArg blocked val) (fmap (goArg blocked) fin)
+      MChargeBytes n body -> MChargeBytes n (go blocked body)
+    goAlt blocked binder (MstgAlt con binders rhs) =
+      MstgAlt con binders (go (hideList (binder : binders) blocked) rhs)
+    goBind blocked (MstgBind binder rhs) = MstgBind binder (goRhs (hideBinder binder blocked) rhs)
+    goRhs blocked rhs = case rhs of
+      MClosure u c free args body tr dd ->
+        MClosure u c free args (go (hideList args blocked) body) tr dd
+      MConRhs c con args ticks -> MConRhs c con (map (goArg blocked) args) ticks
+      MThunk body -> MThunk (go blocked body)
+      MSingleEntry body -> MSingleEntry (go blocked body)
+      MSelector field con scrut -> MSelector field con (goArg blocked scrut)
+    goArg blocked (MVarArg v)
+      | v == dup && v `Set.notMember` blocked = MVarArg keep
+      | otherwise = MVarArg v
+    goArg _ lit = lit
+    hideBinder binder blocked
+      | binderIdent binder == dup || binderIdent binder == keep = Set.insert dup blocked
+      | otherwise = blocked
+    hideList binders blocked
+      | any (\b -> binderIdent b == dup || binderIdent b == keep) binders = Set.insert dup blocked
+      | otherwise = blocked
+    hideBinds binds blocked = hideList [binder | MstgBind binder _ <- binds] blocked
+    hideOne = hideBinder

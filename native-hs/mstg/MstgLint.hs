@@ -26,6 +26,7 @@ module MstgLint
   , hasBinderShadowing
   , hasRepDrift
   , malformedBinderInput
+  , joinPointErrors
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -56,6 +57,7 @@ lintErrors mm =
     ++ tableChecks
     ++ shadowErrs
     ++ repDriftErrs
+    ++ joinPointErrors mm
   where
     -- Malformed binder inputs fail closed at the pre/post-pass
     -- boundary: an inner binder reusing an enclosing identity would be
@@ -809,3 +811,92 @@ collectRepPairs mm = concatMap itemPairs (mstgItems mm)
       MChargeBytes _ body -> exprPairs body
     altPairs (MstgAlt _ binders rhs) =
       [(binderIdent b, binderReps b) | b <- binders] ++ exprPairs rhs
+
+-- Note [Join-Point Preservation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A join point is a control label, never a first-order value (see
+-- Note [Lambda lifting skips join-point captures] in 'MstgOptGeneral'):
+-- it is bound by an @MLetNoEscape@ group with a @"jumped-to"@
+-- closure right-hand side and invoked only by jumping to it. The
+-- preservation check classifies exactly those binders (top-level
+-- @"jumped-to"@ closures and non-join @MLetNoEscape@ binds are not
+-- join points) and refuses every use that treats the label as data:
+--
+-- * a join point passed as a value argument (constructor field,
+--   primop operand, call argument, selector or slice scrutinee);
+-- * a parameterized join point used bare as a value;
+-- * a jump (@MApp@\/@MDirectCall@\/@MPureRecCall@) whose argument
+--   count disagrees with the join point's parameter count.
+--
+-- Saturated jumps and nullary bare jumps stay legal, as do captures
+-- by still-local closures (their declared free lists are not uses).
+-- Shadowing binders hide the join identity. Optimizer passes that
+-- remove bindings (notably CSE) must therefore never merge, drop, or
+-- rebind a join point: every violation fails closed here.
+joinPointErrors :: MstgModule -> [LintError]
+joinPointErrors mm = concatMap itemE (mstgItems mm)
+  where
+    itemE (MBindGroup _ binds) = concatMap (bindE Map.empty Set.empty) binds
+    itemE (MStringItem _ _) = []
+    bindE joins blocked (MstgBind _ rhs) = rhsE joins blocked rhs
+    rhsE joins blocked rhs = case rhs of
+      MClosure _ _ _ args body _ _ -> exprE joins (hide joins blocked (map binderIdent args)) body
+      MThunk body -> exprE joins blocked body
+      MSingleEntry body -> exprE joins blocked body
+      MConRhs _ _ args _ -> concatMap (argE joins blocked) args
+      MSelector _ _ scrut -> argE joins blocked scrut
+    hide joins blocked ids = blocked `Set.union` Set.fromList [i | i <- ids, Map.member i joins]
+    isJoin joins blocked v = v `Set.notMember` blocked && Map.member v joins
+    argE joins blocked (MVarArg v) =
+      [LintError "join-point" ("join point escapes as value: " ++ showIdent v) | isJoin joins blocked v]
+    argE _ _ (MLitArg _) = []
+    jumpE joins blocked fun args
+      | isJoin joins blocked fun =
+          (case Map.lookup fun joins of
+             Just arity -> [LintError "join-point" ("join point jump arity disagrees: " ++ showIdent fun) | length args /= arity]
+             Nothing -> [])
+            ++ concatMap (argE joins blocked) args
+      | otherwise = concatMap (argE joins blocked) args
+    exprE joins blocked expr = case expr of
+      MApp fun args -> jumpE joins blocked fun args
+      MVar v ->
+        [ LintError "join-point" ("join point with parameters used as value: " ++ showIdent v)
+        | isJoin joins blocked v
+        , maybe False (> 0) (Map.lookup v joins)
+        ]
+      MLit _ -> []
+      MCon _ args -> concatMap (argE joins blocked) args
+      MOp _ args _ _ -> concatMap (argE joins blocked) args
+      MCase scrut binder _ alts ->
+        exprE joins blocked scrut ++ concatMap (altE joins (hide joins blocked [binderIdent binder])) alts
+      MLet rec binds body -> letE False rec binds body
+      MLetNoEscape rec binds body -> letE True rec binds body
+      MTick _ body -> exprE joins blocked body
+      MDirectCall fun args _ -> jumpE joins blocked fun args
+      MPureRecCall fun args _ _ -> jumpE joins blocked fun args
+      MUnboxedReturn _ args -> concatMap (argE joins blocked) args
+      MAllocCon _ _ args -> concatMap (argE joins blocked) args
+      MAllocSelector _ _ scrut -> argE joins blocked scrut
+      MSpeculativeEval _ fast fallback -> exprE joins blocked fast ++ exprE joins blocked fallback
+      MRegionVirtualCon _ args -> concatMap (argE joins blocked) args
+      MTmcLoop hole input nil _ _ _ ->
+        argE joins blocked input ++ exprE joins (hide joins blocked [binderIdent hole]) nil
+      MManagedSlice a b c -> concatMap (argE joins blocked) [a, b, c]
+      MSimdCountedLoop _ idx bound body ->
+        argE joins blocked bound ++ exprE joins (hide joins blocked [binderIdent idx]) body
+      MMakeHaskellWeak key val fin -> concatMap (argE joins blocked) (key : val : maybe [] (: []) fin)
+      MChargeBytes _ body -> exprE joins blocked body
+      where
+        altE joins2 blocked2 (MstgAlt _ binders rhs) =
+          exprE joins2 (hide joins2 blocked2 (map binderIdent binders)) rhs
+        letE isLNE rec binds body =
+          let bound = [binderIdent binder | MstgBind binder _ <- binds]
+              newJoins =
+                Map.fromList
+                  [ (binderIdent binder, length args)
+                  | MstgBind binder (MClosure "jumped-to" _ _ args _ _ _) <- binds
+                  ]
+              joinsBody = if isLNE then Map.union joins newJoins else joins
+              joinsRhs = if rec then joinsBody else joins
+              blockedBody = hide joins blocked bound
+           in concatMap (bindE joinsRhs blocked) binds ++ exprE joinsBody blockedBody body

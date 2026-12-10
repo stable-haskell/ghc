@@ -36,6 +36,7 @@ module MstgOpt
   , runMstgPipeline
   , defaultPipeline
   , passPeephole
+  , passLocalCse
   , passEtaReduce
   , passSingleEntrySelector
   , passVirtualCon
@@ -62,6 +63,7 @@ import MstgOptGeneral
   , generalWorkerTier
   , inlineNullaryJoins
   , lambdaLift
+  , localCse
   , strictConProjectionElim
   , strictFusion
   , strictWorkerWrapper
@@ -79,6 +81,13 @@ strictLeft f = go
 
 -- General semantic passes (bodies in 'MstgOptGeneral', keyed strictly
 -- on STG\/MSTG shapes, never on symbol names).
+
+-- | 'MstgOptGeneral.localCse' as a pipeline step: merge duplicate
+-- pure bindings down a non-recursive let chain into the first
+-- binder (see Note [Safe Local Common Subexpression Elimination]
+-- in 'MstgOptGeneral'). Join points are never merged.
+passLocalCse :: MstgToDo
+passLocalCse = MstgPass "local-cse" (\_ -> localCse)
 
 -- | 'MstgOptGeneral.inlineNullaryJoins' as a pipeline step: splice
 -- nullary join points at their jump sites before lambda lifting can
@@ -181,6 +190,7 @@ runMstgPipeline env passes mm =
 defaultPipeline :: [MstgToDo]
 defaultPipeline =
   [ passPeephole
+  , passLocalCse
   , passSingleEntrySelector
   , passVirtualCon
   , passNullaryJoinInline
