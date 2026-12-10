@@ -43,4 +43,33 @@ public final class NativeAssets {
   public static boolean isEmptyEqPrefixInclude(String token) {
     return token.equals("-I=") || token.equals("-L=");
   }
+
+  /**
+   * The directory of a joined Prefix include spelling ({@code -I<dir>}
+   * or {@code -I=<dir>}, both accepted by stock GHC 9.14), or
+   * {@code null} for every other shape. A bare {@code -I} and the
+   * empty-eq {@code -I=} are missing-argument shapes and name no
+   * directory, so they never discover an asset.
+   */
+  public static String includeDirOf(String token) {
+    if (token == null || !token.startsWith("-I") || token.length() <= 2) {
+      return null;
+    }
+    String rest = token.substring(2);
+    if (rest.startsWith("=")) {
+      rest = rest.substring(1);
+    }
+    return rest.isEmpty() ? null : rest;
+  }
+
+  /**
+   * True for a native companion spelling (a {@code .c} helper source or
+   * a {@code .h} header copied beside the test {@code .hs}): the only
+   * non-Haskell operands the driver stages through {@code -I} roots.
+   * Every other suffix fails closed exactly like an unresolved operand.
+   */
+  public static boolean isNativeAssetSpelling(String spelling) {
+    return spelling != null
+        && (spelling.endsWith(".c") || spelling.endsWith(".h"));
+  }
 }

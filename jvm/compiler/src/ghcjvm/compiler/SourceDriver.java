@@ -1232,6 +1232,61 @@ public final class SourceDriver {
   }
 
   /**
+   * {@code -I} roots from forwarded frontend args, in command order.
+   * Stock GHC's {@code -I} is the C-preprocessor include path, never a
+   * Haskell module search root: these dirs discover only native
+   * {@code .c}/{@code .h} companion operands (the testsuite shape
+   * copying a header/helper beside the test {@code .hs} and naming it
+   * via {@code -I<dir>}), never a Haskell source. Value-flag pairs are
+   * skipped exactly like {@link #importDirs} so a consumed value is
+   * never misread as an include dir.
+   */
+  private static java.util.List<Path> includeDirs(java.util.List<String> args, Path cwd) {
+    java.util.List<Path> dirs = new java.util.ArrayList<>();
+    for (int k = 0; k < args.size(); k++) {
+      String arg = args.get(k);
+      if (FRONTEND_VALUE_FLAGS.contains(arg)) {
+        k++;
+        continue;
+      }
+      if (FRONTEND_BOOL_FLAGS.contains(arg)) {
+        continue;
+      }
+      String dir = NativeAssets.includeDirOf(arg);
+      if (dir != null) {
+        dirs.add(cwd.resolve(dir));
+      }
+    }
+    return dirs;
+  }
+
+  /**
+   * Resolve one native companion operand through the {@code -I} roots:
+   * the spelled relative path itself under each root, in order, and
+   * only a regular file counts (a directory named like a header is
+   * never staged). No suffix probing and no module mapping: a bare
+   * {@code helper} never guesses {@code helper.c} here.
+   */
+  private static Path resolveNativeAsset(
+      String spelling, java.util.List<Path> dirs) {
+    if (!NativeAssets.isNativeAssetSpelling(spelling) || spelling.indexOf('\0') >= 0) {
+      return null;
+    }
+    String rel = spelling.startsWith("./") ? spelling.substring(2) : spelling;
+    for (Path root : dirs) {
+      try {
+        Path cand = root.resolve(rel);
+        if (java.nio.file.Files.isRegularFile(cand)) {
+          return cand.toRealPath();
+        }
+      } catch (java.io.IOException | IllegalArgumentException | SecurityException e) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /**
    * The spelling downstream stages can re-resolve from cwd: unchanged
    * when cwd alone resolves it, else the cwd-relative resolved path
    * (an {@code -i}-only find, e.g. {@code src/Top.hs} for {@code Top}).
@@ -1985,8 +2040,16 @@ public final class SourceDriver {
     java.util.List<String> extraSourceSpellings = new java.util.ArrayList<>();
     java.util.List<Path> resolvedSources = new java.util.ArrayList<>();
     java.util.List<Path> importDirs = importDirs(extraFrontendArgs, cwd);
+    java.util.List<Path> includeDirs = includeDirs(extraFrontendArgs, cwd);
     for (String spelling : sourceArgs) {
-      resolvedSources.add(resolveWithImportDirs(cwd, spelling, importDirs));
+      Path resolved = resolveWithImportDirs(cwd, spelling, importDirs);
+      if (resolved == null) {
+        // W277-s4d: a native `.c`/`.h` companion living only under a
+        // `-I` root (testsuite headers/helpers copied beside the test)
+        // stages through that root; Haskell operands never do.
+        resolved = resolveNativeAsset(spelling, includeDirs);
+      }
+      resolvedSources.add(resolved);
     }
     int entryIndex = -1;
     for (int k = 0; k < sourceArgs.size(); k++) {
@@ -2071,15 +2134,20 @@ public final class SourceDriver {
         }
         return usageError("need one existing .hs file, got: " + sourceArgs.get(k));
       }
-      // W273: an existing `.c` operand is a C companion target (the
-      // ffi/should_fail UnsafeReenter shape: `ghc UnsafeReenter.hs
-      // UnsafeReenterC.c -o UnsafeReenter`), never a second Haskell
-      // source. It rides typed-order with the redundant spellings so
-      // the frontend owns its target diagnostic instead of this
-      // driver's usage banner. A missing `.c` stays the usage error
-      // above (fail closed, no invented GHC wording).
-      if (sourceArgs.get(k).endsWith(".c")) {
-        extraSourceSpellings.add(sourceArgs.get(k));
+      // W273/W277-s4d: an existing `.c` operand is a C companion target
+      // (the ffi/should_fail UnsafeReenter shape: `ghc UnsafeReenter.hs
+      // UnsafeReenterC.c -o UnsafeReenter`), and an existing `.h` is
+      // its header companion (copied beside the test `.hs` by the
+      // testsuite), never a second Haskell source. Both ride
+      // typed-order with the redundant spellings so the frontend owns
+      // its target diagnostic instead of this driver's usage banner;
+      // the spelling is rewritten cwd-relative when only an `-I` root
+      // resolved it, so downstream staging re-resolves the same file.
+      // A missing companion stays the usage error above (fail closed,
+      // no invented GHC wording).
+      if (NativeAssets.isNativeAssetSpelling(sourceArgs.get(k))) {
+        extraSourceSpellings.add(rewrittenSpelling(
+            cwd, sourceArgs.get(k), resolvedSources.get(k)));
         continue;
       }
       if (!resolvedSources.get(k).equals(entryPath)) {
