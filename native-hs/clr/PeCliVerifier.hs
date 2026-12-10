@@ -418,6 +418,25 @@ parsePeHeaders bs = do
       ++ " (need >= 72)")
     else Right ()
   secs <- readSections bs (opt + sizeOpt) numSecs
+  -- See Note [Deterministic PE]: the writer emits an empty COFF
+  -- symbol table (PointerToSymbolTable/NumberOfSymbols both 0) and
+  -- no bytes past the last section's raw data; a patched symbol
+  -- pointer/count or a trailing overlay is a non-canonical,
+  -- non-deterministic image and refuses here, at header parse, so
+  -- every entry point (verifyDll and the table audits) fails closed.
+  symPtr <- getU32le bs (coff + 8)
+  symNum <- getU32le bs (coff + 12)
+  if symPtr /= 0 || symNum /= 0
+    then Left ("deterministic PE invariant violated: COFF symbol table "
+      ++ "PointerToSymbolTable=" ++ show symPtr
+      ++ " NumberOfSymbols=" ++ show symNum ++ " (must both be 0)")
+    else Right ()
+  let rawEnd = foldr (\s acc -> max (fromIntegral (secRawPtr s) + fromIntegral (secRawSize s)) acc) 0 secs :: Int
+  if BS.length bs /= rawEnd
+    then Left ("deterministic PE invariant violated: file size "
+      ++ show (BS.length bs) ++ " does not end at the last section raw data "
+      ++ show rawEnd ++ " (trailing or truncated bytes refuse)")
+    else Right ()
   Right (PeHeaders secs cliRva cliSize)
 
 parseCliHeader :: ByteString -> [SectionInfo] -> Word32 -> Word32
