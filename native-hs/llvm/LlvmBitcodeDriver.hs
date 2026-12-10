@@ -93,7 +93,7 @@ import GHC.Unit.Module.ModSummary (ModSummary, ms_hsc_src)
 import GHC.Utils.Logger (Logger)
 
 import CmmLlvmToBitcode
-  (bitcodeSummary, cmmStreamToBitcodeThin)
+  (bitcodeSummary, cmmStreamToBitcodeThin, requireWellFormedTriple)
 
 -- Note [W223 GHC 9.8/9.14 Compat]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -337,6 +337,9 @@ bitcodeHook :: HookEnv
             -> Stream.Stream PipeM CmmGroupSRTs a
             -> IO (Stream.Stream PipeM RawCmmGroup a)
 bitcodeHook he dflags mbMod srtStream = do
+  -- Keep the resolved target triple pinned: refuse a malformed triple
+  -- here (IO hook) instead of emitting bitcode clang would override.
+  requireTripleIO (platformMisc_llvmTarget (platformMisc dflags))
   let logger = heLogger he
       profile = targetProfile dflags
       name = maybe "CmmMain" (moduleNameString . moduleName) mbMod
@@ -515,6 +518,7 @@ main = do
     df <- G.getSessionDynFlags
     let triple = platformMisc_llvmTarget (platformMisc df)
         cfgDir = outDir </> "llvm-config"
+    liftIO (requireTripleIO triple)
     liftIO (writeLlvmConfig cfgDir triple layout)
     cache <- liftIO (initLlvmConfigCache cfgDir)
     targets <- mapM (\f -> G.guessTarget (unLoc f) Nothing Nothing) files
@@ -574,6 +578,15 @@ main = do
       objs <- compileBitcodeObjs opts outDir (outDir </> "clang-tmp") mods
       linkNativeExe opts objs exe
     Nothing -> pure ()
+
+-- | Fail closed (exit 1) on a malformed resolved target triple
+-- (see Note [W275-10c FFI and Nursery Bounds] in 'CmmLlvmToBitcode').
+requireTripleIO :: String -> IO ()
+requireTripleIO triple = case requireWellFormedTriple triple of
+  Right () -> return ()
+  Left e -> do
+    hPutStrLn stderr ("llvm-bitcode-driver: " ++ e)
+    exitWith (ExitFailure 1)
 
 requireExecutable :: (String, FilePath) -> IO ()
 requireExecutable (what, path) = do

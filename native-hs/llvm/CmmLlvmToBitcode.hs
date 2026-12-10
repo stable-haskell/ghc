@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE CPP #-}
+{-# LANGUAGE GADTs #-}
 -- | Direct Cmm-to-LLVM-bitcode lowering (Slice A2).
 --
 -- This module replaces the @GHC.CmmToLlvm.Ppr@ / @GHC.Llvm.Ppr@ textual
@@ -38,6 +39,10 @@ module CmmLlvmToBitcode
   , requireThinLabel
   , lowerLit
   , lowerLitChecked
+  , ForeignCallKind (..)
+  , classifyForeignTarget
+  , scanForeignCalls
+  , requireWellFormedTriple
   ) where
 
 import LlvmBitcodeAst
@@ -50,6 +55,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import Data.List (isPrefixOf)
 import Data.Maybe (catMaybes, fromMaybe, mapMaybe)
 import Data.Word (Word64)
 import System.IO (IOMode (WriteMode), hClose, openBinaryFile)
@@ -77,6 +83,11 @@ import System.IO (IOMode (WriteMode), hClose, openBinaryFile)
 -- shape parity) and ignore it: uniques come from 'LlvmM's
 -- 'MonadUnique' instance there.
 import qualified GHC.Cmm as C
+import qualified GHC.Cmm.Expr as CE
+import qualified GHC.Cmm.Dataflow.Block as DB
+import qualified GHC.Cmm.Node as CN
+import qualified GHC.Types.ForeignCall as FC
+import qualified GHC.Cmm.CLabel as CL
 import GHC.Cmm.CLabel (CLabel, externallyVisibleCLabel)
 #if __GLASGOW_HASKELL__ >= 910
 import GHC.Cmm.Dataflow.Label (mapLookup)
@@ -268,6 +279,20 @@ data ProcShell = ProcShell
 -- their structured output.
 collectGroup :: C.RawCmmGroup -> WriterT Collect LlvmM ()
 collectGroup group = do
+  -- Fail closed on unsupported foreign calls before any lowering
+  -- (see Note [W275-10c FFI and Nursery Bounds]).
+  either die return (scanForeignCalls group)
+  -- @foreign import prim@ is a plain call to a C function label;
+  -- refuse it here, where 'strCLabel_llvm' resolves the name, but
+  -- keep the @stg_*@ nursery/stack slow paths it shares the shape
+  -- with (verified: @stg_gc_unpt_r1@ passes, @prim_add@ refuses).
+  forM_ (primCallLabels group) $ \lbl -> do
+    nm <- lift (strCLabel_llvm lbl)
+    case "stg_" `isPrefixOf` unpackFS nm of
+      True -> return ()
+      False -> die ("prim foreign call refused: call to C function "
+                    ++ unpackFS nm
+                    ++ " (foreign import prim) is not lowered in this lane")
   -- Register procedure entry types first so intra-module forward
   -- references resolve, exactly like 'llvmGroupLlvmGens'.
   let split (C.CmmData s d) = return (Just (s, d))
@@ -397,9 +422,11 @@ lowerModule platform cfg thin srcLabel datas shells extGlobals usedVars =
 -- | Data layout for the target triple, mirroring 'llvmHeader'.
 layoutFor :: String -> LlvmConfig -> String
 layoutFor target config =
-  case lookup target (llvmTargets config) of
-    Just t -> lDataLayout t
-    Nothing -> die ("no LLVM data layout for target " ++ show target)
+  case requireWellFormedTriple target of
+    Left e -> die e
+    Right () -> case lookup target (llvmTargets config) of
+      Just t -> lDataLayout t
+      Nothing -> die ("no LLVM data layout for target " ++ show target)
 
 -- | The five declarations 'ghcInternalFunctions' inserts into every
 -- GHC-produced module (C library helpers plus @newSpark@). They are
@@ -705,6 +732,13 @@ lowerCallConv c =
 maxLowerWidth :: Int
 maxLowerWidth = 65536
 
+-- | Largest stack-alloca element count accepted from GHC's codegen
+-- (see Note [W275-10c FFI and Nursery Bounds]). Real spill-slot
+-- allocas are single-digit; the bound only refuses absurd counts
+-- that would wrap the emitted @i32@ literal.
+maxAllocaCount :: Integer
+maxAllocaCount = 16777216
+
 -- | Whether a lowered convention has a writer encoding in this lane.
 supportedCallConv :: CallConv -> Bool
 supportedCallConv CCC = True
@@ -737,6 +771,127 @@ requireThinLabel thin srcLabel
   | thin && null srcLabel =
       Left "thinlto summary requires a non-empty SOURCE_FILENAME label"
   | otherwise = Right ()
+
+-- Note [W275-10c FFI and Nursery Bounds]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'genLlvmProc' lowers every foreign-call shape it is handed, including
+-- dynamic ccall through a runtime 'FunPtr' and @foreign import prim@,
+-- whose marshaling (indirect trampoline / primcall register passing)
+-- this lane does not model: both used to reach the writer silently.
+-- 'scanForeignCalls' now runs on the 'RawCmmGroup' before lowering and
+-- refuses them loudly ('die', like every other lowering impossibility):
+--
+-- * static @ccall@ (safe/interruptible: 'CN.CmmForeignCall', which
+--   'genLlvmProc' brackets with the nursery save/suspend/resume
+--   sequence; unsafe: 'CN.CmmUnsafeForeignCall', direct) to a label
+--   literal is accepted, as is @capi@ to a label literal;
+-- * a foreign target whose expression is not a label literal is a
+--   dynamic call and is refused;
+-- * 'FC.PrimCallConv', stdcall and javascript conventions are refused,
+--   as is @foreign import prim@ in the shape it actually reaches this
+--   seam: a plain 'CN.CmmCall' to an externally visible C function
+--   label that is not an id label (no foreign-call node, no marshaling
+--   bracket). The @stg_*@ nursery/stack slow paths share that shape
+--   and pass by name; callish primops ('CN.PrimTarget', including the
+--   suspend/resume bracket of safe calls) are not foreign imports and
+--   keep lowering via 'genLlvmProc'.
+--
+-- Ordinary Haskell closure calls and the @stg_gc_*@/@newCAF@ heap- and
+-- stack-overflow slow paths are plain 'CN.CmmCall' nodes, not foreign
+-- calls: they pass the scan untouched and keep lowering as calls to
+-- their RTS slow-path entries (the nursery fast path stays the inline
+-- @Hp@ bump + @HpLim@ check emitted by STG). The stack-alloca bound in
+-- 'lowerExpr' caps the one unbounded allocation-sized literal this
+-- lowering emits. The resolved target triple is likewise pinned:
+-- 'requireWellFormedTriple' refuses empty/malformed triples at the
+-- driver and in 'layoutFor' instead of emitting a module whose triple
+-- clang would silently override.
+
+-- | Static foreign-call safety class accepted by this lane.
+data ForeignCallKind = StaticSafeForeign | StaticUnsafeForeign
+  deriving (Eq, Show)
+
+-- | Classify one foreign target. The 'Bool' is @True@ for the safe /
+-- interruptible node ('CN.CmmForeignCall', bracketed by
+-- 'genLlvmProc' with suspend/resume) and @False@ for the unsafe node.
+classifyForeignTarget :: Bool -> CN.ForeignTarget -> Either String ForeignCallKind
+classifyForeignTarget _ (CN.PrimTarget _op) =
+  -- Callish primops (incl. the suspend/resume bracket 'genLlvmProc'
+  -- emits around safe calls) are lowered to named calls there; they
+  -- are not foreign prim imports. The prim-import shape is the
+  -- 'CN.CmmCall' to a foreign label refused in 'scanForeignCalls'.
+  Right StaticUnsafeForeign
+classifyForeignTarget isSafe (CN.ForeignTarget expr (CN.ForeignConvention conv _ _ _)) =
+  case conv of
+    FC.CCallConv -> staticKind
+    FC.CApiConv -> staticKind
+    FC.PrimCallConv ->
+      Left "prim foreign call refused: foreign import prim is not lowered in this lane"
+    FC.StdCallConv ->
+      Left "stdcall foreign call refused: only static ccall/capi targets are supported in this lane"
+    FC.JavaScriptCallConv ->
+      Left "javascript foreign call refused: only static ccall/capi targets are supported in this lane"
+  where
+    staticKind = case expr of
+      CE.CmmLit (CE.CmmLabel _) ->
+        Right (if isSafe then StaticSafeForeign else StaticUnsafeForeign)
+      _ -> Left "dynamic foreign call refused: callee is not a static label in this lane"
+
+-- | Scan one raw group for unsupported foreign calls (see
+-- Note [W275-10c FFI and Nursery Bounds]). Ordinary and slow-path
+-- 'CN.CmmCall' nodes are not foreign calls and pass untouched.
+scanForeignCalls :: C.RawCmmGroup -> Either String ()
+scanForeignCalls group = mapM_ checkDecl group
+  where
+    checkDecl (C.CmmProc _ _ _ g) = mapM_ checkBlock (C.toBlockList g)
+    checkDecl (C.CmmData _ _) = Right ()
+    -- A whole 'C.CmmBlock' is closed/closed, so 'DB.BlockCC' is its
+    -- only constructor: entry (C/O), middle (O/O, via
+    -- 'DB.blockToList') and closing (O/C: foreign calls live here).
+    checkBlock (DB.BlockCC n rest close) =
+      checkNode n *> mapM_ checkNode (DB.blockToList rest) *> checkNode close
+    checkNode (CN.CmmForeignCall {CN.tgt = t}) = () <$ classifyForeignTarget True t
+    checkNode (CN.CmmUnsafeForeignCall t _ _) = () <$ classifyForeignTarget False t
+    checkNode _ = Right ()
+
+-- | Labels of plain 'CN.CmmCall' nodes that target an externally
+-- visible C function label which is not an id label: the shape
+-- @foreign import prim@ takes at this seam (verified: @prim_add@),
+-- but also the RTS nursery/stack slow paths (@stg_gc_unpt_r1@, ...).
+-- 'collectGroup' resolves each name in 'LlvmM' and refuses all but
+-- the @stg_*@ slow paths (and libc functions, 'CL.isLibcFun').
+primCallLabels :: C.RawCmmGroup -> [CLabel]
+primCallLabels group = concatMap checkDecl group
+  where
+    checkDecl (C.CmmProc _ _ _ g) = concatMap checkBlock (C.toBlockList g)
+    checkDecl (C.CmmData _ _) = []
+    checkBlock (DB.BlockCC n rest close) =
+      checkNode n ++ concatMap checkNode (DB.blockToList rest) ++ checkNode close
+    checkNode (CN.CmmCall {CN.cml_target = CE.CmmLit (CE.CmmLabel lbl)})
+      | CL.isCFunctionLabel lbl && externallyVisibleCLabel lbl
+        && not (CL.isIdLabel lbl) && not (CL.isLibcFun lbl) = [lbl]
+      | otherwise = []
+    checkNode _ = []
+
+-- | A resolved LLVM target triple stays pinned only when it is
+-- structurally a triple: at least three non-empty, whitespace-free
+-- dash-separated fields (arch-vendor-os, optionally with a fourth
+-- environment field). Anything else (empty, truncated, padded) is
+-- refused instead of reaching the writer / clang override.
+requireWellFormedTriple :: String -> Either String ()
+requireWellFormedTriple t
+  | length parts >= 3 && all okPart parts = Right ()
+  | otherwise = Left ("malformed LLVM target triple: " ++ show t)
+  where
+    parts = splitDash t
+    okPart p = not (null p) && all (\c -> c /= ' ' && c /= '\t') p
+    splitDash = go
+      where
+        go [] = [""]
+        go ('-' : cs) = "" : go cs
+        go (c : cs) = case go cs of
+          (h : rest) -> (c : h) : rest
+          [] -> [[c]]
 
 lowerParamAttr :: G.LlvmParamAttr -> LlvmAttr
 lowerParamAttr a = case a of
@@ -1018,8 +1173,13 @@ lowerExpr ctx dst e = case e of
   G.Malloc _ _ -> die "malloc is not produced by GHC's CodeGen"
   G.Asm _ _ _ _ _ _ -> die "inline asm is not produced by GHC's CodeGen"
   G.CallM _ _ _ _ -> die "metadata calls are not produced by GHC's CodeGen"
-  G.Alloca ty n -> IAlloca (lowerType ty)
-    (ValConst (ConstInt (TyInt 32) (fromIntegral n))) Nothing
+  G.Alloca ty n
+    | (fromIntegral n :: Integer) < 0 ->
+        die ("negative alloca count: " ++ show n)
+    | (fromIntegral n :: Integer) > maxAllocaCount ->
+        die ("alloca count out of nursery bounds: " ++ show n)
+    | otherwise -> IAlloca (lowerType ty)
+        (ValConst (ConstInt (TyInt 32) (fromIntegral n))) Nothing
   G.Load v al -> ILoad (lowerType (G.getVarType dst))
     (resolveVal ctx v) al False
   G.ALoad ord sst v -> ILoadAtomic (lowerType (G.getVarType dst))
