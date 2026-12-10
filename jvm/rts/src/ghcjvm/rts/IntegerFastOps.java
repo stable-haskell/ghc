@@ -32,7 +32,8 @@ import java.math.BigInteger;
  * (the RTS cannot depend on the compiler): binary {@code ADD=0}, {@code
  * SUB=1}, {@code MUL=2}, {@code XOR=3}, {@code AND=4}, {@code OR=5}, {@code
  * QUOT=6}, {@code REM=7}, {@code DIV=8}, {@code MOD=9}, {@code GCD=13};
- * conversion {@code TO_INT=30}, {@code TO_WORD=31}; unary (compiler-local)
+ * conversion {@code TO_INT=30}, {@code TO_WORD=31}, {@code TO_DOUBLE=32},
+ * {@code TO_FLOAT=33}; shift {@code SHIFT_L=40}, {@code SHIFT_R=41}; unary (compiler-local)
  * {@code negate=0}, {@code abs=1}, {@code signum=2}; pair {@code
  * integerQuotRem#=0}, {@code integerDivMod#=1}.
  */
@@ -62,6 +63,14 @@ public final class IntegerFastOps {
   /** Conversion opcodes (mirror {@code IntegerCallSiteIntrinsic}). */
   public static final int TO_INT = 30;
   public static final int TO_WORD = 31;
+  /** {@code Integer -> Double#} conversion (mirror {@code IntegerCallSiteIntrinsic}). */
+  public static final int TO_DOUBLE = 32;
+  /** {@code Integer -> Float#} conversion (mirror {@code IntegerCallSiteIntrinsic}). */
+  public static final int TO_FLOAT = 33;
+
+  /** Shift opcodes (mirror {@code IntegerCallSiteIntrinsic}). */
+  public static final int SHIFT_L = 40;
+  public static final int SHIFT_R = 41;
 
   /** Unary opcodes (mirror {@code Codegen.integerUnaryOp}). */
   public static final int NEGATE = 0;
@@ -741,8 +750,22 @@ public final class IntegerFastOps {
       return Integer.compare(sa, sb);
     }
     if (aSmall != bSmall) {
-      // Same non-zero sign, different magnitude classes: |IS| < 2^63 <= |IP| = |IN|.
-      return sa > 0 ? (aSmall ? -1 : 1) : (aSmall ? 1 : -1);
+      // Same non-zero sign, different magnitude classes: |IS| < 2^63 <= |IP| = |IN|,
+      // except IS(Long.MIN_VALUE) whose magnitude is exactly 2^63 and can
+      // equal (single-limb 2^63) or trail (multi-limb) the wide side; the
+      // class shortcut would misorder (and asymmetrically misorder) that
+      // edge, so decide it by an unsigned magnitude compare instead.
+      long wSmall = aSmall ? ((Con.W1) ca).w0 : ((Con.W1) cb).w0;
+      if (wSmall != Long.MIN_VALUE) {
+        return sa > 0 ? (aSmall ? -1 : 1) : (aSmall ? 1 : -1);
+      }
+      Con wide = aSmall ? cb : ca;
+      ByteArray ba = (ByteArray) ((Con.R1) wide).r0;
+      long[] wl = BigNatOps.limbsDirect(ba);
+      int cmpMag = effOfLimbs(wl, ba.length() >>> 3) != 1
+          ? -1 : Long.compareUnsigned(Long.MIN_VALUE, wl[0]);
+      int magCmpAB = aSmall ? cmpMag : -cmpMag;
+      return sa > 0 ? magCmpAB : -magCmpAB;
     }
     int cmp = BigNatOps.compareRawLimbs(
         (ByteArray) ((Con.R1) ca).r0, (ByteArray) ((Con.R1) cb).r0);
@@ -774,6 +797,142 @@ public final class IntegerFastOps {
       w = c.info == inInfo ? -lo : lo;
     }
     f.w[0] = w;
+    return true;
+  }
+
+  /**
+   * Note [Small-shift and float-conversion fast legs]
+   *
+   * <p>Register-only legs for the remaining hot {@code Integer} shapes the
+   * {@code IS}/{@code IP}/{@code IN} medium path did not cover: {@code
+   * integerShiftL#} / {@code integerShiftR#} on small values and {@code
+   * Integer -> Double#} / {@code Float#} conversion. Tight recursive loops
+   * (power ladders, factorial and Bernoulli recurrences, {@code fromIntegral}
+   * lifts feeding floating-point kernels) hit these shapes per iteration;
+   * routing them through the general limb kernels paid a {@link BigInteger}
+   * conversion or a magnitude clone plus a scratch staging array per call
+   * even when the answer is forced by one machine word.
+   *
+   * <p>Every leg is gated only on constructor class, exact {@code Info}
+   * identity (via {@link #unwrapValid}, unlike the uncertified {@link
+   * BigNatOps} shift entry), sign, effective limb count, and the unsigned
+   * {@code 65536} shift-count cap shared with {@link BigNatOps}: no
+   * benchmark, symbol, or value special-casing. A zero shift aliases the
+   * immutable input. {@code IS} left shifts answer only on the round-trip
+   * proof {@code (x << n) >> n == x}; single-limb wide shifts answer only
+   * when the shifted magnitude still fits one limb (right shifts apply the
+   * floor correction for {@code IN}); anything wider, any negative or
+   * over-cap count, and any unevaluated argument declines ({@code null} /
+   * {@code false}) to the normal imported call, so outputs are
+   * bit-identical on every input and lazy forcing order is preserved.
+   *
+   * <p>Float conversions use the JVM's correctly rounded {@code long ->
+   * double} / {@code float} widening for {@code IS} values and for
+   * single-limb magnitudes below {@code 2^63} (the signed-positive limb
+   * range, negated for {@code IN}); magnitudes at or above {@code 2^63}
+   * and multi-limb values decline rather than risk an unsigned double
+   * rounding. Results are written as raw bits to {@code f.w[0]} (the
+   * {@link #evalToWord} scratch convention): the full 64-bit pattern for
+   * {@code Double#}, the low 32 bits for {@code Float#}. No {@code IS}/
+   * {@code IP}/{@code IN} wrapper, {@link BigInteger}, or limb array is
+   * allocated on any accepted leg (the one-limb {@code IP}/{@code IN}
+   * packs go through {@link #boxSignedMag}).
+   */
+  public static Con evalShiftOrNull(
+      Fiber f, int shiftOp, Object a, long n, Info isInfo, Info ipInfo, Info inInfo) {
+    if (shiftOp != SHIFT_L && shiftOp != SHIFT_R) {
+      return null;
+    }
+    if (Long.compareUnsigned(n, 65536L) > 0) {
+      return null;
+    }
+    Con c = unwrapValid(a, isInfo, ipInfo, inInfo);
+    if (c == null) {
+      return null;
+    }
+    if (n == 0L) {
+      return c;
+    }
+    if (c.info == isInfo) {
+      long x = ((Con.W1) c).w0;
+      if (x == 0L) {
+        return c;
+      }
+      if (shiftOp == SHIFT_R) {
+        long r = n < 64L ? x >> n : (x < 0L ? -1L : 0L);
+        return BigNatOps.boxIS(f, r, isInfo);
+      }
+      if (n >= 64L) {
+        return null;
+      }
+      long r = x << n;
+      return (r >> n) == x ? BigNatOps.boxIS(f, r, isInfo) : null;
+    }
+    ByteArray ba = (ByteArray) ((Con.R1) c).r0;
+    long[] limbs = BigNatOps.limbsDirect(ba);
+    if (effOfLimbs(limbs, ba.length() >>> 3) != 1) {
+      return null;
+    }
+    long mag = limbs[0];
+    boolean neg = c.info == inInfo;
+    if (shiftOp == SHIFT_R) {
+      if (n >= 64L) {
+        return BigNatOps.boxIS(f, neg ? -1L : 0L, isInfo);
+      }
+      long rmag = mag >>> n;
+      if (neg && (mag & ((1L << n) - 1L)) != 0L) {
+        rmag++;
+      }
+      return boxSignedMag(f, neg && rmag != 0L, rmag, isInfo, ipInfo, inInfo);
+    }
+    if (n >= 64L) {
+      return null;
+    }
+    long rmag = mag << n;
+    return (rmag >>> n) == mag
+        ? boxSignedMag(f, neg, rmag, isInfo, ipInfo, inInfo) : null;
+  }
+
+  /**
+   * Evaluated {@code Integer -> Double#} ({@code cnvOp == 32}) and {@code
+   * Float#} ({@code 33}) conversion (See Note [Small-shift and
+   * float-conversion fast legs]). Writes raw bits to {@code f.w[0]} and
+   * returns {@code true}, or {@code false} (registers untouched) on any
+   * unevaluated argument, unknown opcode, or wide magnitude outside the
+   * exactly-convertible single-limb range.
+   */
+  public static boolean evalToFloat(
+      Fiber f, int cnvOp, Object a, Info isInfo, Info ipInfo, Info inInfo) {
+    if (cnvOp != TO_DOUBLE && cnvOp != TO_FLOAT) {
+      return false;
+    }
+    Con c = unwrapValid(a, isInfo, ipInfo, inInfo);
+    if (c == null) {
+      return false;
+    }
+    long w;
+    boolean neg = false;
+    if (c.info == isInfo) {
+      w = ((Con.W1) c).w0;
+    } else {
+      ByteArray ba = (ByteArray) ((Con.R1) c).r0;
+      long[] limbs = BigNatOps.limbsDirect(ba);
+      if (effOfLimbs(limbs, ba.length() >>> 3) != 1) {
+        return false;
+      }
+      w = limbs[0];
+      if (w < 0L) {
+        return false;
+      }
+      neg = c.info == inInfo;
+    }
+    if (cnvOp == TO_DOUBLE) {
+      double d = (double) w;
+      f.w[0] = Double.doubleToRawLongBits(neg ? -d : d);
+    } else {
+      float fv = (float) w;
+      f.w[0] = Float.floatToRawIntBits(neg ? -fv : fv);
+    }
     return true;
   }
 

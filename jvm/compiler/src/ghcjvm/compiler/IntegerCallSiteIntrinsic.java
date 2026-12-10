@@ -79,6 +79,12 @@ final class IntegerCallSiteIntrinsic {
   /** Unboxed conversions ({@code Int#}/{@code Word#} result). */
   static final int TO_INT = 30;
   static final int TO_WORD = 31;
+  /** {@code Integer -> Double#} / {@code Float#} conversions (mirror {@code IntegerFastOps}). */
+  static final int TO_DOUBLE = 32;
+  static final int TO_FLOAT = 33;
+  /** {@code Integer} shifts by an unboxed count (mirror {@code IntegerFastOps}). */
+  static final int SHIFT_L = 40;
+  static final int SHIFT_R = 41;
 
   /** True for a call into the known Bignum Integer module. */
   static boolean isKnownIntegerFun(Jstg.Ident f) {
@@ -165,6 +171,41 @@ final class IntegerCallSiteIntrinsic {
     return switch (name) {
       case "integerToInt#" -> TO_INT;
       case "integerToWord#" -> TO_WORD;
+      default -> -1;
+    };
+  }
+
+  /**
+   * Float-conversion opcode for {@code name}, or -1. Kept apart from
+   * {@link #toWordOp} (whose {@code Int#}/{@code Word#} result lanes the
+   * call-site emitter probes today) so a {@code Double#}/{@code Float#}
+   * result can never be misclassified into a word lane; the emitter joins
+   * this probe when it grows the float lanes. Mirror of {@code
+   * IntegerFastOps.evalToFloat}.
+   */
+  static int toFloatOp(String name) {
+    if (name == null) {
+      return -1;
+    }
+    return switch (name) {
+      case "integerToDouble#" -> TO_DOUBLE;
+      case "integerToFloat#" -> TO_FLOAT;
+      default -> -1;
+    };
+  }
+
+  /**
+   * Shift opcode for {@code name}, or -1 (mirror of {@code
+   * IntegerFastOps.evalShiftOrNull}; the count operand is unboxed {@code
+   * Int#}, unlike the lifted binary family above).
+   */
+  static int shiftOp(String name) {
+    if (name == null) {
+      return -1;
+    }
+    return switch (name) {
+      case "integerShiftL#" -> SHIFT_L;
+      case "integerShiftR#" -> SHIFT_R;
       default -> -1;
     };
   }
