@@ -408,6 +408,17 @@ final class SignalTerminal {
    * exactly on -1, else preserved).
    */
   private static void killOwn(int pid, int sig) {
+    killPid(pid, sig);
+  }
+
+  /**
+   * Foreign {@code kill(pid, sig)} leg for {@code c_kill} (w271-s3e):
+   * the kernel rc verbatim (0 or -1); the {@link DeviceErrno} cell is
+   * set from the capture exactly on -1 and preserved otherwise, so
+   * {@code throwErrnoIfMinus1_} in Haskell observes the real errno.
+   * Package-private: {@link PosixPidOps} is the only caller.
+   */
+  static int killPid(int pid, int sig) {
     MethodHandle h = handle(KILL, "kill");
     try (Arena arena = Arena.ofConfined()) {
       MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
@@ -416,6 +427,7 @@ final class SignalTerminal {
         if (rc == -1) {
           DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
         }
+        return rc;
       } catch (Throwable t) {
         throw failed("kill", t);
       }

@@ -31,4 +31,30 @@ public final class PosixPidOps {
     }
     return (int) pid;
   }
+
+  /**
+   * {@code kill(pid, sig)} leg for the pinned unix {@code c_kill}
+   * ({@code CPid -> CInt -> IO CInt}, w271-s3e; {@code signalProcess}):
+   * both lanes must fit the signed {@code int32} C-int range before
+   * narrowing (never truncated, mirroring {@link SignalInstallOps});
+   * the kernel rc rides back verbatim (0 or -1) with the
+   * {@link DeviceErrno} cell set exactly on -1 by the delegate. Any
+   * int32 pid/sig is the kernel's to judge (ESRCH/EINVAL/-1), exactly
+   * as C. The pure profile refuses loudly in the delegate.
+   *
+   * @return 0 on delivery, -1 with errno set on kernel failure
+   */
+  public static int kill(long pid, long sig) {
+    if (pid < Integer.MIN_VALUE || pid > Integer.MAX_VALUE) {
+      throw new IllegalStateException(
+          "REFUSED: PosixPidOps.kill pid " + pid
+              + " outside signed 32-bit C-int range; refusing to narrow");
+    }
+    if (sig < Integer.MIN_VALUE || sig > Integer.MAX_VALUE) {
+      throw new IllegalStateException(
+          "REFUSED: PosixPidOps.kill sig " + sig
+              + " outside signed 32-bit C-int range; refusing to narrow");
+    }
+    return SignalTerminal.killPid((int) pid, (int) sig);
+  }
 }
