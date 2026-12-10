@@ -12,6 +12,8 @@ module PkgCasWriter
   , prefixOffsets
   , CasFingerprint (..)
   , mkCasFingerprint
+  , mkCasFingerprintWithProfile
+  , withCasKeyProfile
   , casFingerprintBytes
   , casSourceKey
   , casKeyHex
@@ -61,7 +63,7 @@ import Foreign.C.Error (throwErrnoIfMinus1_)
 import Foreign.C.Types (CInt (..))
 import PkgCasFormat
 import PkgCasHash (h2Of, posHash, sha256, symDigest, toHexLower, xxh3_64)
-import PkgCasReader (MmapMode (ForcePRead), checkBmstgMagic, checkCasMetaDag, closePack, openPkgCas, packIface, verifyPackFull)
+import PkgCasReader (CasKeyProfile (..), MmapMode (ForcePRead), casRtsAbiHash, casTripleHash, checkBmstgMagic, checkCasMetaDag, checkCasMetaProfile, closePack, openPkgCas, packIface, validCasKeyProfile, verifyPackFull)
 import System.Directory (createDirectoryIfMissing, doesFileExist, doesDirectoryExist, listDirectory, removeFile, renameFile)
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.Files (FileStatus, getFileStatus, modificationTime)
@@ -1343,27 +1345,67 @@ writePkgCas out unit
 -- 'PkgCasReader', and the pack interface hash against the '@.bmstg@'
 -- sidecar) and refuses fail-closed on any mismatch.
 
--- | The INV-COMP-008 fingerprint triple: 32-byte SHA-256 digests of
--- the compiler, RTS, and codegen identities (in that order).
+-- | The INV-COMP-008 fingerprint: 32-byte SHA-256 digests of the
+-- compiler, RTS, and codegen identities (in that order), plus the
+-- cross-host key profile: target-triple digest, RTS-ABI digest,
+-- and optimization level (0..3). Every store key binds all six
+-- components, so a triple\/ABI\/opt-level drift misses by
+-- construction (see 'casKeyProfileHash' in 'PkgCasReader').
 data CasFingerprint = CasFingerprint
   { cfCompiler :: B.ByteString
   , cfRts :: B.ByteString
   , cfCodegen :: B.ByteString
+  , cfTriple :: B.ByteString
+  , cfRtsAbi :: B.ByteString
+  , cfOptLevel :: !Word8
   } deriving (Eq, Show)
 
 -- | Fingerprint from caller-supplied identity strings (hashed here so
--- every component is exactly 32 bytes by construction).
+-- every component is exactly 32 bytes by construction). The profile
+-- components take the canonical empty-profile digests and level 0,
+-- which still lengthens every key versus the pre-profile epoch;
+-- callers that know their host triple, RTS ABI, and opt level must
+-- use 'mkCasFingerprintWithProfile' so those values bind the key.
 mkCasFingerprint :: String -> String -> String -> CasFingerprint
 mkCasFingerprint compiler rts codegen = CasFingerprint
   { cfCompiler = sha256 (utf8Encode compiler)
   , cfRts = sha256 (utf8Encode rts)
   , cfCodegen = sha256 (utf8Encode codegen)
+  , cfTriple = casTripleHash ""
+  , cfRtsAbi = casRtsAbiHash ""
+  , cfOptLevel = 0
   }
 
--- | The 96-byte fingerprint prefix of every store key.
+-- | Bind a 'CasKeyProfile' (target triple + RTS ABI + opt level)
+-- into a fingerprint, refusing fail-closed on an invalid profile
+-- (empty triple\/ABI identity or opt level outside 0..3).
+withCasKeyProfile :: CasFingerprint -> CasKeyProfile -> Either String CasFingerprint
+withCasKeyProfile fp profile
+  | validCasKeyProfile profile =
+      Right
+        fp
+          { cfTriple = casTripleHash (ckpTriple profile)
+          , cfRtsAbi = casRtsAbiHash (ckpRtsAbi profile)
+          , cfOptLevel = ckpOptLevel profile
+          }
+  | otherwise = Left "cas-refuse: invalid key profile (want non-empty triple and RTS ABI, opt level 0..3)"
+
+-- | Fingerprint from identity strings plus a validated key profile.
+mkCasFingerprintWithProfile :: String -> String -> String -> CasKeyProfile -> Either String CasFingerprint
+mkCasFingerprintWithProfile compiler rts codegen =
+  withCasKeyProfile (mkCasFingerprint compiler rts codegen)
+
+-- | The fingerprint prefix of every store key: the 96-byte epoch
+-- triple, then the 32-byte triple digest, the 32-byte RTS-ABI
+-- digest, and the single opt-level byte (161 bytes total).
 casFingerprintBytes :: CasFingerprint -> B.ByteString
 casFingerprintBytes fp =
-  cfCompiler fp `B.append` cfRts fp `B.append` cfCodegen fp
+  cfCompiler fp
+    `B.append` cfRts fp
+    `B.append` cfCodegen fp
+    `B.append` cfTriple fp
+    `B.append` cfRtsAbi fp
+    `B.append` B.pack [cfOptLevel fp]
 
 -- | Length-prefixed (u64le) component: no concatenation ambiguity
 -- between adjacent key parts.
@@ -1377,7 +1419,7 @@ lenPrefixed bs =
 casSourceKey :: CasFingerprint -> String -> B.ByteString -> [B.ByteString] -> B.ByteString
 casSourceKey fp unitId source depKeys = sha256 $
   B.concat
-    [ utf8Encode "pkg-cas-key/1"
+    [ utf8Encode "pkg-cas-key/2"
     , casFingerprintBytes fp
     , pkgCasSchemaTag
     , BL.toStrict (BB.toLazyByteString (putU32le pkgCasSchemaVersion))
@@ -1649,6 +1691,9 @@ renderMetaDag fp unitId bmstg hi key depKeys = unlines
   ( [ "compiler " ++ toHexLower (cfCompiler fp)
     , "rts " ++ toHexLower (cfRts fp)
     , "codegen " ++ toHexLower (cfCodegen fp)
+    , "triple " ++ toHexLower (cfTriple fp)
+    , "rtsabi " ++ toHexLower (cfRtsAbi fp)
+    , "optlevel " ++ show (cfOptLevel fp)
     , "bmstg " ++ toHexLower (sha256 bmstg)
     , "hi " ++ toHexLower (sha256 hi)
     , "unit " ++ unitId
@@ -1694,8 +1739,9 @@ storeCasModule
   -> B.ByteString -> B.ByteString -> PkgCasUnit
   -> IO (Either PkgCasError CasStoreResult)
 storeCasModule dir fp unitId source depKeys bmstg hi unit
-  | B.length (cfCompiler fp) /= 32 || B.length (cfRts fp) /= 32 || B.length (cfCodegen fp) /= 32 =
-      pure (Left (pkgCasCorrupt "cas-store" 0 0 "fingerprint components must be 32 bytes"))
+  | B.length (cfCompiler fp) /= 32 || B.length (cfRts fp) /= 32 || B.length (cfCodegen fp) /= 32
+      || B.length (cfTriple fp) /= 32 || B.length (cfRtsAbi fp) /= 32 || cfOptLevel fp > 3 =
+      pure (Left (pkgCasCorrupt "cas-store" 0 0 "fingerprint components must be 32 bytes, opt level 0..3"))
   | puWireHash unit /= cfCompiler fp || puCallHash unit /= cfCodegen fp || puRtsHash unit /= cfRts fp =
       pure (Left (pkgCasCorrupt "cas-store" 0 0 "unit header digests do not match fingerprint"))
   | otherwise = case buildPkgCas unit of
@@ -1786,6 +1832,8 @@ loadCasModule dir fp unitId source depKeys = do
       || metaField "codegen" metaText /= Just (toHexLower (cfCodegen fp))
       || metaField "unit" metaText /= Just unitId =
           pure (Left "cas-refuse: meta fingerprint mismatch")
+      | either (const True) (const False) (checkCasMetaProfile metaText (cfTriple fp) (cfRtsAbi fp) (cfOptLevel fp)) =
+          pure (Left "cas-refuse: meta key-profile mismatch")
       | either (const True) (const False) (checkCasMetaDag metaText (casKeyHex (casSourceKey fp unitId source depKeys)) (map casKeyHex depKeys)) =
           pure (Left "cas-refuse: meta dag epoch mismatch")
       | otherwise = do
@@ -1903,9 +1951,12 @@ needFingerprint32 :: CasFingerprint -> Either String ()
 needFingerprint32 fp
   | B.length (cfCompiler fp) == 32
       && B.length (cfRts fp) == 32
-      && B.length (cfCodegen fp) == 32 =
+      && B.length (cfCodegen fp) == 32
+      && B.length (cfTriple fp) == 32
+      && B.length (cfRtsAbi fp) == 32
+      && cfOptLevel fp <= 3 =
       Right ()
-  | otherwise = Left "cas-refuse: fingerprint components must be 32 bytes"
+  | otherwise = Left "cas-refuse: fingerprint components must be 32 bytes, opt level 0..3"
 
 -- | Bundle epoch key: fingerprint + CAS schema + unit + exact
 -- source + sorted dependency keys + canonical four-target set.
@@ -1919,7 +1970,7 @@ casBundleKey fp unitId source depKeys arts = do
   pure
     ( sha256
         ( B.concat
-            [ utf8Encode "pkg-cas-bundle/1"
+            [ utf8Encode "pkg-cas-bundle/2"
             , casFingerprintBytes fp
             , pkgCasSchemaTag
             , BL.toStrict (BB.toLazyByteString (putU32le pkgCasSchemaVersion))
@@ -1944,6 +1995,9 @@ renderBundleMeta fp unitId sorted = unlines
   ( [ "compiler " ++ toHexLower (cfCompiler fp)
     , "rts " ++ toHexLower (cfRts fp)
     , "codegen " ++ toHexLower (cfCodegen fp)
+    , "triple " ++ toHexLower (cfTriple fp)
+    , "rtsabi " ++ toHexLower (cfRtsAbi fp)
+    , "optlevel " ++ show (cfOptLevel fp)
     , "unit " ++ unitId
     ]
       ++ [ "target " ++ t ++ " " ++ toHexLower (sha256 bytes) | (t, bytes) <- sorted ]
@@ -2039,6 +2093,8 @@ loadCasBundle dir fp unitId source depKeys =
           || metaField "codegen" metaText /= Just (toHexLower (cfCodegen fp))
           || metaField "unit" metaText /= Just unitId =
           pure (Left "cas-refuse: bundle meta fingerprint mismatch")
+      | either (const True) (const False) (checkCasMetaProfile metaText (cfTriple fp) (cfRtsAbi fp) (cfOptLevel fp)) =
+          pure (Left "cas-refuse: bundle meta key-profile mismatch")
       | otherwise = readBundleArts key metaText [] casFourTargets
     readBundleArts _ _ acc [] = pure (Right (reverse acc))
     readBundleArts key metaText acc (t : rest) =
@@ -2123,6 +2179,9 @@ casMetaEpochMatches fp metaText =
   metaField "compiler" metaText == Just (toHexLower (cfCompiler fp))
     && metaField "rts" metaText == Just (toHexLower (cfRts fp))
     && metaField "codegen" metaText == Just (toHexLower (cfCodegen fp))
+    && metaField "triple" metaText == Just (toHexLower (cfTriple fp))
+    && metaField "rtsabi" metaText == Just (toHexLower (cfRtsAbi fp))
+    && metaField "optlevel" metaText == Just (show (cfOptLevel fp))
 
 -- | A store-key file name body: exactly 64 lowercase hex chars.
 casKeyName :: String -> Bool
@@ -2172,7 +2231,10 @@ gcCasStore dir fp maxKeep maxScan
           Right text
             | metaField "compiler" text == Nothing
                 || metaField "rts" text == Nothing
-                || metaField "codegen" text == Nothing ->
+                || metaField "codegen" text == Nothing
+                || metaField "triple" text == Nothing
+                || metaField "rtsabi" text == Nothing
+                || metaField "optlevel" text == Nothing ->
                 pure (key, Nothing)
             | otherwise -> do
                 statRes <- try (getFileStatus (dir </> key ++ ".pkg-cas")) :: IO (Either IOException FileStatus)

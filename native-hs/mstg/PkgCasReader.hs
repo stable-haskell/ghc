@@ -50,6 +50,12 @@ module PkgCasReader
   , checkBmstgMagic
   , verifyPackBmstg
   , checkCasMetaDag
+  , CasKeyProfile (..)
+  , validCasKeyProfile
+  , casTripleHash
+  , casRtsAbiHash
+  , casKeyProfileHash
+  , checkCasMetaProfile
   ) where
 
 import Control.Exception (AsyncException, IOException, SomeException, fromException, throwIO, try)
@@ -68,7 +74,7 @@ import Foreign.C.Types (CInt (..), CSize (..))
 import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Ptr (Ptr, castPtr, nullPtr, plusPtr, ptrToWordPtr)
 import PkgCasFormat
-import PkgCasHash (h2Of, posHash, sha256, symDigest, xxh3_64)
+import PkgCasHash (h2Of, posHash, sha256, symDigest, toHexLower, xxh3_64)
 import System.Environment (lookupEnv)
 import System.Posix.Files (fileSize, getFdStatus)
 import System.Posix.IO (closeFd, defaultFileFlags, openFd, OpenMode (ReadOnly))
@@ -1836,6 +1842,66 @@ checkCasMetaDag metaText wantKey wantDeps
       Left (pkgCasCorrupt "cas-meta" 0 0 "dagkey binding mismatch")
   | sortBy compare (casMetaValues "depkey" metaText) /= sortBy compare wantDeps =
       Left (pkgCasCorrupt "cas-meta" 0 0 "depkey binding mismatch")
+  | otherwise = Right ()
+
+-- ------------------------------------------------------------ key profile
+
+-- | Cross-host key profile (INV-COMP-008): canonical target triple
+-- (@arch-os-environment@, e.g. @aarch64-apple-darwin@), RTS ABI
+-- identity, and optimization level (0..3). Every @.pkg-cas@ store
+-- key must cryptographically bind all three, so an entry built for
+-- another triple, ABI, or opt level derives a different (missing)
+-- key and can never be served cross-host or cross-profile.
+data CasKeyProfile = CasKeyProfile
+  { ckpTriple :: !String
+  , ckpRtsAbi :: !String
+  , ckpOptLevel :: !Word8
+  } deriving (Eq, Show)
+
+-- | Fail-closed profile shape: both identities non-empty and the
+-- optimization level in the supported 0..3 range.
+validCasKeyProfile :: CasKeyProfile -> Bool
+validCasKeyProfile p =
+  not (null (ckpTriple p)) && not (null (ckpRtsAbi p)) && ckpOptLevel p <= 3
+
+profileLenPrefixed :: B.ByteString -> B.ByteString
+profileLenPrefixed bs =
+  BL.toStrict (BB.toLazyByteString (putU64le (fromIntegral (B.length bs)) <> BB.byteString bs))
+
+-- | Domain-separated SHA-256 of a target triple string.
+casTripleHash :: String -> B.ByteString
+casTripleHash s = sha256 (utf8Encode "target-triple/" `B.append` profileLenPrefixed (utf8Encode s))
+
+-- | Domain-separated SHA-256 of an RTS ABI identity string.
+casRtsAbiHash :: String -> B.ByteString
+casRtsAbiHash s = sha256 (utf8Encode "rts-abi/" `B.append` profileLenPrefixed (utf8Encode s))
+
+-- | The cryptographic profile digest bound into every store key:
+-- SHA-256 over the len-prefixed triple hash, the len-prefixed RTS
+-- ABI hash, and the single optimization-level byte. Distinct
+-- triples, ABIs, or levels always derive distinct digests.
+casKeyProfileHash :: CasKeyProfile -> B.ByteString
+casKeyProfileHash p =
+  sha256
+    ( utf8Encode "pkg-cas-profile/1"
+        `B.append` profileLenPrefixed (casTripleHash (ckpTriple p))
+        `B.append` profileLenPrefixed (casRtsAbiHash (ckpRtsAbi p))
+        `B.append` B.pack [ckpOptLevel p]
+    )
+
+-- | Fail closed unless the @.meta@ marker carries exactly one
+-- @triple@, one @rtsabi@, and one @optlevel@ line equal to the
+-- expected profile hashes\/level. A marker from another profile
+-- (or a pre-profile marker with the lines missing) is refused, so
+-- a sidecar edit can never resurrect a stale-profile entry.
+checkCasMetaProfile :: String -> B.ByteString -> B.ByteString -> Word8 -> Either PkgCasError ()
+checkCasMetaProfile metaText tripleHash rtsAbiHash optLevel
+  | casMetaValues "triple" metaText /= [toHexLower tripleHash] =
+      Left (pkgCasCorrupt "cas-meta" 0 0 "triple binding mismatch")
+  | casMetaValues "rtsabi" metaText /= [toHexLower rtsAbiHash] =
+      Left (pkgCasCorrupt "cas-meta" 0 0 "rtsabi binding mismatch")
+  | casMetaValues "optlevel" metaText /= [show optLevel] =
+      Left (pkgCasCorrupt "cas-meta" 0 0 "optlevel binding mismatch")
   | otherwise = Right ()
 
 -- | Full pack verification (@--verify-pack-full@): every section SHA-256,
