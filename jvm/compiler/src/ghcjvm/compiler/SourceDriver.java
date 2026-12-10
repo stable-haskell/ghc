@@ -524,7 +524,22 @@ public final class SourceDriver {
       "-trust-all-packages", "-rdynamic", "-no-link", "-shared",
       "-staticlib", "-split-sections", "-ticky",
       "-eventlog", "-syslib", "-no-user-package-conf",
-      "-include-cpp-deps", "-include-pkg-deps", "-dep-makefile");
+      "-include-cpp-deps", "-include-pkg-deps", "-dep-makefile",
+      // W273: remaining GHC 9.14 --show-options booleans (each verified
+      // against stock ghc -c): keep-*-file(s) singular/plural pairs,
+      // deprecated -recomp/-auto/-caf-all spellings, ticky sub-flags,
+      // and dynlib/link bools. (-pie/-no-pie and -pgm*-supports-no-pie
+      // stay bannered: the profiling gate owns -p* tokens downstream.)
+      "-keep-hc-file", "-keep-hc-files", "-keep-hi-file",
+      "-keep-hscpp-file", "-keep-hscpp-files", "-keep-llvm-file",
+      "-keep-llvm-files", "-keep-o-file", "-keep-s-file", "-keep-s-files",
+      "-keep-tmp-files", "-no-keep-hi-file", "-no-keep-o-file",
+      "-recomp", "-no-recomp", "-ticky-allocd", "-ticky-ap-thunk",
+      "-ticky-dyn-thunk", "-ticky-LNE", "-ticky-tag-checks",
+      "-no-auto-link-packages", "-no-rtsopts", "-no-rtsopts-suggestions",
+      "-auto", "-auto-all", "-caf-all", "-no-auto", "-no-auto-all",
+      "-no-caf-all", "-#include", "-Rghc-timing",
+      "-relative-dynlib-paths", "-copy-libs-when-linking");
 
   /**
    * Value-taking GHC flags forwarded verbatim with their value
@@ -576,7 +591,11 @@ public final class SourceDriver {
       "-pgmlo", "-pgmlc", "-pgmlas", "-pgmlm", "-pgmi", "-pgmP",
       "-pgmJSP", "-pgmCmmP", "-pgmF", "-pgmc", "-pgmcxx", "-pgms",
       "-pgma", "-pgml", "-pgmwindres", "-pgmar", "-pgmotool",
-      "-pgminstall_name_tool", "-pgmranlib");
+      "-pgminstall_name_tool", "-pgmranlib",
+      // W273: -haddock-opts (HasArg) and bare -l (consumes its library
+      // name as a separate token, verified against stock ghc -c);
+      // joined -l<lib>/-L<dir> ride whole in the prefix rule below.
+      "-haddock-opts", "-l");
 
   /**
    * Standalone single-dash shapes GHC accepts without a separate value
@@ -587,7 +606,7 @@ public final class SourceDriver {
    * a lone {@code -RTS} closes no bracket and GHC accepts it.
    */
   public static final java.util.Set<String> FRONTEND_LONE_FLAGS = java.util.Set.of(
-      "-I", "-i", "-D", "-U", "-RTS");
+      "-I", "-i", "-D", "-U", "-RTS", "-L");
 
   /**
    * Bare {@code -opt*} prefixes (the {@code ghc --show-options} table):
@@ -1263,6 +1282,8 @@ public final class SourceDriver {
           }
           if ((arg.startsWith("-D") && arg.length() > 2)
               || (arg.startsWith("-U") && arg.length() > 2)
+              || (arg.startsWith("-L") && arg.length() > 2)
+              || (arg.startsWith("-l") && arg.length() > 2)
               || (arg.startsWith("-I") && arg.length() > 2)
               || (arg.startsWith("-hisuf") && arg.length() > 6)
               || (arg.startsWith("-hcsuf") && arg.length() > 6)
