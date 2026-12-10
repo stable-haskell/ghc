@@ -9223,6 +9223,8 @@ data CanonBuiltin
   | CanonIntegerDiv
   | CanonIntegerFromWord
   | CanonShowInt
+  | CanonShowDouble
+  | CanonShowFloat
   | CanonIOError
   deriving (Eq, Show)
 
@@ -9290,6 +9292,13 @@ matchCanonBuiltin fun args =
     (Just "ghc-internal", Just "GHC.Internal.Show", fname, [_, _])
       | fname == "$fShowCallStack_itos'" || fname == "$fShow_itos'" ->
         Just CanonShowInt
+    -- See Note [Canonical Show Float/Double Rendering]: the
+    -- @Show Double@ \/ @Show Float@ signed workers that survive
+    -- @-O1@ in @print@\/@show@ code take exactly
+    -- @(dict, minExpt, value)@.
+    (Just "ghc-internal", Just "GHC.Internal.Float", fname, [_, _, _])
+      | fname == "$fShowDouble_$sshowSignedFloat" -> Just CanonShowDouble
+      | fname == "$fShowFloat_$sshowSignedFloat" -> Just CanonShowFloat
     (Just "ghc-internal", Just "GHC.Internal.Base", "map", [_, _]) ->
       Just CanonMap
     (Just "ghc-internal", Just "GHC.Internal.List", "zip", [_, _]) ->
@@ -9480,6 +9489,8 @@ lowerCanonBuiltin builtin args = case builtin of
   CanonByteSwap64 -> lowerDictWord64W lowerByteSwap64 args
   CanonMaxBoundWord64 -> lowerMaxBoundWord64 args
   CanonShowInt -> lowerShowInt args
+  CanonShowDouble -> lowerShowFloatDouble False args
+  CanonShowFloat -> lowerShowFloatDouble True args
 
 -- Note [Canonical Integer Bitwise and Addition]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -10421,6 +10432,94 @@ lowerShowInt [numA, seedA] = do
   dotnetStringToSpine (num64 ++ [IBox TInt64, ICallVirt objectToStringSite]) seedObj
 lowerShowInt _ =
   throwL "show Int worker needs exactly (Int#, seed)"
+
+-- Note [Canonical Show Float/Double Rendering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @print@\/@show@ on @Double@\/@Float@ reaches the external
+-- @$fShowDouble_$sshowSignedFloat@ \/ @$fShowFloat_$sshowSignedFloat@
+-- workers (@GHC.Internal.Float@, exact @(dict, minExpt, value)@
+-- shape): the joint lowerer previously stubbed them, and applying
+-- the stub died with a null PAP target at runtime. The canonical
+-- lane renders the value with @System.Object.ToString@ on the
+-- boxed scalar -- @Double.ToString()@, and @Single.ToString()@
+-- after a @conv.r4@ narrowing for @Float@, so each width gets its
+-- own shortest-round-trip spelling -- then restores GHC's
+-- @FFGeneric@ integral spelling by appending @.0@ when the text
+-- carries no fraction, exponent, or non-finite marker (the
+-- framework prints integral doubles bare, GHC prints @9.0@). The
+-- digits materialize as a real @[Char]@ spine over the empty tail
+-- via 'dotnetStringToSpine', so the surrounding
+-- @hPutStr2@\/@putStrLn@ machinery is unchanged. Recorded
+-- divergence: exponent-form magnitudes keep the framework
+-- spelling (@1E+16@) where GHC prints @1.0e16@; the fractional
+-- and integral spellings the canonical programs exercise match
+-- the pinned oracle exactly. The dictionary and @minExpt@
+-- arguments carry no runtime content here and are never lowered.
+
+-- | 'String.Contains(string)': the return token is 'bool' (the
+-- framework signature), not 'int32' -- with an 'int32' token the
+-- pure verifier accepts the call but the JIT refuses it with
+-- @MissingMethodException@ at first execution.
+stringContainsSite :: CallSite
+stringContainsSite =
+  CallSite rtString "Contains" True [] TBool [TString]
+
+-- | 'String.Concat(string, string)'.
+stringConcatSite :: CallSite
+stringConcatSite =
+  CallSite rtString "Concat" False [] TString [TString, TString]
+
+-- | Project a @Double@\\/@Float@ argument (the value lane of
+-- @$fShow{Double,Float}_$sshowSignedFloat@; see Note [Canonical
+-- Show Float/Double Rendering]) to a raw 'TFloat64' lane.
+-- The algebraic @D#@\\/@F#@ value may ride a 'ConData' cell (its
+-- double lane is @d0@), a value-tuple carrier, or a canonically
+-- boxed scalar; a statically @object@ argument discriminates at
+-- runtime with @isinst@, since @unbox.any@ on a 'ConData' cell dies
+-- with @InvalidCastException@ (the boxed-scalar arm alone is not
+-- sound for cell-carried values).
+doubleLaneOf :: (CilType, [CilInstr]) -> Lower [CilInstr]
+doubleLaneOf (TClass r, code)
+  | r == conDataRef = return (code ++ [ILdFld conDataDLane])
+  | r == valueTuple2Ref =
+      return (code ++ [ILdFld valueTuple2Item2, IUnboxAny TFloat64])
+doubleLaneOf (TObject, code) = do
+  objS <- freshSlot TObject
+  conL <- freshLabel "showFD$con"
+  doneL <- freshLabel "showFD$done"
+  return (code ++ [IStLoc objS
+    , ILdLoc objS, IIsInst (TClass conDataRef), IBrTrue conL
+    , ILdLoc objS, IUnboxAny TFloat64, IBr doneL
+    , ILabel conL
+    , ILdLoc objS, ICastClass (TClass conDataRef), ILdFld conDataDLane
+    , ILabel doneL])
+doubleLaneOf (ty, code) =
+  either throwL return (coerceTo TFloat64 (ty, code))
+
+lowerShowFloatDouble :: Bool -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerShowFloatDouble isFloat [_, _, valA] = do
+  (valTy, valCode) <- lowerArg valA
+  num64 <- doubleLaneOf (valTy, valCode)
+  slot <- freshSlot TString
+  keepL <- freshLabel "canon$showFD$keep"
+  doneL <- freshLabel "canon$showFD$done"
+  nilTag <- conTagOf listNilKey
+  let render
+        | isFloat =
+            num64 ++ [IConv ConvR4, IBox TFloat32, ICallVirt objectToStringSite]
+        | otherwise =
+            num64 ++ [IBox TFloat64, ICallVirt objectToStringSite]
+      contains needle =
+        [ILdLoc slot, ILdStr needle, ICallVirt stringContainsSite, IBrTrue keepL]
+  dotnetStringToSpine
+    (render ++ [IStLoc slot]
+      ++ contains "." ++ contains "E" ++ contains "NaN"
+      ++ contains "Infinity"
+      ++ [ ILdLoc slot, ILdStr ".0", ICall stringConcatSite, IStLoc slot
+         , IBr doneL, ILabel keepL, ILabel doneL, ILdLoc slot ])
+    (nullaryCon nilTag)
+lowerShowFloatDouble _ _ =
+  throwL "show Float/Double worker needs exactly (dict, minExpt, value)"
 
 -- | Lower 'hSetBuffering1' to a no-op returning the unit carrier:
 -- the framework writers buffer correctly without mode switches.
@@ -11940,6 +12039,36 @@ isWiredUnboxedTuple con =
   let nm = Ast.identName con
    in nm == "MkSolo#" || nm == "(##)" || ("(#" `isPrefixOf` nm && "#)" `isSuffixOf` nm)
 
+-- Note [Wired Solo Multi-Case]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The MSTG bridge registers @MkSolo#@ (and sibling wired unboxed
+-- tuples the document spells with field reps) as a plain
+-- @ConFields@ constructor, so the table-backed tuple acceptance in
+-- 'acceptUnboxed' \/ 'multiVoid' refused every @MkSolo#@ multi-case
+-- over a boxed pair carrier -- exactly the shape of an erased-state
+-- @IORef@ sequence (@newMutVar#@ \/ @writeMutVar#@ \/ @readMutVar#@
+-- binds, and user @IO@ binds over @catch#@ results). A wired
+-- unboxed tuple has exactly one constructor, so its arm is accepted
+-- by name-derived arity (see 'wiredTupleArity') regardless of the
+-- table shape; the arity guard keeps positional lane projection
+-- sound, and every non-wired shape keeps the loud refusal.
+
+-- | Lane arity of a wired unboxed tuple constructor, derived from
+-- its spelling: @MkSolo#@ is the solo @(# a #)@ (1), @(##)@ is the
+-- empty tuple (0), and @(# a, b, ... #)@ counts its comma-separated
+-- lanes. 'Nothing' for every non-wired constructor (see Note
+-- [Wired Solo Multi-Case]).
+wiredTupleArity :: Ast.AstIdent -> Maybe Int
+wiredTupleArity con
+  | nm == "MkSolo#" = Just 1
+  | nm == "(##)" = Just 0
+  | "(#" `isPrefixOf` nm && "#)" `isSuffixOf` nm =
+      let inner = drop 2 (take (length nm - 2) nm)
+       in Just (if null inner then 0 else 1 + length (filter (== ',') inner))
+  | otherwise = Nothing
+  where
+    nm = Ast.identName con
+
 lowerPrimCase :: Ast.AstExpr -> Ast.AstBinder -> [Ast.AstAlt]
   -> Lower (CilType, [CilInstr])
 lowerPrimCase scrut binder alts = do
@@ -12413,7 +12542,9 @@ lowerMultiCase scrut binder alts = do
           env <- askEnv
           case Map.lookup (conKey con) (leCons env) of
             Just (ConTuple _ _) -> return (single, bs)
-            Nothing | isWiredUnboxedTuple con -> return (single, bs)
+            _
+              | Just n <- wiredTupleArity con
+              , length bs == n -> return (single, bs)
             _ -> throwL "unsupported multi case"
         _ -> throwL "unsupported multi case"
       slot <- freshSlot TObject
@@ -12478,14 +12609,22 @@ lowerMultiCase scrut binder alts = do
             TClass _ -> TObject
             _ -> defTy0
       defCode <- either throwL return (coerceTo retTy (defTy0, defCode0))
+      -- The 'HsExn' short-circuit only applies to reference
+      -- carriers: a value-tuple struct scrutinee is never an
+      -- 'HsExn' carrier, and loading it as an object argument to
+      -- 'hsExnIsExn' is unverifiable IL the JIT rejects
+      -- (@InvalidProgramException@) even though the pure-Haskell
+      -- verifier accepts the shape.
       let exnGuard =
-            if retTy == TObject
-              then
-                [ ILdLoc slot, ICall hsExnIsExn, IBrFalse notExnL
-                , ILdLoc slot, IBr endL
-                , ILabel notExnL
-                ]
-              else []
+            case structDesc of
+              Just _ -> []
+              Nothing
+                | retTy == TObject ->
+                    [ ILdLoc slot, ICall hsExnIsExn, IBrFalse notExnL
+                    , ILdLoc slot, IBr endL
+                    , ILabel notExnL
+                    ]
+              Nothing -> []
       return (retTy, objCode ++ [IStLoc slot]
         ++ exnGuard ++ prefixes ++ endArm endL defCode
         ++ [ILabel endL, INop])
@@ -12499,8 +12638,9 @@ lowerMultiCase scrut binder alts = do
           case Map.lookup (conKey con) (leCons env) of
             Just (ConTuple _ n)
               | length binders == n -> return (single, binders)
-            Nothing
-              | isWiredUnboxedTuple con -> return (single, binders)
+            _
+              | Just n <- wiredTupleArity con
+              , length binders == n -> return (single, binders)
             _ -> throwL "unsupported multi case"
     -- | A scalar scrutinee in a multi case is the unboxed solo value
     -- itself: foreign-call and state-hack results ride bare lanes,
@@ -12577,9 +12717,13 @@ projectFrom node site laneBinder = do
   bindVar (identKey (Ast.binderIdent laneBinder)) (local, want)
   return ([ILdLoc node, ILdFld site] ++ got ++ [IStLoc local])
 
--- | Project both lanes out of a value-tuple struct scrutinee: the
--- struct carries exactly two lanes, so any other binder count
--- refuses closed (see Note [Value-tuple structs]).
+-- | Project lanes out of a value-tuple struct scrutinee: two binders
+-- take both lanes positionally; a single binder (the @MkSolo#@ arm
+-- 'acceptUnboxed' admitted, see Note [Wired Solo Multi-Case]) takes
+-- lane 2, the payload lane of the erased-state carrier (lane 1 is
+-- the null state placeholder paired by the @PairIt@ discipline).
+-- Any other binder count refuses closed (see Note
+-- [Value-tuple structs]).
 multiProjectStruct :: Word32 -> VtDesc -> [Ast.AstBinder]
   -> Lower [CilInstr]
 multiProjectStruct slot desc binders = case binders of
@@ -12587,6 +12731,7 @@ multiProjectStruct slot desc binders = case binders of
     first <- projectStructFrom slot (vtItem1 desc) (vtLane1 desc) b1
     second <- projectStructFrom slot (vtItem2 desc) (vtLane2 desc) b2
     return (first ++ second)
+  [b] -> projectStructFrom slot (vtItem2 desc) (vtLane2 desc) b
   _ -> throwL "unsupported multi case"
 
 -- | Project one struct lane into an arm binder, narrowing exactly as
