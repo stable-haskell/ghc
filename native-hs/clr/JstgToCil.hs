@@ -151,6 +151,14 @@ module JstgToCil
   , threadSleepSite
   , ilThreadYield
   , ilThreadDelay
+  , rtsForkSite
+  , rtsTakeMVarSite
+  , rtsPutMVarSite
+  , rtsYieldSite
+  , clrRtsHookSites
+  , hsThreadYieldMethod
+  , rtsTypeDefsWithHooks
+  , checkClrRtsHooks
   ) where
 
 import CilAst
@@ -310,7 +318,7 @@ lowerDocWithNameEntry ment asmName doc = do
         Nothing -> Nothing
         Just _ -> Just (CilEntryPoint (Ast.astUnit doc)
           (codeTypeName doc) "Main")
-  Right (CilAssembly asmName version0000 (Rts.rtsTypeDefs ++ [codeDef]) entryPoint)
+  Right (CilAssembly asmName version0000 (rtsTypeDefsWithHooks ++ [codeDef]) entryPoint)
 
 -- | Synthesize the runnable entry method for a canonical program
 -- (see Note [Canonical Handles and Text IO]): @Main@ stashes nothing
@@ -379,7 +387,7 @@ lowerDocLenient doc = do
         }
   when (null (methods ++ extStubs)) (Left "lowerDoc: no methods generated")
   Right (CilAssembly (Ast.astUnit doc) version0000
-    (Rts.rtsTypeDefs ++ [codeDef]) Nothing, refusals)
+    (rtsTypeDefsWithHooks ++ [codeDef]) Nothing, refusals)
   where
     -- | Attempt one binding; on refusal emit a stub and record why.
     tryBinding :: CilTypeRef -> Map.Map String Callee
@@ -524,7 +532,7 @@ lowerBootAssemblyEntry ment asmName docs = do
   (entryDefs, entryPoint) <-
     bootEntryDef ment asmName plans homeOf refusals homeMeta
   Right (CilAssembly asmName version0000
-    (Rts.rtsTypeDefs ++ (papHostDef : codeDefs) ++ entryDefs)
+    (rtsTypeDefsWithHooks ++ (papHostDef : codeDefs) ++ entryDefs)
     entryPoint, refusals)
   where
     stubsForDoc :: CilTypeRef -> Ast.AstDoc -> [CilMethod]
@@ -1672,6 +1680,11 @@ threadSpawn :: CallSite
 threadSpawn = CallSite hsThreadRef "Spawn" False []
   (TClass hsThreadRef) [TObject]
 
+-- | Explicit CLR RTS capability hook for @fork#@ (INV-RTS-001):
+-- Haskell thread creation is an RTS call, never a bare CLR thread.
+rtsForkSite :: CallSite
+rtsForkSite = threadSpawn
+
 -- | The child-thread top handler (see Note [Concurrency Core
 -- Lowering]): @HsThread.ForkIO2@ takes the exception payload and
 -- returns the @(null state, HsExn)@ pair the @catch#@ unwinder
@@ -1892,6 +1905,13 @@ mvarPut = CallSite mvarRef "Put" False [] TVoid
 mvarTake :: CallSite
 mvarTake = CallSite mvarRef "Take" False [] TObject [TClass mvarRef]
 
+-- | Explicit CLR RTS capability hooks for @takeMVar#@\/@putMVar#@
+-- (INV-RTS-001): blocking lives in the RTS monitor cell, never in
+-- lowered code.
+rtsTakeMVarSite, rtsPutMVarSite :: CallSite
+rtsTakeMVarSite = mvarTake
+rtsPutMVarSite = mvarPut
+
 mvarTryTake :: CallSite
 mvarTryTake = CallSite mvarRef "TryTake" False []
   (TClass valueTuple2Ref) [TClass mvarRef]
@@ -1918,9 +1938,96 @@ threadYieldSite = CallSite sysThread "Yield" False [] TBool []
 threadSleepSite :: CallSite
 threadSleepSite = CallSite sysThread "Sleep" False [] TVoid [TInt32]
 
--- | @yield#@ fragment: yield the OS thread, discard the bool result.
+-- | Explicit CLR RTS capability hook for @yield#@ (INV-RTS-001):
+-- lowered code calls the RTS, never the BCL leaf directly. The RTS
+-- body ('hsThreadYieldMethod') owns the BCL 'Thread.Yield' call.
+rtsYieldSite :: CallSite
+rtsYieldSite = CallSite hsThreadRef "Yield" False [] TVoid []
+
+-- | The four explicit RTS capability hooks: @fork#@, @takeMVar#@,
+-- @putMVar#@, @yield#@. Every declaring type is an RTS type.
+clrRtsHookSites :: [CallSite]
+clrRtsHookSites = [rtsForkSite, rtsTakeMVarSite, rtsPutMVarSite, rtsYieldSite]
+
+-- | RTS-owned @HsThread.Yield@ body (@void@: wrap the BCL leaf,
+-- discard its bool result). Static, public, initlocals, matching
+-- the sibling 'HsThread.Spawn' shape from 'GhcClrRtsGen'.
+hsThreadYieldMethod :: CilMethod
+hsThreadYieldMethod = CilMethod "Yield" TVoid [] True True False True []
+  Nothing [ICall threadYieldSite, IPop, IRet] Nothing False
+
+-- | RTS type census with the yield hook installed: patch the
+-- 'HsThread' definition from 'GhcClrRtsGen' (which predates the
+-- hook) by appending 'hsThreadYieldMethod' when absent. Every
+-- assembly this module emits carries the hook, so a lowered
+-- @yield#@ always resolves to a same-assembly MethodDef the
+-- simulator can execute.
+rtsTypeDefsWithHooks :: [CilTypeDef]
+rtsTypeDefsWithHooks = map patch Rts.rtsTypeDefs
+  where
+    patch :: CilTypeDef -> CilTypeDef
+    patch td
+      | tdName td == "HsThread"
+        && "Yield" `notElem` map metName (tdMethods td) =
+          td { tdMethods = tdMethods td ++ [hsThreadYieldMethod] }
+      | otherwise = td
+
+-- | @yield#@ fragment: one explicit RTS capability call (void, so
+-- no result to pop; the pop lives inside the RTS body).
 ilThreadYield :: [CilInstr]
-ilThreadYield = [ICall threadYieldSite, IPop]
+ilThreadYield = [ICall rtsYieldSite]
+
+-- Note [CLR RTS Concurrency Hooks]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @fork#@\/@forkOn#@, @takeMVar#@, @putMVar@ and @yield#@ lower only
+-- onto the explicit RTS capability calls in 'clrRtsHookSites'
+-- (@INV-RTS-001@: Haskell scheduling, blocking and thread identity
+-- are RTS concepts; a bare CLR\/BCL call in lowered code would make
+-- the host thread load-bearing). 'checkClrRtsHooks' is the
+-- fail-closed gate: the hook sites must name RTS types with exact
+-- signatures, and the assembly must carry same-assembly MethodDefs
+-- for @HsThread.Spawn@, @HsThread.Yield@ (body wrapping the BCL
+-- leaf) and @GhcMVar.Take@\/@Put@. A hand-built assembly missing
+-- any hook refuses naming it, never silently pairing.
+
+-- | Refuse an assembly whose concurrency primops cannot resolve
+-- to explicit RTS capability calls (see Note [CLR RTS Concurrency
+-- Hooks]).
+checkClrRtsHooks :: CilAssembly -> Either String ()
+checkClrRtsHooks asm = do
+  mapM_ checkSite clrRtsHookSites
+  mapM_ checkMethod
+    [ ("HsThread", "Spawn"), ("HsThread", "Yield")
+    , ("GhcMVar", "Take"), ("GhcMVar", "Put") ]
+  case [m | td <- caTypes asm, tdName td == "HsThread"
+          , m <- tdMethods td, metName m == "Yield"] of
+    (m : _)
+      | metBody m == [ICall threadYieldSite, IPop, IRet] -> Right ()
+      | otherwise -> Left ("clr RTS hooks: HsThread.Yield body is not the "
+          ++ "BCL Thread.Yield wrapper")
+    [] -> Left "clr RTS hooks: missing HsThread.Yield method"
+  where
+    checkSite :: CallSite -> Either String ()
+    checkSite (CallSite ty meth _ _ ret params)
+      | ty == hsThreadRef || ty == mvarRef =
+          if (meth, ret, params) `elem` hookShapes
+            then Right ()
+            else Left ("clr RTS hooks: bad RTS hook signature " ++ meth)
+      | otherwise = Left ("clr RTS hooks: " ++ meth
+          ++ " does not name an RTS capability type")
+    hookShapes :: [(String, CilType, [CilType])]
+    hookShapes =
+      [ ("Spawn", TClass hsThreadRef, [TObject])
+      , ("Take", TObject, [TClass mvarRef])
+      , ("Put", TVoid, [TClass mvarRef, TObject])
+      , ("Yield", TVoid, []) ]
+    checkMethod :: (String, String) -> Either String ()
+    checkMethod (tyName, meth) =
+      case [() | td <- caTypes asm, tdName td == tyName
+               , m <- tdMethods td, metName m == meth] of
+        (_ : _) -> Right ()
+        [] -> Left ("clr RTS hooks: missing RTS method "
+          ++ tyName ++ "." ++ meth)
 
 -- | @delay#@ fragment: microseconds to milliseconds (@us \\ 1000@,
 -- truncated toward zero by @div@), clamped at zero label-free via
@@ -5455,10 +5562,10 @@ statefulCode primop vals = case (primop, vals) of
   ("putMVar#", [(mty, mcode), val]) -> do
     mv <- coerceTo (TClass mvarRef) (mty, mcode)
     boxed <- boxToObject val
-    Right (PairIt, TVoid, mv ++ boxed ++ [ICall mvarPut])
+    Right (PairIt, TVoid, mv ++ boxed ++ [ICall rtsPutMVarSite])
   ("takeMVar#", [(ty, code)]) -> do
     mv <- coerceTo (TClass mvarRef) (ty, code)
-    Right (PairIt, TObject, mv ++ [ICall mvarTake])
+    Right (PairIt, TObject, mv ++ [ICall rtsTakeMVarSite])
   ("tryTakeMVar#", [(ty, code)]) -> do
     mv <- coerceTo (TClass mvarRef) (ty, code)
     Right (AlreadyPaired, TObject, mv ++ [ICall mvarTryTake])
@@ -5585,9 +5692,9 @@ statefulCode primop vals = case (primop, vals) of
   ("myThreadId#", []) ->
     directObj <$> typedCall "myThreadId#" threadCurrent [] []
   ("fork#", [action]) ->
-    directObj <$> typedCall "fork#" threadSpawn [TObject] [action]
+    directObj <$> typedCall "fork#" rtsForkSite [TObject] [action]
   ("forkOn#", [_, action]) ->
-    directObj <$> typedCall "forkOn#" threadSpawn [TObject] [action]
+    directObj <$> typedCall "forkOn#" rtsForkSite [TObject] [action]
   ("labelThread#", [_, _]) -> Right (PairIt, TVoid, [])
   ("isCurrentThreadBound#", []) ->
     Right (PairIt, TInt64, [ILdcI4 0, IConv ConvI8])
@@ -11331,11 +11438,14 @@ lowerError args = case reverse args of
 --   refusing loudly as an unsupported foreign operation rather than
 --   silently miscompiling. Any other arity refuses loudly through
 --   the stateful fallthrough.
--- * 'yield#' emits 'Thread.Yield' with its bool result popped
---   ('ilThreadYield'): a real OS-thread yield hint, never a Haskell
---   scheduling decision (@INV-RTS-001@ -- the explicit fiber stack
+-- * 'yield#' emits one explicit RTS capability call
+--   ('rtsYieldSite' = @HsThread.Yield@, 'ilThreadYield'): the RTS
+--   body ('hsThreadYieldMethod') owns the BCL 'Thread.Yield' leaf
+--   and pops its bool result, so lowered code never names the BCL
+--   scheduling primitive (@INV-RTS-001@ -- the explicit fiber stack
 --   still owns Haskell rescheduling; the hint only paces the host
---   thread). The simulator's framework leaf returns @1@.
+--   thread). See Note [CLR RTS Concurrency Hooks]. The simulator's
+--   framework leaf returns @1@ inside the RTS body.
 --
 -- | Lower @throwIO dictIP dictEx payload s@ (see Note [Concurrency
 -- Core Lowering]): mirror 'raiseIO#' over the payload.

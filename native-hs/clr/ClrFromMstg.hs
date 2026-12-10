@@ -29,6 +29,7 @@ module ClrFromMstg
   , resumableEvalFromBytes
   , resumableEvalMultiFromBytes
   , evalEmittedDll
+  , validateModuleRtsHooks
   , runClrFromMstg
   , clrFromMstgMain
   ) where
@@ -50,7 +51,8 @@ import ClrCompilerMain
   )
 import MstgAst (MstgModule (..))
 import MstgCodec (freezeBinary)
-import MstgToCilDll (mstgModulesToDll, mstgToDll)
+import JstgToCil (checkClrRtsHooks)
+import MstgToCilDll (mstgModulesToDll, mstgToCilAssembly, mstgToDll)
 import UnifiedMstgPhasePipe
   ( decodeBmstgBytesCheckedSafe
   , decodeBmstgStreamCheckedSafe
@@ -97,10 +99,23 @@ decodeClrIr format bytes = case format of
     | otherwise -> decodeBmstgStreamCheckedSafe bytes
   FmtAuto -> decodeBmstgStreamCheckedSafe bytes
 
+-- | Refuse a resumed module whose lowered assembly does not carry
+-- the explicit CLR RTS concurrency hooks (see Note [CLR RTS
+-- Concurrency Hooks] in "JstgToCil"): @fork#@, @takeMVar#@,
+-- @putMVar#@ and @yield#@ must resolve to RTS capability calls
+-- (@INV-RTS-001@), so a resume that would emit a bare BCL\/CLR
+-- scheduling primitive fails closed naming the missing hook.
+validateModuleRtsHooks :: MstgModule -> Either String ()
+validateModuleRtsHooks mm = do
+  asm <- mstgToCilAssembly mm
+  checkClrRtsHooks asm
+
 -- | Emit the verified deterministic @.dll@ for one resumed module
--- ('mstgToDll': JSTG lowering, PE32+\/CIL emission, verifier gate).
+-- ('mstgToDll': JSTG lowering, PE32+\/CIL emission, verifier gate),
+-- gated on 'validateModuleRtsHooks' so every resumed DLL carries
+-- the explicit RTS concurrency hooks.
 emitClrDll :: MstgModule -> Either String BS.ByteString
-emitClrDll = mstgToDll
+emitClrDll mm = validateModuleRtsHooks mm >> mstgToDll mm
 
 -- | Pure resume core: checked-format bytes to verified DLL bytes.
 -- The decode half is 'IO' (exception-safe checked decode); lowering
