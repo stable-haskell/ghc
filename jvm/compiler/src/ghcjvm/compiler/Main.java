@@ -394,7 +394,15 @@ public final class Main {
     // return-side clear a warm JVM would keep serving this request's
     // static twins to later in-process compiles (cold JVM: empty).
     Codegen.CrossJarWorkers.setActive(Map.of());
-    Trace trace = null;
+    // Note [Per-request verbosity in Main]: -v<n> is GHC's OptIntSuffix
+    // flag (bare -v = level 1, optional '=', optional '-', digits;
+    // zero/negative clamp quiet), last-wins within this argv only --
+    // parsed fresh per run and never stored in a static, so a resident
+    // JVM cannot leak one request's level into the next. Level >= 2
+    // enables the same phase trace as --trace-phases; malformed -v
+    // suffixes fall through to unknownFlag's malformed banner.
+    int verbosity = 0;
+    boolean tracePhases = false;
     for (int i = 0; i < argv.length; i++) {
       if ((argv[i].equals("--jar") || argv[i].equals("--boot-docs") || argv[i].equals("--ref-doc")
               || argv[i].equals("--cp")
@@ -403,10 +411,12 @@ public final class Main {
           && i + 1 < argv.length) {
         i++; // An output filename, boot-docs directory, --cp, opt output path, or CAS dir is not an option.
       } else if (argv[i].equals("--trace-phases")) {
-        trace = new Trace(System.err);
-        break;
+        tracePhases = true;
+      } else if (verbosityLevel(argv[i]) >= 0) {
+        verbosity = verbosityLevel(argv[i]);
       }
     }
+    Trace trace = tracePhases || verbosity >= 2 ? new Trace(System.err) : null;
     Phase total = trace == null ? null : trace.begin("total", "program", 0);
     try {
       return run(argv, trace);
@@ -508,6 +518,9 @@ public final class Main {
           return usage("--cas-dir needs a directory");
         }
         casDir = Path.of(value);
+      } else if (verbosityLevel(argv[i]) >= 0) {
+        // Per-request verbosity (see Note [Per-request verbosity in
+        // Main]): diagnostic only, already folded into the trace above.
       } else if (argv[i].equals("--help")) {
         // W275: --help is this internal compiler's own usage lane
         // (stdout, exit 0), never GHC's unrecognised-flag banner.
@@ -631,7 +644,8 @@ public final class Main {
   // headers instead: a malformed suffix the malformed-integer banner
   // (no blank line), a non-positive -j the Syntax banner. Valid
   // integer suffixes (-O2, -j2) stay unrecognised here: Main owns no
-  // such flag. Verified against stock ghc 9.14.
+  // such flag; valid -v suffixes are owned per-request (see Note
+  // [Per-request verbosity in Main]). Verified against stock ghc 9.14.
   private static int unknownFlag(String flag) {
     String refusal = intSuffixRefusal(flag);
     if (refusal != null) {
@@ -646,10 +660,44 @@ public final class Main {
   }
 
   /**
-   * The stock-GHC refusal wording for a malformed/non-positive
-   * {@code -O}/{@code -v}/{@code -j} integer suffix, or null when the
-   * flag keeps the unrecognised banner (see the W274 note above).
+   * GHC OptIntSuffix level for a {@code -v} token (see Note
+   * [Per-request verbosity in Main]): bare {@code -v} is level 1, an
+   * optional {@code =} and {@code -} precede the digits, zero and
+   * negative levels clamp to 0, large levels saturate at 3. Returns
+   * -1 when the token is not a well-formed {@code -v} flag, so the
+   * caller keeps the unknown-flag refusal for malformed suffixes.
    */
+  private static int verbosityLevel(String flag) {
+    if (!flag.startsWith("-v")) {
+      return -1;
+    }
+    if (flag.equals("-v")) {
+      return 1;
+    }
+    String rest = flag.substring(2);
+    if (rest.startsWith("=")) {
+      rest = rest.substring(1);
+    }
+    boolean negative = rest.startsWith("-");
+    if (negative) {
+      rest = rest.substring(1);
+    }
+    if (rest.isEmpty()) {
+      return -1;
+    }
+    int level = 0;
+    for (int k = 0; k < rest.length(); k++) {
+      char c = rest.charAt(k);
+      if (c < '0' || c > '9') {
+        return -1;
+      }
+      level = Math.min(3, level * 10 + (c - '0'));
+    }
+    return negative ? 0 : level;
+  }
+
+  // Stock-GHC refusal wording for a malformed/non-positive -O/-v/-j
+  // integer suffix, or null for the unrecognised banner (W274 note).
   private static String intSuffixRefusal(String flag) {
     if (flag.length() <= 2 || flag.charAt(0) != '-'
         || (flag.charAt(1) != 'O' && flag.charAt(1) != 'v' && flag.charAt(1) != 'j')) {
