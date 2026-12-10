@@ -31,7 +31,7 @@ import Control.Concurrent.MVar (MVar, modifyMVar, newMVar, readMVar)
 import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import GhcdDapEngine (DapRequest (..), DapResponse (..), ModelFiber (..),
-                      Session, ThreadId, attachAtGeneration, dispatch,
+                      Session, ThreadId, attachAtGeneration, atSafePoint, dispatch,
                       maxBpLine, maxCondLen,
                       sessBreakpoints, sessExcFilters, sessGotTrapped,
                       sessHeap, sessLogpoints, sessPaused, sessThreads,
@@ -76,6 +76,9 @@ import GhcdDapJson (Json (..))
 -- the pause decision, never an error for a well-formed probe), so racy
 -- pausers and steppers still resolve to linearizable pause/no-pause
 -- outcomes under the pause protocol (See Note [Gate pause protocol]).
+-- A hit evaluated off a safe point (catch/blocked/empty/corrupt stack,
+-- See Note [HsXStack explicit frame inspection] in GhcdDapEngine)
+-- never pauses; 'GHsXStack' inspects that stack read-only.
 --
 -- See Note [Conditional pause] at 'Gate', 'GateAction', 'runAction' and
 -- 'pauseWhenValue'.
@@ -109,6 +112,7 @@ data GateAction
   | GSetBp String [Int]
   | GToggleBp Int
   | GStackTrace ThreadId
+  | GHsXStack ThreadId
   | GVariables Int
   | GInspectPaused ThreadId
   | GTsoState ThreadId
@@ -179,6 +183,14 @@ runAction g act = case act of
     s <- readMVar (gateSession g)
     let (_, resp) = dispatch s (ReqStackTrace tid)
     return resp
+  -- | Explicit HsXStack frame inspection: read-only snapshot via
+  -- 'readMVar' only (no writer lock, so it never blocks a stepper),
+  -- delegating to 'ReqHsXStack' / 'stepSafePoint' in the engine.
+  -- See Note [HsXStack explicit frame inspection] in GhcdDapEngine.
+  GHsXStack tid -> do
+    s <- readMVar (gateSession g)
+    let (_, resp) = dispatch s (ReqHsXStack tid)
+    return resp
   GVariables ref -> do
     s <- readMVar (gateSession g)
     let (_, resp) = dispatch s (ReqVariables ref)
@@ -206,17 +218,22 @@ runAction g act = case act of
       modifyMVar (gateConds g)
         (\m -> return (Map.delete (file, line) m, RespOk (JBool True)))
   GHitCondBp tid file line ->
-    if line < 1 || line > maxBpLine
-      then return (RespError ("bad breakpoint line " ++ show line))
-      else do
-        s <- readMVar (gateSession g)
-        if tid `elem` map fst (sessThreads s)
-          then do
-            m <- readMVar (gateConds g)
-            case Map.lookup (file, line) m of
-              Nothing -> return (RespOk (JBool False))
-              Just expr -> pauseWhenValue g tid expr
-          else return (RespError ("unknown thread " ++ show tid))
+    if null file
+      then return (RespError "missing source")
+      else if line < 1 || line > maxBpLine
+        then return (RespError ("bad breakpoint line " ++ show line))
+        else do
+          s <- readMVar (gateSession g)
+          case lookup tid (sessThreads s) of
+            Nothing -> return (RespError ("unknown thread " ++ show tid))
+            Just live
+              | not (atSafePoint tid live) ->
+                  return (RespOk (JBool False))
+              | otherwise -> do
+                  m <- readMVar (gateConds g)
+                  case Map.lookup (file, line) m of
+                    Nothing -> return (RespOk (JBool False))
+                    Just expr -> pauseWhenValue g tid expr
   GPauseCond tid expr -> pauseWhenValue g tid expr
   -- | Slice 17 debug operations delegate to 'dispatch' on the live
   -- session, so engine and gate agree verbatim on every refusal.
@@ -254,6 +271,9 @@ runAction g act = case act of
 -- fences and unknown watches never pause.
 -- See Note [Conditional pause].
 pauseWhenValue :: Gate -> ThreadId -> String -> IO DapResponse
+pauseWhenValue _g _tid expr
+  | length expr > maxCondLen =
+      return (RespError "bad condition: condition too long")
 pauseWhenValue g tid expr = do
   s <- readMVar (gateSession g)
   case shadowWatch s tid expr of

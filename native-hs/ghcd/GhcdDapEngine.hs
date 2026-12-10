@@ -70,6 +70,9 @@ module GhcdDapEngine
   , DapRequest (..)
   , DapResponse (..)
   , stepSafePoint
+  , frameSafePoint
+  , atSafePoint
+  , hsXStackJson
   , BpCond (..)
   , dispatch
   , maxScopedFrame
@@ -491,6 +494,7 @@ data DapRequest
   = ReqSetBreakpoints String [Int]
   | ReqThreads
   | ReqStackTrace ThreadId
+  | ReqHsXStack ThreadId
   | ReqScopes ThreadId Int
   | ReqVariables Int
   | ReqEvaluate ThreadId String Bool
@@ -561,6 +565,70 @@ frameToJson i f = JObj
       Just t -> jstr t
       Nothing -> JNull)
   ]
+
+-- Note [HsXStack explicit frame inspection]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'ReqHsXStack' renders the explicit Haskell stack ('HsXStack', the
+-- Java-side @bridge/rt/HsXStack@ vocabulary) as data: every frame
+-- carries its 'frameToJson' fields plus a per-frame @safePoint@ flag
+-- ('frameSafePoint': an active frame whose line cursor lies inside
+-- its span), and the payload carries the depth plus a whole-stack
+-- @atSafePoint@ (non-empty and 'stepSafePoint' clean). Inspection is
+-- read-only and total: unknown threads refuse @unknown thread N@,
+-- an empty or corrupt stack renders depth 0 / unsafe flags instead
+-- of crashing, and no journal entry is pushed. Conditional hits
+-- ('ReqCheckCond', See Note [DAP pause and conditional breakpoints])
+-- pause only at a safe point: a value or hit-only gate evaluated on
+-- a catch, blocked, empty or corrupt stack reports @paused:false@
+-- with the session untouched, never a pause a stepper cannot honour.
+--
+-- See Note [HsXStack explicit frame inspection] at 'ReqHsXStack',
+-- 'frameSafePoint', 'hsXStackJson', 'dispatch' and 'DapRuntimeGate'.
+
+-- | Whether one frame sits at a safe point (active, cursor in span).
+-- See Note [HsXStack explicit frame inspection].
+frameSafePoint :: DapFrame -> Bool
+frameSafePoint fr =
+  frameKind fr == ActiveFrame
+  && frameLine fr >= 1
+  && frameLine fr <= frameEndLine fr
+
+-- | Explicit HsXStack rendering of one frame (total).
+-- See Note [HsXStack explicit frame inspection].
+hsXFrameToJson :: Int -> DapFrame -> Json
+hsXFrameToJson i f = JObj
+  [ ("id", jnum i)
+  , ("name", jstr (frameName f))
+  , ("kind", jstr (show (frameKind f)))
+  , ("provenance", jstr (frameProvenance f))
+  , ("line", jnum (frameLine f))
+  , ("endLine", jnum (frameEndLine f))
+  , ("safePoint", jbool (frameSafePoint f))
+  , ("callTarget", case frameCallTarget f of
+      Just t -> jstr t
+      Nothing -> JNull)
+  ]
+
+-- | Whole-stack safe point: non-empty and 'stepSafePoint' clean.
+-- See Note [HsXStack explicit frame inspection].
+atSafePoint :: ThreadId -> ModelFiber -> Bool
+atSafePoint tid f = case fiberFrames f of
+  [] -> False
+  _frs -> case stepSafePoint tid f of
+    Nothing -> True
+    Just _msg -> False
+
+-- | Explicit HsXStack payload for one thread ('Nothing' unknown).
+-- See Note [HsXStack explicit frame inspection].
+hsXStackJson :: Session -> ThreadId -> Maybe Json
+hsXStackJson s tid = case lookupThread s tid of
+  Nothing -> Nothing
+  Just f -> Just (JObj
+    [ ("thread", jnum tid)
+    , ("hsXStack", JArr (zipWith hsXFrameToJson [1 ..] (fiberFrames f)))
+    , ("depth", jnum (length (fiberFrames f)))
+    , ("atSafePoint", jbool (atSafePoint tid f))
+    ])
 
 -- | Peek-without-forcing renderer over a heap association list:
 -- unevaluated thunks render symbolically, blackholed thunks name their
@@ -1751,6 +1819,12 @@ dispatch s (ReqStackTrace tid) = case lookupThread s tid of
     , RespOk (JObj [ ("stackFrames", JArr (zipWith frameToJson [1 ..] (fiberFrames f)))
                    , ("totalFrames", jnum (length (fiberFrames f))) ]))
 
+-- | 'ReqHsXStack': explicit HsXStack frame inspection (read-only).
+-- See Note [HsXStack explicit frame inspection].
+dispatch s (ReqHsXStack tid) = case hsXStackJson s tid of
+  Nothing -> (s, RespError ("unknown thread " ++ show tid))
+  Just j -> (s, RespOk j)
+
 dispatch s (ReqScopes tid frameId) = case lookupThread s tid of
   Nothing -> (s, RespError ("unknown thread " ++ show tid))
   Just f
@@ -2018,11 +2092,15 @@ dispatch s (ReqClearCondBp file line)
 -- conservatively; no gate means no pause).
 -- See Note [DAP pause and conditional breakpoints].
 dispatch s (ReqCheckCond tid file line)
+  | null file = (s, RespError "missing source")
   | line < 1 || line > maxBpLine =
       (s, RespError ("bad breakpoint line " ++ show line))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
-      Just _live -> case Map.lookup (file, line) (sessConds s) of
+      Just live
+        | not (atSafePoint tid live) ->
+            (s, RespOk (JObj [("paused", jbool False)]))
+        | otherwise -> case Map.lookup (file, line) (sessConds s) of
         Nothing -> (s, RespOk (JObj [("paused", jbool False)]))
         Just cond -> case condExpr cond of
           Just expr -> case matchWatch s expr of
