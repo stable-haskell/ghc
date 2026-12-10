@@ -202,6 +202,23 @@ public final class TimeoutOps {
       this.sched = sched;
     }
 
+    /**
+     * True when a live entry (unfired, uncancelled, unconsumed) targets
+     * {@code f}: someone can still wake that fiber by {@code throwTo}, so
+     * an empty-read-set STM retry may park on it instead of aborting (T5866,
+     * see {@code StmTxn.parkRetry}).
+     */
+    boolean hasArmedFor(Fiber f) {
+      synchronized (RtsLock.LOCK) {
+        for (TimeoutEntry e : entries) {
+          if (e.target == f && !e.cancelled && !e.consumed && !e.fired) {
+            return true;
+          }
+        }
+        return false;
+      }
+    }
+
     /** Lock-free due probe for the scheduler ingress (mirrors TimerService). */
     public boolean hasDueFast() {
       long min = nextDeadlineNanos;

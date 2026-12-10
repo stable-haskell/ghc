@@ -373,10 +373,17 @@ public final class FdWaitOps {
       int rc, MemorySegment state, MemorySegment set, int fd, boolean write, boolean cLiteral) {
     if (rc > 0) {
       if (cLiteral) {
-        // inputReady.c: res > 0 means ready, revents content
-        // ignored (so Darwin POLLNVAL-in-revents reports ready,
-        // exactly like native fdReady).
-        return Probe.READY;
+        // Tri-state fdReady row (w274/hReady002): rc>0 alone is not
+        // readiness. /dev/null poll answers POLLHUP-only (Darwin
+        // POLLNVAL-only on some shapes) with no data and no error;
+        // claiming ready there makes hWaitForInput throw EOF from
+        // hLookAhead, where native-GHC-on-a-held-open-stdin answers
+        // False. Require a data/error bit: POLLIN|POLLERR (read) or
+        // POLLOUT|POLLHUP|POLLERR (write). Pipe EOF (POLLIN|POLLHUP)
+        // stays ready, as does every data-bearing shape.
+        short revents = set.get(ValueLayout.JAVA_SHORT, 6);
+        int readyMask = write ? (POLLOUT | POLLHUP | POLLERR) : (POLLIN | POLLERR);
+        return (revents & readyMask) != 0 ? Probe.READY : Probe.WAIT;
       }
       short revents = set.get(ValueLayout.JAVA_SHORT, 6);
       if ((revents & POLLNVAL) != 0) {
@@ -425,13 +432,15 @@ public final class FdWaitOps {
   }
 
   /**
-   * Synchronous {@code fdReady} leg (unsafe row): a line-for-line
-   * mirror of the POSIX branch of {@code inputReady.c} {@code
-   * fdReady}: single-fd {@code poll} loop, {@code res > 0} means
-   * ready (revents content ignored, exactly like C — so a Darwin
-   * {@code POLLNVAL}-in-revents also reports ready), {@code res <
-   * 0} with non-{@code EINTR} errno means failure with errno
-   * preserved, timeout means 0. {@code isSock} is ignored on
+   * Synchronous {@code fdReady} leg (unsafe row): single-fd
+   * {@code poll} loop over the POSIX branch of {@code inputReady.c}
+   * {@code fdReady}, with one w274 divergence: a {@code res > 0}
+   * hit carrying only {@code POLLHUP}/{@code POLLNVAL} and no data
+   * or error bit (the {@code /dev/null} shape) is not readiness
+   * (see {@link #classifyPoll}); pipe EOF ({@code POLLIN|POLLHUP})
+   * stays ready. {@code res < 0} with non-{@code EINTR} errno means
+   * failure with errno preserved, timeout means 0. {@code isSock}
+   * is ignored on
    * POSIX (the C code only consults it in the Windows branch).
    * {@code msecs} above {@code INT_MAX} runs in capped slices
    * with the C endTime/EINTR discipline ("guaranteed syscall
@@ -693,6 +702,7 @@ public final class FdWaitOps {
       }
       int rc;
       int errno;
+      short revents = 0;
       try (Arena arena = Arena.ofConfined()) {
         MemorySegment state = arena.allocate(Linker.Option.captureStateLayout());
         MemorySegment set = arena.allocate(POLLFD_BYTES);
@@ -703,6 +713,9 @@ public final class FdWaitOps {
           rc = (int) bound().poll().invokeExact(state, set, 1, timeout);
         } catch (Throwable t) {
           throw failedPoll(fd, t);
+        }
+        if (rc > 0) {
+          revents = set.get(ValueLayout.JAVA_SHORT, 6);
         }
         errno = state.get(ValueLayout.JAVA_INT, 0);
       } catch (IllegalStateException e) {
@@ -715,7 +728,22 @@ public final class FdWaitOps {
         return -1;
       }
       if (rc > 0) {
-        return 1;
+        // Unsafe tri-state row (w274/hReady002, mirrors classifyPoll):
+        // a HUP/NVAL-only hit (the /dev/null shape) is not readiness.
+        int readyMask = write != 0L ? (POLLOUT | POLLHUP | POLLERR) : (POLLIN | POLLERR);
+        if ((revents & readyMask) != 0) {
+          return 1;
+        }
+        if (!infinite && remainingMs <= 0L) {
+          return 0;
+        }
+        // Not ready yet: park briefly instead of spinning on an
+        // instantly-returning HUP-only poll until the deadline.
+        LockSupport.parkNanos(1_000_000L);
+        if (!infinite) {
+          remainingMs = remainingMillisCeil(endNanos, System.nanoTime());
+        }
+        continue;
       }
       if (rc == 0 && !infinite && remainingMs <= (long) Integer.MAX_VALUE) {
         return 0;
@@ -1458,9 +1486,13 @@ public final class FdWaitOps {
       }
       Waiter w = snap.get(i);
       if (w.collectTri) {
-        // inputReady.c: res > 0 means ready, revents
-        // content ignored (Darwin POLLNVAL included).
-        completeTri(w, 1, 0);
+        // Tri-state row (w274/hReady002): a HUP/NVAL-only hit is not
+        // readiness (see classifyPoll); due waiters still get their
+        // own zero-timeout observation in observeDueTriWaiters below.
+        int triMask = w.write ? (POLLOUT | POLLHUP | POLLERR) : (POLLIN | POLLERR);
+        if ((revents & triMask) != 0) {
+          completeTri(w, 1, 0);
+        }
         continue;
       }
       MessageFdComplete.Outcome out;

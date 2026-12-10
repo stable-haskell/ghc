@@ -159,16 +159,33 @@ public final class DirectoryAndProcessOps {
   public static int unlinkPath(String path) {
     Path p = checkedPath(path);
     if (p == null) {
+      // w274: publish errno like C unlink on the -1 path (EINVAL for
+      // empty/traversal), so throwErrnoIfMinus1 in base reads it.
+      DeviceErrno.set(DeviceErrno.EINVAL);
       return OP_FAILED;
     }
     try {
-      if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)
-          || !Files.exists(p, LinkOption.NOFOLLOW_LINKS)) {
+      if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) {
+        DeviceErrno.set(21); // EISDIR
+        return OP_FAILED;
+      }
+      if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS)) {
+        DeviceErrno.set(2); // ENOENT
         return OP_FAILED;
       }
       Files.delete(p);
       return 0;
+    } catch (java.nio.file.NoSuchFileException e) {
+      DeviceErrno.set(2);
+      return OP_FAILED;
+    } catch (java.nio.file.AccessDeniedException e) {
+      DeviceErrno.set(13); // EACCES
+      return OP_FAILED;
+    } catch (java.nio.file.DirectoryNotEmptyException e) {
+      DeviceErrno.set(39); // ENOTEMPTY
+      return OP_FAILED;
     } catch (IOException | RuntimeException e) {
+      DeviceErrno.set(DeviceErrno.EIO);
       return OP_FAILED;
     }
   }

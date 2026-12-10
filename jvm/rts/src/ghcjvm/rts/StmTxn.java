@@ -3675,8 +3675,30 @@ public final class StmTxn {
 
   private Outcome parkRetry(Fiber fiber) {
     if (readCount() == 0) {
-      // Boundary: empty-read-set retry — abort rather than park forever (M9).
       note("stm-retry");
+      Scheduler sched = fiber.scheduler;
+      if (sched != null && sched.timeoutQueue().hasArmedFor(fiber)) {
+        // T5866: `timeout n (evaluate x)` with x = atomically retry (empty
+        // read set) must park until the armed timeout throws into the
+        // fiber, exactly like native GHC's BlockedOnSTM park; the abort
+        // below would raise BlockedIndefinitelyOnSTM at once and beat the
+        // timeout. Park watch-less on a canonical-edge group: no TVar can
+        // ever wake it, only async delivery (clearBlockForAsync's STM leg)
+        // or deadlock census (blockedOn instanceof StmRetryGroup) can.
+        long token = NEXT_TOKEN.getAndIncrement();
+        WaitEdge e0 = new WaitEdge(
+            WaitEdge.Kind.STM_RETRY, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, null, fiber, token);
+        StmRetryGroup group = new StmRetryGroup(fiber, e0);
+        e0.resource = group;
+        synchronized (RtsLock.LOCK) {
+          fiber.blockedOn = group;
+          fiber.waitToken = e0;
+        }
+        return Outcome.RETRY;
+      }
+      // Boundary: empty-read-set retry with nobody to wake it — abort
+      // rather than park forever (M9; AtomicallyFrame raises
+      // blockedIndefinitelyOnSTM on this outcome).
       note("stm-abort");
       return Outcome.ABORTED;
     }
