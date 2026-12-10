@@ -173,13 +173,16 @@ public final class ArrayFamily implements PrimopFamilySpi {
   }
 
   /*
-   * Note [W191-03 Array bulk-copy audit]
-   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-   * Zero-length copies: HsArray.copyTo validates every range including
-   * n == 0 (end-exact offsets pass, negative and past-end offsets refuse
-   * with IndexOutOfBoundsException); no zero-length shortcut lives in the
-   * emitters below or in the RTS entry, so the checking lane observes the
-   * same refusal a one-element copy would. Overlap: copyMutableArray#,
+   * Note [W191-03 Array bulk-copy audit + w272-s4c empty-range parity]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Zero-length copies: an empty range is NOT out-of-bounds (upstream
+   * CheckBoundsOK, compiled -fcheck-prim-bounds, drives n == 0 at
+   * offsets in [-4, size+4] and expects no trap), so the copy emitter
+   * below branches over HsArray.copyTo when the length slot is zero and
+   * the RTS entry's fail-closed validation stays reachable exactly for
+   * n != 0 (negative lengths, positive overruns). HsArray.copyTo itself
+   * keeps validating every range for direct RTS callers (D-122/D-141).
+   * Overlap: copyMutableArray#,
    * copySmallMutableArray#, copyArray# and copySmallArray# all lower to
    * HsArray.copyTo (System.arraycopy memmove), so same-array regions copy
    * correctly in both directions, including a copyArray# whose frozen
@@ -246,6 +249,14 @@ public final class ArrayFamily implements PrimopFamilySpi {
     // See Note [W191-03 Array bulk-copy audit]: shared memmove body for
     // all four copy rows; each registration below keeps its own op name.
     Primops.Emitter copyMutable = (cb, a, r) -> {
+      // w272-s4c empty-range parity (see the W191-03 note above): n == 0
+      // touches no element, so skip the validating call entirely; any
+      // nonzero length (including negative) still traps via copyTo.
+      Label done = cb.newLabel();
+      cb.lload(a[4]);
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifeq(done);
       cb.aload(a[0]);
       cb.checkcast(CD_HS_ARRAY);
       cb.aload(a[2]);
@@ -254,6 +265,7 @@ public final class ArrayFamily implements PrimopFamilySpi {
       EmitterSupport.emitExactInt(cb, a[3]);
       EmitterSupport.emitExactInt(cb, a[4]);
       cb.invokevirtual(CD_HS_ARRAY, "copyTo", MT_COPY_TO);
+      cb.labelBinding(done);
     };
     // casArray#: arr, ix, old, new, State# → (# State#, Int#, a #)
     // XS-OD-4: the success check resolves published link holders on both

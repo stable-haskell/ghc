@@ -4,6 +4,7 @@ package ghcjvm.compiler;
 import static java.lang.constant.ConstantDescs.CD_long;
 import static java.lang.constant.ConstantDescs.CD_void;
 
+import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
@@ -301,13 +302,16 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   /*
-   * Note [W191-03 ByteArray bulk-copy audit]
-   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-   * Zero-length copies: ByteArrayOps.copy validates every range including
-   * n == 0 (D-122: end-exact offsets pass, negatives refuse via checkSize
-   * and past-end offsets refuse via ByteArray.checkCopyRange); no
-   * zero-length shortcut lives in the emitter below or in the entries, so
-   * the checking lane observes the same refusal a one-element copy would.
+   * Note [W191-03 ByteArray bulk-copy audit + w272-s4c empty-range parity]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Zero-length ranges: an empty range is NOT out-of-bounds (upstream
+   * CheckBoundsOK, compiled -fcheck-prim-bounds, drives n == 0 at
+   * offsets in [-4, size+4] for set/copy/compare and expects no trap),
+   * so the set/copy/compare emitters below branch over the RTS entries
+   * when the length slot is zero (compare then yields 0) and the RTS
+   * fail-closed validation stays reachable exactly for n != 0
+   * (negative lengths, positive overruns). ByteArrayOps itself keeps
+   * validating every range for direct RTS callers (D-122/D-141).
    * Overlap: copyByteArray#, copyMutableByteArray# and
    * copyMutableByteArrayNonOverlapping# share the one memmove entry
    * (ByteArray.copy over MemorySegment.copy, correct in both directions
@@ -386,6 +390,13 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
       out.put(e[0], baWrite(e[1]));
     }
     out.put("compareByteArrays#", checked("compareByteArrays#", 5, 1, (cb, a, r) -> {
+      // w272-s4c empty-range parity: n == 0 compares equal (0) at any offsets.
+      Label done = cb.newLabel();
+      Label empty = cb.newLabel();
+      cb.lload(a[4]);
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifeq(empty);
       cb.aload(a[0]);
       cb.checkcast(CD_BA);
       cb.lload(a[1]);
@@ -396,12 +407,23 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
 
       cb.invokestatic(CD_BA_OPS, "compare", MT_BAJBAJJ_J);
       cb.lstore(r[0]);
+      cb.goto_(done);
+      cb.labelBinding(empty);
+      cb.lconst_0();
+      cb.lstore(r[0]);
+      cb.labelBinding(done);
     }));
     // B3: the three copy rows name the same entry with the same descriptor,
     // so they share one emitter instance (overlap semantics stay in
     // ByteArrayOps.copy, owned by the RTS side).
     // See Note [W191-03 ByteArray bulk-copy audit].
     Primops.Emitter copy = checked("copy", 5, 0, (cb, a, r) -> {
+      // w272-s4c empty-range parity: n == 0 touches no byte; skip the call.
+      Label done = cb.newLabel();
+      cb.lload(a[4]);
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifeq(done);
       cb.aload(a[0]);
       cb.checkcast(CD_BA);
       cb.lload(a[1]);
@@ -411,11 +433,18 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
       cb.lload(a[4]);
 
       cb.invokestatic(CD_BA_OPS, "copy", MT_BAJBAJJ_V);
+      cb.labelBinding(done);
     });
     out.put("copyByteArray#", copy);
     out.put("copyMutableByteArray#", copy);
     out.put("copyMutableByteArrayNonOverlapping#", copy);
     out.put("setByteArray#", checked("setByteArray#", 4, 0, (cb, a, r) -> {
+      // w272-s4c empty-range parity: len == 0 writes no byte; skip the call.
+      Label done = cb.newLabel();
+      cb.lload(a[2]);
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifeq(done);
       cb.aload(a[0]);
       cb.checkcast(CD_BA);
       cb.lload(a[1]);
@@ -423,6 +452,7 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
       cb.lload(a[3]);
 
       cb.invokestatic(CD_BA_OPS, "set", MT_BAJJJ_V);
+      cb.labelBinding(done);
     }));
     return Map.copyOf(out);
   }
