@@ -32,8 +32,9 @@
 --   analysis of which functions flow into them; any parameter applied
 --   in function position counts as higher-order whatever its declared
 --   spelling says (See Note [Applied parameters are funcref in
---   WasmGC]); mutually recursive signatures that cannot be ordered
---   backwards are refused.
+--   WasmGC]); mutually recursive signature classes share one
+--   recursive group (See Note [Mutually recursive signatures in
+--   WasmGC]).
 -- * Functions: every top-level 'MClosure' reachable from the entry
 --   becomes one wasm function (top-level order, then synthetic lifted
 --   and thunk functions in first-encounter order). Tail calls (body,
@@ -242,8 +243,10 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- are ordinary single-result rows (See Note [Double-word bitcasts in
 -- WasmGC]). Other multi-result primops
 -- (@plusWord2#@, ...) stay refused; the dual-lane quotient\/remainder
--- pair (@quotRemInt#@, @quotRemWord#@) bypasses the table and lowers to
--- the guarded single-lane fragments ('cmpQuotRem'), while unboxed
+-- pair (@quotRemInt#@, @quotRemWord#@ and the sized
+-- @quotRemIntN#@\/@quotRemWordN#@ spellings) bypasses the table and
+-- lowers to the guarded single-lane fragments ('cmpQuotRem', See
+-- Note [Sized quotient\/remainder pairs in WasmGC]), while unboxed
 -- multi-results otherwise flow only through 'MUnboxedReturn'
 -- (See Note [Unboxed layouts in WasmGC]).
 --
@@ -595,7 +598,8 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- A zero divisor traps in the shared @i64.rem_s@ as for @quotInt#@
 -- (fail closed). @minBound \`divMod\` (-1)@ takes the guarded @-1@
 -- branch: quotient wraps to @minBound@, remainder @0@, no trap.
--- The sized @quotRemIntN#@\/@quotRemWordN#@ pairs stay refused.
+-- The sized truncating pairs have their own note (See Note [Sized
+-- quotient\/remainder pairs in WasmGC]).
 --
 -- Note [Signed sub-word integers in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -618,8 +622,10 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 --   zero-extended unsigned form that the @Word8#@ rows use.
 --
 -- No new opcode: verifiers, writer, heap lowering and the sim oracle
--- already cover the output. @quotRemIntN#@ (dual-lane) and the
--- sub-word array\/Addr# accessors stay refused.
+-- already cover the output. @quotRemIntN#@ rides the dual-lane pair
+-- path and re-narrows both lanes (See Note [Sized
+-- quotient\/remainder pairs in WasmGC]); the sub-word array\/Addr#
+-- accessors stay refused.
 --
 -- Note [Unsigned sub-word integers in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -633,8 +639,9 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 --   comparisons act on in-range zero-extended operands, so the
 --   unsigned @i64@ opcodes are exact without re-masking. Division by
 --   zero traps as it does for @quotWord#@.
--- * @quotRemWordN#@ (dual-lane) and sub-word array accessors stay
---   refused.
+-- * @quotRemWordN#@ rides the dual-lane pair path and masks both
+--   lanes back to the width (See Note [Sized quotient\/remainder
+--   pairs in WasmGC]); sub-word array accessors stay refused.
 --
 -- Note [Unboxed layouts in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1404,6 +1411,26 @@ quotS n d = guardDivS ([I_I64Const 0] ++ n ++ [I_I64Sub]) [I_I64DivS] n d
 
 remS :: [Instr] -> [Instr] -> [Instr]
 remS n d = guardDivS [I_I64Const 0] [I_I64RemS] n d
+
+-- | Sized quotient\/remainder spellings (See Note [Sized
+-- quotient\/remainder pairs in WasmGC]): @(signed, width)@ for
+-- @quotRemIntN#@ (@signed@) and @quotRemWordN#@ over the sub-word
+-- widths the sized rows cover.
+sizedQuotRem :: String -> Maybe (Bool, Integer)
+sizedQuotRem name = case name of
+  "quotRemInt8#" -> Just (True, 8)
+  "quotRemInt16#" -> Just (True, 16)
+  "quotRemInt32#" -> Just (True, 32)
+  "quotRemWord8#" -> Just (False, 8)
+  "quotRemWord16#" -> Just (False, 16)
+  "quotRemWord32#" -> Just (False, 32)
+  _ -> Nothing
+
+-- | Every dual-lane quotient\/remainder spelling 'cmpQuotRem'
+-- lowers: the two 64-bit names plus the sized rows.
+isQuotRemOp :: String -> Bool
+isQuotRemOp name =
+  name == "quotRemInt#" || name == "quotRemWord#" || isJust (sizedQuotRem name)
 
 -- | Carry\/overflow pair rows (See Note [Carry and overflow pairs in
 -- WasmGC]): the two lane fragments in GHC result-tuple order.
@@ -2955,7 +2982,7 @@ rawValueSorts te callee env expr = case expr of
               Right [RInt]
           -- See Note [Tier-3 primop families]: the dual-lane
           -- quotient\/remainder primops.
-          | name == "quotRemInt#" || name == "quotRemWord#" -> Right [RInt, RInt]
+          | isQuotRemOp name -> Right [RInt, RInt]
           -- See Note [Carry and overflow pairs in WasmGC].
           | isJust (carryPair name) -> Right [RInt, RInt]
           -- See Note [Tag conversions in WasmGC].
@@ -3303,7 +3330,14 @@ tailLanes te callee env expr = case expr of
 -- 'funResRaw' prefers them when the inferred result is exactly
 -- the blind @[RInt]@ and the tail head is one of the host's own
 -- binders. Every other shape keeps the inferred result, and code
--- generation still rechecks the body against the signature.
+-- generation still rechecks the body against the signature. The
+-- same seeding feeds the busy callee for any call to an own
+-- parameter, so a case arm mixing a heap base value with a
+-- parameter tail call (mutual recursion through a funcref
+-- parameter, lowered to @return_call_ref@) joins on the declared
+-- sort instead of refusing; code generation still rechecks every
+-- arm against the resolved signature, so a stale declaration can
+-- only refuse, never miscompile.
 -- See Note [Parameter-call results use declared reps].
 --
 -- | The call head at the tail of an expression, chasing lets,
@@ -3345,7 +3379,17 @@ computeResults te defs globOf = do
           Nothing -> return [RInt]
         False -> do
           env <- rawParamEnv te def
-          let busyCallee = callee (Set.insert key busy)
+          -- See Note [Parameter-call results use declared reps]: a
+          -- call to one of this function's own parameters seeds its
+          -- result from this function's declared reps, so a prim-case
+          -- arm that tail-calls the parameter joins the heap-sorted
+          -- base arm instead of disagreeing with the blind @[RInt]@.
+          let baseCallee = callee (Set.insert key busy)
+              busyCallee ident
+                | ident `elem` map binderIdent (fdBinders def)
+                , Just reps <- fdDeclared def =
+                    map (normalizeRaw te) <$> mapM parseRep reps
+                | otherwise = baseCallee ident
           lanes <- tailLanes te busyCallee env (fdBody def)
           case lanes of
             Just ls -> return ls
@@ -3742,8 +3786,8 @@ resolveSigs te defs rawParams results funOrder cons = do
       constMap = Map.fromListWith (++) [(node, [fun]) | (node, fun) <- csConsts cons]
       classes = Map.fromListWith (++) [(classOf node, [node]) | node <- Map.keys parent]
   skels <- mapM (classSkel classOf constMap) (Map.toList classes)
-  ordered <- topoClasses skels
-  (sigIdx, groups, sigTypes, canon) <- emitClasses ordered [] [] Map.empty Map.empty (recLen te)
+  ordered <- topoSccs skels
+  (sigIdx, groups, sigTypes, canon) <- emitSccs ordered [] [] Map.empty Map.empty (recLen te)
   (_sigIdx, groups2, sigTypes2, funTypes) <- emitFuns classOf groups sigIdx sigTypes canon
   -- See Note [Multi-result case arms in WasmGC]: register one
   -- @[] -> lanes@ block signature per distinct non-single result
@@ -3787,47 +3831,110 @@ resolveSigs te defs rawParams results funOrder cons = do
     skelParam classOf fun (idx, raw) = case raw of
       RRawFun -> Right (Left (classOf (fun, idx)))
       _ -> fmap Right (concreteSort te raw)
-    topoClasses skels = kahn [] skels
+    -- Note [Mutually recursive signatures in WasmGC]
+    -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    -- Signature classes form a dependency graph over the funcref
+    -- positions in their skeletons. Acyclic classes emit in the
+    -- historical dependency order (smallest ready root first, one
+    -- singleton group per class, deduplicated against earlier
+    -- signatures: byte-identical output). A strongly connected
+    -- component of two or more classes -- functions that pass each
+    -- other as arguments with distinct signatures, tail-calling
+    -- through the funcref parameters (@return_call_ref@) -- cannot
+    -- be ordered backwards, so its members are pre-assigned
+    -- consecutive type indices and emitted as one recursive group
+    -- in ascending root order; references between members resolve
+    -- through those provisional indices (See Note [Parameter-call
+    -- results use declared reps] for the matching result seed).
+    -- Components emit dependencies-first by the same smallest-ready
+    -- rule, so every external reference names an earlier index.
+    --
+    -- See Note [Mutually recursive signatures in WasmGC].
+    topoSccs skels = kahn [] (sccsOf skels)
       where
         depsOf (_, (params, _)) =
           [root | Left root <- params]
+        rootOf (root, _) = root
+        depMap = Map.fromList [(rootOf entry, depsOf entry) | entry <- skels]
+        reaches from to = go (Set.singleton from) [from]
+          where
+            go _ [] = False
+            go seen (x : xs)
+              | x == to = True
+              | otherwise =
+                  let news = [d | d <- Map.findWithDefault [] x depMap, Set.notMember d seen]
+                   in go (foldr Set.insert seen news) (news ++ xs)
+        sccsOf entries = foldr gather [] (map rootOf entries)
+          where
+            gather root acc
+              | any (\scc -> root `elem` map rootOf scc) acc = acc
+              | otherwise = sccOf root : acc
+            sccOf root =
+              [ entry
+              | entry@(other, _) <- entries
+              , reaches root other && reaches other root
+              ]
         kahn done [] = Right (reverse done)
         kahn done remaining =
-          let doneRoots = [root | (root, _) <- done]
-              ready =
-                [ entry
-                | entry@(root, _) <- remaining
-                , all (\dep -> dep == root || dep `elem` doneRoots) (depsOf entry)
-                ]
-           in case [root | (root, _) <- ready] of
+          let doneRoots = concatMap (map rootOf) done
+              readyOf scc =
+                all (\entry -> all (\dep -> dep `elem` doneRoots || dep `elem` map rootOf scc) (depsOf entry)) scc
+              ready = [scc | scc <- remaining, readyOf scc]
+           in case [rootOf first | (first : _) <- ready] of
                 [] -> refuse "mutually recursive signatures are unsupported"
-                -- Total non-empty minimum: 'minimum' is partial on '[]',
-                -- so the head/root spine is matched explicitly and the
-                -- tail is consumed by strict tail recursion,
-                -- byte-identical output.
                 (r : rs) ->
                   let pick = goMin r rs
-                   in case [entry | entry <- ready, entryRoot entry == pick] of
+                   in case [scc | scc@(first : _) <- ready, rootOf first == pick] of
                         [] -> refuse "internal: ready class vanished"
                         (chosen : _) ->
-                          let rest = [entry | entry <- remaining, entryRoot entry /= pick]
+                          let rest = [scc | scc <- remaining, not (sameScc scc chosen)]
                            in kahn (chosen : done) rest
           where
-            entryRoot (root, _) = root
+            sameScc a b = case (a, b) of
+              (x : _, y : _) -> rootOf x == rootOf y
+              _ -> False
             goMin acc [] = acc
             goMin acc (x : xs) =
               let acc' = min acc x in acc' `seq` goMin acc' xs
-    emitClasses [] sigIdx groups sigTypes canon _ = Right (sigIdx, groups, sigTypes, canon)
-    emitClasses ((root, (params, resultsOf)) : rest) sigIdx groups sigTypes canon next = do
+    emitSccs [] sigIdx groups sigTypes canon _ = Right (sigIdx, groups, sigTypes, canon)
+    emitSccs ([] : rest) sigIdx groups sigTypes canon next =
+      emitSccs rest sigIdx groups sigTypes canon next
+    -- Singleton components keep the historical emission exactly:
+    -- self-reference through the provisional index, deduplication
+    -- against earlier signatures, one subtype per group.
+    emitSccs ([(root, (params, resultsOf))] : rest) sigIdx groups sigTypes canon next = do
       let canonSelf = Map.insert root next canon
       valParams <- mapM (skelVal canonSelf) params
       let key = (valParams, resultsOf)
       case lookupSig sigIdx key of
-        Just found -> emitClasses rest sigIdx groups sigTypes (Map.insert root found canon) next
+        Just found -> emitSccs rest sigIdx groups sigTypes (Map.insert root found canon) next
         Nothing -> do
           let sigIdx2 = (key, next) : sigIdx
               groups2 = groups ++ [RecGroup [SubType True [] (CT_Func (FuncType valParams resultsOf))]]
-          emitClasses rest sigIdx2 groups2 (Map.insert next (FuncType valParams resultsOf) sigTypes) (Map.insert root next canon) (next + 1)
+          emitSccs rest sigIdx2 groups2 (Map.insert next (FuncType valParams resultsOf) sigTypes) (Map.insert root next canon) (next + 1)
+    -- Multi-class components emit as one recursive group at
+    -- consecutive provisional indices (See Note [Mutually recursive
+    -- signatures in WasmGC]).
+    emitSccs (entries@(_ : _ : _) : rest) sigIdx groups sigTypes canon next = do
+      let roots = map skelRoot entries
+          canonProv =
+            foldr (\(r, i) acc -> Map.insert r i acc) canon (zip roots [next ..])
+          emitEntry (root, (params, resultsOf)) = do
+            valParams <- mapM (skelVal canonProv) params
+            return (root, (valParams, resultsOf))
+      pairs <- mapM emitEntry entries
+      let keys = [(vp, ro) | (_, (vp, ro)) <- pairs]
+          subs =
+            [ SubType True [] (CT_Func (FuncType vp ro))
+            | (_, (vp, ro)) <- pairs
+            ]
+          sigIdx2 = zip keys [next ..] ++ sigIdx
+          sigTypes2 =
+            foldr (uncurry Map.insert) sigTypes (zip [next ..] [FuncType vp ro | (vp, ro) <- keys])
+          canon2 =
+            foldr (\(r, i) acc -> Map.insert r i acc) canonProv (zip roots [next ..])
+      emitSccs rest sigIdx2 (groups ++ [RecGroup subs]) sigTypes2 canon2 (next + fromIntegral (length entries))
+    skelRoot (root, _) = root
     skelVal canonSelf skel = case skel of
       Left root -> case Map.lookup root canonSelf of
         Just idx -> Right (VT_Ref (RefType False (HT_Var idx)))
@@ -5094,7 +5201,7 @@ cmpOp ctx env op args resReps mTycon isTail = case op of
       -- See Note [Tier-3 primop families]: the dual-lane
       -- quotient\/remainder primops lower to the guarded single-lane
       -- fragments, so they bypass the fixed-arity table.
-      | name == "quotRemInt#" || name == "quotRemWord#" -> cmpQuotRem ctx env name args isTail
+      | isQuotRemOp name -> cmpQuotRem ctx env name args isTail
       -- See Note [Carry and overflow pairs in WasmGC].
       | Just pair <- carryPair name -> cmpCarryPair ctx env pair args isTail
       -- See Note [Tag conversions in WasmGC]: the tag-conversion
@@ -5136,6 +5243,20 @@ cmpOp ctx env op args resReps mTycon isTail = case op of
 -- single-lane fragments ('quotS'\/'remS', unsigned 'div'\/'rem').
 -- Operand fragments re-evaluate once per lane: int-lane argument code
 -- is pure, so the duplication cannot change the value.
+--
+-- Note [Sized quotient\/remainder pairs in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The sized spellings @quotRemInt8\/16\/32#@ and
+-- @quotRemWord8\/16\/32#@ ('sizedQuotRem') ride the same dual-lane
+-- path: signed lanes reuse the guarded 'quotS'\/'remS' fragments and
+-- re-narrow both lanes with 'narrowS' (so @minBound \`quot\` (-1)@
+-- wraps back to @minBound@ at the width, as GHC does), unsigned
+-- lanes reuse the unsigned division fragments and mask both lanes
+-- back to the width (See Note [Signed sub-word integers in WasmGC],
+-- See Note [Unsigned sub-word integers in WasmGC]). A zero divisor
+-- traps in the shared division lane, exactly like the 64-bit pair.
+--
+-- See Note [Sized quotient\/remainder pairs in WasmGC].
 cmpQuotRem :: Ctx -> Env -> String -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
 cmpQuotRem ctx env name args isTail = do
   (num, den) <- case args of
@@ -5144,9 +5265,19 @@ cmpQuotRem ctx env name args isTail = do
   nCode <- cmpPrimLane ctx env LaneI64 num
   dCode <- cmpPrimLane ctx env LaneI64 den
   _ <- checkTail (cxTe ctx) env [VT_I64, VT_I64] isTail
-  let (quotFrag, remFrag) = case name of
-        "quotRemWord#" -> (binI64 I_I64DivU, binI64 I_I64RemU)
-        _ -> (quotS, remS)
+  -- See Note [Sized quotient\/remainder pairs in WasmGC]: the
+  -- dispatch gate ('isQuotRemOp') admits only these names.
+  let (quotFrag, remFrag) = case sizedQuotRem name of
+        Just (True, w) ->
+          (\na nb -> narrowS w (quotS na nb), \na nb -> narrowS w (remS na nb))
+        Just (False, w) ->
+          ( \na nb -> narrowMask (2 ^ w - 1) (binI64 I_I64DivU na nb)
+          , \na nb -> narrowMask (2 ^ w - 1) (binI64 I_I64RemU na nb)
+          )
+        Nothing ->
+          if name == "quotRemWord#"
+            then (binI64 I_I64DivU, binI64 I_I64RemU)
+            else (quotS, remS)
   return (quotFrag nCode dCode ++ remFrag nCode dCode, [VT_I64, VT_I64])
 
 -- | Dual-lane carry\/overflow primop (See Note [Carry and overflow
@@ -11902,7 +12033,7 @@ valSortsResolved te idxToRaw callee env expr = case expr of
             Right [VT_I64]
         -- See Note [Tier-3 primop families]: the dual-lane
         -- quotient\/remainder primops.
-        | name == "quotRemInt#" || name == "quotRemWord#" -> Right [VT_I64, VT_I64]
+        | isQuotRemOp name -> Right [VT_I64, VT_I64]
         -- See Note [Carry and overflow pairs in WasmGC].
         | isJust (carryPair name) -> Right [VT_I64, VT_I64]
         -- See Note [Tag conversions in WasmGC].
