@@ -26,6 +26,11 @@ module PkgCasWriter
   , CasDagSpec (..)
   , CasDagPlan (..)
   , planCasDag
+  , casFourTargets
+  , validCasTarget
+  , casBundleKey
+  , storeCasBundle
+  , loadCasBundle
   ) where
 
 import Control.Exception (IOException, try)
@@ -1674,5 +1679,205 @@ loadCasModuleTarget dir fp target unitId source depKeys
         Right cl -> case checkBmstgMagic (clBmstg cl) of
           Left err -> Left ("cas-refuse: " ++ pceReason err)
           Right () -> Right cl)
+
+-- Note [Cas Four-Target Bundle Epoch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'storeCasModuleTarget' binds one module to one target string. A
+-- multi-target compile, however, emits a closed set of artifacts
+-- (one per backend) from the same merged modules, and the epoch
+-- must bind the whole set: 'casBundleKey' commits to the
+-- INV-COMP-008 fingerprint triple, the CAS-schema tag\/version, the
+-- unit id, the exact source bytes, the sorted dependency keys, and
+-- the canonical four-target list (@jvm@, @llvm@, @clr@, @wasmgc@).
+-- Artifact bytes are deliberately absent from the key (a loader
+-- must derive it before reading any artifact); each artifact's
+-- SHA-256 instead lives in the @.bundle.meta@ commit marker and is
+-- re-verified on load. Any drift -- new compiler\/RTS\/codegen
+-- epoch, schema revision, edited module, stale dependency, or a
+-- target set other than exactly the four -- derives a different
+-- (missing) key, so the bundle invalidates instead of serving.
+casFourTargets :: [String]
+casFourTargets = ["jvm", "llvm", "clr", "wasmgc"]
+
+-- | Whether @t@ names one of the four bundle targets.
+validCasTarget :: String -> Bool
+validCasTarget t = t `elem` casFourTargets
+
+-- | Canonicalise a bundle: exactly the four targets, each once,
+-- in canonical order. Anything else (subset, superset, duplicate,
+-- unknown spelling) is refused fail-closed.
+canonicalBundle :: [(String, B.ByteString)] -> Either String [(String, B.ByteString)]
+canonicalBundle arts
+  | map fst sorted == casFourTargets = Right sorted
+  | otherwise =
+      Left
+        ( "cas-refuse: bundle targets must be exactly "
+            ++ intercalate "," casFourTargets
+            ++ " (got "
+            ++ intercalate "," (map fst arts)
+            ++ ")"
+        )
+  where
+    -- Canonical order is 'casFourTargets' order, not alphabetical:
+    -- sort by each target's position in that list (unknown last,
+    -- where the equality check above refuses it).
+    sorted = sortBy (comparing (targetPos . fst)) arts
+    targetPos t = fromMaybe (maxBound :: Int) (lookup t (zip casFourTargets [0 ..]))
+
+-- | The 32-byte fingerprint gate shared by bundle keys and loads.
+needFingerprint32 :: CasFingerprint -> Either String ()
+needFingerprint32 fp
+  | B.length (cfCompiler fp) == 32
+      && B.length (cfRts fp) == 32
+      && B.length (cfCodegen fp) == 32 =
+      Right ()
+  | otherwise = Left "cas-refuse: fingerprint components must be 32 bytes"
+
+-- | Bundle epoch key: fingerprint + CAS schema + unit + exact
+-- source + sorted dependency keys + canonical four-target set.
+-- Derivable before any artifact is read, hence load-side usable.
+casBundleKey
+  :: CasFingerprint -> String -> B.ByteString -> [B.ByteString]
+  -> [(String, B.ByteString)] -> Either String B.ByteString
+casBundleKey fp unitId source depKeys arts = do
+  sorted <- canonicalBundle arts
+  needFingerprint32 fp
+  pure
+    ( sha256
+        ( B.concat
+            [ utf8Encode "pkg-cas-bundle/1"
+            , casFingerprintBytes fp
+            , pkgCasSchemaTag
+            , BL.toStrict (BB.toLazyByteString (putU32le pkgCasSchemaVersion))
+            , lenPrefixed (utf8Encode unitId)
+            , lenPrefixed source
+            , B.concat (map lenPrefixed (sortBy compare depKeys))
+            , B.concat [lenPrefixed (utf8Encode t) | (t, _) <- sorted]
+            ]
+        )
+    )
+
+-- | The bundle entry paths: one artifact file per target plus the
+-- @.bundle.meta@ commit marker, all under the bundle hex key.
+bundleEntryPaths :: FilePath -> B.ByteString -> String -> (FilePath, FilePath)
+bundleEntryPaths dir key target =
+  let base = dir </> casKeyHex key
+   in (base ++ "." ++ target ++ ".art", base ++ ".bundle.meta")
+
+-- | @.bundle.meta@ rendering: fingerprint, unit, per-target digests.
+renderBundleMeta :: CasFingerprint -> String -> [(String, B.ByteString)] -> String
+renderBundleMeta fp unitId sorted = unlines
+  ( [ "compiler " ++ toHexLower (cfCompiler fp)
+    , "rts " ++ toHexLower (cfRts fp)
+    , "codegen " ++ toHexLower (cfCodegen fp)
+    , "unit " ++ unitId
+    ]
+      ++ [ "target " ++ t ++ " " ++ toHexLower (sha256 bytes) | (t, bytes) <- sorted ]
+  )
+
+-- | The meta digest pinned for one bundle target, if present.
+bundleTargetDigest :: String -> String -> Maybe String
+bundleTargetDigest target content = go (lines content)
+  where
+    go [] = Nothing
+    go (line : rest) = case break (== ' ') line of
+      ("target", ' ' : after)
+        | (t, ' ' : v) <- break (== ' ') after
+        , t == target ->
+            Just v
+      _ -> go rest
+
+-- | Write the four artifacts plus commit marker under the bundle
+-- key (atomic renames; an existing differing artifact under the
+-- same key is refused, never overwritten). Returns the hex key.
+storeCasBundle
+  :: FilePath -> CasFingerprint -> String -> B.ByteString -> [B.ByteString]
+  -> [(String, B.ByteString)] -> IO (Either String String)
+storeCasBundle dir fp unitId source depKeys arts =
+  case canonicalBundle arts of
+    Left err -> pure (Left err)
+    Right sorted -> case casBundleKey fp unitId source depKeys sorted of
+      Left err -> pure (Left err)
+      Right key -> do
+        createDirectoryIfMissing True dir
+        wrote <- writeBundleArts key sorted
+        case wrote of
+          Left err -> pure (Left err)
+          Right () -> do
+            let (_, metaPath) = bundleEntryPaths dir key "jvm"
+                meta = utf8Encode (renderBundleMeta fp unitId sorted)
+            w <- writeAtomic metaPath meta
+            pure
+              ( case w of
+                  Left err -> Left (pceReason err)
+                  Right () -> Right (casKeyHex key)
+              )
+  where
+    writeBundleArts _ [] = pure (Right ())
+    writeBundleArts key ((t, bytes) : rest) = do
+      let (artPath, _) = bundleEntryPaths dir key t
+      have <- doesFileExist artPath
+      if have
+        then do
+          old <- readEntryFile "artifact" artPath
+          case old of
+            Left msg -> pure (Left msg)
+            Right oldBytes
+              | oldBytes /= bytes ->
+                  pure (Left ("cas-refuse: bundle artifact exists with different bytes: " ++ t))
+              | otherwise -> writeBundleArts key rest
+        else do
+          w <- writeAtomic artPath bytes
+          case w of
+            Left err -> pure (Left (pceReason err))
+            Right () -> writeBundleArts key rest
+
+-- | Load and verify one four-target bundle under the current
+-- fingerprint: the key is recomputed from fingerprint, schema,
+-- unit, exact source, dependency keys, and the canonical target
+-- set, so any epoch\/source drift is a @cas-miss@; a present but
+-- unverifiable bundle (meta fingerprint\/unit\/digest mismatch,
+-- missing or flipped artifact) is @cas-refuse@, fail-closed.
+-- Returns the four artifacts in canonical target order.
+loadCasBundle
+  :: FilePath -> CasFingerprint -> String -> B.ByteString -> [B.ByteString]
+  -> IO (Either String [(String, B.ByteString)])
+loadCasBundle dir fp unitId source depKeys =
+  case casBundleKey fp unitId source depKeys [(t, B.empty) | t <- casFourTargets] of
+    Left err -> pure (Left err)
+    Right key -> do
+      let (_, metaPath) = bundleEntryPaths dir key "jvm"
+      haveDir <- doesDirectoryExist dir
+      haveMeta <- doesFileExist metaPath
+      if not haveDir || not haveMeta
+        then pure (Left ("cas-miss: " ++ casKeyHex key ++ " (" ++ unitId ++ ")"))
+        else do
+          metaRes <- readEntryFile "bundle-meta" metaPath
+          case metaRes of
+            Left msg -> pure (Left msg)
+            Right metaRaw -> case utf8Decode metaRaw of
+              Left _ -> pure (Left "cas-refuse: bundle meta is not UTF-8")
+              Right metaText -> checkBundleMeta key metaText
+  where
+    checkBundleMeta key metaText
+      | metaField "compiler" metaText /= Just (toHexLower (cfCompiler fp))
+          || metaField "rts" metaText /= Just (toHexLower (cfRts fp))
+          || metaField "codegen" metaText /= Just (toHexLower (cfCodegen fp))
+          || metaField "unit" metaText /= Just unitId =
+          pure (Left "cas-refuse: bundle meta fingerprint mismatch")
+      | otherwise = readBundleArts key metaText [] casFourTargets
+    readBundleArts _ _ acc [] = pure (Right (reverse acc))
+    readBundleArts key metaText acc (t : rest) =
+      case bundleTargetDigest t metaText of
+        Nothing -> pure (Left ("cas-refuse: bundle meta lacks target " ++ t))
+        Just want -> do
+          let (artPath, _) = bundleEntryPaths dir key t
+          res <- readEntryFile "artifact" artPath
+          case res of
+            Left msg -> pure (Left msg)
+            Right bytes
+              | toHexLower (sha256 bytes) /= want ->
+                  pure (Left ("cas-refuse: bundle artifact digest mismatch: " ++ t))
+              | otherwise -> readBundleArts key metaText ((t, bytes) : acc) rest
 
 

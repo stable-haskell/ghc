@@ -67,6 +67,10 @@ module StgMultiTargetPipeline
   , DagModuleReport (..)
   , DagCompileReport (..)
   , compileModulesToTargetsDagCached
+  , fourCasTargets
+  , epochBundleKey
+  , storeFourBundle
+  , loadFourBundle
   , verifyArtifactMagic
   , mergeMstgModules
   , normalizeAltOrder
@@ -91,7 +95,8 @@ import MachOWriter (emitMachOWithGot)
 import MstgAst
 import MstgCodec (freezeBinary, thawBinary)
 import MstgLint (LintError (..), lintModule)
-import PkgCasWriter (CasDagPlan (..), CasFingerprint, casKeyHex, casTargetKey)
+import PkgCasHash (sha256)
+import PkgCasWriter (CasDagPlan (..), CasFingerprint, casBundleKey, casFourTargets, casKeyHex, casTargetKey, loadCasBundle, storeCasBundle)
 import UnifiedMstgPhasePipe (CasDagModulePlan (..), casDagPlanModules)
 import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
 import LlvmBitcodeWriter (encodeModule)
@@ -1156,6 +1161,104 @@ epochCacheKey fp target opts mm =
     unitId = mstgUnit mm ++ "/" ++ mstgName mm ++ "@" ++ poEntry opts
       ++ if poOptMstg opts then "/opt" else "/noopt"
       ++ if poLint opts then "/lint" else "/nolint"
+
+-- ---------------------------------------------------------------------------
+-- Four-target .pkg-cas bundle (INV-COMP-008, on-disk)
+-- ---------------------------------------------------------------------------
+
+-- | The four bundle targets and their @.pkg-cas@ bundle spellings:
+-- @jvm@, @llvm@, @clr@ and @wasmgc@. Native/object-format targets
+-- (Mach-O\/ELF\/PE) are not bundle members and are refused by the
+-- bundle store\/load wrappers below.
+fourCasTargets :: [(MultiTarget, String)]
+fourCasTargets =
+  [ (TargetJvmJar, "jvm")
+  , (TargetLlvmBc, "llvm")
+  , (TargetCilDll, "clr")
+  , (TargetWasmGc, "wasmgc")
+  ]
+
+-- | The bundle-key inputs derived from the pipeline opts and the
+-- input modules: the entry-shaped unit id, the concatenated frozen
+-- module bytes, and one SHA-256 dependency key per input module.
+-- Touching any input module changes both the source and its
+-- dependency key, so the whole bundle invalidates.
+bundleInputs :: PipelineOpts -> [MstgModule] -> (String, BS.ByteString, [BS.ByteString])
+bundleInputs opts mms =
+  ( unitId
+  , BS.concat (map freezeBinary mms)
+  , map (sha256 . freezeBinary) mms
+  )
+  where
+    unitId = mstgUnitOf ++ "/" ++ poEntry opts
+    mstgUnitOf = case mms of
+      (first : _) -> mstgUnit first ++ "/" ++ mstgName first
+      [] -> "no-modules"
+
+-- | INV-COMP-008 bundle epoch key (hex) over fingerprint, CAS
+-- schema, entry unit, every input module's exact bytes, their
+-- dependency keys, and the canonical four-target set. A stale
+-- epoch, an edited module, or a different entry derives a
+-- different key: the bundle misses instead of serving stale bytes.
+epochBundleKey :: CasFingerprint -> PipelineOpts -> [MstgModule] -> Either String String
+epochBundleKey fp opts mms = case mms of
+  [] -> Left "bundle: no input modules"
+  _ -> case casBundleKey fp unitId source depKeys [(t, BS.empty) | t <- casFourTargets] of
+    Left err -> Left err
+    Right key -> Right (casKeyHex key)
+  where
+    (unitId, source, depKeys) = bundleInputs opts mms
+
+-- | Store the four artifacts of a multi-target compile as one
+-- epoch-bound bundle. The artifact set must be exactly the four
+-- bundle targets; any other target (or a missing\/duplicate one)
+-- is refused before any file is written.
+storeFourBundle
+  :: FilePath -> CasFingerprint -> PipelineOpts -> [MstgModule] -> [TargetArtifact]
+  -> IO (Either String String)
+storeFourBundle dir fp opts mms arts = case mms of
+  [] -> pure (Left "bundle: no input modules")
+  _ -> case bundleArtsOf arts of
+    Left err -> pure (Left err)
+    Right named -> storeCasBundle dir fp unitId source depKeys named
+  where
+    (unitId, source, depKeys) = bundleInputs opts mms
+    bundleArtsOf [] = Right []
+    bundleArtsOf (a : rest) = case lookup (taTarget a) fourCasTargets of
+      Nothing ->
+        pure_err ("bundle: target not in jvm|llvm|clr|wasmgc: " ++ targetName (taTarget a))
+      Just name -> case bundleArtsOf rest of
+        Left err -> Left err
+        Right named -> Right ((name, taBytes a) : named)
+    pure_err = Left
+
+-- | Load a four-target bundle under the current fingerprint and
+-- re-verify every artifact's magic for its target, so a bundle
+-- whose bytes were swapped across targets fails closed even when
+-- the meta digests were recomputed. Returns artifacts in
+-- canonical @jvm@, @llvm@, @clr@, @wasmgc@ order.
+loadFourBundle
+  :: FilePath -> CasFingerprint -> PipelineOpts -> [MstgModule]
+  -> IO (Either String [(MultiTarget, BS.ByteString)])
+loadFourBundle dir fp opts mms = case mms of
+  [] -> pure (Left "bundle: no input modules")
+  _ -> do
+    loaded <- loadCasBundle dir fp unitId source depKeys
+    pure (case loaded of
+      Left err -> Left err
+      Right named -> case withTargets named of
+        Left err -> Left err
+        Right pairs -> case mapM (\(t, b) -> verifyArtifactMagic t b >> Right (t, b)) pairs of
+          Left err -> Left err
+          Right checked -> Right checked)
+  where
+    (unitId, source, depKeys) = bundleInputs opts mms
+    withTargets [] = Right []
+    withTargets ((name, bytes) : rest) = case lookup name (map (\(t, n) -> (n, t)) fourCasTargets) of
+      Nothing -> Left ("bundle: unknown bundle target " ++ name)
+      Just t -> case withTargets rest of
+        Left err -> Left err
+        Right pairs -> Right ((t, bytes) : pairs)
 
 -- | Fail closed unless @bytes@ carry the magic of @target@'s family:
 -- a cache hit serving another target's bytes is refused, never

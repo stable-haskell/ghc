@@ -43,6 +43,8 @@ module PkgCasReader
   , checkProjection
   , packEpochRoot
   , checkPackTarget
+  , checkPackTargetAmong
+  , packBundleEpochRoot
   , checkBmstgMagic
   , verifyPackBmstg
   , checkCasMetaDag
@@ -1672,6 +1674,43 @@ checkPackTarget expected pack
   | otherwise =
       Left (pkgCasCorrupt "target" 0x6C 4
         ("target mismatch: want " ++ show expected ++ " got " ++ show (packTarget pack)))
+
+-- | Fail closed unless the pack's header target tuple is among
+-- @expected@: the set form of 'checkPackTarget' for a multi-target
+-- bundle, where a pack may legitimately carry any one of the
+-- bundle's targets but never a target outside the set. An empty
+-- expected set refuses every pack.
+checkPackTargetAmong
+  :: [(Word8, Word8, Word8, Word8)] -> Pack -> Either PkgCasError ()
+checkPackTargetAmong expected pack
+  | packTarget pack `elem` expected = Right ()
+  | otherwise =
+      Left (pkgCasCorrupt "target" 0x6C 4
+        ("target not among expected set: got " ++ show (packTarget pack)))
+
+-- | Combined epoch root over a pack bundle: @sha256@ over the
+-- @(target-tuple, epoch-root)@ pairs of every pack, sorted by
+-- target tuple so the root is independent of bundle order. Binds
+-- every pack's Section 5 code epoch (via 'packEpochRoot') and its
+-- header target into one digest: substituting a pack from another
+-- toolchain epoch or another target changes the root even when
+-- each pack verifies alone. The empty bundle is refused.
+packBundleEpochRoot :: [Pack] -> IO (Either PkgCasError B.ByteString)
+packBundleEpochRoot [] =
+  return (Left (pkgCasCorrupt "target" 0 0 "empty pack bundle (epoch root refused)"))
+packBundleEpochRoot packs = do
+  roots <- mapM packRootOf packs
+  case sequence roots of
+    Left err -> return (Left err)
+    Right pairs ->
+      return
+        (Right (sha256 (B.concat [B.pack [a, b, c, d] <> root | ((a, b, c, d), root) <- sortBy (comparing fst) pairs])))
+  where
+    packRootOf pack = do
+      rootE <- packEpochRoot pack
+      return (case rootE of
+        Left err -> Left err
+        Right root -> Right (packTarget pack, root))
 
 -- | Fail closed unless @bytes@ carry the canonical @.bmstg@ magic and
 -- version (@BMSTG\\x03\\x00\\x00@): a truncated (shorter than the magic),
