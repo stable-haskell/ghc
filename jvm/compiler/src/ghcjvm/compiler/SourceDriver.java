@@ -1503,6 +1503,17 @@ public final class SourceDriver {
       if (resolvedSources.get(k) == null) {
         return usageError("need one existing .hs file, got: " + sourceArgs.get(k));
       }
+      // W273: an existing `.c` operand is a C companion target (the
+      // ffi/should_fail UnsafeReenter shape: `ghc UnsafeReenter.hs
+      // UnsafeReenterC.c -o UnsafeReenter`), never a second Haskell
+      // source. It rides typed-order with the redundant spellings so
+      // the frontend owns its target diagnostic instead of this
+      // driver's usage banner. A missing `.c` stays the usage error
+      // above (fail closed, no invented GHC wording).
+      if (sourceArgs.get(k).endsWith(".c")) {
+        extraSourceSpellings.add(sourceArgs.get(k));
+        continue;
+      }
       if (!resolvedSources.get(k).equals(entryPath)) {
         if (fileMode || !resolvedSources.get(k).toString().endsWith(".hs")) {
           return usageError("only one source file is supported, got: " + sourceArgs.get(k));
@@ -1601,7 +1612,8 @@ public final class SourceDriver {
           + "  forwards the frontend's exact\n"
           + "  stdout/stderr verbatim. A second positional spelling resolving\n"
           + "  to the same file rides along so GHC reports the duplicate;\n"
-          + "  distinct files stay a usage error.\n"
+          + "  distinct files stay a usage error. An existing `.c` companion\n"
+          + "  operand rides along as a frontend target, never a usage error.\n"
           + "  GHC-namespaced flags (-d, -f, -W, -X single tokens), boolean\n"
           + "  -w/-cpp/-haddock/-no-hs-main/-static/-hide-all-packages/\n"
           + "  -prof/-px/-single-threaded/-keep-o-files/-no-keep-o-files,\n"
