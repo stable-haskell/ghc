@@ -1682,6 +1682,15 @@ public final class SourceDriver {
             extraFrontendArgs.add(arg);
             break;
           }
+          if (arg.startsWith("-#include")) {
+            // W277-s4b: bare -#include rides via FRONTEND_BOOL_FLAGS;
+            // the joined Prefix spelling (-#include<file>) is equally
+            // stock GHC (deprecated no-op warning, rc 0 verified), so
+            // it rides whole for the frontend's own wording instead
+            // of this driver's unrecognised-flag banner.
+            extraFrontendArgs.add(arg);
+            break;
+          }
           if (arg.equals("-px")) {
             // -px arms CCS-annotated exception traces (the
             // compile-time half of +RTS -xc): it rides verbatim to
@@ -1712,6 +1721,17 @@ public final class SourceDriver {
             // =-joined flag is GHC's missing-argument refusal naming
             // the whole token, `=` included.
             if (arg.indexOf('=') == arg.length() - 1) {
+              // W277-s4b: -hpcdir/-F are not HasArg flags in stock GHC
+              // 9.14 (verified: `-hpcdir=` and `-F=` banner
+              // unrecognised, `-hpcdir<dir>`/`-F<prog>` joined forms
+              // likewise, while -stubdir accepts both joined and =-joined
+              // spellings). Their empty-eq forms never consume the
+              // next token; banner them like every other
+              // unrecognised spelling instead of eating a source.
+              String eqPrefix = arg.substring(0, arg.indexOf('='));
+              if (eqPrefix.equals("-hpcdir") || eqPrefix.equals("-F")) {
+                return unknownFlagError(arg);
+              }
               if (i + 1 >= argv.length) {
                 return missingArgumentError(arg);
               }
@@ -1733,6 +1753,29 @@ public final class SourceDriver {
           if (prefixFlag != null) {
             extraFrontendArgs.add(prefixFlag);
             extraFrontendArgs.add(arg.substring(prefixFlag.length()));
+            break;
+          }
+          // W277-s4b: joined Prefix spellings stock GHC accepts for
+          // the foreign-stub/hsc2hs lane (`-stubdir<dir>` writing
+          // <M>_stub.h, `-pgmF<hsc2hs>` naming the Haskell
+          // preprocessor; both verified against stock ghc 9.14).
+          // Split into the separate flag/value pair like the package
+          // Prefix lane above, before the -p gate misreads -pgmF...
+          // as a profiling option: the split pair also feeds the
+          // blocked-stubdir precheck and the profiling hook's
+          // value-flag skip exactly like the separate spelling.
+          // (-hpcdir/-F joined forms stay unrecognised: stock GHC
+          // rejects them, verified.)
+          if (arg.startsWith("-stubdir") && arg.length() > 8
+              && arg.charAt(8) != '=') {
+            extraFrontendArgs.add("-stubdir");
+            extraFrontendArgs.add(arg.substring(8));
+            break;
+          }
+          if (arg.startsWith("-pgmF") && arg.length() > 5
+              && arg.charAt(5) != '=') {
+            extraFrontendArgs.add("-pgmF");
+            extraFrontendArgs.add(arg.substring(5));
             break;
           }
           if ((arg.startsWith("-D") && arg.length() > 2)
