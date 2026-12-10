@@ -1197,17 +1197,17 @@ public final class Admission {
    * ({@code (word32, addr, void#) -> [addr]}, lowercase hex), {@code
    * _hs_bytestring_long_long_uint_dec} and {@code
    * _hs_bytestring_long_long_uint_hex} ({@code (word64, addr, void#) ->
-   * [addr]}), and {@code _hs_bytestring_long_long_int_dec_padded18}
-   * ({@code (int64, addr, void#) -> []}, zero-padded to width 18),
-   * observed in the pinned {@code bytestring-0.12.2.0}
-   * {@code Data.ByteString.Internal.Type} interface
-   * ({@code c_int_dec} and twins; value lane first, buffer second).
-   * Lowers to inline {@code java.lang.Long} decimal/hex conversion plus
-   * {@code Addr.writeInt8Off} buffer writes in Codegen (no RTS helper
-   * exists; {@code ByteStringOps} is package-private and not
-   * Loader-allowlisted). Every other label, conv, safety, target,
-   * function flag, arity, or rep stays refused (in particular the
-   * unlisted {@code _hs_bytestring_int_dec_padded9} twin).
+   * [addr]}), {@code _hs_bytestring_int_dec_padded9} ({@code (int32,
+   * addr, void#) -> []}, zero-padded to width 9, W276), and {@code
+   * _hs_bytestring_long_long_int_dec_padded18} ({@code (int64, addr,
+   * void#) -> []}, zero-padded to width 18), observed in the pinned
+   * {@code bytestring-0.12.2.0} {@code Data.ByteString.Internal.Type}
+   * interface ({@code c_int_dec} and twins; value lane first, buffer
+   * second). Lowers to inline {@code java.lang.Long} decimal/hex
+   * conversion plus {@code Addr.writeInt8Off} buffer writes in Codegen
+   * (no RTS helper exists; {@code ByteStringOps} is package-private and
+   * not Loader-allowlisted). Every other label, conv, safety, target,
+   * function flag, arity, or rep stays refused.
    */
   static final String ASCII_INT_DEC_LABEL = "_hs_bytestring_int_dec";
   static final String ASCII_LL_INT_DEC_LABEL = "_hs_bytestring_long_long_int_dec";
@@ -1217,10 +1217,46 @@ public final class Admission {
   static final String ASCII_LL_UINT_HEX_LABEL = "_hs_bytestring_long_long_uint_hex";
   static final String ASCII_LL_INT_DEC_PADDED18_LABEL =
       "_hs_bytestring_long_long_int_dec_padded18";
+  static final String ASCII_INT_DEC_PADDED9_LABEL =
+      "_hs_bytestring_int_dec_padded9";
   static final Set<String> ASCII_LABELS = Set.of(
       ASCII_INT_DEC_LABEL, ASCII_LL_INT_DEC_LABEL, ASCII_UINT_DEC_LABEL,
       ASCII_UINT_HEX_LABEL, ASCII_LL_UINT_DEC_LABEL, ASCII_LL_UINT_HEX_LABEL,
-      ASCII_LL_INT_DEC_PADDED18_LABEL);
+      ASCII_LL_INT_DEC_PADDED18_LABEL, ASCII_INT_DEC_PADDED9_LABEL);
+
+  /**
+   * W276 text rows: the exact {@code foreign ccall unsafe static}
+   * functions of pinned {@code text-2.1.3} — {@code _hs_text_is_ascii}
+   * ({@code (addr, addr, void#) -> word64}, ASCII-prefix length over a
+   * pointer pair), {@code _hs_text_is_ascii_offset} ({@code (unlifted,
+   * word64, word64, void#) -> word64}), {@code _hs_text_measure_off}
+   * ({@code (unlifted, word64, word64, word64, void#) -> int64}),
+   * {@code _hs_text_memchr} ({@code (unlifted, word64, word64, word8,
+   * void#) -> int64}), and {@code _hs_text_reverse} ({@code (unlifted,
+   * unlifted, word64, word64, void#) -> []}) — as observed in the
+   * closure JSTG ({@code Data.Text.Encoding}, {@code .Internal.IsAscii},
+   * {@code .Internal.Measure}, {@code .Internal.ArrayUtils},
+   * {@code .Internal.Reverse} and their inlinings). Lowers to
+   * bounds-checked inline loops over {@code ByteArrayOps.indexWord8} /
+   * {@code writeWord8} (and {@code Addr.eqPlusCarrier} /
+   * {@code Addr.readInt8Off} for the pointer pair) in Codegen. Every
+   * other {@code _hs_*} name (e.g. {@code _hs_text_encode_utf8},
+   * {@code _hs_text_memcmp2}, {@code _hs_text_is_valid_utf8*}), conv,
+   * safety, target, function flag, arity, or rep stays refused.
+   */
+  static final String TEXT_IS_ASCII_LABEL = "_hs_text_is_ascii";
+  static final String TEXT_IS_ASCII_OFFSET_LABEL = "_hs_text_is_ascii_offset";
+  static final String TEXT_MEASURE_OFF_LABEL = "_hs_text_measure_off";
+  static final String TEXT_MEMCHR_LABEL = "_hs_text_memchr";
+  static final String TEXT_REVERSE_LABEL = "_hs_text_reverse";
+  static final Set<String> TEXT_LABELS = Set.of(
+      TEXT_IS_ASCII_LABEL, TEXT_IS_ASCII_OFFSET_LABEL, TEXT_MEASURE_OFF_LABEL,
+      TEXT_MEMCHR_LABEL, TEXT_REVERSE_LABEL);
+
+  /** Whether {@code label} names one of the five W276 text rows. */
+  static boolean isTextLabel(String label) {
+    return label != null && TEXT_LABELS.contains(label);
+  }
 
   /** Whether {@code label} names one of the two W275-s1b process/ASCII rows. */
   static boolean isProcessLabel(String label) {
@@ -1228,7 +1264,7 @@ public final class Admission {
         || PROCESS_TERMINATE_LABEL.equals(label);
   }
 
-  /** Whether {@code label} names one of the seven W275-s1b ASCII rows. */
+  /** Whether {@code label} names one of the eight ASCII rows (W275-s1b + W276 padded9). */
   static boolean isAsciiLabel(String label) {
     return label != null && ASCII_LABELS.contains(label);
   }
@@ -3399,7 +3435,7 @@ public final class Admission {
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdSetErrno(op) || timerManagerControlFd(op) || ioManagerWakeupFd(op) || ioManagerControlFd(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
           || freeHaskellFunPtrForeign(op) || createAdjustorForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdLseek64(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fcntlOfdLock(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
-      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || debugErrLn(op) || debugLn(op) || getpidForeign(op) || pollFdWait(op) || kqueueFdWait(op) || keventFdWait(op) || pipe2Foreign(op) || processForeign(op) || asciiForeign(op)) {
+      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || debugErrLn(op) || debugLn(op) || getpidForeign(op) || pollFdWait(op) || kqueueFdWait(op) || keventFdWait(op) || pipe2Foreign(op) || processForeign(op) || asciiForeign(op) || textForeign(op)) {
                 boolean adjustor = createAdjustorForeign(op);
                 for (int ai = 0; ai < op.args().size(); ai++) {
                   Arg a = op.args().get(ai);
@@ -5011,7 +5047,8 @@ public final class Admission {
         return false;
       }
       List<Rep> wantLane;
-      if (ASCII_INT_DEC_LABEL.equals(label)) {
+      if (ASCII_INT_DEC_LABEL.equals(label)
+          || ASCII_INT_DEC_PADDED9_LABEL.equals(label)) {
         wantLane = ONE_INT32;
       } else if (ASCII_UINT_DEC_LABEL.equals(label)
           || ASCII_UINT_HEX_LABEL.equals(label)) {
@@ -5022,13 +5059,74 @@ public final class Admission {
       } else {
         wantLane = ONE_INT64;
       }
-      boolean padded = ASCII_LL_INT_DEC_PADDED18_LABEL.equals(label);
+      boolean padded = ASCII_LL_INT_DEC_PADDED18_LABEL.equals(label)
+          || ASCII_INT_DEC_PADDED9_LABEL.equals(label);
       if (padded ? !op.resultReps().isEmpty() : !ONE_ADDR.equals(op.resultReps())) {
         return false;
       }
       return wantLane.equals(argReps(op.args().get(0)))
           && ONE_ADDR.equals(argReps(op.args().get(1)))
           && foreignToken(argReps(op.args().get(2)));
+    }
+
+    /**
+     * W276 text rows (see {@link #TEXT_IS_ASCII_LABEL}): exact
+     * {@code foreign ccall unsafe static} shapes with the pinned
+     * {@code text-2.1.3} reps. Any other label, conv, safety, target,
+     * function flag, arity, or rep stays refused, so every unknown
+     * {@code _hs_*} name still dies in {@code needFeature}.
+     */
+    boolean textForeign(OpE op) {
+      Op o = op.op();
+      String label = o.name();
+      if (!isTextLabel(label)
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())) {
+        return false;
+      }
+      if (TEXT_IS_ASCII_LABEL.equals(label)) {
+        return op.args().size() == 3
+            && ONE_WORD64.equals(op.resultReps())
+            && ONE_ADDR.equals(argReps(op.args().get(0)))
+            && ONE_ADDR.equals(argReps(op.args().get(1)))
+            && foreignToken(argReps(op.args().get(2)));
+      }
+      if (TEXT_IS_ASCII_OFFSET_LABEL.equals(label)) {
+        return op.args().size() == 4
+            && ONE_WORD64.equals(op.resultReps())
+            && ONE_UNLIFTED.equals(argReps(op.args().get(0)))
+            && ONE_WORD64.equals(argReps(op.args().get(1)))
+            && ONE_WORD64.equals(argReps(op.args().get(2)))
+            && foreignToken(argReps(op.args().get(3)));
+      }
+      if (TEXT_MEASURE_OFF_LABEL.equals(label)) {
+        return op.args().size() == 5
+            && ONE_INT64.equals(op.resultReps())
+            && ONE_UNLIFTED.equals(argReps(op.args().get(0)))
+            && ONE_WORD64.equals(argReps(op.args().get(1)))
+            && ONE_WORD64.equals(argReps(op.args().get(2)))
+            && ONE_WORD64.equals(argReps(op.args().get(3)))
+            && foreignToken(argReps(op.args().get(4)));
+      }
+      if (TEXT_MEMCHR_LABEL.equals(label)) {
+        return op.args().size() == 5
+            && ONE_INT64.equals(op.resultReps())
+            && ONE_UNLIFTED.equals(argReps(op.args().get(0)))
+            && ONE_WORD64.equals(argReps(op.args().get(1)))
+            && ONE_WORD64.equals(argReps(op.args().get(2)))
+            && ONE_WORD8.equals(argReps(op.args().get(3)))
+            && foreignToken(argReps(op.args().get(4)));
+      }
+      return TEXT_REVERSE_LABEL.equals(label)
+          && op.args().size() == 5
+          && op.resultReps().isEmpty()
+          && ONE_UNLIFTED.equals(argReps(op.args().get(0)))
+          && ONE_UNLIFTED.equals(argReps(op.args().get(1)))
+          && ONE_WORD64.equals(argReps(op.args().get(2)))
+          && ONE_WORD64.equals(argReps(op.args().get(3)))
+          && foreignToken(argReps(op.args().get(4)));
     }
 
     /**

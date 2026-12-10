@@ -731,6 +731,21 @@ final class Codegen {
   static final MethodTypeDesc MT_STRING_CHAR_AT = MethodTypeDesc.of(CD_char, CD_int);
   /** W275-s1b: {@code ByteArrayOps} contents legs ({@code (Object) -> Addr}). */
   static final MethodTypeDesc MT_BYTEARRAY_CONTENTS = MethodTypeDesc.of(CD_ADDR, CD_Object);
+  /** W276 text rows: {@code ByteArrayOps.sizeof(Object) -> long}. */
+  static final MethodTypeDesc MT_BAOPS_SIZEOF = MethodTypeDesc.of(CD_long, CD_Object);
+  /** W276 text rows: {@code ByteArrayOps.indexWord8(Object, long) -> long}. */
+  static final MethodTypeDesc MT_BAOPS_INDEX_WORD8 =
+      MethodTypeDesc.of(CD_long, CD_Object, CD_long);
+  /** W276 text rows: {@code ByteArrayOps.writeWord8(Object, long, long) -> void}. */
+  static final MethodTypeDesc MT_BAOPS_WRITE_WORD8 =
+      MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long);
+  /** W276 text rows: {@code Addr.readInt8Off(long) -> byte} (virtual). */
+  static final MethodTypeDesc MT_ADDR_READ8_OFF = MethodTypeDesc.of(CD_byte, CD_long);
+  /** W276 text rows: bounds-failure throw ({@code IndexOutOfBoundsException(String)}). */
+  static final ClassDesc CD_INDEX_OOB =
+      ClassDesc.of("java.lang.IndexOutOfBoundsException");
+  static final MethodTypeDesc MT_INDEX_OOB_INIT =
+      MethodTypeDesc.of(CD_void, CD_String);
   static final MethodTypeDesc MT_CSTRINGOPS_DECODE =
       MethodTypeDesc.of(CD_String, CD_ADDR);
   static final ClassDesc CD_BYTEARRAY = ClassDesc.of("ghcjvm.rts.ByteArray");
@@ -29616,6 +29631,9 @@ final class Codegen {
     } else if (Admission.isAsciiLabel(label)) {
       // W275-s1b: ByteString ASCII rows onto inline Long/Addr writes.
       emitAsciiForeign(op, k, m);
+    } else if (Admission.isTextLabel(label)) {
+      // W276: text-2.1.3 C helpers onto bounds-checked inline loops.
+      emitTextForeign(op, k, m);
     } else if (Admission.isLibmLabel(label)) {
       emitLibmForeign(op, k, m);
     } else if (Admission.STRLEN_LABEL.equals(label)) {
@@ -32691,7 +32709,8 @@ final class Codegen {
    */
   private void emitAsciiForeign(OpE op, Cont k, Method m) throws Failure {
     String label = op.op().name();
-    boolean padded = Admission.ASCII_LL_INT_DEC_PADDED18_LABEL.equals(label);
+    boolean padded = Admission.ASCII_LL_INT_DEC_PADDED18_LABEL.equals(label)
+        || Admission.ASCII_INT_DEC_PADDED9_LABEL.equals(label);
     if (!Admission.isAsciiLabel(label)
         || !"ccall".equals(op.op().conv())
         || !"unsafe".equals(op.op().safety())
@@ -32718,7 +32737,8 @@ final class Codegen {
     cb.checkcast(CD_ADDR);
     cb.astore(bufLocal.slot());
     load(val, cb);
-    if (Admission.ASCII_INT_DEC_LABEL.equals(label)) {
+    if (Admission.ASCII_INT_DEC_LABEL.equals(label)
+        || Admission.ASCII_INT_DEC_PADDED9_LABEL.equals(label)) {
       cb.l2i();
       cb.i2l();
     } else if (Admission.ASCII_UINT_DEC_LABEL.equals(label)
@@ -32802,7 +32822,7 @@ final class Codegen {
     cb.ladd();
     cb.lstore(posLocal.slot());
     cb.labelBinding(noSign);
-    cb.ldc(18L);
+    cb.ldc(Admission.ASCII_INT_DEC_PADDED9_LABEL.equals(label) ? 9L : 18L);
     cb.lload(lenLocal.slot());
     cb.lsub();
     cb.lstore(padLocal.slot());
@@ -32864,6 +32884,482 @@ final class Codegen {
     cb.invokevirtual(CD_String, "charAt", MT_STRING_CHAR_AT);
     cb.i2b();
     cb.invokevirtual(CD_ADDR, "writeInt8Off", MT_ADDR_WRITE_INT8_OFF);
+  }
+
+  /**
+   * W276 text rows: the five pinned {@code text-2.1.3} C helpers onto
+   * bounds-checked inline loops. Admission has already refused every
+   * other shape (including every unknown {@code _hs_*} name); the
+   * guards here stay as backstops. Byte-array windows are validated
+   * up front ({@code 0 <= off}, {@code 0 <= len}, {@code off + len <=
+   * sizeof}) and every byte access still goes through the checked
+   * {@code ByteArrayOps.indexWord8} / {@code writeWord8} legs; the
+   * pointer-pair row reads through {@code Addr.readInt8Off}, which
+   * bounds-checks against the owner span. Any violation fails closed
+   * with {@code IndexOutOfBoundsException} instead of reading or
+   * writing out of window (the C helpers assume valid UTF-8 windows;
+   * truncated code points at the window end likewise refuse).
+   */
+  private void emitTextForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.isTextLabel(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      throw refuseForeignReached(label);
+    }
+    if (Admission.TEXT_IS_ASCII_LABEL.equals(label)) {
+      if (op.args().size() != 3 || !List.of(Rep.WORD64).equals(op.resultReps())) {
+        throw refuseForeignReached(label);
+      }
+      emitTextIsAscii(op, k, m);
+    } else if (Admission.TEXT_IS_ASCII_OFFSET_LABEL.equals(label)) {
+      if (op.args().size() != 4 || !List.of(Rep.WORD64).equals(op.resultReps())) {
+        throw refuseForeignReached(label);
+      }
+      emitTextIsAsciiOffset(op, k, m);
+    } else if (Admission.TEXT_MEASURE_OFF_LABEL.equals(label)) {
+      if (op.args().size() != 5 || !List.of(Rep.INT64).equals(op.resultReps())) {
+        throw refuseForeignReached(label);
+      }
+      emitTextMeasureOff(op, k, m);
+    } else if (Admission.TEXT_MEMCHR_LABEL.equals(label)) {
+      if (op.args().size() != 5 || !List.of(Rep.INT64).equals(op.resultReps())) {
+        throw refuseForeignReached(label);
+      }
+      emitTextMemchr(op, k, m);
+    } else if (Admission.TEXT_REVERSE_LABEL.equals(label)) {
+      if (op.args().size() != 5 || !op.resultReps().isEmpty()) {
+        throw refuseForeignReached(label);
+      }
+      emitTextReverse(op, k, m);
+    } else {
+      throw refuseForeignReached(label);
+    }
+  }
+
+  /** W276: reference text argument into a fresh local (optionally Addr-cast). */
+  private Local textRefArg(Arg a, Method m, boolean addr, String label)
+      throws Failure {
+    Val v = argVal(a, m);
+    if (!v.ref()) {
+      throw new Failure(label + " argument lanes");
+    }
+    Local out = m.alloc(true);
+    load(v, m.cb);
+    if (addr) {
+      m.cb.checkcast(CD_ADDR);
+    }
+    m.cb.astore(out.slot());
+    return out;
+  }
+
+  /** W276: word text argument into a fresh long local. */
+  private Local textWordArg(Arg a, Method m, String label) throws Failure {
+    Val v = argVal(a, m);
+    if (v.ref()) {
+      throw new Failure(label + " argument lanes");
+    }
+    Local out = m.alloc(false);
+    load(v, m.cb);
+    m.cb.lstore(out.slot());
+    return out;
+  }
+
+  /** W276: cold bounds refusal (never on the hot loop path). */
+  private void emitTextFail(CodeBuilder cb, String message) {
+    cb.new_(CD_INDEX_OOB);
+    cb.dup();
+    cb.ldc(message);
+    cb.invokespecial(CD_INDEX_OOB, "<init>", MT_INDEX_OOB_INIT);
+    cb.athrow();
+  }
+
+  /**
+   * W276: validate {@code [off, off+len)} against {@code sizeof(arr)}
+   * with overflow-safe signed checks (negatives refuse first).
+   */
+  private void emitTextWindow(CodeBuilder cb, Method m, Local arr, Local off,
+      Local len, String label) {
+    Local size = m.alloc(false);
+    cb.aload(arr.slot());
+    cb.invokestatic(CD_BA_OPS, "sizeof", MT_BAOPS_SIZEOF);
+    cb.lstore(size.slot());
+    Label fail = cb.newLabel();
+    Label done = cb.newLabel();
+    Label c1 = cb.newLabel();
+    Label c2 = cb.newLabel();
+    Label c3 = cb.newLabel();
+    cb.lload(off.slot());
+    cb.lconst_0();
+    cb.lcmp();
+    cb.ifge(c1);
+    cb.goto_(fail);
+    cb.labelBinding(c1);
+    cb.lload(len.slot());
+    cb.lconst_0();
+    cb.lcmp();
+    cb.ifge(c2);
+    cb.goto_(fail);
+    cb.labelBinding(c2);
+    cb.lload(off.slot());
+    cb.lload(size.slot());
+    cb.lcmp();
+    cb.ifle(c3);
+    cb.goto_(fail);
+    cb.labelBinding(c3);
+    cb.lload(len.slot());
+    cb.lload(size.slot());
+    cb.lload(off.slot());
+    cb.lsub();
+    cb.lcmp();
+    cb.ifle(done);
+    cb.labelBinding(fail);
+    emitTextFail(cb, label + ": byte window out of bounds");
+    cb.labelBinding(done);
+  }
+
+  /** W276: checked {@code indexWord8(arr, off + i)} leaving a long byte. */
+  private void emitTextReadAt(CodeBuilder cb, Local arr, Local off, Local i) {
+    cb.aload(arr.slot());
+    cb.lload(off.slot());
+    cb.lload(i.slot());
+    cb.ladd();
+    cb.invokestatic(CD_BA_OPS, "indexWord8", MT_BAOPS_INDEX_WORD8);
+  }
+
+  /** W276: checked {@code indexWord8(arr, i)} leaving a long byte. */
+  private void emitTextRead(CodeBuilder cb, Local arr, Local i) {
+    cb.aload(arr.slot());
+    cb.lload(i.slot());
+    cb.invokestatic(CD_BA_OPS, "indexWord8", MT_BAOPS_INDEX_WORD8);
+  }
+
+  /** W276: UTF-8 length of the leader byte in {@code b} into {@code step}. */
+  private void emitTextUtf8Len(CodeBuilder cb, Local b, Local step) {
+    cb.ldc(1L);
+    cb.lstore(step.slot());
+    for (long t : new long[] {0xC0L, 0xE0L, 0xF0L}) {
+      Label skip = cb.newLabel();
+      cb.lload(b.slot());
+      cb.ldc(t);
+      cb.lcmp();
+      cb.iflt(skip);
+      cb.lload(step.slot());
+      cb.ldc(1L);
+      cb.ladd();
+      cb.lstore(step.slot());
+      cb.labelBinding(skip);
+    }
+  }
+
+  /**
+   * W276: {@code _hs_text_is_ascii(start, end)} — ASCII-prefix length
+   * over the pointer pair. Termination tests {@code start+i == end}
+   * via {@code Addr.eqPlusCarrier} (STATIC/MANAGED/NATIVE alike);
+   * reads go through the span-checked {@code Addr.readInt8Off}, so an
+   * end past the owner span fails closed instead of scanning on.
+   */
+  private void emitTextIsAscii(OpE op, Cont k, Method m) throws Failure {
+    String label = Admission.TEXT_IS_ASCII_LABEL;
+    if (!zeroWidthArg(op.args().get(2), m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 256);
+    CodeBuilder cb = m.cb;
+    Local start = textRefArg(op.args().get(0), m, true, label);
+    Local end = textRefArg(op.args().get(1), m, true, label);
+    Local i = m.alloc(false);
+    cb.lconst_0();
+    cb.lstore(i.slot());
+    Label head = cb.newLabel();
+    Label done = cb.newLabel();
+    Label next = cb.newLabel();
+    cb.labelBinding(head);
+    cb.aload(start.slot());
+    cb.lload(i.slot());
+    cb.aload(end.slot());
+    cb.invokestatic(CD_ADDR, "eqPlusCarrier", MT_ADDR_EQ_PLUS_CARRIER);
+    cb.ifne(done);
+    cb.aload(start.slot());
+    cb.lload(i.slot());
+    cb.invokevirtual(CD_ADDR, "readInt8Off", MT_ADDR_READ8_OFF);
+    cb.ifge(next);
+    cb.goto_(done);
+    cb.labelBinding(next);
+    cb.lload(i.slot());
+    cb.ldc(1L);
+    cb.ladd();
+    cb.lstore(i.slot());
+    cb.goto_(head);
+    cb.labelBinding(done);
+    deliver(List.of(new Val(i, null)), k, m);
+  }
+
+  /** W276: {@code _hs_text_is_ascii_offset(arr, off, len)} over a validated window. */
+  private void emitTextIsAsciiOffset(OpE op, Cont k, Method m) throws Failure {
+    String label = Admission.TEXT_IS_ASCII_OFFSET_LABEL;
+    if (!zeroWidthArg(op.args().get(3), m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 384);
+    CodeBuilder cb = m.cb;
+    Local arr = textRefArg(op.args().get(0), m, false, label);
+    Local off = textWordArg(op.args().get(1), m, label);
+    Local len = textWordArg(op.args().get(2), m, label);
+    emitTextWindow(cb, m, arr, off, len, label);
+    Local i = m.alloc(false);
+    Local b = m.alloc(false);
+    cb.lconst_0();
+    cb.lstore(i.slot());
+    Label head = cb.newLabel();
+    Label done = cb.newLabel();
+    cb.labelBinding(head);
+    cb.lload(i.slot());
+    cb.lload(len.slot());
+    cb.lcmp();
+    cb.ifge(done);
+    emitTextReadAt(cb, arr, off, i);
+    cb.lstore(b.slot());
+    cb.lload(b.slot());
+    cb.ldc(0x80L);
+    cb.lcmp();
+    cb.ifge(done);
+    cb.lload(i.slot());
+    cb.ldc(1L);
+    cb.ladd();
+    cb.lstore(i.slot());
+    cb.goto_(head);
+    cb.labelBinding(done);
+    deliver(List.of(new Val(i, null)), k, m);
+  }
+
+  /**
+   * W276: {@code _hs_text_measure_off(arr, off, len, cnt)} — mirrors
+   * the pure-Haskell reference: bytes of the first {@code cnt} code
+   * points when reached, else the negated code-point count. A leader
+   * whose sequence crosses the window end refuses.
+   */
+  private void emitTextMeasureOff(OpE op, Cont k, Method m) throws Failure {
+    String label = Admission.TEXT_MEASURE_OFF_LABEL;
+    if (!zeroWidthArg(op.args().get(4), m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 512);
+    CodeBuilder cb = m.cb;
+    Local arr = textRefArg(op.args().get(0), m, false, label);
+    Local off = textWordArg(op.args().get(1), m, label);
+    Local len = textWordArg(op.args().get(2), m, label);
+    Local cnt = textWordArg(op.args().get(3), m, label);
+    emitTextWindow(cb, m, arr, off, len, label);
+    Local cc = m.alloc(false);
+    Local i = m.alloc(false);
+    Local b = m.alloc(false);
+    Local step = m.alloc(false);
+    Local res = m.alloc(false);
+    cb.lconst_0();
+    cb.lstore(cc.slot());
+    cb.lconst_0();
+    cb.lstore(i.slot());
+    Label head = cb.newLabel();
+    Label done = cb.newLabel();
+    Label notCnt = cb.newLabel();
+    Label body = cb.newLabel();
+    Label ok = cb.newLabel();
+    cb.labelBinding(head);
+    cb.lload(cc.slot());
+    cb.lload(cnt.slot());
+    cb.lcmp();
+    cb.ifne(notCnt);
+    cb.lload(i.slot());
+    cb.lstore(res.slot());
+    cb.goto_(done);
+    cb.labelBinding(notCnt);
+    cb.lload(i.slot());
+    cb.lload(len.slot());
+    cb.lcmp();
+    cb.iflt(body);
+    cb.lload(cc.slot());
+    cb.lneg();
+    cb.lstore(res.slot());
+    cb.goto_(done);
+    cb.labelBinding(body);
+    emitTextReadAt(cb, arr, off, i);
+    cb.lstore(b.slot());
+    emitTextUtf8Len(cb, b, step);
+    cb.lload(i.slot());
+    cb.lload(step.slot());
+    cb.ladd();
+    cb.lload(len.slot());
+    cb.lcmp();
+    cb.ifle(ok);
+    emitTextFail(cb, label + ": truncated UTF-8 at window end");
+    cb.labelBinding(ok);
+    cb.lload(cc.slot());
+    cb.ldc(1L);
+    cb.ladd();
+    cb.lstore(cc.slot());
+    cb.lload(i.slot());
+    cb.lload(step.slot());
+    cb.ladd();
+    cb.lstore(i.slot());
+    cb.goto_(head);
+    cb.labelBinding(done);
+    deliver(List.of(new Val(res, null)), k, m);
+  }
+
+  /** W276: {@code _hs_text_memchr(arr, off, len, needle)} — relative index or -1. */
+  private void emitTextMemchr(OpE op, Cont k, Method m) throws Failure {
+    String label = Admission.TEXT_MEMCHR_LABEL;
+    if (!zeroWidthArg(op.args().get(4), m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 448);
+    CodeBuilder cb = m.cb;
+    Local arr = textRefArg(op.args().get(0), m, false, label);
+    Local off = textWordArg(op.args().get(1), m, label);
+    Local len = textWordArg(op.args().get(2), m, label);
+    Local needle = textWordArg(op.args().get(3), m, label);
+    cb.lload(needle.slot());
+    cb.ldc(0xFFL);
+    cb.land();
+    cb.lstore(needle.slot());
+    emitTextWindow(cb, m, arr, off, len, label);
+    Local i = m.alloc(false);
+    Local b = m.alloc(false);
+    Local res = m.alloc(false);
+    cb.lconst_0();
+    cb.lstore(i.slot());
+    Label head = cb.newLabel();
+    Label done = cb.newLabel();
+    Label inc = cb.newLabel();
+    Label notFound = cb.newLabel();
+    cb.labelBinding(head);
+    cb.lload(i.slot());
+    cb.lload(len.slot());
+    cb.lcmp();
+    cb.ifge(notFound);
+    emitTextReadAt(cb, arr, off, i);
+    cb.lstore(b.slot());
+    cb.lload(b.slot());
+    cb.lload(needle.slot());
+    cb.lcmp();
+    cb.ifne(inc);
+    cb.lload(i.slot());
+    cb.lstore(res.slot());
+    cb.goto_(done);
+    cb.labelBinding(inc);
+    cb.lload(i.slot());
+    cb.ldc(1L);
+    cb.ladd();
+    cb.lstore(i.slot());
+    cb.goto_(head);
+    cb.labelBinding(notFound);
+    cb.ldc(-1L);
+    cb.lstore(res.slot());
+    cb.labelBinding(done);
+    deliver(List.of(new Val(res, null)), k, m);
+  }
+
+  /**
+   * W276: {@code _hs_text_reverse(dst, src, off, len)} — reverses the
+   * code points of {@code src[off, off+len)} into {@code dst[0, len)}.
+   * The destination must hold {@code len} bytes; truncated sequences
+   * refuse before any write for that code point.
+   */
+  private void emitTextReverse(OpE op, Cont k, Method m) throws Failure {
+    String label = Admission.TEXT_REVERSE_LABEL;
+    if (!zeroWidthArg(op.args().get(4), m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 640);
+    CodeBuilder cb = m.cb;
+    Local dst = textRefArg(op.args().get(0), m, false, label);
+    Local src = textRefArg(op.args().get(1), m, false, label);
+    Local off = textWordArg(op.args().get(2), m, label);
+    Local len = textWordArg(op.args().get(3), m, label);
+    emitTextWindow(cb, m, src, off, len, label);
+    Local dstSize = m.alloc(false);
+    cb.aload(dst.slot());
+    cb.invokestatic(CD_BA_OPS, "sizeof", MT_BAOPS_SIZEOF);
+    cb.lstore(dstSize.slot());
+    Label dstOk = cb.newLabel();
+    cb.lload(len.slot());
+    cb.lload(dstSize.slot());
+    cb.lcmp();
+    cb.ifle(dstOk);
+    emitTextFail(cb, label + ": destination too small");
+    cb.labelBinding(dstOk);
+    Local end = m.alloc(false);
+    Local pos = m.alloc(false);
+    Local out = m.alloc(false);
+    Local b = m.alloc(false);
+    Local step = m.alloc(false);
+    Local kk = m.alloc(false);
+    cb.lload(off.slot());
+    cb.lload(len.slot());
+    cb.ladd();
+    cb.lstore(end.slot());
+    cb.lload(off.slot());
+    cb.lstore(pos.slot());
+    cb.lload(len.slot());
+    cb.lstore(out.slot());
+    Label head = cb.newLabel();
+    Label done = cb.newLabel();
+    Label okTrunc = cb.newLabel();
+    Label inner = cb.newLabel();
+    Label innerDone = cb.newLabel();
+    cb.labelBinding(head);
+    cb.lload(pos.slot());
+    cb.lload(end.slot());
+    cb.lcmp();
+    cb.ifge(done);
+    emitTextRead(cb, src, pos);
+    cb.lstore(b.slot());
+    emitTextUtf8Len(cb, b, step);
+    cb.lload(pos.slot());
+    cb.lload(step.slot());
+    cb.ladd();
+    cb.lload(end.slot());
+    cb.lcmp();
+    cb.ifle(okTrunc);
+    emitTextFail(cb, label + ": truncated UTF-8 at window end");
+    cb.labelBinding(okTrunc);
+    cb.lload(out.slot());
+    cb.lload(step.slot());
+    cb.lsub();
+    cb.lstore(out.slot());
+    cb.lconst_0();
+    cb.lstore(kk.slot());
+    cb.labelBinding(inner);
+    cb.lload(kk.slot());
+    cb.lload(step.slot());
+    cb.lcmp();
+    cb.ifge(innerDone);
+    cb.aload(dst.slot());
+    cb.lload(out.slot());
+    cb.lload(kk.slot());
+    cb.ladd();
+    cb.aload(src.slot());
+    cb.lload(pos.slot());
+    cb.lload(kk.slot());
+    cb.ladd();
+    cb.invokestatic(CD_BA_OPS, "indexWord8", MT_BAOPS_INDEX_WORD8);
+    cb.invokestatic(CD_BA_OPS, "writeWord8", MT_BAOPS_WRITE_WORD8);
+    cb.lload(kk.slot());
+    cb.ldc(1L);
+    cb.ladd();
+    cb.lstore(kk.slot());
+    cb.goto_(inner);
+    cb.labelBinding(innerDone);
+    cb.lload(pos.slot());
+    cb.lload(step.slot());
+    cb.ladd();
+    cb.lstore(pos.slot());
+    cb.goto_(head);
+    cb.labelBinding(done);
+    deliver(List.of(), k, m);
   }
 
   /**
