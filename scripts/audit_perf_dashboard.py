@@ -55,6 +55,8 @@ DEFAULT_HISTORY = ROOT / "docs" / "reports" / "perf-history.json"
 DEFAULT_AUDIT_JSON = ROOT / "docs" / "reports" / "perf-dashboard-audit.json"
 DEFAULT_REPORT_MD = ROOT / "docs" / "reports" / "PERF-DASHBOARD-AUDIT.md"
 DEFAULT_DASHBOARD_MD = ROOT / "docs" / "reports" / "PERF-DASHBOARD.md"
+DEFAULT_FLAG_REGISTRY = (
+    ROOT / "docs" / "reports" / "flag-sprawl-registry.json")
 
 CADENCE_COMMITS_DEFAULT = 100
 
@@ -544,6 +546,74 @@ def detect_stale_ab_experiments(
     return findings
 
 
+def detect_flag_sprawl_retirements(registry: dict | None) -> list[dict]:
+    """A9 — ready-to-retire rows left in the flag-sprawl registry.
+
+    A row is ready to retire when it is bucketed ``retire-dead``
+    (mention-only phantom or test-only reference: no switch to keep)
+    or ``retire-commit-default`` with zero production reads (no live
+    reader left to commit a default for). Ready rows must be pruned
+    from the registry, never accumulated. ``keep-user`` and
+    ``keep-diagnostic`` rows are never flagged. Malformed registries,
+    duplicate ``(kind, name)`` rows, and summary counts that disagree
+    with the flag rows fail closed as ``CRITICAL``. ``None`` (no
+    registry supplied) is clean by construction.
+    """
+    findings: list[dict] = []
+
+    def crit(cell: str, message: str) -> None:
+        findings.append({
+            "detector": "A9", "severity": "CRITICAL",
+            "cell": cell, "message": message,
+        })
+
+    if registry is None:
+        return findings
+    if not isinstance(registry, dict) or not isinstance(
+            registry.get("flags"), list):
+        crit("flag-sprawl-registry",
+             "A9: flag-sprawl registry malformed (flags must be a list); "
+             "refusing to evaluate retirements")
+        return findings
+    seen: set[tuple[str, str]] = set()
+    buckets: dict[str, int] = {}
+    kinds: dict[str, int] = {}
+    for index, entry in enumerate(registry["flags"]):
+        cell = f"flags[{index}]"
+        if not isinstance(entry, dict) or not all(
+                isinstance(entry.get(k), str) and entry.get(k)
+                for k in ("name", "kind", "bucket")):
+            crit(cell, f"A9: {cell} malformed (name/kind/bucket required)")
+            continue
+        key = (entry["kind"], entry["name"])
+        if key in seen:
+            crit(entry["name"], f"A9: duplicate registry row for {key}")
+        seen.add(key)
+        buckets[entry["bucket"]] = buckets.get(entry["bucket"], 0) + 1
+        kinds[entry["kind"]] = kinds.get(entry["kind"], 0) + 1
+        if entry["bucket"] == "retire-dead":
+            crit(entry["name"],
+                 f"A9: retire-dead row {entry['name']} must be pruned "
+                 "(no live switch remains to keep)")
+        elif (entry["bucket"] == "retire-commit-default"
+              and entry.get("production_reads") == 0):
+            crit(entry["name"],
+                 f"A9: ready retire-commit-default row {entry['name']} "
+                 "has zero production reads and must be pruned")
+    summary = registry.get("summary")
+    if not isinstance(summary, dict):
+        crit("flag-sprawl-registry.summary",
+             "A9: registry summary missing; refusing to pass drift")
+        return findings
+    expected = {"total": len(registry["flags"]), **buckets, **kinds}
+    for key, want in expected.items():
+        if summary.get(key) != want:
+            crit(f"summary.{key}",
+                 f"A9: summary {key}={summary.get(key)!r} != "
+                 f"recomputed {want} (registry drift)")
+    return findings
+
+
 def load_history(path: Path) -> tuple[dict, list[str]]:
     """Load and schema/integrity-check the history ledger.
 
@@ -1030,6 +1100,7 @@ def run_audit(
     head: str | None,
     cadence: int = CADENCE_COMMITS_DEFAULT,
     now: str | None = None,
+    flag_registry: dict | None = None,
 ) -> dict:
     """Run all detectors; returns the receipt payload (deterministic)."""
     snapshots = history.get("snapshots", []) or []
@@ -1044,6 +1115,7 @@ def run_audit(
     findings.extend(detect_a6_coverage(snapshots))
     findings.extend(detect_inv_test_004_history(history))
     findings.extend(detect_stale_ab_experiments(history))
+    findings.extend(detect_flag_sprawl_retirements(flag_registry))
     order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}
     findings.sort(key=lambda f: (
         order.get(f.get("severity", "INFO"), 3),
@@ -1138,7 +1210,7 @@ def render_markdown_report(audit: dict, history: dict) -> str:
         "| Detector | Findings |",
         "| --- | --- |",
     ]
-    for detector in ("A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"):
+    for detector in ("A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9"):
         lines.append(f"| `{detector}` | {by_detector.get(detector, 0)} |")
     lines += [
         f"| Total | {counts.get('total', 0)} |",
@@ -1193,6 +1265,10 @@ def render_markdown_report(audit: dict, history: dict) -> str:
         "`scripts/run_ab_reeval.py`), plus entries with malformed "
         "additive epoch metadata (hard refusal lives in "
         "`perf_dashboard` load/ingest).",
+        "- `A9` flags ready-to-retire flag-sprawl registry rows "
+        "(`retire-dead` rows and zero-production-read "
+        "`retire-commit-default` rows, `CRITICAL`), plus duplicate "
+        "rows, summary drift, and malformed registries (fail closed).",
         "",
     ]
     return "\n".join(lines)
@@ -1275,8 +1351,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     receipt = load_receipt(Path(args.audit_json))
     head = _git_head()
+    try:
+        flag_registry = json.loads(
+            DEFAULT_FLAG_REGISTRY.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        flag_registry = {"flags": "unreadable"}
     audit = run_audit(
-        history, receipt, head, cadence=args.cadence_commits)
+        history, receipt, head, cadence=args.cadence_commits,
+        flag_registry=flag_registry)
     try:
         md_text = Path(args.dashboard_md).read_text(encoding="utf-8")
     except (OSError, ValueError):
