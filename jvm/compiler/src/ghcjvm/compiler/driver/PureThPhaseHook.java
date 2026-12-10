@@ -195,6 +195,14 @@ import java.util.Set;
  * to the frontend like an angle include instead of failing closed.
  * See Note [PureTH MachDeps GHC header resolution].
  *
+ * <p>w272-s1b: bare column-zero declaration splices (the {@code
+ * T24081} {@code Main.hs} shape: {@code x}, {@code y}, {@code gen}
+ * on their own lines, no {@code $(} marker) count as executable
+ * splices on the CPP-expanded masked gate text, and siblings of a
+ * bare-splice top are scanned raw because their Q-actions execute
+ * in the top unit. Runtime-only quotation units
+ * ({@code TH_overloaded_csp}) stay admitted.
+ *
  * <p>See Note [Frontend PhaseHooks Seam] in PhaseHooks.
  *
  * <p>See Note [DriverPhaseHooks Composition Order] in
@@ -3424,7 +3432,62 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     if (hasDollarNameSplice(source)) {
       return true;
     }
+    if (hasBareTopSplice(source)) {
+      return true;
+    }
     return findQuasiQuoter(source) != null;
+  }
+
+  /**
+   * Whether the text carries a bare column-zero declaration splice:
+   * a line holding only an identifier (dot-qualified segments
+   * allowed), the {@code T24081} {@code Main.hs} shape. In valid
+   * Haskell a column-zero bare identifier can only be a declaration
+   * splice ({@code Q [Dec]} action), never a binding, signature, or
+   * continuation. Runs on the CPP-expanded masked gate text for the
+   * executable-splice verdict (comments and strings blank, so only
+   * real code lines count); on raw text a false positive only costs
+   * a scan. See the w272-s1b note in the class javadoc.
+   */
+  static boolean hasBareTopSplice(String text) {
+    Objects.requireNonNull(text, "text");
+    int n = text.length();
+    int at = 0;
+    while (at < n) {
+      int stop = at;
+      while (stop < n && text.charAt(stop) != '\n') {
+        stop++;
+      }
+      if (isBareSpliceLine(text, at, stop)) {
+        return true;
+      }
+      at = stop + 1;
+    }
+    return false;
+  }
+
+  /** Whether one line is exactly a (dot-qualified) column-zero name. */
+  private static boolean isBareSpliceLine(String text, int at, int stop) {
+    int k = at;
+    if (k >= stop || !isSpliceNameStart(text.charAt(k))) {
+      return false;
+    }
+    while (k < stop && isSpliceNameChar(text.charAt(k))) {
+      k++;
+    }
+    while (k < stop && text.charAt(k) == '.') {
+      k++;
+      if (k >= stop || !isSpliceNameStart(text.charAt(k))) {
+        return false;
+      }
+      while (k < stop && isSpliceNameChar(text.charAt(k))) {
+        k++;
+      }
+    }
+    while (k < stop && isBlank(text.charAt(k))) {
+      k++;
+    }
+    return k == stop;
   }
 
   /**
@@ -3677,8 +3740,10 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    * position: an untyped {@code $(...)} or typed {@code $$(...)}
    * splice, a single-dollar {@code $name} splice (nested ones
    * execute while elaborating the enclosing quotation, so every
-   * depth counts), or a top-level {@code do} line, which the oracle
-   * parses as a declaration splice. Bracket quotations on their own
+   * depth counts), a top-level {@code do} line, which the oracle
+   * parses as a declaration splice, or a bare column-zero
+   * identifier line (the {@code T24081} declaration-splice shape).
+   * Bracket quotations on their own
    * are data, and quasi-quoters need no clause here: an unknown one
    * fails closed in the quoter check first, while a blessed one
    * executes nothing the banned table polices. Runs on the masked
@@ -3689,6 +3754,9 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    */
   static boolean hasExecutableSplice(String maskedGate) {
     Objects.requireNonNull(maskedGate, "maskedGate");
+    if (hasBareTopSplice(maskedGate)) {
+      return true;
+    }
     int n = maskedGate.length();
     for (int i = 0; i < n; i++) {
       char c = maskedGate.charAt(i);
@@ -3716,6 +3784,11 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   /** First character of a single-dollar splice name. */
   private static boolean isSpliceNameStart(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+  }
+
+  /** Continuation character of a splice name. */
+  private static boolean isSpliceNameChar(char c) {
+    return isSpliceNameStart(c) || (c >= '0' && c <= '9') || c == '\'';
   }
 
   /**
@@ -4182,6 +4255,11 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     includeDirs.add(parent);
     includeDirs.addAll(includeDirsFromFlags(extraArgs, cwd));
     includeDirs.addAll(ghcHeaderDirs());
+    // w272-s1b: a bare-splice top splices sibling Q-actions into
+    // itself, so siblings scan raw; decided on the CPP-expanded
+    // masked top gate text, exactly like the executable verdict.
+    boolean bareTop = hasBareTopSplice(PureThQuoteMask.maskInertQuoteRegions(
+        expandCppForGate(predefined, stripSandboxedDeps(topText))));
     Set<Path> visited = new LinkedHashSet<>();
     visited.add(topPath.toAbsolutePath().normalize());
     Deque<Sibling> work = new ArrayDeque<>();
@@ -4201,7 +4279,7 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       // the Slice 6 Note in GhcJvm.Frontend.PureThSplice).
       Optional<HookRefusal> refused = evaluateFileWithHeaders(
           next.label(), next.path(), depText, predefined, includeDirs,
-          " (via " + topModule + ")");
+          " (via " + topModule + ")", bareTop);
       if (refused.isPresent()) {
         return refused;
       }
@@ -4510,6 +4588,30 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     Objects.requireNonNull(predefined, "predefined");
     Objects.requireNonNull(includeDirs, "includeDirs");
     Objects.requireNonNull(via, "via");
+    return evaluateFileWithHeaders(label, file, text, predefined, includeDirs, via, false);
+  }
+
+  /**
+   * {@link #evaluateFileWithHeaders} with an explicit scan mode. When
+   * {@code rawScan} holds, the banned table runs over the whole unit
+   * (no splice-marker or executable-splice scoping): used for
+   * siblings of a bare-splice top, whose Q-actions execute while
+   * elaborating the top unit (w272-s1b, the {@code T24081} shape).
+   */
+  static Optional<HookRefusal> evaluateFileWithHeaders(
+      String label,
+      Path file,
+      String text,
+      CppDefineEnv predefined,
+      List<Path> includeDirs,
+      String via,
+      boolean rawScan) {
+    Objects.requireNonNull(label, "label");
+    Objects.requireNonNull(file, "file");
+    Objects.requireNonNull(text, "text");
+    Objects.requireNonNull(predefined, "predefined");
+    Objects.requireNonNull(includeDirs, "includeDirs");
+    Objects.requireNonNull(via, "via");
     Optional<String> graphError = includeGraphError(label, file, text, predefined, includeDirs);
     if (graphError.isPresent()) {
       return Optional.of(new HookRefusal("beforeFrontend",
@@ -4523,7 +4625,17 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
         parent == null
             ? predefined.copy()
             : threadHeaderDefines(predefined, parent, text, includeDirs);
-    return evaluateSourceWithEnv(label, text, threaded, via);
+    if (!rawScan) {
+      return evaluateSourceWithEnv(label, text, threaded, via);
+    }
+    Optional<ImpurityHit> hit = scanImpurity(threaded, text, false);
+    if (hit.isEmpty()) {
+      return Optional.empty();
+    }
+    ImpurityHit found = hit.get();
+    return Optional.of(new HookRefusal("beforeFrontend",
+        "pureth: module " + label + " refused [" + found.category() + "] "
+            + found.symbol() + " -- " + found.remediation() + via + " (no iserv)"));
   }
 
   /**
