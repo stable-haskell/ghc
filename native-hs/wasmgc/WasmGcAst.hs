@@ -27,6 +27,7 @@ module WasmGcAst
   , WasmMem (..)
   , WasmModule (..)
   , WasmModuleSummary (..)
+  , concreteRefType
   , flattenTypes
   , flattenTypesB3
   , indexList
@@ -78,6 +79,13 @@ data RefType = RefType
   { rtNullable :: Bool
   , rtHeap :: HeapType
   } deriving (Eq, Show)
+
+-- | The non-null reference type of a concrete heap index: the
+-- operand type of a @ref.test@ dispatch probe (See Note [ADT
+-- br_on_cast/br_table dispatch in WasmGC] in 'MstgToWasmGc'), where
+-- a null scrutinee must answer false rather than match.
+concreteRefType :: Word32 -> RefType
+concreteRefType idx = RefType False (HT_Var idx)
 
 -- | Storage types: value types plus packed 8\/16-bit lanes.
 data StorageType

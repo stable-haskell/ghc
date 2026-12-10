@@ -67,8 +67,9 @@
 --   trailing 'MDefaultAlt' over declared constructors
 --   (typed dispatch over the @rec@-group subtyping relation: a
 --   nested-block @br_table@ tag switch with per-arm @br_on_cast@
---   narrowing for dense tags, a sequential @br_on_cast@ matched
---   chain otherwise; fields are read through a @ref.cast@ to the
+--   narrowing for dense tags, a sequential @ref.test@ probe chain
+--   otherwise (matched arms narrow with @br_on_cast@); fields are
+--   read through a @ref.cast@ to the
 --   constructor type, then bound to locals;
 --   See Note [ADT br_on_cast/br_table dispatch in WasmGC]);
 --   'MCase' 'MPolyAlt' with exactly one 'MDefaultAlt' (the polymorphic
@@ -207,6 +208,7 @@ import MstgAst
 import WasmGcAst
   ( BlockType (..)
   , CompositeType (..)
+  , concreteRefType
   , FieldType (..)
   , FuncType (..)
   , HeapType (..)
@@ -1248,6 +1250,65 @@ isShowFloatDictIdent ident =
   miModule ident == Just "GHC.Internal.Float"
     && miName ident == "$fShowFloat"
 
+-- | The boxed @Eq@\\/@Ord@ class operators over the scalar lanes
+-- (See Note [Boxed Eq/Ord and negate in WasmGC]): real @.hs@ code
+-- at @-O0@ spells @d == 1.5@, @n < 3@ and friends as class calls
+-- (@== $fEqDouble a b@), and a boxed @Double@\\/@Float@ literal
+-- pattern desugars through @==@, so every such program refused
+-- with @unknown function@ before this lane. The operator identity
+-- is exact; the dictionary argument selects the scalar lane.
+isCmpOpIdent :: MstgIdent -> Bool
+isCmpOpIdent ident =
+  miUnit ident == Just "ghc-internal"
+    && miModule ident == Just "GHC.Internal.Classes"
+    && miName ident `elem` ["==", "/=", "<", "<=", ">", ">="]
+
+-- | The boxed @Num@ @negate@ class operator (See Note [Boxed
+-- Eq/Ord and negate in WasmGC]): @-O0@ spells @negate n@ (and the
+-- negative literals built from it) as @negate $fNumInt n@.
+isNegateIdent :: MstgIdent -> Bool
+isNegateIdent ident =
+  miUnit ident == Just "ghc-internal"
+    && miModule ident == Just "GHC.Internal.Num"
+    && miName ident == "negate"
+
+-- | Every boxed scalar class operator lowered inline by exact
+-- identity (See Note [Boxed Eq/Ord and negate in WasmGC]): the
+-- generic lane guards (result sorts, call-site walks, print-lane
+-- declaration discovery) admit each of them like the boxed @Num@
+-- operators.
+isBoxedScalarLaneIdent :: MstgIdent -> Bool
+isBoxedScalarLaneIdent ident =
+  isNumIntOpIdent ident || isCmpOpIdent ident || isNegateIdent ident
+
+-- | Scalar lanes a boxed @Eq@\\/@Ord@ dictionary can select.
+data BoxedCmpKind = BCKInt | BCKWord | BCKChar | BCKDouble | BCKFloat
+
+-- | The lane of an exact @$fEqInt@\\/@$fOrdChar@\\/... dictionary
+-- identity (See Note [Boxed Eq/Ord and negate in WasmGC]): the
+-- dictionary homes are @GHC.Internal.Classes@ (all five @Eq@
+-- instances), with the @Ord@ instances homed in @Classes@,
+-- @GHC.Internal.Float@ (@Double@\\/@Float@) and @GHC.Internal.Word@
+-- (@Word@) across the @base@\\/@ghc-internal@ split, so the module
+-- is matched against that closed set and the name exactly. Any
+-- other dictionary (@$fEqInteger@, ...) refuses fail closed.
+boxedCmpKindOfDict :: MstgIdent -> Maybe BoxedCmpKind
+boxedCmpKindOfDict dict
+  | miModule dict `elem` map Just ["GHC.Internal.Classes", "GHC.Internal.Float", "GHC.Internal.Types", "GHC.Internal.Word"] =
+      case miName dict of
+        "$fEqInt" -> Just BCKInt
+        "$fOrdInt" -> Just BCKInt
+        "$fEqWord" -> Just BCKWord
+        "$fOrdWord" -> Just BCKWord
+        "$fEqChar" -> Just BCKChar
+        "$fOrdChar" -> Just BCKChar
+        "$fEqDouble" -> Just BCKDouble
+        "$fOrdDouble" -> Just BCKDouble
+        "$fEqFloat" -> Just BCKFloat
+        "$fOrdFloat" -> Just BCKFloat
+        _ -> Nothing
+  | otherwise = Nothing
+
 -- | Exact GHC identities for dynamic heap-string manipulation and
 -- the sequential 'IORef' lane (See Notes [Heap strings in WasmGC]
 -- and [IORef in WasmGC]): @show@ and @(++)@\\/@map@ live in
@@ -1338,6 +1399,23 @@ printDoubleCon =
   MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "D#" Nothing Nothing
 printFloatCon =
   MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "F#" Nothing Nothing
+
+-- | The boxed-@Word@ constructor the boxed @Eq@\\/@Ord@ word lane
+-- unboxes through (See Note [Boxed Eq/Ord and negate in WasmGC]):
+-- @W#@ carries its @Word#@ payload on the @i64@ lane in field 1,
+-- after the tag word every heap struct stores.
+printWordCon :: MstgIdent
+printWordCon =
+  MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "W#" Nothing Nothing
+
+-- | The @Bool@ tycon identity the boxed comparison lanes box
+-- their @True@\\/@False@ results at (See Note [Boxed Eq/Ord and
+-- negate in WasmGC]): the same identity the print-lane
+-- declarations materialise (See Note [Print-lane declarations in
+-- WasmGC]).
+boolTyIdent :: MstgIdent
+boolTyIdent =
+  MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "Bool" Nothing Nothing
 
 -- | Standard handle to WASI file descriptor (See Note [Standard
 -- output in WasmGC]): 'stdout' writes to 1, 'stderr' to 2. GHC
@@ -2587,7 +2665,7 @@ moduleUsesPrintLane mod_ = any (exprAny isLaneApp) bodies
       _ -> False
     isLaneIdent fun =
       isItosIdent fun || isHPutStr2Ident fun || isPrintIdent fun
-        || isPutStrLnIdent fun || isNumIntOpIdent fun
+        || isPutStrLnIdent fun || isBoxedScalarLaneIdent fun
         || isPutStrIdent fun || isHPutStrIdent fun || isHPutStrLnIdent fun
         || isExitWithIdent fun || isExitSuccessIdent fun || isExitFailureIdent fun
         || isShowIdent fun || isAppendIdent fun || isMapIdent fun
@@ -3828,7 +3906,7 @@ computeResults te defs globOf = do
       | isItosIdent ident = Right [RLifted]
       | isHPutStr2Ident ident = Right [RInt]
       | isPrintIdent ident || isPutStrLnIdent ident || isWasiPrintIdent ident || isWasiExitIdent ident = Right [RInt]
-      | isNumIntOpIdent ident = Right [RLifted]
+      | isBoxedScalarLaneIdent ident = Right [RLifted]
       -- See Notes [Heap strings in WasmGC] and [IORef in WasmGC]:
       -- 'show', '(++)' and 'map' build heap spines; 'readIORef'
       -- yields the stored heap value; 'newIORef' yields the cell;
@@ -4020,7 +4098,7 @@ collectWalk te rawRes defs globOf liftBind deferred key = do
       | isItosIdent ident = Right [RLifted]
       | isHPutStr2Ident ident = Right [RInt]
       | isPrintIdent ident || isPutStrLnIdent ident || isWasiPrintIdent ident || isWasiExitIdent ident = Right [RInt]
-      | isNumIntOpIdent ident = Right [RLifted]
+      | isBoxedScalarLaneIdent ident = Right [RLifted]
       -- See Notes [Heap strings in WasmGC] and [IORef in WasmGC].
       | isShowIdent ident || isAppendIdent ident || isMapIdent ident = Right [RLifted]
       | isReadIORefIdent ident = Right [RLifted]
@@ -4845,7 +4923,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       | isItosIdent ident = Right [closureSort te]
       | isHPutStr2Ident ident = Right [VT_I64]
       | isPrintIdent ident || isPutStrLnIdent ident || isWasiPrintIdent ident || isWasiExitIdent ident = Right [VT_I64]
-      | isNumIntOpIdent ident = Right [closureSort te]
+      | isBoxedScalarLaneIdent ident = Right [closureSort te]
       -- See Notes [Heap strings in WasmGC] and [IORef in WasmGC].
       | isShowIdent ident || isAppendIdent ident || isMapIdent ident = Right [closureSort te]
       | isReadIORefIdent ident = Right [closureSort te]
@@ -5615,6 +5693,8 @@ cmpCall ctx env fun args isTail
   -- spelling is intercepted in 'cmpVar'.)
   | isPrintIdent fun = cmpPrintInt ctx env args isTail
   | isNumIntOpIdent fun = cmpNumIntOp ctx env fun args isTail
+  | isCmpOpIdent fun = cmpBoxedCmpOp ctx env fun args isTail
+  | isNegateIdent fun = cmpNumNegateOp ctx env fun args isTail
   | isShowIdent fun = cmpShow ctx env args isTail
   | isAppendIdent fun = cmpAppend ctx env args isTail
   | isMapIdent fun = cmpMap ctx env args isTail
@@ -7223,6 +7303,135 @@ cmpNumIntOp ctx env fun args isTail = do
       resultRef = VT_Ref (RefType True (HT_Var conIdx))
   Right ([I_I32Const conTag] ++ aCode ++ bCode ++ opInstr ++ [I_StructNew conIdx], [resultRef])
 
+-- Note [Boxed Eq/Ord and negate in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The boxed-@Num@ lane (See Note [Boxed Int Num operators in
+-- WasmGC]) generalises to the scalar @Eq@\\/@Ord@ class operators
+-- and to @negate@: at @-O0@ real @.hs@ code keeps @== $fEqDouble@,
+-- @< $fOrdInt@ and @negate $fNumInt@ class calls, and a boxed
+-- @Double@\\/@Float@ literal pattern desugars through @==@, so
+-- guards and literal alternatives over boxed scalars refused
+-- with @unknown function@ before this lane. 'cmpBoxedCmpOp'
+-- unboxes both operands through their scalar constructor,
+-- applies the lane comparison (@i64@ signed for @Int@\\/@Char@,
+-- unsigned for @Word@ whose payload bits ride the @i64@ lane,
+-- @f64@ for @Double@\\/@Float@) and boxes the outcome as the
+-- module's own @True@\\/@False@ @Bool@ constructors with
+-- 'struct.new', returned at the @Bool@ base sort every boxed
+-- boolean position already consumes. NaN comparisons follow the
+-- @f64@ lane exactly like the @Double#@ primops (See Note
+-- [Tier-3 primop families]): @==@ is false, @/=@ true, every
+-- ordering false. 'cmpNumNegateOp' unboxes one operand, negates
+-- on its lane (@0 - x@ on @i64@, @f64.neg@ on @f64@) and reboxes
+-- at the operand constructor. Any other dictionary (e.g.
+-- @$fEqInteger@) refuses fail closed.
+-- See Note [Boxed Eq/Ord and negate in WasmGC].
+
+-- | The lane comparison instruction for a boxed @Eq@\\/@Ord@ call.
+cmpInstrFor :: BoxedCmpKind -> String -> Either String Instr
+cmpInstrFor kind op = case (kind, op) of
+  (BCKDouble, "==") -> Right I_F64Eq
+  (BCKDouble, "/=") -> Right I_F64Ne
+  (BCKDouble, "<") -> Right I_F64Lt
+  (BCKDouble, "<=") -> Right I_F64Le
+  (BCKDouble, ">") -> Right I_F64Gt
+  (BCKDouble, ">=") -> Right I_F64Ge
+  (BCKFloat, "==") -> Right I_F64Eq
+  (BCKFloat, "/=") -> Right I_F64Ne
+  (BCKFloat, "<") -> Right I_F64Lt
+  (BCKFloat, "<=") -> Right I_F64Le
+  (BCKFloat, ">") -> Right I_F64Gt
+  (BCKFloat, ">=") -> Right I_F64Ge
+  (BCKWord, "==") -> Right I_I64Eq
+  (BCKWord, "/=") -> Right I_I64Ne
+  (BCKWord, "<") -> Right I_I64LtU
+  (BCKWord, "<=") -> Right I_I64LeU
+  (BCKWord, ">") -> Right I_I64GtU
+  (BCKWord, ">=") -> Right I_I64GeU
+  (BCKInt, "==") -> Right I_I64Eq
+  (BCKInt, "/=") -> Right I_I64Ne
+  (BCKInt, "<") -> Right I_I64LtS
+  (BCKInt, "<=") -> Right I_I64LeS
+  (BCKInt, ">") -> Right I_I64GtS
+  (BCKInt, ">=") -> Right I_I64GeS
+  (BCKChar, "==") -> Right I_I64Eq
+  (BCKChar, "/=") -> Right I_I64Ne
+  (BCKChar, "<") -> Right I_I64LtS
+  (BCKChar, "<=") -> Right I_I64LeS
+  (BCKChar, ">") -> Right I_I64GtS
+  (BCKChar, ">=") -> Right I_I64GeS
+  _ -> refuse ("unsupported Eq/Ord operator: " ++ op)
+
+-- | The scalar constructor and payload lane of a boxed comparison
+-- dictionary kind (See Note [Boxed Eq/Ord and negate in WasmGC]).
+cmpKindShape :: BoxedCmpKind -> (MstgIdent, ValType)
+cmpKindShape kind = case kind of
+  BCKInt -> (printIntCon, VT_I64)
+  BCKWord -> (printWordCon, VT_I64)
+  BCKChar -> (printCharCon, VT_I64)
+  BCKDouble -> (printDoubleCon, VT_F64)
+  BCKFloat -> (printFloatCon, VT_F64)
+
+-- | A nullary boxed constructor shape (index, stored tag) for the
+-- @Bool@ results of 'cmpBoxedCmpOp': refuses on any fielded or
+-- undeclared constructor.
+boolConInfo :: Ctx -> MstgIdent -> Either String (Word32, Integer)
+boolConInfo ctx con = do
+  let te = cxTe ctx
+  conIdx <- orRefuse (Map.lookup con (teConIdx te)) ("unknown constructor: " ++ show con)
+  conTag <- orRefuse (Map.lookup con (teConTag te)) ("unknown constructor: " ++ show con)
+  conFields <- heapFieldsOf te con
+  _ <- case conFields of
+    [] -> Right ()
+    _ -> refuse ("Bool constructor " ++ miName con ++ " has unexpected fields")
+  Right (conIdx, conTag)
+
+-- | Compile a boxed @Eq@\\/@Ord@ operator application (See Note
+-- [Boxed Eq/Ord and negate in WasmGC]): @[dict, a, b]@ with an
+-- exact scalar dictionary, boxing the @Bool@ outcome.
+cmpBoxedCmpOp :: Ctx -> Env -> MstgIdent -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpBoxedCmpOp ctx env fun args isTail = do
+  let te = cxTe ctx
+  (aArg, bArg, kind) <- case args of
+    [MVarArg dict, a, b] -> case boxedCmpKindOfDict dict of
+      Just found -> Right (a, b, found)
+      Nothing -> refuse "Eq/Ord operator supports only the Int, Word, Char, Double or Float dictionary"
+    _ -> refuse "Eq/Ord operator needs a dictionary and two operands"
+  cmpInstr <- cmpInstrFor kind (miName fun)
+  let (con, payloadSort) = cmpKindShape kind
+  (conIdx, _conTag) <- boxedConInfo ctx con payloadSort
+  boolIdx <- orRefuse (Map.lookup boolTyIdent (teTyIdx te)) ("unknown tycon: " ++ show boolTyIdent)
+  (trueIdx, trueTag) <- boolConInfo ctx printTrueCon
+  (falseIdx, falseTag) <- boolConInfo ctx printFalseCon
+  let boolSort = VT_Ref (RefType True (HT_Var boolIdx))
+  _ <- checkTail te env [boolSort] isTail
+  aCode <- unboxBoxedArg ctx env conIdx aArg
+  bCode <- unboxBoxedArg ctx env conIdx bArg
+  let boxAt idx tag = [I_I32Const tag, I_StructNew idx]
+  Right (aCode ++ bCode ++ [cmpInstr, I_If (BT_Val boolSort) (boxAt trueIdx trueTag) (boxAt falseIdx falseTag)], [boolSort])
+
+-- | Compile a boxed @negate@ application (See Note [Boxed Eq/Ord
+-- and negate in WasmGC]): @[dict, a]@ with an exact @$fNumInt@,
+-- @$fNumDouble@ or @$fNumFloat@ dictionary, reboxing at the
+-- operand constructor.
+cmpNumNegateOp :: Ctx -> Env -> MstgIdent -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpNumNegateOp ctx env _fun args isTail = do
+  let te = cxTe ctx
+  (aArg, con, payloadSort) <- case args of
+    [MVarArg dict, a]
+      | isNumIntDictIdent dict -> Right (a, printIntCon, VT_I64)
+      | isNumDoubleDictIdent dict -> Right (a, printDoubleCon, VT_F64)
+      | isNumFloatDictIdent dict -> Right (a, printFloatCon, VT_F64)
+      | otherwise -> refuse "negate supports only the Int, Double or Float dictionary"
+    _ -> refuse "negate needs a dictionary and one operand"
+  (conIdx, conTag) <- boxedConInfo ctx con payloadSort
+  aCode <- unboxBoxedArg ctx env conIdx aArg
+  _ <- checkTail te env [VT_Ref (RefType True (HT_Var conIdx))] isTail
+  let negCode = case payloadSort of
+        VT_F64 -> aCode ++ [I_F64Neg]
+        _ -> [I_I64Const 0] ++ aCode ++ [I_I64Sub]
+  Right ([I_I32Const conTag] ++ negCode ++ [I_StructNew conIdx], [VT_Ref (RefType True (HT_Var conIdx))])
+
 -- Note [Decimal rendering in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'print' and 'show' over boxed 'Double'\\/@Float@ unbox the
@@ -8024,6 +8233,39 @@ blockTypeFor ctx rs = case [idx | (idx, sig) <- Map.toList (cxSigTypes ctx), sig
   idx : _ -> Right (BT_Type idx)
   [] -> refuse "multi-result block type is not a registered signature"
 
+-- Note [Non-tail case results in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A case in value position cannot always return the legacy
+-- single-@i64@ dummy ('caseResults'): real STG binds an
+-- @if@-case as a thunk feeding a boxed operator
+-- (@let sat = case b of {True -> I# 1; False -> I# 0} in sat + 5@),
+-- whose arms return boxed constructor references, and a
+-- polymorphic case over a @Double@\\/@Bool@ producer returns the
+-- producer lane. 'caseResultsFor' derives the single result lane
+-- of a non-tail case by joining its arms' sorts ('joinValLists'),
+-- exactly like the primitive case derives results from its
+-- default or literal arms: bottom arms (a lone @unreachable@)
+-- carry no lane and are skipped, every value arm must join to
+-- one lane, and disagreement refuses fail closed. Tail positions
+-- keep the enclosing function's results unchanged.
+-- See Note [Non-tail case results in WasmGC].
+
+-- | The result lane of a case: the enclosing results in tail
+-- position, the join of the sample arms' sorts in value position
+-- (See Note [Non-tail case results in WasmGC]).
+caseResultsFor :: Ctx -> Env -> Bool -> [MstgExpr] -> Either String [ValType]
+caseResultsFor ctx env isTail exprs = case isTail of
+  True -> Right (caseResults env True)
+  False -> do
+    compiled <- mapM (\e -> cmpExpr ctx env e False) exprs
+    let sortss = [s | (code, s) <- compiled, code /= [I_Unreachable]]
+    joined <- case sortss of
+      [] -> Right [VT_I64]
+      (first : rest) -> foldM (\acc s -> joinValLists (cxTe ctx) "case alternatives disagree" acc s) first rest
+    case joined of
+      [_] -> Right joined
+      _ -> refuse "case alternatives must produce exactly one value"
+
 -- Note [ADT br_on_cast/br_table dispatch in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Multi-constructor algebraic cases dispatch on the GC subtyping
@@ -8045,10 +8287,15 @@ blockTypeFor ctx rs = case [idx | (idx, sig) <- Map.toList (cxSigTypes ctx), sig
 --   scrutinee local) before its @struct.get@ field reads, so a tag
 --   that lied about the concrete type traps instead of reading the
 --   wrong struct layout.
--- * sparse or repeated tags: a sequential chain of matched
---   @br_on_cast@ blocks (fallthrough pushes a null marker of the
---   constructor type, tested with @ref.is_null@) with the remaining
---   arms in the @if@ else branch, preserving first-match order.
+-- * sparse or repeated tags: a sequential chain of @ref.test@
+--   probes against the non-null constructor type (a null
+--   scrutinee answers false there, never a match) with the
+--   remaining arms in the @if@ else branch, preserving
+--   first-match order; a matched arm narrows the scrutinee with
+--   the same trapping @br_on_cast@ block as the dense shape
+--   before its field reads, and only the matched path overwrites
+--   the scrutinee local, so a default binding the scrutinee
+--   still observes the real value on fallthrough.
 --
 -- Per-tycon tags are validated non-negative and distinct in
 -- 'buildTypeEnv' (See Note [ADT br_on_cast/br_table dispatch in
@@ -8103,7 +8350,7 @@ cmpAlgCase ctx env scrut tycon binder alts isTail = do
     [sort] | isTyconConSort te tycon sort ->
       Right [I_RefCast (RefType False (HT_Var tyIdx))]
     _ -> refuse "algebraic case scrutinee sort disagrees"
-  let results = caseResults env isTail
+  results <- caseResultsFor ctx env isTail ([rhs | (_, _, rhs) <- dataAlts] ++ [r | Just (MstgAlt _ _ r) <- [mDef]])
   base <- case mDef of
     Just d -> cmpDefaultArm ctx env d binderIdx tySort results isTail
     -- No trailing default: the case is exhaustive
@@ -8216,12 +8463,17 @@ cmpAlgCase ctx env scrut tycon binder alts isTail = do
       (I_Br _ : _) -> True
       (I_BrTable _ _ : _) -> True
       _ -> False
-    -- Sequential chain (sparse/repeated tags): matched-block
-    -- @br_on_cast@ with a null marker on fallthrough, then
-    -- @ref.is_null@ selects the remaining arms.
+    -- Sequential chain (sparse/repeated tags): a @ref.test@ probe
+    -- against the non-null constructor type selects the arm (a
+    -- null scrutinee answers false, never a match); the matched
+    -- arm then narrows the scrutinee with the same trapping
+    -- @br_on_cast@ block as the dense shape before its field
+    -- reads. The scrutinee local is only overwritten on the
+    -- matched path, so a default alternative binding the
+    -- scrutinee still observes the real value on fallthrough.
     wrapData binderIdx tyIdx bt (_, cidx, body) restM = do
       rest <- restM
-      let matched =
+      let narrowed =
             I_Block (BT_Val (VT_Ref (RefType True (HT_Var cidx))))
               [ I_LocalGet binderIdx
               , I_BrOnCast 0 (RefType True (HT_Var tyIdx)) (RefType True (HT_Var cidx))
@@ -8229,10 +8481,9 @@ cmpAlgCase ctx env scrut tycon binder alts isTail = do
               , I_RefNull (HT_Var cidx)
               ]
       return
-        [ matched
-        , I_LocalTee binderIdx
-        , I_RefIsNull
-        , I_If bt rest body
+        [ I_LocalGet binderIdx
+        , I_RefTest (concreteRefType cidx)
+        , I_If bt ([narrowed, I_LocalSet binderIdx] ++ body) rest
         ]
     fieldSet cidx scrutIdx (fidx, fieldBinder, raw) = do
       sort <- concreteSort (cxTe ctx) raw
@@ -8260,7 +8511,7 @@ cmpPolyCase ctx env scrut binder alts isTail = do
     _ -> Right ()
   _ <- checkBinderRep binder scrutRaw
   binderIdx <- stackIdxOf ctx env binder scrutSort
-  let results = caseResults env isTail
+  results <- caseResultsFor ctx env isTail [rhs | MstgAlt _ _ rhs <- [alt]]
   base <- cmpDefaultArm ctx env alt binderIdx scrutSort results isTail
   return (scrutCode ++ [I_LocalSet binderIdx] ++ base, results)
 
@@ -8693,7 +8944,7 @@ collectRefFuncs ctx order = dedup <$> concat <$> mapM (walkDef ctx) order
           | isWasmBottom fun = Right []
           -- See Note [Standard output in WasmGC]: print builtins
           -- take only first-order values.
-          | isItosIdent fun || isHPutStr2Ident fun || isPrintIdent fun || isPutStrLnIdent fun || isWasiPrintIdent fun || isWasiExitIdent fun || isNumIntOpIdent fun = Right []
+          | isItosIdent fun || isHPutStr2Ident fun || isPrintIdent fun || isPutStrLnIdent fun || isWasiPrintIdent fun || isWasiExitIdent fun || isBoxedScalarLaneIdent fun = Right []
           -- See Notes [Heap strings in WasmGC] and [IORef in WasmGC]:
           -- the new lanes take only first-order values here ('map'
           -- and '>>=' function arguments are globals or locals the
@@ -12994,7 +13245,7 @@ compileWith profile mod_ entry exportSpecs = do
         | isItosIdent ident = Right [RLifted]
         | isHPutStr2Ident ident = Right [RInt]
         | isPrintIdent ident || isPutStrLnIdent ident || isWasiPrintIdent ident || isWasiExitIdent ident = Right [RInt]
-        | isNumIntOpIdent ident = Right [RLifted]
+        | isBoxedScalarLaneIdent ident = Right [RLifted]
         | isLocalIdent ident = Right [RInt]
         | otherwise = case Map.lookup ident globOf of
             Just gkey -> orRefuse (Map.lookup gkey rawRes) "unknown function results"
