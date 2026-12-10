@@ -116,6 +116,24 @@ checkCount ctx v
       Left ("bitcode " ++ ctx ++ ": count too large: " ++ show v)
   | otherwise = Right (fromIntegral v)
 
+-- -- | Note [W277 block depth bound]: 'parseBlock' recursed on every
+-- nested @ENTER_SUBBLOCK@ with no bound, so a self-similar chain of
+-- 2M nested blocks (24 MB input) grew the parse stack/memory without
+-- limit instead of failing closed; the constant-stack notes above
+-- cover item\/operand walks but not this recursion. The writer nests
+-- at most 3 deep (module -> constants\/function -> items) and real
+-- LLVM bitcode comparably shallow, so 128 is generous headroom that
+-- still refuses cyclic\/hostile nesting at the bound.
+maxBlockDepth :: Int
+maxBlockDepth = 128
+
+-- | Refuse a block nesting depth past 'maxBlockDepth'.
+checkDepth :: Int -> Either String ()
+checkDepth d
+  | d > maxBlockDepth =
+      Left ("bitcode: block nesting depth exceeds bound: " ++ show d)
+  | otherwise = Right ()
+
 -- | An index that must fit an 'Int'.
 checkIx :: String -> Word64 -> Either String Int
 checkIx ctx v
@@ -398,9 +416,9 @@ lookupAid abMap aid = case Map.lookup aid abMap of
 -- a hostile block with hundreds of thousands of records exhausted
 -- the stack instead of failing closed; item order is unchanged.
 parseItems
-  :: Word32 -> Int -> Int -> Word64 -> Map Word64 Abbrev -> Cursor
+  :: Int -> Word32 -> Int -> Int -> Word64 -> Map Word64 Abbrev -> Cursor
   -> Either String ([Item], Cursor)
-parseItems bid w end nextAid abMap c = go [] nextAid abMap c
+parseItems depth bid w end nextAid abMap c = go [] nextAid abMap c
   where
     go :: [Item] -> Word64 -> Map Word64 Abbrev -> Cursor
        -> Either String ([Item], Cursor)
@@ -419,7 +437,8 @@ parseItems bid w end nextAid abMap c = go [] nextAid abMap c
                 else Left ("bitcode block " ++ show bid
                            ++ ": END_BLOCK misaligned")
             1 -> do
-              (blk, c2) <- parseBlock c1
+              checkDepth (depth + 1)
+              (blk, c2) <- parseBlock (depth + 1) c1
               go (ItBlk blk : acc) na am c2
             2 -> do
               (ab, c2) <- parseAbbrevDef c1
@@ -436,8 +455,8 @@ parseItems bid w end nextAid abMap c = go [] nextAid abMap c
 -- @ENTER_SUBBLOCK@ code with the parent width; the cursor sits at the
 -- block-id VBR. Content follows with the block's own width and a fresh
 -- abbreviation table.
-parseBlock :: Cursor -> Either String (Block, Cursor)
-parseBlock c = do
+parseBlock :: Int -> Cursor -> Either String (Block, Cursor)
+parseBlock depth c = do
   (bid64, c2) <- BR.readVBR 8 c
   (w64, c3) <- BR.readVBR 4 c2
   bid <- toWord32 "block" bid64
@@ -448,7 +467,7 @@ parseBlock c = do
   if endPos > BR.cursorLimit c5
     then Left ("bitcode block " ++ show bid ++ ": block overruns input")
     else do
-      (items, c6) <- parseItems bid w endPos 4 Map.empty c5
+      (items, c6) <- parseItems depth bid w endPos 4 Map.empty c5
       Right (Block bid items, c6)
 
 -- | Parse top-level blocks (abbrev width 2) until the input ends.
@@ -465,7 +484,7 @@ parseTop c0 = go [] c0
           (code, c1) <- BR.readBits 2 c
           case code of
             1 -> do
-              (blk, c2) <- parseBlock c1
+              (blk, c2) <- parseBlock 1 c1
               go (ItBlk blk : acc) c2
             _ -> Left ("bitcode: unexpected top-level code: " ++ show code)
 
@@ -572,7 +591,14 @@ opBytes = mapM byteChar
   where
     byteChar :: Word64 -> Either String Char
     byteChar w
-      | w <= 0x10FFFF = Right (chr (fromIntegral w))
+      -- Note [W277 string byte bound]: string-record operands are
+      -- bytes (the writer emits one @Word64@ per byte, and LLVM
+      -- reads them back as @char@). Accepting full Unicode scalars
+      -- let a flipped TRIPLE\/DATALAYOUT operand smuggle codepoints
+      -- past 255 into a decoded module that no byte-oriented
+      -- consumer (including this writer's own triple check) can
+      -- re-encode; refuse them here instead.
+      | w <= 0xFF = Right (chr (fromIntegral w))
       | otherwise = Left "bitcode: string byte out of range"
 
 -- | Look up a type id in a 'GEnv' table.
