@@ -1110,6 +1110,144 @@ public final class SourceDriver {
     return null;
   }
 
+  /*
+   * Note [W276 --make import dirs and missing-target banners]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Stock GHC searches a bare target in the invocation directory
+   * first, then each `-i<dirs>` root in order (colon-split, `=` form
+   * accepted, a lone `-i`/`-i=` clears the accumulated dirs), mapping
+   * a dotted module `Foo.Bar` onto `Foo/Bar.hs`. The driver resolved
+   * operands in cwd only, so `--make -isrc Top` died exit 2 before
+   * the frontend could build it, and a missing `--make` target took
+   * the driver's usage banner instead of GHC's exit-1 diagnostics
+   * (GHC-82272 / GHC-49196 / invalid-target). Non-`--make` missing
+   * operands keep the exit-2 usage lane unchanged.
+   */
+  /** {@code -i} roots from forwarded frontend args, in GHC search order. */
+  private static java.util.List<Path> importDirs(java.util.List<String> args, Path cwd) {
+    java.util.List<Path> dirs = new java.util.ArrayList<>();
+    for (int k = 0; k < args.size(); k++) {
+      String arg = args.get(k);
+      if (FRONTEND_VALUE_FLAGS.contains(arg)) {
+        k++;
+        continue;
+      }
+      if (FRONTEND_BOOL_FLAGS.contains(arg)) {
+        continue;
+      }
+      if (arg.equals("-i") || arg.equals("-i=")) {
+        dirs.clear();
+        continue;
+      }
+      if (arg.startsWith("-i") && arg.length() > 2) {
+        String rest = arg.substring(2);
+        if (rest.startsWith("=")) {
+          rest = rest.substring(1);
+        }
+        if (rest.isEmpty()) {
+          dirs.clear();
+          continue;
+        }
+        for (String elem : rest.split(java.io.File.pathSeparator, -1)) {
+          dirs.add(elem.isEmpty() ? cwd : cwd.resolve(elem));
+        }
+      }
+    }
+    return dirs;
+  }
+
+  /** {@link #resolveSourceOperand} extended through cwd then {@code -i} roots. */
+  private static Path resolveWithImportDirs(
+      Path cwd, String spelling, java.util.List<Path> dirs) {
+    Path direct = resolveSourceOperand(cwd, spelling);
+    if (direct != null) {
+      return direct;
+    }
+    String rel = spelling.startsWith("./") ? spelling.substring(2) : spelling;
+    boolean suffixed = rel.endsWith(".hs") || rel.endsWith(".lhs");
+    String moduleRel = suffixed ? null : rel.replace('.', '/');
+    java.util.List<Path> roots = new java.util.ArrayList<>();
+    roots.add(cwd);
+    roots.addAll(dirs);
+    for (Path root : roots) {
+      java.util.List<String> candidates = new java.util.ArrayList<>();
+      candidates.add(rel);
+      if (moduleRel != null && !moduleRel.equals(rel)) {
+        candidates.add(moduleRel);
+      }
+      for (String base : candidates) {
+        try {
+          Path cand = root.resolve(base);
+          if (java.nio.file.Files.isRegularFile(cand)) {
+            return cand.toRealPath();
+          }
+          for (String ext : HASKELL_EXTENSIONS) {
+            Path withExt = root.resolve(base + ext);
+            if (java.nio.file.Files.isRegularFile(withExt)) {
+              return withExt.toRealPath();
+            }
+          }
+        } catch (java.io.IOException | IllegalArgumentException | SecurityException e) {
+          return null;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The spelling downstream stages can re-resolve from cwd: unchanged
+   * when cwd alone resolves it, else the cwd-relative resolved path
+   * (an {@code -i}-only find, e.g. {@code src/Top.hs} for {@code Top}).
+   */
+  private static String rewrittenSpelling(Path cwd, String spelling, Path resolved) {
+    if (resolved == null || resolveSourceOperand(cwd, spelling) != null) {
+      return spelling;
+    }
+    try {
+      return cwd.relativize(resolved).toString();
+    } catch (IllegalArgumentException e) {
+      return resolved.toString();
+    }
+  }
+
+  /** Stock GHC's exit-1 refusal for one unresolvable `--make` target. */
+  private static int missingTargetError(String spelling) {
+    if (spelling.endsWith(".hs") || spelling.endsWith(".lhs")
+        || spelling.indexOf('/') >= 0 || spelling.indexOf('\\') >= 0) {
+      System.err.println("<no location info>: error: [GHC-49196] Can't find " + spelling);
+      System.err.println();
+      return 1;
+    }
+    if (isModuleName(spelling)) {
+      System.err.println("<no location info>: error: [GHC-82272]");
+      System.err.println("    module \u2018" + spelling + "\u2019 cannot be found locally");
+      System.err.println();
+      return 1;
+    }
+    System.err.println(
+        "target \u2018" + spelling + "\u2019 is not a module name or a source file");
+    return 1;
+  }
+
+  private static boolean isModuleName(String spelling) {
+    if (spelling.isEmpty()) {
+      return false;
+    }
+    for (String segment : spelling.split("\\.", -1)) {
+      if (segment.isEmpty() || !Character.isUpperCase(segment.charAt(0))) {
+        return false;
+      }
+      for (int k = 1; k < segment.length(); k++) {
+        char c = segment.charAt(k);
+        if (!Character.isLetterOrDigit(c) && c != '_' && c != '\'') {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   /**
    * Fail closed on malformed {@code -O} shapes ({@code -Ofoo}, {@code
    * -O-1}, ...): anything starting with {@code -O} that
@@ -1748,8 +1886,9 @@ public final class SourceDriver {
     String source = null;
     java.util.List<String> extraSourceSpellings = new java.util.ArrayList<>();
     java.util.List<Path> resolvedSources = new java.util.ArrayList<>();
+    java.util.List<Path> importDirs = importDirs(extraFrontendArgs, cwd);
     for (String spelling : sourceArgs) {
-      resolvedSources.add(resolveSourceOperand(cwd, spelling));
+      resolvedSources.add(resolveWithImportDirs(cwd, spelling, importDirs));
     }
     int entryIndex = -1;
     for (int k = 0; k < sourceArgs.size(); k++) {
@@ -1776,6 +1915,9 @@ public final class SourceDriver {
       }
     }
     if (entryIndex < 0) {
+      if (makeSeen) {
+        return missingTargetError(sourceArgs.get(0));
+      }
       return usageError("need one existing .hs file, got: " + sourceArgs.get(0));
     }
     Path entryPath = resolvedSources.get(entryIndex);
@@ -1826,6 +1968,9 @@ public final class SourceDriver {
         continue;
       }
       if (resolvedSources.get(k) == null) {
+        if (makeSeen) {
+          return missingTargetError(sourceArgs.get(k));
+        }
         return usageError("need one existing .hs file, got: " + sourceArgs.get(k));
       }
       // W273: an existing `.c` operand is a C companion target (the
@@ -1844,12 +1989,13 @@ public final class SourceDriver {
             || resolvedSources.get(k).toString().endsWith(".lhs"))) {
           return usageError("only one source file is supported, got: " + sourceArgs.get(k));
         }
-        extraSourceSpellings.add(sourceArgs.get(k));
+        extraSourceSpellings.add(rewrittenSpelling(cwd, sourceArgs.get(k), resolvedSources.get(k)));
         continue;
       }
       extraSourceSpellings.add(sourceArgs.get(k));
     }
-    source = sourceArgs.get(entryIndex);
+    source = rewrittenSpelling(
+        cwd, sourceArgs.get(entryIndex), resolvedSources.get(entryIndex));
     java.nio.file.Path src = resolvedSources.get(entryIndex);
     if (src == null || !java.nio.file.Files.isRegularFile(src)) {
       return usageError("need one existing .hs file, got: " + source);
@@ -2165,15 +2311,17 @@ public final class SourceDriver {
   }
 
   /**
-   * Refuses a provably bad {@code -odir}/{@code -hidir}/{@code -stubdir}
-   * (last spelling wins per flag, checked stubdir first) whose path is
-   * blocked by an existing regular file, with stock GHC's exact line
-   * and exit 1; returns 0 when every spelling is usable. Skipped
+   * Refuses a provably bad {@code -outputdir}/{@code -odir}/
+   * {@code -hidir}/{@code -stubdir} (last spelling wins per flag,
+   * checked {@code .o}, {@code .hi}, {@code .hie}, stubdir) whose path
+   * is blocked by an existing regular file, with stock GHC's exact
+   * line and exit 1; returns 0 when every spelling is usable. Skipped
    * entirely when a {@code -package} flag rides (the frontend owns
    * package-first ordering), and when the entry module name cannot be
-   * read for the {@code -odir}/{@code -hidir} artifact spelling.
+   * read for the artifact spelling.
    */
   private static int badOutputDirRefusal(java.util.List<String> args, Path entrySource) {
+    String outputdir = null;
     String odir = null;
     String hidir = null;
     String stubdir = null;
@@ -2182,14 +2330,18 @@ public final class SourceDriver {
       if (arg.startsWith("-package")) {
         return 0;
       }
-      if (arg.equals("-odir") || arg.equals("-hidir") || arg.equals("-stubdir")) {
+      if (arg.equals("-odir") || arg.equals("-hidir") || arg.equals("-stubdir")
+          || arg.equals("-outputdir")) {
         if (k + 1 < args.size()) {
+          String value = args.get(++k);
           if (arg.equals("-odir")) {
-            odir = args.get(++k);
+            odir = value;
           } else if (arg.equals("-hidir")) {
-            hidir = args.get(++k);
+            hidir = value;
+          } else if (arg.equals("-stubdir")) {
+            stubdir = value;
           } else {
-            stubdir = args.get(++k);
+            outputdir = value;
           }
         }
       } else if (arg.startsWith("-odir=") && arg.length() > 6) {
@@ -2198,15 +2350,30 @@ public final class SourceDriver {
         hidir = arg.substring(7);
       } else if (arg.startsWith("-stubdir=") && arg.length() > 9) {
         stubdir = arg.substring(9);
+      } else if (arg.startsWith("-outputdir=") && arg.length() > 11) {
+        outputdir = arg.substring(11);
       }
     }
-    String[] spellings = {stubdir, odir, hidir};
-    String[] flags = {"-stubdir", "-odir", "-hidir"};
-    for (int k = 0; k < flags.length; k++) {
-      if (spellings[k] == null) {
+    // W276: stock GHC stats artifacts in .o (odir, defaulting to
+    // -outputdir), .hi (hidir, defaulting likewise), then .hie (the
+    // -outputdir itself) order, and only then creates -stubdir.
+    String[][] checks = {
+      {odir != null ? odir : outputdir, ".o"},
+      {hidir != null ? hidir : outputdir, ".hi"},
+      {outputdir, ".hie"},
+    };
+    for (String[] check : checks) {
+      if (check[0] == null) {
         continue;
       }
-      String refusal = badDirMessage(flags[k], spellings[k], entrySource);
+      String refusal = badDirMessage(check[0], check[1], entrySource);
+      if (refusal != null) {
+        System.err.println(refusal);
+        return 1;
+      }
+    }
+    if (stubdir != null) {
+      String refusal = badStubdirMessage(stubdir);
       if (refusal != null) {
         System.err.println(refusal);
         return 1;
@@ -2215,14 +2382,8 @@ public final class SourceDriver {
     return 0;
   }
 
-  /** Stock GHC's refusal line for one blocked output directory, or null. */
-  private static String badDirMessage(String flag, String dir, Path entrySource) {
-    Path dirPath;
-    try {
-      dirPath = Path.of(dir);
-    } catch (RuntimeException e) {
-      return null;
-    }
+  /** The existing ancestor of {@code dir} that is not a directory, or null. */
+  private static Path blockingAncestor(Path dirPath) {
     Path ancestor = dirPath;
     while (ancestor != null && !java.nio.file.Files.exists(ancestor)) {
       ancestor = ancestor.getParent();
@@ -2230,17 +2391,42 @@ public final class SourceDriver {
     if (ancestor == null || java.nio.file.Files.isDirectory(ancestor)) {
       return null;
     }
-    if (flag.equals("-stubdir")) {
-      return ancestor.equals(dirPath)
-          ? dir + ": createDirectory: already exists (File exists)"
-          : dir + ": createDirectory: inappropriate type (Not a directory)";
+    return ancestor;
+  }
+
+  /** Stock GHC's refusal line for one blocked artifact directory, or null. */
+  private static String badDirMessage(String dir, String suffix, Path entrySource) {
+    Path dirPath;
+    try {
+      dirPath = Path.of(dir);
+    } catch (RuntimeException e) {
+      return null;
+    }
+    if (blockingAncestor(dirPath) == null) {
+      return null;
     }
     String module = moduleNameOf(entrySource);
     if (module == null) {
       return null;
     }
-    String artifact = module + (flag.equals("-odir") ? ".o" : ".hi");
-    return dirPath.resolve(artifact)
+    return dirPath.resolve(module.replace('.', '/') + suffix)
         + ": getModificationTime:getFileStatus: inappropriate type (Not a directory)";
+  }
+
+  /** Stock GHC's refusal line for one blocked {@code -stubdir}, or null. */
+  private static String badStubdirMessage(String dir) {
+    Path dirPath;
+    try {
+      dirPath = Path.of(dir);
+    } catch (RuntimeException e) {
+      return null;
+    }
+    Path ancestor = blockingAncestor(dirPath);
+    if (ancestor == null) {
+      return null;
+    }
+    return ancestor.equals(dirPath)
+        ? dir + ": createDirectory: already exists (File exists)"
+        : dir + ": createDirectory: inappropriate type (Not a directory)";
   }
 }
