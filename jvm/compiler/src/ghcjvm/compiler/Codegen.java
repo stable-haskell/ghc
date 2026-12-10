@@ -11441,7 +11441,7 @@ final class Codegen {
         paramReps.add(repOf(v, outerLocals));
       }
       int[] lanes = laneCountsOfReps(paramReps);
-      capacity(lanes, "join point " + b.binder().id());
+      capacityPhysical(lanes, "join point " + b.binder().id());
       spec.wordArgs = lanes[0];
       spec.refArgs = lanes[1];
       Map<String, Join> joinsForBody = new HashMap<>(scope);
@@ -12294,7 +12294,7 @@ final class Codegen {
         paramReps.add(loc.ref() ? Rep.LIFTED : Rep.INT);
       }
       int[] lanes = laneCountsOfReps(paramReps);
-      capacity(lanes, "thunk " + p.bind().binder().id());
+      capacityPhysical(lanes, "thunk " + p.bind().binder().id());
       spec.wordArgs = lanes[0];
       spec.refArgs = lanes[1];
       if (spec.bodyless) {
@@ -14301,7 +14301,7 @@ final class Codegen {
         paramReps.addAll(a.reps());
       }
       int[] lanes = laneCountsOfReps(paramReps);
-      capacity(lanes, "function value " + p.bind().binder().id());
+      capacityPhysical(lanes, "function value " + p.bind().binder().id());
       spec.wordArgs = lanes[0];
       spec.refArgs = lanes[1];
       spec.formalArity = formals.size();
@@ -27234,11 +27234,38 @@ final class Codegen {
   /**
    * A block's register arguments fit each lane (ADR 0012 section 3); otherwise
    * the enclosing top-level binding is refused (F4, freeze N08).
+   *
+   * <p>This is the frozen admitted-lane gate (see Note [Frozen admitted-lane
+   * capacity] in Abi): it still guards the materialize continuation and the
+   * tmc loop, whose 64-per-lane refusals / RETURN routing are pinned by
+   * frozen oracle checks. Internal thunk, function-value, and join blocks do
+   * NOT use it: Admission already admits local-function and function-value
+   * shapes up to the physical bank ({@code Abi.REGISTER_CAPACITY}), and those
+   * blocks ride the same physical banks via {@link #loadParam} /
+   * {@code writeArgs}, so they use {@link #capacityPhysical} instead. A wide
+   * (65..256) internal frame therefore compiles instead of being refused by
+   * a Codegen-only 64 gate that Admission never imposed.
    */
   private void capacity(int[] lanes, String what) throws Failure {
     // See Note [Frozen admitted-lane capacity] in Abi.
     if (lanes[0] > Abi.ADMITTED_LANE_CAPACITY || lanes[1] > Abi.ADMITTED_LANE_CAPACITY) {
       throw new Failure(what + " needs more than " + Abi.ADMITTED_LANE_CAPACITY
+          + " registers per lane for its arguments and free variables", owner);
+    }
+  }
+
+  /**
+   * Physical-bank gate for internal thunk / function-value / join blocks:
+   * their parameters are passed in the {@code Fiber} register banks, whose
+   * per-lane bound is {@link Abi#REGISTER_CAPACITY} (the same bound
+   * Admission applies to local functions and function values, and the same
+   * bound {@code writeArgs} enforces at every jump). Widths past the
+   * physical bank still refuse deterministically; widths in 65..256 compile
+   * and verify like any other block (Info lanes are plain ints).
+   */
+  private void capacityPhysical(int[] lanes, String what) throws Failure {
+    if (lanes[0] > Abi.REGISTER_CAPACITY || lanes[1] > Abi.REGISTER_CAPACITY) {
+      throw new Failure(what + " needs more than " + Abi.REGISTER_CAPACITY
           + " registers per lane for its arguments and free variables", owner);
     }
   }
