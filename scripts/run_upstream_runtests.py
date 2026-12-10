@@ -3631,6 +3631,40 @@ def _has_forbidden_tool_token(token) -> bool:
     return False
 
 
+# Note [Staged driver must be the executed driver (w274-s2c)]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``main`` stages a writable top and rewrites the staged
+# ``driver/testlib.py`` in place (the have_th gate above, the recipe
+# ``{compiler}`` gate above).  Those rewrites only ever execute when
+# the driver argv names the *staged* ``runtests.py``: Python puts the
+# script's own directory on ``sys.path`` (the launch transport does
+# the same from argv[3]), so ``from testlib import *`` loads the
+# staged module exactly when the staged script runs.  Exec'ing the
+# pristine ``<ghc-src>/testsuite/driver/runtests.py`` instead left
+# both gates inert on every staged jar lane -- the remaining ~367
+# direct-run ``UNEXPECTED_PASS`` rows (``th/`` and ``annotations/``
+# ``req_th`` funnelling to ``expect='fail'`` under
+# ``have_interp=False`` while PureTH genuinely passes, e.g.
+# ``ClosedFam1TH``/``CodeQ_HKD``) plus ``size_hello_obj``'s missing
+# native ``.o`` in the stats phase -- however faithfully the staged
+# copy was rewritten and however ingest-side classification masked
+# the stale verdicts in the pixel matrix.  :func:`driver_script_path`
+# therefore prefers ``<effective-top>/driver/runtests.py`` whenever
+# that file exists (staged tops always carry it via ``copytree``;
+# unstaged runs resolve to the identical ``ghc-src`` path) and falls
+# back to the pristine driver only when the effective top carries
+# no driver at all (custom out-of-tree ``--top`` selections keep
+# today's behavior verbatim).  ``validate_ghc_src`` still validates
+# the pristine tree; no other argv element changes.
+def driver_script_path(ghc_src, top):
+    """Executed driver script: staged top's when present, else pristine."""
+    top_path = Path(top) if top else Path(ghc_src) / "testsuite"
+    staged = top_path / "driver" / "runtests.py"
+    if staged.is_file():
+        return staged
+    return Path(ghc_src) / "testsuite" / "driver" / "runtests.py"
+
+
 # Note [build_argv caller-composed defaults]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # :func:`main` composes ``--config-file`` from ``--ghc-src`` before
@@ -3655,8 +3689,9 @@ def build_argv(args, facts, tools):
     if not getattr(args, "ghc_src", None):
         raise SystemExit("no GHC source tree: pass --ghc-src or set $GHC_SRC")
     ghc_src = Path(args.ghc_src)
-    driver = ghc_src / "testsuite" / "driver" / "runtests.py"
     top = Path(args.top) if args.top else ghc_src / "testsuite"
+    # See Note [Staged driver must be the executed driver (w274-s2c)].
+    driver = driver_script_path(ghc_src, top)
     rootdirs = (list(args.rootdir or [])
                 or discover_default_rootdirs(args.ghc_src))
     python = args.python or os.environ.get("PYTHON") or sys.executable
