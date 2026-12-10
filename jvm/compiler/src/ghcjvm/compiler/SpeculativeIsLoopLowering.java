@@ -99,7 +99,9 @@ import java.util.Set;
  *       {@code <#}); no allocation, no forcing, no calls. Yields, fuel
  *       polls, and register spills on the backedge are emitted by the
  *       backend exactly as for any unboxed loop (same protocol as the
- *       {@code ComprehensionSumLowering} fused loop).
+ *       {@code ComprehensionSumLowering} fused loop); since w278 the
+ *       direct-lane backedge poll is one outlined {@code fuelPoll} call,
+ *       so this fused loop's worker stays a single small method.
  * </ul>
  *
  * <p>Total and never throws: any refusal or internal inconsistency returns

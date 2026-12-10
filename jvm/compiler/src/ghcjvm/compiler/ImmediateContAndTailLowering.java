@@ -87,11 +87,19 @@ public final class ImmediateContAndTailLowering {
   /** Maximum single-alternative case layers in a loop-inline continuation. */
   static final int LOOP_RETURN_MAX_LAYERS = 4;
 
-  /** Maximum AST nodes in a loop-inline continuation (no double counting). */
-  static final int LOOP_RETURN_MAX_NODES = 56;
+  /**
+   * Maximum AST nodes in a loop-inline continuation (no double counting).
+   * w278: tightened 56 -&gt; 40 so duplicated continuations stay inside the
+   * Graal inlining budget of the enclosing {@code $direct} worker.
+   */
+  static final int LOOP_RETURN_MAX_NODES = 40;
 
-  /** Maximum sibling loop inlines per method (bounds nested duplication). */
-  static final int LOOP_RETURN_MAX_INLINE = 6;
+  /**
+   * Maximum sibling loop inlines per method (bounds nested duplication).
+   * w278: tightened 6 -&gt; 3; each inline duplicates its continuation into
+   * the hot worker, and six copies pushed workers past Graal's budget.
+   */
+  static final int LOOP_RETURN_MAX_INLINE = 3;
 
   /** Whether loop-body return continuations may inline (committed on). */
   public static boolean loopReturnInline() {

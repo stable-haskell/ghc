@@ -804,6 +804,8 @@ final class Codegen {
   static final MethodTypeDesc MT_INT = MethodTypeDesc.of(CD_int);
   /** No-arg boolean callees ({@code isNoPrompts}, {@code tryEnter*} guards). */
   static final MethodTypeDesc MT_BOOLEAN = MethodTypeDesc.of(CD_boolean);
+  /** w278: outlined direct-lane fuel poll {@code (Fiber) -> boolean}. */
+  static final MethodTypeDesc MT_FIBER_Z = MethodTypeDesc.of(CD_boolean, CD_FIBER);
   /** No-arg {@code Object} callees ({@code popR}). */
   static final MethodTypeDesc MT_POP_R = MethodTypeDesc.of(CD_Object);
   /** No-arg {@code long} callees ({@code popW}). */
@@ -1873,6 +1875,8 @@ final class Codegen {
   private boolean replayedFrameResume;
   final String className;
   private final ClassDesc thisClass;
+  /** w278: set by {@link #pollFuel} when a direct-lane backedge outlines to {@code fuelPoll}. */
+  private boolean needFuelPollHelper;
   /** D-085: post-rewrite SrcLoc file-literal key set, retained from construction. */
   private final Set<String> srcLocFiles;
   /** D-087: partitioned CAF shards, computed once after block emission finishes. */
@@ -4580,6 +4584,51 @@ final class Codegen {
             cb.putfield(CD_FIBER, "unboxedStatus", CD_int);
             cb.aconst_null();
             cb.areturn();
+          });
+    }
+    // w278: shared outlined direct-lane fuel poll (see pollFuel). Emitted
+    // once per class when any $direct body exists (the only directLane
+    // emitters) or a poll already requested it, so hot workers carry one
+    // invokestatic backedge instead of the inline guard+tick sequence.
+    boolean needFuelPoll = needFuelPollHelper;
+    if (!needFuelPoll) {
+      for (int i = 0; i < blocks.size(); i++) {
+        if (blocks.get(i).directBody != null) {
+          needFuelPoll = true;
+          break;
+        }
+      }
+    }
+    if (needFuelPoll) {
+      clb.withMethodBody("fuelPoll", MT_FIBER_Z,
+          ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC | ClassFile.ACC_FINAL, cb -> {
+            // Exact legacy sequence: skip the decrement only while
+            // SP_SINGLE_FIBER_UNBOUNDED holds and fuel > 1; else --fuel.
+            cb.invokestatic(CD_INFO, "isSingleFiberUnbounded", MT_BOOLEAN);
+            Label slow = cb.newLabel();
+            cb.ifeq(slow);
+            cb.aload(0);
+            cb.getfield(CD_FIBER, "fuel", CD_long);
+            cb.lconst_1();
+            cb.lcmp();
+            Label cont = cb.newLabel();
+            cb.ifgt(cont);
+            cb.labelBinding(slow);
+            cb.aload(0);
+            cb.dup();
+            cb.getfield(CD_FIBER, "fuel", CD_long);
+            cb.lconst_1();
+            cb.lsub();
+            cb.dup2_x1();
+            cb.putfield(CD_FIBER, "fuel", CD_long);
+            cb.lconst_0();
+            cb.lcmp();
+            cb.ifgt(cont);
+            cb.iconst_0();
+            cb.ireturn();
+            cb.labelBinding(cont);
+            cb.iconst_1();
+            cb.ireturn();
           });
     }
     // W24: $jvmDirect structured-recursion workers. Recursive bodies
@@ -25923,6 +25972,19 @@ final class Codegen {
     // iterations — flush the exact bytes charged so far.
     flushAllocCharge(m);
     CodeBuilder cb = m.cb;
+    if (m.directLane && m.fuelHoist == null) {
+      // w278: one outlined call per backedge (see the fuelPoll helper
+      // emitted in buildClass). The guard+tick sequence used to cost
+      // ~35B at every socket, pushing hot $direct workers over the
+      // Graal inlining/OSR budget (1.23x -> 2.19x regression); the
+      // ~29B helper itself stays inlineable everywhere. Semantics are
+      // the helper's exact legacy sequence; fall-through yields.
+      m.codegen().needFuelPollHelper = true;
+      cb.aload(1);
+      cb.invokestatic(m.codegen().thisClass, "fuelPoll", MT_FIBER_Z);
+      cb.ifne(go);
+      return;
+    }
     if (m.directLane) {
       // Wave 19 Track 4: while SP_SINGLE_FIBER_UNBOUNDED holds and fuel is
       // fresh, skip the decrement entirely (zero fuel traffic on the
