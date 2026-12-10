@@ -1349,37 +1349,57 @@ encodeOps (op : ops) pool = do
   Right ((op, chunk) : rest, pool2)
 
 -- | Strip provably unreachable instructions after non-falling
--- terminators (@athrow@, @goto@, switches, returns) up to the next
--- reachable label, iterating to a fixed point so dead labels and
--- dead exception-table entries are pruned cleanly.
+-- terminators (@athrow@, @goto@, switches, returns) by true graph
+-- reachability from the entry op (plus live exception-handler
+-- labels), following fall-through and every branch\/switch target.
+--
+-- Note [Dead-code reachability]: a one-step sweep that keeps any
+-- label referenced from any op cannot prune a dead loop whose
+-- back-edge references its own header, nor a dead case arm reached
+-- only from a dead switch after an @athrow@; such cycles survived
+-- to layout and failed with @unreachable label@ (or emitted dead
+-- @athrow@\/loop code with frames). Reachability from roots prunes
+-- exactly the ops whose only inbound edges are dead, and handlers
+-- survive only when their whole protected range is reachable.
 stripDeadOps :: [ExHandler] -> [Op] -> ([Op], [ExHandler])
-stripDeadOps handlers0 ops0 = fixTargets handlers0 ops0
+stripDeadOps handlers0 ops0 = prune handlers0
   where
-    -- B3: per-round reference\/label sets instead of per-op and
-    -- per-handler 'elem' scans (identical sweep verdicts; see Note
-    -- [B3 Mstg Driver Perf] in 'MstgAst').
-    fixTargets hs ops =
-      let refSet = Set.fromList ([ehHandler h | h <- hs] ++ concatMap opTargets ops)
-          ops' = sweep True refSet ops
-          keptSet = Set.fromList [lbl | OLabel lbl <- ops']
-          hs' =
-            [ h
-            | h <- hs
-            , ehStart h `Set.member` keptSet
-            , ehEnd h `Set.member` keptSet
-            , ehHandler h `Set.member` keptSet
-            , ehStart h /= ehEnd h
-            ]
-       in if length ops' == length ops && length hs' == length hs
-            then (ops', hs')
-            else fixTargets hs' ops'
-    sweep _ _ [] = []
-    sweep True refSet (op : rest) =
-      op : sweep (not (isTerminator op)) refSet rest
-    sweep False refSet (op@(OLabel name) : rest)
-      | name `Set.member` refSet = op : sweep True refSet rest
-      | otherwise = sweep False refSet rest
-    sweep False refSet (_ : rest) = sweep False refSet rest
+    total = length ops0
+    indexed = zip [0 ..] ops0
+    opAt = Map.fromList indexed
+    labelOf (OLabel nm) = Just nm
+    labelOf _ = Nothing
+    labelIdx = Map.fromList [(nm, i) | (i, op) <- indexed, Just nm <- [labelOf op]]
+    succs i = case Map.lookup i opAt of
+      Nothing -> []
+      Just op -> [labelIdx Map.! t | t <- opTargets op, Map.member t labelIdx]
+        ++ [i + 1 | not (isTerminator op), i + 1 < total]
+    reach hs = walk roots Set.empty
+      where
+        roots = [0 | total > 0]
+          ++ [idx | h <- hs, Just idx <- [Map.lookup (ehHandler h) labelIdx]]
+        walk [] seen = seen
+        walk (i : rest) seen
+          | i `Set.member` seen = walk rest seen
+          | otherwise = walk (succs i ++ rest) (Set.insert i seen)
+    prune hs =
+      let seen = reach hs
+          keptLabels = Set.fromList
+            [nm | i <- Set.toList seen, Just op <- [Map.lookup i opAt], Just nm <- [labelOf op]]
+          rangeHit h = case (Map.lookup (ehStart h) labelIdx, Map.lookup (ehEnd h) labelIdx) of
+            (Just s, Just e) -> any (\i -> s <= i && i < e) (Set.toList seen)
+            _ -> False
+          hs' = [ h
+                | h <- hs
+                , ehStart h `Set.member` keptLabels
+                , ehEnd h `Set.member` keptLabels
+                , ehHandler h `Set.member` keptLabels
+                , ehStart h /= ehEnd h
+                , rangeHit h
+                ]
+       in if length hs' == length hs
+            then ([op | (i, op) <- indexed, i `Set.member` seen], hs')
+            else prune hs'
     -- INV-QUAL-004: every 'Op' constructor is named, so a new
     -- opcode fails the build (-Wincomplete-uni-patterns) instead of
     -- silently classifying as fall-through (which would keep dead
