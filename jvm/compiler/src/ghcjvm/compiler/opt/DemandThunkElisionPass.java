@@ -161,7 +161,12 @@ import java.util.Set;
  * observed evaluating the second first, reversing trace order). So,
  * unlike {@code strict-call-arg} (which hoists evaluation across the
  * {@code let} and therefore needs entry demand or a total right-hand
- * side), multi-strict callees fail closed here.
+ * side), multi-strict callees fail closed here. Sole-strict callees
+ * fail closed the same way when the body head evaluates anything else
+ * before demanding the formal (a case/call/primop on another expression,
+ * or a prefix let rebinding the formal's key so the demanded variable
+ * is the let's thunk): see {@link #headPrefetchSafe}, whose verdict is
+ * filed per position in {@link StrictSig#prefetchSafe}.
  *
  * <p>Fail-closed gates: the callee must be saturated, carry exactly one
  * strict argument in total, and that argument must be a {@link
@@ -208,8 +213,25 @@ public final class DemandThunkElisionPass implements JstgPass {
     LAZY_S
   }
 
-  /** Arity plus per-position demand kinds for one callee. */
-  public record StrictSig(int arity, Map<Integer, Kind> strictArgs) {}
+  /**
+   * Arity plus per-position demand kinds for one callee, and the
+   * {@code LAZY_S} positions whose body head evaluates nothing before
+   * demanding that formal (see {@link #headPrefetchSafe}); prefetch of a
+   * position outside this set fails closed.
+   */
+  public record StrictSig(int arity, Map<Integer, Kind> strictArgs,
+      Set<Integer> prefetchSafe) {
+    /** Fail-closed construction: no position is prefetch-safe. */
+    public StrictSig(int arity, Map<Integer, Kind> strictArgs) {
+      this(arity, strictArgs, Set.of());
+    }
+
+    /** Null-normalizing canonical form: missing maps read as empty. */
+    public StrictSig {
+      strictArgs = strictArgs == null ? Map.of() : strictArgs;
+      prefetchSafe = prefetchSafe == null ? Set.of() : Set.copyOf(prefetchSafe);
+    }
+  }
 
   private final Map<String, StrictSig> extraEnv;
 
@@ -323,7 +345,13 @@ public final class DemandThunkElisionPass implements JstgPass {
     if (strict.isEmpty()) {
       return null;
     }
-    return new StrictSig(c.args().size(), Map.copyOf(strict));
+    Set<Integer> safe = new HashSet<>();
+    for (Map.Entry<Integer, Kind> e : strict.entrySet()) {
+      if (e.getValue() == Kind.LAZY_S && headPrefetchSafe(c, e.getKey())) {
+        safe.add(e.getKey());
+      }
+    }
+    return new StrictSig(c.args().size(), Map.copyOf(strict), Set.copyOf(safe));
   }
 
   /**
@@ -331,17 +359,26 @@ public final class DemandThunkElisionPass implements JstgPass {
    * past lazy {@code LetE} and profiling {@code TickE} prefixes only,
    * either cases a formal ({@code case x of ...} with alternatives) or
    * tail-calls a formal in function position ({@code x args...}, entering
-   * the formal before anything else). Any other body shape yields nothing
+   * the formal before anything else). A prefix let rebinding the formal's
+   * key shadows it: the following case/tail-call then enters the let
+   * thunk (whose right-hand side evaluates first), not the formal, so a
+   * shadowed key yields nothing. Any other body shape yields nothing
    * (fail closed).
    */
   private static Set<Integer> entryStrictPositions(
       Closure c, Map<String, Integer> formalIndex) {
     Set<Integer> out = new HashSet<>();
+    Set<String> shadowed = new HashSet<>();
     Expr e = c.body();
     while (true) {
       if (e instanceof TickE t) {
         e = t.body();
       } else if (e instanceof LetE l) {
+        for (Bind b : l.binds()) {
+          if (b != null && b.binder() != null && b.binder().id() != null) {
+            shadowed.add(b.binder().id().key());
+          }
+        }
         e = l.body();
       } else {
         break;
@@ -356,7 +393,7 @@ public final class DemandThunkElisionPass implements JstgPass {
         return Set.of();
       }
       Integer idx = formalIndex.get(s.fun().key());
-      if (idx != null) {
+      if (idx != null && !shadowed.contains(s.fun().key())) {
         out.add(idx);
       }
       return out;
@@ -366,11 +403,61 @@ public final class DemandThunkElisionPass implements JstgPass {
         return Set.of();
       }
       Integer idx = formalIndex.get(a.fun().key());
-      if (idx != null) {
+      if (idx != null && !shadowed.contains(a.fun().key())) {
         out.add(idx);
       }
     }
     return out;
+  }
+
+  /**
+   * True when {@code c}'s body head evaluates nothing before demanding
+   * formal {@code pos}: past lazy {@code LetE}/{@code TickE} prefixes the
+   * head either demands that formal (case scrutinee or tail-call head),
+   * or is a manifest value ({@link LitE}/{@link ConE}, whose fields stay
+   * unevaluated). A prefix let rebinding the formal's key shadows it (the
+   * demanded variable is the let binder, whose right-hand side evaluates
+   * first), and any other head shape (a case/call/primop evaluating a
+   * different expression first) fails closed. Prefetching the actual
+   * ahead of such a head would overtake that evaluation; see Note
+   * [Strict-actual prefetch].
+   */
+  private static boolean headPrefetchSafe(Closure c, int pos) {
+    Binder formal = pos >= 0 && pos < c.args().size() ? c.args().get(pos) : null;
+    if (formal == null || formal.id() == null) {
+      return false;
+    }
+    String key = formal.id().key();
+    Expr e = c.body();
+    while (true) {
+      if (e instanceof TickE t) {
+        e = t.body();
+      } else if (e instanceof LetE l) {
+        for (Bind b : l.binds()) {
+          if (b != null && b.binder() != null && b.binder().id() != null
+              && key.equals(b.binder().id().key())) {
+            return false;
+          }
+        }
+        e = l.body();
+      } else {
+        break;
+      }
+      if (e == null) {
+        return false;
+      }
+    }
+    if (e instanceof LitE || e instanceof ConE) {
+      return true;
+    }
+    if (e instanceof CaseE k) {
+      return k.scrut() instanceof App s && s.args().isEmpty() && s.fun() != null
+          && key.equals(s.fun().key());
+    }
+    if (e instanceof App a) {
+      return a.fun() != null && key.equals(a.fun().key());
+    }
+    return false;
   }
 
   /** Copy filed facts across a bind rebuild (arity never changes). */
@@ -705,6 +792,12 @@ public final class DemandThunkElisionPass implements JstgPass {
     Set<String> seen = new HashSet<>(1);
     for (Map.Entry<Integer, Kind> se : sig.strictArgs().entrySet()) {
       if (se.getValue() != Kind.LAZY_S) {
+        continue;
+      }
+      // See Note [Strict-actual prefetch]: a sole strict argument is not
+      // enough -- the callee body head must also evaluate nothing before
+      // demanding it, or the wrapper overtakes that evaluation.
+      if (sig.prefetchSafe() == null || !sig.prefetchSafe().contains(se.getKey())) {
         continue;
       }
       int i = se.getKey();
