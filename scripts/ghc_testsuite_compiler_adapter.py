@@ -1716,7 +1716,9 @@ def _is_target_name(arg: str) -> bool:
 # frontend accepts each silently, rc 0 with empty stderr, while
 # unpinned payloads would only raise spurious ``[GHC-93741]``
 # lines downstream, so they keep refusing here). The
-# ``deprecations`` category spelling is not a listed group.
+# ``deprecations`` category spelling is not a listed group; its
+# bare pair rides the custom-category lane (w277, see Note
+# [Adapter custom warning categories]).
 # See Note [Pixel adapter w173 boot libraries and warning groups].
 _WARNING_GROUPS = (
     "-W", "-Wall", "-Werror",
@@ -1752,8 +1754,8 @@ _WARNING_GROUP_NAMES = (
 # for exactly the same pinned names (``Session.hs`` accepts the
 # payload for every warning flag; ``--show-options`` lists the same
 # name set under ``-W``, ``-Werror=`` and ``-Wno-error=`` alike).
-# Unknown spellings (``-Wfoo``, ``-Wbar``, ``-Wfoobar``),
-# the ``deprecations`` warning category, and every other
+# Unknown spellings (``-Wfoo``, ``-Wbar``, ``-Wfoobar``) and
+# every other
 # ``=``-payload spelling (``-Wwarn=<name>`` for ordinary names,
 # custom-category payloads such as ``-Wwarn=x-mostly-harmless``,
 # ``-Wno-error=`` for unpinned names including custom-category
@@ -1905,13 +1907,19 @@ def _is_warning_group_payload(arg: str) -> bool:
 # the pinned frontend validates each loudly. This lane forwards
 # exactly the ``-W`` / ``-Wno-`` polarity pair for valid custom
 # categories -- the five live ``rename/should_compile`` rows need
-# ``-Wx-custom`` beside ``-Wno-duplicate-exports`` -- while the
-# ``=``-payload family (``-Werror=x-...`` / ``-Wwarn=x-...`` /
-# ``-Wno-error=x-...``), the ``deprecations`` category spelling
-# and every other ``-W`` shape stay refused under the existing
-# pins (the bare warning-group spellings ride via
-# ``_WARNING_GROUPS``, see w272 above). Grammar, never a per-warning
-# list: no test, suite, or category name is enumerated here. See
+# ``-Wx-custom`` beside ``-Wno-duplicate-exports``; w277 adds the
+# ``deprecations`` default-category spelling itself (live
+# ``warnings/should_fail`` ``WarningCategory6`` carries
+# ``-Wdeprecations`` beside ``-Werror=warnings-deprecations``, WC5
+# ``-Wno-deprecations``; stock GHC accepts both silently --
+# category controls only -- while the earlier refusal pins mistook
+# the category for the ``warnings-deprecations`` group) -- while
+# the ``=``-payload family (``-Werror=x-...`` / ``-Wwarn=x-...`` /
+# ``-Wno-error=x-...`` / ``-Werror=deprecations``) and every other
+# ``-W`` shape stay refused under the existing pins (the bare
+# warning-group spellings ride via ``_WARNING_GROUPS``, see w272
+# above). Grammar, never a per-warning list: the two
+# ``validWarningCategory`` arms are the whole rule. See
 # Note [Adapter custom warning categories] at the branch in
 # :func:`compile_arguments`.
 _CUSTOM_WARNING_CATEGORY_RE = re.compile(r"x-[A-Za-z0-9'-]+")
@@ -1920,13 +1928,16 @@ _CUSTOM_WARNING_CATEGORY_RE = re.compile(r"x-[A-Za-z0-9'-]+")
 def _is_custom_warning_category(value: str) -> bool:
     """Whether ``value`` is a GHC user-defined warning category.
 
-    Exactly ``x-`` plus one or more of letters, digits,
-    apostrophes and dashes (character-class scan, so no
-    NUL/newline/whitespace smuggling and no ``=`` payloads):
-    the ``Warnings.hs`` ``validWarningCategory`` grammar minus
-    the ``deprecations`` spelling, which stays refused under the
-    existing warning-group pins.
+    Exactly the ``Warnings.hs`` ``validWarningCategory`` grammar:
+    the ``deprecations`` default category (w277: live
+    ``WarningCategory6``/WC5 rows carry its bare polarity pair;
+    see Note [Adapter custom warning categories]), or ``x-`` plus
+    one or more of letters, digits, apostrophes and dashes
+    (character-class scan, so no NUL/newline/whitespace smuggling
+    and no ``=`` payloads).
     """
+    if value == "deprecations":
+        return True
     # See Note [B3 Hot-grammar single compilation].
     return _CUSTOM_WARNING_CATEGORY_RE.fullmatch(value) is not None
 
@@ -4037,11 +4048,45 @@ def _align_make_progress(out: bytes, err: bytes, argv: list[str],
         total = int(main.group(1)) + 1
         root = main.group(2).rsplit(b"/", 1)[-1][:-3]
         linking = (b"[%d of %d] Linking " % (total, total)) + root + b"\n"
-        if err:
+        if _diag_first(err):
+            # See Note [W277 depanal diagnostic-first merged order]:
+            # the diagnostic precedes progress in the merged stream,
+            # so the link step stays after progress on stdout.
+            out += linking
+        elif err:
             err += b"\n" + linking
         else:
             out += linking
     return out, err
+
+
+# Note [W277 depanal diagnostic-first merged order]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Stock ``ghc --make`` merges progress (stdout) and diagnostics
+# (stderr) into ``comp.stderr`` in emission order. Diagnostics
+# from the depanal phase (``Make.hs depanalE``:
+# ``warnUnusedPackages``/``warnMissingHomeModules``/
+# ``warnUnknownModules``, all ``<no location info>:`` shaped) are
+# logged *before* the first ``[N of M] Compiling`` line, so
+# ``UnusedPackages``/``MissingMod`` goldens open with the warning
+# block. Compilation-phase diagnostics (``File.hs:L:C:`` errors
+# and warnings) follow their module's progress line (the logger
+# flushes stdout first; ``BadFamInstDecl``/``SplicesUsed``
+# goldens). The seam captures the streams separately and used to
+# write stdout first unconditionally, inverting the depanal
+# shape. :func:`_diag_first` recognises exactly the anchored
+# ``<no location info>:`` head (after any leading blank lines the
+# frontend envelope leaves); the forwarding paths then write
+# stderr first and :func:`_align_make_progress` keeps the
+# synthesised ``Linking`` line after progress on stdout. Every
+# other shape keeps the progress-first order byte-identical, and
+# separately-captured streams are unaffected (write order only).
+_NO_LOCATION_PREFIX = b"<no location info>:"
+
+
+def _diag_first(err: bytes) -> bool:
+    """True when ``err`` opens with a depanal ``<no location info>:`` head."""
+    return err.lstrip(b"\r\n").startswith(_NO_LOCATION_PREFIX)
 
 
 def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
@@ -4070,10 +4115,20 @@ def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
     if keep:
         out, err = _align_make_progress(out, err, argv,
                                         proc.returncode == 0)
-    sys.stdout.buffer.write(out)
-    sys.stdout.buffer.flush()
-    sys.stderr.buffer.write(err)
-    sys.stderr.buffer.flush()
+    # See Note [W277 depanal diagnostic-first merged order]: a
+    # depanal ``<no location info>:`` diagnostic precedes kept
+    # progress in the merged stream; every other shape keeps
+    # stdout first. Separately-captured streams see no change.
+    if keep and out and _diag_first(err):
+        sys.stderr.buffer.write(err)
+        sys.stderr.buffer.flush()
+        sys.stdout.buffer.write(out)
+        sys.stdout.buffer.flush()
+    else:
+        sys.stdout.buffer.write(out)
+        sys.stdout.buffer.flush()
+        sys.stderr.buffer.write(err)
+        sys.stderr.buffer.flush()
     if proc.returncode == 2:
         return _forwarded_exit_code(proc.returncode, proc.stderr)
     if proc.returncode < 0:
@@ -4846,10 +4901,17 @@ def forward_worker_result(result: tuple[int, str, str],
         out_b = strip_make_progress(out_b)
     mapped_rc = _forwarded_exit_code(rc, err_b)
     err_b = forward_compiler_stderr(err_b, keep_progress=keep)
-    sys.stdout.buffer.write(out_b)
-    sys.stdout.buffer.flush()
-    sys.stderr.buffer.write(err_b)
-    sys.stderr.buffer.flush()
+    # See Note [W277 depanal diagnostic-first merged order].
+    if keep and out_b and _diag_first(err_b):
+        sys.stderr.buffer.write(err_b)
+        sys.stderr.buffer.flush()
+        sys.stdout.buffer.write(out_b)
+        sys.stdout.buffer.flush()
+    else:
+        sys.stdout.buffer.write(out_b)
+        sys.stdout.buffer.flush()
+        sys.stderr.buffer.write(err_b)
+        sys.stderr.buffer.flush()
     return mapped_rc
 
 
