@@ -41,8 +41,8 @@ import java.util.Optional;
  * <p>Fail-closed rules: an invalid {@code -p...} token (anything starting
  * with {@code -p} that is not {@code -prof}, {@code -px}, {@code -po*}, or a
  * value-flag head the driver consumes with its value, such as {@code
- * -package}), a {@code -po} with an empty or missing path, an unterminated
- * {@code +RTS} bracket, and a conflicting {@code -po} output path with
+ * -package}), a {@code -po} with an empty or missing path, and a
+ * conflicting {@code -po} output path with
  * profiling never armed (bare or {@code +RTS}-wrapped, including a path
  * orphaned by a later {@code -fno-prof*} disarm) all throw {@link
  * IllegalArgumentException} from {@link #parse}; the {@link
@@ -154,8 +154,10 @@ public final class CcsPhaseHookAdapter implements DriverPhaseHooks {
    * input fails closed loudly.
    *
    * @throws IllegalArgumentException on an invalid {@code -p...} token,
-   *     an empty or missing {@code -po} path, an unterminated {@code
-   *     +RTS} bracket, or a {@code -po} path with profiling never armed
+   *     an empty or missing {@code -po} path, or a {@code -po} path with
+   *     profiling never armed. Bracket ends follow pinned
+   *     {@code RtsFlags.c}: EOF implicitly ends a {@code +RTS} bracket,
+   *     {@code --RTS}/{@code --} end RTS parsing for good.
    */
   public static CcsFrontendOptions parse(List<String> args) {
     if (args == null) {
@@ -173,12 +175,15 @@ public final class CcsPhaseHookAdapter implements DriverPhaseHooks {
       }
       if (a.equals("+RTS")) {
         int end = i + 1;
-        while (end < args.size() && !args.get(end).equals("-RTS")) {
+        while (end < args.size()
+            && !"-RTS".equals(args.get(end))
+            && !"--RTS".equals(args.get(end))
+            && !"--".equals(args.get(end))) {
           end++;
         }
-        if (end >= args.size()) {
-          throw new IllegalArgumentException("unterminated +RTS bracket; refusing");
-        }
+        // EOF implicitly ends the bracket (pinned RtsFlags.c): a lone
+        // +RTS is an empty RTS run, never an error. --RTS/-- after the
+        // bracket end all RTS parsing (handled below).
         for (int j = i + 1; j < end; j++) {
           String r = args.get(j);
           if (r == null) {
@@ -209,8 +214,17 @@ public final class CcsPhaseHookAdapter implements DriverPhaseHooks {
             }
           }
         }
+        if (end < args.size() && ("--RTS".equals(args.get(end)) || "--".equals(args.get(end)))) {
+          // --RTS (final) and -- both end RTS parsing for good; the
+          // remaining tokens are program arguments, never profiles.
+          break;
+        }
         i = end;
         continue;
+      }
+      if (a.equals("--RTS")) {
+        // Final terminator outside a bracket: rest are program args.
+        break;
       }
       if (a.equals("-RTS")) {
         // A lone -RTS closes no bracket; GHC accepts it. Not ours.

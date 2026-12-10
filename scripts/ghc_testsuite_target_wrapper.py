@@ -61,8 +61,12 @@ other effective RTS control -- heap-census flags (no ``.hp`` writer on
 this target), heap limits (``-M``), statistics (``-t``/``-s``/``-S``/
 ``-T``), scheduler hints (``-C``), chunk requests (``-k``), malformed
 ``-K``, unknown ``-p...`` tokens, other ``-N`` shapes, stray
-tokens, unterminated brackets -- and nonempty GHCRTS are refused, never
+tokens, eventlog controls (``-l<styles>``, no ``.eventlog`` writer) --
+and nonempty GHCRTS are refused, never
 silently removed or presented to getArgs as if they had taken effect.
+Bracket ends follow pinned ``rts/RtsFlags.c``: EOF implicitly ends a
+bracket, ``--RTS`` ends RTS parsing for good, and ``--`` inside a
+bracket ends it while passing through itself.
 Markers after '--' are ordinary arguments in pinned rts/RtsFlags.c and
 pass through unchanged. A packaged JAR carrying the exact
 ``META-INF/ghc-jvm-check-prim-bounds`` marker entry (baked by the
@@ -646,11 +650,15 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
     heap limits (``-M``), statistics (``-t``/``-s``/``-S``/``-T``),
     scheduler hints (``-C``), chunk requests (``-k``), malformed
     ``-K`` (``-K0``, ``-K-1``, ``-Kfoo``, duplicate ``-K``),
-    unknown ``-p...`` tokens, other ``-N`` shapes, stray tokens, or an
-    unterminated bracket -- raises :class:`Refused` (never silent,
-    never a crash). A lone ``-RTS`` outside a bracket likewise
-    refuses. Markers after ``--`` are ordinary arguments in pinned
-    ``rts/RtsFlags.c`` and pass through unchanged. Pure and
+    unknown ``-p...`` tokens, other ``-N`` shapes, or stray tokens,
+    and eventlog controls (``-l``/``-l<styles>`` such as ``-ls``: no
+    ``.eventlog`` writer on this target) -- raises :class:`Refused`
+    (never silent, never a crash). Bracket shapes follow pinned
+    ``rts/RtsFlags.c``: EOF implicitly ends a bracket (a lone
+    ``+RTS`` is an empty bracket), a lone ``-RTS`` is consumed,
+    ``--RTS`` ends RTS parsing for good, and ``--`` inside a bracket
+    ends it while passing through itself. Markers after ``--`` are
+    ordinary arguments and pass through unchanged. Pure and
     unit-testable.
     """
     jvm_opts: list[str] = []
@@ -665,16 +673,20 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
             prog_args.extend(argv[i - 1:])
             break
         if tok != "+RTS":
-            if tok in ("-RTS", "--RTS"):
-                raise Refused(f"effective {tok} control is unsupported "
-                              "by the packaged runtime")
+            if tok == "--RTS":
+                # Final terminator: everything after is a program arg.
+                prog_args.extend(argv[i:])
+                break
+            if tok == "-RTS":
+                # Lone -RTS toggles out of RTS mode; GHC consumes it.
+                continue
             prog_args.append(tok)
             continue
         end = i
-        while end < n and argv[end] not in ("-RTS", "--"):
+        while end < n and argv[end] not in ("-RTS", "--RTS", "--"):
             end += 1
-        if end >= n or argv[end] != "-RTS":
-            raise Refused("unterminated +RTS bracket; refusing")
+        # EOF implicitly ends the bracket (pinned RtsFlags.c): a lone
+        # +RTS is simply an empty RTS run, never an error.
         j = i
         while j < end:
             r = argv[j]
@@ -709,6 +721,11 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
                     or r.startswith(("-t", "-s", "-S", "-T"))):
                 raise Refused(f"effective {r} control is unsupported "
                               "by the packaged runtime")
+            elif r == "+RTS":
+                continue
+            elif r == "-l" or r.startswith("-l"):
+                raise Refused(f"eventlog control {r} has no JVM execution "
+                              "(no .eventlog writer on this target); refusing")
             elif r in HEAP_CENSUS_RTS or r.startswith("-h"):
                 raise Refused(f"heap-census {r} has no JVM execution; "
                               "refusing")
@@ -718,8 +735,18 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
                 raise Refused(f"capability {r} is not a JVM capability "
                               "request; refusing")
             else:
+                if not r.startswith("-"):
+                    raise Refused(f"unexpected RTS argument: {r}; refusing")
                 raise Refused(f"effective {r} control is unsupported "
                               "by the packaged runtime")
+        if end >= n:
+            break
+        if argv[end] == "--RTS":
+            prog_args.extend(argv[end + 1:])
+            break
+        if argv[end] == "--":
+            prog_args.extend(argv[end:])
+            break
         i = end + 1
     return jvm_opts, prog_args
 

@@ -30,8 +30,8 @@ import java.util.Optional;
  * <p>Fail-closed rules: an invalid {@code -p...} token (anything
  * starting with {@code -p} that is not {@code -prof}, {@code -px},
  * {@code -po*}, or a value-flag head the driver consumes with its
- * value, such as {@code -package}), a {@code -po} with an empty or
- * missing path, and an unterminated {@code +RTS} bracket all throw
+ * value, such as {@code -package}), and a {@code -po} with an empty or
+ * missing path all throw
  * {@link IllegalArgumentException} from {@link #parse}; the {@link
  * #beforeFrontend} gate turns that into an attributed {@link
  * DriverPhaseHooks.HookRefusal}, so a bound hook refuses the build
@@ -123,8 +123,10 @@ public final class CcsProfPhaseHook implements DriverPhaseHooks {
    * Null input fails closed loudly.
    *
    * @throws IllegalArgumentException on an invalid {@code -p...}
-   *     token, an empty or missing {@code -po} path, or an
-   *     unterminated {@code +RTS} bracket.
+   *     token or an empty or missing {@code -po} path. Bracket ends
+   *     follow pinned {@code RtsFlags.c}: EOF implicitly ends a
+   *     {@code +RTS} bracket, {@code --RTS}/{@code --} end RTS
+   *     parsing for good.
    */
   public static CcsProfOptions parse(List<String> args) {
     if (args == null) {
@@ -142,12 +144,15 @@ public final class CcsProfPhaseHook implements DriverPhaseHooks {
       }
       if (a.equals("+RTS")) {
         int end = i + 1;
-        while (end < args.size() && !args.get(end).equals("-RTS")) {
+        while (end < args.size()
+            && !"-RTS".equals(args.get(end))
+            && !"--RTS".equals(args.get(end))
+            && !"--".equals(args.get(end))) {
           end++;
         }
-        if (end >= args.size()) {
-          throw new IllegalArgumentException("unterminated +RTS bracket; refusing");
-        }
+        // EOF implicitly ends the bracket (pinned RtsFlags.c): a lone
+        // +RTS is an empty RTS run, never an error. --RTS/-- after the
+        // bracket end all RTS parsing (handled below).
         for (int j = i + 1; j < end; j++) {
           String r = args.get(j);
           if (r == null) {
@@ -178,8 +183,17 @@ public final class CcsProfPhaseHook implements DriverPhaseHooks {
             }
           }
         }
+        if (end < args.size() && ("--RTS".equals(args.get(end)) || "--".equals(args.get(end)))) {
+          // --RTS (final) and -- both end RTS parsing for good; the
+          // remaining tokens are program arguments, never profiles.
+          break;
+        }
         i = end;
         continue;
+      }
+      if (a.equals("--RTS")) {
+        // Final terminator outside a bracket: rest are program args.
+        break;
       }
       if (a.equals("-RTS")) {
         // A lone -RTS closes no bracket; GHC accepts it. Not ours.
