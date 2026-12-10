@@ -2410,6 +2410,11 @@ data PrimShape
   | PCmpGeU
   | PDivU
   | PRemU
+  -- | Bit shift: the count operand is an @Int#@ lane and CIL
+  -- @shl@/@shr@/@shr.un@ take an @int32@ count (ECMA-335 III), so
+  -- the count coerces to 'TInt32', never to the 64-bit value lane
+  -- (an @i8@ count is unverifiable IL the old @PArith@ lane emitted).
+  | PShift CilInstr
 
 -- | Supported primops: GHC @...#@ spellings plus the camel-case
 -- aliases a JSTG producer may emit. Unknown names are refused with
@@ -2429,9 +2434,9 @@ primTable = Map.fromList $
           "minusWord#", "minusWord64#", "subWord64#"], PArith ISub)
       , (["mulInt64#", "timesInt64#", "timesInt64", "mulInt64", "*#", "timesInt#", "mulInt#",
           "timesWord#", "timesWord64#", "mulWord64#"], PArith IMul)
-      , (["quotInt64#", "divInt64", "quotInt64", "quotInt#", "divInt#", "quot#"], PArith IDiv)
+      , (["quotInt64#", "divInt64#", "divInt64", "quotInt64", "quotInt#", "divInt#", "quot#"], PArith IDiv)
       , (["remInt64#", "remInt64", "remInt#", "rem#"], PArith IRem)
-      , (["quotWord#", "quotWord64#", "quotWord32#", "quotWord16#", "quotWord8#"], PDivU)
+      , (["quotWord#", "quotWord64#", "divWord64#", "quotWord32#", "quotWord16#", "quotWord8#"], PDivU)
       , (["remWord#", "remWord64#", "remWord32#", "remWord16#", "remWord8#"], PRemU)
       , (["quotInt32#", "quotInt16#", "quotInt8#"], PArith IDiv)
       , (["remInt32#", "remInt16#", "remInt8#"], PArith IRem)
@@ -2441,11 +2446,18 @@ primTable = Map.fromList $
       , (["or#", "orI#", "or64#", "orInt64#", "orWord64#"], PArith IOr)
       , (["xor#", "xorI#", "xor64#", "xorInt64#", "xorWord64#"], PArith IXor)
       , (["uncheckedShiftL#", "uncheckedIShiftL#", "uncheckedShiftL64#",
-          "uncheckedIShiftL64#"], PArith IShl)
+          "uncheckedIShiftL64#", "uncheckedShiftLInt64#", "uncheckedIShiftLInt64#",
+          "uncheckedShiftLWord64#", "uncheckedIShiftLWord64#"], PShift IShl)
       , (["uncheckedShiftRA#", "uncheckedIShiftRA#", "uncheckedShiftRA64#",
-          "uncheckedIShiftRA#", "uncheckedIShiftRA64#"], PArith IShr)
+          "uncheckedIShiftRA#", "uncheckedIShiftRA64#", "uncheckedShiftRAInt64#",
+          "uncheckedIShiftRAInt64#"], PShift IShr)
+      -- The Word64 arithmetic-right spelling is logical in GHC
+      -- (defined through the RL lane), so it rides 'IShrUn'.
+      , (["uncheckedShiftRAWord64#", "uncheckedIShiftRAWord64#",
+          "uncheckedShiftRLWord64#", "uncheckedIShiftRLWord64#"], PShift IShrUn)
       , (["uncheckedShiftRL#", "uncheckedIShiftRL#", "uncheckedShiftRL64#",
-          "uncheckedIShiftRL#", "uncheckedIShiftRL64#"], PArith IShrUn)
+          "uncheckedIShiftRL#", "uncheckedIShiftRL64#", "uncheckedShiftRLInt64#",
+          "uncheckedIShiftRLInt64#"], PShift IShrUn)
       -- Note [Checked Int64/Word64 Primops]
       -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
       -- The @checked*@ family is the CLR checked-arithmetic door
@@ -2501,7 +2513,7 @@ primTable = Map.fromList $
       , (["orWord8#", "orWord16#", "orWord32#"], PArith IOr)
       , (["notWord8#", "notWord16#", "notWord32#"], PNot)
       , (["uncheckedShiftRLInt8#", "uncheckedShiftRLInt16#",
-          "uncheckedShiftRLInt32#"], PArith IShrUn)
+          "uncheckedShiftRLInt32#"], PShift IShrUn)
       , (["ltInt32#", "ltInt16#", "ltInt8#",
           "ltWord8#", "ltWord16#", "ltWord32#"], PCmpLt)
       , (["leInt32#", "leInt16#", "leInt8#",
@@ -3231,6 +3243,14 @@ lowerPrimOp name args = case args of
         [(ty, code)] -> do
           c <- coerceTo dom (ty, code)
           Right (dom, c ++ [INot])
+        _ -> Left ("primop arity mismatch: " ++ name)
+      -- Shift counts are 'Int#': coerce to 'TInt32' (the CIL
+      -- @shl@/@shr@ operand width), never to the value lane.
+      PShift instr -> case args of
+        [(ty1, code1), (ty2, code2)] -> do
+          c1 <- coerceTo dom (ty1, code1)
+          c2 <- coerceTo TInt32 (ty2, code2)
+          Right (dom, c1 ++ c2 ++ [instr])
         _ -> Left ("primop arity mismatch: " ++ name)
       PMadd -> case args of
         [(ty1, code1), (ty2, code2), (ty3, code3)] -> do
@@ -4603,7 +4623,8 @@ lowerExpr expr = case expr of
       | name == "plusWord2#" -> lowerPlusWord2 (stripVoidArgs args)
       | name == "timesWord2#" -> lowerTimesWord2 (stripVoidArgs args)
       | name == "timesInt2#" -> lowerTimesInt2 (stripVoidArgs args)
-      | name == "mulIntMayOflo#" -> lowerMulIntMayOflo (stripVoidArgs args)
+      | name == "mulIntMayOflo#" || name == "mulInt64MayOflo#" ->
+          lowerMulIntMayOflo name (stripVoidArgs args)
       | Just w <- lookup name pdepPextWidths ->
           lowerPdepPext name w (stripVoidArgs args)
       | name == "quotRemWord2#" -> lowerQuotRemWord2 (stripVoidArgs args)
@@ -4628,7 +4649,8 @@ lowerExpr expr = case expr of
         || name == "sameMVar#" || name == "sameTVar#"
         || name == "sameArray#" || name == "sameMutableArray#"
         || name == "sameSmallArray#" || name == "sameSmallMutableArray#"
-        || name == "sameMutableByteArray#" || name == "eqStablePtr#" ->
+        || name == "sameMutableByteArray#" || name == "sameByteArray#"
+        || name == "eqStablePtr#" ->
           lowerPtrEq name (stripNullArgs args)
       | name == "touch#" || name == "keepAlive#" ->
           lowerTouchOp name (stripVoidArgs args)
@@ -6686,14 +6708,16 @@ lowerTimesInt2 args = case args of
 -- No upstream 'mulIntMayOflo#' consumer can distinguish the exact
 -- answer from a conservative one other than by the zero/nonzero test.
 
--- | Lower @mulIntMayOflo#@ as the exact 'timesInt2Core' flag (0 or 1).
-lowerMulIntMayOflo :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
-lowerMulIntMayOflo args = case args of
+-- | Lower @mulIntMayOflo#@/@mulInt64MayOflo#@ as the exact
+-- 'timesInt2Core' flag (0 or 1); the 64-bit spelling rides the same
+-- signed 64x64->128 core (see Note [Exact Multiply Overflow Probe]).
+lowerMulIntMayOflo :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerMulIntMayOflo name args = case args of
   [a1, a2] -> do
     (c1, c2) <- wordPair a1 a2
     (body, tHN, _, _) <- timesInt2Core c1 c2
     return (TInt64, body ++ [ILdLoc tHN])
-  _ -> throwL "primop arity mismatch: mulIntMayOflo#"
+  _ -> throwL ("primop arity mismatch: " ++ name)
 
 -- Note [Parallel Bit Deposit and Extract]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
