@@ -206,6 +206,27 @@ public final class StableTable {
         + (name == null ? "null" : name.getClass().getName()));
   }
 
+  /*
+   * Note [StableName scalar-thunk chase]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Native makeStableName chases INDIRECTIONs to the indirectee object,
+   * whose heap identity is stable. Two JVM scalar-thunk shapes have no
+   * heap indirectee object: a settled ThunkW1 holds its word behind the
+   * private W1_EVALUATED marker, and a settled PrimResult behind the
+   * SETTLED_PRIM marker; payloadIfIndirect returns those markers
+   * verbatim, so chasing through it named the shared marker singleton
+   * and collided every settled scalar thunk onto one StableName
+   * (stableptr003 / stablename001 shapes over scalar lists). The chase
+   * in mkName therefore intercepts both shapes before the generic peek:
+   * a settled ThunkW1 names its memoized canonical box (boxedW1 caches
+   * one instance per thunk, so repeat naming is stable and distinct
+   * thunks stay distinct), and a settled PrimResult names the thunk
+   * itself (boxSettled mints a fresh box per call, so no box identity
+   * is stable; the thunk is the only stable identity carrier). Every
+   * other shape keeps the payloadIfIndirect chase unchanged; unsettled
+   * scalar thunks fall through and name themselves, as before.
+   */
+
   public StableName mkName(Object referent) {
     if (referent == null) {
       throw new IllegalStateException("REFUSED: makeStableName# on null referent");
@@ -223,6 +244,21 @@ public final class StableTable {
     Thunk first = null;
     java.util.IdentityHashMap<Thunk, Boolean> seen = null;
     while (key instanceof Thunk t) {
+      // Settled scalar thunks carry their result behind a private marker
+      // slot, and payloadIfIndirect would hand back that shared marker
+      // singleton — naming it would give every settled scalar thunk the
+      // SAME StableName. Chase each shape to a stable identity instead
+      // (See Note [StableName scalar-thunk chase] below).
+      if (t instanceof Thunk.ThunkW1 w1) {
+        if (w1.isW1Evaluated()) {
+          key = w1.boxedW1(); // memoized canonical box: stable identity
+          break;
+        }
+      } else if (t instanceof Thunk.PrimResult pr) {
+        if (pr.isPrimEvaluated()) {
+          break; // settled prim: the thunk itself is the stable identity
+        }
+      }
       // See Note [Fused Indirection Peek] in Thunk: one poll plus one
       // acquire per chase step instead of the old stateAcquire/payload pair.
       Object p = t.payloadIfIndirect();

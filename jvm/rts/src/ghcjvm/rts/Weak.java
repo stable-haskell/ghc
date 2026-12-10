@@ -62,15 +62,19 @@ import java.util.concurrent.atomic.AtomicInteger;
  * its safe point; live readers hold the monitor across the state check and
  * the field read, so they never observe the clear.
  *
- * <p>C finalizers (no-libdw profile only): {@code fp} must be exactly one of
- * the two nonzero {@code PURE} tokens dispensed by {@link LibdwDisabled}
- * ({@code &libdwPoolRelease}, {@code &backtraceFree}); every unknown, data,
- * or malformed function address is refused. Only flag 0 (one-pointer call
- * {@code fptr(ptr)}) is admitted; a nonzero flag needs a two-pointer call,
- * which is general FFI and is refused, as is a malformed {@code ptr} or
- * {@code env}. Synchronous C calls preserve both errno channels by
- * construction (the callees never touch errno) and are covered by
- * {@code WeakCheck}.
+ * <p>C finalizers: {@code fp} must be one of the two nonzero {@code PURE}
+ * tokens dispensed by {@link LibdwDisabled} ({@code &libdwPoolRelease},
+ * {@code &backtraceFree}), the pinned libc {@code &free} address
+ * ({@link MallocOps#finalizerFreeAddress}, materialized unconditionally for
+ * {@code newForeignPtr free p}), or — under {@code ghcjvm.allowUserFfi} — any
+ * {@code NATIVE} function address; every other unknown, data, or malformed
+ * function address is refused. Flag 0 (one-pointer call {@code fptr(ptr)})
+ * is admitted for every admitted shape; a nonzero flag (two-pointer call
+ * {@code fptr(env, ptr)}, the {@code addForeignPtrFinalizerEnv} form) is
+ * admitted for the pinned {@code &free} and user-native shapes and refused
+ * for the no-libdw tokens, as is a malformed {@code ptr} or {@code env}.
+ * Synchronous C calls preserve both errno channels by construction (the
+ * callees never touch errno) and are covered by {@code WeakCheck}.
  *
  * <p>Registry: strong administrative retention of every created wrapper until
  * it is swept after death. Retention here is explicitly {@code NON-semantic}:
@@ -860,7 +864,7 @@ public final class Weak {
    * so the hot body stays small enough for C2 to inline. */
   private static int faultAddCUnknown(Fiber f) {
     return f.fault("REFUSED: addCFinalizerToWeak# unknown function address"
-        + " (only the two no-libdw finalizers)");
+        + " (only the no-libdw finalizers and pinned &free)");
   }
 
   /** Cold refusal arm for {@link #addC} (B3): the fail-closed diagnostic lives out of line
@@ -924,10 +928,17 @@ public final class Weak {
     // no-libdw attach) skip the synchronized system-property lookup below.
     boolean userNativeCFin =
         fn.profile() == Addr.Profile.NATIVE && Boolean.getBoolean("ghcjvm.allowUserFfi");
-    if (!isPoolRelease(fn) && !isBacktraceFree(fn) && !userNativeCFin) {
+    // Pinned &free: the &free label materializes unconditionally (no
+    // allowUserFfi grant; Linker labelValue), so its finalizer form
+    // (newForeignPtr free p, fptr02) is admitted at either flag; execution
+    // routes through MallocOps.invokeCFinalizer's libc-free leg.
+    boolean pinnedFree =
+        !isPoolRelease(fn) && !isBacktraceFree(fn) && !userNativeCFin
+            && MallocOps.isPinnedFreeAddress(fn);
+    if (!isPoolRelease(fn) && !isBacktraceFree(fn) && !pinnedFree && !userNativeCFin) {
       return faultAddCUnknown(f);
     }
-    if (flag != 0 && !userNativeCFin) {
+    if (flag != 0 && !userNativeCFin && !pinnedFree) {
       return faultAddCFlag(f);
     }
     synchronized (w) {
@@ -1190,6 +1201,12 @@ public final class Weak {
           MallocOps.invokeCFinalizer(c.fp, c.ptr, c.flag, c.env);
           continue;
         }
+        // Pinned &free (admitted at attach without the user-FFI grant):
+        // run through the libc-free leg of invokeCFinalizer at either flag.
+        if (MallocOps.isPinnedFreeAddress(c.fp)) {
+          MallocOps.invokeCFinalizer(c.fp, c.ptr, c.flag, c.env);
+          continue;
+        }
         if (c.flag != 0) {
           throw coldNonzeroFlag();
         }
@@ -1220,6 +1237,10 @@ public final class Weak {
       // W34AD: pure field read first (see addC).
       if (c.fp.profile() == Addr.Profile.NATIVE
           && Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+        continue;
+      }
+      // Pinned &free mirror of runCFinalizers (admitted at either flag).
+      if (MallocOps.isPinnedFreeAddress(c.fp)) {
         continue;
       }
       if (c.flag != 0) {

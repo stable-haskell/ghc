@@ -249,6 +249,27 @@ public final class MallocOps {
   }
 
   /**
+   * Whether {@code a} is the pinned libc {@code free} address (the {@code &free}
+   * finalizer label, materialized with no {@code ghcjvm.allowUserFfi} grant; see
+   * {@link #finalizerFreeAddress}). Address-based, not instance-based: any
+   * carrier resolving to the libc {@code free} entry counts. False when libc
+   * {@code free} is absent ({@link #LIBC_FREE_ADDR} is 0), so admission stays
+   * fail-closed on a platform without it. Used by {@code Weak} C-finalizer
+   * admission so {@code newForeignPtr free p} (fptr02 shape) works without the
+   * user-FFI grant.
+   */
+  static boolean isPinnedFreeAddress(Addr a) {
+    if (a == null || LIBC_FREE_ADDR == 0L) {
+      return false;
+    }
+    try {
+      return toNativeAddress(a).address() == LIBC_FREE_ADDR;
+    } catch (RuntimeException refused) {
+      return false;
+    }
+  }
+
+  /**
    * Release a wrapper-allocated {@code FunPtr}.
    * See Note [W252-09 Pinned alloc family].
    */
@@ -4478,7 +4499,11 @@ public final class MallocOps {
     if (fnSeg.equals(java.lang.foreign.MemorySegment.NULL)) {
       return;
     }
-    if (cfinalizerLibcFree(fnSeg, ptr)) {
+    // Flag-aware libc-free leg: a flag-0 finalizer frees its data pointer,
+    // a nonzero-flag (env) finalizer frees its env pointer — the argument
+    // native code passes first to {@code fp(env, ptr)} (fptr01 test_env shape
+    // generalized to the pinned &free label).
+    if (cfinalizerLibcFree(fnSeg, flag == 0L ? ptr : env)) {
       return;
     }
     // Wave 29AS: NATIVE_LINKER (cached at class init) instead of a per-call
