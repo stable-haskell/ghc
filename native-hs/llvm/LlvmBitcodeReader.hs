@@ -1466,6 +1466,17 @@ orientRaw rm = rm
   , rmFuncBlks = reverse (rmFuncBlks rm)
   }
 
+-- | Total duplicate-symbol check over globals, functions and
+-- aliases (strict explicit recursion, no partial Prelude calls).
+checkDupNames :: [String] -> Either String ()
+checkDupNames = go Map.empty
+  where
+    go _ [] = Right ()
+    go seen (n : rest)
+      | Map.member n seen =
+          Left ("bitcode: duplicate symbol name: " ++ show n)
+      | otherwise = go (Map.insert n () seen) rest
+
 -- | Assemble the module from its raw parts.
 decodeModule :: Block -> ByteString -> Either String LlvmModule
 decodeModule blk stab = do
@@ -1487,6 +1498,11 @@ decodeModule blk stab = do
   globals <- mapM (decGlobal ge) (rmGlobals rm)
   aliases <- mapM (decAlias ge) (rmAliases rm)
   funcs <- decFuncList ge (rmFuncs rm) (rmFuncBlks rm)
+  -- Refuse duplicate symbol names: the writer rejects them
+  -- ('checkDuplicateSymbols'), so accepting them here would hand
+  -- back a module the round-trip bar cannot re-encode.
+  checkDupNames (map globName globals ++ map funName funcs
+                 ++ map aliasName aliases)
   Right LlvmModule
     { modTriple = maybe "" id (rmTriple rm)
     , modDataLayout = maybe "" id (rmLayout rm)

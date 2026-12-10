@@ -2289,10 +2289,17 @@ emitFuncDecl env f = do
       Just s  -> case Map.lookup s (envSections env) of
         Just i  -> fromIntegral i
         Nothing -> werr ("unknown section: " ++ s)
+    -- A 'ConstGlobalAddr' prefix consumes no constant id (see
+    -- 'numberModConsts'): it resolves to the named value id, exactly
+    -- like a global initializer in 'resolveInit'. Numbered constants
+    -- use their absolute rebased id. Both are stored +1 (0 = absent).
     prefixId = case funPrefixData f of
       Nothing -> 0
-      Just (t, c) ->
-        case Map.lookup (constKey t c) (envConsts env) of
+      Just (t, c) -> case c of
+        ConstGlobalAddr n -> case Map.lookup n (envNames env) of
+          Just i  -> fromIntegral (i + 1)
+          Nothing -> werr ("unknown global: " ++ n)
+        _ -> case Map.lookup (constKey t c) (envConsts env) of
           Just i  -> fromIntegral (i + 1)
           Nothing -> werr ("prefix constant not numbered: " ++ show (t, c))
     strOff n = case Map.lookup n (envStrtab env) of
