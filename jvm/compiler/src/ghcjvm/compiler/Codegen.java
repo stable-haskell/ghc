@@ -57,8 +57,12 @@ import java.lang.classfile.ClassFile;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.CodeModel;
 import java.lang.classfile.Label;
+import java.lang.classfile.Attribute;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.attribute.CodeAttribute;
+import java.lang.classfile.attribute.StackMapFrameInfo;
+import java.lang.classfile.attribute.StackMapTableAttribute;
+import java.lang.classfile.instruction.ExceptionCatch;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.DynamicCallSiteDesc;
 import java.lang.constant.MethodTypeDesc;
@@ -4239,9 +4243,16 @@ final class Codegen {
       // Wave 22B Gate-2: every $direct entry adds one in-class $sdirect static
       // forwarder (committed on; bulk condy stays opt-in).
       int sdirectCount = directCount;
-      ClassLimits.requireMethodCount(ownerPretty,
-          blocks.size() + 3 + directCount + sdirectCount + runDirectCount + addr2Count
-              + runDirectAddrCount + pureCount + unboxedCount + jvmDirectCount + sccPlans.size()); // b* + <init> + run + info
+      int methodTotal = blocks.size() + 3 + directCount + sdirectCount + runDirectCount + addr2Count
+              + runDirectAddrCount + pureCount + unboxedCount + jvmDirectCount + sccPlans.size(); // b* + <init> + run + info
+      ClassLimits.requireMethodCount(ownerPretty, methodTotal);
+      // w274-s1c: refuse oversized pools BEFORE ClassFile.build, on a
+      // provable floor (see poolFloorEstimate), so large closure/testsuite
+      // modules fail with the attributed Stage-1 diagnostic instead of a
+      // bare JDK pool-index throw mid-build. The exact measured pool is
+      // still enforced after build (requirePool + assertBuiltSizes).
+      ClassLimits.requireStage1Footprint(ownerPretty, poolFloorEstimate(
+          blocks.size() + directCount + sdirectCount, methodTotal), methodTotal);
       byte[] bytes = ClassFile.of().build(thisClass, this::buildClass);
       // Iso-05 part 2 (gate committed off): no companion classes are built;
       // wide constructors take the Con.ConN fallback.
@@ -4270,6 +4281,73 @@ final class Codegen {
       }
       throw e;
     }
+  }
+
+  /**
+   * Provable constant-pool floor before emission (w274-s1c): every method
+   * name is a distinct UTF8 entry (1), and every dispatched/called method
+   * additionally contributes a distinct NameAndType and Methodref entry
+   * (2 more), plus a fixed 64-entry allowance for the class/field/
+   * attribute skeleton. The floor never exceeds the real pool, so
+   * refusing above {@code POOL_SAFE} here cannot reject a module that
+   * would have fit; modules between the floor and the cap are still
+   * measured exactly after build.
+   */
+  static int poolFloorEstimate(int dispatchedMethods, int totalMethods) {
+    long floor = 3L * Math.max(0, dispatchedMethods) + Math.max(0, totalMethods) + 64;
+    return (int) Math.min(floor, Integer.MAX_VALUE);
+  }
+
+  /**
+   * Name of the first method carrying a builder-inserted dead-region
+   * artifact — an exception handler or StackMap frame typing
+   * {@code java/lang/Throwable} — or {@code null} when the class is
+   * clean. Generated code never emits JVM try/catch (Haskell catch
+   * state rides the explicit stack, INV-STACK-002), so any Throwable
+   * handler/frame is the class builder rewriting dead bytes, which
+   * the Loader refuses; {@code assertBuiltSizes} fails closed on it
+   * instead of returning a class that can never load.
+   */
+  static String deadThrowableFrameMethod(byte[] classFile) {
+    for (MethodModel method : ClassFile.of().parse(classFile).methods()) {
+      if (method.code().isPresent()
+          && method.code().get() instanceof CodeAttribute attr
+          && deadThrowableIn(attr)) {
+        return method.methodName().stringValue();
+      }
+    }
+    return null;
+  }
+
+  /** Whether one code attribute carries a Throwable dead-region artifact. */
+  private static boolean deadThrowableIn(CodeAttribute attr) {
+    for (ExceptionCatch handler : attr.exceptionHandlers()) {
+      if (handler.catchType().isPresent()
+          && "java/lang/Throwable".equals(handler.catchType().get().name().stringValue())) {
+        return true;
+      }
+    }
+    for (Attribute<?> attribute : attr.attributes()) {
+      if (attribute instanceof StackMapTableAttribute smt) {
+        for (StackMapFrameInfo frame : smt.entries()) {
+          if (hasThrowableType(frame.locals()) || hasThrowableType(frame.stack())) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean hasThrowableType(
+      List<StackMapFrameInfo.VerificationTypeInfo> types) {
+    for (StackMapFrameInfo.VerificationTypeInfo type : types) {
+      if (type instanceof StackMapFrameInfo.ObjectVerificationTypeInfo object
+          && "java/lang/Throwable".equals(object.className().name().stringValue())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -5594,6 +5672,11 @@ final class Codegen {
           throw new Failure(className + ": <module>: cannot measure code length of " + name);
         }
         int length = attr.codeLength();
+        // w274-s1c: zero dead Throwable frames leave emission.
+        if (deadThrowableIn(attr)) {
+          throw new Failure(className + ": <module>: dead java/lang/Throwable frame in " + name
+              + " (builder-rewritten dead region; Loader-refused)");
+        }
         try {
           if (name.startsWith("fillCafs$")
               || name.startsWith("initPapDescs$") || name.startsWith("initPapReps$")) {

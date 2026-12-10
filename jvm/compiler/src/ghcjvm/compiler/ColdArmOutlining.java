@@ -30,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
 
@@ -420,6 +421,12 @@ public final class ColdArmOutlining {
         return c;
       }
     }
+    // w274-s1c: an arm shadowed by an earlier default or an identical
+    // earlier lit/data pattern can never be selected, so lifting it
+    // would mint an unreachable top-level bind (pool/method growth and
+    // a dead entry block) for zero dispatch saving. Shadowed arms stay
+    // inline in both tiers; live arms keep the exact prior decision.
+    boolean[] shadowed = shadowedArms(alts);
     int seq = ctx.caseSeq++;
     Bind[] lifts = new Bind[n];
     // Tier 1 (unchanged): lift every heavy arm in arm order.
@@ -433,7 +440,7 @@ public final class ColdArmOutlining {
           && ctx.excluded.contains(liftName(ctx.funName, seq, i))) {
         continue;
       }
-      if (armW[i] < ARM_OUTLINE_MIN_WEIGHT) {
+      if (shadowed[i] || armW[i] < ARM_OUTLINE_MIN_WEIGHT) {
         continue;
       }
       Bind lift = tryLift(ctx, seq, i, c.binder(), alts.get(i), enclosing, joins);
@@ -460,7 +467,7 @@ public final class ColdArmOutlining {
     // tier 2 only considers the medium band below the tier-1 threshold.
     boolean[] tried = new boolean[n];
     for (int i = 0; i < n; i++) {
-      tried[i] = armW[i] >= ARM_OUTLINE_MIN_WEIGHT;
+      tried[i] = shadowed[i] || armW[i] >= ARM_OUTLINE_MIN_WEIGHT;
     }
     while (residual > ClassLimits.INLINE_CASE_WEIGHT_MAX) {
       int best = -1;
@@ -506,6 +513,43 @@ public final class ColdArmOutlining {
       return c;
     }
     return new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(out));
+  }
+
+  /**
+   * Arms that can never be selected: every arm after a {@code default}
+   * arm, and any {@code lit}/{@code data} arm whose pattern duplicates
+   * an earlier live arm of the same case. Conservative float/char
+   * literal identity follows {@code Lit} equality (kind, type, value);
+   * a {@code data} arm without a constructor is never treated as a
+   * duplicate.
+   */
+  private static boolean[] shadowedArms(List<Alt> alts) {
+    boolean[] shadowed = new boolean[alts.size()];
+    boolean sawDefault = false;
+    for (int i = 0; i < alts.size(); i++) {
+      Alt a = alts.get(i);
+      if (sawDefault) {
+        shadowed[i] = true;
+        continue;
+      }
+      if ("default".equals(a.c())) {
+        sawDefault = true;
+        continue;
+      }
+      for (int j = 0; j < i && !shadowed[i]; j++) {
+        Alt b = alts.get(j);
+        if (shadowed[j] || a.c() == null || !a.c().equals(b.c())) {
+          continue;
+        }
+        if ("lit".equals(a.c())) {
+          shadowed[i] = Objects.equals(a.lit(), b.lit());
+        } else if ("data".equals(a.c())) {
+          shadowed[i] = a.con() != null && b.con() != null
+              && a.con().key().equals(b.con().key());
+        }
+      }
+    }
+    return shadowed;
   }
 
   private static String liftName(String fun, int seq, int arm) {
