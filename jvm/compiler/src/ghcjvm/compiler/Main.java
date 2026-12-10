@@ -501,6 +501,28 @@ public final class Main {
           return usage("--cas-dir needs a directory");
         }
         casDir = Path.of(value);
+      } else if (argv[i].equals("--help")) {
+        // W275: --help is this internal compiler's own usage lane
+        // (stdout, exit 0), never GHC's unrecognised-flag banner.
+        System.out.println(
+            "usage: ghcjvm.compiler.Main [--help] [--require-entry] [--check-prim-bounds]"
+                + " [--opt-jstg[=SPEC]] [--emit-opt-jstg=DIR]"
+                + " [--stats-json=FILE] [--cp CP] [--link-mode=aot|cas-condy] [--cas-dir=DIR]"
+                + " [--ref-doc REF.jstg.json...] --jar OUT.jar DOC.jstg.json...");
+        return 0;
+      } else if (argv[i].equals("--jar")) {
+        // W275: a trailing known value flag names its missing value
+        // on this compiler's own usage banner (exit 2), never the
+        // unrecognised-flag banner for a flag that exists.
+        return usage("--jar needs a file");
+      } else if (argv[i].equals("--boot-docs")) {
+        return usage("--boot-docs needs a directory");
+      } else if (argv[i].equals("--ref-doc")) {
+        return usage("--ref-doc needs a file");
+      } else if (argv[i].equals("--cp")) {
+        return usage("--cp needs a value");
+      } else if (argv[i].equals("--cas-dir")) {
+        return usage("--cas-dir needs a directory");
       } else if (argv[i].startsWith("--")) {
         return unknownFlag(argv[i]);
       } else if (argv[i].startsWith("-") && argv[i].length() > 1) {

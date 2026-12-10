@@ -1209,6 +1209,10 @@ public final class SourceDriver {
     Boolean frontendCotuneOpt = null;
     java.util.List<String> sourceArgs = new java.util.ArrayList<>();
     java.util.List<String> extraFrontendArgs = new java.util.ArrayList<>();
+    // W275: a value-taking flag riding lone at end of argv (no token
+    // follows) is GHC's missing-argument refusal, which outranks the
+    // no-input-files refusal when no operand survives either.
+    String trailingMissingArg = null;
     for (int i = 0; i < argv.length; i++) {
       String arg = argv[i];
       // Verbosity is last-wins: -v / -v1+ select chatter, an explicit
@@ -1331,6 +1335,27 @@ public final class SourceDriver {
               ghcjvm.compiler.driver.PkgCasDriverCache.PROP_DIR, argv[i]);
           break;
         default:
+          // W275: --show-iface is a GHC query mode, never a compile
+          // target: it consumes the next token literally (even a
+          // dash-led one) or its =-joined value, then refuses exactly
+          // like stock GHC (missing argument / unreadable file /
+          // magic mismatch), exit 1. See Note [W275 should_fail driver
+          // banner parity] below.
+          if (arg.equals("--show-iface") || arg.startsWith("--show-iface=")) {
+            String value;
+            if (arg.equals("--show-iface")) {
+              if (i + 1 >= argv.length) {
+                return missingArgumentError(arg);
+              }
+              value = argv[++i];
+            } else {
+              value = arg.substring("--show-iface=".length());
+              if (value.isEmpty()) {
+                return missingArgumentError(arg);
+              }
+            }
+            return showIfaceRefusal(value);
+          }
           // Slice 4 program cache directory in =-joined spelling; a
           // bare prefix with no value fails closed with exit 2.
           if (arg.startsWith("--pkg-cas-dir=")) {
@@ -1392,6 +1417,7 @@ public final class SourceDriver {
           }
           if (FRONTEND_VALUE_FLAGS.contains(arg)) {
             if (i + 1 >= argv.length) {
+              trailingMissingArg = arg;
               extraFrontendArgs.add(arg);
               break;
             }
@@ -1404,7 +1430,20 @@ public final class SourceDriver {
                   arg.substring(0, arg.indexOf('=')))) {
             // -package=ghc-prim: GHC HasArg flags accept the
             // =-joined spelling (dropEq); the whole token rides
-            // verbatim and consumes nothing further.
+            // verbatim and consumes nothing further. W275: an empty
+            // =-joined value (-odir=) consumes the NEXT token exactly
+            // like GHC (verified against stock ghc 9.14: `-odir=
+            // Foo.hs` leaves no input files), and a trailing empty
+            // =-joined flag is GHC's missing-argument refusal naming
+            // the whole token, `=` included.
+            if (arg.indexOf('=') == arg.length() - 1) {
+              if (i + 1 >= argv.length) {
+                return missingArgumentError(arg);
+              }
+              extraFrontendArgs.add(arg.substring(0, arg.indexOf('=')));
+              extraFrontendArgs.add(argv[++i]);
+              break;
+            }
             extraFrontendArgs.add(arg);
             break;
           }
@@ -1435,6 +1474,7 @@ public final class SourceDriver {
               break;
             }
             if (i + 1 >= argv.length) {
+              trailingMissingArg = arg;
               extraFrontendArgs.add(arg);
               break;
             }
@@ -1448,6 +1488,8 @@ public final class SourceDriver {
             extraFrontendArgs.add(arg);
             if (arg.equals("-H") && i + 1 < argv.length) {
               extraFrontendArgs.add(argv[++i]);
+            } else if (arg.equals("-H")) {
+              trailingMissingArg = arg;
             }
             break;
           }
@@ -1563,6 +1605,9 @@ public final class SourceDriver {
       return usageError(e.getMessage());
     }
     if (sourceArgs.isEmpty()) {
+      if (trailingMissingArg != null) {
+        return missingArgumentError(trailingMissingArg);
+      }
       return noInputFilesError();
     }
     java.nio.file.Path cwd =
@@ -1624,6 +1669,37 @@ public final class SourceDriver {
         break;
       }
     }
+    // W275: link mode (`-o` outside `-c`) with no `module Main` target
+    // is stock GHC's GHC-95379 refusal (single- and multi-target, file
+    // and `--make` spellings alike; verified against stock ghc 9.14),
+    // never this driver's only-one-source usage banner. A target with
+    // no module header is implicitly `Main` in GHC, so an unparseable
+    // header counts as present and keeps the historical lanes below.
+    if (output != null && !compileOnly) {
+      boolean seenMain = false;
+      boolean seenNonMain = false;
+      boolean allResolved = true;
+      for (int k = 0; k < sourceArgs.size(); k++) {
+        Path resolved = resolvedSources.get(k);
+        if (resolved == null
+            || !(resolved.toString().endsWith(".hs")
+                || resolved.toString().endsWith(".lhs"))) {
+          if (sourceArgs.get(k).endsWith(".hs") || sourceArgs.get(k).endsWith(".lhs")) {
+            allResolved = false;
+          }
+          continue;
+        }
+        String module = moduleNameOf(resolved);
+        if (module == null || module.equals("Main")) {
+          seenMain = true;
+        } else {
+          seenNonMain = true;
+        }
+      }
+      if (allResolved && seenNonMain && !seenMain) {
+        return noMainOutputError();
+      }
+    }
     for (int k = 0; k < sourceArgs.size(); k++) {
       if (k == entryIndex) {
         continue;
@@ -1678,6 +1754,18 @@ public final class SourceDriver {
     }
     if (makeSeen && output == null) {
       compileOnly = true;
+    }
+    // W275: a provably bad -odir/-hidir/-stubdir (an existing ancestor
+    // or the path itself is a regular file) refuses here with stock
+    // GHC's exact lines, before any discovery or frontend staging can
+    // mask them behind this driver's own refusal. Missing directories
+    // are created by GHC and never refused here; a -package flag keeps
+    // the frontend's package-first ordering (see badOutputDirRefusal).
+    {
+      int badDir = badOutputDirRefusal(extraFrontendArgs, src);
+      if (badDir != 0) {
+        return badDir;
+      }
     }
     // Pragma-leveled modules settle the tuning default (see Note
     // [Pragma-leveled modules opt out of additive frontend tuning]):
@@ -1827,5 +1915,205 @@ public final class SourceDriver {
     System.err.println("ghc: no input files");
     System.err.println("Usage: For basic information, try the `--help' option.");
     return 1;
+  }
+
+  /*
+   * Note [W275 should_fail driver banner parity]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Stock GHC 9.14 answers `--show-iface` (this driver's query-mode
+   * refusal), an empty `-odir=`-style value, a trailing value flag,
+   * link mode `-o` with no `Main` target (GHC-95379), and an output
+   * directory blocked by a regular file with the exact one-line
+   * diagnostics reproduced below (exit 1, no driver banner). The
+   * driver owned each spelling before and answered its usage banner
+   * (exit 2), an unrecognised-flag banner, or a later pipeline
+   * refusal, so should_fail goldens could never match. Real compile
+   * failures are untouched: every other refusal keeps its lane, and
+   * `-Werror` keeps riding verbatim to the frontend (W274), whose own
+   * promotion decides the exit code. A `-package` flag suppresses the
+   * bad-directory pre-check because stock GHC reports an unsatisfiable
+   * package before it ever stats an output directory.
+   */
+  /** Stock GHC interface magic (see {@link #showIfaceRefusal}). */
+  private static final long IFACE_MAGIC = 33214052L;
+
+  /**
+   * The {@code --show-iface} query-mode refusal for one target operand,
+   * byte-identical to stock GHC for a missing file, a directory, a
+   * sub-4-byte file, and a magic mismatch. A file carrying the real
+   * GHC interface magic is refused honestly (exit 2): rendering a GHC
+   * {@code .hi} dump is not this driver's lane.
+   */
+  private static int showIfaceRefusal(String value) {
+    java.nio.file.Path path;
+    try {
+      path = java.nio.file.Path.of(value);
+    } catch (RuntimeException e) {
+      System.err.println(value + ": withBinaryFile: does not exist (No such file or directory)");
+      return 1;
+    }
+    if (java.nio.file.Files.isDirectory(path)) {
+      System.err.println(value + ": withBinaryFile: inappropriate type (is a directory)");
+      return 1;
+    }
+    if (!java.nio.file.Files.isRegularFile(path)) {
+      System.err.println(value + ": withBinaryFile: does not exist (No such file or directory)");
+      return 1;
+    }
+    byte[] head = new byte[4];
+    int read = 0;
+    try (var in = java.nio.file.Files.newInputStream(path)) {
+      while (read < head.length && (read += in.read(head, read, head.length - read)) > 0) {
+        // Fill the four magic bytes or hit end of file.
+      }
+    } catch (java.io.IOException e) {
+      System.err.println(value + ": withBinaryFile: does not exist (No such file or directory)");
+      return 1;
+    }
+    if (read < head.length) {
+      System.err.println("Data.Binary.getPrim: end of file");
+      return 1;
+    }
+    long got = ((head[0] & 0xffL) << 24) | ((head[1] & 0xffL) << 16)
+        | ((head[2] & 0xffL) << 8) | (head[3] & 0xffL);
+    if (got != IFACE_MAGIC) {
+      System.out.println("Magic: Wanted " + IFACE_MAGIC + ",");
+      System.out.println("       got    " + got);
+      System.err.println("magic number mismatch: old/corrupt interface file? (wanted "
+          + IFACE_MAGIC + ", got " + got + ")");
+      return 1;
+    }
+    return usageError("--show-iface on a GHC interface file is not supported by this driver: "
+        + value);
+  }
+
+  /** Link mode with `-o` but no `Main` target: stock GHC-95379, exit 1. */
+  private static int noMainOutputError() {
+    System.err.println("<no location info>: error: [GHC-95379]");
+    System.err.println("    Output was redirected with -o, but no output will be generated.");
+    System.err.println("    There is no module named \u2018Main\u2019.");
+    System.err.println();
+    return 1;
+  }
+
+  /**
+   * The module name declared by one source's head, or null when no
+   * readable {@code module} header exists (an implicit-Main file).
+   * Line-lexical like the pragma scan: the first line whose trimmed
+   * form opens with the {@code module} keyword names the module.
+   */
+  private static String moduleNameOf(Path source) {
+    byte[] buffer = new byte[16384];
+    int total = 0;
+    try (var in = java.nio.file.Files.newInputStream(source)) {
+      total = in.readNBytes(buffer, 0, buffer.length);
+    } catch (java.io.IOException | RuntimeException e) {
+      return null;
+    }
+    String text = new String(buffer, 0, total, java.nio.charset.StandardCharsets.UTF_8);
+    for (String line : text.split("\n", -1)) {
+      String trimmed = line.strip();
+      if (!trimmed.startsWith("module")) {
+        continue;
+      }
+      int k = 6;
+      if (k >= trimmed.length()
+          || (trimmed.charAt(k) != ' ' && trimmed.charAt(k) != '\t')) {
+        continue;
+      }
+      while (k < trimmed.length() && (trimmed.charAt(k) == ' ' || trimmed.charAt(k) == '\t')) {
+        k++;
+      }
+      int start = k;
+      while (k < trimmed.length()) {
+        char c = trimmed.charAt(k);
+        if (!Character.isLetterOrDigit(c) && c != '_' && c != '.' && c != '\'') {
+          break;
+        }
+        k++;
+      }
+      return k > start ? trimmed.substring(start, k) : null;
+    }
+    return null;
+  }
+
+  /**
+   * Refuses a provably bad {@code -odir}/{@code -hidir}/{@code -stubdir}
+   * (last spelling wins per flag, checked stubdir first) whose path is
+   * blocked by an existing regular file, with stock GHC's exact line
+   * and exit 1; returns 0 when every spelling is usable. Skipped
+   * entirely when a {@code -package} flag rides (the frontend owns
+   * package-first ordering), and when the entry module name cannot be
+   * read for the {@code -odir}/{@code -hidir} artifact spelling.
+   */
+  private static int badOutputDirRefusal(java.util.List<String> args, Path entrySource) {
+    String odir = null;
+    String hidir = null;
+    String stubdir = null;
+    for (int k = 0; k < args.size(); k++) {
+      String arg = args.get(k);
+      if (arg.startsWith("-package")) {
+        return 0;
+      }
+      if (arg.equals("-odir") || arg.equals("-hidir") || arg.equals("-stubdir")) {
+        if (k + 1 < args.size()) {
+          if (arg.equals("-odir")) {
+            odir = args.get(++k);
+          } else if (arg.equals("-hidir")) {
+            hidir = args.get(++k);
+          } else {
+            stubdir = args.get(++k);
+          }
+        }
+      } else if (arg.startsWith("-odir=") && arg.length() > 6) {
+        odir = arg.substring(6);
+      } else if (arg.startsWith("-hidir=") && arg.length() > 7) {
+        hidir = arg.substring(7);
+      } else if (arg.startsWith("-stubdir=") && arg.length() > 9) {
+        stubdir = arg.substring(9);
+      }
+    }
+    String[] spellings = {stubdir, odir, hidir};
+    String[] flags = {"-stubdir", "-odir", "-hidir"};
+    for (int k = 0; k < flags.length; k++) {
+      if (spellings[k] == null) {
+        continue;
+      }
+      String refusal = badDirMessage(flags[k], spellings[k], entrySource);
+      if (refusal != null) {
+        System.err.println(refusal);
+        return 1;
+      }
+    }
+    return 0;
+  }
+
+  /** Stock GHC's refusal line for one blocked output directory, or null. */
+  private static String badDirMessage(String flag, String dir, Path entrySource) {
+    Path dirPath;
+    try {
+      dirPath = Path.of(dir);
+    } catch (RuntimeException e) {
+      return null;
+    }
+    Path ancestor = dirPath;
+    while (ancestor != null && !java.nio.file.Files.exists(ancestor)) {
+      ancestor = ancestor.getParent();
+    }
+    if (ancestor == null || java.nio.file.Files.isDirectory(ancestor)) {
+      return null;
+    }
+    if (flag.equals("-stubdir")) {
+      return ancestor.equals(dirPath)
+          ? dir + ": createDirectory: already exists (File exists)"
+          : dir + ": createDirectory: inappropriate type (Not a directory)";
+    }
+    String module = moduleNameOf(entrySource);
+    if (module == null) {
+      return null;
+    }
+    String artifact = module + (flag.equals("-odir") ? ".o" : ".hi");
+    return dirPath.resolve(artifact)
+        + ": getModificationTime:getFileStatus: inappropriate type (Not a directory)";
   }
 }
