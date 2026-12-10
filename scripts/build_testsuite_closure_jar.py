@@ -119,10 +119,78 @@ def _boot_doc_paths(prefix: Path) -> list[Path] | None:
     return docs
 
 
+TH_INVENTORY = ROOT / "scripts" / "boot_inventory_th_support.txt"
+
+
+def _th_inventory_stems() -> list[str]:
+    """Pinned ghc-internal TH stems (the single source refresh_boot_archive stages)."""
+    try:
+        lines = TH_INVENTORY.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    return [line.strip() for line in lines
+            if line.strip() and not line.strip().startswith("#")
+            and line.strip().startswith("GHC.Internal.TH.")]
+
+
+def _th_ref_docs(boot_docs, closure_docs, closure_dir, build_dir, prefix):
+    """Ref-docs for ghc-internal TH modules the closure documents reference.
+
+    Containers documents (Data.IntSet.Internal / Data.Map.Internal)
+    reference `GHC.Internal.TH.Syntax`/`TH.Lib`/`TH.Lift` (unit
+    `ghc-internal`), which the 207-document boot index deliberately
+    lacks; without them the compiler warns on every missing unit.
+    Needed stems are inventory stems actually referenced by a closure
+    document. Each is located deterministically in the boot index,
+    the closure dir, the staged boot-archive docs, or the installed
+    prefix docs, in that order. Returns (found, missing) in inventory
+    order, deduplicated by document name.
+    """
+    stems = _th_inventory_stems()
+    if not stems:
+        return [], []
+    blobs = []
+    for doc in closure_docs:
+        try:
+            blobs.append(doc.read_bytes())
+        except OSError:
+            blobs.append(b"")
+    needed = [s for s in stems if any(s.encode() in b for b in blobs)]
+    if not needed:
+        return [], []
+    by_name = {p.name: p for p in boot_docs}
+    search_dirs = [closure_dir, build_dir / "boot-archive" / "docs"]
+    if prefix is not None:
+        search_dirs.append(prefix / "share" / "ghc-jvm" / "docs")
+    found, missing = [], []
+    for stem in needed:
+        name = f"{stem}.jstg.json"
+        hit = by_name.get(name)
+        if hit is None:
+            for directory in search_dirs:
+                candidate = directory / name
+                if candidate.is_file():
+                    hit = candidate
+                    break
+        (found if hit is not None else missing).append(hit if hit is not None else stem)
+    return found, missing
+
+
+def th_missing_refuses(missing, *, strict: bool) -> bool:
+    """Remote pixel runs stage only the 207 boot docs (no TH support), so a
+    missing referenced TH ref-doc warns and proceeds (legacy missing-unit
+    warnings) unless strict (`--require-th-support` /
+    $GHC_JVM_REQUIRE_TH_SUPPORT=1, e.g. a `--stage-th-support` validation
+    run) demands fail-closed refusal."""
+    return bool(missing) and strict
+
+
 def _fingerprint(compiler_jar: Path, rts_jar: Path, bcprov_jar: Path,
-                 index: Path, boot_docs: list[Path], closure_docs: list[Path]) -> str:
+                 index: Path, boot_docs: list[Path], closure_docs: list[Path],
+                 extra_docs=()) -> str:
     digest = hashlib.sha256()
-    for path in [compiler_jar, rts_jar, bcprov_jar, index, *sorted(boot_docs), *sorted(closure_docs)]:
+    for path in [compiler_jar, rts_jar, bcprov_jar, index, *sorted(boot_docs),
+                 *sorted(extra_docs), *sorted(closure_docs)]:
         digest.update(_sha_file(path).encode("ascii"))
         digest.update(b"\0")
         digest.update(str(path.name).encode("utf-8"))
@@ -139,7 +207,13 @@ def main() -> int:
     parser.add_argument("--java", default=None, help="java executable (default: $JAVA_HOME/bin/java)")
     parser.add_argument("--compiler-env", default="TEST_HC",
                         help="env var naming the compiler under test (default: TEST_HC)")
+    parser.add_argument("--require-th-support", action="store_true",
+                        help="fail closed when a referenced ghc-internal TH "
+                             "ref-doc is absent (default: warn and proceed; "
+                             "see also $GHC_JVM_REQUIRE_TH_SUPPORT=1)")
     args = parser.parse_args()
+    strict_th = args.require_th_support or os.environ.get(
+        "GHC_JVM_REQUIRE_TH_SUPPORT", "") == "1"
 
     build_dir = Path(args.build_dir) if args.build_dir else (ROOT / ".build")
     closure_dir = ensure_testsuite_closure(build_dir)
@@ -181,8 +255,34 @@ def main() -> int:
               f"{'...' if len(absent) > 4 else ''}); refusing", file=sys.stderr)
         return 1
 
+    # ghc-internal TH ref-docs: containers documents reference
+    # GHC.Internal.TH.Syntax/TH.Lift (unit ghc-internal is absent from
+    # the boot index by design); wire the staged documents as
+    # --ref-doc only (never emitted into the jar, class-footprint
+    # bound) and fail loudly when a referenced one cannot be located,
+    # instead of compiling past missing-unit warnings.
+    th_ref_docs, th_missing = _th_ref_docs(boot_docs, closure_docs, closure_dir, build_dir, prefix)
+    th_only = [p for p in th_ref_docs if p.name not in boot_names]
+    if th_missing_refuses(th_missing, strict=strict_th):
+        print(f"closure-archive: ghc-internal TH ref-docs absent ({', '.join(th_missing)}); "
+              "stage them via scripts/refresh_boot_archive.py --stage-th-support; refusing",
+              file=sys.stderr)
+        return 1
+    if th_missing:
+        print(f"closure-archive: warning: ghc-internal TH ref-docs absent "
+              f"({', '.join(th_missing)}); proceeding without them (remote "
+              "207-doc staging); stage via scripts/refresh_boot_archive.py "
+              "--stage-th-support or pass --require-th-support to refuse",
+              file=sys.stderr)
+    if th_only:
+        th_names = {p.name for p in th_only}
+        closure_docs = [p for p in closure_docs if p.name not in th_names]
+        if not closure_docs:
+            print("closure-archive: no extra closure documents; nothing to package", file=sys.stderr)
+            return 0
+
     index = prefix / "share/ghc-jvm/bootlib.index.json"
-    fingerprint = _fingerprint(compiler_jar, rts_jar, bcprov_jar, index, boot_docs, closure_docs)
+    fingerprint = _fingerprint(compiler_jar, rts_jar, bcprov_jar, index, boot_docs, closure_docs, th_only)
     try:
         stamped = digest_path.read_text(encoding="utf-8").strip()
     except OSError:
@@ -200,6 +300,7 @@ def main() -> int:
             "-cp", os.pathsep.join(str(p) for p in (compiler_jar, rts_jar, bcprov_jar)),
             "ghcjvm.compiler.Main",
             *[arg for doc in sorted(boot_docs) for arg in ("--ref-doc", str(doc))],
+            *[arg for doc in th_only for arg in ("--ref-doc", str(doc))],
             "--jar", str(tmp_jar),
             *[str(doc) for doc in closure_docs]]
     try:

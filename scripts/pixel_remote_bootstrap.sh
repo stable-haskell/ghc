@@ -975,6 +975,22 @@ run_stage_make() {
   fi
 }
 
+# TH-support staging note (w271-s1a): the snapshot carries only the 207
+# boot docs, so referenced ghc-internal TH ref-docs (Syntax/Lib/Lift) are
+# absent here. Staging them via refresh_boot_archive.py --stage-th-support
+# would rewrite boot-archive.jar/manifest after prepare-boot-archive
+# minted the bound native receipt, breaking that binding; instead this
+# bootstrap warn-not-fails and build_testsuite_closure_jar.py
+# warns-and-proceeds by default (it refuses only under
+# --require-th-support / $GHC_JVM_REQUIRE_TH_SUPPORT=1, e.g. a dedicated
+# --stage-th-support validation run). Already-staged TH docs are silent.
+stage_th_support() {
+  local _idx="${PREFIX}/boot-archive/bootlib.index.json"
+  if [[ -f "${_idx}" ]] && ! grep -q "GHC.Internal.TH.Syntax" "${_idx}" 2>/dev/null; then
+    log "warning: ghc-internal TH support docs not staged (207-doc boot snapshot); closure-jar builds warn-and-proceed without TH ref-docs (stage manually via refresh_boot_archive.py --stage-th-support)"
+  fi
+}
+
 stage_receipt() {
   if [[ -d "${PREFIX}/demo-bootlib" ]]; then
     chmod -R u+w "${PREFIX}/demo-bootlib" 2>/dev/null || true
@@ -994,6 +1010,7 @@ stage_receipt() {
     run_stage_make prepare-demo-stage "BUILD_ROOT=${PREFIX}"
   fi
   run_stage_make prepare-boot-archive "BUILD_ROOT=${PREFIX}"
+  stage_th_support
   run_stage_make install-demo "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}"
   run_stage_make install-native-envelope "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}"
   run_stage_make native-jar-build supervisor-build install-native-cli "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}" "NATIVE_CMD_NAME=jvm-unknown-java25-ghc"

@@ -2,6 +2,7 @@
 package ghcjvm.compiler.driver;
 
 import ghcjvm.compiler.SourceDriver;
+import java.io.File;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
@@ -183,6 +184,16 @@ import java.util.Set;
  * fail-closed refusals. See Note [PureTH Slice 14 stringification,
  * blue paint, and pattern splices] in {@code
  * GhcJvm.Frontend.PureThSplice}.
+ *
+ * <p>Slice 15 resolves GHC/RTS system headers (the {@code
+ * MachDeps.h} shape in T10245, cgrun071..080, T12136, cas_int) the
+ * way the oracle does: quote-includes search the includer directory
+ * and user {@code -I} dirs first, then the configured GHC include
+ * dirs (explicit include dir, libdir, or the {@code ghc} on PATH --
+ * never a subprocess, so the resident worker resolves identically),
+ * and a known GHC system header that still cannot be located defers
+ * to the frontend like an angle include instead of failing closed.
+ * See Note [PureTH MachDeps GHC header resolution].
  *
  * <p>See Note [Frontend PhaseHooks Seam] in PhaseHooks.
  *
@@ -3172,39 +3183,228 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   }
 
   /**
-   * Include dirs from joined {@code -I} spellings, resolved against
-   * the invocation directory. A bare {@code -I} rides verbatim to the
-   * frontend (never consumed), exactly like GHC.
+   * Include dirs from {@code -I} spellings (joined {@code -Idir},
+   * {@code -I=dir}, and the split {@code -I dir} shape test drivers
+   * emit) plus the parent directory of any {@code -include <file>}
+   * header forced ahead of the source, resolved absolute against
+   * the invocation directory (the resident worker's cwd may differ,
+   * so relative spellings must never ride the process cwd). A bare
+   * trailing {@code -I} with no following token adds nothing.
+   * See Note [PureTH MachDeps GHC header resolution].
    */
   static List<Path> includeDirsFromFlags(List<String> extraArgs, Path invocationCwd) {
     List<Path> dirs = new ArrayList<>();
+    Path cwd = invocationCwd.toAbsolutePath().normalize();
     for (int i = 0; i < extraArgs.size(); i++) {
       String arg = extraArgs.get(i);
       if (SourceDriver.FRONTEND_VALUE_FLAGS.contains(arg)) {
         i++;
+      } else if (arg.equals("-I") && i + 1 < extraArgs.size()) {
+        dirs.add(cwd.resolve(extraArgs.get(++i)).normalize());
+      } else if (arg.startsWith("-I=") && arg.length() > 3) {
+        dirs.add(cwd.resolve(arg.substring(3)).normalize());
       } else if (arg.startsWith("-I") && arg.length() > 2) {
-        dirs.add(invocationCwd.resolve(arg.substring(2)));
+        dirs.add(cwd.resolve(arg.substring(2)).normalize());
+      } else if (arg.equals("-include") && i + 1 < extraArgs.size()) {
+        addIncludeFileDir(dirs, cwd, extraArgs.get(++i));
+      } else if (arg.startsWith("-include") && arg.length() > 8) {
+        addIncludeFileDir(dirs, cwd, arg.substring(8));
       }
     }
     return List.copyOf(dirs);
   }
 
+  /** Adds the parent directory of a forced {@code -include} header. */
+  private static void addIncludeFileDir(List<Path> dirs, Path cwd, String header) {
+    Path parent = cwd.resolve(header).normalize().getParent();
+    if (parent != null) {
+      dirs.add(parent);
+    }
+  }
+
   /**
-   * Import dirs from joined {@code -i} spellings, resolved against
-   * the invocation directory. Exact-value flags (such as {@code
-   * -ignore-package}) are skipped with their value first.
+   * Import dirs from {@code -i} spellings (joined, {@code -i=dir},
+   * and split), resolved absolute against the invocation directory.
+   * Exact-value flags (such as {@code -ignore-package}) are skipped
+   * with their value first.
    */
   static List<Path> importDirsFromFlags(List<String> extraArgs, Path invocationCwd) {
     List<Path> dirs = new ArrayList<>();
+    Path cwd = invocationCwd.toAbsolutePath().normalize();
     for (int i = 0; i < extraArgs.size(); i++) {
       String arg = extraArgs.get(i);
       if (SourceDriver.FRONTEND_VALUE_FLAGS.contains(arg)) {
         i++;
+      } else if (arg.equals("-i") && i + 1 < extraArgs.size()) {
+        dirs.add(cwd.resolve(extraArgs.get(++i)).normalize());
+      } else if (arg.startsWith("-i=") && arg.length() > 3) {
+        dirs.add(cwd.resolve(arg.substring(3)).normalize());
       } else if (arg.startsWith("-i") && arg.length() > 2) {
-        dirs.add(invocationCwd.resolve(arg.substring(2)));
+        dirs.add(cwd.resolve(arg.substring(2)).normalize());
       }
     }
     return List.copyOf(dirs);
+  }
+
+  /** Environment variable naming an explicit GHC include directory. */
+  static final String GHC_INCLUDE_DIR_ENV = "GHC_JVM_GHC_INCLUDE_DIR";
+
+  /** Environment variable naming the GHC libdir holding RTS headers. */
+  static final String GHC_LIBDIR_ENV = "GHC_JVM_GHC_LIBDIR";
+
+  /** System property mirroring {@link #GHC_INCLUDE_DIR_ENV}. */
+  static final String GHC_INCLUDE_DIR_PROP = "ghcjvm.ghc.include.dir";
+
+  /** System property mirroring {@link #GHC_LIBDIR_ENV}. */
+  static final String GHC_LIBDIR_PROP = "ghcjvm.ghc.libdir";
+
+  /** System property naming the {@code ghc} binary for header lookup. */
+  static final String GHC_BINARY_PROP = "ghcjvm.ghc";
+
+  /**
+   * Basenames of the GHC/RTS platform headers the oracle's CPP finds
+   * without any user {@code -I} (the RTS include directory
+   * of the installed GHC). A quote-include naming one of these that
+   * no search dir can locate defers to the frontend exactly like an
+   * angle include; every other missing quote-include still fails
+   * closed. See Note [PureTH MachDeps GHC header resolution].
+   */
+  static final Set<String> GHC_SYSTEM_HEADER_BASENAMES = Set.of(
+      "MachDeps.h", "ghcautoconf.h", "ghcplatform.h", "ghcversion.h",
+      "ghcconfig.h", "HsFFI.h", "Rts.h", "RtsAPI.h", "RtsSymbols.h",
+      "Stg.h", "DerivedConstants.h", "Cmm.h", "Jumps.h");
+
+  /** Whether an include names a known GHC/RTS system header. */
+  static boolean isGhcSystemHeader(String include) {
+    String name = include.replace('\\', '/');
+    if (name.startsWith("rts/") || name.startsWith("stg/")) {
+      return true;
+    }
+    int slash = name.lastIndexOf('/');
+    String base = slash >= 0 ? name.substring(slash + 1) : name;
+    return GHC_SYSTEM_HEADER_BASENAMES.contains(base);
+  }
+
+  /** Lazily resolved GHC header dirs; see {@link #ghcHeaderDirsFrom}. */
+  private static volatile List<Path> ghcHeaderDirsCache;
+
+  /**
+   * Note [PureTH MachDeps GHC header resolution]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The oracle CPP resolves {@code #include "MachDeps.h"} from the
+   * installed GHC's own RTS include directory
+   * ({@code <libdir>/<triple>/rts-<ver>/include}) with no user
+   * {@code -I}; upstream testsuite files rely on that (T10245,
+   * cgrun071..080, T12136, cas_int). The gate must therefore search
+   * deterministic GHC header dirs after the includer dir and user
+   * {@code -I} dirs, in this order: an explicit include dir
+   * ({@code ghcjvm.ghc.include.dir} / {@code GHC_JVM_GHC_INCLUDE_DIR}),
+   * a libdir ({@code ghcjvm.ghc.libdir} / {@code GHC_JVM_GHC_LIBDIR}),
+   * then the tree under the configured/{@code PATH} {@code ghc}
+   * binary (property {@code ghcjvm.ghc}, env {@code GHC}, then
+   * {@code PATH}). Resolution is pure path arithmetic -- the gate
+   * never spawns a subprocess, so {@code ResidentSourceWorker}
+   * resolves identically to a cold CLI invocation -- and runs once
+   * per JVM (cached), with directory scans sorted for determinism.
+   * A known system header still not located defers to the frontend
+   * (which resolves it authoritatively); unknown headers keep the
+   * Slice 12 fail-closed missing-include refusal.
+   */
+  static synchronized List<Path> ghcHeaderDirs() {
+    List<Path> cached = ghcHeaderDirsCache;
+    if (cached != null) {
+      return cached;
+    }
+    String includeDir = System.getProperty(GHC_INCLUDE_DIR_PROP);
+    if (includeDir == null) {
+      includeDir = System.getenv(GHC_INCLUDE_DIR_ENV);
+    }
+    String libdir = System.getProperty(GHC_LIBDIR_PROP);
+    if (libdir == null) {
+      libdir = System.getenv(GHC_LIBDIR_ENV);
+    }
+    String binary = System.getProperty(GHC_BINARY_PROP);
+    if (binary == null) {
+      binary = System.getenv("GHC");
+    }
+    if (binary == null) {
+      binary = findOnPath("ghc");
+    }
+    List<Path> resolved = ghcHeaderDirsFrom(includeDir, libdir, binary);
+    ghcHeaderDirsCache = resolved;
+    return resolved;
+  }
+
+  /**
+   * The deterministic GHC header dirs for explicit roots: the
+   * include dir (path-separator split), every {@code include}
+   * directory at bounded depth under the libdir, and every such
+   * directory under the {@code ghc} binary's {@code lib} tree (its
+   * install prefix is the binary's grandparent). Missing roots
+   * contribute nothing. Pure and sorted; see the Note above.
+   */
+  static List<Path> ghcHeaderDirsFrom(String includeDir, String libdir, String ghcBinary) {
+    Set<Path> dirs = new LinkedHashSet<>();
+    if (includeDir != null) {
+      for (String part : includeDir.split(java.util.regex.Pattern.quote(File.pathSeparator))) {
+        if (!part.isEmpty()) {
+          dirs.add(Path.of(part).toAbsolutePath().normalize());
+        }
+      }
+    }
+    if (libdir != null && !libdir.isEmpty()) {
+      collectHeaderDirs(Path.of(libdir).toAbsolutePath().normalize(), dirs, 5);
+    }
+    if (ghcBinary != null && !ghcBinary.isEmpty()) {
+      Path binary = Path.of(ghcBinary).toAbsolutePath().normalize();
+      Path binDir = binary.getParent();
+      Path prefix = binDir != null && binDir.getParent() != null
+          ? binDir.getParent() : binDir;
+      if (prefix != null) {
+        collectHeaderDirs(prefix.resolve("lib"), dirs, 6);
+      }
+    }
+    return List.copyOf(dirs);
+  }
+
+  /** Finds an executable by name on {@code PATH}, or {@code null}. */
+  private static String findOnPath(String name) {
+    String path = System.getenv("PATH");
+    if (path == null) {
+      return null;
+    }
+    for (String entry : path.split(java.util.regex.Pattern.quote(File.pathSeparator))) {
+      if (entry.isEmpty()) {
+        continue;
+      }
+      Path candidate = Path.of(entry).resolve(name);
+      if (Files.isRegularFile(candidate)) {
+        return candidate.toString();
+      }
+    }
+    return null;
+  }
+
+  /** Collects {@code include} directories under a root, sorted, bounded. */
+  private static void collectHeaderDirs(Path root, Set<Path> out, int depth) {
+    if (root == null || depth < 0 || !Files.isDirectory(root)) {
+      return;
+    }
+    List<Path> children = new ArrayList<>();
+    try (var stream = Files.list(root)) {
+      stream.forEach(children::add);
+    } catch (IOException | RuntimeException e) {
+      return;
+    }
+    children.sort(java.util.Comparator.comparing(Path::toString));
+    for (Path child : children) {
+      Path name = child.getFileName();
+      if (name != null && name.toString().equals("include") && Files.isDirectory(child)) {
+        out.add(child.normalize());
+      } else if (Files.isDirectory(child)) {
+        collectHeaderDirs(child, out, depth - 1);
+      }
+    }
   }
 
   /**
@@ -3801,6 +4001,7 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     }
     topIncludeDirs.addAll(
         includeDirsFromFlags(extraArgs, context.request().invocationCwd()));
+    topIncludeDirs.addAll(ghcHeaderDirs());
     Optional<HookRefusal> threadedTop = evaluateFileWithHeaders(
         topModule, spelled, text, predefined, topIncludeDirs, "");
     if (threadedTop.isPresent()) {
@@ -3838,6 +4039,7 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     List<Path> includeDirs = new ArrayList<>();
     includeDirs.add(parent);
     includeDirs.addAll(includeDirsFromFlags(extraArgs, cwd));
+    includeDirs.addAll(ghcHeaderDirs());
     Set<Path> visited = new LinkedHashSet<>();
     visited.add(topPath.toAbsolutePath().normalize());
     Deque<Sibling> work = new ArrayDeque<>();
@@ -4010,9 +4212,19 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     }
   }
 
-  /** Resolves an include against the include dirs, in order. */
+  /**
+   * Resolves an include against the include dirs, in order, then
+   * the GHC header dirs. See Note [PureTH MachDeps GHC header
+   * resolution].
+   */
   private static Path resolveInclude(List<Path> includeDirs, String include) {
     for (Path dir : includeDirs) {
+      Path candidate = dir.resolve(include).toAbsolutePath().normalize();
+      if (Files.isRegularFile(candidate)) {
+        return candidate;
+      }
+    }
+    for (Path dir : ghcHeaderDirs()) {
       Path candidate = dir.resolve(include).toAbsolutePath().normalize();
       if (Files.isRegularFile(candidate)) {
         return candidate;
@@ -4036,6 +4248,7 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       search.add(includerDir);
     }
     search.addAll(includeDirs);
+    search.addAll(ghcHeaderDirs());
     for (Path dir : search) {
       Path candidate = dir.resolve(include).toAbsolutePath().normalize();
       if (Files.isRegularFile(candidate)) {
@@ -4084,6 +4297,13 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     for (String include : probe.quoteIncludes) {
       Path candidate = resolveQuoteInclude(dir, includeDirs, include);
       if (candidate == null) {
+        if (isGhcSystemHeader(include)) {
+          // Known GHC/RTS system header the oracle resolves from its
+          // own include dir: defer to the frontend like an angle
+          // include instead of failing closed. See Note [PureTH
+          // MachDeps GHC header resolution].
+          continue;
+        }
         return Optional.of(
             "missing include \"" + include + "\" (included from \"" + label + "\")");
       }
