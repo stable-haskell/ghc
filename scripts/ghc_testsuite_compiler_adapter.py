@@ -2257,6 +2257,64 @@ def _closure_backed_package_units(argv: list[str]) -> frozenset[str]:
                      if unit in _CLOSURE_BACKED_PACKAGES)
 
 
+# Note [W271 response-file and unit-lane propagation]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Stock GHC expands a bare ``@<file>`` argv word as a response file
+# before flag parsing, but a ``-unit @<file>`` value is NOT expanded
+# that way: it names a home unit whose targets/flags the frontend
+# reads per unit (see Note [Adapter unit/entry value pairs]). The
+# adapter therefore expands every bare ``@<relpath>`` word here
+# (bounded bytes/depth, cycle-refusing, relative-to-cwd exactly like
+# the exec below it), recursively through the same classifier, while
+# the token after ``-unit`` rides verbatim as the unit reference.
+# A ``-unit`` lane needs no top-level source: upstream ``--make``
+# lanes append only a dummy ``<name>.hs`` positional and the
+# makefile lanes carry none at all -- the targets live in the unit
+# files -- so a sourceless ``--make`` (or unit-only) invocation rides
+# iff a ``-unit @<file>`` pair was seen; a bare sourceless ``--make``
+# still refuses as before.
+_MAX_RESPONSE_BYTES = 262144
+_MAX_RESPONSE_DEPTH = 8
+
+
+def _expand_response_args(argv: list[str], _stack: tuple = (),
+                          _depth: int = 0) -> list[str]:
+    """Expand bare ``@<file>`` response words (never a ``-unit`` value)."""
+    if _depth > _MAX_RESPONSE_DEPTH:
+        raise AdapterError('response file nesting exceeds %d levels'
+                           % _MAX_RESPONSE_DEPTH)
+    expanded: list[str] = []
+    after_unit = False
+    for arg in argv:
+        if isinstance(arg, str) and arg.startswith('@') and not after_unit \
+                and _is_unit_response_path(arg):
+            rel = arg[1:]
+            path = Path(os.path.abspath(Path.cwd() / rel))
+            key = str(path)
+            if key in _stack:
+                raise AdapterError('response file cycle at @%s (fail closed)' % rel)
+            try:
+                raw = path.read_bytes()
+            except OSError as error:
+                raise AdapterError('response file @%s not found or unreadable: %s'
+                                   % (rel, error)) from error
+            if len(raw) > _MAX_RESPONSE_BYTES:
+                raise AdapterError('response file @%s exceeds %d bytes'
+                                   % (rel, _MAX_RESPONSE_BYTES))
+            try:
+                tokens = shlex.split(raw.decode('utf-8', errors='strict'))
+            except (UnicodeError, ValueError) as error:
+                raise AdapterError('response file @%s is not strict UTF-8/'
+                                   'shell words: %s' % (rel, error)) from error
+            expanded.extend(_expand_response_args(tokens, _stack + (key,),
+                                                  _depth + 1))
+            after_unit = False
+        else:
+            expanded.append(arg)
+            after_unit = arg == '-unit'
+    return expanded
+
+
 def compile_arguments(argv: list[str],
                       installed: object = None) -> list[str]:
     """Translate structural link mode only; never drop an explicit GHC flag.
@@ -2450,9 +2508,14 @@ def compile_arguments(argv: list[str],
     Note [Adapter RTS bracket forwarding]): only a NUL/CR/LF smuggled
     inside a bracket word refuses here.
     """
+    # See Note [W271 response-file and unit-lane propagation]: bare
+    # ``@<file>`` words expand here (the ``-unit`` value never does),
+    # so every expanded token faces the exact classifier below.
+    argv = _expand_response_args(list(argv))
     forwarded, sources = [], []
     output, make_seen, opt_seen = None, False, False
     compile_only = False
+    unit_at_seen = False
     index = 0
     while index < len(argv):
         arg = argv[index]
@@ -2803,6 +2866,8 @@ def compile_arguments(argv: list[str],
                 raise AdapterError(f'unsupported -unit value {value!r}; '
                                    'need a unit id like main, @<unit>, '
                                    'or @<relative/path> (no absolute/traversal/blank input)')
+            if arg == '-unit' and value.startswith('@'):
+                unit_at_seen = True  # sourceless unit lane (see W271 note)
             forwarded.extend([arg, value])
         elif arg == "-this-unit-id":
             # Note [Adapter home-unit identity value flag]
@@ -2889,6 +2954,23 @@ def compile_arguments(argv: list[str],
                     '(no blank/whitespace/NUL/newline input)')
             raise AdapterError('unsupported --backpack lane: -unit-id has no '
                                'JVM target lane (fail closed)')
+        elif arg.startswith("-unit="):
+            # See Note [W271 response-file and unit-lane propagation]:
+            # the ``=``-joined unit spelling (the JarMain w264 contract
+            # already normalizes it to the pair) rides as the exact
+            # pair under the same ``-unit`` value grammar; an empty,
+            # blank, absolute, or traversal payload refuses here
+            # (``-unit`` needs a @file for the unit-file lanes).
+            payload = arg[len("-unit="):]
+            if not payload or any(c in payload for c in '\0\r\n \t') \
+                    or (_UNIT_ID_RE.fullmatch(payload) is None
+                        and not _is_unit_response_path(payload)):
+                raise AdapterError(f'unsupported -unit= value {payload!r}; '
+                                   '-unit needs a @file like @unitA or '
+                                   '@t25139/u1 (no absolute/traversal/blank input)')
+            if payload.startswith('@'):
+                unit_at_seen = True
+            forwarded.extend(['-unit', payload])
         elif arg == "-dppr-cols" or arg.startswith("-dppr-cols=") \
                 or _DPPR_COLS_JOINED_RE.fullmatch(arg) is not None:
             # Note [Adapter pretty-printing width value flag]
@@ -3236,8 +3318,15 @@ def compile_arguments(argv: list[str],
         # no-link compile like the driver multimod and module
         # no-link rows). The pinned CLI validates link vs no-link
         # loudly.
-        if not sources:
+        if not sources and not unit_at_seen:
             raise AdapterError('--make needs at least one .hs or module-name source')
+    elif unit_at_seen:
+        # See Note [W271 response-file and unit-lane propagation]: a
+        # unit-only lane (the makefile multipleHomeUnits rows: no
+        # ``--make``, no ``-o``, no positional) carries its targets
+        # inside the ``-unit @<file>`` units; the frontend owns the
+        # genuine diagnostic for a missing unit target.
+        pass
     elif len(sources) != 1 or output is None:
         raise AdapterError('initial link profile needs exactly one .hs source and explicit -o output')
     if output is not None and any(c in output for c in '\0\r\n'):
@@ -3266,7 +3355,16 @@ def restore_no_link_make(argv: list[str], forwarded: list[str]) -> list[str]:
     selects compile-only, and ``-o`` keeps the link route, so neither
     changes. The adapter never passes ``--auto``.
     """
-    if '--make' in argv and '-c' not in forwarded and '-o' not in forwarded:
+    # See Note [W271 response-file and unit-lane propagation]: ``--make``
+    # may arrive via an expanded ``@<file>`` response word, and a
+    # ``-unit @<file>`` lane is inherently a make lane (its targets live
+    # in the unit files), so either restores the token here.
+    try:
+        expanded = _expand_response_args(list(argv))
+    except AdapterError:
+        expanded = list(argv)
+    if ('--make' in expanded or '-unit' in forwarded) \
+            and '-c' not in forwarded and '-o' not in forwarded:
         return ['--make', *forwarded]
     return forwarded
 

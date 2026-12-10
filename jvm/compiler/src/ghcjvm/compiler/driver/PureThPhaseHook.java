@@ -3935,6 +3935,140 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
             + found.symbol() + " -- " + found.remediation() + via + " (no iserv)"));
   }
 
+  /** Value flags inside a unit file whose next word is never a target. */
+  private static final java.util.Set<String> UNIT_VALUE_FLAGS = java.util.Set.of(
+      "-this-unit-id", "-this-package-name", "-package-id", "-package",
+      "-working-dir", "-hidden-module", "-reexported-module", "-outputdir",
+      "-o", "-main-is");
+
+  /** Bounds for unit-file classification (termination, never a pass). */
+  private static final int MAX_UNIT_FILE_BYTES = 65536;
+  private static final int MAX_UNIT_TARGETS = 64;
+
+  /**
+   * See Note [W271 unit-file target classification]: for every
+   * ``-unit @<file>`` pair (space or ``=`` form) in the request's
+   * extra frontend args, read the unit file relative to the
+   * invocation directory (relative, traversal-free paths only;
+   * unreadable/oversized files pass for the frontend to diagnose),
+   * take the file's last ``-working-dir`` as its scope, and classify
+   * each target word that resolves to a readable source there.
+   */
+  static Optional<HookRefusal> classifyUnitFileTargets(
+      FrontendStageContext context, CppDefineEnv predefined) {
+    Objects.requireNonNull(context, "context");
+    Objects.requireNonNull(predefined, "predefined");
+    List<String> args = context.request().extraFrontendArgs();
+    Path cwd = context.request().invocationCwd();
+    for (int i = 0; i < args.size(); i++) {
+      String rel = null;
+      if ("-unit".equals(args.get(i)) && i + 1 < args.size()
+          && args.get(i + 1).startsWith("@")) {
+        rel = args.get(i + 1).substring(1);
+        i++;
+      } else if (args.get(i).startsWith("-unit=@")) {
+        rel = args.get(i).substring("-unit=@".length());
+      }
+      if (rel == null || rel.isEmpty()) {
+        continue;
+      }
+      Optional<HookRefusal> refused =
+          classifyOneUnitFile(cwd, rel, predefined);
+      if (refused.isPresent()) {
+        return refused;
+      }
+    }
+    return Optional.empty();
+  }
+
+  /** Classifies the targets of one ``-unit @<rel>`` file; see above. */
+  static Optional<HookRefusal> classifyOneUnitFile(
+      Path cwd, String rel, CppDefineEnv predefined) {
+    Path unitPath = Path.of(rel);
+    if (unitPath.isAbsolute()) {
+      return Optional.empty();
+    }
+    for (Path part : unitPath) {
+      String name = part.toString();
+      if (name.isEmpty() || name.equals("..")) {
+        return Optional.empty();
+      }
+    }
+    String text;
+    try {
+      if (Files.size(cwd.resolve(unitPath)) > MAX_UNIT_FILE_BYTES) {
+        return Optional.empty();
+      }
+      text = Files.readString(cwd.resolve(unitPath), StandardCharsets.UTF_8);
+    } catch (IOException | RuntimeException e) {
+      return Optional.empty();
+    }
+    List<String> words = new ArrayList<>();
+    for (String word : text.split("\\s+")) {
+      if (!word.isEmpty()) {
+        words.add(word.replace("\"", ""));
+      }
+    }
+    Path workDir = cwd;
+    boolean skipNext = false;
+    int classified = 0;
+    for (int i = 0; i < words.size(); i++) {
+      String word = words.get(i);
+      if (skipNext) {
+        skipNext = false;
+        continue;
+      }
+      if ("-working-dir".equals(word) && i + 1 < words.size()) {
+        workDir = cwd.resolve(words.get(i + 1));
+        skipNext = true;
+        continue;
+      }
+      if (word.startsWith("-working-dir=")) {
+        workDir = cwd.resolve(word.substring("-working-dir=".length()));
+        continue;
+      }
+      if (UNIT_VALUE_FLAGS.contains(word)) {
+        skipNext = true;
+        continue;
+      }
+      if (word.startsWith("-") || classified >= MAX_UNIT_TARGETS) {
+        continue;
+      }
+      classified++;
+      Optional<HookRefusal> refused = classifyUnitTarget(
+          cwd, workDir, word, predefined);
+      if (refused.isPresent()) {
+        return refused;
+      }
+    }
+    return Optional.empty();
+  }
+
+  /** Classifies one unit-file target word under its working-dir scope. */
+  static Optional<HookRefusal> classifyUnitTarget(
+      Path cwd, Path workDir, String target, CppDefineEnv predefined) {
+    List<Path> candidates = new ArrayList<>();
+    if (target.endsWith(".hs")) {
+      candidates.add(workDir.resolve(target));
+      candidates.add(cwd.resolve(target));
+    } else {
+      String rel = target.replace('.', '/') + ".hs";
+      candidates.add(workDir.resolve(rel));
+      candidates.add(cwd.resolve(rel));
+    }
+    for (Path candidate : candidates) {
+      String depText;
+      try {
+        depText = Files.readString(candidate, StandardCharsets.UTF_8);
+      } catch (IOException | RuntimeException e) {
+        continue;
+      }
+      return evaluateSourceWithEnv(moduleNameOf(target), depText, predefined,
+          " (via -unit @file)");
+    }
+    return Optional.empty();
+  }
+
   /**
    * Pre-frontend gate: classifies the request source plus the sibling
    * sources the oracle compiles with it (same-directory
@@ -3979,7 +4113,15 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     try {
       text = Files.readString(source, StandardCharsets.UTF_8);
     } catch (IOException | RuntimeException e) {
-      return Optional.empty();
+      // Note [W271 unit-file target classification]: a multi-home-unit
+      // request spells only a dummy/absent top source -- the real
+      // targets live in its ``-unit @<file>`` units (each scoped by
+      // that file's ``-working-dir``). Classify those targets under
+      // the same gate instead of passing the whole request ungated;
+      // unreadable unit files/targets still pass (the frontend owns
+      // the genuine diagnostic, exactly like an unreadable top).
+      return classifyUnitFileTargets(context, definedFromFlags(
+          context.request().extraFrontendArgs()));
     }
     String topModule = moduleNameOf(context.request().sourceSpelling());
     List<String> extraArgs = context.request().extraFrontendArgs();
