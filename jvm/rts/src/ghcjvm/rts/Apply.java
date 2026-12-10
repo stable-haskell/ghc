@@ -400,29 +400,26 @@ public final class Apply {
     if (!drainGateOpen(f)) {
       return null;
     }
-    // Non-mutating peak headroom for the whole slow path: the logical limit
-    // must hold depth plus peak, and the current segment banks must hold the
-    // peak outright (then no hop can spill or grow; see the javadoc above).
-    if (f.stackDepthWords() + wNeed > f.stackLimit()
-        || f.stackDepthRefs() + rNeed > f.stackLimit()
-        || !f.currentSegmentHasRoom(wNeed, rNeed)) {
+    // Non-mutating peak headroom for the whole slow path (fused probe, see
+    // Note [W278 Fused Indirection Headroom Probe] in Fiber): the logical
+    // limit must hold depth plus peak, and the current segment banks must
+    // hold the peak outright (then no hop can spill or grow; see above).
+    if (!f.indirectionHeadroom(wNeed, rNeed)) {
       return null;
     }
-    Object cur = thunk;
+    Thunk cur = thunk;
     for (int i = 0; i < INDIRECTION_HOPS; i++) {
-      if (!(cur instanceof Thunk t)) {
-        return null;
-      }
-      if (t.stateAcquire() != Thunk.INDIRECTION) {
-        return null;
-      }
-      Object p = t.payload();
+      // Single-read hop (Note [W278 Single-Read Indirection Hop] in Thunk):
+      // one poll plus one acquire per hop; null covers non-indirection,
+      // torn-null, and boxed-null payloads, all refused exactly as the
+      // old stateAcquire+payload pair refused them.
+      Object p = Thunk.indirectPayloadOf(cur);
       if (p instanceof Pap pap) {
         f.fuel -= (i + 1);
         return pap;
       }
-      if (p instanceof Thunk) {
-        cur = p;
+      if (p instanceof Thunk next) {
+        cur = next;
         continue;
       }
       return null;
@@ -444,25 +441,17 @@ public final class Apply {
     if (!drainGateOpen(f)) {
       return null;
     }
-    if (f.stackDepthWords() + wNeed > f.stackLimit()
-        || f.stackDepthRefs() + rNeed > f.stackLimit()
-        || !f.currentSegmentHasRoom(wNeed, rNeed)) {
+    if (!f.indirectionHeadroom(wNeed, rNeed)) {
       return null;
     }
-    Object cur = thunk;
+    Thunk cur = thunk;
     for (int i = 0; i < INDIRECTION_HOPS; i++) {
-      if (!(cur instanceof Thunk t)) {
-        return null;
-      }
-      if (t.stateAcquire() != Thunk.INDIRECTION) {
-        return null;
-      }
-      Object p = t.payload();
+      Object p = Thunk.indirectPayloadOf(cur);
       if (p instanceof Pap pap) {
         return pap;
       }
-      if (p instanceof Thunk) {
-        cur = p;
+      if (p instanceof Thunk next) {
+        cur = next;
         continue;
       }
       return null;

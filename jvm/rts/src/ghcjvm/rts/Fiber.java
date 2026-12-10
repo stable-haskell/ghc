@@ -1835,6 +1835,29 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * Note [W278 Fused Indirection Headroom Probe]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The evaluated-thunk shortcut in {@link Apply} needs one non-mutating
+   * verdict: the logical limit holds depth plus peak on both lanes AND
+   * the current segment banks hold the peak outright (then no reserve on
+   * the slow path can spill or grow; see {@link Apply}). The old shape
+   * spelled that as three probes ({@code stackDepthWords} +
+   * {@code stackLimit} + {@link #currentSegmentHasRoom}) at both chase
+   * sites. This single probe reads each field once, mutates nothing, and
+   * keeps the arithmetic (and its overflow-free bound: depths and needs
+   * are both at most {@code stackLimit}) verdict-identical, so C2 sees one
+   * small straight-line guard on the WHNF/PAP hot path instead of three
+   * calls. No safe point, fence, or state sits inside the probe
+   * (INV-STACK-001..005, INV-RTS-004 unchanged).
+   */
+  boolean indirectionHeadroom(int wNeed, int rNeed) {
+    return committedW + wsp + wNeed <= stackLimit
+        && committedR + rsp + rNeed <= stackLimit
+        && wsp + wNeed <= ws.length
+        && rsp + rNeed <= rs.length;
+  }
+
+  /**
    * W41-04 spill-window entry headroom probe (PRD §4, entry-guard leg).
    *
    * <p>See Note [Top-Down Capability-Staged evalWhnf Window] in

@@ -4503,11 +4503,27 @@ public sealed class Thunk implements Blocker
    * round-trip; the torn-plant null slot reads back as null.
    */
   public Object payload() {
-    Object cur = slotAcquire();
-    if (cur == UNEVAL_SENTINEL || cur instanceof Fiber || cur instanceof ContendedBlackhole) {
-      return null;
-    }
-    return unboxPayload(cur);
+    return unboxIfIndirect(slotAcquire());
+  }
+
+  /**
+   * Note [W278 Single-Read Indirection Hop]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * One {@link #slotAcquireOf} read decoded through {@link #unboxIfIndirect}:
+   * the payload when the slot holds {@link #INDIRECTION}, else null (a torn
+   * {@code null} indirection and a boxed-{@code null} payload also answer
+   * null, exactly the verdict the old {@code stateAcquire} + {@code payload}
+   * pair produced at every chase site: non-indirection refused, null
+   * payload refused downstream, Pap/Thunk payloads passed through). Halves
+   * the speculation polls and acquire fences per hop on the WHNF chase
+   * (INV-RTS-004: the single acquire still pairs with the publisher's
+   * release store over the one multiplexed word, state and payload can
+   * never tear). The chase between decode and use holds no safepoint,
+   * lock, or blocking call, so the single-carrier widening discipline and
+   * INV-STACK-001..005 are unchanged.
+   */
+  static Object indirectPayloadOf(Thunk t) {
+    return unboxIfIndirect(slotAcquireOf(t));
   }
 
   /*
