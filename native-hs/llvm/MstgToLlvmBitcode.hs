@@ -209,9 +209,16 @@ import MstgToLlvm
   , ForeignCall (..)
   , auditFloatHeapClosureCc
   , foreignPtrCall
+  , handlerFrameType
+  , lowerArrayLoad
+  , lowerArrayStore
   , lowerByteArrayContents
+  , lowerMutVarRead
+  , lowerMutVarWrite
   , lowerSwitchJumpTable
+  , validateArrayElemType
   , validateCatchHandlerArity
+  , validateCellType
   , validateRaiseArity
   )
 import LlvmTypedClosureBuilder (Cb, gepField, runCbFrom)
@@ -1107,9 +1114,15 @@ capGlobalName = "mstg.cap"
 -- | In-flight exception slot and handler-depth counter for the
 -- status-return @catch#@\/@raise#@ lowering (See Note
 -- [Status-Return Exception Lowering]).
-exceptionGlobalName, exceptionDepthName :: String
+exceptionGlobalName, exceptionDepthName, exceptionFrameHeadName :: String
 exceptionGlobalName = "mstg.exception"
 exceptionDepthName = "mstg.exnDepth"
+-- | Head of the explicit handler-frame linked list (See Note
+-- [W275 Boxed Array and Explicit Handler Frames] in 'MstgToLlvm'
+-- and Note [Explicit Handler Frames] below): 'null' when no
+-- @catch#@ frame is live, else points at the nearest frame's
+-- @{ prev, handler }@ @alloca@.
+exceptionFrameHeadName = "mstg.exnFrameHead"
 
 -- | Bounded direct-call fuel (ADR 0033 mitigation 1, tier 3):
 -- decremented on every cross-signature tail-position direct call
@@ -1194,6 +1207,14 @@ effectfulPrimops =
   , "compareByteArrays#"
   , "setByteArray#"
   , "unsafeFreezeByteArray#"
+  , "newArray#"
+  , "readArray#"
+  , "writeArray#"
+  , "indexArray#"
+  , "sizeofArray#"
+  , "sizeofMutableArray#"
+  , "getSizeofMutableArray#"
+  , "unsafeFreezeArray#"
   , "newMutVar#"
   , "readMutVar#"
   , "writeMutVar#"
@@ -3755,6 +3776,24 @@ keepAliveRaw ctx rawArgs retTys = case rawArgs of
 -- 'killThread', no 'throwTo'), so masking state is unobservable.
 -- See Note [Status-Return Exception Lowering] at 'catchRaw' and
 -- 'raisePrim'.
+--
+-- Note [Explicit Handler Frames]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'catchRaw' additionally maintains an explicit frame stack on
+-- top of the depth counter: before calling the action it
+-- @alloca@s a @{ ptr prev, ptr handler }@ frame (layout pinned by
+-- 'handlerFrameType' in 'MstgToLlvm'), links the previous
+-- @mstg.exnFrameHead@ into field 0, nulls the handler field (the
+-- handler is called inline through its resolved code pointer by
+-- the status-return path, never through this slot), and publishes
+-- the frame as the new head; when the action returns it restores
+-- the previous head, so a handler never runs under its own frame
+-- and the nearest enclosing handler is always the list head at a
+-- @raise#@. Nested @catch#@ frames therefore form a real linked
+-- list in the emitted IR, auditable by the pure
+-- 'auditHandlerStack' mirror in 'MstgToLlvm' (See Note [W275
+-- Boxed Array and Explicit Handler Frames] there).
+-- See Note [Explicit Handler Frames] at 'catchRaw'.
 catchRaw :: Ctx -> [AstArg] -> [LlvmType] -> M (LlvmValue, LlvmType)
 catchRaw ctx rawArgs retTys = case rawArgs of
   [actArg, handlerArg, sArg] -> do
@@ -3763,10 +3802,27 @@ catchRaw ctx rawArgs retTys = case rawArgs of
       (IStore (ValConstTy TyPtr ConstNull)
         (ValGlobal exceptionGlobalName) Nothing False)
     _ <- bumpExnDepth 1
+    -- Explicit handler frame (See Note [Explicit Handler Frames]
+    -- below): link a fresh @{ prev, handler }@ frame at the head
+    -- of @mstg.exnFrameHead@ for the duration of the action call.
+    frame <- emitV (IAlloca handlerFrameType (intConst i64 1) (Just 8))
+    prevFrame <- emitV
+      (ILoad TyPtr (ValGlobal exceptionFrameHeadName) Nothing False)
+    prevSlot <- emitV
+      (IGetElementPtr False handlerFrameType frame
+        [intConst i64 0, intConst i64 0])
+    _ <- emit (IStore prevFrame prevSlot Nothing False)
+    handlerSlot <- emitV
+      (IGetElementPtr False handlerFrameType frame
+        [intConst i64 0, intConst i64 1])
+    _ <- emit
+      (IStore (ValConstTy TyPtr ConstNull) handlerSlot Nothing False)
+    _ <- emit (IStore frame (ValGlobal exceptionFrameHeadName) Nothing False)
     (code, funSig, freevals) <- resolveKnownFun ctx "catch#" actArg
     actuals <- trailingStateActuals "catch#" funSig freevals (sVal, sTy)
     (v, t) <- callWith TailNone ctx code funSig actuals
     _ <- bumpExnDepth (-1)
+    _ <- emit (IStore prevFrame (ValGlobal exceptionFrameHeadName) Nothing False)
     normal <- normalizeCatchResult retTys (v, t)
     exc <- emitV
       (ILoad TyPtr (ValGlobal exceptionGlobalName) Nothing False)
@@ -4488,6 +4544,17 @@ lowerPrimop ctx name args rets tycon = case name of
   "compareByteArrays#" -> compareByteArrays
   "setByteArray#" -> setByteArray
   "unsafeFreezeByteArray#" -> freezeByteArray
+  -- Boxed arrays (See Note [W275 Boxed Array and Explicit Handler
+  -- Frames] in 'MstgToLlvm'): word 0 holds the element count,
+  -- elements are lifted pointers at word slots @1..n@.
+  "newArray#" -> newArray
+  "readArray#" -> readArray
+  "writeArray#" -> writeArray
+  "indexArray#" -> indexArray
+  "sizeofArray#" -> sizeOfArray
+  "sizeofMutableArray#" -> sizeOfArray
+  "getSizeofMutableArray#" -> getSizeOfMutableArray
+  "unsafeFreezeArray#" -> freezeArray
   -- Mutable cells: one 'mstg.alloc' slot holding one value at its
   -- natural type (pointers stay pointers, no laundering).
   "newMutVar#" -> newMutVar
@@ -5267,6 +5334,84 @@ lowerPrimop ctx name args rets tycon = case name of
         buf <- coerceTo b TyPtr
         buildStruct rets [(buf, TyPtr)]
       _ -> lowerFail "MstgToLlvmBitcode: unsafeFreezeByteArray# needs 2 args"
+    -- Boxed array lane (See Note [W275 Boxed Array and Explicit
+    -- Handler Frames] in 'MstgToLlvm'): word 0 holds the exact
+    -- element count, element @i@ is a lifted pointer at word slot
+    -- @i + 1@ through the shared 'bufSlot'. 'newArray#' fills every
+    -- slot with the initial element through a bounded counter loop
+    -- (an @alloca@ counter keeps the backedge free of forward SSA
+    -- references); freezing is identity, exactly like the byte lane.
+    newArray = case args of
+      [n, initElem, _s] -> do
+        count <- coerceI64 n
+        initPtr <- coerceTo initElem TyPtr
+        _ <- eitherFail (validateArrayElemType TyPtr)
+        n1 <- emitV (IBinop BAdd [] i64 count (intConst i64 1))
+        buf <- callocLimbs n1
+        _ <- wordStore buf (intConst i64 0) count
+        ctr <- emitV (IAlloca i64 (intConst i64 1) (Just 8))
+        _ <- emit (IStore (intConst i64 0) ctr Nothing False)
+        hdrBlk <- fresh "array.fill.hdr"
+        bodyBlk <- fresh "array.fill.body"
+        doneBlk <- fresh "array.fill.done"
+        _ <- emit (IBr hdrBlk)
+        beginBlock hdrBlk
+        idx <- emitV (ILoad i64 ctr Nothing False)
+        more <- emitV (ICmp ICmpUlt i64 idx count)
+        _ <- emit (ICondBr more bodyBlk doneBlk)
+        beginBlock bodyBlk
+        slot <- bufSlot (buf, TyPtr) (idx, i64)
+        stInst <- eitherFail (lowerArrayStore slot initPtr)
+        _ <- emit stInst
+        nxt <- emitV (IBinop BAdd [] i64 idx (intConst i64 1))
+        _ <- emit (IStore nxt ctr Nothing False)
+        _ <- emit (IBr hdrBlk)
+        beginBlock doneBlk
+        buildStruct rets [(buf, TyPtr)]
+      _ -> lowerFail "MstgToLlvmBitcode: newArray# needs 3 args"
+    readArray = case args of
+      [b, i, _s] -> do
+        slot <- bufSlot b i
+        inst <- eitherFail (lowerArrayLoad slot)
+        p <- emitV inst
+        buildStruct rets [(p, TyPtr)]
+      _ -> lowerFail "MstgToLlvmBitcode: readArray# needs 3 args"
+    writeArray = case args of
+      [b, i, w, _s] -> do
+        slot <- bufSlot b i
+        ptr <- coerceTo w TyPtr
+        stInst <- eitherFail (lowerArrayStore slot ptr)
+        _ <- emit stInst
+        buildStruct rets []
+      _ -> lowerFail "MstgToLlvmBitcode: writeArray# needs 4 args"
+    indexArray = case args of
+      [b, i] -> do
+        slot <- bufSlot b i
+        inst <- eitherFail (lowerArrayLoad slot)
+        p <- emitV inst
+        ret <- oneRet rets name
+        out <- coerceTo (p, TyPtr) ret
+        pure (out, ret)
+      _ -> lowerFail "MstgToLlvmBitcode: indexArray# needs 2 args"
+    sizeOfArray = case args of
+      [b] -> do
+        buf <- coerceTo b TyPtr
+        cnt <- wordLoad buf (intConst i64 0)
+        ret <- oneRet rets name
+        out <- coerceTo (cnt, i64) ret
+        pure (out, ret)
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
+    getSizeOfMutableArray = case args of
+      [b, _s] -> do
+        buf <- coerceTo b TyPtr
+        cnt <- wordLoad buf (intConst i64 0)
+        buildStruct rets [(cnt, i64)]
+      _ -> lowerFail "MstgToLlvmBitcode: getSizeofMutableArray# needs 2 args"
+    freezeArray = case args of
+      [b, _s] -> do
+        buf <- coerceTo b TyPtr
+        buildStruct rets [(buf, TyPtr)]
+      _ -> lowerFail "MstgToLlvmBitcode: unsafeFreezeArray# needs 2 args"
     -- Byte slot: GEP over the @i8@ lane, so offsets and counts are in
     -- bytes, unlike 'bufSlot' word offsets (see Note [Byte-Array Bulk
     -- Operations]).
@@ -5554,15 +5699,19 @@ lowerPrimop ctx name args rets tycon = case name of
     readMutVar = case args of
       [c, _s] -> case rets of
         [t] -> do
+          _ <- eitherFail (validateCellType t)
           cell <- coerceTo c TyPtr
-          v <- emitV (ILoad t cell Nothing False)
+          rdInst <- eitherFail (lowerMutVarRead t cell)
+          v <- emitV rdInst
           buildStruct rets [(v, t)]
         _ -> lowerFail "MstgToLlvmBitcode: readMutVar# needs one result rep"
       _ -> lowerFail "MstgToLlvmBitcode: readMutVar# needs 2 args"
     writeMutVar = case args of
-      [c, (xVal, _), _s] -> do
+      [c, (xVal, xTy), _s] -> do
+        _ <- eitherFail (validateCellType xTy)
         cell <- coerceTo c TyPtr
-        _ <- emit (IStore xVal cell Nothing False)
+        wrInst <- eitherFail (lowerMutVarWrite xTy cell xVal)
+        _ <- emit wrInst
         buildStruct rets []
       _ -> lowerFail "MstgToLlvmBitcode: writeMutVar# needs 3 args"
     -- Note [MVar Cells]
@@ -18886,7 +19035,7 @@ fiberRootGlobal = LlvmGlobal
 -- | In-flight exception payload slot and enclosing-handler depth
 -- counter (See Note [Status-Return Exception Lowering]): plain
 -- mutable globals, null\/zero initialized, zero casts.
-exceptionGlobal, exceptionDepthGlobal :: LlvmGlobal
+exceptionGlobal, exceptionDepthGlobal, exceptionFrameHeadGlobal :: LlvmGlobal
 exceptionGlobal = LlvmGlobal
   { globName = exceptionGlobalName
   , globLinkage = LInternal
@@ -18906,6 +19055,22 @@ exceptionDepthGlobal = LlvmGlobal
   , globIsConst = False
   , globType = i64
   , globInit = Just (ConstInt i64 0)
+  , globSection = Nothing
+  , globAlign = Just 8
+  , globUnnamedAddr = UANone
+  , globAttrs = []
+  }
+
+-- | Head of the explicit handler-frame linked list (See Note
+-- [Explicit Handler Frames]): 'null' when no @catch#@ frame is
+-- live.
+exceptionFrameHeadGlobal = LlvmGlobal
+  { globName = exceptionFrameHeadName
+  , globLinkage = LInternal
+  , globVisibility = VDefault
+  , globIsConst = False
+  , globType = TyPtr
+  , globInit = Just ConstNull
   , globSection = Nothing
   , globAlign = Just 8
   , globUnnamedAddr = UANone
@@ -19884,7 +20049,7 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
               ++ map coalesceAllocSlabsFunc (reverse (stFuncs st))
               ++ [func | Just func <- [mainFunc]]
           raw =
-            LlvmModule triple datalayout (astUnit doc ++ "." ++ astModule doc) ([nurseryHp, nurseryHpLim, slowLockGlobal, capGlobal, fiberRootGlobal, exceptionGlobal, exceptionDepthGlobal, argvCountGlobal, argvVecGlobal] ++ reverse (stGlobals st) ++ gotTables layout bindTops) [] funcs False
+            LlvmModule triple datalayout (astUnit doc ++ "." ++ astModule doc) ([nurseryHp, nurseryHpLim, slowLockGlobal, capGlobal, fiberRootGlobal, exceptionGlobal, exceptionDepthGlobal, exceptionFrameHeadGlobal, argvCountGlobal, argvVecGlobal] ++ reverse (stGlobals st) ++ gotTables layout bindTops) [] funcs False
       -- Whole-module IR quality seal: eliminate residual cast soup,
       -- canonicalize every declaration and direct call to the
       -- authoritative generalized prototype, then enforce the

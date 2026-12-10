@@ -107,6 +107,21 @@ module MstgToLlvm
   , validateCellType
   , lowerMutVarRead
   , lowerMutVarWrite
+  , ArrayPrimop (..)
+  , arrayPrimopByName
+  , arrayPrimopArity
+  , isMutableArrayPrimop
+  , validateArrayLength
+  , validateArrayElemType
+  , lowerArrayLoad
+  , lowerArrayStore
+  , HandlerFrame (..)
+  , handlerFrameType
+  , ExnEvent (..)
+  , exnPush
+  , exnPop
+  , exnNearest
+  , auditHandlerStack
   , auditCStringPapIORef
   , validatePipeMembers
   , checkPipeStreamBytes
@@ -1458,6 +1473,149 @@ lowerMutVarWrite :: LlvmType -> LlvmValue -> LlvmValue -> Either String LlvmInst
 lowerMutVarWrite ty cell val = case validateCellType ty of
   Left e -> Left e
   Right () -> Right (IStore val cell Nothing False)
+
+-- Note [W275 Boxed Array and Explicit Handler Frames]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The boxed @Array#@\\/@MutableArray#@ lane (See Note [ByteArray
+-- Buffers] in 'MstgToLlvmBitcode' for the byte twin): 'newArray#'
+-- allocates a zeroed word buffer whose word 0 holds the exact
+-- element count (so 'sizeofArray#'\\/'getSizeofMutableArray#'
+-- report exactly) and whose words @1..n@ hold lifted element
+-- pointers, filled with the initial element by a bounded loop in
+-- the emitter. Elements are always 'TyPtr': an unboxed element
+-- type refuses at 'validateArrayElemType' instead of laundering
+-- through integers. 'unsafeFreezeArray#' is identity (same
+-- pointer, like the 'ByteArray#' lane). 'arrayPrimopByName' is
+-- total: unknown spellings are 'Nothing', never a silent default.
+--
+-- 'catch#'\\/'raise#' run on an explicit handler-frame stack, not
+-- only a depth counter: each 'catch#' pushes a 'HandlerFrame'
+-- (previous-frame pointer, handler closure pointer; see
+-- 'handlerFrameType') onto the @mstg.exnFrameHead@ linked list
+-- before calling its action and pops it as the action returns,
+-- so the nearest enclosing handler is the list head at every
+-- raise. 'auditHandlerStack' is the pure mirror: pops and raises
+-- against an empty stack refuse. The status-return unwind of
+-- See Note [Status-Return Exception Lowering] in
+-- 'MstgToLlvmBitcode' carries the dead result back to that
+-- nearest frame; the frame stack makes the nesting explicit and
+-- auditable in the emitted IR.
+
+-- | One boxed @Array#@ primop shape.
+data ArrayPrimop
+  = ArNew
+  | ArRead
+  | ArWrite
+  | ArIndex
+  | ArSizeOf
+  | ArSizeOfMutable
+  | ArGetSizeOfMutable
+  | ArFreeze
+  deriving (Eq, Ord, Enum, Bounded, Show)
+
+arTable :: [(String, ArrayPrimop)]
+arTable =
+  [ ("newArray#", ArNew)
+  , ("readArray#", ArRead)
+  , ("writeArray#", ArWrite)
+  , ("indexArray#", ArIndex)
+  , ("sizeofArray#", ArSizeOf)
+  , ("sizeofMutableArray#", ArSizeOfMutable)
+  , ("getSizeofMutableArray#", ArGetSizeOfMutable)
+  , ("unsafeFreezeArray#", ArFreeze)
+  ]
+
+-- | Classify a boxed @Array#@ primop spelling; 'Nothing' otherwise.
+arrayPrimopByName :: String -> Maybe ArrayPrimop
+arrayPrimopByName = (`lookup` arTable)
+
+-- | Primop argument count including any trailing @State#@ token.
+arrayPrimopArity :: ArrayPrimop -> Int
+arrayPrimopArity ArNew = 3
+arrayPrimopArity ArRead = 3
+arrayPrimopArity ArWrite = 4
+arrayPrimopArity ArIndex = 2
+arrayPrimopArity ArSizeOf = 1
+arrayPrimopArity ArSizeOfMutable = 1
+arrayPrimopArity ArGetSizeOfMutable = 2
+arrayPrimopArity ArFreeze = 2
+
+-- | Whether the primop mutates a @MutableArray#@ (or creates one).
+isMutableArrayPrimop :: ArrayPrimop -> Bool
+isMutableArrayPrimop ArNew = True
+isMutableArrayPrimop ArRead = True
+isMutableArrayPrimop ArWrite = True
+isMutableArrayPrimop ArIndex = False
+isMutableArrayPrimop ArSizeOf = False
+isMutableArrayPrimop ArSizeOfMutable = False
+isMutableArrayPrimop ArGetSizeOfMutable = False
+isMutableArrayPrimop ArFreeze = True
+
+-- | A statically known @newArray#@ element count must be
+-- non-negative, exactly like 'validateByteArraySize'.
+validateArrayLength :: Integer -> Either String ()
+validateArrayLength n
+  | n >= 0 = Right ()
+  | otherwise = Left ("MstgToLlvm: newArray# negative length: " ++ show n)
+
+-- | Boxed array elements are lifted pointers only.
+validateArrayElemType :: LlvmType -> Either String ()
+validateArrayElemType TyPtr = Right ()
+validateArrayElemType ty =
+  Left ("MstgToLlvm: Array element of non-pointer type: " ++ show ty)
+
+-- | Lower one boxed element load through its word slot pointer.
+lowerArrayLoad :: LlvmValue -> Either String LlvmInst
+lowerArrayLoad slot = Right (ILoad TyPtr slot Nothing False)
+
+-- | Lower one boxed element store through its word slot pointer.
+lowerArrayStore :: LlvmValue -> LlvmValue -> Either String LlvmInst
+lowerArrayStore slot val = Right (IStore val slot Nothing False)
+
+-- | One explicit-stack handler frame: the handler name for the
+-- pure audit, plus the dynamic nesting depth at push time.
+data HandlerFrame = HandlerFrame
+  { hfHandler :: String
+  , hfDepth :: Int
+  } deriving (Eq, Show)
+
+-- | The emitted frame layout: @{ ptr prev, ptr handler }@, linked
+-- through the @mstg.exnFrameHead@ global in the bitcode lane.
+handlerFrameType :: LlvmType
+handlerFrameType = TyStruct False [TyPtr, TyPtr]
+
+-- | One event in a handler-frame trace.
+data ExnEvent = ExPush String | ExPop | ExRaise
+  deriving (Eq, Show)
+
+-- | Push a frame: the new frame becomes the nearest handler.
+exnPush :: String -> [HandlerFrame] -> [HandlerFrame]
+exnPush h fs = HandlerFrame h (length fs + 1) : fs
+
+-- | Pop the nearest frame; 'Nothing' on an empty stack.
+exnPop :: [HandlerFrame] -> Maybe [HandlerFrame]
+exnPop [] = Nothing
+exnPop (_ : fs) = Just fs
+
+-- | The nearest enclosing handler, if any.
+exnNearest :: [HandlerFrame] -> Maybe String
+exnNearest (f : _) = Just (hfHandler f)
+exnNearest [] = Nothing
+
+-- | Audit a handler-frame trace: a pop or a raise against an
+-- empty stack refuses (an uncaught raise is a trap, and an
+-- unmatched pop is a frame-discipline bug); 'Nothing' when clean.
+auditHandlerStack :: [ExnEvent] -> Maybe String
+auditHandlerStack = go []
+  where
+    go fs (ExPush h : evs) = go (exnPush h fs) evs
+    go fs (ExPop : evs) = case exnPop fs of
+      Just fs' -> go fs' evs
+      Nothing -> Just "MstgToLlvm: handler frame pop on empty stack"
+    go [] (ExRaise : _) =
+      Just "MstgToLlvm: raise with no enclosing handler frame"
+    go fs (ExRaise : evs) = go fs evs
+    go _ [] = Nothing
 
 -- | Fail-closed audit over a whole module (See Note [W269
 -- CString\/Addr, PAP and IORef Parity]): CString globals carry no
