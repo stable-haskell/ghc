@@ -353,8 +353,11 @@ lintChecked mm = case lintModule mm of
   Right _ -> Right mm
 
 -- | Decode one @.bmstg@ binary module (fails closed on any thaw error).
+-- The stream-size bound runs before the thaw, so an oversized frame is
+-- refused on its length alone and never reaches the cursor; see Note
+-- [Bounded .bmstg front doors].
 decodeBmstgBytes :: BS.ByteString -> Either String MstgModule
-decodeBmstgBytes = thawBinary
+decodeBmstgBytes bytes = bmstgLengthChecked (BS.length bytes) >> thawBinary bytes
 
 -- | Decode one input file to a normalized module. @.hs@\/@.lhs@ inputs
 -- never reach this function: they enter at 'PhaseHs' ('lowerHsSources').
@@ -1245,9 +1248,9 @@ decodeBmstgBytesChecked bytes = do
 
 -- | Exception-safe 'decodeBmstgBytesChecked': any crash (index,
 -- overflow, pattern failure) inside the pure thaw\/freeze\/lint on
--- corrupt bytes becomes a refusal, never a process crash. Forcing
--- to WHNF runs the thaw, the re-freeze comparison (which traverses
--- the whole module) and the lint before the verdict is returned.
+-- corrupt bytes becomes a refusal, never a process crash. The guard
+-- deep-forces the verdict (see Note [Bounded .bmstg front doors])
+-- before it is returned, so no deferred thunk can crash later.
 decodeBmstgBytesCheckedSafe :: BS.ByteString -> IO (Either String MstgModule)
 decodeBmstgBytesCheckedSafe bytes =
   guardBmstgDecode (decodeBmstgBytesChecked bytes)
@@ -1258,12 +1261,26 @@ decodeBmstgStreamCheckedSafe :: BS.ByteString -> IO (Either String MstgModule)
 decodeBmstgStreamCheckedSafe bytes =
   guardBmstgDecode (decodeBmstgStreamChecked bytes)
 
+-- Note [Bounded .bmstg front doors]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every @.bmstg@ entry in this pipe fails closed on hostile bytes:
+-- 'decodeBmstgBytes' applies the 'maxBmstgInputBytes' length bound
+-- before 'thawBinary' (whose cursor refuses cyclic\/oversized ULEB128,
+-- truncation, trailing bytes and over-deep nesting), and the
+-- exception-safe front doors additionally deep-force their verdict
+-- through 'guardBmstgDecode'. Forcing only to WHNF would let a lazy
+-- crash in a deferred module field escape the guard and surface in
+-- the caller as a process crash, so the measure below freezes the
+-- module both ways inside the protected 'evaluate'.
 guardBmstgDecode :: Either String MstgModule -> IO (Either String MstgModule)
 guardBmstgDecode result = do
-  r <- try (evaluate result) :: IO (Either SomeException (Either String MstgModule))
+  r <- try (evaluate (measure result)) :: IO (Either SomeException Int)
   case r of
     Left e -> return (Left ("bmstg pipe: decode refused after exception: " ++ show e))
-    Right v -> return v
+    Right _ -> return result
+  where
+    measure (Left e) = length e
+    measure (Right mm) = BS.length (freezeBinary mm) + BS.length (freezeText mm)
 
 -- | INV-COMP-008 epoch key for one (fingerprint, target, module):
 -- hex 'casTargetKey' over the module's canonical @.bmstg@ bytes.
