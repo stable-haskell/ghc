@@ -39,6 +39,9 @@ module MstgToLlvm
   , freeForeign
   , lowerMalloc
   , lowerFreeForeign
+  , byteArrayPayloadOffset
+  , lowerByteArrayContents
+  , foreignPtrCall
   , CallbackSpec (..)
   , callbackStub
   , adjustorStub
@@ -282,6 +285,47 @@ lowerMalloc size = lowerDowncall mallocForeign [size]
 -- | Validate and lower a @free(ptr)@ downcall (void result).
 lowerFreeForeign :: LlvmValue -> Either String LlvmInst
 lowerFreeForeign ptr = lowerDowncall freeForeign [ptr]
+
+-- Note [ByteArray and Addr Foreign Pointer Lanes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A @ByteArray#@\/@MutableByteArray#@ buffer carries its exact byte
+-- count in word 0 (See Note [Byte-Array Sizes and Typed Element
+-- Lanes] in @MstgToLlvmBitcode@), so a C callee must never receive
+-- the buffer pointer itself: it receives the payload address, formed
+-- by 'lowerByteArrayContents' as an inbounds @i8@ GEP past the
+-- 8-byte header ('byteArrayPayloadOffset'), exactly the
+-- @mutableByteArrayContents#@\/@byteArrayContents#@ primop lane. An
+-- @Addr#@ argument already is that payload address and crosses a
+-- foreign call unchanged on the pointer lane ('foreignPtrCall'
+-- requires at least one @TyPtr@ parameter, so a pointer-lane call
+-- can never be mis-emitted as a scalar-only downcall). Both lanes
+-- refuse fail-closed on a non-pointer lane, an empty label, a
+-- non-value ABI type, or arity drift (via 'lowerDowncall').
+
+-- | Byte offset of a byte-array payload past its exact-count header.
+byteArrayPayloadOffset :: Integer
+byteArrayPayloadOffset = 8
+
+-- | Lower @byteArrayContents#@\/@mutableByteArrayContents#@: the
+-- payload address of a byte-array buffer. Fail-closed on any
+-- non-pointer lane (a scalar can never be a buffer base).
+lowerByteArrayContents :: LlvmValue -> LlvmType -> Either String LlvmInst
+lowerByteArrayContents v TyPtr =
+  Right (IGetElementPtr True (TyInt 8) v
+    [ValConst (ConstInt (TyInt 64) byteArrayPayloadOffset)])
+lowerByteArrayContents _ t =
+  Left ("MstgToLlvm: byte-array contents needs a pointer lane, got: "
+    ++ show t)
+
+-- | Lower a C downcall carrying at least one @Addr#@\/pointer-lane
+-- argument (the byte-array payload lane above). Fail-closed when
+-- the pinned prototype has no pointer parameter at all.
+foreignPtrCall :: ForeignCall -> [LlvmValue] -> Either String LlvmInst
+foreignPtrCall fc args
+  | TyPtr `notElem` fcParams fc =
+      Left ("MstgToLlvm: foreign call " ++ fcLabel fc
+        ++ " has no Addr#/pointer argument")
+  | otherwise = lowerDowncall fc args
 
 -- | One C-visible callback\/adjustor stub: stub name, Haskell target
 -- label, return type and the C-visible parameter types (for an
@@ -701,6 +745,8 @@ data ByteArrayPrimop
   | BaFreeze
   | BaSizeOf
   | BaGetSizeOfMutable
+  | BaContents
+  | BaMutableContents
   deriving (Eq, Ord, Enum, Bounded, Show)
 
 -- | Classify a primop spelling; 'Nothing' for any other primop.
@@ -711,6 +757,8 @@ byteArrayPrimopByName "indexInt8Array#" = Just BaIndexInt8
 byteArrayPrimopByName "unsafeFreezeByteArray#" = Just BaFreeze
 byteArrayPrimopByName "sizeofByteArray#" = Just BaSizeOf
 byteArrayPrimopByName "getSizeofMutableByteArray#" = Just BaGetSizeOfMutable
+byteArrayPrimopByName "byteArrayContents#" = Just BaContents
+byteArrayPrimopByName "mutableByteArrayContents#" = Just BaMutableContents
 byteArrayPrimopByName _ = Nothing
 
 -- | Whether the primop mutates a @MutableByteArray#@.
@@ -721,6 +769,8 @@ isMutableByteArrayPrimop BaFreeze = True
 isMutableByteArrayPrimop BaIndexInt8 = False
 isMutableByteArrayPrimop BaSizeOf = False
 isMutableByteArrayPrimop BaGetSizeOfMutable = False
+isMutableByteArrayPrimop BaContents = False
+isMutableByteArrayPrimop BaMutableContents = True
 
 -- | A statically known @newByteArray#@ byte count must be
 -- non-negative; negative sizes refuse instead of truncating to a

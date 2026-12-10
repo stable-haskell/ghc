@@ -199,7 +199,14 @@ import Jstg.Json (JVal (..), parseJson)
 import LlvmBitcodeAst
 import LlvmCastEliminator (eliminateCastSoup)
 import LlvmIrQualityAudit (auditModuleQualityWith, exemptNames)
-import MstgToLlvm (auditFloatHeapClosureCc, lowerSwitchJumpTable)
+import MstgToLlvm
+  ( FfiSafety (..)
+  , ForeignCall (..)
+  , auditFloatHeapClosureCc
+  , foreignPtrCall
+  , lowerByteArrayContents
+  , lowerSwitchJumpTable
+  )
 import LlvmTypedClosureBuilder (Cb, gepField, runCbFrom)
 import LlvmProtoTable
   ( CanonicalFuncProto (..)
@@ -4406,6 +4413,7 @@ lowerPrimop ctx name args rets tycon = case name of
   -- Arrays]).
   "newPinnedByteArray#" -> newPinnedByteArray
   "mutableByteArrayContents#" -> mutableByteArrayContents
+  "byteArrayContents#" -> mutableByteArrayContents
   -- 'TVar#' cells (See Note [TVar Cells]): one 'mstg.alloc' slot at
   -- the value's natural type, mirroring 'MutVar#' exactly; the STM
   -- and IO tokens are operationally null. 'sameTVar#' compares two
@@ -5903,11 +5911,16 @@ lowerPrimop ctx name args rets tycon = case name of
     -- so every buffer is immobile and pinning is unobservable. The
     -- exact byte-count header and zeroed payload words match
     -- 'newByteArray#' bit for bit.
-    -- 'mutableByteArrayContents#' is the payload-base address: the
+    -- 'mutableByteArrayContents#' and its immutable twin
+    -- 'byteArrayContents#' are the payload-base address: the
     -- buffer pointer plus one 8-byte word (past the header), formed
     -- with an in-bounds GEP (the payload always exists -- even an
     -- empty buffer allocates the header word -- so the address is
-    -- always in bounds). No arithmetic, no casts.
+    -- always in bounds). No arithmetic, no casts. The GEP itself is
+    -- emitted by the policy helper 'lowerByteArrayContents' (See
+    -- Note [ByteArray and Addr Foreign Pointer Lanes] in
+    -- @MstgToLlvm@), so the 'Addr#' lane a C foreign call receives
+    -- is the payload address, never the header.
     -- See Note [Pinned Byte Arrays] at 'newPinnedByteArray' and
     -- 'mutableByteArrayContents'.
     newPinnedByteArray = case args of
@@ -5923,12 +5936,13 @@ lowerPrimop ctx name args rets tycon = case name of
     mutableByteArrayContents = case args of
       [b] -> do
         buf <- coerceTo b TyPtr
-        addr <- emitV (IGetElementPtr True (TyInt 8) buf [intConst i64 8])
+        inst <- eitherFail (lowerByteArrayContents buf TyPtr)
+        addr <- emitV inst
         ret <- oneRet rets name
         out <- coerceTo (addr, TyPtr) ret
         pure (out, ret)
       _ ->
-        lowerFail "MstgToLlvmBitcode: mutableByteArrayContents# needs 1 arg"
+        lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
     -- Note [TVar Cells]
     -- ~~~~~~~~~~~~~~~~~~
     -- A 'TVar# s a' cell is one 'mstg.alloc' slot holding one value
@@ -10161,7 +10175,12 @@ clockMonotonicBuiltin retTys = do
 -- recorder with the "foreignDecl" emitter): the prototype is read
 -- off the lowered argument and result lanes, so declaration and call agree
 -- by construction and 'canonicalizeModule' merges them without
--- conflict. Admission is exact-shape: @ccall@ only, @safe@ or
+-- conflict. A call carrying an 'Addr#'\/pointer-lane argument (a
+-- byte-array payload from 'byteArrayContents#' or
+-- 'mutableByteArrayContents#', never the buffer header) routes
+-- through the policy helper 'foreignPtrCall' (See Note [ByteArray
+-- and Addr Foreign Pointer Lanes] in @MstgToLlvm@). Admission is
+-- exact-shape: @ccall@ only, @safe@ or
 -- @unsafe@ (no thread runtime exists, so both lower to a direct
 -- call), a function symbol (never a global address), a valid C
 -- identifier label, erased state\/void arguments only, and a
@@ -10239,17 +10258,15 @@ foreignStaticCall conv safety label isFunc args retTys
           -- of silently dropping the call.
           | hasState -> do
               noteForeignDecl label TyVoid params
-              _ <- emit
-                (ICall TailNone CCC (TyFun TyVoid params False)
-                  (ValGlobal label) (map fst actuals) [])
+              inst <- eitherFail (callInst TyVoid params actuals)
+              _ <- emit inst
               buildStruct retTys []
           | otherwise -> foreignRefuse
         [ret]
           | isFirstOrder ret -> do
               noteForeignDecl label ret params
-              v <- emitV
-                (ICall TailNone CCC (TyFun ret params False)
-                  (ValGlobal label) (map fst actuals) [])
+              inst <- eitherFail (callInst ret params actuals)
+              v <- emitV inst
               -- A stateful downcall returns its value through the
               -- 'MkSolo#' single-field struct (like the other
               -- state-pair primops); a pure downcall returns it bare.
@@ -10272,6 +10289,22 @@ foreignStaticCall conv safety label isFunc args retTys
         )
     isErasedArg (AstVar ident) = isVoidPrim ident || isRealWorldPrim ident
     isErasedArg _ = False
+    -- | One admitted downcall instruction: a pointer-lane call (an
+    -- @Addr#@\/byte-array payload argument) routes through the
+    -- policy helper 'foreignPtrCall' (See Note [ByteArray and Addr
+    -- Foreign Pointer Lanes] in @MstgToLlvm@), a scalar-only call
+    -- keeps the plain direct @CCC@ shape. Both agree with the
+    -- recorded declaration by construction (same label\/types).
+    callInst frt fparams factuals
+      | TyPtr `elem` fparams =
+          foreignPtrCall
+            (ForeignCall label
+              (if safety == "safe" then FfiSafe else FfiUnsafe)
+              frt fparams)
+            (map fst factuals)
+      | otherwise =
+          Right (ICall TailNone CCC (TyFun frt fparams False)
+            (ValGlobal label) (map fst factuals) [])
     -- | Base's C rounding helpers (see Note [General C Foreign
     -- Calls]): @rintDouble :: Double -> Double@ ('round' for
     -- 'Double') and @rintFloat@ funnel through the matching
