@@ -154,8 +154,12 @@
 --   and multi-use nullary top-level CAFs force once through
 --   deterministic one-shot init globals (See Note [Multi-CAF
 --   one-shot init globals in WasmGC]).
+--   @makeStablePtr#@\/@deRefStablePtr#@\/@eqStablePtr#@\/
+--   @freeStablePtr#@ and @touch#@, plus 'MMakeHaskellWeak' with
+--   @deRefWeak#@\/@finalizeWeak#@, register explicit-table carriers
+--   (See Note [StablePtr and Weak explicit tables in WasmGC]).
 -- * 'MStringItem' items are ignored. Everything else (foreign calls,
---   'MPrimCall', 'MManagedSlice', 'MMakeHaskellWeak', 'MTmcLoop',
+--   'MPrimCall', 'MManagedSlice', 'MTmcLoop',
 --   'MSimdCountedLoop', unknown primops, multi-result primops, unknown
 --   constructors\/tycons, unboxed constructors in heap positions
 --   ('MCon', 'MAllocCon', 'MRegionVirtualCon', 'MConRhs', 'MSelector',
@@ -230,6 +234,16 @@ import WasmGcAst
   , hsXFieldSavedMask
   , hsXFrameKindCode
   , hsXFrameSubtype
+  , hsStableFieldId
+  , hsStableFieldLive
+  , hsStableFieldNext
+  , hsStableFieldPayload
+  , hsStablePtrSubtype
+  , hsWeakFieldFin
+  , hsWeakFieldLive
+  , hsWeakFieldNext
+  , hsWeakFieldVal
+  , hsWeakSubtype
   , Instr (..)
   , RecGroup (..)
   , RefType (..)
@@ -960,6 +974,44 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- @$HsXStack@ chain (See Note [Explicit Haskell stack exceptions
 -- in WasmGC]). Cells never inhabit constructor
 -- fields, scrutinees, or lifted positions: those gates refuse.
+--
+-- Note [StablePtr and Weak explicit tables in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @makeStablePtr#@\/@deRefStablePtr#@\/@eqStablePtr#@\/
+-- @freeStablePtr#@ (value arities 1, 1, 2, 1 after
+-- 'stripVoidStateArgs'), @MMakeHaskellWeak@ with @deRefWeak#@\/
+-- @finalizeWeak#@ (two-lane results after state erasure), and
+-- @touch#@ (arity 1, dummy @i64@ 0) lower onto explicit RTS tables
+-- (See Note [Explicit StablePtr/Weak tables in WasmGC] in
+-- 'WasmGcAst'): one @$StablePtr@ (dense id from a module-global
+-- counter, payload, live flag, next) chained from a head global,
+-- and one @$Weak@ (key, value, finalizer, live flag, next) chained
+-- from its own head global, tracked by the computed raw sorts
+-- 'RStablePtr' and 'RWeak'. The carrier subtypes are appended after
+-- @$HsXStack@ exactly when the module uses the lane
+-- ('usesStablePtrs'\/'usesWeaks' over the primop spellings and the
+-- 'MMakeHaskellWeak' expression), so lane-free modules keep their
+-- pinned type layout; real binders declare @"unlifted"@ and agree
+-- through 'sameRaw' exactly like the cell lane, while an @Addr#@
+-- never passes a carrier gate. Payloads, keys, values and
+-- finalizers are lifted values only (the @$Closure@ slots): an
+-- unboxed payload refuses at the argument gate, exactly like the
+-- synchronisation cells. @makeStablePtr#@ allocates the next dense
+-- id and pushes the carrier on the chain head;
+-- @deRefStablePtr#@ traps on a freed entry (live flag 0) and
+-- otherwise yields the payload; @eqStablePtr#@ compares dense ids
+-- (a null carrier traps in the field read: fail closed);
+-- @freeStablePtr#@ walks the chain by id and marks the entry dead
+-- in place (tombstone kept). @deRefWeak#@ yields @(live, value-or-
+-- null)@; @finalizeWeak#@ flips a live entry dead and yields
+-- @(was-live, finalizer-or-null)@, handing finalizer scheduling
+-- back to the caller (INV-HEAP-003: this table claims no ephemeron
+-- semantics). Direct known-arity tail calls: a tail-position direct
+-- call whose result arity matches the enclosing function and whose
+-- lanes subtype the enclosing results ('heapSubtypeOf') emits
+-- @return_call@ even when the exact sorts differ, instead of the
+-- older call-then-return degradation; the structural verifier
+-- re-checks the subtyping at the @return_call@ site.
 --
 -- Note [Action closures through state primops in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2532,6 +2584,13 @@ intrinsicArgCounts =
   , ("maskAsyncExceptions#", 1), ("unmaskAsyncExceptions#", 1)
   , ("maskUninterruptible#", 1)
   , ("getMaskingState#", 0), ("retry#", 0)
+  -- See Note [StablePtr and Weak explicit tables in WasmGC]:
+  -- value-only counts after 'stripVoidStateArgs'. The two-lane
+  -- @deRefWeak#@\/@finalizeWeak#@ bypass this table like the
+  -- quotient\/remainder pair.
+  , ("makeStablePtr#", 1), ("deRefStablePtr#", 1)
+  , ("eqStablePtr#", 2), ("freeStablePtr#", 1)
+  , ("touch#", 1)
   ]
 
 -- | A trailing erased-state token: the @void#@ \\/ @void@ binder or
@@ -2664,6 +2723,10 @@ data RawSort
   | RMutVar
   | RSmallArr
   | RSyncCell
+  -- | Explicit-table carriers (See Note [StablePtr and Weak
+  -- explicit tables in WasmGC]).
+  | RStablePtr
+  | RWeak
   | RExtern
   | RRawFun
   -- | Bare-funcref field sort for Tier-2 partial-application closures
@@ -2739,6 +2802,11 @@ data TypeEnv = TypeEnv
   -- (See Note [Explicit Haskell stack exceptions in WasmGC]).
   , teHsXIdx :: Word32
   , teHasHsX :: Bool
+  -- | Index of @$StablePtr@. Meaningful only when 'usesStablePtrs'
+  -- holds (the bound against the group length gates its use).
+  , teStablePtrIdx :: Word32
+  -- | Index of @$Weak@. Meaningful only when 'usesWeaks' holds.
+  , teWeakIdx :: Word32
   } deriving (Show)
 
 -- See Note [Unboxed layouts in WasmGC].
@@ -2975,6 +3043,19 @@ buildTypeEnv mod_ = do
       hsXSubs
         | hasHsX = [hsXFrameSubtype hsXIdx]
         | otherwise = []
+      -- See Note [StablePtr and Weak explicit tables in WasmGC]:
+      -- @$StablePtr@ and @$Weak@ trail @$HsXStack@, each emitted
+      -- exactly when its lane is used.
+      hasStable = usesStablePtrs mod_
+      stablePtrIdx = hsXIdx + (if hasHsX then 1 else 0)
+      stableSubs
+        | hasStable = [hsStablePtrSubtype stablePtrIdx]
+        | otherwise = []
+      hasWeak = usesWeaks mod_
+      weakIdx = stablePtrIdx + (if hasStable then 1 else 0)
+      weakSubs
+        | hasWeak = [hsWeakSubtype weakIdx]
+        | otherwise = []
       full =
         fullSubs
           ++ [ SubType True [] (CT_Array (FieldType True ST_Pack8))
@@ -2983,6 +3064,8 @@ buildTypeEnv mod_ = do
           ++ smallArrSubs
           ++ syncSubs
           ++ hsXSubs
+          ++ stableSubs
+          ++ weakSubs
   return
     TypeEnv
       { teConIdx = conIdx
@@ -3001,6 +3084,8 @@ buildTypeEnv mod_ = do
       , teSyncCellIdx = syncCellIdx
       , teHsXIdx = hsXIdx
       , teHasHsX = hasHsX
+      , teStablePtrIdx = stablePtrIdx
+      , teWeakIdx = weakIdx
       }
   where
     -- Index of @$Closure@: the head of 'fullSubs', hence the root
@@ -3057,6 +3142,8 @@ buildTypeEnv mod_ = do
       RMutVar -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       RSmallArr -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       RSyncCell -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
+      RStablePtr -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
+      RWeak -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       RRawFun -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       -- Tier-2 partial-application fields (See Note [Tier-2
       -- partial-application dispatch in WasmGC]): synthetic @\0pap@
@@ -3123,6 +3210,8 @@ buildTypeEnv mod_ = do
       RMutVar -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RSmallArr -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RSyncCell -> refuse ("only self-recursive ref fields supported: " ++ show con)
+      RStablePtr -> refuse ("only self-recursive ref fields supported: " ++ show con)
+      RWeak -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RRawFun -> refuse ("higher-order fields unsupported: " ++ show con)
       -- Tier-2 partial-application fields (See Note [Tier-2
       -- partial-application dispatch in WasmGC]): only synthetic
@@ -3245,9 +3334,11 @@ funTargetsInExpr expr = case expr of
   MTmcLoop _ _ nil _ _ _ -> funTargetsInExpr nil
   MManagedSlice _ _ _ -> []
   MSimdCountedLoop _ _ _ body -> funTargetsInExpr body
-  MMakeHaskellWeak _ _ _ -> []
+  MMakeHaskellWeak _ _ mf -> maybe [] argVarTarget mf
   MChargeBytes _ body -> funTargetsInExpr body
   where
+    argVarTarget (MVarArg ident) = [ident]
+    argVarTarget (MLitArg _) = []
     funTargetsInAlt (MstgAlt _ _ rhs) = funTargetsInExpr rhs
     funTargetsInRhs (MstgBind _ rhs) = case rhs of
       MClosure _ _ _ _ body _ _ -> funTargetsInExpr body
@@ -3301,7 +3392,7 @@ argVarTargetsInExpr expr = case expr of
   MTmcLoop _ _ nil _ _ _ -> argVarTargetsInExpr nil
   MManagedSlice _ _ _ -> []
   MSimdCountedLoop _ _ _ body -> argVarTargetsInExpr body
-  MMakeHaskellWeak _ _ _ -> []
+  MMakeHaskellWeak key val mf -> argVars [key, val] ++ maybe [] argVars (fmap (: []) mf)
   MChargeBytes _ body -> argVarTargetsInExpr body
   where
     argVars args = [ident | MVarArg ident <- args]
@@ -3562,7 +3653,7 @@ rawValueSorts te callee env expr = case expr of
   MTmcLoop _ _ _ _ _ _ -> refuse "MTmcLoop is unsupported"
   MManagedSlice _ _ _ -> refuse "MManagedSlice is unsupported"
   MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
-  MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
+  MMakeHaskellWeak _ _ _ -> Right [RWeak]
   where
     armSortsOf binder_ altType_ scrutSorts alt@(MstgAlt _ _ rhs) = do
       ext <- inferArmEnv te scrutSorts binder_ altType_ alt
@@ -3591,6 +3682,8 @@ rawValueSorts te callee env expr = case expr of
           Just raw@(RRefTy _) -> Right [raw]
           Just raw@(RLifted) -> Right [raw]
           Just raw@(RSyncCell) -> Right [raw]
+          Just raw@(RStablePtr) -> Right [raw]
+          Just raw@(RWeak) -> Right [raw]
           Just raw@(RByteArr) -> Right [raw]
           Just raw@(RSmallArr) -> Right [raw]
           Just raw@(RMutVar) -> Right [raw]
@@ -3707,6 +3800,11 @@ rawValueSorts te callee env expr = case expr of
               Right [RInt]
           -- See Note [Explicit Haskell stack exceptions in WasmGC].
           | name == "catch#" || name == "raise#" -> repLaneRawSorts resReps
+          -- See Note [StablePtr and Weak explicit tables in WasmGC].
+          | name == "makeStablePtr#" -> Right [RStablePtr]
+          | name == "deRefStablePtr#" -> cellValueSort resReps
+          | name `elem` ["eqStablePtr#", "freeStablePtr#", "touch#"] -> Right [RInt]
+          | name `elem` ["deRefWeak#", "finalizeWeak#"] -> Right [RInt, RLifted]
           | otherwise -> refusePrimop name
       MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
       MForeignDynamic _ _
@@ -3773,6 +3871,8 @@ inferArmEnv te scrutSorts binder altType (MstgAlt altCon binders _) =
         RMutVar -> refuse "primitive case scrutinee must produce one int or double"
         RSmallArr -> refuse "primitive case scrutinee must produce one int or double"
         RSyncCell -> refuse "primitive case scrutinee must produce one int or double"
+        RStablePtr -> refuse "primitive case scrutinee must produce one int or double"
+        RWeak -> refuse "primitive case scrutinee must produce one int or double"
         RExtern -> refuse "primitive case scrutinee must produce one int or double"
         RRawFun -> refuse "primitive case scrutinee must produce one int or double"
         -- Bare-funcref Pap slots never scrutinize as primitives
@@ -4375,7 +4475,7 @@ collectWalk te rawRes defs globOf liftBind deferred key = do
       MTmcLoop _ _ _ _ _ _ -> refuse "MTmcLoop is unsupported"
       MManagedSlice _ _ _ -> refuse "MManagedSlice is unsupported"
       MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
-      MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
+      MMakeHaskellWeak _ _ _ -> Right noConstraints
       where
         walkAlt binder_ altType_ scrutSorts alt@(MstgAlt _ _ rhs) = do
           ext <- inferArmEnv te scrutSorts binder_ altType_ alt
@@ -4861,7 +4961,7 @@ classifyAll te callee liftBind keys defs = go keys emptySt
       MTmcLoop _ _ _ _ _ _ -> refuse "MTmcLoop is unsupported"
       MManagedSlice _ _ _ -> refuse "MManagedSlice is unsupported"
       MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
-      MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
+      MMakeHaskellWeak _ _ _ -> Right st
     foldWalk _ [] st = Right st
     foldWalk key (sub : subs) st = do
       st1 <- walkExpr key sub st
@@ -4946,6 +5046,10 @@ checkBinderRep binder raw = do
     sameRaw RExtern RByteArr = True
     -- See Note [Boxed small arrays in WasmGC]: same @"unlifted"@ rule.
     sameRaw RExtern RSmallArr = True
+    -- See Note [StablePtr and Weak explicit tables in WasmGC]:
+    -- same @"unlifted"@ rule for both table carriers.
+    sameRaw RExtern RStablePtr = True
+    sameRaw RExtern RWeak = True
     sameRaw (RRefTy a) (RRefTy b)
       | (miUnit a == Nothing && miModule a == Nothing) || (miUnit b == Nothing && miModule b == Nothing) =
           miName a == miName b
@@ -4971,6 +5075,8 @@ data LaySt = LaySt
   , lsSliceTmpUsed :: Bool
   , lsBoxedSliceTmpUsed :: Bool
   , lsHsXTmpUsed :: Bool
+  , lsStableTmpUsed :: Bool
+  , lsWeakTmpUsed :: Bool
   , lsGlob :: Word32
   }
 
@@ -5013,6 +5119,8 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       , lsSliceTmpUsed = False
       , lsBoxedSliceTmpUsed = False
       , lsHsXTmpUsed = False
+      , lsStableTmpUsed = False
+      , lsWeakTmpUsed = False
       , lsGlob = globBase
       }
     foldParams st [] = Right st
@@ -5151,10 +5259,27 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
             False -> (locals7, Nothing)
             True -> ( locals7 ++ [hsXRefSort, closureSort te, VT_I64]
                     , Just (hsXBase, hsXBase + 1, hsXBase + 2) )
+          -- See Note [StablePtr and Weak explicit tables in WasmGC]:
+          -- the carrier cursor (and the weak cursor plus live-flag
+          -- slot) follows the explicit-stack slots.
+          stableBase = hsXBase + case hsXTmp of
+            Nothing -> 0
+            Just _ -> 3
+          stableRefSort = VT_Ref (RefType True (HT_Var (teStablePtrIdx te)))
+          (locals9, stableTmp) = case lsStableTmpUsed st of
+            False -> (locals8, Nothing)
+            True -> (locals8 ++ [stableRefSort], Just stableBase)
+          weakBase = stableBase + case stableTmp of
+            Nothing -> 0
+            Just _ -> 1
+          weakRefSort = VT_Ref (RefType True (HT_Var (teWeakIdx te)))
+          (locals10, weakTmp) = case lsWeakTmpUsed st of
+            False -> (locals9, Nothing)
+            True -> (locals9 ++ [weakRefSort, VT_I64], Just (weakBase, weakBase + 1))
       return
         ( Layout
             { layParamCount = paramCount
-            , layLocals = locals8
+            , layLocals = locals10
             , layVars = vars
             , layMemos = lsMemos st
             , layNeedsScratch = lsScratchUsed st
@@ -5167,6 +5292,8 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
             , laySliceTmp = sliceTmp
             , layBoxedSliceTmp = boxedSliceTmp
             , layHsXTmp = hsXTmp
+            , layStableTmp = stableTmp
+            , layWeakTmp = weakTmp
             , layLets = lsLets st
             }
         , lsGlob st
@@ -5234,7 +5361,8 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       MTmcLoop _ _ _ _ _ _ -> refuse "MTmcLoop is unsupported"
       MManagedSlice _ _ _ -> refuse "MManagedSlice is unsupported"
       MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
-      MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
+      MMakeHaskellWeak wkey wval mf ->
+        Right (foldArgs (st {lsWeakTmpUsed = True}) ([wkey, wval] ++ maybe [] (: []) mf))
     walkCall st fun args
       -- See Note [Standard output in WasmGC]: each print builtin
       -- reserves its own per-frame scratch pair.
@@ -5301,6 +5429,13 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       -- entry flag to per-frame slots.
       | name == "catch#" || name == "raise#" =
           st {lsHsXTmpUsed = True}
+      -- See Note [StablePtr and Weak explicit tables in WasmGC]:
+      -- registration and freeing spill the carrier cursor; the
+      -- weak readers spill carrier plus live flag.
+      | name `elem` ["makeStablePtr#", "freeStablePtr#"] =
+          st {lsStableTmpUsed = True}
+      | name `elem` ["deRefWeak#", "finalizeWeak#"] =
+          st {lsWeakTmpUsed = True}
     markLoop st _ = st
     walkLet st binder rhs body = do
       cls <- orRefuse (Map.lookup (key, binderIdent binder) classMap) "unclassified let binding"
@@ -5329,6 +5464,8 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
               RMutVar -> Right ()
               RSmallArr -> Right ()
               RSyncCell -> Right ()
+              RStablePtr -> Right ()
+              RWeak -> Right ()
               RExtern -> Right ()
               -- Zero-width void never arises in field layouts (one
               -- spelling per field; See Note [Zero-width void binders
@@ -5476,6 +5613,8 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
         RMutVar -> Right ()
         RSmallArr -> Right ()
         RSyncCell -> Right ()
+        RStablePtr -> Right ()
+        RWeak -> Right ()
         RExtern -> Right ()
       sort <- concreteSort te raw
       (st1, _) <- allocStack st binder sort
@@ -5517,6 +5656,12 @@ data Layout = Layout
   , laySliceTmp :: Maybe Word32
   , layBoxedSliceTmp :: Maybe Word32
   , layHsXTmp :: Maybe (Word32, Word32, Word32)
+  -- | Explicit-table carrier cursor slots (See Note [StablePtr and
+  -- Weak explicit tables in WasmGC]): allocated exactly when the
+  -- function registers, frees, or reads a table carrier that needs
+  -- a spill slot.
+  , layStableTmp :: Maybe Word32
+  , layWeakTmp :: Maybe (Word32, Word32)
   , layLets :: Map.Map MstgIdent LetClass
   } deriving (Show)
 
@@ -5543,6 +5688,11 @@ idxToRawMap te =
           -- the map can never disagree with the group.
           ++ [(teSyncCellIdx te, RSyncCell) | teSyncCellIdx te < recLen te]
           ++ [(teSmallArrIdx te, RSmallArr) | teHasSmallArr te]
+          -- See Note [StablePtr and Weak explicit tables in WasmGC]:
+          -- carrier entries exist exactly when their subtype was
+          -- emitted, gated by the same structural bound.
+          ++ [(teStablePtrIdx te, RStablePtr) | teStablePtrIdx te < recLen te]
+          ++ [(teWeakIdx te, RWeak) | teWeakIdx te < recLen te]
       )
 
 -- ------------------------------------------------------------ codegen context
@@ -5607,7 +5757,7 @@ checkStraightLine expr = case expr of
   MTmcLoop _ _ _ _ _ _ -> refuse "MTmcLoop is unsupported"
   MManagedSlice _ _ _ -> refuse "MManagedSlice is unsupported"
   MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
-  MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
+  MMakeHaskellWeak _ _ _ -> Right ()
   MChargeBytes _ sub -> checkStraightLine sub
   where
     checkAlt (MstgAlt _ _ rhs) = checkStraightLine rhs
@@ -5625,6 +5775,17 @@ data Env = Env
   , envResults :: [ValType]
   , envKey :: FunKey
   }
+
+-- | Direct known-arity tail-call bound (See Note [StablePtr and
+-- Weak explicit tables in WasmGC]): the callee result arity must
+-- match the enclosing arity exactly, and every lane must subtype
+-- the enclosing lane. Equal sorts are the degenerate case the
+-- older degradation handled; heap-subtype lanes (a constructor
+-- result flowing into a generic closure result) now tail-call
+-- directly as well.
+tailCallOk :: TypeEnv -> [ValType] -> [ValType] -> Bool
+tailCallOk te results want =
+  length results == length want && and (zipWith (heapSubtypeOf te) results want)
 
 -- | Tail results must match the enclosing function results.
 -- | Tail-position check: a non-tail position accepts anything; a
@@ -6080,7 +6241,7 @@ cmpCall ctx env fun args isTail
       False -> refuse "call argument count disagrees with parameter count"
     finish doTail results argCode plain ret
       | not doTail = (argCode ++ plain, results)
-      | results == envResults env = (argCode ++ [ret], results)
+      | tailCallOk (cxTe ctx) results (envResults env) = (argCode ++ [ret], results)
       | otherwise = (argCode ++ plain ++ [I_Return], results)
 
 -- | Compile a Tier-3 primop (See Note [Tier-3 primop families]) or an
@@ -6109,6 +6270,10 @@ cmpOp ctx env op args resReps mTycon isTail = case op of
       -- action applications carry their captures, so they bypass
       -- the fixed-arity table even though they stay listed there
       -- for thunk classification ('isIntrinsicOp').
+      -- See Note [StablePtr and Weak explicit tables in WasmGC]:
+      -- the two-lane weak readers bypass the fixed-arity table
+      -- like the quotient\/remainder pair.
+      | name `elem` weakPrimops -> cmpWeakRead ctx env name (stripVoidStateArgs args) isTail
       | name == "catch#" -> cmpCatch ctx env args isTail
       | name == "raise#" -> cmpRaise ctx env args resReps isTail
       | name `elem` actionPrimops -> cmpActionPrimop ctx env name args isTail
@@ -6397,6 +6562,51 @@ hsXTmpOf ctx env = do
   layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
   orRefuse (layHsXTmp layout) "internal: catch/raise without explicit-stack slots"
 
+-- | StablePtr carrier cursor slot (See Note [StablePtr and Weak
+-- explicit tables in WasmGC]): allocated exactly when the function
+-- registers or frees a @StablePtr#@.
+stableTmpOf :: Ctx -> Env -> Either String Word32
+stableTmpOf ctx env = do
+  layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
+  orRefuse (layStableTmp layout) "internal: StablePtr registration without a carrier slot"
+
+-- | Weak carrier cursor plus live-flag slots (See Note [StablePtr
+-- and Weak explicit tables in WasmGC]): allocated exactly when the
+-- function builds or reads a @Weak#@.
+weakTmpOf :: Ctx -> Env -> Either String (Word32, Word32)
+weakTmpOf ctx env = do
+  layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
+  orRefuse (layWeakTmp layout) "internal: Weak handling without carrier slots"
+
+-- | Index of the StablePtr id-counter global (See Note [StablePtr
+-- and Weak explicit tables in WasmGC]): appended after the mask,
+-- CAF and explicit-stack head globals. Only meaningful when the
+-- stable lane is used.
+stableNextIdx :: Ctx -> Word32
+stableNextIdx ctx =
+  hsXHeadIdx ctx
+    + (case usesHsXStackDefs (Map.elems (cxDefs ctx)) of
+        True -> 1
+        False -> 0)
+
+-- | Index of the StablePtr chain-head global, right after the
+-- id counter.
+stableHeadIdx :: Ctx -> Word32
+stableHeadIdx ctx =
+  stableNextIdx ctx
+    + (case usesStablePtrsDefs (Map.elems (cxDefs ctx)) of
+        True -> 1
+        False -> 0)
+
+-- | Index of the Weak chain-head global, after the StablePtr
+-- counter and head globals.
+weakHeadIdx :: Ctx -> Word32
+weakHeadIdx ctx =
+  stableHeadIdx ctx
+    + (case usesStablePtrsDefs (Map.elems (cxDefs ctx)) of
+        True -> 1
+        False -> 0)
+
 -- | Push one @$HsXStack@ frame of the given kind onto the chain
 -- head, saving the current mask lane (See Note [Explicit
 -- Haskell stack exceptions in WasmGC]).
@@ -6627,6 +6837,72 @@ usesSmallArrays mod_ = any itemUses (mstgItems mod_)
       MSelector _ _ _ -> False
     isSmallOp expr = case expr of
       MOp (MPrimOp name) _ _ _ -> name `elem` smallArrayPrimops
+      _ -> False
+
+-- | Primops of the explicit StablePtr table lane (See Note
+-- [StablePtr and Weak explicit tables in WasmGC]). @touch#@ needs
+-- no carrier and is deliberately absent.
+stablePtrPrimops :: [String]
+stablePtrPrimops =
+  [ "makeStablePtr#", "deRefStablePtr#", "eqStablePtr#", "freeStablePtr#" ]
+
+-- | Primops reading a @Weak#@ carrier (See Note [StablePtr and Weak
+-- explicit tables in WasmGC]).
+weakPrimops :: [String]
+weakPrimops = ["deRefWeak#", "finalizeWeak#"]
+
+-- | Whether any top-level binding uses the StablePtr lane;
+-- 'buildTypeEnv' emits @$StablePtr@ exactly then.
+usesStablePtrs :: MstgModule -> Bool
+usesStablePtrs mod_ = any itemUses (mstgItems mod_)
+  where
+    itemUses (MBindGroup _ binds) = any bindUses binds
+    itemUses (MStringItem _ _) = False
+    bindUses (MstgBind _ rhs) = case rhs of
+      MClosure _ _ _ _ body _ _ -> exprAny isStableOp body
+      MThunk body -> exprAny isStableOp body
+      MSingleEntry body -> exprAny isStableOp body
+      MConRhs _ _ _ _ -> False
+      MSelector _ _ _ -> False
+    isStableOp expr = case expr of
+      MOp (MPrimOp name) _ _ _ -> name `elem` stablePtrPrimops
+      _ -> False
+
+-- | Whether any top-level binding uses the Weak lane (primop reads
+-- or the 'MMakeHaskellWeak' expression); 'buildTypeEnv' emits
+-- @$Weak@ exactly then.
+usesWeaks :: MstgModule -> Bool
+usesWeaks mod_ = any itemUses (mstgItems mod_)
+  where
+    itemUses (MBindGroup _ binds) = any bindUses binds
+    itemUses (MStringItem _ _) = False
+    bindUses (MstgBind _ rhs) = case rhs of
+      MClosure _ _ _ _ body _ _ -> exprAny isWeakOp body
+      MThunk body -> exprAny isWeakOp body
+      MSingleEntry body -> exprAny isWeakOp body
+      MConRhs _ _ _ _ -> False
+      MSelector _ _ _ -> False
+    isWeakOp expr = case expr of
+      MOp (MPrimOp name) _ _ _ -> name `elem` weakPrimops
+      MMakeHaskellWeak _ _ _ -> True
+      _ -> False
+
+-- | The same scans over resolved function definitions (table
+-- globals in 'buildGlobals').
+usesStablePtrsDefs :: [FunDef] -> Bool
+usesStablePtrsDefs defs = any (exprAny isStableOp . fdBody) defs
+  where
+    isStableOp expr = case expr of
+      MOp (MPrimOp name) _ _ _ -> name `elem` stablePtrPrimops
+      _ -> False
+
+-- | Whether any resolved function uses the Weak lane.
+usesWeaksDefs :: [FunDef] -> Bool
+usesWeaksDefs defs = any (exprAny isWeakOp . fdBody) defs
+  where
+    isWeakOp expr = case expr of
+      MOp (MPrimOp name) _ _ _ -> name `elem` weakPrimops
+      MMakeHaskellWeak _ _ _ -> True
       _ -> False
 
 -- | Whether any function body uses a mask primop (See Note [Masking
@@ -6914,6 +7190,8 @@ cmpIntrinsic ctx env name args isTail = do
       -- See Note [Sequential synchronisation cells in WasmGC].
       cellIdx = teSyncCellIdx te
       cellRef = VT_Ref (RefType True (HT_Var cellIdx))
+      -- See Note [StablePtr and Weak explicit tables in WasmGC].
+      stableRef = VT_Ref (RefType True (HT_Var (teStablePtrIdx te)))
       valSort = closureSort te
       smallRef = VT_Ref (RefType True (HT_Var (teSmallArrIdx te)))
       smallGet = case args of
@@ -7412,9 +7690,155 @@ cmpIntrinsic ctx env name args isTail = do
     "retry#" -> case args of
       [] -> return ([I_Unreachable], [valSort])
       _ -> refuse "intrinsic arity disagrees"
+    -- See Note [StablePtr and Weak explicit tables in WasmGC]:
+    -- registration allocates the next dense id, chains the new
+    -- carrier at the head, and yields it through the cursor slot.
+    "makeStablePtr#" -> case args of
+      [val] -> do
+        tmp <- stableTmpOf ctx env
+        valCode <- cmpRefArg ctx env valSort val
+        let sIdx = teStablePtrIdx te
+            nxt = stableNextIdx ctx
+            headG = stableHeadIdx ctx
+        return
+          ( [ I_I32Const 0, I_GlobalGet nxt
+            , I_GlobalGet nxt, I_I64Const 1, I_I64Add, I_GlobalSet nxt
+            ]
+              ++ valCode
+              ++ [ I_I64Const 1, I_GlobalGet headG, I_StructNew sIdx, I_LocalSet tmp
+                 , I_LocalGet tmp, I_GlobalGet headG, I_StructSet sIdx hsStableFieldNext
+                 , I_LocalGet tmp, I_GlobalSet headG, I_LocalGet tmp
+                 ]
+          , [stableRef]
+          )
+      _ -> refuse "intrinsic arity disagrees"
+    "deRefStablePtr#" -> case args of
+      [carrier] -> do
+        carrierCode <- cmpRefArg ctx env stableRef carrier
+        let sIdx = teStablePtrIdx te
+        return
+          ( carrierCode ++ [I_StructGet sIdx hsStableFieldLive, I_I32WrapI64]
+              ++ [ I_If
+                     (BT_Val valSort)
+                     (carrierCode ++ [I_StructGet sIdx hsStableFieldPayload])
+                     [I_Unreachable]
+                 ]
+          , [valSort]
+          )
+      _ -> refuse "intrinsic arity disagrees"
+    "eqStablePtr#" -> case args of
+      [a, b] -> do
+        aCode <- cmpRefArg ctx env stableRef a
+        bCode <- cmpRefArg ctx env stableRef b
+        let sIdx = teStablePtrIdx te
+        return
+          ( aCode ++ [I_StructGet sIdx hsStableFieldId]
+              ++ bCode ++ [I_StructGet sIdx hsStableFieldId, I_I64Eq, I_I64ExtendI32U]
+          , [VT_I64]
+          )
+      _ -> refuse "intrinsic arity disagrees"
+    -- Freeing walks the explicit chain by dense id (the carrier
+    -- fragment is effect-free, so re-emitting it per step is
+    -- sound) and marks the found entry dead; running off the end
+    -- of the chain traps fail-closed.
+    "freeStablePtr#" -> case args of
+      [carrier] -> do
+        tmp <- stableTmpOf ctx env
+        carrierCode <- cmpRefArg ctx env stableRef carrier
+        let sIdx = teStablePtrIdx te
+            headG = stableHeadIdx ctx
+            found =
+              [ I_LocalGet tmp, I_StructGet sIdx hsStableFieldId ]
+                ++ carrierCode
+                ++ [I_StructGet sIdx hsStableFieldId, I_I64Eq, I_BrIf 1]
+            advance =
+              [ I_LocalGet tmp, I_StructGet sIdx hsStableFieldNext, I_LocalSet tmp, I_Br 0 ]
+            guardNull =
+              [ I_LocalGet tmp, I_RefIsNull, I_If BT_Empty [I_Unreachable] [] ]
+        return
+          ( [I_GlobalGet headG, I_LocalSet tmp]
+              ++ [ I_Block BT_Empty
+                     [ I_Loop BT_Empty (guardNull ++ found ++ advance) ]
+                 , I_LocalGet tmp, I_I64Const 0, I_StructSet sIdx hsStableFieldLive
+                 , I_I64Const 0
+                 ]
+          , [VT_I64]
+          )
+      _ -> refuse "intrinsic arity disagrees"
+    -- @touch#@ keeps its argument reachable to this point and then
+    -- drops it (the state-erased dummy lane).
+    "touch#" -> case args of
+      [x] -> do
+        (code, _sort) <- cmpForceArg ctx env x
+        return (code ++ [I_Drop, I_I64Const 0], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
     _ -> refuse ("unsupported primop: " ++ name)
   _ <- checkTail (cxTe ctx) env sorts isTail
   return (code, sorts)
+
+-- | Compile a two-lane weak reader (@deRefWeak#@\/finalizeWeak#@,
+-- See Note [StablePtr and Weak explicit tables in WasmGC]): spill
+-- the carrier and its live flag, optionally clear the flag, then
+-- yield @(live, stored-lane-or-null)@.
+cmpWeakRead :: Ctx -> Env -> String -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpWeakRead ctx env name args isTail = do
+  let te = cxTe ctx
+      wIdx = teWeakIdx te
+      weakRef = VT_Ref (RefType True (HT_Var wIdx))
+      valSort = closureSort te
+  carrier <- case args of
+    [w] -> Right w
+    _ -> refuse ("primop arity disagrees with operand count: " ++ name)
+  (cur, flag) <- weakTmpOf ctx env
+  carrierCode <- cmpRefArg ctx env weakRef carrier
+  let laneField = if name == "finalizeWeak#" then hsWeakFieldFin else hsWeakFieldVal
+      clearCode = case name of
+        "finalizeWeak#" ->
+          [ I_LocalGet flag, I_I32WrapI64
+          , I_If BT_Empty [I_LocalGet cur, I_I64Const 0, I_StructSet wIdx hsWeakFieldLive] []
+          ]
+        _ -> []
+      laneCode =
+        [ I_LocalGet flag, I_I32WrapI64
+        , I_If
+            (BT_Val valSort)
+            [I_LocalGet cur, I_StructGet wIdx laneField]
+            [I_RefNull (HT_Var (teClosureIdx te))]
+        ]
+      code =
+        carrierCode ++ [I_LocalSet cur]
+          ++ [I_LocalGet cur, I_StructGet wIdx hsWeakFieldLive, I_LocalSet flag]
+          ++ clearCode
+          ++ [I_LocalGet flag]
+          ++ laneCode
+  _ <- checkTail te env [VT_I64, valSort] isTail
+  return (code, [VT_I64, valSort])
+
+-- | Compile @MMakeHaskellWeak key val fin@ (See Note [StablePtr
+-- and Weak explicit tables in WasmGC]): chain a fresh @$Weak@
+-- carrier (absent finalizer stores null) at the table head and
+-- yield it through the cursor slot.
+cmpMakeWeak :: Ctx -> Env -> MstgArg -> MstgArg -> Maybe MstgArg -> Bool -> Either String ([Instr], [ValType])
+cmpMakeWeak ctx env key val mfin isTail = do
+  let te = cxTe ctx
+      wIdx = teWeakIdx te
+      weakRef = VT_Ref (RefType True (HT_Var wIdx))
+      valSort = closureSort te
+  (cur, _flag) <- weakTmpOf ctx env
+  keyCode <- cmpRefArg ctx env valSort key
+  valCode <- cmpRefArg ctx env valSort val
+  finCode <- case mfin of
+    Nothing -> Right [I_RefNull (HT_Var (teClosureIdx te))]
+    Just fin -> cmpRefArg ctx env valSort fin
+  let headG = weakHeadIdx ctx
+      code =
+        [I_I32Const 0] ++ keyCode ++ valCode ++ finCode
+          ++ [ I_I64Const 1, I_GlobalGet headG, I_StructNew wIdx, I_LocalSet cur
+             , I_LocalGet cur, I_GlobalGet headG, I_StructSet wIdx hsWeakFieldNext
+             , I_LocalGet cur, I_GlobalSet headG, I_LocalGet cur
+             ]
+  _ <- checkTail te env [weakRef] isTail
+  return (code, [weakRef])
 
 -- | Compile an action primop (See Note [Action closures through
 -- state primops in WasmGC]): call the (floated) action with its
@@ -7468,7 +7892,7 @@ cmpActionPrimop ctx env name args isTail = do
   where
     finish doTail res acode fcode cop rop
       | not doTail = acode ++ fcode ++ cop
-      | res == envResults env = acode ++ fcode ++ rop
+      | tailCallOk (cxTe ctx) res (envResults env) = acode ++ fcode ++ rop
       | otherwise = acode ++ fcode ++ cop ++ [I_Return]
     cmpActionArg param arg = case (param, arg) of
       (VT_I64, MLitArg NullAddrLit) -> Right [I_I64Const 0]
@@ -8713,7 +9137,7 @@ cmpBindIO ctx env args isTail = do
       let plain = actionCode ++ funCode ++ [I_CallRef sigIdx]
           finishCall
             | not isTail = plain
-            | results == envResults env = actionCode ++ funCode ++ [I_ReturnCallRef sigIdx]
+            | tailCallOk te results (envResults env) = actionCode ++ funCode ++ [I_ReturnCallRef sigIdx]
             | otherwise = plain ++ [I_Return]
       Right (finishCall, results)
     MLitArg _ -> refuse "bind needs a continuation function"
@@ -9444,7 +9868,7 @@ cmpExpr ctx env expr isTail = case expr of
   MTmcLoop _ _ _ _ _ _ -> refuse "MTmcLoop is unsupported"
   MManagedSlice _ _ _ -> refuse "MManagedSlice is unsupported"
   MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
-  MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
+  MMakeHaskellWeak key val mfin -> cmpMakeWeak ctx env key val mfin isTail
 
 -- | Compile one function: prologue resets plus the body.
 cmpFunc :: Ctx -> FunKey -> Either String WasmFunc
@@ -9655,7 +10079,20 @@ collectRefFuncs ctx order = dedup <$> concat <$> mapM (walkDef ctx) order
           MTmcLoop _ _ _ _ _ _ -> refuse "MTmcLoop is unsupported"
           MManagedSlice _ _ _ -> refuse "MManagedSlice is unsupported"
           MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
-          MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
+          MMakeHaskellWeak _ _ mf -> case mf of
+            -- A function finalizer materializes as @ref.func@ like
+            -- any lifted function value (See Note [StablePtr and
+            -- Weak explicit tables in WasmGC]).
+            Just (MVarArg ident)
+              | isLocalIdent ident -> case Map.lookup (key, ident) (cxLiftBind ctx_) of
+                  Just name -> do
+                    lkey <- orRefuse (Map.lookup name (cxLiftKey ctx_)) "unknown lifted function"
+                    return [lkey]
+                  Nothing -> Right []
+              | otherwise -> case Map.lookup ident (cxGlobOf ctx_) of
+                  Just gkey -> Right [gkey]
+                  Nothing -> refuse ("unknown function: " ++ show ident)
+            _ -> Right []
         walkRhs params rhs = case rhs of
           MClosure _ _ _ [] cbody _ _ -> walkExpr params cbody
           MClosure _ _ _ _ _ _ _ -> Right []
@@ -14426,7 +14863,21 @@ compileWith profile mod_ entry exportSpecs = do
           hsXGlobals = case usesHsXStackDefs defs of
             True -> [WasmGlobal True (VT_Ref (RefType True (HT_Var hsXIdx))) [I_RefNull (HT_Var hsXIdx)]]
             False -> []
-      return (memoGlobals ++ maskGlobals ++ cafGlobals ++ hsXGlobals)
+          -- See Note [StablePtr and Weak explicit tables in WasmGC]:
+          -- the id counter (0 reserved invalid) and chain heads
+          -- trail the explicit-stack head, in 'stableNextIdx' order.
+          stableIdx = teStablePtrIdx (cxTe ctx)
+          weakIdx = teWeakIdx (cxTe ctx)
+          stableGlobals = case usesStablePtrsDefs defs of
+            True ->
+              [ WasmGlobal True VT_I64 [I_I64Const 1]
+              , WasmGlobal True (VT_Ref (RefType True (HT_Var stableIdx))) [I_RefNull (HT_Var stableIdx)]
+              ]
+            False -> []
+          weakGlobals = case usesWeaksDefs defs of
+            True -> [WasmGlobal True (VT_Ref (RefType True (HT_Var weakIdx))) [I_RefNull (HT_Var weakIdx)]]
+            False -> []
+      return (memoGlobals ++ maskGlobals ++ cafGlobals ++ hsXGlobals ++ stableGlobals ++ weakGlobals)
     cafGlob ctx key = do
       _cells <- orRefuse (Map.lookup key (cxCafs ctx)) "unknown CAF cells"
       sort <- case Map.lookup key (cxFunResults ctx) of
@@ -14565,6 +15016,11 @@ valSortsResolved te idxToRaw callee env expr = case expr of
             (MVarArg act : _ : _) -> callee act
             _ -> refuse "catch# needs an action, a handler and a state argument"
         | name == "raise#" -> repLaneValSorts te resReps
+        -- See Note [StablePtr and Weak explicit tables in WasmGC].
+        | name == "makeStablePtr#" -> Right [stablePtrSort]
+        | name == "deRefStablePtr#" -> cellValueSortResolved te resReps
+        | name `elem` ["eqStablePtr#", "freeStablePtr#", "touch#"] -> Right [VT_I64]
+        | name `elem` ["deRefWeak#", "finalizeWeak#"] -> Right [VT_I64, closureSort te]
         | otherwise -> refusePrimop name
     MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
     MForeignDynamic _ _
@@ -14579,6 +15035,8 @@ valSortsResolved te idxToRaw callee env expr = case expr of
       smallArrSort = VT_Ref (RefType True (HT_Var (teSmallArrIdx te)))
       -- See Note [Sequential synchronisation cells in WasmGC].
       syncCellSort = VT_Ref (RefType True (HT_Var (teSyncCellIdx te)))
+      -- See Note [StablePtr and Weak explicit tables in WasmGC].
+      stablePtrSort = VT_Ref (RefType True (HT_Var (teStablePtrIdx te)))
       cellValueSortResolved te_ reps = case reps of
         [MstgRep "lifted"] -> Right [closureSort te_]
         _ -> refuse "unboxed cell values unsupported"
@@ -14633,9 +15091,10 @@ valSortsResolved te idxToRaw callee env expr = case expr of
   MTmcLoop _ _ _ _ _ _ -> refuse "MTmcLoop is unsupported"
   MManagedSlice _ _ _ -> refuse "MManagedSlice is unsupported"
   MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
-  MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
+  MMakeHaskellWeak _ _ _ -> Right [weakSort]
   where
     goSorts = valSortsResolved te idxToRaw callee
+    weakSort = VT_Ref (RefType True (HT_Var (teWeakIdx te)))
     rawEnvOf varEnv = mapM (rawOfVal te idxToRaw) varEnv
     armSortsOf binder_ altType_ rawScrut alt@(MstgAlt _ _ rhs) = do
       ext <- inferArmEnv te rawScrut binder_ altType_ alt
@@ -14667,6 +15126,8 @@ valSortsResolved te idxToRaw callee env expr = case expr of
       RMutVar -> fmap ((,) ident) (concreteSort te raw)
       RSmallArr -> fmap ((,) ident) (concreteSort te raw)
       RSyncCell -> fmap ((,) ident) (concreteSort te raw)
+      RStablePtr -> fmap ((,) ident) (concreteSort te raw)
+      RWeak -> fmap ((,) ident) (concreteSort te raw)
       RExtern -> fmap ((,) ident) (concreteSort te raw)
     conValSort con = do
       _ <- heapFieldsOf te con
@@ -14813,6 +15274,8 @@ concreteSort te raw = case raw of
   RMutVar -> Right (VT_Ref (RefType True (HT_Var (teMutVarIdx te))))
   RSmallArr -> Right (VT_Ref (RefType True (HT_Var (teSmallArrIdx te))))
   RSyncCell -> Right (VT_Ref (RefType True (HT_Var (teSyncCellIdx te))))
+  RStablePtr -> Right (VT_Ref (RefType True (HT_Var (teStablePtrIdx te))))
+  RWeak -> Right (VT_Ref (RefType True (HT_Var (teWeakIdx te))))
   RExtern -> Right (VT_Ref (RefType True HT_Extern))
   -- Tier-2 partial-application fields (See Note [Tier-2
   -- partial-application dispatch in WasmGC]): bare-funcref fields

@@ -49,6 +49,10 @@ module WasmGcAst
   , HsXFrameKind (..)
   , hsXFrameKindCode, hsXFieldKind, hsXFieldSavedMask, hsXFieldNext
   , hsXFieldPayload, hsXFrameFields, hsXFrameSubtype
+  , hsStableFieldId, hsStableFieldPayload, hsStableFieldLive
+  , hsStableFieldNext, hsStablePtrFields, hsStablePtrSubtype
+  , hsWeakFieldKey, hsWeakFieldVal, hsWeakFieldFin, hsWeakFieldLive
+  , hsWeakFieldNext, hsWeakFields, hsWeakSubtype
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -535,3 +539,71 @@ hsXFrameFields self =
 -- frame references subtype the heap root like the cell lane).
 hsXFrameSubtype :: Word32 -> SubType
 hsXFrameSubtype self = SubType True [0] (CT_Struct (hsXFrameFields self))
+
+-- Note [Explicit StablePtr/Weak tables in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @StablePtr#@ and @Weak#@ carriers are explicit RTS table entries,
+-- never raw addresses and never host-only references
+-- (INV-HEAP-002\/005, INV-RTS-003): one @$StablePtr@ struct per
+-- registration holds field 0 tag, field 1 a dense mutable @i64@ id
+-- allocated from a module-global counter (0 is reserved invalid),
+-- field 2 the mutable lifted payload, field 3 a mutable live flag
+-- (1 live, 0 freed), and field 4 the next older entry or null;
+-- entries chain from one module-global head. One @$Weak@ struct per
+-- registration holds tag, key, value, finalizer (each a mutable
+-- lifted slot, null when absent), a mutable live flag, and the
+-- next older entry, chained from its own head global. Both subtypes
+-- of @$Closure@ (index 0) trail the recursive group exactly when a
+-- module uses the lane ('MstgToWasmGc' gates emission, so other
+-- modules keep their type layout bit-for-bit). Freeing marks the
+-- entry dead in place (the chain keeps the tombstone, so stale
+-- carriers stay distinguishable); dereferencing a dead entry traps
+-- fail-closed instead of resurrecting a payload. No ephemeron or
+-- finalizer-scheduling claim is made from this table alone
+-- (INV-HEAP-003): reachability of the key stays the host GC's
+-- business, and @finalizeWeak#@ only flips the explicit live flag
+-- and hands the stored finalizer lane back to the caller.
+
+-- | @$StablePtr@ field indices: tag, id, payload, live, next.
+hsStableFieldId, hsStableFieldPayload, hsStableFieldLive, hsStableFieldNext :: Word32
+hsStableFieldId = 1
+hsStableFieldPayload = 2
+hsStableFieldLive = 3
+hsStableFieldNext = 4
+
+-- | The @$StablePtr@ struct fields at carrier type index @self@.
+hsStablePtrFields :: Word32 -> [FieldType]
+hsStablePtrFields self =
+  [ FieldType False (ST_Val VT_I32)
+  , FieldType True (ST_Val VT_I64)
+  , FieldType True (ST_Val (VT_Ref (RefType True (HT_Var 0))))
+  , FieldType True (ST_Val VT_I64)
+  , FieldType True (ST_Val (VT_Ref (RefType True (HT_Var self))))
+  ]
+
+-- | The final @$StablePtr@ subtype of @$Closure@ at index @self@.
+hsStablePtrSubtype :: Word32 -> SubType
+hsStablePtrSubtype self = SubType True [0] (CT_Struct (hsStablePtrFields self))
+
+-- | @$Weak@ field indices: tag, key, value, finalizer, live, next.
+hsWeakFieldKey, hsWeakFieldVal, hsWeakFieldFin, hsWeakFieldLive, hsWeakFieldNext :: Word32
+hsWeakFieldKey = 1
+hsWeakFieldVal = 2
+hsWeakFieldFin = 3
+hsWeakFieldLive = 4
+hsWeakFieldNext = 5
+
+-- | The @$Weak@ struct fields at carrier type index @self@.
+hsWeakFields :: Word32 -> [FieldType]
+hsWeakFields self =
+  [ FieldType False (ST_Val VT_I32)
+  , FieldType True (ST_Val (VT_Ref (RefType True (HT_Var 0))))
+  , FieldType True (ST_Val (VT_Ref (RefType True (HT_Var 0))))
+  , FieldType True (ST_Val (VT_Ref (RefType True (HT_Var 0))))
+  , FieldType True (ST_Val VT_I64)
+  , FieldType True (ST_Val (VT_Ref (RefType True (HT_Var self))))
+  ]
+
+-- | The final @$Weak@ subtype of @$Closure@ at index @self@.
+hsWeakSubtype :: Word32 -> SubType
+hsWeakSubtype self = SubType True [0] (CT_Struct (hsWeakFields self))
