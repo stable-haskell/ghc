@@ -7079,6 +7079,24 @@ blockTypeFor ctx rs = case [idx | (idx, sig) <- Map.toList (cxSigTypes ctx), sig
 -- narrowing @unreachable@, never reaching a field read.
 -- See Note [ADT br_on_cast/br_table dispatch in WasmGC].
 --
+-- Note [Constructor scrutinee sorts in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- An algebraic scrutinee can already carry a concrete constructor
+-- sort rather than the tycon base or the generic closure sort: a
+-- constructor application lowers at its $Con$ type, and boxed
+-- operators ('cmpNumIntOp') rebox at the payload constructor type.
+-- A @seq@ over either therefore reaches 'cmpAlgCase' with that
+-- concrete sort, and refusing it made @seq (6 * 7 :: Int) r@ and
+-- @seq (Leaf 1) r@ fail closed even though every arm is well
+-- typed. 'isTyconConSort' admits exactly the constructor sorts of
+-- the scrutinized tycon and the arm casts up to the base type with
+-- one @ref.cast@ (an upcast within the rec group, so it cannot
+-- trap on a well-typed scrutinee); a constructor of any other
+-- tycon, and every non-heap sort, still refuses. A null scrutinee
+-- casts to null and traps at the arm narrowing exactly as a
+-- closure scrutinee does (See Note [ADT br_on_cast/br_table
+-- dispatch in WasmGC]).
+
 -- | Compile an algebraic case: the scrutinee is bound, then typed
 -- constructor dispatch over the bound reference with per-arm field
 -- projections (See Note [ADT br_on_cast/br_table dispatch in
@@ -7093,11 +7111,17 @@ cmpAlgCase ctx env scrut tycon binder alts isTail = do
   (dataAlts, mDef) <- splitAlts alts
   (scrutCode, scrutSorts) <- cmpExpr ctx env scrut False
   -- A generic closure scrutinee is downcast to the scrutinized tycon
-  -- (See Note [Lifted heap references in WasmGC]); anything else must
-  -- match the tycon sort exactly.
+  -- (See Note [Lifted heap references in WasmGC]); a scrutinee already
+  -- at one of this tycon's constructor types (a constructor
+  -- application, a boxed-operator result, or a @seq@ over either)
+  -- casts up to the tycon base (See Note [Constructor scrutinee
+  -- sorts in WasmGC]); anything else must match the tycon sort
+  -- exactly.
   scrutCast <- case scrutSorts of
     [sort] | sort == tySort -> Right []
     [sort] | isClosureSort (cxTe ctx) sort ->
+      Right [I_RefCast (RefType False (HT_Var tyIdx))]
+    [sort] | isTyconConSort te tycon sort ->
       Right [I_RefCast (RefType False (HT_Var tyIdx))]
     _ -> refuse "algebraic case scrutinee sort disagrees"
   let results = caseResults env isTail
@@ -11871,6 +11895,17 @@ closureSort te = VT_Ref (RefType True (HT_Var (teClosureIdx te)))
 -- | Whether a value sort is the generic lifted-heap sort.
 isClosureSort :: TypeEnv -> ValType -> Bool
 isClosureSort te sort = sort == closureSort te
+
+-- | Whether a value sort is the concrete constructor sort of some
+-- constructor of the given tycon (See Note [Constructor scrutinee
+-- sorts in WasmGC]).
+isTyconConSort :: TypeEnv -> MstgIdent -> ValType -> Bool
+isTyconConSort te tycon sort = case sort of
+  VT_Ref (RefType _ (HT_Var idx)) ->
+    case [parent | (con, ci) <- Map.toList (teConIdx te), ci == idx, Just parent <- [Map.lookup con (teConTycon te)]] of
+      [parent] -> parent == tycon
+      _ -> False
+  _ -> False
 
 -- | Heap indices subtyping the generic closure: the closure itself,
 -- every tycon base and every constructor entry. The byte-array and
