@@ -197,7 +197,7 @@ import Jstg.Json (JVal (..), parseJson)
 import LlvmBitcodeAst
 import LlvmCastEliminator (eliminateCastSoup)
 import LlvmIrQualityAudit (auditModuleQualityWith, exemptNames)
-import MstgToLlvm (auditFloatHeapClosureCc)
+import MstgToLlvm (auditFloatHeapClosureCc, lowerSwitchJumpTable)
 import LlvmTypedClosureBuilder (Cb, gepField, runCbFrom)
 import LlvmProtoTable
   ( CanonicalFuncProto (..)
@@ -6148,7 +6148,12 @@ emitPrimAltDispatch key rt caseTargets defBlock = case rt of
   TyFloat -> emitFloatDispatch key rt caseTargets defBlock
   TyDouble -> emitFloatDispatch key rt caseTargets defBlock
   TyInt _ -> do
-    _ <- emit (ISwitch rt key defBlock caseTargets)
+    -- Validated jump table (See Note [W272 Wide Switch Jump Tables]
+    -- in 'MstgToLlvm'): duplicate, out-of-range or mistyped case
+    -- constants from an untrusted document refuse here, at lowering,
+    -- instead of encoding bitcode only the external verifier refuses.
+    inst <- eitherFail (lowerSwitchJumpTable rt key defBlock caseTargets)
+    _ <- emit inst
     pure ()
   TyVoid -> nonInteger
   TyPtr -> nonInteger

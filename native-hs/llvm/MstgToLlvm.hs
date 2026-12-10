@@ -79,6 +79,8 @@ module MstgToLlvm
   , lowerWideCmp
   , lowerWideNegate
   , lowerWideNot
+  , lowerSwitchJumpTable
+  , auditSwitchCases
   , lowerMustTailSeq
   , auditFloatWideTail
   , CStringPrimop (..)
@@ -959,6 +961,12 @@ wideTable =
   , ("uncheckedIShiftL64#", WBinop BShl)
   , ("uncheckedIShiftRA64#", WBinop BAShr)
   , ("uncheckedIShiftRL64#", WBinop BLShr)
+  -- The @Word64#@ bitwise spellings GHC 9.14 actually emits for the
+  -- @Bits@ instances (the @Int64#@ instance reaches them through
+  -- @int64ToWord64#@): same two's-complement lane, 'WBinop' like the
+  -- @andInt64#@ aliases above (See Note [W272 Wide Switch Jump Tables]).
+  , ("and64#", WBinop BAnd), ("or64#", WBinop BOr)
+  , ("xor64#", WBinop BXor), ("not64#", WNot)
   ]
 
 -- | Classify a @Int64#@\/@Word64#@ primop spelling; 'Nothing' for
@@ -988,6 +996,64 @@ lowerWideNegate a =
 lowerWideNot :: LlvmValue -> LlvmInst
 lowerWideNot a =
   IBinop BXor [] (TyInt 64) (ValConst (ConstInt (TyInt 64) (-1))) a
+
+-- Note [W272 Wide Switch Jump Tables]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- An integer @PrimAlt@ case (the @Int64#@\/@Word64#@ literal matches a
+-- real program produces, and every constructor-tag dispatch) lowers
+-- to one LLVM @switch@ jump table ('ISwitch'): 'lowerSwitchJumpTable'
+-- is the fail-closed emitter both lowering lanes mirror, and
+-- 'auditSwitchCases' -- reached from 'auditFloatWideTail' at encode
+-- time -- refuses the corrupt shapes the external verifier would
+-- otherwise be the first to see: a non-integer selector type (LLVM
+-- @switch@ accepts only integer selectors; a float\/pointer selector
+-- is invalid IR), a case constant that is not an integer of the
+-- selector type, a case value outside the selector width's range
+-- @[-2^(w-1), 2^w)@ (values are compared modulo @2^w@, so @-1@ and
+-- @2^w - 1@ are the same case and collide), a duplicated case value
+-- after that normalisation, or an empty default\/case target block.
+-- Zero cases (a default-only switch) is valid and accepted.
+-- See 'MstgToLlvmBitcode.emitPrimAltDispatch'.
+
+-- | Validate one switch jump table: selector type, default target
+-- and every case constant\/target. 'Nothing' when clean.
+auditSwitchCases :: LlvmType -> String -> [(LlvmConst, String)] -> Maybe String
+auditSwitchCases ty defBlock cases
+  | null defBlock =
+      Just "MstgToLlvm: switch with an empty default target block"
+  | otherwise = case ty of
+      TyInt w
+        | w > 0 -> go w [] cases
+        | otherwise -> Just
+            ("MstgToLlvm: switch selector has invalid width: " ++ show ty)
+      _ -> Just ("MstgToLlvm: switch selector is not an integer type: "
+        ++ show ty)
+  where
+    go _ _ [] = Nothing
+    go w seen ((c, blk) : rest) = case c of
+      ConstInt ct v
+        | ct /= ty -> Just ("MstgToLlvm: switch case type " ++ show ct
+            ++ " disagrees with selector type " ++ show ty)
+        | null blk -> Just "MstgToLlvm: switch case with an empty target block"
+        | v < negate (2 ^ (w - 1)) || v >= 2 ^ w -> Just
+            ("MstgToLlvm: switch case value out of range for " ++ show ty
+              ++ ": " ++ show v)
+        | nv `elem` seen -> Just
+            ("MstgToLlvm: duplicate switch case value for " ++ show ty
+              ++ ": " ++ show v)
+        | otherwise -> go w (nv : seen) rest
+        where
+          nv = v `mod` (2 ^ w)
+      _ -> Just ("MstgToLlvm: switch case is not an integer constant: "
+        ++ show c)
+
+-- | Lower one validated integer switch jump table, failing closed
+-- on every corrupt shape 'auditSwitchCases' names.
+lowerSwitchJumpTable :: LlvmType -> LlvmValue -> String -> [(LlvmConst, String)] -> Either String LlvmInst
+lowerSwitchJumpTable ty key defBlock cases =
+  case auditSwitchCases ty defBlock cases of
+    Just e -> Left e
+    Nothing -> Right (ISwitch ty key defBlock cases)
 
 -- | Lower a guaranteed tail-call sequence: the @musttail@ call
 -- immediately followed by the @ret@ carrying its result
@@ -1020,7 +1086,9 @@ lowerMustTailSeq site ft callee args resultTmp
 -- Float\/Wide\/Tail Parity]): float binops only on float lanes,
 -- integer binops only on integer lanes, @fneg@\/@fcmp@ only on float
 -- lanes, @icmp@ never on a float lane, @fptrunc@\/@fpext@ only to
--- their pinned lanes, and every @musttail@ call non-variadic,
+-- their pinned lanes, every switch jump table valid
+-- ('auditSwitchCases', See Note [W272 Wide Switch Jump Tables]), and
+-- every @musttail@ call non-variadic,
 -- same-convention, exact-caller-prototype and immediately followed
 -- by the carrying @ret@ in the same block. 'Nothing' when clean.
 auditFloatWideTail :: LlvmModule -> Maybe String
@@ -1076,6 +1144,7 @@ auditFloatWideTail m = goFuncs (modFuncs m)
           then Nothing
           else Just ("MstgToLlvm: fpext must target double, got: " ++ show dest)
       ICast _ _ _ -> Nothing
+      ISwitch ty _ defBlock cases -> auditSwitchCases ty defBlock cases
       ICall TailMustTail cc ft _ args _ ->
         auditMustTail f cc ft args rest
       ICall _ _ _ _ _ _ -> Nothing
