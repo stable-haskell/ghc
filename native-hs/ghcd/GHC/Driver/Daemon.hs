@@ -17,10 +17,21 @@ module GHC.Driver.Daemon
   , seedsOf
   , backendNames
   , canonicalBackend
+    -- * W275 daemon epoch invalidation (INV-COMP-008)
+  , DaemonEpochInputs (..)
+  , daemonEpochPayload
+  , daemonEpochFingerprint
+  , validDaemonEpochFingerprint
+  , checkDaemonEpoch
+  , daemonSocketName
+  , sha256Hex
   ) where
 
-import Data.Char (isControl)
+import Data.Bits (complement, rotateR, shiftR, xor, (.&.), (.|.))
+import Data.Char (isControl, ord)
 import Data.List (isPrefixOf, nub)
+import Data.Word (Word32, Word64, Word8)
+import Numeric (showHex)
 
 -- Note [Unified daemon dispatch]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -196,3 +207,145 @@ maxSeedOperand = 4096
 -- See Note [Seed lists are bounded and duplicate-free].
 maxSeedCount :: Int
 maxSeedCount = 256
+
+-- Note [W275 daemon epoch binding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008: a resident @exe:ghc@ (--daemon\/--lsp\/--dap\/--mcp)
+-- must never serve a warm cache or accept a socket handshake minted
+-- under a different compiler, RTS ABI, optimisation tier, or target
+-- triple. 'daemonEpochFingerprint' is the SHA-256 (lowercase hex, 64
+-- chars) of the length-prefixed canonical 'daemonEpochPayload' over
+-- exactly those four inputs, so field-boundary aliasing (@ab@c@ vs
+-- @a@bc@) cannot collide. 'checkDaemonEpoch' fails closed on any
+-- mismatch or malformed (non-64-lower-hex) presentation, and
+-- 'daemonSocketName' derives the per-epoch socket suffix from the
+-- fingerprint so a stale daemon's socket is never reused. Pure
+-- Haskell SHA-256 here keeps this leaf module dependency-free (base
+-- only) for every entrypoint that classifies through it.
+-- See Note [W275 daemon epoch binding] at 'checkDaemonEpoch'.
+
+-- | The four inputs binding a daemon epoch. See Note [W275 daemon
+-- epoch binding].
+data DaemonEpochInputs = DaemonEpochInputs
+  { deiCompiler :: !String
+  , deiRtsAbi :: !String
+  , deiOptTier :: !String
+  , deiTargetTriple :: !String
+  } deriving (Eq, Show)
+
+-- | Canonical length-prefixed payload. See Note [W275 daemon epoch
+-- binding].
+daemonEpochPayload :: DaemonEpochInputs -> String
+daemonEpochPayload i =
+  "ghcd-epoch/v1\n" ++ concatMap field
+    [deiCompiler i, deiRtsAbi i, deiOptTier i, deiTargetTriple i]
+  where
+    field f = show (length f) ++ ":" ++ f ++ "\n"
+
+-- | SHA-256 fingerprint (64 lowercase hex chars) of the epoch inputs.
+-- See Note [W275 daemon epoch binding].
+daemonEpochFingerprint :: DaemonEpochInputs -> String
+daemonEpochFingerprint = sha256Hex . daemonEpochPayload
+
+-- | A well-formed fingerprint is exactly 64 lowercase hex chars.
+validDaemonEpochFingerprint :: String -> Bool
+validDaemonEpochFingerprint fp =
+  length fp == 64 && all (\c -> ('0' <= c && c <= '9') || ('a' <= c && c <= 'f')) fp
+
+-- | Fail-closed handshake check: 'Right' only when the presented
+-- fingerprint is well-formed and equals the expected epoch's.
+-- See Note [W275 daemon epoch binding].
+checkDaemonEpoch :: DaemonEpochInputs -> String -> Either String ()
+checkDaemonEpoch inputs presented
+  | not (validDaemonEpochFingerprint presented) =
+      Left "daemon epoch refused: malformed fingerprint"
+  | presented == daemonEpochFingerprint inputs = Right ()
+  | otherwise = Left ("daemon epoch mismatch: presented " ++ presented
+      ++ " expected " ++ daemonEpochFingerprint inputs)
+
+-- | Per-epoch socket name: @base@ plus the first 16 fingerprint hex
+-- chars; 'Nothing' for a malformed fingerprint. See Note [W275
+-- daemon epoch binding].
+daemonSocketName :: String -> String -> Maybe String
+daemonSocketName base fp
+  | validDaemonEpochFingerprint fp = Just (base ++ "-" ++ take 16 fp)
+  | otherwise = Nothing
+
+-- | Total pure-Haskell SHA-256 of a 'String' (UTF-8 encoded), rendered
+-- as 64 lowercase hex chars. See Note [W275 daemon epoch binding].
+sha256Hex :: String -> String
+sha256Hex = concatMap hex32 . sha256Digest . utf8BytesOf
+
+hex32 :: Word32 -> String
+hex32 w = replicate (8 - length s) '0' ++ s
+  where s = showHex w ""
+
+utf8BytesOf :: String -> [Word8]
+utf8BytesOf = concatMap encodeOrd . map ord
+  where
+    encodeOrd o
+      | o < 0 = [0xEF, 0xBF, 0xBD]
+      | o <= 0x7F = [fromIntegral o]
+      | o <= 0x7FF = [hi 0xC0 6, cont 0]
+      | o <= 0xFFFF = [hi 0xE0 12, cont 6, cont 0]
+      | otherwise = [hi 0xF0 18, cont 12, cont 6, cont 0]
+      where
+        hi b sh = fromIntegral (b .|. ((o `shiftR` sh) .&. 0xFF))
+        cont sh = fromIntegral (0x80 .|. ((o `shiftR` sh) .&. 0x3F))
+
+sha256Digest :: [Word8] -> [Word32]
+sha256Digest bytes = foldl step initState (chunksOf 64 padded)
+  where
+    bitLen = fromIntegral (length bytes) * 8 :: Word64
+    goLen = [fromIntegral ((bitLen `shiftR` sh) .&. 0xFF) | sh <- [56, 48 .. 0 :: Int]]
+    padded = bytes ++ [0x80] ++ replicate zeroes 0 ++ goLen
+    zeroes = (55 - length bytes) `mod` 64
+
+initState :: [Word32]
+initState =
+  [ 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a
+  , 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 ]
+
+roundConsts :: [Word32]
+roundConsts =
+  [ 0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5
+  , 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174
+  , 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da
+  , 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967
+  , 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85
+  , 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070
+  , 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3
+  , 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2 ]
+
+chunksOf :: Int -> [a] -> [[a]]
+chunksOf _ [] = []
+chunksOf n xs = case splitAt n xs of (c, rest) -> c : chunksOf n rest
+
+be32 :: [Word8] -> Word32
+be32 = foldl (\acc b -> acc * 256 + fromIntegral b) 0
+
+step :: [Word32] -> [Word8] -> [Word32]
+step [] _chunk = initState
+step (h0 : h1 : h2 : h3 : h4 : h5 : h6 : h7 : _rest) chunk = finals
+  where
+    w16 = [be32 (take 4 (drop (4 * i) chunk)) | i <- [0 .. 15]]
+    w = w16 ++ [f i | i <- [16 .. 63]]
+    f i = s1 (at w (i - 2)) + at w (i - 7) + s0 (at w (i - 15)) + at w (i - 16)
+    s0 x = rot x 7 `xor` rot x 18 `xor` (x `shiftR` 3)
+    s1 x = rot x 17 `xor` rot x 19 `xor` (x `shiftR` 10)
+    rot x n = rotateR x n
+    (a, b, c, d, e, f', g, h) = foldl rnd (h0, h1, h2, h3, h4, h5, h6, h7)
+      (zip3 [0 .. 63 :: Int] roundConsts w)
+    rnd (a', b', c', d', e', f'', g', h') (_i, k, wi) =
+      let t1 = h' + big1 e' + ch e' f'' g' + k + wi
+          t2 = big0 a' + maj a' b' c'
+      in (t1 + t2, a', b', c', d' + t1, e', f'', g')
+    big0 x = rot x 2 `xor` rot x 13 `xor` rot x 22
+    big1 x = rot x 6 `xor` rot x 11 `xor` rot x 25
+    ch x y z = (x .&. y) `xor` (complement x .&. z)
+    maj x y z = (x .&. y) `xor` (x .&. z) `xor` (y .&. z)
+    finals = zipWith (+) [h0, h1, h2, h3, h4, h5, h6, h7] [a, b, c, d, e, f', g, h]
+step hs _chunk = hs
+
+at :: [Word32] -> Int -> Word32
+at xs n = case drop n xs of (x : _) -> x; [] -> 0

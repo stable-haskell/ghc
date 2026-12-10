@@ -55,6 +55,12 @@ module GhcdMcpEpoch
   , renderEpochTokenError
   , checkFrameBytes
   , validateEpochToken
+    -- * W275 daemon epoch binding (INV-COMP-008)
+  , storeFingerprint
+  , bindStoreFingerprint
+  , validateEpochTokenBound
+  , validateEpochTokenBoundIO
+  , validEpochFingerprint
   ) where
 
 import Control.Concurrent.MVar (MVar, newMVar, readMVar, modifyMVar, modifyMVar_)
@@ -213,10 +219,11 @@ data EpochStore = EpochStore
   , stClock :: !Word64
   , stBranches :: !(Map EpochId EBranch)
   , stDiskWrites :: !Integer
+  , stFingerprint :: !String
   }
 
 newStore :: IO (MVar EpochStore)
-newStore = newMVar (EpochStore 1 0 Map.empty 0)
+newStore = newMVar (EpochStore 1 0 Map.empty 0 "")
 
 -- | Install the committed base workspace (epoch 0, never evicted).
 baseEpoch :: MVar EpochStore -> [(String, [String])] -> [(SymId, DeclRecord)] -> IO EpochId
@@ -462,6 +469,63 @@ validateEpochToken st eid = case Map.lookup eid (stBranches st) of
   Nothing
     | eid < stNext st -> Left (EpochTokenStale eid)
     | otherwise -> Left (EpochTokenUnknown eid)
+
+-- Note [W275 store epoch binding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008: the MCP store is bound to the daemon-epoch
+-- fingerprint (SHA-256 over compiler + RTS ABI + opt tier + target
+-- triple, minted by 'GHC.Driver.Daemon.daemonEpochFingerprint' in the
+-- unified binary; this module validates the 64-lower-hex shape
+-- locally so the standalone @ghcd-mcp@ package stays dependency-free).
+-- 'bindStoreFingerprint' binds an unbound store exactly once and
+-- refuses malformed or differing fingerprints fail-closed (no silent
+-- rebind: a stale daemon must exit, not drift). 'validateEpochTokenBound'
+-- additionally requires the presented fingerprint to equal the bound
+-- one before the resident-epoch check runs. See Note [W275 store
+-- epoch binding].
+
+-- | A well-formed epoch fingerprint: 64 lowercase hex chars.
+validEpochFingerprint :: String -> Bool
+validEpochFingerprint fp =
+  length fp == 64 && all (\c -> ('0' <= c && c <= '9') || ('a' <= c && c <= 'f')) fp
+
+-- | The fingerprint this store is bound to ("" if unbound).
+storeFingerprint :: MVar EpochStore -> IO String
+storeFingerprint mv = stFingerprint <$> readMVar mv
+
+-- | Bind an unbound store to a well-formed fingerprint; 'False' (and
+-- no change) on malformed input or a differing existing binding.
+-- Rebinding the same fingerprint is idempotent 'True'.
+-- See Note [W275 store epoch binding].
+bindStoreFingerprint :: MVar EpochStore -> String -> IO Bool
+bindStoreFingerprint mv fp = modifyMVar mv $ \st ->
+  if validEpochFingerprint fp
+    && (null (stFingerprint st) || stFingerprint st == fp)
+    then pure (st { stFingerprint = fp }, True)
+    else pure (st, False)
+
+-- | Epoch-bound token validation: fingerprint first (fail closed on
+-- malformed, unbound, or mismatched), then 'validateEpochToken'.
+-- See Note [W275 store epoch binding].
+validateEpochTokenBound
+  :: EpochStore -> String -> EpochId -> Either EpochTokenError WorkspaceEpoch
+validateEpochTokenBound st presented eid
+  | not (validEpochFingerprint presented) =
+      Left (EpochTokenBad "daemon epoch refused: malformed fingerprint")
+  | null (stFingerprint st) =
+      Left (EpochTokenBad "daemon epoch refused: unbound epoch store")
+  | stFingerprint st /= presented =
+      Left (EpochTokenBad ("daemon epoch mismatch: store bound to "
+        ++ stFingerprint st ++ " presented " ++ presented))
+  | otherwise = validateEpochToken st eid
+
+-- | 'validateEpochTokenBound' against the live store. See Note [W275
+-- store epoch binding].
+validateEpochTokenBoundIO
+  :: MVar EpochStore -> String -> EpochId -> IO (Either EpochTokenError WorkspaceEpoch)
+validateEpochTokenBoundIO mv presented eid = do
+  st <- readMVar mv
+  pure (validateEpochTokenBound st presented eid)
 
 -- | Explicit, auditable persistence: the single place that performs disk
 -- writes. Counts bytes written so tests can assert S10 (0 B pre-commit).

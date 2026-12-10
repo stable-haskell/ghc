@@ -14,12 +14,18 @@ module DaemonWarmCache
   , emptyWarmCache
   , ModuleFp (..)
   , planWarmRecompile
+    -- * W275 daemon epoch binding (INV-COMP-008)
+  , warmCacheEpoch
+  , newWarmCache
+  , checkWarmCacheEpoch
+  , planWarmRecompileForEpoch
   ) where
 
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.List (sort)
 
+import GHC.Driver.Daemon (validDaemonEpochFingerprint)
 import IncrementalChecker
   ( HSig
   , ModGraph
@@ -47,13 +53,53 @@ data ModuleFp = ModuleFp
   , fpContent :: !HSig
   } deriving (Eq, Show)
 
--- | Sealed fingerprints between @compile@ commands, keyed by module.
-newtype WarmCache = WarmCache (Map.Map String ModuleFp)
-  deriving (Eq, Show)
+-- Note [W275 daemon epoch binding in the warm cache]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008: a 'WarmCache' is sealed under the daemon-epoch
+-- fingerprint (SHA-256 over compiler + RTS ABI + opt tier + target
+-- triple, see Note [W275 daemon epoch binding] in
+-- 'GHC.Driver.Daemon'). 'planWarmRecompileForEpoch' fails closed on
+-- a malformed presented fingerprint and auto-invalidates (every
+-- module dirty, nothing cached) when the bound fingerprint differs,
+-- so a stale daemon never reuses bytecode across an epoch change.
+-- The legacy 'planWarmRecompile' path keeps the pre-W275 behaviour
+-- and seals under the cache's existing (possibly unbound) epoch.
+-- See Note [W275 daemon epoch binding in the warm cache].
 
--- | The cold cache: every first compile is dirty.
+-- | Sealed fingerprints between @compile@ commands, keyed by module,
+-- bound to a daemon epoch (empty fingerprint = unbound legacy cache).
+data WarmCache = WarmCache
+  { wcEpoch :: !String
+  , wcModules :: !(Map.Map String ModuleFp)
+  } deriving (Eq, Show)
+
+-- | The cold, unbound cache: every first compile is dirty.
 emptyWarmCache :: WarmCache
-emptyWarmCache = WarmCache Map.empty
+emptyWarmCache = WarmCache "" Map.empty
+
+-- | The epoch fingerprint this cache is sealed under ("" if unbound).
+-- See Note [W275 daemon epoch binding in the warm cache].
+warmCacheEpoch :: WarmCache -> String
+warmCacheEpoch = wcEpoch
+
+-- | A cold cache bound to a well-formed epoch fingerprint.
+-- See Note [W275 daemon epoch binding in the warm cache].
+newWarmCache :: String -> Either String WarmCache
+newWarmCache fp
+  | validDaemonEpochFingerprint fp = Right (WarmCache fp Map.empty)
+  | otherwise = Left "daemon epoch refused: malformed fingerprint"
+
+-- | Fail-closed handshake check against a bound cache. See Note
+-- [W275 daemon epoch binding in the warm cache].
+checkWarmCacheEpoch :: WarmCache -> String -> Either String ()
+checkWarmCacheEpoch cache presented
+  | not (validDaemonEpochFingerprint presented) =
+      Left "daemon epoch refused: malformed fingerprint"
+  | null (wcEpoch cache) =
+      Left "daemon epoch refused: unbound warm cache"
+  | wcEpoch cache == presented = Right ()
+  | otherwise = Left ("daemon epoch mismatch: warm cache sealed under "
+      ++ wcEpoch cache ++ " presented " ++ presented)
 
 -- | Plan one warm recompile. Inputs are the current import graph and
 -- @(module, abi, content)@ triples for every module in scope. Returns
@@ -61,7 +107,34 @@ emptyWarmCache = WarmCache Map.empty
 -- modules, and the newly sealed cache. See Note [Warm recompile cache].
 planWarmRecompile :: ModGraph -> WarmCache -> [(String, HSig, HSig)]
                   -> ([String], [String], WarmCache)
-planWarmRecompile graph (WarmCache old) entries = (dirty, cached, WarmCache newMap)
+planWarmRecompile graph cache entries =
+  case planWarmRecompileForEpoch (wcEpoch cache) graph cache entries of
+    Right planned -> planned
+    Left _err -> planBound graph cache (wcEpoch cache) entries
+
+-- | Epoch-bound planning (INV-COMP-008). Malformed presented
+-- fingerprints fail closed; a bound cache sealed under a different
+-- epoch auto-invalidates (all dirty, nothing cached) under the new
+-- epoch; an unbound cache is cold and seals under the presented
+-- epoch. See Note [W275 daemon epoch binding in the warm cache].
+planWarmRecompileForEpoch :: String -> ModGraph -> WarmCache
+                          -> [(String, HSig, HSig)]
+                          -> Either String ([String], [String], WarmCache)
+planWarmRecompileForEpoch presented graph cache entries
+  | not (validDaemonEpochFingerprint presented) =
+      Left "daemon epoch refused: malformed fingerprint"
+  | not (null (wcEpoch cache)) && wcEpoch cache /= presented =
+      Right (sort (Set.toList fresh), []
+            , WarmCache presented newMapBound)
+  | otherwise = Right (planBound graph cache presented entries)
+  where
+    fresh = Set.fromList [m | (m, _a, _c) <- entries]
+    newMapBound = Map.fromList [(m, ModuleFp a c) | (m, a, c) <- entries]
+
+planBound :: ModGraph -> WarmCache -> String -> [(String, HSig, HSig)]
+          -> ([String], [String], WarmCache)
+planBound graph (WarmCache _epoch old) epoch entries =
+  (dirty, cached, WarmCache epoch newMap)
   where
     newMap = Map.fromList [(m, ModuleFp a c) | (m, a, c) <- entries]
     fresh = Set.fromList (Map.keys newMap)
