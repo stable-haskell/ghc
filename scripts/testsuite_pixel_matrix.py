@@ -595,6 +595,38 @@ def _expect_fail_gated(test):
 #: (kept local: this module must stay importable without the runner).
 _FILE_SCOPED_REQ_TH_SUITES = frozenset({"th", "th/overloaded"})
 
+#: Audited pinned-``all.T`` suites beyond the two file-scoped roots
+#: (w273-s1c audit): every testlib invocation in these suites carries
+#: ``req_th``/``req_interp`` inline (``th/T2014``, ``th/should_compile/
+#: T13949|T24081|T24870|T8025``) or file-scoped (``th/T20674``:
+#: ``setTestOpts(req_interp)``; its sole test is expect_broken-guarded
+#: below). Catalog records for them normally carry the inline gate, so
+#: this fallback only fires for minimal/id-only records (e.g. the
+#: unmatched-evidence path) that lost ``g``. Deliberately NOT a blanket
+#: ``th/`` prefix: ``th/TH_linker`` and ``th/wasm`` have no req_th in
+#: pinned ``all.T``, and generic ``*/should_fail`` is mostly gateless --
+#: their XPASS verdicts stay genuine signals.
+_AUDITED_REQ_TH_SUITES = frozenset({
+    "th/T2014", "th/T20674", "th/should_compile/T13949",
+    "th/should_compile/T24081", "th/should_compile/T24870",
+    "th/should_compile/T8025",
+})
+
+
+def _suite_is_file_scoped_req_th(suite):
+    """True when *suite* is audited req_th/req_interp-uniform upstream.
+
+    ``annotations/`` is uniform in pinned ``all.T`` (``should_compile``
+    and ``should_fail`` declare ``req_th`` on every test;
+    ``should_compile/th`` declares ``req_interp``; ``should_run``
+    declares ``req_th``), modulo the expect_broken/expect_fail guards
+    in :func:`_stale_req_th_xpass` which always run first.
+    """
+    suite = str(suite or "")
+    return (suite in _FILE_SCOPED_REQ_TH_SUITES
+            or suite in _AUDITED_REQ_TH_SUITES
+            or suite.startswith("annotations/"))
+
 
 def _stale_req_th_xpass(test, way):
     """True when an XPASS rests solely on the stale req_th expectation.
@@ -613,14 +645,21 @@ def _stale_req_th_xpass(test, way):
     if _expect_broken(test, way):
         return False
     gates = test.get("g") or []
-    if "expect_broken_for" in gates or "expect_fail" in gates:
+    # No blanket ``expect_broken_for`` gate-tag block here: when xb is
+    # absent ``_expect_broken`` above already honored the legacy tag,
+    # and when xb is present it is way-precise -- e.g. ``th:T25252``
+    # (xb ``[[25260, ['ext-interp']]]``) is not expect-broken on
+    # ``normal``, so its only fail expectation there is the stale
+    # req_th funnel and its XPASS is a genuine pass. ``expect_fail``
+    # stays blanket-blocked (platform/run-lane conditional upstream).
+    if "expect_fail" in gates:
         return False
     if "req_th" in gates or "req_interp" in gates:
         return True
     suite = str(test.get("s") or "")
     if not suite:
         suite = str(test.get("id") or "").split(":", 1)[0]
-    return suite in _FILE_SCOPED_REQ_TH_SUITES
+    return _suite_is_file_scoped_req_th(suite)
 
 
 def classify_ingested(raw_status, test, way, apply_gates=True):
