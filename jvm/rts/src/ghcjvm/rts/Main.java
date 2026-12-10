@@ -781,22 +781,37 @@ public final class Main {
         return hsExit(Abi.EXIT_LOAD);
       }
     }
+    // Trailing tokens past the launcher selectors are the program's run
+    // options ({@code +RTS ... -RTS}, {@code GHCRTS}): pinned bracket
+    // parsing (RtsFlags) applies the executed flags and returns the real
+    // program args. Rejecting them here was the w273-s3c exit-2 cluster
+    // (T12870a/d/g, T14497-compact, traceEvent).
+    List<String> progArgs = List.of();
     if (io) {
-      if (argv.length - i != 2) {
+      if (argv.length - i < 2) {
         return hsExit(usage("expected PROGRAM.jar Module.main"));
       }
-    } else if (argv.length - i != 3) {
+    } else if (argv.length - i < 3) {
       return hsExit(usage("expected PROGRAM.jar Module.entry N"));
     }
     String jar = argv[i];
     String entry = argv[i + 1];
     long n = 0;
+    int trailingFrom = i + 2;
     if (!io) {
       try {
         n = Long.parseLong(argv[i + 2]);
       } catch (NumberFormatException e) {
         return hsExit(usage("N must be a decimal Int#"));
       }
+      trailingFrom = i + 3;
+    }
+    try {
+      RtsFlags.applyEnv();
+      progArgs = RtsFlags.parse(
+          java.util.Arrays.asList(argv).subList(trailingFrom, argv.length));
+    } catch (IllegalStateException e) {
+      return hsExit(usage(e.getMessage()));
     }
     int dot = entry.lastIndexOf('.');
     if (dot <= 0 || dot == entry.length() - 1) {
@@ -871,7 +886,7 @@ public final class Main {
       // before driving, exactly like runPackaged.
       final ProgramArgv programArgv;
       try {
-        programArgv = ProgramArgv.capture(jar, List.of());
+        programArgv = ProgramArgv.capture(jar, progArgs);
       } catch (IllegalStateException e) {
         MallocOps.flushCStdioIfNeeded();
         System.err.println("ghc-jvm: " + e.getMessage());

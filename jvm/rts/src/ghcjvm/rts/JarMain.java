@@ -307,6 +307,19 @@ public final class JarMain {
       System.err.println("ghc-jvm: " + e.getMessage());
       return Abi.EXIT_LOAD;
     }
+    // (1d) RTS flags reaching the packaged lane without bracket parsing
+    // (the wrapper owns bracket translation here): GHCRTS first, then the
+    // -Dghcjvm.rts.* launch properties, so argv-derived properties
+    // override the environment exactly as pinned command-line options do.
+    // This arms the eventlog gate (-ls), generations (-G from GHCRTS) and
+    // compacting-GC acknowledgement (-c) that previously had no effect.
+    try {
+      RtsFlags.applyEnv();
+      RtsFlags.applyLaunchProperties();
+    } catch (IllegalStateException e) {
+      System.err.println("ghc-jvm: " + e.getMessage());
+      return Abi.EXIT_LOAD;
+    }
     // (2) Single central-directory scan FIRST (before bind): ONE Wave 35C
     // lazy jar view, so the archive opens exactly once. entry.json
     // inflates through the same fetch path the linker uses, and
