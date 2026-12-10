@@ -90,6 +90,7 @@ import CilBlobSig
   , concatBlobsB7
   , dedupBlobsB3
   , encodeCompressedUInt
+  , encodeSigCount
   , encodeCustomAttributeString
   , encodeCustomAttributeTypeArray
   , encodeFieldSig
@@ -1395,9 +1396,10 @@ callToken lk isNewObj site = case ctrAssembly (csType site) of
         -- the 'collectMethodSpecKeys' instantiation blobs. Fused
         -- single-pass splice (See Note [B3 CLR Emit Perf]): no
         -- @(++)@ chain over per-argument blobs.
+        countBytes <- encodeSigCount
+          (fromIntegral (length (csGenericArgs site)))
         let inst = concatBlobsB7
-              ([[0x0A], encodeCompressedUInt
-                (fromIntegral (length (csGenericArgs site)))] ++ argBlobs) []
+              ([[0x0A], countBytes] ++ argBlobs) []
         maybe (Left "CilDllWriter: unlinked methodspec") Right
           (Map.lookup (mref, inst) (lkMethodSpecTok lk))
 
@@ -2630,9 +2632,10 @@ collectMethodSpecKeys typeRefRow memberRow resolver allMethods = do
             -- @GENERICINST@ (0x0A), the argument count, then the types.
             -- Fused single-pass splice (See Note [B3 CLR Emit Perf]):
             -- no @(++)@ chain over per-argument blobs.
+            countBytes <- encodeSigCount
+              (fromIntegral (length (csGenericArgs site)))
             let inst = concatBlobsB7
-                  ([[0x0A], encodeCompressedUInt
-                    (fromIntegral (length (csGenericArgs site)))] ++ argBlobs) []
+                  ([[0x0A], countBytes] ++ argBlobs) []
             Right [(tokMemberRef mrefRow, inst)]
 
 -- ------------------------------------------------- table emission
@@ -2774,6 +2777,26 @@ emitTables policy asm model rvas = do
     "internal error"
   check (length (moAllFields model) == length (moFieldSigBlobs model))
     "internal error"
+  -- Note [Deterministic TypeDef/MethodDef Alignment]
+  -- FieldList/MethodList/ParamList starts are 1-based prefix sums over
+  -- members grouped in TypeDef declaration order (see 'starts' and
+  -- 'scanStarts'): every start must lie in @[1, rows+1]@ (the sentinel
+  -- one past the last row, used by the trailing TypeDef) and the
+  -- sequence must be non-decreasing, so a grouping drift fails closed
+  -- here instead of emitting misaligned TypeDef/MethodDef rows that
+  -- 'PeCliVerifier' would reject downstream.
+  let checkStarts :: String -> Int -> [Int] -> Either String ()
+      checkStarts what hi ss = do
+        mapM_ (\s -> check (1 <= s && s <= hi + 1)
+          (what ++ " start out of range")) ss
+        check (mono ss) (what ++ " starts not monotone")
+        where
+          mono [] = True
+          mono [_] = True
+          mono (a : b : rest) = a <= b && mono (b : rest)
+  checkStarts "FieldList" nField fldStarts
+  checkStarts "MethodList" nMethodDef methStarts
+  checkStarts "ParamList" nParam paramStarts
   typedefRows <- mapM (typedefRowBytes encW wTypeDefOrRef wFieldRid wMethodRid)
     (zip3 (moTypeDefs model) fldStarts methStarts)
   modExt <- encW wTypeDefOrRef 0

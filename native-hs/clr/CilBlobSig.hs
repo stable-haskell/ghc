@@ -95,7 +95,11 @@ encodeCompressedUInt v
   | otherwise = 0xFF : word32LE v
 
 -- | Decode II.23.2 compressed unsigned integer, returning the value
--- and the unconsumed tail.
+-- and the unconsumed tail. Only the canonical (minimal) encoding is
+-- accepted: a 2-byte form below @0x80@, a 4-byte form below
+-- @0x4000@, or a 5-byte form at or below @0x1FFFFFFF@ is
+-- non-canonical and refuses fail-closed, matching the byte-exact
+-- canonical re-encode 'PeCliVerifier' requires of signature blobs.
 decodeCompressedUInt :: [Word8] -> Either String (Word32, [Word8])
 decodeCompressedUInt bytes = case bytes of
   [] -> Left "blob: truncated compressed integer"
@@ -103,22 +107,31 @@ decodeCompressedUInt bytes = case bytes of
     | b0 .&. 0x80 == 0 -> Right (fromIntegral b0, rest)
     | b0 .&. 0xC0 == 0x80 -> case rest of
         (b1 : rest1) ->
-          Right ((fromIntegral (b0 .&. 0x3F) `shiftL` 8)
-            .|. fromIntegral b1, rest1)
+          let v = (fromIntegral (b0 .&. 0x3F) `shiftL` 8)
+                .|. fromIntegral b1
+          in if v <= 0x7F
+            then Left "blob: non-canonical compressed integer"
+            else Right (v, rest1)
         [] -> Left "blob: truncated 2-byte compressed integer"
     | b0 .&. 0xE0 == 0xC0 -> case rest of
         (b1 : b2 : b3 : rest3) ->
-          Right ((fromIntegral (b0 .&. 0x1F) `shiftL` 24)
-            .|. (fromIntegral b1 `shiftL` 16)
-            .|. (fromIntegral b2 `shiftL` 8)
-            .|. fromIntegral b3, rest3)
+          let v = (fromIntegral (b0 .&. 0x1F) `shiftL` 24)
+                .|. (fromIntegral b1 `shiftL` 16)
+                .|. (fromIntegral b2 `shiftL` 8)
+                .|. fromIntegral b3
+          in if v <= 0x3FFF
+            then Left "blob: non-canonical compressed integer"
+            else Right (v, rest3)
         _ -> Left "blob: truncated 4-byte compressed integer"
     | b0 == 0xFF -> case rest of
         (b1 : b2 : b3 : b4 : rest4) ->
-          Right (fromIntegral b1
-            .|. (fromIntegral b2 `shiftL` 8)
-            .|. (fromIntegral b3 `shiftL` 16)
-            .|. (fromIntegral b4 `shiftL` 24), rest4)
+          let v = fromIntegral b1
+                .|. (fromIntegral b2 `shiftL` 8)
+                .|. (fromIntegral b3 `shiftL` 16)
+                .|. (fromIntegral b4 `shiftL` 24)
+          in if v <= 0x1FFFFFFF
+            then Left "blob: non-canonical compressed integer"
+            else Right (v, rest4)
         _ -> Left "blob: truncated 5-byte compressed integer"
     | otherwise -> Left "blob: invalid compressed integer prefix"
 
@@ -142,7 +155,9 @@ encodeCompressedInt v
                ]
   | otherwise = Left "blob: signed integer out of compressible range"
 
--- | Decode II.23.2 compressed signed integer.
+-- | Decode II.23.2 compressed signed integer. Non-canonical signed
+-- forms (a 2-byte value in @-64..63@ or a 4-byte value in
+-- @-8192..8191@) refuse fail-closed, as for 'decodeCompressedUInt'.
 decodeCompressedInt :: [Word8] -> Either String (Int32, [Word8])
 decodeCompressedInt bytes = case bytes of
   [] -> Left "blob: truncated compressed integer"
@@ -154,7 +169,10 @@ decodeCompressedInt bytes = case bytes of
         (b1 : rest1) ->
           let w = (fromIntegral (b0 .&. 0x3F) `shiftL` 8)
                 .|. fromIntegral b1 :: Int32
-          in Right (if w .&. 0x2000 /= 0 then w - 0x4000 else w, rest1)
+              s = if w .&. 0x2000 /= 0 then w - 0x4000 else w
+          in if -64 <= s && s <= 63
+            then Left "blob: non-canonical compressed integer"
+            else Right (s, rest1)
         [] -> Left "blob: truncated 2-byte compressed integer"
     | b0 .&. 0xE0 == 0xC0 -> case rest of
         (b1 : b2 : b3 : rest3) ->
@@ -162,8 +180,10 @@ decodeCompressedInt bytes = case bytes of
                 .|. (fromIntegral b1 `shiftL` 16)
                 .|. (fromIntegral b2 `shiftL` 8)
                 .|. fromIntegral b3 :: Int32
-          in Right (if w .&. 0x10000000 /= 0
-              then w - 0x20000000 else w, rest3)
+              s = if w .&. 0x10000000 /= 0 then w - 0x20000000 else w
+          in if -8192 <= s && s <= 8191
+            then Left "blob: non-canonical compressed integer"
+            else Right (s, rest3)
         _ -> Left "blob: truncated 4-byte compressed integer"
     | otherwise -> Left "blob: invalid compressed integer prefix"
 
