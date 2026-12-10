@@ -33,6 +33,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from testsuite_t_parser import parse_t_file  # noqa: E402
+try:
+    from testsuite_expected import suite_bucket as _xpass_suite_bucket
+except ImportError:  # pragma: no cover - module ships beside us
+    _xpass_suite_bucket = None
 
 # Canonical 8-variant keys (single source: scripts/compiler_variants.py,
 # same guarded pattern as scripts/run_upstream_runtests.py).  The literal
@@ -701,6 +705,86 @@ def classify_ingested(raw_status, test, way, apply_gates=True):
             and raw_status.startswith("SKIPPED:")):
         return "SKIPPED"
     return "NOT_RUN"
+
+
+_XPASS_RAWS = frozenset(("pass_unexpected", "unexpected_pass", "XPASS",
+                         "UNEXPECTED_PASS"))
+
+
+def _xpass_bucket(test):
+    if _xpass_suite_bucket is not None and isinstance(test, dict):
+        return _xpass_suite_bucket(test)
+    suite = str(test.get("s") or "") if isinstance(test, dict) else ""
+    if not suite and isinstance(test, dict):
+        suite = str(test.get("id") or "").split(":", 1)[0]
+    if suite == "th" or suite.startswith("th/"):
+        return "th"
+    if suite == "annotations" or suite.startswith("annotations/"):
+        return "annotations"
+    if suite == "should_fail" or suite.endswith("/should_fail"):
+        return "should_fail"
+    return suite.split("/", 1)[0] if suite else "unknown"
+
+
+def xpass_diagnostic(raw_status, test, way):
+    """Tag one ingested verdict for XPASS dashboard triage (w275).
+
+    Returns ``{status, tag, bucket, genuine}``: *status* is exactly
+    :func:`classify_ingested` (real FAILs stay FAIL -- INV-TEST-003);
+    *tag* is ``genuine_expect_broken``/``genuine_expect_fail`` (really
+    implemented, worth upstreaming), ``stale_req_th`` (normalized to
+    PASS), ``gateless`` (missing-expectation diagnostic, stays
+    UNEXPECTED_PASS for audit), ``unknown`` (malformed record: never
+    normalized), or ``not_xpass`` for non-XPASS raws.  A malformed
+    record that makes classification raise fails closed: XPASS raws
+    stay UNEXPECTED_PASS/unknown, never PASS.
+    """
+    try:
+        status = classify_ingested(raw_status, test, way)
+    except Exception:
+        if raw_status in _XPASS_RAWS:
+            return {"status": "UNEXPECTED_PASS", "tag": "unknown",
+                    "bucket": _xpass_bucket(test), "genuine": True}
+        raise
+    if raw_status not in _XPASS_RAWS and status != "UNEXPECTED_PASS":
+        # Ledger PASS on an expect_broken test is an XPASS by gate:
+        return {"status": status, "tag": "not_xpass",
+                "bucket": _xpass_bucket(test), "genuine": False}
+    if not isinstance(test, dict) or not test:
+        return {"status": status, "tag": "unknown",
+                "bucket": _xpass_bucket(test), "genuine": True}
+    if status == "PASS" and _stale_req_th_xpass(test, way):
+        tag = "stale_req_th"
+    elif _expect_broken(test, way):
+        tag = "genuine_expect_broken"
+    elif isinstance(test, dict) and "expect_fail" in (test.get("g") or []):
+        # classify_ingested never normalizes expect_fail XPASS.
+        tag = "genuine_expect_fail"
+    elif status == "PASS":
+        tag = "stale_req_th"
+    else:
+        tag = "gateless"
+    return {"status": status, "tag": tag, "bucket": _xpass_bucket(test),
+            "genuine": tag.startswith("genuine_")}
+
+
+def xpass_triage_counts(outcomes, by_id, way):
+    """Count surviving UNEXPECTED_PASS cells by ``bucket:tag``.
+
+    *outcomes* maps test id to a raw or classified status; stale
+    ``req_th`` XPASS normalize to PASS and drop out, so the counts
+    split genuinely implemented passes from gateless diagnostics in
+    the top buckets (``th/``, ``annotations/``, ``should_fail/``) for
+    dashboard triage.  Unknown test ids count as ``unknown:unknown``.
+    """
+    counts = {}
+    for tid, raw in (outcomes or {}).items():
+        test = (by_id or {}).get(tid)
+        diag = xpass_diagnostic(raw, test, way)
+        if diag["status"] == "UNEXPECTED_PASS":
+            key = "%s:%s" % (diag["bucket"], diag["tag"])
+            counts[key] = counts.get(key, 0) + 1
+    return counts
 
 
 def _cell_status(raw_outcomes, test, way):
