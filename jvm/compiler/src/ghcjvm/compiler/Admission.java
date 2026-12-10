@@ -389,6 +389,17 @@ public final class Admission {
       "ghczuwrapperZC19ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZClseek";
 
   /**
+   * W269 rc=3 lseek64 row: exact {@code foreign ccall unsafe static}
+   * function {@code lseek64(int32, int64, int32, void#) -> int64}
+   * (the 64-bit lseek handle; {@code PosixFdOps.lseek64} leg, pinned
+   * by the $jvmDirect W258 shape, previously refused on the eager
+   * JSTG path). Every other conv/safety/target/label/arity/rep stays
+   * refused (in particular the {@code capi} lseek wrapper above is a
+   * distinct label and shape).
+   */
+  static final String FD_LSEEK64_LABEL = "lseek64";
+
+  /**
    * HELLO-FFI fd rows: exact {@code foreign capi unsafe static}
    * nullary {@code (void#) -> int32} shapes for the three POSIX
    * whence constants (ZC1 SET, ZC2 CUR, ZC0 END) observed in
@@ -447,6 +458,16 @@ public final class Admission {
    */
   static final String FCNTL_GETFL_LABEL = "__hscore_f_getfl";
   static final String FCNTL_SETFL_LABEL = "__hscore_f_setfl";
+  /**
+   * W269 rc=3 fcntl const rows: the remaining pinned {@code
+   * __hscore_f_getfd}/{@code __hscore_f_dupfd} nullary consts, same
+   * exact {@code foreign ccall unsafe static} {@code (void#) -> int32}
+   * shape as {@link #FCNTL_GETFL_LABEL}, lowered through the
+   * {@code PosixFdOps.fcntlGetfd}/{@code fcntlDupfd} legs (the
+   * $jvmDirect pixel map already pins {@code __hscore_f_getfd}).
+   */
+  static final String FCNTL_GETFD_LABEL = "__hscore_f_getfd";
+  static final String FCNTL_DUPFD_LABEL = "__hscore_f_dupfd";
   static final String FCNTL_READ_LABEL =
       "ghczuwrapperZC17ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCfcntl";
   static final String FCNTL_WRITE_LABEL =
@@ -558,14 +579,25 @@ public final class Admission {
    * Lowers to the synchronous {@link
    * ghcjvm.rts.RtsErrorAndMonadOps#debugBelch2} leg (stderr message
    * line, exactly like native {@code fprintf(stderr, "%s\n", s)}).
-   * {@code debugLn} stays refused: it writes to <em>stdout</em> and no
-   * stdout {@code String} leg exists in {@code RtsErrorAndMonadOps}
-   * (routing stdout diagnostics to the stderr leg would corrupt
-   * byte-identical stdout, so it fails closed per INV-FFI-003). Every
+   * The stdout twin {@code debugLn} is a distinct W269 row below
+   * (its own {@code RtsErrorAndMonadOps.debugLn} stdout leg; routing
+   * stdout diagnostics to this stderr leg would corrupt
+   * byte-identical stdout). Every
    * other conv, safety, target, label, function flag, arity, or rep
    * stays refused.
    */
   static final String DEBUG_ERR_LN_LABEL = "debugErrLn";
+
+  /**
+   * W269 rc=3 stdout twin: the exact {@code foreign ccall unsafe
+   * static} function {@code debugLn(unlifted, void#) -> []}
+   * ({@code GHC.Internal.Debug.debugLn}, same MutableByteArray
+   * carrier as {@link #DEBUG_ERR_LN_LABEL}). Lowers to the
+   * {@code RtsErrorAndMonadOps.debugLn} stdout leg (never the stderr
+   * leg, so generated stdout stays byte-identical). Every other
+   * conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String DEBUG_LN_LABEL = "debugLn";
 
   /**
    * W262-01 getpid row: the pinned {@code foreign ccall unsafe static}
@@ -3101,9 +3133,9 @@ public final class Admission {
               // See Note [A8T-2 Spec anchor]: this arm must not call
               // Primops.spec (unchecked throw once ffi is supported).
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdSetErrno(op) || timerManagerControlFd(op) || ioManagerWakeupFd(op) || ioManagerControlFd(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
-          || freeHaskellFunPtrForeign(op) || createAdjustorForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fcntlOfdLock(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
+          || freeHaskellFunPtrForeign(op) || createAdjustorForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdLseek64(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fcntlOfdLock(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
-      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || debugErrLn(op) || getpidForeign(op) || pollFdWait(op) || kqueueFdWait(op) || keventFdWait(op)) {
+      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || debugErrLn(op) || debugLn(op) || getpidForeign(op) || pollFdWait(op) || kqueueFdWait(op) || keventFdWait(op)) {
                 boolean adjustor = createAdjustorForeign(op);
                 for (int ai = 0; ai < op.args().size(); ai++) {
                   Arg a = op.args().get(ai);
@@ -5207,6 +5239,32 @@ public final class Admission {
      * three pinned SEEK wrapper labels. Any other label, conv,
      * safety, target, function flag, arity, or rep stays refused.
      */
+    /**
+     * W269 lseek64 row: exact {@code foreign ccall unsafe static}
+     * {@code lseek64(int32, int64, int32, void#) -> int64}. Any other
+     * label, conv (in particular the {@code capi} lseek wrapper),
+     * safety, target, function flag, arity, or rep stays refused.
+     */
+    boolean fdLseek64(OpE op) {
+      Op o = op.op();
+      if (!FD_LSEEK64_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4
+          || !ONE_INT64.equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_INT64.equals(argReps(op.args().get(1)))
+          || !ONE_INT32.equals(argReps(op.args().get(2)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(3));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
     boolean fdSeekConsts(OpE op) {
       Op o = op.op();
       String name = o.name();
@@ -5289,6 +5347,8 @@ public final class Admission {
       Op o = op.op();
       String name = o.name();
       if (!FCNTL_GETFL_LABEL.equals(name)
+          && !FCNTL_GETFD_LABEL.equals(name)
+          && !FCNTL_DUPFD_LABEL.equals(name)
           && !FCNTL_SETFL_LABEL.equals(name)
           && !O_NONBLOCK_LABEL.equals(name)
           && !O_RDONLY_LABEL.equals(name)
@@ -5428,8 +5488,8 @@ public final class Admission {
      * MutableByteArray# RealWorld -> IO ()}) with shape {@code
      * (unlifted, void#) -> []} (the NUL-terminated message built by
      * {@code mkMBA}). Any other label, conv, safety, target, function
-     * flag, arity, or rep stays refused (in particular the stdout twin
-     * {@code debugLn} stays refused: no stdout leg exists).
+     * flag, arity, or rep stays refused (the stdout twin
+     * {@code debugLn} is its own W269 row, {@link #debugLn}).
      */
     boolean debugErrLn(OpE op) {
       Op o = op.op();
@@ -5719,6 +5779,30 @@ public final class Admission {
         return false;
       }
       List<Rep> token = argReps(op.args().get(2));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * W269 stdout debug row: exact {@code foreign ccall unsafe
+     * static} {@code debugLn(unlifted, void#) -> []} (the stdout twin
+     * of {@link #debugErrLn}). Any other label, conv, safety, target,
+     * function flag, arity, or rep stays refused.
+     */
+    boolean debugLn(OpE op) {
+      Op o = op.op();
+      if (!DEBUG_LN_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !op.resultReps().isEmpty()) {
+        return false;
+      }
+      if (!ONE_UNLIFTED.equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 

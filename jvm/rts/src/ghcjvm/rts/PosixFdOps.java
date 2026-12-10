@@ -1066,12 +1066,18 @@ public final class PosixFdOps {
    * </ul>
    */
 
+  /** {@code F_DUPFD} command value: 0 on every profile. */
+  public static final int F_DUPFD = 0;
+
+  /** {@code F_GETFD} command value: 1 on every profile. */
+  public static final int F_GETFD = 1;
+
   /**
    * {@code F_DUPFD}: 0 on every profile. Pure constant, errno untouched.
    * See Note [W257 Fcntl Dup Tty Seek].
    */
   public static int fcntlDupfd() {
-    return 0;
+    return F_DUPFD;
   }
 
   /**
@@ -1079,7 +1085,7 @@ public final class PosixFdOps {
    * See Note [W257 Fcntl Dup Tty Seek].
    */
   public static int fcntlGetfd() {
-    return 1;
+    return F_GETFD;
   }
 
   /**

@@ -359,6 +359,35 @@ public final class RtsErrorAndMonadOps {
     return registered;
   }
 
+  /**
+   * W269 stdout twin of the stderr {@code debugErrLn} leg ({@code
+   * GHC.Internal.Debug.debugLn}: {@code MutableByteArray# -> IO ()},
+   * NUL-terminated message). Writes the bytes before the first NUL
+   * plus a single {@code '\n'} to {@link System#out} (UTF-8 shell),
+   * flushed before return; a payload with no NUL decodes whole.
+   * Routing stdout diagnostics here (never to stderr) keeps generated
+   * stdout byte-identical.
+   *
+   * @param msg the NUL-terminated message bytes; null refuses closed
+   * @throws NullPointerException when {@code msg} is null
+   */
+  public static void debugLn(byte[] msg) {
+    if (msg == null) {
+      throw new NullPointerException("msg");
+    }
+    int end = 0;
+    while (end < msg.length && msg[end] != 0) {
+      end++;
+    }
+    byte[] line = new byte[end + 1];
+    System.arraycopy(msg, 0, line, 0, end);
+    line[end] = '\n';
+    synchronized (System.out) {
+      System.out.write(line, 0, line.length);
+      System.out.flush();
+    }
+  }
+
   /** Emits one UTF-8 line plus {@code '\n'} to stderr, flushed. */
   private static void emitLine(String body) {
     byte[] raw = body.getBytes(StandardCharsets.UTF_8);

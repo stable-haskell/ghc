@@ -557,6 +557,8 @@ final class Codegen {
   static final MethodTypeDesc MT_STACKOVERFLOWREPORTOPS_REPORT =
       MethodTypeDesc.of(CD_void, CD_FIBER, CD_Object);
   static final ClassDesc CD_ERRORBELCHOPS = ClassDesc.of("ghcjvm.rts.ErrorBelchOps");
+  /** W269: {@code RtsErrorAndMonadOps} descriptor for the stdout debugLn leg. */
+  static final ClassDesc CD_RTSERRORANDMONADOPS = ClassDesc.of("ghcjvm.rts.RtsErrorAndMonadOps");
   static final MethodTypeDesc MT_ERRORBELCHOPS_BELCH2 =
       MethodTypeDesc.of(CD_void, CD_FIBER, CD_Object, CD_Object);
   static final MethodTypeDesc MT_ERRORBELCHOPS_ABSENT_SUM =
@@ -712,6 +714,9 @@ final class Codegen {
   static final MethodTypeDesc MT_BYTEARRAY_PAYLOAD =
       MethodTypeDesc.of(CD_BYTE_ARR);
   static final MethodTypeDesc MT_ERRORBELCHOPS_DEBUGERRLN =
+      MethodTypeDesc.of(CD_void, CD_BYTE_ARR);
+  /** W269: {@code RtsErrorAndMonadOps.debugLn(byte[])} descriptor. */
+  static final MethodTypeDesc MT_RTSERROR_DEBUG_LN =
       MethodTypeDesc.of(CD_void, CD_BYTE_ARR);
   /**
    * Wave 10-4 PAP sharding: every {@code initPapDescs$k}/{@code initPapReps$k}
@@ -28994,6 +28999,8 @@ final class Codegen {
       emitFdIsatty(op, k, m);
     } else if (Admission.FD_LSEEK_LABEL.equals(label)) {
       emitFdLseek(op, k, m);
+    } else if (Admission.FD_LSEEK64_LABEL.equals(label)) {
+      emitFdLseek64(op, k, m);
     } else if (Admission.SEEK_SET_LABEL.equals(label)
         || Admission.SEEK_CUR_LABEL.equals(label)
         || Admission.SEEK_END_LABEL.equals(label)) {
@@ -29003,6 +29010,8 @@ final class Codegen {
     } else if (Admission.FD_DUP2_LABEL.equals(label)) {
       emitFdDup2(op, k, m);
     } else if (Admission.FCNTL_GETFL_LABEL.equals(label)
+        || Admission.FCNTL_GETFD_LABEL.equals(label)
+        || Admission.FCNTL_DUPFD_LABEL.equals(label)
         || Admission.FCNTL_SETFL_LABEL.equals(label)
         || Admission.O_NONBLOCK_LABEL.equals(label)
         || Admission.O_RDONLY_LABEL.equals(label)
@@ -29027,6 +29036,8 @@ final class Codegen {
       emitDirRealpath(op, k, m);
     } else if (Admission.DEBUG_ERR_LN_LABEL.equals(label)) {
       emitDebugErrLn(op, k, m);
+    } else if (Admission.DEBUG_LN_LABEL.equals(label)) {
+      emitDebugLn(op, k, m);
     } else if (Admission.GETPID_LABEL.equals(label)) {
       emitGetpidForeign(op, k, m);
     } else if (Admission.FCNTL_READ_LABEL.equals(label)) {
@@ -30337,6 +30348,42 @@ final class Codegen {
   }
 
   /**
+   * W269 lseek64 row: the exact {@code (int32, int64, int32, void#)
+   * -> int64} ccall shape into the synchronous {@code
+   * PosixFdOps.lseek64} leg (errno on -1), mirroring {@link
+   * #emitFdLseek} with the direct label/method. Admission has
+   * already refused every other shape; guards stay as backstops.
+   */
+  private void emitFdLseek64(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FD_LSEEK64_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 4
+        || !List.of(Rep.INT64).equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Val offset = argVal(op.args().get(1), m);
+    Val whence = argVal(op.args().get(2), m);
+    Arg token = op.args().get(3);
+    if (fd.ref() || offset.ref() || whence.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(fd, cb);
+    load(offset, cb);
+    load(whence, cb);
+    cb.invokestatic(CD_POSIXFDOPS, "lseek64", MT_POSIXFDOPS_LSEEK);
+    Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
    * HELLO-FFI fd rows: the exact nullary {@code (void#) ->
    * int32} SEEK shapes into the synchronous {@code PosixFdOps}
    * const legs (pure, errno untouched, no park). The C int
@@ -30465,6 +30512,10 @@ final class Codegen {
     String method;
     if (Admission.FCNTL_GETFL_LABEL.equals(label)) {
       method = "fcntlGetfl";
+    } else if (Admission.FCNTL_GETFD_LABEL.equals(label)) {
+      method = "fcntlGetfd";
+    } else if (Admission.FCNTL_DUPFD_LABEL.equals(label)) {
+      method = "fcntlDupfd";
     } else if (Admission.FCNTL_SETFL_LABEL.equals(label)) {
       method = "fcntlSetfl";
     } else if (Admission.O_NONBLOCK_LABEL.equals(label)) {
@@ -30804,6 +30855,38 @@ final class Codegen {
     cb.checkcast(CD_BYTEARRAY);
     cb.invokevirtual(CD_BYTEARRAY, "payload", MT_BYTEARRAY_PAYLOAD);
     cb.invokestatic(CD_ERRORBELCHOPS, "debugErrLn", MT_ERRORBELCHOPS_DEBUGERRLN);
+    deliver(List.of(), k, m);
+  }
+
+  /**
+   * W269 stdout debug row: the exact {@code debugLn(unlifted, void#)
+   * -> []} shape into the synchronous {@code
+   * RtsErrorAndMonadOps.debugLn} leg (stdout message line plus one
+   * unconditional LF; never the stderr leg). Mirrors {@link
+   * #emitDebugErrLn}; admission already refused every other shape.
+   */
+  private void emitDebugLn(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.DEBUG_LN_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !op.resultReps().isEmpty()) {
+      throw refuseForeignReached(label);
+    }
+    Val mba = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (!mba.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 128);
+    CodeBuilder cb = m.cb;
+    load(mba, cb);
+    cb.checkcast(CD_BYTEARRAY);
+    cb.invokevirtual(CD_BYTEARRAY, "payload", MT_BYTEARRAY_PAYLOAD);
+    cb.invokestatic(CD_RTSERRORANDMONADOPS, "debugLn", MT_RTSERROR_DEBUG_LN);
     deliver(List.of(), k, m);
   }
 
