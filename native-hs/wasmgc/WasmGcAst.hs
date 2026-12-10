@@ -16,7 +16,9 @@ module WasmGcAst
   , SubType (..)
   , RecGroup (..)
   , BlockType (..)
+  , CatchClause (..)
   , Instr (..)
+  , WasmTag (..)
   , WasmFunc (..)
   , WasmGlobal (..)
   , WasmExport (..)
@@ -35,7 +37,7 @@ module WasmGcAst
   , wasmMagic
   , wasmVersion
   , secType, secImport, secFunction, secGlobal, secExport
-  , secStart, secElem, secCode, secMemory
+  , secStart, secElem, secCode, secMemory, secTag, secRank
   , gcStructNew, gcStructNewDefault, gcStructGet, gcStructGetS
   , gcStructGetU, gcStructSet, gcArrayNew, gcArrayNewDefault
   , gcArrayGet, gcArrayGetS, gcArrayGetU, gcArraySet, gcArrayLen
@@ -67,6 +69,7 @@ data HeapType
   | HT_NoFunc
   | HT_Extern
   | HT_NoExtern
+  | HT_Exn
   | HT_Var Word32
   deriving (Eq, Show)
 
@@ -118,6 +121,18 @@ data BlockType
   = BT_Empty
   | BT_Val ValType
   | BT_Type Word32
+  deriving (Eq, Show)
+
+-- | One @try_table@ catch clause (exception-handling proposal):
+-- @0x00@ catch (tag, label), @0x01@ catch_all (label), @0x02@
+-- catch_ref (tag, label), @0x03@ catch_all_ref (label). Labels are
+-- counted with the @try_table@ itself as the innermost label.
+-- See Note [WasmGC exceptions and tags].
+data CatchClause
+  = CatchTag Word32 Word32
+  | CatchAll Word32
+  | CatchTagRef Word32 Word32
+  | CatchAllRef Word32
   deriving (Eq, Show)
 
 -- | Instructions in the agreed subset. GC instructions carry their
@@ -195,6 +210,12 @@ data Instr
   | I_I32Store8 Word32 Word32
   | I_MemorySize
   | I_MemoryGrow
+  -- Exception-handling operators (See Note [WasmGC exceptions and
+  -- tags]): @throw@=0x08 (tag index), @throw_ref@=0x0A,
+  -- @try_table@=0x1F (block type, catch clauses, body).
+  | I_Throw Word32
+  | I_ThrowRef
+  | I_TryTable BlockType [CatchClause] [Instr]
   deriving (Eq, Show)
 
 -- | A defined function: signature index, extra locals, body, name.
@@ -254,6 +275,29 @@ data WasmMem = WasmMem
   , memMaxPages :: Word32
   } deriving (Eq, Show)
 
+-- | An exception tag definition: kind @0x00@ (exception) plus the
+-- function-type index whose parameters are the thrown payload and
+-- whose results must be empty (enforced by the verifier).
+-- See Note [WasmGC exceptions and tags].
+data WasmTag = WasmTag
+  { wtTypeIdx :: Word32
+  } deriving (Eq, Show)
+
+-- Note [WasmGC exceptions and tags]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The module carries its exception tags in 'wmTags' (empty in every
+-- pre-existing module). The writer emits them as the tag section
+-- (id 13, kind byte @0x00@ + type index per tag) in canonical
+-- position after the memory section and before globals (see
+-- 'secRank'), encodes @throw@\/@throw_ref@\/@try_table@ with the
+-- catch-clause immediates above, and the verifier parses and
+-- type-checks all three: 'throw' pops the tag's parameter types and
+-- diverges, 'try_table' checks its body like a block and requires
+-- each catch label's target types to match the thrown payload
+-- (plus an @exnref@ for the @*_ref@ clauses). Engines without the
+-- exceptions proposal refuse such modules at load, which stays the
+-- honest behaviour: no tag, no throw.
+
 -- | A module: recursive type groups, imports, functions (each naming
 -- a flattened type index), globals, exports, optional start, element
 -- segments, an optional single linear memory (See Note [WASI
@@ -267,6 +311,7 @@ data WasmModule = WasmModule
   , wmStart :: Maybe Word32
   , wmElems :: [WasmElem]
   , wmMems :: [WasmMem]
+  , wmTags :: [WasmTag]
   } deriving (Eq, Show)
 
 -- | Structural summary produced by the verifier.
@@ -359,11 +404,21 @@ secFunction = 3
 secGlobal = 6
 secExport = 7
 
-secStart, secElem, secCode, secMemory :: Word8
+secStart, secElem, secCode, secMemory, secTag :: Word8
 secStart = 8
 secElem = 9
 secCode = 10
 secMemory = 5
+secTag = 13
+
+-- | Canonical section rank scaled by ten: numeric section IDs keep
+-- their order except the tag section (13), which sorts between the
+-- memory (5) and global (6) sections in the binary format's section
+-- sequence (See Note [WasmGC exceptions and tags]).
+secRank :: Word8 -> Int
+secRank sid
+  | sid == secTag = 55
+  | otherwise = fromIntegral sid * 10
 
 -- GC (0xFB prefix) sub-opcodes.
 

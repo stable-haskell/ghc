@@ -1784,6 +1784,12 @@ execOne st ins = case ins of
   I_I32Store8 _ _ -> Left "oracle: linear memory not modelled"
   I_MemorySize -> Left "oracle: linear memory not modelled"
   I_MemoryGrow -> Left "oracle: linear memory not modelled"
+  -- See Note [WasmGC exceptions and tags] in 'WasmGcAst': the
+  -- simulator has no exception-value model, so every exception
+  -- operator refuses fail-closed instead of guessing an unwind.
+  I_Throw _ -> Left "oracle: throw not modelled"
+  I_ThrowRef -> Left "oracle: throw_ref not modelled"
+  I_TryTable _ _ _ -> Left "oracle: try_table not modelled"
 
 -- ---------------------------------------------------------------------------
 -- Interpreter: integer and float ALU helpers

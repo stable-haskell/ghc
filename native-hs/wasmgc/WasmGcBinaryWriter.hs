@@ -267,6 +267,9 @@ checkConstBounds mod_ =
       I_I32Store8 _ _ -> Right ()
       I_MemorySize -> Right ()
       I_MemoryGrow -> Right ()
+      I_Throw _ -> Right ()
+      I_ThrowRef -> Right ()
+      I_TryTable _ _ xs -> checkBody xs
 
 -- Note [W262 dispatch immediate bounds in the WasmGC writer]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -300,6 +303,10 @@ checkDispatchBounds mod_ =
     flat = flattenTypes (wmTypes mod_)
     nTypes = fromIntegral (length flat) :: Word32
     nFuncs = fromIntegral (length (wmImports mod_) + length (wmFuncs mod_)) :: Word32
+    nTags = fromIntegral (length (wmTags mod_)) :: Word32
+    checkTag what t
+      | t < nTags = Right ()
+      | otherwise = Left ("writer: " ++ what ++ " tag index out of range: " ++ show t)
     elemIdxs = concatMap weFuncIdxs (wmElems mod_)
     checkHeap rt = case rtHeap rt of
       HT_Var idx
@@ -347,6 +354,18 @@ checkDispatchBounds mod_ =
       I_BrTable labs def -> checkLabel depth "br_table" def >> mapM_ (checkLabel depth "br_table") labs
       I_BrOnCast lab rt1 rt2 ->
         checkLabel depth "br_on_cast" lab >> checkHeap rt1 >> checkHeap rt2
+      I_Throw t -> checkTag "throw" t
+      I_ThrowRef -> Right ()
+      -- See Note [WasmGC exceptions and tags]: catch labels count
+      -- the try_table itself, so their depth bound is depth+1.
+      I_TryTable _ clauses xs ->
+        mapM_ checkClause clauses >> checkBody (depth + 1) xs
+        where
+          checkClause c = case c of
+            CatchTag t lab -> checkTag "catch" t >> checkLabel (depth + 1) "catch" lab
+            CatchAll lab -> checkLabel (depth + 1) "catch_all" lab
+            CatchTagRef t lab -> checkTag "catch_ref" t >> checkLabel (depth + 1) "catch_ref" lab
+            CatchAllRef lab -> checkLabel (depth + 1) "catch_all_ref" lab
       I_StructGet t f -> checkField t f
       I_StructGetS t f -> checkField t f
       I_StructGetU t f -> checkField t f
@@ -448,6 +467,11 @@ writeWasm mod_ =
       ++ [ (secMemory, encVecOf (wmMems mod_) encMem)
          | not (null (wmMems mod_))
          ]
+      -- See Note [WasmGC exceptions and tags]: the tag section
+      -- (id 13) sorts between memory and globals via 'secRank'.
+      ++ [ (secTag, encVecOf (wmTags mod_) encTag)
+         | not (null (wmTags mod_))
+         ]
       ++ [ (secGlobal, encVecOf (wmGlobals mod_) encGlobal)
          | not (null (wmGlobals mod_))
          ]
@@ -488,8 +512,11 @@ planSections :: [(Word8, [Word8])] -> [(Word8, [Word8])]
 planSections secs =
   sortBy (comparing sectionKey) [ s | s@(_, payload) <- secs, not (null payload) ]
   where
-    sectionKey :: (Word8, [Word8]) -> (Bool, Word8)
-    sectionKey (sid, _) = (sid == 0, sid)
+    -- See Note [WasmGC exceptions and tags]: 'secRank' places the
+    -- tag section (13) between memory (5) and globals (6) instead
+    -- of after the code section its numeric ID would suggest.
+    sectionKey :: (Word8, [Word8]) -> (Bool, Int)
+    sectionKey (sid, _) = (sid == 0, secRank sid)
 
 -- | True when a section frame list is already canonical: no empty
 -- payload and numbered sections ascending with the custom section
@@ -887,6 +914,10 @@ encInstrAppendB9 (I_I32Store8 align off) tail_ =
   0x3A : (encMemArg align off ++ tail_)
 encInstrAppendB9 I_MemorySize tail_ = 0x3F : (0x00 : tail_)
 encInstrAppendB9 I_MemoryGrow tail_ = 0x40 : (0x00 : tail_)
+encInstrAppendB9 (I_Throw t) tail_ = 0x08 : (L.encodeU32 t ++ tail_)
+encInstrAppendB9 I_ThrowRef tail_ = 0x0A : tail_
+encInstrAppendB9 (I_TryTable bt clauses body) tail_ =
+  0x1F : (encBlockType bt ++ encVecOf clauses encCatch ++ encodeBodyAppendB9 body (0x0B : tail_))
 --
 -- | Fused difference-list body encoder: every instruction's bytes in
 -- order, then the given tail, allocating no per-instruction
@@ -1016,6 +1047,7 @@ absByte HT_Func = 0x70
 absByte HT_NoFunc = 0x73
 absByte HT_Extern = 0x6F
 absByte HT_NoExtern = 0x72
+absByte HT_Exn = 0x69
 absByte (HT_Var _) = 0x6E -- unreachable: concrete handled by callers
 
 -- | Block type: empty=0x40, value type as-is, type index as s33.
@@ -1287,6 +1319,23 @@ encInstr (I_I64Store align off) = [0x37] ++ encMemArg align off
 encInstr (I_I32Store8 align off) = [0x3A] ++ encMemArg align off
 encInstr I_MemorySize = [0x3F, 0x00]
 encInstr I_MemoryGrow = [0x40, 0x00]
+encInstr (I_Throw t) = [0x08] ++ L.encodeU32 t
+encInstr I_ThrowRef = [0x0A]
+encInstr (I_TryTable bt clauses body) =
+  [0x1F] ++ encBlockType bt ++ encVecOf clauses encCatch ++ concatMap encInstr body ++ [0x0B]
+
+-- | One @try_table@ catch clause (See Note [WasmGC exceptions and
+-- tags]): opcode byte plus tag\/label immediates as u32 LEB.
+encCatch :: CatchClause -> [Word8]
+encCatch (CatchTag t lab) = [0x00] ++ L.encodeU32 t ++ L.encodeU32 lab
+encCatch (CatchAll lab) = [0x01] ++ L.encodeU32 lab
+encCatch (CatchTagRef t lab) = [0x02] ++ L.encodeU32 t ++ L.encodeU32 lab
+encCatch (CatchAllRef lab) = [0x03] ++ L.encodeU32 lab
+
+-- | One exception tag: kind @0x00@ plus type index
+-- (See Note [WasmGC exceptions and tags]).
+encTag :: WasmTag -> [Word8]
+encTag tg = [0x00] ++ L.encodeU32 (wtTypeIdx tg)
 
 -- | One MVP @memarg@: @align@ then @offset@, both u32 LEB.
 encMemArg :: Word32 -> Word32 -> [Word8]
@@ -1570,6 +1619,19 @@ putInstrB3 (I_I64Store align off) = BB.word8 0x37 <> putMemArgB3 align off
 putInstrB3 (I_I32Store8 align off) = BB.word8 0x3A <> putMemArgB3 align off
 putInstrB3 I_MemorySize = BB.word8 0x3F <> BB.word8 0x00
 putInstrB3 I_MemoryGrow = BB.word8 0x40 <> BB.word8 0x00
+putInstrB3 (I_Throw t) = BB.word8 0x08 <> L.putU32B3 t
+putInstrB3 I_ThrowRef = BB.word8 0x0A
+putInstrB3 (I_TryTable bt clauses body) =
+  BB.word8 0x1F <> putBlockTypeB3 bt <> putVecOfB3 putCatchB3 clauses
+    <> putBodyB3 body <> BB.word8 0x0B
+
+-- | One @try_table@ catch clause into a builder, byte-identical to
+-- 'encCatch' (See Note [WasmGC exceptions and tags]).
+putCatchB3 :: CatchClause -> BB.Builder
+putCatchB3 (CatchTag t lab) = BB.word8 0x00 <> L.putU32B3 t <> L.putU32B3 lab
+putCatchB3 (CatchAll lab) = BB.word8 0x01 <> L.putU32B3 lab
+putCatchB3 (CatchTagRef t lab) = BB.word8 0x02 <> L.putU32B3 t <> L.putU32B3 lab
+putCatchB3 (CatchAllRef lab) = BB.word8 0x03 <> L.putU32B3 lab
 
 -- | One instruction forest into a builder, in one fused linear pass
 -- (See Note [B3 WasmGC Emit Perf]).
@@ -1617,6 +1679,10 @@ writeWasmBuilderB3 mod_ = case checkEmitBounds mod_ of
         , putVecOfB3 putMemB3 (wmMems mod_)
         , not (null (wmMems mod_))
         )
+      , ( secTag
+        , putVecOfB3 putTagB3 (wmTags mod_)
+        , not (null (wmTags mod_))
+        )
       , ( secGlobal
         , putVecOfB3 putGlobalB3 (wmGlobals mod_)
         , not (null (wmGlobals mod_))
@@ -1645,7 +1711,7 @@ writeWasmBuilderB3 mod_ = case checkEmitBounds mod_ of
     -- section trailing last, exactly like 'planSections'.
     canonSecs =
       sortBy
-        (comparing (\(sid, _) -> (sid == 0, sid)))
+        (comparing (\(sid, _) -> (sid == 0, secRank sid)))
         [(sid, pay) | (sid, pay, keep) <- rawSecs, keep]
     nameSec = case encNameSection mod_ nImp of
       Nothing -> []
@@ -1694,3 +1760,8 @@ putElemB3 e =
 putMemB3 :: WasmMem -> BB.Builder
 putMemB3 m =
   BB.word8 0x01 <> L.putU32B3 (memMinPages m) <> L.putU32B3 (memMaxPages m)
+
+-- | Exception tag into a builder, byte-identical to 'encTag'
+-- (See Note [WasmGC exceptions and tags]).
+putTagB3 :: WasmTag -> BB.Builder
+putTagB3 tg = BB.word8 0x00 <> L.putU32B3 (wtTypeIdx tg)

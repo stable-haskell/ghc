@@ -211,6 +211,7 @@ absHeap (-16) = Right HT_Func
 absHeap (-13) = Right HT_NoFunc
 absHeap (-17) = Right HT_Extern
 absHeap (-14) = Right HT_NoExtern
+absHeap (-23) = Right HT_Exn
 absHeap v = Left ("unknown abstract heap type: " ++ show v)
 
 -- | Parse a value type.
@@ -404,6 +405,16 @@ pInstr bs o = do
       (ls, o2) <- pVec L.decodeU32Canonical bs o1
       (d, o3) <- L.decodeU32Canonical bs o2
       Right (I_BrTable ls d, o3)
+    0x08 -> pU I_Throw o1
+    0x0A -> Right (I_ThrowRef, o1)
+    -- See Note [WasmGC exceptions and tags] in 'WasmGcAst'.
+    0x1F -> do
+      (bt, o2) <- pBlockType bs o1
+      (clauses, o3) <- pVec pCatch bs o2
+      (body, t, o4) <- pInstrs bs o3
+      if t /= 0x0B
+        then Left "unterminated try_table"
+        else Right (I_TryTable bt clauses body, o4)
     0x0F -> Right (I_Return, o1)
     0x10 -> pU I_Call o1
     0x12 -> pU I_ReturnCall o1
@@ -533,6 +544,26 @@ pInstr bs o = do
       (align, o'') <- L.decodeU32Canonical bs o'
       (off, o''') <- L.decodeU32Canonical bs o''
       Right (con align off, o''')
+    -- One @try_table@ catch clause: opcode byte @0x00@-@0x03@ with
+    -- tag\/label immediates (See Note [WasmGC exceptions and tags]).
+    pCatch bs' o' = do
+      (k, o'') <- getByte bs' o'
+      case k of
+        0x00 -> do
+          (t, o''') <- L.decodeU32Canonical bs' o''
+          (lab, o4) <- L.decodeU32Canonical bs' o'''
+          Right (CatchTag (fromIntegral t) (fromIntegral lab), o4)
+        0x01 -> do
+          (lab, o''') <- L.decodeU32Canonical bs' o''
+          Right (CatchAll (fromIntegral lab), o''')
+        0x02 -> do
+          (t, o''') <- L.decodeU32Canonical bs' o''
+          (lab, o4) <- L.decodeU32Canonical bs' o'''
+          Right (CatchTagRef (fromIntegral t) (fromIntegral lab), o4)
+        0x03 -> do
+          (lab, o''') <- L.decodeU32Canonical bs' o''
+          Right (CatchAllRef (fromIntegral lab), o''')
+        _ -> Left ("invalid catch clause opcode: " ++ show k)
     -- @memory.size@\/@memory.grow@ carry a reserved @0x00@ byte.
     pReserved con o' = do
       (r, o'') <- getByte bs o'
@@ -612,13 +643,14 @@ data Partial = Partial
     partElems :: [WasmElem],
     partBodies :: Maybe [([ValType], [Instr])],
     partMems :: [WasmMem],
+    partTags :: [WasmTag],
     partNames :: [(Word32, String)]
   }
 
 -- | Empty parse accumulator (no section seen yet).
 emptyPartial :: Partial
 emptyPartial =
-  Partial [] [] Nothing [] [] Nothing [] Nothing [] []
+  Partial [] [] Nothing [] [] Nothing [] Nothing [] [] []
 
 -- | Parse all sections starting at the given offset.  The second
 -- argument tracks the last numeric section ID seen; custom sections
@@ -643,7 +675,10 @@ parseSections bs o lastNum seenCustom partial
     checkOrder s
       | s == 0 = Right (lastNum, True)
       | seenCustom = Left "numeric section after custom section"
-      | maybe True (s >) lastNum = Right (Just s, seenCustom)
+      -- See Note [WasmGC exceptions and tags]: 'secRank' places the
+      -- tag section (13) between memory (5) and globals (6), so the
+      -- ascending check compares ranks, not raw section IDs.
+      | maybe True ((secRank s >) . secRank) lastNum = Right (Just s, seenCustom)
       | otherwise = Left "sections not in strictly ascending ID order"
 
 -- | Parse one section slice; the slice bounds force exact consumption.
@@ -671,6 +706,10 @@ parseSection slice sid o end partial = dispatch sid
           (ms, o') <- pVec pMem slice o
           exact o'
           Right partial {partMems = partMems partial ++ ms}
+      | s == secTag = do
+          (ts, o') <- pVec pTag slice o
+          exact o'
+          Right partial {partTags = partTags partial ++ ts}
       | s == secGlobal = do
           (gs, o') <- pVec pGlobal slice o
           exact o'
@@ -727,6 +766,17 @@ importSig flat t = case totalIndexVer flat t of
     CT_Func sig -> Right sig
     _ -> Left "import type is not a function type"
   Nothing -> Left "import type index out of range"
+
+-- | Parse one exception tag: kind @0x00@ plus type index
+-- (See Note [WasmGC exceptions and tags] in 'WasmGcAst').
+pTag :: ByteString -> Off -> Either String (WasmTag, Off)
+pTag bs o = do
+  (kind, o1) <- getByte bs o
+  if kind /= 0x00
+    then Left "only exception tags are supported"
+    else do
+      (t, o2) <- L.decodeU32Canonical bs o1
+      Right (WasmTag (fromIntegral t), o2)
 
 -- | Parse a global: valtype, mutability, init expression, 0x0B.
 pGlobal :: ByteString -> Off -> Either String (WasmGlobal, Off)
@@ -874,6 +924,7 @@ assemble partial = do
         wmStart = partStart partial,
         wmElems = partElems partial,
         wmMems = partMems partial
+        , wmTags = partTags partial
       }
   where
     funcPairs = case (partFuncIdxs partial, partBodies partial) of
@@ -903,7 +954,8 @@ data Ctx = Ctx
     cxSigs :: [FuncType],
     cxTypeIdx :: [Word32],
     cxGlobals :: [(Bool, ValType)],
-    cxMems :: Int
+    cxMems :: Int,
+    cxTags :: [FuncType]
   }
 
 -- | Per-expression configuration: locals (parameters first), the
@@ -1090,6 +1142,17 @@ labelAt st d = case totalIndexVer (stLabels st) (fromIntegral d) of
 targetTypes :: Frame -> [ValType]
 targetTypes fr = if frLoop fr then frParams fr else frResults fr
 
+-- | The @exnref@ operand type of @throw_ref@\/@catch_*_ref@
+-- (See Note [WasmGC exceptions and tags] in 'WasmGcAst']).
+exnRefType :: ValType
+exnRefType = VT_Ref (RefType True HT_Exn)
+
+-- | Look up an exception-tag payload signature.
+tagAt :: Ctx -> Word32 -> Either String FuncType
+tagAt cx t = case totalIndexVer (cxTags cx) (fromIntegral t) of
+  Just sig -> Right sig
+  Nothing -> Left "tag index out of range"
+
 -- | Look up a function signature.
 sigAt :: Ctx -> Word32 -> Either String FuncType
 sigAt cx f = case totalIndexVer (cxSigs cx) (fromIntegral f) of
@@ -1266,6 +1329,36 @@ checkInstr cx cfg st (I_Block bt body) = do
 checkInstr cx cfg st (I_Loop bt body) = do
   (ps, rs) <- resolveBT cx bt
   doBlock cx cfg True ps rs st body
+-- See Note [WasmGC exceptions and tags] in 'WasmGcAst': 'throw' pops
+-- the tag payload and diverges; 'try_table' is a block whose catch
+-- clauses must deliver the payload (plus @exnref@ for @*_ref@) to a
+-- label whose target types match exactly. Catch labels count the
+-- try_table itself as the innermost label.
+checkInstr cx _ st (I_Throw t) = do
+  sig <- tagAt cx t
+  st1 <- popsMatch cx (ftParams sig) st
+  Right (st1 {stLive = False})
+checkInstr cx _ st I_ThrowRef = do
+  st1 <- sPopMatch cx exnRefType st
+  Right (st1 {stLive = False})
+checkInstr cx cfg st (I_TryTable bt clauses body) = do
+  (ps, rs) <- resolveBT cx bt
+  let inner = st {stLabels = Frame ps rs False : stLabels st}
+  mapM_ (checkCatch inner) clauses
+  doBlock cx cfg False ps rs st body
+  where
+    checkCatch st0 c = case c of
+      CatchTag t lab -> expect st0 lab (tagParams t)
+      CatchAll lab -> expect st0 lab (Right [])
+      CatchTagRef t lab -> expect st0 lab ((++ [exnRefType]) <$> tagParams t)
+      CatchAllRef lab -> expect st0 lab (Right [exnRefType])
+    tagParams t = ftParams <$> tagAt cx t
+    expect st0 lab wantE = do
+      want <- wantE
+      fr <- labelAt st0 lab
+      if targetTypes fr == want
+        then Right ()
+        else Left "catch label type mismatch"
 checkInstr cx cfg st (I_If bt th el) = do
   (ps, rs) <- resolveBT cx bt
   st1 <- sPopMatch cx VT_I32 st
@@ -1725,6 +1818,7 @@ checkModule mod_ = do
   let nImp = length (wmImports mod_)
       nDef = length (wmFuncs mod_)
   defSigs <- mapM (definedSig flat) (wmFuncs mod_)
+  tagSigs <- mapM (tagSig flat) (wmTags mod_)
   let cx0 =
         Ctx
           flat
@@ -1732,6 +1826,7 @@ checkModule mod_ = do
           (importTypeIdxs flat (wmImports mod_) ++ map wfTypeIdx (wmFuncs mod_))
           (map (\g -> (wgMut g, wgType g)) (wmGlobals mod_))
           (length (wmMems mod_))
+          tagSigs
   mapM_ (checkExport nImp nDef (length (wmGlobals mod_)) (length (wmMems mod_))) (wmExports mod_)
   let expNames = [n | ExpFunc n _ <- wmExports mod_] ++ [n | ExpGlobal n _ <- wmExports mod_] ++ [n | ExpMem n _ <- wmExports mod_]
   if length (nub expNames) == length expNames
@@ -1749,6 +1844,18 @@ checkModule mod_ = do
         sumExports = map (summaryExport cx0 (wmGlobals mod_)) (wmExports mod_),
         sumElemFuncs = sort (nub (concatMap weFuncIdxs (wmElems mod_)))
       }
+
+-- | Resolve one exception tag to its payload signature: the type
+-- index must name a function type with no results
+-- (See Note [WasmGC exceptions and tags] in 'WasmGcAst').
+tagSig :: [SubType] -> WasmTag -> Either String FuncType
+tagSig flat tg = case totalIndexVer flat (fromIntegral (wtTypeIdx tg)) of
+  Nothing -> Left "tag type index out of range"
+  Just sub -> case stComp sub of
+    CT_Func sig@(FuncType _ rs)
+      | null rs -> Right sig
+      | otherwise -> Left "tag type must have no results"
+    _ -> Left "tag type is not a function type"
 
 -- | Check one linear-memory definition: a single memory is
 -- modeled (See Note [WASI linear-memory operators] in 'WasmGcAst'),
@@ -1877,6 +1984,7 @@ collectRefs = concatMap go
     go (I_Block _ b) = collectRefs b
     go (I_Loop _ b) = collectRefs b
     go (I_If _ t e) = collectRefs t ++ collectRefs e
+    go (I_TryTable _ _ b) = collectRefs b
     go _ = []
 
 -- | Export summary entry: function signatures, @([], [type])@ for

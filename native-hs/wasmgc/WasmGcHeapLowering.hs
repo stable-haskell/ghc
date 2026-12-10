@@ -900,6 +900,9 @@ tailSites instr =
     I_I32Store8 _ _ -> none
     I_MemorySize -> none
     I_MemoryGrow -> none
+    I_Throw _ -> none
+    I_ThrowRef -> none
+    I_TryTable _ _ xs -> ([], [xs])
   where
     none :: ([TailSite], [[Instr]])
     none = ([], [])
@@ -1181,6 +1184,9 @@ checkTailPositions mod_ =
     checkLast _ (I_I32Store8 _ _) = Right ()
     checkLast _ (I_MemorySize) = Right ()
     checkLast _ (I_MemoryGrow) = Right ()
+    checkLast _ (I_Throw _) = Right ()
+    checkLast _ (I_ThrowRef) = Right ()
+    checkLast name (I_TryTable _ _ kids) = refuseWhenNested name kids
     refuseTailHere :: String -> Instr -> Either String ()
     refuseTailHere name instr =
       if hasNoTailSite [instr]
@@ -1272,6 +1278,7 @@ probeHeapModule =
     -- GC-pure probe: no linear memory (See Note [WASI
     -- linear-memory operators] in 'WasmGcAst').
     , wmMems = []
+    , wmTags = []
     }
 
 -- | Serialise the probe module and run every descriptor plus
@@ -1476,6 +1483,9 @@ mapChildBodies f instr = case instr of
   I_I32Store8 _ _ -> instr
   I_MemorySize -> instr
   I_MemoryGrow -> instr
+  I_Throw _ -> instr
+  I_ThrowRef -> instr
+  I_TryTable bt cs kids -> I_TryTable bt cs (f kids)
 --
 -- | Remove every 'I_Nop' in a body forest, recursing into nested
 -- bodies (See Note [B3 dead-local and copy folding over WasmGC
@@ -1874,6 +1884,9 @@ censusLocalUses instrs = nub (sort (concatMap usesOne instrs))
       I_I32Store8 _ _ -> []
       I_MemorySize -> []
       I_MemoryGrow -> []
+      I_Throw _ -> []
+      I_ThrowRef -> []
+      I_TryTable _ _ _ -> []
     childBodies :: Instr -> [[Instr]]
     childBodies sub = case sub of
       I_Block _ kids -> [kids]
@@ -2013,6 +2026,9 @@ censusLocalUses instrs = nub (sort (concatMap usesOne instrs))
       I_I32Store8 _ _ -> []
       I_MemorySize -> []
       I_MemoryGrow -> []
+      I_Throw _ -> []
+      I_ThrowRef -> []
+      I_TryTable _ _ kids -> [kids]
 
 -- Note [B11 linear local-use census]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

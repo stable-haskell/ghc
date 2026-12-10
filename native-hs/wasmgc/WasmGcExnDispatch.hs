@@ -189,6 +189,7 @@ absHeapByte HT_Func = 0x70
 absHeapByte HT_NoFunc = 0x73
 absHeapByte HT_Extern = 0x6F
 absHeapByte HT_NoExtern = 0x72
+absHeapByte HT_Exn = 0x69
 absHeapByte (HT_Var _) = 0x6E
 
 -- | Decode one abstract-heap byte, including the exception shapes.

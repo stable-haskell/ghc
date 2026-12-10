@@ -331,6 +331,7 @@ heapTagByte HT_Func = [5]
 heapTagByte HT_NoFunc = [6]
 heapTagByte HT_Extern = [7]
 heapTagByte HT_NoExtern = [8]
+heapTagByte HT_Exn = [10]
 heapTagByte (HT_Var idx) = [9] ++ le32Bytes idx
 
 -- | The tag bytes of one value type.

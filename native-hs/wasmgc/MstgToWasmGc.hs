@@ -343,6 +343,17 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- move is overlap-safe (@memmove@): @soff < doff@ copies descending,
 -- otherwise ascending.
 --
+-- Note [Signed byte-array indexing in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The signed twins of the Word8 lanes: @indexInt8Array#@ (frozen)
+-- and @readInt8Array#@ (mutable) read the packed-i8 lane with
+-- @array.get_s@ plus @i64.extend_i32_s@, so a stored @0x80@ reads
+-- back as @-128@ where @indexWord8Array#@ yields @128@;
+-- @writeInt8Array#@ stores through the same @array.set@ as
+-- @writeWord8Array#@ (the packed lane truncates to the low byte).
+-- Value-only arities after 'stripVoidStateArgs' (2, 2, 3), single
+-- @int@ lane sorts, stock refusal messages on arity mismatch.
+
 -- Note [Mutable byte reads and sizes in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Real @.hs@ buffer code reads back what it wrote and asks how long
@@ -898,7 +909,7 @@ isWasmBootSequencer ident =
     && miModule ident `elem` map Just ["GHC.Internal.TopHandler", "GHC.TopHandler"]
 
 isWasmBootVoidArg :: MstgArg -> Bool
-isWasmBootVoidArg (MVarArg v) = miName v == "void#" || miName v == "void"
+isWasmBootVoidArg (MVarArg v) = miName v `elem` ["void#", "void", "realWorld#"]
 isWasmBootVoidArg _ = False
 
 unwrapBootEntry :: Map.Map MstgIdent TopInfo -> MstgIdent -> MstgIdent
@@ -1528,6 +1539,12 @@ primSpec name = lookup name (table ++ sizedIntRows ++ sizedWordRows)
       , ("uncheckedIShiftRA#", i2 (binary (binI64 I_I64ShrS)))
       , ("uncheckedIShiftRL#", i2 (binary (binI64 I_I64ShrU)))
       , ("narrow8Int#", i1 (unary (narrowS 8)))
+      -- See Note [Signed byte-array indexing in WasmGC]: the Int8#
+      -- conversions the signed byte-array lanes need; Int8# rides
+      -- the sign-extended i64 lane, so widening is the identity and
+      -- narrowing to Int8# is 'narrowS' 8.
+      , ("intToInt8#", i1 (unary (narrowS 8)))
+      , ("int8ToInt#", i1 (unary id))
       , ("narrow16Int#", i1 (unary (narrowS 16)))
       , ("narrow32Int#", i1 (unary (narrowS 32)))
       , ("chr#", i1 (unary id))
@@ -1727,6 +1744,8 @@ intrinsicArgCounts =
   -- counts after 'stripVoidStateArgs' like every other state primop
   -- row; the state-paired size query carries the single @int@ lane.
   , ("readWord8Array#", 2), ("sizeofByteArray#", 1)
+  -- See Note [Signed byte-array indexing in WasmGC].
+  , ("indexInt8Array#", 2), ("readInt8Array#", 2), ("writeInt8Array#", 3)
   , ("sizeofMutableByteArray#", 1), ("getSizeofMutableByteArray#", 1)
   -- See Note [Sequential integer-array atomics in WasmGC]: arities
   -- are counted after 'stripVoidStateArgs' like every other state
@@ -1757,7 +1776,7 @@ intrinsicArgCounts =
 -- (See Note [Sequential synchronisation cells in WasmGC] and the
 -- CLR lane's @stripVoidArgs@ precedent).
 isVoidStateArg :: MstgArg -> Bool
-isVoidStateArg (MVarArg v) = miName v == "void#" || miName v == "void"
+isVoidStateArg (MVarArg v) = miName v `elem` ["void#", "void", "realWorld#"]
 isVoidStateArg (MLitArg NullAddrLit) = True
 isVoidStateArg _ = False
 
@@ -2814,6 +2833,8 @@ rawValueSorts te callee env expr = case expr of
           | name `elem` ["readArray#", "indexArray#"] -> cellValueSort resReps
           -- See Note [Mutable byte reads and sizes in WasmGC].
           | name == "readWord8Array#" -> Right [RInt]
+          -- See Note [Signed byte-array indexing in WasmGC].
+          | name `elem` ["indexInt8Array#", "readInt8Array#", "writeInt8Array#"] -> Right [RInt]
           | name == "sizeofByteArray#" -> Right [RInt]
           | name == "sizeofMutableByteArray#" -> Right [RInt]
           | name == "getSizeofMutableByteArray#" -> Right [RInt]
@@ -2978,7 +2999,13 @@ multiScrutLanes te callee env arity scrut = case scrut of
   -- See Note [Tier-3 primop families]) bind both lanes.
   MOp _ _ _ _ -> do
     lanes <- rawValueSorts te callee env scrut
-    case fromIntegral (length lanes) == arity of
+    -- Real STG cases void primop results (e.g. @writeInt8Array#@,
+    -- @writeWord8Array#@) at arity 0 while 'rawOpSorts' still
+    -- reports the single dummy lane the lowering pushes (and the
+    -- multi-case drops): accept that one pairing, keep the lane
+    -- so sort agreement downstream stays uniform
+    -- (See Note [Signed byte-array indexing in WasmGC]).
+    case fromIntegral (length lanes) == arity || (arity == 0 && length lanes == 1) of
       True -> Right lanes
       False -> refuse "multi arity disagrees with primop lane count"
   _ -> refuse "multi-value case needs an MUnboxedReturn or multi-value call scrutinee"
@@ -4103,10 +4130,10 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
             Just _ -> 1
           (locals3, itosTmp) = case lsItosTmpUsed st of
             False -> (locals2, Nothing)
-            True -> (locals2 ++ [VT_I64, closureSort te], Just (itosBase, itosBase + 1))
+            True -> (locals2 ++ [VT_I64, closureSort te, VT_I64], Just (itosBase, itosBase + 1, itosBase + 2))
           putStrBase = itosBase + case itosTmp of
             Nothing -> 0
-            Just _ -> 2
+            Just _ -> 3
           (locals, putStrTmp) = case lsPutStrTmpUsed st of
             False -> (locals3, Nothing)
             True -> (locals3 ++ [closureSort te, VT_I64], Just (putStrBase, putStrBase + 1))
@@ -4463,7 +4490,7 @@ data Layout = Layout
   , layNeedsScratch :: Bool
   , layLoopTmp :: Maybe Word32
   , layMaskTmp :: Maybe Word32
-  , layItosTmp :: Maybe (Word32, Word32)
+  , layItosTmp :: Maybe (Word32, Word32, Word32)
   , layPutStrTmp :: Maybe (Word32, Word32)
   , layDtosTmp :: Maybe (Word32, Word32, Word32, Word32, Word32, Word32, Word32)
   , layStrTmp :: Maybe (Word32, Word32, Word32)
@@ -4920,7 +4947,7 @@ cmpOp :: Ctx -> Env -> MstgOp -> [MstgArg] -> [MstgRep] -> Maybe MstgIdent -> Bo
 cmpOp ctx env op args resReps mTycon isTail = case op of
   MPrimOp name -> case primSpec name of
     Just spec -> do
-      _ <- checkCount (psArity spec)
+      _ <- checkCountName name (psArity spec)
       frags <- mapM (uncurry (cmpPrimLane ctx env)) (zip (psLanes spec) args)
       _ <- checkTail (cxTe ctx) env [psResult spec] isTail
       return (psEmit spec frags, [psResult spec])
@@ -4950,7 +4977,7 @@ cmpOp ctx env op args resReps mTycon isTail = case op of
             let args' = stripVoidStateArgs args
             _ <- case length args' == arity of
               True -> Right ()
-              False -> refuse "primop arity disagrees with operand count"
+              False -> refuse ("primop arity disagrees with operand count: " ++ name ++ " got " ++ show (length args') ++ " want " ++ show arity)
             cmpIntrinsic ctx env name args' isTail
           Nothing -> refusePrimop name
   MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
@@ -4961,9 +4988,9 @@ cmpOp ctx env op args resReps mTycon isTail = case op of
     | isJavascriptOp op -> cmpJsCall ctx env op args resReps isTail
     | otherwise -> refuse "foreign calls and primcalls are unsupported"
   where
-    checkCount arity = case length args == arity of
+    checkCountName nm arity = case length args == arity of
       True -> Right ()
-      False -> refuse "primop arity disagrees with operand count"
+      False -> refuse ("primop arity disagrees with operand count: " ++ nm ++ " got " ++ show (length args) ++ " want " ++ show arity)
 
 -- | Dual-lane quotient\/remainder (See Note [Tier-3 primop families]):
 -- 'quotRemInt#' and 'quotRemWord#' push @(quot, rem)@ with the guarded
@@ -5170,10 +5197,11 @@ maskGlobalIdx :: Ctx -> Word32
 maskGlobalIdx ctx =
   sum [2 * fromIntegral (length (layMemos layout)) | layout <- Map.elems (cxLayouts ctx)]
 
--- | Print scratch pair for 'itos' (See Note [Standard output in
--- WasmGC]): an @i64@ work slot and a string accumulator, allocated
+-- | Print scratch triple for 'itos' (See Note [Standard output in
+-- WasmGC]): an @i64@ work slot, a string accumulator and a sign
+-- flag slot, allocated
 -- by the layout builder exactly when the function uses 'itos'.
-itosTmpOf :: Ctx -> Env -> Either String (Word32, Word32)
+itosTmpOf :: Ctx -> Env -> Either String (Word32, Word32, Word32)
 itosTmpOf ctx env = do
   layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
   orRefuse (layItosTmp layout) "internal: itos without scratch locals"
@@ -5585,6 +5613,28 @@ cmpIntrinsic ctx env name args isTail = do
         idxCode <- wrap <$> cmpIntArg ctx env idx
         return (arrCode ++ idxCode ++ [I_ArrayGetU (teByteArrIdx te), I_I64ExtendI32U], [VT_I64])
       _ -> refuse "intrinsic arity disagrees"
+    -- See Note [Signed byte-array indexing in WasmGC]: packed-i8
+    -- sign-extending reads (mutable and frozen twins), and the
+    -- truncating signed write over the shared @$ByteArr@ lanes.
+    "indexInt8Array#" -> case args of
+      [arr, idx] -> do
+        arrCode <- cmpRefArg ctx env byteRef arr
+        idxCode <- wrap <$> cmpIntArg ctx env idx
+        return (arrCode ++ idxCode ++ [I_ArrayGetS (teByteArrIdx te), I_I64ExtendI32S], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "readInt8Array#" -> case args of
+      [arr, idx] -> do
+        arrCode <- cmpRefArg ctx env byteRef arr
+        idxCode <- wrap <$> cmpIntArg ctx env idx
+        return (arrCode ++ idxCode ++ [I_ArrayGetS (teByteArrIdx te), I_I64ExtendI32S], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "writeInt8Array#" -> case args of
+      [arr, idx, val] -> do
+        arrCode <- cmpRefArg ctx env byteRef arr
+        idxCode <- wrap <$> cmpIntArg ctx env idx
+        valCode <- wrap <$> cmpIntArg ctx env val
+        return (arrCode ++ idxCode ++ valCode ++ [I_ArraySet (teByteArrIdx te), I_I64Const 0], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
     "sizeofByteArray#" -> case args of
       [arr] -> do
         arrCode <- cmpRefArg ctx env byteRef arr
@@ -5909,19 +5959,20 @@ cmpItosCode ctx env numCode spineCode isTail = do
   _ <- case heapSubtypeOf te (closureSort te) tailSort of
     True -> Right ()
     False -> refuse "print (:) tail is not a heap spine"
-  (work, acc) <- itosTmpOf ctx env
+  (work, acc, sign) <- itosTmpOf ctx env
   _ <- checkTail (cxTe ctx) env [closureSort te] isTail
   let charCell payload = [I_I32Const charTag] ++ payload ++ [I_StructNew charIdx]
       consCell hd tl = [I_I32Const consTag] ++ hd ++ tl ++ [I_StructNew consIdx]
   return
     ( numCode ++ [I_LocalSet work]
         ++ spineCode ++ [I_LocalSet acc]
+        -- The sign flag is consed as '-' only after the digit loop:
+        -- consing it here put it at the spine tail, rendering
+        -- "42-" for -42 (digits consed later land in front of it).
         ++ [ I_LocalGet work, I_I64Const 0, I_I64LtS
            , I_If BT_Empty
-               ( consCell (charCell [I_I64Const 45]) [I_LocalGet acc]
-                   ++ [I_LocalSet acc, I_I64Const 0, I_LocalGet work, I_I64Sub, I_LocalSet work]
-               )
-               []
+               [I_I64Const 1, I_LocalSet sign, I_I64Const 0, I_LocalGet work, I_I64Sub, I_LocalSet work]
+               [I_I64Const 0, I_LocalSet sign]
            ]
         -- A 'loop' runs its body once: repeating needs an explicit
         -- backward branch, so the digit loop ends with an
@@ -5936,6 +5987,8 @@ cmpItosCode ctx env numCode spineCode isTail = do
                           ]
                    )
                ]
+           , I_LocalGet sign, I_I64Eqz
+           , I_If BT_Empty [] (consCell (charCell [I_I64Const 45]) [I_LocalGet acc] ++ [I_LocalSet acc])
            , I_LocalGet acc
            ]
     , [closureSort te]
@@ -7441,6 +7494,7 @@ rawOfVal _te idxToRaw val = case val of
     (_, HT_Func) -> refuse "unsupported value sort in this position"
     (_, HT_NoFunc) -> refuse "unsupported value sort in this position"
     (_, HT_NoExtern) -> refuse "unsupported value sort in this position"
+    (_, HT_Exn) -> refuse "unsupported value sort in this position"
 
 -- Note [B3 WasmGC Emit Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -11462,6 +11516,7 @@ compileWith profile mod_ entry exportSpecs = do
       , wmMems = case usesPrint of
           True -> [WasmMem printMemoryPages printMemoryPages]
           False -> []
+      , wmTags = []
       }
   -- See Note [Multi-result block types in heap lowering]: every
   -- multi-result block annotation emitted above must name a
@@ -11587,6 +11642,8 @@ valSortsResolved te idxToRaw callee env expr = case expr of
             cellValueSortResolved te resReps
         -- See Note [Mutable byte reads and sizes in WasmGC].
         | name == "readWord8Array#" -> Right [VT_I64]
+        -- See Note [Signed byte-array indexing in WasmGC].
+        | name `elem` ["indexInt8Array#", "readInt8Array#", "writeInt8Array#"] -> Right [VT_I64]
         | name == "sizeofByteArray#" -> Right [VT_I64]
         | name == "sizeofMutableByteArray#" -> Right [VT_I64]
         | name == "getSizeofMutableByteArray#" -> Right [VT_I64]

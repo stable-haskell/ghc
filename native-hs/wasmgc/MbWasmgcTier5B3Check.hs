@@ -295,6 +295,7 @@ badConstModule =
     , wmStart = Nothing
     , wmElems = []
     , wmMems = []
+    , wmTags = []
     }
 
 runNegatives :: IORef Int -> IORef Int -> IO ()

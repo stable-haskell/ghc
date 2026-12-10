@@ -284,6 +284,7 @@ negImmutableSet =
     Nothing
     []
     []
+    []
 
 negTailMismatch :: WasmModule
 negTailMismatch =
@@ -300,6 +301,7 @@ negTailMismatch =
     Nothing
     []
     []
+    []
 
 negRefFuncNoElem :: WasmModule
 negRefFuncNoElem =
@@ -310,6 +312,7 @@ negRefFuncNoElem =
     []
     [ExpFunc "main" 0]
     Nothing
+    []
     []
     []
 

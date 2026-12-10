@@ -422,6 +422,7 @@ synthModule =
     , wmStart = Just 1
     , wmElems = [WasmElem {weFuncIdxs = [1]}]
     , wmMems = [WasmMem {memMinPages = 1, memMaxPages = 2}]
+    , wmTags = []
     }
 
 goodFrame :: ExnFrame
@@ -644,6 +645,7 @@ scaling ref = do
         , wmStart = Nothing
         , wmElems = []
         , wmMems = []
+        , wmTags = []
         }
 
 -- ---------------------------------------------------------------------------
@@ -669,6 +671,7 @@ negatives ref = do
           , wmStart = Nothing
           , wmElems = []
           , wmMems = []
+          , wmTags = []
           }
       badI64 = badI32
         { wmFuncs =
@@ -740,6 +743,7 @@ negatives ref = do
           , wmStart = Nothing
           , wmElems = []
           , wmMems = []
+          , wmTags = []
           }
   checkEq
     ref

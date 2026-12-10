@@ -717,6 +717,7 @@ assemble partial = do
           (partStart partial)
           (map WasmElem (partElems partial))
           []
+          []
   Right (Phase2Module base (partMemories partial))
   where
     resolveImport flat (m, f, tidx) = do

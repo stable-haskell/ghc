@@ -88,7 +88,7 @@ import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 
-import WasmGcAst
+import WasmGcAst hiding (CatchClause (..))
 import WasmGcCallbackTable
 import WasmGcExnDispatch
 import WasmGcJsFfiAst
@@ -478,7 +478,7 @@ agreementPhase2 passRef failRef = do
   where
     tailModule :: WasmModule
     tailModule =
-      WasmModule [] [] [tailFunc] [] [] Nothing [] []
+      WasmModule [] [] [tailFunc] [] [] Nothing [] [] []
     tailFunc :: WasmFunc
     tailFunc =
       WasmFunc

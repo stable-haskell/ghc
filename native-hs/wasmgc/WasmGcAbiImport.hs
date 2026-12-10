@@ -233,6 +233,7 @@ absHeapByte HT_Func = Right 0x70
 absHeapByte HT_NoFunc = Right 0x73
 absHeapByte HT_Extern = Right 0x6F
 absHeapByte HT_NoExtern = Right 0x72
+absHeapByte HT_Exn = Right 0x69
 absHeapByte (HT_Var _) = abiErr "concrete heap type has no abstract byte"
 
 -- | Decode an abstract heap type byte.
@@ -246,6 +247,7 @@ heapOfByte 0x6F = Right HT_Extern
 heapOfByte 0x70 = Right HT_Func
 heapOfByte 0x72 = Right HT_NoExtern
 heapOfByte 0x73 = Right HT_NoFunc
+heapOfByte 0x69 = Right HT_Exn
 heapOfByte byte = abiErr ("bad heap type byte " ++ show byte)
 
 -- | True for the nine abstract heap type bytes above.
