@@ -126,6 +126,11 @@ module MstgToLlvm
   , validateCellType
   , lowerMutVarRead
   , lowerMutVarWrite
+  , atomicAlignBytes
+  , lowerCasMutVar
+  , lowerAtomicModifyMutVarCas
+  , lowerAtomicReadIntArray
+  , lowerAtomicWriteIntArray
   , MVarPrimop (..)
   , mVarPrimopByName
   , mVarPrimopArity
@@ -1753,6 +1758,8 @@ data MutVarPrimop
   | MvRead
   | MvWrite
   | MvSwap
+  | MvCas
+  | MvAtomicModify
   deriving (Eq, Ord, Enum, Bounded, Show)
 
 mvTable :: [(String, MutVarPrimop)]
@@ -1761,6 +1768,8 @@ mvTable =
   , ("readMutVar#", MvRead)
   , ("writeMutVar#", MvWrite)
   , ("atomicSwapMutVar#", MvSwap)
+  , ("casMutVar#", MvCas)
+  , ("atomicModifyMutVar#", MvAtomicModify)
   ]
 
 -- | Classify a @MutVar#@ primop spelling; 'Nothing' for any other.
@@ -1773,6 +1782,8 @@ mutVarPrimopArity MvNew = 2
 mutVarPrimopArity MvRead = 2
 mutVarPrimopArity MvWrite = 3
 mutVarPrimopArity MvSwap = 3
+mutVarPrimopArity MvCas = 4
+mutVarPrimopArity MvAtomicModify = 3
 
 -- | A cell payload type must be a value type: @label@, @metadata@
 -- and function types cannot live in a @MutVar#@ cell.
@@ -1795,6 +1806,66 @@ lowerMutVarWrite :: LlvmType -> LlvmValue -> LlvmValue -> Either String LlvmInst
 lowerMutVarWrite ty cell val = case validateCellType ty of
   Left e -> Left e
   Right () -> Right (IStore val cell Nothing False)
+
+-- Note [W277 Atomic Primops seq_cst]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'casMutVar#' and the cell update inside 'atomicModifyMutVar#'
+-- lower to one strong (never weak) @cmpxchg@ at @seq_cst@ success
+-- and failure ordering, system scope, with the cell's natural
+-- alignment ('atomicAlignBytes'): 'lowerAtomicModifyMutVarCas'
+-- emits the single CAS attempt of the modify loop -- the caller
+-- recomputes the pure function on the observed predecessor and
+-- retries, exactly the loop the RTS performs -- so no read-then-
+-- write pair ever crosses the cell. 'atomicReadIntArray#' is a
+-- @seq_cst@ @atomicrmw add 0@ (a pure atomic load returning the
+-- predecessor, mirroring the bitcode lane) and
+-- 'atomicWriteIntArray#' is one @seq_cst@ atomic store, both at
+-- 8-byte word alignment over the byte-array payload slot.
+-- Non-atomic-capable cell types (aggregates, floats, function,
+-- label or metadata types, and integer widths LLVM cannot order)
+-- refuse fail-closed instead of emitting an unordered access.
+
+-- | Natural alignment in bytes of an atomic cell of this type:
+-- word pointers and 64-bit words are 8, narrower integers scale
+-- down; anything else refuses.
+atomicAlignBytes :: LlvmType -> Either String Int
+atomicAlignBytes TyPtr = Right 8
+atomicAlignBytes (TyInt 64) = Right 8
+atomicAlignBytes (TyInt 32) = Right 4
+atomicAlignBytes (TyInt 16) = Right 2
+atomicAlignBytes (TyInt 8) = Right 1
+atomicAlignBytes ty =
+  Left ("MstgToLlvm: no atomic alignment for cell type: " ++ show ty)
+
+-- | Lower @casMutVar#@: one strong @seq_cst@ @cmpxchg@ on the cell.
+lowerCasMutVar :: LlvmType -> LlvmValue -> LlvmValue -> LlvmValue
+  -> Either String LlvmInst
+lowerCasMutVar ty cell old new = case atomicAlignBytes ty of
+  Left e -> Left e
+  Right al -> Right (ICmpXchg False cell old new AOSeqCst AOSeqCst
+    SyncSystem (Just al))
+
+-- | Lower one CAS attempt of @atomicModifyMutVar#@: the caller
+-- passes the observed predecessor as @expected@ and the pure
+-- function's replacement as @new@, and retries on failure (the
+-- @cmpxchg@ predecessor tells it the attempt lost).
+lowerAtomicModifyMutVarCas :: LlvmType -> LlvmValue -> LlvmValue
+  -> LlvmValue -> Either String LlvmInst
+lowerAtomicModifyMutVarCas ty cell expected new =
+  lowerCasMutVar ty cell expected new
+
+-- | Lower @atomicReadIntArray#@: @seq_cst@ @atomicrmw add 0@ on
+-- the payload slot, returning the predecessor word.
+lowerAtomicReadIntArray :: LlvmValue -> Either String LlvmInst
+lowerAtomicReadIntArray slot =
+  Right (IAtomicRMW RMWAdd slot (ValConst (ConstInt (TyInt 64) 0))
+    AOSeqCst SyncSystem False (Just 8))
+
+-- | Lower @atomicWriteIntArray#@: one @seq_cst@ atomic store on
+-- the payload slot.
+lowerAtomicWriteIntArray :: LlvmValue -> LlvmValue -> Either String LlvmInst
+lowerAtomicWriteIntArray slot val =
+  Right (IStoreAtomic val slot 8 AOSeqCst SyncSystem)
 
 -- Note [W276 MVar Wait and Wake Hooks]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1963,6 +2034,8 @@ data ArrayPrimop
   | ArSizeOfMutable
   | ArGetSizeOfMutable
   | ArFreeze
+  | ArAtomicReadInt
+  | ArAtomicWriteInt
   deriving (Eq, Ord, Enum, Bounded, Show)
 
 arTable :: [(String, ArrayPrimop)]
@@ -1975,6 +2048,8 @@ arTable =
   , ("sizeofMutableArray#", ArSizeOfMutable)
   , ("getSizeofMutableArray#", ArGetSizeOfMutable)
   , ("unsafeFreezeArray#", ArFreeze)
+  , ("atomicReadIntArray#", ArAtomicReadInt)
+  , ("atomicWriteIntArray#", ArAtomicWriteInt)
   ]
 
 -- | Classify a boxed @Array#@ primop spelling; 'Nothing' otherwise.
@@ -1991,6 +2066,8 @@ arrayPrimopArity ArSizeOf = 1
 arrayPrimopArity ArSizeOfMutable = 1
 arrayPrimopArity ArGetSizeOfMutable = 2
 arrayPrimopArity ArFreeze = 2
+arrayPrimopArity ArAtomicReadInt = 3
+arrayPrimopArity ArAtomicWriteInt = 4
 
 -- | Whether the primop mutates a @MutableArray#@ (or creates one).
 isMutableArrayPrimop :: ArrayPrimop -> Bool
@@ -2002,6 +2079,8 @@ isMutableArrayPrimop ArSizeOf = False
 isMutableArrayPrimop ArSizeOfMutable = False
 isMutableArrayPrimop ArGetSizeOfMutable = False
 isMutableArrayPrimop ArFreeze = True
+isMutableArrayPrimop ArAtomicReadInt = True
+isMutableArrayPrimop ArAtomicWriteInt = True
 
 -- | A statically known @newArray#@ element count must be
 -- non-negative, exactly like 'validateByteArraySize'.

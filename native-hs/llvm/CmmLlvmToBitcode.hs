@@ -50,6 +50,11 @@ module CmmLlvmToBitcode
   , requireCmmSyncHook
   , syncHookOfLabel
   , scanSyncHooks
+  , CmmAtomicPrimop (..)
+  , classifyCmmAtomicPrimop
+  , cmmAtomicPrimopOrdering
+  , requireCmmAtomicPrimop
+  , atomicAlignOfVar
   ) where
 
 import LlvmBitcodeAst
@@ -998,6 +1003,79 @@ scanSyncHooks group = concatMap checkDecl group
     checkNode _ = []
     hookOf = maybe [] (pure . cmmSyncHookLabel) . syncHookOfLabel
 
+-- Note [W277 Cmm Atomic Primops seq_cst]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- At the Cmm seam 'atomicModifyMutVar#', 'casMutVar#',
+-- 'atomicReadIntArray#' and 'atomicWriteIntArray#' have already
+-- become Cmm atomic operations, which GHC's LLVM code generator
+-- spells as 'G.AtomicRMW', 'G.CmpXChg' and 'G.ALoad' expressions;
+-- 'lowerExpr' is where they land in this lane. The Haskell atomic
+-- primops are sequentially consistent, so that lane now emits
+-- @seq_cst@ unconditionally (strengthening is conservative-
+-- correct, as with the unordered-to-monotonic promotion in
+-- 'lowerOrdering') at system scope with the operand's natural
+-- alignment ('atomicAlignOfVar') instead of no alignment. The
+-- table here is the Cmm mirror of See Note [W277 Atomic Primops
+-- seq_cst] in 'MstgToLlvm': 'classifyCmmAtomicPrimop' maps the
+-- five GHC primops below ('Nothing' for every other primop),
+-- 'cmmAtomicPrimopOrdering' pins their shared @seq_cst@ ordering,
+-- and 'requireCmmAtomicPrimop' fails closed outside the table.
+-- Note 'atomicReadIntArray#'\/@'atomicWriteIntArray#'@ are the
+-- @Int@-element byte-array primops ('AtomicReadByteArrayOp_Int'
+-- \/ 'AtomicWriteByteArrayOp_Int') in GHC 9.14.
+
+-- | One Cmm atomic primop shape (the @seq_cst@ lane).
+data CmmAtomicPrimop
+  = CmmAtomicModifyMutVar
+  | CmmAtomicCasMutVar
+  | CmmAtomicReadIntArray
+  | CmmAtomicWriteIntArray
+  deriving (Eq, Show)
+
+-- | Classify one Cmm primop; 'Nothing' for any primop outside
+-- the atomic table.
+classifyCmmAtomicPrimop :: PrimOp.PrimOp -> Maybe CmmAtomicPrimop
+classifyCmmAtomicPrimop PrimOp.AtomicModifyMutVar_Op =
+  Just CmmAtomicModifyMutVar
+classifyCmmAtomicPrimop PrimOp.AtomicModifyMutVar2Op =
+  Just CmmAtomicModifyMutVar
+classifyCmmAtomicPrimop PrimOp.CasMutVarOp = Just CmmAtomicCasMutVar
+classifyCmmAtomicPrimop PrimOp.AtomicReadByteArrayOp_Int =
+  Just CmmAtomicReadIntArray
+classifyCmmAtomicPrimop PrimOp.AtomicWriteByteArrayOp_Int =
+  Just CmmAtomicWriteIntArray
+classifyCmmAtomicPrimop _ = Nothing
+
+-- | The shared ordering of the atomic primops: every one is
+-- sequentially consistent ('AOSeqCst'), on both the success and
+-- failure edges of a compare-exchange.
+cmmAtomicPrimopOrdering :: CmmAtomicPrimop -> AtomicOrdering
+cmmAtomicPrimopOrdering _ = AOSeqCst
+
+-- | Fail-closed classification naming the caller: any primop
+-- outside the atomic table refuses with the site name.
+requireCmmAtomicPrimop :: String -> PrimOp.PrimOp
+  -> Either String CmmAtomicPrimop
+requireCmmAtomicPrimop site op = case classifyCmmAtomicPrimop op of
+  Just primop -> Right primop
+  Nothing -> Left ("CmmLlvmToBitcode: " ++ site
+    ++ ": primop outside the seq_cst atomic table")
+
+-- | Natural alignment in bytes of an atomic operand variable:
+-- integers scale by width, pointers and doubles are one word,
+-- floats one half-word; anything else refuses loudly instead of
+-- emitting an unaligned atomic access.
+atomicAlignOfVar :: G.LlvmVar -> Int
+atomicAlignOfVar v = case G.getVarType v of
+  G.LMInt 64 -> 8
+  G.LMInt 32 -> 4
+  G.LMInt 16 -> 2
+  G.LMInt 8 -> 1
+  G.LMPointer _ -> 8
+  G.LMDouble -> 8
+  G.LMFloat -> 4
+  ty -> die ("no atomic alignment for operand type: " ++ show (ppTy ty))
+
 -- | A resolved LLVM target triple stays pinned only when it is
 -- structurally a triple: at least three non-empty, whitespace-free
 -- dash-separated fields (arch-vendor-os, optionally with a fourth
@@ -1308,19 +1386,21 @@ lowerExpr ctx dst e = case e of
   G.Load v al -> ILoad (lowerType (G.getVarType dst))
     (resolveVal ctx v) al False
   G.ALoad ord sst v -> ILoadAtomic (lowerType (G.getVarType dst))
-    (resolveVal ctx v) 0 (lowerOrdering ord) (scopeOf sst)
+    (resolveVal ctx v) (atomicAlignOfVar dst) (lowerOrdering ord) (scopeOf sst)
   G.GetElemPtr inb base is -> IGetElementPtr inb srcty
     (resolveVal ctx base) (map (resolveVal ctx) is)
     where srcty = case G.getVarType base of
             G.LMPointer t -> lowerType t
             _ -> die "getelementptr through non-pointer"
   G.Cast op v to -> ICast (lowerCastOp op) (resolveVal ctx v) (lowerType to)
-  G.AtomicRMW op addr val ord -> IAtomicRMW (lowerRMWOp op)
+  -- See Note [W277 Cmm Atomic Primops seq_cst]: the Cmm atomic
+  -- lane is the Haskell primop lane, so both edges are seq_cst.
+  G.AtomicRMW op addr val _ord -> IAtomicRMW (lowerRMWOp op)
     (resolveVal ctx addr) (resolveVal ctx val)
-    (lowerOrdering ord) SyncSystem False Nothing
-  G.CmpXChg addr old new sOrd fOrd -> ICmpXchg False
+    AOSeqCst SyncSystem False (Just (atomicAlignOfVar val))
+  G.CmpXChg addr old new _sOrd _fOrd -> ICmpXchg False
     (resolveVal ctx addr) (resolveVal ctx old) (resolveVal ctx new)
-    (lowerOrdering sOrd) (lowerOrdering fOrd) SyncSystem Nothing
+    AOSeqCst AOSeqCst SyncSystem (Just (atomicAlignOfVar new))
   call@(G.Call _ fptr _ _) -> lowerCall ctx fptr call
   G.Phi ty preds -> IPhi (lowerType ty)
     [ (resolveVal ctx v, labelOf ctx l) | (v, l) <- preds ]
