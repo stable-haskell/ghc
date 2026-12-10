@@ -17,7 +17,9 @@
 -- back-patching creators. The boot-archive surface is total:
 -- top-level strings become thunk bindings, static constructors become
 -- thunk bindings, unboxed tuple\/sum constructors ride @Tuple2..4@\/
--- @Object[]@ carriers (arity 0 is null, arity 1 is the identity),
+-- @Object[]@ carriers (arity 0 is null, arity 1 is the identity;
+-- multi-constructor unboxed tycons wrap the payload carrier in
+-- @Tuple2(tag, payload)@ so sum arms dispatch on the declared tag),
 -- cross-module references resolve through the joint global table with
 -- per-external stub fallbacks, narrow machine reps share their wide
 -- lane, multi-binder @MultiAlt@ projects carriers positionally,
@@ -2084,12 +2086,20 @@ refuse msg = Left ("jvm-bridge refuses: " ++ msg)
 -- @Object[]@; @ciFields@ is empty and @ciArity@ is the representation
 -- arity for those. Boxed constructors keep their field list as the
 -- arity authority (existential payloads may disagree with the
--- representation arity).
+-- representation arity). An unboxed constructor of a tycon with
+-- several unboxed constructors (@ciTagged@, carrying the declared
+-- @ciTag@) wraps its payload carrier in @Tuple2(tag, payload)@:
+-- shared carriers alone cannot tell sum alternatives (or
+-- multi-field unboxed constructors of one tycon) apart, so case
+-- dispatch compares the wrapper tag instead of falling through
+-- into the first arm.
 data ConInfo = ConInfo
   { ciClass :: Maybe String
   , ciFields :: [VType]
   , ciArity :: Integer
   , ciUnboxed :: Bool
+  , ciTag :: Integer
+  , ciTagged :: Bool
   } deriving (Show)
 
 -- | Top-level function info. @tiOwner@ is the binary class carrying
@@ -2450,7 +2460,16 @@ buildCons owner decls = foldr insert (Right Map.empty) decls
     multiNullaryTycons = Set.fromList
       [ ty | ty <- nub [identName tc | AstConstructor _ tc _ _ (FieldReps []) <- decls]
            , length [() | AstConstructor _ tc2 _ _ (FieldReps []) <- decls, identName tc2 == ty] > 1 ]
-    insert (AstConstructor con tc _tag arity layout) acc = do
+    -- Unboxed constructors of a tycon with several unboxed
+    -- constructors (an unboxed sum, or multi-field unboxed data)
+    -- share carriers and so need the @Tuple2(tag, payload)@ wrapper
+    -- (see 'ConInfo'); a lone unboxed constructor keeps the bare
+    -- carrier. See Note [Multi-Nullary Constructor Classes] for the
+    -- boxed analogue.
+    multiUnboxedTycons = Set.fromList
+      [ ty | ty <- nub [identName tc | AstConstructor _ tc _ _ (UnboxedLayout _) <- decls]
+           , length [() | AstConstructor _ tc2 _ _ (UnboxedLayout _) <- decls, identName tc2 == ty] > 1 ]
+    insert (AstConstructor con tc tag arity layout) acc = do
       table <- acc
       let name = identName con
       case layout of
@@ -2461,11 +2480,16 @@ buildCons owner decls = foldr insert (Right Map.empty) decls
                   | identName tc `Set.member` multiNullaryTycons =
                       Just (dataClassName owner name)
                   | otherwise = Nothing
-          in Right (Map.insert name (ConInfo cls fields nFields False) table)
+          in Right (Map.insert name (ConInfo cls fields nFields False tag False) table)
         UnboxedLayout _
+          | arity >= 0 && tagOutOfRange ->
+              refuse ("unboxed constructor tag out of range " ++ name)
           | arity >= 0 ->
-              Right (Map.insert name (ConInfo Nothing [] arity True) table)
+              Right (Map.insert name (ConInfo Nothing [] arity True tag tagged) table)
           | otherwise -> refuse ("unboxed constructor arity out of range " ++ name)
+          where
+            tagged = identName tc `Set.member` multiUnboxedTycons
+            tagOutOfRange = tagged && (tag < -2147483648 || tag > 2147483647)
 
 -- | Collect every top-level binding across bind groups. Top-level
 -- byte strings become thunk bindings returning the literal (mirroring
@@ -2659,7 +2683,7 @@ emitExternalStubs owner exts st = do
     dedupe = Map.elems . Map.fromList . map (\e@(AstExternal ident _ _ _ _ _) -> (identName ident, e))
     extMethod info = Right (case intNumOpOf (eiMethod info) of
       Just binop -> case Map.lookup "I#" (csCons st) of
-        Just (ConInfo (Just izh) _ _ _) ->
+        Just (ConInfo (Just izh) _ _ _ _ _) ->
           AsmMethod (eiMethod info) extStubDesc 0x0009 3 [VRef, VRef, VInt]
             (intNumBody izh binop) []
         _ -> stubMethod info
@@ -5685,11 +5709,11 @@ cCon con args st = do
   let name = identName con
   case Map.lookup name (csCons st) of
     Just info
-      | ciUnboxed info -> cConUnboxed name (ciArity info) args st
+      | ciUnboxed info -> cConUnboxed name (ciArity info) (conTagOf info) args st
       | otherwise -> cConBoxed name info args st
     Nothing
-      | isWiredUnboxedTuple name -> cConUnboxed name (toInteger (length args)) args st
-      | otherwise -> cConBoxed name (ConInfo Nothing [] (toInteger (length args)) False) args st
+      | isWiredUnboxedTuple name -> cConUnboxed name (toInteger (length args)) Nothing args st
+      | otherwise -> cConBoxed name (ConInfo Nothing [] (toInteger (length args)) False 0 False) args st
 
 -- | A wired unboxed tuple constructor by name (@MkSolo#@, @(##)@,
 -- @(#,@ ... @#)@), mirroring the CIL writer's treatment.
@@ -5700,32 +5724,69 @@ isWiredUnboxedTuple nm =
     isPrefixOf prefix text = take (length prefix) text == prefix
     isSuffixOf suffix text = drop (length text - length suffix) text == suffix
 
+-- | The declared tag of a tagged unboxed constructor, if any.
+conTagOf :: ConInfo -> Maybe Integer
+conTagOf info
+  | ciTagged info = Just (ciTag info)
+  | otherwise = Nothing
+
+-- | Wrap the payload parked in @tmp@ as @Tuple2(tag, payload)@,
+-- leaving the wrapper on the stack. See 'ConInfo'.
+wrapUnboxedTag :: Int -> Integer -> [Op]
+wrapUnboxedTag tmp tag =
+  [ ONew "bridge/rt/Tuple2", ODup
+  , OConstInt (fromInteger tag)
+  , OInvokeStatic "java/lang/Integer" "valueOf" "(I)Ljava/lang/Integer;"
+  , OLoadRef tmp
+  , OInvokeSpecial "bridge/rt/Tuple2" "<init>" "(Ljava/lang/Object;Ljava/lang/Object;)V"
+  ]
+
+-- | Dispatch check for one tagged unboxed arm: branch to @next@
+-- unless the scrutinee wrapper in @slot@ carries @tag@. The branch
+-- consumes both comparison operands, so the stack is empty at
+-- @next@ and on fallthrough alike (clean merge frames).
+unboxedTagCheck :: Int -> Integer -> String -> [Op]
+unboxedTagCheck slot tag next =
+  [ OLoadRef slot, OCheckCast "bridge/rt/Tuple2"
+  , OGetField "bridge/rt/Tuple2" "f0" "Ljava/lang/Object;"
+  ] ++ unboxOps VInt ++ [OConstInt (fromInteger tag), OIfIcmp KNe next]
+
 -- | Allocate an unboxed tuple carrier for the site's argument values.
-cConUnboxed :: String -> Integer -> [AstArg] -> CState -> Either String (VType, [Op], CState)
-cConUnboxed name arity args st
+-- A 'Just' tag wraps the payload carrier (see 'ConInfo').
+cConUnboxed :: String -> Integer -> Maybe Integer -> [AstArg] -> CState -> Either String (VType, [Op], CState)
+cConUnboxed name arity mtag args st
   | toInteger (length args) /= arity =
       refuse ("unboxed constructor arity mismatch " ++ name)
-  | arity == 0 = Right (VRef, [ONull], st)
-  | arity == 1 = do
-      (split, st1) <- cArgsSplit args st
-      case split of
-        [(vtype, ops)] -> Right (VRef, ops ++ boxOps vtype, st1)
-        _ -> refuse ("unboxed solo arity mismatch " ++ name)
   | otherwise = do
-      (split, st1) <- cArgsSplit args st
-      let (arrayOps, arraySlot, st2) = boxArgsToArray split st1
-      case tupleCarrier arity of
-        Just carrier ->
-          let n = fromInteger arity :: Int
-              desc = "(" ++ concat (replicate n "Ljava/lang/Object;") ++ ")V"
-              loads = concat
-                [ [OLoadRef arraySlot, OConstInt idx, OAALoad]
-                | idx <- [0 .. n - 1]
-                ]
-          in Right (VRef, arrayOps ++ [ONew carrier, ODup] ++ loads
-              ++ [OInvokeSpecial carrier "<init>" desc], st2)
-        Nothing ->
-          Right (VRef, arrayOps ++ [OLoadRef arraySlot], st2)
+      (payloadOps, st1) <- payload
+      case mtag of
+        Nothing -> Right (VRef, payloadOps, st1)
+        Just tag ->
+          let (tmp, st2) = freshTemp VRef st1
+          in Right (VRef, payloadOps ++ [OStoreRef tmp] ++ wrapUnboxedTag tmp tag, st2)
+  where
+    payload
+      | arity == 0 = Right ([ONull], st)
+      | arity == 1 = do
+          (split, st1) <- cArgsSplit args st
+          case split of
+            [(vtype, ops)] -> Right (ops ++ boxOps vtype, st1)
+            _ -> refuse ("unboxed solo arity mismatch " ++ name)
+      | otherwise = do
+          (split, st1) <- cArgsSplit args st
+          let (arrayOps, arraySlot, st2) = boxArgsToArray split st1
+          case tupleCarrier arity of
+            Just carrier ->
+              let n = fromInteger arity :: Int
+                  desc = "(" ++ concat (replicate n "Ljava/lang/Object;") ++ ")V"
+                  loads = concat
+                    [ [OLoadRef arraySlot, OConstInt idx, OAALoad]
+                    | idx <- [0 .. n - 1]
+                    ]
+              in Right (arrayOps ++ [ONew carrier, ODup] ++ loads
+                  ++ [OInvokeSpecial carrier "<init>" desc], st2)
+            Nothing ->
+              Right (arrayOps ++ [OLoadRef arraySlot], st2)
 
 -- | Allocate a boxed constructor. Every site argument evaluates in
 -- order into a temp (preserving effects); wanted fields reload their
@@ -6056,12 +6117,15 @@ cLongCaseArms scrutOps slot st2 alts = do
       Left _ -> Nothing
     longCheck _ _ = Nothing
 
--- | Compile an unboxed-tuple case: the scrutinee value boxes to a
--- reference carrier and the single arm's binders project positionally
+-- | Compile an unboxed-tuple\/sum case: the scrutinee value boxes to
+-- a reference carrier and the arm binders project positionally
 -- (mirroring the allocation carriers: arity 0 binds defaults, arity 1
 -- unboxes the identity, arities 2-4 project @Tuple2..4@ fields,
--- wider arities index the @Object[]@). Extra arms beyond the first
--- are dropped: the observed corpus carries exactly one arm per case.
+-- wider arities index the @Object[]@). A single data arm (the
+-- observed tuple corpus) projects directly; several data arms are
+-- an unboxed sum, dispatched on each constructor's wrapper tag
+-- (see 'ConInfo') through a decision chain mirroring 'cAlgChain',
+-- with the default arm last and arm types unified.
 cMultiCase :: Integer -> AstExpr -> AstBinder -> [AstAlt] -> CState
            -> Either String (VType, [Op], CState)
 cMultiCase arity scrut binder alts st = do
@@ -6069,16 +6133,68 @@ cMultiCase arity scrut binder alts st = do
   (slot, st2) <- allocLocal binder VRef st1
   let storeOps = scrutOps ++ coerceOps scrutType VRef ++ [OStoreRef slot]
       groups = splitAlts alts
-      arm = case (agDatas groups, agDefault groups) of
-        ((_, binders, body) : _, _) -> Just (binders, body)
-        ([], Just (binders, body)) -> Just (binders, body)
-        _ -> Nothing
-  case arm of
-    Nothing -> Right (VRef, storeOps ++ [OLoadRef slot], st2)
+      datas = agDatas groups
+      known = all (\(con, _, _) -> Map.member (identName con) (csCons st2)) datas
+  if length datas >= 2 && known
+    then cMultiChain slot storeOps groups st2
+    else case (datas, agDefault groups) of
+      ((_, binders, body) : _, _) -> do
+        (projOps, st3) <- cProjectCarrier arity slot binders st2
+        (armType, armOps, st4) <- cExpr body st3
+        Right (armType, storeOps ++ projOps ++ armOps, st4)
+      ([], Just (binders, body)) -> do
+        (projOps, st3) <- cProjectCarrier arity slot binders st2
+        (armType, armOps, st4) <- cExpr body st3
+        Right (armType, storeOps ++ projOps ++ armOps, st4)
+      _ -> Right (VRef, storeOps ++ [OLoadRef slot], st2)
+
+-- | Decision chain over a multi-arm unboxed-sum carrier slot.
+cMultiChain :: Int -> [Op] -> AltGroups -> CState -> Either String (VType, [Op], CState)
+cMultiChain slot storeOps groups st = do
+  let (join, st1) = freshLabel "join" st
+  (dataArms, st2) <- compileDatas (agDatas groups) st1
+  (defArm, st3) <- case agDefault groups of
+    Nothing -> Right (Nothing, st2)
     Just (binders, body) -> do
-      (projOps, st3) <- cProjectCarrier arity slot binders st2
-      (armType, armOps, st4) <- cExpr body st3
-      Right (armType, storeOps ++ projOps ++ armOps, st4)
+      (bops, stB) <- bindDefaultBinders slot VRef binders st2
+      (armType, armOps, stC) <- cExpr body stB
+      Right (Just (armType, bops ++ armOps), stC)
+  let unified = unifyArmTypes ([armType | (_, armType, _) <- dataArms]
+        ++ [armType | Just (armType, _) <- [defArm]])
+  (chainOps, st4) <- assemble unified join dataArms st3
+  let defCode = case defArm of
+        Just (armType, armOps) -> armOps ++ coerceOps armType unified
+        Nothing -> zeroOps unified
+  Right (unified, storeOps ++ chainOps ++ defCode ++ [OLabel join], st4)
+  where
+    compileDatas [] s = Right ([], s)
+    compileDatas ((con, binders, body) : rest) s = do
+      let name = identName con
+      info <- case Map.lookup name (csCons s) of
+        Just found -> Right found
+        Nothing -> refuse ("unknown constructor " ++ name)
+      (projOps, s1) <- if ciUnboxed info
+        then cProjectUnboxed slot info binders s
+        else do
+          (sB, extractOps) <- cExtractFields slot info binders s
+          Right (extractOps, sB)
+      (armType, armOps, s2) <- cExpr body s1
+      (tailArms, s3) <- compileDatas rest s2
+      Right (((info, armType, projOps ++ armOps) : tailArms), s3)
+    assemble _ _ [] s = Right ([], s)
+    assemble uni jn ((info, armType, armOps) : rest) s = do
+      let (next, s0) = freshLabel "multiNext" s
+      (tailOps, s1) <- assemble uni jn rest s0
+      let checkOps
+            | ciTagged info = unboxedTagCheck slot (ciTag info) next
+            | ciUnboxed info = case ciArity info of
+                0 -> [OLoadRef slot, OIfNonNull next]
+                _ -> []
+            | otherwise = case ciClass info of
+                Just cls -> [OLoadRef slot, OInstanceOf cls, OIfEq next
+                            , OLoadRef slot, OCheckCast cls]
+                Nothing -> [OLoadRef slot, OIfNonNull next]
+      Right (checkOps ++ armOps ++ coerceOps armType uni ++ [OGoto jn, OLabel next] ++ tailOps, s1)
 
 -- | Project carrier lanes into field binders. Missing binders take
 -- the type default; extras are ignored.
@@ -6213,6 +6329,7 @@ cAlgChain slot join alts st = do
           (lok, s0') = freshLabel "conWrapOk" s0
       (tailOps, s1) <- assemble uni rest s0'
       let checkOps
+            | ciTagged info = unboxedTagCheck slot (ciTag info) next
             | ciUnboxed info = case ciArity info of
                 0 -> [OLoadRef slot, OIfNonNull next]
                 _ -> []
@@ -6274,8 +6391,18 @@ cAlgTagCase tycon scrutOps slot alts st = do
           ++ armOps ++ coerceOps armType uni ++ [OGoto jn, OLabel next] ++ tailOps, s1)
 
 -- | Project an unboxed constructor carrier into field binders.
+-- Tagged constructors park the payload carrier out of the
+-- @Tuple2(tag, payload)@ wrapper first (see 'ConInfo'); arity 0
+-- binds defaults without touching the slot, wrapper included.
 cProjectUnboxed :: Int -> ConInfo -> [AstBinder] -> CState -> Either String ([Op], CState)
-cProjectUnboxed slot info binders st = cProjectCarrier (ciArity info) slot binders st
+cProjectUnboxed slot info binders st
+  | ciTagged info && ciArity info > 0 = do
+      let (tmp, st1) = freshTemp VRef st
+      (projOps, st2) <- cProjectCarrier (ciArity info) tmp binders st1
+      Right ( [OLoadRef slot, OCheckCast "bridge/rt/Tuple2"
+              , OGetField "bridge/rt/Tuple2" "f1" "Ljava/lang/Object;", OStoreRef tmp]
+              ++ projOps, st2)
+  | otherwise = cProjectCarrier (ciArity info) slot binders st
 
 -- | JDK wrapper carrier for a single-numeric-field boxed constructor
 -- (w271-s9b): @(wrapper class, unwrap method, descriptor)@. A boxed
@@ -6389,7 +6516,7 @@ data RecBind
   = RecFun AstBinder [(AstIdent, VType)] String String String [(AstBinder, VType)] AstExpr VType Int
   | RecThunk AstBinder [(AstIdent, VType)] String Int VType AstExpr
   | RecCon AstBinder ConInfo [AstArg] Int
-  | RecUnboxed AstBinder Integer [AstArg] Int
+  | RecUnboxed AstBinder Integer [AstArg] Int (Maybe Integer)
   | RecNull AstBinder Int
   deriving (Show)
 
@@ -6463,7 +6590,7 @@ recPhaseA ((AstBind binder rhs, (slot, want)) : rest) st = case rhs of
           Just found -> Just found
           Nothing
             | isWiredUnboxedTuple (identName con) ->
-                Just (ConInfo Nothing [] (toInteger (length args)) True)
+                Just (ConInfo Nothing [] (toInteger (length args)) True 0 False)
             | otherwise -> Nothing
     case infoM of
       Nothing -> do
@@ -6474,7 +6601,7 @@ recPhaseA ((AstBind binder rhs, (slot, want)) : rest) st = case rhs of
         | ciUnboxed info -> do
             (tailOps, tailRecs, stTail) <- recPhaseA rest st
             Right ([ONull, storeTyped slot VRef] ++ tailOps
-              , RecUnboxed binder (ciArity info) args slot : tailRecs, stTail)
+              , RecUnboxed binder (ciArity info) args slot (conTagOf info) : tailRecs, stTail)
         | otherwise -> case ciClass info of
             Nothing -> do
               (tailOps, tailRecs, stTail) <- recPhaseA rest st
@@ -6536,7 +6663,7 @@ recPhaseBind rec st = case rec of
     (split, st1) <- cArgsSplit args st
     (patchTemps, st2) <- recConPatch slot info split st1
     Right (patchTemps, st2)
-  RecUnboxed _ arity args slot -> do
+  RecUnboxed _ arity args slot mtag -> do
     (split, st1) <- cArgsSplit args st
     let (arrayOps, arraySlot, st2) = boxArgsToArray split st1
     carrierOps <- case tupleCarrier arity of
@@ -6550,7 +6677,12 @@ recPhaseBind rec st = case rec of
         | arity == 0 -> Right [ONull]
         | arity == 1 -> Right [OLoadRef arraySlot, OConstInt 0, OAALoad]
         | otherwise -> Right [OLoadRef arraySlot]
-    Right (arrayOps ++ carrierOps ++ [OStoreRef slot], st2)
+    case mtag of
+      Nothing -> Right (arrayOps ++ carrierOps ++ [OStoreRef slot], st2)
+      Just tag ->
+        let (tmp, st3) = freshTemp VRef st2
+        in Right (arrayOps ++ carrierOps ++ [OStoreRef tmp]
+            ++ wrapUnboxedTag tmp tag ++ [OStoreRef slot], st3)
   RecNull _ _ -> Right ([], st)
 
 -- | Snapshot the handlers a body compiled, attaching them to its own
