@@ -33,6 +33,9 @@
 -- > llvm-bitcode-driver [--ghc-libdir DIR] [--ghc-bin GHC] [--clang-bin CLANG] \
 -- >   --bitcode-out DIR [--thinlto] [-ddump-bitcode] \
 -- >   [--compile-obj OUT.o] [--link-exe OUT] GHC-FLAGS... MODULES...
+-- >
+-- > llvm-bitcode-driver --from-bmstg IN.bmstg --target=llvm -o OUT.bc \
+-- >   [--compile-obj OUT.o] [--link-exe OUT] [--clang-bin CLANG]
 --
 -- Exit status: 0 success; 1 compilation (or link) failed; 2 usage error.
 module Main (main) where
@@ -95,6 +98,28 @@ import GHC.Utils.Logger (Logger)
 import CmmLlvmToBitcode
   (bitcodeSummary, cmmStreamToBitcodeThin, requireWellFormedTriple)
 import LlvmBitcodeWriter (pinnedDataLayout)
+#if defined(WITH_MSTG_PIPE)
+-- Note [W278 --from-bmstg mode]: the @.bmstg -> .bc@ lowering lives in
+-- 'MstgToLlvmBitcode' over 'native-hs/mstg' + 'native-hs/jstg', which
+-- the plain Cmm-driver builds (Makefile @check-llvm-bitcode-build@,
+-- w223 triad) do not put on the include path. The mode is therefore
+-- compiled only under @WITH_MSTG_PIPE@ (same macro as
+-- @MstgLlvmDriver@); without it @--from-bmstg@ is refused fail-closed
+-- and the Cmm mode is byte-for-byte the pre-W278 driver.
+import qualified Data.Map.Strict as Map
+import qualified Jstg.Ast as Ast
+import LlvmBitcodeWriter (encodeModuleChecked)
+import MstgBridge (toJstgDoc)
+import MstgCodec (thawAny)
+import MstgToLlvmBitcode
+  ( InfoLayout (..)
+  , lowerDocWithLayoutTarget
+  , resolveTargetLayout
+  , stripDeadMetadataBinds
+  )
+import System.FilePath (takeDirectory)
+import System.Info (os)
+#endif
 
 -- Note [W223 GHC 9.8/9.14 Compat]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -185,6 +210,9 @@ data Opts = Opts
   , optDumpBitcode :: !Bool
   , optCompileObj :: !(Maybe FilePath)
   , optLinkExe :: !(Maybe FilePath)
+  , optFromBmstg :: !(Maybe FilePath)
+  , optTargetName :: !(Maybe String)
+  , optOutputBc :: !(Maybe FilePath)
   , optRest :: ![String]
   }
 
@@ -198,6 +226,9 @@ defaultOpts = Opts
   , optDumpBitcode = False
   , optCompileObj = Nothing
   , optLinkExe = Nothing
+  , optFromBmstg = Nothing
+  , optTargetName = Nothing
+  , optOutputBc = Nothing
   , optRest = []
   }
 
@@ -214,11 +245,20 @@ parseOpts = go defaultOpts
       "-ddump-bitcode" : xs -> go o {optDumpBitcode = True} xs
       "--compile-obj" : d : xs -> go o {optCompileObj = Just d} xs
       "--link-exe" : d : xs -> go o {optLinkExe = Just d} xs
+      "--from-bmstg" : d : xs -> go o {optFromBmstg = Just d} xs
+      "--target" : t : xs -> go o {optTargetName = Just t} xs
+      "-o" : d : xs -> go o {optOutputBc = Just d} xs
       [flag]
         | flag `elem` ["--ghc-libdir", "--ghc-bin", "--clang-bin",
-                       "--bitcode-out", "--compile-obj", "--link-exe"] ->
+                       "--bitcode-out", "--compile-obj", "--link-exe",
+                       "--from-bmstg", "--target", "-o"] ->
           Left (flag ++ " needs an argument")
-      x : xs -> go o {optRest = x : optRest o} xs
+      f : xs
+        | Just d <- stripPrefix "--from-bmstg=" f ->
+            go o {optFromBmstg = Just d} xs
+        | Just t <- stripPrefix "--target=" f ->
+            go o {optTargetName = Just t} xs
+        | otherwise -> go o {optRest = f : optRest o} xs
 
 usage :: String -> IO a
 usage msg = do
@@ -226,6 +266,8 @@ usage msg = do
   hPutStrLn stderr ("usage: llvm-bitcode-driver [--ghc-libdir DIR] [--ghc-bin GHC]"
     ++ " [--clang-bin CLANG] --bitcode-out DIR [--thinlto] [-ddump-bitcode]"
     ++ " [--compile-obj OUT.o] [--link-exe OUT] GHC-FLAGS... MODULES...")
+  hPutStrLn stderr ("   or: llvm-bitcode-driver --from-bmstg IN.bmstg --target=llvm"
+    ++ " -o OUT.bc [--compile-obj OUT.o] [--link-exe OUT] [--clang-bin CLANG]")
   exitWith (ExitFailure 2)
 
 -- ---------------------------------------------------------------------------
@@ -498,12 +540,190 @@ linkNativeExe opts objs exe = do
       exitWith (ExitFailure 1)
 
 -- ---------------------------------------------------------------------------
+-- * @--from-bmstg --target=llvm@ mode (W278, see Note [W278 --from-bmstg mode])
+-- ---------------------------------------------------------------------------
+
+#if defined(WITH_MSTG_PIPE)
+-- | Strict @.bmstg@ header gate (W278): exact 8-byte
+-- @BMSTG\\x03\\x00\\x00@ header, mirroring @MstgLlvmDriver@.
+bmstgHeader278 :: BS.ByteString
+bmstgHeader278 = BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47, 0x03, 0x00, 0x00]
+
+die278 :: String -> IO a
+die278 msg = do
+  hPutStrLn stderr ("llvm-bitcode-driver: " ++ msg)
+  exitWith (ExitFailure 1)
+
+either278 :: String -> Either String a -> IO a
+either278 _ (Right v) = pure v
+either278 what (Left e) = die278 (what ++ ": " ++ e)
+
+-- | W278 mirror of the pipe's @annotateThunkReps@ (pipe Main is not
+-- importable): nullary closures lacking type reps take their
+-- binder's single rep; primops lacking result reps take
+-- 'opResultRep278'. Only the empty-reps case is repaired; unknown
+-- families keep empty reps and lowering refuses them fail-closed.
+annotateThunkReps278 :: Ast.AstDoc -> Ast.AstDoc
+annotateThunkReps278 doc =
+  doc {Ast.astItems = map fixItem (Ast.astItems doc)}
+  where
+    fixItem (Ast.AstBindGroup rec binds) =
+      Ast.AstBindGroup rec (map fixBind binds)
+    fixItem item = item
+    fixBind (Ast.AstBind binder rhs) = Ast.AstBind binder (fixRhs binder rhs)
+    fixRhs binder rhs = case rhs of
+      Ast.AstClosure upd ccs free args body treps deadEnd ->
+        let treps' = case (args, treps) of
+              ([], Nothing) -> case Ast.binderReps binder of
+                [rep] -> Just [rep]
+                _other -> Nothing
+              _other -> treps
+        in Ast.AstClosure upd ccs free args (fixExpr body) treps' deadEnd
+      Ast.AstConRhs kind ident args mf -> Ast.AstConRhs kind ident args mf
+    fixExpr expr = case expr of
+      Ast.AstApp _ _ -> expr
+      Ast.AstLit _ -> expr
+      Ast.AstCon _ _ _ -> expr
+      Ast.AstOp (Ast.PrimOp name) args [] mid ->
+        Ast.AstOp (Ast.PrimOp name) args
+          (maybe [] (: []) (opResultRep278 name)) mid
+      Ast.AstOp _ _ _ _ -> expr
+      Ast.AstCase scr binder altTy alts ->
+        Ast.AstCase (fixExpr scr) binder altTy (map fixAlt alts)
+      Ast.AstLet rec binds body ->
+        Ast.AstLet rec (map fixBind binds) (fixExpr body)
+      Ast.AstLetNoEscape rec binds body ->
+        Ast.AstLetNoEscape rec (map fixBind binds) (fixExpr body)
+      Ast.AstTick tick body -> Ast.AstTick tick (fixExpr body)
+    fixAlt (Ast.AstAlt con binders body) =
+      Ast.AstAlt con binders (fixExpr body)
+
+-- | Scalar int/word primop result reps (pipe @opResultRep@ table).
+opResultRep278 :: String -> Maybe Ast.AstRep
+opResultRep278 name
+  | name `elem` int64Ops = Just (Ast.AstRep "int64")
+  | name `elem` intOps = Just (Ast.AstRep "int")
+  | name `elem` word64Ops = Just (Ast.AstRep "word64")
+  | name `elem` wordOps = Just (Ast.AstRep "word")
+  | otherwise = Nothing
+  where
+    int64Ops =
+      [ "plusInt64#", "subInt64#", "timesInt64#", "quotInt64#"
+      , "remInt64#", "negateInt64#", "andInt64#", "orInt64#"
+      , "xorInt64#", "notInt64#", "uncheckedIShiftL64#"
+      , "uncheckedIShiftRA64#", "uncheckedIShiftRL64#", "eqInt64#"
+      , "neInt64#", "gtInt64#", "geInt64#", "ltInt64#", "leInt64#" ]
+    intOps =
+      [ "+#", "-#", "*#", "quotInt#", "remInt#", "negateInt#"
+      , "and#", "or#", "xor#", "not#", "andI#", "orI#", "xorI#"
+      , "notI#", "uncheckedIShiftL#", "uncheckedIShiftRA#"
+      , "uncheckedIShiftRL#", "eqInt#", "neInt#", "gtInt#", "ltInt#"
+      , "leInt#", "==#", "/=#", "<#", "<=#", ">#", ">=#" ]
+    word64Ops =
+      [ "and64#", "or64#", "xor64#", "not64#", "andWord64#"
+      , "orWord64#", "xorWord64#", "notWord64#", "eqWord64#"
+      , "neWord64#", "gtWord64#", "geWord64#", "ltWord64#"
+      , "leWord64#", "uncheckedShiftL64#", "uncheckedShiftRL64#" ]
+    wordOps =
+      [ "plusWord#", "minusWord#", "timesWord#", "quotWord#"
+      , "remWord#", "uncheckedShiftL#", "uncheckedShiftRL#"
+      , "eqWord#", "neWord#", "gtWord#", "geWord#", "ltWord#"
+      , "leWord#" ]
+
+-- | Lower one @.bmstg@ document to deterministic @.bc@ via
+-- 'lowerDocWithLayoutTarget' + 'encodeModuleChecked'
+-- (See Note [W278 Deterministic Re-encode] in 'LlvmBitcodeWriter'),
+-- then optionally @clang -c@ to an object and @clang@-link a native
+-- executable. All validation (header, thaw, bridge, lowering)
+-- completes before any output file is written, so refusals leave
+-- no partial @.bc@/@.o@/exe behind. @--target=llvm@ selects the
+-- host layout from 'resolveTargetLayout'; any other target, a
+-- missing @-o@, or @-o -@ is refused fail-closed.
+runFromBmstg :: Opts -> FilePath -> IO ()
+runFromBmstg opts src = do
+  case optTargetName opts of
+    Just "llvm" -> pure ()
+    Just t -> usage ("--from-bmstg got --target=" ++ t ++ " (want --target=llvm)")
+    Nothing -> usage "--from-bmstg needs --target=llvm"
+  unless (null (optRest opts)) $
+    usage ("--from-bmstg takes no GHC flags/modules, got: " ++ unwords (optRest opts))
+  outBc <- case optOutputBc opts of
+    Just "-" -> usage "--from-bmstg -o - refused (name a .bc file)"
+    Just p -> pure p
+    Nothing -> usage "--from-bmstg needs -o OUT.bc"
+  requireExecutable ("clang", optClangBin opts)
+  exists <- doesFileExist src
+  unless exists $ die278 ("--from-bmstg input not found: " ++ src)
+  raw <- BS.readFile src
+  unless (BS.take 8 raw == bmstgHeader278) $
+    die278 ("bad .bmstg header in " ++ src ++ " (want BMSTG\\x03\\x00\\x00)")
+  mm <- either278 ("MSTG thaw error in " ++ src) (thawAny raw)
+  doc0 <- either278 ("MSTG bridge error in " ++ src) (toJstgDoc mm)
+  -- Mirror the pipe emit leg: bridged docs omit thunk/primop result
+  -- reps and carry dead metadata binds the lowering refuses.
+  doc <- case stripDeadMetadataBinds [annotateThunkReps278 doc0] of
+    [d] -> pure d
+    _ -> die278 "document vanished in metadata strip"
+  target <- either278 "target layout" (resolveTargetLayout Nothing)
+  modul <- either278 "lowering failed"
+    (lowerDocWithLayoutTarget InfoFatSlot Nothing target Map.empty Map.empty doc)
+  let bytes = encodeModuleChecked modul
+  createDirectoryIfMissing True (takeDirectory outBc)
+  atomicWriteFile outBc bytes
+  hPutStrLn stderr ("llvm-bitcode-driver: wrote " ++ outBc
+    ++ " [from-bmstg " ++ src ++ ", target=llvm]")
+  obj <- case optCompileObj opts of
+    Nothing -> pure Nothing
+    Just o -> do
+      compileBmstgObj opts (fst target) outBc o
+      pure (Just o)
+  case optLinkExe opts of
+    Nothing -> pure ()
+    Just exe -> linkBmstgExe opts (fst target) (maybe outBc id obj) exe
+
+compileBmstgObj :: Opts -> String -> FilePath -> FilePath -> IO ()
+compileBmstgObj opts triple bc obj = do
+  (code, _out, err) <- readProcessWithExitCode (optClangBin opts)
+    ["-O2", "-Wno-override-module", "--target=" ++ triple, "-c", bc, "-o", obj] ""
+  case code of
+    ExitSuccess -> pure ()
+    ExitFailure n -> die278 ("clang -c failed for " ++ bc
+      ++ " (exit " ++ show n ++ "):\n" ++ err)
+
+linkBmstgExe :: Opts -> String -> FilePath -> FilePath -> IO ()
+linkBmstgExe opts triple input exe = do
+  let flags | os == "darwin" = ["-O2", "-Wl,-dead_strip"]
+            | otherwise = ["-O2", "-ffunction-sections", "-fdata-sections",
+                           "-Wl,--gc-sections"]
+  (code, _out, err) <- readProcessWithExitCode (optClangBin opts)
+    (flags ++ ["--target=" ++ triple, input, "-lm", "-o", exe]) ""
+  case code of
+    ExitSuccess -> pure ()
+    ExitFailure n -> die278 ("clang link failed for " ++ exe
+      ++ " (exit " ++ show n ++ "):\n" ++ err)
+#else
+runFromBmstg :: Opts -> FilePath -> IO ()
+runFromBmstg _opts src =
+  usage ("--from-bmstg needs a WITH_MSTG_PIPE build"
+    ++ " (-DWITH_MSTG_PIPE -inative-hs/mstg -inative-hs/jstg ...); refused " ++ src)
+#endif
+
+-- ---------------------------------------------------------------------------
 -- * Main
 -- ---------------------------------------------------------------------------
 
 main :: IO ()
 main = do
   opts <- either usage pure . parseOpts =<< getArgs
+  case optFromBmstg opts of
+    Just src -> runFromBmstg opts src
+    Nothing -> compileViaGhc opts
+
+compileViaGhc :: Opts -> IO ()
+compileViaGhc opts = do
+  case optOutputBc opts of
+    Nothing -> pure ()
+    Just _ -> usage "-o OUT.bc belongs to --from-bmstg mode (Cmm mode uses --bitcode-out DIR)"
   outDir <- case optBitcodeOut opts of
     Nothing -> usage "--bitcode-out DIR is required"
     Just d -> pure d

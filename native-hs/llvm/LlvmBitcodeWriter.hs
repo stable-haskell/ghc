@@ -23,6 +23,7 @@
 -- constant numbering, no timestamps or hashes).
 module LlvmBitcodeWriter
   ( encodeModule
+  , encodeModuleChecked
   , writeBitcodeFile
   , pinnedDataLayout
   , checkTargetTripleLayout
@@ -2718,5 +2719,20 @@ encodeModule m0 = checkTargetTripleLayout m `seq` checkModuleAudit m `seq` check
 -- | Write a module to a @.bc@ file.
 writeBitcodeFile :: FilePath -> LlvmModule -> IO ()
 writeBitcodeFile path m = BS.writeFile path (encodeModule m)
+
+-- Note [W278 Deterministic Re-encode]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'encodeModuleChecked' encodes twice and refuses (via 'werr') when
+-- the two byte strings differ, so a driver emitting a @.bc@ file can
+-- assert determinism at the emission point instead of trusting the
+-- ordered-map invariant blindly. Equality is total and the refusal
+-- is fail-closed: no byte is returned for a nondeterministic module.
+encodeModuleChecked :: LlvmModule -> ByteString
+encodeModuleChecked m
+  | first == second = first
+  | otherwise = werr "nondeterministic bitcode encoding (re-encode differs)"
+  where
+    first = encodeModule m
+    second = encodeModule m
 
 
