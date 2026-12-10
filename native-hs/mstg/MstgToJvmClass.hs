@@ -3401,12 +3401,27 @@ cIntPrimOp name args st = do
       -- Note [W275 Explicit Haskell Stack Frames]).
       maskingState = Right (VInt, discardVals split ++ xStackCurrentOps
         ++ [OInvokeVirtual hsXStackCls "getMask" "()I"], st1)
-      -- Narrow arithmetic shares the wide integer ALU.
+      -- Narrow arithmetic shares the wide integer ALU, then
+      -- truncates to its width (see 'narrowSuffix').
       arithFamily = case split of
-        [_, _] -> Right (VInt, ops ++ [arithOp name], st1)
+        [_, _] -> Right (VInt, ops ++ [arithOp name] ++ narrowSuffix name, st1)
         [_] | name `elem` ["negateInt8#", "negateInt16#", "negateInt32#"] ->
-          Right (VInt, ops ++ [OINeg], st1)
+          Right (VInt, ops ++ [OINeg] ++ narrowSuffix name, st1)
         _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      -- Sign-extend the low bits a narrow name selects: @narrow8Int#@,
+      -- @intToInt8#@ and the @Int8#@\/@Int16#@ arithmetic\/shift
+      -- families truncate to their width, so @narrow8Int# 511@ is
+      -- @-1@, not the identity @511@ (w276-s9a). Width 32 and the
+      -- wide spellings need no ops: the JVM @int@ lane is 32-bit.
+      narrowSuffix n
+        | "Int8" `isInfixOf` n || "narrow8" `isInfixOf` n =
+            [OConstInt 24, OIShl, OConstInt 24, OIShr]
+        | "Int16" `isInfixOf` n || "narrow16" `isInfixOf` n =
+            [OConstInt 16, OIShl, OConstInt 16, OIShr]
+        | otherwise = []
+      narrowMaskInt n
+        | "Int16" `isInfixOf` n || "narrow16" `isInfixOf` n = 65535
+        | otherwise = 255
       arithOp n
         | n `elem` ["+#", "plusInt8#", "plusInt16#", "plusInt32#"] = OIAdd
         | n `elem` ["-#", "subInt8#", "subInt16#", "subInt32#"] = OISub
@@ -3456,21 +3471,44 @@ cIntPrimOp name args st = do
         , "eqWord32#", "neWord32#", "gtWord32#", "geWord32#", "ltWord32#", "leWord32#"
         , "eqInt64#", "neInt64#", "gtInt64#", "geInt64#", "ltInt64#", "leInt64#"
         ]
-      -- Integer shifts with an integer amount.
+      -- Integer shifts with an integer amount. The narrow logical
+      -- shifts act on the unsigned width pattern, so mask the value
+      -- first (@uncheckedShiftRLInt8# (-16) 2 = 60@, not the 32-bit
+      -- logical shift of the sign-extended lane); the result then
+      -- truncates to the width like narrow arithmetic. The RLInt
+      -- spellings previously rode the left-shift opcode (w276-s9a).
       intShift = case split of
-        [_, _] -> Right (VInt, ops ++ [shiftOp name], st1)
+        [(haveVal, oVal), (haveAmt, oAmt)] -> Right (VInt,
+          oVal ++ coerceOps haveVal VInt ++ preShiftMask name
+          ++ oAmt ++ coerceOps haveAmt VInt
+          ++ [shiftOp name] ++ narrowSuffix name, st1)
         _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      preShiftMask n
+        | n `elem` ["uncheckedShiftRLInt8#", "uncheckedShiftRLInt16#"] =
+            [OConstInt (narrowMaskInt n), OIAnd]
+        | otherwise = []
       shiftOp n
-        | n `elem` ["uncheckedIShiftL#", "uncheckedIShiftL64#", "uncheckedShiftRLInt8#"
-                   , "uncheckedShiftRLInt16#", "uncheckedShiftRLInt32#"] = OIShl
-        | n `elem` ["uncheckedIShiftRL#", "uncheckedIShiftRL64#"] = OIUshr
+        | n `elem` ["uncheckedIShiftL#", "uncheckedIShiftL64#"
+                   , "uncheckedShiftLInt8#", "uncheckedShiftLInt16#"
+                   , "uncheckedShiftLInt32#"] = OIShl
+        | n `elem` ["uncheckedIShiftRL#", "uncheckedIShiftRL64#"
+                   , "uncheckedShiftRLInt8#", "uncheckedShiftRLInt16#"
+                   , "uncheckedShiftRLInt32#"] = OIUshr
         | otherwise = OIShr
       -- Narrowing and identity conversions inside the integer lane.
       convFamily = case split of
         [(have, o)]
           | name `elem` ["word2Int#", "int64ToInt#", "word64ToInt#"] ->
               Right (VInt, o ++ coerceOps have VLong ++ [OLongToInt], st1)
-          -- Narrow identities: the input coerces straight to the lane.
+          -- Truncating conversions sign-extend from their width
+          -- (@narrow8Int#@\/@intToInt8#@\/@word8ToInt8#@ and the
+          -- 16-bit spellings); width 32 is the lane itself.
+          | name `elem` ["narrow8Int#", "narrow16Int#", "narrow32Int#"
+                        , "intToInt8#", "intToInt16#", "intToInt32#"
+                        , "word8ToInt8#", "word16ToInt16#"] ->
+              Right (VInt, o ++ coerceOps have VInt ++ narrowSuffix name, st1)
+          -- Remaining narrow identities: the input coerces straight
+          -- to the lane (producers already truncated it).
           | otherwise -> Right (VInt, o ++ coerceOps have VInt, st1)
         _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
       -- Bit operations stay in the lane.
@@ -3604,6 +3642,11 @@ cIntPrimOp name args st = do
       | Primop.isIntArithOp name -> arithFamily
       | Primop.isIntCmpOp name -> cmpFamily
       | Primop.isIntShiftOp name -> intShift
+      -- The classifier set holds only the RL narrow shifts; the
+      -- left\/arithmetic narrow shifts share the lane (w276-s9a).
+      | name `elem` ["uncheckedShiftLInt8#", "uncheckedShiftLInt16#"
+                    , "uncheckedShiftLInt32#", "uncheckedShiftRAInt8#"
+                    , "uncheckedShiftRAInt16#", "uncheckedShiftRAInt32#"] -> intShift
       | Primop.isIntConvOp name -> convFamily
       | name `elem` ["double2Int#", "float2Int#"] -> convFamily
       | name `elem` ["==##", "/=##", "<##", "<=##", ">##", ">=##"
@@ -3717,6 +3760,24 @@ cWordPrimOp name args st = do
       shiftOp n
         | n `elem` ["uncheckedShiftL#", "uncheckedShiftL64#", "uncheckedIShiftL64#"] = OLongShl
         | n `elem` ["uncheckedShiftRL#", "uncheckedShiftRL64#", "uncheckedIShiftRL64#"] = OLongUshr
+        | otherwise = OLongShr
+      -- Narrow word shifts act on the unsigned width pattern and
+      -- truncate back to it (w276-s9a); without this arm they rode
+      -- the binary word-arithmetic fallback and lowered to @xor@.
+      narrowWordShift = case split of
+        [(haveVal, oVal), (haveAmt, oAmt)] -> Right (VLong,
+          oVal ++ coerceOps haveVal VLong
+          ++ [OLdcLong (narrowWordMask name), OLongAnd]
+          ++ oAmt ++ coerceOps haveAmt VInt
+          ++ [shiftOpN name, OLdcLong (narrowWordMask name), OLongAnd], st1)
+        _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
+      narrowWordMask n
+        | "Word16" `isInfixOf` n = 65535
+        | "Word8" `isInfixOf` n = 255
+        | otherwise = 4294967295
+      shiftOpN n
+        | "ShiftRL" `isInfixOf` n = OLongUshr
+        | "ShiftL" `isInfixOf` n = OLongShl
         | otherwise = OLongShr
       unsignedFamily = case split of
         [_, _] -> case name of
@@ -3882,6 +3943,9 @@ cWordPrimOp name args st = do
       -- binary word-arithmetic arm and lowered to @xor@.
       | name `elem` ["uncheckedIShiftL64#", "uncheckedIShiftRL64#"
                     , "uncheckedIShiftRA64#"] -> wordShift
+      | name `elem` ["uncheckedShiftLWord8#", "uncheckedShiftRLWord8#"
+                    , "uncheckedShiftLWord16#", "uncheckedShiftRLWord16#"
+                    , "uncheckedShiftLWord32#", "uncheckedShiftRLWord32#"] -> narrowWordShift
       | Primop.isUnsignedWordOp name -> unsignedFamily
       | Primop.isWordCmpOp name -> wordCmpFamily
       | Primop.isWordConvOp name -> wordConvFamily
