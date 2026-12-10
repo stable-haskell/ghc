@@ -386,6 +386,18 @@ public final class Main {
    * the CLI would have produced.
    */
   public static int run(String[] argv) {
+    // w277-s4c: nested @response files expand before any parsing
+    // (stock GHC expands @file tokens before flag parsing); a missing,
+    // cyclic, bare, or malformed response file fails closed on the
+    // usage banner (exit 2) instead of stock's panic.
+    try {
+      argv =
+          UnitPaths.expandResponseFiles(
+                  List.of(argv), Path.of(System.getProperty("user.dir", ".")))
+              .toArray(new String[0]);
+    } catch (IOException | IllegalArgumentException e) {
+      return usage(String.valueOf(e.getMessage()));
+    }
     // Per-request isolation: drop any cross-JAR worker index a previous
     // in-process compile installed in this JVM, and drop this run's own
     // index on return (see the finally below). compileProgram installs
@@ -521,6 +533,33 @@ public final class Main {
       } else if (verbosityLevel(argv[i]) >= 0) {
         // Per-request verbosity (see Note [Per-request verbosity in
         // Main]): diagnostic only, already folded into the trace above.
+      } else if (argv[i].equals("--print-libdir")) {
+        // w277-s4c: exact spelling only (stock: --print-libdir=foo is
+        // unrecognised); prints the libdir and exits 0 where reached.
+        System.out.println(libdir());
+        return 0;
+      } else if (argv[i].equals("--info")) {
+        // w277-s4c: exact spelling only; the Project Unit Id resolves
+        // last-wins from -this-unit-id (UnitPaths.resolveThisUnitId).
+        String unit = UnitPaths.resolveThisUnitId(List.of(argv));
+        System.out.println(" [(\"LibDir\",\"" + infoEscape(libdir()) + "\")");
+        System.out.println(
+            " ,(\"Project Unit Id\",\""
+                + infoEscape(unit == null ? "ghc-9.14.1" : unit)
+                + "\")");
+        System.out.println(" ,(\"Project version\",\"9.14.1\")");
+        System.out.println(" ]");
+        return 0;
+      } else if (argv[i].equals("-this-unit-id")) {
+        // w277-s4c: separate spelling consumes its value here (the
+        // value itself is resolved for --info by UnitPaths); a trailing
+        // bare spelling carries no value and rides past.
+        if (i + 1 < argv.length) {
+          i++;
+        }
+      } else if ("-this-unit-id".equals(UnitPaths.prefixFlag(argv[i]))) {
+        // w277-s4c: joined/= spellings ride whole (value resolved for
+        // --info by UnitPaths); never a bogus document operand.
       } else if (argv[i].equals("--help")) {
         // W275: --help is this internal compiler's own usage lane
         // (stdout, exit 0), never GHC's unrecognised-flag banner.
@@ -726,6 +765,36 @@ public final class Main {
       return "Syntax: -j[n] where n > 0";
     }
     return null;
+  }
+
+  /**
+   * Libdir for {@code --print-libdir}/{@code --info} (w277-s4c): the
+   * {@code ghcjvm.libdir} system property, else {@code GHC_JVM_LIBDIR},
+   * else this class's code-source location, else the working directory.
+   */
+  static String libdir() {
+    String prop = System.getProperty("ghcjvm.libdir");
+    if (prop != null && !prop.isEmpty()) {
+      return prop;
+    }
+    String env = System.getenv("GHC_JVM_LIBDIR");
+    if (env != null && !env.isEmpty()) {
+      return env;
+    }
+    try {
+      var source = Main.class.getProtectionDomain().getCodeSource();
+      if (source != null && source.getLocation() != null) {
+        return Path.of(source.getLocation().toURI()).toString();
+      }
+    } catch (Exception ignored) {
+      // Fall through to the working directory below.
+    }
+    return System.getProperty("user.dir", ".");
+  }
+
+  /** Minimal escaping for one {@code --info} string value (w277-s4c). */
+  private static String infoEscape(String value) {
+    return value.replace("\\", "\\\\").replace("\"", "\\\"");
   }
 
   private static int usage(String message) {
