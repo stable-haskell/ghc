@@ -9,7 +9,10 @@ hReady002: /dev/null poll is POLLHUP-only and the C-literal rc>0 rule
 claimed ready (then EOF threw); fix requires POLLIN|POLLERR (read) in the
 tri-state lanes, pipe EOF (IN|HUP) stays ready. hTell002 removeFile leg:
 unlinkPath returned -1 without DeviceErrno (stale cell read by
-throwErrnoIfMinus1); fix publishes errno on every failure.
+throwErrnoIfMinus1); fix publishes errno on every failure. Link leg:
+withFile001/hTell002 exit 3 was Linker refusing the zero-width-refused
+Text.lvl14/hGetContents'13; fix defers exactly that refusal family to a
+synthesized fault entry (entered = loud fault, never entered = links).
 Positive (+): open-missing ENOENT, tell 25 + utf8 diff 9 + lseek64,
 pipe data ready unconsumed, unlink removes. Negative (-): unlink dir
 EISDIR, lseek bad-fd EBADF, open huge flags REFUSED, idle retry aborts.
@@ -101,6 +104,7 @@ public final class W274Probe {
       ck("timeout-fires-into-retry",awaitReady(sch,tf,3000),"state="+tf.state);
       int crc=TimeoutOps.catchTimeout(tf,entry,entry);
       ck("timeout-catch-nothing",crc==Abi.RETURN&&tf.r[0]==nothing,"rc="+crc); }
+    ck("linker-defers-zerowidth",Linker.isDeferredZeroWidthRefusal("use of refused binding X as a value: zero-width argument in an unknown/surplus application is not lowered (void arity, ADR pending)")&&!Linker.isDeferredZeroWidthRefusal("some other refusal"),"pred");
     sch.shutdown();
     if(fails>0){ System.out.println("PROBE-FAILURES="+fails); System.exit(1); }
     System.out.println("PROBE-OK");
@@ -126,10 +130,11 @@ class Triad(unittest.TestCase):
     def test_regression(self):
         self._need("empty-retry-parks-under-timeout","timeout-fires-into-retry","devnull-pollready-0","devnull-fdready-0","unlink-missing-errno")
     def test_positive(self):
-        self._need("open-missing-enoent","tell-replay-25","tell-utf8-9","pipe-data-ready","pipe-data-not-consumed","pipe-eof-ready","unlink-existing","timeout-catch-nothing")
+        self._need("open-missing-enoent","tell-replay-25","tell-utf8-9","pipe-data-ready","pipe-data-not-consumed","pipe-eof-ready","unlink-existing","timeout-catch-nothing","linker-defers-zerowidth")
     def test_negative(self):
         self._need("open-huge-flags-refused","lseek-badfd-ebadf","unlink-dir-eisdir","empty-retry-no-timeout-aborts")
     def test_source_pins(self):
         self.assertIn("hasArmedFor",(RTS/"TimeoutOps.java").read_text(encoding="utf-8"))
         self.assertIn("DeviceErrno.set",(RTS/"DirectoryAndProcessOps.java").read_text(encoding="utf-8"))
+        self.assertIn("isDeferredZeroWidthRefusal",(RTS/"Linker.java").read_text(encoding="utf-8"))
 if __name__=="__main__": unittest.main()

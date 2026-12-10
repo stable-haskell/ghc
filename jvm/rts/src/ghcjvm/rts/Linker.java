@@ -582,6 +582,22 @@ public final class Linker {
    */
   private final List<FastExtraLink> pendingFastExtras = new ArrayList<>();
   private final Set<String> reachable = new HashSet<>();
+  /**
+   * w274 (withFile001/hTell002): reachable bindings the compiler refused
+   * solely for a zero-width argument in an unknown/surplus application
+   * (void arity, ADR pending; e.g. {@code GHC.Internal.IO.Handle.Text.lvl14}
+   * feeding {@code hGetContents'13}). These bodies were never lowered, so
+   * no class entry exists; instead of refusing the whole program at link
+   * time, each gets a synthesized fault entry (see
+   * {@link #deferredFaultInfo}) that faults only if actually entered.
+   * Programs that never enter them (withFile001 dies in openFile first)
+   * link and run with native-observable behavior; entering one faults
+   * loudly with the recorded refusal instead of silently miscomputing.
+   * Key: binding key. Value: the synthesized FUNCTION fault info (CAF
+   * fills wrap the THUNK twin from {@link #deferredFaultThunkInfo}).
+   */
+  private final Map<String, Info> deferredFaultInfos = new HashMap<>();
+  private final Map<String, Info> deferredFaultThunkInfos = new HashMap<>();
   private final Map<String, Plan> plans = new HashMap<>();
   private final Map<String, Integer> sccOf = new HashMap<>();
   private final List<List<String>> sccOrder = new ArrayList<>();
@@ -3004,6 +3020,70 @@ public final class Linker {
     }
   }
 
+  /**
+   * True when a manifest refusal is exactly the compiler's zero-width
+   * surplus-application deferral (directly, or chained through "use of
+   * refused binding ... as a value: <this>"). Only this family is
+   * deferred to a runtime fault entry; every other refusal stays a
+   * loud link-time refusal.
+   */
+  static boolean isDeferredZeroWidthRefusal(Object refusal) {
+    return refusal instanceof String s
+        && s.contains("zero-width argument in an unknown/surplus application is not lowered");
+  }
+
+  /** Synthesized entry code for a deferred refused binding: entering it faults. */
+  private static final class RefusedBindingCode extends Code {
+    private final String reason;
+    private Info info;
+
+    RefusedBindingCode(String reason) {
+      this.reason = reason;
+    }
+
+    void bind(Info info) {
+      this.info = info;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return f.fault(reason);
+    }
+
+    @Override
+    public Info info(int label) {
+      return info;
+    }
+  }
+
+  /** The synthesized FUNCTION fault entry for a deferred binding (memoized). */
+  private Info deferredFaultInfo(String key, Binding target) {
+    Info info = deferredFaultInfos.get(key);
+    if (info == null) {
+      String reason = "use of refused binding " + prettyKey(key) + ": "
+          + target.entry().get("refusal");
+      RefusedBindingCode code = new RefusedBindingCode(reason);
+      info = Info.blockWithFormal(code, -1, Abi.FUNCTION, prettyKey(key), 0, 0, 1, 0, 0);
+      code.bind(info);
+      deferredFaultInfos.put(key, info);
+    }
+    return info;
+  }
+
+  /** The synthesized THUNK fault entry (CAF twin of {@link #deferredFaultInfo}). */
+  private Info deferredFaultThunkInfo(String key, Binding target) {
+    Info info = deferredFaultThunkInfos.get(key);
+    if (info == null) {
+      String reason = "use of refused binding " + prettyKey(key) + ": "
+          + target.entry().get("refusal");
+      RefusedBindingCode code = new RefusedBindingCode(reason);
+      info = Info.blockWithFormal(code, -1, Abi.THUNK, prettyKey(key), 0, 0, 0, 0, 0);
+      code.bind(info);
+      deferredFaultThunkInfos.put(key, info);
+    }
+    return info;
+  }
+
   private void reach(String start) throws Refused, Json.Refused {
     Deque<String> work = new ArrayDeque<>();
     work.push(start);
@@ -3017,7 +3097,13 @@ public final class Linker {
         throw refused("missing identity ", prettyKey(k));
       }
       if ("refused".equals(b.entry().get("kind"))) {
-        throw refused("reachable binding ", pretty(b.entry().get("id")), " is refused: ", b.entry().get("refusal"));
+        if (k.equals(start) || !isDeferredZeroWidthRefusal(b.entry().get("refusal"))) {
+          throw refused("reachable binding ", pretty(b.entry().get("id")), " is refused: ", b.entry().get("refusal"));
+        }
+        // w274: defer to a synthesized fault entry (see field note);
+        // keep walking refs so admitted dependencies still join owners.
+        deferredFaultInfo(k, b);
+        deferredFaultThunkInfo(k, b);
       }
       for (Object r : Json.arr(b.entry().get("refs"), "refs")) {
         Map<String, Object> rm = Json.obj(r, "ref");
@@ -3181,10 +3267,16 @@ public final class Linker {
           }
           Object targetKind = target.entry().get("kind");
           if ("refused".equals(targetKind)) {
-            throw refused("reachable binding ", pretty(target.entry().get("id")), " is refused: "
+            if (!isDeferredZeroWidthRefusal(target.entry().get("refusal"))) {
+              throw refused("reachable binding ", pretty(target.entry().get("id")), " is refused: "
 , target.entry().get("refusal"));
-          }
-          if ("function".equals(targetKind)) {
+            }
+            // w274 deferred fault entry: fill resolves via deferredFaultInfos.
+            deferredFaultInfo(sk, target);
+            deferredFaultThunkInfo(sk, target);
+            owners.add(target.module());
+            closureFunctions.add(new ClosureFunctionFill(k, target.module(), sk, -1, null));
+          } else if ("function".equals(targetKind)) {
             int arity = Json.num(target.entry().get("arity"), "arity");
             if (arity < 1) {
               throw refused("closure slot ", prettyKey(sk), " names a function with formal arity ", arity);
@@ -4009,7 +4101,10 @@ public final class Linker {
    */
   private Object closureCafResident(String context, String owner, String key, int label, String ck)
       throws Refused, Loader.Rejected, Json.Refused {
-    Info info = ownerInfo(context, owner, key, label);
+    Info info = deferredFaultThunkInfos.get(key);
+    if (info == null) {
+      info = ownerInfo(context, owner, key, label);
+    }
     if (!ck.equals(info.name)) {
       throw refused(context, " label resolves to ", info.name);
     }
@@ -6120,7 +6215,10 @@ public final class Linker {
    */
   private Object cafCell(String context, String ownerModule, String key, int label)
       throws Refused, Loader.Rejected, Json.Refused {
-    Info info = ownerInfo(context, ownerModule, key, label);
+    Info info = deferredFaultThunkInfos.get(key);
+    if (info == null) {
+      info = ownerInfo(context, ownerModule, key, label);
+    }
     if (info.kind != Abi.THUNK) {
       throw refused(context, " names CAF ", prettyCached(key), ", which labels a ", infoKindName(info.kind)
 , " info, not a THUNK");
@@ -6137,7 +6235,10 @@ public final class Linker {
 
   private Object cafCell(String contextPrefix, String contextKey, String ownerModule, String key, int label)
       throws Refused, Loader.Rejected, Json.Refused {
-    Info info = ownerInfo(contextPrefix, contextKey, ownerModule, key, label);
+    Info info = deferredFaultThunkInfos.get(key);
+    if (info == null) {
+      info = ownerInfo(contextPrefix, contextKey, ownerModule, key, label);
+    }
     if (info.kind != Abi.THUNK) {
       throw refused(contextPrefix, prettyCached(contextKey), " names CAF ", prettyCached(key)
 , ", which labels a ", infoKindName(info.kind), " info, not a THUNK");
@@ -6155,7 +6256,10 @@ public final class Linker {
   /** A function value for a static-constructor field: the owner's info wrapped as a PAP (XS-2). */
   private Object functionValue(String context, String ownerModule, String key, int label)
       throws Refused, Loader.Rejected, Json.Refused {
-    Info info = ownerInfo("static ", context, ownerModule, key, label);
+    Info info = deferredFaultInfos.get(key);
+    if (info == null) {
+      info = ownerInfo("static ", context, ownerModule, key, label);
+    }
     if (info.kind != Abi.FUNCTION) {
       throw refused("static ", prettyKey(context), " names ", prettyKey(key), " as a function, but it labels a "
 , infoKindName(info.kind), " info, not a FUNCTION");
@@ -6166,7 +6270,10 @@ public final class Linker {
   /** A closure slot may expose only the exact, positive-arity function recorded for its binding identity. */
   private Object closureFunctionValue(String ownerModule, String key, int label)
       throws Refused, Loader.Rejected, Json.Refused {
-    Info info = ownerInfo("closure slot ", key, ownerModule, key, label);
+    Info info = deferredFaultInfos.get(key);
+    if (info == null) {
+      info = ownerInfo("closure slot ", key, ownerModule, key, label);
+    }
     String pk = prettyKey(key);
     if (!pk.equals(info.name)) {
       throw refused("closure slot ", pk, " label resolves to ", info.name);
@@ -6292,8 +6399,19 @@ public final class Linker {
     }
     Object kind = target.entry().get("kind");
     if ("refused".equals(kind)) {
-      throw refused(
-          "reachable binding ", pretty(target.entry().get("id")), " is refused: ", target.entry().get("refusal"));
+      if (!isDeferredZeroWidthRefusal(target.entry().get("refusal"))) {
+        throw refused(
+            "reachable binding ", pretty(target.entry().get("id")), " is refused: ", target.entry().get("refusal"));
+      }
+      // w274 deferred fault entry: CAF fill resolves via deferredFaultThunkInfos.
+      deferredFaultInfo(sk, target);
+      deferredFaultThunkInfo(sk, target);
+      if (target.module().equals(module)) {
+        ownCafs.add(new OwnCaf(index, sk, -1, null));
+      } else {
+        cafFills.add(new CafFill(index, target.module(), sk, -1, null));
+      }
+      return;
     }
     if (!"caf".equals(kind)) {
       throw refused("static ", prettyKey(sk), " is declared a CAF but ", target.module(), " binds it as ", kind);
@@ -6539,8 +6657,16 @@ public final class Linker {
           resolvedArg = StaticArg.target(StaticArg.STATIC, ak, target.module(), -1);
           successors.add(ak);
         } else if ("refused".equals(targetKind)) {
-          throw refused("reachable binding ", pretty(target.entry().get("id")), " is refused: "
+          if (!isDeferredZeroWidthRefusal(target.entry().get("refusal"))) {
+            throw refused("reachable binding ", pretty(target.entry().get("id")), " is refused: "
 , target.entry().get("refusal"));
+          }
+          // w274 deferred fault entry: buildStatic resolves via deferredFaultInfos.
+          deferredFaultInfo(ak, target);
+          deferredFaultThunkInfo(ak, target);
+          owners.add(target.module());
+          resolvedArg =
+              StaticArg.target(StaticArg.FUNC, ak, target.module(), -1);
         } else {
           throw refused("static ", prettyKey(k), " names ", prettyKey(ak), " as a binding but "
 , target.module(), " binds it as ", targetKind);
