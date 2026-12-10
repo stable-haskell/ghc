@@ -1036,6 +1036,34 @@ _INTERFACE_SPELLINGS = (
     "-no-keep-hi-files",
 )
 
+# Note [Adapter output-path suffix and keep-files flags]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The ``driver`` slice (w272-s1c): ``T4114d`` carries
+# ``-hisuf .myhi -osuf .myo -no-keep-o-files`` and ``T4114c``
+# ``-no-keep-o-files`` (both ``compile_and_run`` under a
+# ``-fobject-code`` way gate); the ``driver/Makefile`` lanes
+# (``test013``/``test023``/``test018a``) carry ``-ohi <path>`` and
+# ``-osuf <suf>`` under ``-c``. All are ordinary ``hasArg`` /
+# ``make_ord_flag`` entries in GHC 9.14 ``Session.hs`` the pinned
+# frontend implements identically to stock, and the Java driver's
+# ``FRONTEND_VALUE_FLAGS`` / bool tables already forward the same
+# spellings (see the w271/w272 should-fail-stderr triads) -- the
+# adapter was the lagging layer, refusing them with
+# ``unsupported compiler flag`` before exec. Suffix spellings ride
+# in space, ``=``-joined and joined forms (GHC ``dropEq``), each
+# validated by :func:`_is_suffix_path_value` (relative, no
+# traversal/blank/whitespace/NUL, never dash-led); the keep-files
+# toggles ride as exact booleans beside the already-riding
+# ``-no-keep-hi-files``. The pinned-refused output-DIRECTORY
+# neighbours (``-outputdir`` / ``-odir`` / ``-hidir`` / ``-stubdir``,
+# batch3/batch4 pins) stay refused: no output-dir lane opens here.
+_SUFFIX_PATH_FLAGS = (
+    "-hiesuf", "-hisuf", "-osuf", "-ohi",
+)
+_KEEP_FILES_FLAGS = (
+    "-keep-hi-files", "-keep-o-files", "-no-keep-o-files",
+)
+
 # Exact codegen spellings evidenced by live upstream ``all.T`` rows:
 # ``-fcheck-prim-bounds`` (a ``codeGen`` should_fail row plus its
 # should_run bounds-check row), ``-funoptimized-core-for-interpreter``
@@ -1922,6 +1950,52 @@ def _is_include_dir(arg: str) -> bool:
     return _INCLUDE_DIR_BODY_RE.fullmatch(rest) is not None
 
 
+def _is_suffix_path_value(value: str) -> bool:
+    """Whether ``value`` is a safe suffix / ``-ohi`` path word.
+
+    Exactly a nonempty relative path word (see Note [Adapter
+    output-path suffix and keep-files flags]): no NUL/CR/LF/tab or
+    space smuggling, never dash-led (a following flag is never
+    eaten as the value), never absolute, and no empty, ``.`` or
+    ``..`` components (no traversal out of the test directory, no
+    ``a//b`` or trailing-slash smuggling). Leading-dot suffixes
+    such as ``.myhi``/``.o`` ride: a component may start with a
+    dot so long as it is not exactly ``.`` or ``..``.
+    """
+    if not value or any(c in value for c in '\0\r\n \t'):
+        return False
+    if value.startswith('-') or value.startswith('/'):
+        return False
+    for component in value.split('/'):
+        if component in ('', '.', '..'):
+            return False
+        if _WORKDIR_COMPONENT_RE.fullmatch(component) is None \
+                and _WORKDIR_COMPONENT_RE.fullmatch(component.lstrip('.')) is None:
+            return False
+        if component.startswith('.') and len(component) > 1 \
+                and not component[1].isalnum() and component[1] not in '_':
+            return False
+    return True
+
+
+def _suffix_path_flag(arg: str) -> tuple[str, str | None] | None:
+    """Split a suffix-path flag word into (flag, payload-or-None).
+
+    ``None`` payload marks the bare space form (the caller consumes
+    the next token); a string payload is the ``=``-joined or joined
+    remainder. Longest flag first so ``-hiesuf`` never reads as
+    ``-hi`` + ``esuf``. Returns None for non-suffix words.
+    """
+    for flag in _SUFFIX_PATH_FLAGS:
+        if arg == flag:
+            return flag, None
+        if arg.startswith(flag + '='):
+            return flag, arg[len(flag) + 1:]
+        if arg.startswith(flag) and len(arg) > len(flag):
+            return flag, arg[len(flag):]
+    return None
+
+
 def _is_optc_warning_value(value: str) -> bool:
     """Whether ``value`` is a safe C-compiler warning control.
 
@@ -2358,6 +2432,10 @@ def compile_arguments(argv: list[str],
     (``_DIAGNOSTIC_TOGGLES``), type-printing toggles
     (``_PRINT_TOGGLES``), exact lint spellings (``_LINT_FLAGS``),
     the interface-output spelling (``_INTERFACE_SPELLINGS``),
+    the output-path suffix spellings (``_SUFFIX_PATH_FLAGS``:
+    ``-hisuf``/``-osuf``/``-hiesuf``/``-ohi``, space/``=``/joined;
+    see Note [Adapter output-path suffix and keep-files flags])
+    and the keep-files booleans (``_KEEP_FILES_FLAGS``),
     exact codegen spellings (``_CODEGEN_TOGGLES``), the info-table
     codegen spelling (``_INFO_TABLE_TOGGLES``; see Note [Adapter
     info-table codegen toggle]), the exact HPC
@@ -2581,6 +2659,38 @@ def compile_arguments(argv: list[str],
             forwarded.append(arg)  # exact hiefile spellings; real GHC validates
         elif arg in _INTERFACE_SPELLINGS:
             forwarded.append(arg)  # exact interface-output spelling
+        elif arg in _KEEP_FILES_FLAGS:
+            # See Note [Adapter output-path suffix and keep-files
+            # flags]: exact keep-files booleans beside the riding
+            # ``-no-keep-hi-files``; the pinned frontend validates
+            # each loudly. ``=`` payloads on these booleans refuse
+            # on the generic lane below.
+            forwarded.append(arg)
+        elif _suffix_path_flag(arg) is not None:
+            # See Note [Adapter output-path suffix and keep-files
+            # flags]: ``-hisuf``/``-osuf``/``-hiesuf``/``-ohi`` in
+            # space, ``=``-joined and joined spellings. The space
+            # form consumes the next token only when it is a safe
+            # relative suffix/path word (never a flag, absolute,
+            # traversing, blank, or whitespace/NUL-carrying word);
+            # joined/``=`` payloads face the same grammar. The
+            # pinned frontend validates each spelling loudly.
+            _sflag, _spayload = _suffix_path_flag(arg)  # type: ignore[misc]
+            if _spayload is None:
+                index += 1
+                if index >= len(argv) or not _is_suffix_path_value(argv[index]):
+                    raise AdapterError(
+                        '%s needs one relative suffix/path value '
+                        '(no absolute/traversal/blank/whitespace/NUL '
+                        'input, never a flag)' % _sflag)
+                forwarded.extend([arg, argv[index]])
+            elif not _is_suffix_path_value(_spayload):
+                raise AdapterError(
+                    '%s needs one relative suffix/path payload '
+                    '(no absolute/traversal/blank/whitespace/NUL '
+                    'input)' % _sflag)
+            else:
+                forwarded.append(arg)
         elif arg in _OUTPUT_NORMALIZATION_FLAGS:
             forwarded.append(arg)  # exact output-normalization spelling
         elif arg in _ORACLE_DUMP_FLAGS:
