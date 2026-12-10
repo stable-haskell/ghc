@@ -548,6 +548,12 @@ public final class ImportDirectLowering {
     if (PapSpecializer.directDescriptorBroken(callee, arity, invokeType)) {
       return null;
     }
+    // w277-s2c: an UnboxedRet carrier return through the boxed bootstrap
+    // names the wrong worker clone (binary/containers HOF clones emit
+    // boxed and unboxed workers separately); stay legacy.
+    if (PapSpecializer.returnLaneBroken(callee, invokeType, false)) {
+      return null;
+    }
     // Haskell $direct calling convention (codeGen CCallConv): the site type
     // is the scalar lane signature the caller already computed:
     // a leading Fiber plus only word (long) and reference (Object) lanes.
@@ -564,10 +570,11 @@ public final class ImportDirectLowering {
       return null;
     }
     for (int i = 1; i < params.size(); i++) {
-      ClassDesc p = params.get(i);
-      // B3: word lanes are the primitive long descriptor, not the class
-      // named "long" (same canonical comparison as the unboxed sibling).
-      if (!p.equals(ConstantDescs.CD_long) && !p.equals(ConstantDescs.CD_Object)) {
+      // w277-s2c: lane kinds come from CombinatorSpecializer (word =
+      // primitive long descriptor, boxed = Object; anything else is
+      // unsupported at a direct site).
+      if (CombinatorSpecializer.laneOf(params.get(i))
+          == CombinatorSpecializer.Lane.UNSUPPORTED) {
         return null;
       }
     }
@@ -619,6 +626,10 @@ public final class ImportDirectLowering {
     if (PapSpecializer.directDescriptorBroken(callee, arity, invokeType)) {
       return null;
     }
+    // w277-s2c: return lane must agree with the unboxed bootstrap.
+    if (PapSpecializer.returnLaneBroken(callee, invokeType, true)) {
+      return null;
+    }
     if (!isUnboxedCarrierDesc(invokeType.returnType())) {
       return null;
     }
@@ -627,11 +638,9 @@ public final class ImportDirectLowering {
       return null;
     }
     for (int i = 1; i < params.size(); i++) {
-      // B3: word lanes are the primitive long descriptor, not the class
-      // named "long". Comparing against the canonical constants also drops
-      // one class-desc allocation per lane on this per-callsite path.
-      ClassDesc p = params.get(i);
-      if (!p.equals(ConstantDescs.CD_long) && !p.equals(ConstantDescs.CD_Object)) {
+      // w277-s2c: shared lane-kind classification (see importSite).
+      if (CombinatorSpecializer.laneOf(params.get(i))
+          == CombinatorSpecializer.Lane.UNSUPPORTED) {
         return null;
       }
     }
