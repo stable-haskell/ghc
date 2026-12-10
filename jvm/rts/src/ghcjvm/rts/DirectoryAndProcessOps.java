@@ -509,4 +509,26 @@ public final class DirectoryAndProcessOps {
       return OP_FAILED;
     }
   }
+
+  /**
+   * Copy a resolved UTF-8 realpath plus NUL terminator into a caller NATIVE
+   * buffer, returning {@code buf} or {@link Addr#nullAddr()} on null or when
+   * the remaining buffer capacity is smaller than {@code bytes.length + 1}.
+   */
+  public static Addr writeRealpathBuffer(Addr buf, String resolved) {
+    if (resolved == null) {
+      return Addr.nullAddr();
+    }
+    if (buf == null || !(buf.owner instanceof NativeSegment ns)) {
+      throw new IllegalArgumentException("realpath buffer must be a live NATIVE NativeSegment");
+    }
+    byte[] bytes = resolved.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    java.lang.foreign.MemorySegment seg = ns.segment();
+    long remaining = seg.byteSize() - buf.token;
+    if (remaining < (long) bytes.length + 1L) {
+      return Addr.nullAddr();
+    }
+    seg.setString(buf.token, resolved, java.nio.charset.StandardCharsets.UTF_8);
+    return buf;
+  }
 }

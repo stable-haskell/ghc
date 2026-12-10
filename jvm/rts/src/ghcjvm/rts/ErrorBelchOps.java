@@ -136,6 +136,23 @@ public final class ErrorBelchOps {
   }
 
   /**
+   * Decodes NUL-terminated UTF-8 payload bytes and delegates to {@link
+   * RtsErrorAndMonadOps#debugBelch2} so generated Haskell classes never need
+   * direct constant-pool references to {@code java/nio/charset/StandardCharsets}.
+   */
+  public static void debugErrLn(byte[] payload) {
+    if (payload == null) {
+      throw new NullPointerException("payload");
+    }
+    int nul = 0;
+    while (nul < payload.length && payload[nul] != 0) {
+      nul++;
+    }
+    String msg = new String(payload, 0, nul, StandardCharsets.UTF_8);
+    RtsErrorAndMonadOps.debugBelch2(msg, "");
+  }
+
+  /**
    * The {@code GHC.Internal.Prim.Panic.absentSumFieldError} bottom leg
    * (w268 rc=3 closure): faults the fiber with GHC's static message
    * {@code "entered absent sum field!"} (the {@code lvl} string of

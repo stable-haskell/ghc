@@ -704,37 +704,15 @@ final class Codegen {
       MethodTypeDesc.of(CD_int, CD_String);
   static final MethodTypeDesc MT_DIRECTORY_REALPATH =
       MethodTypeDesc.of(CD_String, CD_String);
-  static final ClassDesc CD_RTSERRORANDMONADOPS =
-      ClassDesc.of("ghcjvm.rts.RtsErrorAndMonadOps");
-  static final MethodTypeDesc MT_RTSERROR_DEBUGBELCH2 =
-      MethodTypeDesc.of(CD_void, CD_String, CD_String);
+  static final MethodTypeDesc MT_DIRECTORY_WRITE_REALPATH =
+      MethodTypeDesc.of(CD_ADDR, CD_ADDR, CD_String);
+  static final MethodTypeDesc MT_CSTRINGOPS_DECODE =
+      MethodTypeDesc.of(CD_String, CD_ADDR);
   static final ClassDesc CD_BYTEARRAY = ClassDesc.of("ghcjvm.rts.ByteArray");
   static final MethodTypeDesc MT_BYTEARRAY_PAYLOAD =
       MethodTypeDesc.of(CD_BYTE_ARR);
-  static final ClassDesc CD_MEMORYSEGMENT = ClassDesc.of("java.lang.foreign.MemorySegment");
-  static final ClassDesc CD_NATIVESEGMENT = ClassDesc.of("ghcjvm.rts.NativeSegment");
-  static final MethodTypeDesc MT_NATIVESEGMENT_SEGMENT =
-      MethodTypeDesc.of(CD_MEMORYSEGMENT);
-  static final ClassDesc CD_CHARSET = ClassDesc.of("java.nio.charset.Charset");
-  static final ClassDesc CD_STANDARD_CHARSETS =
-      ClassDesc.of("java.nio.charset.StandardCharsets");
-  static final MethodTypeDesc MT_SEGMENT_GETSTRING =
-      MethodTypeDesc.of(CD_String, CD_long, CD_CHARSET);
-  static final MethodTypeDesc MT_SEGMENT_SETSTRING =
-      MethodTypeDesc.of(CD_void, CD_long, CD_String, CD_CHARSET);
-  static final MethodTypeDesc MT_SEGMENT_BYTESIZE = MethodTypeDesc.of(CD_long);
-  static final MethodTypeDesc MT_STRING_INIT_BYTES =
-      MethodTypeDesc.of(CD_void, CD_BYTE_ARR, CD_int, CD_int, CD_CHARSET);
-  static final MethodTypeDesc MT_STRING_GETBYTES =
-      MethodTypeDesc.of(CD_BYTE_ARR, CD_CHARSET);
-  static final MethodTypeDesc MT_STRING_INDEXOF = MethodTypeDesc.of(CD_int, CD_int);
-  static final MethodTypeDesc MT_STRING_SUBSTRING =
-      MethodTypeDesc.of(CD_String, CD_int, CD_int);
-  static final MethodTypeDesc MT_STRING_INIT_BYTEARR =
-      MethodTypeDesc.of(CD_void, CD_BYTE_ARR, CD_CHARSET);
-  static final ClassDesc CD_ADDR_PROFILE = ClassDesc.of("ghcjvm.rts.Addr$Profile");
-  static final MethodTypeDesc MT_ADDR_PROFILE = MethodTypeDesc.of(CD_ADDR_PROFILE);
-  static final MethodTypeDesc MT_ADDR_STATICPAYLOAD = MethodTypeDesc.of(CD_BYTE_ARR);
+  static final MethodTypeDesc MT_ERRORBELCHOPS_DEBUGERRLN =
+      MethodTypeDesc.of(CD_void, CD_BYTE_ARR);
   /**
    * Wave 10-4 PAP sharding: every {@code initPapDescs$k}/{@code initPapReps$k}
    * helper is bounded by the cumulative worst-case byte budget below (well
@@ -30699,53 +30677,6 @@ final class Codegen {
   }
 
   /**
-   * W257 CString decode for the dir legs below. Leaves the strict-UTF-8
-   * {@code String} for the {@code Addr} in {@code addrSlot} on the
-   * stack. The length comes from the synchronous {@code
-   * CStringOps.strlen} leg, which refuses loudly on bad carriers and on
-   * a missing in-span NUL exactly like the direct callers, so only
-   * STATIC and NATIVE carriers (the two profiles {@code withFilePath} /
-   * {@code allocaBytes} produce) reach the branch: STATIC payloads
-   * decode from the payload suffix at the token, NATIVE segments via
-   * one FFM {@code getString} (the NUL {@code strlen} observed bounds
-   * it). Public RTS + JDK APIs only, no park, errno untouched.
-   */
-  private void emitDecodeCString(Local addrSlot, Local lenSlot, Method m) {
-    CodeBuilder cb = m.cb;
-    cb.aload(addrSlot.slot());
-    cb.invokestatic(CD_CSTRINGOPS, "strlen", MT_CSTRINGOPS_STRLEN);
-    cb.lstore(lenSlot.slot());
-    cb.aload(addrSlot.slot());
-    cb.invokevirtual(CD_ADDR, "profile", MT_ADDR_PROFILE);
-    cb.getstatic(CD_ADDR_PROFILE, "STATIC", CD_ADDR_PROFILE);
-    Label nativePath = cb.newLabel();
-    Label done = cb.newLabel();
-    cb.if_acmpne(nativePath);
-    cb.new_(CD_String);
-    cb.dup();
-    cb.aload(addrSlot.slot());
-    cb.invokevirtual(CD_ADDR, "staticPayload", MT_ADDR_STATICPAYLOAD);
-    cb.aload(addrSlot.slot());
-    cb.getfield(CD_ADDR, "token", CD_long);
-    cb.l2i();
-    cb.lload(lenSlot.slot());
-    cb.l2i();
-    cb.getstatic(CD_STANDARD_CHARSETS, "UTF_8", CD_CHARSET);
-    cb.invokespecial(CD_String, "<init>", MT_STRING_INIT_BYTES);
-    cb.goto_(done);
-    cb.labelBinding(nativePath);
-    cb.aload(addrSlot.slot());
-    cb.getfield(CD_ADDR, "owner", CD_Object);
-    cb.checkcast(CD_NATIVESEGMENT);
-    cb.invokevirtual(CD_NATIVESEGMENT, "segment", MT_NATIVESEGMENT_SEGMENT);
-    cb.aload(addrSlot.slot());
-    cb.getfield(CD_ADDR, "token", CD_long);
-    cb.getstatic(CD_STANDARD_CHARSETS, "UTF_8", CD_CHARSET);
-    cb.invokeinterface(CD_MEMORYSEGMENT, "getString", MT_SEGMENT_GETSTRING);
-    cb.labelBinding(done);
-  }
-
-  /**
    * W257 dir-unlink row: the exact {@code unlink(addr, void#) ->
    * int32} shape into the synchronous {@code
    * DirectoryAndProcessOps.unlinkPath} leg (fail-closed {@code -1}
@@ -30776,8 +30707,8 @@ final class Codegen {
     cb.checkcast(CD_ADDR);
     Local addrSlot = m.alloc(true);
     cb.astore(addrSlot.slot());
-    Local lenSlot = m.alloc(false);
-    emitDecodeCString(addrSlot, lenSlot, m);
+    cb.aload(addrSlot.slot());
+    cb.invokestatic(CD_CSTRINGOPS, "decodeCString", MT_CSTRINGOPS_DECODE);
     cb.invokestatic(CD_DIRECTORYANDPROCESSOPS, "unlinkPath", MT_DIRECTORY_UNLINK);
     Local result = m.alloc(false);
     // INT32 results ride long lanes (i2l convention, as in the families).
@@ -30827,56 +30758,15 @@ final class Codegen {
     cb.checkcast(CD_ADDR);
     Local bufSlot = m.alloc(true);
     cb.astore(bufSlot.slot());
-    Local lenSlot = m.alloc(false);
-    emitDecodeCString(pathSlot, lenSlot, m);
+    cb.aload(pathSlot.slot());
+    cb.invokestatic(CD_CSTRINGOPS, "decodeCString", MT_CSTRINGOPS_DECODE);
     cb.invokestatic(CD_DIRECTORYANDPROCESSOPS, "realpath", MT_DIRECTORY_REALPATH);
-    Label hasResult = cb.newLabel();
-    Label done = cb.newLabel();
-    cb.dup();
-    cb.ifnonnull(hasResult);
-    cb.pop();
-    cb.invokestatic(CD_ADDR, "nullAddr", MT_ADDR_NULLADDR);
-    cb.goto_(done);
-    cb.labelBinding(hasResult);
     Local resSlot = m.alloc(true);
     cb.astore(resSlot.slot());
+    cb.aload(bufSlot.slot());
     cb.aload(resSlot.slot());
-    cb.getstatic(CD_STANDARD_CHARSETS, "UTF_8", CD_CHARSET);
-    cb.invokevirtual(CD_String, "getBytes", MT_STRING_GETBYTES);
-    Local bytesSlot = m.alloc(true);
-    cb.astore(bytesSlot.slot());
-    // remaining = segment.byteSize - buf.token; need = bytes.length + 1 (NUL).
-    cb.aload(bufSlot.slot());
-    cb.getfield(CD_ADDR, "owner", CD_Object);
-    cb.checkcast(CD_NATIVESEGMENT);
-    cb.invokevirtual(CD_NATIVESEGMENT, "segment", MT_NATIVESEGMENT_SEGMENT);
-    cb.invokeinterface(CD_MEMORYSEGMENT, "byteSize", MT_SEGMENT_BYTESIZE);
-    cb.aload(bufSlot.slot());
-    cb.getfield(CD_ADDR, "token", CD_long);
-    cb.lsub();
-    cb.aload(bytesSlot.slot());
-    cb.arraylength();
-    cb.i2l();
-    ldcInt(cb, 1);
-    cb.i2l();
-    cb.ladd();
-    cb.lcmp();
-    Label fits = cb.newLabel();
-    cb.ifge(fits);
-    cb.invokestatic(CD_ADDR, "nullAddr", MT_ADDR_NULLADDR);
-    cb.goto_(done);
-    cb.labelBinding(fits);
-    cb.aload(bufSlot.slot());
-    cb.getfield(CD_ADDR, "owner", CD_Object);
-    cb.checkcast(CD_NATIVESEGMENT);
-    cb.invokevirtual(CD_NATIVESEGMENT, "segment", MT_NATIVESEGMENT_SEGMENT);
-    cb.aload(bufSlot.slot());
-    cb.getfield(CD_ADDR, "token", CD_long);
-    cb.aload(resSlot.slot());
-    cb.getstatic(CD_STANDARD_CHARSETS, "UTF_8", CD_CHARSET);
-    cb.invokeinterface(CD_MEMORYSEGMENT, "setString", MT_SEGMENT_SETSTRING);
-    cb.aload(bufSlot.slot());
-    cb.labelBinding(done);
+    cb.invokestatic(
+        CD_DIRECTORYANDPROCESSOPS, "writeRealpathBuffer", MT_DIRECTORY_WRITE_REALPATH);
     Local out = m.alloc(true);
     cb.astore(out.slot());
     deliver(List.of(new Val(out, null)), k, m);
@@ -30913,30 +30803,7 @@ final class Codegen {
     load(mba, cb);
     cb.checkcast(CD_BYTEARRAY);
     cb.invokevirtual(CD_BYTEARRAY, "payload", MT_BYTEARRAY_PAYLOAD);
-    Local bytesSlot = m.alloc(true);
-    cb.astore(bytesSlot.slot());
-    cb.new_(CD_String);
-    cb.dup();
-    cb.aload(bytesSlot.slot());
-    cb.getstatic(CD_STANDARD_CHARSETS, "UTF_8", CD_CHARSET);
-    cb.invokespecial(CD_String, "<init>", MT_STRING_INIT_BYTEARR);
-    cb.dup();
-    ldcInt(cb, 0);
-    cb.invokevirtual(CD_String, "indexOf", MT_STRING_INDEXOF);
-    cb.dup();
-    Label hasNul = cb.newLabel();
-    Label trimmed = cb.newLabel();
-    cb.ifge(hasNul);
-    cb.pop();
-    cb.goto_(trimmed);
-    cb.labelBinding(hasNul);
-    ldcInt(cb, 0);
-    cb.swap();
-    cb.invokevirtual(CD_String, "substring", MT_STRING_SUBSTRING);
-    cb.labelBinding(trimmed);
-    cb.ldc("");
-    cb.invokestatic(
-        CD_RTSERRORANDMONADOPS, "debugBelch2", MT_RTSERROR_DEBUGBELCH2);
+    cb.invokestatic(CD_ERRORBELCHOPS, "debugErrLn", MT_ERRORBELCHOPS_DEBUGERRLN);
     deliver(List.of(), k, m);
   }
 

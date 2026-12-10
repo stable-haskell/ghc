@@ -57,7 +57,7 @@ public final class CStringOps {
    * {@link IllegalArgumentException} (a {@link RuntimeException}); callers
    * fault with its message.
    */
-  static String decodeCString(Addr address) {
+  public static String decodeCString(Addr address) {
     if (address == null) {
       throw refused("cstring with null Addr");
     }
