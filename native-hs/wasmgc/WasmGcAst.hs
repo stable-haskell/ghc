@@ -124,9 +124,9 @@ data BlockType
   deriving (Eq, Show)
 
 -- | One @try_table@ catch clause (exception-handling proposal):
--- @0x00@ catch (tag, label), @0x01@ catch_all (label), @0x02@
--- catch_ref (tag, label), @0x03@ catch_all_ref (label). Labels are
--- counted with the @try_table@ itself as the innermost label.
+-- @0x00@ catch (tag, label), @0x01@ catch_ref (tag, label), @0x02@
+-- catch_all (label), @0x03@ catch_all_ref (label). Labels exclude
+-- the @try_table@ itself: they index only enclosing labels.
 -- See Note [WasmGC exceptions and tags].
 data CatchClause
   = CatchTag Word32 Word32
@@ -294,7 +294,11 @@ data WasmTag = WasmTag
 -- type-checks all three: 'throw' pops the tag's parameter types and
 -- diverges, 'try_table' checks its body like a block and requires
 -- each catch label's target types to match the thrown payload
--- (plus an @exnref@ for the @*_ref@ clauses). Engines without the
+-- (plus an @exnref@ for the @*_ref@ clauses). Catch kind bytes are
+-- @catch@ 0x00, @catch_ref@ 0x01, @catch_all@ 0x02,
+-- @catch_all_ref@ 0x03 (matching 'WasmGcExnDispatch'), and catch
+-- labels exclude the @try_table@ itself (matching wasmtime).
+-- Engines without the
 -- exceptions proposal refuse such modules at load, which stays the
 -- honest behaviour: no tag, no throw.
 

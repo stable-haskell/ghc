@@ -554,12 +554,12 @@ pInstr bs o = do
           (lab, o4) <- L.decodeU32Canonical bs' o'''
           Right (CatchTag (fromIntegral t) (fromIntegral lab), o4)
         0x01 -> do
-          (lab, o''') <- L.decodeU32Canonical bs' o''
-          Right (CatchAll (fromIntegral lab), o''')
-        0x02 -> do
           (t, o''') <- L.decodeU32Canonical bs' o''
           (lab, o4) <- L.decodeU32Canonical bs' o'''
           Right (CatchTagRef (fromIntegral t) (fromIntegral lab), o4)
+        0x02 -> do
+          (lab, o''') <- L.decodeU32Canonical bs' o''
+          Right (CatchAll (fromIntegral lab), o''')
         0x03 -> do
           (lab, o''') <- L.decodeU32Canonical bs' o''
           Right (CatchAllRef (fromIntegral lab), o''')
@@ -1332,8 +1332,8 @@ checkInstr cx cfg st (I_Loop bt body) = do
 -- See Note [WasmGC exceptions and tags] in 'WasmGcAst': 'throw' pops
 -- the tag payload and diverges; 'try_table' is a block whose catch
 -- clauses must deliver the payload (plus @exnref@ for @*_ref@) to a
--- label whose target types match exactly. Catch labels count the
--- try_table itself as the innermost label.
+-- label whose target types match exactly. Catch labels exclude the
+-- try_table itself: they index only enclosing labels.
 checkInstr cx _ st (I_Throw t) = do
   sig <- tagAt cx t
   st1 <- popsMatch cx (ftParams sig) st
@@ -1343,8 +1343,7 @@ checkInstr cx _ st I_ThrowRef = do
   Right (st1 {stLive = False})
 checkInstr cx cfg st (I_TryTable bt clauses body) = do
   (ps, rs) <- resolveBT cx bt
-  let inner = st {stLabels = Frame ps rs False : stLabels st}
-  mapM_ (checkCatch inner) clauses
+  mapM_ (checkCatch st) clauses
   doBlock cx cfg False ps rs st body
   where
     checkCatch st0 c = case c of

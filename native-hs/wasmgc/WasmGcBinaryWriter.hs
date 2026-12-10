@@ -356,16 +356,16 @@ checkDispatchBounds mod_ =
         checkLabel depth "br_on_cast" lab >> checkHeap rt1 >> checkHeap rt2
       I_Throw t -> checkTag "throw" t
       I_ThrowRef -> Right ()
-      -- See Note [WasmGC exceptions and tags]: catch labels count
-      -- the try_table itself, so their depth bound is depth+1.
+      -- See Note [WasmGC exceptions and tags]: catch labels exclude
+      -- the try_table itself, so their depth bound is depth.
       I_TryTable _ clauses xs ->
         mapM_ checkClause clauses >> checkBody (depth + 1) xs
         where
           checkClause c = case c of
-            CatchTag t lab -> checkTag "catch" t >> checkLabel (depth + 1) "catch" lab
-            CatchAll lab -> checkLabel (depth + 1) "catch_all" lab
-            CatchTagRef t lab -> checkTag "catch_ref" t >> checkLabel (depth + 1) "catch_ref" lab
-            CatchAllRef lab -> checkLabel (depth + 1) "catch_all_ref" lab
+            CatchTag t lab -> checkTag "catch" t >> checkLabel depth "catch" lab
+            CatchAll lab -> checkLabel depth "catch_all" lab
+            CatchTagRef t lab -> checkTag "catch_ref" t >> checkLabel depth "catch_ref" lab
+            CatchAllRef lab -> checkLabel depth "catch_all_ref" lab
       I_StructGet t f -> checkField t f
       I_StructGetS t f -> checkField t f
       I_StructGetU t f -> checkField t f
@@ -1328,8 +1328,8 @@ encInstr (I_TryTable bt clauses body) =
 -- tags]): opcode byte plus tag\/label immediates as u32 LEB.
 encCatch :: CatchClause -> [Word8]
 encCatch (CatchTag t lab) = [0x00] ++ L.encodeU32 t ++ L.encodeU32 lab
-encCatch (CatchAll lab) = [0x01] ++ L.encodeU32 lab
-encCatch (CatchTagRef t lab) = [0x02] ++ L.encodeU32 t ++ L.encodeU32 lab
+encCatch (CatchAll lab) = [0x02] ++ L.encodeU32 lab
+encCatch (CatchTagRef t lab) = [0x01] ++ L.encodeU32 t ++ L.encodeU32 lab
 encCatch (CatchAllRef lab) = [0x03] ++ L.encodeU32 lab
 
 -- | One exception tag: kind @0x00@ plus type index
@@ -1629,8 +1629,8 @@ putInstrB3 (I_TryTable bt clauses body) =
 -- 'encCatch' (See Note [WasmGC exceptions and tags]).
 putCatchB3 :: CatchClause -> BB.Builder
 putCatchB3 (CatchTag t lab) = BB.word8 0x00 <> L.putU32B3 t <> L.putU32B3 lab
-putCatchB3 (CatchAll lab) = BB.word8 0x01 <> L.putU32B3 lab
-putCatchB3 (CatchTagRef t lab) = BB.word8 0x02 <> L.putU32B3 t <> L.putU32B3 lab
+putCatchB3 (CatchAll lab) = BB.word8 0x02 <> L.putU32B3 lab
+putCatchB3 (CatchTagRef t lab) = BB.word8 0x01 <> L.putU32B3 t <> L.putU32B3 lab
 putCatchB3 (CatchAllRef lab) = BB.word8 0x03 <> L.putU32B3 lab
 
 -- | One instruction forest into a builder, in one fused linear pass
