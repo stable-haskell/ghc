@@ -58,6 +58,13 @@ module MstgToLlvm
   , MaskState (..)
   , maskStep
   , auditMaskBalance
+  , MaskPrimop (..)
+  , maskPrimopByName
+  , maskPrimopArity
+  , maskPrimopState
+  , validateMaskPrimop
+  , maskDepthGlobalName
+  , lowerMaskFrameMarker
   , TailSite (..)
   , classifyTail
   , GcRootsMode (..)
@@ -116,6 +123,16 @@ module MstgToLlvm
   , validateCellType
   , lowerMutVarRead
   , lowerMutVarWrite
+  , MVarPrimop (..)
+  , mVarPrimopByName
+  , mVarPrimopArity
+  , validateMVarPrimop
+  , validateMVarPayload
+  , MVarHook (..)
+  , mVarHook
+  , mVarHookLabel
+  , mVarIsBlocking
+  , lowerMVarHook
   , ArrayPrimop (..)
   , arrayPrimopByName
   , arrayPrimopArity
@@ -538,12 +555,43 @@ isInterruptible _ = False
 data MaskState = Masked | Unmasked
   deriving (Eq, Ord, Enum, Bounded, Show)
 
+-- | One masking primop shape (both take @$action@ and the trailing
+-- @State#@ token, exactly the two-argument shape the bitcode
+-- lowering runs inline).
+data MaskPrimop = MaskAsync | UnmaskAsync
+  deriving (Eq, Ord, Enum, Bounded, Show)
+
+-- | Classify a masking primop spelling; 'Nothing' for any other
+-- primop (never a silent default).
+maskPrimopByName :: String -> Maybe MaskPrimop
+maskPrimopByName "maskAsyncExceptions#" = Just MaskAsync
+maskPrimopByName "unmaskAsyncExceptions#" = Just UnmaskAsync
+maskPrimopByName _ = Nothing
+
+-- | Every masking primop takes exactly two operands: the action
+-- closure and the @State#@ token.
+maskPrimopArity :: MaskPrimop -> Int
+maskPrimopArity _ = 2
+
+-- | The masking state a primop establishes on entry.
+maskPrimopState :: MaskPrimop -> MaskState
+maskPrimopState MaskAsync = Masked
+maskPrimopState UnmaskAsync = Unmasked
+
+-- | Fail-closed arity check for a masking primop spelling: unknown
+-- names and any arity but two refuse.
+validateMaskPrimop :: String -> Int -> Either String ()
+validateMaskPrimop name nargs = case maskPrimopByName name of
+  Nothing -> Left ("MstgToLlvm: unknown mask primop: " ++ name)
+  Just primop
+    | nargs == maskPrimopArity primop -> Right ()
+    | otherwise -> Left ("MstgToLlvm: " ++ name ++ " needs "
+        ++ show (maskPrimopArity primop) ++ " arg, got " ++ show nargs)
+
 -- | Fold one primop name into the masking state (total: unknown
 -- primops leave the state unchanged, See Note [Async Masking]).
 maskStep :: MaskState -> String -> MaskState
-maskStep _ "maskAsyncExceptions#" = Masked
-maskStep _ "unmaskAsyncExceptions#" = Unmasked
-maskStep s _ = s
+maskStep s name = maybe s maskPrimopState (maskPrimopByName name)
 
 -- | Check a primop trace for balanced masking regions: 'Nothing' when
 -- every @unmask@ closes an open @mask@ region and no region is left
@@ -559,8 +607,8 @@ auditMaskBalance prims = case foldl' step (0 :: Int, Nothing) prims of
     step :: (Int, Maybe String) -> String -> (Int, Maybe String)
     step (!depth, Just err) _ = (depth, Just err)
     step (!depth, Nothing) p
-      | p == "maskAsyncExceptions#" = (depth + 1, Nothing)
-      | p == "unmaskAsyncExceptions#" =
+      | maskPrimopByName p == Just MaskAsync = (depth + 1, Nothing)
+      | maskPrimopByName p == Just UnmaskAsync =
           if depth == 0
             then (depth, Just
               "MstgToLlvm: unmaskAsyncExceptions# without an open mask region")
@@ -572,6 +620,38 @@ auditMaskBalance prims = case foldl' step (0 :: Int, Nothing) prims of
 asyncDeliverable :: MaskState -> CallClass -> Bool
 asyncDeliverable Unmasked cc = isInterruptible cc
 asyncDeliverable Masked _ = False
+
+-- Note [W276 Explicit Mask Frames]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The bitcode lowering runs the masked action inline (no async
+-- delivery source exists on that lane yet, See Note [Async
+-- Masking]), so the masking state is otherwise unobservable in the
+-- emitted IR. This section makes the frame transition explicit:
+-- entering a @maskAsyncExceptions#@ region stores @1@, and leaving
+-- it via @unmaskAsyncExceptions#@ stores @0@, into the explicit-stack
+-- cell named by 'maskDepthGlobalName' (an @i64@ word on the
+-- explicit Haskell stack, never a Java/native local: INV-STACK-003).
+-- 'lowerMaskFrameMarker' is the single fail-closed emitter for that
+-- store; unknown spellings refuse instead of silently leaving the
+-- frame state stale, and 'auditMaskBalance' above remains the pure
+-- balance discipline over the same spellings.
+
+-- | Name of the explicit mask-depth cell (one @i64@ word).
+maskDepthGlobalName :: String
+maskDepthGlobalName = "mstg.maskDepth"
+
+-- | Lower one masking primop as an explicit frame marker: a plain
+-- @i64@ store of @1@ (@mask@) or @0@ (@unmask@) through the depth
+-- cell pointer. Unknown spellings refuse.
+lowerMaskFrameMarker :: String -> LlvmValue -> Either String LlvmInst
+lowerMaskFrameMarker name cell = case maskPrimopByName name of
+  Just primop ->
+    let depth = case maskPrimopState primop of
+          Masked -> 1
+          Unmasked -> 0
+    in Right (IStore
+      (ValConst (ConstInt (TyInt 64) depth)) cell (Just 8) False)
+  Nothing -> Left ("MstgToLlvm: unknown mask primop: " ++ name)
 
 -- Note [Tail-Call Markers]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1619,6 +1699,136 @@ lowerMutVarWrite :: LlvmType -> LlvmValue -> LlvmValue -> Either String LlvmInst
 lowerMutVarWrite ty cell val = case validateCellType ty of
   Left e -> Left e
   Right () -> Right (IStore val cell Nothing False)
+
+-- Note [W276 MVar Wait and Wake Hooks]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'MstgToLlvmBitcode' lowers @MVar#@ cells inline over a 24-byte
+-- lock/flag/value cell (see Note [MVar Cells] there): blocking
+-- @takeMVar#@\/@readMVar#@ spin on the full flag releasing the cell
+-- lock and yielding, and @putMVar#@ blocks on a full cell before
+-- filling it (waking takers). This section pins that wait\/wake
+-- policy in one auditable place, like the @MutVar#@ table above:
+-- 'mVarPrimopByName' classifies only the eight GHC spellings,
+-- 'validateMVarPrimop' fails closed on any other name or arity,
+-- 'mVarHook' names the RTS hook kind a primop needs ('MVarWaitHook'
+-- for the blocking consumers, 'MVarWakeHook' for the producers
+-- that wake them, 'MVarNoHook' for allocation\/comparison), and
+-- 'lowerMVarHook' emits the pinned @CCC@ hook call. Payloads wider
+-- than the single 8-byte slot refuse at 'validateMVarPayload',
+-- mirroring the emitter's width check instead of truncating.
+
+-- | One @MVar#@ primop shape.
+data MVarPrimop
+  = MvrNew
+  | MvrNewEmpty
+  | MvrTake
+  | MvrPut
+  | MvrRead
+  | MvrTryTake
+  | MvrTryPut
+  | MvrSame
+  deriving (Eq, Ord, Enum, Bounded, Show)
+
+mvarTable :: [(String, MVarPrimop)]
+mvarTable =
+  [ ("newMVar#", MvrNew)
+  , ("newEmptyMVar#", MvrNewEmpty)
+  , ("takeMVar#", MvrTake)
+  , ("putMVar#", MvrPut)
+  , ("readMVar#", MvrRead)
+  , ("tryTakeMVar#", MvrTryTake)
+  , ("tryPutMVar#", MvrTryPut)
+  , ("sameMVar#", MvrSame)
+  ]
+
+-- | Classify an @MVar#@ primop spelling; 'Nothing' for any other.
+mVarPrimopByName :: String -> Maybe MVarPrimop
+mVarPrimopByName = (`lookup` mvarTable)
+
+-- | Primop argument count including any trailing @State#@ token
+-- (@sameMVar#@ takes no state token).
+mVarPrimopArity :: MVarPrimop -> Int
+mVarPrimopArity MvrNew = 1
+mVarPrimopArity MvrNewEmpty = 1
+mVarPrimopArity MvrTake = 2
+mVarPrimopArity MvrPut = 3
+mVarPrimopArity MvrRead = 2
+mVarPrimopArity MvrTryTake = 2
+mVarPrimopArity MvrTryPut = 3
+mVarPrimopArity MvrSame = 2
+
+-- | Fail-closed arity check for an @MVar#@ primop spelling: unknown
+-- names and any arity but the pinned one refuse.
+validateMVarPrimop :: String -> Int -> Either String ()
+validateMVarPrimop name nargs = case mVarPrimopByName name of
+  Nothing -> Left ("MstgToLlvm: unknown MVar primop: " ++ name)
+  Just primop
+    | nargs == mVarPrimopArity primop -> Right ()
+    | otherwise -> Left ("MstgToLlvm: " ++ name ++ " needs "
+        ++ show (mVarPrimopArity primop) ++ " arg, got " ++ show nargs)
+
+-- | An @MVar#@ payload must fit the single 8-byte value slot: a
+-- scalar integer of at most 64 bits, a pointer, or a float\/double.
+-- Aggregate, function, label and metadata payloads refuse.
+validateMVarPayload :: LlvmType -> Either String ()
+validateMVarPayload ty = case ty of
+  TyInt w
+    | w > 0 && w <= 64 -> Right ()
+  TyPtr -> Right ()
+  TyFloat -> Right ()
+  TyDouble -> Right ()
+  _ -> Left ("MstgToLlvm: MVar payload wider than one word: " ++ show ty)
+
+-- | The RTS hook kind an @MVar#@ primop needs (see Note [W276 MVar
+-- Wait and Wake Hooks]).
+data MVarHook = MVarWaitHook | MVarWakeHook | MVarNoHook
+  deriving (Eq, Ord, Enum, Bounded, Show)
+
+-- | Blocking consumers wait for a producer; producers (@putMVar#@,
+-- and @tryPutMVar#@ when it succeeds) wake a waiting consumer;
+-- allocation, the non-blocking @tryTakeMVar#@ attempt and the
+-- pointer comparison need no hook call.
+mVarHook :: MVarPrimop -> MVarHook
+mVarHook MvrTake = MVarWaitHook
+mVarHook MvrRead = MVarWaitHook
+mVarHook MvrPut = MVarWakeHook
+mVarHook MvrTryPut = MVarWakeHook
+mVarHook _ = MVarNoHook
+
+-- | RTS hook label for a primop: the wait\/wake labels are the
+-- shared hooks; the remaining primops name their own (hookless)
+-- lane so traces stay readable.
+mVarHookLabel :: MVarPrimop -> String
+mVarHookLabel primop = case mVarHook primop of
+  MVarWaitHook -> "mstg.mvar.wait"
+  MVarWakeHook -> "mstg.mvar.wake"
+  MVarNoHook -> case primop of
+    MvrNew -> "mstg.mvar.new"
+    MvrNewEmpty -> "mstg.mvar.newEmpty"
+    MvrTryTake -> "mstg.mvar.tryTake"
+    MvrSame -> "mstg.mvar.same"
+    _ -> "mstg.mvar.none"
+
+-- | Whether the primop can block: @takeMVar#@\/@readMVar#@ on an
+-- empty cell and @putMVar#@ on a full cell block; every other
+-- @MVar#@ primop is a single non-blocking attempt.
+mVarIsBlocking :: MVarPrimop -> Bool
+mVarIsBlocking MvrTake = True
+mVarIsBlocking MvrRead = True
+mVarIsBlocking MvrPut = True
+mVarIsBlocking _ = False
+
+-- | Lower the wait\/wake RTS hook for one primop as a plain @CCC@
+-- call @void @label(ptr %cell)@. Primops with no hook, and unknown
+-- spellings, refuse instead of emitting a spurious call.
+lowerMVarHook :: String -> LlvmValue -> Either String LlvmInst
+lowerMVarHook name cell = case mVarPrimopByName name of
+  Just primop -> case mVarHook primop of
+    MVarNoHook -> Left ("MstgToLlvm: " ++ name ++ " has no MVar hook")
+    _ -> Right (ICall TailNone CCC
+      (TyFun TyVoid [TyPtr] False)
+      (ValGlobal (mVarHookLabel primop)) [cell] [])
+  Nothing -> Left ("MstgToLlvm: unknown MVar primop: " ++ name)
 
 -- Note [W275 Boxed Array and Explicit Handler Frames]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

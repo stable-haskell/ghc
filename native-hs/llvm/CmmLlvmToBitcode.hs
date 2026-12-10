@@ -43,6 +43,13 @@ module CmmLlvmToBitcode
   , classifyForeignTarget
   , scanForeignCalls
   , requireWellFormedTriple
+  , CmmSyncHook (..)
+  , classifyCmmSyncHook
+  , cmmSyncHookLabel
+  , cmmSyncHookBlocks
+  , requireCmmSyncHook
+  , syncHookOfLabel
+  , scanSyncHooks
   ) where
 
 import LlvmBitcodeAst
@@ -87,6 +94,7 @@ import qualified GHC.Cmm.Expr as CE
 import qualified GHC.Cmm.Dataflow.Block as DB
 import qualified GHC.Cmm.Node as CN
 import qualified GHC.Types.ForeignCall as FC
+import qualified GHC.Builtin.PrimOps as PrimOp
 import qualified GHC.Cmm.CLabel as CL
 import GHC.Cmm.CLabel (CLabel, externallyVisibleCLabel)
 #if __GLASGOW_HASKELL__ >= 910
@@ -817,8 +825,11 @@ data ForeignCallKind = StaticSafeForeign | StaticUnsafeForeign
 classifyForeignTarget :: Bool -> CN.ForeignTarget -> Either String ForeignCallKind
 classifyForeignTarget _ (CN.PrimTarget _op) =
   -- Callish primops (incl. the suspend/resume bracket 'genLlvmProc'
-  -- emits around safe calls) are lowered to named calls there; they
-  -- are not foreign prim imports. The prim-import shape is the
+  -- emits around safe calls) are lowered to named calls there;
+  -- the mask/@MVar#@ sync primops reach this lane as RTS-label
+  -- calls instead (See Note [W276 Cmm Mask and MVar Sync Hooks]).
+  -- They are
+  -- not foreign prim imports. The prim-import shape is the
   -- 'CN.CmmCall' to a foreign label refused in 'scanForeignCalls'.
   Right StaticUnsafeForeign
 classifyForeignTarget isSafe (CN.ForeignTarget expr (CN.ForeignConvention conv _ _ _)) =
@@ -872,6 +883,120 @@ primCallLabels group = concatMap checkDecl group
         && not (CL.isIdLabel lbl) && not (CL.isLibcFun lbl) = [lbl]
       | otherwise = []
     checkNode _ = []
+
+-- Note [W276 Cmm Mask and MVar Sync Hooks]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- At the Cmm seam the masking and @MVar#@ primops have already
+-- been lowered by STG-to-Cmm to calls of their RTS entry points
+-- (@stg_maskAsyncExceptionszh@, @stg_takeMVarzh@ and kin, reached
+-- as 'CL.mkRtsPrimOpLabel' labels), not as MSTG primop spellings:
+-- 'genLlvmProc' lowers those named calls through, so this lane
+-- must classify the @PrimOp@ (equivalently, its RTS label), never
+-- the spelling. The table here is the Cmm mirror of See Note
+-- [W276 MVar Wait and Wake Hooks] in 'MstgToLlvm' and See Note
+-- [W276 Explicit Mask Frames] there: 'classifyCmmSyncHook' maps
+-- only the eight GHC primops below ('Nothing' for every other
+-- primop, never a silent default), 'syncHookOfLabel' is the same
+-- table keyed by RTS label for the group scan, and
+-- 'scanSyncHooks' collects the hook labels those primops lower
+-- to, in traversal order, from the label-call nodes of a raw
+-- group (the same walk 'scanForeignCalls' performs). Blocking
+-- waits (@takeMVar#\/@readMVar#@ on an empty cell) and blocking
+-- wakes (@putMVar#@ on a full cell) are the only hooks that can
+-- suspend the thread: 'cmmSyncHookBlocks' pins exactly that set,
+-- and 'requireCmmSyncHook' fails closed on any primop outside
+-- the table.
+
+-- | One Cmm synchronization primop shape (mask frame or @MVar#@
+-- wait\/wake lane).
+data CmmSyncHook
+  = CmmSyncMask
+  | CmmSyncUnmask
+  | CmmSyncMVarWait
+  | CmmSyncMVarWake
+  | CmmSyncMVarTry
+  | CmmSyncMVarNew
+  deriving (Eq, Show)
+
+-- | Classify one Cmm primop; 'Nothing' for any primop outside the
+-- mask\/@MVar#@ table.
+classifyCmmSyncHook :: PrimOp.PrimOp -> Maybe CmmSyncHook
+classifyCmmSyncHook PrimOp.MaskAsyncExceptionsOp = Just CmmSyncMask
+classifyCmmSyncHook PrimOp.UnmaskAsyncExceptionsOp = Just CmmSyncUnmask
+classifyCmmSyncHook PrimOp.TakeMVarOp = Just CmmSyncMVarWait
+classifyCmmSyncHook PrimOp.ReadMVarOp = Just CmmSyncMVarWait
+classifyCmmSyncHook PrimOp.PutMVarOp = Just CmmSyncMVarWake
+classifyCmmSyncHook PrimOp.TryPutMVarOp = Just CmmSyncMVarWake
+classifyCmmSyncHook PrimOp.TryTakeMVarOp = Just CmmSyncMVarTry
+classifyCmmSyncHook PrimOp.NewMVarOp = Just CmmSyncMVarNew
+classifyCmmSyncHook _ = Nothing
+
+-- | RTS hook label for one classified sync primop: the explicit
+-- mask frames of See Note [W276 Explicit Mask Frames] and the
+-- shared wait\/wake hooks of See Note [W276 MVar Wait and Wake
+-- Hooks].
+cmmSyncHookLabel :: CmmSyncHook -> String
+cmmSyncHookLabel CmmSyncMask = "mstg.mask.frame"
+cmmSyncHookLabel CmmSyncUnmask = "mstg.unmask.frame"
+cmmSyncHookLabel CmmSyncMVarWait = "mstg.mvar.wait"
+cmmSyncHookLabel CmmSyncMVarWake = "mstg.mvar.wake"
+cmmSyncHookLabel CmmSyncMVarTry = "mstg.mvar.tryTake"
+cmmSyncHookLabel CmmSyncMVarNew = "mstg.mvar.new"
+
+-- | Whether the hook can block the thread: a wait on an empty cell
+-- and a @putMVar#@ wake on a full cell suspend; the mask frames,
+-- the @tryTakeMVar#@ attempt and allocation never do.
+cmmSyncHookBlocks :: CmmSyncHook -> Bool
+cmmSyncHookBlocks CmmSyncMVarWait = True
+cmmSyncHookBlocks CmmSyncMVarWake = True
+cmmSyncHookBlocks _ = False
+
+-- | Fail-closed classification naming the caller: any primop
+-- outside the mask\/@MVar#@ table refuses with the site name and
+-- the primop, instead of passing silently as an ordinary call.
+requireCmmSyncHook :: String -> PrimOp.PrimOp -> Either String CmmSyncHook
+requireCmmSyncHook site op = case classifyCmmSyncHook op of
+  Just hook -> Right hook
+  Nothing -> Left ("CmmLlvmToBitcode: " ++ site
+    ++ ": primop outside the mask/MVar sync table")
+
+-- | Classify an RTS primop label: 'Just' for exactly the
+-- mask\/@MVar#@ entry points ('CL.mkRtsPrimOpLabel' of the eight
+-- table primops), 'Nothing' for every other label.
+syncHookOfLabel :: CLabel -> Maybe CmmSyncHook
+syncHookOfLabel lbl = lookup lbl syncLabelTable
+  where
+    syncLabelTable =
+      [ (CL.mkRtsPrimOpLabel PrimOp.MaskAsyncExceptionsOp, CmmSyncMask)
+      , (CL.mkRtsPrimOpLabel PrimOp.UnmaskAsyncExceptionsOp, CmmSyncUnmask)
+      , (CL.mkRtsPrimOpLabel PrimOp.TakeMVarOp, CmmSyncMVarWait)
+      , (CL.mkRtsPrimOpLabel PrimOp.ReadMVarOp, CmmSyncMVarWait)
+      , (CL.mkRtsPrimOpLabel PrimOp.PutMVarOp, CmmSyncMVarWake)
+      , (CL.mkRtsPrimOpLabel PrimOp.TryPutMVarOp, CmmSyncMVarWake)
+      , (CL.mkRtsPrimOpLabel PrimOp.TryTakeMVarOp, CmmSyncMVarTry)
+      , (CL.mkRtsPrimOpLabel PrimOp.NewMVarOp, CmmSyncMVarNew)
+      ]
+
+-- | RTS hook labels of every mask\/@MVar#@ primop call node in a
+-- raw group, in traversal order (the 'DB.BlockCC' walk
+-- 'scanForeignCalls' uses): plain 'CN.CmmCall' nodes and foreign
+-- call nodes whose target is the primop's RTS label. Other
+-- targets and ordinary calls contribute nothing.
+scanSyncHooks :: C.RawCmmGroup -> [String]
+scanSyncHooks group = concatMap checkDecl group
+  where
+    checkDecl (C.CmmProc _ _ _ g) = concatMap checkBlock (C.toBlockList g)
+    checkDecl (C.CmmData _ _) = []
+    checkBlock (DB.BlockCC n rest close) =
+      checkNode n ++ concatMap checkNode (DB.blockToList rest) ++ checkNode close
+    checkNode (CN.CmmCall {CN.cml_target = CE.CmmLit (CE.CmmLabel lbl)}) =
+      hookOf lbl
+    checkNode (CN.CmmForeignCall {CN.tgt = CN.ForeignTarget
+      (CE.CmmLit (CE.CmmLabel lbl)) _}) = hookOf lbl
+    checkNode (CN.CmmUnsafeForeignCall (CN.ForeignTarget
+      (CE.CmmLit (CE.CmmLabel lbl)) _) _ _) = hookOf lbl
+    checkNode _ = []
+    hookOf = maybe [] (pure . cmmSyncHookLabel) . syncHookOfLabel
 
 -- | A resolved LLVM target triple stays pinned only when it is
 -- structurally a triple: at least three non-empty, whitespace-free
