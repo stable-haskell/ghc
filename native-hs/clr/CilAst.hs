@@ -16,8 +16,7 @@
 -- * No exception-handling clauses (@.try@/@catch@/@fault@/@filter@,
 --   @leave@/@endfilter@/@rethrow@). Handler state lives on the
 --   explicit Haskell @Fiber@ stack, never in CIL SEH.
--- * No checked @conv.ovf.*@ conversions and no @unaligned.@,
---   @readonly.@ or @constrained.@ prefixes; only @volatile.@ and
+-- * No @unaligned.@, @readonly.@ or @constrained.@ prefixes; only @volatile.@ and
 --   @tail.@ are modelled (as wrappers, so branch resolution sees a
 --   single instruction).
 -- * No @calli@/@jmp@/@cpobj@/@ldobj@/@stobj@/@initobj@/@initblk@/
@@ -417,6 +416,12 @@ data CilInstr
   | ILdftn CallSite
   | IRet
   | IAdd | ISub | IMul | IDiv | IDivUn | IRem | IRemUn
+  -- | Checked-overflow arithmetic (@add.ovf@ etc., ECMA-335 III):
+  -- the @.un@ forms interpret operands as unsigned 64-bit. There
+  -- is no @neg.ovf@ opcode; checked negation is @0 - x@ via
+  -- 'ISubOvf'/'ISubOvfUn' (see Note [Checked Int64/Word64 Primops]
+  -- in 'JstgToCil').
+  | IAddOvf | ISubOvf | IMulOvf | IAddOvfUn | ISubOvfUn | IMulOvfUn
   | IAnd | IOr | IXor | IShl | IShr | IShrUn
   | INeg | INot
   | ICeq | ICgt | ICgtUn | IClt | ICltUn
@@ -449,11 +454,16 @@ data ElemKind
   | ElemI8 | ElemR4 | ElemR8 | ElemRef | ElemI
   deriving (Eq, Ord, Show)
 
--- | Numeric conversions (ECMA-335 III @conv.*@). Checked @conv.ovf.*@
--- forms are deliberately omitted (Day-1 kernels use unchecked ops).
+-- | Numeric conversions (ECMA-335 III @conv.*@). The @ConvOvf*@
+-- forms are the checked @conv.ovf.*@ family: plain forms take a
+-- signed\/float source, @*Un@ forms an unsigned source (the
+-- @conv.ovf.*.un@ opcodes). Only the 32\/64-bit checked forms the
+-- Int64\/Word64 primop lowering emits are modelled.
 data ConvKind
   = ConvI1 | ConvU1 | ConvI2 | ConvU2 | ConvI4 | ConvU4
   | ConvI8 | ConvU8 | ConvR4 | ConvR8 | ConvRUn
+  | ConvOvfI4 | ConvOvfU4 | ConvOvfI8 | ConvOvfU8
+  | ConvOvfI4Un | ConvOvfU4Un | ConvOvfI8Un | ConvOvfU8Un
   deriving (Eq, Ord, Show)
 
 -- ------------------------------------------------------------ Tier8 B3

@@ -927,6 +927,12 @@ checkInstr policy localSet memberIdx m instr =
     IAdd -> Right ()
     ISub -> Right ()
     IMul -> Right ()
+    IAddOvf -> Right ()
+    ISubOvf -> Right ()
+    IMulOvf -> Right ()
+    IAddOvfUn -> Right ()
+    ISubOvfUn -> Right ()
+    IMulOvfUn -> Right ()
     IDiv -> Right ()
     IDivUn -> Right ()
     IRem -> Right ()
@@ -1461,6 +1467,12 @@ instrSize longs idx instr = case instr of
   IAdd -> 1
   ISub -> 1
   IMul -> 1
+  IAddOvf -> 1
+  ISubOvf -> 1
+  IMulOvf -> 1
+  IAddOvfUn -> 1
+  ISubOvfUn -> 1
+  IMulOvfUn -> 1
   IDiv -> 1
   IDivUn -> 1
   IRem -> 1
@@ -1594,6 +1606,12 @@ encodeInstr lk real defs offsets sizes longs leaves idx instr = case instr of
   IAdd -> Right [0x58]
   ISub -> Right [0x59]
   IMul -> Right [0x5A]
+  IAddOvf -> Right [0xD6]
+  IAddOvfUn -> Right [0xD7]
+  IMulOvf -> Right [0xD8]
+  IMulOvfUn -> Right [0xD9]
+  ISubOvf -> Right [0xDA]
+  ISubOvfUn -> Right [0xDB]
   IDiv -> Right [0x5B]
   IDivUn -> Right [0x5C]
   IRem -> Right [0x5D]
@@ -1717,6 +1735,14 @@ encConv c = case c of
   ConvU2 -> 0xD1
   ConvU1 -> 0xD2
   ConvRUn -> 0x76
+  ConvOvfI4 -> 0xB7
+  ConvOvfU4 -> 0xB8
+  ConvOvfI8 -> 0xB9
+  ConvOvfU8 -> 0xBA
+  ConvOvfI4Un -> 0x84
+  ConvOvfU4Un -> 0x88
+  ConvOvfI8Un -> 0x85
+  ConvOvfU8Un -> 0x89
 
 -- | Single-byte @ldelem.*@ opcode (ECMA-335 III).
 encLdElem :: ElemKind -> Word8
@@ -1783,6 +1809,12 @@ stackEffect instr = case instr of
   IAdd -> (2, 1, False)
   ISub -> (2, 1, False)
   IMul -> (2, 1, False)
+  IAddOvf -> (2, 1, False)
+  ISubOvf -> (2, 1, False)
+  IMulOvf -> (2, 1, False)
+  IAddOvfUn -> (2, 1, False)
+  ISubOvfUn -> (2, 1, False)
+  IMulOvfUn -> (2, 1, False)
   IDiv -> (2, 1, False)
   IDivUn -> (2, 1, False)
   IRem -> (2, 1, False)

@@ -1465,6 +1465,9 @@ data Op
   | ONewObj Word32
   | ORet
   | OAdd | OSub | OMul | ODiv | ODivUn | ORem | ORemUn
+  | OAddOvf | OSubOvf | OMulOvf | OAddOvfUn | OSubOvfUn | OMulOvfUn
+  | OConvOvfI4 | OConvOvfU4 | OConvOvfI8 | OConvOvfU8
+  | OConvOvfI4Un | OConvOvfU4Un | OConvOvfI8Un | OConvOvfU8Un
   | OAnd | OOr | OXor | OShl | OShr | OShrUn | ONeg | ONot
   | OCeq | OCgt | OCgtUn | OClt | OCltUn
   | OConvI | OConvI1 | OConvI2 | OConvI4 | OConvU1 | OConvU2 | OConvU4 | OConvR
@@ -1763,6 +1766,20 @@ decodeOne code size off = do
         Right (OUnboxAny t, 5)
       0xD1 -> Right (OConvU2, 1)
       0xD2 -> Right (OConvU1, 1)
+      0xD6 -> Right (OAddOvf, 1)
+      0xD7 -> Right (OAddOvfUn, 1)
+      0xD8 -> Right (OMulOvf, 1)
+      0xD9 -> Right (OMulOvfUn, 1)
+      0xDA -> Right (OSubOvf, 1)
+      0xDB -> Right (OSubOvfUn, 1)
+      0xB7 -> Right (OConvOvfI4, 1)
+      0xB8 -> Right (OConvOvfU4, 1)
+      0xB9 -> Right (OConvOvfI8, 1)
+      0xBA -> Right (OConvOvfU8, 1)
+      0x84 -> Right (OConvOvfI4Un, 1)
+      0x88 -> Right (OConvOvfU4Un, 1)
+      0x85 -> Right (OConvOvfI8Un, 1)
+      0x89 -> Right (OConvOvfU8Un, 1)
       _ -> Left ("CilSimOracle: unsupported opcode 0x" ++ showHex32 (fromIntegral ob)
         ++ " at offset " ++ show off)
     -- | @switch@: u32 count followed by count i32 deltas; targets are
@@ -2183,6 +2200,20 @@ stepOne env ds store heap fr rest fuel = do
     OAdd -> wrapArith advance (frPc fr) (frStack fr) (+) (+) "add"
     OSub -> wrapArith advance (frPc fr) (frStack fr) (-) (-) "sub"
     OMul -> mulWrap advance (frPc fr) (frStack fr)
+    OAddOvf -> checkedArith advance (frPc fr) (frStack fr) True (+) "add.ovf"
+    OSubOvf -> checkedArith advance (frPc fr) (frStack fr) True (-) "sub.ovf"
+    OMulOvf -> checkedArith advance (frPc fr) (frStack fr) True (*) "mul.ovf"
+    OAddOvfUn -> checkedArith advance (frPc fr) (frStack fr) False (+) "add.ovf.un"
+    OSubOvfUn -> checkedArith advance (frPc fr) (frStack fr) False (-) "sub.ovf.un"
+    OMulOvfUn -> checkedArith advance (frPc fr) (frStack fr) False (*) "mul.ovf.un"
+    OConvOvfI4 -> checkedConvD advance (frPc fr) (frStack fr) 32 True False "conv.ovf.i4"
+    OConvOvfU4 -> checkedConvD advance (frPc fr) (frStack fr) 32 False False "conv.ovf.u4"
+    OConvOvfI8 -> checkedConvD advance (frPc fr) (frStack fr) 64 True False "conv.ovf.i8"
+    OConvOvfU8 -> checkedConvD advance (frPc fr) (frStack fr) 64 False False "conv.ovf.u8"
+    OConvOvfI4Un -> checkedConvD advance (frPc fr) (frStack fr) 32 True True "conv.ovf.i4.un"
+    OConvOvfU4Un -> checkedConvD advance (frPc fr) (frStack fr) 32 False True "conv.ovf.u4.un"
+    OConvOvfI8Un -> checkedConvD advance (frPc fr) (frStack fr) 64 True True "conv.ovf.i8.un"
+    OConvOvfU8Un -> checkedConvD advance (frPc fr) (frStack fr) 64 False True "conv.ovf.u8.un"
     ODiv -> guardedDivD advance (frPc fr) (frStack fr) quot (/) "div"
     ODivUn -> divUn advance (frPc fr) (frStack fr) quot "div.un"
     ORem -> guardedDiv advance (frPc fr) (frStack fr) rem "rem"
@@ -2548,6 +2579,49 @@ mulWrap advance pc stack = do
     (VDouble x, VDouble y) -> advance (VDouble (x * y) : s3)
     _ -> Left ("CilSimOracle: mul needs two integers or two doubles, found "
       ++ show a ++ " and " ++ show b ++ " (offset " ++ show pc ++ ")")
+
+-- | Checked-overflow binary arithmetic (ECMA-335 III @*.ovf@):
+-- exact 'Integer' result range-checked against the signed or
+-- unsigned 64-bit lane; out-of-range refuses with an overflow
+-- 'Left' (the simulator analog of @OverflowException@), never a
+-- wrap. Unsigned operands read through 'toU64';
+-- the result rides the signed carrier via 'fromU64'.
+checkedArith :: ([OracleValue] -> Either String OracleValue) -> Int
+  -> [OracleValue] -> Bool -> (Integer -> Integer -> Integer) -> String
+  -> Either String OracleValue
+checkedArith advance pc stack signed f what = do
+  (b, s2) <- popInt stack pc what
+  (a, s3) <- popInt s2 pc what
+  let (x, y) = if signed then (a, b) else (toU64 a, toU64 b)
+      r = f x y
+      (lo, hi) = if signed
+        then (-9223372036854775808, 9223372036854775807)
+        else (0, 18446744073709551615)
+  if r < lo || r > hi
+    then Left ("CilSimOracle: overflow at " ++ what ++ " (offset " ++ show pc ++ ")")
+    else advance (VInt (if signed then r else fromU64 r) : s3)
+
+-- | Checked narrowing\/widening conversion (@conv.ovf.*@): the
+-- source reads signed (or unsigned via 'toU64' for @.un@ forms;
+-- doubles truncate toward zero first), then must land in the
+-- target lane range or the step refuses with overflow. Unsigned
+-- results ride the signed carrier via 'fromU64' at 64 bits.
+checkedConvD :: ([OracleValue] -> Either String OracleValue) -> Int
+  -> [OracleValue] -> Int -> Bool -> Bool -> String
+  -> Either String OracleValue
+checkedConvD advance pc stack bits tgtSigned srcUn what = do
+  (v, stack2) <- pop1 stack pc what
+  src <- case v of
+    VInt a -> Right (if srcUn then toU64 a else a)
+    VDouble d -> Right (truncate d)
+    _ -> Left ("CilSimOracle: " ++ what ++ " needs a number, found "
+      ++ show v ++ " (offset " ++ show pc ++ ")")
+  let (lo, hi) = if tgtSigned
+        then (-(2 ^ (bits - 1)), 2 ^ (bits - 1) - 1)
+        else (0, 2 ^ bits - 1)
+  if src < lo || src > hi
+    then Left ("CilSimOracle: overflow at " ++ what ++ " (offset " ++ show pc ++ ")")
+    else advance (VInt (if not tgtSigned && bits == 64 then fromU64 src else src) : stack2)
 
 -- | Division\/remainder dispatching on operand type with a
 -- divide-by-zero report in both domains.

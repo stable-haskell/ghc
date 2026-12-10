@@ -2338,7 +2338,13 @@ numberLit typ val = do
 -- @.un@ CIL operators with 64-bit wraparound order).
 data PrimShape
   = PArith CilInstr
+  -- | Checked-overflow binary arithmetic (@add.ovf@ family); the
+  -- instruction is the checked form itself.
+  | PArithOvf CilInstr
   | PNeg
+  -- | Checked negation as @0 - x@ through the named checked
+  -- subtraction (there is no @neg.ovf@ opcode).
+  | PNegOvf CilInstr
   | PNot
   | PMadd
   | PCmpEq
@@ -2368,25 +2374,45 @@ primTable = Map.fromList $
       -- @addInt64#@\/@mulInt64#@ aliases ride the same lanes.
       [ (["addInt64#", "plusInt64#", "plusInt64", "addInt64", "+#", "plusInt#", "addInt#",
           "plusWord#", "plusWord64#"], PArith IAdd)
-      , (["subInt64#", "minusInt64", "subInt64", "-#", "minusInt#", "subInt#",
+      , (["subInt64#", "minusInt64#", "minusInt64", "subInt64", "-#", "minusInt#", "subInt#",
           "minusWord#", "minusWord64#", "subWord64#"], PArith ISub)
       , (["mulInt64#", "timesInt64#", "timesInt64", "mulInt64", "*#", "timesInt#", "mulInt#",
-          "timesWord#", "timesWord64#"], PArith IMul)
+          "timesWord#", "timesWord64#", "mulWord64#"], PArith IMul)
       , (["quotInt64#", "divInt64", "quotInt64", "quotInt#", "divInt#", "quot#"], PArith IDiv)
       , (["remInt64#", "remInt64", "remInt#", "rem#"], PArith IRem)
       , (["quotWord#", "quotWord64#", "quotWord32#", "quotWord16#", "quotWord8#"], PDivU)
       , (["remWord#", "remWord64#", "remWord32#", "remWord16#", "remWord8#"], PRemU)
       , (["quotInt32#", "quotInt16#", "quotInt8#"], PArith IDiv)
       , (["remInt32#", "remInt16#", "remInt8#"], PArith IRem)
-      , (["negateInt64#", "negateInt64", "negateInt#"], PNeg)
-      , (["not#", "notI#", "not64#"], PNot)
-      , (["and#", "andI#", "and64#"], PArith IAnd)
-      , (["or#", "orI#", "or64#"], PArith IOr)
-      , (["xor#", "xorI#", "xor64#"], PArith IXor)
+      , (["negateInt64#", "negateInt64", "negateInt#", "negateWord64#"], PNeg)
+      , (["not#", "notI#", "not64#", "notInt64#", "notWord64#"], PNot)
+      , (["and#", "andI#", "and64#", "andInt64#", "andWord64#"], PArith IAnd)
+      , (["or#", "orI#", "or64#", "orInt64#", "orWord64#"], PArith IOr)
+      , (["xor#", "xorI#", "xor64#", "xorInt64#", "xorWord64#"], PArith IXor)
       , (["uncheckedShiftL#", "uncheckedIShiftL#", "uncheckedShiftL64#",
           "uncheckedIShiftL64#"], PArith IShl)
-      , (["uncheckedShiftRA#", "uncheckedIShiftRA#", "uncheckedIShiftRA64#"], PArith IShr)
-      , (["uncheckedShiftRL#", "uncheckedIShiftRL#", "uncheckedShiftRL64#"], PArith IShrUn)
+      , (["uncheckedShiftRA#", "uncheckedIShiftRA#", "uncheckedShiftRA64#",
+          "uncheckedIShiftRA#", "uncheckedIShiftRA64#"], PArith IShr)
+      , (["uncheckedShiftRL#", "uncheckedIShiftRL#", "uncheckedShiftRL64#",
+          "uncheckedIShiftRL#", "uncheckedIShiftRL64#"], PArith IShrUn)
+      -- Note [Checked Int64/Word64 Primops]
+      -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      -- The @checked*@ family is the CLR checked-arithmetic door
+      -- for the 64-bit lanes: signed forms emit @add.ovf@/@sub.ovf@/
+      -- @mul.ovf@, unsigned (@Word64@) forms the @.un@ opcodes, and
+      -- checked negation is @0 - x@ through the checked subtraction
+      -- (ECMA-335 has no @neg.ovf@). Overflow traps with
+      -- @OverflowException@ on a real host and refuses in
+      -- 'CilSimOracle'; the unchecked spellings above keep wrapping
+      -- semantics, so the two families never share an opcode.
+      , (["checkedAddInt64#", "checkedPlusInt64#"], PArithOvf IAddOvf)
+      , (["checkedSubInt64#", "checkedMinusInt64#"], PArithOvf ISubOvf)
+      , (["checkedMulInt64#", "checkedTimesInt64#"], PArithOvf IMulOvf)
+      , (["checkedNegateInt64#"], PNegOvf ISubOvf)
+      , (["checkedAddWord64#", "checkedPlusWord64#"], PArithOvf IAddOvfUn)
+      , (["checkedSubWord64#", "checkedMinusWord64#"], PArithOvf ISubOvfUn)
+      , (["checkedMulWord64#", "checkedTimesWord64#"], PArithOvf IMulOvfUn)
+      , (["checkedNegateWord64#"], PNegOvf ISubOvfUn)
       , (["eqInt64#", "eqInt64", "eqInt#", "==#",
           "eqWord#", "eqWord64#"], PCmpEq)
       , (["neInt64#", "neInt64", "neInt#", "/=#",
@@ -2551,6 +2577,14 @@ convTable = Map.fromList
   , ("castFloatToWord32#", (TInt32, [IConv ConvR4, ICall bitConverterF2I]))
   , ("castWord32ToFloat#", (TFloat64, [ICall bitConverterI2F, IConv ConvR8]))
   , ("castWord64ToDouble#", (TFloat64, [ICall bitConverterL2D]))
+  -- Checked-overflow conversions (See Note [Checked Int64/Word64
+  -- Primops]): narrowing from the 64-bit lane traps out of range;
+  -- the float-source forms use the @.un@ opcodes.
+  , ("int64ToInt32Checked#", (TInt32, [IConv ConvOvfI4]))
+  , ("intToInt32Checked#", (TInt32, [IConv ConvOvfI4]))
+  , ("word64ToWord32Checked#", (TInt32, [IConv ConvOvfU4]))
+  , ("double2Int64Checked#", (TInt64, [IConv ConvOvfI8Un]))
+  , ("double2Word64Checked#", (TInt64, [IConv ConvOvfU8Un]))
   ]
 
 -- | Scalar source lane for a conversion primop applied to a boxed
@@ -3084,6 +3118,11 @@ lowerPrimOp name args = case args of
           c <- coerceTo dom (ty, code)
           Right (dom, c ++ [INeg])
         _ -> Left ("primop arity mismatch: " ++ name)
+      PNegOvf instr -> case args of
+        [(ty, code)] -> do
+          c <- coerceTo dom (ty, code)
+          Right (dom, [ILdcI8 0] ++ c ++ [instr])
+        _ -> Left ("primop arity mismatch: " ++ name)
       PNot -> case args of
         [(ty, code)] -> do
           c <- coerceTo dom (ty, code)
@@ -3102,6 +3141,7 @@ lowerPrimOp name args = case args of
           c2 <- coerceTo dom (ty2, code2)
           case shape of
             PArith instr -> Right (dom, c1 ++ c2 ++ [instr])
+            PArithOvf instr -> Right (dom, c1 ++ c2 ++ [instr])
             PCmpEq -> Right (TInt64, c1 ++ c2 ++ [ICeq, IConv ConvI8])
             PCmpNe -> Right (TInt64, c1 ++ c2 ++ [ICeq, ILdcI4 0, ICeq, IConv ConvI8])
             PCmpLt -> Right (TInt64, c1 ++ c2 ++ [IClt, IConv ConvI8])
@@ -13277,6 +13317,12 @@ localUses IRet = []
 localUses IAdd = []
 localUses ISub = []
 localUses IMul = []
+localUses IAddOvf = []
+localUses ISubOvf = []
+localUses IMulOvf = []
+localUses IAddOvfUn = []
+localUses ISubOvfUn = []
+localUses IMulOvfUn = []
 localUses IDiv = []
 localUses IDivUn = []
 localUses IRem = []
@@ -14261,6 +14307,12 @@ ilInstrText lmap instr = case instr of
   IAdd -> Right "add"
   ISub -> Right "sub"
   IMul -> Right "mul"
+  IAddOvf -> Right "add.ovf"
+  ISubOvf -> Right "sub.ovf"
+  IMulOvf -> Right "mul.ovf"
+  IAddOvfUn -> Right "add.ovf.un"
+  ISubOvfUn -> Right "sub.ovf.un"
+  IMulOvfUn -> Right "mul.ovf.un"
   IDiv -> Right "div"
   IDivUn -> Right "div.un"
   IRem -> Right "rem"
@@ -14403,6 +14455,14 @@ ilConvText ConvU8 = "conv.u8"
 ilConvText ConvR4 = "conv.r4"
 ilConvText ConvR8 = "conv.r8"
 ilConvText ConvRUn = "conv.r.un"
+ilConvText ConvOvfI4 = "conv.ovf.i4"
+ilConvText ConvOvfU4 = "conv.ovf.u4"
+ilConvText ConvOvfI8 = "conv.ovf.i8"
+ilConvText ConvOvfU8 = "conv.ovf.u8"
+ilConvText ConvOvfI4Un = "conv.ovf.i4.un"
+ilConvText ConvOvfU4Un = "conv.ovf.u4.un"
+ilConvText ConvOvfI8Un = "conv.ovf.i8.un"
+ilConvText ConvOvfU8Un = "conv.ovf.u8.un"
 
 -- | Field reference: @type [asm]ns.T::name@.
 ilFieldRefText :: FieldRefSite -> Either String String
@@ -14619,6 +14679,12 @@ ilEffect instr = case instr of
   IAdd -> (2, 1, False)
   ISub -> (2, 1, False)
   IMul -> (2, 1, False)
+  IAddOvf -> (2, 1, False)
+  ISubOvf -> (2, 1, False)
+  IMulOvf -> (2, 1, False)
+  IAddOvfUn -> (2, 1, False)
+  ISubOvfUn -> (2, 1, False)
+  IMulOvfUn -> (2, 1, False)
   IDiv -> (2, 1, False)
   IDivUn -> (2, 1, False)
   IRem -> (2, 1, False)
