@@ -328,7 +328,15 @@ public final class AtomicallyFrame extends Code {
     }
     if (f.raised == null || !HsException.STM_RETRY.equals(f.raised.tag())) {
       StmTxn txn = f.currentTxn;
-      if (f.raised != null && txn != null && !txn.validate()) {
+      // w274-s3b (stm055): the nested-atomically raise is deterministic — it
+      // depends only on a live transaction existing, never on read values —
+      // so it can never be a spurious stale-read exception. Discarding it
+      // under an inconsistent read set re-enters the action, which re-raises
+      // it forever (or, once a read lands, commits a value the pinned
+      // stg_atomicallyzh raise forbids: exit 0 where 1 is owed). Propagate
+      // it like any consistent-read raise.
+      if (f.raised != null && txn != null && !txn.validate()
+          && f.raised.payload() != RtsExceptions.nestedAtomically()) {
         // Pinned rts/Exception.cmm retry_pop_stack at ATOMICALLY_FRAME: an
         // exception observed under an inconsistent read set may be spurious.
         // Discard it and re-run the transaction under a fresh log instead of
