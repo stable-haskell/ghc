@@ -12014,10 +12014,12 @@ optPapEta mod_ = do
       byCon = Map.fromList [(psCon shape, shape) | shape <- Map.elems shapes]
       nullary = papNullary tops0 shapes
       tops0 = collectTops withDecls
-      created = map (rewritePapItem shapes nullary byCon) (mstgItems withDecls)
+      specs = papSpecs withDecls tops0
+      created = map (rewritePapItem shapes nullary byCon specs) (mstgItems withDecls)
       applyBinds = map papApplyBind (Map.elems shapes)
       gapplyBinds = [papGApplyBind holder shape | (holder, shape) <- Map.toList nullary]
-      newBinds = applyBinds ++ gapplyBinds
+      specBinds = map (papSpecClone rhsMap) specs
+      newBinds = applyBinds ++ gapplyBinds ++ specBinds
       withApply = withDecls { mstgItems = created ++ [MBindGroup False newBinds | not (null newBinds)] }
   vetPapModule withApply tops0 shapes nullary byCon
   return withApply
@@ -12096,24 +12098,42 @@ papGApplyBind holder shape =
 -- of the shape's constructor, apply sites become direct calls of the
 -- shape's apply function. Total: anything unclassifiable is left
 -- untouched for the vet pass.
-rewritePapItem :: Map.Map String PapShape -> Map.Map MstgIdent PapShape -> Map.Map MstgIdent PapShape -> MstgItem -> MstgItem
-rewritePapItem shapes nullary byCon item = case item of
+rewritePapItem :: Map.Map String PapShape -> Map.Map MstgIdent PapShape -> Map.Map MstgIdent PapShape -> [PapSpec] -> MstgItem -> MstgItem
+rewritePapItem shapes nullary byCon specs item = case item of
   MStringItem _ _ -> item
   MBindGroup rec binds -> MBindGroup rec (map rewriteBind binds)
   where
-    rewriteBind (MstgBind binder rhs) = MstgBind binder (rewriteRhs Map.empty rhs)
+    specByG = Map.fromList [(psxG spec, spec) | spec <- specs]
+    emptyEnv = (Map.empty, Map.empty)
+    -- Binders bound along the path shadow Pap shapes and specs whose
+    -- closure identity or captures they name (See Note
+    -- [Higher-order capture specialization in WasmGC]).
+    shadowEnv env ids =
+      ( foldl (\m k -> Map.delete k m) (fst env) ids
+      , Map.filter (\spec -> psxG spec `notElem` ids && null [() | cap <- psxCaps spec, binderIdent cap `elem` ids]) (snd env)
+      )
+    rewriteBind (MstgBind binder rhs) = MstgBind binder (rewriteRhs emptyEnv rhs)
     rewriteRhs env rhs = case rhs of
       MClosure upd ccs free args body res dead ->
-        MClosure upd ccs free args (rewriteExpr (foldr (Map.delete . binderIdent) env args) body) res dead
+        MClosure upd ccs free args (rewriteExpr (shadowEnv env (map binderIdent args)) body) res dead
       MThunk sub -> MThunk (rewriteExpr env sub)
       MSingleEntry sub -> MSingleEntry (rewriteExpr env sub)
       _ -> rhs
     rewriteLet env (MstgBind binder rhs) =
       let rhsBody = rewriteRhs env rhs
-          envBody = case papBoundRhs byCon rhsBody of
-            Just shape -> Map.insert (binderIdent binder) shape (Map.delete (binderIdent binder) env)
-            Nothing -> Map.delete (binderIdent binder) env
-       in (MstgBind binder rhsBody, envBody)
+          shadowed = shadowEnv env [binderIdent binder]
+          papEnv1 = case papBoundRhs byCon rhsBody of
+            Just shape -> Map.insert (binderIdent binder) shape (fst shadowed)
+            Nothing -> fst shadowed
+          specEnv1 = case Map.lookup (binderIdent binder) specByG of
+            Just spec
+              | isSpecClosureRhs rhs -> Map.insert (binderIdent binder) spec (snd shadowed)
+            _ -> snd shadowed
+       in (MstgBind binder rhsBody, (papEnv1, specEnv1))
+    isSpecClosureRhs rhs = case rhs of
+      MClosure _ _ _ args _ _ _
+        | not (null args) -> True
+      _ -> False
     rewriteExpr env expr = case expr of
       MApp fun args -> rewriteCall MApp fun args (Left ()) env
       MDirectCall fun args reps -> rewriteCall (\f as -> MDirectCall f as reps) fun args (Right reps) env
@@ -12129,7 +12149,7 @@ rewritePapItem shapes nullary byCon item = case item of
       MTmcLoop _ _ _ _ _ _ -> expr
       MManagedSlice _ _ _ -> expr
       MSimdCountedLoop n binder cnt body ->
-        MSimdCountedLoop n binder cnt (rewriteExpr (Map.delete (binderIdent binder) env) body)
+        MSimdCountedLoop n binder cnt (rewriteExpr (shadowEnv env [binderIdent binder]) body)
       MMakeHaskellWeak _ _ _ -> expr
       MChargeBytes n body -> MChargeBytes n (rewriteExpr env body)
       MTick tag sub -> MTick tag (rewriteExpr env sub)
@@ -12137,16 +12157,16 @@ rewritePapItem shapes nullary byCon item = case item of
       MCase scrut binder altType alts ->
         MCase (rewriteExpr env scrut) binder altType (map rewriteAlt alts)
         where
-          envScrut = Map.delete (binderIdent binder) env
+          envScrut = shadowEnv env [binderIdent binder]
           rewriteAlt (MstgAlt con binders rhs) =
-            MstgAlt con binders (rewriteExpr (foldr (Map.delete . binderIdent) envScrut binders) rhs)
+            MstgAlt con binders (rewriteExpr (shadowEnv envScrut (map binderIdent binders)) rhs)
       MLet rec binds body -> case binds of
         [bind] ->
           let (bindBody, envBody) = rewriteLet env bind
            in MLet rec [bindBody] (rewriteExpr envBody body)
         _ ->
           let bindsBody = [MstgBind binder (rewriteRhs env rhs) | MstgBind binder rhs <- binds]
-              envBody = foldr (Map.delete . binderIdent . (\(MstgBind binder _) -> binder)) env binds
+              envBody = shadowEnv env [binderIdent bd | MstgBind bd _ <- binds]
            in MLet rec bindsBody (rewriteExpr envBody body)
       MLetNoEscape rec binds body -> case binds of
         [bind] ->
@@ -12154,19 +12174,35 @@ rewritePapItem shapes nullary byCon item = case item of
            in MLetNoEscape rec [bindBody] (rewriteExpr envBody body)
         _ ->
           let bindsBody = [MstgBind binder (rewriteRhs env rhs) | MstgBind binder rhs <- binds]
-              envBody = foldr (Map.delete . binderIdent . (\(MstgBind binder _) -> binder)) env binds
+              envBody = shadowEnv env [binderIdent bd | MstgBind bd _ <- binds]
            in MLetNoEscape rec bindsBody (rewriteExpr envBody body)
     -- | One call site: Pap-typed heads (same-function Pap bindings,
     -- then nullary-held global Paps) with exactly the missing count
     -- become direct apply calls; shaped global under-saturation
     -- becomes a heap allocation; everything else is untouched.
     rewriteCall rebuild fun args resReps env =
-      case papHeadShape env fun (length args) of
-        Just (Left shape) -> MDirectCall (psApply shape) (MVarArg fun : args) (papApplyReps resReps shape)
-        Just (Right (holder, shape)) -> MDirectCall (papGApplyIdent holder shape) args (papApplyReps resReps shape)
-        Nothing -> case papSiteLookup fun (length args) of
-          Just shape -> MAllocCon InitPlain (psCon shape) (MVarArg fun : psCapArgs shape)
-          Nothing -> rebuild fun args
+      case papSpecApp env fun args of
+        Just spec ->
+          let rest = [arg | (i, arg) <- zip ([0 ..] :: [Int]) args, i /= psxIdx spec]
+              reps1 = case resReps of
+                Right reps -> reps
+                Left _ -> maybe [] id (psxRes spec)
+          in MDirectCall (psxClone spec) (specCapArgs spec ++ rest) reps1
+        Nothing -> case papHeadShape (fst env) fun (length args) of
+          Just (Left shape) -> MDirectCall (psApply shape) (MVarArg fun : args) (papApplyReps resReps shape)
+          Just (Right (holder, shape)) -> MDirectCall (papGApplyIdent holder shape) args (papApplyReps resReps shape)
+          Nothing -> case papSiteLookup fun (length args) of
+            Just shape -> MAllocCon InitPlain (psCon shape) (MVarArg fun : psCapArgs shape)
+            Nothing -> rebuild fun args
+    specCapArgs spec = map (MVarArg . binderIdent) (psxCaps spec)
+    papSpecApp env fun args =
+      case [spec | (idx, MVarArg g) <- zip ([0 ..] :: [Int]) args
+                  , Just spec <- [Map.lookup g (snd env)]
+                  , psxFun spec == fun
+                  , psxIdx spec == idx
+                  , length args == psxArity spec] of
+        (spec : _) -> Just spec
+        [] -> Nothing
     -- | Same-function Pap bindings apply through the struct apply
     -- function ('Left'); nullary-held global Paps apply through a
     -- per-holder forcing apply function ('Right'), since a nullary
@@ -12412,6 +12448,427 @@ papFailedNullary tops shapes =
 globalPapKey :: MstgIdent -> Int -> String
 globalPapKey fun k =
   "global$" ++ maybe "" id (miModule fun) ++ "$" ++ miName fun ++ "$" ++ show k
+
+-- Note [Higher-order capture specialization in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A capturing local closure passed as a function argument to a
+-- saturated global call (@apply2 g 3 4@, including the eta-expanded
+-- Pap shape @apply2 (\e0 e1 -> f4 1 2 e0 e1) 3 4@ GHC emits for a
+-- partial application in lifted-argument position) used to meet the
+-- stock @cannot lift@ refusal: 'optFloatClosures' bails on value
+-- uses, and a Pap struct is a heap reference, never a funcref, so
+-- the Tier-2 Pap lane cannot carry it either. This pass specializes
+-- the callee at such a site instead: when the callee's formal is
+-- applied in its body only as direct saturated call heads (never
+-- returned, stored, scrutinized, captured by a nested closure, or
+-- passed onward, and the callee never calls itself), one clone per
+-- (callee, formal index, closure) is synthesized with the closure's
+-- captures as leading parameters and the formal dropped; the clone
+-- body rebinds the closure locally over those parameters and heads
+-- its former formal applications with it. The existing float pass
+-- then lifts that local closure inside the clone exactly as for any
+-- saturated-use capturing closure, so downstream tables need no
+-- change. The call site rewrites to the clone with captures
+-- inserted and the closure argument dropped. Anything outside the
+-- verified shape keeps the stock refusal (fail closed, never a
+-- miscompile). Clone identities use a @\0spec$@ name infix, which
+-- GHC-emitted names cannot contain.
+
+-- | One verified specialization site class (See Note
+-- [Higher-order capture specialization in WasmGC]).
+data PapSpec = PapSpec
+  { psxKey :: String
+  , psxClone :: MstgIdent
+  , psxFun :: MstgIdent
+  , psxIdx :: Int
+  , psxG :: MstgIdent
+  , psxCaps :: [MstgBinder]
+  , psxArity :: Int
+  , psxRes :: Maybe [MstgRep]
+  , psxClosure :: SpecClosure
+  } deriving (Eq, Show)
+
+-- | A single-binding local closure candidate for specialization:
+-- its header, parameters, body, and resolved captures.
+data SpecClosure = SpecClosure
+  { scBinder :: MstgBinder
+  , scRec :: Bool
+  , scUpd :: String
+  , scCcs :: String
+  , scArgs :: [MstgBinder]
+  , scBody :: MstgExpr
+  , scTreps :: Maybe [MstgRep]
+  , scDead :: Maybe Bool
+  , scCaps :: [MstgBinder]
+  } deriving (Eq, Show)
+
+-- | Scope environment for the specialization scan: known binders
+-- and registered single-binding closures, both shadowed by rebinding.
+type SpecEnv = (Map.Map MstgIdent MstgBinder, Map.Map MstgIdent SpecClosure)
+
+specShadow :: SpecEnv -> [MstgIdent] -> SpecEnv
+specShadow (binders, closures) ids =
+  ( foldl (\m k -> Map.delete k m) binders ids
+  , Map.filter (\clo -> binderIdent (scBinder clo) `notElem` ids && null [() | cap <- scCaps clo, binderIdent cap `elem` ids]) closures
+  )
+
+specBind :: SpecEnv -> MstgBinder -> SpecEnv
+specBind env binder =
+  let (binders, closures) = specShadow env [binderIdent binder]
+  in (Map.insert (binderIdent binder) binder binders, closures)
+
+specBindAll :: SpecEnv -> [MstgBinder] -> SpecEnv
+specBindAll = foldl specBind
+
+-- | Captures of a candidate closure: its strictly free locals other
+-- than its parameters and itself, each resolved to a known binder
+-- with a non-empty, non-void representation.
+specCaps :: Map.Map MstgIdent MstgBinder -> MstgBinder -> [MstgBinder] -> MstgExpr -> Maybe [MstgBinder]
+specCaps binders binder args body =
+  let argIds = map binderIdent args
+      caps =
+        [ ident
+        | ident <- Set.toList (freeVarsExprStrict body)
+        , isLocalIdent ident
+        , ident `notElem` argIds
+        , ident /= binderIdent binder
+        ]
+  in case mapM (`Map.lookup` binders) caps of
+       Nothing -> Nothing
+       Just capBinders
+         | any (null . binderReps) capBinders -> Nothing
+         | any (\cap -> case binderReps cap of { (rep : _) -> repSpelling rep == "void"; [] -> True }) capBinders -> Nothing
+         | otherwise -> Just capBinders
+
+specClosureOf :: Map.Map MstgIdent MstgBinder -> Bool -> MstgBinder -> MstgRhs -> Maybe SpecClosure
+specClosureOf binders rec binder rhs = case rhs of
+  MClosure upd ccs _ args body treps dead
+    | not (null args) -> case specCaps binders binder args body of
+        Just caps ->
+          Just SpecClosure
+            { scBinder = binder
+            , scRec = rec
+            , scUpd = upd
+            , scCcs = ccs
+            , scArgs = args
+            , scBody = body
+            , scTreps = treps
+            , scDead = dead
+            , scCaps = caps
+            }
+        Nothing -> Nothing
+  _ -> Nothing
+
+specBindLet :: SpecEnv -> Bool -> MstgBind -> SpecEnv
+specBindLet env rec (MstgBind binder rhs) =
+  let env1 = specBind env binder
+  in case specClosureOf (fst env1) rec binder rhs of
+       Just clo -> (fst env1, Map.insert (binderIdent binder) clo (snd env1))
+       Nothing -> env1
+
+-- | Discover specialization site classes in scan order, deduplicated
+-- by clone key (See Note [Higher-order capture specialization in
+-- WasmGC]). The walk is total: unclassifiable sites are skipped.
+papSpecs :: MstgModule -> Map.Map MstgIdent TopInfo -> [PapSpec]
+papSpecs mod_ tops = dedupByKey (concatMap walkItem (mstgItems mod_))
+  where
+    dedupByKey = go Set.empty
+      where
+        go _ [] = []
+        go seen (spec : rest)
+          | Set.member (psxKey spec) seen = go seen rest
+          | otherwise = spec : go (Set.insert (psxKey spec) seen) rest
+    walkItem item = case item of
+      MStringItem _ _ -> []
+      MBindGroup _ binds -> concatMap walkBind binds
+    walkBind (MstgBind binder rhs) = walkRhs (specBind (Map.empty, Map.empty) binder) rhs
+    walkRhs env rhs = case rhs of
+      MClosure _ _ _ args body _ _ -> walkExpr (specBindAll env args) body
+      MThunk sub -> walkExpr env sub
+      MSingleEntry sub -> walkExpr env sub
+      MConRhs _ _ _ _ -> []
+      MSelector _ _ _ -> []
+    walkLet env rec binds body = case binds of
+      [bind@(MstgBind _ rhs)] ->
+        let rhsEnv = case rec of
+              True -> specBindLet env rec bind
+              False -> env
+            bodyEnv = specBindLet env rec bind
+        in walkRhs rhsEnv rhs ++ walkExpr bodyEnv body
+      _ ->
+        let bound = [bd | MstgBind bd _ <- binds]
+            shadowed = specShadow env (map binderIdent bound)
+            rhsEnv = case rec of
+              True -> specBindAll shadowed bound
+              False -> shadowed
+            bodyEnv = specBindAll shadowed bound
+        in concatMap (walkBindIn rhsEnv) binds ++ walkExpr bodyEnv body
+    walkBindIn env (MstgBind _ rhs) = walkRhs env rhs
+    walkExpr env expr = case expr of
+      MApp fun args -> walkCall env fun args
+      MDirectCall fun args _ -> walkCall env fun args
+      MPureRecCall _ _ _ _ -> []
+      MVar _ -> []
+      MLit _ -> []
+      MCon _ _ -> []
+      MOp _ _ _ _ -> []
+      MUnboxedReturn _ _ -> []
+      MAllocCon _ _ _ -> []
+      MRegionVirtualCon _ _ -> []
+      MAllocSelector _ _ _ -> []
+      MManagedSlice _ _ _ -> []
+      MMakeHaskellWeak _ _ _ -> []
+      MTmcLoop hole _ nil _ _ _ -> walkExpr (specBind env hole) nil
+      MSimdCountedLoop _ binder _ body -> walkExpr (specBind env binder) body
+      MTick _ sub -> walkExpr env sub
+      MChargeBytes _ sub -> walkExpr env sub
+      MSpeculativeEval _ fast _ -> walkExpr env fast
+      MCase scrut binder _ alts ->
+        walkExpr env scrut ++ concatMap (walkAlt (specBind env binder)) alts
+      MLet rec binds body -> walkLet env rec binds body
+      MLetNoEscape rec binds body -> walkLet env rec binds body
+    walkAlt env (MstgAlt _ binders rhs) = walkExpr (specBindAll env binders) rhs
+    walkCall env fun args
+      | isLocalIdent fun = []
+      | null args = []
+      | otherwise = case Map.lookup fun tops of
+          Just (formals, fbody, fres)
+            | length args == length formals ->
+                [ spec
+                | (idx, MVarArg g) <- zip ([0 ..] :: [Int]) args
+                , Just clo <- [Map.lookup g (snd env)]
+                , Just spec <- [specMk fun idx clo formals fbody fres]
+                ]
+          _ -> []
+    specMk fun idx clo formals fbody fres = case totalIndexWasm formals idx of
+      Nothing -> Nothing
+      Just formal
+        | binderIdent formal `elem` freeVarsExprStrict (scBody clo) -> Nothing
+        | any (\cap -> binderIdent cap `elem` map binderIdent formals) (scCaps clo) -> Nothing
+        | otherwise -> case specFormalOk fun (binderIdent formal) (length (scArgs clo)) (binderIdent (scBinder clo)) fbody of
+            Just count
+              | count > 0 ->
+                  let g = binderIdent (scBinder clo)
+                      cloneName = "\\0spec$" ++ miName fun ++ "$" ++ show idx ++ "$" ++ miName g ++ "$" ++ show (maybe 0 id (miOrdinal g))
+                  in Just PapSpec
+                       { psxKey = cloneName
+                       , psxClone = fun { miName = cloneName }
+                       , psxFun = fun
+                       , psxIdx = idx
+                       , psxG = g
+                       , psxCaps = scCaps clo
+                       , psxArity = length formals
+                       , psxRes = fres
+                       , psxClosure = clo
+                       }
+            _ -> Nothing
+
+-- | Verify a callee body for specialization (See Note
+-- [Higher-order capture specialization in WasmGC]): the formal must
+-- occur only as a direct saturated application head in the body proper
+-- (never in a nested right-hand side, never in any other position),
+-- the callee must not call itself, and the closure identity must not
+-- be rebound inside the body. Returns the application count.
+specFormalOk :: MstgIdent -> MstgIdent -> Int -> MstgIdent -> MstgExpr -> Maybe Int
+specFormalOk fun formal arity g calleeBody
+  | Set.member g (specBoundBinders calleeBody) = Nothing
+  | otherwise = case go Set.empty calleeBody of
+      (True, count) -> Just count
+      (False, _) -> Nothing
+  where
+    combine (o1, n1) (o2, n2) = (o1 && o2, n1 + n2)
+    argOk sh arg = case arg of
+      MVarArg ident -> not (ident == formal && Set.notMember ident sh)
+      MLitArg _ -> True
+    argsOk sh args = all (argOk sh) args
+    headOk sh headFun args = case (headFun == formal && Set.notMember headFun sh, headFun == fun && Set.notMember headFun sh) of
+      (True, _) -> (length args == arity, if length args == arity then 1 else 0)
+      (_, True) -> (False, 0)
+      _ -> (True, 0)
+    identOk sh ident = not (ident == formal && Set.notMember ident sh)
+    go sh expr = case expr of
+      MApp headFun args -> combine (headOk sh headFun args) (argsOk sh args, 0)
+      MDirectCall headFun args _ -> combine (headOk sh headFun args) (argsOk sh args, 0)
+      MPureRecCall headFun args _ _ ->
+        (identOk sh headFun && headFun /= fun && argsOk sh args, 0)
+      MVar ident -> (identOk sh ident, 0)
+      MLit _ -> (True, 0)
+      MCon con args -> (identOk sh con && argsOk sh args, 0)
+      MOp _ args _ ty -> (argsOk sh args && maybe True (identOk sh) ty, 0)
+      MUnboxedReturn con args -> (identOk sh con && argsOk sh args, 0)
+      MAllocCon _ con args -> (identOk sh con && argsOk sh args, 0)
+      MRegionVirtualCon con args -> (identOk sh con && argsOk sh args, 0)
+      MAllocSelector _ con scrut -> (identOk sh con && argOk sh scrut, 0)
+      MManagedSlice a b c -> (argOk sh a && argOk sh b && argOk sh c, 0)
+      MMakeHaskellWeak a b mf -> (argOk sh a && argOk sh b && maybe True (argOk sh) mf, 0)
+      MSpeculativeEval _ fast slow -> combine (go sh fast) (go sh slow)
+      MTmcLoop hole input nil cons elemFn tailFn ->
+        combine (argOk sh input && identOk sh cons && identOk sh elemFn && identOk sh tailFn, 0)
+          (go (Set.insert (binderIdent hole) sh) nil)
+      MSimdCountedLoop _ binder arg sub ->
+        combine (argOk sh arg, 0) (go (Set.insert (binderIdent binder) sh) sub)
+      MTick _ sub -> go sh sub
+      MChargeBytes _ sub -> go sh sub
+      MCase scrut binder altType alts ->
+        let tyOk = case altType of
+              MAlgAlt ident -> identOk sh ident
+              _ -> True
+            altRes (MstgAlt con binders rhs) =
+              let conOk = case con of
+                    MDataAlt ident -> identOk sh ident
+                    _ -> True
+                  sh1 = foldr (Set.insert . binderIdent) (Set.insert (binderIdent binder) sh) binders
+              in combine (conOk, 0) (go sh1 rhs)
+        in combine (combine (go sh scrut) (tyOk, 0)) (foldr combine (True, 0) (map altRes alts))
+      MLet _ binds body -> letRes sh binds body
+      MLetNoEscape _ binds body -> letRes sh binds body
+    letRes sh binds body =
+      let shBody = foldr (Set.insert . (\(MstgBind bd _) -> binderIdent bd)) sh binds
+          rhsRes (MstgBind _ rhs) = case rhs of
+            MClosure _ _ free _ sub _ _ -> (formal `notElem` free && not (specOccursFormal sh sub), 0)
+            MThunk sub -> (not (specOccursFormal sh sub), 0)
+            MSingleEntry sub -> (not (specOccursFormal sh sub), 0)
+            MConRhs _ con args _ -> (identOk sh con && argsOk sh args, 0)
+            MSelector _ con scrut -> (identOk sh con && argOk sh scrut, 0)
+      in combine (combine (go shBody body) (foldr combine (True, 0) (map rhsRes binds)) ) (True, 0)
+    -- Any formal-headed application inside a nested right-hand side
+    -- disqualifies the spec (the clone rewrite never enters them).
+    specOccursFormal sh sub = specFormalScan sh sub
+    specFormalScan sh expr = case expr of
+      MApp headFun _ -> headFun == formal && Set.notMember headFun sh
+      MDirectCall headFun _ _ -> headFun == formal && Set.notMember headFun sh
+      MPureRecCall headFun _ _ _ -> headFun == formal && Set.notMember headFun sh
+      MVar ident -> ident == formal && Set.notMember ident sh
+      MLit _ -> False
+      MCon _ args -> any (argFormal sh) args
+      MOp _ args _ _ -> any (argFormal sh) args
+      MUnboxedReturn _ args -> any (argFormal sh) args
+      MAllocCon _ _ args -> any (argFormal sh) args
+      MRegionVirtualCon _ args -> any (argFormal sh) args
+      MAllocSelector _ _ scrut -> argFormal sh scrut
+      MManagedSlice a b c -> argFormal sh a || argFormal sh b || argFormal sh c
+      MMakeHaskellWeak a b mf -> argFormal sh a || argFormal sh b || maybe False (argFormal sh) mf
+      MSpeculativeEval _ fast slow -> specFormalScan sh fast || specFormalScan sh slow
+      MTmcLoop hole _ nil _ _ _ -> specFormalScan (Set.insert (binderIdent hole) sh) nil
+      MSimdCountedLoop _ binder _ sub -> specFormalScan (Set.insert (binderIdent binder) sh) sub
+      MTick _ sub -> specFormalScan sh sub
+      MChargeBytes _ sub -> specFormalScan sh sub
+      MCase scrut _ _ alts ->
+        specFormalScan sh scrut || any (\(MstgAlt _ binders rhs) -> specFormalScan (foldr (Set.insert . binderIdent) sh binders) rhs) alts
+      MLet _ binds body -> any (rhsFormal sh) binds || specFormalScan (foldr (Set.insert . (\(MstgBind bd _) -> binderIdent bd)) sh binds) body
+      MLetNoEscape _ binds body -> any (rhsFormal sh) binds || specFormalScan (foldr (Set.insert . (\(MstgBind bd _) -> binderIdent bd)) sh binds) body
+    rhsFormal sh (MstgBind _ rhs) = case rhs of
+      MClosure _ _ _ args sub _ _ -> specFormalScan (foldr (Set.insert . binderIdent) sh args) sub
+      MThunk sub -> specFormalScan sh sub
+      MSingleEntry sub -> specFormalScan sh sub
+      MConRhs _ _ args _ -> any (argFormal sh) args
+      MSelector _ _ scrut -> argFormal sh scrut
+    argFormal sh arg = case arg of
+      MVarArg ident -> ident == formal && Set.notMember ident sh
+      MLitArg _ -> False
+
+-- | Every binder identity bound anywhere inside an expression (See
+-- Note [Higher-order capture specialization in WasmGC]).
+specBoundBinders :: MstgExpr -> Set.Set MstgIdent
+specBoundBinders expr = go expr
+  where
+    combineAll = foldr Set.union Set.empty
+    go node = case node of
+      MApp _ _ -> Set.empty
+      MVar _ -> Set.empty
+      MLit _ -> Set.empty
+      MCon _ _ -> Set.empty
+      MOp _ _ _ _ -> Set.empty
+      MDirectCall _ _ _ -> Set.empty
+      MPureRecCall _ _ _ _ -> Set.empty
+      MUnboxedReturn _ _ -> Set.empty
+      MAllocCon _ _ _ -> Set.empty
+      MAllocSelector _ _ _ -> Set.empty
+      MRegionVirtualCon _ _ -> Set.empty
+      MManagedSlice _ _ _ -> Set.empty
+      MMakeHaskellWeak _ _ _ -> Set.empty
+      MSpeculativeEval _ fast slow -> Set.union (go fast) (go slow)
+      MTmcLoop hole _ nil _ _ _ -> Set.insert (binderIdent hole) (go nil)
+      MSimdCountedLoop _ binder _ body -> Set.insert (binderIdent binder) (go body)
+      MTick _ sub -> go sub
+      MChargeBytes _ sub -> go sub
+      MCase scrut binder _ alts ->
+        Set.insert (binderIdent binder)
+          (Set.union (go scrut) (combineAll [Set.union (Set.fromList (map binderIdent binders)) (go rhs) | MstgAlt _ binders rhs <- alts]))
+      MLet _ binds body -> letBound binds body
+      MLetNoEscape _ binds body -> letBound binds body
+    letBound binds body =
+      Set.union (Set.fromList [binderIdent bd | MstgBind bd _ <- binds])
+        (Set.union (combineAll (map rhsBound binds)) (go body))
+    rhsBound (MstgBind _ rhs) = case rhs of
+      MClosure _ _ _ args sub _ _ -> Set.union (Set.fromList (map binderIdent args)) (go sub)
+      MThunk sub -> go sub
+      MSingleEntry sub -> go sub
+      MConRhs _ _ _ _ -> Set.empty
+      MSelector _ _ _ -> Set.empty
+
+-- | Head a clone body with the closure: rewrite direct applications
+-- of the formal to the closure identity (See Note
+-- [Higher-order capture specialization in WasmGC]). Shadowed heads
+-- stay untouched, mirroring 'specFormalOk'.
+specRewriteFormal :: MstgIdent -> MstgIdent -> MstgExpr -> MstgExpr
+specRewriteFormal formal g expr = go Set.empty expr
+  where
+    head1 sh headFun args = case headFun == formal && Set.notMember headFun sh of
+      True -> (g, args)
+      False -> (headFun, args)
+    go sh node = case node of
+      MApp headFun args -> uncurry MApp (head1 sh headFun args)
+      MDirectCall headFun args reps -> case head1 sh headFun args of
+        (f1, as1) -> MDirectCall f1 as1 reps
+      MPureRecCall headFun args depth reps -> case head1 sh headFun args of
+        (f1, as1) -> MPureRecCall f1 as1 depth reps
+      MVar _ -> node
+      MLit _ -> node
+      MCon _ _ -> node
+      MOp _ _ _ _ -> node
+      MUnboxedReturn _ _ -> node
+      MAllocCon _ _ _ -> node
+      MRegionVirtualCon _ _ -> node
+      MAllocSelector _ _ _ -> node
+      MManagedSlice _ _ _ -> node
+      MMakeHaskellWeak _ _ _ -> node
+      MSpeculativeEval n fast slow -> MSpeculativeEval n (go sh fast) (go sh slow)
+      MTmcLoop hole input nil cons elemFn tailFn ->
+        MTmcLoop hole input (go (Set.insert (binderIdent hole) sh) nil) cons elemFn tailFn
+      MSimdCountedLoop n binder arg body ->
+        MSimdCountedLoop n binder arg (go (Set.insert (binderIdent binder) sh) body)
+      MTick tag sub -> MTick tag (go sh sub)
+      MChargeBytes n sub -> MChargeBytes n (go sh sub)
+      MCase scrut binder altType alts ->
+        MCase (go sh scrut) binder altType (map alt1 alts)
+        where
+          alt1 (MstgAlt con binders rhs) =
+            MstgAlt con binders
+              (go (foldr (Set.insert . binderIdent) (Set.insert (binderIdent binder) sh) binders) rhs)
+      MLet rec binds body -> MLet rec binds (go (shadow binds sh) body)
+      MLetNoEscape rec binds body -> MLetNoEscape rec binds (go (shadow binds sh) body)
+    shadow binds sh = foldr (Set.insert . (\(MstgBind bd _) -> binderIdent bd)) sh binds
+
+-- | One synthesized specialized clone per verified spec (See Note
+-- [Higher-order capture specialization in WasmGC]): captures plus
+-- the callee parameters minus the formal, a local rebinding of the
+-- closure, and the callee body with formal heads retargeted.
+papSpecClone :: Map.Map MstgIdent (MstgBinder, MstgRhs) -> PapSpec -> MstgBind
+papSpecClone rhsMap spec = case Map.lookup (psxFun spec) rhsMap of
+  Just (funBinder, MClosure upd ccs _ formals fbody resT dead) ->
+    let clo = psxClosure spec
+        formalId = case totalIndexWasm formals (psxIdx spec) of
+          Just formal -> binderIdent formal
+          Nothing -> psxFun spec
+        restFormals = [f | (i, f) <- zip ([0 ..] :: [Int]) formals, i /= psxIdx spec]
+        gBind =
+          MstgBind (scBinder clo)
+            (MClosure (scUpd clo) (scCcs clo) [] (scArgs clo) (scBody clo) (scTreps clo) (scDead clo))
+        cloneBody = MLet (scRec clo) [gBind] (specRewriteFormal formalId (psxG spec) fbody)
+    in MstgBind (funBinder { binderIdent = psxClone spec }) (MClosure upd ccs [] (psxCaps spec ++ restFormals) cloneBody resT dead)
+  _ ->
+    MstgBind (MstgBinder (psxClone spec) [] Nothing) (MThunk (MLit (NumberLit "int" "0")))
 
 -- | Lower unboxed-constructor spellings to multi-value returns
 -- (See Note [Unboxed constructor multi-value lowering in WasmGC]):
