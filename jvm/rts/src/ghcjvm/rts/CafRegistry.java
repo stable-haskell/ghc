@@ -33,8 +33,42 @@ public final class CafRegistry {
    * load, the same ordering the old `VarHandle` set/get pair provided,
    * minus the class-init-time `findVarHandle` that could poison the
    * class before any CAF was ever registered.
+   *
+   * <p>Note [W278 Lazy Caf Cells]
+   * <p>~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * <p>The map starts {@code null} and is allocated only by the first
+   * write ({@link #cellsForWrite}); reads of an untouched registry cost
+   * one volatile load and allocate nothing, and a test reset merely
+   * nulls the field instead of allocating a fresh map. Cold CLI forks
+   * that load this class without registering a CAF (and the per-reset
+   * training turns) therefore pay no map allocation. Creation failure
+   * leaves the field {@code null} and is retryable, never a class-init
+   * poison (INV-RTS-003), and once allocated the hot paths are
+   * unchanged: one volatile load plus one map probe, with either the
+   * same map instance or a never-allocated one (INV-RTS-004).
+   * See Note [Caf Registry Has No Class Initialization].
    */
-  private volatile ConcurrentHashMap<String, Object> cells = new ConcurrentHashMap<>();
+  private volatile ConcurrentHashMap<String, Object> cells;
+
+  /**
+   * Lazily create and publish the cells map (See Note [W278 Lazy Caf
+   * Cells]). Double-checked under this instance's monitor; the steady
+   * state is a single volatile load.
+   */
+  private ConcurrentHashMap<String, Object> cellsForWrite() {
+    ConcurrentHashMap<String, Object> c = cells;
+    if (c != null) {
+      return c;
+    }
+    synchronized (this) {
+      c = cells;
+      if (c == null) {
+        c = new ConcurrentHashMap<>();
+        cells = c;
+      }
+      return c;
+    }
+  }
 
   /**
    * Link-stage staging area (D-047; INV-RTS-003). While a link stage is
@@ -109,8 +143,14 @@ public final class CafRegistry {
     // conflict-free commit allocates nothing, and the conflict diagnostic
     // lives in the outlined cold builder below.
     List<Map.Entry<String, Object>> inserted = null;
+    // An empty stage never allocates the lazy map (See Note [W278 Lazy
+    // Caf Cells]); the local pins one instance for insert + rollback.
+    ConcurrentHashMap<String, Object> committed = null;
     for (Map.Entry<String, Object> e : pending.entrySet()) {
-      Object prev = RUNTIME.cells.putIfAbsent(e.getKey(), e.getValue());
+      if (committed == null) {
+        committed = RUNTIME.cellsForWrite();
+      }
+      Object prev = committed.putIfAbsent(e.getKey(), e.getValue());
       if (prev == null) {
         if (inserted == null) {
           inserted = new ArrayList<>();
@@ -119,7 +159,7 @@ public final class CafRegistry {
       } else if (prev != e.getValue()) {
         if (inserted != null) {
           for (Map.Entry<String, Object> ins : inserted) {
-            RUNTIME.cells.remove(ins.getKey(), ins.getValue());
+            committed.remove(ins.getKey(), ins.getValue());
           }
         }
         throw linkConflict(e.getKey());
@@ -210,7 +250,7 @@ public final class CafRegistry {
     Map<String, Object> pending =
         (this == RUNTIME && STAGE_COUNT.get() > 0) ? staged.get() : null;
     if (pending == null) {
-      Object prev = cells.putIfAbsent(key, cell);
+      Object prev = cellsForWrite().putIfAbsent(key, cell);
       return prev == null ? cell : prev;
     }
     Object already = pending.get(key);
@@ -221,7 +261,8 @@ public final class CafRegistry {
       // resident. Refusing here would break that legitimate sequence.
       return already;
     }
-    Object published = cells.get(key);
+    ConcurrentHashMap<String, Object> cur = cells;
+    Object published = cur == null ? null : cur.get(key);
     if (published != null) {
       return published;
     }
@@ -259,7 +300,8 @@ public final class CafRegistry {
         return s;
       }
     }
-    return cells.get(key);
+    ConcurrentHashMap<String, Object> cur = cells;
+    return cur == null ? null : cur.get(key);
   }
 
   /** Acquire the cell for {@code key} on the process-wide registry, or null. */
@@ -274,7 +316,8 @@ public final class CafRegistry {
 
   /** Test observable: number of registered keys. */
   public int size() {
-    return cells.size();
+    ConcurrentHashMap<String, Object> cur = cells;
+    return cur == null ? 0 : cur.size();
   }
 
   /**
@@ -283,21 +326,23 @@ public final class CafRegistry {
    * consistent; safe at a GC safe point.
    */
   public List<Object> cellsSnapshot() {
-    return new ArrayList<>(cells.values());
+    ConcurrentHashMap<String, Object> cur = cells;
+    return cur == null ? new ArrayList<>() : new ArrayList<>(cur.values());
   }
 
   /**
-   * Replace the map (test plant for isolation). A plain volatile store:
+   * Drop the map (test plant for isolation; the next write reallocates
+   * lazily, See Note [W278 Lazy Caf Cells]). A plain volatile store:
    * same release ordering the old {@code VarHandle} set provided, with
    * no class-init-time linkage (See Note [Caf Registry Has No Class
    * Initialization]).
    */
   public static void resetForTests() {
-    RUNTIME.cells = new ConcurrentHashMap<String, Object>();
+    RUNTIME.cells = null;
   }
 
   /** Replace the map (test plant for isolation; volatile store, see above). */
   void resetForTest() {
-    cells = new ConcurrentHashMap<String, Object>();
+    cells = null;
   }
 }

@@ -125,13 +125,9 @@ public final class AotWarmupMain {
    */
   public static final int FFI_WARMUP_ROUNDS = 12000;
 
-  /**
-   * FFI training payload: fixed bytes with a known length and no interior
-   * NUL, so {@code strnlen} answers the bound and {@code strlen} answers
-   * the length deterministically.
-   */
-  private static final byte[] FFI_TRAINING_BYTES =
-      "ghc-jvm-ffi-training".getBytes(StandardCharsets.UTF_8);
+  // The FFI training payload lives as a local in trainFfiDowncall
+  // (w278-s4d): no charset encode runs at AotWarmupMain class load for
+  // training turns that never reach the FFI lane.
 
   /**
    * See Note [B3 RTS BCO Cstr Perf] in {@link CStringOps}: every warmup
@@ -296,7 +292,7 @@ public final class AotWarmupMain {
     // Slice E: the counted body must keep the tag-3 driver shape (a
     // near-miss would silently train the generic runner and reintroduce
     // the uncommon-trap bias on the real kernel); refuse loudly instead.
-    if (BigNatOps.countedSpecializedShape(WARMUP_COUNTED_BODY_PROG) != 3) {
+    if (BigNatOps.countedSpecializedShape(CountedProgs.BODY) != 3) {
       throw new IllegalStateException("warmup counted body lost tag 3");
     }
     int countedRounds = Math.min(Math.max(rounds, rounds * 2), 16000);
@@ -1050,7 +1046,10 @@ public final class AotWarmupMain {
    * preProg} (computed once per call); only the accumulator step, the
    * counter bump, and the select stay in {@code bodyProg}.
    */
-  private static final String WARMUP_COUNTED_PRE_PROG = BigNatOps.encodeCountedProg(
+  // Holder (w278-s4d): both counted programs encode (and initialize
+  // BigNatOps) only on first training use, never at class load.
+  private static final class CountedProgs {
+    static final String PRE = BigNatOps.encodeCountedProg(
       BigNatOps.COUNTED_OP_W_CMP_GE, 32, 2, 3,
       BigNatOps.COUNTED_OP_W_NEG, 33, 2, 0,
       BigNatOps.COUNTED_OP_W_SEL, 34, 32, (2 << 6) | 33,
@@ -1067,7 +1066,7 @@ public final class AotWarmupMain {
    * from the freshly compiled {@code bignum-arith-show} shape so every
    * input the body reads is initialized on every call: the divisor rides
    * int reg 1 (the alternating loop invariant below), both linear
-   * constants ride int reg 34 (written by {@code WARMUP_COUNTED_PRE_PROG}
+   * constants ride int reg 34 (written by {@code CountedProgs.PRE}
    * on every call; the real kernel's two hoisted constants share this
    * slot here so no pre-prologue change is needed), and int regs 0/2/3
    * ride the accumulator and the small invariants. The previous 17-quad
@@ -1075,7 +1074,7 @@ public final class AotWarmupMain {
    * specialized ModMac drivers (uncommon-trap bias on the real kernel);
    * this body exercises the tag-3 narrow and wide lanes on every pre-round.
    */
-  private static final String WARMUP_COUNTED_BODY_PROG = BigNatOps.encodeCountedProg(
+    static final String BODY = BigNatOps.encodeCountedProg(
       BigNatOps.COUNTED_OP_INT_FROM_W, 32, 0, 0,
       BigNatOps.COUNTED_OP_INT_MUL, 33, 32, 1,
       BigNatOps.COUNTED_OP_INT_ADD, 36, 34, 33,
@@ -1092,6 +1091,9 @@ public final class AotWarmupMain {
       BigNatOps.COUNTED_OP_INT_MOD, 48, 47, 1,
       BigNatOps.COUNTED_OP_INT_MOV, 0, 48, 0,
       BigNatOps.COUNTED_OP_W_MOV, 0, 36, 0);
+
+    private CountedProgs() {}
+  }
 
   private static Con trainCountedLoop(Fiber f, Con[] ints, Con bigIP, Con twoLimbIP, int i) {
     // Slice E: the divisor (int reg 1, read by all three in-body DIVs)
@@ -1111,7 +1113,7 @@ public final class AotWarmupMain {
     long[] invWords = {0L, 16L, seed, 0L, 1L, 8L};
     return BigNatOps.runCountedIntegerLoop(
         f, BigNatOps.COUNTED_CMP_GE, ints[i & 7], invRefs, invWords,
-        WARMUP_COUNTED_PRE_PROG, WARMUP_COUNTED_BODY_PROG);
+        CountedProgs.PRE, CountedProgs.BODY);
   }
 
   /**
@@ -1190,6 +1192,9 @@ public final class AotWarmupMain {
     if (rounds <= 0) {
       throw coldBadArgumentRounds("FFI", rounds);
     }
+    // FFI training payload: fixed bytes, known length, no interior NUL,
+    // so strnlen answers the bound and strlen answers the length.
+    byte[] ffiTrainingBytes = "ghc-jvm-ffi-training".getBytes(StandardCharsets.UTF_8);
     Object absPlan = MallocOps.resolveDowncallPlan("abs", "int32->int32");
     if (absPlan == null) {
       throw new IllegalStateException("FFI warmup: abs plan did not resolve");
@@ -1202,12 +1207,12 @@ public final class AotWarmupMain {
     if (strlenPlan == null) {
       throw new IllegalStateException("FFI warmup: strlen plan did not resolve");
     }
-    NativeSegment seg = new NativeSegment(FFI_TRAINING_BYTES.length + 1);
+    NativeSegment seg = new NativeSegment(ffiTrainingBytes.length + 1);
     try {
-      for (int i = 0; i < FFI_TRAINING_BYTES.length; i++) {
-        seg.setByte(i, FFI_TRAINING_BYTES[i]);
+      for (int i = 0; i < ffiTrainingBytes.length; i++) {
+        seg.setByte(i, ffiTrainingBytes[i]);
       }
-      seg.setByte(FFI_TRAINING_BYTES.length, (byte) 0);
+      seg.setByte(ffiTrainingBytes.length, (byte) 0);
       Addr cstr = Addr.nativeAddr(seg, 0);
       long checksum = 0;
       for (int i = 0; i < rounds; i++) {
@@ -1219,7 +1224,7 @@ public final class AotWarmupMain {
         }
         checksum += absGot;
         // Varying word lane so the bound profile is not a constant.
-        long bound = FFI_TRAINING_BYTES.length - (i & 3);
+        long bound = ffiTrainingBytes.length - (i & 3);
         long strnlenGot = MallocOps.invokeForeignPlanP1L(
             strnlenPlan, "strnlen", "addr,word64->word64", cstr, bound);
         if (strnlenGot != bound) {
@@ -1230,7 +1235,7 @@ public final class AotWarmupMain {
         if ((i & 7) == 0) {
           Object boxed = MallocOps.invokeForeignPlan(
               strlenPlan, "strlen", "addr->word64", new Object[] {cstr});
-          if (!(boxed instanceof Number n) || n.longValue() != FFI_TRAINING_BYTES.length) {
+          if (!(boxed instanceof Number n) || n.longValue() != ffiTrainingBytes.length) {
             throw coldFfiMismatch("strlen", i, boxed);
           }
           checksum += n.longValue();

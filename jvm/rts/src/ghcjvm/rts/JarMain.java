@@ -3,7 +3,6 @@ package ghcjvm.rts;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -68,9 +67,14 @@ public final class JarMain {
   /** Prim-bounds marker resource, baked only on `-fcheck-prim-bounds` compiles. */
   static final String PRIM_BOUNDS_MARKER = "META-INF/ghc-jvm-check-prim-bounds";
 
-  /** Exact marker bytes (deterministic mirror of the compiler constant). */
-  static final byte[] PRIM_BOUNDS_MARKER_BYTES =
-      "check-prim-bounds\n".getBytes(StandardCharsets.UTF_8);
+  /**
+   * Exact marker bytes (deterministic mirror of the compiler constant),
+   * as a literal: class loading a cold fork pays no charset lookup or
+   * {@code getBytes} encode for a marker most JARs do not carry (w278-s4d).
+   */
+  static final byte[] PRIM_BOUNDS_MARKER_BYTES = {
+    'c', 'h', 'e', 'c', 'k', '-', 'p', 'r', 'i', 'm', '-', 'b', 'o', 'u', 'n', 'd', 's', '\n'
+  };
 
   /** Runtime property the exact marker arms (the wrapper's `-D` spelling). */
   static final String PRIM_BOUNDS_PROPERTY = "ghcjvm.checkPrimBounds";
@@ -132,9 +136,18 @@ public final class JarMain {
   /**
    * Inner-timing gate (See Note [Zero-Javaagent Inner Timing for AOTCache Compatibility]).
    * `-Dghcjvm.innerTimer=true` wins, `GHC_JVM_INNER_TIMER_STDERR=1` is the
-   * harness fallback; both off means zero overhead.
+   * harness fallback; both off means zero overhead. Held in a holder
+   * class (w278-s4d) so the property/env scan runs only when {@code main}
+   * actually consults the gate, never at {@code JarMain} class load for
+   * in-process callers of the entry/stack helpers.
    */
-  private static final boolean INNER_TIMER = Boolean.getBoolean("ghcjvm.innerTimer") || "1".equals(System.getenv("GHC_JVM_INNER_TIMER_STDERR"));
+  private static final class InnerTimer {
+    static final boolean ON =
+        Boolean.getBoolean("ghcjvm.innerTimer")
+            || "1".equals(System.getenv("GHC_JVM_INNER_TIMER_STDERR"));
+
+    private InnerTimer() {}
+  }
 
   /**
    * Resolve the program JAR: explicit {@code -Dghcjvm.app.jar} wins, then
@@ -172,10 +185,23 @@ public final class JarMain {
    */
   static int resolveStackLimit() {
     String raw = System.getProperty(STACK_LIMIT_PROPERTY);
-    if (raw == null || raw.isBlank()) {
+    if (raw == null) {
       return Abi.DEFAULT_STACK_LIMIT;
     }
-    String trimmed = raw.trim();
+    // Trim in place (w278-s4d): the common unset/blank and bare-number
+    // lanes allocate no substring; only surrounding-space input does.
+    int lo = 0;
+    int hi = raw.length();
+    while (lo < hi && raw.charAt(lo) <= ' ') {
+      lo++;
+    }
+    while (hi > lo && raw.charAt(hi - 1) <= ' ') {
+      hi--;
+    }
+    if (lo == hi) {
+      return Abi.DEFAULT_STACK_LIMIT;
+    }
+    String trimmed = (lo == 0 && hi == raw.length()) ? raw : raw.substring(lo, hi);
     int slots;
     try {
       slots = Integer.parseInt(trimmed);
@@ -218,7 +244,7 @@ public final class JarMain {
 
   public static void main(String[] argv) {
     // See Note [Zero-Javaagent Inner Timing for AOTCache Compatibility].
-    long innerTimerStartNs = INNER_TIMER ? System.nanoTime() : -1L;
+    long innerTimerStartNs = InnerTimer.ON ? System.nanoTime() : -1L;
     try {
       StartupTimings.startImage();
       // Top-level host-fault guard (see Main.guardTopLevel): a host
@@ -243,7 +269,7 @@ public final class JarMain {
     } finally {
       // Fires on every exit path (normal return and abnormal throw alike):
       // exactly one stderr marker line, stdout untouched (byte-identical).
-      if (INNER_TIMER) {
+      if (InnerTimer.ON) {
         System.err.println("NOFIB_INNER_NS=" + (System.nanoTime() - innerTimerStartNs));
         System.err.flush();
       }
@@ -532,51 +558,83 @@ public final class JarMain {
    * Null when valid, else the specific reason.
    */
   static String checkEntryRecord(Map<String, Object> record) {
-    if (record.size() != 4
-        || !record.containsKey("declaring_module")
-        || !record.containsKey("entry")
-        || !record.containsKey("io")
-        || !record.containsKey("schema")) {
-      Set<String> expected = Set.of("declaring_module", "entry", "io", "schema");
-      Set<String> unexpected = new java.util.TreeSet<>(record.keySet());
-      unexpected.removeAll(expected);
-      Set<String> missing = new java.util.TreeSet<>(expected);
-      missing.removeAll(record.keySet());
-      return "top-level keys must be exactly declaring_module/entry/io/schema"
-          + " (unexpected " + unexpected + ", missing " + missing + ")";
+    // Single-probe fast path (w278-s4d): fetch each expected value once.
+    // A size-4 record whose four expected values are all present holds
+    // exactly the expected keys (pigeonhole), so no containsKey probes
+    // are paid on the happy path; any null (missing key or JSON null)
+    // falls through to the cold refusal builders below, which keep the
+    // byte-identical key-set diagnostics.
+    Object schemaV = record.size() == 4 ? record.get("schema") : null;
+    Object ioV = record.size() == 4 ? record.get("io") : null;
+    Object dmV = record.size() == 4 ? record.get("declaring_module") : null;
+    Object entryV = record.size() == 4 ? record.get("entry") : null;
+    if (schemaV == null || ioV == null || dmV == null || entryV == null) {
+      // A present-but-null value with exact keys keeps the original
+      // per-field refusal below; only a wrong key set is reported here.
+      if (record.size() != 4
+          || !record.containsKey("declaring_module")
+          || !record.containsKey("entry")
+          || !record.containsKey("io")
+          || !record.containsKey("schema")) {
+        return coldTopLevelKeysRefusal(record);
+      }
     }
-    if (!(record.get("schema") instanceof Integer schema) || schema != 1) {
+    if (!(schemaV instanceof Integer schema) || schema != 1) {
       return "schema must be 1";
     }
-    if (!(record.get("io") instanceof Boolean io) || !io) {
+    if (!(ioV instanceof Boolean io) || !io) {
       return "io must be true";
     }
-    if (!(record.get("declaring_module") instanceof String dm) || dm.isEmpty()) {
+    if (!(dmV instanceof String dm) || dm.isEmpty()) {
       return "declaring_module must be a non-empty string";
     }
-    if (!(record.get("entry") instanceof Map)) {
+    if (!(entryV instanceof Map)) {
       return "entry must be an object";
     }
     @SuppressWarnings("unchecked")
-    Map<String, Object> id = (Map<String, Object>) record.get("entry");
-    if (id.size() != 5
-        || !id.containsKey("entity")
-        || !id.containsKey("module")
-        || !id.containsKey("name")
-        || !id.containsKey("ns")
-        || !id.containsKey("unit")) {
-      Set<String> expected = Set.of("entity", "module", "name", "ns", "unit");
-      Set<String> unexpected = new java.util.TreeSet<>(id.keySet());
-      unexpected.removeAll(expected);
-      return "entry keys must be exactly entity/module/name/ns/unit, unexpected " + unexpected;
+    Map<String, Object> id = (Map<String, Object>) entryV;
+    Object entityV = id.size() == 5 ? id.get("entity") : null;
+    Object unitV = id.size() == 5 ? id.get("unit") : null;
+    Object moduleV = id.size() == 5 ? id.get("module") : null;
+    Object nameV = id.size() == 5 ? id.get("name") : null;
+    Object nsV = id.size() == 5 ? id.get("ns") : null;
+    if (entityV == null || unitV == null || moduleV == null || nameV == null || nsV == null) {
+      if (id.size() != 5
+          || !id.containsKey("entity")
+          || !id.containsKey("module")
+          || !id.containsKey("name")
+          || !id.containsKey("ns")
+          || !id.containsKey("unit")) {
+        return coldEntryKeysRefusal(id);
+      }
+      return "entry must be the exact main/:Main.main identity";
     }
-    if (!"binding".equals(id.get("entity"))
-        || !"main".equals(id.get("unit"))
-        || !":Main".equals(id.get("module"))
-        || !"main".equals(id.get("name"))
-        || !"v".equals(id.get("ns"))) {
+    if (!"binding".equals(entityV)
+        || !"main".equals(unitV)
+        || !":Main".equals(moduleV)
+        || !"main".equals(nameV)
+        || !"v".equals(nsV)) {
       return "entry must be the exact main/:Main.main identity";
     }
     return null;
+  }
+
+  /** Cold top-level key-set refusal (message verbatim from the pre-w278 inline form). */
+  private static String coldTopLevelKeysRefusal(Map<String, Object> record) {
+    Set<String> expected = Set.of("declaring_module", "entry", "io", "schema");
+    Set<String> unexpected = new java.util.TreeSet<>(record.keySet());
+    unexpected.removeAll(expected);
+    Set<String> missing = new java.util.TreeSet<>(expected);
+    missing.removeAll(record.keySet());
+    return "top-level keys must be exactly declaring_module/entry/io/schema"
+        + " (unexpected " + unexpected + ", missing " + missing + ")";
+  }
+
+  /** Cold entry key-set refusal (message verbatim from the pre-w278 inline form). */
+  private static String coldEntryKeysRefusal(Map<String, Object> id) {
+    Set<String> expected = Set.of("entity", "module", "name", "ns", "unit");
+    Set<String> unexpected = new java.util.TreeSet<>(id.keySet());
+    unexpected.removeAll(expected);
+    return "entry keys must be exactly entity/module/name/ns/unit, unexpected " + unexpected;
   }
 }
