@@ -30,6 +30,15 @@ public final class HsHandle implements AutoCloseable {
   private final long rootId;
   private volatile boolean closed;
 
+  // w276-s3b: RTS-side encoded-output buffer staged on the exported handle.
+  // GHC hSetEncoding flushes the handle's output buffer (encoded in the OLD
+  // encoding) before switching, and hGetContents/hFlush drain it the same
+  // way; bytes buffered after a switch are in the NEW encoding. Guarded by
+  // `this`, like the close claim. Callers must flush before close().
+  private String handleEncoding = "UTF-8";
+  private IconvOps.ErrorMode handleEncodingMode = IconvOps.ErrorMode.STRICT;
+  private byte[] encodedPending = new byte[0];
+
   private HsHandle(long rootId) {
     this.rootId = rootId;
   }
@@ -50,6 +59,81 @@ public final class HsHandle implements AutoCloseable {
   /** True once {@link #close()} has run. */
   public boolean isClosed() {
     return closed;
+  }
+
+  /** The handle's current canonical encoding (default {@code UTF-8}). */
+  public synchronized String encoding() {
+    return handleEncoding;
+  }
+
+  /** The handle's current encoding error mode. */
+  public synchronized IconvOps.ErrorMode encodingMode() {
+    return handleEncodingMode;
+  }
+
+  /** A copy of the encoded bytes staged but not yet flushed. */
+  public synchronized byte[] pendingEncoded() {
+    return encodedPending.clone();
+  }
+
+  /**
+   * Stage already-encoded bytes (in the current encoding) for the next
+   * flush. Null and post-close calls refuse loudly; the input is copied.
+   */
+  public synchronized void bufferEncoded(byte[] bytes) {
+    if (closed) {
+      throw new IllegalStateException("REFUSED: HsHandle bufferEncoded after close");
+    }
+    if (bytes == null) {
+      throw new IllegalStateException("REFUSED: HsHandle bufferEncoded with null bytes");
+    }
+    byte[] next = java.util.Arrays.copyOf(encodedPending, encodedPending.length + bytes.length);
+    System.arraycopy(bytes, 0, next, encodedPending.length, bytes.length);
+    encodedPending = next;
+  }
+
+  /**
+   * Drain and return the staged encoded bytes (the {@code hFlush} /
+   * {@code hGetContents} drain). The buffer is empty afterwards.
+   */
+  public synchronized byte[] flushEncodingBuffer() {
+    byte[] flushed = encodedPending;
+    encodedPending = new byte[0];
+    return flushed.clone();
+  }
+
+  /**
+   * Switch encoding ({@code hSetEncoding} semantics): flush first, so the
+   * returned bytes -- encoded in the OLD encoding -- are written out before
+   * anything is encoded in the new one. An unsupported name or a closed
+   * handle refuses and leaves encoding and buffer untouched.
+   *
+   * @return the flushed pending bytes (possibly empty)
+   */
+  public synchronized byte[] setEncoding(String name) {
+    if (closed) {
+      throw new IllegalStateException("REFUSED: HsHandle setEncoding after close");
+    }
+    IconvOps.ParsedEncoding parsed = IconvOps.parseEncoding(name);
+    byte[] flushed = flushEncodingBuffer();
+    handleEncoding = parsed.codeset();
+    handleEncodingMode = parsed.mode();
+    return flushed;
+  }
+
+  /** Switch encoding with an explicit mode; flush semantics as {@link #setEncoding(String)}. */
+  public synchronized byte[] setEncoding(String name, IconvOps.ErrorMode mode) {
+    if (mode == null) {
+      throw new IllegalStateException("REFUSED: HsHandle setEncoding with null error mode");
+    }
+    if (closed) {
+      throw new IllegalStateException("REFUSED: HsHandle setEncoding after close");
+    }
+    String codeset = IconvOps.canonicalCodeset(name);
+    byte[] flushed = flushEncodingBuffer();
+    handleEncoding = codeset;
+    handleEncodingMode = mode;
+    return flushed;
   }
 
   /**

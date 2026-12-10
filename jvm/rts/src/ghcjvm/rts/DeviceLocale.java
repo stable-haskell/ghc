@@ -50,25 +50,53 @@ public final class DeviceLocale {
    *     unsupported codeset. Sets no errno on any path.
    */
   public static String decodeCodeset(byte[] cstring) {
+    String got = decodeName(cstring, "locale codeset");
+    if (!"UTF-8".equals(got)) {
+      throw refuseCodeset("unsupported locale codeset " + clippedName(got));
+    }
+    return got;
+  }
+
+  /**
+   * Strictly decode a NUL-terminated <em>handle</em> encoding name (w276-s3b):
+   * the same shape validation as {@link #decodeCodeset}, but the supported
+   * set is the {@code hSetEncoding} family (UTF-8/UTF-16/UTF-16LE/UTF-16BE/
+   * ISO-8859-1/US-ASCII, aliases canonicalised, any {@code //mode} suffix
+   * validated by {@link IconvOps#parseEncoding}). The locale row above stays
+   * UTF-8-only: a locale codeset is not a handle encoding. Sets no errno.
+   *
+   * @return the canonical codeset name (mode suffix dropped)
+   */
+  public static String decodeHandleEncoding(byte[] cstring) {
+    String got = decodeName(cstring, "handle encoding");
+    try {
+      return IconvOps.parseEncoding(got).codeset();
+    } catch (IllegalStateException e) {
+      throw refuseCodeset("unsupported handle encoding " + clippedName(got));
+    }
+  }
+
+  /** Shared NUL/ASCII validation; {@code what} prefixes every diagnostic. */
+  private static String decodeName(byte[] cstring, String what) {
     if (cstring == null) {
-      throw refuseCodeset("locale codeset is null");
+      throw refuseCodeset(what + " is null");
     }
     if (cstring.length == 0) {
-      throw refuseCodeset("locale codeset is empty");
+      throw refuseCodeset(what + " is empty");
     }
     if (cstring[cstring.length - 1] != 0) {
-      throw refuseCodeset("locale codeset is not NUL-terminated");
+      throw refuseCodeset(what + " is not NUL-terminated");
     }
     if (cstring.length == 1) {
-      throw refuseCodeset("locale codeset name is empty");
+      throw refuseCodeset(what + " name is empty");
     }
     for (int i = 0; i < cstring.length - 1; i++) {
       byte b = cstring[i];
       if (b == 0) {
-        throw refuseCodeset("locale codeset has embedded NUL at index " + i);
+        throw refuseCodeset(what + " has embedded NUL at index " + i);
       }
       if ((b & 0x80) != 0) {
-        throw refuseCodeset("locale codeset byte 0x" + hexByte(b)
+        throw refuseCodeset(what + " byte 0x" + hexByte(b)
             + " at index " + i + " is not ASCII");
       }
     }
@@ -78,11 +106,7 @@ public final class DeviceLocale {
     for (int i = 0; i < name.length; i++) {
       name[i] = (char) (cstring[i] & 0x7F);
     }
-    String got = new String(name);
-    if (!"UTF-8".equals(got)) {
-      throw refuseCodeset("unsupported locale codeset " + clippedName(got));
-    }
-    return got;
+    return new String(name);
   }
 
   /** Two lowercase hex digits for one byte value. */

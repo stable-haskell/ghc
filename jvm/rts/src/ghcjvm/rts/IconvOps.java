@@ -9,8 +9,11 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -929,5 +932,385 @@ public final class IconvOps {
         throw failed("iconv_close", t);
       }
     }
+  }
+
+  // ---- w276-s3b: handle-encoding modes + pure transcoding ----
+  // GHC TextEncoding error modes over UTF-8/UTF-16/Latin1/ASCII. The native
+  // lane above stays byte-exact C iconv; this hand-rolled lane (no charset
+  // decoder) gives deterministic STRICT/REPLACE/TRANSLITERATE/IGNORE
+  // behaviour for hSetEncoding/hGetContents consumers. STRICT refuses
+  // malformed input and unmappable output; TRANSLITERATE also applies on
+  // decode (malformed -> U+FFFD, then '?' if the target cannot hold it).
+
+  /** Decoding/encoding error mode (GHC {@code TextEncoding} modes). */
+  public enum ErrorMode {
+    STRICT,
+    REPLACE,
+    TRANSLITERATE,
+    IGNORE
+  }
+
+  /** A canonical codeset plus its error mode, parsed from e.g. {@code UTF-8//TRANSLIT}. */
+  public record ParsedEncoding(String codeset, ErrorMode mode) {}
+
+  private static IllegalStateException refuseEncoding(String why) {
+    return new IllegalStateException("REFUSED: IconvOps " + why);
+  }
+
+  /**
+   * Canonicalise a handle-encoding name (aliases accepted, any {@code //suffix}
+   * stripped). Supported: UTF-8, UTF-16, UTF-16LE, UTF-16BE, ISO-8859-1,
+   * US-ASCII. Unknown/null/empty names refuse loudly; no errno is touched.
+   */
+  public static String canonicalCodeset(String name) {
+    if (name == null) {
+      throw refuseEncoding("encoding name is null");
+    }
+    String base = name.trim();
+    int slash = base.indexOf("//");
+    if (slash >= 0) {
+      base = base.substring(0, slash).trim();
+    }
+    String n = base.toUpperCase(Locale.ROOT).replace('_', '-');
+    return switch (n) {
+      case "UTF-8", "UTF8" -> "UTF-8";
+      case "UTF-16", "UTF16" -> "UTF-16";
+      case "UTF-16LE", "UTF16LE" -> "UTF-16LE";
+      case "UTF-16BE", "UTF16BE" -> "UTF-16BE";
+      case "ISO-8859-1", "ISO8859-1", "ISO8859", "ISO-8859", "LATIN1", "LATIN-1" -> "ISO-8859-1";
+      case "US-ASCII", "USASCII", "ASCII", "ANSI-X3.4-1968" -> "US-ASCII";
+      default -> throw refuseEncoding(
+          "unsupported encoding '" + (base.length() <= 32 ? base : base.substring(0, 32) + "...") + "'");
+    };
+  }
+
+  /**
+   * Parse {@code codeset[//TRANSLIT|//IGNORE|//REPLACE|//STRICT|//ROUNDTRIP]}.
+   * ROUNDTRIP is STRICT (lossless-or-refuse). Unknown suffixes refuse.
+   */
+  public static ParsedEncoding parseEncoding(String name) {
+    if (name == null) {
+      throw refuseEncoding("encoding name is null");
+    }
+    String base = name.trim();
+    int slash = base.indexOf("//");
+    if (slash < 0) {
+      return new ParsedEncoding(canonicalCodeset(base), ErrorMode.STRICT);
+    }
+    String suffix = base.substring(slash + 2).trim().toUpperCase(Locale.ROOT);
+    ErrorMode mode =
+        switch (suffix) {
+          case "TRANSLIT" -> ErrorMode.TRANSLITERATE;
+          case "IGNORE" -> ErrorMode.IGNORE;
+          case "REPLACE" -> ErrorMode.REPLACE;
+          case "STRICT", "ROUNDTRIP" -> ErrorMode.STRICT;
+          default -> throw refuseEncoding("unsupported encoding suffix '//" + suffix + "'");
+        };
+    return new ParsedEncoding(canonicalCodeset(base.substring(0, slash)), mode);
+  }
+
+  /**
+   * The native {@code iconv_open} codeset for a target+mode: TRANSLITERATE /
+   * IGNORE gain the libiconv {@code //TRANSLIT}//{@code //IGNORE} suffix only
+   * for the narrow targets (Latin1/ASCII) where unmappable output exists.
+   */
+  public static String iconvCodeset(String name, ErrorMode mode) {
+    if (mode == null) {
+      throw refuseEncoding("error mode is null");
+    }
+    String codeset = canonicalCodeset(name);
+    boolean narrow = codeset.equals("ISO-8859-1") || codeset.equals("US-ASCII");
+    if (!narrow) {
+      return codeset;
+    }
+    return switch (mode) {
+      case TRANSLITERATE -> codeset + "//TRANSLIT";
+      case IGNORE -> codeset + "//IGNORE";
+      case STRICT, REPLACE -> codeset;
+    };
+  }
+
+  /** STRICT transcoding between supported encodings. */
+  public static byte[] transcode(byte[] input, String fromEncoding, String toEncoding) {
+    return transcode(input, fromEncoding, toEncoding, ErrorMode.STRICT);
+  }
+
+  /**
+   * Transcode {@code input} between supported encodings under {@code mode}.
+   * Generic UTF-16 decodes by BOM (default little-endian) and encodes with a
+   * little-endian BOM; UTF-16LE/BE carry no BOM. Refusals are
+   * {@link IllegalStateException} with {@code REFUSED:} diagnostics.
+   */
+  public static byte[] transcode(
+      byte[] input, String fromEncoding, String toEncoding, ErrorMode mode) {
+    if (input == null) {
+      throw refuseEncoding("transcode input is null");
+    }
+    if (mode == null) {
+      throw refuseEncoding("error mode is null");
+    }
+    String from = parseEncoding(fromEncoding).codeset();
+    String to = parseEncoding(toEncoding).codeset();
+    int[] cps = decodeAll(input, from, mode);
+    return encodeAll(cps, to, mode);
+  }
+
+  private static IllegalStateException refuseDecode(String from, int at) {
+    return refuseEncoding("malformed " + from + " input at byte " + at);
+  }
+
+  private static IllegalStateException refuseEncode(String to, int cp, int at) {
+    return refuseEncoding(
+        "code point U+" + Integer.toHexString(cp) + " unmappable in " + to + " at index " + at);
+  }
+
+  /** Whether a malformed sequence is consumed; STRICT refuses here. */
+  private static boolean onMalformed(String from, int at, ErrorMode mode, IntBuf out) {
+    if (mode == ErrorMode.STRICT) {
+      throw refuseDecode(from, at);
+    }
+    if (mode != ErrorMode.IGNORE) {
+      out.add(0xFFFD);
+    }
+    return true;
+  }
+
+  private static final class IntBuf {
+    int[] a = new int[16];
+    int n;
+
+    void add(int v) {
+      if (n == a.length) {
+        a = Arrays.copyOf(a, n * 2);
+      }
+      a[n++] = v;
+    }
+  }
+
+  private static int[] decodeAll(byte[] in, String from, ErrorMode mode) {
+    IntBuf out = new IntBuf();
+    switch (from) {
+      case "UTF-8" -> decodeUtf8(in, mode, out);
+      case "UTF-16", "UTF-16LE", "UTF-16BE" -> decodeUtf16(in, from, mode, out);
+      case "ISO-8859-1" -> {
+        for (byte b : in) {
+          out.add(b & 0xFF);
+        }
+      }
+      case "US-ASCII" -> {
+        for (int i = 0; i < in.length; i++) {
+          int b = in[i] & 0xFF;
+          if (b > 0x7F) {
+            onMalformed(from, i, mode, out);
+          } else {
+            out.add(b);
+          }
+        }
+      }
+      default -> throw refuseEncoding("unsupported encoding '" + from + "'");
+    }
+    return Arrays.copyOf(out.a, out.n);
+  }
+
+  private static void decodeUtf8(byte[] in, ErrorMode mode, IntBuf out) {
+    int i = 0;
+    while (i < in.length) {
+      int b0 = in[i] & 0xFF;
+      if (b0 < 0x80) {
+        out.add(b0);
+        i++;
+        continue;
+      }
+      int len = b0 >= 0xF0 ? 4 : b0 >= 0xE0 ? 3 : b0 >= 0xC2 ? 2 : 0;
+      int cp = len == 2 ? b0 & 0x1F : len == 3 ? b0 & 0x0F : len == 4 ? b0 & 0x07 : -1;
+      boolean bad = len == 0 || i + len > in.length;
+      for (int k = 1; !bad && k < len; k++) {
+        int bx = in[i + k] & 0xFF;
+        if ((bx & 0xC0) != 0x80) {
+          bad = true;
+        } else {
+          cp = (cp << 6) | (bx & 0x3F);
+        }
+      }
+      if (!bad && (cp < (len == 2 ? 0x80 : len == 3 ? 0x800 : 0x10000)
+          || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))) {
+        bad = true;
+      }
+      if (bad) {
+        onMalformed("UTF-8", i, mode, out);
+        i++;
+      } else {
+        out.add(cp);
+        i += len;
+      }
+    }
+  }
+
+  private static int unit(byte[] in, int i, boolean le) {
+    int a = in[i] & 0xFF;
+    int b = in[i + 1] & 0xFF;
+    return le ? a | (b << 8) : (a << 8) | b;
+  }
+
+  private static void decodeUtf16(byte[] in, String from, ErrorMode mode, IntBuf out) {
+    boolean le = !from.equals("UTF-16BE");
+    int i = 0;
+    if (from.equals("UTF-16") && in.length >= 2) {
+      int b0 = in[0] & 0xFF;
+      int b1 = in[1] & 0xFF;
+      if (b0 == 0xFF && b1 == 0xFE) {
+        le = true;
+        i = 2;
+      } else if (b0 == 0xFE && b1 == 0xFF) {
+        le = false;
+        i = 2;
+      }
+    }
+    while (i < in.length) {
+      if (i + 2 > in.length) {
+        onMalformed(from, i, mode, out);
+        break;
+      }
+      int u = unit(in, i, le);
+      if (u >= 0xD800 && u <= 0xDBFF) {
+        if (i + 4 <= in.length) {
+          int v = unit(in, i + 2, le);
+          if (v >= 0xDC00 && v <= 0xDFFF) {
+            out.add(0x10000 + ((u - 0xD800) << 10) + (v - 0xDC00));
+            i += 4;
+            continue;
+          }
+        }
+        onMalformed(from, i, mode, out);
+        i += 2;
+      } else if (u >= 0xDC00 && u <= 0xDFFF) {
+        onMalformed(from, i, mode, out);
+        i += 2;
+      } else {
+        out.add(u);
+        i += 2;
+      }
+    }
+  }
+
+  private static byte[] encodeAll(int[] cps, String to, ErrorMode mode) {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    if (to.equals("UTF-16")) {
+      out.write(0xFF);
+      out.write(0xFE);
+    }
+    for (int idx = 0; idx < cps.length; idx++) {
+      int cp = cps[idx];
+      switch (to) {
+        case "UTF-8" -> writeUtf8(out, cp);
+        case "UTF-16", "UTF-16LE", "UTF-16BE" -> writeUtf16(out, cp, !to.equals("UTF-16BE"));
+        case "ISO-8859-1" -> writeNarrow(out, cp, 0xFF, to, mode, idx);
+        case "US-ASCII" -> writeNarrow(out, cp, 0x7F, to, mode, idx);
+        default -> throw refuseEncoding("unsupported encoding '" + to + "'");
+      }
+    }
+    return out.toByteArray();
+  }
+
+  private static void writeUtf8(ByteArrayOutputStream out, int cp) {
+    if (cp < 0x80) {
+      out.write(cp);
+    } else if (cp < 0x800) {
+      out.write(0xC0 | (cp >> 6));
+      out.write(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+      out.write(0xE0 | (cp >> 12));
+      out.write(0x80 | ((cp >> 6) & 0x3F));
+      out.write(0x80 | (cp & 0x3F));
+    } else {
+      out.write(0xF0 | (cp >> 18));
+      out.write(0x80 | ((cp >> 12) & 0x3F));
+      out.write(0x80 | ((cp >> 6) & 0x3F));
+      out.write(0x80 | (cp & 0x3F));
+    }
+  }
+
+  private static void writeUnit(ByteArrayOutputStream out, int u, boolean le) {
+    if (le) {
+      out.write(u & 0xFF);
+      out.write((u >> 8) & 0xFF);
+    } else {
+      out.write((u >> 8) & 0xFF);
+      out.write(u & 0xFF);
+    }
+  }
+
+  private static void writeUtf16(ByteArrayOutputStream out, int cp, boolean le) {
+    if (cp < 0x10000) {
+      writeUnit(out, cp, le);
+    } else {
+      int v = cp - 0x10000;
+      writeUnit(out, 0xD800 + (v >> 10), le);
+      writeUnit(out, 0xDC00 + (v & 0x3FF), le);
+    }
+  }
+
+  private static void writeNarrow(
+      ByteArrayOutputStream out, int cp, int max, String to, ErrorMode mode, int idx) {
+    if (cp <= max) {
+      out.write(cp);
+      return;
+    }
+    switch (mode) {
+      case STRICT -> throw refuseEncode(to, cp, idx);
+      case IGNORE -> {
+        // drop the unmappable code point
+      }
+      case REPLACE -> out.write('?');
+      case TRANSLITERATE -> {
+        String t = transliterate(cp);
+        if (t == null) {
+          out.write('?');
+        } else {
+          for (int i = 0; i < t.length(); i++) {
+            out.write((byte) t.charAt(i));
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * ASCII approximation for common Latin-1 letters and punctuation, or null
+   * when no approximation is defined (the caller emits {@code ?}).
+   */
+  private static String transliterate(int cp) {
+    return switch (cp) {
+      case 0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5 -> "A";
+      case 0xC6 -> "AE";
+      case 0xC7 -> "C";
+      case 0xC8, 0xC9, 0xCA, 0xCB -> "E";
+      case 0xCC, 0xCD, 0xCE, 0xCF -> "I";
+      case 0xD0 -> "D";
+      case 0xD1 -> "N";
+      case 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD8 -> "O";
+      case 0xD9, 0xDA, 0xDB, 0xDC -> "U";
+      case 0xDD -> "Y";
+      case 0xDF -> "ss";
+      case 0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5 -> "a";
+      case 0xE6 -> "ae";
+      case 0xE7 -> "c";
+      case 0xE8, 0xE9, 0xEA, 0xEB -> "e";
+      case 0xEC, 0xED, 0xEE, 0xEF -> "i";
+      case 0xF0 -> "d";
+      case 0xF1 -> "n";
+      case 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF8 -> "o";
+      case 0xF9, 0xFA, 0xFB, 0xFC -> "u";
+      case 0xFD, 0xFF -> "y";
+      case 0x20AC -> "EUR";
+      case 0xA9 -> "(C)";
+      case 0xAE -> "(R)";
+      case 0x2122 -> "TM";
+      case 0x2026 -> "...";
+      case 0x2018, 0x2019, 0x201C, 0x201D -> "\"";
+      case 0x2013, 0x2014 -> "-";
+      case 0xA0 -> " ";
+      default -> null;
+    };
   }
 }
