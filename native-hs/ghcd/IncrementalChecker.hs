@@ -84,6 +84,7 @@ module IncrementalChecker
   , multiDirtyModules
     -- * Slice 9 interface-ABI invalidation
   , abiFingerprint
+  , contentFingerprint
   , planAbiInvalidation
     -- * INV-COMP-008 epoch fingerprints (w183 unified ghcd)
   , epochFingerprint
@@ -861,6 +862,15 @@ abiFingerprint decls = HSig (sha256String payload)
     rows = sort [(n, fromMaybe "" s, e) | (n, s, e) <- decls]
     renderRow (n, s, e) = n ++ "\0" ++ s ++ "\0" ++ show e ++ "\0"
     payload = "ABI\0" ++ concatMap renderRow rows
+
+-- | Full-content fingerprint: SHA-256 over the exact source text under a
+-- distinct @"CONTENT"@ domain tag, so a content hash can never collide
+-- with an 'abiFingerprint' or epoch payload by construction. Any byte
+-- edit (including comment-only and whitespace edits) changes it, which
+-- is what makes the edited module itself dirty in a warm cache even
+-- when its ABI fingerprint is unchanged.
+contentFingerprint :: String -> HSig
+contentFingerprint src = HSig (sha256String ("CONTENT\0" ++ src))
 
 -- | ABI-gated re-check plan for one edited module: the module itself
 -- when its pre- and post-edit fingerprints agree (cutoff-pruned), the

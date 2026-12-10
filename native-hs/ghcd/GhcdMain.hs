@@ -7,7 +7,8 @@
 -- > ghcd --lsp         Content-Length-framed LSP 3.17 loop ('LspServer.handleJson')
 -- > ghcd --dap         Content-Length-framed DAP loop ('GhcdDapEngine')
 -- > ghcd --mcp [--seed FILE]...  newline-delimited MCP loop ('GhcdMcpJsonRpc')
--- > ghc  --daemon      line-command daemon loop (version/health/ping/quit)
+-- > ghc  --daemon      line-command daemon loop (version/health/ping/info,
+-- >                         warm-cache compile FILE...: compiled/cached lines)
 -- > ghc  --<mode> --target=B  resident mode qualified by one trailing
 --                           --target/--backend (B in ncg/llvm/jvm/clr/wasmgc)
 -- > ghc  --version     print the version line and exit 0
@@ -55,7 +56,7 @@ import qualified Data.Set as Set
 import Control.Exception (SomeException, try)
 import Data.Char (isAlphaNum, isDigit, isLower, isSpace, isUpper)
 import Data.Bits (xor)
-import Data.List (isInfixOf, isPrefixOf, isSuffixOf, partition, sort, stripPrefix)
+import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, partition, sort, stripPrefix)
 
 import Data.Word (Word64, Word8)
 import Numeric (showHex)
@@ -164,7 +165,9 @@ import GhcdDapEngine (DapFrame (..), DapRequest (..),
                       sessExcFilters, sessLogpoints, sessPaused,
                       sessWatchpoints, validExceptionFilters,
                       validHoverIdent, validWatchAccess)
-import IncrementalChecker (Decl (..), SigStatus (..), buildModGraph,
+import DaemonWarmCache (WarmCache, emptyWarmCache, planWarmRecompile)
+import IncrementalChecker (Decl (..), SigStatus (..), abiFingerprint,
+                               buildModGraph, contentFingerprint,
                                multiDirtyModules)
 import GhcdDapJson (Json)
 import qualified GhcdDapJson as DapJson
@@ -1556,8 +1559,11 @@ stagePipeMain args = do
       refuseBackend "stage: want --dump-bmstg - or --from-mstg - --to-target=T" >> exitFailure
 
 -- | Line-command daemon loop for @--daemon@: @version@, @health@,
--- @ping@, @info@ answered per line; @quit@/@exit@/EOF ends the loop;
--- anything else is @error: unknown command@ and the loop continues.
+-- @ping@, @info@ answered per line; @compile FILE...@ runs one warm-cache
+-- recompile (see Note [Warm recompile cache]); @quit@/@exit@/EOF ends
+-- the loop; anything else is @error: unknown command@ and the loop
+-- continues. The warm cache lives only in this loop's state: a failed
+-- compile leaves it untouched (fail closed, never poisoned).
 serveDaemon :: IO ()
 serveDaemon = serveDaemonWith Nothing
 
@@ -1575,8 +1581,8 @@ serveDaemonWith mtarget = do
     go = do
       hSetBuffering stdin LineBuffering
       hSetBuffering stdout LineBuffering
-      loop
-    loop = do
+      loop emptyWarmCache
+    loop cache = do
       done <- isEOF
       if done
         then return ()
@@ -1585,12 +1591,150 @@ serveDaemonWith mtarget = do
           case line of
             "quit" -> return ()
             "exit" -> return ()
-            "version" -> putStrLn ghcdVersion >> loop
-            "health" -> putStrLn ghcdHealth >> loop
-            "ping" -> putStrLn "pong" >> loop
-            "info" -> mapM_ putStrLn daemonInfoLines >> loop
-            "" -> loop
-            _other -> putStrLn "error: unknown command" >> loop
+            "version" -> putStrLn ghcdVersion >> loop cache
+            "health" -> putStrLn ghcdHealth >> loop cache
+            "ping" -> putStrLn "pong" >> loop cache
+            "info" -> mapM_ putStrLn daemonInfoLines >> loop cache
+            "" -> loop cache
+            _other -> case words line of
+              ("compile" : files) -> do
+                (replies, cache') <- warmCompile files cache
+                mapM_ putStrLn replies
+                loop cache'
+              _bad -> putStrLn "error: unknown command" >> loop cache
+
+-- | One-line rendering of a failure (daemon replies are one per line).
+singleLine :: String -> String
+singleLine s = case lines s of
+  (l : _ls) -> l
+  [] -> ""
+
+-- | Interface rows for warm-cache ABI fingerprints: signature lines
+-- (@name :: sig@, whitespace-normalised) plus top-level binder names,
+-- each tagged with its export status from the module header's export
+-- list (all binders exported when the header has none). Body text
+-- never enters a row, so a body-only edit is 'abiFingerprint'-equal.
+-- See Note [Warm recompile cache] in 'DaemonWarmCache'.
+ifaceRowsOf :: String -> [(String, Maybe String, Bool)]
+ifaceRowsOf src = sigRows ++ binderRows
+  where
+    srcLines = map unBird (lines src)
+    isIdent c = isLower c || isUpper c || isDigit c || c == '_' || c == '\''
+    identOf w = takeWhile isIdent w
+    startsIdent n = case n of
+      (c : _cs) -> isLower c || c == '_'
+      [] -> False
+    exported n = case exportNames of
+      Just ns -> n `elem` ns
+      Nothing -> True
+    exportNames = case [l | l <- srcLines, ("module" : _r) <- [words (trimBoth l)]] of
+      (l : _ls)
+        | '(' `elem` l ->
+            Just [ identOf (trimBoth chunk)
+                 | chunk <- splitComma (insideParen l)
+                 , not (null (trimBoth chunk))
+                 ]
+      _other -> Nothing
+    insideParen s = case dropWhile (/= '(') s of
+      ('(' : rest) -> takeWhile (/= ')') rest
+      _none -> ""
+    splitComma [] = []
+    splitComma s = let (a, rest) = break (== ',') s
+                   in trimBoth a : case rest of
+                     (_c : more) -> splitComma more
+                     [] -> []
+    sigRows =
+      [ (n, Just (unwords rest), exported n)
+      | l <- srcLines
+      , (w : "::" : rest) <- [words (trimBoth l)]
+      , let n = identOf w
+      , startsIdent n
+      ]
+    sigNames = [n | (n, _s, _e) <- sigRows]
+    colZero [] = False
+    colZero (c : _cs) = not (isSpace c)
+    binderRows =
+      [ (n, Nothing, exported n)
+      | l <- srcLines
+      , (w : _ws) <- [words l]
+      , colZero l
+      , let n = identOf w
+      , startsIdent n
+      , n `notElem` sigNames
+      , n `notElem` keywords
+      , '=' `elem` l
+      , not ("::" `isInfixOf` l)
+      ]
+    keywords = ["module", "import", "data", "type", "newtype", "class",
+                "instance", "deriving", "foreign", "infix", "infixl",
+                "infixr", "let", "where", "case", "if", "do"]
+
+-- | @compile FILE...@: discover the home-module graph, plan the warm
+-- recompile against the sealed cache, really compile the dirty
+-- closure in-process (JVM jar) and only then advance the cache. Any
+-- failure replies one @error:@ line and retains the old cache.
+-- See Note [Warm recompile cache] in 'DaemonWarmCache'.
+warmCompile :: [FilePath] -> WarmCache -> IO ([String], WarmCache)
+warmCompile [] cache =
+  pure (["error: compile needs at least one input file"], cache)
+warmCompile files cache = do
+  let searchDirs = dedupDirs (map takeDirectory files ++ ["."])
+  discovered <- discoverMakeGraph searchDirs files
+  case discovered of
+    Left e -> pure ([singleLine ("error: " ++ e)], cache)
+    Right (topo, byName) -> do
+      texts <- mapM (\i -> (\t -> (i, t)) <$> readTextOk (modPath i)) topo
+      case [e | (_i, Left e) <- texts] of
+        (e : _es) -> pure ([singleLine ("error: " ++ e)], cache)
+        [] -> finishWarm topo byName [t | (_i, Right t) <- texts] cache
+  where
+    readTextOk path = do
+      r <- try (B.readFile path) :: IO (Either SomeException B.ByteString)
+      pure $ case r of
+        Left e -> Left ("cannot read " ++ path ++ ": " ++ show e)
+        Right bs -> case utf8ToString bs of
+          Left e -> Left (path ++ ": " ++ e)
+          Right txt -> Right txt
+    finishWarm topo byName srcs oldCache = do
+      let entries =
+            [ (modName i, abiFingerprint (ifaceRowsOf txt), contentFingerprint txt)
+            | (i, txt) <- zip topo srcs
+            ]
+          graph = buildModGraph
+            [ (modName i, filter (`Map.member` byName) (modImports i))
+            | i <- topo
+            ]
+          (dirty, cached, planned) = planWarmRecompile graph oldCache entries
+          fmt xs = if null xs then "-" else intercalate "," xs
+          done cs = (["compiled: " ++ fmt dirty, "cached: " ++ fmt cached], cs)
+      if null dirty
+        then pure (done planned)
+        else do
+          let depClosure = goDep Set.empty dirty
+              goDep seen [] = seen
+              goDep seen (n : ns)
+                | n `Set.member` seen = goDep seen ns
+                | otherwise = case Map.lookup n byName of
+                    Nothing -> goDep (Set.insert n seen) ns
+                    Just info -> goDep (Set.insert n seen) (modImports info ++ ns)
+              compileMods0 = [i | i <- topo, modName i `Set.member` depClosure]
+              srcOf = Map.fromList [(modName i, txt) | (i, txt) <- zip topo srcs]
+              hasEntry ms = any (\i -> let ns = [n | (n, _s, _e) <- ifaceRowsOf (srcOf Map.! modName i)]
+                                       in "entry" `elem` ns || "main" `elem` ns) ms
+              -- A dirty subset without the entry module cannot link a
+              -- jar (entry arity); compile the full graph then, while
+              -- the reported sets stay the planner's cached/compiled.
+              compileMods = if hasEntry compileMods0 || not (hasEntry topo)
+                            then compileMods0 else topo
+          loaded <- loadInputs [modPath i | i <- compileMods] (targetProfile TargetJvmJar)
+          case loaded of
+            Left e -> pure ([singleLine ("error: compile failed: " ++ e)], oldCache)
+            Right modules -> do
+              let entry = pickMakeEntry False "main" modules
+                  opts = PipelineOpts entry [TargetJvmJar] False True
+              case compileModulesToTargets opts modules of
+                Left e -> pure ([singleLine ("error: compile failed: " ++ e)], oldCache)
+                Right _arts -> pure (done planned)
 
 -- ------------------------------------------------------------ LSP
 
