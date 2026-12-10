@@ -148,11 +148,13 @@ public final class DirectoryAndProcessOps {
   }
 
   /**
-   * Delete a file. Returns {@code 0} on success, {@code -1} when
-   * the path is empty, traverses, missing, or cannot be deleted
-   * (directories refuse here; use {@link #rmdir}). A dangling
-   * symlink is deletable (native {@code unlink} removes the link
-   * itself), so links are accepted even when their target is gone.
+   * Delete a non-directory. Returns {@code 0} on success, {@code -1}
+   * when the path is empty, traverses, missing, is a true directory,
+   * or cannot be deleted (use {@link #rmdir} for directories, which
+   * mirrors POSIX {@code unlink} refusing directories). Every other
+   * existing kind is deletable: regular files, FIFOs/sockets, and
+   * symlinks (a dangling symlink is deletable; native {@code unlink}
+   * removes the link itself, never its target).
    */
   public static int unlinkPath(String path) {
     Path p = checkedPath(path);
@@ -160,7 +162,8 @@ public final class DirectoryAndProcessOps {
       return OP_FAILED;
     }
     try {
-      if (!Files.isRegularFile(p) && !Files.isSymbolicLink(p)) {
+      if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)
+          || !Files.exists(p, LinkOption.NOFOLLOW_LINKS)) {
         return OP_FAILED;
       }
       Files.delete(p);
@@ -532,10 +535,17 @@ public final class DirectoryAndProcessOps {
     }
   }
 
-  /** Symbolic-link {@code target} at {@code link}; {@code 0}/{@code -1}. */
+  /**
+   * Symbolic-link {@code target} at {@code link}; {@code 0}/{@code -1}.
+   * The target is stored verbatim and is never accessed by this leg,
+   * so relative targets naming parents ({@code ../foo}) or absolute
+   * targets are legitimate link contents, not traversals: the
+   * fail-closed {@code ..} refusal applies only to the {@code link}
+   * path this leg actually creates.
+   */
   public static int symlinkPath(String target, String link) {
     Path dst = checkedPath(link);
-    if (target == null || dst == null || target.isEmpty() || hasTraversal(target)) {
+    if (target == null || dst == null || target.isEmpty()) {
       return OP_FAILED;
     }
     try {

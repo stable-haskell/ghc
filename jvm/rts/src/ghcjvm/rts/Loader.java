@@ -201,6 +201,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/Delay",
       "ghcjvm/rts/TimeoutOps",
       "ghcjvm/rts/MonotonicClock",
+      "ghcjvm/rts/CpuTimeOps",
       "ghcjvm/rts/FdWaitOps",
       "ghcjvm/rts/NandResume",
       "ghcjvm/rts/PosixFdOps",
