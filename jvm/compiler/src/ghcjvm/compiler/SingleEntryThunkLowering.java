@@ -46,8 +46,12 @@ import java.util.List;
  *   <li>the {@code let} body names the binder at most once in total (which
  *   implies at most once along any control-flow path), and that single use
  *   is a forcing scrutinee ({@code case <binder> of ...}, i.e. {@code
- *   App(binder, [])} as a {@link CaseE} scrutinee), never inside a {@link
- *   ConE} argument, a call argument, or a nested closure body;
+ *   App(binder, [])} as a {@link CaseE} scrutinee, or (w278-s3c) the
+ *   first argument of a {@code seq#} primop, whose semantics is
+ *   {@code case x of _ -> y}: the same in-place WHNF force strict
+ *   record/tuple loops use to demand a field), never inside a {@link
+ *   ConE} argument, a non-forcing call argument, or a nested closure
+ *   body;
  *   <li>neither the thunk body nor the {@code let} scope captures or
  *   resumes a multi-shot continuation ({@code control0#} and stack-capture
  *   family primops).
@@ -284,9 +288,24 @@ final class SingleEntryThunkLowering {
         if (op.args() == null) {
           return new PathUses(2, false);
         }
+        // w278-s3c: seq# forces its FIRST argument to WHNF in place
+        // (case x of _ -> y), so a sole seq# arg-0 mention outside a
+        // constructor/closure is a forcing use exactly like a case
+        // scrutinee. Every other primop argument (and seq# arg 1+)
+        // stays a non-forcing capture: laziness on those paths is
+        // unchanged. The op kind must be primop: a foreign/primcall
+        // label spelled seq# does not force.
+        boolean seqForcingHead = op.op() != null && "primop".equals(op.op().k())
+            && "seq#".equals(op.op().name());
         PathUses acc = PathUses.NONE;
-        for (Arg a : op.args()) {
-          acc = acc.then(argUses(a, key, insideCon, insideClosure));
+        for (int i = 0; i < op.args().size(); i++) {
+          Arg a = op.args().get(i);
+          if (seqForcingHead && i == 0 && a instanceof VarArg va && va.id() != null
+              && key.equals(va.id().key())) {
+            acc = acc.then(mention(!insideCon && !insideClosure));
+          } else {
+            acc = acc.then(argUses(a, key, insideCon, insideClosure));
+          }
         }
         return acc;
       }

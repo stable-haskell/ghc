@@ -43,9 +43,9 @@ import java.util.Set;
  *   <li>0-argument {@code "updatable"} closure (single-entry thunks belong
  *   to {@link SingleEntryThunkLowering}, never here);
  *   <li>body is a {@link CaseE} whose scrutinee is {@code App(target, [])};
- *   <li>exactly one {@code data} alternative whose right-hand side is {@code
- *   App(fieldBinder, [])} for one of its binders, where that binder rides a
- *   reference lane;
+ *   <li>one {@code data} alternative (w278-s3c: or several, see below) whose
+ *   right-hand side is {@code App(fieldBinder, [])} for one of its binders,
+ *   where that binder rides a reference lane;
  *   <li>the body's free variables are exactly {@code {target}};
  *   <li>when a constructor descriptor is available for the alternative, its
  *   arity matches the binder count (fail closed otherwise).
@@ -192,10 +192,27 @@ final class SelectorThunkLowering {
     if (Admission.isAbsentSumBottom(target)) {
       return Optional.empty();
     }
-    if (c.alts() == null || c.alts().size() != 1) {
+    if (c.alts() == null || c.alts().isEmpty()) {
       return Optional.empty();
     }
-    Alt alt = c.alts().get(0);
+    // w278-s3c: a multi-constructor record/tuple selector
+    // (case t of {A .. -> x_k; B .. -> x_k}) may also match, but only
+    // under the exhaustive same-lane discipline checked per alternative
+    // below and after the loop: every alternative projects a reference
+    // field at the same ref index with the same rep signature, every
+    // constructor descriptor is present, all descriptors share one tycon
+    // with identical field reps, and the alternatives exhaust that tycon
+    // (so a Selector projection can never observe a constructor the
+    // legacy case would have faulted on). The single-alternative shape
+    // keeps its historical descriptor-optional admission.
+    boolean multi = c.alts().size() > 1;
+    int refIndex = -1;
+    String conKey = null;
+    String sig0 = null;
+    String tyconKey0 = null;
+    String descSig0 = null;
+    Set<String> seenCons = new HashSet<>();
+    for (Alt alt : c.alts()) {
     if (alt == null || !"data".equals(alt.c())) {
       return Optional.empty();
     }
@@ -221,7 +238,7 @@ final class SelectorThunkLowering {
     // before the match, zero-width lanes skipped, word lanes uncounted),
     // and binders after the match are never visited by either old loop.
     int binderPos = -1;
-    int refIndex = 0;
+    int altRefIndex = 0;
     for (int i = 0; i < binders.size(); i++) {
       Binder b = binders.get(i);
       // A malformed binder frame is never a selector (previously a raw
@@ -240,7 +257,7 @@ final class SelectorThunkLowering {
           && reps.size() == 1
           && reps.get(0) != null
           && reps.get(0).isRef()) {
-        refIndex++;
+        altRefIndex++;
       } else if (reps == null
           || reps.isEmpty()
           || reps.size() != 1
@@ -265,8 +282,8 @@ final class SelectorThunkLowering {
     }
     // Fail closed against the constructor descriptor when available.
     // B3: one map probe (the old shape probed twice per candidate).
-    String conKey = alt.con() == null ? null : alt.con().key();
-    Constructor desc = conKey != null && ctors != null ? ctors.get(conKey) : null;
+    String altConKey = alt.con() == null ? null : alt.con().key();
+    Constructor desc = altConKey != null && ctors != null ? ctors.get(altConKey) : null;
     if (desc != null && desc.fieldReps() != null) {
       // w276-s2c: the binder spine must exactly saturate the descriptor
       // arity; a partial/oversaturated spine would project a lane the
@@ -289,6 +306,56 @@ final class SelectorThunkLowering {
         }
       }
     }
+    // w278-s3c per-alternative consistency (see the loop prologue): the
+    // same rep signature and the same projected ref lane on every
+    // alternative; multi-alternative shapes additionally require a
+    // present, distinct descriptor per constructor over one tycon with
+    // identical field-rep kinds. A malformed binder frame yields no
+    // signature and refuses.
+    String sig = repSignature(binders);
+    if (sig == null) {
+      return Optional.empty();
+    }
+    if (sig0 == null) {
+      sig0 = sig;
+      refIndex = altRefIndex;
+      conKey = altConKey;
+    } else if (altRefIndex != refIndex || !sig.equals(sig0)) {
+      return Optional.empty();
+    }
+    if (multi) {
+      if (ctors == null || altConKey == null || desc == null || desc.fieldReps() == null
+          || desc.tycon() == null || desc.tycon().key() == null || !seenCons.add(altConKey)) {
+        return Optional.empty();
+      }
+      String dSig = repSignatureOf(desc.fieldReps());
+      if (dSig == null) {
+        return Optional.empty();
+      }
+      if (tyconKey0 == null) {
+        tyconKey0 = desc.tycon().key();
+        descSig0 = dSig;
+      } else if (!tyconKey0.equals(desc.tycon().key()) || !dSig.equals(descSig0)) {
+        return Optional.empty();
+      }
+    }
+    }
+    // w278-s3c: multi-alternative admission is exhaustive-only: the
+    // descriptor map must carry exactly one constructor per alternative
+    // for the shared tycon, never a further constructor the legacy case
+    // would fault on but a Selector projection would misread.
+    if (multi) {
+      int tyconCons = 0;
+      for (Constructor dc : ctors.values()) {
+        if (dc != null && dc.tycon() != null && tyconKey0 != null
+            && tyconKey0.equals(dc.tycon().key())) {
+          tyconCons++;
+        }
+      }
+      if (tyconCons != c.alts().size()) {
+        return Optional.empty();
+      }
+    }
     // The body's free variables must be exactly {target}: a pure
     // projection with no other captures.
     Set<String> free = new HashSet<>();
@@ -298,8 +365,10 @@ final class SelectorThunkLowering {
     if (c.binder() != null && c.binder().id() != null) {
       free.remove(c.binder().id().key());
     }
-    for (Binder b : binders) {
-      free.remove(b.id().key());
+    for (Alt a : c.alts()) {
+      for (Binder b : a.binders()) {
+        free.remove(b.id().key());
+      }
     }
     // The projected binder use inside rhs is bound; what remains must be
     // exactly the target. B3: no singleton-set allocation on this path.
@@ -313,6 +382,51 @@ final class SelectorThunkLowering {
       return Optional.empty();
     }
     return Optional.of(new Spec(target.key(), refIndex, conKey));
+  }
+
+  /**
+   * w278-s3c: lane-kind signature of one alternative's binder spine
+   * ({@code r} ref, {@code v} void, {@code w} word, {@code z} zero-width or
+   * multi-lane), or null on a malformed frame (null binder, identity, or
+   * key). Multi-alternative selectors require identical signatures so the
+   * projected ref index addresses the same lane shape on every
+   * constructor.
+   */
+  private static String repSignature(List<Binder> binders) {
+    if (binders == null) {
+      return null;
+    }
+    StringBuilder sb = new StringBuilder(binders.size());
+    for (Binder b : binders) {
+      if (b == null || b.id() == null || b.id().key() == null) {
+        return null;
+      }
+      sb.append(laneKind(b.reps()));
+    }
+    return sb.toString();
+  }
+
+  /** w278-s3c: lane-kind signature of a descriptor field-rep spine. */
+  private static String repSignatureOf(List<Rep> reps) {
+    if (reps == null) {
+      return null;
+    }
+    StringBuilder sb = new StringBuilder(reps.size());
+    for (Rep r : reps) {
+      if (r == null) {
+        return null;
+      }
+      sb.append(r.isRef() ? 'r' : r.isVoid() ? 'v' : 'w');
+    }
+    return sb.toString();
+  }
+
+  private static char laneKind(List<Rep> reps) {
+    if (reps == null || reps.size() != 1 || reps.get(0) == null) {
+      return 'z';
+    }
+    Rep r = reps.get(0);
+    return r.isRef() ? 'r' : r.isVoid() ? 'v' : 'w';
   }
 
   /**
