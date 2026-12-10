@@ -1417,6 +1417,11 @@ ghcArrayFreeze :: CallSite
 ghcArrayFreeze = CallSite ghcArrayRef "Freeze" False []
   (TClass ghcArrayRef) [TClass ghcArrayRef]
 
+-- | Slice clone (@cloneArray#@ family, see 'GhcClrRtsGen' @Clone@).
+ghcArrayClone :: CallSite
+ghcArrayClone = CallSite ghcArrayRef "Clone" False []
+  (TClass ghcArrayRef) [TClass ghcArrayRef, TInt64, TInt64]
+
 ghcAddrRef :: CilTypeRef
 ghcAddrRef = rtsRef "GhcAddr"
 
@@ -2533,6 +2538,7 @@ convTable = Map.fromList
   , ("int2Float#", (TFloat64, [IConv ConvR4]))
   , ("word2Float#", (TFloat64, [IConv ConvR4]))
   , ("float2Int#", (TInt64, [IConv ConvI8]))
+  , ("float2Word#", (TInt64, [IConv ConvU8]))
   , ("float2Double#", (TFloat64, []))
   , ("double2Float#", (TFloat64, [IConv ConvR4]))
   , ("intToFloat#", (TFloat64, [IConv ConvR4]))
@@ -2608,7 +2614,7 @@ convBoxedSource name
   | otherwise = TInt64
   where
     floatSources =
-      [ "float2Int#", "float2Double#"
+      [ "float2Int#", "float2Word#", "float2Double#"
       , "double2Int#", "double2Int64#", "double2Word#", "double2Word64#"
       , "double2Float#", "castDoubleToWord64#", "castFloatToWord32#"
       ]
@@ -2869,6 +2875,58 @@ lowerEncodeDouble label args = case stripVoidArgs args of
       [TInt64, TInt64, TInt64]
     scaleBSite = CallSite sysMath "ScaleB" False [] TFloat64
       [TFloat64, TInt32]
+
+-- Note [Foreign Atan2 Calls]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @GHC.Internal.Float@ binds the two-argument inverse tangent
+-- through the C library (@atan2@ for 'Double#', @atan2f@ for
+-- 'Float#'): there is no 'atan2Double#' primop in GHC 9.14, so the
+-- MSTG document carries a @ForeignStatic@ with exactly those
+-- labels. Admission is exact-shape (see 'isAtan2Call'): @ccall@,
+-- @unsafe@, function, two payload arguments after trailing
+-- erased-state tokens drop, and the single matching-lane result
+-- rep (@double@, or @float@). Lowering is 'System.Math.Atan2'
+-- (resp. 'System.MathF.Atan2' on narrowed @float32@ lanes widened
+-- back to the carrier), whose IEEE-754 quadrant/sign/zero behavior
+-- matches libm exactly; any other conv, safety, label, or shape
+-- stays the loud foreign refusal.
+
+-- | Exact-shape admission for the @atan2@\/@atan2f@ foreign family
+-- (see Note [Foreign Atan2 Calls]).
+isAtan2Call :: String -> String -> String -> Bool -> [Ast.AstArg]
+  -> [Ast.AstRep] -> Bool
+isAtan2Call conv safety label isFunc args reps =
+  conv == "ccall"
+    && safety == "unsafe"
+    && isFunc
+    && length (stripVoidArgs args) == 2
+    && case (label, reps) of
+      ("atan2", [rep]) -> Ast.repSpelling rep == "double"
+      ("atan2f", [rep]) -> Ast.repSpelling rep == "float"
+      _ -> False
+
+-- | Lower an admitted @atan2@\/@atan2f@ foreign call (see Note
+-- [Foreign Atan2 Calls]) to the matching BCL call.
+lowerAtan2Call :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerAtan2Call label args = case stripVoidArgs args of
+  [yA, xA] -> do
+    (yty, ycode) <- lowerArg yA
+    y <- either throwL return (coerceTo TFloat64 (yty, ycode))
+    (xty, xcode) <- lowerArg xA
+    x <- either throwL return (coerceTo TFloat64 (xty, xcode))
+    if label == "atan2"
+      then return (TFloat64, y ++ x
+        ++ [ICall (CallSite sysMath "Atan2" False [] TFloat64
+              [TFloat64, TFloat64])])
+      else do
+        ySlot <- freshSlot TFloat32
+        xSlot <- freshSlot TFloat32
+        let siteF = CallSite sysMathF "Atan2" False [] TFloat32
+              [TFloat32, TFloat32]
+        return (TFloat64, y ++ [IConv ConvR4, IStLoc ySlot]
+          ++ x ++ [IConv ConvR4, IStLoc xSlot]
+          ++ [ILdLoc ySlot, ILdLoc xSlot, ICall siteF, IConv ConvR8])
+  _ -> throwL ("primop arity mismatch: " ++ label)
 
 -- Note [C-Memory Foreign Calls]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -4572,6 +4630,8 @@ lowerExpr expr = case expr of
         then lowerClockMonotonic
         else if isEncodeDoubleCall conv safety label isFunc args reps
           then lowerEncodeDouble label args
+          else if isAtan2Call conv safety label isFunc args reps
+            then lowerAtan2Call label args
           else if isCMemoryCall conv safety label isFunc args reps
             then lowerCMemory label args reps
             else lowerForeignStub label args reps
@@ -4859,8 +4919,7 @@ isStatefulPrimop name = name `elem`
   , "readSmallArray#", "writeSmallArray#", "indexSmallArray#"
   , "thawArray#", "thawSmallArray#"
   , "freezeArray#", "freezeSmallArray#"
-  , "cloneArray#", "cloneMutableArray#"
-  , "cloneSmallArray#", "cloneSmallMutableArray#"
+  , "cloneMutableArray#", "cloneSmallMutableArray#"
   , "sizeofArray#", "sizeofMutableArray#", "sizeofSmallArray#"
   , "sizeofSmallMutableArray#", "getSizeofSmallMutableArray#"
   , "shrinkSmallMutableArray#"
@@ -5220,13 +5279,21 @@ statefulCode primop vals = case (primop, vals) of
   ("unsafeFreezeSmallArray#", [mj]) -> Right (PairIt, fst mj, snd mj)
   ("unsafeThawArray#", [mj]) -> Right (PairIt, fst mj, snd mj)
   ("unsafeThawSmallArray#", [mj]) -> Right (PairIt, fst mj, snd mj)
+  -- GHC 9.14 slice shapes @(arr, off, len)@: 'freezeArray#'/
+  -- 'thawArray#' and the mutable clones copy exactly that slice
+  -- through 'GhcArray.Clone'; the one-argument spellings are the
+  -- legacy whole-array kernel shape, kept as the 'Freeze' copy.
+  ("freezeArray#", [a, o, n]) -> cloneArr a o n
+  ("freezeSmallArray#", [a, o, n]) -> cloneArr a o n
+  ("thawArray#", [a, o, n]) -> cloneArr a o n
+  ("thawSmallArray#", [a, o, n]) -> cloneArr a o n
+  ("cloneMutableArray#", [a, o, n]) -> cloneArr a o n
+  ("cloneSmallMutableArray#", [a, o, n]) -> cloneArr a o n
   ("freezeArray#", [mj]) -> freezeArr mj
   ("freezeSmallArray#", [mj]) -> freezeArr mj
   ("thawArray#", [mj]) -> freezeArr mj
   ("thawSmallArray#", [mj]) -> freezeArr mj
-  ("cloneArray#", [mj]) -> freezeArr mj
   ("cloneMutableArray#", [mj]) -> freezeArr mj
-  ("cloneSmallArray#", [mj]) -> freezeArr mj
   ("cloneSmallMutableArray#", [mj]) -> freezeArr mj
   ("copyArray#", [s, so, d, do_, n]) -> copyArr s so d do_ n
   ("copyMutableArray#", [s, so, d, do_, n]) -> copyArr s so d do_ n
@@ -5459,6 +5526,12 @@ statefulCode primop vals = case (primop, vals) of
       -> Either String (PairMode, CilType, [CilInstr])
     freezeArr mj = directObj <$> typedCall "freezeArray#"
       ghcArrayFreeze [TClass ghcArrayRef] [mj]
+    -- | Slice clone through 'GhcArray.Clone' @(src, off, len)@.
+    cloneArr :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    cloneArr a o n = directObj <$> typedCall "cloneArray# slice"
+      ghcArrayClone [TClass ghcArrayRef, TInt64, TInt64] [a, o, n]
     -- | Object-array blit with word lanes.
     copyArr :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
       -> (CilType, [CilInstr]) -> (CilType, [CilInstr])
@@ -6062,6 +6135,7 @@ elemWriteCode lane arr sub (vty, vcode) =
 isPureArrayPrimop :: String -> Bool
 isPureArrayPrimop name = name `elem`
   [ "sizeofByteArray#", "indexIntArray#", "indexWordArray#"
+  , "cloneArray#", "cloneSmallArray#"
   , "indexWord8Array#", "compareByteArrays#"
   , "byteArrayContents#", "mutableByteArrayContents#"
   , "sizeofMutableByteArray#"
@@ -6083,6 +6157,12 @@ lowerPureArrayOp name args
     lowerPure :: String -> [(CilType, [CilInstr])]
       -> Either String (CilType, [CilInstr])
     lowerPure primop vals = case (primop, vals) of
+      -- Pure immutable slice clones (GHC 9.14 @(arr, off, len)@):
+      -- the same 'GhcArray.Clone' copy as the stateful family.
+      ("cloneArray#", [(aty, acode), (oty, ocode), (nty, ncode)]) ->
+        cloneOf aty acode oty ocode nty ncode
+      ("cloneSmallArray#", [(aty, acode), (oty, ocode), (nty, ncode)]) ->
+        cloneOf aty acode oty ocode nty ncode
       ("sizeofByteArray#", [(ty, code)]) -> sizeOf ty code
       ("sizeofMutableByteArray#", [(ty, code)]) -> sizeOf ty code
       -- See Note [Pinned Byte Arrays] in "GhcClrRtsGen".
@@ -6116,6 +6196,11 @@ lowerPureArrayOp name args
                     , not (isAddrElemOp lane) ->
         lowerElemRead lane a i
       _ -> Left ("primop arity mismatch: " ++ primop)
+    cloneOf aty acode oty ocode nty ncode = do
+      arr <- coerceTo (TClass ghcArrayRef) (aty, acode)
+      off <- coerceTo TInt64 (oty, ocode)
+      len <- coerceTo TInt64 (nty, ncode)
+      Right (TObject, arr ++ off ++ len ++ [ICall ghcArrayClone])
     sizeOf ty code = do
       arr <- coerceTo (TClass byteArrayRef) (ty, code)
       n <- coerceTo TInt64 (TInt32, arr ++ [ICall byteArrayGetLen])
@@ -6828,6 +6913,7 @@ isFloatTrans name = name `elem`
   , "expm1Float#", "log1pFloat#", "fabsFloat#"
   , "fmsubFloat#", "fnmaddFloat#", "fnmsubFloat#"
   , "powerFloat#", "**##"
+  , "atan2Double#", "atan2Float#"
   ]
 
 -- | Admit the mantissa/exponent decoder spellings (see Note [Unboxed
@@ -6877,6 +6963,13 @@ lowerFloatTrans name args = do
       (ty, code) <- lowerArg a
       c <- either throwL return (coerceTo TFloat64 (ty, code))
       singleFloat name c
+    (True, [a1, a2]) | name == "atan2Double#" -> do
+      (ty1, code1) <- lowerArg a1
+      c1 <- either throwL return (coerceTo TFloat64 (ty1, code1))
+      (ty2, code2) <- lowerArg a2
+      c2 <- either throwL return (coerceTo TFloat64 (ty2, code2))
+      let atan2Site = CallSite sysMath "Atan2" False [] TFloat64 [TFloat64, TFloat64]
+      return (TFloat64, c1 ++ c2 ++ [ICall atan2Site])
     (True, [a1, a2]) | name == "**##" -> do
       (ty1, code1) <- lowerArg a1
       c1 <- either throwL return (coerceTo TFloat64 (ty1, code1))
@@ -6884,6 +6977,18 @@ lowerFloatTrans name args = do
       c2 <- either throwL return (coerceTo TFloat64 (ty2, code2))
       let powSite = CallSite sysMath "Pow" False [] TFloat64 [TFloat64, TFloat64]
       return (TFloat64, c1 ++ c2 ++ [ICall powSite])
+    (False, [a1, a2]) | name == "atan2Float#" -> do
+      (ty1, code1) <- lowerArg a1
+      c1 <- either throwL return (coerceTo TFloat64 (ty1, code1))
+      (ty2, code2) <- lowerArg a2
+      c2 <- either throwL return (coerceTo TFloat64 (ty2, code2))
+      t1 <- freshSlot TFloat32
+      t2 <- freshSlot TFloat32
+      let atan2SiteF = CallSite sysMathF "Atan2" False [] TFloat32 [TFloat32, TFloat32]
+      return (TFloat64,
+        c1 ++ [IConv ConvR4, IStLoc t1]
+          ++ c2 ++ [IConv ConvR4, IStLoc t2]
+          ++ [ILdLoc t1, ILdLoc t2, ICall atan2SiteF, IConv ConvR8])
     (False, [a1, a2]) | name == "powerFloat#" -> do
       (ty1, code1) <- lowerArg a1
       c1 <- either throwL return (coerceTo TFloat64 (ty1, code1))
@@ -6913,7 +7018,8 @@ lowerFloatTrans name args = do
     -- | One-operand spellings; a binary or ternary spelling applied
     -- to one argument falls through to the arity refusal.
     isUnary :: String -> Bool
-    isUnary n = n /= "**##" && n /= "powerFloat#" && not (isFma n)
+    isUnary n = n /= "**##" && n /= "powerFloat#"
+      && n /= "atan2Double#" && n /= "atan2Float#" && not (isFma n)
     -- | Single-argument double lane.
     singleDouble :: String -> [CilInstr] -> Lower (CilType, [CilInstr])
     singleDouble n c = case n of

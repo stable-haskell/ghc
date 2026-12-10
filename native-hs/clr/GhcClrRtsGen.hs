@@ -1570,6 +1570,23 @@ ghcArrayDef = mkClass "GhcArray" True False
           [TClass ghcArrayRef, TInt64, TClass ghcArrayRef, TInt64, TInt64])
       , ILdLoc 0, IRet
       ]
+  -- | Slice clone for @cloneArray#@\/@cloneMutableArray#@\/
+  -- @freezeArray#@ (all @(src, off, len)@ in GHC 9.14): a fresh
+  -- array of @len@ nulls filled by 'Copy' from the source slice.
+  -- A negative or oversized slice faults in 'Copy'/'New' on a real
+  -- host (native GHC leaves it undefined), never silently wraps.
+  , mkStaticLocals "Clone" (TClass ghcArrayRef)
+      [("src", TClass ghcArrayRef), ("off", TInt64), ("n", TInt64)]
+      [CilLocal (TClass ghcArrayRef) False]
+      [ ILdArg 2, IConv ConvI4, ILdNull
+      , ICall (CallSite ghcArrayRef "New" False []
+          (TClass ghcArrayRef) [TInt32, TObject])
+      , IStLoc 0
+      , ILdArg 0, ILdArg 1, ILdLoc 0, ILdcI8 0, ILdArg 2
+      , ICall (CallSite ghcArrayRef "Copy" False [] TVoid
+          [TClass ghcArrayRef, TInt64, TClass ghcArrayRef, TInt64, TInt64])
+      , ILdLoc 0, IRet
+      ]
   ]
 
 -- | Attach explicit locals to a method built by 'mkMethod'.
