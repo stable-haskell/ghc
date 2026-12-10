@@ -36,17 +36,67 @@ AUDITED_REQ_TH_SUITES = frozenset({
 })
 
 
+def normalize_raw_status(raw):
+    """Canonicalize a noisy raw status (stderr-flavoured spellings).
+
+    Whitespace/case-folded known tokens map to the accepted ingest
+    spellings; ``FAIL:<reason>``-style prefixes keep their reason.
+    Unknown text passes through stripped (downstream ``NOT_RUN``);
+    non-strings pass through untouched.  Normalization only folds
+    spelling -- a FAIL token never becomes PASS/XPASS (INV-TEST-003).
+    Mirrors ``testsuite_pixel_matrix.normalize_raw_status``.
+    """
+    if not isinstance(raw, str):
+        return raw
+    s = raw.strip()
+    low = s.lower().replace(" ", "_")
+    known = {"pass": "PASS", "expected_pass": "PASS",
+             "fail": "FAIL", "unexpected_failure": "FAIL",
+             "fail_expected": "EXPECTED_BROKEN",
+             "expected_fail": "EXPECTED_BROKEN",
+             "pass_unexpected": "UNEXPECTED_PASS",
+             "unexpected_pass": "UNEXPECTED_PASS", "xpass": "UNEXPECTED_PASS",
+             "blocked": "BLOCKED", "skipped": "SKIPPED", "way_na": "SKIPPED"}
+    if low in known:
+        return known[low]
+    head, sep, tail = low.partition(":")
+    if sep and head in known:
+        return "%s:%s" % (known[head], tail.strip().split()[0].upper()
+                          if tail.strip() else "")
+    return s
+
+
+def _norm_suite(suite):
+    """Suite spelling hygiene: ``\\`` -> ``/``, strip ``./``/trailing ``/``,
+    collapse ``//`` -- runtests dirs arrive in all of these spellings."""
+    s = str(suite or "").replace("\\", "/").strip()
+    while s.startswith("./"):
+        s = s[2:]
+    while "//" in s:
+        s = s.replace("//", "/")
+    return s.rstrip("/")
+
+
 def expect_broken(test, way):
-    """Way-precise structured ``xb`` first, else legacy gate tags."""
+    """Way-precise structured ``xb`` first, else legacy gate tags.
+
+    Malformed structured entries (wrong arity, ``ways`` not a
+    list/tuple -- a bare string would substring-match ways) raise
+    ``ValueError`` so callers fail closed to ``unknown``, never to a
+    genuine/stale tag.  Tuple entries are way-precise like lists.
+    Mirrors ``testsuite_pixel_matrix._expect_broken``.
+    """
     if not isinstance(test, dict):
         raise ValueError("unknown test record %r" % (test,))
     xb = test.get("xb")
     if xb:
         for entry in xb:
             if isinstance(entry, (list, tuple)):
-                if len(entry) != 2:  # malformed: fail closed as broken
-                    return True
+                if len(entry) != 2:
+                    raise ValueError("malformed xb entry %r" % (entry,))
                 _ticket, ways = entry
+                if ways is not None and not isinstance(ways, (list, tuple)):
+                    raise ValueError("malformed xb ways %r" % (ways,))
                 if not ways or way in ways:
                     return True
             else:
@@ -71,7 +121,7 @@ def expect_fail_gated(test):
 
 
 def suite_is_file_scoped_req_th(suite):
-    suite = str(suite or "")
+    suite = _norm_suite(suite)
     return (suite in FILE_SCOPED_REQ_TH_SUITES
             or suite in AUDITED_REQ_TH_SUITES
             or suite.startswith("annotations/"))
@@ -97,21 +147,27 @@ def stale_req_th_xpass(test, way):
 
 
 def suite_bucket(test):
-    """Top XPASS bucket: ``th`` / ``annotations`` / ``should_fail`` / head."""
-    suite = _suite_of(test)
+    """Top XPASS bucket: ``th`` / ``annotations`` / ``should_fail`` / head.
+
+    Suite spellings are normalized first (``./th``, ``th\\sub``,
+    ``th/``); any ``should_fail`` path component buckets to
+    ``should_fail`` (``parser/should_fail/sub`` included), with the
+    ``th``/``annotations`` heads taking precedence as before.
+    """
+    suite = _norm_suite(_suite_of(test))
     if suite == "th" or suite.startswith("th/"):
         return "th"
     if suite == "annotations" or suite.startswith("annotations/"):
         return "annotations"
-    if suite == "should_fail" or suite.endswith("/should_fail"):
+    if "should_fail" in suite.split("/"):
         return "should_fail"
     return suite.split("/", 1)[0] if suite else "unknown"
 
 
 def xpass_tag(test, way):
-    """Tag an XPASS verdict; malformed records fail closed to ``unknown``
-    only via the pixel-matrix diagnostic, here malformed ``xb`` counts
-    as expect-broken (conservative: never stale, never normalized)."""
+    """Tag an XPASS verdict; malformed records (incl. malformed ``xb``)
+    fail closed to ``unknown`` (never stale, never genuine, never
+    normalized) -- matching the pixel-matrix diagnostic exactly."""
     if not isinstance(test, dict) or not test:
         return "unknown"
     try:

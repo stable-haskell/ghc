@@ -525,15 +525,65 @@ def _canon(suite, name):
     return "%s:%s" % (suite, name)
 
 
+def normalize_raw_status(raw):
+    """Canonicalize a noisy raw status (stderr-flavoured spellings).
+
+    Whitespace/case-folded known tokens map to the accepted ingest
+    spellings; ``FAIL:<reason>``-style prefixes keep their reason.
+    Unknown text passes through stripped (downstream ``NOT_RUN``);
+    non-strings pass through untouched.  Normalization only folds
+    spelling -- a FAIL token never becomes PASS/XPASS (INV-TEST-003).
+    Mirrors ``testsuite_expected.normalize_raw_status``.
+    """
+    if not isinstance(raw, str):
+        return raw
+    s = raw.strip()
+    low = s.lower().replace(" ", "_")
+    known = {"pass": "PASS", "expected_pass": "PASS",
+             "fail": "FAIL", "unexpected_failure": "FAIL",
+             "fail_expected": "EXPECTED_BROKEN",
+             "expected_fail": "EXPECTED_BROKEN",
+             "pass_unexpected": "UNEXPECTED_PASS",
+             "unexpected_pass": "UNEXPECTED_PASS", "xpass": "UNEXPECTED_PASS",
+             "blocked": "BLOCKED", "skipped": "SKIPPED", "way_na": "SKIPPED"}
+    if low in known:
+        return known[low]
+    head, sep, tail = low.partition(":")
+    if sep and head in known:
+        return "%s:%s" % (known[head], tail.strip().split()[0].upper()
+                          if tail.strip() else "")
+    return s
+
+
+def _norm_suite(suite):
+    """Suite spelling hygiene: ``\\`` -> ``/``, strip ``./``/trailing ``/``,
+    collapse ``//`` -- runtests dirs arrive in all of these spellings.
+    Mirrors ``testsuite_expected._norm_suite``."""
+    s = str(suite or "").replace("\\", "/").strip()
+    while s.startswith("./"):
+        s = s[2:]
+    while "//" in s:
+        s = s.replace("//", "/")
+    return s.rstrip("/")
+
+
 def _expect_broken(test, way):
     # Structured entries (xb) are way-precise: a bare ticket applies to
     # every way, a [ticket, ways] entry only to its listed ways. Without
-    # structured entries, fall back to the legacy gate tags.
+    # structured entries, fall back to the legacy gate tags.  Malformed
+    # structured entries (wrong arity, bare-string ways that would
+    # substring-match) raise ValueError so callers fail closed to
+    # `unknown`, never to a genuine/stale tag.  Tuple entries are
+    # way-precise like lists (mirrors testsuite_expected.expect_broken).
     xb = test.get("xb")
     if xb:
         for entry in xb:
-            if isinstance(entry, list):
+            if isinstance(entry, (list, tuple)):
+                if len(entry) != 2:
+                    raise ValueError("malformed xb entry %r" % (entry,))
                 _ticket, ways = entry
+                if ways is not None and not isinstance(ways, (list, tuple)):
+                    raise ValueError("malformed xb ways %r" % (ways,))
                 if not ways or way in ways:
                     return True
             else:
@@ -626,7 +676,7 @@ def _suite_is_file_scoped_req_th(suite):
     declares ``req_th``), modulo the expect_broken/expect_fail guards
     in :func:`_stale_req_th_xpass` which always run first.
     """
-    suite = str(suite or "")
+    suite = _norm_suite(suite)
     return (suite in _FILE_SCOPED_REQ_TH_SUITES
             or suite in _AUDITED_REQ_TH_SUITES
             or suite.startswith("annotations/"))
@@ -663,7 +713,7 @@ def _stale_req_th_xpass(test, way):
     suite = str(test.get("s") or "")
     if not suite:
         suite = str(test.get("id") or "").split(":", 1)[0]
-    return _suite_is_file_scoped_req_th(suite)
+    return _suite_is_file_scoped_req_th(_norm_suite(suite))
 
 
 def classify_ingested(raw_status, test, way, apply_gates=True):
@@ -676,6 +726,7 @@ def classify_ingested(raw_status, test, way, apply_gates=True):
     (campaign, stock oracle) keep the source verdict verbatim
     (``INV-TEST-001``); their gates stay visible in the inspector payload.
     """
+    raw_status = normalize_raw_status(raw_status)
     if raw_status in ("PASS", "pass", "expected_pass"):
         if apply_gates and _expect_broken(test, way):
             return "UNEXPECTED_PASS"
@@ -717,11 +768,12 @@ def _xpass_bucket(test):
     suite = str(test.get("s") or "") if isinstance(test, dict) else ""
     if not suite and isinstance(test, dict):
         suite = str(test.get("id") or "").split(":", 1)[0]
+    suite = _norm_suite(suite)
     if suite == "th" or suite.startswith("th/"):
         return "th"
     if suite == "annotations" or suite.startswith("annotations/"):
         return "annotations"
-    if suite == "should_fail" or suite.endswith("/should_fail"):
+    if "should_fail" in suite.split("/"):
         return "should_fail"
     return suite.split("/", 1)[0] if suite else "unknown"
 
@@ -739,6 +791,7 @@ def xpass_diagnostic(raw_status, test, way):
     record that makes classification raise fails closed: XPASS raws
     stay UNEXPECTED_PASS/unknown, never PASS.
     """
+    raw_status = normalize_raw_status(raw_status)
     try:
         status = classify_ingested(raw_status, test, way)
     except Exception:
