@@ -78,6 +78,7 @@ module InTreeMstgPipeline
   , compileModulesWithCas
   , linkCompiledJar
   , linkCompiledJarStrict
+  , lowerFfiNative
   ) where
 
 import Control.Exception (SomeException, try)
@@ -162,6 +163,7 @@ import MstgAst
   , MstgItem (..)
   , MstgLit (..)
   , MstgModule (..)
+  , MstgOp (..)
   , MstgRep (..)
   , MstgRhs (..)
   , TargetProfile
@@ -1365,10 +1367,138 @@ strictJvmProgram :: MstgModule -> String -> Either String JvmProgram
 strictJvmProgram mm want = do
   entry0 <- JvmBackend.validateBackendEntry want
   entry <- resolveEntryStrict entry0 mm
-  linked <- mergeForLink False entry [mm]
+  linked0 <- mergeForLink False entry [mm]
+  linked <- lowerFfiNative linked0
   prog <- mstgToJvmProgram linked entry []
   _ <- JvmBackend.verifyBackendClasses (jvmMainClass prog) (jvmClasses prog)
   Right prog
+
+-- | Admitted static-@ccall@ libm symbols lowering to the exact
+-- @java.lang.Math@ delegate primops of the JVM lane (see Note
+-- [W274-s9d FfiNative Downcall Lowering]): unary @Double -> Double@
+-- symbols map to their @*Double#@ primops; @pow@ maps to @**##@.
+ffiNativeUnary :: [(String, String)]
+ffiNativeUnary =
+  [ (s, s ++ "Double#")
+  | s <- [ "sin", "cos", "tan", "asin", "acos", "atan"
+         , "sinh", "cosh", "tanh", "asinh", "acosh", "atanh"
+         , "exp", "expm1", "log", "log1p", "sqrt", "fabs" ]
+  ]
+
+-- | Lower every foreign call in a linked module (see Note
+-- [W274-s9d FfiNative Downcall Lowering]): admitted static
+-- @ccall@ safe\/unsafe libm shapes become their primop lanes with
+-- the trailing STG state-token argument dropped; every other
+-- foreign shape (dynamic, @capi@, @interruptible@, unknown symbol,
+-- wrong arity or result rep) refuses deterministically with no
+-- class bytes, never the historical verified zero stub.
+lowerFfiNative :: MstgModule -> Either String MstgModule
+lowerFfiNative mm = do
+  items <- mapM ffiItem (mstgItems mm)
+  Right (mm {mstgItems = items})
+  where
+    ffiItem (MBindGroup rec binds) = MBindGroup rec <$> mapM ffiBind binds
+    ffiItem (MStringItem b s) = Right (MStringItem b s)
+    ffiBind (MstgBind b rhs) = MstgBind b <$> ffiRhs rhs
+    ffiRhs (MClosure u ccs free args body tr dead) =
+      MClosure u ccs free args <$> ffiExpr body <*> pure tr <*> pure dead
+    ffiRhs (MConRhs ccs con args mstrs) = Right (MConRhs ccs con args mstrs)
+    ffiRhs (MThunk e) = MThunk <$> ffiExpr e
+    ffiRhs (MSingleEntry e) = MSingleEntry <$> ffiExpr e
+    ffiRhs (MSelector n i a) = Right (MSelector n i a)
+    ffiExpr (MOp op args reps ty) = ffiOp op args reps ty
+    ffiExpr (MCase e b t alts) =
+      MCase <$> ffiExpr e <*> pure b <*> pure t <*> mapM ffiAlt alts
+    ffiExpr (MLet r binds e) = MLet r <$> mapM ffiBind binds <*> ffiExpr e
+    ffiExpr (MLetNoEscape r binds e) =
+      MLetNoEscape r <$> mapM ffiBind binds <*> ffiExpr e
+    ffiExpr (MTick n e) = MTick n <$> ffiExpr e
+    ffiExpr (MSpeculativeEval n e1 e2) =
+      MSpeculativeEval n <$> ffiExpr e1 <*> ffiExpr e2
+    ffiExpr (MTmcLoop b a e i1 i2 i3) =
+      MTmcLoop b a <$> ffiExpr e <*> pure i1 <*> pure i2 <*> pure i3
+    ffiExpr (MSimdCountedLoop n b1 b2 e) =
+      MSimdCountedLoop n b1 b2 <$> ffiExpr e
+    ffiExpr (MChargeBytes n e) = MChargeBytes n <$> ffiExpr e
+    ffiExpr (MApp i args) = Right (MApp i args)
+    ffiExpr (MVar i) = Right (MVar i)
+    ffiExpr (MLit l) = Right (MLit l)
+    ffiExpr (MCon i args) = Right (MCon i args)
+    ffiExpr (MDirectCall i args reps) = Right (MDirectCall i args reps)
+    ffiExpr (MPureRecCall i args n reps) = Right (MPureRecCall i args n reps)
+    ffiExpr (MUnboxedReturn i args) = Right (MUnboxedReturn i args)
+    ffiExpr (MAllocCon p i args) = Right (MAllocCon p i args)
+    ffiExpr (MAllocSelector n i a) = Right (MAllocSelector n i a)
+    ffiExpr (MManagedSlice a1 a2 a3) = Right (MManagedSlice a1 a2 a3)
+    ffiExpr (MRegionVirtualCon i args) = Right (MRegionVirtualCon i args)
+    ffiExpr (MMakeHaskellWeak a1 a2 a3) = Right (MMakeHaskellWeak a1 a2 a3)
+    ffiAlt (MstgAlt con binders e) = MstgAlt con binders <$> ffiExpr e
+    ffiOp (MPrimOp n) args reps ty = Right (MOp (MPrimOp n) args reps ty)
+    ffiOp (MPrimCall n u) args reps ty = Right (MOp (MPrimCall n u) args reps ty)
+    ffiOp (MForeignDynamic conv safety) _args _reps _ty =
+      Left ("ffi-native: dynamic foreign call refused (conv " ++ conv
+        ++ ", safety " ++ safety ++ "): no static C symbol to lower")
+    ffiOp (MForeignStatic conv safety label isFun) args reps ty = do
+      prim <- ffiPrimName conv safety label isFun args reps
+      Right (MOp (MPrimOp prim) (init args) reps ty)
+    ffiPrimName conv safety label isFun args reps
+      | conv /= "ccall" =
+          Left ("ffi-native: foreign conv refused: " ++ conv ++ " " ++ label)
+      | safety `notElem` ["safe", "unsafe"] =
+          Left ("ffi-native: foreign safety refused: " ++ safety ++ " " ++ label)
+      | not isFun =
+          Left ("ffi-native: foreign value (non-function) refused: " ++ label)
+      | otherwise = case lookup label ffiNativeUnary of
+          Just prim
+            | repsAreDouble && length args == 2 && hasStateToken ->
+                Right prim
+            | otherwise -> Left (shapeErr label 1)
+          Nothing
+            | label == "pow" && repsAreDouble
+                && length args == 3 && hasStateToken ->
+                Right "**##"
+            | label == "pow" -> Left (shapeErr label 2)
+            | otherwise ->
+                Left ("ffi-native: foreign symbol refused: " ++ label)
+      where
+        repsAreDouble = case reps of
+          [r] -> repSpelling r == "double"
+          _ -> False
+        shapeErr :: String -> Int -> String
+        shapeErr sym arity =
+          "ffi-native: foreign shape refused for " ++ sym
+            ++ ": want " ++ show arity
+            ++ " Double arg(s) plus STG state token, [double] result; got "
+            ++ show (length args) ++ " arg(s), reps " ++ show reps
+        hasStateToken = case lastMay args of
+          Just (MVarArg i) -> miName i `elem` ["void#", "realWorld#"]
+          _ -> False
+
+{-
+Note [W274-s9d FfiNative Downcall Lowering]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Static STG @ccall@ sites reach MSTG as
+@MForeignStatic conv safety label True@ whose trailing argument is
+the STG state token (@void#@\/@realWorld#@) and whose result reps
+name the C return lane. The JVM lane historically lowered every
+such site (and dynamic calls) to a verified zero stub
+(@cForeignOp@ discards the site), so @foreign import ccall safe
+"sqrt"@ silently computed @0.0@. 'lowerFfiNative' runs at the
+strict JVM emission boundary ('strictJvmProgram', sole caller of
+'mstgToJvmProgram'): admitted shapes rewrite to the primop lanes
+the JVM backend lowers exactly (@sqrtDouble#@ etc. delegate to
+@java.lang.Math@, whose IEEE results match libm for the admitted
+set; @pow@ to @**##@), dropping the state token the primop lane
+does not take. Safe and unsafe both admit: neither blocks on a
+Java frame in this lane, so the masking distinction has no
+observable effect here. Everything else refuses fail-closed with
+no class bytes: dynamic sites carry no static label in MSTG (the
+RTS @FfiNative@ dynamic-signature path owns those), @capi@\/
+@interruptible@\/unknown symbols (including base-internal
+@rintDouble@, which has no exact primop lane) would otherwise be
+zero-stub miscompilations. The scan is total over the linked
+module, so fresh compiles and resumed units refuse identically.
+-}
 
 -- | Verified @PE32+@ CIL @.dll@ bytes plus the runtimeconfig sidecar is
 -- the driver's job; here the bare verified @.dll@ image. The module is
