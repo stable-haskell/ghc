@@ -79,7 +79,10 @@
 --   under 'MPolyAlt' stays refused;
 --   'MCase' 'MMultiAlt' over a syntactic 'MUnboxedReturn' scrutinee
 --   (exactly one 'MDefaultAlt'; zero binders drops the lanes, otherwise
---   one binder per lane); single-binding nonrecursive 'MLet' over
+--   one binder per lane), including multi-alternative unboxed-sum
+--   cases normalized by 'lowerUnboxedCons' (See Note
+--   [Multi-alternative unboxed sums in WasmGC]); single-binding
+--   nonrecursive 'MLet' over
 --   'MThunk'\/'MSingleEntry'\/nullary-'MClosure' (see below),
 --   'MConRhs', 'MSelector', or a lifted closed local closure;
 --   'MSelector'\/'MAllocSelector' field projection (via @ref.cast@);
@@ -796,6 +799,33 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- alternatives over heap constructors) are untouched and keep their
 -- fail-closed refusals; lane sorts still come from use-site binders
 -- and arity skew still refuses in 'conLaneArity' consumers.
+--
+-- Note [Multi-alternative unboxed sums in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A multi-alternative unboxed sum @(# a | b #)@ case spells as
+-- 'MCase' over 'MMultiAlt' (or 'MAlgAlt') with one 'MDataAlt' per
+-- sum constructor plus an optional trailing 'MDefaultAlt'; every
+-- alternative binds either all scrutinee lanes or none (the
+-- drop-lanes convention).  The single-alternative tables downstream
+-- cannot dispatch such a case, so 'lowerUnboxedCons' normalizes it
+-- before inference (See Note [Unboxed constructor multi-value
+-- lowering in WasmGC]): over a syntactic 'MUnboxedReturn' scrutinee
+-- the alternative naming the constructed constructor is selected
+-- statically (the default when none matches); over a call or primop
+-- scrutinee the lanes follow the post-unarise convention (lane 0 is
+-- the tag, the remaining lanes payloads and dummies), so the case
+-- becomes the single-alternative 'MMultiAlt' binding every lane to
+-- a fresh lane binder, with a nested primitive case on the tag
+-- binder dispatching on the declared constructor tags to the
+-- renamed alternative bodies ('substKnownCon'; when renaming is
+-- impossible the case passes through untouched and the downstream
+-- single-alternative gates keep refusing fail-closed).  A missing
+-- tag with no default alternative traps in the nested primitive
+-- case, exactly like a missing literal default.  Shapes outside
+-- this contract (undeclared sum constructors, duplicate or
+-- non-trailing alternatives, binder-count skew against the
+-- declared arity, variable scrutinees) likewise pass through to
+-- the existing refusals rather than guessing.
 --
 -- Note [Multi-result case arms in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -6648,6 +6678,9 @@ usesExitBuiltins = any (exprAny isExitApp . fdBody)
 -- | See Note [Heap byte arrays in WasmGC]: counted copy loop yielding
 -- @i64@ 0. Every operand fragment is re-emitted per iteration, which is
 -- sound because 'cmpIntArg'\/'cmpRefArg' fragments are effect-free.
+-- A negative length traps up front, before any byte is written,
+-- uniformly with 'byteMoveLoop'\/'byteSetLoop' (See Note [Bulk
+-- byte-array operations in WasmGC]).
 byteCopyLoop :: Ctx -> Env -> Word32 -> Word32 -> MstgArg -> MstgArg -> MstgArg -> MstgArg -> MstgArg -> Either String [Instr]
 byteCopyLoop ctx env ti tmp src soff dst doff n = do
   let byteRef = VT_Ref (RefType True (HT_Var ti))
@@ -6658,7 +6691,8 @@ byteCopyLoop ctx env ti tmp src soff dst doff n = do
   doffCode <- cmpIntArg ctx env doff
   let idx off = off ++ [I_LocalGet tmp, I_I64Add, I_I32WrapI64]
   return
-    ( [I_I64Const 0, I_LocalSet tmp]
+    ( nCode ++ [I_I64Const 0, I_I64LtS, I_If BT_Empty [I_Unreachable] []]
+      ++ [I_I64Const 0, I_LocalSet tmp]
       ++ [ I_Block BT_Empty
              [ I_Loop BT_Empty
                ( [I_LocalGet tmp] ++ nCode ++ [I_I64GeU, I_BrIf 1]
@@ -6852,7 +6886,8 @@ byteCompareLoop ctx env ti tmp src soff dst doff n = do
       aCode = get srcCode soffCode
       bCode = get dstCode doffCode
   return
-    ( [I_I64Const 0, I_LocalSet tmp]
+    ( nCode ++ [I_I64Const 0, I_I64LtS, I_If BT_Empty [I_Unreachable] []]
+      ++ [I_I64Const 0, I_LocalSet tmp]
       ++ [ I_Block (BT_Val VT_I64)
              [ I_Loop BT_Empty
                ( [I_LocalGet tmp] ++ nCode ++ [I_I64GeU]
@@ -13902,6 +13937,13 @@ lowerUnboxedCons mod_ = mod_ {mstgItems = map goItem (mstgItems mod_)}
         ]
     isUnboxedCon con =
       con `Set.member` unboxedCons || take 2 (miName con) == "(#"
+    -- Declared tags of the @\"sum\"@-layout constructors (See Note
+    -- [Multi-alternative unboxed sums in WasmGC]).
+    sumTags =
+      Map.fromList
+        [ (con, tag)
+        | MstgDataCon con _ tag _ (UnboxedLayout "sum") <- mstgDataCons mod_
+        ]
     goItem (MBindGroup rec binds) =
       MBindGroup rec [MstgBind b (goRhs r) | MstgBind b r <- binds]
     goItem item = item
@@ -13925,7 +13967,10 @@ lowerUnboxedCons mod_ = mod_ {mstgItems = map goItem (mstgItems mod_)}
               | isUnboxedCon con ->
                   MMultiAlt (fromIntegral (length bs))
             _ -> altType
-       in MCase scrut' binder altType' alts'
+          fallback = MCase scrut' binder altType' alts'
+       in case dispatchSumCase scrut' binder altType alts' of
+            Just expr' -> expr'
+            Nothing -> fallback
     goExpr (MLet rec binds body) =
       MLet rec [MstgBind b (goRhs r) | MstgBind b r <- binds] (goExpr body)
     goExpr (MLetNoEscape rec binds body) =
@@ -13935,6 +13980,116 @@ lowerUnboxedCons mod_ = mod_ {mstgItems = map goItem (mstgItems mod_)}
     goExpr (MSpeculativeEval n fast slow) =
       MSpeculativeEval n (goExpr fast) (goExpr slow)
     goExpr expr = expr
+
+    -- See Note [Multi-alternative unboxed sums in WasmGC].  Returns
+    -- 'Nothing' for every shape outside the contract so the caller
+    -- keeps the existing single-alternative conversions and gates.
+    dispatchSumCase scrut binder altType alts = do
+      (dataAlts, defAlt) <- sumCaseAlts alts
+      case scrut of
+        MUnboxedReturn scrutCon sArgs ->
+          case [(bs, rhs) | (con, bs, rhs) <- dataAlts, con == scrutCon] of
+            ((bs, rhs) : _) ->
+              Just (MCase scrut binder (MMultiAlt (fromIntegral (length sArgs)))
+                [MstgAlt (MDataAlt scrutCon) bs rhs])
+            [] -> case defAlt of
+              Just (bs, rhs) ->
+                Just (MCase scrut binder (MMultiAlt (fromIntegral (length sArgs)))
+                  [MstgAlt MDefaultAlt bs rhs])
+              Nothing -> Nothing
+        MApp _ _ -> tagDispatch dataAlts defAlt
+        MDirectCall _ _ _ -> tagDispatch dataAlts defAlt
+        MOp _ _ _ _ -> tagDispatch dataAlts defAlt
+        _ -> Nothing
+      where
+        tagDispatch dataAlts' defAlt' = do
+          arity <- sumArity altType dataAlts' defAlt'
+          laneBinders <- sumLaneBinders binder arity dataAlts' defAlt'
+          let laneIdents = map binderIdent laneBinders
+              rename altBinders body =
+                substKnownCon
+                  (Map.fromList (zip (map binderIdent altBinders) (map MVarArg laneIdents)))
+                  body
+          litAlts <- mapM
+            (\(con, bs, rhs) -> do
+               body' <- rename bs rhs
+               case Map.lookup con sumTags of
+                 Just tag -> Just (tag, MstgAlt (MLitAlt (NumberLit "int" (show tag))) [] body')
+                 Nothing -> Nothing)
+            dataAlts'
+          defAlts <- case defAlt' of
+            Just (bs, rhs) -> do
+              body' <- rename bs rhs
+              Just [MstgAlt MDefaultAlt [] body']
+            Nothing -> Just []
+          case laneBinders of
+            (tagBinder : _) ->
+              let inner = MCase (MVar (binderIdent tagBinder)) binder
+                    (MPrimAlt (MstgRep "int"))
+                    (map snd litAlts ++ defAlts)
+               in Just (MCase scrut binder (MMultiAlt (toInteger arity))
+                    [MstgAlt MDefaultAlt laneBinders inner])
+            [] -> Nothing
+    -- Split and validate the alternative list of a sum case: at
+    -- least one data alternative over a declared sum constructor,
+    -- no duplicate constructors, and at most one trailing default.
+    sumCaseAlts alts = case alts of
+      (_ : _ : _) -> splitAlts [] alts
+      _ -> Nothing
+      where
+        splitAlts acc [MstgAlt MDefaultAlt bs rhs] = case acc of
+          [] -> Nothing
+          _ -> Just (reverse acc, Just (bs, rhs))
+        splitAlts acc (MstgAlt (MDataAlt con) bs rhs : rest)
+          | Map.member con sumTags
+            && con `notElem` [c | (c, _, _) <- acc] =
+              case rest of
+                [] -> Just (reverse ((con, bs, rhs) : acc), Nothing)
+                _ -> splitAlts ((con, bs, rhs) : acc) rest
+          | otherwise = Nothing
+        splitAlts _ _ = Nothing
+    -- Lane count of a tag-dispatch sum case: the declared
+    -- 'MMultiAlt' arity, or the common full binder count under
+    -- 'MAlgAlt'.  Zero lanes cannot carry a tag and refuse here.
+    sumArity altType dataAlts defAlt = case altType of
+      MMultiAlt n -> case n >= 1 && allBinderCountsOk n of
+        True -> Just (fromInteger n)
+        False -> Nothing
+      MAlgAlt _ -> case [length bs | (_, bs, _) <- dataAlts, not (null bs)] of
+        (count : _) -> case count >= 1 && allBinderCountsOk (toInteger count) of
+          True -> Just count
+          False -> Nothing
+        [] -> case defAlt of
+          Just (bs, _) | not (null bs) -> Just (length bs)
+          _ -> Nothing
+      _ -> Nothing
+      where
+        allBinderCountsOk n =
+          all (\(bs) -> length bs == 0 || toInteger (length bs) == n)
+            [bs | (_, bs, _) <- dataAlts]
+            && case defAlt of
+                 Just (bs, _) -> length bs == 0 || toInteger (length bs) == n
+                 Nothing -> True
+    -- Fresh lane binders for the tag dispatch: templates come from
+    -- the first full-binder alternative (or the case binder under
+    -- the drop-lanes convention), identities are the case binder
+    -- identity mangled with the lane index.
+    sumLaneBinders caseBinder arity dataAlts defAlt =
+      let templates = [bs | (_, bs, _) <- dataAlts, length bs == arity]
+          defTemplates = case defAlt of
+            Just (bs, _) | length bs == arity -> [bs]
+            _ -> []
+       in case templates ++ defTemplates of
+            (bs : _) -> Just (zipWith (freshLane caseBinder) [0 ..] bs)
+            [] -> Just [freshLane caseBinder i caseBinder | i <- [0 .. arity - 1]]
+    freshLane :: MstgBinder -> Int -> MstgBinder -> MstgBinder
+    freshLane caseBinder i template =
+      template
+        { binderIdent =
+            (binderIdent caseBinder)
+              { miName = miName (binderIdent caseBinder) ++ "$sumlane" ++ show i
+              }
+        }
 
 compileWith :: TargetProfile -> MstgModule -> MstgIdent -> [(String, MstgIdent)] -> Either String WasmModule
 compileWith profile mod_ entry exportSpecs = do

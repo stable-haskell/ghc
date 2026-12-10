@@ -70,6 +70,23 @@
 -- per-primop instruction shapes that lower against them (See Note
 -- [Overlapping array.copy order] for the copy-order half of that
 -- contract).
+--
+-- Note [Bulk byte-array copy and fill]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The remaining @ByteArray#@ bulk spellings join 'arrayPrimopTable'
+-- on the same packed-@i8@ lane: @copyMutableByteArray#@ and
+-- @copyMutableByteArrayNonOverlapping#@ (arity 5) lower to the one
+-- 'ArrCopy' instruction, and @setByteArray#@ (arity 4) lowers to the
+-- new 'ArrFill' instruction (@array.fill@, @0xFB 0x10@).  WasmGC
+-- @array.copy@ is specified as if through a temporary copy, so it
+-- is overlap-safe (memmove) for both mutable spellings on this
+-- lane, matching the counted-loop directions the canonical
+-- pipeline pins (See Note [Overlapping array.copy order]); the
+-- packed @i8@ value operand of @array.fill@ truncates exactly like
+-- the @setByteArray#@ fill value.  'checkArrayFillBounds' and
+-- 'simArrayFill' pin the fail-closed bounds discipline (negative
+-- offset\/count and out-of-range spans refuse before any lane is
+-- written, in the pure model).
 module WasmGcArraySimd
   ( ArrayElem (..)
   , ArrayVal (..)
@@ -77,12 +94,14 @@ module WasmGcArraySimd
   , NullGuard (..)
   , CopyOrder (..)
   , CopySpec (..)
+  , FillSpec (..)
   , PrimopLowering (..)
   , SimdWidth (..)
   , VecArith (..)
   , SimdVec (..)
   , BranchOp (..)
   , arrCopySub
+  , arrFillSub
   , brOnNullOp
   , brOnNonNullOp
   , simdPrefix
@@ -94,6 +113,8 @@ module WasmGcArraySimd
   , checkCopyWidths
   , checkArrayCopyBounds
   , simArrayCopy
+  , checkArrayFillBounds
+  , simArrayFill
   , arrayPrimopTable
   , lookupPrimopLowering
   , checkPrimopTable
@@ -291,6 +312,7 @@ data ArrayOp
   | ArrSet Word32
   | ArrLen
   | ArrCopy Word32 Word32
+  | ArrFill Word32
   deriving (Eq, Show)
 
 -- | Admit one array instruction against a type-table bound: every
@@ -304,6 +326,7 @@ checkArrayOp typeCount op = case op of
   ArrSet typeIdx -> checkIdx typeIdx
   ArrLen -> Right ()
   ArrCopy dst src -> checkIdx dst >> checkIdx src >> Right ()
+  ArrFill typeIdx -> checkIdx typeIdx
   where
     checkIdx typeIdx
       | typeIdx < typeCount = Right ()
@@ -327,6 +350,8 @@ checkArrayAccess Unguarded (ArrGetU _) =
 checkArrayAccess Unguarded (ArrSet _) =
   arrSimdErr "unguarded array access without br_on_null"
 checkArrayAccess Unguarded (ArrCopy _ _) =
+  arrSimdErr "unguarded array access without br_on_null"
+checkArrayAccess Unguarded (ArrFill _) =
   arrSimdErr "unguarded array access without br_on_null"
 
 -- | Admit one @array.copy@ element pairing: both sides must share
@@ -435,6 +460,41 @@ simArrayCopy bytes spec
       simCopyDir bytes (fromInteger (csSrcOff spec))
         (fromInteger (csDstOff spec)) (csLen spec) order
 
+-- | One bounds-checked @array.fill@ site: the @array.len@ bound and
+-- the offset plus count as 'Integer' (same wraparound discipline as
+-- 'CopySpec'), plus the packed byte stored into every lane.
+data FillSpec = FillSpec
+  { fsLen :: Word32
+  , fsOff :: Integer
+  , fsCount :: Integer
+  , fsVal :: Word8
+  } deriving (Eq, Show)
+
+-- | Admit one @array.fill@ site: offset and count must be
+-- non-negative and the filled range must sit inside the bound.
+checkArrayFillBounds :: FillSpec -> Either String ()
+checkArrayFillBounds spec
+  | fsOff spec < 0 = arrSimdErr "negative array.fill bound"
+  | fsCount spec < 0 = arrSimdErr "negative array.fill bound"
+  | fsOff spec + fsCount spec > toInteger (fsLen spec) =
+      arrSimdErr "array.fill out of bounds"
+  | otherwise = Right ()
+
+-- | Execute one @array.fill@ over the pure packed-byte model: the
+-- bounds check runs first, then @fsCount@ lanes starting at @fsOff@
+-- take @fsVal@ (the packed @i8@ store truncates, exactly as the
+-- @setByteArray#@ fill value is truncated in 'MstgToWasmGc'; See
+-- Note [Bulk byte-array copy and fill]).
+simArrayFill :: [Word8] -> FillSpec -> Either String [Word8]
+simArrayFill bytes spec
+  | toInteger (length bytes) /= toInteger (fsLen spec) =
+      arrSimdErr "fill buffer length disagrees with bound"
+  | otherwise = do
+      checkArrayFillBounds spec
+      let (pre, post) = splitAt (fromInteger (fsOff spec)) bytes
+          count = fromInteger (fsCount spec)
+      Right (pre ++ replicate count (fsVal spec) ++ drop count post)
+
 -- ---------------------------------------------------------------------------
 -- GHC primop lowering contract
 -- ---------------------------------------------------------------------------
@@ -461,6 +521,10 @@ arrayPrimopTable =
   , PrimopLowering "writeWord8Array#" 3 [ArrSet 1] Guarded
   , PrimopLowering "indexWord8Array#" 2 [ArrGetU 1] Guarded
   , PrimopLowering "copyByteArray#" 5 [ArrCopy 1 1] Guarded
+  -- See Note [Bulk byte-array copy and fill].
+  , PrimopLowering "copyMutableByteArray#" 5 [ArrCopy 1 1] Guarded
+  , PrimopLowering "copyMutableByteArrayNonOverlapping#" 5 [ArrCopy 1 1] Guarded
+  , PrimopLowering "setByteArray#" 4 [ArrFill 1] Guarded
   , PrimopLowering "sizeofByteArray#" 1 [ArrLen] Guarded
   , PrimopLowering "sizeofMutableByteArray#" 1 [ArrLen] Guarded
   , PrimopLowering "getSizeofMutableByteArray#" 1 [ArrLen] Guarded
@@ -526,9 +590,10 @@ arrGetUSub = 0x0D
 
 -- | The shared GC sub-opcodes for @array.set@ (14) and @array.len@
 -- (15).
-arrSetSub, arrLenSub :: Word32
+arrSetSub, arrLenSub, arrFillSub :: Word32
 arrSetSub = 0x0E
 arrLenSub = 0x0F
+arrFillSub = 0x10
 
 -- | Encode one array instruction: the @0xFB@ prefix, the sub-opcode
 -- as unsigned LEB128, then one type index (two for @array.copy@).
@@ -546,6 +611,8 @@ encodeArrayOp (ArrSet typeIdx) =
 encodeArrayOp ArrLen = [0xFB] ++ L.encodeU32 arrLenSub
 encodeArrayOp (ArrCopy dst src) =
   [0xFB] ++ L.encodeU32 arrCopySub ++ L.encodeU32 dst ++ L.encodeU32 src
+encodeArrayOp (ArrFill typeIdx) =
+  [0xFB] ++ L.encodeU32 arrFillSub ++ L.encodeU32 typeIdx
 
 -- | Decode one array instruction at an offset, failing closed on a
 -- wrong prefix, an unknown sub-opcode, or a truncated type index.
@@ -583,8 +650,12 @@ decodeArrayOpAt bs off = do
                       (dst, afterDst) <- readU32At bs afterSub
                       (src, next) <- readU32At bs afterDst
                       Right (ArrCopy dst src, next)
-                    else arrSimdErr ("unknown array sub-opcode "
-                      ++ show sub)
+                    else if sub == arrFillSub
+                      then do
+                        (typeIdx, next) <- readU32At bs afterSub
+                        Right (ArrFill typeIdx, next)
+                      else arrSimdErr ("unknown array sub-opcode "
+                        ++ show sub)
 
 -- | Decode a whole array-instruction stream, refusing trailing
 -- bytes.
