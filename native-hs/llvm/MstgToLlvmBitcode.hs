@@ -206,6 +206,8 @@ import MstgToLlvm
   , foreignPtrCall
   , lowerByteArrayContents
   , lowerSwitchJumpTable
+  , validateCatchHandlerArity
+  , validateRaiseArity
   )
 import LlvmTypedClosureBuilder (Cb, gepField, runCbFrom)
 import LlvmProtoTable
@@ -1096,6 +1098,13 @@ capTy = TyPtr
 capGlobalName :: String
 capGlobalName = "mstg.cap"
 
+-- | In-flight exception slot and handler-depth counter for the
+-- status-return @catch#@\/@raise#@ lowering (See Note
+-- [Status-Return Exception Lowering]).
+exceptionGlobalName, exceptionDepthName :: String
+exceptionGlobalName = "mstg.exception"
+exceptionDepthName = "mstg.exnDepth"
+
 -- | Bounded direct-call fuel (ADR 0033 mitigation 1, tier 3):
 -- decremented on every cross-signature tail-position direct call
 -- that cannot carry @musttail@. A zero trip means the program must
@@ -1240,6 +1249,7 @@ effectfulPrimops =
   , "tagToEnum#"
   , "raise#"
   , "raiseIO#"
+  , "throw#"
   ]
 
 -- |Strict set over 'effectfulPrimops' for O(log n) probing per
@@ -3691,53 +3701,145 @@ keepAliveRaw ctx rawArgs retTys = case rawArgs of
 
 -- Note [Exceptions Are Uncatchable]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
--- The supported fragment has no catchable exceptions: 'raise#',
--- 'raiseIO#', 'error' and 'ioError' all trap the program
--- ('mstg.abort'), and no foreign call raises. 'catch#' therefore
--- runs its action and discards its handler -- exactly the native
--- semantics on any execution that never throws, which is every
--- execution the fragment admits. The handler is never lowered (not
--- even resolved): callers pass workers like 'forkIO2' that name
--- library closures with no definition in the link unit, and
--- lowering them would refuse a program that can never invoke them.
--- A genuinely throwing program still fails closed: the throw
--- itself ('throwIO', 'raiseIO#', 'error') traps before any handler
--- could observe it.
--- 'maskAsyncExceptions#' and 'unmaskAsyncExceptions#' likewise run
--- their action inline: no asynchronous exception can arrive (the
--- runtime delivers none -- there is no 'killThread', no 'throwTo',
--- and 'fork#' children start unmasked exactly like native), so the
--- masking state is unobservable. An action that is not a known
--- function refuses loudly, exactly like 'keepAlive#'.
--- See Note [Exceptions Are Uncatchable] at 'catchRaw' and 'maskRaw'.
+-- Superseded for the primop fragment by Note [Status-Return
+-- Exception Lowering] below ('catch#'\/'raise#' now unwind to a
+-- real handler); kept as the anchor older call-site comments
+-- reference. Base-level shortcuts that bypass the primops
+-- ('throwIO' and 'ioError' builtins, 'error') still trap through
+-- 'mstg.abort' and are not catchable here.
+-- See Note [Exceptions Are Uncatchable] at the trapping builtins.
+--
+-- Note [Status-Return Exception Lowering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The LLVM AST has no @invoke@\/@landingpad@, so @catch#@\/
+-- @raise#@ unwind by status return instead of EH pads:
+-- 'exceptionGlobalName' holds the in-flight exception pointer
+-- (@null@ when none), and 'exceptionDepthName' counts dynamically
+-- enclosing @catch#@ frames. 'raisePrim' stores the payload,
+-- then branches to @mstg.abort@ when the depth is zero (uncaught
+-- stays fail-closed, exactly the old trap) and otherwise returns
+-- @undef@, so intermediate frames hand the dead result back
+-- untouched until the nearest @catch#@ observes the status.
+-- 'catchRaw' clears the slot, bumps the depth, calls the action,
+-- drops the depth, and branches on the slot: the handler arm
+-- clears the slot, calls the handler with @(exception, state)@
+-- (arity pinned by 'validateCatchHandlerArity') and both arms
+-- join on a phi over the normalized @catch#@ result. Dereferencing
+-- the dead result before the nearest catch is outside the
+-- fragment (the JVM lane's dead zero code after @athrow@ is the
+-- same discipline). A handler naming no known function keeps the
+-- old accept-and-discard compile shape but traps at runtime if
+-- actually taken, so previously lowering programs still lower.
+-- 'maskAsyncExceptions#'\/'unmaskAsyncExceptions#' still run
+-- their action inline: no asynchronous exception can arrive (no
+-- 'killThread', no 'throwTo'), so masking state is unobservable.
+-- See Note [Status-Return Exception Lowering] at 'catchRaw' and
+-- 'raisePrim'.
 catchRaw :: Ctx -> [AstArg] -> [LlvmType] -> M (LlvmValue, LlvmType)
 catchRaw ctx rawArgs retTys = case rawArgs of
-  [actArg, _handlerArg, sArg] -> do
-    (v, t) <- runMaskedAction ctx "catch#" actArg sArg
-    ret <- oneRet retTys "catch#"
-    out <- coerceTo (v, t) ret
-    buildStruct retTys [(out, ret)]
+  [actArg, handlerArg, sArg] -> do
+    (sVal, sTy) <- lowerArg sArg
+    _ <- emit
+      (IStore (ValConstTy TyPtr ConstNull)
+        (ValGlobal exceptionGlobalName) Nothing False)
+    _ <- bumpExnDepth 1
+    (code, funSig, freevals) <- resolveKnownFun ctx "catch#" actArg
+    actuals <- trailingStateActuals "catch#" funSig freevals (sVal, sTy)
+    (v, t) <- callWith TailNone ctx code funSig actuals
+    _ <- bumpExnDepth (-1)
+    normal <- normalizeCatchResult retTys (v, t)
+    exc <- emitV
+      (ILoad TyPtr (ValGlobal exceptionGlobalName) Nothing False)
+    has <- emitV
+      (ICmp ICmpNe TyPtr exc (ValConstTy TyPtr ConstNull))
+    handlerBlk <- fresh "catch.handler"
+    joinBlk <- fresh "catch.join"
+    cur <- currentBlock
+    _ <- emit (ICondBr has handlerBlk joinBlk)
+    beginBlock handlerBlk
+    _ <- emit
+      (IStore (ValConstTy TyPtr ConstNull)
+        (ValGlobal exceptionGlobalName) Nothing False)
+    handlerRes <- tryResolveKnownFun ctx handlerArg
+    handled <- case handlerRes of
+      Just (hcode, hsig, hfrees) -> do
+        let userSlots = sigUserRegs hsig ++ sigOverflow hsig
+        eitherFail
+          (validateCatchHandlerArity (length userSlots - length hfrees))
+        (excTy, hStateTy) <- case drop (length hfrees) userSlots of
+          [et, st] -> pure (et, st)
+          _ -> lowerFail
+            "MstgToLlvmBitcode: catch# handler needs exception and state slots"
+        excActual <- coerceTo (exc, TyPtr) excTy
+        sActual <- coerceTo (sVal, sTy) hStateTy
+        (hv, ht) <- callWith TailNone ctx hcode hsig
+          (hfrees ++ [(excActual, excTy), (sActual, hStateTy)])
+        normalizeCatchResult retTys (hv, ht)
+      Nothing -> do
+        _ <- emit
+          (ICall TailNone CCC (TyFun TyVoid [] False)
+            (ValGlobal "mstg.abort") [] [])
+        _ <- emit IUnreachable
+        pure normal
+    _ <- emit (IBr joinBlk)
+    beginBlock joinBlk
+    phi <- emitV (IPhi (snd normal) [(fst normal, cur), (fst handled, handlerBlk)])
+    pure (phi, snd normal)
   _ -> lowerFail "MstgToLlvmBitcode: catch# needs 3 args"
 
--- | Run the action of 'catch#' (handler discarded),
--- 'maskAsyncExceptions#' or 'unmaskAsyncExceptions#' (see Note
--- [Exceptions Are Uncatchable]): resolve a known function and call
--- it with its captures plus the state.
+-- | Normalize an action\/handler result to the @catch#@ primop
+-- result shape: already the anonymous struct of 'retTys' passes
+-- through; otherwise the single-result shape the fragment has
+-- always produced (one rep, coerced and boxed in a struct).
+normalizeCatchResult
+  :: [LlvmType] -> (LlvmValue, LlvmType) -> M (LlvmValue, LlvmType)
+normalizeCatchResult retTys (v, t)
+  | t == TyStruct False retTys = pure (v, t)
+  | otherwise = do
+      ret <- oneRet retTys "catch#"
+      out <- coerceTo (v, t) ret
+      buildStruct retTys [(out, ret)]
+
+-- | Adjust the @mstg.exnDepth@ handler counter by a signed delta.
+bumpExnDepth :: Integer -> M LlvmValue
+bumpExnDepth delta = do
+  cur <- emitV (ILoad i64 (ValGlobal exceptionDepthName) Nothing False)
+  nxt <- emitV (IBinop BAdd [] i64 cur (intConst i64 delta))
+  _ <- emit (IStore nxt (ValGlobal exceptionDepthName) Nothing False)
+  pure nxt
+
+-- | Non-failing 'resolveKnownFun': 'Nothing' when the argument
+-- names no known function in this link unit (resolution is pure
+-- lookup, so discarding the state on failure is exact).
+tryResolveKnownFun
+  :: Ctx -> AstArg -> M (Maybe (String, Sig, [(LlvmValue, LlvmType)]))
+tryResolveKnownFun ctx arg = M $ \st ->
+  case unM (resolveKnownFun ctx "catch#" arg) st of
+    Left _ -> Right (Nothing, st)
+    Right (found, st') -> Right (Just found, st')
+
+-- | Capture actuals plus one trailing state actual coerced to
+-- the callee's final parameter slot.
+trailingStateActuals
+  :: String -> Sig -> [(LlvmValue, LlvmType)]
+  -> (LlvmValue, LlvmType) -> M [(LlvmValue, LlvmType)]
+trailingStateActuals name funSig freevals (sVal, sTy) =
+  case snocView (sigParams funSig) of
+    Nothing -> lowerFail
+      ("MstgToLlvmBitcode: " ++ name ++ " action takes no state")
+    Just (_, wantTy) -> do
+      sActual <- coerceTo (sVal, sTy) wantTy
+      pure (freevals ++ [(sActual, wantTy)])
+
+-- | Run the action of 'maskAsyncExceptions#' or
+-- 'unmaskAsyncExceptions#' (see Note [Status-Return Exception
+-- Lowering]): resolve a known function and call it with its
+-- captures plus the state.
 runMaskedAction
   :: Ctx -> String -> AstArg -> AstArg -> M (LlvmValue, LlvmType)
 runMaskedAction ctx name actArg sArg = do
   (sVal, sTy) <- lowerArg sArg
-  (code, funSig, freevals) <- case actArg of
-    AstVar ident -> do
-      found <- lookupEnv ident
-      case found of
-        Just (EVFun funCode funSig frees) -> pure (funCode, funSig, frees)
-        _ -> case lookup ident (ctxTops ctx) of
-          Just (EVFun funCode funSig frees) -> pure (funCode, funSig, frees)
-          _ -> lowerFail
-            ("MstgToLlvmBitcode: " ++ name ++ " needs a known function action")
-    _ -> lowerFail
-      ("MstgToLlvmBitcode: " ++ name ++ " needs a known function action")
+  (code, funSig, freevals) <- resolveKnownFun ctx name actArg
   actuals <- case snocView (sigParams funSig) of
     Nothing -> lowerFail
       ("MstgToLlvmBitcode: " ++ name ++ " action takes no state")
@@ -4288,6 +4390,7 @@ lowerPrimop ctx name args rets tycon = case name of
   "seq#" -> seqPrim
   "raise#" -> raisePrim
   "raiseIO#" -> raisePrim
+  "throw#" -> raisePrim
   -- Pinned buffers: 'calloc'-backed word arrays; freezing is identity
   -- (same pointer, no copy). Indices are word offsets.
   "newByteArray#" -> newByteArray
@@ -4992,12 +5095,31 @@ lowerPrimop ctx name args rets tycon = case name of
     seqPrim = case args of
       [x, s] -> buildStruct rets [s, x]
       _ -> lowerFail "MstgToLlvmBitcode: seq# needs 2 args"
+    -- See Note [Status-Return Exception Lowering]: store the payload
+    -- in the exception slot; with no enclosing 'catch#' (depth 0)
+    -- trap exactly as before, otherwise return 'undef' and let the
+    -- status propagate to the nearest handler.
     raisePrim = do
-      ret <- oneRet rets name
+      eitherFail (validateRaiseArity (length args))
+      (excVal, excTy) <- case args of
+        (a : _) -> pure a
+        [] -> lowerFail
+          "MstgToLlvmBitcode: raise# needs an exception argument"
+      excPtr <- coerceTo (excVal, excTy) TyPtr
+      _ <- emit
+        (IStore excPtr (ValGlobal exceptionGlobalName) Nothing False)
+      depth <- emitV
+        (ILoad i64 (ValGlobal exceptionDepthName) Nothing False)
+      isZero <- emitV (ICmp ICmpEq i64 depth (intConst i64 0))
+      abortBlk <- fresh "raise.abort"
+      contBlk <- fresh "raise.cont"
+      _ <- emit (ICondBr isZero abortBlk contBlk)
+      beginBlock abortBlk
       let abortTy = TyFun TyVoid [] False
       _ <- emit (ICall TailNone CCC abortTy (ValGlobal "mstg.abort") [] [])
       _ <- emit IUnreachable
-      pure (ValConstTy ret ConstUndef, ret)
+      beginBlock contBlk
+      buildStruct rets [(ValConstTy t ConstUndef, t) | t <- rets]
     -- Word lane: word @i@ lives at buffer word @i + 1@ (word 0
     -- holds the exact byte count, see 'newByteArray' and Note
     -- [Byte-Array Sizes and Typed Element Lanes]).
@@ -18336,6 +18458,35 @@ fiberRootGlobal = LlvmGlobal
   , globAttrs = []
   }
 
+-- | In-flight exception payload slot and enclosing-handler depth
+-- counter (See Note [Status-Return Exception Lowering]): plain
+-- mutable globals, null\/zero initialized, zero casts.
+exceptionGlobal, exceptionDepthGlobal :: LlvmGlobal
+exceptionGlobal = LlvmGlobal
+  { globName = exceptionGlobalName
+  , globLinkage = LInternal
+  , globVisibility = VDefault
+  , globIsConst = False
+  , globType = TyPtr
+  , globInit = Just ConstNull
+  , globSection = Nothing
+  , globAlign = Just 8
+  , globUnnamedAddr = UANone
+  , globAttrs = []
+  }
+exceptionDepthGlobal = LlvmGlobal
+  { globName = exceptionDepthName
+  , globLinkage = LInternal
+  , globVisibility = VDefault
+  , globIsConst = False
+  , globType = i64
+  , globInit = Just (ConstInt i64 0)
+  , globSection = Nothing
+  , globAlign = Just 8
+  , globUnnamedAddr = UANone
+  , globAttrs = []
+  }
+
 -- | Program argument vector stashed by the @C@ entry point (see Note
 -- [Program Arguments]): @mstg.argc@ holds the argument count,
 -- @mstg.argv@ the @char **@ vector. Both are plain mutable globals;
@@ -19308,7 +19459,7 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
               ++ map coalesceAllocSlabsFunc (reverse (stFuncs st))
               ++ [func | Just func <- [mainFunc]]
           raw =
-            LlvmModule triple datalayout (astUnit doc ++ "." ++ astModule doc) ([nurseryHp, nurseryHpLim, slowLockGlobal, capGlobal, fiberRootGlobal, argvCountGlobal, argvVecGlobal] ++ reverse (stGlobals st) ++ gotTables layout bindTops) [] funcs False
+            LlvmModule triple datalayout (astUnit doc ++ "." ++ astModule doc) ([nurseryHp, nurseryHpLim, slowLockGlobal, capGlobal, fiberRootGlobal, exceptionGlobal, exceptionDepthGlobal, argvCountGlobal, argvVecGlobal] ++ reverse (stGlobals st) ++ gotTables layout bindTops) [] funcs False
       -- Whole-module IR quality seal: eliminate residual cast soup,
       -- canonicalize every declaration and direct call to the
       -- authoritative generalized prototype, then enforce the

@@ -48,6 +48,8 @@ module MstgToLlvm
   , FpEvent (..)
   , auditForeignPtrTrace
   , validateCatchArity
+  , validateCatchHandlerArity
+  , validateRaiseArity
   , checkForeignDrift
   , CallClass (..)
   , isSafePoint
@@ -427,6 +429,28 @@ validateCatchArity :: Int -> Either String ()
 validateCatchArity n
   | n == 3 = Right ()
   | otherwise = Left ("MstgToLlvm: catch# needs 3 args, got " ++ show n)
+
+-- | Pin the @catch#@ handler arity beyond its captures
+-- (exception, state = 2): the status-return lowering in
+-- 'MstgToLlvmBitcode' calls the handler with exactly those two
+-- trailing slots, so any other count fails closed at this layer.
+validateCatchHandlerArity :: Int -> Either String ()
+validateCatchHandlerArity n
+  | n == 2 = Right ()
+  | otherwise = Left
+      ("MstgToLlvm: catch# handler needs 2 args beyond captures, got "
+        ++ show n)
+
+-- | Pin the @raise#@\/@raiseIO#@\/@throw#@ arity floor: the first
+-- argument is the exception payload (trailing state tokens are
+-- evaluated and discarded by the lowering), so zero arguments
+-- fail closed at this layer.
+validateRaiseArity :: Int -> Either String ()
+validateRaiseArity n
+  | n >= 1 = Right ()
+  | otherwise = Left
+      ("MstgToLlvm: raise# needs at least 1 arg (exception), got "
+        ++ show n)
 
 -- Note [Safe Points and Roots]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
