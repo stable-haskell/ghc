@@ -33,6 +33,12 @@ module JvmClosureLower
   , ownerOfShardClass
   , funClassName
   , maxJvmMethodParams
+  , cafSlotFieldName
+  , cafSlotAccess
+  , forceCafName
+  , forceCafDesc
+  , forceCafAccess
+  , cyclicTupleCarrier
   ) where
 
 import Data.Char (isDigit, ord)
@@ -232,3 +238,45 @@ funClassName = "bridge/rt/Fun"
 -- back-patching creator instead of a mega-arity @\<init\>@.
 maxJvmMethodParams :: Int
 maxJvmMethodParams = 255
+
+-- | Shared-CAF singleton slot on each top-thunk subclass. The slot
+-- is owned lazily by the synchronized 'forceCafName' helper (see
+-- Note [RTS-Owned CAF Slots and No Clinit] in MstgToJvmClass), never
+-- by a @<clinit>@: a failed installation leaves the slot null and
+-- the class usable, so the next forcing retries (INV-RTS-003).
+cafSlotFieldName :: String
+cafSlotFieldName = "caf$inst"
+
+-- | @caf$inst@ access flags: @public static volatile@ (@0x0009@ is
+-- public static; @0x0040@ volatile gives safe publication to any
+-- unsynchronized reader).
+cafSlotAccess :: Int
+cafSlotAccess = 0x0049
+
+-- | Name of the lazy CAF forcing helper on each top-thunk subclass.
+forceCafName :: String
+forceCafName = "forceCaf"
+
+-- | 'forceCafName' descriptor.
+forceCafDesc :: String
+forceCafDesc = "()Ljava/lang/Object;"
+
+-- | 'forceCafName' access flags: @public static synchronized@
+-- (@0x0001|0x0008|0x0020@). The class monitor makes slot
+-- installation exactly-once without @<clinit>@; monitors are
+-- reentrant, so a cyclic CAF forcing itself (state 1) re-enters on
+-- the same thread and observes its own blackhole.
+forceCafAccess :: Int
+forceCafAccess = 0x0029
+
+-- | Carrier class for a cyclic unboxed tuple of the given arity:
+-- arities 2-4 ride the shared @Tuple2..4@ carriers (whose fields
+-- are mutable, so a pre-allocated placeholder can be back-patched
+-- in place, preserving object identity for knot-tying); every
+-- other arity has no carrier object to pre-allocate.
+cyclicTupleCarrier :: Integer -> Maybe String
+cyclicTupleCarrier n
+  | n == 2 = Just "bridge/rt/Tuple2"
+  | n == 3 = Just "bridge/rt/Tuple3"
+  | n == 4 = Just "bridge/rt/Tuple4"
+  | otherwise = Nothing

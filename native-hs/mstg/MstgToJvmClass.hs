@@ -2252,12 +2252,13 @@ loadOperand ident st
       Nothing -> loadTopOperand ident st
 
 -- | Shared-CAF singleton field on every top-thunk subclass
--- (public static, type of the thunk class itself): the one
--- instance every load of the top shares, created by the
--- subclass's @<clinit>@. See Note [Shared CAF Thunks and
--- Blackhole-Tolerant Loads].
+-- (public static volatile, type of the thunk class itself): the
+-- one instance every load of the top shares, installed lazily by
+-- the synchronized @forceCaf@ helper, never by @<clinit>@. See
+-- Note [RTS-Owned CAF Slots and No Clinit] and Note [Shared CAF
+-- Thunks and Blackhole-Tolerant Loads].
 cafFieldName :: String
-cafFieldName = "caf$inst"
+cafFieldName = Closure.cafSlotFieldName
 
 -- | Descriptor of the shared-CAF singleton field for one thunk
 -- subclass.
@@ -2280,8 +2281,9 @@ loadTopOperand ident st =
       Nothing -> loadExtOperand name st
   where
     -- Arity-0 tops are CAFs: one shared thunk instance per top
-    -- (static @caf$inst@ on its thunk subclass, created by that
-    -- class's @<clinit>@) so 'Thunk.force' memoization (state 2)
+    -- (static volatile @caf$inst@ on its thunk subclass, installed
+    -- lazily by the synchronized @forceCaf@ helper) so
+    -- 'Thunk.force' memoization (state 2)
     -- shares the evaluated value across every reference. A
     -- reference that reaches a top while its own computation is
     -- in flight (@bridge/rt/Thunk@ state 1, e.g. the tail of
@@ -2294,15 +2296,15 @@ loadTopOperand ident st =
     topValueOps owner name info st0
       | tiArity info > 0 = Right (VRef, topFunValue info owner name, st0)
       | otherwise =
-          -- Branch-free load: the shared instance is created by
-          -- the thunk subclass's own @<clinit>@ and forced by its
+          -- Branch-free load: the shared instance is installed
+          -- and forced inside the thunk subclass's synchronized
           -- @forceCaf@ helper (see 'emitTopThunkClass'), so no
           -- jump target ever carries the caller's operand stack
           -- (which may hold @new@-uninitialized values the frame
           -- encoder cannot name) across this load.
           let thunkCls = Closure.thunkClassFor owner name Nothing
           in Right (tiRet info
-                   , [OInvokeStatic thunkCls "forceCaf" "()Ljava/lang/Object;"]
+                   , [OInvokeStatic thunkCls Closure.forceCafName Closure.forceCafDesc]
                      ++ unboxOps (tiRet info), st0)
 
 -- | Load an external reference through its boxed stub: call the stub
@@ -2445,11 +2447,7 @@ dataClassName owner con = owner ++ "/data/" ++ sanitize con
 
 -- | Carrier class for an unboxed tuple of the given arity.
 tupleCarrier :: Integer -> Maybe String
-tupleCarrier n
-  | n == 2 = Just "bridge/rt/Tuple2"
-  | n == 3 = Just "bridge/rt/Tuple3"
-  | n == 4 = Just "bridge/rt/Tuple4"
-  | otherwise = Nothing
+tupleCarrier = Closure.cyclicTupleCarrier
 
 -- | Build the constructor table from the document's declarations,
 -- qualified by the owning module class. Field lists are the arity
@@ -3065,6 +3063,23 @@ emitThunkClass thunkCls captures bodyMaxLocals bodyOps ret handlers = do
   bytes <- assembleClassWith thunkCls "bridge/rt/Thunk" capFields [ctor, computeM]
   Right (thunkCls, bytes)
 
+-- Note [RTS-Owned CAF Slots and No Clinit]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Each top-level nullary binding owns one volatile static slot
+-- (@caf$inst@) on its generated thunk subclass. The slot is
+-- installed lazily, exactly once, by the subclass's synchronized
+-- static @forceCaf@ helper (a @static synchronized@ method locks
+-- the class object, and Java monitors are reentrant), which then
+-- forces the installed thunk through @bridge/rt/Thunk.force@ --
+-- returning the thunk itself while its computation is in flight
+-- (state 1) instead of forcing into the blackhole. No @<clinit>@
+-- touches CAF state: if installation allocation fails, the slot
+-- stays null, the class is not marked erroneous, and the next
+-- forcing retries, so CAF state is RTS-owned and never sticky
+-- (INV-RTS-003). Keeping the conditional inside the helper keeps
+-- every caller-side load branch-free (see 'loadTopOperand').
+-- See Note [RTS-Owned CAF Slots and No Clinit].
+
 -- | Emit the 'Thunk' subclass for a top-level nullary closure: the
 -- no-arg constructor plus a 'compute' that delegates to the static
 -- worker method and boxes the result.
@@ -3075,26 +3090,23 @@ emitTopThunkClass thunkCls owner worker desc ret = do
         [OLoadRef 0, OInvokeSpecial "bridge/rt/Thunk" "<init>" "()V", OReturn] []
       computeM = AsmMethod "compute" Closure.thunkComputeDesc 0x0001 1 [VRef]
         ([OInvokeStatic owner worker desc] ++ boxOps ret ++ [OAReturn]) []
-      -- Shared-CAF singleton: created by this class's own
-      -- @<clinit>@ (first active use initializes the class), and
-      -- forced through @forceCaf@, which returns the thunk
-      -- itself while its computation is in flight (state 1)
-      -- instead of forcing into the blackhole. Keeping the
-      -- conditional inside this helper keeps every caller-side
-      -- load branch-free (see 'loadTopOperand').
-      initM = AsmMethod "<clinit>" "()V" 0x0008 0 []
-        [ONew thunkCls, ODup, OInvokeSpecial thunkCls "<init>" "()V"
-        , OPutStatic thunkCls cafFieldName (cafFieldDesc thunkCls), OReturn] []
-      forceCafM = AsmMethod "forceCaf" "()Ljava/lang/Object;" 0x0009 0 []
-        [ OGetStatic thunkCls cafFieldName (cafFieldDesc thunkCls), ODup
+      -- See Note [RTS-Owned CAF Slots and No Clinit].
+      forceCafM = AsmMethod Closure.forceCafName Closure.forceCafDesc
+        Closure.forceCafAccess 0 []
+        [ OGetStatic thunkCls cafFieldName (cafFieldDesc thunkCls)
+        , OIfNonNull "cafHave"
+        , ONew thunkCls, ODup, OInvokeSpecial thunkCls "<init>" "()V"
+        , OPutStatic thunkCls cafFieldName (cafFieldDesc thunkCls)
+        , OLabel "cafHave"
+        , OGetStatic thunkCls cafFieldName (cafFieldDesc thunkCls), ODup
         , OGetField "bridge/rt/Thunk" "state" "I"
         , OConstInt 1, OIfIcmp KEq "cafDone"
         , OInvokeStatic "bridge/rt/Thunk" "force" Closure.thunkForceDesc
         , OLabel "cafDone", OAReturn ] []
-  bytes <- assembleClassWith thunkCls "bridge/rt/Thunk" [cafField] [ctor, computeM, forceCafM, initM]
+  bytes <- assembleClassWith thunkCls "bridge/rt/Thunk" [cafField] [ctor, computeM, forceCafM]
   Right (thunkCls, bytes)
   where
-    cafField = FieldSpec cafFieldName (cafFieldDesc thunkCls) 0x0009
+    cafField = FieldSpec cafFieldName (cafFieldDesc thunkCls) Closure.cafSlotAccess
 
 -- | Compile a closure body for a 'Fun'\/'Thunk' subclass method: field
 -- captures and explicit parameters are copied to fresh locals starting
@@ -6599,8 +6611,8 @@ data RecBind
   = RecFun AstBinder [(AstIdent, VType)] String String String [(AstBinder, VType)] AstExpr VType Int
   | RecThunk AstBinder [(AstIdent, VType)] String Int VType AstExpr
   | RecCon AstBinder ConInfo [AstArg] Int
-  | RecUnboxed AstBinder Integer [AstArg] Int (Maybe Integer)
-  | RecNull AstBinder Int
+  | RecUnboxed AstBinder Integer [AstArg] Int VType (Maybe Integer)
+  | RecNull AstBinder [AstArg] Int VType
   deriving (Show)
 
 -- | Compile a recursive let group with knot-tying: pre-allocate every
@@ -6678,18 +6690,20 @@ recPhaseA ((AstBind binder rhs, (slot, want)) : rest) st = case rhs of
     case infoM of
       Nothing -> do
         (tailOps, tailRecs, stTail) <- recPhaseA rest st
-        Right ([ONull, storeTyped slot VRef] ++ tailOps
-          , RecNull binder slot : tailRecs, stTail)
+        Right (nullPlaceholder want slot ++ tailOps
+          , RecNull binder args slot want : tailRecs, stTail)
       Just info
         | ciUnboxed info -> do
-            (tailOps, tailRecs, stTail) <- recPhaseA rest st
-            Right ([ONull, storeTyped slot VRef] ++ tailOps
-              , RecUnboxed binder (ciArity info) args slot (conTagOf info) : tailRecs, stTail)
+            let (phTmp, stP) = freshTemp VRef st
+                mtag = conTagOf info
+            (tailOps, tailRecs, stTail) <- recPhaseA rest stP
+            Right (unboxedPlaceholder (ciArity info) want mtag phTmp slot ++ tailOps
+              , RecUnboxed binder (ciArity info) args slot want mtag : tailRecs, stTail)
         | otherwise -> case ciClass info of
             Nothing -> do
               (tailOps, tailRecs, stTail) <- recPhaseA rest st
-              Right ([ONull, storeTyped slot VRef] ++ tailOps
-                , RecNull binder slot : tailRecs, stTail)
+              Right (nullPlaceholder want slot ++ tailOps
+                , RecNull binder args slot want : tailRecs, stTail)
             Just cls -> do
               (tailOps, tailRecs, stTail) <- recPhaseA rest st
               Right ([ONew cls, ODup
@@ -6698,6 +6712,56 @@ recPhaseA ((AstBind binder rhs, (slot, want)) : rest) st = case rhs of
   where
     headOrLifted [] = AstRep "lifted"
     headOrLifted (rep : _) = rep
+
+-- | Placeholder store for a null-represented recursive binding:
+-- a reference slot takes @null@, a scalar slot takes its typed
+-- zero (storing a reference into a scalar slot would fail
+-- verification).
+nullPlaceholder :: VType -> Int -> [Op]
+nullPlaceholder want slot
+  | want == VRef = [ONull, OStoreRef slot]
+  | otherwise = zeroOps want ++ [storeTyped slot want]
+
+-- | Placeholder store for a cyclic unboxed constructor binding.
+-- Carrier and array shapes pre-allocate the real object with null
+-- lanes, so self and mutual references embedded during phase B
+-- keep the identity that phase B back-patches in place; scalar
+-- slots take their typed zero. A tagged sum alternative (see
+-- 'ConInfo') pre-allocates its @Tuple2(tag, payload)@ wrapper too,
+-- parking the payload carrier/array in @phTmp@ first, so cyclic
+-- references observe dispatch against the wrapper while phase B
+-- back-patches the payload lanes in place. See Note [RTS-Owned
+-- CAF Slots and No Clinit] for the matching top-level discipline.
+unboxedPlaceholder :: Integer -> VType -> Maybe Integer -> Int -> Int -> [Op]
+unboxedPlaceholder arity want mtag phTmp slot
+  | want /= VRef = zeroOps want ++ [storeTyped slot want]
+  | Just tag <- mtag, arity == 0 = tagWrap tag [ONull]
+  | Just tag <- mtag, Just carrier <- tupleCarrier arity =
+      let n = fromInteger arity :: Int
+          desc = "(" ++ concat (replicate n "Ljava/lang/Object;") ++ ")V"
+          payload = [ONew carrier, ODup] ++ replicate n ONull
+            ++ [OInvokeSpecial carrier "<init>" desc, OStoreRef phTmp]
+      in payload ++ tagWrap tag [OLoadRef phTmp]
+  | Just tag <- mtag, arity > 4 =
+      [OConstInt (fromInteger arity), OANewArray "java/lang/Object", OStoreRef phTmp]
+        ++ tagWrap tag [OLoadRef phTmp]
+  | Just tag <- mtag = tagWrap tag [ONull]
+  | Just carrier <- tupleCarrier arity =
+      let n = fromInteger arity :: Int
+          desc = "(" ++ concat (replicate n "Ljava/lang/Object;") ++ ")V"
+      in [ONew carrier, ODup] ++ replicate n ONull
+        ++ [OInvokeSpecial carrier "<init>" desc, OStoreRef slot]
+  | arity > 4 =
+      [OConstInt (fromInteger arity), OANewArray "java/lang/Object", OStoreRef slot]
+  | otherwise = [ONull, OStoreRef slot]
+  where
+    tagWrap tag payloadOps =
+      [ONew "bridge/rt/Tuple2", ODup
+      , OConstInt (fromInteger tag)
+      , OInvokeStatic "java/lang/Integer" "valueOf" "(I)Ljava/lang/Integer;"]
+        ++ payloadOps
+        ++ [OInvokeSpecial "bridge/rt/Tuple2" "<init>" "(Ljava/lang/Object;Ljava/lang/Object;)V"
+           , OStoreRef slot]
 
 -- | Capture types from the enclosing (plus placeholder) scope:
 -- locals keep their type, module-level and external names resolve
@@ -6746,27 +6810,104 @@ recPhaseBind rec st = case rec of
     (split, st1) <- cArgsSplit args st
     (patchTemps, st2) <- recConPatch slot info split st1
     Right (patchTemps, st2)
-  RecUnboxed _ arity args slot mtag -> do
+  RecUnboxed _ arity args slot want mtag -> do
     (split, st1) <- cArgsSplit args st
-    let (arrayOps, arraySlot, st2) = boxArgsToArray split st1
-    carrierOps <- case tupleCarrier arity of
-      Just carrier ->
+    case want of
+      -- Tagged alternatives (see 'ConInfo'): phase A already
+      -- published the @Tuple2(tag, payload)@ wrapper in the slot,
+      -- so phase B back-patches the payload lanes in place and
+      -- never replaces the wrapper cyclic references observed.
+      VRef | Just carrier <- tupleCarrier arity, Just _ <- mtag -> do
         let n = fromInteger arity :: Int
-            desc = "(" ++ concat (replicate n "Ljava/lang/Object;") ++ ")V"
-        in Right ([ONew carrier, ODup]
-            ++ concat [[OLoadRef arraySlot, OConstInt idx, OAALoad] | idx <- [0 .. n - 1]]
-            ++ [OInvokeSpecial carrier "<init>" desc])
-      Nothing
-        | arity == 0 -> Right [ONull]
-        | arity == 1 -> Right [OLoadRef arraySlot, OConstInt 0, OAALoad]
-        | otherwise -> Right [OLoadRef arraySlot]
-    case mtag of
-      Nothing -> Right (arrayOps ++ carrierOps ++ [OStoreRef slot], st2)
-      Just tag ->
-        let (tmp, st3) = freshTemp VRef st2
-        in Right (arrayOps ++ carrierOps ++ [OStoreRef tmp]
-            ++ wrapUnboxedTag tmp tag ++ [OStoreRef slot], st3)
-  RecNull _ _ -> Right ([], st)
+            (payloadTmp, stP) = freshTemp VRef st1
+            (tmpSlots, st2) = allocTemps (map fst split) stP
+            assignPayload = [OLoadRef slot
+              , OGetField "bridge/rt/Tuple2" "f1" "Ljava/lang/Object;"
+              , OCheckCast carrier, OStoreRef payloadTmp]
+            storeVals = concat
+              [ ops ++ [storeTyped tmp vtype]
+              | ((vtype, ops), tmp) <- zip split tmpSlots ]
+            patchFields = concat
+              [ case (indexList split idx, indexList tmpSlots idx) of
+                  (Just (have, _), Just tmp) ->
+                    [OLoadRef payloadTmp, loadTyped tmp have] ++ boxOps have
+                    ++ [OPutField carrier ("f" ++ show idx) "Ljava/lang/Object;"]
+                  _ -> []
+              | idx <- [0 .. n - 1] ]
+        Right (assignPayload ++ storeVals ++ patchFields, st2)
+      VRef | arity > 4, Just _ <- mtag -> do
+        let n = fromInteger arity :: Int
+            (payloadTmp, stP) = freshTemp VRef st1
+            (arrayOps, arraySlot, st2) = boxArgsToArray split stP
+            assignPayload = [OLoadRef slot
+              , OGetField "bridge/rt/Tuple2" "f1" "Ljava/lang/Object;"
+              , OCheckCast "[Ljava/lang/Object;", OStoreRef payloadTmp]
+            copyOps = concat
+              [ [OLoadRef payloadTmp, OLoadRef arraySlot, OConstInt idx, OAALoad, OAAStore]
+              | idx <- [0 .. min n (length split) - 1] ]
+        Right (assignPayload ++ arrayOps ++ copyOps, st2)
+      VRef | arity == 1, Just _ <- mtag -> do
+        let (tmpSlots, st2) = allocTemps (map fst split) st1
+            storeVals = concat
+              [ ops ++ [storeTyped tmp vtype]
+              | ((vtype, ops), tmp) <- zip split tmpSlots ]
+            patchOps = case (indexList split 0, indexList tmpSlots 0) of
+              (Just (have, _), Just tmp) ->
+                [OLoadRef slot, loadTyped tmp have] ++ boxOps have
+                  ++ [OPutField "bridge/rt/Tuple2" "f1" "Ljava/lang/Object;"]
+              _ -> [OLoadRef slot, ONull
+                  , OPutField "bridge/rt/Tuple2" "f1" "Ljava/lang/Object;"]
+        Right (storeVals ++ patchOps, st2)
+      VRef | arity == 0, Just _ <- mtag -> do
+        let discard = concatMap (\(vtype, ops) -> ops ++ [if slotWords vtype == 2 then OPop2 else OPop]) split
+        Right (discard, st1)
+      VRef | Just carrier <- tupleCarrier arity -> do
+        let n = fromInteger arity :: Int
+            (tmpSlots, st2) = allocTemps (map fst split) st1
+            storeVals = concat
+              [ ops ++ [storeTyped tmp vtype]
+              | ((vtype, ops), tmp) <- zip split tmpSlots ]
+            -- Back-patch the pre-allocated carrier in place (see
+            -- 'unboxedPlaceholder'): references embedded by earlier
+            -- phase-B binds already point at this object.
+            patchFields = concat
+              [ case (indexList split idx, indexList tmpSlots idx) of
+                  (Just (have, _), Just tmp) ->
+                    [OLoadRef slot, loadTyped tmp have] ++ boxOps have
+                    ++ [OPutField carrier ("f" ++ show idx) "Ljava/lang/Object;"]
+                  _ -> []
+              | idx <- [0 .. n - 1] ]
+        Right (storeVals ++ patchFields, st2)
+      VRef | arity > 4 -> do
+        let n = fromInteger arity :: Int
+            (arrayOps, arraySlot, st2) = boxArgsToArray split st1
+            copyOps = concat
+              [ [OLoadRef slot, OLoadRef arraySlot, OConstInt idx, OAALoad, OAAStore]
+              | idx <- [0 .. min n (length split) - 1] ]
+        Right (arrayOps ++ copyOps, st2)
+      VRef | arity == 1 -> do
+        let (arrayOps, arraySlot, st2) = boxArgsToArray split st1
+            carrierOps
+              | null split = [ONull]
+              | otherwise = [OLoadRef arraySlot, OConstInt 0, OAALoad]
+        Right (arrayOps ++ carrierOps ++ [OStoreRef slot], st2)
+      VRef -> do
+        let discard = concatMap (\(vtype, ops) -> ops ++ [if slotWords vtype == 2 then OPop2 else OPop]) split
+        Right (discard ++ [ONull, OStoreRef slot], st1)
+      _ -> do
+        let (tmpSlots, st2) = allocTemps (map fst split) st1
+            storeVals = concat
+              [ ops ++ [storeTyped tmp vtype]
+              | ((vtype, ops), tmp) <- zip split tmpSlots ]
+            firstOps = case (indexList split 0, indexList tmpSlots 0) of
+              (Just (have, _), Just tmp) ->
+                [loadTyped tmp have] ++ coerceOps have want ++ [storeTyped slot want]
+              _ -> zeroOps want ++ [storeTyped slot want]
+        Right (storeVals ++ firstOps, st2)
+  RecNull _ args slot want -> do
+    (split, st1) <- cArgsSplit args st
+    let discard = concatMap (\(vtype, ops) -> ops ++ [if slotWords vtype == 2 then OPop2 else OPop]) split
+    Right (discard ++ nullPlaceholder want slot, st1)
 
 -- | Snapshot the handlers a body compiled, attaching them to its own
 -- method while restoring the enclosing accumulator.
