@@ -82,6 +82,8 @@ module GhcdDapEngine
   , maxDapFrameBytes
     -- * INV-COMP-008 epoch-pinned attach and wire validation
   , validateSeq
+  , maxSeq
+  , checkSeqOrder
   , validateThreadId
   , validateFrameId
   , attachAtGeneration
@@ -111,6 +113,7 @@ import Data.List (find, intercalate, isInfixOf, isPrefixOf, isSuffixOf, sort)
 import Data.Char (isAlpha, isAlphaNum, isUpper, toLower)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
+import Data.Word (Word8)
 import GhcdDapJson (Json (..))
 import qualified GhcdMcpTypes as McpTypes
 import GotInfoLayout
@@ -176,8 +179,13 @@ import GotInfoLayout
 -- DAP frames run over strict 'B.ByteString' with UTF-8 byte counts (never
 -- 'Char' lengths: a body containing U+2014 counts 3, not 1). Decoding
 -- parses every @\r\n@-delimited header until the @\r\n\r\n@ terminator,
--- requires 'Content-Length', tolerates companions like 'Content-Type',
--- and takes exactly the declared bytes (short bodies are violations).
+-- requires exactly one 'Content-Length', tolerates companions like
+-- 'Content-Type', and takes exactly the declared bytes (short bodies
+-- are violations). Duplicate or malformed 'Content-Length' headers
+-- refuse fail-closed instead of picking a winner two readers may
+-- disagree on; trailing spaces/tabs after the digits are accepted,
+-- matching the resident loop's header parser. See Note [DAP wire
+-- limits].
 -- See Note [DAP JSON codec] for the body grammar.
 --
 -- Note [DAP GOT slot model]
@@ -1150,12 +1158,34 @@ breakpointsJson ls = JObj
 -- 'validateSeq', 'validateThreadId', 'validateFrameId',
 -- 'attachAtGeneration' and 'setBreakpointsAtGeneration'.
 
--- | Validate one DAP wire sequence number: negatives refuse
--- fail-closed. See Note [DAP epoch-pinned attach and breakpoints].
+-- | Validate one DAP wire sequence number: negatives and values above
+-- 'maxSeq' refuse fail-closed (an unknown seq names no DAP peer).
+-- See Note [DAP epoch-pinned attach and breakpoints] and
+-- Note [DAP wire limits].
 validateSeq :: Int -> Either String Int
 validateSeq s
   | s < 0 = Left ("bad seq " ++ show s)
+  | s > maxSeq = Left ("bad seq " ++ show s)
   | otherwise = Right s
+
+-- | Largest accepted DAP wire sequence number (signed 32-bit max, the
+-- width DAP clients emit). Larger seq values are unknown to every peer
+-- and refuse fail-closed. See Note [DAP wire limits].
+maxSeq :: Int
+maxSeq = 2147483647
+
+-- | Validate @next@ against the last accepted @prev@: both must be
+-- valid seq numbers and @next@ must strictly advance, so a replayed
+-- or out-of-order (unknown) seq refuses @stale seq N (after P)@
+-- fail-closed instead of being applied twice.
+-- See Note [DAP wire limits].
+checkSeqOrder :: Int -> Int -> Either String Int
+checkSeqOrder prev next = case (validateSeq prev, validateSeq next) of
+  (Left e, _any) -> Left e
+  (_any, Left e) -> Left e
+  (Right p, Right n)
+    | n <= p -> Left ("stale seq " ++ show n ++ " (after " ++ show p ++ ")")
+    | otherwise -> Right n
 
 -- | Validate one DAP thread id (1-based; anything else names no
 -- thread). See Note [DAP epoch-pinned attach and breakpoints].
@@ -1312,6 +1342,15 @@ toInfoId n =
 -- * Generation pins run before any other check: negative generations
 --   refuse @bad generation N@ and mismatches refuse
 --   @stale generation K (current G)@ with the session untouched.
+-- * Wire seq numbers refuse fail-closed: 'validateSeq' refuses
+--   negatives and values above 'maxSeq' (@bad seq N@), and
+--   'checkSeqOrder' refuses a replayed or out-of-order seq
+--   (@stale seq N (after P)@), so an unknown seq is never applied.
+-- * Framing refuses fail-closed: a duplicate 'Content-Length' header
+--   (@duplicate Content-Length@) or a malformed one (sign, trailing
+--   garbage, digit overflow: @bad Content-Length@) never decodes a
+--   body, and a truncated header or body (@missing header
+--   terminator@ \/ @short body@) decodes nothing.
 --
 -- See Note [DAP wire limits] at 'maxDapFrameBytes', 'maxBpLine',
 -- 'maxBpCount', 'decodeFrame', 'badBpLine' and 'dispatch'.
@@ -2419,9 +2458,12 @@ decodeFrame bs =
   let (hdr, rest) = B.breakSubstring "\r\n\r\n" bs
   in if B.null rest
      then Left "GhcdDapEngine.decodeFrame: missing header terminator"
-     else case findContentLength (splitHeaders hdr) of
-       Nothing -> Left "GhcdDapEngine.decodeFrame: missing Content-Length"
-       Just n
+     else case contentLengthValues (splitHeaders hdr) of
+       [] -> Left "GhcdDapEngine.decodeFrame: missing Content-Length"
+       (_cl1 : _cl2 : _cls) ->
+         Left "GhcdDapEngine.decodeFrame: duplicate Content-Length"
+       [Nothing] -> Left "GhcdDapEngine.decodeFrame: bad Content-Length"
+       [Just n]
          | n > maxDapFrameBytes ->
              Left "GhcdDapEngine.decodeFrame: frame too large"
          | otherwise ->
@@ -2437,19 +2479,28 @@ splitHeaders hdr = map stripCR (B.split 0x0A hdr)
       Just (pre, 0x0D) -> pre
       _noCR -> l
 
-findContentLength :: [B.ByteString] -> Maybe Int
-findContentLength [] = Nothing
-findContentLength (l : ls) = case B.stripPrefix "Content-Length:" l of
-  Just v -> parseDecimal (B.dropWhile isSpaceW v)
-  Nothing -> findContentLength ls
-  where
-    isSpaceW w = w == 0x20 || w == 0x09
+-- | One parse result per @Content-Length@ header line, in order:
+-- 'Nothing' marks a malformed value. Collecting every occurrence (not
+-- just the first) lets 'decodeFrame' refuse duplicates fail-closed.
+-- See Note [DAP framing] and Note [DAP wire limits].
+contentLengthValues :: [B.ByteString] -> [Maybe Int]
+contentLengthValues [] = []
+contentLengthValues (l : ls) = case B.stripPrefix "Content-Length:" l of
+  Just v -> parseDecimal (B.dropWhile isClSpace v) : contentLengthValues ls
+  Nothing -> contentLengthValues ls
+
+isClSpace :: Word8 -> Bool
+isClSpace w = w == 0x20 || w == 0x09
 
 parseDecimal :: B.ByteString -> Maybe Int
-parseDecimal v
+parseDecimal v0
   | B.null v = Nothing
   | otherwise = go (Just 0) v
   where
+    -- Trailing spaces/tabs after the digits are accepted (matching
+    -- the resident loop's parser); any other trailing byte, a sign,
+    -- or digit overflow refuses. See Note [DAP wire limits].
+    v = B.dropWhileEnd isClSpace v0
     -- Total and overflow-closed: a digit run longer than 'maxBound'
     -- refuses ('Nothing', reported as a framing violation) instead of
     -- wrapping 'Int' arithmetic into a small accepted length.

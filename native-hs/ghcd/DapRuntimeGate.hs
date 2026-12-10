@@ -27,7 +27,7 @@ module DapRuntimeGate
   , shadowWatch
   ) where
 
-import Control.Concurrent.MVar (MVar, modifyMVar, newMVar, readMVar)
+import Control.Concurrent.MVar (MVar, modifyMVar, newMVar, readMVar, withMVar)
 import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import GhcdDapEngine (DapRequest (..), DapResponse (..), ModelFiber (..),
@@ -47,7 +47,13 @@ import GhcdDapJson (Json (..))
 -- session or the journal. A step and a pause racing on the same thread
 -- therefore resolve to exactly one of two linearizable outcomes (step
 -- applied before the pause landed, or clean refusal), never to a torn
--- state. See Note [DAP stepping semantics] in GhcdDapEngine.
+-- state: 'runStep' holds the pause 'MVar' (via 'withMVar') across the
+-- session-lock dispatch, so the paused check and the step itself are
+-- atomic with respect to 'GPause' landing (lock order pause, then
+-- session; no action takes them in the reverse order). A bare
+-- check-then-dispatch across the two 'MVar's would leave a window in
+-- which a pause lands yet the step still applies.
+-- See Note [DAP stepping semantics] in GhcdDapEngine.
 
 -- Note [Shadow evaluation]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -146,13 +152,6 @@ newGate s = do
   mp <- newMVar []
   mc <- newMVar Map.empty
   return (Gate ms mp mc)
-
--- | True when the thread is currently paused.
--- See Note [Gate pause protocol].
-isPaused :: Gate -> ThreadId -> IO Bool
-isPaused g tid = do
-  paused <- readMVar (gatePaused g)
-  return (tid `elem` paused)
 
 -- | Run one action through the gate.
 runAction :: Gate -> GateAction -> IO DapResponse
@@ -293,14 +292,13 @@ pauseWhenValue g tid expr = do
 -- See Note [Gate pause protocol] and Note [DAP wire limits] (in
 -- GhcdDapEngine).
 runStep :: Gate -> ThreadId -> DapRequest -> IO DapResponse
-runStep g tid req = do
-  paused <- isPaused g tid
-  if paused
+runStep g tid req = withMVar (gatePaused g) (\p ->
+  if tid `elem` p
     then return (RespError ("paused thread " ++ show tid))
     else modifyMVar (gateSession g) (\s ->
       if tid `elem` sessPaused s
         then return (s, RespError ("paused thread " ++ show tid))
-        else return (dispatch s req))
+        else return (dispatch s req)))
 
 -- | Fail-closed validation for 'GSetCondBp', mirroring 'ReqSetCondBp'
 -- in GhcdDapEngine: empty sources, out-of-range lines and empty or
