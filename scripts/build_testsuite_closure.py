@@ -285,6 +285,48 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
             "$fShowDoc",
         ),
     ],
+    # W269-03: `-package stm/containers/unix/directory/process` tests
+    # resolve only when these units' documents are the current full
+    # batch; containers already carries its `-O2` canary above. The
+    # remaining four had no canary, so a stale-but-present document
+    # (partial/older batch lacking the defining wrappers below)
+    # suppressed rebuild forever and refused at link as "not in the
+    # program". Quoted-binder markers name wrappers defined in the
+    # pinned sources (TVar `newTVar`/`readTVar`, Posix.Files
+    # `getFileStatus`, Files.Common `fileSize`, System.Directory
+    # `createDirectory`/`getDirectoryContents`, System.Process
+    # `readProcess`, System.Process.Posix `createProcess`); fresh
+    # full-batch documents define them, so healthy trees stay a no-op.
+    "stm-2.5.3.1": [
+        ("stm-2.5.3.1_Control.Concurrent.STM.TVar.jstg.json", '"name":"newTVar"'),
+        ("stm-2.5.3.1_Control.Concurrent.STM.TVar.jstg.json", '"name":"readTVar"'),
+    ],
+    "unix-2.8.8.0": [
+        ("unix-2.8.8.0_System.Posix.Files.jstg.json", '"name":"getFileStatus"'),
+        ("unix-2.8.8.0_System.Posix.Files.Common.jstg.json", '"name":"fileSize"'),
+    ],
+    "directory-1.3.10.0": [
+        ("directory-1.3.10.0_System.Directory.jstg.json", '"name":"createDirectory"'),
+        ("directory-1.3.10.0_System.Directory.jstg.json", '"name":"getDirectoryContents"'),
+    ],
+    "process-1.6.29.0": [
+        ("process-1.6.29.0_System.Process.jstg.json", '"name":"readProcess"'),
+        ("process-1.6.29.0_System.Process.Posix.jstg.json", '"name":"createProcess"'),
+    ],
+}
+
+# Bare `-package <name>` (testsuite flag) -> closure unit id, for the
+# five units this wiring guarantees (W269-03). Resolution is by exact
+# spec presence: every module of these units is in `CLOSURE_SPECS`
+# (containers/stm/unix exact cabal sets; directory/process POSIX-only
+# sets excluding Windows/JavaScript siblings), so a `-package` test's
+# imports link against the ensured documents instead of refusing.
+PACKAGE_UNIT_IDS: dict[str, str] = {
+    "stm": "stm-2.5.3.1",
+    "containers": "containers-0.8",
+    "unix": "unix-2.8.8.0",
+    "directory": "directory-1.3.10.0",
+    "process": "process-1.6.29.0",
 }
 
 # Extra frontend flags per out-of-tree unit, mirroring the package's own

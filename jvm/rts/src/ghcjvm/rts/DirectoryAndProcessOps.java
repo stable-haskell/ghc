@@ -13,6 +13,13 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.LinkOption;
+import java.nio.file.attribute.BasicFileAttributeView;
+import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFilePermission;
+import java.util.EnumSet;
+import java.util.Set;
 
 /**
  * Deterministic pure-Java RTS legs for the {@code System.Directory} and
@@ -508,6 +515,169 @@ public final class DirectoryAndProcessOps {
     } catch (RuntimeException e) {
       return OP_FAILED;
     }
+  }
+
+  /** Hard-link {@code from} to {@code to}; {@code 0}/{@code -1} fail-closed. */
+  public static int linkPath(String from, String to) {
+    Path src = checkedPath(from);
+    Path dst = checkedPath(to);
+    if (src == null || dst == null) {
+      return OP_FAILED;
+    }
+    try {
+      Files.createLink(dst, src);
+      return 0;
+    } catch (IOException | RuntimeException e) {
+      return OP_FAILED;
+    }
+  }
+
+  /** Symbolic-link {@code target} at {@code link}; {@code 0}/{@code -1}. */
+  public static int symlinkPath(String target, String link) {
+    Path dst = checkedPath(link);
+    if (target == null || dst == null || target.isEmpty() || hasTraversal(target)) {
+      return OP_FAILED;
+    }
+    try {
+      Files.createSymbolicLink(dst, Paths.get(target));
+      return 0;
+    } catch (IOException | RuntimeException e) {
+      return OP_FAILED;
+    }
+  }
+
+  /** Read a symlink target, or {@code null} on missing/non-link/refusal. */
+  public static String readlinkPath(String path) {
+    Path p = checkedPath(path);
+    if (p == null || !Files.isSymbolicLink(p)) {
+      return null;
+    }
+    try {
+      return Files.readSymbolicLink(p).toString();
+    } catch (IOException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Set POSIX permission bits ({@code mode} {@code 0..0777}; setid
+   * bits refuse); {@code -1} on out-of-range mode/missing/non-POSIX.
+   */
+  public static int chmodPath(String path, int mode) {
+    Path p = checkedPath(path);
+    if (p == null || mode < 0 || (mode & ~0777) != 0) {
+      return OP_FAILED;
+    }
+    try {
+      Set<PosixFilePermission> perms = EnumSet.noneOf(PosixFilePermission.class);
+      if ((mode & 0400) != 0) perms.add(PosixFilePermission.OWNER_READ);
+      if ((mode & 0200) != 0) perms.add(PosixFilePermission.OWNER_WRITE);
+      if ((mode & 0100) != 0) perms.add(PosixFilePermission.OWNER_EXECUTE);
+      if ((mode & 0040) != 0) perms.add(PosixFilePermission.GROUP_READ);
+      if ((mode & 0020) != 0) perms.add(PosixFilePermission.GROUP_WRITE);
+      if ((mode & 0010) != 0) perms.add(PosixFilePermission.GROUP_EXECUTE);
+      if ((mode & 0004) != 0) perms.add(PosixFilePermission.OTHERS_READ);
+      if ((mode & 0002) != 0) perms.add(PosixFilePermission.OTHERS_WRITE);
+      if ((mode & 0001) != 0) perms.add(PosixFilePermission.OTHERS_EXECUTE);
+      Files.setPosixFilePermissions(p, perms);
+      return 0;
+    } catch (IOException | RuntimeException e) {
+      return OP_FAILED;
+    }
+  }
+
+  /**
+   * {@code access(2)} probe: {@code mode} bits {@code F_OK=0, R_OK=4,
+   * W_OK=2, X_OK=1}; {@code 0} when every requested bit holds on an
+   * existing path, else {@code -1} (unknown bits refuse).
+   */
+  public static int accessPath(String path, int mode) {
+    Path p = checkedPath(path);
+    if (p == null || (mode & ~7) != 0 || !Files.exists(p, LinkOption.NOFOLLOW_LINKS)) {
+      return OP_FAILED;
+    }
+    if ((mode & 4) != 0 && !Files.isReadable(p)) {
+      return OP_FAILED;
+    }
+    if ((mode & 2) != 0 && !Files.isWritable(p)) {
+      return OP_FAILED;
+    }
+    if ((mode & 1) != 0 && !Files.isExecutable(p)) {
+      return OP_FAILED;
+    }
+    return 0;
+  }
+
+  /**
+   * Set access/modification times (epoch millis; either may be
+   * {@code -1} to leave unchanged); {@code 0}/{@code -1} fail-closed.
+   */
+  public static int utimePath(String path, long atimeMillis, long mtimeMillis) {
+    Path p = checkedPath(path);
+    if (p == null || (!Files.exists(p, LinkOption.NOFOLLOW_LINKS))) {
+      return OP_FAILED;
+    }
+    try {
+      BasicFileAttributeView view =
+          Files.getFileAttributeView(p, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+      if (view == null) {
+        return OP_FAILED;
+      }
+      FileTime atime = atimeMillis < 0 ? null : FileTime.fromMillis(atimeMillis);
+      FileTime mtime = mtimeMillis < 0 ? null : FileTime.fromMillis(mtimeMillis);
+      view.setTimes(mtime, atime, null);
+      return 0;
+    } catch (IOException | RuntimeException e) {
+      return OP_FAILED;
+    }
+  }
+
+  /** Lazily-resolved libc {@code mkfifo} downcall (FFM, this class only). */
+  private static java.lang.invoke.MethodHandle mkfifoHandle() {
+    try {
+      java.lang.foreign.MemorySegment sym =
+          java.lang.foreign.Linker.nativeLinker().defaultLookup().find("mkfifo").orElse(null);
+      if (sym == null) {
+        return null;
+      }
+      return java.lang.foreign.Linker.nativeLinker().downcallHandle(
+          sym,
+          java.lang.foreign.FunctionDescriptor.of(
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.ADDRESS,
+              java.lang.foreign.ValueLayout.JAVA_INT));
+    } catch (RuntimeException | LinkageError e) {
+      return null;
+    }
+  }
+
+  private static final java.lang.invoke.MethodHandle MKFIFO = mkfifoHandle();
+
+  /** {@code mkfifo(path, mode)}; {@code 0}/{@code -1} fail-closed. */
+  public static int mkfifoPath(String path, int mode) {
+    Path p = checkedPath(path);
+    if (p == null || MKFIFO == null || mode < 0 || (mode & ~07777) != 0) {
+      return OP_FAILED;
+    }
+    try (var arena = java.lang.foreign.Arena.ofConfined()) {
+      java.lang.foreign.MemorySegment seg = arena.allocateFrom(path, StandardCharsets.UTF_8);
+      int r = (int) MKFIFO.invokeExact(seg, mode);
+      return r;
+    } catch (Throwable e) {
+      if (e instanceof InterruptedException) {
+        Thread.currentThread().interrupt();
+      }
+      return OP_FAILED;
+    }
+  }
+
+  /** {@code 1} alive, {@code 0} exited, {@code -1} unknown handle. */
+  public static int processAlive(long handle) {
+    Process proc = PROCS.get(handle);
+    if (proc == null) {
+      return OP_FAILED;
+    }
+    return proc.isAlive() ? 1 : 0;
   }
 
   /**
