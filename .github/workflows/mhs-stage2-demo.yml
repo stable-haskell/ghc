@@ -410,18 +410,19 @@ jobs:
           export MHS_PREFIX="$HOME/.mcabal"
           command -v alex && alex --version
           # build-cabal-mhs.sh hardcodes +RTS -H600M -K64M. A cell is 16
-          # bytes and the stack reservation is touched like the heap, so
-          # that pair swap-stalls the 7GB macos-latest runner (Phase 5b
-          # produced no import line for 100m). Stage 1 compiler stages
-          # use 400M/8M on Darwin for the same reason. Linux keeps 600M.
+          # bytes, and mhs does not collect until the heap is nearly full,
+          # so that pair swap-stalls the 7GB macos-latest runner.
+          # Stage 1 and stage 2 fit in 400M/8M and leave a ~190MB cache.
+          # Reloading the 194MB stage-3 cache does not: Darwin Phase 5b
+          # died with ERR: alloc_node (run 48461486499). Skip stage 3 and
+          # stage 4 and link Main once from the stage-2 cache at
+          # -H500M -K8M -g360M. -g is the soft limit from patch 0036.
+          # Linux keeps the staged 600M/64M plan.
           if [ "$(uname -s)" = "Darwin" ]; then
-            sed -i '' 's/+RTS -H600M -K64M -RTS/+RTS -H400M -K8M -RTS/g' \
+            python3 bootstrap/mhs/darwin-cabal-oneshot.py \
               _build/cabal-src/bootstrap/mhs/build-cabal-mhs.sh
-            if grep -n 'H600M' _build/cabal-src/bootstrap/mhs/build-cabal-mhs.sh; then
-              echo "ERROR: Darwin cabal-mhs heap was not rewritten" >&2
-              exit 1
-            fi
-            grep -n 'RTS -H' _build/cabal-src/bootstrap/mhs/build-cabal-mhs.sh
+            grep -n -E 'RTS -H|darwin-oneshot' \
+              _build/cabal-src/bootstrap/mhs/build-cabal-mhs.sh
           fi
           bootstrap/mhs/ci-time.sh run _build/timing-phase4-5.tsv \
             phase5-shims "Phase 5a — Build mhs-compat-shims pkg" -- \

@@ -1,0 +1,141 @@
+From 47b76cefeabced105c6cc82e9784f5610ab70a67 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Thu, 10 Dec 2026 17:11:58 +0900
+Subject: [PATCH] runtime: collect at a soft cell limit
+
+-gN sets a soft heap limit. Once more than N cells are in use, the
+next check after a few million further allocations collects, so a
+reservation larger than physical RAM is not filled with garbage
+before the first GC. An empty free map tries one collection before
+ERR: alloc_node; gc_depth stops that from re-entering.
+---
+ src/runtime/eval.c | 53 ++++++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 46 insertions(+), 7 deletions(-)
+
+diff --git a/src/runtime/eval.c b/src/runtime/eval.c
+index f8ea8ef..97eca92 100644
+--- a/src/runtime/eval.c
++++ b/src/runtime/eval.c
+@@ -1207,6 +1207,12 @@ NODEPTR *stack_limit;       /* PUSH fails when stack_ptr reaches this */
+ heapoffs_t heap_size;       /* number of heap cells */
+ heapoffs_t heap_start;      /* first location in heap that needs GC */
+ stackptr_t stack_size;      /* number of stack slots */
++/* 0 disables the soft limit.  -gN starts collecting once more than N
++ * cells are in use, so a heap reserved above physical RAM is not
++ * filled with garbage before the first collection. */
++heapoffs_t gc_soft_cells = 0;
++counter_t allocs_since_gc = 0;
++static int gc_depth = 0;
+ 
+ counter_t num_marked;
+ counter_t max_num_marked = 0;
+@@ -1564,11 +1570,28 @@ handle_sigint(int s)
+ }
+ #endif
+ 
++/* Soft limit: once more than gc_soft_cells are in use, collect as
++ * soon as a few million further cells have been claimed.  After a GC
++ * whose live set itself exceeds the limit, allocs_since_gc is 0, so
++ * this does not spin. */
++static int
++gc_soft_due(void)
++{
++  heapoffs_t used;
++
++  if (gc_depth || gc_soft_cells == 0 || num_free >= heap_size)
++    return 0;
++  used = (heapoffs_t)(heap_size - num_free);
++  if (used <= gc_soft_cells)
++    return 0;
++  return allocs_since_gc > 8000000;
++}
++
+ /* Check that there are k nodes available, if not then GC. */
+ INLINE void
+ gc_check(size_t k)
+ {
+-  if (k < num_free)
++  if (k < num_free && !gc_soft_due())
+     return;
+   gc();
+ }
+@@ -2548,10 +2571,19 @@ bump_refill(void)
+   bits_t word, inv, mask;
+   int k, run;
+ 
+-  /* This can happen if we run out of memory when parsing.
+-   * It also guarantees that the map has a free cell. */
+-  if (num_free == 0)
+-    ERR("alloc_node");
++  /* Parsing allocates without a GCCHECK on every cell.  Try one
++   * collection before giving up; a second failure means the live
++   * set does not fit.  gc_depth stops a finalizer from re-entering. */
++  if (num_free == 0) {
++    if (gc_depth)
++      ERR("alloc_node");
++    gc();
++    if (num_free == 0)
++      ERR("alloc_node");
++    /* gc() rebuilds the free map and rewinds next_scan_index.
++     * `i` was captured before that, at the exhausted end of the map. */
++    i = next_scan_index / BITS_PER_WORD;
++  }
+   for(;;) {
+     /* Not just under SANITY: an inconsistent num_free must not turn into a
+      * read past the map. */
+@@ -2577,6 +2609,7 @@ bump_refill(void)
+   free_map[i] = word & ~mask;   /* claim the whole run now */
+   num_free -= run;
+   num_alloc += run;
++  allocs_since_gc += run;
+   next_scan_index = pos + run;
+   bump_ptr = HEAPREF(pos);
+   bump_end = bump_ptr + run;
+@@ -3715,6 +3748,8 @@ gc(void)
+ {
+   stackptr_t i;
+   NODEPTR *sp;
++
++  gc_depth++;
+   //printf("****** GC ********\n");
+ 
+   // gc_tot += stack_ptr+1;
+@@ -3885,6 +3920,8 @@ gc(void)
+     closeb(err);
+   }
+ #endif
++  allocs_since_gc = 0;
++  gc_depth--;
+ }
+ 
+ static INLINE
+@@ -7912,7 +7949,7 @@ ev_new_ap(NODEPTR f, NODEPTR a, struct node **bpp, struct node **bep, counter_t
+ #define new_ap(f, a) ev_new_ap((f), (a), &bump_ptr, &bump_end, &num_free)
+ #endif  /* BUMP_ALLOC */
+ #undef GCCHECK
+-#define GCCHECK(k) do { if (!((k) < num_free)) { EV_SAVE(); gc(); EV_LOAD(); } } while(0)
++#define GCCHECK(k) do { if (!((k) < num_free) || gc_soft_due()) { EV_SAVE(); gc(); EV_LOAD(); } } while(0)
+ #define EV_RAISE(e) do { EV_SAVE(); raise_rts(e); } while(0)
+ 
+ #if defined(__EMSCRIPTEN__)
+@@ -8645,6 +8682,8 @@ MHS_INIT_ARGS(
+ #endif
+         else if (strncmp(p, "-H", 2) == 0)
+           heap_size = memsize(&p[2]);
++        else if (strncmp(p, "-g", 2) == 0)
++          gc_soft_cells = memsize(&p[2]);
+         else if (strncmp(p, "-K", 2) == 0)
+           stack_size = memsize(&p[2]);
+         else if (strncmp(p, "-r", 2) == 0)
+@@ -8656,7 +8695,7 @@ MHS_INIT_ARGS(
+           gcbell++;
+ #endif  /* WANT_STDIO */
+         else
+-          ERR("Usage: eval [+RTS [-v] [-B] [-T] [-Hheap-size] [-Kstack-size] [-rFILE] [-oFILE] -RTS] arg ...");
++          ERR("Usage: eval [+RTS [-v] [-B] [-T] [-Hheap-size] [-gsoft-limit] [-Kstack-size] [-rFILE] [-oFILE] -RTS] arg ...");
+       }
+     } else {
+       if (strcmp(p, "+RTS") == 0) {
+-- 
+2.54.0
+

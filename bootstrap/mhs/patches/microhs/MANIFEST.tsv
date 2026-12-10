@@ -33,3 +33,4 @@
 0033-typecheck-apply-GADT-branch-facts-before-reducing-fa.patch	typecheck	Apply GADT branch facts before reducing families and accept a definite open-family match
 0034-typecheck-improve-stuck-equalities-through-injectivi.patch	typecheck	Improve stuck equalities through injectivity annotations
 0035-typecheck-allow-type-changing-record-updates-error-f.patch	typecheck	Allow type-changing record updates and error when a constructor lacks the field
+0036-runtime-collect-at-a-soft-cell-limit.patch	runtime	Collect at a -g soft cell limit so a large -H reservation is not filled before the first GC
