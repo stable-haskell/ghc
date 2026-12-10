@@ -497,23 +497,13 @@ lineAt sq i = case Seq.lookup (i - 1) sq of
   Just l -> l
   Nothing -> ""
 
--- | Diagnostics from the green tree: stubs and holes; dimmed branches
--- are navigable but never checked, so they emit nothing.
+-- | Diagnostics from the green tree: stubs and holes at their exact
+-- token spans (start line reported here); dimmed branches are
+-- navigable but never checked, so they emit nothing. Projection of
+-- 'GreenCst.moduleDiagnostics', sorted and deduplicated there.
+-- See Note [Deterministic CST diagnostics] in 'GreenCst'.
 diagsOf :: ModuleDoc -> [(Int, String)]
-diagsOf doc = concatMap (diagOf (docLines doc)) (docChunks doc)
-  where
-    diagOf ls c
-      | take 1 (chunkKey c) == "#" = []
-      | otherwise =
-          let g = greenOfChunk ls c
-          in case gKind g of
-               GStub -> [(chunkStartLine c, "error: " ++ gNote g)]
-               GHole _uC1 -> [(chunkStartLine c, "hole: " ++ gNote g)]
-               _uC2 -> holeKids (chunkStartLine c) g
-    holeKids l g = concatMap (holeKids l) (gKids g)
-      ++ case gKind g of
-           GHole _uC3 -> [(l, "hole: " ++ gNote g)]
-           _uC4 -> []
+diagsOf doc = [(spStartLine s, m) | (s, m) <- moduleDiagnostics doc]
 
 serverDiagnostics :: ServerState -> [(Int, String)]
 serverDiagnostics = srvDiags
@@ -737,15 +727,18 @@ workspaceDefinition ws f l c = case Map.lookup f (wsFiles ws) of
       Just df -> case Map.lookup df (wsFiles ws) of
         Nothing -> []
         Just dsrv ->
-          [(df, spanStartLine s, spanStartCol s)
-          | s <- lookupDef (srvIndex dsrv) (nodeSym n)]
+          sort (orderedNub
+            [(df, spanStartLine s, spanStartCol s)
+            | s <- lookupDef (srvIndex dsrv) (nodeSym n)])
 
 -- | Hover across the workspace: like 'workspaceDefinition', the cursor
 -- resolves locally and the type facts render from the defining file
 -- (Stage-A immediately, Stage-B upgrade when seeded there).
 -- See Note [Multi-file workspace].
 workspaceHover :: Workspace -> FileId -> Int -> Int -> Maybe String
-workspaceHover ws f l c = case Map.lookup f (wsFiles ws) of
+workspaceHover ws f l c
+  | not (validPos l c) = Nothing
+  | otherwise = case Map.lookup f (wsFiles ws) of
   Nothing -> Nothing
   Just srv -> case stabCursor (srvIndex srv) f l c of
     Nothing -> Nothing
@@ -1040,7 +1033,8 @@ workspaceApplyDeclEdit ws f newSrc newDecls newCalls =
 -- See Note [Slice 9 transitive ABI invalidation].
 workspaceRefreshDiagnostics :: Workspace -> [FileId] -> [(FileId, Int, String)]
 workspaceRefreshDiagnostics ws fs =
-  concatMap (\f -> workspaceDiagnosticsFor ws (Just f)) fs
+  concatMap (\f -> workspaceDiagnosticsFor ws (Just f))
+            (sort (orderedNub fs))
 
 -- Note [Slice 10 cross-module rename and semantic tokens]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -4351,9 +4345,10 @@ singleDefinitionRanges srv file l c
   | not (validPos l c) = []
   | otherwise = case stabCursor (srvIndex srv) file l c of
       Nothing -> []
-      Just n -> [(spanStartLine s, spanStartCol s
+      Just n -> sort (orderedNub
+                [(spanStartLine s, spanStartCol s
                  , spanEndLine s, spanEndCol s)
-                | s <- lookupDef (srvIndex srv) (nodeSym n)]
+                | s <- lookupDef (srvIndex srv) (nodeSym n)])
 
 -- | Single-file references with the declaration toggle for the
 -- stdio loop: reference sites always, defining spans exactly when

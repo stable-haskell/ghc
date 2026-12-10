@@ -36,6 +36,8 @@ module GreenCst
   , logicalLine
   , rebuildGreens
   , renderGreenCst
+  , spanOfTok
+  , moduleDiagnostics
     -- * Green tree
   , greenOfChunk
   , greenOfModule
@@ -1593,6 +1595,69 @@ splitInfix k toks = case splitTop toks (0 :: Int) [] [] [] of
 greenOfModule :: ModuleDoc -> [Green]
 greenOfModule doc =
   [greenOfChunk (docLines doc) c | c <- docChunks doc, not (isDirKey (chunkKey c))]
+
+-- Note [Deterministic CST diagnostics]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'moduleDiagnostics' is the single diagnostic projection shared by
+-- incremental repair and the LSP pull/push paths: every recovery node
+-- contributes one diagnostic per hole token at that token's exact
+-- 'Span' (never the enclosing chunk's start line, which misplaces a
+-- hole on a continuation line), a stub covers its first-to-last
+-- significant tokens, and a dangling hole with no hole token pins to
+-- the last significant token. Directive chunks and dimmed (inactive
+-- CPP) chunks contribute nothing, matching the checked/navigable
+-- split. The result is sorted by @(span, message)@ and deduplicated
+-- through a 'Set' fold, so the same document always yields byte-equal
+-- diagnostics regardless of edit history, and incremental repair
+-- commutes with a fresh 'chunkModule' on diagnostics exactly as on
+-- chunks. See Note [Deterministic CST diagnostics].
+
+-- | Exact half-open 'Span' of one token.
+spanOfTok :: Tok -> Span
+spanOfTok t = Span (tokLine t) (tokCol t) (tokLine t)
+              (tokCol t + tokWidth t)
+
+-- | Covering span of a chunk's significant tokens, falling back to
+-- the chunk's line range for a token-free chunk.
+coverSpan :: Chunk -> [Tok] -> Span
+coverSpan c [] = Span (chunkStartLine c) 0 (chunkEndLine c) 0
+coverSpan _ (t : ts) = case ts of
+  [] -> spanOfTok t
+  _uLast -> let lastTok = lastTokOf t ts
+            in Span (tokLine t) (tokCol t) (tokLine lastTok)
+                   (tokCol lastTok + tokWidth lastTok)
+  where
+    lastTokOf :: Tok -> [Tok] -> Tok
+    lastTokOf acc [] = acc
+    lastTokOf _acc (x : xs) = lastTokOf x xs
+
+-- | Diagnostics of one chunk at exact token spans. See Note
+-- [Deterministic CST diagnostics].
+chunkDiagnostics :: [String] -> Chunk -> [(Span, String)]
+chunkDiagnostics ls c
+  | isDirKey (chunkKey c) = []
+  | chunkDimmed c = []
+  | otherwise =
+      let g = greenOfChunk ls c
+          sig = [t | t <- chunkToks c, not (isTriviaTok t)]
+          holes = [t | t <- sig, tokKind t == TkHoleTok]
+      in case gKind g of
+           GStub -> [(coverSpan c sig, "error: " ++ gNote g)]
+           GHole _uKind
+             | null holes -> case reverse sig of
+                 (t : _rest) -> [(spanOfTok t, "hole: " ++ gNote g)]
+                 [] -> [(coverSpan c sig, "hole: " ++ gNote g)]
+             | otherwise ->
+                 [(spanOfTok t, "hole: " ++ gNote g) | t <- holes]
+           _uOther -> []
+
+-- | All diagnostics of a module: @(span, message)@ pairs sorted by
+-- span then message and deduplicated, so equal documents always
+-- produce equal diagnostics. See Note [Deterministic CST diagnostics].
+moduleDiagnostics :: ModuleDoc -> [(Span, String)]
+moduleDiagnostics doc =
+  Set.toList (Set.fromList
+    (concatMap (chunkDiagnostics (docLines doc)) (docChunks doc)))
 
 -- | Operator names carried by flat infix spines anywhere in the tree.
 chainOps :: Green -> [String]
