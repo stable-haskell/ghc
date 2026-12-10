@@ -20,11 +20,22 @@ module JvmClosureLower
   , thunkForceDesc
   , papClassName
   , papCtorDesc
+  , MutablePlan (..)
+  , mutablePlanFor
+  , sequentialMutablePrimops
+  , mutVarClassName
+  , mVarClassName
+  , byteArrClassName
+  , mutVarFieldName
+  , mVarFieldName
+  , byteArrFieldName
+  , shardClassFor
+  , ownerOfShardClass
   , funClassName
   , maxJvmMethodParams
   ) where
 
-import Data.Char (ord)
+import Data.Char (isDigit, ord)
 import MstgTotal (hexDigitChar)
 
 -- | Closure flavour selected by arity and update flag.
@@ -132,6 +143,84 @@ papClassName = "bridge/rt/Pap"
 -- | @Pap@ constructor descriptor from the runtime contract.
 papCtorDesc :: String
 papCtorDesc = "(Lbridge/rt/Fun;[Ljava/lang/Object;)V"
+
+-- | Mutable-cell primops with exact sequential MSTG rewrites over the
+-- already-lowered cell operations (see Note [W275 Sequential Mutable
+-- Primop Lowering] in InTreeMstgPipeline): each plan names the rewrite
+-- the pipeline applies before JVM emission, so sequential
+-- @IORef@\/@MVar@ programs link in-process instead of refusing at the
+-- boot linker. Concurrency primops with no sequential reading
+-- (@fork#@, @casMutVar#@) are deliberately absent and stay refused.
+data MutablePlan
+  = PlanIsEmptyMVar
+  | PlanTryPutMVar
+  | PlanTryReadMVar
+  | PlanTryTakeMVar
+  | PlanAtomicModify2
+  | PlanAtomicModify_
+  | PlanAtomicSwap
+  deriving (Eq, Show)
+
+-- | Sequential rewrite plan for one primop name, if it has one.
+mutablePlanFor :: String -> Maybe MutablePlan
+mutablePlanFor "isEmptyMVar#" = Just PlanIsEmptyMVar
+mutablePlanFor "tryPutMVar#" = Just PlanTryPutMVar
+mutablePlanFor "tryReadMVar#" = Just PlanTryReadMVar
+mutablePlanFor "tryTakeMVar#" = Just PlanTryTakeMVar
+mutablePlanFor "atomicModifyMutVar2#" = Just PlanAtomicModify2
+mutablePlanFor "atomicModifyMutVar_#" = Just PlanAtomicModify_
+mutablePlanFor "atomicSwapMutVar#" = Just PlanAtomicSwap
+mutablePlanFor _ = Nothing
+
+-- | Every primop name 'mutablePlanFor' rewrites, in plan order.
+sequentialMutablePrimops :: [String]
+sequentialMutablePrimops =
+  [ "isEmptyMVar#", "tryPutMVar#", "tryReadMVar#", "tryTakeMVar#"
+  , "atomicModifyMutVar2#", "atomicModifyMutVar_#", "atomicSwapMutVar#"
+  ]
+
+-- | Runtime carrier classes of the mutable primop lane (contract with
+-- the pure RTS generator: volatile @MutVar@ cell, @HsMVar@ cell, and
+-- the @ByteArr@ byte carrier).
+mutVarClassName :: String
+mutVarClassName = "bridge/rt/MutVar"
+
+mVarClassName :: String
+mVarClassName = "bridge/rt/HsMVar"
+
+byteArrClassName :: String
+byteArrClassName = "bridge/rt/ByteArr"
+
+-- | Payload field of the @MutVar@ carrier.
+mutVarFieldName :: String
+mutVarFieldName = "value"
+
+-- | Payload field of the @HsMVar@ carrier (null when empty).
+mVarFieldName :: String
+mVarFieldName = "val"
+
+-- | Payload field of the @ByteArr@ carrier.
+byteArrFieldName :: String
+byteArrFieldName = "bytes"
+
+-- | Owning class of one binding shard: the module class itself for
+-- shard @0@, an overflow chunk (@<cls>$C<n>@) after that. Mirrors the
+-- chunk naming the JVM emitter packs oversized modules into, so
+-- cross-shard direct calls name their owner class deterministically.
+shardClassFor :: String -> Int -> String
+shardClassFor cls 0 = cls
+shardClassFor cls shard = cls ++ "$C" ++ show shard
+
+-- | Module class owning a shard class: strips a trailing @$C<digits>@
+-- chunk suffix; a class without one is its own owner.
+ownerOfShardClass :: String -> String
+ownerOfShardClass cls =
+  let rev = reverse cls
+      digs = takeWhile isDigit rev
+  in case drop (length digs) rev of
+    ('C' : '$' : _)
+      | not (null digs) -> reverse (drop (length digs + 2) rev)
+    _ -> cls
 
 -- | Binary name of the @Fun@ base class: the cast target for a
 -- closure slot loaded into a @Pap@ (after a branch join the slot's

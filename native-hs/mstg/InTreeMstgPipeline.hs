@@ -202,6 +202,7 @@ import PkgCasWriter
   , mkCasFingerprint
   , storeCasModule
   )
+import JvmClosureLower (MutablePlan (..), mutablePlanFor)
 import MstgDriverPipeline (decodeDriverInput, resolveInputFormat, resolvePasses)
 import MstgLint (LintError (..), lintModule)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, defaultPipeline, runMstgPipeline)
@@ -1492,32 +1493,10 @@ lowerFfiNative mm = do
           Just (MVarArg i) -> miName i `elem` ["void#", "realWorld#"]
           _ -> False
 
--- | Mutable-cell primops with exact sequential MSTG rewrites over the
--- already-lowered cell operations (retained w275-s9c delta, kept local
--- to this pipeline until 'JvmClosureLower' gains the classifier):
--- each plan names the rewrite 'lowerMutablePrimops' applies before JVM
--- emission. Concurrency primops with no sequential reading (@fork#@,
+-- Mutable-cell rewrite plans ('MutablePlan', 'mutablePlanFor') are
+-- classified in 'JvmClosureLower'; 'lowerMutablePrimops' below applies
+-- them. Concurrency primops with no sequential reading (@fork#@,
 -- @casMutVar#@) are deliberately absent and stay refused.
-data MutablePlan
-  = PlanIsEmptyMVar
-  | PlanTryPutMVar
-  | PlanTryReadMVar
-  | PlanTryTakeMVar
-  | PlanAtomicModify2
-  | PlanAtomicModify_
-  | PlanAtomicSwap
-  deriving (Eq, Show)
-
--- | Sequential rewrite plan for one primop name, if it has one.
-mutablePlanFor :: String -> Maybe MutablePlan
-mutablePlanFor "isEmptyMVar#" = Just PlanIsEmptyMVar
-mutablePlanFor "tryPutMVar#" = Just PlanTryPutMVar
-mutablePlanFor "tryReadMVar#" = Just PlanTryReadMVar
-mutablePlanFor "tryTakeMVar#" = Just PlanTryTakeMVar
-mutablePlanFor "atomicModifyMutVar2#" = Just PlanAtomicModify2
-mutablePlanFor "atomicModifyMutVar_#" = Just PlanAtomicModify_
-mutablePlanFor "atomicSwapMutVar#" = Just PlanAtomicSwap
-mutablePlanFor _ = Nothing
 
 -- | Sequential lowering of mutable-cell primops (see Note [W275
 -- Sequential Mutable Primop Lowering]): rewrite each planned primop
@@ -1724,7 +1703,7 @@ families had no honest lowering -- @tryPutMVar#'@s flag lane and
 the boot linker refused sequential @IORef@\/@MVar@ programs
 (@tryPutMVar@, @isEmptyMVar@, @atomicModifyIORef'@) outright.
 'lowerMutablePrimops' rewrites those sites (plans in
-'mutablePlanFor' above) into the exact sequential
+'JvmClosureLower.mutablePlanFor') into the exact sequential
 read\/compare\/write sequences over the lowered primops, at the
 strict JVM emission boundary ('strictJvmProgram') and in the driver
 before the linker refusal scan, so fresh compiles and resumed units
