@@ -101,7 +101,7 @@ def collect_ready_pixel_runs(apply: bool = False) -> List[Dict[str, Any]]:
             sdir = out_dir / f"shard-{item['k']}"
             sdir.mkdir(parents=True, exist_ok=True)
             for fname in ("junit.xml", "summary.txt"):
-                r2 = _run(["scp", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                r2 = _run(["scp", "-o", "BatchMode=yes", "-o", "IdentityAgent=none", "-o", "ConnectTimeout=10",
                            f"{host}:{rdir}/{fname}", str(sdir / fname)], timeout=120)
                 if r2.returncode != 0 and fname == "junit.xml":
                     ok = False

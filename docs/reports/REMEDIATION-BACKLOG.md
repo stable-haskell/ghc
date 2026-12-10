@@ -31,7 +31,7 @@ SKIPPED/BLOCKED counts as neither fixed nor eliminated.
 
 | facet | prev -> latest | FIXED | REGRESSED | net | UNBLOCKED | TIMEOUT_ELIMINATED |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `graal-jar/normal` | `runtests:graal-jar:normal:d506bf0b9` -> `runtests:graal-jar:normal:d0037d230` | 0 | 0 | +0 | 0 | 0 |
+| `graal-jar/normal` | `runtests:graal-jar:normal:d0037d230` -> `runtests:graal-jar:normal:ee33618e6` | 1258 | 0 | +1258 | 0 | 0 |
 | `graal-jar/opt` | `runtests:graal-jar:opt:172ec458d` -> `runtests:graal-jar:opt:884c2d332` | 5377 | 0 | +5377 | 0 | 0 |
 | `stock-stable-ghc/ghci` | `runtests:stock-stable-ghc:ghci:5dcc81258` -> `runtests:stock-stable-ghc:ghci:f15f85748` | 49 | 0 | +49 | 0 | 0 |
 | `stock-stable-ghc/ghci-opt` | `runtests:stock-stable-ghc:ghci-opt:5dcc81258` -> `runtests:stock-stable-ghc:ghci-opt:f15f85748` | 54 | 0 | +54 | 0 | 0 |
@@ -43,7 +43,7 @@ SKIPPED/BLOCKED counts as neither fixed nor eliminated.
 | `temurin-jar/normal` | `runtests:temurin-jar:normal:d0037d230` -> `runtests:temurin-jar:normal:ee33618e6` | 0 | 0 | +0 | 0 | 0 |
 | `temurin-jar/opt` | `runtests:temurin-jar:opt:6a30cb2fc` -> `runtests:temurin-jar:opt:0b032d521` | 5285 | 0 | +5285 | 0 | 0 |
 
-- `graal-jar/normal` top improved suites: (none); top regressed suites: (none).
+- `graal-jar/normal` top improved suites: th (290), libraries (144), typecheck (139), codeGen (113), concurrent (57); top regressed suites: (none).
 
 - `graal-jar/opt` top improved suites: typecheck (1511), indexed-types (393), parser (373), rename (367), polykinds (224); top regressed suites: (none).
 
