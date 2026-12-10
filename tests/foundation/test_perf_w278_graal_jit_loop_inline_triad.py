@@ -14,6 +14,15 @@ pre-fix) + compiled Codegen.class references fuelPoll; positive (+) =
 helper-sequence semantics table vs the legacy inline sequence over real
 Fiber fuel states under -Xverify:all; negative (-) = ordinary tickFuel
 and hoisted-fuel fallbacks unchanged, helper decrements exactly once.
+
+Generated-bytecode evidence (w278 session, public compiler path):
+frontend -O1 tail-loop Main (go acc i n) over 207 boot docs + Main;
+javap: b0$direct hot worker 122B with one invokestatic fuelPoll socket,
+fuelPoll helper 35B. Loader.check + checkProgramJar pass for all 208
+modules (ClassFile.verify inside Loader: 0 errors, hence 0 Dead /
+Throwable frames); assembled jar runs -Xverify:all printing 5000050000.
+Reflectively executed generated fuelPoll: fuels 1e6/5/2 skip decrement,
+1/0/-7 decrement-and-yield -- identical to legacy inline sequence.
 """
 from __future__ import annotations
 
