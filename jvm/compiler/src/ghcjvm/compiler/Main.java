@@ -597,11 +597,58 @@ public final class Main {
   // absent from its table as `ghc: unrecognised flag: X` plus the
   // Usage trailer, exit 1 (see SourceDriver.unknownFlagError); every
   // other Main refusal keeps the usage() banner below, exit 2.
+  // W274: single-dash -O/-v/-j suffixes GHC parses as OptIntSuffix
+  // (optional '=', optional '-', digits) earn GHC's own refusal
+  // headers instead: a malformed suffix the malformed-integer banner
+  // (no blank line), a non-positive -j the Syntax banner. Valid
+  // integer suffixes (-O2, -j2) stay unrecognised here: Main owns no
+  // such flag. Verified against stock ghc 9.14.
   private static int unknownFlag(String flag) {
+    String refusal = intSuffixRefusal(flag);
+    if (refusal != null) {
+      System.err.println("ghc: on the commandline: " + refusal);
+      System.err.println("Usage: For basic information, try the `--help' option.");
+      return 1;
+    }
     System.err.println("ghc: unrecognised flag: " + flag);
     System.err.println();
     System.err.println("Usage: For basic information, try the `--help' option.");
     return 1;
+  }
+
+  /**
+   * The stock-GHC refusal wording for a malformed/non-positive
+   * {@code -O}/{@code -v}/{@code -j} integer suffix, or null when the
+   * flag keeps the unrecognised banner (see the W274 note above).
+   */
+  private static String intSuffixRefusal(String flag) {
+    if (flag.length() <= 2 || flag.charAt(0) != '-'
+        || (flag.charAt(1) != 'O' && flag.charAt(1) != 'v' && flag.charAt(1) != 'j')) {
+      return null;
+    }
+    String rest = flag.substring(2);
+    if (rest.startsWith("=")) {
+      rest = rest.substring(1);
+    }
+    boolean negative = rest.startsWith("-");
+    String digits = negative ? rest.substring(1) : rest;
+    boolean allDigits = !digits.isEmpty();
+    boolean anyNonZero = false;
+    for (int k = 0; k < digits.length(); k++) {
+      char c = digits.charAt(k);
+      if (c < '0' || c > '9') {
+        allDigits = false;
+        break;
+      }
+      anyNonZero |= c != '0';
+    }
+    if (!allDigits) {
+      return "malformed integer argument in " + flag;
+    }
+    if (flag.charAt(1) == 'j' && (negative || !anyNonZero)) {
+      return "Syntax: -j[n] where n > 0";
+    }
+    return null;
   }
 
   private static int usage(String message) {

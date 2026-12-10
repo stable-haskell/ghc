@@ -1130,6 +1130,35 @@ public final class SourceDriver {
         verbosityExplicit = true;
         continue;
       }
+      // W274: remaining -v suffixes follow GHC's OptIntSuffix grammar
+      // (optional '=', optional '-', digits): valid spellings (-v=1,
+      // -v-1, -v=-1) settle verbosity explicitly; anything else is
+      // GHC's malformed-integer banner (exit 1, no blank line), never
+      // the unrecognised-flag banner. Verified against stock ghc.
+      if (arg.startsWith("-v") && arg.length() > 2) {
+        String rest = arg.substring(2);
+        if (rest.startsWith("=")) {
+          rest = rest.substring(1);
+        }
+        boolean negative = rest.startsWith("-");
+        String digits = negative ? rest.substring(1) : rest;
+        boolean allDigits = !digits.isEmpty();
+        boolean anyNonZero = false;
+        for (int k = 0; k < digits.length(); k++) {
+          char c = digits.charAt(k);
+          if (c < '0' || c > '9') {
+            allDigits = false;
+            break;
+          }
+          anyNonZero |= c != '0';
+        }
+        if (!allDigits) {
+          return malformedOptError(arg);
+        }
+        verbose = anyNonZero && !negative;
+        verbosityExplicit = true;
+        continue;
+      }
       switch (arg) {
         case "--help":
           System.out.print(USAGE);
@@ -1656,10 +1685,12 @@ public final class SourceDriver {
 
   // Note [W270 GHC-shaped unknown-flag refusals]: GHC itself reports
   // flags absent from its flag table as `ghc: unrecognised flag: X`
-  // plus the Usage trailer, exit 1; malformed -O carries the
-  // `on the commandline: malformed integer argument in X` wording.
-  // should_fail goldens pin those bytes, so these sites never print
-  // this driver's banner. Every other refusal keeps usageError.
+  // plus the Usage trailer, exit 1; malformed -O/-v integer suffixes
+  // carry the `on the commandline: malformed integer argument in X`
+  // wording with no blank line (W274 extends the lane to bad -v
+  // suffixes). should_fail goldens pin those bytes, so these sites
+  // never print this driver's banner. Every other refusal keeps
+  // usageError.
   private static int unknownFlagError(String flag) {
     System.err.println("ghc: unrecognised flag: " + flag);
     System.err.println();
