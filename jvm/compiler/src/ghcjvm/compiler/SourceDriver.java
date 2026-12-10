@@ -225,7 +225,220 @@ public final class SourceDriver {
    */
   public static Result compile(Request request) {
     Objects.requireNonNull(request, "request");
-    return DriverPipeline.run(request);
+    // Optional testsuite library closure (see Note [Extra closure env
+    // wiring]): resolve and validate before any stage runs, so a half
+    // configuration or a missing document directory/archive refuses
+    // fail-closed here instead of surfacing later as an unattributed
+    // "not in the program" link refusal.
+    java.util.Optional<ExtraClosure> closure;
+    try {
+      closure = resolveExtraClosure();
+    } catch (IllegalStateException e) {
+      return new Result(Status.REFUSED, null, null, e.getMessage(), Map.of(), 3);
+    }
+    String prevClosureDocs = System.getProperty(EXTRA_CLOSURE_DOCS_PROP);
+    String prevClosureJar = System.getProperty(EXTRA_CLOSURE_JAR_PROP);
+    try {
+      if (closure.isPresent()) {
+        System.setProperty(EXTRA_CLOSURE_DOCS_PROP,
+            closure.get().docsDir().toString());
+        System.setProperty(EXTRA_CLOSURE_JAR_PROP, closure.get().jar().toString());
+      }
+      return DriverPipeline.run(request);
+    } finally {
+      restoreProperty(EXTRA_CLOSURE_DOCS_PROP, prevClosureDocs);
+      restoreProperty(EXTRA_CLOSURE_JAR_PROP, prevClosureJar);
+    }
+  }
+
+  /*
+   * Note [Extra closure env wiring]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * ``scripts/pixel.sh`` exports ``GHC_JVM_EXTRA_CLOSURE_DOCS_DIR``
+   * (the ``.build/testsuite-closure`` documents) and
+   * ``GHC_JVM_EXTRA_CLOSURE_JAR`` (the prebuilt ``closure-archive.jar``)
+   * on jar lanes. The native driver (``native-hs/driver/SourceToJar.hs``)
+   * has always honoured them -- documents ride as ``--ref-doc`` and the
+   * archive merges as a further ``--program`` at assembly -- but this
+   * Java driver (and therefore the resident worker, which only ever
+   * calls {@link #run}) never read either variable, so every program
+   * referencing a closure-only binding (``System.Mem.performGC``,
+   * ``GHC.Internal.Control.Monad.unless``, ``Data.Map`` in tcrun021,
+   * ...) refused with ``... is not in the program`` on the Java lane
+   * while the identical cold native compile succeeded.
+   *
+   * <p>This slice wires the env contract into the Java driver at the
+   * facade, mirroring the ``ghcjvm.pkgCasDir`` property pattern:
+   * resolution reads the system property first (the resident worker
+   * applies per-request values there, see
+   * ``driver.ResidentSourceWorker``), then the environment; a present
+   * but blank property is an explicit opt-out that blocks the
+   * environment fallback, so a per-request ``env`` object can never
+   * leak a previous request's closure into a later compile. The
+   * validated binding is published back through the same properties
+   * for the duration of one compile (snapshot/restored in
+   * {@link #compile} and {@link #run}), where the pipeline's
+   * ``--ref-doc``/``--program`` assembly consumes it. Validation
+   * mirrors ``SourceToJar.resolveExtraClosure``: both variables or
+   * neither, an existing directory and archive, and no closure
+   * document duplicating a boot module; every refusal names the
+   * offending variable.
+   *
+   * <p>Resolution is cached single-entry keyed on the raw
+   * ``(docs, jar)`` pair: the expensive boot-disjointness discovery
+   * re-runs only when the pair changes, while the directory listing
+   * is re-read on every hit (a changed, unset, or replaced binding
+   * therefore never serves stale documents). Unset on both sides is
+   * the legacy behaviour, byte-identical.
+   */
+  /** Env var naming the optional extra library-closure document directory. */
+  public static final String EXTRA_CLOSURE_DOCS_DIR_ENV = "GHC_JVM_EXTRA_CLOSURE_DOCS_DIR";
+
+  /** Env var naming the optional prebuilt closure archive JAR. */
+  public static final String EXTRA_CLOSURE_JAR_ENV = "GHC_JVM_EXTRA_CLOSURE_JAR";
+
+  /** Property publishing the resolved closure document directory for one compile. */
+  public static final String EXTRA_CLOSURE_DOCS_PROP = "ghcjvm.extraClosureDocsDir";
+
+  /** Property publishing the resolved closure archive JAR for one compile. */
+  public static final String EXTRA_CLOSURE_JAR_PROP = "ghcjvm.extraClosureJar";
+
+  /**
+   * A validated optional library closure: the sorted closure documents
+   * (they ride as ``--ref-doc``), their directory, and the prebuilt
+   * archive packaging them (merged as a further ``--program``).
+   */
+  public record ExtraClosure(java.util.List<Path> docs, Path docsDir, Path jar) {
+    public ExtraClosure {
+      docs = docs == null ? java.util.List.of() : java.util.List.copyOf(docs);
+      Objects.requireNonNull(docsDir, "docsDir");
+      Objects.requireNonNull(jar, "jar");
+    }
+  }
+
+  /** Single-entry resolution cache key (see Note [Extra closure env wiring]). */
+  private static volatile String cachedClosureKey;
+  private static volatile ExtraClosure cachedClosure;
+
+  /**
+   * Resolves the optional library closure from the ambient bindings:
+   * the {@link #EXTRA_CLOSURE_DOCS_PROP} / {@link #EXTRA_CLOSURE_JAR_PROP}
+   * properties win over {@link #EXTRA_CLOSURE_DOCS_DIR_ENV} /
+   * {@link #EXTRA_CLOSURE_JAR_ENV} (a present-but-blank property is an
+   * explicit opt-out). Empty when unconfigured on both sides.
+   *
+   * @throws IllegalStateException on a half configuration, a missing
+   *     directory or archive, or a boot-module conflict
+   */
+  public static java.util.Optional<ExtraClosure> resolveExtraClosure() {
+    String docsProp = System.getProperty(EXTRA_CLOSURE_DOCS_PROP);
+    String jarProp = System.getProperty(EXTRA_CLOSURE_JAR_PROP);
+    String docsRaw = docsProp != null ? docsProp : System.getenv(EXTRA_CLOSURE_DOCS_DIR_ENV);
+    String jarRaw = jarProp != null ? jarProp : System.getenv(EXTRA_CLOSURE_JAR_ENV);
+    return resolveExtraClosure(docsRaw, jarRaw);
+  }
+
+  /**
+   * Resolves the optional library closure from explicit raw spellings
+   * (the pure seam behind {@link #resolveExtraClosure()}). Blank on
+   * both sides is the legacy opt-out; exactly one side set refuses.
+   */
+  public static java.util.Optional<ExtraClosure> resolveExtraClosure(String docsRaw, String jarRaw) {
+    String dir = docsRaw == null ? "" : docsRaw.strip();
+    String jar = jarRaw == null ? "" : jarRaw.strip();
+    if (dir.isEmpty() && jar.isEmpty()) {
+      cachedClosureKey = null;
+      cachedClosure = null;
+      return java.util.Optional.empty();
+    }
+    if (dir.isEmpty()) {
+      throw new IllegalStateException("optional library closure archive " + jar
+          + " from " + EXTRA_CLOSURE_JAR_ENV + " has no document directory; refusing (set "
+          + EXTRA_CLOSURE_DOCS_DIR_ENV + " alongside it)");
+    }
+    if (jar.isEmpty()) {
+      throw new IllegalStateException("optional library closure documents " + dir
+          + " from " + EXTRA_CLOSURE_DOCS_DIR_ENV + " have no prebuilt archive; refusing (set "
+          + EXTRA_CLOSURE_JAR_ENV + " alongside it)");
+    }
+    Path docsPath = Path.of(dir);
+    if (!java.nio.file.Files.isDirectory(docsPath)) {
+      throw new IllegalStateException("optional library closure docs dir " + dir
+          + " from " + EXTRA_CLOSURE_DOCS_DIR_ENV + " is missing or not a directory; refusing");
+    }
+    java.util.List<Path> docs = listClosureDocs(docsPath);
+    String key = dir + "\n" + jar;
+    ExtraClosure hit = cachedClosure;
+    if (hit != null && key.equals(cachedClosureKey) && hit.docs().equals(docs)) {
+      return java.util.Optional.of(hit);
+    }
+    Path jarPath = Path.of(jar);
+    if (!java.nio.file.Files.isRegularFile(jarPath)) {
+      throw new IllegalStateException("optional library closure jar " + jar
+          + " from " + EXTRA_CLOSURE_JAR_ENV + " is missing; refusing");
+    }
+    refuseBootClash(docs);
+    ExtraClosure resolved = new ExtraClosure(docs, docsPath.toAbsolutePath(), jarPath.toAbsolutePath());
+    cachedClosureKey = key;
+    cachedClosure = resolved;
+    return java.util.Optional.of(resolved);
+  }
+
+  /** Sorted {@code .jstg.json} documents of one closure directory, read now. */
+  private static java.util.List<Path> listClosureDocs(Path docsDir) {
+    java.util.List<Path> docs = new java.util.ArrayList<>();
+    try (var entries = java.nio.file.Files.list(docsDir)) {
+      for (Path entry : entries.toList()) {
+        if (entry.getFileName().toString().endsWith(".jstg.json")) {
+          docs.add(entry.toAbsolutePath());
+        }
+      }
+    } catch (java.io.IOException e) {
+      throw new IllegalStateException("optional library closure docs dir " + docsDir
+          + " cannot be listed (" + e.getMessage() + "); refusing");
+    }
+    docs.sort(null);
+    return java.util.List.copyOf(docs);
+  }
+
+  /**
+   * Refuses any closure document whose module spellings (the full stem
+   * plus the <unit>_ remainder, mirroring ``SourceToJar``) name a boot
+   * module: closure documents must never override boot units. The
+   * check reads the installed snapshot when discovery is available;
+   * without an install tree the pipeline's own discovery fails closed
+   * before any stage runs, so skipping here never admits a clash.
+   */
+  private static void refuseBootClash(java.util.List<Path> docs) {
+    java.util.Set<String> bootModules;
+    try {
+      var resources = ghcjvm.compiler.driver.Resources.discover();
+      bootModules = new java.util.HashSet<>();
+      for (var bootDoc : resources.bootDocs()) {
+        bootModules.addAll(closureDocModules(bootDoc.path()));
+      }
+    } catch (Exception e) {
+      return;
+    }
+    for (Path doc : docs) {
+      for (String module : closureDocModules(doc)) {
+        if (bootModules.contains(module)) {
+          throw new IllegalStateException("optional library closure document " + doc
+              + " duplicates a boot module; refusing to override boot units");
+        }
+      }
+    }
+  }
+
+  /** Module spellings of one closure/boot document filename (see Note [Extra closure env wiring]). */
+  private static java.util.List<String> closureDocModules(Path path) {
+    String base = path.getFileName().toString();
+    String stem = base.endsWith(".jstg.json")
+        ? base.substring(0, base.length() - ".jstg.json".length()) : base;
+    int underscore = stem.indexOf('_');
+    return underscore >= 0
+        ? java.util.List.of(stem, stem.substring(underscore + 1))
+        : java.util.List.of(stem);
   }
 
   /** Installed-program version line for {@code --version}. */
@@ -804,10 +1017,14 @@ public final class SourceDriver {
     // launcher's own value (unset), byte-identical to the historical route.
     String prevCasDir = System.getProperty(
         ghcjvm.compiler.driver.PkgCasDriverCache.PROP_DIR);
+    String prevClosureDocs = System.getProperty(EXTRA_CLOSURE_DOCS_PROP);
+    String prevClosureJar = System.getProperty(EXTRA_CLOSURE_JAR_PROP);
     try {
       return runRequest(argv);
     } finally {
       restoreProperty(ghcjvm.compiler.driver.PkgCasDriverCache.PROP_DIR, prevCasDir);
+      restoreProperty(EXTRA_CLOSURE_DOCS_PROP, prevClosureDocs);
+      restoreProperty(EXTRA_CLOSURE_JAR_PROP, prevClosureJar);
     }
   }
 

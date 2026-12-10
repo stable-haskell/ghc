@@ -4178,6 +4178,25 @@ _WORKER_SPAWN_ENV_KEYS: tuple[str, ...] = (
 #: every other compile whose program may reference closure modules.
 EXTRA_CLOSURE_DOCS_ENV = "GHC_JVM_EXTRA_CLOSURE_DOCS_DIR"
 EXTRA_CLOSURE_JAR_ENV = "GHC_JVM_EXTRA_CLOSURE_JAR"
+
+# Note [W272 per-request closure env]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The Java driver (``SourceDriver``) and its resident worker now read
+# the closure bindings: ``SourceDriver.resolveExtraClosure`` validates
+# the pair per compile (half configurations and missing
+# directory/archive refuse fail-closed naming the variable), and
+# ``ResidentSourceWorker`` applies a request's ``"env"`` pair as
+# scoped system properties, restored after that one compile and keyed
+# on the exact ``(docs, jar)`` values so a changed or unset pair can
+# never serve a previous request's documents. The adapter therefore
+# carries this compile's pair on BOTH worker routes: the socket
+# payload names both keys verbatim from ``clean`` (blank when
+# closure-free, blocking the persistent worker's spawn environment),
+# and the one-shot spawn env always names both keys (blank wins the
+# merge onto the ambient env). The w271 cold fallback for
+# closure-backed ``-package`` compiles is unchanged: it fires before
+# either worker route, so those compiles still take the cold native
+# CLI, which honours the same opt-in.
 _WORKER_SPAWN_ENV_KEYS = _WORKER_SPAWN_ENV_KEYS + (
     EXTRA_CLOSURE_DOCS_ENV, EXTRA_CLOSURE_JAR_ENV)
 
@@ -4223,7 +4242,9 @@ class _SocketWorkerError(RuntimeError):
 
 
 def _run_via_resident_socket(sock_path: str, argv: list[str], cwd: str,
-                             timeout_ms: int) -> tuple[int, str, str]:
+                             timeout_ms: int,
+                             env: dict[str, str] | None = None,
+                             ) -> tuple[int, str, str]:
     """Serve one compile over the live Unix socket; raise on no-serve.
 
     Speaks the resident worker's JSONL protocol directly (one
@@ -4236,6 +4257,15 @@ def _run_via_resident_socket(sock_path: str, argv: list[str], cwd: str,
     """
     payload = {"id": 1, "argv": list(argv), "cwd": cwd,
                "timeout_ms": int(timeout_ms)}
+    if env is not None:
+        # Per-request closure bindings (see Note [W272 per-request
+        # closure env]): only the two admitted keys ride, values taken
+        # verbatim from this compile's ``clean`` env (blank when the
+        # compile is closure-free, which the worker applies as an
+        # explicit opt-out blocking its spawn environment).
+        payload["env"] = {key: env.get(key, "")
+                          for key in (EXTRA_CLOSURE_DOCS_ENV,
+                                      EXTRA_CLOSURE_JAR_ENV)}
     line = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
     wait_s = max(1.0, int(timeout_ms) / 1000.0
                  + RESIDENT_WORKER_SOCKET_SLACK_S)
@@ -4429,7 +4459,7 @@ def maybe_run_via_resident_worker(argv: list[str], clean: dict[str, str],
             try:
                 served = _run_via_resident_socket(
                     sock_path, list(argv), os.getcwd(),
-                    RESIDENT_WORKER_TIMEOUT_MS)
+                    RESIDENT_WORKER_TIMEOUT_MS, clean)
             except _SocketWorkerError as exc:
                 _emit_daemon_fallback_diag(
                     clean,
@@ -4492,6 +4522,14 @@ def _run_via_one_shot_worker(argv: list[str], clean: dict[str, str],
     # cold path uses `clean`.
     worker_env = {key: clean[key] for key in _WORKER_SPAWN_ENV_KEYS
                   if isinstance(clean.get(key), str) and clean[key]}
+    # Note [W272 per-request closure env]: the spawn env merges onto
+    # the ambient process env, so a closure-free compile must still
+    # name both closure keys (blank) or an ambient pixel export would
+    # leak stale closure bindings into this compile. Blank values win
+    # the merge and read as the explicit opt-out on the Java side.
+    for key in (EXTRA_CLOSURE_DOCS_ENV, EXTRA_CLOSURE_JAR_ENV):
+        value = clean.get(key)
+        worker_env[key] = value if isinstance(value, str) else ""
     try:
         pool = _warm.WarmCompilerPool(worker_argv=worker_argv,
                                       env=worker_env or None)

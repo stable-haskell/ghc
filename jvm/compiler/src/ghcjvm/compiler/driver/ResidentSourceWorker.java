@@ -57,6 +57,11 @@ import java.util.concurrent.locks.ReentrantLock;
  *       "stderr": "...", "elapsed_ms": 42}}.</li>
  *   <li>ping: {@code {"op": "ping"}} (an {@code "id"} is echoed when
  *       present) yields {@code {"ok": true}}.</li>
+ *   <li>an optional {@code "env"} object may name exactly
+ *       {@code GHC_JVM_EXTRA_CLOSURE_DOCS_DIR} / {@code
+ *       GHC_JVM_EXTRA_CLOSURE_JAR} (string values); it applies as this
+ *       request's closure bindings only (see Note [Per-request closure
+ *       env in the resident worker]).</li>
  *   <li>malformed requests yield {@code rc 2} with the diagnosis on
  *       {@code stderr}; the worker stays alive. EOF exits {@code 0}.</li>
  * </ul>
@@ -467,7 +472,9 @@ public final class ResidentSourceWorker {
     List<String> argv;
     String cwd;
     long timeoutMs = DEFAULT_TIMEOUT_MS;
+    String[] closurePair;
     try {
+      closurePair = closurePairOf(req.get("env"));
       argv = stringList(Json.arr(req.get("argv"), "argv"));
       Object cwdRaw = req.get("cwd");
       if (!(cwdRaw instanceof String)) {
@@ -499,12 +506,110 @@ public final class ResidentSourceWorker {
           + ",\"elapsed_ms\":0}");
       return false;
     }
-    runCompile(id, argv, cwd, timeoutMs, protocolOut, exec);
+    runCompile(id, argv, cwd, timeoutMs, closurePair, protocolOut, exec);
     return false;
   }
 
+  /*
+   * Note [Per-request closure env in the resident worker]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A resident JVM's process environment is fixed at spawn, so the
+   * testsuite closure bindings (``GHC_JVM_EXTRA_CLOSURE_DOCS_DIR`` /
+   * ``GHC_JVM_EXTRA_CLOSURE_JAR``) cannot ride the spawn env when one
+   * persistent worker serves many compiles under different bindings:
+   * a pair applied for one request would otherwise leak into every
+   * later request (and a pair missing at spawn could never be supplied
+   * later). Requests therefore may carry an ``"env"`` object naming
+   * exactly those two keys; the worker applies them as the
+   * ``SourceDriver`` closure properties (property-or-env resolution,
+   * present-but-blank blocks the environment fallback -- see Note
+   * [Extra closure env wiring] in ``SourceDriver``) for the duration
+   * of that one compile and restores the pre-request values
+   * afterwards, exactly like ``user.dir``. A request without ``env``
+   * clears both properties (legacy environment fallback); a request
+   * with ``env`` always wins over the spawn environment, key by key
+   * (absent key = explicit blank). The applied pair is cached in
+   * {@link #appliedClosureKey} keyed on the exact ``(docs, jar)``
+   * values: re-applying the identical pair is a no-op set, and any
+   * change or unset re-keys before the compile task starts, so stale
+   * closure documents can never be served. Malformed shapes (non-map
+   * env, unknown keys, non-string values) refuse ``rc 2`` fail-closed
+   * and the worker stays alive.
+   */
+  /** Cache key of the closure pair currently applied (see Note [Per-request closure env in the resident worker]). */
+  private static volatile String appliedClosureKey;
+
+  /** The exact ``(docs, jar)`` property pair a request applies, or null for legacy env fallback. */
+  static String[] closurePairOf(Object envRaw) throws Exception {
+    if (envRaw == null) {
+      return null;
+    }
+    Map<String, Object> env = Json.obj(envRaw, "env");
+    String docs = "";
+    String jar = "";
+    for (Map.Entry<String, Object> entry : env.entrySet()) {
+      String key = entry.getKey();
+      if (!key.equals(SourceDriver.EXTRA_CLOSURE_DOCS_DIR_ENV)
+          && !key.equals(SourceDriver.EXTRA_CLOSURE_JAR_ENV)) {
+        throw new IllegalArgumentException("env key not admitted: " + key);
+      }
+      String value = Json.str(entry.getValue(), "env." + key);
+      if (SourceDriver.EXTRA_CLOSURE_DOCS_DIR_ENV.equals(key)) {
+        docs = value;
+      } else {
+        jar = value;
+      }
+    }
+    return new String[] {docs, jar};
+  }
+
+  /** Cache key for one applied pair (null pair = the legacy fallback). */
+  private static String closureKey(String[] pair) {
+    return pair == null ? "<env>" : pair[0] + "\n" + pair[1];
+  }
+
+  /**
+   * Applies one request's closure pair as the SourceDriver properties
+   * and returns the pre-request pair for {@link #restoreClosurePair}.
+   * A null pair clears both properties (legacy environment fallback).
+   */
+  static String[] applyClosurePair(String[] pair) {
+    String[] previous = new String[] {
+      System.getProperty(SourceDriver.EXTRA_CLOSURE_DOCS_PROP),
+      System.getProperty(SourceDriver.EXTRA_CLOSURE_JAR_PROP)};
+    String key = closureKey(pair);
+    if (key.equals(appliedClosureKey)) {
+      return previous;
+    }
+    appliedClosureKey = key;
+    if (pair == null) {
+      System.clearProperty(SourceDriver.EXTRA_CLOSURE_DOCS_PROP);
+      System.clearProperty(SourceDriver.EXTRA_CLOSURE_JAR_PROP);
+    } else {
+      System.setProperty(SourceDriver.EXTRA_CLOSURE_DOCS_PROP, pair[0]);
+      System.setProperty(SourceDriver.EXTRA_CLOSURE_JAR_PROP, pair[1]);
+    }
+    return previous;
+  }
+
+  /** Restores the pre-request closure pair (null clears) and re-keys the cache. */
+  static void restoreClosurePair(String[] previous) {
+    if (previous[0] == null) {
+      System.clearProperty(SourceDriver.EXTRA_CLOSURE_DOCS_PROP);
+    } else {
+      System.setProperty(SourceDriver.EXTRA_CLOSURE_DOCS_PROP, previous[0]);
+    }
+    if (previous[1] == null) {
+      System.clearProperty(SourceDriver.EXTRA_CLOSURE_JAR_PROP);
+    } else {
+      System.setProperty(SourceDriver.EXTRA_CLOSURE_JAR_PROP, previous[1]);
+    }
+    appliedClosureKey = closureKey(
+        previous[0] == null && previous[1] == null ? null : previous);
+  }
+
   private static void runCompile(
-      Object id, List<String> argv, String cwd, long timeoutMs,
+      Object id, List<String> argv, String cwd, long timeoutMs, String[] closurePair,
       PrintStream protocolOut, ExecutorService exec) {
     // Socket mode serves concurrent connections, but compiles rebind
     // process-global System streams and user.dir: serialize them
@@ -539,15 +644,15 @@ public final class ResidentSourceWorker {
             + ",\"elapsed_ms\":" + elapsedMs(start) + "}");
         return;
       }
-      runCompileLocked(id, argv, cwd, remainingMs, start, protocolOut, exec);
+      runCompileLocked(id, argv, cwd, remainingMs, closurePair, start, protocolOut, exec);
     } finally {
       releaseCompileSlot();
     }
   }
 
   private static void runCompileLocked(
-      Object id, List<String> argv, String cwd, long timeoutMs, long start,
-      PrintStream protocolOut, ExecutorService exec) {
+      Object id, List<String> argv, String cwd, long timeoutMs, String[] closurePair,
+      long start, PrintStream protocolOut, ExecutorService exec) {
     BoundedCapture outBuf = new BoundedCapture();
     BoundedCapture errBuf = new BoundedCapture();
     PrintStream prevOut = System.out;
@@ -561,6 +666,11 @@ public final class ResidentSourceWorker {
     // into idle/ping handling or a later request that reads user.dir
     // before rebinding it.
     System.setProperty("user.dir", cwd);
+    // Per-request closure bindings (see Note [Per-request closure env
+    // in the resident worker]): applied before the compile task and
+    // restored in the finally below, so no request's closure can leak
+    // into a later request in this JVM.
+    String[] prevClosurePair = applyClosurePair(closurePair);
     String[] cli = argv.toArray(new String[0]);
     Future<Integer> task = exec.submit(() -> SourceDriver.run(cli));
     try {
@@ -606,6 +716,7 @@ public final class ResidentSourceWorker {
         Runtime.getRuntime().halt(1);
       }
     } finally {
+      restoreClosurePair(prevClosurePair);
       System.setOut(prevOut);
       System.setErr(prevErr);
       if (prevUserDir == null) {
