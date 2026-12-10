@@ -89,6 +89,15 @@ module GhcdMcpTools
   , validateQueryArgs
   , querySealOf
   , checkResidentEpochQ
+    -- * W278 in-process module graph and CAS status
+  , McpModuleStatus (..)
+  , McpRebuildStatus (..)
+  , validateMcpModuleGraph
+  , mcpModuleGraphOf
+  , mcpCasStatusOf
+  , mcpRebuildStatus
+  , mcpRebuildStatusBound
+  , renderMcpRebuildStatus
   ) where
 
 import Control.Concurrent.MVar (MVar, readMVar)
@@ -105,7 +114,7 @@ import GhcdDapEngine (HotSwapDiff (..), hotSwapDiff, renameSymbolCheck)
 import GhcdMcpCore
 import GhcdMcpEpoch
 import qualified GreenCst as Green
-import IncrementalChecker (buildModGraph, multiDirtyModules)
+import IncrementalChecker (buildModGraph, modDependents, multiDirtyModules)
 import SidecarShard (slice12MaxDepth, slice12MaxDetail, splitQualified,
                      truncateDetail)
 import GhcdMcpHs (HsLoadError (..), hsHoleInfoAt, hsReparseFile, hsSpliceLines, renderHsExpr, renderHsLoadError)
@@ -2414,3 +2423,153 @@ checkResidentEpochQ residentFp residentSeal presentedFp presentedSeal
       Left ("warm cache query seal mismatch: resident "
         ++ residentSeal ++ " presented " ++ presentedSeal)
   | otherwise = Right ()
+
+-- ---------------------------------------------------------------------------
+-- W278-s7c in-process module graph and CAS status (INV-COMP-008)
+-- ---------------------------------------------------------------------------
+
+-- Note [W278 in-process rebuild status]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'mcpCasStatusOf' derives the rebuild plan entirely in-process from
+-- one resolved 'WorkspaceEpoch': @module@/@import@ heads of the epoch
+-- files (fallback @Main@, matching 'parseWorkspaceFile') canonicalised
+-- through 'buildModGraph' so pair/file insertion order can never flip
+-- the result, plus a per-module CAS key over the sorted
+-- @(name, sig, H_sig, H_sem)@ rows ('fnv1a64', the @.pkg-cas@-style
+-- content key of this surface: an @H_sig@ drift rekeys exactly its
+-- module and the aggregate). Unknown imports are diagnostics, never
+-- refusals; malformed caller-supplied pairs refuse in
+-- 'validateMcpModuleGraph'. The IO entry points resolve the epoch
+-- first ('requireEpochForTool', and 'validateEpochTokenBoundIO' for
+-- the bound form), so a stale (evicted), unknown, malformed- or
+-- mismatched-fingerprint handshake refuses before any status is
+-- fabricated. See Note [W278 in-process rebuild status] at
+-- 'mcpCasStatusOf', 'mcpRebuildStatus' and 'mcpRebuildStatusBound'.
+
+-- | One module's rebuild/CAS row, canonically sorted. See Note
+-- [W278 in-process rebuild status].
+data McpModuleStatus = McpModuleStatus
+  { mmsModule :: !String
+  , mmsFiles :: ![String]
+  , mmsDecls :: ![String]
+  , mmsImports :: ![String]
+  , mmsDependents :: ![String]
+  , mmsCasKey :: !String
+  } deriving (Eq, Show)
+
+-- | Whole-workspace rebuild status for one epoch. See Note [W278
+-- in-process rebuild status].
+data McpRebuildStatus = McpRebuildStatus
+  { mrsEpoch :: !EpochId
+  , mrsFingerprint :: !String
+  , mrsGraph :: ![(String, [String])]
+  , mrsModules :: ![McpModuleStatus]
+  , mrsUnknownImports :: ![String]
+  , mrsCasKey :: !String
+  } deriving (Eq, Show)
+
+-- | Refuse malformed caller pairs; return the canonical sorted graph
+-- (duplicates merged, imports sorted/deduped, self-imports dropped).
+-- See Note [W278 in-process rebuild status].
+validateMcpModuleGraph :: [(String, [String])] -> Either String [(String, [String])]
+validateMcpModuleGraph pairs = do
+  mapM_ checkModule pairs
+  mapM_ checkImports pairs
+  pure (canonGraphPairs pairs)
+  where
+    checkModule (m, _imps)
+      | null m = Left "module graph refused: empty module name"
+      | badName m = Left ("module graph refused: bad module name: " ++ m)
+      | otherwise = Right ()
+    checkImports (_m, imps) = mapM_ checkImport imps
+    checkImport i
+      | null i = Left "module graph refused: empty import name"
+      | badName i = Left ("module graph refused: bad import name: " ++ i)
+      | otherwise = Right ()
+    badName n = any (\c -> isSpace c || isControl c) n
+
+-- | Canonical form of raw pairs: merged, sorted, self-imports dropped.
+-- Total over parser-derived pairs (see 'validateMcpModuleGraph' for
+-- caller-supplied pairs).
+canonGraphPairs :: [(String, [String])] -> [(String, [String])]
+canonGraphPairs pairs =
+  [ (m, dedupSortedMcp (sort [i | i <- imps, i /= m]))
+  | (m, imps) <- Map.toList merged ]
+  where
+    merged = Map.fromListWith (++) pairs
+
+-- | Home-module graph of one epoch, canonical and deterministic.
+-- See Note [W278 in-process rebuild status].
+mcpModuleGraphOf :: WorkspaceEpoch -> [(String, [String])]
+mcpModuleGraphOf ep = canonGraphPairs raw
+  where
+    filePairs = Map.toList (epFiles ep)
+    modOf f = maybe "Main" id (fileModuleOf ep f)
+    importsOf wf = [takeWhile isModChar m
+                   | l <- wfLines wf
+                   , ("import" : m : _rest) <- [words l]]
+    isModChar c = isAlphaNum c || c == '.' || c == '_' || c == '\''
+    knownFiles = Set.fromList (map fst filePairs)
+    orphanMods = [(modOf (declFile d), [])
+                 | d <- Map.elems (epDecls ep)
+                 , Set.notMember (declFile d) knownFiles]
+    raw = [(modOf f, importsOf wf) | (f, wf) <- filePairs] ++ orphanMods
+
+-- | Pure in-process graph + CAS status of one resolved snapshot, with
+-- the given bound fingerprint ("" when unbound). See Note [W278
+-- in-process rebuild status].
+mcpCasStatusOf :: WorkspaceEpoch -> String -> McpRebuildStatus
+mcpCasStatusOf ep fp = McpRebuildStatus (epId ep) fp graph modules unknown agg
+  where
+    graph = mcpModuleGraphOf ep
+    g = buildModGraph graph
+    modOf f = maybe "Main" id (fileModuleOf ep f)
+    mods = map fst graph
+    modules = [moduleRow m | m <- mods]
+    moduleRow m =
+      let mfiles = sort [f | (f, _wf) <- Map.toList (epFiles ep), modOf f == m]
+          mdecls = sortOn (\d -> (declName d, declFile d))
+                   [d | d <- Map.elems (epDecls ep), modOf (declFile d) == m]
+          payload = intercalate "\0"
+            (m : [intercalate "\0" [declName d, declSig d, declBody d
+                                   , show (declHSig d), show (declHSem d)]
+                 | d <- mdecls])
+      in McpModuleStatus m mfiles (map declName mdecls)
+           (maybe [] id (lookup m graph)) (modDependents g m)
+           (show (fnv1a64 payload))
+    unknown = dedupSortedMcp (sort [i | (_m, imps) <- graph, i <- imps
+                                     , i `notElem` mods])
+    agg = show (fnv1a64 (intercalate "\0"
+            (show graph : map (\r -> mmsModule r ++ "=" ++ mmsCasKey r) modules)))
+
+-- | Rebuild status by epoch token: stale/unknown refuse fail-closed
+-- via 'requireEpochForTool'. See Note [W278 in-process rebuild status].
+mcpRebuildStatus :: MVar EpochStore -> EpochId -> IO (Either String McpRebuildStatus)
+mcpRebuildStatus mv eid = fmap (\ep -> mcpCasStatusOf ep "") <$> requireEpochForTool mv eid
+
+-- | Daemon-epoch-bound rebuild status: malformed, unbound or drifted
+-- fingerprints and stale/unknown epochs refuse before any status is
+-- fabricated (INV-COMP-008). See Note [W278 in-process rebuild status].
+mcpRebuildStatusBound :: MVar EpochStore -> String -> EpochId -> IO (Either String McpRebuildStatus)
+mcpRebuildStatusBound mv fp eid = do
+  mep <- validateEpochTokenBoundIO mv fp eid
+  pure (case mep of
+          Left tokErr -> Left (renderEpochTokenError tokErr)
+          Right ep -> Right (mcpCasStatusOf ep fp))
+
+-- | Deterministic rendering of 'mcpCasStatusOf': sorted rows, stable
+-- across pair/file insertion order. See Note [W278 in-process
+-- rebuild status].
+renderMcpRebuildStatus :: McpRebuildStatus -> String
+renderMcpRebuildStatus st = unlines (header : map row (mrsModules st)
+  ++ ["unknown-imports:" ++ intercalate "," (mrsUnknownImports st)])
+  where
+    header = "epoch:" ++ show (mrsEpoch st)
+      ++ " fingerprint:" ++ (if null (mrsFingerprint st) then "unbound" else mrsFingerprint st)
+      ++ " cas:" ++ mrsCasKey st
+    row r = "module:" ++ mmsModule r
+      ++ " files:" ++ intercalate "," (mmsFiles r)
+      ++ " decls:" ++ intercalate "," (mmsDecls r)
+      ++ " imports:" ++ intercalate "," (mmsImports r)
+      ++ " dependents:" ++ intercalate "," (mmsDependents r)
+      ++ " cas:" ++ mmsCasKey r

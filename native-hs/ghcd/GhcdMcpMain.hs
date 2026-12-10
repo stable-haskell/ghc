@@ -26,7 +26,8 @@ import GhcdMcpCore
 import GhcdMcpEpoch
 import GhcdMcpHs (HsWorkspace (..), diagnoseHsText, loadHsWorkspace, renderHsLoadError)
 import GhcdMcpJsonRpc (RpcEnv (..), dispatch)
-import GhcdMcpTools (collectHoles, parseWorkspaceFile, toolNames)
+import GhcdMcpTools (collectHoles, mcpRebuildStatus, mcpRebuildStatusBound
+                    , parseWorkspaceFile, renderMcpRebuildStatus, toolNames)
 import GhcdMcpTransport
 import GhcdMcpTypes
 
@@ -74,6 +75,7 @@ main = do
       Just seeds -> serveUds path seeds
       Nothing -> die usageMcp
     ("--diagnostics-json" : [file]) -> emitDiagnostics file
+    ("--rebuild-status" : rest) -> emitRebuildStatus rest
     _usage -> die usageMcp
   where
     die msg = putStrLn msg >> exitFailure
@@ -82,7 +84,42 @@ main = do
 -- (See Note [Standalone entry fail-closed contract]).
 usageMcp :: String
 usageMcp =
-  "usage: ghcd-mcp (--stdio|--listen PORT|--uds PATH) [--seed FILE]... | --diagnostics-json FILE\ntools: " ++ unwords toolNames
+  "usage: ghcd-mcp (--stdio|--listen PORT|--uds PATH) [--seed FILE]... | --diagnostics-json FILE | --rebuild-status [--daemon-epoch FP] FILE...\ntools: " ++ unwords toolNames
+
+-- | Batch in-process rebuild status (See Note [W278 in-process
+-- rebuild status] in 'GhcdMcpTools'): seed epoch 0, optionally bind
+-- the presented daemon fingerprint (fail-closed), then print the
+-- deterministic module graph + CAS rows. A stale/mismatched handshake
+-- dies on stderr with a nonzero exit and prints no status.
+emitRebuildStatus :: [String] -> IO ()
+emitRebuildStatus args = case parseRebuildArgs args of
+  Nothing -> dieR usageMcp
+  Just (_mfp0, files) | null files -> dieR usageMcp
+  Just (mfp, files) -> do
+    env <- initStore files
+    bound <- case mfp of
+      Nothing -> pure True
+      Just fp -> bindStoreFingerprint (rpcStore env) fp
+    if not bound
+      then dieR "daemon epoch refused: malformed fingerprint"
+      else do
+        r <- case mfp of
+          Just fp -> mcpRebuildStatusBound (rpcStore env) fp 0
+          Nothing -> mcpRebuildStatus (rpcStore env) 0
+        case r of
+          Left e -> dieR e
+          Right st -> putStr (renderMcpRebuildStatus st)
+  where
+    dieR msg = putStrLn msg >> exitFailure
+    parseRebuildArgs ("--daemon-epoch" : fp : rest)
+      | not (flagLike fp) && all (not . flagLike) rest = Just (Just fp, rest)
+      | otherwise = Nothing
+    parseRebuildArgs ("--daemon-epoch" : _rest) = Nothing
+    parseRebuildArgs files
+      | all (not . flagLike) files = Just (Nothing, files)
+      | otherwise = Nothing
+    flagLike ('-' : _rest) = True
+    flagLike _other = False
 
 -- | Install seed files as committed base epoch 0. Parsing is pure and
 -- in-memory; no disk writes occur (the seed reads are the operator's own
