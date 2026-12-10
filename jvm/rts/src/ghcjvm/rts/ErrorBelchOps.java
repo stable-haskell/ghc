@@ -60,7 +60,9 @@ import java.util.HexFormat;
  * GHC 9.14 {@code base}/{@code ghc-internal} call sites pass real C
  * formats beyond the {@code "%s"} stub. The format is literal text
  * (with {@code %%} for a literal percent) containing <em>at most one</em>
- * argument-consuming conversion over the single message operand:
+ * argument-consuming conversion over the single message operand
+ * (w276-s3d adds {@code %c} — the raw low byte, space-padded — and
+ * {@code %o} — octal, {@code #} forcing a leading zero):
  * {@code %s} (the message CString, copied raw through the first NUL:
  * never decoded, never re-encoded, so guest {@code %} sequences and
  * non-ASCII bytes stay literal), or a numeric/pointer conversion
@@ -243,8 +245,9 @@ public final class ErrorBelchOps {
       }
       char sp = (char) fmt[j];
       boolean ok = lm == 0
-          ? (sp == 's' || sp == 'd' || sp == 'i' || sp == 'u' || sp == 'x' || sp == 'X' || sp == 'p')
-          : (sp == 'd' || sp == 'i' || sp == 'u' || sp == 'x' || sp == 'X');
+          ? (sp == 's' || sp == 'c' || sp == 'd' || sp == 'i' || sp == 'u' || sp == 'o'
+              || sp == 'x' || sp == 'X' || sp == 'p')
+          : (sp == 'd' || sp == 'i' || sp == 'u' || sp == 'o' || sp == 'x' || sp == 'X');
       if (!ok) {
         throw badFormat(fmt);
       }
@@ -270,7 +273,9 @@ public final class ErrorBelchOps {
     }
     byte[] arg = spec == 's' && lenMod == 0
         ? padStringArg(readCString(msgAddr, "message"), flags, width, prec)
-        : numericArg(msgAddr, spec, lenMod, flags, width, prec);
+        : spec == 'c'
+            ? charArg(msgAddr, flags, width)
+            : numericArg(msgAddr, spec, lenMod, flags, width, prec);
     ByteArrayOutputStream out = new ByteArrayOutputStream(fmt.length + arg.length);
     appendLiteral(out, fmt, 0, convAt);
     out.write(arg, 0, arg.length);
@@ -317,6 +322,36 @@ public final class ErrorBelchOps {
     return out;
   }
 
+  /**
+   * The {@code %c} argument byte (w276-s3d): the low byte of the numeric
+   * argument, raw (never UTF-8-expanded), space-padded to width (the
+   * {@code 0} flag is ignored for {@code %c}, per C). Precision is
+   * ignored, as in C.
+   */
+  private static byte[] charArg(Object msgAddr, int flags, int width) {
+    long v;
+    if (msgAddr instanceof Number n) {
+      v = n.longValue();
+    } else if (msgAddr instanceof Addr a) {
+      v = numericAddrValue(a, 'c');
+    } else {
+      throw nonAddrCarrier(msgAddr, "message");
+    }
+    byte[] body = {(byte) v};
+    if (body.length >= width || width == 0) {
+      return body;
+    }
+    byte[] out = new byte[width];
+    if ((flags & FMT_LEFT) != 0) {
+      out[0] = body[0];
+      Arrays.fill(out, 1, width, (byte) ' ');
+    } else {
+      Arrays.fill(out, 0, width - 1, (byte) ' ');
+      out[width - 1] = body[0];
+    }
+    return out;
+  }
+
   /** The numeric/pointer argument bytes for one conversion. */
   private static byte[] numericArg(Object msgAddr, char spec, int lenMod, int flags, int width, int prec) {
     long v;
@@ -358,6 +393,15 @@ public final class ErrorBelchOps {
       return null;
     }
     try {
+      if (spec == 'o') {
+        boolean neg = s.startsWith("-");
+        String rest = neg ? s.substring(1) : s;
+        if (rest.isEmpty()) {
+          return null;
+        }
+        long mag = Long.parseUnsignedLong(rest, 8);
+        return neg ? -mag : mag;
+      }
       if (spec == 'x' || spec == 'X' || spec == 'p') {
         boolean neg = s.startsWith("-");
         String rest = neg ? s.substring(1) : s;
@@ -408,6 +452,9 @@ public final class ErrorBelchOps {
       case 'u':
         digits = lenMod == 0 ? Integer.toUnsignedString((int) v) : Long.toUnsignedString(v);
         break;
+      case 'o':
+        digits = lenMod == 0 ? Integer.toOctalString((int) v) : Long.toOctalString(v);
+        break;
       case 'x':
       case 'X': {
         long uv = lenMod == 0 ? (int) v : v;
@@ -427,9 +474,13 @@ public final class ErrorBelchOps {
     }
     boolean zeroValue = digits.equals("0");
     if (prec == 0 && zeroValue && spec != 'p') {
-      digits = "";
+      // C: %#.0o of 0 prints "0"; plain %.0o prints nothing.
+      digits = spec == 'o' && (flags & FMT_HASH) != 0 ? "0" : "";
     } else if (prec > digits.length()) {
       digits = "0".repeat(prec - digits.length()) + digits;
+    }
+    if (spec == 'o' && (flags & FMT_HASH) != 0 && !digits.startsWith("0")) {
+      prefix = "0"; // C: '#' forces a leading zero digit for %o.
     }
     String head = sign + prefix;
     int total = head.length() + digits.length();
@@ -589,7 +640,7 @@ public final class ErrorBelchOps {
         + HexFormat.of().formatHex(fmt, 0, shown)
         + (fmt.length > shown ? "..." : "")
         + "); unsupported format (supported: literal text with at most one of"
-        + " %s %d %i %u %x %X %p %ld %lld %lu %llu %lx %llx %% over the single"
+        + " %s %c %d %i %u %o %x %X %p %ld %lld %lu %llu %lo %lx %llx %% over the single"
         + " message argument, with optional C flags/width/precision up to "
         + FMT_FIELD_MAX + ")");
   }

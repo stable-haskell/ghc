@@ -223,11 +223,12 @@ public final class PosixSignalOps {
   private static final int F_SETFL = 4;
 
   /** Frozen libc symbols. */
-  private static final String[] LIBC_NAMES = {"pipe", "fcntl", "close"};
+  private static final String[] LIBC_NAMES = {"pipe", "fcntl", "close", "raise"};
 
   private static final int LIBC_PIPE = 0;
   private static final int LIBC_FCNTL = 1;
   private static final int LIBC_CLOSE = 2;
+  private static final int LIBC_RAISE = 3;
 
   /** Frozen libposixsignal symbols, dispatch order. */
   private static final String[] POSI_NAMES = {
@@ -260,6 +261,8 @@ public final class PosixSignalOps {
       FunctionDescriptor.of(
           ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT);
   private static final FunctionDescriptor DESC_CLOSE =
+      FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT);
+  private static final FunctionDescriptor DESC_RAISE =
       FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT);
 
   /** Downcall descriptors for the lazy libposixsignal lanes, {@link #POSI_NAMES} order. */
@@ -309,6 +312,7 @@ public final class PosixSignalOps {
     volatile MethodHandle hFcntlGet;
     volatile MethodHandle hFcntlSet;
     volatile MethodHandle hClose;
+    volatile MethodHandle hRaise;
     volatile MethodHandle[] posi;
     final Object handleLock = new Object();
     final String libc;
@@ -567,7 +571,7 @@ public final class PosixSignalOps {
   private static IllegalStateException failedLibcScan(RuntimeException last) {
     return new IllegalStateException(
         "PosixSignalOps native-profile selection failed: no frozen libc candidate"
-            + " provided pipe+fcntl+close"
+            + " provided pipe+fcntl+close+raise"
             + (last == null ? "" : ": " + last),
         last);
   }
@@ -730,6 +734,21 @@ public final class PosixSignalOps {
       if (h == null) {
         h = linkLane(binding.libcAddrs[LIBC_CLOSE], DESC_CLOSE, "close");
         binding.hClose = h;
+      }
+      return h;
+    }
+  }
+
+  private static MethodHandle hRaise(Binding binding) {
+    MethodHandle h = binding.hRaise;
+    if (h != null) {
+      return h;
+    }
+    synchronized (binding.handleLock) {
+      h = binding.hRaise;
+      if (h == null) {
+        h = linkLane(binding.libcAddrs[LIBC_RAISE], DESC_RAISE, "raise");
+        binding.hRaise = h;
       }
       return h;
     }
@@ -1304,6 +1323,126 @@ public final class PosixSignalOps {
       throw e;
     } catch (Throwable t) {
       throw failed("lostError", t);
+    }
+  }
+
+  /*
+   * Note [W276-s3d Mask-safe raise cleanup]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `raiseMasked` blocks exactly one signo, raises it against the
+   * calling thread, and restores the exact prior mask in a finally
+   * leg, so no blocked-mask state can leak on any path (raise
+   * failure, downcall fault, or refusal). SIGKILL/SIGSTOP can never
+   * be blocked or caught, so raising them masked is refused before
+   * native contact, as is any out-of-range signo. The pending
+   * signal delivers when the prior mask is restored (the POSIX
+   * unblock point), which is the documented cleanup semantics here.
+   * Mask surgery rides the sibling {@link PosixTermOps} sigset lane
+   * (its native profile must be selected first); raise rides this
+   * class's frozen libc lane.
+   */
+  static int sigStop() {
+    return System.getProperty("os.name", "").startsWith("Mac") ? 17 : 19;
+  }
+
+  /** Fail-closed gate for {@link #raiseMasked}: in-range signo, never SIGKILL/SIGSTOP. */
+  static void checkRaiseable(int sig) {
+    checkSigRange("raiseMasked", sig);
+    if (sig == 9 || sig == sigStop()) {
+      throw refuseUnraiseable(sig);
+    }
+  }
+
+  private static IllegalStateException refuseUnraiseable(int sig) {
+    return new IllegalStateException(
+        "REFUSED: PosixSignalOps raiseMasked signo " + sig + " is SIGKILL/SIGSTOP"
+            + " (unblockable, uncatchable); refusing masked raise");
+  }
+
+  private static IllegalStateException failedRaiseMask(int sig, int rc) {
+    return new IllegalStateException(
+        "PosixSignalOps raiseMasked sig=" + sig + " mask surgery failed, rc=" + rc);
+  }
+
+  private static IllegalStateException failedRaiseRestore(int sig, int rc) {
+    return new IllegalStateException(
+        "REFUSED: PosixSignalOps raiseMasked sig=" + sig
+            + " prior-mask restore failed, rc=" + rc + " (mask may be leaked)");
+  }
+
+  /**
+   * Blocks {@code sig}, raises it against the calling thread via libc
+   * {@code raise(3)}, and always restores the exact prior mask (see
+   * Note [W276-s3d Mask-safe raise cleanup]). Requires both this
+   * class's and {@link PosixTermOps}' native profiles.
+   *
+   * @return the libc {@code raise} return (0 delivered/pending, -1 with
+   *     the errno in {@link DeviceErrno})
+   */
+  public static int raiseMasked(int sig) {
+    Binding binding = nativeBinding;
+    if (binding == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSignalOps raiseMasked requires the native profile");
+    }
+    if (!PosixTermOps.isNativeProfile()) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSignalOps raiseMasked requires the PosixTermOps native"
+              + " profile (sigset/sigprocmask lane) selected first");
+    }
+    checkRaiseable(sig);
+    int bytes = PosixTermOps.sigsetBytes();
+    try (NativeSegment set = new NativeSegment(bytes);
+        NativeSegment old = new NativeSegment(bytes)) {
+      Addr setAddr = set.addr(0);
+      Addr oldAddr = old.addr(0);
+      int rcSet = PosixTermOps.sigemptyset(setAddr);
+      int rcAdd = rcSet == 0 ? PosixTermOps.sigaddset(setAddr, sig) : rcSet;
+      int rcBlock =
+          rcAdd == 0 ? PosixTermOps.sigprocmask(PosixTermOps.sigBlock(), setAddr, oldAddr) : rcAdd;
+      if (rcBlock != 0) {
+        throw failedRaiseMask(sig, rcBlock);
+      }
+      int raiseRc;
+      Throwable primary = null;
+      try {
+        raiseRc = invokeRaise(binding, sig);
+      } catch (Throwable t) {
+        primary = t;
+        raiseRc = -1;
+      }
+      int rcRestore = PosixTermOps.sigprocmask(PosixTermOps.sigSetmask(), oldAddr, null);
+      if (rcRestore != 0) {
+        IllegalStateException restoreFailure = failedRaiseRestore(sig, rcRestore);
+        if (primary != null) {
+          primary.addSuppressed(restoreFailure);
+        } else {
+          throw restoreFailure;
+        }
+      }
+      if (primary != null) {
+        if (primary instanceof IllegalStateException ise) {
+          throw ise;
+        }
+        throw failed("raiseMasked", primary);
+      }
+      return raiseRc;
+    }
+  }
+
+  /** One libc {@code raise(sig)} downcall; errno recorded exactly on -1. */
+  private static int invokeRaise(Binding binding, int sig) {
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+      int rc = (int) hRaise(binding).invokeExact(state, sig);
+      if (rc == -1) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("raise", t);
     }
   }
 }

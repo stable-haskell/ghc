@@ -2,6 +2,7 @@
 package ghcjvm.rts;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -309,5 +310,53 @@ public final class StableTable {
       throw stableNameTypeFailure(name);
     }
     return sn.id;
+  }
+
+  /*
+   * Note [W276-s3d Deterministic StaticPtr table backing]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Deterministic backing for the native StaticPtrTable row
+   * (`hs_spt_lookup` / `hs_spt_key_count` / `hs_spt_keys`, rts/
+   * StaticPtrTable.c): keys are the 16-byte fingerprint word pair
+   * (w0, w1), first registration wins (native link order), a miss
+   * reads as Java null (the native NULL), and enumeration sorts by
+   * (w0, w1) signed order so repeated snapshots are byte-identical
+   * regardless of registration or hash order. A null referent
+   * refuses loudly, matching the mkPtr/mkName legs above; the table
+   * is strong-rooted for the JVM lifetime like native SPT entries.
+   */
+  private record SptKey(long w0, long w1) {}
+
+  private final ConcurrentHashMap<SptKey, Object> spt = new ConcurrentHashMap<>();
+
+  /** Registers {@code referent} under fingerprint ({@code w0}, {@code w1}); first registration wins. */
+  public Object registerStaticPtr(long w0, long w1, Object referent) {
+    if (referent == null) {
+      throw new IllegalStateException("REFUSED: registerStaticPtr on null referent");
+    }
+    Object prior = spt.putIfAbsent(new SptKey(w0, w1), referent);
+    return prior != null ? prior : referent;
+  }
+
+  /** {@code hs_spt_lookup} backing: the registered referent, or null on a miss. */
+  public Object sptLookup(long w0, long w1) {
+    return spt.get(new SptKey(w0, w1));
+  }
+
+  /** {@code hs_spt_key_count} backing: the number of registered fingerprints. */
+  public int sptKeyCount() {
+    return spt.size();
+  }
+
+  /** {@code hs_spt_keys} backing: a deterministic sorted copy of the live fingerprint keys. */
+  public List<long[]> sptKeysSorted() {
+    List<SptKey> keys = new ArrayList<>(spt.keySet());
+    keys.sort(
+        Comparator.comparingLong(SptKey::w0).thenComparingLong(SptKey::w1));
+    List<long[]> out = new ArrayList<>(keys.size());
+    for (SptKey k : keys) {
+      out.add(new long[] {k.w0(), k.w1()});
+    }
+    return out;
   }
 }
