@@ -4821,7 +4821,11 @@ public final class MallocOps {
           "__hscore_o_nonblock", "__hscore_o_rdonly", "__hscore_o_wronly",
           "__hscore_o_rdwr", "__hscore_o_append", "__hscore_o_creat",
           "__hscore_o_trunc", "__hscore_o_excl", "__hscore_o_noctty",
-          "__hscore_o_binary",
+          "__hscore_o_binary", "__hscore_o_nofollow", "__hscore_o_directory",
+          "__hscore_o_cloexec", "__hscore_o_sync", "__hscore_o_dsync",
+          "__hscore_o_rsync", "__hscore_o_async", "__hscore_o_direct",
+          "__hscore_o_noatime", "__hscore_o_largefile", "__hscore_o_path",
+          "__hscore_o_tmpfile", "__hscore_o_accmode",
           "rts_isThreaded", "rintDouble", "rintFloat", "debugBelch2",
           "createAdjustor", "freeHaskellFunctionPtr", "<wrapper>", "wrapper",
           "hs_spt_lookup", "hs_spt_key_count", "hs_spt_keys",
@@ -6116,6 +6120,15 @@ public final class MallocOps {
       }
       case "__hscore_o_binary" -> {
         return 0L;
+      }
+      // w275: remaining __hscore_o_* consts resolve through the pinned
+      // PosixOpenFlags table (platform-absent flags refuse closed there).
+      case "__hscore_o_nofollow", "__hscore_o_directory", "__hscore_o_cloexec",
+          "__hscore_o_sync", "__hscore_o_dsync", "__hscore_o_rsync",
+          "__hscore_o_async", "__hscore_o_direct", "__hscore_o_noatime",
+          "__hscore_o_largefile", "__hscore_o_path", "__hscore_o_tmpfile",
+          "__hscore_o_accmode" -> {
+        return (long) PosixOpenFlags.lookupConstant(cleanSym);
       }
       case "rts_isThreaded" -> {
         return 1L;

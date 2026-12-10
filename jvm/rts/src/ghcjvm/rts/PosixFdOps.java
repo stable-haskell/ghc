@@ -217,7 +217,7 @@ public final class PosixFdOps {
   /** Frozen symbol rows, dispatch order. */
   private static final String[] NAMES = {
     "read", "lseek", "close", "dup", "dup2", "ftruncate", "write",
-    "open", "fcntl", "fcntl", "isatty",
+    "open", "fcntl", "fcntl", "isatty", "poll",
   };
 
   private static final int READ = 0;
@@ -235,6 +235,8 @@ public final class PosixFdOps {
   private static final int FCNTL3 = 9;
   // W257: libc isatty(2) (int isatty(int)).
   private static final int ISATTY = 10;
+  // w275: libc poll(2) (int poll(struct pollfd*, nfds_t, int)).
+  private static final int POLL = 11;
 
   /** Downcall descriptors in dispatch order; 64-bit off_t/size_t. */
   private static final FunctionDescriptor[] DESCRIPTORS = {
@@ -268,6 +270,10 @@ public final class PosixFdOps {
         ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG),
     // int isatty(int)
     FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+    // int poll(struct pollfd*, nfds_t, int): 8-byte stride (int fd,
+    // short events, short revents) on both pinned profiles.
+    FunctionDescriptor.of(
+        ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
   };
 
   /**
@@ -281,6 +287,7 @@ public final class PosixFdOps {
     {Linker.Option.firstVariadicArg(2)},
     {},
     {Linker.Option.firstVariadicArg(2)},
+    {},
     {},
   };
 
@@ -1607,6 +1614,67 @@ public final class PosixFdOps {
   /** {@code O_CLOEXEC}: the OS-pinned bit. Pure constant, errno untouched. */
   public static int oCloexec() {
     return PosixOpenFlags.O_CLOEXEC;
+  }
+
+  /** {@code O_SYNC}: the OS-pinned bit. Pure constant, errno untouched. */
+  public static int oSync() {
+    return PosixOpenFlags.O_SYNC;
+  }
+
+  /**
+   * {@code int poll(struct pollfd* fds, nfds_t nfds, int timeout)}:
+   * real {@code poll(2)} over the caller's NATIVE {@code struct pollfd}
+   * array (8-byte stride: int fd, short events, short revents; revents
+   * written back in place, so pipe EOF arrives as
+   * {@code POLLIN|POLLHUP} — classify with {@link DevicePoll}). The
+   * span is output-validated ({@code nfds * 8} bytes) before the call;
+   * negative {@code nfds} or an overflowing byte count refuses loudly
+   * with no syscall. Negative timeouts canonicalize to {@code -1}
+   * (infinite) and oversized finite timeouts clamp to the C int
+   * ceiling, exactly like {@link DevicePoll#clampPollMillis}.
+   *
+   * @return number of ready fds, 0 on timeout, or -1 with errno set
+   */
+  public static int poll(Addr fds, long nfds, long timeoutMs) {
+    if (nfds < 0L) {
+      throw refusePollNfds(nfds);
+    }
+    final long bytes;
+    try {
+      bytes = Math.multiplyExact(nfds, 8L);
+    } catch (ArithmeticException overflow) {
+      throw refusePollNfds(nfds);
+    }
+    MethodHandle h = handle(POLL, "poll");
+    MemorySegment set = storageSlice(fds, bytes, "poll", true);
+    int timeout = (int) DevicePoll.clampPollMillis(timeoutMs);
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      int rc = (int) h.invokeExact(state, set, nfds, timeout);
+      if (rc < 0) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("poll", t);
+    }
+  }
+
+  private static IllegalStateException refusePollNfds(long nfds) {
+    return new IllegalStateException("REFUSED: PosixFdOps poll nfds " + nfds + " is invalid");
+  }
+
+  /** Pinned {@code kqueue()} leg (delegates to {@link FdWaitOps}). */
+  public static int kqueue() {
+    return FdWaitOps.nativeKqueue();
+  }
+
+  /** Pinned {@code kevent()} leg (delegates to {@link FdWaitOps}). */
+  public static int nativeKevent(long kqfd, Object changelist, long nchanges,
+      Object eventlist, Object timespec) {
+    return FdWaitOps.nativeKevent(kqfd, changelist, nchanges, eventlist, timespec);
   }
 
   /** B3 I/O hot-path cold outlining: cold out-of-int32-lane open-flags refusal. */

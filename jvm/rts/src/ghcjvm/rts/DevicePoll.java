@@ -48,6 +48,75 @@ import java.util.concurrent.locks.LockSupport;
 public final class DevicePoll {
   private DevicePoll() {}
 
+  // poll(2) revents bits (<poll.h>, identical on Darwin/Linux).
+  /** Data readable (also set at pipe EOF). */
+  public static final int POLLIN = 0x01;
+  /** Priority data readable. */
+  public static final int POLLPRI = 0x02;
+  /** Writing now possible. */
+  public static final int POLLOUT = 0x04;
+  /** Error condition. */
+  public static final int POLLERR = 0x08;
+  /** Hangup (peer closed; pipe EOF pairs with POLLIN). */
+  public static final int POLLHUP = 0x10;
+  /** Invalid fd in the set. */
+  public static final int POLLNVAL = 0x20;
+
+  // kevent(2) filters/flags (<sys/event.h>, BSD/Darwin).
+  /** Read filter. */
+  public static final int EVFILT_READ = -1;
+  /** Write filter. */
+  public static final int EVFILT_WRITE = -2;
+  /** Add the event to the kqueue. */
+  public static final int EV_ADD = 0x0001;
+  /** Edge-triggered delivery. */
+  public static final int EV_CLEAR = 0x0020;
+  /** Error on this event. */
+  public static final int EV_ERROR = 0x4000;
+  /** EOF/hangup on this event. */
+  public static final int EV_EOF = 0x8000;
+
+  /**
+   * Readiness mask for {@code poll} revents: a read is ready on data or
+   * error, and on hangup (pipe EOF arrives as {@code POLLIN|POLLHUP}, and
+   * {@code POLLHUP}-only reads must wake a waiter so it observes EOF
+   * instead of parking forever); a write is ready on writable, error, or
+   * hangup. {@code POLLNVAL} alone is never readiness.
+   */
+  public static int pollReadyMask(boolean write) {
+    return write ? (POLLOUT | POLLHUP | POLLERR) : (POLLIN | POLLHUP | POLLERR);
+  }
+
+  /** Whether {@code revents} signals readiness in the given direction. */
+  public static boolean pollIsReady(int revents, boolean write) {
+    return (revents & pollReadyMask(write)) != 0;
+  }
+
+  /** Whether {@code revents} carries a hangup bit. */
+  public static boolean pollIsHangup(int revents) {
+    return (revents & POLLHUP) != 0;
+  }
+
+  /** Pipe-EOF edge: {@code POLLIN|POLLHUP} (readable and peer closed). */
+  public static boolean pollIsPipeEof(int revents) {
+    return (revents & POLLIN) != 0 && (revents & POLLHUP) != 0;
+  }
+
+  /** Whether a kevent {@code flags} word carries EV_EOF. */
+  public static boolean keventIsEof(short flags) {
+    return (flags & EV_EOF) != 0;
+  }
+
+  /**
+   * Whether a delivered kevent is readiness: any delivered event is
+   * ready by construction, and {@code EV_EOF} (read EOF / write hangup)
+   * and {@code EV_ERROR} must also wake waiters rather than be dropped.
+   */
+  public static boolean keventIsReady(int filter, short flags) {
+    return filter == EVFILT_READ || filter == EVFILT_WRITE
+        || (flags & (EV_EOF | EV_ERROR)) != 0;
+  }
+
   /** Park slice for the msecs wait loop. */
   private static final long SLICE_NANOS = 1_000_000L;
 

@@ -33,6 +33,8 @@ public final class PosixOpenFlags {
   public static final int O_WRONLY = 1;
   /** Open read/write. */
   public static final int O_RDWR = 2;
+  /** Access-mode mask ({@code O_ACCMODE}): {@code flags & O_ACCMODE} decodes the mode. */
+  public static final int O_ACCMODE = 3;
   /** No-op on Unix; nonzero only on Windows runtimes. */
   public static final int O_BINARY = 0;
 
@@ -85,6 +87,13 @@ public final class PosixOpenFlags {
   public static final int DARWIN_O_DIRECTORY = 0x100000;
   /** Darwin {@code O_CLOEXEC} (<sys/fcntl.h>). */
   public static final int DARWIN_O_CLOEXEC = 0x1000000;
+  /** Darwin {@code O_SYNC} (<sys/_types/_o_sync.h>). */
+  public static final int DARWIN_O_SYNC = 0x80;
+  /** Darwin {@code O_DSYNC} (<sys/_types/_o_dsync.h>). */
+  public static final int DARWIN_O_DSYNC = 0x400000;
+  /** Darwin {@code O_ASYNC} (<sys/fcntl.h>). O_RSYNC/O_DIRECT/O_NOATIME/
+   *  O_LARGEFILE/O_PATH/O_TMPFILE do not exist on Darwin: refuse closed. */
+  public static final int DARWIN_O_ASYNC = 0x40;
   /** Darwin {@code sizeof(struct stat)} (64-bit). */
   public static final int DARWIN_SIZEOF_STAT = 144;
   /** Darwin {@code sizeof(struct termios)}. */
@@ -111,6 +120,24 @@ public final class PosixOpenFlags {
   public static final int LINUX_O_DIRECTORY = 0x10000;
   /** Linux {@code O_CLOEXEC} (asm-generic: 02000000 octal). */
   public static final int LINUX_O_CLOEXEC = 0x80000;
+  /** Linux {@code O_DSYNC} (asm-generic: 010000 octal). */
+  public static final int LINUX_O_DSYNC = 0x1000;
+  /** Linux {@code O_RSYNC} (asm-generic {@code __O_SYNC}: 04000000 octal). */
+  public static final int LINUX_O_RSYNC = 0x800000;
+  /** Linux {@code O_SYNC} ({@code __O_SYNC|O_DSYNC}). */
+  public static final int LINUX_O_SYNC = 0x801000;
+  /** Linux {@code O_DIRECT} (asm-generic: 040000 octal). */
+  public static final int LINUX_O_DIRECT = 0x4000;
+  /** Linux {@code O_ASYNC} (glibc: 020000 octal). */
+  public static final int LINUX_O_ASYNC = 0x2000;
+  /** Linux {@code O_LARGEFILE} (asm-generic: 0100000 octal). */
+  public static final int LINUX_O_LARGEFILE = 0x8000;
+  /** Linux {@code O_NOATIME} (asm-generic: 01000000 octal). */
+  public static final int LINUX_O_NOATIME = 0x40000;
+  /** Linux {@code O_PATH} (asm-generic: 010000000 octal). */
+  public static final int LINUX_O_PATH = 0x200000;
+  /** Linux {@code O_TMPFILE} ({@code __O_TMPFILE|O_DIRECTORY}). */
+  public static final int LINUX_O_TMPFILE = 0x410000;
   /** Linux {@code sizeof(struct stat)} (x86_64 glibc; aarch64 uses 128). */
   public static final int LINUX_SIZEOF_STAT_X86_64 = 144;
   /** Linux {@code sizeof(struct stat)} (aarch64 glibc). */
@@ -147,6 +174,12 @@ public final class PosixOpenFlags {
   /** Host-resolved {@code O_CLOEXEC}. */
   public static final int O_CLOEXEC = resolveHost(
       DARWIN_O_CLOEXEC, LINUX_O_CLOEXEC);
+  /** Host-resolved {@code O_SYNC}. */
+  public static final int O_SYNC = resolveHost(DARWIN_O_SYNC, LINUX_O_SYNC);
+  /** Host-resolved {@code O_DSYNC}. */
+  public static final int O_DSYNC = resolveHost(DARWIN_O_DSYNC, LINUX_O_DSYNC);
+  /** Host-resolved {@code O_ASYNC}. */
+  public static final int O_ASYNC = resolveHost(DARWIN_O_ASYNC, LINUX_O_ASYNC);
   /** Host-resolved {@code sizeof(struct stat)}. */
   public static final int SIZEOF_STAT = resolveStatSize();
   /** Host-resolved {@code sizeof(struct termios)}. */
@@ -248,6 +281,36 @@ public final class PosixOpenFlags {
       case "o_cloexec":
       case "O_CLOEXEC":
         return darwin ? DARWIN_O_CLOEXEC : LINUX_O_CLOEXEC;
+      case "o_accmode":
+      case "O_ACCMODE":
+        return O_ACCMODE;
+      case "o_sync":
+      case "O_SYNC":
+        return darwin ? DARWIN_O_SYNC : LINUX_O_SYNC;
+      case "o_dsync":
+      case "O_DSYNC":
+        return darwin ? DARWIN_O_DSYNC : LINUX_O_DSYNC;
+      case "o_async":
+      case "O_ASYNC":
+        return darwin ? DARWIN_O_ASYNC : LINUX_O_ASYNC;
+      case "o_rsync":
+      case "O_RSYNC":
+        return linuxOnly(darwin, LINUX_O_RSYNC, name);
+      case "o_direct":
+      case "O_DIRECT":
+        return linuxOnly(darwin, LINUX_O_DIRECT, name);
+      case "o_noatime":
+      case "O_NOATIME":
+        return linuxOnly(darwin, LINUX_O_NOATIME, name);
+      case "o_largefile":
+      case "O_LARGEFILE":
+        return linuxOnly(darwin, LINUX_O_LARGEFILE, name);
+      case "o_path":
+      case "O_PATH":
+        return linuxOnly(darwin, LINUX_O_PATH, name);
+      case "o_tmpfile":
+      case "O_TMPFILE":
+        return linuxOnly(darwin, LINUX_O_TMPFILE, name);
       case "f_getfd":
       case "F_GETFD":
         return F_GETFD;
@@ -312,6 +375,18 @@ public final class PosixOpenFlags {
     String probe = System.getProperty("os.name", "") + " "
         + System.getProperty("os.arch", "");
     return constantFor(probe, name);
+  }
+
+  /** Decoded access mode of an open-flag word ({@code flags & O_ACCMODE}). */
+  public static int accessMode(int flags) {
+    return flags & O_ACCMODE;
+  }
+
+  private static int linuxOnly(boolean darwin, int linuxValue, String name) {
+    if (darwin) {
+      throw new IllegalArgumentException("constant absent on Darwin: " + name);
+    }
+    return linuxValue;
   }
 
   /** Regular-file predicate ({@code S_ISREG}). */
