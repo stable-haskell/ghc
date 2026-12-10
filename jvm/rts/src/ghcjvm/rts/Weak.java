@@ -424,13 +424,20 @@ public final class Weak {
         // no-force instanceof discipline as every lane above.
         || o instanceof PromptTag
         || o instanceof StableTable.StablePtr
-        || o instanceof StableTable.StableName;
+        || o instanceof StableTable.StableName
+        // W277: a bare FUNCTION Info is a legal function value (formal-0
+        // entries are entered, never Pap-wrapped; Apply.applyVoid enters
+        // them directly), so it is a legal unlifted key/value shape. The
+        // pass traces Info leaves natively; null-code descriptors refuse.
+        || o instanceof Info info && info.kind == Abi.FUNCTION && info.code != null;
   }
 
   /**
    * M2 creation gate: callable finalizer actions for {@code mkWeak#}.
    * {@link Thunk} (suspended IO, enterable), {@link Pap} (partial application),
-   * and {@link ApStack} (suspended computation) are callable. R3-R2: {@link
+   * {@link ApStack} (suspended computation), and bare FUNCTION {@link Info}
+   * function values are callable (non-{@code Pap} shapes are stored through
+   * {@link #closureAction}). R3-R2: {@link
    * Con} is rejected, aligned with {@link Apply#applyVoid} which faults on a
    * non-function value (a delivered finalizer is void-applied, never a bare
    * data value). Instanceof only, never forcing. Data values, cells, handles,
@@ -439,7 +446,62 @@ public final class Weak {
   private static boolean isCallableAction(Object o) {
     return o instanceof Thunk
         || o instanceof Pap
-        || o instanceof ApStack;
+        || o instanceof ApStack
+        // W277: bare FUNCTION Info actions (entered directly by
+        // Apply.applyVoid) are callable; null-code descriptors are not.
+        || o instanceof Info info && info.kind == Abi.FUNCTION && info.code != null;
+  }
+
+  /**
+   * Note [Weak finalizer Closure normalization]
+   *
+   * <p>Generated code consumes a delivered finalizer action through the
+   * {@link Closure} fast-apply surface ({@code Pap} is its sole
+   * implementor), while Haskell suspended actions normally arrive as
+   * {@link Thunk} (or {@link ApStack} / bare FUNCTION {@link Info}).
+   * Publishing those verbatim made the consumer's cast to {@code Closure}
+   * throw {@link ClassCastException} (w277 Pixel failure). Every admitted
+   * non-{@code Pap} action is therefore stored wrapped in one shared shim
+   * {@code Pap} whose function enters the captured action through
+   * {@link Apply#applyVoid} — the exact protocol the scheduler finalizer
+   * boot already applies — so the explicit ({@link #finalizeExplicit}) and
+   * pass ({@link WeakTrace.Death}) deliveries always publish a {@code
+   * Closure}, the pass still traces the captured action through the shim's
+   * capture edge, and {@code Pap} actions ride through identical (the
+   * ForeignPtr drain shape). The wrapper allocates once at creation and
+   * adds no enter, no forcing, and no new flag.
+   */
+  private static final class ActionShimCode extends Code {
+    private ActionShimCode() {}
+
+    @Override
+    public int run(int label, Fiber f) {
+      if (label != 0) {
+        return f.fault("weak finalizer action shim label " + label);
+      }
+      Object action = f.takeR(0);
+      return Apply.applyVoid(f, action);
+    }
+
+    @Override
+    public Info info(int label) {
+      return ACTION_SHIM_FUN;
+    }
+  }
+
+  private static final ActionShimCode ACTION_SHIM_CODE = new ActionShimCode();
+  private static final Info ACTION_SHIM_FUN =
+      Info.blockWithFormal(
+          ACTION_SHIM_CODE, 0, Abi.FUNCTION, "<weak-finalizer-action>", 0, 1, 1, 0, 0);
+  private static final Info ACTION_SHIM_PAP = Pap.descriptor("<weak-finalizer-action>");
+  private static final byte[] ACTION_SHIM_REPS = {Abi.REP_REF};
+
+  /** Normalize an admitted action to the {@link Closure} funnel (see Note above). */
+  static Object closureAction(Object action) {
+    if (action == null || action instanceof Pap) {
+      return action;
+    }
+    return Pap.ofR1(ACTION_SHIM_PAP, ACTION_SHIM_FUN, action, ACTION_SHIM_REPS, 1);
   }
 
   /**
@@ -552,7 +614,8 @@ public final class Weak {
     if (!isCallableAction(action)) {
       return faultMkAction(f, action);
     }
-    Weak w = new Weak(key, value, action, stripeForCurrentThread(), registryEpoch);
+    Weak w =
+        new Weak(key, value, closureAction(action), stripeForCurrentThread(), registryEpoch);
     int trigger = insert(w, f);
     if (trigger < 0) {
       return Abi.FAULT;
@@ -587,7 +650,8 @@ public final class Weak {
     if (key == null || value == null || action == null) {
       return faultMkNull(f);
     }
-    Weak w = new Weak(key, value, action, stripeForCurrentThread(), registryEpoch);
+    Weak w =
+        new Weak(key, value, closureAction(action), stripeForCurrentThread(), registryEpoch);
     int trigger = insert(w, f);
     if (trigger < 0) {
       return Abi.FAULT;

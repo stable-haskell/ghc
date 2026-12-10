@@ -51,21 +51,38 @@ public final class StablePtrOps {
     return requireRuntimePtr(carrier);
   }
 
+  /**
+   * Note [Unlifted StablePtr word-lane carrier]
+   *
+   * <p>{@code StablePtr#} is an AddrRep (word-lane) type: generated code may
+   * legitimately present its carrier as an {@link Addr} word (or a boxed
+   * {@link Long} id) instead of the {@link StableTable.StablePtr} object.
+   * Such a carrier resolves exactly when its word names a still-live runtime
+   * carrier ({@link StableTable#getById} hit, then the same ownership check
+   * as the object lane); unknown words keep the loud non-carrier refusal on
+   * every profile. This widens no FFI lane: a word that names no live
+   * carrier is refused identically with and without {@code allowUserFfi},
+   * and a hit returns the identical carrier object the object lane returns.
+   */
   private static StableTable.StablePtr requireRuntimePtr(Object carrier) {
-    // B3: the cheap instanceof runs before the system-property lookup. Every
-    // lifted/stable call funnels here with a real carrier (never an Addr),
-    // so the hot path skips one synchronized property-table read per call;
-    // behavior is identical (both conjuncts are pure, order is
-    // unobservable). The refusal diagnostics live out of line so the hot
-    // body stays small enough for C2 to inline.
-    if (carrier instanceof Addr addr && Boolean.getBoolean("ghcjvm.allowUserFfi")) {
-      StableTable.StablePtr found = StableTable.RUNTIME.findPtr(addr.wordBits());
-      if (found != null) {
-        return found;
-      }
-    }
+    // B3: the cheap instanceof runs before any table probe. Every
+    // lifted/stable call funnels here with a real carrier, so the hot path
+    // stays a single instanceof; the refusal diagnostics live out of line
+    // so the hot body stays small enough for C2 to inline.
     if (carrier instanceof StableTable.StablePtr ptr) {
       return requireOwned(ptr);
+    }
+    if (carrier instanceof Addr addr) {
+      StableTable.StablePtr found = StableTable.RUNTIME.getById(addr.wordBits());
+      if (found != null) {
+        return requireOwned(found);
+      }
+    }
+    if (carrier instanceof Long id) {
+      StableTable.StablePtr found = StableTable.RUNTIME.getById(id.longValue());
+      if (found != null) {
+        return requireOwned(found);
+      }
     }
     return faultNonCarrier(carrier);
   }

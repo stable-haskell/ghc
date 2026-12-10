@@ -479,10 +479,11 @@ public final class StablePtrCells {
       if (current != null) {
         refuseLiftedPartialOverlap(op, current.cells(), at);
       }
-      // D-140: an Addr value is not a StablePtr carrier on any profile:
-      // requireCarrier rejects raw non-StablePtr Addrs instead of storing
-      // their address word, while loadCell under allowUserFfi resolves an
-      // Addr whose wordBits matches a live StablePtr id via getById.
+      // D-140/W277: a word-lane Addr/Long value resolves through
+      // requireCarrier exactly when its word names a still-live carrier
+      // (the unlifted StablePtr# shape; see Note [Unlifted StablePtr
+      // word-lane carrier] in StablePtrOps) — the identical carrier object
+      // is stored, never its address word; every other Addr refuses loudly.
       StableTable.StablePtr ptr = StablePtrOps.requireCarrier(value);
       if (allowUserFfi) {
         owner.setLong(at, ptr.id);
