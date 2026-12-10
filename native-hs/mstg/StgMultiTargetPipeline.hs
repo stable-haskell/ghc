@@ -67,6 +67,7 @@ module StgMultiTargetPipeline
   , DagModuleReport (..)
   , DagCompileReport (..)
   , compileModulesToTargetsDagCached
+  , compileModulesToTargetsIfaceDagCached
   , fourCasTargets
   , epochBundleKey
   , storeFourBundle
@@ -1375,7 +1376,28 @@ data DagCompileReport = DagCompileReport
 compileModulesToTargetsDagCached
   :: CasFingerprint -> EpochCache -> PipelineOpts -> [MstgModule]
   -> Either String ([TargetArtifact], EpochCache, DagCompileReport)
-compileModulesToTargetsDagCached fp cache0 opts mms
+compileModulesToTargetsDagCached fp cache0 opts mms =
+  compileDagCachedWith (\t -> map (\p -> (cdmpModule p, cdmpPlan p)) <$> casDagPlanModules fp (targetName t) mms) fp cache0 opts mms
+
+-- | 'compileModulesToTargetsDagCached' under ModIface-selective DAG
+-- keys ('dagIfacePlanModules', see Note [ModIface-Selective DAG
+-- Keys] in 'PkgCasWriter'): the entry artifact key on every target
+-- binds the entry module's iface-selective effective key, so an
+-- upstream body-only edit keeps the entry key (cache hit on every
+-- requested target) while an upstream interface bump
+-- deterministically derives a new entry key (miss on every target,
+-- recompile through the direct path). Unchanged modules outside the
+-- bumped closure keep their per-module plan keys; callers needing
+-- the on-disk @.pkg-cas@ entries derive them from the same plans
+-- ('planCasDagIfaceTargets' + 'storeCasModuleTarget').
+compileModulesToTargetsIfaceDagCached
+  :: (MstgModule -> BS.ByteString) -> CasFingerprint -> EpochCache -> PipelineOpts -> [MstgModule]
+  -> Either String ([TargetArtifact], EpochCache, DagCompileReport)
+compileModulesToTargetsIfaceDagCached ifaceOf fp cache0 opts mms =
+  compileDagCachedWith (\t -> map (\p -> (dimpModule p, dimpPlan p)) <$> dagIfacePlanModules ifaceOf fp (targetName t) mms) fp cache0 opts mms
+
+compileDagCachedWith :: (MultiTarget -> Either String [(MstgModule, CasDagPlan)]) -> CasFingerprint -> EpochCache -> PipelineOpts -> [MstgModule] -> Either String ([TargetArtifact], EpochCache, DagCompileReport)
+compileDagCachedWith plannedByTarget fp cache0 opts mms
   | null (poTargets opts) = Left "dag-cache: no targets requested"
   | otherwise = do
       merged <- mergeMstgModules mms
@@ -1383,19 +1405,18 @@ compileModulesToTargetsDagCached fp cache0 opts mms
           unboxed = unboxIntEntry (poEntry opts) normed
       pruned <- pruneDeadFromEntry (poEntry opts) unboxed
       checkUniqueTopNames pruned
-      let plannedByTarget t = casDagPlanModules fp (targetName t) mms
-          firstTarget = case poTargets opts of
+      let firstTarget = case poTargets opts of
             (t : _) -> t
             [] -> TargetJvmJar
       firstPlans <- plannedByTarget firstTarget
       let moduleReports =
-            [ DagModuleReport (cdpUnitId (cdmpPlan p)) (cdpKeyHex (cdmpPlan p)) (cdpDepth (cdmpPlan p))
+            [ DagModuleReport (cdpUnitId (snd p)) (cdpKeyHex (snd p)) (cdpDepth (snd p))
             | p <- firstPlans
             ]
           entryPlans plans =
             [ p
             | p <- plans
-            , any isEntryBind (bindsOfModule (cdmpModule p))
+            , any isEntryBind (bindsOfModule (fst p))
             ]
           bindsOfModule mm = concatMap bindsOf (mstgItems mm)
             where
@@ -1417,7 +1438,7 @@ compileModulesToTargetsDagCached fp cache0 opts mms
               [only] -> Right only
               [] -> Left ("dag-cache: no input module owns entry " ++ poEntry opts)
               _ -> Left ("dag-cache: several input modules own entry " ++ poEntry opts)
-            let key = cacheKeyFor t (cdmpPlan root)
+            let key = cacheKeyFor t (snd root)
             case Map.lookup key (unEpochCache cache) of
               Just hit -> do
                 verifyArtifactMagic t hit

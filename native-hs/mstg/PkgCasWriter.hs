@@ -33,6 +33,7 @@ module PkgCasWriter
   , loadCasBundle
   , CasIfaceDagSpec (..)
   , planCasDagIface
+  , planCasDagIfaceTargets
   , CasGcPlan (..)
   , CasGcReport (..)
   , planCasGc
@@ -1585,6 +1586,30 @@ planCasDagIface fp target specs = do
         let deps = cdpKey ip : cdpDepKeys ip
             k = casSourceKey tfp (cidsUnitId s) (cidsSource s) deps
          in Right (CasDagPlan (cidsUnitId s) k (casKeyHex k) deps (cdpDepth ip))
+
+-- | Plan one iface-selective batch under several target epochs at
+-- once (see Note [ModIface-Selective DAG Keys]): the result pairs
+-- each requested target, in request order, with its
+-- 'planCasDagIface' plans, so a four-target rebuild derives every
+-- target's keys from the same validated specs instead of repeating
+-- (and possibly diverging on) per-target planning at call sites.
+-- An empty target list, an empty target string, or a duplicate
+-- target is refused fail-closed; spec refusals propagate unchanged.
+planCasDagIfaceTargets :: CasFingerprint -> [String] -> [CasIfaceDagSpec] -> Either String [(String, [CasDagPlan])]
+planCasDagIfaceTargets _ [] _ = Left "cas-iface-targets: empty target list"
+planCasDagIfaceTargets fp targets specs = do
+  mapM_ checkTarget targets
+  checkDup (sort targets)
+  mapM (\t -> (\ps -> (t, ps)) <$> planCasDagIface fp t specs) targets
+  where
+    checkTarget t
+      | null t = Left "cas-iface-targets: empty target"
+      | otherwise = Right ()
+    checkDup ids = mapM_ dup (zip ids (drop 1 ids))
+      where
+        dup (a, b)
+          | a == b = Left ("cas-iface-targets: duplicate target " ++ a)
+          | otherwise = Right ()
 
 -- | The four entry paths under a CAS directory for one key.
 casEntryPaths :: FilePath -> B.ByteString -> (FilePath, FilePath, FilePath, FilePath)
