@@ -588,6 +588,41 @@ def _expect_fail_gated(test):
     return True
 
 
+#: Suites whose upstream ``all.T`` file-scopes ``setTestOpts(req_th)``
+#: (``th/all.T``, ``th/overloaded/all.T``): the catalog records no inline
+#: ``req_th`` gate for their tests, but the lane evaluates every one as
+#: req_th-gated. Mirrors ``run_pureth_burndown.FILE_SCOPED_REQ_TH_SUITES``
+#: (kept local: this module must stay importable without the runner).
+_FILE_SCOPED_REQ_TH_SUITES = frozenset({"th", "th/overloaded"})
+
+
+def _stale_req_th_xpass(test, way):
+    """True when an XPASS rests solely on the stale req_th expectation.
+
+    Upstream funnels ``req_th`` to ``req_interp`` to ``expect='fail'``
+    when ``config.have_interp`` is false (w254 model). On the hermetic
+    PureTH lane (``have_interp=False``, zero iserv) a genuinely passing
+    th test therefore surfaces as an unexpected pass, while stock
+    (``have_interp=True``) reports plain PASS -- e.g. ``ClosedFam1TH``,
+    ``TH_overloaded_csp``, ``Lift_ByteArray``. That expectation is
+    stale, not a product signal, so the pass is a pass. A genuine
+    ``expect_broken`` (structured ``xb`` or gate tag) or ``expect_fail``
+    gate keeps its XPASS verbatim (``INV-TEST-001``): only the
+    req_th/req_interp-only class normalizes.
+    """
+    if _expect_broken(test, way):
+        return False
+    gates = test.get("g") or []
+    if "expect_broken_for" in gates or "expect_fail" in gates:
+        return False
+    if "req_th" in gates or "req_interp" in gates:
+        return True
+    suite = str(test.get("s") or "")
+    if not suite:
+        suite = str(test.get("id") or "").split(":", 1)[0]
+    return suite in _FILE_SCOPED_REQ_TH_SUITES
+
+
 def classify_ingested(raw_status, test, way, apply_gates=True):
     """Map a raw source verdict to a matrix status for *test*.
 
@@ -612,6 +647,11 @@ def classify_ingested(raw_status, test, way, apply_gates=True):
         return "EXPECTED_BROKEN"
     if raw_status in ("pass_unexpected", "unexpected_pass", "XPASS",
                       "UNEXPECTED_PASS"):
+        # Stale req_th-only XPASS is a genuine pass (see
+        # :func:`_stale_req_th_xpass`); every other XPASS, in
+        # particular a genuine expect_broken one, stays verbatim.
+        if _stale_req_th_xpass(test, way):
+            return "PASS"
         return "UNEXPECTED_PASS"
     if raw_status in ("BLOCKED", "blocked") or (
             isinstance(raw_status, str)
