@@ -274,7 +274,19 @@ public final class FoldShowLowering {
       if (!(b.rhs() instanceof Closure cl)) {
         continue;
       }
-      Expr inner = rewriteSite(stripTick(cl.body()), env, binders, charCon, cl, taken, 0);
+      // See Note [W278-s3d accumulator binder scopes]: the container's own
+      // formals are in scope inside its body, so a formal accumulator
+      // (`\z -> foldl' f z (show n)`) resolves through its binder reps.
+      Map<String, Binder> scopedBinders = binders;
+      if (cl.args() != null && !cl.args().isEmpty()) {
+        scopedBinders = new LinkedHashMap<>(binders);
+        for (Binder formal : cl.args()) {
+          if (formal != null && formal.id() != null) {
+            scopedBinders.put(formal.id().key(), formal);
+          }
+        }
+      }
+      Expr inner = rewriteSite(stripTick(cl.body()), env, scopedBinders, charCon, cl, taken, 0);
       if (inner != null) {
         Closure replacement = new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(),
             inner, cl.typeReps(), cl.deadEnd());
@@ -421,8 +433,16 @@ public final class FoldShowLowering {
           if (ab == null || ab.id() == null) {
             throw refuse("case binder must not be null");
           }
+          // See Note [W278-s3d accumulator binder scopes]: the alt binder's
+          // RHS is unknown here (drop the shadowed env entry) but its reps
+          // are known, so an alt-bound accumulator (`case e of I# z ->
+          // foldl' f z ...`) resolves through its own binder, never the
+          // shadowed outer one.
           altEnv.remove(ab.id().key());
-          altBinders.remove(ab.id().key());
+          altBinders.put(ab.id().key(), ab);
+        }
+        if (c.binder() != null && c.binder().id() != null) {
+          altBinders.put(c.binder().id().key(), c.binder());
         }
         Expr rhs =
             rewriteSite(alt.rhs(), altEnv, altBinders, charCon, container, taken, depth + 1);
@@ -445,6 +465,22 @@ public final class FoldShowLowering {
         && app.fun().module() != null
         && FOLDL_MODULES.contains(app.fun().module());
   }
+
+  /*
+   * Note [W278-s3d accumulator binder scopes]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The accumulator gate resolves a VarArg seed through the binder table,
+   * but that table only carried let binders: a seed bound by a case
+   * alternative (`case e of I# z -> foldl' f z (show n)`), by the case
+   * scrutinee binder, or as the containing closure's formal
+   * (`\z -> foldl' f z (show n)`) was absent and the whole site refused,
+   * keeping the Con.R2 spine. Those binders are now registered with their
+   * own reps (alt/scrutinee binders replace any shadowed outer entry;
+   * their RHS stays unknown, so producer resolution through env is
+   * unchanged). A binder with no single non-void rep still refuses
+   * fail-closed at the gate. See Note [W278-s3d accumulator binder scopes]
+   * at the registration sites in `fuse` and `rewriteSite`.
+   */
 
   /**
    * Full validation of one candidate: arity and atomicity, a recognized

@@ -71,8 +71,9 @@ import java.util.Set;
  *   alternative ({@code I#} / {@code D#}), and an optional element-level
  *   default copied verbatim (filter shape only).</li>
  *   <li>Scope body: {@code case prod xs0 of l -> case sum seed l of r -> r}
- *   (literal lane-zero accumulator seed: int {@code 0} or double
- *   {@code 0.0}), each bound value used exactly once. Nested form applies
+ *   (any literal accumulator seed of the consumer lane, threaded verbatim
+ *   as the fused loop's initial accumulator; see Note [W278-s3d
+ *   lane-literal seed]), each bound value used exactly once. Nested form applies
  *   the producer to {@code (xs0, ys0, ys0)}-shaped triplets positionally.
  *   </li>
  * </ul>
@@ -112,7 +113,7 @@ import java.util.Set;
  * Wave 26A generalized the accumulator lane from {@code INT} to {@code
  * DOUBLE}; this note generalizes it once more to {@code FLOAT}. Every lane
  * decision already flows through three lane-indexed tables
- * ({@link #totalPrimops}, {@link #plusPrimop}, {@link #isZeroSeed}) plus
+ * ({@link #totalPrimops}, {@link #plusPrimop}, {@link #isSeedLit}) plus
  * the lane-indexed {@link #isWordLit} gate, so FLOAT support is one new
  * row in each: the total FLOAT primops ({@code plusFloat#}/{@code
  * minusFloat#}/{@code timesFloat#} plus the six ordered comparisons, still
@@ -841,7 +842,7 @@ public final class ComprehensionSumLowering {
     }
     if (!(innerCase.scrut() instanceof App sumCall)
         || !sumCall.fun().key().equals(sum.sum().key()) || sumCall.args().size() != 2
-        || !(sumCall.args().get(0) instanceof LitArg seed) || !isZeroSeed(seed, sum.lane())
+        || !(sumCall.args().get(0) instanceof LitArg seed) || !isSeedLit(seed, sum.lane())
         || !(sumCall.args().get(1) instanceof VarArg listUse)
         || !listUse.id().key().equals(listBinder.id().key())) {
       throw refuse("scope body does not apply the consumer to the seed and the list");
@@ -891,6 +892,36 @@ public final class ComprehensionSumLowering {
 
   private static boolean isIntZero(LitArg a) {
     return isZeroSeed(a, Rep.INT);
+  }
+
+  /*
+   * Note [W278-s3d lane-literal seed]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The scope-body seed gate used to admit only the lane-zero literal, so
+   * `sum 7 [x | x <- xs]` (and every non-zero DOUBLE/FLOAT seed) kept the
+   * intermediate spine even though the fused loop threads the seed
+   * verbatim as its initial accumulator (`body.initArg()`), zero or not.
+   * The gate now admits any literal of the consumer lane kind (INT:
+   * number/int with a value; DOUBLE/FLOAT: bits present). A literal is a
+   * value: nothing to force, no effects to duplicate, used exactly once
+   * in both shapes, so value/effect order is unchanged. Non-literal
+   * seeds (variables whose rep/strictness this hook cannot see) and
+   * lane-mismatched literals (char/string at an INT lane) keep the exact
+   * fail-closed refusal. See Note [W278-s3d lane-literal seed] at the gate.
+   */
+  private static boolean isSeedLit(LitArg a, Rep lane) {
+    Lit l = a == null ? null : a.lit();
+    if (l == null) {
+      return false;
+    }
+    if (Rep.DOUBLE.equals(lane)) {
+      return "double".equals(l.kind()) && l.bits() != null && !l.bits().isEmpty();
+    }
+    if (Rep.FLOAT.equals(lane)) {
+      return "float".equals(l.kind()) && l.bits() != null && !l.bits().isEmpty();
+    }
+    return "number".equals(l.kind()) && "int".equals(l.type())
+        && l.value() != null && !l.value().isEmpty();
   }
 
   /** A case binder must be dead (never referenced) to be reused verbatim. */
