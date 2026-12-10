@@ -211,29 +211,62 @@ matchesEpoch epoch e env k = epochSpliceKey epoch e env == k
 -- occur in the expression (plus any module-qualified roots).
 sliceEnv :: Exp -> ReifyEnv -> ReifyEnv
 sliceEnv e env =
-  let want = expNames e
-      exactSet = S.fromList want
-      baseModSet = S.fromList [(nameBase n, nameModule n) | n <- want]
-      qualifiedBases = S.fromList
-        [nameBase n | n <- want, case nameModule n of Just _ -> True; Nothing -> False]
-      -- Qualifier-compatible match (either side unqualified, or both
-      -- equal): a splice may mention @Mod.answer@ while the snapshot
-      -- keys the unqualified @answer@ (or vice versa); exact-only
-      -- matching would slice that entry out and turn a semantic
-      -- change into a stale hit. Over-keeping costs a re-evaluation;
-      -- under-keeping is unsound. All probes are 'Set' lookups.
-      keep n = S.member n exactSet
-        || S.member (nameBase n, nameModule n) baseModSet
-        || S.member (nameBase n, Nothing) baseModSet
-        || (case nameModule n of
-              Nothing -> S.member (nameBase n) qualifiedBases
-              Just _ -> False)
+  let keep = keepFor env (expandClosure env (S.fromList (expNames e)))
   in ReifyEnv
     { envTyCons = filter (keep . fst) (envTyCons env)
     , envClasses = filter (keep . fst) (envClasses env)
     , envVars = filter (keep . fst) (envVars env)
     , envDataCons = filter (\(n, (parent, _)) -> keep n || keep parent) (envDataCons env)
     }
+
+-- | Qualifier-compatible membership for a wanted-name set (either
+-- side unqualified, or both equal): a splice may mention
+-- @Mod.answer@ while the snapshot keys the unqualified @answer@ (or
+-- vice versa); exact-only matching would slice that entry out and
+-- turn a semantic change into a stale hit. Over-keeping costs a
+-- re-evaluation; under-keeping is unsound. All probes are 'Set'
+-- lookups.
+keepFor :: ReifyEnv -> S.Set Name -> Name -> Bool
+keepFor _ want =
+  let baseModSet = S.fromList [(nameBase x, nameModule x) | x <- S.toList want]
+      qualifiedBases = S.fromList
+        [nameBase x | x <- S.toList want, case nameModule x of Just _ -> True; Nothing -> False]
+  in \n -> S.member n want
+    || S.member (nameBase n, nameModule n) baseModSet
+    || S.member (nameBase n, Nothing) baseModSet
+    || (case nameModule n of
+          Nothing -> S.member (nameBase n) qualifiedBases
+          Just _ -> False)
+
+-- Note [Transitive dependency closure]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slicing by mentioned names alone is unsound: a splice mentioning
+-- only @answer :: Point@ renders the variable entry but not the
+-- @Point@ declaration it depends on, so editing @Point@'s fields
+-- left the environment hash unchanged (a stale cache hit).
+-- 'expandClosure' therefore grows the wanted set to a fixpoint:
+-- every name occurring in a kept entry (declaration bodies, types,
+-- instances, data-constructor parents) is wanted too, transitively.
+-- The wanted set grows monotonically over the finitely many names
+-- occurring in the environment, so the fixpoint terminates; names
+-- absent from the environment keep nothing extra. Unrelated entries
+-- stay sliced out, preserving the unrelated-edit cache hit.
+expandClosure :: ReifyEnv -> S.Set Name -> S.Set Name
+expandClosure env want =
+  let want' = S.union want (S.fromList (closureNames env (keepFor env want)))
+  in if want' == want then want else expandClosure env want'
+
+-- | Names occurring in the entries 'keep' retains.
+closureNames :: ReifyEnv -> (Name -> Bool) -> [Name]
+closureNames env keep =
+  concatMap (\(_, x) -> decFreeNamesD (tyConDec x) (foldr decFreeNamesD [] (tyConInstances x)))
+    (filter (keep . fst) (envTyCons env))
+  ++ concatMap (\(_, c) -> decFreeNamesD (classDec c) (foldr decFreeNamesD [] (classInstances c)))
+    (filter (keep . fst) (envClasses env))
+  ++ concatMap (\(_, v) -> typeNamesD (varType v) (maybeD decFreeNamesD (varDec v) []))
+    (filter (keep . fst) (envVars env))
+  ++ concatMap (\(_, (parent, t)) -> parent : typeNamesD t [])
+    (filter (\(n, (parent, _)) -> keep n || keep parent) (envDataCons env))
 
 -- | Fail-closed cache refusals for the checked accessors.
 data CasError
@@ -306,8 +339,52 @@ expNamesD e acc = case e of
   ArithSeqE r -> rangeNamesD r acc
   TExpE x -> expNamesD x acc
   SpliceE _ _ x -> expNamesD x acc
-  QuoteE _ _ -> acc
-  QuasiE _ _ -> acc
+  QuoteE _ raw -> rawNamesD raw acc
+  QuasiE _ raw -> rawNamesD raw acc
+
+-- | Identifier tokens in a raw quote body, as wanted names. Quote
+-- and quasi-quoter bodies carry source text, not 'Name's, so
+-- dropping them sliced every reified dependency the body mentions
+-- out of the environment (a stale hit across a semantic change).
+-- Tokens are over-approximated soundly: a dotted token contributes
+-- both its qualified and its bare last-segment name. Non-ASCII
+-- identifier letters are not tokenised (a missed token only costs
+-- the closure the structured scan would have supplied).
+rawNamesD :: String -> [Name] -> [Name]
+rawNamesD [] acc = acc
+rawNamesD rest@(c : cs) acc
+  | isRawStart c =
+      let (tok, after) = span isRawTokChar rest
+      in rawNamesD after (rawTokenNames tok acc)
+  | otherwise = rawNamesD cs acc
+  where
+    isRawStart d = (d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z') || d == '_'
+    isRawTokChar d = isRawStart d || (d >= '0' && d <= '9') || d == '\'' || d == '.'
+
+-- | Names for one raw token: bare, plus qualified when dotted.
+rawTokenNames :: String -> [Name] -> [Name]
+rawTokenNames tok acc =
+  let segs = filter (not . null) (splitRawTok tok)
+  in case segs of
+    [] -> acc
+    [s] -> mkNameQ Nothing s : acc
+    _ -> mkNameQ Nothing (lastSeg segs) : mkNameQ (Just (joinRawTok (initSegs segs))) (lastSeg segs) : acc
+  where
+    splitRawTok [] = [""]
+    splitRawTok (d : ds) = case d of
+      '.' -> "" : splitRawTok ds
+      _ -> case splitRawTok ds of
+        [] -> [[d]]
+        (h : t) -> (d : h) : t
+    joinRawTok [] = ""
+    joinRawTok [s] = s
+    joinRawTok (s : ss) = s ++ "." ++ joinRawTok ss
+    initSegs [] = []
+    initSegs [_] = []
+    initSegs (s : ss) = s : initSegs ss
+    lastSeg [] = ""
+    lastSeg [s] = s
+    lastSeg (_ : ss) = lastSeg ss
 
 -- | Fold an optional subtree into the accumulator.
 maybeD :: (a -> [Name] -> [Name]) -> Maybe a -> [Name] -> [Name]

@@ -26,6 +26,7 @@ module PureThReify
   , reifyInstances
   , reifyRoles
   , newName
+  , newNameChecked
   , lookupTyCon
   , lookupClass
   , lookupVar
@@ -39,6 +40,8 @@ data ReifyError
   | NotATyCon Name
   | NotAClass Name
   | NoInstances Name
+  | BlankFreshNameBase
+  | NegativeFreshCounter Int
   deriving (Eq, Show)
 
 -- | A type constructor entry: its declaration plus instances.
@@ -300,15 +303,40 @@ lookupVar env n = alookup n (envVars env)
 -- fresh names inside one expansion.
 newName :: Integer -> String -> Int -> Name
 newName occurrenceSeed base counter =
-  mkNameU (mix occurrenceSeed uniq) base
+  mkNameU (freshUniq occurrenceSeed base counter) base
+
+-- | Checked 'newName': a blank base or a negative counter refuses
+-- fail-closed instead of minting a fresh name that later expansions
+-- could silently share. Same deterministic unique as 'newName' on
+-- the accepted path.
+newNameChecked :: Integer -> String -> Int -> Either ReifyError Name
+newNameChecked occurrenceSeed base counter
+  | all (\c -> c == ' ' || c == '\t' || c == '\n' || c == '\r') base = Left BlankFreshNameBase
+  | counter < 0 = Left (NegativeFreshCounter counter)
+  | otherwise = Right (newName occurrenceSeed base counter)
+
+-- Note [Injective fresh uniques]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The previous mixer reduced @(seed, base, counter)@ modulo 2^64, so
+-- distinct triples collided: solving
+-- @seedOffset * 6364136223846793005 + 40503 * 1442695040888963407 == 0@
+-- modulo 2^64 gives a seed/certain counter pair minting the /same/
+-- 'NameU' unique for the same base. 'freshUniq' instead encodes the
+-- triple injectively into one 'Integer': a Cantor pairing of the
+-- zigzag-encoded seed and counter paired with a length-framed base
+-- code (digits are @fromEnum c + 1@ in base 1114113, seeded with
+-- @length + 1@, so distinct bases never share a code). Pairing and
+-- framing are both injective on naturals, hence distinct
+-- @(seed, base, counter)@ triples always yield distinct uniques,
+-- with no modulus and no dependence on hash quality.
+freshUniq :: Integer -> String -> Int -> Integer
+freshUniq occurrenceSeed base counter =
+  pairNat (pairNat (zigzag occurrenceSeed) (zigzag (toInteger counter))) (baseCode base)
   where
-    uniq = fromIntegral (length base) * 2654435761 + fromIntegral counter * 40503 + hashStr base
-    -- Total strict tail recursion over the name base (was a lazy
-    -- left fold): the running hash is forced at every step,
-    -- byte-identical output.
-    hashStr = goHash 5381
-    goHash acc [] = acc
-    goHash acc (c : rest) =
-      let acc' = acc * 33 + toInteger (fromEnum c)
-      in acc' `seq` goHash acc' rest
-    mix a b = (a * 6364136223846793005 + b * 1442695040888963407 + 1) `mod` 18446744073709551616
+    zigzag n = if n >= 0 then 2 * n else -2 * n - 1
+    pairNat a b = (a + b) * (a + b + 1) `div` 2 + b
+    baseCode = goBase (toInteger (length base) + 1)
+    goBase acc [] = acc
+    goBase acc (c : rest) =
+      let acc' = acc * 1114113 + toInteger (fromEnum c) + 1
+      in acc' `seq` goBase acc' rest
