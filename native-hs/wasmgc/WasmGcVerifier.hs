@@ -23,7 +23,9 @@
 --
 -- * every supertype index precedes its subtype and the composite kinds
 --   match (struct extends struct, array extends array, func extends
---   func);
+--   func); a subtype declares at most one supertype, that supertype
+--   is non-final, and every @rec@ group is non-empty
+--   (See Note [W276 supertype and rec-group fuzz hardening]);
 -- * function, global, export, start and element indices are in range;
 --   the start function (when present) has type @[] -> []@; export
 --   names are unique;
@@ -365,7 +367,10 @@ pTypeEntry bs o = do
   if b == 0x4E
     then do
       (ss, o1) <- pVec pSub bs (o + 1)
-      Right (RecGroup ss, o1)
+      -- See Note [W276 supertype and rec-group fuzz hardening].
+      if null ss
+        then Left "empty rec group"
+        else Right (RecGroup ss, o1)
     else do
       (s, o1) <- pSub bs o
       Right (RecGroup [s], o1)
@@ -1862,6 +1867,10 @@ checkScopes flat imps gs = mapM_ checkHeap allHeaps
 checkModule :: WasmModule -> Either String WasmModuleSummary
 checkModule mod_ = do
   let flat = flattenTypes (wmTypes mod_)
+  -- See Note [W276 supertype and rec-group fuzz hardening].
+  if any (\(RecGroup ss) -> null ss) (wmTypes mod_)
+    then Left "empty rec group"
+    else Right ()
   mapM_ (\(i, s) -> checkSub flat i s) (zip [0 ..] flat)
   checkScopes flat (wmImports mod_) (wmGlobals mod_)
   if length (wmMems mod_) > 1
@@ -1920,16 +1929,41 @@ checkMem m
   | memMaxPages m > 65536 = Left "memory exceeds 65536 pages"
   | otherwise = Right ()
 
--- | Check one subtype: supertypes precede it and kinds match.
+-- Note [W276 supertype and rec-group fuzz hardening]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Corrupt type sections can declare edges the precedes-only check
+-- accepted: a @sub@ naming two (or duplicate) supertypes, a subtype
+-- extending a @final@ type (a bare composite is final, so every
+-- ordinary base type was extendable), and an empty @rec@ group
+-- (@0x4E 0x00@) contributing no types at all. Real engines refuse
+-- all three. 'checkSub' now refuses more than one declared
+-- supertype and any final supertype, in addition to the existing
+-- strict-precedes rule that already fails closed on self and
+-- cyclic supertype edges (mutually-recursive /field/ references
+-- inside a @rec@ group remain valid and are unaffected: only
+-- /supertype/ edges must precede). 'pTypeEntry' refuses an empty
+-- byte-level @rec@ group and 'checkModule' refuses an empty AST
+-- 'RecGroup', so both entry points fail closed. Truncated LEB128
+-- immediates and out-of-range struct field indices already refused
+-- through 'WasmGcLeb128' canonical decoders and 'structField';
+-- the w276 triad pins those refusals (live and dead code) so a
+-- future refactor cannot silently reopen them.
+
+-- | Check one subtype: at most one supertype, supertypes precede
+-- it, are non-final, and kinds match
+-- (See Note [W276 supertype and rec-group fuzz hardening]).
 checkSub :: [SubType] -> Int -> SubType -> Either String ()
-checkSub flat i s = mapM_ checkSuper (stSupers s)
+checkSub flat i s
+  | length (stSupers s) > 1 = Left "at most one supertype per subtype"
+  | otherwise = mapM_ checkSuper (stSupers s)
   where
     checkSuper sup
       | fromIntegral sup < i = case totalIndexVer flat (fromIntegral sup) of
-          Just supS ->
-            if kindOf (stComp supS) == kindOf (stComp s)
-              then Right ()
-              else Left "supertype kind mismatch"
+          Just supS
+            | kindOf (stComp supS) /= kindOf (stComp s) ->
+                Left "supertype kind mismatch"
+            | stFinal supS -> Left "supertype is final subtype"
+            | otherwise -> Right ()
           Nothing -> Left "supertype index must precede subtype"
       | otherwise = Left "supertype index must precede subtype"
     kindOf :: CompositeType -> Int
