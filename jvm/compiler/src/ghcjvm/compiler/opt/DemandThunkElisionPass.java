@@ -93,8 +93,8 @@ import java.util.Set;
  *       ghcjvm.compiler.SingleEntryThunkLowering}'s eligibility exactly, so
  *       code generation re-verifies it fail-closed.</li>
  *   <li>{@code strict-actual-prefetch}: a demanded call site {@code case
- *       (F y) of alts} whose callee provably demands a lifted variable
- *       actual {@code y} ({@link Kind#LAZY_S} frontend demand) is wrapped as
+ *       (F y) of alts} whose callee's sole strict argument is a lifted
+ *       variable actual {@code y} ({@link Kind#LAZY_S} frontend demand) is wrapped as
  *       {@code case y of { default -> case (F y) of alts }}. Forcing an
  *       argument the callee demands on every path preserves exact lazy
  *       semantics while evaluating a shared loop element once instead of
@@ -153,12 +153,18 @@ import java.util.Set;
  * lifted scrutinee as unboxed (or vice versa), emitting an ill-typed local
  * store (P0 job-1343: a lifted actual wrapped under an {@code int} site
  * binder emitted {@code ALOAD} into {@code LSTORE}, refused as "Operand
- * stack underflow"). Evaluation order is unchanged relative to the call,
- * so unlike {@code strict-call-arg} (which hoists evaluation across the
+ * stack underflow"). Evaluation order is unchanged relative to the call
+ * only when this actual is the callee's sole strict argument: with any
+ * other strict argument present, the wrapper forces this actual before
+ * an argument the callee evaluates first (frontend {@code S} fixes no
+ * evaluation order; a callee seq-ing two strict arguments in order was
+ * observed evaluating the second first, reversing trace order). So,
+ * unlike {@code strict-call-arg} (which hoists evaluation across the
  * {@code let} and therefore needs entry demand or a total right-hand
- * side) no reorder across effects is possible.
+ * side), multi-strict callees fail closed here.
  *
- * <p>Fail-closed gates: the callee must be saturated with a {@link
+ * <p>Fail-closed gates: the callee must be saturated, carry exactly one
+ * strict argument in total, and that argument must be a {@link
  * Kind#LAZY_S} demand on the actual position ({@link Kind#ENTRY} callees
  * already force first, so prefetching is pure overhead there); the actual
  * must be a lifted variable whose representations are known in scope (never
@@ -687,6 +693,12 @@ public final class DemandThunkElisionPass implements JstgPass {
     }
     StrictSig sig = env.get(call.fun().key());
     if (sig == null || call.args().size() != sig.arity()) {
+      return null;
+    }
+    // See Note [Strict-actual prefetch]: with any other strict argument
+    // present, forcing this actual before the call can overtake an
+    // argument the callee evaluates first (frontend S fixes no order).
+    if (sig.strictArgs().size() != 1) {
       return null;
     }
     List<VarArg> targets = new ArrayList<>(1);
