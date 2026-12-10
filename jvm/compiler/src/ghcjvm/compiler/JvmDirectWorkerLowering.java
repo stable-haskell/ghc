@@ -6810,6 +6810,25 @@ final class JvmDirectWorkerLowering {
     }
 
     boolean let(LetE l, Map<String, Rep> scope, Set<String> eval) {
+      // W275 knot-tying: a recursive group scopes every constructor
+      // binder before any member RHS is checked, so a self/back-edge
+      // argument (repeat's xs = x : xs, cycle's mutual Cons cells)
+      // resolves its lane instead of denying LET_CON. The emitter
+      // pre-registers a link holder per binder and publishes each Con
+      // into it, so the back-edge field never loads an absent local.
+      // Non-recursive groups keep the sequential scope exactly.
+      if (l.rec()) {
+        for (var b : l.binds()) {
+          if (b.rhs() instanceof ConRhs) {
+            if (b.binder().reps() == null || b.binder().reps().size() != 1
+                || b.binder().reps().get(0).isVoid()
+                || !b.binder().reps().get(0).isRef()) {
+              return deny("LET_BINDER");
+            }
+            scope.put(b.binder().id().key(), b.binder().reps().get(0));
+          }
+        }
+      }
       for (var b : l.binds()) {
         // W24: JSTG let bindings are constructors or closures ({@code Rhs
         // = Closure | ConRhs}); strict primop results float as
@@ -10634,6 +10653,12 @@ final class JvmDirectWorkerLowering {
   private static final MethodTypeDesc MT_J_LONG_LONG = MethodTypeDesc.of(CD_long, CD_long);
   private static final MethodTypeDesc MT_THUNK_UNWRAP =
       MethodTypeDesc.of(CD_Object, CD_Object);
+  /** W275 knot-tying: {@code Thunk.linkHolder() -> Thunk} pre-registration. */
+  private static final MethodTypeDesc MT_THUNK_LINK_HOLDER =
+      MethodTypeDesc.of(CD_THUNK);
+  /** W275 knot-tying: {@code Thunk.publish(Object) -> void} back-edge seal. */
+  private static final MethodTypeDesc MT_THUNK_PUBLISH =
+      MethodTypeDesc.of(CD_void, CD_Object);
   /**
    * W31: higher-order devirtualization call shapes (see {@link
    * JvmDirectSupport#resolveHo}): {@code resolveHo(Object, int, int,
@@ -16252,8 +16277,45 @@ final class JvmDirectWorkerLowering {
       // W29V: let-temp lanes ride laneEnv for later downcalls.
       List<String> laneAdded = new ArrayList<>();
       List<Rep> lanePrevs = new ArrayList<>();
+      // W275 knot-tying: in a recursive group, pre-register one
+      // Thunk.linkHolder() per constructor binder before emitting any
+      // member, mirroring Codegen's phased letrec allocation. A
+      // self/back-edge argument then loads the live holder (never an
+      // absent local / null static); each Con publishes into its
+      // holder below, sealing the back-edge as an indirection the
+      // forcing machine (and peek-abort fallback) resolves safely.
+      Map<String, Codegen.Local> knotHolders = new HashMap<>();
+      if (l.rec()) {
+        for (var b : l.binds()) {
+          if (b.rhs() instanceof ConRhs
+              && b.binder().reps() != null && b.binder().reps().size() == 1
+              && !b.binder().reps().get(0).isVoid()
+              && b.binder().reps().get(0).isRef()) {
+            Codegen.Local holder = tmp(Rep.LIFTED);
+            m.cb.invokestatic(CD_THUNK, "linkHolder", MT_THUNK_LINK_HOLDER);
+            storeLocal(holder);
+            String key = b.binder().id().key();
+            knotHolders.put(key, holder);
+            keys.add(key);
+            prevs.add(env.put(key, holder));
+            wordPrevs.add(isWordEnv.put(key, null));
+            putLane(key, b.binder().reps().get(0), laneAdded, lanePrevs);
+          }
+        }
+      }
       for (var b : l.binds()) {
         if (b.rhs() instanceof ConRhs cr) {
+          Codegen.Local knotHolder = knotHolders.get(b.binder().id().key());
+          if (knotHolder != null) {
+            con(cr.con().key(), cr.args());
+            Codegen.Local t = tmp(b.binder().reps().get(0));
+            storeLocal(t);
+            loadLocal(knotHolder);
+            loadLocal(t);
+            m.cb.invokevirtual(CD_THUNK, "publish", MT_THUNK_PUBLISH);
+            env.put(b.binder().id().key(), t);
+            continue;
+          }
           // W28F-3E: single-use IS(w#) unboxing (see isWordEnv): a Con.W1
           // that is only consumed as a word argument of admitted bignum
           // calls never materializes; its payload rides an unboxed local.
