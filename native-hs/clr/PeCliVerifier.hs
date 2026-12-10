@@ -43,6 +43,7 @@ module PeCliVerifier
   , checkVolatilePrefixes
   , checkEhRanges
   , dllAssemblyRefNames
+  , dllMemberRefLinks
   , coreAllowedAssemblies
   , maxStackVerify
   , auditVolatileBarriers
@@ -2588,10 +2589,10 @@ coreAllowedAssemblies :: [String]
 coreAllowedAssemblies =
   ["mscorlib", "System.Runtime", "System.Console", "System.Runtime.Numerics"]
 
--- | List every @AssemblyRef@ name in the DLL's @#~@ tables. Purely
--- structural: never throws, reports malformed input as @Left@.
-dllAssemblyRefNames :: ByteString -> Either String [String]
-dllAssemblyRefNames bs = do
+-- | Parsed @#~@ tables environment for a DLL image (shared by the
+-- assembly-name and cross-module link audits below).
+dllTablesEnv :: ByteString -> Either String TablesEnv
+dllTablesEnv bs = do
   ph <- parsePeHeaders bs
   let secs = phSections ph
   (cli, mdFile) <- parseCliHeader bs secs (phCliRva ph) (phCliSize ph)
@@ -2607,8 +2608,74 @@ dllAssemblyRefNames bs = do
   heapU <- streamBytes bs mdFile sUs
   heapG <- streamBytes bs mdFile sGuid
   heapB <- streamBytes bs mdFile sBlob
-  env <- parseTables heapT heapS heapU (BS.length heapG) heapB
+  parseTables heapT heapS heapU (BS.length heapG) heapB
+
+-- | List every @AssemblyRef@ name in the DLL's @#~@ tables. Purely
+-- structural: never throws, reports malformed input as @Left@.
+dllAssemblyRefNames :: ByteString -> Either String [String]
+dllAssemblyRefNames bs = do
+  env <- dllTablesEnv bs
   mapM (resolveString env) (teAssemblyRefNames env)
+
+-- | Resolve every @MemberRef@ row to its cross-module link:
+-- @(row, assembly name, qualified parent type, member name)@,
+-- following @MemberRefParent@ (ECMA-335 II.24.2.8) to a @TypeRef@
+-- whose @ResolutionScope@ (II.24.2.6) names the @AssemblyRef@ row,
+-- or to a local @TypeDef@ (assembly = this assembly's own name).
+-- A @Module@ scope reports @"<module>"@. Any other parent tag is
+-- refused fail-closed: this audit covers exactly the parent shapes
+-- the writer emits, and a shape it cannot resolve must not silently
+-- pass as unlinked. Purely structural; malformed input is @Left@.
+dllMemberRefLinks :: ByteString -> Either String [(Int, String, String, String)]
+dllMemberRefLinks bs = do
+  env <- dllTablesEnv bs
+  mapM (linkOf env) (teMemberRefs env)
+  where
+    linkOf :: TablesEnv -> (Int, Word32, Word32, Word32)
+      -> Either String (Int, String, String, String)
+    linkOf env (rid, cls, nameI, _sigI) = do
+      member <- resolveString env nameI
+      (tbl, prow) <- decodeCoded "MemberRef" env rid 3 [2, 1, 3, 6, 27] cls
+      case tbl of
+        1 -> do
+          (scope, tNameI, tNsI) <- pickRow "TypeRef" rid (teTypeRefs env) prow
+          tNs <- resolveString env tNsI
+          tName <- resolveString env tNameI
+          asm <- scopeAssembly env rid scope
+          Right (rid, asm, qualify tNs tName, member)
+        2 -> do
+          (_flags, tNameI, tNsI) <- pickRow "TypeDef" rid (teTypeDefs env) prow
+          tNs <- resolveString env tNsI
+          tName <- resolveString env tNameI
+          asm <- ownAssembly env
+          Right (rid, asm, qualify tNs tName, member)
+        t -> Left ("MemberRef row " ++ show rid
+          ++ ": unsupported MemberRefParent table " ++ show t
+          ++ " for cross-module link audit (expected TypeRef or TypeDef)")
+    qualify :: String -> String -> String
+    qualify ns name = if null ns then name else ns ++ "." ++ name
+    pickRow :: String -> Int -> [a] -> Word32 -> Either String a
+    pickRow ctx rid rows prow =
+      let i = fromIntegral prow :: Int
+      in case indexList rows (i - 1) of
+        Just r | i >= 1 -> Right r
+        _ -> Left (ctx ++ " row for MemberRef " ++ show rid
+          ++ ": row " ++ show prow ++ " does not exist")
+    scopeAssembly :: TablesEnv -> Int -> Word32 -> Either String String
+    scopeAssembly env rid scope = do
+      (tbl, srow) <- decodeCoded "TypeRef" env rid 2 [0, 3, 35, 1] scope
+      case tbl of
+        35 -> do
+          nameI <- pickRow "AssemblyRef" rid (teAssemblyRefNames env) srow
+          resolveString env nameI
+        0 -> Right "<module>"
+        t -> Left ("TypeRef for MemberRef " ++ show rid
+          ++ ": unsupported ResolutionScope table " ++ show t
+          ++ " (expected AssemblyRef or Module)")
+    ownAssembly :: TablesEnv -> Either String String
+    ownAssembly env = case teAssemblyNames env of
+      (nameI : _) -> resolveString env nameI
+      [] -> Right ""
 
 -- | Opt-in structural verification for managed host-VM FFI
 -- (ADR 0032 §3): runs the full 'verifyDll' table/heap/signature/

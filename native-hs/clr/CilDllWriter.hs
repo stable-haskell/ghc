@@ -295,18 +295,25 @@ extAssemblyPkt name
 -- building with @unlinked memberref parent@, so both calls consider
 -- code plus interop-attribute references.
 -- | Title-attribute parent under the policy: the type-forwarded
--- @System.Runtime@ parent whenever the code references any allowed
--- non-@mscorlib@ framework scope (Day-1 set or policy extra).
+-- @System.Runtime@ parent only when the code references a locked
+-- .NET 10 framework scope ('frameworkExtSet'). A policy-authorized
+-- cross-module assembly (for example a sibling @.dll@ linked via
+-- @AssemblyRef@/@MemberRef@) must NOT select it: doing so would
+-- fabricate a spurious @System.Runtime@ @AssemblyRef@ whose only
+-- member is the assembly-title attribute, even though every core
+-- type the assembly uses (for example its @mscorlib@ base) already
+-- links through the legacy scope. Policy extras therefore keep the
+-- legacy @mscorlib@ title parent, which 'collectRefs' always adds
+-- to the reference set, so the parent is linked on both paths.
 -- See Note [Interop title parent] for which reference set is passed.
 titleAttrFor :: ClrHostFfiPolicy -> [CilTypeRef] -> CilTypeRef
-titleAttrFor policy refs
+titleAttrFor _policy refs
   | any isFramework (map ctrAssembly refs) = rtTitleAttr
   | otherwise = sysTitleAttr
   where
     isFramework :: Maybe String -> Bool
     isFramework Nothing = False
-    isFramework (Just a) = a /= mscorlibName
-      && (Set.member a frameworkExtSet || extAllowed policy a)
+    isFramework (Just a) = Set.member a frameworkExtSet
 
 -- | @PInvokeMap@ flags for an unsafe cdecl leaf downcall with the
 -- C charset: @NoMangle | CharSetAnsi | CallConvCdecl@.
