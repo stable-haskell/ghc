@@ -1491,6 +1491,24 @@ public final class Weak {
   }
 
   /**
+   * Synthetic BLOCKED gate fiber for a stopped-world pass entry at a safe
+   * point whose parked fiber cannot serve as the pass entry (the YIELD
+   * boundary and shutdown; the fiber itself is mid-flight or terminal).
+   * The gate is never registered with any scheduler, so its stack is
+   * never a semantic root — it only satisfies the pass entry gate
+   * ({@code BLOCKED} plus a {@link ReEnter} resume descriptor), exactly
+   * as the former inline constructions in {@code Scheduler} did. Fresh
+   * per call: a gate never outlives the pass it admits.
+   */
+  static Fiber passGate() {
+    Fiber gate = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    gate.pushInfo(Stop.frame(0, 1));
+    gate.state = FiberState.BLOCKED;
+    gate.next = ReEnter.frame();
+    return gate;
+  }
+
+  /**
    * Goal 0027 {@code performGC} RTS entry: the generated {@code
    * performMajorGC} / {@code performBlockingMajorGC} / {@code performGC}
    * lowering calls here after spilling live caller locals onto the Haskell
@@ -1500,7 +1518,16 @@ public final class Weak {
    * recorded. The pass itself runs at the next serviced boundary (YIELD
    * with a resume descriptor, or BLOCK), never here in mutator context.
    * Returns {@link Abi#YIELD} so the fiber parks and the scheduler services
-   * the owed pass before resuming it.
+   * the owed pass before resuming it. On a single-capability scheduler the
+   * YIELD-boundary service then drains the claimed deaths' finalizer
+   * fibers synchronously (see {@code Scheduler}) before this fiber
+   * resumes, so Haskell and C finalizers for objects collected by this
+   * cycle have run by the time {@code performGC} returns to Haskell code
+   * — unless a finalizer BLOCKS, in which case it stays queued for its
+   * ordinary wake and completion is not promised (INV-HEAP-003). A
+   * multi-capability scheduler has no stopped-world handshake yet: the
+   * owed pass is preserved (never run unsafely mid-mutation) for a later
+   * single-capability boundary or shutdown.
    *
    * @throws NullPointerException when {@code f} is null
    */

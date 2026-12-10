@@ -449,6 +449,15 @@ public final class Scheduler implements Waker {
    * Guarded by {@link RtsLock#LOCK}. Drain via {@link #drainWeakDeaths}.
    */
   private final ArrayList<WeakTrace.Death> pendingWeakDeaths = new ArrayList<>();
+  /**
+   * w275-s3b: spawned Haskell-finalizer fibers awaiting synchronous drain
+   * at GC safe points (see {@link WeakFamily}). Administrative only
+   * (INV-HEAP-002): never a semantic root, never consulted by the pass
+   * snapshot. Registration happens under {@link RtsLock#LOCK} in
+   * {@link #spawnFinalizerFibers}; the drain poll takes the family
+   * monitor alone and steps fibers with no lock held.
+   */
+  private final WeakFamily weakFamily = new WeakFamily();
   /** Optional timer completion ingress (interface map §2 / M1). */
   private TimerService timers;
   /**
@@ -2973,6 +2982,122 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * w275-s3b: synchronously step spawned weak-finalizer fibers on
+   * capability 0 until none can run, a finalizer BLOCKS for real work, or
+   * the bounded step budget ({@link WeakFamily#MAX_DRAIN_STEPS}) is spent.
+   * Called at every GC safe point that spawns finalizers (YIELD/BLOCK
+   * boundary service, idle census) and from {@link #shutdown}, so finalizers
+   * claimed by a {@code performGC} pass run before {@code performGC}
+   * returns to Haskell code, and no queued finalizer fiber is silently
+   * dropped at shutdown. Reentrancy: a finalizer that itself yields at a
+   * {@code performGC} boundary reaches this method while an outer drain is
+   * live; the nested call returns at once and the outer loop picks the
+   * newly spawned fibers up from {@link #weakFamily} in spawn order.
+   * Refuses (leaving fibers queued, never stranding them dequeued) when
+   * capability 0 already has a live dispatch record. Caller holds no
+   * {@link RtsLock#LOCK} (the poll/dequeue sections take it briefly; each
+   * {@link #runOne} runs unlocked, exactly like an ordinary owner step).
+   *
+   * @return the number of finalizer dispatches issued by this drain
+   */
+  int drainFinalizerFibers() {
+    if (caps.isEmpty() || !weakFamily.beginDrain()) {
+      return 0;
+    }
+    Capability c = caps.get(0);
+    int steps = 0;
+    try {
+      int budget = WeakFamily.MAX_DRAIN_STEPS;
+      while (budget-- > 0) {
+        Fiber fin;
+        synchronized (RtsLock.LOCK) {
+          if (c.dispatchingFiber != null) {
+            return steps;
+          }
+          fin = weakFamily.pollRunnable();
+          if (fin == null) {
+            return steps;
+          }
+          dequeueLocked(fin);
+        }
+        runOne(c, fin);
+        steps++;
+        if (fin.state == FiberState.DONE) {
+          weakFamily.forget(fin);
+        } else {
+          // w275-s3b: a fin that BLOCKed is off-queue (its BLOCK is its
+          // park, whether the state was set by park or by a bare BLOCK
+          // return); never re-step it in this drain. A fin that YIELDED
+          // was requeued by runOne and continues in the loop.
+          synchronized (RtsLock.LOCK) {
+            if (fin.runQueueCap < 0 && directHandoff != fin) {
+              weakFamily.skipThisDrain(fin);
+            }
+          }
+        }
+      }
+      return steps;
+    } finally {
+      weakFamily.endDrain();
+    }
+  }
+
+  /**
+   * w275-s3b shutdown finalizer settlement, run before any fiber is
+   * marked DONE: staged death records and one forced owed pass (C
+   * finalizers run synchronously inside the pass; Haskell actions spawn
+   * finalizer fibers) are spawned on capability 0, then every spawned
+   * finalizer fiber is drained synchronously and boundedly while this
+   * thread owns capability 0. Honest limits (INV-HEAP-003): the forced
+   * pass runs only on a single-capability scheduler (no multi-cap
+   * stopped-world handshake exists; already-spawned finalizers still
+   * drain when this thread is the capability-0 carrier), and a finalizer
+   * that BLOCKs stays queued and is settled DONE by the shutdown sweep
+   * below without completion. When capability 0 is bound to another live
+   * carrier this thread never steps it (ownership INV-RTS-001); the
+   * spawned fibers are then settled by the sweep like every other fiber.
+   * Never throws into the shutdown sweep: a refused carrier bind simply
+   * skips the drain half.
+   */
+  private void drainFinalizersAtShutdown() {
+    if (caps.isEmpty()) {
+      return;
+    }
+    Capability c0 = caps.get(0);
+    Thread self = Thread.currentThread();
+    boolean boundHere = false;
+    if (c0.carrier == null) {
+      try {
+        bindCarrier(0);
+        boundHere = c0.carrier == self;
+      } catch (RuntimeException refused) {
+        boundHere = false;
+      }
+    }
+    try {
+      if (c0.carrier != self) {
+        return;
+      }
+      List<WeakTrace.Death> staged = drainWeakDeaths();
+      if (!staged.isEmpty()) {
+        spawnFinalizerFibers(c0, null, staged);
+      }
+      if (singleCap) {
+        Weak.requestPass();
+        ThreadCensus.CollectResult result = Weak.servicePassIfOwed(this, Weak.passGate());
+        if (result != null && result.pass != null && !result.pass.deathRecords.isEmpty()) {
+          spawnFinalizerFibers(c0, null, result.pass.deathRecords);
+        }
+      }
+      drainFinalizerFibers();
+    } finally {
+      if (boundHere) {
+        unbindCarrier(0);
+      }
+    }
+  }
+
+  /**
    * M1 hook: the production BLOCK-boundary pass-service caller. Runs one
    * stopped-world collection ({@link Weak#servicePassIfOwed}, reusing {@link
    * WeakSnapshotTaker#take} / {@link WeakTrace#runPass} / {@link
@@ -3009,6 +3134,9 @@ public final class Scheduler implements Waker {
       return result;
     }
     spawnFinalizerFibers(caps.get(0), null, result.pass.deathRecords);
+    // w275-s3b: drain synchronously so claimed finalizers cannot be
+    // stranded behind the parked fiber or dropped at shutdown.
+    drainFinalizerFibers();
     return result;
   }
 
@@ -3042,11 +3170,7 @@ public final class Scheduler implements Waker {
     if (!Weak.isPendingPass() || !Dispatcher.hasResumeNext(f.next)) {
       return null;
     }
-    Fiber gate = new Fiber(Abi.DEFAULT_FUEL, 64, false);
-    gate.pushInfo(Stop.frame(0, 1));
-    gate.state = FiberState.BLOCKED;
-    gate.next = ReEnter.frame();
-    ThreadCensus.CollectResult result = Weak.servicePassIfOwed(this, gate);
+    ThreadCensus.CollectResult result = Weak.servicePassIfOwed(this, Weak.passGate());
     if (result == null || result.pass == null) {
       return result;
     }
@@ -3055,6 +3179,11 @@ public final class Scheduler implements Waker {
       return result;
     }
     spawnFinalizerFibers(c, f, result.pass.deathRecords);
+    // w275-s3b: run the spawned finalizers now, before the yielding
+    // {@code performGC} caller resumes — the queue-ahead ordering alone
+    // depended on the driver stepping again (and lost the fibers entirely
+    // when it stopped at a DONE root or shut down).
+    drainFinalizerFibers();
     return result;
   }
 
@@ -3194,6 +3323,9 @@ public final class Scheduler implements Waker {
     // of falsely reporting runnable work.
     if (!fresh.pass.deathRecords.isEmpty()) {
       if (spawnFinalizerFibers(caps.get(0), null, fresh.pass.deathRecords) > 0) {
+        // w275-s3b: drain at this safe point instead of leaving the
+        // fibers for a later step that may never come (idle driver exit).
+        drainFinalizerFibers();
         return true;
       }
     }
@@ -3436,6 +3568,9 @@ public final class Scheduler implements Waker {
         // W21-3 epoch cache: a spawned finalizer changes census membership
         // exactly like any other spawn (caller holds RtsLock.LOCK).
         bumpThreadCensusLocked();
+        // w275-s3b: register for the synchronous safe-point drain; the
+        // queue position below still orders the ordinary stepping path.
+        weakFamily.register(fin);
         enqueueLocked(fin);
         if (recordTrace) {
           trace.add("spawn-weak-finalizer " + fin.id + " cap=0");
@@ -3444,6 +3579,15 @@ public final class Scheduler implements Waker {
       }
       if (spawned > 0 && resumeAfter != null && c.runq.remove(resumeAfter)) {
         c.runq.addLast(resumeAfter);
+      } else if (spawned > 0 && resumeAfter != null && directHandoff == resumeAfter) {
+        // w275-s3b: a stashed handoff fiber is consumed before the run
+        // queue, so the runq-remove above would leave the caller ahead of
+        // its finalizers; unstash it behind them instead (queue
+        // membership and FIFO order are preserved by the enqueue).
+        directHandoff = null;
+        resumeAfter.runQueueCap = -1;
+        c.runq.addLast(resumeAfter);
+        resumeAfter.runQueueCap = c.id;
       }
       return spawned;
     }
@@ -5401,6 +5545,10 @@ public final class Scheduler implements Waker {
     // loops promptly: invalidate before settling any fiber.
     RtsSwitchPoints.invalidateSingleFiberUnbounded();
     stopped = true;
+    // w275-s3b: settle weak finalizers before any detach or DONE sweep
+    // can drop them (forced pass + bounded synchronous drain; see
+    // {@link #drainFinalizersAtShutdown} for the honest limits).
+    drainFinalizersAtShutdown();
     FdWaitOps.detach(this);
     SafeIoOps.detach(this);
     // D-126: the strerror lane keeps no waiter past shutdown either.
@@ -5465,6 +5613,8 @@ public final class Scheduler implements Waker {
       // See Note [B3 Handoff Visibility]: every registry fiber is DONE
       // above, so no stashed fiber can outlive the queues.
       directHandoff = null;
+      // w275-s3b: no finalizer fiber outlives the sweep either.
+      weakFamily.clear();
       if (recordTrace) {
         trace.add("shutdown");
       }
