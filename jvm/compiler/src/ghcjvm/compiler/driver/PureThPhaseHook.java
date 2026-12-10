@@ -195,6 +195,14 @@ import java.util.Set;
  * to the frontend like an angle include instead of failing closed.
  * See Note [PureTH MachDeps GHC header resolution].
  *
+ * <p>w274: C system headers resolved that way ({@code MachDeps.h},
+ * {@code ghcautoconf.h}, {@code HsFFI.h}, {@code Rts.h}, any header
+ * under the GHC include dirs) are judged for
+ * CPP hygiene only -- a C comment word such as {@code socket} or a
+ * {@code #define HAVE_SYS_SOCKET_H} line never reaches the Haskell
+ * banned-token table, while header defines still thread into the
+ * includer. See Note [PureTH system C header CPP hygiene (w274)].
+ *
  * <p>w272-s1b: bare column-zero declaration splices (the {@code
  * T24081} {@code Main.hs} shape: {@code x}, {@code y}, {@code gen}
  * on their own lines, no {@code $(} marker) count as executable
@@ -3308,6 +3316,139 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     return GHC_SYSTEM_HEADER_BASENAMES.contains(base);
   }
 
+  /*
+   * Note [PureTH system C header CPP hygiene (w274)]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A C header is not a Haskell splice: words such as {@code socket}
+   * in {@code ghcautoconf.h}'s own comments ({@code /* Enable X/Open
+   * compliant socket functions ... }{@code *\/}) or its {@code
+   * #define HAVE_SYS_SOCKET_H} line, and a {@code $name} spelling in
+   * a comment ({@code printf$LDBLStub}), must never reach the Haskell
+   * banned-token table (job-1792: {@code module ghcautoconf.h refused
+   * [CatNetworkIO] socket} on cgrun071/cgrun075 once {@code
+   * #include "MachDeps.h"} resolved). GHC/RTS system headers -- a
+   * known system basename, an {@code rts/} or {@code stg/} include,
+   * or any file resolved under the GHC include dirs -- are therefore
+   * judged for CPP hygiene only: the
+   * quote-include graph (missing/cyclic, system headers deferred
+   * exactly as before) and live {@code #error} under the threaded
+   * define environment, in include order. Their {@code #define}s
+   * still thread into the includer, so a macro that expands to a
+   * banned token refuses at the Haskell splice that uses it, never
+   * at the header that merely defines it. User headers outside the
+   * GHC include dirs keep the full scan: a project {@code .h} whose
+   * text splices Haskell (the Slice 5 {@code evil.h} shape) still
+   * refuses at the header itself.
+   */
+
+  /** Whether an attribution label names a known GHC/RTS system header. */
+  static boolean isSystemCppHeaderLabel(String label) {
+    return label != null && isGhcSystemHeader(label);
+  }
+
+  /**
+   * Whether a file is judged as a C system header only: its label or
+   * filename names one, or it resolves under a GHC include dir.
+   * Haskell sources are never system headers, wherever they sit.
+   */
+  static boolean isSystemCppHeader(String label, Path file) {
+    if (isSystemCppHeaderLabel(label)) {
+      return true;
+    }
+    if (file == null) {
+      return false;
+    }
+    Path name = file.getFileName();
+    String base = name == null ? "" : name.toString();
+    // Haskell sources never qualify; a known system basename does,
+    // even when resolved outside the GHC include dirs.
+    if (base.endsWith(".hs") || base.endsWith(".lhs")) {
+      return false;
+    }
+    if (isGhcSystemHeader(base)) {
+      return true;
+    }
+    Path abs = file.toAbsolutePath().normalize();
+    for (Path dir : ghcHeaderDirs()) {
+      if (abs.startsWith(dir)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * CPP-hygiene verdict for one C system header: a live {@code
+   * #error} under {@code env} refuses under {@code CatCppError};
+   * every Haskell banned token in C comments, identifiers, or
+   * {@code #define} lines is inert. See Note [PureTH system C header
+   * CPP hygiene (w274)].
+   */
+  private static Optional<HookRefusal> cppHygieneRefusal(
+      String label, String text, CppDefineEnv env, String via) {
+    Optional<String> error = cppErrorForCheck(env, text);
+    if (error.isEmpty()) {
+      return Optional.empty();
+    }
+    return Optional.of(new HookRefusal("beforeFrontend",
+        "pureth: module " + label + " refused [CatCppError] error -- "
+            + "live CPP stops the build (" + error.get() + ");"
+            + " select a supported configuration or remove the directive instead"
+            + via + " (no iserv)"));
+  }
+
+  /**
+   * First live {@code #error} in a transitively quote-included C
+   * system header, judged in include order under the environment
+   * threaded from {@code predefined} exactly like {@link
+   * #threadHeaderDefines}: the oracle CPP stops on it, so the gate
+   * does too -- attributed to the includer. Missing headers are left
+   * to {@link #includeGraphError} (which runs first and defers known
+   * system headers) and unreadable ones pass for the frontend.
+   * Bounded like the threading walk. See Note [PureTH system C header
+   * CPP hygiene (w274)].
+   */
+  private static Optional<String> firstHeaderCppError(
+      CppDefineEnv threaded, Path parent, String text, List<Path> includeDirs,
+      Set<Path> visited, int depth, int[] budget) {
+    if (depth > MAX_THREAD_DEPTH || budget[0] <= 0) {
+      return Optional.empty();
+    }
+    GatePass probe = runGatePass(threaded.copy(), text);
+    for (String include : probe.quoteIncludes) {
+      if (budget[0] <= 0) {
+        return Optional.empty();
+      }
+      Path candidate = resolveQuoteInclude(parent, includeDirs, include);
+      if (candidate == null || !visited.add(candidate)) {
+        continue;
+      }
+      String headerText;
+      try {
+        headerText = Files.readString(candidate, StandardCharsets.UTF_8);
+      } catch (IOException | RuntimeException e) {
+        continue;
+      }
+      budget[0]--;
+      if (isSystemCppHeader(include, candidate)) {
+        Optional<String> error = cppErrorForCheck(threaded, headerText);
+        if (error.isPresent()) {
+          return error;
+        }
+      }
+      GatePass header = runGatePass(threaded.copy(), headerText);
+      replaceEnv(threaded, header.env);
+      Path headerParent = candidate.toAbsolutePath().normalize().getParent();
+      Optional<String> nested = firstHeaderCppError(threaded,
+          headerParent == null ? parent : headerParent, headerText, includeDirs,
+          visited, depth + 1, budget);
+      if (nested.isPresent()) {
+        return nested;
+      }
+    }
+    return Optional.empty();
+  }
+
   /** Lazily resolved GHC header dirs; see {@link #ghcHeaderDirsFrom}. */
   private static volatile List<Path> ghcHeaderDirsCache;
 
@@ -4005,6 +4146,12 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   /** Classifies one source text with an explicit define environment. */
   static Optional<HookRefusal> evaluateSourceWithEnv(
       String moduleName, String source, CppDefineEnv predefined, String via) {
+    // C system headers carry no Haskell splice: CPP hygiene only, so
+    // C comment/identifier words never reach the banned table.
+    // See Note [PureTH system C header CPP hygiene (w274)].
+    if (isSystemCppHeaderLabel(moduleName)) {
+      return cppHygieneRefusal(moduleName, source, predefined, via);
+    }
     if (!hasSpliceMarkers(source)) {
       return Optional.empty();
     }
@@ -4686,6 +4833,28 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
         parent == null
             ? predefined.copy()
             : threadHeaderDefines(predefined, parent, text, includeDirs);
+    // C system headers (the MachDeps.h -> ghcautoconf.h sibling shape):
+    // CPP hygiene only, in either scan mode -- the banned table never
+    // runs over C comments, identifiers, or #define lines. See Note
+    // [PureTH system C header CPP hygiene (w274)].
+    if (isSystemCppHeader(label, file)) {
+      return cppHygieneRefusal(label, text, threaded, via);
+    }
+    // CPP hygiene of transitively included C headers, in include
+    // order under the environment threaded from the predefined
+    // defines: a live #error in an included header stops the oracle
+    // too. Missing/cyclic edges already refused above.
+    if (parent != null) {
+      Optional<String> headerError = firstHeaderCppError(predefined.copy(), parent, text,
+          includeDirs, new LinkedHashSet<>(), 0, new int[] {MAX_THREADED_HEADERS});
+      if (headerError.isPresent()) {
+        return Optional.of(new HookRefusal("beforeFrontend",
+            "pureth: module " + label + " refused [CatCppError] error -- "
+                + "live CPP stops the build (" + headerError.get() + ");"
+                + " select a supported configuration or remove the directive instead"
+                + via + " (no iserv)"));
+      }
+    }
     if (!rawScan) {
       return evaluateSourceWithEnv(label, text, threaded, via);
     }
