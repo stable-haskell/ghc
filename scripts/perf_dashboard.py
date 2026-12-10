@@ -3644,6 +3644,257 @@ def matched_head_to_head(
     return result
 
 
+# Canonical dashboard variants (Phase-2 parity): the JVM pair plus every
+# provenance-gated non-JVM backend. ``validate_dashboard_consistency``
+# refuses a history in which a required variant never appears.
+CANONICAL_DASHBOARD_VARIANTS: tuple[str, ...] = (
+    "temurin",
+    "graalvm",
+    "clr_net10",
+    "clr_r2r",
+    "clr_nativeaot",
+    "llvm_phaseb",
+    "wasmgc_wasmtime47",
+)
+
+_NOFIB_SUMMARY_SLOTS: tuple[str, ...] = (
+    "nofib_summary",
+    "graal_nofib_summary",
+    "nofib_norm_summary",
+    "nofib_slow_summary",
+    "graal_nofib_norm_summary",
+    "graal_nofib_slow_summary",
+    "clr_nofib_summary",
+    "llvm_phaseb_nofib_summary",
+    "wasmgc_nofib_summary",
+)
+
+# Value keys whose text must never mark live panel data as stubbed,
+# probed, or hand-emitted (INV-TEST-004). The quarantined
+# ``synthetic_kernel_archive`` subtree is exempt: it is preserved
+# history, never a live claim.
+_STUB_PROBE_MARKER_KEYS = frozenset(
+    {"source", "origin", "provenance_mode", "method", "kind", "via",
+     "generator"})
+_STUB_PROBE_TOKENS = (
+    "stub", "probe", "synthetic", "hand-emitted", "hand_emitted",
+    "placeholder", "fabricated",
+)
+
+
+def _panel_positive(value: object) -> float | None:
+    """Finite positive float for *value*, else None (bools excluded)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) and value > 0 else None
+
+
+def _check_panel_geomean(
+    recorded: object, calc: float | None, label: str, rel_tol: float
+) -> None:
+    """Refuse when a recorded panel geomean disagrees with its cells."""
+    rec = _panel_positive(recorded)
+    if recorded is not None and rec is None:
+        raise ValueError(
+            f"perf_dashboard: {label}: recorded geomean {recorded!r} "
+            "is not a finite positive number (stubbed probe number)")
+    if rec is None and calc is None:
+        return
+    if rec is None or calc is None:
+        raise ValueError(
+            f"perf_dashboard: {label}: panel inconsistency: recorded "
+            f"geomean={rec!r} but recomputed from cells={calc!r} "
+            "(missing cells or fabricated aggregate)")
+    if abs(rec - calc) > rel_tol * calc:
+        raise ValueError(
+            f"perf_dashboard: {label}: cross-panel geomean mismatch: "
+            f"recorded {rec!r} != recomputed {calc!r} "
+            f"(rel_tol={rel_tol})")
+
+
+def _scan_stub_probe_markers(node: object, label: str) -> None:
+    """Refuse live data carrying stub/probe/synthetic markers."""
+    stack: list[tuple[object, str]] = [(node, label)]
+    while stack:
+        cur, path = stack.pop()
+        if isinstance(cur, dict):
+            for key, val in cur.items():
+                if key == "synthetic_kernel_archive":
+                    continue
+                if isinstance(key, str) and key.lower() in (
+                        "stub", "stubbed", "is_stub", "synthetic"):
+                    if val:
+                        raise ValueError(
+                            f"perf_dashboard: {path}: stubbed/synthetic "
+                            f"marker {key!r}={val!r} in live panel data")
+                if (isinstance(key, str)
+                        and key.lower() in _STUB_PROBE_MARKER_KEYS
+                        and isinstance(val, str)):
+                    low = val.lower()
+                    for token in _STUB_PROBE_TOKENS:
+                        if token in low:
+                            raise ValueError(
+                                f"perf_dashboard: {path}.{key}: stubbed "
+                                f"probe number refused: {val!r} "
+                                f"contains {token!r}")
+                stack.append((val, f"{path}.{key}"))
+        elif isinstance(cur, list):
+            stack.extend((v, path) for v in cur)
+
+
+def _backend_panel_ratios(
+    cells: dict, backend: str, kind: str
+) -> list[float]:
+    """Positive per-cell ratios for *backend*/*kind* (``warm``/``cold``)."""
+    if backend == "temurin":
+        ratio_key = f"{kind}_ratio"
+    else:
+        ratio_key = _backend_cell_keys(backend)[f"{kind}_ratio"]
+    out: list[float] = []
+    for entry in cells.values():
+        if isinstance(entry, dict):
+            val = _panel_positive(entry.get(ratio_key))
+            if val is not None:
+                out.append(val)
+    return out
+
+
+def validate_dashboard_consistency(
+    history: dict,
+    *,
+    required_variants: tuple[str, ...] = ("temurin", "graalvm"),
+    tier_map: dict[str, str] | None = None,
+    rel_tol: float = 1e-6,
+) -> dict:
+    """Fail closed unless every dashboard panel agrees with its cells.
+
+    Cross-panel check (Phase-2 parity): for each snapshot the recorded
+    suite warm/cold geomeans, per-backend ``<backend>_warm/_cold``
+    geomeans, every NoFib slot's overall/category/inner geomeans, the
+    ``log10`` companions, and (with *tier_map*) tier geomeans must all
+    recompute from the underlying per-cell ratios within *rel_tol*.
+    A recorded geomean with no supporting cells (or vice versa) is a
+    fabricated/stubbed probe number and is refused, as is any live
+    cell carrying a stub/probe/synthetic marker. Finally every
+    *required_variants* entry must appear on at least one snapshot.
+    Returns ``{"snapshots_checked", "panels_checked",
+    "variants_present"}``.
+    """
+    if not isinstance(history, dict) or not isinstance(
+            history.get("snapshots"), list):
+        raise ValueError(
+            "perf_dashboard: history must be an object with a "
+            "'snapshots' list")
+    unknown = [v for v in required_variants
+               if v not in CANONICAL_DASHBOARD_VARIANTS]
+    if unknown:
+        raise ValueError(
+            f"perf_dashboard: unknown canonical variant(s) {unknown!r} "
+            f"(expected subset of {CANONICAL_DASHBOARD_VARIANTS!r})")
+    panels = 0
+    present: set[str] = set()
+    snapshots = history["snapshots"]
+    for snap in snapshots:
+        if not isinstance(snap, dict):
+            raise ValueError("perf_dashboard: snapshot must be an object")
+        sid = str(snap.get("id", "<unknown>"))
+        _scan_stub_probe_markers(snap, sid)
+        cells = snap.get("cells") or {}
+        if not isinstance(cells, dict):
+            raise ValueError(f"perf_dashboard: {sid}: cells not an object")
+        suite = snap.get("suite_summary") or {}
+        if not isinstance(suite, dict):
+            raise ValueError(f"perf_dashboard: {sid}: bad suite_summary")
+        for kind, rec_key, log_key in (
+                ("warm", "geomean_warm_ratio", "log10_geomean_warm_ratio"),
+                ("cold", "geomean_cold_ratio", "log10_geomean_cold_ratio")):
+            calc = safe_geomean(_backend_panel_ratios(cells, "temurin", kind))
+            _check_panel_geomean(suite.get(rec_key), calc,
+                                 f"{sid} suite {kind}", rel_tol)
+            panels += 1
+            rec = _panel_positive(suite.get(rec_key))
+            if rec is not None and kind == "warm":
+                present.add("temurin")
+            if rec is not None and suite.get(log_key) is not None:
+                want = math.log10(rec)
+                got = suite.get(log_key)
+                if (not isinstance(got, (int, float))
+                        or isinstance(got, bool)
+                        or not math.isfinite(got)
+                        or abs(float(got) - want) > 1e-6 + rel_tol * abs(want)):
+                    raise ValueError(
+                        f"perf_dashboard: {sid} suite {kind}: log10 "
+                        f"panel {got!r} != log10(geomean) {want!r}")
+        if tier_map is not None and isinstance(
+                snap.get("tier_geomeans"), dict):
+            for kind in ("warm", "cold"):
+                recorded_tiers = snap["tier_geomeans"].get(kind) or {}
+                calc_tiers = tier_geomeans(cells, tier_map, f"{kind}_ratio")
+                for tier in sorted(set(recorded_tiers) | set(calc_tiers)):
+                    _check_panel_geomean(
+                        recorded_tiers.get(tier), calc_tiers.get(tier),
+                        f"{sid} tier {kind}/{tier}", rel_tol)
+                    panels += 1
+        for backend in CANONICAL_DASHBOARD_VARIANTS:
+            for kind in ("warm", "cold"):
+                slot = f"{backend}_{kind}"
+                summary = snap.get(slot)
+                ratios = _backend_panel_ratios(cells, backend, kind)
+                if ratios:
+                    present.add(backend)
+                if not isinstance(summary, dict):
+                    continue
+                _check_panel_geomean(
+                    summary.get("geomean_ratio"), safe_geomean(ratios),
+                    f"{sid} {slot}", rel_tol)
+                panels += 1
+        for slot in _NOFIB_SUMMARY_SLOTS:
+            summary = snap.get(slot)
+            if not isinstance(summary, dict):
+                continue
+            benchmarks = summary.get("benchmarks") or {}
+            if not isinstance(benchmarks, dict):
+                raise ValueError(f"perf_dashboard: {sid} {slot}: bad "
+                                 "benchmarks")
+            ratios, inner, cats = [], [], {}
+            for rec_b in benchmarks.values():
+                if not isinstance(rec_b, dict):
+                    continue
+                val = _panel_positive(rec_b.get("ratio"))
+                if val is None:
+                    continue
+                ratios.append(val)
+                cats.setdefault(str(rec_b.get("category", "unknown")),
+                                []).append(val)
+                ival = _panel_positive(rec_b.get("inner_ratio_jvm_native"))
+                if ival is not None:
+                    inner.append(ival)
+            _check_panel_geomean(summary.get("geomean_ratio"),
+                                 safe_geomean(ratios),
+                                 f"{sid} {slot}", rel_tol)
+            _check_panel_geomean(summary.get("inner_geomean_ratio"),
+                                 safe_geomean(inner),
+                                 f"{sid} {slot} inner", rel_tol)
+            recorded_cats = summary.get("category_geomeans") or {}
+            for cat in sorted(set(recorded_cats) | set(cats)):
+                _check_panel_geomean(
+                    recorded_cats.get(cat), safe_geomean(cats.get(cat, [])),
+                    f"{sid} {slot} category {cat}", rel_tol)
+                panels += 1
+            panels += 2
+            if ratios:
+                present.add("graalvm" if slot.startswith("graal")
+                            else "temurin")
+    missing = [v for v in required_variants if v not in present]
+    if missing:
+        raise ValueError(
+            f"perf_dashboard: missing canonical variant(s) {missing!r}: "
+            f"no snapshot carries live {required_variants!r} cells "
+            f"(present: {sorted(present)!r})")
+    return {"snapshots_checked": len(snapshots), "panels_checked": panels,
+            "variants_present": sorted(present)}
+
+
 def attach_clr_nofib(
     snapshot: dict,
     nofib_data: dict,
