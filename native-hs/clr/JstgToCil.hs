@@ -2191,11 +2191,24 @@ lowerConValue fun args = do
   env <- askEnv
   let key = conKey fun
   case Map.lookup key (leCons env) of
-    Nothing -> throwL ("unbound variable: " ++ identKey fun)
+    Nothing
+      | Just n <- wiredTupleArity fun, n == length args -> do
+          lowered <- mapM lowerArg args
+          case lowerConShape key (ConTuple 1 n) lowered of
+            Left err -> throwL err
+            Right val -> return val
+      | otherwise -> throwL ("unbound variable: " ++ identKey fun)
     Just shape@(ConFields _ reps)
       | null args && not (null reps) ->
           throwL ("unsupported higher-order constructor: " ++ key)
       | length args == length reps -> do
+          lowered <- mapM lowerArg args
+          case lowerConShape key shape lowered of
+            Left err -> throwL err
+            Right val -> return val
+      | otherwise -> throwL ("constructor field count mismatch: " ++ key)
+    Just shape@(ConTuple _ n)
+      | length args == n -> do
           lowered <- mapM lowerArg args
           case lowerConShape key shape lowered of
             Left err -> throwL err
@@ -4592,9 +4605,18 @@ lowerExpr expr = case expr of
       Just shape -> case lowerConShape (conKey con) shape lowered of
         Left err -> throwL err
         Right val -> return val
-      Nothing -> case conObj (leTmc env && leTail env) lowered of
-        Left err -> throwL err
-        Right val -> return val
+      -- See Note [Wired Solo Multi-Case]: a wired unboxed tuple
+      -- absent from the constructor table still rides the tuple
+      -- carrier (never the legacy 'ConR2' pair), so its
+      -- multi-return lanes project positionally.
+      Nothing
+        | Just n <- wiredTupleArity con, n == length lowered ->
+            case lowerConShape (conKey con) (ConTuple 1 n) lowered of
+              Left err -> throwL err
+              Right val -> return val
+        | otherwise -> case conObj (leTmc env && leTail env) lowered of
+            Left err -> throwL err
+            Right val -> return val
   Ast.AstOp op args reps tycon -> case op of
     Ast.PrimOp name
       | name == "tagToEnum#" -> lowerTagToEnum tycon (stripVoidArgs args)
@@ -4613,7 +4635,8 @@ lowerExpr expr = case expr of
       -- (see Note [MutVar Compare-Exchange]).
       | name == "casMutVar#" ->
           lowerCasMutVar (stripVoidArgs args)
-      | name == "dataToTagSmall#" || name == "dataToTagLarge#" ->
+      | name == "dataToTagSmall#" || name == "dataToTagLarge#"
+        || name == "dataToTag#" ->
           lowerDataToTag name (stripVoidArgs args)
       | name == "quotRemInt#" || name == "quotRemWord#"
         || name == "quotRemInt32#" || name == "quotRemInt16#"
@@ -4652,6 +4675,7 @@ lowerExpr expr = case expr of
         || name == "sameMutableByteArray#" || name == "sameByteArray#"
         || name == "eqStablePtr#" ->
           lowerPtrEq name (stripNullArgs args)
+      | name == "seq#" -> lowerSeqOp (stripVoidArgs args)
       | name == "touch#" || name == "keepAlive#" ->
           lowerTouchOp name (stripVoidArgs args)
       | name == "noDuplicate#" -> lowerIdentityOp name (stripVoidArgs args)
@@ -7976,6 +8000,17 @@ lowerParOp args = case args of
     return (ty, scode ++ popSpark ++ vcode)
   _ -> throwL "primop arity mismatch: par#"
 
+-- | Lower @seq#@: run the first argument for its effects (popping
+-- its value unless it leaves none), then return the second.
+lowerSeqOp :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerSeqOp args = case args of
+  [first, second] -> do
+    (fty, fcode) <- lowerArg first
+    let popFirst = if fty == TVoid then [] else [IPop]
+    (sty, scode) <- lowerArg second
+    return (sty, fcode ++ popFirst ++ scode)
+  _ -> throwL "primop arity mismatch: seq#"
+
 -- | Lower reference-identity primops over objects: @ceq@ plus widening.
 lowerPtrEq :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerPtrEq name args = case args of
@@ -8897,15 +8932,18 @@ lowerTagToEnum tycon args = case args of
       shape <- case Map.lookup key (leCons env) of
         Nothing -> throwL ("unknown constructor: " ++ key)
         Just s -> return s
+      let nullaryConData =
+            [ ILdcI4 (fromInteger tag)
+            , ILdcI8 0, ILdcI8 0, ILdcI8 0, ILdcR8 0
+            , ILdNull, ILdNull, ILdNull, ILdNull
+            , ILdNull, ILdNull, ILdNull, ILdNull
+            , ILdcI4 0, INewArr TObject
+            , INewObj conDataCtor ]
       code <- case shape of
         ConFields tag2 []
-          | tag2 == tag -> return
-              [ ILdcI4 (fromInteger tag)
-              , ILdcI8 0, ILdcI8 0, ILdcI8 0, ILdcR8 0
-              , ILdNull, ILdNull, ILdNull, ILdNull
-              , ILdNull, ILdNull, ILdNull, ILdNull
-              , ILdcI4 0, INewArr TObject
-              , INewObj conDataCtor ]
+          | tag2 == tag -> return nullaryConData
+        ConSum tag2 0
+          | tag2 == tag -> return nullaryConData
         _ -> throwL ("tagToEnum needs nullary constructors: " ++ key)
       lbl <- freshLabel "tag$arm"
       return (tag, lbl, code)
