@@ -71,6 +71,8 @@ module StgMultiTargetPipeline
   , epochBundleKey
   , storeFourBundle
   , loadFourBundle
+  , DagIfaceModulePlan (..)
+  , dagIfacePlanModules
   , verifyArtifactMagic
   , mergeMstgModules
   , normalizeAltOrder
@@ -96,8 +98,8 @@ import MstgAst
 import MstgCodec (freezeBinary, thawBinary)
 import MstgLint (LintError (..), lintModule)
 import PkgCasHash (sha256)
-import PkgCasWriter (CasDagPlan (..), CasFingerprint, casBundleKey, casFourTargets, casKeyHex, casTargetKey, loadCasBundle, storeCasBundle)
-import UnifiedMstgPhasePipe (CasDagModulePlan (..), casDagPlanModules)
+import PkgCasWriter (CasDagPlan (..), CasFingerprint, CasIfaceDagSpec (..), casBundleKey, casFourTargets, casKeyHex, casTargetKey, loadCasBundle, planCasDagIface, storeCasBundle)
+import UnifiedMstgPhasePipe (CasDagModulePlan (..), casDagPlanModules, casDagUnitId, moduleDepKeys, moduleKey)
 import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
 import LlvmBitcodeWriter (encodeModule)
 import MstgBridge (toJstgDoc)
@@ -1412,6 +1414,45 @@ compileModulesToTargetsDagCached fp cache0 opts mms
                       ((targetName t, key, False) : reports)
                   _ -> Left (targetName t ++ ": dag-cache produced no artifact")
       go (poTargets opts) cache0 [] []
+
+-- | One input module paired with its caller-supplied ModIface hash
+-- bytes and its ModIface-selective 'CasDagPlan' (see
+-- Note [ModIface-Selective DAG Keys] in 'PkgCasWriter').
+data DagIfaceModulePlan = DagIfaceModulePlan
+  { dimpModule :: MstgModule
+  , dimpIface :: BS.ByteString
+  , dimpPlan :: CasDagPlan
+  } deriving (Eq, Show)
+
+-- | Plan a batch under ModIface-selective DAG keys: sources are the
+-- canonical module freezes, dependencies are the in-batch
+-- 'moduleDepKeys' of each module, and interface bytes come from the
+-- caller (the driver supplies the real GHC @ModIface@ hash). A
+-- body-only upstream edit therefore keeps downstream keys (their
+-- @.pkg-cas@ entries hit), while an upstream signature edit misses
+-- every transitive dependent deterministically; an empty interface
+-- hash, duplicate module, or unknown dependency fails closed.
+dagIfacePlanModules :: (MstgModule -> BS.ByteString) -> CasFingerprint -> String -> [MstgModule] -> Either String [DagIfaceModulePlan]
+dagIfacePlanModules ifaceOf fp target mms = do
+  plans <- planCasDagIface fp target [specOf mm | mm <- mms]
+  let byUnit = Map.fromList [(cdpUnitId p, p) | p <- plans]
+  mapM
+    ( \mm -> case Map.lookup (casDagUnitId mm) byUnit of
+        Just p -> Right (DagIfaceModulePlan mm (ifaceOf mm) p)
+        Nothing -> Left ("cas-iface-dag: no plan for module " ++ casDagUnitId mm))
+    mms
+  where
+    inBatch = Set.fromList (map moduleKey mms)
+    specOf mm = CasIfaceDagSpec
+      { cidsUnitId = casDagUnitId mm
+      , cidsSource = freezeBinary mm
+      , cidsIface = ifaceOf mm
+      , cidsDeps =
+          [ u ++ "/" ++ n
+          | (u, n) <- Set.toList (moduleDepKeys mm)
+          , (u, n) `Set.member` inBatch
+          ]
+      }
 
 -- | Canonical @.bmstg@ freeze of the merged\/pruned module for a
 -- @ghc --dump-mstg-stdout@ pipe stage: merge+normalize+unbox+prune,

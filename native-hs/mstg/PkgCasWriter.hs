@@ -31,6 +31,8 @@ module PkgCasWriter
   , casBundleKey
   , storeCasBundle
   , loadCasBundle
+  , CasIfaceDagSpec (..)
+  , planCasDagIface
   ) where
 
 import Control.Exception (IOException, try)
@@ -1445,6 +1447,51 @@ planCasDag fp target specs
                 keyOf' = foldl (\m p -> Map.insert (cdpUnitId p) (cdpKey p) m) keyOf plansHere
              in go rest keyOf' (acc ++ plansHere)
        in go order Map.empty []
+
+-- | One module in a ModIface-selective DAG batch: stable unit id, exact
+-- source bytes, canonical interface-hash bytes (e.g. the real GHC
+-- @ModIface@ @mi_mod_hash@ digest), and in-batch dependency unit ids.
+data CasIfaceDagSpec = CasIfaceDagSpec
+  { cidsUnitId :: String
+  , cidsSource :: B.ByteString
+  , cidsIface :: B.ByteString
+  , cidsDeps :: [String]
+  } deriving (Eq, Show)
+
+-- Note [ModIface-Selective DAG Keys]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'planCasDag' keys a dependent over its dependencies' effective
+-- (whole-module) keys, so a body-only upstream edit -- which cannot
+-- change any dependent's compiled code, only the upstream module's
+-- own -- misses every dependent. 'planCasDagIface' separates the two
+-- hashes: a module's own key binds its exact source plus its own
+-- interface key and its direct dependencies' interface keys (each
+-- interface key already embeds its transitive interface closure via
+-- 'planCasDag' over interface bytes), so a body-only upstream edit
+-- misses only the edited module while unchanged downstream modules
+-- still hit their @.pkg-cas@ entries, and an upstream signature edit
+-- deterministically misses the edited module and every transitive
+-- dependent while unrelated modules still hit. An empty interface is
+-- refused fail-closed: without a ModIface hash there is no sound
+-- selective key. Cyclic SCCs condense exactly as in 'planCasDag'.
+planCasDagIface :: CasFingerprint -> String -> [CasIfaceDagSpec] -> Either String [CasDagPlan]
+planCasDagIface fp target specs = do
+  mapM_ checkSpec specs
+  ifacePlans <- planCasDag fp target [CasDagSpec (cidsUnitId s) (cidsIface s) (cidsDeps s) | s <- specs]
+  let byUnit = Map.fromList [(cdpUnitId p, p) | p <- ifacePlans]
+      tfp = targetCasFingerprint fp target
+  mapM (planOf byUnit tfp) specs
+  where
+    checkSpec s
+      | null (cidsUnitId s) = Left "cas-iface-dag: empty unit id"
+      | B.null (cidsIface s) = Left ("cas-iface-dag: empty ModIface hash for " ++ cidsUnitId s)
+      | otherwise = Right ()
+    planOf byUnit tfp s = case Map.lookup (cidsUnitId s) byUnit of
+      Nothing -> Left ("cas-iface-dag: no interface plan for " ++ cidsUnitId s)
+      Just ip ->
+        let deps = cdpKey ip : cdpDepKeys ip
+            k = casSourceKey tfp (cidsUnitId s) (cidsSource s) deps
+         in Right (CasDagPlan (cidsUnitId s) k (casKeyHex k) deps (cdpDepth ip))
 
 -- | The four entry paths under a CAS directory for one key.
 casEntryPaths :: FilePath -> B.ByteString -> (FilePath, FilePath, FilePath, FilePath)
