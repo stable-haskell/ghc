@@ -59,7 +59,7 @@ REAL_PKGS = exe:ghcd exe:ghc lib:ghc-jvm-umbrella lib:pkg-cas lib:cas-ghc-lib
 
 .DEFAULT_GOAL := all
 
-.PHONY: all stage1 stage2 self-check clean check-tools prepare-src multi-module-check
+.PHONY: all stage1 stage2 self-check clean check-tools prepare-src multi-module-check stage12-pkg-check
 
 all: stage1 stage2 ## Build both stages (default).
 
@@ -100,10 +100,12 @@ stage1: check-tools prepare-src ## Stage 1: build the real packages with the pin
 	@printf '' | "$(STAGE1_GHC_BIN)" --from-mstg - --to-target=jvm 2>/dev/null && { echo "goal0037: empty pipe stage accepted" >&2; exit 1; } || true
 
 stage2: stage1 ## Stage 2: clean-rebuild the real packages (fresh builddir).
+	@rm -rf "$(STAGE2_DIR)"
 	@"$(CABAL)" build $(CABAL_FLAGS_2) $(REAL_PKGS)
 	@mkdir -p "$(dir $(STAGE2_BIN))"
 	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_2) exe:ghcd 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE2_BIN)"
 	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_2) exe:ghc 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE2_GHC_BIN)"
+	@test -x "$(STAGE2_BIN)" -a -x "$(STAGE2_GHC_BIN)" || { echo "goal0037: stage2 binaries missing/not executable" >&2; exit 1; }
 	@"$(STAGE2_BIN)" --self-check
 	@"$(STAGE2_BIN)" --version
 	@"$(STAGE2_GHC_BIN)" --version
@@ -121,6 +123,24 @@ multi-module-check: stage1 ## Compile multi-module .hs -> JVM jar with exe:ghc a
 	@test -s "$(BUILD)/multi-module/app.jar" || { echo "goal0037: multi-module jar missing/empty" >&2; exit 1; }
 	@java -jar "$(BUILD)/multi-module/app.jar" > "$(BUILD)/multi-module/run.out" 2>/dev/null || { echo "goal0037: multi-module jar failed to run" >&2; exit 1; }
 	@grep -qx 42 "$(BUILD)/multi-module/run.out" || { echo "goal0037: multi-module jar output != 42: $$(cat "$(BUILD)/multi-module/run.out")" >&2; exit 1; }
+
+stage12-pkg-check: stage2 ## Stage1->stage2 self-host: both exe:ghc compile a real 3-module package; jars byte-identical, run 42.
+	@command -v java >/dev/null 2>&1 || { echo "goal0037: no java found for stage12-pkg-check" >&2; exit 1; }
+	@mkdir -p "$(BUILD)/multi-module-pkg/Sub"
+	@printf 'module Lib where\nanswerBase :: Int\nanswerBase = 40\n' > "$(BUILD)/multi-module-pkg/Lib.hs"
+	@printf 'module Sub.Deep where\ndeepVal :: Int\ndeepVal = 2\n' > "$(BUILD)/multi-module-pkg/Sub/Deep.hs"
+	@printf 'module Main where\nimport Lib\nimport Sub.Deep\nentry = Lib.answerBase + Sub.Deep.deepVal\n' > "$(BUILD)/multi-module-pkg/Main.hs"
+	@cd "$(BUILD)/multi-module-pkg" && "$(STAGE2_GHC_BIN)" --make --target=jvm -o app2.jar Main.hs
+	@cd "$(BUILD)/multi-module-pkg" && "$(STAGE1_GHC_BIN)" --target=jvm -o app1.jar Main.hs Lib.hs Sub/Deep.hs
+	@cmp "$(BUILD)/multi-module-pkg/app1.jar" "$(BUILD)/multi-module-pkg/app2.jar" || { echo "goal0037: stage1/stage2 multi-module jars differ" >&2; exit 1; }
+	@java -jar "$(BUILD)/multi-module-pkg/app2.jar" > "$(BUILD)/multi-module-pkg/run.out" 2>/dev/null || { echo "goal0037: stage12-pkg jar failed to run" >&2; exit 1; }
+	@grep -qx 42 "$(BUILD)/multi-module-pkg/run.out" || { echo "goal0037: stage12-pkg jar output != 42: $$(cat "$(BUILD)/multi-module-pkg/run.out")" >&2; exit 1; }
+	@printf 'module NoImp where\nimport NoSuchModuleXYZ\nentry = 1\n' > "$(BUILD)/multi-module-pkg/NoImp.hs"
+	@rm -f "$(BUILD)/multi-module-pkg/bogus.jar"
+	@cd "$(BUILD)/multi-module-pkg" && "$(STAGE2_GHC_BIN)" --target=bogus -o bogus.jar Main.hs 2>/dev/null && { echo "goal0037: bogus target accepted" >&2; exit 1; } || true
+	@test ! -e "$(BUILD)/multi-module-pkg/bogus.jar" || { echo "goal0037: bogus target left artifact" >&2; exit 1; }
+	@cd "$(BUILD)/multi-module-pkg" && "$(STAGE2_GHC_BIN)" --target=jvm -o bogus.jar NoImp.hs 2>/dev/null && { echo "goal0037: missing import accepted" >&2; exit 1; } || true
+	@test ! -e "$(BUILD)/multi-module-pkg/bogus.jar" || { echo "goal0037: missing import left artifact" >&2; exit 1; }
 
 self-check: stage2 ## Run the stage-2 resident acceptance probes.
 	@"$(STAGE2_BIN)" --health

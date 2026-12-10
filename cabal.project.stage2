@@ -23,3 +23,12 @@ write-ghc-environment-files: never
 
 package ghcd
   ghc-options: -O1
+
+package ghc-jvm-umbrella
+  ghc-options: -O1
+
+package pkg-cas
+  ghc-options: -O1
+
+package cas-ghc-lib
+  ghc-options: -O1
