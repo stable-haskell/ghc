@@ -961,8 +961,9 @@ workspaceDiagnosticsFor ws mFile = case mFile of
 -- Note [Slice 9 transitive ABI invalidation]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'workspaceAbi' fingerprints one file's declarations through
--- 'IncrementalChecker.abiFingerprint' (names plus signatures only, so
--- body-only and comment-only edits are fingerprint-equal).
+-- 'IncrementalChecker.abiFingerprintDecls' (full HSig payload per
+-- declaration, so body-only and comment-only edits are
+-- fingerprint-equal while kind/fixity/header changes cascade).
 -- 'workspacePlanEdit' compares the edited file's pre- and post-edit
 -- fingerprints: equal fingerprints stay cutoff-pruned (only the edited
 -- file), differing fingerprints cascade through every transitive
@@ -985,9 +986,7 @@ workspaceDiagnosticsFor ws mFile = case mFile of
 workspaceAbi :: Workspace -> FileId -> Maybe HSig
 workspaceAbi ws f = case Map.lookup f (wsFiles ws) of
   Nothing -> Nothing
-  Just srv -> Just (abiFingerprint (map ifaceOf (Map.elems (wDecls (srvWorld srv)))))
-  where
-    ifaceOf d = (declName d, declSig d, True)
+  Just srv -> Just (abiFingerprintDecls (Map.elems (wDecls (srvWorld srv))))
 
 -- | ABI-gated invalidation plan for replacing one file's declarations:
 -- @(dirtyFiles, abiChanged)@. A fingerprint-equal replacement
@@ -999,12 +998,10 @@ workspacePlanEdit :: Workspace -> FileId -> [Decl] -> ([FileId], Bool)
 workspacePlanEdit ws f newDecls = case Map.lookup f (wsFiles ws) of
   Nothing -> ([], False)
   Just srv ->
-    let oldAbi = abiFingerprint (map ifaceOf (Map.elems (wDecls (srvWorld srv))))
-        newAbi = abiFingerprint (map ifaceOf newDecls)
+    let oldAbi = abiFingerprintDecls (Map.elems (wDecls (srvWorld srv)))
+        newAbi = abiFingerprintDecls newDecls
         changed = oldAbi /= newAbi
     in (workspaceDirtyFiles ws f changed, changed)
-  where
-    ifaceOf d = (declName d, declSig d, True)
 
 -- | Apply a declaration replacement to one file and rebuild its shards:
 -- @(dirtyFiles, workspace)@. The dirty set is the ABI-gated plan
@@ -3556,11 +3553,8 @@ abiOf ws deltas f = case Map.lookup f (wsFiles ws) of
     case [(s, ds) | WatchedUpsert f2 s ds _cs <- deltas, f2 == f] of
       [] -> True
       ((s, ds) : _rest) ->
-        let oldAbi = abiFingerprint
-              [(declName d, declSig d, True)
-              | d <- Map.elems (wDecls (srvWorld srv))]
-            newAbi = abiFingerprint
-              [(declName d, declSig d, True) | d <- ds]
+        let oldAbi = abiFingerprintDecls (Map.elems (wDecls (srvWorld srv)))
+            newAbi = abiFingerprintDecls ds
         in oldAbi /= newAbi || moduleHeadOf s /= Just (docName (srvDoc srv))
 
 -- | Post-delta module directory: every surviving file's post-delta

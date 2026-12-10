@@ -69,6 +69,7 @@ module GhcdDapEngine
     -- * Requests / responses
   , DapRequest (..)
   , DapResponse (..)
+  , stepSafePoint
   , BpCond (..)
   , dispatch
   , maxScopedFrame
@@ -610,6 +611,54 @@ updateThread s tid f = setThreads s ((tid, f) : filter ((/= tid) . fst) (sessThr
 -- See Note [Slice 22 no-op steps and scope reference range].
 maxScopedFrame :: Int
 maxScopedFrame = 500
+
+-- Note [DAP step safe-points]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A line step ('ReqNext', 'ReqStepIn', 'ReqStepOut') is only defined
+-- at a safe point: the thread is not blocked, the innermost frame is
+-- an 'ActiveFrame' (a 'CatchFrame' handler or a 'ThunkUpdateFrame'
+-- force has no source-line cursor to advance), and its line cursor
+-- lies inside @[frameLine, frameEndLine]@. Outside a safe point the
+-- step refuses fail-closed with the session (journal included)
+-- untouched, mirroring the @paused thread N@ refusal. An empty
+-- stack stays a no-op (@stepped:false@, See Note [Slice 22 no-op
+-- steps and scope reference range]), and 'ReqStepDemand' -- whose
+-- target is precisely a 'ThunkUpdateFrame' force -- is gated only
+-- on the blocked check.
+--
+-- See Note [DAP step safe-points] at 'stepSafePoint'.
+
+-- | Safe-point refusal for one line step, or 'Nothing' at a safe
+-- point. See Note [DAP step safe-points].
+stepSafePoint :: ThreadId -> ModelFiber -> Maybe String
+stepSafePoint tid f = case fiberBlockedOn f of
+  Just b -> Just ("blocked thread " ++ show tid ++ ": " ++ b)
+  Nothing -> case fiberFrames f of
+    [] -> Nothing
+    (fr : _rest)
+      | frameKind fr /= ActiveFrame ->
+          Just ("not at safe point: " ++ show (frameKind fr)
+                ++ " frame " ++ frameName fr)
+      | frameLine fr < 1 || frameLine fr > frameEndLine fr ->
+          Just ("not at safe point: bad line " ++ show (frameLine fr))
+      | otherwise -> Nothing
+
+-- | Blocked-thread refusal shared by 'ReqStepDemand'.
+-- See Note [DAP step safe-points].
+blockedRefusal :: ThreadId -> ModelFiber -> Maybe String
+blockedRefusal tid f = case fiberBlockedOn f of
+  Just b -> Just ("blocked thread " ++ show tid ++ ": " ++ b)
+  Nothing -> Nothing
+
+-- | 'ReqStepDemand' core: jump to the next thunk-force frame,
+-- journalled. See Note [DAP step safe-points].
+demandStep :: Session -> ThreadId -> ModelFiber -> (Session, DapResponse)
+demandStep s tid f = case stepDemandFrames f of
+  Nothing -> (s, RespOk (JObj [("atEnd", jbool True)]))
+  Just (f', desc) ->
+    let s' = pushJournal s
+    in ( updateThread s' tid f'
+       , RespOk (JObj [("atEnd", jbool False), ("demand", jstr desc)]) )
 
 -- | Commit one line-step result: journal and update only on a real
 -- move. See Note [Slice 22 no-op steps and scope reference range].
@@ -1756,30 +1805,33 @@ dispatch s (ReqStepIn tid)
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
-      Just f -> stepOutcome s tid (stepIn f)
+      Just f -> case stepSafePoint tid f of
+        Just msg -> (s, RespError msg)
+        Nothing -> stepOutcome s tid (stepIn f)
 
 dispatch s (ReqNext tid)
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
-      Just f -> stepOutcome s tid (stepNext f)
+      Just f -> case stepSafePoint tid f of
+        Just msg -> (s, RespError msg)
+        Nothing -> stepOutcome s tid (stepNext f)
 
 dispatch s (ReqStepOut tid)
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
-      Just f -> stepOutcome s tid (stepOut f)
+      Just f -> case stepSafePoint tid f of
+        Just msg -> (s, RespError msg)
+        Nothing -> stepOutcome s tid (stepOut f)
 
 dispatch s (ReqStepDemand tid)
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
-      Just f -> case stepDemandFrames f of
-        Nothing -> (s, RespOk (JObj [("atEnd", jbool True)]))
-        Just (f', desc) ->
-          let s' = pushJournal s
-          in ( updateThread s' tid f'
-             , RespOk (JObj [("atEnd", jbool False), ("demand", jstr desc)]) )
+      Just f -> case blockedRefusal tid f of
+        Just msg -> (s, RespError msg)
+        Nothing -> demandStep s tid f
 
 dispatch s ReqStepBack = case sessJournal s of
   [] -> (s, RespError "empty journal: nothing to step back to")

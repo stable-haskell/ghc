@@ -84,6 +84,7 @@ module IncrementalChecker
   , multiDirtyModules
     -- * Slice 9 interface-ABI invalidation
   , abiFingerprint
+  , abiFingerprintDecls
   , contentFingerprint
   , planAbiInvalidation
     -- * INV-COMP-008 epoch fingerprints (w183 unified ghcd)
@@ -862,6 +863,29 @@ abiFingerprint decls = HSig (sha256String payload)
     rows = sort [(n, fromMaybe "" s, e) | (n, s, e) <- decls]
     renderRow (n, s, e) = n ++ "\0" ++ s ++ "\0" ++ show e ++ "\0"
     payload = "ABI\0" ++ concatMap renderRow rows
+
+-- | Declaration-level interface fingerprint: the full 'HSig' payload
+-- per declaration (signature text, signature status, kind\/forall
+-- elaboration, fixity, header and instance flags) under a distinct
+-- @"ABI2"@ domain tag. Bodies never enter the payload, so body-only
+-- and comment-only edits stay fingerprint-equal and cutoff-pruned,
+-- while a kind-elaboration, fixity, header or instance change --
+-- each of which changes 'HSig' -- cascades to transitive importers
+-- instead of silently serving stale downstream interfaces. Total.
+-- See Note [Slice 9 transitive ABI invalidation].
+abiFingerprintDecls :: [Decl] -> HSig
+abiFingerprintDecls decls = HSig (sha256String payload)
+  where
+    renderRow d = concat
+      [ declName d, "\0", fromMaybe "" (declSig d), "\0"
+      , show (declSigStatus d), "\0", show (declKindElab d), "\0"
+      , fixT, "\0", show (declIsHeader d), "\0", show (declIsInstance d), "\0" ]
+      where
+        fixT = case declFixity d of
+          Nothing -> ""
+          Just (p, a) -> show p ++ show a
+    rows = sort (map renderRow decls)
+    payload = "ABI2\0" ++ concat rows
 
 -- | Full-content fingerprint: SHA-256 over the exact source text under a
 -- distinct @"CONTENT"@ domain tag, so a content hash can never collide
