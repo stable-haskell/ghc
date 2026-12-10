@@ -626,6 +626,23 @@ public final class SourceDriver {
       "-haddock-opts", "-l");
 
   /**
+   * Package value flags stock GHC 9.14 also accepts in joined
+   * ({@code Prefix}) spelling, verified against stock {@code ghc -c}:
+   * {@code -packagefoo} answers "cannot satisfy -package foo" exactly
+   * like the separate form. Joined tokens split into that pair so the
+   * frontend owns the diagnostic; {@code -unit}/{@code -unit-id}/
+   * {@code -this-component-id} are deliberately absent (stock refuses
+   * their joined forms as unrecognised).
+   */
+  private static final java.util.List<String> FRONTEND_PREFIX_PACKAGE_FLAGS =
+      java.util.List.of(
+          "-package-id", "-package-db", "-package-env", "-package-conf",
+          "-plugin-package-id", "-this-package-name", "-this-unit-id",
+          "-base-unit-id", "-plugin-package", "-package-name",
+          "-hide-package", "-ignore-package", "-distrust", "-package",
+          "-trust");
+
+  /**
    * Standalone single-dash shapes GHC accepts without a separate value
    * token (WO-STDERR-FRONTEND-GAP); they ride verbatim.
    * {@code -I}/{@code -i} are the GHC {@code Prefix}/{@code OptPrefix}
@@ -975,6 +992,7 @@ public final class SourceDriver {
 
   /** B3 Compiler Support Perf: shared spelling suffixes (no per-call literals). */
   private static final String HS_SUFFIX = ".hs";
+  private static final String LHS_SUFFIX = ".lhs";
   private static final String JAR_SUFFIX = ".jar";
 
   /**
@@ -988,6 +1006,9 @@ public final class SourceDriver {
   public static String stemJarName(String fileName) {
     if (fileName.endsWith(HS_SUFFIX)) {
       return fileName.substring(0, fileName.length() - HS_SUFFIX.length()) + JAR_SUFFIX;
+    }
+    if (fileName.endsWith(LHS_SUFFIX)) {
+      return fileName.substring(0, fileName.length() - LHS_SUFFIX.length()) + JAR_SUFFIX;
     }
     return fileName + JAR_SUFFIX;
   }
@@ -1460,6 +1481,25 @@ public final class SourceDriver {
             extraFrontendArgs.add(arg);
             break;
           }
+          // Joined Prefix package spellings (-packagefoo, -package-idfoo,
+          // -package-db<path>, -hide-packagefoo, ...): split into the
+          // separate flag/value pair stock GHC equates them with, before
+          // the -p gate below misreads them as bad profiling options
+          // (the profiling hook likewise only knows exact value flags).
+          // Longest flags are listed first above, so -package-idfoo
+          // splits at -package-id, never at -package.
+          String prefixFlag = null;
+          for (String flag : FRONTEND_PREFIX_PACKAGE_FLAGS) {
+            if (arg.startsWith(flag) && arg.length() > flag.length()) {
+              prefixFlag = flag;
+              break;
+            }
+          }
+          if (prefixFlag != null) {
+            extraFrontendArgs.add(prefixFlag);
+            extraFrontendArgs.add(arg.substring(prefixFlag.length()));
+            break;
+          }
           if ((arg.startsWith("-D") && arg.length() > 2)
               || (arg.startsWith("-U") && arg.length() > 2)
               || (arg.startsWith("-L") && arg.length() > 2)
@@ -1647,7 +1687,8 @@ public final class SourceDriver {
     }
     int entryIndex = -1;
     for (int k = 0; k < sourceArgs.size(); k++) {
-      if (sourceArgs.get(k).endsWith(".hs") && resolvedSources.get(k) != null) {
+      if ((sourceArgs.get(k).endsWith(".hs") || sourceArgs.get(k).endsWith(".lhs"))
+          && resolvedSources.get(k) != null) {
         entryIndex = k;
         break;
       }
@@ -1661,7 +1702,8 @@ public final class SourceDriver {
       // resolving to an existing `.hs` file, caller spelling kept.
       for (int k = 0; k < sourceArgs.size(); k++) {
         java.nio.file.Path resolved = resolvedSources.get(k);
-        if (resolved != null && resolved.toString().endsWith(".hs")) {
+        if (resolved != null && (resolved.toString().endsWith(".hs")
+            || resolved.toString().endsWith(".lhs"))) {
           entryIndex = k;
           break;
         }
@@ -1677,7 +1719,7 @@ public final class SourceDriver {
     // resolved `.hs` root so the frontend builds the upstream union.
     boolean fileMode = false;
     for (String spelling : sourceArgs) {
-      if (spelling.endsWith(".hs")) {
+      if (spelling.endsWith(".hs") || spelling.endsWith(".lhs")) {
         fileMode = true;
         break;
       }
@@ -1732,7 +1774,8 @@ public final class SourceDriver {
         continue;
       }
       if (!resolvedSources.get(k).equals(entryPath)) {
-        if (fileMode || !resolvedSources.get(k).toString().endsWith(".hs")) {
+        if (fileMode || !(resolvedSources.get(k).toString().endsWith(".hs")
+            || resolvedSources.get(k).toString().endsWith(".lhs"))) {
           return usageError("only one source file is supported, got: " + sourceArgs.get(k));
         }
         extraSourceSpellings.add(sourceArgs.get(k));
@@ -2026,6 +2069,11 @@ public final class SourceDriver {
     String text = new String(buffer, 0, total, java.nio.charset.StandardCharsets.UTF_8);
     for (String line : text.split("\n", -1)) {
       String trimmed = line.strip();
+      // Bird-style literate (.lhs) code lines open with '>'; the module
+      // header rides after that prefix (and its optional space).
+      if (trimmed.startsWith(">")) {
+        trimmed = trimmed.substring(1).strip();
+      }
       if (!trimmed.startsWith("module")) {
         continue;
       }
