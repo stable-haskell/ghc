@@ -59,9 +59,9 @@ REAL_PKGS = exe:ghcd exe:ghc lib:ghc-jvm-umbrella lib:pkg-cas lib:cas-ghc-lib
 
 .DEFAULT_GOAL := all
 
-.PHONY: all stage1 stage2 self-check clean check-tools prepare-src multi-module-check stage12-pkg-check stage1-multilib-check target-dispatch-check make-multitarget-check
+.PHONY: all stage1 stage2 self-check clean check-tools prepare-src multi-module-check stage12-pkg-check stage1-multilib-check target-dispatch-check make-multitarget-check parallel-dump-hi-check
 
-all: stage1 stage2 target-dispatch-check make-multitarget-check ## Build both stages (default).
+all: stage1 stage2 target-dispatch-check make-multitarget-check parallel-dump-hi-check ## Build both stages (default).
 
 check-tools: ## Fail closed when the Haskell toolchain is missing.
 	@command -v "$(GHC)" >/dev/null 2>&1 || { echo "goal0037: no GHC found (set GHC= or PINNED_GHC=)" >&2; exit 1; }
@@ -208,6 +208,39 @@ make-multitarget-check: stage1 ## Smoke --make -hidir/-odir 2-module package acr
 	@printf 'module NoImp where\nimport NoSuchModuleXYZ\nentry = 1\n' > "$(BUILD)/make-multitarget/NoImp.hs"
 	@cd "$(BUILD)/make-multitarget" && PATH="$(BUILD)/make-multitarget/poison-empty" "$(STAGE1_GHC_BIN)" --make --target=jvm -hidir hi-bogus -odir od-bogus NoImp.hs 2>/dev/null && { echo "goal0037: --make missing import accepted" >&2; exit 1; } || true
 	@test ! -e "$(BUILD)/make-multitarget/od-bogus/entry.jar" || { echo "goal0037: --make missing import left artifact" >&2; exit 1; }
+
+# W277-s5a: -j<N> parallel scheduling + -ddump-hi/--show-iface parity
+# on both compile doors (poisoned PATH: in-process only, no Python,
+# no Hadrian, no ghc/javac subprocess; java solely runs the jar).
+# Jars are byte-identical for -j1/-j2/-j4/bare -j; -ddump-hi writes
+# GHCD-HI 1 text to stderr; --show-iface round-trips a -hidir file
+# and refuses a tampered abi-hash.
+parallel-dump-hi-check: stage1 ## Smoke -j<N> determinism, -ddump-hi stderr dump, --show-iface round-trip + tamper refusal.
+	@command -v java >/dev/null 2>&1 || { echo "goal0037: no java found for parallel-dump-hi-check" >&2; exit 1; }
+	@mkdir -p "$(BUILD)/par-dump-hi/poison-empty"
+	@printf 'module Lib where\nanswer = 40 + 2\n' > "$(BUILD)/par-dump-hi/Lib.hs"
+	@printf 'module Main where\nimport Lib\nentry = Lib.answer\n' > "$(BUILD)/par-dump-hi/Main.hs"
+	@cd "$(BUILD)/par-dump-hi" && PATH="$(BUILD)/par-dump-hi/poison-empty" "$(STAGE1_GHC_BIN)" --make -j2 --target=jvm -hidir hi -odir od Main.hs || { echo "goal0037: --make -j2 failed" >&2; exit 1; }
+	@test -f "$(BUILD)/par-dump-hi/hi/Lib.hi" -a -f "$(BUILD)/par-dump-hi/hi/Main.hi" || { echo "goal0037: -j2 --make lacks per-module .hi files" >&2; exit 1; }
+	@java -jar "$(BUILD)/par-dump-hi/od/entry.jar" > "$(BUILD)/par-dump-hi/run.out" 2>/dev/null || { echo "goal0037: -j2 jar failed to run" >&2; exit 1; }
+	@grep -qx 42 "$(BUILD)/par-dump-hi/run.out" || { echo "goal0037: -j2 jar output != 42" >&2; exit 1; }
+	@cd "$(BUILD)/par-dump-hi" && PATH="$(BUILD)/par-dump-hi/poison-empty" "$(STAGE1_GHC_BIN)" --make -j1 --target=jvm -o one.jar Main.hs && PATH="$(BUILD)/par-dump-hi/poison-empty" "$(STAGE1_GHC_BIN)" --make -j4 --target=jvm -o four.jar Main.hs && PATH="$(BUILD)/par-dump-hi/poison-empty" "$(STAGE1_GHC_BIN)" --make -j --target=jvm -o auto.jar Main.hs || { echo "goal0037: -j1/-j4/bare -j --make failed" >&2; exit 1; }
+	@cmp "$(BUILD)/par-dump-hi/one.jar" "$(BUILD)/par-dump-hi/od/entry.jar" && cmp "$(BUILD)/par-dump-hi/one.jar" "$(BUILD)/par-dump-hi/four.jar" && cmp "$(BUILD)/par-dump-hi/one.jar" "$(BUILD)/par-dump-hi/auto.jar" || { echo "goal0037: -j jars differ (nondeterministic scheduling)" >&2; exit 1; }
+	@cd "$(BUILD)/par-dump-hi" && PATH="$(BUILD)/par-dump-hi/poison-empty" "$(STAGE1_GHC_BIN)" --make -j2 -ddump-hi --target=jvm -hidir hi -o dd.jar Main.hs 2> dd.err || { echo "goal0037: --make -ddump-hi failed" >&2; exit 1; }
+	@grep -qx 'GHCD-HI 1' "$(BUILD)/par-dump-hi/dd.err" && grep -qx 'module: Lib' "$(BUILD)/par-dump-hi/dd.err" && grep -qx 'module: Main' "$(BUILD)/par-dump-hi/dd.err" || { echo "goal0037: -ddump-hi stderr lacks per-module GHCD-HI text" >&2; exit 1; }
+	@cmp "$(BUILD)/par-dump-hi/one.jar" "$(BUILD)/par-dump-hi/dd.jar" || { echo "goal0037: -ddump-hi jar differs" >&2; exit 1; }
+	@cd "$(BUILD)/par-dump-hi" && PATH="$(BUILD)/par-dump-hi/poison-empty" "$(STAGE1_GHC_BIN)" --target=jvm -j2 -ddump-hi -hidir hix -o tx.jar Main.hs Lib.hs 2> tx.err || { echo "goal0037: --target -j2 -ddump-hi failed" >&2; exit 1; }
+	@grep -qx 'GHCD-HI 1' "$(BUILD)/par-dump-hi/tx.err" && grep -qx 'module: Main' "$(BUILD)/par-dump-hi/tx.err" || { echo "goal0037: --target -ddump-hi stderr lacks GHCD-HI text" >&2; exit 1; }
+	@"$(STAGE1_GHC_BIN)" --show-iface "$(BUILD)/par-dump-hi/hi/Lib.hi" > "$(BUILD)/par-dump-hi/shown.txt" || { echo "goal0037: --show-iface refused a valid .hi" >&2; exit 1; }
+	@cmp "$(BUILD)/par-dump-hi/hi/Lib.hi" "$(BUILD)/par-dump-hi/shown.txt" || { echo "goal0037: --show-iface output differs from .hi file" >&2; exit 1; }
+	@sed 's/^abi-hash: .*/abi-hash: 0000000000000000000000000000000000000000000000000000000000000000/' "$(BUILD)/par-dump-hi/hi/Lib.hi" > "$(BUILD)/par-dump-hi/bad.hi"
+	@"$(STAGE1_GHC_BIN)" --show-iface "$(BUILD)/par-dump-hi/bad.hi" > "$(BUILD)/par-dump-hi/bad.out" 2>/dev/null && { echo "goal0037: --show-iface accepted tampered abi-hash" >&2; exit 1; } || true
+	@test ! -s "$(BUILD)/par-dump-hi/bad.out" || { echo "goal0037: tampered --show-iface wrote stdout" >&2; exit 1; }
+	@"$(STAGE1_GHC_BIN)" --show-iface "$(BUILD)/par-dump-hi/no-such.hi" 2>/dev/null && { echo "goal0037: --show-iface accepted missing file" >&2; exit 1; } || true
+	@for j in -j0 -j65 -jx; do rm -f "$(BUILD)/par-dump-hi/neg.jar"; cd "$(BUILD)/par-dump-hi" && PATH="$(BUILD)/par-dump-hi/poison-empty" "$(STAGE1_GHC_BIN)" --make $$j --target=jvm -o neg.jar Main.hs 2>/dev/null && { echo "goal0037: --make $$j accepted" >&2; exit 1; } || true; test ! -e "$(BUILD)/par-dump-hi/neg.jar" || { echo "goal0037: --make $$j left artifact" >&2; exit 1; }; done
+	@rm -f "$(BUILD)/par-dump-hi/neg.jar"
+	@cd "$(BUILD)/par-dump-hi" && PATH="$(BUILD)/par-dump-hi/poison-empty" "$(STAGE1_GHC_BIN)" --make -j2 --target=bogus -o neg.jar Main.hs 2>/dev/null && { echo "goal0037: --make -j2 bogus target accepted" >&2; exit 1; } || true
+	@test ! -e "$(BUILD)/par-dump-hi/neg.jar" || { echo "goal0037: --make -j2 bogus target left artifact" >&2; exit 1; }
 
 self-check: stage2 ## Run the stage-2 resident acceptance probes.
 	@"$(STAGE2_BIN)" --health

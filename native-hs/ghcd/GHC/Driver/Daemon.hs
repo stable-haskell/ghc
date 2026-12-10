@@ -28,10 +28,16 @@ module GHC.Driver.Daemon
   , isStagePipeFlag
   , irPipeStrictBmstg
   , normaliseIrPipeArgs
+    -- * W277 -j parallel scheduling / -ddump-hi vocabulary
+  , maxParallelJobs
+  , parallelJobsOf
+  , isParallelFlag
+  , isDumpHiFlag
+  , scheduleWaves
   ) where
 
 import Data.Bits (complement, rotateR, shiftR, xor, (.&.), (.|.))
-import Data.Char (isControl, ord)
+import Data.Char (isControl, isDigit, ord)
 import Data.List (isPrefixOf, nub)
 import Data.Word (Word32, Word64, Word8)
 import Numeric (showHex)
@@ -417,3 +423,101 @@ normaliseIrPipeArgs (a : rest) = aliasOf a : normaliseIrPipeArgs rest
       | "--from-bmstg=" `isPrefixOf` x =
           "--from-mstg=" ++ drop (length "--from-bmstg=") x
       | otherwise = x
+
+-- Note [W277 -j parallel scheduling / -ddump-hi]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC parity for the two compile-door flags the unified @exe:ghc@
+-- refused before w277 (@-j2@ and @-ddump-hi@ both fell to "unknown
+-- flag"): @-j[N]@ caps concurrent module work, bare @-j@ asks for the
+-- capability count (callers resolve the @0@ sentinel; this leaf
+-- module stays pure and base-only), and @-ddump-hi@ asks for the
+-- per-module @GHCD-HI 1@ interfaces on stderr during a compile (the
+-- stdout channel carries artifact bytes on the @--target@ door, so
+-- dumps never corrupt it). 'scheduleWaves' is the one scheduler both
+-- doors share: levelled topological waves of width at most the job
+-- count, input order preserved inside a wave, refusing duplicate
+-- names, unknown dependencies, and cycles fail-closed. Scheduling
+-- changes only when reads run concurrently, never lowering or
+-- emission order, so artifacts are byte-identical for every @N@.
+-- See Note [W273 -hidir/-odir/--show-iface/--abi-hash] in 'GhcdMain'.
+
+-- | Most concurrent jobs a @-j<N>@ spelling may request.
+maxParallelJobs :: Int
+maxParallelJobs = 64
+
+-- | Job count of a @-j@ token: 'Nothing' when not a @-j@ token,
+-- @Right 0@ for bare @-j@ (auto sentinel), otherwise a refusal for
+-- a malformed or out-of-range count. Accepted: @-j@, @-j\<digits\>@,
+-- @-j=\<digits\>@. See Note [W277 -j parallel scheduling / -ddump-hi].
+parallelJobsOf :: String -> Maybe (Either String Int)
+parallelJobsOf "-j" = Just (Right 0)
+parallelJobsOf a
+  | Just ds <- stripJobsPrefix a =
+      if not (null ds) && all isDigit ds
+        then let n = foldl (\acc c -> acc * 10 + (ord c - ord '0')) 0 ds
+             in if n >= 1 && n <= maxParallelJobs
+                  then Just (Right n)
+                  else Just (Left ("-j: job count out of range (want 1.."
+                    ++ show maxParallelJobs ++ "): " ++ a))
+        else Just (Left ("-j: malformed job count: " ++ a))
+  | otherwise = Nothing
+  where
+    stripJobsPrefix x = case stripPrefix "-j=" x of
+      Just rest -> Just rest
+      Nothing
+        | "-j" `isPrefixOf` x && length x > 2 -> Just (drop 2 x)
+        | otherwise -> Nothing
+    stripPrefix pfx s
+      | pfx `isPrefixOf` s = Just (drop (length pfx) s)
+      | otherwise = Nothing
+
+-- | Whether a token is @-j@-shaped (well-formed or malformed).
+-- See Note [W277 -j parallel scheduling / -ddump-hi].
+isParallelFlag :: String -> Bool
+isParallelFlag a = case parallelJobsOf a of
+  Just _any -> True
+  Nothing -> False
+
+-- | Whether a token is the @-ddump-hi@ dump flag (|-ddump-hi| or
+-- the @--@ spelling this CLI accepts for other single-dash flags).
+-- See Note [W277 -j parallel scheduling / -ddump-hi].
+isDumpHiFlag :: String -> Bool
+isDumpHiFlag a = a == "-ddump-hi" || a == "--ddump-hi"
+
+-- | Dependency waves for @[(module, localDependencies)]@ in input
+-- (topological) order: each wave holds at most @jobs@ modules whose
+-- dependencies all landed in earlier waves, input order preserved.
+-- Jobs below 1 schedule sequentially. Duplicate names, unknown
+-- dependencies, and cycles refuse. Total: every wave is nonempty
+-- or the call refuses. See Note [W277 -j parallel scheduling / -ddump-hi].
+scheduleWaves :: Int -> [(String, [String])] -> Either String [[String]]
+scheduleWaves jobs mods
+  | Just dup <- firstDup (map fst mods) =
+      Left ("-j: duplicate module in schedule: " ++ dup)
+  | Just (m, d) <- firstUnknown = Left ("-j: module " ++ m
+      ++ " depends on unknown module " ++ d)
+  | otherwise = go [] mods
+  where
+    width = max 1 jobs
+    names = map fst mods
+    firstDup = goDup []
+      where
+        goDup _seen [] = Nothing
+        goDup seen (n : ns)
+          | n `elem` seen = Just n
+          | otherwise = goDup (n : seen) ns
+    firstUnknown = case [(m, d) | (m, ds) <- mods, d <- ds, d `notElem` names] of
+      (hit : _hits) -> Just hit
+      [] -> Nothing
+    go _done [] = Right []
+    go done remaining =
+      let ready = [n | (n, ds) <- remaining, all (`elem` done) ds]
+      in if null ready
+           then Left ("-j: import cycle among: "
+             ++ intercalateComma277 (map fst remaining))
+           else let wave = take width ready
+                in (wave :) <$> go (done ++ wave)
+                     [(n, ds) | (n, ds) <- remaining, n `notElem` wave]
+    intercalateComma277 [] = ""
+    intercalateComma277 [x] = x
+    intercalateComma277 (x : xs) = x ++ "," ++ intercalateComma277 xs

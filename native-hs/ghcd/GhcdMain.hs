@@ -27,9 +27,11 @@
 -- > ghc  -ddump-mstg INPUT...    same dump-to-stdout text .mstg door
 -- > ghc  --from-mstg - --to-target=T  stdin .bmstg/.mstg stage (UnifiedMstgPhasePipe) to one artifact
 -- > ghc  --from-bmstg - --to-target=T  strict stdin .bmstg stage (BMSTG magic required)
--- > ghc  --make [--target=T] [-c] [-iDIR]... [-o OUT | --out-dir DIR | -odir DIR]
--- >                         [-hidir DIR] [--entry E] INPUT.hs...  (-hidir writes
--- >                         one GHCD-HI 1 interface file per compiled module)
+-- > ghc  --make [--target=T] [-c] [-j[N]] [-ddump-hi] [-iDIR]...
+-- >                         [-o OUT | --out-dir DIR | -odir DIR]
+-- >                         [-hidir DIR] [--entry E] INPUT.hs...  (-j[N] bounds
+-- >                         concurrent module reads, -hidir writes one
+-- >                         GHCD-HI 1 interface file per compiled module)
 -- > ghc  --show-iface FILE  print a GHCD-HI/.mstg interface normalized, exit 0
 -- > ghc  --abi-hash FILE    print the FNV-1a64 content digest of one file
 -- >                         source-graph compile (Note [W272 --make source-graph dispatch]):
@@ -59,6 +61,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
+import Control.Concurrent (forkIO, getNumCapabilities, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (SomeException, try)
 import Data.Char (isAlphaNum, isDigit, isLower, isSpace, isUpper)
 import Data.Bits (xor)
@@ -85,9 +88,14 @@ import GHC.Driver.Daemon
   , ghcdHealth
   , ghcdVersion
   , irPipeStrictBmstg
+  , isDumpHiFlag
+  , isParallelFlag
   , isStagePipeFlag
+  , maxParallelJobs
   , mcpProtocolVersion
   , normaliseIrPipeArgs
+  , parallelJobsOf
+  , scheduleWaves
   )
 import GreenCst (chunkModule, renderGreenCst)
 import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
@@ -373,14 +381,14 @@ main = do
 unifiedUsageLines :: [String]
 unifiedUsageLines =
   [ daemonUsage
-  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] INPUT... | --make [--target=T] [-c] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
+  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-j[N]] [-ddump-hi] [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] INPUT... | --make [--target=T] [-c] [-j[N]] [-ddump-hi] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
   ]
 
 infoLines :: [String]
 infoLines =
   [ ghcdVersion
   , "backends: " ++ intercalate " " backendNames
-  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --emit-bmstg --dump-mstg --emit-mstg -ddump-mstg --from-mstg --from-bmstg --to-target --make -c -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
+  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --emit-bmstg --dump-mstg --emit-mstg -ddump-mstg --from-mstg --from-bmstg --to-target --make -c -j -ddump-hi -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
   , "os: " ++ SI.os
   , "arch: " ++ SI.arch
   , "build: cabal in-process (macOS/Linux)"
@@ -663,7 +671,8 @@ isTargetCompileArgs args = case targetArgRest args of
                 "-odir", "--odir", "-hidir", "--hidir",
                 "-package-db", "--package-db", "-package", "--package",
                 "-hide-all-packages", "--hide-all-packages"]
-        || isPkgFlagLike a || isOptFlagLike a
+        || isPkgFlagLike a || isOptFlagLike a || isParallelFlag a
+        || isDumpHiFlag a
         || "--entry=" `isPrefixOf` a || "--out-dir=" `isPrefixOf` a
         || "--stem=" `isPrefixOf` a || "-odir=" `isPrefixOf` a
         || "--odir=" `isPrefixOf` a || "-hidir=" `isPrefixOf` a
@@ -849,6 +858,26 @@ dropPkgTokens (a : rest) = case pkgFlagOf a of
     | otherwise -> dropPkgTokens rest
   Nothing -> a : rest
 
+-- Note [W277 -j parallel scheduling / -ddump-hi]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Both compile doors (@--target=@ and @--make@\/@-c@) accept GHC's
+-- @-j[N]@ (parsed once by 'parallelJobsOf' in 'GHC.Driver.Daemon';
+-- bare @-j@ records the @0@ auto sentinel, 'resolveJobs' maps it to
+-- the capability count capped at 'maxParallelJobs', no @-j@ at all
+-- keeps the sequential default @1@, last flag wins) and the boolean
+-- @-ddump-hi@. Scheduling is real but order-preserving: the @--make@
+-- graph is validated into dependency waves by 'scheduleWaves' and
+-- module source reads run concurrently inside a wave bounded by the
+-- job count ('mapParJobs'); lowering and emission always consume
+-- modules in the original topological order, so artifacts are
+-- byte-identical for every @N@. @-ddump-hi@ writes each module's
+-- @GHCD-HI 1@ text to stderr (never stdout: that channel carries
+-- artifact bytes on the @--target@ door) whether or not @-hidir@
+-- also records the files. The stage-pipe doors stay single-stream
+-- and keep refusing @-j@\/@-ddump-hi@ fail-closed.
+-- See Note [W277 -j parallel scheduling / -ddump-hi] in
+-- 'GHC.Driver.Daemon' and Note [W273 -hidir/-odir/--show-iface].
+
 data CompileCfg = CompileCfg
   { ccEntry :: String
   , ccOut :: Maybe FilePath
@@ -860,10 +889,12 @@ data CompileCfg = CompileCfg
   , ccPkgDbs :: [FilePath]
   , ccPackages :: [String]
   , ccHideAll :: Bool
+  , ccJobs :: Int
+  , ccDumpHi :: Bool
   } deriving (Eq, Show)
 
 defaultCompileCfg :: CompileCfg
-defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False
 
 -- | Compile-mode options plus inputs; @-@ and bare operands are inputs,
 -- empty operands and unknown flags refuse fail-closed.
@@ -892,6 +923,10 @@ parseCompileOpts = go defaultCompileCfg []
     go cfg inputs ("-hidir" : rest) = needOpt cfg inputs "-hidir" rest (\v c -> c {ccHiDir = Just v})
     go cfg inputs ("--hidir" : rest) = needOpt cfg inputs "--hidir" rest (\v c -> c {ccHiDir = Just v})
     go cfg inputs (a : rest)
+      | Just pv <- parallelJobsOf a = case pv of
+          Left why -> Left why
+          Right n -> go (cfg {ccJobs = n}) inputs rest
+      | isDumpHiFlag a = go (cfg {ccDumpHi = True}) inputs rest
       | isOptFlagLike a = case optFlagLevel a of
           Left why -> Left why
           Right lvl -> go (cfg {ccOptLevel = lvl}) inputs rest
@@ -946,11 +981,75 @@ extractEntryOpt = go "entry" 0 []
 isHsInput :: FilePath -> Bool
 isHsInput p = ".hs" `isSuffixOf` p || ".lhs" `isSuffixOf` p
 
+-- | Effective job count: the @0@ auto sentinel (bare @-j@) resolves
+-- to the capability count capped at 'maxParallelJobs'; any recorded
+-- positive count is used verbatim. See Note [W277 -j scheduling].
+resolveJobs :: CompileCfg -> IO Int
+resolveJobs cfg
+  | ccJobs cfg > 0 = pure (ccJobs cfg)
+  | otherwise = min maxParallelJobs <$> getNumCapabilities
+
+-- | Consecutive chunks of at most @n@ elements (@n < 1@ means @1@).
+jobChunks :: Int -> [a] -> [[a]]
+jobChunks n xs
+  | n <= 1 = map (: []) xs
+  | otherwise = go xs
+  where
+    go [] = []
+    go rest = case splitAt n rest of (c, more) -> c : go more
+
+-- | Map with at most @jobs@ concurrent workers, chunk by chunk;
+-- results always in input order. The action must be total (every
+-- caller here returns @Either String@ instead of throwing).
+-- See Note [W277 -j parallel scheduling / -ddump-hi].
+mapParJobs :: Int -> (a -> IO b) -> [a] -> IO [b]
+mapParJobs jobs f xs
+  | jobs <= 1 = mapM f xs
+  | otherwise = concat <$> mapM parWave (jobChunks jobs xs)
+  where
+    parWave items = do
+      mvs <- mapM (\x -> do
+                    mv <- newEmptyMVar
+                    _ <- forkIO (f x >>= putMVar mv)
+                    pure mv) items
+      mapM takeMVar mvs
+
+-- | Read one source file as text. See Note [W277 -j scheduling].
+readSourceText :: FilePath -> IO (Either String (FilePath, String))
+readSourceText p = do
+  r <- try (B.readFile p) :: IO (Either SomeException B.ByteString)
+  pure $ case r of
+    Left e -> Left ("cannot read " ++ p ++ ": " ++ show e)
+    Right bs -> case utf8ToString bs of
+      Left e -> Left (p ++ ": " ++ e)
+      Right txt -> Right (p, txt)
+
+-- | @--make@ link-mode loading over dependency waves: reads inside
+-- one wave run concurrently bounded by @jobs@, pairs are reassembled
+-- in topological order, then lowered as one unit.
+-- See Note [W277 -j parallel scheduling / -ddump-hi].
+loadMakeInputs :: Int -> [[String]] -> [ModInfo] -> IO (Either String [MstgModule])
+loadMakeInputs jobs waves topo = do
+  waveTexts <- mapM (\wave -> mapParJobs jobs readSourceText
+                          [modPath i | i <- topo, modName i `elem` wave]) waves
+  case sequence (concat waveTexts) of
+    Left e -> pure (Left e)
+    Right pairs -> do
+      let byPath = Map.fromList pairs
+          ordered = [(modPath i, txt) | i <- topo, Just txt <- [Map.lookup (modPath i) byPath]]
+      if length ordered /= length topo
+        then pure (Left "make: scheduled module text missing after wave reads")
+        else do
+          r <- lowerHsSources 1 ordered
+          pure (case r of
+            Left e -> Left e
+            Right unit -> Right [huModule unit])
+
 -- | Load inputs in order: contiguous @.hs@ runs lower as one DeclSCC unit,
 -- @-@ reads the checked stdin stream, serialized files decode checked.
-loadInputs :: [FilePath] -> TargetProfile -> IO (Either String [MstgModule])
-loadInputs [] _prof = pure (Left "no input files (want .bmstg/.mstg/.jstg/.hs or -)")
-loadInputs paths prof = go [] paths
+loadInputs :: Int -> [FilePath] -> TargetProfile -> IO (Either String [MstgModule])
+loadInputs _jobs [] _prof = pure (Left "no input files (want .bmstg/.mstg/.jstg/.hs or -)")
+loadInputs jobs paths prof = go [] paths
   where
     go acc [] = pure (Right (reverse acc))
     go acc (p : rest)
@@ -971,7 +1070,7 @@ loadInputs paths prof = go [] paths
             Left e -> pure (Left e)
             Right mm -> go (mm : acc) rest
     lowerRun run = do
-      texts <- mapM readText run
+      texts <- mapParJobs jobs readText run
       case sequence texts of
         Left e -> pure (Left e)
         Right pairs -> do
@@ -1015,7 +1114,8 @@ eitherOrRefuse (Right x) = pure x
 -- is written (existing stdout\/cwd behaviour is unchanged). The query
 -- doors mirror 'UnifiedMstgDriverMain': @--show-iface FILE@ prints the
 -- normalized interface (a @GHCD-HI 1@ file is re-rendered from its
--- validated fields with a recomputed abi-hash; any other file must
+-- validated fields only when the presented @abi-hash:@ equals the
+-- recomputed one -- a tampered hash refuses, w277; any other file must
 -- decode as a serialized MSTG module and prints its canonical text),
 -- and @--abi-hash FILE@ prints the FNV-1a64 hex digest of exactly one
 -- file's bytes. Missing, malformed, or multiple operands fail closed
@@ -1053,9 +1153,7 @@ hiTextFor modN mm = B8.pack (concatMap (++ "\n") (hiHeaderLines modN mm
 -- | Serialized modules carry their real-MstgModule name; a lowered .hs
 -- unit is named @Unit@, so the door's source-header hint wins there.
 emitHiFiles :: CompileCfg -> [String] -> [MstgModule] -> IO ()
-emitHiFiles cfg hints modules = case ccHiDir cfg of
-  Nothing -> pure ()
-  Just dir -> mapM_ (emitAt dir) (zip [0 ..] modules)
+emitHiFiles cfg hints modules = mapM_ emitAt (zip [0 ..] modules)
   where
     nameAt i mm = case mstgName mm of
       "Unit" -> hintAt i
@@ -1065,16 +1163,32 @@ emitHiFiles cfg hints modules = case ccHiDir cfg of
         hintAt j = case drop j hints of
           (h : _h) | not (null h) -> h
           _any -> mstgName mm
-    emitAt dir (i, mm) = emitOne dir (nameAt i mm) mm
-    emitOne dir modN mm = do
-      let rel = map (\c -> if c == '.' then '/' else c) modN
-          path = dir </> (rel ++ ".hi")
-      r <- try (createDirectoryIfMissing True (takeDirectory path)
-                >> B.writeFile path (hiTextFor modN mm)) :: IO (Either SomeException ())
-      case r of
-        Left e -> refuseBackend ("compile: cannot write interface " ++ path
-          ++ ": " ++ show e) >> exitFailure
-        Right () -> pure ()
+    emitAt (i, mm) = do
+      let modN = nameAt i mm
+          txt = hiTextFor modN mm
+      case ccHiDir cfg of
+        Nothing -> pure ()
+        Just dir -> writeHiText dir modN txt "compile"
+      whenDumpHi cfg txt
+
+-- | Write one interface file under @dir@. See Note [W273].
+writeHiText :: FilePath -> String -> B.ByteString -> String -> IO ()
+writeHiText dir modN txt who = do
+  let rel = map (\c -> if c == '.' then '/' else c) modN
+      path = dir </> (rel ++ ".hi")
+  r <- try (createDirectoryIfMissing True (takeDirectory path)
+            >> B.writeFile path txt) :: IO (Either SomeException ())
+  case r of
+    Left e -> refuseBackend (who ++ ": cannot write interface " ++ path
+      ++ ": " ++ show e) >> exitFailure
+    Right () -> pure ()
+
+-- | @-ddump-hi@: interface text to stderr (stdout is the artifact
+-- channel). See Note [W277 -j parallel scheduling / -ddump-hi].
+whenDumpHi :: CompileCfg -> B.ByteString -> IO ()
+whenDumpHi cfg txt
+  | ccDumpHi cfg = hPutStr stderr (B8.unpack txt)
+  | otherwise = pure ()
 
 -- | @GHCD-HI 1@ text for one module with explicit unit and binders.
 -- See Note [W276 --make multi-target].
@@ -1099,21 +1213,14 @@ makeUnitOf [] = ""
 -- was lowered as a single unit, so module identity and binders come
 -- from 'ModInfo'. See Note [W276 --make multi-target].
 emitMakeHiFiles :: CompileCfg -> String -> [ModInfo] -> IO ()
-emitMakeHiFiles cfg unit infos = case ccHiDir cfg of
-  Nothing -> pure ()
-  Just dir -> mapM_ (emitOne dir) infos
+emitMakeHiFiles cfg unit infos = mapM_ emitOne infos
   where
-    emitOne d info = do
-      let rel = map (\c -> if c == '.' then '/' else c) (modName info)
-          path = d </> (rel ++ ".hi")
-      r <- try (createDirectoryIfMissing True (takeDirectory path)
-                >> B.writeFile path (hiTextForBinders (modName info) unit
-                                       (modBinders info)))
-             :: IO (Either SomeException ())
-      case r of
-        Left e -> refuseBackend ("make: cannot write interface " ++ path
-          ++ ": " ++ show e) >> exitFailure
-        Right () -> pure ()
+    emitOne info = do
+      let txt = hiTextForBinders (modName info) unit (modBinders info)
+      case ccHiDir cfg of
+        Nothing -> pure ()
+        Just d -> writeHiText d (modName info) txt "make"
+      whenDumpHi cfg txt
 
 hiHintOf :: FilePath -> IO String
 hiHintOf p
@@ -1170,7 +1277,9 @@ parseGhcdHi bytes = case utf8ToString bytes of
                            _any -> joinCommaMain bs]
               in if any null bs
                  then Left "malformed GHCD-HI binder list"
-                 else Right (B8.pack (concatMap (++ "\n")
+                 else if abi /= hiAbiHash hdr
+                   then Left "malformed GHCD-HI interface (abi-hash mismatch)"
+                   else Right (B8.pack (concatMap (++ "\n")
                         (hdr ++ ["abi-hash: " ++ hiAbiHash hdr])))
       | otherwise -> Left "malformed GHCD-HI interface (want 5 lines)"
     _other -> Left "malformed GHCD-HI interface (want 5 lines)"
@@ -1218,7 +1327,8 @@ targetCompileMain args = do
   prof <- case targets of
     (t : _t) -> pure (targetProfile t)
     [] -> refuseBackend "--target: no targets selected" >> exitFailure
-  modules <- loadInputs inputs prof >>= eitherOrRefuse
+  jobs <- resolveJobs cfg
+  modules <- loadInputs jobs inputs prof >>= eitherOrRefuse
   let opts = PipelineOpts (ccEntry cfg) targets (ccOptLevel cfg >= 1) True
   arts <- eitherOrRefuse (compileModulesToTargets opts modules)
   hints <- mapM hiHintOf inputs
@@ -1366,6 +1476,10 @@ parseMakeOpts = go defaultMakeCfg []
     go cfg inputs ("-hidir" : rest) = needOpt cfg inputs "-hidir" rest (\v c -> c {mkCfg = (mkCfg c) {ccHiDir = Just v}})
     go cfg inputs ("--hidir" : rest) = needOpt cfg inputs "--hidir" rest (\v c -> c {mkCfg = (mkCfg c) {ccHiDir = Just v}})
     go cfg inputs (a : rest)
+      | Just pv <- parallelJobsOf a = case pv of
+          Left why -> Left why
+          Right n -> go (cfg {mkCfg = (mkCfg cfg) {ccJobs = n}}) inputs rest
+      | isDumpHiFlag a = go (cfg {mkCfg = (mkCfg cfg) {ccDumpHi = True}}) inputs rest
       | isOptFlagLike a = case optFlagLevel a of
           Left why -> Left why
           Right lvl -> go (cfg {mkCfg = (mkCfg cfg) {ccOptLevel = lvl}}) inputs rest
@@ -1622,7 +1736,11 @@ makeMain args = do
   if mkCompileOnly mcfg
     then makeCompileOnlyMain mcfg cfg targets prof topo byName rootNames
     else do
-      modules <- loadInputs [modPath i | i <- topo] prof >>= eitherOrRefuse
+      jobs <- resolveJobs cfg
+      let localNames = map modName topo
+          waveInput = [(modName i, [d | d <- modImports i, d `elem` localNames]) | i <- topo]
+      waves <- eitherOrRefuse (scheduleWaves jobs waveInput)
+      modules <- loadMakeInputs jobs waves topo >>= eitherOrRefuse
       let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
           opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
       arts <- eitherOrRefuse (compileModulesToTargets opts modules)
@@ -1693,7 +1811,8 @@ compileRoot mcfg cfg targets prof topo byName rootName = do
       stem = case ccStem cfg of
         Just s -> s
         Nothing -> takeBaseName (dropExtension rootPath)
-  modules <- loadInputs [modPath i | i <- closure] prof >>= eitherOrRefuse
+  jobs <- resolveJobs cfg
+  modules <- loadInputs jobs [modPath i | i <- closure] prof >>= eitherOrRefuse
   let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
       opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
   arts <- eitherOrRefuse (compileModulesToTargets opts modules)
@@ -1782,13 +1901,13 @@ stagePipeMain rawArgs = do
     else if strictBmstg && not (spoFromMstgStdout spo)
     then case paths of
            [p] -> loadStrictBmstgFile p >>= eitherOrRefuse
-           [] -> loadInputs paths prof >>= eitherOrRefuse
+           [] -> loadInputs 1 paths prof >>= eitherOrRefuse
            _many -> refuseBackend "stage: --from-bmstg takes exactly one input" >> exitFailure
     else if spoFromMstgStdout spo
     then if null paths
          then readBmstgStdinChecked >>= eitherOrRefuse >>= pure . (: [])
          else refuseBackend "stage: --from-mstg/--from-bmstg - refuses file inputs" >> exitFailure
-    else loadInputs paths prof >>= eitherOrRefuse
+    else loadInputs 1 paths prof >>= eitherOrRefuse
   let opts = PipelineOpts entry [TargetJvmJar] (optLvl >= 1) True
   case (pipeTarget, spoDumpStdout spo) of
     (Just _t, True) ->
@@ -1976,7 +2095,7 @@ warmCompile files cache = do
               -- the reported sets stay the planner's cached/compiled.
               compileMods = if hasEntry compileMods0 || not (hasEntry topo)
                             then compileMods0 else topo
-          loaded <- loadInputs [modPath i | i <- compileMods] (targetProfile TargetJvmJar)
+          loaded <- loadInputs 1 [modPath i | i <- compileMods] (targetProfile TargetJvmJar)
           case loaded of
             Left e -> pure ([singleLine ("error: compile failed: " ++ e)], oldCache)
             Right modules -> do
