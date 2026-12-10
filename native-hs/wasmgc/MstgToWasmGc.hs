@@ -214,11 +214,19 @@ import MstgAst
   )
 import WasmGcAst
   ( BlockType (..)
+  , CatchClause (..)
   , CompositeType (..)
   , concreteRefType
   , FieldType (..)
   , FuncType (..)
   , HeapType (..)
+  , HsXFrameKind (..)
+  , hsXFieldKind
+  , hsXFieldNext
+  , hsXFieldPayload
+  , hsXFieldSavedMask
+  , hsXFrameKindCode
+  , hsXFrameSubtype
   , Instr (..)
   , RecGroup (..)
   , RefType (..)
@@ -232,6 +240,7 @@ import WasmGcAst
   , WasmImport (..)
   , WasmMem (..)
   , WasmModule (..)
+  , WasmTag (..)
   )
 import WasmGcCallbackTable (checkTailBounceSites)
 import WasmGcHeapLowering (checkBlockTypeArity, optWasmModuleB3)
@@ -915,9 +924,11 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- 'atomically#' runs its action once by direct call (the action
 -- floats through, See Note [Action closures through state primops
 -- in WasmGC]); 'retry#' traps (a taken retry would block);
--- 'orElse#', 'catchSTM#', 'catch#', 'raiseIO#', 'fork#' and the
--- thread family refuse with dedicated messages (no threads, no
--- exception values on this lane). Cells never inhabit constructor
+-- 'orElse#', 'catchSTM#', 'raiseIO#', 'fork#' and the
+-- thread family refuse with dedicated messages (no threads on
+-- this lane); 'catch#'\/'raise#' lower onto the explicit
+-- @$HsXStack@ chain (See Note [Explicit Haskell stack exceptions
+-- in WasmGC]). Cells never inhabit constructor
 -- fields, scrutinees, or lifted positions: those gates refuse.
 --
 -- Note [Action closures through state primops in WasmGC]
@@ -961,6 +972,33 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- state, and yield the action result; 'getMaskingState#' reads the
 -- global. No asynchronous delivery exists on this lane, so running
 -- the action inline is exact.
+--
+-- Note [Explicit Haskell stack exceptions in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @catch#@, @raise#@ and the mask family lower onto one explicit
+-- @$HsXStack@ frame chain (See Note [Explicit Haskell stack
+-- frames in WasmGC] in 'WasmGcAst'): a module global heads the
+-- chain, @catch#@ pushes a catch frame, the mask primops push
+-- mask frames (and still drive the mask global above, so
+-- 'getMaskingState#' reads the same lane), and @raise#@ boxes
+-- its payload into the current frame's payload slot before
+-- unwinding. Synchronous unwinding never relies on the Wasm
+-- exception mechanism as Haskell semantics: the @try_table@ of
+-- a @catch#@ uses @throw@\/@catch@ tag transport only to reach
+-- the handler arm, which pops mask frames -- restoring each
+-- saved mask lane -- up to and including its catch frame, then
+-- calls the handler with the boxed payload. Unwinding past the
+-- outermost catch (or a @raise#@ with no frame) surfaces as the
+-- host trap, exactly like an uncaught Haskell exception.
+-- Supported shape (fail closed otherwise): single-lane results
+-- the action and handler agree on, a lifted exception payload,
+-- action\/handler targets resolvable like the action primops
+-- ('resolveCallTarget'), and state arguments matching the
+-- action parameters exactly (captured actions keep the honest
+-- refusal). The @$HsXStack@ subtype, the chain-head global and
+-- the one exception tag emit exactly when a body uses
+-- @catch#@\/@raise#@\/mask primops, so other modules keep their
+-- layout.
 --
 -- Note [Standard output in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2457,6 +2495,10 @@ intrinsicArgCounts =
   , ("newTVar#", 1), ("readTVar#", 1), ("readTVarIO#", 1)
   , ("writeTVar#", 2)
   , ("atomically#", 1)
+  -- See Note [Explicit Haskell stack exceptions in WasmGC]:
+  -- listed for thunk classification ('isIntrinsicOp'); the
+  -- lowering itself bypasses this table like the action primops.
+  , ("catch#", 3), ("raise#", 1)
   , ("maskAsyncExceptions#", 1), ("unmaskAsyncExceptions#", 1)
   , ("maskUninterruptible#", 1)
   , ("getMaskingState#", 0), ("retry#", 0)
@@ -2497,9 +2539,7 @@ concurrencyGap :: String -> Maybe String
 concurrencyGap name = lookup name table
   where
     table =
-      [ ("catch#", "catch# needs exception values (unsupported)")
-      , ("raise#", "raise# needs exception values (unsupported)")
-      , ("raiseIO#", "raiseIO# needs exception values (unsupported)")
+      [ ("raiseIO#", "raiseIO# needs exception values (unsupported)")
       , ("orElse#", "orElse# needs retry delivery (unsupported)")
       , ("catchSTM#", "catchSTM# needs retry delivery (unsupported)")
       , ("catchRetry#", "catchRetry# needs retry delivery (unsupported)")
@@ -2561,6 +2601,21 @@ refusePrimop name = case concurrencyGap name of
 cellValueSort :: [MstgRep] -> Either String [RawSort]
 cellValueSort [MstgRep "lifted"] = Right [RLifted]
 cellValueSort _ = refuse "unboxed cell values unsupported"
+
+-- | Result lanes of a polymorphic primop (@catch#@\/@raise#@,
+-- See Note [Explicit Haskell stack exceptions in WasmGC]) from
+-- the site reps: zero-width @void@ lanes erase, every other lane
+-- parses through 'parseRep'.
+repLaneRawSorts :: [MstgRep] -> Either String [RawSort]
+repLaneRawSorts reps = concat <$> mapM lane reps
+  where
+    lane rep@(MstgRep spelling)
+      | spelling `elem` ["void", "void#"] = Right []
+      | otherwise = (: []) <$> parseRep rep
+
+-- | 'repLaneRawSorts' resolved to concrete sorts.
+repLaneValSorts :: TypeEnv -> [MstgRep] -> Either String [ValType]
+repLaneValSorts te reps = mapM (concreteSort te) =<< repLaneRawSorts reps
 
 -- ------------------------------------------------------------ raw sorts
 
@@ -2650,6 +2705,10 @@ data TypeEnv = TypeEnv
   -- the index dangles past the group and must never be referenced
   -- (See Note [Sequential synchronisation cells in WasmGC]).
   , teSyncCellIdx :: Word32
+  -- | Index of @$HsXStack@, meaningful only when 'teHasHsX' holds
+  -- (See Note [Explicit Haskell stack exceptions in WasmGC]).
+  , teHsXIdx :: Word32
+  , teHasHsX :: Bool
   } deriving (Show)
 
 -- See Note [Unboxed layouts in WasmGC].
@@ -2878,6 +2937,14 @@ buildTypeEnv mod_ = do
             -- such as 'IO' continuation parameters.
             [SubType True [closureIdx] (CT_Struct [i32Field, syncValField, mutI64Field])]
         | otherwise = []
+      -- See Note [Explicit Haskell stack exceptions in WasmGC]:
+      -- @$HsXStack@ trails @$SyncCell@ exactly when the module
+      -- uses catch\/raise\/mask primops.
+      hasHsX = usesHsXStackMod mod_
+      hsXIdx = syncCellIdx + (if usesSyncCells mod_ then 1 else 0)
+      hsXSubs
+        | hasHsX = [hsXFrameSubtype hsXIdx]
+        | otherwise = []
       full =
         fullSubs
           ++ [ SubType True [] (CT_Array (FieldType True ST_Pack8))
@@ -2885,6 +2952,7 @@ buildTypeEnv mod_ = do
              ]
           ++ smallArrSubs
           ++ syncSubs
+          ++ hsXSubs
   return
     TypeEnv
       { teConIdx = conIdx
@@ -2901,6 +2969,8 @@ buildTypeEnv mod_ = do
       , teSmallArrIdx = smallArrIdx
       , teHasSmallArr = hasSmallArr
       , teSyncCellIdx = syncCellIdx
+      , teHsXIdx = hsXIdx
+      , teHasHsX = hasHsX
       }
   where
     -- Index of @$Closure@: the head of 'fullSubs', hence the root
@@ -3120,6 +3190,9 @@ funTargetsInExpr expr = case expr of
   MLit _ -> []
   MCon _ _ -> []
   MOp (MPrimOp p) args _ _
+    -- Catch action and handler are call edges too (See Note
+    -- [Explicit Haskell stack exceptions in WasmGC]).
+    | p == "catch#" -> [fun | MVarArg fun <- take 2 args]
     -- Action-primop function arguments are call edges (See Note
     -- [Action closures through state primops in WasmGC]): the
     -- floated action must stay reachable, and a parameter in that
@@ -3594,10 +3667,16 @@ rawValueSorts te callee env expr = case expr of
           -- See Note [Sequential synchronisation cells in WasmGC].
           | name `elem` ["newMutVar#", "newMVar#", "newEmptyMVar#", "newTVar#"] ->
               Right [RSyncCell]
-          | name `elem` ["readMutVar#", "readTVar#", "readTVarIO#", "readMVar#", "takeMVar#", "atomically#", "maskAsyncExceptions#", "unmaskAsyncExceptions#", "maskUninterruptible#", "retry#", "atomicSwapMutVar#"] ->
+          | name `elem` ["readMutVar#", "readTVar#", "readTVarIO#", "readMVar#", "takeMVar#", "atomically#", "retry#", "atomicSwapMutVar#"] ->
               cellValueSort resReps
+          -- Mask primops yield their action's lane (See Note
+          -- [Explicit Haskell stack exceptions in WasmGC]).
+          | name `elem` ["maskAsyncExceptions#", "unmaskAsyncExceptions#", "maskUninterruptible#"] ->
+              repLaneRawSorts resReps
           | name `elem` ["writeMutVar#", "writeTVar#", "putMVar#", "isEmptyMVar#", "getMaskingState#"] ->
               Right [RInt]
+          -- See Note [Explicit Haskell stack exceptions in WasmGC].
+          | name == "catch#" || name == "raise#" -> repLaneRawSorts resReps
           | otherwise -> refusePrimop name
       MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
       MForeignDynamic _ _
@@ -4399,8 +4478,13 @@ resolveSigs te defs rawParams results funOrder cons = do
   -- list, appended after every function signature so existing type
   -- indices stay stable.
   let (groups3, sigTypes3) = registerMultiResultSigs groups2 sigTypes2
+      -- See Note [Explicit Haskell stack exceptions in WasmGC]:
+      -- register the payload-free exception tag signature,
+      -- appended after every function signature so existing
+      -- indices stay stable.
+      (groups4, sigTypes4) = registerHsXSigs groups3 sigTypes3
   paramSorts <- mapM (resolveParam classOf canon) nodes
-  return (Map.fromList paramSorts, funTypes, groups3, sigTypes3)
+  return (Map.fromList paramSorts, funTypes, groups4, sigTypes4)
   where
     registerMultiResultSigs groups0 sigTypes0 =
       let (gs, sts, _) =
@@ -4416,6 +4500,23 @@ resolveSigs te defs rawParams results funOrder cons = do
           | otherwise =
               ( gs ++ [RecGroup [SubType True [] (CT_Func (FuncType [] rs))]]
               , Map.insert nxt (FuncType [] rs) sts
+              , nxt + 1
+              )
+    registerHsXSigs groups0 sigTypes0
+      | not (usesCatchRaiseDefs (Map.elems defs)) = (groups0, sigTypes0)
+      | otherwise =
+          let wanted = [FuncType [] []]
+              nxt0 = case Map.keys sigTypes0 of
+                [] -> recLen te
+                ks -> maximum ks + 1
+              (gs, sts, _) = foldl registerSig (groups0, sigTypes0, nxt0) wanted
+          in (gs, sts)
+      where
+        registerSig (gs, sts, nxt) sig
+          | sig `elem` Map.elems sts = (gs, sts, nxt)
+          | otherwise =
+              ( gs ++ [RecGroup [SubType True [] (CT_Func sig)]]
+              , Map.insert nxt sig sts
               , nxt + 1
               )
     classSkel classOf constMap (root, _) = do
@@ -4839,6 +4940,7 @@ data LaySt = LaySt
   , lsStrTmpUsed :: Bool
   , lsSliceTmpUsed :: Bool
   , lsBoxedSliceTmpUsed :: Bool
+  , lsHsXTmpUsed :: Bool
   , lsGlob :: Word32
   }
 
@@ -4880,6 +4982,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       , lsStrTmpUsed = False
       , lsSliceTmpUsed = False
       , lsBoxedSliceTmpUsed = False
+      , lsHsXTmpUsed = False
       , lsGlob = globBase
       }
     foldParams st [] = Right st
@@ -5007,10 +5110,21 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
           (locals7, boxedSliceTmp) = case lsBoxedSliceTmpUsed st of
             False -> (locals6, Nothing)
             True -> (locals6 ++ [boxedRefSort], Just boxedSliceBase)
+          -- See Note [Explicit Haskell stack exceptions in
+          -- WasmGC]: frame cursor, boxed payload and handler
+          -- entry flag follow the boxed slice slot.
+          hsXBase = boxedSliceBase + case boxedSliceTmp of
+            Nothing -> 0
+            Just _ -> 1
+          hsXRefSort = VT_Ref (RefType True (HT_Var (teHsXIdx te)))
+          (locals8, hsXTmp) = case lsHsXTmpUsed st of
+            False -> (locals7, Nothing)
+            True -> ( locals7 ++ [hsXRefSort, closureSort te, VT_I64]
+                    , Just (hsXBase, hsXBase + 1, hsXBase + 2) )
       return
         ( Layout
             { layParamCount = paramCount
-            , layLocals = locals7
+            , layLocals = locals8
             , layVars = vars
             , layMemos = lsMemos st
             , layNeedsScratch = lsScratchUsed st
@@ -5022,6 +5136,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
             , layStrTmp = strTmp
             , laySliceTmp = sliceTmp
             , layBoxedSliceTmp = boxedSliceTmp
+            , layHsXTmp = hsXTmp
             , layLets = lsLets st
             }
         , lsGlob st
@@ -5151,6 +5266,11 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
           || name == "unmaskAsyncExceptions#"
           || name == "maskUninterruptible#" =
           st {lsMaskTmpUsed = True}
+      -- See Note [Explicit Haskell stack exceptions in WasmGC]:
+      -- catch\/raise sites spill the frame cursor, payload and
+      -- entry flag to per-frame slots.
+      | name == "catch#" || name == "raise#" =
+          st {lsHsXTmpUsed = True}
     markLoop st _ = st
     walkLet st binder rhs body = do
       cls <- orRefuse (Map.lookup (key, binderIdent binder) classMap) "unclassified let binding"
@@ -5366,6 +5486,7 @@ data Layout = Layout
   , layStrTmp :: Maybe (Word32, Word32, Word32)
   , laySliceTmp :: Maybe Word32
   , layBoxedSliceTmp :: Maybe Word32
+  , layHsXTmp :: Maybe (Word32, Word32, Word32)
   , layLets :: Map.Map MstgIdent LetClass
   } deriving (Show)
 
@@ -5958,6 +6079,8 @@ cmpOp ctx env op args resReps mTycon isTail = case op of
       -- action applications carry their captures, so they bypass
       -- the fixed-arity table even though they stay listed there
       -- for thunk classification ('isIntrinsicOp').
+      | name == "catch#" -> cmpCatch ctx env args isTail
+      | name == "raise#" -> cmpRaise ctx env args resReps isTail
       | name `elem` actionPrimops -> cmpActionPrimop ctx env name args isTail
       | otherwise -> case lookup name intrinsicArgCounts of
           Just arity -> do
@@ -6215,20 +6338,65 @@ boxedSliceTmpOf ctx env = do
   layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
   orRefuse (layBoxedSliceTmp layout) "internal: boxed clone without a slice local"
 
--- | Mask-save local for the mask implementations (See Note [Masking
--- state in WasmGC]): allocated by the layout builder exactly when
--- the function uses a mask primop.
-maskTmpOf :: Ctx -> Env -> Either String Word32
-maskTmpOf ctx env = do
-  layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
-  orRefuse (layMaskTmp layout) "internal: mask without a save local"
-
 -- | Index of the module mask-state global (See Note [Masking state
 -- in WasmGC]): appended after all memo cells, so two globals per
 -- memo site ('memoGlobs'). Only meaningful when 'usesMask' holds.
 maskGlobalIdx :: Ctx -> Word32
 maskGlobalIdx ctx =
   sum [2 * fromIntegral (length (layMemos layout)) | layout <- Map.elems (cxLayouts ctx)]
+
+-- | Index of the @$HsXStack@ chain-head global (See Note
+-- [Explicit Haskell stack exceptions in WasmGC]): appended after
+-- the mask global and the two-per-CAF one-shot cells (See Note
+-- [Multi-CAF one-shot init globals in WasmGC]) when both exist.
+-- Only meaningful when 'usesHsXStackDefs' holds.
+hsXHeadIdx :: Ctx -> Word32
+hsXHeadIdx ctx =
+  maskGlobalIdx ctx
+    + (case usesMask (Map.elems (cxDefs ctx)) of
+        True -> 1
+        False -> 0)
+    + 2 * fromIntegral (length (cxCafOrder ctx))
+
+-- | Explicit-stack scratch triple (frame cursor, boxed payload,
+-- handler entry flag) for 'catch#'\/'raise#' sites (See Note
+-- [Explicit Haskell stack exceptions in WasmGC]): allocated by
+-- the layout builder exactly when the function uses either.
+hsXTmpOf :: Ctx -> Env -> Either String (Word32, Word32, Word32)
+hsXTmpOf ctx env = do
+  layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
+  orRefuse (layHsXTmp layout) "internal: catch/raise without explicit-stack slots"
+
+-- | Push one @$HsXStack@ frame of the given kind onto the chain
+-- head, saving the current mask lane (See Note [Explicit
+-- Haskell stack exceptions in WasmGC]).
+hsXPush :: Ctx -> HsXFrameKind -> [Instr]
+hsXPush ctx kind =
+  [ I_I32Const (hsXFrameKindCode kind)
+  , I_GlobalGet (maskGlobalIdx ctx)
+  , I_GlobalGet (hsXHeadIdx ctx)
+  , I_RefNull (HT_Var (teHsXIdx (cxTe ctx)))
+  , I_StructNew (teHsXIdx (cxTe ctx))
+  , I_GlobalSet (hsXHeadIdx ctx)
+  ]
+
+-- | Pop the chain-head frame on the normal path, restoring its
+-- saved mask lane when the caller asks. The head is re-read
+-- from the global (never a stale local), so nested balanced
+-- pushes and pops inside the action cannot skew the pop.
+hsXPopHead :: Ctx -> Bool -> [Instr]
+hsXPopHead ctx restoreMask =
+  (case restoreMask of
+     True ->
+       [ I_GlobalGet (hsXHeadIdx ctx)
+       , I_StructGet (teHsXIdx (cxTe ctx)) hsXFieldSavedMask
+       , I_GlobalSet (maskGlobalIdx ctx)
+       ]
+     False -> [])
+    ++ [ I_GlobalGet (hsXHeadIdx ctx)
+       , I_StructGet (teHsXIdx (cxTe ctx)) hsXFieldNext
+       , I_GlobalSet (hsXHeadIdx ctx)
+       ]
 
 -- | Print scratch triple for 'itos' (See Note [Standard output in
 -- WasmGC]): an @i64@ work slot, a string accumulator and a sign
@@ -6348,6 +6516,52 @@ usesSyncCells mod_ = any itemUses (mstgItems mod_)
     isIORefCellIdent fun =
       isNewIORefIdent fun || isReadIORefIdent fun || isWriteIORefIdent fun
 
+-- | Primops installing or unwinding @$HsXStack@ frames (See
+-- Note [Explicit Haskell stack exceptions in WasmGC]).
+hsXPrimops :: [String]
+hsXPrimops =
+  [ "catch#", "raise#"
+  , "maskAsyncExceptions#", "unmaskAsyncExceptions#"
+  , "maskUninterruptible#"
+  ]
+
+-- | Whether any body uses @catch#@\/@raise#@ (the tag-emitting
+-- primops; mask-only modules push frames but throw no tag).
+usesCatchRaiseExpr :: MstgExpr -> Bool
+usesCatchRaiseExpr expr = case expr of
+  MOp (MPrimOp name) _ _ _ -> name `elem` ["catch#", "raise#"]
+  _ -> False
+
+-- | Whether the module uses any @$HsXStack@ primop: 'buildTypeEnv'
+-- emits the frame subtype exactly then.
+usesHsXStackMod :: MstgModule -> Bool
+usesHsXStackMod mod_ = any itemUses (mstgItems mod_)
+  where
+    itemUses (MBindGroup _ binds) = any bindUses binds
+    itemUses (MStringItem _ _) = False
+    bindUses (MstgBind _ rhs) = case rhs of
+      MClosure _ _ _ _ body _ _ -> exprAny isHsXOp body
+      MThunk body -> exprAny isHsXOp body
+      MSingleEntry body -> exprAny isHsXOp body
+      MConRhs _ _ _ _ -> False
+      MSelector _ _ _ -> False
+    isHsXOp expr = case expr of
+      MOp (MPrimOp name) _ _ _ -> name `elem` hsXPrimops
+      _ -> False
+
+-- | The same scan over resolved function definitions (globals
+-- and tag emission in 'compileWith').
+usesHsXStackDefs :: [FunDef] -> Bool
+usesHsXStackDefs defs = any (exprAny isHsXOp . fdBody) defs
+  where
+    isHsXOp expr = case expr of
+      MOp (MPrimOp name) _ _ _ -> name `elem` hsXPrimops
+      _ -> False
+
+-- | Whether any resolved function uses @catch#@\/@raise#@.
+usesCatchRaiseDefs :: [FunDef] -> Bool
+usesCatchRaiseDefs defs = any (exprAny usesCatchRaiseExpr . fdBody) defs
+
 -- | Primops of the boxed small-array lane (See Notes [Boxed small
 -- arrays in WasmGC] and [Boxed array copy in WasmGC]). The boxed
 -- @Array#@ family shares @$SmallArr@, so its names join the same
@@ -6397,6 +6611,10 @@ usesMask = any (exprAny isMaskOp . fdBody)
         | name == "maskAsyncExceptions#"
             || name == "unmaskAsyncExceptions#"
             || name == "maskUninterruptible#"
+            -- See Note [Explicit Haskell stack exceptions in
+            -- WasmGC]: a catch frame saves the mask lane, so
+            -- @catch#@ needs the mask global too.
+            || name == "catch#"
             || name == "getMaskingState#" -> True
       _ -> False
 
@@ -7191,19 +7409,24 @@ cmpActionPrimop ctx env name args isTail = do
   code <- case name of
     "atomically#" -> Right (finish isTail results argCode funCode callOp retOp)
     _ -> do
-      tmp <- maskTmpOf ctx env
-      newMask <- case name of
-        "maskAsyncExceptions#" -> Right (1 :: Integer)
-        "unmaskAsyncExceptions#" -> Right 0
-        "maskUninterruptible#" -> Right 2
+      -- See Note [Explicit Haskell stack exceptions in WasmGC]:
+      -- the saved mask lane rides the pushed @$HsXStack@ frame
+      -- (and is restored from it on the normal path); on the
+      -- unwind path an enclosing catch frame restores it while
+      -- popping this frame, so no local-only copy is load-bearing.
+      (kind, newMask) <- case name of
+        "maskAsyncExceptions#" -> Right (HsXMaskFrame, 1 :: Integer)
+        "unmaskAsyncExceptions#" -> Right (HsXUnmaskFrame, 0)
+        "maskUninterruptible#" -> Right (HsXMaskUninterruptibleFrame, 2)
         _ -> refuse ("internal: not a mask primop: " ++ name)
       let mIdx = maskGlobalIdx ctx
       return
-        ( [I_GlobalGet mIdx, I_LocalSet tmp, I_I64Const newMask, I_GlobalSet mIdx]
+        ( hsXPush ctx kind
+            ++ [I_I64Const newMask, I_GlobalSet mIdx]
             ++ argCode
             ++ funCode
             ++ callOp
-            ++ [I_LocalGet tmp, I_GlobalSet mIdx]
+            ++ hsXPopHead ctx True
         )
   _ <- checkTail (cxTe ctx) env results isTail
   return (code, results)
@@ -7215,6 +7438,140 @@ cmpActionPrimop ctx env name args isTail = do
     cmpActionArg param arg = case (param, arg) of
       (VT_I64, MLitArg NullAddrLit) -> Right [I_I64Const 0]
       _ -> cmpCallArg ctx env param arg
+
+-- | Compile @catch# act handler s@ (See Note [Explicit Haskell
+-- stack exceptions in WasmGC]): push a catch frame, run the
+-- action under one @try_table@ whose catch clause is transport
+-- only, and on the unwind path pop the explicit chain up to the
+-- catch frame (restoring saved mask lanes) before calling the
+-- handler with the boxed payload. The handler arm is reached by
+-- a payload-free catch branch to the enclosing loop label; the
+-- entry flag local discriminates the first (fallthrough)
+-- entry from the catch entry, so a null payload still routes
+-- correctly. Fail closed on captured actions\/handlers (their
+-- argument lists would not match the primop's trailing state
+-- arguments), multi-lane results, and non-lifted payloads.
+cmpCatch :: Ctx -> Env -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpCatch ctx env args isTail = do
+  let te = cxTe ctx
+      hsXIdx = teHsXIdx te
+      headG = hsXHeadIdx ctx
+      maskG = maskGlobalIdx ctx
+  (actFun, hdlFun, rest) <- case args of
+    (MVarArg act : MVarArg hdl : trailing) -> Right (act, hdl, trailing)
+    _ -> refuse "catch# needs an action, a handler and a state argument"
+  (aParams, aResults, aFunCode, aCall) <- targetOf actFun
+  (hParams, hResults, hFunCode, hCall) <- targetOf hdlFun
+  _ <- case aResults == hResults of
+    True -> Right ()
+    False -> refuse "catch# action and handler results disagree"
+  res <- case aResults of
+    [single] -> Right single
+    _ -> refuse "catch# needs a single result lane"
+  _ <- case length rest == length aParams of
+    True -> Right ()
+    False -> refuse "catch# action argument count disagrees with parameter count (captured actions unsupported)"
+  _ <- case length hParams == 1 + length rest of
+    True -> Right ()
+    False -> refuse "catch# handler argument count disagrees with parameter count (captured handlers unsupported)"
+  payloadSort <- case hParams of
+    (first : _) -> Right first
+    [] -> refuse "catch# handler needs an exception parameter"
+  _ <- case heapSubtypeOf te (closureSort te) payloadSort of
+    True -> Right ()
+    False -> refuse "catch# handler exception parameter must be lifted"
+  (frameTmp, payloadTmp, flagTmp) <- hsXTmpOf ctx env
+  actCode <- concat <$> mapM (uncurry stateArg) (zip aParams rest)
+  hStateCode <- concat <$> mapM (uncurry stateArg) (zip (drop 1 hParams) rest)
+  _ <- checkTail te env [res] isTail
+  -- The unwind loop copies each popped frame's boxed payload
+  -- (only the frame that was current at the @raise#@ carries
+  -- one) into the payload slot, so the handler reads the
+  -- payload off the explicit stack, never off the Wasm stack.
+  let unwind =
+        [ I_Block BT_Empty
+            [ I_Loop BT_Empty
+                ( [ I_GlobalGet headG, I_LocalSet frameTmp
+                  , I_LocalGet frameTmp, I_RefIsNull
+                  , I_If BT_Empty [I_Unreachable] []
+                  , I_LocalGet frameTmp, I_StructGet hsXIdx hsXFieldPayload, I_RefIsNull
+                  , I_If BT_Empty []
+                      [I_LocalGet frameTmp, I_StructGet hsXIdx hsXFieldPayload, I_LocalSet payloadTmp]
+                  , I_LocalGet frameTmp, I_StructGet hsXIdx hsXFieldKind
+                  , I_I32Const (hsXFrameKindCode HsXCatchFrame), I_I32Eq, I_BrIf 1
+                  , I_LocalGet frameTmp, I_StructGet hsXIdx hsXFieldSavedMask, I_GlobalSet maskG
+                  , I_LocalGet frameTmp, I_StructGet hsXIdx hsXFieldNext, I_GlobalSet headG
+                  , I_Br 0
+                  ]
+                )
+            ]
+        , I_LocalGet frameTmp, I_StructGet hsXIdx hsXFieldSavedMask, I_GlobalSet maskG
+        , I_LocalGet frameTmp, I_StructGet hsXIdx hsXFieldNext, I_GlobalSet headG
+        ]
+      code =
+        [ I_I64Const 0, I_LocalSet flagTmp
+        , I_Block (BT_Val res)
+            [ I_Loop (BT_Val res)
+                [ I_LocalGet flagTmp, I_I64Eqz
+                , I_If
+                    (BT_Val res)
+                    [ I_I64Const 1, I_LocalSet flagTmp
+                    , I_TryTable (BT_Val res) [CatchAll 1]
+                        (hsXPush ctx HsXCatchFrame ++ actCode ++ aFunCode ++ aCall ++ hsXPopHead ctx False)
+                    , I_Br 2
+                    ]
+                    (unwind ++ [I_LocalGet payloadTmp] ++ hStateCode ++ hFunCode ++ hCall)
+                ]
+            ]
+        ]
+  return (code, [res])
+  where
+    targetOf fun = do
+      target <- resolveCallTarget ctx env fun
+      case target of
+        CTGlobal key -> do
+          params <- orRefuse (Map.lookup key (cxFunParams ctx)) "unknown function parameters"
+          results <- orRefuse (Map.lookup key (cxFunResults ctx)) "unknown function results"
+          fidx <- orRefuse (Map.lookup key (cxFunIdx ctx)) "unknown function"
+          return (params, results, [], [I_Call fidx])
+        CTLocal sigIdx sig -> do
+          (funCode, _) <- cmpVar ctx env fun
+          return (ftParams sig, ftResults sig, funCode, [I_CallRef sigIdx])
+    stateArg param arg = case (param, arg) of
+      (VT_I64, MLitArg NullAddrLit) -> Right [I_I64Const 0]
+      _ -> cmpCallArg ctx env param arg
+
+-- | Compile @raise# exn@ (See Note [Explicit Haskell stack
+-- exceptions in WasmGC]): box the payload into the current
+-- frame's payload slot, then transfer through the one
+-- payload-free exception tag to the nearest enclosing catch
+-- frame's handler arm, which reads the payload back off the
+-- explicit stack. With no live frame the payload boxes nowhere
+-- and the throw traps at the host boundary, like an uncaught
+-- Haskell exception.
+cmpRaise :: Ctx -> Env -> [MstgArg] -> [MstgRep] -> Bool -> Either String ([Instr], [ValType])
+cmpRaise ctx env args resReps isTail = do
+  let te = cxTe ctx
+      hsXIdx = teHsXIdx te
+      headG = hsXHeadIdx ctx
+  payloadArg <- case args of
+    [single] -> Right single
+    _ -> refuse "raise# needs exactly one exception argument"
+  payloadCode <- cmpRefArg ctx env (closureSort te) payloadArg
+  sorts <- repLaneValSorts te resReps
+  _ <- checkTail te env sorts isTail
+  (_, payloadTmp, _) <- hsXTmpOf ctx env
+  return
+    ( payloadCode
+        ++ [ I_LocalSet payloadTmp
+           , I_GlobalGet headG, I_RefIsNull
+           , I_If BT_Empty
+               []
+               [ I_GlobalGet headG, I_LocalGet payloadTmp, I_StructSet hsXIdx hsXFieldPayload ]
+           , I_LocalGet payloadTmp, I_Throw 0
+           ]
+    , sorts
+    )
 
 -- | Compile an 'itos' application (See Note [Standard output in
 -- WasmGC]): an unboxed integer plus a '[Char]' tail to the
@@ -9181,6 +9538,15 @@ collectRefFuncs ctx order = dedup <$> concat <$> mapM (walkDef ctx) order
       params <- orRefuse (Map.lookup key (cxFunParams ctx_)) "unknown function parameters"
       walkExpr params (fdBody def)
       where
+        liftedRefFor fun
+          | isLocalIdent fun = case Map.lookup (key, fun) (cxLiftBind ctx_) of
+              Just name -> do
+                lkey <- orRefuse (Map.lookup name (cxLiftKey ctx_)) "unknown lifted function"
+                return [lkey]
+              Nothing -> Right []
+          | otherwise = case Map.lookup fun (cxGlobOf ctx_) of
+              Just gkey -> Right [gkey]
+              Nothing -> refuse ("unknown function: " ++ show fun)
         walkExpr params expr = case expr of
           MApp fun args -> callSite fun args
           MDirectCall fun args _ -> callSite fun args
@@ -9189,6 +9555,10 @@ collectRefFuncs ctx order = dedup <$> concat <$> mapM (walkDef ctx) order
           MLit _ -> Right []
           MCon _ _ -> Right []
           MOp (MPrimOp p) args _ _
+            -- Catch action\/handler materialise like action
+            -- primop targets (See Note [Explicit Haskell stack
+            -- exceptions in WasmGC]).
+            | p == "catch#" -> concat <$> mapM liftedRefFor [fun | MVarArg fun <- take 2 args]
             | p `elem` actionPrimops -> case args of
                 -- The action target materializes as a lifted function
                 -- whose binding emits 'ref.func', so it needs a
@@ -13790,6 +14160,16 @@ compileWith profile mod_ entry exportSpecs = do
   _ <- case needsStart && not (null entryParams) of
     True -> refuse "WASI _start entry must take no parameters"
     False -> Right ()
+  -- See Note [Explicit Haskell stack exceptions in WasmGC]: the
+  -- one exception tag exists exactly when a body uses
+  -- @catch#@\/@raise#@; its signature was registered in
+  -- 'resolveSigs', and a missing registration fails closed here.
+  hsXTagTypeIdxs <-
+    case usesCatchRaiseDefs (Map.elems (cxDefs ctx)) of
+      False -> Right []
+      True -> case [idx | (idx, sig) <- Map.toList (cxSigTypes ctx), sig == FuncType [] []] of
+        (idx : _) -> Right [idx]
+        [] -> refuse "internal: exception tag signature not registered"
   let startTypeIdx = fromIntegral (sum [length subs | RecGroup subs <- teRecGroup te : sigGroups]) :: Word32
       startIdx = nImp + fromIntegral (length funcs)
       startFunc = WasmFunc startTypeIdx []
@@ -13827,7 +14207,7 @@ compileWith profile mod_ entry exportSpecs = do
       , wmMems = case usesPrint of
           True -> [WasmMem printMemoryPages printMemoryPages]
           False -> []
-      , wmTags = []
+      , wmTags = map WasmTag hsXTagTypeIdxs
       }
   -- See Note [Multi-result block types in heap lowering]: every
   -- multi-result block annotation emitted above must name a
@@ -13877,10 +14257,21 @@ compileWith profile mod_ entry exportSpecs = do
       -- function order.
       cafGlobals <- concat <$> mapM (cafGlob ctx) (cxCafOrder ctx)
       -- See Note [Masking state in WasmGC]: the mask-state global
-      -- trails all memo cells.
-      case usesMask (Map.elems (cxDefs ctx)) of
-        True -> Right (memoGlobals ++ [WasmGlobal True VT_I64 [I_I64Const 0]] ++ cafGlobals)
-        False -> Right (memoGlobals ++ cafGlobals)
+      -- trails all memo cells, then the CAF cells (See Note
+      -- [Multi-CAF one-shot init globals in WasmGC]). See Note
+      -- [Explicit Haskell stack exceptions in WasmGC]: the
+      -- @$HsXStack@ chain-head global trails the CAF cells
+      -- exactly when the module pushes frames ('hsXHeadIdx'
+      -- computes the same index).
+      let defs = Map.elems (cxDefs ctx)
+          maskGlobals = case usesMask defs of
+            True -> [WasmGlobal True VT_I64 [I_I64Const 0]]
+            False -> []
+          hsXIdx = teHsXIdx (cxTe ctx)
+          hsXGlobals = case usesHsXStackDefs defs of
+            True -> [WasmGlobal True (VT_Ref (RefType True (HT_Var hsXIdx))) [I_RefNull (HT_Var hsXIdx)]]
+            False -> []
+      return (memoGlobals ++ maskGlobals ++ cafGlobals ++ hsXGlobals)
     cafGlob ctx key = do
       _cells <- orRefuse (Map.lookup key (cxCafs ctx)) "unknown CAF cells"
       sort <- case Map.lookup key (cxFunResults ctx) of
@@ -13927,7 +14318,7 @@ valSortsResolved te idxToRaw callee env expr = case expr of
     | isThenIOIdent fun -> thenValSort args
     | otherwise -> callee fun
   MPureRecCall fun _ _ _ -> callee fun
-  MOp op _ resReps _ -> case op of
+  MOp op args resReps _ -> case op of
     MPrimOp name -> case primSpec name of
       Just spec -> Right [psResult spec]
       Nothing
@@ -14006,10 +14397,19 @@ valSortsResolved te idxToRaw callee env expr = case expr of
         -- See Note [Sequential synchronisation cells in WasmGC].
         | name `elem` ["newMutVar#", "newMVar#", "newEmptyMVar#", "newTVar#"] ->
             Right [syncCellSort]
-        | name `elem` ["readMutVar#", "readTVar#", "readTVarIO#", "readMVar#", "takeMVar#", "atomically#", "maskAsyncExceptions#", "unmaskAsyncExceptions#", "maskUninterruptible#", "retry#", "atomicSwapMutVar#"] ->
+        | name `elem` ["readMutVar#", "readTVar#", "readTVarIO#", "readMVar#", "takeMVar#", "atomically#", "retry#", "atomicSwapMutVar#"] ->
             cellValueSortResolved te resReps
+        | name `elem` ["maskAsyncExceptions#", "unmaskAsyncExceptions#", "maskUninterruptible#"] ->
+            repLaneValSorts te resReps
         | name `elem` ["writeMutVar#", "writeTVar#", "putMVar#", "isEmptyMVar#", "getMaskingState#"] ->
             Right [VT_I64]
+        -- See Note [Explicit Haskell stack exceptions in WasmGC]:
+        -- the catch result is its action's result; raise# takes
+        -- its polymorphic lane from the site reps.
+        | name == "catch#" -> case args of
+            (MVarArg act : _ : _) -> callee act
+            _ -> refuse "catch# needs an action, a handler and a state argument"
+        | name == "raise#" -> repLaneValSorts te resReps
         | otherwise -> refusePrimop name
     MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
     MForeignDynamic _ _

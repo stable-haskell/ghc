@@ -46,6 +46,9 @@ module WasmGcAst
   , gcRefCastNull, gcBrOnCast, gcBrOnCastFail, gcRefI31
   , gcI31GetS, gcI31GetU
   , gcAnyConvertExtern, gcExternConvertAny
+  , HsXFrameKind (..)
+  , hsXFrameKindCode, hsXFieldKind, hsXFieldSavedMask, hsXFieldNext
+  , hsXFieldPayload, hsXFrameFields, hsXFrameSubtype
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -472,3 +475,63 @@ gcI31GetU = 0x1E
 gcAnyConvertExtern, gcExternConvertAny :: Word32
 gcAnyConvertExtern = 0x1A
 gcExternConvertAny = 0x1B
+
+-- Note [Explicit Haskell stack frames in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Haskell exception and masking state lives on an explicit RTS
+-- stack (INV-STACK-001\/002), never in Wasm exception-handling
+-- operators as load-bearing semantics and never only in host
+-- locals: each @catch#@ installs a catch frame, each
+-- @maskAsyncExceptions#@\/@unmaskAsyncExceptions#@\/
+-- @maskUninterruptible#@ installs a mask frame, and @raise#@
+-- boxes its payload into the current frame before unwinding.
+-- A frame is one @$HsXStack@ struct: field 0 is the frame kind
+-- ('HsXFrameKind' code), field 1 the saved 'MaskingState' lane
+-- restored when the frame is popped or unwound past, field 2 the
+-- next (older) frame or null, and field 3 the latest raised
+-- payload boxed onto the frame. Frames form a singly linked
+-- chain headed by one module global, appended to the leading
+-- recursive type group exactly when a module uses the exception
+-- primops ('MstgToWasmGc' gates emission, so other modules keep
+-- their type layout). The Wasm @try_table@ the catch lowering
+-- emits is transport only: it carries the boxed payload to the
+-- loop-label handler, which then unwinds the explicit chain --
+-- popping mask frames (restoring each saved mask lane) up to and
+-- including its catch frame -- before calling the handler, so
+-- no Haskell state survives only in a Wasm frame.
+data HsXFrameKind
+  = HsXCatchFrame
+  | HsXMaskFrame
+  | HsXUnmaskFrame
+  | HsXMaskUninterruptibleFrame
+  deriving (Eq, Show)
+
+-- | Stored kind codes in frame field 0, matching the delivery
+-- table's mask-state order (0 unmasked catch, 1 masked, 2
+-- unmasked-under-mask, 3 masked-uninterruptible).
+hsXFrameKindCode :: HsXFrameKind -> Integer
+hsXFrameKindCode HsXCatchFrame = 0
+hsXFrameKindCode HsXMaskFrame = 1
+hsXFrameKindCode HsXUnmaskFrame = 2
+hsXFrameKindCode HsXMaskUninterruptibleFrame = 3
+
+-- | Frame field indices: kind, saved mask, next frame, payload.
+hsXFieldKind, hsXFieldSavedMask, hsXFieldNext, hsXFieldPayload :: Word32
+hsXFieldKind = 0
+hsXFieldSavedMask = 1
+hsXFieldNext = 2
+hsXFieldPayload = 3
+
+-- | The @$HsXStack@ struct fields at frame type index @self@.
+hsXFrameFields :: Word32 -> [FieldType]
+hsXFrameFields self =
+  [ FieldType False (ST_Val VT_I32)
+  , FieldType False (ST_Val VT_I64)
+  , FieldType False (ST_Val (VT_Ref (RefType True (HT_Var self))))
+  , FieldType True (ST_Val (VT_Ref (RefType True (HT_Var 0))))
+  ]
+
+-- | The final @$HsXStack@ subtype of @$Closure@ (index 0, so
+-- frame references subtype the heap root like the cell lane).
+hsXFrameSubtype :: Word32 -> SubType
+hsXFrameSubtype self = SubType True [0] (CT_Struct (hsXFrameFields self))
