@@ -85,7 +85,12 @@ public final class SourceDriver {
    *     should_fail typechecker spellings {@code -fdefer-type-errors}
    *     (and defer negations), {@code -Wmissing-signatures},
    *     {@code -Wdeferred-type-errors}, incomplete-pattern flags and
-   *     {@code -Werror=}/{@code -Wwarn=} groups ride the same lane), the boolean
+   *     {@code -Werror=}/{@code -Wwarn=} groups ride the same lane; the
+   *     w277 compat/unused-packages/category/TH spellings
+   *     ({@code -Wcompat}, {@code -Wunused-packages},
+   *     {@code -Wdeprecations}, {@code -Werror=warnings-deprecations},
+   *     {@code -XTemplateHaskell}/{@code -XExplicitForAll} and negations)
+   *     ride the same lane), the boolean
    *     {@code -w}/{@code -cpp}/{@code -haddock}/{@code -no-hs-main}/
    *     {@code -static}/{@code -hide-all-packages}/{@code -prof}
    *     shapes, joined {@code -D}/{@code -U}/{@code -I}/{@code -i}
@@ -593,7 +598,28 @@ public final class SourceDriver {
       "-Werror=deferred-type-errors", "-Wno-error=deferred-type-errors",
       "-Werror=incomplete-patterns", "-Wno-error=incomplete-patterns",
       "-Werror=incomplete-record-updates", "-Werror=incomplete-uni-patterns",
-      "-Wwarn=missing-signatures", "-Wwarn=deferred-type-errors");
+      "-Wwarn=missing-signatures", "-Wwarn=deferred-type-errors",
+      // W277: compat/unused-packages/category/TH spellings (stock ghc
+      // 9.14 --show-options, verified -c): -Wcompat (and its
+      // payloads) gates the compat group, -Wunused-packages warns on
+      // -package units the compilation never needed, the
+      // deprecations/extended-warnings categories promote via
+      // -Werror=<category> (WarningCategory6 shape), and the
+      // TemplateHaskell/ExplicitForAll/-fenable-th-splice-warnings
+      // flags wire TH splices to the frontend's own diagnostics.
+      // Exact-match here keeps frontend stderr/rc byte-identical.
+      "-Wcompat", "-Wno-compat", "-Wcompat-unqualified-imports",
+      "-Wno-compat-unqualified-imports", "-Werror=compat", "-Wno-error=compat",
+      "-Wwarn=compat", "-Wunused-packages", "-Wno-unused-packages",
+      "-Werror=unused-packages", "-Wno-error=unused-packages",
+      "-Wwarn=unused-packages", "-Wdeprecations", "-Wno-deprecations",
+      "-Werror=warnings-deprecations", "-Wno-error=warnings-deprecations",
+      "-Wwarn=warnings-deprecations", "-Wextended-warnings",
+      "-Wno-extended-warnings", "-Werror=extended-warnings",
+      "-Wno-error=extended-warnings", "-Wwarn=extended-warnings",
+      "-XTemplateHaskell", "-XNoTemplateHaskell", "-XExplicitForAll",
+      "-XNoExplicitForAll", "-XTemplateHaskellQuotes", "-XNoTemplateHaskellQuotes",
+      "-fenable-th-splice-warnings", "-fno-enable-th-splice-warnings");
 
   /**
    * Value-taking GHC flags forwarded verbatim with their value
