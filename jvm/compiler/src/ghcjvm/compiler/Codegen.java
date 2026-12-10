@@ -27979,7 +27979,20 @@ final class Codegen {
       // W268 synthetic bottom in value position: the entered bottom
       // faults here (target-defined eager edge for the absent-module
       // fallback; module-present programs never reach this lane).
-      emitAbsentSumBottom(m.cb);
+      // W277-s1b: the value lane is completed with a null local
+      // (the allocate() precedent minus its eager leg) instead of
+      // falling through to the constructor descriptor lookup below,
+      // which refused every unboxed-sum call site that passes the
+      // absent bottom in an unused slot (unboxedsums1, GHC-internal
+      // sum reconstructions). The leg is not emitted here: in value
+      // position the slot is lazy (an unused sum slot must never be
+      // entered), so faulting eagerly at load time would refuse
+      // dead slots; entering the null lane faults in the dispatcher
+      // if a strict projection ever forces it.
+      Local absent = m.alloc(true);
+      m.cb.aconst_null();
+      m.cb.astore(absent.slot());
+      return new Val(absent, null);
     }
     String key = id.key();
     String kind = "binding";

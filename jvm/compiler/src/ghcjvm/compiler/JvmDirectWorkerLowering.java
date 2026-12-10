@@ -5487,6 +5487,13 @@ final class JvmDirectWorkerLowering {
         if (s != null) {
           return s;
         }
+        // W277-s1b: the exact synthetic absent-sum bottom in value
+        // position (an unused unboxed-sum slot) rides the lifted
+        // lane as a null reference, mirroring Codegen.staticVal;
+        // same-named user bindings keep the fail-closed null lane.
+        if (Admission.isAbsentSumBottom(va.id())) {
+          return Rep.LIFTED;
+        }
         return nullaryOrStaticRefLane(va.id());
       }
       if (a instanceof LitArg la) {
@@ -11116,6 +11123,15 @@ final class JvmDirectWorkerLowering {
 
     void loadArg(Arg a) throws Codegen.Failure {
       if (a instanceof VarArg va) {
+        // W277-s1b: exact synthetic absent-sum bottom (Scan admitted
+        // the lifted lane above): push the null reference lane value,
+        // mirroring Codegen.staticVal. The slot is lazy; a strict
+        // projection that enters it faults in the dispatcher, and
+        // the abort edge replays through the eager machine.
+        if (Admission.isAbsentSumBottom(va.id())) {
+          m.cb.aconst_null();
+          return;
+        }
         Codegen.Local l = env.get(va.id().key());
         if (l == null) {
           if (!tryLoadStaticOrNullaryRef(va.id())) {
