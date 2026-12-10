@@ -1508,6 +1508,45 @@ byteSwap64 a =
     shrMask k m v = v ++ [I_I64Const k, I_I64ShrU, I_I64Const m, I_I64And]
     shlMask k m v = v ++ [I_I64Const k, I_I64Shl, I_I64Const m, I_I64And]
 
+-- | One SWAR swap stage of 'bitReverse64': swap fields @dist@ bits
+-- apart within each @2*dist@-bit block selected by @mask@.
+swap64 :: Integer -> Integer -> [Instr] -> [Instr]
+swap64 dist mask a =
+  (narrowMask mask a ++ [I_I64Const dist, I_I64Shl])
+    ++ (a ++ [I_I64Const dist, I_I64ShrU, I_I64Const mask, I_I64And, I_I64Or])
+
+-- | 64-bit bit reversal (@bitReverse64#@, See Note [64-bit shifts
+-- and bit reverse in WasmGC]).
+bitReverse64 :: [Instr] -> [Instr]
+bitReverse64 a =
+  swap64 32 0xFFFFFFFF
+    (swap64 16 0xFFFF0000FFFF
+      (swap64 8 0x00FF00FF00FF00FF
+        (swap64 4 0x0F0F0F0F0F0F0F0F
+          (swap64 2 0x3333333333333333 (swap64 1 0x5555555555555555 a)))))
+
+-- Note [64-bit shifts and bit reverse in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The genuine GHC 9.14 @Int64#@ shifts @uncheckedIShiftL64#@,
+-- @uncheckedIShiftRA64#@ and @uncheckedIShiftRL64#@ and the
+-- @Word64#@ shifts @uncheckedShiftL64#@ and @uncheckedShiftRL64#@
+-- take an @Int#@ count and ride the @i64@ lane exactly like the
+-- @Int#@\/@Word#@ twins: @i64.shl@, arithmetic @i64.shr_s@ for the
+-- signed right shift, logical @i64.shr_u@ otherwise. Counts mask
+-- @mod 64@ (wasm semantics); the @unchecked*@ primops permit any
+-- out-of-range behaviour (See Note [Tier-3 primop families]).
+-- @bitReverse64# :: Word64# -> Word64#@ has no wasm opcode, so it
+-- composes from six SWAR swap stages ('swap64') over the existing
+-- @i64.and@\/@shl@\/@shr_u@\/@or@ opcodes: no new instruction, so
+-- the verifiers, writer, heap lowering and sim oracle already cover
+-- the output. Each stage re-emits the pure operand fragment twice
+-- (sound per See Note [Quotient guards]); six stages leave 64
+-- copies of a @const@\/@local.get@ fragment, the same pattern as
+-- 'byteSwap64'. @pdep64#@\/@pext64#@ (BMI2 parallel
+-- deposit\/extract) stay refused: no straight-line fragment
+-- composition exists short of a 64-step loop lane (documented
+-- next gap).
+--
 -- See Note [Tier-3 primop families]: every name verified against
 -- @ghc-prim@ of the pinned GHC. @Word#@ bitwise operators are
 -- @Word#@-typed since GHC 9.14; @Double#@ arithmetic uses the @##@
@@ -1594,6 +1633,10 @@ primSpec name = lookup name (table ++ sizedIntRows ++ sizedWordRows)
       , ("leInt64#", i2 (binary (cmpI64 I_I64LeS)))
       , ("gtInt64#", i2 (binary (cmpI64 I_I64GtS)))
       , ("geInt64#", i2 (binary (cmpI64 I_I64GeS)))
+      -- See Note [64-bit shifts and bit reverse in WasmGC].
+      , ("uncheckedIShiftL64#", i2 (binary (binI64 I_I64Shl)))
+      , ("uncheckedIShiftRA64#", i2 (binary (binI64 I_I64ShrS)))
+      , ("uncheckedIShiftRL64#", i2 (binary (binI64 I_I64ShrU)))
       , ("intToInt64#", i1 (unary id))
       , ("int64ToInt#", i1 (unary id))
       , ("plusWord64#", i2 (binary (binI64 I_I64Add)))
@@ -1607,6 +1650,10 @@ primSpec name = lookup name (table ++ sizedIntRows ++ sizedWordRows)
       , ("leWord64#", i2 (binary (cmpI64 I_I64LeU)))
       , ("gtWord64#", i2 (binary (cmpI64 I_I64GtU)))
       , ("geWord64#", i2 (binary (cmpI64 I_I64GeU)))
+      -- See Note [64-bit shifts and bit reverse in WasmGC].
+      , ("uncheckedShiftL64#", i2 (binary (binI64 I_I64Shl)))
+      , ("uncheckedShiftRL64#", i2 (binary (binI64 I_I64ShrU)))
+      , ("bitReverse64#", i1 (unary bitReverse64))
       -- Pinned GHC 9.14 spells the unified 64-bit-word bitwise
       -- operators with the @64#@ suffix (verified against @ghc-prim@:
       -- @and64# :: Word64# -> Word64# -> Word64#@, and likewise for
