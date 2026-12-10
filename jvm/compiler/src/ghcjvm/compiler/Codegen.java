@@ -32312,13 +32312,17 @@ final class Codegen {
    */
   private void emitLibmForeign(OpE op, Cont k, Method m) throws Failure {
     String label = op.op().name();
+    String stem = Admission.libmStem(label);
     String method = Admission.libmMethod(label);
     boolean binary =
-        Admission.LIBM_POW_LABEL.equals(label) || Admission.LIBM_POWF_LABEL.equals(label);
+        Admission.LIBM_POW_LABEL.equals(stem) || Admission.LIBM_POWF_LABEL.equals(stem);
     boolean wantDouble =
-        Admission.LIBM_DOUBLE_LABELS.contains(label) || Admission.LIBM_POW_LABEL.equals(label);
+        Admission.LIBM_DOUBLE_LABELS.contains(stem) || Admission.LIBM_POW_LABEL.equals(stem);
+    boolean carrierOk = stem != null
+        && (("ccall".equals(op.op().conv()) && stem.equals(label))
+            || ("capi".equals(op.op().conv()) && !stem.equals(label)));
     if (method == null
-        || !"ccall".equals(op.op().conv())
+        || !carrierOk
         || !"unsafe".equals(op.op().safety())
         || !"static".equals(op.op().target())
         || !Boolean.TRUE.equals(op.op().isFunction())

@@ -1131,12 +1131,38 @@ public final class Admission {
   static final String LIBM_POWF_LABEL = "powf";
 
   /**
+   * The frozen libm C symbol named by {@code label} under either carrier,
+   * or {@code null} when the label names none. The bare carrier is the C
+   * symbol itself ({@code ccall} rows); the capi carrier is GHC's
+   * generated wrapper symbol ({@code ghczuwrapperZC<module tokens>ZC<stem>},
+   * tokens joined by {@code ZC}), whose stem is the suffix after the last
+   * {@code ZC}. Only an exact frozen stem resolves: unknown stems and
+   * stem-prefix spellings stay refused. Package-visible for the Codegen
+   * dispatcher and emitter.
+   */
+  static String libmStem(String label) {
+    if (label == null) {
+      return null;
+    }
+    if (LIBM_DOUBLE_LABELS.contains(label) || LIBM_FLOAT_LABELS.contains(label)) {
+      return label;
+    }
+    if (label.startsWith("ghczuwrapperZC")) {
+      String stem = label.substring(label.lastIndexOf("ZC") + 2);
+      if (LIBM_DOUBLE_LABELS.contains(stem) || LIBM_FLOAT_LABELS.contains(stem)) {
+        return stem;
+      }
+    }
+    return null;
+  }
+
+  /**
    * Whether {@code label} names one of the frozen libm C symbols (either
    * carrier). Package-visible for the Codegen dispatcher and the
    * {@code $jvmDirect} dedicated-label gate.
    */
   static boolean isLibmLabel(String label) {
-    return LIBM_DOUBLE_LABELS.contains(label) || LIBM_FLOAT_LABELS.contains(label);
+    return libmStem(label) != null;
   }
 
   /**
@@ -1147,19 +1173,20 @@ public final class Admission {
    * powerFloat}). Package-visible for the Codegen emitter.
    */
   static String libmMethod(String label) {
-    if (LIBM_POW_LABEL.equals(label)) {
+    String stem = libmStem(label);
+    if (stem == null) {
+      return null;
+    }
+    if (LIBM_POW_LABEL.equals(stem)) {
       return "powerDouble";
     }
-    if (LIBM_POWF_LABEL.equals(label)) {
+    if (LIBM_POWF_LABEL.equals(stem)) {
       return "powerFloat";
     }
-    if (LIBM_DOUBLE_LABELS.contains(label)) {
-      return label + "Double";
+    if (LIBM_DOUBLE_LABELS.contains(stem)) {
+      return stem + "Double";
     }
-    if (LIBM_FLOAT_LABELS.contains(label)) {
-      return label.substring(0, label.length() - 1) + "Float";
-    }
-    return null;
+    return stem.substring(0, stem.length() - 1) + "Float";
   }
 
   /**
@@ -4764,7 +4791,11 @@ public final class Admission {
      * LIBM rows (see {@link #LIBM_DOUBLE_LABELS} / {@link
      * #LIBM_FLOAT_LABELS}): exact {@code foreign ccall unsafe static}
      * function shapes {@code (double[, double], void#) -> double} /
-     * {@code (float[, float], void#) -> float} under the pinned labels.
+     * {@code (float[, float], void#) -> float} under the pinned labels,
+     * plus the identical {@code foreign capi unsafe static} shapes
+     * under GHC's generated wrapper labels (see {@link #libmStem}):
+     * boot rows ride bare {@code ccall} labels, user-module capi rows
+     * (cgrun078) ride wrapper symbols for the same frozen stems.
      * Unary labels take one value lane plus the state token; {@code
      * pow}/{@code powf} take two value lanes plus the token. Any other
      * label, conv, safety, target, function flag, arity, or rep stays
@@ -4772,29 +4803,31 @@ public final class Admission {
      */
     boolean libmForeign(OpE op) {
       Op o = op.op();
-      if (!"ccall".equals(o.conv())
+      String label = o.name();
+      String stem = libmStem(label);
+      boolean carrierOk = stem != null
+          && (("ccall".equals(o.conv()) && stem.equals(label))
+              || ("capi".equals(o.conv()) && !stem.equals(label)));
+      if (!carrierOk
           || !"unsafe".equals(o.safety())
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())) {
         return false;
       }
-      String label = o.name();
       boolean binary;
       List<Rep> wantLane;
-      if (LIBM_POW_LABEL.equals(label)) {
+      if (LIBM_POW_LABEL.equals(stem)) {
         wantLane = ONE_DOUBLE;
         binary = true;
-      } else if (LIBM_POWF_LABEL.equals(label)) {
+      } else if (LIBM_POWF_LABEL.equals(stem)) {
         wantLane = ONE_FLOAT;
         binary = true;
-      } else if (LIBM_DOUBLE_LABELS.contains(label)) {
+      } else if (LIBM_DOUBLE_LABELS.contains(stem)) {
         wantLane = ONE_DOUBLE;
-        binary = false;
-      } else if (LIBM_FLOAT_LABELS.contains(label)) {
-        wantLane = ONE_FLOAT;
         binary = false;
       } else {
-        return false;
+        wantLane = ONE_FLOAT;
+        binary = false;
       }
       int argc = binary ? 3 : 2;
       if (op.args().size() != argc || !wantLane.equals(op.resultReps())) {
