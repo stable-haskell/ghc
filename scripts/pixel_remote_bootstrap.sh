@@ -53,7 +53,7 @@ usage: pixel_remote_bootstrap.sh --variant <v> --way <w> [--out-dir DIR] [--pref
   variant: temurin-jar | graal-jar | stock | stock-stable-ghc | ghc-ng-ncg | ghc-ng-llvm
   way:     normal | opt | optasm | optllvm | O1 | O2 | prof | profasm | profthreaded | threaded1 | threaded2 | threaded2_O2 | ghci | ghci-opt
   shard:   optional K/N (1-based, 1 <= K <= N) forwarded as `-- --shard K/N` to pixel.sh for 3-Mac sharded sweeps; heap defaults to JAVA_TOOL_OPTIONS=-Xmx4g
-  defaults: --prefix .build, --install-prefix /tmp/ghc-jvm-install-<variant>-<way>, --timeout-s 21600 (6h cap), daemon ON (ghcd speedup)
+  defaults: --prefix .build, --install-prefix /private/tmp/ghc-jvm-install-<variant>-<way>, --timeout-s 21600 (6h cap), daemon ON (ghcd speedup)
   host-agnostic: --snapshot-from defaults to the first /private/tmp/d{3,4,5}-boot-snap carrying validation-receipt.json + bootlib.index.json;
     the checkout defaults to the first live /private/tmp/jvm-ghc-d{3,4,5}-clean (or /tmp/...) repo; ${PREFIX}/frontend auto-links to the newest /nix/store/*-ghc-jvm-frontend-0.1
 EOF
@@ -144,7 +144,7 @@ stop_stale_daemons() {
 stop_stale_daemons
 
 [[ -n "${OUT_DIR}" ]] || OUT_DIR="pixel-out/${VARIANT}"
-[[ -n "${INSTALL_PREFIX}" ]] || INSTALL_PREFIX="/tmp/ghc-jvm-install-${VARIANT}-${WAY}"
+[[ -n "${INSTALL_PREFIX}" ]] || INSTALL_PREFIX="/private/tmp/ghc-jvm-install-${VARIANT}-${WAY}"
 
 # ---- Environment sanitization: stale PYTHONPATH breaks nix python ----
 # (No module named 'rpds.rpds' / missing jsonschema from a leaked host env).
@@ -217,7 +217,12 @@ fi
 # the provisioned 9.14 ghc-pkg and GHC_SRC from /nix/store automatically.
 if [[ -n "${REPO_SYNC_BUNDLE}" || "${PIXEL_AUTO_STORE_DISCOVER:-0}" == "1" ]]; then
   if [[ -d "/nix/var/nix/profiles/default/bin" ]]; then
-    export PATH="${PATH}:/nix/var/nix/profiles/default/bin"
+    # Guarded append (job-1726): an already-present profile bin must not
+    # duplicate on re-exec, or downstream stage-input PATH checks refuse.
+    case ":${PATH}:" in
+      *":/nix/var/nix/profiles/default/bin:"*) ;;
+      *) export PATH="${PATH}:/nix/var/nix/profiles/default/bin" ;;
+    esac
   fi
   if [[ -S "/nix/var/nix/daemon-socket/socket" && -z "${NIX_REMOTE:-}" ]]; then
     export NIX_REMOTE="daemon"
@@ -1093,6 +1098,38 @@ if [[ -n "${SHARD}" && "${VARIANT}" == *-jar && -z "${GHC_JVM_RESIDENT_WORKER:-}
   log "armed resident worker warm fallback for shard ${SHARD} (GHC_JVM_RESIDENT_WORKER=1, JAVA_TOOL_OPTIONS=${JAVA_TOOL_OPTIONS})"
 fi
 
+# ---- PATH dedupe before handoff (job-1726 Graal -O2 RCA) ----
+# The PATH-order blocks above prepend/append toolchain bins; a re-exec or a
+# login-shell path_helper pass can leave the same bin twice, and macOS
+# firmlink spellings (/tmp vs /private/tmp, /var vs /private/var) hide the
+# duplicate from a literal compare. Stage-input policy then refuses the
+# Graal -O2 run. Drop later duplicates (canonical-spelling key, first
+# spelling wins) and empty entries so the handoff PATH is clean.
+dedupe_path_env() {
+  local _out="" _seen="" _entry _key
+  local -a _entries=()
+  IFS=':' read -ra _entries <<< "${PATH:-}" || true
+  for _entry in ${_entries[@]+"${_entries[@]}"}; do
+    [[ -n "${_entry}" ]] || continue
+    case "${_entry}" in
+      /tmp | /tmp/*) _key="/private/tmp${_entry#/tmp}" ;;
+      /var | /var/*) _key="/private/var${_entry#/var}" ;;
+      *) _key="${_entry}" ;;
+    esac
+    case ":${_seen}:" in
+      *":${_key}:"*) continue ;;
+    esac
+    _seen="${_seen:+${_seen}:}${_key}"
+    _out="${_out:+${_out}:}${_entry}"
+  done
+  if [[ -n "${_out}" && "${_out}" != "${PATH:-}" ]]; then
+    log "deduped PATH before pixel handoff (job-1726 duplicate-entry fix)"
+    export PATH="${_out}"
+  fi
+  unset _out _seen _entry _key _entries
+}
+dedupe_path_env
+
 # ---- Resolve the pixel.sh handoff (ghcd daemon mode travels via env) ----
 GITREV="$(git rev-parse HEAD 2>/dev/null || true)"
 [[ -n "${GITREV}" ]] || fail "cannot read git HEAD for the pixel.sh @<gitrev> freshness guard"
@@ -1103,7 +1140,7 @@ if [[ -n "${SHARD}" ]]; then
   PIXEL_CMD="${PIXEL_CMD} -- --shard ${SHARD}"
 fi
 if [[ "${VARIANT}" == "graal-jar" && -n "${GRAAL_JDK_FOUND:-}" && -z "${IN_NIX_SHELL:-}" ]]; then
-  PIXEL_CMD="env -u PYTHONPATH nix develop --offline --command bash -c 'export JAVA_HOME=\"${GRAAL_JDK_FOUND}\"; export MAKE=\"${MAKE}\"; export PATH=\"${GRAAL_JDK_FOUND}/bin:\$PATH\"; exec \"\$@\"' -- ${PIXEL_SH} ${VARIANT}@${GITREV} ${WAY} --out-dir ${OUT_DIR}"
+  PIXEL_CMD="env -u PYTHONPATH nix develop --offline --command bash -c 'export JAVA_HOME=\"${GRAAL_JDK_FOUND}\"; export MAKE=\"${MAKE}\"; case \":\$PATH:\" in *\":${GRAAL_JDK_FOUND}/bin:\"*) ;; *) export PATH=\"${GRAAL_JDK_FOUND}/bin:\$PATH\" ;; esac; exec \"\$@\"' -- ${PIXEL_SH} ${VARIANT}@${GITREV} ${WAY} --out-dir ${OUT_DIR}"
   if [[ -n "${SHARD}" ]]; then
     PIXEL_CMD="${PIXEL_CMD} -- --shard ${SHARD}"
   fi
@@ -1318,13 +1355,15 @@ if [[ "${VARIANT}" == "graal-jar" && -n "${GRAAL_JDK_FOUND:-}" ]]; then
   # which would otherwise clobber JAVA_HOME on entry (job-1620 bare-SSH
   # shape). `env`-style prefixing cannot work here: baking the outer PATH
   # would drop the shell's own bins, so prepend at runtime inside instead.
+  # Guarded prepend (job-1726): a devShell already carrying the Graal bin
+  # must not gain a duplicate entry from this re-export.
   if [[ "${HAVE_TIMEOUT}" == "1" ]]; then
     exec "${TIMEOUT_BIN}" "${TIMEOUT_S}" nix develop --offline --command bash -c \
-      'export JAVA_HOME="$1"; export MAKE="$2"; export PATH="$1/bin:$PATH"; shift 2; exec "$@"' \
+      'export JAVA_HOME="$1"; export MAKE="$2"; case ":$PATH:" in *":$1/bin:"*) ;; *) export PATH="$1/bin:$PATH" ;; esac; shift 2; exec "$@"' \
       _ "${GRAAL_JDK_FOUND}" "${MAKE}" "${PIXEL_ARGS[@]}"
   else
     exec nix develop --offline --command timeout "${TIMEOUT_S}" bash -c \
-      'export JAVA_HOME="$1"; export MAKE="$2"; export PATH="$1/bin:$PATH"; shift 2; exec "$@"' \
+      'export JAVA_HOME="$1"; export MAKE="$2"; case ":$PATH:" in *":$1/bin:"*) ;; *) export PATH="$1/bin:$PATH" ;; esac; shift 2; exec "$@"' \
       _ "${GRAAL_JDK_FOUND}" "${MAKE}" "${PIXEL_ARGS[@]}"
   fi
 fi
