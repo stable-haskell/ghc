@@ -24,6 +24,8 @@
 module LlvmBitcodeWriter
   ( encodeModule
   , writeBitcodeFile
+  , pinnedDataLayout
+  , checkTargetTripleLayout
   ) where
 
 import Bitstream
@@ -2488,6 +2490,64 @@ buildEnv m = (Env
     ctab = Map.map (Map.size names +) ctab0
     secs = collectSections m
 
+-- | Note [W277 Pinned Triple/DataLayout]: the two supported targets
+-- pin their datalayout byte-exactly (clang 21 layouts for
+-- @aarch64-apple-darwin@ / @x86_64-linux-gnu@). A module naming a
+-- pinned triple with any other layout is refused at encode time;
+-- a pinned triple with an empty layout is filled with the pin, so
+-- the same logical target always encodes to identical bytes.
+-- Non-pinned triples keep their legacy pass-through layout, but a
+-- non-empty triple must still be structurally well-formed (at
+-- least three non-empty ASCII dash fields), matching
+-- @requireWellFormedTriple@ in 'CmmLlvmToBitcode', and a non-empty
+-- layout must be printable ASCII starting with @e@/@E@.
+pinnedDataLayout :: String -> Maybe String
+pinnedDataLayout "aarch64-apple-darwin" =
+  Just "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+pinnedDataLayout "x86_64-linux-gnu" =
+  Just "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+pinnedDataLayout _ = Nothing
+
+-- | Layout actually emitted: the pin for a pinned triple, else the
+-- module's own layout (See Note [W277 Pinned Triple/DataLayout]).
+effectiveDataLayout :: LlvmModule -> String
+effectiveDataLayout m = case pinnedDataLayout (modTriple m) of
+  Just pinned -> pinned
+  Nothing -> modDataLayout m
+
+-- | Refuse malformed triples and triple/layout mismatches at encode
+-- time (See Note [W277 Pinned Triple/DataLayout]).
+checkTargetTripleLayout :: LlvmModule -> ()
+checkTargetTripleLayout m
+  | not (null (modTriple m)) && malformedTriple (modTriple m) =
+      werr ("malformed LLVM target triple: " ++ show (modTriple m))
+  | not (null (modDataLayout m)) && malformedLayout (modDataLayout m) =
+      werr ("malformed LLVM data layout: " ++ show (modDataLayout m))
+  | otherwise = case pinnedDataLayout (modTriple m) of
+      Just pinned
+        | not (null (modDataLayout m)) && modDataLayout m /= pinned ->
+            werr ("mismatched LLVM data layout for target "
+                  ++ show (modTriple m) ++ ": got " ++ show (modDataLayout m)
+                  ++ ", want pinned " ++ show pinned)
+        | otherwise -> ()
+      Nothing -> ()
+  where
+    malformedTriple t =
+      length fields < 3 || any (\f -> null f || any (not . okChar) f) fields
+      where fields = splitDash t
+    malformedLayout (c : cs) =
+      (c /= 'e' && c /= 'E') || any (\x -> x < '!' || x > '~') cs
+    malformedLayout [] = True
+    okChar c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+               || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '+'
+    splitDash = go
+      where
+        go [] = [""]
+        go ('-' : cs) = "" : go cs
+        go (c : cs) = case go cs of
+          (h : rest) -> (c : h) : rest
+          [] -> [[c]]
+
 -- | Note [W265-08 Writer Call Arity]: refuse, at encode time, a call
 -- whose argument count disagrees with its own @TyFun@ type, instead
 -- of emitting bitcode only the external verifier can refuse. Vararg
@@ -2579,7 +2639,7 @@ checkDuplicateSymbols m = go Set.empty symbols
 -- | Encode a module to LLVM bitcode bytes. Deterministic: the same
 -- 'LlvmModule' always yields byte-identical output.
 encodeModule :: LlvmModule -> ByteString
-encodeModule m0 = checkModuleAudit m `seq` checkCallArity m `seq` checkDuplicateSymbols m `seq` runBW $ do
+encodeModule m0 = checkTargetTripleLayout m `seq` checkModuleAudit m `seq` checkCallArity m `seq` checkDuplicateSymbols m `seq` runBW $ do
   emitMagic
   -- Identification block.
   enterBlock identBlock 2
@@ -2620,8 +2680,8 @@ encodeModule m0 = checkModuleAudit m `seq` checkCallArity m `seq` checkDuplicate
         exitBlock
       if null (modTriple m) then pure ()
       else rec modCodeTriple (map (fromIntegral . fromEnum) (modTriple m) :: [Word64])
-      if null (modDataLayout m) then pure ()
-      else rec modCodeDatalayout (map (fromIntegral . fromEnum) (modDataLayout m))
+      if null (effectiveDataLayout m) then pure ()
+      else rec modCodeDatalayout (map (fromIntegral . fromEnum) (effectiveDataLayout m))
       mapM_ (\s -> rec modCodeSectionName
                      (map (fromIntegral . fromEnum) s))
             (map fst (sortBy (comparing snd)

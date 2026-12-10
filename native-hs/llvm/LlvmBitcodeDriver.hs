@@ -94,6 +94,7 @@ import GHC.Utils.Logger (Logger)
 
 import CmmLlvmToBitcode
   (bitcodeSummary, cmmStreamToBitcodeThin, requireWellFormedTriple)
+import LlvmBitcodeWriter (pinnedDataLayout)
 
 -- Note [W223 GHC 9.8/9.14 Compat]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -269,14 +270,16 @@ data HookEnv = HookEnv
   , heEmitted :: !(IORef (Set.Set String))
   }
 
--- | Query the pinned clang for the host data layout. The pinned GHC
--- ships no @llvm-targets@ file, so 'GHC.Driver.Config.CmmToLlvm'
--- cannot initialize; the layout only describes the already-fixed
--- native target and is queried once per driver run.
-clangDataLayout :: FilePath -> IO String
-clangDataLayout clang = do
+-- | Query the pinned clang for the data layout of one explicit
+-- target triple. The pinned GHC ships no @llvm-targets@ file, so
+-- 'GHC.Driver.Config.CmmToLlvm' cannot initialize; the layout is
+-- queried once per driver run for the session triple, never for
+-- whatever host clang happens to run on (See Note [W277 Pinned
+-- Triple/DataLayout] in 'LlvmBitcodeWriter').
+clangDataLayout :: FilePath -> String -> IO String
+clangDataLayout clang triple = do
   (code, out, err) <- readProcessWithExitCode clang
-    ["-S", "-emit-llvm", "-o", "-", "-x", "c", "/dev/null"] ""
+    ["--target=" ++ triple, "-S", "-emit-llvm", "-o", "-", "-x", "c", "/dev/null"] ""
   case code of
     ExitFailure n ->
       usage ("clang data-layout query failed (exit " ++ show n ++ "): " ++ err)
@@ -289,6 +292,22 @@ clangDataLayout clang = do
         ('"' : revDl) -> Just (reverse revDl)
         _ -> Nothing
       Nothing -> Nothing
+
+-- | Query clang for the session triple's layout and refuse it when
+-- it differs from the pinned layout for that triple (See Note
+-- [W277 Pinned Triple/DataLayout] in 'LlvmBitcodeWriter'). A pinned
+-- clang whose layout drifted must fail closed here, not silently
+-- emit bitcode for a different target than the triple names.
+requirePinnedLayout :: FilePath -> String -> IO String
+requirePinnedLayout clang triple = do
+  layout <- clangDataLayout clang triple
+  case pinnedDataLayout triple of
+    Just pinned
+      | layout /= pinned ->
+          usage ("clang data-layout mismatch for target " ++ triple
+                 ++ ": got " ++ layout ++ ", want pinned " ++ pinned)
+      | otherwise -> return layout
+    Nothing -> return layout
 
 -- | Build the LLVM codegen configuration from GHC's own defaults
 -- ('GHC.Driver.Config.CmmToLlvm.initLlvmCgConfig', which knows every
@@ -338,8 +357,17 @@ bitcodeHook :: HookEnv
             -> IO (Stream.Stream PipeM RawCmmGroup a)
 bitcodeHook he dflags mbMod srtStream = do
   -- Keep the resolved target triple pinned: refuse a malformed triple
-  -- here (IO hook) instead of emitting bitcode clang would override.
-  requireTripleIO (platformMisc_llvmTarget (platformMisc dflags))
+  -- here (IO hook) instead of emitting bitcode clang would override,
+  -- and refuse a layout that is not the pin for a pinned triple.
+  let hookTriple = platformMisc_llvmTarget (platformMisc dflags)
+  requireTripleIO hookTriple
+  case pinnedDataLayout hookTriple of
+    Just pinned
+      | heLayout he /= pinned ->
+          usage ("data-layout mismatch for target " ++ hookTriple
+                 ++ ": got " ++ heLayout he ++ ", want pinned " ++ pinned)
+      | otherwise -> return ()
+    Nothing -> return ()
   let logger = heLogger he
       profile = targetProfile dflags
       name = maybe "CmmMain" (moduleNameString . moduleName) mbMod
@@ -488,7 +516,6 @@ main = do
   -- GHC's own objects/interfaces/dumps stay in owned scratch, never
   -- beside the sources or in shared build dirs.
   let scratch = outDir </> "ghc-tmp"
-  layout <- clangDataLayout (optClangBin opts)
   emitted <- newIORef Set.empty
   compiled <- G.runGhc (Just (optLibdir opts)) $ do
     env0 <- getSession
@@ -523,6 +550,7 @@ main = do
     let triple = platformMisc_llvmTarget (platformMisc df)
         cfgDir = outDir </> "llvm-config"
     liftIO (requireTripleIO triple)
+    layout <- liftIO (requirePinnedLayout (optClangBin opts) triple)
     liftIO (writeLlvmConfig cfgDir triple layout)
     cache <- liftIO (initLlvmConfigCache cfgDir)
     targets <- mapM (\f -> G.guessTarget (unLoc f) Nothing Nothing) files
