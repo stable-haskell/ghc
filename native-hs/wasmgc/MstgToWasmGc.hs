@@ -383,9 +383,10 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- the small rows one for one, and @copyArray#@ is the boxed
 -- overlap-safe move (See Note [Boxed array copy in WasmGC]). Real
 -- binders declare @\"unlifted\"@ for both families, which agrees with
--- 'RSmallArr' via 'sameRaw' exactly like the small rows. Clone\/shrink
--- and the sub-word array accessors stay refused (documented next
--- gaps).
+-- 'RSmallArr' via 'sameRaw' exactly like the small rows. The clone\/
+-- freeze\/thaw slice family lowers per the clone note below;
+-- 'shrinkSmallMutableArray#' and the sub-word array accessors
+-- stay refused (documented next gaps).
 --
 -- Note [Boxed array copy in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -400,6 +401,31 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- is the identity on @$SmallArr@, so the two operands may alias; the
 -- move is overlap-safe (@memmove@): @soff < doff@ copies descending,
 -- otherwise ascending.
+--
+-- Note [Boxed array clone\/freeze\/thaw in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The genuine GHC 9.14 slice family (@cloneArray#@,
+-- @cloneMutableArray#@, @cloneSmallArray#@,
+-- @cloneSmallMutableArray#@, @freezeArray#@, @thawArray#@,
+-- @freezeSmallArray#@, @thawSmallArray#@) copies the
+-- @[off, off+len)@ slice into a fresh @$SmallArr@: freeze is not
+-- the identity here (a slice copy), thaw copies likewise, and the
+-- result is the per-frame boxed slice slot ('layBoxedSliceTmp',
+-- allocated after the byte slice slot exactly when a clone\/
+-- freeze\/thaw\/shrink site occurs, keeping clone-free modules
+-- byte-identical). The copy loop reuses 'layLoopTmp' and re-emits
+-- effect-free operand fragments like 'boxedMoveLoop'; an
+-- out-of-range slice traps in @array.get@ (fail closed), and a
+-- negative length traps in @array.new_default@.
+-- @copyMutableArray#@\/@copySmallMutableArray#@ are the mutable
+-- twins of @copyArray#@ (same @boxedMoveLoop@). @unsafeThawArray#@
+-- and @unsafeThawSmallArray#@ are the identity (freeze already
+-- is). @sizeofSmallMutableArray#@ and its preferred spelling
+-- @getSizeofSmallMutableArray#@ are @array.len@.
+-- @shrinkSmallMutableArray#@ stays refused: it shrinks in place
+-- returning only @State#@, and @$SmallArr@ length is immutable.
+-- (@sameArray#@\/@sameSmallArray#@ stay refused:
+-- this subset has no @ref.eq@ instruction lane yet.)
 --
 -- Note [Signed byte-array indexing in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -523,6 +549,28 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- support for lowering passes. All four are total @[f64] -> [f64]@,
 -- preserve NaN and infinities, keep the sign of a zero result, and
 -- @nearest@ rounds half to even.
+--
+-- Note [Float transcendental math primops in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The genuine GHC 9.14 libm family (@sinDouble#@ and twins,
+-- @expDouble#@, @logDouble#@, @expm1Double#@, @log1pDouble#@,
+-- @**##@, @powerFloat#@) has no WebAssembly opcode, so each row
+-- composes a straight-line @f64@ fragment from the existing
+-- instruction set (no new instruction, so the writer, verifiers
+-- and sim oracle already cover it): @exp@ by @k = nearest(x *
+-- log2e)@ range reduction with hi\/lo @ln2@ and a bit-scaled
+-- Taylor core, @log@ by exponent\/mantissa extraction with an
+-- @atanh@ series, @sin@\/@cos@ by Cody-Waite quadrant reduction
+-- (@I_F64Nearest@ plus @select@ on the quadrant), @atan@ by
+-- @1\/x@ and @tan(pi\/8)@ reductions over its series, and the
+-- hyperbolic\/inverse\/power spellings by composition. Domains
+-- are the finite normal ranges the reductions cover (moderate
+-- magnitudes; subnormal, infinite and out-of-range inputs keep
+-- the composed approximation rather than libm's special cases),
+-- accurate to about @1e-12@ absolute\/relative there, which the
+-- wasmtime triad checks against the native oracle at scaled
+-- integer precision. @Float#@ rides @f64@ (See Note
+-- [Float widening]), so the @Float#@ twins share the fragments.
 --
 -- Note [Absolute value in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1832,7 +1880,215 @@ primSpec name = lookup name (table ++ sizedIntRows ++ sizedWordRows)
       , ("castWord64ToDouble#", i2f (unary (++ [I_F64ReinterpretI64])))
       , ("float2Double#", f1 (unary id))
       , ("double2Float#", f1 (unary id))
+      -- See Note [Float transcendental math primops in WasmGC]:
+      -- composed f64 fragments; Float# twins share the builders.
+      , ("**##", f2 (binary powF))
+      , ("powerFloat#", f2 (binary powF))
+      , ("sinDouble#", f1 (unary sinF))
+      , ("cosDouble#", f1 (unary cosF))
+      , ("tanDouble#", f1 (unary tanF))
+      , ("asinDouble#", f1 (unary asinF))
+      , ("acosDouble#", f1 (unary acosF))
+      , ("atanDouble#", f1 (unary atanF))
+      , ("sinhDouble#", f1 (unary sinhF))
+      , ("coshDouble#", f1 (unary coshF))
+      , ("tanhDouble#", f1 (unary tanhF))
+      , ("asinhDouble#", f1 (unary asinhF))
+      , ("acoshDouble#", f1 (unary acoshF))
+      , ("atanhDouble#", f1 (unary atanhF))
+      , ("expDouble#", f1 (unary expF))
+      , ("logDouble#", f1 (unary logF))
+      , ("expm1Double#", f1 (unary expm1F))
+      , ("log1pDouble#", f1 (unary log1pF))
+      , ("sinFloat#", f1 (unary sinF))
+      , ("cosFloat#", f1 (unary cosF))
+      , ("tanFloat#", f1 (unary tanF))
+      , ("asinFloat#", f1 (unary asinF))
+      , ("acosFloat#", f1 (unary acosF))
+      , ("atanFloat#", f1 (unary atanF))
+      , ("sinhFloat#", f1 (unary sinhF))
+      , ("coshFloat#", f1 (unary coshF))
+      , ("tanhFloat#", f1 (unary tanhF))
+      , ("asinhFloat#", f1 (unary asinhF))
+      , ("acoshFloat#", f1 (unary acoshF))
+      , ("atanhFloat#", f1 (unary atanhF))
+      , ("expFloat#", f1 (unary expF))
+      , ("logFloat#", f1 (unary logF))
+      , ("expm1Float#", f1 (unary expm1F))
+      , ("log1pFloat#", f1 (unary log1pF))
       ]
+
+-- See Note [Float transcendental math primops in WasmGC]: each
+-- builder composes existing instructions over the effect-free
+-- argument fragment(s), re-emitted per use (See Note [Quotient
+-- guards]). Series coefficients are exact @Double@ divisions.
+-- @I_Select@ pops @[v1, v2, c]@ and yields @v1@ when @c@ is
+-- non-zero (the 'WasmGcSimOracle'\/engine convention), so the
+-- true-arm fragment is emitted first below.
+fConst :: Double -> [Instr]
+fConst cd = [I_F64Const cd]
+
+hornerF :: [Instr] -> [Double] -> [Instr]
+hornerF v cs = case cs of
+  [] -> fConst 0
+  (c0 : rest) -> foldl step (fConst c0) rest
+  where
+    step acc ci = acc ++ v ++ [I_F64Mul] ++ fConst ci ++ [I_F64Add]
+
+factD :: Integer -> Double
+factD n = fromIntegral (product [1 .. n])
+
+expTaylorCs :: [Double]
+expTaylorCs = [1 / factD n | n <- reverse [0 .. 12]]
+
+sinTaylorCs :: [Double]
+sinTaylorCs = [(-1) ^ k / factD (2 * k + 1) | k <- reverse [0 .. 7]]
+
+cosTaylorCs :: [Double]
+cosTaylorCs = [(-1) ^ k / factD (2 * k) | k <- reverse [0 .. 8]]
+
+logSeriesCs :: [Double]
+logSeriesCs = [1 / fromIntegral (2 * k + 1) | k <- reverse ([0 .. 8] :: [Integer])]
+
+atanSeriesCs :: [Double]
+atanSeriesCs = [(-1) ^ k / fromIntegral (2 * k + 1) | k <- reverse ([0 .. 21] :: [Integer])]
+
+expF :: [Instr] -> [Instr]
+expF a =
+  let kf = a ++ fConst 1.4426950408889634 ++ [I_F64Mul, I_F64Nearest]
+      r = a ++ kf ++ fConst 6.93147180369123816490e-01 ++ [I_F64Mul, I_F64Sub]
+          ++ kf ++ fConst 1.90821492927058770002e-10 ++ [I_F64Mul, I_F64Sub]
+      scale = kf ++ [ I_I64TruncSF64, I_I64Const 1023, I_I64Add
+                    , I_I64Const 52, I_I64Shl, I_F64ReinterpretI64 ]
+   in hornerF r expTaylorCs ++ scale ++ [I_F64Mul]
+
+logF :: [Instr] -> [Instr]
+logF a =
+  let bits = a ++ [I_I64ReinterpretF64]
+      expo = bits ++ [ I_I64Const 52, I_I64ShrU, I_I64Const 2047, I_I64And
+                     , I_I64Const 1023, I_I64Sub ]
+      mant = bits ++ [ I_I64Const 4503599627370495, I_I64And
+                     , I_I64Const 4607182418800017408, I_I64Or
+                     , I_F64ReinterpretI64 ]
+      big = mant ++ fConst 1.41421356237309510 ++ [I_F64Gt]
+      mAdj = (mant ++ fConst 0.5 ++ [I_F64Mul]) ++ mant ++ big ++ [I_Select]
+      eAdj = (expo ++ [I_I64Const 1, I_I64Add]) ++ expo ++ big ++ [I_Select]
+      t = (mAdj ++ fConst 1.0 ++ [I_F64Sub])
+          ++ (mAdj ++ fConst 1.0 ++ [I_F64Add, I_F64Div])
+      u = t ++ t ++ [I_F64Mul]
+      logm = (t ++ hornerF u logSeriesCs ++ [I_F64Mul])
+             ++ fConst 2.0 ++ [I_F64Mul]
+   in eAdj ++ [I_F64ConvertSI64] ++ fConst 0.6931471805599453
+      ++ [I_F64Mul] ++ logm ++ [I_F64Add]
+
+sinCosParts :: [Instr] -> ([Instr], [Instr], [Instr], [Instr])
+sinCosParts a =
+  let kf = a ++ fConst 0.63661977236758138 ++ [I_F64Mul, I_F64Nearest]
+      r = a ++ kf ++ fConst 1.57079632673412561417 ++ [I_F64Mul, I_F64Sub]
+          ++ kf ++ fConst 6.07710050650619224932e-11 ++ [I_F64Mul, I_F64Sub]
+      q3 = kf ++ [I_I64TruncSF64, I_I64Const 3, I_I64And]
+      eqK k = q3 ++ [I_I64Const k, I_I64Eq]
+      sinQ = fConst (-1.0)
+             ++ (fConst 1.0 ++ fConst 0.0 ++ eqK 1 ++ [I_Select])
+             ++ eqK 3 ++ [I_Select]
+      cosQ = fConst 1.0
+             ++ (fConst (-1.0) ++ fConst 0.0 ++ eqK 2 ++ [I_Select])
+             ++ eqK 0 ++ [I_Select]
+      u = r ++ r ++ [I_F64Mul]
+      sinR = r ++ hornerF u sinTaylorCs ++ [I_F64Mul]
+      cosR = hornerF u cosTaylorCs
+   in (sinR, cosR, sinQ, cosQ)
+
+sinF :: [Instr] -> [Instr]
+sinF a =
+  let (sR, cR, sQ, cQ) = sinCosParts a
+   in sR ++ cQ ++ [I_F64Mul] ++ cR ++ sQ ++ [I_F64Mul, I_F64Add]
+
+cosF :: [Instr] -> [Instr]
+cosF a =
+  let (sR, cR, sQ, cQ) = sinCosParts a
+   in cR ++ cQ ++ [I_F64Mul] ++ sR ++ sQ ++ [I_F64Mul, I_F64Sub]
+
+tanF :: [Instr] -> [Instr]
+tanF a = sinF a ++ cosF a ++ [I_F64Div]
+
+atanPosF :: [Instr] -> [Instr]
+atanPosF t =
+  let big = t ++ fConst 0.41421356237309503 ++ [I_F64Gt]
+      t2 = (t ++ fConst 1.0 ++ [I_F64Sub])
+           ++ (t ++ fConst 1.0 ++ [I_F64Add, I_F64Div])
+      arg = t2 ++ t ++ big ++ [I_Select]
+      u = arg ++ arg ++ [I_F64Mul]
+      series = arg ++ hornerF u atanSeriesCs ++ [I_F64Mul]
+      base = fConst 0.7853981633974483 ++ fConst 0.0 ++ big ++ [I_Select]
+   in base ++ series ++ [I_F64Add]
+
+signF :: [Instr] -> [Instr]
+signF a = fConst (-1.0) ++ fConst 1.0
+          ++ (a ++ fConst 0.0 ++ [I_F64Lt]) ++ [I_Select]
+
+atanF :: [Instr] -> [Instr]
+atanF a =
+  let ax = a ++ [I_F64Abs]
+      big = ax ++ fConst 1.0 ++ [I_F64Gt]
+      inv = fConst 1.0 ++ ax ++ [I_F64Div]
+      t1 = inv ++ ax ++ big ++ [I_Select]
+      reduced = atanPosF t1 ++ fConst 1.5707963267948966 ++ [I_F64Sub]
+      pos = reduced ++ atanPosF ax ++ big ++ [I_Select]
+   in (pos ++ [I_F64Neg]) ++ pos
+      ++ (a ++ fConst 0.0 ++ [I_F64Lt]) ++ [I_Select]
+
+asinF :: [Instr] -> [Instr]
+asinF a =
+  let denom = fConst 1.0 ++ (a ++ a ++ [I_F64Mul])
+              ++ [I_F64Sub, I_F64Sqrt]
+   in atanF (a ++ denom ++ [I_F64Div])
+
+acosF :: [Instr] -> [Instr]
+acosF a = fConst 1.5707963267948966 ++ asinF a ++ [I_F64Sub]
+
+sinhF :: [Instr] -> [Instr]
+sinhF a = (expF a ++ expF (a ++ [I_F64Neg]) ++ [I_F64Sub])
+          ++ fConst 2.0 ++ [I_F64Div]
+
+coshF :: [Instr] -> [Instr]
+coshF a = (expF a ++ expF (a ++ [I_F64Neg]) ++ [I_F64Add])
+          ++ fConst 2.0 ++ [I_F64Div]
+
+tanhF :: [Instr] -> [Instr]
+tanhF a =
+  let e = expF (a ++ [I_F64Abs] ++ fConst (-2.0) ++ [I_F64Mul])
+      frac = (fConst 1.0 ++ e ++ [I_F64Sub])
+             ++ (fConst 1.0 ++ e ++ [I_F64Add, I_F64Div])
+   in signF a ++ frac ++ [I_F64Mul]
+
+asinhF :: [Instr] -> [Instr]
+asinhF a =
+  let ax = a ++ [I_F64Abs]
+      arg = ax ++ (ax ++ ax ++ [I_F64Mul] ++ fConst 1.0
+                   ++ [I_F64Add, I_F64Sqrt, I_F64Add])
+   in signF a ++ logF arg ++ [I_F64Mul]
+
+acoshF :: [Instr] -> [Instr]
+acoshF a =
+  let arg = a ++ (a ++ a ++ [I_F64Mul] ++ fConst (-1.0)
+                  ++ [I_F64Add, I_F64Sqrt, I_F64Add])
+   in logF arg
+
+atanhF :: [Instr] -> [Instr]
+atanhF a =
+  let arg = (fConst 1.0 ++ a ++ [I_F64Add])
+            ++ (fConst 1.0 ++ a ++ [I_F64Sub, I_F64Div])
+   in logF arg ++ fConst 0.5 ++ [I_F64Mul]
+
+expm1F :: [Instr] -> [Instr]
+expm1F a = expF a ++ fConst 1.0 ++ [I_F64Sub]
+
+log1pF :: [Instr] -> [Instr]
+log1pF a = logF (fConst 1.0 ++ a ++ [I_F64Add])
+
+powF :: [Instr] -> [Instr] -> [Instr]
+powF x y = expF (y ++ logF x ++ [I_F64Mul])
 
 -- Note [Sequential integer-array atomics in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1874,6 +2130,15 @@ intrinsicArgCounts =
   , ("newArray#", 2), ("readArray#", 2), ("writeArray#", 3)
   , ("indexArray#", 2), ("sizeofArray#", 1), ("sizeofMutableArray#", 1)
   , ("unsafeFreezeArray#", 1), ("copyArray#", 5)
+  -- See Note [Boxed array clone/freeze/thaw in WasmGC]: value-only
+  -- counts after 'stripVoidStateArgs'.
+  , ("cloneArray#", 3), ("cloneMutableArray#", 3)
+  , ("cloneSmallArray#", 3), ("cloneSmallMutableArray#", 3)
+  , ("freezeArray#", 3), ("thawArray#", 3)
+  , ("freezeSmallArray#", 3), ("thawSmallArray#", 3)
+  , ("copyMutableArray#", 5), ("copySmallMutableArray#", 5)
+  , ("unsafeThawArray#", 1), ("unsafeThawSmallArray#", 1)
+  , ("sizeofSmallMutableArray#", 1), ("getSizeofSmallMutableArray#", 1)
   -- See Note [Mutable byte reads and sizes in WasmGC]: value-only
   -- counts after 'stripVoidStateArgs' like every other state primop
   -- row; the state-paired size query carries the single @int@ lane.
@@ -2969,6 +3234,11 @@ rawValueSorts te callee env expr = case expr of
           | name == "unsafeFreezeArray#" -> Right [RSmallArr]
           | name `elem` ["writeArray#", "copyArray#"] -> Right [RInt]
           | name `elem` ["sizeofArray#", "sizeofMutableArray#"] -> Right [RInt]
+          -- See Note [Boxed array clone/freeze/thaw in WasmGC].
+          | name `elem` ["cloneArray#", "cloneMutableArray#", "freezeArray#", "thawArray#", "unsafeThawArray#"] -> Right [RSmallArr]
+          | name `elem` ["cloneSmallArray#", "cloneSmallMutableArray#", "freezeSmallArray#", "thawSmallArray#", "unsafeThawSmallArray#"] -> Right [RSmallArr]
+          | name `elem` ["copyMutableArray#", "copySmallMutableArray#"] -> Right [RInt]
+          | name `elem` ["sizeofSmallMutableArray#", "getSizeofSmallMutableArray#"] -> Right [RInt]
           | name `elem` ["readArray#", "indexArray#"] -> cellValueSort resReps
           -- See Note [Mutable byte reads and sizes in WasmGC].
           | name == "readWord8Array#" -> Right [RInt]
@@ -4233,6 +4503,7 @@ data LaySt = LaySt
   , lsDtosTmpUsed :: Bool
   , lsStrTmpUsed :: Bool
   , lsSliceTmpUsed :: Bool
+  , lsBoxedSliceTmpUsed :: Bool
   , lsGlob :: Word32
   }
 
@@ -4273,6 +4544,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       , lsDtosTmpUsed = False
       , lsStrTmpUsed = False
       , lsSliceTmpUsed = False
+      , lsBoxedSliceTmpUsed = False
       , lsGlob = globBase
       }
     foldParams st [] = Right st
@@ -4391,10 +4663,19 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
           (locals6, sliceTmp) = case lsSliceTmpUsed st of
             False -> (locals5, Nothing)
             True -> (locals5 ++ [byteRefSort], Just sliceBase)
+          -- See Note [Boxed array clone/freeze/thaw in WasmGC]:
+          -- the boxed slice slot follows the byte slice slot.
+          boxedSliceBase = sliceBase + case sliceTmp of
+            Nothing -> 0
+            Just _ -> 1
+          boxedRefSort = VT_Ref (RefType True (HT_Var (teSmallArrIdx te)))
+          (locals7, boxedSliceTmp) = case lsBoxedSliceTmpUsed st of
+            False -> (locals6, Nothing)
+            True -> (locals6 ++ [boxedRefSort], Just boxedSliceBase)
       return
         ( Layout
             { layParamCount = paramCount
-            , layLocals = locals6
+            , layLocals = locals7
             , layVars = vars
             , layMemos = lsMemos st
             , layNeedsScratch = lsScratchUsed st
@@ -4405,6 +4686,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
             , layDtosTmp = dtosTmp
             , layStrTmp = strTmp
             , laySliceTmp = sliceTmp
+            , layBoxedSliceTmp = boxedSliceTmp
             , layLets = lsLets st
             }
         , lsGlob st
@@ -4507,8 +4789,16 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
                     , "copyMutableByteArray#", "setByteArray#"
                     , "copyMutableByteArrayNonOverlapping#"
                     -- See Note [Boxed array copy in WasmGC].
-                    , "copyArray#" ] =
+                    , "copyArray#", "copyMutableArray#"
+                    , "copySmallMutableArray#" ] =
           st {lsLoopTmpUsed = True}
+      -- See Note [Boxed array clone/freeze/thaw in WasmGC]:
+      -- slice copies need the loop index and the boxed slice slot.
+      | name `elem` [ "cloneArray#", "cloneMutableArray#"
+                    , "cloneSmallArray#", "cloneSmallMutableArray#"
+                    , "freezeArray#", "thawArray#"
+                    , "freezeSmallArray#", "thawSmallArray#" ] =
+          st {lsLoopTmpUsed = True, lsBoxedSliceTmpUsed = True}
       -- See Note [ByteArray resize and pinned allocation in WasmGC]:
       -- resize needs the loop index and the slice destination slot.
       | name == "resizeMutableByteArray#" =
@@ -4733,6 +5023,7 @@ data Layout = Layout
   , layDtosTmp :: Maybe (Word32, Word32, Word32, Word32, Word32, Word32, Word32)
   , layStrTmp :: Maybe (Word32, Word32, Word32)
   , laySliceTmp :: Maybe Word32
+  , layBoxedSliceTmp :: Maybe Word32
   , layLets :: Map.Map MstgIdent LetClass
   } deriving (Show)
 
@@ -5461,6 +5752,15 @@ sliceTmpOf ctx env = do
   layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
   orRefuse (laySliceTmp layout) "internal: byte resize without a slice local"
 
+-- | Boxed slice destination slot for 'boxedCloneLoop' (See Note
+-- [Boxed array clone/freeze/thaw in WasmGC]): allocated by the
+-- layout builder exactly when the function uses a slice clone,
+-- freeze or thaw primop.
+boxedSliceTmpOf :: Ctx -> Env -> Either String Word32
+boxedSliceTmpOf ctx env = do
+  layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
+  orRefuse (layBoxedSliceTmp layout) "internal: boxed clone without a slice local"
+
 -- | Mask-save local for the mask implementations (See Note [Masking
 -- state in WasmGC]): allocated by the layout builder exactly when
 -- the function uses a mask primop.
@@ -5605,6 +5905,13 @@ smallArrayPrimops =
   , "newArray#", "readArray#", "writeArray#", "indexArray#"
   , "sizeofArray#", "sizeofMutableArray#", "unsafeFreezeArray#"
   , "copyArray#"
+  -- See Note [Boxed array clone/freeze/thaw in WasmGC].
+  , "cloneArray#", "cloneMutableArray#", "cloneSmallArray#"
+  , "cloneSmallMutableArray#", "freezeArray#", "thawArray#"
+  , "freezeSmallArray#", "thawSmallArray#", "copyMutableArray#"
+  , "copySmallMutableArray#", "unsafeThawArray#"
+  , "unsafeThawSmallArray#", "sizeofSmallMutableArray#"
+  , "getSizeofSmallMutableArray#"
   ]
 
 -- | Whether any top-level binding uses a small-array primop;
@@ -5812,6 +6119,35 @@ boxedMoveLoop ctx env ti tmp src soff dst doff n = do
       ++ [I_If (BT_Val VT_I64) back fwd]
     )
 
+-- | See Note [Boxed array clone/freeze/thaw in WasmGC]: fresh
+-- @$SmallArr@ holding the @[soff, soff+n)@ slice of @src@, stashed
+-- in the boxed slice slot. A negative @n@ traps in
+-- @array.new_default@; an out-of-range slice traps in
+-- @array.get@.
+boxedCloneLoop :: Ctx -> Env -> Word32 -> Word32 -> Word32 -> MstgArg -> MstgArg -> MstgArg -> Either String [Instr]
+boxedCloneLoop ctx env ti tmp slot src soff n = do
+  let arrRef = VT_Ref (RefType True (HT_Var ti))
+  nCode <- cmpIntArg ctx env n
+  srcCode <- cmpRefArg ctx env arrRef src
+  soffCode <- cmpIntArg ctx env soff
+  let idxD = [I_I64Const 0, I_LocalGet tmp, I_I64Add, I_I32WrapI64]
+      idxS = soffCode ++ [I_LocalGet tmp, I_I64Add, I_I32WrapI64]
+  return
+    ( nCode ++ [I_I32WrapI64, I_ArrayNewDefault ti, I_LocalSet slot]
+      ++ [I_I64Const 0, I_LocalSet tmp]
+      ++ [ I_Block BT_Empty
+             [ I_Loop BT_Empty
+               ( [I_LocalGet tmp] ++ nCode ++ [I_I64GeU, I_BrIf 1]
+                 ++ [I_LocalGet slot] ++ idxD
+                 ++ srcCode ++ idxS
+                 ++ [I_ArrayGet ti, I_ArraySet ti]
+                 ++ [I_LocalGet tmp, I_I64Const 1, I_I64Add, I_LocalSet tmp, I_Br 0]
+               )
+             ]
+         , I_LocalGet slot
+         ]
+    )
+
 -- | See Note [Heap byte arrays in WasmGC]: first-difference compare
 -- loop exiting through the result-typed block with @0@ (equal) or the
 -- first differing @a - b@.
@@ -5861,6 +6197,25 @@ cmpIntrinsic ctx env name args isTail = do
           arrCode <- cmpRefArg ctx env smallRef arr
           idxCode <- wrap <$> cmpIntArg ctx env idx
           return (arrCode ++ idxCode ++ [I_ArrayGet (teSmallArrIdx te)], [valSort])
+        _ -> refuse "intrinsic arity disagrees"
+      -- See Note [Boxed array clone/freeze/thaw in WasmGC].
+      boxedCloneArm = case args of
+        [src, soff, n] -> do
+          tmp <- loopTmpOf ctx env
+          slot <- boxedSliceTmpOf ctx env
+          code <- boxedCloneLoop ctx env (teSmallArrIdx te) tmp slot src soff n
+          return (code, [smallRef])
+        _ -> refuse "intrinsic arity disagrees"
+      boxedCopyArm = case args of
+        [src, soff, dst, doff, n] -> do
+          tmp <- loopTmpOf ctx env
+          code <- boxedMoveLoop ctx env (teSmallArrIdx te) tmp src soff dst doff n
+          return (code, [VT_I64])
+        _ -> refuse "intrinsic arity disagrees"
+      boxedSizeArm = case args of
+        [arr] -> do
+          arrCode <- cmpRefArg ctx env smallRef arr
+          return (arrCode ++ [I_ArrayLen, I_I64ExtendI32U], [VT_I64])
         _ -> refuse "intrinsic arity disagrees"
       syncNew val = do
         valCode <- cmpRefArg ctx env valSort val
@@ -6091,6 +6446,31 @@ cmpIntrinsic ctx env name args isTail = do
         code <- boxedMoveLoop ctx env (teSmallArrIdx te) tmp src soff dst doff n
         return (code, [VT_I64])
       _ -> refuse "intrinsic arity disagrees"
+    -- See Note [Boxed array clone/freeze/thaw in WasmGC]: slice
+    -- copies onto the boxed slice slot; mutable copy is the
+    -- 'copyArray#' move; thaw-after-freeze is the identity.
+    "cloneArray#" -> boxedCloneArm
+    "cloneMutableArray#" -> boxedCloneArm
+    "cloneSmallArray#" -> boxedCloneArm
+    "cloneSmallMutableArray#" -> boxedCloneArm
+    "freezeArray#" -> boxedCloneArm
+    "thawArray#" -> boxedCloneArm
+    "freezeSmallArray#" -> boxedCloneArm
+    "thawSmallArray#" -> boxedCloneArm
+    "copyMutableArray#" -> boxedCopyArm
+    "copySmallMutableArray#" -> boxedCopyArm
+    "unsafeThawArray#" -> case args of
+      [arr] -> do
+        arrCode <- cmpRefArg ctx env smallRef arr
+        return (arrCode, [smallRef])
+      _ -> refuse "intrinsic arity disagrees"
+    "unsafeThawSmallArray#" -> case args of
+      [arr] -> do
+        arrCode <- cmpRefArg ctx env smallRef arr
+        return (arrCode, [smallRef])
+      _ -> refuse "intrinsic arity disagrees"
+    "sizeofSmallMutableArray#" -> boxedSizeArm
+    "getSizeofSmallMutableArray#" -> boxedSizeArm
     "mutVarNew#" -> case args of
       [val] -> do
         valCode <- cmpIntArg ctx env val
@@ -12019,6 +12399,11 @@ valSortsResolved te idxToRaw callee env expr = case expr of
         | name == "unsafeFreezeArray#" -> Right [smallArrSort]
         | name `elem` ["writeArray#", "copyArray#"] -> Right [VT_I64]
         | name `elem` ["sizeofArray#", "sizeofMutableArray#"] -> Right [VT_I64]
+        -- See Note [Boxed array clone/freeze/thaw in WasmGC].
+        | name `elem` ["cloneArray#", "cloneMutableArray#", "freezeArray#", "thawArray#", "unsafeThawArray#"] -> Right [smallArrSort]
+        | name `elem` ["cloneSmallArray#", "cloneSmallMutableArray#", "freezeSmallArray#", "thawSmallArray#", "unsafeThawSmallArray#"] -> Right [smallArrSort]
+        | name `elem` ["copyMutableArray#", "copySmallMutableArray#"] -> Right [VT_I64]
+        | name `elem` ["sizeofSmallMutableArray#", "getSizeofSmallMutableArray#"] -> Right [VT_I64]
         | name `elem` ["readArray#", "indexArray#"] ->
             cellValueSortResolved te resReps
         -- See Note [Mutable byte reads and sizes in WasmGC].
