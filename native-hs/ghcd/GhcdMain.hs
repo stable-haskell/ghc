@@ -12,6 +12,8 @@
 -- > ghc  --<mode> --target=B  resident mode qualified by one trailing
 --                           --target/--backend (B in ncg/llvm/jvm/clr/wasmgc)
 -- > ghc  --version     print the version line and exit 0
+-- > ghc  --numeric-version  print the pinned frontend version and exit 0
+-- > ghc  --print-libdir  print the linked frontend libdir and exit 0
 -- > ghc  --info        print build/backend/platform info and exit 0
 -- > ghc  --backend B...  in-process backend routing (canonical order)
 -- > ghc  --target=T [-o OUT | --out-dir DIR] [--entry E] INPUT...  real in-process
@@ -60,15 +62,16 @@ import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, partition, sor
 
 import Data.Word (Word64, Word8)
 import Numeric (showHex)
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist)
-import System.Environment (getArgs)
-import System.FilePath ((</>), dropExtension, takeBaseName, takeDirectory)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist)
+import System.Environment (getArgs, getExecutablePath, lookupEnv)
+import System.FilePath ((</>), dropExtension, normalise, splitSearchPath, takeBaseName, takeDirectory)
 import qualified System.Info as SI
 import System.Exit (exitFailure, exitSuccess)
 import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
                   hGetLine, hPutStrLn, hSetBuffering,
                   isEOF, stdin, stdout, stderr, hPutStr)
 
+import GHC.Version (cProjectVersion)
 import GHC.Driver.Daemon
   ( DaemonMode (..)
   , classifyDaemonArgs
@@ -324,6 +327,8 @@ main = do
         | isMakeArgs got -> makeMain got
         | isTargetCompileArgs got -> targetCompileMain got
       ["--info"] -> mapM_ putStrLn infoLines
+      ["--numeric-version"] -> putStrLn ghcNumericVersion
+      ["--print-libdir"] -> printLibdirMain
       ["--help"] -> mapM_ putStrLn unifiedUsageLines
       ["-h"] -> mapM_ putStrLn unifiedUsageLines
       ["--daemon"] -> serveDaemon
@@ -358,18 +363,80 @@ main = do
 unifiedUsageLines :: [String]
 unifiedUsageLines =
   [ daemonUsage
-  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] INPUT... | --make [--target=T] [-c] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
+  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] INPUT... | --make [--target=T] [-c] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
   ]
 
 infoLines :: [String]
 infoLines =
   [ ghcdVersion
   , "backends: ncg llvm jvm clr wasmgc"
-  , "modes: --daemon --lsp --dap --mcp --version --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --from-mstg --to-target --make -c -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
+  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --from-mstg --to-target --make -c -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
   , "os: " ++ SI.os
   , "arch: " ++ SI.arch
   , "build: cabal in-process (macOS/Linux)"
   ]
+
+-- Note [W274 exe:ghc --numeric-version/--print-libdir probes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC-compatible identity probes, served in-process as exact
+-- singletons like @--version@\/@--info@: @--numeric-version@ prints
+-- the linked frontend's 'cProjectVersion' (byte-identical to the
+-- pinned @ghc --numeric-version@). @--print-libdir@ prints the
+-- pinned frontend library directory, discovered in-process with
+-- no external process ('libdirCandidates'): the
+-- @GHC_JVM_GHC_LIBDIR@ override, else the @ghc@ found on @PATH@
+-- (its bindir's @../lib/ghc-<version>\/lib@, never invoked), else
+-- exe-relative. The first candidate holding a @settings@ file
+-- wins; with none (a cabal store layout) the exe-relative
+-- candidate is printed. Any extra operand, @=@ form, or
+-- single-dash spelling refuses fail-closed through the shared
+-- daemon classifier, matching upstream @ghc@. See Note
+-- [Unified exe:ghc surface].
+
+-- | Numeric version of the linked pinned GHC frontend.
+ghcNumericVersion :: String
+ghcNumericVersion = cProjectVersion
+
+canonPath :: FilePath -> IO FilePath
+canonPath p = do
+  r <- try (canonicalizePath p) :: IO (Either SomeException FilePath)
+  pure (either (const p) id r)
+
+libdirForBindir :: FilePath -> FilePath
+libdirForBindir bindir =
+  normalise (bindir </> ".." </> "lib" </> ("ghc-" ++ ghcNumericVersion) </> "lib")
+
+-- | Libdir candidates in preference order. See Note above.
+libdirCandidates :: IO [FilePath]
+libdirCandidates = do
+  envDir <- lookupEnv "GHC_JVM_GHC_LIBDIR"
+  exe <- getExecutablePath >>= canonPath
+  pathVar <- lookupEnv "PATH"
+  pathGhc <- mapM pathCandidate (maybe [] splitSearchPath pathVar)
+  pure ([d | Just d <- [envDir], not (null d)]
+        ++ pathGhc ++ [libdirForBindir (takeDirectory exe)])
+  where
+    pathCandidate dir = do
+      let exeP = dir </> "ghc"
+      exists <- doesFileExist exeP
+      if exists
+        then do real <- canonPath exeP; pure (libdirForBindir (takeDirectory real))
+        else pure (libdirForBindir dir)
+
+pickLibdir :: [FilePath] -> IO FilePath
+pickLibdir [] = pure (libdirForBindir ".")
+pickLibdir cs = go cs
+  where
+    -- First candidate holding @settings@ wins; otherwise the last
+    -- (exe-relative, always absolute) candidate: total, never refuses.
+    go [] = pure (last cs)
+    go (c : rest) = do
+      ok <- doesFileExist (c </> "settings")
+      if ok then pure c else go rest
+
+-- | @--print-libdir@: the pinned frontend's library directory.
+printLibdirMain :: IO ()
+printLibdirMain = libdirCandidates >>= pickLibdir >>= canonPath >>= putStrLn
 
 -- | Host NCG triple for this build (macOS vs Linux), e.g.
 -- @aarch64-apple-darwin@ or @aarch64-unknown-linux@.
