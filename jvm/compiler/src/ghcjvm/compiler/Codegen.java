@@ -13,6 +13,7 @@ import static java.lang.constant.ConstantDescs.CD_void;
 
 import ghcjvm.compiler.Admission.Verdict;
 import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.AltType;
 import ghcjvm.compiler.Jstg.App;
 import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.Bind;
@@ -15158,6 +15159,20 @@ final class Codegen {
       deliver(List.of(), k, m);
       return;
     }
+    // W273 applicative-conditional row: a saturated unless/when call
+    // whose defining module is absent lowers to its defining case
+    // split inline (see Admission.APPLICATIVE_COND_MODULE). Module-
+    // present programs keep the normal call path below unchanged.
+    if (top == null
+        && Admission.isApplicativeConditional(f)
+        && args.size() == 3
+        && !admission.hasModule(f.module())
+        && args.get(0) instanceof VarArg
+        && args.get(1) instanceof VarArg
+        && args.get(2) instanceof VarArg) {
+      expr(synthConditional(app), k, m);
+      return;
+    }
     if (top == null || top.kind() != Admission.TopKind.FUNCTION) {
       if (!args.isEmpty()) {
         if (top != null && top.kind() == Admission.TopKind.THUNK) {
@@ -27599,6 +27614,73 @@ final class Codegen {
     cb.ireturn();
     cb.labelBinding(notFault);
     cb.pop();
+  }
+
+  // W273 applicative-conditional row (see Admission.APPLICATIVE_COND_MODULE):
+  // the exact global identities the synthetic split names. Keys render
+  // exactly as Reader computes them (canonical Json.render of the
+  // identity map), so constructor/tycon table lookups by key resolve.
+  private static Ident synthGlobal(String entity, String module, String name, String ns) {
+    java.util.Map<String, Object> mm = new java.util.TreeMap<>();
+    mm.put("entity", entity);
+    mm.put("module", module);
+    mm.put("name", name);
+    mm.put("ns", ns);
+    mm.put("unit", "ghc-internal");
+    return new Ident(Json.render(mm), entity, "ghc-internal", module, ns, name, null, -1);
+  }
+
+  private static final Ident BOOL_TYCON =
+      synthGlobal("tycon", "GHC.Internal.Types", "Bool", "t");
+  private static final Ident TRUE_CON =
+      synthGlobal("constructor", "GHC.Internal.Types", "True", "d");
+  private static final Ident FALSE_CON =
+      synthGlobal("constructor", "GHC.Internal.Types", "False", "d");
+  private static final Ident UNIT_CON =
+      synthGlobal("constructor", "GHC.Internal.Tuple", "()", "d");
+
+  private static Binder synthBinder(String key, String name) {
+    return new Binder(
+        new Ident(key, "binding", null, null, "v", name, null, -1),
+        List.of(Rep.LIFTED), false);
+  }
+
+  /**
+   * The defining body of a saturated unless/when call as a synthetic
+   * expression: {@code unless p s = if p then pure () else s} (when is
+   * the mirror). {@code pure} is the passed dictionary's own pure
+   * field (Admission.applicativePure), so every Applicative instance
+   * is honoured without naming one. The case binder is a fresh local
+   * keyed by the condition identity, unique per call site.
+   */
+  private Expr synthConditional(App app) throws Failure {
+    Ident dict = ((VarArg) app.args().get(0)).id();
+    Ident cond = ((VarArg) app.args().get(1)).id();
+    Ident action = ((VarArg) app.args().get(2)).id();
+    Ident pure = admission.applicativePure(dict);
+    if (pure == null) {
+      throw new Failure("unless/when dictionary " + dict + " has no pure field");
+    }
+    boolean isUnless = "unless".equals(app.fun().name());
+    String base = "synthCond:" + cond.key() + ":";
+    Binder unitB = synthBinder(base + "unit", "unit");
+    Expr pureApp =
+        new LetE(
+            false,
+            false,
+            List.of(
+                new Bind(
+                    unitB,
+                    new ConRhs("current", UNIT_CON, List.of(), List.of()))),
+            new App(pure, List.of(new VarArg(unitB.id()))));
+    Expr actionExpr = new App(action, List.of());
+    Alt trueAlt = new Alt("data", TRUE_CON, null, List.of(), isUnless ? pureApp : actionExpr);
+    Alt falseAlt = new Alt("data", FALSE_CON, null, List.of(), isUnless ? actionExpr : pureApp);
+    return new CaseE(
+        new App(cond, List.of()),
+        synthBinder(base + "cond", "cond"),
+        new AltType("alg", 0, BOOL_TYCON, null),
+        List.of(falseAlt, trueAlt));
   }
 
   /** Load a static value (a static constructor binding, CAF, or a nullary constructor) into a new local. */

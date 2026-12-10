@@ -720,6 +720,93 @@ public final class Admission {
   }
 
   /**
+   * W273 applicative-conditional row: the exact identities of
+   * {@code GHC.Internal.Control.Monad.unless} and {@code when} (the
+   * one-line {@code INLINABLE} helpers {@code unless p s = if p then
+   * pure () else s} / {@code when p s = if p then s else pure ()}).
+   * Their defining module is absent from both the 207-module boot
+   * closure and the testsuite extra closure (every O1 use inlines, so
+   * no closure producer ever materializes it), so an O0 call -- the
+   * pixel {@code normal} way -- refused the whole reachable closure
+   * (cgrun079) even though {@code GHC.Internal.Base} (the Applicative
+   * dictionary and its {@code C:Applicative} constructor) is present.
+   * When the defining module is absent, the exact saturated shape
+   * {@code (dict, cond, action)} with variable dict/cond/action
+   * admits: Codegen lowers it to the defining case split inline
+   * (raise-alias precedent), extracting {@code pure} from the passed
+   * dictionary by constructor pattern so any Applicative instance is
+   * honoured. Any other name/module/unit, arity, or non-variable
+   * dict/cond/action shape stays refused, and a present defining
+   * module keeps the normal call path unchanged.
+   */
+  static final String APPLICATIVE_COND_MODULE = "GHC.Internal.Control.Monad";
+  static final String APPLICATIVE_COND_UNIT = "ghc-internal";
+
+  /** Exact applicative-conditional identity test (module, unit, name). */
+  static boolean isApplicativeConditional(Ident id) {
+    return id != null
+        && ("binding".equals(id.entity()))
+        && APPLICATIVE_COND_UNIT.equals(id.unit())
+        && APPLICATIVE_COND_MODULE.equals(id.module())
+        && "v".equals(id.ns())
+        && id.ord() < 0
+        && ("unless".equals(id.name()) || "when".equals(id.name()));
+  }
+
+  /**
+   * The {@code pure} field identity of an Applicative dictionary
+   * binding: the exact {@code C:Applicative} constructor binding whose
+   * second field (after the Functor superclass field) is a variable.
+   * Null for every other shape (fail-closed: the conditional lane
+   * then keeps its legacy refusal).
+   */
+  Ident applicativePure(Ident dict) {
+    return dict == null ? null : applicativePureOf(top(dict));
+  }
+
+  /** {@link #applicativePure} over an already-resolved top binding. */
+  static Ident applicativePureOf(Top t) {
+    if (t == null || t.bind() == null || !(t.bind().rhs() instanceof ConRhs conRhs)) {
+      return null;
+    }
+    Ident con = conRhs.con();
+    if (con == null
+        || !"C:Applicative".equals(con.name())
+        || !"GHC.Internal.Base".equals(con.module())
+        || !"ghc-internal".equals(con.unit())
+        || !"constructor".equals(con.entity())
+        || conRhs.args().size() != 6
+        || !(conRhs.args().get(1) instanceof VarArg pure)) {
+      return null;
+    }
+    return pure.id();
+  }
+
+  /**
+   * Whether a document carries both Bool constructor descriptors (the
+   * synthetic conditional split cases on them; a document without them
+   * keeps the legacy refusal so compile-case lookup stays total).
+   */
+  static boolean hasBoolConstructors(Doc doc) {
+    boolean trueSeen = false;
+    boolean falseSeen = false;
+    for (Constructor c : doc.constructors().values()) {
+      Ident id = c.id();
+      if (id != null
+          && "GHC.Internal.Types".equals(id.module())
+          && "ghc-internal".equals(id.unit())
+          && "constructor".equals(id.entity())) {
+        if ("True".equals(id.name())) {
+          trueSeen = true;
+        } else if ("False".equals(id.name())) {
+          falseSeen = true;
+        }
+      }
+    }
+    return trueSeen && falseSeen;
+  }
+
+  /**
    * Heap-closure pointer-view rows: exact labels for the two pinned {@code
    * foreign import prim} pointer views behind {@code
    * GHC.Internal.Heap.Closures} ({@code aToWordzh}, {@code
@@ -7157,6 +7244,19 @@ public final class Admission {
         return;
       }
       Doc owner = programDoc(f.module());
+      if ((owner == null || !owner.unit().equals(f.unit()))
+          && isApplicativeConditional(f)
+          && n == 3
+          && app.args().get(0) instanceof VarArg dictArg
+          && app.args().get(1) instanceof VarArg
+          && app.args().get(2) instanceof VarArg
+          && applicativePureOf(top(dictArg.id())) != null
+          && hasBoolConstructors(doc)) {
+        // W273 applicative-conditional row (see APPLICATIVE_COND_MODULE):
+        // Codegen lowers the defining case split inline; the args were
+        // already checked and reference-collected above.
+        return;
+      }
       if (owner == null || !owner.unit().equals(f.unit())) {
         refuse("call of " + f + " from unit " + f.unit() + ", which is not in the program");
       }
