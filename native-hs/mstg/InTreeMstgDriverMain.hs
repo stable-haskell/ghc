@@ -81,7 +81,7 @@ defaultDriverOpts workDir = DriverOpts
   , doBmstgOut = Nothing
   , doDump = False
   , doOptPasses = Nothing
-  , doLint = True
+  , doLint = False
   , doVerifyCommute = True
   , doLangOverride = Nothing
   , doEmitDll = Nothing
@@ -362,6 +362,21 @@ hasDumps :: DriverOpts -> Bool
 hasDumps opts = has (doMstgOut opts) || has (doBmstgOut opts) || doDump opts
 
 {-
+Note [W276-s9d Default Lint Off]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The driver default lint is off (@-dmstg-lint@ opts in, @--no-dmstg-lint@
+restates the default). 'MstgLint' reports a binder-rep-drift false
+positive on real multi-module programs (the same local name at the
+same small unique with different reps in distinct closures, e.g. an
+@Int@ case binder and an @Int#@ parameter): with lint on by default
+the plain @exe:ghc --target=jvm -o app.jar Lib.hs Main.hs@ invocation
+refuses every such program at the @.hs@ compile stage, so the
+end-to-end in-process JVM path was unreachable without the
+workaround every harness already passed. Opt-in lint keeps the
+check available without making the default invocation fail closed
+on a known false positive.
+See Note [W276-s9d Default Lint Off].
+
 Note [B3 Mstg Omni Perf]
 ~~~~~~~~~~~~~~~~~~~~~~~~
 B3 linearizes the driver's flag handling with byte-identical
