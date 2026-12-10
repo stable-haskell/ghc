@@ -563,9 +563,34 @@ public final class ResidentSourceWorker {
     return new String[] {docs, jar};
   }
 
-  /** Cache key for one applied pair (null pair = the legacy fallback). */
+  /**
+   * Cache key for one applied pair (null pair = the legacy fallback).
+   * Length-prefixed per component (null as {@code -1:}) so the encoding
+   * is unambiguous: no pair of distinct pairs shares a key, and null,
+   * {@code ""}, and the literal {@code "null"} stay distinct — the old
+   * newline-joined spelling aliased {@code ("a\nb","c")} with
+   * {@code ("a","b\nc")} and a restored {@code (docs,null)} pair with
+   * {@code (docs,"null")}, letting the apply cache-hit skip setting
+   * this request's closure properties entirely.
+   */
   private static String closureKey(String[] pair) {
-    return pair == null ? "<env>" : pair[0] + "\n" + pair[1];
+    return pair == null ? "<env>" : closureEncode(pair[0]) + closureEncode(pair[1]);
+  }
+
+  /** Length-prefixed encoding of one closure component (null distinct). */
+  private static String closureEncode(String value) {
+    return value == null ? "-1:" : value.length() + ":" + value;
+  }
+
+  /** True when both closure properties already hold exactly {@code pair}. */
+  private static boolean closurePropsMatch(String[] pair) {
+    String docs = System.getProperty(SourceDriver.EXTRA_CLOSURE_DOCS_PROP);
+    String jar = System.getProperty(SourceDriver.EXTRA_CLOSURE_JAR_PROP);
+    if (pair == null) {
+      return docs == null && jar == null;
+    }
+    return (pair[0] == null ? docs == null : pair[0].equals(docs))
+        && (pair[1] == null ? jar == null : pair[1].equals(jar));
   }
 
   /**
@@ -578,7 +603,7 @@ public final class ResidentSourceWorker {
       System.getProperty(SourceDriver.EXTRA_CLOSURE_DOCS_PROP),
       System.getProperty(SourceDriver.EXTRA_CLOSURE_JAR_PROP)};
     String key = closureKey(pair);
-    if (key.equals(appliedClosureKey)) {
+    if (key.equals(appliedClosureKey) && closurePropsMatch(pair)) {
       return previous;
     }
     appliedClosureKey = key;

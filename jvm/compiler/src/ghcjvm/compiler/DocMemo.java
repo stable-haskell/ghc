@@ -31,7 +31,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>The memo keys the parsed document by the SHA-256 of its exact bytes
  * and the optimized document by that hash plus the spec, lint flag, and
- * lambda-lift budget that select the {@link JstgOpt} output. Both maps are
+ * lambda-lift budget that select the {@link JstgOpt} output, together
+ * with the optimizer gate fingerprint (See Note [Optimizer gate
+ * fingerprint in the memo key]). Both maps are
  * bounded least-recently-used caches holding successes only. The entry
  * bound alone did not bound memory (512 whole documents of arbitrary
  * size), so the parsed map additionally tracks retained source bytes
@@ -109,7 +111,62 @@ final class DocMemo {
     }
   };
 
-  private record OptKey(String hash, String spec, boolean lint, int maxLift) {}
+  private record OptKey(String hash, String spec, boolean lint, int maxLift, String gates) {}
+
+  /*
+   * Note [Optimizer gate fingerprint in the memo key]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The {@code "default"} pipeline's output also selects on system
+   * properties read at resolve/apply time: the GRIN devirtualization
+   * gate, the demand-producer cloning gate, the W34Q slab-representation
+   * disable read by four passes, and the selector-thunk codegen/RTS
+   * gates read by the selector peek. A resident JVM can flip any of
+   * them between requests (per-request {@code -D} backend flags), so
+   * the key carries their normalized values (parsed exactly as the
+   * reading passes parse them) or a flipped request would be served
+   * the stale entry computed under the other gate. The spec is
+   * canonicalized the way {@code JstgOpt.resolve} reads it (trimmed;
+   * {@code ""} is {@code "none"}; comma names trimmed, empties
+   * dropped) so spellings of one pipeline share one entry while
+   * distinct pipelines never alias. A null {@code OptCtx} means the
+   * {@code JstgOpt} default context, exactly as the direct path runs.
+   */
+  private static String gateFingerprint() {
+    boolean grin = Boolean.parseBoolean(
+        System.getProperty("ghcjvm.codegen.grinPointsToEvalDevirt", "true"));
+    boolean demand = Boolean.parseBoolean(
+        System.getProperty("ghcjvm.codegen.demandProducerCloning", "false"));
+    boolean w34q = "true".equalsIgnoreCase(
+        System.getProperty("ghcjvm.w34q.disable", "false"));
+    boolean selCodegen = Boolean.parseBoolean(
+        System.getProperty("ghcjvm.codegen.selectorThunk", "true"));
+    boolean selRts = Boolean.parseBoolean(
+        System.getProperty("ghcjvm.rts.selectorThunk", "true"));
+    return (grin ? "1" : "0") + (demand ? "1" : "0") + (w34q ? "1" : "0")
+        + (selCodegen ? "1" : "0") + (selRts ? "1" : "0");
+  }
+
+  /** Spec spelled the way {@code JstgOpt.resolve} reads it (see note above). */
+  private static String canonicalSpec(String spec) {
+    if (spec == null) {
+      return null;
+    }
+    String trimmed = spec.trim();
+    if (trimmed.isEmpty() || trimmed.equals("none") || trimmed.equals("default")) {
+      return trimmed.isEmpty() ? "none" : trimmed;
+    }
+    StringBuilder out = new StringBuilder();
+    for (String name : trimmed.split(",")) {
+      String n = name.trim();
+      if (!n.isEmpty()) {
+        if (out.length() > 0) {
+          out.append(',');
+        }
+        out.append(n);
+      }
+    }
+    return out.length() == 0 ? "none" : out.toString();
+  }
 
   /**
    * Retained optimized-document budget in parsed-source bytes (256 MiB),
@@ -342,7 +399,9 @@ final class DocMemo {
    * {@link #optimize(Doc, byte[], String, OptCtx)}.
    */
   static Doc optimize(Doc parsed, String hashHex, String spec, OptCtx ctx) {
-    OptKey key = new OptKey(hashHex, spec, ctx.lintEnabled(), ctx.maxLambdaLiftFree());
+    OptCtx effective = ctx == null ? new OptCtx() : ctx;
+    OptKey key = new OptKey(hashHex, canonicalSpec(spec), effective.lintEnabled(),
+        effective.maxLambdaLiftFree(), gateFingerprint());
     synchronized (OPTIMIZED) {
       Doc hit = OPTIMIZED.get(key);
       if (hit != null) {
@@ -365,7 +424,7 @@ final class DocMemo {
           return hit;
         }
       }
-      Doc fresh = JstgOpt.run(parsed, spec, ctx);
+      Doc fresh = JstgOpt.run(parsed, spec, effective);
       Doc result = fresh;
       if (accounted > 0) {
         synchronized (OPTIMIZED) {
