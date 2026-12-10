@@ -171,6 +171,8 @@ import CilAst
   , FieldRefSite (..)
   , IndKind (..)
   , Label (..)
+  , SwitchPlan (..)
+  , denseSwitch
   , mscorlibRef
   , rtConsole
   , rtEnvironment
@@ -12781,6 +12783,9 @@ lowerPrimCase scrut binder alts = do
       when (objBind && (not (null litAlts) || length defAlts /= 1))
         (throwL "case scrutinee must have an integer tag")
       litArms <- mapM (litArm sty) litAlts
+      when (distinctCountB3 [cmpTag cmp | (_, cmp, _) <- litArms]
+            /= length litArms)
+        (throwL "duplicate literal alternative in case")
       endL <- freshLabel "case$end"
       defL <- freshLabel "case$default"
       defPopL <- freshLabel "case$defpop"
@@ -12794,21 +12799,41 @@ lowerPrimCase scrut binder alts = do
       defCode <- case coerceTo caseTy (defTy0, defCode0) of
         Left _ -> throwL ("case arm type mismatch: have " ++ show defTy0 ++ ", want " ++ show caseTy)
         Right c -> return c
-      -- See Note [ADT Switch Dispatch]: dense literal tags
-      -- @[0..n-1]@ in arm order ride one @ISwitch@ (which pops the
+      -- See Note [ADT Switch Dispatch]: dense literal tags (a
+      -- contiguous range in any arm order, any base) ride one
+      -- @ISwitch@ after subtracting the base (which pops the
       -- scrutinee, so arms/default drop their @IPop@); an 'TInt64'
-      -- scrutinee first range-guards @[0,n)@ so a wrapping 'conv'
-      -- can never alias a large tag onto a dense arm.
-      let armTags = map (\(_, cmp, _, _) -> cmpTag cmp) loweredArms
-          usePrimSwitch = not objBind && not (null loweredArms)
-            && armTags == [Just (toInteger i) | i <- [0 .. length loweredArms - 1]]
+      -- scrutinee first range-guards @[base,base+n)@ so a wrapping
+      -- 'conv' can never alias a large tag onto a dense arm.
+      let tagged = [(t, lbl) | (lbl, cmp, _, _) <- loweredArms
+                    , Just t <- [cmpTag cmp]]
+          plan0 = denseSwitch tagged
+          primPlan = case plan0 of
+            Just plan
+              | sty == TInt64
+              , spBase plan + toInteger (length (spLabels plan))
+                  > toInteger (maxBound :: Int64) -> Nothing
+            other -> other
+          usePrimSwitch = not objBind && case primPlan of
+            Just _ -> True
+            Nothing -> False
+          (switchBase, switchLabels) = case primPlan of
+            Just plan -> (spBase plan, spLabels plan)
+            Nothing -> (0, [])
+          primSub
+            | usePrimSwitch && switchBase /= 0 =
+                (if sty == TInt64
+                   then [ILdcI8 (fromInteger switchBase)]
+                   else [ILdcI4 (fromInteger switchBase)]) ++ [ISub]
+            | otherwise = []
           -- Guard branches land on 'defPopL' (which pops the still
           -- stacked scrutinee) so every edge into 'defL' merges at
           -- depth 0, exactly as the switch fallthrough arrives.
           primGuard
-            | sty == TInt64 =
-                [ IDup, ILdcI8 0, IBlt defPopL
-                , IDup, ILdcI8 (fromIntegral (length loweredArms)), IBge defPopL ]
+            | usePrimSwitch && sty == TInt64 =
+                [ IDup, ILdcI8 (fromInteger switchBase), IBlt defPopL
+                , IDup, ILdcI8 (fromInteger
+                    (switchBase + toInteger (length switchLabels))), IBge defPopL ]
             | otherwise = []
       armCodes <- mapM (\(lbl, _cmp, ty, code) ->
         case coerceTo caseTy (ty, code) of
@@ -12817,8 +12842,8 @@ lowerPrimCase scrut binder alts = do
             ++ endArm endL c)) loweredArms
       let dispatch
             | objBind = []
-            | usePrimSwitch = bound ++ primGuard
-                ++ [ISwitch [lbl | (lbl, _, _, _) <- loweredArms], IBr defL]
+            | usePrimSwitch = bound ++ primGuard ++ primSub
+                ++ [ISwitch switchLabels, IBr defL]
             | otherwise = bound
                 ++ concatMap (\(lbl, cmp, _, _) -> [IDup] ++ cmp ++ [IBeq lbl]) loweredArms
                 ++ [IBr defL]
@@ -12918,6 +12943,9 @@ lowerDataCase scrut binder _tycon alts = do
         (throwL "multiple tuple arities need arity dispatch")
       when (intScrut && not (null tupArms))
         (throwL "tuple alternative over integer scrutinee")
+      when (distinctCountB3 (map (\(_, tag, _, _) -> tag) tagArms)
+            /= length tagArms)
+        (throwL "duplicate constructor tag in case")
       mapM_ (checkIntArm intScrut) tagArms
       endL <- freshLabel "data$end"
       defL <- freshLabel "data$default"
@@ -12944,25 +12972,43 @@ lowerDataCase scrut binder _tycon alts = do
                     (firstArm : _) -> armLabel firstArm
                     [] -> defL)]
             -- Structured ADT branching (see Note [ADT Switch
-            -- Dispatch]): tags exactly @[0..n-1]@ in arm order ride
-            -- one @switch@ instead of a @beq@ chain; sparse or
-            -- reordered tags keep the per-tag compare chain.
+            -- Dispatch]): dense tags (a contiguous range in any arm
+            -- order, any base) ride one @switch@ after subtracting
+            -- the base instead of a @beq@ chain; sparse tags keep
+            -- the per-tag compare chain.
             | useSwitch = objCode ++ [IStLoc slot] ++ tagOf ++ intGuard
-                ++ [ISwitch [lbl | (lbl, _, _, _) <- dataArms], IBr defL]
+                ++ swSub ++ [ISwitch swLabels, IBr defL]
             | otherwise = objCode ++ [IStLoc slot]
                 ++ concatMap (\(lbl, tag, _, _) ->
                     tagOf ++ [ILdcI4 (fromInteger tag), IBeq lbl]) dataArms
                 ++ [IBr defL]
-          useSwitch = not (null dataArms)
-            && map (\(_, tag, _, _) -> tag) dataArms
-              == [0 .. toInteger (length dataArms) - 1]
-          -- An 'TInt64' integer scrutinee range-guards @[0,n)@ before
-          -- the switch (see 'lowerPrimCase'); object tags are 'TInt32'
-          -- fields and need no guard.
+          plan0 = denseSwitch [(tag, lbl) | (lbl, tag, _, _) <- tagArms]
+          plan = case plan0 of
+            Just p
+              | intScrut && slotTy == TInt64
+              , spBase p + toInteger (length (spLabels p))
+                  > toInteger (maxBound :: Int64) -> Nothing
+            other -> other
+          useSwitch = case plan of
+            Just _ -> True
+            Nothing -> False
+          (swBase, swLabels) = case plan of
+            Just p -> (spBase p, spLabels p)
+            Nothing -> (0, [])
+          swSub
+            | useSwitch && swBase /= 0 =
+                (if intScrut && slotTy == TInt64
+                   then [ILdcI8 (fromInteger swBase)]
+                   else [ILdcI4 (fromInteger swBase)]) ++ [ISub]
+            | otherwise = []
+          -- An 'TInt64' integer scrutinee range-guards
+          -- @[base,base+n)@ before the switch (see 'lowerPrimCase');
+          -- object tags are 'TInt32' fields and need no guard.
           intGuard
-            | intScrut && slotTy == TInt64 =
-                [ IDup, ILdcI8 0, IBlt defPopL
-                , IDup, ILdcI8 (fromIntegral (length dataArms)), IBge defPopL ]
+            | useSwitch && intScrut && slotTy == TInt64 =
+                [ IDup, ILdcI8 (fromInteger swBase), IBlt defPopL
+                , IDup, ILdcI8 (fromInteger
+                    (swBase + toInteger (length swLabels))), IBge defPopL ]
             | otherwise = []
       return (caseTy, dispatch ++ concat armCodes
         ++ [ILabel defPopL | useSwitch && intScrut && slotTy == TInt64]
@@ -13022,6 +13068,9 @@ dataArm env alt@(Ast.AstAlt con binders _) = case con of
       ConSum tag n
         | length binders /= n ->
             throwL ("constructor field count mismatch: " ++ key)
+        | not (tag >= toInteger (minBound :: Int32)
+            && tag <= toInteger (maxBound :: Int32)) ->
+            throwL ("unsupported constructor payload shape: " ++ key)
         | otherwise -> do
             lbl <- freshLabel "data$arm"
             let sites = map ProjDirect (take n conDataRLanes)
@@ -13220,6 +13269,18 @@ cmpTag _ = Nothing
 lowerAltBody :: Ast.AstAlt -> Lower (CilType, [CilInstr])
 lowerAltBody (Ast.AstAlt _ _ body) = lowerExpr body
 
+-- Note [Multi-Alt Unboxed Sums]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A @MultiAlt@ case with two or more data arms is an unboxed sum
+-- @(# a | b | c #)@: every alternative binds that constructor's lanes
+-- and the scrutinee is the tagged 'ConData' cell 'lowerConShape'
+-- builds for 'ConSum'. 'multiSumLower' resolves each arm through
+-- 'dataArm' (tag plus 'ConData' lane projections, exactly as
+-- 'lowerDataCase') and dispatches on the tag field; the strict
+-- single-arm tuple rule (see Note [Wired Solo Multi-Case]) is
+-- unchanged for every other shape, and mixed tuple/sum/field arms
+-- keep refusing as @unsupported multi case@.
+--
 -- | Lower an unboxed-tuple case: project the 'ValueTuple2' lanes
 -- positionally into the arm binders. Missing defaults fall back to
 -- the type-default null (see 'lowerCase'). Real GHC names the single
@@ -13289,6 +13350,17 @@ lowerMultiCase scrut binder alts = do
         Nothing -> case coerceTo TObject (sty, scode) of
           Left err -> throwL err
           Right c -> return c
+      -- Multi-alternative unboxed sums (@(# a | b | c #)@, see Note
+      -- [Multi-Alt Unboxed Sums]): two or more 'ConSum' arms dispatch
+      -- on the 'ConData' tag; every other shape keeps the strict
+      -- single-arm rule below.
+      env <- askEnv
+      case (multiSumArms env alts, structDesc) of
+        (Just _, Nothing) -> multiSumLower slot objCode
+        _ -> multiObjectSingle slot structDesc objCode
+    multiObjectSingle :: Word32 -> Maybe VtDesc -> [CilInstr]
+      -> Lower (CilType, [CilInstr])
+    multiObjectSingle slot structDesc objCode = do
       arm <- case alts of
         [single@(Ast.AstAlt Ast.DefaultAlt binders _)] ->
           return (single, binders)
@@ -13354,6 +13426,76 @@ lowerMultiCase scrut binder alts = do
               | Just n <- wiredTupleArity con
               , length binders == n -> return (single, binders)
             _ -> throwL "unsupported multi case"
+    -- | The data arms of a multi-alternative unboxed-sum case:
+    -- 'Just' exactly when there are at least two data arms (plus at
+    -- most one default) and every data constructor resolves to a
+    -- 'ConSum' shape. Any tuple, field, literal, or unknown arm
+    -- keeps the strict single-arm refusal.
+    multiSumArms :: LEnv -> [Ast.AstAlt] -> Maybe [Ast.AstAlt]
+    multiSumArms env as =
+      let (datas, defs) = partitionData as
+       in if length datas >= 2 && length defs <= 1 && all isSum datas
+            then Just datas
+            else Nothing
+      where
+        isSum :: Ast.AstAlt -> Bool
+        isSum (Ast.AstAlt (Ast.DataAlt con) _ _) =
+          case Map.lookup (conKey con) (leCons env) of
+            Just (ConSum _ _) -> True
+            _ -> False
+        isSum _ = False
+    -- | Lower a multi-alternative unboxed-sum case (see Note
+    -- [Multi-Alt Unboxed Sums]): resolve each arm through 'dataArm'
+    -- (tag plus 'ConData' lane projections), dispatch on the tag
+    -- field with a dense-switch table when the tags are contiguous
+    -- (see Note [ADT Switch Dispatch]) and a compare chain
+    -- otherwise, and unify arm types exactly as 'lowerDataCase'.
+    multiSumLower :: Word32 -> [CilInstr] -> Lower (CilType, [CilInstr])
+    multiSumLower slot objCode = do
+      env <- askEnv
+      let (dataAlts, defAlts) = partitionData alts
+      when (length defAlts > 1) (throwL "duplicate default alternative")
+      dataArms <- mapM (dataArm env) dataAlts
+      when (distinctCountB3 (map (\(_, tag, _, _) -> tag) dataArms)
+            /= length dataArms)
+        (throwL "duplicate constructor tag in case")
+      endL <- freshLabel "multi$sum$end"
+      defL <- freshLabel "multi$sum$default"
+      (defTy0, defCode0) <- case defAlts of
+        (d : _) -> lowerAltBody d
+        [] -> return (TVoid, [])
+      rawArms <- mapM (lowerDataArmRaw slot Nothing) dataArms
+      let caseTy =
+            let cand = unifyCaseTypes ([defTy0 | not (null defAlts)] ++ [ty | (_, _, ty, _) <- rawArms])
+             in if cand == TVoid && null defAlts && null rawArms then TObject else cand
+      defCode <- case coerceTo caseTy (defTy0, defCode0) of
+        Left _ -> throwL ("case arm type mismatch: have " ++ show defTy0 ++ ", want " ++ show caseTy)
+        Right c -> return c
+      armCodes <- mapM (\(lbl, prefixes, ty, code) ->
+        case coerceTo caseTy (ty, code) of
+          Left _ -> throwL ("case arm type mismatch: have " ++ show ty ++ ", want " ++ show caseTy)
+          Right c -> return ([ILabel lbl] ++ prefixes ++ endArm endL c)) rawArms
+      let tagOf = [ILdLoc slot, ILdFld conDataTagSite]
+          plan = denseSwitch [(tag, lbl) | (lbl, tag, _, _) <- dataArms]
+          (swBase, swLabels) = case plan of
+            Just p -> (spBase p, spLabels p)
+            Nothing -> (0, [])
+          useSw = case plan of
+            Just _ -> True
+            Nothing -> False
+          swSub
+            | useSw && swBase /= 0 = [ILdcI4 (fromInteger swBase), ISub]
+            | otherwise = []
+          dispatch
+            | useSw = objCode ++ [IStLoc slot] ++ tagOf ++ swSub
+                ++ [ISwitch swLabels, IBr defL]
+            | otherwise = objCode ++ [IStLoc slot]
+                ++ concatMap (\(lbl, tag, _, _) ->
+                    tagOf ++ [ILdcI4 (fromInteger tag), IBeq lbl]) dataArms
+                ++ [IBr defL]
+      return (caseTy, dispatch ++ concat armCodes
+        ++ [ILabel defL] ++ endArm endL defCode
+        ++ [ILabel endL, INop])
     -- | A scalar scrutinee in a multi case is the unboxed solo value
     -- itself: foreign-call and state-hack results ride bare lanes,
     -- not the 'ValueTuple2' carrier, so a single arm just binds it.
@@ -15350,16 +15492,20 @@ ilEffect instr = case instr of
 -- Note [ADT Switch Dispatch]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'lowerDataCase' dispatches a tagged sum by its @ConData.tag@: when
--- the arm tags are exactly @[0..n-1]@ in arm order (the canonical
--- constructor-table shape), one @ISwitch@ replaces the @beq@ chain --
--- @switch@ pops the tag once and falls through to the default branch
--- for out-of-range tags, so the merge discipline is unchanged. Sparse
--- or reordered tags (hand-built JSTG, @dataToTag#@ scrutinees) keep
--- the per-tag compare chain, which tolerates gaps the dense switch
--- cannot name. Dense primitive literal cases ('lowerPrimCase') and
--- integer-tagged algebraic cases ride the same one-@switch@
--- dispatch; a 64-bit scrutinee first range-guards @[0,n)@ to the
--- default so no wrapping conversion can alias a large tag.
+-- the arm tags form a dense contiguous range (any base, any arm
+-- order; planned by 'denseSwitch' in "CilAst"), the tag minus the
+-- range base rides one @ISwitch@ instead of a @beq@ chain -- @switch@
+-- pops the tag once and falls through to the default branch for
+-- out-of-range tags, so the merge discipline is unchanged. Sparse
+-- tags (hand-built JSTG, @dataToTag#@ scrutinees) keep the per-tag
+-- compare chain, which tolerates gaps the dense switch cannot name.
+-- Dense primitive literal cases ('lowerPrimCase'), integer-tagged
+-- algebraic cases, and multi-alternative unboxed sums
+-- ('multiSumLower', see Note [Multi-Alt Unboxed Sums]) ride the same
+-- one-@switch@ dispatch; a 64-bit scrutinee first range-guards
+-- @[base,base+n)@ to the default so no wrapping conversion can alias
+-- a large tag. Duplicated arm tags refuse closed in every dispatch
+-- (an unreachable duplicate is invalid input, never first-wins).
 --
 -- Note [Tail Call Parity]
 -- ~~~~~~~~~~~~~~~~~~~~~~~

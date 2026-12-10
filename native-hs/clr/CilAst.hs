@@ -80,6 +80,8 @@ module CilAst
   , CallSite (..)
   , FieldRefSite (..)
   , Label (..)
+  , SwitchPlan (..)
+  , denseSwitch
   , CilInstr (..)
   , IndKind (..)
   , ElemKind (..)
@@ -98,6 +100,7 @@ module CilAst
   ) where
 
 import Data.Int (Int32, Int64)
+import Data.List (sortOn)
 import Data.Word (Word32)
 import qualified Data.Set as Set
 
@@ -379,6 +382,44 @@ data FieldRefSite = FieldRefSite
 -- | A branch target label. 'ILabel' pseudo-ops bind these names.
 newtype Label = Label { unLabel :: String }
   deriving (Eq, Ord, Show)
+
+-- | A dense @switch@ plan: subtract 'spBase' from the tag, then one
+-- 'ISwitch' over 'spLabels' in ascending-tag order. Out-of-range
+-- indices fall through to the following branch (the case default).
+data SwitchPlan = SwitchPlan
+  { spBase :: Integer
+  , spLabels :: [Label]
+  } deriving (Eq, Show)
+
+-- | Plan a dense integer switch table from @(tag, label)@ arms:
+-- 'Just' exactly when the tags are distinct and form the contiguous
+-- range @[lo, lo+n-1]@ (any arm order, any base), with labels sorted
+-- by tag. Sparse, duplicated, or empty arm sets return 'Nothing'
+-- (callers keep their compare-chain fallback; duplicated tags are
+-- refused by the caller before planning, so a 'Nothing' here never
+-- silently adopts a duplicate). Total: no partial list functions.
+denseSwitch :: [(Integer, Label)] -> Maybe SwitchPlan
+denseSwitch [] = Nothing
+denseSwitch pairs =
+  let sorted = sortOn fst pairs
+      tags = map fst sorted
+      lo = headTag tags
+      hi = lastTag tags
+   in if adjacentDistinct tags && hi - lo + 1 == toInteger (length tags)
+        then Just (SwitchPlan lo (map snd sorted))
+        else Nothing
+  where
+    headTag :: [Integer] -> Integer
+    headTag [] = 0
+    headTag (t : _) = t
+    lastTag :: [Integer] -> Integer
+    lastTag [] = 0
+    lastTag [t] = t
+    lastTag (_ : rest) = lastTag rest
+    adjacentDistinct :: [Integer] -> Bool
+    adjacentDistinct [] = True
+    adjacentDistinct [_] = True
+    adjacentDistinct (a : b : rest) = a /= b && adjacentDistinct (b : rest)
 
 -- | CIL instructions. Short encodings (@ldarg.0@, @br.s@, ...) are
 -- selected by the encoder; the AST only carries the canonical form.
