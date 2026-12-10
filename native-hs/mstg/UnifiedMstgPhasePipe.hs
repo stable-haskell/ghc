@@ -281,8 +281,13 @@ parsePipeArgs = go defaultPipeOptions []
           go (opts {poLangOverride = Just val}) paths more
       | "-x" `isPrefixOf` arg && length arg > 2 =
           go (opts {poLangOverride = Just (drop 2 arg)}) paths rest
-      | arg == "--opt-mstg" || "--opt-mstg=" `isPrefixOf` arg =
-          case parseOptMstg arg of
+      -- @--opt[=passes]@ is the short pipe alias of @--opt-mstg@
+      -- (@--emit-bmstg -> --opt -> --target@); @--opt=@ empty fails
+      -- closed via 'parseOptMstg' on the normalized spelling.
+      | arg == "--opt-mstg" || "--opt-mstg=" `isPrefixOf` arg
+          || arg == "--opt" || "--opt=" `isPrefixOf` arg =
+          case parseOptMstg (if "--opt-mstg" `isPrefixOf` arg then arg
+                               else "--opt-mstg" ++ drop 5 arg) of
             Left why -> Left why
             Right sel -> go (opts {poOptSel = Just sel}) paths rest
       | "-" `isPrefixOf` arg = Left ("unknown pipe flag: " ++ arg)
@@ -1454,6 +1459,10 @@ lowerHsSources jobs files = do
 -- @StgMultiTargetPipeline.parsePipeTarget@, stored raw here so this
 -- module stays free of the backend closure). Stages compose as
 -- @ghc --dump-bmstg - \| ghc --from-mstg - --to-target=jvm@.
+-- Short pipe spellings are aliases: @--emit-bmstg@ for
+-- @--dump-bmstg@, @--opt[=passes]@ for @--opt-mstg@, @--target@ for
+-- @--to-target@, so @--emit-bmstg - \| --from-mstg - --opt --target=jvm@
+-- composes identically to the long spellings.
 data StagePipeOpts = StagePipeOpts
   { spoFromMstgStdout :: Bool
   , spoDumpStdout :: Bool
@@ -1481,13 +1490,14 @@ parseStagePipeArgs args = do
     extract acc [] = Right (acc, [])
     extract acc ("--" : rest) = (\(a, rs) -> (a, "--" : rs)) <$> extract acc rest
     extract acc (arg : rest)
-      | arg == "--to-target" = case rest of
+      -- @--target@ is the short pipe alias of @--to-target@.
+      | arg == "--to-target" || arg == "--target" = case rest of
           [] -> Left "missing argument to flag --to-target"
           (val : more)
             | null val -> Left "empty argument to flag --to-target"
             | otherwise -> extract (acc {spoToTarget = Just val}) more
-      | "--to-target=" `isPrefixOf` arg =
-          let val = drop (length "--to-target=") arg
+      | "--to-target=" `isPrefixOf` arg || "--target=" `isPrefixOf` arg =
+          let val = drop 1 (dropWhile (/= '=') arg)
           in if null val
             then Left "empty argument to flag --to-target"
             else extract (acc {spoToTarget = Just val}) rest
@@ -1502,11 +1512,12 @@ parseStagePipeArgs args = do
               then extract (acc {spoFromMstgStdout = True}) rest
               else (\(a, rs) -> (a {spoFromMstgStdout = False}, val : rs))
                      <$> extract acc rest
-      | arg == "--dump-bmstg" || arg == "-ddump-bmstg" = case rest of
+      -- @--emit-bmstg@ is the pipe alias of @--dump-bmstg@ (stdout).
+      | arg == "--dump-bmstg" || arg == "-ddump-bmstg" || arg == "--emit-bmstg" = case rest of
           ("-" : more) -> extract (acc {spoDumpStdout = True, spoDumpBinary = True}) more
           _ -> extract (acc {spoDumpStdout = True, spoDumpBinary = True}) rest
-      | "--dump-bmstg=" `isPrefixOf` arg =
-          let val = drop (length "--dump-bmstg=") arg
+      | "--dump-bmstg=" `isPrefixOf` arg || "--emit-bmstg=" `isPrefixOf` arg =
+          let val = drop 1 (dropWhile (/= '=') arg)
           in if val == "-"
             then extract (acc {spoDumpStdout = True, spoDumpBinary = True}) rest
             else Left ("refused --dump-bmstg operand " ++ show val ++ " (want - for stdout)")
