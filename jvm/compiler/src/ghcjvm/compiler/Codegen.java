@@ -10719,11 +10719,11 @@ final class Codegen {
         // Narrow int8 loads lifted into the word lane: not in the scalar
         // map (unfused lowers them generically), so this arm only keeps the
         // mirror total if the map ever admits them; today it is dead.
+        // Signed lane: the byte sign-extends via i2l alone (no 0xFF mask,
+        // which would zero-extend negative Int8 values).
         loadLaneReadHead(args, lanes, m);
         cb.invokestatic(CD_ADDR, "readInt8Off",
             MethodTypeDesc.of(CD_byte, CD_Object, CD_long, CD_long));
-        cb.sipush(0xFF);
-        cb.iand();
         cb.i2l();
       }
       case "indexCharOffAddr#" -> {
@@ -10733,30 +10733,29 @@ final class Codegen {
         cb.i2l();
       }
       case "readInt16OffAddr#", "indexInt16OffAddr#" -> {
+        // The static lane helper already sign-extends to long (mirrors
+        // OffAddr16Family over the virtual helper); a short descriptor
+        // would name no such Addr method.
         loadLaneReadHead(args, lanes, m);
         cb.invokestatic(CD_ADDR, "readInt16Off",
-            MethodTypeDesc.of(CD_short, CD_Object, CD_long, CD_long));
-        cb.i2l();
+            MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_long));
       }
       case "readWord16OffAddr#", "indexWord16OffAddr#" -> {
         loadLaneReadHead(args, lanes, m);
         cb.invokestatic(CD_ADDR, "readInt16Off",
-            MethodTypeDesc.of(CD_short, CD_Object, CD_long, CD_long));
-        cb.i2l();
+            MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_long));
         cb.ldc(0xffffL);
         cb.land();
       }
       case "readWord8OffAddrAsInt16#", "indexWord8OffAddrAsInt16#" -> {
         loadLaneReadHead(args, lanes, m);
         cb.invokestatic(CD_ADDR, "readInt16OffAt",
-            MethodTypeDesc.of(CD_short, CD_Object, CD_long, CD_long));
-        cb.i2l();
+            MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_long));
       }
       case "readWord8OffAddrAsWord16#", "indexWord8OffAddrAsWord16#" -> {
         loadLaneReadHead(args, lanes, m);
         cb.invokestatic(CD_ADDR, "readInt16OffAt",
-            MethodTypeDesc.of(CD_short, CD_Object, CD_long, CD_long));
-        cb.i2l();
+            MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_long));
         cb.ldc(0xffffL);
         cb.land();
       }
@@ -10839,15 +10838,18 @@ final class Codegen {
       }
       case "writeInt16OffAddr#", "writeWord16OffAddr#", "writeWord8OffAddrAsInt16#",
           "writeWord8OffAddrAsWord16#" -> {
+        // Mirror OffAddr16Family: narrow via i2s/i2l, then the long-valued
+        // static helper (a short descriptor would name no such Addr method).
         loadLaneWriteHead(args, lanes, m);
         cb.l2i();
         cb.i2s();
+        cb.i2l();
         if (name.contains("Word8")) {
           cb.invokestatic(CD_ADDR, "writeInt16OffAt",
-              MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long, CD_short));
+              MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long, CD_long));
         } else {
           cb.invokestatic(CD_ADDR, "writeInt16Off",
-              MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long, CD_short));
+              MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long, CD_long));
         }
       }
       case "writeInt32OffAddr#", "writeWord32OffAddr#", "writeFloatOffAddr#",
