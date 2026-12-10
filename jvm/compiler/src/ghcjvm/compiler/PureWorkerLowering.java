@@ -80,7 +80,9 @@ import java.util.function.Predicate;
  *
  * <p>{@code $pure} unboxed workers are emitted for leaves whose signature
  * fits the raw convention: at most 6 single-rep formals of kind {@code INT,
- * WORD, INT64, WORD64, CHAR, DOUBLE, FLOAT, LIFTED, UNLIFTED} and exactly
+ * WORD, INT64, WORD64, CHAR, DOUBLE, FLOAT, LIFTED, UNLIFTED} (w278: plus
+ * the narrow {@code INT8/16/32}, {@code WORD8/16/32} lanes, canonical on
+ * the long lane with sized-primop re-narrowing) and exactly
  * one single-rep result of a word kind (returned as {@code long}), a
  * {@code DOUBLE}/{@code FLOAT} kind (returned native as {@code double} /
  * {@code float}; the call-site shim converts back to raw {@code long} bits
@@ -350,6 +352,40 @@ final class PureWorkerLowering {
     return k == Rep.Kind.INT64 || k == Rep.Kind.WORD64;
   }
 
+  /**
+   * w278: narrow word kinds admitted on the canonical long lane (Int8/16/32
+   * sign-extended, Word8/16/32 zero-extended, exactly as {@code Primops}
+   * canonical forms). Sized primop sites re-narrow their result, so a
+   * narrow formal/result value on a worker lane is always canonical.
+   */
+  private static boolean isNarrowWordKind(Rep.Kind k) {
+    return switch (k) {
+      case INT8, INT16, INT32, WORD8, WORD16, WORD32 -> true;
+      default -> false;
+    };
+  }
+
+  /** w278: significant bits of a narrow word kind (64 for wide kinds). */
+  private static int narrowBits(Rep.Kind k) {
+    return switch (k) {
+      case INT8, WORD8 -> 8;
+      case INT16, WORD16 -> 16;
+      case INT32, WORD32 -> 32;
+      default -> 64;
+    };
+  }
+
+  /** w278: true for a signed narrow quotient/remainder primop name. */
+  private static boolean isNarrowSignedDiv(String name) {
+    for (String pre : List.of("quotInt", "remInt")) {
+      if (name.startsWith(pre) && name.endsWith("#")) {
+        String s = name.substring(pre.length(), name.length() - 1);
+        return s.equals("8") || s.equals("16") || s.equals("32");
+      }
+    }
+    return false;
+  }
+
   private static boolean isRefKind(Rep.Kind k) {
     return k == Rep.Kind.LIFTED || k == Rep.Kind.UNLIFTED;
   }
@@ -448,7 +484,9 @@ final class PureWorkerLowering {
    * {@code PURE_PRIMOPS}.
    */
   private static final Set<String> DIV_UNSIGNED =
-      Set.of("quotWord#", "remWord#", "quotWord64#", "remWord64#");
+      Set.of("quotWord#", "remWord#", "quotWord64#", "remWord64#",
+          "quotWord8#", "remWord8#", "quotWord16#", "remWord16#",
+          "quotWord32#", "remWord32#");
 
   /**
    * W16-5a: every total scalar primop admitted in {@code $pure} workers.
@@ -478,7 +516,7 @@ final class PureWorkerLowering {
    *   unboxed-tuple cases).</li>
    * </ul>
    */
-  private static final Map<String, PrimDef> PURE_PRIMOPS = Map.ofEntries(
+  private static final Map<String, PrimDef> PURE_PRIMOPS_BASE = Map.ofEntries(
       Map.entry("+#", def(PrimCat.BINARY, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
       Map.entry("-#", def(PrimCat.BINARY, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
       Map.entry("*#", def(PrimCat.BINARY, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
@@ -717,6 +755,110 @@ final class PureWorkerLowering {
       // Emitter.primOp routes to constDiv. The old per-key DIVCONST entries
       // were removed: duplicate keys crash Map.ofEntries at class init.
       );
+
+  /** w278: wide table above plus the sized narrow primops below. */
+  private static final Map<String, PrimDef> PURE_PRIMOPS = sizedUnion(PURE_PRIMOPS_BASE);
+
+  /**
+   * w278: sized (8/16/32-bit) primops admitted in {@code $pure} workers,
+   * mirroring {@code Primops.sizedSpecs} names and lanes exactly for bits
+   * below 64: ALU, negation/bitwise (unsigned lanes only, as registered),
+   * shifts, comparisons, guarded division, and narrow/widen conversions.
+   * Results are re-narrowed at emission, matching the canonical forms.
+   */
+  private static Map<String, PrimDef> sizedUnion(Map<String, PrimDef> base) {
+    Map<String, PrimDef> m = new LinkedHashMap<>(base);
+    Rep.Kind[] ints = {Rep.Kind.INT8, Rep.Kind.INT16, Rep.Kind.INT32};
+    Rep.Kind[] words = {Rep.Kind.WORD8, Rep.Kind.WORD16, Rep.Kind.WORD32};
+    int[] bits = {8, 16, 32};
+    for (int i = 0; i < bits.length; i++) {
+      int b = bits[i];
+      Rep.Kind ik = ints[i];
+      Rep.Kind wk = words[i];
+      String it = "Int" + b;
+      String wt = "Word" + b;
+      for (String p : List.of("plus", "sub", "times")) {
+        m.put(p + it + "#", def(PrimCat.BINARY, ik, ik, ik));
+        m.put(p + wt + "#", def(PrimCat.BINARY, wk, wk, wk));
+      }
+      m.put("negate" + it + "#", def(PrimCat.NEGNOT, ik, ik, ik));
+      for (String p : List.of("and", "or", "xor")) {
+        m.put(p + wt + "#", def(PrimCat.BINARY, wk, wk, wk));
+      }
+      m.put("not" + wt + "#", def(PrimCat.NEGNOT, wk, wk, wk));
+      for (String p : List.of("uncheckedShiftL", "uncheckedShiftRA", "uncheckedShiftRL")) {
+        m.put(p + it + "#", def(PrimCat.SHIFT, ik, Rep.Kind.INT, ik));
+      }
+      for (String p : List.of("uncheckedShiftL", "uncheckedShiftRL")) {
+        m.put(p + wt + "#", def(PrimCat.SHIFT, wk, Rep.Kind.INT, wk));
+      }
+      for (String p : List.of("eq", "ne", "lt", "le", "gt", "ge")) {
+        m.put(p + it + "#", def(PrimCat.CMP, ik, ik, Rep.Kind.INT));
+        m.put(p + wt + "#", def(PrimCat.CMP, wk, wk, Rep.Kind.INT));
+      }
+      m.put("quot" + it + "#", def(PrimCat.DIV, ik, ik, ik));
+      m.put("rem" + it + "#", def(PrimCat.DIV, ik, ik, ik));
+      m.put("quot" + wt + "#", def(PrimCat.DIV, wk, wk, wk));
+      m.put("rem" + wt + "#", def(PrimCat.DIV, wk, wk, wk));
+      m.put("intTo" + it + "#", def(PrimCat.CONV, Rep.Kind.INT, Rep.Kind.INT, ik));
+      m.put("int" + b + "ToInt#", def(PrimCat.CONV, ik, ik, Rep.Kind.INT));
+      m.put("int" + b + "ToWord" + b + "#", def(PrimCat.CONV, ik, ik, wk));
+      m.put("wordTo" + wt + "#", def(PrimCat.CONV, Rep.Kind.WORD, Rep.Kind.WORD, wk));
+      m.put("word" + b + "ToWord#", def(PrimCat.CONV, wk, wk, Rep.Kind.WORD));
+      m.put("word" + b + "ToInt" + b + "#", def(PrimCat.CONV, wk, wk, ik));
+    }
+    return Map.copyOf(m);
+  }
+
+  /** w278: true for a sized narrow primop name (8/16/32-bit Int/Word). */
+  private static boolean isSizedName(String name) {
+    return name.endsWith("#") && (name.contains("Int8#") || name.contains("Int16#")
+        || name.contains("Int32#") || name.contains("Word8#") || name.contains("Word16#")
+        || name.contains("Word32#"));
+  }
+
+  /** w278: JVM ALU op for a sized binary primop, or null (fail-closed). */
+  private static Consumer<CodeBuilder> sizedBinaryEmit(String name) {
+    if (!isSizedName(name)) {
+      return null;
+    }
+    if (name.startsWith("plus")) {
+      return CodeBuilder::ladd;
+    }
+    if (name.startsWith("sub")) {
+      return CodeBuilder::lsub;
+    }
+    if (name.startsWith("times")) {
+      return CodeBuilder::lmul;
+    }
+    if (name.startsWith("and")) {
+      return CodeBuilder::land;
+    }
+    if (name.startsWith("or")) {
+      return CodeBuilder::lor;
+    }
+    if (name.startsWith("xor")) {
+      return CodeBuilder::lxor;
+    }
+    return null;
+  }
+
+  /** w278: JVM shift op for a sized shift primop, or null (fail-closed). */
+  private static Consumer<CodeBuilder> sizedShiftEmit(String name) {
+    if (!isSizedName(name)) {
+      return null;
+    }
+    if (name.contains("ShiftRL")) {
+      return CodeBuilder::lushr;
+    }
+    if (name.contains("ShiftRA")) {
+      return CodeBuilder::lshr;
+    }
+    if (name.contains("ShiftL")) {
+      return CodeBuilder::lshl;
+    }
+    return null;
+  }
 
   /**
    * W257-01: pure Pixel foreign legs wired into {@code $pure} workers.
@@ -2144,7 +2286,8 @@ final class PureWorkerLowering {
         return false;
       }
       Rep.Kind k = a.reps().get(0).kind();
-      if (!isWordKind(k) && !isOpaqueWordKind(k) && !isRefKind(k) && !isFloatKind(k)) {
+      if (!isWordKind(k) && !isOpaqueWordKind(k) && !isNarrowWordKind(k) && !isRefKind(k)
+          && !isFloatKind(k)) {
         return false;
       }
       nonVoid++;
@@ -2165,7 +2308,8 @@ final class PureWorkerLowering {
       return false;
     }
     Rep.Kind k = r.kind();
-    return isWordKind(k) || isOpaqueWordKind(k) || isRefKind(k) || isFloatKind(k);
+    return isWordKind(k) || isOpaqueWordKind(k) || isNarrowWordKind(k) || isRefKind(k)
+        || isFloatKind(k);
   }
 
   /**
@@ -2326,7 +2470,8 @@ final class PureWorkerLowering {
       return null;
     }
     return switch (r.kind()) {
-      case INT, WORD, INT64, WORD64 -> UnboxedLane.WORD;
+      case INT, WORD, INT64, WORD64, INT8, INT16, INT32, WORD8, WORD16, WORD32 ->
+          UnboxedLane.WORD;
       case DOUBLE -> UnboxedLane.DOUBLE;
       case LIFTED, UNLIFTED -> UnboxedLane.REF;
       default -> null;
@@ -2619,6 +2764,19 @@ final class PureWorkerLowering {
       if ("word".equals(l.type()) || "word64".equals(l.type())) {
         return Long.parseUnsignedLong(l.value());
       }
+      // w278: narrow literals parse in their own lane and canonicalize
+      // (sign-extended for Int8/16/32, zero-extended for Word8/16/32).
+      if ("int8".equals(l.type()) || "int16".equals(l.type()) || "int32".equals(l.type())) {
+        long v = Long.parseLong(l.value());
+        int bits = "int8".equals(l.type()) ? 8 : "int16".equals(l.type()) ? 16 : 32;
+        int shift = 64 - bits;
+        return (v << shift) >> shift;
+      }
+      if ("word8".equals(l.type()) || "word16".equals(l.type()) || "word32".equals(l.type())) {
+        long v = Long.parseUnsignedLong(l.value());
+        int bits = "word8".equals(l.type()) ? 8 : "word16".equals(l.type()) ? 16 : 32;
+        return v & ((1L << bits) - 1);
+      }
     } catch (NumberFormatException e) {
       return null;
     }
@@ -2892,6 +3050,18 @@ final class PureWorkerLowering {
         if ("word".equals(l.type()) || "word64".equals(l.type())) {
           return Long.parseUnsignedLong(l.value());
         }
+        // w278: narrow literals canonicalize in their own lane.
+        if ("int8".equals(l.type()) || "int16".equals(l.type()) || "int32".equals(l.type())) {
+          long v = Long.parseLong(l.value());
+          int bits = "int8".equals(l.type()) ? 8 : "int16".equals(l.type()) ? 16 : 32;
+          int shift = 64 - bits;
+          return (v << shift) >> shift;
+        }
+        if ("word8".equals(l.type()) || "word16".equals(l.type()) || "word32".equals(l.type())) {
+          long v = Long.parseUnsignedLong(l.value());
+          int bits = "word8".equals(l.type()) ? 8 : "word16".equals(l.type()) ? 16 : 32;
+          return v & ((1L << bits) - 1);
+        }
       } catch (NumberFormatException e) {
         return null;
       }
@@ -2929,6 +3099,14 @@ final class PureWorkerLowering {
           case "word" -> Rep.WORD;
           case "int64" -> Rep.INT64;
           case "word64" -> Rep.WORD64;
+          // w278: narrow literals keep their exact lane (mirroring
+          // exactForeignArgRep), so sized primops compare INT32 vs INT32.
+          case "int8" -> Rep.INT8;
+          case "int16" -> Rep.INT16;
+          case "int32" -> Rep.INT32;
+          case "word8" -> Rep.WORD8;
+          case "word16" -> Rep.WORD16;
+          case "word32" -> Rep.WORD32;
           default -> Rep.INT;
         };
       }
@@ -6640,6 +6818,18 @@ final class PureWorkerLowering {
         if ("word".equals(l.type()) || "word64".equals(l.type())) {
           return Long.parseUnsignedLong(l.value());
         }
+        // w278: narrow literals canonicalize in their own lane.
+        if ("int8".equals(l.type()) || "int16".equals(l.type()) || "int32".equals(l.type())) {
+          long v = Long.parseLong(l.value());
+          int bits = "int8".equals(l.type()) ? 8 : "int16".equals(l.type()) ? 16 : 32;
+          int shift = 64 - bits;
+          return (v << shift) >> shift;
+        }
+        if ("word8".equals(l.type()) || "word16".equals(l.type()) || "word32".equals(l.type())) {
+          long v = Long.parseUnsignedLong(l.value());
+          int bits = "word8".equals(l.type()) ? 8 : "word16".equals(l.type()) ? 16 : 32;
+          return v & ((1L << bits) - 1);
+        }
       } catch (NumberFormatException e) {
         throw refuseLit("bad literal", l.value());
       }
@@ -7844,6 +8034,9 @@ final class PureWorkerLowering {
           }
           Consumer<CodeBuilder> emit = BINARY_EMIT.get(name);
           if (emit == null) {
+            emit = sizedBinaryEmit(name);
+          }
+          if (emit == null) {
             throw refuseBadPrimop(name);
           }
           // Wave 43 slice 26: scalar identity peephole. A BINARY site
@@ -7861,9 +8054,15 @@ final class PureWorkerLowering {
             loadArg(op.args().get(1));
             emit.accept(m.cb);
           }
+          // w278: sized results re-narrow to their canonical lane form
+          // (a no-op on already-canonical survivor operands).
+          narrowResult(def.out());
         }
         case SHIFT -> {
           Consumer<CodeBuilder> emit = SHIFT_EMIT.get(name);
+          if (emit == null) {
+            emit = sizedShiftEmit(name);
+          }
           if (emit == null) {
             throw refuseBadPrimop(name);
           }
@@ -7879,9 +8078,15 @@ final class PureWorkerLowering {
           } else {
             // The shift count is an Int# lane; the JVM takes an int.
             loadArg(op.args().get(0));
+            // w278: a logical shift on a signed narrow lane sees the N-bit
+            // pattern (mask first), exactly as Primops.sizedSpecs notes.
+            if (name.startsWith("uncheckedShiftRLInt") && isNarrowWordKind(def.in0())) {
+              narrow(narrowBits(def.in0()));
+            }
             loadArg(op.args().get(1));
             m.cb.l2i();
             emit.accept(m.cb);
+            narrowResult(def.out());
           }
         }
         case CONV -> {
@@ -7892,8 +8097,10 @@ final class PureWorkerLowering {
             fpConv(name, op);
             break;
           }
-          // Conversions between word lanes are bitwise identities.
+          // Conversions between word lanes are bitwise identities, then
+          // w278: re-narrow to the target lane's canonical form.
           loadArg(op.args().get(0));
+          narrowResult(def.out());
         }
         case NARROW -> {
           // W20-4: re-establish the canonical form of a narrow value,
@@ -7919,14 +8126,16 @@ final class PureWorkerLowering {
             break;
           }
           loadArg(op.args().get(0));
-          if (name.equals("negateInt64#")) {
+          if (name.equals("negateInt64#") || name.startsWith("negateInt")) {
             m.cb.lneg();
-          } else if (name.equals("not64#") || name.equals("notI#") || name.equals("not#")) {
+          } else if (name.equals("not64#") || name.equals("notI#") || name.equals("not#")
+              || name.startsWith("notWord")) {
             m.cb.ldc(-1L);
             m.cb.lxor();
           } else {
             throw refuseBadPrimop(name);
           }
+          narrowResult(def.in0());
         }
         case DIV -> {
           // W19-1/W20-4 union: a DIV site with a pure-const divisor takes
@@ -7958,6 +8167,8 @@ final class PureWorkerLowering {
           // between its push and the comparison is bit-identical to the
           // previous spill-then-bias shape while saving two locals plus
           // two store/load pairs per unsigned comparison.
+          // w278: narrow WORD lanes are canonical zero-extended values
+          // (< 2^32), so the signed lcmp below already orders them.
           boolean unsigned =
               def.in0() == Rep.Kind.WORD || def.in0() == Rep.Kind.WORD64;
           if (unsigned) {
@@ -8540,6 +8751,19 @@ final class PureWorkerLowering {
       m.cb.land();
     }
 
+    /** w278: re-establish a narrow lane's canonical form on the stack. */
+    void narrowResult(Rep.Kind k) {
+      if (k == Rep.Kind.INT8 || k == Rep.Kind.INT16 || k == Rep.Kind.INT32) {
+        int shift = 64 - narrowBits(k);
+        m.cb.bipush(shift);
+        m.cb.lshl();
+        m.cb.bipush(shift);
+        m.cb.lshr();
+      } else if (k == Rep.Kind.WORD8 || k == Rep.Kind.WORD16 || k == Rep.Kind.WORD32) {
+        narrow(narrowBits(k));
+      }
+    }
+
     /**
      * W20-4: guarded division. The divisor is materialized once, compared
      * against zero, and a zero divisor bails out to the guard abort block
@@ -8559,7 +8783,8 @@ final class PureWorkerLowering {
       boolean unsigned = DIV_UNSIGNED.contains(name);
       if (!unsigned
           && !name.equals("quotInt#") && !name.equals("remInt#")
-          && !name.equals("quotInt64#") && !name.equals("remInt64#")) {
+          && !name.equals("quotInt64#") && !name.equals("remInt64#")
+          && !isNarrowSignedDiv(name)) {
         throw refuseBadDivision(name);
       }
       Codegen.Local divisor = m.alloc(false);
@@ -8575,14 +8800,20 @@ final class PureWorkerLowering {
       }
       loadArg(op.args().get(0));
       loadLocal(divisor);
-      switch (name) {
-        case "quotInt#", "quotInt64#" -> m.cb.ldiv();
-        case "remInt#", "remInt64#" -> m.cb.lrem();
-        case "quotWord#", "quotWord64#" ->
-            m.cb.invokestatic(CD_JLONG, "divideUnsigned", EmitterSupport.JJ_J);
-        case "remWord#", "remWord64#" ->
-            m.cb.invokestatic(CD_JLONG, "remainderUnsigned", EmitterSupport.JJ_J);
-        default -> throw refuseBadDivision(name);
+      // w278: quotient/remainder by name family (wide and narrow lanes);
+      // the admission check above already refused every other name.
+      boolean quot = name.startsWith("quot");
+      if (unsigned) {
+        m.cb.invokestatic(CD_JLONG, quot ? "divideUnsigned" : "remainderUnsigned",
+            EmitterSupport.JJ_J);
+      } else if (quot) {
+        m.cb.ldiv();
+      } else {
+        m.cb.lrem();
+      }
+      if (op.resultReps() != null && op.resultReps().size() == 1
+          && op.resultReps().get(0) != null) {
+        narrowResult(op.resultReps().get(0).kind());
       }
     }
 
@@ -8899,12 +9130,24 @@ final class PureWorkerLowering {
         case "==##", "/=##", "<##", "<=##", ">##", ">=##",
             "eqFloat#", "neFloat#", "ltFloat#", "leFloat#", "gtFloat#", "geFloat#" ->
             FloatLaneLowering.emitFpCmpBranch(name, m.cb, isTrue);
-        case "==#", "eqInt64#", "eqWord64#", "eqChar#", "eqWord#" -> m.cb.ifeq(isTrue);
-        case "/=#", "neInt64#", "neWord64#", "neChar#", "neWord#" -> m.cb.ifne(isTrue);
-        case "<#", "ltInt64#", "ltWord64#", "ltChar#", "ltWord#" -> m.cb.iflt(isTrue);
-        case "<=#", "leInt64#", "leWord64#", "leChar#", "leWord#" -> m.cb.ifle(isTrue);
-        case ">#", "gtInt64#", "gtWord64#", "gtChar#", "gtWord#" -> m.cb.ifgt(isTrue);
-        case ">=#", "geInt64#", "geWord64#", "geChar#", "geWord#" -> m.cb.ifge(isTrue);
+        case "==#", "eqInt64#", "eqWord64#", "eqChar#", "eqWord#",
+            "eqInt8#", "eqInt16#", "eqInt32#", "eqWord8#", "eqWord16#", "eqWord32#" ->
+            m.cb.ifeq(isTrue);
+        case "/=#", "neInt64#", "neWord64#", "neChar#", "neWord#",
+            "neInt8#", "neInt16#", "neInt32#", "neWord8#", "neWord16#", "neWord32#" ->
+            m.cb.ifne(isTrue);
+        case "<#", "ltInt64#", "ltWord64#", "ltChar#", "ltWord#",
+            "ltInt8#", "ltInt16#", "ltInt32#", "ltWord8#", "ltWord16#", "ltWord32#" ->
+            m.cb.iflt(isTrue);
+        case "<=#", "leInt64#", "leWord64#", "leChar#", "leWord#",
+            "leInt8#", "leInt16#", "leInt32#", "leWord8#", "leWord16#", "leWord32#" ->
+            m.cb.ifle(isTrue);
+        case ">#", "gtInt64#", "gtWord64#", "gtChar#", "gtWord#",
+            "gtInt8#", "gtInt16#", "gtInt32#", "gtWord8#", "gtWord16#", "gtWord32#" ->
+            m.cb.ifgt(isTrue);
+        case ">=#", "geInt64#", "geWord64#", "geChar#", "geWord#",
+            "geInt8#", "geInt16#", "geInt32#", "geWord8#", "geWord16#", "geWord32#" ->
+            m.cb.ifge(isTrue);
         default -> throw refuseDetail("bad comparison", name);
       }
       // Canonical comparison-tail constants (Wave 43 slice 22): the
