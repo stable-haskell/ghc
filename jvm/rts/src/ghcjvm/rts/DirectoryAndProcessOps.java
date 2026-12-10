@@ -548,6 +548,9 @@ public final class DirectoryAndProcessOps {
   }
 
   private static long startHandle(ProcessBuilder pb) {
+    // w277-s3c: drain coalesced stdout before fork/exec, so a child that
+    // inherits fd 1 cannot overtake parent bytes still in the RTS buffer.
+    DeviceWrite.flushStdout();
     try {
       Process proc = pb.start();
       long handle = NEXT_HANDLE.getAndIncrement();
@@ -565,6 +568,7 @@ public final class DirectoryAndProcessOps {
     }
     pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
     pb.redirectError(ProcessBuilder.Redirect.DISCARD);
+    DeviceWrite.flushStdout();
     try {
       Process proc = pb.start();
       try {
@@ -615,6 +619,14 @@ public final class DirectoryAndProcessOps {
                                     int stdinFd, int stdoutFd, int stderrFd) {
     ProcessBuilder pb = builderOrNull(argv, cwd);
     if (pb == null || stdinFd < -1 || stdoutFd < -1 || stderrFd < -1) {
+      return INVALID_HANDLE;
+    }
+    // w277-s3c: refuse a closed redirect fd before any spawn attempt
+    // (F_GETFD fails only on a genuinely closed descriptor); the caller
+    // keeps ownership of valid fds, which are never closed here.
+    if ((stdinFd >= 0 && PosixFdOps.fcntlRead(stdinFd, PosixFdOps.fcntlGetfd()) < 0)
+        || (stdoutFd >= 0 && PosixFdOps.fcntlRead(stdoutFd, PosixFdOps.fcntlGetfd()) < 0)
+        || (stderrFd >= 0 && PosixFdOps.fcntlRead(stderrFd, PosixFdOps.fcntlGetfd()) < 0)) {
       return INVALID_HANDLE;
     }
     if (stdinFd >= 0) {

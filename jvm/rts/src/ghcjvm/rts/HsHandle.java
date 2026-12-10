@@ -43,6 +43,34 @@ public final class HsHandle implements AutoCloseable {
     this.rootId = rootId;
   }
 
+  /*
+   * Note [Trace stderr line flush]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Debug.Trace.trace writes one line to stderr and (in GHC) the line is
+   * visible immediately: stderr is unbuffered/line-flushed and any pending
+   * stdout precedes it on a merged stream. traceToStderr drains coalesced
+   * stdout first (DeviceWrite.flushStdout), serializes whole lines on one
+   * lock, appends a newline only when missing, and flushes stderr before
+   * returning, so trace001 interleavings hold even when fd 1 is a pipe.
+   * A null message refuses closed with no output and no flush side effect.
+   */
+  private static final Object TRACE_LOCK = new Object();
+
+  /** Write one trace line to stderr, flushed; returns bytes written. */
+  public static int traceToStderr(String message) {
+    if (message == null) {
+      throw new IllegalStateException("REFUSED: HsHandle traceToStderr with null message");
+    }
+    String line = message.endsWith("\n") ? message : message + "\n";
+    byte[] bytes = line.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    synchronized (TRACE_LOCK) {
+      DeviceWrite.flushStdout();
+      System.err.write(bytes, 0, bytes.length);
+      System.err.flush();
+    }
+    return bytes.length;
+  }
+
   /** Publish one Haskell closure behind a fresh registered root. */
   public static HsHandle export(Closure closure) {
     Objects.requireNonNull(closure, "closure");

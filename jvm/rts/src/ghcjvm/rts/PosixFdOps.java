@@ -732,6 +732,13 @@ public final class PosixFdOps {
       }
       return DeviceWrite.writeStdoutNative(src, count);
     }
+    if (ifd == 2) {
+      // w277-s3c trace001: an fd-2 (stderr/trace) write must drain coalesced
+      // stdout first, exactly like DeviceWrite.write, or the trace line
+      // overtakes earlier stdout on a merged pipe/file. After validation,
+      // so a refused payload has no flush side effect.
+      DeviceWrite.flushStdout();
+    }
     // W21-4: carrier-ThreadLocal capture-state segment (no per-call
     // confined arena). Same capture/preserve-errno contract as before.
     MemorySegment state = ERRNO_STATE.get();
@@ -1949,8 +1956,18 @@ public final class PosixFdOps {
           rc = (int) h[0].invokeExact(state, seg, iflags);
         } else {
           rc = (int) h[1].invokeExact(state, seg);
-          if (rc == 0) {
-            applyPipeFallbackFlags(seg, iflags, cloexec, nonblock);
+          if (rc == 0 && !applyPipeFallbackFlags(seg, iflags, cloexec, nonblock)) {
+            // w277-s3c: requested O_CLOEXEC/O_NONBLOCK could not be applied;
+            // returning success would leak non-cloexec ends into exec'd
+            // children (peers then never see EOF). Fail closed like the
+            // kernel: close both ends, publish the fcntl errno, answer -1.
+            int savedErrno = DeviceErrno.get();
+            int rfd = seg.get(ValueLayout.JAVA_INT, 0L);
+            int wfd = seg.get(ValueLayout.JAVA_INT, 4L);
+            close(rfd);
+            close(wfd);
+            DeviceErrno.set(savedErrno != 0 ? savedErrno : DeviceErrno.EIO);
+            return -1;
           }
         }
       } catch (IllegalStateException e) {
@@ -1972,23 +1989,29 @@ public final class PosixFdOps {
     }
   }
 
-  /** pipe(2) fallback flag application (see Note [W270 pipe2 leg]). */
-  private static void applyPipeFallbackFlags(
+  /**
+   * pipe(2) fallback flag application (see Note [W270 pipe2 leg]).
+   * w277-s3c: every requested flag must actually land; any fcntl refusal
+   * answers false so the caller fails closed instead of silently returning
+   * a pipe without the requested O_CLOEXEC/O_NONBLOCK semantics.
+   */
+  private static boolean applyPipeFallbackFlags(
       MemorySegment seg, int iflags, int cloexec, int nonblock) {
     int rfd = seg.get(ValueLayout.JAVA_INT, 0L);
     int wfd = seg.get(ValueLayout.JAVA_INT, 4L);
     int[] pair = {rfd, wfd};
     for (int fd : pair) {
-      if ((iflags & cloexec) != 0) {
-        fcntlWrite(fd, fcntlSetfd(), 1L);
+      if ((iflags & cloexec) != 0 && fcntlWrite(fd, fcntlSetfd(), 1L) != 0) {
+        return false;
       }
       if ((iflags & nonblock) != 0) {
         int fl = fcntlRead(fd, fcntlGetfl());
-        if (fl >= 0) {
-          fcntlWrite(fd, fcntlSetfl(), (long) (fl | nonblock));
+        if (fl < 0 || fcntlWrite(fd, fcntlSetfl(), (long) (fl | nonblock)) != 0) {
+          return false;
         }
       }
     }
+    return true;
   }
 
   /** Output-validated 8-byte fd-pair slice for {@link #pipe2} (cold label). */
