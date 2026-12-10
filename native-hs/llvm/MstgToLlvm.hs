@@ -103,6 +103,18 @@ module MstgToLlvm
   , auditCStringPapIORef
   , validatePipeMembers
   , checkPipeStreamBytes
+  , FloatConv (..)
+  , floatConvByName
+  , lowerFloatConv
+  , HeapClosureSpec (..)
+  , validateHeapClosure
+  , closureFunTag
+  , closureObjType
+  , closureAllocSize
+  , lowerHeapClosureAlloc
+  , lowerHeapClosureSeq
+  , lowerTailccSeq
+  , auditFloatHeapClosureCc
   ) where
 
 import LlvmBitcodeAst
@@ -1425,3 +1437,348 @@ checkPipeStreamBytes bs
   | otherwise = Right ()
   where
     mapEnum = map (toEnum . fromEnum)
+
+-- Note [W271 Float Conversions, Heap Closures and Fastcc/Tailcc]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'MstgToLlvmBitcode' already lowers @Double#@\/@Float#@ primops to
+-- real @fadd@\/@fmul@\/@fptosi@\/@sitofp@ (never integer stand-ins),
+-- materializes first-class functions as heap closure objects
+-- (@[funTag | code | caps...]@ fat slots, floats riding the word
+-- lane by exact bitcast, see 'materializeClosure' there), and emits
+-- top-level\/worker functions under @fastcc@ with @musttail@ used
+-- only where the prototype and convention agree. This section pins
+-- the fail-closed policy layer for those three lanes in one
+-- auditable home (mirroring Note [W268 Float/Wide/Tail Parity]):
+-- 'floatConvByName'\/'lowerFloatConv' classify the GHC conversion
+-- spellings with pinned source\/destination lanes and refuse any
+-- lane\/operator mismatch instead of emitting an unverifiable
+-- cast; 'HeapClosureSpec'\/'lowerHeapClosureAlloc' plus
+-- 'lowerHeapClosureSeq' validate and emit the heap-closure
+-- allocation store sequence (tag @-3@, code pointer, captures)
+-- mirroring @allocObject@; and 'lowerTailccSeq' emits a guaranteed
+-- @tailcc@ tail jump only from a @tailcc@ caller with an exact
+-- prototype -- LLVM 21 @opt -passes=verify@ rejects a @musttail@
+-- @tailcc@ call from a @fastcc@ caller (@cannot guarantee tail call
+-- due to mismatched calling conv@, probed against 21.1.8), so the
+-- downgrade-to-hint path stays with 'classifyTail'.
+-- 'auditFloatHeapClosureCc' -- run by 'lowerDocWithLayoutTarget' in
+-- 'MstgToLlvmBitcode' over the canonicalized module -- refuses a
+-- @sitofp@\/@uitofp@ whose destination is not a float lane, a
+-- @fptosi@\/@fptoui@ whose destination is not an integer lane, a
+-- constant float bitcast to the wrong integer width, a @musttail@
+-- @tailcc@ call from a non-@tailcc@ caller, and a heap store of a
+-- non-value type: the corrupt shapes that would otherwise encode
+-- cleanly and only fail at the external verifier.
+
+-- | One float conversion shape: cast operator with pinned
+-- @(source, destination)@ lanes.
+data FloatConv = FloatConv
+  { fcOp   :: !CastOp
+  , fcSrc  :: !LlvmType
+  , fcDest :: !LlvmType
+  } deriving (Eq, Show)
+
+floatConvTable :: [(String, FloatConv)]
+floatConvTable =
+  [ ("int2Float#", FloatConv CSIToFP (TyInt 64) TyFloat)
+  , ("word2Float#", FloatConv CUIToFP (TyInt 64) TyFloat)
+  , ("float2Int#", FloatConv CFPToSI TyFloat (TyInt 64))
+  , ("intToFloat#", FloatConv CSIToFP (TyInt 64) TyFloat)
+  , ("wordToFloat#", FloatConv CUIToFP (TyInt 64) TyFloat)
+  , ("floatToInt#", FloatConv CFPToSI TyFloat (TyInt 64))
+  , ("floatToWord#", FloatConv CFPToUI TyFloat (TyInt 64))
+  , ("floatToDouble#", FloatConv CFPExt TyFloat TyDouble)
+  , ("float2Double#", FloatConv CFPExt TyFloat TyDouble)
+  , ("int2Double#", FloatConv CSIToFP (TyInt 64) TyDouble)
+  , ("word2Double#", FloatConv CUIToFP (TyInt 64) TyDouble)
+  , ("double2Int#", FloatConv CFPToSI TyDouble (TyInt 64))
+  , ("double2Float#", FloatConv CFPTrunc TyDouble TyFloat)
+  , ("intToDouble#", FloatConv CSIToFP (TyInt 64) TyDouble)
+  , ("wordToDouble#", FloatConv CUIToFP (TyInt 64) TyDouble)
+  , ("doubleToInt#", FloatConv CFPToSI TyDouble (TyInt 64))
+  , ("doubleToWord#", FloatConv CFPToUI TyDouble (TyInt 64))
+  , ("doubleToFloat#", FloatConv CFPTrunc TyDouble TyFloat)
+  , ("int64ToDouble#", FloatConv CSIToFP (TyInt 64) TyDouble)
+  , ("doubleToInt64#", FloatConv CFPToSI TyDouble (TyInt 64))
+  , ("castFloatToWord32#", FloatConv CBitCast TyFloat (TyInt 32))
+  , ("castWord32ToFloat#", FloatConv CBitCast (TyInt 32) TyFloat)
+  , ("castDoubleToWord64#", FloatConv CBitCast TyDouble (TyInt 64))
+  , ("castWord64ToDouble#", FloatConv CBitCast (TyInt 64) TyDouble)
+  ]
+
+-- | Classify a float-conversion primop spelling with its pinned
+-- lanes; 'Nothing' for any other primop.
+floatConvByName :: String -> Maybe FloatConv
+floatConvByName = (`lookup` floatConvTable)
+
+isIntLane :: LlvmType -> Bool
+isIntLane (TyInt _) = True
+isIntLane (TyVector _ (TyInt _)) = True
+isIntLane _ = False
+
+-- | Whether a conversion's operator agrees with its pinned lanes:
+-- numeric conversions land on their float\/integer lanes, @fpext@\/
+-- @fptrunc@ cross between exactly @float@ and @double@, and bitcasts
+-- pair @float@ with @i32@ and @double@ with @i64@ only.
+floatConvLaneOk :: FloatConv -> Bool
+floatConvLaneOk (FloatConv op src dest) = case op of
+  CSIToFP -> isIntLane src && isFloatLaneType dest
+  CUIToFP -> isIntLane src && isFloatLaneType dest
+  CFPToSI -> isFloatLaneType src && isIntLane dest
+  CFPToUI -> isFloatLaneType src && isIntLane dest
+  CFPExt -> src == TyFloat && dest == TyDouble
+  CFPTrunc -> src == TyDouble && dest == TyFloat
+  CBitCast ->
+    (src, dest) `elem`
+      [ (TyFloat, TyInt 32), (TyDouble, TyInt 64)
+      , (TyInt 32, TyFloat), (TyInt 64, TyDouble)
+      ]
+  _ -> False
+
+-- | Lower one float conversion, failing closed when the operator
+-- disagrees with the pinned lanes (wrong-lane casts are refused at
+-- encode time, never emitted for the verifier to reject).
+lowerFloatConv :: FloatConv -> LlvmValue -> Either String LlvmInst
+lowerFloatConv conv val
+  | floatConvLaneOk conv = Right (ICast (fcOp conv) val (fcDest conv))
+  | otherwise =
+      Left ("MstgToLlvm: float conversion lane mismatch: "
+        ++ show (fcOp conv) ++ " " ++ show (fcSrc conv)
+        ++ " -> " ++ show (fcDest conv))
+
+-- | Heap-closure object tag (See Note [First-Class Function
+-- Values] in 'MstgToLlvmBitcode'): disjoint from thunk (@0@),
+-- indirection (@-1@) and black-hole (@-4@) tags.
+closureFunTag :: Integer
+closureFunTag = -3
+
+-- | Fat-slot object type for @n@ payloads:
+-- @{ i64 tag, (i64 word, ptr link) x n }@.
+closureObjType :: Int -> LlvmType
+closureObjType n =
+  TyStruct False (TyInt 64 : concatMap (\_ -> [TyInt 64, TyPtr]) [1 .. n])
+
+-- | Byte size of a heap closure with the given capture count:
+-- the tag word plus one fat slot for the code pointer and one per
+-- capture.
+closureAllocSize :: Int -> Integer
+closureAllocSize caps = 8 * (1 + 2 * (1 + toInteger caps))
+
+-- | One heap-closure allocation shape: the outlined code label
+-- plus the static capture types in payload order (payload 0 is the
+-- code pointer; captures follow).
+data HeapClosureSpec = HeapClosureSpec
+  { hcCode     :: !String
+  , hcCaptures :: ![LlvmType]
+  } deriving (Eq, Show)
+
+-- | Validate a heap-closure spec: a non-empty code label and only
+-- value-type captures (@Double#@\/@Float#@ captures ride the word
+-- lane by bitcast, pointers the pointer lane; function\/label\/
+-- metadata types can never live in a payload slot).
+validateHeapClosure :: HeapClosureSpec -> Either String ()
+validateHeapClosure spec
+  | null (hcCode spec) =
+      Left "MstgToLlvm: heap closure with an empty code label"
+  | otherwise = case filter (not . validAbiType) (hcCaptures spec) of
+      (bad : _) ->
+        Left ("MstgToLlvm: heap closure non-value capture type: " ++ show bad)
+      [] -> Right ()
+
+-- | Lower the heap-closure allocation itself: one @noalias@
+-- @mstg.alloc@ call for exactly 'closureAllocSize' bytes, failing
+-- closed on an invalid spec.
+lowerHeapClosureAlloc :: HeapClosureSpec -> Either String LlvmInst
+lowerHeapClosureAlloc spec = case validateHeapClosure spec of
+  Left e -> Left e
+  Right () ->
+    Right (ICall TailNone CCFast
+      (TyFun TyPtr [TyInt 64] False) (ValGlobal "mstg.alloc")
+      [ValConst (ConstInt (TyInt 64)
+        (closureAllocSize (length (hcCaptures spec))))]
+      [ANoAlias])
+
+captureLaneOk :: LlvmType -> Bool
+captureLaneOk ty = case ty of
+  TyPtr -> True
+  TyFloat -> True
+  TyDouble -> True
+  TyInt w -> w >= 1 && w <= 64
+  _ -> False
+
+-- | Lower the heap-closure store sequence into a freshly allocated
+-- object (See Note [W271 Float Conversions, Heap Closures and
+-- Fastcc/Tailcc]): tag store, code-pointer slot, then one fat slot
+-- per capture (float\/double captures bitcast to the word lane,
+-- pointers stored to the pointer lane, idle lanes zeroed -- the
+-- exact mirror of @allocObject@ in 'MstgToLlvmBitcode').
+-- 'firstTmp' is the first free temporary index; fails closed on an
+-- invalid spec, a capture count\/type disagreement with the spec,
+-- or an unsupported capture lane.
+lowerHeapClosureSeq
+  :: HeapClosureSpec -> LlvmValue -> [(LlvmValue, LlvmType)] -> Int
+  -> Either String [LlvmInst]
+lowerHeapClosureSeq spec obj captures firstTmp = case validateHeapClosure spec of
+  Left e -> Left e
+  Right ()
+    | length captures /= length (hcCaptures spec) ->
+        Left ("MstgToLlvm: heap closure capture count disagrees: spec has "
+          ++ show (length (hcCaptures spec)) ++ " captures, got "
+          ++ show (length captures))
+    | (bad : _) <- badLanes ->
+        Left ("MstgToLlvm: heap closure capture lane unsupported: "
+          ++ show bad)
+    | otherwise -> Right insts
+  where
+    badLanes = [ t | (_, t) <- captures, not (captureLaneOk t) ]
+    sty = closureObjType (1 + length captures)
+    gep :: Int -> LlvmInst
+    gep field =
+      IGetElementPtr False sty obj
+        [ValConst (ConstInt (TyInt 32) 0), ValConst (ConstInt (TyInt 32) (toInteger field))]
+    wordField :: Int -> Int
+    wordField p = 1 + 2 * p
+    ptrField :: Int -> Int
+    ptrField p = 2 + 2 * p
+    storeAt :: Int -> Int -> LlvmValue -> [LlvmInst]
+    storeAt tmp field val = [gep field, IStore val (ValTmp tmp) Nothing False]
+    i64zero = ValConst (ConstInt (TyInt 64) 0)
+    nullPtr = ValConstTy TyPtr ConstNull
+    -- Tag slot (field 0) then code payload 0 (word zeroed, code in
+    -- the pointer lane), matching 'allocObject'.
+    header =
+      storeAt firstTmp 0 (ValConst (ConstInt (TyInt 64) closureFunTag))
+      ++ storeAt (firstTmp + 1) (wordField 0) i64zero
+      ++ storeAt (firstTmp + 2) (ptrField 0)
+           (ValConstTy TyPtr (ConstGlobalAddr (hcCode spec)))
+    emitCapture :: Int -> Int -> (LlvmValue, LlvmType) -> (Int, [LlvmInst])
+    emitCapture tmp p (val, ty) = case ty of
+      TyPtr ->
+        (tmp + 4, storeAt tmp (wordField p) i64zero
+          ++ storeAt (tmp + 1) (ptrField p) val)
+      TyDouble ->
+        (tmp + 5, [ICast CBitCast val (TyInt 64)]
+          ++ storeAt (tmp + 1) (wordField p) (ValTmp tmp)
+          ++ storeAt (tmp + 2) (ptrField p) nullPtr)
+      TyFloat ->
+        (tmp + 6, [ICast CBitCast val (TyInt 32), ICast CZExt (ValTmp tmp) (TyInt 64)]
+          ++ storeAt (tmp + 2) (wordField p) (ValTmp (tmp + 1))
+          ++ storeAt (tmp + 3) (ptrField p) nullPtr)
+      TyInt 64 ->
+        (tmp + 4, storeAt tmp (wordField p) val
+          ++ storeAt (tmp + 1) (ptrField p) nullPtr)
+      TyInt w
+        | w < 64 ->
+            (tmp + 5, [ICast CZExt val (TyInt 64)]
+              ++ storeAt (tmp + 1) (wordField p) (ValTmp tmp)
+              ++ storeAt (tmp + 2) (ptrField p) nullPtr)
+        | otherwise ->
+            (tmp + 5, [ICast CTrunc val (TyInt 64)]
+              ++ storeAt (tmp + 1) (wordField p) (ValTmp tmp)
+              ++ storeAt (tmp + 2) (ptrField p) nullPtr)
+      _ ->
+        -- Unreachable: 'badLanes' refused every other lane above.
+        (tmp, [])
+    (_, captureInsts) = foldl step (firstTmp + 3, []) (zip [1 :: Int ..] captures)
+      where
+        step :: (Int, [LlvmInst]) -> (Int, (LlvmValue, LlvmType)) -> (Int, [LlvmInst])
+        step (tmp, acc) (p, cap) =
+          let (tmp', is) = emitCapture tmp p cap in (tmp', acc ++ is)
+    insts = header ++ captureInsts
+
+-- | Lower a guaranteed @tailcc@ tail jump: the @musttail@ call
+-- immediately followed by the carrying @ret@. Fails closed unless
+-- the site is in tail position, crosses no caller-stack spill, the
+-- caller and callee conventions are both @tailcc@, the prototype
+-- agrees exactly, and the call is non-variadic with the caller
+-- return type (a @fastcc@ caller must never @musttail@ a @tailcc@
+-- callee: LLVM 21 rejects it, see Note [W271 Float Conversions,
+-- Heap Closures and Fastcc/Tailcc]).
+lowerTailccSeq :: TailSite -> LlvmType -> LlvmValue -> [LlvmValue] -> Int -> Either String [LlvmInst]
+lowerTailccSeq site ft callee args resultTmp
+  | not (tsTailPos site) =
+      Left "MstgToLlvm: tailcc musttail outside tail position"
+  | tsSpillsStack site =
+      Left "MstgToLlvm: tailcc musttail crosses a caller-stack spill"
+  | tsCallerCc site /= CCTail =
+      Left ("MstgToLlvm: tailcc musttail needs a tailcc caller, got: "
+        ++ show (tsCallerCc site))
+  | tsCalleeCc site /= CCTail =
+      Left ("MstgToLlvm: tailcc musttail needs a tailcc callee, got: "
+        ++ show (tsCalleeCc site))
+  | not (tsProtoMatch site) =
+      Left "MstgToLlvm: tailcc musttail without exact prototype agreement"
+  | otherwise = case ft of
+      TyFun ret params vararg
+        | vararg ->
+            Left "MstgToLlvm: tailcc musttail call to a variadic function type"
+        | ret /= tsCallerRet site ->
+            Left "MstgToLlvm: tailcc musttail return type disagrees with caller"
+        | length args /= length params ->
+            Left ("MstgToLlvm: tailcc musttail arity disagrees: prototype needs "
+              ++ show (length params) ++ " args, got " ++ show (length args))
+        | otherwise ->
+            Right [ICall TailMustTail CCTail ft callee args []
+                  , IRet (Just (ret, ValTmp resultTmp))]
+      _ -> Left "MstgToLlvm: tailcc musttail call with a non-function type"
+
+-- | Fail-closed audit over a whole module (See Note [W271 Float
+-- Conversions, Heap Closures and Fastcc/Tailcc]): @sitofp@\/
+-- @uitofp@ destinations are float lanes, @fptosi@\/@fptoui@
+-- destinations are integer lanes, constant float bitcasts pair
+-- @double@ with @i64@ and @float@ with @i32@, @musttail@ @tailcc@
+-- calls sit in @tailcc@ callers, and no heap store moves a
+-- non-value type. 'Nothing' when clean.
+auditFloatHeapClosureCc :: LlvmModule -> Maybe String
+auditFloatHeapClosureCc m =
+  firstJustMay [ auditFunc f | f <- modFuncs m ]
+  where
+    firstJustMay [] = Nothing
+    firstJustMay (Just e : _) = Just e
+    firstJustMay (Nothing : rest) = firstJustMay rest
+    auditFunc f = case funBody f of
+      Nothing -> Nothing
+      Just blocks ->
+        firstJustMay [ auditInst f inst
+                     | blk <- blocks, inst <- blockInsts blk ]
+    auditInst f inst = case inst of
+      ICast CSIToFP _ dest
+        | not (isFloatLaneType dest) ->
+            Just ("MstgToLlvm: sitofp destination must be float/double, got: "
+              ++ show dest)
+      ICast CUIToFP _ dest
+        | not (isFloatLaneType dest) ->
+            Just ("MstgToLlvm: uitofp destination must be float/double, got: "
+              ++ show dest)
+      ICast CFPToSI _ dest
+        | not (isIntLane dest) ->
+            Just ("MstgToLlvm: fptosi destination must be integer, got: "
+              ++ show dest)
+      ICast CFPToUI _ dest
+        | not (isIntLane dest) ->
+            Just ("MstgToLlvm: fptoui destination must be integer, got: "
+              ++ show dest)
+      ICast CBitCast val dest -> auditBitcast val dest
+      ICall TailMustTail CCTail _ _ _ _
+        | funCallConv f /= CCTail ->
+            Just ("MstgToLlvm: musttail tailcc call from non-tailcc caller "
+              ++ funName f ++ ": " ++ show (funCallConv f))
+      IStore (ValConstTy ty _) _ _ _
+        | not (validAbiType ty) ->
+            Just ("MstgToLlvm: heap closure store of non-value type: "
+              ++ show ty)
+      _ -> Nothing
+    auditBitcast val dest = case (val, dest) of
+      (ValConst (ConstDouble _), TyInt w)
+        | w /= 64 ->
+            Just ("MstgToLlvm: bitcast double destination must be i64, got: "
+              ++ show dest)
+      (ValConst (ConstFloat _), TyInt w)
+        | w /= 32 ->
+            Just ("MstgToLlvm: bitcast float destination must be i32, got: "
+              ++ show dest)
+      (ValConst (ConstInt (TyInt 32) _), TyDouble) ->
+        Just "MstgToLlvm: bitcast i32 destination must be float, got: double"
+      (ValConst (ConstInt (TyInt 64) _), TyFloat) ->
+        Just "MstgToLlvm: bitcast i64 destination must be double, got: float"
+      _ -> Nothing

@@ -197,6 +197,7 @@ import Jstg.Json (JVal (..), parseJson)
 import LlvmBitcodeAst
 import LlvmCastEliminator (eliminateCastSoup)
 import LlvmIrQualityAudit (auditModuleQualityWith, exemptNames)
+import MstgToLlvm (auditFloatHeapClosureCc)
 import LlvmTypedClosureBuilder (Cb, gepField, runCbFrom)
 import LlvmProtoTable
   ( CanonicalFuncProto (..)
@@ -19285,7 +19286,9 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
           Left issues ->
             lowerFail
               ("MstgToLlvmBitcode: IR quality gate: " ++ show issues)
-          Right () -> pure canon
+          Right () -> case auditFloatHeapClosureCc canon of
+            Just e -> lowerFail ("MstgToLlvmBitcode: " ++ e)
+            Nothing -> pure canon
 -- | Emit one shared global per field-less constructor (@[]@, 'True',
 -- 'False', ...), so uses lower as ordinary global references. The
 -- object is a zero-payload 'objType' (@{ i64 tag }@); sharing is
