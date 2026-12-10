@@ -40,7 +40,8 @@ module PkgCasWriter
   , gcCasStoreTarget
   ) where
 
-import Control.Exception (IOException, try)
+import Control.Exception (IOException, bracket, finally, throwIO, try)
+import Data.IORef (IORef, atomicModifyIORef', newIORef)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
@@ -64,7 +65,8 @@ import System.Directory (createDirectoryIfMissing, doesFileExist, doesDirectoryE
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.Files (FileStatus, getFileStatus, modificationTime)
 import System.FilePath ((</>), takeDirectory)
-import System.Posix.IO (closeFd, defaultFileFlags, openFd, OpenMode (ReadOnly))
+import System.IO.Unsafe (unsafePerformIO)
+import System.Posix.IO (closeFd, defaultFileFlags, openFd, OpenMode (ReadOnly, ReadWrite))
 import System.Posix.Process (getProcessID)
 import System.Posix.Types (Fd (..))
 
@@ -72,9 +74,105 @@ import System.Posix.Types (Fd (..))
 
 foreign import ccall unsafe "fsync" c_fsync :: CInt -> IO CInt
 
+-- Safe (not unsafe) FFI: flock blocks until the holder releases, and
+-- the holder needs a capability to make progress, so waiters must not
+-- park their capability's OS thread inside an unsafe call.
+foreign import ccall "flock" c_flock :: CInt -> CInt -> IO CInt
+
 -- | @fsync@ an open file descriptor, throwing errno on failure.
 fsyncFd :: CInt -> IO ()
 fsyncFd fd = throwErrnoIfMinus1_ "fsync" (c_fsync fd)
+
+-- | Process-wide staging sequence: pid alone collides between threads
+-- of one process staging to the same output, so every staging name
+-- also carries this counter (see 'atomicInstall').
+{-# NOINLINE stagingSeq #-}
+stagingSeq :: IORef Int
+stagingSeq = unsafePerformIO (newIORef 0)
+
+nextStagingSeq :: IO Int
+nextStagingSeq = atomicModifyIORef' stagingSeq (\n -> let n' = n + 1 in n' `seq` (n', n'))
+
+-- | @fsync@ the file at a path (staged file before rename, parent
+-- directory after rename so the rename itself is durable).
+fsyncPath :: FilePath -> IO ()
+fsyncPath p = bracket (openFd p ReadOnly defaultFileFlags) closeFd (\(Fd c) -> fsyncFd c)
+
+-- | Install @bytes@ at @out@ atomically: unique staging file
+-- (@\<out>.tmp.\<pid>.\<seq>.\<digest16>@, unique per writer thread
+-- and process), @fsync@ file, @rename(2)@, @fsync@ parent directory.
+-- On any failure the staging file is removed (best effort) and the
+-- original error rethrown, so failed installs leak no temporaries.
+atomicInstall :: FilePath -> B.ByteString -> IO ()
+atomicInstall out bytes = do
+  pid <- getProcessID
+  seqNo <- nextStagingSeq
+  let tmp =
+        out ++ ".tmp." ++ show pid ++ "." ++ show seqNo ++ "."
+          ++ take 16 (toHexLower (sha256 bytes))
+  r <-
+    try
+      ( do
+          B.writeFile tmp bytes
+          fsyncPath tmp
+          renameFile tmp out
+          fsyncPath (takeDirectory out)
+      ) :: IO (Either IOException ())
+  case r of
+    Right () -> return ()
+    Left e -> do
+      _ <- try (removeFile tmp) :: IO (Either IOException ())
+      throwIO e
+
+-- Note [Concurrent Cas Entry Lock]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A store is a four-file commit (pack, bmstg, hi, meta) under one
+-- content key: atomic rename makes each file whole, but a concurrent
+-- load could still observe the pack before its meta landed and
+-- refuse a good entry. 'storeCasModule' therefore holds an exclusive
+-- @flock(2)@ on @\<key\>.lock@ for the whole commit and
+-- 'loadCasModule' a shared one, so loads see either the previous
+-- complete entry or a @cas-miss@, never a torn one. The lock file is
+-- never unlinked (unlinking a held lock file breaks exclusion for
+-- later openers) and GC ignores @.lock@ names. flock locks are per
+-- open-file-description, so separate opens conflict across threads
+-- of one process as well as across processes. Lock acquisition is
+-- best-effort: if the lock file cannot be opened (e.g. a read-only
+-- store directory on load), the action runs unlocked and the atomic
+-- renames still guarantee per-file wholeness.
+lockShared, lockExclusive, lockUnlock :: CInt
+lockShared = 1
+lockExclusive = 2
+lockUnlock = 8
+
+-- | Run an action under a shared\/exclusive advisory lock on an
+-- existing-or-created lock file (best effort, see Note above).
+withEntryLock :: FilePath -> Bool -> IO a -> IO a
+withEntryLock lockPath exclusive action = do
+  have <- doesFileExist lockPath
+  if have
+    then return ()
+    else do
+      _ <- try (B.writeFile lockPath B.empty) :: IO (Either IOException ())
+      return ()
+  acquired <- try acquireLock :: IO (Either IOException Fd)
+  case acquired of
+    Left _ -> action
+    Right fd -> finally action (releaseLock fd)
+  where
+    op = if exclusive then lockExclusive else lockShared
+    acquireLock = do
+      fd <- openFd lockPath ReadWrite defaultFileFlags
+      let Fd c = fd
+      r <- try (throwErrnoIfMinus1_ "flock" (c_flock c op)) :: IO (Either IOException ())
+      case r of
+        Right () -> return fd
+        Left e -> do
+          closeFd fd
+          throwIO e
+    releaseLock (Fd c) = do
+      _ <- try (c_flock c lockUnlock) :: IO (Either IOException CInt)
+      closeFd (Fd c)
 
 -- ------------------------------------------------------------ report
 
@@ -1222,20 +1320,7 @@ writePkgCas out unit
           Left e -> return (Left (pkgCasCorrupt "write" 0 0 (show (e :: IOException))))
           Right () -> return (Right ())
   where
-    install bytes = do
-      pid <- getProcessID
-      let digest = take 8 (toHexLower (sha256 bytes))
-          tmp = out ++ ".pkg-cas.tmp." ++ show pid ++ "." ++ digest
-      B.writeFile tmp bytes
-      -- fsync the staged file, then the parent directory, then rename.
-      fd <- openFd tmp ReadOnly defaultFileFlags
-      fsyncFd (fdNumber fd)
-      closeFd fd
-      dirFd <- openFd (takeDirectory out) ReadOnly defaultFileFlags
-      fsyncFd (fdNumber dirFd)
-      closeFd dirFd
-      renameFile tmp out
-    fdNumber (Fd c) = c
+    install bytes = atomicInstall out bytes
 
 -- ------------------------------------------------------------ CAS store (INV-COMP-008)
 
@@ -1507,6 +1592,11 @@ casEntryPaths dir key =
   let base = dir </> casKeyHex key
    in ( base ++ ".pkg-cas", base ++ ".bmstg", base ++ ".hi", base ++ ".meta" )
 
+-- | Per-entry lock file for 'withEntryLock' (never unlinked; see
+-- Note [Concurrent Cas Entry Lock]).
+casLockPath :: FilePath -> B.ByteString -> FilePath
+casLockPath dir key = dir </> (casKeyHex key ++ ".lock")
+
 -- | One stored (or reused) CAS entry.
 data CasStoreResult = CasStoreResult
   { csrKey :: B.ByteString
@@ -1551,19 +1641,14 @@ metaField field content = go (lines content)
       (k, ' ' : v) | k == field -> Just v
       _ -> go rest
 
--- | Write sidecar bytes atomically (temp plus rename, as packs).
+-- | Write sidecar bytes atomically (unique temp, fsync, rename,
+-- fsync directory, as packs).
 writeAtomic :: FilePath -> B.ByteString -> IO (Either PkgCasError ())
 writeAtomic out bytes = do
-  result <- try install :: IO (Either IOException ())
+  result <- try (atomicInstall out bytes) :: IO (Either IOException ())
   case result of
     Left e -> pure (Left (pkgCasCorrupt "cas-write" 0 0 (show e)))
     Right () -> pure (Right ())
-  where
-    install = do
-      pid <- getProcessID
-      let tmp = out ++ ".cas.tmp." ++ show pid
-      B.writeFile tmp bytes
-      renameFile tmp out
 
 -- | Read an entry sidecar, 'Left' (refuse) on any I\/O failure.
 readEntryFile :: String -> FilePath -> IO (Either String B.ByteString)
@@ -1595,26 +1680,31 @@ storeCasModule dir fp unitId source depKeys bmstg hi unit
         let key = casSourceKey fp unitId source depKeys
             (pkgPath, bmstgPath, hiPath, metaPath) = casEntryPaths dir key
             meta = utf8Encode (renderMetaDag fp unitId bmstg hi (casSourceKey fp unitId source depKeys) depKeys)
-        havePkg <- doesFileExist pkgPath
-        if havePkg
-          then reuseEntry key pkgPath bmstgPath hiPath metaPath packBytes bmstg hi meta
-          else do
-            wrote <- writePkgCas pkgPath unit
-            case wrote of
-              Left err -> pure (Left err)
-              Right () -> do
-                w1 <- writeAtomic bmstgPath bmstg
-                case w1 of
-                  Left err -> pure (Left err)
-                  Right () -> do
-                    w2 <- writeAtomic hiPath hi
-                    case w2 of
-                      Left err -> pure (Left err)
-                      Right () -> do
-                        w3 <- writeAtomic metaPath meta
-                        pure (case w3 of
-                          Left err -> Left err
-                          Right () -> Right (CasStoreResult key (casKeyHex key) pkgPath False))
+        -- Exclusive entry lock for the whole four-file commit: a
+        -- concurrent store of the same key serializes instead of
+        -- interleaving installs, and a concurrent load (shared lock)
+        -- can never observe pack-present/meta-absent.
+        withEntryLock (casLockPath dir key) True $ do
+          havePkg <- doesFileExist pkgPath
+          if havePkg
+            then reuseEntry key pkgPath bmstgPath hiPath metaPath packBytes bmstg hi meta
+            else do
+              wrote <- writePkgCas pkgPath unit
+              case wrote of
+                Left err -> pure (Left err)
+                Right () -> do
+                  w1 <- writeAtomic bmstgPath bmstg
+                  case w1 of
+                    Left err -> pure (Left err)
+                    Right () -> do
+                      w2 <- writeAtomic hiPath hi
+                      case w2 of
+                        Left err -> pure (Left err)
+                        Right () -> do
+                          w3 <- writeAtomic metaPath meta
+                          pure (case w3 of
+                            Left err -> Left err
+                            Right () -> Right (CasStoreResult key (casKeyHex key) pkgPath False))
   where
     reuseEntry key pkgPath bmstgPath hiPath metaPath packBytes bmstgBytes hiBytes metaBytes = do
       existing <- readEntryFile "pack" pkgPath
@@ -1650,16 +1740,20 @@ loadCasModule dir fp unitId source depKeys = do
   let key = casSourceKey fp unitId source depKeys
       (pkgPath, bmstgPath, hiPath, metaPath) = casEntryPaths dir key
   haveDir <- doesDirectoryExist dir
-  havePkg <- doesFileExist pkgPath
-  if not haveDir || not havePkg
+  if not haveDir
     then pure (Left ("cas-miss: " ++ casKeyHex key ++ " (" ++ unitId ++ ")"))
-    else do
-      metaBytes <- readEntryFile "meta" metaPath
-      case metaBytes of
-        Left msg -> pure (Left msg)
-        Right metaRaw -> case utf8Decode metaRaw of
-          Left _ -> pure (Left "cas-refuse: meta is not UTF-8")
-          Right metaText -> checkMeta metaText key pkgPath bmstgPath hiPath
+    else
+      withEntryLock (casLockPath dir key) False $ do
+        havePkg <- doesFileExist pkgPath
+        if not havePkg
+          then pure (Left ("cas-miss: " ++ casKeyHex key ++ " (" ++ unitId ++ ")"))
+          else do
+            metaBytes <- readEntryFile "meta" metaPath
+            case metaBytes of
+              Left msg -> pure (Left msg)
+              Right metaRaw -> case utf8Decode metaRaw of
+                Left _ -> pure (Left "cas-refuse: meta is not UTF-8")
+                Right metaText -> checkMeta metaText key pkgPath bmstgPath hiPath
   where
     checkMeta metaText key pkgPath bmstgPath hiPath
       | metaField "compiler" metaText /= Just (toHexLower (cfCompiler fp))

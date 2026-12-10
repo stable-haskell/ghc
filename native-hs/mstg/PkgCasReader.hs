@@ -97,7 +97,7 @@ data MmapMode
 
 -- | The byte source behind a pack.
 data Source
-  = MMapSource !(Ptr Word8) !Word64
+  = MMapSource !(Ptr Word8) !Word64 !Fd
   | HeapSource !B.ByteString
 
 -- | TOC entry.
@@ -300,8 +300,16 @@ packSliceChecked pack off len = case checkRange "slice" (packTotal pack) off len
   Right () -> case packSource pack of
     HeapSource bytes ->
       return (Right (B.take (fromIntegral len) (B.drop (fromIntegral off) bytes)))
-    MMapSource ptr _ ->
-      fmap Right (copyFromMap ptr off len)
+    MMapSource ptr mappedTotal fd -> do
+      -- Re-check the mapped file's size before touching the mapping: an
+      -- in-place truncation after open must fail closed here rather than
+      -- fault (SIGBUS) inside copyFromMap. Atomic-rename replacement
+      -- cannot shrink this fd's inode, so this only fires on in-place
+      -- mutation by a non-cooperating writer.
+      st <- getFdStatus fd
+      if fileSize st < 0 || fromIntegral (fileSize st) /= mappedTotal
+        then return (Left (pkgCasCorrupt "mmap" off len "size changed after mmap"))
+        else fmap Right (copyFromMap ptr off len)
 
 -- | Read one whole TOC section after verifying its stored SHA-256
 -- ("checksum verification on reads", INV-QUAL-003): the plain
@@ -353,9 +361,9 @@ packSliceVerified pack off len = guardPkgCas (do
 closePack :: Pack -> IO ()
 closePack pack = case packSource pack of
   HeapSource _ -> return ()
-  MMapSource ptr total -> do
+  MMapSource ptr total fd -> do
     _ <- c_munmap (castPtr ptr) (CSize total)
-    return ()
+    closeFd fd
 
 -- | Open and verify a pack. All content failures return 'Left';
 -- residual crashes on corrupt bytes are converted by 'guardPkgCas'
@@ -414,7 +422,7 @@ openInner mode path = do
                             Right toc ->
                               if useMmap
                                 then mmapPath path fd total flags toc hdr auth tocRaw tocLen withFd mode
-                                else heapPath path fd total flags toc hdr auth withFd
+                                else heapPath path fd total flags toc hdr auth tocRaw tocLen withFd
 
 -- | Parse and range-check the 128 B header.
 parseHeader :: Word64 -> B.ByteString -> Either PkgCasError (Word16, Word64, Word64)
@@ -519,7 +527,7 @@ atSource src total off len = case checkRange "slice" total off len of
   Right () -> case src of
     HeapSource bytes ->
       return (Right (B.take (fromIntegral len) (B.drop (fromIntegral off) bytes)))
-    MMapSource ptr _ ->
+    MMapSource ptr _ _ ->
       fmap Right (copyFromMap ptr off len)
 
 -- | The @mmap@ open path with post-map re-@fstat@ and mapping-identity check.
@@ -543,12 +551,12 @@ mmapPath path fd total flags toc hdr auth tocRaw tocLen withFd mode = do
     Left e
       | mode == ForceMMap ->
           withFd (\_ -> return (Left (pkgCasCorrupt "mmap" 0 total (show (e :: IOException)))))
-      | otherwise -> heapPath path fd total flags toc hdr auth withFd
+      | otherwise -> heapPath path fd total flags toc hdr auth tocRaw tocLen withFd
     Right p
       | ptrToWordPtr (castPtr p) == maxBound ->
           if mode == ForceMMap
             then withFd (\_ -> return (Left (pkgCasCorrupt "mmap" 0 total "mmap returned MAP_FAILED")))
-            else heapPath path fd total flags toc hdr auth withFd
+            else heapPath path fd total flags toc hdr auth tocRaw tocLen withFd
       | otherwise -> do
           st2 <- getFdStatus fd
           let size2 = fileSize st2
@@ -557,7 +565,7 @@ mmapPath path fd total flags toc hdr auth tocRaw tocLen withFd mode = do
               _ <- c_munmap (castPtr p) (CSize total)
               withFd (\_ -> return (Left (pkgCasCorrupt "mmap" 0 total "size changed after mmap")))
             else do
-              let src = MMapSource (castPtr p) total
+              let src = MMapSource (castPtr p) total fd
               ident <- atSource src total 0 (tocBase + tocLen)
               case ident of
                 Left err -> do
@@ -572,8 +580,16 @@ mmapPath path fd total flags toc hdr auth tocRaw tocLen withFd mode = do
                       _ <- c_munmap (castPtr p) (CSize total)
                       withFd (\_ -> return (Left (pkgCasCorrupt "mmap" 0 total "mapping identity mismatch")))
                   | otherwise -> do
-                      closeFd fd
-                      finishPack path total flags toc hdr auth src
+                      -- The Pack owns fd from here (size re-checks in
+                      -- packSliceChecked); on a finishPack refusal the
+                      -- mapping and fd are released here instead.
+                      res <- finishPack path total flags toc hdr auth src
+                      case res of
+                        Right pack -> return (Right pack)
+                        Left err -> do
+                          _ <- c_munmap (castPtr p) (CSize total)
+                          closeFd fd
+                          return (Left err)
 
 -- | The bounded-@pread@ open path: fetch exactly @total@ bytes, then prove EOF.
 heapPath
@@ -584,9 +600,11 @@ heapPath
   -> [TocEntry]
   -> B.ByteString
   -> B.ByteString
+  -> B.ByteString
+  -> Word64
   -> ((Fd -> IO (Either PkgCasError Pack)) -> IO (Either PkgCasError Pack))
   -> IO (Either PkgCasError Pack)
-heapPath path fd total flags toc hdr auth withFd = withFd $ \_ -> do
+heapPath path fd total flags toc hdr auth tocRaw tocLen withFd = withFd $ \_ -> do
   wholeE <- preadAll fd 0 total
   case wholeE of
     Left err -> return (Left err)
@@ -598,7 +616,19 @@ heapPath path fd total flags toc hdr auth withFd = withFd $ \_ -> do
         Right got
           | got /= 0 ->
               return (Left (pkgCasCorrupt "pread" total 1 "trailing bytes past totalByteSize"))
-          | otherwise -> finishPack path total flags toc hdr auth (HeapSource whole)
+          | otherwise ->
+              -- Heap snapshot identity: the whole-file snapshot is read
+              -- after the header/TOC preads above, so an in-place writer
+              -- racing the open could substitute different header, auth,
+              -- or TOC bytes in the snapshot than the ones digest-verified
+              -- in openInner. Refuse unless all three ranges match the
+              -- pre-read bytes exactly (the mmap path already does the
+              -- equivalent mapping-identity check).
+              if B.take (fromIntegral headerSize) whole /= hdr
+                  || B.take (fromIntegral authSize) (B.drop (fromIntegral headerSize) whole) /= auth
+                  || B.take (fromIntegral tocLen) (B.drop (fromIntegral tocBase) whole) /= tocRaw
+                then return (Left (pkgCasCorrupt "mmap" 0 total "heap snapshot identity mismatch"))
+                else finishPack path total flags toc hdr auth (HeapSource whole)
 
 -- ------------------------------------------------------------ section parsing
 
