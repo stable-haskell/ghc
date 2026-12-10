@@ -161,6 +161,17 @@ public final class Admission {
   static final String ENABLED_CAPABILITIES_LABEL = "enabled_capabilities";
 
   /**
+   * W275-s1c hex-table row: the exact {@code hs_bytestring_lower_hex_table}
+   * data label (bytestring {@code c_lower_hex_table}, the address taken by
+   * {@code Data.ByteString.Builder.Prim.Internal.Base16.lowerTable}). The
+   * table is read-only: 512 bytes spelling {@code "00".."ff"} (two
+   * lowercase hex chars per octet, high nibble first). Lowers to the same
+   * static {@code Addr#} byte region as a string literal carrying those
+   * bytes; every other data label stays refused.
+   */
+  static final String HEX_TABLE_LABEL = "hs_bytestring_lower_hex_table";
+
+  /**
    * IPE-META-001 metadata row: the exact {@code foreign ccall safe static}
    * function shape {@code lookupIPE(addr, addr, void#) -> word8} observed
    * in pinned Hello JSTG ({@code $wlookupIPE}). Target-defined registry
@@ -2919,6 +2930,11 @@ public final class Admission {
           if ("data".equals(l.labelWhat()) && ENABLED_CAPABILITIES_LABEL.equals(l.labelName())) {
             return;
           }
+          // W275-s1c: the bytestring lower-hex table data label admits as a
+          // read-only static Addr# (expression and static positions alike).
+          if ("data".equals(l.labelWhat()) && HEX_TABLE_LABEL.equals(l.labelName())) {
+            return;
+          }
           if (allowUserFfi
               && l.labelName() != null
               && !l.labelName().isEmpty()
@@ -3001,6 +3017,7 @@ public final class Admission {
           // no word 0.
           if ("label".equals(la.lit().kind())
               && "data".equals(la.lit().labelWhat())
+              && !HEX_TABLE_LABEL.equals(la.lit().labelName())
               && (ENABLED_CAPABILITIES_LABEL.equals(la.lit().labelName())
                   || !allowUserFfi)) {
             // Scheduler-relative data labels need a fiber in scope; no
@@ -3496,7 +3513,20 @@ public final class Admission {
                   }
                 }
               } else {
-                if (opResults.size() != spec.resultSlots()) {
+                // W275-s1c: a void-only spec also admits the unboxed void
+                // tuple spelling (# #) — any all-VOID document result list
+                // (the frontend elides to [], wrappers spell [VOID, VOID];
+                // both carry zero non-void results). Codegen normalizes
+                // the shape for the void-only handlers.
+                boolean allVoidResults = true;
+                for (Rep r : opResults) {
+                  if (r == null || !r.isVoid()) {
+                    allVoidResults = false;
+                    break;
+                  }
+                }
+                if (opResults.size() != spec.resultSlots()
+                    && !(spec.resultSlots() == 0 && allVoidResults)) {
                   refuse("primop " + opName + " with " + opResults.size()
                       + " results, expected " + spec.resultSlots() + " non-void");
                 }
@@ -7196,6 +7226,16 @@ public final class Admission {
         }
         return;
       }
+      // W275-s1c: an INT/WORD primop lane also admits any sized integer
+      // lane actual. Every integer lane rides the canonicalised long word
+      // lane (sized lanes zero/sign-extended at their binder), and the
+      // emitters load that lane directly, so bits are preserved exactly.
+      // HOF specialization surfaces this shape (e.g. a WORD8 formal feeding
+      // <# in $fBinaryChar2$hofspec10); reference/float lanes still refuse.
+      if ((want.kind() == Rep.Kind.INT || want.kind() == Rep.Kind.WORD)
+          && have.size() == 1 && integerLaneForCompare(have.get(0))) {
+        return;
+      }
       if (have.size() != 1 || !sameWordLane(have.get(0), want)) {
         refuse("primop " + name + " argument " + i + " expects " + want.name()
             + ", got " + repNames(have));
@@ -7647,6 +7687,14 @@ public final class Admission {
    */
   private static boolean concrete(List<Rep> reps) {
     return reps != null && !reps.isEmpty() && !reps.contains(Rep.BOXED);
+  }
+
+  /** Any integer lane carried by the canonicalised long word lane. */
+  static boolean integerLaneForCompare(Rep r) {
+    return r != null && switch (r.kind()) {
+      case INT, INT8, INT16, INT32, INT64, WORD, WORD8, WORD16, WORD32, WORD64 -> true;
+      default -> false;
+    };
   }
 
   /**

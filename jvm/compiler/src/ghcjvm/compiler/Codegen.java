@@ -23932,6 +23932,40 @@ final class Codegen {
     };
   }
 
+  /**
+   * W275-s1c: the allocation-counter setters are void-only primops whose
+   * document result may be elided ({@code []}, the frontend spelling) or
+   * the unboxed void tuple ({@code (# #)}, the PrimopWrappers spelling);
+   * their handler contract is exactly {@code [VOID]}. Normalize either
+   * all-void spelling to the handler shape before dispatch; every other
+   * shape (and every other primop) passes through unchanged so the
+   * handler's own gate keeps refusing non-void results.
+   */
+  private static OpE voidTupleResult(OpE op) {
+    String name = op.op().name();
+    if (!"setThreadAllocationCounter#".equals(name)
+        && !"setOtherThreadAllocationCounter#".equals(name)) {
+      return op;
+    }
+    List<Rep> res = op.resultReps();
+    if (res != null && res.size() == 1 && res.get(0) != null && res.get(0).isVoid()) {
+      return op;
+    }
+    boolean allVoid = res != null;
+    if (allVoid) {
+      for (Rep r : res) {
+        if (r == null || !r.isVoid()) {
+          allVoid = false;
+          break;
+        }
+      }
+    }
+    if (res == null || allVoid) {
+      return new OpE(op.op(), op.args(), List.of(Rep.VOID), op.resultTycon());
+    }
+    return op;
+  }
+
   private void primop(OpE op, Cont k, Method m, ChainSlot slot) throws Failure {
     // W19-1: exact-pow2 FP division peephole (bit-identical multiply by the
     // exact reciprocal; see FloatLaneLowering for the IEEE argument).
@@ -23954,7 +23988,7 @@ final class Codegen {
     }
     Handler h = handlers().get(op.op().name());
     if (h != null) {
-      h.lower(op, k, m, ctx);
+      h.lower(voidTupleResult(op), k, m, ctx);
       return;
     }
     // Wave 10-4: plus-bound Addr operands fuse into Addr.*Plus calls.
@@ -27969,7 +28003,31 @@ final class Codegen {
    * only; statics cannot name a scheduler). Admission has already
    * refused every other label; the guards below stay as backstops.
    */
+  /*
+   * W275-s1c: the bytestring lower-hex table bytes ({@code "00".."ff"},
+   * two lowercase hex chars per octet, high nibble first — the exact
+   * {@code hs_bytestring_lower_hex_table} C payload). Built once; the
+   * array is never mutated after construction.
+   */
+  private static final byte[] HEX_TABLE_BYTES = hexTableBytes();
+
+  private static byte[] hexTableBytes() {
+    byte[] digits = "0123456789abcdef".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    byte[] table = new byte[512];
+    for (int i = 0; i < 256; i++) {
+      table[2 * i] = digits[i >>> 4];
+      table[2 * i + 1] = digits[i & 0xF];
+    }
+    return table;
+  }
+
   private Val loadLabelLiteral(Lit l, Method m) throws Failure {
+    // W275-s1c: the pinned read-only hex table lowers to the static Addr#
+    // byte region carrying the exact C table payload (string-literal path).
+    if (Admission.HEX_TABLE_LABEL.equals(l.labelName())
+        && "data".equals(l.labelWhat())) {
+      return loadExprLiteral(HEX_TABLE_BYTES, m);
+    }
     if (Admission.ENABLED_CAPABILITIES_LABEL.equals(l.labelName())
         && "data".equals(l.labelWhat())) {
       Local out = m.alloc(true);
@@ -35021,7 +35079,19 @@ final class Codegen {
                     && !Admission.ENABLED_CAPABILITIES_LABEL.equals(name)
                     && ("function".equals(la.lit().labelWhat())
                         || "data".equals(la.lit().labelWhat()));
-            if (!libdw && !userLabel) {
+            // W275-s1c: the pinned hex-table data label in a static
+            // constructor lowers to the static Addr# byte region, exactly
+            // like a string literal argument.
+            boolean hexTable =
+                "data".equals(la.lit().labelWhat())
+                    && Admission.HEX_TABLE_LABEL.equals(name);
+            if (hexTable) {
+              try {
+                args.add(Map.of("static", registerExprLiteral(HEX_TABLE_BYTES), "kind", "addr"));
+              } catch (Failure f) {
+                failures.add(f);
+              }
+            } else if (!libdw && !userLabel) {
               failures.add(new Failure("literal label " + name));
             } else {
               args.add(Map.of("label", name));
