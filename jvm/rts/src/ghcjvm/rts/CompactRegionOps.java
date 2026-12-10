@@ -15,6 +15,10 @@ package ghcjvm.rts;
  *       mirroring {@code compactResize} ({@code rts/sm/CNF.c:436-451}).</li>
  *   <li>{@link #size(Object)} answers {@code compactSize#}: total allocator capacity in bytes
  *       ({@code totalW * SIZEOF_W}, {@code rts/Compact.cmm:341-344}), never hp-used bytes.</li>
+ *   <li>{@link #stats(Object)} (w277-s3d reporting, no new primop): the same counters plus
+ *       owned-storage bytes and group count read from the carrier, with {@link
+ *       #maxGroupBytes()}/{@link #maxGroupBlocks()}/{@link #maxAutoBlockWords()} naming the
+ *       per-call caps; cross-checks live in {@link MemoryOps}.</li>
  * </ul>
  *
  * <p>Sizing reuses the committed pure helper: {@link CompactBlockAccounting#newRegion} computes
@@ -127,6 +131,58 @@ public final class CompactRegionOps {
   public static long size(Object region) {
     CompactRegion target = requireRegion(region, "compactSize#");
     return target.allocatorBytes();
+  }
+
+  /**
+   * Immutable reporting snapshot for one region (w277-s3d).
+   *
+   * @param allocatorBytes total group allocator bytes (always equals {@link #size})
+   * @param ownedBytes sum of owned reservation lengths (real storage; must equal allocatorBytes)
+   * @param groupBlocks raw {@code bd->blocks} total backing {@code totalW}
+   * @param inventoryBlocks adjusted inventory block total (megablock-inflated accounting)
+   * @param autoBlockWords current autosize in words (block-aligned, at most 129024 here)
+   * @param groupCount number of owned group reservations ({@code 1 + resizeCount})
+   */
+  public record RegionStats(
+      long allocatorBytes,
+      long ownedBytes,
+      long groupBlocks,
+      long inventoryBlocks,
+      long autoBlockWords,
+      long groupCount) {}
+
+  /**
+   * Accurate region reporting: one synchronized accounting snapshot plus the owned-storage
+   * sum and group count, each read from the carrier itself (never recomputed from the
+   * request history). Under a concurrent resize the group count may straddle the snapshot;
+   * every counter field is internally consistent. Non-carriers refuse through the same
+   * {@link #requireRegion} choke point as {@code compactSize#}.
+   */
+  public static RegionStats stats(Object region) {
+    CompactRegion target = requireRegion(region, "compactStats#");
+    CompactBlockAccounting.Region a = target.accounting();
+    return new RegionStats(
+        a.totalGroupAllocatorBytes(),
+        target.ownedBytes(),
+        a.totalGroupBlocks(),
+        a.totalInventoryBlocks(),
+        a.autoBlockWords(),
+        target.groupCount());
+  }
+
+  /** Per-call compact group cap in bytes (1032192), delegated live to the accounting. */
+  public static long maxGroupBytes() {
+    return CompactBlockAccounting.MAX_ALIGNED_BYTES;
+  }
+
+  /** Per-call compact group cap in blocks (252), delegated live to the accounting. */
+  public static long maxGroupBlocks() {
+    return CompactBlockAccounting.MAX_BLOCKS;
+  }
+
+  /** Per-call compact autosize cap in words (129024), delegated live to the accounting. */
+  public static long maxAutoBlockWords() {
+    return CompactBlockAccounting.MAX_AUTO_BLOCK_WORDS;
   }
 
   /**

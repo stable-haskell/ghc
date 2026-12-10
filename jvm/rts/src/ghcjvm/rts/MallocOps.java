@@ -35,7 +35,19 @@ public final class MallocOps {
     if (bytes < 0) {
       throw coldNegativeMalloc(bytes);
     }
+    // w277-s3d: deterministic cap refusal (see MemoryOps.MAX_MALLOC_BYTES)
+    // before any allocation attempt; at/below the cap host OOM still signals.
+    MemoryOps.requireMallocable(bytes, "malloc");
     return new NativeSegment(bytes).addr(0);
+  }
+
+  /**
+   * Allocation cap reported by {@link MemoryOps#MAX_MALLOC_BYTES}: the largest
+   * request whose native envelope can be named. {@link #malloc}/{@link
+   * #calloc}/{@link #realloc} refuse larger requests deterministically.
+   */
+  public static long maxMallocBytes() {
+    return MemoryOps.MAX_MALLOC_BYTES;
   }
 
   /**
@@ -153,6 +165,7 @@ public final class MallocOps {
       throw new IllegalStateException(
           "REFUSED: calloc size overflow " + count + " * " + each);
     }
+    MemoryOps.requireMallocable(total, "calloc");
     NativeSegment seg = new NativeSegment(total);
     if (total > 0) {
       seg.fill(0, total, (byte) 0);
@@ -168,6 +181,8 @@ public final class MallocOps {
     if (newSize < 0) {
       throw coldNegativeRealloc(newSize);
     }
+    // w277-s3d: over-cap refusal happens before the old segment is touched.
+    MemoryOps.requireMallocable(newSize, "realloc");
     if (ptr == null || (ptr.profile() == Addr.Profile.PURE && ptr.token == 0L)) {
       return malloc(newSize);
     }
