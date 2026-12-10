@@ -286,6 +286,10 @@ def cleanup_branch(repo: Path, branch: str) -> dict:
     warnings: list[str] = []
     removed: list[str] = []
     for path in worktree_paths_for_branch(repo, branch):
+        if "/.build/fleet/pool/" in path.replace("\\", "/"):
+            # Pool slots are persistent; detach onto master instead of deleting.
+            git(repo, "-C", path, "checkout", "--detach", "master")
+            continue
         code, _, err = git(repo, "worktree", "remove", "--force", path)
         if code != 0:
             warnings.append("worktree remove " + path + ": " + err)

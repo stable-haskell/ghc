@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `8697e793d` - master - Generated 2026-12-10 05:38 UTC.
+HEAD `431747c05` - master - Generated 2026-12-10 16:19 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 196 (75.0% [x]); flags: 147 permanent, 40 slated for retirement
-- Fleet: 206 commits / 24h; 10 worktrees tracked
+- Fleet: 194 commits / 24h; 9 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 206 commits; 7d: 1463; 14d: 2783; 28d: 3671; 56d: 7110; Since 2026-08-20: 10,037 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 194 commits; 7d: 1380; 14d: 2602; 28d: 3676; 56d: 7116; Since 2026-08-20: 10,149 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -144,42 +144,42 @@ Capacity and priority: P0 unblockers: 12 slices (11 IN_FLIGHT, 1 READY_PARALLEL)
 
 ## Recent master Landings
 
-- `8697e793d` 2026-12-10 14:34 [PIXEL] pixel ingest: graal-jar/normal@ee33618e6
-- `75b2b60dc` 2026-12-10 14:31 [GEN] w271-s4d: Graal -O2 CompilerPolicy canonical tmp + PATH dedup (job-1726)
-- `97ed0b1cb` 2026-12-10 14:30 [CAS/IR] Harden .bmstg/.pkg-cas readers against bit-flip fuzz (w271-s8c INV-QUAL-003)
-- `3ab9d7d28` 2026-12-10 14:22 [CAS/IR] w271-s9b: lower nested StgCase boxed-int dispatch over bare-int tops
-- `e911ec17b` 2026-12-10 14:22 [GEN] w271-s4b: should_fail stderr parity in SourceDriver/Main
-- `56caa212f` 2026-12-10 14:05 [RTS] w271-s3a: commit FAST_RUNTIME gates in concurrent RTS lane
-- `7ae26cc78` 2026-12-10 13:51 [CAS/IR] w271-s7a (w270-07 retained): CLR Show Float/Double + wired-solo multi-case + struct exn-guard fix (Goal 0037)
-- `1cb399af6` 2026-12-10 14:02 [GEN] w271-s4a: isolate per-request state in resident worker lane
-- `6f19b7d26` 2026-12-10 13:50 [MULTIBACKEND] w271-s10a: resumable --dump-mstg | --from-mstg LLVM pipe (Goal 0037)
-- `aba1330ae` 2026-12-10 14:04 [GEN] remote_queue: export NIX_REMOTE=daemon when daemon socket exists (darwin-5)
-- `b3682ccf2` 2026-12-10 13:41 [CAS/IR] w271-s8a: multi-module CAS DAG epoch keys + WasmGC top materialisation (Goal 0037)
-- `9b3d66eb4` 2026-12-10 13:31 [MULTIBACKEND] w271-s6a: WasmGC boxed Float/Double Num+Show, heap Strings, IORef (Goal 0037)
-- `44a1067d3` 2026-12-10 13:29 [GEN] w271-s2a: fix narrow Bits call-site shifts and signed canonicalization
-- `244b6538f` 2026-12-10 13:29 [GEN] w271-s1c: normalize stale req_th XPASS for th/annotations/should_fail
-- `9d3fa0dad` 2026-12-10 13:21 [GEN] w271-s1b: closure-backed -package compiles bypass resident worker (tcrun021)
-- `8759a695e` 2026-12-10 13:07 [GEN] w271-s1a: retain PureTH MachDeps fix; warn-and-proceed on unstaged TH ref-docs remotely
-- `cc9eba64c` 2026-12-10 13:45 [RTS] fleet_harvest: restore auto-generated docs/reports/ before harvesting
-- `1de20afaa` 2026-12-10 13:18 [GEN] fleet_harvest: ignore pre-existing untracked scratch in dirty check
-- `223e4b16a` 2026-12-10 13:17 [PIXEL] fleet_cycle & pixel ingest: ee33618e6 temurin-jar/normal 6567 PASS
-- `8c23ea5f9` 2026-12-10 13:00 [PIXEL] fleet_cycle: single-command harvest, pixel shard collect, and status
-- `0ec0b8dec` 2026-12-10 12:33 [GEN] w270-09: in-process multi-module .hs -> MSTG -> runnable .jar link (Goal 0037)
-- `4df77a54c` 2026-12-10 12:11 [PIXEL] Pixel w270-04: GHC-shaped unknown-flag banners in Java drivers and adapter
-- `2dbc59873` 2026-12-10 12:13 [GEN] w270-03: pipe2 FFM leg + Admission row, Weak heap lanes, hFileSize ESPIPE
-- `09236442d` 2026-12-10 12:45 [GEN] Codegen: admit wide internal frames up to the physical register bank
-- `ee33618e6` 2026-12-10 12:10 [GEN] JstgOpt: enforce Stage-1 module specialization budget
-- `d0037d230` 2026-12-10 11:41 [GEN] Codegen: compact small-int constants and shard runDirect dispatch
-- `56c755efc` 2026-12-10 10:24 [MULTIBACKEND] w269-07: LLVM CString/Addr, PAP closures & IORef/State# parity audit
-- `d506bf0b9` 2026-12-10 10:51 [RTS] jvm/rts,compiler: fix -Xlint:all -Werror on mkfifoHandle & fdSeekConsts
-- `7898b7633` 2026-12-10 10:11 [GEN] w269-06: in-process MstgToJvmClass Float#/Double# primops for .hs->.jar (Goal 0037)
-- `b4ae8dcf4` 2026-12-10 10:08 [RTS] fix(rts): w269-04 weak trigger plain-next, HsHandle foreign-outer carrier, WithFile isEof FIFO peek
-- `f84bff5cb` 2026-12-10 10:04 [RTS] w269-03: -package stm/containers/unix/directory/process wiring & dir/process ops
-- `7cd6abc60` 2026-12-10 10:07 [GEN] w269-02: close rc=3 lseek64/f_getfd/f_dupfd/debugLn closures (batch 3)
-- `82ee609f9` 2026-12-10 10:09 [STACKAGE] w269-01: align --make progress link-step, forward -fforce-recomp, force jar staging for have_th gate
-- `f09778c35` 2026-12-10 10:21 [PIXEL] pixel+opt: fix KnownHofSpecializePass stale-free leak & shard summary reuse
-- `690b5b2b5` 2026-12-10 09:50 [RTS] jvm/compiler,rts: keep StandardCharsets/MemorySegment out of Loader-checked classes
-- `929764438` 2026-12-10 08:22 [GEN] Composable ghc|ghc .bmstg stdin/stdout pipe stages (w268-10)
+- `431747c05` 2026-12-11 01:12 [GEN] w274-s2d: ride MHU unit-file flags and .o targets; native wrapper empty-arg parity
+- `04198875a` 2026-12-11 01:10 [RTS] w274-s9b: fail closed on fork/atomic primops in JVM linker; IORef/MVar triad
+- `b5940e64a` 2026-12-11 01:10 [RTS] w274-s7b: emit Thread.Yield/Sleep for yield#/delay# and block GhcMVar Put/Peek on Monitor
+- `49b69d402` 2026-12-11 01:07 [MULTIBACKEND] w274-s10b: pin resolved triple in LLVM driver clang steps; triad for closure nursery overflow slow path
+- `18b5963d2` 2026-12-11 00:52 [GEN] w274-s2c: exec staged driver so have_th/recipe gates land
+- `a366acb0c` 2026-12-11 01:02 [GEN] Isolate resident DocMemo and closure cache keys across opt gates
+- `d65823787` 2026-12-11 01:01 [GEN] w274-s9a: prune dead athrow/loop code by true reachability in MstgToJvmClass
+- `0235c9e40` 2026-12-11 00:55 [STACKAGE] ghcd: warm recompile cache invalidation for --daemon compile (w274-s5b)
+- `d6c84d935` 2026-12-11 00:54 [GEN] w274-s3b: propagate nestedAtomically through inconsistent-read unwind
+- `9abc49ff2` 2026-12-11 00:38 [MULTIBACKEND] w274-s6a: wire WasmGC Array clone/freeze/thaw slice ops and Double/Float math primops
+- `9b0621f56` 2026-12-11 00:38 [MULTIBACKEND] w274-s7a: wire CLR Weak#/mkWeak#/deRefWeak# finalizer invocation and HsGcHandle roots
+- `78168de91` 2026-12-11 00:29 [CONSOLIDATION] w274-s8a: fold duplicate MSTG bindings and specialize known-constructor cases in lint-guarded cleanup
+- `9db5eaa8f` 2026-12-11 00:25 [RTS] w274-s2a: exempt GHC/RTS system headers from PureTH banned-token scan
+- `319f11601` 2026-12-10 22:06 [MULTIBACKEND] w273-s10d: LLVM catch#/throw# status-return exception lowering
+- `41d8f7d4f` 2026-12-11 00:20 [GEN] w274-s5a: route -package-db/-package/-hide-all-packages in GhcdMain
+- `0b1027dc9` 2026-12-11 00:07 [GEN] w274-s2b: closure-backed -package compiles bypass ghcd daemon; publish run-resolved closure in DriverPipeline
+- `0a75f33dc` 2026-12-11 00:05 [RTS] w274-s3a: fix FFM dynamic function-pointer calls in RTS
+- `6e16dfb49` 2026-12-10 23:13 [MULTIBACKEND] w273-s7e: wire CLR Array slice clone/freeze and Double/Float atan2/float2Word#
+- `ff022df8d` 2026-12-10 22:53 [GEN] w273-s9d: wire absentSumFieldError synthetic bottom in MstgToJvmClass
+- `1f5d175ce` 2026-12-10 22:30 [CAS/IR] w273-s8b: 4-target iface-selective incremental .pkg-cas rebuild triad
+- `592de30a7` 2026-12-10 22:25 [MULTIBACKEND] Fix WasmGC catch kind bytes and label depth for wasmtime unwinding
+- `74192b45d` 2026-12-10 21:35 [GEN] w273-s4d: MHU loop/ghcApi unit-classifier and run-arg parity
+- `21ef821d2` 2026-12-10 22:43 [GEN] w273-s2e: agree INT/WORD word-lane reps for unboxed-sum tags and unaligned off-addr ops
+- `49c66b404` 2026-12-10 22:36 [RTS] rts: substitute real CAFs for nestedAtomically/cannotCompactFunction placeholders (w273-s3e)
+- `bb2396802` 2026-12-10 22:16 [RTS] rts: evaluate compact thunks, raise cannot-compact-function and nested-atomically (w273-s3e)
+- `30d95b4a2` 2026-12-10 22:32 [GEN] w273-s9c: typed ByteArray# primops and Array# copy/clone/resize in JVM emitter
+- `fd75d4e6b` 2026-12-10 22:29 [MULTIBACKEND] clr: fix cross-module AssemblyRef title parent and add MemberRef link audit
+- `337664225` 2026-12-10 22:26 [GEN] w273-s4e: ride C companions to the frontend in SourceDriver
+- `4ced00312` 2026-12-10 22:20 [MULTIBACKEND] w273-s7c: CLR MutVar# IORef and nested catch#/throw# handling
+- `394b14d06` 2026-12-10 22:18 [GEN] w273-s5d: harden stage1->stage2 selfhost package compile (Goal 0037)
+- `255f9e96b` 2026-12-10 22:10 [GEN] w273-s8d: canonicalize .bmstg binder uniques across identical ASTs
+- `6358fea8f` 2026-12-10 22:04 [MULTIBACKEND] goal0037 w273-s6c: wire return_call_ref mutual tail recursion and sized quotRem narrowing primops in WasmGC
+- `d9033c2ef` 2026-12-10 22:02 [STACKAGE] w273-s2d: lower unsafeCoerce# same-lane identity in Admission/Codegen
+- `371b7dc90` 2026-12-10 22:00 [GEN] goal0037 w273-s8a: wire lint-guarded dead-binding elim + small-wrapper inlining in MSTG pipes
+- `117b41bcd` 2026-12-10 21:49 [GEN] w273-s1e: canonical closure dedup and colon -i/-I gate parity for multi-unit --make
+- `f6f72b452` 2026-12-10 21:49 [CAS/IR] w273-s5c: wire -hidir/-odir/--show-iface/--abi-hash into ghcd
 
 ## Dependency Graph
 
@@ -260,37 +260,37 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 35.1h (done ~2026-12-11 16:43 UTC); total work: 105.2h; effective parallelism: 3.0x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 35.1h (done ~2026-12-12 03:24 UTC); total work: 105.2h; effective parallelism: 3.0x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
 Estimate calibration: 0.60x median actual/est over 281 samples (MAE 25.8m); calibrated ETA ~21.1h; P50 (nominal) ETA ~35.1h / P80 (conservative) ETA ~61.7h (80th-pct ratio 1.06x).
 
-- testsuite-pixel/pixel:temurin-jar: -200h38m -> +0h05m on Local-1 [P0 M 139m (raw 240m · M 0.58x)]
+- testsuite-pixel/pixel:temurin-jar: -211h19m -> +0h05m on Local-1 [P0 M 139m (raw 240m · M 0.58x)]
 - unified-ghc-single-binary/unified:fold-ghcd-into-ghc: +0h00m -> +1h09m on Local-10 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-dotnet: -200h08m -> +0h05m on Local-11 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-llvm: -200h08m -> +0h05m on Local-12 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-wasmgc: -200h08m -> +0h05m on Local-2 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-dotnet: -210h49m -> +0h05m on Local-11 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-llvm: -210h49m -> +0h05m on Local-12 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-wasmgc: -210h49m -> +0h05m on Local-2 [P0 M 69m (raw 120m · M 0.58x)]
 - jvm-performance/perf-bisect-graal-2x: +0h00m -> +1h09m on Local-3 [P0 M 69m (raw 120m · M 0.58x)]
 - ghcd-daemon/ghcd-live-pixel-warm: +0h00m -> +0h35m on Local-4 [P0 M 35m (raw 60m · M 0.58x)]
 - toolchain-liblink-alpha1/alpha1-full-build: +0h00m -> +0h52m on Local-5 [P1 M 52m (raw 90m · M 0.58x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -190h08m -> +0h05m on Local-6 [P2 M 87m (raw 150m · M 0.58x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -190h38m -> +0h05m on Local-7 [P2 M 139m (raw 240m · M 0.58x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -200h08m -> +0h05m on Local-8 [P2 M 23m (raw 40m · M 0.58x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -200h08m -> +0h05m on Local-9 [P2 M 20m (raw 35m · M 0.58x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -194h38m -> +0h05m on Remote-1 [P0 X 150m]
-- testsuite-pixel/pixel:ghc-ng-ncg: -194h38m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -207h38m -> +0h05m on Remote-3 [P0 X 60m]
+- perf-parity-100pct/perf:nofib-118-coverage: -200h49m -> +0h05m on Local-6 [P2 M 87m (raw 150m · M 0.58x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -201h19m -> +0h05m on Local-7 [P2 M 139m (raw 240m · M 0.58x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -210h49m -> +0h05m on Local-8 [P2 M 23m (raw 40m · M 0.58x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -210h49m -> +0h05m on Local-9 [P2 M 20m (raw 35m · M 0.58x)]
+- testsuite-pixel/pixel:ghc-ng-llvm: -205h19m -> +0h05m on Remote-1 [P0 X 150m]
+- testsuite-pixel/pixel:ghc-ng-ncg: -205h19m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -218h19m -> +0h05m on Remote-3 [P0 X 60m]
 - flagship-apps/flagship:alex: +0h20m -> +1h12m on Local-9 [P1 M 52m (raw 90m · M 0.58x)]
 - flagship-apps/flagship:happy: +0h23m -> +1h15m on Local-8 [P1 M 52m (raw 90m · M 0.58x)]
 - flagship-apps/flagship:hscolour: +0h35m -> +1h27m on Local-4 [P1 M 52m (raw 90m · M 0.58x)]
 - release-distribution/dist-flake-nix-source-builds: +0h52m -> +1h59m on Local-5 [P2 L 67m (raw 90m · L 0.74x)]
-- testsuite-pixel/pixel:stock-stable-ghc: -207h38m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -218h19m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:compiler-self-perf: +1h09m -> +2h01m on Local-10 [P2 M 52m (raw 90m · M 0.58x)]
 - release-distribution/dist-curl-sh-installer: +1h09m -> +1h44m on Local-11 [P2 M 35m (raw 60m · M 0.58x)]
 - release-distribution/dist-flake-nix-static-prebuilds: +1h09m -> +1h44m on Local-12 [P2 M 35m (raw 60m · M 0.58x)]
 - perf-parity-100pct/perf:nofib-118-sub2x: +1h27m -> +4h20m on Local-2 [P2 M 173m (raw 300m · M 0.58x)]
-- stackage-conformance/stackage-l0-core-71: -200h08m -> +0h05m on Remote-2 [P2 X 90m] [critical]
-- perf-parity-100pct/perf:cold-startup-aot: -190h08m -> +0h05m on Remote-3 [P2 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -190h08m -> +0h05m on Remote-1 [P2 X 120m]
+- stackage-conformance/stackage-l0-core-71: -210h49m -> +0h05m on Remote-2 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:cold-startup-aot: -200h49m -> +0h05m on Remote-3 [P2 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -200h49m -> +0h05m on Remote-1 [P2 X 120m]
 - unified-ghc-single-binary/unified:haskell-jvm-backend: +3h30m -> +9h30m on Remote-2 [P0 X 360m]
 - testsuite-pixel/pixel:clr: +4h00m -> +8h00m on Remote-3 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h30m -> +8h30m on Remote-1 [P0 X 240m]
@@ -312,51 +312,52 @@ Estimate calibration: 0.60x median actual/est over 281 samples (MAE 25.8m); cali
 
 ## Recent master Landings
 
-- `8697e793d` 2026-12-10 14:34 [PIXEL] pixel ingest: graal-jar/normal@ee33618e6
-- `75b2b60dc` 2026-12-10 14:31 [GEN] w271-s4d: Graal -O2 CompilerPolicy canonical tmp + PATH dedup (job-1726)
-- `97ed0b1cb` 2026-12-10 14:30 [CAS/IR] Harden .bmstg/.pkg-cas readers against bit-flip fuzz (w271-s8c INV-QUAL-003)
-- `3ab9d7d28` 2026-12-10 14:22 [CAS/IR] w271-s9b: lower nested StgCase boxed-int dispatch over bare-int tops
-- `e911ec17b` 2026-12-10 14:22 [GEN] w271-s4b: should_fail stderr parity in SourceDriver/Main
-- `56caa212f` 2026-12-10 14:05 [RTS] w271-s3a: commit FAST_RUNTIME gates in concurrent RTS lane
-- `7ae26cc78` 2026-12-10 13:51 [CAS/IR] w271-s7a (w270-07 retained): CLR Show Float/Double + wired-solo multi-case + struct exn-guard fix (Goal 0037)
-- `1cb399af6` 2026-12-10 14:02 [GEN] w271-s4a: isolate per-request state in resident worker lane
-- `6f19b7d26` 2026-12-10 13:50 [MULTIBACKEND] w271-s10a: resumable --dump-mstg | --from-mstg LLVM pipe (Goal 0037)
-- `aba1330ae` 2026-12-10 14:04 [GEN] remote_queue: export NIX_REMOTE=daemon when daemon socket exists (darwin-5)
-- `b3682ccf2` 2026-12-10 13:41 [CAS/IR] w271-s8a: multi-module CAS DAG epoch keys + WasmGC top materialisation (Goal 0037)
-- `9b3d66eb4` 2026-12-10 13:31 [MULTIBACKEND] w271-s6a: WasmGC boxed Float/Double Num+Show, heap Strings, IORef (Goal 0037)
-- `44a1067d3` 2026-12-10 13:29 [GEN] w271-s2a: fix narrow Bits call-site shifts and signed canonicalization
-- `244b6538f` 2026-12-10 13:29 [GEN] w271-s1c: normalize stale req_th XPASS for th/annotations/should_fail
-- `9d3fa0dad` 2026-12-10 13:21 [GEN] w271-s1b: closure-backed -package compiles bypass resident worker (tcrun021)
-- `8759a695e` 2026-12-10 13:07 [GEN] w271-s1a: retain PureTH MachDeps fix; warn-and-proceed on unstaged TH ref-docs remotely
-- `cc9eba64c` 2026-12-10 13:45 [RTS] fleet_harvest: restore auto-generated docs/reports/ before harvesting
-- `1de20afaa` 2026-12-10 13:18 [GEN] fleet_harvest: ignore pre-existing untracked scratch in dirty check
-- `223e4b16a` 2026-12-10 13:17 [PIXEL] fleet_cycle & pixel ingest: ee33618e6 temurin-jar/normal 6567 PASS
-- `8c23ea5f9` 2026-12-10 13:00 [PIXEL] fleet_cycle: single-command harvest, pixel shard collect, and status
-- `0ec0b8dec` 2026-12-10 12:33 [GEN] w270-09: in-process multi-module .hs -> MSTG -> runnable .jar link (Goal 0037)
-- `4df77a54c` 2026-12-10 12:11 [PIXEL] Pixel w270-04: GHC-shaped unknown-flag banners in Java drivers and adapter
-- `2dbc59873` 2026-12-10 12:13 [GEN] w270-03: pipe2 FFM leg + Admission row, Weak heap lanes, hFileSize ESPIPE
-- `09236442d` 2026-12-10 12:45 [GEN] Codegen: admit wide internal frames up to the physical register bank
-- `ee33618e6` 2026-12-10 12:10 [GEN] JstgOpt: enforce Stage-1 module specialization budget
-- `d0037d230` 2026-12-10 11:41 [GEN] Codegen: compact small-int constants and shard runDirect dispatch
-- `56c755efc` 2026-12-10 10:24 [MULTIBACKEND] w269-07: LLVM CString/Addr, PAP closures & IORef/State# parity audit
-- `d506bf0b9` 2026-12-10 10:51 [RTS] jvm/rts,compiler: fix -Xlint:all -Werror on mkfifoHandle & fdSeekConsts
-- `7898b7633` 2026-12-10 10:11 [GEN] w269-06: in-process MstgToJvmClass Float#/Double# primops for .hs->.jar (Goal 0037)
-- `b4ae8dcf4` 2026-12-10 10:08 [RTS] fix(rts): w269-04 weak trigger plain-next, HsHandle foreign-outer carrier, WithFile isEof FIFO peek
-- `f84bff5cb` 2026-12-10 10:04 [RTS] w269-03: -package stm/containers/unix/directory/process wiring & dir/process ops
-- `7cd6abc60` 2026-12-10 10:07 [GEN] w269-02: close rc=3 lseek64/f_getfd/f_dupfd/debugLn closures (batch 3)
-- `82ee609f9` 2026-12-10 10:09 [STACKAGE] w269-01: align --make progress link-step, forward -fforce-recomp, force jar staging for have_th gate
-- `f09778c35` 2026-12-10 10:21 [PIXEL] pixel+opt: fix KnownHofSpecializePass stale-free leak & shard summary reuse
-- `690b5b2b5` 2026-12-10 09:50 [RTS] jvm/compiler,rts: keep StandardCharsets/MemorySegment out of Loader-checked classes
-- `929764438` 2026-12-10 08:22 [GEN] Composable ghc|ghc .bmstg stdin/stdout pipe stages (w268-10)
+- `431747c05` 2026-12-11 01:12 [GEN] w274-s2d: ride MHU unit-file flags and .o targets; native wrapper empty-arg parity
+- `04198875a` 2026-12-11 01:10 [RTS] w274-s9b: fail closed on fork/atomic primops in JVM linker; IORef/MVar triad
+- `b5940e64a` 2026-12-11 01:10 [RTS] w274-s7b: emit Thread.Yield/Sleep for yield#/delay# and block GhcMVar Put/Peek on Monitor
+- `49b69d402` 2026-12-11 01:07 [MULTIBACKEND] w274-s10b: pin resolved triple in LLVM driver clang steps; triad for closure nursery overflow slow path
+- `18b5963d2` 2026-12-11 00:52 [GEN] w274-s2c: exec staged driver so have_th/recipe gates land
+- `a366acb0c` 2026-12-11 01:02 [GEN] Isolate resident DocMemo and closure cache keys across opt gates
+- `d65823787` 2026-12-11 01:01 [GEN] w274-s9a: prune dead athrow/loop code by true reachability in MstgToJvmClass
+- `0235c9e40` 2026-12-11 00:55 [STACKAGE] ghcd: warm recompile cache invalidation for --daemon compile (w274-s5b)
+- `d6c84d935` 2026-12-11 00:54 [GEN] w274-s3b: propagate nestedAtomically through inconsistent-read unwind
+- `9abc49ff2` 2026-12-11 00:38 [MULTIBACKEND] w274-s6a: wire WasmGC Array clone/freeze/thaw slice ops and Double/Float math primops
+- `9b0621f56` 2026-12-11 00:38 [MULTIBACKEND] w274-s7a: wire CLR Weak#/mkWeak#/deRefWeak# finalizer invocation and HsGcHandle roots
+- `78168de91` 2026-12-11 00:29 [CONSOLIDATION] w274-s8a: fold duplicate MSTG bindings and specialize known-constructor cases in lint-guarded cleanup
+- `9db5eaa8f` 2026-12-11 00:25 [RTS] w274-s2a: exempt GHC/RTS system headers from PureTH banned-token scan
+- `319f11601` 2026-12-10 22:06 [MULTIBACKEND] w273-s10d: LLVM catch#/throw# status-return exception lowering
+- `41d8f7d4f` 2026-12-11 00:20 [GEN] w274-s5a: route -package-db/-package/-hide-all-packages in GhcdMain
+- `0b1027dc9` 2026-12-11 00:07 [GEN] w274-s2b: closure-backed -package compiles bypass ghcd daemon; publish run-resolved closure in DriverPipeline
+- `0a75f33dc` 2026-12-11 00:05 [RTS] w274-s3a: fix FFM dynamic function-pointer calls in RTS
+- `6e16dfb49` 2026-12-10 23:13 [MULTIBACKEND] w273-s7e: wire CLR Array slice clone/freeze and Double/Float atan2/float2Word#
+- `ff022df8d` 2026-12-10 22:53 [GEN] w273-s9d: wire absentSumFieldError synthetic bottom in MstgToJvmClass
+- `1f5d175ce` 2026-12-10 22:30 [CAS/IR] w273-s8b: 4-target iface-selective incremental .pkg-cas rebuild triad
+- `592de30a7` 2026-12-10 22:25 [MULTIBACKEND] Fix WasmGC catch kind bytes and label depth for wasmtime unwinding
+- `74192b45d` 2026-12-10 21:35 [GEN] w273-s4d: MHU loop/ghcApi unit-classifier and run-arg parity
+- `21ef821d2` 2026-12-10 22:43 [GEN] w273-s2e: agree INT/WORD word-lane reps for unboxed-sum tags and unaligned off-addr ops
+- `49c66b404` 2026-12-10 22:36 [RTS] rts: substitute real CAFs for nestedAtomically/cannotCompactFunction placeholders (w273-s3e)
+- `bb2396802` 2026-12-10 22:16 [RTS] rts: evaluate compact thunks, raise cannot-compact-function and nested-atomically (w273-s3e)
+- `30d95b4a2` 2026-12-10 22:32 [GEN] w273-s9c: typed ByteArray# primops and Array# copy/clone/resize in JVM emitter
+- `fd75d4e6b` 2026-12-10 22:29 [MULTIBACKEND] clr: fix cross-module AssemblyRef title parent and add MemberRef link audit
+- `337664225` 2026-12-10 22:26 [GEN] w273-s4e: ride C companions to the frontend in SourceDriver
+- `4ced00312` 2026-12-10 22:20 [MULTIBACKEND] w273-s7c: CLR MutVar# IORef and nested catch#/throw# handling
+- `394b14d06` 2026-12-10 22:18 [GEN] w273-s5d: harden stage1->stage2 selfhost package compile (Goal 0037)
+- `255f9e96b` 2026-12-10 22:10 [GEN] w273-s8d: canonicalize .bmstg binder uniques across identical ASTs
+- `6358fea8f` 2026-12-10 22:04 [MULTIBACKEND] goal0037 w273-s6c: wire return_call_ref mutual tail recursion and sized quotRem narrowing primops in WasmGC
+- `d9033c2ef` 2026-12-10 22:02 [STACKAGE] w273-s2d: lower unsafeCoerce# same-lane identity in Admission/Codegen
+- `371b7dc90` 2026-12-10 22:00 [GEN] goal0037 w273-s8a: wire lint-guarded dead-binding elim + small-wrapper inlining in MSTG pipes
+- `117b41bcd` 2026-12-10 21:49 [GEN] w273-s1e: canonical closure dedup and colon -i/-I gate parity for multi-unit --make
+- `f6f72b452` 2026-12-10 21:49 [CAS/IR] w273-s5c: wire -hidir/-odir/--show-iface/--abi-hash into ghcd
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: idle - reachable, queue idle
-- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: active - -B /private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
+- aarch64-darwin-4.lan: active - -B /private/tmp/jvm-ghc-d4-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 0, queued 0, done 0, failed 17, cancelled 3.
+Running 1, queued 0, done 0, failed 20, cancelled 0.
+- job-1795: [P1] pixel-graal-jar-normal-shard-1-2-2ef75d98a on aarch64-darwin-3.lan: running
 
