@@ -334,6 +334,13 @@ public final class DriverPipeline {
       return failed(request, diagnostics, e.getMessage());
     }
     diagnostics.note("build-jvm-heap", buildHeap);
+    // w274: the binding resolved above is authoritative for every
+    // in-process stage of this compile; the argv builders consume it
+    // in preference to re-reading ambient properties/env, so a direct
+    // entry (ghcd/resident lanes calling run() without
+    // SourceDriver.compile publishing) cannot diverge. Cleared in the
+    // finally below. See Note [Extra closure consumption].
+    activeClosure = extraClosure.orElse(null);
 
     Path workStage = null;
     Path publishStage = null;
@@ -689,6 +696,7 @@ public final class DriverPipeline {
         Publish.deleteTree(pruneStage);
         noteRemains(diagnostics, "prune stage", pruneStage);
       }
+      activeClosure = null;
       diagnostics.emit(request.timings(), System.err);
     }
   }
@@ -1184,6 +1192,14 @@ public final class DriverPipeline {
    * aliased boot spelling (symlink, {@code ./}, {@code ..}) emits
    * exactly one {@code --ref-doc} / {@code --program}; first spelling
    * wins and unset-closure argv stays byte-identical.
+   *
+   * <p>w274-s2b authority: {@link #run} publishes its fail-closed
+   * resolution into {@link #activeClosure} for the compile in flight
+   * (cleared in its finally), and the builders above honour that
+   * binding before ambient re-resolution. Direct-entry lanes (ghcd /
+   * resident workers calling ``run`` without the facade publishing
+   * properties) therefore feed every stage the one validated pair;
+   * builder-only callers keep the ambient resolution unchanged.
    */
 
   /**
@@ -1204,14 +1220,33 @@ public final class DriverPipeline {
     }
   }
 
+  /**
+   * The closure binding {@link #run} resolved fail-closed for the
+   * compile in flight (null outside a run, or when unconfigured).
+   * The argv builders honour it before ambient resolution (w274):
+   * direct-entry lanes that call {@code run} without
+   * {@code SourceDriver.compile} publishing the properties still feed
+   * every stage the one validated pair. Package-private for the
+   * triad harness; single-flight like the resident lanes.
+   */
+  static volatile SourceDriver.ExtraClosure activeClosure;
+
   /** Extra-closure reference documents for argv (empty when unconfigured). */
   private static List<Path> extraClosureRefDocs() {
+    SourceDriver.ExtraClosure active = activeClosure;
+    if (active != null) {
+      return active.docs();
+    }
     return SourceDriver.resolveExtraClosure()
         .map(SourceDriver.ExtraClosure::docs).orElse(List.of());
   }
 
   /** Extra-closure program jars for argv (empty when unconfigured). */
   private static List<Path> extraClosurePrograms() {
+    SourceDriver.ExtraClosure active = activeClosure;
+    if (active != null) {
+      return List.of(active.jar());
+    }
     return SourceDriver.resolveExtraClosure()
         .map(closure -> List.<Path>of(closure.jar())).orElse(List.of());
   }

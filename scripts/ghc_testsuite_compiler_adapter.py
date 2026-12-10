@@ -4073,17 +4073,21 @@ def _ghcd_client_requested(clean: dict[str, str]) -> bool:
 # the adapter only probes liveness. Native-cross routes (stock GHC, no
 # daemon client) never probe.
 def maybe_route_via_daemon(clean: dict[str, str], prefix: list[str],
-                           target: InstalledTarget | NativeTarget) -> dict[str, str]:
+                           target: InstalledTarget | NativeTarget,
+                           argv: list[str] | None = None) -> dict[str, str]:
     """Validate daemon env and fall back to cold compile when unavailable.
 
     Returns the env to exec the compiler with: ``clean`` unchanged
     when the daemon is disabled, unrequested, or answers the bounded
     readiness probe; a daemon-stripped copy (see
     ``ghc_daemon_lifecycle.strip_daemon_env``) recorded via the opt-in
-    diag log / verbose gate (never stderr by default) when the daemon
-    is enabled but unreachable. Invalid pinned sockets raise
-    :class:`AdapterError`. Only jar routes probe; native routes pass
-    through untouched.
+    diag log / verbose gate (never on the compiler stream by default)
+    when the daemon is enabled but unreachable, or when ``argv``
+    carries a closure-backed ``-package`` unit (w274: such compiles
+    never take the daemon either -- see the strip below). Invalid
+    pinned sockets raise :class:`AdapterError` before any strip. Only
+    jar routes probe; native routes pass through untouched. ``argv``
+    is optional for legacy callers: None keeps the pre-w274 routing.
     """
     if not isinstance(target, InstalledTarget):
         return clean
@@ -4112,6 +4116,40 @@ def maybe_route_via_daemon(clean: dict[str, str], prefix: list[str],
             problem = _daemon.validate_socket_path(pinned)
             if problem is not None:
                 raise AdapterError('resident daemon misconfigured: %s' % (problem,))
+    # Note [W274 closure-backed packages never take the daemon]
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # Job-1792: GMapAssoc/GMapTop/tcrun021 still refused ``... from
+    # unit containers-0.8, which is not in the program`` after w273
+    # taught DriverPipeline to consume the extra closure. The w271
+    # cold fallback only bypassed the resident worker; this helper ran
+    # first and, on a healthy probe, left the daemon keys in ``clean``,
+    # so the "cold" exec self-routed to ghcd. A long-lived daemon JVM
+    # resolves the closure from its SPAWN env/properties -- per-request
+    # closure env exists only for the resident worker (w272) -- so a
+    # daemon spawned without (or with stale) ``GHC_JVM_EXTRA_CLOSURE_*``
+    # bindings compiles with no closure documents and Admission refuses
+    # exactly as quoted (the bootlib snapshot carries no containers).
+    # Closure-backed compiles therefore strip the daemon keys here too
+    # and take the genuinely cold native CLI, which honours this
+    # compile's closure env. An unparseable package word strips rather
+    # than raising: validated argv never reaches here, and the cold
+    # path refuses loudly downstream either way.
+    if argv is not None:
+        try:
+            backed = _closure_backed_package_units(list(argv))
+        except AdapterError:
+            backed = frozenset({'<unparseable -package>'})
+        if backed:
+            _emit_daemon_fallback_diag(
+                clean,
+                'ghc-testsuite compiler adapter: closure-backed -package '
+                '%s compile takes the cold path (daemon resolves the '
+                'closure from its spawn env, never this compile env)'
+                % (','.join(sorted(backed)),))
+            fallback = _daemon.strip_daemon_env(clean)
+            for key in GHCD_EXTRA_STRIP_VARS:
+                fallback.pop(key, None)
+            return fallback
     if _daemon.probe_daemon(prefix, clean):
         return clean
     # Quiet cold fallback: upstream runtests.py captures this process's
@@ -4725,7 +4763,7 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         # no compile argv changes here -- only the daemon env is
         # validated and, when the daemon is unavailable, stripped for
         # a deterministic cold fallback.
-        clean = maybe_route_via_daemon(clean, prefix, target)
+        clean = maybe_route_via_daemon(clean, prefix, target, forwarded)
         # Resident worker route (see Note [Adapter resident worker
         # route]): when the operator opts in, the forwarded compile
         # argv is served through the warm worker pool instead of the
