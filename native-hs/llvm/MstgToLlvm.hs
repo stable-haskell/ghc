@@ -81,9 +81,32 @@ module MstgToLlvm
   , lowerWideNot
   , lowerMustTailSeq
   , auditFloatWideTail
+  , CStringPrimop (..)
+  , cstringPrimopByName
+  , cstringIsUtf8
+  , AddrPrimop (..)
+  , addrPrimopByName
+  , validateCStringBytes
+  , cstringGlobalType
+  , lowerCStringGlobal
+  , lowerCStringPtr
+  , PapShape (..)
+  , papShape
+  , remainingArity
+  , lowerPapCall
+  , MutVarPrimop (..)
+  , mutVarPrimopByName
+  , mutVarPrimopArity
+  , validateCellType
+  , lowerMutVarRead
+  , lowerMutVarWrite
+  , auditCStringPapIORef
   ) where
 
 import LlvmBitcodeAst
+
+import qualified Data.ByteString as BS
+import Data.List (isSuffixOf)
 
 -- Note [Tier-3 FFI Parity]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1067,3 +1090,299 @@ auditFloatWideTail m = goFuncs (modFuncs m)
                   Just "MstgToLlvm: musttail ret type disagrees with call"
             _ -> Just "MstgToLlvm: musttail call not followed by carrying ret"
       _ -> Just "MstgToLlvm: musttail call with a non-function type"
+
+-- Note [W269 CString/Addr, PAP and IORef Parity]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The bitcode lowering already materializes string literals as
+-- internal constant @[N+1 x i8]@ globals ('internString'), unpacks
+-- them through the @GHC.Internal.CString@ family, applies heap
+-- closure objects through per-code @<code>.apply@ trampolines
+-- ('emitApplyTramp'), and sequences @MutVar#@ cells (the primop lane
+-- under @IORef@) as plain loads\/stores with the @State#@ token
+-- erased. This section pins the fail-closed policy layer for those
+-- three lanes in one auditable home (mirroring Note [W268
+-- Float\/Wide\/Tail Parity]): total primop classification tables,
+-- the small emitters the lowering mirrors (CString global and
+-- first-byte pointer, indirect PAP\/closure call, MutVar load\/store),
+-- and 'auditCStringPapIORef' -- run by
+-- 'LlvmBitcodeWriter.encodeModule' before any bytes are emitted --
+-- which refuses a CString global with an interior NUL byte, a
+-- length\/type disagreement or a mutable binding, a @.apply@
+-- trampoline whose return type drifts from its base code function,
+-- a call to a trampoline whose prototype drifts from the trampoline
+-- declaration, and a load\/store of a non-value type (the corrupt
+-- shapes a hand-built or bit-rotted module would otherwise encode
+-- cleanly and only the external verifier could refuse).
+
+-- | One @CString@ unpacking primop shape.
+data CStringPrimop
+  = CsUnpack
+  | CsUnpackUtf8
+  | CsUnpackAppend
+  | CsUnpackAppendUtf8
+  deriving (Eq, Ord, Enum, Bounded, Show)
+
+-- | Classify a @CString@ primop spelling; 'Nothing' for any other.
+cstringPrimopByName :: String -> Maybe CStringPrimop
+cstringPrimopByName "unpackCString#" = Just CsUnpack
+cstringPrimopByName "unpackCStringUtf8#" = Just CsUnpackUtf8
+cstringPrimopByName "unpackAppendCString#" = Just CsUnpackAppend
+cstringPrimopByName "unpackAppendCStringUtf8#" = Just CsUnpackAppendUtf8
+cstringPrimopByName _ = Nothing
+
+-- | Whether the primop decodes UTF-8 (versus Latin-1 bytes).
+cstringIsUtf8 :: CStringPrimop -> Bool
+cstringIsUtf8 CsUnpackUtf8 = True
+cstringIsUtf8 CsUnpackAppendUtf8 = True
+cstringIsUtf8 _ = False
+
+-- | One raw @Addr#@ primop shape this lane lowers.
+data AddrPrimop
+  = AddrIndexWord8
+  | AddrReadWord8
+  | AddrWriteWord8
+  | AddrPlus
+  | AddrMinus
+  | AddrEq
+  | AddrNe
+  deriving (Eq, Ord, Enum, Bounded, Show)
+
+addrTable :: [(String, AddrPrimop)]
+addrTable =
+  [ ("indexWord8OffAddr#", AddrIndexWord8)
+  , ("readWord8OffAddr#", AddrReadWord8)
+  , ("writeWord8OffAddr#", AddrWriteWord8)
+  , ("plusAddr#", AddrPlus)
+  , ("minusAddr#", AddrMinus)
+  , ("eqAddr#", AddrEq)
+  , ("neAddr#", AddrNe)
+  ]
+
+-- | Classify an @Addr#@ primop spelling; 'Nothing' for any other.
+addrPrimopByName :: String -> Maybe AddrPrimop
+addrPrimopByName = (`lookup` addrTable)
+
+-- | Validate raw CString bytes: every byte in @[0,255]@ and no
+-- interior NUL (the terminating NUL is the @+1@ in the global type,
+-- never part of the payload).
+validateCStringBytes :: [Int] -> Either String ()
+validateCStringBytes bs
+  | any (\b -> b < 0 || b > 255) bs =
+      Left "MstgToLlvm: CString byte out of range"
+  | any (== 0) bs =
+      Left "MstgToLlvm: CString literal with interior NUL byte"
+  | otherwise = Right ()
+
+-- | The value type of a CString global holding @n@ payload bytes.
+cstringGlobalType :: Int -> LlvmType
+cstringGlobalType n = TyArray (fromIntegral (n + 1)) (TyInt 8)
+
+-- | Lower one CString literal to its internal constant global,
+-- failing closed on an empty name, an interior NUL, or an
+-- out-of-range byte.
+lowerCStringGlobal :: String -> [Int] -> Either String LlvmGlobal
+lowerCStringGlobal name bs
+  | null name = Left "MstgToLlvm: CString global with an empty name"
+  | otherwise = case validateCStringBytes bs of
+      Left e -> Left e
+      Right () -> Right LlvmGlobal
+        { globName = name
+        , globLinkage = LInternal
+        , globVisibility = VDefault
+        , globIsConst = True
+        , globType = cstringGlobalType (length bs)
+        , globInit = Just (ConstCString (BS.pack (map fromIntegral bs)))
+        , globSection = Nothing
+        , globAlign = Nothing
+        , globUnnamedAddr = UANone
+        , globAttrs = []
+        }
+
+-- | Lower a pointer to a CString global's first byte: an inbounds
+-- @getelementptr@ with indices @(0, 0)@ over the array type.
+lowerCStringPtr :: String -> Int -> LlvmInst
+lowerCStringPtr name len =
+  IGetElementPtr True (cstringGlobalType len) (ValGlobal name)
+    [ValConst (ConstInt (TyInt 32) 0), ValConst (ConstInt (TyInt 32) 0)]
+
+-- | Whether an application supplies a function's full arity or a
+-- proper partial application (a PAP closure).
+data PapShape = PapFull | PapPartial
+  deriving (Eq, Ord, Enum, Bounded, Show)
+
+-- | Classify an application of @supplied@ arguments to a function of
+-- @total@ arity. Fails closed on a non-function arity, a negative
+-- supply, or over-application (more actuals than formals): a PAP is
+-- exactly @0 < supplied < total@ at this layer, and the remaining
+-- arity is 'remainingArity'.
+papShape :: Int -> Int -> Either String PapShape
+papShape total supplied
+  | total < 1 =
+      Left ("MstgToLlvm: PAP of a non-function arity: " ++ show total)
+  | supplied < 0 =
+      Left ("MstgToLlvm: PAP with a negative supplied count: " ++ show supplied)
+  | supplied > total =
+      Left ("MstgToLlvm: over-applied PAP: " ++ show supplied
+        ++ " actuals for arity " ++ show total)
+  | supplied == total = Right PapFull
+  | otherwise = Right PapPartial
+
+-- | Arguments still owed after a partial application of @supplied@
+-- arguments to a function of @total@ arity; 'Right' 0 exactly for a
+-- full application. Same fail-closed refusals as 'papShape'.
+remainingArity :: Int -> Int -> Either String Int
+remainingArity total supplied = case papShape total supplied of
+  Left e -> Left e
+  Right PapFull -> Right 0
+  Right PapPartial -> Right (total - supplied)
+
+-- | Lower one indirect closure\/PAP call through a callee value
+-- (a loaded code pointer or trampoline): a plain @fastcc@ call --
+-- never @musttail@, since the callee prototype crosses a heap
+-- dispatch -- failing closed on a non-function type, a variadic
+-- prototype, or an arity disagreement with the pinned prototype.
+lowerPapCall :: LlvmType -> LlvmValue -> [LlvmValue] -> Either String LlvmInst
+lowerPapCall ft callee args = case ft of
+  TyFun _ params vararg
+    | vararg ->
+        Left "MstgToLlvm: PAP call to a variadic function type"
+    | length args /= length params ->
+        Left ("MstgToLlvm: PAP call arity disagrees: prototype needs "
+          ++ show (length params) ++ " args, got " ++ show (length args))
+    | otherwise -> Right (ICall TailNone CCFast ft callee args [])
+  _ -> Left "MstgToLlvm: PAP call with a non-function type"
+
+-- | One @MutVar#@ primop shape (the lane under @IORef@).
+data MutVarPrimop
+  = MvNew
+  | MvRead
+  | MvWrite
+  | MvSwap
+  deriving (Eq, Ord, Enum, Bounded, Show)
+
+mvTable :: [(String, MutVarPrimop)]
+mvTable =
+  [ ("newMutVar#", MvNew)
+  , ("readMutVar#", MvRead)
+  , ("writeMutVar#", MvWrite)
+  , ("atomicSwapMutVar#", MvSwap)
+  ]
+
+-- | Classify a @MutVar#@ primop spelling; 'Nothing' for any other.
+mutVarPrimopByName :: String -> Maybe MutVarPrimop
+mutVarPrimopByName = (`lookup` mvTable)
+
+-- | Primop argument count including the trailing @State#@ token.
+mutVarPrimopArity :: MutVarPrimop -> Int
+mutVarPrimopArity MvNew = 2
+mutVarPrimopArity MvRead = 2
+mutVarPrimopArity MvWrite = 3
+mutVarPrimopArity MvSwap = 3
+
+-- | A cell payload type must be a value type: @label@, @metadata@
+-- and function types cannot live in a @MutVar#@ cell.
+validateCellType :: LlvmType -> Either String ()
+validateCellType ty
+  | validAbiType ty = Right ()
+  | otherwise =
+      Left ("MstgToLlvm: MutVar cell of non-value type: " ++ show ty)
+
+-- | Lower @readMutVar#@ as a plain load of the pinned payload type
+-- (the erased @State#@ token is sequencing only, never a value).
+lowerMutVarRead :: LlvmType -> LlvmValue -> Either String LlvmInst
+lowerMutVarRead ty cell = case validateCellType ty of
+  Left e -> Left e
+  Right () -> Right (ILoad ty cell Nothing False)
+
+-- | Lower @writeMutVar#@ as a plain store of the pinned payload
+-- type through the cell pointer.
+lowerMutVarWrite :: LlvmType -> LlvmValue -> LlvmValue -> Either String LlvmInst
+lowerMutVarWrite ty cell val = case validateCellType ty of
+  Left e -> Left e
+  Right () -> Right (IStore val cell Nothing False)
+
+-- | Fail-closed audit over a whole module (See Note [W269
+-- CString\/Addr, PAP and IORef Parity]): CString globals carry no
+-- interior NUL, agree in length and type, and are constant;
+-- @<code>.apply@ trampolines agree in return type with their base
+-- code function when present, and calls to a trampoline agree with
+-- the trampoline declaration exactly; no load or store moves a
+-- non-value type. 'Nothing' when clean.
+auditCStringPapIORef :: LlvmModule -> Maybe String
+auditCStringPapIORef m =
+  firstJustMay [ auditCStringGlobal g | g <- modGlobals m ]
+  `orElse` firstJustMay [ auditTramp f | f <- modFuncs m ]
+  `orElse` firstJustMay
+    [ auditInst f inst
+    | f <- modFuncs m
+    , blk <- maybe [] id (funBody f)
+    , inst <- blockInsts blk
+    ]
+  where
+    orElse (Just e) _ = Just e
+    orElse Nothing other = other
+    firstJustMay [] = Nothing
+    firstJustMay (Just e : _) = Just e
+    firstJustMay (Nothing : rest) = firstJustMay rest
+    auditCStringGlobal g = case globInit g of
+      Just (ConstCString bs)
+        | BS.any (== 0) bs ->
+            Just ("MstgToLlvm: CString global " ++ globName g
+              ++ " has an interior NUL byte")
+        | globType g /= cstringGlobalType (BS.length bs) ->
+            Just ("MstgToLlvm: CString global " ++ globName g
+              ++ " type disagrees with its byte length: " ++ show (globType g))
+        | not (globIsConst g) ->
+            Just ("MstgToLlvm: CString global " ++ globName g
+              ++ " is not constant")
+        | otherwise -> Nothing
+      _ -> Nothing
+    applySuffix = ".apply"
+    baseName name
+      | applySuffix `isSuffixOf` name =
+          Just (take (length name - length applySuffix) name)
+      | otherwise = Nothing
+    lookupFunc name =
+      case [ f | f <- modFuncs m, funName f == name ] of
+        (f : _) -> Just f
+        [] -> Nothing
+    auditTramp f = case baseName (funName f) of
+      Nothing -> Nothing
+      Just base -> case lookupFunc base of
+        Nothing -> Nothing
+        Just bf
+          | funRetType f /= funRetType bf ->
+              Just ("MstgToLlvm: apply trampoline " ++ funName f
+                ++ " return type disagrees with base function " ++ base)
+          | otherwise -> Nothing
+    auditInst f inst = case inst of
+      ICall _ _ ft (ValGlobal callee) args _
+        | Just _ <- baseName callee -> auditTrampCall f callee ft args
+        | otherwise -> Nothing
+      ICall _ _ _ _ _ _ -> Nothing
+      ILoad ty _ _ _ ->
+        if validAbiType ty
+          then Nothing
+          else Just ("MstgToLlvm: load of non-value type: " ++ show ty)
+      IStore val _ _ _ ->
+        if storedValueOk val
+          then Nothing
+          else Just ("MstgToLlvm: store of non-value type: " ++ show val)
+      _ -> Nothing
+    auditTrampCall f callee ft args = case lookupFunc callee of
+      Nothing -> Nothing
+      Just tf -> case ft of
+        TyFun ret params vararg
+          | vararg || ret /= funRetType tf
+            || params /= map fst (funParams tf)
+            || length args /= length params ->
+              Just ("MstgToLlvm: call to apply trampoline " ++ callee
+                ++ " in " ++ funName f ++ " disagrees with its declaration")
+          | otherwise -> Nothing
+        _ -> Just ("MstgToLlvm: call to apply trampoline " ++ callee
+          ++ " in " ++ funName f ++ " has a non-function type")
+    storedValueOk val = case val of
+      ValConstTy ty _ -> validAbiType ty
+      ValConst (ConstInt ty _) -> validAbiType ty
+      ValConst (ConstBitCast ty _) -> validAbiType ty
+      _ -> True

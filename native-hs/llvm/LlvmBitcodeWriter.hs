@@ -28,7 +28,7 @@ module LlvmBitcodeWriter
 
 import Bitstream
 import LlvmBitcodeAst
-import MstgToLlvm (auditFloatWideTail, auditShiftAndIntWidths)
+import MstgToLlvm (auditCStringPapIORef, auditFloatWideTail, auditShiftAndIntWidths)
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
@@ -2509,8 +2509,9 @@ checkCallArity m = goFuncs (modFuncs m)
 -- pointer address spaces are negative, or whose constant shift
 -- amounts fall outside @[0, width)@ (See Note [W267-07 ByteArray
 -- and Shift Validation] in 'MstgToLlvm'), and -- since W268 -- a
--- module whose float/wide/tail lanes disagree (auditFloatWideTail).
--- LLVM verifies an
+-- module whose float/wide/tail lanes disagree (auditFloatWideTail),
+-- or whose CString/PAP/IORef lanes disagree (auditCStringPapIORef,
+-- since W269). LLVM verifies an
 -- overshift as poison, so this audit is the only fail-closed gate
 -- between a corrupt in-memory module and silently-poisoned bitcode.
 checkModuleAudit :: LlvmModule -> ()
@@ -2518,7 +2519,9 @@ checkModuleAudit m = case auditShiftAndIntWidths m of
   Just e -> werr e
   Nothing -> case auditFloatWideTail m of
     Just e -> werr e
-    Nothing -> ()
+    Nothing -> case auditCStringPapIORef m of
+      Just e -> werr e
+      Nothing -> ()
 
 -- | Encode a module to LLVM bitcode bytes. Deterministic: the same
 -- 'LlvmModule' always yields byte-identical output.
