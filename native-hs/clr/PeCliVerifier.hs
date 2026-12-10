@@ -64,12 +64,12 @@ module PeCliVerifier
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
-import Data.Char (chr)
+import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR, xor)
+import Data.Char (chr, ord)
 import Data.List (isPrefixOf, sort)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
-import Data.Word (Word8, Word16, Word32)
+import Data.Word (Word8, Word16, Word32, Word64)
 import Numeric (showHex)
 
 -- ---------------------------------------------------------------------------
@@ -365,6 +365,13 @@ parsePeHeaders bs = do
       ++ " (expected 50 45 00 00)")
     else Right ()
   let coff = pe + 4
+  -- See Note [Deterministic PE]: COFF TimeDateStamp must be the fixed
+  -- zero constant, never a host wall-clock stamp.
+  timeDateStamp <- getU32le bs (coff + 4)
+  if timeDateStamp /= 0
+    then Left ("deterministic PE invariant violated: COFF TimeDateStamp is "
+      ++ show timeDateStamp ++ " (must be 0)")
+    else Right ()
   machine <- getU16le bs coff
   -- ECMA-335 PE flavors: x64 PE32+ (@0x8664@/@0x20b@) or AnyCPU
   -- PE32 (@0x014c@/@0x10b@); cross combinations are rejected.
@@ -2513,6 +2520,49 @@ parseBody bs secs env (saCount, saMap) rva = do
 -- Top-level entry points
 -- ---------------------------------------------------------------------------
 
+-- Note [Deterministic PE]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every image this toolchain emits is byte-deterministic: the COFF
+-- @TimeDateStamp@ in 'parsePeHeaders' is the fixed constant @0@ and
+-- the @#GUID@ heap's first 16 bytes are 'deterministicGuid' of the
+-- @Assembly@ row name (two FNV-1a 64-bit hashes, little-endian).
+-- 'verifyDll' re-derives both here (independently of the writer, See
+-- Note [Deterministic PE] helpers below) and refuses any image whose
+-- timestamp or @#GUID deterministic@ bytes were patched or stamped
+-- from a host clock, so a non-deterministic PE cannot pass as the
+-- verified output of a deterministic resume (corrupt @.bmstg@ door).
+-- | UTF-8 encode a heap string for the deterministic GUID derivation.
+encodeUtf8Det :: String -> [Word8]
+encodeUtf8Det = concatMap encChar
+  where
+    encChar :: Char -> [Word8]
+    encChar c
+      | n < 0x80 = [fromIntegral n]
+      | n < 0x800 = [0xC0 .|. fromIntegral (n `shiftR` 6), cont n]
+      | n < 0x10000 = [0xE0 .|. fromIntegral (n `shiftR` 12), cont (n `shiftR` 6), cont n]
+      | otherwise = [0xF0 .|. fromIntegral (n `shiftR` 18), cont (n `shiftR` 12), cont (n `shiftR` 6), cont n]
+      where
+        n = ord c
+        cont :: Int -> Word8
+        cont v = 0x80 .|. fromIntegral (v .&. 0x3F)
+-- | FNV-1a 64-bit hash (the writer's content-hash shape, re-derived
+-- here so the verifier stays code-independent from 'CilDllWriter').
+fnv1a64Det :: [Word8] -> Word64
+fnv1a64Det = go 14695981039346656037
+  where
+    go :: Word64 -> [Word8] -> Word64
+    go acc [] = acc
+    go acc (b : bs) = let acc' = (acc `xor` fromIntegral b) * 1099511628211 in acc' `seq` go acc' bs
+-- | The deterministic 16-byte @#GUID@ for an assembly name: two
+-- FNV-1a hashes (plain and @0xFE@-prefixed name bytes), little-endian.
+deterministicGuid :: String -> ByteString
+deterministicGuid name = BS.pack (u64le h1 ++ u64le h2)
+  where
+    bs = encodeUtf8Det name
+    h1 = fnv1a64Det bs
+    h2 = fnv1a64Det (0xFE : bs)
+    u64le :: Word64 -> [Word8]
+    u64le v = [fromIntegral ((v `shiftR` s) .&. 0xFF) | s <- [0, 8, 16, 24, 32, 40, 48, 56]]
 -- | Full structural parse. Never crashes: every malformed input is @Left@
 -- with a precise offset/table/row reason.
 verifyDll :: ByteString -> Either String DllSummary
@@ -2546,6 +2596,16 @@ verifyDll bs = do
     else Right ()
   walkLengthHeap "#Blob" heapB
   env <- parseTables heapT heapS heapU (BS.length heapG) heapB
+  -- See Note [Deterministic PE]: first #GUID entry must equal the
+  -- deterministicGuid of the Assembly row name.
+  asmName <- case teAssemblyNames env of
+    (nameI : _) -> resolveString env nameI
+    [] -> Left "#GUID deterministic check needs an Assembly row"
+  if BS.length heapG < 16
+    then Left ("#GUID deterministic heap size " ++ show (BS.length heapG) ++ " (need >= 16)")
+    else if BS.take 16 heapG /= deterministicGuid asmName
+      then Left "#GUID deterministic bytes do not match assembly name content hash"
+      else Right ()
   let bodyRvas = [rva | (_, rva, _, _) <- teMethodDefs env, rva /= 0]
       saPair = (length (teStandAloneSigs env), Map.fromList (teStandAloneSigs env))
   bodies <- mapM (parseBody bs secs env saPair) bodyRvas

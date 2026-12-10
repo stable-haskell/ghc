@@ -48,6 +48,8 @@ module CilDllWriter
   , writeDllWithEh
   , writeDllAnyCpuWithEh
   , writeDllWithPolicyEh
+  , peTimeDateStamp
+  , contentGuid
   ) where
 
 import CilAst
