@@ -3131,6 +3131,85 @@ discardVals :: [(VType, [Op])] -> [Op]
 discardVals split =
   concatMap (\(vtype, ops) -> ops ++ [if slotWords vtype == 2 then OPop2 else OPop]) split
 
+-- | Typed @ByteArray@ element load (w273-s9c): @width@ little-endian
+-- bytes at @index * scale@ (typed primops scale by element size,
+-- @Word8ArrayAs*@ primops use byte offsets, scale @1@). Widths up to
+-- four assemble into the @Int@ lane (signed results sign-extend);
+-- width eight assembles into the @Long@ lane; a width-four unsigned
+-- @Long@ result zero-extends. The machine-word @AsInt@ spelling
+-- truncates to the four low bytes, matching the JVM @Int#@ lane.
+byteTypedLoad :: Int -> Int -> Bool -> VType -> [(VType, [Op])] -> CState
+              -> Either String (VType, [Op], CState)
+byteTypedLoad width scale signed out split st = case split of
+  (haveArr, oArr) : (haveIdx, oIdx) : rest ->
+    let (arrT, st1) = freshTemp VRef st
+        (idxT, st2) = freshTemp VInt st1
+        scaleOps = if scale == 1 then [] else [OConstInt scale, OIMul]
+        eval = oArr ++ coerceOps haveArr VRef
+          ++ [ OCheckCast "bridge/rt/ByteArr"
+             , OGetField "bridge/rt/ByteArr" "bytes" "[B", OStoreRef arrT ]
+          ++ oIdx ++ coerceOps haveIdx VInt ++ scaleOps ++ [OStoreInt idxT]
+        byteAt i = [OLoadRef arrT, OLoadInt idxT]
+          ++ (if i == 0 then [] else [OConstInt i, OIAdd])
+          ++ [OBALoad, OConstInt 255, OIAnd]
+        assembleInt n = foldl stepInt (byteAt 0) [1 .. n - 1]
+          where stepInt acc i = acc ++ byteAt i ++ [OConstInt (8 * i), OIShl, OIOr]
+        assembleLong = foldl stepLong (byteAt 0 ++ [OIntToLong]) [1 .. 7]
+          where stepLong acc i = acc ++ byteAt i
+                  ++ [OIntToLong, OConstInt (8 * i), OLongShl, OLongOr]
+        signExtend = if signed && width < 4
+          then [OConstInt (32 - 8 * width), OIShl
+              , OConstInt (32 - 8 * width), OIShr]
+          else []
+        body = case out of
+          VLong | width == 8 -> (VLong, assembleLong)
+                | width == 4 ->
+                    (VLong, assembleInt 4
+                      ++ [OIntToLong, OLdcLong 4294967295, OLongAnd])
+                | otherwise -> (VLong, assembleInt width ++ [OIntToLong])
+          _ -> (VInt, assembleInt (min width 4) ++ signExtend)
+    in Right (fst body, eval ++ snd body ++ discardVals rest, st2)
+  _ -> Right (out, discardVals split ++ zeroOps out, st)
+
+-- | Typed @ByteArray@ element store (w273-s9c): the value coerces to
+-- the bit-carrier lane (@bitsTy@) and spills little-endian over
+-- @width@ bytes at @index * scale@. Trailing state arguments
+-- evaluate and discard; a null token rides the void result.
+byteTypedStore :: Int -> Int -> VType -> [(VType, [Op])] -> CState
+               -> Either String (VType, [Op], CState)
+byteTypedStore width scale bitsTy split st = case split of
+  (haveArr, oArr) : (haveIdx, oIdx) : (haveVal, oVal) : rest ->
+    let wide = width == 8
+        valTy = if wide then VLong else VInt
+        (arrT, st1) = freshTemp VRef st
+        (idxT, st2) = freshTemp VInt st1
+        (valT, st3) = freshTemp valTy st2
+        toBits = case bitsTy of
+          VDouble -> [OInvokeStatic "java/lang/Double" "doubleToRawLongBits" "(D)J"]
+          VFloat -> [OInvokeStatic "java/lang/Float" "floatToRawIntBits" "(F)I"]
+          VLong -> if wide then [] else [OLongToInt]
+          _ -> if wide then [OIntToLong] else []
+        eval = oArr ++ coerceOps haveArr VRef
+          ++ [ OCheckCast "bridge/rt/ByteArr"
+             , OGetField "bridge/rt/ByteArr" "bytes" "[B", OStoreRef arrT ]
+          ++ oIdx ++ coerceOps haveIdx VInt
+          ++ (if scale == 1 then [] else [OConstInt scale, OIMul])
+          ++ [OStoreInt idxT]
+          ++ oVal ++ coerceOps haveVal bitsTy ++ toBits
+          ++ [storeTyped valT valTy]
+        storeByte i = [OLoadRef arrT, OLoadInt idxT]
+          ++ (if i == 0 then [] else [OConstInt i, OIAdd])
+          ++ [loadTyped valT valTy]
+          ++ ( if wide then
+                 (if i == 0 then [OLongToInt]
+                  else [OConstInt (8 * i), OLongShr, OLongToInt])
+               else if i == 0 then []
+               else [OConstInt (8 * i), OIShr] )
+          ++ [OConstInt 255, OIAnd, OBAStore]
+    in Right (VRef, eval ++ concatMap storeByte [0 .. width - 1]
+      ++ discardVals rest ++ [ONull], st3)
+  _ -> Right (VRef, discardVals split ++ [ONull], st)
+
 -- | Compile a primitive operation application. Lane dispatch is by
 -- result representation spelling; every lane coerces its operands,
 -- unknown names lower to verified stubs, and empty or multi-valued
@@ -3423,6 +3502,16 @@ cIntPrimOp name args st = do
       | name == "getSizeofMutableByteArray#" -> byteArrLength
       | name `elem` ["readArray#", "readSmallArray#", "indexArray#", "indexSmallArray#"
                     , "readIntArray#", "indexIntArray#"] -> arrRead
+      -- Typed @ByteArray@ loads (w273-s9c): element-scaled offsets,
+      -- little-endian assembly; @AsInt@ truncates to the JVM lane.
+      | name `elem` ["readInt8Array#", "indexInt8Array#"] ->
+          byteTypedLoad 1 1 True VInt split st1
+      | name `elem` ["readInt16Array#", "indexInt16Array#"] ->
+          byteTypedLoad 2 2 True VInt split st1
+      | name `elem` ["readInt32Array#", "indexInt32Array#"] ->
+          byteTypedLoad 4 4 True VInt split st1
+      | name `elem` ["readWord8ArrayAsInt#", "indexWord8ArrayAsInt#"] ->
+          byteTypedLoad 4 1 True VInt split st1
       | name `elem` ["readWord8Array#", "indexWord8Array#", "indexWord8ArrayAsChar#"
                     , "readWord8ArrayAsChar#"] -> byteRead
       | name == "indexCharOffAddr#" -> charAtOff
@@ -3579,6 +3668,11 @@ cWordPrimOp name args st = do
       convToLong = case split of
         [(have, o)] -> Right (VLong, o ++ coerceOps have VInt ++ [OIntToLong], st1)
         _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
+      -- Typed @ByteArray@ 64-bit loads (w273-s9c): element-scaled
+      -- typed spellings and byte-offset @As*@ spellings share the
+      -- eight-byte little-endian assembly.
+      w64Load = byteTypedLoad 8 8 False VLong split st1
+      as64Load = byteTypedLoad 8 1 False VLong split st1
       -- Value conversions @float2Word#@\/@double2Word#@ (w268-06):
       -- through @f2i@\/@d2i@ then widen, matching the @Int#@
       -- conversions. The float spelling now arrives on the float
@@ -3670,11 +3764,19 @@ cWordPrimOp name args st = do
       | name `elem` ["float2Word#", "double2Word#"] -> floatWordConv
       | name == "castFloatToWord32#" -> floatBitsToWord
       | name == "castDoubleToWord64#" -> doubleBitsToWord
-      | name `elem` ["readWordArray#", "indexWordArray#", "readWord64Array#"] -> arrReadLong
+      | name `elem` ["readInt64Array#", "indexInt64Array#", "readWord64Array#"
+                    , "indexWord64Array#"] -> w64Load
+      | name `elem` ["readWord8ArrayAsInt64#", "indexWord8ArrayAsInt64#"
+                    , "readWord8ArrayAsWord#", "indexWord8ArrayAsWord#"
+                    , "readWord8ArrayAsWord64#", "indexWord8ArrayAsWord64#"] -> as64Load
+      | name `elem` ["readWord32Array#", "indexWord32Array#"] ->
+          byteTypedLoad 4 4 False VLong split st1
+      | name `elem` ["readWord16Array#", "indexWord16Array#"] ->
+          byteTypedLoad 2 2 False VLong split st1
+      | name `elem` ["readWordArray#", "indexWordArray#"] -> arrReadLong
       | name `elem` ["readMutVar#", "readMVar#", "readTVar#", "readTVarIO#"] ->
           cellReadUnbox (cellClassW name) VLong split st1
       | name == "takeMVar#" -> mvarTakeUnbox VLong split st1
-      | name `elem` ["readWord8ArrayAsWord#", "indexWord8ArrayAsWord#"] -> byteReadLong
       -- GHC 9.14 types the plain byte loads as @Word8#@: zero-extend
       -- exactly like the @AsWord@ loads (the old @Int#@-typed spelling
       -- keeps routing to the integer-lane @byteRead@ by result rep).
@@ -3734,7 +3836,8 @@ cRefPrimOp name args reps st = do
           ++ coerceOps VRef want ++ discardVals rest, st1)
         _ -> Right (want, discardVals split ++ zeroOps want, st1)
   case name of
-    _ | Primop.isArrayOp name -> cArrayRef name split want st1
+    _ | name == "resizeMutableByteArray#" -> cByteArrayRef name split want st1
+      | Primop.isArrayOp name -> cArrayRef name split want st1
       | Primop.isByteArrayOp name -> cByteArrayRef name split want st1
       -- Cell reads (and the MVar take) bypass the family generics
       -- (which return the cell itself) and load the payload field
@@ -3790,6 +3893,9 @@ cMaskApply args want st = do
 cArrayRef :: String -> [(VType, [Op])] -> VType -> CState -> Either String (VType, [Op], CState)
 cArrayRef name split want st = case name of
   _ | name `elem` ["newArray#", "newSmallArray#"] -> newHsArr
+    | name `elem` ["cloneArray#", "cloneSmallArray#"] -> cloneHsArr
+    | name `elem` ["readArray#", "readSmallArray#", "indexArray#", "indexSmallArray#"] ->
+        arrElemLoad
     | otherwise -> case split of
         (have, o) : rest -> Right (want, o ++ coerceOps have want ++ discardVals rest, st)
         _ -> Right (want, discardVals split ++ zeroOps want, st)
@@ -3820,11 +3926,46 @@ cArrayRef name split want st = case name of
                , OLoadRef arrTmp ]
             ++ discardVals rest ++ coerceOps VRef want, st6)
       _ -> Right (want, discardVals split ++ zeroOps want, st)
+    -- @cloneArray#@: fresh @HsArr@ over a copied subrange.
+    cloneHsArr = case split of
+      (haveA, oA) : (haveO, oO) : (haveL, oL) : rest ->
+        let (srcT, st1) = freshTemp VRef st
+            (offT, st2) = freshTemp VInt st1
+            (lenT, st3) = freshTemp VInt st2
+            (newT, st4) = freshTemp VRef st3
+        in Right (want,
+          oA ++ coerceOps haveA VRef
+          ++ [ OCheckCast "bridge/rt/HsArr"
+             , OGetField "bridge/rt/HsArr" "arr" "[Ljava/lang/Object;"
+             , OStoreRef srcT ]
+          ++ oO ++ coerceOps haveO VInt ++ [OStoreInt offT]
+          ++ oL ++ coerceOps haveL VInt ++ [OStoreInt lenT]
+          ++ [ OLoadInt lenT, OANewArray "java/lang/Object", OStoreRef newT
+             , OLoadRef srcT, OLoadInt offT, OLoadRef newT, OConstInt 0
+             , OLoadInt lenT
+             , OInvokeStatic "java/lang/System" "arraycopy"
+                 "(Ljava/lang/Object;ILjava/lang/Object;II)V"
+             , ONew "bridge/rt/HsArr", ODup, OLoadRef newT
+             , OInvokeSpecial "bridge/rt/HsArr" "<init>" "([Ljava/lang/Object;)V" ]
+          ++ discardVals rest ++ coerceOps VRef want, st4)
+      _ -> Right (want, discardVals split ++ zeroOps want, st)
+    -- Generic element load: the boxed element itself (the consumer
+    -- destructures it), never the array carrier.
+    arrElemLoad = case split of
+      (haveA, oA) : (haveI, oI) : rest -> Right (want,
+        oA ++ coerceOps haveA VRef ++ oI ++ coerceOps haveI VInt
+        ++ [ OSwap
+           , OCheckCast "bridge/rt/HsArr"
+           , OGetField "bridge/rt/HsArr" "arr" "[Ljava/lang/Object;"
+           , OSwap, OAALoad ]
+        ++ coerceOps VRef want ++ discardVals rest, st)
+      _ -> Right (want, discardVals split ++ zeroOps want, st)
 
 -- | @ByteArray#@\/@MutableByteArray#@ primops over @ByteArr@.
 cByteArrayRef :: String -> [(VType, [Op])] -> VType -> CState -> Either String (VType, [Op], CState)
 cByteArrayRef name split want st = case name of
   _ | name `elem` ["newByteArray#", "newPinnedByteArray#", "newAlignedPinnedByteArray#"] -> newByteArr
+    | name == "resizeMutableByteArray#" -> resizeByteArr
     | otherwise -> case split of
         (have, o) : rest -> Right (want, o ++ coerceOps have want ++ discardVals rest, st)
         _ -> Right (want, discardVals split ++ zeroOps want, st)
@@ -3836,6 +3977,19 @@ cByteArrayRef name split want st = case name of
           ++ [ ONewArray 8
              , OInvokeSpecial "bridge/rt/ByteArr" "<init>" "([B)V" ]
           ++ discardVals rest ++ coerceOps VRef want, st)
+      _ -> Right (want, discardVals split ++ zeroOps want, st)
+    -- @resizeMutableByteArray#@: fresh carrier over a resized copy
+    -- (the source carrier keeps its own length).
+    resizeByteArr = case split of
+      (haveA, oA) : (haveL, oL) : rest -> Right (want,
+        [ONew "bridge/rt/ByteArr", ODup]
+        ++ oA ++ coerceOps haveA VRef
+        ++ [ OCheckCast "bridge/rt/ByteArr"
+           , OGetField "bridge/rt/ByteArr" "bytes" "[B" ]
+        ++ oL ++ coerceOps haveL VInt
+        ++ [ OInvokeStatic "java/util/Arrays" "copyOf" "([BI)[B"
+           , OInvokeSpecial "bridge/rt/ByteArr" "<init>" "([B)V" ]
+        ++ discardVals rest ++ coerceOps VRef want, st)
       _ -> Right (want, discardVals split ++ zeroOps want, st)
 
 -- | @MutVar#@ primops over the volatile cell.
@@ -4109,6 +4263,67 @@ cVoidPrimOp name args st = do
           ++ [OInvokeStatic "java/lang/System" "arraycopy" "(Ljava/lang/Object;ILjava/lang/Object;II)V"]
           ++ discardVals rest ++ [ONull], st1)
         _ -> Right (VRef, discardVals split ++ [ONull], st1)
+      -- @setByteArray#@: fill a byte range through the carrier.
+      -- Straight-line @Arrays.fill@: a hand loop would need a
+      -- back-edge frame, and temp slots carry no frame type.
+      setByteArr = case split of
+        (haveA, oA) : (haveO, oO) : (haveL, oL) : (haveV, oV) : rest ->
+          let (arrT, stA) = freshTemp VRef st1
+              (offT, stB) = freshTemp VInt stA
+              (lenT, stC) = freshTemp VInt stB
+              (valT, stD) = freshTemp VInt stC
+          in Right (VRef,
+            oA ++ coerceOps haveA VRef
+            ++ [ OCheckCast "bridge/rt/ByteArr"
+               , OGetField "bridge/rt/ByteArr" "bytes" "[B", OStoreRef arrT ]
+            ++ oO ++ coerceOps haveO VInt ++ [OStoreInt offT]
+            ++ oL ++ coerceOps haveL VInt ++ [OStoreInt lenT]
+            ++ oV ++ coerceOps haveV VInt
+            ++ [OConstInt 255, OIAnd, OStoreInt valT]
+            ++ [ OLoadRef arrT, OLoadInt offT, OLoadInt offT, OLoadInt lenT
+               , OIAdd, OLoadInt valT
+               , OInvokeStatic "java/util/Arrays" "fill" "([BIIB)V" ]
+            ++ discardVals rest ++ [ONull], stD)
+        _ -> Right (VRef, discardVals split ++ [ONull], st1)
+      -- @shrinkMutableByteArray#@: replace the carrier byte array
+      -- with a truncated copy (the field is non-final).
+      shrinkByteArr = case split of
+        (haveA, oA) : (haveL, oL) : rest ->
+          let (arrT, stA) = freshTemp VRef st1
+              (lenT, stB) = freshTemp VInt stA
+          in Right (VRef,
+            oA ++ coerceOps haveA VRef ++ [OStoreRef arrT]
+            ++ oL ++ coerceOps haveL VInt ++ [OStoreInt lenT]
+            ++ [ OLoadRef arrT, OCheckCast "bridge/rt/ByteArr"
+               , OLoadRef arrT, OCheckCast "bridge/rt/ByteArr"
+               , OGetField "bridge/rt/ByteArr" "bytes" "[B"
+               , OLoadInt lenT
+               , OInvokeStatic "java/util/Arrays" "copyOf" "([BI)[B"
+               , OPutField "bridge/rt/ByteArr" "bytes" "[B" ]
+            ++ discardVals rest ++ [ONull], stB)
+        _ -> Right (VRef, discardVals split ++ [ONull], st1)
+      -- @copyArray#@ family over the @HsArr@ carriers.
+      copyArrElems = case split of
+        (haveS, oS) : (haveSO, oSO) : (haveD, oD) : (haveDO, oDO) : (haveN, oN) : rest ->
+          let (srcT, stA) = freshTemp VRef st1
+              (dstT, stB) = freshTemp VRef stA
+              (soT, stC) = freshTemp VInt stB
+              (doT, stD) = freshTemp VInt stC
+              (lenT, stE) = freshTemp VInt stD
+              arrField = [OCheckCast "bridge/rt/HsArr"
+                        , OGetField "bridge/rt/HsArr" "arr" "[Ljava/lang/Object;"]
+          in Right (VRef,
+            oS ++ coerceOps haveS VRef ++ arrField ++ [OStoreRef srcT]
+            ++ oSO ++ coerceOps haveSO VInt ++ [OStoreInt soT]
+            ++ oD ++ coerceOps haveD VRef ++ arrField ++ [OStoreRef dstT]
+            ++ oDO ++ coerceOps haveDO VInt ++ [OStoreInt doT]
+            ++ oN ++ coerceOps haveN VInt ++ [OStoreInt lenT]
+            ++ [ OLoadRef srcT, OLoadInt soT, OLoadRef dstT, OLoadInt doT
+               , OLoadInt lenT
+               , OInvokeStatic "java/lang/System" "arraycopy"
+                   "(Ljava/lang/Object;ILjava/lang/Object;II)V" ]
+            ++ discardVals rest ++ [ONull], stE)
+        _ -> Right (VRef, discardVals split ++ [ONull], st1)
   case name of
     _ | name `elem` ["writeArray#", "writeSmallArray#"] -> writeArrElem
       | name `elem` ["writeIntArray#", "writeWordArray#"] -> writeArrElem
@@ -4116,10 +4331,35 @@ cVoidPrimOp name args st = do
       | name == "putMVar#" -> writeCell "bridge/rt/HsMVar"
       | name == "writeTVar#" -> writeCell "bridge/rt/HsTVar"
       | name `elem` ["copyByteArray#", "copyMutableByteArray#"] -> copyByteElem
-      | name `elem` ["writeWord8Array#", "writeWord8ArrayAsWord#", "writeWord8ArrayAsChar#"
-                    , "writeWord8ArrayAsAddr#", "writeWord8ArrayAsFloat#", "writeWord8ArrayAsDouble#"
-                    , "writeWord8ArrayAsInt#", "writeWord8ArrayAsWideChar#"
-                    , "writeWord8ArrayAsStablePtr#"] -> writeByteElem
+      -- Typed @ByteArray@ stores (w273-s9c): element-scaled typed
+      -- spellings and byte-offset @As*@ spellings, little-endian.
+      | name `elem` ["writeInt64Array#", "writeWord64Array#"] ->
+          byteTypedStore 8 8 VLong split st1
+      | name == "writeDoubleArray#" -> byteTypedStore 8 8 VDouble split st1
+      | name == "writeFloatArray#" -> byteTypedStore 4 4 VFloat split st1
+      | name `elem` ["writeInt32Array#", "writeWord32Array#"] ->
+          byteTypedStore 4 4 VInt split st1
+      | name `elem` ["writeInt16Array#", "writeWord16Array#"] ->
+          byteTypedStore 2 2 VInt split st1
+      | name == "writeInt8Array#" -> byteTypedStore 1 1 VInt split st1
+      | name == "writeCharArray#" -> byteTypedStore 4 4 VInt split st1
+      | name == "writeWord8ArrayAsInt#" -> byteTypedStore 4 1 VInt split st1
+      | name `elem` ["writeWord8ArrayAsInt64#", "writeWord8ArrayAsWord64#"
+                    , "writeWord8ArrayAsWord#"] ->
+          byteTypedStore 8 1 VLong split st1
+      | name == "writeWord8ArrayAsDouble#" ->
+          byteTypedStore 8 1 VDouble split st1
+      | name == "writeWord8ArrayAsFloat#" ->
+          byteTypedStore 4 1 VFloat split st1
+      | name == "writeWord8ArrayAsWideChar#" ->
+          byteTypedStore 4 1 VInt split st1
+      | name == "setByteArray#" -> setByteArr
+      | name == "shrinkMutableByteArray#" -> shrinkByteArr
+      | name `elem` ["copyArray#", "copyMutableArray#", "copySmallMutableArray#"] ->
+          copyArrElems
+      | name `elem` ["writeWord8Array#", "writeWord8ArrayAsChar#"
+                    , "writeWord8ArrayAsAddr#", "writeWord8ArrayAsStablePtr#"] ->
+          writeByteElem
       | otherwise -> stubVoid
 
 -- | The @Double#@\/@Float#@ lane: operands coerce to @Double@, the
@@ -4226,6 +4466,12 @@ cDoublePrimOp name args st = do
           ++ [OInvokeStatic "java/lang/Double" "longBitsToDouble" "(J)D"], st1)
         _ -> stub
       offStubDouble = stub
+      -- Typed @ByteArray@ double loads (w273-s9c): assemble the raw
+      -- bits, then reinterpret (never a numeric conversion).
+      byteBitsToDouble r = case r of
+        Right (_, loadOps, st') -> Right (VDouble, loadOps
+          ++ [OInvokeStatic "java/lang/Double" "longBitsToDouble" "(J)D"], st')
+        Left err -> Left err
       -- One-field cell reads with floating unboxing.
       cellClassD n
         | n == "readMVar#" = "bridge/rt/HsMVar"
@@ -4271,8 +4517,12 @@ cDoublePrimOp name args st = do
       | name `elem` ["readMutVar#", "readMVar#", "readTVar#", "readTVarIO#"] ->
           cellReadUnbox (cellClassD name) VDouble split st1
       | name == "takeMVar#" -> mvarTakeUnbox VDouble split st1
+      | name `elem` ["readDoubleArray#", "indexDoubleArray#"] ->
+          byteBitsToDouble (byteTypedLoad 8 8 False VLong split st1)
+      | name `elem` ["readWord8ArrayAsDouble#", "indexWord8ArrayAsDouble#"] ->
+          byteBitsToDouble (byteTypedLoad 8 1 False VLong split st1)
       | name `elem` ["readDoubleOffAddr#", "indexDoubleOffAddr#", "readFloatOffAddr#"
-                    , "indexFloatOffAddr#", "readWord8ArrayAsDouble#", "indexWord8ArrayAsDouble#"
+                    , "indexFloatOffAddr#"
                     , "readWord8ArrayAsFloat#", "indexWord8ArrayAsFloat#"] -> offStubDouble
       | otherwise -> stub
 
@@ -4374,6 +4624,12 @@ cFloatPrimOp name args st = do
         | n == "readMVar#" = "bridge/rt/HsMVar"
         | n `elem` ["readTVar#", "readTVarIO#"] = "bridge/rt/HsTVar"
         | otherwise = "bridge/rt/MutVar"
+      -- Typed @ByteArray@ float loads (w273-s9c): assemble the raw
+      -- bits, then reinterpret (never a numeric conversion).
+      byteBitsToFloat r = case r of
+        Right (_, loadOps, st') -> Right (VFloat, loadOps
+          ++ [OInvokeStatic "java/lang/Float" "intBitsToFloat" "(I)F"], st')
+        Left err -> Left err
   case name of
     "plusFloat#" -> binary OFloatAdd
     "minusFloat#" -> binary OFloatSub
@@ -4398,6 +4654,10 @@ cFloatPrimOp name args st = do
       | name `elem` ["readMutVar#", "readMVar#", "readTVar#", "readTVarIO#"] ->
           cellReadUnbox (cellClassF name) VFloat split st1
       | name == "takeMVar#" -> mvarTakeUnbox VFloat split st1
+      | name `elem` ["readFloatArray#", "indexFloatArray#"] ->
+          byteBitsToFloat (byteTypedLoad 4 4 False VInt split st1)
+      | name `elem` ["readWord8ArrayAsFloat#", "indexWord8ArrayAsFloat#"] ->
+          byteBitsToFloat (byteTypedLoad 4 1 False VInt split st1)
       | otherwise -> stub
 
 -- | @Char#@ primops: characters ride the integer lane, so @chr#@ and
@@ -4428,6 +4688,14 @@ cCharPrimOp name args st = do
           [_] -> Right (VInt, ops, st1)
           _ -> stub
       | name `elem` ["indexCharOffAddr#", "readCharOffAddr#", "indexWideCharOffAddr#", "readWideCharOffAddr#"] -> charAtOff
+      -- Typed @ByteArray@ char loads (w273-s9c): @Char#@ is four
+      -- little-endian bytes; the @As*@ spellings use byte offsets.
+      | name `elem` ["readCharArray#", "indexCharArray#"] ->
+          byteTypedLoad 4 4 False VInt split st1
+      | name `elem` ["readWord8ArrayAsWideChar#", "indexWord8ArrayAsWideChar#"] ->
+          byteTypedLoad 4 1 False VInt split st1
+      | name `elem` ["readWord8ArrayAsChar#", "indexWord8ArrayAsChar#"] ->
+          byteTypedLoad 1 1 False VInt split st1
       | otherwise -> case split of
           [_, _] -> cCompare (charCmpKind name) ops st1
           _ -> stub

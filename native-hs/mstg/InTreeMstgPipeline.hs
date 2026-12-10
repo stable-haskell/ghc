@@ -55,6 +55,7 @@ module InTreeMstgPipeline
   , mergeForLink
   , emitClassBytes
   , emitJarBytes
+  , emitJarBytesChecked
   , emitDllBytes
   , emitDllEntry
   , emitWasmBytes
@@ -201,7 +202,8 @@ import MstgDriverPipeline (decodeDriverInput, resolveInputFormat, resolvePasses)
 import MstgLint (LintError (..), lintModule)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, defaultPipeline, runMstgPipeline)
 import MstgToCilDll (mstgToDll, mstgToDllEntry)
-import MstgToJvmClass (JvmProgram (..), mstgToJvmProgram)
+import MstgToJvmClass (JvmProgram (..), jvmAssembleJar, mstgToJvmProgram)
+import qualified JvmEmitVerify as EmitVerify
 import MstgToLlvmBitcode (lowerDocWith)
 import MstgTotal (lastMay)
 import WasmGcClosureLayout (emitAndVerify, layoutClosureModule)
@@ -1334,6 +1336,26 @@ emitJarBytes :: MstgModule -> String -> Either String BS.ByteString
 emitJarBytes mm want = do
   prog <- strictJvmProgram mm want
   JvmBackend.emitBackendJar (jvmMainClass prog) (jvmClasses prog)
+
+-- | Checked jar emission (w273-s9c): strict entry binding and
+-- link-normalization as 'emitJarBytes', then both independent jar
+-- assembly paths must agree byte for byte: the JVM leg packer
+-- ('JvmBackend.emitBackendJar', with its archive re-verification)
+-- and the 'MstgToJvmClass' assembler ('jvmAssembleJar', gated by
+-- 'EmitVerify.verifyEmittedClasses'). Deterministic emission is a
+-- hard requirement, so any divergence between the two packers
+-- fails closed with no jar bytes instead of shipping whichever
+-- packer happened to run. HotSpot @-Xverify:all@ execution remains
+-- the live third leg at test time.
+emitJarBytesChecked :: MstgModule -> String -> Either String BS.ByteString
+emitJarBytesChecked mm want = do
+  prog <- strictJvmProgram mm want
+  _ <- EmitVerify.verifyEmittedClasses (jvmMainClass prog) (jvmClasses prog)
+  jarBackend <- JvmBackend.emitBackendJar (jvmMainClass prog) (jvmClasses prog)
+  jarDirect <- jvmAssembleJar prog
+  if jarBackend == jarDirect
+    then Right jarBackend
+    else Left "in-tree pipeline: jar packers disagree (refusing non-deterministic emission)"
 
 -- | Strict JVM lowering shared by 'emitClassBytes' and
 -- 'emitJarBytes': validate the entry spelling, bind it strictly
