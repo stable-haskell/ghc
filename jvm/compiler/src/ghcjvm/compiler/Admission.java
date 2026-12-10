@@ -701,8 +701,11 @@ public final class Admission {
    * inline naming no binding (raise-alias precedent) -- instead of
    * refusing the whole reachable closure at link. When the module is
    * present with the real binding, the normal path applies unchanged.
-   * Any other name/module/unit, and any application with arguments,
-   * stays refused.
+   * W273: the same identity in constructor position (ConE/ConRhs)
+   * admits through {@code con()} with a synthetic zero-field
+   * descriptor, lowered by the same Codegen leg. Any other
+   * name/module/unit, and any application with arguments, stays
+   * refused.
    */
   static final String ABSENT_SUM_MODULE = "GHC.Internal.Prim.Panic";
   static final String ABSENT_SUM_UNIT = "ghc-internal";
@@ -2477,6 +2480,15 @@ public final class Admission {
         c = siblingConstructor(id);
       }
       if (c == null) {
+        // W273 synthetic bottom in constructor position: the exact
+        // absentSumFieldError identity (see ABSENT_SUM_MODULE) admits
+        // with a synthetic zero-field descriptor instead of refusing
+        // "has no descriptor" -- Codegen emits the
+        // ErrorBelchOps.absentSumFieldError leg, and the zero field
+        // count keeps any argument-carrying use refused below.
+        if (isAbsentSumBottom(id)) {
+          return new Constructor(id, id, 0, 0, List.of(), null);
+        }
         refuse("constructor " + id + " has no descriptor");
       }
       agree(c);

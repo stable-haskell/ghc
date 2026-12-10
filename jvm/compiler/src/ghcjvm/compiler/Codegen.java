@@ -16348,8 +16348,10 @@ final class Codegen {
    * formal arity. The {@code [V]} and {@code [R,V]} shapes emit
    * byte-identically to before. The frame structure and left-to-right order
    * argument are lane-kind agnostic, matching the {@link #genericApply}
-   * uniform rule. Surplus with VOID-first/middle, extra/lone VOID, or a
-   * non-lifted callee result keeps the owned refusal below.
+   * uniform rule. W273: surplus with VOID-first/middle, extra/lone
+   * VOID, or a non-lifted callee result falls through to
+   * {@link #pushApplyFrames}, which pushes the same marker-only void
+   * frames in rightmost-first order instead of refusing.
    */
   private void pushKnownOversatFrames(Closure callee, List<Arg> surplus, Method m) throws Failure {
     if (List.of(Rep.LIFTED).equals(callee.typeReps()) && !surplus.isEmpty()
@@ -16389,14 +16391,41 @@ final class Codegen {
     pushApplyFrames(surplus, m);
   }
 
+  /**
+   * W273: push one marker-only void frame (stg_ap_v "apply now"): the
+   * deepest-frame step that enters the value the pending applications
+   * return, with the same reserve(0,1) fail-closed prologue as the
+   * known-oversat void lane.
+   */
+  private void pushVoidFrame(Method m) {
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    ldcInt(cb, 0);
+    ldcInt(cb, 1);
+    cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
+    cb.ireturn();
+    cb.labelBinding(ok);
+    cb.aload(1);
+    cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_CONT);
+  }
+
   /** Push APPLY frames for surplus args, rightmost first. */
   private void pushApplyFrames(List<Arg> surplus, Method m) throws Failure {
     for (int i = surplus.size() - 1; i >= 0; i--) {
-      // A surplus zero-width argument is GHC's "apply now" (stg_ap_v): it
-      // enters the function value the call returns. Dropping it would return
-      // the unentered function, so the application is refused (fail closed).
+      // W273: a surplus zero-width argument is GHC's "apply now"
+      // (stg_ap_v): it enters the function value the call returns.
+      // Pushing its marker-only void frame in the same rightmost-first
+      // discipline as the lane frames runs the enter step at exactly
+      // its left-to-right position, for trailing, leading, middle, and
+      // repeated voids alike (previously refused fail-closed).
       if (zeroWidthArg(surplus.get(i), m)) {
-        throw owned(refuseZeroWidthApply());
+        pushVoidFrame(m);
+        continue;
       }
       Val v = argVal(surplus.get(i), m);
       pushApplyFrame(v, m);
@@ -16543,6 +16572,21 @@ final class Codegen {
         unknownApplyVV(target, k, m);
         return;
       }
+      // W273: three-or-more all-void actuals generalize the VV shape:
+      // return frame first, one marker-only void frame per surplus
+      // actual (rightmost first, so the enters run left-to-right),
+      // then the head applyVoid now.
+      if (args.size() > 2 && target.ref()) {
+        pushReturnFrameIfNeeded(k, m);
+        for (int i = args.size() - 1; i >= 1; i--) {
+          pushVoidFrame(m);
+        }
+        m.cb.aload(1);
+        load(target, m.cb);
+        indyApply(m.cb, "applyVoid", MT_APPLY_VOID, BSM_VOID);
+        m.cb.ireturn();
+        return;
+      }
       throw owned(new Failure("unknown apply passes only zero-width arguments"));
     }
     if (passing.size() != args.size()) {
@@ -16640,8 +16684,32 @@ final class Codegen {
           return;
         }
       }
-      // A mixed application still owes the void argument its "apply now"
-      // step; omitting it would return the unentered function (CF-1).
+      // W273: every remaining mixed shape (VOID-first/middle, repeated
+      // trailing VOIDs) lowers through the same frame discipline: the
+      // application still owes each void actual its "apply now" step,
+      // so return frame first, surplus frames rightmost-first (void ->
+      // marker-only void frame, lane -> APPLY frame via the shared
+      // pushApplyFrames), then the head application now. Omitting a
+      // void step would return the unentered function (CF-1).
+      if (target.ref()) {
+        pushReturnFrameIfNeeded(k, m);
+        pushApplyFrames(args.subList(1, args.size()), m);
+        m.cb.aload(1);
+        load(target, m.cb);
+        if (zeroWidthArg(args.get(0), m)) {
+          indyApply(m.cb, "applyVoid", MT_APPLY_VOID, BSM_VOID);
+        } else {
+          Val head = argVal(args.get(0), m);
+          load(head, m.cb);
+          if (head.ref()) {
+            indyApply(m.cb, "applyRef", MT_APPLY_REF, BSM_REF);
+          } else {
+            indyApply(m.cb, "applyWord", MT_APPLY_WORD, BSM_WORD);
+          }
+        }
+        m.cb.ireturn();
+        return;
+      }
       throw owned(refuseZeroWidthApply());
     }
     Arg a = passing.get(0);
@@ -23315,6 +23383,18 @@ final class Codegen {
   }
 
   private void conApp(ConE c, Cont k, Method m) throws Failure {
+    // W273 synthetic bottom in constructor position (Admission.con):
+    // a zero-argument absentSumFieldError ConE emits the
+    // ErrorBelchOps.absentSumFieldError leg inline, exactly like the
+    // zero-argument call lane; argument-carrying uses stay refused.
+    if (Admission.isAbsentSumBottom(c.con())) {
+      if (!c.args().isEmpty()) {
+        throw new Failure("constructor " + c.con() + " has no descriptor");
+      }
+      emitAbsentSumBottom(m.cb);
+      deliver(List.of(), k, m);
+      return;
+    }
     Constructor con = doc.constructors().get(c.con().key());
     if (con == null && admission != null) {
       con = admission.siblingConstructor(c.con());
@@ -33884,6 +33964,17 @@ final class Codegen {
   }
 
   private void allocate(Ident conId, List<Arg> args, Method m, boolean escaping) throws Failure {
+    // W273: absentSumFieldError in ConRhs (let-bound) position emits
+    // the synthetic-bottom leg instead of allocating a descriptor-less
+    // cell; the null push keeps the unreachable fallthrough verified.
+    if (Admission.isAbsentSumBottom(conId)) {
+      if (!args.isEmpty()) {
+        throw new Failure("constructor " + conId + " has no descriptor");
+      }
+      emitAbsentSumBottom(m.cb);
+      m.cb.aconst_null();
+      return;
+    }
     Constructor con = doc.constructors().get(conId.key());
     if (con == null && admission != null) {
       // W268 knot closure: mirror Admission.con()'s sibling fallback
@@ -34362,6 +34453,13 @@ final class Codegen {
   final List<StaticDef> staticDefs = new ArrayList<>();
 
   private void staticDef(Ident id, ConRhs con) {
+    // W273: a top-level absentSumFieldError ConRhs is the synthetic
+    // bottom, not a linked constructor cell: register no descriptor
+    // for the manifest to demand (uses fault through the staticVal
+    // absent lane when the defining binding is absent).
+    if (Admission.isAbsentSumBottom(con.con())) {
+      return;
+    }
     List<Object> args = new ArrayList<>();
     for (Arg a : con.args()) {
       switch (a) {
