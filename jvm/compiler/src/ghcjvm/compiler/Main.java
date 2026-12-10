@@ -503,6 +503,12 @@ public final class Main {
         casDir = Path.of(value);
       } else if (argv[i].startsWith("--")) {
         return unknownFlag(argv[i]);
+      } else if (argv[i].startsWith("-") && argv[i].length() > 1) {
+        // W272: single-dash unknowns earn GHC's unrecognised-flag
+        // banner (exit 1) like the -- shapes above, never this
+        // driver's usage banner via a bogus document path; a lone
+        // "-" still rides as a document operand.
+        return unknownFlag(argv[i]);
       } else {
         docs.add(Path.of(argv[i]));
       }

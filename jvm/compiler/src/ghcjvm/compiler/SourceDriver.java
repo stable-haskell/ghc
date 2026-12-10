@@ -287,7 +287,17 @@ public final class SourceDriver {
       "-w", "-cpp", "-haddock", "-no-haddock", "-no-hs-main",
       "-static", "-hide-all-packages", "-prof",
       "-no-user-package-db", "-fhpc", "-threaded", "-no-keep-hi-files",
-      "-keep-o-files", "-no-keep-o-files", "-single-threaded");
+      "-keep-o-files", "-no-keep-o-files", "-single-threaded",
+      // W272: further GHC-valid booleans the pinned frontend accepts
+      // (verified against stock ghc 9.14 --show-options spellings);
+      // driver-refusing them bannered should_fail rows whose goldens
+      // carry the frontend's own diagnostics instead.
+      "-keep-hi-files", "-user-package-db", "-no-global-package-db",
+      "-clear-package-db", "-hide-all-plugin-packages",
+      "-trust-all-packages", "-rdynamic", "-no-link", "-shared",
+      "-staticlib", "-split-sections", "-ticky",
+      "-eventlog", "-syslib", "-no-user-package-conf",
+      "-include-cpp-deps", "-include-pkg-deps", "-dep-makefile");
 
   /**
    * Value-taking GHC flags forwarded verbatim with their value
@@ -322,7 +332,24 @@ public final class SourceDriver {
       "-hiedir", "-hpcdir", "-tmpdir",
       "-ohi", "-osuf", "-odsuf", "-hisuf", "-hcsuf", "-hiesuf",
       "-fplugin", "-fplugin-opt", "-fplugin-library", "-ffrontend-opt",
-      "-dinline-check", "-drule-check", "-dppr-cols", "-pgmL");
+      "-dinline-check", "-drule-check", "-dppr-cols", "-pgmL",
+      // W272: further GHC-valid value flags (stock ghc 9.14). Exact
+      // matching runs before the -d/-f/-W/-i prefix lanes, so values
+      // are never leaked as bogus source operands (the -dep-suffix
+      // usage-dump shape) and the source spelling survives intact.
+      "-package-conf", "-package-name", "-this-package-name",
+      "-plugin-package", "-plugin-package-id", "-base-unit-id",
+      "-hidden-module", "-reexported-module", "-exclude-module",
+      "-dep-suffix", "-this-component-id", "-F", "-n",
+      // Bare -pgm* program flags: VALUE-shape consumption also makes
+      // the profiling gate skip flag+value (it honours this set), so
+      // -pgmc gcc never reads as a bad -p spelling. Joined -pgmcgcc
+      // and -pie/-no-pie stay on the GHC banner lane: the profiling
+      // gate would misread them as profiling options downstream.
+      "-pgmlo", "-pgmlc", "-pgmlas", "-pgmlm", "-pgmi", "-pgmP",
+      "-pgmJSP", "-pgmCmmP", "-pgmF", "-pgmc", "-pgmcxx", "-pgms",
+      "-pgma", "-pgml", "-pgmwindres", "-pgmar", "-pgmotool",
+      "-pgminstall_name_tool", "-pgmranlib");
 
   /**
    * Standalone single-dash shapes GHC accepts without a separate value
@@ -344,6 +371,7 @@ public final class SourceDriver {
       "-optc", "-optP", "-optlc", "-optl", "-optF", "-opta", "-opti",
       "-optCmmP", "-optlm", "-optlo", "-optlas", "-optL", "-optJSP",
       "-optcxx", "-optwindres");
+
 
   /**
    * Resolve whether the frontend receives the co-tuning passes. An
@@ -1032,6 +1060,15 @@ public final class SourceDriver {
             }
             extraFrontendArgs.add(arg);
             extraFrontendArgs.add(argv[++i]);
+            break;
+          }
+          if (arg.equals("-H") || (arg.startsWith("-H") && arg.length() > 2)) {
+            // GHC -H heap-size: bare -H consumes the next token,
+            // joined -H100m rides whole (stock accepts both).
+            extraFrontendArgs.add(arg);
+            if (arg.equals("-H") && i + 1 < argv.length) {
+              extraFrontendArgs.add(argv[++i]);
+            }
             break;
           }
           if (arg.equals("+RTS")) {
