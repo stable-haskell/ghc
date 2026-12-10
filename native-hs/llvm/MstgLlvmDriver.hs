@@ -124,6 +124,7 @@ data Opts = Opts
   , optFromMstg :: Maybe String
   , optMstgMods :: [(String, FilePath)]
   , optDumpMstg :: Bool
+  , optOptLevel :: Maybe Int
   }
 
 defaultOpts :: Opts
@@ -145,11 +146,21 @@ defaultOpts = Opts
   , optFromMstg = Nothing
   , optMstgMods = []
   , optDumpMstg = False
+  , optOptLevel = Nothing
   }
 
 parseOpts :: [String] -> Either String Opts
 parseOpts = go defaultOpts
   where
+    optLevelFlag :: String -> Maybe Int
+    optLevelFlag a
+      | a == "-O0" || a == "--opt-mstg=none" = Just 0
+      | a == "-O1" || a == "-O2" || a == "-O" || a == "--opt-mstg"
+          || a == "--opt-mstg=all" = Just 1
+      | otherwise = Nothing
+    isBadOptFlag :: String -> Bool
+    isBadOptFlag a =
+      take 2 a == "-O" || "--opt-mstg=" `isPrefixOf` a
     -- '--from-jstg-mod' members accumulate prepended (O(1) per flag)
     -- and are reversed once at the end, so parsing stays linear in
     -- the member count instead of paying a quadratic @++@ snoc per
@@ -192,6 +203,15 @@ parseOpts = go defaultOpts
         _ -> Left "--from-mstg-mod needs NAME=PATH"
     go opts ("--dump-mstg" : rest) =
       go opts { optDumpMstg = True } rest
+    -- See Note [W272 pipe opt levels]: @-O0@/@-O1@/@-O2@ (plus @-O@ and
+    -- @--opt-mstg[@=all|none@]) ride the pipe chain; last wins. The
+    -- level is recorded (and echoed on stderr) but lowering is
+    -- unchanged -- optimization already happened upstream in MSTG.
+    go opts (flag : rest)
+      | Just lvl <- optLevelFlag flag =
+          go opts { optOptLevel = Just lvl } rest
+      | isBadOptFlag flag =
+          Left ("unknown optimization level: " ++ flag)
     go opts ("--entry-module" : name : rest)
       | null name = Left "--entry-module needs a non-empty MODULE"
       | otherwise = go opts { optEntry = name } rest
@@ -308,9 +328,22 @@ readStdinBytes = do
 -- @.bc@ on stdout stays byte-clean. See Note [Resumable LLVM Pipe].
 readMstgDoc :: Opts -> String -> IO AstDoc
 #if defined(WITH_MSTG_PIPE)
+-- | Strict .bmstg header gate (w272-s10c): @BMSTG@ streams must
+-- carry the exact 8-byte @BMSTG\\x03\\x00\\x00@ header. Mirrors
+-- @checkBmstgHeader@ in @ghc-ir-pipe@.
+bmstgMagicBytes :: BS.ByteString
+bmstgMagicBytes = BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47, 0x03, 0x00, 0x00]
+
+checkBmstgHeader :: BS.ByteString -> Either String ()
+checkBmstgHeader bs
+  | BS.take 5 bs == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47]
+      && BS.take 8 bs /= bmstgMagicBytes =
+      Left "bad .bmstg magic/version (want BMSTG\\x03\\x00\\x00)"
+  | otherwise = Right ()
+
 readMstgDoc opts path = do
   bs <- if path == "-" then readStdinBytes else BS.readFile path
-  case checkPipeStreamBytes bs of
+  case checkPipeStreamBytes bs >> checkBmstgHeader bs of
     Left err -> fail (err ++ " in " ++ path)
     Right () -> pure ()
   mm <- case thawAny bs of
@@ -601,6 +634,11 @@ runSingle opts = do
     Left err -> fail ("lowering failed: " ++ err)
     Right modul -> pure modul
   let bytes = encodeModule modul
+  case optOptLevel opts of
+    Just lvl -> hPutStrLn stderr
+      ("mstg-llvm-driver: -O" ++ show lvl
+        ++ " accepted (MSTG optimized upstream; lowering unchanged)")
+    Nothing -> pure ()
   case optOutput opts of
     Just "-" -> writeStdoutBc opts bytes
     Just outPath -> do
@@ -650,6 +688,19 @@ runMulti opts = do
     Just exe -> linkExe opts linkInputs exe
     Nothing -> pure ()
 
+-- Note [W272 pipe opt levels]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @-O0@/@-O1@/@-O2@ (last wins; @-O@/@--opt-mstg[@=all|none@] spell
+-- the ends; other @-O*@ refuse exit-2) let an optimization level
+-- ride the whole @ghc | ghc | ghc@ chain into this terminal stage.
+-- The level never alters lowering here -- MSTG passes already ran
+-- upstream in @ghc-ir-pipe --phase=opt-mstg@ -- it is recorded and
+-- echoed on stderr so a composed chain stays auditable. Stdout
+-- bitcode is byte-identical across accepted levels. The strict
+-- 'checkBmstgHeader' gate demands the exact @BMSTG\\x03\\x00\\x00@
+-- header (major 3) on @BMSTG@ streams before thaw, mirroring
+-- @ghc-ir-pipe@.
+--
 -- Note [Resumable LLVM Pipe]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The pipe stage composes as @producer --dump-mstg | ghc-ir-pipe

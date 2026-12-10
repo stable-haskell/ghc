@@ -26,6 +26,17 @@
 -- ('MstgToLlvmBitcode' + 'LlvmBitcodeWriter', the same library the
 -- standalone @mstg-llvm-driver@ uses) and writes the artifact bytes
 -- to stdout. All failures exit nonzero with nothing on stdout.
+--
+-- Optimization levels (w272-s10c): every MSTG-bearing stage accepts
+-- @-O0@/@-O1@/@-O2@ (and @-O@/@--opt-mstg[@=all|none@]) so a level can
+-- ride the whole @ghc | ghc | ghc@ chain; the last -O flag wins and
+-- any other @-O*@ refuses fail-closed. @opt-mstg@ runs the default
+-- pipeline absent a level (or at level >= 1) and no passes at @-O0@;
+-- the @mstg@/@stg-to-mstg@ stages stay identity absent a level and
+-- run the default pipeline at level >= 1. An explicit @--opt=@ pass
+-- selection on @opt-mstg@ overrides the level. Every MSTG thaw on
+-- the pipe first passes 'checkBmstgHeader' (exact
+-- @BMSTG\\x03\\x00\\x00@ demanding, empty refused).
 module Main (main) where
 
 import qualified Data.ByteString as BS
@@ -65,13 +76,17 @@ data Cfg = Cfg
   , cfgOutFmt :: Fmt
   , cfgLowerNext :: Bool
   , cfgDumpMstg :: Bool
+  , cfgOptLevel :: Maybe Int
   , cfgTarget :: String
   , cfgEntry :: String
   } deriving (Show)
 
 parseArgs :: [String] -> Either String Cfg
 parseArgs args = do
-  let (mPhase, mOpts, mIn, mOut, lint, lower, fromMstg, dump, mTgt, mEntry) = walk args
+  let (mPhase, mOpts, mIn, mOut, lint, lower, fromMstg, dump, mLvl, mBad, mTgt, mEntry) = walk args
+  _ <- case mBad of
+    Nothing -> Right ()
+    Just e -> Left e
   -- See Note [Resumable LLVM Pipe]: bare @--from-mstg@ selects the
   -- mstg phase so @--dump-mstg | --from-mstg@ composes without
   -- repeating @--phase=mstg@.
@@ -82,30 +97,46 @@ parseArgs args = do
   inFmt <- parseFmt (fromMaybe "" mIn)
   outFmt <- parseFmt (fromMaybe "" mOut)
   return (Cfg phase (commaSplit (fromMaybe "" mOpts)) lint inFmt outFmt
-    lower dump (fromMaybe "" mTgt) (fromMaybe "main" mEntry))
+    lower dump mLvl (fromMaybe "" mTgt) (fromMaybe "main" mEntry))
   where
     -- See Note [B3 Mstg Omni Perf]: argv is walked once, keeping the
     -- first value per flag kind (was four full-list scans plus two
     -- 'elem' scans: O(6N)).
-    walk :: [String] -> (Maybe String, Maybe String, Maybe String, Maybe String, Bool, Bool, Bool, Bool, Maybe String, Maybe String)
-    walk = go Nothing Nothing Nothing Nothing False False False False Nothing Nothing
-    go ph op inf outf li lo fm dm tg en [] = (ph, op, inf, outf, li, lo, fm, dm, tg, en)
-    go ph op inf outf li lo fm dm tg en (a : rest) =
+    walk :: [String] -> (Maybe String, Maybe String, Maybe String, Maybe String, Bool, Bool, Bool, Bool, Maybe Int, Maybe String, Maybe String, Maybe String)
+    walk = go Nothing Nothing Nothing Nothing False False False False Nothing Nothing Nothing Nothing
+    go ph op inf outf li lo fm dm lv bd tg en [] = (ph, op, inf, outf, li, lo, fm, dm, lv, bd, tg, en)
+    go ph op inf outf li lo fm dm lv bd tg en (a : rest) =
       case pickPrefix "--phase=" a of
-        Just v -> go (firstTo ph v) op inf outf li lo fm dm tg en rest
+        Just v -> go (firstTo ph v) op inf outf li lo fm dm lv bd tg en rest
         Nothing -> case pickPrefix "--opt=" a of
-          Just v -> go ph (firstTo op v) inf outf li lo fm dm tg en rest
+          Just v -> go ph (firstTo op v) inf outf li lo fm dm lv bd tg en rest
           Nothing -> case pickPrefix "--in-fmt=" a of
-            Just v -> go ph op (firstTo inf v) outf li lo fm dm tg en rest
+            Just v -> go ph op (firstTo inf v) outf li lo fm dm lv bd tg en rest
             Nothing -> case pickPrefix "--out-fmt=" a of
-              Just v -> go ph op inf (firstTo outf v) li lo fm dm tg en rest
+              Just v -> go ph op inf (firstTo outf v) li lo fm dm lv bd tg en rest
               Nothing -> case pickPrefix "--target=" a of
-                Just v -> go ph op inf outf li lo fm dm (firstTo tg v) en rest
+                Just v -> go ph op inf outf li lo fm dm lv bd (firstTo tg v) en rest
                 Nothing -> case pickPrefix "--entry=" a of
-                  Just v -> go ph op inf outf li lo fm dm tg (firstTo en v) rest
-                  Nothing -> go ph op inf outf (li || a == "--lint")
-                    (lo || a == "--lower-next") (fm || a == "--from-mstg")
-                    (dm || a == "--dump-mstg") tg en rest
+                  Just v -> go ph op inf outf li lo fm dm lv bd tg (firstTo en v) rest
+                  Nothing -> case optFlag a of
+                    Just (Right lvl) -> go ph op inf outf li lo fm dm (Just lvl) bd tg en rest
+                    Just (Left e) -> go ph op inf outf li lo fm dm lv (firstTo bd e) tg en rest
+                    Nothing -> go ph op inf outf (li || a == "--lint")
+                      (lo || a == "--lower-next") (fm || a == "--from-mstg")
+                      (dm || a == "--dump-mstg") lv bd tg en rest
+    -- See Note [W272 pipe opt levels]: @-O0@/@-O1@/@-O2@ (plus @-O@ and
+    -- the @--opt-mstg[@=all|none@] spellings) are the accepted level
+    -- door; any other @-O*@ or @--opt-mstg=*@ refuses fail-closed
+    -- instead of being silently ignored as before.
+    optFlag :: String -> Maybe (Either String Int)
+    optFlag a
+      | a == "-O0" || a == "--opt-mstg=none" = Just (Right 0)
+      | a == "-O1" || a == "-O2" || a == "-O" || a == "--opt-mstg"
+          || a == "--opt-mstg=all" = Just (Right 1)
+      | take 2 a == "-O" = Just (Left ("unknown optimization level: " ++ a))
+      | "--opt-mstg=" `isPrefixOf` a =
+          Just (Left ("unknown --opt-mstg level: " ++ a))
+      | otherwise = Nothing
     firstTo :: Maybe String -> String -> Maybe String
     firstTo Nothing v = Just v
     firstTo cur _ = cur
@@ -189,6 +220,52 @@ resolveMstgPasses names = concat <$> mapM expand names
     expand n = case filter ((== n) . passName) known of
       (p : _) -> Right [p]
       [] -> Left ("opt-mstg: unknown pass " ++ n)
+
+-- | Strict .bmstg header gate for pipe stages (w272-s10c): an empty
+-- stream is refused, and any stream opening with @BMSTG@ must carry
+-- the exact 8-byte @BMSTG\\x03\\x00\\x00@ header (major 3) before any
+-- thaw. Text streams not opening with @BMSTG@ pass to 'thawAny'.
+bmstgMagicBytes :: BS.ByteString
+bmstgMagicBytes = BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47, 0x03, 0x00, 0x00]
+
+checkBmstgHeader :: BS.ByteString -> Either String ()
+checkBmstgHeader bs
+  | BS.null bs = Left "empty MSTG stream refused"
+  | BS.take 5 bs == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47]
+      && BS.take 8 bs /= bmstgMagicBytes =
+      Left "bad .bmstg magic/version (want BMSTG\\x03\\x00\\x00)"
+  | otherwise = Right ()
+
+thawMstgPipe :: BS.ByteString -> Either String MstgModule
+thawMstgPipe bs = checkBmstgHeader bs >> thawAny bs
+
+-- | @opt-mstg@ pass resolution with the level door: an explicit
+-- @--opt=@ selection wins; otherwise @-O0@ means no passes and any
+-- other (or absent) level means the default pipeline.
+resolvePipeOptPasses :: Cfg -> Either String [MstgToDo]
+resolvePipeOptPasses cfg
+  | not (null (cfgOpts cfg)) = resolveMstgPasses (cfgOpts cfg)
+  | cfgOptLevel cfg == Just 0 = Right []
+  | otherwise = Right defaultPipeline
+
+-- | Level door for the identity stages (@mstg@, @stg-to-mstg@):
+-- absent level or @-O0@ is the identity; level >= 1 runs the
+-- default pipeline. Lint follows @--lint@ exactly as before.
+runStageOpt :: Cfg -> MstgModule -> Either String MstgModule
+runStageOpt cfg mm = case stagePasses of
+    [] -> Right mm
+    passes ->
+      let env = (defaultOptEnv (profileForTarget (cfgTarget cfg)))
+            { envLint = cfgLint cfg }
+      in case runMstgPipeline env passes mm of
+           Left errs -> Left
+             ("opt-mstg lint failed: " ++ unlines (map show errs))
+           Right mm2 -> Right mm2
+  where
+    stagePasses = case cfgOptLevel cfg of
+      Just 0 -> []
+      Just _ -> defaultPipeline
+      Nothing -> []
 
 -- | Emit a finished artifact: JVM runs the real
 -- 'MstgToJvmClass' jar assembler; LLVM bridges to a JSTG document,
@@ -298,7 +375,7 @@ runCfg cfg = do
     -- stderr, and the module is re-emitted in --out-fmt. MSTG is
     -- terminal here: --lower-next and --opt passes are refused
     -- fail-closed (lowering to LLVM is mstg-llvm-driver's job).
-    "mstg" -> case thawAny raw of
+    "mstg" -> case thawMstgPipe raw of
       Left e -> hPutStrLn stderr ("ghc-ir-pipe: " ++ e) >> exitFailure
       Right m
         | cfgLowerNext cfg -> hPutStrLn stderr
@@ -307,20 +384,22 @@ runCfg cfg = do
         | not (null (cfgOpts cfg)) -> hPutStrLn stderr
             ("ghc-ir-pipe: unknown mstg opt " ++ unwords (cfgOpts cfg))
             >> exitFailure
-        | otherwise -> do
-            if cfgDumpMstg cfg
-              then BS.hPutStr stderr (freezeText m)
-              else return ()
-            case ML.lintModule m of
-              Left errs | cfgLint cfg -> do
-                mapM_ (hPutStrLn stderr
-                  . (\le -> ML.lintScope le ++ ": " ++ ML.lintMessage le))
-                  errs
-                hPutStrLn stderr "ghc-ir-pipe: mstg lint failed"
-                exitFailure
-              _ -> emitOut (cfgOutFmt cfg) (case cfgOutFmt cfg of
-                Bin -> freezeBinary m
-                SExpr -> freezeText m)
+        | otherwise -> case runStageOpt cfg m of
+            Left e -> failEth e
+            Right m2 -> do
+              if cfgDumpMstg cfg
+                then BS.hPutStr stderr (freezeText m2)
+                else return ()
+              case ML.lintModule m2 of
+                Left errs | cfgLint cfg -> do
+                  mapM_ (hPutStrLn stderr
+                    . (\le -> ML.lintScope le ++ ": " ++ ML.lintMessage le))
+                    errs
+                  hPutStrLn stderr "ghc-ir-pipe: mstg lint failed"
+                  exitFailure
+                _ -> emitOut (cfgOutFmt cfg) (case cfgOutFmt cfg of
+                  Bin -> freezeBinary m2
+                  SExpr -> freezeText m2)
     "stg-to-mstg" -> case thawUstgOrStg (cfgInFmt cfg) raw of
       Left e -> failEth e
       Right u -> do
@@ -328,10 +407,12 @@ runCfg cfg = do
         case fromJstgDoc (profileForTarget (cfgTarget cfg))
                (ustgToJstgDoc u) of
           Left e -> failEth e
-          Right mm -> BS.putStr (freezeMstg (cfgOutFmt cfg) mm)
-    "opt-mstg" -> case thawAny raw of
+          Right mm -> case runStageOpt cfg mm of
+            Left e -> failEth e
+            Right mm2 -> BS.putStr (freezeMstg (cfgOutFmt cfg) mm2)
+    "opt-mstg" -> case thawMstgPipe raw of
       Left e -> failEth e
-      Right mm -> case resolveMstgPasses (cfgOpts cfg) of
+      Right mm -> case resolvePipeOptPasses cfg of
         Left e -> failEth e
         Right passes ->
           let env = (defaultOptEnv (profileForTarget (cfgTarget cfg)))
@@ -340,7 +421,7 @@ runCfg cfg = do
                Left errs -> failEth
                  ("opt-mstg lint failed: " ++ unlines (map show errs))
                Right mm2 -> BS.putStr (freezeMstg (cfgOutFmt cfg) mm2)
-    "emit-target" -> case thawAny raw of
+    "emit-target" -> case thawMstgPipe raw of
       Left e -> failEth e
       Right mm -> case emitTargetBytes cfg mm of
         Left e -> failEth e
@@ -365,6 +446,19 @@ errors and zero new flags (INV-QUAL-006):
   kind (was four full-list scans plus two 'elem' scans).
 * 'commaSplit', 'bytesToString' and 'stringToBytes' were already
   single-pass and are untouched.
+-}
+
+{-
+Note [W272 pipe opt levels]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The @-O0@/@-O1@/@-O2@ level door (last wins, @-O@/@--opt-mstg@ spell
+the on end, other @-O*@ refuse) lets one level ride every stage of
+@ghc | ghc | ghc@ without silently ignoring misspellings: @--opt-mstg@
+maps absent/@O1@/@O2@ to the default pipeline and @O0@ to none (an
+explicit @--opt=@ selection wins), while the identity stages stay
+identity unless a level >= 1 is present. 'checkBmstgHeader' gates
+every MSTG thaw: empty refused, @BMSTG@ streams must carry the exact
+@BMSTG\\x03\\x00\\x00@ header. Mirrored in @mstg-llvm-driver@.
 -}
 
 {-
