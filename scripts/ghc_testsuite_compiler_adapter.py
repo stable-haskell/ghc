@@ -1513,9 +1513,12 @@ _RENDERING_FLAGS = (
 # identical; the pinned frontend validates the ``compat`` warning
 # category loudly. ``-Werror=<name>`` / ``-Wno-error=<name>`` ride
 # for the pinned ``_WARNING_NAMES`` via ``_is_warning_error_payload``;
+# the ``-Werror=`` / ``-Wwarn=`` / ``-Wno-error=`` payloads for the
+# pinned warning groups ride via ``_is_warning_group_payload``
+# (w273; ``--show-options`` lists all three forms per group);
 # every other ``-W`` ``=``-payload spelling
-# (``-Werror=x-dangerous``, ``-Werror=<unpinned-group>``,
-# ``-Wwarn=...``, ``-Wno-error=<unpinned-name>``) stays
+# (``-Werror=x-dangerous``, ``-Werror=<unknown>``,
+# ``-Wwarn=<name>``, ``-Wno-error=<unpinned-name>``) stays
 # refused: no generic ``-W`` escape.
 _WARNING_ERROR_FLAGS = (
     "-Werror=compat",
@@ -1703,6 +1706,14 @@ def _is_target_name(arg: str) -> bool:
 # each is silent on the pinned frontend, so forwarding verbatim
 # matches native stderr exactly (unknown ``-W`` names still refuse
 # here and never reach the frontend to raise ``[GHC-93741]``).
+# w273: bare ``-Wunused-binds`` / ``-Wno-unused-binds`` join the
+# same way, and every pinned group also rides in its
+# ``-Werror=<g>`` / ``-Wwarn=<g>`` / ``-Wno-error=<g>`` payload
+# forms (``--show-options`` lists all three per group; the genuine
+# frontend accepts each silently, rc 0 with empty stderr, while
+# unpinned payloads would only raise spurious ``[GHC-93741]``
+# lines downstream, so they keep refusing here). The
+# ``deprecations`` category spelling is not a listed group.
 # See Note [Pixel adapter w173 boot libraries and warning groups].
 _WARNING_GROUPS = (
     "-W", "-Wall", "-Werror",
@@ -1710,7 +1721,12 @@ _WARNING_GROUPS = (
     "-Wcompat", "-Wno-compat", "-Wextra", "-Wno-extra",
     "-Wextended-warnings", "-Wno-extended-warnings",
     "-Wwarnings-deprecations", "-Wno-warnings-deprecations",
+    "-Wunused-binds", "-Wno-unused-binds",
     "-Wno-all",
+)
+_WARNING_GROUP_NAMES = (
+    "all", "compat", "default", "everything", "extra",
+    "extended-warnings", "unused-binds", "warnings-deprecations",
 )
 
 # WarningFlag names pinned by GHC 9.14
@@ -1735,15 +1751,15 @@ _WARNING_GROUPS = (
 # name set under ``-W``, ``-Werror=`` and ``-Wno-error=`` alike).
 # Unknown spellings (``-Wfoo``, ``-Wbar``, ``-Wfoobar``),
 # the ``deprecations`` warning category, and every other
-# ``=``-payload spelling (``-Werror=<group>`` for groups such as
-# ``extra`` / ``warnings-deprecations`` -- the bare group spellings
-# themselves ride via ``_WARNING_GROUPS``, see w272 above --
-# ``-Wwarn=...`` including custom-category payloads such as
-# ``-Wwarn=x-mostly-harmless``, ``-Wno-error=`` for unpinned names
-# including custom-category payloads, empty payloads) stay refused:
-# they are outside the pinned vocabulary this lane forwards, and
-# existing pins (batch2 ``-Wfoo`` / ``-Werror=compat``, batch3
-# ``-Wbar`` / ``-Wwarn=extended-warnings``) plus INV-TEST-003 hold.
+# ``=``-payload spelling (``-Wwarn=<name>`` for ordinary names,
+# custom-category payloads such as ``-Wwarn=x-mostly-harmless``,
+# ``-Wno-error=`` for unpinned names including custom-category
+# payloads, empty payloads) stay refused: they are outside the
+# pinned vocabulary this lane forwards. Group payloads
+# (``-Werror=<g>`` / ``-Wwarn=<g>`` / ``-Wno-error=<g>``) ride via
+# ``_is_warning_group_payload`` (w273, superseding the w272
+# payload-group refusal pins); batch2 ``-Wfoo`` and batch3
+# ``-Wbar`` refusals plus INV-TEST-003 hold.
 # Custom categories (``-Wx-...`` / ``-Wno-x-...``) ride instead via
 # ``_is_custom_warning_flag`` (see Note [Adapter custom warning
 # categories]); the ``-Werror=x-dangerous`` payload stays refused
@@ -1845,11 +1861,31 @@ def _is_warning_error_payload(arg: str) -> bool:
     (``extra``, ``all``, ...) and bogus names (``x-dangerous``,
     ``bogus-xyz``) refuse here, fail closed; the pinned real-GHC
     frontend validates every forwarded payload loudly. ``-Wwarn=``
-    stays refused: no live row carries it (see the batch3 pin).
+    for ordinary names stays refused (see the batch3 pin); the
+    pinned-group forms ride via :func:`_is_warning_group_payload`.
     """
     for prefix in ("-Wno-error=", "-Werror="):
         if arg.startswith(prefix):
             return arg[len(prefix):] in _WARNING_NAMES
+    return False
+
+
+def _is_warning_group_payload(arg: str) -> bool:
+    """Whether ``arg`` is a pinned warning-group payload spelling.
+
+    Exactly ``-Werror=<g>`` / ``-Wwarn=<g>`` / ``-Wno-error=<g>``
+    with ``g`` in ``_WARNING_GROUP_NAMES`` -- the three payload
+    forms pinned ``--show-options`` lists for every warning group
+    (w273). Membership is by exact string compare, so empty,
+    unknown (``foo``), category (``deprecations``, ``x-custom``)
+    and smuggled payloads refuse here, fail closed, and never
+    reach the frontend to raise spurious ``[GHC-93741]`` lines;
+    the pinned real-GHC frontend accepts each forwarded form
+    silently and validates it loudly.
+    """
+    for prefix in ("-Wno-error=", "-Werror=", "-Wwarn="):
+        if arg.startswith(prefix):
+            return arg[len(prefix):] in _WARNING_GROUP_NAMES
     return False
 
 
@@ -2879,6 +2915,8 @@ def compile_arguments(argv: list[str],
             forwarded.append(arg)  # exact warning-behavior spelling; real GHC validates
         elif _is_warning_error_payload(arg):
             forwarded.append(arg)  # pinned -Werror=/-Wno-error= payload; real GHC validates
+        elif _is_warning_group_payload(arg):
+            forwarded.append(arg)  # pinned warning-group payload (w273); real GHC validates
         elif arg in _DEBUG_OUTPUT_FLAGS:
             forwarded.append(arg)  # exact debug-output spelling; real GHC validates
         elif arg in _CHECK_OUTPUT_FLAGS:
