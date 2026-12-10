@@ -250,11 +250,15 @@ def ensure_clean_master(repo: Path) -> tuple[bool, str]:
         code, _, err = git(repo, "checkout", "master")
         if code != 0:
             return False, "cannot checkout master: " + tail_lines(err, 5)
-    code, status, _ = git(repo, "status", "--porcelain=v1", "--untracked-files=no")
+    code, status, _ = git(
+        repo, "status", "--porcelain=v1", "--untracked-files=no",
+        "--", ":(exclude)docs/reports/",
+    )
     if code != 0:
         return False, "cannot inspect working tree"
     if status.strip():
         return False, "working tree dirty; refusing to harvest"
+    git(repo, "checkout", "--", "docs/reports/")
     return True, ""
 
 
