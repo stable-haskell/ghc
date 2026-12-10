@@ -81,7 +81,11 @@ public final class SourceDriver {
    *     {@code -fshow-warning-groups} /
    *     {@code -fno-diagnostics-show-caret} (and negations) ride the
    *     exact-match {@code FRONTEND_BOOL_FLAGS} lane verbatim, so
-   *     frontend stderr stays byte-identical to stock GHC), the boolean
+   *     frontend stderr stays byte-identical to stock GHC; the w276
+   *     should_fail typechecker spellings {@code -fdefer-type-errors}
+   *     (and defer negations), {@code -Wmissing-signatures},
+   *     {@code -Wdeferred-type-errors}, incomplete-pattern flags and
+   *     {@code -Werror=}/{@code -Wwarn=} groups ride the same lane), the boolean
    *     {@code -w}/{@code -cpp}/{@code -haddock}/{@code -no-hs-main}/
    *     {@code -static}/{@code -hide-all-packages}/{@code -prof}
    *     shapes, joined {@code -D}/{@code -U}/{@code -I}/{@code -i}
@@ -567,7 +571,29 @@ public final class SourceDriver {
       // bare -Wno-error is not a GHC flag and stays frontend-refused.
       "-Werror", "-Wwarnings-deprecations", "-Wno-warnings-deprecations",
       "-fshow-warning-groups", "-fno-show-warning-groups",
-      "-fdiagnostics-show-caret", "-fno-diagnostics-show-caret");
+      "-fdiagnostics-show-caret", "-fno-diagnostics-show-caret",
+      // W276: should_fail typechecker/pattern diagnostics (stock ghc
+      // 9.14 --show-options, verified -c): -fdefer-*-type-errors turn
+      // errors into deferred warnings (rc 0, promoted back to rc 1
+      // only by -Werror/-Werror=deferred-type-errors), -Wmissing-
+      // signatures and -Wincomplete-patterns/-record-updates/-uni-
+      // patterns warn (rc 0) until -Werror promotes them. Exact-match
+      // here keeps frontend stderr/rc byte-identical to stock GHC.
+      "-fdefer-type-errors", "-fno-defer-type-errors", "-fdefer-typed-holes",
+      "-fno-defer-typed-holes", "-fdefer-out-of-scope-variables",
+      "-fno-defer-out-of-scope-variables", "-fdefer-diagnostics",
+      "-fno-defer-diagnostics", "-Wmissing-signatures", "-Wno-missing-signatures",
+      "-Wmissing-local-signatures", "-Wmissing-exported-signatures",
+      "-Wdeferred-type-errors", "-Wno-deferred-type-errors",
+      "-Wdeferred-out-of-scope-variables", "-Wno-deferred-out-of-scope-variables",
+      "-Wincomplete-patterns", "-Wno-incomplete-patterns",
+      "-Wincomplete-record-updates", "-Wno-incomplete-record-updates",
+      "-Wincomplete-uni-patterns", "-Wno-incomplete-uni-patterns",
+      "-Werror=missing-signatures", "-Wno-error=missing-signatures",
+      "-Werror=deferred-type-errors", "-Wno-error=deferred-type-errors",
+      "-Werror=incomplete-patterns", "-Wno-error=incomplete-patterns",
+      "-Werror=incomplete-record-updates", "-Werror=incomplete-uni-patterns",
+      "-Wwarn=missing-signatures", "-Wwarn=deferred-type-errors");
 
   /**
    * Value-taking GHC flags forwarded verbatim with their value
