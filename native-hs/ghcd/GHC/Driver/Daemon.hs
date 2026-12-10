@@ -34,6 +34,14 @@ module GHC.Driver.Daemon
   , isParallelFlag
   , isDumpHiFlag
   , scheduleWaves
+    -- * W278 -dynamic-too / -haddock-opts / --show-iface vocabulary
+  , isDynamicTooFlag
+  , dynamicTooSuffix
+  , isHaddockOptsFlag
+  , haddockOptOf
+  , validHaddockOpt
+  , isShowIfaceFlag
+  , showIfaceOf
   ) where
 
 import Data.Bits (complement, rotateR, shiftR, xor, (.&.), (.|.))
@@ -521,3 +529,73 @@ scheduleWaves jobs mods
     intercalateComma277 [] = ""
     intercalateComma277 [x] = x
     intercalateComma277 (x : xs) = x ++ "," ++ intercalateComma277 xs
+
+-- Note [W278 -dynamic-too / -haddock-opts / --show-iface parity]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The remaining GHC flag vocabulary the unified @exe:ghc@ refused
+-- before w278: the boolean @-dynamic-too@ (also produce the dynamic
+-- companion artifact, named by appending 'dynamicTooSuffix' to the
+-- primary artifact path; @=@ forms refuse in the caller, matching
+-- pinned @ghc@), the repeatable @-haddock-opts OPT@ (pair and @=@
+-- forms; operands are typically haddock flags such as
+-- @--show-interface@, so only non-empty and control-free operands
+-- are well-formed), and @--show-iface@ queries (pair and @=@ forms;
+-- exactly one file, classified here so both entrypoints share the
+-- spelling table). See Note [W277 -j parallel scheduling / -ddump-hi]
+-- and Note [W278 -dynamic-too/-haddock-opts] in 'GhcdMain'.
+
+-- | Whether a token is the @-dynamic-too@ flag (bare forms only).
+--
+-- See Note [W278 -dynamic-too / -haddock-opts / --show-iface parity].
+isDynamicTooFlag :: String -> Bool
+isDynamicTooFlag a = a == "-dynamic-too" || a == "--dynamic-too"
+
+-- | Suffix appended to a primary artifact path for its dynamic
+-- companion under @-dynamic-too@.
+--
+-- See Note [W278 -dynamic-too / -haddock-opts / --show-iface parity].
+dynamicTooSuffix :: String
+dynamicTooSuffix = ".dyn"
+
+-- | The @=@ operand of a @-haddock-opts=OPT@ token, if any.
+--
+-- See Note [W278 -dynamic-too / -haddock-opts / --show-iface parity].
+haddockOptOf :: String -> Maybe String
+haddockOptOf a = case dropPfx "-haddock-opts=" a of
+  Just v -> Just v
+  Nothing -> dropPfx "--haddock-opts=" a
+
+-- | Whether a token is @-haddock-opts@-shaped (pair flag or @=@ form).
+--
+-- See Note [W278 -dynamic-too / -haddock-opts / --show-iface parity].
+isHaddockOptsFlag :: String -> Bool
+isHaddockOptsFlag a = a == "-haddock-opts" || a == "--haddock-opts"
+  || case haddockOptOf a of
+       Just _v -> True
+       Nothing -> False
+
+-- | A @-haddock-opts@ operand: nonempty and control-free.
+--
+-- See Note [W278 -dynamic-too / -haddock-opts / --show-iface parity].
+validHaddockOpt :: String -> Bool
+validHaddockOpt v = not (null v) && not (any isControl v)
+
+-- | The @=@ operand of a @--show-iface=FILE@ token, if any.
+--
+-- See Note [W278 -dynamic-too / -haddock-opts / --show-iface parity].
+showIfaceOf :: String -> Maybe String
+showIfaceOf a = dropPfx "--show-iface=" a
+
+-- | Whether a token is @--show-iface@-shaped (pair flag or @=@ form).
+--
+-- See Note [W278 -dynamic-too / -haddock-opts / --show-iface parity].
+isShowIfaceFlag :: String -> Bool
+isShowIfaceFlag a = a == "--show-iface"
+  || case showIfaceOf a of
+       Just _fp -> True
+       Nothing -> False
+
+dropPfx :: String -> String -> Maybe String
+dropPfx pfx s
+  | pfx `isPrefixOf` s = Just (drop (length pfx) s)
+  | otherwise = Nothing

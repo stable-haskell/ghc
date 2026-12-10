@@ -27,11 +27,13 @@
 -- > ghc  -ddump-mstg INPUT...    same dump-to-stdout text .mstg door
 -- > ghc  --from-mstg - --to-target=T  stdin .bmstg/.mstg stage (UnifiedMstgPhasePipe) to one artifact
 -- > ghc  --from-bmstg - --to-target=T  strict stdin .bmstg stage (BMSTG magic required)
--- > ghc  --make [--target=T] [-c] [-j[N]] [-ddump-hi] [-iDIR]...
+-- > ghc  --make [--target=T] [-c] [-j[N]] [-dynamic-too]
+-- >                         [-haddock-opts OPT]... [-ddump-hi] [-iDIR]...
 -- >                         [-o OUT | --out-dir DIR | -odir DIR]
 -- >                         [-hidir DIR] [--entry E] INPUT.hs...  (-j[N] bounds
 -- >                         concurrent module reads, -hidir writes one
--- >                         GHCD-HI 1 interface file per compiled module)
+-- >                         GHCD-HI 1 interface file per compiled module,
+-- >                         -dynamic-too also writes a .dyn companion)
 -- > ghc  --show-iface FILE  print a GHCD-HI/.mstg interface normalized, exit 0
 -- > ghc  --abi-hash FILE    print the FNV-1a64 content digest of one file
 -- >                         source-graph compile (Note [W272 --make source-graph dispatch]):
@@ -85,10 +87,14 @@ import GHC.Driver.Daemon
   , canonicalBackend
   , classifyDaemonArgs
   , daemonUsage
+  , dynamicTooSuffix
   , ghcdHealth
   , ghcdVersion
+  , haddockOptOf
   , irPipeStrictBmstg
   , isDumpHiFlag
+  , isDynamicTooFlag
+  , isHaddockOptsFlag
   , isParallelFlag
   , isStagePipeFlag
   , maxParallelJobs
@@ -96,6 +102,8 @@ import GHC.Driver.Daemon
   , normaliseIrPipeArgs
   , parallelJobsOf
   , scheduleWaves
+  , showIfaceOf
+  , validHaddockOpt
   )
 import GreenCst (chunkModule, renderGreenCst)
 import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
@@ -356,7 +364,7 @@ main = do
       ("--target" : bs) -> backendRoute "--target" bs
       ("--abi-hash" : rest) -> abiHashMain rest
       ["--show-iface", fp] -> showIfaceMain fp
-      [a] | Just fp <- showIfaceEq a -> showIfaceMain fp
+      [a] | Just fp <- showIfaceOf a -> showIfaceMain fp
       [a] | Just (flag, b) <- backendEq a -> backendRoute flag [b]
       _other -> daemonDispatch got
     daemonDispatch got = case classifyDaemonArgs got of
@@ -381,14 +389,14 @@ main = do
 unifiedUsageLines :: [String]
 unifiedUsageLines =
   [ daemonUsage
-  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-j[N]] [-ddump-hi] [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] INPUT... | --make [--target=T] [-c] [-j[N]] [-ddump-hi] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
+  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] INPUT... | --make [--target=T] [-c] [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
   ]
 
 infoLines :: [String]
 infoLines =
   [ ghcdVersion
   , "backends: " ++ intercalate " " backendNames
-  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --emit-bmstg --dump-mstg --emit-mstg -ddump-mstg --from-mstg --from-bmstg --to-target --make -c -j -ddump-hi -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
+  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --emit-bmstg --dump-mstg --emit-mstg -ddump-mstg --from-mstg --from-bmstg --to-target --make -c -j -dynamic-too -haddock-opts -ddump-hi -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
   , "os: " ++ SI.os
   , "arch: " ++ SI.arch
   , "build: cabal in-process (macOS/Linux)"
@@ -672,7 +680,8 @@ isTargetCompileArgs args = case targetArgRest args of
                 "-package-db", "--package-db", "-package", "--package",
                 "-hide-all-packages", "--hide-all-packages"]
         || isPkgFlagLike a || isOptFlagLike a || isParallelFlag a
-        || isDumpHiFlag a
+        || isDumpHiFlag a || isDynamicTooFlag a || isHaddockOptsFlag a
+        || "-dynamic-too=" `isPrefixOf` a
         || "--entry=" `isPrefixOf` a || "--out-dir=" `isPrefixOf` a
         || "--stem=" `isPrefixOf` a || "-odir=" `isPrefixOf` a
         || "--odir=" `isPrefixOf` a || "-hidir=" `isPrefixOf` a
@@ -878,6 +887,28 @@ dropPkgTokens (a : rest) = case pkgFlagOf a of
 -- See Note [W277 -j parallel scheduling / -ddump-hi] in
 -- 'GHC.Driver.Daemon' and Note [W273 -hidir/-odir/--show-iface].
 
+-- Note [W278 -dynamic-too/-haddock-opts parity]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Both compile doors (@--target=@ and @--make@\/@-c@) accept GHC's
+-- boolean @-dynamic-too@ and repeatable @-haddock-opts OPT@ (pair
+-- and @=@ forms, vocabulary in 'GHC.Driver.Daemon', last @-j@ /
+-- boolean wins as usual). @-dynamic-too@ also writes a dynamic
+-- companion artifact -- the primary bytes at
+-- @\<primary\> ++ dynamicTooSuffix@ (@.dyn@) -- beside a file
+-- primary (@-o FILE@, @--out-dir@\/@-odir@, or the @-c@ cwd\/dir
+-- routing); the stdout channel carries exactly one artifact, so
+-- @-dynamic-too@ with stdout output (including @-o -@) refuses
+-- fail-closed with no bytes written, and @-dynamic-too=ARG@
+-- refuses (the flag takes no argument, as in pinned @ghc@).
+-- @-haddock-opts@ operands are recorded in argv order on
+-- 'ccHaddockOpts' and validated (nonempty, control-free; flag-like
+-- operands such as @--show-interface@ are the normal case);
+-- haddock generation itself stays deferred, so operands never
+-- change lowering or artifact bytes. @--show-iface@ keeps its
+-- exactly-one-file shape (pair or @=@ form) on the query door.
+-- See Note [W278 -dynamic-too / -haddock-opts / --show-iface parity]
+-- in 'GHC.Driver.Daemon'.
+
 data CompileCfg = CompileCfg
   { ccEntry :: String
   , ccOut :: Maybe FilePath
@@ -891,10 +922,28 @@ data CompileCfg = CompileCfg
   , ccHideAll :: Bool
   , ccJobs :: Int
   , ccDumpHi :: Bool
+  , ccDynamicToo :: Bool
+  , ccHaddockOpts :: [String]
   } deriving (Eq, Show)
 
 defaultCompileCfg :: CompileCfg
-defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False []
+
+-- | First ill-formed @-haddock-opts@ operand, if any.
+-- See Note [W278 -dynamic-too/-haddock-opts parity].
+checkHaddockOpts :: [String] -> Maybe String
+checkHaddockOpts [] = Nothing
+checkHaddockOpts (o : os)
+  | validHaddockOpt o = checkHaddockOpts os
+  | otherwise = Just o
+
+-- | @-dynamic-too=ARG@ refusal text, 'Nothing' for other tokens.
+-- See Note [W278 -dynamic-too/-haddock-opts parity].
+dynamicTooArgRefusal :: String -> Maybe String
+dynamicTooArgRefusal a
+  | "-dynamic-too=" `isPrefixOf` a || "--dynamic-too=" `isPrefixOf` a =
+      Just ("-dynamic-too takes no argument: " ++ a)
+  | otherwise = Nothing
 
 -- | Compile-mode options plus inputs; @-@ and bare operands are inputs,
 -- empty operands and unknown flags refuse fail-closed.
@@ -903,17 +952,23 @@ parseCompileOpts = go defaultCompileCfg []
   where
     finish cfg inputs = case invalidPkgName (ccPackages cfg) of
       Just bad -> Left ("invalid package name for flag -package: " ++ bad)
-      Nothing -> Right (cfg, reverse inputs)
+      Nothing -> case checkHaddockOpts (ccHaddockOpts cfg) of
+        Just badOpt -> Left ("invalid argument to flag -haddock-opts: " ++ badOpt)
+        Nothing -> Right (cfg, reverse inputs)
     go cfg inputs [] = finish cfg inputs
     go cfg inputs ("--" : rest) = case invalidPkgName (ccPackages cfg) of
       Just bad -> Left ("invalid package name for flag -package: " ++ bad)
-      Nothing -> Right (cfg, reverse inputs ++ rest)
+      Nothing -> case checkHaddockOpts (ccHaddockOpts cfg) of
+        Just badOpt -> Left ("invalid argument to flag -haddock-opts: " ++ badOpt)
+        Nothing -> Right (cfg, reverse inputs ++ rest)
     go cfg inputs ("-package-db" : rest) = needOpt cfg inputs "-package-db" rest (\v c -> c {ccPkgDbs = ccPkgDbs c ++ [v]})
     go cfg inputs ("--package-db" : rest) = needOpt cfg inputs "-package-db" rest (\v c -> c {ccPkgDbs = ccPkgDbs c ++ [v]})
     go cfg inputs ("-package" : rest) = needOpt cfg inputs "-package" rest (\v c -> c {ccPackages = ccPackages c ++ [v]})
     go cfg inputs ("--package" : rest) = needOpt cfg inputs "-package" rest (\v c -> c {ccPackages = ccPackages c ++ [v]})
     go cfg inputs ("-hide-all-packages" : rest) = go (cfg {ccHideAll = True}) inputs rest
     go cfg inputs ("--hide-all-packages" : rest) = go (cfg {ccHideAll = True}) inputs rest
+    go cfg inputs ("-haddock-opts" : rest) = needOpt cfg inputs "-haddock-opts" rest (\v c -> c {ccHaddockOpts = ccHaddockOpts c ++ [v]})
+    go cfg inputs ("--haddock-opts" : rest) = needOpt cfg inputs "-haddock-opts" rest (\v c -> c {ccHaddockOpts = ccHaddockOpts c ++ [v]})
     go cfg inputs ("-o" : rest) = needOpt cfg inputs "-o" rest (\v c -> c {ccOut = Just v})
     go cfg inputs ("--entry" : rest) = needOpt cfg inputs "--entry" rest (\v c -> c {ccEntry = v})
     go cfg inputs ("--out-dir" : rest) = needOpt cfg inputs "--out-dir" rest (\v c -> c {ccOutDir = Just v})
@@ -927,6 +982,9 @@ parseCompileOpts = go defaultCompileCfg []
           Left why -> Left why
           Right n -> go (cfg {ccJobs = n}) inputs rest
       | isDumpHiFlag a = go (cfg {ccDumpHi = True}) inputs rest
+      | Just why <- dynamicTooArgRefusal a = Left why
+      | isDynamicTooFlag a = go (cfg {ccDynamicToo = True}) inputs rest
+      | Just v <- haddockOptOf a = optEq cfg inputs "-haddock-opts" v rest (\v c -> c {ccHaddockOpts = ccHaddockOpts c ++ [v]})
       | isOptFlagLike a = case optFlagLevel a of
           Left why -> Left why
           Right lvl -> go (cfg {ccOptLevel = lvl}) inputs rest
@@ -1234,9 +1292,6 @@ hiHintOf p
 refuseQuery :: String -> IO ()
 refuseQuery msg = hPutStrLn stderr ("ghc: refusing: " ++ msg) >> exitFailure
 
-showIfaceEq :: String -> Maybe String
-showIfaceEq a = stripPrefix "--show-iface=" a
-
 showIfaceMain :: FilePath -> IO ()
 showIfaceMain fp
   | null fp = refuseQuery "--show-iface requires a file argument"
@@ -1365,7 +1420,15 @@ emitArtifacts cfg arts
       (Just out, Nothing) -> case arts of
         [TargetArtifact t bytes _mod] -> do
           _ <- eitherOrRefuse (verifyArtifact t bytes)
-          if out == "-" then writeBytesStdout bytes else writeFileChecked out bytes
+          if out == "-"
+            then if ccDynamicToo cfg
+                   then refuseBackend "compile: -dynamic-too cannot write a dynamic companion to stdout (-o -)" >> exitFailure
+                   else writeBytesStdout bytes
+            else do
+              writeFileChecked out bytes
+              if ccDynamicToo cfg
+                then writeFileChecked (out ++ dynamicTooSuffix) bytes
+                else pure ()
         _otherwise -> refuseBackend "compile: -o needs exactly one --target" >> exitFailure
       (Nothing, Just dir) -> do
         r <- try (createDirectoryIfMissing True dir) :: IO (Either SomeException ())
@@ -1377,11 +1440,16 @@ emitArtifacts cfg arts
               Nothing -> ccEntry cfg
         mapM_ (\(TargetArtifact t bytes _mod) -> do
                  _ <- eitherOrRefuse (verifyArtifact t bytes)
-                 writeFileChecked (dir </> (stem ++ targetSuffix t)) bytes) arts
+                 writeFileChecked (dir </> (stem ++ targetSuffix t)) bytes
+                 if ccDynamicToo cfg
+                   then writeFileChecked (dir </> (stem ++ targetSuffix t ++ dynamicTooSuffix)) bytes
+                   else pure ()) arts
       (Nothing, Nothing) -> case arts of
         [TargetArtifact t bytes _mod] -> do
           _ <- eitherOrRefuse (verifyArtifact t bytes)
-          writeBytesStdout bytes
+          if ccDynamicToo cfg
+            then refuseBackend "compile: -dynamic-too needs -o FILE or --out-dir DIR (stdout carries one artifact)" >> exitFailure
+            else writeBytesStdout bytes
         _otherwise ->
           refuseBackend "compile: multiple targets need --out-dir DIR" >> exitFailure
   where
@@ -1449,7 +1517,9 @@ parseMakeOpts = go defaultMakeCfg []
   where
     pkgBad cfg = case invalidPkgName (ccPackages (mkCfg cfg)) of
       Just bad -> Just ("invalid package name for flag -package: " ++ bad)
-      Nothing -> Nothing
+      Nothing -> case checkHaddockOpts (ccHaddockOpts (mkCfg cfg)) of
+        Just badOpt -> Just ("invalid argument to flag -haddock-opts: " ++ badOpt)
+        Nothing -> Nothing
     go cfg inputs [] = case pkgBad cfg of
       Just e -> Left e
       Nothing -> Right (cfg {mkDirsRev = reverse (mkDirsRev cfg)}, reverse inputs)
@@ -1462,6 +1532,8 @@ parseMakeOpts = go defaultMakeCfg []
     go cfg inputs ("--package" : rest) = needOpt cfg inputs "-package" rest (\v c -> c {mkCfg = (mkCfg c) {ccPackages = ccPackages (mkCfg c) ++ [v]}})
     go cfg inputs ("-hide-all-packages" : rest) = go (cfg {mkCfg = (mkCfg cfg) {ccHideAll = True}}) inputs rest
     go cfg inputs ("--hide-all-packages" : rest) = go (cfg {mkCfg = (mkCfg cfg) {ccHideAll = True}}) inputs rest
+    go cfg inputs ("-haddock-opts" : rest) = needOpt cfg inputs "-haddock-opts" rest (\v c -> c {mkCfg = (mkCfg c) {ccHaddockOpts = ccHaddockOpts (mkCfg c) ++ [v]}})
+    go cfg inputs ("--haddock-opts" : rest) = needOpt cfg inputs "-haddock-opts" rest (\v c -> c {mkCfg = (mkCfg c) {ccHaddockOpts = ccHaddockOpts (mkCfg c) ++ [v]}})
     go cfg inputs ("--make" : rest) = go cfg inputs rest
     go cfg inputs ("-c" : rest) = go (cfg {mkCompileOnly = True}) inputs rest
     go cfg inputs ("--target" : rest) = needOpt cfg inputs "--target" rest (\v c -> c {mkTarget = Just v})
@@ -1480,6 +1552,9 @@ parseMakeOpts = go defaultMakeCfg []
           Left why -> Left why
           Right n -> go (cfg {mkCfg = (mkCfg cfg) {ccJobs = n}}) inputs rest
       | isDumpHiFlag a = go (cfg {mkCfg = (mkCfg cfg) {ccDumpHi = True}}) inputs rest
+      | Just why <- dynamicTooArgRefusal a = Left why
+      | isDynamicTooFlag a = go (cfg {mkCfg = (mkCfg cfg) {ccDynamicToo = True}}) inputs rest
+      | Just v <- haddockOptOf a = optEq cfg inputs "-haddock-opts" v rest (\v c -> c {mkCfg = (mkCfg c) {ccHaddockOpts = ccHaddockOpts (mkCfg c) ++ [v]}})
       | isOptFlagLike a = case optFlagLevel a of
           Left why -> Left why
           Right lvl -> go (cfg {mkCfg = (mkCfg cfg) {ccOptLevel = lvl}}) inputs rest
@@ -1819,7 +1894,10 @@ compileRoot mcfg cfg targets prof topo byName rootName = do
   emitMakeHiFiles cfg (makeUnitOf modules) closure
   mapM_ (\(TargetArtifact t bytes _mod) -> do
            _ <- eitherOrRefuse (verifyArtifact t bytes)
-           writeFileChecked (compileOnlyPath cfg stem t) bytes) arts
+           writeFileChecked (compileOnlyPath cfg stem t) bytes
+           if ccDynamicToo cfg
+             then writeFileChecked (compileOnlyPath cfg stem t ++ dynamicTooSuffix) bytes
+             else pure ()) arts
 
 compileOnlyPath :: CompileCfg -> String -> MultiTarget -> FilePath
 compileOnlyPath cfg stem t = case ccOut cfg of

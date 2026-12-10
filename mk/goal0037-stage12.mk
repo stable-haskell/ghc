@@ -59,9 +59,9 @@ REAL_PKGS = exe:ghcd exe:ghc lib:ghc-jvm-umbrella lib:pkg-cas lib:cas-ghc-lib
 
 .DEFAULT_GOAL := all
 
-.PHONY: all stage1 stage2 self-check clean check-tools prepare-src multi-module-check stage12-pkg-check stage1-multilib-check target-dispatch-check make-multitarget-check parallel-dump-hi-check
+.PHONY: all stage1 stage2 self-check clean check-tools prepare-src multi-module-check stage12-pkg-check stage1-multilib-check target-dispatch-check make-multitarget-check parallel-dump-hi-check dynamic-haddock-check
 
-all: stage1 stage2 target-dispatch-check make-multitarget-check parallel-dump-hi-check ## Build both stages (default).
+all: stage1 stage2 target-dispatch-check make-multitarget-check parallel-dump-hi-check dynamic-haddock-check ## Build both stages (default).
 
 check-tools: ## Fail closed when the Haskell toolchain is missing.
 	@command -v "$(GHC)" >/dev/null 2>&1 || { echo "goal0037: no GHC found (set GHC= or PINNED_GHC=)" >&2; exit 1; }
@@ -241,6 +241,30 @@ parallel-dump-hi-check: stage1 ## Smoke -j<N> determinism, -ddump-hi stderr dump
 	@rm -f "$(BUILD)/par-dump-hi/neg.jar"
 	@cd "$(BUILD)/par-dump-hi" && PATH="$(BUILD)/par-dump-hi/poison-empty" "$(STAGE1_GHC_BIN)" --make -j2 --target=bogus -o neg.jar Main.hs 2>/dev/null && { echo "goal0037: --make -j2 bogus target accepted" >&2; exit 1; } || true
 	@test ! -e "$(BUILD)/par-dump-hi/neg.jar" || { echo "goal0037: --make -j2 bogus target left artifact" >&2; exit 1; }
+
+# W278-s7a: -dynamic-too/-haddock-opts/-j<N> parity + --show-iface on
+# both compile doors (poisoned PATH: in-process only). -dynamic-too
+# writes a byte-identical <artifact>.dyn companion beside a file
+# primary and refuses the stdout channel; -haddock-opts records
+# validated operands without changing artifacts.
+dynamic-haddock-check: stage1 ## Smoke -dynamic-too companion, -haddock-opts recording, --show-iface=FILE.
+	@command -v java >/dev/null 2>&1 || { echo "goal0037: no java found for dynamic-haddock-check" >&2; exit 1; }
+	@mkdir -p "$(BUILD)/dyn-haddock/poison-empty"
+	@printf 'module Lib where\nanswer = 40 + 2\n' > "$(BUILD)/dyn-haddock/Lib.hs"
+	@printf 'module Main where\nimport Lib\nentry = Lib.answer\n' > "$(BUILD)/dyn-haddock/Main.hs"
+	@cd "$(BUILD)/dyn-haddock" && PATH="$(BUILD)/dyn-haddock/poison-empty" "$(STAGE1_GHC_BIN)" --make -j2 -dynamic-too -haddock-opts --show-interface -haddock-opts=--lib --target=jvm -hidir hi -o dyn.jar Main.hs || { echo "goal0037: --make -dynamic-too/-haddock-opts/-j2 failed" >&2; exit 1; }
+	@cmp "$(BUILD)/dyn-haddock/dyn.jar" "$(BUILD)/dyn-haddock/dyn.jar.dyn" || { echo "goal0037: .dyn companion differs from primary" >&2; exit 1; }
+	@java -jar "$(BUILD)/dyn-haddock/dyn.jar" > "$(BUILD)/dyn-haddock/run.out" 2>/dev/null || { echo "goal0037: dyn jar failed to run" >&2; exit 1; }
+	@grep -qx 42 "$(BUILD)/dyn-haddock/run.out" || { echo "goal0037: dyn jar output != 42" >&2; exit 1; }
+	@cd "$(BUILD)/dyn-haddock" && PATH="$(BUILD)/dyn-haddock/poison-empty" "$(STAGE1_GHC_BIN)" --make -j1 --target=jvm -o plain.jar Main.hs && cmp dyn.jar plain.jar || { echo "goal0037: plain jar differs (flags changed artifact)" >&2; exit 1; }
+	@test ! -e "$(BUILD)/dyn-haddock/plain.jar.dyn" || { echo "goal0037: .dyn written without -dynamic-too" >&2; exit 1; }
+	@cd "$(BUILD)/dyn-haddock" && PATH="$(BUILD)/dyn-haddock/poison-empty" "$(STAGE1_GHC_BIN)" --target=jvm -j2 -dynamic-too -haddock-opts x -odir od Main.hs Lib.hs && cmp od/entry.jar od/entry.jar.dyn || { echo "goal0037: --target -dynamic-too failed" >&2; exit 1; }
+	@"$(STAGE1_GHC_BIN)" --show-iface="$(BUILD)/dyn-haddock/hi/Lib.hi" > "$(BUILD)/dyn-haddock/shown.txt" && cmp "$(BUILD)/dyn-haddock/hi/Lib.hi" "$(BUILD)/dyn-haddock/shown.txt" || { echo "goal0037: --show-iface=FILE round-trip failed" >&2; exit 1; }
+	@cd "$(BUILD)/dyn-haddock" && PATH="$(BUILD)/dyn-haddock/poison-empty" "$(STAGE1_GHC_BIN)" --make -dynamic-too --target=jvm Main.hs > dyn.stdout 2>/dev/null && { echo "goal0037: -dynamic-too stdout accepted" >&2; exit 1; } || true
+	@test ! -s "$(BUILD)/dyn-haddock/dyn.stdout" || { echo "goal0037: -dynamic-too stdout refusal wrote bytes" >&2; exit 1; }
+	@rm -f "$(BUILD)/dyn-haddock/neg.jar"
+	@for bad in "-dynamic-too=x" "-haddock-opts="; do cd "$(BUILD)/dyn-haddock" && PATH="$(BUILD)/dyn-haddock/poison-empty" "$(STAGE1_GHC_BIN)" --make $$bad --target=jvm -o neg.jar Main.hs 2>/dev/null && { echo "goal0037: --make $$bad accepted" >&2; exit 1; } || true; test ! -e "$(BUILD)/dyn-haddock/neg.jar" || { echo "goal0037: --make $$bad left artifact" >&2; exit 1; }; done
+	@cd "$(BUILD)/dyn-haddock" && PATH="$(BUILD)/dyn-haddock/poison-empty" "$(STAGE1_GHC_BIN)" --make -haddock-opts 2>/dev/null && { echo "goal0037: dangling -haddock-opts accepted" >&2; exit 1; } || true
 
 self-check: stage2 ## Run the stage-2 resident acceptance probes.
 	@"$(STAGE2_BIN)" --health
