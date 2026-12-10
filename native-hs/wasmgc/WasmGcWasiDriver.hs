@@ -2404,12 +2404,20 @@ synthesizeWasiCli kmod spec = do
       , wmFuncs = wmFuncs shifted ++ helperFuncs ++ [startFunc]
       -- WASI Preview 1 hosts require the guest memory exported as
       -- @"memory"@, alongside the @_start@ command entry.
-      , wmExports = wmExports shifted ++ [ExpMem "memory" 0, ExpFunc "_start" (fiStart lk)]
+      -- See Note [WASI stdout/stderr/exitCode and _start in
+      -- WasmGC] in 'MstgToWasmGc': a kernel using the print\\/exit
+      -- lane already exports a synthetic @_start@ (and @"memory"@);
+      -- drop those so the driver's own command entry is unique.
+      , wmExports = [e | e <- wmExports shifted, exportNameOf e `notElem` ["_start", "memory"]]
+          ++ [ExpMem "memory" 0, ExpFunc "_start" (fiStart lk)]
       , wmStart = Just (fiStart lk)
       , wmMems = [WasmMem wasiCliMemoryPages wasiCliMemoryPages]
       }
   where
     projSig (sig, _, _, _) = sig
+    exportNameOf (ExpFunc n _) = n
+    exportNameOf (ExpGlobal n _) = n
+    exportNameOf (ExpMem n _) = n
 
 -- | Append signatures with first-use deduplication, returning the
 -- extended groups and one index per signature.

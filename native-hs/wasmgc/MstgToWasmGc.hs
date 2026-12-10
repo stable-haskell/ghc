@@ -951,6 +951,37 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- [CString literals in WasmGC] for the string-literal spine the
 -- walk consumes.
 
+-- Note [WASI stdout/stderr/exitCode and _start in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The remaining standard-output spellings real programs use lower
+-- onto the 'hPutStr2' walk above (See Note [Standard output in
+-- WasmGC]): @putStr@ is @hPutStr2 stdout s False@, @hPutStr@ is
+-- @hPutStr2 h s False@ and @hPutStrLn@ is @hPutStr2 h s True@, so
+-- @stdout@ writes to WASI fd 1 and @stderr@ to fd 2 through the
+-- one @fd_write@ import, and any other handle refuses fail closed
+-- in 'cmpPutStr'. Process exit lowers to the WASI
+-- @proc_exit@ import (@wasi_snapshot_preview1.proc_exit@,
+-- @(i32) -> ()@, appended after @fd_write@ exactly when an exit
+-- builtin compiled): @exitSuccess@ exits 0, @exitFailure@ exits 1
+-- (previously a diagnostic trap, rc 134 under wasmtime instead of
+-- the native exit code 1), and @exitWith@ reads the stored tag of
+-- its @ExitCode@ argument -- @ExitSuccess@ exits 0, @ExitFailure n@
+-- unboxes the boxed @Int@ payload and exits with it -- trapping on
+-- any other constructor instead of fabricating a code. Modules
+-- using either lane additionally export a synthetic @_start@
+-- command entry (See Note [WASI stdout/stderr/exitCode and _start
+-- in WasmGC] at 'compileWith') that calls the program entry, drops
+-- its dummy result, and returns, so a plain @wasmtime run prog.wasm@
+-- executes the program with its WASI stdout\/stderr and exit code
+-- observable as process behaviour; the @main@ export is unchanged
+-- for --invoke hosts, and the paired-CLI driver
+-- ('WasmGcWasiDriver') strips the synthetic @_start@\/@"memory"@
+-- exports when it links its own command entry. Top-level @String@
+-- CAF thunks (See Note [CString literals in WasmGC]) rewrite
+-- through the same literal-spine pass regardless of case flavour
+-- or direct-application shape, so several string CAFs initialize
+-- independently on first use.
+
 -- | Fail closed with the mandated refusal prefix.
 refuse :: String -> Either String a
 refuse reason = Left ("refuse-wasmgc: " ++ reason)
@@ -1098,6 +1129,72 @@ isPrintIdent ident =
     && miModule ident == Just "GHC.Internal.System.IO"
     && miName ident == "print"
 
+-- | Exact GHC identities for the remaining standard-output and
+-- process-exit spellings (See Note [WASI stdout/stderr/exitCode and
+-- _start in WasmGC]): @putStr@ on stdout, @hPutStr@\\/@hPutStrLn@ on
+-- an explicit handle, and the @System.Exit@ trio. Real @.hs@
+-- programs spell every one of these directly, so each lowers onto
+-- the same @fd_write@ walk or the @proc_exit@ import below instead
+-- of refusing as an unknown function.
+isPutStrIdent :: MstgIdent -> Bool
+isPutStrIdent ident =
+  miUnit ident == Just "ghc-internal"
+    && miModule ident == Just "GHC.Internal.System.IO"
+    && miName ident == "putStr"
+
+isHPutStrIdent :: MstgIdent -> Bool
+isHPutStrIdent ident =
+  miUnit ident == Just "ghc-internal"
+    && miModule ident == Just "GHC.Internal.IO.Handle.Text"
+    && miName ident == "hPutStr"
+
+isHPutStrLnIdent :: MstgIdent -> Bool
+isHPutStrLnIdent ident =
+  miUnit ident == Just "ghc-internal"
+    && miModule ident == Just "GHC.Internal.IO.Handle.Text"
+    && miName ident == "hPutStrLn"
+
+isExitWithIdent :: MstgIdent -> Bool
+isExitWithIdent ident =
+  miUnit ident == Just "ghc-internal"
+    && miModule ident == Just "GHC.Internal.System.Exit"
+    && miName ident == "exitWith"
+
+isExitSuccessIdent :: MstgIdent -> Bool
+isExitSuccessIdent ident =
+  miUnit ident == Just "ghc-internal"
+    && miModule ident == Just "GHC.Internal.System.Exit"
+    && miName ident == "exitSuccess"
+
+isExitFailureIdent :: MstgIdent -> Bool
+isExitFailureIdent ident =
+  miUnit ident == Just "ghc-internal"
+    && miModule ident == Just "GHC.Internal.System.Exit"
+    && miName ident == "exitFailure"
+
+-- | The @ExitCode@ constructors the @proc_exit@ lane dispatches on
+-- (See Note [WASI stdout/stderr/exitCode and _start in WasmGC]):
+-- synthetic spellings for declaration materialisation; the code
+-- generator resolves the real constructor identities from the type
+-- environment by module and name ('exitConByName').
+exitSuccessCon, exitFailureCon :: MstgIdent
+exitSuccessCon =
+  MstgIdent (Just "ghc-internal") (Just "GHC.Internal.IO.Exception") "d" "ExitSuccess" Nothing Nothing
+exitFailureCon =
+  MstgIdent (Just "ghc-internal") (Just "GHC.Internal.IO.Exception") "d" "ExitFailure" Nothing Nothing
+
+-- | The additional standard-output spellings (See Note [WASI
+-- stdout/stderr/exitCode and _start in WasmGC]) and the process-exit
+-- trio, grouped for the callee-sort tables that must agree at every
+-- pass.
+isWasiPrintIdent :: MstgIdent -> Bool
+isWasiPrintIdent ident =
+  isPutStrIdent ident || isHPutStrIdent ident || isHPutStrLnIdent ident
+
+isWasiExitIdent :: MstgIdent -> Bool
+isWasiExitIdent ident =
+  isExitWithIdent ident || isExitSuccessIdent ident || isExitFailureIdent ident
+
 -- | The @Int@ 'Show' dictionary 'print' carries for boxed integers:
 -- the only dictionary this lane renders (every other @Show@
 -- instance refuses fail closed in 'cmpPrintInt').
@@ -1222,7 +1319,7 @@ isUnpackCStringIdent ident =
 -- by exact GHC identity.
 stdoutArgIdent :: MstgIdent
 stdoutArgIdent =
-  MstgIdent (Just "ghc-internal") (Just "GHC.Internal.IO.Handle.FD") "v" "stdout" Nothing Nothing
+  MstgIdent (Just "ghc-internal") (Just "GHC.Internal.IO.StdHandles") "v" "stdout" Nothing Nothing
 
 -- | The boxed-integer constructor 'print' unboxes through (See
 -- Note [Standard output in WasmGC]): @I#@ carries its @Int#@
@@ -1243,14 +1340,16 @@ printFloatCon =
   MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "F#" Nothing Nothing
 
 -- | Standard handle to WASI file descriptor (See Note [Standard
--- output in WasmGC]): 'stdout' writes to 1, 'stderr' to 2.
+-- output in WasmGC]): 'stdout' writes to 1, 'stderr' to 2. GHC
+-- 9.14 homes the handles in @GHC.Internal.IO.StdHandles@; the
+-- older @Handle.FD@ spelling is accepted as well.
 stdHandleFd :: MstgIdent -> Maybe Integer
 stdHandleFd ident
   | miUnit ident == Just "ghc-internal"
-  , miModule ident == Just "GHC.Internal.IO.Handle.FD"
+  , miModule ident `elem` map Just ["GHC.Internal.IO.Handle.FD", "GHC.Internal.IO.StdHandles"]
   , miName ident == "stdout" = Just 1
   | miUnit ident == Just "ghc-internal"
-  , miModule ident == Just "GHC.Internal.IO.Handle.FD"
+  , miModule ident `elem` map Just ["GHC.Internal.IO.Handle.FD", "GHC.Internal.IO.StdHandles"]
   , miName ident == "stderr" = Just 2
   | otherwise = Nothing
 
@@ -1283,6 +1382,21 @@ wasiPrintFdWriteSig = FuncType [VT_I32, VT_I32, VT_I32, VT_I32] [VT_I32]
 -- the module uses print builtins.
 fdWriteIdx :: Ctx -> Word32
 fdWriteIdx ctx = fromIntegral (length (cxJsPlan ctx))
+
+-- | WASI @proc_exit@ signature (See Note [WASI
+-- stdout/stderr/exitCode and _start in WasmGC]): @(i32) -> ()@.
+wasiProcExitSig :: FuncType
+wasiProcExitSig = FuncType [VT_I32] []
+
+-- | Function index of the @proc_exit@ import (See Note [WASI
+-- stdout/stderr/exitCode and _start in WasmGC]): appended after
+-- the JavaScript imports and after @fd_write@ when the module
+-- also uses the print lane.
+procExitIdx :: Ctx -> Word32
+procExitIdx ctx =
+  fdWriteIdx ctx + case cxUsesPrint ctx of
+    True -> 1
+    False -> 0
 
 -- | Print memory geometry (See Note [Standard output in WasmGC]):
 -- two pages; rendered bytes grow up from address 0; the single
@@ -2474,6 +2588,8 @@ moduleUsesPrintLane mod_ = any (exprAny isLaneApp) bodies
     isLaneIdent fun =
       isItosIdent fun || isHPutStr2Ident fun || isPrintIdent fun
         || isPutStrLnIdent fun || isNumIntOpIdent fun
+        || isPutStrIdent fun || isHPutStrIdent fun || isHPutStrLnIdent fun
+        || isExitWithIdent fun || isExitSuccessIdent fun || isExitFailureIdent fun
         || isShowIdent fun || isAppendIdent fun || isMapIdent fun
         || isNewIORefIdent fun || isReadIORefIdent fun || isWriteIORefIdent fun
         || isBindIOIdent fun || isThenIOIdent fun
@@ -2484,7 +2600,7 @@ moduleUsesPrintLane mod_ = any (exprAny isLaneApp) bodies
 printLaneDecls :: MstgModule -> ([MstgDataCon], [MstgTyCon])
 printLaneDecls mod_
   | not (moduleUsesPrintLane mod_) = (mstgDataCons mod_, mstgTyCons mod_)
-  | otherwise = (mstgDataCons mod_ ++ missingCons, map augmentTy (mstgTyCons mod_) ++ missingTys)
+  | otherwise = (map fixExitFailureRow (mstgDataCons mod_) ++ missingCons, map augmentTy (mstgTyCons mod_) ++ missingTys)
   where
     tyIdentOf name = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "t" name Nothing Nothing
     conIdentOf name = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" name Nothing Nothing
@@ -2500,15 +2616,39 @@ printLaneDecls mod_
       -- lanes unbox @D#@\\/@F#@ payloads exactly like @I#@.
       , (tyIdentOf "Double", [(printDoubleCon, 1, 1, [MstgRep "double"])])
       , (tyIdentOf "Float", [(printFloatCon, 1, 1, [MstgRep "float"])])
+      -- See Note [WASI stdout/stderr/exitCode and _start in WasmGC]:
+      -- the 'proc_exit' lane dispatches on these tags; materialise
+      -- the declarations when a program reaches 'exitWith' without
+      -- its own 'ExitCode' rows surviving to this module.
+      , ( MstgIdent (Just "ghc-internal") (Just "GHC.Internal.IO.Exception") "t" "ExitCode" Nothing Nothing
+        , [(exitSuccessCon, 1, 0, []), (exitFailureCon, 2, 1, [liftedRep])]
+        )
       ]
     declaredCons = [c | MstgDataCon c _ _ _ _ <- mstgDataCons mod_]
     declaredTys = [t | MstgTyCon t _ <- mstgTyCons mod_]
+    -- See Note [WASI stdout/stderr/exitCode and _start in WasmGC]:
+    -- when the module already declares 'ExitCode' (under its real
+    -- identity), the synthetic lane rows must not duplicate the
+    -- tycon, or the 'proc_exit' dispatch would cast against the
+    -- synthetic parent instead of the value's own type.
+    exitCodeDeclared = any (\ty -> miName ty == "ExitCode") declaredTys
+    specsForDecls = [spec | spec@(ty, _) <- laneSpecs, not (miName ty == "ExitCode" && exitCodeDeclared)]
     laneConsOf (ty, specs) = [MstgDataCon con ty tag arity (FieldReps reps) | (con, tag, arity, reps) <- specs]
-    missingCons = [dc | spec <- laneSpecs, dc@(MstgDataCon con _ _ _ _) <- laneConsOf spec, con `notElem` declaredCons]
-    missingTys = [MstgTyCon ty [(con, tag) | (con, tag, _, _) <- specs] | (ty, specs) <- laneSpecs, ty `notElem` declaredTys]
-    augmentTy (MstgTyCon tid pairs) = case lookup tid laneSpecs of
+    missingCons = [dc | spec <- specsForDecls, dc@(MstgDataCon con _ _ _ _) <- laneConsOf spec, con `notElem` declaredCons]
+    missingTys = [MstgTyCon ty [(con, tag) | (con, tag, _, _) <- specs] | (ty, specs) <- specsForDecls, ty `notElem` declaredTys]
+    augmentTy (MstgTyCon tid pairs) = case lookup tid specsForDecls of
       Just specs -> MstgTyCon tid (pairs ++ [(con, tag) | (con, tag, _, _) <- specs, con `notElem` map fst pairs])
       Nothing -> MstgTyCon tid pairs
+    -- See Note [WASI stdout/stderr/exitCode and _start in WasmGC]:
+    -- a declared 'ExitFailure' row may carry no payload fields
+    -- when the program never constructs it; the 'proc_exit'
+    -- dispatch still reads field 1, so repair that one row in
+    -- place (no duplicate constructor is introduced).
+    fixExitFailureRow dc@(MstgDataCon con ty tag _arity layout) = case layout of
+      FieldReps reps
+        | miName con == "ExitFailure" && reps /= [liftedRep] ->
+            MstgDataCon con ty tag 1 (FieldReps [liftedRep])
+      _ -> dc
 
 -- | Build the leading recursive group: @$Closure@, @$Thunk@, then per
 -- tycon its base followed by constructors in tycon order, then
@@ -3150,6 +3290,9 @@ rawValueSorts te callee env expr = case expr of
       rawValueSorts te callee (foldr (uncurry Map.insert) env ext) rhs
     rawVar env0 ident
       | isWasmBottom ident = Right RInt
+      -- See Note [WASI stdout/stderr/exitCode and _start in WasmGC]:
+      -- bare 'exitSuccess'\/ 'exitFailure' values carry the dummy.
+      | isWasiExitIdent ident = Right RInt
       | otherwise = case Map.lookup ident env0 of
           Just raw -> Right raw
           Nothing -> refuse ("unbound variable: " ++ show ident)
@@ -3684,7 +3827,7 @@ computeResults te defs globOf = do
       -- the unit dummy.
       | isItosIdent ident = Right [RLifted]
       | isHPutStr2Ident ident = Right [RInt]
-      | isPrintIdent ident || isPutStrLnIdent ident = Right [RInt]
+      | isPrintIdent ident || isPutStrLnIdent ident || isWasiPrintIdent ident || isWasiExitIdent ident = Right [RInt]
       | isNumIntOpIdent ident = Right [RLifted]
       -- See Notes [Heap strings in WasmGC] and [IORef in WasmGC]:
       -- 'show', '(++)' and 'map' build heap spines; 'readIORef'
@@ -3772,6 +3915,8 @@ isEffectIdent ident =
     || isPrintIdent ident
     || isPutStrLnIdent ident
     || isHPutStr2Ident ident
+    || isWasiPrintIdent ident
+    || isWasiExitIdent ident
 
 -- | Whether an expression is an effect intrinsic ('MOp' with one of
 -- the seven intrinsic spellings).
@@ -3874,7 +4019,7 @@ collectWalk te rawRes defs globOf liftBind deferred key = do
       -- See Note [Standard output in WasmGC].
       | isItosIdent ident = Right [RLifted]
       | isHPutStr2Ident ident = Right [RInt]
-      | isPrintIdent ident || isPutStrLnIdent ident = Right [RInt]
+      | isPrintIdent ident || isPutStrLnIdent ident || isWasiPrintIdent ident || isWasiExitIdent ident = Right [RInt]
       | isNumIntOpIdent ident = Right [RLifted]
       -- See Notes [Heap strings in WasmGC] and [IORef in WasmGC].
       | isShowIdent ident || isAppendIdent ident || isMapIdent ident = Right [RLifted]
@@ -4699,7 +4844,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       -- See Note [Standard output in WasmGC].
       | isItosIdent ident = Right [closureSort te]
       | isHPutStr2Ident ident = Right [VT_I64]
-      | isPrintIdent ident || isPutStrLnIdent ident = Right [VT_I64]
+      | isPrintIdent ident || isPutStrLnIdent ident || isWasiPrintIdent ident || isWasiExitIdent ident = Right [VT_I64]
       | isNumIntOpIdent ident = Right [closureSort te]
       -- See Notes [Heap strings in WasmGC] and [IORef in WasmGC].
       | isShowIdent ident || isAppendIdent ident || isMapIdent ident = Right [closureSort te]
@@ -4766,6 +4911,11 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       -- dictionary-selected 'dtos' pair on the float dictionaries.)
       | isPrintIdent fun = foldArgs (st {lsPutStrTmpUsed = True} `withRenderTmp` args) args
       | isPutStrLnIdent fun = foldArgs (st {lsPutStrTmpUsed = True}) args
+      -- See Note [WASI stdout/stderr/exitCode and _start in WasmGC]:
+      -- the extra print spellings share the walk scratch pair;
+      -- 'exitWith' borrows its cursor slot for the 'ExitCode'.
+      | isWasiPrintIdent fun = foldArgs (st {lsPutStrTmpUsed = True}) args
+      | isExitWithIdent fun = foldArgs (st {lsPutStrTmpUsed = True}) args
       -- See Notes [Heap strings in WasmGC] and [IORef in WasmGC].
       | isShowIdent fun = foldArgs (st `withRenderTmp` args) args
       | isAppendIdent fun = foldArgs (st {lsStrTmpUsed = True}) args
@@ -4783,6 +4933,8 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
           [_, _, MVarArg f, _] | isPrintIdent f -> st' {lsItosTmpUsed = True, lsPutStrTmpUsed = True}
           [_, _, MVarArg f] | isPutStrLnIdent f -> st' {lsPutStrTmpUsed = True}
           [_, _, MVarArg f, _] | isPutStrLnIdent f -> st' {lsPutStrTmpUsed = True}
+          [_, _, MVarArg f] | isPutStrIdent f -> st' {lsPutStrTmpUsed = True}
+          [_, _, MVarArg f, _] | isPutStrIdent f -> st' {lsPutStrTmpUsed = True}
           _ -> st'
     markLoop st (MPrimOp name)
       | name `elem` [ "copyByteArray#", "compareByteArrays#"
@@ -5072,6 +5224,8 @@ data Ctx = Ctx
   , cxLiftKey :: Map.Map String FunKey
   , cxLayouts :: Map.Map FunKey Layout
   , cxIdxToRaw :: Map.Map Word32 RawSort
+  , cxUsesPrint :: Bool
+  , cxUsesExit :: Bool
   }
 
 -- Note [Lifted bodies with lets and cases in WasmGC]
@@ -5266,6 +5420,15 @@ deferredBodyOf ctx env ident = do
 -- via the caller's sort check.
 cmpVar :: Ctx -> Env -> MstgIdent -> Either String ([Instr], ValType)
 cmpVar ctx env ident
+  -- See Note [WASI stdout/stderr/exitCode and _start in WasmGC]:
+  -- the bare-value spellings exit immediately; intercepted before
+  -- the diagnostic-bottom trap so 'exitFailure' exits 1 instead of
+  -- trapping, and 'exitSuccess' exits 0 instead of refusing as an
+  -- unbound variable.
+  | isExitSuccessIdent ident =
+      Right ([I_I32Const 0, I_Call (procExitIdx ctx), I_Unreachable], VT_I64)
+  | isExitFailureIdent ident =
+      Right ([I_I32Const 1, I_Call (procExitIdx ctx), I_Unreachable], VT_I64)
   | isWasmBottom ident = Right ([I_Unreachable], VT_I64)
   -- See Note [Zero-width void binders in WasmGC]: the global state
   -- tokens ('realWorld#' produced by @runRW#@ float-out, plus the
@@ -5442,6 +5605,14 @@ cmpCall ctx env fun args isTail
   | isItosIdent fun = cmpItos ctx env args isTail
   | isHPutStr2Ident fun = cmpPutStr ctx env args isTail
   | isPutStrLnIdent fun = cmpPutStrLn ctx env args isTail
+  | isPutStrIdent fun = cmpPutStrStdout ctx env args isTail False
+  | isHPutStrIdent fun = cmpHPutStr ctx env args isTail False
+  | isHPutStrLnIdent fun = cmpHPutStr ctx env args isTail True
+  | isExitWithIdent fun = cmpExitWith ctx env args isTail
+  | isExitSuccessIdent fun = cmpExitConst ctx env 0 args isTail
+  | isExitFailureIdent fun = cmpExitConst ctx env 1 args isTail
+  -- (exitSuccess above is the applied spelling; the bare value
+  -- spelling is intercepted in 'cmpVar'.)
   | isPrintIdent fun = cmpPrintInt ctx env args isTail
   | isNumIntOpIdent fun = cmpNumIntOp ctx env fun args isTail
   | isShowIdent fun = cmpShow ctx env args isTail
@@ -5952,9 +6123,26 @@ usesPrintBuiltins :: [FunDef] -> Bool
 usesPrintBuiltins = any (exprAny isPrintApp . fdBody)
   where
     isPrintApp expr = case expr of
-      MApp fun _ -> isItosIdent fun || isHPutStr2Ident fun || isPrintIdent fun || isPutStrLnIdent fun
-      MDirectCall fun _ _ -> isItosIdent fun || isHPutStr2Ident fun || isPrintIdent fun || isPutStrLnIdent fun
+      MApp fun _ -> isItosIdent fun || isHPutStr2Ident fun || isPrintIdent fun || isPutStrLnIdent fun || isWasiPrintIdent fun
+      MDirectCall fun _ _ -> isItosIdent fun || isHPutStr2Ident fun || isPrintIdent fun || isPutStrLnIdent fun || isWasiPrintIdent fun
       _ -> False
+
+-- | Whether any function body reaches a process-exit builtin
+-- (See Note [WASI stdout/stderr/exitCode and _start in WasmGC]):
+-- @exitSuccess@ and @exitFailure@ also occur as bare values (the
+-- sequenced second action), so value positions count here too.
+usesExitBuiltins :: [FunDef] -> Bool
+usesExitBuiltins = any (exprAny isExitApp . fdBody)
+  where
+    isExitApp expr = case expr of
+      MApp fun args -> isWasiExitIdent fun || any argIsExit args
+      MDirectCall fun args _ -> isWasiExitIdent fun || any argIsExit args
+      MVar ident -> isWasiExitIdent ident
+      MCon _ args -> any argIsExit args
+      MOp _ args _ _ -> any argIsExit args
+      _ -> False
+    argIsExit (MVarArg ident) = isWasiExitIdent ident
+    argIsExit (MLitArg _) = False
 
 -- | See Note [Heap byte arrays in WasmGC]: counted copy loop yielding
 -- @i64@ 0. Every operand fragment is re-emitted per iteration, which is
@@ -6850,6 +7038,105 @@ cmpPutStrLn ctx env args isTail = case args of
   [str, _st] -> cmpPutStr ctx env [MVarArg stdoutArgIdent, str, MVarArg printTrueCon, MLitArg (NumberLit "int" "0")] isTail
   _ -> refuse "putStrLn needs a string (and optional state)"
 
+-- | Compile a @putStr@ application (See Note [WASI
+-- stdout/stderr/exitCode and _start in WasmGC]): the stdout
+-- spelling of 'cmpPutStrLn' without the newline byte.
+cmpPutStrStdout :: Ctx -> Env -> [MstgArg] -> Bool -> Bool -> Either String ([Instr], [ValType])
+cmpPutStrStdout ctx env args isTail newline = case args of
+  [str] -> cmpPutStr ctx env [MVarArg stdoutArgIdent, str, MVarArg (flagCon newline), MLitArg (NumberLit "int" "0")] isTail
+  [str, _st] -> cmpPutStr ctx env [MVarArg stdoutArgIdent, str, MVarArg (flagCon newline), MLitArg (NumberLit "int" "0")] isTail
+  _ -> refuse "putStr needs a string (and optional state)"
+  where
+    flagCon True = printTrueCon
+    flagCon False = printFalseCon
+
+-- | Compile an @hPutStr@\\/ @hPutStrLn@ application (See Note
+-- [WASI stdout/stderr/exitCode and _start in WasmGC]): the
+-- explicit-handle spellings of the @hPutStr2@ walk; the handle
+-- must be @stdout@ or @stderr@ exactly as in 'cmpPutStr'.
+cmpHPutStr :: Ctx -> Env -> [MstgArg] -> Bool -> Bool -> Either String ([Instr], [ValType])
+cmpHPutStr ctx env args isTail newline = case args of
+  [hdl, str] -> cmpPutStr ctx env [hdl, str, MVarArg (flagCon newline), MLitArg (NumberLit "int" "0")] isTail
+  [hdl, str, _st] -> cmpPutStr ctx env [hdl, str, MVarArg (flagCon newline), MLitArg (NumberLit "int" "0")] isTail
+  _ -> refuse "hPutStr needs a handle and a string (and optional state)"
+  where
+    flagCon True = printTrueCon
+    flagCon False = printFalseCon
+
+-- | Resolve an @ExitCode@ constructor identity from the type
+-- environment by exact module and name (See Note [WASI
+-- stdout/stderr/exitCode and _start in WasmGC]): the synthetic
+-- spelling may differ in namespace from the declaration the
+-- module actually carries, so the stored tables win.
+exitConByName :: Ctx -> String -> Either String MstgIdent
+exitConByName ctx name =
+  case filter matches (Map.keys (teConIdx (cxTe ctx))) of
+    con : _ -> Right con
+    [] -> refuse ("unknown ExitCode constructor: " ++ name)
+  where
+    matches con =
+      miName con == name
+        && miModule con `elem` map Just ["GHC.Internal.IO.Exception", "GHC.Internal.System.Exit"]
+
+-- | Compile a constant process exit (See Note [WASI
+-- stdout/stderr/exitCode and _start in WasmGC]): @exitSuccess@
+-- (code 0) and @exitFailure@ (code 1) issue @proc_exit@ and never
+-- return, so the trailing @unreachable@ supplies whatever result
+-- lane the enclosing position expects. A trailing state argument
+-- is accepted and ignored, matching the erased-token shapes.
+cmpExitConst :: Ctx -> Env -> Integer -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpExitConst ctx env code args isTail = do
+  _ <- case args of
+    [] -> Right ()
+    [_st] -> Right ()
+    _ -> refuse "exitSuccess/exitFailure take at most a state token"
+  let codeInstrs = [I_I32Const code, I_Call (procExitIdx ctx), I_Unreachable]
+  case isTail of
+    True -> Right (codeInstrs, envResults env)
+    False -> Right (codeInstrs, [VT_I64])
+
+-- | Compile an @exitWith@ application (See Note [WASI
+-- stdout/stderr/exitCode and _start in WasmGC]): evaluate the
+-- @ExitCode@ argument into the print scratch cursor slot, dispatch
+-- on its stored tag, and @proc_exit@ with 0 for @ExitSuccess@ or
+-- the unboxed @Int@ payload for @ExitFailure@. Any other tag traps
+-- via @unreachable@ instead of fabricating a code. A trailing
+-- state argument is accepted and ignored.
+cmpExitWith :: Ctx -> Env -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpExitWith ctx env args isTail = do
+  codeArg <- case args of
+    [c] -> Right c
+    [c, _st] -> Right c
+    _ -> refuse "exitWith needs an ExitCode (and optional state)"
+  let te = cxTe ctx
+  succCon <- exitConByName ctx "ExitSuccess"
+  failCon <- exitConByName ctx "ExitFailure"
+  failIdx <- orRefuse (Map.lookup failCon (teConIdx te)) ("unknown ExitCode constructor: " ++ show failCon)
+  succTag <- orRefuse (Map.lookup succCon (teConTag te)) ("unknown ExitCode constructor: " ++ show succCon)
+  failTag <- orRefuse (Map.lookup failCon (teConTag te)) ("unknown ExitCode constructor: " ++ show failCon)
+  parent <- orRefuse (Map.lookup succCon (teConTycon te)) ("unknown ExitCode constructor: " ++ show succCon)
+  parentIdx <- orRefuse (Map.lookup parent (teTyIdx te)) ("unknown ExitCode tycon: " ++ show parent)
+  (intIdx, _) <- intConInfo ctx
+  (cur, _cnt) <- putStrTmpOf ctx env
+  codeCode <- cmpRefArg ctx env (closureSort te) codeArg
+  let nonNull idx = RefType False (HT_Var idx)
+      tagCode = [I_LocalGet cur, I_RefCast (nonNull parentIdx), I_StructGet parentIdx 0]
+      succBranch = [I_I32Const 0, I_Call (procExitIdx ctx), I_Unreachable]
+      failBranch =
+        [ I_LocalGet cur, I_RefCast (nonNull failIdx), I_StructGet failIdx 1
+        , I_RefCast (nonNull intIdx), I_StructGet intIdx 1
+        , I_I32WrapI64, I_Call (procExitIdx ctx), I_Unreachable
+        ]
+      dispatch =
+        tagCode ++ [I_I32Const succTag, I_I32Eq]
+          ++ [I_If BT_Empty succBranch
+                (tagCode ++ [I_I32Const failTag, I_I32Eq]
+                   ++ [I_If BT_Empty failBranch [I_Unreachable]])]
+      body = codeCode ++ [I_LocalSet cur] ++ dispatch ++ [I_Unreachable]
+  case isTail of
+    True -> Right (body, envResults env)
+    False -> Right (body, [VT_I64])
+
 -- | The boxed-scalar constructor shape (constructor index, stored
 -- tag, one payload field of the expected sort at field 1) shared by
 -- the 'print', 'show' and boxed-@Num@ lanes. Refuses when the
@@ -7489,6 +7776,11 @@ cmpBindIO ctx env args isTail = do
     MVarArg ident | isPutStrLnIdent ident -> do
       (spineCode, _spineSort) <- cmpForceArg ctx env actionArg
       cmpPutStrCode ctx env [I_I32Const 1] spineCode True isTail
+    -- See Note [WASI stdout/stderr/exitCode and _start in WasmGC]:
+    -- @>>= putStr@ is the stdout walk without the newline byte.
+    MVarArg ident | isPutStrIdent ident -> do
+      (spineCode, _spineSort) <- cmpForceArg ctx env actionArg
+      cmpPutStrCode ctx env [I_I32Const 1] spineCode False isTail
     -- A let-bound partial application of 'print' or 'putStrLn'
     -- (the eta-expanded continuation STG emits for
     -- @action >>= print@, See Note [IORef in WasmGC]) is the same
@@ -8133,6 +8425,10 @@ cmpExpr ctx env expr isTail = case expr of
         _ <- checkTail (cxTe ctx) env [sort] isTail
         return (code, [sort])
   MApp fun args
+    -- See Note [WASI stdout/stderr/exitCode and _start in WasmGC]:
+    -- 'exitFailure' exits 1 here instead of trapping as a
+    -- diagnostic bottom.
+    | isExitFailureIdent fun -> cmpExitConst ctx env 1 args isTail
     | isWasmBottom fun && (null args || isDiagnosticBottom fun) -> case isTail of
         -- See Note [Diagnostic bottoms trap with arguments in
         -- WasmGC]: a message-carrying diagnostic bottom traps
@@ -8397,7 +8693,7 @@ collectRefFuncs ctx order = dedup <$> concat <$> mapM (walkDef ctx) order
           | isWasmBottom fun = Right []
           -- See Note [Standard output in WasmGC]: print builtins
           -- take only first-order values.
-          | isItosIdent fun || isHPutStr2Ident fun || isPrintIdent fun || isPutStrLnIdent fun || isNumIntOpIdent fun = Right []
+          | isItosIdent fun || isHPutStr2Ident fun || isPrintIdent fun || isPutStrLnIdent fun || isWasiPrintIdent fun || isWasiExitIdent fun || isNumIntOpIdent fun = Right []
           -- See Notes [Heap strings in WasmGC] and [IORef in WasmGC]:
           -- the new lanes take only first-order values here ('map'
           -- and '>>=' function arguments are globals or locals the
@@ -9463,37 +9759,105 @@ litWord lit
 -- keeps the input shape.
 optUnpackCString :: MstgModule -> MstgModule
 optUnpackCString csMod =
-  csMod {mstgItems = map (rwCStringItem used) (mstgItems csMod)}
+  csMod {mstgItems = map (rwCStringItem used addrLits) (mstgItems csMod)}
   where
     used = allBinderNames csMod
+    addrLits = Map.fromList (concatMap collectAddrLitsItem (mstgItems csMod))
 
-rwCStringItem :: Set.Set String -> MstgItem -> MstgItem
-rwCStringItem used item = case item of
+rwCStringItem :: Set.Set String -> Map.Map MstgIdent String -> MstgItem -> MstgItem
+rwCStringItem used addrLits item = case item of
   MStringItem _ _ -> item
-  MBindGroup rec binds -> MBindGroup rec (map (rwCStringBind used) binds)
+  MBindGroup rec binds -> MBindGroup rec (map (rwCStringBind used addrLits) binds)
 
-rwCStringBind :: Set.Set String -> MstgBind -> MstgBind
-rwCStringBind used (MstgBind binder rhs) =
-  MstgBind binder (rwCStringRhs used rhs)
+rwCStringBind :: Set.Set String -> Map.Map MstgIdent String -> MstgBind -> MstgBind
+rwCStringBind used addrLits (MstgBind binder rhs) =
+  MstgBind binder (rwCStringRhs used addrLits rhs)
 
-rwCStringRhs :: Set.Set String -> MstgRhs -> MstgRhs
-rwCStringRhs used rhs = case rhs of
+rwCStringRhs :: Set.Set String -> Map.Map MstgIdent String -> MstgRhs -> MstgRhs
+rwCStringRhs used addrLits rhs = case rhs of
   MClosure upd ccs free args body treps dead ->
-    MClosure upd ccs free args (rwCStringExpr used body) treps dead
-  MThunk sub -> MThunk (rwCStringExpr used sub)
-  MSingleEntry sub -> MSingleEntry (rwCStringExpr used sub)
+    MClosure upd ccs free args (rwCStringExpr used addrLits body) treps dead
+  MThunk sub -> MThunk (rwCStringExpr used addrLits sub)
+  MSingleEntry sub -> MSingleEntry (rwCStringExpr used addrLits sub)
   MConRhs _ _ _ _ -> rhs
   MSelector _ _ _ -> rhs
 
-rwCStringAlt :: Set.Set String -> MstgAlt -> MstgAlt
-rwCStringAlt used (MstgAlt con binders body) =
-  MstgAlt con binders (rwCStringExpr used body)
+rwCStringAlt :: Set.Set String -> Map.Map MstgIdent String -> MstgAlt -> MstgAlt
+rwCStringAlt used addrLits (MstgAlt con binders body) =
+  MstgAlt con binders (rwCStringExpr used addrLits body)
 
-rwCStringExpr :: Set.Set String -> MstgExpr -> MstgExpr
-rwCStringExpr used expr = case expr of
-  MCase (MLit (StringLit hex)) binder (MPrimAlt _) [MstgAlt MDefaultAlt [] (MApp fun [MVarArg arg])]
+-- | Collect @Addr@-literal bindings (See Note [WASI
+-- stdout/stderr/exitCode and _start in WasmGC]): top-level
+-- 'String' CAF thunks apply @unpackCString#@ to a sibling
+-- @*_sat@ binding whose body is the literal itself, so the
+-- rewrite resolves the argument through this table. Total:
+-- every other shape contributes nothing and still refuses
+-- downstream when it reaches the walk.
+collectAddrLitsItem :: MstgItem -> [(MstgIdent, String)]
+collectAddrLitsItem item = case item of
+  MStringItem binder hex -> [(binderIdent binder, hex)]
+  MBindGroup _ binds -> concatMap collectAddrLitsBind binds
+
+collectAddrLitsBind :: MstgBind -> [(MstgIdent, String)]
+collectAddrLitsBind (MstgBind binder rhs) =
+  addrLitOfRhs binder rhs ++ collectAddrLitsRhs rhs
+  where
+    addrLitOfRhs b r = case rhsBodyOf r of
+      Just (MLit (StringLit hex)) -> [(binderIdent b, hex)]
+      _ -> []
+    rhsBodyOf r = case r of
+      MClosure _ _ _ _ body _ _ -> Just body
+      MThunk sub -> Just sub
+      MSingleEntry sub -> Just sub
+      MConRhs _ _ _ _ -> Nothing
+      MSelector _ _ _ -> Nothing
+
+collectAddrLitsRhs :: MstgRhs -> [(MstgIdent, String)]
+collectAddrLitsRhs rhs = case rhs of
+  MClosure _ _ _ _ body _ _ -> collectAddrLitsExpr body
+  MThunk sub -> collectAddrLitsExpr sub
+  MSingleEntry sub -> collectAddrLitsExpr sub
+  MConRhs _ _ _ _ -> []
+  MSelector _ _ _ -> []
+
+collectAddrLitsExpr :: MstgExpr -> [(MstgIdent, String)]
+collectAddrLitsExpr expr = case expr of
+  MLet _ binds body -> concatMap collectAddrLitsBind binds ++ collectAddrLitsExpr body
+  MLetNoEscape _ binds body -> concatMap collectAddrLitsBind binds ++ collectAddrLitsExpr body
+  MCase scrut _ _ alts -> collectAddrLitsExpr scrut ++ concatMap collectAlt alts
+  MTick _ sub -> collectAddrLitsExpr sub
+  MChargeBytes _ sub -> collectAddrLitsExpr sub
+  MSpeculativeEval _ fast slow -> collectAddrLitsExpr fast ++ collectAddrLitsExpr slow
+  MSimdCountedLoop _ _ _ body -> collectAddrLitsExpr body
+  MTmcLoop _ _ nil _ _elemFn _tailFn -> collectAddrLitsExpr nil
+  _ -> []
+  where
+    collectAlt (MstgAlt _ _ body) = collectAddrLitsExpr body
+
+rwCStringExpr :: Set.Set String -> Map.Map MstgIdent String -> MstgExpr -> MstgExpr
+rwCStringExpr used addrLits expr = case expr of
+  -- See Note [WASI stdout/stderr/exitCode and _start in WasmGC]:
+  -- top-level 'String' CAF thunks carry the same literal case in
+  -- other flavours (poly\\/multi) or as a direct application once
+  -- the case is gone; the binder is dead in every shape, so the
+  -- alt flavour does not affect the rewrite.
+  MCase (MLit (StringLit hex)) binder _ [MstgAlt MDefaultAlt [] (MApp fun [MVarArg arg])]
     | isUnpackCStringIdent fun
     , arg == binderIdent binder
+    , Just bytes <- decodeCStringHex hex ->
+        cstringSpineExpr used bytes
+  MApp fun [MLitArg (StringLit hex)]
+    | isUnpackCStringIdent fun
+    , Just bytes <- decodeCStringHex hex ->
+        cstringSpineExpr used bytes
+  MApp fun [MVarArg arg]
+    | isUnpackCStringIdent fun
+    , Just hex <- Map.lookup arg addrLits
+    , Just bytes <- decodeCStringHex hex ->
+        cstringSpineExpr used bytes
+  MDirectCall fun [MVarArg arg] _
+    | isUnpackCStringIdent fun
+    , Just hex <- Map.lookup arg addrLits
     , Just bytes <- decodeCStringHex hex ->
         cstringSpineExpr used bytes
   MApp _ _ -> expr
@@ -9509,20 +9873,20 @@ rwCStringExpr used expr = case expr of
   MAllocSelector _ _ _ -> expr
   MManagedSlice _ _ _ -> expr
   MMakeHaskellWeak _ _ _ -> expr
-  MTick tag sub -> MTick tag (rwCStringExpr used sub)
-  MChargeBytes count sub -> MChargeBytes count (rwCStringExpr used sub)
+  MTick tag sub -> MTick tag (rwCStringExpr used addrLits sub)
+  MChargeBytes count sub -> MChargeBytes count (rwCStringExpr used addrLits sub)
   MSpeculativeEval arity fast slow ->
-    MSpeculativeEval arity (rwCStringExpr used fast) (rwCStringExpr used slow)
+    MSpeculativeEval arity (rwCStringExpr used addrLits fast) (rwCStringExpr used addrLits slow)
   MSimdCountedLoop width binder arg body ->
-    MSimdCountedLoop width binder arg (rwCStringExpr used body)
+    MSimdCountedLoop width binder arg (rwCStringExpr used addrLits body)
   MTmcLoop hole input nil cons elemFn tailFn ->
-    MTmcLoop hole input (rwCStringExpr used nil) cons elemFn tailFn
+    MTmcLoop hole input (rwCStringExpr used addrLits nil) cons elemFn tailFn
   MCase scrut binder altType alts ->
-    MCase (rwCStringExpr used scrut) binder altType (map (rwCStringAlt used) alts)
+    MCase (rwCStringExpr used addrLits scrut) binder altType (map (rwCStringAlt used addrLits) alts)
   MLet rec binds body ->
-    MLet rec (map (rwCStringBind used) binds) (rwCStringExpr used body)
+    MLet rec (map (rwCStringBind used addrLits) binds) (rwCStringExpr used addrLits body)
   MLetNoEscape rec binds body ->
-    MLetNoEscape rec (map (rwCStringBind used) binds) (rwCStringExpr used body)
+    MLetNoEscape rec (map (rwCStringBind used addrLits) binds) (rwCStringExpr used addrLits body)
 
 -- | Decode a 'StringLit' hex payload to bytes up to the first NUL
 -- (See Note [CString literals in WasmGC]): total, odd-length or
@@ -11504,7 +11868,7 @@ papDeclare mod_ = (mod_ { mstgTyCons = mstgTyCons mod_ ++ tyDecls, mstgDataCons 
       MChargeBytes _ body -> walkExpr topMap env body
     walkCall topMap env fun args
       | isWasmBottom fun = []
-      | isItosIdent fun || isHPutStr2Ident fun || isPrintIdent fun || isPutStrLnIdent fun = []
+      | isItosIdent fun || isHPutStr2Ident fun || isPrintIdent fun || isPutStrLnIdent fun || isWasiPrintIdent fun || isWasiExitIdent fun = []
       | length args == 0 = []
       -- Only known-global heads declare structs (See Note [Tier-2
       -- partial-application dispatch in WasmGC]): a parameter head's
@@ -12172,7 +12536,7 @@ compileWith profile mod_ entry exportSpecs = do
         -- See Note [Standard output in WasmGC].
         | isItosIdent ident = Right [RLifted]
         | isHPutStr2Ident ident = Right [RInt]
-        | isPrintIdent ident || isPutStrLnIdent ident = Right [RInt]
+        | isPrintIdent ident || isPutStrLnIdent ident || isWasiPrintIdent ident || isWasiExitIdent ident = Right [RInt]
         | isNumIntOpIdent ident = Right [RLifted]
         | isLocalIdent ident = Right [RInt]
         | otherwise = case Map.lookup ident globOf of
@@ -12196,8 +12560,13 @@ compileWith profile mod_ entry exportSpecs = do
       -- See Note [Standard output in WasmGC]: print builtins add
       -- one 'fd_write' import after the JavaScript imports.
       usesPrint = usesPrintBuiltins (Map.elems allDefs2)
+      -- See Note [WASI stdout/stderr/exitCode and _start in WasmGC].
+      usesExit = usesExitBuiltins (Map.elems allDefs2)
       nImp = fromIntegral (length plan)
         + case usesPrint of
+          True -> 1
+          False -> 0 :: Word32
+        + case usesExit of
           True -> 1
           False -> 0 :: Word32
       rawRes2 = foldr (\tkey acc -> Map.insert tkey [RInt] acc) rawRes thunkKeys
@@ -12226,6 +12595,8 @@ compileWith profile mod_ entry exportSpecs = do
           , cxLiftKey = liftKey
           , cxLayouts = Map.empty
           , cxIdxToRaw = idxToRaw
+          , cxUsesPrint = usesPrint
+          , cxUsesExit = usesExit
           }
   (layouts, _) <- foldLayouts ctx0 classMap thunkNames cyclic funOrder 0
   let ctx = ctx0 {cxLayouts = layouts}
@@ -12252,17 +12623,43 @@ compileWith profile mod_ entry exportSpecs = do
       [] -> Right []
       _ -> Right [WasmElem allIdxs]
   specExports <- mapM (specExport ctx) exportSpecs
-  let wmod = WasmModule
-        { wmTypes = teRecGroup te : sigGroups
+  -- See Note [WASI stdout/stderr/exitCode and _start in WasmGC]:
+  -- a synthetic @_start@ command entry wraps the program entry so
+  -- @wasmtime run@ (no --invoke) executes it as a WASI command.
+  -- The wrapper is appended after every compiled function with
+  -- its own @() -> ()@ type; the entry must take no parameters.
+  let needsStart = usesPrint || usesExit
+      entryParams = Map.findWithDefault [] (FKTop entryEff) (cxFunParams ctx)
+      entryResults = Map.findWithDefault [] (FKTop entryEff) (cxFunResults ctx)
+  _ <- case needsStart && not (null entryParams) of
+    True -> refuse "WASI _start entry must take no parameters"
+    False -> Right ()
+  let startTypeIdx = fromIntegral (sum [length subs | RecGroup subs <- teRecGroup te : sigGroups]) :: Word32
+      startIdx = nImp + fromIntegral (length funcs)
+      startFunc = WasmFunc startTypeIdx []
+        ([I_Call entryIdx] ++ replicate (length entryResults) I_Drop ++ [I_Return]) "_start"
+      wmod = WasmModule
+        { wmTypes = (teRecGroup te : sigGroups) ++ case needsStart of
+            True -> [RecGroup [SubType True [] (CT_Func (FuncType [] []))]]
+            False -> []
       , wmImports = [WasmImport jsImportModule (jieField e) (jieSig e) | e <- plan]
           ++ case usesPrint of
             -- See Note [Standard output in WasmGC].
             True -> [WasmImport wasiPrintModule "fd_write" wasiPrintFdWriteSig]
             False -> []
-      , wmFuncs = funcs
+          ++ case usesExit of
+            -- See Note [WASI stdout/stderr/exitCode and _start in WasmGC].
+            True -> [WasmImport wasiPrintModule "proc_exit" wasiProcExitSig]
+            False -> []
+      , wmFuncs = funcs ++ case needsStart of
+          True -> [startFunc]
+          False -> []
       , wmGlobals = globals
       , wmExports = [ExpFunc "main" entryIdx] ++ specExports ++ case usesPrint of
           True -> [ExpMem "memory" 0]
+          False -> []
+          ++ case needsStart of
+          True -> [ExpFunc "_start" startIdx]
           False -> []
       , wmStart = Nothing
       , wmElems = elemSeg
@@ -12348,6 +12745,7 @@ valSortsResolved te idxToRaw callee env expr = case expr of
   MLit lit -> (: []) <$> litSort lit
   MVar ident
     | isWasmBottom ident -> Right [VT_I64]
+    | isWasiExitIdent ident -> Right [VT_I64]
     | otherwise -> case Map.lookup ident env of
         Just sort -> case sort of
           VT_Ref (RefType False _) -> refuse "funcref used as a plain value"
