@@ -6,7 +6,12 @@ reloads. The stage-3 cache does not: a fresh mhs dies with
 ERR: alloc_node while parsing it (run 48461486499). Skip stage 3 and
 stage 4 so last-good stays the stage-2 cache, and link Main once at
 -H500M with a -g360M soft limit. The other mhs invocations stay at
--H400M -K8M. Linux does not run this script.
+-H400M -K8M.
+
+The cabal toolchain clones its own MicroHs pin and links that eval.c.
+That pin does not contain patch 0036, so an unpatched mhs rejects -g
+(run 48503246000 printed the old eval usage at the link). Apply that
+patch after checkout. Linux does not run this script.
 """
 
 import sys
@@ -15,6 +20,16 @@ from pathlib import Path
 OLD = "+RTS -H600M -K64M -RTS"
 SMALL = "+RTS -H400M -K8M -RTS"
 LINK = "+RTS -H500M -K8M -g360M -RTS"
+# cabal's build_toolchain checks this pin out, then compiles eval.c twice
+# (stage-0 install and the self-hosted mhs). Both must see patch 0036.
+CHECKOUT = '    git -C "$MHS_SRC_DIR" checkout "$MHS_COMMIT"\n'
+SOFT_LIMIT = (
+    '    git -C "$MHS_SRC_DIR" checkout "$MHS_COMMIT"\n'
+    "    # darwin-oneshot: cabal pin eval.c rejects -g; patch 0036 adds it\n"
+    '    git -C "$MHS_SRC_DIR" apply \\\n'
+    '      "$GITHUB_WORKSPACE/bootstrap/mhs/patches/microhs/'
+    '0036-runtime-collect-at-a-soft-cell-limit.patch"\n'
+)
 
 # Call sites, after indentation is stripped.
 SKIP = (
@@ -43,6 +58,11 @@ def die(msg: str) -> None:
 def rewrite(text: str) -> str:
     if OLD not in text:
         die(f"expected {OLD}")
+    if text.count(CHECKOUT) != 1:
+        die(f"expected one MicroHs checkout, found {text.count(CHECKOUT)}")
+    text = text.replace(CHECKOUT, SOFT_LIMIT, 1)
+    if text.count("0036-runtime-collect-at-a-soft-cell-limit.patch") != 1:
+        die("soft-limit patch apply was not unique")
     skipped = 0
     small = 0
     linked = 0
