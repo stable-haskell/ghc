@@ -216,6 +216,7 @@ import MstgToLlvm
   , lowerMutVarRead
   , lowerMutVarWrite
   , lowerSwitchJumpTable
+  , lowerTagPrimop
   , validateArrayElemType
   , validateCatchHandlerArity
   , validateCellType
@@ -5068,7 +5069,9 @@ lowerPrimop ctx name args rets tycon = case name of
       ([a], Just tc) -> do
         ret <- oneRet rets name
         tag <- coerceI64 a
-        tag1 <- emitV (IBinop BAdd [] i64 tag (intConst i64 1))
+        tag1 <- case lowerTagPrimop name tag of
+          Right inst -> emitV inst
+          Left e -> lowerFail e
         (obj, _) <- allocTagCon ctx tc tag1
         out <- coerceTo (obj, TyPtr) ret
         pure (out, ret)
@@ -5096,7 +5099,9 @@ lowerPrimop ctx name args rets tycon = case name of
         [ret@(TyInt _)] -> do
           forced <- forceObj obj
           tag <- loadTag forced
-          tag0 <- emitV (IBinop BSub [] i64 tag (intConst i64 1))
+          tag0 <- case lowerTagPrimop name tag of
+            Right inst -> emitV inst
+            Left e -> lowerFail e
           out <- coerceTo (tag0, i64) ret
           pure (out, ret)
         _ ->

@@ -84,6 +84,11 @@ module MstgToLlvm
   , lowerWideCmp
   , lowerWideNegate
   , lowerWideNot
+  , TagPrimop (..)
+  , tagPrimopByName
+  , tagPrimopArity
+  , validateTagPrimop
+  , lowerTagPrimop
   , lowerSwitchJumpTable
   , auditSwitchCases
   , lowerMustTailSeq
@@ -1092,6 +1097,62 @@ lowerWideNegate a =
 lowerWideNot :: LlvmValue -> LlvmInst
 lowerWideNot a =
   IBinop BXor [] (TyInt 64) (ValConst (ConstInt (TyInt 64) (-1))) a
+
+-- Note [W276 Tag Primop Parity]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'MstgToLlvmBitcode' already lowers @tagToEnum#@ (@add@ 1: GHC
+-- 0-based tag to the backend's 1-based constructor tag, See Note
+-- [tagToEnum 1-based data tags] there) and @dataToTag#@\/
+-- @dataToTagSmall#@\/@dataToTagLarge#@ (@sub@ 1, the mirror lane);
+-- this section pins that offset policy in one auditable place, like
+-- the float\/wide tables above: 'tagPrimopByName' classifies only
+-- the four GHC spellings, 'validateTagPrimop' fails closed on any
+-- other name or arity but one, and 'lowerTagPrimop' emits the pinned
+-- @i64@ offset instruction (the bitcode lowering calls it, so the
+-- policy and the emission cannot drift).
+
+-- | One constructor-tag primop shape (all take exactly one operand).
+data TagPrimop
+  = TagToEnum
+  | DataToTag
+  | DataToTagSmall
+  | DataToTagLarge
+  deriving (Eq, Show)
+
+-- | Classify a tag primop spelling; 'Nothing' for any other primop
+-- (never a silent default).
+tagPrimopByName :: String -> Maybe TagPrimop
+tagPrimopByName "tagToEnum#" = Just TagToEnum
+tagPrimopByName "dataToTag#" = Just DataToTag
+tagPrimopByName "dataToTagSmall#" = Just DataToTagSmall
+tagPrimopByName "dataToTagLarge#" = Just DataToTagLarge
+tagPrimopByName _ = Nothing
+
+-- | Every tag primop takes exactly one operand (@Int#@ tag in,
+-- constructor out, or constructor in, @Int#@ tag out).
+tagPrimopArity :: TagPrimop -> Int
+tagPrimopArity _ = 1
+
+-- | Fail-closed arity check for a tag primop spelling: unknown
+-- names and any arity but one refuse.
+validateTagPrimop :: String -> Int -> Either String ()
+validateTagPrimop name nargs = case tagPrimopByName name of
+  Nothing -> Left ("MstgToLlvm: unknown tag primop: " ++ name)
+  Just primop
+    | nargs == tagPrimopArity primop -> Right ()
+    | otherwise -> Left ("MstgToLlvm: " ++ name ++ " needs "
+        ++ show (tagPrimopArity primop) ++ " arg, got " ++ show nargs)
+
+-- | Lower the tag offset on the @i64@ lane: @tagToEnum#@ adds one
+-- (0-based GHC tag to 1-based stored tag), @dataToTag#@ family
+-- subtracts one. Unknown spellings refuse.
+lowerTagPrimop :: String -> LlvmValue -> Either String LlvmInst
+lowerTagPrimop name val = case tagPrimopByName name of
+  Just TagToEnum ->
+    Right (IBinop BAdd [] (TyInt 64) val (ValConst (ConstInt (TyInt 64) 1)))
+  Just _ ->
+    Right (IBinop BSub [] (TyInt 64) val (ValConst (ConstInt (TyInt 64) 1)))
+  Nothing -> Left ("MstgToLlvm: unknown tag primop: " ++ name)
 
 -- Note [W272 Wide Switch Jump Tables]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
