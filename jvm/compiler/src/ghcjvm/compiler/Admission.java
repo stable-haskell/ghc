@@ -3596,7 +3596,8 @@ public final class Admission {
                           + (want.isVoid() ? "void (State#)" : "non-void")
                           + ", got " + have.name());
                     }
-                  } else if (!sameWordLane(have, want)) {
+                  } else if (!sameWordLane(have, want)
+                      && !carrierLaneOk(isCarrierResult(opName, i), have, want)) {
                     refuse("primop " + opName + " result " + i + " expects " + want.name()
                         + ", got " + have.name());
                   }
@@ -7262,6 +7263,47 @@ public final class Admission {
       return rep.kind() == Rep.Kind.LIFTED || rep.kind() == Rep.Kind.UNLIFTED;
     }
 
+    /*
+     * Note [W277-s1c carrier pointer lanes]: the {@code StablePtr#} and
+     * {@code Weak#} carrier types are unlifted pointer types, but the
+     * frontend spells their binder/result lanes inconsistently: the
+     * Spec representative for a {@code StablePtr#} carrier is ADDR while
+     * a {@code Weak#} carrier is UNLIFTED, yet either carrier may arrive
+     * documented in the other pointer lane (UnliftedStablePtr /
+     * UnliftedWeakPtr pixel cluster, bad exit 3). Both lanes are
+     * reference slots carrying the identical JVM carrier object, so
+     * carrier positions admit the ADDR/UNLIFTED interchange; every
+     * other lane (word, float, lifted, vec, void) still refuses at the
+     * generic Spec checks. Payload positions are unaffected: they keep
+     * their levpoly/boxed narrowing above.
+     */
+    /** True for the two pointer-carrier lanes (ADDR / UNLIFTED). */
+    static boolean isCarrierLane(Rep rep) {
+      return rep.kind() == Rep.Kind.ADDR || rep.kind() == Rep.Kind.UNLIFTED;
+    }
+
+    /** Carrier argument positions: deRef/eq stable-pointer and weak reads. */
+    static boolean isCarrierArg(String name, int i) {
+      return switch (name) {
+        case "deRefStablePtr#", "deRefWeak#", "finalizeWeak#" -> i == 0;
+        case "eqStablePtr#" -> i == 0 || i == 1;
+        default -> false;
+      };
+    }
+
+    /** Carrier result positions (Spec indices): make/mk results. */
+    static boolean isCarrierResult(String name, int i) {
+      return switch (name) {
+        case "makeStablePtr#", "mkWeak#", "mkWeakNoFinalizer#" -> i == 1;
+        default -> false;
+      };
+    }
+
+    /** True when {@code have} rides either pointer lane at a carrier slot. */
+    static boolean carrierLaneOk(boolean carrier, Rep have, Rep want) {
+      return carrier && isCarrierLane(have) && isCarrierLane(want);
+    }
+
     /**
      * HEAPADDR: {@code addrToAny#} result (doc position 0) is boxed
      * levity-only: exactly LIFTED, UNLIFTED, or BOXED. Addr, vector,
@@ -7382,7 +7424,8 @@ public final class Admission {
           && have.size() == 1 && integerLaneForCompare(have.get(0))) {
         return;
       }
-      if (have.size() != 1 || !sameWordLane(have.get(0), want)) {
+      if (have.size() != 1 || !(sameWordLane(have.get(0), want)
+          || carrierLaneOk(isCarrierArg(name, i), have.get(0), want))) {
         refuse("primop " + name + " argument " + i + " expects " + want.name()
             + ", got " + repNames(have));
       }

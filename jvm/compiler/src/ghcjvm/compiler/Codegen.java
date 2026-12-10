@@ -23906,6 +23906,51 @@ final class Codegen {
         || rep.kind() == Rep.Kind.BOXED;
   }
 
+  /*
+   * Note [W277-s1c carrier pointer lanes]: StablePtr#/Weak# carriers ride
+   * ADDR or UNLIFTED reference slots interchangeably (see the Admission
+   * note of the same name); both lanes allocate the identical reference
+   * local, so handler and ordinary emission need no lane conversion.
+   * This backstop re-checks the documented carrier lanes that reach
+   * emission: a word/float/lifted carrier refuses with the pointer-lane
+   * expectation named here instead of a generic bank mismatch (or a
+   * silent aload on a word slot). Unknown binder reps keep the generic
+   * lane checks as sole judge.
+   */
+  private static void carrierBackstop(OpE op, Method m) throws Failure {
+    String name = op.op().name();
+    for (int i = 0; i < op.args().size(); i++) {
+      boolean carrier = switch (name) {
+        case "deRefStablePtr#", "deRefWeak#", "finalizeWeak#" -> i == 0;
+        case "eqStablePtr#" -> i == 0 || i == 1;
+        default -> false;
+      };
+      if (carrier && op.args().get(i) instanceof VarArg va) {
+        Rep documented = m.repEnv.get(va.id().key());
+        if (documented != null && !isCarrierKind(documented)) {
+          throw new Failure("primop " + name + " argument " + i
+              + " expects an ADDR/UNLIFTED carrier lane, got " + documented.name());
+        }
+      }
+    }
+    boolean carrierResult = switch (name) {
+      case "makeStablePtr#", "mkWeak#", "mkWeakNoFinalizer#" -> true;
+      default -> false;
+    };
+    if (carrierResult && op.resultReps().size() == 1) {
+      Rep documented = op.resultReps().get(0);
+      if (documented != null && !isCarrierKind(documented)) {
+        throw new Failure("primop " + name + " result 1 expects an ADDR/UNLIFTED"
+            + " carrier lane, got " + documented.name());
+      }
+    }
+  }
+
+  /** Pointer-carrier lanes: ADDR or UNLIFTED, never word/float/lifted. */
+  private static boolean isCarrierKind(Rep rep) {
+    return rep.kind() == Rep.Kind.ADDR || rep.kind() == Rep.Kind.UNLIFTED;
+  }
+
   /**
    * Primop lowering with otherwise-tail scheduling. The {@code h.lower}
    * handler path keeps the shared legacy context; only the direct lower
@@ -24022,6 +24067,9 @@ final class Codegen {
     if (args.size() != spec.arity()) {
       throw new Failure("primop " + op.op().name() + " with " + args.size() + " arguments");
     }
+    // W277-s1c backstop (Admission carrier interchange is primary; see
+    // carrierBackstop): covers handler ops below as well as ordinary ones.
+    carrierBackstop(op, m);
     Handler h = handlers().get(op.op().name());
     if (h != null) {
       h.lower(voidTupleResult(op), k, m, ctx);
