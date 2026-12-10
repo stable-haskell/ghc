@@ -58,6 +58,10 @@ module JvmPrimopLower
   , isStmOp
   , isWeakOp
   , isStablePtrOp
+  , isMkWeakNoFinalizerOp
+  , isDeRefWeakOp
+  , isMakeStablePtrOp
+  , isCopyByteArrayOp
   , isThreadOp
   , isProfilingOp
   ) where
@@ -512,6 +516,29 @@ isWeakOp = (`Set.member` weakOpSet)
 -- | @StablePtr#@\/@StableName#@ primops (verified handle stubs).
 isStablePtrOp :: String -> Bool
 isStablePtrOp = (`Set.member` stablePtrOpSet)
+
+-- Note [In-process Weak/Stable/ByteArray primop predicates]
+-- The four singleton predicates below name the exact primops the JVM
+-- emitter lowers to real carriers (ghcjvm.rts StablePtrOps for stable
+-- pointers, the pure-RTS HsWeak carrier for weaks, System.arraycopy
+-- over ByteArr for byte-array copy), so routing never depends on
+-- inline name lists at the call site.
+
+-- | @mkWeakNoFinalizer#@ (key+value weak, explicit null finalizer).
+isMkWeakNoFinalizerOp :: String -> Bool
+isMkWeakNoFinalizerOp name = name == "mkWeakNoFinalizer#"
+
+-- | @deRefWeak#@ (multi-result: @Int#@ liveness flag plus the value).
+isDeRefWeakOp :: String -> Bool
+isDeRefWeakOp name = name == "deRefWeak#"
+
+-- | @makeStablePtr#@ (real @ghcjvm.rts.StablePtrOps@ carrier).
+isMakeStablePtrOp :: String -> Bool
+isMakeStablePtrOp name = name == "makeStablePtr#"
+
+-- | @copyByteArray#@ (frozen source, mutable destination).
+isCopyByteArrayOp :: String -> Bool
+isCopyByteArrayOp name = name == "copyByteArray#"
 
 -- | Concurrency primops (verified sequencing stubs).
 isThreadOp :: String -> Bool

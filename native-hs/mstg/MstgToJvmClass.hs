@@ -4056,6 +4056,29 @@ cRefPrimOp name args reps st = do
           ++ [OInvokeSpecial "bridge/rt/HsWeak" "<init>"
                 "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V"]
           ++ discardVals rest ++ coerceOps VRef want, st1)
+      -- Real @ghcjvm.rts@ stable carrier: register the payload object
+      -- in the runtime stable table (a null payload refuses there).
+      stableMake = case split of
+        (haveP, oP) : rest -> Right (want, oP ++ coerceOps haveP VRef
+          ++ [OInvokeStatic "ghcjvm/rts/StablePtrOps" "make" "(Ljava/lang/Object;)Ljava/lang/Object;"]
+          ++ coerceOps VRef want ++ discardVals rest, st1)
+        _ -> Right (want, discardVals split ++ zeroOps want, st1)
+      -- Read the payload back out of the runtime stable table.
+      stableDeRef = case split of
+        (haveP, oP) : rest -> Right (want, oP ++ coerceOps haveP VRef
+          ++ [OInvokeStatic "ghcjvm/rts/StablePtrOps" "deRef" "(Ljava/lang/Object;)Ljava/lang/Object;"]
+          ++ coerceOps VRef want ++ discardVals rest, st1)
+        _ -> Right (want, discardVals split ++ zeroOps want, st1)
+      -- @mkWeakNoFinalizer#@: @HsWeak(key, value, explicit null fin)@;
+      -- the trailing @State#@ token evaluates and discards.
+      weakNoFin = case split of
+        (haveK, oK) : (haveV, oV) : rest -> Right (want,
+          [ONew "bridge/rt/HsWeak", ODup]
+          ++ oK ++ coerceOps haveK VRef ++ oV ++ coerceOps haveV VRef ++ [ONull]
+          ++ [OInvokeSpecial "bridge/rt/HsWeak" "<init>"
+                "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V"]
+          ++ discardVals rest ++ coerceOps VRef want, st1)
+        _ -> Right (want, discardVals split ++ zeroOps want, st1)
       -- @HsMVar@ take with clear.
       mvarTake = case split of
         (have, o) : rest ->
@@ -4101,9 +4124,11 @@ cRefPrimOp name args reps st = do
       | name `elem` ["minusAddr#", "remAddr#", "indexAddrOffAddr#", "readAddrOffAddr#"
                     , "indexStablePtrOffAddr#", "readStablePtrOffAddr#"
                     , "indexWord8ArrayAsAddr#", "readWord8ArrayAsAddr#"] -> stub
-      | name `elem` ["makeStablePtr#", "makeStableName#"] -> stableNew
-      | name == "deRefStablePtr#" -> stub
-      | name `elem` ["mkWeak#", "mkWeakNoFinalizer#"] -> weakNew
+      | Primop.isMakeStablePtrOp name -> stableMake
+      | name == "makeStableName#" -> stableNew
+      | name == "deRefStablePtr#" -> stableDeRef
+      | Primop.isMkWeakNoFinalizerOp name -> weakNoFin
+      | name == "mkWeak#" -> weakNew
       -- @atomically#@ runs its action inline (single-threaded STM:
       -- no contention is observable, so commit is the action itself).
       | name == "atomically#" -> cMaskApply name args want st1
@@ -4348,7 +4373,8 @@ cMultiPrimOp name args reps st = do
     "addIntC#" -> intAddCarry split types st1
     "subIntC#" -> intSubBorrow split types st1
     "casMutVar#" -> mutCas split types st1
-    _ -> multiStub split types st1
+    _ | Primop.isDeRefWeakOp name -> weakDeRef split types st1
+      | otherwise -> multiStub split types st1
   where
     multiStub splitM typesM stM = do
       let defaults = [(t, zeroOps t) | t <- typesM]
@@ -4463,6 +4489,32 @@ cMultiPrimOp name args reps st = do
                 (arrayOps, arraySlot, stH) = boxArgsToArray boxed stG
             (carrierOps, stI) <- wrapCarrier 2 arraySlot stH
             Right (VRef, evalArgs ++ evalCur ++ evalCas ++ discardVals rest ++ arrayOps ++ carrierOps, stI)
+      _ -> multiStub splitM typesM stM
+    -- @deRefWeak#@: @(flag, value)@ from the @HsWeak@ carrier: a live
+    -- weak (non-null @val@) reports flag 1 plus its stored value; a
+    -- dead weak reports flag 0 plus null (GHC's dummy erased here just
+    -- like the @State#@ token, so consumers must honour the flag).
+    weakDeRef splitM typesM stM = case splitM of
+      (haveW, oW) : rest
+        | typesM == [VInt, VRef] ->
+            let (wTmp, stA) = freshTemp VRef stM
+                (vTmp, stB) = freshTemp VRef stA
+                (fTmp, stC) = freshTemp VInt stB
+                (llive, stD) = freshLabel "weakLive" stC
+                (ldone, stE) = freshLabel "weakDone" stD
+                evalW = oW ++ coerceOps haveW VRef ++ [OStoreRef wTmp]
+                evalV = [ OLoadRef wTmp, OCheckCast "bridge/rt/HsWeak"
+                        , OGetField "bridge/rt/HsWeak" "val" "Ljava/lang/Object;"
+                        , OStoreRef vTmp ]
+                evalF = [ OLoadRef vTmp, OIfNonNull llive
+                        , OConstInt 0, OGoto ldone
+                        , OLabel llive, OConstInt 1
+                        , OLabel ldone, OStoreInt fTmp ]
+                boxed = [(VInt, [OLoadInt fTmp]), (VRef, [OLoadRef vTmp])]
+                (arrayOps, arraySlot, stF) = boxArgsToArray boxed stE
+            in do
+              (carrierOps, stG) <- wrapCarrier 2 arraySlot stF
+              Right (VRef, evalW ++ evalV ++ evalF ++ discardVals rest ++ arrayOps ++ carrierOps, stG)
       _ -> multiStub splitM typesM stM
     wrapCarrier arityM arraySlot stM
       | arityM >= 2 && arityM <= 4 = case tupleCarrier arityM of
@@ -4592,7 +4644,8 @@ cVoidPrimOp name args st = do
       | name == "writeMutVar#" -> writeCell "bridge/rt/MutVar"
       | name == "putMVar#" -> writeCell "bridge/rt/HsMVar"
       | name == "writeTVar#" -> writeCell "bridge/rt/HsTVar"
-      | name `elem` ["copyByteArray#", "copyMutableByteArray#"] -> copyByteElem
+      | Primop.isCopyByteArrayOp name -> copyByteElem
+      | name == "copyMutableByteArray#" -> copyByteElem
       -- Typed @ByteArray@ stores (w273-s9c): element-scaled typed
       -- spellings and byte-offset @As*@ spellings, little-endian.
       | name `elem` ["writeInt64Array#", "writeWord64Array#"] ->
