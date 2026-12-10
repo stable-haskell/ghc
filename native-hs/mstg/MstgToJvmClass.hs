@@ -54,6 +54,7 @@ module MstgToJvmClass
   , maxTopBindsPerClass
   , chunkOwner
   , chunkBinds
+  , bindCost
   , topBinds
   , compileOneModule
   , compileBootArchive
@@ -740,17 +741,29 @@ encodeOp op pool = case op of
         Right (plain Nothing [0x11, fromIntegral ((n `shiftR` 8) .&. 0xFF)
                              , fromIntegral (n .&. 0xFF)] 1 [] True, pool)
     | otherwise -> encodeOp (OLdcInt n) pool
-  OLdcInt n -> do
-    let (utfIdx, pool1) = intern (CpInt n) pool
-    if utfIdx > 255
-      then Right (plain Nothing ([0x13] ++ putU2 utfIdx) 1 [] True, pool1)
-      else Right (plain Nothing [0x12, fromIntegral utfIdx] 1 [] True, pool1)
+  OLdcInt n
+    | n >= -32768 && n <= 32767 ->
+        -- Stage-1 @Codegen.ldcInt@ parity (see Note [W271 ClassLimits
+        -- Sharding]): every small-int lane folds to @iconst_*@\/
+        -- @bipush@\/@sipush@ with zero constant-pool entries, whichever
+        -- op spelling the caller used (the @addIntC#@ shift-by-32 lane
+        -- reaches here as a direct 'OLdcInt').
+        encodeOp (OConstInt n) pool
+    | otherwise -> do
+        let (intIdx, pool1) = intern (CpInt n) pool
+        if intIdx > 65535
+          then Left "jvm-bridge refuses: constant pool index overflow on ldc_w"
+          else if intIdx > 255
+            then Right (plain Nothing ([0x13] ++ putU2 intIdx) 1 [] True, pool1)
+            else Right (plain Nothing [0x12, fromIntegral intIdx] 1 [] True, pool1)
   OLdcString text -> do
     let (utfIdx, pool1) = intern (CpUtf8 text) pool
         (strIdx, pool2) = intern (CpString utfIdx) pool1
-    if strIdx > 255
-      then Right (plain Nothing ([0x13] ++ putU2 strIdx) 1 [] True, pool2)
-      else Right (plain Nothing [0x12, fromIntegral strIdx] 1 [] True, pool2)
+    if strIdx > 65535
+      then Left "jvm-bridge refuses: constant pool index overflow on ldc_w"
+      else if strIdx > 255
+        then Right (plain Nothing ([0x13] ++ putU2 strIdx) 1 [] True, pool2)
+        else Right (plain Nothing [0x12, fromIntegral strIdx] 1 [] True, pool2)
   OLdcLong n -> do
     let (longIdx, pool1) = intern (CpLong n) pool
     if longIdx > 65535
@@ -1772,6 +1785,14 @@ assembleClassWith clsName superName fields methods = do
   let (thisCls, pool2) = intern (CpClass thisIdx) pool1
   (superIdx, pool3) <- internUtf8 superName pool2
   let (superCls, pool4) = intern (CpClass superIdx) pool3
+  -- ClassLimits caps fail closed before any count reaches the
+  -- truncating 'putU2' writers (Stage-1 @requireMethodCount@ parity).
+  _ <- if length methods > 65535
+    then Left ("jvm-bridge: method count exceeds 65535 in " ++ clsName)
+    else Right ()
+  _ <- if length fields > 65535
+    then Left ("jvm-bridge: field count exceeds 65535 in " ++ clsName)
+    else Right ()
   (methodBytes, pool5) <- emitMethods methods pool4
   (fieldBytes, pool6) <- emitFields fields pool5
   _ <- if poolNextFree pool6 > 65535
@@ -2181,13 +2202,21 @@ extNames exts = [identName ident | AstExternal ident _ _ _ _ _ <- exts]
 -- imported external identifiers there). Only residual free variables
 -- -- genuinely local captures, which a top-level closure cannot
 -- carry -- still refuse.
--- | Max top-level bindings per module class. Every binding needs a
--- static method plus call-site pool entries, so huge grab-bag modules
--- (e.g. @GHC.Internal.Types@, ~18.5k bindings) would overflow the
--- 64K constant-pool limit of one class. Bindings past the budget ride
--- overflow chunks (see 'chunkOwner'). The budget keeps a comfortable
--- margin below the limit; single-chunk modules are byte-identical to
--- the unchunked layout.
+-- | Per-class shard budget in cost units (see 'bindCost'). Every
+-- binding needs a static method plus call-site pool entries, so huge
+-- grab-bag modules (e.g. @GHC.Internal.Types@, ~18.5k bindings) would
+-- overflow the 64K constant-pool limit of one class. Bindings past
+-- the budget ride overflow chunks (see 'chunkOwner').
+--
+-- Note [W271 ClassLimits Sharding]: Stage-1 @ClassLimits@ shards its
+-- giant @run@\/@runDirect@ switch over @runRange$k@ helpers
+-- (@RUN_SHARD_BLOCKS@=250 blocks, @SHARD_BLOCKS@=1818 for @<init>@)
+-- and refuses past @POOL_MAX@=65535. The analogue here is per-class
+-- chunking: a chunk's distinct referenced tops are bounded by its
+-- cost budget, so worst-case pool growth stays near
+-- @6 slots x budget@, comfortably under 65535, and each chunk's
+-- method count stays under the budget itself. Single-chunk modules
+-- are byte-identical to the unchunked layout.
 maxTopBindsPerClass :: Int
 maxTopBindsPerClass = 4000
 
@@ -2198,12 +2227,51 @@ chunkOwner :: String -> Int -> String
 chunkOwner cls 0 = cls
 chunkOwner cls i = cls ++ "$C" ++ show i
 
--- | Split top-level bindings into deterministic budget chunks. The
--- empty module keeps one (empty) chunk, matching unchunked emission.
+-- | Cost of one top-level binding for shard packing: @1@ for its own
+-- method name\/descriptor pool slots plus one unit per identifier
+-- occurrence, literal, and expression node in its rhs. Distinct
+-- referenced tops per chunk are bounded by total cost, which is what
+-- bounds pool growth; a flat per-bind count cannot see a dense bind.
+bindCost :: (AstBinder, AstRhs) -> Int
+bindCost (_, rhs) = 1 + rhsCost rhs
+  where
+    rhsCost (AstClosure _ _ free _ body _ _) = length free + exprCost body
+    rhsCost (AstConRhs _ _ args _) = 1 + sum (map argCost args)
+    exprCost (AstApp _ args) = 2 + sum (map argCost args)
+    exprCost (AstLit _) = 1
+    exprCost (AstCon _ args _) = 2 + sum (map argCost args)
+    exprCost (AstOp _ args _ mIdent) = 1 + refCost mIdent + sum (map argCost args)
+    exprCost (AstCase scrut _ _ alts) =
+      1 + exprCost scrut + sum (map altCost alts)
+    exprCost (AstLet _ binds body) =
+      1 + sum [rhsCost r | AstBind _ r <- binds] + exprCost body
+    exprCost (AstLetNoEscape _ binds body) =
+      1 + sum [rhsCost r | AstBind _ r <- binds] + exprCost body
+    exprCost (AstTick _ expr) = exprCost expr
+    altCost (AstAlt con binders expr) =
+      conCost con + length binders + exprCost expr
+    conCost DefaultAlt = 0
+    conCost (DataAlt _) = 1
+    conCost (LitAlt _) = 1
+    refCost Nothing = 0
+    refCost (Just _) = 1
+    argCost (AstVar _) = 1
+    argCost (AstLitArg _) = 1
+
+-- | Split top-level bindings into deterministic cost-budget chunks
+-- (see Note [W271 ClassLimits Sharding]): greedy packing in input
+-- order; a single bind costing more than the budget forms its own
+-- chunk. The empty module keeps one (empty) chunk, matching
+-- unchunked emission.
 chunkBinds :: Int -> [(AstBinder, AstRhs)] -> [[(AstBinder, AstRhs)]]
-chunkBinds n binds = case splitAt n binds of
-  (first, []) -> [first]
-  (first, rest) -> first : chunkBinds n rest
+chunkBinds budget binds = finish (foldl step ([], [], 0) binds)
+  where
+    limit = max 1 budget
+    step (done, cur, used) bind
+      | not (null cur) && used + bindCost bind > limit =
+          (reverse cur : done, [bind], bindCost bind)
+      | otherwise = (done, bind : cur, used + bindCost bind)
+    finish (done, cur, _) = reverse (reverse cur : done)
 
 buildTops :: String -> [String] -> [(AstBinder, AstRhs)] -> Either String (Map.Map String TopInfo)
 buildTops owner known binds = foldr insert (Right Map.empty) binds
