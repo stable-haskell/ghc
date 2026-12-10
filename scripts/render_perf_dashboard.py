@@ -36,7 +36,10 @@ the historical path), ``quarantined`` (live hand-emitted kernel
 markers: excluded from the canonical matrix and labeled, never
 rendered head-to-head), or ``refused`` (live non-JVM data without
 canonical ``accept`` provenance, a missing/mismatched canonical
-``.hs`` SHA-256, or an unverified canary digest). Any ``refused``
+``.hs`` SHA-256, an unverified canary digest, an explicit
+``commit=unknown`` stamp, a divergent per-benchmark pair SHA or
+adapted per-side source SHA, or a canonical-pair snapshot with
+0 paired JVM cells). Any ``refused``
 snapshot fails the run closed (exit 2, no output files written).
 The canonical compiler-variant matrix covers exactly the eight
 ``COMPILER-VARIANTS.md`` variants in registry order, with honest
@@ -425,23 +428,71 @@ def _canonical_pair_cells(snap: dict) -> list[tuple[str, dict]]:
     return out
 
 
+def _snapshot_commit_problem(snap: dict) -> str | None:
+    """Refusal for an explicit ``commit=unknown`` stamp (never raises).
+
+    A snapshot stamped with a missing-value commit (``"unknown"`` /
+    ``"unrecorded"`` / empty / non-string) pins no revision, so its
+    head-to-head numbers can never render into PERF-DASHBOARD.md.
+    Snapshots with no ``commit`` key at all keep the historical
+    legacy/verified paths (pre-stamp ledgers); the ingestor now
+    refuses to mint such snapshots.
+    """
+    if "commit" not in snap:
+        return None
+    commit = snap.get("commit")
+    if (not isinstance(commit, str) or not commit.strip()
+            or commit.strip().lower() in ("unknown", "unrecorded")):
+        return (f"INV-TEST-004: snapshot commit {commit!r} does not "
+                "pin a real git SHA (commit=unknown): refusing to "
+                "render into PERF-DASHBOARD.md")
+    return None
+
+
+_JVM_PAIR_VARIANTS = frozenset(("temurin-jar", "graal-jar"))
+
+
 def _canonical_pair_problem(snap: dict) -> str | None:
     """Refusal for unproven canonical-pair claims (never raises)."""
-    seen: dict[tuple[object, str], str] = {}
-    for variant, cell in _canonical_pair_cells(snap):
+    pair_cells = _canonical_pair_cells(snap)
+    # 0-JVM partial-overwrite gate applies to dict-form cells (the
+    # linux9 ingestor's merged snapshot shape that becomes a
+    # platform's latest row); list-form wave pair snapshots carry
+    # their own ingest gate and may legitimately be single-variant.
+    if (pair_cells and isinstance(snap.get("cells"), dict)
+            and not any(v in _JVM_PAIR_VARIANTS for v, _c in pair_cells)):
+        return ("INV-TEST-004: canonical pair snapshot carries 0 paired "
+                "JVM cells (temurin-jar/graal-jar): a partial "
+                "native-only snapshot must not overwrite the "
+                "dashboard; refusing")
+    seen: dict[object, str] = {}
+    for variant, cell in pair_cells:
         benchmark = cell.get("benchmark")
         digest = cell.get("canonical_source_sha256")
         if not (isinstance(digest, str) and _SHA256_HEX_RE.match(digest)):
             return (f"INV-TEST-004: canonical pair cell for {variant!r} "
                     "is missing a well-formed canonical_source_sha256: "
                     "unproven pair claim; refusing")
-        key = (benchmark, variant)
-        prior = seen.get(key)
+        mode = cell.get("provenance_mode")
+        if mode is not None and mode != dash.PROVENANCE_MODE_CANONICAL:
+            return (f"INV-TEST-004: canonical pair cell for {variant!r} "
+                    f"provenance_mode {mode!r} is not "
+                    f"{dash.PROVENANCE_MODE_CANONICAL!r}: adapted native "
+                    "denominator; refusing")
+        for side_key in ("native_source_sha256", "target_source_sha256"):
+            side = cell.get(side_key)
+            if side is not None and side != digest:
+                return (f"INV-TEST-004: canonical pair cell for "
+                        f"{variant!r} {side_key} diverges from "
+                        "canonical_source_sha256: adapted native "
+                        "denominator suspected; refusing")
+        prior = seen.get(benchmark)
         if prior is not None and prior != digest:
             return (f"INV-TEST-004: canonical pair cells for "
-                    f"{benchmark!r}:{variant} carry divergent "
-                    "canonical_source_sha256 digests; refusing")
-        seen[key] = digest
+                    f"{benchmark!r} carry divergent "
+                    "canonical_source_sha256 digests across variants "
+                    "(adapted/non-canonical denominator); refusing")
+        seen[benchmark] = digest
         ratio = cell.get("ratio_target_over_native")
         native_ms = cell.get("native_ms")
         target_ms = cell.get("target_ms")
@@ -501,6 +552,10 @@ def snapshot_provenance_verdict(snap: object) -> dict:
                     "unverified canary): refusing"),
                 "live_backends": live,
                 "refused_backends": refused}
+    problem = _snapshot_commit_problem(snap)
+    if problem is not None:
+        return {**base, "verdict": VERDICT_REFUSED, "reason": problem,
+                "live_backends": live}
     problem = _snapshot_digest_problem(snap)
     if problem is not None:
         return {**base, "verdict": VERDICT_REFUSED, "reason": problem,

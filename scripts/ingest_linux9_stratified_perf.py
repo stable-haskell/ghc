@@ -28,6 +28,16 @@ disagreement, an unknown variant/tier/status, a missing or
 malformed provenance SHA, a failing canary on a ``paired`` claim, a
 stdout-mismatch claim masquerading as paired, timings on a gap
 cell, a ratio on a non-paired cell, or an inconsistent ratio.
+Phase-2 hardening also refuses, before the ledger is touched: a
+missing/``unknown``/``unrecorded`` commit (a snapshot stamped
+``commit=unknown`` proves no revision), a non-canonical provenance
+mode or per-side source SHA (adapted native denominators), divergent
+``canonical_source_sha256`` digests for one benchmark across variants
+or against the committed on-disk canonical ``.hs`` hashes, and —
+on the top-line ``perf-history.json`` ledger, including under
+``--dry-run`` — a receipt with zero paired JVM cells
+(``temurin-jar``/``graal-jar``), whose partial native-only cells must
+never overwrite the top-line history.
 
 ``--dry-run`` verifies without writing. ``--history`` names the
 ledger to merge into (default ``docs/reports/perf-history.json``).
@@ -129,6 +139,28 @@ def _check_stdout_digests(cell: dict) -> str | None:
     return None
 
 
+def _check_canonical_pin(cell: dict, where: str, sha: object,
+                         expected: object) -> str | None:
+    """Refuse adapted denominators: per-side/provenance pins must agree."""
+    mode = cell.get("provenance_mode")
+    if mode is not None and mode != cmb.PROVENANCE_MODE_CANONICAL:
+        return (f"{where}: provenance_mode {mode!r} is not "
+                f"{cmb.PROVENANCE_MODE_CANONICAL!r}: adapted native "
+                "denominators are refused; refusing ingest")
+    for side_key in ("native_source_sha256", "target_source_sha256",
+                     "native_sha256", "target_sha256"):
+        side = cell.get(side_key)
+        if side is not None and side != sha:
+            return (f"{where}: {side_key} {side!r} diverges from "
+                    "canonical_source_sha256: adapted native "
+                    "denominator suspected; refusing ingest")
+    if expected is not None and sha != expected:
+        return (f"{where}: canonical_source_sha256 does not match the "
+                "committed canonical .hs SHA-256: non-canonical "
+                "provenance; refusing ingest")
+    return None
+
+
 def _check_paired_cell(cell: dict, where: str) -> str | None:
     """Refusal reason for an invalid ``paired`` linux9 cell, else None."""
     sha = cell.get("canonical_source_sha256")
@@ -187,6 +219,26 @@ def verify_receipt(receipt: object) -> tuple[dict | None, str]:
             f"platform {platform!r} is not {CANONICAL_PLATFORM!r}: "
             "stratified linux9 receipts never merge off-platform "
             "measurements; refusing ingest")
+    commit = receipt.get("commit")
+    if (not isinstance(commit, str) or not commit.strip()
+            or commit.strip().lower() in ("unknown", "unrecorded")):
+        return _refuse(
+            f"commit {commit!r} does not pin a real git SHA: "
+            "commit=unknown receipts never touch perf-history.json; "
+            "refusing ingest")
+    receipt_mode = receipt.get("provenance_mode")
+    if receipt_mode is None and isinstance(receipt.get("provenance"), dict):
+        receipt_mode = receipt["provenance"].get("provenance_mode")
+    if receipt_mode is not None and receipt_mode != (
+            cmb.PROVENANCE_MODE_CANONICAL):
+        return _refuse(
+            f"provenance_mode {receipt_mode!r} is not "
+            f"{cmb.PROVENANCE_MODE_CANONICAL!r}: adapted native "
+            "denominators are refused; refusing ingest")
+    try:
+        expected_hashes = dash.canonical_source_hashes() or {}
+    except Exception:  # noqa: BLE001 -- unresolved suite: format gate only
+        expected_hashes = {}
     cells = receipt.get("cells")
     if not isinstance(cells, list) or not cells:
         return _refuse("receipt carries no cells; nothing proven, "
@@ -199,6 +251,7 @@ def verify_receipt(receipt: object) -> tuple[dict | None, str]:
 
     verdict_cells: list[dict] = []
     seen: set[str] = set()
+    bench_sha: dict[str, str] = {}
     for index, cell in enumerate(cells):
         where = f"cell #{index}"
         if not isinstance(cell, dict):
@@ -228,6 +281,22 @@ def verify_receipt(receipt: object) -> tuple[dict | None, str]:
                 f"{where} duplicates stratified cell {key!r}; "
                 "refusing ingest")
         seen.add(key)
+        sha_raw = cell.get("canonical_source_sha256")
+        if isinstance(sha_raw, str) and _SHA256_HEX_RE.match(sha_raw):
+            prior_sha = bench_sha.get(str(benchmark))
+            if prior_sha is not None and prior_sha != sha_raw:
+                return _refuse(
+                    f"{where} ({key}): canonical_source_sha256 diverges "
+                    f"from the {benchmark!r} native denominator SHA: "
+                    "adapted/non-canonical provenance; refusing ingest")
+            bench_sha[str(benchmark)] = sha_raw
+            expected = expected_hashes.get(f"{benchmark}:{variant}")
+            if expected is None:
+                expected = expected_hashes.get(str(benchmark))
+            problem = _check_canonical_pin(
+                cell, f"{where} ({key})", sha_raw, expected)
+            if problem is not None:
+                return _refuse(problem)
         verdict = cmb.cell_verdict(status)
         entry: dict = {
             "benchmark": benchmark,
@@ -365,7 +434,10 @@ def _require_topline_completeness(receipt: dict, verdict: dict,
     (Decision #3 INV-TEST-004/005).
     """
     try:
-        is_topline = Path(str(history_path)).resolve() == HISTORY_DEFAULT.resolve()
+        is_topline = (Path(str(history_path)).resolve()
+                      == HISTORY_DEFAULT.resolve()
+                      or Path(str(history_path)).name
+                      == HISTORY_DEFAULT.name)
     except OSError:
         is_topline = Path(str(history_path)).name == HISTORY_DEFAULT.name
     if not is_topline:
@@ -410,10 +482,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ingest_linux9_stratified_perf: {reason}",
               file=sys.stderr)
         return 2
-    if args.dry_run:
-        print(f"ingest_linux9_stratified_perf: {reason} (dry-run, "
-              f"ledger untouched)")
-        return 0
     if not verdict["ok_cells"]:
         print(f"ingest_linux9_stratified_perf: {reason}; no paired "
               f"cells, ledger untouched")
@@ -422,6 +490,10 @@ def main(argv: list[str] | None = None) -> int:
     if topline_err is not None:
         print(f"ingest_linux9_stratified_perf: {topline_err}", file=sys.stderr)
         return 2
+    if args.dry_run:
+        print(f"ingest_linux9_stratified_perf: {reason} (dry-run, "
+              f"ledger untouched)")
+        return 0
     try:
         history = dash.load_history(args.history)
     except ValueError as exc:
