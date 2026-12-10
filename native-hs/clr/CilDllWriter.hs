@@ -78,8 +78,12 @@ import CilAst
   , rtUnmanagedCallersOnlyAttr
   )
 import CilBlobSig
-  ( TypeDefOrRef (..)
+  ( MemberRefParent (..)
+  , ResolutionScope (..)
+  , TypeDefOrRef (..)
   , TypeRefResolver
+  , encodeMemberRefParent
+  , encodeResolutionScope
   , canonicalBlobsB3
   , concatBlobsB7
   , dedupBlobsB3
@@ -99,7 +103,7 @@ import CilBlobSig
 import qualified Data.ByteString as BS
 import Data.Bits ((.&.), (.|.), bit, complement, shiftL, shiftR, xor)
 import Data.Int (Int32, Int64)
-import Data.List (sortBy)
+import Data.List (sort, sortBy)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
 import qualified Data.Set as Set
@@ -2187,9 +2191,20 @@ buildModel policy asm typeMap refs specTypes = do
   let tds = caTypes asm
       typedefRow =
         Map.fromList (zip (map typeFullName tds) [2 ..])
-      externals = [r | r <- refs, ctrAssembly r /= Nothing]
+      -- Note [Deterministic Cross-Module Tables]
+      -- External references resolve canonically, not by discovery
+      -- order: 'CilTypeRef' ordering is (assembly scope, namespace,
+      -- name), so TypeRef rows group by ResolutionScope and sort
+      -- within it, and AssemblyRef rows sort by assembly name. Every
+      -- downstream consumer (resolver, MemberRef parents, title
+      -- attribute) looks rows up in 'typeRefRow' / 'asmRefRow' maps,
+      -- so permuting body-traversal discovery order cannot change
+      -- any coded index, token, or heap offset. See Note
+      -- [Deterministic Cross-Module Tables] in 'collectMemberKeys'
+      -- for the MemberRef half of the same rule.
+      externals = sort [r | r <- refs, ctrAssembly r /= Nothing]
       typeRefRow = Map.fromList (zip externals [1 ..])
-      asmRefNames = dedup [a | Just a <- map ctrAssembly externals]
+      asmRefNames = sort (dedup [a | Just a <- map ctrAssembly externals])
       -- See Note [Interop title parent]: 'externals' already carries
       -- the interop-attribute references, matching 'collectRefs'.
       titleAttr = titleAttrFor policy externals
@@ -2200,8 +2215,8 @@ buildModel policy asm typeMap refs specTypes = do
       fieldRow = Map.fromList
         (zip (map (uncurry fieldKey) allFields) [1 ..])
       pinvokes = [(td, m) | (td, m) <- allMethods, isPInvoke m]
-      moduleRefs = dedup [piModule pinv | (_, m) <- pinvokes
-                                      , Just pinv <- [metPInvoke m]]
+      moduleRefs = sort (dedup [piModule pinv | (_, m) <- pinvokes
+                                      , Just pinv <- [metPInvoke m]])
       lk0 = Link typedefRow methodRow fieldRow typeRefRow Map.empty
         Map.empty Map.empty Map.empty Map.empty emptyHeapB typeMap
       resolver = mkResolver lk0
@@ -2434,7 +2449,13 @@ collectMemberKeys typeRefRow resolver allMethods titleAttr hasPInvoke = do
       check (ucoParent /= 0) "missing UnmanagedCallersOnly attribute parent"
       Right [(ucoParent, ".ctor", ucoSig)]
     else Right []
-  Right (dedup (keys ++ [(attrParent, ".ctor", attrSig)] ++ extra ++ ucoExtra))
+  -- Note [Deterministic Cross-Module Tables]
+  -- MemberRef rows sort by (parent coded index, name, signature),
+  -- never by body discovery order: 'memberRow' tokens are rebuilt
+  -- from this sorted list in 'buildModel', so call/fast-token sites
+  -- resolve to the same rows regardless of traversal order, and
+  -- cross-module links audit identically under 'PeCliVerifier'.
+  Right (sort (dedup (keys ++ [(attrParent, ".ctor", attrSig)] ++ extra ++ ucoExtra)))
   where
     keysOfMethod
       :: (CilTypeDef, CilMethod) -> Either String [(Word32, String, [Word8])]
@@ -2471,7 +2492,7 @@ collectMemberKeys typeRefRow resolver allMethods titleAttr hasPInvoke = do
         Right [(parent, frName site, sig)]
     parentCoded :: CilTypeRef -> Either String Word32
     parentCoded ref = case Map.lookup ref typeRefRow of
-      Just row -> Right ((row `shiftL` 3) .|. 1)
+      Just row -> encodeMemberRefParent (MRPTypeRef row)
       Nothing -> Left "CilDllWriter: unlinked memberref parent"
 
 -- | CustomAttribute rows for the assembly: the title attribute owned
@@ -2508,7 +2529,7 @@ collectCustomAttrs titleAttr resolver typeRefRow memberRow methodRow
     sortPairs = sortBy (\(a1, t1, _) (a2, t2, _) -> compare (a1, t1) (a2, t2))
     parentCoded :: CilTypeRef -> Either String Word32
     parentCoded ref = case Map.lookup ref typeRefRow of
-      Just row -> Right ((row `shiftL` 3) .|. 1)
+      Just row -> encodeMemberRefParent (MRPTypeRef row)
       Nothing -> Left "CilDllWriter: unlinked attribute parent"
     lookupMRef :: CilTypeRef -> String -> [Word8] -> Either String Word32
     lookupMRef ref name sig = do
@@ -2577,7 +2598,7 @@ collectMethodSpecKeys typeRefRow memberRow resolver allMethods = do
           Just _ -> do
             row <- maybe (Left "CilDllWriter: unlinked typeref") Right
               (Map.lookup (csType site) typeRefRow)
-            let parent = (row `shiftL` 3) .|. 1
+            parent <- encodeMemberRefParent (MRPTypeRef row)
             sig <- encodeMethodRefSig resolver (csHasThis site)
               (fromIntegral (length (csGenericArgs site)))
               (csReturn site) (csParams site)
@@ -2841,7 +2862,7 @@ emitTables policy asm model rvas = do
       nsIdx <- heapStr hb (ctrNamespace ref)
       rs <- case ctrAssembly ref of
         Just extAsm -> case Map.lookup extAsm asmRow of
-          Just row -> encW wRs ((row `shiftL` 2) .|. 2)
+          Just row -> encodeResolutionScope (RSAssemblyRef row) >>= encW wRs
           Nothing -> Left "CilDllWriter: unlinked assemblyref"
         Nothing -> Left "CilDllWriter: local typeref in typeref table"
       Right (rs ++ u32 nameIdx ++ u32 nsIdx)

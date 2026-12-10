@@ -21,6 +21,12 @@ module CilBlobSig
   , decodeCompressedInt
   , TypeDefOrRef (..)
   , encodeTypeDefOrRef
+  , ResolutionScope (..)
+  , encodeResolutionScope
+  , decodeResolutionScope
+  , MemberRefParent (..)
+  , encodeMemberRefParent
+  , decodeMemberRefParent
   , maxSigCount
   , encodeSigCount
   , TypeRefResolver
@@ -244,12 +250,106 @@ encodeTypeDefOrRef tdor = case tdor of
     pack :: Word32 -> Word32 -> Either String Word32
     pack tag row
       | row == 0 = Left "blob: nil TypeDefOrRef cannot be encoded"
-      | coded > maxSigCount =
+      | row > (maxSigCount `shiftR` 2) =
           Left "blob: TypeDefOrRef coded index exceeds 29-bit compressed range"
       | otherwise = Right coded
       where
         coded :: Word32
         coded = (row `shiftL` 2) .|. tag
+
+-- | ECMA-335 II.24.2.6 @ResolutionScope@ coded index (2-bit tag):
+-- @ModuleDef@ = 0, @ModuleRef@ = 1, @AssemblyRef@ = 2, @TypeRef@ = 3.
+-- Cross-module @TypeRef@ rows carry an @AssemblyRef@ (or @ModuleRef@)
+-- scope; the writer resolves the scope row through this encoding so
+-- the tag assignment lives in exactly one place.
+data ResolutionScope
+  = RSModuleDef Word32
+  | RSModuleRef Word32
+  | RSAssemblyRef Word32
+  | RSTypeRef Word32
+  deriving (Eq, Ord, Show)
+
+-- | ECMA-335 II.24.2.6 @MemberRefParent@ coded index (3-bit tag):
+-- @TypeDef@ = 0, @TypeRef@ = 1, @ModuleRef@ = 2, @MethodDef@ = 3,
+-- @TypeSpec@ = 4. Tags 5-7 are unassigned and refuse on decode.
+data MemberRefParent
+  = MRPTypeDef Word32
+  | MRPTypeRef Word32
+  | MRPModuleRef Word32
+  | MRPMethodDef Word32
+  | MRPTypeSpec Word32
+  deriving (Eq, Ord, Show)
+
+-- | Pack a coded index (@row << tagBits | tag@), fail-closed on the
+-- nil row and on any coded value above the 29-bit compressed range
+-- (see 'maxSigCount').
+packCodedIndex :: String -> Int -> Word32 -> Word32 -> Either String Word32
+packCodedIndex what tagBits tag row
+  | row == 0 = Left (what ++ ": nil coded index cannot be encoded")
+  | row > (maxSigCount `shiftR` tagBits) =
+      Left (what ++ ": coded index exceeds 29-bit compressed range")
+  | otherwise = Right coded
+  where
+    coded :: Word32
+    coded = (row `shiftL` tagBits) .|. tag
+
+-- | Fail closed on a coded index wider than 'maxSigCount'.
+checkCodedRange :: String -> Word32 -> Either String ()
+checkCodedRange what coded
+  | coded > maxSigCount =
+      Left (what ++ ": coded index exceeds 29-bit compressed range")
+  | otherwise = Right ()
+
+-- | Split a coded index into (tag, row), refusing a nil row.
+splitCodedIndex
+  :: String -> Int -> Word32 -> Either String (Word32, Word32)
+splitCodedIndex what tagBits coded = do
+  _ <- checkCodedRange what coded
+  let tag = coded .&. ((1 `shiftL` tagBits) - 1)
+      row = coded `shiftR` tagBits
+  if row == 0
+    then Left (what ++ ": nil coded index cannot be decoded")
+    else Right (tag, row)
+
+-- | Encode a @ResolutionScope@ coded index.
+encodeResolutionScope :: ResolutionScope -> Either String Word32
+encodeResolutionScope scope = case scope of
+  RSModuleDef r -> packCodedIndex "ResolutionScope" 2 0 r
+  RSModuleRef r -> packCodedIndex "ResolutionScope" 2 1 r
+  RSAssemblyRef r -> packCodedIndex "ResolutionScope" 2 2 r
+  RSTypeRef r -> packCodedIndex "ResolutionScope" 2 3 r
+
+-- | Decode a @ResolutionScope@ coded index (every 2-bit tag valid).
+decodeResolutionScope :: Word32 -> Either String ResolutionScope
+decodeResolutionScope coded = do
+  (tag, row) <- splitCodedIndex "ResolutionScope" 2 coded
+  case tag of
+    0 -> Right (RSModuleDef row)
+    1 -> Right (RSModuleRef row)
+    2 -> Right (RSAssemblyRef row)
+    _ -> Right (RSTypeRef row)
+
+-- | Encode a @MemberRefParent@ coded index.
+encodeMemberRefParent :: MemberRefParent -> Either String Word32
+encodeMemberRefParent parent = case parent of
+  MRPTypeDef r -> packCodedIndex "MemberRefParent" 3 0 r
+  MRPTypeRef r -> packCodedIndex "MemberRefParent" 3 1 r
+  MRPModuleRef r -> packCodedIndex "MemberRefParent" 3 2 r
+  MRPMethodDef r -> packCodedIndex "MemberRefParent" 3 3 r
+  MRPTypeSpec r -> packCodedIndex "MemberRefParent" 3 4 r
+
+-- | Decode a @MemberRefParent@ coded index; unassigned tags 5-7 and
+-- nil or over-wide coded values refuse fail-closed.
+decodeMemberRefParent :: Word32 -> Either String MemberRefParent
+decodeMemberRefParent coded = do
+  (tag, row) <- splitCodedIndex "MemberRefParent" 3 coded
+  case tag of
+    0 -> Right (MRPTypeDef row)
+    1 -> Right (MRPTypeRef row)
+    2 -> Right (MRPModuleRef row)
+    3 -> Right (MRPMethodDef row)
+    4 -> Right (MRPTypeSpec row)
+    _ -> Left "MemberRefParent: unassigned coded-index tag"
 
 -- | Maps a 'CilTypeRef' to its resolved coded index.
 type TypeRefResolver = CilTypeRef -> Either String TypeDefOrRef

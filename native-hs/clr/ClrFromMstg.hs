@@ -22,7 +22,9 @@ module ClrFromMstg
   , resolveClrIrFormat
   , decodeClrIr
   , emitClrDll
+  , emitClrDllMulti
   , resumableDllFromBytes
+  , resumableDllMultiFromBytes
   , runClrFromMstg
   , clrFromMstgMain
   ) where
@@ -30,7 +32,8 @@ module ClrFromMstg
 import qualified Data.ByteString as BS
 import Control.Exception (SomeException, evaluate, try)
 import Data.Char (toLower)
-import Data.List (isSuffixOf)
+import Data.List (isSuffixOf, sortBy)
+import Data.Ord (comparing)
 import System.Directory (createDirectoryIfMissing)
 import System.Environment (getProgName)
 import System.FilePath ((</>))
@@ -42,7 +45,7 @@ import ClrCompilerMain
   )
 import MstgAst (MstgModule (..))
 import MstgCodec (freezeBinary)
-import MstgToCilDll (mstgToDll)
+import MstgToCilDll (mstgModulesToDll, mstgToDll)
 import UnifiedMstgPhasePipe
   ( decodeBmstgBytesCheckedSafe
   , decodeBmstgStreamCheckedSafe
@@ -104,6 +107,53 @@ resumableDllFromBytes format bytes = do
   case decoded of
     Left why -> pure (Left why)
     Right mm -> pure (emitClrDll mm)
+
+-- Note [Deterministic Multi-Module Link]
+-- Several resumed modules link into one assembly through the joint
+-- lowering ('mstgModulesToDll') only after canonicalisation here:
+-- modules sort by name, an empty link refuses, and duplicate module
+-- names refuse (two same-named modules would make the joint order,
+-- and therefore every cross-module AssemblyRef\/MemberRef row,
+-- depend on input order). The assembly takes the first sorted
+-- module's name, so permuting the input byte strings yields
+-- byte-identical DLL bytes. See Note [Deterministic
+-- Cross-Module Tables] in "CilDllWriter" for the row-level rule
+-- inside the linked assembly.
+
+-- | Link several resumed modules into one verified deterministic
+-- DLL. Input order is irrelevant: modules are sorted by name
+-- before joint lowering; empty and duplicate-named links refuse.
+emitClrDllMulti :: [MstgModule] -> Either String BS.ByteString
+emitClrDllMulti modules = case sorted of
+  [] -> Left "clr --from-mstg: refusing multi-module link of zero modules"
+  (firstModule : _)
+    | hasDuplicateNames ->
+        Left "clr --from-mstg: refusing multi-module link with duplicate module names"
+    | otherwise -> mstgModulesToDll (mstgName firstModule) sorted
+  where
+    -- | Canonical link order (See Note [Deterministic
+    -- Multi-Module Link]): by module name, total and stable.
+    sorted :: [MstgModule]
+    sorted = sortBy (comparing mstgName) modules
+    hasDuplicateNames :: Bool
+    hasDuplicateNames = go [] (map mstgName sorted)
+      where
+        go :: [String] -> [String] -> Bool
+        go _ [] = False
+        go seen (name : rest)
+          | name `elem` seen = True
+          | otherwise = go (name : seen) rest
+
+-- | Bytes-level multi-module resume: checked-decode every input
+-- under the same enforced format, then link deterministically.
+-- Any corrupt frame refuses the whole link before emission.
+resumableDllMultiFromBytes
+  :: ClrIrFormat -> [BS.ByteString] -> IO (Either String BS.ByteString)
+resumableDllMultiFromBytes format inputs = do
+  decoded <- mapM (decodeClrIr format) inputs
+  case sequence decoded of
+    Left why -> pure (Left why)
+    Right modules -> pure (emitClrDllMulti modules)
 
 fail2 :: String -> IO Int
 fail2 msg = hPutStrLn stderr msg >> pure 2
