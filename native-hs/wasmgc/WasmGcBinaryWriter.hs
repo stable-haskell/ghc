@@ -76,6 +76,12 @@ module WasmGcBinaryWriter
   , encInstrAppendB9
   , writeWasmCompact
   , writeWasmCompactB9
+  , canonicalImportOrder
+  , canonicalExportOrder
+  , sortNameEntries
+  , sortCustomSections
+  , canonicalizeModule
+  , writeWasmDeterministic
   , putVecOfB3
   , putInstrB3
   , putBodyB3
@@ -463,6 +469,298 @@ writeWasmEither mod_ = case checkEmitBounds mod_ of
   Left err -> Left err
   Right () -> Right (writeWasm mod_)
 
+-- Note [W276 deterministic multi-module linking]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A linked module assembled from several sources arrives with its
+-- imports and exports in whatever order the linker collected them,
+-- so declaration-order emission is not a function of the linked
+-- program: two linkers (or two runs over permuted inputs) emit
+-- different bytes for the same program.  'canonicalizeModule' makes
+-- emission a pure function of that program: imports sort by
+-- @(module, name, encoded signature)@, exports by
+-- @(name, kind byte, index)@, element-segment indices ascend, and
+-- the function-name map sorts by index (the order the name-section
+-- format requires).  Sorting imports re-indexes the import range,
+-- so every function reference -- @call@\/@return_call@\/@ref.func@
+-- immediates in bodies and global initialisers, the @start@
+-- function, and function exports -- is remapped through the same
+-- permutation; defined-function indices are untouched because the
+-- import count is unchanged.  Duplicate import @(module, name)@
+-- pairs, duplicate export names, and out-of-range function
+-- references refuse fail-closed with the @writer:@ prefix instead
+-- of silently deduplicating a conflicting link.  Custom sections
+-- sort by payload in 'planSections', so permuted custom fragments
+-- (including the trailing @name@ section) frame byte-identically.
+-- 'writeWasm' keeps its historic declaration-order bytes; the
+-- deterministic entry point is 'writeWasmDeterministic' (See Note
+-- [W276 deterministic multi-module linking]).
+
+-- | Canonical import order: @(module, name, encoded signature)@.
+canonicalImportOrder :: [WasmImport] -> [WasmImport]
+canonicalImportOrder =
+  sortBy (comparing (\w -> (wiModule w, wiName w, encFuncType (wiType w))))
+
+-- | Canonical export order: @(name, kind byte, index)@.
+canonicalExportOrder :: [WasmExport] -> [WasmExport]
+canonicalExportOrder = sortBy (comparing exportKey)
+  where
+    exportKey (ExpFunc n i) = (n, 0x00 :: Word8, i)
+    exportKey (ExpMem n i) = (n, 0x02 :: Word8, i)
+    exportKey (ExpGlobal n i) = (n, 0x03 :: Word8, i)
+
+-- | Sort name-map entries by @(index, name)@, keeping the first
+-- (smallest) name per index: a total, deterministic canonicalisation
+-- of an already-index-unique map (See Note [W276 deterministic
+-- multi-module linking]).
+sortNameEntries :: [(Word32, String)] -> [(Word32, String)]
+sortNameEntries = dedupeIdx . sortBy (comparing id)
+  where
+    dedupeIdx [] = []
+    dedupeIdx (entry@(idx, _) : rest) =
+      entry : dedupeIdx (dropWhile (\(i, _) -> i == idx) rest)
+
+-- | Sort custom/any section frames by @(section id, payload)@: any
+-- permutation of the same fragments frames byte-identically (See
+-- Note [W276 deterministic multi-module linking]).
+sortCustomSections :: [(Word8, [Word8])] -> [(Word8, [Word8])]
+sortCustomSections = sortBy (comparing id)
+
+-- | Rewrite every function-index immediate through the given map;
+-- all other immediates are preserved constructor-for-constructor.
+remapFuncInstr :: (Word32 -> Word32) -> Instr -> Instr
+remapFuncInstr fan instr = case instr of
+  I_Block bt xs -> I_Block bt (map (remapFuncInstr fan) xs)
+  I_Loop bt xs -> I_Loop bt (map (remapFuncInstr fan) xs)
+  I_If bt xs ys -> I_If bt (map (remapFuncInstr fan) xs) (map (remapFuncInstr fan) ys)
+  I_TryTable bt clauses xs -> I_TryTable bt clauses (map (remapFuncInstr fan) xs)
+  I_Call f -> I_Call (fan f)
+  I_ReturnCall f -> I_ReturnCall (fan f)
+  I_RefFunc f -> I_RefFunc (fan f)
+  I_Unreachable -> I_Unreachable
+  I_Nop -> I_Nop
+  I_Drop -> I_Drop
+  I_Select -> I_Select
+  I_I32Const v -> I_I32Const v
+  I_I64Const v -> I_I64Const v
+  I_F64Const d -> I_F64Const d
+  I_I32Add -> I_I32Add
+  I_I32Sub -> I_I32Sub
+  I_I32Mul -> I_I32Mul
+  I_I32DivS -> I_I32DivS
+  I_I32RemS -> I_I32RemS
+  I_I32DivU -> I_I32DivU
+  I_I32RemU -> I_I32RemU
+  I_I32And -> I_I32And
+  I_I32Or -> I_I32Or
+  I_I32Xor -> I_I32Xor
+  I_I32Shl -> I_I32Shl
+  I_I32ShrS -> I_I32ShrS
+  I_I32ShrU -> I_I32ShrU
+  I_I32Rotl -> I_I32Rotl
+  I_I32Rotr -> I_I32Rotr
+  I_I32Clz -> I_I32Clz
+  I_I32Ctz -> I_I32Ctz
+  I_I32Popcnt -> I_I32Popcnt
+  I_I32Eqz -> I_I32Eqz
+  I_I32Eq -> I_I32Eq
+  I_I32Ne -> I_I32Ne
+  I_I32LtS -> I_I32LtS
+  I_I32LtU -> I_I32LtU
+  I_I32GtS -> I_I32GtS
+  I_I32GtU -> I_I32GtU
+  I_I32LeS -> I_I32LeS
+  I_I32LeU -> I_I32LeU
+  I_I32GeS -> I_I32GeS
+  I_I32GeU -> I_I32GeU
+  I_I64Add -> I_I64Add
+  I_I64Sub -> I_I64Sub
+  I_I64Mul -> I_I64Mul
+  I_I64DivS -> I_I64DivS
+  I_I64RemS -> I_I64RemS
+  I_I64DivU -> I_I64DivU
+  I_I64RemU -> I_I64RemU
+  I_I64And -> I_I64And
+  I_I64Or -> I_I64Or
+  I_I64Xor -> I_I64Xor
+  I_I64Shl -> I_I64Shl
+  I_I64ShrS -> I_I64ShrS
+  I_I64ShrU -> I_I64ShrU
+  I_I64Clz -> I_I64Clz
+  I_I64Ctz -> I_I64Ctz
+  I_I64Popcnt -> I_I64Popcnt
+  I_I64Eqz -> I_I64Eqz
+  I_I64Eq -> I_I64Eq
+  I_I64Ne -> I_I64Ne
+  I_I64LtS -> I_I64LtS
+  I_I64LtU -> I_I64LtU
+  I_I64GtS -> I_I64GtS
+  I_I64GtU -> I_I64GtU
+  I_I64LeS -> I_I64LeS
+  I_I64LeU -> I_I64LeU
+  I_I64GeS -> I_I64GeS
+  I_I64GeU -> I_I64GeU
+  I_I64ExtendI32S -> I_I64ExtendI32S
+  I_I64ExtendI32U -> I_I64ExtendI32U
+  I_I32WrapI64 -> I_I32WrapI64
+  I_F64Add -> I_F64Add
+  I_F64Sub -> I_F64Sub
+  I_F64Mul -> I_F64Mul
+  I_F64Div -> I_F64Div
+  I_F64Sqrt -> I_F64Sqrt
+  I_F64Neg -> I_F64Neg
+  I_F64Abs -> I_F64Abs
+  I_F64Ceil -> I_F64Ceil
+  I_F64Floor -> I_F64Floor
+  I_F64Trunc -> I_F64Trunc
+  I_F64Nearest -> I_F64Nearest
+  I_F64Eq -> I_F64Eq
+  I_F64Ne -> I_F64Ne
+  I_F64Lt -> I_F64Lt
+  I_F64Gt -> I_F64Gt
+  I_F64Le -> I_F64Le
+  I_F64Ge -> I_F64Ge
+  I_F64ConvertSI64 -> I_F64ConvertSI64
+  I_F64ConvertUI64 -> I_F64ConvertUI64
+  I_I64TruncSF64 -> I_I64TruncSF64
+  I_I64TruncUF64 -> I_I64TruncUF64
+  I_I64ReinterpretF64 -> I_I64ReinterpretF64
+  I_F64ReinterpretI64 -> I_F64ReinterpretI64
+  I_LocalGet i -> I_LocalGet i
+  I_LocalSet i -> I_LocalSet i
+  I_LocalTee i -> I_LocalTee i
+  I_GlobalGet i -> I_GlobalGet i
+  I_GlobalSet i -> I_GlobalSet i
+  I_Br i -> I_Br i
+  I_BrIf i -> I_BrIf i
+  I_BrTable ls d -> I_BrTable ls d
+  I_Return -> I_Return
+  I_CallRef t -> I_CallRef t
+  I_ReturnCallRef t -> I_ReturnCallRef t
+  I_RefNull h -> I_RefNull h
+  I_RefIsNull -> I_RefIsNull
+  I_RefI31 -> I_RefI31
+  I_I31GetS -> I_I31GetS
+  I_I31GetU -> I_I31GetU
+  I_StructNew t -> I_StructNew t
+  I_StructNewDefault t -> I_StructNewDefault t
+  I_StructGet t f -> I_StructGet t f
+  I_StructGetS t f -> I_StructGetS t f
+  I_StructGetU t f -> I_StructGetU t f
+  I_StructSet t f -> I_StructSet t f
+  I_ArrayNew t -> I_ArrayNew t
+  I_ArrayNewDefault t -> I_ArrayNewDefault t
+  I_ArrayGet t -> I_ArrayGet t
+  I_ArrayGetS t -> I_ArrayGetS t
+  I_ArrayGetU t -> I_ArrayGetU t
+  I_ArraySet t -> I_ArraySet t
+  I_ArrayLen -> I_ArrayLen
+  I_RefTest rt -> I_RefTest rt
+  I_RefCast rt -> I_RefCast rt
+  I_BrOnCast l a b -> I_BrOnCast l a b
+  I_AnyConvertExtern -> I_AnyConvertExtern
+  I_ExternConvertAny -> I_ExternConvertAny
+  I_I32Load a o -> I_I32Load a o
+  I_I64Load a o -> I_I64Load a o
+  I_I32Load8U a o -> I_I32Load8U a o
+  I_I32Store a o -> I_I32Store a o
+  I_I64Store a o -> I_I64Store a o
+  I_I32Store8 a o -> I_I32Store8 a o
+  I_MemorySize -> I_MemorySize
+  I_MemoryGrow -> I_MemoryGrow
+  I_Throw t -> I_Throw t
+  I_ThrowRef -> I_ThrowRef
+
+-- | Every function index referenced by a body.
+funcRefs :: [Instr] -> [Word32]
+funcRefs = concatMap go
+  where
+    go instr = case instr of
+      I_Block _ xs -> funcRefs xs
+      I_Loop _ xs -> funcRefs xs
+      I_If _ xs ys -> funcRefs xs ++ funcRefs ys
+      I_TryTable _ _ xs -> funcRefs xs
+      I_Call f -> [f]
+      I_ReturnCall f -> [f]
+      I_RefFunc f -> [f]
+      _ -> []
+
+-- | Canonicalise a linked module for deterministic emission (See
+-- Note [W276 deterministic multi-module linking]): sorted imports
+-- and exports, ascending element indices, and every function
+-- reference remapped through the import permutation.  Duplicate
+-- import names, duplicate export names, and out-of-range function
+-- references refuse fail-closed with the @writer:@ prefix.
+canonicalizeModule :: WasmModule -> Either String WasmModule
+canonicalizeModule mod_ = do
+  checkDupImports sortedImports
+  checkDupExports sortedExports
+  mapM_ checkRef allRefs
+  Right mod_
+    { wmImports = sortedImports
+    , wmExports = map remapExport sortedExports
+    , wmFuncs = map remapFunc (wmFuncs mod_)
+    , wmGlobals = map remapGlobal (wmGlobals mod_)
+    , wmElems = map remapElem (wmElems mod_)
+    , wmStart = fmap fan (wmStart mod_)
+    }
+  where
+    indexed = zip [0 ..] (wmImports mod_) :: [(Word32, WasmImport)]
+    sortedIndexed =
+      sortBy (comparing (withOld . snd)) indexed
+    withOld w = (wiModule w, wiName w, encFuncType (wiType w))
+    sortedImports = map snd sortedIndexed
+    sortedExports = canonicalExportOrder (wmExports mod_)
+    permOf =
+      Map.fromList
+        [ (old, new)
+        | (new, (old, _)) <- zip [(0 :: Word32) ..] sortedIndexed
+        ]
+    nImp = fromIntegral (length (wmImports mod_)) :: Word32
+    totalFuncs = nImp + fromIntegral (length (wmFuncs mod_))
+    fan f
+      | f < nImp = case Map.lookup f permOf of
+        Just newIdx -> newIdx
+        Nothing -> f
+      | otherwise = f
+    remapFunc fnc = fnc {wfBody = map (remapFuncInstr fan) (wfBody fnc)}
+    remapGlobal glb = glb {wgInit = map (remapFuncInstr fan) (wgInit glb)}
+    remapElem seg = seg {weFuncIdxs = sortBy (comparing id) (map fan (weFuncIdxs seg))}
+    remapExport (ExpFunc n i) = ExpFunc n (fan i)
+    remapExport other = other
+    allRefs =
+      concatMap (funcRefs . wfBody) (wmFuncs mod_)
+        ++ concatMap (funcRefs . wgInit) (wmGlobals mod_)
+        ++ concatMap weFuncIdxs (wmElems mod_)
+        ++ maybe [] (: []) (wmStart mod_)
+        ++ [i | ExpFunc _ i <- wmExports mod_]
+    checkRef f
+      | f < totalFuncs = Right ()
+      | otherwise =
+          Left ("writer: function index out of range: " ++ show f)
+    checkDupImports (a : b : rest)
+      | (wiModule a, wiName a) == (wiModule b, wiName b) =
+          Left ("writer: duplicate import " ++ wiModule a ++ "." ++ wiName a)
+      | otherwise = checkDupImports (b : rest)
+    checkDupImports _ = Right ()
+    exportName (ExpFunc n _) = n
+    exportName (ExpGlobal n _) = n
+    exportName (ExpMem n _) = n
+    checkDupExports (a : b : rest)
+      | exportName a == exportName b =
+          Left ("writer: duplicate export name " ++ exportName a)
+      | otherwise = checkDupExports (b : rest)
+    checkDupExports _ = Right ()
+
+-- | Checked deterministic emission: canonicalise first (See Note
+-- [W276 deterministic multi-module linking]), then refuse exactly
+-- like 'writeWasmEither', then encode the canonical module.
+writeWasmDeterministic :: WasmModule -> Either String ByteString
+writeWasmDeterministic mod_ = case canonicalizeModule mod_ of
+  Left err -> Left err
+  Right canon -> case checkEmitBounds canon of
+    Left err -> Left err
+    Right () -> Right (writeWasm canon)
+
 -- | Emit a deterministic @.wasm@ byte string for a module: magic,
 -- version, then sections in strictly ascending section-ID order,
 -- each @id + u32 byte-length + payload@, omitting empty sections,
@@ -542,8 +840,12 @@ planSections secs =
     -- See Note [WasmGC exceptions and tags]: 'secRank' places the
     -- tag section (13) between memory (5) and globals (6) instead
     -- of after the code section its numeric ID would suggest.
-    sectionKey :: (Word8, [Word8]) -> (Bool, Int)
-    sectionKey (sid, _) = (sid == 0, secRank sid)
+    -- Payload is the tiebreak (See Note [W276 deterministic
+    -- multi-module linking]) so permuted custom sections (id 0,
+    -- the only section that may repeat) frame deterministically;
+    -- numbered ids are unique, so the tiebreak is inert for them.
+    sectionKey :: (Word8, [Word8]) -> (Bool, Int, [Word8])
+    sectionKey (sid, payload) = (sid == 0, secRank sid, payload)
 
 -- | True when a section frame list is already canonical: no empty
 -- payload and numbered sections ascending with the custom section
@@ -1160,11 +1462,12 @@ encNameSection mod_ nImp
         )
   where
     entries =
-      [ (fromIntegral (nImp + i), nm)
-      | (i, f) <- zip [0 ..] (wmFuncs mod_),
-        let nm = wfName f,
-        not (null nm)
-      ]
+      sortNameEntries
+        [ (fromIntegral (nImp + i), nm)
+        | (i, f) <- zip [0 ..] (wmFuncs mod_),
+          let nm = wfName f,
+          not (null nm)
+        ]
     encEntry (idx, nm) = L.encodeU32 idx ++ L.encodeName nm
 
 -- ---------------------------------------------------------------------------

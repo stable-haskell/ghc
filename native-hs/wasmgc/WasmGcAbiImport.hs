@@ -77,11 +77,17 @@ module WasmGcAbiImport
   , checkExitCode
   , serializeSections
   , deserializeSections
+  , sortAbiImports
+  , sortAbiExports
+  , mergeAbiImports
+  , encodeImportSectionDeterministic
+  , encodeExportSectionDeterministic
   ) where
 
 import Data.Bits ((.&.))
 import Data.Int (Int32)
-import Data.List (sortOn)
+import Data.List (sortBy, sortOn)
+import Data.Ord (comparing)
 import Data.Word (Word8, Word32)
 
 import qualified Data.ByteString as BS
@@ -560,7 +566,10 @@ decodeExportSection = decodeSection secExportId decodeAbiExportAt
 serializeSections :: [(Word8, [Word8])] -> ByteString
 serializeSections frags = BS.pack (concatMap encFrag ordered)
   where
-    ordered = sortOn fst frags
+    -- Payload tiebreak (See Note [W276 deterministic multi-module
+    -- linking]): permuted fragments sharing an id (custom sections)
+    -- frame byte-identically instead of preserving input order.
+    ordered = sortOn id frags
     encFrag (sid, payload) =
       [sid] ++ L.encodeU32 (fromIntegral (length payload)) ++ payload
 
@@ -806,3 +815,64 @@ checkWasiEnvelopeB11 sigs imp = case aiDesc imp of
     findP2 modName field ((m, f, want) : rest)
       | m == modName && f == field = Just want
       | otherwise = findP2 modName field rest
+
+-- Note [W276 deterministic multi-module linking]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Imports gathered from several linked modules arrive in collection
+-- order, so declaration-order section emission (kept byte-identical
+-- in 'encodeImportSection'\/'encodeExportSection' for their pinned
+-- goldens) is not a function of the linked program.  The
+-- deterministic twins sort imports by @(module, name, encoded
+-- descriptor)@ and exports by @(name, kind byte, index)@.
+-- 'mergeAbiImports' is the cross-module merge: exact duplicate
+-- imports (same module, name, and descriptor, the same requirement
+-- stated by two linked modules) collapse to one, while the same
+-- @(module, name)@ with a different descriptor is a conflicting
+-- link and refuses fail-closed with the @abi-import:@ prefix.
+-- Duplicate export names refuse likewise (See Note [W276
+-- deterministic multi-module linking] in 'WasmGcBinaryWriter' for
+-- the module-level twin that also remaps function indices).
+
+-- | Canonical ABI import order: @(module, name, encoded bytes)@.
+sortAbiImports :: [AbiImport] -> [AbiImport]
+sortAbiImports =
+  sortBy (comparing (\imp -> (aiModule imp, aiName imp, encodeAbiImport imp)))
+
+-- | Canonical ABI export order: @(name, kind byte, index)@.
+sortAbiExports :: [AbiExport] -> [AbiExport]
+sortAbiExports =
+  sortBy (comparing (\exp_ -> (aeName exp_, abiKindByte (aeKind exp_), aeIndex exp_)))
+
+-- | Merge imports from several modules deterministically: sort
+-- canonically and collapse exact duplicates; the same
+-- @(module, name)@ with differing descriptors refuses fail-closed.
+mergeAbiImports :: [AbiImport] -> Either String [AbiImport]
+mergeAbiImports = go . sortAbiImports
+  where
+    go [] = Right []
+    go [only] = Right [only]
+    go (first : second : rest)
+      | first == second = go (first : rest)
+      | (aiModule first, aiName first) == (aiModule second, aiName second) =
+          abiErr ("duplicate import " ++ aiModule first ++ "." ++ aiName first)
+      | otherwise = (first :) <$> go (second : rest)
+
+-- | Deterministic import section: the merged, canonical import list
+-- framed exactly like 'encodeImportSection'.
+encodeImportSectionDeterministic :: [AbiImport] -> Either String ByteString
+encodeImportSectionDeterministic imps = do
+  merged <- mergeAbiImports imps
+  Right (BS.pack (encodeSection secImportId (map encodeAbiImport merged)))
+
+-- | Deterministic export section: canonical export order framed
+-- exactly like 'encodeExportSection'; duplicate export names refuse
+-- fail-closed.
+encodeExportSectionDeterministic :: [AbiExport] -> Either String ByteString
+encodeExportSectionDeterministic exps = do
+  checkDup (sortAbiExports exps)
+  Right (BS.pack (encodeSection secExportId (map encodeAbiExport (sortAbiExports exps))))
+  where
+    checkDup (a : b : rest)
+      | aeName a == aeName b = abiErr ("duplicate export name " ++ aeName a)
+      | otherwise = checkDup (b : rest)
+    checkDup _ = Right ()
