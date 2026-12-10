@@ -20,6 +20,11 @@
 -- > ghc  --dump-bmstg - INPUT...  canonical .bmstg of the link/pruned module to stdout
 -- > ghc  --dump-mstg - INPUT...  canonical text .mstg of the same module to stdout
 -- > ghc  --from-mstg - --to-target=T  stdin .bmstg stage (UnifiedMstgPhasePipe) to one artifact
+-- > ghc  --make [--target=T] [-c] [-iDIR]... [-o OUT | --out-dir DIR] [--entry E] INPUT.hs...
+-- >                         source-graph compile (Note [W272 --make source-graph dispatch]):
+-- >                         transitive local imports discovered in dependency order;
+-- >                         link mode routes like --target=, '-c' writes per-root
+-- >                         per-target files instead of stdout
 -- > ghc  --list-backends  print the backend registry and exit 0
 -- > ghcd --health      print the health line and exit 0
 -- > ghcd --self-check   deterministic offline smoke test, exit 0 or 1
@@ -44,12 +49,13 @@ import qualified Data.ByteString.Char8 as B8
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Control.Exception (SomeException, try)
+import Data.Char (isDigit, isLower, isSpace, isUpper)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, partition, sort)
 
 import Data.Word (Word8)
-import System.Directory (createDirectoryIfMissing)
+import System.Directory (createDirectoryIfMissing, doesFileExist)
 import System.Environment (getArgs)
-import System.FilePath ((</>))
+import System.FilePath ((</>), dropExtension, takeBaseName, takeDirectory)
 import qualified System.Info as SI
 import System.Exit (exitFailure, exitSuccess)
 import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
@@ -166,7 +172,8 @@ import qualified GhcdMcpJson as McpJson
 import GhcdMcpJsonRpc (RpcEnv (..), dispatchOne, idOrNull, isValidId)
 import GhcdMcpTypes (NameSpaceTag (NsValue), Span (..), symIdOf)
 import MstgDriverPipeline (knownPassNames, parseOptMstg)
-import MstgAst (MstgModule, TargetProfile)
+import MstgAst (MstgBind (..), MstgItem (..), MstgModule, TargetProfile,
+                binderIdent, miName, mstgItems)
 import MstgCodec (freezeText, utf8ToString)
 import StgMultiTargetPipeline
   ( MultiTarget (..)
@@ -304,6 +311,7 @@ main = do
   where
     dispatchMain got = case got of
       _ | isStagePipeArgs got -> stagePipeMain got
+        | isMakeArgs got -> makeMain got
         | isTargetCompileArgs got -> targetCompileMain got
       ["--info"] -> mapM_ putStrLn infoLines
       ["--help"] -> mapM_ putStrLn unifiedUsageLines
@@ -337,14 +345,14 @@ main = do
 unifiedUsageLines :: [String]
 unifiedUsageLines =
   [ daemonUsage
-  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR] [--entry E] INPUT... | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
+  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR] [--entry E] INPUT... | --make [--target=T] [-c] [-iDIR]... [-o OUT|--out-dir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
   ]
 
 infoLines :: [String]
 infoLines =
   [ ghcdVersion
   , "backends: ncg llvm jvm clr wasmgc"
-  , "modes: --daemon --lsp --dap --mcp --version --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --from-mstg --to-target -O0 -O1 -O2 --opt-mstg"
+  , "modes: --daemon --lsp --dap --mcp --version --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --from-mstg --to-target --make -c -i -O0 -O1 -O2 --opt-mstg"
   , "os: " ++ SI.os
   , "arch: " ++ SI.arch
   , "build: cabal in-process (macOS/Linux)"
@@ -763,6 +771,359 @@ emitArtifacts cfg arts = case (ccOut cfg, ccOutDir cfg) of
       writeBytesStdout bytes
     _otherwise ->
       refuseBackend "compile: multiple targets need --out-dir DIR" >> exitFailure
+
+-- Note [W272 --make source-graph dispatch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @--make@ (and bare @-c@) is the source-graph door: roots must be
+-- @.hs@\ / @.lhs@ files; transitive local imports are discovered by
+-- 'discoverMakeGraph' over the @-i@ dirs, each root file's directory,
+-- then @.@, in dependency (post-order) sequence. Imports that resolve
+-- to no local file are external (base\/boot) and skipped; a local
+-- import cycle or two files claiming one module name refuses
+-- fail-closed. Link mode (no @-c@) lowers the whole discovered graph
+-- as one unit and routes artifacts exactly like @--target=@
+-- ('emitArtifacts': @-o FILE@\/@-o -@ for one target, @--out-dir DIR@
+-- for many, stdout for a single target). @-c@ is compile-only: each
+-- root is compiled over its own transitive closure and written to
+-- files, never stdout -- @-o FILE@ (exactly one root and target),
+-- else @--out-dir DIR@ or the cwd at @<RootStem><targetSuffix>@ per
+-- root per target. Entry resolution in this mode only: an explicit
+-- @--entry@ wins, else @entry@, else @main@, else the first top-level
+-- binder. @--target=@\/@--backend=@ select targets (default @jvm@,
+-- mirroring the stage default); unknown flags, @-@ roots and
+-- serialized roots refuse with no stdout bytes.
+-- See Note [Unified multi-target / pipe dispatch].
+
+-- | @--make@ or @-c@ before any @--@ selects the make door. Stage
+-- flags still win (checked first in 'main'), so pipe stages that
+-- happen to carry a later @-c@ keep their meaning.
+isMakeArgs :: [String] -> Bool
+isMakeArgs args = any (`elem` ["--make", "-c"]) (takeWhile (/= "--") args)
+
+data MakeCfg = MakeCfg
+  { mkCfg :: CompileCfg
+  , mkTarget :: Maybe String
+  , mkCompileOnly :: Bool
+  , mkDirsRev :: [FilePath]
+  , mkEntrySet :: Bool
+  }
+
+defaultMakeCfg :: MakeCfg
+defaultMakeCfg = MakeCfg defaultCompileCfg Nothing False [] False
+
+-- | Parser for the make door: the compile flags of 'parseCompileOpts'
+-- plus @--make@, @-c@, @--target@\/@--backend@ and @-i@ search dirs.
+parseMakeOpts :: [String] -> Either String (MakeCfg, [FilePath])
+parseMakeOpts = go defaultMakeCfg []
+  where
+    go cfg inputs [] = Right (cfg {mkDirsRev = reverse (mkDirsRev cfg)}, reverse inputs)
+    go cfg inputs ("--" : rest) = Right (cfg {mkDirsRev = reverse (mkDirsRev cfg)}, reverse inputs ++ rest)
+    go cfg inputs ("--make" : rest) = go cfg inputs rest
+    go cfg inputs ("-c" : rest) = go (cfg {mkCompileOnly = True}) inputs rest
+    go cfg inputs ("--target" : rest) = needOpt cfg inputs "--target" rest (\v c -> c {mkTarget = Just v})
+    go cfg inputs ("--backend" : rest) = needOpt cfg inputs "--backend" rest (\v c -> c {mkTarget = Just v})
+    go cfg inputs ("-o" : rest) = needOpt cfg inputs "-o" rest (\v c -> c {mkCfg = (mkCfg c) {ccOut = Just v}})
+    go cfg inputs ("-i" : rest) = needOpt cfg inputs "-i" rest (\v c -> c {mkDirsRev = v : mkDirsRev c})
+    go cfg inputs ("--entry" : rest) = needOpt cfg inputs "--entry" rest (\v c -> c {mkCfg = (mkCfg c) {ccEntry = v}, mkEntrySet = True})
+    go cfg inputs ("--out-dir" : rest) = needOpt cfg inputs "--out-dir" rest (\v c -> c {mkCfg = (mkCfg c) {ccOutDir = Just v}})
+    go cfg inputs ("--stem" : rest) = needOpt cfg inputs "--stem" rest (\v c -> c {mkCfg = (mkCfg c) {ccStem = Just v}})
+    go cfg inputs (a : rest)
+      | isOptFlagLike a = case optFlagLevel a of
+          Left why -> Left why
+          Right lvl -> go (cfg {mkCfg = (mkCfg cfg) {ccOptLevel = lvl}}) inputs rest
+      | "--target=" `isPrefixOf` a = optEq cfg inputs "--target" (drop 9 a) rest (\v c -> c {mkTarget = Just v})
+      | "--backend=" `isPrefixOf` a = optEq cfg inputs "--backend" (drop 10 a) rest (\v c -> c {mkTarget = Just v})
+      | "--entry=" `isPrefixOf` a = optEq cfg inputs "--entry" (drop 8 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccEntry = v}, mkEntrySet = True})
+      | "--out-dir=" `isPrefixOf` a = optEq cfg inputs "--out-dir" (drop 10 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccOutDir = Just v}})
+      | "--stem=" `isPrefixOf` a = optEq cfg inputs "--stem" (drop 7 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccStem = Just v}})
+      | "-o" `isPrefixOf` a && length a > 2 =
+          go (cfg {mkCfg = (mkCfg cfg) {ccOut = Just (drop 2 a)}}) inputs rest
+      | "-i" `isPrefixOf` a && length a > 2 =
+          go (cfg {mkDirsRev = drop 2 a : mkDirsRev cfg}) inputs rest
+      | a == "-" || not ("-" `isPrefixOf` a) = go cfg (a : inputs) rest
+      | otherwise = Left ("unknown make flag: " ++ a)
+    needOpt _cfg _inputs flag [] _k = Left ("missing argument to flag " ++ flag)
+    needOpt cfg inputs flag (v : rest) k
+      | null v = Left ("empty argument to flag " ++ flag)
+      | otherwise = go (k v cfg) inputs rest
+    optEq cfg inputs flag v rest k
+      | null v = Left ("empty argument to flag " ++ flag)
+      | otherwise = go (k v cfg) inputs rest
+
+-- | One discovered source module: header name, file, local imports.
+data ModInfo = ModInfo
+  { modName :: String
+  , modPath :: FilePath
+  , modImports :: [String]
+  } deriving (Eq, Show)
+
+trimBoth :: String -> String
+trimBoth = dropWhileEndSpace . dropWhile isSpace
+  where
+    dropWhileEndSpace = reverse . dropWhile isSpace . reverse
+
+-- | Bird-style literate lines: strip the leading @>@ marker.
+unBird :: String -> String
+unBird ('>' : ' ' : rest) = rest
+unBird ('>' : rest) = rest
+unBird line = line
+
+isModChar :: Char -> Bool
+isModChar c = isUpper c || isLower c || isDigit c || c == '_' || c == '.'
+
+startsUpper :: String -> Bool
+startsUpper (c : _cs) = isUpper c
+startsUpper [] = False
+
+-- | Module name from an explicit header, else the file stem.
+headerModuleOf :: [String] -> FilePath -> String
+headerModuleOf srcLines path = case named of
+  (n : _n) -> n
+  [] -> takeBaseName (dropExtension path)
+  where
+    named =
+      [ n
+      | line <- srcLines
+      , ("module" : rest) <- [words (trimBoth line)]
+      , (w : _w) <- [rest]
+      , let n = takeWhile isModChar w
+      , startsUpper n
+      ]
+
+-- | Imported module names: @import [qualified|safe] Name@ per line.
+importsOf :: [String] -> [String]
+importsOf srcLines =
+  [ n
+  | line <- srcLines
+  , let t = trimBoth line
+  , not ("--" `isPrefixOf` t)
+  , ("import" : rest) <- [words t]
+  , (w : _w) <- [dropQuals rest]
+  , let n = takeWhile isModChar w
+  , startsUpper n
+  ]
+  where
+    dropQuals ("qualified" : more) = dropQuals more
+    dropQuals ("safe" : more) = dropQuals more
+    dropQuals ws = ws
+
+readModInfo :: FilePath -> IO (Either String ModInfo)
+readModInfo path = do
+  r <- try (B.readFile path) :: IO (Either SomeException B.ByteString)
+  pure $ case r of
+    Left e -> Left ("cannot read " ++ path ++ ": " ++ show e)
+    Right bs -> case utf8ToString bs of
+      Left e -> Left (path ++ ": " ++ e)
+      Right txt ->
+        let srcLines = map unBird (lines txt)
+        in Right (ModInfo (headerModuleOf srcLines path) path (importsOf srcLines))
+
+-- | First @\<dir\>/\<Mod\/Path\>.hs@ (then @.lhs@) for a module name.
+resolveMakeImport :: [FilePath] -> String -> IO (Maybe FilePath)
+resolveMakeImport searchDirs name = go searchDirs
+  where
+    rel = map (\c -> if c == '.' then '/' else c) name
+    go [] = pure Nothing
+    go (d : ds) = do
+      eHs <- doesFileExist (d </> (rel ++ ".hs"))
+      if eHs
+        then pure (Just (d </> (rel ++ ".hs")))
+        else do
+          eLhs <- doesFileExist (d </> (rel ++ ".lhs"))
+          if eLhs then pure (Just (d </> (rel ++ ".lhs"))) else go ds
+
+data DiscState = DiscState
+  { discDone :: Map.Map String ModInfo
+  , discTopoRev :: [ModInfo]
+  }
+
+-- | Discover the transitive local graph from @roots@ in post-order
+-- (dependencies first). Cycles and duplicate module names refuse.
+discoverMakeGraph :: [FilePath] -> [FilePath] -> IO (Either String ([ModInfo], Map.Map String ModInfo))
+discoverMakeGraph searchDirs roots = do
+  r <- goRoots (DiscState Map.empty []) roots
+  pure $ case r of
+    Left e -> Left e
+    Right st -> Right (reverse (discTopoRev st), discDone st)
+  where
+    goRoots st [] = pure (Right st)
+    goRoots st (p : ps) = do
+      r <- visitMod st [] p
+      case r of
+        Left e -> pure (Left e)
+        Right st2 -> goRoots st2 ps
+    visitMod st stack p = do
+      einfo <- readModInfo p
+      case einfo of
+        Left e -> pure (Left e)
+        Right info
+          | modName info `elem` stack ->
+              pure (Left ("make: import cycle: "
+                ++ joinDots (stack ++ [modName info])))
+          | otherwise -> case Map.lookup (modName info) (discDone st) of
+              Just existing
+                | modPath existing /= p ->
+                    pure (Left ("make: duplicate module " ++ modName info
+                      ++ ": " ++ modPath existing ++ " and " ++ p))
+                | otherwise -> pure (Right st)
+              Nothing -> do
+                r <- goImports st (stack ++ [modName info]) (modImports info)
+                pure $ case r of
+                  Left e -> Left e
+                  Right st2 -> Right st2
+                    { discDone = Map.insert (modName info) info (discDone st2)
+                    , discTopoRev = info : discTopoRev st2
+                    }
+    goImports st _stack [] = pure (Right st)
+    goImports st stack (imp : rest) = do
+      found <- resolveMakeImport searchDirs imp
+      case found of
+        Nothing -> goImports st stack rest
+        Just p -> do
+          r <- visitMod st stack p
+          case r of
+            Left e -> pure (Left e)
+            Right st2 -> goImports st2 stack rest
+    joinDots [] = ""
+    joinDots [x] = x
+    joinDots (x : xs) = x ++ " -> " ++ joinDots xs
+
+-- | Transitive local closure of one root, in discovery (topo) order.
+closureOf :: Map.Map String ModInfo -> [ModInfo] -> String -> [ModInfo]
+closureOf byName topo root = [i | i <- topo, modName i `Set.member` reached]
+  where
+    reached = go Set.empty [root]
+    go seen [] = seen
+    go seen (n : ns)
+      | n `Set.member` seen = go seen ns
+      | otherwise = case Map.lookup n byName of
+          Nothing -> go seen ns
+          Just info -> go (Set.insert n seen) (modImports info ++ ns)
+
+-- | Make-mode entry: explicit @--entry@, else @entry@, else @main@,
+-- else the first top-level binder (compile refuses cleanly if none).
+pickMakeEntry :: Bool -> String -> [MstgModule] -> String
+pickMakeEntry entrySet defEntry modules
+  | entrySet = defEntry
+  | "entry" `elem` names = "entry"
+  | "main" `elem` names = "main"
+  | otherwise = case names of
+      (n : _n) -> n
+      [] -> defEntry
+  where
+    names = [ miName (binderIdent b)
+            | mm <- modules
+            , MBindGroup _rec binds <- mstgItems mm
+            , MstgBind b _rhs <- binds
+            ]
+
+-- | The @--make@\/@-c@ door. See Note [W272 --make source-graph dispatch].
+makeMain :: [String] -> IO ()
+makeMain args = do
+  (mcfg, inputs) <- eitherOrRefuse (parseMakeOpts args)
+  let cfg = mkCfg mcfg
+  if null inputs
+    then refuseBackend "make: no input sources (want .hs/.lhs roots)" >> exitFailure
+    else pure ()
+  case [p | p <- inputs, not (isHsInput p)] of
+    (bad : _bad) ->
+      refuseBackend ("make: roots must be .hs/.lhs sources: " ++ bad
+        ++ " (use --target=/--from-mstg for serialized inputs)")
+        >> exitFailure
+    [] -> pure ()
+  targets <- eitherOrRefuse $ case mkTarget mcfg of
+    Nothing -> Right [TargetJvmJar]
+    Just t -> parseTargets t
+  let searchDirs = dedupDirs (mkDirsRev mcfg ++ map takeDirectory inputs ++ ["."])
+  discovered <- discoverMakeGraph searchDirs inputs
+  (topo, byName) <- eitherOrRefuse discovered
+  rootNames <- rootModuleNames inputs
+  prof <- case targets of
+    (t : _t) -> pure (targetProfile t)
+    [] -> refuseBackend "make: no targets selected" >> exitFailure
+  if mkCompileOnly mcfg
+    then makeCompileOnlyMain mcfg cfg targets prof topo byName rootNames
+    else do
+      modules <- loadInputs [modPath i | i <- topo] prof >>= eitherOrRefuse
+      let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
+          opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
+      arts <- eitherOrRefuse (compileModulesToTargets opts modules)
+      emitArtifacts cfg arts
+
+-- | Root module names in argv order, deduplicated.
+rootModuleNames :: [FilePath] -> IO [String]
+rootModuleNames = go [] []
+  where
+    go _seen acc [] = pure (reverse acc)
+    go seen acc (p : ps) = do
+      r <- readModInfo p
+      case r of
+        Left _e -> go seen (takeBaseName (dropExtension p) : acc) ps
+        Right info
+          | modName info `elem` seen -> go seen acc ps
+          | otherwise -> go (modName info : seen) (modName info : acc) ps
+
+dedupDirs :: [FilePath] -> [FilePath]
+dedupDirs = go []
+  where
+    go _seen [] = []
+    go seen (d : ds)
+      | d `elem` seen = go seen ds
+      | otherwise = d : go (d : seen) ds
+
+-- | @-c@ routing: refuse conflicting\/stdout shapes up front, create
+-- @--out-dir@ once, then compile each root over its closure.
+makeCompileOnlyMain :: MakeCfg -> CompileCfg -> [MultiTarget] -> TargetProfile
+                    -> [ModInfo] -> Map.Map String ModInfo -> [String] -> IO ()
+makeCompileOnlyMain mcfg cfg targets prof topo byName rootNames = do
+  case (ccOut cfg, ccOutDir cfg) of
+    (Just _out, Just _dir) ->
+      refuseBackend "make: at most one of -o and --out-dir" >> exitFailure
+    (Just "-", _dir) ->
+      refuseBackend "make: -c refuses -o - (compile-only never writes stdout)" >> exitFailure
+    (Just _out, Nothing)
+      | length rootNames /= 1 || length targets /= 1 ->
+          refuseBackend "make: -c -o needs exactly one root and one --target"
+            >> exitFailure
+    _any -> pure ()
+  case ccStem cfg of
+    Just _s
+      | length rootNames > 1 ->
+          refuseBackend "make: --stem with -c needs exactly one root" >> exitFailure
+    _any -> pure ()
+  case ccOutDir cfg of
+    Nothing -> pure ()
+    Just dir -> do
+      r <- try (createDirectoryIfMissing True dir) :: IO (Either SomeException ())
+      case r of
+        Left e -> refuseBackend ("make: cannot create --out-dir " ++ dir ++ ": " ++ show e) >> exitFailure
+        Right () -> pure ()
+  mapM_ (compileRoot mcfg cfg targets prof topo byName) rootNames
+
+compileRoot :: MakeCfg -> CompileCfg -> [MultiTarget] -> TargetProfile
+            -> [ModInfo] -> Map.Map String ModInfo -> String -> IO ()
+compileRoot mcfg cfg targets prof topo byName rootName = do
+  let closure = closureOf byName topo rootName
+      rootPath = case [modPath i | i <- closure, modName i == rootName] of
+        (p : _p) -> p
+        [] -> rootName
+      stem = case ccStem cfg of
+        Just s -> s
+        Nothing -> takeBaseName (dropExtension rootPath)
+  modules <- loadInputs [modPath i | i <- closure] prof >>= eitherOrRefuse
+  let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
+      opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
+  arts <- eitherOrRefuse (compileModulesToTargets opts modules)
+  mapM_ (\(TargetArtifact t bytes _mod) -> do
+           _ <- eitherOrRefuse (verifyArtifact t bytes)
+           writeFileChecked (compileOnlyPath cfg stem t) bytes) arts
+
+compileOnlyPath :: CompileCfg -> String -> MultiTarget -> FilePath
+compileOnlyPath cfg stem t = case ccOut cfg of
+  Just out -> out
+  Nothing -> case ccOutDir cfg of
+    Just dir -> dir </> (stem ++ targetSuffix t)
+    Nothing -> stem ++ targetSuffix t
 
 stagePipeMain :: [String] -> IO ()
 stagePipeMain args = do
