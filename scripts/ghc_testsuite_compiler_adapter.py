@@ -1667,12 +1667,22 @@ def _is_target_name(arg: str) -> bool:
 # into errors under ``-Werror``. ``-Wdefault`` / ``-Weverything`` and
 # their ``-Wno-`` variants ride too (w268): pinned GHC 9.14 registers
 # both groups (``--show-options``) and the native CLI already forwards
-# them, so the frontend validates each loudly; ``-Wextra`` /
-# ``-Wcompat`` still stay refused here.
+# them, so the frontend validates each loudly. The remaining bare
+# pinned groups ride the same way (w272, ``graal-jar`` XML rows):
+# ``-Wcompat`` / ``-Wextra`` / ``-Wextended-warnings`` /
+# ``-Wwarnings-deprecations`` and their ``-Wno-`` variants, plus
+# ``-Wno-all`` (the ``-Wall`` negation ``--show-options`` lists);
+# each is silent on the pinned frontend, so forwarding verbatim
+# matches native stderr exactly (unknown ``-W`` names still refuse
+# here and never reach the frontend to raise ``[GHC-93741]``).
 # See Note [Pixel adapter w173 boot libraries and warning groups].
 _WARNING_GROUPS = (
     "-W", "-Wall", "-Werror",
     "-Wdefault", "-Wno-default", "-Weverything", "-Wno-everything",
+    "-Wcompat", "-Wno-compat", "-Wextra", "-Wno-extra",
+    "-Wextended-warnings", "-Wno-extended-warnings",
+    "-Wwarnings-deprecations", "-Wno-warnings-deprecations",
+    "-Wno-all",
 )
 
 # WarningFlag names pinned by GHC 9.14
@@ -1696,9 +1706,10 @@ _WARNING_GROUPS = (
 # payload for every warning flag; ``--show-options`` lists the same
 # name set under ``-W``, ``-Werror=`` and ``-Wno-error=`` alike).
 # Unknown spellings (``-Wfoo``, ``-Wbar``, ``-Wfoobar``),
-# warning categories (``deprecations``, ``extended-warnings``,
-# ``warnings-deprecations``) and every other ``=``-payload spelling
-# (``-Werror=<group>`` for unpinned groups such as ``extra``,
+# the ``deprecations`` warning category, and every other
+# ``=``-payload spelling (``-Werror=<group>`` for groups such as
+# ``extra`` / ``warnings-deprecations`` -- the bare group spellings
+# themselves ride via ``_WARNING_GROUPS``, see w272 above --
 # ``-Wwarn=...`` including custom-category payloads such as
 # ``-Wwarn=x-mostly-harmless``, ``-Wno-error=`` for unpinned names
 # including custom-category payloads, empty payloads) stay refused:
@@ -1829,10 +1840,10 @@ def _is_warning_error_payload(arg: str) -> bool:
 # categories -- the five live ``rename/should_compile`` rows need
 # ``-Wx-custom`` beside ``-Wno-duplicate-exports`` -- while the
 # ``=``-payload family (``-Werror=x-...`` / ``-Wwarn=x-...`` /
-# ``-Wno-error=x-...``), the warning-group spellings
-# (``deprecations``, ``extended-warnings``,
-# ``warnings-deprecations``) and every other ``-W`` shape stay
-# refused under the existing pins. Grammar, never a per-warning
+# ``-Wno-error=x-...``), the ``deprecations`` category spelling
+# and every other ``-W`` shape stay refused under the existing
+# pins (the bare warning-group spellings ride via
+# ``_WARNING_GROUPS``, see w272 above). Grammar, never a per-warning
 # list: no test, suite, or category name is enumerated here. See
 # Note [Adapter custom warning categories] at the branch in
 # :func:`compile_arguments`.
