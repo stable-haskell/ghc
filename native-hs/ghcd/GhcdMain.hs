@@ -53,13 +53,13 @@ import qualified Data.ByteString.Char8 as B8
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Control.Exception (SomeException, try)
-import Data.Char (isDigit, isLower, isSpace, isUpper)
+import Data.Char (isAlphaNum, isDigit, isLower, isSpace, isUpper)
 import Data.Bits (xor)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, partition, sort, stripPrefix)
 
 import Data.Word (Word64, Word8)
 import Numeric (showHex)
-import System.Directory (createDirectoryIfMissing, doesFileExist)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist)
 import System.Environment (getArgs)
 import System.FilePath ((</>), dropExtension, takeBaseName, takeDirectory)
 import qualified System.Info as SI
@@ -362,7 +362,7 @@ infoLines :: [String]
 infoLines =
   [ ghcdVersion
   , "backends: ncg llvm jvm clr wasmgc"
-  , "modes: --daemon --lsp --dap --mcp --version --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --from-mstg --to-target --make -c -i -O0 -O1 -O2 --opt-mstg -odir -hidir --show-iface --abi-hash"
+  , "modes: --daemon --lsp --dap --mcp --version --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --from-mstg --to-target --make -c -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
   , "os: " ++ SI.os
   , "arch: " ++ SI.arch
   , "build: cabal in-process (macOS/Linux)"
@@ -528,22 +528,25 @@ refuseBackend msg = do
 -- leading mode. Flags after the first stage token still parse freely
 -- via 'parseStagePipeArgs'.
 isStagePipeArgs :: [String] -> Bool
-isStagePipeArgs (a : _rest) = isStageFlag a
+isStagePipeArgs args = case dropPkgTokens args of
+    (a : _rest) -> isStageFlag a
+    [] -> False
   where
     isStageFlag x =
       x `elem` ["--from-mstg", "--dump-bmstg", "-ddump-bmstg", "--dump-mstg",
                 "-ddump-mstg", "--dump-bmstg-stdout", "--dump-mstg-stdout", "--to-target"]
         || "--from-mstg=" `isPrefixOf` x || "--dump-bmstg=" `isPrefixOf` x
         || "--dump-mstg=" `isPrefixOf` x || "--to-target=" `isPrefixOf` x
-isStagePipeArgs [] = False
 
--- | The @--target@ token, like a stage flag, must be the first argv
--- token for compile dispatch (see 'isStagePipeArgs').
+-- | The @--target@ token must be the first non-package argv token
+-- for compile dispatch (see 'isStagePipeArgs' and
+-- Note [W274 -package-db/-package/-hide-all-packages]).
 targetArgRest :: [String] -> Maybe (String, [String])
-targetArgRest ("--target" : t : rest) = Just (t, rest)
-targetArgRest (a : rest)
-  | "--target=" `isPrefixOf` a = Just (drop (length "--target=") a, rest)
-targetArgRest _other = Nothing
+targetArgRest args = case dropPkgTokens args of
+    ("--target" : t : rest) -> Just (t, rest)
+    (a : rest)
+      | "--target=" `isPrefixOf` a -> Just (drop (length "--target=") a, rest)
+    _other -> Nothing
 
 inputSuffixes :: [String]
 inputSuffixes = [".bmstg", ".mstg.sexpr", ".mstg", ".jstg.json", ".jstg", ".lhs", ".hs"]
@@ -555,8 +558,10 @@ isTargetCompileArgs args = case targetArgRest args of
   where
     isCompileOperand a =
       a `elem` ["-", "-o", "--entry", "--out-dir", "--stem", "--opt-mstg",
-                "-odir", "--odir", "-hidir", "--hidir"]
-        || isOptFlagLike a
+                "-odir", "--odir", "-hidir", "--hidir",
+                "-package-db", "--package-db", "-package", "--package",
+                "-hide-all-packages", "--hide-all-packages"]
+        || isPkgFlagLike a || isOptFlagLike a
         || "--entry=" `isPrefixOf` a || "--out-dir=" `isPrefixOf` a
         || "--stem=" `isPrefixOf` a || "-odir=" `isPrefixOf` a
         || "--odir=" `isPrefixOf` a || "-hidir=" `isPrefixOf` a
@@ -605,6 +610,142 @@ optFlagLevel a = case lookup a table of
 isOptFlagLike :: String -> Bool
 isOptFlagLike a = "-O" `isPrefixOf` a || "--opt-mstg" `isPrefixOf` a
 
+-- Note [W274 -package-db/-package/-hide-all-packages]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC package-selection flags on every compile door (@--target=@,
+-- @--make@\/@-c@, stage pipes): pair and @=@ forms of @-package-db DIR@
+-- and @-package PKG@ (also the @--@ spellings this CLI accepts for
+-- @-odir@\/@-hidir@), plus the boolean @-hide-all-packages@. Records
+-- accumulate in argv order on 'CompileCfg' (@ccPkgDbs@, @ccPackages@,
+-- @ccHideAll@); extraction stops at @--@. Missing or empty operands,
+-- whitespace\/flag-like package names, and an argument to
+-- @-hide-all-packages@ refuse fail-closed with no stdout. Package
+-- databases must exist in-process ('validatePkgCfg', mirroring GHC's
+-- "can't find a package database"); no @ghc-pkg@ or other external
+-- process is invoked, so routing is safe under a poisoned @PATH@.
+-- Package-name resolution against a database is deferred to the
+-- pipeline: names are recorded here and @-hide-all-packages@ alone
+-- does not change lowering of boot imports in this slice.
+-- See Note [Unified multi-target / pipe dispatch].
+
+data PkgCfg = PkgCfg
+  { pkgDbs :: [FilePath]
+  , pkgNames :: [String]
+  , pkgHideAll :: Bool
+  } deriving (Eq, Show)
+
+emptyPkgCfg :: PkgCfg
+emptyPkgCfg = PkgCfg [] [] False
+
+-- | (kind, @=@ value) of a package token: kind @db@\/@pkg@\/@hide@.
+pkgFlagOf :: String -> Maybe (String, Maybe String)
+pkgFlagOf a
+  | Just v <- stripPrefix "-package-db=" a = Just ("db", Just v)
+  | Just v <- stripPrefix "--package-db=" a = Just ("db", Just v)
+  | Just v <- stripPrefix "-package=" a = Just ("pkg", Just v)
+  | Just v <- stripPrefix "--package=" a = Just ("pkg", Just v)
+  | Just v <- stripPrefix "-hide-all-packages=" a = Just ("hide", Just v)
+  | Just v <- stripPrefix "--hide-all-packages=" a = Just ("hide", Just v)
+  | a == "-package-db" || a == "--package-db" = Just ("db", Nothing)
+  | a == "-package" || a == "--package" = Just ("pkg", Nothing)
+  | a == "-hide-all-packages" || a == "--hide-all-packages" = Just ("hide", Nothing)
+  | otherwise = Nothing
+
+isPkgFlagLike :: String -> Bool
+isPkgFlagLike a = case pkgFlagOf a of
+  Just _pair -> True
+  Nothing -> False
+
+-- | A package name: nonempty, not flag-like, alphanumerics plus
+-- @- . _ +@ (the @name[-version]@ shape), total.
+validPkgName :: String -> Bool
+validPkgName [] = False
+validPkgName ('-' : _rest) = False
+validPkgName s = all (\c -> isAlphaNum c || c == '-' || c == '.' || c == '_' || c == '+') s
+
+invalidPkgName :: [String] -> Maybe String
+invalidPkgName [] = Nothing
+invalidPkgName (n : ns)
+  | validPkgName n = invalidPkgName ns
+  | otherwise = Just n
+
+flagLikeOperand :: String -> Bool
+flagLikeOperand ('-' : _rest) = True
+flagLikeOperand _other = False
+
+checkPkgName :: String -> String -> Either String String
+checkPkgName flag v
+  | validPkgName v = Right v
+  | otherwise = Left ("invalid package name for flag " ++ flag ++ ": " ++ v)
+
+mergePkgCfg :: PkgCfg -> PkgCfg -> PkgCfg
+mergePkgCfg a b = PkgCfg (pkgDbs a ++ pkgDbs b) (pkgNames a ++ pkgNames b)
+  (pkgHideAll a || pkgHideAll b)
+
+pkgCfgOfCfg :: CompileCfg -> PkgCfg
+pkgCfgOfCfg cfg = PkgCfg (ccPkgDbs cfg) (ccPackages cfg) (ccHideAll cfg)
+
+withPkgCfg :: PkgCfg -> CompileCfg -> CompileCfg
+withPkgCfg pref cfg = let merged = mergePkgCfg pref (pkgCfgOfCfg cfg)
+                      in cfg { ccPkgDbs = pkgDbs merged
+                             , ccPackages = pkgNames merged
+                             , ccHideAll = pkgHideAll merged }
+
+-- | Every named package database must exist in-process.
+validatePkgCfg :: PkgCfg -> IO (Either String ())
+validatePkgCfg cfg = go (pkgDbs cfg)
+  where
+    go [] = pure (Right ())
+    go (db : dbs) = do
+      isDir <- doesDirectoryExist db
+      isFile <- if isDir then pure False else doesFileExist db
+      if isDir || isFile then go dbs
+        else pure (Left ("-package-db: can't find a package database: " ++ db))
+
+-- | Strip package flags (before any @--@) for the stage door and
+-- the @--target@ prefix, returning the recorded selection.
+extractPkgFlags :: [String] -> Either String (PkgCfg, [String])
+extractPkgFlags = go emptyPkgCfg []
+  where
+    go acc out [] = Right (acc, reverse out)
+    go acc out ("--" : rest) = Right (acc, reverse out ++ "--" : rest)
+    go acc out (a : rest)
+      | Just (kind, mv) <- pkgFlagOf a = case (kind, mv) of
+          ("hide", Nothing) -> go (acc {pkgHideAll = True}) out rest
+          ("hide", Just v) -> Left ("-hide-all-packages takes no argument: " ++ v)
+          ("db", Nothing) -> case rest of
+            [] -> Left "missing argument to flag -package-db"
+            (v : more)
+              | null v || flagLikeOperand v -> Left "missing argument to flag -package-db"
+              | otherwise -> go (acc {pkgDbs = pkgDbs acc ++ [v]}) out more
+          ("db", Just v)
+            | null v -> Left "empty argument to flag -package-db"
+            | otherwise -> go (acc {pkgDbs = pkgDbs acc ++ [v]}) out rest
+          ("pkg", Nothing) -> case rest of
+            [] -> Left "missing argument to flag -package"
+            (v : more) -> case checkPkgName "-package" v of
+              Left e -> Left e
+              Right n -> go (acc {pkgNames = pkgNames acc ++ [n]}) out more
+          ("pkg", Just v) -> case checkPkgName "-package" v of
+            Left e -> Left e
+            Right n -> go (acc {pkgNames = pkgNames acc ++ [n]}) out rest
+          _other -> go acc (a : out) rest
+      | otherwise = go acc (a : out) rest
+
+-- | Lenient leading-token skip for dispatch predicates only:
+-- drops leading package tokens (pair operands included).
+dropPkgTokens :: [String] -> [String]
+dropPkgTokens [] = []
+dropPkgTokens (a : rest) = case pkgFlagOf a of
+  Just (_kind, Just _v) -> dropPkgTokens rest
+  Just (_kind, Nothing)
+    | a == "-package-db" || a == "--package-db" || a == "-package" || a == "--package" ->
+        case rest of
+          (_v : more) -> dropPkgTokens more
+          [] -> []
+    | otherwise -> dropPkgTokens rest
+  Nothing -> a : rest
+
 data CompileCfg = CompileCfg
   { ccEntry :: String
   , ccOut :: Maybe FilePath
@@ -613,18 +754,32 @@ data CompileCfg = CompileCfg
   , ccOptLevel :: Int
   , ccObjDir :: Maybe FilePath
   , ccHiDir :: Maybe FilePath
+  , ccPkgDbs :: [FilePath]
+  , ccPackages :: [String]
+  , ccHideAll :: Bool
   } deriving (Eq, Show)
 
 defaultCompileCfg :: CompileCfg
-defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False
 
 -- | Compile-mode options plus inputs; @-@ and bare operands are inputs,
 -- empty operands and unknown flags refuse fail-closed.
 parseCompileOpts :: [String] -> Either String (CompileCfg, [FilePath])
 parseCompileOpts = go defaultCompileCfg []
   where
-    go cfg inputs [] = Right (cfg, reverse inputs)
-    go cfg inputs ("--" : rest) = Right (cfg, reverse inputs ++ rest)
+    finish cfg inputs = case invalidPkgName (ccPackages cfg) of
+      Just bad -> Left ("invalid package name for flag -package: " ++ bad)
+      Nothing -> Right (cfg, reverse inputs)
+    go cfg inputs [] = finish cfg inputs
+    go cfg inputs ("--" : rest) = case invalidPkgName (ccPackages cfg) of
+      Just bad -> Left ("invalid package name for flag -package: " ++ bad)
+      Nothing -> Right (cfg, reverse inputs ++ rest)
+    go cfg inputs ("-package-db" : rest) = needOpt cfg inputs "-package-db" rest (\v c -> c {ccPkgDbs = ccPkgDbs c ++ [v]})
+    go cfg inputs ("--package-db" : rest) = needOpt cfg inputs "-package-db" rest (\v c -> c {ccPkgDbs = ccPkgDbs c ++ [v]})
+    go cfg inputs ("-package" : rest) = needOpt cfg inputs "-package" rest (\v c -> c {ccPackages = ccPackages c ++ [v]})
+    go cfg inputs ("--package" : rest) = needOpt cfg inputs "-package" rest (\v c -> c {ccPackages = ccPackages c ++ [v]})
+    go cfg inputs ("-hide-all-packages" : rest) = go (cfg {ccHideAll = True}) inputs rest
+    go cfg inputs ("--hide-all-packages" : rest) = go (cfg {ccHideAll = True}) inputs rest
     go cfg inputs ("-o" : rest) = needOpt cfg inputs "-o" rest (\v c -> c {ccOut = Just v})
     go cfg inputs ("--entry" : rest) = needOpt cfg inputs "--entry" rest (\v c -> c {ccEntry = v})
     go cfg inputs ("--out-dir" : rest) = needOpt cfg inputs "--out-dir" rest (\v c -> c {ccOutDir = Just v})
@@ -644,6 +799,9 @@ parseCompileOpts = go defaultCompileCfg []
       | "--odir=" `isPrefixOf` a = optEq cfg inputs "--odir" (drop 8 a) rest (\v c -> c {ccObjDir = Just v})
       | "-hidir=" `isPrefixOf` a = optEq cfg inputs "-hidir" (drop 7 a) rest (\v c -> c {ccHiDir = Just v})
       | "--hidir=" `isPrefixOf` a = optEq cfg inputs "--hidir" (drop 8 a) rest (\v c -> c {ccHiDir = Just v})
+      | Just ("db", Just v) <- pkgFlagOf a = optEq cfg inputs "-package-db" v rest (\v c -> c {ccPkgDbs = ccPkgDbs c ++ [v]})
+      | Just ("pkg", Just v) <- pkgFlagOf a = optEq cfg inputs "-package" v rest (\v c -> c {ccPackages = ccPackages c ++ [v]})
+      | Just ("hide", Just v) <- pkgFlagOf a = Left ("-hide-all-packages takes no argument: " ++ v)
       | a == "-" || not ("-" `isPrefixOf` a) = go cfg (a : inputs) rest
       | otherwise = Left ("unknown compile flag: " ++ a)
     needOpt _cfg _inputs flag [] _k = Left ("missing argument to flag " ++ flag)
@@ -903,10 +1061,13 @@ abiHashMain _other = refuseQuery "--abi-hash requires exactly one input file"
 
 targetCompileMain :: [String] -> IO ()
 targetCompileMain args = do
-  (tname, rest) <- case targetArgRest args of
+  (pref, stripped) <- eitherOrRefuse (extractPkgFlags args)
+  (tname, rest) <- case targetArgRest stripped of
     Just pair -> pure pair
     Nothing -> refuseBackend "--target: missing operand" >> exitFailure
-  (cfg, inputs) <- eitherOrRefuse (parseCompileOpts rest)
+  (cfg0, inputs) <- eitherOrRefuse (parseCompileOpts rest)
+  let cfg = withPkgCfg pref cfg0
+  _ <- validatePkgCfg (pkgCfgOfCfg cfg) >>= eitherOrRefuse
   targets <- eitherOrRefuse (parseTargets tname)
   prof <- case targets of
     (t : _t) -> pure (targetProfile t)
@@ -1016,8 +1177,21 @@ defaultMakeCfg = MakeCfg defaultCompileCfg Nothing False [] False
 parseMakeOpts :: [String] -> Either String (MakeCfg, [FilePath])
 parseMakeOpts = go defaultMakeCfg []
   where
-    go cfg inputs [] = Right (cfg {mkDirsRev = reverse (mkDirsRev cfg)}, reverse inputs)
-    go cfg inputs ("--" : rest) = Right (cfg {mkDirsRev = reverse (mkDirsRev cfg)}, reverse inputs ++ rest)
+    pkgBad cfg = case invalidPkgName (ccPackages (mkCfg cfg)) of
+      Just bad -> Just ("invalid package name for flag -package: " ++ bad)
+      Nothing -> Nothing
+    go cfg inputs [] = case pkgBad cfg of
+      Just e -> Left e
+      Nothing -> Right (cfg {mkDirsRev = reverse (mkDirsRev cfg)}, reverse inputs)
+    go cfg inputs ("--" : rest) = case pkgBad cfg of
+      Just e -> Left e
+      Nothing -> Right (cfg {mkDirsRev = reverse (mkDirsRev cfg)}, reverse inputs ++ rest)
+    go cfg inputs ("-package-db" : rest) = needOpt cfg inputs "-package-db" rest (\v c -> c {mkCfg = (mkCfg c) {ccPkgDbs = ccPkgDbs (mkCfg c) ++ [v]}})
+    go cfg inputs ("--package-db" : rest) = needOpt cfg inputs "-package-db" rest (\v c -> c {mkCfg = (mkCfg c) {ccPkgDbs = ccPkgDbs (mkCfg c) ++ [v]}})
+    go cfg inputs ("-package" : rest) = needOpt cfg inputs "-package" rest (\v c -> c {mkCfg = (mkCfg c) {ccPackages = ccPackages (mkCfg c) ++ [v]}})
+    go cfg inputs ("--package" : rest) = needOpt cfg inputs "-package" rest (\v c -> c {mkCfg = (mkCfg c) {ccPackages = ccPackages (mkCfg c) ++ [v]}})
+    go cfg inputs ("-hide-all-packages" : rest) = go (cfg {mkCfg = (mkCfg cfg) {ccHideAll = True}}) inputs rest
+    go cfg inputs ("--hide-all-packages" : rest) = go (cfg {mkCfg = (mkCfg cfg) {ccHideAll = True}}) inputs rest
     go cfg inputs ("--make" : rest) = go cfg inputs rest
     go cfg inputs ("-c" : rest) = go (cfg {mkCompileOnly = True}) inputs rest
     go cfg inputs ("--target" : rest) = needOpt cfg inputs "--target" rest (\v c -> c {mkTarget = Just v})
@@ -1044,6 +1218,9 @@ parseMakeOpts = go defaultMakeCfg []
       | "--odir=" `isPrefixOf` a = optEq cfg inputs "--odir" (drop 8 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccObjDir = Just v}})
       | "-hidir=" `isPrefixOf` a = optEq cfg inputs "-hidir" (drop 7 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccHiDir = Just v}})
       | "--hidir=" `isPrefixOf` a = optEq cfg inputs "--hidir" (drop 8 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccHiDir = Just v}})
+      | Just ("db", Just v) <- pkgFlagOf a = optEq cfg inputs "-package-db" v rest (\v c -> c {mkCfg = (mkCfg c) {ccPkgDbs = ccPkgDbs (mkCfg c) ++ [v]}})
+      | Just ("pkg", Just v) <- pkgFlagOf a = optEq cfg inputs "-package" v rest (\v c -> c {mkCfg = (mkCfg c) {ccPackages = ccPackages (mkCfg c) ++ [v]}})
+      | Just ("hide", Just v) <- pkgFlagOf a = Left ("-hide-all-packages takes no argument: " ++ v)
       | "-o" `isPrefixOf` a && length a > 2 =
           go (cfg {mkCfg = (mkCfg cfg) {ccOut = Just (drop 2 a)}}) inputs rest
       | "-i" `isPrefixOf` a && length a > 2 =
@@ -1230,6 +1407,7 @@ makeMain :: [String] -> IO ()
 makeMain args = do
   (mcfg, inputs) <- eitherOrRefuse (parseMakeOpts args)
   let cfg = mkCfg mcfg
+  _ <- validatePkgCfg (pkgCfgOfCfg cfg) >>= eitherOrRefuse
   if null inputs
     then refuseBackend "make: no input sources (want .hs/.lhs roots)" >> exitFailure
     else pure ()
@@ -1343,7 +1521,9 @@ compileOnlyPath cfg stem t = case ccOut cfg of
 
 stagePipeMain :: [String] -> IO ()
 stagePipeMain args = do
-  (entry, optLvl, rest) <- eitherOrRefuse (extractEntryOpt args)
+  (pkgCfg, noPkgs) <- eitherOrRefuse (extractPkgFlags args)
+  _ <- validatePkgCfg pkgCfg >>= eitherOrRefuse
+  (entry, optLvl, rest) <- eitherOrRefuse (extractEntryOpt noPkgs)
   (spo, paths) <- eitherOrRefuse (parseStagePipeArgs rest)
   pipeTarget <- case spoToTarget spo of
     Nothing -> pure Nothing
