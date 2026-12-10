@@ -4249,7 +4249,20 @@ final class Codegen {
       assertBuiltSizes(bytes);
       return bytes;
     } catch (IllegalArgumentException | IllegalStateException e) {
-      throw new Failure(className + ": class emission failed: " + e.getMessage());
+      String msg = e.getMessage();
+      // w271-s2d: a module whose pool crosses POOL_MAX mid-build (e.g.
+      // GHC.Internal.TH.Syntax, >14k blocks) otherwise surfaces as a bare
+      // JDK "65536 is not a valid index" builder throw. Translate that
+      // exact shape into the attributed Stage-1 footprint refusal so the
+      // diagnostic names POOL_SAFE / ADR 0012 shard classes instead.
+      if (msg != null && msg.contains("is not a valid index")) {
+        try {
+          ClassLimits.requireStage1Footprint(null, ClassLimits.POOL_MAX + 1, blocks.size());
+        } catch (Failure f) {
+          throw new Failure(className + ": " + f.getMessage());
+        }
+      }
+      throw new Failure(className + ": class emission failed: " + msg);
     } catch (RuntimeException e) {
       if (e.getCause() instanceof Failure f) {
         throw f;

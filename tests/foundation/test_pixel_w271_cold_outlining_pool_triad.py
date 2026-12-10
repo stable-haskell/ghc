@@ -103,6 +103,8 @@ class ColdOutliningPoolTriad(unittest.TestCase):
             self.assertIn(pin, limits)
         self.assertIn("CASE_WEIGHT_BUDGET = ClassLimits.INLINE_CASE_WEIGHT_MAX", cold)
         self.assertIn("POOL_SAFE - ClassLimits.CONDY_POOL_HEADROOM", codegen)
+        self.assertIn("is not a valid index", codegen)
+        self.assertIn("requireStage1Footprint(null, ClassLimits.POOL_MAX + 1", codegen)
 
     def test_probe_compile_and_run(self):
         cp = [BUILD / "rts", BUILD / "compiler"]
