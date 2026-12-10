@@ -12,7 +12,7 @@
 -- two-slot @J@ lane, signed shifts included), @Double#@ (the
 -- two-slot @D@ lane), @Float#@ (the one-slot @F@ lane),
 -- @Word#@\/@Char#@\/string\/tag\/exception\/state primops lower to JDK unsigned
--- arithmetic, conversion, @tableswitch@, exception-table, and
+-- arithmetic, conversion, @tableswitch@, explicit-stack, and
 -- @System.out@ forms, and over-wide constructors use field
 -- back-patching creators. The boot-archive surface is total:
 -- top-level strings become thunk bindings, static constructors become
@@ -62,6 +62,9 @@ module MstgToJvmClass
   , compileBootArchive
   , bootVerifierClass
   , sanitize
+  , hsXStackClassName
+  , hsXStackClasses
+  , hsXStackClassBytes
   ) where
 
 import Data.Bits (shiftR, (.&.))
@@ -128,7 +131,7 @@ jvmCompileModules docs entry args = do
     else refuse "duplicate sanitized module class"
   let classes = [(name, bytes) | (name, bytes, _) <- parts]
         ++ concat [extras | (_, _, extras) <- parts]
-        ++ pureRtsClasses
+        ++ pureRtsClasses ++ hsXStackClasses
       mainCls = namer entryDoc
   merged <- mergeClasses classes
   Right (JvmProgram mainCls merged)
@@ -249,7 +252,7 @@ compileBootArchive docs = do
   parts <- mapM (compileOneModule globals namer "" "" []) ordered
   let modClasses = [(name, bytes) | (name, bytes, _) <- parts]
       extras = concat [xs | (_, _, xs) <- parts]
-  merged <- mergeClasses (modClasses ++ extras ++ pureRtsClasses)
+  merged <- mergeClasses (modClasses ++ extras ++ pureRtsClasses ++ hsXStackClasses)
   binds <- mapM topBinds ordered
   let stats = BootArchiveStats (length ordered) (sum (map length binds)) (length merged) 0 0
   Right (merged, stats)
@@ -271,6 +274,88 @@ jvmClassesToJar :: [(String, BS.ByteString)] -> Either String BS.ByteString
 jvmClassesToJar classes = writeJar Nothing entries
   where
     entries = [(name ++ ".class", bytes) | (name, bytes) <- sortOn fst classes]
+
+-- | Binary name of the explicit Haskell stack class emitted with
+-- every program (see Note [W275 Explicit Haskell Stack Frames]).
+hsXStackClassName :: String
+hsXStackClassName = "bridge/rt/HsXStack"
+
+hsXStackCls, hsXStackDesc :: String
+hsXStackCls = hsXStackClassName
+hsXStackDesc = "Lbridge/rt/HsXStack;"
+
+-- | The explicit-stack class (@bridge\/rt\/HsXStack@, @ClassFile
+-- v69@): a fixed-capacity frame array plus masking state, held in
+-- one static singleton. Frames are @Object[2]@ cells
+-- @[handlerFun, savedMaskBoxed]@. See
+-- Note [W275 Explicit Haskell Stack Frames].
+hsXStackClasses :: [(String, BS.ByteString)]
+hsXStackClasses = case hsXStackClassBytes of
+  Right bytes -> [(hsXStackClassName, bytes)]
+  Left _ -> []
+
+hsXStackClassBytes :: Either String BS.ByteString
+hsXStackClassBytes = assembleClassWith hsXStackCls "java/lang/Object" fields methods
+  where
+    fields =
+      [ FieldSpec "frames" "[Ljava/lang/Object;" 0x0001
+      , FieldSpec "depth" "I" 0x0001
+      , FieldSpec "mask" "I" 0x0001
+      , FieldSpec "cur" hsXStackDesc 0x0009
+      ]
+    frameDesc = "[Ljava/lang/Object;"
+    objArr = "[Ljava/lang/Object;"
+    methods =
+      [ AsmMethod "<init>" "()V" 0x0001 1 [VRef]
+          [ OLoadRef 0, OInvokeSpecial "java/lang/Object" "<init>" "()V"
+          , OLoadRef 0, OConstInt 64, OANewArray "java/lang/Object"
+          , OPutField hsXStackCls "frames" objArr
+          , OLoadRef 0, OConstInt 0, OPutField hsXStackCls "depth" "I"
+          , OLoadRef 0, OConstInt 0, OPutField hsXStackCls "mask" "I"
+          , OReturn ] []
+      , AsmMethod "current" ("()" ++ hsXStackDesc) 0x0009 0 []
+          [ OGetStatic hsXStackCls "cur" hsXStackDesc, ODup, OIfNonNull "haveX"
+          , OPop, ONew hsXStackCls, ODup, OInvokeSpecial hsXStackCls "<init>" "()V"
+          , ODup, OPutStatic hsXStackCls "cur" hsXStackDesc
+          , OLabel "haveX", OCheckCast hsXStackCls, OAReturn ] []
+      , AsmMethod "push" ("(" ++ frameDesc ++ ")V") 0x0001 2 [VRef, VRef]
+          [ OLoadRef 0, OGetField hsXStackCls "depth" "I", OConstInt 64, OIfIcmp KGe "ovfX"
+          , OLoadRef 0, OGetField hsXStackCls "frames" objArr, OCheckCast objArr
+          , OLoadRef 0, OGetField hsXStackCls "depth" "I", OLoadRef 1, OAAStore
+          , OLoadRef 0, OLoadRef 0, OGetField hsXStackCls "depth" "I"
+          , OConstInt 1, OIAdd, OPutField hsXStackCls "depth" "I", OReturn
+          , OLabel "ovfX", ONew "java/lang/RuntimeException", ODup
+          , OLdcString "HsXStack overflow"
+          , OInvokeSpecial "java/lang/RuntimeException" "<init>" "(Ljava/lang/String;)V"
+          , OAThrow ] []
+      , AsmMethod "popOwned" "(Ljava/lang/Object;)Z" 0x0001 2 [VRef, VRef]
+          [ OLoadRef 0, OGetField hsXStackCls "depth" "I", OIfEq "noX"
+          , OLoadRef 0, OGetField hsXStackCls "frames" objArr, OCheckCast objArr
+          , OLoadRef 0, OGetField hsXStackCls "depth" "I", OConstInt 1, OISub
+          , OAALoad, OLoadRef 1, OIfAcmpNe "noX"
+          , OLoadRef 0, OLoadRef 0, OGetField hsXStackCls "depth" "I"
+          , OConstInt 1, OISub, OPutField hsXStackCls "depth" "I"
+          , OConstInt 1, OIReturn
+          , OLabel "noX", OConstInt 0, OIReturn ] []
+      , AsmMethod "raise" "(Ljava/lang/Object;)Ljava/lang/Object;" 0x0001 3 [VRef, VRef, VRef]
+          [ OLoadRef 0, OGetField hsXStackCls "depth" "I", OIfEq "noneX"
+          , OLoadRef 0, OLoadRef 0, OGetField hsXStackCls "depth" "I"
+          , OConstInt 1, OISub, OPutField hsXStackCls "depth" "I"
+          , OLoadRef 0, OGetField hsXStackCls "frames" objArr, OCheckCast objArr
+          , OLoadRef 0, OGetField hsXStackCls "depth" "I", OAALoad, OStoreRef 2
+          , OLoadRef 0, OLoadRef 2, OCheckCast objArr, OConstInt 1, OAALoad
+          , OCheckCast "java/lang/Integer"
+          , OInvokeVirtual "java/lang/Integer" "intValue" "()I"
+          , OPutField hsXStackCls "mask" "I"
+          , OLoadRef 2, OCheckCast objArr, OConstInt 0, OAALoad, OAReturn
+          , OLabel "noneX", ONull, OAReturn ] []
+      , AsmMethod "getMask" "()I" 0x0001 1 [VRef]
+          [ OLoadRef 0, OGetField hsXStackCls "mask" "I", OIReturn ] []
+      , AsmMethod "setMask" "(I)I" 0x0001 3 [VRef, VInt, VInt]
+          [ OLoadRef 0, OGetField hsXStackCls "mask" "I", OStoreInt 2
+          , OLoadRef 0, OLoadInt 1, OPutField hsXStackCls "mask" "I"
+          , OLoadInt 2, OIReturn ] []
+      ]
 
 -- | The pure-Haskell @BootVerifier@ class (@bridge\/rt\/BootVerifier@,
 -- @ClassFile v69@): @main@ opens the jar at @argv[0]@, loads and links
@@ -2622,7 +2707,7 @@ compileModule doc entry args = do
   globals <- buildGlobals jvmMainClassName [doc]
   (_, mainBytes, extras) <-
     compileOneModule globals jvmMainClassName (astModule doc) entry args doc
-  Right ((jvmMainClassName doc, mainBytes) : extras ++ pureRtsClasses)
+  Right ((jvmMainClassName doc, mainBytes) : extras ++ pureRtsClasses ++ hsXStackClasses)
 
 -- | Compile one module to its class bytes, entry method, and extra
 -- classes (data classes plus 'Fun'\/'Thunk' subclasses). The entry
@@ -3312,9 +3397,10 @@ cIntPrimOp name args st = do
       cmp kind = case split of
         [_, _] -> cCompare kind ops st1
         _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
-      nullaryZero = case split of
-        [] -> Right (VInt, [OConstInt 0], st1)
-        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      -- @getMaskingState#@ reads the explicit-stack mask level (see
+      -- Note [W275 Explicit Haskell Stack Frames]).
+      maskingState = Right (VInt, discardVals split ++ xStackCurrentOps
+        ++ [OInvokeVirtual hsXStackCls "getMask" "()I"], st1)
       -- Narrow arithmetic shares the wide integer ALU.
       arithFamily = case split of
         [_, _] -> Right (VInt, ops ++ [arithOp name], st1)
@@ -3526,7 +3612,7 @@ cIntPrimOp name args st = do
           doubleCmpFam
       | Primop.isIntBitOp name -> bitFamily
       | Primop.isAddrCmpOp name -> addrCmp
-      | name == "getMaskingState#" -> nullaryZero
+      | name == "getMaskingState#" -> maskingState
       | name `elem` ["readMutVar#", "readMVar#", "readTVar#", "readTVarIO#"] ->
           cellReadUnbox (cellClass name) VInt split st1
       | name == "takeMVar#" -> mvarTakeUnbox VInt split st1
@@ -3895,7 +3981,7 @@ cRefPrimOp name args reps st = do
       | Primop.isMutVarOp name -> cMutVarRef name split want st1
       | Primop.isMVarOp name -> cMVarRef name split want st1
       | Primop.isTVarOp name -> cTVarRef name split want st1
-      | Primop.isMaskOp name -> cMaskApply args want st1
+      | Primop.isMaskOp name -> cMaskApply name args want st1
       | Primop.isTouchOp name -> stub
       | name == "noDuplicate#" -> stub
       | name == "int2Addr#" -> stub
@@ -3911,28 +3997,50 @@ cRefPrimOp name args reps st = do
       | name `elem` ["mkWeak#", "mkWeakNoFinalizer#"] -> weakNew
       -- @atomically#@ runs its action inline (single-threaded STM:
       -- no contention is observable, so commit is the action itself).
-      | name == "atomically#" -> cMaskApply args want st1
+      | name == "atomically#" -> cMaskApply name args want st1
       | name `elem` ["retry#", "catchRetry#", "catchSTM#", "check#"] -> stub
       | name `elem` ["fork#", "forkOn#", "myThreadId#", "getCurrentCCS#", "getCCSOf#"
                     , "closureSize#", "whereFrom#", "threadLabel#"] -> stub
       | otherwise -> stub
 
--- | Masking-state primops: apply the action to a null token.
-cMaskApply :: [AstArg] -> VType -> CState -> Either String (VType, [Op], CState)
-cMaskApply args want st = do
+-- | Masking-state primops: set the explicit-stack mask level around
+-- the masked action, then restore the saved level (see
+-- Note [W275 Explicit Haskell Stack Frames]). The action protocol
+-- is unchanged (a @Fun@ applied to a null token, thunk-forced);
+-- @atomically#@ shares the shape with no mask change.
+cMaskApply :: String -> [AstArg] -> VType -> CState -> Either String (VType, [Op], CState)
+cMaskApply name args want st = do
   (split, st0) <- cArgsSplit args st
   case split of
     (have, o) : rest ->
       let (arraySlot, st1) = freshTemp VRef st0
-      in Right (want, o ++ coerceOps have VRef
-        ++ [ OCheckCast "bridge/rt/Fun"
+          (oldSlot, st2) = freshTemp VInt st1
+          maskOps = case maskLevelOf name of
+            Just lvl -> xStackCurrentOps
+              ++ [OConstInt lvl, OInvokeVirtual hsXStackCls "setMask" "(I)I", OStoreInt oldSlot]
+            Nothing -> []
+          restoreOps = case maskLevelOf name of
+            Just _ -> xStackCurrentOps
+              ++ [OLoadInt oldSlot, OInvokeVirtual hsXStackCls "setMask" "(I)I", OPop]
+            Nothing -> []
+      in Right (want, o ++ coerceOps have VRef ++ [OStoreRef arraySlot] ++ maskOps
+        ++ [ OLoadRef arraySlot
+           , OCheckCast "bridge/rt/Fun"
            , OConstInt 1, OANewArray "java/lang/Object"
            , ODup, OConstInt 0, ONull, OAAStore
-           , OStoreRef arraySlot, OLoadRef arraySlot
            , OInvokeVirtual "bridge/rt/Fun" "apply" Closure.funApplyDesc
            , OInvokeStatic "bridge/rt/Thunk" "force" Closure.thunkForceDesc ]
-        ++ coerceOps VRef want ++ discardVals rest, st1)
+        ++ restoreOps ++ coerceOps VRef want ++ discardVals rest, st2)
     _ -> Right (want, [ONull] ++ coerceOps VRef want, st0)
+  where
+    -- GHC primop encoding (as read back by @getMaskingState#@):
+    -- 0 unmasked, 1 masked-uninterruptible, 2 masked-interruptible.
+    maskLevelOf :: String -> Maybe Int
+    maskLevelOf n
+      | n == "maskAsyncExceptions#" = Just 2
+      | n == "maskUninterruptible#" = Just 1
+      | n == "unmaskAsyncExceptions#" = Just 0
+      | otherwise = Nothing
 
 -- | @Array#@\/@SmallArray#@\/@MutableArray#@ primops over @HsArr@.
 cArrayRef :: String -> [(VType, [Op])] -> VType -> CState -> Either String (VType, [Op], CState)
@@ -4755,8 +4863,48 @@ cSeq name args st = case args of
     Right (vtype, opsA ++ [pop] ++ opsB, st2)
   _ -> refuse ("seq# arity mismatch " ++ name)
 
--- | Exception primops over JVM exception tables. @raise#@ throws a
--- reference; @catch#@ runs a @Fun@ action under an @HsExn@ handler.
+-- Note [W275 Explicit Haskell Stack Frames]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @catch#@\/@raise#@\/@mask*@ lower onto the explicit Haskell stack
+-- (@bridge\/rt\/HsXStack@: frame array plus mask level, emitted by
+-- 'hsXStackClasses'), never a JVM exception table
+-- ('INV-STACK-001'\/@002@): @catch#@ pushes a @[handler, savedMask]@
+-- frame, @raise#@ pops to the nearest catch frame (restoring its
+-- saved mask) and invokes the handler @Fun@ directly, and the
+-- masking primops set\/restore the stack mask level around their
+-- action so @getMaskingState#@ reads real state. An uncaught
+-- @raise#@ (no frame) falls back to throwing @HsExn@: the direct
+-- bridge backend has no top-level Haskell handler to resume, so
+-- divergence is the honest boundary (a bounded bounce in
+-- 'INV-STACK-004' terms, not semantic unwinding).
+
+-- | The singleton explicit stack ('hsXStackClassName').
+xStackCurrentOps :: [Op]
+xStackCurrentOps = [OInvokeStatic hsXStackCls "current" ("()" ++ hsXStackDesc)]
+
+-- | Build the @[handler, savedMask]@ frame in @frameSlot@ and push
+-- it on the explicit stack.
+catchFrameOps :: Int -> Int -> [Op]
+catchFrameOps handlerSlot frameSlot =
+  [ OConstInt 2, OANewArray "java/lang/Object", OStoreRef frameSlot
+  , OLoadRef frameSlot, OConstInt 0, OLoadRef handlerSlot, OAAStore
+  , OLoadRef frameSlot, OConstInt 1 ]
+  ++ xStackCurrentOps
+  ++ [ OInvokeVirtual hsXStackCls "getMask" "()I"
+     , OInvokeStatic "java/lang/Integer" "valueOf" "(I)Ljava/lang/Integer;", OAAStore ]
+  ++ xStackCurrentOps
+  ++ [ OLoadRef frameSlot, OInvokeVirtual hsXStackCls "push" "([Ljava/lang/Object;)V" ]
+
+-- | Pop @frameSlot@ iff it is still the top frame (a @raise#@ that
+-- already consumed it leaves the stack untouched here).
+popOwnedOps :: Int -> [Op]
+popOwnedOps frameSlot = xStackCurrentOps
+  ++ [OLoadRef frameSlot, OInvokeVirtual hsXStackCls "popOwned" "(Ljava/lang/Object;)Z", OPop]
+
+-- | Exception primops over the explicit Haskell stack
+-- (Note [W275 Explicit Haskell Stack Frames]). @catch#@ pushes a
+-- frame and runs its action; @raise#@ unwinds to the nearest
+-- frame's handler.
 cExceptionOp :: String -> [AstArg] -> [AstRep] -> CState -> Either String (VType, [Op], CState)
 cExceptionOp name args reps st = case name of
   "raise#" -> cRaise name args reps st
@@ -4767,10 +4915,12 @@ cExceptionOp name args reps st = case name of
   "catch#" -> cCatch args reps st
   _ -> refuse ("unknown primop " ++ name)
 
--- | Throw a payload wrapped in @bridge\/rt\/HsExn@, then push dead
--- zero code so the op stream stays verifiable past the diverging
--- @athrow@. The first argument carries the payload (coerced to a
--- reference); trailing state tokens evaluate and discard.
+-- | Unwind the explicit stack to the nearest catch frame and
+-- invoke its handler @Fun@ on @[payload, state]@; the handler
+-- result is this expression's value (see
+-- Note [W275 Explicit Haskell Stack Frames]). With no frame on
+-- the stack, throw the payload wrapped in @bridge\/rt\/HsExn@.
+-- Trailing state tokens evaluate and discard first.
 cRaise :: String -> [AstArg] -> [AstRep] -> CState -> Either String (VType, [Op], CState)
 cRaise _name args reps st = case args of
   (arg : rest) -> do
@@ -4779,25 +4929,38 @@ cRaise _name args reps st = case args of
     let discard = concatMap (\(rtype, rops) -> rops ++ [if slotWords rtype == 2 then OPop2 else OPop]) restSplit
         want = repType (headOrLifted reps)
         (tmp, st3) = freshTemp VRef st2
+        (hTmp, st4) = freshTemp VRef st3
+        (caught, st5) = freshLabel "xRaise" st4
     Right (want
       , ops ++ coerceOps vtype VRef ++ [OStoreRef tmp] ++ discard
-        ++ [ONew hsExnCls, ODup, OLoadRef tmp
-           , OInvokeSpecial hsExnCls "<init>" "(Ljava/lang/Object;)V", OAThrow]
-        ++ zeroOps want
-      , st3)
+        ++ xStackCurrentOps
+        ++ [ OLoadRef tmp
+           , OInvokeVirtual hsXStackCls "raise" "(Ljava/lang/Object;)Ljava/lang/Object;"
+           , OStoreRef hTmp, OLoadRef hTmp, OIfNonNull caught
+           , ONew hsExnCls, ODup, OLoadRef tmp
+           , OInvokeSpecial hsExnCls "<init>" "(Ljava/lang/Object;)V", OAThrow
+           , OLabel caught
+           , OLoadRef hTmp, OCheckCast "bridge/rt/Fun"
+           , OConstInt 2, OANewArray "java/lang/Object"
+           , ODup, OConstInt 0, OLoadRef tmp, OAAStore
+           , ODup, OConstInt 1, ONull, OAAStore
+           , OInvokeVirtual "bridge/rt/Fun" "apply" Closure.funApplyDesc ]
+        ++ unboxOps want
+      , st5)
   _ -> refuse "raise# needs an exception argument"
   where
     headOrLifted [] = AstRep "lifted"
     headOrLifted (rep : _) = rep
     hsExnCls = "bridge/rt/HsExn"
 
--- | @catch# action handler@: @action@ runs inside the protected
--- range; an @HsExn@ transfers control to @handler@ applied to the
--- exception. The handler is a @Fun@ value applied to a boxed array.
--- The action is a lazily-allocated @Thunk@ object whose forcing goes
--- inside the try range: a strict @let@ would run the action before
--- the handler is installed, and a @Fun@ has no nullary application
--- protocol, so only thunk objects are runnable actions.
+-- | @catch# action handler@: push a @[handler, savedMask]@ frame
+-- on the explicit stack (Note [W275 Explicit Haskell Stack
+-- Frames]), then run the action; a @raise#@ inside unwinds to the
+-- frame and invokes @handler@ applied to the exception. The
+-- handler is a @Fun@ value applied to a boxed array. The action
+-- evaluation itself stays inside the pushed frame: the handler
+-- value loads first (a plain load at every real call site), then
+-- the frame pushes before the action evaluates or applies.
 cCatch :: [AstArg] -> [AstRep] -> CState -> Either String (VType, [Op], CState)
 cCatch args reps st = case args of
   (AstVar ident : handler : rest) | Just slot <- thunkObjectSlot ident st ->
@@ -4805,18 +4968,16 @@ cCatch args reps st = case args of
   (action : handler : rest) -> do
     (actionType, actionOps, st1) <- cArg action st
     (handlerType, handlerOps, st2) <- cArg handler st1
-    (restSplit, st2b) <- cArgsSplit rest st2
+    (restSplit, st3) <- cArgsSplit rest st2
     let discard = discardVals restSplit
         want = repType (headOrLifted reps)
-        (resSlot, st3) = freshTemp want st2b
-        (exnSlot, st4) = freshTemp VRef st3
-        (tryStart, st5) = freshLabel "tryS" st4
-        (tryHandler, st6) = freshLabel "tryH" st5
-        (join, st7) = freshLabel "tryJ" st6
-        -- Both applications pass the contentless state token: the
-        -- action @Fun@ takes @[state]@ and the handler @Fun@ takes
-        -- @[exception, state]@ (an empty array under-applies and the
-        -- @Fun@ faults on the missing element).
+        (hSlot, st4) = freshTemp VRef st3
+        (fSlot, st5) = freshTemp VRef st4
+        (resSlot, st6) = freshTemp want st5
+        -- The action @Fun@ takes @[state]@ (an empty array
+        -- under-applies and the @Fun@ faults on the missing
+        -- element); the handler @Fun@ @[exception, state]@
+        -- protocol lives at the 'cRaise' site.
         runAction = actionOps ++ coerceOps actionType VRef
           ++ [ OCheckCast "bridge/rt/Fun"
              , OConstInt 1, OANewArray "java/lang/Object"
@@ -4824,25 +4985,11 @@ cCatch args reps st = case args of
              , OInvokeVirtual "bridge/rt/Fun" "apply" Closure.funApplyDesc
              ]
           ++ unboxOps want ++ [storeTyped resSlot want]
-        runHandler =
-          [ OCheckCast "bridge/rt/HsExn"
-          , OGetField "bridge/rt/HsExn" "payload" "Ljava/lang/Object;"
-          , OStoreRef exnSlot
-          ]
-          ++ handlerOps ++ coerceOps handlerType VRef
-          ++ [ OCheckCast "bridge/rt/Fun"
-             , OConstInt 2, OANewArray "java/lang/Object"
-             , ODup, OConstInt 0, OLoadRef exnSlot, OAAStore
-             , ODup, OConstInt 1, ONull, OAAStore
-             , OInvokeVirtual "bridge/rt/Fun" "apply" Closure.funApplyDesc
-             ]
-          ++ unboxOps want ++ [storeTyped resSlot want]
-        st8 = st7 { csHandlers = csHandlers st7 ++ [ExHandler tryStart tryHandler tryHandler (Just "bridge/rt/HsExn")] }
     Right (want
-      , discard ++ [OLabel tryStart] ++ runAction
-        ++ [OGoto join, OLabel tryHandler] ++ runHandler
-        ++ [OLabel join, loadTyped resSlot want]
-      , st8)
+      , discard ++ handlerOps ++ coerceOps handlerType VRef ++ [OStoreRef hSlot]
+        ++ catchFrameOps hSlot fSlot ++ runAction ++ popOwnedOps fSlot
+        ++ [loadTyped resSlot want]
+      , st6)
   _ -> refuse "catch# arity mismatch"
   where
     headOrLifted [] = AstRep "lifted"
@@ -4862,8 +5009,8 @@ thunkObjectSlot ident st = case Map.lookup key (csLazyThunks st) of
     key = (identName ident, identOrdinal ident)
 
 -- | @catch#@ over a thunk action: the object loads raw (no forcing at
--- the use site) and @Thunk.force@ runs inside the try range, so a
--- diverging action transfers control to the handler while a clean
+-- the use site) and @Thunk.force@ runs inside the pushed explicit
+-- frame, so a diverging action unwinds to the handler while a clean
 -- action stores its unboxed value. The handler protocol matches the
 -- @Fun@ action path exactly.
 cCatchThunk :: Int -> AstArg -> [AstRep] -> CState -> Either String (VType, [Op], CState)
@@ -4879,34 +5026,18 @@ cCatchExtra slot handler rest reps st = do
 cCatchThunk slot handler reps st = do
   (handlerType, handlerOps, st1) <- cArg handler st
   let want = repType (headOrLifted reps)
-      (resSlot, st2) = freshTemp want st1
-      (exnSlot, st3) = freshTemp VRef st2
-      (tryStart, st4) = freshLabel "tryS" st3
-      (tryHandler, st5) = freshLabel "tryH" st4
-      (join, st6) = freshLabel "tryJ" st5
+      (hSlot, st2) = freshTemp VRef st1
+      (fSlot, st3) = freshTemp VRef st2
+      (resSlot, st4) = freshTemp want st3
       runAction = [ OLoadRef slot
                   , OInvokeStatic "bridge/rt/Thunk" "force" Closure.thunkForceDesc
                   ]
         ++ unboxOps want ++ [storeTyped resSlot want]
-      runHandler =
-        [ OCheckCast "bridge/rt/HsExn"
-        , OGetField "bridge/rt/HsExn" "payload" "Ljava/lang/Object;"
-        , OStoreRef exnSlot
-        ]
-        ++ handlerOps ++ coerceOps handlerType VRef
-        ++ [ OCheckCast "bridge/rt/Fun"
-           , OConstInt 2, OANewArray "java/lang/Object"
-           , ODup, OConstInt 0, OLoadRef exnSlot, OAAStore
-           , ODup, OConstInt 1, ONull, OAAStore
-           , OInvokeVirtual "bridge/rt/Fun" "apply" Closure.funApplyDesc
-           ]
-        ++ unboxOps want ++ [storeTyped resSlot want]
-      st7 = st6 { csHandlers = csHandlers st6 ++ [ExHandler tryStart tryHandler tryHandler (Just "bridge/rt/HsExn")] }
   Right (want
-    , [OLabel tryStart] ++ runAction
-      ++ [OGoto join, OLabel tryHandler] ++ runHandler
-      ++ [OLabel join, loadTyped resSlot want]
-    , st7)
+    , handlerOps ++ coerceOps handlerType VRef ++ [OStoreRef hSlot]
+      ++ catchFrameOps hSlot fSlot ++ runAction ++ popOwnedOps fSlot
+      ++ [loadTyped resSlot want]
+    , st4)
   where
     headOrLifted [] = AstRep "lifted"
     headOrLifted (rep : _) = rep

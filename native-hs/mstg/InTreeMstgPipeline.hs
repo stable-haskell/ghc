@@ -79,6 +79,7 @@ module InTreeMstgPipeline
   , linkCompiledJar
   , linkCompiledJarStrict
   , lowerFfiNative
+  , checkExplicitStackClasses
   ) where
 
 import Control.Exception (SomeException, try)
@@ -204,7 +205,7 @@ import MstgDriverPipeline (decodeDriverInput, resolveInputFormat, resolvePasses)
 import MstgLint (LintError (..), lintModule)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, defaultPipeline, runMstgPipeline)
 import MstgToCilDll (mstgToDll, mstgToDllEntry)
-import MstgToJvmClass (JvmProgram (..), jvmAssembleJar, mstgToJvmProgram)
+import MstgToJvmClass (JvmProgram (..), hsXStackClassName, jvmAssembleJar, mstgToJvmProgram)
 import qualified JvmEmitVerify as EmitVerify
 import MstgToLlvmBitcode (lowerDocWith)
 import MstgTotal (lastMay)
@@ -1359,6 +1360,21 @@ emitJarBytesChecked mm want = do
     then Right jarBackend
     else Left "in-tree pipeline: jar packers disagree (refusing non-deterministic emission)"
 
+-- | Fail closed when a lowered program references the explicit
+-- Haskell stack class (@bridge\/rt\/HsXStack@, see
+-- Note [W275 Explicit Haskell Stack Frames] in 'MstgToJvmClass')
+-- without carrying the class itself: such a jar would die at
+-- HotSpot link time instead of at emission.
+checkExplicitStackClasses :: JvmProgram -> Either String ()
+checkExplicitStackClasses prog
+  | not needsStack = Right ()
+  | hsXStackClassName `elem` map fst (jvmClasses prog) = Right ()
+  | otherwise =
+      Left "in-tree pipeline: program references bridge/rt/HsXStack but the explicit-stack class is missing (refusing to emit)"
+  where
+    needle = BSC.pack hsXStackClassName
+    needsStack = any (\(name, bytes) -> name /= hsXStackClassName && BS.isInfixOf needle bytes) (jvmClasses prog)
+
 -- | Strict JVM lowering shared by 'emitClassBytes' and
 -- 'emitJarBytes': validate the entry spelling, bind it strictly
 -- to a top-level binder, link-normalize from it, lower through
@@ -1371,6 +1387,7 @@ strictJvmProgram mm want = do
   linked <- lowerFfiNative linked0
   prog <- mstgToJvmProgram linked entry []
   _ <- JvmBackend.verifyBackendClasses (jvmMainClass prog) (jvmClasses prog)
+  _ <- checkExplicitStackClasses prog
   Right prog
 
 -- | Admitted static-@ccall@ libm symbols lowering to the exact
