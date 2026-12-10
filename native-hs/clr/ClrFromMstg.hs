@@ -19,12 +19,16 @@
 -- @ghc | ghc | ghc@ with identical DLL bytes on every resume.
 module ClrFromMstg
   ( ClrIrFormat (..)
+  , OracleValue (..)
   , resolveClrIrFormat
   , decodeClrIr
   , emitClrDll
   , emitClrDllMulti
   , resumableDllFromBytes
   , resumableDllMultiFromBytes
+  , resumableEvalFromBytes
+  , resumableEvalMultiFromBytes
+  , evalEmittedDll
   , runClrFromMstg
   , clrFromMstgMain
   ) where
@@ -38,6 +42,7 @@ import System.Directory (createDirectoryIfMissing)
 import System.Environment (getProgName)
 import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
+import CilSimOracle (OracleValue (..), evalMethod)
 import ClrCompilerMain
   ( ClrOptions (..)
   , clrInfoText
@@ -154,6 +159,46 @@ resumableDllMultiFromBytes format inputs = do
   case sequence decoded of
     Left why -> pure (Left why)
     Right modules -> pure (emitClrDllMulti modules)
+
+-- Note [Resume-Emit-Evaluate End-To-End]
+-- Resuming IR used to stop at verified DLL bytes: nothing in this
+-- module executed the emitted assembly, so recursion depth, MutVar#
+-- state updates, and explicit-stack catch#\/raise# behaviour of the
+-- resumed artifact were only ever checked on the direct lowering
+-- path. 'resumableEvalFromBytes' closes that loop over the exact
+-- bytes a .mstg\/.bmstg resume emits: checked decode, deterministic
+-- emission (the same 'emitClrDll' the file door writes), then
+-- 'CilSimOracle.evalMethod' interpretation of the named method with
+-- the given integer arguments. Corrupt IR refuses before emission
+-- (no DLL, no evaluation) and a method outside the simulated subset
+-- is a 'Left' naming the kernel, never a fabricated value. The
+-- multi-module spelling links through 'emitClrDllMulti' first, so
+-- cross-module recursion evaluates over the one joint assembly.
+
+-- | Evaluate one method of the DLL resumed from checked IR bytes.
+resumableEvalFromBytes
+  :: ClrIrFormat -> BS.ByteString -> String -> [Integer]
+  -> IO (Either String OracleValue)
+resumableEvalFromBytes format bytes method args = do
+  dllE <- resumableDllFromBytes format bytes
+  pure (dllE >>= \dll -> evalEmittedDll dll method args)
+
+-- | Evaluate one method of the DLL linked from several resumed
+-- modules (canonical link order, see Note [Deterministic
+-- Multi-Module Link]).
+resumableEvalMultiFromBytes
+  :: ClrIrFormat -> [BS.ByteString] -> String -> [Integer]
+  -> IO (Either String OracleValue)
+resumableEvalMultiFromBytes format inputs method args = do
+  dllE <- resumableDllMultiFromBytes format inputs
+  pure (dllE >>= \dll -> evalEmittedDll dll method args)
+
+-- | Interpret one named method of already-emitted DLL bytes (the
+-- pure half of the resume-evaluate loop, shared by both spellings
+-- above and by callers holding a DLL from 'emitClrDll').
+evalEmittedDll
+  :: BS.ByteString -> String -> [Integer] -> Either String OracleValue
+evalEmittedDll dll method args = evalMethod dll method args
 
 fail2 :: String -> IO Int
 fail2 msg = hPutStrLn stderr msg >> pure 2

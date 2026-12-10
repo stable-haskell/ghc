@@ -2363,10 +2363,18 @@ stepOne env ds store heap fr rest fuel = do
         _ -> advance (v : stack2)
     OUnboxAny _ -> do
       -- Unbox is the inverse pass-through; unboxing null fails loudly.
+      -- References and BigNat carriers also pass through: emitted
+      -- @coerceTo@ lanes unbox object-valued pair\/cell projections
+      -- (for example a 'ValueTuple2' item read back as a value lane),
+      -- exactly mirroring the @box@ erasure above, which accepts every
+      -- non-string\/unit value. A carrier later consumed as a number
+      -- still fails loudly at the arithmetic lane that demands one.
       (v, stack2) <- pop1 (frStack fr) (frPc fr) "unbox.any"
       case v of
         VInt _ -> advance (v : stack2)
         VDouble _ -> advance (v : stack2)
+        VRef _ -> advance (v : stack2)
+        VBigNat _ -> advance (v : stack2)
         _ -> Left ("CilSimOracle: unbox.any needs a value, found "
           ++ show v ++ " (offset " ++ show (frPc fr) ++ ")")
     OLdFld f -> do
