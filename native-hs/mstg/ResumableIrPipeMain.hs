@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Unix-pipe CLI: @ghc-ir-pipe --phase=core|stg|ustg|cmm@.
+-- | Unix-pipe CLI: @ghc-ir-pipe --phase=core|stg|ustg|cmm|mstg@
+-- (bare @--from-mstg@ selects @mstg@; see Note [Resumable LLVM Pipe]).
 --
 -- Reads one IR from stdin (binary or S-expression), runs @--lint@,
 -- applies @--opt=p1,p2@ endomorphic passes, and writes the result to
@@ -14,6 +15,8 @@ import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 import DualWireCodec
+import MstgCodec (freezeBinary, freezeText, thawAny)
+import qualified MstgLint as ML
 import PhaseIrs
 import PhaseLinter
 import PhasePipeline
@@ -34,34 +37,41 @@ data Cfg = Cfg
   , cfgInFmt :: Fmt
   , cfgOutFmt :: Fmt
   , cfgLowerNext :: Bool
+  , cfgDumpMstg :: Bool
   } deriving (Show)
 
 parseArgs :: [String] -> Either String Cfg
 parseArgs args = do
-  let (mPhase, mOpts, mIn, mOut, lint, lower) = walk args
-  phase <- case mPhase of
-    Just v -> Right v
-    Nothing -> Left "missing --phase=..."
+  let (mPhase, mOpts, mIn, mOut, lint, lower, fromMstg, dump) = walk args
+  -- See Note [Resumable LLVM Pipe]: bare @--from-mstg@ selects the
+  -- mstg phase so @--dump-mstg | --from-mstg@ composes without
+  -- repeating @--phase=mstg@.
+  phase <- case (mPhase, fromMstg) of
+    (Just v, _) -> Right v
+    (Nothing, True) -> Right "mstg"
+    (Nothing, False) -> Left "missing --phase=..."
   inFmt <- parseFmt (fromMaybe "" mIn)
   outFmt <- parseFmt (fromMaybe "" mOut)
-  return (Cfg phase (commaSplit (fromMaybe "" mOpts)) lint inFmt outFmt lower)
+  return (Cfg phase (commaSplit (fromMaybe "" mOpts)) lint inFmt outFmt lower dump)
   where
     -- See Note [B3 Mstg Omni Perf]: argv is walked once, keeping the
     -- first value per flag kind (was four full-list scans plus two
     -- 'elem' scans: O(6N)).
-    walk :: [String] -> (Maybe String, Maybe String, Maybe String, Maybe String, Bool, Bool)
-    walk = go Nothing Nothing Nothing Nothing False False
-    go ph op inf outf li lo [] = (ph, op, inf, outf, li, lo)
-    go ph op inf outf li lo (a : rest) =
+    walk :: [String] -> (Maybe String, Maybe String, Maybe String, Maybe String, Bool, Bool, Bool, Bool)
+    walk = go Nothing Nothing Nothing Nothing False False False False
+    go ph op inf outf li lo fm dm [] = (ph, op, inf, outf, li, lo, fm, dm)
+    go ph op inf outf li lo fm dm (a : rest) =
       case pickPrefix "--phase=" a of
-        Just v -> go (firstTo ph v) op inf outf li lo rest
+        Just v -> go (firstTo ph v) op inf outf li lo fm dm rest
         Nothing -> case pickPrefix "--opt=" a of
-          Just v -> go ph (firstTo op v) inf outf li lo rest
+          Just v -> go ph (firstTo op v) inf outf li lo fm dm rest
           Nothing -> case pickPrefix "--in-fmt=" a of
-            Just v -> go ph op (firstTo inf v) outf li lo rest
+            Just v -> go ph op (firstTo inf v) outf li lo fm dm rest
             Nothing -> case pickPrefix "--out-fmt=" a of
-              Just v -> go ph op inf (firstTo outf v) li lo rest
-              Nothing -> go ph op inf outf (li || a == "--lint") (lo || a == "--lower-next") rest
+              Just v -> go ph op inf (firstTo outf v) li lo fm dm rest
+              Nothing -> go ph op inf outf (li || a == "--lint")
+                (lo || a == "--lower-next") (fm || a == "--from-mstg")
+                (dm || a == "--dump-mstg") rest
     firstTo :: Maybe String -> String -> Maybe String
     firstTo Nothing v = Just v
     firstTo cur _ = cur
@@ -191,6 +201,36 @@ runCfg cfg = do
           else return ()
         emitOut (cfgOutFmt cfg)
           (renderOut (cfgOutFmt cfg) "BCMM" (toTree m2))
+    -- See Note [Resumable LLVM Pipe]: the mstg phase is the
+    -- resumable hand-off into the LLVM stage. Input format is
+    -- auto-detected ('thawAny': BMSTG binary or text), --lint runs
+    -- 'ML.lintModule', --dump-mstg echoes normalized text to
+    -- stderr, and the module is re-emitted in --out-fmt. MSTG is
+    -- terminal here: --lower-next and --opt passes are refused
+    -- fail-closed (lowering to LLVM is mstg-llvm-driver's job).
+    "mstg" -> case thawAny raw of
+      Left e -> hPutStrLn stderr ("ghc-ir-pipe: " ++ e) >> exitFailure
+      Right m
+        | cfgLowerNext cfg -> hPutStrLn stderr
+            "ghc-ir-pipe: mstg has no --lower-next here; use mstg-llvm-driver --from-mstg"
+            >> exitFailure
+        | not (null (cfgOpts cfg)) -> hPutStrLn stderr
+            ("ghc-ir-pipe: unknown mstg opt " ++ unwords (cfgOpts cfg))
+            >> exitFailure
+        | otherwise -> do
+            if cfgDumpMstg cfg
+              then BS.hPutStr stderr (freezeText m)
+              else return ()
+            case ML.lintModule m of
+              Left errs | cfgLint cfg -> do
+                mapM_ (hPutStrLn stderr
+                  . (\le -> ML.lintScope le ++ ": " ++ ML.lintMessage le))
+                  errs
+                hPutStrLn stderr "ghc-ir-pipe: mstg lint failed"
+                exitFailure
+              _ -> emitOut (cfgOutFmt cfg) (case cfgOutFmt cfg of
+                Bin -> freezeBinary m
+                SExpr -> freezeText m)
     other -> hPutStrLn stderr ("ghc-ir-pipe: unknown phase " ++ other)
       >> exitFailure
   where
@@ -211,4 +251,17 @@ errors and zero new flags (INV-QUAL-006):
   kind (was four full-list scans plus two 'elem' scans).
 * 'commaSplit', 'bytesToString' and 'stringToBytes' were already
   single-pass and are untouched.
+-}
+
+{-
+Note [Resumable LLVM Pipe]
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+The @mstg@ phase (selected by @--phase=mstg@ or bare @--from-mstg@)
+makes this binary the middle stage of
+@producer --dump-mstg | ghc-ir-pipe --from-mstg --lint |
+mstg-llvm-driver --from-mstg - -o -@: auto-detected text/binary
+thaw, optional 'MstgLint.lintModule', normalized @--dump-mstg@ on
+stderr, and format conversion on stdout. Corrupt streams refuse
+with empty stdout; @--lower-next@/@--opt@ refuse fail-closed
+because MSTG lowering lives in the LLVM driver, not here.
 -}

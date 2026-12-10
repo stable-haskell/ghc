@@ -187,12 +187,13 @@ module MstgToLlvmBitcode
   , stripDeadMetadataBinds
   , rtsInterface
   , normalizeDocVersion
+  , readAstDocBytes
   , InfoLayout (..)
   , parseInfoLayout
   ) where
 
 import Jstg.Ast
-import Jstg.Json (JVal (..))
+import Jstg.Json (JVal (..), parseJson)
 import LlvmBitcodeAst
 import LlvmCastEliminator (eliminateCastSoup)
 import LlvmIrQualityAudit (auditModuleQualityWith, exemptNames)
@@ -18809,6 +18810,23 @@ normalizeDocVersion (JObj fields) =
     stripFacts value = value
 normalizeDocVersion _ =
   Left "MstgToLlvmBitcode: document must be a JSON object"
+
+-- | Decode one JSTG JSON document from raw bytes (the stdin pipe
+-- path: @--from-jstg -@ / @--from-mstg@ after the MSTG bridge).
+-- 'parseJson' with the same bounds as the file path, then
+-- 'normalizeDocVersion', then 'readAstDoc'; empty or garbage bytes
+-- are refused, never lowered. Bytes map to chars one-to-one (the
+-- JSTG JSON subset is ASCII with @\\u@ escapes, so no locale
+-- decoding can corrupt a string literal).
+readAstDocBytes :: BS.ByteString -> Either String AstDoc
+readAstDocBytes bs
+  | BS.null bs = Left "MstgToLlvmBitcode: empty JSTG stream refused"
+  | otherwise = do
+      value <- parseJson (map byteChar (BS.unpack bs))
+      normalized <- normalizeDocVersion value
+      readAstDoc normalized
+  where
+    byteChar w = toEnum (fromEnum w)
 
 -- | Drop unreferenced @Data.Typeable@ and levity-polymorphism
 -- representation metadata bindings (@$tc*@\/@$trModule*@

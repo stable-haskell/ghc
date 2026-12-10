@@ -101,6 +101,8 @@ module MstgToLlvm
   , lowerMutVarRead
   , lowerMutVarWrite
   , auditCStringPapIORef
+  , validatePipeMembers
+  , checkPipeStreamBytes
   ) where
 
 import LlvmBitcodeAst
@@ -1386,3 +1388,40 @@ auditCStringPapIORef m =
       ValConst (ConstInt ty _) -> validAbiType ty
       ValConst (ConstBitCast ty _) -> validAbiType ty
       _ -> True
+
+-- | Pipe-member policy for the resumable @ghc | ghc@ LLVM stage
+-- (@--dump-mstg | --from-mstg@): a multi-module link unit names each
+-- member once, names an entry member that is present, and reads
+-- stdin (@\"-\"@) for at most one member -- stdin is a single stream
+-- and a second \"-\" would silently re-read EOF as an empty module.
+-- Fail-closed refusals carry the offending name or count.
+validatePipeMembers :: String -> [(String, String)] -> Either String ()
+validatePipeMembers entry members
+  | entry `notElem` map fst members =
+      Left ("MstgToLlvm: entry module " ++ entry ++ " is not a pipe member")
+  | dup /= [] =
+      Left ("MstgToLlvm: duplicate pipe member: " ++ unwords dup)
+  | stdinCount > 1 =
+      Left ("MstgToLlvm: " ++ show stdinCount
+        ++ " pipe members read stdin; at most one may")
+  | otherwise = Right ()
+  where
+    names = map fst members
+    dup = [n | n <- names, length (filter (== n) names) > 1]
+    stdinCount = length [() | (_, "-") <- members]
+
+-- | Stream refusal gate applied before any MSTG thaw on the pipe
+-- path: an empty stream is never a module (an upstream stage that
+-- died must fail closed here, not lower an empty link unit), and a
+-- stream carrying the binary @BMSTG@ magic must carry the whole
+-- 7-byte header. Text streams are left to the thaw for full
+-- structural refusal.
+checkPipeStreamBytes :: BS.ByteString -> Either String ()
+checkPipeStreamBytes bs
+  | BS.null bs = Left "MstgToLlvm: empty MSTG stream refused"
+  | BS.pack (BS.unpack (BS.take 3 bs)) == BS.pack (mapEnum "BMS")
+    && BS.length bs < 7 =
+      Left "MstgToLlvm: truncated BMSTG header refused"
+  | otherwise = Right ()
+  where
+    mapEnum = map (toEnum . fromEnum)

@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Standalone Phase B driver: compile a post-unarise JSTG JSON document
@@ -8,6 +9,24 @@
 -- lowered with 'MstgToLlvmBitcode.lowerDocWith', serialized with the pure-Haskell
 -- 'LlvmBitcodeWriter', and (optionally) assembled and linked with the
 -- system @clang@ driver (which reads @.bc@ directly).
+--
+-- Usage (resumable pipe, @ghc | ghc@):
+--
+-- > <producer> --dump-mstg | mstg-llvm-driver --from-mstg - -o OUT.bc
+-- > cat Lib.bmstg | mstg-llvm-driver --from-mstg-mod Lib=-
+-- >   --from-mstg-mod Main=Main.mstg --entry-module Main
+-- >   --out-dir OUTDIR [--link-exe EXE]
+--
+-- @--from-mstg@ reads one MSTG document (text or @.bmstg@ binary,
+-- auto-detected) from stdin (or @--from-mstg=PATH@), bridges it with
+-- @MstgBridge.toJstgDoc@ and lowers it; @-o -@ (or no @-o@ in pipe
+-- mode) writes raw @.bc@ to stdout, so stages compose over Unix
+-- pipes. @--dump-mstg@ echoes the normalized MSTG text to stderr,
+-- keeping stdout bitcode-clean. At most one multi-module member may
+-- read stdin (See Note [Resumable LLVM Pipe]). The MSTG bridge is
+-- compiled only under @WITH_MSTG_PIPE@ (the Phase-B Makefile target
+-- builds without @native-hs\/mstg@ on the include path); without it
+-- @--from-mstg@ is refused fail-closed.
 --
 -- Usage (single module):
 --
@@ -49,6 +68,10 @@ import Jstg.Json (parseJson)
 import LlvmBitcodeAst (LlvmModule)
 import LlvmBitcodeWriter (encodeModule)
 import MstgLlvmMultiLink (LinkMember (..), enableThinLTO, sealLinkUnit, unionAgreeing)
+import MstgToLlvm (validatePipeMembers)
+#if defined(WITH_MSTG_PIPE)
+import MstgToLlvm (checkPipeStreamBytes)
+#endif
 import MstgToLlvmBitcode
   ( InfoLayout (..)
   , docInterfaceProtosFor
@@ -56,10 +79,16 @@ import MstgToLlvmBitcode
   , lowerDocWithLayoutTarget
   , normalizeDocVersion
   , parseInfoLayout
+  , readAstDocBytes
   , resolveTargetLayout
   , stripDeadMetadataBinds
   , targetDataLayout
   )
+#if defined(WITH_MSTG_PIPE)
+import MstgBridge (toJstgDoc)
+import MstgCodec (freezeText, thawAny)
+#endif
+import Control.Exception (evaluate)
 import qualified Data.Map.Strict as Map
 
 import qualified Data.ByteString as BS
@@ -92,6 +121,9 @@ data Opts = Opts
   , optOutDir :: Maybe FilePath
   , optObjDir :: Maybe FilePath
   , optTarget :: Maybe String
+  , optFromMstg :: Maybe String
+  , optMstgMods :: [(String, FilePath)]
+  , optDumpMstg :: Bool
   }
 
 defaultOpts :: Opts
@@ -110,6 +142,9 @@ defaultOpts = Opts
   , optOutDir = Nothing
   , optObjDir = Nothing
   , optTarget = Nothing
+  , optFromMstg = Nothing
+  , optMstgMods = []
+  , optDumpMstg = False
   }
 
 parseOpts :: [String] -> Either String Opts
@@ -119,7 +154,10 @@ parseOpts = go defaultOpts
     -- and are reversed once at the end, so parsing stays linear in
     -- the member count instead of paying a quadratic @++@ snoc per
     -- flag. The completed list keeps command-line order.
-    go opts [] = Right opts { optMods = reverse (optMods opts) }
+    go opts [] = Right opts
+      { optMods = reverse (optMods opts)
+      , optMstgMods = reverse (optMstgMods opts)
+      }
     go opts ("--from-jstg" : input : rest)
       | Just _ <- optInput opts = Left "--from-jstg given twice"
       | otherwise = go opts { optInput = Just input } rest
@@ -129,6 +167,31 @@ parseOpts = go defaultOpts
           | not (null name) && not (null path) ->
               go opts { optMods = (name, path) : optMods opts } rest
         _ -> Left "--from-jstg-mod needs NAME=PATH"
+    go opts ("--from-mstg" : "-" : rest)
+      | Just _ <- optFromMstg opts = Left "--from-mstg given twice"
+      | otherwise = go opts { optFromMstg = Just "-" } rest
+    go opts ("--from-mstg" : path : rest)
+      | Just _ <- optFromMstg opts = Left "--from-mstg given twice"
+      | not (null path) && not ("-" `isPrefixOf` path) =
+          go opts { optFromMstg = Just path } rest
+    go opts ("--from-mstg" : rest)
+      | Just _ <- optFromMstg opts = Left "--from-mstg given twice"
+      | otherwise = go opts { optFromMstg = Just "-" } rest
+    go opts (flag : rest)
+      | Just path <- stripPrefix "--from-mstg=" flag =
+          if null path
+            then Left "--from-mstg needs a path or -"
+            else case optFromMstg opts of
+              Just _ -> Left "--from-mstg given twice"
+              Nothing -> go opts { optFromMstg = Just path } rest
+    go opts ("--from-mstg-mod" : spec : rest) =
+      case break (== '=') spec of
+        (name, '=' : path)
+          | not (null name) && not (null path) ->
+              go opts { optMstgMods = (name, path) : optMstgMods opts } rest
+        _ -> Left "--from-mstg-mod needs NAME=PATH"
+    go opts ("--dump-mstg" : rest) =
+      go opts { optDumpMstg = True } rest
     go opts ("--entry-module" : name : rest)
       | null name = Left "--entry-module needs a non-empty MODULE"
       | otherwise = go opts { optEntry = name } rest
@@ -179,7 +242,7 @@ parseOpts = go defaultOpts
             | not (null toks) -> go opts { optProducer = toks } more
           _ -> Left "--hs-producer needs TOK... -- terminator"
     go _ (flag : _)
-      | flag `elem` ["--from-jstg", "--from-jstg-mod", "-o", "--main"
+      | flag `elem` ["--from-jstg", "--from-jstg-mod", "--from-mstg-mod", "-o", "--main"
                     , "--compile-obj", "--link-exe", "--clang-bin"
                     , "--info-layout", "--entry-module", "--out-dir"
                     , "--obj-dir", "--target"] =
@@ -195,6 +258,8 @@ usage msg = do
       ++ " [--info-layout fat-slot|got] [--target TRIPLE]"
       ++ " [--compile-obj OUT.o] [--link-exe EXE] [--clang-bin CLANG]"
       ++ " [--hs-producer TOK... --]\n"
+      ++ "   or pipe: " ++ prog ++ " --from-mstg [-] -o OUT.bc|- [--dump-mstg]"
+      ++ " [--from-jstg - -o -]\n"
       ++ "   or: " ++ prog ++ " --from-jstg-mod NAME=PATH [--from-jstg-mod ...]"
       ++ " --entry-module MOD --out-dir DIR [--thinlto]"
       ++ " [--info-layout got] [--target TRIPLE] [--obj-dir DIR] [--link-exe EXE]"
@@ -225,6 +290,53 @@ readDocFile path = do
   case readAstDoc normalized of
     Left err -> fail ("JSTG read error in " ++ path ++ ": " ++ err)
     Right doc -> pure doc
+
+-- | Read the whole stdin stream once (pipe stages must not see a
+-- lazy half-read stream when the thaw refuses corrupt input).
+readStdinBytes :: IO BS.ByteString
+readStdinBytes = do
+  bs <- BS.getContents
+  _ <- evaluate (BS.length bs)
+  pure bs
+
+-- | Read one MSTG member: @\"-\"@ is stdin, any other path is a file
+-- (text @.mstg@ or binary @.bmstg@, auto-detected by 'thawAny').
+-- The stream gate refuses empty input before the thaw, the thaw
+-- refuses corrupt/truncated/trailing bytes, and 'toJstgDoc' refuses
+-- shapes the LLVM lowering cannot represent -- all fail-closed.
+-- With @--dump-mstg@ the normalized MSTG text goes to stderr so a
+-- @.bc@ on stdout stays byte-clean. See Note [Resumable LLVM Pipe].
+readMstgDoc :: Opts -> String -> IO AstDoc
+#if defined(WITH_MSTG_PIPE)
+readMstgDoc opts path = do
+  bs <- if path == "-" then readStdinBytes else BS.readFile path
+  case checkPipeStreamBytes bs of
+    Left err -> fail (err ++ " in " ++ path)
+    Right () -> pure ()
+  mm <- case thawAny bs of
+    Left err -> fail ("MSTG thaw error in " ++ path ++ ": " ++ err)
+    Right mm -> pure mm
+  if optDumpMstg opts
+    then BS.hPutStr stderr (freezeText mm)
+    else pure ()
+  case toJstgDoc mm of
+    Left err -> fail ("MSTG bridge error in " ++ path ++ ": " ++ err)
+    Right doc -> pure doc
+#else
+readMstgDoc _ path =
+  fail ("mstg-llvm-driver: --from-mstg needs a WITH_MSTG_PIPE build"
+    ++ " (-DWITH_MSTG_PIPE -inative-hs/mstg); refused member " ++ path)
+#endif
+
+-- | Read one JSTG member: @\"-\"@ streams JSON from stdin through
+-- 'readAstDocBytes'; other paths keep the file decoder.
+readJstgDoc :: String -> IO AstDoc
+readJstgDoc "-" = do
+  bs <- readStdinBytes
+  case readAstDocBytes bs of
+    Left err -> fail ("JSTG stream error on stdin: " ++ err)
+    Right doc -> pure doc
+readJstgDoc path = readDocFile path
 
 -- | Run the @.hs@ producer template, substituting @{hs}@ and @{json}@.
 runProducer :: [String] -> FilePath -> FilePath -> IO ()
@@ -380,22 +492,30 @@ compileMulti opts = do
   outDir <- case optOutDir opts of
     Nothing -> usage "--from-jstg-mod needs --out-dir DIR"
     Just dir -> pure dir
-  rawDocs <- mapM (readDocFile . snd) (optMods opts)
+  case validatePipeMembers (optEntry opts)
+         (optMods opts ++ optMstgMods opts) of
+    Left err -> fail ("pipe member refusal: " ++ err)
+    Right () -> pure ()
+  namedDocs <- mapM readNamed
+    ([(n, Left p) | (n, p) <- optMods opts]
+      ++ [(n, Right p) | (n, p) <- optMstgMods opts])
+  let rawDocs = map snd namedDocs
+      memberNames = map fst namedDocs
   -- Library members have no @main@ root, so their auto-generated
   -- 'Typeable' metadata would otherwise chase refused external
   -- identifiers; drop the unreferenced metadata unit-wide while
   -- keeping genuinely unused exports.
   target <- resolveTarget opts
   let docs = stripDeadMetadataBinds rawDocs
-  ifaces <- mapM (collectIface target) (zip (map fst (optMods opts)) docs)
-  sigmaps <- mapM (collectSigMap target) (zip (map fst (optMods opts)) docs)
+  ifaces <- mapM (collectIface target) (zip memberNames docs)
+  sigmaps <- mapM (collectSigMap target) (zip memberNames docs)
   unionAll <- case unionAgreeing "interface prototype" ifaces of
     Left err -> fail ("interface conflict: " ++ err)
     Right union -> pure union
   unionSig <- case unionAgreeing "signature" sigmaps of
     Left err -> fail ("signature conflict: " ++ err)
     Right union -> pure union
-  lowered <- mapM (lowerOne target unionAll unionSig) (zip (map fst (optMods opts)) docs)
+  lowered <- mapM (lowerOne target unionAll unionSig) (zip memberNames docs)
   sealed <- case sealLinkUnit (optEntry opts) lowered of
     Left err -> fail ("link-unit sealing failed: " ++ err)
     Right sealed -> pure sealed
@@ -403,6 +523,8 @@ compileMulti opts = do
   createDirectoryIfMissing True outDir
   mapM (writeMember outDir) withLTO
   where
+    readNamed (name, Left path) = (name,) <$> readJstgDoc path
+    readNamed (name, Right path) = (name,) <$> readMstgDoc opts path
     collectIface target (name, doc) = case docInterfaceProtosFor target doc of
       Left err -> fail ("interface collection failed for " ++ name
         ++ ": " ++ err)
@@ -456,34 +578,53 @@ main :: IO ()
 main = do
   args <- getArgs
   opts <- either usage pure (parseOpts args)
-  if null (optMods opts)
+  if null (optMods opts) && null (optMstgMods opts)
     then runSingle opts
     else runMulti opts
 
 runSingle :: Opts -> IO ()
 runSingle opts = do
-  outPath <- case optOutput opts of
-    Nothing -> usage "-o OUT.bc is required"
-    Just path -> pure path
-  inputPath <- resolveInput opts
-  doc <- readDocFile inputPath
+  case (optFromMstg opts, optInput opts) of
+    (Just _, Just _) ->
+      usage "pick one input: --from-mstg or --from-jstg"
+    _ -> pure ()
+  (doc, pipeIn) <- case optFromMstg opts of
+    Just path -> (, True) <$> readMstgDoc opts path
+    Nothing -> case optInput opts of
+      Just "-" -> (, True) <$> readJstgDoc "-"
+      _ -> do
+        inputPath <- resolveInput opts
+        (, False) <$> readDocFile inputPath
   target <- resolveTarget opts
   modul <- case lowerDocWithLayoutTarget
                   (optInfoLayout opts) (optMain opts) target Map.empty Map.empty doc of
     Left err -> fail ("lowering failed: " ++ err)
     Right modul -> pure modul
-  createDirectoryIfMissing True (takeDirectory outPath)
-  atomicWriteFile outPath (encodeModule modul)
-  hPutStrLn stderr
-    ("mstg-llvm-driver: wrote " ++ outPath
-      ++ " [info-layout=" ++ show (optInfoLayout opts) ++ "]")
-  case (optCompileObj opts, optLinkExe opts) of
-    (Just obj, Just exe) -> do
-      compileObj opts outPath obj
-      linkExe opts [obj] exe
-    (Just obj, Nothing) -> compileObj opts outPath obj
-    (Nothing, Just exe) -> linkExe opts [outPath] exe
-    (Nothing, Nothing) -> pure ()
+  let bytes = encodeModule modul
+  case optOutput opts of
+    Just "-" -> writeStdoutBc opts bytes
+    Just outPath -> do
+      createDirectoryIfMissing True (takeDirectory outPath)
+      atomicWriteFile outPath bytes
+      hPutStrLn stderr
+        ("mstg-llvm-driver: wrote " ++ outPath
+          ++ " [info-layout=" ++ show (optInfoLayout opts) ++ "]")
+      case (optCompileObj opts, optLinkExe opts) of
+        (Just obj, Just exe) -> do
+          compileObj opts outPath obj
+          linkExe opts [obj] exe
+        (Just obj, Nothing) -> compileObj opts outPath obj
+        (Nothing, Just exe) -> linkExe opts [outPath] exe
+        (Nothing, Nothing) -> pure ()
+    Nothing
+      | pipeIn -> writeStdoutBc opts bytes
+      | otherwise -> usage "-o OUT.bc is required"
+  where
+    -- Stdout bitcode cannot also feed --compile-obj/--link-exe in
+    -- the same invocation: name a file with -o FILE for those.
+    writeStdoutBc o bs = case (optCompileObj o, optLinkExe o) of
+      (Nothing, Nothing) -> BS.putStr bs
+      _ -> usage "-o - (stdout bitcode) cannot combine with --compile-obj/--link-exe; use -o FILE"
 
 runMulti :: Opts -> IO ()
 runMulti opts = do
@@ -491,16 +632,36 @@ runMulti opts = do
     Just _ ->
       usage "multi-module mode uses --obj-dir DIR, not --compile-obj"
     Nothing -> pure ()
-  case dupModNames (map fst (optMods opts)) of
+  case dupModNames (map fst (optMods opts ++ optMstgMods opts)) of
     [] -> pure ()
     (name : _) ->
-      usage ("duplicate --from-jstg-mod module: " ++ name)
+      usage ("duplicate --from-jstg-mod/--from-mstg-mod module: " ++ name)
+  case optFromMstg opts of
+    Just _ ->
+      usage "pick one mode: --from-mstg or --from-mstg-mod"
+    Nothing -> pure ()
   case optInput opts of
     Just _ ->
-      usage "pick one mode: --from-jstg or --from-jstg-mod"
+      usage "pick one mode: --from-jstg or --from-jstg-mod/--from-mstg-mod"
     Nothing -> pure ()
   bcPaths <- compileMulti opts
   linkInputs <- compileMultiObjs opts bcPaths
   case optLinkExe opts of
     Just exe -> linkExe opts linkInputs exe
     Nothing -> pure ()
+
+-- Note [Resumable LLVM Pipe]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pipe stage composes as @producer --dump-mstg | ghc-ir-pipe
+-- --phase=mstg | mstg-llvm-driver --from-mstg - -o - > OUT.bc@:
+-- every stage reads one whole stream, refuses empty/corrupt input
+-- before emitting anything, and writes its result to stdout so the
+-- next stage needs no file spelling. Multi-module links keep the
+-- sealed-unit lowering of 'compileMulti'; @--from-mstg-mod NAME=-
+-- reads exactly one member from stdin ('validatePipeMembers' in
+-- 'MstgToLlvm' refuses a second stdin member, a duplicate name, or
+-- a missing entry before any byte is consumed). The MSTG bridge
+-- imports live behind @WITH_MSTG_PIPE@ because the Phase-B Makefile
+-- target compiles this driver without @native-hs\/mstg@; a plain
+-- build refuses @--from-mstg@ fail-closed instead of failing to
+-- load a missing module.
