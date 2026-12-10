@@ -173,6 +173,11 @@ module MstgToLlvm
   , lowerTailccSeq
   , auditTailccFrames
   , auditFloatHeapClosureCc
+  , DirectWorkerSpec (..)
+  , directWorkerTyOk
+  , validateDirectWorker
+  , lowerDirectWorkerSeq
+  , auditDirectWorkers
   ) where
 
 import LlvmBitcodeAst
@@ -2585,7 +2590,9 @@ auditFloatHeapClosureCc :: LlvmModule -> Maybe String
 auditFloatHeapClosureCc m =
   case auditTailccFrames m of
     Just e -> Just e
-    Nothing -> firstJustMay [ auditFunc f | f <- modFuncs m ]
+    Nothing -> case auditDirectWorkers m of
+      Just e -> Just e
+      Nothing -> firstJustMay [ auditFunc f | f <- modFuncs m ]
   where
     firstJustMay [] = Nothing
     firstJustMay (Just e : _) = Just e
@@ -2724,3 +2731,156 @@ auditTailccFrames m =
     isStackmapName name =
       "llvm.experimental.stackmap" `isPrefixOf` name
         || "llvm.experimental.gc.statepoint" `isPrefixOf` name
+
+-- Note [W278 Direct Fastcc Workers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A recursive arithmetic loop (the unboxed @Int#@\/@Word64#@\/float
+-- workers GHC's worker\/wrapper split leaves behind) needs no heap
+-- closure per iteration: the callee is a static code label, every
+-- argument already travels unboxed in a register, and the tail jump
+-- can reuse the caller frame. 'DirectWorkerSpec' pins that shape --
+-- a non-empty static label, only unboxed scalar (@i1@..@i64@,
+-- @float@, @double@) parameters, and a scalar-or-@void@ result;
+-- any pointer\/struct\/function lane (a boxed value, the @%cap@
+-- root, or a packed @%overflow@ struct) refuses, because such a
+-- worker is not a closure-free arithmetic loop.
+-- 'lowerDirectWorkerSeq' emits the guaranteed jump through
+-- 'lowerFastccSeq': a @musttail@ @fastcc@ call to the static global
+-- immediately followed by its carrying @ret@, so LLVM 21's verifier
+-- frame-reuses it (O(1) native stack) with zero @mstg.alloc@ traffic
+-- for the call itself. An indirect closure\/PAP callee, a label
+-- drift, or an arity drift refuses instead of emitting a call the
+-- verifier would reject. 'auditDirectWorkers' -- wired into
+-- 'auditFloatHeapClosureCc', which @lowerDocWithLayoutTarget@ runs
+-- over every canonicalized module -- refuses a @musttail@ @fastcc@
+-- site naming a non-global callee, carrying a boxed prototype lane,
+-- sitting outside a @fastcc@ frame, or sharing a function body with
+-- a @mstg.alloc@ closure allocation: the corrupt shapes that encode
+-- cleanly yet would either fail @opt -passes=verify@ or silently
+-- reintroduce per-iteration closure allocation. Mixed-convention
+-- pairs (a @fastcc@ worker tail-calling a @tailcc@ callee or the
+-- reverse) never reach @musttail@ here: 'lowerFastccSeq' refuses
+-- them and callers fall back to a plain @tail@ hint. The first real
+-- emitter is @mstg.wordPowLoop@ in
+-- 'MstgToLlvmBitcode' (a @fastcc@ runtime helper whose recursive
+-- arithmetic loop now tail-jumps through 'lowerDirectWorkerSeq');
+-- user functions keep @tailcc@ (See Note [W273 Tailcc Mutual
+-- Recursion and Frame Invariants]) and their uniform direct jumps
+-- carry @musttail@ @tailcc@ with the same no-closure shape, pinned
+-- by @isDirectWorkerSig@ there.
+
+-- | One unboxed direct static worker shape: the static code label
+-- plus its pinned @(return, parameters)@ lanes.
+data DirectWorkerSpec = DirectWorkerSpec
+  { dwCode   :: !String
+  , dwRet    :: !LlvmType
+  , dwParams :: ![LlvmType]
+  } deriving (Eq, Show)
+
+-- | Whether a lane travels unboxed in a register for a direct
+-- worker: a machine integer, @float@, or @double@ -- never a
+-- pointer, aggregate, or function type.
+directWorkerTyOk :: LlvmType -> Bool
+directWorkerTyOk ty = case ty of
+  TyInt w -> w >= 1 && w <= 64
+  TyFloat -> True
+  TyDouble -> True
+  _ -> False
+
+-- | Validate a direct-worker spec: a non-empty static label, only
+-- unboxed scalar parameters, and a scalar-or-@void@ result.
+validateDirectWorker :: DirectWorkerSpec -> Either String ()
+validateDirectWorker spec
+  | null (dwCode spec) =
+      Left "MstgToLlvm: direct worker with an empty static code label"
+  | otherwise = case filter (not . directWorkerTyOk) (dwParams spec) of
+      (bad : _) ->
+        Left ("MstgToLlvm: direct worker boxed/non-scalar parameter lane: "
+          ++ show bad)
+      [] | dwRet spec == TyVoid -> Right ()
+         | directWorkerTyOk (dwRet spec) -> Right ()
+         | otherwise ->
+             Left ("MstgToLlvm: direct worker boxed/non-scalar result lane: "
+               ++ show (dwRet spec))
+
+-- | Lower a guaranteed direct-worker tail jump (See Note [W278
+-- Direct Fastcc Workers]): the @musttail@ @fastcc@ call to the
+-- static global named by the spec, immediately followed by the
+-- carrying @ret@. Fails closed on an invalid spec, a non-global
+-- (closure\/PAP\/indirect) callee, a label drift against the spec,
+-- or any 'lowerFastccSeq' refusal (non-tail position, caller-stack
+-- spill, convention or prototype disagreement, variadic type) --
+-- no closure is allocated for the call itself on the good path.
+lowerDirectWorkerSeq
+  :: TailSite -> DirectWorkerSpec -> LlvmValue -> [LlvmValue] -> Int
+  -> Either String [LlvmInst]
+lowerDirectWorkerSeq site spec callee args resultTmp =
+  case validateDirectWorker spec of
+    Left e -> Left e
+    Right () -> case callee of
+      ValGlobal name
+        | name /= dwCode spec ->
+            Left ("MstgToLlvm: direct worker label drift: spec "
+              ++ dwCode spec ++ " /= callee " ++ name)
+        | otherwise ->
+            lowerFastccSeq site
+              (TyFun (dwRet spec) (dwParams spec) False)
+              callee args resultTmp
+      _ ->
+        Left ("MstgToLlvm: direct worker musttail needs a static global "
+          ++ "callee, got indirect/closure callee: " ++ show callee)
+
+-- | Fail-closed direct-worker audit (See Note [W278 Direct Fastcc
+-- Workers]): every @musttail@ @fastcc@ site targets a static global
+-- with an all-unboxed prototype from inside a @fastcc@ frame whose
+-- body allocates no closure (@mstg.alloc@). 'Nothing' when clean.
+auditDirectWorkers :: LlvmModule -> Maybe String
+auditDirectWorkers m =
+  firstJustMay [auditFunc f | f <- modFuncs m]
+  where
+    firstJustMay [] = Nothing
+    firstJustMay (Just e : _) = Just e
+    firstJustMay (Nothing : rest) = firstJustMay rest
+    auditFunc f = case funBody f of
+      Nothing -> Nothing
+      Just blocks -> case firstJustMay
+            [auditInst f inst | blk <- blocks, inst <- blockInsts blk] of
+        Just e -> Just e
+        Nothing -> auditAlloc f blocks
+    auditAlloc f blocks
+      | any isAllocCall [inst | blk <- blocks, inst <- blockInsts blk]
+          && any isMustTailFastcc [inst | blk <- blocks, inst <- blockInsts blk] =
+          Just ("MstgToLlvm: direct worker in " ++ funName f
+            ++ " allocates a closure (mstg.alloc) beside a musttail fastcc call")
+      | otherwise = Nothing
+    isAllocCall (ICall _ _ _ (ValGlobal "mstg.alloc") _ _) = True
+    isAllocCall _ = False
+    isMustTailFastcc (ICall TailMustTail CCFast _ _ _ _) = True
+    isMustTailFastcc _ = False
+    auditInst f inst = case inst of
+      ICall TailMustTail CCFast ft callee _ _
+        | funCallConv f /= CCFast ->
+            Just ("MstgToLlvm: direct worker musttail fastcc call in "
+              ++ funName f ++ " outside a fastcc frame: "
+              ++ show (funCallConv f))
+        | otherwise -> case callee of
+            ValGlobal {} -> auditProto f ft callee
+            _ -> Just ("MstgToLlvm: direct worker musttail call to a "
+              ++ "non-static (closure/indirect) callee in " ++ funName f
+              ++ ": " ++ show callee)
+      _ -> Nothing
+    auditProto f ft callee = case ft of
+      TyFun ret params vararg
+        | vararg ->
+            Just "MstgToLlvm: direct worker musttail call to a variadic function type"
+        | (bad : _) <- filter (not . directWorkerTyOk) params ->
+            Just ("MstgToLlvm: direct worker musttail prototype has a "
+              ++ "boxed/non-scalar parameter lane in " ++ funName f
+              ++ ": " ++ show bad)
+        | ret /= TyVoid && not (directWorkerTyOk ret) ->
+            Just ("MstgToLlvm: direct worker musttail prototype has a "
+              ++ "boxed/non-scalar result lane in " ++ funName f
+              ++ ": " ++ show ret)
+        | otherwise -> Nothing
+      _ -> Just ("MstgToLlvm: direct worker musttail call with a "
+        ++ "non-function type in " ++ funName f ++ ": " ++ show callee)

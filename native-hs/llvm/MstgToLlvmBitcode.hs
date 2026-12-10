@@ -188,6 +188,7 @@ module MstgToLlvmBitcode
   , docSigMap
   , docSigMapFor
   , coalesceAllocSlabsFunc
+  , isDirectWorkerSig
   , resolveTargetLayout
   , targetDataLayout
   , targetFastccGprLimit
@@ -207,8 +208,12 @@ import LlvmIrQualityAudit (auditModuleQualityWith, exemptNames)
 import MstgToLlvm
   ( FfiSafety (..)
   , ForeignCall (..)
+  , DirectWorkerSpec (..)
+  , TailSite (..)
   , auditFloatHeapClosureCc
   , byteArrayPrimopByName
+  , directWorkerTyOk
+  , lowerDirectWorkerSeq
   , foreignPtrCall
   , handlerFrameType
   , lowerArrayLoad
@@ -427,6 +432,21 @@ sigCallParams sig
 -- @ptr %overflow@ slot (when packed). Call-site user actuals
 -- (captures plus explicit arguments) line up against
 -- @sigUserRegs sig ++ sigOverflow sig@.
+-- | Whether a signature is an unboxed direct worker (See Note [W278
+-- Direct Fastcc Workers] in 'MstgToLlvm'): register-only (no packed
+-- @%overflow@, no leading @%cap@ pointer) with every parameter lane
+-- and the result unboxed scalar. User functions keep their @tailcc@
+-- emission (See Note [W273 Tailcc Mutual Recursion and Frame
+-- Invariants] in 'MstgToLlvm'); the predicate pins which of them
+-- are closure-free arithmetic workers whose uniform tail jumps may
+-- carry @musttail@, and the @fastcc@ runtime helpers below emit
+-- those jumps through 'lowerDirectWorkerSeq' directly.
+isDirectWorkerSig :: Sig -> Bool
+isDirectWorkerSig sig =
+  null (sigOverflow sig)
+    && all directWorkerTyOk (sigParams sig)
+    && (sigRet sig == TyVoid || directWorkerTyOk (sigRet sig))
+
 sigUserRegs :: Sig -> [LlvmType]
 sigUserRegs sig
   | null (sigOverflow sig) = sigCallParams sig
@@ -7300,7 +7320,8 @@ tailCallActuals calleeSig freevals args = do
 -- [W273 Tailcc Mutual Recursion and Frame Invariants] in
 -- 'MstgToLlvm'), and @canonicalizeModule@ rewrites the call to the
 -- callee definition's convention regardless; see Note [Tail-Call
--- Fastcc Continuation Jumps].
+-- Fastcc Continuation Jumps]. Direct-worker shapes are pinned by
+-- 'isDirectWorkerSig' (See Note [W278 Direct Fastcc Workers]).
 finishDirectTail :: TailKind -> Sig -> String -> [LlvmValue] -> M ()
 finishDirectTail tk calleeSig name argVals = do
   let funTy =
@@ -7372,6 +7393,11 @@ lowerDirectTail ctx _self sig callee args = do
         -- [Tail-Call Fastcc Continuation Jumps]).
         && null (sigOverflow calleeSig) -> do
           (capVs, keptU, _) <- tailCallActuals calleeSig freevals args
+          -- An unboxed direct-worker pair (See Note [W278 Direct
+          -- Fastcc Workers] in 'MstgToLlvm', 'isDirectWorkerSig')
+          -- takes the same static-global @musttail@ jump with no
+          -- closure allocation; user callees stay @tailcc@ here and
+          -- the @fastcc@ helpers emit through 'lowerDirectWorkerSeq'.
           finishDirectTail (tailKindFor calleeSig TailMustTail) calleeSig name
             (capVs ++ keptU)
     Just (name, calleeSig, freevals)
@@ -12875,22 +12901,32 @@ emitWordPowLoop =
     let r = ValArg 0
         b = ValArg 1
         e = ValArg 2
-        loopSig = TyFun i64 [i64, i64, i64] False
     done <- emitV (ICmp ICmpEq i64 e (intConst i64 0))
-    out <- branchVal i64 done
-      (pure (r, i64))
-      (do bit <- emitV (IBinop BAnd [] i64 e (intConst i64 1))
-          isOdd <- emitV (ICmp ICmpNe i64 bit (intConst i64 0))
-          b2 <- emitV (IBinop BMul [] i64 b b)
-          r2 <- branchVal i64 isOdd
-            (do m <- emitV (IBinop BMul [] i64 r b)
-                pure (m, i64))
-            (pure (r, i64))
-          e2 <- emitV (IBinop BLShr [] i64 e (intConst i64 1))
-          v <- emitV (ICall TailNone CCFast loopSig (ValGlobal "mstg.wordPowLoop") [r2, b2, e2] [])
-          pure (v, i64))
-    _ <- emit (IRet (Just (i64, out)))
+    baseB <- fresh "wpow.base"
+    recB <- fresh "wpow.rec"
+    _ <- emit (ICondBr done baseB recB)
+    beginBlock baseB
+    _ <- emit (IRet (Just (i64, r)))
     pure ()
+    beginBlock recB
+    bit <- emitV (IBinop BAnd [] i64 e (intConst i64 1))
+    isOdd <- emitV (ICmp ICmpNe i64 bit (intConst i64 0))
+    b2 <- emitV (IBinop BMul [] i64 b b)
+    r2 <- branchVal i64 isOdd
+      (do m <- emitV (IBinop BMul [] i64 r b)
+          pure (m, i64))
+      (pure (r, i64))
+    e2 <- emitV (IBinop BLShr [] i64 e (intConst i64 1))
+    -- See Note [W278 Direct Fastcc Workers] in 'MstgToLlvm': the
+    -- recursive arithmetic loop is an unboxed direct static worker,
+    -- so its tail jump is a @musttail@ @fastcc@ call to its own
+    -- static label with no closure allocation.
+    baseTmp <- M $ \st -> Right (stNext st, st)
+    let site = TailSite True False CCFast CCFast True False i64
+        spec = DirectWorkerSpec "mstg.wordPowLoop" i64 [i64, i64, i64]
+    case lowerDirectWorkerSeq site spec (ValGlobal "mstg.wordPowLoop") [r2, b2, e2] baseTmp of
+      Left err -> lowerFail err
+      Right insts -> mapM_ emit insts
 
 -- | Emit the word power core once per document (see 'ensureHelper'):
 -- the key is a function the group always defines.
