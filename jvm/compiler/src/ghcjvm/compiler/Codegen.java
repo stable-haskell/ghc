@@ -6469,9 +6469,6 @@ final class Codegen {
    * Haskell state ever sits only in JVM arguments).
    */
   private void emitRunDirectOverrides(ClassBuilder clb) {
-    // One grouping sweep (See Note [Codegen Compile-Time Shape Caches]):
-    // block order is preserved within each shape bucket, and the shape
-    // table still drives emission order, so output is unchanged.
     Map<Long, List<BlockSpec>> byShape = new LinkedHashMap<>();
     for (BlockSpec b : blocks) {
       if (b.directCapable) {
@@ -6482,50 +6479,105 @@ final class Codegen {
       int nw = shape[0];
       int nr = shape[1];
       List<BlockSpec> matching = byShape.get(shapeKey(nw, nr));
-      if (matching == null || matching.isEmpty()) {
-        continue;
+      if (matching != null && !matching.isEmpty()) {
+        emitRunDirectDispatch(clb, runDirectName(nw, nr), runDirectMt(nw, nr),
+            directMt(nw, nr), matching, false, nw, nr);
       }
-      String name = runDirectName(nw, nr);
-      MethodTypeDesc mt = runDirectMt(nw, nr);
-      // Hoisted out of the per-arm loop below (was rebuilt per arm).
-      MethodTypeDesc armMt = directMt(nw, nr);
-      clb.withMethodBody(name, mt, ClassFile.ACC_PUBLIC, cb -> {
-        Label bad = cb.newLabel();
-        // B3: pre-sized over the shape bucket (no regrow per arm).
-        List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>(matching.size());
-        List<Label> targets = new ArrayList<>(matching.size());
-        // Labels ascend in block order, so the case list is already sorted
-        // as the switch builder requires. The two-argument form derives the
-        // range from the cases (same form the case-dispatch switcher uses),
-        // so sparse label sets dispatch correctly with the default arm.
-        for (BlockSpec b : matching) {
-          Label t = cb.newLabel();
-          targets.add(t);
-          cases.add(java.lang.classfile.instruction.SwitchCase.of(b.label, t));
-        }
+    }
+  }
+
+  /**
+   * Emit a {@code runDirect*} / {@code runDirectAddr*} override, keeping every
+   * method under JVMS's 65 KiB code limit: dense small tables keep
+   * {@code tableswitch}, sparse buckets use {@code lookupswitch}, and buckets
+   * over {@link ClassLimits#RUN_SHARD_BLOCKS} shard by ascending label range.
+   */
+  private void emitRunDirectDispatch(ClassBuilder clb, String name, MethodTypeDesc mt,
+      MethodTypeDesc armMt, List<BlockSpec> matching, boolean addr2, int shapeA, int shapeB) {
+    int total = matching.size();
+    int chunk = ClassLimits.RUN_SHARD_BLOCKS;
+    if (total <= chunk) {
+      emitRunDirectLeaf(clb, name, mt, ClassFile.ACC_PUBLIC, name, mt, armMt,
+          matching, addr2, shapeA, shapeB);
+      return;
+    }
+    int shards = ClassLimits.shardCount(total, chunk);
+    for (int s = 0; s < shards; s++) {
+      int lo = s * chunk;
+      int hi = Math.min(total, lo + chunk);
+      emitRunDirectLeaf(clb, name + "$" + s, mt, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL,
+          name, mt, armMt, matching.subList(lo, hi), addr2, shapeA, shapeB);
+    }
+    clb.withMethodBody(name, mt, ClassFile.ACC_PUBLIC, cb -> {
+      for (int s = 0; s < shards; s++) {
+        int hi = Math.min(total, (s + 1) * chunk);
+        int maxLabel = matching.get(hi - 1).label;
+        Label next = cb.newLabel();
         cb.iload(1);
-        cb.tableswitch(bad, cases);
-        for (int i = 0; i < matching.size(); i++) {
-          // Per-label arm: (this, fiber, scalars) into b<N>$direct. The
-          // label int is the dispatch key, never a call argument.
-          cb.labelBinding(targets.get(i));
-          cb.aload(0);
-          cb.aload(2);
-          loadScalars(cb, nw, nr);
-          cb.invokevirtual(thisClass, "b" + matching.get(i).label + "$direct", armMt);
-          cb.ireturn();
-        }
-        // Fallback: (this, label, fiber, scalars) into super, which
-        // materializes the registers and bounces through run.
-        cb.labelBinding(bad);
+        ldcInt(cb, maxLabel);
+        cb.if_icmpgt(next);
         cb.aload(0);
         cb.iload(1);
         cb.aload(2);
-        loadScalars(cb, nw, nr);
-        cb.invokespecial(CD_CODE, name, mt);
+        loadDispatchScalars(cb, addr2, shapeA, shapeB);
+        cb.invokevirtual(thisClass, name + "$" + s, mt);
         cb.ireturn();
-      });
+        cb.labelBinding(next);
+      }
+      emitRunDirectSuper(cb, name, mt, addr2, shapeA, shapeB);
+    });
+  }
+
+  private void emitRunDirectLeaf(ClassBuilder clb, String methodName, MethodTypeDesc mt,
+      int flags, String superName, MethodTypeDesc superMt, MethodTypeDesc armMt,
+      List<BlockSpec> matching, boolean addr2, int shapeA, int shapeB) {
+    String armSuffix = addr2 ? "$addr2" : "$direct";
+    clb.withMethodBody(methodName, mt, flags, cb -> {
+      Label bad = cb.newLabel();
+      List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>(matching.size());
+      List<Label> targets = new ArrayList<>(matching.size());
+      for (BlockSpec b : matching) {
+        Label t = cb.newLabel();
+        targets.add(t);
+        cases.add(java.lang.classfile.instruction.SwitchCase.of(b.label, t));
+      }
+      long span = (long) matching.get(matching.size() - 1).label - matching.get(0).label;
+      boolean dense = span <= Math.max(64L, matching.size() * 2L);
+      cb.iload(1);
+      if (dense) {
+        cb.tableswitch(bad, cases);
+      } else {
+        cb.lookupswitch(bad, cases);
+      }
+      for (int i = 0; i < matching.size(); i++) {
+        cb.labelBinding(targets.get(i));
+        cb.aload(0);
+        cb.aload(2);
+        loadDispatchScalars(cb, addr2, shapeA, shapeB);
+        cb.invokevirtual(thisClass, "b" + matching.get(i).label + armSuffix, armMt);
+        cb.ireturn();
+      }
+      cb.labelBinding(bad);
+      emitRunDirectSuper(cb, superName, superMt, addr2, shapeA, shapeB);
+    });
+  }
+
+  private static void loadDispatchScalars(CodeBuilder cb, boolean addr2, int shapeA, int shapeB) {
+    if (addr2) {
+      loadAddr2Scalars(cb, shapeA, shapeB);
+    } else {
+      loadScalars(cb, shapeA, shapeB);
     }
+  }
+
+  private static void emitRunDirectSuper(CodeBuilder cb, String superName, MethodTypeDesc superMt,
+      boolean addr2, int shapeA, int shapeB) {
+    cb.aload(0);
+    cb.iload(1);
+    cb.aload(2);
+    loadDispatchScalars(cb, addr2, shapeA, shapeB);
+    cb.invokespecial(CD_CODE, superName, superMt);
+    cb.ireturn();
   }
 
   /**
@@ -6557,9 +6609,6 @@ final class Codegen {
    * grant held by the caller.
    */
   private void emitRunDirectAddrOverrides(ClassBuilder clb) {
-    // One grouping sweep (See Note [Codegen Compile-Time Shape Caches]):
-    // block order is preserved within each shape bucket, and the shape
-    // table still drives emission order, so output is unchanged.
     Map<Long, List<BlockSpec>> byShape = new LinkedHashMap<>();
     for (BlockSpec b : blocks) {
       if (b.addr2Capable) {
@@ -6570,45 +6619,10 @@ final class Codegen {
       int na = shape[0];
       int nw = shape[1];
       List<BlockSpec> matching = byShape.get(shapeKey(na, nw));
-      if (matching == null || matching.isEmpty()) {
-        continue;
+      if (matching != null && !matching.isEmpty()) {
+        emitRunDirectDispatch(clb, runDirectAddrName(na, nw), runDirectAddrMt(na, nw),
+            addr2WorkerMt(na, nw), matching, true, na, nw);
       }
-      String name = runDirectAddrName(na, nw);
-      MethodTypeDesc mt = runDirectAddrMt(na, nw);
-      // Hoisted out of the per-arm loop below (was rebuilt per arm).
-      MethodTypeDesc armMt = addr2WorkerMt(na, nw);
-      clb.withMethodBody(name, mt, ClassFile.ACC_PUBLIC, cb -> {
-        Label bad = cb.newLabel();
-        List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>(matching.size());
-        List<Label> targets = new ArrayList<>(matching.size());
-        for (BlockSpec b : matching) {
-          Label t = cb.newLabel();
-          targets.add(t);
-          cases.add(java.lang.classfile.instruction.SwitchCase.of(b.label, t));
-        }
-        cb.iload(1);
-        cb.tableswitch(bad, cases);
-        for (int i = 0; i < matching.size(); i++) {
-          // Per-label arm: (this, fiber, lanes) into b<N>$addr2. The label
-          // int is the dispatch key, never a call argument.
-          cb.labelBinding(targets.get(i));
-          cb.aload(0);
-          cb.aload(2);
-          loadAddr2Scalars(cb, na, nw);
-          cb.invokevirtual(thisClass, "b" + matching.get(i).label + "$addr2",
-              armMt);
-          cb.ireturn();
-        }
-        // Fallback: (this, label, fiber, lanes) into super, which stages
-        // the lanes into the registers and bounces through run.
-        cb.labelBinding(bad);
-        cb.aload(0);
-        cb.iload(1);
-        cb.aload(2);
-        loadAddr2Scalars(cb, na, nw);
-        cb.invokespecial(CD_CODE, name, mt);
-        cb.ireturn();
-      });
     }
   }
 
@@ -27337,17 +27351,13 @@ final class Codegen {
   }
 
   /**
-   * B2 (perf-codegen-alloc-b2): compact small-int constant load. The {@code
-   * ClassFile} API {@code ldc(int)} always emits a two-byte constant-pool
-   * load, so every {@code 0}/{@code 1}/{@code 2} on hot paths (array
-   * indices, {@code Fiber.r} slots, {@code Abi} status codes, reserve
-   * lanes, field indices) cost an extra byte plus a pool entry each. This
-   * folds {@code -1..5} to the one-byte {@code iconst} forms and keeps
-   * {@code ldc} otherwise (already optimal at two bytes, including for
-   * values that fit {@code bipush}; {@code sipush} would be larger).
-   * Keyed only on the compile-time value: no benchmark, symbol, module, or
-   * constant recognition of any kind. Stack, locals, and semantics are
-   * identical on every leg.
+   * B2 (perf-codegen-alloc-b2): compact small-int constant load. Folds
+   * {@code -1..5} to 1-byte {@code iconst_*}, {@code -128..127} to 2-byte
+   * {@code bipush}, and {@code -32768..32767} to 3-byte {@code sipush} (zero
+   * constant-pool entries, preventing large modules such as
+   * {@code Data.Sequence.Internal} from exhausting JVMS's 65,535 pool cap),
+   * falling back to {@code ldc} only outside signed 16-bit range. Keyed only
+   * on the compile-time value; stack, locals, and semantics are identical.
    */
   private static void ldcInt(CodeBuilder cb, int v) {
     switch (v) {
@@ -27358,9 +27368,17 @@ final class Codegen {
       case 3 -> cb.iconst_3();
       case 4 -> cb.iconst_4();
       case 5 -> cb.iconst_5();
-      // NOTE: this leg must stay a direct {@code CodeBuilder.ldc} call;
-      // routing it through {@code ldcInt} again would recurse forever.
-      default -> cb.ldc(v);
+      default -> {
+        if (v >= Byte.MIN_VALUE && v <= Byte.MAX_VALUE) {
+          cb.bipush(v);
+        } else if (v >= Short.MIN_VALUE && v <= Short.MAX_VALUE) {
+          cb.sipush(v);
+        } else {
+          // NOTE: this leg must stay a direct {@code CodeBuilder.ldc} call;
+          // routing it through {@code ldcInt} again would recurse forever.
+          cb.ldc(v);
+        }
+      }
     }
   }
 
