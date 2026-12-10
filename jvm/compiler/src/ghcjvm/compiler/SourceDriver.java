@@ -277,12 +277,31 @@ public final class SourceDriver {
    * leak a previous request's closure into a later compile. The
    * validated binding is published back through the same properties
    * for the duration of one compile (snapshot/restored in
-   * {@link #compile} and {@link #run}), where the pipeline's
-   * ``--ref-doc``/``--program`` assembly consumes it. Validation
-   * mirrors ``SourceToJar.resolveExtraClosure``: both variables or
-   * neither, an existing directory and archive, and no closure
-   * document duplicating a boot module; every refusal names the
-   * offending variable.
+   * {@link #compile} and {@link #run}). Validation mirrors
+   * ``SourceToJar.resolveExtraClosure``: both variables or neither,
+   * an existing directory and archive, and no closure document
+   * duplicating a boot module; every refusal names the offending
+   * variable.
+   *
+   * <p><b>Remaining seam (concrete blocker).</b> Publishing is not
+   * linking: the ``--ref-doc`` and ``--program`` argv are built only
+   * inside ``driver.DriverPipeline`` (the link lane's
+   * ``linkRefDocs``/``bootPrograms`` selection and the compile-only
+   * lane's reference documents, fed through ``compileToolArgv`` /
+   * ``assembleToolArgv``), and no code there reads these properties
+   * yet -- so a resident compile whose program references a
+   * closure-only binding still refuses at the compiler stage until
+   * that file consumes {@link #resolveExtraClosure()} (append its
+   * docs to the reference documents and its jar to the assembly
+   * programs, exactly as the bound boot archive is treated). No
+   * seam reachable from the files this slice may touch can inject
+   * documents instead: phase hooks fire after the fresh-document
+   * list is collected (and the publish gate fires after the refusal),
+   * ``GHC_JVM_HOME`` discovery reads the immutable process
+   * environment, and the frozen {@code Request} shape is built by
+   * the pipeline itself. The adapter's w271 cold fallback therefore
+   * remains the serving route for closure-backed ``-package``
+   * compiles until the pipeline consumes the binding.
    *
    * <p>Resolution is cached single-entry keyed on the raw
    * ``(docs, jar)`` pair: the expensive boot-disjointness discovery
