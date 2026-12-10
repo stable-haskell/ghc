@@ -633,6 +633,7 @@ public final class DirectoryAndProcessOps {
   }
 
   /** Lazily-resolved libc {@code mkfifo} downcall (FFM, this class only). */
+  @SuppressWarnings("restricted")
   private static java.lang.invoke.MethodHandle mkfifoHandle() {
     try {
       java.lang.foreign.MemorySegment sym =

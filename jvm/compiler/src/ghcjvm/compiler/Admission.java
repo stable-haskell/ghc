@@ -5234,12 +5234,6 @@ public final class Admission {
     }
 
     /**
-     * HELLO-FFI fd rows: exact {@code foreign capi unsafe
-     * static} nullary {@code (void#) -> int32} shapes under the
-     * three pinned SEEK wrapper labels. Any other label, conv,
-     * safety, target, function flag, arity, or rep stays refused.
-     */
-    /**
      * W269 lseek64 row: exact {@code foreign ccall unsafe static}
      * {@code lseek64(int32, int64, int32, void#) -> int64}. Any other
      * label, conv (in particular the {@code capi} lseek wrapper),
@@ -5265,6 +5259,12 @@ public final class Admission {
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 
+    /**
+     * HELLO-FFI fd rows: exact {@code foreign capi unsafe
+     * static} nullary {@code (void#) -> int32} shapes under the
+     * three pinned SEEK wrapper labels. Any other label, conv,
+     * safety, target, function flag, arity, or rep stays refused.
+     */
     boolean fdSeekConsts(OpE op) {
       Op o = op.op();
       String name = o.name();
