@@ -542,6 +542,12 @@ public final class ImportDirectLowering {
     if (arity < 0) {
       return null;
     }
+    // w276-s2c: closure imports (containers-0.8/bytestring) exist only at
+    // their saturated $direct lane shape; a partial/oversaturated supplied
+    // arity would mint a broken direct descriptor and must stay legacy/Pap.
+    if (PapSpecializer.directDescriptorBroken(callee, arity, invokeType)) {
+      return null;
+    }
     // Haskell $direct calling convention (codeGen CCallConv): the site type
     // is the scalar lane signature the caller already computed:
     // a leading Fiber plus only word (long) and reference (Object) lanes.
@@ -607,6 +613,10 @@ public final class ImportDirectLowering {
       return null;
     }
     if (arity < 0) {
+      return null;
+    }
+    // w276-s2c: same broken-descriptor refusal as the boxed sibling.
+    if (PapSpecializer.directDescriptorBroken(callee, arity, invokeType)) {
       return null;
     }
     if (!isUnboxedCarrierDesc(invokeType.returnType())) {

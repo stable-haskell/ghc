@@ -268,7 +268,10 @@ final class SelectorThunkLowering {
     String conKey = alt.con() == null ? null : alt.con().key();
     Constructor desc = conKey != null && ctors != null ? ctors.get(conKey) : null;
     if (desc != null && desc.fieldReps() != null) {
-      if (desc.fieldReps().size() != binders.size()) {
+      // w276-s2c: the binder spine must exactly saturate the descriptor
+      // arity; a partial/oversaturated spine would project a lane the
+      // constructor does not carry, so keep the legacy case.
+      if (!PapSpecializer.saturated(binders.size(), desc.fieldReps().size())) {
         return Optional.empty();
       }
       // Arity alone cannot vouch for the lane numbering: when the
