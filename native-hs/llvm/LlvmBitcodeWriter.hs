@@ -38,7 +38,7 @@ import qualified Data.ByteString as BS
 -- 'seq'-/bang-forced accumulator), never 'Data.List.foldl'', so both
 -- GHC 9.8.4 and GHC 9.14 compile '-Werror' clean with identical
 -- left-to-right order and strictness.
-import Data.List (partition, sortBy)
+import Data.List (nub, partition, sortBy)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -767,11 +767,18 @@ strBytes :: String -> ByteString
 strBytes = BS.pack . map (fromIntegral . fromEnum)
 
 -- | Collect section names in first-use order (globals then functions).
+--
+-- Note [W275 Section Deduplication]: names are deduplicated before
+-- numbering ('nub', first-use order). The old list kept one entry per
+-- user, so a section shared by two globals was numbered 2 while only
+-- one @SECTIONNAME@ record emitted -- LLVM then rejected every
+-- global referencing it (@Invalid ID@) on read-back. Static rodata
+-- (many globals in @.rodata.str1.1@) hits this immediately.
 collectSections :: LlvmModule -> Map String Int
 collectSections m = Map.fromList (zip secs [1..])
   where
-    secs = [ s | g <- modGlobals m, Just s <- [globSection g] ]
-        ++ [ s | f <- modFuncs m, Just s <- [funSection f] ]
+    secs = nub ([ s | g <- modGlobals m, Just s <- [globSection g] ]
+        ++ [ s | f <- modFuncs m, Just s <- [funSection f] ])
 
 -- | Module value ids: globals, functions, aliases in emission order.
 collectNames :: LlvmModule -> Map String Int
@@ -2523,10 +2530,31 @@ checkModuleAudit m = case auditShiftAndIntWidths m of
       Just e -> werr e
       Nothing -> ()
 
+-- Note [W275 Deterministic Rodata Order]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Constant globals (static rodata) are emitted in canonical name
+-- order regardless of caller list or map iteration order: the sorted
+-- constant globals refill the constant slots of 'modGlobals' in
+-- order, leaving every non-constant global in its slot. Value ids,
+-- string-table interning and constant numbering all walk the
+-- canonical module, so a permuted rodata list encodes to identical
+-- bytes (zero host timestamps: the identification epoch stays 0).
+canonicalRodataModule :: LlvmModule -> LlvmModule
+canonicalRodataModule m = m { modGlobals = refill sortedConsts (modGlobals m) }
+  where
+    sortedConsts = sortBy (comparing rodataKey)
+      [ g | g <- modGlobals m, globIsConst g ]
+    rodataKey g = (globName g, show (globType g), show (globInit g))
+    refill [] gs = gs
+    refill _ [] = []
+    refill (r : rs) (g : gs)
+      | globIsConst g = r : refill rs gs
+      | otherwise = g : refill (r : rs) gs
+
 -- | Encode a module to LLVM bitcode bytes. Deterministic: the same
 -- 'LlvmModule' always yields byte-identical output.
 encodeModule :: LlvmModule -> ByteString
-encodeModule m = checkModuleAudit m `seq` checkCallArity m `seq` runBW $ do
+encodeModule m0 = checkModuleAudit m `seq` checkCallArity m `seq` runBW $ do
   emitMagic
   -- Identification block.
   enterBlock identBlock 2
@@ -2542,6 +2570,7 @@ encodeModule m = checkModuleAudit m `seq` checkCallArity m `seq` runBW $ do
   emitAbbrev blobAid [AVBlob strBytesAll]
   exitBlock
   where
+    m = canonicalRodataModule m0
     producer = "Muse Spark LLVM bitcode writer"
     (env0, strBytesAll) = buildEnv m
     emitModule = do

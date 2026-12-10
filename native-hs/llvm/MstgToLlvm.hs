@@ -94,8 +94,12 @@ module MstgToLlvm
   , AddrPrimop (..)
   , addrPrimopByName
   , validateCStringBytes
+  , validateUtf8Bytes
   , cstringGlobalType
   , lowerCStringGlobal
+  , lowerUtf8Global
+  , lowerRodataGlobals
+  , sortRodataGlobals
   , lowerCStringPtr
   , PapShape (..)
   , papShape
@@ -135,6 +139,7 @@ module MstgToLlvm
   , closureAllocSize
   , lowerHeapClosureAlloc
   , lowerHeapClosureSeq
+  , lowerFastccSeq
   , lowerTailccSeq
   , auditTailccFrames
   , auditFloatHeapClosureCc
@@ -143,7 +148,8 @@ module MstgToLlvm
 import LlvmBitcodeAst
 
 import qualified Data.ByteString as BS
-import Data.List (isPrefixOf, isSuffixOf)
+import Data.List (isPrefixOf, isSuffixOf, sortBy)
+import Data.Ord (comparing)
 
 -- Note [Tier-3 FFI Parity]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1350,7 +1356,66 @@ validateCStringBytes bs
 cstringGlobalType :: Int -> LlvmType
 cstringGlobalType n = TyArray (fromIntegral (n + 1)) (TyInt 8)
 
--- | Lower one CString literal to its internal constant global,
+-- Note [W275 Static Rodata and UTF-8 Validation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A CString\/UTF-8 literal is static rodata, not an ordinary global:
+-- @private unnamed_addr constant [n+1 x i8] c"..."@ at alignment 1
+-- with no explicit section (the target linker places it in its
+-- rodata\/cstring section -- ELF @.rodata.str1.1@, Mach-O
+-- @__TEXT,__cstring@ -- whose spelling is target-specific), so
+-- identical literals may merge and no host timestamp, map iteration
+-- or caller list order can leak into the bytes. 'validateUtf8Bytes'
+-- is strict RFC 3629 decoding (overlong forms, UTF-16 surrogates,
+-- code points above U+10FFFF, truncated sequences and stray
+-- continuation bytes all refuse) on top of the CString byte-range
+-- and interior-NUL rules. 'lowerRodataGlobals' sorts by name and
+-- deduplicates identical @(name, bytes)@ pairs, refusing one name
+-- bound to two different byte strings.
+
+-- | Validate raw bytes as strict UTF-8 (See Note [W275 Static Rodata
+-- and UTF-8 Validation]): byte range, no interior NUL, and a total
+-- decoder rejecting overlong, surrogate and out-of-range forms.
+validateUtf8Bytes :: [Int] -> Either String ()
+validateUtf8Bytes bs
+  | any (\b -> b < 0 || b > 255) bs =
+      Left "MstgToLlvm: UTF-8 byte out of range"
+  | any (== 0) bs =
+      Left "MstgToLlvm: UTF-8 literal with interior NUL byte"
+  | validUtf8 bs = Right ()
+  | otherwise = Left "MstgToLlvm: invalid UTF-8 byte sequence"
+  where
+    cont :: Int -> Bool
+    cont b = b >= 128 && b <= 191
+    validUtf8 [] = True
+    validUtf8 (224 : c : d : r) = c >= 160 && c <= 191 && cont d && validUtf8 r
+    validUtf8 (237 : c : d : r) = c >= 128 && c <= 159 && cont d && validUtf8 r
+    validUtf8 (240 : c : d : e : r) =
+      c >= 144 && c <= 191 && cont d && cont e && validUtf8 r
+    validUtf8 (244 : c : d : e : r) =
+      c >= 128 && c <= 143 && cont d && cont e && validUtf8 r
+    validUtf8 (b : c : d : r)
+      | b >= 225 && b <= 239 && b /= 237 && cont c && cont d = validUtf8 r
+    validUtf8 (b : c : r)
+      | b >= 194 && b <= 223 && cont c = validUtf8 r
+    validUtf8 (b : r) = if b < 128 then validUtf8 r else False
+
+-- | The shared static-rodata global shape (See Note [W275 Static
+-- Rodata and UTF-8 Validation]).
+mkRodataGlobal :: String -> [Int] -> LlvmGlobal
+mkRodataGlobal name bs = LlvmGlobal
+  { globName = name
+  , globLinkage = LPrivate
+  , globVisibility = VDefault
+  , globIsConst = True
+  , globType = cstringGlobalType (length bs)
+  , globInit = Just (ConstCString (BS.pack (map fromIntegral bs)))
+  , globSection = Nothing
+  , globAlign = Just 1
+  , globUnnamedAddr = UAGlobal
+  , globAttrs = []
+  }
+
+-- | Lower one CString literal to its static rodata global,
 -- failing closed on an empty name, an interior NUL, or an
 -- out-of-range byte.
 lowerCStringGlobal :: String -> [Int] -> Either String LlvmGlobal
@@ -1358,18 +1423,38 @@ lowerCStringGlobal name bs
   | null name = Left "MstgToLlvm: CString global with an empty name"
   | otherwise = case validateCStringBytes bs of
       Left e -> Left e
-      Right () -> Right LlvmGlobal
-        { globName = name
-        , globLinkage = LInternal
-        , globVisibility = VDefault
-        , globIsConst = True
-        , globType = cstringGlobalType (length bs)
-        , globInit = Just (ConstCString (BS.pack (map fromIntegral bs)))
-        , globSection = Nothing
-        , globAlign = Nothing
-        , globUnnamedAddr = UANone
-        , globAttrs = []
-        }
+      Right () -> Right (mkRodataGlobal name bs)
+
+-- | Lower one UTF-8 literal to its static rodata global, failing
+-- closed on an empty name or any non-UTF-8 byte sequence.
+lowerUtf8Global :: String -> [Int] -> Either String LlvmGlobal
+lowerUtf8Global name bs
+  | null name = Left "MstgToLlvm: UTF-8 global with an empty name"
+  | otherwise = case validateUtf8Bytes bs of
+      Left e -> Left e
+      Right () -> Right (mkRodataGlobal name bs)
+
+-- | Lower a batch of CString literals to rodata globals in canonical
+-- name order (See Note [W275 Static Rodata and UTF-8 Validation]):
+-- identical @(name, bytes)@ pairs deduplicate, one name bound to two
+-- different byte strings refuses.
+lowerRodataGlobals :: [(String, [Int])] -> Either String [LlvmGlobal]
+lowerRodataGlobals specs = case dedup (sortBy (comparing fst) specs) of
+  Left e -> Left e
+  Right canonical -> mapM (uncurry lowerCStringGlobal) canonical
+  where
+    dedup [] = Right []
+    dedup ((n, b) : rest) = case rest of
+      ((n2, b2) : rest2)
+        | n == n2 && b == b2 -> dedup ((n, b) : rest2)
+        | n == n2 ->
+            Left ("MstgToLlvm: conflicting rodata bytes for global " ++ n)
+      _ -> fmap ((n, b) :) (dedup rest)
+
+-- | Canonical name order for rodata globals, so emission order never
+-- depends on caller list or map iteration order.
+sortRodataGlobals :: [LlvmGlobal] -> [LlvmGlobal]
+sortRodataGlobals = sortBy (comparing globName)
 
 -- | Lower a pointer to a CString global's first byte: an inbounds
 -- @getelementptr@ with indices @(0, 0)@ over the array type.
@@ -1997,32 +2082,51 @@ lowerHeapClosureSeq spec obj captures firstTmp = case validateHeapClosure spec o
 -- callee: LLVM 21 rejects it, see Note [W271 Float Conversions,
 -- Heap Closures and Fastcc/Tailcc]).
 lowerTailccSeq :: TailSite -> LlvmType -> LlvmValue -> [LlvmValue] -> Int -> Either String [LlvmInst]
-lowerTailccSeq site ft callee args resultTmp
+lowerTailccSeq = lowerCcTailSeq "tailcc" CCTail
+
+-- | Lower a guaranteed @fastcc@ tail jump: the @musttail@ call
+-- immediately followed by the carrying @ret@. Fails closed unless
+-- the site is in tail position, crosses no caller-stack spill, the
+-- caller and callee conventions are both @fastcc@, the prototype
+-- agrees exactly, and the call is non-variadic with the caller
+-- return type (See Note [W275 Fastcc Musttail Sequences]).
+lowerFastccSeq :: TailSite -> LlvmType -> LlvmValue -> [LlvmValue] -> Int -> Either String [LlvmInst]
+lowerFastccSeq = lowerCcTailSeq "fastcc" CCFast
+
+-- Note [W275 Fastcc Musttail Sequences]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @tailcc@ and @fastcc@ guaranteed tail jumps share one emitter:
+-- LLVM 21 requires the @musttail@ call convention to equal the
+-- enclosing frame convention, so the pair (caller cc, callee cc)
+-- must be uniformly @tailcc@ or uniformly @fastcc@ -- a mixed pair
+-- is refused here instead of failing the external verifier.
+lowerCcTailSeq :: String -> CallConv -> TailSite -> LlvmType -> LlvmValue -> [LlvmValue] -> Int -> Either String [LlvmInst]
+lowerCcTailSeq what cc site ft callee args resultTmp
   | not (tsTailPos site) =
-      Left "MstgToLlvm: tailcc musttail outside tail position"
+      Left ("MstgToLlvm: " ++ what ++ " musttail outside tail position")
   | tsSpillsStack site =
-      Left "MstgToLlvm: tailcc musttail crosses a caller-stack spill"
-  | tsCallerCc site /= CCTail =
-      Left ("MstgToLlvm: tailcc musttail needs a tailcc caller, got: "
-        ++ show (tsCallerCc site))
-  | tsCalleeCc site /= CCTail =
-      Left ("MstgToLlvm: tailcc musttail needs a tailcc callee, got: "
-        ++ show (tsCalleeCc site))
+      Left ("MstgToLlvm: " ++ what ++ " musttail crosses a caller-stack spill")
+  | tsCallerCc site /= cc =
+      Left ("MstgToLlvm: " ++ what ++ " musttail needs a " ++ what
+        ++ " caller, got: " ++ show (tsCallerCc site))
+  | tsCalleeCc site /= cc =
+      Left ("MstgToLlvm: " ++ what ++ " musttail needs a " ++ what
+        ++ " callee, got: " ++ show (tsCalleeCc site))
   | not (tsProtoMatch site) =
-      Left "MstgToLlvm: tailcc musttail without exact prototype agreement"
+      Left ("MstgToLlvm: " ++ what ++ " musttail without exact prototype agreement")
   | otherwise = case ft of
       TyFun ret params vararg
         | vararg ->
-            Left "MstgToLlvm: tailcc musttail call to a variadic function type"
+            Left ("MstgToLlvm: " ++ what ++ " musttail call to a variadic function type")
         | ret /= tsCallerRet site ->
-            Left "MstgToLlvm: tailcc musttail return type disagrees with caller"
+            Left ("MstgToLlvm: " ++ what ++ " musttail return type disagrees with caller")
         | length args /= length params ->
-            Left ("MstgToLlvm: tailcc musttail arity disagrees: prototype needs "
+            Left ("MstgToLlvm: " ++ what ++ " musttail arity disagrees: prototype needs "
               ++ show (length params) ++ " args, got " ++ show (length args))
         | otherwise ->
-            Right [ICall TailMustTail CCTail ft callee args []
+            Right [ICall TailMustTail cc ft callee args []
                   , IRet (Just (ret, ValTmp resultTmp))]
-      _ -> Left "MstgToLlvm: tailcc musttail call with a non-function type"
+      _ -> Left ("MstgToLlvm: " ++ what ++ " musttail call with a non-function type")
 
 -- | Fail-closed audit over a whole module (See Note [W271 Float
 -- Conversions, Heap Closures and Fastcc/Tailcc]): @sitofp@\/
