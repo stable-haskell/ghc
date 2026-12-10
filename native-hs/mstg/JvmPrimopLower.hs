@@ -41,6 +41,11 @@ module JvmPrimopLower
   , isNarrowToIntOp
   , isNarrowToWordOp
   , isAddrCmpOp
+  , isEqAddrOp
+  , isNeAddrOp
+  , isAddrOrdOp
+  , isIndexCharOffAddrOp
+  , isIndexWord8OffAddrOp
   , isRaiseLikeOp
   , isMaskOp
   , isVoidResultOp
@@ -202,6 +207,14 @@ narrowToWordOpSet = Set.fromList
   ]
 addrCmpOpSet = Set.fromList
   ["eqAddr#", "neAddr#", "ltAddr#", "leAddr#", "gtAddr#", "geAddr#"]
+addrEqOpSet, addrNeOpSet, addrOrdOpSet :: Set.Set String
+addrEqOpSet = Set.fromList ["eqAddr#"]
+addrNeOpSet = Set.fromList ["neAddr#"]
+addrOrdOpSet = Set.fromList ["ltAddr#", "leAddr#", "gtAddr#", "geAddr#"]
+addrOffCharOpSet, addrOffByteOpSet :: Set.Set String
+addrOffCharOpSet = Set.fromList
+  ["indexCharOffAddr#", "readCharOffAddr#", "indexWideCharOffAddr#", "readWideCharOffAddr#"]
+addrOffByteOpSet = Set.fromList ["indexWord8OffAddr#"]
 raiseLikeOpSet, maskOpSet, voidResultOpSet :: Set.Set String
 raiseLikeOpSet = Set.fromList
   ["raise#", "raiseIO#", "raiseDivZero#", "raiseOverflow#", "raiseUnderflow#"]
@@ -429,6 +442,27 @@ isNarrowToWordOp = (`Set.member` narrowToWordOpSet)
 -- | Address comparisons returning @Int#@ (reference comparison).
 isAddrCmpOp :: String -> Bool
 isAddrCmpOp = (`Set.member` addrCmpOpSet)
+
+-- | Pointer-equality address primop (@eqAddr#@).
+isEqAddrOp :: String -> Bool
+isEqAddrOp = (`Set.member` addrEqOpSet)
+
+-- | Pointer-inequality address primop (@neAddr#@).
+isNeAddrOp :: String -> Bool
+isNeAddrOp = (`Set.member` addrNeOpSet)
+
+-- | Address ordering primops (@ltAddr#@\/@leAddr#@\/@gtAddr#@\/@geAddr#@).
+isAddrOrdOp :: String -> Bool
+isAddrOrdOp = (`Set.member` addrOrdOpSet)
+
+-- | Byte-indexed @Char@ reads off an address (raw byte as codepoint,
+-- matching native @indexCharOffAddr#@ on a @CString#@).
+isIndexCharOffAddrOp :: String -> Bool
+isIndexCharOffAddrOp = (`Set.member` addrOffCharOpSet)
+
+-- | Byte-indexed @Word8#@ read off an address (@indexWord8OffAddr#@).
+isIndexWord8OffAddrOp :: String -> Bool
+isIndexWord8OffAddrOp = (`Set.member` addrOffByteOpSet)
 
 -- | Diverging primops that throw like @raise#@.
 isRaiseLikeOp :: String -> Bool

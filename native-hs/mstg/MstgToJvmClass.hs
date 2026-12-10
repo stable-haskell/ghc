@@ -3132,9 +3132,23 @@ hexBytes (hi : lo : rest) = do
   more <- hexBytes rest
   Just (h * 16 + l : more)
 
--- | Decoded string content of a hex literal.
-hexString :: String -> Maybe String
-hexString bytes = map toEnum <$> hexBytes bytes
+-- | Static rodata table for one @CString#@ literal: a fresh @byte[]@
+-- holding the decoded bytes plus one trailing NUL (native C-string
+-- layout), built inline with @newarray@\/@bastore@ so the carrier is
+-- byte-exact for UTF-8 payloads, embedded NULs, and high bytes --
+-- unlike a @java\/lang\/String@ carrier, whose @charAt@ widens each
+-- byte to a same-valued char and whose UTF-8 re-encoding garbles
+-- bytes >= 0x80 on output. Each literal site owns its table, so
+-- @eqAddr#@ on two distinct sites is pointer inequality, matching
+-- native allocation semantics.
+rodataTableOps :: String -> Either String [Op]
+rodataTableOps bytes = case hexBytes bytes of
+  Just bs -> Right ([OConstInt (length table), ONewArray 8]
+    ++ concatMap storeByte (zip [0 ..] table))
+    where
+      table = bs ++ [0]
+      storeByte (idx, b) = [ODup, OConstInt idx, OConstInt b, OBAStore]
+  Nothing -> refuse ("bad string literal hex " ++ take 32 bytes)
 
 -- | Narrow a 64-bit @Int#@ literal to the 32-bit lane by two's
 -- complement wrap: the real corpus stores @4294967295 :: Int#@, whose
@@ -3219,13 +3233,10 @@ cLit (CharLiteral text) = case (reads text :: [(Integer, String)]) of
   _ -> case text of
     [c] -> Right (VInt, [OConstInt (ord c)])
     _ -> refuse ("bad char literal " ++ text)
--- @Addr#@ literals are NUL-terminated C strings: the carrier keeps one
--- trailing @\0@ so @indexCharOffAddr#@ scans and @unpackCharList#@
--- terminate exactly like the native backend (constant-pool NUL rides
--- Modified UTF-8 @0xC0 0x80@, so the class stays well-formed).
-cLit (StringLiteral bytes) = case hexString bytes of
-  Just chars -> Right (VRef, [OLdcString (chars ++ "\0")])
-  Nothing -> refuse ("bad string literal hex " ++ take 32 bytes)
+-- @Addr#@ literals are NUL-terminated C strings: the @byte[]@ rodata
+-- table keeps one trailing @\0@ so @indexCharOffAddr#@ scans and
+-- @unpackCharList#@ terminate exactly like the native backend.
+cLit (StringLiteral bytes) = rodataTableOps bytes >>= \ops -> Right (VRef, ops)
 cLit NullAddrLiteral = Right (VRef, [ONull])
 cLit (FloatBits bits) = case hexFloatBits bits of
   Just w -> Right (VFloat, [OLdcFloat w])
@@ -3535,6 +3546,27 @@ cIntPrimOp name args st = do
       -- @if_acmpeq@ two integers, which verification refuses (@Bad
       -- type on operand stack@).
       addrCmp = case split of
+        [(haveA, oA), (haveB, oB)]
+          | Primop.isAddrOrdOp name ->
+              let (tA, stA) = freshTemp VRef st1
+                  (tB, stB) = freshTemp VRef stA
+                  ordKind
+                    | name == "ltAddr#" = KLt
+                    | name == "leAddr#" = KLe
+                    | name == "geAddr#" = KGe
+                    | otherwise = KGl
+                  hashOf t = [OLoadRef t
+                    , OInvokeStatic "java/lang/System" "identityHashCode" "(Ljava/lang/Object;)I"]
+              in cCompare ordKind
+                   (oA ++ coerceOps haveA VRef ++ [OStoreRef tA]
+                     ++ oB ++ coerceOps haveB VRef ++ [OStoreRef tB]
+                     ++ hashOf tA ++ hashOf tB) stB
+          | Primop.isNeAddrOp name ->
+              let (leq, stA) = freshLabel "addrEq" st1
+                  (lend, stB) = freshLabel "cmpE" stA
+              in Right (VInt, oA ++ coerceOps haveA VRef ++ oB ++ coerceOps haveB VRef
+                ++ [OIfAcmpEq leq, OConstInt 1, OGoto lend
+                  , OLabel leq, OConstInt 0, OLabel lend], stB)
         [(haveA, oA), (haveB, oB)] ->
           let (ltrue, stA) = freshLabel "cmpT" st1
               (lend, stB) = freshLabel "cmpE" stA
@@ -3587,24 +3619,21 @@ cIntPrimOp name args st = do
              , OGetField "bridge/rt/ByteArr" "bytes" "[B"
              , OSwap, OBALoad] ++ discardVals rest, st1)
         _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
-      -- @indexCharOffAddr#@: @String.charAt@ over the string carrier.
+      -- @indexCharOffAddr#@: raw byte of the @byte[]@ rodata table
+      -- zero-extended to a codepoint (native byte-indexed semantics:
+      -- offset 1 into @"A\xc3\xa9B"@ reads 195, not U+00E9).
       charAtOff = case split of
         (haveAddr, oAddr) : (haveIdx, oIdx) : rest -> Right (VInt,
-          oAddr ++ coerceOps haveAddr VRef ++ oIdx ++ coerceOps haveIdx VInt
-          ++ [ OSwap
-             , OCheckCast "java/lang/String", OSwap
-             , OInvokeVirtual "java/lang/String" "charAt" "(I)C"] ++ discardVals rest, st1)
+          oAddr ++ coerceOps haveAddr VRef ++ [OCheckCast "[B"]
+          ++ oIdx ++ coerceOps haveIdx VInt
+          ++ [ OBALoad, OConstInt 0xFF, OIAnd ] ++ discardVals rest, st1)
         _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
-      -- @indexWord8OffAddr#@: low byte of @String.charAt@ over the
-      -- string carrier (pure code addresses only interned strings, so
-      -- the masked char is the exact byte).
+      -- @indexWord8OffAddr#@: the exact rodata byte, zero-extended.
       byteAtOff = case split of
         (haveAddr, oAddr) : (haveIdx, oIdx) : rest -> Right (VInt,
-          oAddr ++ coerceOps haveAddr VRef ++ oIdx ++ coerceOps haveIdx VInt
-          ++ [ OSwap
-             , OCheckCast "java/lang/String", OSwap
-             , OInvokeVirtual "java/lang/String" "charAt" "(I)C"
-             , OConstInt 0xFF, OIAnd ] ++ discardVals rest, st1)
+          oAddr ++ coerceOps haveAddr VRef ++ [OCheckCast "[B"]
+          ++ oIdx ++ coerceOps haveIdx VInt
+          ++ [ OBALoad, OConstInt 0xFF, OIAnd ] ++ discardVals rest, st1)
         _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
       -- Foreign-memory byte loads degrade to zero.
       byteReadOff = Right (VInt, discardVals split ++ [OConstInt 0], st1)
@@ -3688,11 +3717,8 @@ cIntPrimOp name args st = do
           byteTypedLoad 4 1 True VInt split st1
       | name `elem` ["readWord8Array#", "indexWord8Array#", "indexWord8ArrayAsChar#"
                     , "readWord8ArrayAsChar#"] -> byteRead
-      | name == "indexCharOffAddr#" -> charAtOff
-      | name == "readCharOffAddr#" -> charAtOff
-      | name == "indexWideCharOffAddr#" -> charAtOff
-      | name == "readWideCharOffAddr#" -> charAtOff
-      | name == "indexWord8OffAddr#" -> byteAtOff
+      | Primop.isIndexCharOffAddrOp name -> charAtOff
+      | Primop.isIndexWord8OffAddrOp name -> byteAtOff
       | name `elem` ["readInt8OffAddr#", "indexInt8OffAddr#", "readWord8OffAddr#"] -> byteReadOff
       | name == "addr2Int#" -> addrToInt
       | name `elem` ["readIntOffAddr#", "indexIntOffAddr#", "readWordOffAddr#"
@@ -3908,26 +3934,21 @@ cWordPrimOp name args st = do
              , OSwap, OBALoad, OIntToLong
              , OLdcLong 255, OLongAnd] ++ discardVals rest, st1)
         _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
-      -- @indexWord8OffAddr#@: low byte of @String.charAt@, zero-extended
-      -- to a word (string-literal code addresses only).
+      -- @indexWord8OffAddr#@: exact rodata byte, zero-extended to a word.
       byteAtOffLong = case split of
         (haveAddr, oAddr) : (haveIdx, oIdx) : rest -> Right (VLong,
-          oAddr ++ coerceOps haveAddr VRef ++ oIdx ++ coerceOps haveIdx VInt
-          ++ [ OSwap
-             , OCheckCast "java/lang/String", OSwap
-             , OInvokeVirtual "java/lang/String" "charAt" "(I)C"
-             , OConstInt 0xFF, OIAnd, OIntToLong] ++ discardVals rest, st1)
+          oAddr ++ coerceOps haveAddr VRef ++ [OCheckCast "[B"]
+          ++ oIdx ++ coerceOps haveIdx VInt
+          ++ [ OBALoad, OConstInt 0xFF, OIAnd, OIntToLong] ++ discardVals rest, st1)
         _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
-      -- @indexCharOffAddr#@: @String.charAt@ zero-extended to a word
+      -- @indexCharOffAddr#@: raw rodata byte zero-extended to a word
       -- (@Char#@ rides the word lane in GHC 9.14: its prim rep is
       -- 32-bit, so the result rep is @word32@, not @char@).
       charAtOffLong = case split of
         (haveAddr, oAddr) : (haveIdx, oIdx) : rest -> Right (VLong,
-          oAddr ++ coerceOps haveAddr VRef ++ oIdx ++ coerceOps haveIdx VInt
-          ++ [ OSwap
-             , OCheckCast "java/lang/String", OSwap
-             , OInvokeVirtual "java/lang/String" "charAt" "(I)C"
-             , OIntToLong] ++ discardVals rest, st1)
+          oAddr ++ coerceOps haveAddr VRef ++ [OCheckCast "[B"]
+          ++ oIdx ++ coerceOps haveIdx VInt
+          ++ [ OBALoad, OConstInt 0xFF, OIAnd, OIntToLong] ++ discardVals rest, st1)
         _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
       -- Foreign-memory word loads degrade to zero.
       offStubLong = Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
@@ -3977,7 +3998,7 @@ cWordPrimOp name args st = do
       -- keeps routing to the integer-lane @byteRead@ by result rep).
       | name `elem` ["readWord8Array#", "indexWord8Array#"] -> byteReadLong
       | name `elem` ["indexWord8OffAddr#", "readWord8OffAddr#"] -> byteAtOffLong
-      | name `elem` ["indexCharOffAddr#", "readCharOffAddr#", "indexWideCharOffAddr#", "readWideCharOffAddr#"] -> charAtOffLong
+      | Primop.isIndexCharOffAddrOp name -> charAtOffLong
       | name `elem` ["readWordOffAddr#", "indexWordOffAddr#", "readWord64OffAddr#"
                     , "indexWord64OffAddr#", "readInt64OffAddr#", "indexInt64OffAddr#"
                     , "readWord8ArrayAsAddr#", "indexWord8ArrayAsAddr#"] -> offStubLong
@@ -4892,19 +4913,18 @@ cCharPrimOp name args st = do
         | n == "ltChar#" = KLt
         | n == "leChar#" = KLe
         | otherwise = KEq
-      -- @Addr#@ string base with @Int#@ index through @String.charAt@.
+      -- @Addr#@ rodata base with @Int#@ index: raw byte, zero-extended.
       charAtOff = case split of
         (haveAddr, oAddr) : (haveIdx, oIdx) : rest -> Right (VInt,
-          oAddr ++ coerceOps haveAddr VRef ++ oIdx ++ coerceOps haveIdx VInt
-          ++ [ OSwap
-             , OCheckCast "java/lang/String", OSwap
-             , OInvokeVirtual "java/lang/String" "charAt" "(I)C"] ++ discardVals rest, st1)
+          oAddr ++ coerceOps haveAddr VRef ++ [OCheckCast "[B"]
+          ++ oIdx ++ coerceOps haveIdx VInt
+          ++ [ OBALoad, OConstInt 0xFF, OIAnd ] ++ discardVals rest, st1)
         _ -> stub
   case name of
     _ | name == "chr#" || name == "ord#" -> case split of
           [_] -> Right (VInt, ops, st1)
           _ -> stub
-      | name `elem` ["indexCharOffAddr#", "readCharOffAddr#", "indexWideCharOffAddr#", "readWideCharOffAddr#"] -> charAtOff
+      | Primop.isIndexCharOffAddrOp name -> charAtOff
       -- Typed @ByteArray@ char loads (w273-s9c): @Char#@ is four
       -- little-endian bytes; the @As*@ spellings use byte offsets.
       | name `elem` ["readCharArray#", "indexCharArray#"] ->
@@ -5131,12 +5151,37 @@ cStdoutOp name args st = do
       case lastMay [(vtype, tmp) | ((vtype, _), tmp) <- zip kept tmpSlots, vtype == VRef] of
         Nothing -> refuse ("stdout primop needs one string argument " ++ name)
         Just (chosenType, chosenTmp) ->
-          Right (VRef
+          let (tRef, stA) = freshTemp VRef st2
+              (tStr, stB) = freshTemp VRef stA
+              (tIdx, stC) = freshTemp VInt stB
+              (lStr, stD) = freshLabel "stdoutStr" stC
+              (lIdxOk, stE) = freshLabel "stdoutIdxOk" stD
+              (lend, stF) = freshLabel "stdoutEnd" stE
+              -- Legacy @String@ carriers print as-is; @byte[]@ rodata
+              -- tables decode as UTF-8 up to the first NUL (or the
+              -- table end when no terminator is present).
+              convertOps =
+                [ OLoadRef tRef, OInstanceOf "java/lang/String", OIfNe lStr
+                , OLoadRef tRef, OCheckCast "[B", OLdcString "UTF-8"
+                , OInvokeSpecial "java/lang/String" "<init>" "([BLjava/lang/String;)V"
+                , OStoreRef tStr
+                , OLoadRef tStr, OConstInt 0
+                , OInvokeVirtual "java/lang/String" "indexOf" "(I)I", OStoreInt tIdx
+                , OLoadInt tIdx, OConstInt 0, OIfIcmp KGe lIdxOk
+                , OLoadRef tStr
+                , OInvokeVirtual "java/lang/String" "length" "()I", OStoreInt tIdx
+                , OLabel lIdxOk
+                , OLoadRef tStr, OConstInt 0, OLoadInt tIdx
+                , OInvokeVirtual "java/lang/String" "substring" "(II)Ljava/lang/String;"
+                , OGoto lend
+                , OLabel lStr, OLoadRef tRef, OCheckCast "java/lang/String"
+                , OLabel lend ]
+          in Right (VRef
             , evalAll
               ++ [ OGetStatic "java/lang/System" "out" "Ljava/io/PrintStream;"
-                 , loadTyped chosenTmp chosenType
-                 , OCheckCast "java/lang/String", printOp, ONull ]
-            , st2)
+                 , loadTyped chosenTmp chosenType, OStoreRef tRef ]
+              ++ convertOps ++ [printOp, ONull]
+            , stF)
 
 -- | Collect non-erased stdout arguments.
 cStdoutArgs :: [AstArg] -> CState -> Either String ([(VType, [Op])], CState)
