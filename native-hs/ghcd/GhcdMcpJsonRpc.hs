@@ -421,13 +421,30 @@ resolveDeclRecordByString wep symS = case lookupDeclByName wep symS of
     Just sid -> lookupDeclRecord wep sid
     Nothing -> Nothing
 
+-- | @ghcd.diagnostics@: in-process typecheck replay over the resident
+-- epoch (See Note [W276 MCP in-process diagnostics and epoch refusal]
+-- in 'GhcdMcpTools'). An optional string @daemon_epoch@ param binds
+-- the call to the store fingerprint (INV-COMP-008); a present but
+-- non-string @daemon_epoch@, a negative epoch, or a missing epoch is
+-- @-32602@, while stale/unknown epochs and fingerprint drift refuse
+-- as @-32000@ with the epoch-token message and no diagnostics.
 doDiagnostics :: RpcEnv -> JVal -> IO RpcResult
 doDiagnostics env params = case getNum "epoch" params of
-  Just e -> do
-    r <- mcpDiagnostics (rpcStore env) (ep e) (getStr "file" params)
-    case r of
-      Left err -> pure (srvErr err)
-      Right ds -> pure (Right (jArr (map diagnosticToJson ds)))
+  Just e | e < 0 ->
+    pure (Left (-32602, "diagnostics needs epoch", Nothing))
+  Just e -> case lookupField "daemon_epoch" params of
+    Just (JString fp) -> do
+      r <- mcpDiagnosticsBound (rpcStore env) fp (ep e) (getStr "file" params)
+      case r of
+        Left err -> pure (srvErr err)
+        Right ds -> pure (Right (jArr (map diagnosticToJson ds)))
+    Just _badFp ->
+      pure (Left (-32602, "diagnostics needs string daemon_epoch", Nothing))
+    Nothing -> do
+      r <- mcpDiagnostics (rpcStore env) (ep e) (getStr "file" params)
+      case r of
+        Left err -> pure (srvErr err)
+        Right ds -> pure (Right (jArr (map diagnosticToJson ds)))
   Nothing -> pure (Left (-32602, "diagnostics needs epoch", Nothing))
 
 doDefinition :: RpcEnv -> JVal -> IO RpcResult

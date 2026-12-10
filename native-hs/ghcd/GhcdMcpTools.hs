@@ -33,6 +33,8 @@ module GhcdMcpTools
   , lookupDeclRecord
   , lookupDeclByName
   , mcpDiagnostics
+  , mcpDiagnosticsOf
+  , mcpDiagnosticsBound
   , mcpReferences
   , mcpSymbolReferencesAt
   , mcpMultiDirty
@@ -1537,16 +1539,37 @@ lookupDeclByName ep name =
 
 -- | Epoch diagnostics for one epoch (optionally one file), in @(file,
 -- startLine)@ order. Total: unknown files simply contribute nothing.
+--
+-- Note [W276 MCP in-process diagnostics and epoch refusal]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Goal 0037 @exe:ghc --mcp@ folds diagnostics into the unified binary:
+-- the typecheck replay below runs entirely in-process over the
+-- resident epoch snapshot (no subprocess spawn, no filesystem read),
+-- and the epoch token resolves through 'requireEpochForTool' so an
+-- evicted (stale) token refuses distinctly from a never-issued
+-- (unknown) one, both fail-closed with no diagnostics fabricated.
+-- 'mcpDiagnosticsBound' additionally requires the presented daemon
+-- fingerprint to match the store binding
+-- ('GhcdMcpEpoch.validateEpochTokenBoundIO', INV-COMP-008): a drifted
+-- daemon epoch, a malformed fingerprint, or an unbound store refuses
+-- before any decl is inspected. See Note [W276 MCP in-process
+-- diagnostics and epoch refusal] at 'mcpDiagnostics',
+-- 'mcpDiagnosticsOf' and 'mcpDiagnosticsBound'.
 mcpDiagnostics :: MVar EpochStore -> EpochId -> Maybe String -> IO (Either String [Diagnostic])
 mcpDiagnostics mv eid mfile = do
-  mep <- lookupEpoch mv eid
-  case mep of
-    Nothing -> pure (Left "unknown epoch")
-    Just ep ->
-      let decls = [d | d <- Map.elems (epDecls ep), maybe True (== declFile d) mfile]
-          tenv = topEnvOf ep
-      in pure (Right (sortOn (\dg -> (diagFile dg, spanStartLine (diagSpan dg)))
-        (concatMap (diagOne tenv) decls)))
+  mep <- requireEpochForTool mv eid
+  pure (fmap (\ep -> mcpDiagnosticsOf ep mfile) mep)
+
+-- | Pure in-process typecheck replay over one resolved snapshot:
+-- arity, parse, type, hole and impurity diagnostics in @(file,
+-- startLine)@ order. See Note [W276 MCP in-process diagnostics and
+-- epoch refusal].
+mcpDiagnosticsOf :: WorkspaceEpoch -> Maybe String -> [Diagnostic]
+mcpDiagnosticsOf ep mfile =
+  let decls = [d | d <- Map.elems (epDecls ep), maybe True (== declFile d) mfile]
+      tenv = topEnvOf ep
+  in sortOn (\dg -> (diagFile dg, spanStartLine (diagSpan dg)))
+       (concatMap (diagOne tenv) decls)
   where
     diagOne tenv d =
       let file = declFile d
@@ -1600,6 +1623,17 @@ mcpDiagnostics mv eid mfile = do
               [FixEdit file defSp ("-- blocked: " ++ show (rejCategory rej)) 0]
           ]
         Right () -> []
+
+-- | Daemon-epoch-bound diagnostics: fingerprint first (malformed,
+-- unbound or drifted refuses, INV-COMP-008), then the stale/unknown
+-- epoch refusal, then the in-process replay. See Note [W276 MCP
+-- in-process diagnostics and epoch refusal].
+mcpDiagnosticsBound :: MVar EpochStore -> String -> EpochId -> Maybe String -> IO (Either String [Diagnostic])
+mcpDiagnosticsBound mv fp eid mfile = do
+  mep <- validateEpochTokenBoundIO mv fp eid
+  case mep of
+    Left tokErr -> pure (Left (renderEpochTokenError tokErr))
+    Right ep -> pure (Right (mcpDiagnosticsOf ep mfile))
 
 -- | Callers and callees of a symbol with declaration spans, depth-bounded
 -- like 'getDeclSlice'. Total: unknown symbols give 'Nothing'.
