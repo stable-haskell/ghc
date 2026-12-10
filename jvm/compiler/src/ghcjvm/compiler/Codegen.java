@@ -26981,27 +26981,24 @@ final class Codegen {
       cases.add(java.lang.classfile.instruction.SwitchCase.of((int) (long) keys.get(i), arms.get(i)));
     }
     emitSwitch(cb, keys, defL, cases);
-    // The common tail exists only for the otherwise-tail (slot) chain, where
-    // arm bodies fall through at runtime and must skip the sibling arms. In
-    // the normal case every arm terminates (or loops back), so no join point
-    // is emitted at all: a dead goto or a label dangling at the end of the
-    // method would be rewritten by the class builder (athrow + Throwable
-    // handler), which the loader refuses.
+    // The common tail exists only for the otherwise-tail (slot) chain. Every
+    // arm terminates on every path (deliver ends in ireturn or a transfer
+    // goto; the same invariant the slot == null case below relies on), so no
+    // per-arm goto joins the tail: after a terminating arm that goto is dead
+    // bytes, which the class builder rewrites with athrow plus a Throwable
+    // handler/frame the Loader refuses (w275: Data.Text b366). The tail
+    // label is bound at the default landing instead, where the otherwise
+    // driver emits the stashed level next, mid-method.
     Label tail = slot != null ? cb.newLabel() : null;
     for (int i = 0; i < alts.size(); i++) {
       cb.labelBinding(arms.get(i));
       expr(alts.get(i).rhs(), outer, m, null);
-      if (tail != null) {
-        cb.goto_(tail);
-      }
     }
     cb.labelBinding(defL);
     if (slot != null) {
       slot.next = deflt;
       slot.outer = outer;
       slot.advanced = true;
-      // The arms above jump here; the otherwise driver emits the stashed
-      // level next, so this empty tail sits mid-method, never at its end.
       cb.labelBinding(tail);
       return;
     }
@@ -27038,9 +27035,10 @@ final class Codegen {
       longs.add((long) tag);
     }
     emitSwitch(cb, longs, defL, cases);
-    // As in the prim switch: the common tail exists only for the
-    // otherwise-tail chain; normally every arm terminates and no join point
-    // is emitted.
+    // As in the prim switch: every arm terminates on every path, so no
+    // per-arm goto joins the otherwise-tail tail label — after a terminating
+    // arm it is dead bytes the builder rewrites into a Loader-refused
+    // Throwable trap (w275). The tail binds at the default landing below.
     Label tail = slot != null ? cb.newLabel() : null;
     for (int i = 0; i < alts.size(); i++) {
       Alt a = alts.get(i);
@@ -27052,9 +27050,6 @@ final class Codegen {
       readFields(scrut, con, a.binders(), m);
       expr(a.rhs(), outer, m, null);
       restoreSiblingScope(m, sibLocals, sibReps, sibJoins, sibFns, sibZero, sibInline);
-      if (tail != null) {
-        cb.goto_(tail);
-      }
     }
     restoreSiblingScope(m, sibLocals, sibReps, sibJoins, sibFns, sibZero, sibInline);
     cb.labelBinding(defL);
