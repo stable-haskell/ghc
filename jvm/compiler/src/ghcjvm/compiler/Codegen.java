@@ -15278,13 +15278,17 @@ final class Codegen {
       return;
     }
     // W273 applicative-conditional row: a saturated unless/when call
-    // whose defining module is absent lowers to its defining case
-    // split inline (see Admission.APPLICATIVE_COND_MODULE). Module-
-    // present programs keep the normal call path below unchanged.
+    // whose defining binding is absent lowers to its defining case
+    // split inline (see Admission.APPLICATIVE_COND_MODULE). W276-s1c:
+    // the gate is binding-absence (top == null), not module-absence:
+    // a partial document that carries the module but not the binding
+    // (the absent-sum lane above already fires on top == null alone)
+    // must not fall through to the "call reached code generation"
+    // refusal. Module-present programs with the real binding keep the
+    // normal call path below unchanged (top != null there).
     if (top == null
         && Admission.isApplicativeConditional(f)
         && args.size() == 3
-        && !admission.hasModule(f.module())
         && args.get(0) instanceof VarArg
         && args.get(1) instanceof VarArg
         && args.get(2) instanceof VarArg) {
@@ -20839,6 +20843,16 @@ final class Codegen {
     // Otherwise keep the ImportBootstrap ConstantCallSite for separate-JAR
     // $direct imports whose exact label index b<N> is not in this doc.
     String directWorker = directStaticWorkerName(f);
+    // W276-s1c: synthetic-only callees (absentSumFieldError, Control.Monad
+    // unless/when/forever/replicateM_) never mint a static $sdirect site:
+    // the defining module may be absent from a partial boot package, so
+    // the named forwarder may not exist (link refusal). Clearing the
+    // worker keeps the ImportBootstrap/Info.invokeDirect trampoline
+    // below, which importSite already refuses for these identities;
+    // the eager machine owns their synthetic legs.
+    if (directWorker != null && ImportDirectLowering.isSyntheticOnlyCallee(f)) {
+      directWorker = null;
+    }
     // Only $direct/$sdirect workers share this path's (Fiber, lanes...)->int
     // shape; $pure/$pureRec/$unboxed/$jvmDirect have their own conventions
     // and keep the bootstrap/register path. The static target is always the
@@ -20889,6 +20903,13 @@ final class Codegen {
     // ImportBootstrap (ADR 0012 §1c); hand-built callers keep the
     // Info.invokeDirect* path byte-identically (the site is null unless
     // ImportDirectLowering.isImportBootstrapDoc holds).
+    // W276-s1c: the --cp index hit above must not resurrect a static
+    // $sdirect for a synthetic-only callee either (stale index entry,
+    // absent defining module); see the directStaticWorkerName guard.
+    if (directWorker != null && ImportDirectLowering.isSyntheticOnlyCallee(f)) {
+      directWorker = null;
+      directWorkerClass = null;
+    }
     java.lang.constant.DynamicCallSiteDesc importSite = directWorker != null
         ? null
         : ImportDirectLowering.importSite(doc, f, vals.size(), invokeMt);

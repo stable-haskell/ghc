@@ -550,7 +550,10 @@ final class JvmDirectWorkerLowering {
     if (!(a.rhs() instanceof App app) || app.args() == null || !app.args().isEmpty()) {
       return false;
     }
-    return isDivZeroCall(app.fun()) || isOverflowCall(app.fun());
+    // W276-s1c: a zero-argument absent-sum arm is a bottom arm too (it
+    // never returns a lane), so mixed word-lane joins stay admissible.
+    return isDivZeroCall(app.fun()) || isOverflowCall(app.fun())
+        || isAbsentSumCall(app.fun());
   }
 
   /** See Note [Guard-absorbed division] (p0-direct-loop-fold). */
@@ -1711,8 +1714,10 @@ final class JvmDirectWorkerLowering {
       }
       Rep declared = resultRep(all.get(k));
       Rep lane = bodyLane.get(k);
+      // W276-s1c: unboxed-sum tag results cross INT/WORD on the one long
+      // lane (Admission.sameWordLane), as in the arm-join lane walk.
       if (lane == null || declared == null || lane.isRef() != declared.isRef()
-          || !lane.equals(declared)) {
+          || (!lane.equals(declared) && !Admission.sameWordLane(lane, declared))) {
         layers.put(k, "LANE_MISMATCH");
         continue;
       }
@@ -4906,6 +4911,51 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
+   * W276-s1c: whether {@code fun} is a synthetic-only Control.Monad
+   * helper -- the exact {@code ghc-internal}/{@code GHC.Internal.Control.Monad}
+   * identities {@code unless}/{@code when} (Admission's applicative-
+   * conditional row) plus {@code forever}/{@code replicateM_} under the
+   * same identity shape (ImportDirectLowering's synthetic-only set).
+   * Their defining module may be absent from a partial boot package,
+   * so a $jvmDirect worker must never resolve them to a fellow worker:
+   * the call deoptimizes to the eager path, which owns the synthetic
+   * legs exactly like the absent-sum panic above. Same-named user
+   * callees (other module/unit) are unaffected.
+   */
+  static boolean isMonadSyntheticCall(Ident fun) {
+    if (Admission.isApplicativeConditional(fun)) {
+      return true;
+    }
+    return fun != null
+        && "binding".equals(fun.entity())
+        && Admission.APPLICATIVE_COND_UNIT.equals(fun.unit())
+        && Admission.APPLICATIVE_COND_MODULE.equals(fun.module())
+        && "v".equals(fun.ns())
+        && fun.ord() < 0
+        && ("forever".equals(fun.name()) || "replicateM_".equals(fun.name()));
+  }
+
+  /** W276-s1c: synthetic-only callees (absent-sum panic or Control.Monad helpers). */
+  static boolean isSyntheticOnlyCall(Ident fun) {
+    return isAbsentSumCall(fun) || isMonadSyntheticCall(fun);
+  }
+
+  /**
+   * W276-s1c: saturated synthetic-monad call shape: {@code unless}/
+   * {@code when} take (dict, cond, action), {@code forever} takes
+   * (dict, action), {@code replicateM_} takes (dict, count, action).
+   * Every shape answers the monadic action type, a lifted reference.
+   */
+  static boolean isSyntheticMonadApp(App app) {
+    if (app == null || app.fun() == null || app.args() == null) {
+      return false;
+    }
+    String name = app.fun().name();
+    int want = ("forever".equals(name) ? 2 : 3);
+    return isMonadSyntheticCall(app.fun()) && app.args().size() == want;
+  }
+
+  /**
    * W29V: atomic state primops also admitted through {@code (#,#)} pair
    * {@code multi} cases (the real frontend shape for stateful primops:
    * {@code case casIntArray# ... of (# s', x #)}). Single-result
@@ -5220,7 +5270,8 @@ final class JvmDirectWorkerLowering {
           || isOverflowCall(app.fun())
           || isBignumUnaryCall(app.fun()) || isBignumFromWordCall(app.fun())
           || isBignumToWordCall(app.fun()) || isBignumCmpCall(app.fun())
-          || isBignumPairCall(app.fun()) || isListIndexCall(app.fun())) {
+          || isBignumPairCall(app.fun()) || isListIndexCall(app.fun())
+          || isSyntheticOnlyCall(app.fun())) {
         return null;
       }
       Rep funRep = scope.get(app.fun().key());
@@ -5647,6 +5698,11 @@ final class JvmDirectWorkerLowering {
         if (isAbsentSumCall(app2.fun()) && app2.args().isEmpty()) {
           return Rep.LIFTED;
         }
+        // W276-s1c: a saturated synthetic-monad call answers the lifted
+        // monadic action type (deopt edge; see isSyntheticMonadApp).
+        if (isSyntheticMonadApp(app2)) {
+          return Rep.LIFTED;
+        }
       }
       if (e instanceof CaseE c) {
         if (c.altType() != null && "multi".equals(c.altType().t())) {
@@ -5676,7 +5732,12 @@ final class JvmDirectWorkerLowering {
           if (lane == null) {
             lane = r;
           } else if (!lane.equals(r)) {
-            return null;
+            // W276-s1c: unboxed-sum tags cross INT/WORD on the one long
+            // lane (Admission.sameWordLane); sized/reference mismatches
+            // still refuse the join.
+            if (!Admission.sameWordLane(lane, r)) {
+              return null;
+            }
           }
         }
         return lane;
@@ -6532,6 +6593,18 @@ final class JvmDirectWorkerLowering {
       // eager machine raises exactly, mirroring divZeroError).
       if (isAbsentSumCall(app.fun())) {
         return app.args().isEmpty();
+      }
+      // W276-s1c: a saturated synthetic-monad call is a deopt edge
+      // (abort before the site; the eager path owns the synthetic leg).
+      // Under-saturated or lane-less shapes stay refused as before.
+      if (isSyntheticMonadApp(app)) {
+        for (Arg a : app.args()) {
+          Rep r = argRep(a, scope);
+          if (r == null || !isAdmittedLane(r)) {
+            return deny("APP_SYNTH_MONAD_ARG");
+          }
+        }
+        return true;
       }
       // W31: dynamic higher-order calls admitted as bounce edges (the
       // emitter resolves the target before the loop head for invariant
@@ -11687,7 +11760,8 @@ final class JvmDirectWorkerLowering {
           || isOverflowCall(app.fun())
           || isBignumUnaryCall(app.fun()) || isBignumFromWordCall(app.fun())
           || isBignumToWordCall(app.fun()) || isBignumCmpCall(app.fun())
-          || isBignumPairCall(app.fun()) || isListIndexCall(app.fun())) {
+          || isBignumPairCall(app.fun()) || isListIndexCall(app.fun())
+          || isSyntheticOnlyCall(app.fun())) {
         return false;
       }
       Codegen.Local f = env.get(app.fun().key());
@@ -12340,6 +12414,12 @@ final class JvmDirectWorkerLowering {
         deoptCall(app);
         return;
       }
+      // W276-s1c: saturated synthetic-monad calls deoptimize likewise
+      // (Scan admitted the shape with a lifted lane above).
+      if (isSyntheticMonadApp(app)) {
+        deoptCall(app);
+        return;
+      }
       // W31: dynamic higher-order calls never reach value position
       // except through an admitted case scrutinee (handled in
       // wordCase/refCase): anything else here is an internal
@@ -12434,6 +12514,11 @@ final class JvmDirectWorkerLowering {
       // W257-01: absent-sum panic in tail position (see the value
       // path above).
       if (isAbsentSumCall(app.fun()) && app.args().isEmpty()) {
+        deoptCall(app);
+        return;
+      }
+      // W276-s1c: saturated synthetic-monad call in tail position.
+      if (isSyntheticMonadApp(app)) {
         deoptCall(app);
         return;
       }
