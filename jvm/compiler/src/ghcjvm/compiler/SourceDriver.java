@@ -758,6 +758,65 @@ public final class SourceDriver {
    * duplicate parser.
    */
   public static int run(String[] argv) {
+    // Per-request isolation (resident worker): --pkg-cas-dir publishes its
+    // value through this system property (see {@link #runRequest}); snapshot
+    // and restore it so a flagged request can never leak its cache directory
+    // into a later flagless request in the same JVM. Cold runs restore to the
+    // launcher's own value (unset), byte-identical to the historical route.
+    String prevCasDir = System.getProperty(
+        ghcjvm.compiler.driver.PkgCasDriverCache.PROP_DIR);
+    try {
+      return runRequest(argv);
+    } finally {
+      restoreProperty(ghcjvm.compiler.driver.PkgCasDriverCache.PROP_DIR, prevCasDir);
+    }
+  }
+
+  /** Restores one system property to a snapshot value (null clears it). */
+  private static void restoreProperty(String key, String previous) {
+    if (previous == null) {
+      System.clearProperty(key);
+    } else {
+      System.setProperty(key, previous);
+    }
+  }
+
+  /** Applies one {@code -Dkey=value} backend flag token as a system property. */
+  private static void applyDefine(String token) {
+    String kv = token.substring(2);
+    int eq = kv.indexOf('=');
+    if (eq > 0) {
+      System.setProperty(kv.substring(0, eq), kv.substring(eq + 1));
+    }
+  }
+
+  /**
+   * Runs the pipeline with this request's profiling codegen properties in
+   * effect. The cold compiler child receives {@code -Dghcjvm.codegen.prof}
+   * and {@code -Dghcjvm.codegen.profScope} through its launcher argv (see
+   * {@code driver.DriverPipeline#compileJvmArgs}); the resident in-process
+   * lane has no launcher, so the same tokens are applied ambiently for the
+   * call and restored afterwards, keeping warm output byte-identical to cold
+   * and keeping a profiling request from arming later plain requests.
+   */
+  private static Result compileScoped(Request request, java.util.List<String> extraFrontendArgs) {
+    String prevProf = System.getProperty("ghcjvm.codegen.prof");
+    String prevScope = System.getProperty("ghcjvm.codegen.profScope");
+    try {
+      for (String token : CcsProfPhaseHook.compileJvmArgsFor(extraFrontendArgs)) {
+        applyDefine(token);
+      }
+      for (String token : CcsProfPhaseHook.compileJvmScopeArgsFor(extraFrontendArgs)) {
+        applyDefine(token);
+      }
+      return compile(request);
+    } finally {
+      restoreProperty("ghcjvm.codegen.prof", prevProf);
+      restoreProperty("ghcjvm.codegen.profScope", prevScope);
+    }
+  }
+
+  private static int runRequest(String[] argv) {
     String output = null;
     String opt = "-O1";
     double timeoutS = 1800;
@@ -1190,7 +1249,7 @@ public final class SourceDriver {
     } catch (IllegalArgumentException e) {
       return usageError(e.getMessage());
     }
-    Result result = compile(request);
+    Result result = compileScoped(request, extraFrontendArgs);
     if (timings && !result.timingsNanos().isEmpty()) {
       result.timingsNanos().forEach(
           (phase, nanos) -> System.err.println("timings: " + phase + " " + nanos + "ns"));

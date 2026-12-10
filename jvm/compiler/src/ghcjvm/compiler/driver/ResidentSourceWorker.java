@@ -346,51 +346,67 @@ public final class ResidentSourceWorker {
     ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
     PrintStream prevOut = System.out;
     PrintStream prevErr = System.err;
+    String prevUserDir = System.getProperty("user.dir");
     System.setOut(new PrintStream(outBuf, true, StandardCharsets.UTF_8));
     System.setErr(new PrintStream(errBuf, true, StandardCharsets.UTF_8));
     // The driver resolves relative spellings against user.dir at request
-    // time; single-flight per JVM makes this race-free.
+    // time; single-flight per JVM makes this race-free. The pre-request
+    // value is restored in the finally below so no request's cwd can leak
+    // into idle/ping handling or a later request that reads user.dir
+    // before rebinding it.
     System.setProperty("user.dir", cwd);
     String[] cli = argv.toArray(new String[0]);
     Future<Integer> task = exec.submit(() -> SourceDriver.run(cli));
-    int rc;
-    String failure = null;
-    boolean fatal = false;
     try {
-      rc = task.get(timeoutMs, TimeUnit.MILLISECONDS);
-    } catch (TimeoutException e) {
-      // Never restore the streams here: the stale task may still be
-      // printing into the per-request buffers, and restoring would let
-      // it corrupt the protocol stream or a later response. Emit the
-      // timeout verdict, flush, and halt; the supervisor respawns clean.
-      emit(protocolOut, "{\"id\":" + jsonOf(id) + ",\"rc\":124,\"stdout\":\"\","
-          + "\"stderr\":" + quote("request timed out after " + timeoutMs + "ms")
+      int rc;
+      String failure = null;
+      boolean fatal = false;
+      try {
+        rc = task.get(timeoutMs, TimeUnit.MILLISECONDS);
+      } catch (TimeoutException e) {
+        // Never restore the streams here: halt never returns, so the
+        // finally below does not run and the stale task may still be
+        // printing into the per-request buffers; restoring would let it
+        // corrupt the protocol stream or a later response. Emit the
+        // timeout verdict, flush, and halt; the supervisor respawns clean.
+        emit(protocolOut, "{\"id\":" + jsonOf(id) + ",\"rc\":124,\"stdout\":\"\","
+            + "\"stderr\":" + quote("request timed out after " + timeoutMs + "ms")
+            + ",\"elapsed_ms\":" + elapsedMs(start) + "}");
+        protocolOut.flush();
+        Runtime.getRuntime().halt(124);
+        return;
+      } catch (ExecutionException e) {
+        rc = 1;
+        failure = stackOf(e.getCause());
+        fatal = e.getCause() instanceof VirtualMachineError;
+      } catch (InterruptedException e) {
+        // Clear the flag instead of restoring it: this thread serves the
+        // next request, and a sticky interrupt would make its Future.get
+        // throw immediately, corrupting an unrelated later response.
+        Thread.interrupted();
+        rc = 1;
+        failure = "interrupted while waiting for the compile task";
+      }
+      String stdout = outBuf.toString(StandardCharsets.UTF_8);
+      String stderr = errBuf.toString(StandardCharsets.UTF_8);
+      if (failure != null) {
+        stderr = stderr + failure;
+      }
+      emit(protocolOut, "{\"id\":" + jsonOf(id) + ",\"rc\":" + rc
+          + ",\"stdout\":" + quote(stdout) + ",\"stderr\":" + quote(stderr)
           + ",\"elapsed_ms\":" + elapsedMs(start) + "}");
-      protocolOut.flush();
-      Runtime.getRuntime().halt(124);
-      return;
-    } catch (ExecutionException e) {
-      rc = 1;
-      failure = stackOf(e.getCause());
-      fatal = e.getCause() instanceof VirtualMachineError;
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      rc = 1;
-      failure = "interrupted while waiting for the compile task";
-    }
-    String stdout = outBuf.toString(StandardCharsets.UTF_8);
-    String stderr = errBuf.toString(StandardCharsets.UTF_8);
-    if (failure != null) {
-      stderr = stderr + failure;
-    }
-    System.setOut(prevOut);
-    System.setErr(prevErr);
-    emit(protocolOut, "{\"id\":" + jsonOf(id) + ",\"rc\":" + rc
-        + ",\"stdout\":" + quote(stdout) + ",\"stderr\":" + quote(stderr)
-        + ",\"elapsed_ms\":" + elapsedMs(start) + "}");
-    if (fatal) {
-      protocolOut.flush();
-      Runtime.getRuntime().halt(1);
+      if (fatal) {
+        protocolOut.flush();
+        Runtime.getRuntime().halt(1);
+      }
+    } finally {
+      System.setOut(prevOut);
+      System.setErr(prevErr);
+      if (prevUserDir == null) {
+        System.clearProperty("user.dir");
+      } else {
+        System.setProperty("user.dir", prevUserDir);
+      }
     }
   }
 

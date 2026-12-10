@@ -137,12 +137,21 @@ public final class Main {
     final Path emitDir;
     final Path statsJson;
     final boolean lint;
+    /**
+     * Boot-document lint flag captured alongside {@link #lint} at resolution
+     * time. Boot documents historically read {@code ghcjvm.opt.lint} with a
+     * false default (only an explicitly set property arms their lint), while
+     * user documents use the true default; capturing both here keeps one
+     * run's flags from being re-read mid-compile in a resident JVM.
+     */
+    final boolean bootLint;
 
-    OptSettings(String spec, Path emitDir, Path statsJson, boolean lint) {
+    OptSettings(String spec, Path emitDir, Path statsJson, boolean lint, boolean bootLint) {
       this.spec = spec;
       this.emitDir = emitDir;
       this.statsJson = statsJson;
       this.lint = lint;
+      this.bootLint = bootLint;
     }
 
     /** Property-only resolution (the static {@code compile} API seam). */
@@ -151,7 +160,8 @@ public final class Main {
           System.getProperty("ghcjvm.opt.jstg", "default"),
           propPath("ghcjvm.opt.emitDir"),
           propPath("ghcjvm.opt.statsJson"),
-          Boolean.parseBoolean(System.getProperty("ghcjvm.opt.lint", "true")));
+          Boolean.parseBoolean(System.getProperty("ghcjvm.opt.lint", "true")),
+          Boolean.parseBoolean(System.getProperty("ghcjvm.opt.lint", "false")));
     }
 
     private static Path propPath(String key) {
@@ -376,6 +386,11 @@ public final class Main {
    * the CLI would have produced.
    */
   public static int run(String[] argv) {
+    // Per-request isolation: drop any cross-JAR worker index a previous
+    // in-process compile installed in this JVM. compileProgram installs
+    // this run's own index before emitting, and the cas-condy store lane
+    // below still observes it within this run, exactly as cold.
+    Codegen.CrossJarWorkers.setActive(Map.of());
     Trace trace = null;
     for (int i = 0; i < argv.length; i++) {
       if ((argv[i].equals("--jar") || argv[i].equals("--boot-docs") || argv[i].equals("--ref-doc")
@@ -515,7 +530,7 @@ public final class Main {
         return usage(collision);
       }
     }
-    OptSettings opt = new OptSettings(optSpec, emitDir, statsJson, base.lint);
+    OptSettings opt = new OptSettings(optSpec, emitDir, statsJson, base.lint, base.bootLint);
     StatsCollector stats = statsJson == null ? null : new StatsCollector();
     try {
       CompileOutcome result =
@@ -818,7 +833,7 @@ public final class Main {
         // program map below holds the strong reference through Admission
         // and Codegen so the WeakDocKey DocMeta stays live.
         Doc bd;
-        boolean bootLint = "true".equalsIgnoreCase(System.getProperty("ghcjvm.opt.lint"));
+        boolean bootLint = opt.bootLint;
         try {
           bd = DocMemo.optimize(read, bootHash, opt.spec, new OptCtx(bootLint, 4));
         } catch (IllegalArgumentException e) {
