@@ -95,6 +95,8 @@ module MstgOptGeneral
   , strictConProjBind
   , isStrictConProjSite
   , countStrictConProjSites
+  , etaReduce
+  , countEtaSites
   ) where
 
 import Data.List (isSuffixOf)
@@ -4613,3 +4615,326 @@ safeIndex (x : _) 0 = Just x
 safeIndex (_ : rest) n
   | n < 0 = Nothing
   | otherwise = safeIndex rest (n - 1)
+
+-- Note [Eta Reduction and Dead Parameter Elimination]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Two closure-shape simplifications keyed strictly on binder
+-- structure, occurrence shape, and arity (never on names):
+--
+-- * Eta: @g = \a1 .. an -> f a1 .. an@ collapses to @f@ itself.
+--   Every call site @g x1 .. xn@ is retargeted to @f@ and the
+--   wrapper binder drops (dead-binder elimination). The body
+--   application is untouched in meaning: a call through @g@ and a
+--   direct call through @f@ bind the same arguments to the same
+--   parameters, so 'MstgEval' observes identical values. (The
+--   alternative spelling @MThunk (MVar f)@ is NOT equivalent here:
+--   the evaluator applies only 'BClosure' values to arguments, so
+--   the binder must disappear and its call sites must name @f@.)
+-- * Dead parameter: a parameter absent from the scope-correct free
+--   variables of the body ('freeVarsExprStrict') is dropped from
+--   the closure and the matching argument is dropped at every
+--   call site. Recursive calls in the body are call sites too.
+--
+-- Soundness gates (every violation leaves the binder untouched):
+--
+-- * The binder is bound exactly once in the module, is not an
+--   external, and is either module-local or explicitly
+--   non-exported ('Just False'): dropping or re-ariting an
+--   exported top-level binder would strand cross-module callers
+--   this module cannot rewrite.
+-- * Every occurrence of the binder in the module is a
+--   function-position use ('MApp', 'MDirectCall', or
+--   'MPureRecCall') whose argument count equals the closure
+--   parameter count. Bare-variable, argument, scrutinee,
+--   constructor-field, and 'MTmcLoop' function-field uses refuse:
+--   'MstgEval' treats those as values, and a closure value is not
+--   interchangeable with its eta target there.
+-- * Eta additionally requires a non-empty parameter list, the
+--   target applied to exactly the parameter variables in order in
+--   one of the three call forms, the target distinct from the
+--   wrapper binder and from every parameter.
+-- * Malformed binder inputs (shadowing, representation drift)
+--   return the module unchanged, mirroring the other passes.
+--
+-- Termination: each successful rewrite strictly decreases the
+-- measure (binding count + parameter count), which bounds the
+-- fixpoint fuel computed once from the input module. Declared
+-- capture lists are recomputed by 'refreshFrees' at the end, so a
+-- dropped binder never strands in a nested closure's free list.
+
+-- | All bindings anywhere in a module (top-level and nested).
+etaAllBinds :: MstgModule -> [MstgBind]
+etaAllBinds mm = concatMap itemBinds (mstgItems mm)
+  where
+    itemBinds (MBindGroup _ binds) = concatMap bindBinds binds
+    itemBinds (MStringItem _ _) = []
+    bindBinds bind@(MstgBind _ rhs) = bind : rhsBinds rhs
+    rhsBinds rhs = case rhs of
+      MClosure _ _ _ _ body _ _ -> exprBinds body
+      MThunk body -> exprBinds body
+      MSingleEntry body -> exprBinds body
+      MConRhs _ _ _ _ -> []
+      MSelector _ _ _ -> []
+    exprBinds expr = case expr of
+      MCase scrut _ _ alts -> exprBinds scrut ++ concatMap altBinds alts
+      MLet _ binds body -> concatMap bindBinds binds ++ exprBinds body
+      MLetNoEscape _ binds body -> concatMap bindBinds binds ++ exprBinds body
+      MTick _ body -> exprBinds body
+      MSpeculativeEval _ fast fallback -> exprBinds fast ++ exprBinds fallback
+      MTmcLoop _ _ nil _ _ _ -> exprBinds nil
+      MSimdCountedLoop _ _ _ body -> exprBinds body
+      MChargeBytes _ body -> exprBinds body
+      _ -> []
+    altBinds (MstgAlt _ _ rhs) = exprBinds rhs
+
+-- | Eta target of one binding: @Just f@ when the RHS is a closure
+-- whose bare body applies @f@ to exactly its parameters in order.
+etaTargetOf :: MstgBind -> Maybe MstgIdent
+etaTargetOf (MstgBind binder (MClosure _ _ _ params@(_ : _) body _ _)) =
+  case body of
+    MApp fun args -> etaMatch fun args
+    MDirectCall fun args _ -> etaMatch fun args
+    MPureRecCall fun args _ _ -> etaMatch fun args
+    _ -> Nothing
+  where
+    etaMatch fun args
+      | fun /= binderIdent binder
+      , fun `notElem` map binderIdent params
+      , args == map (MVarArg . binderIdent) params = Just fun
+      | otherwise = Nothing
+etaTargetOf _ = Nothing
+
+-- | Count of structurally eta-shaped, eligible, uniquely bound
+-- closures in a module (testing query; firing additionally
+-- requires the use-shape gates in 'etaOnce').
+countEtaSites :: MstgModule -> Int
+countEtaSites mm = length [() | bind <- binds, etaEligible mm uniques bind, etaTargetOf bind /= Nothing]
+  where
+    binds = etaAllBinds mm
+    uniques = etaUniqueIdents binds
+
+-- | Binder identities bound exactly once in a module, in one
+-- 'Map' counting pass (the uniqueness gate is probed per binder).
+etaUniqueIdents :: [MstgBind] -> Set.Set MstgIdent
+etaUniqueIdents binds =
+  Set.fromList [ident | (ident, count) <- Map.toList counts, count == (1 :: Int)]
+  where
+    counts = Map.fromListWith (+) [(binderIdent binder, 1 :: Int) | MstgBind binder _ <- binds]
+
+-- | A binder may be dropped or re-arited only when no caller
+-- outside this module can name it: module-local binders qualify
+-- outright; top-level binders must be explicitly non-exported.
+etaEligible :: MstgModule -> Set.Set MstgIdent -> MstgBind -> Bool
+etaEligible mm uniques (MstgBind binder rhs) =
+  case rhs of
+    MClosure _ _ _ _ _ _ _ ->
+      (isLocalIdent ident || binderExported binder == Just False)
+        && ident `notElem` [e | MstgExternal e _ _ _ _ _ <- mstgExternals mm]
+        && ident `Set.member` uniques
+    _ -> False
+  where
+    ident = binderIdent binder
+
+-- | Occurrence scan for one binder: @(function arities, bad uses)@.
+-- Function-position uses report their argument count; every other
+-- occurrence (bare variable, argument, 'MTmcLoop' function field)
+-- counts as a bad use. Declared capture lists are not occurrences:
+-- 'refreshFrees' recomputes them after the rewrite.
+etaScanUses :: MstgIdent -> MstgModule -> ([Int], Int)
+etaScanUses target mm = foldr itemUses ([], 0) (mstgItems mm)
+  where
+    itemUses (MBindGroup _ binds) acc = foldr bindUses acc binds
+    itemUses (MStringItem _ _) acc = acc
+    bindUses (MstgBind _ rhs) acc = rhsUses rhs acc
+    rhsUses rhs acc = case rhs of
+      MClosure _ _ _ _ body _ _ -> exprUses body acc
+      MThunk body -> exprUses body acc
+      MSingleEntry body -> exprUses body acc
+      MConRhs _ _ args _ -> foldArgsUses acc args
+      MSelector _ _ scrut -> argUse scrut acc
+    exprUses expr acc = case expr of
+      MApp fun args -> funUse fun args acc
+      MVar v -> if v == target then badUse acc else acc
+      MLit _ -> acc
+      MCon _ args -> foldArgsUses acc args
+      MOp _ args _ _ -> foldArgsUses acc args
+      MCase scrut _ _ alts -> exprUses scrut (foldr altUses acc alts)
+      MLet _ binds body -> foldr bindUses (exprUses body acc) binds
+      MLetNoEscape _ binds body -> foldr bindUses (exprUses body acc) binds
+      MTick _ body -> exprUses body acc
+      MDirectCall fun args _ -> funUse fun args acc
+      MPureRecCall fun args _ _ -> funUse fun args acc
+      MUnboxedReturn _ args -> foldArgsUses acc args
+      MAllocCon _ _ args -> foldArgsUses acc args
+      MAllocSelector _ _ scrut -> argUse scrut acc
+      MSpeculativeEval _ fast fallback -> exprUses fast (exprUses fallback acc)
+      MRegionVirtualCon _ args -> foldArgsUses acc args
+      MTmcLoop _ input nil cons elemFn tailFn ->
+        foldArgsUses (exprUses nil (argUse input acc))
+          [MVarArg cons, MVarArg elemFn, MVarArg tailFn]
+      MManagedSlice a b c -> foldArgsUses acc [a, b, c]
+      MSimdCountedLoop _ _ bound body -> argUse bound (exprUses body acc)
+      MMakeHaskellWeak key val fin -> foldArgsUses acc (key : val : maybe [] (: []) fin)
+      MChargeBytes _ body -> exprUses body acc
+    funUse fun args (arities, bad)
+      | fun == target = (length args : arities, bad + argsBad args)
+      | otherwise = (arities, bad + argsBad args)
+    argsBad = sum . map argBad
+    argBad (MVarArg v) = if v == target then 1 else 0
+    argBad (MLitArg _) = 0
+    argUse arg (arities, bad) = (arities, bad + argBad arg)
+    badUse (arities, bad) = (arities, bad + 1)
+    foldArgsUses acc args = (fst acc, snd acc + argsBad args)
+    altUses (MstgAlt _ _ rhs) acc = exprUses rhs acc
+
+-- | How call sites of the rewritten binder change.
+data EtaRewrite = EtaRetarget MstgIdent | EtaStrip [Int] deriving (Eq, Show)
+
+etaStripArgs :: EtaRewrite -> [MstgArg] -> [MstgArg]
+etaStripArgs (EtaStrip idxs) args =
+  [arg | (i, arg) <- zip [0 :: Int ..] args, i `notElem` idxs]
+etaStripArgs (EtaRetarget _) args = args
+
+etaNewFun :: MstgIdent -> EtaRewrite -> MstgIdent -> MstgIdent
+etaNewFun target rw fun
+  | fun /= target = fun
+  | otherwise = case rw of
+      EtaRetarget newFun -> newFun
+      EtaStrip _ -> fun
+
+-- | Retarget or re-arite every function-position use of a binder.
+etaRewriteFuns :: MstgIdent -> EtaRewrite -> MstgModule -> MstgModule
+etaRewriteFuns target rw mm = mm {mstgItems = map walkItem (mstgItems mm)}
+  where
+    walkItem (MBindGroup rec binds) = MBindGroup rec (map walkBind binds)
+    walkItem other@(MStringItem _ _) = other
+    walkBind (MstgBind binder rhs) = MstgBind binder (walkRhs rhs)
+    walkRhs rhs = case rhs of
+      MClosure u c free args body tr dd -> MClosure u c free args (walkExpr body) tr dd
+      MConRhs c con args ticks -> MConRhs c con args ticks
+      MThunk body -> MThunk (walkExpr body)
+      MSingleEntry body -> MSingleEntry (walkExpr body)
+      MSelector _ _ _ -> rhs
+    walkExpr expr = case expr of
+      MApp fun args -> MApp (etaNewFun target rw fun) (etaStripAt fun args)
+      MVar _ -> expr
+      MLit _ -> expr
+      MCon _ _ -> expr
+      MOp _ _ _ _ -> expr
+      MCase scrut binder altTy alts ->
+        MCase (walkExpr scrut) binder altTy [MstgAlt con bs (walkExpr r) | MstgAlt con bs r <- alts]
+      MLet rec binds body -> MLet rec (map walkBind binds) (walkExpr body)
+      MLetNoEscape rec binds body -> MLetNoEscape rec (map walkBind binds) (walkExpr body)
+      MTick tick body -> MTick tick (walkExpr body)
+      MDirectCall fun args reps -> MDirectCall (etaNewFun target rw fun) (etaStripAt fun args) reps
+      MPureRecCall fun args depth reps ->
+        MPureRecCall (etaNewFun target rw fun) (etaStripAt fun args) depth reps
+      MUnboxedReturn _ _ -> expr
+      MAllocCon _ _ _ -> expr
+      MAllocSelector _ _ _ -> expr
+      MSpeculativeEval budget fast fallback ->
+        MSpeculativeEval budget (walkExpr fast) (walkExpr fallback)
+      MRegionVirtualCon _ _ -> expr
+      MTmcLoop hole input nil cons elemFn tailFn ->
+        MTmcLoop hole input (walkExpr nil) cons elemFn tailFn
+      MManagedSlice _ _ _ -> expr
+      MSimdCountedLoop width idx bound body -> MSimdCountedLoop width idx bound (walkExpr body)
+      MMakeHaskellWeak _ _ _ -> expr
+      MChargeBytes n body -> MChargeBytes n (walkExpr body)
+    etaStripAt fun args
+      | fun == target = etaStripArgs rw args
+      | otherwise = args
+
+-- | Drop the eta wrapper binder, or shrink the closure parameters
+-- by the dead indices. Emptied nested groups become their body;
+-- emptied top-level groups drop their item (an empty group would
+-- fail '-dmstg-lint').
+etaDropOrShrink :: MstgIdent -> EtaRewrite -> MstgModule -> MstgModule
+etaDropOrShrink target rw mm = mm {mstgItems = concatMap walkItem (mstgItems mm)}
+  where
+    walkItem (MBindGroup rec binds) = case walkBinds binds of
+      [] -> []
+      binds' -> [MBindGroup rec binds']
+    walkItem other@(MStringItem _ _) = [other]
+    walkBinds = concatMap walkBind
+    walkBind (MstgBind binder rhs)
+      | binderIdent binder /= target = [MstgBind binder (walkRhs rhs)]
+      | otherwise = case (rw, rhs) of
+          (EtaRetarget _, _) -> []
+          (EtaStrip idxs, MClosure u c free params body tr dd) ->
+            [ MstgBind binder
+                (MClosure u c free [p | (i, p) <- zip [0 :: Int ..] params, i `notElem` idxs] (walkExpr body) tr dd)
+            ]
+          (_, _) -> [MstgBind binder (walkRhs rhs)]
+    walkRhs rhs = case rhs of
+      MClosure u c free args body tr dd -> MClosure u c free args (walkExpr body) tr dd
+      MThunk body -> MThunk (walkExpr body)
+      MSingleEntry body -> MSingleEntry (walkExpr body)
+      _ -> rhs
+    walkExpr expr = case expr of
+      MLet rec binds body -> case walkBinds binds of
+        [] -> walkExpr body
+        binds' -> MLet rec binds' (walkExpr body)
+      MLetNoEscape rec binds body -> case walkBinds binds of
+        [] -> walkExpr body
+        binds' -> MLetNoEscape rec binds' (walkExpr body)
+      MCase scrut binder altTy alts ->
+        MCase (walkExpr scrut) binder altTy [MstgAlt con bs (walkExpr r) | MstgAlt con bs r <- alts]
+      MTick tick body -> MTick tick (walkExpr body)
+      MSpeculativeEval budget fast fallback ->
+        MSpeculativeEval budget (walkExpr fast) (walkExpr fallback)
+      MTmcLoop hole input nil cons elemFn tailFn ->
+        MTmcLoop hole input (walkExpr nil) cons elemFn tailFn
+      MSimdCountedLoop width idx bound body -> MSimdCountedLoop width idx bound (walkExpr body)
+      MChargeBytes n body -> MChargeBytes n (walkExpr body)
+      _ -> expr
+
+-- | One eta or dead-parameter rewrite at the first eligible
+-- binder (deterministic traversal order), or 'Nothing' at the
+-- fixpoint. See Note [Eta Reduction and Dead Parameter Elimination].
+etaOnce :: MstgModule -> Maybe MstgModule
+etaOnce mm = tryBinds binds
+  where
+    binds = etaAllBinds mm
+    uniques = etaUniqueIdents binds
+    tryBinds [] = Nothing
+    tryBinds (bind@(MstgBind binder (MClosure _ _ _ params body _ _)) : rest)
+      | etaEligible mm uniques bind
+      , plan /= Nothing
+      , not (null arities)
+      , bad == 0
+      , all (== length params) arities = case plan of
+          Just rw -> Just (etaDropOrShrink target rw (etaRewriteFuns target rw mm))
+          Nothing -> tryBinds rest
+      | otherwise = tryBinds rest
+      where
+        target = binderIdent binder
+        (arities, bad) = etaScanUses target mm
+        plan = case etaTargetOf bind of
+          Just fun -> Just (EtaRetarget fun)
+          Nothing ->
+            let idxs = [i | (i, p) <- zip [0 :: Int ..] params, binderIdent p `Set.notMember` freeVarsExprStrict body]
+             in if null idxs then Nothing else Just (EtaStrip idxs)
+    tryBinds (_ : rest) = tryBinds rest
+
+-- | Eta reduction plus dead-parameter elimination to a fixpoint
+-- (see Note [Eta Reduction and Dead Parameter Elimination]).
+-- Malformed binder inputs pass through unchanged.
+etaReduce :: MstgModule -> MstgModule
+etaReduce mm
+  | malformedBinderInput mm = mm
+  -- 'refreshFrees' runs only when a rewrite fired: with no eta or
+  -- dead-parameter site the pass is the identity, stale declared
+  -- capture lists included (a self-recursive closure legitimately
+  -- declares no capture of itself, and recomputing lists here
+  -- would silently rewrite modules this pass never touched).
+  | otherwise = case go fuel mm of
+      mm2 | mm2 == mm -> mm
+          | otherwise -> refreshFrees mm2
+  where
+    binds = etaAllBinds mm
+    fuel = length binds + sum [length ps | MstgBind _ (MClosure _ _ _ ps _ _ _) <- binds]
+    go 0 m = m
+    go n m = case etaOnce m of
+      Just m2 -> go (n - 1) m2
+      Nothing -> m

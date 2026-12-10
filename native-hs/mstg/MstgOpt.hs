@@ -4,7 +4,9 @@
 -- plugin hook and pre\/post-pass @-dmstg-lint@ verification.
 --
 -- Eleven semantics-preserving pass steps: @peephole@ (unboxed constant folding,
--- case-of-known-constructor, dead pure @Let@ elimination),
+-- case-of-known-constructor, dead pure @Let@ elimination, eta reduction
+-- and dead-parameter elimination via 'MstgOptGeneral.etaReduce' -- also
+-- exposed standalone as @eta-reduce@),
 -- @single-entry-selector@ ('AllocSingleEntry' promotion and
 -- 'AllocSelector' shortening), @virtual-con@ (non-escaping local
 -- allocations marked 'RegionVirtualCon' within the target field budget),
@@ -32,6 +34,7 @@ module MstgOpt
   , runMstgPipeline
   , defaultPipeline
   , passPeephole
+  , passEtaReduce
   , passSingleEntrySelector
   , passVirtualCon
   , passNullaryJoinInline
@@ -52,6 +55,7 @@ import MstgAst
 import MstgLint (LintError (..), lintErrors, malformedBinderInput)
 import MstgOptGeneral
   ( contify
+  , etaReduce
   , generalWorkerTier
   , inlineNullaryJoins
   , lambdaLift
@@ -101,6 +105,16 @@ passStrictConProjection = MstgPass "strict-con-projection" (\_ -> strictConProje
 -- | 'MstgOptGeneral.generalWorkerTier' as a pipeline step.
 passGeneralWorkerTier :: MstgToDo
 passGeneralWorkerTier = MstgPass "general-worker-tier" (\env -> generalWorkerTier (envProfile env))
+
+-- | 'MstgOptGeneral.etaReduce' as a standalone pipeline step: eta
+-- wrappers (\a .. -> f a ..) lose their binder and dead closure
+-- parameters drop with their call-site arguments. Not a separate
+-- 'defaultPipeline' entry: the peephole step already closes
+-- 'etaReduce' to a fixpoint (see 'passPeephole'), so -O1/-O2 tiers
+-- get the rewrite without a second whole-module sweep; plugin
+-- users may 'installMstgToDos' this step to run it in isolation.
+passEtaReduce :: MstgToDo
+passEtaReduce = MstgPass "eta-reduce" (\_ -> etaReduce)
 
 
 -- Pipeline plumbing.
@@ -381,7 +395,13 @@ passPeephole = MstgPass "peephole" run
     -- guards, so direct pass use fails closed like the linted pipeline).
     run _ mm
       | malformedBinderInput mm = mm
-      | otherwise = peepFix mm
+      -- Eta reduction / dead-parameter elimination closes over the
+      -- whole module between local sweeps: retargeted call sites and
+      -- dropped wrapper binders can expose fresh local folds (and a
+      -- folded case can expose an eta shape), so the sequence is
+      -- peep, eta, peep. Each stage is a fixpoint, hence so is the
+      -- composition; 'etaReduce' re-checks malformed inputs itself.
+      | otherwise = peepFix (etaReduce (peepFix mm))
     -- Bounded fixpoint: one bottom-up sweep can expose new folds (a folded
     -- case reveals a constant primop), so iterate to stability. The bound
     -- keeps adversarial inputs terminating; converged pipelines are
@@ -400,15 +420,17 @@ passPeephole = MstgPass "peephole" run
             case foldPrim op t a b of
               Just lit -> MLit lit
               Nothing -> expr
-      MCase scrut binder (MAlgAlt _) alts -> case scrut of
-        MCon con args -> foldKnown binder scrut con args alts expr
-        MAllocCon _ con args -> foldKnown binder scrut con args alts expr
-        MRegionVirtualCon con args -> foldKnown binder scrut con args alts expr
-        -- B3: worker-tier 'MUnboxedReturn' cells are manifest constructor
-        -- values like 'MCon'; a case over one selects its taken branch
-        -- by the same shape-only rule (no binder, arity, or target names
-        -- consulted). Keyed strictly on AST shape, shared by every backend.
-        MUnboxedReturn con args -> foldKnown binder scrut con args alts expr
+      MCase scrut binder (MAlgAlt _) alts -> case knownConScrut scrut of
+        Just (con, args) -> foldKnown binder scrut con args alts expr
+        Nothing -> expr
+      -- Case over a manifest literal: fold only when the first
+      -- non-default alternative is the equal literal with no
+      -- binders (any earlier data head could shadow or throw in
+      -- 'MstgEval.matchAlts' before the literal test); a live case
+      -- binder is rebound by 'foldRhs' exactly as for constructors.
+      MCase scrut@(MLit lit) binder _ alts -> case [alt | alt@(MstgAlt c _ _) <- alts, c /= MDefaultAlt] of
+        (MstgAlt (MLitAlt lit2) [] rhs : _)
+          | lit2 == lit -> fromMaybe expr (foldRhs binder scrut rhs)
         _ -> expr
       -- B3: dead pure-let elimination over whole binding groups
       -- ('MLet' and 'MLetNoEscape', recursive or not). Every 'MstgRhs'
@@ -427,6 +449,22 @@ passPeephole = MstgPass "peephole" run
         Just [] -> body
         Just pruned -> MLetNoEscape rec pruned body
       _ -> expr
+    -- Manifest constructor scrutinee, transparent through tick and
+    -- charge wrappers: ticks and charges observe nothing (profiling
+    -- and accounting only), so a wrapped constructor is as known as
+    -- a bare one; 'MstgEval' evaluates through both wrappers to the
+    -- same 'VCon'. Worker-tier 'MUnboxedReturn' cells are manifest
+    -- constructor values like 'MCon'. Keyed strictly on AST shape,
+    -- shared by every backend. The rebind in 'foldRhs' keeps the
+    -- original (wrapped) scrutinee, so no evaluation is reordered.
+    knownConScrut scrut = case scrut of
+      MTick _ inner -> knownConScrut inner
+      MChargeBytes _ inner -> knownConScrut inner
+      MCon con args -> Just (con, args)
+      MAllocCon _ con args -> Just (con, args)
+      MRegionVirtualCon con args -> Just (con, args)
+      MUnboxedReturn con args -> Just (con, args)
+      _ -> Nothing
     foldKnown binder scrut con args alts fallback =
       case [(binders, rhs) | MstgAlt (MDataAlt c) binders rhs <- alts, c == con, length binders == length args] of
         ((binders, rhs) : _) -> case substArgs (zip (map binderIdent binders) args) rhs of
