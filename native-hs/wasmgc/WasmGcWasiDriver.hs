@@ -72,6 +72,10 @@ module WasmGcWasiDriver
   , wasiImportNames
   , orderedNubB3
   , addSigsB3
+  , maxBmstgDoorBytes
+  , checkBmstgDoorBytes
+  , lowerBmstgBytes
+  , lowerMstgModuleBytes
   ) where
 
 import Data.Char (ord)
@@ -80,10 +84,15 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word32, Word8)
 
+import qualified Data.ByteString as BS
+
 import MstgAst
+import MstgCodec (binaryMagic, roundTripBinaryBytes)
+import MstgToWasmGc (compileModule)
 import WasmGcAst
-import WasmGcBinaryWriter (assignImportTypes)
+import WasmGcBinaryWriter (assignImportTypes, writeWasmEither)
 import WasmGcTailAndWasiAst (shiftFuncIndices)
+import WasmGcVerifier (verifyWasmGcBytes)
 
 -- ---------------------------------------------------------------------------
 -- Note [WASI paired-CLI entry shapes]
@@ -2514,6 +2523,91 @@ addSigsB3 groups sigs = (groups ++ appended, reverse idxRev)
           , appAcc . (RecGroup [SubType True [] (CT_Func sig)] :)
           , fromIntegral nextAcc : iAcc
           )
+
+-- ---------------------------------------------------------------------------
+-- Note [W275 direct .bmstg door in the WasmGC WASI driver]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The composable pipe door: raw @.bmstg@ bytes go straight to WasmGC
+-- ('lowerBmstgBytes') with no text round-trip. Cheap fail-closed
+-- pre-checks run BEFORE the thaw, so hostile sizes and unterminated
+-- varint runs never reach the decoder: total length is capped at
+-- 'maxBmstgDoorBytes' (the pipe-wide bound), the 8-byte magic must
+-- match exactly, and any run of more than 'maxBmstgVarintRunB275'
+-- consecutive continuation bytes is refused as an unterminated
+-- varint bomb (canonical .bmstg varints are at most 10 bytes and
+-- string payloads are hex/ASCII text, so real modules never approach
+-- the cap). The thaw itself is the canonical door
+-- ('roundTripBinaryBytes': thaw then demand re-freeze equality, which
+-- refuses bad versions, truncation, trailing bytes and non-canonical
+-- lengths). Lowering then compiles through the genuine
+-- 'MstgToWasmGc.compileModule' pipeline, emits through the checked
+-- 'WasmGcBinaryWriter.writeWasmEither' gate (See Note [Const varint
+-- bounds in the WasmGC writer] in 'WasmGcBinaryWriter'), re-verifies
+-- the bytes with 'WasmGcVerifier.verifyWasmGcBytes', and encodes a
+-- second time demanding byte identity -- deterministic binary output
+-- is checked, never assumed. Every refusal carries the
+-- @refuse-wasmgc: wasi-driver: @ prefix and produces no bytes.
+-- ---------------------------------------------------------------------------
+
+-- | Pipe-wide @.bmstg@ input bound, in bytes.
+maxBmstgDoorBytes :: Int
+maxBmstgDoorBytes = 268435456
+
+-- | Longest tolerated run of consecutive LEB128 continuation bytes.
+maxBmstgVarintRunB275 :: Int
+maxBmstgVarintRunB275 = 1024
+
+-- | Pre-thaw door checks: size bound, exact magic, varint-run bound
+-- (See Note [W275 direct .bmstg door in the WasmGC WASI driver]).
+checkBmstgDoorBytes :: BS.ByteString -> Either String BS.ByteString
+checkBmstgDoorBytes bs
+  | BS.length bs > maxBmstgDoorBytes =
+      refuseWasi ("bmstg door: input exceeds bound: " ++ show (BS.length bs))
+  | not (binaryMagic `BS.isPrefixOf` bs) =
+      refuseWasi "bmstg door: bad magic/version"
+  | varintRunTooLong (BS.unpack bs) =
+      refuseWasi "bmstg door: unterminated varint run exceeds bound"
+  | otherwise = Right bs
+  where
+    varintRunTooLong = go 0
+    go _ [] = False
+    go run (b : rest)
+      | b >= 0x80 = run + 1 > maxBmstgVarintRunB275 || go (run + 1) rest
+      | otherwise = go 0 rest
+
+-- | Find the entry bind by name (first match, producer order).
+findDoorEntry :: MstgModule -> String -> Either String MstgIdent
+findDoorEntry mm name =
+  case [ binderIdent b | item <- mstgItems mm
+                       , b <- boundBindersItem item
+                       , miName (binderIdent b) == name ] of
+    (ident : _) -> Right ident
+    [] -> refuseWasi ("bmstg door: unknown entry: " ++ name)
+
+-- | Lower one decoded module to verified, deterministic @.wasm@
+-- bytes (See Note [W275 direct .bmstg door in the WasmGC WASI
+-- driver]).
+lowerMstgModuleBytes :: String -> MstgModule -> Either String BS.ByteString
+lowerMstgModuleBytes entryName mm = do
+  entry <- findDoorEntry mm entryName
+  wmod <- compileModule wasmGcProfile mm entry
+  bytes <- writeWasmEither wmod
+  _ <- verifyWasmGcBytes bytes
+  bytes2 <- writeWasmEither wmod
+  if bytes2 == bytes
+    then Right bytes
+    else refuseWasi "bmstg door: nondeterministic emission"
+
+-- | Direct @.bmstg@ bytes to verified, deterministic @.wasm@ bytes
+-- for the named entry (See Note [W275 direct .bmstg door in the
+-- WasmGC WASI driver]).
+lowerBmstgBytes :: String -> BS.ByteString -> Either String BS.ByteString
+lowerBmstgBytes entryName bs = do
+  checked <- checkBmstgDoorBytes bs
+  mm <- either (Left . refuseMsg) Right (roundTripBinaryBytes checked)
+  lowerMstgModuleBytes entryName mm
+  where
+    refuseMsg e = "refuse-wasmgc: wasi-driver: bmstg door: " ++ e
 
 
 

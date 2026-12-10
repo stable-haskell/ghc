@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Independent structural verifier for the 'WasmGcBinaryWriter' subset.
 --
@@ -65,6 +66,7 @@ module WasmGcVerifier
   , declaredSupersB3
   , importTypeIdxsB3
   , checkExportDupesB3
+  , maxBlockDepthB275
   ) where
 
 import Data.Bits ((.&.))
@@ -136,17 +138,32 @@ getBytes bs o n
   | otherwise = Left "unexpected end of input"
 
 -- | Parse @u32 count@ repetitions.
+-- Note [W275 run-count bound in the byte verifier]: a @vec@ count is
+-- a run-length claim about bytes not yet read; every element occupies
+-- at least one byte, so a count larger than the remaining input can
+-- never parse and is refused before any recursion (a run-count bomb).
+-- The loop is a strict tail fold (the old form recursed once per
+-- element on the return stack), so a count at the bound costs
+-- O(count) evaluated heap, never O(count) stack. Corrupt counts in
+-- type/function/code/br_table vectors hit this same gate; companion
+-- non-canonical-varint refusals live in 'WasmGcLeb128'.
+
+-- | Parse @u32 count@ repetitions, refusing counts that exceed the
+-- remaining input (See Note [W275 run-count bound in the byte
+-- verifier]).
 pVec :: (ByteString -> Off -> Either String (a, Off))
      -> ByteString -> Off -> Either String ([a], Off)
 pVec p bs o = do
   (n, o1) <- L.decodeU32Canonical bs o
-  go (fromIntegral n :: Int) o1
+  let cnt = fromIntegral n :: Int
+  if cnt < 0 || cnt > B.length bs - o1
+    then Left ("run-count exceeds remaining input: " ++ show n)
+    else go cnt o1 []
   where
-    go 0 o' = Right ([], o')
-    go k o' = do
+    go 0 o' !acc = Right (reverse acc, o')
+    go k o' !acc = do
       (x, o'') <- p bs o'
-      (xs, o''') <- go (k - 1) o''
-      Right (x : xs, o''')
+      go (k - 1) o'' (x : acc)
 
 -- | Parse a length-prefixed name into a String (UTF-8).
 pName :: ByteString -> Off -> Either String (String, Off)
@@ -357,43 +374,56 @@ pTypeEntry bs o = do
 -- Instruction parsing
 -- ---------------------------------------------------------------------------
 
+-- Note [W275 bounded block nesting in the byte verifier]: block,
+-- loop, if and try_table nesting recurses in 'pInstrs', so a short
+-- crafted body of repeated 0x02 bytes would otherwise grow the parse
+-- stack without bound. Nesting past 'maxBlockDepthB275' (far above
+-- any producer-emitted depth) refuses fail-closed; sequential
+-- instructions do not consume depth.
+
+-- | Maximum block nesting accepted by the byte parser.
+maxBlockDepthB275 :: Int
+maxBlockDepthB275 = 4096
+
 -- | Parse an instruction sequence up to 0x0B (end) or 0x05 (else),
 -- returning the terminator that was consumed.
-pInstrs :: ByteString -> Off -> Either String ([Instr], Word8, Off)
-pInstrs bs o = do
-  (b, _) <- getByte bs o
-  if b == 0x0B || b == 0x05
-    then Right ([], b, o + 1)
-    else do
-      (i, o1) <- pInstr bs o
-      (is, t, o2) <- pInstrs bs o1
-      Right (i : is, t, o2)
+pInstrs :: Int -> ByteString -> Off -> Either String ([Instr], Word8, Off)
+pInstrs depth bs o
+  | depth > maxBlockDepthB275 = Left "block nesting too deep"
+  | otherwise = do
+      (b, _) <- getByte bs o
+      if b == 0x0B || b == 0x05
+        then Right ([], b, o + 1)
+        else do
+          (i, o1) <- pInstr depth bs o
+          (is, t, o2) <- pInstrs depth bs o1
+          Right (i : is, t, o2)
 
 -- | Parse a single instruction.
-pInstr :: ByteString -> Off -> Either String (Instr, Off)
-pInstr bs o = do
+pInstr :: Int -> ByteString -> Off -> Either String (Instr, Off)
+pInstr depth bs o = do
   (b, o1) <- getByte bs o
   case b of
     0x00 -> Right (I_Unreachable, o1)
     0x01 -> Right (I_Nop, o1)
     0x02 -> do
       (bt, o2) <- pBlockType bs o1
-      (body, t, o3) <- pInstrs bs o2
+      (body, t, o3) <- pInstrs (depth + 1) bs o2
       if t /= 0x0B
         then Left "unterminated block"
         else Right (I_Block bt body, o3)
     0x03 -> do
       (bt, o2) <- pBlockType bs o1
-      (body, t, o3) <- pInstrs bs o2
+      (body, t, o3) <- pInstrs (depth + 1) bs o2
       if t /= 0x0B
         then Left "unterminated loop"
         else Right (I_Loop bt body, o3)
     0x04 -> do
       (bt, o2) <- pBlockType bs o1
-      (th, t, o3) <- pInstrs bs o2
+      (th, t, o3) <- pInstrs (depth + 1) bs o2
       case t of
         0x05 -> do
-          (el, t', o4) <- pInstrs bs o3
+          (el, t', o4) <- pInstrs (depth + 1) bs o3
           if t' /= 0x0B
             then Left "unterminated if"
             else Right (I_If bt th el, o4)
@@ -411,7 +441,7 @@ pInstr bs o = do
     0x1F -> do
       (bt, o2) <- pBlockType bs o1
       (clauses, o3) <- pVec pCatch bs o2
-      (body, t, o4) <- pInstrs bs o3
+      (body, t, o4) <- pInstrs (depth + 1) bs o3
       if t /= 0x0B
         then Left "unterminated try_table"
         else Right (I_TryTable bt clauses body, o4)
@@ -787,7 +817,7 @@ pGlobal bs o = do
     0x00 -> Right False
     0x01 -> Right True
     _ -> Left ("invalid global mutability byte: " ++ show m)
-  (body, term, o3) <- pInstrs bs o2
+  (body, term, o3) <- pInstrs 0 bs o2
   if term /= 0x0B
     then Left "unterminated global init"
     else Right (WasmGlobal mut t body, o3)
@@ -869,7 +899,7 @@ pBodies bs o n = do
       if sum (map (toInteger . fst) locals) > toInteger maxLocalsPerBody
         then Left "too many locals in function body"
         else do
-          (body, term, o3) <- pInstrs bs o2
+          (body, term, o3) <- pInstrs 0 bs o2
           if term /= 0x0B
             then Left "unterminated function body"
             else
