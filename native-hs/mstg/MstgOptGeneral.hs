@@ -40,6 +40,14 @@
 --   their saturated call sites marked 'MDirectCall' with result lanes,
 --   the canonical MSTG worker metadata every backend lowers to direct
 --   unboxed workers without re-deriving the analysis.
+-- * 'strictWorkerWrapper': strict-argument known-worker specialization.
+--   A total top-level worker with at least one strictly-demanded
+--   scalar parameter gains an ``f$worker`` sibling (a verbatim copy);
+--   saturated call sites whose arguments are all provably scalar
+--   (number literals of scalar type or scalar-rep variables) are
+--   retargeted to 'MDirectCall' on the sibling, while the wrapper
+--   keeps serving bare uses and unknown-argument sites. See Note
+--   [Strict-Argument Worker Specialization].
 --
 -- * 'grinEvalDevirt' (Wave 41 @iso-w41-05@, default off): whole-module
 --   GRIN-style points-to closure analysis over closed-world MSTG 3.0.
@@ -97,6 +105,8 @@ module MstgOptGeneral
   , countStrictConProjSites
   , etaReduce
   , countEtaSites
+  , strictWorkerWrapper
+  , countStrictWorkerSites
   ) where
 
 import Data.List (isSuffixOf)
@@ -3325,6 +3335,280 @@ markDirectCalls eligible mm = mm {mstgItems = map markItem (mstgItems mm)}
         MSimdCountedLoop width idx bound (markExpr body)
       MChargeBytes n body -> MChargeBytes n (markExpr body)
       _ -> expr
+
+-- Pass 4b: strict-argument unboxing \/ known-worker specialization.
+--------------------------------------------------------------------------------
+
+-- Note [Strict-Argument Worker Specialization]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'generalWorkerTier' marks a worker's own call sites 'MDirectCall'
+-- only when every use module-wide is a saturated call inside a small
+-- total SCC. This pass is the per-site complement: a top-level
+-- closure with at least one strictly-demanded scalar parameter
+-- (forced on every evaluation path to WHNF; see 'strictForced'),
+-- all-scalar parameters, an observably total body ('exprTotal'),
+-- result lanes within the target budget ('resultLanesOf'), and a
+-- body inside the clone node budget gains a sibling ``f$worker``
+-- whose binder, header, parameters, and body are copied verbatim.
+-- Saturated call sites whose arguments are all provably scalar --
+-- a number literal of scalar type, or a variable whose declared
+-- reps are non-empty all-scalar -- are retargeted to
+-- @'MDirectCall' f$worker args reps@, the direct unboxed-worker
+-- entry every backend lowers without re-deriving the analysis.
+-- The wrapper @f@ is never modified or removed: bare uses, shadowed
+-- callees, self-calls inside @f@'s own body (recursion keeps the
+-- wrapper path, so no extra application hop is added per level),
+-- arity-mismatched sites, and unknown-argument sites keep calling
+-- @f@ exactly as before. The sibling is emitted only when at least
+-- one site is retargeted, and a function whose ``$worker`` name is
+-- already taken is skipped entirely, so the pass is idempotent.
+--
+-- Soundness: 'MstgEval' applies 'MDirectCall' through the identical
+-- 'applyFun' path as 'MApp' with identical argument bindings
+-- (thunks shared, literals as values), and the sibling body is a
+-- verbatim copy, so observable values, exception order, and
+-- call-by-need sharing are unchanged by construction; no argument
+-- is evaluated, moved, or dropped at the rewrite. 'MstgLint' stays
+-- clean: the sibling identity is fresh against every binder and
+-- external in the module (single non-recursive top group, copied
+-- global header), copied parameter reps are the proven scalar
+-- lanes, and result lanes respect the target budget. Every gate
+-- failure leaves the site or function untouched (fail closed), and
+-- malformed-binder inputs return unchanged.
+--
+-- See Note [Strict-Argument Worker Specialization] at
+-- 'strictWorkerWrapper' for the pass entry point.
+
+-- | A worker candidate: the ``$worker`` sibling identity plus the
+-- verbatim header fields copied from the wrapper.
+-- See Note [Strict-Argument Worker Specialization].
+data WorkerCand = WorkerCand
+  { wcWorker :: MstgIdent
+  , wcBinder :: MstgBinder
+  , wcUpdate :: String
+  , wcCcs :: String
+  , wcFree :: [MstgIdent]
+  , wcArgs :: [MstgBinder]
+  , wcBody :: MstgExpr
+  , wcTypeReps :: Maybe [MstgRep]
+  , wcDeadEnd :: Maybe Bool
+  , wcReps :: [MstgRep]
+  }
+
+-- | Traversal state: sibling identities with at least one retargeted
+-- site, and the retargeted-site count.
+-- See Note [Strict-Argument Worker Specialization].
+type WwSt = (Set.Set MstgIdent, Int)
+
+-- | Strict-argument known-worker specialization (see Note
+-- [Strict-Argument Worker Specialization]).
+-- See Note [Strict-Argument Worker Specialization].
+strictWorkerWrapper :: TargetProfile -> MstgModule -> MstgModule
+strictWorkerWrapper profile mm
+  | malformedBinderInput mm = mm
+  | otherwise =
+      let plan = workerPlan profile mm
+       in if Map.null plan
+            then mm
+            else
+              let (items2, (used, _)) = wwItems plan (repBinders mm) (mstgItems mm) (Set.empty, 0)
+                  sibs = [workerBindOf cand | cand <- Map.elems plan, wcWorker cand `Set.member` used]
+               in if null sibs then mm else mm {mstgItems = items2 ++ map (\b -> MBindGroup False [b]) sibs}
+
+-- | Number of call sites 'strictWorkerWrapper' would retarget.
+-- See Note [Strict-Argument Worker Specialization].
+countStrictWorkerSites :: TargetProfile -> MstgModule -> Int
+countStrictWorkerSites profile mm
+  | malformedBinderInput mm = 0
+  | otherwise =
+      let plan = workerPlan profile mm
+       in if Map.null plan
+            then 0
+            else snd (snd (wwItems plan (repBinders mm) (mstgItems mm) (Set.empty, 0)))
+
+-- | Eligible wrappers keyed by identity (see Note
+-- [Strict-Argument Worker Specialization]).
+-- See Note [Strict-Argument Worker Specialization].
+workerPlan :: TargetProfile -> MstgModule -> Map.Map MstgIdent WorkerCand
+workerPlan profile mm =
+  Map.fromList
+    [ (fid, WorkerCand wid binder upd ccs free args body tr dd reps)
+    | MBindGroup _ binds <- mstgItems mm
+    , MstgBind binder (MClosure upd ccs free args@(_ : _) body tr dd) <- binds
+    , let fid = binderIdent binder
+    , not ("$worker" `isSuffixOf` miName fid)
+    , let wid = sibIdentOf fid "$worker"
+    , wid `Set.notMember` taken
+    , all scalarParam args
+    , exprTotal body
+    , countNodesExpr body <= cloneBudget
+    , not (null [p | p <- args, binderIdent p `Set.member` strictForced body])
+    , Just reps <- [resultLanesOf lanes repMap conTable unboxedCons (binder, args, body)]
+    ]
+  where
+    lanes = tpMaxUnboxedLanes profile
+    taken = collectCloneTaken mm
+    repMap = repBinders mm
+    conTable = Map.fromList [(con, Just reps) | MstgDataCon con _ _ _ (FieldReps reps) <- mstgDataCons mm]
+    unboxedCons = Set.fromList [con | MstgDataCon con _ _ _ (UnboxedLayout _) <- mstgDataCons mm]
+    scalarParam binder =
+      not (null (binderReps binder)) && all (scalarLane . repSpelling) (binderReps binder)
+
+-- | The verbatim sibling binding for one retargeted wrapper.
+-- See Note [Strict-Argument Worker Specialization].
+workerBindOf :: WorkerCand -> MstgBind
+workerBindOf cand =
+  MstgBind
+    (MstgBinder (wcWorker cand) (binderReps (wcBinder cand)) (Just False))
+    (MClosure (wcUpdate cand) (wcCcs cand) (wcFree cand) (wcArgs cand) (wcBody cand) (wcTypeReps cand) (wcDeadEnd cand))
+
+-- | Variables forced on every evaluation path to WHNF, following
+-- 'MstgEval': a bare variable, the arguments of a scalar-spine
+-- primop, case scrutinees plus the intersection over alternatives,
+-- selector scrutinees, and simulation bounds force their operands;
+-- lazy positions (call and constructor arguments, non-scalar ops)
+-- force nothing. Conservative: a miss only loses specialization.
+-- See Note [Strict-Argument Worker Specialization].
+strictForced :: MstgExpr -> Set.Set MstgIdent
+strictForced expr = case expr of
+  MVar v -> Set.singleton v
+  MLit _ -> Set.empty
+  MApp _ _ -> Set.empty
+  MCon _ _ -> Set.empty
+  MOp op args reps _
+    | isScalarSpine op reps -> argVars args
+    | otherwise -> Set.empty
+  MCase scrut _ _ alts ->
+    Set.union (strictForced scrut) (intersectAll [strictForced rhs | MstgAlt _ _ rhs <- alts])
+  MLet _ binds body -> strictForced body Set.\\ boundSet binds
+  MLetNoEscape _ binds body -> strictForced body Set.\\ boundSet binds
+  MTick _ body -> strictForced body
+  MDirectCall _ _ _ -> Set.empty
+  MPureRecCall _ _ _ _ -> Set.empty
+  MUnboxedReturn _ _ -> Set.empty
+  MAllocCon _ _ _ -> Set.empty
+  MAllocSelector _ _ scrut -> argVars [scrut]
+  MSpeculativeEval _ fast _ -> strictForced fast
+  MRegionVirtualCon _ _ -> Set.empty
+  MTmcLoop _ _ _ _ _ _ -> Set.empty
+  MManagedSlice _ _ _ -> Set.empty
+  MSimdCountedLoop _ idx bound body ->
+    Set.union (argVars [bound]) (strictForced body Set.\\ Set.singleton (binderIdent idx))
+  MMakeHaskellWeak _ _ _ -> Set.empty
+  MChargeBytes _ body -> strictForced body
+  where
+    boundSet binds = Set.fromList [binderIdent binder | MstgBind binder _ <- binds]
+    argVars args = foldr (Set.union . argVar) Set.empty args
+    argVar (MVarArg v) = Set.singleton v
+    argVar (MLitArg _) = Set.empty
+    intersectAll [] = Set.empty
+    intersectAll (s : ss) = foldr Set.intersection s ss
+
+-- | Retarget known call sites throughout the items, threading the
+-- used-sibling set and site count. The enclosing top-level identity
+-- is excluded (self-recursion keeps the wrapper), as is any callee
+-- shadowed by an enclosing binder.
+-- See Note [Strict-Argument Worker Specialization].
+wwItems :: Map.Map MstgIdent WorkerCand -> Map.Map MstgIdent [MstgRep] -> [MstgItem] -> WwSt -> ([MstgItem], WwSt)
+wwItems _ _ [] st = ([], st)
+wwItems plan repMap (item : rest) st =
+  let (item2, st1) = wwItem plan repMap item st
+      (rest2, st2) = wwItems plan repMap rest st1
+   in (item2 : rest2, st2)
+
+wwItem :: Map.Map MstgIdent WorkerCand -> Map.Map MstgIdent [MstgRep] -> MstgItem -> WwSt -> (MstgItem, WwSt)
+wwItem plan repMap item st = case item of
+  MBindGroup rec binds ->
+    let (binds2, st2) = wwBinds plan repMap Set.empty binds st
+     in (MBindGroup rec binds2, st2)
+  MStringItem _ _ -> (item, st)
+
+wwBinds :: Map.Map MstgIdent WorkerCand -> Map.Map MstgIdent [MstgRep] -> Set.Set MstgIdent -> [MstgBind] -> WwSt -> ([MstgBind], WwSt)
+wwBinds _ _ _ [] st = ([], st)
+wwBinds plan repMap scope ((MstgBind binder rhs) : rest) st =
+  let scope2 = Set.insert (binderIdent binder) scope
+      (rhs2, st1) = wwRhs plan repMap scope2 (binderIdent binder) rhs st
+      (rest2, st2) = wwBinds plan repMap scope rest st1
+   in (MstgBind binder rhs2 : rest2, st2)
+
+wwRhs :: Map.Map MstgIdent WorkerCand -> Map.Map MstgIdent [MstgRep] -> Set.Set MstgIdent -> MstgIdent -> MstgRhs -> WwSt -> (MstgRhs, WwSt)
+wwRhs plan repMap scope cur rhs st = case rhs of
+  MClosure u c free args body tr dd ->
+    let scope2 = strictLeft (\m p -> Set.insert (binderIdent p) m) scope args
+        (body2, st2) = wwExpr plan repMap scope2 cur body st
+     in (MClosure u c free args body2 tr dd, st2)
+  MThunk body ->
+    let (body2, st2) = wwExpr plan repMap scope cur body st
+     in (MThunk body2, st2)
+  MSingleEntry body ->
+    let (body2, st2) = wwExpr plan repMap scope cur body st
+     in (MSingleEntry body2, st2)
+  MConRhs _ _ _ _ -> (rhs, st)
+  MSelector _ _ _ -> (rhs, st)
+
+wwExpr :: Map.Map MstgIdent WorkerCand -> Map.Map MstgIdent [MstgRep] -> Set.Set MstgIdent -> MstgIdent -> MstgExpr -> WwSt -> (MstgExpr, WwSt)
+wwExpr plan repMap scope cur expr st = case expr of
+  MApp fun args -> wwCall plan repMap scope cur expr fun args st
+  MDirectCall fun args _ -> wwCall plan repMap scope cur expr fun args st
+  MCase scrut binder altType alts ->
+    let (scrut2, st1) = wwExpr plan repMap scope cur scrut st
+        scope2 = Set.insert (binderIdent binder) scope
+        (alts2, st2) = wwAlts plan repMap scope2 cur alts st1
+     in (MCase scrut2 binder altType alts2, st2)
+  MLet rec binds body ->
+    let allBound = strictLeft (\m b -> Set.insert (binderIdent (bindBinder b)) m) scope binds
+        (binds2, st1) = wwBinds plan repMap allBound binds st
+        (body2, st2) = wwExpr plan repMap allBound cur body st1
+     in (MLet rec binds2 body2, st2)
+  MLetNoEscape rec binds body ->
+    let allBound = strictLeft (\m b -> Set.insert (binderIdent (bindBinder b)) m) scope binds
+        (binds2, st1) = wwBinds plan repMap allBound binds st
+        (body2, st2) = wwExpr plan repMap allBound cur body st1
+     in (MLetNoEscape rec binds2 body2, st2)
+  MTick tick body ->
+    let (body2, st2) = wwExpr plan repMap scope cur body st in (MTick tick body2, st2)
+  MSpeculativeEval budget fast fallback ->
+    let (fast2, st1) = wwExpr plan repMap scope cur fast st
+        (fallback2, st2) = wwExpr plan repMap scope cur fallback st1
+     in (MSpeculativeEval budget fast2 fallback2, st2)
+  MTmcLoop hole input nil cons elemFn tailFn ->
+    let (nil2, st2) = wwExpr plan repMap (Set.insert (binderIdent hole) scope) cur nil st
+     in (MTmcLoop hole input nil2 cons elemFn tailFn, st2)
+  MSimdCountedLoop width idx bound body ->
+    let (body2, st2) = wwExpr plan repMap (Set.insert (binderIdent idx) scope) cur body st
+     in (MSimdCountedLoop width idx bound body2, st2)
+  MChargeBytes n body ->
+    let (body2, st2) = wwExpr plan repMap scope cur body st in (MChargeBytes n body2, st2)
+  _ -> (expr, st)
+  where
+    bindBinder (MstgBind binder _) = binder
+    wwAlts _ _ _ _ [] stA = ([], stA)
+    wwAlts planA repMapA scopeA curA ((MstgAlt con binders rhs) : rest) stA =
+      let scopeR = strictLeft (\m b -> Set.insert (binderIdent b) m) scopeA binders
+          (rhs2, stR) = wwExpr planA repMapA scopeR curA rhs stA
+          (rest2, stR2) = wwAlts planA repMapA scopeA curA rest stR
+       in (MstgAlt con binders rhs2 : rest2, stR2)
+
+-- | One candidate call site: retarget only a saturated call to a
+-- planned wrapper whose every argument is provably scalar, never a
+-- self-call or a shadowed callee (see Note [Strict-Argument Worker
+-- Specialization]).
+-- See Note [Strict-Argument Worker Specialization].
+wwCall :: Map.Map MstgIdent WorkerCand -> Map.Map MstgIdent [MstgRep] -> Set.Set MstgIdent -> MstgIdent -> MstgExpr -> MstgIdent -> [MstgArg] -> WwSt -> (MstgExpr, WwSt)
+wwCall plan repMap scope cur orig fun args st
+  | fun == cur = (orig, st)
+  | fun `Set.member` scope = (orig, st)
+  | otherwise = case Map.lookup fun plan of
+      Just cand
+        | length args == length (wcArgs cand) && all scalarArgProof args ->
+            (MDirectCall (wcWorker cand) args (wcReps cand), (Set.insert (wcWorker cand) (fst st), snd st + 1))
+      _ -> (orig, st)
+  where
+    scalarArgProof (MLitArg (NumberLit typ _)) = scalarLane typ
+    scalarArgProof (MLitArg _) = False
+    scalarArgProof (MVarArg v) = case Map.lookup v repMap of
+      Just reps -> not (null reps) && all (scalarLane . repSpelling) reps
+      Nothing -> False
 
 -- Pass 5: summary-guided GRIN @eval@ devirtualization (@iso-w41-05@).
 --------------------------------------------------------------------------------

@@ -3,7 +3,7 @@
 -- optimizer: @[MstgToDo]@ pass pipelines with an @installMstgToDos@
 -- plugin hook and pre\/post-pass @-dmstg-lint@ verification.
 --
--- Eleven semantics-preserving pass steps: @peephole@ (unboxed constant folding,
+-- Twelve semantics-preserving pass steps: @peephole@ (unboxed constant folding,
 -- case-of-known-constructor, dead pure @Let@ elimination, eta reduction
 -- and dead-parameter elimination via 'MstgOptGeneral.etaReduce' -- also
 -- exposed standalone as @eta-reduce@),
@@ -24,7 +24,9 @@
 -- constructors into 'UnboxedReturn', heap constructors tagged with
 -- the target publication mode), @general-worker-tier@ (total
 -- scalar\/multi-scalar-unboxed SCCs marked 'MDirectCall'), and
--- @charge-coalesce@ (recomputed per-RHS 'ChargeBytes' accounting).
+-- @strict-worker-wrapper@ (known scalar sites retargeted to
+-- @f$worker@ siblings), and @charge-coalesce@ (recomputed per-RHS
+-- 'ChargeBytes' accounting).
 module MstgOpt
   ( MstgToDo (..)
   , MstgOptEnv (..)
@@ -45,6 +47,7 @@ module MstgOpt
   , passTmc
   , passWorkerTier
   , passGeneralWorkerTier
+  , passStrictWorkerWrapper
   , passChargeCoalesce
   ) where
 
@@ -61,6 +64,7 @@ import MstgOptGeneral
   , lambdaLift
   , strictConProjectionElim
   , strictFusion
+  , strictWorkerWrapper
   )
 
 -- | Strict left fold over finite lists (total): the INV-QUAL-004
@@ -105,6 +109,13 @@ passStrictConProjection = MstgPass "strict-con-projection" (\_ -> strictConProje
 -- | 'MstgOptGeneral.generalWorkerTier' as a pipeline step.
 passGeneralWorkerTier :: MstgToDo
 passGeneralWorkerTier = MstgPass "general-worker-tier" (\env -> generalWorkerTier (envProfile env))
+
+-- | 'MstgOptGeneral.strictWorkerWrapper' as a pipeline step: emit
+-- @f$worker@ siblings for strict scalar workers and retarget known
+-- scalar saturated sites to them (see Note [Strict-Argument Worker
+-- Specialization] in 'MstgOptGeneral').
+passStrictWorkerWrapper :: MstgToDo
+passStrictWorkerWrapper = MstgPass "strict-worker-wrapper" (\env -> strictWorkerWrapper (envProfile env))
 
 -- | 'MstgOptGeneral.etaReduce' as a standalone pipeline step: eta
 -- wrappers (\a .. -> f a ..) lose their binder and dead closure
@@ -179,6 +190,7 @@ defaultPipeline =
   , passTmc
   , passWorkerTier
   , passGeneralWorkerTier
+  , passStrictWorkerWrapper
   -- Cleanup sweep: strict-fusion (and worker classification) expose
   -- fresh case-of-known-constructor and dead-let opportunities; folding
   -- them before accounting keeps the pipeline at a joint fixpoint
