@@ -82,6 +82,8 @@ module WasmGcAbiImport
   , mergeAbiImports
   , encodeImportSectionDeterministic
   , encodeExportSectionDeterministic
+  , checkImportSigs
+  , checkAbiRefBound
   ) where
 
 import Data.Bits ((.&.))
@@ -146,10 +148,23 @@ data TableDesc = TableDesc
   , tdMax :: Maybe Word32
   } deriving (Eq, Show)
 
+-- | Refuse a non-null reference to an empty heap type
+-- (@nofunc@\/@noextern@): no boundary value can inhabit it, so a
+-- descriptor naming it is corrupt (See Note [ABI import signature
+-- and reference bounds]).
+checkAbiRefBound :: RefType -> Either String ()
+checkAbiRefBound r
+  | rtNullable r = Right ()
+  | otherwise = case rtHeap r of
+      HT_NoFunc -> abiErr "non-null reference to empty heap type"
+      HT_NoExtern -> abiErr "non-null reference to empty heap type"
+      _ -> Right ()
+
 -- | Build a table descriptor, refusing non-@externref@\/@funcref@
 -- element types and inverted bounds.
 mkTableDesc :: RefType -> Word32 -> Maybe Word32 -> Either String TableDesc
 mkTableDesc ref mn mx = do
+  checkAbiRefBound ref
   case rtHeap ref of
     HT_Extern -> Right ()
     HT_Func -> Right ()
@@ -364,7 +379,9 @@ decodeAbiRefAt bs off = do
       Right (RefType True (HT_Var idx), next)
     0x64 -> do
       (heap, next) <- decodeHeapTailAt bs (off + 1)
-      Right (RefType False heap, next)
+      let ref = RefType False heap
+      checkAbiRefBound ref
+      Right (ref, next)
     _
       | isAbsHeapByte byte -> do
           heap <- heapOfByte byte
@@ -573,8 +590,29 @@ serializeSections frags = BS.pack (concatMap encFrag ordered)
     encFrag (sid, payload) =
       [sid] ++ L.encodeU32 (fromIntegral (length payload)) ++ payload
 
--- | Deserialize sections, requiring strictly ascending section ids,
--- exact length bounds, and no trailing bytes.
+-- Note [ABI import signature and reference bounds]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'decodeImportSection' alone cannot bound a @DescFunc@ type index:
+-- the signature table lives with the linking module. 'checkImportSigs'
+-- is that table check: every function descriptor must resolve in
+-- the table, the resolved signature must satisfy the reference
+-- bounds of 'checkAbiRefBound' lane-wise, table\/global descriptors
+-- must satisfy their constructors' rules, and one
+-- @(module, name)@ pair imported twice with incompatible resolved
+-- signatures refuses fail-closed (mirroring 'mergeAbiImports' and
+-- the verifier's import-compatibility check). Corrupt custom
+-- sections in 'deserializeSections' likewise refuse: a custom
+-- section (id @0x00@) payload must begin with a well-formed
+-- boundary name inside the payload; custom sections may repeat and
+-- interleave (as 'serializeSections' can emit them) while numeric
+-- section ids stay strictly ascending (See Note [ABI import
+-- signature and reference bounds]).
+
+-- | Deserialize sections, requiring strictly ascending numeric
+-- section ids, exact length bounds, no trailing bytes, and a
+-- well-formed name at the head of every custom section payload.
+-- Custom sections (id @0x00@) may repeat and appear at any position
+-- without disturbing the numeric order check.
 deserializeSections :: ByteString -> Either String [(Word8, [Word8])]
 deserializeSections bs = walk 0 (-1)
   where
@@ -583,7 +621,7 @@ deserializeSections bs = walk 0 (-1)
       | off == BS.length bs = Right []
       | otherwise = do
           sid <- atOff bs off
-          if fromIntegral sid <= prev
+          if sid /= 0 && fromIntegral sid <= prev
             then abiErr "sections out of order"
             else do
               (payloadLen, afterLen) <- readU32At bs (off + 1)
@@ -591,9 +629,16 @@ deserializeSections bs = walk 0 (-1)
               if end > BS.length bs
                 then abiErr "truncated section"
                 else do
-                  let payload = BS.unpack (BS.take (fromIntegral payloadLen) (BS.drop afterLen bs))
-                  rest <- walk end (fromIntegral sid)
+                  let payloadBs = BS.take (fromIntegral payloadLen) (BS.drop afterLen bs)
+                  checkCustom sid payloadBs
+                  let payload = BS.unpack payloadBs
+                      prev' = if sid == 0 then prev else fromIntegral sid
+                  rest <- walk end prev'
                   Right ((sid, payload) : rest)
+    checkCustom 0 payloadBs = case decodeNameAt payloadBs 0 of
+      Right _ -> Right ()
+      Left err -> abiErr ("corrupt custom section (" ++ err ++ ")")
+    checkCustom _ _ = Right ()
 
 -- ---------------------------------------------------------------------------
 -- externref handle pinning (INV-HEAP-005)
@@ -876,3 +921,40 @@ encodeExportSectionDeterministic exps = do
       | aeName a == aeName b = abiErr ("duplicate export name " ++ aeName a)
       | otherwise = checkDup (b : rest)
     checkDup _ = Right ()
+
+-- | Validate every import against the ambient signature table
+-- (See Note [ABI import signature and reference bounds]): function
+-- descriptors must resolve in the table via 'lookupSig', resolved
+-- signatures and global descriptors must satisfy
+-- 'checkAbiRefBound' lane-wise, table descriptors must satisfy
+-- 'mkTableDesc', and one @(module, name)@ pair carrying two
+-- incompatible resolved signatures refuses fail-closed.
+checkImportSigs :: [FuncType] -> [AbiImport] -> Either String ()
+checkImportSigs sigs = go []
+  where
+    go _ [] = Right ()
+    go seen (imp : rest) = do
+      sig <- resolve imp
+      case lookup (aiModule imp, aiName imp) seen of
+        Just prev
+          | prev == sig -> go seen rest
+          | otherwise ->
+              abiErr
+                ( "incompatible import signature for duplicate import "
+                    ++ aiModule imp ++ "." ++ aiName imp
+                )
+        Nothing -> go (((aiModule imp, aiName imp), sig) : seen) rest
+    resolve imp = case aiDesc imp of
+      DescFunc tidx -> do
+        sig <- lookupSig sigs tidx
+        mapM_ checkValBound (ftParams sig ++ ftResults sig)
+        Right (encodeFuncType sig)
+      DescTable td -> do
+        _ <- mkTableDesc (tdRef td) (tdMin td) (tdMax td)
+        Right (encodeAbiDesc (aiDesc imp))
+      DescMem _ _ -> Right (encodeAbiDesc (aiDesc imp))
+      DescGlobal vt _ -> do
+        checkValBound vt
+        Right (encodeAbiDesc (aiDesc imp))
+    checkValBound (VT_Ref r) = checkAbiRefBound r
+    checkValBound _ = Right ()

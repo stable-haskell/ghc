@@ -920,16 +920,29 @@ pBodies bs o n = do
       Right ((fromIntegral c, t), o''')
     expandLocal (c, t) = replicate c t
 
+-- Note [Bounded name-subsection parsing in the byte verifier]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The function-names subsection of a @name@ custom section is parsed
+-- from a slice bounded by its declared subsection length, so a name
+-- entry cannot read into following subsections and then pass an
+-- exact-consumption check by coincidence. A second function-names
+-- subsection, and duplicate or out-of-order function indices within
+-- one (the name map is a strictly increasing index map, as the
+-- writer's sorted emission produces), refuse fail-closed: corrupt
+-- custom sections must not silently alias two names onto one
+-- function (See Note [Bounded name-subsection parsing in the byte
+-- verifier]).
+
 -- | Parse a custom section, returning function-name entries when the
 -- section is called @"name"@ (other custom sections are skipped).
 pCustom :: ByteString -> Off -> Either String ([(Word32, String)], Off)
 pCustom bs o = do
   (n, o1) <- pName bs o
   if n == "name"
-    then pSubsections bs o1 (B.length bs)
+    then go False bs o1 (B.length bs)
     else Right ([], B.length bs)
   where
-    pSubsections bs' o' end
+    go seen bs' o' end
       | o' == end = Right ([], end)
       | o' > end = Left "custom subsection exceeds section"
       | otherwise = do
@@ -939,16 +952,25 @@ pCustom bs o = do
           if send > end
             then Left "custom subsection exceeds section"
             else do
-              entries <-
+              (entries, seen') <-
                 if sid == 1
-                  then do
-                    (es, o4) <- pVec pNameEntry bs' o'''
-                    if o4 /= send
-                      then Left "function names subsection not consumed"
-                      else Right es
-                  else Right []
-              (rest, o5) <- pSubsections bs' send end
+                  then
+                    if seen
+                      then Left "duplicate function names subsection in custom section"
+                      else do
+                        let sub = B.take (send - o''') (B.drop o''' bs')
+                        (es, o4) <- pVec pNameEntry sub 0
+                        if o4 /= B.length sub
+                          then Left "function names subsection not consumed"
+                          else do
+                            checkIncreasing es
+                            Right (es, True)
+                  else Right ([], seen)
+              (rest, o5) <- go seen' bs' send end
               Right (entries ++ rest, o5)
+    checkIncreasing es
+      | and (zipWith (\a b -> fst a < fst b) es (drop 1 es)) = Right ()
+      | otherwise = Left "function name indices not strictly increasing in custom section"
     pNameEntry bs' o' = do
       (i, o'') <- L.decodeU32Canonical bs' o'
       (s, o''') <- pName bs' o''
@@ -1225,7 +1247,9 @@ sigAt cx f = case totalIndexVer (cxSigs cx) (fromIntegral f) of
 resolveBT :: Ctx -> BlockType -> Either String ([ValType], [ValType])
 resolveBT _ BT_Empty = Right ([], [])
 resolveBT cx (BT_Val v) = do
-  mapM_ (checkHeapValid cx) (valHeaps v)
+  case v of
+    VT_Ref r -> checkRefValid cx r
+    _ -> Right ()
   Right ([], [v])
 resolveBT cx (BT_Type i) = case lookupSub cx i of
   Just s -> case stComp s of
@@ -1239,6 +1263,29 @@ checkHeapValid cx (HT_Var t)
   | fromIntegral t < length (cxTypes cx) = Right ()
   | otherwise = Left "heap type index out of range"
 checkHeapValid _ _ = Right ()
+
+-- Note [Non-null empty-heap references in the byte verifier]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A non-null reference to an empty heap type (@nofunc@\/
+-- @noextern@) can never be inhabited: no value validates at
+-- @(ref nofunc)@ or @(ref noextern)@ outside unreachable code, and
+-- a declared parameter\/local\/result of that type makes the whole
+-- signature uncallable. Declared positions (composites, import
+-- signatures, locals, block types) and reference immediates
+-- (@ref.test@\/@ref.cast@\/@br_on_cast@) refuse it fail-closed, in
+-- addition to the concrete-index bound in 'checkHeapValid'
+-- (See Note [Non-null empty-heap references in the byte verifier]).
+
+-- | Require a reference type to be in scope and inhabitable where
+-- non-null: concrete heap indices must be in range and a non-null
+-- reference must not name an empty heap type.
+checkRefValid :: Ctx -> RefType -> Either String ()
+checkRefValid cx r
+  | not (rtNullable r) = case rtHeap r of
+      HT_NoFunc -> Left "non-null reference to empty heap type"
+      HT_NoExtern -> Left "non-null reference to empty heap type"
+      _ -> checkHeapValid cx (rtHeap r)
+  | otherwise = checkHeapValid cx (rtHeap r)
 
 -- | Unpack a storage type to the value type it carries on the stack.
 unpackStorage :: StorageType -> ValType
@@ -1615,11 +1662,11 @@ checkInstr cx _ st I_ArrayLen = do
   (_, st1) <- popRefOp cx "array.len" (arrayRef cx) st
   Right (sPush VT_I32 st1)
 checkInstr cx _ st (I_RefTest rt) = do
-  checkHeapValid cx (rtHeap rt)
+  checkRefValid cx rt
   (_, st1) <- popRefOp cx "ref.test" (const True) st
   Right (sPush VT_I32 st1)
 checkInstr cx _ st (I_RefCast rt) = do
-  checkHeapValid cx (rtHeap rt)
+  checkRefValid cx rt
   (_, st1) <- popRefOp cx "ref.cast" (const True) st
   Right (sPush (VT_Ref rt) st1)
 -- Note [Br_on_cast narrows its source bound]
@@ -1645,8 +1692,8 @@ checkInstr cx _ st (I_BrOnCast l rt1 rt2) = do
   if length (targetTypes fr) == 1
     then Right ()
     else Left "br_on_cast label must have arity 1"
-  checkHeapValid cx (rtHeap rt1)
-  checkHeapValid cx (rtHeap rt2)
+  checkRefValid cx rt1
+  checkRefValid cx rt2
   if refSub cx rt2 rt1
     then Right ()
     else Left "br_on_cast target is not a subtype of source"
@@ -1829,39 +1876,77 @@ arrayRef cx r = case rtHeap r of
 -- 'checkHeapValid'.  Cyclic edges keep the existing 'checkSub'
 -- refusal; this Note covers the declaration-site dangling half.
 
--- | Every heap type mentioned by a value type.
-valHeaps :: ValType -> [HeapType]
-valHeaps (VT_Ref r) = [rtHeap r]
-valHeaps _ = []
+-- | Every reference type mentioned by a value type.
+valRefs :: ValType -> [RefType]
+valRefs (VT_Ref r) = [r]
+valRefs _ = []
 
--- | Every heap type mentioned by a storage type.
-storageHeaps :: StorageType -> [HeapType]
-storageHeaps (ST_Val v) = valHeaps v
-storageHeaps _ = []
+-- | Every reference type mentioned by a storage type.
+storageRefs :: StorageType -> [RefType]
+storageRefs (ST_Val v) = valRefs v
+storageRefs _ = []
 
--- | Every heap type mentioned by one composite definition.
-compositeHeaps :: CompositeType -> [HeapType]
-compositeHeaps (CT_Struct fs) = concatMap (storageHeaps . ftStorage) fs
-compositeHeaps (CT_Array f) = storageHeaps (ftStorage f)
-compositeHeaps (CT_Func (FuncType ps rs)) = concatMap valHeaps (ps ++ rs)
+-- | Every reference type mentioned by one composite definition.
+compositeRefs :: CompositeType -> [RefType]
+compositeRefs (CT_Struct fs) = concatMap (storageRefs . ftStorage) fs
+compositeRefs (CT_Array f) = storageRefs (ftStorage f)
+compositeRefs (CT_Func (FuncType ps rs)) = concatMap valRefs (ps ++ rs)
 
--- | Refuse dangling heap indices in every declared position: each
--- type-section composite, each import signature, and each global
--- type (See Note [W194-07 declaration-site heap scopes]).
+-- Note [Declaration-site reference bounds and import compatibility]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkScopes' bounds every concrete heap index named in a
+-- declared position and refuses non-null references to empty heap
+-- types there (See Note [Non-null empty-heap references in the byte
+-- verifier]). 'checkImportCompat' refuses the same
+-- @(module, name)@ pair imported twice with incompatible
+-- signatures: two host bindings for one import name with different
+-- function types cannot both be honoured at link time, so the
+-- module refuses fail-closed instead of letting the later import
+-- silently shadow the earlier (See Note [Declaration-site reference
+-- bounds and import compatibility]).
+
+-- | Refuse dangling heap indices and non-null empty-heap references
+-- in every declared position: each type-section composite, each
+-- import signature, and each global type (See Note [W194-07
+-- declaration-site heap scopes]; See Note [Declaration-site
+-- reference bounds and import compatibility]).
 checkScopes :: [SubType] -> [WasmImport] -> [WasmGlobal] -> Either String ()
-checkScopes flat imps gs = mapM_ checkHeap allHeaps
+checkScopes flat imps gs = mapM_ checkRef allRefs
   where
-    allHeaps =
-      concatMap (compositeHeaps . stComp) flat
-        ++ concatMap importHeaps imps
-        ++ concatMap (valHeaps . wgType) gs
-    importHeaps w =
+    allRefs =
+      concatMap (compositeRefs . stComp) flat
+        ++ concatMap importRefs imps
+        ++ concatMap (valRefs . wgType) gs
+    importRefs w =
       let FuncType ps rs = wiType w
-       in concatMap valHeaps (ps ++ rs)
-    checkHeap (HT_Var t)
-      | fromIntegral t < length flat = Right ()
-      | otherwise = Left "heap type index out of range"
-    checkHeap _ = Right ()
+       in concatMap valRefs (ps ++ rs)
+    checkRef r = case rtHeap r of
+      HT_Var t
+        | fromIntegral t < length flat -> checkEmpty r
+        | otherwise -> Left "heap type index out of range"
+      _ -> checkEmpty r
+    checkEmpty r
+      | rtNullable r = Right ()
+      | otherwise = case rtHeap r of
+          HT_NoFunc -> Left "non-null reference to empty heap type"
+          HT_NoExtern -> Left "non-null reference to empty heap type"
+          _ -> Right ()
+
+-- | Refuse duplicate imports of one @(module, name)@ pair carrying
+-- incompatible signatures (exact duplicates are harmless repeats).
+checkImportCompat :: [WasmImport] -> Either String ()
+checkImportCompat = go []
+  where
+    go _ [] = Right ()
+    go seen (w : ws) = case lookup (wiModule w, wiName w) seen of
+      Just sig
+        | sig == wiType w -> go seen ws
+        | otherwise ->
+            Left
+              ( "incompatible import signature for duplicate import "
+                  ++ wiModule w ++ "." ++ wiName w
+              )
+      Nothing -> go (((wiModule w, wiName w), wiType w) : seen) ws
 
 -- | Check a whole module and produce its summary.
 checkModule :: WasmModule -> Either String WasmModuleSummary
@@ -1873,6 +1958,7 @@ checkModule mod_ = do
     else Right ()
   mapM_ (\(i, s) -> checkSub flat i s) (zip [0 ..] flat)
   checkScopes flat (wmImports mod_) (wmGlobals mod_)
+  checkImportCompat (wmImports mod_)
   if length (wmMems mod_) > 1
     then Left "at most one linear memory is modeled"
     else Right ()
@@ -2031,6 +2117,7 @@ checkFunc cx (FuncType ps rs) f =
     Right () -> Right ()
   where
     runBody = do
+      mapM_ (checkRefValid cx) (concatMap valRefs (wfLocals f))
       let cfg = Cfg (ps ++ wfLocals f) rs False
           st0 = St [] True []
       st1 <- checkSeq cx cfg st0 (wfBody f)
