@@ -4470,15 +4470,23 @@ def _run_via_resident_socket(sock_path: str, argv: list[str], cwd: str,
     """
     payload = {"id": 1, "argv": list(argv), "cwd": cwd,
                "timeout_ms": int(timeout_ms)}
-    if env is not None:
-        # Per-request closure bindings (see Note [W272 per-request
-        # closure env]): only the two admitted keys ride, values taken
-        # verbatim from this compile's ``clean`` env (blank when the
-        # compile is closure-free, which the worker applies as an
-        # explicit opt-out blocking its spawn environment).
-        payload["env"] = {key: env.get(key, "")
-                          for key in (EXTRA_CLOSURE_DOCS_ENV,
-                                      EXTRA_CLOSURE_JAR_ENV)}
+    # Per-request closure bindings (see Note [W272 per-request
+    # closure env]): only the two admitted keys ride, values taken
+    # verbatim from this compile's ``clean`` env (blank when the
+    # compile is closure-free, which the worker applies as an
+    # explicit opt-out blocking its spawn environment). The pair
+    # rides ALWAYS, even for legacy ``env=None`` callers: an absent
+    # ``env`` object selects the worker's spawn-env fallback in Java,
+    # so a persistent worker spawned under one test's closure export
+    # would serve those documents to every later closure-free compile
+    # (cross-test contamination). Explicit blanks re-key the worker
+    # to no closure for this request. See Note [W276 socket recv and
+    # explicit blank closure pair].
+    source = env if isinstance(env, dict) else {}
+    payload["env"] = {key: (source.get(key) if isinstance(source.get(key), str)
+                            else "")
+                      for key in (EXTRA_CLOSURE_DOCS_ENV,
+                                  EXTRA_CLOSURE_JAR_ENV)}
     line = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
     wait_s = max(1.0, int(timeout_ms) / 1000.0
                  + RESIDENT_WORKER_SOCKET_SLACK_S)
@@ -4490,7 +4498,13 @@ def _run_via_resident_socket(sock_path: str, argv: list[str], cwd: str,
             conn.connect(sock_path)
             conn.sendall(line)
             conn.settimeout(wait_s)
-            while b"\n" not in b"".join(chunks):
+            # Note [W276 socket recv and explicit blank closure pair]:
+            # the newline probe runs on the LATEST chunk only (joining
+            # every chunk per recv was O(n^2) in response size -- a
+            # multi-MiB diagnostic re-copied its whole prefix per
+            # 64KiB recv). Chunks join exactly once, after EOF or the
+            # response newline, so framing is unchanged.
+            while True:
                 chunk = conn.recv(65536)
                 if not chunk:
                     break
@@ -4498,6 +4512,8 @@ def _run_via_resident_socket(sock_path: str, argv: list[str], cwd: str,
                 total += len(chunk)
                 if total > RESIDENT_WORKER_SOCKET_MAX_RESPONSE_BYTES:
                     raise _SocketWorkerError("response exceeds the size bound")
+                if b"\n" in chunk:
+                    break
     except _SocketWorkerError:
         raise
     except (OSError, ValueError) as exc:

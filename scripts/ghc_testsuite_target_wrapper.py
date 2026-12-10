@@ -361,57 +361,76 @@ def _entry_counts(names: list[str]) -> dict[str, int]:
     return counts
 
 
-def prim_bounds_jvm_opts(target: str) -> list[str]:
-    """Return the prim-bounds launch property for a packaged JAR target.
+# Note [W276 single-pass JAR scan]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``main`` used to open the target ZIP twice per run: ``check_target``
+# parsed the central directory + manifest, then ``prim_bounds_jvm_opts``
+# reopened it to recount names and probe the marker. Every run pays
+# one process per test, so the second open was pure waste. ``_jar_scan``
+# opens once and answers both gates; the ``want_*`` switches keep each
+# public helper's exact refusal surface (``check_target`` never judged
+# the marker, ``prim_bounds_jvm_opts`` never judged the manifest), and
+# ``main`` asks for both in the single pass. Manifest states ride as
+# tags so the oversized/undecodable/exactly-one refusals keep their
+# original messages from ``check_target``.
+_JAR_MANIFEST = "META-INF/MANIFEST.MF"
 
-    ``[PRIM_BOUNDS_PROPERTY]`` when the target carries exactly one
-    :data:`PRIM_BOUNDS_MARKER` entry with exactly
-    :data:`PRIM_BOUNDS_MARKER_BYTES`; ``[]`` when the marker is absent
-    (the ordinary marker-free lane). A present-but-wrong marker --
-    wrong bytes, an oversized entry, or a duplicated marker name --
-    raises :class:`Refused` instead of silently running the test
-    unchecked (a ``should_fail`` bounds row would otherwise invert to a
-    pass). Lookalike names (different case, suffixes, neighboring
-    paths) are not the marker and are ignored.
-    Pure and unit-testable: ``main`` splices the result between the
-    fixed test caps and ``-jar``.
+
+def _jar_scan(target: str, *, want_manifest: bool,
+              want_marker: bool) -> tuple[str | None, str, list[str]]:
+    """One ZIP open answering the manifest and/or prim-bounds gates.
+
+    Returns ``(manifest_text, manifest_state, marker_opts)`` where the
+    state is ``ok``/``absent``/``oversized``/``undecodable`` (text is
+    set only on ``ok``). A present-but-wrong marker raises
+    :class:`Refused` only when ``want_marker``; an unreadable ZIP
+    refuses identically on either gate, as before.
     """
     try:
         with zipfile.ZipFile(target) as jar:
-            # See Note [B3 Jar-entry single pass].
             counts = _entry_counts(jar.namelist())
-            if counts.get(PRIM_BOUNDS_MARKER, 0) > 1:
-                raise Refused("duplicate check-prim-bounds marker; refusing")
-            try:
-                info = jar.getinfo(PRIM_BOUNDS_MARKER)
-            except KeyError:
-                return []
-            if info.file_size != len(PRIM_BOUNDS_MARKER_BYTES):
-                raise Refused("check-prim-bounds marker has unexpected size; refusing")
-            if jar.read(info) != PRIM_BOUNDS_MARKER_BYTES:
-                raise Refused("check-prim-bounds marker has unexpected bytes; refusing")
-            return [PRIM_BOUNDS_PROPERTY]
-    except (OSError, KeyError, zipfile.BadZipFile, RuntimeError) as exc:
-        raise Refused("target is not a readable packaged JAR") from exc
-
-
-def check_target(target: str) -> None:
-    """Require this exact file's packaged entry, not an inferred sibling JAR."""
-    if not target or "\0" in target or not Path(target).is_file():
-        raise Refused("target must be the existing produced packaged JAR")
-    try:
-        with zipfile.ZipFile(target) as jar:
-            # See Note [B3 Jar-entry single pass].
-            counts = _entry_counts(jar.namelist())
-            manifest = "META-INF/MANIFEST.MF"
-            if counts.get(manifest, 0) != 1:
-                raise Refused("target must have exactly one JAR manifest")
-            info = jar.getinfo(manifest)
-            if info.file_size > 16384:
-                raise Refused("oversized target JAR manifest")
-            text = jar.read(info).decode("utf-8", errors="strict")
+            marker_opts: list[str] = []
+            if want_marker:
+                if counts.get(PRIM_BOUNDS_MARKER, 0) > 1:
+                    raise Refused("duplicate check-prim-bounds marker; refusing")
+                try:
+                    info = jar.getinfo(PRIM_BOUNDS_MARKER)
+                except KeyError:
+                    info = None
+                if info is not None:
+                    if info.file_size != len(PRIM_BOUNDS_MARKER_BYTES):
+                        raise Refused("check-prim-bounds marker has unexpected size; refusing")
+                    if jar.read(info) != PRIM_BOUNDS_MARKER_BYTES:
+                        raise Refused("check-prim-bounds marker has unexpected bytes; refusing")
+                    marker_opts = [PRIM_BOUNDS_PROPERTY]
+            text: str | None = None
+            state = "absent"
+            if want_manifest:
+                if counts.get(_JAR_MANIFEST, 0) == 1:
+                    info = jar.getinfo(_JAR_MANIFEST)
+                    if info.file_size > 16384:
+                        state = "oversized"
+                    else:
+                        try:
+                            text = jar.read(info).decode("utf-8", errors="strict")
+                            state = "ok"
+                        except (OSError, RuntimeError, UnicodeError):
+                            state = "undecodable"
+            return text, state, marker_opts
+    except Refused:
+        raise
     except (OSError, KeyError, zipfile.BadZipFile, RuntimeError, UnicodeError) as exc:
         raise Refused("target is not a readable packaged JAR") from exc
+
+
+def _require_manifest(text: str | None, state: str) -> None:
+    """Manifest refusal mapping of :func:`check_target` (unchanged text)."""
+    if state == "absent":
+        raise Refused("target must have exactly one JAR manifest")
+    if state == "oversized":
+        raise Refused("oversized target JAR manifest")
+    if state != "ok" or text is None:
+        raise Refused("target is not a readable packaged JAR")
     # Only the main manifest section governs java -jar. Accept normal manifest
     # folding, but refuse duplicate launch attributes rather than pick one.
     attributes: dict[str, str] = {}
@@ -427,6 +446,34 @@ def check_target(target: str) -> None:
         raise Refused("target JAR must launch its recorded ghcjvm.rts.JarMain")
     if attributes.get("enable-native-access") != "ALL-UNNAMED":
         raise Refused("target JAR lacks the packaged native-access grant")
+
+
+def prim_bounds_jvm_opts(target: str) -> list[str]:
+    """Return the prim-bounds launch property for a packaged JAR target.
+
+    ``[PRIM_BOUNDS_PROPERTY]`` when the target carries exactly one
+    :data:`PRIM_BOUNDS_MARKER` entry with exactly
+    :data:`PRIM_BOUNDS_MARKER_BYTES`; ``[]`` when the marker is absent
+    (the ordinary marker-free lane). A present-but-wrong marker --
+    wrong bytes, an oversized entry, or a duplicated marker name --
+    raises :class:`Refused` instead of silently running the test
+    unchecked (a ``should_fail`` bounds row would otherwise invert to a
+    pass). Lookalike names (different case, suffixes, neighboring
+    paths) are not the marker and are ignored.
+    Pure and unit-testable: ``main`` splices the result between the
+    fixed test caps and ``-jar``.
+    """
+    # See Note [W276 single-pass JAR scan].
+    return _jar_scan(target, want_manifest=False, want_marker=True)[2]
+
+
+def check_target(target: str) -> None:
+    """Require this exact file's packaged entry, not an inferred sibling JAR."""
+    if not target or "\0" in target or not Path(target).is_file():
+        raise Refused("target must be the existing produced packaged JAR")
+    # See Note [W276 single-pass JAR scan].
+    text, state, _ = _jar_scan(target, want_manifest=True, want_marker=False)
+    _require_manifest(text, state)
 
 
 def detect_target_kind(target: str) -> str:
@@ -843,8 +890,11 @@ def main(argv: Sequence[str] | None = None,
             rts_opts, program_args = translate_rts_args(program_args)
             profile = runtime_profile(env)
             java = resolve_java(env)
-            check_target(target)
-            marker_opts = prim_bounds_jvm_opts(target)
+            # See Note [W276 single-pass JAR scan]: one ZIP open answers
+            # both the manifest gate and the prim-bounds marker probe.
+            _text, _state, marker_opts = _jar_scan(
+                target, want_manifest=True, want_marker=True)
+            _require_manifest(_text, _state)
             clean = child_environment(env)
             restore_python_signals()
             # Inherit fd 0/1/2, cwd and process group. Never spawn, pipe,
