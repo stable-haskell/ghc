@@ -109,9 +109,11 @@ module MstgOptGeneral
   , countStrictWorkerSites
   , localCse
   , countCseSites
+  , strengthReduceExpr
   ) where
 
 import Data.List (isSuffixOf)
+import Data.Maybe (fromMaybe)
 import qualified Data.Graph as Graph
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -2268,7 +2270,7 @@ refreshFrees mm = mm { mstgItems = map refreshItem (mstgItems mm) }
 -- hazard) returns 'Nothing' and the scrutiny stays (fail closed).
 -- See Note [Case-Known Constructor and Literal Elimination].
 caseKnownValue :: MstgExpr -> MstgBinder -> [MstgAlt] -> Maybe MstgExpr
-caseKnownValue scrut binder alts = case scrut of
+caseKnownValue scrut binder alts = case unwrapScrut scrut of
   MCon con args -> foldCon con args
   -- Manifest unboxed-tuple returns scrutinized at their known tag
   -- fold exactly like manifest constructor applications: 'MstgEval'
@@ -2284,6 +2286,14 @@ caseKnownValue scrut binder alts = case scrut of
     _ -> Nothing
   _ -> Nothing
   where
+    -- Tick\/charge wrappers observe nothing ('MstgEval' evaluates
+    -- through both), so a wrapped manifest scrutinee is as known as
+    -- a bare one; see Note [Case-Known Constructor and Literal
+    -- Elimination].
+    unwrapScrut expr = case expr of
+      MTick _ inner -> unwrapScrut inner
+      MChargeBytes _ inner -> unwrapScrut inner
+      _ -> expr
     foldCon con args = case matchDataAlt con alts of
       Just (binders, rhs)
         | length binders == length args
@@ -2368,6 +2378,151 @@ countCaseKnownSites mm = sum (map countItem (mstgItems mm))
       MManagedSlice _ _ _ -> 0
       MMakeHaskellWeak _ _ _ -> 0
 
+-- Note [Power-of-Two Strength Reduction]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @timesInt# x 2^k@ becomes @uncheckedShiftL# x k@ (two's-complement
+-- multiply-by-power-of-two is a left shift at any width, wrapping
+-- included), @quotWord# x 2^k@ becomes @uncheckedShiftRL# x k@ and
+-- @remWord# x 2^k@ becomes @and# x (2^k-1)@: both are sign-safe for
+-- every @Word#@ value because the unsigned remainder is exactly the
+-- low @k@ bits. Multiplier and divisor may sit in either operand
+-- position for multiplication; division keeps the dividend first.
+--
+-- Signed @quotInt#@\/@remInt#@ refuse in general: arithmetic right
+-- shift floors toward negative infinity while @quotInt#@ truncates
+-- toward zero, and @and#@ yields the non-negative residue while
+-- @remInt#@ keeps the dividend's sign, so a bare shift\/mask rewrite
+-- would change negative results. The bias correction those cases
+-- need is a multi-step sequence, but 'MstgOp' arguments are flat
+-- ('MstgArg' variables\/literals only), so the sequence cannot be
+-- expressed as one nested node without inventing let binders. The
+-- signed case therefore fires only where sign-safety is provable
+-- from the node itself: a non-negative literal dividend, for which
+-- floor and truncation coincide. Every other signed division stays
+-- a division (fail closed, never a silent residue change).
+--
+-- Gates: 64-bit lanes only (the shift primop spellings above are the
+-- @Int#@\/@Word#@\/@Int64#@\/@Word64#@ kernel names every backend
+-- lowers); exponent @1 <= k < 64@ (a @k=0@ multiplier is the identity
+-- and a @k=0@ divisor leaves remainder zero); the constant literal's
+-- type must sit in the operation's lane family and the node's result
+-- context must agree (no tycon, reps empty or the family's lane), so
+-- a drifted context is never baked into a shift\/mask. Both-literal
+-- pairs fold earlier in the peephole constant folder; this rule is
+-- the surviving one-operand-constant shape.
+
+-- | One strength-reduction step over a single 'MOp' node (children are
+-- rewritten by the caller's bottom-up traversal). Keyed strictly on
+-- primop spelling, lane type, and the constant operand's value.
+strengthReduceExpr :: MstgExpr -> MstgExpr
+strengthReduceExpr expr = case expr of
+  MOp (MPrimOp op) [a1, a2] reps tycon -> fromMaybe expr (reducePrim op a1 a2 reps tycon)
+  _ -> expr
+  where
+    reducePrim op a1 a2 reps tycon
+      | Just _ <- tycon = Nothing
+      | op `elem` signedTimes = timesOp signedLane a1 a2
+      | op `elem` wordTimes = timesOp wordLane a1 a2
+      | op `elem` wordQuots = dividOp wordLane "uncheckedShiftRL#" a1 a2
+      | op `elem` wordRems = dividOp wordLane "and#" a1 a2
+      | op `elem` signedQuots = signedDividOp "uncheckedShiftRA#" a1 a2
+      | op `elem` signedRems = signedDividOp "and#" a1 a2
+      | otherwise = Nothing
+      where
+        timesOp lane x y = do
+          (other, c, ctyp) <- constSide lane x y
+          k <- pow2Exp c
+          if k == 0
+            then Just (srArgExpr other)
+            else if repsOk lane reps then Just (shiftLike "uncheckedShiftL#" other k ctyp) else Nothing
+        -- Word division is always sign-safe (see Note).
+        dividOp lane shiftName x y = do
+          (c, ctyp) <- constArg lane y
+          k <- pow2Exp c
+          if not (repsOk lane reps)
+            then Nothing
+            else if k == 0
+              then Just (if shiftName == "and#" then MLit (NumberLit ctyp "0") else srArgExpr x)
+              else Just (shiftLike shiftName x (if shiftName == "and#" then maskVal k ctyp else toInteger k) ctyp)
+        -- Signed division fires only for a provably non-negative
+        -- literal dividend (see Note [Power-of-Two Strength Reduction]).
+        signedDividOp shiftName x y = do
+          (c, ctyp) <- constArg signedLane y
+          k <- pow2Exp c
+          v <- case x of
+            MLitArg (NumberLit _ text) -> readDec text
+            _ -> Nothing
+          if not (repsOk signedLane reps) || v < 0 || v >= halfBound ctyp
+            then Nothing
+            else if k == 0
+              then Just (if shiftName == "and#" then MLit (NumberLit ctyp "0") else srArgExpr x)
+              else Just (shiftLike shiftName x (if shiftName == "and#" then maskVal k ctyp else toInteger k) ctyp)
+        shiftLike name x amount ctyp =
+          MOp (MPrimOp name) [x, MLitArg (NumberLit ctyp (show amount))] reps Nothing
+        constSide lane x y = case (constArg lane x, constArg lane y) of
+          (Just (c, ctyp), _) -> Just (y, c, ctyp)
+          (_, Just (c, ctyp)) -> Just (x, c, ctyp)
+          _ -> Nothing
+
+-- | Mask literal value for a remainder reduction at exponent @k@.
+maskVal :: Int -> String -> Integer
+maskVal k _ = 2 ^ k - 1
+
+halfBound :: String -> Integer
+halfBound _ = 2 ^ (63 :: Int)
+
+signedLane, wordLane :: [String]
+signedLane = ["int", "int64"]
+wordLane = ["word", "word64"]
+
+signedTimes, wordTimes, wordQuots, wordRems, signedQuots, signedRems :: [String]
+signedTimes = ["*#", "timesInt#", "timesInt64#"]
+wordTimes = ["timesWord#", "mulWord#", "timesWord64#"]
+wordQuots = ["quotWord#", "quotWord64#"]
+wordRems = ["remWord#", "remWord64#"]
+signedQuots = ["quotInt#", "quotInt64#"]
+signedRems = ["remInt#", "remInt64#"]
+
+repsOk :: [String] -> [MstgRep] -> Bool
+repsOk lane reps = null reps || reps `elem` [[MstgRep t] | t <- lane]
+
+constArg :: [String] -> MstgArg -> Maybe (Integer, String)
+constArg lane arg = case arg of
+  MLitArg (NumberLit typ text)
+    | typ `elem` lane -> do
+        v <- readDec text
+        Just (v, typ)
+  _ -> Nothing
+
+srArgExpr :: MstgArg -> MstgExpr
+srArgExpr (MVarArg v) = MVar v
+srArgExpr (MLitArg lit) = MLit lit
+
+-- | @Just k@ when the value is exactly @2^k@ with @0 <= k < 64@.
+pow2Exp :: Integer -> Maybe Int
+pow2Exp = go 0
+  where
+    go k 1
+      | k < 64 = Just k
+    go k n
+      | n > 1 && even n = go (k + 1) (n `div` 2)
+    go _ _ = Nothing
+
+-- | Total canonical-decimal parse (mirrors the peephole folder's
+-- spelling gate; malformed spellings refuse, never parse partially).
+readDec :: String -> Maybe Integer
+readDec text = case text of
+  ('-' : rest) | validDigits rest && rest /= "0" -> Just (0 - digitsValue rest)
+  _ | validDigits text -> Just (digitsValue text)
+  _ -> Nothing
+  where
+    validDigits "0" = True
+    validDigits (c : cs) = c >= '1' && c <= '9' && all (\d -> d >= '0' && d <= '9') cs
+    validDigits _ = False
+    digitsValue = go 0
+    go acc [] = acc
+    go acc (d : ds) = go (acc * 10 + toInteger (fromEnum d - fromEnum '0')) ds
+
 -- | The taken branch of a known-constructor scrutiny: exactly one
 -- 'MDataAlt' head equal to the scrutinee constructor, with every
 -- remaining alternative a dead 'MDefaultAlt'. Any other list shape
@@ -2386,26 +2541,36 @@ matchDataAlt want = go Nothing
       MDefaultAlt -> go found rest
       MLitAlt _ -> Nothing
 
--- | The taken branch of a known-literal scrutiny: exactly one
--- 'MLitAlt' head equal to the scrutinee literal and binding nothing,
--- with every remaining alternative a dead 'MDefaultAlt'. A 'MDataAlt'
--- head anywhere refuses: ahead of the literal match in source order
--- it would throw in 'MstgEval' ("data alternative against
--- non-constructor scrutinee"), so the list is not provably equivalent
--- to the taken branch alone.
+-- | The taken branch of a known-literal scrutiny (known-tag switch
+-- folding): the first 'MLitAlt' head equal to the scrutinee literal
+-- and binding nothing, mirroring 'MstgEval.matchAlts' order (defaults
+-- tried last, non-matching literal heads fall through). When no
+-- literal head matches, a binderless 'MDefaultAlt' is taken instead.
+-- A 'MDataAlt' head anywhere refuses: it would throw in 'MstgEval'
+-- ("data alternative against non-constructor scrutinee"), so the list
+-- is not provably equivalent to the taken branch alone; an equal head
+-- with binders refuses for the same reason.
 -- See Note [Case-Known Constructor and Literal Elimination].
 matchLitAlt :: MstgLit -> [MstgAlt] -> Maybe MstgExpr
-matchLitAlt want = go Nothing
+matchLitAlt want = go Nothing Nothing
   where
-    go found [] = found
-    go found (MstgAlt altCon binders rhs : rest) = case altCon of
+    go found def [] = case found of
+      Just rhs -> Just rhs
+      Nothing -> def
+    go found def (MstgAlt altCon binders rhs : rest) = case altCon of
       MLitAlt got -> case found of
-        Just _ -> Nothing
+        Just _ -> go found def rest
         Nothing
-          | got == want && null binders -> go (Just rhs) rest
-          | otherwise -> Nothing
-      MDefaultAlt -> go found rest
+          | got == want && null binders -> go (Just rhs) def rest
+          | got == want -> Nothing
+          | otherwise -> go found def rest
+      MDefaultAlt
+        | null binders -> go found (recordDef def rhs) rest
+        | otherwise -> go found def rest
       MDataAlt _ -> Nothing
+    recordDef def rhs = case def of
+      Just _ -> def
+      Nothing -> Just rhs
 
 -- | Capture-avoiding substitution of constructor-field arguments for
 -- the taken branch's binders, rewriting bare-variable ('MVar'),

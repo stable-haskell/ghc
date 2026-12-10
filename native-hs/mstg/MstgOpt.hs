@@ -25,8 +25,11 @@
 -- the target publication mode), @general-worker-tier@ (total
 -- scalar\/multi-scalar-unboxed SCCs marked 'MDirectCall'), and
 -- @strict-worker-wrapper@ (known scalar sites retargeted to
--- @f$worker@ siblings), and @charge-coalesce@ (recomputed per-RHS
--- 'ChargeBytes' accounting).
+-- @f$worker@ siblings), @charge-coalesce@ (recomputed per-RHS
+-- 'ChargeBytes' accounting), and @strength-reduce@ (@-O2@ only via
+-- 'defaultPipeline': power-of-two multiply\/divide\/remainder become
+-- shifts\/masks where sign-safe; see Note [Power-of-Two Strength
+-- Reduction] in 'MstgOptGeneral').
 module MstgOpt
   ( MstgToDo (..)
   , MstgOptEnv (..)
@@ -50,8 +53,10 @@ module MstgOpt
   , passGeneralWorkerTier
   , passStrictWorkerWrapper
   , passChargeCoalesce
+  , passStrengthReduce
   ) where
 
+import Data.Bits ((.&.), (.|.), xor)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Maybe (fromMaybe)
@@ -64,6 +69,7 @@ import MstgOptGeneral
   , inlineNullaryJoins
   , lambdaLift
   , localCse
+  , strengthReduceExpr
   , strictConProjectionElim
   , strictFusion
   , strictWorkerWrapper
@@ -136,6 +142,19 @@ passStrictWorkerWrapper = MstgPass "strict-worker-wrapper" (\env -> strictWorker
 passEtaReduce :: MstgToDo
 passEtaReduce = MstgPass "eta-reduce" (\_ -> etaReduce)
 
+-- | 'MstgOptGeneral.strengthReduceExpr' as a pipeline step. Only in
+-- 'defaultPipeline' (the @-O2@ tier), never in the @-O1@ subset: the
+-- rewrites trade canonical division\/multiply primops for shift\/mask
+-- primops, which every backend must lower, so the conservative tier
+-- keeps the original spellings. See Note [Power-of-Two Strength
+-- Reduction] in 'MstgOptGeneral' for the sign-safety gates.
+passStrengthReduce :: MstgToDo
+passStrengthReduce = MstgPass "strength-reduce" run
+  where
+    run _ mm
+      | malformedBinderInput mm = mm
+      | otherwise = mapModuleExpr strengthReduceExpr mm
+
 
 -- Pipeline plumbing.
 
@@ -190,6 +209,7 @@ runMstgPipeline env passes mm =
 defaultPipeline :: [MstgToDo]
 defaultPipeline =
   [ passPeephole
+  , passStrengthReduce
   , passLocalCse
   , passSingleEntrySelector
   , passVirtualCon
@@ -437,6 +457,11 @@ passPeephole = MstgPass "peephole" run
           where
             m2 = mapModuleExpr peep m
     peep expr = case expr of
+      MOp (MPrimOp op) [MLitArg (NumberLit t a)] reps tycon
+        | op `elem` negateOps && t `elem` intTypes && negContextOk t reps tycon ->
+            case readDecimalLit a of
+              Just x -> MLit (NumberLit t (show (wrap t (0 - x))))
+              Nothing -> expr
       MOp (MPrimOp op) [MLitArg (NumberLit t a), MLitArg (NumberLit t2 b)] reps tycon
         | t == t2 && t `elem` intTypes && foldContextOk op t reps tycon ->
             case foldPrim op t a b of
@@ -445,15 +470,17 @@ passPeephole = MstgPass "peephole" run
       MCase scrut binder (MAlgAlt _) alts -> case knownConScrut scrut of
         Just (con, args) -> foldKnown binder scrut con args alts expr
         Nothing -> expr
-      -- Case over a manifest literal: fold only when the first
-      -- non-default alternative is the equal literal with no
-      -- binders (any earlier data head could shadow or throw in
-      -- 'MstgEval.matchAlts' before the literal test); a live case
-      -- binder is rebound by 'foldRhs' exactly as for constructors.
-      MCase scrut@(MLit lit) binder _ alts -> case [alt | alt@(MstgAlt c _ _) <- alts, c /= MDefaultAlt] of
-        (MstgAlt (MLitAlt lit2) [] rhs : _)
-          | lit2 == lit -> fromMaybe expr (foldRhs binder scrut rhs)
-        _ -> expr
+      -- Known-tag switch over a manifest literal (transparent through
+      -- tick\/charge wrappers, exactly as for constructors): the
+      -- taken branch is the first equal binderless literal head in
+      -- 'MstgEval.matchAlts' order (defaults last, non-matching
+      -- literal heads fall through), or the binderless default when
+      -- no literal head matches. A data head anywhere refuses: it
+      -- could throw before the literal test in 'MstgEval'. A live
+      -- case binder is rebound by 'foldRhs' as for constructors.
+      MCase scrut binder _ alts -> case knownLit scrut of
+        Just lit -> foldLitCase binder scrut lit alts expr
+        Nothing -> expr
       -- B3: dead pure-let elimination over whole binding groups
       -- ('MLet' and 'MLetNoEscape', recursive or not). Every 'MstgRhs'
       -- form is an effect-free value ('lazyRhs' holds vacuously), so a
@@ -487,6 +514,22 @@ passPeephole = MstgPass "peephole" run
       MRegionVirtualCon con args -> Just (con, args)
       MUnboxedReturn con args -> Just (con, args)
       _ -> Nothing
+    knownLit scrut = case scrut of
+      MTick _ inner -> knownLit inner
+      MChargeBytes _ inner -> knownLit inner
+      MLit lit -> Just lit
+      _ -> Nothing
+    foldLitCase binder scrut lit alts fallback = go alts
+      where
+        go [] = case [rhs | MstgAlt MDefaultAlt [] rhs <- alts] of
+          (rhs : _) -> fromMaybe fallback (foldRhs binder scrut rhs)
+          [] -> fallback
+        go (MstgAlt (MLitAlt got) [] rhs : _)
+          | got == lit = fromMaybe fallback (foldRhs binder scrut rhs)
+        go (MstgAlt (MLitAlt got) _ _ : rest)
+          | got /= lit = go rest
+        go (MstgAlt MDefaultAlt _ _ : rest) = go rest
+        go (_ : _) = fallback
     foldKnown binder scrut con args alts fallback =
       case [(binders, rhs) | MstgAlt (MDataAlt c) binders rhs <- alts, c == con, length binders == length args] of
         ((binders, rhs) : _) -> case substArgs (zip (map binderIdent binders) args) rhs of
@@ -550,36 +593,131 @@ intTypes = ["int", "int8", "int16", "int32", "int64", "word", "word8", "word16",
 -- lanes, never a lifted result); otherwise the node is left unfolded so
 -- a drifted context is never baked into a literal. Malformed spellings
 -- never reach this gate: 'readDecimalLit' already refuses them.
+negateOps :: [String]
+negateOps = ["negateInt#", "negateInt8#", "negateInt16#", "negateInt32#", "negateInt64#"]
+
+-- | Unary-fold context gate: same lane agreement as binary folds.
+negContextOk :: String -> [MstgRep] -> Maybe MstgIdent -> Bool
+negContextOk typ reps tycon = case tycon of
+  Just _ -> False
+  Nothing -> null reps || reps == [MstgRep typ]
+
 foldContextOk :: String -> String -> [MstgRep] -> Maybe MstgIdent -> Bool
 foldContextOk op typ reps tycon = case tycon of
   Just _ -> False
   Nothing
-    | op `elem` ["+#", "-#", "*#"] -> repsOk typ
+    | op `elem` sameLaneFoldOps -> repsOk typ
     | op `elem` ["==#", "/=#", "<#", "<=#", ">#", ">=#"] -> repsOk "int"
     | otherwise -> False
   where
     repsOk want = null reps || reps == [MstgRep want]
 
+-- | Same-lane unboxed integer primops the literal folder evaluates:
+-- arithmetic (signed and word, base and sized spellings), division,
+-- bitwise, and shifts. Keyed strictly on spelling; operand values are
+-- computed per-op in 'foldPrim'.
+sameLaneFoldOps :: [String]
+sameLaneFoldOps =
+  [ "+#", "-#", "*#"
+  , "timesInt#", "quotInt#", "remInt#"
+  , "plusInt8#", "subInt8#", "timesInt8#", "quotInt8#", "remInt8#"
+  , "plusInt16#", "subInt16#", "timesInt16#", "quotInt16#", "remInt16#"
+  , "plusInt32#", "subInt32#", "timesInt32#", "quotInt32#", "remInt32#"
+  , "plusWord#", "subWord#", "timesWord#", "mulWord#", "quotWord#", "remWord#"
+  , "plusWord8#", "subWord8#", "timesWord8#", "quotWord8#", "remWord8#"
+  , "plusWord16#", "subWord16#", "timesWord16#", "quotWord16#", "remWord16#"
+  , "plusWord32#", "subWord32#", "timesWord32#", "quotWord32#", "remWord32#"
+  , "plusWord64#", "subWord64#", "timesWord64#", "quotWord64#", "remWord64#"
+  , "and#", "or#", "xor#", "and64#", "or64#", "xor64#"
+  , "uncheckedShiftL#", "uncheckedShiftRL#", "uncheckedShiftRA#"
+  ]
+
+signedAddOps, signedSubOps, signedMulOps, signedQuotOps, signedRemOps :: [String]
+signedAddOps = ["+#", "plusInt8#", "plusInt16#", "plusInt32#"]
+signedSubOps = ["-#", "subInt8#", "subInt16#", "subInt32#"]
+signedMulOps = ["*#", "timesInt#", "timesInt64#", "timesInt8#", "timesInt16#", "timesInt32#"]
+signedQuotOps = ["quotInt#", "quotInt64#", "quotInt8#", "quotInt16#", "quotInt32#"]
+signedRemOps = ["remInt#", "remInt64#", "remInt8#", "remInt16#", "remInt32#"]
+
+wordAddOps, wordSubOps, wordMulOps, wordQuotOps, wordRemOps :: [String]
+wordAddOps = ["plusWord#", "plusWord8#", "plusWord16#", "plusWord32#", "plusWord64#"]
+wordSubOps = ["subWord#", "subWord8#", "subWord16#", "subWord32#", "subWord64#"]
+wordMulOps = ["timesWord#", "mulWord#", "timesWord8#", "timesWord16#", "timesWord32#", "timesWord64#"]
+wordQuotOps = ["quotWord#", "quotWord8#", "quotWord16#", "quotWord32#", "quotWord64#"]
+wordRemOps = ["remWord#", "remWord8#", "remWord16#", "remWord32#", "remWord64#"]
+
+-- | Lane width in bits for every folded integer type.
+widthOf :: String -> Integer
+widthOf typ = case typ of
+  "int8" -> 8
+  "int16" -> 16
+  "int32" -> 32
+  "word8" -> 8
+  "word16" -> 16
+  "word32" -> 32
+  _ -> 64
+
+-- | Literal-only unboxed integer folding. Signed operands wrap to the
+-- lane width first, then compute; word operands wrap unsigned.
+-- Division refuses a zero divisor and the overflowing
+-- @minBound \`quot\` (-1)@ (undefined in the primop contract, so the
+-- node stays unfolded rather than inventing a value); shifts refuse
+-- amounts outside @0 <= k < width@. Comparisons keep the established
+-- unbounded-literal rule. See Note [Power-of-Two Strength Reduction]
+-- in 'MstgOptGeneral' for the companion one-operand-constant rule.
 foldPrim :: String -> String -> String -> String -> Maybe MstgLit
 foldPrim op typ a b = do
-  x <- readDecimalLit a
-  y <- readDecimalLit b
+  x0 <- readDecimalLit a
+  y0 <- readDecimalLit b
+  let w = widthOf typ
+      sx = wrapSigned w x0
+      sy = wrapSigned w y0
+      ux = wrapUnsigned w x0
+      uy = wrapUnsigned w y0
+      sres r = Just (NumberLit typ (show (wrapSigned w r)))
+      ures r = Just (NumberLit typ (show (wrapUnsigned w r)))
+      wres r = Just (NumberLit typ (show (wrap typ r)))
+      minBoundV = 0 - 2 ^ (w - 1)
+      inRange k = k >= 0 && k < w
   case op of
-    "+#" -> Just (NumberLit typ (show (wrap typ (x + y))))
-    "-#" -> Just (NumberLit typ (show (wrap typ (x - y))))
-    "*#" -> Just (NumberLit typ (show (wrap typ (x * y))))
+    _ | op `elem` signedAddOps -> sres (sx + sy)
+    _ | op `elem` signedSubOps -> sres (sx - sy)
+    _ | op `elem` signedMulOps -> sres (sx * sy)
+    _ | op `elem` signedQuotOps ->
+        if sy == 0 || (sx == minBoundV && sy == 0 - 1) then Nothing else sres (sx `quot` sy)
+    _ | op `elem` signedRemOps ->
+        if sy == 0 then Nothing else sres (sx `rem` sy)
+    _ | op `elem` wordAddOps -> ures (ux + uy)
+    _ | op `elem` wordSubOps -> ures (ux - uy)
+    _ | op `elem` wordMulOps -> ures (ux * uy)
+    _ | op `elem` wordQuotOps ->
+        if uy == 0 then Nothing else ures (ux `quot` uy)
+    _ | op `elem` wordRemOps ->
+        if uy == 0 then Nothing else ures (ux `rem` uy)
+    "and#" -> wres (x0 .&. y0)
+    "or#" -> wres (x0 .|. y0)
+    "xor#" -> wres (xor x0 y0)
+    "and64#" -> wres (x0 .&. y0)
+    "or64#" -> wres (x0 .|. y0)
+    "xor64#" -> wres (xor x0 y0)
+    "uncheckedShiftL#"
+      | inRange y0 -> wres ((wrap typ x0) * 2 ^ y0)
+    "uncheckedShiftRA#"
+      | inRange y0 -> sres (sx `div` 2 ^ y0)
+    "uncheckedShiftRL#"
+      | inRange y0 -> wres (ux `div` 2 ^ y0)
     -- B3: the full ordered-comparison family folds by the same
     -- literal-only rule as '==#'/'<#'. Keyed strictly on the primop
     -- spelling and two decimal literals (mirroring 'MstgEval', which
     -- compares unbounded integers); no value, width, or program-shape
     -- special-casing. Shared by every backend: each lowers comparisons
     -- from the same folded literal.
-    "==#" -> Just (NumberLit "int" (if x == y then "1" else "0"))
-    "/=#" -> Just (NumberLit "int" (if x /= y then "1" else "0"))
-    "<#" -> Just (NumberLit "int" (if x < y then "1" else "0"))
-    "<=#" -> Just (NumberLit "int" (if x <= y then "1" else "0"))
-    ">#" -> Just (NumberLit "int" (if x > y then "1" else "0"))
-    ">=#" -> Just (NumberLit "int" (if x >= y then "1" else "0"))
+    "==#" -> Just (NumberLit "int" (if x0 == y0 then "1" else "0"))
+    "/=#" -> Just (NumberLit "int" (if x0 /= y0 then "1" else "0"))
+    "<#" -> Just (NumberLit "int" (if x0 < y0 then "1" else "0"))
+    "<=#" -> Just (NumberLit "int" (if x0 <= y0 then "1" else "0"))
+    ">#" -> Just (NumberLit "int" (if x0 > y0 then "1" else "0"))
+    ">=#" -> Just (NumberLit "int" (if x0 >= y0 then "1" else "0"))
     _ -> Nothing
 
 readDecimalLit :: String -> Maybe Integer
