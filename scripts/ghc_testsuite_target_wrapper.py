@@ -562,6 +562,14 @@ def check_arguments(args: Sequence[str], env: Mapping[str, str]) -> None:
     if env.get("GHCRTS", ""):
         raise Refused("nonempty GHCRTS is unsupported by the packaged runtime")
     for arg in args:
+        # Note [W273 empty run argument]: ghc-api rows (T9595) pass
+        # the libdir as their sole run argument; an empty word means
+        # the harness never staged it (``config.libdir == ''``), so
+        # refuse the setup here instead of running the program with
+        # a vacuous getArgs head it cannot diagnose.
+        if arg == "":
+            raise Refused("program arguments cannot contain an empty "
+                          "argument; refusing unstaged run setup")
         if "\0" in arg:
             raise Refused("program arguments cannot contain NUL")
         try:

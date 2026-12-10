@@ -4097,6 +4097,30 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
         words.add(word.replace("\"", ""));
       }
     }
+    // Note [W273 unit -i dirs, boot siblings, renaming words]
+    // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    // ``multipleHomeUnits_loop`` names ``Loop Loop1`` under
+    // ``-i./loop`` with a ``Loop.hs-boot`` beside ``Loop.hs``, and
+    // ghcApi-style rows carry ``-package ghc (Mod as Prelude)``
+    // renaming reexports. Pre-scan the unit's ``-i`` dirs (split,
+    // joined, ``=``; a bare ``-i`` before another flag is the
+    // invocation dir, already a candidate) so bare module targets
+    // resolve where the oracle finds them; classify a resolved
+    // target's ``.hs-boot`` sibling too; never treat renaming
+    // syntax (``(``, ``as``, ``)``-led words) as a target.
+    List<Path> unitDirs = new ArrayList<>();
+    for (int i = 0; i < words.size(); i++) {
+      String word = words.get(i);
+      if ("-i".equals(word) && i + 1 < words.size()
+          && !words.get(i + 1).startsWith("-")) {
+        unitDirs.add(cwd.resolve(words.get(++i)));
+      } else if (word.startsWith("-i=") && word.length() > 3) {
+        unitDirs.add(cwd.resolve(word.substring(3)));
+      } else if (word.startsWith("-i") && word.length() > 2
+          && !word.startsWith("-ignore") && !word.startsWith("-include")) {
+        unitDirs.add(cwd.resolve(word.substring(2)));
+      }
+    }
     Path workDir = cwd;
     boolean skipNext = false;
     int classified = 0;
@@ -4115,8 +4139,16 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
         workDir = cwd.resolve(word.substring("-working-dir=".length()));
         continue;
       }
+      if ("-i".equals(word) && i + 1 < words.size()
+          && !words.get(i + 1).startsWith("-")) {
+        skipNext = true;
+        continue;
+      }
       if (UNIT_VALUE_FLAGS.contains(word)) {
         skipNext = true;
+        continue;
+      }
+      if (word.startsWith("(") || word.equals("as") || word.endsWith(")")) {
         continue;
       }
       if (word.startsWith("-") || classified >= MAX_UNIT_TARGETS) {
@@ -4124,7 +4156,7 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       }
       classified++;
       Optional<HookRefusal> refused = classifyUnitTarget(
-          cwd, workDir, word, predefined);
+          cwd, workDir, word, unitDirs, predefined);
       if (refused.isPresent()) {
         return refused;
       }
@@ -4134,15 +4166,15 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
 
   /** Classifies one unit-file target word under its working-dir scope. */
   static Optional<HookRefusal> classifyUnitTarget(
-      Path cwd, Path workDir, String target, CppDefineEnv predefined) {
+      Path cwd, Path workDir, String target, List<Path> unitDirs,
+      CppDefineEnv predefined) {
+    String rel = target.endsWith(".hs")
+        ? target : target.replace('.', '/') + ".hs";
     List<Path> candidates = new ArrayList<>();
-    if (target.endsWith(".hs")) {
-      candidates.add(workDir.resolve(target));
-      candidates.add(cwd.resolve(target));
-    } else {
-      String rel = target.replace('.', '/') + ".hs";
-      candidates.add(workDir.resolve(rel));
-      candidates.add(cwd.resolve(rel));
+    candidates.add(workDir.resolve(rel));
+    candidates.add(cwd.resolve(rel));
+    for (Path dir : unitDirs) {
+      candidates.add(dir.resolve(rel));
     }
     for (Path candidate : candidates) {
       String depText;
@@ -4151,8 +4183,22 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       } catch (IOException | RuntimeException e) {
         continue;
       }
-      return evaluateSourceWithEnv(moduleNameOf(target), depText, predefined,
-          " (via -unit @file)");
+      Optional<HookRefusal> refused = evaluateSourceWithEnv(
+          moduleNameOf(target), depText, predefined, " (via -unit @file)");
+      if (refused.isPresent()) {
+        return refused;
+      }
+      // See Note [W273 unit -i dirs, boot siblings, renaming words]:
+      // a ``.hs-boot`` sibling compiles in the same unit (the loop
+      // shape), so classify it under the same gate.
+      try {
+        String bootText = Files.readString(
+            Path.of(candidate.toString() + "-boot"), StandardCharsets.UTF_8);
+        return evaluateSourceWithEnv(
+            moduleNameOf(target), bootText, predefined, " (via -unit @file)");
+      } catch (IOException | RuntimeException e) {
+        return Optional.empty();
+      }
     }
     return Optional.empty();
   }
