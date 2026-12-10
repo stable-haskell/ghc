@@ -163,6 +163,7 @@ import GhcdMcpJson (JVal (JNumber, JObject, JString),
 import qualified GhcdMcpJson as McpJson
 import GhcdMcpJsonRpc (RpcEnv (..), dispatchOne, idOrNull, isValidId)
 import GhcdMcpTypes (NameSpaceTag (NsValue), Span (..), symIdOf)
+import MstgDriverPipeline (knownPassNames, parseOptMstg)
 import MstgAst (MstgModule, TargetProfile)
 import MstgCodec (freezeText, utf8ToString)
 import StgMultiTargetPipeline
@@ -326,14 +327,14 @@ main = do
 unifiedUsageLines :: [String]
 unifiedUsageLines =
   [ daemonUsage
-  , "usage: ghc (--daemon | --lsp | --dap | --mcp [--seed FILE]... | --version | --info | --help | --backend BACKEND... | --list-backends | --target=T [-o OUT|--out-dir DIR] [--entry E] INPUT... | --dump-bmstg - INPUT... | --dump-mstg - INPUT... | --from-mstg - --to-target=T)"
+  , "usage: ghc (--daemon | --lsp | --dap | --mcp [--seed FILE]... | --version | --info | --help | --backend BACKEND... | --list-backends | --target=T [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR] [--entry E] INPUT... | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
   ]
 
 infoLines :: [String]
 infoLines =
   [ ghcdVersion
   , "backends: ncg llvm jvm clr wasmgc"
-  , "modes: --daemon --lsp --dap --mcp --version --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --from-mstg --to-target"
+  , "modes: --daemon --lsp --dap --mcp --version --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --from-mstg --to-target -O0 -O1 -O2 --opt-mstg"
   , "os: " ++ SI.os
   , "arch: " ++ SI.arch
   , "build: cabal in-process (macOS/Linux)"
@@ -465,19 +466,63 @@ isTargetCompileArgs args = case targetArgRest args of
   where
     isCompileOperand a =
       a `elem` ["-", "-o", "--entry", "--out-dir", "--stem", "--opt-mstg"]
+        || isOptFlagLike a
         || "--entry=" `isPrefixOf` a || "--out-dir=" `isPrefixOf` a
         || "--stem=" `isPrefixOf` a || any (`isSuffixOf` a) inputSuffixes
+
+-- Note [W271 -O / --opt-mstg parity]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC spells optimization @-O@ (= @-O1@), @-O0@, @-O1@, @-O2@; this CLI
+-- additionally owns @--opt-mstg[=passes]@. Both compile doors
+-- (@--target=@ and the @--dump-bmstg@\/@--from-mstg@ stages) share one
+-- parser, 'optFlagLevel', and one rule: the last flag wins (GHC
+-- semantics), mapped onto the pipeline's boolean @poOptMstg@ as
+-- @level >= 1@ (@-O1@\/@-O2@\/bare @--opt-mstg@ run the default
+-- 'MstgOpt' pipeline; @-O0@ and @--opt-mstg=none@ run zero passes).
+-- @--opt-mstg=<passes>@ is validated against 'knownPassNames' via the
+-- shared 'parseOptMstg'; a non-@none@ list collapses to the default
+-- pipeline because 'PipelineOpts' is boolean (pass-subset fidelity
+-- stays with 'MstgDriverPipeline'). Any other @-O...@ spelling or
+-- pass name refuses fail-closed with no stdout bytes.
+-- See Note [Unified multi-target / pipe dispatch].
+
+-- | Optimization level (0, 1 or 2) of one owned opt token, or a
+-- refusal reason for an opt-shaped token outside the admitted set.
+optFlagLevel :: String -> Either String Int
+optFlagLevel a = case lookup a table of
+  Just lvl -> Right lvl
+  Nothing
+    | "--opt-mstg=" `isPrefixOf` a -> optPassesLevel a
+    | otherwise -> Left ("unknown optimization flag: " ++ a
+        ++ " (want -O0, -O1, -O2 or --opt-mstg)")
+  where
+    table = [("-O", 1), ("-O0", 0), ("-O1", 1), ("-O2", 2), ("--opt-mstg", 1)]
+    optPassesLevel flag = case parseOptMstg flag of
+      Left why -> Left why
+      Right Nothing -> Right 1
+      Right (Just passes) -> case filter (`notElem` knownPassNames) passes of
+        (bad : _bad) -> Left ("unknown opt pass: " ++ bad
+          ++ " (want: " ++ intercalateComma knownPassNames ++ ")")
+        [] -> Right (if any (/= "none") passes then 1 else 0)
+    intercalateComma [] = ""
+    intercalateComma [x] = x
+    intercalateComma (x : xs) = x ++ "," ++ intercalateComma xs
+
+-- | Opt-shaped token: an @-O...@ spelling or @--opt-mstg@ form. The
+-- lowercase @-o@ output flag is deliberately not opt-shaped.
+isOptFlagLike :: String -> Bool
+isOptFlagLike a = "-O" `isPrefixOf` a || "--opt-mstg" `isPrefixOf` a
 
 data CompileCfg = CompileCfg
   { ccEntry :: String
   , ccOut :: Maybe FilePath
   , ccOutDir :: Maybe FilePath
   , ccStem :: Maybe String
-  , ccOpt :: Bool
+  , ccOptLevel :: Int
   } deriving (Eq, Show)
 
 defaultCompileCfg :: CompileCfg
-defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing False
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0
 
 -- | Compile-mode options plus inputs; @-@ and bare operands are inputs,
 -- empty operands and unknown flags refuse fail-closed.
@@ -490,8 +535,10 @@ parseCompileOpts = go defaultCompileCfg []
     go cfg inputs ("--entry" : rest) = needOpt cfg inputs "--entry" rest (\v c -> c {ccEntry = v})
     go cfg inputs ("--out-dir" : rest) = needOpt cfg inputs "--out-dir" rest (\v c -> c {ccOutDir = Just v})
     go cfg inputs ("--stem" : rest) = needOpt cfg inputs "--stem" rest (\v c -> c {ccStem = Just v})
-    go cfg inputs ("--opt-mstg" : rest) = go (cfg {ccOpt = True}) inputs rest
     go cfg inputs (a : rest)
+      | isOptFlagLike a = case optFlagLevel a of
+          Left why -> Left why
+          Right lvl -> go (cfg {ccOptLevel = lvl}) inputs rest
       | "--entry=" `isPrefixOf` a = optEq cfg inputs "--entry" (drop 8 a) rest (\v c -> c {ccEntry = v})
       | "--out-dir=" `isPrefixOf` a = optEq cfg inputs "--out-dir" (drop 10 a) rest (\v c -> c {ccOutDir = Just v})
       | "--stem=" `isPrefixOf` a = optEq cfg inputs "--stem" (drop 7 a) rest (\v c -> c {ccStem = Just v})
@@ -505,23 +552,29 @@ parseCompileOpts = go defaultCompileCfg []
       | null v = Left ("empty argument to flag " ++ flag)
       | otherwise = go (k v cfg) inputs rest
 
--- | Strip the GhcdMain-owned @--entry@\/@--opt-mstg@ flags before the
--- shared stage parser (which refuses unknown flags) sees the argv.
-extractEntryOpt :: [String] -> Either String (String, Bool, [String])
-extractEntryOpt = go "entry" False []
+-- | Strip the GhcdMain-owned @--entry@ and opt flags (@-O0@\/@-O1@\/@-O2@,
+-- @--opt-mstg[=passes]@) before the shared stage parser (which refuses
+-- unknown flags) sees the argv. Extraction stops at the first @--@:
+-- everything after it is an input path, never an opt flag.
+-- See Note [W271 -O / --opt-mstg parity].
+extractEntryOpt :: [String] -> Either String (String, Int, [String])
+extractEntryOpt = go "entry" 0 []
   where
-    go entry opt acc [] = Right (entry, opt, reverse acc)
-    go _entry opt acc ("--entry" : rest) = case rest of
+    go entry lvl acc [] = Right (entry, lvl, reverse acc)
+    go entry lvl acc ("--" : rest) = Right (entry, lvl, reverse acc ++ "--" : rest)
+    go _entry lvl acc ("--entry" : rest) = case rest of
       [] -> Left "missing argument to flag --entry"
       (v : more)
         | null v -> Left "empty argument to flag --entry"
-        | otherwise -> go v opt acc more
-    go entry _opt acc ("--opt-mstg" : rest) = go entry True acc rest
-    go entry opt acc (a : rest)
+        | otherwise -> go v lvl acc more
+    go entry _lvl acc (a : rest)
+      | isOptFlagLike a = case optFlagLevel a of
+          Left why -> Left why
+          Right lvl' -> go entry lvl' acc rest
       | "--entry=" `isPrefixOf` a =
           let v = drop (length "--entry=") a
-          in if null v then Left "empty argument to flag --entry" else go v opt acc rest
-      | otherwise = go entry opt (a : acc) rest
+          in if null v then Left "empty argument to flag --entry" else go v _lvl acc rest
+      | otherwise = go entry _lvl (a : acc) rest
 
 isHsInput :: FilePath -> Bool
 isHsInput p = ".hs" `isSuffixOf` p || ".lhs" `isSuffixOf` p
@@ -591,7 +644,7 @@ targetCompileMain args = do
     (t : _t) -> pure (targetProfile t)
     [] -> refuseBackend "--target: no targets selected" >> exitFailure
   modules <- loadInputs inputs prof >>= eitherOrRefuse
-  let opts = PipelineOpts (ccEntry cfg) targets (ccOpt cfg) True
+  let opts = PipelineOpts (ccEntry cfg) targets (ccOptLevel cfg >= 1) True
   arts <- eitherOrRefuse (compileModulesToTargets opts modules)
   emitArtifacts cfg arts
 
@@ -642,7 +695,7 @@ emitArtifacts cfg arts = case (ccOut cfg, ccOutDir cfg) of
 
 stagePipeMain :: [String] -> IO ()
 stagePipeMain args = do
-  (entry, opt, rest) <- eitherOrRefuse (extractEntryOpt args)
+  (entry, optLvl, rest) <- eitherOrRefuse (extractEntryOpt args)
   (spo, paths) <- eitherOrRefuse (parseStagePipeArgs rest)
   pipeTarget <- case spoToTarget spo of
     Nothing -> pure Nothing
@@ -655,7 +708,7 @@ stagePipeMain args = do
          then readBmstgStdinChecked >>= eitherOrRefuse >>= pure . (: [])
          else refuseBackend "stage: --from-mstg - refuses file inputs" >> exitFailure
     else loadInputs paths prof >>= eitherOrRefuse
-  let opts = PipelineOpts entry [TargetJvmJar] opt True
+  let opts = PipelineOpts entry [TargetJvmJar] (optLvl >= 1) True
   case (pipeTarget, spoDumpStdout spo) of
     (Just _t, True) ->
       refuseBackend "stage: --dump-bmstg with --to-target is ambiguous" >> exitFailure
