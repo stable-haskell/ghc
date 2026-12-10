@@ -58,10 +58,17 @@ public final class HsHandle implements AutoCloseable {
    */
   @Override
   public void close() {
-    if (!closed) {
+    // w275-s3d: claim the close atomically so racing closers remove the
+    // root exactly once; invoke() re-checks the claim before evaluating,
+    // so a close racing an invoke cannot slip a post-close evaluation in
+    // between the root fetch and the run.
+    synchronized (this) {
+      if (closed) {
+        return;
+      }
       closed = true;
-      ROOTS.remove(rootId);
     }
+    ROOTS.remove(rootId);
   }
 
   /**
@@ -71,8 +78,11 @@ public final class HsHandle implements AutoCloseable {
    * Haskell exception or a faulted/blocked fiber.
    */
   public Object invoke() {
+    if (closed) {
+      throw new IllegalStateException("HsHandle already closed");
+    }
     Closure closure = ROOTS.get(rootId);
-    if (closure == null) {
+    if (closure == null || closed) {
       throw new IllegalStateException("HsHandle already closed");
     }
     return evaluate(closure);

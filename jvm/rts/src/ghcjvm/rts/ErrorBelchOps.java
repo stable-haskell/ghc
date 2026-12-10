@@ -65,7 +65,10 @@ import java.util.HexFormat;
  * never decoded, never re-encoded, so guest {@code %} sequences and
  * non-ASCII bytes stay literal), or a numeric/pointer conversion
  * {@code %d %i %u %x %X %p} with optional {@code l}/{@code ll} length
- * (e.g. {@code %lld}, {@code %lu}, {@code %llx}). Trailing or leading
+ * (e.g. {@code %lld}, {@code %lu}, {@code %llx}), optionally carrying C
+ * flags/width/precision ({@code %5d}, {@code %04x}, {@code %-5s},
+ * {@code %+d}, {@code %#x}, {@code %.3s}; fields cap at 4096, w275-s3d).
+ * Trailing or leading
  * literal text (including {@code %s\n}) is emitted around the converted
  * argument, and the unconditional LF of {@link #formatMessage} still
  * follows. A numeric argument is taken from a boxed {@link Number}, a
@@ -170,6 +173,9 @@ public final class ErrorBelchOps {
     int convAt = -1;
     int convEnd = -1;
     int lenMod = 0;
+    int flags = 0;
+    int width = 0;
+    int prec = -1;
     char spec = 0;
     for (int i = 0; i < fmt.length; i++) {
       if (fmt[i] != '%') {
@@ -184,18 +190,56 @@ public final class ErrorBelchOps {
         continue;
       }
       int j = i + 1;
-      int lm = 0;
-      if (next == 'l') {
-        if (i + 2 < fmt.length && fmt[i + 2] == 'l') {
-          lm = 2;
-          j = i + 3;
+      int fl = 0;
+      while (j < fmt.length) {
+        char fc = (char) fmt[j];
+        if (fc == '-') {
+          fl |= FMT_LEFT;
+        } else if (fc == '+') {
+          fl |= FMT_PLUS;
+        } else if (fc == ' ') {
+          fl |= FMT_SPACE;
+        } else if (fc == '0') {
+          fl |= FMT_ZERO;
+        } else if (fc == '#') {
+          fl |= FMT_HASH;
         } else {
-          lm = 1;
-          j = i + 2;
+          break;
         }
-        if (j >= fmt.length) {
+        j++;
+      }
+      int wd = 0;
+      while (j < fmt.length && fmt[j] >= '0' && fmt[j] <= '9') {
+        wd = wd * 10 + (fmt[j] - '0');
+        if (wd > FMT_FIELD_MAX) {
           throw badFormat(fmt);
         }
+        j++;
+      }
+      int pr = -1;
+      if (j < fmt.length && fmt[j] == '.') {
+        pr = 0;
+        j++;
+        while (j < fmt.length && fmt[j] >= '0' && fmt[j] <= '9') {
+          pr = pr * 10 + (fmt[j] - '0');
+          if (pr > FMT_FIELD_MAX) {
+            throw badFormat(fmt);
+          }
+          j++;
+        }
+      }
+      int lm = 0;
+      if (j < fmt.length && fmt[j] == 'l') {
+        if (j + 1 < fmt.length && fmt[j + 1] == 'l') {
+          lm = 2;
+          j += 2;
+        } else {
+          lm = 1;
+          j += 1;
+        }
+      }
+      if (j >= fmt.length) {
+        throw badFormat(fmt);
       }
       char sp = (char) fmt[j];
       boolean ok = lm == 0
@@ -210,6 +254,9 @@ public final class ErrorBelchOps {
       convAt = i;
       convEnd = j + 1;
       lenMod = lm;
+      flags = fl;
+      width = wd;
+      prec = pr;
       spec = sp;
       i = j;
     }
@@ -222,8 +269,8 @@ public final class ErrorBelchOps {
       return lit.toByteArray();
     }
     byte[] arg = spec == 's' && lenMod == 0
-        ? readCString(msgAddr, "message")
-        : numericArg(msgAddr, spec, lenMod);
+        ? padStringArg(readCString(msgAddr, "message"), flags, width, prec)
+        : numericArg(msgAddr, spec, lenMod, flags, width, prec);
     ByteArrayOutputStream out = new ByteArrayOutputStream(fmt.length + arg.length);
     appendLiteral(out, fmt, 0, convAt);
     out.write(arg, 0, arg.length);
@@ -243,8 +290,35 @@ public final class ErrorBelchOps {
     }
   }
 
+  /** C format flag bits parsed by {@link #expandFormat} (w275-s3d). */
+  private static final int FMT_LEFT = 1;
+  private static final int FMT_PLUS = 2;
+  private static final int FMT_SPACE = 4;
+  private static final int FMT_ZERO = 8;
+  private static final int FMT_HASH = 16;
+  /** Width/precision cap: a wider field refuses instead of allocating. */
+  private static final int FMT_FIELD_MAX = 4096;
+
+  /** Truncate a {@code %s} argument to precision, then pad to width. */
+  private static byte[] padStringArg(byte[] raw, int flags, int width, int prec) {
+    byte[] body = prec >= 0 && prec < raw.length ? Arrays.copyOf(raw, prec) : raw;
+    if (body.length >= width || width == 0) {
+      return body;
+    }
+    byte[] out = new byte[width];
+    int pad = width - body.length;
+    if ((flags & FMT_LEFT) != 0) {
+      System.arraycopy(body, 0, out, 0, body.length);
+      Arrays.fill(out, body.length, width, (byte) ' ');
+    } else {
+      Arrays.fill(out, 0, pad, (byte) ' ');
+      System.arraycopy(body, 0, out, pad, body.length);
+    }
+    return out;
+  }
+
   /** The numeric/pointer argument bytes for one conversion. */
-  private static byte[] numericArg(Object msgAddr, char spec, int lenMod) {
+  private static byte[] numericArg(Object msgAddr, char spec, int lenMod, int flags, int width, int prec) {
     long v;
     if (msgAddr instanceof Number n) {
       v = n.longValue();
@@ -253,7 +327,7 @@ public final class ErrorBelchOps {
     } else {
       throw nonAddrCarrier(msgAddr, "message");
     }
-    return formatNumeric(v, spec, lenMod).getBytes(StandardCharsets.UTF_8);
+    return formatNumeric(v, spec, lenMod, flags, width, prec).getBytes(StandardCharsets.UTF_8);
   }
 
   private static long numericAddrValue(Addr a, char spec) {
@@ -285,8 +359,14 @@ public final class ErrorBelchOps {
     }
     try {
       if (spec == 'x' || spec == 'X' || spec == 'p') {
-        String digits = (s.startsWith("0x") || s.startsWith("0X")) ? s.substring(2) : s;
-        return digits.isEmpty() ? null : Long.parseUnsignedLong(digits, 16);
+        boolean neg = s.startsWith("-");
+        String rest = neg ? s.substring(1) : s;
+        String digits = (rest.startsWith("0x") || rest.startsWith("0X")) ? rest.substring(2) : rest;
+        if (digits.isEmpty()) {
+          return null;
+        }
+        long mag = Long.parseUnsignedLong(digits, 16);
+        return neg ? -mag : mag;
       }
       try {
         return Long.parseLong(s);
@@ -299,21 +379,75 @@ public final class ErrorBelchOps {
   }
 
   private static String formatNumeric(long v, char spec, int lenMod) {
+    return formatNumeric(v, spec, lenMod, 0, 0, -1);
+  }
+
+  /**
+   * C-printf rendering of one numeric conversion (w275-s3d): sign/prefix,
+   * precision minimum digits, then width padding ({@code 0} pads after
+   * the sign/prefix unless precision or {@code -} governs, per C).
+   */
+  private static String formatNumeric(long v, char spec, int lenMod, int flags, int width, int prec) {
+    String sign = "";
+    String prefix = "";
+    String digits;
     switch (spec) {
       case 'd':
-      case 'i':
-        return lenMod == 0 ? Integer.toString((int) v) : Long.toString(v);
+      case 'i': {
+        long sv = lenMod == 0 ? (int) v : v;
+        String raw = Long.toString(sv);
+        if (sv < 0) {
+          sign = "-";
+          digits = raw.substring(1);
+        } else {
+          sign = (flags & FMT_PLUS) != 0 ? "+" : (flags & FMT_SPACE) != 0 ? " " : "";
+          digits = raw;
+        }
+        break;
+      }
       case 'u':
-        return lenMod == 0 ? Integer.toUnsignedString((int) v) : Long.toUnsignedString(v);
+        digits = lenMod == 0 ? Integer.toUnsignedString((int) v) : Long.toUnsignedString(v);
+        break;
       case 'x':
-        return lenMod == 0 ? Integer.toHexString((int) v) : Long.toHexString(v);
-      case 'X':
-        return lenMod == 0
-            ? Integer.toHexString((int) v).toUpperCase(java.util.Locale.ROOT)
-            : Long.toHexString(v).toUpperCase(java.util.Locale.ROOT);
+      case 'X': {
+        long uv = lenMod == 0 ? (int) v : v;
+        digits = lenMod == 0 ? Integer.toHexString((int) uv) : Long.toHexString(uv);
+        if (spec == 'X') {
+          digits = digits.toUpperCase(java.util.Locale.ROOT);
+        }
+        if ((flags & FMT_HASH) != 0 && uv != 0) {
+          prefix = spec == 'X' ? "0X" : "0x";
+        }
+        break;
+      }
       default: // 'p'
-        return "0x" + Long.toHexString(v);
+        digits = Long.toHexString(v);
+        prefix = "0x";
+        break;
     }
+    boolean zeroValue = digits.equals("0");
+    if (prec == 0 && zeroValue && spec != 'p') {
+      digits = "";
+    } else if (prec > digits.length()) {
+      digits = "0".repeat(prec - digits.length()) + digits;
+    }
+    String head = sign + prefix;
+    int total = head.length() + digits.length();
+    StringBuilder out = new StringBuilder(Math.max(total, width));
+    boolean left = (flags & FMT_LEFT) != 0;
+    boolean zeroPad = (flags & FMT_ZERO) != 0 && !left && prec < 0;
+    if (!left && !zeroPad && width > total) {
+      out.append(" ".repeat(width - total));
+    }
+    out.append(head);
+    if (!left && zeroPad && width > total) {
+      out.append("0".repeat(width - total));
+    }
+    out.append(digits);
+    if (left && width > total) {
+      out.append(" ".repeat(width - total));
+    }
+    return out.toString();
   }
 
   /**
@@ -456,7 +590,8 @@ public final class ErrorBelchOps {
         + (fmt.length > shown ? "..." : "")
         + "); unsupported format (supported: literal text with at most one of"
         + " %s %d %i %u %x %X %p %ld %lld %lu %llu %lx %llx %% over the single"
-        + " message argument)");
+        + " message argument, with optional C flags/width/precision up to "
+        + FMT_FIELD_MAX + ")");
   }
 
   private static byte[] readStatic(Addr a, String which) {

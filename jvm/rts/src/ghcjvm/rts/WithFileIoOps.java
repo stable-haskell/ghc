@@ -487,6 +487,11 @@ public final class WithFileIoOps {
     } catch (RuntimeException e) {
       releaseLockKey(lockKey, forWriting);
       throw new IoError("openFile", clean, errnoFor(e), e.getMessage(), e);
+    } catch (Error e) {
+      // w275-s3d: an Error from the channel open (linkage/OOM) must not
+      // leak the GHC file lock taken above; release, then rethrow as-is.
+      releaseLockKey(lockKey, forWriting);
+      throw e;
     }
     Entry entry = new Entry(channel, clean, mode, binary, blocking);
     entry.lockKey = lockKey;
@@ -697,7 +702,15 @@ public final class WithFileIoOps {
       }
       entry.channel.position(target);
       // A successful seek discards buffered read state (GHC flushes the
-      // char/byte buffers), including any isEof peek byte.
+      // char/byte buffers), including any isEof peek byte. Detach a
+      // pending ready() peek thread too (w275-s3d): its read raced the
+      // repositioning, and the publication guard in runPeek keeps its
+      // stale byte/EOF verdict from materializing after the seek.
+      synchronized (entry) {
+        entry.peekThread = null;
+        entry.peekState = 0;
+        entry.peekError = null;
+      }
       entry.hasPeeked = false;
       entry.peekEof = false;
     } catch (IoError e) {
@@ -911,6 +924,12 @@ public final class WithFileIoOps {
         one.clear();
         n = entry.channel.read(one);
       } while (n == 0);
+      // w275-s3d publication guard: a seek/close that detached this
+      // thread (peekThread no longer this thread) wins; drop the stale
+      // verdict instead of publishing it into the repositioned entry.
+      if (entry.peekThread != Thread.currentThread()) {
+        return;
+      }
       if (n < 0) {
         entry.peekState = 3;
       } else {
@@ -919,8 +938,10 @@ public final class WithFileIoOps {
         entry.peekState = 2;
       }
     } catch (Throwable failure) {
-      entry.peekError = failure;
-      entry.peekState = 4;
+      if (entry.peekThread == Thread.currentThread()) {
+        entry.peekError = failure;
+        entry.peekState = 4;
+      }
     }
   }
 
@@ -1066,6 +1087,19 @@ public final class WithFileIoOps {
     }
     FileChannel old = d.channel;
     boolean srcWriting = s.mode != Mode.READ;
+    // w275-s3d: close the old channel BEFORE re-pointing the target, so a
+    // close failure leaves the target untouched (the fresh channel is
+    // closed best-effort on that path; no lock ref has been added yet).
+    try {
+      old.close();
+    } catch (IOException | RuntimeException e) {
+      try {
+        fresh.close();
+      } catch (IOException | RuntimeException ignored) {
+        // Best-effort cleanup of the never-adopted channel.
+      }
+      throw new IoError("hDuplicateTo", d.path, errnoFor(e), e.getMessage(), e);
+    }
     synchronized (LOCK_MUTEX) {
       addLockRefLocked(s.lockKey, srcWriting);
       releaseLockLocked(d);
@@ -1084,13 +1118,6 @@ public final class WithFileIoOps {
     d.lockKey = s.lockKey;
     d.lockForWriting = srcWriting;
     d.lockHeld = true;
-    try {
-      old.close();
-    } catch (IOException e) {
-      throw new IoError("hDuplicateTo", d.path, errnoFor(e), e.getMessage(), e);
-    } catch (RuntimeException e) {
-      throw new IoError("hDuplicateTo", d.path, errnoFor(e), e.getMessage(), e);
-    }
   }
 
   /**
