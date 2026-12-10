@@ -2125,6 +2125,7 @@ loadTopOperand ident st =
     Nothing -> case identModule ident of
       Just modName -> case Map.lookup (modName, name) (csGlobals st) of
         Just (owner, info) -> topValueOps owner name info st
+        Nothing | isAbsentSumBottom ident -> Right (VRef, absentSumBottomOps, st)
         Nothing -> loadExtOperand name st
       Nothing -> loadExtOperand name st
   where
@@ -5131,12 +5132,15 @@ resolveAppTarget fun st
 -- so lowering stays total.
 cApp :: AstIdent -> [AstArg] -> CState -> Either String (VType, [Op], CState)
 cApp fun args st = case resolveAppTarget fun st of
-  Left _ -> cUnknownApp args st
+  Left _
+    | isAbsentSumBottom fun -> absentSumBottomCall args st
+    | otherwise -> cUnknownApp args st
   Right target -> case target of
     ValueTarget slot -> cValueApp slot args st
     ExtTarget info
       | identName fun `elem` ["error", "undefined", "errorWithoutStackTrace"] ->
           cThrowErrorApp (identName fun) info args st
+      | isAbsentSumBottom fun -> absentSumBottomCall args st
       | otherwise -> cExtApp info args st
     TopTarget info owner
       | tiArity info > 0 && null args ->
@@ -5253,6 +5257,37 @@ cValueApp slot args st = do
   Right (VRef
     , arrayOps ++ funApplyOps [OLoadRef slot, OCheckCast "bridge/rt/Fun"] arraySlot VRef
     , st2)
+
+-- | Exact synthetic-bottom identity: @GHC.Internal.Prim.Panic.
+-- absentSumFieldError@ (the @ErrorBelchOps.absentSumFieldError@ leg
+-- in the production RTS). See Note [Absent-sum-field synthetic bottom].
+isAbsentSumBottom :: AstIdent -> Bool
+isAbsentSumBottom ident =
+  identName ident == "absentSumFieldError"
+    && identModule ident == Just "GHC.Internal.Prim.Panic"
+
+-- | Note [Absent-sum-field synthetic bottom]: when the defining
+-- @Panic@ module is absent from the program, a zero-argument
+-- @absentSumFieldError@ reference is a synthetic bottom, not an
+-- external-stub call returning the type default. The bridge has no
+-- running @Fiber@ (the production leg faults one with this exact
+-- message), so the bottom throws an uncatchable
+-- @java\/lang\/RuntimeException@ carrying @"entered absent sum
+-- field!"@ (a panic is not a catchable @HsExn@); the trailing null
+-- is dead code past the @athrow@. Module-present
+-- programs resolve through the ordinary top\/global path above and
+-- never reach here. Applied forms refuse fail-closed, like the
+-- production @Codegen@ lane.
+absentSumBottomOps :: [Op]
+absentSumBottomOps =
+  [ ONew "java/lang/RuntimeException", ODup, OLdcString "entered absent sum field!"
+  , OInvokeSpecial "java/lang/RuntimeException" "<init>" "(Ljava/lang/String;)V", OAThrow
+  , ONull ]
+
+absentSumBottomCall :: [AstArg] -> CState -> Either String (VType, [Op], CState)
+absentSumBottomCall args st
+  | null args = Right (VRef, absentSumBottomOps, st)
+  | otherwise = refuse "absentSumFieldError applied to arguments (synthetic bottom takes none)"
 
 -- | Pure-exception externals (@error@, @undefined@,
 -- @errorWithoutStackTrace@): evaluate every argument in order,
