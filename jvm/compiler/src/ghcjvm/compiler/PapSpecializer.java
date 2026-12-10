@@ -51,6 +51,88 @@ public final class PapSpecializer {
   }
 
   /**
+   * Note [W278 known-fun Pap elimination]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A saturated application of a statically known function can be
+   * inlined directly at the call site: no heap {@code Pap} closure is
+   * allocated to carry the supplied arguments. Every other shape must
+   * allocate (or go through the indirect apply path): an unknown
+   * function is applied through its heap object, a partial application
+   * materializes a {@code Pap} holding the supplied prefix, an
+   * oversaturated application applies the saturated result through the
+   * apply chain, and an unknown/negative arity fails closed. The
+   * verdict is purely arity-plus-knownness; lane/descriptor soundness
+   * for a concrete site is {@link #canInlineSaturatedSite}'s job.
+   * {@code remainingArity} is {@code expected - supplied} for a known
+   * partial application, {@code 0} when saturated, and {@code -1}
+   * (unknown) otherwise: no caller may consume a guessed remainder.
+   */
+  public record InlineDecision(
+      Relation relation, boolean inlineSaturated, boolean allocatesHeapPap,
+      int remainingArity, String reason) {}
+
+  /** Inline-vs-heap-{@code Pap} verdict for one application (see Note above). */
+  public static InlineDecision decideInline(int supplied, int expected, boolean knownFun) {
+    Relation rel = classify(supplied, expected);
+    int remaining = rel == Relation.SATURATED ? 0
+        : rel == Relation.PARTIAL ? expected - supplied : -1;
+    if (!knownFun) {
+      return new InlineDecision(rel, false, true, remaining, "known-fun-missing");
+    }
+    return switch (rel) {
+      case SATURATED -> new InlineDecision(rel, true, false, 0, "known-fun-saturated");
+      case PARTIAL -> new InlineDecision(rel, false, true, remaining, "partial-pap");
+      case OVERSATURATED -> new InlineDecision(rel, false, true, -1, "oversaturated-apply-chain");
+      case UNKNOWN -> new InlineDecision(rel, false, true, -1, "unknown-arity");
+    };
+  }
+
+  /** True when a known function saturated by {@code supplied} args inlines, Pap-free. */
+  public static boolean canInlineSaturated(int supplied, int expected, boolean knownFun) {
+    return decideInline(supplied, expected, knownFun).inlineSaturated();
+  }
+
+  /** True when this application shape must allocate a heap {@code Pap} (or apply indirectly). */
+  public static boolean allocatesHeapPap(int supplied, int expected, boolean knownFun) {
+    return decideInline(supplied, expected, knownFun).allocatesHeapPap();
+  }
+
+  /** Args still needed to saturate, or {@code -1} when not a known partial/saturated shape. */
+  public static int remainingArity(int supplied, int expected) {
+    Relation rel = classify(supplied, expected);
+    if (rel == Relation.SATURATED) {
+      return 0;
+    }
+    return rel == Relation.PARTIAL ? expected - supplied : -1;
+  }
+
+  /**
+   * True when a concrete site may inline a saturated known-fun call
+   * without allocating a {@code Pap}: known callee, supplied arity
+   * saturating the site's non-{@code Fiber} lane count, and a sound
+   * direct descriptor (see {@link #directDescriptorBroken}). Fail
+   * closed on every malformed coordinate.
+   */
+  public static boolean canInlineSaturatedSite(
+      Jstg.Ident callee, boolean knownFun, int suppliedArity, MethodTypeDesc invokeType) {
+    if (!knownFun || invokeType == null || suppliedArity < 0
+        || invokeType.parameterList().isEmpty()) {
+      return false;
+    }
+    return saturated(suppliedArity, invokeType.parameterList().size() - 1)
+        && !directDescriptorBroken(callee, suppliedArity, invokeType);
+  }
+
+  /** {@link #canInlineSaturatedSite} plus the expected-lane check (null reps = broken). */
+  public static boolean canInlineSaturatedSite(
+      Jstg.Ident callee, boolean knownFun, int suppliedArity, MethodTypeDesc invokeType,
+      List<Jstg.Rep> expectedReps) {
+    return canInlineSaturatedSite(callee, knownFun, suppliedArity, invokeType)
+        && expectedReps != null
+        && !CombinatorSpecializer.lanesBroken(expectedReps, invokeType);
+  }
+
+  /**
    * True for the closure-import units whose {@code $direct} workers exist
    * only at their saturated lane shape ({@code containers-0.8}, the
    * {@code bytestring} family, and {@code binary} -- whose HOF

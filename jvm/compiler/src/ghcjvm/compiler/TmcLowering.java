@@ -186,6 +186,116 @@ public final class TmcLowering {
   /** Analysis outcome: claimed plan or fail-closed refusal reason. */
   public record Decision(boolean claimed, String reason, Plan plan) {}
 
+  /**
+   * Note [W278 TMC cons shapes & explicit-stack safe points]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Builder constructors classify by non-void lanes: a list cons is
+   * exactly zero words and two references ({@code (:)}); a tree-style
+   * builder cons carries three or more references and zero words.
+   * Only the list shape is claimed today ({@link #isSupportedCons}):
+   * the loop emitter seals a 2-ref link, so multi-ref tree conses
+   * fail closed to the legacy lowering until a multi-ref seal exists
+   * -- classification never widens a claim. Every LINK leaf (cons
+   * link backedge) and SKIP leaf (bare tail-call backedge) is an
+   * explicit-stack safe point (INV-STACK-004): control may bounce to
+   * the explicit Haskell stack there, so a claimed spine must count
+   * them ({@link SafePointAudit}) and a LINK implies the single
+   * {@code storeStoreFence} seal before return. EXIT leaves and base
+   * alternatives are the only ways out of the loop; a spine with
+   * neither a LINK nor an exit/base cannot seal.
+   */
+  public enum ConsShape {
+    /** Zero words, exactly two refs: the supported list cons. */
+    LIST_2REF,
+    /** Zero words, three or more refs: a tree-style builder cons. */
+    TREE_MULTIREF,
+    /** Any word lane, fewer refs, or a missing/malformed constructor. */
+    OTHER
+  }
+
+  /** Classify a constructor's field lanes (void fields occupy no lane). */
+  public static ConsShape consShape(Constructor kc) {
+    if (kc == null || kc.fieldReps() == null) {
+      return ConsShape.OTHER;
+    }
+    int words = 0;
+    int refs = 0;
+    for (Rep r : kc.fieldReps()) {
+      if (r.isVoid()) {
+        continue;
+      }
+      if (r.isRef()) {
+        refs++;
+      } else {
+        words++;
+      }
+    }
+    if (words != 0) {
+      return ConsShape.OTHER;
+    }
+    if (refs == 2) {
+      return ConsShape.LIST_2REF;
+    }
+    return refs >= 3 ? ConsShape.TREE_MULTIREF : ConsShape.OTHER;
+  }
+
+  /** True only for the list cons the loop emitter can seal today. */
+  public static boolean isSupportedCons(Constructor kc) {
+    return consShape(kc) == ConsShape.LIST_2REF;
+  }
+
+  /**
+   * Leaf census of a spine: {@code safePoints} counts LINK+SKIP
+   * backedges, {@code sealFenceRequired} marks a needed seal fence,
+   * and {@code sealable} holds when a LINK exists (plan-level audit
+   * additionally requires a base alternative or an EXIT leaf).
+   */
+  public record SafePointAudit(
+      int links, int skips, int exits, int safePoints,
+      boolean sealFenceRequired, boolean sealable) {}
+
+  /** Audit one spine template; a null spine audits as all-zero, unsealable. */
+  public static SafePointAudit auditSafePoints(Spine spine) {
+    int[] c = new int[3];
+    countSpineLeaves(spine, c);
+    return new SafePointAudit(c[0], c[1], c[2], c[0] + c[1], c[0] > 0, c[0] > 0);
+  }
+
+  /** Audit a claimed plan: sealable only with a LINK and an exit or base arm. */
+  public static SafePointAudit auditSafePoints(Plan plan) {
+    if (plan == null) {
+      return new SafePointAudit(0, 0, 0, 0, false, false);
+    }
+    SafePointAudit a = auditSafePoints(plan.spine());
+    boolean hasExit = a.exits() > 0
+        || (plan.baseAlts() != null && !plan.baseAlts().isEmpty());
+    return new SafePointAudit(a.links(), a.skips(), a.exits(), a.safePoints(),
+        a.sealFenceRequired(), a.sealable() && hasExit);
+  }
+
+  /** True when the plan loops through an explicit-stack safe point. */
+  public static boolean needsExplicitStackSafePoint(Plan plan) {
+    return plan != null && auditSafePoints(plan.spine()).safePoints() > 0;
+  }
+
+  private static void countSpineLeaves(Spine s, int[] c) {
+    if (s instanceof Spine.SLet l) {
+      countSpineLeaves(l.body(), c);
+    } else if (s instanceof Spine.SCase sc) {
+      if (sc.alts() != null) {
+        for (SAlt a : sc.alts()) {
+          countSpineLeaves(a.body(), c);
+        }
+      }
+    } else if (s instanceof Spine.SLink) {
+      c[0]++;
+    } else if (s instanceof Spine.SSkip) {
+      c[1]++;
+    } else if (s instanceof Spine.SExit) {
+      c[2]++;
+    }
+  }
+
   private static final Object STATS_LOCK = new Object();
   private static long analyses;
   private static long claims;
@@ -531,6 +641,15 @@ public final class TmcLowering {
     if (baseAlts.isEmpty() && ctx.exits == 0) {
       return refuse("not-tmc: no base alternative");
     }
+    // See Note [W278 TMC cons shapes & explicit-stack safe points]: the
+    // template audit must recount exactly the classifier's leaves; any
+    // drift (a leaf the classifier counted but the template lost, or
+    // vice versa) fails closed instead of emitting an unsealable loop.
+    SafePointAudit audit = auditSafePoints(spine);
+    if (audit.links() != ctx.links || audit.skips() != ctx.skips
+        || audit.exits() != ctx.exits || !audit.sealFenceRequired()) {
+      return refuse("not-tmc: spine safe-point audit disagrees with classifier");
+    }
     // EXIT leaves sit inside the template but their values must not
     // capture a LINK tail (bound only at its own cons leaf): fail closed.
     if (!exitsAvoidTails(spine, ctx.linkTailKeys)) {
@@ -659,22 +778,8 @@ public final class TmcLowering {
 
   /** True for a manifest constructor with zero word and two reference fields. */
   private static boolean isTwoRefCon(Constructor kc) {
-    if (kc == null || kc.fieldReps() == null) {
-      return false;
-    }
-    int words = 0;
-    int refs = 0;
-    for (Rep r : kc.fieldReps()) {
-      if (r.isVoid()) {
-        continue;
-      }
-      if (r.isRef()) {
-        refs++;
-      } else {
-        words++;
-      }
-    }
-    return words == 0 && refs == 2;
+    // See Note [W278 TMC cons shapes & explicit-stack safe points].
+    return isSupportedCons(kc);
   }
 
   /** Mutable classification state for one spine arm. */
