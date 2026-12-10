@@ -651,22 +651,8 @@ public final class SourceDriver {
       // joined -l<lib>/-L<dir> ride whole in the prefix rule below.
       "-haddock-opts", "-l");
 
-  /**
-   * Package value flags stock GHC 9.14 also accepts in joined
-   * ({@code Prefix}) spelling, verified against stock {@code ghc -c}:
-   * {@code -packagefoo} answers "cannot satisfy -package foo" exactly
-   * like the separate form. Joined tokens split into that pair so the
-   * frontend owns the diagnostic; {@code -unit}/{@code -unit-id}/
-   * {@code -this-component-id} are deliberately absent (stock refuses
-   * their joined forms as unrecognised).
-   */
-  private static final java.util.List<String> FRONTEND_PREFIX_PACKAGE_FLAGS =
-      java.util.List.of(
-          "-package-id", "-package-db", "-package-env", "-package-conf",
-          "-plugin-package-id", "-this-package-name", "-this-unit-id",
-          "-base-unit-id", "-plugin-package", "-package-name",
-          "-hide-package", "-ignore-package", "-distrust", "-package",
-          "-trust");
+  // Joined Prefix package spellings are classified by
+  // UnitPaths.prefixFlag (stock GHC 9.14 verified; -unit forms absent).
 
   /**
    * Standalone single-dash shapes GHC accepts without a separate value
@@ -684,10 +670,8 @@ public final class SourceDriver {
    * only these exact tokens consume a separate value token; longer
    * joined tokens ride whole (see the {@code -opt} rule in {@link #run}).
    */
-  private static final java.util.Set<String> FRONTEND_OPT_BARE_PREFIXES = java.util.Set.of(
-      "-optc", "-optP", "-optlc", "-optl", "-optF", "-opta", "-opti",
-      "-optCmmP", "-optlm", "-optlo", "-optlas", "-optL", "-optJSP",
-      "-optcxx", "-optwindres");
+  private static final java.util.Set<String> FRONTEND_OPT_BARE_PREFIXES =
+      NativeAssets.BARE_OPT_PREFIXES;
 
 
   /**
@@ -1455,7 +1439,8 @@ public final class SourceDriver {
    */
   private static boolean consumesJoinedValue(String token) {
     return FRONTEND_VALUE_FLAGS.contains(token)
-        || FRONTEND_OPT_BARE_PREFIXES.contains(token)
+        || NativeAssets.isBareOptPrefix(token)
+        || NativeAssets.emptyEqOptPrefix(token) != null
         || token.equals("-o") || token.equals("-H");
   }
 
@@ -1718,13 +1703,7 @@ public final class SourceDriver {
           // (the profiling hook likewise only knows exact value flags).
           // Longest flags are listed first above, so -package-idfoo
           // splits at -package-id, never at -package.
-          String prefixFlag = null;
-          for (String flag : FRONTEND_PREFIX_PACKAGE_FLAGS) {
-            if (arg.startsWith(flag) && arg.length() > flag.length()) {
-              prefixFlag = flag;
-              break;
-            }
-          }
+          String prefixFlag = UnitPaths.prefixFlag(arg);
           if (prefixFlag != null) {
             extraFrontendArgs.add(prefixFlag);
             extraFrontendArgs.add(arg.substring(prefixFlag.length()));
@@ -1739,10 +1718,20 @@ public final class SourceDriver {
               || (arg.startsWith("-hcsuf") && arg.length() > 6)
               || (arg.startsWith("-hiesuf") && arg.length() > 7)
               || (arg.startsWith("-i") && arg.length() > 2)) {
+            // W276: bare -I/-L Prefix shapes (and their empty-eq
+            // spellings -I=/-L=) are stock GHC missing-argument
+            // errors, never consumers: ride whole and let the
+            // no-source lane name the missing argument.
+            if (NativeAssets.isEmptyEqPrefixInclude(arg)) {
+              trailingMissingArg = arg;
+            }
             extraFrontendArgs.add(arg);
             break;
           }
           if (FRONTEND_LONE_FLAGS.contains(arg)) {
+            if (NativeAssets.isBarePrefixInclude(arg)) {
+              trailingMissingArg = arg;
+            }
             extraFrontendArgs.add(arg);
             break;
           }
@@ -1752,6 +1741,20 @@ public final class SourceDriver {
             // prefix consumes the next token; any longer token
             // (joined suffix or =-joined form) rides whole, so the
             // source operand is never eaten as a flag value.
+            // W276: an empty-eq spelling (-optc=) is the exception
+            // (stock GHC 9.14 verified): it consumes the next token
+            // as its value, and trailing it alone is the
+            // missing-argument refusal naming the whole token.
+            if (NativeAssets.emptyEqOptPrefix(arg) != null) {
+              if (i + 1 >= argv.length) {
+                trailingMissingArg = arg;
+                extraFrontendArgs.add(arg);
+                break;
+              }
+              extraFrontendArgs.add(arg);
+              extraFrontendArgs.add(argv[++i]);
+              break;
+            }
             if (arg.indexOf('=') >= 0 || !FRONTEND_OPT_BARE_PREFIXES.contains(arg)) {
               extraFrontendArgs.add(arg);
               break;
