@@ -36,6 +36,7 @@ module PureJvmBootLinker
   , defaultLinkSpec
   , LinkStats (..)
   , linkModulesJar
+  , resolveBootEntry
   , compileLinkJar
   , nonClosedReason
   , canonicaliseJarBytes
@@ -50,7 +51,15 @@ import InTreeMstgPipeline
   ( CompiledModule (..)
   , InTreeConfig
   , compileHsToMstg
+  , defaultLinkEntry
   , linkCompiledJarStrict
+  )
+import MstgAst
+  ( MstgBind (..)
+  , MstgItem (..)
+  , MstgModule (..)
+  , binderIdent
+  , miName
   )
 import JarWriter
   ( ZipEntryRaw (..)
@@ -163,6 +172,31 @@ canonicaliseJarBytes bytes = do
     partitionJarEntries = foldr step ([], [])
       where
         step e (ms, ps) = if zerPath e == jarManifestName then (e : ms, ps) else (ms, e : ps)
+
+-- | Top-level occurrence names bound by one optimized module, in
+-- module order (the linker's own copy of the pipeline's scan).
+bootTopNames :: MstgModule -> [String]
+bootTopNames mm =
+  [miName (binderIdent binder) | item <- mstgItems mm, MstgBind binder _ <- itemBinds item]
+  where
+    itemBinds (MBindGroup _ binds) = binds
+    itemBinds _ = []
+
+-- | Default JVM boot entry for a closed module set with no explicit
+-- @--entry@: a bound @entry@ binder wins over @main@. The JVM leg
+-- enters a nullary @Int@ binder and prints it ('emitJarBytes'), so
+-- the pipeline default (@main@ when bound) selects the @IO ()@
+-- action and the link refuses with @entry main arity mismatch@,
+-- even though @entry@ is bound. Boot-archive imports (@Data.List@,
+-- @Data.Maybe@, \u2026) resolve through the pinned externals, so only
+-- home binders decide the entry here. Without a bound @entry@ this
+-- is exactly 'defaultLinkEntry' (fail-closed on binder-less sets).
+resolveBootEntry :: [CompiledModule] -> Either String String
+resolveBootEntry mods
+  | "entry" `elem` tops = Right "entry"
+  | otherwise = defaultLinkEntry (map cmOptimized mods)
+  where
+    tops = concatMap bootTopNames (map cmOptimized mods)
 
 -- | Compile real @.hs@ sources in-process ('compileHsToMstg') and
 -- link them with 'linkModulesJar': the one-call path from

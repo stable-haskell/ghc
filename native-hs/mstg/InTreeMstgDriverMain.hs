@@ -49,7 +49,7 @@ import InTreeMstgPipeline
   , targetProfileOf
   , writeMstgOutputs
   )
-import PureJvmBootLinker (LinkSpec (..), linkModulesJar, nonClosedReason)
+import PureJvmBootLinker (LinkSpec (..), linkModulesJar, nonClosedReason, resolveBootEntry)
 
 -- | Parsed driver flags.
 data DriverOpts = DriverOpts
@@ -293,7 +293,11 @@ main = do
   _ <- writeMstgOutputs (doMstgOut opts) (doBmstgOut opts) (doDump opts) mods
   entry <- case doEntry opts of
     Just explicit -> pure explicit
-    Nothing -> either failWith pure (defaultLinkEntry (map cmOptimized mods))
+    -- JVM jars enter the nullary Int @entry@ binder (see
+    -- 'resolveBootEntry'); other targets keep the pipeline default.
+    Nothing -> case doTarget opts of
+      TargetJvm25 -> either failWith pure (resolveBootEntry mods)
+      _ -> either failWith pure (defaultLinkEntry (map cmOptimized mods))
   -- Fail fast on a non-closed JVM link set (missing home unit,
   -- duplicate, or empty) before any merge or emission, with the
   -- linker's deterministic refusal naming the missing module.
