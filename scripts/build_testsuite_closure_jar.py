@@ -141,14 +141,29 @@ def audit_refusals(stderr_text: str, doc_paths) -> dict:
              "reason": reason})
     watched = {label: 0 for label in WATCHED_PACKAGES}
     refused = 0
+    total = unwatched = 0
     for entry in modules.values():
         entry["refusals"].sort(key=lambda r: (r["binding"], r["reason"]))
         if entry["refusals"]:
             refused += 1
+        total += len(entry["refusals"])
         if entry["watched"] is not None:
             watched[entry["watched"]] += len(entry["refusals"])
+        else:
+            unwatched += len(entry["refusals"])
+    # Zero-refusal (clean) vs known-refusals (unwatched only, tolerated
+    # by the strict gate) vs watched-refusals (strict gate refuses):
+    # the one-line summary must never lump the three together.
+    if total == 0:
+        refusal_class = "zero-refusal"
+    elif sum(watched.values()) > 0:
+        refusal_class = "watched-refusals"
+    else:
+        refusal_class = "known-refusals"
     return {"schema": "closure-refusal-audit-1", "docs": len(modules),
             "refused_docs": refused, "watched_refusals": watched,
+            "total_refusals": total, "unwatched_refusals": unwatched,
+            "refusal_class": refusal_class,
             "modules": {stem: modules[stem] for stem in sorted(modules)}}
 
 
@@ -164,7 +179,17 @@ def zero_refusal_refuses(audit: dict, *, strict: bool) -> bool:
 
 def refusal_audit_summary(audit: dict) -> str:
     watched = " ".join(f"{k}={v}" for k, v in sorted(audit["watched_refusals"].items()))
-    return (f"refusal audit: {audit['refused_docs']}/{audit['docs']} modules refused; "
+    # Older audit files lack the classification fields; derive them so
+    # the summary stays truthful for every audit shape.
+    total = audit.get("total_refusals")
+    if total is None:
+        total = sum(audit.get("watched_refusals", {}).values()) + audit.get(
+            "unwatched_refusals", 0)
+    refusal_class = audit.get("refusal_class") or (
+        "zero-refusal" if total == 0 else "known-refusals")
+    return (f"refusal audit: {refusal_class} total={total} "
+            f"unwatched={audit.get('unwatched_refusals', 0)}; "
+            f"{audit['refused_docs']}/{audit['docs']} modules refused; "
             f"watched {watched}")
 
 
@@ -371,14 +396,38 @@ def verify_loader(java, cp_jars, jar_path) -> bool:
 
 def _fingerprint(compiler_jar: Path, rts_jar: Path, bcprov_jar: Path,
                  index: Path, boot_docs: list[Path], closure_docs: list[Path],
-                 extra_docs=()) -> str:
+                 extra_docs=(), th_missing=()) -> str:
+    """Role-labelled, relocation-independent cache fingerprint (INV-COMP-008).
+
+    Every compile input -- compiler/RTS/bcprov jars, boot index,
+    boot docs, th_only ref-docs, closure docs, and referenced-but-
+    missing TH stems -- contributes one ``(role, name, sha256)``
+    entry; entries are hashed in sorted-entry order, never in path
+    or discovery order. Relocating the same set under a differently
+    ordered prefix (installed prefix vs staged boot-archive vs
+    closure dir) therefore rehashes identically, while any content
+    change -- including a compiler/RTS ABI bump -- changes the
+    digest and forces one clean rebuild. Role labels keep a jar
+    swapped into another slot from colliding. Schema 2: digests
+    stamped under the positional/path-ordered schema never match,
+    so existing archives rebuild exactly once.
+    """
+    entries: list[tuple[str, str, str]] = [
+        ("compiler_jar", Path(compiler_jar).name, _sha_file(Path(compiler_jar))),
+        ("rts_jar", Path(rts_jar).name, _sha_file(Path(rts_jar))),
+        ("bcprov_jar", Path(bcprov_jar).name, _sha_file(Path(bcprov_jar))),
+        ("boot_index", Path(index).name, _sha_file(Path(index))),
+    ]
+    for role, docs in (("boot_doc", boot_docs), ("th_only", extra_docs),
+                       ("closure_doc", closure_docs)):
+        for path in docs:
+            path = Path(path)
+            entries.append((role, path.name, _sha_file(path)))
+    entries.extend(("th_missing", str(stem), "") for stem in th_missing)
     digest = hashlib.sha256()
-    for path in [compiler_jar, rts_jar, bcprov_jar, index, *sorted(boot_docs),
-                 *sorted(extra_docs), *sorted(closure_docs)]:
-        digest.update(_sha_file(path).encode("ascii"))
-        digest.update(b"\0")
-        digest.update(str(path.name).encode("utf-8"))
-        digest.update(b"\0")
+    digest.update(b"closure-fingerprint-2\0")
+    for role, name, file_sha in sorted(entries):
+        digest.update(f"{role}\0{name}\0{file_sha}\n".encode("utf-8"))
     return digest.hexdigest()
 
 
@@ -482,7 +531,7 @@ def main() -> int:
             return 0
 
     index = prefix / "share/ghc-jvm/bootlib.index.json"
-    fingerprint = _fingerprint(compiler_jar, rts_jar, bcprov_jar, index, boot_docs, closure_docs, th_only)
+    fingerprint = _fingerprint(compiler_jar, rts_jar, bcprov_jar, index, boot_docs, closure_docs, th_only, th_missing=th_missing)
     try:
         stamped = digest_path.read_text(encoding="utf-8").strip()
     except OSError:

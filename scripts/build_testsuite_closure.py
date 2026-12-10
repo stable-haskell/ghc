@@ -16,6 +16,7 @@ anywhere is reported on stderr, never silently skipped.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -396,6 +397,49 @@ OOT_EXTRA_FLAGS: dict[str, list[str]] = {
     # (measured) restores the package's own parse.
     "time-1.15": ["-XGHC2021", "-XPatternSynonyms", "-XLambdaCase", "-XViewPatterns"],
 }
+
+
+FRONTEND_STAMP_NAME = ".frontend-fingerprint"
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def frontend_fingerprint(frontend: Path) -> str | None:
+    """Frontend+recipe identity for the closure documents (INV-COMP-008).
+
+    Hashes the frontend bytes plus this builder's own bytes (specs,
+    flags, recipes live here), so a frontend ABI bump or a recipe
+    change invalidates every present-but-stale document instead of
+    letting mere presence suppress the rebuild forever. Returns
+    ``None`` when no frontend file exists (legacy no-op path).
+    """
+    path = Path(frontend)
+    if not path.is_file():
+        return None
+    digest = hashlib.sha256()
+    digest.update(b"closure-frontend-1\0")
+    digest.update(_sha256_file(path).encode("ascii"))
+    digest.update(b"\0")
+    digest.update(_sha256_file(Path(__file__).resolve()).encode("ascii"))
+    return digest.hexdigest()
+
+
+def frontend_stamp_matches(closure_dir: Path, fingerprint: str | None) -> bool:
+    """True only when the stamped frontend identity equals ``fingerprint``."""
+    if not fingerprint:
+        return False
+    try:
+        stamped = (Path(closure_dir) / FRONTEND_STAMP_NAME).read_text(
+            encoding="utf-8").strip()
+    except OSError:
+        return False
+    return stamped == fingerprint
 
 
 def _is_batch_unit(unit_id: str) -> bool:
@@ -1381,6 +1425,25 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
     # missing-vs-rebuild partition (was a quadratic ``in <list>`` scan).
     rebuild_spec_set = set(rebuild_specs)
     work = [spec for spec in missing if spec not in rebuild_spec_set]
+    # INV-COMP-008: a frontend ABI bump (or recipe change in this file)
+    # invalidates present-but-stale documents; mere presence must not
+    # suppress the rebuild. Unstamped legacy trees rebuild once and
+    # are stamped after the build below. No frontend file -> legacy
+    # no-op behaviour is preserved exactly.
+    _fe_candidates = [
+        build_dir / "boot-archive/frontend/bin/ghc-jvm-frontend",
+        build_dir / "frontend/bin/ghc-jvm-frontend",
+    ]
+    built_fingerprint = frontend_fingerprint(
+        next((p for p in _fe_candidates if p.is_file()), _fe_candidates[0]))
+    if built_fingerprint is not None and not frontend_stamp_matches(
+            closure_dir, built_fingerprint):
+        rebuild_specs = [
+            spec for spec in CLOSURE_SPECS
+            if spec[0] not in boot_doc_names
+            and spec[3] not in reserved_modules
+        ]
+        work = []
     if not work and not rebuild_specs:
         return closure_dir
 
@@ -1727,6 +1790,13 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
     # at -O1 against the installed -O1 `.hi` interfaces, so the recorded
     # dependency hashes already agree with the boot documents (Main.agree).
     # Stale documents are rebuilt from source, never hash-edited.
+    if built_fingerprint is not None:
+        try:
+            (closure_dir / FRONTEND_STAMP_NAME).write_text(
+                built_fingerprint + "\n", encoding="utf-8")
+        except OSError as exc:
+            print(f"build_testsuite_closure: frontend stamp write failed: {exc}",
+                  file=sys.stderr)
     return closure_dir
 
 
