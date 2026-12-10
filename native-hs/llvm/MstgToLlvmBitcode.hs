@@ -12,10 +12,12 @@
 --
 -- Supported fragment (first-order strict code plus memoized thunks):
 --
--- * Top-level closures with arguments become @fastcc@ LLVM functions.
---   Scalar and ADT worker functions from the benchmark set (fib, tak,
---   collatz, nqueens helpers, red-black-tree operations) lower to
---   direct @fastcc@ recursive calls.
+-- * Top-level closures with arguments become @tailcc@ LLVM functions
+--   (See Note [W273 Tailcc Mutual Recursion and Frame Invariants] in
+--   'MstgToLlvm'; runtime helpers stay @fastcc@). Scalar and ADT
+--   worker functions from the benchmark set (fib, tak, collatz,
+--   nqueens helpers, red-black-tree operations) lower to direct
+--   @tailcc@ recursive calls.
 -- * Self-tail-recursive functions lower to SSA phi backedge loops: the
 --   loop header carries one 'IPhi' per parameter (entry value plus one
 --   backedge value per tail-call site) and tail self-calls become
@@ -993,7 +995,7 @@ rtsInterface = Map.fromList
 topProtos :: [(AstIdent, EnvVal)] -> ProtoTable
 topProtos tops =
   Map.fromList
-    [ (code, CanonicalFuncProto (sigRet sig) (sigParams sig) False CCFast)
+    [ (code, CanonicalFuncProto (sigRet sig) (sigParams sig) False CCTail)
     | (_, EVFun code sig _) <- tops
     ]
 
@@ -1005,7 +1007,7 @@ topProtos tops =
 sigmapProtos :: Map.Map String Sig -> ProtoTable
 sigmapProtos sigmap =
   Map.map
-    (\sig -> CanonicalFuncProto (sigRet sig) (sigParams sig) False CCFast)
+    (\sig -> CanonicalFuncProto (sigRet sig) (sigParams sig) False CCTail)
     sigmap
 
 -- ---------------------------------------------------------------------------
@@ -3140,7 +3142,7 @@ emitApplyTramp ctx cs = do
         pure ()
       checkBlocks blocks
       addFunc
-        (mkFunc name LInternal CCFast retTy
+        (mkFunc name LInternal CCTail retTy
           [(t, []) | t <- (if sigCap sig then [TyPtr] else []) ++ [TyPtr] ++ wantTys]
           [] [] blocks)
 
@@ -6924,14 +6926,17 @@ tailCallActuals calleeSig freevals args = do
 
 -- | Emit a direct tail call and return its value directly (the
 -- @musttail@ discipline: the call value, or nothing for @void@,
--- flows straight into @ret@). See Note [Tail-Call Fastcc
--- Continuation Jumps].
+-- flows straight into @ret@). User callees are @tailcc@ (See Note
+-- [W273 Tailcc Mutual Recursion and Frame Invariants] in
+-- 'MstgToLlvm'), and @canonicalizeModule@ rewrites the call to the
+-- callee definition's convention regardless; see Note [Tail-Call
+-- Fastcc Continuation Jumps].
 finishDirectTail :: TailKind -> Sig -> String -> [LlvmValue] -> M ()
 finishDirectTail tk calleeSig name argVals = do
   let funTy =
         TyFun (sigRet calleeSig) (sigParams calleeSig) False
       call =
-        ICall tk CCFast funTy (ValGlobal name) argVals []
+        ICall tk CCTail funTy (ValGlobal name) argVals []
   if sigRet calleeSig == TyVoid
     then do
       _ <- emit call
@@ -8157,7 +8162,7 @@ emitFunCode ctx self code sig caps argBinders fellows body = do
       mapM_ (uncurry bindEnv) [entry | Just entry <- resolved]
       lowerTail ctx self sig body)
   checkBlocks blocks
-  addFunc (mkFunc code LInternal CCFast (sigRet sig) (sigParamAttrs sig) [] [] blocks)
+  addFunc (mkFunc code LInternal CCTail (sigRet sig) (sigParamAttrs sig) [] [] blocks)
 
 -- | Allocate a local thunk object: payload 0 is the code pointer
 -- (first-class 'TyPtr', never laundered), then one typed payload
@@ -8425,7 +8430,7 @@ lowerTopFun ctx binder args body = do
           bindTopArgs sig args
           lowerTail ctx self sig body)
       checkBlocks blocks
-      addFunc (mkFunc funName linkage CCFast retTy (sigParamAttrs sig) [] [] blocks)
+      addFunc (mkFunc funName linkage CCTail retTy (sigParamAttrs sig) [] [] blocks)
 
 -- | Self-tail-recursive function as a phi backedge loop. Register
 -- parameters (including a forwarded '%cap') circulate as header
@@ -8495,7 +8500,7 @@ lowerLoopFun ctx funName self sig linkage args body = do
       lowerTail ctx self sig body)
   patched <- patchLoop hdr entry ptys nPhi backs blocks
   checkBlocks patched
-  addFunc (mkFunc funName linkage CCFast retTy (sigParamAttrs sig) [] [] patched)
+  addFunc (mkFunc funName linkage CCTail retTy (sigParamAttrs sig) [] [] patched)
   where
     phiIndex (ValTmp k) = k
     phiIndex _ = -1

@@ -116,13 +116,14 @@ module MstgToLlvm
   , lowerHeapClosureAlloc
   , lowerHeapClosureSeq
   , lowerTailccSeq
+  , auditTailccFrames
   , auditFloatHeapClosureCc
   ) where
 
 import LlvmBitcodeAst
 
 import qualified Data.ByteString as BS
-import Data.List (isSuffixOf)
+import Data.List (isPrefixOf, isSuffixOf)
 
 -- Note [Tier-3 FFI Parity]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1800,7 +1801,9 @@ lowerTailccSeq site ft callee args resultTmp
 -- non-value type. 'Nothing' when clean.
 auditFloatHeapClosureCc :: LlvmModule -> Maybe String
 auditFloatHeapClosureCc m =
-  firstJustMay [ auditFunc f | f <- modFuncs m ]
+  case auditTailccFrames m of
+    Just e -> Just e
+    Nothing -> firstJustMay [ auditFunc f | f <- modFuncs m ]
   where
     firstJustMay [] = Nothing
     firstJustMay (Just e : _) = Just e
@@ -1851,3 +1854,91 @@ auditFloatHeapClosureCc m =
       (ValConst (ConstInt (TyInt 64) _), TyFloat) ->
         Just "MstgToLlvm: bitcast i64 destination must be double, got: float"
       _ -> Nothing
+
+-- Note [W273 Tailcc Mutual Recursion and Frame Invariants]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- User functions (top-level, self-tail loop functions, outlined
+-- locals and apply trampolines) are emitted @tailcc@, never
+-- @fastcc@: @tailcc@ preserves every callee-saved register and
+-- guarantees the frame-reusing jump that deep /mutual/ tail
+-- recursion needs for O(1) native stack ('INV-STACK-001'), where a
+-- @fastcc@ @tail@ hint is best-effort only. Runtime helpers stay
+-- @fastcc@ (they are called, never tail-jumped to, from user code).
+-- 'auditTailccFrames' pins the frame invariants the LLVM 21
+-- verifier enforces on every @musttail@ site, fail-closed at
+-- encode time instead: the call convention equals the enclosing
+-- function's (so a @musttail@ @tailcc@ jump sits only in a
+-- @tailcc@ frame and a @musttail@ @fastcc@ pair stays paired),
+-- the very next instruction is the carrying @ret@ of the call's
+-- result type, and the callee is non-variadic. It also refuses
+-- @llvm.experimental.stackmap@\/@gc.statepoint@ calls anywhere:
+-- those intrinsics need variadic declarations the writer cannot
+-- emit (See Note [Vararg Declaration Gap]), and @tailcc@ frames
+-- are frameless by construction -- live roots cross them through
+-- the spill-slot ABI ('resolveRoots'), never a stackmap, so a
+-- stackmap shape here could only fail the external verifier.
+-- Wired into 'auditFloatHeapClosureCc', which
+-- @lowerDocWithLayoutTarget@ runs over every lowered module.
+
+-- | Fail-closed @tailcc@ frame audit (See Note [W273 Tailcc Mutual
+-- Recursion and Frame Invariants]): 'Nothing' when every
+-- @musttail@ site honors its frame and no stackmap\/statepoint
+-- call appears.
+auditTailccFrames :: LlvmModule -> Maybe String
+auditTailccFrames m =
+  firstJustMay [auditFunc f | f <- modFuncs m]
+  where
+    firstJustMay [] = Nothing
+    firstJustMay (Just e : _) = Just e
+    firstJustMay (Nothing : rest) = firstJustMay rest
+    auditFunc f = case funBody f of
+      Nothing -> Nothing
+      Just blocks ->
+        firstJustMay [auditBlock f blk | blk <- blocks]
+    auditBlock f blk =
+      firstJustMay [auditPair f inst next
+                   | (inst, next) <- zip insts (drop 1 insts)]
+        `orElse` auditLast f (lastMay insts)
+      where
+        insts = blockInsts blk
+        orElse (Just e) _ = Just e
+        orElse Nothing other = other
+    auditLast f (Just inst) = case inst of
+      ICall TailMustTail _ _ callee _ _ ->
+        Just ("MstgToLlvm: musttail call in " ++ funName f
+          ++ " is not followed by a carrying ret: " ++ show callee)
+      ICall _ _ _ (ValGlobal name) _ _
+        | isStackmapName name ->
+            Just ("MstgToLlvm: stackmap/statepoint call refused in "
+              ++ funName f ++ ": " ++ name)
+      _ -> Nothing
+    auditLast _ Nothing = Nothing
+    auditPair f inst next = case inst of
+      ICall TailMustTail cc ft callee _ _ ->
+        auditMustTail f cc ft callee next
+      ICall _ _ _ (ValGlobal name) _ _
+        | isStackmapName name ->
+            Just ("MstgToLlvm: stackmap/statepoint call refused in "
+              ++ funName f ++ ": " ++ name
+              ++ " (frameless tailcc frames spill roots; see Note [W273 Tailcc Mutual Recursion and Frame Invariants])")
+      _ -> Nothing
+    auditMustTail f cc ft callee next
+      | cc /= funCallConv f =
+          Just ("MstgToLlvm: musttail tailcc/fastcc call convention disagrees with caller frame "
+            ++ funName f ++ ": call " ++ show cc
+            ++ " /= frame " ++ show (funCallConv f))
+      | otherwise = case ft of
+          TyFun ret _ vararg
+            | vararg ->
+                Just "MstgToLlvm: musttail call to a variadic function type"
+            | not (carriesRet ret next) ->
+                Just ("MstgToLlvm: musttail call in " ++ funName f
+                  ++ " is not followed by a carrying ret: " ++ show callee)
+            | otherwise -> Nothing
+          _ -> Just "MstgToLlvm: musttail call with a non-function type"
+    carriesRet TyVoid (IRet Nothing) = True
+    carriesRet ret (IRet (Just (rty, _))) = rty == ret
+    carriesRet _ _ = False
+    isStackmapName name =
+      "llvm.experimental.stackmap" `isPrefixOf` name
+        || "llvm.experimental.gc.statepoint" `isPrefixOf` name
