@@ -26,9 +26,10 @@
 
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 
-# Toolchain: honour the repo PINNED_GHC convention, then ghcup, then PATH.
-GHC ?= $(or $(PINNED_GHC),$(wildcard $(HOME)/.ghcup/bin/ghc),$(shell command -v ghc 2>/dev/null))
-CABAL ?= $(or $(wildcard $(HOME)/.ghcup/bin/cabal),$(shell command -v cabal 2>/dev/null))
+# Toolchain: PINNED_GHC, then PATH (the caller's pinned fast PATH must
+# win over any ghcup install), then ghcup as last-resort fallback.
+GHC ?= $(or $(PINNED_GHC),$(shell command -v ghc 2>/dev/null),$(wildcard $(HOME)/.ghcup/bin/ghc))
+CABAL ?= $(or $(shell command -v cabal 2>/dev/null),$(wildcard $(HOME)/.ghcup/bin/cabal))
 GHC_PKG := $(patsubst %ghc,%ghc-pkg,$(GHC))
 
 BUILD := $(ROOT)/.build/goal0037
@@ -45,23 +46,31 @@ STAGE2_GHC_BIN := $(BUILD)/stage2/ghc
 # the committed cabal.project.stage{1,2} entries point here.
 STAGE_SRC := $(BUILD)/stage-src
 
-CABAL_FLAGS_1 = --project-file=$(ROOT)/cabal.project.stage1 --builddir=$(STAGE1_DIR) --with-compiler=$(GHC)
-CABAL_FLAGS_2 = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(STAGE2_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG)
+# Both stages pin compiler AND hc-pkg identically (stage 1 used to omit
+# --with-hc-pkg, so it could pick a stray ghc-pkg from PATH). Both pass
+# --disable-shared: with a bare nix-store GHC (no nix-develop wrapper
+# LDFLAGS) linking the dyn libraries fails with `ld: library not found
+# for -liconv`; the single exe:ghc links the vanilla ghc libraries fine.
+CABAL_FLAGS_1 = --project-file=$(ROOT)/cabal.project.stage1 --builddir=$(STAGE1_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) --disable-shared
+CABAL_FLAGS_2 = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(STAGE2_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) --disable-shared
 
 # The real four-package closure, built explicitly in both stages.
 REAL_PKGS = exe:ghcd exe:ghc lib:ghc-jvm-umbrella lib:pkg-cas lib:cas-ghc-lib
 
 .DEFAULT_GOAL := all
 
-.PHONY: all stage1 stage2 self-check clean check-tools prepare-src
+.PHONY: all stage1 stage2 self-check clean check-tools prepare-src multi-module-check
 
 all: stage1 stage2 ## Build both stages (default).
 
 check-tools: ## Fail closed when the Haskell toolchain is missing.
 	@command -v "$(GHC)" >/dev/null 2>&1 || { echo "goal0037: no GHC found (set GHC= or PINNED_GHC=)" >&2; exit 1; }
+	@test -x "$(GHC_PKG)" || { echo "goal0037: no ghc-pkg found at $(GHC_PKG) (derives from GHC)" >&2; exit 1; }
 	@command -v "$(CABAL)" >/dev/null 2>&1 || { echo "goal0037: no cabal found (set CABAL=)" >&2; exit 1; }
 
 prepare-src: ## Symlink the real sources into per-package staging farms.
+	@for d in codegen declscc mstg jstg clr llvm wasmgc ghcd; do test -d "$(ROOT)/native-hs/$$d" || { echo "goal0037: missing source dir native-hs/$$d (sparse checkout? git sparse-checkout add native-hs/$$d)" >&2; exit 1; }; done
+	@for f in mstg/ghc-jvm-umbrella.cabal mstg/pkg-cas.cabal mstg/cas-ghc-lib.cabal ghcd/ghcd.cabal; do test -f "$(ROOT)/native-hs/$$f" || { echo "goal0037: missing cabal file native-hs/$$f" >&2; exit 1; }; done
 	@rm -rf "$(STAGE_SRC)"
 	@mkdir -p "$(STAGE_SRC)/umbrella" "$(STAGE_SRC)/pkg-cas" "$(STAGE_SRC)/cas-ghc-lib" "$(STAGE_SRC)/ghcd"
 	@for d in umbrella pkg-cas cas-ghc-lib; do for f in "$(ROOT)/native-hs/mstg"/*; do case $$f in *.cabal) ;; *) ln -s "$$f" "$(STAGE_SRC)/$$d/" ;; esac; done; done
@@ -102,6 +111,16 @@ stage2: stage1 ## Stage 2: clean-rebuild the real packages (fresh builddir).
 	@"$(STAGE2_GHC_BIN)" --list-backends
 	@"$(STAGE2_GHC_BIN)" --target=llvm-bc 2>/dev/null | grep -q llvm
 	@printf '' | "$(STAGE2_GHC_BIN)" --from-mstg - --to-target=all 2>/dev/null && { echo "goal0037: --to-target=all pipe accepted" >&2; exit 1; } || true
+
+multi-module-check: stage1 ## Compile multi-module .hs -> JVM jar with exe:ghc and run it.
+	@command -v java >/dev/null 2>&1 || { echo "goal0037: no java found for multi-module-check" >&2; exit 1; }
+	@mkdir -p "$(BUILD)/multi-module"
+	@printf 'module Lib where\nanswer = 40 + 2\n' > "$(BUILD)/multi-module/Lib.hs"
+	@printf 'module Main where\nimport Lib\nentry = answer\n' > "$(BUILD)/multi-module/Main.hs"
+	@"$(STAGE1_GHC_BIN)" --target=jvm -o "$(BUILD)/multi-module/app.jar" "$(BUILD)/multi-module/Main.hs" "$(BUILD)/multi-module/Lib.hs"
+	@test -s "$(BUILD)/multi-module/app.jar" || { echo "goal0037: multi-module jar missing/empty" >&2; exit 1; }
+	@java -jar "$(BUILD)/multi-module/app.jar" > "$(BUILD)/multi-module/run.out" 2>/dev/null || { echo "goal0037: multi-module jar failed to run" >&2; exit 1; }
+	@grep -qx 42 "$(BUILD)/multi-module/run.out" || { echo "goal0037: multi-module jar output != 42: $$(cat "$(BUILD)/multi-module/run.out")" >&2; exit 1; }
 
 self-check: stage2 ## Run the stage-2 resident acceptance probes.
 	@"$(STAGE2_BIN)" --health
