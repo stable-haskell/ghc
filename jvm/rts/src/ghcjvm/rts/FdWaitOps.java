@@ -855,6 +855,17 @@ public final class FdWaitOps {
    */
   private static int blockWaitOn(Fiber f, int fd, boolean write) {
     synchronized (RtsLock.LOCK) {
+      // w276-s3c (INV-RTS-002): deliver a throwTo that landed while this
+      // fiber was RUNNING before parking unboundedly on the fd; parking
+      // anyway would strand it despite the committed raise (no safe
+      // point polls async while it waits). Same RtsLock section as the
+      // park below, so a concurrent throwTo is either seen here (RAISE)
+      // or cancels the parked waiter promptly after it. The deferred
+      // READY_LANE (fdReadySafe) keeps its DEFERRED_TO_CALL_RETURN
+      // contract and is deliberately not covered here.
+      if (preparkRaise(f) == Abi.RAISE) {
+        return Abi.RAISE;
+      }
       if (death != null) {
         return f.fault(workerDeadText());
       }
@@ -886,6 +897,43 @@ public final class FdWaitOps {
       LockSupport.unpark(WORKER);
       return Abi.BLOCK;
     }
+  }
+
+  /**
+   * Pre-park async delivery for {@link #blockWaitOn} (see the w276-s3c
+   * note there): {@link Abi#RAISE} when a committed raise or a
+   * mask-deliverable pending request was delivered, else -1 (park
+   * normally). Mirrors {@code Delay} prepark policy: UNMASKED via the
+   * harness, MASKED_INTERRUPTIBLE plain-pending delivered because this
+   * fd wait is interruptible (invisible to {@code maskAllows} pre-park),
+   * masked-uninterruptible and LOST-deferred stay pending for wake-time
+   * poll. Caller holds {@link RtsLock#LOCK}.
+   */
+  private static int preparkRaise(Fiber f) {
+    if (f.raised != null) {
+      return Abi.RAISE;
+    }
+    if (f.deferredAsync == null && !f.hasPendingAsync()) {
+      return -1;
+    }
+    AsyncHarness h = f.asyncHarness;
+    if (h == null && f.scheduler != null && f.capId >= 0 && f.capId < f.scheduler.caps.size()) {
+      h = f.scheduler.caps.get(f.capId).async;
+    }
+    if (h == null) {
+      return -1;
+    }
+    if (AsyncHarness.deliverable(f)) {
+      return h.tryDeliver(f, "fdwait-prepark");
+    }
+    if (f.mask == Abi.MASKED_INTERRUPTIBLE && f.deferredAsync == null && f.hasPendingAsync()) {
+      AsyncReq req = f.pollAsync();
+      if (req == null || req.state() == AsyncReq.State.REVOKED) {
+        return -1;
+      }
+      return Dispatcher.applyCancelResult(f, req, f.clearBlockForAsync(), "fdwait-prepark");
+    }
+    return -1;
   }
 
   /**

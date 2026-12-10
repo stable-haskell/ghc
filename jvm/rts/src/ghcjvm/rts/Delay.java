@@ -53,8 +53,58 @@ public final class Delay {
       return faultNoTimers(f);
     }
     long ms = us <= 0 ? 0 : (us - 1) / 1000 + 1;
-    timers.arm(f, ms);
-    return Abi.BLOCK;
+    // w276-s3c (INV-RTS-002): a throwTo that landed while this fiber was
+    // RUNNING has already committed {@code raised} (or queued a deliverable
+    // pending request) before the park. Parking anyway would strand the
+    // fiber until the deadline despite the committed raise, because no
+    // safe point polls async while it sleeps. Deliver here instead, under
+    // the same RtsLock section as the arm, so a concurrent throwTo either
+    // lands before this check (seen, RAISE) or after the park (its cancel
+    // path wakes the timer wait) — never in between.
+    synchronized (RtsLock.LOCK) {
+      if (preparkRaise(f) == Abi.RAISE) {
+        return Abi.RAISE;
+      }
+      timers.arm(f, ms);
+      return Abi.BLOCK;
+    }
+  }
+
+  /**
+   * Pre-park async delivery for {@link #delayUs}: {@link Abi#RAISE} when a
+   * committed raise or a mask-deliverable pending request was delivered,
+   * else -1 (park normally). UNMASKED goes through the harness (deferred
+   * preferential arm included); MASKED_INTERRUPTIBLE with a plain pending
+   * request delivers here because the forthcoming timer wait is
+   * interruptible, which {@code maskAllows} cannot yet see pre-park (no
+   * wait exists). Masked-uninterruptible and LOST-deferred requests stay
+   * pending for the wake-time poll, exactly as before.
+   */
+  private static int preparkRaise(Fiber f) {
+    if (f.raised != null) {
+      return Abi.RAISE;
+    }
+    if (f.deferredAsync == null && !f.hasPendingAsync()) {
+      return -1;
+    }
+    AsyncHarness h = f.asyncHarness;
+    if (h == null && f.scheduler != null && f.capId >= 0 && f.capId < f.scheduler.caps.size()) {
+      h = f.scheduler.caps.get(f.capId).async;
+    }
+    if (h == null) {
+      return -1;
+    }
+    if (AsyncHarness.deliverable(f)) {
+      return h.tryDeliver(f, "delay-prepark");
+    }
+    if (f.mask == Abi.MASKED_INTERRUPTIBLE && f.deferredAsync == null && f.hasPendingAsync()) {
+      AsyncReq req = f.pollAsync();
+      if (req == null || req.state() == AsyncReq.State.REVOKED) {
+        return -1;
+      }
+      return Dispatcher.applyCancelResult(f, req, f.clearBlockForAsync(), "delay-prepark");
+    }
+    return -1;
   }
 
   /**
