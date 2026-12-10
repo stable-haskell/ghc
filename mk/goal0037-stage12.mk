@@ -12,7 +12,8 @@
 #   exe:ghcd, exe:ghc     (native-hs/ghcd/ghcd.cabal, linked against
 #                          the real `ghc` + `ghc-boot` libraries; both
 #                          share GhcdMain.hs: --daemon/--lsp/--dap/--mcp,
-#                          --version/--info, --backend routing)
+#                          --version/--info, --backend routing, real
+#                          --target multi-target compiles, .bmstg pipes)
 # Stage 2 is a clean rebuild of the same four-package closure into a
 # fresh build directory with the pinned GHC (deterministic-rebuild
 # proof). Works on macOS and NixOS Linux: toolchain via PINNED_GHC /
@@ -71,6 +72,11 @@ prepare-src: ## Symlink the real sources into per-package staging farms.
 	@ln -s "$(ROOT)/native-hs/ghcd/ghcd.cabal" "$(STAGE_SRC)/ghcd/"
 	@ln -s "$(ROOT)/native-hs/codegen" "$(STAGE_SRC)/codegen"
 	@ln -s "$(ROOT)/native-hs/declscc" "$(STAGE_SRC)/declscc"
+	@ln -s "$(ROOT)/native-hs/mstg" "$(STAGE_SRC)/mstg"
+	@ln -s "$(ROOT)/native-hs/jstg" "$(STAGE_SRC)/jstg"
+	@ln -s "$(ROOT)/native-hs/clr" "$(STAGE_SRC)/clr"
+	@ln -s "$(ROOT)/native-hs/llvm" "$(STAGE_SRC)/llvm"
+	@ln -s "$(ROOT)/native-hs/wasmgc" "$(STAGE_SRC)/wasmgc"
 
 stage1: check-tools prepare-src ## Stage 1: build the real packages with the pinned GHC.
 	@"$(CABAL)" build $(CABAL_FLAGS_1) $(REAL_PKGS)
@@ -81,6 +87,8 @@ stage1: check-tools prepare-src ## Stage 1: build the real packages with the pin
 	@"$(STAGE1_GHC_BIN)" --self-check
 	@"$(STAGE1_GHC_BIN)" --info
 	@"$(STAGE1_GHC_BIN)" --backend jvm
+	@"$(STAGE1_GHC_BIN)" --target=bogus in.bmstg 2>/dev/null && { echo "goal0037: bogus --target accepted" >&2; exit 1; } || true
+	@printf '' | "$(STAGE1_GHC_BIN)" --from-mstg - --to-target=jvm 2>/dev/null && { echo "goal0037: empty pipe stage accepted" >&2; exit 1; } || true
 
 stage2: stage1 ## Stage 2: clean-rebuild the real packages (fresh builddir).
 	@"$(CABAL)" build $(CABAL_FLAGS_2) $(REAL_PKGS)
@@ -92,6 +100,8 @@ stage2: stage1 ## Stage 2: clean-rebuild the real packages (fresh builddir).
 	@"$(STAGE2_GHC_BIN)" --version
 	@"$(STAGE2_GHC_BIN)" --info
 	@"$(STAGE2_GHC_BIN)" --list-backends
+	@"$(STAGE2_GHC_BIN)" --target=llvm-bc 2>/dev/null | grep -q llvm
+	@printf '' | "$(STAGE2_GHC_BIN)" --from-mstg - --to-target=all 2>/dev/null && { echo "goal0037: --to-target=all pipe accepted" >&2; exit 1; } || true
 
 self-check: stage2 ## Run the stage-2 resident acceptance probes.
 	@"$(STAGE2_BIN)" --health

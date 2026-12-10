@@ -5,15 +5,19 @@ cabal-version:      2.4
 --   ghc -O1 -Wall -Werror --make
 name:               ghcd
 version:            0.1.0.0
-synopsis:           Unified ghc/ghcd: --daemon, --lsp, --dap, --mcp, --version, --info, --self-check
+synopsis:           Unified ghc/ghcd: --daemon, --lsp, --dap, --mcp, --target, --version, --info, --self-check
 description:
   Two executables (ghc and ghcd) sharing GhcdMain.hs, exposing all
   three resident surfaces over stdio (LSP 3.17 via LspServer, DAP via
   GhcdDapEngine framing and dispatch, MCP JSON-RPC via GhcdMcpJson and
   the epoch store), the line-command --daemon loop, --version/--info
-  probes, and in-process --backend/--target routing, plus a
-  deterministic offline self-check. Unknown modes fail closed.
-  Hadrian-free Cabal build on macOS and Linux, in-process only.
+  probes, in-process --backend/--target routing, real in-process
+  multi-target compiles (@--target={jvm,llvm-bc,wasmgc,clr,all}@ over
+  StgMultiTargetPipeline) and composable .bmstg pipe stages
+  (@--dump-bmstg -@ / @--from-mstg - --to-target=@ over
+  UnifiedMstgPhasePipe), plus a deterministic offline self-check.
+  Unknown modes fail closed. No external jvm/compiler subprocess
+  (INV-COMP-007). Hadrian-free Cabal build on macOS and Linux.
 license:            Apache-2.0
 author:             Moritz Angermann
 maintainer:         moritz@zw3rk.com
@@ -24,7 +28,22 @@ common warnings
   ghc-options:      -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns
                     -Wincomplete-record-updates -Widentities
                     -Wredundant-constraints -Wmissing-export-lists
+                    -Wno-name-shadowing
   default-language: Haskell2010
+  -- TupleSections: imported DeclSccToMstg uses a tuple section with no
+  -- LANGUAGE pragma (its direct ghc --make builds use the default
+  -- language); Haskell2010 here needs the extension named.
+  -- ScopedTypeVariables: imported CilDllWriter uses a pattern type
+  -- signature (@\(r :: CilTypeRef) -> ...@) with no LANGUAGE pragma
+  -- (its direct ghc --make builds use the default language, which
+  -- admits it); Haskell2010 here needs the extension named. That file
+  -- is outside this package's edit scope.
+  -- -Wno-name-shadowing: GHC 9.14 -Wall promotes shadowing to an error
+  -- under -Werror in two imported closure modules (MstgToJvmClass,
+  -- MstgToWasmGc pattern binders over Jstg.Ast imports); those files are
+  -- outside this package's edit scope, everything else stays -Werror.
+  default-extensions: TupleSections
+                    , ScopedTypeVariables
 
 executable ghcd
   import:           warnings
@@ -32,10 +51,18 @@ executable ghcd
   hs-source-dirs:   .
                     ../codegen
                     ../declscc
+                    ../mstg
+                    ../jstg
+                    ../clr
+                    ../llvm
+                    ../wasmgc
   build-depends:
       base >= 4.18 && < 5
     , bytestring
     , containers
+    , directory
+    , filepath
+    , unix
     , ghc
     , ghc-boot
   other-modules:
@@ -59,23 +86,103 @@ executable ghcd
     , SurfaceSyntax
     , SurfaceRecords
     , GHC.Driver.Daemon
+    , AArch64NcgMovOpt
+    , AArch64NcgPeephole
+    , Arm64MstgCodegen
+    , Bitstream
+    , CilAst
+    , CilBlobSig
+    , CilDllWriter
+    , CilSimOracle
+    , CodeAtom
+    , DeclSccGraph
+    , DeclSccReproWaves
+    , DeclSccToMstg
+    , ElfVerifier
+    , ElfWriter
+    , GhcClrRtsGen
+    , GotImageSection
+    , HindleyMilnerTc
+    , JarWriter
+    , Jstg.Ast
+    , Jstg.Json
+    , JstgToCil
+    , JvmClosureLower
+    , JvmEmitVerify
+    , JvmPrimopLower
+    , JvmPureRtsGen
+    , JvmRtsAbi
+    , LlvmBitcodeAst
+    , LlvmBitcodeWriter
+    , LlvmCastEliminator
+    , LlvmIrQualityAudit
+    , LlvmProtoTable
+    , LlvmTypedClosureBuilder
+    , MachOVerifier
+    , MachOWriter
+    , MstgAst
+    , MstgBridge
+    , MstgCasHasher
+    , MstgCodec
+    , MstgDriverPipeline
+    , MstgJsFfiSites
+    , MstgLint
+    , MstgOpt
+    , MstgOptGeneral
+    , MstgToArm64Atoms
+    , MstgToCilDll
+    , MstgToJvmClass
+    , MstgToLlvm
+    , MstgToLlvmBitcode
+    , MstgToWasmGc
+    , MstgToX86_64Atoms
+    , MstgTotal
+    , ParallelUnitParser
+    , PeCliVerifier
+    , PeCoffVerifier
+    , PeCoffWriter
+    , PkgCasFormat
+    , PkgCasHash
+    , PkgCasReader
+    , PkgCasWriter
+    , StgMultiTargetPipeline
+    , UnifiedMstgPhasePipe
+    , UnitSymbolResolver
+    , WasmGcAst
+    , WasmGcBinaryWriter
+    , WasmGcHeapLowering
+    , WasmGcJsFfiAst
+    , WasmGcLeb128
+    , WasmGcRepNorm
+    , WasmGcVerifier
+    , X86_64BinaryEncode
+    , X86_64ImageEmit
   -- IncrementalChecker seals HSig/HSem with OS SHA-256: OpenSSL on Linux.
   if os(linux)
     extra-libraries: crypto
 
--- Unified @ghc@ executable (Goal 0037, w268): same main/modules/deps
+-- Unified @ghc@ executable (Goal 0037, w268/w269): same main/modules/deps
 -- as @exe:ghcd@ above; GhcdMain additionally serves --daemon, --info,
--- --help and in-process --backend/--target routing on both binaries.
+-- --help, in-process --backend/--target routing, real multi-target
+-- @--target=@ compiles and .bmstg pipe stages on both binaries.
 executable ghc
   import:           warnings
   main-is:          GhcdMain.hs
   hs-source-dirs:   .
                     ../codegen
                     ../declscc
+                    ../mstg
+                    ../jstg
+                    ../clr
+                    ../llvm
+                    ../wasmgc
   build-depends:
       base >= 4.18 && < 5
     , bytestring
     , containers
+    , directory
+    , filepath
+    , unix
     , ghc
     , ghc-boot
   other-modules:
@@ -99,6 +206,77 @@ executable ghc
     , SurfaceSyntax
     , SurfaceRecords
     , GHC.Driver.Daemon
+    , AArch64NcgMovOpt
+    , AArch64NcgPeephole
+    , Arm64MstgCodegen
+    , Bitstream
+    , CilAst
+    , CilBlobSig
+    , CilDllWriter
+    , CilSimOracle
+    , CodeAtom
+    , DeclSccGraph
+    , DeclSccReproWaves
+    , DeclSccToMstg
+    , ElfVerifier
+    , ElfWriter
+    , GhcClrRtsGen
+    , GotImageSection
+    , HindleyMilnerTc
+    , JarWriter
+    , Jstg.Ast
+    , Jstg.Json
+    , JstgToCil
+    , JvmClosureLower
+    , JvmEmitVerify
+    , JvmPrimopLower
+    , JvmPureRtsGen
+    , JvmRtsAbi
+    , LlvmBitcodeAst
+    , LlvmBitcodeWriter
+    , LlvmCastEliminator
+    , LlvmIrQualityAudit
+    , LlvmProtoTable
+    , LlvmTypedClosureBuilder
+    , MachOVerifier
+    , MachOWriter
+    , MstgAst
+    , MstgBridge
+    , MstgCasHasher
+    , MstgCodec
+    , MstgDriverPipeline
+    , MstgJsFfiSites
+    , MstgLint
+    , MstgOpt
+    , MstgOptGeneral
+    , MstgToArm64Atoms
+    , MstgToCilDll
+    , MstgToJvmClass
+    , MstgToLlvm
+    , MstgToLlvmBitcode
+    , MstgToWasmGc
+    , MstgToX86_64Atoms
+    , MstgTotal
+    , ParallelUnitParser
+    , PeCliVerifier
+    , PeCoffVerifier
+    , PeCoffWriter
+    , PkgCasFormat
+    , PkgCasHash
+    , PkgCasReader
+    , PkgCasWriter
+    , StgMultiTargetPipeline
+    , UnifiedMstgPhasePipe
+    , UnitSymbolResolver
+    , WasmGcAst
+    , WasmGcBinaryWriter
+    , WasmGcHeapLowering
+    , WasmGcJsFfiAst
+    , WasmGcLeb128
+    , WasmGcRepNorm
+    , WasmGcVerifier
+    , X86_64BinaryEncode
+    , X86_64ImageEmit
   -- IncrementalChecker seals HSig/HSem with OS SHA-256: OpenSSL on Linux.
   if os(linux)
     extra-libraries: crypto

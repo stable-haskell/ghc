@@ -11,6 +11,13 @@
 -- > ghc  --version     print the version line and exit 0
 -- > ghc  --info        print build/backend/platform info and exit 0
 -- > ghc  --backend B...  in-process backend routing (canonical order)
+-- > ghc  --target=T [-o OUT | --out-dir DIR] [--entry E] INPUT...  real in-process
+-- >                         multi-target compile (StgMultiTargetPipeline): INPUT is
+-- >                         .bmstg/.mstg/.jstg or '-' stdin; single target writes the
+-- >                         artifact to stdout (or -o), 'all' writes DIR/entry<suffix>
+-- > ghc  --dump-bmstg - INPUT...  canonical .bmstg of the link/pruned module to stdout
+-- > ghc  --dump-mstg - INPUT...  canonical text .mstg of the same module to stdout
+-- > ghc  --from-mstg - --to-target=T  stdin .bmstg stage (UnifiedMstgPhasePipe) to one artifact
 -- > ghc  --list-backends  print the backend registry and exit 0
 -- > ghcd --health      print the health line and exit 0
 -- > ghcd --self-check   deterministic offline smoke test, exit 0 or 1
@@ -38,7 +45,9 @@ import Control.Exception (SomeException, try)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, partition, sort)
 
 import Data.Word (Word8)
+import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs)
+import System.FilePath ((</>))
 import qualified System.Info as SI
 import System.Exit (exitFailure, exitSuccess)
 import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
@@ -154,6 +163,33 @@ import GhcdMcpJson (JVal (JNumber, JObject, JString),
 import qualified GhcdMcpJson as McpJson
 import GhcdMcpJsonRpc (RpcEnv (..), dispatchOne, idOrNull, isValidId)
 import GhcdMcpTypes (NameSpaceTag (NsValue), Span (..), symIdOf)
+import MstgAst (MstgModule, TargetProfile)
+import MstgCodec (freezeText, utf8ToString)
+import StgMultiTargetPipeline
+  ( MultiTarget (..)
+  , PipelineOpts (..)
+  , TargetArtifact (..)
+  , compileModulesToTargets
+  , dumpBmstgStdout
+  , parsePipeTarget
+  , parseTargets
+  , targetProfile
+  , targetSuffix
+  , verifyArtifactMagic
+  )
+import UnifiedMstgPhasePipe
+  ( HsUnit (..)
+  , InputLang (..)
+  , StagePipeOpts (..)
+  , decodeBmstgStreamChecked
+  , decodeInputBytes
+  , lowerHsSources
+  , parseStagePipeArgs
+  , readBmstgStdinChecked
+  , resolveInputLang
+  , writeBmstgStdoutBytes
+  , writeBytesStdout
+  )
 import GhcdMcpTools (McpRenamePlan (..), SccImpact (..),
                              extraCallTools, mcpAbiDirty,
                              mcpCallHierarchy, mcpCallIncoming,
@@ -250,6 +286,8 @@ main :: IO ()
 main = do
   args <- getArgs
   case args of
+    _ | isStagePipeArgs args -> stagePipeMain args
+      | isTargetCompileArgs args -> targetCompileMain args
     ["--info"] -> mapM_ putStrLn infoLines
     ["--help"] -> mapM_ putStrLn unifiedUsageLines
     ["-h"] -> mapM_ putStrLn unifiedUsageLines
@@ -288,14 +326,14 @@ main = do
 unifiedUsageLines :: [String]
 unifiedUsageLines =
   [ daemonUsage
-  , "usage: ghc (--daemon | --lsp | --dap | --mcp [--seed FILE]... | --version | --info | --help | --backend BACKEND... | --list-backends)"
+  , "usage: ghc (--daemon | --lsp | --dap | --mcp [--seed FILE]... | --version | --info | --help | --backend BACKEND... | --list-backends | --target=T [-o OUT|--out-dir DIR] [--entry E] INPUT... | --dump-bmstg - INPUT... | --dump-mstg - INPUT... | --from-mstg - --to-target=T)"
   ]
 
 infoLines :: [String]
 infoLines =
   [ ghcdVersion
   , "backends: ncg llvm jvm clr wasmgc"
-  , "modes: --daemon --lsp --dap --mcp --version --health --info --help --self-check --backend --target --list-backends --list-targets"
+  , "modes: --daemon --lsp --dap --mcp --version --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --from-mstg --to-target"
   , "os: " ++ SI.os
   , "arch: " ++ SI.arch
   , "build: cabal in-process (macOS/Linux)"
@@ -327,14 +365,18 @@ canonicalBackend :: String -> Maybe String
 canonicalBackend s = case s of
   "ncg" -> Just "ncg"
   "llvm" -> Just "llvm"
+  "llvm-bc" -> Just "llvm"
   "llvm-phaseB" -> Just "llvm"
   "jvm" -> Just "jvm"
+  "jvm-jar" -> Just "jvm"
   "jvm25" -> Just "jvm"
   "jvm-unknown-java25" -> Just "jvm"
   "clr" -> Just "clr"
+  "cil-dll" -> Just "clr"
   "clr10" -> Just "clr"
   "clr-unknown-clr10" -> Just "clr"
   "wasmgc" -> Just "wasmgc"
+  "wasm-gc" -> Just "wasmgc"
   "wasm" -> Just "wasmgc"
   "wasm32-unknown-wasmgc" -> Just "wasmgc"
   _other -> Nothing
@@ -360,6 +402,7 @@ resolveBackends flag = go [] []
 -- | In-process backend routing: print selected registry rows in
 -- canonical order, or refuse fail-closed with no stdout bytes.
 backendRoute :: String -> [String] -> IO ()
+backendRoute _flag ["all"] = mapM_ (putStrLn . backendLine) backendRegistry
 backendRoute flag [] = refuseBackend (flag ++ ": missing backend operand")
 backendRoute flag bs
   | any null bs = refuseBackend (flag ++ ": empty backend operand")
@@ -374,6 +417,262 @@ refuseBackend msg = do
   hPutStrLn stderr ("ghc: refusing: " ++ msg)
   mapM_ (hPutStrLn stderr) unifiedUsageLines
   exitFailure
+
+-- Note [Unified multi-target / pipe dispatch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @--target=@ with input or output operands is a real compile, not the
+-- bare registry probe: inputs decode through 'UnifiedMstgPhasePipe'
+-- ('decodeBmstgStreamChecked' for every serialized form, 'decodeInputBytes'
+-- for @.jstg@, 'lowerHsSources' for @.hs@\/@.lhs@) and emit through
+-- 'StgMultiTargetPipeline.compileModulesToTargets' in-process (no
+-- @jvm\/compiler@ subprocess, INV-COMP-007). A bare @--target B@ with no
+-- compile operand keeps the legacy registry-row probe, and @all@ there
+-- prints every row. Stage flags (@--dump-bmstg@ \/ @--from-mstg@ \/
+-- @--to-target@) parse via 'parseStagePipeArgs'; ambiguous stages
+-- (dump + target, stdin + files) refuse fail-closed with no stdout.
+-- See Note [Unified exe:ghc surface].
+
+-- | Stage dispatch keys on the first argv token only: a stage flag
+-- buried after another mode (e.g. @--backend jvm --dump-bmstg ...@)
+-- must refuse via the daemon classifier, never silently swallow the
+-- leading mode. Flags after the first stage token still parse freely
+-- via 'parseStagePipeArgs'.
+isStagePipeArgs :: [String] -> Bool
+isStagePipeArgs (a : _rest) = isStageFlag a
+  where
+    isStageFlag x =
+      x `elem` ["--from-mstg", "--dump-bmstg", "-ddump-bmstg", "--dump-mstg",
+                "-ddump-mstg", "--dump-bmstg-stdout", "--dump-mstg-stdout", "--to-target"]
+        || "--from-mstg=" `isPrefixOf` x || "--dump-bmstg=" `isPrefixOf` x
+        || "--dump-mstg=" `isPrefixOf` x || "--to-target=" `isPrefixOf` x
+isStagePipeArgs [] = False
+
+-- | The @--target@ token, like a stage flag, must be the first argv
+-- token for compile dispatch (see 'isStagePipeArgs').
+targetArgRest :: [String] -> Maybe (String, [String])
+targetArgRest ("--target" : t : rest) = Just (t, rest)
+targetArgRest (a : rest)
+  | "--target=" `isPrefixOf` a = Just (drop (length "--target=") a, rest)
+targetArgRest _other = Nothing
+
+inputSuffixes :: [String]
+inputSuffixes = [".bmstg", ".mstg.sexpr", ".mstg", ".jstg.json", ".jstg", ".lhs", ".hs"]
+
+isTargetCompileArgs :: [String] -> Bool
+isTargetCompileArgs args = case targetArgRest args of
+  Just (_t, rest) -> any isCompileOperand rest
+  Nothing -> False
+  where
+    isCompileOperand a =
+      a `elem` ["-", "-o", "--entry", "--out-dir", "--stem", "--opt-mstg"]
+        || "--entry=" `isPrefixOf` a || "--out-dir=" `isPrefixOf` a
+        || "--stem=" `isPrefixOf` a || any (`isSuffixOf` a) inputSuffixes
+
+data CompileCfg = CompileCfg
+  { ccEntry :: String
+  , ccOut :: Maybe FilePath
+  , ccOutDir :: Maybe FilePath
+  , ccStem :: Maybe String
+  , ccOpt :: Bool
+  } deriving (Eq, Show)
+
+defaultCompileCfg :: CompileCfg
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing False
+
+-- | Compile-mode options plus inputs; @-@ and bare operands are inputs,
+-- empty operands and unknown flags refuse fail-closed.
+parseCompileOpts :: [String] -> Either String (CompileCfg, [FilePath])
+parseCompileOpts = go defaultCompileCfg []
+  where
+    go cfg inputs [] = Right (cfg, reverse inputs)
+    go cfg inputs ("--" : rest) = Right (cfg, reverse inputs ++ rest)
+    go cfg inputs ("-o" : rest) = needOpt cfg inputs "-o" rest (\v c -> c {ccOut = Just v})
+    go cfg inputs ("--entry" : rest) = needOpt cfg inputs "--entry" rest (\v c -> c {ccEntry = v})
+    go cfg inputs ("--out-dir" : rest) = needOpt cfg inputs "--out-dir" rest (\v c -> c {ccOutDir = Just v})
+    go cfg inputs ("--stem" : rest) = needOpt cfg inputs "--stem" rest (\v c -> c {ccStem = Just v})
+    go cfg inputs ("--opt-mstg" : rest) = go (cfg {ccOpt = True}) inputs rest
+    go cfg inputs (a : rest)
+      | "--entry=" `isPrefixOf` a = optEq cfg inputs "--entry" (drop 8 a) rest (\v c -> c {ccEntry = v})
+      | "--out-dir=" `isPrefixOf` a = optEq cfg inputs "--out-dir" (drop 10 a) rest (\v c -> c {ccOutDir = Just v})
+      | "--stem=" `isPrefixOf` a = optEq cfg inputs "--stem" (drop 7 a) rest (\v c -> c {ccStem = Just v})
+      | a == "-" || not ("-" `isPrefixOf` a) = go cfg (a : inputs) rest
+      | otherwise = Left ("unknown compile flag: " ++ a)
+    needOpt _cfg _inputs flag [] _k = Left ("missing argument to flag " ++ flag)
+    needOpt cfg inputs flag (v : rest) k
+      | null v = Left ("empty argument to flag " ++ flag)
+      | otherwise = go (k v cfg) inputs rest
+    optEq cfg inputs flag v rest k
+      | null v = Left ("empty argument to flag " ++ flag)
+      | otherwise = go (k v cfg) inputs rest
+
+-- | Strip the GhcdMain-owned @--entry@\/@--opt-mstg@ flags before the
+-- shared stage parser (which refuses unknown flags) sees the argv.
+extractEntryOpt :: [String] -> Either String (String, Bool, [String])
+extractEntryOpt = go "entry" False []
+  where
+    go entry opt acc [] = Right (entry, opt, reverse acc)
+    go _entry opt acc ("--entry" : rest) = case rest of
+      [] -> Left "missing argument to flag --entry"
+      (v : more)
+        | null v -> Left "empty argument to flag --entry"
+        | otherwise -> go v opt acc more
+    go entry _opt acc ("--opt-mstg" : rest) = go entry True acc rest
+    go entry opt acc (a : rest)
+      | "--entry=" `isPrefixOf` a =
+          let v = drop (length "--entry=") a
+          in if null v then Left "empty argument to flag --entry" else go v opt acc rest
+      | otherwise = go entry opt (a : acc) rest
+
+isHsInput :: FilePath -> Bool
+isHsInput p = ".hs" `isSuffixOf` p || ".lhs" `isSuffixOf` p
+
+-- | Load inputs in order: contiguous @.hs@ runs lower as one DeclSCC unit,
+-- @-@ reads the checked stdin stream, serialized files decode checked.
+loadInputs :: [FilePath] -> TargetProfile -> IO (Either String [MstgModule])
+loadInputs [] _prof = pure (Left "no input files (want .bmstg/.mstg/.jstg/.hs or -)")
+loadInputs paths prof = go [] paths
+  where
+    go acc [] = pure (Right (reverse acc))
+    go acc (p : rest)
+      | p == "-" = do
+          r <- readBmstgStdinChecked
+          case r of
+            Left e -> pure (Left e)
+            Right mm -> go (mm : acc) rest
+      | isHsInput p =
+          let (run, more) = span isHsInput (p : rest)
+          in do r <- lowerRun run
+                case r of
+                  Left e -> pure (Left e)
+                  Right mm -> go (mm : acc) more
+      | otherwise = do
+          r <- loadOne p
+          case r of
+            Left e -> pure (Left e)
+            Right mm -> go (mm : acc) rest
+    lowerRun run = do
+      texts <- mapM readText run
+      case sequence texts of
+        Left e -> pure (Left e)
+        Right pairs -> do
+          r <- lowerHsSources 1 pairs
+          pure (case r of
+            Left e -> Left e
+            Right unit -> Right (huModule unit))
+      where
+        readText p = do
+          r <- try (B.readFile p) :: IO (Either SomeException B.ByteString)
+          pure $ case r of
+            Left e -> Left ("cannot read " ++ p ++ ": " ++ show e)
+            Right bs -> case utf8ToString bs of
+              Left e -> Left (p ++ ": " ++ e)
+              Right txt -> Right (p, txt)
+    loadOne p = do
+      r <- try (B.readFile p) :: IO (Either SomeException B.ByteString)
+      pure $ case r of
+        Left e -> Left ("cannot read " ++ p ++ ": " ++ show e)
+        Right bs -> case resolveInputLang Nothing p of
+          Left e -> Left e
+          Right LangJstg -> decodeInputBytes prof LangJstg bs
+          Right _lang -> decodeBmstgStreamChecked bs
+
+eitherOrRefuse :: Either String a -> IO a
+eitherOrRefuse (Left e) = refuseBackend e >> exitFailure
+eitherOrRefuse (Right x) = pure x
+
+targetCompileMain :: [String] -> IO ()
+targetCompileMain args = do
+  (tname, rest) <- case targetArgRest args of
+    Just pair -> pure pair
+    Nothing -> refuseBackend "--target: missing operand" >> exitFailure
+  (cfg, inputs) <- eitherOrRefuse (parseCompileOpts rest)
+  targets <- eitherOrRefuse (parseTargets tname)
+  prof <- case targets of
+    (t : _t) -> pure (targetProfile t)
+    [] -> refuseBackend "--target: no targets selected" >> exitFailure
+  modules <- loadInputs inputs prof >>= eitherOrRefuse
+  let opts = PipelineOpts (ccEntry cfg) targets (ccOpt cfg) True
+  arts <- eitherOrRefuse (compileModulesToTargets opts modules)
+  emitArtifacts cfg arts
+
+-- | Write one artifact file, refusing fail-closed (clean message, no
+-- stack trace, nothing on stdout) when the path is unwritable.
+writeFileChecked :: FilePath -> B.ByteString -> IO ()
+writeFileChecked path bytes = do
+  r <- try (B.writeFile path bytes) :: IO (Either SomeException ())
+  case r of
+    Left e -> refuseBackend ("compile: cannot write " ++ path ++ ": " ++ show e) >> exitFailure
+    Right () -> pure ()
+
+-- | Magic gate before writing artifacts. 'verifyArtifactMagic' has no
+-- PE case (its fallback demands ELF), so PE is checked here as MZ;
+-- the emitter already structurally verified it ('verifyPeWithGot').
+verifyArtifact :: MultiTarget -> B.ByteString -> Either String ()
+verifyArtifact TargetX86_64Pe bytes
+  | B.unpack (B.take 2 bytes) == [0x4D, 0x5A] = Right ()
+  | otherwise = Left "x86_64-pe: artifact lacks MZ magic"
+verifyArtifact t bytes = verifyArtifactMagic t bytes
+
+emitArtifacts :: CompileCfg -> [TargetArtifact] -> IO ()
+emitArtifacts cfg arts = case (ccOut cfg, ccOutDir cfg) of
+  (Just _out, Just _dir) ->
+    refuseBackend "compile: at most one of -o and --out-dir" >> exitFailure
+  (Just out, Nothing) -> case arts of
+    [TargetArtifact t bytes _mod] -> do
+      _ <- eitherOrRefuse (verifyArtifact t bytes)
+      if out == "-" then writeBytesStdout bytes else writeFileChecked out bytes
+    _otherwise -> refuseBackend "compile: -o needs exactly one --target" >> exitFailure
+  (Nothing, Just dir) -> do
+    r <- try (createDirectoryIfMissing True dir) :: IO (Either SomeException ())
+    case r of
+      Left e -> refuseBackend ("compile: cannot create --out-dir " ++ dir ++ ": " ++ show e) >> exitFailure
+      Right () -> pure ()
+    let stem = case ccStem cfg of
+          Just s -> s
+          Nothing -> ccEntry cfg
+    mapM_ (\(TargetArtifact t bytes _mod) -> do
+             _ <- eitherOrRefuse (verifyArtifact t bytes)
+             writeFileChecked (dir </> (stem ++ targetSuffix t)) bytes) arts
+  (Nothing, Nothing) -> case arts of
+    [TargetArtifact t bytes _mod] -> do
+      _ <- eitherOrRefuse (verifyArtifact t bytes)
+      writeBytesStdout bytes
+    _otherwise ->
+      refuseBackend "compile: multiple targets need --out-dir DIR" >> exitFailure
+
+stagePipeMain :: [String] -> IO ()
+stagePipeMain args = do
+  (entry, opt, rest) <- eitherOrRefuse (extractEntryOpt args)
+  (spo, paths) <- eitherOrRefuse (parseStagePipeArgs rest)
+  pipeTarget <- case spoToTarget spo of
+    Nothing -> pure Nothing
+    Just tname -> Just <$> eitherOrRefuse (parsePipeTarget tname)
+  let prof = targetProfile (case pipeTarget of
+        Just t -> t
+        Nothing -> TargetJvmJar)
+  modules <- if spoFromMstgStdout spo
+    then if null paths
+         then readBmstgStdinChecked >>= eitherOrRefuse >>= pure . (: [])
+         else refuseBackend "stage: --from-mstg - refuses file inputs" >> exitFailure
+    else loadInputs paths prof >>= eitherOrRefuse
+  let opts = PipelineOpts entry [TargetJvmJar] opt True
+  case (pipeTarget, spoDumpStdout spo) of
+    (Just _t, True) ->
+      refuseBackend "stage: --dump-bmstg with --to-target is ambiguous" >> exitFailure
+    (Just t, False) -> do
+      arts <- eitherOrRefuse (compileModulesToTargets opts {poTargets = [t]} modules)
+      case arts of
+        [TargetArtifact _t bytes _mod] -> writeBytesStdout bytes
+        _otherwise -> refuseBackend "stage: --to-target produced no artifact" >> exitFailure
+    (Nothing, True) -> do
+      bytes <- eitherOrRefuse (dumpBmstgStdout opts modules)
+      if spoDumpBinary spo
+        then writeBmstgStdoutBytes bytes
+        else case decodeBmstgStreamChecked bytes of
+          Left e -> refuseBackend e >> exitFailure
+          Right mm -> writeBytesStdout (freezeText mm)
+    (Nothing, False) ->
+      refuseBackend "stage: want --dump-bmstg - or --from-mstg - --to-target=T" >> exitFailure
 
 -- | Line-command daemon loop for @--daemon@: @version@, @health@,
 -- @ping@, @info@ answered per line; @quit@/@exit@/EOF ends the loop;

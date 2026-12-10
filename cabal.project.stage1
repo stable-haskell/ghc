@@ -11,7 +11,8 @@
 --   native-hs/ghcd/ghcd.cabal              executables ghcd + ghc,
 --     linked against the real `ghc` + `ghc-boot` libraries (resident
 --     --daemon/--lsp/--dap/--mcp surface, --version/--info probes,
---     in-process --backend routing; Hadrian-free, macOS/Linux).
+--     in-process --backend routing, real --target multi-target compiles
+--     and .bmstg pipe stages; Hadrian-free, macOS/Linux).
 -- Stage 1 must already produce working `ghcd` + `ghc` binaries
 -- (their --self-check/--info probes are the stage acceptance checks).
 -- Entries point at the per-package symlink farms mk/goal0037-stage12.mk

@@ -5,7 +5,8 @@
 -- mk/goal0037-stage12.mk. A green stage 2 proves the real closure
 -- rebuilds deterministically from scratch (`ghcd` + `ghc` executables
 -- share GhcdMain.hs: --daemon/--lsp/--dap/--mcp, --version/--info,
--- in-process --backend routing; Hadrian-free, macOS/Linux). The compiler is
+-- in-process --backend routing, real --target multi-target compiles
+-- and .bmstg pipe stages; Hadrian-free, macOS/Linux). The compiler is
 -- deliberately NOT pinned here so this file stays portable across
 -- checkouts (covered by the same Hadrian-free gate).
 -- Entries point at the per-package symlink farms mk/goal0037-stage12.mk
