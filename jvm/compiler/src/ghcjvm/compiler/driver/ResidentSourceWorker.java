@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStreamReader;
 import java.io.BufferedOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
@@ -20,10 +21,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -46,8 +50,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *       "timeout_ms": 60000}} — {@code argv} is the exact CLI argv the
  *       cold driver accepts; {@code cwd} must be an absolute existing
  *       directory and becomes this request's working directory. {@code
- *       timeout_ms} defaults to {@code 60000} and bounds the whole
- *       request.</li>
+ *       timeout_ms} defaults to {@code 600000} and bounds the whole
+ *       request; values outside {@code (0, 600000]} refuse {@code rc 2}.</li>
  *   <li>response: {@code {"id": "...", "rc": 0, "stdout": "...",
  *       "stderr": "...", "elapsed_ms": 42}}.</li>
  *   <li>ping: {@code {"op": "ping"}} (an {@code "id"} is echoed when
@@ -68,7 +72,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * ({@code ServerSocketChannel.open(StandardProtocolFamily.UNIX)} bound
  * to {@code UnixDomainSocketAddress.of(path)}) instead of stdio, so one
  * daemon JVM ({@code -Xmx4g} friendly) can serve many concurrent client
- * connections — one handler thread per connection from a cached pool,
+ * connections — one handler thread per connection from a bounded pool,
  * compiles still serialized single-flight (they rebind
  * {@code System.out}/{@code System.err}, which is process-global).
  * {@code {"op":"shutdown"}} replies {@code {"ok":true,...}} and closes
@@ -86,8 +90,88 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * ghcjvm.compiler.driver.ResidentSourceWorker [--socket <path>]}.
  */
 public final class ResidentSourceWorker {
-  /** Default per-request bound in milliseconds. */
-  public static final long DEFAULT_TIMEOUT_MS = 60_000;
+  /*
+   * Note [Bounded resident capture, timeout, and connections]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The TIMEOUT_99 cluster (45 timeouts, e.g. T13704b/T15646) traced
+   * to this worker: its 60s default fired rc 124 on legitimate large
+   * compiles long before the adapter's 600s bound, an unbounded
+   * timeout_ms could pin the single-flight compile slot forever, the
+   * per-request ByteArrayOutputStream capture grew without limit so
+   * one hung/verbose compile OOM-killed the JVM shared by every
+   * later test, and socket mode accepted unbounded connections.
+   * Bounds now mirror the supervisors that own the budgets: default
+   * and maximum timeout are the adapter's 600s (the runner relay
+   * waits that plus slack), each captured stream retains at most
+   * MAX_CAPTURE_BYTES and then discards with a truncation marker in
+   * the reported text, and socket connections run on a bounded pool
+   * whose rejection closes the excess channel. Oversized capture
+   * never changes rc: only the retained diagnostic text is capped.
+   */
+
+  /** Default per-request bound in milliseconds (the adapter's 600s). */
+  public static final long DEFAULT_TIMEOUT_MS = 600_000;
+
+  /** Maximum accepted per-request bound in milliseconds. */
+  public static final long MAX_TIMEOUT_MS = 600_000;
+
+  /** Retained bytes per captured stream; excess is discarded. */
+  static final long MAX_CAPTURE_BYTES = 8L * 1024 * 1024;
+
+  /** Bounded socket-connection pool shape (threads / queued). */
+  private static final int MAX_CONNECTION_THREADS = 16;
+  private static final int MAX_QUEUED_CONNECTIONS = 64;
+
+  /**
+   * Per-request stdout/stderr capture retaining at most
+   * {@link #MAX_CAPTURE_BYTES} bytes (See Note [Bounded resident
+   * capture, timeout, and connections]). Writes beyond the cap are
+   * discarded and flagged; {@link #text()} appends the marker.
+   */
+  static final class BoundedCapture extends OutputStream {
+    private final ByteArrayOutputStream retained = new ByteArrayOutputStream();
+    private boolean truncated;
+
+    @Override
+    public synchronized void write(int b) {
+      if (retained.size() < MAX_CAPTURE_BYTES) {
+        retained.write(b);
+      } else {
+        truncated = true;
+      }
+    }
+
+    @Override
+    public synchronized void write(byte[] b, int off, int len) {
+      int room = (int) MAX_CAPTURE_BYTES - retained.size();
+      if (room <= 0) {
+        truncated = true;
+        return;
+      }
+      if (len <= room) {
+        retained.write(b, off, len);
+      } else {
+        retained.write(b, off, room);
+        truncated = true;
+      }
+    }
+
+    /** Retained byte count (excludes the truncation marker). */
+    int size() {
+      return retained.size();
+    }
+
+    /** True when any written byte was discarded past the cap. */
+    boolean truncated() {
+      return truncated;
+    }
+
+    /** Retained text, plus the truncation marker when capped. */
+    String text() {
+      String body = retained.toString(StandardCharsets.UTF_8);
+      return truncated ? body + "\n[truncated]\n" : body;
+    }
+  }
 
   /** Serializes compiles: they rebind process-global System streams. */
   private static final Object COMPILE_LOCK = new Object();
@@ -176,11 +260,14 @@ public final class ResidentSourceWorker {
       Files.delete(socketPath);
     }
     ExecutorService exec = newCompileExecutor();
-    ExecutorService connections = Executors.newCachedThreadPool(task -> {
-      Thread thread = new Thread(task, "resident-socket-client");
-      thread.setDaemon(true);
-      return thread;
-    });
+    ExecutorService connections = new ThreadPoolExecutor(
+        MAX_CONNECTION_THREADS, MAX_CONNECTION_THREADS, 0L,
+        TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(MAX_QUEUED_CONNECTIONS),
+        task -> {
+          Thread thread = new Thread(task, "resident-socket-client");
+          thread.setDaemon(true);
+          return thread;
+        }, new ThreadPoolExecutor.AbortPolicy());
     AtomicBoolean shutdown = new AtomicBoolean(false);
     ServerSocketChannel server = ServerSocketChannel.open(
         StandardProtocolFamily.UNIX);
@@ -207,7 +294,17 @@ public final class ResidentSourceWorker {
           break;
         }
         SocketChannel accepted = channel;
-        connections.execute(() -> serveConnection(accepted, exec, shutdown, server));
+        try {
+          connections.execute(() -> serveConnection(accepted, exec, shutdown, server));
+        } catch (RejectedExecutionException e) {
+          // Bounded pool saturated (See Note [Bounded resident capture,
+          // timeout, and connections]): refuse this connection only.
+          try {
+            accepted.close();
+          } catch (IOException ignored) {
+            // Nothing more can be done for a refused connection.
+          }
+        }
       }
     } finally {
       shutdown.set(true);
@@ -303,8 +400,9 @@ public final class ResidentSourceWorker {
       if (timeoutRaw != null) {
         timeoutMs = Json.num(timeoutRaw, "timeout_ms").longValue();
       }
-      if (timeoutMs <= 0) {
-        throw new IllegalArgumentException("timeout_ms must be positive");
+      if (timeoutMs <= 0 || timeoutMs > MAX_TIMEOUT_MS) {
+        throw new IllegalArgumentException("timeout_ms must be in (0, "
+            + MAX_TIMEOUT_MS + "]");
       }
     } catch (Exception e) {
       emit(protocolOut, "{\"id\":" + jsonOf(id) + ",\"rc\":2,\"stdout\":\"\","
@@ -342,8 +440,8 @@ public final class ResidentSourceWorker {
       Object id, List<String> argv, String cwd, long timeoutMs,
       PrintStream protocolOut, ExecutorService exec) {
     long start = System.nanoTime();
-    ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
-    ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+    BoundedCapture outBuf = new BoundedCapture();
+    BoundedCapture errBuf = new BoundedCapture();
     PrintStream prevOut = System.out;
     PrintStream prevErr = System.err;
     String prevUserDir = System.getProperty("user.dir");
@@ -387,8 +485,8 @@ public final class ResidentSourceWorker {
         rc = 1;
         failure = "interrupted while waiting for the compile task";
       }
-      String stdout = outBuf.toString(StandardCharsets.UTF_8);
-      String stderr = errBuf.toString(StandardCharsets.UTF_8);
+      String stdout = outBuf.text();
+      String stderr = errBuf.text();
       if (failure != null) {
         stderr = stderr + failure;
       }

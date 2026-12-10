@@ -4598,6 +4598,31 @@ RESIDENT_WORKER_START_TIMEOUT_S = 120.0
 RESIDENT_WORKER_REQUEST_TIMEOUT_S = 630.0
 RESIDENT_WORKER_STOP_TIMEOUT_S = 10.0
 
+#: The worker's own per-request bound (``MAX_TIMEOUT_MS`` in
+#: ``ResidentSourceWorker``; the adapter sends exactly this). The
+#: relay waits this plus slack, never an unbounded or shorter fixed
+#: wait: a fixed short wait manufactures TIMEOUT_99 verdicts on
+#: legitimate compiles, and a fixed 630s wait on a 1s request pins
+#: the relay thread ten minutes past a dead worker.
+RESIDENT_WORKER_MAX_TIMEOUT_MS = 600_000
+RESIDENT_REQUEST_SLACK_S = 30.0
+
+
+def _resident_request_wait_s(payload) -> float:
+    """Bounded relay wait for one forwarded request (seconds).
+
+    Derives from the request's own ``timeout_ms`` plus slack,
+    clamped to ``[1, RESIDENT_WORKER_REQUEST_TIMEOUT_S]``; a payload
+    without a usable integer bound (absent, bool, or non-numeric)
+    takes the full worker bound plus slack, so the wait is never
+    shorter than the verdict the worker may legitimately take.
+    """
+    raw = payload.get("timeout_ms") if isinstance(payload, dict) else None
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return RESIDENT_WORKER_REQUEST_TIMEOUT_S
+    wait = raw / 1000.0 + RESIDENT_REQUEST_SLACK_S
+    return min(max(wait, 1.0), RESIDENT_WORKER_REQUEST_TIMEOUT_S)
+
 #: Unix socket path bound (macOS ``sun_path``; mirrors
 #: ``ghc_daemon_lifecycle.MAX_SOCKET_PATH_BYTES``).
 RESIDENT_WORKER_MAX_SOCKET_BYTES = 104
@@ -4848,9 +4873,9 @@ class ManagedResidentWorker:
                 # round trip so concurrent adapter connections can
                 # never interleave on its stdio protocol stream.
                 with self._lock:
+                    payload = json.loads(raw.decode("utf-8"))
                     reply = self._stdio_request(
-                        json.loads(raw.decode("utf-8")),
-                        RESIDENT_WORKER_REQUEST_TIMEOUT_S)
+                        payload, _resident_request_wait_s(payload))
                 fh.write((json.dumps(reply, separators=(",", ":"))
                           + "\n").encode("utf-8"))
                 fh.flush()
@@ -5278,6 +5303,16 @@ def main(argv=None) -> int:
     # once, keep running): the recipes then resolve exactly the
     # compiler under test, and no upstream expectation is touched.
     env = dict(os.environ)
+    # Note [w271-s4c: -Xmx4g propagation precedes every subprocess]:
+    # the runner-JVM heap default must ride the driver child env from
+    # its creation, not only from the resident lifecycle helpers
+    # applied just before the driver launch below: pre-warm builds
+    # and capability probes spawned in between inherit this env and
+    # previously ran under the JVM-default heap, OOM-killing on the
+    # large compiles the 4g bound exists for. Idempotent: the
+    # lifecycle helpers re-apply the same default, and an explicit
+    # caller ``GHC_JVM_RUNNER_HEAP`` is never overwritten.
+    _with_runner_heap_default(env)
     if scrub_hostile_package_env(env):
         _warn("scrubbed hostile package env "
               "(GHC_PACKAGE_PATH/GHC_ENVIRONMENT) from the driver "

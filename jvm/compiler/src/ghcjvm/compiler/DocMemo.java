@@ -28,7 +28,13 @@ import java.util.Map;
  * <p>The memo keys the parsed document by the SHA-256 of its exact bytes
  * and the optimized document by that hash plus the spec, lint flag, and
  * lambda-lift budget that select the {@link JstgOpt} output. Both maps are
- * bounded least-recently-used caches holding successes only: a refusal or
+ * bounded least-recently-used caches holding successes only. The entry
+ * bound alone did not bound memory (512 whole documents of arbitrary
+ * size), so the parsed map additionally tracks retained source bytes
+ * against {@link #PARSED_BYTE_CAP} and evicts least-recently-used
+ * entries until back under it (failures under the TIMEOUT_99/OOM
+ * cluster: one long-lived resident JVM retained every distinct large
+ * document it ever parsed). A refusal or
  * {@link StackOverflowError} propagates exactly as the direct path reports
  * it and is recomputed on the next sighting, so fail-closed behavior never
  * goes stale. Values are deterministic regardless of eviction or request
@@ -55,14 +61,37 @@ import java.util.Map;
  */
 final class DocMemo {
   /** Bound per map: the ~207 boot documents plus headroom for user documents. */
-  private static final int CAP = 512;
+  private static final int CAP = 256;
+
+  /**
+   * Retained parsed-source byte budget (256 MiB). Entry count alone
+   * does not bound memory when individual documents are large; see
+   * the class note. Guarded by the {@code PARSED} monitor together
+   * with {@link #PARSED_BYTES_RETAINED} and {@link #PARSED_SIZES}.
+   */
+  static final long PARSED_BYTE_CAP = 256L * 1024 * 1024;
+
+  /** Sum of source-byte lengths of the entries currently in PARSED. */
+  static long PARSED_BYTES_RETAINED;
+
+  /** Per-key source-byte lengths mirroring PARSED (same monitor). */
+  private static final Map<String, Integer> PARSED_SIZES =
+      new LinkedHashMap<>(64, 0.75f, true);
 
   private static final Map<String, Doc> PARSED = new LinkedHashMap<>(64, 0.75f, true) {
     @java.io.Serial private static final long serialVersionUID = 1L;
 
     @Override
     protected boolean removeEldestEntry(Map.Entry<String, Doc> eldest) {
-      return size() > CAP;
+      if (size() <= CAP) {
+        return false;
+      }
+      // Keep the byte accounting in step with the count eviction.
+      Integer evicted = PARSED_SIZES.remove(eldest.getKey());
+      if (evicted != null) {
+        PARSED_BYTES_RETAINED -= evicted;
+      }
+      return true;
     }
   };
 
@@ -152,7 +181,30 @@ final class DocMemo {
       // second lookup the old `putIfAbsent` + `get` pair paid is gone.
       // The returned instance is identical either way (content-equal).
       Doc raced = PARSED.putIfAbsent(hashHex, fresh);
-      return raced != null ? raced : fresh;
+      if (raced != null) {
+        return raced;
+      }
+      PARSED_SIZES.put(hashHex, bytes.length);
+      PARSED_BYTES_RETAINED += bytes.length;
+      evictParsedLocked();
+      return fresh;
+    }
+  }
+
+  /**
+   * Evict least-recently-used parsed entries until the retained
+   * source bytes fit {@link #PARSED_BYTE_CAP}. Caller holds the
+   * {@code PARSED} monitor. A single document larger than the cap is
+   * returned to its caller but not retained.
+   */
+  private static void evictParsedLocked() {
+    while (PARSED_BYTES_RETAINED > PARSED_BYTE_CAP && !PARSED.isEmpty()) {
+      String eldest = PARSED.keySet().iterator().next();
+      PARSED.remove(eldest);
+      Integer evicted = PARSED_SIZES.remove(eldest);
+      if (evicted != null) {
+        PARSED_BYTES_RETAINED -= evicted;
+      }
     }
   }
 
