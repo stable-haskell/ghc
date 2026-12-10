@@ -54,7 +54,9 @@ import java.util.function.Predicate;
  * {@value #ARM_OUTLINE_MIN_WEIGHT} nodes; w271-s2d tier 2 additionally
  * lifts medium arms down to {@link ClassLimits#ARM_LIFT_FLOOR_WEIGHT}
  * while the residual inline weight exceeds
- * {@link ClassLimits#INLINE_CASE_WEIGHT_MAX}) is lifted into a fresh
+ * {@link ClassLimits#INLINE_CASE_WEIGHT_MAX}; w278-s2d tier 3 additionally
+ * always outlines the unshadowed default failure arm at or above the
+ * floor) is lifted into a fresh
  * module-local function {@code <fun>$arm<case>_<arm>} taking the case
  * binder plus the pattern binders plus any enclosing value locals as
  * parameters, and the arm is replaced by a saturated call. The hot switch
@@ -412,7 +414,27 @@ public final class ColdArmOutlining {
     for (int i = 0; i < n; i++) {
       armW[i] = weight(alts.get(i).rhs());
     }
-    if (n < MIN_ARMS) {
+    // w274-s1c: an arm shadowed by an earlier default or an identical
+    // earlier lit/data pattern can never be selected, so lifting it
+    // would mint an unreachable top-level bind (pool/method growth and
+    // a dead entry block) for zero dispatch saving. Shadowed arms stay
+    // inline in both tiers; live arms keep the exact prior decision.
+    boolean[] shadowed = shadowedArms(alts, ctx.doc.constructors());
+    // w278-s2d tier 3 gate: an unshadowed default (failure/fallback) arm
+    // at or above the lift floor qualifies the case on its own. Such an
+    // arm is by construction the cold path, so it must never ride inline
+    // in the hot dispatch method where Graal/C2 would compile its failure
+    // graph into the Tier-2 hot body, even when the residual weight is
+    // already under the tier-2 budget.
+    boolean coldDefault = false;
+    for (int i = 0; i < n; i++) {
+      if (!shadowed[i] && "default".equals(alts.get(i).c())
+          && armW[i] >= ClassLimits.ARM_LIFT_FLOOR_WEIGHT) {
+        coldDefault = true;
+        break;
+      }
+    }
+    if (n < MIN_ARMS && !coldDefault) {
       long total = 1;
       for (int w : armW) {
         total += w;
@@ -421,12 +443,6 @@ public final class ColdArmOutlining {
         return c;
       }
     }
-    // w274-s1c: an arm shadowed by an earlier default or an identical
-    // earlier lit/data pattern can never be selected, so lifting it
-    // would mint an unreachable top-level bind (pool/method growth and
-    // a dead entry block) for zero dispatch saving. Shadowed arms stay
-    // inline in both tiers; live arms keep the exact prior decision.
-    boolean[] shadowed = shadowedArms(alts, ctx.doc.constructors());
     int seq = ctx.caseSeq++;
     Bind[] lifts = new Bind[n];
     // Tier 1 (unchanged): lift every heavy arm in arm order.
@@ -496,6 +512,26 @@ public final class ColdArmOutlining {
       ctx.added.add(lift);
       ctx.addedKeys.add(lift.binder().id().key());
       residual -= armW[best];
+    }
+    // Tier 3 (w278-s2d): strictly outline the cold default arm. Tier 2
+    // stops once the residual fits the dispatch budget, which can leave
+    // a medium failure default (floor <= weight < tier-1 threshold)
+    // inline in the hot method. Lift it whenever it is unshadowed, at or
+    // above the floor, and not already settled by tiers 1-2; unliftable
+    // defaults (join refs, register budget, unresolved free refs) stay
+    // inline fail-closed through tryLift. At most one default survives
+    // shadowing, so this lifts at most one arm.
+    for (int i = 0; i < n; i++) {
+      if (lifts[i] != null || tried[i] || shadowed[i] || !"default".equals(alts.get(i).c())
+          || armW[i] < ClassLimits.ARM_LIFT_FLOOR_WEIGHT) {
+        continue;
+      }
+      Bind lift = tryLift(ctx, seq, i, c.binder(), alts.get(i), enclosing, joins);
+      if (lift != null) {
+        lifts[i] = lift;
+        ctx.added.add(lift);
+        ctx.addedKeys.add(lift.binder().id().key());
+      }
     }
     boolean lifted = false;
     List<Alt> out = new ArrayList<>(n);

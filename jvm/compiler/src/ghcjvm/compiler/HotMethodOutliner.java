@@ -13,6 +13,7 @@ import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import ghcjvm.rts.Abi;
 
 /**
  * Wave 19 Track 4: hot-method bytecode budgeting.
@@ -48,6 +49,53 @@ public final class HotMethodOutliner {
    * inlining.
    */
   public static final int FREQ_INLINE_SIZE = 325;
+
+  /**
+   * Tier-2 huge-method budget (w278-s2d): at or above 8000 {@code
+   * code_length} bytes HotSpot C2 stops compiling a method normally
+   * ({@code HugeMethodLimit}) and Graal likewise refuses the oversized
+   * graph, so outlined helpers and hot dispatch bodies must stay strictly
+   * below it. The conservative shared hot-inline budget applied to every
+   * Tier-2 engine is {@link #FREQ_INLINE_SIZE}.
+   */
+  public static final int TIER2_HUGE_METHOD_LIMIT = 8000;
+
+  /** True when a method of {@code codeBytes} fits hot Tier-2 inlining. */
+  public static boolean fitsHotInline(int codeBytes) {
+    return codeBytes > 0 && codeBytes < FREQ_INLINE_SIZE;
+  }
+
+  /**
+   * Worst-case {@code code_length} of one minted helper: every lane costs
+   * at most 12 bytes (wide load/store forms and {@code ldc_w} included)
+   * plus a 16-byte tail. Pure upper bound; valid shapes never exceed the
+   * Tier-2 budget (256 lanes/shape is about 6.2 KiB of bounce code).
+   */
+  public static long estimatedHelperBytes(int words, int refs, boolean bounce) {
+    if (words < 0 || refs < 0) {
+      return Long.MAX_VALUE;
+    }
+    return 12L * ((long) words + refs) + 16;
+  }
+
+  /** True when a helper of this shape compiles cleanly at Tier 2. */
+  public static boolean fitsTier2Compile(int words, int refs, boolean bounce) {
+    return estimatedHelperBytes(words, refs, bounce) < TIER2_HUGE_METHOD_LIMIT;
+  }
+
+  /**
+   * Fail-closed shape gate (w278-s2d): lanes are register-bank counts, so
+   * a negative or over-capacity shape (or one whose helper would cross
+   * the Tier-2 huge-method budget) refuses deterministically instead of
+   * minting an uncallable helper or dying on a cryptic array error.
+   */
+  private static void requireShape(int words, int refs, boolean bounce) {
+    if (words < 0 || refs < 0 || words > Abi.REGISTER_CAPACITY
+        || refs > Abi.REGISTER_CAPACITY || !fitsTier2Compile(words, refs, bounce)) {
+      throw new IllegalArgumentException(
+          "invalid outlined helper shape: " + words + "w" + refs + "r bounce=" + bounce);
+    }
+  }
 
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
   private static final ClassDesc CD_INFO = ClassDesc.of("ghcjvm.rts.Info");
@@ -85,6 +133,7 @@ public final class HotMethodOutliner {
   }
 
   private String helper(boolean bounce, int words, int refs) {
+    requireShape(words, refs, bounce);
     String name =
         (bounce ? "slowBounce$" : "slowPushRet$") + words + "w" + refs + "r";
     // B3 V2: probe before minting so repeat call sites for one shape reuse
@@ -106,6 +155,7 @@ public final class HotMethodOutliner {
 
   /** Method type of a minted helper: {@code (Fiber, Info, longs.., Objects..)}. */
   public static MethodTypeDesc helperMt(int words, int refs, boolean returnsInt) {
+    requireShape(words, refs, returnsInt);
     long key = ((long) words << 33) | ((long) refs << 1) | (returnsInt ? 1L : 0L);
     MethodTypeDesc hit = HELPER_MT_CACHE.get(key);
     if (hit != null) {
