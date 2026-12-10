@@ -31,6 +31,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Persistent line-delimited JSON (JSONL) resident compiler worker.
@@ -107,6 +108,14 @@ public final class ResidentSourceWorker {
    * the reported text, and socket connections run on a bounded pool
    * whose rejection closes the excess channel. Oversized capture
    * never changes rc: only the retained diagnostic text is capped.
+   * The per-request bound also covers waiting for the single-flight
+   * compile slot: a queued request whose deadline expires while a
+   * compile ahead of it runs is refused rc 124 at once (no task was
+   * submitted, so no halt and no stale prints), instead of waiting
+   * unboundedly behind the slot and then receiving a fresh full bound.
+   * Request lines are likewise retained to MAX_REQUEST_LINE_CHARS; a
+   * longer line is drained to its newline and refused rc 2, so a
+   * newline-less flood cannot grow the shared JVM without limit.
    */
 
   /** Default per-request bound in milliseconds (the adapter's 600s). */
@@ -174,7 +183,61 @@ public final class ResidentSourceWorker {
   }
 
   /** Serializes compiles: they rebind process-global System streams. */
-  private static final Object COMPILE_LOCK = new Object();
+  private static final ReentrantLock COMPILE_LOCK = new ReentrantLock(true);
+
+  /** Retained chars per request line; excess is drained and refused. */
+  static final int MAX_REQUEST_LINE_CHARS = 1_048_576;
+
+  /** Sentinel returned by {@link #readRequestLine} for an oversized line. */
+  static final String OVERSIZED_REQUEST_LINE = "\u0000oversized-request-line";
+
+  /**
+   * Acquire the single-flight compile slot within {@code waitMs}.
+   * See Note [Bounded resident capture, timeout, and connections].
+   */
+  static boolean awaitCompileSlot(long waitMs) throws InterruptedException {
+    return COMPILE_LOCK.tryLock(waitMs, TimeUnit.MILLISECONDS);
+  }
+
+  /** Release the compile slot held by the calling thread. */
+  static void releaseCompileSlot() {
+    COMPILE_LOCK.unlock();
+  }
+
+  /**
+   * Read one request line retaining at most {@link #MAX_REQUEST_LINE_CHARS}
+   * chars (trailing CR stripped, as {@code readLine} did). Returns
+   * {@code null} at EOF with nothing read, or {@link #OVERSIZED_REQUEST_LINE}
+   * after draining an overlong line through its newline (or EOF).
+   */
+  static String readRequestLine(BufferedReader in) throws IOException {
+    StringBuilder retained = new StringBuilder();
+    boolean oversized = false;
+    int c = -1;
+    while ((c = in.read()) != -1) {
+      if (c == '\n') {
+        break;
+      }
+      if (!oversized) {
+        if (retained.length() < MAX_REQUEST_LINE_CHARS) {
+          retained.append((char) c);
+        } else {
+          oversized = true;
+        }
+      }
+    }
+    if (c == -1 && retained.length() == 0 && !oversized) {
+      return null;
+    }
+    if (oversized) {
+      return OVERSIZED_REQUEST_LINE;
+    }
+    int len = retained.length();
+    if (len > 0 && retained.charAt(len - 1) == '\r') {
+      retained.setLength(len - 1);
+    }
+    return retained.toString();
+  }
 
   private ResidentSourceWorker() {}
 
@@ -213,8 +276,12 @@ public final class ResidentSourceWorker {
     ExecutorService exec = newCompileExecutor();
     try {
       String line;
-      while ((line = in.readLine()) != null) {
+      while ((line = readRequestLine(in)) != null) {
         if (line.isEmpty()) {
+          continue;
+        }
+        if (OVERSIZED_REQUEST_LINE.equals(line)) {
+          emit(protocolOut, oversizedLineResponse());
           continue;
         }
         if (handle(line, protocolOut, exec)) {
@@ -224,6 +291,13 @@ public final class ResidentSourceWorker {
     } finally {
       exec.shutdownNow();
     }
+  }
+
+  /** rc 2 verdict for a drained overlong request line (bounded read). */
+  private static String oversizedLineResponse() {
+    return "{\"id\":null,\"rc\":2,\"stdout\":\"\",\"stderr\":"
+        + quote("request line exceeds " + MAX_REQUEST_LINE_CHARS + " chars")
+        + ",\"elapsed_ms\":0}";
   }
 
   private static void serveSocket(Path socketPath) throws Exception {
@@ -340,8 +414,12 @@ public final class ResidentSourceWorker {
           new BufferedOutputStream(Channels.newOutputStream(channel)),
           true, StandardCharsets.UTF_8);
       String line;
-      while ((line = in.readLine()) != null) {
+      while ((line = readRequestLine(in)) != null) {
         if (line.isEmpty()) {
+          continue;
+        }
+        if (OVERSIZED_REQUEST_LINE.equals(line)) {
+          emit(protocolOut, oversizedLineResponse());
           continue;
         }
         if (handle(line, protocolOut, exec)) {
@@ -430,16 +508,46 @@ public final class ResidentSourceWorker {
       PrintStream protocolOut, ExecutorService exec) {
     // Socket mode serves concurrent connections, but compiles rebind
     // process-global System streams and user.dir: serialize them
-    // single-flight exactly as stdio mode always did.
-    synchronized (COMPILE_LOCK) {
-      runCompileLocked(id, argv, cwd, timeoutMs, protocolOut, exec);
+    // single-flight exactly as stdio mode always did. The slot wait
+    // counts toward this request's bound (See Note [Bounded resident
+    // capture, timeout, and connections]): expiry while queued is a
+    // plain rc 124 with no submission, so the compile ahead is not
+    // halted and no stale task exists to corrupt later responses.
+    long start = System.nanoTime();
+    boolean acquired;
+    try {
+      acquired = awaitCompileSlot(timeoutMs);
+    } catch (InterruptedException e) {
+      Thread.interrupted();
+      emit(protocolOut, "{\"id\":" + jsonOf(id) + ",\"rc\":1,\"stdout\":\"\","
+          + "\"stderr\":" + quote("interrupted while waiting for the compile slot")
+          + ",\"elapsed_ms\":" + elapsedMs(start) + "}");
+      return;
+    }
+    if (!acquired) {
+      emit(protocolOut, "{\"id\":" + jsonOf(id) + ",\"rc\":124,\"stdout\":\"\","
+          + "\"stderr\":" + quote("timed out waiting for compile slot after "
+              + timeoutMs + "ms")
+          + ",\"elapsed_ms\":" + elapsedMs(start) + "}");
+      return;
+    }
+    try {
+      long remainingMs = timeoutMs - elapsedMs(start);
+      if (remainingMs <= 0) {
+        emit(protocolOut, "{\"id\":" + jsonOf(id) + ",\"rc\":124,\"stdout\":\"\","
+            + "\"stderr\":" + quote("request timed out after " + timeoutMs + "ms")
+            + ",\"elapsed_ms\":" + elapsedMs(start) + "}");
+        return;
+      }
+      runCompileLocked(id, argv, cwd, remainingMs, start, protocolOut, exec);
+    } finally {
+      releaseCompileSlot();
     }
   }
 
   private static void runCompileLocked(
-      Object id, List<String> argv, String cwd, long timeoutMs,
+      Object id, List<String> argv, String cwd, long timeoutMs, long start,
       PrintStream protocolOut, ExecutorService exec) {
-    long start = System.nanoTime();
     BoundedCapture outBuf = new BoundedCapture();
     BoundedCapture errBuf = new BoundedCapture();
     PrintStream prevOut = System.out;

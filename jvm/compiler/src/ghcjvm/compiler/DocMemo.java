@@ -10,6 +10,9 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Content-keyed memo for document intake shared by every compile in this JVM.
@@ -34,7 +37,10 @@ import java.util.Map;
  * against {@link #PARSED_BYTE_CAP} and evicts least-recently-used
  * entries until back under it (failures under the TIMEOUT_99/OOM
  * cluster: one long-lived resident JVM retained every distinct large
- * document it ever parsed). A refusal or
+ * document it ever parsed). The optimizer map carries the mirror bound
+ * ({@link #OPTIMIZED_BYTE_CAP}, charged the parsed source size of its hash;
+ * an entry whose source size is no longer accounted is returned uncached
+ * rather than retained uncounted). A refusal or
  * {@link StackOverflowError} propagates exactly as the direct path reports
  * it and is recomputed on the next sighting, so fail-closed behavior never
  * goes stale. Values are deterministic regardless of eviction or request
@@ -55,9 +61,11 @@ import java.util.Map;
  *
  * <p>The resident worker serves one request at a time and the reference
  * loader fans out over a thread pool, so every method is synchronized; the
- * expensive parse/optimize work happens outside the lock with a
- * put-if-absent re-check, and racing threads converge on one winner whose
- * value is content-equal to any loser.
+ * expensive parse/optimize work happens outside the lock, single-flight
+ * per key (See Note [Single-flight intake and optimizer byte bound]):
+ * racing threads wait on the leader's future and converge on one winner
+ * whose value is content-equal to any loser, instead of each paying the
+ * full heavy parse/optimize cost and retaining a private copy.
  */
 final class DocMemo {
   /** Bound per map: the ~207 boot documents plus headroom for user documents. */
@@ -97,14 +105,64 @@ final class DocMemo {
 
   private record OptKey(String hash, String spec, boolean lint, int maxLift) {}
 
+  /**
+   * Retained optimized-document budget in parsed-source bytes (256 MiB),
+   * charged per entry at its hash's parsed source size. Guarded by the
+   * {@code OPTIMIZED} monitor with {@link #OPTIMIZED_SIZES}.
+   * See Note [Single-flight intake and optimizer byte bound].
+   */
+  static final long OPTIMIZED_BYTE_CAP = 256L * 1024 * 1024;
+
+  /** Sum of charged source bytes of the entries currently in OPTIMIZED. */
+  static long OPTIMIZED_BYTES_RETAINED;
+
+  /** Per-key charged source bytes mirroring OPTIMIZED (same monitor). */
+  private static final Map<OptKey, Integer> OPTIMIZED_SIZES =
+      new LinkedHashMap<>(64, 0.75f, true);
+
   private static final Map<OptKey, Doc> OPTIMIZED = new LinkedHashMap<>(64, 0.75f, true) {
     @java.io.Serial private static final long serialVersionUID = 1L;
 
     @Override
     protected boolean removeEldestEntry(Map.Entry<OptKey, Doc> eldest) {
-      return size() > CAP;
+      if (size() <= CAP) {
+        return false;
+      }
+      Integer evicted = OPTIMIZED_SIZES.remove(eldest.getKey());
+      if (evicted != null) {
+        OPTIMIZED_BYTES_RETAINED -= evicted;
+      }
+      return true;
     }
   };
+
+  /** In-flight parse leaders by content hash (one per key at a time). */
+  private static final ConcurrentHashMap<String, CompletableFuture<Doc>> PARSE_INFLIGHT =
+      new ConcurrentHashMap<>();
+
+  /** In-flight optimize leaders by key (one per key at a time). */
+  private static final ConcurrentHashMap<OptKey, CompletableFuture<Doc>> OPT_INFLIGHT =
+      new ConcurrentHashMap<>();
+
+  /*
+   * Note [Single-flight intake and optimizer byte bound]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The reference loader fans module intake out over a thread pool, so
+   * several threads could miss both memos for the same heavy document
+   * at once: each paid a full parse (and a full ten-pass optimize) and
+   * transiently retained a private copy, multiplying CPU and heap by
+   * the pool width on exactly the large inputs behind the TIMEOUT_99
+   * cluster. The leader/waiter futures above collapse each key to one
+   * computation; waiters receive the leader's value, or its refusal
+   * unwrapped to the same type the direct path throws, and failures
+   * are removed uncached exactly as before. The leader re-checks the
+   * memo after taking leadership, closing the race between a finishing
+   * leader's cache insert and a new caller's memo miss. Likewise the
+   * optimizer map's 256-entry bound alone retained unbounded bytes, so
+   * entries now charge their parsed source size against
+   * OPTIMIZED_BYTE_CAP and evict least-recently-used first; eviction
+   * only costs recomputation.
+   */
 
   private DocMemo() {}
 
@@ -175,19 +233,64 @@ final class DocMemo {
         return hit;
       }
     }
-    Doc fresh = Reader.read(bytes);
-    synchronized (PARSED) {
-      // B3 misc: `putIfAbsent` already returns the raced winner, so the
-      // second lookup the old `putIfAbsent` + `get` pair paid is gone.
-      // The returned instance is identical either way (content-equal).
-      Doc raced = PARSED.putIfAbsent(hashHex, fresh);
-      if (raced != null) {
-        return raced;
+    // Single-flight per hash (See Note [Single-flight intake and
+    // optimizer byte bound]): concurrent waiters share one parse.
+    CompletableFuture<Doc> mine = new CompletableFuture<>();
+    CompletableFuture<Doc> existing = PARSE_INFLIGHT.putIfAbsent(hashHex, mine);
+    if (existing != null) {
+      return awaitParse(existing);
+    }
+    try {
+      Doc result;
+      synchronized (PARSED) {
+        // A finishing leader may have inserted between our miss above
+        // and taking leadership; re-check before paying a re-parse.
+        Doc hit = PARSED.get(hashHex);
+        if (hit != null) {
+          mine.complete(hit);
+          return hit;
+        }
       }
-      PARSED_SIZES.put(hashHex, bytes.length);
-      PARSED_BYTES_RETAINED += bytes.length;
-      evictParsedLocked();
-      return fresh;
+      Doc fresh = Reader.read(bytes);
+      synchronized (PARSED) {
+        // `putIfAbsent` already returns the raced winner, so the second
+        // lookup the old `putIfAbsent` + `get` pair paid is gone.
+        Doc raced = PARSED.putIfAbsent(hashHex, fresh);
+        if (raced != null) {
+          result = raced;
+        } else {
+          PARSED_SIZES.put(hashHex, bytes.length);
+          PARSED_BYTES_RETAINED += bytes.length;
+          evictParsedLocked();
+          result = fresh;
+        }
+      }
+      mine.complete(result);
+      return result;
+    } catch (Json.Refused | RuntimeException | Error e) {
+      mine.completeExceptionally(e);
+      throw e;
+    } finally {
+      PARSE_INFLIGHT.remove(hashHex, mine);
+    }
+  }
+
+  /** Leader's parse result for a waiter, refusals unwrapped unchanged. */
+  private static Doc awaitParse(CompletableFuture<Doc> future) throws Json.Refused {
+    try {
+      return future.join();
+    } catch (CompletionException e) {
+      Throwable cause = e.getCause();
+      if (cause instanceof Json.Refused refused) {
+        throw refused;
+      }
+      if (cause instanceof RuntimeException runtime) {
+        throw runtime;
+      }
+      if (cause instanceof Error error) {
+        throw error;
+      }
+      throw e;
     }
   }
 
@@ -237,11 +340,83 @@ final class DocMemo {
         return hit;
       }
     }
-    Doc fresh = JstgOpt.run(parsed, spec, ctx);
-    synchronized (OPTIMIZED) {
-      // B3 misc: same single-lookup winner take as `parse` above.
-      Doc raced = OPTIMIZED.putIfAbsent(key, fresh);
-      return raced != null ? raced : fresh;
+    int accounted = parsedSourceSize(hashHex);
+    // Single-flight per key (See Note [Single-flight intake and
+    // optimizer byte bound]): concurrent waiters share one optimize.
+    CompletableFuture<Doc> mine = new CompletableFuture<>();
+    CompletableFuture<Doc> existing = OPT_INFLIGHT.putIfAbsent(key, mine);
+    if (existing != null) {
+      return awaitOpt(existing);
+    }
+    try {
+      synchronized (OPTIMIZED) {
+        Doc hit = OPTIMIZED.get(key);
+        if (hit != null) {
+          mine.complete(hit);
+          return hit;
+        }
+      }
+      Doc fresh = JstgOpt.run(parsed, spec, ctx);
+      Doc result = fresh;
+      if (accounted > 0) {
+        synchronized (OPTIMIZED) {
+          Doc raced = OPTIMIZED.putIfAbsent(key, fresh);
+          if (raced != null) {
+            result = raced;
+          } else {
+            OPTIMIZED_SIZES.put(key, accounted);
+            OPTIMIZED_BYTES_RETAINED += accounted;
+            evictOptimizedLocked();
+          }
+        }
+      }
+      mine.complete(result);
+      return result;
+    } catch (RuntimeException | Error e) {
+      mine.completeExceptionally(e);
+      throw e;
+    } finally {
+      OPT_INFLIGHT.remove(key, mine);
+    }
+  }
+
+  /** Charged parsed-source size for a hash, or 0 when unaccounted. */
+  private static int parsedSourceSize(String hashHex) {
+    synchronized (PARSED) {
+      Integer size = PARSED_SIZES.get(hashHex);
+      return size == null ? 0 : size;
+    }
+  }
+
+  /**
+   * Evict least-recently-used optimized entries until charged bytes fit
+   * {@link #OPTIMIZED_BYTE_CAP}. Caller holds the {@code OPTIMIZED}
+   * monitor. See Note [Single-flight intake and optimizer byte bound].
+   */
+  private static void evictOptimizedLocked() {
+    while (OPTIMIZED_BYTES_RETAINED > OPTIMIZED_BYTE_CAP && !OPTIMIZED.isEmpty()) {
+      OptKey eldest = OPTIMIZED.keySet().iterator().next();
+      OPTIMIZED.remove(eldest);
+      Integer evicted = OPTIMIZED_SIZES.remove(eldest);
+      if (evicted != null) {
+        OPTIMIZED_BYTES_RETAINED -= evicted;
+      }
+    }
+  }
+
+  /** Leader's optimize result for a waiter, failures unwrapped unchanged. */
+  private static Doc awaitOpt(CompletableFuture<Doc> future) {
+    try {
+      return future.join();
+    } catch (CompletionException e) {
+      Throwable cause = e.getCause();
+      if (cause instanceof RuntimeException runtime) {
+        throw runtime;
+      }
+      if (cause instanceof Error error) {
+        throw error;
+      }
+      throw e;
     }
   }
 }
