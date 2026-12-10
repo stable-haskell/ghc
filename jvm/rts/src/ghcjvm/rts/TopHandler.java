@@ -31,6 +31,44 @@ public final class TopHandler {
   }
 
   /**
+   * The process exit code when {@code payload} is an uncaught
+   * {@code ExitSuccess} / {@code ExitFailure n} (native
+   * {@code real_handler} exits silently with {@code n}), else null.
+   * Settles thunks/indirections and looks through {@code SomeException}
+   * layers on {@code sched} (null settles indirections only), exactly
+   * as the C-callback exit path in {@code MallocOps} already did; the
+   * main path previously missed this and reported exit 1 instead.
+   */
+  public static Integer exitCode(Object payload, Scheduler sched) {
+    Object cur = payload;
+    for (int round = 0; round < 3; round++) {
+      Object next = MallocOps.unwrapSomeException(MallocOps.settleExitPayload(cur, sched));
+      if (next == cur) {
+        break;
+      }
+      cur = next;
+    }
+    if (!(cur instanceof Con con) || con.info == null || con.info.name == null) {
+      return null;
+    }
+    String name = con.info.name;
+    if ("GHC.Internal.IO.Exception.ExitSuccess".equals(name)
+        || name.endsWith(":GHC.Internal.IO.Exception.ExitSuccess")) {
+      return 0;
+    }
+    if ("GHC.Internal.IO.Exception.ExitFailure".equals(name)
+        || name.endsWith(":GHC.Internal.IO.Exception.ExitFailure")) {
+      return MallocOps.exitFailureCode(con);
+    }
+    return null;
+  }
+
+  /** {@link #exitCode(Object, Scheduler)} without a scheduler to settle thunks on. */
+  public static Integer exitCode(Object payload) {
+    return exitCode(payload, null);
+  }
+
+  /**
    * One stderr record, including the trailing newline {@code errorBelch} adds.
    */
   public static String report(String prog, Object payload) {

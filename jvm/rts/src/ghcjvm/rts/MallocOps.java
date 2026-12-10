@@ -8640,31 +8640,11 @@ public final class MallocOps {
     // existential: settle each layer to WHNF and look through the wrapper
     // exactly as the top handler's pattern match would before deciding
     // whether the value is an ExitCode.
-    Object payload = sub.raised.payload();
-    for (int round = 0; round < 3; round++) {
-      Object next = unwrapSomeException(settleExitPayload(payload, subSched));
-      if (next == payload) {
-        break;
-      }
-      payload = next;
-    }
-    if (!(payload instanceof Con con) || con.info == null || con.info.name == null) {
+    Integer codeObj = TopHandler.exitCode(sub.raised.payload(), subSched);
+    if (codeObj == null) {
       return;
     }
-    String name = con.info.name;
-    boolean success =
-        "GHC.Internal.IO.Exception.ExitSuccess".equals(name)
-            || name.endsWith(":GHC.Internal.IO.Exception.ExitSuccess");
-    boolean failure =
-        "GHC.Internal.IO.Exception.ExitFailure".equals(name)
-            || name.endsWith(":GHC.Internal.IO.Exception.ExitFailure");
-    if (!success && !failure) {
-      return;
-    }
-    int code = 0;
-    if (failure) {
-      code = exitFailureCode(con);
-    }
+    int code = codeObj;
     // Pinned shutdown order: run the compiled flushStdHandles IO first so
     // buffered Haskell stdout/stderr reach the descriptors, then flush
     // Java and C stdio exactly as the main-path shutdown does.
@@ -8727,7 +8707,7 @@ public final class MallocOps {
    * payload, which then simply does not match and the abort propagates
    * as before.
    */
-  private static Object settleExitPayload(Object payload, Scheduler subSched) {
+  static Object settleExitPayload(Object payload, Scheduler subSched) {
     Object cur = payload;
     for (int depth = 0; depth < 8; depth++) {
       if (!(cur instanceof Thunk t)) {
@@ -8772,7 +8752,7 @@ public final class MallocOps {
    * passes through unchanged and simply does not match {@code ExitCode}
    * below.
    */
-  private static Object unwrapSomeException(Object payload) {
+  static Object unwrapSomeException(Object payload) {
     if (!(payload instanceof Con con) || con.info == null || con.info.name == null) {
       return payload;
     }
@@ -8875,7 +8855,7 @@ public final class MallocOps {
    * field holding a boxed {@code I#}). Unrecognized shapes fail closed
    * to 1: an exit code was demanded, but no code could be read.
    */
-  private static int exitFailureCode(Con con) {
+  static int exitFailureCode(Con con) {
     Object field =
         switch (con) {
           case Con.R1 r1 -> r1.r0;

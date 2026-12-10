@@ -1161,6 +1161,7 @@ public final class Main {
     FiberState state;
     String fault;
     boolean uncaught;
+    Integer exitCode;
     Object payload;
     final java.util.List<String> cleanupDiags = new java.util.ArrayList<>();
   }
@@ -1781,6 +1782,7 @@ public final class Main {
     o.fault = f.faultMessage();
     o.uncaught = TopHandler.isUncaughtHaskell(f);
     o.payload = f.raised == null ? null : f.raised.payload();
+    o.exitCode = o.uncaught ? TopHandler.exitCode(o.payload, s) : null;
   }
 
   /**
@@ -1821,6 +1823,10 @@ public final class Main {
       // closed rather than silently pretending an exit status.
       throw new AssertionError(
           "SIGNAL exit reached in-process mapping (SIG " + o.exitRequest.value() + ")");
+    } else if (o.exitCode != null
+        || (o.uncaught && (o.exitCode = TopHandler.exitCode(o.payload, f == null ? null : f.scheduler)) != null)) {
+      // Uncaught ExitCode: native real_handler exits silently with n.
+      exit = o.exitCode;
     } else if (o.lastReturned == Abi.DONE
         && o.state == FiberState.DONE
         && o.fault == null
@@ -1859,7 +1865,7 @@ public final class Main {
     // when OFF); failures land in cleanupDiags and never mask the
     // primary exit.
     ProfReportEmitter.maybeWriteLiveProfAtExit(jarBase(jar), o.cleanupDiags);
-    if (exit == Abi.EXIT_OK && (o.snapshotFailed || !o.cleanupDiags.isEmpty())) {
+    if (exit == Abi.EXIT_OK && o.exitCode == null && (o.snapshotFailed || !o.cleanupDiags.isEmpty())) {
       MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: startup clean but cleanup failed");
       exit = Abi.EXIT_FAULT;
@@ -1982,6 +1988,10 @@ public final class Main {
       return hsExit(Abi.EXIT_OK);
     }
     if (TopHandler.isUncaughtHaskell(f)) {
+      Integer code = TopHandler.exitCode(f.raised.payload(), f.scheduler);
+      if (code != null) {
+        return hsExit(code);
+      }
       MallocOps.flushCStdioIfNeeded();
       System.err.print(TopHandler.report(prog, f.raised.payload()));
       return hsExit(Abi.EXIT_UNCAUGHT);
