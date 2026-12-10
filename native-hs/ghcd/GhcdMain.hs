@@ -21,8 +21,12 @@
 -- >                         .bmstg/.mstg/.jstg or '-' stdin; single target writes the
 -- >                         artifact to stdout (or -o), 'all' writes DIR/entry<suffix>
 -- > ghc  --dump-bmstg - INPUT...  canonical .bmstg of the link/pruned module to stdout
+-- > ghc  --emit-bmstg - INPUT...  alias of @--dump-bmstg -@ (stdout .bmstg)
 -- > ghc  --dump-mstg - INPUT...  canonical text .mstg of the same module to stdout
--- > ghc  --from-mstg - --to-target=T  stdin .bmstg stage (UnifiedMstgPhasePipe) to one artifact
+-- > ghc  --emit-mstg - INPUT...  alias of @--dump-mstg -@ (stdout text .mstg)
+-- > ghc  -ddump-mstg INPUT...    same dump-to-stdout text .mstg door
+-- > ghc  --from-mstg - --to-target=T  stdin .bmstg/.mstg stage (UnifiedMstgPhasePipe) to one artifact
+-- > ghc  --from-bmstg - --to-target=T  strict stdin .bmstg stage (BMSTG magic required)
 -- > ghc  --make [--target=T] [-c] [-iDIR]... [-o OUT | --out-dir DIR | -odir DIR]
 -- >                         [-hidir DIR] [--entry E] INPUT.hs...  (-hidir writes
 -- >                         one GHCD-HI 1 interface file per compiled module)
@@ -68,7 +72,7 @@ import System.FilePath ((</>), dropExtension, normalise, splitSearchPath, takeBa
 import qualified System.Info as SI
 import System.Exit (exitFailure, exitSuccess)
 import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
-                  hGetLine, hPutStrLn, hSetBuffering,
+                  hGetLine, hPutStrLn, hSetBinaryMode, hSetBuffering,
                   isEOF, stdin, stdout, stderr, hPutStr)
 
 import GHC.Version (cProjectVersion)
@@ -80,7 +84,10 @@ import GHC.Driver.Daemon
   , daemonUsage
   , ghcdHealth
   , ghcdVersion
+  , irPipeStrictBmstg
+  , isStagePipeFlag
   , mcpProtocolVersion
+  , normaliseIrPipeArgs
   )
 import GreenCst (chunkModule, renderGreenCst)
 import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
@@ -209,6 +216,7 @@ import UnifiedMstgPhasePipe
   , decodeBmstgStreamChecked
   , decodeInputBytes
   , lowerHsSources
+  , maxBmstgInputBytes
   , parseStagePipeArgs
   , readBmstgStdinChecked
   , resolveInputLang
@@ -365,14 +373,14 @@ main = do
 unifiedUsageLines :: [String]
 unifiedUsageLines =
   [ daemonUsage
-  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] INPUT... | --make [--target=T] [-c] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
+  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] INPUT... | --make [--target=T] [-c] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
   ]
 
 infoLines :: [String]
 infoLines =
   [ ghcdVersion
   , "backends: " ++ intercalate " " backendNames
-  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --from-mstg --to-target --make -c -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
+  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --emit-bmstg --dump-mstg --emit-mstg -ddump-mstg --from-mstg --from-bmstg --to-target --make -c -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
   , "os: " ++ SI.os
   , "arch: " ++ SI.arch
   , "build: cabal in-process (macOS/Linux)"
@@ -627,14 +635,8 @@ refuseBackend msg = do
 -- via 'parseStagePipeArgs'.
 isStagePipeArgs :: [String] -> Bool
 isStagePipeArgs args = case dropPkgTokens args of
-    (a : _rest) -> isStageFlag a
+    (a : _rest) -> isStagePipeFlag a
     [] -> False
-  where
-    isStageFlag x =
-      x `elem` ["--from-mstg", "--dump-bmstg", "-ddump-bmstg", "--dump-mstg",
-                "-ddump-mstg", "--dump-bmstg-stdout", "--dump-mstg-stdout", "--to-target"]
-        || "--from-mstg=" `isPrefixOf` x || "--dump-bmstg=" `isPrefixOf` x
-        || "--dump-mstg=" `isPrefixOf` x || "--to-target=" `isPrefixOf` x
 
 -- | The @--target@ token must be the first non-package argv token
 -- for compile dispatch (see 'isStagePipeArgs' and
@@ -1619,8 +1621,62 @@ compileOnlyPath cfg stem t = case ccOut cfg of
       Just dir -> dir </> (stem ++ targetSuffix t)
       Nothing -> stem ++ targetSuffix t
 
+-- Note [W275 --from-bmstg strict stdin]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @--from-bmstg@ (stdin @-@ or @--from-bmstg=FILE@) refuses any
+-- stream without @BMSTG@ magic, unlike auto-detecting
+-- @--from-mstg@: text @.mstg@, empty, garbage, truncated,
+-- trailing-byte and bad-version streams all fail in
+-- 'decodeStrictBmstgBytes' before any backend runs, so the pipe
+-- stage exits nonzero with empty stdout deterministically.
+-- Stdin is read chunked under the shared 'maxBmstgInputBytes'
+-- bound (never unbounded, never quadratic-append).
+-- See Note [W275 resumable IR pipe spellings] in 'GHC.Driver.Daemon'.
+
+-- | Strict @.bmstg@ decode: magic required, then the checked
+-- canonical decode. See Note [W275 --from-bmstg strict stdin].
+decodeStrictBmstgBytes :: B.ByteString -> Either String MstgModule
+decodeStrictBmstgBytes bytes
+  | B.take 5 bytes == B.pack [0x42, 0x4d, 0x53, 0x54, 0x47] =
+      decodeBmstgStreamChecked bytes
+  | otherwise =
+      Left "bmstg pipe: --from-bmstg requires a BMSTG stream (bad magic)"
+
+-- | Read all of stdin in binary mode under the stream bound.
+readStdinBytesBounded :: IO (Either String B.ByteString)
+readStdinBytesBounded = do
+  hSetBinaryMode stdin True
+  go 0 []
+  where
+    go total chunks = do
+      chunk <- B.hGet stdin 65536
+      if B.null chunk
+        then pure (Right (B.concat (reverse chunks)))
+        else
+          let total' = total + B.length chunk
+          in if total' > maxBmstgInputBytes
+               then pure (Left ("bmstg pipe: stream exceeds bound "
+                                  ++ show maxBmstgInputBytes ++ " bytes"))
+               else go total' (chunk : chunks)
+
+-- | Strict stdin door for @--from-bmstg -@.
+readStrictBmstgStdin :: IO (Either String MstgModule)
+readStrictBmstgStdin = do
+  bytesE <- readStdinBytesBounded
+  pure (bytesE >>= decodeStrictBmstgBytes)
+
+-- | Strict single-file door for @--from-bmstg=FILE@.
+loadStrictBmstgFile :: FilePath -> IO (Either String [MstgModule])
+loadStrictBmstgFile p = do
+  r <- try (B.readFile p) :: IO (Either SomeException B.ByteString)
+  pure $ case r of
+    Left e -> Left ("cannot read " ++ p ++ ": " ++ show e)
+    Right bs -> (: []) <$> decodeStrictBmstgBytes bs
+
 stagePipeMain :: [String] -> IO ()
-stagePipeMain args = do
+stagePipeMain rawArgs = do
+  let args = normaliseIrPipeArgs rawArgs
+      strictBmstg = irPipeStrictBmstg rawArgs
   (pkgCfg, noPkgs) <- eitherOrRefuse (extractPkgFlags args)
   _ <- validatePkgCfg pkgCfg >>= eitherOrRefuse
   (entry, optLvl, rest) <- eitherOrRefuse (extractEntryOpt noPkgs)
@@ -1631,15 +1687,22 @@ stagePipeMain args = do
   let prof = targetProfile (case pipeTarget of
         Just t -> t
         Nothing -> TargetJvmJar)
-  modules <- if spoFromMstgStdout spo
+  modules <- if strictBmstg && spoFromMstgStdout spo && null paths
+    then readStrictBmstgStdin >>= eitherOrRefuse >>= pure . (: [])
+    else if strictBmstg && not (spoFromMstgStdout spo)
+    then case paths of
+           [p] -> loadStrictBmstgFile p >>= eitherOrRefuse
+           [] -> loadInputs paths prof >>= eitherOrRefuse
+           _many -> refuseBackend "stage: --from-bmstg takes exactly one input" >> exitFailure
+    else if spoFromMstgStdout spo
     then if null paths
          then readBmstgStdinChecked >>= eitherOrRefuse >>= pure . (: [])
-         else refuseBackend "stage: --from-mstg - refuses file inputs" >> exitFailure
+         else refuseBackend "stage: --from-mstg/--from-bmstg - refuses file inputs" >> exitFailure
     else loadInputs paths prof >>= eitherOrRefuse
   let opts = PipelineOpts entry [TargetJvmJar] (optLvl >= 1) True
   case (pipeTarget, spoDumpStdout spo) of
     (Just _t, True) ->
-      refuseBackend "stage: --dump-bmstg with --to-target is ambiguous" >> exitFailure
+      refuseBackend "stage: --dump-bmstg/--emit-bmstg with --to-target is ambiguous" >> exitFailure
     (Just t, False) -> do
       arts <- eitherOrRefuse (compileModulesToTargets opts {poTargets = [t]} modules)
       case arts of
@@ -1653,7 +1716,7 @@ stagePipeMain args = do
           Left e -> refuseBackend e >> exitFailure
           Right mm -> writeBytesStdout (freezeText mm)
     (Nothing, False) ->
-      refuseBackend "stage: want --dump-bmstg - or --from-mstg - --to-target=T" >> exitFailure
+      refuseBackend "stage: want --emit-bmstg -/--dump-bmstg - or --from-mstg -/--from-bmstg - --to-target=T" >> exitFailure
 
 -- | Line-command daemon loop for @--daemon@: @version@, @health@,
 -- @ping@, @info@ answered per line; @compile FILE...@ runs one warm-cache

@@ -25,6 +25,9 @@ module GHC.Driver.Daemon
   , checkDaemonEpoch
   , daemonSocketName
   , sha256Hex
+  , isStagePipeFlag
+  , irPipeStrictBmstg
+  , normaliseIrPipeArgs
   ) where
 
 import Data.Bits (complement, rotateR, shiftR, xor, (.&.), (.|.))
@@ -349,3 +352,68 @@ step hs _chunk = hs
 
 at :: [Word32] -> Int -> Word32
 at xs n = case drop n xs of (x : _) -> x; [] -> 0
+
+-- Note [W275 resumable IR pipe spellings]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @exe:ghc@ stage pipes compose as @ghc | ghc | ghc@ over serialised
+-- IR: @--emit-mstg@ \/ @--emit-bmstg@ are the emit-to-stdout spellings
+-- of @--dump-mstg -@ \/ @--dump-bmstg -@, and @--from-bmstg@ is the
+-- strict-binary spelling of @--from-mstg@ (stdin @-@\/@=@ forms):
+-- 'normaliseIrPipeArgs' rewrites the new spellings onto the shared
+-- 'UnifiedMstgPhasePipe.parseStagePipeArgs' door so there is exactly
+-- one parser, while 'irPipeStrictBmstg' records that a
+-- @--from-bmstg@ token was present so the caller refuses any stdin
+-- (or @=@ file) stream without @BMSTG@ magic instead of the
+-- auto-detecting text thaw. @-ddump-mstg@ \/ @-ddump-bmstg@ keep
+-- their existing dump-to-stdout meaning in that parser. Rewriting
+-- stops at @--@: operands after it are file names, never flags.
+-- See Note [Unified multi-target / pipe dispatch] in 'GhcdMain'.
+
+-- | Whether a token is a stage-pipe flag (bare or @=@ form).
+--
+-- See Note [W275 resumable IR pipe spellings].
+isStagePipeFlag :: String -> Bool
+isStagePipeFlag x =
+  x `elem` [ "--from-mstg", "--from-bmstg"
+           , "--dump-bmstg", "--dump-mstg"
+           , "--emit-mstg", "--emit-bmstg"
+           , "-ddump-bmstg", "-ddump-mstg"
+           , "--dump-bmstg-stdout", "--dump-mstg-stdout"
+           , "--to-target" ]
+    || any (`isPrefixOf` x)
+         [ "--from-mstg=", "--from-bmstg="
+         , "--dump-bmstg=", "--dump-mstg="
+         , "--emit-mstg=", "--emit-bmstg="
+         , "--to-target=" ]
+
+-- | Whether argv carries a @--from-bmstg@ token (before @--@).
+--
+-- See Note [W275 resumable IR pipe spellings].
+irPipeStrictBmstg :: [String] -> Bool
+irPipeStrictBmstg [] = False
+irPipeStrictBmstg ("--" : _rest) = False
+irPipeStrictBmstg (a : rest)
+  | a == "--from-bmstg" || "--from-bmstg=" `isPrefixOf` a =
+      True
+  | otherwise = irPipeStrictBmstg rest
+
+-- | Rewrite @--emit-*@ \/ @--from-bmstg@ onto the shared stage
+-- parser spellings; total, rewriting stops at @--@.
+--
+-- See Note [W275 resumable IR pipe spellings].
+normaliseIrPipeArgs :: [String] -> [String]
+normaliseIrPipeArgs [] = []
+normaliseIrPipeArgs ("--" : rest) = "--" : rest
+normaliseIrPipeArgs (a : rest) = aliasOf a : normaliseIrPipeArgs rest
+  where
+    aliasOf x
+      | x == "--emit-bmstg" = "--dump-bmstg"
+      | x == "--emit-mstg" = "--dump-mstg"
+      | x == "--from-bmstg" = "--from-mstg"
+      | "--emit-bmstg=" `isPrefixOf` x =
+          "--dump-bmstg=" ++ drop (length "--emit-bmstg=") x
+      | "--emit-mstg=" `isPrefixOf` x =
+          "--dump-mstg=" ++ drop (length "--emit-mstg=") x
+      | "--from-bmstg=" `isPrefixOf` x =
+          "--from-mstg=" ++ drop (length "--from-bmstg=") x
+      | otherwise = x
