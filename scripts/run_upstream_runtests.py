@@ -2193,7 +2193,7 @@ def wanted_rootdirs_need_staging(ghc_src, wanted):
     return False
 
 
-def stage_writable_top(ghc_src, top, wanted=None):
+def stage_writable_top(ghc_src, top, wanted=None, force=False):
     """Stage a writable temp copy of a read-only testsuite top (or None).
 
     When the effective ``<ghc-src>/testsuite`` top is not writable
@@ -2217,6 +2217,14 @@ def stage_writable_top(ghc_src, top, wanted=None):
     only the library suites are read-only]), in which case the whole
     input set stages anyway.  The staged dir persists — it may hold
     redirected outputs — and :func:`main` prints its path.
+
+    ``force=True`` stages even a writable top: jar lanes pass it so
+    the staged-driver ``have_th`` gate (see Note [Jar-lane have_th
+    gate (staged driver rewrite)]) always lands -- on a writable
+    top nothing staged the driver, ``config.have_th=True`` stayed
+    inert on the pristine ``req_th``, and genuinely passing TH
+    rows resurfaced as unexpected passes. A missing tree still
+    returns ``None`` (fails closed in the driver itself).
     """
     src = Path(top) if top else Path(ghc_src) / "testsuite"
     if not src.is_dir():
@@ -2224,7 +2232,7 @@ def stage_writable_top(ghc_src, top, wanted=None):
     # See Note [Staging when only the library suites are read-only]:
     # a writable top alone must not skip staging while a wanted
     # library suite stays read-only in the store.
-    if (os.access(str(src), os.W_OK)
+    if (not force and os.access(str(src), os.W_OK)
             and not wanted_rootdirs_need_staging(ghc_src, wanted)):
         return None
     dest_root = Path(tempfile.mkdtemp(prefix="jvm-ghc-runtests-top-"))
@@ -5111,7 +5119,11 @@ def main(argv=None) -> int:
     # See Note [Staging when only the library suites are read-only]:
     # a writable top alone must not skip staging while a wanted
     # library suite stays read-only in the store.
-    staged = stage_writable_top(args.ghc_src, args.top, wanted)
+    # Jar lanes force staging even on a writable top so the
+    # have_th gate below always lands on a staged driver copy
+    # (see stage_writable_top's ``force`` contract).
+    staged = stage_writable_top(args.ghc_src, args.top, wanted,
+                                force=is_jar_target(args.target))
     if staged is not None:
         args.top = staged
         # Writable mirrors for the libraries suites (default rootdirs

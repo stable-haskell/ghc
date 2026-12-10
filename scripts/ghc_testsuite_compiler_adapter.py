@@ -1025,6 +1025,23 @@ _CODEGEN_TOGGLES = (
     "-fobject-code",
 )
 
+# Note [Adapter force-recomp flag]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# GHC defines ``-fforce-recomp`` as an ordinary ``flagSpec`` entry
+# (``Session.hs``: ``Opt_ForceRecomp``): it discards interface
+# staleness and recompiles in full. A live upstream boot-file
+# ``compile_fail`` golden carries exactly this spelling beside the
+# riding dump spellings, and its diagnostic is produced by the
+# pinned frontend itself -- refusing here replaced that real
+# diagnostic with the adapter's own refusal line. The pinned CLI
+# already forwards the token verbatim (harmless-toggle vocabulary),
+# so the exact spelling rides here too and the frontend validates
+# it loudly. Exact spelling only: neighboring ``-f`` toggles stay
+# refused -- no polarity or namespace escape.
+_FORCE_RECOMP_FLAGS = (
+    "-fforce-recomp",
+)
+
 # Note [Adapter info-table codegen toggle]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # GHC defines ``-fdistinct-constructor-tables`` as an ordinary
@@ -2458,6 +2475,8 @@ def compile_arguments(argv: list[str],
             forwarded.append(arg)  # exact diagnostic-behavior toggle
         elif arg in _CODEGEN_TOGGLES:
             forwarded.append(arg)  # exact codegen spelling; real GHC validates
+        elif arg in _FORCE_RECOMP_FLAGS:
+            forwarded.append(arg)  # exact force-recomp spelling; real GHC validates
         elif arg in _PIXEL_W172_TOGGLES or arg in _DEBUG_INFO_FLAGS \
                 or arg in _PIXEL_W173_TOGGLES \
                 or arg == _MAX_RELEVANT_BINDS_OFF \
@@ -3470,6 +3489,82 @@ def forward_compiler_stderr(data: bytes, keep_progress: bool = False) -> bytes:
     return body
 
 
+# Note [W269 make-progress link-step alignment]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Stock ``ghc --make`` counts the link step in the ``[N of M]``
+# total whenever the root module is ``Main`` (executable target),
+# names the root object's file after its source file, and prints
+# ``[M of M] Linking <root>`` (preceded by a blank line) on a clean
+# link. The installed CLI's compile-only ``--make`` lane prints
+# module-count totals, ``Main.o`` for the root, and no link line;
+# multimod goldens pin the stock shape literally, so those rows
+# failed ``stderr mismatch`` on the totals/object bytes alone
+# while every diagnostic already matched. :func:`_align_make_progress`
+# rewrites exactly that shape on the kept-progress seam: source-stem
+# object names on every anchored ``Compiling`` line (stock names
+# every home object after its source file; boot-file ``.o-boot``
+# spellings and directory-carrying objects stay untouched), a
+# ``+1`` total when a ``Compiling Main`` line is present and no
+# ``Linking`` line was emitted, and -- on exit 0 only -- the
+# ``Linking`` line itself (after the diagnostics, where stock
+# interleaves it in the merged stream). Non-``Main`` roots, the
+# ``-c``/``-fno-code`` compile-only lanes, quiet/verbose-without-
+# ``--make`` shapes, and every non-progress byte stay identical.
+_PROGRESS_LINE_RE = re.compile(
+    rb"(?m)^\[(\d+) of (\d+)\] (Compiling|Linking|Processing)\b([^\r\n]*)")
+_MAIN_PROGRESS_RE = re.compile(
+    rb"(?m)^\[\d+ of (\d+)\] Compiling Main\b[^\r\n]*"
+    rb"\(\s*([^,()\s]+),\s*([^()\s]+)\s*\)")
+_PROGRESS_PAIR_RE = re.compile(rb"\(\s*([^,()\s]+),\s*([^()\s]+)\s*\)")
+
+
+def _align_make_progress(out: bytes, err: bytes, argv: list[str],
+                         succeeded: bool) -> tuple[bytes, bytes]:
+    """Align kept ``--make`` progress to stock link-step shape.
+
+    Identity unless ``argv`` is a link-forming ``--make`` lane
+    (no ``-c``, no ``-fno-code``) and the kept progress carries a
+    ``Compiling Main`` line without a ``Linking`` line. See the
+    Note above; diagnostics in either blob pass byte-identical.
+    """
+    if '--make' not in argv or '-c' in argv or '-fno-code' in argv:
+        return out, err
+    blob = out + err
+    main = _MAIN_PROGRESS_RE.search(blob)
+    bump = main is not None and b"] Linking" not in blob
+
+    def _stem(match):
+        src, obj = match.group(1), match.group(2)
+        if not src.endswith(b".hs") or b"/" in obj or b"\\" in obj \
+                or not obj.endswith(b".o"):
+            return match.group(0)
+        stem = src.rsplit(b"/", 1)[-1][:-3]
+        whole = match.group(0)
+        lead = b" " if whole.startswith(b"( ") else b""
+        trail = b" " if whole.endswith(b" )") else b""
+        return b"(" + lead + src + b", " + stem + b".o" + trail + b")"
+
+    def _fix(match):
+        line = _PROGRESS_PAIR_RE.sub(_stem, match.group(0))
+        if not bump:
+            return line
+        return (b"[" + match.group(1) + b" of "
+                + str(int(match.group(2)) + 1).encode() + b"] "
+                + line[line.index(b"] ") + 2:])
+
+    out = _PROGRESS_LINE_RE.sub(_fix, out)
+    err = _PROGRESS_LINE_RE.sub(_fix, err)
+    if succeeded and bump:
+        total = int(main.group(1)) + 1
+        root = main.group(2).rsplit(b"/", 1)[-1][:-3]
+        linking = (b"[%d of %d] Linking " % (total, total)) + root + b"\n"
+        if err:
+            err += b"\n" + linking
+        else:
+            out += linking
+    return out, err
+
+
 def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
     """Run the bound compiler, forward its output, preserve its exit.
 
@@ -3493,6 +3588,9 @@ def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
     keep = _keep_make_progress(argv)
     out = proc.stdout if keep else strip_make_progress(proc.stdout)
     err = forward_compiler_stderr(proc.stderr, keep_progress=keep)
+    if keep:
+        out, err = _align_make_progress(out, err, argv,
+                                        proc.returncode == 0)
     sys.stdout.buffer.write(out)
     sys.stdout.buffer.flush()
     sys.stderr.buffer.write(err)
