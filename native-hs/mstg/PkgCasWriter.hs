@@ -33,6 +33,11 @@ module PkgCasWriter
   , loadCasBundle
   , CasIfaceDagSpec (..)
   , planCasDagIface
+  , CasGcPlan (..)
+  , CasGcReport (..)
+  , planCasGc
+  , gcCasStore
+  , gcCasStoreTarget
   ) where
 
 import Control.Exception (IOException, try)
@@ -41,6 +46,7 @@ import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL)
 import Data.Graph (SCC (..), stronglyConnComp)
+import Data.Char (isHexDigit, toLower)
 import Data.List (intercalate, sort, sortBy)
 import qualified Data.Set as Set
 
@@ -54,7 +60,9 @@ import Foreign.C.Types (CInt (..))
 import PkgCasFormat
 import PkgCasHash (h2Of, posHash, sha256, symDigest, toHexLower, xxh3_64)
 import PkgCasReader (MmapMode (ForcePRead), checkBmstgMagic, checkCasMetaDag, closePack, openPkgCas, packIface, verifyPackFull)
-import System.Directory (createDirectoryIfMissing, doesFileExist, doesDirectoryExist, renameFile)
+import System.Directory (createDirectoryIfMissing, doesFileExist, doesDirectoryExist, listDirectory, removeFile, renameFile)
+import System.IO.Error (isDoesNotExistError)
+import System.Posix.Files (FileStatus, getFileStatus, modificationTime)
 import System.FilePath ((</>), takeDirectory)
 import System.Posix.IO (closeFd, defaultFileFlags, openFd, OpenMode (ReadOnly))
 import System.Posix.Process (getProcessID)
@@ -1926,5 +1934,153 @@ loadCasBundle dir fp unitId source depKeys =
               | toHexLower (sha256 bytes) /= want ->
                   pure (Left ("cas-refuse: bundle artifact digest mismatch: " ++ t))
               | otherwise -> readBundleArts key metaText ((t, bytes) : acc) rest
+
+-- ------------------------------------------------------------ epoch GC (INV-COMP-008)
+
+-- | Keep\/prune key-hex lists chosen by 'planCasGc' (both sorted).
+data CasGcPlan = CasGcPlan
+  { cgpKeep :: [String]
+  , cgpPrune :: [String]
+  } deriving (Eq, Show)
+
+-- | Outcome of one 'gcCasStore' sweep: current-epoch keys kept,
+-- keys whose four entry files were removed, keys refused (kept
+-- untouched), and the bounded number of candidate entries scanned.
+data CasGcReport = CasGcReport
+  { cgrKept :: [String]
+  , cgrPruned :: [String]
+  , cgrRefused :: [String]
+  , cgrScanned :: !Int
+  } deriving (Eq, Show)
+
+-- Note [Bounded Epoch-Scoped CAS GC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008 makes stale-epoch entries unreachable by key
+-- construction, but nothing ever reclaims their disk space. GC is
+-- therefore scoped to one epoch: an entry whose '@.meta@'
+-- fingerprint triple differs from the caller's current fingerprint
+-- is stale and pruned, however new its files are; current-epoch
+-- entries beyond @maxKeep@ are pruned oldest-first (mtime, then
+-- key hex, so the choice is deterministic). The sweep is bounded
+-- in both directions: @maxScan@ caps the candidate entries
+-- examined (an over-bound store refuses before anything is
+-- deleted) and negative bounds refuse outright. Entries with a
+-- missing, unreadable, non-UTF-8, or fingerprint-less '@.meta@'
+-- are @refused@: kept untouched and reported, never deleted on a
+-- guess -- GC must not destroy state it cannot classify.
+planCasGc :: Ord t => Int -> Int -> [(String, t, Bool)] -> Either String CasGcPlan
+planCasGc maxKeep maxScan entries = do
+  if maxKeep < 0
+    then Left "cas-gc: maxKeep must be >= 0"
+    else Right ()
+  if maxScan < 1
+    then Left "cas-gc: maxScan must be >= 1"
+    else Right ()
+  if length entries > maxScan
+    then Left ("cas-gc: scan of " ++ show (length entries) ++ " exceeds bound " ++ show maxScan ++ " (refusing, nothing pruned)")
+    else Right ()
+  let sortedKeys = sort (map (\(k, _, _) -> k) entries)
+  mapM_
+    ( \(a, b) ->
+        if a == b
+          then Left ("cas-gc: duplicate key " ++ a)
+          else Right ()
+    )
+    (zip sortedKeys (drop 1 sortedKeys))
+  let stale = [k | (k, _, cur) <- entries, not cur]
+      currentSorted = sortBy (comparing (\(k, t, _) -> (t, k))) [(k, t, c) | (k, t, c) <- entries, c]
+      dropCount =
+        if length currentSorted > maxKeep
+          then length currentSorted - maxKeep
+          else 0
+      prunedCurrent = [k | (k, _, _) <- take dropCount currentSorted]
+      keptCurrent = [k | (k, _, _) <- drop dropCount currentSorted]
+  Right (CasGcPlan (sort keptCurrent) (sort (stale ++ prunedCurrent)))
+
+-- | True iff the '@.meta@' text carries exactly the caller's
+-- fingerprint triple on its @compiler@\/@rts@\/@codegen@ lines.
+casMetaEpochMatches :: CasFingerprint -> String -> Bool
+casMetaEpochMatches fp metaText =
+  metaField "compiler" metaText == Just (toHexLower (cfCompiler fp))
+    && metaField "rts" metaText == Just (toHexLower (cfRts fp))
+    && metaField "codegen" metaText == Just (toHexLower (cfCodegen fp))
+
+-- | A store-key file name body: exactly 64 lowercase hex chars.
+casKeyName :: String -> Bool
+casKeyName name =
+  length name == 64 && all (\c -> isHexDigit c && c == toLower c) name
+
+-- | One bounded epoch-scoped GC sweep of a CAS directory (see
+-- Note [Bounded Epoch-Scoped CAS GC]): prune stale-epoch entries
+-- and current-epoch entries beyond @maxKeep@ (newest kept),
+-- refuse corrupt\/unclassifiable entries without touching them,
+-- and refuse the whole sweep -- deleting nothing -- when the
+-- candidate count exceeds @maxScan@.
+gcCasStore :: FilePath -> CasFingerprint -> Int -> Int -> IO (Either String CasGcReport)
+gcCasStore dir fp maxKeep maxScan
+  | maxKeep < 0 = pure (Left "cas-gc: maxKeep must be >= 0")
+  | maxScan < 1 = pure (Left "cas-gc: maxScan must be >= 1")
+  | otherwise = do
+      haveDir <- doesDirectoryExist dir
+      if not haveDir
+        then pure (Left ("cas-gc: no such CAS directory " ++ dir))
+        else do
+          names <- listDirectory dir
+          let keyOfName n
+                | length n == 72 && drop 64 n == ".pkg-cas" && casKeyName (take 64 n) = Just (take 64 n)
+                | otherwise = Nothing
+              candidates = sort [k | Just k <- map keyOfName names]
+          if length candidates > maxScan
+            then pure (Left ("cas-gc: scan of " ++ show (length candidates) ++ " exceeds bound " ++ show maxScan ++ " (refusing, nothing pruned)"))
+            else do
+              classified <- mapM classify candidates
+              let entries = [(k, t, c) | (k, Just (t, c)) <- classified]
+                  refused = [k | (k, Nothing) <- classified]
+              case planCasGc maxKeep maxScan entries of
+                Left err -> pure (Left err)
+                Right plan -> do
+                  deleted <- mapM (removeEntry dir) (cgpPrune plan)
+                  case [m | Left m <- deleted] of
+                    [] -> pure (Right (CasGcReport (cgpKeep plan) (cgpPrune plan) refused (length candidates)))
+                    (m : _) -> pure (Left m)
+  where
+    classify key = do
+      metaRes <- readEntryFile "meta" (dir </> key ++ ".meta")
+      case metaRes of
+        Left _ -> pure (key, Nothing)
+        Right raw -> case utf8Decode raw of
+          Left _ -> pure (key, Nothing)
+          Right text
+            | metaField "compiler" text == Nothing
+                || metaField "rts" text == Nothing
+                || metaField "codegen" text == Nothing ->
+                pure (key, Nothing)
+            | otherwise -> do
+                statRes <- try (getFileStatus (dir </> key ++ ".pkg-cas")) :: IO (Either IOException FileStatus)
+                pure (case statRes of
+                  Left _ -> (key, Nothing)
+                  Right st -> (key, Just (modificationTime st, casMetaEpochMatches fp text)))
+    removeEntry d key = do
+      results <- mapM removeOne [".pkg-cas", ".bmstg", ".hi", ".meta"]
+      case [m | Left m <- results] of
+        [] -> pure (Right ())
+        (m : _) -> pure (Left m)
+      where
+        removeOne suf = do
+          r <- try (removeFile (d </> key ++ suf)) :: IO (Either IOException ())
+          pure (case r of
+            Right () -> Right ()
+            Left e
+              | isDoesNotExistError e -> Right ()
+              | otherwise -> Left ("cas-gc: cannot remove " ++ key ++ suf ++ ": " ++ show e))
+
+-- | Target-bound GC sweep: the fingerprint is bound to @target@
+-- via 'targetCasFingerprint' (mirroring 'loadCasModuleTarget'),
+-- so one target's sweep never prunes another target's current
+-- epoch under the same base fingerprint. An empty target refuses.
+gcCasStoreTarget :: FilePath -> CasFingerprint -> String -> Int -> Int -> IO (Either String CasGcReport)
+gcCasStoreTarget dir fp target maxKeep maxScan
+  | null target = pure (Left "cas-gc: empty target")
+  | otherwise = gcCasStore dir (targetCasFingerprint fp target) maxKeep maxScan
 
 

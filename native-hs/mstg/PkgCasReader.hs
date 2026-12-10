@@ -25,6 +25,8 @@ module PkgCasReader
   , openPkgCas
   , closePack
   , packSlice
+  , readSectionVerified
+  , packSliceVerified
   , lookupSymbol
   , readSccRecord
   , readTypeBlob
@@ -300,6 +302,51 @@ packSliceChecked pack off len = case checkRange "slice" (packTotal pack) off len
       return (Right (B.take (fromIntegral len) (B.drop (fromIntegral off) bytes)))
     MMapSource ptr _ ->
       fmap Right (copyFromMap ptr off len)
+
+-- | Read one whole TOC section after verifying its stored SHA-256
+-- ("checksum verification on reads", INV-QUAL-003): the plain
+-- 'packSlice' path serves backing bytes unchecked, so a bit-flipped
+-- or substituted section body would be consumed as if valid. Here
+-- the digest is recomputed over the exact section bytes and any
+-- mismatch (or an unknown tag) fails closed as 'PkgCasError'
+-- before a single byte is handed to the caller.
+readSectionVerified :: Pack -> Word32 -> IO (Either PkgCasError B.ByteString)
+readSectionVerified pack tag = guardPkgCas (case Map.lookup tag (packSections pack) of
+  Nothing ->
+    return (Left (pkgCasCorrupt "section-checksum" 0 4 ("unknown section tag " ++ show tag)))
+  Just e -> do
+    bodyE <- packSlice pack (teOff e) (teLen e)
+    case bodyE of
+      Left err -> return (Left err)
+      Right body
+        | sha256 body /= teSha e ->
+            return (Left (pkgCasCorrupt "section-checksum" (teOff e) (teLen e) "section digest mismatch on read"))
+        | otherwise -> return (Right body))
+
+-- | Serve a slice only from inside a single TOC section whose
+-- SHA-256 verified on this read (see 'readSectionVerified'). A
+-- slice crossing a section boundary, or lying outside every
+-- section, is refused: there is no single stored digest that
+-- covers it. A zero-length slice serves no bytes and needs none.
+packSliceVerified :: Pack -> Word64 -> Word64 -> IO (Either PkgCasError B.ByteString)
+packSliceVerified pack off len = guardPkgCas (do
+  if len == 0
+    then return (Right B.empty)
+    else case filter contains (packToc pack) of
+      [] ->
+        return (Left (pkgCasCorrupt "section-checksum" off len "slice not within a single section"))
+      (e : _) -> do
+        bodyE <- readSectionVerified pack (teTag e)
+        case bodyE of
+          Left err -> return (Left err)
+          Right body ->
+            let rel = fromIntegral (off - teOff e)
+             in return (Right (B.take (fromIntegral len) (B.drop rel body)))
+  )
+  where
+    contains e =
+      toInteger off >= toInteger (teOff e)
+        && toInteger off + toInteger len <= toInteger (teOff e) + toInteger (teLen e)
 
 -- | Release the mapping (no-op for heap packs). Safe to call twice only
 -- if the caller does not use the pack afterwards.
