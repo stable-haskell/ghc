@@ -487,12 +487,17 @@ public final class MVar implements Blocker {
         c = new Contended();
         contended = c;
       }
+      // Payload before FULL (O2T-4): the volatile {@code full} store
+      // happens-after the plain {@code val} store, so any observer that
+      // reads {@code full == true} (lock-free {@link #isFull} hints) also
+      // happens-after the value it announces; writing the flag first
+      // (the previous FULL arm) published FULL over a stale/null payload.
       if (s == EMPTY) {
-        c.full = false;
         c.val = null;
+        c.full = false;
       } else {
-        c.full = true;
         c.val = s;
+        c.full = true;
       }
       if (STATE.compareAndSet(this, s, c)) {
         c.emptyHandOffs = 0;

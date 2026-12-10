@@ -1408,8 +1408,28 @@ public final class Fiber implements Stack {
    * Masking state: {@link Abi#UNMASKED}, {@link Abi#MASKED_UNINTERRUPTIBLE}, or
    * {@link Abi#MASKED_INTERRUPTIBLE} (GHC Exception.cmm encoding). Restored by
    * mask and catch frames.
+   *
+   * <p>Note [Mask Publication / JMM Ordering]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The owning carrier writes this word on its own thread (mask/catch
+   * frames), but a <em>foreign</em> {@code throwTo} sender thread reads it
+   * cross-thread through {@link AsyncHarness#maskAllows} (and the
+   * {@link Scheduler} direct/masked fast paths built on it, under
+   * {@link RtsLock#LOCK}) to decide synchronous delivery versus deferral.
+   * As a plain {@code int} that read raced with the owner's writes
+   * (JLS 17.4.5 data race): a sender could observe a stale
+   * {@link Abi#UNMASKED} after the target entered a masked section and
+   * deliver an async exception inside it — corrupting the masked
+   * {@code MVar} critical sections {@code Chan}/{@code QSem} rely on — or
+   * a stale masked value after unmask and defer spuriously. {@code
+   * volatile} gives the textbook pairing: the owner's volatile store
+   * happens-before any later volatile read that observes it, so the
+   * sender's verdict is never older than the latest completed mask
+   * transition. Owner-local reads are unaffected (a thread always
+   * observes its own latest write), and no scheduling state moves
+   * (INV-RTS-001/002, INV-STACK-001..005).
    */
-  public int mask;
+  public volatile int mask;
 
   /**
    * This Haskell thread's device errno (ADR 0015 version 3). GHC saves and

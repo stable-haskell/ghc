@@ -70,11 +70,13 @@ public final class TVar {
    */
   private static final VarHandle VERSION;
   private static final VarHandle VALUE;
+  private static final VarHandle SEQ;
 
   static {
     try {
       VERSION = MethodHandles.lookup().findVarHandle(TVar.class, "version", long.class);
       VALUE = MethodHandles.lookup().findVarHandle(TVar.class, "value", Object.class);
+      SEQ = MethodHandles.lookup().findVarHandle(TVar.class, "seq", long.class);
     } catch (ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
     }
@@ -100,6 +102,17 @@ public final class TVar {
 
   private long version = 1L;
   private Object value;
+  /**
+   * Seqlock bracket for optimistic snapshots (See Note [Snapshot Version
+   * Stability / ABA]): even when quiescent, odd while a commit's
+   * VALUE/VERSION releases are in flight. Writers bump it with {@code
+   * SEQ.setRelease} around the unchanged payload-before-version releases;
+   * writers are serialized by {@link #commitLock} (locked lanes) or by
+   * single-carrier confinement (single-cap lanes), so the plain mirror
+   * increments here are race-free among writers. Readers use {@code
+   * SEQ.getAcquire} only.
+   */
+  private long seq;
   private final ArrayDeque<Watch> watchers = new ArrayDeque<>();
   /**
    * W29F lock-free watcher census. Incremented in {@link #link} and zeroed by
@@ -161,8 +174,38 @@ public final class TVar {
     return VALUE.getAcquire(this);
   }
 
+  /*
+   * Note [Snapshot Version Stability / ABA]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Publication is VALUE.setRelease then VERSION.setRelease (version
+   * monotonic, +1 per commit), so a reader must prove no commit completed
+   * inside its read window before pairing a value with a version.
+   * Value-identity equality alone is ABA-unsafe: a writer may republish
+   * the <em>same</em> closure object (A->B->A, versions n->n+1->n+2)
+   * between the two value reads, and the single version read in between
+   * then pairs the intermediate version with the republished value — a
+   * (version, value) pair that was never published. Downstream STM
+   * validation compares that version against the cell's and aborts
+   * spuriously, so under contention (TChan head/tail cells) transactions
+   * retry fruitlessly and can starve to the step cap. Version equality
+   * alone still admits one torn shape: while commit n+1 is in flight
+   * (VALUE released, VERSION not yet), the machine state already is
+   * (version n, value n+1), indistinguishable to any reader-only protocol
+   * from a legitimately published pair. Writers therefore bracket the
+   * unchanged VALUE-then-VERSION releases with the {@link #seq} seqlock
+   * counter (odd in flight, even when quiescent; {@code SEQ.setRelease}
+   * both bumps), and every optimistic snapshot below reads
+   * SEQ/VALUE/VERSION/VALUE/VERSION/SEQ (all acquire), accepting only
+   * when the bracket is even and unchanged and both value and version
+   * reads agree: an unchanged even bracket proves no commit was in
+   * flight or completed inside the window. INV-RTS-004 ordering gains
+   * only the bracket releases/acquires — payload-before-version order
+   * and the bounded-attempt commitLock fallback are unchanged.
+   */
+
   /**
-   * Snapshot: value then version (acquire), recheck value — no torn new-ver/old-val.
+   * Snapshot: value/version/value/version (acquire) with version-stability
+   * recheck (See Note [Snapshot Version Stability / ABA]) — no torn pairs.
    * Production path has no mutable hooks (R2-9); tests use {@link #snapshotSeam}.
    */
   public Snapshot snapshot() {
@@ -181,7 +224,7 @@ public final class TVar {
 
   /**
    * Snapshot stable across the value read (R-5). Attempts a bounded prefix
-   * of VALUE/VERSION/VALUE acquire triples, then falls back to a single
+   * of VALUE/VERSION/VALUE/VERSION acquire quadruples (See Note [Snapshot Version Stability / ABA]), then falls back to a single
    * coherent read under {@link #commitLock} (D007 liveness: a persistently
    * contended TVar cannot spin the optimistic resampling forever).
    * Optional seam callbacks are one-shot, keep exactly their historical
@@ -193,6 +236,7 @@ public final class TVar {
     Runnable after = afterFirstValue;
     Runnable inRetry = inRetryBeforeVersion;
     for (int attempt = 0; ; attempt++) {
+      long sq = (long) SEQ.getAcquire(this);
       Object val = VALUE.getAcquire(this);
       if (after != null) {
         Runnable h = after;
@@ -206,7 +250,10 @@ public final class TVar {
       }
       long ver = (long) VERSION.getAcquire(this);
       Object val2 = VALUE.getAcquire(this);
-      if (val == val2) {
+      long ver2 = (long) VERSION.getAcquire(this);
+      long sq2 = (long) SEQ.getAcquire(this);
+      // See Note [Snapshot Version Stability / ABA].
+      if ((sq & 1L) == 0L && sq == sq2 && val == val2 && ver == ver2) {
         return new Snapshot(ver, val);
       }
       if (attempt + 1 >= SNAPSHOT_OPTIMISTIC_TRIPLES) {
@@ -246,7 +293,7 @@ public final class TVar {
   /**
    * W29F zero-allocation snapshot append into {@code txn}'s next inline slot
    * (caller guarantees inline capacity). Executes the exact same
-   * VALUE/VERSION/VALUE acquire triple loop as {@link #snapshotSeam} with null
+   * VALUE/VERSION/VALUE/VERSION acquire quadruple loop as {@link #snapshotSeam} with null
    * hooks — same {@link #SNAPSHOT_OPTIMISTIC_TRIPLES} bound, same {@link
    * #commitLock} fallback, same JMM ordering — but stores the (version, value)
    * pair into the transaction's primitive inline slots via {@link
@@ -254,10 +301,14 @@ public final class TVar {
    */
   void appendSnapshotInto(StmTxn txn) {
     for (int attempt = 0; ; attempt++) {
+      long sq = (long) SEQ.getAcquire(this);
       Object val = VALUE.getAcquire(this);
       long ver = (long) VERSION.getAcquire(this);
       Object val2 = VALUE.getAcquire(this);
-      if (val == val2) {
+      long ver2 = (long) VERSION.getAcquire(this);
+      long sq2 = (long) SEQ.getAcquire(this);
+      // See Note [Snapshot Version Stability / ABA].
+      if ((sq & 1L) == 0L && sq == sq2 && val == val2 && ver == ver2) {
         txn.appendSlotFast(this, ver, val);
         return;
       }
@@ -288,7 +339,7 @@ public final class TVar {
    * gate in the same thread and call through a single virtual dispatch, so
    * the verified window holds). On the single registered carrier thread,
    * zero concurrent writers can interleave between reading {@code value}
-   * and {@code version}, eliminating the 3-read acquire-triple loop; a
+   * and {@code version}, eliminating the acquire-quadruple loop; a
    * racing invalidation cannot complete mid-branch (no safepoint inside),
    * so the plain stores land exactly as under the former re-probe. Any
    * unverified caller must use {@link #appendSnapshotInto} (the exact
@@ -320,7 +371,7 @@ public final class TVar {
    *
    * <p>Semantics are identical to {@link #appendSnapshotInto} / {@link
    * #appendSnapshotIntoSingleCap}: the same optimistic
-   * VALUE/VERSION/VALUE acquire triple with the same {@code
+   * VALUE/VERSION/VALUE/VERSION acquire quadruple with the same {@code
    * SNAPSHOT_OPTIMISTIC_TRIPLES} bound and the same {@code commitLock}
    * fallback (outlined, cold), the same primitive (version, value)
    * payload with the object slot left null, the same caller-verified
@@ -339,7 +390,7 @@ public final class TVar {
    * See Note [Two-Slot Direct Log Access].
    *
    * <p>Zero-allocation snapshot append into the caller-known slot {@code
-   * 0} or {@code 1}: the exact {@link #appendSnapshotInto} triple loop
+   * 0} or {@code 1}: the exact {@link #appendSnapshotInto} quadruple loop
    * with the same bound and the same {@code commitLock} fallback (now
    * the cold outline {@link #appendSnapshotIntoSmallLocked}), storing
    * through {@link StmTxn#appendSlotSmall} instead of the 8-way {@code
@@ -347,10 +398,14 @@ public final class TVar {
    */
   void appendSnapshotIntoSmall(StmTxn txn, int slot) {
     for (int attempt = 0; ; attempt++) {
+      long sq = (long) SEQ.getAcquire(this);
       Object val = VALUE.getAcquire(this);
       long ver = (long) VERSION.getAcquire(this);
       Object val2 = VALUE.getAcquire(this);
-      if (val == val2) {
+      long ver2 = (long) VERSION.getAcquire(this);
+      long sq2 = (long) SEQ.getAcquire(this);
+      // See Note [Snapshot Version Stability / ABA].
+      if ((sq & 1L) == 0L && sq == sq2 && val == val2 && ver == ver2) {
         txn.appendSlotSmall(slot, this, ver, val);
         return;
       }
@@ -450,8 +505,16 @@ public final class TVar {
     if (version != expectedVersion) {
       return COMMIT_ABORTED;
     }
+    // Seqlock bracket (See Note [Snapshot Version Stability / ABA]): odd
+    // while the VALUE/VERSION releases below are in flight, even after.
+    long sq = seq + 1L;
+    SEQ.setRelease(this, sq);
+    seq = sq;
     VALUE.setRelease(this, newValue);
     VERSION.setRelease(this, expectedVersion + 1);
+    sq++;
+    SEQ.setRelease(this, sq);
+    seq = sq;
     if (watcherCount == 0) {
       return deferred;
     }
@@ -520,8 +583,16 @@ public final class TVar {
     if (version != expectedVersion) {
       return COMMIT_ABORTED;
     }
+    // Seqlock bracket (See Note [Snapshot Version Stability / ABA]): odd
+    // while the VALUE/VERSION releases below are in flight, even after.
+    long sq = seq + 1L;
+    SEQ.setRelease(this, sq);
+    seq = sq;
     VALUE.setRelease(this, newValue);
     VERSION.setRelease(this, expectedVersion + 1);
+    sq++;
+    SEQ.setRelease(this, sq);
+    seq = sq;
     if (watcherCount == 0) {
       return deferred;
     }
@@ -651,8 +722,16 @@ public final class TVar {
    * (inlines everywhere); payload-before-version order per ADR 0013 L1.
    */
   private void publishReleases(long expectedVersion, Object newValue) {
+    // Seqlock bracket (See Note [Snapshot Version Stability / ABA]): odd
+    // while the VALUE/VERSION releases below are in flight, even after.
+    long sq = seq + 1L;
+    SEQ.setRelease(this, sq);
+    seq = sq;
     VALUE.setRelease(this, newValue);
     VERSION.setRelease(this, expectedVersion + 1);
+    sq++;
+    SEQ.setRelease(this, sq);
+    seq = sq;
   }
 
   /**
@@ -719,8 +798,10 @@ public final class TVar {
    * while holding this TVar's {@code commitLock}, and the fallback holds it
    * across all three reads. The closing acquire was dead besides (its value
    * never reached the snapshot or the slot), so the fallbacks run a pair.
-   * The optimistic prefix is untouched: without the lock a concurrent commit
-   * CAN interleave, so the triple and its bound stay. JMM pairing is
+   * The optimistic prefix is not a fallback: without the lock a concurrent
+   * commit CAN interleave, so it now runs the VALUE/VERSION/VALUE/VERSION
+   * quadruple (See Note [Snapshot Version Stability / ABA]) and its bound
+   * stays. JMM pairing is
    * unchanged (acquire reads only, same publication), and the outcome set is
    * unchanged (INV-RTS-004). Generality is shape-only (any fallback snapshot
    * on any workload) — no workload, account, or benchmark identity anywhere
