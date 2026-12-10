@@ -1079,7 +1079,7 @@ def resolve_test_hc(hc, target, python):
 # ``build_hc`` for jar lanes (see :func:`native_companion_ghc`) while
 # native lanes keep the historical single-compiler behavior
 # byte-identical.
-def test_hc_shim_for_make(test_hc):
+def test_hc_shim_for_make(test_hc, native_hc=""):
     """Single-token executable ``TEST_HC`` for make recipes (or passthrough).
 
     Single-token values (every native lane) return unchanged, so
@@ -1093,6 +1093,21 @@ def test_hc_shim_for_make(test_hc):
     on NUL bytes, unparseable quoting, or a non-executable first
     token (a shim that could not exec would trade the loud parse
     error for a later opaque failure).
+
+    With ``native_hc`` (the lane's native companion ``ghc`` beside
+    ``ghc-pkg``/``--hc``, see :func:`native_companion_ghc`) the shim
+    additionally dispatches the native-shaped invocations the adapter
+    deliberately refuses -- a ``.c``/``.o``/``.a``/``.so``-only argv
+    (``pre_cmd`` C helpers: ``process007_fd``, ``exitminus1``,
+    ``process011_c``, ``p1/hello.c``, ``libfoo_T2615``) and
+    compile-only ``-c`` Haskell argv (the ``size_hello_obj.o``
+    stats shape: only a native ``-c`` emits the ``.o`` the stats
+    phase measures) -- to that companion, while every other argv
+    (including a mixed ``.hs``+``.c`` FFI compile, which the adapter
+    still refuses by design: no C companion can link a JAR) rides
+    the adapter verbatim.  See Note [Recipe compiler dispatch for
+    native-shaped pre_cmds].  A non-executable ``native_hc`` refuses
+    fail-closed; ``""`` keeps the historical plain shim byte-identical.
     """
     text = str(test_hc or "")
     if "\0" in text:
@@ -1113,11 +1128,43 @@ def test_hc_shim_for_make(test_hc):
             "cannot shim multi-token TEST_HC %r for make recipes: %r "
             "is not executable nor on PATH (pass a working compiler "
             "command)" % (text, prog))
-    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    native = str(native_hc or "")
+    if native and not _executable(native):
+        raise SystemExit(
+            "cannot shim TEST_HC with native companion %r for make "
+            "recipes: not executable (pass a working native ghc or none)"
+            % (native,))
+    digest = hashlib.sha256(
+        (text + "\0" + native).encode("utf-8")).hexdigest()[:16]
     cached = (Path(tempfile.gettempdir())
               / ("jvm-ghc-runtests-test-hc-" + digest))
-    body = ("#!/bin/sh\nexec %s \"$@\"\n"
-            % " ".join(shlex.quote(part) for part in parts))
+    adapter_cmd = " ".join(shlex.quote(part) for part in parts)
+    if native:
+        # See Note [Recipe compiler dispatch for native-shaped
+        # pre_cmds]: pure C/object argv and compile-only Haskell argv
+        # go to the native companion; everything else (incl. mixed
+        # .hs+.c FFI compiles the adapter refuses by design) rides
+        # the adapter verbatim.
+        body = ("#!/bin/sh\n"
+                "_jvm_native=0\n_jvm_cflag=0\n_jvm_hs=0\n"
+                "for _jvm_a in \"$@\"; do\n"
+                "  case \"$_jvm_a\" in\n"
+                "    *.hs) _jvm_hs=1 ;;\n"
+                "    *.c|*.cc|*.cpp|*.o|*.a|-shared) _jvm_native=1 ;;\n"
+                "    -c) _jvm_cflag=1 ;;\n"
+                "  esac\n"
+                "done\n"
+                "if [ \"$_jvm_native\" = 1 ] && [ \"$_jvm_hs\" = 0 ]; then\n"
+                "  exec %s \"$@\"\n"
+                "fi\n"
+                "if [ \"$_jvm_cflag\" = 1 ] && [ \"$_jvm_hs\" = 1 ] "
+                "&& [ \"$_jvm_native\" = 0 ]; then\n"
+                "  exec %s \"$@\"\n"
+                "fi\n"
+                "exec %s \"$@\"\n"
+                % (shlex.quote(native), shlex.quote(native), adapter_cmd))
+    else:
+        body = "#!/bin/sh\nexec %s \"$@\"\n" % adapter_cmd
     if not cached.is_file() or cached.read_text() != body:
         cached.write_text(body)
         try:
@@ -2466,6 +2513,82 @@ def apply_have_th_gate_to_staged_driver(staged_top):
                         encoding="utf-8")
     except OSError as exc:
         _warn("have-th gate: cannot rewrite %s: %s" % (path, exc))
+        return 0
+    return 1
+
+
+# Note [Recipe compiler dispatch for native-shaped pre_cmds]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The remaining ``[pre_cmd failed: 2]`` cluster (``T2615``,
+# ``multipleHomeUnits_o-files``, ``process007`` via ``$MAKE`` recipes;
+# ``T4198``, ``process011`` via ``{compiler}`` -- seven rows) plus
+# ``size_hello_obj``'s stats ``FileNotFoundError`` shares one shape:
+# the invocation is *native-shaped* (a pure ``.c``/``.o`` helper
+# compile+link, or compile-only ``-c`` whose ``.o`` the stats phase
+# measures), so the jar adapter refuses it by design (no C toolchain
+# lane; compile-only emits ``.class``, never the ``.o`` collect_size
+# opens) and make/the shell surface the adapter's exit 2 / the
+# missing artifact as a framework failure.  ``$MAKE`` recipes already
+# execute through the single-token recipe shim
+# (:func:`test_hc_shim_for_make`); ``{compiler}`` pre_cmds and driver
+# compiles format ``config.compiler`` (the multi-token adapter
+# command) inside the driver's one ``runCmd`` choke point
+# (``cmd.format(**config.__dict__)``).  This gate therefore rewrites
+# that single anchor in the *staged* driver copy only (same
+# discipline as the have_th gate above: pristine tree untouched,
+# already-patched/absent anchor left byte-identical with a warning)
+# to substitute the recipe dispatch shim from
+# ``$JVM_GHC_TEST_COMPILER_SHIM`` when set.  The shim routes only
+# the native shapes above to the lane's native companion ``ghc``
+# (beside ``ghc-pkg``/``--hc``); a mixed ``.hs``+``.c`` FFI compile
+# still reaches the adapter and keeps its deliberate refusal, and
+# link-profile Haskell compiles are byte-identical through the
+# adapter.  The driver argv channel (``--config compiler=``), the
+# ``--dry-run`` bundle, and every upstream expectation stay
+# byte-identical; no threshold moves (the ``size_hello_obj.o`` the
+# stats phase opens is the real native object, measured as-is).
+RECIPE_COMPILER_SHIM_ENV = "JVM_GHC_TEST_COMPILER_SHIM"
+_RECIPE_COMPILER_PRISTINE_ANCHOR = "cmd = cmd.format(**config.__dict__)"
+_RECIPE_COMPILER_GATED_ANCHOR = (
+    "cmd = cmd.format(**{**config.__dict__, **("
+    "{'compiler': os.environ['JVM_GHC_TEST_COMPILER_SHIM']}"
+    " if os.environ.get('JVM_GHC_TEST_COMPILER_SHIM') else {})})")
+
+
+def apply_recipe_compiler_gate_to_staged_driver(staged_top):
+    """Route staged ``{compiler}`` formatting through the recipe shim.
+
+    Returns 1 when the staged ``driver/testlib.py`` was rewritten, 0
+    when left byte-identical (already gated, missing, or the
+    pristine anchor is absent/duplicated -- warned, never guessed).
+    See Note [Recipe compiler dispatch for native-shaped pre_cmds].
+    """
+    path = Path(staged_top) / "driver" / "testlib.py"
+    if not path.is_file():
+        _warn("recipe-compiler gate: no staged driver at %s; "
+              "{compiler} keeps the multi-token adapter command" % path)
+        return 0
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        _warn("recipe-compiler gate: cannot read %s: %s" % (path, exc))
+        return 0
+    if _RECIPE_COMPILER_GATED_ANCHOR in text:
+        return 0
+    if text.count(_RECIPE_COMPILER_PRISTINE_ANCHOR) != 1:
+        _warn("recipe-compiler gate: pristine runCmd anchor not found "
+              "exactly once in %s; leaving the staged driver unchanged"
+              % path)
+        return 0
+    if path.is_symlink():
+        path.unlink()
+    try:
+        path.chmod(path.stat().st_mode | stat.S_IWUSR)
+        path.write_text(text.replace(_RECIPE_COMPILER_PRISTINE_ANCHOR,
+                                     _RECIPE_COMPILER_GATED_ANCHOR, 1),
+                        encoding="utf-8")
+    except OSError as exc:
+        _warn("recipe-compiler gate: cannot rewrite %s: %s" % (path, exc))
         return 0
     return 1
 
@@ -5195,15 +5318,32 @@ def main(argv=None) -> int:
     # the driver's compiler seam (Slot-9-owned adapter; this runner
     # only references its path).  Native runs keep --hc verbatim.
     test_hc = resolve_test_hc(args.hc, args.target, python)
+    ghc_pkg = resolve_ghc_pkg(args.hc, args.ghc_pkg, args.target,
+                             facts["libdir"])
     # See Note [Jar-lane make recipes need a single-token TEST_HC]:
     # make recipes get the shim (single-token, executable) while the
     # driver channel below keeps the multi-token form byte-identical.
     # Native lanes shim to themselves (no output, no behavior change).
-    recipe_test_hc = test_hc_shim_for_make(test_hc)
+    # See Note [Recipe compiler dispatch for native-shaped pre_cmds]:
+    # on jar lanes the shim also routes native-shaped invocations
+    # (pure C/object helpers, compile-only -c) to the native
+    # companion beside ghc-pkg/--hc, and the staged driver's
+    # {compiler} formatting routes through the same shim (env key
+    # exported below); without a companion the plain shim stands.
+    try:
+        _multi_token_hc = len(shlex.split(test_hc)) > 1
+    except ValueError:
+        _multi_token_hc = True  # shim builder below refuses fail-closed
+    recipe_native_hc = (native_companion_ghc(args.hc, ghc_pkg)
+                        if _multi_token_hc else "")
+    recipe_test_hc = test_hc_shim_for_make(test_hc, recipe_native_hc)
     if recipe_test_hc != test_hc:
         print("recipe-test-hc: %s -> %s" % (test_hc, recipe_test_hc))
-    ghc_pkg = resolve_ghc_pkg(args.hc, args.ghc_pkg, args.target,
-                             facts["libdir"])
+    recipe_dispatch = bool(recipe_native_hc) and recipe_test_hc != test_hc
+    if recipe_dispatch and staged is not None:
+        if apply_recipe_compiler_gate_to_staged_driver(args.top):
+            print("recipe-compiler-gate: staged {compiler} routes "
+                  "through %s" % recipe_test_hc)
     if should_pin_ghc_pkg_db(args.ghc_pkg, args.hc, ghc_pkg,
                               facts["libdir"]):
         # Oracle-split layout (see ghc_pkg_wrapper): pin the default
@@ -5322,6 +5462,11 @@ def main(argv=None) -> int:
     # recipes execute through the shim; the driver channel (bundle,
     # ``--config compiler=``) already carries the multi-token form.
     env["TEST_HC"] = recipe_test_hc
+    if recipe_dispatch:
+        # See Note [Recipe compiler dispatch for native-shaped
+        # pre_cmds]: the staged driver's {compiler} formatting
+        # substitutes this shim; unset/inert on every other lane.
+        env[RECIPE_COMPILER_SHIM_ENV] = recipe_test_hc
     if unlit_flag:
         # Makefile-test channel for the -pgmL override above: the
         # driver inherits this env, and test.mk appends it to every
