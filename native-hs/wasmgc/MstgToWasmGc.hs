@@ -1005,6 +1005,87 @@ isNumIntDictIdent ident =
     && miModule ident == Just "GHC.Internal.Num"
     && miName ident == "$fNumInt"
 
+-- | Exact GHC identities for the boxed @Double@\\/@Float@ 'Num' and
+-- 'Show' dictionaries (See Note [Boxed Float Num operators in
+-- WasmGC]): GHC 9.14 homes both instances in @GHC.Internal.Float@.
+-- Module and name are matched exactly; the unit is left open
+-- because these spellings ride the @base@\\/@ghc-internal@ split.
+isNumDoubleDictIdent :: MstgIdent -> Bool
+isNumDoubleDictIdent ident =
+  miModule ident == Just "GHC.Internal.Float"
+    && miName ident == "$fNumDouble"
+
+isNumFloatDictIdent :: MstgIdent -> Bool
+isNumFloatDictIdent ident =
+  miModule ident == Just "GHC.Internal.Float"
+    && miName ident == "$fNumFloat"
+
+isShowDoubleDictIdent :: MstgIdent -> Bool
+isShowDoubleDictIdent ident =
+  miModule ident == Just "GHC.Internal.Float"
+    && miName ident == "$fShowDouble"
+
+isShowFloatDictIdent :: MstgIdent -> Bool
+isShowFloatDictIdent ident =
+  miModule ident == Just "GHC.Internal.Float"
+    && miName ident == "$fShowFloat"
+
+-- | Exact GHC identities for dynamic heap-string manipulation and
+-- the sequential 'IORef' lane (See Notes [Heap strings in WasmGC]
+-- and [IORef in WasmGC]): @show@ and @(++)@\\/@map@ live in
+-- @GHC.Internal.Show@\\/@GHC.Internal.Base@, the 'IORef' operations
+-- and the 'IO' bind dictionary in @GHC.Internal.IORef@\\/@Base@.
+isShowIdent :: MstgIdent -> Bool
+isShowIdent ident =
+  miUnit ident == Just "ghc-internal"
+    && miModule ident == Just "GHC.Internal.Show"
+    && miName ident == "show"
+
+isAppendIdent :: MstgIdent -> Bool
+isAppendIdent ident =
+  miModule ident == Just "GHC.Internal.Base"
+    && miName ident == "++"
+
+isMapIdent :: MstgIdent -> Bool
+isMapIdent ident =
+  miModule ident == Just "GHC.Internal.Base"
+    && miName ident == "map"
+
+isToUpperIdent :: MstgIdent -> Bool
+isToUpperIdent ident =
+  miModule ident == Just "GHC.Internal.Unicode"
+    && miName ident == "toUpper"
+
+isNewIORefIdent :: MstgIdent -> Bool
+isNewIORefIdent ident =
+  miModule ident == Just "GHC.Internal.IORef"
+    && miName ident == "newIORef"
+
+isReadIORefIdent :: MstgIdent -> Bool
+isReadIORefIdent ident =
+  miModule ident == Just "GHC.Internal.IORef"
+    && miName ident == "readIORef"
+
+isWriteIORefIdent :: MstgIdent -> Bool
+isWriteIORefIdent ident =
+  miModule ident == Just "GHC.Internal.IORef"
+    && miName ident == "writeIORef"
+
+isBindIOIdent :: MstgIdent -> Bool
+isBindIOIdent ident =
+  miModule ident == Just "GHC.Internal.Base"
+    && miName ident == ">>="
+
+isThenIOIdent :: MstgIdent -> Bool
+isThenIOIdent ident =
+  miModule ident == Just "GHC.Internal.Base"
+    && miName ident == ">>"
+
+isMonadIODictIdent :: MstgIdent -> Bool
+isMonadIODictIdent ident =
+  miModule ident == Just "GHC.Internal.Base"
+    && miName ident == "$fMonadIO"
+
 -- | @unpackCString#@: @Addr# -> [Char]@ over a NUL-terminated
 -- literal, spelled as an application by 'StgToMstg' inside the
 -- literal's case (See Note [CString literals in WasmGC]).
@@ -1028,6 +1109,17 @@ stdoutArgIdent =
 printIntCon :: MstgIdent
 printIntCon =
   MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "I#" Nothing Nothing
+
+-- | Boxed floating constructors the 'Num'\\/'Show' float lanes unbox
+-- through (See Note [Boxed Float Num operators in WasmGC]): @D#@
+-- carries its @Double#@ payload and @F#@ its @Float#@ payload (on
+-- the widened @f64@ lane, See Note [Float widening]) in field 1,
+-- after the tag word every heap struct stores.
+printDoubleCon, printFloatCon :: MstgIdent
+printDoubleCon =
+  MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "D#" Nothing Nothing
+printFloatCon =
+  MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "F#" Nothing Nothing
 
 -- | Standard handle to WASI file descriptor (See Note [Standard
 -- output in WasmGC]): 'stdout' writes to 1, 'stderr' to 2.
@@ -1962,6 +2054,9 @@ moduleUsesPrintLane mod_ = any (exprAny isLaneApp) bodies
     isLaneIdent fun =
       isItosIdent fun || isHPutStr2Ident fun || isPrintIdent fun
         || isPutStrLnIdent fun || isNumIntOpIdent fun
+        || isShowIdent fun || isAppendIdent fun || isMapIdent fun
+        || isNewIORefIdent fun || isReadIORefIdent fun || isWriteIORefIdent fun
+        || isBindIOIdent fun || isThenIOIdent fun
 
 -- | The module's declarations plus any missing print-lane rows
 -- (See Note [Print-lane declarations in WasmGC]): identity when
@@ -1981,6 +2076,10 @@ printLaneDecls mod_
       , (tyIdentOf "Char", [(conIdentOf "C#", 1, 1, [intRep])])
       , (tyIdentOf "Int", [(printIntCon, 1, 1, [intRep])])
       , (tyIdentOf "Bool", [(printFalseCon, 1, 0, []), (printTrueCon, 2, 0, [])])
+      -- See Note [Boxed Float Num operators in WasmGC]: the float
+      -- lanes unbox @D#@\\/@F#@ payloads exactly like @I#@.
+      , (tyIdentOf "Double", [(printDoubleCon, 1, 1, [MstgRep "double"])])
+      , (tyIdentOf "Float", [(printFloatCon, 1, 1, [MstgRep "float"])])
       ]
     declaredCons = [c | MstgDataCon c _ _ _ _ <- mstgDataCons mod_]
     declaredTys = [t | MstgTyCon t _ <- mstgTyCons mod_]
@@ -2037,7 +2136,11 @@ buildTypeEnv mod_ = do
       -- @$SyncCell@, so pure programs keep the pinned goldens.
       syncSubs
         | usesSyncCells mod_ =
-            [SubType True [] (CT_Struct [syncValField, mutI64Field])]
+            -- See Note [IORef in WasmGC]: the cell subtypes
+            -- @$Closure@ like every heap type, so an 'IORef'
+            -- value can flow into lifted ('RLifted') positions
+            -- such as 'IO' continuation parameters.
+            [SubType True [closureIdx] (CT_Struct [i32Field, syncValField, mutI64Field])]
         | otherwise = []
       full =
         fullSubs
@@ -2564,8 +2667,19 @@ rawValueSorts
 rawValueSorts te callee env expr = case expr of
   MLit lit -> (: []) <$> litRaw lit
   MVar ident -> (: []) <$> rawVar env ident
-  MApp fun _ -> callee fun
-  MDirectCall fun _ _ -> callee fun
+  -- See Note [IORef in WasmGC]: '>>' yields its second action's
+  -- value, so the result sort follows the last operand (a bound
+  -- thunk's raw sort from the environment, a literal directly);
+  -- '>>=' yields the unit dummy unless the continuation is a bound
+  -- value of known raw sort.
+  MApp fun args
+    | isThenIOIdent fun -> thenSort args
+    | isBindIOIdent fun -> bindSort args
+    | otherwise -> callee fun
+  MDirectCall fun args _
+    | isThenIOIdent fun -> thenSort args
+    | isBindIOIdent fun -> bindSort args
+    | otherwise -> callee fun
   MPureRecCall fun _ _ _ -> callee fun
   MOp op _ resReps _ -> rawOpSorts op resReps
   MCase scrut binder altType alts -> case altType of
@@ -2619,6 +2733,27 @@ rawValueSorts te callee env expr = case expr of
       | otherwise = case Map.lookup ident env0 of
           Just raw -> Right raw
           Nothing -> refuse ("unbound variable: " ++ show ident)
+    argRaw env0 arg = case arg of
+      MLitArg lit -> litRaw lit
+      MVarArg ident -> rawVar env0 ident
+    thenSort args = case args of
+      [_, _, lastArg] -> (: []) <$> argRaw env lastArg
+      [_, _, lastArg, _st] -> (: []) <$> argRaw env lastArg
+      _ -> refuse "then needs a dictionary and two actions"
+    bindSort args = case args of
+      [_, _, MVarArg cont] -> contSort cont
+      [_, _, MVarArg cont, _st] -> contSort cont
+      _ -> Right [RInt]
+      where
+        contSort cont = case Map.lookup cont env of
+          Just raw@(RRefTy _) -> Right [raw]
+          Just raw@(RLifted) -> Right [raw]
+          Just raw@(RSyncCell) -> Right [raw]
+          Just raw@(RByteArr) -> Right [raw]
+          Just raw@(RSmallArr) -> Right [raw]
+          Just raw@(RMutVar) -> Right [raw]
+          Just raw@(RDouble) -> Right [raw]
+          _ -> Right [RInt]
     rawConSort con = do
       _ <- heapFieldsOf te con
       parent <- orRefuse (Map.lookup con (teConTycon te)) ("unknown constructor: " ++ show con)
@@ -3098,6 +3233,14 @@ computeResults te defs globOf = do
       | isHPutStr2Ident ident = Right [RInt]
       | isPrintIdent ident || isPutStrLnIdent ident = Right [RInt]
       | isNumIntOpIdent ident = Right [RLifted]
+      -- See Notes [Heap strings in WasmGC] and [IORef in WasmGC]:
+      -- 'show', '(++)' and 'map' build heap spines; 'readIORef'
+      -- yields the stored heap value; 'newIORef' yields the cell;
+      -- the remaining 'IO' operations yield the unit dummy.
+      | isShowIdent ident || isAppendIdent ident || isMapIdent ident = Right [RLifted]
+      | isReadIORefIdent ident = Right [RLifted]
+      | isNewIORefIdent ident = Right [RSyncCell]
+      | isWriteIORefIdent ident || isBindIOIdent ident || isThenIOIdent ident = Right [RInt]
       | isLocalIdent ident = Right [RInt]
       | otherwise = case Map.lookup ident globOf of
           Just target -> funResRaw busy target
@@ -3145,7 +3288,37 @@ data LetClass
   | LCLifted String
   | LCMemo MstgExpr
   | LCStrict
+  | LCDeferred MstgExpr
   deriving (Show)
+
+-- | Whether an expression heads an observable-effect application
+-- (See Note [Deferred effect thunks in WasmGC]): the 'IO' cell and
+-- bind operations plus the print builtins. The head is read through
+-- nested single-binding lets and ticks only, so a thunk whose body
+-- is a sequencing expression counts by its outermost operation.
+effectHeadedExpr :: MstgExpr -> Bool
+effectHeadedExpr expr = case expr of
+  MApp fun _ -> isEffectIdent fun
+  MDirectCall fun _ _ -> isEffectIdent fun
+  MPureRecCall fun _ _ _ -> isEffectIdent fun
+  MLet _ [MstgBind _ _] body -> effectHeadedExpr body
+  MLetNoEscape _ [MstgBind _ _] body -> effectHeadedExpr body
+  MTick _ sub -> effectHeadedExpr sub
+  _ -> False
+
+-- | The effectful 'IO' heads whose evaluation order is observable
+-- (See Note [IORef in WasmGC]): cell allocation, read and write,
+-- the bind pair, and the standard-output builtins.
+isEffectIdent :: MstgIdent -> Bool
+isEffectIdent ident =
+  isNewIORefIdent ident
+    || isReadIORefIdent ident
+    || isWriteIORefIdent ident
+    || isBindIOIdent ident
+    || isThenIOIdent ident
+    || isPrintIdent ident
+    || isPutStrLnIdent ident
+    || isHPutStr2Ident ident
 
 -- | Whether an expression is an effect intrinsic ('MOp' with one of
 -- the seven intrinsic spellings).
@@ -3193,6 +3366,11 @@ classifyLet te callee liftBind key binder rhs = case rhs of
       _ -> False
     classifyThunk sub
       | isIntrinsicOp sub = Right LCStrict
+      -- See Note [Deferred effect thunks in WasmGC]: an effectful
+      -- thunk body is inlined at its (single) use site by 'cmpVar',
+      -- never evaluated eagerly at the let point, so 'IO' action
+      -- sequencing keeps STG forcing order.
+      | effectHeadedExpr sub = Right (LCDeferred sub)
       | not (closedBody sub) = Right LCStrict
       | not (singleInt sub) = Right LCStrict
       | otherwise = Right (LCMemo sub)
@@ -3224,9 +3402,10 @@ collectWalk
   -> Map.Map FunKey FunDef
   -> Map.Map MstgIdent FunKey
   -> Map.Map (FunKey, MstgIdent) String
+  -> Set.Set (FunKey, MstgIdent)
   -> FunKey
   -> Either String Constraints
-collectWalk te rawRes defs globOf liftBind key = do
+collectWalk te rawRes defs globOf liftBind deferred key = do
   def <- orRefuse (Map.lookup key defs) "unknown function in constraint collection"
   paramRaws <- paramRawsOf te def
   let paramPos = Map.fromList
@@ -3244,6 +3423,11 @@ collectWalk te rawRes defs globOf liftBind key = do
       | isHPutStr2Ident ident = Right [RInt]
       | isPrintIdent ident || isPutStrLnIdent ident = Right [RInt]
       | isNumIntOpIdent ident = Right [RLifted]
+      -- See Notes [Heap strings in WasmGC] and [IORef in WasmGC].
+      | isShowIdent ident || isAppendIdent ident || isMapIdent ident = Right [RLifted]
+      | isReadIORefIdent ident = Right [RLifted]
+      | isNewIORefIdent ident = Right [RSyncCell]
+      | isWriteIORefIdent ident || isBindIOIdent ident || isThenIOIdent ident = Right [RInt]
       | isLocalIdent ident = Right [RInt]
       | otherwise = case Map.lookup ident globOf >>= (`Map.lookup` rawRes) of
           Just raws -> Right raws
@@ -3347,7 +3531,13 @@ collectWalk te rawRes defs globOf liftBind key = do
               Just name -> Right (Constraints [] [((target, idx), FKLifted name)])
               Nothing -> case Map.lookup ident paramPos of
                 Just pos -> Right (Constraints [((target, idx), (key, pos))] [])
-                Nothing -> refuse "higher-order argument must be a function"
+                -- See Note [Deferred effect thunks in WasmGC]: a
+                -- deferred '>>= print' continuation thunk is consumed
+                -- by the print lane in 'cmpBindIO', never materialised
+                -- as a funcref, so it constrains nothing here.
+                Nothing -> case Set.member (key, ident) deferred of
+                  True -> Right noConstraints
+                  False -> refuse "higher-order argument must be a function"
           | otherwise -> case Map.lookup ident globOf of
               Just gkey -> Right (Constraints [] [((target, idx), gkey)])
               Nothing -> refuse ("unknown function: " ++ show ident)
@@ -3549,6 +3739,62 @@ recLen :: TypeEnv -> Word32
 recLen te = case teRecGroup te of
   RecGroup subs -> fromIntegral (length subs)
 
+-- | Refuse a deferred effect thunk with more than one use (See
+-- Note [Deferred effect thunks in WasmGC]): inlining at each use
+-- would repeat its effects, so only zero or one use keeps STG
+-- forcing semantics. Local identities are unique per function, so
+-- a plain occurrence count over the let body is exact here.
+checkDeferredUses :: LetClass -> MstgBinder -> MstgExpr -> Either String ()
+checkDeferredUses cls binder body = case cls of
+  LCDeferred _ -> case countVarUses (binderIdent binder) body > 1 of
+    True -> refuse "deferred effect thunk used more than once"
+    False -> Right ()
+  _ -> Right ()
+
+-- | Occurrences of one identity in an expression, in argument and
+-- value positions alike (nested let right-hand sides included).
+countVarUses :: MstgIdent -> MstgExpr -> Int
+countVarUses target expr = go expr
+  where
+    goArg (MVarArg ident) = case ident == target of
+      True -> 1
+      False -> 0
+    goArg (MLitArg _) = 0
+    goRhs (MClosure _ _ _ _ body _ _) = go body
+    goRhs (MThunk body) = go body
+    goRhs (MSingleEntry body) = go body
+    goRhs (MConRhs _ _ cargs _) = sum (map goArg cargs)
+    goRhs (MSelector _ _ scrut) = goArg scrut
+    goAlt (MstgAlt _ _ rhs) = go rhs
+    go e = case e of
+      MVar ident -> case ident == target of
+        True -> 1
+        False -> 0
+      MApp _ args -> sum (map goArg args)
+      MDirectCall _ args _ -> sum (map goArg args)
+      MPureRecCall _ args _ _ -> sum (map goArg args)
+      MOp _ args _ _ -> sum (map goArg args)
+      MCon _ args -> sum (map goArg args)
+      MAllocCon _ _ args -> sum (map goArg args)
+      MRegionVirtualCon _ args -> sum (map goArg args)
+      MUnboxedReturn _ args -> sum (map goArg args)
+      MAllocSelector _ _ scrut -> goArg scrut
+      MLit _ -> 0
+      MCase scrut _ _ alts -> go scrut + sum (map goAlt alts)
+      MLet _ binds rest -> sum (map goBind binds) + go rest
+      MLetNoEscape _ binds rest -> sum (map goBind binds) + go rest
+      MTick _ sub -> go sub
+      MChargeBytes _ sub -> go sub
+      MSpeculativeEval _ fast slow -> go fast + go slow
+      MTmcLoop _ _ nil _ _ _ -> go nil
+      MManagedSlice owner off len -> goArg owner + goArg off + goArg len
+      MSimdCountedLoop _ _ bound body -> goArg bound + go body
+      MMakeHaskellWeak key val fin -> goArg key + goArg val + foldMapU fin
+      where
+        foldMapU (Just a) = goArg a
+        foldMapU Nothing = 0
+        goBind (MstgBind _ rhs) = goRhs rhs
+
 -- ------------------------------------------------------------ classification
 
 -- | Classify every let site in the given functions (in order),
@@ -3594,14 +3840,17 @@ classifyAll te callee liftBind keys defs = go keys emptySt
           _ -> refuse "multi-value case wants a single alternative"
         _ -> foldWalk key (scrut : [rhs | MstgAlt _ _ rhs <- alts]) st
       MLet False [MstgBind binder rhs] body -> do
-        cls <- classifyLet te callee liftBind key binder rhs
+        cls0 <- classifyLet te callee liftBind key binder rhs
+        let cls = reclassifyEffect cls0 rhs
+        _ <- checkDeferredUses cls binder body
         st1 <- record cls key binder st
         st2 <- walkRhs key rhs st1
         walkExpr key body st2
       MLet _ _ _ -> refuse "only single-binding nonrecursive lets supported"
       MLetNoEscape False [MstgBind binder rhs] body -> do
         _ <- checkNoEscapeRhs rhs
-        cls <- classifyLet te callee liftBind key binder rhs
+        cls0 <- classifyLet te callee liftBind key binder rhs
+        let cls = reclassifyEffect cls0 rhs
         -- A nullary join point that survived nullary join splicing has
         -- a non-jump use (See Note [Nullary Join Splicing] in
         -- 'MstgOptGeneral'); strict lowering would evaluate its body
@@ -3610,7 +3859,11 @@ classifyAll te callee liftBind keys defs = go keys emptySt
           (MClosure upd _ _ [] _ _ _, LCStrict)
             | upd == "jumped-to" ->
                 refuse "join point escaped nullary splicing with a non-tail use"
+          (MClosure upd _ _ [] _ _ _, LCDeferred _)
+            | upd == "jumped-to" ->
+                refuse "join point escaped nullary splicing with a non-tail use"
           _ -> Right ()
+        _ <- checkDeferredUses cls binder body
         st1 <- record cls key binder st
         st2 <- walkRhs key rhs st1
         walkExpr key body st2
@@ -3631,6 +3884,30 @@ classifyAll te callee liftBind keys defs = go keys emptySt
     foldWalk key (sub : subs) st = do
       st1 <- walkExpr key sub st
       foldWalk key subs st1
+    -- See Note [Deferred effect thunks in WasmGC]: a strict thunk
+    -- whose body applies a top-level function with an effect-headed
+    -- body (one level) is deferred too, so @writeIORef r 42 >>
+    -- readShow r@ cannot evaluate the read eagerly through the
+    -- wrapper call. Deeper chains keep the honest eager refusal
+    -- shape of 'LCStrict' only when the wrapper head is pure.
+    reclassifyEffect cls rhs = case (cls, thunkSubOf rhs) of
+      (LCStrict, Just sub)
+        | effectThroughTop sub -> LCDeferred sub
+      _ -> cls
+      where
+        thunkSubOf (MClosure _ _ _ [] body _ _) = Just body
+        thunkSubOf (MThunk body) = Just body
+        thunkSubOf (MSingleEntry body) = Just body
+        thunkSubOf _ = Nothing
+        effectThroughTop sub = case headFunOf sub of
+          Just fun -> case Map.lookup (FKTop fun) defs of
+            Just def -> effectHeadedExpr (fdBody def)
+            Nothing -> False
+          Nothing -> False
+        headFunOf (MApp fun _) = Just fun
+        headFunOf (MDirectCall fun _ _) = Just fun
+        headFunOf (MPureRecCall fun _ _ _) = Just fun
+        headFunOf _ = Nothing
     walkRhs key rhs st = case rhs of
       MClosure _ _ _ [] cbody _ _ -> walkExpr key cbody st
       MClosure _ _ _ _ _ _ _ -> Right st
@@ -3707,6 +3984,8 @@ data LaySt = LaySt
   , lsMaskTmpUsed :: Bool
   , lsItosTmpUsed :: Bool
   , lsPutStrTmpUsed :: Bool
+  , lsDtosTmpUsed :: Bool
+  , lsStrTmpUsed :: Bool
   , lsGlob :: Word32
   }
 
@@ -3744,6 +4023,8 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       , lsMaskTmpUsed = False
       , lsItosTmpUsed = False
       , lsPutStrTmpUsed = False
+      , lsDtosTmpUsed = False
+      , lsStrTmpUsed = False
       , lsGlob = globBase
       }
     foldParams st [] = Right st
@@ -3829,10 +4110,32 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
           (locals, putStrTmp) = case lsPutStrTmpUsed st of
             False -> (locals3, Nothing)
             True -> (locals3 ++ [closureSort te, VT_I64], Just (putStrBase, putStrBase + 1))
+          -- See Note [Boxed Float Num operators in WasmGC]: the
+          -- decimal renderer needs two @f64@ slots (value and
+          -- remainder), four @i64@ slots (integer part, packed
+          -- fraction digits, digit count, sign) and one spine
+          -- accumulator; the heap-string loops need three spine
+          -- slots (cursor, accumulator, result). Both groups
+          -- follow the print scratches, each builtin keeping its
+          -- own so nested sites cannot clobber one another.
+          dtosBase = putStrBase + case putStrTmp of
+            Nothing -> 0
+            Just _ -> 2
+          (locals4, dtosTmp) = case lsDtosTmpUsed st of
+            False -> (locals, Nothing)
+            True -> ( locals ++ [VT_F64, VT_F64, VT_I64, VT_I64, VT_I64, VT_I64, closureSort te]
+                    , Just (dtosBase, dtosBase + 1, dtosBase + 2, dtosBase + 3, dtosBase + 4, dtosBase + 5, dtosBase + 6) )
+          strBase = dtosBase + case dtosTmp of
+            Nothing -> 0
+            Just _ -> 7
+          (locals5, strTmp) = case lsStrTmpUsed st of
+            False -> (locals4, Nothing)
+            True -> ( locals4 ++ [closureSort te, closureSort te, closureSort te]
+                    , Just (strBase, strBase + 1, strBase + 2) )
       return
         ( Layout
             { layParamCount = paramCount
-            , layLocals = locals
+            , layLocals = locals5
             , layVars = vars
             , layMemos = lsMemos st
             , layNeedsScratch = lsScratchUsed st
@@ -3840,6 +4143,8 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
             , layMaskTmp = maskTmp
             , layItosTmp = itosTmp
             , layPutStrTmp = putStrTmp
+            , layDtosTmp = dtosTmp
+            , layStrTmp = strTmp
             , layLets = lsLets st
             }
         , lsGlob st
@@ -3854,6 +4159,11 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       | isHPutStr2Ident ident = Right [VT_I64]
       | isPrintIdent ident || isPutStrLnIdent ident = Right [VT_I64]
       | isNumIntOpIdent ident = Right [closureSort te]
+      -- See Notes [Heap strings in WasmGC] and [IORef in WasmGC].
+      | isShowIdent ident || isAppendIdent ident || isMapIdent ident = Right [closureSort te]
+      | isReadIORefIdent ident = Right [closureSort te]
+      | isNewIORefIdent ident = Right [VT_Ref (RefType True (HT_Var (teSyncCellIdx te)))]
+      | isWriteIORefIdent ident || isBindIOIdent ident || isThenIOIdent ident = Right [VT_I64]
       | isLocalIdent ident = case Map.lookup ident (lsVars st) of
           Just (VIFun _ sigIdx _) -> case Map.lookup sigIdx (cxSigTypes ctx) of
             Just sig -> Right (ftResults sig)
@@ -3910,9 +4220,28 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       | isHPutStr2Ident fun = foldArgs (st {lsPutStrTmpUsed = True}) args
       -- See Note [Standard output in WasmGC]: 'print' renders
       -- through both scratch pairs; 'putStrLn' only the walk pair.
-      | isPrintIdent fun = foldArgs (st {lsItosTmpUsed = True, lsPutStrTmpUsed = True}) args
+      -- (See Note [Boxed Float Num operators in WasmGC] for the
+      -- dictionary-selected 'dtos' pair on the float dictionaries.)
+      | isPrintIdent fun = foldArgs (st {lsPutStrTmpUsed = True} `withRenderTmp` args) args
       | isPutStrLnIdent fun = foldArgs (st {lsPutStrTmpUsed = True}) args
+      -- See Notes [Heap strings in WasmGC] and [IORef in WasmGC].
+      | isShowIdent fun = foldArgs (st `withRenderTmp` args) args
+      | isAppendIdent fun = foldArgs (st {lsStrTmpUsed = True}) args
+      | isMapIdent fun = foldArgs (st {lsStrTmpUsed = True, lsLoopTmpUsed = True}) args
+      | isBindIOIdent fun = foldArgs (bindScratch st args) args
+      | isThenIOIdent fun = foldArgs st args
       | otherwise = foldArgs st args
+      where
+        withRenderTmp st' (MVarArg dict : _)
+          | isShowDoubleDictIdent dict || isShowFloatDictIdent dict = st' {lsDtosTmpUsed = True}
+          | otherwise = st' {lsItosTmpUsed = True}
+        withRenderTmp st' _ = st' {lsItosTmpUsed = True}
+        bindScratch st' args' = case args' of
+          [_, _, MVarArg f] | isPrintIdent f -> st' {lsItosTmpUsed = True, lsPutStrTmpUsed = True}
+          [_, _, MVarArg f, _] | isPrintIdent f -> st' {lsItosTmpUsed = True, lsPutStrTmpUsed = True}
+          [_, _, MVarArg f] | isPutStrLnIdent f -> st' {lsPutStrTmpUsed = True}
+          [_, _, MVarArg f, _] | isPutStrLnIdent f -> st' {lsPutStrTmpUsed = True}
+          _ -> st'
     markLoop st (MPrimOp name)
       | name `elem` [ "copyByteArray#", "compareByteArrays#"
                     , "copyMutableByteArray#", "setByteArray#"
@@ -3962,6 +4291,20 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
             walkLay st1 body
           _ -> refuse "internal: plain let over unexpected right-hand side"
         LCStrict -> do
+          sorts <- valSortsResolved te idxToRaw (layCallee st0) (lsSorts st0) (strictBody rhs)
+          case sorts of
+            [sort] -> do
+              st1 <- case sort of
+                VT_Ref (RefType False (HT_Var sigIdx)) -> fst <$> allocFun st0 binder sort sigIdx
+                _ -> fst <$> allocStack st0 binder sort
+              st2 <- walkLay st1 (strictBody rhs)
+              walkLay st2 body
+            _ -> refuse "let-bound right-hand side must produce exactly one value"
+        -- See Note [Deferred effect thunks in WasmGC]: the slot is
+        -- allocated (and the body walked for its nested lets) exactly
+        -- like a strict let, but 'cmpLet' emits no binding code; the
+        -- use site inlines the body in 'cmpVar'.
+        LCDeferred _ -> do
           sorts <- valSortsResolved te idxToRaw (layCallee st0) (lsSorts st0) (strictBody rhs)
           case sorts of
             [sort] -> do
@@ -4122,6 +4465,8 @@ data Layout = Layout
   , layMaskTmp :: Maybe Word32
   , layItosTmp :: Maybe (Word32, Word32)
   , layPutStrTmp :: Maybe (Word32, Word32)
+  , layDtosTmp :: Maybe (Word32, Word32, Word32, Word32, Word32, Word32, Word32)
+  , layStrTmp :: Maybe (Word32, Word32, Word32)
   , layLets :: Map.Map MstgIdent LetClass
   } deriving (Show)
 
@@ -4348,6 +4693,15 @@ nullaryConTwin te ident = do
     [] -> Just ([I_I32Const tag, I_StructNew cidx], VT_Ref (RefType True (HT_Var parentIdx)))
     _ -> Nothing
 
+-- | The body of a deferred effect thunk bound in the current
+-- function, if any (See Note [Deferred effect thunks in WasmGC]).
+deferredBodyOf :: Ctx -> Env -> MstgIdent -> Maybe MstgExpr
+deferredBodyOf ctx env ident = do
+  layout <- Map.lookup (envKey env) (cxLayouts ctx)
+  case Map.lookup ident (layLets layout) of
+    Just (LCDeferred sub) -> Just sub
+    _ -> Nothing
+
 -- | Materialize one variable use.
 -- Bottom globals (See Note [Bottom globals trap in WasmGC]) trap
 -- with the 'i64' lane: they only occur at 'Int' positions in the
@@ -4356,6 +4710,18 @@ nullaryConTwin te ident = do
 cmpVar :: Ctx -> Env -> MstgIdent -> Either String ([Instr], ValType)
 cmpVar ctx env ident
   | isWasmBottom ident = Right ([I_Unreachable], VT_I64)
+  -- See Note [Deferred effect thunks in WasmGC]: a deferred thunk
+  -- evaluates its body here, at the use site, in the current
+  -- environment (capture locals are the same slots), and yields
+  -- the binder's declared local sort.
+  | Just sub <- deferredBodyOf ctx env ident = do
+      (code, sorts) <- cmpExpr ctx env sub False
+      case sorts of
+        [produced] -> case Map.lookup ident (envVars env) of
+          Just (VIStack sort _) -> Right (code, sort)
+          Just (VIFun sort _ _) -> Right (code, sort)
+          _ -> Right (code, produced)
+        _ -> refuse "deferred thunk must produce exactly one value"
   | otherwise = case Map.lookup ident (envVars env) of
       Just (VIStack sort idx) -> Right ([I_LocalGet idx], sort)
       Just (VIMemo s v t scratch) -> Right (forceSeq s v t scratch, VT_I64)
@@ -4514,6 +4880,14 @@ cmpCall ctx env fun args isTail
   | isPutStrLnIdent fun = cmpPutStrLn ctx env args isTail
   | isPrintIdent fun = cmpPrintInt ctx env args isTail
   | isNumIntOpIdent fun = cmpNumIntOp ctx env fun args isTail
+  | isShowIdent fun = cmpShow ctx env args isTail
+  | isAppendIdent fun = cmpAppend ctx env args isTail
+  | isMapIdent fun = cmpMap ctx env args isTail
+  | isNewIORefIdent fun = cmpNewIORef ctx env args isTail
+  | isReadIORefIdent fun = cmpReadIORef ctx env args isTail
+  | isWriteIORefIdent fun = cmpWriteIORef ctx env args isTail
+  | isBindIOIdent fun = cmpBindIO ctx env args isTail
+  | isThenIOIdent fun = cmpThenIO ctx env args isTail
   | otherwise = do
   target <- resolveCallTarget ctx env fun
   case target of
@@ -4812,6 +5186,22 @@ putStrTmpOf ctx env = do
   layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
   orRefuse (layPutStrTmp layout) "internal: hPutStr2 without scratch locals"
 
+-- | Decimal-render scratch group for 'dtos' (See Note [Boxed Float
+-- Num operators in WasmGC]): value, remainder, integer part, packed
+-- fraction digits, digit count, sign, spine accumulator. Allocated
+-- by the layout builder exactly when the function renders a float.
+dtosTmpOf :: Ctx -> Env -> Either String (Word32, Word32, Word32, Word32, Word32, Word32, Word32)
+dtosTmpOf ctx env = do
+  layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
+  orRefuse (layDtosTmp layout) "internal: dtos without scratch locals"
+
+-- | Heap-string scratch triple for '(++)' and 'map' (See Note [Heap
+-- strings in WasmGC]): spine cursor, accumulator, result.
+strTmpOf :: Ctx -> Env -> Either String (Word32, Word32, Word32)
+strTmpOf ctx env = do
+  layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
+  orRefuse (layStrTmp layout) "internal: heap string without scratch locals"
+
 -- | Whether any node of an expression satisfies the predicate
 -- (arguments never contain expressions, so only nodes are tested).
 exprAny :: (MstgExpr -> Bool) -> MstgExpr -> Bool
@@ -4886,7 +5276,14 @@ usesSyncCells mod_ = any itemUses (mstgItems mod_)
     isSyncOp expr = case expr of
       MOp (MPrimOp name) _ _ _
         | name `elem` syncCellPrimops -> True
+      -- See Note [IORef in WasmGC]: the high-level 'IORef'
+      -- operations allocate and dereference the same @$SyncCell@,
+      -- so they count as lane uses exactly like their primops.
+      MApp fun _ | isIORefCellIdent fun -> True
+      MDirectCall fun _ _ | isIORefCellIdent fun -> True
       _ -> False
+    isIORefCellIdent fun =
+      isNewIORefIdent fun || isReadIORefIdent fun || isWriteIORefIdent fun
 
 -- | Primops of the boxed small-array lane (See Notes [Boxed small
 -- arrays in WasmGC] and [Boxed array copy in WasmGC]). The boxed
@@ -5125,14 +5522,14 @@ cmpIntrinsic ctx env name args isTail = do
         _ -> refuse "intrinsic arity disagrees"
       syncNew val = do
         valCode <- cmpRefArg ctx env valSort val
-        return (valCode ++ [I_I64Const 1, I_StructNew cellIdx], [cellRef])
+        return ([I_I32Const 0] ++ valCode ++ [I_I64Const 1, I_StructNew cellIdx], [cellRef])
       syncGet cell = do
         cellCode <- cmpRefArg ctx env cellRef cell
-        return (cellCode ++ [I_StructGet cellIdx 0], [valSort])
+        return (cellCode ++ [I_StructGet cellIdx 1], [valSort])
       syncSet cell val = do
         cellCode <- cmpRefArg ctx env cellRef cell
         valCode <- cmpRefArg ctx env valSort val
-        return (cellCode ++ valCode ++ [I_StructSet cellIdx 0, I_I64Const 0], [VT_I64])
+        return (cellCode ++ valCode ++ [I_StructSet cellIdx 1, I_I64Const 0], [VT_I64])
   (code, sorts) <- case name of
     "wasmByteArrayNew#" -> case args of
       [size] -> do
@@ -5321,13 +5718,13 @@ cmpIntrinsic ctx env name args isTail = do
       [val] -> syncNew val
       _ -> refuse "intrinsic arity disagrees"
     "newMVar#" -> case args of
-      [] -> return ([I_RefNull (HT_Var (teClosureIdx te)), I_I64Const 0, I_StructNew cellIdx], [cellRef])
+      [] -> return ([I_I32Const 0, I_RefNull (HT_Var (teClosureIdx te)), I_I64Const 0, I_StructNew cellIdx], [cellRef])
       _ -> refuse "intrinsic arity disagrees"
     "newTVar#" -> case args of
       [val] -> syncNew val
       _ -> refuse "intrinsic arity disagrees"
     "newEmptyMVar#" -> case args of
-      [] -> return ([I_RefNull (HT_Var (teClosureIdx te)), I_I64Const 0, I_StructNew cellIdx], [cellRef])
+      [] -> return ([I_I32Const 0, I_RefNull (HT_Var (teClosureIdx te)), I_I64Const 0, I_StructNew cellIdx], [cellRef])
       _ -> refuse "intrinsic arity disagrees"
     "readMutVar#" -> case args of
       [cell] -> syncGet cell
@@ -5351,10 +5748,10 @@ cmpIntrinsic ctx env name args isTail = do
         -- traps (would block). The flag is an @i64@ word; the @if@
         -- condition needs an @i32@.
         return
-          ( cellCode ++ [I_StructGet cellIdx 1, I_I32WrapI64]
+          ( cellCode ++ [I_StructGet cellIdx 2, I_I32WrapI64]
               ++ [ I_If
                      (BT_Val valSort)
-                     (cellCode ++ [I_StructGet cellIdx 0] ++ cellCode ++ [I_I64Const 0, I_StructSet cellIdx 1])
+                     (cellCode ++ [I_StructGet cellIdx 1] ++ cellCode ++ [I_I64Const 0, I_StructSet cellIdx 2])
                      [I_Unreachable]
                  ]
           , [valSort]
@@ -5368,11 +5765,11 @@ cmpIntrinsic ctx env name args isTail = do
         -- traps (would block). The flag is an @i64@ word; the @if@
         -- condition needs an @i32@.
         return
-          ( cellCode ++ [I_StructGet cellIdx 1, I_I32WrapI64]
+          ( cellCode ++ [I_StructGet cellIdx 2, I_I32WrapI64]
               ++ [ I_If
                      (BT_Val VT_I64)
                      [I_Unreachable]
-                     (cellCode ++ valCode ++ [I_StructSet cellIdx 0] ++ cellCode ++ [I_I64Const 1, I_StructSet cellIdx 1, I_I64Const 0])
+                     (cellCode ++ valCode ++ [I_StructSet cellIdx 1] ++ cellCode ++ [I_I64Const 1, I_StructSet cellIdx 2, I_I64Const 0])
                  ]
           , [VT_I64]
           )
@@ -5384,10 +5781,10 @@ cmpIntrinsic ctx env name args isTail = do
         -- with the flag kept set. The flag is an @i64@ word; the @if@
         -- condition needs an @i32@.
         return
-          ( cellCode ++ [I_StructGet cellIdx 1, I_I32WrapI64]
+          ( cellCode ++ [I_StructGet cellIdx 2, I_I32WrapI64]
               ++ [ I_If
                      (BT_Val valSort)
-                     (cellCode ++ [I_StructGet cellIdx 0] ++ cellCode ++ [I_I64Const 1, I_StructSet cellIdx 1])
+                     (cellCode ++ [I_StructGet cellIdx 1] ++ cellCode ++ [I_I64Const 1, I_StructSet cellIdx 2])
                      [I_Unreachable]
                  ]
           , [valSort]
@@ -5396,7 +5793,7 @@ cmpIntrinsic ctx env name args isTail = do
     "isEmptyMVar#" -> case args of
       [cell] -> do
         cellCode <- cmpRefArg ctx env cellRef cell
-        return (cellCode ++ [I_StructGet cellIdx 1, I_I64Eqz, I_I64ExtendI32U], [VT_I64])
+        return (cellCode ++ [I_StructGet cellIdx 2, I_I64Eqz, I_I64ExtendI32U], [VT_I64])
       _ -> refuse "intrinsic arity disagrees"
     -- See Note [Masking state in WasmGC].
     "getMaskingState#" -> case args of
@@ -5666,32 +6063,37 @@ cmpPutStrLn ctx env args isTail = case args of
   [str, _st] -> cmpPutStr ctx env [MVarArg stdoutArgIdent, str, MVarArg printTrueCon, MLitArg (NumberLit "int" "0")] isTail
   _ -> refuse "putStrLn needs a string (and optional state)"
 
--- | The boxed-@Int@ constructor shape ('I#' index, stored tag,
--- one @i64@ payload field) shared by the 'print' and boxed-@Num@
--- lanes. Refuses when the declaration is absent or malformed.
-intConInfo :: Ctx -> Either String (Word32, Integer)
-intConInfo ctx = do
+-- | The boxed-scalar constructor shape (constructor index, stored
+-- tag, one payload field of the expected sort at field 1) shared by
+-- the 'print', 'show' and boxed-@Num@ lanes. Refuses when the
+-- declaration is absent or malformed.
+boxedConInfo :: Ctx -> MstgIdent -> ValType -> Either String (Word32, Integer)
+boxedConInfo ctx con payloadSort = do
   let te = cxTe ctx
-  intIdx <- orRefuse (Map.lookup printIntCon (teConIdx te)) ("unknown constructor: " ++ show printIntCon)
-  intTag <- orRefuse (Map.lookup printIntCon (teConTag te)) ("unknown constructor: " ++ show printIntCon)
-  intFields <- heapFieldsOf te printIntCon
-  _ <- case intFields of
+  conIdx <- orRefuse (Map.lookup con (teConIdx te)) ("unknown constructor: " ++ show con)
+  conTag <- orRefuse (Map.lookup con (teConTag te)) ("unknown constructor: " ++ show con)
+  conFields <- heapFieldsOf te con
+  _ <- case conFields of
     [f] -> do
       s <- concreteSort te f
-      case s == VT_I64 of
+      case s == payloadSort of
         True -> Right ()
-        False -> refuse "print I# has unexpected fields"
-    _ -> refuse "print I# has unexpected fields"
-  Right (intIdx, intTag)
+        False -> refuse ("print " ++ miName con ++ " has unexpected fields")
+    _ -> refuse ("print " ++ miName con ++ " has unexpected fields")
+  Right (conIdx, conTag)
 
--- | Unbox one boxed-@Int@ argument to its @i64@ payload: a
--- 'ref.cast' to the @I#@ subtype (trapping on any other payload,
--- never silently misreading it) followed by the payload
--- 'struct.get' at field 1.
-unboxIntArg :: Ctx -> Env -> Word32 -> MstgArg -> Either String [Instr]
-unboxIntArg ctx env intIdx arg = do
+-- | The boxed-@Int@ specialisation of 'boxedConInfo'.
+intConInfo :: Ctx -> Either String (Word32, Integer)
+intConInfo ctx = boxedConInfo ctx printIntCon VT_I64
+
+-- | Unbox one boxed-scalar argument to its payload: a 'ref.cast'
+-- to the constructor subtype (trapping on any other payload,
+-- never silently misreading it) followed by 'struct.get' at
+-- field 1.
+unboxBoxedArg :: Ctx -> Env -> Word32 -> MstgArg -> Either String [Instr]
+unboxBoxedArg ctx env conIdx arg = do
   code <- cmpRefArg ctx env (closureSort (cxTe ctx)) arg
-  Right (code ++ [I_RefCast (RefType False (HT_Var intIdx)), I_StructGet intIdx 1])
+  Right (code ++ [I_RefCast (RefType False (HT_Var conIdx)), I_StructGet conIdx 1])
 
 -- Note [Boxed Int Num operators in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -5708,58 +6110,647 @@ unboxIntArg ctx env intIdx arg = do
 -- already consumes, so no caller shape changes.
 -- See Note [Boxed Int Num operators in WasmGC].
 --
--- | Compile a boxed-@Int@ 'Num' operator application (See Note
--- [Boxed Int Num operators in WasmGC]): @[dict, a, b]@ with the
--- exact @$fNumInt@ dictionary.
+-- Note [Boxed Float Num operators in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The boxed-@Int@ lane (See Note [Boxed Int Num operators in
+-- WasmGC]) generalises by dictionary: @$fNumDouble@ unboxes the
+-- @D#@ payload and applies the @f64@ operator, @$fNumFloat@ the
+-- same on the widened @F#@ payload (See Note [Float widening]),
+-- reboxing with 'struct.new' in both cases. 'Float#' arithmetic
+-- therefore rounds once in @f64@ exactly like the primop lane.
+-- Any other dictionary (e.g. @$fNumInteger@) refuses fail closed.
+-- See Note [Boxed Float Num operators in WasmGC].
+--
+-- | Compile a boxed-'Num' operator application (See Note [Boxed Int
+-- Num operators in WasmGC], See Note [Boxed Float Num operators in
+-- WasmGC]): @[dict, a, b]@ with an exact @$fNumInt@, @$fNumDouble@
+-- or @$fNumFloat@ dictionary.
 cmpNumIntOp :: Ctx -> Env -> MstgIdent -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
 cmpNumIntOp ctx env fun args isTail = do
   let te = cxTe ctx
-  (aArg, bArg) <- case args of
+  (aArg, bArg, con, payloadSort, intOp, dblOp) <- case args of
     [MVarArg dict, a, b]
-      | isNumIntDictIdent dict -> Right (a, b)
-      | otherwise -> refuse "Num operator supports only the Int dictionary"
+      | isNumIntDictIdent dict -> Right (a, b, printIntCon, VT_I64, I_I64Add, I_F64Add)
+      | isNumDoubleDictIdent dict -> Right (a, b, printDoubleCon, VT_F64, I_I64Add, I_F64Add)
+      | isNumFloatDictIdent dict -> Right (a, b, printFloatCon, VT_F64, I_I64Add, I_F64Add)
+      | otherwise -> refuse "Num operator supports only the Int, Double or Float dictionary"
     _ -> refuse "Num operator needs a dictionary and two operands"
-  (intIdx, intTag) <- intConInfo ctx
-  aCode <- unboxIntArg ctx env intIdx aArg
-  bCode <- unboxIntArg ctx env intIdx bArg
-  _ <- checkTail te env [VT_Ref (RefType True (HT_Var intIdx))] isTail
-  let opInstr = case miName fun of
-        "-" -> I_I64Sub
-        "*" -> I_I64Mul
-        _ -> I_I64Add
-      resultRef = VT_Ref (RefType True (HT_Var intIdx))
-  Right ([I_I32Const intTag] ++ aCode ++ bCode ++ [opInstr, I_StructNew intIdx], [resultRef])
+  (conIdx, conTag) <- boxedConInfo ctx con payloadSort
+  aCode <- unboxBoxedArg ctx env conIdx aArg
+  bCode <- unboxBoxedArg ctx env conIdx bArg
+  _ <- checkTail te env [VT_Ref (RefType True (HT_Var conIdx))] isTail
+  let opInstr = case (payloadSort, miName fun) of
+        (VT_F64, "-") -> [I_F64Sub]
+        (VT_F64, "*") -> [I_F64Mul]
+        (VT_F64, _) -> [dblOp]
+        (_, "-") -> [I_I64Sub]
+        (_, "*") -> [I_I64Mul]
+        _ -> [intOp]
+      resultRef = VT_Ref (RefType True (HT_Var conIdx))
+  Right ([I_I32Const conTag] ++ aCode ++ bCode ++ opInstr ++ [I_StructNew conIdx], [resultRef])
 
--- | Compile a @print@ application over the @Int@ 'Show' dictionary
--- (See Note [Standard output in WasmGC]): shapes are
+-- Note [Decimal rendering in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'print' and 'show' over boxed 'Double'\\/@Float@ unbox the
+-- @D#@\\/@F#@ payload (See Note [Boxed Float Num operators in
+-- WasmGC]) and render it with the 'dtos' loop ('cmpDtosCode'): the
+-- integer part through the 'itos' digit loop, up to fifteen
+-- fractional digits packed into an @i64@ (trailing zeros trimmed,
+-- at least one digit kept) and unpacked least-significant first so
+-- the cons order is the textual order, with a @.0@ suffix for
+-- integral values and the sign consed last. The rendering is
+-- exact for values whose exact decimal expansion needs at most
+-- fifteen fractional digits and whose magnitude is below @2^63@;
+-- NaN, infinities, magnitudes at or above @2^63@, and nonzero
+-- magnitudes below @0.1@ (where GHC's 'Show' switches to exponent
+-- notation) trap instead of misprinting. Any other 'Show'
+-- dictionary refuses fail closed at compile time.
+-- See Note [Decimal rendering in WasmGC].
+--
+-- | Compile a @print@ application (See Note [Standard output in
+-- WasmGC], See Note [Decimal rendering in WasmGC]): shapes are
 -- @[dict, value]@ and @[dict, value, state]@ with @dict@ the exact
--- @$fShowInt@ identity, or @[value]@ / @[value, state]@ with no
--- dictionary (the value is then guarded by the @ref.cast@ below, so
--- a non-@Int@ payload traps instead of misprinting). The boxed
--- @I#@ payload is unboxed, rendered by the 'itos' digit loop over
--- the empty spine, and written to stdout with the newline flag.
--- Any other dictionary (e.g. @$fShowString@) refuses fail closed:
--- this lane renders integers only.
+-- @$fShowInt@, @$fShowDouble@ or @$fShowFloat@ identity, or
+-- @[value]@ / @[value, state]@ with no dictionary (the value is
+-- then guarded by the @ref.cast@ below, so a non-@Int@ payload
+-- traps instead of misprinting). The boxed payload is unboxed,
+-- rendered over the empty spine, and written to stdout with the
+-- newline flag. Any other dictionary (e.g. @$fShowBool@) refuses
+-- fail closed.
 cmpPrintInt :: Ctx -> Env -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
 cmpPrintInt ctx env args isTail = do
-  let te = cxTe ctx
-  valueArg <- case args of
+  (kind, valueArg) <- case args of
     [MVarArg dict, value, _st] -> checkDict dict value
     [MVarArg dict, value] -> checkDict dict value
-    [value] -> Right value
-    [value, _st] -> Right value
+    [value] -> Right (PrintInt, value)
+    [value, _st] -> Right (PrintInt, value)
     _ -> refuse "print needs a value (and optional dictionary/state)"
-  (intIdx, _) <- intConInfo ctx
-  nilIdx <- orRefuse (Map.lookup printNilCon (teConIdx te)) ("unknown constructor: " ++ show printNilCon)
-  nilTag <- orRefuse (Map.lookup printNilCon (teConTag te)) ("unknown constructor: " ++ show printNilCon)
-  numCode <- unboxIntArg ctx env intIdx valueArg
-  let spineCode = [I_I32Const nilTag, I_StructNew nilIdx]
-  (itosCode, _) <- cmpItosCode ctx env numCode spineCode False
-  cmpPutStrCode ctx env [I_I32Const 1] itosCode True isTail
+  valueCode <- cmpRefArg ctx env (closureSort (cxTe ctx)) valueArg
+  cmpPrintCode ctx env kind valueCode isTail
   where
     checkDict dict value
-      | isShowIntDictIdent dict = Right value
+      | isShowIntDictIdent dict = Right (PrintInt, value)
+      | isShowDoubleDictIdent dict = Right (PrintDouble, value)
+      | isShowFloatDictIdent dict = Right (PrintFloat, value)
       | otherwise = refuse "print supports only the Int Show dictionary"
+
+-- | Which boxed-scalar payload a 'print'\\/@show@ site renders.
+data PrintKind = PrintInt | PrintDouble | PrintFloat
+
+-- | The 'Show' dictionary kind of an exact dictionary identity.
+printKindOfDict :: MstgIdent -> Maybe PrintKind
+printKindOfDict dict
+  | isShowIntDictIdent dict = Just PrintInt
+  | isShowDoubleDictIdent dict = Just PrintDouble
+  | isShowFloatDictIdent dict = Just PrintFloat
+  | otherwise = Nothing
+
+-- | Render one evaluated boxed-scalar value (already on the stack
+-- as a heap reference) over the empty spine and write it with the
+-- newline flag: the shared tail of 'cmpPrintInt' and the
+-- @>>= print@ special case in 'cmpBindIO'.
+cmpPrintCode :: Ctx -> Env -> PrintKind -> [Instr] -> Bool -> Either String ([Instr], [ValType])
+cmpPrintCode ctx env kind valueCode isTail = do
+  let te = cxTe ctx
+  nilIdx <- orRefuse (Map.lookup printNilCon (teConIdx te)) ("unknown constructor: " ++ show printNilCon)
+  nilTag <- orRefuse (Map.lookup printNilCon (teConTag te)) ("unknown constructor: " ++ show printNilCon)
+  let spineCode = [I_I32Const nilTag, I_StructNew nilIdx]
+  renderCode <- case kind of
+    PrintInt -> do
+      (intIdx, _) <- intConInfo ctx
+      let numCode = valueCode ++ [I_RefCast (RefType False (HT_Var intIdx)), I_StructGet intIdx 1]
+      (code, _) <- cmpItosCode ctx env numCode spineCode False
+      Right code
+    PrintDouble -> renderDouble printDoubleCon spineCode
+    PrintFloat -> renderDouble printFloatCon spineCode
+  cmpPutStrCode ctx env [I_I32Const 1] renderCode True isTail
+  where
+    renderDouble con spineCode = do
+      (conIdx, _) <- boxedConInfo ctx con VT_F64
+      let numCode = valueCode ++ [I_RefCast (RefType False (HT_Var conIdx)), I_StructGet conIdx 1]
+      (code, _) <- cmpDtosCode ctx env numCode spineCode False
+      Right code
+
+-- | Compile a 'show' application (See Note [Heap strings in
+-- WasmGC]): @[dict, value]@ with an exact @$fShowInt@,
+-- @$fShowDouble@ or @$fShowFloat@ dictionary renders the boxed
+-- payload over the empty spine and returns the heap spine. Any
+-- other dictionary refuses fail closed.
+cmpShow :: Ctx -> Env -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpShow ctx env args isTail = do
+  let te = cxTe ctx
+  (kind, valueArg) <- case args of
+    [MVarArg dict, value] -> case printKindOfDict dict of
+      Just k -> Right (k, value)
+      Nothing -> refuse "show supports only the Int, Double and Float Show dictionaries"
+    [MVarArg dict, value, _st] -> case printKindOfDict dict of
+      Just k -> Right (k, value)
+      Nothing -> refuse "show supports only the Int, Double and Float Show dictionaries"
+    _ -> refuse "show needs a dictionary and a value"
+  nilIdx <- orRefuse (Map.lookup printNilCon (teConIdx te)) ("unknown constructor: " ++ show printNilCon)
+  nilTag <- orRefuse (Map.lookup printNilCon (teConTag te)) ("unknown constructor: " ++ show printNilCon)
+  valueCode <- cmpRefArg ctx env (closureSort te) valueArg
+  _ <- checkTail te env [closureSort te] isTail
+  let spineCode = [I_I32Const nilTag, I_StructNew nilIdx]
+  case kind of
+    PrintInt -> do
+      (intIdx, _) <- intConInfo ctx
+      let numCode = valueCode ++ [I_RefCast (RefType False (HT_Var intIdx)), I_StructGet intIdx 1]
+      cmpItosCode ctx env numCode spineCode isTail
+    PrintDouble -> renderShow printDoubleCon valueCode spineCode
+    PrintFloat -> renderShow printFloatCon valueCode spineCode
+  where
+    renderShow con valueCode spineCode = do
+      (conIdx, _) <- boxedConInfo ctx con VT_F64
+      let numCode = valueCode ++ [I_RefCast (RefType False (HT_Var conIdx)), I_StructGet conIdx 1]
+      cmpDtosCode ctx env numCode spineCode isTail
+
+-- | The @[]@\\/@:\\/@\\/@C#@ spine shape shared by the heap-string
+-- loops (See Note [Heap strings in WasmGC]): constructor indices
+-- and stored tags for the lane constructors.
+spineShape :: Ctx -> Either String (Word32, Integer, Word32, Integer, Word32, Integer, Word32)
+spineShape ctx = do
+  let te = cxTe ctx
+  consIdx <- orRefuse (Map.lookup printConsCon (teConIdx te)) ("unknown constructor: " ++ show printConsCon)
+  consTag <- orRefuse (Map.lookup printConsCon (teConTag te)) ("unknown constructor: " ++ show printConsCon)
+  nilTag <- orRefuse (Map.lookup printNilCon (teConTag te)) ("unknown constructor: " ++ show printNilCon)
+  nilIdx <- orRefuse (Map.lookup printNilCon (teConIdx te)) ("unknown constructor: " ++ show printNilCon)
+  charIdx <- orRefuse (Map.lookup printCharCon (teConIdx te)) ("unknown constructor: " ++ show printCharCon)
+  charTag <- orRefuse (Map.lookup printCharCon (teConTag te)) ("unknown constructor: " ++ show printCharCon)
+  listTy <- orRefuse (Map.lookup printConsCon (teConTycon te)) ("unknown constructor: " ++ show printConsCon)
+  listIdx <- orRefuse (Map.lookup listTy (teTyIdx te)) ("unknown tycon: " ++ show listTy)
+  Right (consIdx, consTag, nilIdx, nilTag, charIdx, charTag, listIdx)
+
+-- | The decimal renderer over pre-evaluated operand code (See Note
+-- [Decimal rendering in WasmGC]): an @f64@ value fragment plus a
+-- spine fragment become the rendered spine consed onto the tail.
+cmpDtosCode :: Ctx -> Env -> [Instr] -> [Instr] -> Bool -> Either String ([Instr], [ValType])
+cmpDtosCode ctx env numCode spineCode isTail = do
+  let te = cxTe ctx
+  (consIdx, consTag, _nilIdx, _nilTag, charIdx, charTag, _listIdx) <- spineShape ctx
+  (valL, remL, intL, packL, lenL, signL, accL) <- dtosTmpOf ctx env
+  _ <- checkTail te env [closureSort te] isTail
+  let charCell payload = [I_I32Const charTag] ++ payload ++ [I_StructNew charIdx]
+      consCell hd tl = [I_I32Const consTag] ++ hd ++ tl ++ [I_StructNew consIdx]
+      digitC d = charCell [I_I64Const d]
+      -- First exit guard of a @block { loop { ... } }@ (the
+      -- 'cmpPutStrCode' walk precedent): from inside the @if@ the
+      -- @block@ is depth two.
+      exitOn cond = cond ++ [I_If BT_Empty [I_Br 2] []]
+      packLoop =
+        [ I_Block BT_Empty
+            [ I_Loop BT_Empty
+                ( exitOn [I_LocalGet remL, I_F64Const 0, I_F64Eq]
+                    ++ exitOn [I_LocalGet lenL, I_I64Const 15, I_I64GeS]
+                    ++ [ I_LocalGet remL, I_F64Const 10, I_F64Mul, I_LocalSet remL
+                       , I_LocalGet packL, I_I64Const 10, I_I64Mul
+                       , I_LocalGet remL, I_I64TruncSF64, I_I64Add, I_LocalSet packL
+                       , I_LocalGet remL, I_LocalGet remL, I_I64TruncSF64, I_F64ConvertSI64
+                       , I_F64Sub, I_LocalSet remL
+                       , I_LocalGet lenL, I_I64Const 1, I_I64Add, I_LocalSet lenL
+                       , I_Br 0
+                       ]
+                )
+            ]
+        ]
+      trimLoop =
+        [ I_Block BT_Empty
+            [ I_Loop BT_Empty
+                ( exitOn [I_LocalGet lenL, I_I64Const 1, I_I64LeS]
+                    ++ exitOn [I_LocalGet packL, I_I64Const 10, I_I64RemS, I_I64Const 0, I_I64Ne]
+                    ++ [ I_LocalGet packL, I_I64Const 10, I_I64DivS, I_LocalSet packL
+                       , I_LocalGet lenL, I_I64Const 1, I_I64Sub, I_LocalSet lenL
+                       , I_Br 0
+                       ]
+                )
+            ]
+        ]
+      unpackLoop =
+        [ I_Block BT_Empty
+            [ I_Loop BT_Empty
+                ( exitOn [I_LocalGet lenL, I_I64Const 0, I_I64Eq]
+                    ++ (consCell (charCell [I_LocalGet packL, I_I64Const 10, I_I64RemS, I_I64Const 48, I_I64Add]) [I_LocalGet accL]
+                         ++ [I_LocalSet accL])
+                    ++ [ I_LocalGet packL, I_I64Const 10, I_I64DivS, I_LocalSet packL
+                       , I_LocalGet lenL, I_I64Const 1, I_I64Sub, I_LocalSet lenL
+                       , I_Br 0
+                       ]
+                )
+            ]
+        ]
+      intLoop =
+        [ I_Block BT_Empty
+            [ I_Loop BT_Empty
+                ( exitOn [I_LocalGet intL, I_I64Const 0, I_I64Eq]
+                    ++ (consCell (charCell [I_LocalGet intL, I_I64Const 10, I_I64RemU, I_I64Const 48, I_I64Add]) [I_LocalGet accL]
+                         ++ [I_LocalSet accL])
+                    ++ [ I_LocalGet intL, I_I64Const 10, I_I64DivU, I_LocalSet intL
+                       , I_Br 0
+                       ]
+                )
+            ]
+        ]
+      consDigitC d = consCell (digitC d) [I_LocalGet accL] ++ [I_LocalSet accL]
+      smallGuard =
+        [ I_LocalGet valL, I_F64Abs, I_F64Const 0, I_F64Gt
+        , I_LocalGet valL, I_F64Abs, I_F64Const 0.1, I_F64Lt
+        , I_I32And
+        , I_If BT_Empty [I_Unreachable] []
+        ]
+  Right
+    ( numCode ++ [I_LocalSet valL, I_I64Const 0, I_LocalSet signL]
+        ++ spineCode ++ [I_LocalSet accL]
+        ++ [ I_LocalGet valL, I_LocalGet valL, I_F64Ne, I_If BT_Empty [I_Unreachable] [] ]
+        ++ [ I_LocalGet valL, I_F64Abs, I_F64Const 9.223372036854776e18, I_F64Ge
+           , I_If BT_Empty [I_Unreachable] []
+           ]
+        ++ smallGuard
+        ++ [ I_LocalGet valL, I_F64Const 0, I_F64Lt
+           , I_If BT_Empty
+               [I_I64Const 1, I_LocalSet signL, I_LocalGet valL, I_F64Neg, I_LocalSet valL]
+               []
+           , I_LocalGet valL, I_I64TruncSF64, I_LocalSet intL
+           , I_LocalGet valL, I_LocalGet intL, I_F64ConvertSI64, I_F64Sub, I_LocalSet remL
+           , I_I64Const 0, I_LocalSet packL, I_I64Const 0, I_LocalSet lenL
+           ]
+        ++ packLoop ++ trimLoop
+        -- Sentinel: an untouched fraction (no digits packed)
+        -- renders as @0@; the unpack loop drains both counters,
+        -- so the marker rides the packed-digits slot.
+        ++ [ I_LocalGet lenL, I_I64Eqz
+           , I_If BT_Empty [I_I64Const (-1), I_LocalSet packL] []
+           ]
+        ++ unpackLoop
+        ++ [ I_LocalGet packL, I_I64Const 0, I_I64LtS
+           , I_If BT_Empty (consDigitC 48) []
+           ]
+        ++ consDigitC 46
+        ++ [ I_LocalGet intL, I_I64Eqz
+           , I_If BT_Empty (consDigitC 48) []
+           ]
+        ++ intLoop
+        ++ [ I_LocalGet signL, I_I64Eqz
+           , I_If BT_Empty [] (consDigitC 45)
+           , I_LocalGet accL
+           ]
+    , [closureSort te]
+    )
+
+-- Note [Heap strings in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Dynamic @[Char]@ manipulation (See Note [Standard output in
+-- WasmGC] for the literal lane): @(++)@ and @map@ walk a heap
+-- spine at runtime, allocating fresh @:@\\/@C#@ cells. Both loops
+-- run in two passes over the @strTmp@ triple (cursor, accumulator,
+-- result): the first pass conses onto an accumulator (reversing),
+-- the second conses the reversal onto the tail (for @map@, onto
+-- the empty spine), restoring textual order with only forward
+-- iteration. @map@ applies its function argument through
+-- 'call_ref' (re-emitting the effect-free funcref fragment each
+-- iteration) or, for the exact @toUpper@ identity, an inline
+-- @a@\\/@z@ range shift on the unboxed payload. A non-@[]@\\/@:@
+-- spine cell traps through the tag guard, never misreads.
+-- See Note [Heap strings in WasmGC].
+--
+-- | Compile a @(++)@ application (See Note [Heap strings in
+-- WasmGC]): @[xs, ys]@ appends two heap spines.
+cmpAppend :: Ctx -> Env -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpAppend ctx env args isTail = do
+  let te = cxTe ctx
+  (xsArg, ysArg) <- case args of
+    [xs, ys] -> Right (xs, ys)
+    [xs, ys, _st] -> Right (xs, ys)
+    _ -> refuse "append needs two strings"
+  xsCode <- cmpRefArg ctx env (closureSort te) xsArg
+  ysCode <- cmpRefArg ctx env (closureSort te) ysArg
+  (curL, accL, resL) <- strTmpOf ctx env
+  _ <- checkTail te env [closureSort te] isTail
+  (code, _) <- spineLoopCode ctx env curL accL resL xsCode ysCode (\hd -> Right hd)
+  Right (code, [closureSort te])
+
+-- | Compile a @map@ application (See Note [Heap strings in
+-- WasmGC]): @[fun, spine]@ with @fun@ a global or local function
+-- of one reference argument and result, or the exact @toUpper@.
+cmpMap :: Ctx -> Env -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpMap ctx env args isTail = do
+  let te = cxTe ctx
+  (funArg, spineArg) <- case args of
+    [fun, spine] -> Right (fun, spine)
+    _ -> refuse "map needs a function and a string"
+  spineCode <- cmpRefArg ctx env (closureSort te) spineArg
+  (curL, accL, resL) <- strTmpOf ctx env
+  _ <- checkTail te env [closureSort te] isTail
+  nilCode <- nilSpineCode ctx
+  case funArg of
+    MVarArg ident | isToUpperIdent ident -> do
+      tmp <- loopTmpOf ctx env
+      (code, _) <- spineLoopCode ctx env curL accL resL spineCode nilCode (toUpperHead tmp)
+      Right (code, [closureSort te])
+    MVarArg ident -> do
+      (sigIdx, sig, funCode) <- resolveFunValue ctx env ident
+      _ <- case (ftParams sig, ftResults sig) of
+        ([VT_Ref _], [VT_Ref _]) -> Right ()
+        _ -> refuse "map function must take and return one reference"
+      let applyHead hd = Right (funCode ++ hd ++ [I_CallRef sigIdx])
+      (code, _) <- spineLoopCode ctx env curL accL resL spineCode nilCode applyHead
+      Right (code, [closureSort te])
+    MLitArg _ -> refuse "map needs a function"
+  where
+    -- The exact @toUpper@ identity (See Note [Heap strings in
+    -- WasmGC]): unbox the @C#@ payload, shift @a@-@z@ down by the
+    -- case gap through the loop scratch, and rebox. The scratch
+    -- holds the payload across the range test (the 'tee' leaves
+    -- it on the stack for the comparison, the slot keeps it for
+    -- both branches).
+    toUpperHead tmp hd = do
+      (_consIdx, _consTag, _nilIdx, _nilTag, charIdx, charTag, _listIdx) <- spineShape ctx
+      let payload = hd ++ [I_RefCast (RefType False (HT_Var charIdx)), I_StructGet charIdx 1]
+          inRange =
+            [ I_LocalTee tmp, I_I64Const 97, I_I64GeS
+            , I_LocalGet tmp, I_I64Const 122, I_I64LeS, I_I32And
+            ]
+          shifted =
+            inRange
+              ++ [ I_If (BT_Val VT_I64)
+                     [I_LocalGet tmp, I_I64Const 32, I_I64Sub]
+                     [I_LocalGet tmp]
+                 ]
+      Right ([I_I32Const charTag] ++ payload ++ shifted ++ [I_StructNew charIdx])
+
+-- | The empty-spine cell fragment shared by the heap-string loops.
+nilSpineCode :: Ctx -> Either String [Instr]
+nilSpineCode ctx = do
+  (_consIdx, _consTag, nilIdx, nilTag, _charIdx, _charTag, _listIdx) <- spineShape ctx
+  Right [I_I32Const nilTag, I_StructNew nilIdx]
+
+-- | Resolve a function-valued argument to its signature index,
+-- signature and effect-free funcref fragment (the 'cmpCallArg'
+-- higher-order branches, factored for 'map' and '>>='): locals
+-- through their funcref sort, globals through the function table.
+resolveFunValue :: Ctx -> Env -> MstgIdent -> Either String (Word32, FuncType, [Instr])
+resolveFunValue ctx env ident
+  | isLocalIdent ident = case Map.lookup ident (envVars env) of
+      Just (VIFun _ sigIdx _) -> do
+        sig <- orRefuse (Map.lookup sigIdx (cxSigTypes ctx)) "unknown signature"
+        (code, _) <- cmpVar ctx env ident
+        Right (sigIdx, sig, code)
+      _ -> refuse "higher-order argument must be a function"
+  | otherwise = do
+      key <- orRefuse (Map.lookup ident (cxGlobOf ctx)) ("unknown function: " ++ show ident)
+      sigIdx <- orRefuse (Map.lookup key (cxFunTypeIdx ctx)) "unknown function type"
+      sig <- orRefuse (Map.lookup sigIdx (cxSigTypes ctx)) "unknown signature"
+      fidx <- orRefuse (Map.lookup key (cxFunIdx ctx)) "unknown function"
+      Right (sigIdx, sig, [I_RefFunc fidx])
+
+-- | The two-pass spine walk shared by @(++)@ and @map@ (See Note
+-- [Heap strings in WasmGC]): pass one conses the transformed
+-- heads onto an accumulator (reversing the spine), pass two
+-- conses the reversal onto the tail fragment, restoring order.
+-- The transform receives the head-cell fragment of each element.
+spineLoopCode :: Ctx -> Env -> Word32 -> Word32 -> Word32 -> [Instr] -> [Instr] -> ([Instr] -> Either String [Instr]) -> Either String ([Instr], [ValType])
+spineLoopCode ctx _env curL accL resL firstCode tailCode transform = do
+  let te = cxTe ctx
+  (consIdx, consTag, _nilIdx, nilTag, _charIdx, _charTag, listIdx) <- spineShape ctx
+  nilCode <- nilSpineCode ctx
+  let nonNull idx = RefType False (HT_Var idx)
+      tagCode = [I_LocalGet curL, I_RefCast (nonNull listIdx), I_StructGet listIdx 0]
+      headCode = [I_LocalGet curL, I_RefCast (nonNull consIdx), I_StructGet consIdx 1]
+      tailCode' = [I_LocalGet curL, I_RefCast (nonNull consIdx), I_StructGet consIdx 2]
+      guardExit =
+        tagCode ++ [I_I32Const nilTag, I_I32Eq, I_If BT_Empty [I_Br 2] []]
+          ++ tagCode ++ [I_I32Const consTag, I_I32Ne, I_If BT_Empty [I_Unreachable] []]
+  mappedHead <- transform headCode
+  let pass1 =
+        [ I_Block BT_Empty
+            [ I_Loop BT_Empty
+                ( guardExit
+                    ++ (consCellInstr consTag consIdx mappedHead [I_LocalGet accL] ++ [I_LocalSet accL])
+                    ++ (tailCode' ++ [I_LocalSet curL, I_Br 0])
+                )
+            ]
+        ]
+      pass2 =
+        [ I_Block BT_Empty
+            [ I_Loop BT_Empty
+                ( guardExit
+                    ++ (consCellInstr consTag consIdx headCode [I_LocalGet resL] ++ [I_LocalSet resL])
+                    ++ (tailCode' ++ [I_LocalSet curL, I_Br 0])
+                )
+            ]
+        ]
+  Right
+    ( firstCode ++ [I_LocalSet curL]
+        ++ nilCode ++ [I_LocalSet accL]
+        ++ pass1
+        ++ tailCode ++ [I_LocalSet resL, I_LocalGet accL, I_LocalSet curL]
+        ++ pass2
+        ++ [I_LocalGet resL]
+    , [closureSort te]
+    )
+  where
+    consCellInstr cTag cIdx hd tl = [I_I32Const cTag] ++ hd ++ tl ++ [I_StructNew cIdx]
+
+-- Note [Deferred effect thunks in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- STG lets are thunks: an @IO@ action bound by a let runs when the
+-- sequencing expression forces it, in use-site order. Eager strict
+-- lowering ('LCStrict') instead evaluated every let-bound action
+-- at its let point, and GHC nests the lets in reverse forcing
+-- order, so a read printed the pre-write value (silent miscompile
+-- of @writeIORef r 42 >> readIORef r >>= print@, which printed
+-- @40@). Effect-headed thunks ('LCDeferred', classification in
+-- 'classifyThunk', plus the one-level top-level lookahead in
+-- 'classifyAll' for wrappers such as @readShow r@) therefore emit
+-- no binding code: 'cmpLet'
+-- compiles only the let body, and 'cmpVar' inlines the thunk body
+-- at its single use site ('checkDeferredUses' refuses more than
+-- one use, where inlining would repeat effects; zero uses never
+-- run, matching lazy forcing). Capture locals are the same slots
+-- at the use site, so no lifting is needed. The deferred set also
+-- exempts the eta-expanded @>>= print@ continuation from funcref
+-- constraint collection, and 'papPrintFlag' recognises it through
+-- the deferred body. Pure thunks keep their existing classes, so
+-- programs without effect thunks are byte-identical.
+
+-- Note [IORef in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- The high-level 'IORef' operations of @GHC.Internal.IORef@ and
+-- the sequential 'IO' bind pair lower onto the @$SyncCell@ struct
+-- (See Note [Sequential synchronisation cells in WasmGC]) exactly
+-- like their @#@ primop spellings: 'newIORef' allocates a full
+-- cell, 'readIORef' projects the value field, 'writeIORef' stores it
+-- and yields the unit dummy. '>>=' and '>>' over the exact
+-- @$fMonadIO@ dictionary compose actions eagerly in program
+-- order: the action operand is a thunk whose forcing the
+-- existing machinery emits, the result feeds the continuation
+-- through 'call_ref' (or, for the exact 'print'\\/@putStrLn@
+-- identities, the print lane directly). Any other dictionary
+-- refuses fail closed. Values ride @$Closure@ sorts like every
+-- other heap value, so an @IORef Double@ stores the boxed @D#@.
+-- See Note [IORef in WasmGC].
+--
+-- | Compile a 'newIORef' application (See Note [IORef in
+-- WasmGC]): @[value]@ (state erased) allocates a full cell.
+cmpNewIORef :: Ctx -> Env -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpNewIORef ctx env args isTail = do
+  let te = cxTe ctx
+  valArg <- case args of
+    [val] -> Right val
+    [val, _st] -> Right val
+    _ -> refuse "newIORef needs a value"
+  valCode <- cmpRefArg ctx env (closureSort te) valArg
+  let cellIdx = teSyncCellIdx te
+      cellRef = VT_Ref (RefType True (HT_Var cellIdx))
+  _ <- checkTail te env [cellRef] isTail
+  Right ([I_I32Const 0] ++ valCode ++ [I_I64Const 1, I_StructNew cellIdx], [cellRef])
+
+-- | Compile a 'readIORef' application (See Note [IORef in
+-- WasmGC]): @[cell]@ (state erased) projects the stored value.
+cmpReadIORef :: Ctx -> Env -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpReadIORef ctx env args isTail = do
+  let te = cxTe ctx
+  cellArg <- case args of
+    [cell] -> Right cell
+    [cell, _st] -> Right cell
+    _ -> refuse "readIORef needs a cell"
+  let cellIdx = teSyncCellIdx te
+  (rawCellCode, _cellSort) <- cmpForceArg ctx env cellArg
+  let cellCode = rawCellCode ++ [I_RefCast (RefType False (HT_Var cellIdx))]
+  _ <- checkTail te env [closureSort te] isTail
+  Right (cellCode ++ [I_StructGet cellIdx 1], [closureSort te])
+
+-- | Compile a 'writeIORef' application (See Note [IORef in
+-- WasmGC]): @[cell, value]@ (state erased) stores and yields the
+-- unit dummy.
+cmpWriteIORef :: Ctx -> Env -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpWriteIORef ctx env args isTail = do
+  let te = cxTe ctx
+  (cellArg, valArg) <- case args of
+    [cell, val] -> Right (cell, val)
+    [cell, val, _st] -> Right (cell, val)
+    _ -> refuse "writeIORef needs a cell and a value"
+  let cellIdx = teSyncCellIdx te
+  (rawCellCode, _cellSort) <- cmpForceArg ctx env cellArg
+  let cellCode = rawCellCode ++ [I_RefCast (RefType False (HT_Var cellIdx))]
+  valCode <- cmpRefArg ctx env (closureSort te) valArg
+  _ <- checkTail te env [VT_I64] isTail
+  Right (cellCode ++ valCode ++ [I_StructSet cellIdx 1, I_I64Const 0], [VT_I64])
+
+-- | Force one action operand to its single result value (See
+-- Note [IORef in WasmGC]): variables force through 'cmpVar' at
+-- their own sort, literals through the closure lane.
+cmpForceArg :: Ctx -> Env -> MstgArg -> Either String ([Instr], ValType)
+cmpForceArg ctx env arg = case arg of
+  MVarArg ident -> cmpVar ctx env ident
+  MLitArg NullAddrLit -> Right ([I_I64Const 0], VT_I64)
+  MLitArg _ -> do
+    code <- cmpRefArg ctx env (closureSort (cxTe ctx)) arg
+    Right (code, closureSort (cxTe ctx))
+
+-- | Whether a continuation argument is a let-bound partial
+-- application of 'print' (@Just True@) or 'putStrLn'
+-- (@Just False@): the lifted thunk table (@cxLiftBind@\\mxLiftKey@)
+-- resolves the local to its thunk definition, whose body heads
+-- with the exact print identity (See Note [IORef in WasmGC]).
+papPrintFlag :: Ctx -> Env -> MstgArg -> Maybe Bool
+papPrintFlag ctx env arg = case arg of
+  MVarArg ident -> case deferredBodyOf ctx env ident of
+    -- See Note [Deferred effect thunks in WasmGC]: the eta-expanded
+    -- 'print' continuation is a deferred thunk, not a lifted
+    -- closure; its inlined body heads the same print lane.
+    Just sub -> headFlag sub
+    Nothing -> do
+      name <- Map.lookup (envKey env, ident) (cxLiftBind ctx)
+      key <- Map.lookup name (cxLiftKey ctx)
+      def <- Map.lookup key (cxDefs ctx)
+      headFlag (fdBody def)
+  MLitArg _ -> Nothing
+  where
+    headFlag expr = case expr of
+      MApp fun _
+        | isPrintIdent fun -> Just True
+        | isPutStrLnIdent fun -> Just False
+      MDirectCall fun _ _
+        | isPrintIdent fun -> Just True
+        | isPutStrLnIdent fun -> Just False
+      MLet _ _ body -> headFlag body
+      _ -> Nothing
+
+-- | Compile an 'IO' '>>=' application (See Note [IORef in
+-- WasmGC]): @[dict, action, continuation]@ (state erased) over
+-- the exact @$fMonadIO@ dictionary forces the action thunk,
+-- feeds its result to the continuation, and tail-calls it in
+-- tail position. The exact 'print' and 'putStrLn' continuations
+-- go through the print lane (their dictionaries are implicit in
+-- the unapplied spelling, so the payload guard is the
+-- 'ref.cast' of 'cmpPrintCode').
+cmpBindIO :: Ctx -> Env -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpBindIO ctx env args isTail = do
+  let te = cxTe ctx
+  (actionArg, funArg) <- case args of
+    [MVarArg dict, action, fun]
+      | isMonadIODictIdent dict -> Right (action, fun)
+      | otherwise -> refuse "bind supports only the IO Monad dictionary"
+    [MVarArg dict, action, fun, _st]
+      | isMonadIODictIdent dict -> Right (action, fun)
+      | otherwise -> refuse "bind supports only the IO Monad dictionary"
+    _ -> refuse "bind needs a dictionary, an action and a continuation"
+  case funArg of
+    MVarArg ident | isPrintIdent ident -> do
+      (valueCode, _valueSort) <- cmpForceArg ctx env actionArg
+      cmpPrintCode ctx env PrintInt valueCode isTail
+    MVarArg ident | isPutStrLnIdent ident -> do
+      (spineCode, _spineSort) <- cmpForceArg ctx env actionArg
+      cmpPutStrCode ctx env [I_I32Const 1] spineCode True isTail
+    -- A let-bound partial application of 'print' or 'putStrLn'
+    -- (the eta-expanded continuation STG emits for
+    -- @action >>= print@, See Note [IORef in WasmGC]) is the same
+    -- print lane with the action value in the value position.
+    _ | Just True <- papPrintFlag ctx env funArg -> do
+      (valueCode, _valueSort) <- cmpForceArg ctx env actionArg
+      cmpPrintCode ctx env PrintInt valueCode isTail
+    _ | Just False <- papPrintFlag ctx env funArg -> do
+      (spineCode, _spineSort) <- cmpForceArg ctx env actionArg
+      cmpPutStrCode ctx env [I_I32Const 1] spineCode True isTail
+    MVarArg ident -> do
+      (sigIdx, sig, funCode) <- resolveFunValue ctx env ident
+      (_paramSort, results) <- case ftParams sig of
+        [param] -> Right (param, ftResults sig)
+        _ -> refuse "bind continuation must take one argument"
+      -- Force at the thunk's own sort (See Note [IORef in
+      -- WasmGC]): the continuation parameter sort is the
+      -- declared @IORef@ reference, while the cell thunk
+      -- produces the @$SyncCell@ sort; 'call_ref' subtyping at
+      -- the verifier is the check, not an expected-sort refusal
+      -- here.
+      (actionCode, _actionSort) <- cmpForceArg ctx env actionArg
+      _ <- checkTail te env results isTail
+      let plain = actionCode ++ funCode ++ [I_CallRef sigIdx]
+          finishCall
+            | not isTail = plain
+            | results == envResults env = actionCode ++ funCode ++ [I_ReturnCallRef sigIdx]
+            | otherwise = plain ++ [I_Return]
+      Right (finishCall, results)
+    MLitArg _ -> refuse "bind needs a continuation function"
+
+-- | Compile an 'IO' '>>' application (See Note [IORef in
+-- WasmGC]): @[dict, first, second]@ (state erased) forces the
+-- first action, drops its result, and continues with the second.
+cmpThenIO :: Ctx -> Env -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpThenIO ctx env args isTail = do
+  let te = cxTe ctx
+  (firstArg, secondArg) <- case args of
+    [MVarArg dict, first, second]
+      | isMonadIODictIdent dict -> Right (first, second)
+      | otherwise -> refuse "then supports only the IO Monad dictionary"
+    [MVarArg dict, first, second, _st]
+      | isMonadIODictIdent dict -> Right (first, second)
+      | otherwise -> refuse "then supports only the IO Monad dictionary"
+    _ -> refuse "then needs a dictionary and two actions"
+  (firstCode, _) <- cmpForceArg ctx env firstArg
+  (secondCode, secondSort) <- cmpForceArg ctx env secondArg
+  _ <- checkTail te env [secondSort] isTail
+  Right (firstCode ++ [I_Drop] ++ secondCode, [secondSort])
 
 -- | Compile constructor construction (@struct.new@ with tag first).
 cmpCon :: Ctx -> Env -> MstgIdent -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
@@ -6251,6 +7242,9 @@ cmpLet ctx env binder rhs body isTail = do
   cls <- orRefuse (Map.lookup (binderIdent binder) (layLets layout)) "unclassified let binding"
   case cls of
     LCMemo _ -> cmpExpr ctx env body isTail
+    -- See Note [Deferred effect thunks in WasmGC]: no binding code
+    -- at the let point; 'cmpVar' inlines the body at its use site.
+    LCDeferred _ -> cmpExpr ctx env body isTail
     _ -> do
       (bindCode, produced) <- cmpBinding cls
       idx <- bindingIdx cls produced
@@ -6275,6 +7269,7 @@ cmpLet ctx env binder rhs body isTail = do
         fidx <- orRefuse (Map.lookup lkey (cxFunIdx ctx)) "unknown function"
         return ([I_RefFunc fidx], VT_Ref (RefType False (HT_Var tidx)))
       LCMemo _ -> refuse "internal: memoized let needs no binding code"
+      LCDeferred _ -> refuse "internal: deferred let needs no binding code"
     bindingIdx cls produced = case Map.lookup (binderIdent binder) (envVars env) of
       Just (VIStack sort idx) -> case cls of
         LCLifted _ -> refuse "lifted binding is not a plain local"
@@ -6591,6 +7586,11 @@ collectRefFuncs ctx order = dedup <$> concat <$> mapM (walkDef ctx) order
           -- See Note [Standard output in WasmGC]: print builtins
           -- take only first-order values.
           | isItosIdent fun || isHPutStr2Ident fun || isPrintIdent fun || isPutStrLnIdent fun || isNumIntOpIdent fun = Right []
+          -- See Notes [Heap strings in WasmGC] and [IORef in WasmGC]:
+          -- the new lanes take only first-order values here ('map'
+          -- and '>>=' function arguments are globals or locals the
+          -- call lowering resolves directly).
+          | isShowIdent fun || isAppendIdent fun || isMapIdent fun || isNewIORefIdent fun || isReadIORefIdent fun || isWriteIORefIdent fun || isBindIOIdent fun || isThenIOIdent fun = Right []
           | otherwise = do
               targetParams <- case isLocalIdent fun of
                 True -> case Map.lookup (key, fun) (cxLiftBind ctx_) of
@@ -10372,6 +11372,7 @@ compileWith profile mod_ entry exportSpecs = do
   let topSet = Set.fromList topOrderReach
       graph0 = callGraph allDefs (discLiftBind disc) topSet
       memoSubs = [(key, sub) | ((key, _), LCMemo sub) <- Map.toList classMap]
+      deferredSites = Set.fromList [site | (site, LCDeferred _) <- Map.toList classMap]
       graph1 = foldr (addMemoEdge disc topSet) graph0 memoSubs
       cyclic = cyclicSet graph1
   mapM_ (vetoCyclic cyclic) (Map.toList classMap)
@@ -10390,7 +11391,7 @@ compileWith profile mod_ entry exportSpecs = do
       rawRes2 = foldr (\tkey acc -> Map.insert tkey [RInt] acc) rawRes thunkKeys
       valRes2 = foldr (\tkey acc -> Map.insert tkey [VT_I64] acc) valRes thunkKeys
   rawParams <- mapM (paramRawsOf te) allDefs2
-  cons <- fmap (foldr appendConstraints noConstraints) (mapM (collectWalk te rawRes2 allDefs2 globOf (discLiftBind disc)) funOrder)
+  cons <- fmap (foldr appendConstraints noConstraints) (mapM (collectWalk te rawRes2 allDefs2 globOf (discLiftBind disc) deferredSites) funOrder)
   (paramSorts, funTypeIdx, sigGroups, sigTypes) <- resolveSigs te allDefs2 rawParams valRes2 funOrder cons
   funParams <- mapM (resolveKeyParams te paramSorts rawParams) funOrder
   let funParamsMap = Map.fromList (zip funOrder funParams)
@@ -10539,8 +11540,14 @@ valSortsResolved te idxToRaw callee env expr = case expr of
           VT_Ref (RefType False _) -> refuse "funcref used as a plain value"
           _ -> Right [sort]
         Nothing -> refuse ("unbound variable: " ++ show ident)
-  MApp fun _ -> callee fun
-  MDirectCall fun _ _ -> callee fun
+  -- See Note [IORef in WasmGC]: '>>' yields its second action's
+  -- value sort (bound thunk sort from the environment).
+  MApp fun args
+    | isThenIOIdent fun -> thenValSort args
+    | otherwise -> callee fun
+  MDirectCall fun args _
+    | isThenIOIdent fun -> thenValSort args
+    | otherwise -> callee fun
   MPureRecCall fun _ _ _ -> callee fun
   MOp op _ resReps _ -> case op of
     MPrimOp name -> case primSpec name of
@@ -10677,6 +11684,16 @@ valSortsResolved te idxToRaw callee env expr = case expr of
       ext <- inferArmEnv te rawScrut binder_ altType_ alt
       extVals <- mapM (concreteVarPair te) ext
       goSorts (foldr (uncurry Map.insert) env extVals) rhs
+    thenValSort args = case args of
+      [_, _, MVarArg lastIdent] -> case Map.lookup lastIdent env of
+        Just sort -> Right [sort]
+        Nothing -> refuse ("unbound variable: " ++ show lastIdent)
+      [_, _, MLitArg lit] -> (: []) <$> litSort lit
+      [_, _, MVarArg lastIdent, _st] -> case Map.lookup lastIdent env of
+        Just sort -> Right [sort]
+        Nothing -> refuse ("unbound variable: " ++ show lastIdent)
+      [_, _, MLitArg lit, _st] -> (: []) <$> litSort lit
+      _ -> refuse "then needs a dictionary and two actions"
     concreteVarPair _ (ident, raw) = case raw of
       RRawFun -> refuse "higher-order binders only in parameter positions"
       -- Bare-funcref Pap slots never bind as case variables
