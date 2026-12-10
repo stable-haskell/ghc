@@ -3470,6 +3470,55 @@ def normalize_cli_stderr(data: bytes) -> bytes:
 # compiler's own (see :func:`run_compiler_and_forward`); adapter
 # refusals (:class:`AdapterError`, exit 2) and GHC CLI banners
 # (:class:`GhcCliError`, exit 1) keep their own lanes unchanged.
+# Note [W270 owned Java usage-banner translation]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The Java drivers historically answered unknown options with seam
+# chrome (``jvm-unknown-java25-ghc-java: unknown option: X`` /
+# ``unknown profiling option: X (want ...)`` plus the long lowercase
+# ``usage:`` dump, and ``ghc-jvm-compiler: unknown option X`` plus the
+# Main usage line), exit 2 -- bytes no ``should_fail`` golden can
+# match (GHC: ``ghc: unrecognised flag: X`` + ``Usage:`` trailer,
+# exit 1). The drivers now emit GHC's banner directly; this seam
+# translates the same anchored owned shapes from older/worker jars
+# and remaps exit 2 -> 1, so goldens compare byte-identical on every
+# route. Only a whole blob starting with the owned banner line AND
+# its own usage line translates: bare ``usage:`` chrome, internal
+# ``ghc-jvm-compiler:`` errors, near-misses without the usage line,
+# American spellings, and malformed ``-O`` tokens (GHC's
+# malformed-integer wording, never unrecognised) pass through
+# untouched, fail-closed (INV-TEST-001/003).
+_JAVA_DRIVER_USAGE_RE = re.compile(
+    rb"jvm-unknown-java25-ghc-java: unknown (?:profiling )?option: "
+    rb"(\S+)(?: \(want [^\n]*)?\nusage: jvm-unknown-java25-ghc-java ")
+_MAIN_USAGE_RE = re.compile(
+    rb"ghc-jvm-compiler: unknown option (\S+)\nusage: ghcjvm\.compiler\.Main ")
+_MALFORMED_OPT_RE = re.compile(rb"-O(?:[^0-9].*)?\Z")
+
+
+def _java_usage_banner_flag(data: bytes) -> str | None:
+    """Flag of an anchored owned Java usage banner, else None."""
+    if not isinstance(data, bytes):
+        raise TypeError('expected bytes, got %s' % (type(data).__name__,))
+    match = _JAVA_DRIVER_USAGE_RE.match(data) or _MAIN_USAGE_RE.match(data)
+    if match is None:
+        return None
+    flag = match.group(1)
+    if not flag.startswith(b'-') or _MALFORMED_OPT_RE.match(flag):
+        return None
+    try:
+        return flag.decode('utf-8')
+    except UnicodeDecodeError:
+        return None
+
+
+def _forwarded_exit_code(rc: int, raw_stderr: bytes) -> int:
+    """GHC exit 1 when an owned Java usage banner translated, else rc."""
+    if rc == 2 and _java_usage_banner_flag(
+            normalize_cli_stderr(raw_stderr)) is not None:
+        return 1
+    return rc
+
+
 def forward_compiler_stderr(data: bytes, keep_progress: bool = False) -> bytes:
     """Forward one compiler stderr blob GHC-faithfully.
 
@@ -3482,6 +3531,9 @@ def forward_compiler_stderr(data: bytes, keep_progress: bool = False) -> bytes:
     anchored chrome above is ever removed.
     """
     body = normalize_cli_stderr(data)
+    banner_flag = _java_usage_banner_flag(body)
+    if banner_flag is not None:
+        return (pkg_compat.unknown_flag_banner(banner_flag) + '\n').encode('utf-8')
     if not keep_progress:
         body = strip_make_progress(body)
     if pkg_compat.is_real_ghc_diagnostic(body):
@@ -3595,6 +3647,8 @@ def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
     sys.stdout.buffer.flush()
     sys.stderr.buffer.write(err)
     sys.stderr.buffer.flush()
+    if proc.returncode == 2:
+        return _forwarded_exit_code(proc.returncode, proc.stderr)
     if proc.returncode < 0:
         signum = -proc.returncode
         # SIGKILL/SIGSTOP cannot be caught or reset via signal.signal (EINVAL).
@@ -4214,12 +4268,13 @@ def forward_worker_result(result: tuple[int, str, str],
     keep = _keep_make_progress(argv)
     if not keep:
         out_b = strip_make_progress(out_b)
+    mapped_rc = _forwarded_exit_code(rc, err_b)
     err_b = forward_compiler_stderr(err_b, keep_progress=keep)
     sys.stdout.buffer.write(out_b)
     sys.stdout.buffer.flush()
     sys.stderr.buffer.write(err_b)
     sys.stderr.buffer.flush()
-    return rc
+    return mapped_rc
 
 
 def render_cli_error(error: BaseException) -> tuple[int, str]:

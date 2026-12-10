@@ -868,11 +868,12 @@ public final class SourceDriver {
           }
           // GHC -O spellings beyond the exact case labels above (such
           // as -O3, which clamps to -O2 per DynFlags) normalize here;
-          // malformed -O shapes (-Ofoo, -O-1) fail closed with exit 2.
+          // malformed -O shapes (-Ofoo, -O-1) fail closed with GHC's
+          // own malformed-integer banner, exit 1 (see unknownFlagError).
           if (arg.startsWith("-O")) {
             String bad = checkMalformedOpt(arg);
             if (bad != null) {
-              return usageError(bad);
+              return malformedOptError(arg);
             }
             opt = normalizeOptLevel(arg);
             break;
@@ -1027,7 +1028,7 @@ public final class SourceDriver {
             break;
           }
           if (arg.startsWith("-o") && arg.length() > 2) {
-            return usageError("unknown option: " + arg);
+            return unknownFlagError(arg);
           }
           // GHC-namespaced single-token flags (-d, -f, -W, -X) are not
           // driver options: they travel verbatim to the frontend (which
@@ -1048,11 +1049,12 @@ public final class SourceDriver {
             // consumed above, such as -package): never silently
             // accept a profiling request the hook cannot route.
             // (-po travels inside +RTS ... -RTS, never bare.)
-            return usageError("unknown profiling option: " + arg
-                + " (want -prof, -px, -fprof-auto*, -fno-prof*, or +RTS -p/-xc/-po)");
+            // Formerly "unknown profiling option: ..."; GHC itself
+            // calls bad -p spellings unrecognised flags, exit 1.
+            return unknownFlagError(arg);
           }
           if (arg.startsWith("-")) {
-            return usageError("unknown option: " + arg);
+            return unknownFlagError(arg);
           }
           sourceArgs.add(arg);
           break;
@@ -1244,7 +1246,8 @@ public final class SourceDriver {
           + "  -rtsopts/-rtsopts=, -j/-j<n> (normalized to -j1 except\n"
           + "  invalid -j0), -m machine flags, and -g/-g<n> are forwarded\n"
           + "  verbatim to the frontend, which validates them; any other\n"
-          + "  unknown option fails closed with exit 2.\n"
+          + "  unknown option fails closed with GHC's unrecognised-flag\n"
+          + "  banner (exit 1).\n"
           + "  Profiling: -prof arms .prof attribution, -px arms -xc\n"
           + "  exception traces, -fprof-auto* arms per-binding scc codegen\n"
           + "  attribution, -fno-prof* disarms last-wins, and\n"
@@ -1270,5 +1273,24 @@ public final class SourceDriver {
     System.err.println("jvm-unknown-java25-ghc-java: " + message);
     System.err.print(USAGE);
     return 2;
+  }
+
+  // Note [W270 GHC-shaped unknown-flag refusals]: GHC itself reports
+  // flags absent from its flag table as `ghc: unrecognised flag: X`
+  // plus the Usage trailer, exit 1; malformed -O carries the
+  // `on the commandline: malformed integer argument in X` wording.
+  // should_fail goldens pin those bytes, so these sites never print
+  // this driver's banner. Every other refusal keeps usageError.
+  private static int unknownFlagError(String flag) {
+    System.err.println("ghc: unrecognised flag: " + flag);
+    System.err.println("Usage: For basic information, try the `--help' option.");
+    return 1;
+  }
+
+  private static int malformedOptError(String arg) {
+    System.err.println(
+        "ghc: on the commandline: malformed integer argument in " + arg);
+    System.err.println("Usage: For basic information, try the `--help' option.");
+    return 1;
   }
 }

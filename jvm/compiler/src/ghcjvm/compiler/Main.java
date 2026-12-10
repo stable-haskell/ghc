@@ -487,7 +487,7 @@ public final class Main {
         }
         casDir = Path.of(value);
       } else if (argv[i].startsWith("--")) {
-        return usage("unknown option " + argv[i]);
+        return unknownFlag(argv[i]);
       } else {
         docs.add(Path.of(argv[i]));
       }
@@ -570,6 +570,16 @@ public final class Main {
       System.err.println("ghc-jvm-compiler: " + TOO_DEEP);
       return 3;
     }
+  }
+
+  // Note [W270 GHC-shaped unknown-flag refusals]: GHC reports flags
+  // absent from its table as `ghc: unrecognised flag: X` plus the
+  // Usage trailer, exit 1 (see SourceDriver.unknownFlagError); every
+  // other Main refusal keeps the usage() banner below, exit 2.
+  private static int unknownFlag(String flag) {
+    System.err.println("ghc: unrecognised flag: " + flag);
+    System.err.println("Usage: For basic information, try the `--help' option.");
+    return 1;
   }
 
   private static int usage(String message) {
