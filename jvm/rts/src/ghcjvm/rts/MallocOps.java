@@ -4110,7 +4110,7 @@ public final class MallocOps {
    * {@code ofAddress} view); every other carrier keeps the exact legacy
    * converter with its pin/copy/refusal behavior bit for bit.
    */
-  private static java.lang.foreign.MemorySegment toNativeAddress(Object arg) {
+  static java.lang.foreign.MemorySegment toNativeAddress(Object arg) {
     if (arg == null) {
       return java.lang.foreign.MemorySegment.NULL;
     }
@@ -6251,13 +6251,13 @@ public final class MallocOps {
       // staticPlanFor above): the target address comes from args[0], the handle
       // is never cached, and the constants below equal the old dynamic values
       // (isCapiPrintf is false and varargStart is 1 for "<dynamic>").
-      int arrow = sig.indexOf("->");
-      if (arrow < 0) {
-        throw new IllegalStateException("REFUSED: malformed FFI signature " + sig);
-      }
-      String argPart = sig.substring(0, arrow).trim();
-      String resRep = sig.substring(arrow + 2).trim();
-      String[] rawArgReps = argPart.isEmpty() ? new String[0] : argPart.split(",");
+      // See Note [Dynamic FFI signature shapes] in FfiNative: both the
+      // compiled lane-0 spelling and the bootstrap C-lanes-only spelling
+      // normalize to a FunPtr lane 0 here; arity mismatches refuse.
+      FfiNative.DynamicSig dynSig =
+          FfiNative.parseDynamicSig(sig, args == null ? 0 : args.length);
+      String[] rawArgReps = dynSig.rawArgReps();
+      String resRep = dynSig.resRep();
       int startIdx = 1;
       int arity = rawArgReps.length - startIdx;
       boolean isCapiPrintf = false;
@@ -6282,10 +6282,7 @@ public final class MallocOps {
         }
       }
       java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
-      if (args == null || args.length < 1) {
-        throw new IllegalStateException("REFUSED: <dynamic> call needs a function-pointer argument");
-      }
-      java.lang.foreign.MemorySegment targetSeg = toNativeAddress(args[0]);
+      java.lang.foreign.MemorySegment targetSeg = FfiNative.targetSegment(args[0]);
       if (targetSeg.address() == 0L) {
         // Fail closed with the RTS refusal dialect, never the FFM
         // downcallHandle IllegalArgumentException for a NULL segment.
