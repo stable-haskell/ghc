@@ -65,6 +65,8 @@ module UnifiedMstgPhasePipe
   , moduleKey
   , moduleDepKeys
   , topoModules
+  , topoModulesChecked
+  , checkModuleKeys
   , flattenTopoLayers
   , CasStore (..)
   , CasStats (..)
@@ -106,7 +108,7 @@ module UnifiedMstgPhasePipe
 import Control.Exception (SomeException, evaluate, try)
 import qualified Data.ByteString as BS
 import Data.Graph (SCC (..), stronglyConnComp)
-import Data.List (isPrefixOf, isSuffixOf, sort)
+import Data.List (isPrefixOf, isSuffixOf, sort, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (mapMaybe)
 import qualified Data.Set as Set
@@ -897,11 +899,14 @@ moduleDepKeys mm = Set.delete (moduleKey mm) (Set.unions (itemRefs ++ tableRefs)
 -- | Layered topological order over modules: dependencies first, each
 -- layer sorted by module key. Strongly connected modules (a cross-module
 -- DeclSCC cycle) share one layer, sorted internally. Duplicate link keys
--- keep the first module. Total: layers cover exactly the input modules.
+-- keep the canonically smallest module (by frozen @.bmstg@ bytes), so
+-- the result is invariant under input permutation even then. Total:
+-- layers cover exactly the input modules. Link entry points that must
+-- refuse duplicates instead use 'topoModulesChecked'.
 topoModules :: [MstgModule] -> [[MstgModule]]
 topoModules mms = map (map (byKey Map.!)) layerKeys
   where
-    pairs = dedupeFirst [(moduleKey mm, mm) | mm <- mms]
+    pairs = dedupeFirst [(moduleKey mm, mm) | mm <- sortOn (\mm -> (moduleKey mm, encodeBmstgBytes mm)) mms]
     byKey = Map.fromList pairs
     keys = Map.keys byKey
     inKeys = Set.fromList keys
@@ -966,6 +971,35 @@ topoModules mms = map (map (byKey Map.!)) layerKeys
     dedupeFirst [] = []
     dedupeFirst ((key, mm) : rest) =
       (key, mm) : [(key2, mm2) | (key2, mm2) <- dedupeFirst rest, key2 /= key]
+
+-- | Refuse modules with an empty unit or name, and duplicate
+-- @(unit, name)@ link keys, fail-closed. Offenders and duplicates are
+-- reported in sorted key order, independent of input order.
+checkModuleKeys :: [MstgModule] -> Either String ()
+checkModuleKeys mms = case offenders of
+  (bad : _) ->
+    Left ("pipe: module with missing unit or name: " ++ show bad ++ " (refusing rather than keying an unkeyed module)")
+  [] -> case dupes of
+    ((unit, name) : _) ->
+      Left ("pipe: duplicate module: " ++ unit ++ "/" ++ name ++ " enters the link twice (refusing rather than shadowing one silently)")
+    [] -> Right ()
+  where
+    offenders = sort [(mstgUnit mm, mstgName mm) | mm <- mms, null (mstgUnit mm) || null (mstgName mm)]
+    dupes = Map.keys (Map.filter (> 1) counts)
+    counts :: Map.Map (String, String) Int
+    counts = goCounts Map.empty mms
+    goCounts acc [] = acc
+    goCounts acc (mm : rest) =
+      let acc' = Map.insertWith (+) (moduleKey mm) 1 acc
+       in acc' `seq` goCounts acc' rest
+
+-- | Checked layered topological order: 'checkModuleKeys' first, then
+-- 'topoModules'. Duplicate keys and missing units refuse instead of
+-- being silently deduped.
+topoModulesChecked :: [MstgModule] -> Either String [[MstgModule]]
+topoModulesChecked mms = do
+  checkModuleKeys mms
+  pure (topoModules mms)
 
 -- | Link order: dependencies before dependents.
 flattenTopoLayers :: [[MstgModule]] -> [MstgModule]

@@ -65,6 +65,8 @@ module PureJvmBootLinker
   , checkBootAbi
   , checkBootEpoch
   , checkDuplicateBootModules
+  , checkDuplicateModules
+  , checkModuleUnits
   , checkMstgTargets
   , strictSum
   ) where
@@ -120,7 +122,7 @@ import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
 import GHC.Types.Error (isEmptyMessages, mkUnknownDiagnostic)
 import GHC.Types.SourceError (throwErrors)
 
-import Jstg.Ast (AstDoc, astModule)
+import Jstg.Ast (AstDoc, astModule, astUnit)
 import MstgAst (MstgModule (..), MstgIdent (..), MstgBinder (..), MstgArg (..), MstgAlt (..), MstgAltCon (..), MstgAltType (..), MstgExpr (..), MstgRhs (..), MstgBind (..), MstgItem (..), MstgDataCon (..), MstgTyCon (..), MstgExternal (..), MstgRep (..), freeVarsRhsSet, isLocalIdent, jvm25Profile)
 import MstgBridge (toJstgDoc)
 import MstgCodec (freezeBinary, freezeText, thawBinary, thawText)
@@ -956,6 +958,8 @@ prepareEntrySlice spec userMods = do
 -- @bridge\/rt@ classes, then assemble the executable jar.
 linkSlicedJar :: BootLinkSpec -> MstgModule -> [MstgModule] -> Either String (BS.ByteString, BootLinkStats)
 linkSlicedJar spec pruned bootMods = do
+  checkModuleUnits (pruned : bootMods)
+  checkDuplicateModules (pruned : bootMods)
   checkDuplicateBootModules bootMods
   case bootMods of
     [] -> Right ()
@@ -996,6 +1000,8 @@ linkSlicedJar spec pruned bootMods = do
 -- pruned slice, and emit. 'linkWorkloadJar' is the 0-pass entry point.
 linkWorkloadJarOpt :: Int -> BootLinkSpec -> [MstgModule] -> [MstgModule] -> Either String (BS.ByteString, BootLinkStats)
 linkWorkloadJarOpt opt spec userMods bootMods = do
+  checkModuleUnits (userMods ++ bootMods)
+  checkDuplicateModules (userMods ++ bootMods)
   checkMstgTargets userMods
   checkDuplicateBootModules bootMods
   pruned <- prepareEntrySlice spec userMods
@@ -1009,7 +1015,7 @@ linkWorkloadJar = linkWorkloadJarOpt 0
 -- | Sort key keeping document order deterministic for the joint
 -- user+boot lowering (mirrors @compileBootArchive@ ordering).
 sortDocs :: [AstDoc] -> [AstDoc]
-sortDocs = sortOn astModule
+sortDocs = sortOn (\doc -> (astUnit doc, astModule doc))
 
 -- | Split a @Module.func@ entry spelling at the last dot for the
 -- merge\/prune stage (mirrors 'MstgToJvmClass' entry handling).
@@ -1152,6 +1158,47 @@ checkDuplicateBootModules mods = case dupes of
       let acc' = Map.insertWith (+) (mstgName mm) 1 acc
        in acc' `seq` goCounts acc' rest
 
+-- | Refuse modules with an empty unit or name fail-closed: an empty
+-- unit makes the @(unit, name)@ link key collide across packages and
+-- stamp boot modules into the wrong unit. Offenders are reported in
+-- sorted key order, independent of input order.
+-- See Note [W199 Pure JVM Boot Linker Hardening].
+checkModuleUnits :: [MstgModule] -> Either String ()
+checkModuleUnits mods = case offenders of
+  [] -> Right ()
+  (bad : _) ->
+    Left
+      ( "link: module with missing unit or name: "
+          ++ show bad
+          ++ " (refusing rather than linking an unkeyed module)"
+      )
+  where
+    offenders =
+      sort [(mstgUnit mm, mstgName mm) | mm <- mods, null (mstgUnit mm) || null (mstgName mm)]
+
+-- | Refuse two modules sharing one @(unit, name)@ link key
+-- fail-closed, across user and boot inputs alike. The reported key
+-- is the smallest duplicated key (map order), so the refusal is
+-- deterministic under input permutation.
+-- See Note [W199 Pure JVM Boot Linker Hardening].
+checkDuplicateModules :: [MstgModule] -> Either String ()
+checkDuplicateModules mods = case dupes of
+  [] -> Right ()
+  ((unit, name) : _) ->
+    Left
+      ( "link: duplicate module: "
+          ++ unit ++ "/" ++ name
+          ++ " enters the link twice (refusing rather than shadowing one silently)"
+      )
+  where
+    dupes = Map.keys (Map.filter (> 1) counts)
+    counts :: Map.Map (String, String) Int
+    counts = goCounts Map.empty mods
+    goCounts acc [] = acc
+    goCounts acc (mm : rest) =
+      let acc' = Map.insertWith (+) (mstgUnit mm, mstgName mm) 1 acc
+       in acc' `seq` goCounts acc' rest
+
 -- | Valid managed-target spellings for this linker.
 -- See Note [W199 Pure JVM Boot Linker Hardening].
 validLinkTargets :: [String]
@@ -1279,12 +1326,17 @@ referencedModules mm = Set.fromList
 
 -- | Select the boot modules reachable from user modules: seeds are the
 -- boot modules named by user references; the closure follows
--- boot-to-boot references to a fixpoint. Output preserves boot input
--- order. With no references the closure is empty (user-only link).
+-- boot-to-boot references to a fixpoint. Output is sorted by
+-- @(name, unit)@, so the reachable slice (and every jar built from
+-- it) is identical under boot-input permutation. With no references
+-- the closure is empty (user-only link).
 reachableBootModules :: [MstgModule] -> [MstgModule] -> [MstgModule]
-reachableBootModules userMods bootMods = filter wanted bootMods
+reachableBootModules userMods bootMods = sortOn bootKey (filter wanted bootMods)
   where
-    byName = Map.fromList [(mstgName mm, mm) | mm <- bootMods]
+    bootKey mm = (mstgName mm, mstgUnit mm)
+    -- Sorted first-wins: on a duplicate name the smallest unit wins
+    -- deterministically instead of depending on input order.
+    byName = Map.fromListWith (\_new old -> old) [(mstgName mm, mm) | mm <- sortOn bootKey bootMods]
     seeds = Set.unions (map referencedModules userMods)
     wanted mm = mstgName mm `Set.member` closure
     closure = go seeds Set.empty
