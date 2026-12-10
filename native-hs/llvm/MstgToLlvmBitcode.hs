@@ -15798,6 +15798,13 @@ sshowDoubleObj fArg precArg xArg = do
       (precVal, precTy) <- lowerArg precArg
       case precTy of
         TyInt 64 -> pure precVal
+        -- Boxed 'Int' precedence: @show@'s @minExpt@ reaches here as
+        -- the floated @I# 0@ CAF (lifted), not a bare 'Int#'. Force
+        -- it and read the payload word, exactly like a boxed 'Double'
+        -- below (w274-s10e).
+        TyPtr -> do
+          obj <- forceObj precVal
+          loadWord obj 0
         _ -> lowerFail
           "MstgToLlvmBitcode: sshowSignedFloat needs an Int# precedence"
   (xVal, xTy) <- lowerArg xArg
