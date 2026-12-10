@@ -2132,9 +2132,11 @@ final class BigNatIntrinsic {
     ClassDesc thisClass = thisClassOf(cg);
     int isCi = consIdx(cg, Extr.IS);
     int ipCi = consIdx(cg, Extr.IP);
-    cb.aload(1);
-    // NOTE: stack order below mirrors emitSlowCall (fiber first); the long
-    // exponent was already pushed, so swap via a temp.
+    // The long exponent is on top of the stack: spill it to a temp BEFORE
+    // loading the fiber, so the emitted order matches emitSlowCall (fiber
+    // first, then the long payload). Loading the fiber first put a
+    // reference under lstore, which the verifier rejects (the long second
+    // slot is not assignable from the fiber type).
     Codegen.Local kTmp = m.alloc(false);
     cb.lstore(kTmp.slot());
     cb.aload(1);
