@@ -18,6 +18,7 @@
 module Main (main) where
 
 import Control.Monad (forM, unless, when)
+import Data.Char (isDigit)
 import Data.List (isPrefixOf, isSuffixOf)
 import Data.Maybe (fromMaybe)
 import System.Directory (createDirectoryIfMissing)
@@ -132,11 +133,19 @@ parseDriverOpts workDir = go (defaultDriverOpts workDir) []
       | arg == "-ddump-jstg" = go (opts {doDump = True}) paths rest
       | arg == "--opt-mstg" = go (opts {doOptPasses = Nothing}) paths rest
       | "--opt-mstg=" `isPrefixOf` arg =
-          case splitComma (drop (length ("--opt-mstg=" :: String)) arg) of
-            [] -> Left "empty --opt-mstg= list (want pass names, none or all)"
-            ["none"] -> go (opts {doOptPasses = Just []}) paths rest
-            ["all"] -> go (opts {doOptPasses = Nothing}) paths rest
-            names -> go (opts {doOptPasses = Just names}) paths rest
+          case drop (length ("--opt-mstg=" :: String)) arg of
+            level | Just _ <- optLevelWord level ->
+              go (setOptLevel opts (optFlagOfWord level)) paths rest
+            word | isBadOptWord word ->
+              Left ("unknown --opt-mstg optimization level " ++ show word ++ " (want -O0, -O1 or -O2)")
+            text -> case splitComma text of
+              [] -> Left "empty --opt-mstg= list (want pass names, levels or all/none)"
+              ["none"] -> go (opts {doOptPasses = Just []}) paths rest
+              ["all"] -> go (opts {doOptPasses = Nothing}) paths rest
+              names -> go (opts {doOptPasses = Just names}) paths rest
+      | Just _ <- optLevelPasses arg = go (setOptLevel opts arg) paths rest
+      | isOptFlag arg =
+          Left ("unknown optimization level " ++ show arg ++ " (want -O0, -O1 or -O2)")
       | arg == "-dmstg-lint" = go (opts {doLint = True}) paths rest
       | arg == "--no-dmstg-lint" = go (opts {doLint = False}) paths rest
       | arg == "--verify-commute" = go (opts {doVerifyCommute = True}) paths rest
@@ -181,13 +190,55 @@ splitComma text =
     [] -> []
     (_ : more) -> splitComma more
 
+-- | MSTG pass names for a GHC-style optimization level flag:
+-- @-O0@ selects no passes, @-O1@ (and bare @-O@) the full default
+-- pipeline (@all@), @-O2@ the full pipeline plus one extra
+-- converged @peephole@ cleanup sweep. Any other @-O'@ spelling is
+-- 'Nothing' here and refused by the parser (fail closed).
+optLevelPasses :: String -> Maybe [String]
+optLevelPasses "-O0" = Just []
+optLevelPasses "-O" = Just ["all"]
+optLevelPasses "-O1" = Just ["all"]
+optLevelPasses "-O2" = Just ["all", "peephole"]
+optLevelPasses _ = Nothing
+
+-- | True for any @-O@ flag carrying only digits (@-O@ itself included).
+isOptFlag :: String -> Bool
+isOptFlag ('-' : 'O' : rest) = all isDigit rest
+isOptFlag _ = False
+
+-- | Level word after @--opt-mstg=@ (@O0@\/@O1@\/@O2@, dash optional)
+-- mapped to its pass names; other words are 'Nothing'.
+optLevelWord :: String -> Maybe [String]
+optLevelWord word = optLevelPasses (optFlagOfWord word)
+
+-- | Canonical @-O'@ flag for a level word (@O2@ -> @-O2@).
+optFlagOfWord :: String -> String
+optFlagOfWord word = case word of
+  ('-' : _) -> word
+  _ -> '-' : word
+
+-- | True for an @O<digits>@ level word outside the admitted set.
+isBadOptWord :: String -> Bool
+isBadOptWord ('O' : rest) = not (null rest) && all isDigit rest && optLevelWord ('O' : rest) == Nothing
+isBadOptWord _ = False
+
+-- | Apply an optimization level (last level flag wins): select its
+-- MSTG passes for '--opt-mstg' and replace any earlier @-O@ GHC
+-- passthrough so front-end and MSTG levels agree.
+setOptLevel :: DriverOpts -> String -> DriverOpts
+setOptLevel opts flag = opts
+  { doOptPasses = optLevelPasses flag
+  , doGhcArgs = flag : filter (not . isOptFlag) (doGhcArgs opts)
+  }
+
 usage :: String -> IO a
 usage msg = do
   prog <- getProgName
   hPutStrLn stderr (prog ++ ": " ++ msg)
   hPutStrLn stderr ("usage: " ++ prog ++ " [--ghc-libdir DIR] [--target jvm25|clr10|wasmgc|llvm-phaseB]")
   hPutStrLn stderr "       [--entry NAME] [--mstg-out DIR] [--bmstg-out DIR] [--jstg-out DIR]"
-  hPutStrLn stderr "       [-ddump-mstg-core] [-ddump-mstg] [-ddump-jstg] [--opt-mstg[=passes]]"
+  hPutStrLn stderr "       [-ddump-mstg-core] [-ddump-mstg] [-ddump-jstg] [--opt-mstg[=passes|-O0|-O1|-O2]] [-O0|-O1|-O2]"
   hPutStrLn stderr "       [-dmstg-lint | --no-dmstg-lint] [--verify-commute | --no-verify-commute]"
   hPutStrLn stderr "       [-x mstg|bmstg|jstg] [--emit-dll PATH] [--emit-wasm PATH] [--emit-bc PATH]"
   hPutStrLn stderr "       [-o JAR] [--work-dir DIR] [GHC-FLAGS...] FILES..."
