@@ -1036,6 +1036,7 @@ def _wrap_remote_cmd(job: dict, state_file: str) -> str:
         f'if [ -d "$_d/scripts" ]; then cd "$_d"; break; fi; done; '
         f'export PATH="/nix/var/nix/profiles/default/bin:'
         f'/opt/homebrew/bin:/usr/local/bin:$PATH"; '
+        f'[ -S /nix/var/nix/daemon-socket/socket ] && export NIX_REMOTE=daemon; '
         f"{mkdir_stmt}"
         f'if [ -f flake.nix ] && command -v nix >/dev/null 2>&1; then '
         f'if command -v timeout >/dev/null 2>&1; then '
