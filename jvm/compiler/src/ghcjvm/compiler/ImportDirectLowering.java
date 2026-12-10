@@ -260,6 +260,124 @@ public final class ImportDirectLowering {
     // B3: Map.copyOf already snapshots; the HashMap round-trip was a second copy.
     Map<String, OptFacts> copy = Map.copyOf(facts);
     METAS.put(new WeakDocKey(doc), new DocMeta(version, copy, Map.of(), false));
+    fileKnownCallees(doc, copy, Map.of());
+  }
+
+  // --------------------------------------------- w278-s3a known-callee table
+
+  /**
+   * w278-s3a: compiled-callee evidence filed from every
+   * {@link Reader}-registered document (boot-archive / {@code --ref-doc}
+   * callees): the closure arity, one rep per argument binder (null when
+   * any binder is multi-rep, i.e. arity-only evidence), and the filed
+   * strictness tokens (null when absent). Keyed by
+   * {@code unit\0module\0name}. {@code arity < 0} is the conflict
+   * sentinel: two compiled documents filed disagreeing evidence for
+   * the same coordinates, so every direct site to that callee fails
+   * closed to the legacy path.
+   */
+  public record KnownCallee(int arity, List<Jstg.Rep> reps, List<String> strictness) {}
+
+  private static final KnownCallee CONFLICT = new KnownCallee(-1, null, null);
+  private static final Map<String, KnownCallee> KNOWN = new ConcurrentHashMap<>();
+
+  private static String knownKey(Ident callee) {
+    return callee.unit() + "\0" + callee.module() + "\0" + callee.name();
+  }
+
+  /**
+   * File (or re-file) one compiled callee's arity/reps/strictness.
+   * Malformed coordinates or element lists file the conflict sentinel
+   * rather than throwing: auxiliary evidence must never break a
+   * compile, and a later disagreement stays fail-closed.
+   */
+  public static void registerKnownCallee(
+      Ident callee, int arity, List<Jstg.Rep> reps, List<String> strictness) {
+    if (callee == null || callee.isLocal() || arity < 0
+        || callee.unit() == null || callee.unit().isEmpty()
+        || callee.module() == null || callee.module().isEmpty()
+        || callee.name() == null || callee.name().isEmpty()) {
+      return;
+    }
+    KnownCallee filed;
+    try {
+      filed = new KnownCallee(arity,
+          reps == null ? null : List.copyOf(reps),
+          strictness == null ? null : List.copyOf(strictness));
+    } catch (RuntimeException e) {
+      filed = CONFLICT;
+    }
+    final KnownCallee evidence = filed;
+    KNOWN.compute(knownKey(callee),
+        (k, old) -> old == null || old.equals(evidence) ? evidence : CONFLICT);
+  }
+
+  /** The filed compiled-callee evidence for {@code callee}, or null when unknown. */
+  public static KnownCallee knownCallee(Ident callee) {
+    if (callee == null || callee.isLocal() || callee.unit() == null
+        || callee.module() == null || callee.name() == null) {
+      return null;
+    }
+    return KNOWN.get(knownKey(callee));
+  }
+
+  /**
+   * w278-s3a: file every top-level closure of a registered document as
+   * a known callee for cross-module sites in other documents. Local
+   * binds and non-closure RHS carry no direct-site evidence.
+   */
+  private static void fileKnownCallees(
+      Doc doc, Map<String, OptFacts> keyFacts, Map<Bind, OptFacts> bindFacts) {
+    for (Item item : doc.bindings()) {
+      if (!(item instanceof BindGroup group)) {
+        continue;
+      }
+      for (Bind bind : group.binds()) {
+        if (bind.binder() == null || bind.binder().id() == null
+            || bind.binder().id().isLocal()
+            || !(bind.rhs() instanceof Closure closure)) {
+          continue;
+        }
+        List<Jstg.Rep> reps = new ArrayList<>(closure.args().size());
+        for (Binder arg : closure.args()) {
+          reps.add(arg != null && arg.reps() != null && arg.reps().size() == 1
+              ? arg.reps().get(0) : null);
+        }
+        if (reps.contains(null)) {
+          reps = null;
+        }
+        OptFacts facts = bindFacts.isEmpty() ? null : bindFacts.get(bind);
+        if (facts == null && bind.binder().id().key() != null) {
+          facts = keyFacts.get(bind.binder().id().key());
+        }
+        registerKnownCallee(bind.binder().id(), closure.args().size(), reps,
+            facts == null ? null : facts.strictness());
+      }
+    }
+  }
+
+  /**
+   * w278-s3a: the known-callee gate shared by both import sites. Null
+   * when the callee is unknown (established leniency stands) or the
+   * evidence admits the site; the broken verdict otherwise. Also
+   * admits a hand-built caller document (no {@link Reader} intake)
+   * when the compiled evidence exactly admits the site -- that is the
+   * cross-boundary direct dispatch this lane exists for.
+   */
+  private static Boolean knownGate(Ident callee, int arity,
+      MethodTypeDesc invokeType) {
+    KnownCallee known = knownCallee(callee);
+    if (known == null) {
+      return null;
+    }
+    boolean broken = CombinatorSpecializer.knownSiteBroken(
+        arity, known.arity(), known.reps(), known.strictness(), invokeType);
+    return broken ? Boolean.TRUE : Boolean.FALSE;
+  }
+
+  /** Test-observable: drop every filed known callee (probe isolation). */
+  static void clearKnownForTests() {
+    KNOWN.clear();
   }
 
   /**
@@ -280,6 +398,7 @@ public final class ImportDirectLowering {
         ? Map.of()
         : Collections.unmodifiableMap(new IdentityHashMap<>(bindFacts));
     METAS.put(new WeakDocKey(doc), new DocMeta(version, keyCopy, bindCopy, true));
+    fileKnownCallees(doc, keyCopy, bindCopy);
   }
 
   /**
@@ -528,7 +647,15 @@ public final class ImportDirectLowering {
    */
   public static DynamicCallSiteDesc importSite(
       Doc callerDoc, Ident callee, int arity, MethodTypeDesc invokeType) {
-    if (!isImportBootstrapDoc(callerDoc)) {
+    // w278-s3a: a compiled callee (boot-archive / --ref-doc) whose known
+    // arity/strictness/lanes exactly admit this site links directly even
+    // from a hand-built caller doc; known-but-broken evidence (partial/
+    // oversaturated, lane or strictness drift) fails closed to legacy.
+    Boolean known = knownGate(callee, arity, invokeType);
+    if (Boolean.TRUE.equals(known)) {
+      return null;
+    }
+    if (!isImportBootstrapDoc(callerDoc) && !Boolean.FALSE.equals(known)) {
       return null;
     }
     if (callee == null || callee.isLocal() || invokeType == null || isSyntheticOnlyCallee(callee)) {
@@ -608,7 +735,12 @@ public final class ImportDirectLowering {
    */
   public static DynamicCallSiteDesc importSiteUnboxed(
       Doc callerDoc, Ident callee, int arity, MethodTypeDesc invokeType) {
-    if (!isImportBootstrapDoc(callerDoc)) {
+    // w278-s3a: same known-callee gate as importSite (see there).
+    Boolean known = knownGate(callee, arity, invokeType);
+    if (Boolean.TRUE.equals(known)) {
+      return null;
+    }
+    if (!isImportBootstrapDoc(callerDoc) && !Boolean.FALSE.equals(known)) {
       return null;
     }
     if (callee == null || callee.isLocal() || invokeType == null || isSyntheticOnlyCallee(callee)) {

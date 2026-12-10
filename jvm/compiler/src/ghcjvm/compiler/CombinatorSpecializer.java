@@ -95,4 +95,50 @@ public final class CombinatorSpecializer {
     }
     return false;
   }
+
+  /**
+   * w278-s3a: true when {@code strictness} (the per-argument {@code S}/
+   * {@code L}/{@code A} tokens filed for a compiled callee, boot-archive
+   * or {@code --ref-doc}) is malformed evidence for {@code arity}
+   * arguments: wrong length, an unknown or null token. Null
+   * strictness carries no evidence and is not broken.
+   */
+  public static boolean strictnessBroken(List<String> strictness, int arity) {
+    if (strictness == null) {
+      return false;
+    }
+    if (arity < 0 || strictness.size() != arity) {
+      return true;
+    }
+    for (String tok : strictness) {
+      if (!"S".equals(tok) && !"L".equals(tok) && !"A".equals(tok)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * w278-s3a: the cross-module known-callee site gate. True when a
+   * direct site supplying {@code suppliedArity} arguments to a callee
+   * whose compiled arity, binder reps, and strictness are known must
+   * fail closed to the legacy register/{@code Pap} path: the supplied
+   * arity does not exactly saturate the known arity (partial or
+   * oversaturated application -- the generic {@code Closure.enter}
+   * lane owns those), the filed strictness is malformed, or the site
+   * lanes disagree with the known binder reps
+   * ({@link #lanesBroken}). A null {@code expectedReps} carries
+   * arity/strictness evidence only. {@code knownArity < 0} is the
+   * conflict sentinel (two compiled documents disagreed about the
+   * callee) and always refuses.
+   */
+  public static boolean knownSiteBroken(
+      int suppliedArity, int knownArity, List<Jstg.Rep> expectedReps,
+      List<String> strictness, MethodTypeDesc invokeType) {
+    if (knownArity < 0 || strictnessBroken(strictness, knownArity)) {
+      return true;
+    }
+    return !PapSpecializer.saturated(suppliedArity, knownArity)
+        || (expectedReps != null && lanesBroken(expectedReps, invokeType));
+  }
 }
