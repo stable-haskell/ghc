@@ -5746,7 +5746,7 @@ cPapAlloc fun _local args st = do
   Right (VRef
     , storeVals ++ fillArray
       ++ [ ONew Closure.papClassName, ODup
-         , OLoadRef slot, OLoadRef arraySlot
+         , OLoadRef slot, OCheckCast Closure.funClassName, OLoadRef arraySlot
          , OInvokeSpecial Closure.papClassName "<init>" Closure.papCtorDesc
          ]
     , st3)

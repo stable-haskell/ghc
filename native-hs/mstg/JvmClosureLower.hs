@@ -20,6 +20,7 @@ module JvmClosureLower
   , thunkForceDesc
   , papClassName
   , papCtorDesc
+  , funClassName
   , maxJvmMethodParams
   ) where
 
@@ -131,6 +132,12 @@ papClassName = "bridge/rt/Pap"
 -- | @Pap@ constructor descriptor from the runtime contract.
 papCtorDesc :: String
 papCtorDesc = "(Lbridge/rt/Fun;[Ljava/lang/Object;)V"
+
+-- | Binary name of the @Fun@ base class: the cast target for a
+-- closure slot loaded into a @Pap@ (after a branch join the slot's
+-- frame type is @Object@, which does not verify as a @Fun@ argument).
+funClassName :: String
+funClassName = "bridge/rt/Fun"
 
 -- | JVM method parameter word budget; wider constructors use the
 -- back-patching creator instead of a mega-arity @\<init\>@.
