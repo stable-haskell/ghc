@@ -4823,7 +4823,7 @@ public final class MallocOps {
           "__hscore_o_trunc", "__hscore_o_excl", "__hscore_o_noctty",
           "__hscore_o_binary",
           "rts_isThreaded", "rintDouble", "rintFloat", "debugBelch2",
-          "createAdjustor", "freeHaskellFunctionPtr",
+          "createAdjustor", "freeHaskellFunctionPtr", "<wrapper>", "wrapper",
           "hs_spt_lookup", "hs_spt_key_count", "hs_spt_keys",
           "hs_try_putmvar" ->
         true;
@@ -6146,6 +6146,9 @@ public final class MallocOps {
         Object typeStrArg = args.length >= 4 ? args[3] : args[2];
         return createAdjustorStub(hptr, typeStrArg);
       }
+      case "<wrapper>", "wrapper" -> {
+        return createWrapperStub(sig, args);
+      }
       case "freeHaskellFunctionPtr" -> {
         if (args.length >= 1 && args[0] instanceof Addr fp) {
           freeAdjustorStub(fp);
@@ -6279,7 +6282,15 @@ public final class MallocOps {
         }
       }
       java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
+      if (args == null || args.length < 1) {
+        throw new IllegalStateException("REFUSED: <dynamic> call needs a function-pointer argument");
+      }
       java.lang.foreign.MemorySegment targetSeg = toNativeAddress(args[0]);
+      if (targetSeg.address() == 0L) {
+        // Fail closed with the RTS refusal dialect, never the FFM
+        // downcallHandle IllegalArgumentException for a NULL segment.
+        throw new IllegalStateException("REFUSED: <dynamic> call through a null function pointer");
+      }
       AdjustorEntry adj = ADJUSTOR_MAP.get(targetSeg.address());
       if (adj != null) {
         return invokeForeignExport(
@@ -6926,7 +6937,10 @@ public final class MallocOps {
     // Fail closed (w271-s3c): an empty/junk type string used to default
     // to a void stub ("v"); allocateUpcallStubInArena now validates the
     // descriptor char-class and refuses instead.
-    String typeDesc = readCStringArg(typeStrArg);
+    return createAdjustorStubDesc(hptr, readCStringArg(typeStrArg));
+  }
+
+  private static Addr createAdjustorStubDesc(Object hptr, String typeDesc) {
     validateAdjustorTypeDesc(typeDesc);
     java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofShared();
     Addr stubAddr = allocateUpcallStubInArena(hptr, true, typeDesc, arena);
@@ -6935,6 +6949,81 @@ public final class MallocOps {
       ADJUSTOR_MAP.put(rawAddr, new AdjustorEntry(hptr, typeDesc, arena, stubAddr));
     }
     return stubAddr;
+  }
+
+  /**
+   * Generic {@code foreign import ccall "wrapper"} leg for the compiled
+   * path (ffi007 {@code wrap_f_io}): the label rides as {@code <wrapper>}
+   * (or {@code wrapper}) and {@code args[0]} is the Haskell closure to
+   * wrap (any further argument slots are the zero-width state token,
+   * which carries no value and is ignored). The signature spells the
+   * <em>wrapped</em> function: arg rep 0 is the closure lane
+   * ({@code lifted}/{@code unlifted}/{@code addr}), the remaining arg
+   * reps are the C argument lanes, and the result rep is the C result
+   * lane ({@code "addr"} results are pointer lanes, {@code 'p'}). The
+   * adjustor descriptor is derived lane-by-lane from those reps, so a
+   * malformed signature refuses instead of guessing a layout. A closure
+   * already riding as a StablePtr carrier is used verbatim; any other
+   * heap closure is registered first (the carrier {@code freeHaskellFunPtr}
+   * releases). The result is the same adjustor stub the pinned
+   * {@code createAdjustor} leg builds, invokable through {@code <dynamic>}.
+   */
+  private static Addr createWrapperStub(String sig, Object[] args) {
+    if (args == null || args.length < 1 || args[0] == null) {
+      throw new IllegalStateException("REFUSED: <wrapper> needs a closure argument");
+    }
+    int arrow = sig == null ? -1 : sig.indexOf("->");
+    if (arrow < 0) {
+      throw new IllegalStateException("REFUSED: malformed <wrapper> FFI signature " + sig);
+    }
+    String argPart = sig.substring(0, arrow).trim();
+    String resRep = sig.substring(arrow + 2).trim();
+    String[] reps = argPart.isEmpty() ? new String[0] : argPart.split(",");
+    if (reps.length == 0) {
+      throw new IllegalStateException("REFUSED: <wrapper> signature has no closure lane: " + sig);
+    }
+    String closureRep = reps[0].trim();
+    if (!"lifted".equals(closureRep) && !"unlifted".equals(closureRep) && !"addr".equals(closureRep)) {
+      throw new IllegalStateException("REFUSED: <wrapper> closure lane must be lifted/unlifted/addr: " + sig);
+    }
+    StringBuilder desc = new StringBuilder();
+    desc.append(wrapperTypeChar(resRep, true, sig));
+    for (int i = 1; i < reps.length; i++) {
+      desc.append(wrapperTypeChar(reps[i].trim(), false, sig));
+    }
+    Object closure = args[0];
+    Object carrier;
+    if (closure instanceof StableTable.StablePtr) {
+      carrier = closure;
+    } else if (closure instanceof Thunk || closure instanceof Pap
+        || closure instanceof Con || closure instanceof ApStack) {
+      carrier = StablePtrOps.make(closure);
+    } else {
+      throw new IllegalStateException(
+          "REFUSED: <wrapper> argument is not a Haskell closure: " + closure.getClass().getName());
+    }
+    return createAdjustorStubDesc(carrier, desc.toString());
+  }
+
+  /** One sig rep to its adjustor descriptor char; {@code void} is result-only. */
+  private static char wrapperTypeChar(String rep, boolean result, String sig) {
+    switch (rep) {
+      case "void" -> {
+        if (result) return 'v';
+      }
+      case "int64", "word64", "word", "long", "ulong", "size", "ssize" -> { return 'l'; }
+      case "int32", "int" -> { return 'W'; }
+      case "word32" -> { return 'w'; }
+      case "int16" -> { return 'S'; }
+      case "word16" -> { return 's'; }
+      case "int8" -> { return 'B'; }
+      case "word8" -> { return 'b'; }
+      case "float" -> { return 'f'; }
+      case "double" -> { return 'd'; }
+      case "addr", "unlifted" -> { return 'p'; }
+      default -> {}
+    }
+    throw new IllegalStateException("REFUSED: unsupported <wrapper> FFI rep \"" + rep + "\" in " + sig);
   }
 
   private static void freeAdjustorStub(Addr fp) {
