@@ -4868,7 +4868,7 @@ isStatefulPrimop name = name `elem`
   , "unsafeThawSmallArray#"
   , "copyArray#", "copyMutableArray#", "copySmallArray#"
   , "copySmallMutableArray#", "indexArray#"
-  , "raise#", "raiseIO#"
+  , "raise#", "raiseIO#", "throw#"
   , "throwTo#", "killThread#", "yield#", "delay#"
   , "mkWeak#", "mkWeakNoFinalizer#", "deRefWeak#", "finalizeWeak#"
   , "makeStablePtr#", "deRefStablePtr#", "freeStablePtr#"
@@ -5273,6 +5273,7 @@ statefulCode primop vals = case (primop, vals) of
     Right (AlreadyPaired, TObject, [ICall stmTxnCurrent, ICall stmTxnRetry])
   ("raise#", [val]) -> raiseExn val
   ("raiseIO#", [val]) -> raiseExn val
+  ("throw#", [val]) -> raiseExn val
   ("throwTo#", [_, val]) -> do
     exn <- boxToObject val
     Right (PairIt, TVoid, exn ++ [ICall maskEnqueue])
@@ -8157,7 +8158,9 @@ callStatefulFun what fun leading = case fun of
               TValueType ref
                 | Just desc <- vtDescOfType (TValueType ref) ->
                     vtCarrierSuffix what key desc
-              _ -> throwL ("unsupported " ++ what ++ " function: " ++ key)
+              other -> case boxPairSuffix other of
+                Just suf -> return suf
+                Nothing -> throwL ("unsupported " ++ what ++ " function: " ++ key)
             let site = CallSite (calHome cal) (calWrapper cal) False []
                   (calRet cal) wanteds
             return (prefix ++ stateArg ++ [ICall site] ++ normSuffix)
@@ -8178,7 +8181,9 @@ callStatefulFun what fun leading = case fun of
                 TValueType ref
                   | Just desc <- vtDescOfType (TValueType ref) ->
                       vtCarrierSuffix what key desc
-                _ -> throwL ("unsupported " ++ what ++ " function: " ++ key)
+                other -> case boxPairSuffix other of
+                  Just suf -> return suf
+                  Nothing -> throwL ("unsupported " ++ what ++ " function: " ++ key)
               let site = CallSite (leCode env) (lcMethod local) False []
                     (lcRet local) wanteds
               return (prefix ++ [ICall site] ++ normSuffix)
@@ -8218,6 +8223,21 @@ repairDupState val = val ++ [IDup, INewObj (vtCtor vt2OODesc)]
 -- class-token projections only hit boxed pairs.
 pairBoxed :: [CilInstr] -> [CilInstr]
 pairBoxed val = val ++ [IDup, INewObj valueTuple2Ctor]
+
+-- | Normalize a bare scalar-lane call result (an unboxed @Int#@\/
+-- @Float#@ action or handler after state erasure) into the legacy
+-- @(null state, value)@ pair carrier the stateful combinators
+-- project: box the on-stack lane (reference lanes already ride
+-- @object@) under a null state lane. Anything else refuses closed
+-- at the call site, exactly as before.
+boxPairSuffix :: CilType -> Maybe [CilInstr]
+boxPairSuffix ty = case ty of
+  TInt64 -> Just [ILdNull, IBox TInt64, INewObj valueTuple2Ctor]
+  TInt32 -> Just [ILdNull, IBox TInt32, INewObj valueTuple2Ctor]
+  TFloat64 -> Just [ILdNull, IBox TFloat64, INewObj valueTuple2Ctor]
+  TString -> Just [ILdNull, INewObj valueTuple2Ctor]
+  TSzArray _ -> Just [ILdNull, INewObj valueTuple2Ctor]
+  _ -> Nothing
 
 -- | Normalize a value-tuple struct call result to the legacy
 -- two-object carrier: stash the struct, re-box both lanes in order,
@@ -8367,6 +8387,7 @@ lowerCatch args = case args of
       r <- freshSlot TObject
       e <- freshSlot TObject
       v <- freshSlot TObject
+      hr <- freshSlot TObject
       -- See Note [Concurrency Core Lowering]: the pinned @forkIO2@
       -- child-thread handler resolves to @HsThread.ForkIO2@; any
       -- other handler keeps the general stateful-function path (and
@@ -8377,15 +8398,25 @@ lowerCatch args = case args of
         _ -> callStatefulFun "catch" handler [(TObject, [ILdLoc e])]
       noExn <- freshLabel "catch$pure"
       done <- freshLabel "catch$done"
+      hPure <- freshLabel "catch$handler$pure"
+      hExn <- freshLabel "catch$handler$exn"
+      endL <- freshLabel "catch$end"
       return (TObject,
         [ICall catchPush] ++ push ++ callA ++ pop
           ++ [IStLoc r, ICall catchPop]
           ++ [ ILdLoc r, ICall hsExnIsExn, IBrFalse noExn
              , ILdLoc r, ICall hsExnPayloadOf, IStLoc e ]
-          ++ callH ++ [ILdFld valueTuple2Item2, IStLoc v, IBr done]
+          -- A handler that itself throws (nested catch#) returns the
+          -- raw 'HsExn' carrier, not a pair: discriminate before
+          -- projecting, and propagate the carrier untouched so the
+          -- enclosing 'catch#' observes the rethrow.
+          ++ callH ++ [ IStLoc hr, ILdLoc hr, ICall hsExnIsExn
+                      , IBrFalse hPure, ILdLoc hr, IBr hExn
+                      , ILabel hPure, ILdLoc hr, ILdFld valueTuple2Item2
+                      , IStLoc v, IBr done ]
           ++ [ ILabel noExn, ILdLoc r, ILdFld valueTuple2Item2
              , IStLoc v, ILabel done ]
-          ++ pairBoxed [ILdLoc v])
+          ++ pairBoxed [ILdLoc v] ++ [IBr endL, ILabel hExn, ILabel endL, INop])
 
 -- | Lower @catchRetry#@\/@catchSTM# m1 m2 s@: run @m1@ tentatively
 -- under a fresh transaction; on the tag-1 retry sentinel discard it
@@ -8472,7 +8503,14 @@ lowerUnmask args = case args of
   where
     go act = do
       call <- callStatefulFun "mask" act []
-      return (TObject, repairDupState (call ++ [ILdFld valueTuple2Item2]))
+      r <- freshSlot TObject
+      noExn <- freshLabel "unmask$pure"
+      done <- freshLabel "unmask$done"
+      return (TObject,
+        call ++ [ IStLoc r, ILdLoc r, ICall hsExnIsExn, IBrFalse noExn
+                , ILdLoc r, IBr done, ILabel noExn ]
+          ++ repairDupState [ILdLoc r, ILdFld valueTuple2Item2]
+          ++ [IBr done, ILabel done, INop])
 
 -- | Lower @runRW# act s@: the action's own pair is already the
 -- result, so no re-pairing.
