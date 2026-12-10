@@ -43,18 +43,34 @@ public final class TimerService {
     final TimerService service;
     final long id;
     final long deadline;
+    /**
+     * Absolute {@code System.nanoTime()} deadline (REAL mode; saturated on
+     * overflow). The ms {@link #deadline} is only the queue-ordering /
+     * {@code peekNextDeadline} projection (ceiling of the delay): firing
+     * against truncated ms clocks alone can wake up to 1ms EARLY
+     * (ThreadDelay001 never-early), so REAL due-ness compares this field.
+     * Unused in VIRTUAL mode.
+     */
+    final long deadlineNanos;
     final Fiber fiber;
     final WaitEdge edge;
     boolean cancelled;
 
     Handle(long id, long deadline, Fiber fiber, WaitEdge edge) {
-      this(null, id, deadline, fiber, edge);
+      this(null, id, deadline, Long.MAX_VALUE, fiber, edge);
     }
 
     Handle(TimerService service, long id, long deadline, Fiber fiber, WaitEdge edge) {
+      this(service, id, deadline, Long.MAX_VALUE, fiber, edge);
+    }
+
+    Handle(
+        TimerService service, long id, long deadline, long deadlineNanos, Fiber fiber,
+        WaitEdge edge) {
       this.service = service;
       this.id = id;
       this.deadline = deadline;
+      this.deadlineNanos = deadlineNanos;
       this.fiber = fiber;
       this.edge = edge;
     }
@@ -153,7 +169,11 @@ public final class TimerService {
   private final List<String> trace;
   /** Deadline queue; guarded by {@link RtsLock#LOCK}. */
   private final PriorityQueue<Handle> q =
-      new PriorityQueue<>((a, b) -> Long.compare(a.deadline, b.deadline));
+      new PriorityQueue<>(
+          (a, b) -> {
+            int c = Long.compare(a.deadline, b.deadline);
+            return c != 0 ? c : Long.compare(a.deadlineNanos, b.deadlineNanos);
+          });
   /**
    * Explicitly traced service state: live waits plus selected-but-unapplied
    * completions (fired wakes, public-cancel wakes, posted closes). Guarded by
@@ -180,14 +200,14 @@ public final class TimerService {
    */
   private volatile long nextDeadline = Long.MAX_VALUE;
   /**
-   * Wave 29V: {@link #nextDeadline} pre-multiplied into absolute nanos
-   * ({@code realEpoch + min * 1_000_000L}), published under {@link RtsLock#LOCK}
-   * alongside it so the scheduler ingress can probe due-ness with one
-   * subtraction and one compare (no division, no allocation, no lock).
-   * Valid only when {@link #nextDeadlineNanosValid} is true; any other shape
-   * (VIRTUAL mode, empty queue, non-positive or huge deadlines, or a
-   * {@code realEpoch} sum that would overflow) falls back to the exact
-   * {@code now() >= min} formula.
+   * Wave 29V, w277-s3a: the queue head's absolute {@code deadlineNanos},
+   * published under {@link RtsLock#LOCK} alongside {@link #nextDeadline} so
+   * the scheduler ingress can probe REAL due-ness with one compare (no
+   * division, no allocation, no lock). Valid only in REAL mode with a
+   * non-empty queue; otherwise {@link #hasDueFast} falls back to the exact
+   * {@code now() >= min} formula. (Pre-w277 this re-derived
+   * {@code realEpoch + min * 1_000_000L} from the truncated ms deadline,
+   * which is exactly the up-to-1ms-early fire ThreadDelay001 forbids.)
    *
    * <p>Publication order is nanos, valid flag, then {@link #nextDeadline};
    * the lock-free reader observes them in the reverse order, so observing
@@ -208,24 +228,13 @@ public final class TimerService {
       return;
     }
     long min = q.peek().deadline;
-    // Exact-equivalence guard: for min >= 1 the truncation in
-    // (t - realEpoch) / 1_000_000L >= min (non-negative dividend) holds iff
-    // t - realEpoch >= min * 1_000_000L, provided the product cannot
-    // overflow. Non-positive or huge minima, VIRTUAL mode, and a realEpoch
-    // sum that would overflow all keep the exact now() >= min fallback.
-    if (mode == Mode.REAL
-        && min >= 1
-        && min <= (Long.MAX_VALUE / 1_000_000L) - 1) {
-      long mult = min * 1_000_000L;
-      if (realEpoch >= 0 && mult <= Long.MAX_VALUE - realEpoch) {
-        nextDeadlineNanos = realEpoch + mult;
-        nextDeadlineNanosValid = true;
-        nextDeadline = min;
-        return;
-      }
+    if (mode == Mode.REAL) {
+      nextDeadlineNanos = q.peek().deadlineNanos;
+      nextDeadlineNanosValid = true;
+    } else {
+      nextDeadlineNanosValid = false;
+      nextDeadlineNanos = Long.MAX_VALUE;
     }
-    nextDeadlineNanosValid = false;
-    nextDeadlineNanos = Long.MAX_VALUE;
     nextDeadline = min;
   }
 
@@ -246,10 +255,9 @@ public final class TimerService {
     if (min == Long.MAX_VALUE) {
       return false;
     }
-    // Wave 29V: REAL-mode division-free probe. nanoTime is monotonic past
-    // the captured epoch, so nano >= realEpoch + min * 1_000_000L iff
-    // (nano - realEpoch) / 1_000_000L >= min for min >= 1 (non-negative
-    // dividend, truncation toward zero) — bit-for-bit the now() formula.
+    // Wave 29V/w277: REAL-mode division-free probe against the head's
+    // absolute nano deadline (never-early at ns precision, unlike the
+    // truncated-ms formula).
     if (mode == Mode.REAL && nextDeadlineNanosValid) {
       long end = nextDeadlineNanos;
       return System.nanoTime() >= end;
@@ -278,7 +286,13 @@ public final class TimerService {
     if (mode != Mode.VIRTUAL) {
       throw new IllegalStateException("not virtual");
     }
-    virtualNow += deltaMs;
+    // Saturate, never wrap: a wrapped-negative clock would make every
+    // armed deadline spuriously due (or strand them past negativity).
+    try {
+      virtualNow = Math.addExact(virtualNow, deltaMs);
+    } catch (ArithmeticException overflow) {
+      virtualNow = deltaMs > 0 ? Long.MAX_VALUE : Long.MIN_VALUE;
+    }
     fireDue();
   }
 
@@ -337,12 +351,34 @@ public final class TimerService {
    * {@link Fiber#park} (BLOCKED + dequeue under {@link RtsLock#LOCK}).
    */
   public Handle arm(Fiber fiber, long delayMs) {
+    long delayNanos;
+    try {
+      delayNanos = Math.multiplyExact(delayMs, 1_000_000L);
+    } catch (ArithmeticException overflow) {
+      delayNanos = delayMs > 0 ? Long.MAX_VALUE : Long.MIN_VALUE;
+    }
+    return armNanos(fiber, delayNanos);
+  }
+
+  /**
+   * Park {@code fiber} for {@code delayNanos} nanoseconds at full REAL
+   * precision: the absolute nano deadline is saturated-exact from the arm
+   * instant, so REAL firing is never early (ThreadDelay001). The ms
+   * deadline kept for queue ordering / {@link #peekNextDeadline} ceilings
+   * the delay to whole ms (division-first, overflow-free). {@code
+   * delayNanos <= 0} settles immediately, exactly as {@code delayMs <= 0}
+   * did. VIRTUAL mode fires on the ms deadline as before.
+   */
+  public Handle armNanos(Fiber fiber, long delayNanos) {
     refuseForeignCarrier(fiber);
     // Wave 19 Track 4: an armed timeout can interrupt an unbounded loop, so
     // arming ends the speculation before the fiber parks on the deadline.
     RtsSwitchPoints.invalidateSingleFiberUnbounded();
+    long armInstant = System.nanoTime();
+    long delayMs =
+        delayNanos <= 0 ? delayNanos / 1_000_000L : (delayNanos - 1) / 1_000_000L + 1;
     // Note [Timer deadline saturation] (mirrors TimeoutOps.arm): the raw
-    // sum wraps negative for a huge delay at a positive clock, which would
+    // sums wrap negative for a huge delay at a positive clock, which would
     // fire immediately instead of never-early. Exact arithmetic saturates
     // overflow to the matching extreme (due-or-never, never wrapped).
     long deadline;
@@ -351,7 +387,13 @@ public final class TimerService {
     } catch (ArithmeticException overflow) {
       deadline = delayMs > 0 ? Long.MAX_VALUE : Long.MIN_VALUE;
     }
-    // W20-3 already-due fast path: delayMs <= 0 makes deadline <= now()
+    long deadlineNanos;
+    try {
+      deadlineNanos = Math.addExact(armInstant, delayNanos);
+    } catch (ArithmeticException overflow) {
+      deadlineNanos = delayNanos > 0 ? Long.MAX_VALUE : Long.MIN_VALUE;
+    }
+    // W20-3 already-due fast path: delayNanos <= 0 makes deadline <= now()
     // by construction, so the timer is due before it is even queued. Settle
     // it on the spot instead of waiting for the next ingress fireDue: same
     // BLOCK, same edge settlement, same "timer-arm"+"timer-fire" trace, wake
@@ -359,11 +401,11 @@ public final class TimerService {
     // instant ingress fire, minus the queue insert/remove round-trip. A
     // later cancel observes the standard post-fire outcome (false / LOST),
     // exactly as if the ingress had fired it first.
-    if (delayMs <= 0) {
+    if (delayNanos <= 0) {
       Handle h;
       boolean settled = false;
       synchronized (RtsLock.LOCK) {
-        h = newArmedHandleLocked(fiber, deadline);
+        h = newArmedHandleLocked(fiber, deadline, deadlineNanos);
         // Wave 29Z: already under RtsLock.LOCK; lock-held park skips the
         // reentrant monitor round-trip on every timeout arm.
         Fiber.parkResourceLocked(fiber, h, h.edge);
@@ -380,7 +422,7 @@ public final class TimerService {
       return h;
     }
     synchronized (RtsLock.LOCK) {
-      Handle h = newArmedHandleLocked(fiber, deadline);
+      Handle h = newArmedHandleLocked(fiber, deadline, deadlineNanos);
       // Wave 29Z: already under RtsLock.LOCK; lock-held park skips the
       // reentrant monitor round-trip on every timeout arm.
       Fiber.parkResourceLocked(fiber, h, h.edge);
@@ -399,7 +441,7 @@ public final class TimerService {
    *
    * <p>Caller holds {@link RtsLock#LOCK}.
    */
-  private Handle newArmedHandleLocked(Fiber fiber, long deadline) {
+  private Handle newArmedHandleLocked(Fiber fiber, long deadline, long deadlineNanos) {
     long id = nextId++;
     WaitEdge edge =
         new WaitEdge(
@@ -408,7 +450,7 @@ public final class TimerService {
             this,
             fiber,
             id);
-    return new Handle(this, id, deadline, fiber, edge);
+    return new Handle(this, id, deadline, deadlineNanos, fiber, edge);
   }
 
   /**
@@ -480,12 +522,19 @@ public final class TimerService {
       return 0;
     }
     long t = now();
-    if (t < min) {
+    if (t < min
+        && (mode != Mode.REAL
+            || !nextDeadlineNanosValid
+            || System.nanoTime() < nextDeadlineNanos)) {
+      // REAL nano deadlines can be due up to 1ms before the truncated ms
+      // clock reaches the (ceiled) ms projection; the lock check below is
+      // authoritative either way.
       return 0;
     }
     List<Handle> due = null;
     synchronized (RtsLock.LOCK) {
-      while (!q.isEmpty() && q.peek().deadline <= t) {
+      long nowNanos = mode == Mode.REAL ? System.nanoTime() : 0L;
+      while (!q.isEmpty() && isDue(q.peek(), t, nowNanos)) {
         Handle h = q.poll();
         if (h.cancelled) {
           continue;
@@ -511,6 +560,11 @@ public final class TimerService {
     // lane; invalidate before the posted wakes are applied.
     RtsSwitchPoints.invalidateSingleFiberUnbounded();
     return due.size();
+  }
+
+  /** REAL due-ness is the absolute nano deadline; VIRTUAL is the ms deadline. */
+  private boolean isDue(Handle h, long tMs, long nowNanos) {
+    return mode == Mode.REAL ? nowNanos >= h.deadlineNanos : h.deadline <= tMs;
   }
 
   private void postWake(Handle h) {

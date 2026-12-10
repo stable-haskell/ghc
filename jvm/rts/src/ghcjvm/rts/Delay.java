@@ -7,19 +7,21 @@ package ghcjvm.rts;
  * <p>Single frozen entry {@link #delayUs(Fiber, long)}: converts the
  * {@code Int#} microsecond argument (pinned
  * {@code primops/vendor/primops.txt.pp:3245-3250}, {@code DelayOp}) to the
- * millisecond delay the frozen {@link TimerService#arm(Fiber, long)}
+ * nanosecond delay the frozen {@link TimerService#armNanos(Fiber, long)}
  * producer takes, parks the fiber, and returns {@link Abi#BLOCK}. There is
  * no CONTINUE result: the call either parks (BLOCK) or fails closed
  * (FAULT). Mode-agnostic: VIRTUAL vs REAL is chosen at {@link
  * TimerService} construction, never here.
  *
  * <p>Numeric policy (governor answers (2)+(3), pending differentials per
- * INV-TEST-003): ceiling {@code ms = (us-1)/1000+1}, {@code us <= 0 -> 0},
- * saturating within {@code long}. The division-first form never overflows:
- * the naive {@code (us+999)/1000} wraps negative at {@code us >=
- * Long.MAX_VALUE-998} (which would fire immediately, violating
- * never-early); the frozen form's maximum is {@code
- * (Long.MAX_VALUE-1)/1000+1 = 9223372036854776}. {@code delay# 0}
+ * INV-TEST-003; w277-s3a precision): {@code us <= 0 -> 0}, else exact
+ * {@code us * 1000} nanoseconds saturating at {@link Long#MAX_VALUE}
+ * ({@code multiplyExact}, never wrapping negative into an immediate fire),
+ * armed via {@link TimerService#armNanos}. Pre-w277 converted to whole ms
+ * (ceiling {@code (us-1)/1000+1}, itself overflow-free) and fired against
+ * truncated ms clocks, which can wake up to 1ms early — ThreadDelay001
+ * asserts the sleep lasts at least the requested microseconds, so REAL
+ * deadlines are now compared in nanoseconds. {@code delay# 0}
  * parks-and-fires (deadline {@code == now}, yields at least once).
  *
  * <p>RC-2 / INV-STACK-003: the caller (the {@code DelayFamily} handler)
@@ -52,7 +54,7 @@ public final class Delay {
     if (timers == null) {
       return faultNoTimers(f);
     }
-    long ms = us <= 0 ? 0 : (us - 1) / 1000 + 1;
+    long nanos = us <= 0 ? 0 : saturateUsToNanos(us);
     // w276-s3c (INV-RTS-002): a throwTo that landed while this fiber was
     // RUNNING has already committed {@code raised} (or queued a deliverable
     // pending request) before the park. Parking anyway would strand the
@@ -65,8 +67,17 @@ public final class Delay {
       if (preparkRaise(f) == Abi.RAISE) {
         return Abi.RAISE;
       }
-      timers.arm(f, ms);
+      timers.armNanos(f, nanos);
       return Abi.BLOCK;
+    }
+  }
+
+  /** Exact us-to-ns conversion, saturating (only called with {@code us > 0}). */
+  private static long saturateUsToNanos(long us) {
+    try {
+      return Math.multiplyExact(us, 1_000L);
+    } catch (ArithmeticException overflow) {
+      return Long.MAX_VALUE;
     }
   }
 
