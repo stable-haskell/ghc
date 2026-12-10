@@ -8,8 +8,10 @@
 -- closures lower to a static worker method plus a @bridge\/rt\/Fun@
 -- subclass (arity-@0@ updatable\/single-entry closures to
 -- @bridge\/rt\/Thunk@ subclasses), recursive lets tie the knot with
--- pre-allocated slots and back-patching, @Word#@\/@Double#@\/@Char#@\/
--- string\/tag\/exception\/state primops lower to JDK unsigned
+-- pre-allocated slots and back-patching, @Int64#@\/@Word64#@ (the
+-- two-slot @J@ lane, signed shifts included), @Double#@ (the
+-- two-slot @D@ lane), @Float#@ (the one-slot @F@ lane),
+-- @Word#@\/@Char#@\/string\/tag\/exception\/state primops lower to JDK unsigned
 -- arithmetic, conversion, @tableswitch@, exception-table, and
 -- @System.out@ forms, and over-wide constructors use field
 -- back-patching creators. The boot-archive surface is total:
@@ -417,7 +419,18 @@ hasStackMapTable bytes =
 -- Verification types tracked by the compiler. 'VLong' and 'VDouble'
 -- are two-word JVM values ('J' and 'D' descriptors); every other
 -- scalar is a single word.
-data VType = VInt | VLong | VDouble | VRef deriving (Eq, Show)
+--
+-- Note [W272 Float Lane and Wide Frame Slots]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @Float#@ rides its own one-word @F@ lane ('VFloat', frame tag
+-- @0x02@) instead of widening to @Double@: widening made
+-- @castFloatToWord32@\/@castWord32ToFloat@ unimplementable (bits do
+-- not survive a value round-trip through @Double@) and charged
+-- every float local two slots. @Int64#@\/@Word64#@ ride @VLong@
+-- (@J@, two slots, frame tag @0x04@) and @Double#@ rides @VDouble@
+-- (@D@, two slots, frame tag @0x03@); frame locals walk by
+-- 'slotWords' so a wide local's upper half never stamps a type.
+data VType = VInt | VLong | VDouble | VFloat | VRef deriving (Eq, Show)
 
 -- | Word size of one verification type on the JVM operand stack and in
 -- the local variable array.
@@ -443,20 +456,25 @@ data Op
   | OLoadInt Int | OStoreInt Int
   | OLoadLong Int | OStoreLong Int
   | OLoadDouble Int | OStoreDouble Int
+  | OLoadFloat Int | OStoreFloat Int
   | OLoadRef Int | OStoreRef Int
   | OConstInt Int
   | OLdcInt Int
   | OLdcString String
   | OLdcLong Integer
   | OLdcDouble Integer
+  | OLdcFloat Integer
   | OIAdd | OISub | OIMul | OIDiv | OIRem | OINeg
   | OIAnd | OIOr | OIXor | OIShl | OIShr | OIUshr
   | OLongAdd | OLongSub | OLongMul | OLongDiv | OLongRem
   | OLongAnd | OLongOr | OLongXor | OLongNeg | OLongCmp
   | OLongShl | OLongShr | OLongUshr
   | ODoubleAdd | ODoubleSub | ODoubleMul | ODoubleDiv | ODoubleCmpG | ODoubleNeg
+  | OFloatAdd | OFloatSub | OFloatMul | OFloatDiv | OFloatNeg | OFloatCmpG
   | OIntToLong | OIntToDouble | OIntToChar
   | OLongToInt | OLongToDouble | ODoubleToInt | ODoubleToLong
+  | OIntToFloat | OLongToFloat | ODoubleToFloat
+  | OFloatToInt | OFloatToLong | OFloatToDouble
   | OSwap | OPop | OPop2 | ODup | ODupX1 | ODup2
   | OGetStatic String String String
   | OInvokeStatic String String String
@@ -474,7 +492,7 @@ data Op
   | OAThrow
   | OTableSwitch String Int Int [String]
   | OLookupSwitch String [(Integer, String)]
-  | OAReturn | OIReturn | OLReturn | ODReturn | OReturn
+  | OAReturn | OIReturn | OLReturn | ODReturn | OFReturn | OReturn
   deriving (Eq, Show)
 
 data EqKind = KEq | KNe | KLt | KLe | KGe | KGl deriving (Eq, Show)
@@ -485,6 +503,7 @@ data Cp
   | CpInt Int
   | CpLong Integer
   | CpDouble Integer
+  | CpFloat Integer
   | CpClass Int
   | CpString Int
   | CpNameAndType Int Int
@@ -728,6 +747,12 @@ encodeOp op pool = case op of
   OStoreDouble slot -> do
     bytes <- shortOrWide 0x47 0x39 slot
     Right (plain Nothing bytes (-2) [] True, pool)
+  OLoadFloat slot -> do
+    bytes <- shortOrWide 0x22 0x17 slot
+    Right (plain Nothing bytes 1 [] True, pool)
+  OStoreFloat slot -> do
+    bytes <- shortOrWide 0x43 0x38 slot
+    Right (plain Nothing bytes (-1) [] True, pool)
   OLoadRef slot -> do
     bytes <- shortOrWide 0x2A 0x19 slot
     Right (plain Nothing bytes 1 [] True, pool)
@@ -776,6 +801,13 @@ encodeOp op pool = case op of
     if dblIdx > 65535
       then Left "jvm-bridge refuses: constant pool index overflow on ldc2_w"
       else Right (plain Nothing ([0x14] ++ putU2 dblIdx) 2 [] True, pool1)
+  OLdcFloat bits -> do
+    let (fltIdx, pool1) = intern (CpFloat bits) pool
+    if fltIdx > 65535
+      then Left "jvm-bridge refuses: constant pool index overflow on ldc_w"
+      else if fltIdx > 255
+        then Right (plain Nothing ([0x13] ++ putU2 fltIdx) 1 [] True, pool1)
+        else Right (plain Nothing [0x12, fromIntegral fltIdx] 1 [] True, pool1)
   OIAdd -> Right (plain Nothing [0x60] (-1) [] True, pool)
   OISub -> Right (plain Nothing [0x64] (-1) [] True, pool)
   OIMul -> Right (plain Nothing [0x68] (-1) [] True, pool)
@@ -807,6 +839,18 @@ encodeOp op pool = case op of
   ODoubleDiv -> Right (plain Nothing [0x6F] (-2) [] True, pool)
   ODoubleCmpG -> Right (plain Nothing [0x98] (-3) [] True, pool)
   ODoubleNeg -> Right (plain Nothing [0x77] 0 [] True, pool)
+  OFloatAdd -> Right (plain Nothing [0x62] (-1) [] True, pool)
+  OFloatSub -> Right (plain Nothing [0x66] (-1) [] True, pool)
+  OFloatMul -> Right (plain Nothing [0x6A] (-1) [] True, pool)
+  OFloatDiv -> Right (plain Nothing [0x6E] (-1) [] True, pool)
+  OFloatNeg -> Right (plain Nothing [0x76] 0 [] True, pool)
+  OFloatCmpG -> Right (plain Nothing [0x97] (-2) [] True, pool)
+  OIntToFloat -> Right (plain Nothing [0x86] 0 [] True, pool)
+  OLongToFloat -> Right (plain Nothing [0x89] (-1) [] True, pool)
+  ODoubleToFloat -> Right (plain Nothing [0x90] (-1) [] True, pool)
+  OFloatToInt -> Right (plain Nothing [0x8B] 0 [] True, pool)
+  OFloatToLong -> Right (plain Nothing [0x8C] 1 [] True, pool)
+  OFloatToDouble -> Right (plain Nothing [0x8D] 0 [] True, pool)
   OIntToLong -> Right (plain Nothing [0x85] 1 [] True, pool)
   OIntToDouble -> Right (plain Nothing [0x87] 1 [] True, pool)
   OIntToChar -> Right (plain Nothing [0x92] 0 [] True, pool)
@@ -911,6 +955,7 @@ encodeOp op pool = case op of
   OIReturn -> Right (plain Nothing [0xAC] (-1) [] False, pool)
   OLReturn -> Right (plain Nothing [0xAD] (-1) [] False, pool)
   ODReturn -> Right (plain Nothing [0xAF] (-1) [] False, pool)
+  OFReturn -> Right (plain Nothing [0xAE] (-1) [] False, pool)
   OReturn -> Right (plain Nothing [0xB1] 0 [] False, pool)
   where
     plain label bytes delta targets falls =
@@ -1001,6 +1046,8 @@ opEffect op = case op of
   OStoreLong _ -> (1, [])
   OLoadDouble _ -> (0, [VDouble])
   OStoreDouble _ -> (1, [])
+  OLoadFloat _ -> (0, [VFloat])
+  OStoreFloat _ -> (1, [])
   OLoadRef _ -> (0, [VRef])
   OStoreRef _ -> (1, [])
   OConstInt _ -> (0, [VInt])
@@ -1008,6 +1055,7 @@ opEffect op = case op of
   OLdcString _ -> (0, [VRef])
   OLdcLong _ -> (0, [VLong])
   OLdcDouble _ -> (0, [VDouble])
+  OLdcFloat _ -> (0, [VFloat])
   OIAdd -> (2, [VInt])
   OISub -> (2, [VInt])
   OIMul -> (2, [VInt])
@@ -1039,6 +1087,18 @@ opEffect op = case op of
   ODoubleDiv -> (2, [VDouble])
   ODoubleCmpG -> (2, [VInt])
   ODoubleNeg -> (1, [VDouble])
+  OFloatAdd -> (2, [VFloat])
+  OFloatSub -> (2, [VFloat])
+  OFloatMul -> (2, [VFloat])
+  OFloatDiv -> (2, [VFloat])
+  OFloatNeg -> (1, [VFloat])
+  OFloatCmpG -> (2, [VInt])
+  OIntToFloat -> (1, [VFloat])
+  OLongToFloat -> (1, [VFloat])
+  ODoubleToFloat -> (1, [VFloat])
+  OFloatToInt -> (1, [VInt])
+  OFloatToLong -> (1, [VLong])
+  OFloatToDouble -> (1, [VDouble])
   OIntToLong -> (1, [VLong])
   OIntToDouble -> (1, [VDouble])
   OIntToChar -> (1, [VInt])
@@ -1081,17 +1141,20 @@ opEffect op = case op of
   OIReturn -> (1, [])
   OLReturn -> (1, [])
   ODReturn -> (1, [])
+  OFReturn -> (1, [])
   OReturn -> (0, [])
   where
     fieldType "I" = [VInt]
     fieldType "J" = [VLong]
     fieldType "D" = [VDouble]
+    fieldType "F" = [VFloat]
     fieldType _ = [VRef]
     retType desc = case dropWhile (/= ')') desc of
       (')' : 'V' : _) -> []
       (')' : 'I' : _) -> [VInt]
       (')' : 'J' : _) -> [VLong]
       (')' : 'D' : _) -> [VDouble]
+      (')' : 'F' : _) -> [VFloat]
       _ -> [VRef]
 
 -- | True for single-word verification types.
@@ -1200,6 +1263,7 @@ layoutMethod opChunks entryLive handlerEntry handlers = do
     markAssigned (OStoreInt slot) live = Map.insert slot VInt live
     markAssigned (OStoreLong slot) live = Map.insert slot VLong live
     markAssigned (OStoreDouble slot) live = Map.insert slot VDouble live
+    markAssigned (OStoreFloat slot) live = Map.insert slot VFloat live
     markAssigned (OStoreRef slot) live = Map.insert slot VRef live
     markAssigned _ live = live
     narrow old new = Map.intersection old new
@@ -1330,6 +1394,7 @@ stripDeadOps handlers0 ops0 = fixTargets handlers0 ops0
       OIReturn -> True
       OLReturn -> True
       ODReturn -> True
+      OFReturn -> True
       OReturn -> True
       OLabel _ -> False
       OIfNe _ -> False
@@ -1345,6 +1410,8 @@ stripDeadOps handlers0 ops0 = fixTargets handlers0 ops0
       OStoreLong _ -> False
       OLoadDouble _ -> False
       OStoreDouble _ -> False
+      OLoadFloat _ -> False
+      OStoreFloat _ -> False
       OLoadRef _ -> False
       OStoreRef _ -> False
       OConstInt _ -> False
@@ -1352,6 +1419,7 @@ stripDeadOps handlers0 ops0 = fixTargets handlers0 ops0
       OLdcString _ -> False
       OLdcLong _ -> False
       OLdcDouble _ -> False
+      OLdcFloat _ -> False
       OIAdd -> False
       OISub -> False
       OIMul -> False
@@ -1383,6 +1451,18 @@ stripDeadOps handlers0 ops0 = fixTargets handlers0 ops0
       ODoubleDiv -> False
       ODoubleCmpG -> False
       ODoubleNeg -> False
+      OFloatAdd -> False
+      OFloatSub -> False
+      OFloatMul -> False
+      OFloatDiv -> False
+      OFloatNeg -> False
+      OFloatCmpG -> False
+      OIntToFloat -> False
+      OLongToFloat -> False
+      ODoubleToFloat -> False
+      OFloatToInt -> False
+      OFloatToLong -> False
+      OFloatToDouble -> False
       OIntToLong -> False
       OIntToDouble -> False
       OIntToChar -> False
@@ -1441,6 +1521,8 @@ stripDeadOps handlers0 ops0 = fixTargets handlers0 ops0
       OStoreLong _ -> []
       OLoadDouble _ -> []
       OStoreDouble _ -> []
+      OLoadFloat _ -> []
+      OStoreFloat _ -> []
       OLoadRef _ -> []
       OStoreRef _ -> []
       OConstInt _ -> []
@@ -1448,6 +1530,7 @@ stripDeadOps handlers0 ops0 = fixTargets handlers0 ops0
       OLdcString _ -> []
       OLdcLong _ -> []
       OLdcDouble _ -> []
+      OLdcFloat _ -> []
       OIAdd -> []
       OISub -> []
       OIMul -> []
@@ -1479,6 +1562,18 @@ stripDeadOps handlers0 ops0 = fixTargets handlers0 ops0
       ODoubleDiv -> []
       ODoubleCmpG -> []
       ODoubleNeg -> []
+      OFloatAdd -> []
+      OFloatSub -> []
+      OFloatMul -> []
+      OFloatDiv -> []
+      OFloatNeg -> []
+      OFloatCmpG -> []
+      OIntToFloat -> []
+      OLongToFloat -> []
+      ODoubleToFloat -> []
+      OFloatToInt -> []
+      OFloatToLong -> []
+      OFloatToDouble -> []
       OIntToLong -> []
       OIntToDouble -> []
       OIntToChar -> []
@@ -1519,6 +1614,7 @@ stripDeadOps handlers0 ops0 = fixTargets handlers0 ops0
       OIReturn -> []
       OLReturn -> []
       ODReturn -> []
+      OFReturn -> []
       OReturn -> []
 
 -- | Assemble one method into a @method_info@: access, name, descriptor,
@@ -1621,6 +1717,7 @@ descParamTypes desc = parse (takeWhile (/= ')') (drop 1 desc))
     parse ('[' : rest) = VRef : parse (skipElem (dropWhile (== '[') rest))
     parse ('J' : rest) = VLong : parse rest
     parse ('D' : rest) = VDouble : parse rest
+    parse ('F' : rest) = VFloat : parse rest
     parse (_ : rest) = VInt : parse rest
     skipClass rest = case dropWhile (/= ';') rest of
       [] -> []
@@ -1732,6 +1829,7 @@ encodeFrames objCls frames = do
     encodeVType _ VInt = [0x01]
     encodeVType _ VLong = [0x04]
     encodeVType _ VDouble = [0x03]
+    encodeVType _ VFloat = [0x02]
     encodeVType obj VRef = [0x07] ++ putU2 obj
 
 internUtf8 :: String -> Pool -> Either String (Int, Pool)
@@ -1744,6 +1842,7 @@ encodeCp entry = case entry of
   CpInt n -> putU4 (n `mod` 4294967296)
   CpLong n -> putU8 (n `mod` 18446744073709551616)
   CpDouble bits -> putU8 (bits `mod` 18446744073709551616)
+  CpFloat bits -> putU4 (fromIntegral (bits `mod` 4294967296))
   CpClass idx -> putU2 idx
   CpString idx -> putU2 idx
   CpNameAndType name desc -> putU2 name ++ putU2 desc
@@ -1757,6 +1856,7 @@ cpTag entry = case entry of
   CpInt _ -> 3
   CpLong _ -> 5
   CpDouble _ -> 6
+  CpFloat _ -> 4
   CpClass _ -> 7
   CpString _ -> 8
   CpNameAndType _ _ -> 12
@@ -2085,12 +2185,20 @@ coerceOps VLong VInt = [OLongToInt]
 coerceOps VLong VDouble = [OLongToDouble]
 coerceOps VDouble VInt = [ODoubleToInt]
 coerceOps VDouble VLong = [ODoubleToLong]
+coerceOps VFloat VFloat = []
+coerceOps VInt VFloat = [OIntToFloat]
+coerceOps VLong VFloat = [OLongToFloat]
+coerceOps VDouble VFloat = [ODoubleToFloat]
+coerceOps VFloat VInt = [OFloatToInt]
+coerceOps VFloat VLong = [OFloatToLong]
+coerceOps VFloat VDouble = [OFloatToDouble]
 
 -- | Typed local load.
 loadTyped :: Int -> VType -> Op
 loadTyped slot VInt = OLoadInt slot
 loadTyped slot VLong = OLoadLong slot
 loadTyped slot VDouble = OLoadDouble slot
+loadTyped slot VFloat = OLoadFloat slot
 loadTyped slot VRef = OLoadRef slot
 
 -- | Typed local store.
@@ -2098,6 +2206,7 @@ storeTyped :: Int -> VType -> Op
 storeTyped slot VInt = OStoreInt slot
 storeTyped slot VLong = OStoreLong slot
 storeTyped slot VDouble = OStoreDouble slot
+storeTyped slot VFloat = OStoreFloat slot
 storeTyped slot VRef = OStoreRef slot
 
 -- | Box one stack value to @java.lang.Object@.
@@ -2105,6 +2214,7 @@ boxOps :: VType -> [Op]
 boxOps VInt = [OInvokeStatic "java/lang/Integer" "valueOf" "(I)Ljava/lang/Integer;"]
 boxOps VLong = [OInvokeStatic "java/lang/Long" "valueOf" "(J)Ljava/lang/Long;"]
 boxOps VDouble = [OInvokeStatic "java/lang/Double" "valueOf" "(D)Ljava/lang/Double;"]
+boxOps VFloat = [OInvokeStatic "java/lang/Float" "valueOf" "(F)Ljava/lang/Float;"]
 boxOps VRef = []
 
 -- | Unbox the @Thunk.force@\/@Fun.apply@ object result to one value.
@@ -2115,20 +2225,26 @@ unboxOps VLong =
   [OCheckCast "java/lang/Long", OInvokeVirtual "java/lang/Long" "longValue" "()J"]
 unboxOps VDouble =
   [OCheckCast "java/lang/Double", OInvokeVirtual "java/lang/Double" "doubleValue" "()D"]
+unboxOps VFloat =
+  [OCheckCast "java/lang/Float", OInvokeVirtual "java/lang/Float" "floatValue" "()F"]
 unboxOps VRef = []
 
 repType :: AstRep -> VType
-repType rep = case Primop.laneOfRep (repSpelling rep) of
-  Primop.IntLane -> VInt
-  Primop.WordLane -> VLong
-  Primop.DoubleLane -> VDouble
-  Primop.CharLane -> VInt
-  Primop.OtherLane -> VRef
+repType rep
+  -- See Note [W272 Float Lane and Wide Frame Slots].
+  | repSpelling rep == "float" = VFloat
+  | otherwise = case Primop.laneOfRep (repSpelling rep) of
+      Primop.IntLane -> VInt
+      Primop.WordLane -> VLong
+      Primop.DoubleLane -> VDouble
+      Primop.CharLane -> VInt
+      Primop.OtherLane -> VRef
 
 vtypeDesc :: VType -> String
 vtypeDesc VInt = "I"
 vtypeDesc VLong = "J"
 vtypeDesc VDouble = "D"
+vtypeDesc VFloat = "F"
 vtypeDesc VRef = "Ljava/lang/Object;"
 
 -- | Field descriptor for one constructor field type.
@@ -2140,6 +2256,7 @@ zeroOps :: VType -> [Op]
 zeroOps VInt = [OConstInt 0]
 zeroOps VLong = [OLdcLong 0]
 zeroOps VDouble = [OLdcDouble 0]
+zeroOps VFloat = [OLdcFloat 0]
 zeroOps VRef = [ONull]
 
 -- | Build the tycon table from the document's declarations.
@@ -2605,6 +2722,7 @@ compileBind binder rhs clsName st = case rhs of
           VInt -> OIReturn
           VLong -> OLReturn
           VDouble -> ODReturn
+          VFloat -> OFReturn
           VRef -> OAReturn
         locals = methodLocals stBody
         newHandlers = drop h0 (csHandlers stBody)
@@ -2899,14 +3017,21 @@ narrowInt32 n
   where
     m = n `mod` 4294967296
 
+-- | Eight hex characters holding @Float#@ bits as a 32-bit word.
+hexFloatBits :: String -> Maybe Integer
+hexFloatBits bits = case hexBytes bits of
+  Just [b0, b1, b2, b3] ->
+    Just (fromIntegral (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3))
+  _ -> Nothing
+
 -- | Eight hex characters holding @Float#@ bits, widened to the exact
 -- @Double@ lane value and returned as @CONSTANT_Double@ bits.
 hexFloatToDoubleBits :: String -> Maybe Integer
-hexFloatToDoubleBits bits = case hexBytes bits of
-  Just [b0, b1, b2, b3] ->
-    let w = fromIntegral (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3) :: Word32
-    in Just (fromIntegral (castDoubleToWord64 (realToFrac (castWord32ToFloat w))))
-  _ -> Nothing
+hexFloatToDoubleBits bits = case hexFloatBits bits of
+  Just w ->
+    let w32 = fromIntegral w :: Word32
+    in Just (fromIntegral (castDoubleToWord64 (realToFrac (castWord32ToFloat w32))))
+  Nothing -> Nothing
 
 -- | Sixteen hex characters holding @Double#@ bits.
 hexDoubleToWord :: String -> Maybe Integer
@@ -2944,9 +3069,12 @@ cLit (NumberLiteral rep text)
         then Right (VLong, [OLdcLong n])
         else refuse "int64 literal out of range"
       _ -> refuse ("bad int64 literal " ++ text)
-  | rep == "double" || rep == "float" = case (reads text :: [(Integer, String)]) of
+  | rep == "double" = case (reads text :: [(Integer, String)]) of
       [(n, "")] -> Right (VDouble, [OLdcDouble n])
       _ -> refuse ("bad double literal " ++ text)
+  | rep == "float" = case (reads text :: [(Integer, String)]) of
+      [(n, "")] -> Right (VFloat, [OLdcFloat n])
+      _ -> refuse ("bad float literal " ++ text)
   | rep == "char" = case (reads text :: [(Integer, String)]) of
       [(n, "")] -> if n >= 0 && n <= 1114111
         then Right (VInt, [OConstInt (fromInteger n)])
@@ -2969,8 +3097,8 @@ cLit (StringLiteral bytes) = case hexString bytes of
   Just chars -> Right (VRef, [OLdcString (chars ++ "\0")])
   Nothing -> refuse ("bad string literal hex " ++ take 32 bytes)
 cLit NullAddrLiteral = Right (VRef, [ONull])
-cLit (FloatBits bits) = case hexFloatToDoubleBits bits of
-  Just w -> Right (VDouble, [OLdcDouble w])
+cLit (FloatBits bits) = case hexFloatBits bits of
+  Just w -> Right (VFloat, [OLdcFloat w])
   Nothing -> refuse ("bad float bits " ++ bits)
 cLit (DoubleBits bits) = case hexDoubleToWord bits of
   Just w -> Right (VDouble, [OLdcDouble w])
@@ -3023,7 +3151,11 @@ cPrimOp name args reps tycon st
         Primop.IntLane -> cIntPrimOp name args st
         Primop.CharLane -> cCharPrimOp name args st
         Primop.WordLane -> cWordPrimOp name args st
-        Primop.DoubleLane -> cDoublePrimOp name args st
+        -- See Note [W272 Float Lane and Wide Frame Slots]: the
+        -- @float@ spelling leaves the widened double lane here.
+        Primop.DoubleLane
+          | repSpelling rep == "float" -> cFloatPrimOp name args st
+          | otherwise -> cDoublePrimOp name args st
         Primop.OtherLane -> cRefPrimOp name args reps st
       _ -> cMultiPrimOp name args reps st
 
@@ -3363,8 +3495,8 @@ cWordPrimOp name args st = do
           ++ [shiftOp name], st1)
         _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
       shiftOp n
-        | n `elem` ["uncheckedShiftL#", "uncheckedShiftL64#"] = OLongShl
-        | n `elem` ["uncheckedShiftRL#", "uncheckedShiftRL64#"] = OLongUshr
+        | n `elem` ["uncheckedShiftL#", "uncheckedShiftL64#", "uncheckedIShiftL64#"] = OLongShl
+        | n `elem` ["uncheckedShiftRL#", "uncheckedShiftRL64#", "uncheckedIShiftRL64#"] = OLongUshr
         | otherwise = OLongShr
       unsignedFamily = case split of
         [_, _] -> case name of
@@ -3448,14 +3580,24 @@ cWordPrimOp name args st = do
         [(have, o)] -> Right (VLong, o ++ coerceOps have VInt ++ [OIntToLong], st1)
         _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
       -- Value conversions @float2Word#@\/@double2Word#@ (w268-06):
-      -- through @d2i@ then widen, matching the @Int#@ conversions.
+      -- through @f2i@\/@d2i@ then widen, matching the @Int#@
+      -- conversions. The float spelling now arrives on the float
+      -- lane (see Note [W272 Float Lane and Wide Frame Slots]), so
+      -- its conversion is @f2i@, never a widening round-trip.
       floatWordConv = case split of
-        [(have, o)] -> Right (VLong, o ++ coerceOps have VDouble
-          ++ [ODoubleToInt, OIntToLong], st1)
+        [(have, o)]
+          | have == VFloat -> Right (VLong, o ++ [OFloatToInt, OIntToLong], st1)
+          | otherwise -> Right (VLong, o ++ coerceOps have VDouble
+              ++ [ODoubleToInt, OIntToLong], st1)
         _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
+      -- Bit cast @castFloatToWord32@\/@castWord64ToDouble@ counterpart:
+      -- raw float bits through @Float.floatToRawIntBits@, never a
+      -- value conversion (the old @d2i@ arm returned the truncated
+      -- numeric value instead of the bit pattern).
       floatBitsToWord = case split of
-        [(have, o)] -> Right (VLong, o ++ coerceOps have VDouble
-          ++ [ ODoubleToInt, OIntToLong ], st1)
+        [(have, o)] -> Right (VLong, o ++ coerceOps have VFloat
+          ++ [ OInvokeStatic "java/lang/Float" "floatToRawIntBits" "(F)I"
+             , OIntToLong ], st1)
         _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
       doubleBitsToWord = case split of
         [(have, o)] -> Right (VLong, o ++ coerceOps have VDouble
@@ -3510,6 +3652,11 @@ cWordPrimOp name args st = do
         | otherwise = "bridge/rt/MutVar"
   case name of
     _ | Primop.isShiftWordOp name -> wordShift
+      -- Signed 64-bit shifts spell @uncheckedIShift*64@ (not the
+      -- word-shift set): without this guard they fell through to the
+      -- binary word-arithmetic arm and lowered to @xor@.
+      | name `elem` ["uncheckedIShiftL64#", "uncheckedIShiftRL64#"
+                    , "uncheckedIShiftRA64#"] -> wordShift
       | Primop.isUnsignedWordOp name -> unsignedFamily
       | Primop.isWordCmpOp name -> wordCmpFamily
       | Primop.isWordConvOp name -> wordConvFamily
@@ -4066,9 +4213,13 @@ cDoublePrimOp name args st = do
             , OInvokeStatic "java/lang/Math" "log1p" "(D)D"
             , ODoubleSub, OLdcDouble 4602678819172646912, ODoubleMul ]
         where base = takeWhile (/= '#') (stripFloatSuffix (stripDoubleSuffix n))
+      -- @castWord32ToFloat@ bit cast (the float lane owns the
+      -- spelling; this double-lane arm stays exact if a producer
+      -- routes it here): int bits to float, then widen exactly.
       wordBitsToDouble = case split of
-        [(have, o)] -> Right (VDouble, o ++ coerceOps have VLong
-          ++ [OLongToInt, OIntToDouble], st1)
+        [(have, o)] -> Right (VDouble, o ++ coerceOps have VInt
+          ++ [ OInvokeStatic "java/lang/Float" "intBitsToFloat" "(I)F"
+             , OFloatToDouble ], st1)
         _ -> stub
       longBitsToDouble = case split of
         [(have, o)] -> Right (VDouble, o ++ coerceOps have VLong
@@ -4123,6 +4274,130 @@ cDoublePrimOp name args st = do
       | name `elem` ["readDoubleOffAddr#", "indexDoubleOffAddr#", "readFloatOffAddr#"
                     , "indexFloatOffAddr#", "readWord8ArrayAsDouble#", "indexWord8ArrayAsDouble#"
                     , "readWord8ArrayAsFloat#", "indexWord8ArrayAsFloat#"] -> offStubDouble
+      | otherwise -> stub
+
+-- | The @Float#@ lane: operands coerce to the one-word float lane,
+-- arithmetic rides the @f*@ opcodes, comparisons ride @fcmpg@,
+-- transcendental functions widen to the @java.lang.Math@ double
+-- delegates and narrow back, and unknown names lower to a verified
+-- zero stub.
+-- See Note [W272 Float Lane and Wide Frame Slots].
+cFloatPrimOp :: String -> [AstArg] -> CState -> Either String (VType, [Op], CState)
+cFloatPrimOp name args st = do
+  (split, st1) <- cArgsSplit args st
+  let ops = concatMap (\(have, o) -> o ++ coerceOps have VFloat) split
+      stub = Right (VFloat, ops ++ replicate (length split) OPop ++ [OLdcFloat 0], st1)
+      binary op2 = case split of
+        [_, _] -> Right (VFloat, ops ++ [op2], st1)
+        _ -> stub
+      unary op1 = case split of
+        [_] -> Right (VFloat, ops ++ [op1], st1)
+        _ -> stub
+      cmp kind = case split of
+        [_, _] -> cFloatCompare kind ops st1
+        _ -> stub
+      floatCmpKind n
+        | n `elem` ["==#", "eqFloat#"] = KEq
+        | n `elem` ["/=#", "neFloat#"] = KNe
+        | n `elem` ["<#", "ltFloat#"] = KLt
+        | n `elem` ["<=#", "leFloat#"] = KLe
+        | n `elem` [">=#", "geFloat#"] = KGe
+        | otherwise = KGl
+      conv = case split of
+        [(have, o)]
+          | name == "castWord32ToFloat#" -> Right (VFloat, o ++ coerceOps have VInt
+              ++ [OInvokeStatic "java/lang/Float" "intBitsToFloat" "(I)F"], st1)
+          | otherwise -> Right (VFloat, o ++ coerceOps have (convFrom name) ++ [convOp name], st1)
+        _ -> stub
+      convFrom n
+        | n == "int2Float#" = VInt
+        | n == "word2Float#" = VLong
+        | otherwise = VDouble
+      convOp n
+        | n == "int2Float#" = OIntToFloat
+        | n == "word2Float#" = OLongToFloat
+        | otherwise = ODoubleToFloat
+      -- @java.lang.Math@ carries no float overloads for these
+      -- functions: widen to double, delegate, narrow back (the
+      -- rounding matches the native @Float@ library functions,
+      -- which widen the same way).
+      math1 n = case split of
+        [(have, o)] -> do
+          let baseOps = o ++ coerceOps have VFloat
+          case mathDirect n of
+            Just meth -> Right (VFloat, baseOps
+              ++ [ OFloatToDouble
+                 , OInvokeStatic "java/lang/Math" meth "(D)D"
+                 , ODoubleToFloat ], st1)
+            Nothing -> do
+              let (tmp, st2) = freshTemp VDouble st1
+              Right (VFloat, baseOps ++ [OFloatToDouble, OStoreDouble tmp]
+                ++ mathFormula tmp n ++ [ODoubleToFloat], st2)
+        _ -> stub
+      math2 meth = case split of
+        [_, _] -> Right (VFloat,
+          concatMap (\(have, o) -> o ++ coerceOps have VFloat ++ [OFloatToDouble]) split
+          ++ [OInvokeStatic "java/lang/Math" meth "(DD)D", ODoubleToFloat], st1)
+        _ -> stub
+      mathDirect n
+        | base `elem` ["sin", "cos", "tan", "asin", "acos", "atan"] = Just base
+        | base `elem` ["sinh", "cosh", "tanh"] = Just base
+        | base `elem` ["exp", "expm1", "log", "log1p", "sqrt", "fabs"] =
+            Just (if base == "fabs" then "abs" else base)
+        | otherwise = Nothing
+        where base = takeWhile (/= '#') (stripFloatSuffix n)
+      stripFloatSuffix s
+        | "Float#" `isSuffixOf` s = take (length s - 6) s
+        | otherwise = s
+      isSuffixOf suffix text = drop (length text - length suffix) text == suffix
+      mathFormula tmp n
+        | base == "asinh" =
+            [ OLoadDouble tmp, OLoadDouble tmp, OLoadDouble tmp, ODoubleMul
+            , OLdcDouble 4607182418800017408, ODoubleAdd
+            , OInvokeStatic "java/lang/Math" "sqrt" "(D)D"
+            , ODoubleAdd
+            , OInvokeStatic "java/lang/Math" "log" "(D)D" ]
+        | base == "acosh" =
+            [ OLoadDouble tmp, OLoadDouble tmp, OLoadDouble tmp, ODoubleMul
+            , OLdcDouble 4607182418800017408, ODoubleSub
+            , OInvokeStatic "java/lang/Math" "sqrt" "(D)D"
+            , ODoubleAdd
+            , OInvokeStatic "java/lang/Math" "log" "(D)D" ]
+        | otherwise =
+            [ OLoadDouble tmp
+            , OInvokeStatic "java/lang/Math" "log1p" "(D)D"
+            , OLoadDouble tmp, ODoubleNeg
+            , OInvokeStatic "java/lang/Math" "log1p" "(D)D"
+            , ODoubleSub, OLdcDouble 4602678819172646912, ODoubleMul ]
+        where base = takeWhile (/= '#') (stripFloatSuffix n)
+      cellClassF n
+        | n == "readMVar#" = "bridge/rt/HsMVar"
+        | n `elem` ["readTVar#", "readTVarIO#"] = "bridge/rt/HsTVar"
+        | otherwise = "bridge/rt/MutVar"
+  case name of
+    "plusFloat#" -> binary OFloatAdd
+    "minusFloat#" -> binary OFloatSub
+    "timesFloat#" -> binary OFloatMul
+    "divideFloat#" -> binary OFloatDiv
+    "negateFloat#" -> unary OFloatNeg
+    "+#" -> binary OFloatAdd
+    "-#" -> binary OFloatSub
+    "*#" -> binary OFloatMul
+    "/#" -> binary OFloatDiv
+    "eqFloat#" -> cmp KEq
+    "neFloat#" -> cmp KNe
+    "gtFloat#" -> cmp KGl
+    "geFloat#" -> cmp KGe
+    "ltFloat#" -> cmp KLt
+    "leFloat#" -> cmp KLe
+    "powerFloat#" -> math2 "pow"
+    _ | Primop.isDoubleCmpOp name -> cmp (floatCmpKind name)
+      | Primop.isDoubleConvOp name -> conv
+      | Primop.isDoubleMathOp name -> math1 name
+      | name == "castWord32ToFloat#" -> conv
+      | name `elem` ["readMutVar#", "readMVar#", "readTVar#", "readTVarIO#"] ->
+          cellReadUnbox (cellClassF name) VFloat split st1
+      | name == "takeMVar#" -> mvarTakeUnbox VFloat split st1
       | otherwise -> stub
 
 -- | @Char#@ primops: characters ride the integer lane, so @chr#@ and
@@ -4524,6 +4799,15 @@ cDoubleCompare kind ops st =
   let (ltrue, st1) = freshLabel "cmpT" st
       (lend, st2) = freshLabel "cmpE" st1
   in Right (VInt, ops ++ [ODoubleCmpG, OConstInt 0, OIfIcmp kind ltrue
+    , OConstInt 0, OGoto lend
+    , OLabel ltrue, OConstInt 1, OLabel lend], st2)
+
+-- | Compile a @Float#@ comparison to @0\/1@ through @fcmpg@.
+cFloatCompare :: EqKind -> [Op] -> CState -> Either String (VType, [Op], CState)
+cFloatCompare kind ops st =
+  let (ltrue, st1) = freshLabel "cmpT" st
+      (lend, st2) = freshLabel "cmpE" st1
+  in Right (VInt, ops ++ [OFloatCmpG, OConstInt 0, OIfIcmp kind ltrue
     , OConstInt 0, OGoto lend
     , OLabel ltrue, OConstInt 1, OLabel lend], st2)
 
@@ -4940,6 +5224,26 @@ cDoubleCase scrut binder alts st = do
       Just w -> Just [OLdcDouble w, ODoubleCmpG, OConstInt 0, OIfIcmp KNe next]
       Nothing -> Nothing
 
+-- | Compile a float case: the scrutinee value coerces to the float
+-- lane (one slot) and dispatches through an @fcmpg@ decision list.
+-- See Note [W272 Float Lane and Wide Frame Slots].
+cFloatCase :: AstExpr -> AstBinder -> [AstAlt] -> CState -> Either String (VType, [Op], CState)
+cFloatCase scrut binder alts st = do
+  (scrutType, scrutOps, st1) <- cExpr scrut st
+  (slot, st2) <- allocLocal binder VFloat st1
+  let (join, st3) = freshLabel "join" st2
+  (unified, chainOps, st4) <- cLitChain slot VFloat floatCheck join alts st3
+  Right (unified, scrutOps ++ coerceOps scrutType VFloat ++ [OStoreFloat slot] ++ chainOps, st4)
+  where
+    floatCheck next (FloatBits bits) = case hexFloatBits bits of
+      Just w -> Just [OLdcFloat w, OFloatCmpG, OConstInt 0, OIfIcmp KNe next]
+      Nothing -> Nothing
+    floatCheck next (NumberLiteral rep text)
+      | rep == "float" = case (reads text :: [(Integer, String)]) of
+          [(n, "")] -> Just [OLdcFloat n, OFloatCmpG, OConstInt 0, OIfIcmp KNe next]
+          _ -> Nothing
+    floatCheck _ _ = Nothing
+
 -- | Compile an address case: addresses are opaque references, so every
 -- observed shape is a single default after evaluating the scrutinee;
 -- literal arms compare against null or the interned string.
@@ -5001,7 +5305,9 @@ cCase scrut binder altType alts st = case altType of
     Primop.IntLane -> cIntCase scrut binder alts st
     Primop.CharLane -> cIntCase scrut binder alts st
     Primop.WordLane -> cLongCase scrut binder alts st
-    Primop.DoubleLane -> cDoubleCase scrut binder alts st
+    Primop.DoubleLane
+      | repSpelling rep == "float" -> cFloatCase scrut binder alts st
+      | otherwise -> cDoubleCase scrut binder alts st
     Primop.OtherLane
       | repSpelling rep == "addr" -> cAddrCase scrut binder alts st
       | otherwise -> cRefCase scrut binder alts st
@@ -5679,6 +5985,7 @@ buildWorker worker captures params bodyMaxLocals bodyOps ret handlers =
         VInt -> OIReturn
         VLong -> OLReturn
         VDouble -> ODReturn
+        VFloat -> OFReturn
         VRef -> OAReturn
   in AsmMethod worker desc 0x0009 (max paramLocals bodyMaxLocals) (capTypes ++ parTypes)
       (bodyOps ++ [endOp]) handlers

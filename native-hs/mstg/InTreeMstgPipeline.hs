@@ -1169,13 +1169,44 @@ mergeForLink doLint entry mms = do
       -- 'unboxIntEntry' is a no-op on entries already unboxed.
       revealed = unboxIntCaseScrutinees (unboxNullaryIntTops unboxed)
       linked = totalizeCaseDefaults (unboxIntEntry entry revealed)
-  pruned <- pruneDeadFromEntry entry linked
+  -- A constant-folded entry (every argument a literal, so the
+  -- optimizer folds the body to a non-closure right-hand side) has
+  -- no closure for 'pruneDeadFromEntry' to prune from: keep the
+  -- linked module unpruned (deduplicated by top name, so generated
+  -- per-module tops such as @$trModule@ cannot collide) instead of
+  -- refusing a program the backends lower fine.
+  -- See Note [W272 Float Lane and Wide Frame Slots] in
+  -- 'MstgToJvmClass'.
+  pruned <- case pruneDeadFromEntry entry linked of
+    Left why
+      | "entry right-hand side is not a function" `isInfixOf` why ->
+          Right (dedupeTopBinders linked)
+    other -> other
   _ <- checkUniqueTopNames pruned
   if doLint
     then case lintModule pruned of
       Left errs -> Left ("link lint failed: " ++ unlines (map fmtLint (take 5 errs)))
       Right () -> Right pruned
     else Right pruned
+
+-- | Keep the first top-level binder per name, in module order (the
+-- unpruned constant-entry fallback above: per-module generated tops
+-- share names across the merged modules and must not collide at
+-- 'checkUniqueTopNames').
+dedupeTopBinders :: MstgModule -> MstgModule
+dedupeTopBinders mm = mm {mstgItems = goItems (mstgItems mm) []}
+  where
+    goItems [] _ = []
+    goItems (MBindGroup rec binds : rest) seen =
+      let (kept, seen') = goBinds binds seen
+      in (if null kept then [] else [MBindGroup rec kept]) ++ goItems rest seen'
+    goItems (item : rest) seen = item : goItems rest seen
+    goBinds [] seen = ([], seen)
+    goBinds (b@(MstgBind binder _) : rest) seen
+      | miName (binderIdent binder) `elem` seen = goBinds rest seen
+      | otherwise =
+          let (kept, seen') = goBinds rest (miName (binderIdent binder) : seen)
+          in (b : kept, seen')
 
 -- | Top-level occurrence names bound by a module, in module order.
 topOccNames :: MstgModule -> [String]
