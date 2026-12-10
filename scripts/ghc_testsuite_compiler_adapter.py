@@ -2401,6 +2401,34 @@ _MAX_RESPONSE_BYTES = 262144
 _MAX_RESPONSE_DEPTH = 8
 
 
+def _is_bare_response_path(value: str) -> bool:
+    """Whether ``value`` is a bare ``@<file>`` response word to expand.
+
+    Broader than the ``-unit @<file>`` grammar (:func:`_is_unit_response_path`,
+    which still guards unit values verbatim): stock GHC expands a bare
+    response word whatever its relative shape, so ``@./r.txt``,
+    ``@sub/../r.txt`` and absolute ``@/abs/r.txt`` stage files ride
+    here too (w275: the ``./`` and ``..`` forms previously fell through
+    to the source-positional refusal). Hygiene is unchanged: ``@``
+    plus a nonempty path with no NUL/CR/LF/whitespace, never dash-led,
+    no empty components (``a//b``, trailing ``/``); ``.``/``..``
+    components and a leading ``/`` are admitted because the word only
+    ever names this compile's own staged response file, whose bytes
+    then face the exact flag classifier below.
+    """
+    if not value.startswith('@') or len(value) < 2:
+        return False
+    path = value[1:]
+    if any(c in path for c in '\0\r\n \t') or path.startswith('-'):
+        return False
+    parts = path.split('/')
+    if path.startswith('/'):
+        parts = parts[1:]
+    return bool(parts) and all(
+        part in ('.', '..') or _WORKDIR_COMPONENT_RE.fullmatch(part) is not None
+        for part in parts)
+
+
 def _expand_response_args(argv: list[str], _stack: tuple = (),
                           _depth: int = 0) -> list[str]:
     """Expand bare ``@<file>`` response words (never a ``-unit`` value)."""
@@ -2411,7 +2439,7 @@ def _expand_response_args(argv: list[str], _stack: tuple = (),
     after_unit = False
     for arg in argv:
         if isinstance(arg, str) and arg.startswith('@') and not after_unit \
-                and _is_unit_response_path(arg):
+                and _is_bare_response_path(arg):
             rel = arg[1:]
             path = Path(os.path.abspath(Path.cwd() / rel))
             key = str(path)
@@ -2430,9 +2458,13 @@ def _expand_response_args(argv: list[str], _stack: tuple = (),
             except (UnicodeError, ValueError) as error:
                 raise AdapterError('response file @%s is not strict UTF-8/'
                                    'shell words: %s' % (rel, error)) from error
-            expanded.extend(_expand_response_args(tokens, _stack + (key,),
-                                                  _depth + 1))
-            after_unit = False
+            nested = _expand_response_args(tokens, _stack + (key,),
+                                           _depth + 1)
+            expanded.extend(nested)
+            # A response file ending on ``-unit`` makes the NEXT outer
+            # word its value: it rides verbatim like any ``-unit``
+            # value, never expanded as a bare response word (w275).
+            after_unit = bool(nested) and nested[-1] == '-unit'
         else:
             expanded.append(arg)
             after_unit = arg == '-unit'
@@ -3706,7 +3738,28 @@ def restore_python_signals() -> None:
 # a non-numeric supervisor tail (``... si_status 1 zero``) is kept, not
 # dropped, so foreign chrome fails closed in the golden compare.
 _CLI_FAILURE_HEADER_RE = re.compile(
-    rb"(?:source-to-jar refused: )?frontend failed: ProcExit [0-9]+\n--- stderr ---\n")
+    rb"(?:source-to-jar refused: )?frontend failed: ProcExit [0-9]+\r?\n--- stderr ---\r?\n")
+
+# Note [W275 JVM picked-up banner stripping]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# A host ``JAVA_TOOL_OPTIONS`` family export makes every JVM print
+# ``Picked up JAVA_TOOL_OPTIONS: <value>`` (likewise
+# ``JDK_JAVA_OPTIONS`` / ``_JAVA_OPTIONS``) to stderr before any
+# program byte. That banner broke the anchored envelope unwrap
+# above (the header no longer matched at offset 0), so should_fail
+# goldens compared against banner-plus-envelope chrome. The seam
+# now drops leading picked-up lines (possibly several, one per
+# exported trap name) before the envelope match; a genuine GHC
+# diagnostic can never begin with that exact JVM banner, so this
+# removes no diagnostic byte (INV-TEST-003).
+_PICKED_UP_RE = re.compile(
+    rb"(?:Picked up (?:JAVA_TOOL_OPTIONS|JDK_JAVA_OPTIONS|_JAVA_OPTIONS):[^\r\n]*(?:\r?\n|\Z))+")
+
+
+def _strip_picked_up(data: bytes) -> bytes:
+    """Drop leading JVM ``Picked up *_OPTIONS:`` banner lines."""
+    match = _PICKED_UP_RE.match(data)
+    return data[match.end():] if match is not None else data
 
 _STDOUT_SECTION_MARKER = b"\n--- stdout ---\n"
 
@@ -3807,8 +3860,10 @@ def normalize_cli_stderr(data: bytes) -> bytes:
     trailing supervisor terminal line, returning the raw frontend
     diagnostics byte-identical. Any input without that exact byte
     header (clean compiles, adapter refusals, internal/linker/usage
-    errors, genuine GHC output) returns byte-identical.
+    errors, genuine GHC output) returns byte-identical, save only
+    leading JVM ``Picked up *_OPTIONS:`` banner lines (w275).
     """
+    data = _strip_picked_up(data)
     match = _CLI_FAILURE_HEADER_RE.match(data)
     if match is None:
         return data
@@ -4301,7 +4356,16 @@ RESIDENT_WORKER_TIMEOUT_MS = 600000
 
 #: ``-Xmx`` heap shape the worker spawn accepts (mirrors the bench
 #: harness shape: digits plus an optional single unit suffix).
-_RESIDENT_WORKER_HEAP_RE = re.compile(r"-Xmx[0-9]+[kKmMgGtT]?$")
+_RESIDENT_WORKER_HEAP_RE = re.compile(r"-Xmx([0-9]+)([kKmMgGtT])?$")
+
+#: ``-Xmx4g`` floor (w275, mirrors the target wrapper): the warm
+#: resident worker is a test-runner JVM on both JDK lanes and may
+#: never run under a smaller heap. A below-floor explicit knob
+#: refuses fail-closed like a malformed one, never a silent clamp.
+RESIDENT_WORKER_HEAP_FLOOR_BYTES = 4 * 1024 ** 3
+_HEAP_UNIT_MULT = {None: 1, "k": 1024, "K": 1024, "m": 1024 ** 2,
+                   "M": 1024 ** 2, "g": 1024 ** 3, "G": 1024 ** 3,
+                   "t": 1024 ** 4, "T": 1024 ** 4}
 
 #: Spawn-env keys the single-request worker pool inherits from the
 #: compiler ``clean`` env (see Note [Adapter resident worker route]).
@@ -4472,9 +4536,16 @@ def resident_worker_heap(clean: dict[str, str]) -> str:
     if not isinstance(raw, str) or not raw.strip():
         return RESIDENT_WORKER_HEAP_DEFAULT
     flag = raw.strip()
-    if _RESIDENT_WORKER_HEAP_RE.fullmatch(flag) is None:
+    match = _RESIDENT_WORKER_HEAP_RE.fullmatch(flag)
+    if match is None:
         raise AdapterError(
             'resident worker misconfigured: %s must be a plain -Xmx flag, got %r'
+            % (RESIDENT_WORKER_HEAP_ENV, raw))
+    nbytes = int(match.group(1)) * _HEAP_UNIT_MULT[match.group(2)]
+    if nbytes < RESIDENT_WORKER_HEAP_FLOOR_BYTES:
+        raise AdapterError(
+            'resident worker misconfigured: %s=%r is below the -Xmx4g '
+            'floor; refusing to spawn an under-heap worker JVM'
             % (RESIDENT_WORKER_HEAP_ENV, raw))
     return flag
 
@@ -4679,6 +4750,19 @@ def _run_via_one_shot_worker(argv: list[str], clean: dict[str, str],
     for key in (EXTRA_CLOSURE_DOCS_ENV, EXTRA_CLOSURE_JAR_ENV):
         value = clean.get(key)
         worker_env[key] = value if isinstance(value, str) else ""
+    # Note [W275 warm-worker JAVA_TOOL_OPTIONS trap]: the pool merges
+    # its env onto the ambient process env, and ``clean`` already
+    # stripped the host ``JAVA_TOOL_OPTIONS`` family -- but the merge
+    # source is ``os.environ``, not ``clean``, so a host export such
+    # as ``JAVA_TOOL_OPTIONS=-Xmx512m`` would otherwise ride into the
+    # worker JVM beside its floored ``-Xmx4g`` argv (and its banner
+    # would ride the worker's stderr). Blank every trap name here so
+    # the merge update neutralizes the ambient value on either JDK
+    # lane; the cold path already strips them via
+    # :func:`compiler_environment`.
+    for key in ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS",
+                "JAVA_OPTIONS"):
+        worker_env[key] = ""
     try:
         pool = _warm.WarmCompilerPool(worker_argv=worker_argv,
                                       env=worker_env or None)

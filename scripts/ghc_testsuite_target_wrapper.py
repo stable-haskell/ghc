@@ -35,7 +35,8 @@ The current supported host is Darwin: exec sandbox-exec -f PROFILE Java
 fallback or dynamically generated profile. GHC_JVM_RUNNER_HEAP (shared
 with the compiler adapter's resident worker and the upstream runner)
 overrides the -Xmx4g target heap; a blank/unset knob keeps the default
-and a malformed value refuses fail-closed instead of launching.
+and a malformed or below-the-4g-floor value refuses fail-closed
+instead of launching (w275 floor, either JDK lane).
 
 Pinned GHC 2c2ebfa8a18a017f023d3681efc98e6731281abd, testlib.py
 simple_run/runCmd: the driver prefixes this wrapper to the target command,
@@ -277,25 +278,51 @@ TARGET_JVM_HEAP_DEFAULT = "-Xmx4g"
 
 #: ``-Xmx`` heap shape the target spawn accepts (mirrors the adapter and
 #: bench-harness shape: digits plus an optional single unit suffix).
-_TARGET_JVM_HEAP_RE = re.compile(r"-Xmx[0-9]+[kKmMgGtT]?$")
+_TARGET_JVM_HEAP_RE = re.compile(r"-Xmx([0-9]+)([kKmMgGtT])?$")
+
+#: ``-Xmx4g`` floor (w275): no test-runner JVM on either JDK lane
+#: (Temurin or GraalVM, both driven through this one launcher) may run
+#: under a smaller heap. An explicit knob below the floor is operator
+#: misconfiguration and refuses fail-closed (the same class as a
+#: malformed value), never a silent clamp: a sweep that asked for
+#: ``-Xmx1g`` must hear about it instead of OOM-cascading per test.
+TARGET_JVM_HEAP_FLOOR_BYTES = 4 * 1024 ** 3
+_HEAP_UNIT_MULT = {None: 1, "k": 1024, "K": 1024, "m": 1024 ** 2,
+                   "M": 1024 ** 2, "g": 1024 ** 3, "G": 1024 ** 3,
+                   "t": 1024 ** 4, "T": 1024 ** 4}
+
+
+def _heap_bytes(flag: str) -> int | None:
+    """Byte size of a plain ``-Xmx`` flag, or None when malformed."""
+    match = _TARGET_JVM_HEAP_RE.fullmatch(flag)
+    if match is None:
+        return None
+    return int(match.group(1)) * _HEAP_UNIT_MULT[match.group(2)]
 
 
 def target_heap(env: Mapping[str, str]) -> str:
     """Heap flag for the target JVM (explicit value or ``-Xmx4g``).
 
     A blank/unset knob takes the deterministic default; an explicit
-    value must be a plain ``-Xmx`` flag or the route refuses
-    fail-closed rather than spawning an unbounded or corrupt JVM.
-    Pure and unit-testable: ``main`` splices the result between the
-    launcher path and ``-XX:ActiveProcessorCount=4``.
+    value must be a plain ``-Xmx`` flag at or above the ``-Xmx4g``
+    floor or the route refuses fail-closed rather than spawning an
+    unbounded, corrupt, or under-floor JVM. Pure and unit-testable:
+    ``main`` splices the result between the launcher path and
+    ``-XX:ActiveProcessorCount=4``.
     """
     raw = env.get(TARGET_JVM_HEAP_ENV, "")
     if not isinstance(raw, str) or not raw.strip():
         return TARGET_JVM_HEAP_DEFAULT
     flag = raw.strip()
-    if _TARGET_JVM_HEAP_RE.fullmatch(flag) is None:
+    nbytes = _heap_bytes(flag)
+    if nbytes is None:
         raise Refused(
             'target JVM misconfigured: %s must be a plain -Xmx flag, got %r'
+            % (TARGET_JVM_HEAP_ENV, raw))
+    if nbytes < TARGET_JVM_HEAP_FLOOR_BYTES:
+        raise Refused(
+            'target JVM misconfigured: %s=%r is below the -Xmx4g floor; '
+            'refusing to launch an under-heap test JVM'
             % (TARGET_JVM_HEAP_ENV, raw))
     return flag
 
