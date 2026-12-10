@@ -25578,8 +25578,12 @@ final class Codegen {
    * <p>W21-5: counted-loop hoist classification (replaces the dead W20-1
    * {@code countedLoopHoistNote} string).
    * {@code countedLoopHoistNote} string). True when {@code fn}/{@code cl}
-   * is a top-level self-recursive loop over exactly one lifted {@code
-   * ByteArray} formal with no void formals whose body applies a byte-array
+   * is a top-level self-recursive loop over exactly one unlifted {@code
+   * ByteArray} formal (canonical JSTG carries {@code ByteArray#} formals
+   * as {@code unlifted}, never {@code lifted}; the pre-w271 classifier
+   * keyed on {@code lifted} and so never fired on real loops; void
+   * ({@code State#}) formals are skipped, not refused, so ST-threaded
+   * loops classify) whose body applies a byte-array
    * scalar primop: every direct self-call threads the array formal at its
    * own index (so the loop-head slot always holds the same array), which
    * lets {@link #maybeHoistCountedLoop} float one {@code countedLoopView}
@@ -25599,10 +25603,13 @@ final class Codegen {
       List<Binder> formals = cl.args();
       for (int i = 0; i < formals.size(); i++) {
         Binder b = formals.get(i);
-        if (b.reps() == null || b.reps().size() != 1 || b.reps().get(0).isVoid()) {
+        if (b.reps() == null || b.reps().isEmpty() || b.reps().get(0).isVoid()) {
+          continue;
+        }
+        if (b.reps().size() != 1) {
           return false;
         }
-        if (Rep.LIFTED.equals(b.reps().get(0))) {
+        if (Rep.UNLIFTED.equals(b.reps().get(0))) {
           if (arrayKey != null) {
             return false;
           }
@@ -25738,7 +25745,11 @@ final class Codegen {
     }
     String arrayKey = null;
     for (Binder b : cl.args()) {
-      if (Rep.LIFTED.equals(b.reps().get(0))) {
+      if (b.reps() != null && b.reps().size() == 1
+          && Rep.UNLIFTED.equals(b.reps().get(0))) {
+        if (arrayKey != null) {
+          return;
+        }
         arrayKey = b.id().key();
       }
     }
@@ -25758,16 +25769,16 @@ final class Codegen {
     Local view = m.alloc(true);
     m.countedLoopArray = arr;
     m.countedLoopView = view;
-    Label isBa = cb.newLabel();
+    Label notBa = cb.newLabel();
     Label done = cb.newLabel();
     cb.aload(arr.slot());
     cb.instanceOf(CD_BA);
-    cb.ifeq(isBa);
+    cb.ifeq(notBa);
     cb.aload(arr.slot());
     cb.checkcast(CD_BA);
     cb.invokestatic(CD_BA, "countedLoopView", MT_COUNTED_LOOP_VIEW);
     cb.goto_(done);
-    cb.labelBinding(isBa);
+    cb.labelBinding(notBa);
     cb.aconst_null();
     cb.labelBinding(done);
     cb.astore(view.slot());
@@ -25790,7 +25801,7 @@ final class Codegen {
     if (m.countedLoopView == null || m.countedLoopArray == null) {
       return false;
     }
-    int want = isRead ? 2 : 3;
+    int want = isRead ? 3 : 4;
     if (op.args().size() != want) {
       return false;
     }
