@@ -2907,6 +2907,24 @@ cIntPrimOp name args st = do
         [_, _] -> cLongCompare kind longOps st1
         _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
       longOps = concatMap (\(have, o) -> o ++ coerceOps have VLong) split
+      -- Floating comparisons and conversions returning @Int@ land in
+      -- this lane by result rep (@int@): operands ride the @Double@
+      -- lane and compare through @dcmpg@, and @double2Int#@\/
+      -- @float2Int#@ convert through @d2i@. Without these guards the
+      -- names fell through to the verified zero stub (operand coerced
+      -- to @Int@, popped, @iconst_0@), so every @Double#@\/@Float#@
+      -- comparison and conversion silently computed 0 (w268-06).
+      doubleOps = concatMap (\(have, o) -> o ++ coerceOps have VDouble) split
+      doubleCmpFam = case split of
+        [_, _] -> cDoubleCompare (doubleCmpKind name) doubleOps st1
+        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      doubleCmpKind n
+        | n `elem` ["==##", "eqFloat#", "eqDouble#"] = KEq
+        | n `elem` ["/=##", "neFloat#", "neDouble#"] = KNe
+        | n `elem` ["<##", "ltFloat#", "ltDouble#"] = KLt
+        | n `elem` ["<=##", "leFloat#", "leDouble#"] = KLe
+        | n `elem` [">=##", "geFloat#", "geDouble#"] = KGe
+        | otherwise = KGl
       isLongCmpOp n = n `elem`
         [ "eqWord8#", "neWord8#", "gtWord8#", "geWord8#", "ltWord8#", "leWord8#"
         , "eqWord16#", "neWord16#", "gtWord16#", "geWord16#", "ltWord16#", "leWord16#"
@@ -3062,6 +3080,11 @@ cIntPrimOp name args st = do
       | Primop.isIntCmpOp name -> cmpFamily
       | Primop.isIntShiftOp name -> intShift
       | Primop.isIntConvOp name -> convFamily
+      | name `elem` ["double2Int#", "float2Int#"] -> convFamily
+      | name `elem` ["==##", "/=##", "<##", "<=##", ">##", ">=##"
+                    , "eqFloat#", "neFloat#", "gtFloat#", "geFloat#", "ltFloat#", "leFloat#"
+                    , "eqDouble#", "neDouble#", "gtDouble#", "geDouble#", "ltDouble#", "leDouble#"] ->
+          doubleCmpFam
       | Primop.isIntBitOp name -> bitFamily
       | Primop.isAddrCmpOp name -> addrCmp
       | name == "getMaskingState#" -> nullaryZero
@@ -3241,6 +3264,12 @@ cWordPrimOp name args st = do
       convToLong = case split of
         [(have, o)] -> Right (VLong, o ++ coerceOps have VInt ++ [OIntToLong], st1)
         _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
+      -- Value conversions @float2Word#@\/@double2Word#@ (w268-06):
+      -- through @d2i@ then widen, matching the @Int#@ conversions.
+      floatWordConv = case split of
+        [(have, o)] -> Right (VLong, o ++ coerceOps have VDouble
+          ++ [ODoubleToInt, OIntToLong], st1)
+        _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
       floatBitsToWord = case split of
         [(have, o)] -> Right (VLong, o ++ coerceOps have VDouble
           ++ [ ODoubleToInt, OIntToLong ], st1)
@@ -3308,6 +3337,7 @@ cWordPrimOp name args st = do
       | name == "word2Int64#" -> convToLong
       | name == "intToInt64#" -> convToLong
       | name == "intToWord64#" -> convToLong
+      | name `elem` ["float2Word#", "double2Word#"] -> floatWordConv
       | name == "castFloatToWord32#" -> floatBitsToWord
       | name == "castDoubleToWord64#" -> doubleBitsToWord
       | name `elem` ["readWordArray#", "indexWordArray#", "readWord64Array#"] -> arrReadLong
@@ -3877,6 +3907,12 @@ cDoublePrimOp name args st = do
     "*##" -> binary ODoubleMul
     "/##" -> binary ODoubleDiv
     "divideFloat#" -> binary ODoubleDiv
+    -- @Float#@ arithmetic spellings (w268-06): these rode the stub
+    -- arm and computed 0.0; @Float#@ values widen exactly to the
+    -- @Double@ lane, so the double kernels are exact for them.
+    "plusFloat#" -> binary ODoubleAdd
+    "minusFloat#" -> binary ODoubleSub
+    "timesFloat#" -> binary ODoubleMul
     "negateDouble#" -> unary ODoubleNeg
     "negateFloat#" -> unary ODoubleNeg
     "==#" -> cmp KEq
