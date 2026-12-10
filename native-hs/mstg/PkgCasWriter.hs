@@ -1395,17 +1395,21 @@ mkCasFingerprintWithProfile :: String -> String -> String -> CasKeyProfile -> Ei
 mkCasFingerprintWithProfile compiler rts codegen =
   withCasKeyProfile (mkCasFingerprint compiler rts codegen)
 
--- | The fingerprint prefix of every store key: the 96-byte epoch
--- triple, then the 32-byte triple digest, the 32-byte RTS-ABI
--- digest, and the single opt-level byte (161 bytes total).
+-- | The fingerprint prefix of every store key: each component
+-- u64le-length-prefixed (compiler, RTS, codegen, target-triple
+-- digest, RTS-ABI digest, and the single opt-level byte framed the
+-- same way), so no two distinct fingerprints can alias across a
+-- component boundary even with non-32-byte hand-built components.
 casFingerprintBytes :: CasFingerprint -> B.ByteString
 casFingerprintBytes fp =
-  cfCompiler fp
-    `B.append` cfRts fp
-    `B.append` cfCodegen fp
-    `B.append` cfTriple fp
-    `B.append` cfRtsAbi fp
-    `B.append` B.pack [cfOptLevel fp]
+  B.concat
+    [ lenPrefixed (cfCompiler fp)
+    , lenPrefixed (cfRts fp)
+    , lenPrefixed (cfCodegen fp)
+    , lenPrefixed (cfTriple fp)
+    , lenPrefixed (cfRtsAbi fp)
+    , lenPrefixed (B.pack [cfOptLevel fp])
+    ]
 
 -- | Length-prefixed (u64le) component: no concatenation ambiguity
 -- between adjacent key parts.
@@ -1807,7 +1811,15 @@ storeCasModule dir fp unitId source depKeys bmstg hi unit
 loadCasModule
   :: FilePath -> CasFingerprint -> String -> B.ByteString -> [B.ByteString]
   -> IO (Either String CasLoaded)
-loadCasModule dir fp unitId source depKeys = do
+loadCasModule dir fp unitId source depKeys =
+  case needFingerprint32 fp of
+    Left err -> pure (Left err)
+    Right () -> loadCasModuleInner dir fp unitId source depKeys
+
+loadCasModuleInner
+  :: FilePath -> CasFingerprint -> String -> B.ByteString -> [B.ByteString]
+  -> IO (Either String CasLoaded)
+loadCasModuleInner dir fp unitId source depKeys = do
   let key = casSourceKey fp unitId source depKeys
       (pkgPath, bmstgPath, hiPath, metaPath) = casEntryPaths dir key
   haveDir <- doesDirectoryExist dir

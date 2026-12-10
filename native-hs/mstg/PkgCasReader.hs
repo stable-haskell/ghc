@@ -62,7 +62,7 @@ import Control.Exception (AsyncException, IOException, SomeException, fromExcept
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
-import Data.Bits (shiftR, (.&.))
+import Data.Bits (complement, shiftR, (.&.))
 import Data.Int (Int64)
 import Data.List (sortBy)
 import Data.Map.Strict (Map)
@@ -441,10 +441,20 @@ parseHeader total hdr = do
     then Left (pkgCasCorrupt "header" 0x08 2 "unsupported version")
     else Right ()
   flags <- getU16le hdr 0x0A
+  -- Unknown flag bits are reserved: accepting one would let a corrupt
+  -- header smuggle a key change past the fingerprint check.
+  -- See Note [PkgCas INV-COMP-008 Fingerprint Inclusion] in PkgCasFormat.
+  if flags .&. complement pkgCasKnownFlags /= 0
+    then Left (pkgCasCorrupt "header" 0x0A 2 "unknown header flag bits")
+    else Right ()
   _wire <- checkedHash hdr 0x0C
   _call <- checkedHash hdr 0x2C
   _rts <- checkedHash hdr 0x4C
   _tp <- checkedBytes hdr 0x6C 4
+  reserved <- checkedBytes hdr 0x6F 1
+  if reserved /= B.singleton 0
+    then Left (pkgCasCorrupt "header" 0x6F 1 "reserved target byte must be zero")
+    else Right ()
   totalClaimed <- getU64le hdr 0x70
   sectionCount <- getU32le hdr 0x78
   tocLen <- getU32le hdr 0x7C

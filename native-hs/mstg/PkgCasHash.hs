@@ -23,10 +23,12 @@ module PkgCasHash
   ) where
 
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import qualified Data.ByteString.Unsafe as BSU
 import Data.Bits ((.&.), (.|.), shiftL, shiftR, xor)
 import Data.Word (Word8, Word64)
-import PkgCasFormat (NsTag, nsTagCode)
+import PkgCasFormat (NsTag, nsTagCode, putU64le, utf8Encode)
 #ifdef darwin_HOST_OS
 import Foreign.C.Types (CUInt (..))
 #else
@@ -429,36 +431,44 @@ longHash input len =
           + mixPair final 3 secret 59
    in avalanche merged
 
+-- | U64le length prefix: no concatenation ambiguity between fields.
+lenPrefixed32 :: B.ByteString -> B.ByteString
+lenPrefixed32 bs =
+  BL.toStrict (BB.toLazyByteString (putU64le (fromIntegral (B.length bs)) <> BB.byteString bs))
+
 -- | Domain-separated symbol digest:
--- @SHA-256(unitId \\0 mod \\0 occ \\0 nsByte)@.
---
--- 'B.concat' copies each fragment once into the digest input; the old
--- left-nested 'B.append' chain re-copied the growing prefix per piece.
+-- @SHA-256("pkg-cas-sym/2" lp(unitId) lp(mod) lp(occ) lp(nsByte))@.
+-- Length-prefixing (not NUL separators) keeps distinct triples
+-- distinct even when a field itself contains a zero byte.
 symDigest :: B.ByteString -> B.ByteString -> B.ByteString -> NsTag -> B.ByteString
 symDigest unitId modName occ ns =
   sha256
     ( B.concat
-        [ unitId
-        , B.singleton 0
-        , modName
-        , B.singleton 0
-        , occ
-        , B.singleton 0
-        , B.singleton (nsTagCode ns)
+        [ utf8Encode "pkg-cas-sym/2"
+        , lenPrefixed32 unitId
+        , lenPrefixed32 modName
+        , lenPrefixed32 occ
+        , lenPrefixed32 (B.singleton (nsTagCode ns))
         ]
     )
 
--- | Position hash: @LE64(digest[0..8])@ selects candidates.
+-- | Position hash: @LE64(digest[0..8])@ selects candidates. Total:
+-- a short digest (never produced by 'symDigest') hashes as zero
+-- instead of crashing the host on corrupt input.
 posHash :: B.ByteString -> Word64
-posHash digest =
-  let b i = fromIntegral (B.index digest i) :: Word64
-   in b 0 .|. (b 1 `shiftL` 8) .|. (b 2 `shiftL` 16) .|. (b 3 `shiftL` 24)
-        .|. (b 4 `shiftL` 32) .|. (b 5 `shiftL` 40) .|. (b 6 `shiftL` 48)
-        .|. (b 7 `shiftL` 56)
+posHash digest
+  | B.length digest < 8 = 0
+  | otherwise =
+      let b i = fromIntegral (B.index digest i) :: Word64
+       in b 0 .|. (b 1 `shiftL` 8) .|. (b 2 `shiftL` 16) .|. (b 3 `shiftL` 24)
+            .|. (b 4 `shiftL` 32) .|. (b 5 `shiftL` 40) .|. (b 6 `shiftL` 48)
+            .|. (b 7 `shiftL` 56)
 
 -- | Control byte: top 7 bits of the digest (@0x00..0x7F@, never EMPTY).
 h2Of :: B.ByteString -> Word8
-h2Of digest = B.index digest 0 `shiftR` 1
+h2Of digest
+  | B.null digest = 0
+  | otherwise = B.index digest 0 `shiftR` 1
 
 -- | @XXH3_64bits@ with seed 0 over a strict byte string.
 -- See Note [XXH3-64 Short-Key Avalanche].
