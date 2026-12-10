@@ -64,7 +64,7 @@ module MstgToJvmClass
 
 import Data.Bits (shiftR, (.&.))
 import Data.Char (ord)
-import Data.List (isInfixOf, sort, sortOn)
+import Data.List (isInfixOf, nub, sort, sortOn)
 import Data.Word (Word32, Word8)
 import GHC.Float (castDoubleToWord64, castWord32ToFloat)
 import qualified Data.ByteString as BS
@@ -174,7 +174,8 @@ probeDoc doc = do
   let clsName = "bridge/" ++ sanitize (astModule doc)
   cons <- buildCons clsName (astConstructors doc)
   binds <- topBinds doc
-  tops <- buildTops clsName (extNames (astExternals doc)) binds
+  tops <- buildTops clsName
+    (extNames (astExternals doc) ++ Map.keys cons) binds
   let tycons = buildTyCons (astTycons doc)
       exts = buildExtInfos clsName (astExternals doc)
       st0 = (freshState tops cons clsName (astModule doc) Map.empty tycons)
@@ -469,6 +470,7 @@ data Op
   | ONull
   | OPutField String String String
   | OPutFieldChecked String String String
+  | OPutStatic String String String
   | OAThrow
   | OTableSwitch String Int Int [String]
   | OLookupSwitch String [(Integer, String)]
@@ -876,6 +878,11 @@ encodeOp op pool = case op of
   OPutFieldChecked owner name desc -> do
     (bytes, pool1) <- fieldRef 0xB5 owner name desc pool
     Right (plain Nothing bytes (-2) [] True, pool1)
+  OPutStatic owner name desc -> do
+    (bytes, pool1) <- fieldRef 0xB3 owner name desc pool
+    if isWideFieldDesc desc
+      then Left "jvm-bridge refuses: wide putstatic without temp rewrite"
+      else Right (plain Nothing bytes (-1) [] True, pool1)
   OCheckCast cls -> do
     (bytes, pool1) <- classRef 0xC0 cls pool
     Right (plain Nothing bytes 0 [] True, pool1)
@@ -1053,6 +1060,7 @@ opEffect op = case op of
   OGetField _ _ desc -> (1, fieldType desc)
   OPutField _ _ _ -> (2, [])
   OPutFieldChecked _ _ _ -> (2, [])
+  OPutStatic _ _ desc -> (sum (map slotWords (fieldType desc)), [])
   ONew _ -> (0, [VRef])
   OCheckCast _ -> (1, [VRef])
   OInstanceOf _ -> (1, [VInt])
@@ -1396,6 +1404,7 @@ stripDeadOps handlers0 ops0 = fixTargets handlers0 ops0
       OGetField _ _ _ -> False
       OPutField _ _ _ -> False
       OPutFieldChecked _ _ _ -> False
+      OPutStatic _ _ _ -> False
       ONew _ -> False
       OCheckCast _ -> False
       OInstanceOf _ -> False
@@ -1491,6 +1500,7 @@ stripDeadOps handlers0 ops0 = fixTargets handlers0 ops0
       OGetField _ _ _ -> []
       OPutField _ _ _ -> []
       OPutFieldChecked _ _ _ -> []
+      OPutStatic _ _ _ -> []
       ONew _ -> []
       OCheckCast _ -> []
       OInstanceOf _ -> []
@@ -1714,7 +1724,11 @@ encodeFrames objCls frames = do
         ++ putU2 (length localEncs)
         ++ concat localEncs
         ++ putU2 (length stack)
-        ++ concatMap (encodeVType objCls) stack
+        -- Layout stacks are top-first lists; JVMS stack-map stacks
+        -- are written bottom-to-top. Reversing matters exactly
+        -- when a branch target carries a heterogeneous stack of
+        -- depth >= 2 (e.g. an evaluated argument below a CAF load).
+        ++ concatMap (encodeVType objCls) (reverse stack)
     encodeVType _ VInt = [0x01]
     encodeVType _ VLong = [0x04]
     encodeVType _ VDouble = [0x03]
@@ -1987,6 +2001,19 @@ loadOperand ident st
           Nothing -> Right (vtype, [loadTyped slot vtype], st)
       Nothing -> loadTopOperand ident st
 
+-- | Shared-CAF singleton field on every top-thunk subclass
+-- (public static, type of the thunk class itself): the one
+-- instance every load of the top shares, created by the
+-- subclass's @<clinit>@. See Note [Shared CAF Thunks and
+-- Blackhole-Tolerant Loads].
+cafFieldName :: String
+cafFieldName = "caf$inst"
+
+-- | Descriptor of the shared-CAF singleton field for one thunk
+-- subclass.
+cafFieldDesc :: String -> String
+cafFieldDesc thunkCls = "L" ++ thunkCls ++ ";"
+
 -- | Load a module-level binding by name: same-module tops, then
 -- cross-module globals, then externals. Thunks (arity 0) allocate,
 -- force, and unbox; functions (arity > 0) materialize 'Fun' values.
@@ -1994,25 +2021,38 @@ loadTopOperand :: AstIdent -> CState -> Either String (VType, [Op], CState)
 loadTopOperand ident st =
   let name = identName ident
   in case Map.lookup name (csTops st) of
-    Just info -> Right (topValueOps (tiOwner info) name info st)
+    Just info -> topValueOps (tiOwner info) name info st
     Nothing -> case identModule ident of
       Just modName -> case Map.lookup (modName, name) (csGlobals st) of
-        Just (owner, info) -> Right (topValueOps owner name info st)
+        Just (owner, info) -> topValueOps owner name info st
         Nothing -> loadExtOperand name st
       Nothing -> loadExtOperand name st
   where
-    topValueOps owner name info _ =
-      let (want, ops)
-            | tiArity info > 0 = (VRef, topFunValue info owner name)
-            | otherwise =
-                let thunkCls = Closure.thunkClassFor owner name Nothing
-                in (tiRet info
-                   , [ ONew thunkCls, ODup
-                     , OInvokeSpecial thunkCls "<init>" "()V"
-                     , OInvokeStatic "bridge/rt/Thunk" "force" Closure.thunkForceDesc
-                     ]
-                   ++ unboxOps (tiRet info))
-      in (want, ops, st)
+    -- Arity-0 tops are CAFs: one shared thunk instance per top
+    -- (static @caf$inst@ on its thunk subclass, created by that
+    -- class's @<clinit>@) so 'Thunk.force' memoization (state 2)
+    -- shares the evaluated value across every reference. A
+    -- reference that reaches a top while its own computation is
+    -- in flight (@bridge/rt/Thunk@ state 1, e.g. the tail of
+    -- @ones = 1:ones@) loads the thunk object itself instead of
+    -- forcing into the blackhole: constructor fields then hold
+    -- the thunk placeholder and demand points (constructor-case
+    -- scrutinees, 'cAlgRefCase') force it once the outer
+    -- computation lands.
+    -- See Note [Shared CAF Thunks and Blackhole-Tolerant Loads].
+    topValueOps owner name info st0
+      | tiArity info > 0 = Right (VRef, topFunValue info owner name, st0)
+      | otherwise =
+          -- Branch-free load: the shared instance is created by
+          -- the thunk subclass's own @<clinit>@ and forced by its
+          -- @forceCaf@ helper (see 'emitTopThunkClass'), so no
+          -- jump target ever carries the caller's operand stack
+          -- (which may hold @new@-uninitialized values the frame
+          -- encoder cannot name) across this load.
+          let thunkCls = Closure.thunkClassFor owner name Nothing
+          in Right (tiRet info
+                   , [OInvokeStatic thunkCls "forceCaf" "()Ljava/lang/Object;"]
+                     ++ unboxOps (tiRet info), st0)
 
 -- | Load an external reference through its boxed stub: call the stub
 -- with an empty argument array and unbox to the declared result.
@@ -2125,7 +2165,8 @@ buildGlobals namer docs = do
       let clsName = namer doc
           chunks = chunkBinds maxTopBindsPerClass binds
           owners = [chunkOwner clsName i | i <- [0 .. length chunks - 1]]
-      chunkTops <- mapM (\(owner, chunk) -> buildTops owner (extNames (astExternals doc)) chunk) (zip owners chunks)
+          conNames = [identName c | AstConstructor c _ _ _ _ <- astConstructors doc]
+      chunkTops <- mapM (\(owner, chunk) -> buildTops owner (extNames (astExternals doc) ++ conNames) chunk) (zip owners chunks)
       let tops = Map.unions chunkTops
       Right (Map.fromList [((astModule doc, name), (tiOwner info, info)) | (name, info) <- Map.toList tops])
 
@@ -2151,15 +2192,29 @@ tupleCarrier n
 buildCons :: String -> [AstConstructor] -> Either String (Map.Map String ConInfo)
 buildCons owner decls = foldr insert (Right Map.empty) decls
   where
-    insert (AstConstructor con _ _tag arity layout) acc = do
+    -- Nullary constructors of a tycon with several nullary
+    -- constructors (e.g. 'Bool' 'True'/'False') cannot share the
+    -- single @null@ representation: every such arm would match the
+    -- first nullary pattern. Those ride their own empty data class
+    -- so '@instanceof@' dispatch distinguishes them; a sole
+    -- nullary constructor keeps the @null@ representation (its
+    -- tycon's other constructors are non-null instances).
+    -- See Note [Multi-Nullary Constructor Classes].
+    multiNullaryTycons = Set.fromList
+      [ ty | ty <- nub [identName tc | AstConstructor _ tc _ _ (FieldReps []) <- decls]
+           , length [() | AstConstructor _ tc2 _ _ (FieldReps []) <- decls, identName tc2 == ty] > 1 ]
+    insert (AstConstructor con tc _tag arity layout) acc = do
       table <- acc
       let name = identName con
       case layout of
         FieldReps reps ->
           let fields = map repType reps
               nFields = toInteger (length fields)
-          in Right (Map.insert name
-            (ConInfo (if nFields == 0 then Nothing else Just (dataClassName owner name)) fields nFields False) table)
+              cls | nFields > 0 = Just (dataClassName owner name)
+                  | identName tc `Set.member` multiNullaryTycons =
+                      Just (dataClassName owner name)
+                  | otherwise = Nothing
+          in Right (Map.insert name (ConInfo cls fields nFields False) table)
         UnboxedLayout _
           | arity >= 0 ->
               Right (Map.insert name (ConInfo Nothing [] arity True) table)
@@ -2194,14 +2249,6 @@ topBinds doc = concatMapM itemBinds (astItems doc)
 extNames :: [AstExternal] -> [String]
 extNames exts = [identName ident | AstExternal ident _ _ _ _ _ <- exts]
 
--- | Build the top-level function table (descriptors from reps).
--- @known@ carries the module's external names; together with the
--- module's own top-level binders they resolve through static
--- calls/stubs ('loadOperand'), so they are filtered out of top-level
--- @free@ lists (optimization passes may leave fellow top-level or
--- imported external identifiers there). Only residual free variables
--- -- genuinely local captures, which a top-level closure cannot
--- carry -- still refuse.
 -- | Per-class shard budget in cost units (see 'bindCost'). Every
 -- binding needs a static method plus call-site pool entries, so huge
 -- grab-bag modules (e.g. @GHC.Internal.Types@, ~18.5k bindings) would
@@ -2273,6 +2320,16 @@ chunkBinds budget binds = finish (foldl step ([], [], 0) binds)
       | otherwise = (done, bind : cur, used + bindCost bind)
     finish (done, cur, _) = reverse (reverse cur : done)
 
+-- | Build the top-level function table (descriptors from reps).
+-- @known@ carries the module's external names and constructor
+-- names; together with the module's own top-level binders they
+-- resolve through static calls/stubs ('loadOperand') or the
+-- constructor table, so they are filtered out of top-level @free@
+-- lists (optimization passes may leave fellow top-level, imported
+-- external, or constructor identifiers there -- optimizer-lifted
+-- join workers such as @$llLift@ capture constructors like @I#@
+-- and @True@). Only residual free variables -- genuinely local
+-- captures, which a top-level closure cannot carry -- still refuse.
 buildTops :: String -> [String] -> [(AstBinder, AstRhs)] -> Either String (Map.Map String TopInfo)
 buildTops owner known binds = foldr insert (Right Map.empty) binds
   where
@@ -2425,7 +2482,7 @@ compileOneModule globals namer entryMod entryFun args doc = do
       tycons = buildTyCons (astTycons doc)
       exts = buildExtInfos clsName (astExternals doc)
       known = extNames (astExternals doc)
-  chunkTops <- mapM (\(owner, chunk) -> buildTops owner known chunk) (zip owners chunks)
+  chunkTops <- mapM (\(owner, chunk) -> buildTops owner (known ++ Map.keys cons) chunk) (zip owners chunks)
   let tops = Map.unions chunkTops
       stFor owner = (freshState tops cons owner (astModule doc) globals tycons)
         { csExternals = exts }
@@ -2441,14 +2498,19 @@ compileOneModule globals namer entryMod entryFun args doc = do
       entryInfo <- case Map.lookup entryFun tops of
         Just info -> Right info
         Nothing -> refuse ("unknown entry binding " ++ entryFun)
-      _ <- if tiRet entryInfo /= VInt
-        then refuse ("entry " ++ entryFun ++ " does not return Int")
-        else Right ()
+      -- A bare-@int@ entry prints directly; a lifted entry (the
+      -- shape the pipeline's entry unwrapping cannot reach, e.g.
+      -- a result case ending in a local join application) returns
+      -- a boxed @Integer@ that 'compileMain' unboxes. Anything
+      -- else (wide scalar results) refuses.
+      _ <- if tiRet entryInfo `elem` [VInt, VRef]
+        then Right ()
+        else refuse ("entry " ++ entryFun ++ " does not return Int")
       _ <- if tiArity entryInfo /= length args
         then refuse ("entry " ++ entryFun ++ " arity mismatch")
         else Right ()
       argInts <- mapM toInt32 args
-      mainMethod <- compileMain (tiOwner entryInfo) entryFun (tiDesc entryInfo) argInts
+      mainMethod <- compileMain (tiOwner entryInfo) entryFun (tiDesc entryInfo) (tiRet entryInfo) argInts
       Right [mainMethod]
     else Right []
   (mainBytes, otherBytes, extraClasses) <- case compiled of
@@ -2461,7 +2523,8 @@ compileOneModule globals namer entryMod entryFun args doc = do
   dataBytes <- mapM (emitDataClass cons) [pair | pair@(_, info) <- Map.toList cons, ciClass info /= Nothing]
   Right (clsName, mainBytes, otherBytes ++ dataBytes ++ extraClasses ++ extClasses)
 
--- | Emit a synthetic data class for one non-nullary constructor.
+-- | Emit a synthetic data class for one constructor (empty for
+-- multi-nullary constructors, see 'buildCons').
 emitDataClass :: Map.Map String ConInfo -> (String, ConInfo) -> Either String (String, BS.ByteString)
 emitDataClass _ (_, info) = case ciClass info of
   Nothing -> refuse "nullary constructor has no data class"
@@ -2493,7 +2556,11 @@ emitDataClass _ (_, info) = case ciClass info of
             -- recursive groups (fields are stored after allocation).
             ctorOpen = AsmMethod "<init>" "()V" 0x0001 1 [VRef]
               [OLoadRef 0, OInvokeSpecial "java/lang/Object" "<init>" "()V", OReturn] []
-        bytes <- assembleClass cls fields [ctor, ctorOpen]
+        -- Empty (multi-nullary) constructors take the single
+        -- no-arg constructor: emitting both would duplicate
+        -- @<init>()V@ in one class.
+        bytes <- assembleClass cls fields
+          (if null (ciFields info) then [ctor] else [ctor, ctorOpen])
         Right (cls, bytes)
 
 -- | Compile every top-level binding to a static method.
@@ -2577,12 +2644,35 @@ compileBind binder rhs clsName st = case rhs of
       map snd (sortOn fst [(slot, vtype) | (_, (slot, vtype)) <- Map.toList (csLocals stB)])
 
 -- | Compile the generated @main@: print @entry(args)@ to stdout.
-compileMain :: String -> String -> String -> [Int] -> Either String AsmMethod
-compileMain clsName entry entryDesc argInts = Right (AsmMethod "main" "([Ljava/lang/String;)V" 0x0009 1 [VRef] ops [])
+compileMain :: String -> String -> String -> VType -> [Int] -> Either String AsmMethod
+compileMain clsName entry entryDesc ret argInts = Right (AsmMethod "main" "([Ljava/lang/String;)V" 0x0009 2 [VRef, VInt] ops [])
   where
-    ops = [OGetStatic "java/lang/System" "out" "Ljava/io/PrintStream;"]
-      ++ map OConstInt argInts
-      ++ [ OInvokeStatic clsName (Closure.escapeBase entry) entryDesc
+    -- Lifted entries return a boxed @Int@: either a plain
+    -- @java/lang/Integer@ (bare-int producers box through
+    -- @valueOf@ at the reference boundary) or the @I#@ data
+    -- carrier (field @f0@). Unbox whichever arrives; anything
+    -- else fails loudly with a 'ClassCastException' at the cast
+    -- instead of printing junk.
+    unboxEntry = case ret of
+      VRef ->
+        [ ODup, OInstanceOf "java/lang/Integer", OIfNe "entryInt"
+        , OCheckCast izhCls, OGetField izhCls "f0" "I", OGoto "entryDone"
+        , OLabel "entryInt"
+        , OCheckCast "java/lang/Integer", OInvokeVirtual "java/lang/Integer" "intValue" "()I"
+        , OLabel "entryDone"
+        ]
+      _ -> []
+    izhCls = dataClassName clsName "I#"
+    -- The unboxed result parks in slot 1 across the joins (frame
+    -- stacks encode every reference as @Object@, which would lose
+    -- the @PrintStream@ type if @System.out@ sat below the join),
+    -- then prints through a fresh @getstatic@.
+    ops = map OConstInt argInts
+      ++ [ OInvokeStatic clsName (Closure.escapeBase entry) entryDesc ]
+      ++ unboxEntry
+      ++ [ OStoreInt 1
+         , OGetStatic "java/lang/System" "out" "Ljava/io/PrintStream;"
+         , OLoadInt 1
          , OInvokeVirtual "java/io/PrintStream" "println" "(I)V"
          , OReturn ]
 
@@ -2683,8 +2773,26 @@ emitTopThunkClass thunkCls owner worker desc ret = do
         [OLoadRef 0, OInvokeSpecial "bridge/rt/Thunk" "<init>" "()V", OReturn] []
       computeM = AsmMethod "compute" Closure.thunkComputeDesc 0x0001 1 [VRef]
         ([OInvokeStatic owner worker desc] ++ boxOps ret ++ [OAReturn]) []
-  bytes <- assembleClassWith thunkCls "bridge/rt/Thunk" [] [ctor, computeM]
+      -- Shared-CAF singleton: created by this class's own
+      -- @<clinit>@ (first active use initializes the class), and
+      -- forced through @forceCaf@, which returns the thunk
+      -- itself while its computation is in flight (state 1)
+      -- instead of forcing into the blackhole. Keeping the
+      -- conditional inside this helper keeps every caller-side
+      -- load branch-free (see 'loadTopOperand').
+      initM = AsmMethod "<clinit>" "()V" 0x0008 0 []
+        [ONew thunkCls, ODup, OInvokeSpecial thunkCls "<init>" "()V"
+        , OPutStatic thunkCls cafFieldName (cafFieldDesc thunkCls), OReturn] []
+      forceCafM = AsmMethod "forceCaf" "()Ljava/lang/Object;" 0x0009 0 []
+        [ OGetStatic thunkCls cafFieldName (cafFieldDesc thunkCls), ODup
+        , OGetField "bridge/rt/Thunk" "state" "I"
+        , OConstInt 1, OIfIcmp KEq "cafDone"
+        , OInvokeStatic "bridge/rt/Thunk" "force" Closure.thunkForceDesc
+        , OLabel "cafDone", OAReturn ] []
+  bytes <- assembleClassWith thunkCls "bridge/rt/Thunk" [cafField] [ctor, computeM, forceCafM, initM]
   Right (thunkCls, bytes)
+  where
+    cafField = FieldSpec cafFieldName (cafFieldDesc thunkCls) 0x0009
 
 -- | Compile a closure body for a 'Fun'\/'Thunk' subclass method: field
 -- captures and explicit parameters are copied to fresh locals starting
@@ -4474,7 +4582,10 @@ cApp fun args st = case resolveAppTarget fun st of
   Left _ -> cUnknownApp args st
   Right target -> case target of
     ValueTarget slot -> cValueApp slot args st
-    ExtTarget info -> cExtApp info args st
+    ExtTarget info
+      | identName fun `elem` ["error", "undefined", "errorWithoutStackTrace"] ->
+          cThrowErrorApp (identName fun) info args st
+      | otherwise -> cExtApp info args st
     TopTarget info owner
       | tiArity info > 0 && null args ->
           Right (VRef, topFunValue info owner (identName fun), st)
@@ -4590,6 +4701,37 @@ cValueApp slot args st = do
   Right (VRef
     , arrayOps ++ funApplyOps [OLoadRef slot, OCheckCast "bridge/rt/Fun"] arraySlot VRef
     , st2)
+
+-- | Pure-exception externals (@error@, @undefined@,
+-- @errorWithoutStackTrace@): evaluate every argument in order,
+-- then throw the message payload (the last argument; the
+-- @CallStack@ precedes it for the @error@ family) wrapped in
+-- @bridge\/rt\/HsExn@, exactly like 'cRaise', so @catch#@ handlers
+-- observe a genuine Haskell exception instead of the stub's null
+-- default. Under-applied forms (a partially applied @error@
+-- flowing as a 'Fun' value) keep the stub path.
+cThrowErrorApp :: String -> ExtInfo -> [AstArg] -> CState -> Either String (VType, [Op], CState)
+cThrowErrorApp _name info args st
+  | null args || length args < eiArity info = cExtApp info args st
+  | otherwise = do
+      (split, st1) <- cArgsSplit args st
+      let (tmpSlots, st2) = allocTemps (map fst split) st1
+          evalVals = concat
+            [ ops ++ [storeTyped tmp vtype]
+            | ((vtype, ops), tmp) <- zip split tmpSlots ]
+          (payloadType, payloadTmp) = case (lastMay (zip split tmpSlots)) of
+            Just ((ptype, _), tmp) -> (ptype, tmp)
+            Nothing -> (VRef, -1)
+          payloadOps = if payloadTmp >= 0
+            then [loadTyped payloadTmp payloadType] ++ coerceOps payloadType VRef
+            else [ONull]
+          (paySlot, st3) = freshTemp VRef st2
+      Right (eiRet info
+        , evalVals ++ payloadOps ++ [OStoreRef paySlot]
+          ++ [ONew "bridge/rt/HsExn", ODup, OLoadRef paySlot
+             , OInvokeSpecial "bridge/rt/HsExn" "<init>" "(Ljava/lang/Object;)V", OAThrow]
+          ++ zeroOps (eiRet info)
+        , st3)
 
 -- | Apply an external stub: box the arguments and call the stub with
 -- the full array, unboxing to the declared result. Arity mismatches
@@ -5122,9 +5264,21 @@ cAlgRefCase :: [Op] -> AstBinder -> [AstAlt] -> CState -> Either String (VType, 
 cAlgRefCase scrutOps binder alts st = do
   (slot, st1) <- allocLocal binder VRef st
   let (join, st2) = freshLabel "join" st1
+      -- Demand point: a scrutinee holding a not-yet-forced thunk
+      -- (a blackholed CAF placeholder stored in a constructor
+      -- field, see 'loadTopOperand') is forced to WHNF before
+      -- '@instanceof@' dispatch. Branch-free on purpose:
+      -- 'Thunk.force' returns non-thunk values (and null)
+      -- unchanged, and a branch here would need a frame naming
+      -- operand-stack values below the scrutinee.
       storeOps = scrutOps ++ [OStoreRef slot]
+      forceOps =
+        [ OLoadRef slot
+        , OInvokeStatic "bridge/rt/Thunk" "force" Closure.thunkForceDesc
+        , OStoreRef slot
+        ]
   (unified, chainOps, st3) <- cAlgChain slot join alts st2
-  Right (unified, storeOps ++ chainOps, st3)
+  Right (unified, storeOps ++ forceOps ++ chainOps, st3)
 
 -- | Constructor-case decision chain over a reference slot. Unboxed
 -- constructors project the carrier; boxed ones check @instanceof@.
@@ -5371,7 +5525,7 @@ recPhaseA :: [(AstBind, (Int, VType))] -> CState
           -> Either String ([Op], [RecBind], CState)
 recPhaseA [] st = Right ([], [], st)
 recPhaseA ((AstBind binder rhs, (slot, want)) : rest) st = case rhs of
-  AstClosure update _ frees args closureBody typeReps _ -> do
+  AstClosure update _ frees args bodyExpr typeReps _ -> do
     captures <- captureTypes frees st
     let base = identName (binderIdent binder)
         uniq = csNextLabel st
@@ -5396,7 +5550,7 @@ recPhaseA ((AstBind binder rhs, (slot, want)) : rest) st = case rhs of
               ++ [OInvokeSpecial funCls "<init>" ctorDesc, storeTyped slot VRef]
         (tailOps, tailRecs, stTail) <- recPhaseA rest stReg
         Right (placeholder ++ tailOps
-          , RecFun binder captures worker funCls desc (zip args paramTypes) closureBody ret slot : tailRecs
+          , RecFun binder captures worker funCls desc (zip args paramTypes) bodyExpr ret slot : tailRecs
           , stTail)
       Closure.ThunkClosure -> do
         let thunkCls = Closure.thunkClassFor (csClass stU) base (Just uniq)
@@ -5408,7 +5562,7 @@ recPhaseA ((AstBind binder rhs, (slot, want)) : rest) st = case rhs of
               ++ [OInvokeSpecial thunkCls "<init>" ctorDesc, storeTyped slot VRef]
         (tailOps, tailRecs, stTail) <- recPhaseA rest stReg
         Right (placeholder ++ tailOps
-          , RecThunk binder captures thunkCls slot want closureBody : tailRecs
+          , RecThunk binder captures thunkCls slot want bodyExpr : tailRecs
           , stTail)
   AstConRhs _ con args _ -> do
     let name = identName con
@@ -5465,9 +5619,9 @@ recPhaseB (rec : rest) st = do
 -- | Compile one recursive binding body and its back-patch stores.
 recPhaseBind :: RecBind -> CState -> Either String ([Op], CState)
 recPhaseBind rec st = case rec of
-  RecFun _ captures worker funCls desc params closureBody ret slot -> do
+  RecFun _ captures worker funCls desc params bodyExpr ret slot -> do
     let h0 = length (csHandlers st)
-    (bodyOps, retType, innerMaxLocals, st1) <- compileClosureBody 0 captures params closureBody st
+    (bodyOps, retType, innerMaxLocals, st1) <- compileClosureBody 0 captures params bodyExpr st
     let bodyOpsCoerced = bodyOps ++ coerceOps retType ret
     let (newHandlers, st2) = takeNewHandlers h0 st1
         method = buildWorker worker captures params innerMaxLocals bodyOpsCoerced ret newHandlers

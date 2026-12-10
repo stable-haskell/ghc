@@ -20,6 +20,17 @@
 -- @Int@ entry and nullary tops, @MstgToJvmClass@ lowers tags, @Pap@
 -- nodes and primop lanes to verified @ClassFile v69@ bytes, and the
 -- JVM leg packs and re-verifies the jar before any byte leaves.
+--
+-- Recursive and mutually recursive closures, higher-order
+-- combinators (function arguments, returned closures), pure and
+-- IO exceptions (@error@, @raiseIO#@ under @catch#@), and shared
+-- or self-referential CAFs (@ones = 1 : ones@) link through the
+-- same strict path (w271-s9a): multi-nullary constructors such as
+-- @Bool@ ride distinct empty data classes, top-level free lists
+-- resolve constructor captures, arity-0 tops load one shared
+-- blackhole-tolerant thunk, lifted @Int@ entries print through
+-- the boxed-@Integer@ path, and @error@ throws a genuine
+-- @HsExn@ the @catch#@ table can observe.
 module PureJvmBootLinker
   ( LinkSpec (..)
   , defaultLinkSpec

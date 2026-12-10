@@ -152,6 +152,7 @@ import MstgAst
   ( MstgAlt (..)
   , MstgAltCon (..)
   , MstgAltType (..)
+  , MstgArg (..)
   , MstgBind (..)
   , MstgBinder (..)
   , MstgDataCon (..)
@@ -811,33 +812,150 @@ callNullaryTops mm = mm {mstgItems = map callItem (mstgItems mm)}
     isNullaryTop _ = False
     bindsOf (MBindGroup _ binds) = binds
     bindsOf (MStringItem _ _) = []
-    callItem (MBindGroup rec binds) = MBindGroup rec (map callBind binds)
+    -- References between members of one recursive group stay in
+    -- 'MVar' form: entering a fellow CAF (or the CAF itself, e.g.
+    -- the tail of @ones = 1 : ones@) by a direct worker call
+    -- recurses before WHNF exists. Left as variables, the JVM
+    -- backend loads the shared thunk placeholder instead (see
+    -- Note [Shared CAF Thunks and Blackhole-Tolerant Loads] in
+    -- MstgToJvmClass); other backends refuse the shape honestly
+    -- rather than loop. Non-recursive groups and cross-group
+    -- references keep the entering rewrite.
+    callItem (MBindGroup rec binds) =
+      MBindGroup rec (map (callBind selfSet) binds)
+      where
+        selfSet = if rec
+          then Set.fromList [binderIdent binder | MstgBind binder _ <- binds]
+          else Set.empty
     callItem item = item
-    callBind (MstgBind binder rhs) = MstgBind binder (callRhs rhs)
-    callRhs (MClosure uu cc free args body ty dd) =
-      MClosure uu cc free args (callExpr body) ty dd
-    callRhs (MThunk body) = MThunk (callExpr body)
-    callRhs (MSingleEntry body) = MSingleEntry (callExpr body)
-    callRhs rhs = rhs
-    callExpr (MVar ident)
-      | ident `Set.member` nullary = MApp ident []
+    callBind selfSet (MstgBind binder rhs) = MstgBind binder (callRhs selfSet rhs)
+    callRhs selfSet (MClosure uu cc free args body ty dd) =
+      MClosure uu cc free args (callExpr selfSet body) ty dd
+    callRhs selfSet (MThunk body) = MThunk (callExpr selfSet body)
+    callRhs selfSet (MSingleEntry body) = MSingleEntry (callExpr selfSet body)
+    callRhs _ rhs = rhs
+    callExpr selfSet (MVar ident)
+      | ident `Set.member` nullary && ident `Set.notMember` selfSet = MApp ident []
       | otherwise = MVar ident
-    callExpr (MCase scrut binder ty alts) =
-      MCase (callExpr scrut) binder ty (map callAlt alts)
-    callExpr (MLet rec binds body) =
-      MLet rec (map callBind binds) (callExpr body)
-    callExpr (MLetNoEscape rec binds body) =
-      MLetNoEscape rec (map callBind binds) (callExpr body)
-    callExpr (MTick name body) = MTick name (callExpr body)
-    callExpr (MSpeculativeEval n fast slow) =
-      MSpeculativeEval n (callExpr fast) (callExpr slow)
-    callExpr (MTmcLoop hole input nil cons fun tl) =
-      MTmcLoop hole input (callExpr nil) cons fun tl
-    callExpr (MSimdCountedLoop n idx bound body) =
-      MSimdCountedLoop n idx bound (callExpr body)
-    callExpr (MChargeBytes n body) = MChargeBytes n (callExpr body)
-    callExpr expr = expr
-    callAlt (MstgAlt con binders body) = MstgAlt con binders (callExpr body)
+    callExpr selfSet (MCase scrut binder ty alts) =
+      MCase (callExpr selfSet scrut) binder ty (map (callAlt selfSet) alts)
+    callExpr selfSet (MLet rec binds body) =
+      MLet rec (map (callBind selfSet) binds) (callExpr selfSet body)
+    callExpr selfSet (MLetNoEscape rec binds body) =
+      MLetNoEscape rec (map (callBind selfSet) binds) (callExpr selfSet body)
+    callExpr selfSet (MTick name body) = MTick name (callExpr selfSet body)
+    callExpr selfSet (MSpeculativeEval n fast slow) =
+      MSpeculativeEval n (callExpr selfSet fast) (callExpr selfSet slow)
+    callExpr selfSet (MTmcLoop hole input nil cons fun tl) =
+      MTmcLoop hole input (callExpr selfSet nil) cons fun tl
+    callExpr selfSet (MSimdCountedLoop n idx bound body) =
+      MSimdCountedLoop n idx bound (callExpr selfSet body)
+    callExpr selfSet (MChargeBytes n body) = MChargeBytes n (callExpr selfSet body)
+    callExpr _ expr = expr
+    callAlt selfSet (MstgAlt con binders body) = MstgAlt con binders (callExpr selfSet body)
+
+-- | Alpha-rename top-level binders whose names collide across
+-- the modules being merged. GHC-generated saturation/lift tops
+-- (@lvl1@, @$llLift@, \ldots) are module-local in spirit but share
+-- spellings across home modules, and the merged unit keys tops by
+-- bare name, so a @Lib@ and a @Main@ that both lift a string used
+-- to refuse the whole link with a name collision after pruning.
+-- Every later module's colliding top (never the entry) is renamed
+-- to @\<name\>$\<Module\>@ (numeric suffixes on further clashes)
+-- and every value-position reference qualified by that module is
+-- renamed with it; constructor, tycon, and local-binder positions
+-- are untouched (locals carry no module qualification, so the
+-- rename rule cannot reach them). Total and fail-soft: a module
+-- set without collisions maps to itself unchanged.
+-- See Note [Cross-Module Top Name Collisions].
+dedupeTopNames :: String -> [MstgModule] -> [MstgModule]
+dedupeTopNames entry mms = map renameInModule mms
+  where
+    renames = [((modName, old), new) | (modName, old, new) <- buildRenames Set.empty mms]
+    renameInModule mm = mm {mstgItems = map (renameItem renames) (mstgItems mm)}
+    moduleTops mm = [(miModule (binderIdent b), miName (binderIdent b))
+                    | item <- mstgItems mm, MBindGroup _ binds <- [item]
+                    , MstgBind b _ <- binds]
+                    ++ [(miModule (binderIdent b), miName (binderIdent b))
+                       | MStringItem b _ <- mstgItems mm]
+    allNames = Set.fromList [n | mm <- mms, (_, n) <- moduleTops mm]
+    freshName taken (modName, n) = go (0 :: Int)
+      where
+        base = n ++ "$" ++ maybe "M" id modName
+        go k | cand `Set.notMember` taken = cand
+             | otherwise = go (k + 1)
+          where cand = base ++ if k == 0 then "" else "$" ++ show k
+    buildRenames _ [] = []
+    buildRenames seen (mm : rest) =
+      let pairs = nub [(modName, n) | (modName, n) <- moduleTops mm
+                                   , n /= entry
+                                   , n `Set.member` seen]
+          step (acc, taken) pair =
+            let newName = freshName taken pair
+            in ((fst pair, snd pair, newName) : acc,
+                Set.insert newName taken)
+          (newRenamesRev, _) = foldl step ([], seen `Set.union` allNames) pairs
+          newRenames = reverse newRenamesRev
+          seen' = seen `Set.union` Set.fromList [n | (_, n) <- moduleTops mm]
+      in newRenames ++ buildRenames seen' rest
+    renameIdent table ident =
+      case lookup (miModule ident, miName ident) table of
+        Just newName -> ident {miName = newName}
+        Nothing -> ident
+    renameFun table = renameIdent table
+    renameArg table (MVarArg ident) = MVarArg (renameIdent table ident)
+    renameArg _ (MLitArg lit) = MLitArg lit
+    renameBind table (MstgBind binder rhs) =
+      MstgBind binder {binderIdent = renameIdent table (binderIdent binder)}
+        (renameRhs table rhs)
+    renameRhs table (MClosure uu cc free args body ty dd) =
+      MClosure uu cc (map (renameIdent table) free) args (renameExpr table body) ty dd
+    renameRhs table (MConRhs tag con args rest) =
+      MConRhs tag con (map (renameArg table) args) rest
+    renameRhs table (MThunk body) = MThunk (renameExpr table body)
+    renameRhs table (MSingleEntry body) = MSingleEntry (renameExpr table body)
+    renameRhs table (MSelector idx con arg) =
+      MSelector idx con (renameArg table arg)
+    renameExpr table expr = case expr of
+      MApp fun args -> MApp (renameFun table fun) (map (renameArg table) args)
+      MVar ident -> MVar (renameIdent table ident)
+      MLit lit -> MLit lit
+      MCon con args -> MCon con (map (renameArg table) args)
+      MOp op args reps tycon -> MOp op (map (renameArg table) args) reps tycon
+      MCase scrut binder ty alts ->
+        MCase (renameExpr table scrut) binder ty (map (renameAlt table) alts)
+      MLet rec binds body ->
+        MLet rec (map (renameBind table) binds) (renameExpr table body)
+      MLetNoEscape rec binds body ->
+        MLetNoEscape rec (map (renameBind table) binds) (renameExpr table body)
+      MTick tick body -> MTick tick (renameExpr table body)
+      MDirectCall fun args reps ->
+        MDirectCall (renameFun table fun) (map (renameArg table) args) reps
+      MPureRecCall fun args depth reps ->
+        MPureRecCall (renameFun table fun) (map (renameArg table) args) depth reps
+      MUnboxedReturn con args -> MUnboxedReturn con (map (renameArg table) args)
+      MAllocCon mode con args -> MAllocCon mode con (map (renameArg table) args)
+      MAllocSelector idx con arg -> MAllocSelector idx con (renameArg table arg)
+      MSpeculativeEval budget fast slow ->
+        MSpeculativeEval budget (renameExpr table fast) (renameExpr table slow)
+      MRegionVirtualCon con args -> MRegionVirtualCon con (map (renameArg table) args)
+      MTmcLoop hole input nil con elemFn tailFn ->
+        MTmcLoop hole (renameArg table input) (renameExpr table nil) con
+          (renameFun table elemFn) (renameFun table tailFn)
+      MManagedSlice owner off len ->
+        MManagedSlice (renameArg table owner) (renameArg table off) (renameArg table len)
+      MSimdCountedLoop n idx bound body ->
+        MSimdCountedLoop n idx (renameArg table bound) (renameExpr table body)
+      MMakeHaskellWeak key val fin ->
+        MMakeHaskellWeak (renameArg table key) (renameArg table val)
+          (fmap (renameArg table) fin)
+      MChargeBytes n body -> MChargeBytes n (renameExpr table body)
+    renameAlt table (MstgAlt con binders body) =
+      MstgAlt con binders (renameExpr table body)
+    renameItem table (MBindGroup rec binds) =
+      MBindGroup rec (map (renameBind table) binds)
+    renameItem table (MStringItem binder text) =
+      MStringItem binder {binderIdent = renameIdent table (binderIdent binder)} text
 
 -- | Totalize compiler-omitted defaults: GHC omits the @DEFAULT@
 -- alternative of a total match (such as @case x of I# b -> ...@), but
@@ -1042,7 +1160,7 @@ unboxIntCaseScrutinees mm = mm {mstgItems = map goItem (mstgItems mm)}
 -- top-level uniqueness enforced, and a final lint.
 mergeForLink :: Bool -> String -> [MstgModule] -> Either String MstgModule
 mergeForLink doLint entry mms = do
-  merged <- mergeMstgModules mms
+  merged <- mergeMstgModules (dedupeTopNames entry mms)
   let normalized = callNullaryTops (normalizeAltOrder merged)
       unboxed = unboxIntEntry entry normalized
       -- Reveal bare-int scrutinees (w271-s9b), then unbox the entry
