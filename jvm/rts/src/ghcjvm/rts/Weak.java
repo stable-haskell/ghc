@@ -793,10 +793,24 @@ public final class Weak {
     if (Dispatcher.hasResumeNext(f.next)) {
       return Abi.YIELD;
     }
-    if (f.next != null) {
-      return faultTriggerResume(f);
-    }
+    // Note [Weak trigger plain-next materialization]
+    // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    // A plain (non-resume) f.next is not resume currency, but it is also
+    // not a contract violation worth faulting the mutator over: the
+    // ForeignPtr pressure shape (weak001: addConcFinalizer -> mkProven
+    // per mallocBytes iteration) reaches this bounce from primop
+    // lowerings that never installed a ResumePoint, with the caller's
+    // return frame still on the Haskell stack. Faulting there killed
+    // the run at the 257th weak instead of servicing the owed pass.
+    // Materialize the resume from the stack top exactly like the
+    // null-next lane always has (peek, never pop: the return frame
+    // stays on the stack for the resumed continuation), and keep the
+    // fail-closed fault only when neither a resume descriptor nor a
+    // stack frame exists to resume from.
     if (f.stackDepthRefs() == 0) {
+      if (f.next != null) {
+        return faultTriggerResume(f);
+      }
       return f.fault("REFUSED: weak trigger with an empty stack and no ResumePoint in f.next");
     }
     f.next = f.topInfo();

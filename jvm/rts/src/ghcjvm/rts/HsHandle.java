@@ -96,6 +96,20 @@ public final class HsHandle implements AutoCloseable {
   private static Object evaluate(Closure closure) {
     int[] depth = INVOKE_DEPTH.get();
     boolean outermost = depth[0] == 0;
+    // Note [HsHandle foreign-outer carrier restore]
+    // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    // A C callback (the hs_try_putmvar002 shape: a C thread calling
+    // hs_try_putmvar into Haskell) can invoke a handle from inside a
+    // fiber running under some OTHER scheduler, where INVOKE_DEPTH is
+    // still zero on this thread. That invoke is "outermost" for this
+    // lane, so it binds/unbinds its own Scheduler(1) capability 0 --
+    // and the idle unbind clears the process-global single-carrier
+    // registration the outer run owns. Snapshot the pre-existing
+    // registration and restore it after our unbind (the nested lane
+    // below already restores for the HsHandle-in-HsHandle case), so
+    // the outer fiber resumes on its carrier lane instead of silently
+    // losing the single-carrier fast paths mid-flight.
+    boolean wasCarrier = RtsSwitchPoints.isSingleCarrierCapability();
     Scheduler scheduler = new Scheduler(1);
     if (outermost) {
       scheduler.bindCarrier(0);
@@ -110,6 +124,9 @@ public final class HsHandle implements AutoCloseable {
       depth[0]--;
       if (outermost) {
         scheduler.unbindCarrier(0);
+        if (wasCarrier) {
+          RtsSwitchPoints.registerSingleCarrier(Thread.currentThread());
+        }
       } else {
         // The inner scheduler's idle unbind cleared the process-global
         // single-carrier registration for this thread; restore the outer

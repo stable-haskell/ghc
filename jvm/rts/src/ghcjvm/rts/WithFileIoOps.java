@@ -255,6 +255,10 @@ public final class WithFileIoOps {
     volatile boolean blocking;
     volatile BufferMode buffering;
     volatile boolean closed;
+    // One-byte peek from isEof on a non-seekable channel (see Note
+    // [WithFile isEof on non-seekable channels]); drained first by readAll.
+    byte peeked;
+    boolean hasPeeked;
 
     Entry(FileChannel channel, String path, Mode mode, boolean binary, boolean blocking) {
       this.channel = channel;
@@ -389,6 +393,10 @@ public final class WithFileIoOps {
       // bytes are still arriving, and a growing regular file outruns its
       // snapshot. EOF is the read return -1 only.
       java.io.ByteArrayOutputStream collected = new java.io.ByteArrayOutputStream();
+      if (entry.hasPeeked) {
+        collected.write(entry.peeked);
+        entry.hasPeeked = false;
+      }
       ByteBuffer chunk = ByteBuffer.allocate(8192);
       while (true) {
         chunk.clear();
@@ -575,10 +583,42 @@ public final class WithFileIoOps {
     if (entry.mode == Mode.WRITE || entry.mode == Mode.APPEND) {
       throw new IoError("hIsEOF", entry.path, EBADF, "handle is not readable", null);
     }
+    // Note [WithFile isEof on non-seekable channels]
+    // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    // The position/size fast path only exists on seekable channels: a
+    // FIFO/pipe/socket FileChannel reports size 0 and its position()
+    // throws "Illegal seek", which used to escape here as a raw EIO
+    // IoError (the withFileBlocking lane's blocking-FD shape). For a
+    // non-seekable channel, peek one byte (exactly what native GHC's
+    // hIsEOF does) and hold it in the entry's pushback slot for the
+    // next readAll; EOF is the peek read returning -1.
+    if (entry.hasPeeked) {
+      return false;
+    }
     try {
       return entry.channel.position() >= entry.channel.size();
     } catch (IOException e) {
-      throw new IoError("hIsEOF", entry.path, errnoFor(e), e.getMessage(), e);
+      if (errnoFor(e) != ESPIPE) {
+        throw new IoError("hIsEOF", entry.path, errnoFor(e), e.getMessage(), e);
+      }
+      try {
+        ByteBuffer one = ByteBuffer.allocate(1);
+        int n = entry.channel.read(one);
+        if (n < 0) {
+          return true;
+        }
+        if (n == 0) {
+          return false;
+        }
+        one.flip();
+        entry.peeked = one.get();
+        entry.hasPeeked = true;
+        return false;
+      } catch (IOException peekFailure) {
+        throw new IoError("hIsEOF", entry.path, errnoFor(peekFailure), peekFailure.getMessage(), peekFailure);
+      } catch (RuntimeException peekFailure) {
+        throw new IoError("hIsEOF", entry.path, errnoFor(peekFailure), peekFailure.getMessage(), peekFailure);
+      }
     } catch (RuntimeException e) {
       throw new IoError("hIsEOF", entry.path, errnoFor(e), e.getMessage(), e);
     }
@@ -818,6 +858,9 @@ public final class WithFileIoOps {
         if (reason.contains("Broken pipe")) {
           return EPIPE;
         }
+        if (reason.contains("Illegal seek")) {
+          return ESPIPE;
+        }
       }
     }
     if (failure instanceof java.io.FileNotFoundException) {
@@ -843,6 +886,9 @@ public final class WithFileIoOps {
         }
         if (m.equals("No such file or directory")) {
           return ENOENT;
+        }
+        if (m.equals("Illegal seek") || m.contains("Illegal seek")) {
+          return ESPIPE;
         }
         if (m.equals("Permission denied")) {
           return EACCES;
