@@ -8,6 +8,8 @@
 -- > ghcd --dap         Content-Length-framed DAP loop ('GhcdDapEngine')
 -- > ghcd --mcp [--seed FILE]...  newline-delimited MCP loop ('GhcdMcpJsonRpc')
 -- > ghc  --daemon      line-command daemon loop (version/health/ping/quit)
+-- > ghc  --<mode> --target=B  resident mode qualified by one trailing
+--                           --target/--backend (B in ncg/llvm/jvm/clr/wasmgc)
 -- > ghc  --version     print the version line and exit 0
 -- > ghc  --info        print build/backend/platform info and exit 0
 -- > ghc  --backend B...  in-process backend routing (canonical order)
@@ -236,6 +238,15 @@ dedupSortedMain (x : y : rest)
 -- without @--mcp@) is refused fail-closed with a usage line on stderr
 -- and a nonzero exit.
 --
+-- A resident mode (@--daemon@, @--lsp@, @--dap@, @--mcp@) may carry
+-- exactly one trailing @--target=B@ / @--backend=B@ (or pair form)
+-- qualifier, B canonicalising to @ncg@, @llvm@, @jvm@, @clr@ or
+-- @wasmgc@: the qualifier is validated in-process before any surface
+-- starts (unknown/empty refuses with no stdout), the framed surfaces
+-- serve byte-identical protocols, and the line daemon reports it from
+-- its @info@ command. A target-first argv, a second qualifier, or a
+-- qualifier on a probe stays refused. See Note [Unified target qualifier].
+--
 -- Framing per surface:
 --
 -- * @--lsp@ speaks Content-Length-framed LSP 3.17: one framed body in,
@@ -286,25 +297,24 @@ dedupSortedMain (x : y : rest)
 main :: IO ()
 main = do
   args <- getArgs
-  case args of
-    _ | isStagePipeArgs args -> stagePipeMain args
-      | isTargetCompileArgs args -> targetCompileMain args
-    ["--info"] -> mapM_ putStrLn infoLines
-    ["--help"] -> mapM_ putStrLn unifiedUsageLines
-    ["-h"] -> mapM_ putStrLn unifiedUsageLines
-    ["--daemon"] -> serveDaemon
-    ["--list-backends"] -> mapM_ (putStrLn . backendLine) backendRegistry
-    ["--list-targets"] -> mapM_ (putStrLn . backendLine) backendRegistry
-    ("--backend" : bs) -> backendRoute "--backend" bs
-    ("--target" : bs) -> backendRoute "--target" bs
-    [a] | Just b <- backendEqValue a -> backendRoute "--backend" [b]
-    _other -> daemonDispatch args
+  case splitTrailingTarget args of
+    Just (modeArgs, flag, bs)
+      | isResidentModeArgs modeArgs -> serveQualified flag bs modeArgs
+    _other -> dispatchMain args
   where
-    refuse got = do
-      hPutStrLn stderr ("ghcd: refusing unknown mode " ++ show got)
-      hPutStrLn stderr daemonUsage
-      mapM_ (hPutStrLn stderr) (drop 1 unifiedUsageLines)
-      exitFailure
+    dispatchMain got = case got of
+      _ | isStagePipeArgs got -> stagePipeMain got
+        | isTargetCompileArgs got -> targetCompileMain got
+      ["--info"] -> mapM_ putStrLn infoLines
+      ["--help"] -> mapM_ putStrLn unifiedUsageLines
+      ["-h"] -> mapM_ putStrLn unifiedUsageLines
+      ["--daemon"] -> serveDaemon
+      ["--list-backends"] -> mapM_ (putStrLn . backendLine) backendRegistry
+      ["--list-targets"] -> mapM_ (putStrLn . backendLine) backendRegistry
+      ("--backend" : bs) -> backendRoute "--backend" bs
+      ("--target" : bs) -> backendRoute "--target" bs
+      [a] | Just (flag, b) <- backendEq a -> backendRoute flag [b]
+      _other -> daemonDispatch got
     daemonDispatch got = case classifyDaemonArgs got of
       Right DaemonVersion -> putStrLn ghcdVersion
       Right DaemonHealth -> putStrLn ghcdHealth
@@ -312,7 +322,7 @@ main = do
       Right DaemonLsp -> serveLsp
       Right DaemonDap -> serveDap
       Right (DaemonMcp seeds) -> serveMcp seeds
-      Left _usage -> refuse got
+      Left _usage -> refuseMode got
 
 -- Note [Unified exe:ghc surface]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -327,7 +337,7 @@ main = do
 unifiedUsageLines :: [String]
 unifiedUsageLines =
   [ daemonUsage
-  , "usage: ghc (--daemon | --lsp | --dap | --mcp [--seed FILE]... | --version | --info | --help | --backend BACKEND... | --list-backends | --target=T [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR] [--entry E] INPUT... | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
+  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR] [--entry E] INPUT... | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
   ]
 
 infoLines :: [String]
@@ -382,12 +392,73 @@ canonicalBackend s = case s of
   "wasm32-unknown-wasmgc" -> Just "wasmgc"
   _other -> Nothing
 
--- | Value of a @--backend=B@ / @--target=B@ token, if that is the shape.
-backendEqValue :: String -> Maybe String
-backendEqValue a
-  | "--backend=" `isPrefixOf` a = Just (drop (length "--backend=") a)
-  | "--target=" `isPrefixOf` a = Just (drop (length "--target=") a)
+-- | (flag, value) of a @--backend=B@ / @--target=B@ token, if that is
+-- the shape. The flag is preserved so refusals name the spelling used.
+backendEq :: String -> Maybe (String, String)
+backendEq a
+  | "--backend=" `isPrefixOf` a =
+      Just ("--backend", drop (length "--backend=") a)
+  | "--target=" `isPrefixOf` a =
+      Just ("--target", drop (length "--target=") a)
   | otherwise = Nothing
+
+-- Note [Unified target qualifier]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'splitTrailingTarget' peels exactly one trailing @--target=B@ /
+-- @--backend=B@ (or pair) token; 'main' only honours it when the
+-- remaining argv is a resident mode ('isResidentModeArgs'), so a
+-- target-first argv and qualified probes keep their fail-closed
+-- refusal, combined modes still refuse via the shared classifier,
+-- and a second trailing qualifier lands in the mode argv and refuses
+-- there. 'serveQualified' validates the operand in-process (no
+-- external compiler is invoked) before any surface starts.
+-- See Note [Unified CLI dispatch].
+
+-- | Peel one trailing target/backend qualifier: (mode argv, flag,
+-- operands). Total: 'Nothing' when argv does not end in that shape.
+splitTrailingTarget :: [String] -> Maybe ([String], String, [String])
+splitTrailingTarget args = case reverse args of
+  (lastArg : revRest)
+    | Just (flag, b) <- backendEq lastArg -> Just (reverse revRest, flag, [b])
+  (b : flag : revMode)
+    | flag == "--target" || flag == "--backend" ->
+        Just (reverse revMode, flag, [b])
+  _other -> Nothing
+
+-- | Whether argv names a resident surface (the qualifier-bearers).
+isResidentModeArgs :: [String] -> Bool
+isResidentModeArgs ["--daemon"] = True
+isResidentModeArgs ["--lsp"] = True
+isResidentModeArgs ["--dap"] = True
+isResidentModeArgs ("--mcp" : _seeds) = True
+isResidentModeArgs _other = False
+
+-- | Serve a resident mode under one validated trailing qualifier.
+-- Framed surfaces serve byte-identical protocols (no preamble bytes);
+-- the line daemon carries the canonical target for its @info@ reply.
+-- See Note [Unified target qualifier].
+serveQualified :: String -> [String] -> [String] -> IO ()
+serveQualified flag bs modeArgs
+  | any null bs = refuseBackend (flag ++ ": empty backend operand")
+  | otherwise = case resolveBackends flag bs of
+      Left msg -> refuseBackend msg
+      Right [] -> refuseBackend (flag ++ ": missing backend operand")
+      Right (canon : _rest) -> case modeArgs of
+        ["--daemon"] -> serveDaemonWith (Just canon)
+        _other -> case classifyDaemonArgs modeArgs of
+          Right DaemonLsp -> serveLsp
+          Right DaemonDap -> serveDap
+          Right (DaemonMcp seeds) -> serveMcp seeds
+          Right _probe -> refuseMode modeArgs
+          Left _usage -> refuseMode modeArgs
+
+-- | Fail-closed unknown-mode refusal: usage on stderr, no stdout.
+refuseMode :: [String] -> IO ()
+refuseMode got = do
+  hPutStrLn stderr ("ghcd: refusing unknown mode " ++ show got)
+  hPutStrLn stderr daemonUsage
+  mapM_ (hPutStrLn stderr) (drop 1 unifiedUsageLines)
+  exitFailure
 
 -- | Resolve operands to canonical names or a refusal reason.
 resolveBackends :: String -> [String] -> Either String [String]
@@ -731,12 +802,19 @@ stagePipeMain args = do
 -- @ping@, @info@ answered per line; @quit@/@exit@/EOF ends the loop;
 -- anything else is @error: unknown command@ and the loop continues.
 serveDaemon :: IO ()
-serveDaemon = do
+serveDaemon = serveDaemonWith Nothing
+
+-- | 'serveDaemon' under an optional canonical trailing target: the
+-- @info@ reply gains a @target: B@ line iff a qualifier was given.
+-- See Note [Unified target qualifier].
+serveDaemonWith :: Maybe String -> IO ()
+serveDaemonWith mtarget = do
   r <- try go :: IO (Either SomeException ())
   case r of
     Left _e -> return ()
     Right () -> return ()
   where
+    daemonInfoLines = infoLines ++ maybe [] (\t -> ["target: " ++ t]) mtarget
     go = do
       hSetBuffering stdin LineBuffering
       hSetBuffering stdout LineBuffering
@@ -753,7 +831,7 @@ serveDaemon = do
             "version" -> putStrLn ghcdVersion >> loop
             "health" -> putStrLn ghcdHealth >> loop
             "ping" -> putStrLn "pong" >> loop
-            "info" -> mapM_ putStrLn infoLines >> loop
+            "info" -> mapM_ putStrLn daemonInfoLines >> loop
             "" -> loop
             _other -> putStrLn "error: unknown command" >> loop
 

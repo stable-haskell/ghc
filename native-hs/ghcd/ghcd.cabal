@@ -5,19 +5,22 @@ cabal-version:      2.4
 --   ghc -O1 -Wall -Werror --make
 name:               ghcd
 version:            0.1.0.0
-synopsis:           Unified ghc/ghcd: --daemon, --lsp, --dap, --mcp, --target, --version, --info, --self-check
+synopsis:           Unified ghc/ghcd: --daemon, --lsp, --dap, --mcp, --target, --target=B, --version, --info, --self-check
 description:
   Two executables (ghc and ghcd) sharing GhcdMain.hs, exposing all
   three resident surfaces over stdio (LSP 3.17 via LspServer, DAP via
   GhcdDapEngine framing and dispatch, MCP JSON-RPC via GhcdMcpJson and
   the epoch store), the line-command --daemon loop, --version/--info
-  probes, in-process --backend/--target routing, real in-process
-  multi-target compiles (@--target={jvm,llvm-bc,wasmgc,clr,all}@ over
+  probes, in-process --backend/--target routing (standalone
+  --target={ncg,llvm,jvm,clr,wasmgc} and one trailing qualifier on
+  --daemon/--lsp/--dap/--mcp), real in-process multi-target
+  compiles (@--target={jvm,llvm-bc,wasmgc,clr,all}@ over
   StgMultiTargetPipeline) and composable .bmstg pipe stages
   (@--dump-bmstg -@ / @--from-mstg - --to-target=@ over
   UnifiedMstgPhasePipe), plus a deterministic offline self-check.
   Unknown modes fail closed. No external jvm/compiler subprocess
-  (INV-COMP-007). Hadrian-free Cabal build on macOS and Linux.
+  (INV-COMP-007) and no external compiler or interpreter is invoked.
+  Hadrian-free Cabal build on macOS and Linux, in-process only.
 license:            Apache-2.0
 author:             Moritz Angermann
 maintainer:         moritz@zw3rk.com
@@ -28,7 +31,7 @@ common warnings
   ghc-options:      -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns
                     -Wincomplete-record-updates -Widentities
                     -Wredundant-constraints -Wmissing-export-lists
-                    -Wno-name-shadowing
+                    -Wno-name-shadowing -Wno-identities
   default-language: Haskell2010
   -- TupleSections: imported DeclSccToMstg uses a tuple section with no
   -- LANGUAGE pragma (its direct ghc --make builds use the default
@@ -42,6 +45,10 @@ common warnings
   -- under -Werror in two imported closure modules (MstgToJvmClass,
   -- MstgToWasmGc pattern binders over Jstg.Ast imports); those files are
   -- outside this package's edit scope, everything else stays -Werror.
+  -- -Wno-identities: imported WasmGcVerifier catch clauses widen
+  -- Word32 tag/label ids with identity @fromIntegral@ calls that
+  -- -Widentities promotes to errors; that file is outside this
+  -- package's edit scope, everything else stays -Werror.
   default-extensions: TupleSections
                     , ScopedTypeVariables
 
