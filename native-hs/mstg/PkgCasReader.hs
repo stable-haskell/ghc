@@ -48,7 +48,7 @@ module PkgCasReader
   , checkCasMetaDag
   ) where
 
-import Control.Exception (IOException, try)
+import Control.Exception (AsyncException, IOException, SomeException, fromException, throwIO, try)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
@@ -266,9 +266,32 @@ copyFromMap :: Ptr Word8 -> Word64 -> Word64 -> IO B.ByteString
 copyFromMap ptr off n =
   B.packCStringLen (ptr `plusPtr` fromIntegral off, fromIntegral n)
 
--- | Serve a verified slice from either source.
+-- | Exception guard for every reader entry point (INV-QUAL-003):
+-- on bit-flipped\/truncated pack bytes any residual crash (index,
+-- overflow, pattern failure in the section parsers) becomes a
+-- deterministic 'PkgCasError' refusal instead of killing the
+-- host process. Asynchronous exceptions are rethrown untouched.
+guardPkgCas :: IO (Either PkgCasError a) -> IO (Either PkgCasError a)
+guardPkgCas action = do
+  r <- try action
+  case r of
+    Right v -> return v
+    Left e
+      | isAsyncException e -> throwIO e
+      | otherwise -> return (Left (pkgCasCorrupt "fuzz-guard" 0 0 (show e)))
+  where
+    isAsyncException :: SomeException -> Bool
+    isAsyncException e = case fromException e :: Maybe AsyncException of
+      Just _ -> True
+      Nothing -> False
+
+-- | Serve a verified slice from either source (exception-guarded:
+-- a corrupt slice request or backing copy refuses, never crashes).
 packSlice :: Pack -> Word64 -> Word64 -> IO (Either PkgCasError B.ByteString)
-packSlice pack off len = case checkRange "slice" (packTotal pack) off len of
+packSlice pack off len = guardPkgCas (packSliceChecked pack off len)
+
+packSliceChecked :: Pack -> Word64 -> Word64 -> IO (Either PkgCasError B.ByteString)
+packSliceChecked pack off len = case checkRange "slice" (packTotal pack) off len of
   Left err -> return (Left err)
   Right () -> case packSource pack of
     HeapSource bytes ->
@@ -285,15 +308,19 @@ closePack pack = case packSource pack of
     _ <- c_munmap (castPtr ptr) (CSize total)
     return ()
 
--- | Open and verify a pack. All content failures return 'Left'; only
--- unexpected I\/O errors escape as 'IOException'.
+-- | Open and verify a pack. All content failures return 'Left';
+-- residual crashes on corrupt bytes are converted by 'guardPkgCas'
+-- rather than escaping as exceptions, so hostile packs fail
+-- closed in-process.
 openPkgCas :: MmapMode -> FilePath -> IO (Either PkgCasError Pack)
-openPkgCas mode path = do
-  result <- try (openInner mode path)
-  case result of
-    Left e -> return (Left (pkgCasCorrupt "open" 0 0 (show (e :: IOException))))
-    Right (Left err) -> return (Left err)
-    Right (Right pack) -> return (Right pack)
+openPkgCas mode path = guardPkgCas (openGuarded mode path)
+  where
+    openGuarded m p = do
+      result <- try (openInner m p)
+      case result of
+        Left e -> return (Left (pkgCasCorrupt "open" 0 0 (show (e :: IOException))))
+        Right (Left err) -> return (Left err)
+        Right (Right pack) -> return (Right pack)
 
 openInner :: MmapMode -> FilePath -> IO (Either PkgCasError Pack)
 openInner mode path = do
@@ -1261,7 +1288,11 @@ moduleName pack mi = walk (packMods pack) (fromIntegral mi)
 -- for absent symbols (not corruption).
 lookupSymbol
   :: Pack -> String -> String -> String -> NsTag -> IO (Either PkgCasError (Maybe LookupResult))
-lookupSymbol pack pkg modStr occ ns = do
+lookupSymbol pack pkg modStr occ ns = guardPkgCas (lookupSymbolInner pack pkg modStr occ ns)
+
+lookupSymbolInner
+  :: Pack -> String -> String -> String -> NsTag -> IO (Either PkgCasError (Maybe LookupResult))
+lookupSymbolInner pack pkg modStr occ ns = do
   let pkgB = utf8Encode pkg
       modB = utf8Encode modStr
       occB = utf8Encode occ
@@ -1695,7 +1726,10 @@ checkCasMetaDag metaText wantKey wantDeps
 -- every record, every index self-probe, every blob hash. This is the only
 -- point that pays @O(arena)@.
 verifyPackFull :: Pack -> IO (Either PkgCasError VerifyReport)
-verifyPackFull pack = do
+verifyPackFull pack = guardPkgCas (verifyPackFullInner pack)
+
+verifyPackFullInner :: Pack -> IO (Either PkgCasError VerifyReport)
+verifyPackFullInner pack = do
   secE <- mapM (verifySectionSha pack) (packToc pack)
   case sequence secE of
     Left err -> return (Left err)

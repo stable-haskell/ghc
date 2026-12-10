@@ -71,6 +71,10 @@ module UnifiedMstgPhasePipe
   , sccLayerDigest
   , encodeBmstgBytes
   , decodeBmstgBytesChecked
+  , maxBmstgInputBytes
+  , bmstgLengthChecked
+  , decodeBmstgBytesCheckedSafe
+  , decodeBmstgStreamCheckedSafe
   , casEpochKey
   , casLookupEpoch
   , casInsertEpoch
@@ -92,6 +96,7 @@ module UnifiedMstgPhasePipe
   , lowerHsSources
   ) where
 
+import Control.Exception (SomeException, evaluate, try)
 import qualified Data.ByteString as BS
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (isPrefixOf, isSuffixOf, sort)
@@ -564,17 +569,61 @@ casStoreModules store (mm : rest) =
 encodeBmstgBytes :: MstgModule -> BS.ByteString
 encodeBmstgBytes = freezeBinary
 
--- | Checked @.bmstg@ decode for pipe stages: thaw (magic\/version,
--- truncation and trailing bytes fail closed in 'thawBinary'), demand
--- the canonical re-freeze equals the input, and pass the lint
--- boundary. Module\/ADT\/target metadata rides in the freeze, so a
--- checked round trip loses nothing across stages.
+-- | Hard input-size bound for one @.bmstg@\/@.mstg@ pipe stream
+-- (INV-QUAL-003): a bit-flipped length field or an unbounded stdin
+-- producer must fail closed before the thaw allocates in proportion
+-- to a claimed length, never after. 256 MiB is orders of magnitude
+-- above any single-module corpus frame while keeping one stage's
+-- resident input bounded and auditable.
+maxBmstgInputBytes :: Int
+maxBmstgInputBytes = 268435456
+
+-- | Refuse a claimed stream length past 'maxBmstgInputBytes' (pure
+-- in the length so the refusal itself allocates nothing).
+bmstgLengthChecked :: Int -> Either String ()
+bmstgLengthChecked n
+  | n < 0 = Left "bmstg pipe: negative stream length"
+  | n > maxBmstgInputBytes =
+      Left
+        ( "bmstg pipe: stream length " ++ show n
+            ++ " exceeds bound " ++ show maxBmstgInputBytes
+        )
+  | otherwise = Right ()
+
+-- | Checked @.bmstg@ decode for pipe stages: size bound, then thaw
+-- (magic\/version, truncation and trailing bytes fail closed in
+-- 'thawBinary'), demand the canonical re-freeze equals the input,
+-- and pass the lint boundary. Module\/ADT\/target metadata rides in
+-- the freeze, so a checked round trip loses nothing across stages.
 decodeBmstgBytesChecked :: BS.ByteString -> Either String MstgModule
 decodeBmstgBytesChecked bytes = do
+  bmstgLengthChecked (BS.length bytes)
   mm <- thawBinary bytes
   if freezeBinary mm == bytes
     then lintChecked mm
     else Left "bmstg pipe: re-frozen bytes differ from input (not canonical)"
+
+-- | Exception-safe 'decodeBmstgBytesChecked': any crash (index,
+-- overflow, pattern failure) inside the pure thaw\/freeze\/lint on
+-- corrupt bytes becomes a refusal, never a process crash. Forcing
+-- to WHNF runs the thaw, the re-freeze comparison (which traverses
+-- the whole module) and the lint before the verdict is returned.
+decodeBmstgBytesCheckedSafe :: BS.ByteString -> IO (Either String MstgModule)
+decodeBmstgBytesCheckedSafe bytes =
+  guardBmstgDecode (decodeBmstgBytesChecked bytes)
+
+-- | Exception-safe 'decodeBmstgStreamChecked' (see
+-- 'decodeBmstgBytesCheckedSafe').
+decodeBmstgStreamCheckedSafe :: BS.ByteString -> IO (Either String MstgModule)
+decodeBmstgStreamCheckedSafe bytes =
+  guardBmstgDecode (decodeBmstgStreamChecked bytes)
+
+guardBmstgDecode :: Either String MstgModule -> IO (Either String MstgModule)
+guardBmstgDecode result = do
+  r <- try (evaluate result) :: IO (Either SomeException (Either String MstgModule))
+  case r of
+    Left e -> return (Left ("bmstg pipe: decode refused after exception: " ++ show e))
+    Right v -> return v
 
 -- | INV-COMP-008 epoch key for one (fingerprint, target, module):
 -- hex 'casTargetKey' over the module's canonical @.bmstg@ bytes.
@@ -825,28 +874,49 @@ parseStagePipeArgs args = do
 -- module must pass the deterministic lint boundary before any backend
 -- or optimizer sees it.
 decodeBmstgStreamChecked :: BS.ByteString -> Either String MstgModule
-decodeBmstgStreamChecked bytes
-  | BS.null bytes = Left "bmstg pipe: empty stream"
-  | BS.take 5 bytes == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47] =
-      decodeBmstgBytesChecked bytes
-  | otherwise = do
-      mm <- thawAny bytes
-      if freezeText mm == bytes
-        then lintChecked mm
-        else Left "bmstg pipe: re-frozen .mstg bytes differ from input (not canonical)"
+decodeBmstgStreamChecked bytes = do
+  bmstgLengthChecked (BS.length bytes)
+  if BS.null bytes
+    then Left "bmstg pipe: empty stream"
+    else
+      if BS.take 5 bytes == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47]
+        then decodeBmstgBytesChecked bytes
+        else do
+          mm <- thawAny bytes
+          if freezeText mm == bytes
+            then lintChecked mm
+            else Left "bmstg pipe: re-frozen .mstg bytes differ from input (not canonical)"
 
--- | Read the whole stdin stream in binary mode and decode it with
--- 'decodeBmstgStreamChecked'. Truncated input fails in the thaw, never
--- partially: the stream is consumed strictly to EOF first.
+-- | Read the stdin stream in binary mode (bounded: past
+-- 'maxBmstgInputBytes' the stage refuses and stops consuming, so
+-- an unbounded producer can neither OOM nor quadratic-append the
+-- stage) and decode it exception-safely. Chunks are consed and
+-- concatenated once. Truncated input fails in the thaw, never
+-- partially.
 readBmstgStdinChecked :: IO (Either String MstgModule)
 readBmstgStdinChecked = do
   hSetBinaryMode stdin True
-  bytes <- go BS.empty
-  pure (decodeBmstgStreamChecked bytes)
+  accE <- go 0 []
+  case accE of
+    Left err -> return (Left err)
+    Right chunks -> decodeBmstgStreamCheckedSafe (BS.concat (reverse chunks))
   where
-    go acc = do
+    go total chunks = do
       chunk <- BS.hGet stdin 65536
-      if BS.null chunk then pure acc else go (acc `BS.append` chunk)
+      if BS.null chunk
+        then return (Right chunks)
+        else
+          let total' = total + BS.length chunk
+          in if total' > maxBmstgInputBytes
+              then
+                return
+                  ( Left
+                      ( "bmstg pipe: stream exceeds bound "
+                          ++ show maxBmstgInputBytes
+                          ++ " bytes"
+                      )
+                  )
+              else go total' (chunk : chunks)
 
 -- | Write exact bytes to stdout in binary mode and flush, so a target
 -- artifact (@-o -@) or a @.bmstg@ dump (@--dump-bmstg -@) reaches the
