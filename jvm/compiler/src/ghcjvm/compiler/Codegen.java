@@ -23773,12 +23773,75 @@ final class Codegen {
    * path threads {@code slot} to its terminal delivery. A {@code null}
    * slot behaves exactly like the legacy entry.
    */
+  /*
+   * Note [unsafeCoerce# same-lane identity]: lower {@code unsafeCoerce#}
+   * as a lane identity — the argument value moves unchanged into a
+   * fresh result local on the result lane's bank and is delivered;
+   * nothing is entered, forced, boxed, or unwrapped. Admission's
+   * {@link Admission#unsafeCoerceLane} gate is re-checked here (fail
+   * closed) so a shape Admission never saw cannot miscompile.
+   */
+  private void emitUnsafeCoerce(OpE op, Cont k, Method m, ChainSlot slot) throws Failure {
+    if (op.args().size() != 1 || op.resultReps().size() != 1) {
+      throw new Failure("primop unsafeCoerce# with " + op.args().size()
+          + " arguments and " + op.resultReps().size() + " results, expected 1/1");
+    }
+    Rep to = op.resultReps().get(0);
+    Rep from = unsafeCoerceArgRep(op.args().get(0), m);
+    if (!Admission.unsafeCoerceLane(from, to)) {
+      throw new Failure("primop unsafeCoerce# expects a same-lane coercion, got "
+          + from.name() + " -> " + to.name());
+    }
+    Val v = argVal(op.args().get(0), m);
+    if (v.local() != null && v.local().ref() != to.isRef()) {
+      throw new Failure("primop unsafeCoerce# argument lane mismatch");
+    }
+    if (v.local() == null && to.isRef()) {
+      throw new Failure("primop unsafeCoerce# argument has no reference value");
+    }
+    Local r = m.alloc(to.isRef());
+    load(v, m.cb);
+    store(r, m.cb);
+    deliver(List.of(new Val(r, null)), k, m, slot);
+  }
+
+  /** Document lane of an {@code unsafeCoerce#} argument (mirrors Admission.argReps). */
+  private static Rep unsafeCoerceArgRep(Arg a, Method m) throws Failure {
+    return switch (a) {
+      case LitArg la -> switch (la.lit().kind()) {
+        case "number" -> {
+          try {
+            yield Rep.scalarNamed(la.lit().type());
+          } catch (IllegalArgumentException unknown) {
+            throw new Failure("primop unsafeCoerce# has an unknown literal lane");
+          }
+        }
+        case "double" -> Rep.DOUBLE;
+        case "float" -> Rep.FLOAT;
+        case "char" -> Rep.WORD;
+        case "string", "null-addr", "label" -> Rep.ADDR;
+        default -> throw new Failure("primop unsafeCoerce# has an unsupported literal argument");
+      };
+      case VarArg va -> {
+        Rep r = m.repEnv.get(va.id().key());
+        yield r != null ? r : Rep.LIFTED;
+      }
+    };
+  }
+
   private void primop(OpE op, Cont k, Method m, ChainSlot slot) throws Failure {
     // W19-1: exact-pow2 FP division peephole (bit-identical multiply by the
     // exact reciprocal; see FloatLaneLowering for the IEEE argument).
     java.util.Optional<OpE> divPow2 = FloatLaneLowering.tryDivPow2(op);
     if (divPow2.isPresent()) {
       primop(divPow2.get(), k, m, slot);
+      return;
+    }
+    // Note [unsafeCoerce# same-lane identity]: no Primops.Spec row;
+    // Admission.unsafeCoerceShape owns the exact shape gate, this leg
+    // is the identity lowering (and fail-closed backstop).
+    if ("unsafeCoerce#".equals(op.op().name())) {
+      emitUnsafeCoerce(op, k, m, slot);
       return;
     }
     Primops.Spec spec = Primops.spec(op.op().name());

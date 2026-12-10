@@ -1230,6 +1230,44 @@ public final class Admission {
    * stem-prefix spellings stay refused. Package-visible for the Codegen
    * dispatcher and emitter.
    */
+  /*
+   * Note [unsafeCoerce# same-lane identity]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * {@code unsafeCoerce# :: a_levpoly -> b_levpoly} (GADT/generics Rep
+   * casts in indexed-types/gadt/generics should_run programs) has no
+   * Primops.Spec row: its lanes are whatever the document declares, so
+   * Admission/Codegen intercept it before the Spec lookup and lower it
+   * as a lane identity. Only shapes whose canonical JVM lane image is
+   * unchanged by the move admit: any ref->ref pair (LIFTED/UNLIFTED/
+   * BOXED/ADDR all ride the reference bank), same-rep scalar pairs
+   * (narrow int/word widths keep their canonicalisation), and crosses
+   * among the 64-bit word lanes (INT/WORD/INT64/WORD64, all long bits).
+   * Cross-bank (ref<->word), float<->non-float, narrow-width crosses,
+   * VOID, and VEC shapes refuse closed: reinterpreting bits across
+   * banks is not an identity on this heap and must never miscompile.
+   * Package-visible for the Codegen backstop.
+   */
+  static boolean unsafeCoerceLane(Rep from, Rep to) {
+    if (from == null || to == null || from.isVoid() || to.isVoid()
+        || from.kind() == Rep.Kind.VEC || to.kind() == Rep.Kind.VEC) {
+      return false;
+    }
+    if (from.isRef() || to.isRef()) {
+      return from.isRef() && to.isRef();
+    }
+    if (from.equals(to)) {
+      return true;
+    }
+    return isWideWordLane(from) && isWideWordLane(to);
+  }
+
+  private static boolean isWideWordLane(Rep r) {
+    return switch (r.kind()) {
+      case INT, WORD, INT64, WORD64 -> true;
+      default -> false;
+    };
+  }
+
   static String libmStem(String label) {
     if (label == null) {
       return null;
@@ -3321,6 +3359,14 @@ public final class Admission {
               List<Rep> opResults = op.resultReps();
               if ("keepAlive#".equals(opName)) {
                 keepAliveShape(op, env);
+              }
+              // Note [unsafeCoerce# same-lane identity]: no Spec row
+              // exists, so the exact one-arg/one-result same-lane shape
+              // is admitted here and lowered as an identity in Codegen;
+              // every other shape refuses before the Spec lookup.
+              if ("unsafeCoerce#".equals(opName)) {
+                unsafeCoerceShape(op, env);
+                return;
               }
               // A8T-2 / PR-3 / PR-7: Spec is the sole arity, result-count, and
               // lane source for primops only. foreign/primcall must not call
@@ -6888,6 +6934,33 @@ public final class Admission {
      * anyToAddr#} input is exactly LIFTED via its Spec row (no
      * argRepPoly arm), so no narrowing is needed there.
      */
+    /*
+     * Note [unsafeCoerce# same-lane identity]: {@code unsafeCoerce#}
+     * admits only the exact 1-arg/1-result shape whose document lanes
+     * satisfy {@link Admission#unsafeCoerceLane}; wrong arity, wrong
+     * result count, unknown/zero-width argument lanes, and cross-bank
+     * or float/narrow crosses refuse here, before any Spec lookup.
+     */
+    void unsafeCoerceShape(OpE op, Map<String, Local> env) throws Refusal {
+      if (op.args().size() != 1) {
+        refuse("primop unsafeCoerce# with " + op.args().size()
+            + " arguments, arity 1");
+      }
+      if (op.resultReps().size() != 1) {
+        refuse("primop unsafeCoerce# with " + op.resultReps().size()
+            + " results, expected 1");
+      }
+      reps(op.resultReps(), "result");
+      Arg a = op.args().get(0);
+      arg(a, env);
+      List<Rep> have = argReps(a);
+      Rep to = op.resultReps().get(0);
+      if (have == null || have.size() != 1 || !unsafeCoerceLane(have.get(0), to)) {
+        refuse("primop unsafeCoerce# expects a same-lane coercion, got "
+            + (have == null ? "unknown" : repNames(have)) + " -> " + to.name());
+      }
+    }
+
     void addrToAnyShape(OpE op) throws Refusal {
       if (!"addrToAny#".equals(op.op().name())) {
         return;
