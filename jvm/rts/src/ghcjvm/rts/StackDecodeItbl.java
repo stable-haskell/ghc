@@ -468,7 +468,12 @@ public final class StackDecodeItbl {
     if (info == CatchStmFrame.frame()) {
       return TAG_CATCH_STM_FRAME;
     }
-    if (info == AtomicallyFrame.frame()) {
+    if (info == AtomicallyFrame.frame() || info == AtomicallyFrame.lazy2Frame()) {
+      // The Pap-free lazy sibling is the same ATOMICALLY_FRAME shape to a
+      // decoder (see Note [Slice-B Pap-Free Lazy Atomically Frame] in
+      // AtomicallyFrame): without this arm its RETURN_POINT kind falls
+      // through to RET_SMALL and a cloned stack inside atomically# decodes
+      // with the wrong closure type.
       return TAG_ATOMICALLY_FRAME;
     }
     if (info == MaskFrame.frame()) {

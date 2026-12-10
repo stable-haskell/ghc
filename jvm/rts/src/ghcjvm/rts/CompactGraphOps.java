@@ -10,14 +10,18 @@ package ghcjvm.rts;
  * recopied and a cycle diverges until {@link #MAX_TOTAL_STEPS} faults
  * naming the cycle. {@link #regionOf} is the pure membership query.
  *
+ * <p>Unevaluated components evaluate in place (pinned eval loop) and
+ * function closures raise the pinned cannot-compact-functions refusal; see
+ * {@link CompactCopySession}.
+ *
  * <p>Elision ports the pinned {@code rts/Compact.cmm:271-280} static rule:
  * only a linker static constructor with zero GC-pointer fields (counted
  * via {@link Info#fieldIsClosure} over manifest semantic tags) elides and
  * returns the original; every other value copies, including
  * pointer-bearing statics. Copies keep the SAME canonical {@link Info}.
- * Ordinary unevaluated thunks, non-constructor values, legacy descriptors,
- * and unknown lanes refuse loudly with named diagnostics. Block import is
- * out of scope.
+ * Non-constructor values, legacy descriptors, and unknown lanes refuse
+ * loudly with named diagnostics (unevaluated thunks evaluate first, per
+ * the eval-loop note above). Block import is out of scope.
  *
  * <p>See Note [B3 Compact-Region Hot-Path Budget] in {@link CompactRegionOps}: the
  * flag-refusal message construction lives out of line in {@link #faultUnknownFlags}, so the copy
@@ -80,7 +84,7 @@ public final class CompactGraphOps {
       return faultNoStorage(f);
     }
     CompactCopySession session =
-        new CompactCopySession(storage, root, (flags & FLAG_SHARING) != 0);
+        new CompactCopySession(storage, root, (flags & FLAG_SHARING) != 0, f);
     CompactCopyResume resume = session.advance(STEP_QUANTUM);
     while (resume != null) {
       resume = resume.resume(STEP_QUANTUM);
@@ -125,8 +129,27 @@ public final class CompactGraphOps {
         + " (want the opaque Compact# carrier from compactNew#)");
   }
 
-  /** Cold session-fault propagation: clears the result root, then faults. */
+  /**
+   * Cold session-fault propagation: clears the result root, then faults.
+   * The pinned function refusal and any raise propagated from thunk
+   * evaluation additionally record {@code f.raised} (USER placeholder /
+   * propagated exception) before faulting, so the launcher's uncaught
+   * mapping renders the exact native text at exit 1 (the generated compact
+   * dispatch reports only FAULT vs delivered; the raised payload is what
+   * the top handler settles on). Rollback already ran in the session.
+   */
   private static int faultSessionFault(Fiber f, CompactCopySession session) {
+    if (session.isFunctionFault()) {
+      f.raised = new HsException(HsException.USER, RtsExceptions.cannotCompactFunction());
+      CostCentreStack.stampRaiseSite(f, f.raised);
+      return faultNull(f, "compaction failed: cannot compact functions");
+    }
+    HsException evalRaised = session.evalRaised();
+    if (evalRaised != null) {
+      f.raised = evalRaised;
+      CostCentreStack.stampRaiseSite(f, evalRaised);
+      return faultNull(f, "REFUSED: compact graph copy: thunk evaluation raised");
+    }
     return faultNull(f, session.faultMessage());
   }
 

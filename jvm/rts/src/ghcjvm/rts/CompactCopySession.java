@@ -16,6 +16,18 @@ import java.util.IdentityHashMap;
  * an explicit rooted {@link CompactCopyResume}; all copy state lives in
  * session fields, never in Java locals across calls.
  *
+ * <p>Unevaluated components evaluate in place (pinned {@code rts/Compact.cmm}
+ * eval loop, {@code compactAdd#} "evaluating any unevaluated components at
+ * the same time"): an ordinary thunk meets the synchronous sub-fiber drive
+ * below ({@link #forceThunk}, the {@code MallocOps} upcall precedent) and the
+ * forced WHNF value rejoins this same Visit. Target-defined partiality: a
+ * component whose evaluation blocks, yields, or faults on the sub-fiber
+ * refuses the copy loudly (native would block the calling thread instead);
+ * a component that raises propagates that raise to the caller. Function
+ * closures ({@link Pap} / FUNCTION {@link Info}) raise the pinned
+ * cannot-compact-functions fault kind ({@link #isFunctionFault}) instead of
+ * the generic non-constructor refusal.
+ *
  * <p>Sharing (flag bit 0): the memo maps source identity to the staged
  * {@link Thunk#linkHolder} BEFORE descending, and to the finished copy on
  * completion. A backedge therefore materializes as a published link holder
@@ -35,8 +47,8 @@ import java.util.IdentityHashMap;
  * further {@code Visit}: each hop consumes the existing step budget and
  * retains its payload in the explicit work stack across resumes. State and
  * payload reads are not an atomic snapshot (the existing R3F-4 publication
- * contract applies). UNEVALUATED/BLACKHOLE thunks still refuse: no ENTER or
- * reclamation is attempted. Null, AP_STACK, raise closures and other
+ * contract applies). UNEVALUATED/BLACKHOLE thunks evaluate in place via
+ * {@link #forceThunk} (see the eval-loop note above). Null, AP_STACK, raise closures and other
  * non-constructor indirectees reach the ordinary validation/refusal path,
  * as does any node the {@code closureSize#} rule refuses
  * (legacy descriptors, unknown lanes — the exact refusal text propagates).
@@ -68,6 +80,12 @@ public final class CompactCopySession {
   private final CompactGraphStorage storage;
   private final Object root;
   private final boolean sharing;
+  /** Calling fiber for thunk forcing, or null on the fiber-less legacy ctor. */
+  private final Fiber fiber;
+  /** True when the fault is the pinned cannot-compact-functions refusal. */
+  private boolean functionFault;
+  /** Raise propagated from a forced thunk's evaluation, or null. */
+  private HsException evalRaised;
   private final ArrayDeque<Frame> work = new ArrayDeque<>();
   private final ArrayDeque<Object> values = new ArrayDeque<>();
   /** Source identity to staged holder or finished copy; null without sharing. */
@@ -88,14 +106,33 @@ public final class CompactCopySession {
    * @param sharing whether repeats share one copy (memo) or are recopied
    */
   public CompactCopySession(CompactGraphStorage storage, Object root, boolean sharing) {
+    this(storage, root, sharing, null);
+  }
+
+  /**
+   * @param fiber the calling fiber whose context thunk forcing observes
+   *     (checking mode), or null to refuse unevaluated thunks as before
+   */
+  public CompactCopySession(CompactGraphStorage storage, Object root, boolean sharing, Fiber fiber) {
     if (storage == null) {
       throw new NullPointerException("CompactCopySession storage");
     }
     this.storage = storage;
     this.root = root;
     this.sharing = sharing;
+    this.fiber = fiber;
     this.memo = sharing ? new IdentityHashMap<>() : null;
     this.startUsed = storage.usedWords();
+  }
+
+  /** Whether the fault is the pinned cannot-compact-functions refusal. */
+  boolean isFunctionFault() {
+    return functionFault;
+  }
+
+  /** Raise propagated from a forced thunk's evaluation, or null. */
+  HsException evalRaised() {
+    return evalRaised;
   }
 
   /** Whether this session memoizes shared subvalues. */
@@ -254,7 +291,16 @@ public final class CompactCopySession {
         work.push(new Visit(payload));
         return;
       }
-      faultVisitThunk(thunk);
+      // Pinned eval loop: evaluate the component, then re-Visit its WHNF
+      // through this same classification (memo/region/static gates included).
+      Object forced = forceThunk(thunk);
+      if (!faulted) {
+        work.push(new Visit(forced));
+      }
+      return;
+    }
+    if (isFunctionValue(node)) {
+      faultFunction();
       return;
     }
     if (!(node instanceof Con con)) {
@@ -452,7 +498,82 @@ public final class CompactCopySession {
 
   private void faultVisitThunk(Thunk thunk) {
     fault("REFUSED: compact graph copy of unevaluated thunk " + describeThunk(thunk)
-        + " (explicit partial: ordinary thunks refuse until a real ENTER continuation exists)");
+        + " (no calling fiber to evaluate under)");
+  }
+
+  /**
+   * Synchronous WHNF drive for one unevaluated component (pinned
+   * {@code rts/Compact.cmm} eval loop): enter {@code thunk} on a fresh
+   * standalone sub-fiber under {@link Stop} + {@link ReEnter} (the
+   * {@code MallocOps.forceThunk} upcall shape) and run the dispatcher to a
+   * terminal status. The thunk cell itself is the shared heap object, so a
+   * successful evaluation publishes exactly as a same-thread ENTER would;
+   * the sub-fiber stack is discarded after. Fail-closed target-defined
+   * partiality: BLOCK/YIELD/FAULT terminal statuses and Java-level failures
+   * refuse the copy (native blocks the calling thread); a Haskell raise
+   * from the evaluation propagates via {@link #evalRaised}. Without a
+   * calling fiber the historical unevaluated-thunk refusal stands.
+   *
+   * @return the forced WHNF value, or null after faulting (check {@link #isFault})
+   */
+  private Object forceThunk(Thunk thunk) {
+    if (fiber == null) {
+      faultVisitThunk(thunk);
+      return null;
+    }
+    final int rc;
+    final Fiber sub;
+    try {
+      sub = new Fiber(Long.MAX_VALUE / 4, 1 << 26, fiber.checking);
+      sub.pushInfo(Stop.frame(0, 1));
+      sub.r[0] = thunk;
+      sub.next = ReEnter.frame();
+      rc = Dispatcher.run(sub);
+    } catch (RuntimeException | AssertionError failure) {
+      // Guest code escaping the drive as a Java failure (including the
+      // never-entered sentinel shape) refuses the copy fail-closed; host
+      // resource signals (OOM and friends) still propagate.
+      faultEvalFailed(thunk, failure);
+      return null;
+    }
+    if (sub.raised != null) {
+      evalRaised = sub.raised;
+      faultEvalRaised(thunk);
+      return null;
+    }
+    if (rc != Abi.DONE) {
+      faultEvalBlocked(thunk, rc);
+      return null;
+    }
+    return sub.r[0];
+  }
+
+  /** Cold function-shape predicate: PAP closures and bare FUNCTION infos. */
+  private static boolean isFunctionValue(Object node) {
+    return node instanceof Pap
+        || (node instanceof Info info && info.kind == Abi.FUNCTION);
+  }
+
+  /** Pinned cannot-compact-functions refusal (see {@link #isFunctionFault}). */
+  private void faultFunction() {
+    functionFault = true;
+    fault("REFUSED: compaction failed: cannot compact functions");
+  }
+
+  private void faultEvalRaised(Thunk thunk) {
+    fault("REFUSED: compact graph copy: evaluation of thunk " + describeThunk(thunk)
+        + " raised " + evalRaised);
+  }
+
+  private void faultEvalBlocked(Thunk thunk, int rc) {
+    fault("REFUSED: compact graph copy: evaluation of thunk " + describeThunk(thunk)
+        + " did not reach WHNF (sub-fiber status " + rc
+        + "; blocking components refuse: grow nothing, copy nothing)");
+  }
+
+  private void faultEvalFailed(Thunk thunk, Throwable failure) {
+    fault("REFUSED: compact graph copy: evaluation of unevaluated thunk " + describeThunk(thunk)
+        + " failed in the sub-fiber drive: " + failure);
   }
 
   private void faultVisitNonCon(Object node) {

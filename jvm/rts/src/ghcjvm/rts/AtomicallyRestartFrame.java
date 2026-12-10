@@ -31,9 +31,11 @@ final class AtomicallyRestartFrame extends Code {
    * {@link #run} stays a pop plus a single delegate call.
    */
   static int enterFresh(Fiber f, Object action) {
-    // push reserves before changing currentTxn, so a failed reserve leaves
-    // the resumer's parent intact and follows the existing reserve status.
-    if (!AtomicallyFrame.push(f, action)) {
+    // pushInternal reserves before changing currentTxn, so a failed reserve
+    // leaves the resumer's parent intact and follows the existing reserve
+    // status. Internal only: the resumer's transaction supplies the parent,
+    // so the Haskell-level nested-atomically check must not fire here.
+    if (!AtomicallyFrame.pushInternal(f, action)) {
       return f.reserveFailed();
     }
     return Stm.enterNullaryAction(f, action);

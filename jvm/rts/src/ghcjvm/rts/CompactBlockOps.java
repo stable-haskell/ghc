@@ -118,10 +118,13 @@ import java.util.concurrent.ThreadLocalRandom;
  * race re-resolves instead of failing), because no generated-code path attaches one and
  * without it every add would fault. Per-call sessions match native, which allocates and
  * frees the sharing hash around each {@code compactAddWithSharing#} ({@code
- * rts/Compact.cmm:295-315}). Native auto-growth ({@code allocateForCompact}, {@code
- * CNF.c:464-528}) and thunk evaluation ({@code Compact.cmm:82-96}) stay refused by the
- * retained seam (never implicit resize, explicit thunk partiality): grow with {@code
- * compactResize#} and add evaluated constructor graphs.
+ * rts/Compact.cmm:295-315}). Native auto-growth ({@code allocateForCompact},
+ * {@code CNF.c:464-528}) is retained in the placement seam, and unevaluated
+ * components evaluate in place (pinned {@code Compact.cmm:82-96} eval loop;
+ * see {@link CompactCopySession}): a value too large for the current groups
+ * grows the region on add instead of refusing, and lazy graphs copy without
+ * a caller-side deepseq. Function closures raise the pinned
+ * cannot-compact-functions refusal.
  *
  * <p>Threading: {@code compactAdd#} is not thread-safe by pinned contract ({@code
  * primops.txt.pp:3588-3593}; the caller arranges exclusion), and neither is {@code

@@ -116,10 +116,45 @@ public final class AtomicallyFrame extends Code {
   }
 
   /**
+   * Pinned nested-transaction refusal (see {@link #push}): raise
+   * {@code HsIface_nestedAtomically} as the USER placeholder and report
+   * reserve-failure shape ({@code reserveFailed} reads it as RAISE), so the
+   * dispatcher unwinds through the enclosing transaction exactly like the
+   * native {@code stg_raisezh} from {@code stg_atomicallyzh}. Cold: one
+   * allocation, off every commit path.
+   */
+  private static boolean raiseNested(Fiber f) {
+    f.raised = new HsException(HsException.USER, RtsExceptions.nestedAtomically());
+    CostCentreStack.stampRaiseSite(f, f.raised);
+    return false;
+  }
+
+  /**
    * Install a fresh transaction and this frame. Stack (bottom→top): parentTxn,
    * action, Info. Caller enters {@code action} afterward.
+   *
+   * <p>Nested {@code atomically#} refuses BEFORE reserving (pinned
+   * {@code rts/PrimOps.cmm} {@code stg_atomicallyzh}: a live transaction is
+   * raised on, never nested): {@link #raiseNested} records the USER
+   * placeholder raise and {@code false} makes the generated caller return
+   * {@code reserveFailed()} (= RAISE here) for the dispatcher unwind. The
+   * enclosing transaction is untouched by the refusal itself; its own frame
+   * unwind leg aborts/restores it as for any raised exception.
    */
   public static boolean push(Fiber f, Object action) {
+    if (f.currentTxn != null) {
+      return raiseNested(f);
+    }
+    return pushInternal(f, action);
+  }
+
+  /**
+   * Unchecked push for internal restart entries only
+   * ({@link AtomicallyRestartFrame}): the resumer's transaction supplies the
+   * parent by design there, so the Haskell-level nested check must not fire.
+   * Never call from the {@code atomically#} primop lowering.
+   */
+  static boolean pushInternal(Fiber f, Object action) {
     if (!f.reserve(1, 3)) {
       return false;
     }
@@ -150,6 +185,11 @@ public final class AtomicallyFrame extends Code {
    */
   public static boolean pushLazy2(
       Fiber f, Info actionEntry, Object c0, Object c1, int freeCount, int arityLeft) {
+    // Same pinned nested refusal as {@link #push}, before any shape check:
+    // the primop raises on a live transaction regardless of action shape.
+    if (f.currentTxn != null) {
+      return raiseNested(f);
+    }
     if (actionEntry == null || actionEntry.kind != Abi.FUNCTION) {
       return false;
     }

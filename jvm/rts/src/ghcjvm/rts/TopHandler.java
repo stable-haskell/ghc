@@ -150,6 +150,22 @@ public final class TopHandler {
       return "ghc-internal:GHC.Internal.IO.Exception.SomeAsyncException:\n\n"
           + "allocation limit exceeded";
     }
+    if (payload == RtsExceptions.nestedAtomically()) {
+      // Pinned stg_atomicallyzh nested-transaction raise (rts/PrimOps.cmm:
+      // HsIface_nestedAtomically); Show text verbatim from
+      // GHC.Internal.Control.Exception.Base.NestedAtomically. Interim CP-2
+      // placeholder; typed matching HELD for XU-D5.
+      return "ghc-internal:GHC.Internal.Control.Exception.Base.NestedAtomically:\n\n"
+          + "Control.Concurrent.STM.atomically was nested";
+    }
+    if (payload == RtsExceptions.cannotCompactFunction()) {
+      // Pinned compact-copy function raise (rts/Compact.cmm:
+      // HsIface_cannotCompactFunction); Show text verbatim from
+      // GHC.Internal.IO.Exception.CompactionFailed. Interim CP-2
+      // placeholder; typed matching HELD for XU-D5.
+      return "ghc-internal:GHC.Internal.IO.Exception.CompactionFailed:\n\n"
+          + "compaction failed: cannot compact functions";
+    }
     if (payload instanceof Con con) {
       return con.info.name;
     }

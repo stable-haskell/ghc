@@ -215,4 +215,42 @@ public final class RtsExceptions {
   public static Con allocationLimitExceeded() {
     return ALLOCATION_LIMIT_EXCEEDED;
   }
+
+  private static final Info NESTED_ATOMICALLY_INFO =
+      Info.constructor("rts-placeholder:nestedAtomically", 1, new byte[0]);
+
+  private static final Con NESTED_ATOMICALLY = new Con.C0(NESTED_ATOMICALLY_INFO);
+
+  /**
+   * Placeholder at WHNF for a nested {@code atomically#} (pinned
+   * {@code rts/PrimOps.cmm} {@code stg_atomicallyzh} raises
+   * {@code HsIface_nestedAtomically} when a transaction is already live).
+   * Interim CP-2 placeholder like its siblings: only the top-handler
+   * rendering carries the exact native text
+   * ({@code Control.Concurrent.STM.atomically was nested}); a typed
+   * {@code NestedAtomically} match faults until the exception-roots slice
+   * retires the placeholders (XU-D5). No typed catchability claimed.
+   */
+  public static Con nestedAtomically() {
+    return NESTED_ATOMICALLY;
+  }
+
+  private static final Info CANNOT_COMPACT_FUNCTION_INFO =
+      Info.constructor("rts-placeholder:cannotCompactFunction", 1, new byte[0]);
+
+  private static final Con CANNOT_COMPACT_FUNCTION =
+      new Con.C0(CANNOT_COMPACT_FUNCTION_INFO);
+
+  /**
+   * Placeholder at WHNF for a function closure met by the compact copy
+   * (pinned {@code rts/Compact.cmm} raises {@code HsIface_cannotCompactFunction}
+   * for FUN/PAP/BCO shapes). Interim CP-2 placeholder like its siblings:
+   * only the top-handler rendering carries the exact native text
+   * ({@code compaction failed: cannot compact functions}); a typed
+   * {@code CompactionFailed} match faults until the exception-roots slice
+   * retires the placeholders (XU-D5). No typed catchability claimed.
+   */
+  public static Con cannotCompactFunction() {
+    return CANNOT_COMPACT_FUNCTION;
+  }
 }
