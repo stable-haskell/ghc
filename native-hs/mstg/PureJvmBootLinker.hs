@@ -36,6 +36,7 @@ module PureJvmBootLinker
   , defaultLinkSpec
   , LinkStats (..)
   , linkModulesJar
+  , unsupportedPrimopReason
   , resolveBootEntry
   , compileLinkJar
   , nonClosedReason
@@ -55,9 +56,13 @@ import InTreeMstgPipeline
   , linkCompiledJarStrict
   )
 import MstgAst
-  ( MstgBind (..)
+  ( MstgAlt (..)
+  , MstgBind (..)
+  , MstgExpr (..)
   , MstgItem (..)
   , MstgModule (..)
+  , MstgOp (..)
+  , MstgRhs (..)
   , binderIdent
   , miName
   )
@@ -113,13 +118,81 @@ nonClosedReason mods
 linkModulesJar :: LinkSpec -> [CompiledModule] -> Either String (BS.ByteString, LinkStats)
 linkModulesJar spec mods = case nonClosedReason mods of
   Just why -> Left why
-  Nothing -> do
-    -- Canonical module order first ('INV-TEST-004'): merge order, and
-    -- therefore class content order, must not follow caller file order.
-    let ordered = sortBy (comparing cmName) mods
-    jar0 <- linkCompiledJarStrict (lsLint spec) (lsEntry spec) ordered
-    jar <- canonicaliseJarBytes jar0
-    Right (jar, LinkStats (length mods) (sort (map cmName mods)) (lsEntry spec))
+  Nothing -> case unsupportedPrimopReason mods of
+    Just why -> Left why
+    Nothing -> do
+      -- Canonical module order first ('INV-TEST-004'): merge order, and
+      -- therefore class content order, must not follow caller file order.
+      let ordered = sortBy (comparing cmName) mods
+      jar0 <- linkCompiledJarStrict (lsLint spec) (lsEntry spec) ordered
+      jar <- canonicaliseJarBytes jar0
+      Right (jar, LinkStats (length mods) (sort (map cmName mods)) (lsEntry spec))
+
+-- | Primops whose JVM lowering is a stub, a silent default, or a
+-- non-terminating retry loop (see Note [W274 Unsupported Concurrency
+-- Primops]): '@forkIO@' children never run (@fork#@ discards its
+-- action), '@atomicModifyIORef''@ spins forever (the CAS lowering
+-- compares the current payload against the /new/ boxed value by
+-- identity, so it can never succeed), '@casMutVar#'@ always reports
+-- failure, and '@tryPutMVar#'@\/'@isEmptyMVar#'@ mis-lower their flag
+-- lane (@HsMVar@ cast to @Integer@ at run time). Emitting a jar for
+-- these programs would hang or crash instead of failing, so the
+-- linker refuses them deterministically with no jar bytes.
+unsupportedPrimops :: [String]
+unsupportedPrimops =
+  [ "atomicModifyMutVar2#", "atomicModifyMutVar_#", "atomicSwapMutVar#"
+  , "casMutVar#", "fork#", "forkOn#", "isEmptyMVar#", "tryPutMVar#"
+  ]
+
+-- | Refuse a module set using an unsupported primop (see
+-- 'unsupportedPrimops'), naming every offending primop sorted.
+unsupportedPrimopReason :: [CompiledModule] -> Maybe String
+unsupportedPrimopReason mods = case hits of
+    [] -> Nothing
+    _ -> Just ("pure-link: unsupported primop(s) on JVM lane: "
+          ++ intercalate ", " hits
+          ++ " (forkIO/atomicModify/cas/tryPut/isEmptyMVar lower to stubs or hangs; rewrite without them)")
+  where
+    hits = nub (sort [n | m <- mods, n <- modulePrimops (cmOptimized m), n `elem` unsupportedPrimops])
+
+-- | Every primop name occurring in one module's items.
+modulePrimops :: MstgModule -> [String]
+modulePrimops mm = concatMap itemPrimops (mstgItems mm)
+  where
+    itemPrimops (MBindGroup _ binds) = concatMap bindPrimops binds
+    itemPrimops (MStringItem _ _) = []
+    bindPrimops (MstgBind _ rhs) = rhsPrimops rhs
+    rhsPrimops (MClosure _ _ _ _ body _ _) = exprPrimops body
+    rhsPrimops (MConRhs _ _ _ _) = []
+    rhsPrimops (MThunk e) = exprPrimops e
+    rhsPrimops (MSingleEntry e) = exprPrimops e
+    rhsPrimops (MSelector _ _ _) = []
+    altPrimops (MstgAlt _ _ e) = exprPrimops e
+    exprPrimops (MOp op _ _ _) = [opName op]
+    exprPrimops (MCase e _ _ alts) = exprPrimops e ++ concatMap altPrimops alts
+    exprPrimops (MLet _ binds e) = concatMap bindPrimops binds ++ exprPrimops e
+    exprPrimops (MLetNoEscape _ binds e) = concatMap bindPrimops binds ++ exprPrimops e
+    exprPrimops (MTick _ e) = exprPrimops e
+    exprPrimops (MSpeculativeEval _ e1 e2) = exprPrimops e1 ++ exprPrimops e2
+    exprPrimops (MTmcLoop _ _ e _ _ _) = exprPrimops e
+    exprPrimops (MSimdCountedLoop _ _ _ e) = exprPrimops e
+    exprPrimops (MChargeBytes _ e) = exprPrimops e
+    exprPrimops (MApp _ _) = []
+    exprPrimops (MVar _) = []
+    exprPrimops (MLit _) = []
+    exprPrimops (MCon _ _) = []
+    exprPrimops (MDirectCall _ _ _) = []
+    exprPrimops (MPureRecCall _ _ _ _) = []
+    exprPrimops (MUnboxedReturn _ _) = []
+    exprPrimops (MAllocCon _ _ _) = []
+    exprPrimops (MAllocSelector _ _ _) = []
+    exprPrimops (MManagedSlice _ _ _) = []
+    exprPrimops (MRegionVirtualCon _ _) = []
+    exprPrimops (MMakeHaskellWeak _ _ _) = []
+    opName (MPrimOp n) = n
+    opName (MPrimCall n _) = n
+    opName (MForeignDynamic n _) = n
+    opName (MForeignStatic n _ _ _) = n
 
 -- | Fixed ZIP stamp of every canonical jar: DOS date @1980-01-01@,
 -- time @00:00:00@ (word pair @0x0021@\/@0x0000@, as 'JarWriter' stamps).
@@ -206,3 +279,33 @@ compileLinkJar :: InTreeConfig -> [FilePath] -> LinkSpec
 compileLinkJar cfg files spec = do
   compiled <- compileHsToMstg cfg files
   pure (compiled >>= linkModulesJar spec)
+
+{-
+Note [W274 Unsupported Concurrency Primops]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The JVM lane lowers the cell primops used by sequential
+@IORef@\/@MVar@ programs (@newMutVar#@, @readMutVar#@,
+@writeMutVar#@, @newMVar#@, @putMVar#@, @takeMVar#@,
+@tryTakeMVar#@) over real volatile carriers, and those programs
+link and run (w274-s9b triad: 127, matching native GHC). Four
+concurrency primop families have no honest lowering yet:
+
+* @fork#@\/@forkOn#@ (@forkIO@) lower to the verified zero stub:
+  the child action is evaluated and discarded, so a handshake
+  through an empty 'MVar' observes a null payload.
+* @atomicModifyMutVar2#@\/@atomicModifyMutVar_#@
+  (@atomicModifyIORef'@) retry on @casMutVar#@, whose lowering
+  identity-compares the current payload with the /new/ boxed
+  value; boxed payloads never match, so the loop never ends.
+  @atomicSwapMutVar#@ falls through to the type-default stub.
+* @tryPutMVar#'s flag lane and @isEmptyMVar#@ (through the base
+  wrappers) cast the @HsMVar@ carrier itself to @Integer@.
+
+'unsupportedPrimopReason' refuses these eight primops at link
+time with no jar bytes, deterministically, instead of emitting
+a jar that hangs ('atomicModifyIORef''), crashes with a null
+payload (@forkIO@ handshake), or crashes with a carrier cast
+(@tryPutMVar@\/@isEmptyMVar@). The check is a total scan of
+the optimized modules' 'MOp' nodes, so it fires identically
+for fresh @.hs@ compiles and resumed @.bmstg@ units.
+-}

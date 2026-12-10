@@ -49,7 +49,7 @@ import InTreeMstgPipeline
   , targetProfileOf
   , writeMstgOutputs
   )
-import PureJvmBootLinker (LinkSpec (..), linkModulesJar, nonClosedReason, resolveBootEntry)
+import PureJvmBootLinker (LinkSpec (..), linkModulesJar, nonClosedReason, resolveBootEntry, unsupportedPrimopReason)
 
 -- | Parsed driver flags.
 data DriverOpts = DriverOpts
@@ -304,7 +304,9 @@ main = do
   case (doTarget opts, doOutput opts) of
     (TargetJvm25, Just _) -> case nonClosedReason mods of
       Just why -> failWith why
-      Nothing -> pure ()
+      Nothing -> case unsupportedPrimopReason mods of
+        Just why -> failWith why
+        Nothing -> pure ()
     _ -> pure ()
   merged <- either failWith pure (mergeForLink (doLint opts) entry (map cmOptimized mods))
   case doOutput opts of
