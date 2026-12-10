@@ -4224,6 +4224,20 @@ localRef key = do
       Just (idx, ty) -> Right ((Just (ty, [ILdLoc idx])), st)
       Nothing -> Right (Nothing, st))
 
+-- | GHC-generated tycon\/kind-rep metadata globals (@$tc*@" for
+-- 'GHC.Internal.Types.TyCon' dictionaries, @$krep*@ for 'KindRep'
+-- field descriptions). STG emits these for every user ADT (e.g.
+-- @$krep_rEJ@ referencing @$tcInt@ for an @Int@ field), but the
+-- CLR runtime has no Typeable\/reflection surface that could
+-- observe them, so an external metadata global with no local Pap
+-- materializes as an inert null rather than refusing the whole
+-- module. Locally defined metadata keeps its real wrapper call.
+isMetaGlobal :: Ast.AstIdent -> Bool
+isMetaGlobal ident =
+  let nm = Ast.identName ident
+   in "$tc" `isPrefixOf` nm || "$krep" `isPrefixOf` nm
+        || "krep" `isPrefixOf` nm
+
 -- | Resolve a variable: parameters (argument slots) first, then
 -- let-bound locals, then lambda-lifted locals (an inline 'Pap'
 -- capturing the lifted free variables), then value-position globals
@@ -4290,6 +4304,7 @@ varRef ident = do
                     | leLenient env -> case Map.lookup key (leExtVals env) of
                         Just tgt -> emitPap tgt []
                         Nothing -> throwL ("unknown Pap target: " ++ key)
+                    | isMetaGlobal ident -> return (TObject, [ILdNull])
                     | otherwise ->
                         throwL ("unsupported higher-order global: " ++ key)
             -- See Note [List ADT Value Constructors]: a declared
@@ -4306,6 +4321,7 @@ varRef ident = do
               Nothing -> case Map.lookup key (leExtVals env) of
                 Just tgt
                   | leLenient env -> emitPap tgt []
+                  | isMetaGlobal ident -> return (TObject, [ILdNull])
                   | otherwise -> throwL ("unsupported higher-order global: " ++ key)
                 -- See Note [List ADT Value Constructors]: a nullary
                 -- constructor reference (e.g. @[]@ passed as a value)
@@ -12218,6 +12234,7 @@ lowerPrimCase scrut binder alts = do
       litArms <- mapM (litArm sty) litAlts
       endL <- freshLabel "case$end"
       defL <- freshLabel "case$default"
+      defPopL <- freshLabel "case$defpop"
       (defTy0, defCode0) <- case defAlts of
         (d : _) -> lowerAltBody d
         [] -> return (TVoid, [])
@@ -12228,19 +12245,41 @@ lowerPrimCase scrut binder alts = do
       defCode <- case coerceTo caseTy (defTy0, defCode0) of
         Left _ -> throwL ("case arm type mismatch: have " ++ show defTy0 ++ ", want " ++ show caseTy)
         Right c -> return c
+      -- See Note [ADT Switch Dispatch]: dense literal tags
+      -- @[0..n-1]@ in arm order ride one @ISwitch@ (which pops the
+      -- scrutinee, so arms/default drop their @IPop@); an 'TInt64'
+      -- scrutinee first range-guards @[0,n)@ so a wrapping 'conv'
+      -- can never alias a large tag onto a dense arm.
+      let armTags = map (\(_, cmp, _, _) -> cmpTag cmp) loweredArms
+          usePrimSwitch = not objBind && not (null loweredArms)
+            && armTags == [Just (toInteger i) | i <- [0 .. length loweredArms - 1]]
+          -- Guard branches land on 'defPopL' (which pops the still
+          -- stacked scrutinee) so every edge into 'defL' merges at
+          -- depth 0, exactly as the switch fallthrough arrives.
+          primGuard
+            | sty == TInt64 =
+                [ IDup, ILdcI8 0, IBlt defPopL
+                , IDup, ILdcI8 (fromIntegral (length loweredArms)), IBge defPopL ]
+            | otherwise = []
       armCodes <- mapM (\(lbl, _cmp, ty, code) ->
         case coerceTo caseTy (ty, code) of
           Left _ -> throwL ("case arm type mismatch: have " ++ show ty ++ ", want " ++ show caseTy)
-          Right c -> return ([ILabel lbl, IPop] ++ endArm endL c)) loweredArms
+          Right c -> return (([ILabel lbl] ++ [IPop | not usePrimSwitch])
+            ++ endArm endL c)) loweredArms
       let dispatch
             | objBind = []
+            | usePrimSwitch = bound ++ primGuard
+                ++ [ISwitch [lbl | (lbl, _, _, _) <- loweredArms], IBr defL]
             | otherwise = bound
                 ++ concatMap (\(lbl, cmp, _, _) -> [IDup] ++ cmp ++ [IBeq lbl]) loweredArms
                 ++ [IBr defL]
           suffix
             | objBind = defCode
             | otherwise = dispatch ++ concat armCodes
-                ++ [ILabel defL, IPop] ++ endArm endL defCode
+                ++ [ILabel defPopL | usePrimSwitch && sty == TInt64]
+                ++ [IPop | usePrimSwitch && sty == TInt64]
+                ++ ([ILabel defL] ++ [IPop | not usePrimSwitch])
+                ++ endArm endL defCode
                 ++ [ILabel endL, INop]
       if objBind
         then return (caseTy, storePrefix ++ suffix)
@@ -12333,6 +12372,7 @@ lowerDataCase scrut binder _tycon alts = do
       mapM_ (checkIntArm intScrut) tagArms
       endL <- freshLabel "data$end"
       defL <- freshLabel "data$default"
+      defPopL <- freshLabel "data$defpop"
       (defTy0, defCode0) <- case defAlts of
         (d : _) -> lowerAltBody d
         [] -> return (TVoid, [])
@@ -12358,16 +12398,26 @@ lowerDataCase scrut binder _tycon alts = do
             -- Dispatch]): tags exactly @[0..n-1]@ in arm order ride
             -- one @switch@ instead of a @beq@ chain; sparse or
             -- reordered tags keep the per-tag compare chain.
-            | useSwitch = objCode ++ [IStLoc slot] ++ tagOf
+            | useSwitch = objCode ++ [IStLoc slot] ++ tagOf ++ intGuard
                 ++ [ISwitch [lbl | (lbl, _, _, _) <- dataArms], IBr defL]
             | otherwise = objCode ++ [IStLoc slot]
                 ++ concatMap (\(lbl, tag, _, _) ->
                     tagOf ++ [ILdcI4 (fromInteger tag), IBeq lbl]) dataArms
                 ++ [IBr defL]
-          useSwitch = not intScrut && not (null dataArms)
+          useSwitch = not (null dataArms)
             && map (\(_, tag, _, _) -> tag) dataArms
               == [0 .. toInteger (length dataArms) - 1]
+          -- An 'TInt64' integer scrutinee range-guards @[0,n)@ before
+          -- the switch (see 'lowerPrimCase'); object tags are 'TInt32'
+          -- fields and need no guard.
+          intGuard
+            | intScrut && slotTy == TInt64 =
+                [ IDup, ILdcI8 0, IBlt defPopL
+                , IDup, ILdcI8 (fromIntegral (length dataArms)), IBge defPopL ]
+            | otherwise = []
       return (caseTy, dispatch ++ concat armCodes
+        ++ [ILabel defPopL | useSwitch && intScrut && slotTy == TInt64]
+        ++ [IPop | useSwitch && intScrut && slotTy == TInt64]
         ++ [ILabel defL] ++ endArm endL defCode
         ++ [ILabel endL, INop])
       where
@@ -12610,6 +12660,12 @@ litArm sty alt@(Ast.AstAlt con _ _) = case con of
         [(v, "")] | v >= 0 && v < 2 ^ (64 :: Int) ->
           Just (if v > toInteger (maxBound :: Int64) then v - 2 ^ (64 :: Int) else v)
         _ -> Nothing
+
+-- | Integer value of a literal-arm compare constant, if any.
+cmpTag :: [CilInstr] -> Maybe Integer
+cmpTag [ILdcI4 n] = Just (toInteger n)
+cmpTag [ILdcI8 n] = Just (toInteger n)
+cmpTag _ = Nothing
 
 -- | Lower one arm body.
 lowerAltBody :: Ast.AstAlt -> Lower (CilType, [CilInstr])
@@ -14751,7 +14807,10 @@ ilEffect instr = case instr of
 -- for out-of-range tags, so the merge discipline is unchanged. Sparse
 -- or reordered tags (hand-built JSTG, @dataToTag#@ scrutinees) keep
 -- the per-tag compare chain, which tolerates gaps the dense switch
--- cannot name.
+-- cannot name. Dense primitive literal cases ('lowerPrimCase') and
+-- integer-tagged algebraic cases ride the same one-@switch@
+-- dispatch; a 64-bit scrutinee first range-guards @[0,n)@ to the
+-- default so no wrapping conversion can alias a large tag.
 --
 -- Note [Tail Call Parity]
 -- ~~~~~~~~~~~~~~~~~~~~~~~

@@ -979,8 +979,9 @@ ghcByteArrayDef = mkClass "GhcByteArray" True False
   -- | Bulk copy: when @(srcOff, dstOff, n)@ are all word-aligned
   -- the words move through 'GetWord'\/'SetWord' (one iteration per
   -- 8 bytes, no masking); any low 3 bits set anywhere take the exact
-  -- byte loop instead. Both directions run low-to-high, so overlap
-  -- resolves identically on either path (only bytes move here;
+  -- byte loop instead. Same-array overlap with @dstOff > srcOff@
+  -- takes the backward byte loop above (memmove semantics);
+  -- every other shape runs low-to-high (only bytes move here;
   -- the object lane copies separately in 'Freeze').
   -- See Note [Lazy object lane].
   , mkStaticLocals "Copy" TVoid
@@ -989,7 +990,25 @@ ghcByteArrayDef = mkClass "GhcByteArray" True False
       , ("n", TInt64)
       ] [CilLocal TInt64 False, CilLocal TInt64 False
         , CilLocal TInt64 False, CilLocal TInt64 False]
-      [ ILdArg 1, ILdArg 3, IOr, ILdArg 4, IOr, ILdcI8 7, IAnd
+      -- Overlap (memmove) guard: same array, @dstOff > srcOff@ and
+      -- @dstOff - srcOff < n@ copy backwards, else the forward
+      -- word\/byte loops below would overwrite unread source bytes.
+      [ ILdArg 0, ILdArg 2, ICeq, IBrFalse (Label "copy$fwd")
+      , ILdArg 3, ILdArg 1, ICgt, IBrFalse (Label "copy$fwd")
+      , ILdArg 3, ILdArg 1, ISub, ILdArg 4, IBge (Label "copy$fwd")
+      , ILdArg 4, IStLoc 0
+      , ILabel (Label "copy$backLoop")
+      , ILdLoc 0, ILdcI8 0, ICeq, IBrTrue (Label "copy$done")
+      , ILdLoc 0, ILdcI8 1, ISub, IStLoc 0
+      , ILdArg 2, ILdArg 3, ILdLoc 0, IAdd
+      , ILdArg 0, ILdArg 1, ILdLoc 0, IAdd
+      , ICall (CallSite byteArrayRef "GetByte" False []
+          TInt64 [TClass byteArrayRef, TInt64])
+      , ICall (CallSite byteArrayRef "SetByte" False []
+          TVoid [TClass byteArrayRef, TInt64, TInt64])
+      , IBr (Label "copy$backLoop")
+      , ILabel (Label "copy$fwd")
+      , ILdArg 1, ILdArg 3, IOr, ILdArg 4, IOr, ILdcI8 7, IAnd
       , IBrTrue (Label "copy$loop")
       , ILdArg 1, ILdcI8 3, IShrUn, IStLoc 1
       , ILdArg 3, ILdcI8 3, IShrUn, IStLoc 2
