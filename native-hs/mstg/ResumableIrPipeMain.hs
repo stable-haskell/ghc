@@ -322,7 +322,12 @@ emitTargetBytes :: Cfg -> MstgModule -> Either String BS.ByteString
 emitTargetBytes cfg mm = case cfgTarget cfg of
   "jvm" -> mstgToJvmProgram mm (cfgEntry cfg) [] >>= jvmAssembleJar
   "llvm" -> do
-    doc <- toJstgDoc mm
+    doc0 <- toJstgDoc mm
+    -- Mirror the multi-module leg: bridge docs omit thunk result
+    -- reps and carry dead metadata binds the lowering refuses.
+    doc <- case stripDeadMetadataBinds [annotateThunkReps doc0] of
+      [d] -> Right d
+      _ -> Left "llvm: document vanished in metadata strip"
     lmod <- lowerDocWith (Just (cfgEntry cfg)) doc
     let img = encodeModule lmod
     if BS.unpack (BS.take 4 img) == [0x42, 0x43, 0xC0, 0xDE]

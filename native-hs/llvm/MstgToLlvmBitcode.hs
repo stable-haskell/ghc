@@ -111,7 +111,12 @@
 -- 'FFGeneric' layout; 'reverse1' reverses spine-strictly;
 -- 'unpackCString#'/'unpackCStringUtf8#' and their appending counterparts
 -- unpack NUL-terminated C strings into genuine @C#@-boxed @[Char]@
--- spines (Latin-1 and validated UTF-8 respectively); 'eqString'
+-- spines (Latin-1 and validated UTF-8 respectively);
+-- 'getForeignEncoding' materializes the synthetic foreign
+-- 'TextEncoding' and '$wwithCString'/'withCString' bracket a
+-- UTF-8-packed 'CString' around a known action (the
+-- 'puts'/'write' foreign-IO shape, See Note [Foreign Text
+-- Encoding]); 'eqString'
 -- compares @[Char]@ spines exactly; 'zip' pairs two lifted spines;
 -- 'lookup' searches an assoc list with structural key equality (See Note [Structural Assoc Lookup]);
 -- 'map' applies a lifted-to-lifted function over a lifted spine
@@ -933,6 +938,7 @@ rtsInterface = Map.fromList
   , entry "mstg.fst" TyPtr [TyPtr] CCFast
   , entry "mstg.getArgs" TyPtr [] CCFast
   , entry "mstg.packCString" TyPtr [TyPtr] CCFast
+  , entry "mstg.packCStringUtf8" TyPtr [TyPtr] CCFast
   , entry "mstg.putFile" (TyStruct False [TyPtr]) [TyPtr, TyPtr, i1] CCFast
   , entry "fopen" TyPtr [TyPtr, TyPtr] CCC
   , entry "fclose" i32 [TyPtr] CCC
@@ -1658,33 +1664,43 @@ unTupleTy t = [t]
 -- like lowering does; anything else refuses loudly.
 appInferredType :: Ctx -> AstIdent -> AstIdent -> [AstArg] -> M [LlvmType]
 appInferredType ctx binder callee args =
-  case Map.lookup (mangleTop callee) (ctxSigMap ctx) of
-    Just sig -> pure (unTupleTy (sigRet sig))
-    Nothing -> case Map.lookup (mangleTop callee) (ctxExternal ctx) of
-      Just proto -> pure (unTupleTy (cfpRet proto))
-      Nothing -> case builtinInferredType callee of
-        Just tys -> pure tys
-        Nothing
-          | isBaseFn callee "GHC.Internal.IO.Handle.FD" "withFile1"
-          , [_, _, AstVar f, _] <- args -> do
-              -- The action must be a known function, checked the
-              -- same way 'withFile1Builtin' checks it.
-              found <- lookupEnv f
-              mine <- case found of
-                Just (EVFun _ sig _) -> pure (Just sig)
-                _ -> case lookup f (ctxTops ctx) of
-                  Just (EVFun _ sig _) -> pure (Just sig)
-                  _ -> pure Nothing
-              case mine of
-                Just sig -> pure (unTupleTy (sigRet sig))
-                Nothing -> refuse
-          | otherwise -> refuse
+  case actArgOf callee args of
+    -- Action-carrying builtins ('withFile1', '@$wwithCString@',
+    -- 'withCString') take their result lanes from the known action
+    -- signature, ahead of the external prototype (whose lifted
+    -- result would lose the action's value lanes).
+    Just f -> do
+      found <- lookupEnv f
+      mine <- case found of
+        Just (EVFun _ sig _) -> pure (Just sig)
+        _ -> case lookup f (ctxTops ctx) of
+          Just (EVFun _ sig _) -> pure (Just sig)
+          _ -> pure Nothing
+      case mine of
+        Just sig -> pure (unTupleTy (sigRet sig))
+        Nothing -> refuse
+    Nothing -> case Map.lookup (mangleTop callee) (ctxSigMap ctx) of
+      Just sig -> pure (unTupleTy (sigRet sig))
+      Nothing -> case Map.lookup (mangleTop callee) (ctxExternal ctx) of
+        Just proto -> pure (unTupleTy (cfpRet proto))
+        Nothing -> case builtinInferredType callee of
+          Just tys -> pure tys
+          Nothing -> refuse
   where
     refuse =
       lowerFail
         ("MstgToLlvmBitcode: cannot infer result type (type_reps missing) for: "
            ++ show binder ++ " callee: " ++ show callee
         )
+    actArgOf c as
+      | isBaseFn c "GHC.Internal.IO.Handle.FD" "withFile1"
+      , [_, _, AstVar f, _] <- as = Just f
+      | isBaseFn c "GHC.Internal.Foreign.C.String.Encoding"
+          "$wwithCString"
+      , [_, _, AstVar f, _] <- as = Just f
+      | isBaseFn c "GHC.Internal.Foreign.C.String.Encoding" "withCString"
+      , [_, AstVar f, _] <- as = Just f
+      | otherwise = Nothing
 
 -- | Result lanes of the fixed-shape base-library builtins (mirrors
 -- 'lowerBuiltinApp', which produces these exact types; error-like
@@ -1740,6 +1756,10 @@ builtinInferredType callee
   | isBaseFn callee "GHC.Internal.IO.Handle" "hSetBuffering1" =
       Just [TyStruct False [TyPtr]]
   | isBaseFn callee "GHC.Internal.CString" "unpackCString#" = Just [TyPtr]
+  -- 'getForeignEncoding' returns the boxed 'MkSolo#' of the synthetic
+  -- foreign 'TextEncoding' (See Note [Foreign Text Encoding]).
+  | isBaseFn callee "GHC.Internal.IO.Encoding" "getForeignEncoding" =
+      Just [TyStruct False [TyPtr]]
   | isBaseFn callee "GHC.Internal.CString" "unpackCStringUtf8#" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.CString" "unpackAppendCString#" =
       Just [TyPtr]
@@ -9323,9 +9343,68 @@ emitTupleGoHelp tags = do
   checkBlocks blocks
   addFunc (mkFunc name LInternal CCFast TyPtr [(TyPtr, []), (TyPtr, [])] [] [] blocks)
 
+-- | Emit the UTF-8 encoding of one codepoint (an @i64@ word) through
+-- a byte sink: 1--4 bytes by range, codepoints past @0x10FFFF@
+-- trapping loudly. Shared by the three spine sinks below so packed
+-- UTF-8 literals round-trip byte-identically (See Note [Foreign
+-- Text Encoding]).
+utf8Bytes :: LlvmValue -> (LlvmValue -> M ()) -> M ()
+utf8Bytes w emitByte = do
+  tooBig <- emitV (ICmp ICmpUgt i64 w (intConst i64 0x10FFFF))
+  tBad <- fresh "utf8.bigbad"
+  tOk <- fresh "utf8.bigok"
+  _ <- emit (ICondBr tooBig tBad tOk)
+  beginBlock tBad
+  trapHere
+  beginBlock tOk
+  let shlLike k = emitV (IBinop BLShr [] i64 w (intConst i64 k))
+      contByte = do
+        v <- emitV (IBinop BAnd [] i64 w (intConst i64 0x3F))
+        emitV (IBinop BOr [] i64 v (intConst i64 0x80))
+      midByte k = do
+        v <- shlLike k
+        m <- emitV (IBinop BAnd [] i64 v (intConst i64 0x3F))
+        emitV (IBinop BOr [] i64 m (intConst i64 0x80))
+      leadByte k bits = do
+        v <- shlLike k
+        emitV (IBinop BOr [] i64 v (intConst i64 bits))
+  c1 <- emitV (ICmp ICmpUlt i64 w (intConst i64 0x80))
+  c2 <- emitV (ICmp ICmpUlt i64 w (intConst i64 0x800))
+  c3 <- emitV (ICmp ICmpUlt i64 w (intConst i64 0x10000))
+  _ <- branchVal i32 c1
+    (do emitByte w
+        pure (intConst i32 0, i32))
+    (do x2 <- branchVal i32 c2
+          (do b1 <- leadByte 6 0xC0
+              emitByte b1
+              b2 <- contByte
+              emitByte b2
+              pure (intConst i32 0, i32))
+          (do x3 <- branchVal i32 c3
+                (do b1 <- leadByte 12 0xE0
+                    emitByte b1
+                    b2 <- midByte 6
+                    emitByte b2
+                    b3 <- contByte
+                    emitByte b3
+                    pure (intConst i32 0, i32))
+                (do b1 <- leadByte 18 0xF0
+                    emitByte b1
+                    b2 <- midByte 12
+                    emitByte b2
+                    b3 <- midByte 6
+                    emitByte b3
+                    b4 <- contByte
+                    emitByte b4
+                    pure (intConst i32 0, i32))
+              pure (x3, i32))
+        pure (x2, i32))
+  pure ()
+
 -- | @mstg.putStr(s, nl)@: write a @[Char]@ spine to file descriptor 1
--- byte by byte, appending @\'\\n\'@ when @nl@ is set. Returns the
--- state as a one-field struct for the awaiting 'Solo#' case.
+-- byte by byte (UTF-8 via 'utf8Bytes'), appending @\'\\n\'@ when
+-- @nl@ is set. Returns the state as a one-field struct for the
+-- awaiting 'Solo#' case.
 emitPutStrHelp :: RtTags -> M ()
 emitPutStrHelp tags = do
   let name = "mstg.putStr"
@@ -9363,10 +9442,12 @@ emitPutStrHelp tags = do
           trapHere
           beginBlock tCharOk
           headW <- loadWord headForced 0
-          ch <- emitV (ICast CTrunc headW i32)
-          _ <- emit
-            (ICall TailNone CCC (TyFun i32 [i32] False)
-              (ValGlobal "putchar") [ch] [])
+          _ <- utf8Bytes headW $ \b -> do
+            ch <- emitV (ICast CTrunc b i32)
+            _ <- emit
+              (ICall TailNone CCC (TyFun i32 [i32] False)
+                (ValGlobal "putchar") [ch] [])
+            pure ()
           tailObj <- loadPtr obj 1
           nextTail <- forceObj tailObj
           r <- emitV
@@ -9381,8 +9462,9 @@ emitPutStrHelp tags = do
       [(TyPtr, []), (TyInt 1, [])] [] [] blocks)
 
 -- | @mstg.putErr(s, nl)@: like 'mstg.putStr' but to file descriptor 2
--- via POSIX 'write' (See Note [Standard Handles]). The byte goes
--- through a one-byte caller-owned stack slot; a short write traps.
+-- via POSIX 'write' (See Note [Standard Handles]). Each UTF-8 byte
+-- goes through a one-byte caller-owned stack slot; a short write
+-- traps.
 emitPutErrHelp :: RtTags -> M ()
 emitPutErrHelp tags = do
   let name = "mstg.putErr"
@@ -9418,8 +9500,7 @@ emitPutErrHelp tags = do
           trapHere
           beginBlock tCharOk
           headW <- loadWord headForced 0
-          ch <- emitV (ICast CTrunc headW i32)
-          _ <- putByte ch
+          _ <- utf8Bytes headW putByte
           tailObj <- loadPtr obj 1
           nextTail <- forceObj tailObj
           r <- emitV
@@ -9714,6 +9795,185 @@ emitPackCStringHelp tags = do
   addFunc
     (mkFunc name LInternal CCFast TyPtr [(TyPtr, [])] [] [] blocks)
 
+-- | @mstg.packCStringUtf8(spine) -> ptr@: pack a @[Char]@ spine
+-- into a NUL-terminated @malloc@'d buffer (See Note [Foreign Text
+-- Encoding]): standard UTF-8 encoding of each codepoint, matching
+-- the foreign encoding on the pinned darwin profile. Codepoints
+-- past @0x10FFFF@ trap loudly in the fill helper.
+emitPackCStringUtf8Help :: RtTags -> M ()
+emitPackCStringUtf8Help tags = do
+  ensureHelper "mstg.packUtf8Len" (emitPackUtf8LenHelp tags)
+  ensureHelper "mstg.packUtf8Fill" (emitPackUtf8FillHelp tags)
+  let name = "mstg.packCStringUtf8"
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let s = ValArg 0
+    n <- emitV
+      (ICall TailNone CCFast (TyFun i64 [TyPtr] False)
+        (ValGlobal "mstg.packUtf8Len") [s] [])
+    size <- emitV (IBinop BAdd [] i64 n (intConst i64 1))
+    buf <- emitV
+      (ICall TailNone CCC (TyFun TyPtr [i64] False)
+        (ValGlobal "malloc") [size] [])
+    out <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr, TyPtr, i64] False)
+        (ValGlobal "mstg.packUtf8Fill") [s, buf, intConst i64 0] [])
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast TyPtr [(TyPtr, [])] [] [] blocks)
+
+-- | @mstg.packUtf8Len(spine) -> i64@: UTF-8 byte count.
+emitPackUtf8LenHelp :: RtTags -> M ()
+emitPackUtf8LenHelp tags = do
+  let name = "mstg.packUtf8Len"
+      sig = TyFun i64 [TyPtr] False
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let s = ValArg 0
+    obj <- forceObj s
+    tag <- loadTag obj
+    isNil <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtNil tags)))
+    out <- branchVal i64 isNil
+      (pure (intConst i64 0, i64))
+      (do
+        isCons <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtCons tags)))
+        tBad <- fresh "packulen.bad"
+        tCons <- fresh "packulen.cons"
+        _ <- emit (ICondBr isCons tCons tBad)
+        beginBlock tBad
+        trapHere
+        beginBlock tCons
+        headBox <- forceObj =<< loadPtr obj 0
+        w <- loadWord headBox 0
+        c1 <- emitV (ICmp ICmpUlt i64 w (intConst i64 0x80))
+        c2 <- emitV (ICmp ICmpUlt i64 w (intConst i64 0x800))
+        c3 <- emitV (ICmp ICmpUlt i64 w (intConst i64 0x10000))
+        blen <- branchVal i64 c1
+          (pure (intConst i64 1, i64))
+          (do x2 <- branchVal i64 c2
+                (pure (intConst i64 2, i64))
+                (do x3 <- branchVal i64 c3
+                      (pure (intConst i64 3, i64))
+                      (pure (intConst i64 4, i64))
+                    pure (x3, i64))
+              pure (x2, i64))
+        tailObj <- forceObj =<< loadPtr obj 1
+        n <- emitV (ICall TailNone CCFast sig (ValGlobal name) [tailObj] [])
+        v <- emitV (IBinop BAdd [] i64 blen n)
+        pure (v, i64))
+    _ <- emit (IRet (Just (i64, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc (mkFunc name LInternal CCFast i64 [(TyPtr, [])] [] [] blocks)
+
+-- | @mstg.packUtf8Fill(spine, buf, idx) -> ptr@: store the UTF-8
+-- encoding of each codepoint at successive bytes from @idx@, then
+-- the NUL terminator; return @buf@.
+emitPackUtf8FillHelp :: RtTags -> M ()
+emitPackUtf8FillHelp tags = do
+  let name = "mstg.packUtf8Fill"
+      sig = TyFun TyPtr [TyPtr, TyPtr, i64] False
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let s = ValArg 0
+        buf = ValArg 1
+        idx = ValArg 2
+        storeAt off byteVal = do
+          dst <- emitV (IGetElementPtr True (TyInt 8) buf [off])
+          b0 <- emitV (ICast CTrunc byteVal (TyInt 8))
+          _ <- emit (IStore b0 dst Nothing False)
+          pure ()
+    obj <- forceObj s
+    tag <- loadTag obj
+    isNil <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtNil tags)))
+    out <- branchVal TyPtr isNil
+      (do
+        z <- emitV (IGetElementPtr True (TyInt 8) buf [idx])
+        _ <- emit (IStore (ValConst (ConstInt (TyInt 8) 0)) z Nothing False)
+        pure (buf, TyPtr))
+      (do
+        isCons <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtCons tags)))
+        tBad <- fresh "packufill.bad"
+        tCons <- fresh "packufill.cons"
+        _ <- emit (ICondBr isCons tCons tBad)
+        beginBlock tBad
+        trapHere
+        beginBlock tCons
+        headBox <- forceObj =<< loadPtr obj 0
+        w <- loadWord headBox 0
+        tooBig <- emitV (ICmp ICmpUgt i64 w (intConst i64 0x10FFFF))
+        tBigBad <- fresh "packufill.bigbad"
+        tBigOk <- fresh "packufill.bigok"
+        _ <- emit (ICondBr tooBig tBigBad tBigOk)
+        beginBlock tBigBad
+        trapHere
+        beginBlock tBigOk
+        let at off = do
+              o <- emitV (IBinop BAdd [] i64 idx (intConst i64 off))
+              pure o
+            shl k = emitV (IBinop BLShr [] i64 w (intConst i64 k))
+            cont (_k :: Int) = do
+              v <- emitV (IBinop BAnd [] i64 w (intConst i64 0x3F))
+              emitV (IBinop BOr [] i64 v (intConst i64 0x80))
+            lead atShift bits = do
+              v <- shl atShift
+              emitV (IBinop BOr [] i64 v (intConst i64 bits))
+        c1 <- emitV (ICmp ICmpUlt i64 w (intConst i64 0x80))
+        c2 <- emitV (ICmp ICmpUlt i64 w (intConst i64 0x800))
+        c3 <- emitV (ICmp ICmpUlt i64 w (intConst i64 0x10000))
+        nextIdx <- branchVal i64 c1
+          (do storeAt idx w
+              o1 <- at 1
+              pure (o1, i64))
+          (do x2 <- branchVal i64 c2
+                (do b1 <- lead 6 0xC0
+                    storeAt idx b1
+                    b2 <- cont 6
+                    o2 <- at 1
+                    storeAt o2 b2
+                    o3 <- at 2
+                    pure (o3, i64))
+                (do x3 <- branchVal i64 c3
+                      (do b1 <- lead 12 0xE0
+                          storeAt idx b1
+                          v2 <- shl 6
+                          m2 <- emitV (IBinop BAnd [] i64 v2 (intConst i64 0x3F))
+                          b2 <- emitV (IBinop BOr [] i64 m2 (intConst i64 0x80))
+                          o2 <- at 1
+                          storeAt o2 b2
+                          b3 <- cont 6
+                          o3 <- at 2
+                          storeAt o3 b3
+                          o4 <- at 3
+                          pure (o4, i64))
+                      (do b1 <- lead 18 0xF0
+                          storeAt idx b1
+                          v2 <- shl 12
+                          m2 <- emitV (IBinop BAnd [] i64 v2 (intConst i64 0x3F))
+                          b2 <- emitV (IBinop BOr [] i64 m2 (intConst i64 0x80))
+                          o2 <- at 1
+                          storeAt o2 b2
+                          v3 <- shl 6
+                          m3 <- emitV (IBinop BAnd [] i64 v3 (intConst i64 0x3F))
+                          b3 <- emitV (IBinop BOr [] i64 m3 (intConst i64 0x80))
+                          o3 <- at 2
+                          storeAt o3 b3
+                          b4 <- cont 6
+                          o4 <- at 3
+                          storeAt o4 b4
+                          o5 <- at 4
+                          pure (o5, i64))
+                    pure (x3, i64))
+              pure (x2, i64))
+        tailObj <- forceObj =<< loadPtr obj 1
+        v <- emitV (ICall TailNone CCFast sig (ValGlobal name) [tailObj, buf, nextIdx] [])
+        pure (v, TyPtr))
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast TyPtr
+      [(TyPtr, []), (TyPtr, []), (i64, [])] [] [] blocks)
+
 -- | @mstg.packLen(spine) -> i64@: count @[Char]@ cons cells
 -- (See Note [Harness File Writes]). Malformed spines trap loudly.
 emitPackLenHelp :: RtTags -> M ()
@@ -9807,9 +10067,9 @@ emitPackFillHelp tags = do
 
 -- | @mstg.putFile(file, spine, nl)@: write a @[Char]@ spine to a
 -- @FILE*@ with 'fwrite', appending @'\\n'@ via 'fputc' when @nl@ is
--- set (See Note [Harness File Writes]). Returns the state as a
--- one-field struct for the awaiting 'Solo#' case, exactly like
--- 'mstg.putStr'. A short write traps loudly.
+-- set (See Note [Harness File Writes]; UTF-8 via 'utf8Bytes').
+-- Returns the state as a one-field struct for the awaiting 'Solo#'
+-- case, exactly like 'mstg.putStr'. A short write traps loudly.
 emitPutFileHelp :: RtTags -> M ()
 emitPutFileHelp tags = do
   let name = "mstg.putFile"
@@ -9846,19 +10106,21 @@ emitPutFileHelp tags = do
           trapHere
           beginBlock tCharOk
           w <- loadWord headBox 0
-          b0 <- emitV (ICast CTrunc w (TyInt 8))
-          slot <- emitV (IAlloca (TyInt 8) (intConst i64 1) Nothing)
-          _ <- emit (IStore b0 slot Nothing False)
-          written <- emitV
-            (ICall TailNone CCC (TyFun i64 [TyPtr, i64, i64, TyPtr] False)
-              (ValGlobal "fwrite") [slot, intConst i64 1, intConst i64 1, file] [])
-          ok <- emitV (ICmp ICmpEq i64 written (intConst i64 1))
-          tWok <- fresh "putfile.wok"
-          tWshort <- fresh "putfile.wshort"
-          _ <- emit (ICondBr ok tWok tWshort)
-          beginBlock tWshort
-          trapHere
-          beginBlock tWok
+          _ <- utf8Bytes w $ \b -> do
+            b0 <- emitV (ICast CTrunc b (TyInt 8))
+            slot <- emitV (IAlloca (TyInt 8) (intConst i64 1) Nothing)
+            _ <- emit (IStore b0 slot Nothing False)
+            written <- emitV
+              (ICall TailNone CCC (TyFun i64 [TyPtr, i64, i64, TyPtr] False)
+                (ValGlobal "fwrite") [slot, intConst i64 1, intConst i64 1, file] [])
+            ok <- emitV (ICmp ICmpEq i64 written (intConst i64 1))
+            tWok <- fresh "putfile.wok"
+            tWshort <- fresh "putfile.wshort"
+            _ <- emit (ICondBr ok tWok tWshort)
+            beginBlock tWshort
+            trapHere
+            beginBlock tWok
+            pure ()
           tailObj <- forceObj =<< loadPtr obj 1
           r <- emitV
             (ICall TailNone CCFast sig (ValGlobal name) [file, tailObj, nl] [])
@@ -13354,6 +13616,17 @@ lowerBuiltinApp ctx callee args
   -- See Note [Harness File Writes]: open, bracket, and close.
   | isBaseFn callee "GHC.Internal.IO.Handle.FD" "withFile1" =
       Just <$> withFile1Builtin ctx args
+  -- See Note [Foreign Text Encoding]: the synthetic foreign
+  -- 'TextEncoding' and the UTF-8 'CString' bracket behind
+  -- 'puts'/'write'-style foreign IO.
+  | isBaseFn callee "GHC.Internal.IO.Encoding" "getForeignEncoding" =
+      Just <$> getForeignEncodingBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Foreign.C.String.Encoding"
+      "$wwithCString" =
+      Just <$> withCStringWorkerBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Foreign.C.String.Encoding"
+      "withCString" =
+      Just <$> withCStringBuiltin ctx args
   -- See Note [Diagnostic Bottoms]: fail-loudly exits.
   | isBaseFn callee "GHC.Internal.Err" "error" =
       Just <$> errorBuiltin ctx args
@@ -17620,6 +17893,151 @@ withFile1Builtin ctx args = case args of
         (ValGlobal "fclose") [file] [])
     pure (result, resultTy)
   _ -> lowerFail "MstgToLlvmBitcode: withFile1 needs 4 args"
+
+-- Note [Foreign Text Encoding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'CString' IO in base ('withCString', the worker
+-- '@$wwithCString@') runs through a 'TextEncoding' obtained from
+-- 'getForeignEncoding': the caller applies the encoding's
+-- 'mkTextEncoder' field to the state token and passes the resulting
+-- encoder action to the worker, which brackets an encoder buffer.
+-- The supported fragment needs only the packing half: the foreign
+-- encoding on the pinned darwin profile is UTF-8, so
+-- 'getForeignEncodingBuiltin' materializes a synthetic
+-- 'TextEncoding' object (name spine @"UTF-8"@, a trapping decoder
+-- maker, and a maker closure whose application returns a dummy
+-- encoder object), and the 'withCString' builtins pack the string
+-- themselves with 'mstg.packCStringUtf8', apply the action to the
+-- packed pointer, and free it -- the encoder argument is never
+-- lowered. Programs that actually decode through the foreign
+-- decoder fail loudly at the trapping maker instead of silently
+-- misdecoding. See 'getForeignEncodingBuiltin',
+-- 'withCStringWorkerBuiltin' and 'emitPackCStringUtf8Help'.
+
+-- | Signature of the synthetic 'mkTextEncoder' maker closure.
+foreignTextEncoderSig :: Sig
+foreignTextEncoderSig = Sig [i64] (TyStruct False [TyPtr]) False []
+
+-- | @mstg.mkForeignTextEncoder(state) -> {# encoder #}@: return a
+-- dummy encoder object in a 'MkSolo#' box (See Note [Foreign Text
+-- Encoding]). The object is never inspected by the 'withCString'
+-- builtins, which pack the string directly.
+emitForeignTextEncoderHelp :: M ()
+emitForeignTextEncoderHelp = do
+  let name = "mstg.mkForeignTextEncoder"
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    (obj, _) <- allocObject (intConst i64 0)
+      [(ValConstTy TyPtr ConstNull, TyPtr)]
+    (v, _) <- buildStruct [TyPtr] [(obj, TyPtr)]
+    _ <- emit (IRet (Just (TyStruct False [TyPtr], v)))
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast (TyStruct False [TyPtr])
+      [(i64, [])] [] [] blocks)
+
+-- | @mstg.trapTextDecoder(state)@ (See Note [Foreign Text
+-- Encoding]): decoding through the synthetic foreign encoding is
+-- unsupported and traps loudly.
+emitTrapTextDecoderHelp :: M ()
+emitTrapTextDecoderHelp = do
+  let name = "mstg.trapTextDecoder"
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    trapHere
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast (TyStruct False [TyPtr])
+      [(i64, [])] [] [] blocks)
+
+-- | @getForeignEncoding state@: the synthetic foreign
+-- 'TextEncoding' in a 'MkSolo#' box (See Note [Foreign Text
+-- Encoding]).
+getForeignEncodingBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+getForeignEncodingBuiltin ctx args = case args of
+  [stArg] -> do
+    _ <- lowerArg stArg
+    (_, tag, _) <- findExtCon ctx
+      "GHC.Internal.IO.Encoding.Types" "TextEncoding"
+    registerClosure "mstg.mkForeignTextEncoder"
+      foreignTextEncoderSig []
+    registerClosure "mstg.trapTextDecoder"
+      foreignTextEncoderSig []
+    ensureHelper "mstg.mkForeignTextEncoder" emitForeignTextEncoderHelp
+    ensureHelper "mstg.trapTextDecoder" emitTrapTextDecoderHelp
+    tags <- resolveRtTags ctx
+    ensureHelper "mstg.unpackAppendCString"
+      (emitUnpackAppendCStringHelp (rtCons tags) (rtChar tags))
+    (encPtr, _) <- internString "5554462d38"
+    nil <- nilGlobal ctx
+    nameSpine <- callUnpackAppend "mstg.unpackAppendCString" encPtr nil
+    mkDec <- materializeClosure "mstg.trapTextDecoder" []
+    mkEnc <- materializeClosure "mstg.mkForeignTextEncoder" []
+    (encObj, _) <- allocObject (intConst i64 tag)
+      [ (nameSpine, TyPtr), mkDec, mkEnc ]
+    buildStruct [TyPtr] [(encObj, TyPtr)]
+  _ -> lowerFail
+    "MstgToLlvmBitcode: getForeignEncoding needs 1 arg"
+
+-- | Shared 'CString' bracket behind '@$wwithCString@' and
+-- 'withCString' (See Note [Foreign Text Encoding]): UTF-8 pack the
+-- string, apply the known action to the packed pointer plus the
+-- state slot, free the buffer, and return the action result.
+withCStringCore :: Ctx -> AstArg -> AstArg -> M (LlvmValue, LlvmType)
+withCStringCore ctx strArg actArg = do
+  tags <- resolveRtTags ctx
+  sObj <- forceHeapArg strArg
+  checkListHead tags sObj
+  ensureHelper "mstg.packCStringUtf8" (emitPackCStringUtf8Help tags)
+  cs <- emitV
+    (ICall TailNone CCFast (TyFun TyPtr [TyPtr] False)
+      (ValGlobal "mstg.packCStringUtf8") [sObj] [])
+  -- A 'CString' value is a 'Ptr' constructor object around the
+  -- packed buffer: actions destructure the constructor to reach
+  -- the address lane.
+  (_, ptrTag, _) <- findExtCon ctx "GHC.Internal.Ptr" "Ptr"
+  (csObj, _) <- allocObject (intConst i64 ptrTag) [(cs, TyPtr)]
+  (code, sig, frees) <- case actArg of
+    AstVar f -> do
+      found <- lookupEnv f
+      mine <- case found of
+        Just (EVFun funCode funSig freevals) ->
+          pure (funCode, funSig, freevals)
+        _ -> case lookup f (ctxTops ctx) of
+          Just (EVFun funCode funSig freevals) ->
+            pure (funCode, funSig, freevals)
+          _ -> lowerFail
+            ("MstgToLlvmBitcode: withCString needs a known function "
+              ++ "action, got: " ++ show f)
+      case mine of
+        (funCode, funSig, freevals)
+          | sigUserRegs funSig ++ sigOverflow funSig
+              == map snd freevals ++ [TyPtr, i64] ->
+              pure (funCode, funSig, freevals)
+          | otherwise -> lowerFail
+              ("MstgToLlvmBitcode: withCString action must take the "
+                ++ "CString plus the state slot, got: " ++ show f)
+    _ -> lowerFail "MstgToLlvmBitcode: withCString needs a function action"
+  (result, resultTy) <- callWith TailNone ctx code sig
+    (frees ++ [(csObj, TyPtr), (voidDummy, i64)])
+  _ <- emit
+    (ICall TailNone CCC (TyFun TyVoid [TyPtr] False)
+      (ValGlobal "free") [cs] [])
+  pure (result, resultTy)
+
+-- | @$wwithCString encIO str act state@ (See Note [Foreign Text
+-- Encoding]): the encoder argument is not lowered; the bracket
+-- packs UTF-8 directly.
+withCStringWorkerBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+withCStringWorkerBuiltin ctx args = case args of
+  [_encArg, strArg, actArg, _stArg] -> withCStringCore ctx strArg actArg
+  _ -> lowerFail "MstgToLlvmBitcode: $wwithCString needs 4 args"
+
+-- | @withCString str act state@ (See Note [Foreign Text Encoding]).
+withCStringBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+withCStringBuiltin ctx args = case args of
+  [strArg, actArg, _stArg] -> withCStringCore ctx strArg actArg
+  _ -> lowerFail "MstgToLlvmBitcode: withCString needs 3 args"
 
 -- | @runMainIO1 act s@: run the action on the state token, returning
 -- the resulting state. The action must be a known function taking the
