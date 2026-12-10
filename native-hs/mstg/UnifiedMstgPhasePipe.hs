@@ -74,6 +74,7 @@ module UnifiedMstgPhasePipe
   , casStoreModules
   , sccLayerDigest
   , encodeBmstgBytes
+  , normalizeBmstgBinderUniques
   , decodeBmstgBytesChecked
   , maxBmstgInputBytes
   , bmstgLengthChecked
@@ -642,7 +643,7 @@ emptyCasStore = CasStore Map.empty
 -- modules share a digest exactly when their canonical bytes agree,
 -- regardless of which file or worktree they came from.
 casDigestModule :: MstgModule -> String
-casDigestModule = hashToHex . hashRaw . freezeBinary
+casDigestModule = hashToHex . hashRaw . encodeBmstgBytes
 
 -- | Look up a module's canonical bytes by content digest.
 casLookup :: CasStore -> MstgModule -> Maybe BS.ByteString
@@ -651,7 +652,7 @@ casLookup (CasStore store) mm = Map.lookup (casDigestModule mm) store
 -- | Insert a module's canonical bytes under its content digest.
 casInsert :: CasStore -> MstgModule -> CasStore
 casInsert (CasStore store) mm =
-  CasStore (Map.insert (casDigestModule mm) (freezeBinary mm) store)
+  CasStore (Map.insert (casDigestModule mm) (encodeBmstgBytes mm) store)
 
 -- | Split modules into cache misses (need emission) with hit\/miss
 -- accounting. Byte-identical reuse: a hit means the stored bytes equal
@@ -673,8 +674,194 @@ casStoreModules store (mm : rest) =
 -- | Freeze one module to canonical @.bmstg@ bytes for a pipe stage
 -- (@ghc --dump-mstg-stdout | ghc --from-mstg@): the freeze is the
 -- whole contract, decoding re-thaws and demands byte identity.
+-- Canonical means 'normalizeBmstgBinderUniques' applied first, so the
+-- bytes (and every CAS key derived from them) do not depend on the
+-- source uniques the producer happened to assign.
 encodeBmstgBytes :: MstgModule -> BS.ByteString
-encodeBmstgBytes = freezeBinary
+encodeBmstgBytes = freezeBinary . normalizeBmstgBinderUniques
+
+-- Note [Canonical binder uniques in .bmstg]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A local binder's 'miOrdinal' is its source unique: two compiles of
+-- the same source (or the same AST through producers that number
+-- binders differently) differ only in those ordinals, consistently at
+-- binders and references. 'normalizeBmstgBinderUniques' renumbers
+-- every local ident (no unit\/module, ordinal present) to a fresh
+-- ordinal assigned in first-encounter order over the freeze-order
+-- traversal, keyed by the whole original ident. Alpha-equivalent
+-- modules therefore normalize identically, renaming a binder (a name
+-- change, not a unique change) still differs, and normalization is
+-- idempotent. Top-level idents (unit\/module present, or no ordinal)
+-- are untouched: their identity is the qualified name, not a unique.
+-- Header JVal payloads are unmodeled envelope text and are not
+-- traversed. The traversal mirrors the 'MstgCodec' freeze order
+-- exactly (dataCons, tyCons, externals, items; binder before RHS;
+-- scrutinee, binder, alt-type, alternatives), which is what makes
+-- the assignment reproducible. Hand-rolled state (base only).
+data NormState = NormState (Map.Map MstgIdent Integer) Integer
+
+newtype Renorm a = Renorm (NormState -> (a, NormState))
+
+instance Functor Renorm where
+  fmap f (Renorm g) = Renorm (\s -> let (a, s') = g s in (f a, s'))
+
+instance Applicative Renorm where
+  pure a = Renorm (\s -> (a, s))
+  Renorm gf <*> Renorm ga = Renorm (\s -> let (f, s1) = gf s; (a, s2) = ga s1 in (f a, s2))
+
+instance Monad Renorm where
+  Renorm g >>= f = Renorm (\s -> let (a, s') = g s; Renorm h = f a in h s')
+
+runRenorm :: Renorm a -> NormState -> (a, NormState)
+runRenorm (Renorm g) s = g s
+
+renormIdent :: MstgIdent -> Renorm MstgIdent
+renormIdent ident = case miOrdinal ident of
+  Just _ | isLocalIdent ident -> Renorm $ \(NormState seen next) ->
+    case Map.lookup ident seen of
+      Just fresh -> (identFresh fresh, NormState seen next)
+      Nothing -> (identFresh next, NormState (Map.insert ident next seen) (next + 1))
+    where
+      identFresh fresh = MstgIdent (miUnit ident) (miModule ident) (miNamespace ident)
+        (miName ident) (miParent ident) (Just fresh)
+  _ -> pure ident
+
+renormBinder :: MstgBinder -> Renorm MstgBinder
+renormBinder (MstgBinder ident reps exported) =
+  MstgBinder <$> renormIdent ident <*> pure reps <*> pure exported
+
+renormArg :: MstgArg -> Renorm MstgArg
+renormArg (MVarArg ident) = MVarArg <$> renormIdent ident
+renormArg (MLitArg lit) = pure (MLitArg lit)
+
+renormLists :: (a -> Renorm b) -> [a] -> Renorm [b]
+renormLists _ [] = pure []
+renormLists f (x : xs) = do
+  y <- f x; ys <- renormLists f xs; pure (y : ys)
+
+renormAltType :: MstgAltType -> Renorm MstgAltType
+renormAltType MPolyAlt = pure MPolyAlt
+renormAltType (MMultiAlt n) = pure (MMultiAlt n)
+renormAltType (MAlgAlt ident) = MAlgAlt <$> renormIdent ident
+renormAltType (MPrimAlt rep) = pure (MPrimAlt rep)
+
+renormAltCon :: MstgAltCon -> Renorm MstgAltCon
+renormAltCon MDefaultAlt = pure MDefaultAlt
+renormAltCon (MDataAlt ident) = MDataAlt <$> renormIdent ident
+renormAltCon (MLitAlt lit) = pure (MLitAlt lit)
+
+renormAlt :: MstgAlt -> Renorm MstgAlt
+renormAlt (MstgAlt con binders body) = do
+  con' <- renormAltCon con; binders' <- renormLists renormBinder binders
+  body' <- renormExpr body; pure (MstgAlt con' binders' body')
+
+renormExpr :: MstgExpr -> Renorm MstgExpr
+renormExpr expr = case expr of
+  MApp fun args -> MApp <$> renormIdent fun <*> renormLists renormArg args
+  MVar ident -> MVar <$> renormIdent ident
+  MLit lit -> pure (MLit lit)
+  MCon con args -> MCon <$> renormIdent con <*> renormLists renormArg args
+  MOp op args reps tycon -> do
+    args' <- renormLists renormArg args; tycon' <- renormMaybeIdent tycon
+    pure (MOp op args' reps tycon')
+  MCase scrut binder altType alts -> do
+    scrut' <- renormExpr scrut; binder' <- renormBinder binder
+    altType' <- renormAltType altType; alts' <- renormLists renormAlt alts
+    pure (MCase scrut' binder' altType' alts')
+  MLet rec binds body -> renormLet MLet rec binds body
+  MLetNoEscape rec binds body -> renormLet MLetNoEscape rec binds body
+  MTick tick body -> MTick tick <$> renormExpr body
+  MDirectCall fun args reps -> MDirectCall <$> renormIdent fun <*> renormLists renormArg args <*> pure reps
+  MPureRecCall fun args depth reps -> do
+    fun' <- renormIdent fun; args' <- renormLists renormArg args
+    pure (MPureRecCall fun' args' depth reps)
+  MUnboxedReturn con args -> MUnboxedReturn <$> renormIdent con <*> renormLists renormArg args
+  MAllocCon mode con args -> MAllocCon mode <$> renormIdent con <*> renormLists renormArg args
+  MAllocSelector field con scrut -> do
+    con' <- renormIdent con; scrut' <- renormArg scrut
+    pure (MAllocSelector field con' scrut')
+  MSpeculativeEval budget fast fallback -> do
+    fast' <- renormExpr fast; fallback' <- renormExpr fallback
+    pure (MSpeculativeEval budget fast' fallback')
+  MRegionVirtualCon con args -> MRegionVirtualCon <$> renormIdent con <*> renormLists renormArg args
+  MTmcLoop hole input nil cons elemFn tailFn -> do
+    hole' <- renormBinder hole; input' <- renormArg input; nil' <- renormExpr nil
+    cons' <- renormIdent cons; elemFn' <- renormIdent elemFn; tailFn' <- renormIdent tailFn
+    pure (MTmcLoop hole' input' nil' cons' elemFn' tailFn')
+  MManagedSlice owner off len -> do
+    owner' <- renormArg owner; off' <- renormArg off; len' <- renormArg len
+    pure (MManagedSlice owner' off' len')
+  MSimdCountedLoop width idx bound body -> do
+    idx' <- renormBinder idx; bound' <- renormArg bound; body' <- renormExpr body
+    pure (MSimdCountedLoop width idx' bound' body')
+  MMakeHaskellWeak key val fin -> do
+    key' <- renormArg key; val' <- renormArg val; fin' <- renormMaybeArg fin
+    pure (MMakeHaskellWeak key' val' fin')
+  MChargeBytes n body -> MChargeBytes n <$> renormExpr body
+  where
+    renormMaybeIdent Nothing = pure Nothing
+    renormMaybeIdent (Just ident) = Just <$> renormIdent ident
+    renormMaybeArg Nothing = pure Nothing
+    renormMaybeArg (Just arg) = Just <$> renormArg arg
+    renormLet mk rec binds body = do
+      binds' <- renormLists renormBind binds; body' <- renormExpr body
+      pure (mk rec binds' body')
+
+renormRhs :: MstgRhs -> Renorm MstgRhs
+renormRhs rhs = case rhs of
+  MClosure update ccs free args body typeReps deadEnd -> do
+    free' <- renormLists renormIdent free; args' <- renormLists renormBinder args
+    body' <- renormExpr body
+    pure (MClosure update ccs free' args' body' typeReps deadEnd)
+  MConRhs ccs con args ticks -> do
+    con' <- renormIdent con; args' <- renormLists renormArg args
+    pure (MConRhs ccs con' args' ticks)
+  MThunk body -> MThunk <$> renormExpr body
+  MSingleEntry body -> MSingleEntry <$> renormExpr body
+  MSelector field con scrut -> do
+    con' <- renormIdent con; scrut' <- renormArg scrut
+    pure (MSelector field con' scrut')
+
+renormBind :: MstgBind -> Renorm MstgBind
+renormBind (MstgBind binder rhs) = do
+  binder' <- renormBinder binder; rhs' <- renormRhs rhs
+  pure (MstgBind binder' rhs')
+
+renormItem :: MstgItem -> Renorm MstgItem
+renormItem (MBindGroup rec binds) = MBindGroup rec <$> renormLists renormBind binds
+renormItem (MStringItem binder bytes) = MStringItem <$> renormBinder binder <*> pure bytes
+
+renormDataCon :: MstgDataCon -> Renorm MstgDataCon
+renormDataCon (MstgDataCon con tycon tag arity layout) = do
+  con' <- renormIdent con; tycon' <- renormIdent tycon
+  pure (MstgDataCon con' tycon' tag arity layout)
+
+renormTyCon :: MstgTyCon -> Renorm MstgTyCon
+renormTyCon (MstgTyCon tycon ctors) = do
+  tycon' <- renormIdent tycon; ctors' <- renormLists renormCtor ctors
+  pure (MstgTyCon tycon' ctors')
+  where
+    renormCtor (con, tag) = do con' <- renormIdent con; pure (con', tag)
+
+renormExternal :: MstgExternal -> Renorm MstgExternal
+renormExternal (MstgExternal ident arity lf details reps deadEnd) =
+  MstgExternal <$> renormIdent ident <*> pure arity <*> pure lf <*> pure details
+    <*> pure reps <*> pure deadEnd
+
+-- | Canonicalize source binder uniques (see Note [Canonical binder
+-- uniques in .bmstg]): alpha-equivalent modules normalize to the
+-- same module, hence to the same 'encodeBmstgBytes' and CAS digest.
+normalizeBmstgBinderUniques :: MstgModule -> MstgModule
+normalizeBmstgBinderUniques mm = fst (runRenorm go (NormState Map.empty 0))
+  where
+    go = do
+      dataCons' <- renormLists renormDataCon (mstgDataCons mm)
+      tyCons' <- renormLists renormTyCon (mstgTyCons mm)
+      externals' <- renormLists renormExternal (mstgExternals mm)
+      items' <- renormLists renormItem (mstgItems mm)
+      pure (MstgModule (mstgUnit mm) (mstgName mm) (mstgTarget mm)
+        (mstgJstgVersion mm) (mstgHeader mm) (mstgAdvisory mm)
+        dataCons' tyCons' externals' items')
 
 -- | Hard input-size bound for one @.bmstg@\/@.mstg@ pipe stream
 -- (INV-QUAL-003): a bit-flipped length field or an unbounded stdin
@@ -737,7 +924,7 @@ guardBmstgDecode result = do
 -- A stale epoch or a different target derives a different key.
 casEpochKey :: CasFingerprint -> String -> MstgModule -> String
 casEpochKey fp target mm =
-  casKeyHex (casTargetKey fp target (mstgUnit mm ++ "/" ++ mstgName mm) (freezeBinary mm) [])
+  casKeyHex (casTargetKey fp target (mstgUnit mm ++ "/" ++ mstgName mm) (encodeBmstgBytes mm) [])
 
 -- | Epoch-scoped lookup: a hit binds fingerprint, schema, target
 -- and exact module bytes; anything else is a miss, never a serve.
@@ -790,7 +977,7 @@ casDagPlanModules fp target mms = do
     inBatch = Set.fromList (map moduleKey mms)
     specOf mm = CasDagSpec
       { cdsUnitId = casDagUnitId mm
-      , cdsSource = freezeBinary mm
+      , cdsSource = encodeBmstgBytes mm
       , cdsDeps =
           [ mstgUnit' ++ "/" ++ mstgName'
           | (mstgUnit', mstgName') <- Set.toList (moduleDepKeys mm)
@@ -810,7 +997,7 @@ casStoreDagModules fp target store mms = do
   planned <- casDagPlanModules fp target mms
   let step acc [] = acc
       step (CasStore acc) (CasDagModulePlan mm p : rest) =
-        let acc' = Map.insert (cdpKeyHex p) (freezeBinary mm) acc
+        let acc' = Map.insert (cdpKeyHex p) (encodeBmstgBytes mm) acc
          in acc' `seq` step (CasStore acc') rest
   Right (step store planned)
 
@@ -848,7 +1035,7 @@ sccLayerDigest mms = hashToHex (hashRaw (BS.concat orderedBytes))
        in acc' `seq` insertMany acc' rest
     insertOne acc mm =
       let key = casDigestModule mm
-          bytes = freezeBinary mm
+          bytes = encodeBmstgBytes mm
       in Map.insert key (bytes : Map.findWithDefault [] key acc) acc
     orderedBytes = concat (Map.elems byDigest)
 
