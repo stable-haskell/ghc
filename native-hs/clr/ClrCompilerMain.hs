@@ -95,6 +95,9 @@ data ClrOptions = ClrOptions
   , optJstgOut :: !(Maybe FilePath)
   , optDumpJstg :: !Bool
   , optClrTarget :: !Int
+  , optFromMstg :: !(Maybe FilePath)
+  , optEmitDll :: !(Maybe FilePath)
+  , optBmstgOut :: !(Maybe FilePath)
   , optClrRefs :: ![FilePath]
   , optClrMain :: !(Maybe String)
   , optClrArgs :: ![String]
@@ -118,6 +121,9 @@ emptyClrOptions isAot = ClrOptions
   , optJstgOut = Nothing
   , optDumpJstg = False
   , optClrTarget = 10
+  , optFromMstg = Nothing
+  , optEmitDll = Nothing
+  , optBmstgOut = Nothing
   , optClrRefs = []
   , optClrMain = Nothing
   , optClrArgs = []
@@ -138,6 +144,7 @@ parseXLangB11 raw
   | eqFold raw "c" = Right (Just "c")
   | eqFold raw "jstg" = Right (Just "jstg")
   | eqFold raw "mstg" = Right (Just "mstg")
+  | eqFold raw "bmstg" = Right (Just "bmstg")
   | eqFold raw "il" = Right (Just "il")
   | eqFold raw "cs" = Right (Just "cs")
   | eqFold raw "dll" = Right (Just "dll")
@@ -153,11 +160,11 @@ parseXLangB11 raw
 parseXLangClr :: String -> Either String (Maybe String)
 parseXLangClr = parseXLangB11
 
--- | The eight source suffixes the driver accepts (all lowercase, so
+-- | The nine source suffixes the driver accepts (all lowercase, so
 -- fold-case suffix matching needs no lowered copy).
 -- (see Note [Tier11 B3 Driver Linearization]).
 srcSuffixesB11 :: [String]
-srcSuffixesB11 = [".hs", ".lhs", ".c", ".jstg", ".mstg", ".il", ".cs", ".dll"]
+srcSuffixesB11 = [".hs", ".lhs", ".c", ".jstg", ".mstg", ".bmstg", ".il", ".cs", ".dll"]
 
 -- | Case-insensitive suffix probe with no allocation: the suffix is
 -- compared from the end, one character at a time, exactly as
@@ -201,6 +208,19 @@ parseClrArgsB11 progName args =
     go o ("-odir" : d : rest) = go (o { optOdir = Just d }) rest
     go o ("-hidir" : d : rest) = go (o { optHidir = Just d }) rest
     go o ("--mstg-out" : d : rest) = go (o { optMstgOut = Just d }) rest
+    -- @--from-mstg@: resumable-IR re-entry (see "ClrFromMstg"). The
+    -- separate form consumes a following plain path or @-@ (stdin);
+    -- a following flag (or end of argv) leaves the input as stdin.
+    go o ("--from-mstg" : rest) = case rest of
+      (val : more)
+        | null val -> Left "empty argument to --from-mstg"
+        | val == "-" || not ("-" `isPrefixOf` val) ->
+            go (o { optFromMstg = Just val }) more
+      _ -> go (o { optFromMstg = Just "-" }) rest
+    go _ ("--emit-dll" : []) = Left "missing argument to --emit-dll"
+    go o ("--emit-dll" : d : rest) = go (o { optEmitDll = Just d }) rest
+    go _ ("--bmstg-out" : []) = Left "missing argument to --bmstg-out"
+    go o ("--bmstg-out" : d : rest) = go (o { optBmstgOut = Just d }) rest
     go o ("-ddump-mstg" : rest) = go (o { optDumpMstg = True }) rest
     go o ("--jstg-out" : d : rest) = go (o { optJstgOut = Just d }) rest
     go o ("-ddump-jstg" : rest) = go (o { optDumpJstg = True }) rest
@@ -209,6 +229,21 @@ parseClrArgsB11 progName args =
     go o ("-with-rtsopts" : a : rest) =
       go (o { optRtsOpts = reverse (words a) ++ optRtsOpts o }) rest
     go o (a : rest)
+      | "--from-mstg=" `isPrefixOf` a =
+          let val = drop (length "--from-mstg=") a
+          in if null val
+             then Left "empty argument to --from-mstg"
+             else go (o { optFromMstg = Just val }) rest
+      | "--emit-dll=" `isPrefixOf` a =
+          let val = drop (length "--emit-dll=") a
+          in if null val
+             then Left "empty argument to --emit-dll"
+             else go (o { optEmitDll = Just val }) rest
+      | "--bmstg-out=" `isPrefixOf` a =
+          let val = drop (length "--bmstg-out=") a
+          in if null val
+             then Left "empty argument to --bmstg-out"
+             else go (o { optBmstgOut = Just val }) rest
       | "-fclr-main=" `isPrefixOf` a =
           go (o { optClrMain = Just (drop (length "-fclr-main=") a) }) rest
       | "-with-rtsopts=" `isPrefixOf` a =

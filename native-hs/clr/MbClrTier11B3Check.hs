@@ -235,6 +235,7 @@ parseXLangOracle raw
   | lowered == "c" = Right (Just "c")
   | lowered == "jstg" = Right (Just "jstg")
   | lowered == "mstg" = Right (Just "mstg")
+  | lowered == "bmstg" = Right (Just "bmstg")
   | lowered == "il" = Right (Just "il")
   | lowered == "cs" = Right (Just "cs")
   | lowered == "dll" = Right (Just "dll")
@@ -538,7 +539,7 @@ legDriverArgs = regression ++ positive ++ negative
     regression :: [Check]
     regression =
       [ ("suffixes-pinned"
-        , srcSuffixesB11 == [".hs", ".lhs", ".c", ".jstg", ".mstg", ".il", ".cs", ".dll"])
+        , srcSuffixesB11 == [".hs", ".lhs", ".c", ".jstg", ".mstg", ".bmstg", ".il", ".cs", ".dll"])
       , ("suffix-agree"
         , all (\f -> hasSrcSuffixB11 f == hasSrcSuffixOracle f) suffixCorpus)
       , ("suffix-end-agree"

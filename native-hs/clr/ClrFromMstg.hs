@@ -1,0 +1,168 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | CLR resumable-IR re-entry: decode one @.mstg@ \/ @.bmstg@ module
+-- (checked, canonical, linted, exception-safe) and emit a verified,
+-- deterministic PE32+\/CIL @.dll@ ('MstgToCilDll.mstgToDll' over
+-- 'CilDllWriter', whose timestamps and table order are fixed).
+--
+-- Note [Clr From-Mstg Resume]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The input door is the single checked stream decode of
+-- 'UnifiedMstgPhasePipe' (size bound, magic\/version, truncation and
+-- trailing-byte refusal, canonical re-freeze equality, lint), so a
+-- corrupt IR frame fails closed before any output file is touched:
+-- decode and lowering\/emission complete fully before @writeFile@.
+-- Format spelling is enforced against the bytes: a @.bmstg@ path (or
+-- @-x bmstg@) must carry @BMSTG@ magic, a @.mstg@ path must not, and
+-- an unknown extension refuses; stdin (@-@) sniffs the magic.
+-- @--bmstg-out DIR@ additionally writes the canonical binary freeze
+-- @DIR\/<Module>.bmstg@ of the resumed module, so stages compose as
+-- @ghc | ghc | ghc@ with identical DLL bytes on every resume.
+module ClrFromMstg
+  ( ClrIrFormat (..)
+  , resolveClrIrFormat
+  , decodeClrIr
+  , emitClrDll
+  , resumableDllFromBytes
+  , runClrFromMstg
+  , clrFromMstgMain
+  ) where
+
+import qualified Data.ByteString as BS
+import Control.Exception (SomeException, evaluate, try)
+import Data.Char (toLower)
+import Data.List (isSuffixOf)
+import System.Directory (createDirectoryIfMissing)
+import System.Environment (getProgName)
+import System.FilePath ((</>))
+import System.IO (hPutStrLn, stderr)
+import ClrCompilerMain
+  ( ClrOptions (..)
+  , clrInfoText
+  , parseClrArgs
+  )
+import MstgAst (MstgModule (..))
+import MstgCodec (freezeBinary)
+import MstgToCilDll (mstgToDll)
+import UnifiedMstgPhasePipe
+  ( decodeBmstgBytesCheckedSafe
+  , decodeBmstgStreamCheckedSafe
+  )
+
+-- | Resumed IR format spelling enforced against the input bytes.
+data ClrIrFormat = FmtBmstg | FmtMstg | FmtAuto
+  deriving (Eq, Show)
+
+bmstgMagic :: BS.ByteString
+bmstgMagic = BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47]
+
+-- | Resolve the format: an @-x@ override for this exact path wins,
+-- else the extension decides; @-@ (stdin) is auto. Unknown
+-- extensions and non-MSTG overrides refuse closed.
+resolveClrIrFormat :: [(FilePath, String)] -> FilePath -> Either String ClrIrFormat
+resolveClrIrFormat overrides path = case lookup path overrides of
+  Just "bmstg" -> Right FmtBmstg
+  Just "mstg" -> Right FmtMstg
+  Just lang -> Left ("clr --from-mstg: refusing -x " ++ lang
+    ++ " input " ++ path ++ " (want .mstg or .bmstg)")
+  Nothing
+    | path == "-" -> Right FmtAuto
+    | ".bmstg" `isSuffixOf` lowered -> Right FmtBmstg
+    | ".mstg" `isSuffixOf` lowered -> Right FmtMstg
+    | otherwise -> Left ("clr --from-mstg: refusing input " ++ path
+        ++ " (want .mstg or .bmstg, or -x mstg|bmstg)")
+  where
+    lowered = map toLower path
+
+-- | Checked decode of resumed IR bytes under the enforced format:
+-- size bound, canonical re-freeze, lint and exception safety all
+-- ride 'UnifiedMstgPhasePipe'; any corruption is a 'Left', never a
+-- crash, hang, or partial module.
+decodeClrIr :: ClrIrFormat -> BS.ByteString -> IO (Either String MstgModule)
+decodeClrIr format bytes = case format of
+  FmtBmstg
+    | BS.take 5 bytes /= bmstgMagic ->
+        pure (Left "clr --from-mstg: refusing non-.bmstg bytes (bad BMSTG magic)")
+    | otherwise -> decodeBmstgBytesCheckedSafe bytes
+  FmtMstg
+    | BS.take 5 bytes == bmstgMagic ->
+        pure (Left "clr --from-mstg: refusing .bmstg bytes as .mstg")
+    | otherwise -> decodeBmstgStreamCheckedSafe bytes
+  FmtAuto -> decodeBmstgStreamCheckedSafe bytes
+
+-- | Emit the verified deterministic @.dll@ for one resumed module
+-- ('mstgToDll': JSTG lowering, PE32+\/CIL emission, verifier gate).
+emitClrDll :: MstgModule -> Either String BS.ByteString
+emitClrDll = mstgToDll
+
+-- | Pure resume core: checked-format bytes to verified DLL bytes.
+-- The decode half is 'IO' (exception-safe checked decode); lowering
+-- or verification refusal is a 'Left' naming the stage.
+resumableDllFromBytes
+  :: ClrIrFormat -> BS.ByteString -> IO (Either String BS.ByteString)
+resumableDllFromBytes format bytes = do
+  decoded <- decodeClrIr format bytes
+  case decoded of
+    Left why -> pure (Left why)
+    Right mm -> pure (emitClrDll mm)
+
+fail2 :: String -> IO Int
+fail2 msg = hPutStrLn stderr msg >> pure 2
+
+-- | One-shot driver: resume @--from-mstg@ input, emit the DLL to
+-- @--emit-dll@ (or @-o@), optionally freeze @--bmstg-out@. Decode
+-- and emission complete before any output is opened, so corrupt IR
+-- creates no output file. Exit @0@ on success, @2@ on any refusal.
+runClrFromMstg :: ClrOptions -> IO Int
+runClrFromMstg opts = case optFromMstg opts of
+  Nothing -> fail2 "clr-ghc: nothing to do (want --from-mstg=IN)"
+  Just input -> runWith opts input
+
+runWith :: ClrOptions -> FilePath -> IO Int
+runWith opts input = do
+  let pendingOverride = [(input, lang) | Just lang <- [optXPending opts]]
+  outPath <- case (optEmitDll opts, optOut opts) of
+    (Just dll, _) -> pure (Right dll)
+    (Nothing, Just dll) -> pure (Right dll)
+    (Nothing, Nothing) ->
+      pure (Left "clr --from-mstg: refusing DLL emission without --emit-dll or -o")
+  case outPath of
+    Left why -> fail2 why
+    Right dllPath -> case resolveClrIrFormat (pendingOverride ++ optXOverrides opts) input of
+      Left why -> fail2 why
+      Right format -> emitFromInput opts format input dllPath
+
+emitFromInput :: ClrOptions -> ClrIrFormat -> FilePath -> FilePath -> IO Int
+emitFromInput opts format input dllPath = do
+  bytesE <- try (if input == "-" then BS.getContents else BS.readFile input)
+    :: IO (Either SomeException BS.ByteString)
+  case bytesE of
+    Left err -> fail2 ("clr --from-mstg: cannot read " ++ input ++ ": " ++ show err)
+    Right bytes -> do
+      decoded <- decodeClrIr format bytes
+      case decoded of
+        Left why -> fail2 why
+        Right mm -> case emitClrDll mm of
+          Left why -> fail2 ("clr --from-mstg: " ++ why)
+          Right dll -> do
+            _ <- evaluate (BS.length dll)
+            writeBmstgOut opts mm
+            BS.writeFile dllPath dll
+            pure 0
+
+writeBmstgOut :: ClrOptions -> MstgModule -> IO ()
+writeBmstgOut opts mm = case optBmstgOut opts of
+  Nothing -> pure ()
+  Just dir -> do
+    createDirectoryIfMissing True dir
+    BS.writeFile (dir </> mstgName mm ++ ".bmstg") (freezeBinary mm)
+
+-- | CLI entry over 'parseClrArgs' (program-name bindist flavours
+-- included); @--info@ keeps the legacy driver behaviour.
+clrFromMstgMain :: [String] -> IO Int
+clrFromMstgMain args = do
+  prog <- getProgName
+  case parseClrArgs prog args of
+    Left why -> fail2 ("clr-unknown-net10-ghc: " ++ why)
+    Right opts
+      | optInfo opts -> putStr (clrInfoText (optIsAot opts)) >> pure 0
+      | otherwise -> runClrFromMstg opts
