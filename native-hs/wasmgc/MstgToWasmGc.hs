@@ -607,6 +607,26 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- integer precision. @Float#@ rides @f64@ (See Note
 -- [Float widening]), so the @Float#@ twins share the fragments.
 --
+-- Note [Float max/min in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The genuine GHC 9.14 @maxDouble#@\/@minDouble#@ and their
+-- @Float#@ twins have no instruction in this subset's catalogue
+-- (there is no @f64.min@\/@f64.max@ constructor), so 'maxF'\/'minF'
+-- compose the exact semantics with @select@: a NaN in either
+-- operand propagates (the @x \/= x@ probes win over the numeric
+-- pick), equal signed zeros follow the native bit pattern
+-- (@max@ yields @+0@ unless both operands are @-0@; @min@ yields
+-- @-0@ unless both operands are @+0@, decided by the sign bit of
+-- the first operand through @i64.reinterpret_f64@ and
+-- @i64.lt_s@), and every other pair picks by @f64.gt@\/@f64.lt@.
+-- Verified against the pinned native oracle on NaN, both signed
+-- zeros in both orders, and ordinary magnitudes by the w276-s6b
+-- triad. The fused multiply-add family (@fmaddDouble#@ and
+-- twins) stays refused: an unfused @a*b+c@ composition rounds
+-- twice and differs from the single-rounding primop, e.g.
+-- @fmadd (1+2^-27) (1-2^-27) (-1)@ is @-2^-54@ natively but
+-- @0@ unfused, so composing it would silently miscompile.
+--
 -- Note [Absolute value in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The genuine GHC 9.14 @fabsDouble# :: Double# -> Double#@ and
@@ -2070,6 +2090,9 @@ primSpec name = lookup name (table ++ sizedIntRows ++ sizedWordRows)
       , ("/##", f2 (binary (binF64 I_F64Div)))
       , ("negateDouble#", f1 (unary (++ [I_F64Neg])))
       , ("sqrtDouble#", f1 (unary (++ [I_F64Sqrt])))
+      -- See Note [Float max/min in WasmGC].
+      , ("maxDouble#", f2 (binary maxF))
+      , ("minDouble#", f2 (binary minF))
       , ("fabsDouble#", f1 (unary (++ [I_F64Abs])))
       , ("==##", g2 (binary (cmpF64 I_F64Eq)))
       , ("/=##", g2 (binary (cmpF64 I_F64Ne)))
@@ -2089,6 +2112,8 @@ primSpec name = lookup name (table ++ sizedIntRows ++ sizedWordRows)
       , ("negateFloat#", f1 (unary (++ [I_F64Neg])))
       , ("fabsFloat#", f1 (unary (++ [I_F64Abs])))
       , ("sqrtFloat#", f1 (unary (++ [I_F64Sqrt])))
+      , ("maxFloat#", f2 (binary maxF))
+      , ("minFloat#", f2 (binary minF))
       , ("eqFloat#", g2 (binary (cmpF64 I_F64Eq)))
       , ("neFloat#", g2 (binary (cmpF64 I_F64Ne)))
       , ("ltFloat#", g2 (binary (cmpF64 I_F64Lt)))
@@ -2314,6 +2339,30 @@ log1pF a = logF (fConst 1.0 ++ a ++ [I_F64Add])
 
 powF :: [Instr] -> [Instr] -> [Instr]
 powF x y = expF (y ++ logF x ++ [I_F64Mul])
+
+-- See Note [Float max/min in WasmGC]: composed @f64@ fragments.
+selF :: [Instr] -> [Instr] -> [Instr] -> [Instr]
+selF t f c = t ++ f ++ c ++ [I_Select]
+
+-- | Shared @max@\/@min@ shape: pick by @cmp@, fix equal signed
+-- zeros by @zeroVal@ (selected on the sign of @a@), then propagate
+-- a NaN operand (either side) ahead of the numeric pick.
+extremeF :: Instr -> [Instr] -> [Instr] -> [Instr] -> [Instr]
+extremeF cmp zeroVal a b =
+  let base = selF a b (a ++ b ++ [cmp])
+      zcond = (a ++ b ++ [I_F64Eq]) ++ (a ++ fConst 0.0 ++ [I_F64Eq])
+              ++ [I_I32And]
+      zfix = selF zeroVal base zcond
+      s1 = selF a zfix (a ++ a ++ [I_F64Ne])
+   in selF b s1 (b ++ b ++ [I_F64Ne])
+
+maxF :: [Instr] -> [Instr] -> [Instr]
+maxF a b = extremeF I_F64Gt (selF b a negA) a b
+  where negA = a ++ [I_I64ReinterpretF64, I_I64Const 0, I_I64LtS]
+
+minF :: [Instr] -> [Instr] -> [Instr]
+minF a b = extremeF I_F64Lt (selF a b negA) a b
+  where negA = a ++ [I_I64ReinterpretF64, I_I64Const 0, I_I64LtS]
 
 -- Note [Sequential integer-array atomics in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
