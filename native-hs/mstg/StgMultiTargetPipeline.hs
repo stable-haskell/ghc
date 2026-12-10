@@ -82,6 +82,9 @@ module StgMultiTargetPipeline
   , disambiguateTopBinders
   , countRenamed
   , materializeWasmTopRefs
+  , cleanupOptModule
+  , eliminateDeadBindings
+  , inlineSmallWrappers
   ) where
 
 import qualified Data.ByteString as BS
@@ -99,7 +102,7 @@ import MstgCodec (freezeBinary, thawBinary)
 import MstgLint (LintError (..), lintModule)
 import PkgCasHash (sha256)
 import PkgCasWriter (CasDagPlan (..), CasFingerprint, CasIfaceDagSpec (..), casBundleKey, casFourTargets, casKeyHex, casTargetKey, loadCasBundle, planCasDagIface, storeCasBundle)
-import UnifiedMstgPhasePipe (CasDagModulePlan (..), casDagPlanModules, casDagUnitId, moduleDepKeys, moduleKey)
+import UnifiedMstgPhasePipe (CasDagModulePlan (..), casDagPlanModules, casDagUnitId, cleanupOptModule, eliminateDeadBindings, inlineSmallWrappers, moduleDepKeys, moduleKey)
 import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
 import LlvmBitcodeWriter (encodeModule)
 import MstgBridge (toJstgDoc)
@@ -1130,12 +1133,21 @@ compileModulesToTargets opts mms = do
             Left errs -> Left (targetName target ++ ": lint: " ++ unlines (take 3 (map fmtLint errs)))
             Right () -> Right scoped
           else Right scoped
+      -- Lint-guarded cleanup (dead local lets + exact forwarding
+      -- wrappers) runs even with poOptMstg off; under poLint its result
+      -- is re-linted fail-closed before any pass or emission.
+      cleaned <-
+        if poLint opts
+          then case lintModule (cleanupOptModule linted) of
+            Left errs -> Left (targetName target ++ ": lint: " ++ unlines (take 3 (map fmtLint errs)))
+            Right () -> Right (cleanupOptModule linted)
+          else Right (cleanupOptModule linted)
       optimized <-
         if poOptMstg opts
-          then case runMstgPipeline (defaultOptEnv prof) defaultPipeline linted of
+          then case runMstgPipeline (defaultOptEnv prof) defaultPipeline cleaned of
             Left errs -> Left (targetName target ++ ": opt: " ++ unlines (take 3 (map fmtLint errs)))
             Right mm2 -> Right mm2
-          else Right linted
+          else Right cleaned
       bytes <- emitForTarget target optimized (poEntry opts)
       Right (TargetArtifact target bytes optimized)
 
@@ -1309,12 +1321,19 @@ compileModulesToTargetsCached fp cache0 opts mms = do
             Left errs -> Left (targetName target ++ ": lint: " ++ unlines (take 3 (map fmtLint errs)))
             Right () -> Right scoped
           else Right scoped
+      -- Lint-guarded cleanup, as in 'compileModulesToTargets'.
+      cleaned <-
+        if poLint opts
+          then case lintModule (cleanupOptModule linted) of
+            Left errs -> Left (targetName target ++ ": lint: " ++ unlines (take 3 (map fmtLint errs)))
+            Right () -> Right (cleanupOptModule linted)
+          else Right (cleanupOptModule linted)
       optimized <-
         if poOptMstg opts
-          then case runMstgPipeline (defaultOptEnv prof) defaultPipeline linted of
+          then case runMstgPipeline (defaultOptEnv prof) defaultPipeline cleaned of
             Left errs -> Left (targetName target ++ ": opt: " ++ unlines (take 3 (map fmtLint errs)))
             Right mm2 -> Right mm2
-          else Right linted
+          else Right cleaned
       let key = epochCacheKey fp target opts optimized
       case Map.lookup key (unEpochCache cache) of
         Just hit -> do
@@ -1468,10 +1487,10 @@ dumpBmstgStdout opts mms = do
   checkUniqueTopNames pruned
   linted <-
     if poLint opts
-      then case lintModule pruned of
+      then case lintModule (cleanupOptModule pruned) of
         Left errs -> Left ("bmstg-dump: lint: " ++ unlines (take 3 (map fmtLint errs)))
-        Right () -> Right pruned
-      else Right pruned
+        Right () -> Right (cleanupOptModule pruned)
+      else Right (cleanupOptModule pruned)
   Right (freezeBinary linted)
 
 -- | Checked @.bmstg@ decode for pipe re-entry: thaw (bad

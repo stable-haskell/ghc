@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE LambdaCase #-}
 -- | Unified STG/MSTG phase pipe: @StgToMstg -> MstgOpt@ phase table.
 --
 -- The pipe has four phases, reached in order:
@@ -55,6 +56,9 @@ module UnifiedMstgPhasePipe
   , roundTripMstgBytes
   , runMstgOptPhase
   , runMstgOptPhaseLint
+  , eliminateDeadBindings
+  , inlineSmallWrappers
+  , cleanupOptModule
   , mstgOutputName
   , moduleKey
   , moduleDepKeys
@@ -113,7 +117,7 @@ import MstgCasHasher (hashRaw, hashToHex)
 import MstgCodec (freezeBinary, freezeText, thawAny, thawBinary, thawText, utf8ToString)
 import System.IO (hFlush, hSetBinaryMode, stdin, stdout)
 import MstgDriverPipeline (driverOutputName, parseOptMstg, resolvePasses)
-import MstgLint (lintModule)
+import MstgLint (lintModule, malformedBinderInput)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, runMstgPipeline)
 import PkgCasWriter (CasDagPlan (..), CasDagSpec (..), CasFingerprint, casKeyHex, casTargetKey, planCasDag)
 
@@ -375,6 +379,109 @@ roundTripMstgBytes bytes = do
     then Right (mm, True)
     else Left "round-trip: re-frozen .mstg bytes differ from the input (not canonical)"
 
+-- ---------------------------------------------------------------------------
+-- Lint-guarded cleanup: dead bindings + small-wrapper inlining
+-- ---------------------------------------------------------------------------
+
+-- | Drop dead local @Let@ bindings (see Note [Lint-Guarded Cleanup]).
+-- Top-level binders are roots here and never drop in this phase.
+eliminateDeadBindings :: MstgModule -> MstgModule
+eliminateDeadBindings mm
+  | malformedBinderInput mm = mm
+  | otherwise = mm {mstgItems = map cleanItem (mstgItems mm)}
+  where
+    cleanItem (MBindGroup rec binds) = MBindGroup rec (map cleanBind binds)
+    cleanItem item = item
+    cleanBind (MstgBind b rhs) = MstgBind b (cleanRhs rhs)
+    cleanRhs (MClosure u c free args body tr dd) = MClosure u c free args (cleanExpr body) tr dd
+    cleanRhs (MThunk body) = MThunk (cleanExpr body)
+    cleanRhs (MSingleEntry body) = MSingleEntry (cleanExpr body)
+    cleanRhs rhs = rhs
+    cleanExpr = \case
+      MCase scrut b ty alts -> MCase (cleanExpr scrut) b ty [MstgAlt con bs (cleanExpr bd) | MstgAlt con bs bd <- alts]
+      MLet rec binds body -> cleanLet MLet rec binds body
+      MLetNoEscape rec binds body -> cleanLet MLetNoEscape rec binds body
+      MTick s body -> MTick s (cleanExpr body)
+      MSpeculativeEval n fast fb -> MSpeculativeEval n (cleanExpr fast) (cleanExpr fb)
+      MTmcLoop hole input nil con ef tf -> MTmcLoop hole input (cleanExpr nil) con ef tf
+      MSimdCountedLoop n idx bound body -> MSimdCountedLoop n idx bound (cleanExpr body)
+      MChargeBytes n body -> MChargeBytes n (cleanExpr body)
+      e -> e
+    cleanLet mk rec binds body = case [b | b@(MstgBind binder _) <- binds, binderIdent binder `Set.member` live] of
+      [] -> cleanExpr body
+      kept -> mk rec (map cleanBind kept) (cleanExpr body)
+      where
+        live = closeLive (freeVarsExprSet body)
+        closeLive seed =
+          let seed2 = Set.unions (seed : [freeVarsRhsSet rhs | MstgBind binder rhs <- binds, binderIdent binder `Set.member` seed])
+           in if Set.size seed2 == Set.size seed then seed else closeLive seed2
+
+-- | Inline exact forwarding wrappers (see Note [Lint-Guarded Cleanup]):
+-- a non-recursive top-level @f a1..an = g a1..an@ (empty capture row,
+-- callee a declared top binder or external, never itself, never a
+-- two-cycle) retargets each unshadowed @MApp f args@ site at matching
+-- arity to @MApp g args@. Arguments pass through untouched.
+inlineSmallWrappers :: MstgModule -> MstgModule
+inlineSmallWrappers mm
+  | malformedBinderInput mm = mm
+  | otherwise = mm {mstgItems = map cleanItem (mstgItems mm)}
+  where
+    tops = [(binderIdent b, rhs) | MBindGroup _ binds <- mstgItems mm, MstgBind b rhs <- binds]
+    declared = Set.fromList (map fst tops ++ [ident | MstgExternal ident _ _ _ _ _ <- mstgExternals mm])
+    isGlobal ident = case (miUnit ident, miModule ident) of (Just _, Just _) -> True; _ -> False
+    candOf (wid, MClosure _ _ [] args (MApp callee callArgs) _ _)
+      | not (null args), isGlobal wid, isGlobal callee, callee /= wid
+      , callee `Set.member` declared
+      , callArgs == [MVarArg (binderIdent a) | a <- args] = Just (wid, (callee, length args))
+    candOf _ = Nothing
+    raw = Map.fromList (mapMaybe candOf tops)
+    wrappers = Map.filterWithKey (\wid (callee, _) -> fmap fst (Map.lookup callee raw) /= Just wid) raw
+    cleanItem (MBindGroup rec binds) = MBindGroup rec (map cleanBind binds)
+    cleanItem item = item
+    cleanBind (MstgBind b rhs) = MstgBind b (cleanRhs (Set.singleton (binderIdent b)) rhs)
+    cleanRhs blocked (MClosure u c free args body tr dd) = MClosure u c free args (cleanExpr (blocked `Set.union` Set.fromList (map binderIdent args)) body) tr dd
+    cleanRhs blocked (MThunk body) = MThunk (cleanExpr blocked body)
+    cleanRhs blocked (MSingleEntry body) = MSingleEntry (cleanExpr blocked body)
+    cleanRhs _ rhs = rhs
+    cleanExpr blocked = \case
+      MApp fun args
+        | fun `Set.notMember` blocked
+        , Just (callee, arity) <- Map.lookup fun wrappers
+        , length args == arity -> MApp callee args
+      MCase scrut b ty alts -> MCase (cleanExpr blocked scrut) b ty [MstgAlt con bs (cleanExpr (extend bs blocked) bd) | MstgAlt con bs bd <- alts]
+      MLet rec binds body -> MLet rec (map (cleanBindUnder blocked rec binds) binds) (cleanExpr (extendBinds binds blocked) body)
+      MLetNoEscape rec binds body -> MLetNoEscape rec (map (cleanBindUnder blocked rec binds) binds) (cleanExpr (extendBinds binds blocked) body)
+      MTick s body -> MTick s (cleanExpr blocked body)
+      MSpeculativeEval n fast fb -> MSpeculativeEval n (cleanExpr blocked fast) (cleanExpr blocked fb)
+      MTmcLoop hole input nil con ef tf -> MTmcLoop hole input (cleanExpr (extend [hole] blocked) nil) con ef tf
+      MSimdCountedLoop n idx bound body -> MSimdCountedLoop n idx bound (cleanExpr (extend [idx] blocked) body)
+      MChargeBytes n body -> MChargeBytes n (cleanExpr blocked body)
+      e -> e
+    extend bs blocked = blocked `Set.union` Set.fromList (map binderIdent bs)
+    extendBinds binds blocked = extend [b | MstgBind b _ <- binds] blocked
+    cleanBindUnder blocked rec binds (MstgBind binder rhs) =
+      MstgBind binder (cleanRhs (blocked `Set.union` if rec then extendBinds binds (Set.singleton (binderIdent binder)) else Set.singleton (binderIdent binder)) rhs)
+
+-- | Abort note guard: both cleanups are lint-guarded -- a malformed
+-- binder module ('malformedBinderInput': shadowing or rep drift) is
+-- returned unchanged, and under @-dmstg-lint@ the pipeline then refuses
+-- it before pass 0. 'cleanupOptModule' composes wrapper inlining then
+-- dead-binding elimination; it is idempotent on clean modules.
+cleanupOptModule :: MstgModule -> MstgModule
+cleanupOptModule mm = eliminateDeadBindings (inlineSmallWrappers mm)
+
+-- Note [Lint-Guarded Cleanup]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Dead-binding elimination mirrors the peephole rule in 'MstgOpt'
+-- (every 'MstgRhs' is a lazy effect-free value, so an unreachable
+-- binding drops without observable change; liveness closes over
+-- retained sibling right-hand sides, so dead mutual-recursion drops
+-- whole). It runs here so zero-pass selections (@--opt-mstg=none@) and
+-- non-optimizing multi-target compiles still shrink local lets.
+-- Wrapper inlining is shape-only: exact in-order forwarding, empty
+-- capture, declared callee, arity at the site, no shadowing -- never
+-- keyed on binder names, so it cannot special-case a benchmark.
+
 -- | Run the 'PhaseMstgOpt' pipeline: the selected passes (default: the
 -- full 6-pass pipeline) under the target profile with the lint boundary
 -- on. Any violation fails closed with the offending scope.
@@ -389,7 +496,7 @@ runMstgOptPhaseLint
   :: TargetProfile -> Maybe [String] -> Bool -> MstgModule -> Either String MstgModule
 runMstgOptPhaseLint profile sel lintOn mm = do
   passes <- resolvePasses sel
-  case runMstgPipeline ((defaultOptEnv profile) {envLint = lintOn}) passes mm of
+  case runMstgPipeline ((defaultOptEnv profile) {envLint = lintOn}) passes (cleanupOptModule mm) of
     Right optimized -> Right optimized
     Left errs -> Left (unlines (map show errs))
 
