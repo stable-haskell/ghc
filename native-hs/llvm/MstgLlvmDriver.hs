@@ -406,10 +406,15 @@ resolveInput opts = case optInput opts of
           pure jsonPath
     | otherwise -> usage "input must end in .jstg.json or .hs"
 
--- | Extra @clang@ flags for an explicit cross target. The object
--- step compiles @.bc@ for the requested triple; natively-linked
--- executables stay on the host (cross linking needs a target
--- sysroot, which this driver does not invent).
+-- | Extra @clang@ flags pinning the resolved module triple. The
+-- object and link steps compile @.bc@ for exactly the triple the
+-- module was lowered with (the caller stamps the resolved triple
+-- into 'optTarget' after 'resolveTarget'): without the pin, clang's
+-- host default triple (e.g. @arm64-apple-macosx14.0.0@) overrides the
+-- module triple (@arm64-apple-macosx@) and trips
+-- @-Woverride-module@, fatal under @-Wall -Werror@ (w274-s10b).
+-- Cross linking still needs a target sysroot, which this driver does
+-- not invent.
 targetArgs :: Opts -> [String]
 targetArgs opts = case optTarget opts of
   Nothing -> []
@@ -520,7 +525,7 @@ linkExe opts inputs exePath = do
 -- 'sealLinkUnit' (single nursery owner, unified GOT tables, sealed
 -- cross-module prototypes), optionally ThinLTO-summarized, and
 -- written to @OUTDIR\/<Module>.bc@.
-compileMulti :: Opts -> IO [FilePath]
+compileMulti :: Opts -> IO (String, [FilePath])
 compileMulti opts = do
   outDir <- case optOutDir opts of
     Nothing -> usage "--from-jstg-mod needs --out-dir DIR"
@@ -554,7 +559,8 @@ compileMulti opts = do
     Right sealed -> pure sealed
   let withLTO = map (applyLTO (optThinLTO opts)) sealed
   createDirectoryIfMissing True outDir
-  mapM (writeMember outDir) withLTO
+  paths <- mapM (writeMember outDir) withLTO
+  pure (fst target, paths)
   where
     readNamed (name, Left path) = (name,) <$> readJstgDoc path
     readNamed (name, Right path) = (name,) <$> readMstgDoc opts path
@@ -629,6 +635,7 @@ runSingle opts = do
         inputPath <- resolveInput opts
         (, False) <$> readDocFile inputPath
   target <- resolveTarget opts
+  let clangOpts = opts { optTarget = Just (fst target) }
   modul <- case lowerDocWithLayoutTarget
                   (optInfoLayout opts) (optMain opts) target Map.empty Map.empty doc of
     Left err -> fail ("lowering failed: " ++ err)
@@ -649,10 +656,10 @@ runSingle opts = do
           ++ " [info-layout=" ++ show (optInfoLayout opts) ++ "]")
       case (optCompileObj opts, optLinkExe opts) of
         (Just obj, Just exe) -> do
-          compileObj opts outPath obj
-          linkExe opts [obj] exe
-        (Just obj, Nothing) -> compileObj opts outPath obj
-        (Nothing, Just exe) -> linkExe opts [outPath] exe
+          compileObj clangOpts outPath obj
+          linkExe clangOpts [obj] exe
+        (Just obj, Nothing) -> compileObj clangOpts outPath obj
+        (Nothing, Just exe) -> linkExe clangOpts [outPath] exe
         (Nothing, Nothing) -> pure ()
     Nothing
       | pipeIn -> writeStdoutBc opts bytes
@@ -682,10 +689,11 @@ runMulti opts = do
     Just _ ->
       usage "pick one mode: --from-jstg or --from-jstg-mod/--from-mstg-mod"
     Nothing -> pure ()
-  bcPaths <- compileMulti opts
-  linkInputs <- compileMultiObjs opts bcPaths
+  (triple, bcPaths) <- compileMulti opts
+  let clangOpts = opts { optTarget = Just triple }
+  linkInputs <- compileMultiObjs clangOpts bcPaths
   case optLinkExe opts of
-    Just exe -> linkExe opts linkInputs exe
+    Just exe -> linkExe clangOpts linkInputs exe
     Nothing -> pure ()
 
 -- Note [W272 pipe opt levels]
