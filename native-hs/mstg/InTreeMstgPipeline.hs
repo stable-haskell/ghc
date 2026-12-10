@@ -48,6 +48,9 @@ module InTreeMstgPipeline
   , compileHsToMstg
   , writeMstgOutputs
   , loadIrModule
+  , ifaceHashOf
+  , ifaceImportsOf
+  , compiledModuleOfIr
   , applyOptPasses
   , mergeForLink
   , emitClassBytes
@@ -87,7 +90,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
 import UnifiedTargetSettings (BackendLeg (..), checkEpochAgreement, parseCompilerEpoch)
 import System.Directory (createDirectoryIfMissing, doesFileExist, renameFile)
-import System.FilePath ((</>), takeFileName)
+import System.FilePath ((</>), dropExtension, takeFileName)
 import System.IO (hPutStrLn, stderr)
 
 import qualified GHC as G
@@ -694,13 +697,94 @@ checkCompilerEpoch liveStamp pinnedStamp = do
   checkEpochAgreement live pinned
 
 -- | Resume one module from @.mstg@ \/ @-x mstg@, @.bmstg@ \/ @-x bmstg@,
--- or backwards-compatible @.jstg@ \/ @-x jstg@ bytes.
+-- or backwards-compatible @.jstg@ \/ @-x jstg@ bytes. A missing or
+-- unreadable file and corrupt bytes refuse as a plain 'Left' (never an
+-- escaping exception): the driver turns every 'Left' into a clean
+-- exit-1 refusal with no output artifact written.
+-- See Note [W270 Fail-Closed IR Resume].
 loadIrModule :: TargetProfile -> Maybe String -> FilePath -> IO (Either String MstgModule)
 loadIrModule profile langOverride path = do
-  bytes <- BS.readFile path
+  exists <- doesFileExist path
+  if not exists
+    then pure (Left ("in-tree pipeline: IR input does not exist: " ++ path))
+    else do
+      readBack <- (try (BS.readFile path) :: IO (Either SomeException BS.ByteString))
+      case readBack of
+        Left err -> pure (Left ("in-tree pipeline: cannot read IR input " ++ path ++ ": " ++ show err))
+        Right bytes -> pure (decodeIrBytes profile langOverride path bytes)
+
+-- | Decode resumed IR bytes under the fail-closed contract of
+-- 'loadIrModule': unknown formats and corrupt bytes are plain refusals.
+decodeIrBytes :: TargetProfile -> Maybe String -> FilePath -> BS.ByteString -> Either String MstgModule
+decodeIrBytes profile langOverride path bytes =
   case resolveInputFormat langOverride path of
-    Left why -> pure (Left ("in-tree pipeline: " ++ why))
-    Right fmt -> pure (decodeDriverInput profile fmt bytes)
+    Left why -> Left ("in-tree pipeline: " ++ why)
+    Right fmt -> decodeDriverInput profile fmt bytes
+
+-- | The ABI interface hash recorded in a module's @interface@ header
+-- ('addIfaceHash'), or 'Nothing' when the header is absent.
+-- See Note [W270 Fail-Closed IR Resume].
+ifaceHashOf :: MstgModule -> Maybe String
+ifaceHashOf mm = case lookup "interface" (mstgHeader mm) of
+  Just (JObj kvs) -> case lookup "hash" kvs of
+    Just (JStr h) -> Just h
+    _ -> Nothing
+  _ -> Nothing
+
+-- | The sorted home imports recorded in a module's @interface@ header
+-- (module name plus interface hash pairs). Resumed @.bmstg@ units carry
+-- this header from 'processModule', so the strict link closure check
+-- ('linkCompiledJarStrict') sees exactly the imports the @.hs@ compile
+-- recorded; a resumed unit naming a missing home module refuses at
+-- link time instead of degrading to external stubs.
+-- See Note [W270 Fail-Closed IR Resume].
+ifaceImportsOf :: MstgModule -> [(String, String)]
+ifaceImportsOf mm = case lookup "interface" (mstgHeader mm) of
+  Just (JObj kvs) -> nubSort
+    [ (modName, modHash)
+    | JObj fields <- arrItems (lookup "imports" kvs)
+    , Just (JStr modName) <- [lookup "module" fields]
+    , Just (JStr modHash) <- [lookup "hash" fields]
+    ]
+  _ -> []
+  where
+    arrItems (Just (JArr xs)) = xs
+    arrItems _ = []
+
+-- | Assemble the 'CompiledModule' for one resumed IR input: the module
+-- identity comes from the unit itself ('mstgName', falling back to the
+-- file stem for header-less legacy bytes), and the import closure and
+-- interface hash come from the @interface@ header snapshot taken on
+-- the direct (pre-optimization) unit, so a missing-unit resume refuses
+-- through the same strict link as a fresh @.hs@ compile.
+-- See Note [W270 Fail-Closed IR Resume].
+compiledModuleOfIr :: FilePath -> MstgModule -> MstgModule -> CompiledModule
+compiledModuleOfIr path direct optimized = CompiledModule
+  { cmName = if null (mstgName direct) then dropExtension (takeFileName path) else mstgName direct
+  , cmIfaceHash = ifaceHashOf direct
+  , cmImports = ifaceImportsOf direct
+  , cmDirect = direct
+  , cmOptimized = optimized
+  }
+
+-- Note [W270 Fail-Closed IR Resume]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Resume-from-IR used to drop the link closure on the floor: the
+-- driver synthesized 'CompiledModule' rows with an empty import list
+-- and a file-stem name, and 'loadIrModule' let a missing file escape
+-- as a raw IO exception. A resumed @Main.bmstg@ that imports @Lib@
+-- therefore linked (or stubbed) instead of refusing, and a corrupt
+-- @.bmstg@ crashed the driver instead of refusing cleanly. The fix
+-- keeps one contract for both entry paths: 'loadIrModule' refuses
+-- missing, unreadable, and undecodable inputs as 'Left' values, and
+-- 'compiledModuleOfIr' snapshots the @interface@ header (hash plus
+-- sorted home imports) that 'processModule' recorded at @.hs@ compile
+-- time, so 'linkCompiledJarStrict' applies the identical
+-- empty\\/duplicate\\/missing-import\\/bad-entry refusals to resumed
+-- units and fresh compiles alike. Header-less legacy bytes keep the
+-- previous empty-import behavior; every canonical @.bmstg@ carries
+-- the header.
+-- See Note [W270 Fail-Closed IR Resume].
 
 -- | Enter closed nullary top-level closures at value positions:
 -- rewrite @MVar f@ to @MApp f []@ when @f@ names a top-level

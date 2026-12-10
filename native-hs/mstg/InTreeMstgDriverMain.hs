@@ -23,7 +23,7 @@ import Data.Maybe (fromMaybe)
 import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitWith)
-import System.FilePath (dropExtension, takeDirectory, takeFileName)
+import System.FilePath (takeDirectory)
 import System.IO (hPutStrLn, stderr)
 
 import qualified Data.ByteString as BS
@@ -36,6 +36,7 @@ import InTreeMstgPipeline
   , InTreeTarget (..)
   , applyOptPasses
   , compileHsToMstg
+  , compiledModuleOfIr
   , defaultLinkEntry
   , emitBcBytes
   , emitDllBytes
@@ -47,6 +48,7 @@ import InTreeMstgPipeline
   , targetProfileOf
   , writeMstgOutputs
   )
+import PureJvmBootLinker (LinkSpec (..), linkModulesJar, nonClosedReason)
 
 -- | Parsed driver flags.
 data DriverOpts = DriverOpts
@@ -236,21 +238,32 @@ main = do
         forM inputs $ \p -> do
           mm <- either failWith pure =<< loadIrModule profile (doLangOverride opts) p
           mm2 <- either (failWith . unlines) pure (applyOptPasses cfg mm)
-          pure CompiledModule
-            { cmName = dropExtension (takeFileName p)
-            , cmIfaceHash = Nothing
-            , cmImports = []
-            , cmDirect = mm
-            , cmOptimized = mm2
-            }
+          pure (compiledModuleOfIr p mm mm2)
   _ <- writeMstgOutputs (doMstgOut opts) (doBmstgOut opts) (doDump opts) mods
   entry <- case doEntry opts of
     Just explicit -> pure explicit
     Nothing -> either failWith pure (defaultLinkEntry (map cmOptimized mods))
+  -- Fail fast on a non-closed JVM link set (missing home unit,
+  -- duplicate, or empty) before any merge or emission, with the
+  -- linker's deterministic refusal naming the missing module.
+  case (doTarget opts, doOutput opts) of
+    (TargetJvm25, Just _) -> case nonClosedReason mods of
+      Just why -> failWith why
+      Nothing -> pure ()
+    _ -> pure ()
   merged <- either failWith pure (mergeForLink (doLint opts) entry (map cmOptimized mods))
   case doOutput opts of
     Just jarPath -> do
-      jar <- either failWith pure (emitJarBytes merged entry)
+      -- JVM jars link through the strict multi-module linker
+      -- ('linkModulesJar': closed import set, bound entry, no bytes
+      -- on refusal) for both fresh @.hs@ compiles and resumed IR, so
+      -- a missing home unit fails closed here instead of stubbing at
+      -- run time. See Note [W270 Fail-Closed IR Resume].
+      jar <- case doTarget opts of
+        TargetJvm25 ->
+          either failWith (pure . fst)
+            (linkModulesJar (LinkSpec entry (doLint opts)) mods)
+        _ -> either failWith pure (emitJarBytes merged entry)
       createDirectoryIfMissing True (takeDirectory jarPath)
       BS.writeFile jarPath jar
       hPutStrLn stderr ("wrote " ++ jarPath ++ " [" ++ show (BS.length jar) ++ " bytes]")

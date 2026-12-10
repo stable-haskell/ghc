@@ -26,6 +26,7 @@ module PureJvmBootLinker
   , LinkStats (..)
   , linkModulesJar
   , compileLinkJar
+  , nonClosedReason
   ) where
 
 import qualified Data.ByteString as BS

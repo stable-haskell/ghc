@@ -185,9 +185,16 @@ probeDoc doc = do
 -- program. Any managed node lowers back to base-subset JSTG first, so
 -- @0@-pass and @6@-pass modules compile identically.
 mstgToJvmProgram :: MstgModule -> String -> [Integer] -> Either String JvmProgram
-mstgToJvmProgram mm entry args = do
-  doc <- toJstgDoc mm
-  jvmCompileDoc doc entry args
+mstgToJvmProgram mm entry args
+  | null entry =
+      -- An empty entry names no binder; refuse here, at the emitter
+      -- boundary, instead of lowering a program whose generated
+      -- @main@ enters an arbitrary top-level closure.
+      -- See Note [W270 Fail-Closed IR Resume] in InTreeMstgPipeline.
+      Left "jvm: empty entry name"
+  | otherwise = do
+      doc <- toJstgDoc mm
+      jvmCompileDoc doc entry args
 
 -- | Pack a compiled program as an executable @.jar@ with the main
 -- class recorded in the manifest.
