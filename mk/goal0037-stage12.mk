@@ -59,7 +59,7 @@ REAL_PKGS = exe:ghcd exe:ghc lib:ghc-jvm-umbrella lib:pkg-cas lib:cas-ghc-lib
 
 .DEFAULT_GOAL := all
 
-.PHONY: all stage1 stage2 self-check clean check-tools prepare-src multi-module-check stage12-pkg-check
+.PHONY: all stage1 stage2 self-check clean check-tools prepare-src multi-module-check stage12-pkg-check stage1-multilib-check
 
 all: stage1 stage2 ## Build both stages (default).
 
@@ -123,6 +123,22 @@ multi-module-check: stage1 ## Compile multi-module .hs -> JVM jar with exe:ghc a
 	@test -s "$(BUILD)/multi-module/app.jar" || { echo "goal0037: multi-module jar missing/empty" >&2; exit 1; }
 	@java -jar "$(BUILD)/multi-module/app.jar" > "$(BUILD)/multi-module/run.out" 2>/dev/null || { echo "goal0037: multi-module jar failed to run" >&2; exit 1; }
 	@grep -qx 42 "$(BUILD)/multi-module/run.out" || { echo "goal0037: multi-module jar output != 42: $$(cat "$(BUILD)/multi-module/run.out")" >&2; exit 1; }
+
+stage1-multilib-check: stage1 ## Stage1 exe:ghc compiles 2-library chain LibA<-LibB<-Main to JVM jar printing 42.
+	@command -v java >/dev/null 2>&1 || { echo "goal0037: no java found for stage1-multilib-check" >&2; exit 1; }
+	@mkdir -p "$(BUILD)/multi-lib-chain"
+	@printf 'module LibA where\nbaseVal :: Int\nbaseVal = 40\n' > "$(BUILD)/multi-lib-chain/LibA.hs"
+	@printf 'module LibB where\nimport LibA\nmidVal :: Int\nmidVal = LibA.baseVal + 2\n' > "$(BUILD)/multi-lib-chain/LibB.hs"
+	@printf 'module Main where\nimport LibB\nentry = LibB.midVal\n' > "$(BUILD)/multi-lib-chain/Main.hs"
+	@"$(STAGE1_GHC_BIN)" --target=jvm -o "$(BUILD)/multi-lib-chain/app.jar" "$(BUILD)/multi-lib-chain/Main.hs" "$(BUILD)/multi-lib-chain/LibB.hs" "$(BUILD)/multi-lib-chain/LibA.hs"
+	@test -s "$(BUILD)/multi-lib-chain/app.jar" || { echo "goal0037: multi-lib jar missing/empty" >&2; exit 1; }
+	@java -jar "$(BUILD)/multi-lib-chain/app.jar" > "$(BUILD)/multi-lib-chain/run.out" 2>/dev/null || { echo "goal0037: multi-lib jar failed to run" >&2; exit 1; }
+	@grep -qx 42 "$(BUILD)/multi-lib-chain/run.out" || { echo "goal0037: multi-lib jar output != 42: $$(cat "$(BUILD)/multi-lib-chain/run.out")" >&2; exit 1; }
+	@cd "$(BUILD)/multi-lib-chain" && "$(STAGE1_GHC_BIN)" --make --target=jvm -o app-make.jar Main.hs
+	@cmp "$(BUILD)/multi-lib-chain/app.jar" "$(BUILD)/multi-lib-chain/app-make.jar" || { echo "goal0037: --make chain jar differs from explicit" >&2; exit 1; }
+	@rm -f "$(BUILD)/multi-lib-chain/bogus.jar"
+	@cd "$(BUILD)/multi-lib-chain" && "$(STAGE1_GHC_BIN)" --target=bogus -o bogus.jar Main.hs LibB.hs LibA.hs 2>/dev/null && { echo "goal0037: bogus target accepted (chain)" >&2; exit 1; } || true
+	@test ! -e "$(BUILD)/multi-lib-chain/bogus.jar" || { echo "goal0037: bogus target left artifact (chain)" >&2; exit 1; }
 
 stage12-pkg-check: stage2 ## Stage1->stage2 self-host: both exe:ghc compile a real 3-module package; jars byte-identical, run 42.
 	@command -v java >/dev/null 2>&1 || { echo "goal0037: no java found for stage12-pkg-check" >&2; exit 1; }
