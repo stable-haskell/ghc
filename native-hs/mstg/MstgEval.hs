@@ -12,9 +12,17 @@
 module MstgEval
   ( EvalValue (..)
   , EvalError (..)
+  , OptLevel (..)
+  , optLevelLabel
+  , allOptLevels
+  , defaultStepBudget
   , evalModule
   , evalModuleCount
   , evalModuleNF
+  , evalModuleBounded
+  , evalModuleBoundedCount
+  , evalModuleNFBounded
+  , evalModuleNFBoundedCount
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -38,6 +46,28 @@ data EvalValue
 -- | Structured evaluation failure.
 data EvalError = EvalError String
   deriving (Eq, Show)
+
+-- | Optimisation tier for the metamorphic harness in 'MstgCheck':
+-- @Opt0@ is the unoptimised reference, @Opt1@ a peephole/CSE subset,
+-- and @Opt2@ the full default pipeline. The pass mapping itself
+-- lives with the pipeline owner ('MstgCheck' via 'MstgOpt') so this
+-- evaluator stays pipeline-free.
+data OptLevel = Opt0 | Opt1 | Opt2
+  deriving (Eq, Ord, Show)
+
+-- | Command-line spelling of an optimisation tier.
+optLevelLabel :: OptLevel -> String
+optLevelLabel Opt0 = "-O0"
+optLevelLabel Opt1 = "-O1"
+optLevelLabel Opt2 = "-O2"
+
+-- | Every tier, in increasing optimisation order.
+allOptLevels :: [OptLevel]
+allOptLevels = [Opt0, Opt1, Opt2]
+
+-- | Default step budget (fuel units) for the unbounded entry points.
+defaultStepBudget :: Int
+defaultStepBudget = 10000000
 
 type Addr = Int
 type LocalEnv = [(MstgIdent, Binding)]
@@ -558,25 +588,69 @@ globalEnv mm = concatMap itemDefs (mstgItems mm) ++ mapMaybe extConDef (mstgExte
       MSingleEntry body -> (binderIdent binder, GThunk body)
       MSelector field con scrut -> (binderIdent binder, GSelector field con scrut)
 
-initialStore :: EvalStore
-initialStore = EvalStore 0 Map.empty 0 10000000
+initialStoreWith :: Int -> EvalStore
+initialStoreWith budget = EvalStore 0 Map.empty 0 budget
+
+-- | Refuse non-positive budgets before any step runs, so a zero or
+-- negative budget can never masquerade as a successful evaluation.
+checkBudget :: Int -> Either EvalError ()
+checkBudget budget
+  | budget <= 0 = Left (EvalError "step budget must be positive")
+  | otherwise = Right ()
+
+stepsUsed :: Int -> EvalStore -> Int
+stepsUsed budget store = budget - stFuel store
 
 -- | Evaluate a top-level closure applied to argument values.
 evalModule :: MstgModule -> MstgIdent -> [EvalValue] -> Either EvalError EvalValue
 evalModule mm entry args = fmap fst (evalModuleCount mm entry args)
+
+-- | Bounded evaluation: at most @budget@ fuel units (one per forced
+-- thunk, application, TMC/SIMD loop iteration) before failing closed
+-- with a fuel-exhaustion error instead of diverging.
+evalModuleBounded :: Int -> MstgModule -> MstgIdent -> [EvalValue] -> Either EvalError EvalValue
+evalModuleBounded budget mm entry args =
+  fmap (\(val, _, _) -> val) (evalModuleBoundedCount budget mm entry args)
+
+-- | Bounded evaluation reporting @(value, thunk forces, steps used)@.
+-- Steps used is the fuel consumed, so @steps <= budget@ on success
+-- and the metamorphic harness can assert both bounds directly.
+evalModuleBoundedCount :: Int -> MstgModule -> MstgIdent -> [EvalValue] -> Either EvalError (EvalValue, Int, Int)
+evalModuleBoundedCount budget mm entry args = case checkBudget budget of
+  Left err -> Left err
+  Right () -> case entryExpr globals entry args of
+    Left err -> Left err
+    Right (env, expr) -> case unEval (evalExpr env expr) globals (initialStoreWith budget) of
+      Left err -> Left err
+      Right (val, store) -> Right (val, stForces store, stepsUsed budget store)
+  where
+    globals = globalEnv mm
 
 -- | Evaluate to normal form: the weak-head-normal result with every nested
 -- thunk field forced ('VCon' spines are fully evaluated, sharing
 -- memoized thunks). Total only for finite values; the weak-head-normal
 -- entry points stay lazy behind 'VThunkRef' by design.
 evalModuleNF :: MstgModule -> MstgIdent -> [EvalValue] -> Either EvalError EvalValue
-evalModuleNF mm entry args = case entryExpr globals entry args of
+evalModuleNF mm entry args =
+  fmap (\(val, _, _) -> val) (evalModuleNFBoundedCount defaultStepBudget mm entry args)
+
+-- | Bounded normal-form evaluation (value only).
+evalModuleNFBounded :: Int -> MstgModule -> MstgIdent -> [EvalValue] -> Either EvalError EvalValue
+evalModuleNFBounded budget mm entry args =
+  fmap (\(val, _, _) -> val) (evalModuleNFBoundedCount budget mm entry args)
+
+-- | Bounded normal-form evaluation reporting
+-- @(value, thunk forces, steps used)@ across both phases.
+evalModuleNFBoundedCount :: Int -> MstgModule -> MstgIdent -> [EvalValue] -> Either EvalError (EvalValue, Int, Int)
+evalModuleNFBoundedCount budget mm entry args = case checkBudget budget of
   Left err -> Left err
-  Right (env, expr) -> case unEval (evalExpr env expr) globals initialStore of
+  Right () -> case entryExpr globals entry args of
     Left err -> Left err
-    Right (val, store) -> case unEval (forceDeep val) globals store of
+    Right (env, expr) -> case unEval (evalExpr env expr) globals (initialStoreWith budget) of
       Left err -> Left err
-      Right (nf, _) -> Right nf
+      Right (val, store) -> case unEval (forceDeep val) globals store of
+        Left err -> Left err
+        Right (nf, store2) -> Right (nf, stForces store2, stepsUsed budget store2)
   where
     globals = globalEnv mm
 
@@ -592,13 +666,8 @@ forceDeep val = do
 -- forces alongside the value. A shared @diamond@ thunk forced twice
 -- through one binding reports exactly one computation.
 evalModuleCount :: MstgModule -> MstgIdent -> [EvalValue] -> Either EvalError (EvalValue, Int)
-evalModuleCount mm entry args = case entryExpr globals entry args of
-  Left err -> Left err
-  Right (env, expr) -> case unEval (evalExpr env expr) globals initialStore of
-    Left err -> Left err
-    Right (val, store) -> Right (val, stForces store)
-  where
-    globals = globalEnv mm
+evalModuleCount mm entry args =
+  fmap (\(val, forces, _) -> (val, forces)) (evalModuleBoundedCount defaultStepBudget mm entry args)
 
 -- | Resolve a top-level entry applied to argument values to the local
 -- environment and expression to evaluate. Function entries bind their

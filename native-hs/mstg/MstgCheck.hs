@@ -983,12 +983,16 @@ main = do
   okG9 <- checkWorkerTierNegatives
   okG10 <- checkGeneralEquiv
   okG11 <- checkGeneralLint
+  -- H. Phase-2 perf metamorphic fuzzing: -O0/-O1/-O2 equality under
+  -- bounded step budgets (INV-QUAL-003).
+  okH <- checkOptMetamorphic
   let allOk =
         [ okA1, okA2, okA3, okA4, okA5, okA6, okB
         , okC1, okC2, okC3, okC4, okC5, okC6, okC7
         , okD1, okD2, okD3, okD4, okD5, okD6, okD7, okD8, okD9
         , okE1, okE2, okE3, okE4, okE5, okE6, okE7, okF
         , okG1, okG2, okG3, okG4, okG5, okG6, okG7, okG8, okG9, okG10, okG11
+        , okH
         ]
   putStrLn (show (length (filter id allOk)) ++ "/" ++ show (length allOk) ++ " check groups green")
   if and allOk then exitSuccess else exitFailure
@@ -1289,4 +1293,86 @@ checkGeneralLint = runCheck "general fixtures lint clean" (all (== Right ()) (ma
       , fusR1Module, fusR2Module, workerModule, workerMutModule
       , workerForeignModule, workerUnsatModule
       ]
+
+-- H. Opt-level metamorphic harness (INV-QUAL-003).
+
+-- | Pass pipeline per tier: @-O0@ is the identity reference, @-O1@
+-- the cheap peephole/CSE/selector subset, @-O2@ the full pipeline.
+optLevelPipeline :: OptLevel -> [MstgToDo]
+optLevelPipeline Opt0 = []
+optLevelPipeline Opt1 =
+  [passPeephole, passLocalCse, passSingleEntrySelector, passVirtualCon, passChargeCoalesce]
+optLevelPipeline Opt2 = defaultPipeline
+
+-- | Bounded step budget shared by every metamorphic case.
+metaBudget :: Int
+metaBudget = 1000000
+
+data MetaCase = MetaCase
+  { mcName :: String
+  , mcModule :: MstgModule
+  , mcEntry :: MstgIdent
+  , mcArgs :: [EvalValue]
+  , mcDeep :: Bool
+  }
+
+-- | Arithmetic (fib, known-case fold), loop (contified countdown,
+-- list map) and closure (lambda-lifted adder, worker tier) corpora.
+metaCases :: [MetaCase]
+metaCases =
+  [ MetaCase "arith-fib" fibModule fibIdent [VInt 18] False
+  , MetaCase "arith-known" knownCaseModule (g "eval1") [] False
+  , MetaCase "loop-cont" contModule contLoopIdent [VInt 7, VInt 0] False
+  , MetaCase "loop-map" mapIncModule mapIncIdent [testList [1, 2, 3, 4]] True
+  , MetaCase "closure-lift" llModule llApplyIdent [VInt 3, VInt 4] False
+  , MetaCase "closure-worker" workerModule workerMainIdent [] False
+  ]
+
+evalMeta :: Bool -> Int -> MstgModule -> MstgIdent -> [EvalValue] -> Either EvalError (EvalValue, Int, Int)
+evalMeta True budget mm entry args = evalModuleNFBoundedCount budget mm entry args
+evalMeta False budget mm entry args = evalModuleBoundedCount budget mm entry args
+
+isMetaLeft :: Either a b -> Bool
+isMetaLeft (Left _) = True
+isMetaLeft _ = False
+
+checkOptMetamorphic :: Check
+checkOptMetamorphic = do
+  okLabels <- runCheck "meta opt labels -O0/-O1/-O2"
+    (map optLevelLabel allOptLevels == ["-O0", "-O1", "-O2"])
+  okCounts <- runCheck "meta opt pass counts (0/5/full)"
+    (map (length . optLevelPipeline) allOptLevels == [0, 5, length defaultPipeline]
+       && length defaultPipeline > 5)
+  oks <- mapM checkMetaCase metaCases
+  okNeg0 <- runCheck "meta budget 0/-1 fails closed"
+    (all isMetaLeft [evalMeta (mcDeep c) b (mcModule c) (mcEntry c) (mcArgs c) | c <- metaCases, b <- [0, -1]])
+  okNegTiny <- runCheck "meta tiny budget fails closed (fib)"
+    (isMetaLeft (evalModuleBounded 1 fibModule fibIdent [VInt 18]))
+  return (okLabels && okCounts && and oks && okNeg0 && okNegTiny)
+  where
+    checkMetaCase :: MetaCase -> Check
+    checkMetaCase mc = do
+      let env = defaultOptEnv (targetProfileFor (mstgTarget (mcModule mc)))
+      let results = map (runMetaLevel env mc) allOptLevels
+      case collectRights results of
+        Left err -> runCheck ("meta " ++ mcName mc ++ " eval: " ++ show err) False
+        Right vals -> do
+          let same = case vals of
+                [] -> False
+                ((ref, _) : _) -> all (\(v, steps) -> v == ref && steps <= metaBudget) vals
+          runCheck ("meta " ++ mcName mc ++ " -O0=-O1=-O2 within budget") same
+
+collectRights :: [Either String a] -> Either String [a]
+collectRights [] = Right []
+collectRights (Left err : _) = Left err
+collectRights (Right val : rest) = case collectRights rest of
+  Left err -> Left err
+  Right vals -> Right (val : vals)
+
+runMetaLevel :: MstgOptEnv -> MetaCase -> OptLevel -> Either String (EvalValue, Int)
+runMetaLevel env c level = case runMstgPipeline env (optLevelPipeline level) (mcModule c) of
+  Left errs -> Left (optLevelLabel level ++ " lint: " ++ show (take 1 errs))
+  Right optimized -> case evalMeta (mcDeep c) metaBudget optimized (mcEntry c) (mcArgs c) of
+    Left err -> Left (optLevelLabel level ++ " eval: " ++ show err)
+    Right (val, _, steps) -> Right (val, steps)
 
