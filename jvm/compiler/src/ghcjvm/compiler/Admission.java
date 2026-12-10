@@ -927,6 +927,22 @@ public final class Admission {
   static final String HS_FREE_STABLE_PTR_LABEL = "hs_free_stable_ptr";
 
   /**
+   * W276-s1d StaticPtr-table rows: the exact {@code foreign ccall unsafe
+   * static} labels of {@code GHC.Internal.StaticPtr}
+   * ({@code hs_spt_lookup(addr, void#) -> addr}, the key-pointer lookup
+   * behind {@code unsafeLookupStaticPtr}/{@code deRefStaticPtr}: miss
+   * answers the null addr the Haskell null check expects, hit the
+   * identity addr {@code addrToAny#} inverts; and {@code
+   * hs_spt_key_count(void#) -> word64}, the table-size read). Both lower
+   * through the generic {@code MallocOps.invokeForeign} bridge, whose
+   * pre-plan switch already intercepts exactly these labels (no native
+   * downcall). {@code hs_spt_keys} stays refused in this slice. Every
+   * other conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String SPT_LOOKUP_LABEL = "hs_spt_lookup";
+  static final String SPT_KEY_COUNT_LABEL = "hs_spt_key_count";
+
+  /**
    * HELLO-FFI store rows: exact labels for the pinned RTS global
    * stores (Globals.c first-winner slots, Thread.hs:259 unsafe ccall
    * Ptr -&gt; IO Ptr). Lower to the synchronous {@code
@@ -3432,7 +3448,7 @@ public final class Admission {
               // every other foreign op still dies in needFeature (ADR 0015).
               // See Note [A8T-2 Spec anchor]: this arm must not call
               // Primops.spec (unchecked throw once ffi is supported).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdSetErrno(op) || timerManagerControlFd(op) || ioManagerWakeupFd(op) || ioManagerControlFd(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdSetErrno(op) || timerManagerControlFd(op) || ioManagerWakeupFd(op) || ioManagerControlFd(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || sptForeign(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
           || freeHaskellFunPtrForeign(op) || createAdjustorForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdLseek64(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fcntlOfdLock(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
       || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || debugErrLn(op) || debugLn(op) || getpidForeign(op) || pollFdWait(op) || kqueueFdWait(op) || keventFdWait(op) || pipe2Foreign(op) || processForeign(op) || asciiForeign(op) || textForeign(op)) {
@@ -6534,6 +6550,38 @@ public final class Admission {
       }
       List<Rep> token = argReps(op.args().get(1));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * W276-s1d StaticPtr-table rows (see {@link #SPT_LOOKUP_LABEL}):
+     * exact {@code foreign ccall unsafe static} function shapes
+     * {@code hs_spt_lookup(addr, void#) -> addr} and {@code
+     * hs_spt_key_count(void#) -> word64}. Any other label, conv,
+     * safety, target, function flag, arity, or rep stays refused.
+     */
+    boolean sptForeign(OpE op) {
+      Op o = op.op();
+      if (!"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())) {
+        return false;
+      }
+      if (SPT_LOOKUP_LABEL.equals(o.name())) {
+        if (op.args().size() != 2 || !ONE_ADDR.equals(op.resultReps())) {
+          return false;
+        }
+        if (!ONE_ADDR.equals(argReps(op.args().get(0)))) {
+          return false;
+        }
+        return foreignToken(argReps(op.args().get(1)));
+      }
+      if (SPT_KEY_COUNT_LABEL.equals(o.name())) {
+        return op.args().size() == 1
+            && ONE_WORD64.equals(op.resultReps())
+            && foreignToken(argReps(op.args().get(0)));
+      }
+      return false;
     }
 
     /**

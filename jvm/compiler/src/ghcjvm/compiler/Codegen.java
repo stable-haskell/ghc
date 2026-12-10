@@ -29747,6 +29747,9 @@ final class Codegen {
     } else if (Admission.EVENT_IO_MANAGER_THREAD_STORE_LABEL.equals(label)
         || Admission.TIMER_IO_MANAGER_THREAD_STORE_LABEL.equals(label)) {
       emitIOManagerThreadStore(op, k, m);
+    } else if (Admission.SPT_LOOKUP_LABEL.equals(label)
+        || Admission.SPT_KEY_COUNT_LABEL.equals(label)) {
+      emitSptForeign(op, k, m);
     } else if (Admission.HS_FREE_STABLE_PTR_LABEL.equals(label)) {
       emitHsFreeStablePtr(op, k, m);
     } else if (Admission.FD_WRITE_SAFE_LABEL.equals(label)) {
@@ -34077,6 +34080,40 @@ final class Codegen {
     cb.checkcast(CD_Object);
     cb.invokestatic(CD_STABLEPTROPS, "free", MT_STABLEPTROPS_FREE);
     deliver(List.of(), k, m);
+  }
+
+  /**
+   * W276-s1d StaticPtr-table bridge: the exact {@code hs_spt_lookup(addr,
+   * void#) -> addr} / {@code hs_spt_key_count(void#) -> word64} shapes
+   * (backstop-mirroring {@link Admission#sptForeign}) route through the
+   * generic user-foreign leg into {@code MallocOps.invokeForeign}, whose
+   * pre-plan switch intercepts both labels: lookup reads the two-word
+   * fingerprint at the key addr (miss/null -> null addr, hit -> the
+   * registered closure's identity addr) and key_count answers the table
+   * size. Both labels are special symbols there, so the plan path falls
+   * back to the boxed intercept (never a native downcall). Admission
+   * has already refused every other shape; the guards below stay as
+   * backstops, and a shape surprise refuses identically.
+   */
+  private void emitSptForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    boolean lookup = Admission.SPT_LOOKUP_LABEL.equals(label);
+    if ((!lookup && !Admission.SPT_KEY_COUNT_LABEL.equals(label))
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != (lookup ? 2 : 1)
+        || !List.of(lookup ? Rep.ADDR : Rep.WORD64).equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    if (lookup && !Rep.ADDR.equals(userFfiArgRep(op.args().get(0), m))) {
+      throw refuseForeignReached(label);
+    }
+    if (!zeroWidthArg(op.args().get(op.args().size() - 1), m)) {
+      throw refuseStateToken(label);
+    }
+    emitUserForeign(op, k, m);
   }
 
   /**
