@@ -1160,7 +1160,43 @@ public final class SourceDriver {
     }
   }
 
+  /**
+   * W274: whitespace-joined flag tokens expand before parsing. The
+   * testsuite harness splits its way flags on whitespace, so a row
+   * whose diagnostic pair ({@code -fshow-warning-groups} +
+   * {@code -fno-diagnostics-show-caret}, source-span/caret and
+   * warning-group rendering) or own flags
+   * ({@code -fdefer-type-errors -fno-max-valid-hole-fits},
+   * {@code -freduction-depth=10 <pair>}) arrives as one joined token
+   * must reach the parser as separate tokens: ridden whole, stock GHC
+   * banners the joined spelling unrecognised and the -p/-v gates name
+   * the whole token instead of the bad part. Only dash-led tokens
+   * whose every whitespace-separated part is dash-led expand; a value
+   * or source spelling containing spaces is never split.
+   */
+  private static String[] expandJoinedFlagTokens(String[] argv) {
+    java.util.List<String> out = new java.util.ArrayList<>(argv.length);
+    for (String arg : argv) {
+      boolean joined = arg.length() > 1 && arg.charAt(0) == '-'
+          && (arg.indexOf(' ') >= 0 || arg.indexOf('\t') >= 0);
+      if (joined) {
+        String[] parts = arg.trim().split("\\s+");
+        boolean allDashLed = parts.length > 1;
+        for (String part : parts) {
+          allDashLed &= part.length() > 1 && part.charAt(0) == '-';
+        }
+        if (allDashLed) {
+          out.addAll(java.util.List.of(parts));
+          continue;
+        }
+      }
+      out.add(arg);
+    }
+    return out.toArray(new String[0]);
+  }
+
   private static int runRequest(String[] argv) {
+    argv = expandJoinedFlagTokens(argv);
     String output = null;
     String opt = "-O1";
     double timeoutS = 1800;
