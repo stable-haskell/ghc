@@ -80,7 +80,9 @@ def collect_ready_pixel_runs(apply: bool = False) -> List[Dict[str, Any]]:
         expected = items[0]["n"]
         if len({i["k"] for i in items}) < expected:
             continue
-        if any(i.get("status") in ("running", "queued") for i in items):
+        if any(i.get("status") in ("running", "queued", "cancelled") for i in items):
+            continue
+        if any(float(i.get("finished_at") or 0) - float(i.get("started_at") or 0) < 120 for i in items):
             continue
         seen_variants.add(variant)
         stamp = REPO / ".build" / f"pixel-ingested-{variant}-{rev}"
@@ -101,12 +103,13 @@ def collect_ready_pixel_runs(apply: bool = False) -> List[Dict[str, Any]]:
             sdir = out_dir / f"shard-{item['k']}"
             sdir.mkdir(parents=True, exist_ok=True)
             for fname in ("junit.xml", "summary.txt"):
-                r2 = _run(["scp", "-o", "BatchMode=yes", "-o", "IdentityAgent=none", "-o", "ConnectTimeout=10",
+                r2 = _run(["scp", "-p", "-o", "BatchMode=yes", "-o", "IdentityAgent=none", "-o", "ConnectTimeout=10",
                            f"{host}:{rdir}/{fname}", str(sdir / fname)], timeout=120)
                 if r2.returncode != 0 and fname == "junit.xml":
                     ok = False
             jx = sdir / "junit.xml"
-            if not jx.is_file() or jx.stat().st_size < 100:
+            started = float(item.get("started_at") or 0)
+            if not jx.is_file() or jx.stat().st_size < 100 or (started and jx.stat().st_mtime + 60 < started):
                 ok = False
             else:
                 xmls.append(jx)
