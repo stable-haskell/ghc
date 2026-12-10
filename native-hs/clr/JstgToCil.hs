@@ -272,7 +272,7 @@ lowerDocWithNameEntry ment asmName doc = do
   -- future 'PapExt' value still refuses at lowering, never
   -- silently. Lenient mode keeps every arm (see
   -- 'lowerDocLenient').
-  papApplies <- lowerPapApplyMethods
+  papApplies <- lowerPapApplyMethods codeRef
     [t | t <- papTargets paps, not (isPapExtTarget t)]
   entryMains <- case ment of
     Nothing -> return []
@@ -354,7 +354,7 @@ lowerDocLenient doc = do
   let dSet = tailDepthSet ordered
   lowered <- mapM (tryBinding codeRef table conMap tyconMap paps extMap extVals dSet)
     ordered
-  papApplies <- lowerPapApplyMethods (papTargets paps)
+  papApplies <- lowerPapApplyMethods codeRef (papTargets paps)
   let methods = sortOn metName (concatMap fst lowered ++ papApplies)
       refusals = [(name, why) | (_, Just (name, why)) <- lowered]
       codeDef = CilTypeDef
@@ -481,7 +481,7 @@ lowerBootAssemblyEntry ment asmName docs = do
   let usedPapCodes = Set.unions [u | (_, _, u, _) <- lowered]
       livePapTargets = [t | t <- papTargets paps
                           , Set.member (papTargetCode t) usedPapCodes]
-  papApplies <- lowerPapApplyMethods livePapTargets
+  papApplies <- lowerPapApplyMethods papHostRef livePapTargets
   let refusals = [(name, why) | (_, _, _, Just (name, why)) <- lowered]
       byHome = Map.fromListWith (++)
         [(home, ms) | (home, ms, _, _) <- lowered]
@@ -8760,15 +8760,29 @@ papTargets = sortOn papTargetCode . Map.elems
 maxPapApply :: Int
 maxPapApply = 6
 
+-- Note [Pap saturation over-application]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- An opaque Pap applied to more extras than its remaining arity
+-- (@total > plen@) saturates: the exact prefix call runs first and
+-- its (closure) result is applied to the remaining extras through
+-- @PapApplyE@ (@E = total - plen@, @1 <= E <= K@ for Paps built by
+-- 'emitPap', whose captured count is below @plen@). The saturation
+-- hop is method-terminal, so it carries @tail.@ (see Note [Tail call
+-- verification]). Only a forged Pap whose excess exceeds the extras
+-- supplied (@E > K@, unreachable from 'emitPap' values) yields null.
+-- Known over-application never reaches here (direct callers use the
+-- GT arm in 'lowerKnownCall'); this arm serves opaque values.
+--
 -- | Emit the per-assembly @PapApplyK@ dispatch entries (@K = 0..6@):
 -- each switches on the Pap code, completes exact applications
 -- (unboxing captured and extra lanes per the target signature),
--- rebuilds under-applied Paps with the extended capture, and yields
--- null on over-application (known over-application never reaches
--- here: direct callers use the GT arm). Locals are @total@ (captured
--- plus extras), @code@, the rebuilt array, and the copy index.
-lowerPapApplyMethods :: [PapTarget] -> Either String [CilMethod]
-lowerPapApplyMethods targets =
+-- rebuilds under-applied Paps with the extended capture, and
+-- saturates over-applied Paps (see Note [Pap saturation
+-- over-application]). Locals are @total@ (captured plus extras),
+-- @code@, the rebuilt array, and the copy index. The first argument
+-- is the Pap dispatch host class the saturation hop calls back into.
+lowerPapApplyMethods :: CilTypeRef -> [PapTarget] -> Either String [CilMethod]
+lowerPapApplyMethods host targets =
   mapM applyMethod [0 .. maxPapApply]
   where
     applyMethod :: Int -> Either String CilMethod
@@ -8807,12 +8821,13 @@ lowerPapApplyMethods targets =
     branch :: Int -> PapTarget -> Int -> Either String [CilInstr]
     branch k tgt i = do
       done <- complete k tgt
+      sat <- saturatePapApply k tgt i
       return ([ ILdLoc 0, ILdcI4 (fromIntegral plen :: Int32)
         , IBeq (Label exact)
         , ILdLoc 0, ILdcI4 (fromIntegral plen :: Int32)
-        , IBlt (Label under)
-        , ILdNull, IRet
-        , ILabel (Label under) ]
+        , IBlt (Label under) ]
+        ++ sat
+        ++ [ ILabel (Label under) ]
         ++ rebuild k code
         ++ [ ILabel (Label exact) ] ++ done)
       where
@@ -8885,6 +8900,50 @@ lowerPapApplyMethods targets =
               , ILdcI4 (fromIntegral j :: Int32), ILdElem ElemRef ]
           | otherwise = unboxTo ty
               [ILdArg (fromIntegral (j - captured + 1) :: Word32)]
+    -- | Saturate an over-applied Pap (see Note [Pap saturation
+    -- over-application]): for each excess @E = total - plen@ in
+    -- @[1..K]@, call the target with the captured lanes plus the
+    -- first @K-E@ extras, box the closure result, and apply the
+    -- remaining extras through a terminal @tail. PapApplyE@ hop.
+    -- Excess beyond @K@ (a forged Pap) falls through to null.
+    saturatePapApply :: Int -> PapTarget -> Int -> Either String [CilInstr]
+    saturatePapApply k tgt i = do
+      arms <- mapM satArm [1 .. k]
+      return (concat [test e | e <- [1 .. k]] ++ [ILdNull, IRet]
+        ++ concat arms)
+      where
+        plen = targetArity tgt
+        satLbl e = "apply" ++ show k ++ "$t" ++ show i ++ "$s" ++ show e
+        test e = [ILdLoc 0, ILdcI4 (fromIntegral (plen + e) :: Int32)
+                 , IBeq (Label (satLbl e))]
+        (method, params, ret) = case tgt of
+          PapTop _ m ps r _ _ -> (m, ps, r)
+          PapLocal _ m ps r _ _ -> (m, ps, r)
+          PapExt key n r _ _ ->
+            ("ext_" ++ sanitizeName key, replicate n TObject, r)
+        site = CallSite (papTargetHome tgt) method False [] ret params
+        satArm :: Int -> Either String [CilInstr]
+        satArm e = do
+          loads <- concat <$> mapM (uncurry (loadLaneSat cap)) (zip [0 ..] params)
+          let call = loads ++ [ICall site]
+          packed <- case ret of
+            TVoid -> Right (call ++ [ILdNull])
+            _ -> boxToObject (ret, call)
+          let remArgs = [ILdArg (fromIntegral (k - e + j + 1) :: Word32)
+                        | j <- [0 .. e - 1]]
+              applySite = CallSite host (papApplyName e) False [] TObject
+                (TObject : replicate e TObject)
+          return ([ILabel (Label (satLbl e))] ++ packed ++ remArgs
+            ++ [ITail (ICall applySite), IRet])
+          where
+            cap = plen + e - k
+            loadLaneSat :: Int -> Int -> CilType -> Either String [CilInstr]
+            loadLaneSat capN j ty
+              | j < capN = unboxTo ty
+                  [ ILdArg 0, ILdFld papArgsSite
+                  , ILdcI4 (fromIntegral j :: Int32), ILdElem ElemRef ]
+              | otherwise = unboxTo ty
+                  [ILdArg (fromIntegral (j - capN + 1) :: Word32)]
 
 -- | Lower an exact-arity external call to its per-arity typed stub
 -- ('ext_<name>__<arity>' in the code class). The declared external
@@ -8892,7 +8951,7 @@ lowerPapApplyMethods targets =
 -- the observed arity; each stub returns its declared result type.
 lowerExtCall :: LEnv -> Ast.AstIdent -> [Ast.AstArg] -> Callee
   -> Lower (CilType, [CilInstr])
-lowerExtCall _env fun args cal = do
+lowerExtCall env fun args cal = do
   lowered <- mapM lowerArg args
   let wanteds = calParams cal
   if length lowered /= length wanteds
@@ -8904,7 +8963,15 @@ lowerExtCall _env fun args cal = do
           Right parts -> return (concat parts)
       let site = CallSite (calHome cal) (calWrapper cal) False []
             (calRet cal) wanteds
-      return (calRet cal, coerced ++ [ICall site])
+          -- A method-terminal external call (tail position, return
+          -- type matching the enclosing method) carries @tail.@ so
+          -- the caller frame is released before entering the stub;
+          -- 'fixTailCalls' strips the prefix wherever the epilogue
+          -- does not immediately return from it (see Note [Tail call
+          -- verification]).
+          extTail = leTail env && calRet cal == leRet env
+          call = if extTail then ITail (ICall site) else ICall site
+      return (calRet cal, coerced ++ [call])
 
 -- | Lower a higher-order call whose target is not a known callee,
 -- external, or local (a parameter or @let@-bound function value): the
