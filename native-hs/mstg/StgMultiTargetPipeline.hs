@@ -54,6 +54,13 @@ module StgMultiTargetPipeline
   , targetProfile
   , PipelineOpts (..)
   , defaultPipelineOpts
+  , MstgOptTier (..)
+  , optTierLevel
+  , parseOptTier
+  , optTierPasses
+  , pipelineOptTier
+  , runMstgOptTier
+  , compileModulesToTargetsTiered
   , TargetArtifact (..)
   , compileModulesToTargets
   , compileModulesToTargetsCached
@@ -106,7 +113,7 @@ import MstgLint (LintError (..), lintModule)
 import PkgCasHash (sha256)
 import PkgCasWriter (CasDagPlan (..), CasFingerprint, CasIfaceDagSpec (..), casBundleKey, casFourTargets, casKeyHex, casTargetKey, loadCasBundle, planCasDagIface, storeCasBundle)
 import UnifiedMstgPhasePipe (CasDagModulePlan (..), casDagPlanModules, casDagUnitId, cleanupOptModule, eliminateDeadBindings, foldDuplicateBindings, inlineSmallWrappers, moduleDepKeys, moduleKey, specializeKnownConstructors)
-import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
+import MstgOpt (MstgToDo, defaultOptEnv, defaultPipeline, passPeephole, passSingleEntrySelector, runMstgPipeline)
 import LlvmBitcodeWriter (encodeModule)
 import MstgBridge (toJstgDoc)
 import MstgToArm64Atoms (CompiledNative (..), compileMstgModuleWithEntry)
@@ -229,6 +236,60 @@ data PipelineOpts = PipelineOpts
 -- | Defaults: @entry@, all targets, 0-pass, lint on.
 defaultPipelineOpts :: PipelineOpts
 defaultPipelineOpts = PipelineOpts "entry" allTargets False True
+
+-- Note [MstgOptTier Levels]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The metamorphic @-O0@/@-O1@/@-O2@ door for this pipeline: every
+-- tier is semantics-preserving, so identical runtime stdout is the
+-- contract and any divergence is an optimizer defect. @OptNone@
+-- (@-O0@) runs no 'MstgOpt' pass (the lint-guarded 'cleanupOptModule'
+-- sweep in 'compileOneTarget' still runs, exactly as the legacy
+-- @poOptMstg=False@ path always did). @OptSafe@ (@-O1@) is the
+-- conservative subset whose folds are purely local: peephole
+-- constant folding \/ known-constructor \/ dead-let elimination and
+-- single-entry selector shortening. @OptFull@ (@-O2@) is the whole
+-- 'defaultPipeline'. Unknown spellings fail closed, never silently
+-- downgrade to a neighbouring tier. The legacy Boolean maps
+-- @False@->@OptNone@ and @True@->@OptFull@ ('pipelineOptTier'), so
+-- existing callers keep byte-identical behaviour.
+data MstgOptTier = OptNone | OptSafe | OptFull
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Numeric level of a tier: @-O0@\/@-O1@\/@-O2@ spell @0@\/@1@\/@2@.
+optTierLevel :: MstgOptTier -> Int
+optTierLevel = fromEnum
+
+-- | Parse an optimization-level spelling. Accepts exactly
+-- @-O0@\/@--opt-mstg=none@, @-O1@\/@-O@, and
+-- @-O2@\/@--opt-mstg@\/@--opt-mstg=all@; anything else (including
+-- @-O3@ and bare pass lists) refuses fail-closed.
+parseOptTier :: String -> Either String MstgOptTier
+parseOptTier lvl
+  | lvl == "-O0" || lvl == "--opt-mstg=none" = Right OptNone
+  | lvl == "-O1" || lvl == "-O" = Right OptSafe
+  | lvl == "-O2" || lvl == "--opt-mstg" || lvl == "--opt-mstg=all" = Right OptFull
+  | otherwise = Left ("unknown optimization level: " ++ lvl ++ " (want -O0|-O1|-O2)")
+
+-- | The pass list of one tier (see Note [MstgOptTier Levels]).
+optTierPasses :: MstgOptTier -> [MstgToDo]
+optTierPasses OptNone = []
+optTierPasses OptSafe = [passPeephole, passSingleEntrySelector]
+optTierPasses OptFull = defaultPipeline
+
+-- | The tier a legacy 'PipelineOpts' selects via its Boolean switch.
+pipelineOptTier :: PipelineOpts -> MstgOptTier
+pipelineOptTier opts = if poOptMstg opts then OptFull else OptNone
+
+-- | Run one tier under the @-dmstg-lint@ boundary: 'runMstgPipeline'
+-- lints the input and every pass output, and the tier result is
+-- linted once more so a clean verdict here means the returned module
+-- itself passes 'lintModule' at every level, @OptNone@ included.
+runMstgOptTier :: MstgOptTier -> TargetProfile -> MstgModule -> Either String MstgModule
+runMstgOptTier tier prof mm = case runMstgPipeline (defaultOptEnv prof) (optTierPasses tier) mm of
+  Left errs -> Left ("opt-tier " ++ show (optTierLevel tier) ++ ": " ++ unlines (take 3 (map fmtLint errs)))
+  Right mm2 -> case lintModule mm2 of
+    Left errs -> Left ("opt-tier " ++ show (optTierLevel tier) ++ ": lint: " ++ unlines (take 3 (map fmtLint errs)))
+    Right () -> Right mm2
 
 -- | One emitted artifact: the target, its verified image bytes, and the
 -- exact per-target (profiled, linted, optimized) module that was
@@ -1119,7 +1180,16 @@ materializeWasmTopRefs mm = mm {mstgItems = map matItem (mstgItems mm)}
 -- target (per-target profile, lint boundary, optional 6-pass 'MstgOpt',
 -- backend emission, structural verification). Zero JSON on the path.
 compileModulesToTargets :: PipelineOpts -> [MstgModule] -> Either String [TargetArtifact]
-compileModulesToTargets opts mms = do
+compileModulesToTargets opts = compileModulesToTargetsTiered (pipelineOptTier opts) opts
+
+-- | 'compileModulesToTargets' at an explicit 'MstgOptTier' (see Note
+-- [MstgOptTier Levels]): the tier overrides the Boolean
+-- @poOptMstg@ switch for pass selection only; entry, targets and
+-- the @-dmstg-lint@ boundary (@poLint@) are unchanged. Every tier
+-- must produce identical runtime behaviour: divergence between
+-- tiers is an optimizer defect, not a licence to differ.
+compileModulesToTargetsTiered :: MstgOptTier -> PipelineOpts -> [MstgModule] -> Either String [TargetArtifact]
+compileModulesToTargetsTiered tier opts mms = do
   merged <- mergeMstgModules mms
   let normed = normalizeAltOrder merged
       unboxed = unboxIntEntry (poEntry opts) normed
@@ -1128,31 +1198,39 @@ compileModulesToTargets opts mms = do
   mapM (compileOne pruned) (poTargets opts)
   where
     compileOne base target = do
-      let prof = targetProfile target
-          scoped = base {mstgTarget = tpName prof}
-      linted <-
-        if poLint opts
-          then case lintModule scoped of
-            Left errs -> Left (targetName target ++ ": lint: " ++ unlines (take 3 (map fmtLint errs)))
-            Right () -> Right scoped
-          else Right scoped
-      -- Lint-guarded cleanup (dead local lets + exact forwarding
-      -- wrappers) runs even with poOptMstg off; under poLint its result
-      -- is re-linted fail-closed before any pass or emission.
-      cleaned <-
-        if poLint opts
-          then case lintModule (cleanupOptModule linted) of
-            Left errs -> Left (targetName target ++ ": lint: " ++ unlines (take 3 (map fmtLint errs)))
-            Right () -> Right (cleanupOptModule linted)
-          else Right (cleanupOptModule linted)
-      optimized <-
-        if poOptMstg opts
-          then case runMstgPipeline (defaultOptEnv prof) defaultPipeline cleaned of
-            Left errs -> Left (targetName target ++ ": opt: " ++ unlines (take 3 (map fmtLint errs)))
-            Right mm2 -> Right mm2
-          else Right cleaned
+      optimized <- compileOneTarget tier opts base target
       bytes <- emitForTarget target optimized (poEntry opts)
       Right (TargetArtifact target bytes optimized)
+
+-- | One target's lint \/ cleanup \/ tier-optimize boundary, shared by
+-- the direct and epoch-cached compiles so tier semantics cannot
+-- drift between paths. @OptNone@ preserves the legacy no-opt shape
+-- exactly (cleaned module, no pass); higher tiers run
+-- 'runMstgOptTier', whose post-pass lint is unconditional.
+compileOneTarget :: MstgOptTier -> PipelineOpts -> MstgModule -> MultiTarget -> Either String MstgModule
+compileOneTarget tier opts base target = do
+  let prof = targetProfile target
+      scoped = base {mstgTarget = tpName prof}
+  linted <-
+    if poLint opts
+      then case lintModule scoped of
+        Left errs -> Left (targetName target ++ ": lint: " ++ unlines (take 3 (map fmtLint errs)))
+        Right () -> Right scoped
+      else Right scoped
+  -- Lint-guarded cleanup (dead local lets + exact forwarding
+  -- wrappers) runs even with poOptMstg off; under poLint its result
+  -- is re-linted fail-closed before any pass or emission.
+  cleaned <-
+    if poLint opts
+      then case lintModule (cleanupOptModule linted) of
+        Left errs -> Left (targetName target ++ ": lint: " ++ unlines (take 3 (map fmtLint errs)))
+        Right () -> Right (cleanupOptModule linted)
+      else Right (cleanupOptModule linted)
+  case tier of
+    OptNone -> Right cleaned
+    _ -> case runMstgOptTier tier prof cleaned of
+      Left err -> Left (targetName target ++ ": opt: " ++ err)
+      Right mm2 -> Right mm2
 
 -- ---------------------------------------------------------------------------
 -- Epoch-cached multi-target compile + composable @.bmstg@ pipe entry
@@ -1316,27 +1394,7 @@ compileModulesToTargetsCached fp cache0 opts mms = do
   where
     go _pruned cache [] acc = Right (reverse acc, cache)
     go pruned cache (target : rest) acc = do
-      let prof = targetProfile target
-          scoped = pruned {mstgTarget = tpName prof}
-      linted <-
-        if poLint opts
-          then case lintModule scoped of
-            Left errs -> Left (targetName target ++ ": lint: " ++ unlines (take 3 (map fmtLint errs)))
-            Right () -> Right scoped
-          else Right scoped
-      -- Lint-guarded cleanup, as in 'compileModulesToTargets'.
-      cleaned <-
-        if poLint opts
-          then case lintModule (cleanupOptModule linted) of
-            Left errs -> Left (targetName target ++ ": lint: " ++ unlines (take 3 (map fmtLint errs)))
-            Right () -> Right (cleanupOptModule linted)
-          else Right (cleanupOptModule linted)
-      optimized <-
-        if poOptMstg opts
-          then case runMstgPipeline (defaultOptEnv prof) defaultPipeline cleaned of
-            Left errs -> Left (targetName target ++ ": opt: " ++ unlines (take 3 (map fmtLint errs)))
-            Right mm2 -> Right mm2
-          else Right cleaned
+      optimized <- compileOneTarget (pipelineOptTier opts) opts pruned target
       let key = epochCacheKey fp target opts optimized
       case Map.lookup key (unEpochCache cache) of
         Just hit -> do
