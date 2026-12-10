@@ -999,6 +999,46 @@ public final class SourceDriver {
   }
 
   /**
+   * Parse one {@code -v} token the way GHC's OptIntSuffix flag does:
+   * an optional {@code =}, an optional leading {@code -}, then at
+   * least one digit (overflow saturates upwards, never throws).
+   * Returns whether verbosity is enabled (positive level; zero and
+   * negative levels clamp quiet, like GHC), or {@code null} when the
+   * suffix is not an integer at all ({@code -vfoo}, {@code -v=},
+   * {@code -version}): the caller reports those with GHC's
+   * malformed-integer banner, matching stock exit 1 wording.
+   *
+   * @param arg a token starting with {@code -v}
+   */
+  static Boolean verboseEnabled(String arg) {
+    if (arg.equals("-v")) {
+      return Boolean.TRUE;
+    }
+    String rest = arg.substring(2);
+    if (rest.startsWith("=")) {
+      rest = rest.substring(1);
+    }
+    boolean negative = rest.startsWith("-");
+    if (negative) {
+      rest = rest.substring(1);
+    }
+    if (rest.isEmpty()) {
+      return null;
+    }
+    boolean zero = true;
+    for (int k = 0; k < rest.length(); k++) {
+      char c = rest.charAt(k);
+      if (c < '0' || c > '9') {
+        return null;
+      }
+      if (c != '0') {
+        zero = false;
+      }
+    }
+    return !negative && !zero;
+  }
+
+  /**
    * Resolve one source operand the way GHC guesses targets: the path
    * itself when it names an existing regular file, else the same
    * spelling with a Haskell suffix ({@code Foo} beside {@code Foo.hs}).
@@ -1136,12 +1176,19 @@ public final class SourceDriver {
     for (int i = 0; i < argv.length; i++) {
       String arg = argv[i];
       // Verbosity is last-wins: -v / -v1+ select chatter, an explicit
-      // -v0 stays quiet. Unknown -v spellings fall through to the
-      // usage error below. See Note [Frontend verbosity defaults to
-      // the ghc binary]: only an explicitly-settled flag shapes the
-      // frontend argv; unset leaves the ghc default in place.
-      if (arg.equals("-v") || isVerboseLevel(arg)) {
-        verbose = !arg.equals("-v0");
+      // -v0 stays quiet. Every -v-led token is GHC's OptIntSuffix
+      // flag, so -v=<n> and negative levels parse like GHC while a
+      // non-integer suffix (-vfoo, -version) takes GHC's
+      // malformed-integer banner (exit 1), never unrecognised-flag.
+      // See Note [Frontend verbosity defaults to the ghc binary]:
+      // only an explicitly-settled flag shapes the frontend argv;
+      // unset leaves the ghc default in place.
+      if (arg.startsWith("-v")) {
+        Boolean enabled = verboseEnabled(arg);
+        if (enabled == null) {
+          return malformedIntegerError(arg);
+        }
+        verbose = enabled;
         verbosityExplicit = true;
         continue;
       }
@@ -1179,11 +1226,12 @@ public final class SourceDriver {
           System.out.print(USAGE);
           return 0;
         case "--version":
+        case "-V":
           System.out.println(VERSION + "; java: " + System.getProperty("java.version", "?"));
           return 0;
         case "-o":
           if (++i >= argv.length) {
-            return usageError("missing value for -o");
+            return missingArgumentError("-o");
           }
           output = argv[i];
           break;
@@ -1479,7 +1527,7 @@ public final class SourceDriver {
       return usageError(e.getMessage());
     }
     if (sourceArgs.isEmpty()) {
-      return usageError("need one existing .hs file");
+      return noInputFilesError();
     }
     java.nio.file.Path cwd =
         java.nio.file.Path.of(System.getProperty("user.dir", ".")).toAbsolutePath();
@@ -1714,8 +1762,33 @@ public final class SourceDriver {
   }
 
   private static int malformedOptError(String arg) {
-    System.err.println(
-        "ghc: on the commandline: malformed integer argument in " + arg);
+    return malformedIntegerError(arg);
+  }
+
+  // Note [W274 GHC commandline banners for driver-owned shapes]:
+  // stock GHC answers a trailing -o, a malformed -v/-O integer, and
+  // an operand-free command line with one-line `ghc:` diagnostics
+  // plus the Usage trailer at exit 1 (no blank line, unlike the
+  // unrecognised-flag banner above). The driver-owned spellings
+  // (--timeout, --pkg-cas-dir, ...) and operand refusals keep the
+  // exit 2 driver banner: GHC has no such flags, so no golden pins
+  // their wording.
+  private static int ghcCommandlineError(String detail) {
+    System.err.println("ghc: on the commandline: " + detail);
+    System.err.println("Usage: For basic information, try the `--help' option.");
+    return 1;
+  }
+
+  private static int malformedIntegerError(String arg) {
+    return ghcCommandlineError("malformed integer argument in " + arg);
+  }
+
+  private static int missingArgumentError(String flag) {
+    return ghcCommandlineError("missing argument for flag: " + flag);
+  }
+
+  private static int noInputFilesError() {
+    System.err.println("ghc: no input files");
     System.err.println("Usage: For basic information, try the `--help' option.");
     return 1;
   }
