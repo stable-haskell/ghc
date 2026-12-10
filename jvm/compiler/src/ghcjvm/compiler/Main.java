@@ -593,6 +593,7 @@ public final class Main {
   // other Main refusal keeps the usage() banner below, exit 2.
   private static int unknownFlag(String flag) {
     System.err.println("ghc: unrecognised flag: " + flag);
+    System.err.println();
     System.err.println("Usage: For basic information, try the `--help' option.");
     return 1;
   }

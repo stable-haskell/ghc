@@ -286,7 +286,8 @@ public final class SourceDriver {
   public static final java.util.Set<String> FRONTEND_BOOL_FLAGS = java.util.Set.of(
       "-w", "-cpp", "-haddock", "-no-haddock", "-no-hs-main",
       "-static", "-hide-all-packages", "-prof",
-      "-no-user-package-db", "-fhpc", "-threaded", "-no-keep-hi-files");
+      "-no-user-package-db", "-fhpc", "-threaded", "-no-keep-hi-files",
+      "-keep-o-files", "-no-keep-o-files", "-single-threaded");
 
   /**
    * Value-taking GHC flags forwarded verbatim with their value
@@ -319,7 +320,7 @@ public final class SourceDriver {
       "-working-dir", "-with-rtsopts",
       "-outputdir", "-odir", "-hidir", "-stubdir", "-dumpdir",
       "-hiedir", "-hpcdir", "-tmpdir",
-      "-ohi", "-osuf", "-odsuf",
+      "-ohi", "-osuf", "-odsuf", "-hisuf", "-hcsuf", "-hiesuf",
       "-fplugin", "-fplugin-opt", "-fplugin-library", "-ffrontend-opt",
       "-dinline-check", "-drule-check", "-dppr-cols", "-pgmL");
 
@@ -333,6 +334,16 @@ public final class SourceDriver {
    */
   public static final java.util.Set<String> FRONTEND_LONE_FLAGS = java.util.Set.of(
       "-I", "-i", "-D", "-U", "-RTS");
+
+  /**
+   * Bare {@code -opt*} prefixes (the {@code ghc --show-options} table):
+   * only these exact tokens consume a separate value token; longer
+   * joined tokens ride whole (see the {@code -opt} rule in {@link #run}).
+   */
+  private static final java.util.Set<String> FRONTEND_OPT_BARE_PREFIXES = java.util.Set.of(
+      "-optc", "-optP", "-optlc", "-optl", "-optF", "-opta", "-opti",
+      "-optCmmP", "-optlm", "-optlo", "-optlas", "-optL", "-optJSP",
+      "-optcxx", "-optwindres");
 
   /**
    * Resolve whether the frontend receives the co-tuning passes. An
@@ -994,6 +1005,9 @@ public final class SourceDriver {
           if ((arg.startsWith("-D") && arg.length() > 2)
               || (arg.startsWith("-U") && arg.length() > 2)
               || (arg.startsWith("-I") && arg.length() > 2)
+              || (arg.startsWith("-hisuf") && arg.length() > 6)
+              || (arg.startsWith("-hcsuf") && arg.length() > 6)
+              || (arg.startsWith("-hiesuf") && arg.length() > 7)
               || (arg.startsWith("-i") && arg.length() > 2)) {
             extraFrontendArgs.add(arg);
             break;
@@ -1003,8 +1017,12 @@ public final class SourceDriver {
             break;
           }
           if (arg.startsWith("-opt") && arg.length() > 4) {
-            if (arg.indexOf('=') >= 0) {
-              // -optc=-O2 rides whole (GHC HasArg dropEq).
+            // GHC -opt* flags take both joined (-optlcfoo) and
+            // separate (-optlc foo) spellings. Only an exact bare
+            // prefix consumes the next token; any longer token
+            // (joined suffix or =-joined form) rides whole, so the
+            // source operand is never eaten as a flag value.
+            if (arg.indexOf('=') >= 0 || !FRONTEND_OPT_BARE_PREFIXES.contains(arg)) {
               extraFrontendArgs.add(arg);
               break;
             }
@@ -1297,7 +1315,8 @@ public final class SourceDriver {
           + "  distinct files stay a usage error.\n"
           + "  GHC-namespaced flags (-d, -f, -W, -X single tokens), boolean\n"
           + "  -w/-cpp/-haddock/-no-hs-main/-static/-hide-all-packages/\n"
-          + "  -prof/-px, joined -D/-U/-I/-i and lone -I/-i/-D/-U/-RTS, -v<n>,\n"
+          + "  -prof/-px/-single-threaded/-keep-o-files/-no-keep-o-files,\n"
+          + "  joined -D/-U/-I/-i/-hisuf/-hcsuf/-hiesuf and lone -I/-i/-D/-U/-RTS, -v<n>,\n"
           + "  value-taking -package/-package-db/-main-is/-with-rtsopts/\n"
           + "  -outputdir/-odir/-hidir/-stubdir/-dumpdir/-ohi/-fplugin/\n"
           + "  -dinline-check/-optc/...\n"
@@ -1342,6 +1361,7 @@ public final class SourceDriver {
   // this driver's banner. Every other refusal keeps usageError.
   private static int unknownFlagError(String flag) {
     System.err.println("ghc: unrecognised flag: " + flag);
+    System.err.println();
     System.err.println("Usage: For basic information, try the `--help' option.");
     return 1;
   }
