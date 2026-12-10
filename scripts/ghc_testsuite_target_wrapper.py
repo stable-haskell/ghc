@@ -547,9 +547,15 @@ def check_native_arguments(args: Sequence[str]) -> None:
     The guest image carries a real GHC RTS, so ``+RTS`` brackets and
     ``GHCRTS`` stay in force verbatim (unlike the packaged-JAR route,
     which translates profiling controls). Only NUL bytes and
-    non-UTF-8 arguments refuse here.
+    non-UTF-8 arguments refuse here -- plus the empty argument,
+    refused exactly like the JAR route (:func:`check_arguments`,
+    Note [W273 empty run argument]): an empty word means the harness
+    never staged the ghc-api libdir run argument, on either route.
     """
     for arg in args:
+        if arg == "":
+            raise Refused("program arguments cannot contain an empty "
+                          "argument; refusing unstaged run setup")
         if "\0" in arg:
             raise Refused("program arguments cannot contain NUL")
         try:

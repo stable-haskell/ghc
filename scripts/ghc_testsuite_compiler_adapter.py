@@ -1665,6 +1665,9 @@ _PACKAGE_UNIT_PREFIX_RE = re.compile(r"[^ ()]+")
 # validates every mentioned module loudly). Shared by the renaming
 # suffix below.
 _PACKAGE_MOD = r"[A-Z][A-Za-z0-9_']*(\.[A-Z][A-Za-z0-9_']*)*"
+# One ``-reexported-module`` value (w274): the same dotted
+# uppercase-led module grammar as the package-renaming items.
+_REEXPORTED_MODULE_RE = re.compile(_PACKAGE_MOD)
 # One renaming item: ``Mod`` or ``Mod as Alias`` (the exact lowercase
 # ``as`` keyword; ``As`` / a missing alias is not an item).
 _PACKAGE_ITEM = _PACKAGE_MOD + "( +as +" + _PACKAGE_MOD + ")?"
@@ -3072,6 +3075,61 @@ def compile_arguments(argv: list[str],
                     '-this-unit-id= needs a nonempty unit-id payload '
                     '(no blank/whitespace/NUL/newline input)')
             forwarded.append(arg)  # exact value spelling; real GHC validates
+        elif arg in ("-this-package-name", "-package-id",
+                     "-reexported-module") \
+                or arg.startswith(("-this-package-name=", "-package-id=",
+                                   "-reexported-module=")):
+            # Note [W274 MHU unit-file identity/reexport/home-id flags]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # The remaining ``driver/multipleHomeUnits`` unit files
+            # (``o-files``/``pi-roots``/``reexport``) name the unit
+            # with ``-this-package-name p1`` (every ``unitP*`` file),
+            # reexport a dependency module with ``-reexported-module
+            # Data.Text`` (``reexport/unitP1``), and pin the sibling
+            # home unit with ``-package-id p1-0`` (``pi-roots/unitP2``,
+            # ``reexport/unitP2``). The Java driver already forwards
+            # each (``ghc_jvm.py`` ``_UNIT_VALUE_FLAGS`` /
+            # ``_FRONTEND_VALUE_FLAGS``); this seam refused them, so
+            # an expanded unit lane never reached the CLI. Both the
+            # space and ``=`` spellings ride under the
+            # ``-this-unit-id`` pair-lane hygiene (missing, flag-led,
+            # blank, whitespace/NUL-carrying values refuse). Values
+            # are grammar only -- the pinned frontend validates each
+            # loudly: a package name / home unit id shares the
+            # single ``_UNIT_ID_RE`` grammar minus the ``@``-file
+            # lead, and a reexported module shares the dotted
+            # uppercase-led module grammar of ``_PACKAGE_MOD``.
+            # ``-package-id`` scope (INV-TEST-003): a bare boot unit
+            # (``base`` / ``stm`` / ``ghc``, see ``_W266_BOOT_PACKAGES``)
+            # keeps the w254/w266 pinned refusal -- boot exposure
+            # rides ``-package`` only -- while a non-boot home-unit
+            # id (``p1-0``) rides.
+            if arg in ("-this-package-name", "-package-id",
+                       "-reexported-module"):
+                index += 1
+                if index >= len(argv) or not argv[index] \
+                        or argv[index].startswith('-') \
+                        or any(c in argv[index] for c in '\0\r\n \t'):
+                    raise AdapterError(f'{arg} needs one nonempty value, '
+                                       'not a flag, blank, or '
+                                       'whitespace/NUL input')
+                value = argv[index]
+                pair = [arg, value]
+            else:
+                value = arg.split('=', 1)[1]
+                pair = [arg]
+            if arg.startswith("-reexported-module"):
+                ok = _REEXPORTED_MODULE_RE.fullmatch(value) is not None
+            else:
+                ok = not value.startswith('@') \
+                    and _UNIT_ID_RE.fullmatch(value) is not None \
+                    and not (arg.startswith("-package-id")
+                             and value in _W266_BOOT_PACKAGES)
+            if not ok:
+                raise AdapterError(
+                    f'unsupported compiler flag {arg.split("=")[0]!r} '
+                    f'value {value!r}; not dropped or translated')
+            forwarded.extend(pair)
         elif arg == "-unit-id":
             # Note [Adapter Backpack unit-flag lane refusal]
             # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -3457,6 +3515,21 @@ def compile_arguments(argv: list[str],
                 f'unsupported C companion source {arg!r}; no C toolchain '
                 'lane on this JVM target (foreign companions cannot link '
                 'into the packaged JAR)')
+        elif arg.endswith('.o') and (make_seen or unit_at_seen) \
+                and not compile_only and _is_working_dir_value(arg) \
+                and not any(c in arg for c in '\0\r\n'):
+            # Note [W274 MHU o-file targets]: ``o-files/unitP1``
+            # (``-working-dir p1 Main ... hello.o``) names a prebuilt
+            # object among the unit's ``--make`` targets; GHC links
+            # it without compiling it. The object rides only on the
+            # make/unit lane, as a safe relative path word (the
+            # working-dir grammar); the pinned frontend validates it
+            # loudly. Off that lane (``-c foo.o``, the plain link
+            # profile's second positional) it keeps the batch2
+            # pinned ``unsupported source/input`` refusal below --
+            # this branch simply does not fire there.
+            sources.append(arg)
+            forwarded.append(arg)
         else:
             raise AdapterError(f'unsupported source/input {arg!r}; initial .hs link profile only')
         index += 1
