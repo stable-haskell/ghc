@@ -112,6 +112,22 @@ import java.util.Set;
  * formal use. See Note [Small wrapper inline] for the substitution
  * discipline this gate guards.
  *
+ * <p>Note [Let freshening scope]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Alpha-renaming a {@code let} mints a fresh identity for every group
+ * binder occurrence unconditionally: a binder that shadows an enclosing
+ * key (a formal or an outer let binder with the same key) must never
+ * alias that enclosing identity, or nested shadowers collapse onto one
+ * Codegen slot. Recursive right-hand sides rename under the group
+ * identities; non-recursive right-hand sides rename under the enclosing
+ * environment only, because sibling binders are invisible there exactly
+ * as {@code JstgVerify} scopes them (progressively threading sibling
+ * identities into later right-hand sides would capture outer references
+ * to same-keyed siblings). The body always renames under the group
+ * identities. The same discipline guards the beta-reduction renames in
+ * {@code KnownHofSpecializePass} and the freshening walk in
+ * {@code ConstructorSpecializePass} (See Note [Let freshening scope]
+ * there for the non-recursive sibling rule).
  * <p>Note [B3 Opt Pass Throughput]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * Throughput-only shapes: the key census and sweep lists are pre-sized,
@@ -748,14 +764,17 @@ public final class SmallWrapperInlinePass implements JstgPass {
     for (int i = 0; i < renamed.args().size(); i++) {
       sub.put(renamed.args().get(i).id().key(), a.args().get(i));
     }
-    st.chain.addLast(funKey);
-    st.chainSet.add(funKey);
     // See Note [Wrapper inline preserves string literal actuals]: a site
     // that would delete a string-literal actual keeps the call (fail
-    // closed), so the H1 static Addr survives beta-reduction.
+    // closed), so the H1 static Addr survives beta-reduction. The gate
+    // runs before the chain push below: returning with the wrapper still
+    // on the in-progress chain would suppress every later site of the
+    // same wrapper for the rest of the sweep.
     if (dropsStringLiteral(renamed, a.args())) {
       return a;
     }
+    st.chain.addLast(funKey);
+    st.chainSet.add(funKey);
     // See Note [Chained wrapper collapse]: the allowlist is the wrapper
     // body's own static callees (minus its formals, which are call-site
     // placeholders, never static targets).
@@ -972,32 +991,32 @@ public final class SmallWrapperInlinePass implements JstgPass {
       return new CaseE(scrut, binder, c.altType(), List.copyOf(alts));
     }
     if (e instanceof LetE l) {
-      Map<String, Ident> cur = new LinkedHashMap<>(env);
-      if (l.rec()) {
-        for (Bind b : l.binds()) {
-          if (b.binder().id().isLocal() && !cur.containsKey(b.binder().id().key())) {
-            cur.put(b.binder().id().key(), freshSwiIdent(st));
-          }
+      // See Note [Let freshening scope]: every group binder occurrence
+      // mints its own fresh identity unconditionally (a binder shadowing
+      // an enclosing key must never alias the enclosing identity);
+      // recursive right-hand sides rename under the group identities,
+      // non-recursive right-hand sides under the enclosing environment
+      // only (sibling binders are invisible there, exactly as
+      // JstgVerify scopes them), and the body under the group identities.
+      Map<String, Ident> bodyEnv = new LinkedHashMap<>(env);
+      for (Bind b : l.binds()) {
+        if (b.binder().id().isLocal()) {
+          bodyEnv.put(b.binder().id().key(), freshSwiIdent(st));
         }
       }
+      Map<String, Ident> rhsEnv = l.rec() ? bodyEnv : env;
       List<Bind> binds = new ArrayList<>(l.binds().size());
       for (Bind b : l.binds()) {
-        Rhs renamedRhs = renameRhs(b.rhs(), cur, st);
+        Rhs renamedRhs = renameRhs(b.rhs(), rhsEnv, st);
         Binder binder = b.binder();
         if (binder.id().isLocal()) {
-          Ident fresh;
-          if (l.rec()) {
-            fresh = cur.get(binder.id().key());
-          } else {
-            fresh = freshSwiIdent(st);
-            cur.put(binder.id().key(), fresh);
-          }
-          binder = new Binder(fresh, binder.reps(), binder.exported());
+          binder = new Binder(bodyEnv.get(binder.id().key()), binder.reps(),
+              binder.exported());
         }
         binds.add(new Bind(binder, renamedRhs));
       }
       return new LetE(l.noEscape(), l.rec(), List.copyOf(binds),
-          renameExpr(l.body(), cur, st));
+          renameExpr(l.body(), bodyEnv, st));
     }
     if (e instanceof TickE t) {
       return new TickE(t.tick(), renameExpr(t.body(), env, st));

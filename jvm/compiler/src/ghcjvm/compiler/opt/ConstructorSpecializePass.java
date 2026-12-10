@@ -112,6 +112,19 @@ import java.util.Set;
  * recursive parser. Recursive boundary constructors (the value itself) are
  * still built exactly once per value, as the type requires.
  *
+ * <p>Note [Let freshening scope]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Freshening a {@code let} mints a fresh identity for every group binder
+ * occurrence unconditionally, then renames recursive right-hand sides
+ * under the group identities, non-recursive right-hand sides under the
+ * enclosing environment only (sibling binders are invisible there,
+ * exactly as {@code JstgVerify} scopes them; progressively threading
+ * earlier sibling identities into later right-hand sides would capture
+ * outer references to same-keyed siblings), and the body under the
+ * group identities. The same discipline guards the alpha-renames in
+ * {@code SmallWrapperInlinePass} and {@code KnownHofSpecializePass}
+ * (See Note [Let freshening scope] in {@code SmallWrapperInlinePass}).
+ *
  * <p>Note [B3 Opt Pass Throughput]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * Throughput-only shapes: the sweep list and every scratch
@@ -1840,21 +1853,23 @@ public final class ConstructorSpecializePass implements JstgPass {
         Ident nid = c.mint(b.binder().id(), "let");
         inner.put(b.binder().id().key(), nid);
       }
-      Map<String, Ident> rhsScope = l.rec() ? inner : new HashMap<>(ren);
-      // Non-recursive RHSs see earlier binds: extend progressively.
+      // See Note [Let freshening scope]: non-recursive right-hand sides
+      // rename under the enclosing environment only (sibling binders are
+      // invisible there, exactly as JstgVerify scopes them; threading
+      // earlier sibling identities into later right-hand sides would
+      // capture outer references to same-keyed siblings), recursive
+      // right-hand sides under the group identities, and the body under
+      // the group identities.
+      Map<String, Ident> rhsScope = l.rec() ? inner : ren;
       // Pre-sized from the group size (see Note [B3 Opt Pass Throughput]).
       List<Bind> binds = new ArrayList<>(l.binds().size());
-      Map<String, Ident> progressive = new HashMap<>(rhsScope);
       for (Bind b : l.binds()) {
-        Rhs rhs = freshenRhs(c, b.rhs(), progressive);
+        Rhs rhs = freshenRhs(c, b.rhs(), rhsScope);
         if (rhs == null) {
           return null;
         }
         binds.add(new Bind(new Binder(inner.get(b.binder().id().key()),
             b.binder().reps(), b.binder().exported()), rhs));
-        if (!l.rec()) {
-          progressive.put(b.binder().id().key(), inner.get(b.binder().id().key()));
-        }
       }
       Expr bdy = freshenExpr(c, l.body(), inner);
       if (bdy == null) {
