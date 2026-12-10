@@ -5689,13 +5689,15 @@ public final class BigNatOps {
       return 0;
     }
     int rsh = 64 - shift;
-    for (int i = 0; i < vn; i++) {
-      long lo = i == 0 ? 0L : v[i - 1] >>> rsh;
-      vn2[i] = (v[i] << shift) | lo;
+    // W278-s1c: limb 0 hoisted so the inner loops carry no per-limb
+    // i==0 branch/bounds guard.
+    vn2[0] = v[0] << shift;
+    for (int i = 1; i < vn; i++) {
+      vn2[i] = (v[i] << shift) | (v[i - 1] >>> rsh);
     }
-    for (int i = 0; i < un; i++) {
-      long lo = i == 0 ? 0L : u[i - 1] >>> rsh;
-      un2[i] = (u[i] << shift) | lo;
+    un2[0] = u[0] << shift;
+    for (int i = 1; i < un; i++) {
+      un2[i] = (u[i] << shift) | (u[i - 1] >>> rsh);
     }
     un2[un] = u[un - 1] >>> rsh;
     return shift;
@@ -5763,45 +5765,42 @@ public final class BigNatOps {
   }
 
   /**
-   * W34AU: Knuth D5 product expansion for {@link #knuthStep64} (outlined
-   * so the step stays under the inline budget): expands {@code qhat *
-   * vn2} into {@code prod[0..vn]} with the exact {@code (carry,
-   * carryTop)} pair discipline of {@link #storeSmallQuotient} (a 64x64
-   * product plus carry can reach the base itself).
-   */
-  private static void knuthMulProd(long qhat, long[] vn2, int vn, long[] prod) {
-    long carry = 0L;
-    long carryTop = 0L;
-    for (int i = 0; i < vn; i++) {
-      long p1 = qhat * vn2[i];
-      long ph = Math.unsignedMultiplyHigh(qhat, vn2[i]);
-      long t = p1 + carry;
-      long cc = Long.compareUnsigned(t, p1) < 0 ? 1L : 0L;
-      t += carryTop;
-      cc += Long.compareUnsigned(t, carryTop) < 0 ? 1L : 0L;
-      prod[i] = t;
-      long nc = ph + cc;
-      carryTop = Long.compareUnsigned(nc, ph) < 0 ? 1L : 0L;
-      carry = nc;
-    }
-    prod[vn] = carry;
-  }
-
-  /**
-   * W34AU: one Knuth D5-D6 step for {@link #quotRemKnuth64}: subtracts
-   * the {@link #knuthMulProd} expansion of {@code qhat * vn2} from
-   * {@code un2[j..j+vn]} and adds the divisor back once on borrow.
-   * Answers the final quotient digit (possibly decremented once more by
-   * the add-back).
+   * W278-s1c: one Knuth D5-D6 step for {@link #quotRemKnuth64}, fused:
+   * the {@code qhat * vn2} product limb is consumed by the subtract in
+   * the same iteration that produces it (exact {@code (carry,
+   * carryTop)} pair of the retired product-expansion pass), so the
+   * per-digit {@code prod[]} temp is never materialized — one pass over
+   * {@code vn2} instead of a store pass plus a load pass, and no
+   * temporary limb copies. {@code prod} is retained in the signature
+   * for call-site compatibility and ignored. Adds the divisor back
+   * once on borrow. Answers the final quotient digit (possibly
+   * decremented once more by the add-back). Bit-identical digits.
    */
   static long knuthStep64(
       long[] un2, int j, int vn, long[] vn2, long qhat, long[] prod) {
-    knuthMulProd(qhat, vn2, vn, prod);
+    long carry = 0L;
+    long carryTop = 0L;
     long borrow = 0L;
     for (int i = 0; i <= vn; i++) {
+      long prodLimb;
+      if (i < vn) {
+        long vi = vn2[i];
+        long p1 = qhat * vi;
+        long ph = Math.unsignedMultiplyHigh(qhat, vi);
+        long t = p1 + carry;
+        long cc = Long.compareUnsigned(t, p1) < 0 ? 1L : 0L;
+        t += carryTop;
+        cc += Long.compareUnsigned(t, carryTop) < 0 ? 1L : 0L;
+        prodLimb = t;
+        long nc = ph + cc;
+        carryTop = Long.compareUnsigned(nc, ph) < 0 ? 1L : 0L;
+        carry = nc;
+      } else {
+        prodLimb = carry;
+      }
       long cur = un2[j + i];
-      boolean needWrap = borrow != 0L && prod[i] == -1L;
-      long need = prod[i] + borrow;
+      boolean needWrap = borrow != 0L && prodLimb == -1L;
+      long need = prodLimb + borrow;
       borrow = (needWrap || Long.compareUnsigned(cur, need) < 0) ? 1L : 0L;
       un2[j + i] = cur - need;
     }
@@ -7190,24 +7189,28 @@ public final class BigNatOps {
   }
 
   /**
-   * {@code u[0..ulen) -= v[0..vlen)} in place (requires {@code u >= v});
-   * answers the trimmed length. Same borrow chain as
+   * {@code u[0..ulen) -= v[0..vlen)} in place (requires {@code u >= v}).
+   * W278-s1c: split head/tail loops drop the per-limb {@code i < vlen}
+   * branch, and the redundant top trim is gone — every caller strips
+   * immediately via {@link #stripInPlace}, which trims anyway — so
+   * answers {@code ulen} (untrimmed). Same borrow chain as
    * {@link #subMag(long[], int, long[], int)} without the fresh array.
    */
   private static int subLimbsInPlace(long[] u, int ulen, long[] v, int vlen) {
     long borrow = 0L;
-    for (int i = 0; i < ulen; i++) {
+    for (int i = 0; i < vlen; i++) {
       long ai = u[i];
-      long y = i < vlen ? v[i] : 0L;
-      long d = ai - y - borrow;
-      borrow = Long.compareUnsigned(ai, y) < 0 || (borrow != 0L && ai - y == 0L) ? 1L : 0L;
-      u[i] = d;
+      long y = v[i];
+      long dy = ai - y;
+      u[i] = dy - borrow;
+      borrow = Long.compareUnsigned(ai, y) < 0 || (borrow != 0L && dy == 0L) ? 1L : 0L;
     }
-    int eff = ulen;
-    while (eff > 0 && u[eff - 1] == 0L) {
-      eff--;
+    for (int i = vlen; i < ulen && borrow != 0L; i++) {
+      long ai = u[i];
+      u[i] = ai - 1L;
+      borrow = ai == 0L ? 1L : 0L;
     }
-    return eff;
+    return ulen;
   }
 
   /**
@@ -7238,10 +7241,13 @@ public final class BigNatOps {
     if (bitShift == 0) {
       System.arraycopy(a, wordShift, a, 0, rn);
     } else {
+      // W278-s1c: carry the next limb in a register instead of a
+      // per-limb bounds branch + second load.
+      long cur = a[wordShift];
       for (int i = 0; i < rn; i++) {
-        long lo = a[i + wordShift] >>> bitShift;
-        long hi = (i + wordShift + 1 < n) ? (a[i + wordShift + 1] << (64 - bitShift)) : 0L;
-        a[i] = lo | hi;
+        long nxt = i + 1 < rn ? a[wordShift + i + 1] : 0L;
+        a[i] = (cur >>> bitShift) | (nxt << (64 - bitShift));
+        cur = nxt;
       }
     }
     int eff = rn;
@@ -8472,14 +8478,17 @@ public final class BigNatOps {
       }
     }
     // Candidate t[k..2k] (k+1 limbs) is < 2m; fold it into k limbs in place.
-    while (montGe(t, k, m, k)) {
+    // W278-s1c: < 2m means at most one subtract (if, not while), and the
+    // limb is loaded once instead of three times per step.
+    if (montGe(t, k, m, k)) {
       long borrow = 0L;
       for (int j = 0; j < k; j++) {
+        long cur = t[k + j];
         long mj = m[j];
-        long s = t[k + j] - mj - borrow;
-        borrow = Long.compareUnsigned(t[k + j], mj) < 0
-            || (borrow != 0L && t[k + j] - mj == 0L) ? 1L : 0L;
-        t[k + j] = s;
+        long dc = cur - mj;
+        t[k + j] = dc - borrow;
+        borrow = Long.compareUnsigned(cur, mj) < 0
+            || (borrow != 0L && dc == 0L) ? 1L : 0L;
       }
       t[2 * k] -= borrow;
     }
