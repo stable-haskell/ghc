@@ -807,6 +807,7 @@ public final class Main {
       trailingFrom = i + 3;
     }
     try {
+      RtsFlags.applyLaunchProperties();
       RtsFlags.applyEnv();
       progArgs = RtsFlags.parse(
           java.util.Arrays.asList(argv).subList(trailingFrom, argv.length));

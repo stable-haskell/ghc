@@ -307,15 +307,17 @@ public final class JarMain {
       System.err.println("ghc-jvm: " + e.getMessage());
       return Abi.EXIT_LOAD;
     }
-    // (1d) RTS flags reaching the packaged lane without bracket parsing
-    // (the wrapper owns bracket translation here): GHCRTS first, then the
-    // -Dghcjvm.rts.* launch properties, so argv-derived properties
-    // override the environment exactly as pinned command-line options do.
-    // This arms the eventlog gate (-ls), generations (-G from GHCRTS) and
-    // compacting-GC acknowledgement (-c) that previously had no effect.
+    // (1d) RTS flags in pinned source order (w274-s3d): baked launch
+    // properties (-Dghcjvm.rts.*, the -with-rtsopts tier) first, then
+    // GHCRTS, then bracket-parse argv so only program args reach
+    // runPackaged. Previously env ran before properties (T12870g printed
+    // baked 3, not env 7) and raw +RTS tokens were captured as program
+    // args (T12870a/d, T2047, T14497-compact, rtsflags002 -B).
+    List<String> progArgs;
     try {
-      RtsFlags.applyEnv();
       RtsFlags.applyLaunchProperties();
+      RtsFlags.applyEnv();
+      progArgs = RtsFlags.parse(args);
     } catch (IllegalStateException e) {
       System.err.println("ghc-jvm: " + e.getMessage());
       return Abi.EXIT_LOAD;
@@ -466,7 +468,7 @@ public final class JarMain {
       NativeAssets.releasePackagedAssets(ownedDir);
       status = Main.runPackaged(
           lazy, appJar.toAbsolutePath().toString(), rootId, declaringModule, "native",
-          args.toArray(new String[0]), stackLimit);
+          progArgs.toArray(new String[0]), stackLimit);
     } finally {
       lazy.close();
     }

@@ -26,27 +26,30 @@ import java.util.List;
  * parsing for good, {@code --} ends it and passes through itself, and EOF
  * implicitly ends a bracket. Source order is baked rtsopts, then
  * {@code GHCRTS}, then the command line: later sources override earlier
- * ones, so {@link #applyEnv} runs before {@link #parse}.
+ * ones, so launch properties (the baked tier) run first, then
+ * {@link #applyEnv}, then {@link #parse}.
  *
  * <p>Executed shapes (everything else refuses fail-closed, never silently
  * dropped): {@code -G<n>} generations (pinned default 2, minimum 1);
  * {@code -c[<threshold>]} compacting GC (acknowledged: HotSpot owns
  * collection and compact regions are simulated objects here, so the flag
- * is observably a no-op beyond {@link #compactGc()}); {@code -l<styles>}
- * eventlog (enables the {@link TraceSink} user-event gate, the native
- * {@code -ls} lane); {@code -A<size>} allocation area (acknowledged and
- * dropped, same HotSpot rationale as {@code -G}). Profiling/stack shapes
- * keep their existing {@code -Dghcjvm.rts.prof|xc|profOutput|stackLimit}
- * lanes and are not re-parsed here.
+ * is observably a no-op beyond {@link #compactGc()}); {@code -B} ring-bell
+ * (pinned case {@code 'B'} sets {@code GcFlags.ringBell}; acknowledged
+ * beyond {@link #ringBell()}, repeated tokens accepted as in
+ * {@code rtsflags002}); {@code -l<styles>} eventlog (enables the
+ * {@link TraceSink} user-event gate, the native {@code -ls} lane);
+ * {@code -A<size>} allocation area (acknowledged and dropped, same
+ * HotSpot rationale as {@code -G}). Profiling/stack shapes keep their
+ * existing {@code -Dghcjvm.rts.prof|xc|profOutput|stackLimit} lanes and
+ * are not re-parsed here.
  *
- * <p>The packaged lane does <em>not</em> bracket-parse argv: the testsuite
- * wrapper owns bracket translation there (a consumed {@code --RTS} makes
- * post-bracket {@code +RTS} tokens genuine program args). {@link JarMain}
- * instead honours {@link #applyEnv} and {@link #applyLaunchProperties}
- * ({@code -Dghcjvm.rts.eventlog}, {@code -Dghcjvm.rts.generations},
- * {@code -Dghcjvm.rts.compactGc}), applied env-first so the wrapper's
- * argv-derived properties override {@code GHCRTS} exactly as command-line
- * options override the environment natively.
+ * <p>Both lanes apply the same pinned order: {@link JarMain} honours
+ * {@link #applyLaunchProperties} ({@code -Dghcjvm.rts.eventlog},
+ * {@code -Dghcjvm.rts.generations}, {@code -Dghcjvm.rts.compactGc},
+ * {@code -Dghcjvm.rts.ringBell}; the baked {@code -with-rtsopts} tier —
+ * so {@code GHCRTS=-G7} overrides a baked {@code -G3}, T12870g), then
+ * {@link #applyEnv}, then bracket-parses argv and captures only the
+ * remaining program args (T12870a/d, T2047, T14497-compact).
  */
 public final class RtsFlags {
   private RtsFlags() {}
@@ -56,6 +59,7 @@ public final class RtsFlags {
 
   private static volatile int generations = DEFAULT_GENERATIONS;
   private static volatile boolean compactGc;
+  private static volatile boolean ringBell;
   private static volatile String eventlogStyles = "";
 
   /** Current {@code -G<n>} generations value (pinned default {@link #DEFAULT_GENERATIONS}). */
@@ -66,6 +70,11 @@ public final class RtsFlags {
   /** Whether {@code -c} (compacting GC) was requested; execution is HotSpot-owned. */
   static boolean compactGc() {
     return compactGc;
+  }
+
+  /** Whether {@code -B} (ring bell on heap overflow) was requested. */
+  static boolean ringBell() {
+    return ringBell;
   }
 
   /** Eventlog style letters from the last {@code -l<styles>} (empty when none). */
@@ -155,8 +164,9 @@ public final class RtsFlags {
   /**
    * Honours the wrapper-translated launch properties
    * {@code -Dghcjvm.rts.eventlog=true},
-   * {@code -Dghcjvm.rts.generations=<n>} and
-   * {@code -Dghcjvm.rts.compactGc=true} (packaged lane; see class doc).
+   * {@code -Dghcjvm.rts.generations=<n>},
+   * {@code -Dghcjvm.rts.compactGc=true} and
+   * {@code -Dghcjvm.rts.ringBell=true} (the baked tier; see class doc).
    * Malformed values refuse fail-closed.
    */
   static void applyLaunchProperties() {
@@ -166,10 +176,11 @@ public final class RtsFlags {
     }
     String compact = System.getProperty("ghcjvm.rts.compactGc");
     if (compact != null) {
-      if (!"true".equals(compact) && !"false".equals(compact)) {
-        throw refuse("bad -Dghcjvm.rts.compactGc value " + compact);
-      }
-      compactGc = "true".equals(compact);
+      compactGc = parseBoolProp(compact, "compactGc");
+    }
+    String bell = System.getProperty("ghcjvm.rts.ringBell");
+    if (bell != null) {
+      ringBell = parseBoolProp(bell, "ringBell");
     }
     String ev = System.getProperty("ghcjvm.rts.eventlog");
     if (ev != null && !"false".equals(ev)) {
@@ -184,6 +195,14 @@ public final class RtsFlags {
   private static void applyFlag(String tok) {
     if (tok.startsWith("-G")) {
       generations = parseGenerations(tok.substring(2), tok);
+    } else if (tok.startsWith("-B")) {
+      // Pinned case 'B' (ringBell): rest, if any, must repeat 'B' only.
+      for (int k = 2; k < tok.length(); k++) {
+        if (tok.charAt(k) != 'B') {
+          throw refuse("bad ring-bell flag " + tok);
+        }
+      }
+      ringBell = true;
     } else if (tok.equals("-c") || tok.startsWith("-c")) {
       String rest = tok.substring(2);
       if (!rest.isEmpty()) {
@@ -239,6 +258,13 @@ public final class RtsFlags {
     }
   }
 
+  private static boolean parseBoolProp(String value, String name) {
+    if (!"true".equals(value) && !"false".equals(value)) {
+      throw refuse("bad -Dghcjvm.rts." + name + " value " + value);
+    }
+    return "true".equals(value);
+  }
+
   private static IllegalStateException refuse(String detail) {
     return new IllegalStateException("REFUSED: RtsFlags " + detail);
   }
@@ -247,6 +273,7 @@ public final class RtsFlags {
   static void resetForTest() {
     generations = DEFAULT_GENERATIONS;
     compactGc = false;
+    ringBell = false;
     eventlogStyles = "";
     StartupEvents.initEventLogging(false);
   }
