@@ -145,6 +145,54 @@ public final class UnsafeFfiFastPath {
     return null;
   }
 
+  // Note [Pinned critical handles] (W279): the four handles above are
+  // resolved once at class init with Linker.Option.critical(false)
+  // against the unshadowed defaultLookup() and never re-linked, copied,
+  // or adapted. pinnedHandle hands out the identical static-final
+  // instance (never a wrapper), so a CONSTANT_Dynamic / invokedynamic
+  // site bound to it constant-folds the downcall target for C2 with
+  // zero per-call lookup. The exact MethodType rows below are the pin
+  // test: a handle whose type drifted from its row (or a call site
+  // whose type/sig/symbol row disagrees) refuses instead of adapting.
+  private static final MethodType TYPE_INT_TO_INT = MethodType.methodType(int.class, int.class);
+  private static final MethodType TYPE_LONG_TO_LONG = MethodType.methodType(long.class, long.class);
+  private static final MethodType TYPE_DOUBLE_TO_DOUBLE =
+      MethodType.methodType(double.class, double.class);
+
+  /** True when {@code type} is the exact pinned type row for {@code symbol}. */
+  private static boolean isPinnedType(String symbol, MethodType type) {
+    if (symbol == null || type == null) {
+      return false;
+    }
+    return switch (symbol) {
+      case "abs" -> TYPE_INT_TO_INT.equals(type);
+      case "labs", "llabs" -> TYPE_LONG_TO_LONG.equals(type);
+      case "fabs" -> TYPE_DOUBLE_TO_DOUBLE.equals(type);
+      default -> false;
+    };
+  }
+
+  /** True when {@code symbol} has a linked handle of exactly its pinned type. */
+  public static boolean isPinned(String symbol) {
+    MethodHandle mh = preboundHandle(symbol);
+    return mh != null && isPinnedType(symbol, mh.type());
+  }
+
+  /**
+   * The pinned critical handle for an exact {@code (symbol, sig, type)}
+   * unsafe row, or {@code null} when any row disagrees (wrong sig,
+   * mismatched call-site type, unlinked or unknown symbol). Never
+   * throws and never adapts: the returned instance is the pre-bound
+   * static-final handle itself.
+   */
+  public static MethodHandle pinnedHandle(String symbol, String sig, MethodType type) {
+    if (type == null || !isUnsafeFastEligible(symbol, sig, "unsafe", false, false)) {
+      return null;
+    }
+    MethodHandle mh = preboundHandle(symbol);
+    return mh != null && mh.type().equals(type) ? mh : null;
+  }
+
   /**
    * Fail-closed eligibility gate for the pre-bound unsafe fast path.
    * See Note [Unsafe FFI fast path]. Only the four exact {@code (symbol, sig)}
@@ -164,9 +212,11 @@ public final class UnsafeFfiFastPath {
     if (symbol == null || sig == null) {
       return false;
     }
-    if (!MallocOps.isCriticalLeafSymbol(symbol)) {
-      return false;
-    }
+    // W279: switch-first replaces the isCriticalLeafSymbol set scan
+    // (which allocates a toLowerCase copy per gate). Verdict-identical:
+    // the four case labels below are exact CRITICAL_LEAF_SYMBOLS members
+    // containing no deny substring and neither fd-ordering nor
+    // heap-allocator shapes, and every other symbol refused there too.
     return switch (symbol) {
       case "abs" -> SIG_INT32_TO_INT32.equals(sig) && ABS_HANDLE != null;
       case "labs" -> SIG_INT64_TO_INT64.equals(sig) && LABS_HANDLE != null;

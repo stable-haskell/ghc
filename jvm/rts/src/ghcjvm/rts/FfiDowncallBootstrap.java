@@ -182,6 +182,16 @@ public final class FfiDowncallBootstrap {
     if (symbol == null || symbol.isEmpty() || type == null || sig == null) {
       throw new IllegalArgumentException("REFUSED: malformed FFI downcall site");
     }
+    // W279 pin-first: an exact pinned critical row (Note [Pinned
+    // critical handles] in UnsafeFfiFastPath) binds its pre-bound
+    // static-final handle directly, skipping the plan-cache resolution
+    // and verified-leaf probe entirely. Same errno-free leaf class the
+    // verified-leaf leg below binds directly; any row disagreement
+    // (sig/type/symbol) falls through to the plan path unchanged.
+    MethodHandle pinned = UnsafeFfiFastPath.pinnedHandle(symbol, sig, type);
+    if (pinned != null) {
+      return new ConstantCallSite(pinned);
+    }
     Object plan = null;
     try {
       plan = MallocOps.resolveDowncallPlan(symbol, sig);
