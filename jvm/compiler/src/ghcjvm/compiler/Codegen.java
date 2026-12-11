@@ -12946,6 +12946,9 @@ final class Codegen {
       if (t.equals("alg") || t.equals("poly")) {
         return emitEagerAlgCase(c, slot, ctx, m);
       }
+      if (t.equals("multi")) {
+        return emitEagerMultiCase(c, slot, ctx, m);
+      }
       throw new Failure("optimistic evaluation reached a " + t + " case");
     } finally {
       m.locals.clear();
@@ -13018,6 +13021,112 @@ final class Codegen {
     }
     m.cb.labelBinding(done);
     return produced;
+  }
+
+  /**
+   * w280-s2b: eager {@code multi} case over a scalar-total strict numeric
+   * tuple. The scrutinee fields land directly in the arm binder locals
+   * (no boxed {@code Con} carrier is allocated for the intermediate
+   * product); every shape is revalidated here and fails the compile on
+   * any mismatch with the classifier, exactly like the other eager cases.
+   */
+  private Ident emitEagerMultiCase(CaseE c, Local slot, OptimisticEval.Ctx ctx, Method m)
+      throws Failure {
+    if (c.alts() == null || c.alts().size() != 1) {
+      throw new Failure("optimistic multi case has several alternatives");
+    }
+    Alt data = c.alts().get(0);
+    if (!"data".equals(data.c()) || data.con() == null || data.binders() == null
+        || data.binders().size() < 2 || data.binders().size() > 3) {
+      throw new Failure("optimistic multi case has a bad alternative");
+    }
+    List<Local> fields = new ArrayList<>();
+    for (Binder binder : data.binders()) {
+      if (binder.reps().size() != 1 || binder.reps().get(0).isVoid()
+          || binder.reps().get(0).isRef()) {
+        throw new Failure("optimistic multi case binds a non-word field");
+      }
+      fields.add(m.bind(binder));
+    }
+    emitEagerTuple(c.scrut(), fields, ctx, m);
+    return emitEagerRef(data.rhs(), slot, ctx, m);
+  }
+
+  /** w280-s2b: emit a scalar-total strict tuple tree into word field locals. */
+  private void emitEagerTuple(Expr e, List<Local> fields, OptimisticEval.Ctx ctx, Method m)
+      throws Failure {
+    if (e instanceof ConE con) {
+      Constructor desc = doc.constructors().get(con.con().key());
+      if (desc == null || !"tuple".equals(desc.unboxed()) || desc.fieldReps() == null
+          || desc.fieldReps().size() != fields.size() || con.args().size() != fields.size()) {
+        throw new Failure("optimistic tuple " + con.con() + " has no tuple descriptor");
+      }
+      for (int i = 0; i < fields.size(); i++) {
+        Rep field = desc.fieldReps().get(i);
+        if (field == null || field.isVoid() || field.isRef()) {
+          throw new Failure("optimistic tuple field " + i + " is not a word lane");
+        }
+        Val v = argVal(con.args().get(i), m);
+        if (v.local() != null && v.local().ref()) {
+          throw new Failure("optimistic tuple field " + i + " is a reference");
+        }
+        if (v.word() != null) {
+          m.cb.ldc(v.word());
+        } else {
+          load(v, m.cb);
+        }
+        store(fields.get(i), m.cb);
+      }
+      return;
+    }
+    if (e instanceof CaseE c) {
+      if (c.altType() == null || !"prim".equals(c.altType().t())) {
+        throw new Failure("optimistic tuple case is not a primitive case");
+      }
+      Local temp = emitEagerWord(c.scrut(), m);
+      if (c.binder().reps().size() == 1 && !c.binder().reps().get(0).isVoid()) {
+        if (c.binder().reps().get(0).isRef()) {
+          throw new Failure("optimistic tuple primitive case binds a reference");
+        }
+        Local bound = m.bind(c.binder());
+        load(new Val(temp, null), m.cb);
+        store(bound, m.cb);
+      }
+      List<Alt> lits = new ArrayList<>();
+      Alt deflt = null;
+      for (Alt alt : c.alts()) {
+        if (alt.c().equals("lit")) {
+          if (alt.lit() == null) {
+            throw new Failure("optimistic tuple literal case has no literal");
+          }
+          lits.add(alt);
+        } else if (alt.c().equals("default")) {
+          if (deflt != null) {
+            throw new Failure("optimistic tuple case has two defaults");
+          }
+          deflt = alt;
+        } else {
+          throw new Failure("optimistic tuple primitive case has a " + alt.c()
+              + " alternative");
+        }
+      }
+      if (deflt == null) {
+        throw new Failure("optimistic tuple primitive case has no default");
+      }
+      Label done = m.cb.newLabel();
+      for (Alt alt : lits) {
+        Label next = m.cb.newLabel();
+        compareLiteral(m.cb, temp, alt.lit());
+        m.cb.ifne(next);
+        emitEagerTuple(alt.rhs(), fields, ctx, m);
+        m.cb.goto_(done);
+        m.cb.labelBinding(next);
+      }
+      emitEagerTuple(deflt.rhs(), fields, ctx, m);
+      m.cb.labelBinding(done);
+      return;
+    }
+    throw new Failure("optimistic tuple reached a non-scalar shape: " + e);
   }
 
   /** W15-2: default-only dispatch over an evaluated reference, or a selector. */

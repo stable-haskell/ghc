@@ -447,7 +447,13 @@ public final class OptimisticEval {
     if (callee == null) {
       return null;
     }
-    Map<String, Arg> subst = matchFormals(callee, app.args(), ctx);
+    // w280-s2b: a let-bound strict multi-field helper consumed by a
+    // multi case peels like the single-lane shape (result lanes must
+    // match the arm binders; the peeled tree still proves total).
+    boolean allowMulti = let.body() instanceof CaseE mc && mc.altType() != null
+        && "multi".equals(mc.altType().t()) && multiWordLanes(callee) != null
+        && multiArmMatches(mc, multiWordLanes(callee));
+    Map<String, Arg> subst = matchFormals(callee, app.args(), ctx, false, allowMulti);
     if (subst == null) {
       return null;
     }
@@ -901,8 +907,135 @@ public final class OptimisticEval {
     return switch (c.altType().t()) {
       case "prim" -> isEagerPrimCase(c, env, ctx, fuel);
       case "alg", "poly" -> isEagerAlgCase(c, env, ctx, fuel);
+      case "multi" -> isEagerMultiCase(c, env, ctx, fuel);
       default -> false;
     };
+  }
+
+  /** w280-s2b: whether a rep rides the one long word lane (sub-word masked). */
+  private static boolean isWordLaneRep(Rep r) {
+    return r != null && switch (r.kind()) {
+      case INT, WORD, INT8, INT16, INT32, INT64, WORD8, WORD16, WORD32, WORD64 -> true;
+      default -> false;
+    };
+  }
+
+  /** w280-s2b: 2-3 non-void all-word result lanes of a helper, or null. */
+  private static List<Rep> multiWordLanes(Closure callee) {
+    if (callee == null || callee.typeReps() == null) {
+      return null;
+    }
+    List<Rep> lanes = new ArrayList<>();
+    for (Rep r : callee.typeReps()) {
+      if (r != null && !r.isVoid()) {
+        lanes.add(r);
+      }
+    }
+    if (lanes.size() < 2 || lanes.size() > 3) {
+      return null;
+    }
+    for (Rep r : lanes) {
+      if (!isWordLaneRep(r)) {
+        return null;
+      }
+    }
+    return lanes;
+  }
+
+  /**
+   * w280-s2b: a {@code multi} case whose scrutinee is a scalar-total strict
+   * numeric tuple (a literal unboxed tuple, or a primitive case returning
+   * one in every arm) and whose single arm is eager over the bound word
+   * fields. The emitter binds the fields straight into locals, so no
+   * boxed carrier is allocated for the intermediate product.
+   */
+  private static boolean isEagerMultiCase(CaseE c, Map<String, Alias> env, Ctx ctx,
+      int[] fuel) {
+    if (c.alts() == null || c.alts().size() != 1) {
+      return false;
+    }
+    Alt a = c.alts().get(0);
+    if (!"data".equals(a.c()) || a.con() == null || a.binders() == null
+        || a.binders().size() < 2 || a.binders().size() > 3) {
+      return false;
+    }
+    List<Rep> lanes = new ArrayList<>();
+    for (Binder binder : a.binders()) {
+      if (binder.reps() == null || binder.reps().size() != 1
+          || binder.reps().get(0).isVoid() || binder.reps().get(0).isRef()
+          || !isWordLaneRep(binder.reps().get(0))) {
+        return false;
+      }
+      lanes.add(binder.reps().get(0));
+    }
+    if (!isEagerTuple(c.scrut(), lanes, env, ctx, fuel)) {
+      return false;
+    }
+    Map<String, Alias> inner = new HashMap<>(env);
+    for (Binder binder : a.binders()) {
+      if (isValueBinder(binder)) {
+        inner.put(binder.id().key(), new Alias(true, null));
+      }
+    }
+    return isEagerRef(a.rhs(), inner, ctx, fuel);
+  }
+
+  /** w280-s2b: scalar-total strict tuple tree of exactly {@code lanes}. */
+  private static boolean isEagerTuple(Expr e, List<Rep> lanes, Map<String, Alias> env,
+      Ctx ctx, int[] fuel) {
+    if (fuel[0]-- <= 0) {
+      return false;
+    }
+    if (e instanceof ConE con) {
+      Constructor desc = ctx.ctors() == null ? null : ctx.ctors().get(con.con().key());
+      if (desc == null || !"tuple".equals(desc.unboxed()) || desc.fieldReps() == null
+          || desc.fieldReps().size() != lanes.size() || con.args().size() != lanes.size()) {
+        return false;
+      }
+      for (int i = 0; i < lanes.size(); i++) {
+        Rep field = desc.fieldReps().get(i);
+        if (field == null || field.isVoid() || field.isRef() || !isWordLaneRep(field)
+            || (!field.equals(lanes.get(i)) && !Admission.sameWordLane(field, lanes.get(i)))) {
+          return false;
+        }
+        if (!checkArg(con.args().get(i), false, env, ctx)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof CaseE c) {
+      if (c.altType() == null || !"prim".equals(c.altType().t())
+          || !isEagerWord(c.scrut(), env, ctx, fuel)) {
+        return false;
+      }
+      Map<String, Alias> inner = new HashMap<>(env);
+      if (isValueBinder(c.binder())) {
+        if (c.binder().reps().size() != 1 || c.binder().reps().get(0).isRef()) {
+          return false;
+        }
+        inner.put(c.binder().id().key(), new Alias(true, null));
+      }
+      boolean seenDefault = false;
+      for (Alt alt : c.alts()) {
+        if (fuel[0]-- <= 0) {
+          return false;
+        }
+        if (alt.c().equals("default")) {
+          if (seenDefault) {
+            return false;
+          }
+          seenDefault = true;
+        } else if (!alt.c().equals("lit") || alt.lit() == null) {
+          return false;
+        }
+        if (!isEagerTuple(alt.rhs(), lanes, inner, ctx, fuel)) {
+          return false;
+        }
+      }
+      return seenDefault;
+    }
+    return false;
   }
 
   /** Primitive case: total scrutinee, every alternative eagerly total. */
@@ -1678,7 +1811,14 @@ public final class OptimisticEval {
           && callee.typeReps().get(0) != null
           && !callee.typeReps().get(0).isVoid()
           && sameRep(callee.typeReps().get(0), c.altType().rep());
-      Map<String, Arg> subst = matchFormals(callee, app.args(), ctx, allowPrim);
+      // w280-s2b: a strict multi-field numeric helper scrutinized by a
+      // consuming multi case inlines when its 2-3 word result lanes match
+      // the arm binders exactly; the peeled scrutinee must still prove
+      // scalar-total under isEagerTuple, so bottom is preserved.
+      List<Rep> multiLanes = multiWordLanes(callee);
+      boolean allowMulti = c.altType() != null && "multi".equals(c.altType().t())
+          && multiLanes != null && multiArmMatches(c, multiLanes);
+      Map<String, Arg> subst = matchFormals(callee, app.args(), ctx, allowPrim, allowMulti);
       if (subst == null) {
         return null;
       }
@@ -1718,7 +1858,28 @@ public final class OptimisticEval {
    * result that could not fill a lifted thunk slot.
    */
   private static Map<String, Arg> matchFormals(Closure callee, List<Arg> actuals, Ctx ctx) {
-    return matchFormals(callee, actuals, ctx, false);
+    return matchFormals(callee, actuals, ctx, false, false);
+  }
+
+  /** w280-s2b: whether a multi case arm binders match helper result lanes. */
+  private static boolean multiArmMatches(CaseE c, List<Rep> lanes) {
+    if (c.alts() == null || c.alts().size() != 1) {
+      return false;
+    }
+    Alt a = c.alts().get(0);
+    if (!"data".equals(a.c()) || a.binders() == null || a.binders().size() != lanes.size()) {
+      return false;
+    }
+    for (int i = 0; i < lanes.size(); i++) {
+      Binder binder = a.binders().get(i);
+      if (binder.reps() == null || binder.reps().size() != 1
+          || binder.reps().get(0).isVoid() || binder.reps().get(0).isRef()
+          || (!binder.reps().get(0).equals(lanes.get(i))
+              && !Admission.sameWordLane(binder.reps().get(0), lanes.get(i)))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -1732,18 +1893,35 @@ public final class OptimisticEval {
    */
   private static Map<String, Arg> matchFormals(Closure callee, List<Arg> actuals, Ctx ctx,
       boolean allowPrimResult) {
+    return matchFormals(callee, actuals, ctx, allowPrimResult, false);
+  }
+
+  /**
+   * w280-s2b form of {@link #matchFormals(Closure, List, Ctx, boolean)}:
+   * {@code allowMultiResult} additionally admits a strict 2-3 word-lane
+   * product result, set only by the multi-case head-call site after
+   * proving the arm binders match those lanes. Every other check
+   * (totality, saturation, rep-consistent actuals) is unchanged.
+   */
+  private static Map<String, Arg> matchFormals(Closure callee, List<Arg> actuals, Ctx ctx,
+      boolean allowPrimResult, boolean allowMultiResult) {
     if (callee.args().size() != actuals.size() || callee.args().isEmpty()) {
       return null;
     }
-    if (callee.typeReps() == null || callee.typeReps().size() != 1) {
-      return null;
-    }
-    Rep result = callee.typeReps().get(0);
-    if (result == null || result.isVoid()) {
-      return null;
-    }
-    if (!result.isRef() && !allowPrimResult) {
-      return null;
+    if (allowMultiResult && multiWordLanes(callee) != null) {
+      // w280-s2b: strict multi-field numeric result; fall through to the
+      // shared formal/actual matching below.
+    } else {
+      if (callee.typeReps() == null || callee.typeReps().size() != 1) {
+        return null;
+      }
+      Rep result = callee.typeReps().get(0);
+      if (result == null || result.isVoid()) {
+        return null;
+      }
+      if (!result.isRef() && !allowPrimResult) {
+        return null;
+      }
     }
     Map<String, Arg> subst = new HashMap<>();
     for (int i = 0; i < callee.args().size(); i++) {

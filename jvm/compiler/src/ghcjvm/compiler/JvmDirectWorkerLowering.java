@@ -1938,9 +1938,14 @@ final class JvmDirectWorkerLowering {
           // w279-s2b: acyclic nested helper with a live caller but no
           // admitted caller seeds from its own targets (pure leaves /
           // admitted workers) up to the chain cap (INV-STACK-004).
+          // w280-s2b: an acyclic strict multi-lane leaf/wrapper likewise
+          // seeds itself (its targets still resolve below; fellow multi
+          // tails ride the scalarized carrier, depth-1 per hop).
           int chainD = acyclicChainDepth(m, succ, rec, pureVerdicts, pureCalled, chainDepth);
           if (!fromAdmitted && !(chainD >= 1 && chainD <= MAX_ACYCLIC_JVM_CHAIN
-              && !Boolean.TRUE.equals(cyclic.get(m)) && hasCaller(m, succ, callerSucc))) {
+              && !Boolean.TRUE.equals(cyclic.get(m)) && hasCaller(m, succ, callerSucc))
+              && !(isStrictMultiNode(m, all) && !Boolean.TRUE.equals(cyclic.get(m))
+                  && hasCaller(m, succ, callerSucc))) {
             layers.put(m, "NO_ADMITTED_CALLER");
             continue;
           }
@@ -2019,6 +2024,18 @@ final class JvmDirectWorkerLowering {
    * bounded (INV-STACK-004); the cap only bounds emitted worker count.
    */
   static final int MAX_ACYCLIC_JVM_CHAIN = 8;
+
+  /**
+   * w280-s2b: whether {@code m} is a strict multi-field numeric node: a
+   * 2-3 all-word-lane result (see {@link #multiResultLanes}) whose fellow
+   * tails/consumers ride the scalarized carrier. Such acyclic nodes seed
+   * themselves in both helper closures above; cyclic products keep the
+   * W24 root rule unchanged.
+   */
+  private static boolean isStrictMultiNode(String m, Map<String, Closure> all) {
+    Closure cl = all.get(m);
+    return cl != null && isMultiLanes(multiResultLanes(cl));
+  }
 
   /**
    * w279-s2b: chain depth of {@code m} when every call target is an
@@ -2273,10 +2290,16 @@ final class JvmDirectWorkerLowering {
             // w279-s2b: acyclic top-level nested helper seeded by its own
             // targets (pure leaves / admitted workers), mirroring the
             // lifted arm above; depth caps the chain (INV-STACK-004).
+            // w280-s2b: acyclic strict multi-lane leaves/wrappers seed
+            // identically (no cyclic root exists to seed from).
             || (!lifted.containsKey(m)
                 && !Boolean.TRUE.equals(cyclic.get(m))
                 && hasCaller(m, succ, callerSucc)
-                && chainD >= 1 && chainD <= MAX_ACYCLIC_JVM_CHAIN);
+                && chainD >= 1 && chainD <= MAX_ACYCLIC_JVM_CHAIN)
+            || (!lifted.containsKey(m)
+                && !Boolean.TRUE.equals(cyclic.get(m))
+                && isStrictMultiNode(m, all)
+                && hasCaller(m, succ, callerSucc));
         if (!linked) {
           layers.put(m, "NO_ADMITTED_CALLER");
           continue;
