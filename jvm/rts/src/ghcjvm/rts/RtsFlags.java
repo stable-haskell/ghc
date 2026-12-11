@@ -39,9 +39,24 @@ import java.util.List;
  * {@code rtsflags002}); {@code -l<styles>} eventlog (enables the
  * {@link TraceSink} user-event gate, the native {@code -ls} lane);
  * {@code -A<size>} allocation area (acknowledged and dropped, same
- * HotSpot rationale as {@code -G}). Profiling/stack shapes keep their
- * existing {@code -Dghcjvm.rts.prof|xc|profOutput|stackLimit} lanes and
- * are not re-parsed here.
+ * HotSpot rationale as {@code -G}); {@code -N[<n>]} capabilities
+ * (bare = host processors, {@code 0} refuses); {@code -K<size>} stack,
+ * {@code -M<size>} max heap, {@code -H<size>} initial heap,
+ * {@code -I<size>} idle GC and {@code -O<size>} old-gen sizes decoded
+ * via pinned {@code decodeSize} (digits + optional {@code w/k/m/g}
+ * suffix) and acknowledged (host JVM owns physical memory; the
+ * {@code -Dghcjvm.rts.stackLimit} lane still owns slot limits);
+ * {@code -s[<file>]} / {@code -t[<file>]} stats/timing files (attached
+ * arg only, empty = stderr); {@code -v<n>} verbosity; {@code -D[<file>]}
+ * debug output. W295-p03: profiling shapes {@code -p}/{@code -prof},
+ * {@code -po[<file>]} (separate-token form consumes the next token),
+ * {@code -xc} and {@code -fprof-auto*} now parse here too (previously
+ * exit-2 ``unsupported``: neither lane called
+ * {@code ProfReportEmitter.parseRtsArgs}) and arm the same
+ * {@link RtsSwitchPoints} gates via {@link ProfReportEmitter#apply};
+ * heap-profiling shapes {@code -h[<file>]}, {@code -hp}, {@code -hd},
+ * {@code -hy<n>}, {@code -hc}, {@code -hr}, {@code -ha}, {@code -hb}
+ * are acknowledged and recorded (host/JFR owns heap sampling).
  *
  * <p>Both lanes apply the same pinned order: {@link JarMain} honours
  * {@link #applyLaunchProperties} ({@code -Dghcjvm.rts.eventlog},
@@ -72,7 +87,31 @@ public final class RtsFlags {
   static final int FLAG_COMPACT_GC = 1;
   static final int FLAG_RING_BELL = 2;
   static final int FLAG_EVENTLOG = 4;
+  static final int FLAG_PROFILING = 8;
+  static final int FLAG_XC = 16;
+  static final int FLAG_HEAP_PROF = 32;
+  static final int FLAG_FPROF_AUTO = 64;
   private static volatile int flags;
+
+  /** W295-p03: {@code -N} capabilities; 0 = unset (host processors). */
+  private static volatile int capabilities;
+
+  /** W295-p03: decoded {@code -K/-M/-H/-I/-O} sizes in bytes; 0 = unset. */
+  private static volatile long stackSizeBytes;
+  private static volatile long maxHeapSizeBytes;
+  private static volatile long initialHeapSizeBytes;
+  private static volatile long idleGcBytes;
+  private static volatile long oldGenBytes;
+
+  /** W295-p03: attached {@code -s/-t/-D/-po} files; null = unset, "" = stderr. */
+  private static volatile String statsFile;
+  private static volatile String timingFile;
+  private static volatile String debugFile;
+  private static volatile String profOutput;
+  private static volatile String heapProfFile = "";
+
+  /** W295-p03: {@code -v<n>} verbosity (pinned default 0). */
+  private static volatile int verbosity;
 
   /**
    * W286-e15 one-shot launch snapshots: system properties and the
@@ -114,6 +153,57 @@ public final class RtsFlags {
     return eventlogStyles;
   }
 
+  /** {@code -N<n>} capabilities; host processor count when unset or bare {@code -N}. */
+  static int capabilities() {
+    int n = capabilities;
+    return n > 0 ? n : Runtime.getRuntime().availableProcessors();
+  }
+
+  /** Decoded {@code -K<size>} stack bytes (0 when unset; acknowledged only). */
+  static long stackSizeBytes() { return stackSizeBytes; }
+
+  /** Decoded {@code -M<size>} max-heap bytes (0 when unset; acknowledged only). */
+  static long maxHeapSizeBytes() { return maxHeapSizeBytes; }
+
+  /** Decoded {@code -H<size>} initial-heap bytes (0 when unset; acknowledged only). */
+  static long initialHeapSizeBytes() { return initialHeapSizeBytes; }
+
+  /** Decoded {@code -I<size>} idle-GC bytes (0 when unset; acknowledged only). */
+  static long idleGcBytes() { return idleGcBytes; }
+
+  /** Decoded {@code -O<size>} old-gen bytes (0 when unset; acknowledged only). */
+  static long oldGenBytes() { return oldGenBytes; }
+
+  /** Attached {@code -s} stats file; null unset, "" = stderr. */
+  static String statsFile() { return statsFile; }
+
+  /** Attached {@code -t} timing file; null unset, "" = stderr. */
+  static String timingFile() { return timingFile; }
+
+  /** Attached {@code -D} debug file; null unset, "" = stderr. */
+  static String debugFile() { return debugFile; }
+
+  /** {@code -po} report file; null unset (exit seam keeps its own lane). */
+  static String profOutput() { return profOutput; }
+
+  /** Whether {@code -p}/{@code -prof} armed CCS profiling. */
+  static boolean profiling() { return (flags & FLAG_PROFILING) != 0; }
+
+  /** Whether {@code -xc} armed exception traces. */
+  static boolean exceptionTrace() { return (flags & FLAG_XC) != 0; }
+
+  /** Whether any {@code -fprof-auto*} token was seen (recognition only). */
+  static boolean fprofAuto() { return (flags & FLAG_FPROF_AUTO) != 0; }
+
+  /** Whether any heap-profiling {@code -h*} shape was requested. */
+  static boolean heapProfiling() { return (flags & FLAG_HEAP_PROF) != 0; }
+
+  /** Heap-profiling file from {@code -h<file>} ("" = default/stderr). */
+  static String heapProfFile() { return heapProfFile; }
+
+  /** {@code -v<n>} verbosity (0 = pinned default). */
+  static int verbosity() { return verbosity; }
+
   /**
    * Parses {@code args} with pinned bracket semantics, applies every RTS
    * flag inside brackets, and returns the remaining program arguments in
@@ -150,7 +240,14 @@ public final class RtsFlags {
         rtsMode = false;
         continue;
       }
-      if (rtsMode) {
+      if (rtsMode && tok.equals("-po")) {
+        // W295-p03: separate-token -po consumes the next arg (mirrors
+        // ProfReportEmitter.parseRtsArgs); dangling/null/empty refuses.
+        if (i >= args.size() || args.get(i) == null || args.get(i).isEmpty()) {
+          throw refuse("-po needs a non-empty file");
+        }
+        profOutput = args.get(i++);
+      } else if (rtsMode) {
         applyFlag(tok);
       } else {
         prog.add(tok);
@@ -213,6 +310,10 @@ public final class RtsFlags {
     if (gens != null) {
       generations = parseGenerations(gens, "-Dghcjvm.rts.generations");
     }
+    String caps = System.getProperty("ghcjvm.rts.capabilities");
+    if (caps != null) {
+      capabilities = parseCapabilities(caps, "-Dghcjvm.rts.capabilities");
+    }
     String compact = System.getProperty("ghcjvm.rts.compactGc");
     if (compact != null) {
       setFlag(FLAG_COMPACT_GC, parseBoolProp(compact, "compactGc"));
@@ -245,12 +346,18 @@ public final class RtsFlags {
         }
       }
       setFlag(FLAG_RING_BELL, true);
-    } else if (tok.equals("-c") || tok.startsWith("-c")) {
+    } else if (tok.startsWith("-c")) {
       String rest = tok.substring(2);
       if (!rest.isEmpty()) {
+        double threshold;
         try {
-          Double.parseDouble(rest);
+          threshold = Double.parseDouble(rest);
         } catch (NumberFormatException e) {
+          throw refuse("bad compact threshold in " + tok);
+        }
+        // W295-p03: Double.parseDouble accepts NaN/Infinity/negatives;
+        // a compact threshold is a finite non-negative fraction.
+        if (Double.isNaN(threshold) || Double.isInfinite(threshold) || threshold < 0) {
           throw refuse("bad compact threshold in " + tok);
         }
       }
@@ -265,10 +372,109 @@ public final class RtsFlags {
       enableEventlog(styles);
     } else if (tok.startsWith("-A") && tok.length() > 2) {
       // Allocation-area GC hint: acknowledged, HotSpot owns collection.
-      parseSize(tok.substring(2), tok);
+      decodeSize(tok.substring(2), tok);
+    } else if (tok.equals("-N")) {
+      capabilities = Runtime.getRuntime().availableProcessors();
+    } else if (tok.startsWith("-N")) {
+      capabilities = parseCapabilities(tok.substring(2), tok);
+    } else if (tok.startsWith("-K") && tok.length() > 2) {
+      stackSizeBytes = decodeSize(tok.substring(2), tok);
+    } else if (tok.startsWith("-M") && tok.length() > 2) {
+      maxHeapSizeBytes = decodeSize(tok.substring(2), tok);
+    } else if (tok.startsWith("-H") && tok.length() > 2) {
+      initialHeapSizeBytes = decodeSize(tok.substring(2), tok);
+    } else if (tok.startsWith("-I") && tok.length() > 2) {
+      idleGcBytes = decodeSize(tok.substring(2), tok);
+    } else if (tok.startsWith("-O") && tok.length() > 2) {
+      oldGenBytes = decodeSize(tok.substring(2), tok);
+    } else if (tok.startsWith("-s")) {
+      statsFile = tok.substring(2);
+    } else if (tok.startsWith("-t")) {
+      timingFile = tok.substring(2);
+    } else if (tok.startsWith("-D")) {
+      debugFile = tok.substring(2);
+    } else if (tok.startsWith("-v") && tok.length() > 2) {
+      verbosity = parseNonNegative(tok.substring(2), tok);
+    } else if (tok.equals("-p") || tok.equals("-prof") || tok.equals("-xc")
+        || tok.startsWith("-fprof-auto") || (tok.startsWith("-po") && tok.length() > 3)) {
+      applyProfToken(tok);
+    } else if (isHeapProfToken(tok)) {
+      applyHeapProfToken(tok);
     } else {
       throw refuse("unsupported RTS flag " + tok);
     }
+  }
+
+  /** W295-p03: one CCS token through the shared ProfReportEmitter parser. */
+  private static void applyProfToken(String tok) {
+    ProfReportEmitter.RtsProfOptions opts;
+    try {
+      opts = ProfReportEmitter.parseRtsArgs(List.of(tok));
+    } catch (IllegalArgumentException e) {
+      throw refuse(e.getMessage());
+    }
+    if (opts.profOutput() != null) {
+      profOutput = opts.profOutput();
+    }
+    if (opts.prof()) {
+      setFlag(FLAG_PROFILING, true);
+    }
+    if (opts.xc()) {
+      setFlag(FLAG_XC, true);
+    }
+    if (opts.fprofAuto()) {
+      setFlag(FLAG_FPROF_AUTO, true);
+    }
+    // Re-arm merged gates: apply() sets both switches, so a later -xc
+    // token must not disarm an earlier -p (and vice versa).
+    ProfReportEmitter.apply(new ProfReportEmitter.RtsProfOptions(
+        profiling(), exceptionTrace(), fprofAuto(), profOutput));
+  }
+
+  /** W295-p03: pinned heap-profiling shapes ({@code -h}/{@code -hp}/...). */
+  private static boolean isHeapProfToken(String tok) {
+    return tok.startsWith("-h");
+  }
+
+  private static void applyHeapProfToken(String tok) {
+    switch (tok) {
+      case "-hp", "-hd", "-hc", "-hr", "-ha", "-hb" -> heapProfFile = "";
+      default -> {
+        if (tok.startsWith("-hy")) {
+          parseNonNegative(tok.substring(3), tok);
+          heapProfFile = "";
+        } else {
+          heapProfFile = tok.substring(2);
+        }
+      }
+    }
+    setFlag(FLAG_HEAP_PROF, true);
+  }
+
+  private static int parseCapabilities(String digits, String tok) {
+    int n;
+    try {
+      n = Integer.parseInt(digits);
+    } catch (NumberFormatException e) {
+      throw refuse("bad capabilities in " + tok);
+    }
+    if (n < 1) {
+      throw refuse("capabilities must be >= 1 in " + tok);
+    }
+    return n;
+  }
+
+  private static int parseNonNegative(String digits, String tok) {
+    int n;
+    try {
+      n = Integer.parseInt(digits);
+    } catch (NumberFormatException e) {
+      throw refuse("bad integer in " + tok);
+    }
+    if (n < 0) {
+      throw refuse("integer must be >= 0 in " + tok);
+    }
+    return n;
   }
 
   private static void enableEventlog(String styles) {
@@ -294,13 +500,37 @@ public final class RtsFlags {
     return n;
   }
 
-  /** Validates a pinned {@code decodeSize} shape (digits + optional unit suffix). */
-  private static void parseSize(String s, String tok) {
-    int k = 0;
-    while (k < s.length() && Character.isDigit(s.charAt(k))) {
-      k++;
+  /**
+   * Pinned {@code decodeSize}: decimal digits + optional unit suffix
+   * ({@code w}/{@code W} = 8-byte word, {@code k}/{@code K} = 1024,
+   * {@code m}/{@code M} = 1024^2, {@code g}/{@code G} = 1024^3; plain =
+   * bytes). W295-p03: the pre-fix shape accepted any single trailing
+   * char (``-A12x`` passed); non-unit suffixes and overflow refuse.
+   */
+  private static long decodeSize(String s, String tok) {
+    if (s.isEmpty()) {
+      throw refuse("bad size in " + tok);
     }
-    if (k == 0 || k != s.length() && k != s.length() - 1) {
+    long mult = 1;
+    int end = s.length();
+    switch (s.charAt(end - 1)) {
+      case 'w', 'W' -> { mult = 8L; end--; }
+      case 'k', 'K' -> { mult = 1024L; end--; }
+      case 'm', 'M' -> { mult = 1L << 20; end--; }
+      case 'g', 'G' -> { mult = 1L << 30; end--; }
+      default -> { }
+    }
+    if (end == 0) {
+      throw refuse("bad size in " + tok);
+    }
+    for (int k = 0; k < end; k++) {
+      if (!Character.isDigit(s.charAt(k))) {
+        throw refuse("bad size in " + tok);
+      }
+    }
+    try {
+      return Math.multiplyExact(Long.parseLong(s.substring(0, end)), mult);
+    } catch (NumberFormatException | ArithmeticException e) {
       throw refuse("bad size in " + tok);
     }
   }
@@ -320,9 +550,22 @@ public final class RtsFlags {
   static void resetForTest() {
     generations = DEFAULT_GENERATIONS;
     flags = 0;
+    capabilities = 0;
+    stackSizeBytes = 0;
+    maxHeapSizeBytes = 0;
+    initialHeapSizeBytes = 0;
+    idleGcBytes = 0;
+    oldGenBytes = 0;
+    statsFile = null;
+    timingFile = null;
+    debugFile = null;
+    profOutput = null;
+    heapProfFile = "";
+    verbosity = 0;
     launchPropertiesApplied = false;
     envApplied = false;
     eventlogStyles = "";
     StartupEvents.initEventLogging(false);
+    ProfReportEmitter.apply(new ProfReportEmitter.RtsProfOptions(false, false, false, null));
   }
 }

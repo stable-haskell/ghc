@@ -6742,6 +6742,10 @@ public final class Linker {
    * (RC-9), not {@link IllegalArgumentException}.
    */
   static byte repCode(String rep) throws Refused {
+    if (rep == null) {
+      // W295-p03: null rep is a typed refusal, not a raw NPE from switch.
+      throw refused("representation ", "null");
+    }
     return switch (rep) {
       case "lifted", "unlifted", "boxed", "addr" -> Abi.REP_REF;
       case "int", "int64" -> Abi.REP_INT;

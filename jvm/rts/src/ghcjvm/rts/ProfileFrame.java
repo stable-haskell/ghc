@@ -15,8 +15,18 @@ public final class ProfileFrame extends Code {
     return FRAME;
   }
 
-  /** Returns false when reserve fails (raised is set). */
+  /**
+   * Returns false when reserve fails (raised is set). W295-p03: null
+   * fiber/label refuse fail-closed (a null label would poison stack
+   * decode, which prints the label reference).
+   */
   public static boolean push(Fiber f, Object label) {
+    if (f == null) {
+      throw new NullPointerException("f");
+    }
+    if (label == null) {
+      throw new NullPointerException("label");
+    }
     if (!f.reserve(0, 2)) {
       return false;
     }
@@ -27,6 +37,9 @@ public final class ProfileFrame extends Code {
 
   @Override
   public int run(int label, Fiber f) {
+    if (f == null) {
+      throw new NullPointerException("f");
+    }
     f.popR();
     f.popR();
     return Abi.RETURN;

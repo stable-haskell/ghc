@@ -187,8 +187,11 @@ public final class LinkerCondyBootstrap {
    * JVM outright. Single-program production links publish once.
    */
   public static void publish(String symbol, Object value) {
-    if (symbol == null || value == null) {
-      throw new IllegalArgumentException("linker-condy symbol and value");
+    if (symbol == null || symbol.isEmpty()) {
+      throw new IllegalArgumentException("linker-condy symbol");
+    }
+    if (value == null) {
+      throw new IllegalArgumentException("linker-condy value");
     }
     VALUES.put(symbol, value);
   }
@@ -200,8 +203,11 @@ public final class LinkerCondyBootstrap {
    * must each resolve their own canonical descriptors.
    */
   public static void publishInfo(String symbol, Info info) {
-    if (symbol == null || info == null) {
-      throw new IllegalArgumentException("linker-condy symbol and info");
+    if (symbol == null || symbol.isEmpty()) {
+      throw new IllegalArgumentException("linker-condy symbol");
+    }
+    if (info == null) {
+      throw new IllegalArgumentException("linker-condy info");
     }
     INFOS.put(symbol, info);
     // S3: every linked constructor descriptor flows through here; feed
@@ -277,8 +283,9 @@ public final class LinkerCondyBootstrap {
     if (!isAllowedCondyType(type)) {
       throw refuseAllowedType(type);
     }
-    if (unit == null || module == null || symbol == null) {
+    if (unit == null || module == null || symbol == null || name == null) {
       // See Note [B3 Message Link Inline Budget] in Linker.
+      // W295-p03: null name joins the fail-closed null-triple refusal.
       throw refuseNullTriple();
     }
     Object value = VALUES.get(symbol);

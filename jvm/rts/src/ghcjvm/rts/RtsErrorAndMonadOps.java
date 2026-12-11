@@ -254,8 +254,11 @@ public final class RtsErrorAndMonadOps {
   /**
    * {@code Control.Monad} thunk fast helper: true exactly when {@code x}
    * needs no forcing. Non-thunk values are WHNF by construction; a
-   * {@link Thunk} counts only in {@link Thunk#INDIRECTION} state.
-   * Never forces, never mutates.
+   * {@link Thunk} counts when {@link Thunk#isEvaluatedAcquire()} holds.
+   * W295-p03: the pre-fix raw {@code stateAcquire() == INDIRECTION}
+   * test missed evaluated carriers (boxed payloads, scalar markers,
+   * collisions), so published thunks read as unevaluated. Never
+   * forces, never mutates.
    *
    * @param x the value to test; null refuses closed
    * @return true when {@code x} is already a value
@@ -265,16 +268,15 @@ public final class RtsErrorAndMonadOps {
     if (x == null) {
       throw new NullPointerException("x");
     }
-    if (!(x instanceof Thunk t)) {
-      return true;
-    }
-    return t.stateAcquire() == Thunk.INDIRECTION;
+    return !(x instanceof Thunk t) || t.isEvaluatedAcquire();
   }
 
   /**
    * {@code Control.Monad} thunk fast helper: one-step indirection
-   * chase. An evaluated {@link Thunk} yields its published payload;
-   * anything else rides through unchanged. Never forces, never mutates.
+   * chase. An evaluated {@link Thunk} yields its published payload
+   * (carrier-unboxed via {@link Thunk#payload()}); anything else
+   * rides through unchanged. W295-p03: same evaluated-carrier fix as
+   * {@link #thunkIsEvaluated}. Never forces, never mutates.
    *
    * @param x the value to peek through; null refuses closed
    * @return the payload of an evaluated thunk, else {@code x} itself
@@ -284,7 +286,7 @@ public final class RtsErrorAndMonadOps {
     if (x == null) {
       throw new NullPointerException("x");
     }
-    if (x instanceof Thunk t && t.stateAcquire() == Thunk.INDIRECTION) {
+    if (x instanceof Thunk t && t.isEvaluatedAcquire()) {
       return t.payload();
     }
     return x;

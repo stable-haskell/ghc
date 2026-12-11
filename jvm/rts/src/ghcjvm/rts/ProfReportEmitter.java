@@ -129,7 +129,9 @@ public final class ProfReportEmitter {
     for (int i = 0; i < args.size(); i++) {
       String a = args.get(i);
       if (a == null) {
-        continue;
+        // W295-p03: null tokens refuse fail-closed (was silently
+        // skipped, hiding a dropped -po file or flag).
+        throw new IllegalArgumentException("profiling args must not contain null");
       }
       switch (a) {
         case "-p", "-prof" -> prof = true;
@@ -137,7 +139,11 @@ public final class ProfReportEmitter {
         default -> {
           if (a.startsWith("-fprof-auto")) {
             fprofAuto = true;
-          } else if (a.equals("-po") && i + 1 < args.size() && args.get(i + 1) != null) {
+          } else if (a.equals("-po")) {
+            if (i + 1 >= args.size() || args.get(i + 1) == null) {
+              // W295-p03: dangling -po refused (was silently dropped).
+              throw new IllegalArgumentException("-po needs a file");
+            }
             out = args.get(++i);
           } else if (a.startsWith("-po") && a.length() > 3) {
             out = a.substring(3);
