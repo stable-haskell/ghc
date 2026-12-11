@@ -52,6 +52,8 @@ module CilDllWriter
   , writeDllWithPolicyEh
   , peTimeDateStamp
   , contentGuid
+  , ldcR4Bytes
+  , ldcR8Bytes
   ) where
 
 import CilAst
@@ -1643,6 +1645,21 @@ layoutSizes real defs = go Set.empty 0
           let d = (offsets Map.! t) - (offsets Map.! idx + 2)
           in -128 <= d && d <= 127
 
+-- | Exact IEEE-754 bit encoding of a @ldc.r4@ instruction
+-- (ECMA-335 III.3.29): opcode @0x22@ followed by the little-endian
+-- 32-bit pattern. The bit cast is exact for every value, including
+-- NaN payloads, signaling NaNs, infinities and signed zeros, so a
+-- float constant round-trips bit-for-bit through 'encodeInstr'.
+ldcR4Bytes :: Float -> [Word8]
+ldcR4Bytes v = 0x22 : u32 (castFloatToWord32 v)
+
+-- | Exact IEEE-754 bit encoding of a @ldc.r8@ instruction
+-- (ECMA-335 III.3.30): opcode @0x23@ followed by the little-endian
+-- 64-bit pattern, with the same bit-exactness guarantee as
+-- 'ldcR4Bytes' (NaN payloads survive emission unchanged).
+ldcR8Bytes :: Double -> [Word8]
+ldcR8Bytes v = 0x23 : u64 (castDoubleToWord64 v)
+
 -- | Encode one instruction to bytes (offsets/sizes from 'layoutSizes').
 encodeInstr
   :: Link -> [CilInstr] -> Map.Map String Int -> Map.Map Int Int -> Map.Map Int Int
@@ -1657,8 +1674,8 @@ encodeInstr lk real defs offsets sizes longs leaves idx instr = case instr of
     | -128 <= v && v <= 127 -> Right [0x1F, fromIntegral v]
     | otherwise -> Right (0x20 : i32 v)
   ILdcI8 v -> Right (0x21 : i64 v)
-  ILdcR4 v -> Right (0x22 : u32 (castFloatToWord32 v))
-  ILdcR8 v -> Right (0x23 : u64 (castDoubleToWord64 v))
+  ILdcR4 v -> Right (ldcR4Bytes v)
+  ILdcR8 v -> Right (ldcR8Bytes v)
   ILdStr s -> do
     off <- maybe (Left "CilDllWriter: missing user string") Right
       (Map.lookup s (lkUSOffset lk))

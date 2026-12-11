@@ -162,6 +162,8 @@ module JstgToCil
   , hsThreadYieldMethod
   , rtsTypeDefsWithHooks
   , checkClrRtsHooks
+  , isFloatCmp
+  , lowerFloatCmp
   ) where
 
 import CilAst
@@ -5060,6 +5062,8 @@ lowerExpr expr = case expr of
           lowerClz64 (stripVoidArgs args)
       | name == "ctz64#" ->
           lowerCtz64 (stripVoidArgs args)
+      | isFloatCmp name ->
+          lowerFloatCmp name (stripVoidArgs args)
       | isFloatTrans name ->
           lowerFloatTrans name (stripVoidArgs args)
       | isFloatDecode name ->
@@ -7451,6 +7455,62 @@ isFloatTrans name = name `elem`
 isFloatDecode :: String -> Bool
 isFloatDecode name = name `elem`
   [ "decodeDouble_2Int#", "decodeDouble_Int64#", "decodeFloat_Int#" ]
+
+-- Note [NaN-safe Float Comparisons]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- CIL @ceq@/@clt@/@cgt@ over @float64@ are all false when either
+-- operand is NaN (IEEE unordered), which is exactly Haskell's
+-- 'Float#'/'Double#' comparison semantics for @==##@, @<##@ and
+-- @>##@. The negated spellings are NOT their complements under NaN:
+-- @a <=## b@ as @not (a >## b)@ yields 1 for @a = NaN@, and
+-- @a >=## b@ as @not (a <## b)@ likewise. 'lowerFloatCmp' therefore
+-- expands the <=\/>= forms as the disjunctions @(a < b) || (a == b)@
+-- and @(a > b) || (a == b)@: every leg is false under NaN, so both
+-- yield 0; equal infinities and @-0.0 == +0.0@ still yield 1 via
+-- @ceq@. Operands are spilled to fresh locals first because the
+-- disjunction consumes each operand twice and CIL @dup@ only
+-- duplicates the stack top (the second operand), never the pair.
+-- 'Float#' operands arrive on the widened 'TFloat64' carrier, which
+-- preserves ordering, equality and NaN-ness exactly, so one double
+-- comparison lane serves both widths. Wrong-arity applications
+-- refuse closed (see 'lowerFloatCmp').
+
+-- | Admit the 'Float#'\/'Double#' comparison spellings (see Note
+-- [NaN-safe Float Comparisons]).
+isFloatCmp :: String -> Bool
+isFloatCmp name = name `elem`
+  [ "eqDouble#", "eqFloat#", "==##", "neDouble#", "neFloat#", "/=##"
+  , "ltDouble#", "ltFloat#", "<##", "leDouble#", "leFloat#", "<=##"
+  , "gtDouble#", "gtFloat#", ">##", "geDouble#", "geFloat#", ">=##" ]
+
+-- | Lower one float comparison to a 0\/1 'TInt64' (see Note
+-- [NaN-safe Float Comparisons]). Wrong arity refuses closed.
+lowerFloatCmp :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerFloatCmp name args = case args of
+  [a1, a2] -> do
+    (ty1, code1) <- lowerArg a1
+    c1 <- either throwL return (coerceTo TFloat64 (ty1, code1))
+    (ty2, code2) <- lowerArg a2
+    c2 <- either throwL return (coerceTo TFloat64 (ty2, code2))
+    s1 <- freshSlot TFloat64
+    s2 <- freshSlot TFloat64
+    let both :: CilInstr -> [CilInstr]
+        both instr = [ILdLoc s1, ILdLoc s2, instr]
+        -- 'isFloatCmp' admits exactly these six families; the
+        -- fallthrough is the eqDouble# arm, unreachable otherwise.
+        seqn
+          | name `elem` ["neDouble#", "neFloat#", "/=##"] =
+              both ICeq ++ [ILdcI4 0, ICeq]
+          | name `elem` ["ltDouble#", "ltFloat#", "<##"] = both IClt
+          | name `elem` ["leDouble#", "leFloat#", "<=##"] =
+              both IClt ++ both ICeq ++ [IOr]
+          | name `elem` ["gtDouble#", "gtFloat#", ">##"] = both ICgt
+          | name `elem` ["geDouble#", "geFloat#", ">=##"] =
+              both ICgt ++ both ICeq ++ [IOr]
+          | otherwise = both ICeq
+    return (TInt64, c1 ++ [IStLoc s1] ++ c2 ++ [IStLoc s2]
+      ++ seqn ++ [IConv ConvI8])
+  _ -> throwL ("primop arity mismatch: " ++ name)
 
 -- | 'System.Math' single-argument call site (exact BCL name).
 mathSite :: String -> CallSite
