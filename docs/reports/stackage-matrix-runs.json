@@ -63588,9 +63588,9 @@
   },
   "epoch_sha256": "764d3bbb11d57107f1a420a91f0e47e21ec7953e07de5a2e61048c538e4dd218",
   "ingest_provenance": {
-    "layer": "L0",
+    "layer": "all",
     "receipts": [
-      ".build/linux9/stackage_l0.json"
+      ".build/stackage-collect/b76f18a14-l0-stock-receipt.json"
     ],
     "tool": "ingest_stackage_results.py",
     "tool_version": "1.0"
@@ -63681,7 +63681,7 @@
   "shard": "merged-ingest",
   "summary": {
     "cells_total": 568,
-    "conflicts_resolved": 71,
+    "conflicts_resolved": 142,
     "status_counts": {
       "BLOCKED": 0,
       "FAIL": 0,
