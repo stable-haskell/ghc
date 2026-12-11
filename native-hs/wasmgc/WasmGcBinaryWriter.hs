@@ -318,9 +318,59 @@ checkConstBounds mod_ =
 -- bounds in the WasmGC writer]).
 checkDispatchBounds :: WasmModule -> Either String ()
 checkDispatchBounds mod_ =
-  mapM_ (checkBody 0) (map wfBody (wmFuncs mod_))
+  mapM_ checkTagType (wmTags mod_)
+    >> mapM_ (checkBody 0) (map wfBody (wmFuncs mod_))
     >> mapM_ (checkBody 0) (map wgInit (wmGlobals mod_))
   where
+    -- Note [W286 tag types and br_on_cast narrowing in the writer]:
+    -- the tag section and the @br_on_cast@ narrowing rule were only
+    -- verifier-checked, so this standalone gate emitted a tag whose
+    -- type index names a struct (or a function with results) and a
+    -- cast whose target is not a subtype of its source bound, both
+    -- of which encode fine as LEB128 yet every engine refuses. The
+    -- writer now pins both fail-closed with the @writer:@ prefix
+    -- (declared-supertype closure over the flattened type table,
+    -- mirroring the verifier's 'heapSub' lattice) before the
+    -- structural verifier runs. See Note [W286 tag types and
+    -- br_on_cast narrowing in the writer].
+    checkTagType tg = case indexList flat (fromIntegral (wtTypeIdx tg)) of
+      Just sub -> case stComp sub of
+        CT_Func (FuncType _ rs)
+          | null rs -> Right ()
+          | otherwise -> Left "writer: tag type must have no results"
+        _ -> Left "writer: tag type is not a function type"
+      Nothing -> Left ("writer: tag type index out of range: " ++ show (wtTypeIdx tg))
+    supersOfW286 t = go [t] []
+      where
+        go [] _ = []
+        go (x : xs) seen
+          | x `elem` seen = go xs seen
+          | otherwise = case indexList flat (fromIntegral x) of
+              Nothing -> go xs (x : seen)
+              Just s -> stSupers s ++ go (xs ++ stSupers s) (x : seen)
+    heapSubW286 a b | a == b = True
+    heapSubW286 (HT_Var t) (HT_Var s) = s `elem` supersOfW286 t
+    heapSubW286 (HT_Var t) b = case indexList flat (fromIntegral t) of
+      Just sub -> case stComp sub of
+        CT_Struct _ -> b == HT_Struct || b == HT_Eq || b == HT_Any
+        CT_Array _ -> b == HT_Array || b == HT_Eq || b == HT_Any
+        CT_Func _ -> b == HT_Func
+      Nothing -> False
+    heapSubW286 HT_Struct HT_Eq = True
+    heapSubW286 HT_Struct HT_Any = True
+    heapSubW286 HT_Array HT_Eq = True
+    heapSubW286 HT_Array HT_Any = True
+    heapSubW286 HT_I31 HT_Eq = True
+    heapSubW286 HT_I31 HT_Any = True
+    heapSubW286 HT_Eq HT_Any = True
+    heapSubW286 HT_NoFunc HT_Func = True
+    heapSubW286 HT_NoExtern HT_Extern = True
+    heapSubW286 _ _ = False
+    refSubW286 r1 r2 =
+      (not (rtNullable r1) || rtNullable r2) && heapSubW286 (rtHeap r1) (rtHeap r2)
+    checkNarrow rt1 rt2
+      | refSubW286 rt2 rt1 = Right ()
+      | otherwise = Left "writer: br_on_cast target is not a subtype of source"
     flat = flattenTypes (wmTypes mod_)
     nTypes = fromIntegral (length flat) :: Word32
     nFuncs = fromIntegral (length (wmImports mod_) + length (wmFuncs mod_)) :: Word32
@@ -396,6 +446,7 @@ checkDispatchBounds mod_ =
       I_BrTable labs def -> checkLabel depth "br_table" def >> mapM_ (checkLabel depth "br_table") labs
       I_BrOnCast lab rt1 rt2 ->
         checkLabel depth "br_on_cast" lab >> checkHeap rt1 >> checkHeap rt2
+          >> checkNarrow rt1 rt2
       I_Throw t -> checkTag "throw" t
       I_ThrowRef -> Right ()
       -- See Note [WasmGC exceptions and tags]: catch labels exclude

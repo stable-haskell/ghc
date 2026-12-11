@@ -45,13 +45,16 @@
 --   field; @return_call@\/@return_call_ref@ require each callee
 --   result type to be a subtype of the corresponding current
 --   function result type (See Note [W281 tail-call result subtyping]);
--- * @br_on_cast@ requires its label to have result arity 1 (of any
---   single type); both heap immediates must be in scope, the target
---   must narrow the source (@rt2 <: rt1@, mirroring
---   'checkBrOnCastEdge'), and the popped operand must fit the source
---   bound; the branch delivers @(ref null1-heap)@ and the
---   fallthrough pushes @(ref null rt2-heap)@
---   (See Note [Br_on_cast narrows its source bound]);
+-- * @br_on_cast@ requires its label to have result arity 1 whose
+--   single type is a supertype of the cast target (@rt2@); both heap
+--   immediates must be in scope, the target must narrow the source
+--   (@rt2 <: rt1@, mirroring 'checkBrOnCastEdge'), and the popped
+--   operand must fit the source bound; the branch delivers @rt2@
+--   and the fallthrough pushes the source bound @rt1@ unchanged
+--   (See Note [Br_on_cast narrows its source bound] and Note [W286
+--   br_on_cast label and fallthrough types]); catch clauses deliver
+--   their payloads by subtyping to the label target types, not by
+--   equality (See Note [W286 try_table catch subtype delivery]);
 -- * every function index appearing in any 'I_RefFunc' (in code or in
 --   global initialisers) must be listed in some 'WasmElem' segment;
 -- * code in statically unreachable positions is still arity-checked,
@@ -1446,9 +1449,19 @@ checkInstr cx cfg st (I_Loop bt body) = do
   doBlock cx cfg True ps rs st body
 -- See Note [WasmGC exceptions and tags] in 'WasmGcAst': 'throw' pops
 -- the tag payload and diverges; 'try_table' is a block whose catch
--- clauses must deliver the payload (plus @exnref@ for @*_ref@) to a
--- label whose target types match exactly. Catch labels exclude the
--- try_table itself: they index only enclosing labels.
+-- clauses deliver the payload (plus @exnref@ for @*_ref@) to a
+-- label by subtyping (each payload type must be a subtype of the
+-- corresponding label target type, exactly as a branch delivers its
+-- operands). Catch labels exclude the try_table itself: they index
+-- only enclosing labels.
+-- Note [W286 try_table catch subtype delivery]: the historic
+-- equality gate refused a valid catch whose tag payload is a
+-- declared subtype of the handler label's type (a @(ref null $sub)@
+-- payload thrown to a @(ref null $super)@ handler, which wasmtime
+-- accepts). Delivery now checks pairwise 'valSub' payload-to-target
+-- with equal arity; the converse, an arity change, or an unrelated
+-- payload still refuses fail-closed.
+-- See Note [W286 try_table catch subtype delivery].
 checkInstr cx _ st (I_Throw t) = do
   sig <- tagAt cx t
   st1 <- popsMatch cx (ftParams sig) st
@@ -1470,7 +1483,10 @@ checkInstr cx cfg st (I_TryTable bt clauses body) = do
     expect st0 lab wantE = do
       want <- wantE
       fr <- labelAt st0 lab
-      if targetTypes fr == want
+      -- Payload-to-target subtype delivery (See Note [W286
+      -- try_table catch subtype delivery]).
+      if length (targetTypes fr) == length want
+          && and (zipWith (valSub cx) want (targetTypes fr))
         then Right ()
         else Left "catch label type mismatch"
 checkInstr cx cfg st (I_If bt th el) = do
@@ -1707,18 +1723,35 @@ checkInstr cx _ st (I_RefCast rt) = do
 -- @i31@, or a heap value from a disjoint hierarchy -- is ill-typed.
 -- The label itself keeps the documented arity-1 contract (of any
 -- single type) and the fallthrough pushes @(ref null rt2-heap)@.
+--
+-- Note [W286 br_on_cast label and fallthrough types]: two halves of
+-- that contract were unsound. First, the label type was never
+-- compared with the cast target, so a branch delivering @(ref null
+-- $sub)@ into an @i32@ label verified here while every engine
+-- refuses it; the label's single target type must now be a
+-- supertype of @rt2@ (the branched value), exactly the delivery
+-- rule 'peekMatch' applies to a plain branch. Second, the
+-- fallthrough pushed the narrowed target type, so code after a
+-- failed cast could read fields only the subtype declares; the
+-- fallthrough value is the original operand, typed at the source
+-- bound @rt1@, and that is what now pushes. The dispatch shapes in
+-- 'MstgToWasmGc' drop the fallthrough immediately, so they are
+-- unaffected. See Note [W286 br_on_cast label and fallthrough
+-- types].
 checkInstr cx _ st (I_BrOnCast l rt1 rt2) = do
   fr <- labelAt st l
-  if length (targetTypes fr) == 1
-    then Right ()
-    else Left "br_on_cast label must have arity 1"
+  case targetTypes fr of
+    [t]
+      | valSub cx (VT_Ref rt2) t -> Right ()
+      | otherwise -> Left "br_on_cast label type mismatch"
+    _ -> Left "br_on_cast label must have arity 1"
   checkRefValid cx rt1
   checkRefValid cx rt2
   if refSub cx rt2 rt1
     then Right ()
     else Left "br_on_cast target is not a subtype of source"
   (_, st1) <- popRefOp cx "br_on_cast" (\r -> refSub cx r rt1) st
-  Right (sPush (VT_Ref (RefType True (rtHeap rt2))) st1)
+  Right (sPush (VT_Ref rt1) st1)
 checkInstr cx _ st I_I32Add = alu2 cx st VT_I32
 checkInstr cx _ st I_I32Sub = alu2 cx st VT_I32
 checkInstr cx _ st I_I32Mul = alu2 cx st VT_I32

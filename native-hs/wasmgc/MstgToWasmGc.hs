@@ -16241,13 +16241,33 @@ closureSubIdxs te =
 -- other; a heap reference whose type extends @$Closure@ satisfies a
 -- generic closure expectation. Funcref, externref, scalar and
 -- non-closure heap lanes never admit.
+--
+-- Note [W286 declared-supertype heap subtyping in WasmGC]: the bound
+-- was equality-or-closure only, so a value already at a constructor
+-- sort (the boxed @Num@ lanes rebox at @$(I#)@ \/ @$D#@, returning
+-- @(ref null $Con)@) refused every tycon-typed position it flows
+-- into (case-arm joins, arguments, tail results) even though the
+-- emitted subtype declares @$Con@ a subtype of its tycon base.
+-- The bound now also admits a constructor sort at its own tycon
+-- base and a non-null reference at the nullable sort of the same
+-- (or a declared-supertype) heap type -- exactly the verifier's
+-- 'heapSub' delivery rule, restricted to the concrete sorts this
+-- lane produces. The converse (base at constructor, nullable at
+-- non-null) and every unrelated pair still refuse.
+-- See Note [W286 declared-supertype heap subtyping in WasmGC].
 heapSubtypeOf :: TypeEnv -> ValType -> ValType -> Bool
 heapSubtypeOf te actual want
   | actual == want = True
-  | isClosureSort te want = case actual of
-      VT_Ref (RefType True (HT_Var idx)) -> idx `Set.member` closureSubIdxs te
+  | otherwise = case (actual, want) of
+      (VT_Ref (RefType aNull (HT_Var a)), VT_Ref (RefType wNull (HT_Var w))) ->
+        (aNull == wNull || not aNull)
+          && (a == w || isClosureSort te want && a `Set.member` closureSubIdxs te || conSuperOf te a w == Just True)
       _ -> False
-  | otherwise = False
+  where
+    conSuperOf te_ a w =
+      case [parent | (con, ci) <- Map.toList (teConIdx te_), ci == a, Just parent <- [Map.lookup con (teConTycon te_)]] of
+        [parent] -> Just (Map.lookup parent (teTyIdx te_) == Just w)
+        _ -> Nothing
 
 -- | Bound for raw sorts inferred across case arms (See Note [Lifted
 -- heap references in WasmGC]): identical sorts join to themselves; a
