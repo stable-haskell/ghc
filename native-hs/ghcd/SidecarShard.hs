@@ -49,6 +49,7 @@ module SidecarShard
   , indexEpochFingerprint
   , checkIndexEpoch
     -- * W289-g08 daemon binary SHA-bound index handshake (INV-COMP-008)
+    -- * W291-g09 malformed daemon mint refuses (INV-COMP-008)
   , indexEpochFingerprintForDaemon
   , checkIndexEpochForDaemon
   ) where
@@ -572,13 +573,32 @@ indexEpochFingerprint idx =
 -- index fingerprint never handshakes under the new daemon epoch.
 -- See Note [W289-g08 daemon-bound sidecar index fingerprint].
 
+-- Note [W291-g09 malformed daemon mint refuses]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008: the mint previously folded any string into the seal, so a
+-- malformed daemon fingerprint (drift placeholder, uppercase hex, short
+-- garbage) still minted a well-formed-looking 64-hex fingerprint that a
+-- naive equality caller could accept as an epoch handshake. The mint now
+-- refuses fail-closed: a malformed daemon fingerprint yields @""@, which
+-- no well-formed presentation can equal and which
+-- 'checkIndexEpochForDaemon' refuses as malformed. The 64-lower-hex
+-- shape mirrors 'GHC.Driver.Daemon' locally ('isSha256Hex') because this
+-- module also builds in the dependency-free @ghcd-lsp@ package, which
+-- does not carry that module; the shape is byte-identical by test.
+-- See Note [W291-g09 malformed daemon mint refuses].
+--
+-- See Note [W289-g08 daemon-bound sidecar index fingerprint].
+
 -- | SHA-256 fingerprint of a whole index bound to a daemon epoch
--- fingerprint. See Note [W289-g08 daemon-bound sidecar index
--- fingerprint].
+-- fingerprint; @""@ for a malformed daemon fingerprint (fail closed).
+-- See Note [W289-g08 daemon-bound sidecar index fingerprint] and Note
+-- [W291-g09 malformed daemon mint refuses].
 indexEpochFingerprintForDaemon :: String -> EpochIndex -> String
-indexEpochFingerprintForDaemon daemonFp idx =
-  epochFingerprint (epochNo idx) "sidecar-index-daemon/v1"
-    (daemonFp ++ "\n" ++ indexPayload idx)
+indexEpochFingerprintForDaemon daemonFp idx
+  | not (isSha256Hex daemonFp) = ""
+  | otherwise =
+      epochFingerprint (epochNo idx) "sidecar-index-daemon/v1"
+        (daemonFp ++ "\n" ++ indexPayload idx)
 
 -- | Fail-closed daemon-bound index handshake: malformed or
 -- drifted-binary fingerprints refuse. See Note

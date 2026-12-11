@@ -30,6 +30,7 @@ module DaemonWarmCache
     -- * W289-g08 binary SHA drift fail-closed seals (INV-COMP-008)
   , validSealedWarmEpoch
     -- * W286-g07 fail-closed epoch rebind and seal hygiene (INV-COMP-008)
+    -- * W291-g09 duplicates and seals (INV-COMP-008)
   , maxQuerySealLength
   , validQuerySeal
   , rebindWarmCacheEpoch
@@ -47,7 +48,7 @@ module DaemonWarmCache
 
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import Data.Char (toLower)
+import Data.Char (ord, toLower)
 import Data.List (isSuffixOf, sort)
 
 import GHC.Driver.Daemon (validDaemonEpochFingerprint)
@@ -156,7 +157,9 @@ data ModuleFp = ModuleFp
 -- refuse. The per-query seal crosses a line protocol, so seals must
 -- stay single-line and bounded: 'validQuerySeal' rejects NUL, LF, CR
 -- and anything over 'maxQuerySealLength' at construction, handshake,
--- and planning time. See Note [W286-g07 fail-closed epoch rebind].
+-- and planning time (W291-g09 widens the refusal to every C0 control and
+-- DEL; see Note [W291-g09 duplicates and seals]). See Note
+-- [W286-g07 fail-closed epoch rebind].
 
 -- | Sealed fingerprints between @compile@ commands, keyed by module,
 -- bound to a daemon epoch and a per-query seal (both empty in the
@@ -265,11 +268,37 @@ warmCacheQuery = wcQuery
 maxQuerySealLength :: Int
 maxQuerySealLength = 4096
 
--- | A seal is usable iff single-line (no NUL/LF/CR) and bounded.
+-- Note [W291-g09 duplicates and seals]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008: only the generation-guarded planner
+-- ('planWarmRecompileForEpochQG') refused duplicate module entries, so the
+-- epoch+query planner ('planWarmRecompileForEpochQ') silently sealed the
+-- last duplicate and could report bytecode cached for a module whose
+-- presented entry was ambiguous (fuzz), and the legacy planner reused it.
+-- The Q planner now refuses duplicates fail-closed like QG, and the legacy
+-- planner plans cold (all dirty, nothing reported cached) on duplicates, on
+-- a malformed sealed epoch, or on a malformed sealed query. Seals also
+-- refuse every C0 control character and DEL, not only NUL/LF/CR: a seal
+-- crosses the line protocol and terminal logs, where tab/escape bytes are
+-- smuggling, not selection. See Note [W291-g09 duplicates and seals].
+--
 -- See Note [W286-g07 fail-closed epoch rebind].
+
+-- | A seal is usable iff single-line (no C0 control, no DEL) and bounded.
+-- See Note [W286-g07 fail-closed epoch rebind] and Note
+-- [W291-g09 duplicates and seals].
 validQuerySeal :: String -> Bool
 validQuerySeal s =
-  length s <= maxQuerySealLength && all (\c -> c /= '\0' && c /= '\n' && c /= '\r') s
+  length s <= maxQuerySealLength
+    && all (\c -> ord c >= 32 && ord c /= 127) s
+
+-- | True iff the entry set names a module twice. See Note
+-- [W291-g09 duplicates and seals].
+duplicateModuleEntries :: [(String, HSig, HSig)] -> Bool
+duplicateModuleEntries entries =
+  length names /= Set.size (Set.fromList names)
+  where
+    names = [m | (m, _a, _c) <- entries]
 
 -- Note [W289-g08 binary SHA drift fail-closed seals]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -386,18 +415,27 @@ planWarmRecompile graph cache entries =
   case planWarmRecompileForEpoch (wcEpoch cache) graph cache entries of
     Right planned -> planned
     Left _err
-      | not (null (wcEpoch cache))
-        && not (validDaemonEpochFingerprint (wcEpoch cache)) ->
-          -- Malformed sealed epoch (binary SHA drift / corrupt seal):
-          -- plan cold under that same epoch, never reporting the
-          -- sealed modules cached. See Note
-          -- [W289-g08 binary SHA drift fail-closed seals].
+      | coldSealed ->
+          -- Malformed sealed epoch/query (binary SHA drift / corrupt
+          -- seal) or duplicate entries: plan cold under that same
+          -- epoch+seal, never reporting the sealed modules cached.
+          -- See Note [W289-g08 binary SHA drift fail-closed seals] and
+          -- Note [W291-g09 duplicates and seals].
           planBound (wcGeneration cache + 1) graph
             (cache { wcModules = Map.empty, wcOrder = [] })
             (wcEpoch cache) (wcQuery cache) entries
       | otherwise ->
           planBound (wcGeneration cache + 1) graph cache
             (wcEpoch cache) (wcQuery cache) entries
+  where
+    -- 'validSealedWarmEpoch' admits the unbound legacy epoch @""@, so
+    -- the pre-W275 unbound reuse above stays reachable only with a
+    -- well-formed seal and duplicate-free entries. See Note
+    -- [W291-g09 duplicates and seals].
+    coldSealed =
+      not (validSealedWarmEpoch (wcEpoch cache))
+        || not (validQuerySeal (wcQuery cache))
+        || duplicateModuleEntries entries
 
 -- | Epoch-bound planning (INV-COMP-008). Malformed presented
 -- fingerprints fail closed; a bound cache sealed under a different
@@ -427,6 +465,8 @@ planWarmRecompileForEpochQ presented presentedSeal graph cache entries
       Left "warm cache query seal refused: malformed seal"
   | any artifactName [m | (m, _a, _c) <- entries] =
       Left "warm recompile refused: artifact module entry (.hi/.bmstg is sealed output, not a source module)"
+  | duplicateModuleEntries entries =
+      Left "warm recompile refused: duplicate module entries"
   | not (validDaemonEpochFingerprint (wcEpoch cache)) =
       Right (sort (Set.toList fresh), [], invalidated)
   | not (null (wcEpoch cache)) && wcEpoch cache /= presented =
@@ -481,13 +521,10 @@ planWarmRecompileForEpochQG :: Int -> Bool -> String -> String -> ModGraph
 planWarmRecompileForEpochQG presentedGen cancelled presented presentedSeal graph cache entries
   | cancelled =
       Left "warm recompile cancelled: cache unchanged"
-  | hasDuplicateNames =
+  | duplicateModuleEntries entries =
       Left "warm recompile refused: duplicate module entries"
   | presentedGen /= wcGeneration cache =
       Left ("warm cache stale generation: presented " ++ show presentedGen
         ++ " sealed " ++ show (wcGeneration cache))
   | otherwise =
       planWarmRecompileForEpochQ presented presentedSeal graph cache entries
-  where
-    names = [m | (m, _a, _c) <- entries]
-    hasDuplicateNames = length names /= Set.size (Set.fromList names)

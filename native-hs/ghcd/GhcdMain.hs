@@ -210,8 +210,9 @@ import GhcdDapEngine (DapFrame (..), DapRequest (..),
                       sessWatchpoints, validExceptionFilters,
                       validHoverIdent, validWatchAccess)
 import DaemonWarmCache (WarmCache, checkWarmCacheEpochQ, newWarmCache,
+                        planWarmRecompile, planWarmRecompileForEpochQ,
                         planWarmRecompileForEpochQG, rebindWarmCacheEpoch,
-                        warmCacheGeneration, warmCacheQuery)
+                        validQuerySeal, warmCacheGeneration, warmCacheQuery)
 import IncrementalChecker (Decl (..), SigStatus (..), abiFingerprint,
                                buildModGraph, contentFingerprint,
                                multiDirtyModules)
@@ -2181,34 +2182,54 @@ liveDaemonEpoch mtarget = do
       Just fp -> Right fp
       Nothing -> Left "daemon epoch refused: malformed executable digest"
 
+-- Note [W291-g09 startup epoch refusal exits nonzero]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008: when the live binary-SHA epoch is refused at startup
+-- (unreadable executable, malformed digest), the daemon must not start,
+-- and must not report success for having refused: supervisors and socket
+-- clients key liveness on the exit status. 'serveDaemonWith' threads a
+-- @Bool@ out of the guarded loop (@False@ = epoch refused before serving)
+-- and exits nonzero on it, outside the 'try' that swallows loop I/O
+-- failures, whose clean-exit behaviour is unchanged. A refused compile
+-- inside the running loop keeps the W289-g08 behaviour: one @error:@
+-- reply, old cache retained. See Note [W291-g09 startup epoch refusal
+-- exits nonzero].
+--
+-- See Note [W289-g08 unreadable binary fails closed].
+
 -- | 'serveDaemon' under an optional canonical trailing target: the
 -- @info@ reply gains a @target: B@ line iff a qualifier was given.
 -- See Note [Unified target qualifier] and Note [W286-g07 daemon live
 -- epoch binding].
 serveDaemonWith :: Maybe String -> IO ()
 serveDaemonWith mtarget = do
-  r <- try go :: IO (Either SomeException ())
+  r <- try go :: IO (Either SomeException Bool)
   case r of
     Left _e -> return ()
-    Right () -> return ()
+    -- W291-g09: a refused live binary-SHA epoch at startup is a failed
+    -- daemon, not a clean exit. See Note
+    -- [W291-g09 startup epoch refusal exits nonzero].
+    Right False -> exitFailure
+    Right True -> return ()
   where
     daemonInfoLines = infoLines ++ maybe [] (\t -> ["target: " ++ t]) mtarget
+    -- 'False' iff the live epoch was refused before the loop started.
     go = do
       hSetBuffering stdin LineBuffering
       hSetBuffering stdout LineBuffering
       liveFp <- liveDaemonEpoch mtarget
       case liveFp >>= newWarmCache of
-        Left e -> hPutStrLn stderr ("error: " ++ singleLine e)
+        Left e -> hPutStrLn stderr ("error: " ++ singleLine e) >> pure False
         Right seeded -> loop seeded
     loop cache = do
       done <- isEOF
       if done
-        then return ()
+        then pure True
         else do
           line <- hGetLine stdin
           case line of
-            "quit" -> return ()
-            "exit" -> return ()
+            "quit" -> pure True
+            "exit" -> pure True
             "version" -> putStrLn ghcdVersion >> loop cache
             "health" -> putStrLn ghcdHealth >> loop cache
             "ping" -> putStrLn "pong" >> loop cache
@@ -3659,6 +3680,31 @@ selfCheck = do
         && workspaceRefreshDiagnostics appliedWs appliedDirty
              == workspaceDiagnosticsFor appliedWs (Just 1)
         && workspaceDiagnostics appliedWs == workspaceDiagnostics slice9Ws
+      -- W291-g09: duplicate entries refuse/plan cold on every warm door;
+      -- control-char seals and malformed daemon mints refuse.
+      -- See Note [W291-g09 duplicates and seals] in 'DaemonWarmCache'.
+      w291Fp = daemonEpochFingerprint
+                 (liveDaemonEpochInputs (Just "jvm") (replicate 64 'a'))
+      w291Entries =
+        [ ("A", abiFingerprint (ifaceRowsOf "a = 1"), contentFingerprint "a = 1")
+        , ("B", abiFingerprint (ifaceRowsOf "b = 2"), contentFingerprint "b = 2")
+        ]
+      w291Graph = buildModGraph [("A", []), ("B", ["A"])]
+      w291Ok = case newWarmCache w291Fp >>= \cold ->
+                      planWarmRecompileForEpochQ w291Fp "" w291Graph cold w291Entries of
+        Right (_d0, _c0, mc1) ->
+          case planWarmRecompileForEpochQ w291Fp "" w291Graph mc1
+                 (w291Entries ++ w291Entries) of
+            Left _e -> case planWarmRecompile w291Graph mc1
+                            (w291Entries ++ w291Entries) of
+              (dups, cachedDups, _cache1) ->
+                dups == ["A", "B"] && null cachedDups
+                  && not (validQuerySeal "a\tb")
+                  && not (validQuerySeal "a\127b")
+                  && null (indexEpochFingerprintForDaemon "nope" emptyIndex)
+                  && indexEpochFingerprintForDaemon (replicate 64 'A') emptyIndex == ""
+            Right _planned -> False
+        Left _e -> False
       slice9FailOk = workspacePlanEdit slice9Ws 9 slice9BodyOnly == ([], False)
         && workspaceRefreshDiagnostics slice9Ws [9] == []
         && workspaceApplyDeclEdit slice9Ws 9 "x" slice9BodyOnly []
@@ -5309,6 +5355,7 @@ selfCheck = do
               ("slice9-cutoff", slice9CutoffOk && slice9ApplyOk),
               ("slice9-cascade", slice9CascadeOk),
               ("slice9-fail-closed", slice9FailOk),
+              ("w291-warm-epoch", w291Ok),
               ("slice10-prepare", slice10PrepOk),
               ("slice10-rename", slice10RenameOk),
               ("slice10-boot", slice10BootOk),
