@@ -439,6 +439,12 @@ decodeInputBytes profile lang bytes =
 -- call shape): acceptance itself is the canonicality verdict.
 roundTripMstgBytes :: BS.ByteString -> Either String (MstgModule, Bool)
 roundTripMstgBytes bytes = do
+  -- W291-g04: the size bound runs before the thaw, on either leg, so
+  -- this re-entry door matches every other bounded front door in
+  -- this pipe (Note [Bounded .bmstg front doors]); an oversized
+  -- stream refuses on its length alone and never reaches the cursor
+  -- or the text tokenizer.
+  bmstgLengthChecked (BS.length bytes)
   mm <- thawAnyLossless bytes
   Right (mm, True)
 
@@ -1996,12 +2002,30 @@ checkStageModuleBackend stage mm =
 -- repeats are benign, distinct selections fail closed.
 -- See Note [W287 Stage Backend Spelling Parity].
 
+-- | The exact eight-byte binary pipe magic (see 'MstgCodec.binaryMagic').
+bmstgPipeMagic :: BS.ByteString
+bmstgPipeMagic = BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47, 0x03, 0x00, 0x00]
+
+-- | Does this stream select the binary leg at the unified pipe door?
+-- A leading @BMSTG@ selects binary, and so does every nonempty proper
+-- prefix of the full magic (w291-g04, mirroring
+-- @MstgCodec.losslessBinaryLeg@): a truncated pipe header such as
+-- @BMS@ must refuse on the binary door with the magic diagnostic,
+-- never fall through to the text leg. Canonical text streams start
+-- with @(@, never with a magic prefix, so this cannot steal a text
+-- input. Total on all inputs.
+isBmstgPipePrefix :: BS.ByteString -> Bool
+isBmstgPipePrefix bs =
+  BS.take 5 bs == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47]
+    || BS.take (BS.length bs) bmstgPipeMagic == bs
+
 -- | Checked stream decode for pipe re-entry (the single stdin door):
--- an empty stream fails closed; a leading @BMSTG@ selects the binary
--- codec and anything else is canonical @.mstg@ text ('thawAny'); in
--- both cases the re-freeze must equal the input byte-for-byte, the
--- module must pass the deterministic lint boundary, and the returned
--- module is binder-normalized (see Note [Normalized .bmstg decode for
+-- an empty stream fails closed; a leading @BMSTG@ (or a truncated
+-- magic prefix, see 'isBmstgPipePrefix') selects the binary codec
+-- and anything else is canonical @.mstg@ text ('thawAny'); in both
+-- cases the re-freeze must equal the input byte-for-byte, the module
+-- must pass the deterministic lint boundary, and the returned module
+-- is binder-normalized (see Note [Normalized .bmstg decode for
 -- deterministic fanout]) before any backend or optimizer sees it.
 decodeBmstgStreamChecked :: BS.ByteString -> Either String MstgModule
 decodeBmstgStreamChecked bytes = do
@@ -2009,7 +2033,7 @@ decodeBmstgStreamChecked bytes = do
   if BS.null bytes
     then Left "bmstg pipe: empty stream"
     else
-      if BS.take 5 bytes == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47]
+      if isBmstgPipePrefix bytes
         then decodeBmstgBytesChecked bytes
         else do
           mm <- thawAny bytes

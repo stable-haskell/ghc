@@ -49,7 +49,7 @@ import Control.Exception (IOException, catch)
 import Data.Maybe (fromMaybe)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
-import System.IO (hPutStrLn, stderr)
+import System.IO (hFlush, hPutStrLn, hSetBinaryMode, stderr, stdin, stdout)
 import DualWireCodec
 import qualified Jstg.Ast as Ast
 import LlvmBitcodeWriter (encodeModule)
@@ -207,11 +207,49 @@ parseArgs args = do
                 [] -> Left "--entry-module needs a MODULE"
               _ -> goMods mods entry rest
 
+-- | Hard stdin bound for one pipe stream (mirrors the unified pipe's
+-- @maxBmstgInputBytes@ in "UnifiedMstgPhasePipe", w291-g04): past
+-- 256 MiB the stage refuses and stops consuming, so an unbounded
+-- producer can neither OOM nor quadratic-append the stage. See
+-- Note [W291 pipe stream bounds] below.
+maxPipeInputBytes :: Int
+maxPipeInputBytes = 268435456
+
+-- | Read stdin in binary mode, chunked and bounded (see
+-- 'maxPipeInputBytes'): chunks are consed and concatenated once,
+-- and past the bound the stage exits nonzero with nothing on
+-- stdout, before any phase thaw runs.
 readStdin :: IO BS.ByteString
-readStdin = BS.getContents
+readStdin = do
+  hSetBinaryMode stdin True
+  chunks <- go 0 []
+  return (BS.concat (reverse chunks))
+  where
+    go total acc = do
+      chunk <- BS.hGet stdin 65536
+      if BS.null chunk
+        then return acc
+        else
+          let total' = total + BS.length chunk
+          in if total' > maxPipeInputBytes
+               then hPutStrLn stderr
+                      ("ghc-ir-pipe: stdin stream exceeds bound "
+                        ++ show maxPipeInputBytes ++ " bytes")
+                      >> exitFailure
+               else go total' (chunk : acc)
+
+-- | Write exact artifact bytes to stdout in binary mode and flush,
+-- so a @.bmstg@\/@.mstg@ stream or target artifact reaches the next
+-- pipe stage byte-clean (no text-mode translation), flushed before
+-- the stage exits.
+emitBytes :: BS.ByteString -> IO ()
+emitBytes bytes = do
+  hSetBinaryMode stdout True
+  BS.hPut stdout bytes
+  hFlush stdout
 
 emitOut :: Fmt -> BS.ByteString -> IO ()
-emitOut _ = BS.putStr
+emitOut _ = emitBytes
 
 thawCore :: Fmt -> BS.ByteString -> Either String CoreModule
 thawCore Bin bs = decodeBinary "BCOR" bs >>= fromTree
@@ -599,7 +637,7 @@ runCfg cfg = do
           Left e -> failEth e
           Right mm -> case runStageOpt cfg mm of
             Left e -> failEth e
-            Right mm2 -> BS.putStr (freezeMstg (cfgOutFmt cfg) mm2)
+            Right mm2 -> emitBytes (freezeMstg (cfgOutFmt cfg) mm2)
     "opt-mstg" -> case resolvePipeOptPasses cfg of
       Left e -> failEth e
       Right passes -> case thawPipeStage cfg (null passes) raw of
@@ -610,7 +648,7 @@ runCfg cfg = do
           in case runMstgPipeline env passes mm of
                Left errs -> failEth
                  ("opt-mstg lint failed: " ++ unlines (map show errs))
-               Right mm2 -> BS.putStr (freezeMstg (cfgOutFmt cfg) mm2)
+               Right mm2 -> emitBytes (freezeMstg (cfgOutFmt cfg) mm2)
     -- See Note [Multi-module pipe emit]: with '--from-mstg-mod'
     -- members the LLVM leg lowers one whole-program document
     -- (every member's items concatenated under the entry module);
@@ -620,7 +658,7 @@ runCfg cfg = do
         Left e -> failEth e
         Right mm -> case emitTargetBytes cfg mm of
           Left e -> failEth e
-          Right bytes -> BS.putStr bytes
+          Right bytes -> emitBytes bytes
       mods
         | cfgTarget cfg /= "llvm" -> failEth
             "emit-target: --from-mstg-mod multi-module emit needs --target=llvm"
@@ -690,7 +728,7 @@ runCfg cfg = do
           target unionAll unionSig combined)
       let img = encodeModule modul
       if BS.unpack (BS.take 4 img) == [0x42, 0x43, 0xC0, 0xDE]
-        then BS.putStr img
+        then emitBytes img
         else failEth "llvm: emitted bitcode lacks BC magic"
       where
         readMember (name, path)
@@ -767,6 +805,26 @@ empty stdout), the header gate also refuses truncated magic prefixes
 @mstg@ text re-emits bit-exact in its own format. Pinned by
 @test_goal0037_w282_resumable_ir_roundtrip_triad.py@ and the
 @mstgPipeChecks@ section of @ResumableIrCheck@.
+-}
+
+{-
+Note [W291 pipe stream bounds]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Every stdin\/stdout leg of this pipe is now byte-mode, bounded and
+flushed, matching the unified pipe doors in "UnifiedMstgPhasePipe":
+'readStdin' sets binary mode on stdin and consumes chunked input
+past 'maxPipeInputBytes' (256 MiB, the unified
+@maxBmstgInputBytes@ bound) refuses fail-closed with empty stdout
+before any thaw, instead of the old lazy unbounded 'BS.getContents'
+that materialized the whole producer stream before refusing a
+corrupt prefix. 'emitBytes' (via 'emitOut' and every direct-emit
+leg) sets binary mode on stdout, writes exact bytes and flushes, so
+no text-mode translation can corrupt a @.bmstg@ frame in
+@pipe1 | pipe2@ composition on any platform. Canonical streams are
+byte-identical to before (binary mode is the identity on POSIX);
+only oversized producers and translated terminators change
+verdicts. Pinned by
+@test_goal0037_w291_resumable_ir_pipe_triad.py@.
 -}
 
 {-

@@ -914,9 +914,17 @@ roundTripBinaryBytes bytes = do
 -- else is decoded as canonical @.mstg@ text ('thawText'). This is the
 -- single re-entry door for @--from-mstg@ \/ @-@ pipe stages, so a stage
 -- never needs to know which projection the previous stage emitted.
+--
+-- Dispatch is shared with the lossless door ('losslessBinaryLeg',
+-- w291-g04): a truncated magic prefix (or the empty stream) also
+-- selects the binary leg here, so the lenient and lossless doors
+-- refuse such streams with the same binary magic diagnostic instead
+-- of a misleading text-node error. Acceptance is unchanged: a magic
+-- prefix was never a valid text stream (canonical text opens with
+-- @(@), so no previously accepted stream changes leg.
 thawAny :: BS.ByteString -> Either String MstgModule
 thawAny bytes
-  | BS.take 5 bytes == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47] = thawBinary bytes
+  | losslessBinaryLeg bytes = thawBinary bytes
   | otherwise = thawText bytes
 
 -- | Lossless auto-detecting thaw (w286-g09): both projections must
