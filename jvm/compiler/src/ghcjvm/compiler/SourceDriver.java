@@ -668,7 +668,17 @@ public final class SourceDriver {
       "-Wno-error=operator-whitespace", "-Wwarn=operator-whitespace",
       "-Woperator-whitespace-ext-conflict", "-Wno-operator-whitespace-ext-conflict",
       "-Werror=operator-whitespace-ext-conflict", "-Wno-error=operator-whitespace-ext-conflict",
-      "-Wwarn=operator-whitespace-ext-conflict");
+      "-Wwarn=operator-whitespace-ext-conflict",
+      // W281: default/everything supergroups (stock ghc 9.14
+      // --show-options, verified -c): -Wdefault is the standardWarnings
+      // group WCompatDefault proves disjoint from -Wcompat, and
+      // -Weverything is its supergroup sibling (cf. -Werror=all above).
+      // Last cluster families on the exact-match lane; near-misses such
+      // as -Wcompat-default stay off it (stock GHC answers those with
+      // its own unrecognised-warning-flag warning).
+      "-Wdefault", "-Wno-default", "-Werror=default", "-Wno-error=default",
+      "-Wwarn=default", "-Weverything", "-Wno-everything",
+      "-Werror=everything", "-Wno-error=everything", "-Wwarn=everything");
 
   /**
    * Value-taking GHC flags forwarded verbatim with their value
