@@ -90,25 +90,41 @@ public final class ExceptionFamily {
       return false;
     }
     int base = p - refSlots;
-    for (int i = base; i < p; i++) {
-      rs[i] = null;
+    // Wave 289-e15: per-geometry unrolled bulk nulling (the W288
+    // CatchFrame precedent): straight-line stores under the one rsp
+    // store + single causal truncate, no loop counter on the hot
+    // catch-pop trajectory. Slot identities were verdict-checked above.
+    if (wordSlots == 1) {
+      rs[base] = null;
+      rs[base + 1] = null;
+      rs[base + 2] = null;
+      rs[base + 3] = null;
+      if (refSlots == 5) {
+        rs[base + 4] = null;
+      }
+    } else {
+      rs[base] = null;
+      rs[base + 1] = null;
+      rs[base + 2] = null;
+      rs[base + 3] = null;
+      rs[base + 4] = null;
+      rs[base + 5] = null;
+      rs[base + 6] = null;
     }
     f.rsp = base;
     if (f.activeThunkUpdateDepth != 0) {
       f.truncateCausalToRsp(f.committedR + base);
     }
-    // Wave 286-e12: the 1-word geometries (compiled, lazy2) are the hot
-    // majority; unroll them past the loop-counter/compare pair. The packed
-    // word is the FIRST word pushed (bottom of the word span), which is the
-    // last popW() result in both shapes, so the verdict is identical.
+    // Wave 286-e12 / 289-e15: the packed word is the FIRST word pushed
+    // (bottom of the word span), hence the last popW result in every
+    // geometry; the wide leg unrolls its three pops explicitly.
     long packed;
     if (wordSlots == 1) {
       packed = f.popW();
     } else {
-      packed = 0;
-      for (int i = 0; i < wordSlots; i++) {
-        packed = f.popW();
-      }
+      f.popW();
+      f.popW();
+      packed = f.popW();
     }
     // Folded nested mask (lazy geometries): no MaskFrame exists to
     // restore, so the pre-catch mask rides in the packed word's low
@@ -136,8 +152,10 @@ public final class ExceptionFamily {
         || f.rs[f.rsp - 1] != MaskFrame.frame() || !verdictOk(f)) {
       return false;
     }
-    f.popR();
-    f.mask = (int) f.popW();
+    // Wave 289-e15: one fused popWordFrame (nulls the ref slot, pops the
+    // saved-mask word, single causal truncate) replaces the popR/popW
+    // pair: identical final rsp/wsp and truncate argument on success.
+    f.mask = (int) f.popWordFrame();
     if (f.specialTop != 0) {
       f.dropTopSpecialIf(MaskFrame.frame());
     }

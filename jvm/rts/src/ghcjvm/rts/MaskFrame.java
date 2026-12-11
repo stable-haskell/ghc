@@ -142,11 +142,16 @@ public final class MaskFrame extends Code {
    */
   public static boolean finishInline(Fiber f, int signedDepth, Info expectedSkipTop) {
     if (signedDepth > 0) {
-      if (f.stackDepthRefs() != signedDepth || f.topInfo() != FRAME) {
+      // Wave 289-e15: direct committedR+rsp / rs-top reads (the W286
+      // ExceptionFamily precedent) instead of the depth/topInfo hops;
+      // the rsp<1 guard declines fail-closed where the old cast read
+      // threw on a coincidentally depth-matching empty stack. The fused
+      // popWordFrame replaces the popR/popW pair (identical final
+      // rsp/wsp and single causal truncate).
+      if (f.rsp < 1 || f.committedR + f.rsp != signedDepth || f.rs[f.rsp - 1] != FRAME) {
         return false;
       }
-      f.popR();
-      f.mask = (int) f.popW();
+      f.mask = (int) f.popWordFrame();
       // W35G: zero side-stack entries means FRAME cannot be referenced above
       // the top, so the scan is a proven no-op (identical to the callee's
       // early-out, minus the call and the bank loads).
@@ -155,7 +160,9 @@ public final class MaskFrame extends Code {
       }
     } else if (expectedSkipTop != null) {
       int expectedDepth = -signedDepth;
-      if (f.stackDepthRefs() != expectedDepth || f.topInfo() != expectedSkipTop) {
+      // Wave 289-e15: direct depth/top reads, same rsp<1 fail-closed
+      // guard as the pushed leg above.
+      if (f.rsp < 1 || f.committedR + f.rsp != expectedDepth || f.rs[f.rsp - 1] != expectedSkipTop) {
         return false;
       }
     }
@@ -201,7 +208,18 @@ public final class MaskFrame extends Code {
    * @return true when the folded mask exited inline (mask restored)
    */
   public static boolean finishNestedInline(Fiber f, long packedWord) {
-    if (!CatchFrame.hasNestedMask(packedWord) || f.mask != CatchFrame.nestedMaskValue(packedWord)) {
+    // Wave 289-e15: single-pass bit tests inline (the hasNestedMask and
+    // nestedMaskValue calls each re-tested the packed word): bit 30
+    // gates the fold, bit 31 selects the folded value, the low byte is
+    // the saved pre-mask mask. Verdict-identical, zero mutation on decline.
+    if ((packedWord & CatchFrame.NESTED_MASK_ACTIVE_BIT) == 0) {
+      return false;
+    }
+    int folded =
+        (packedWord & CatchFrame.NESTED_MASK_UNINTERRUPTIBLE_BIT) != 0
+            ? Abi.MASKED_UNINTERRUPTIBLE
+            : Abi.MASKED_INTERRUPTIBLE;
+    if (f.mask != folded) {
       return false;
     }
     f.mask = ((int) packedWord) & 0xFF;
@@ -217,15 +235,17 @@ public final class MaskFrame extends Code {
 
   @Override
   public int run(int label, Fiber f) {
-    f.popR();
-    f.mask = (int) f.popW();
+    // Wave 289-e15: fused popWordFrame (see finishInline): one call, one
+    // causal truncate check on this per-unwind mask crossing.
+    f.mask = (int) f.popWordFrame();
     return Abi.RETURN;
   }
 
   @Override
   public int unwind(Fiber f) {
-    f.popR();
-    f.mask = (int) f.popW();
+    // Wave 289-e15: fused popWordFrame — the raise trajectory crosses
+    // one mask frame per level, so this halves the per-level pop calls.
+    f.mask = (int) f.popWordFrame();
     return Abi.RAISE;
   }
 

@@ -30,14 +30,11 @@ public final class RaiseOps {
   private RaiseOps() {}
 
   public static int raise(Fiber f, Object payload) {
-    if (f == null) {
-      throw new NullPointerException("raise without a fiber");
-    }
-    if (payload == null) {
-      // Fail closed: a null payload is not a Haskell value. Fault with
-      // zero mutation (no wrapper allocated, no cache/raised/mask/delivery
-      // touched) instead of arming a meaningless USER carrier.
-      return f.fault("raise without an exception payload");
+    // Wave 289-e15: both misuse legs outlined into raiseCold (B3 hot/cold
+    // split) so the hot raise body stays a peek + identity branch + raise,
+    // comfortably under C2 inline budgets at raise# call sites.
+    if (f == null || payload == null) {
+      return raiseCold(f, payload);
     }
     // Wave 286-e12: identical-payload re-raise fast path (the bracket_
     // rethrow tower re-raises the same closure through every frame). When
@@ -52,5 +49,16 @@ public final class RaiseOps {
       return f.raise(cached);
     }
     return f.raiseUser(payload);
+  }
+
+  /** Cold misuse legs of {@link #raise}: null fiber throws, null payload faults. */
+  private static int raiseCold(Fiber f, Object payload) {
+    if (f == null) {
+      throw new NullPointerException("raise without a fiber");
+    }
+    // Fail closed: a null payload is not a Haskell value. Fault with
+    // zero mutation (no wrapper allocated, no cache/raised/mask/delivery
+    // touched) instead of arming a meaningless USER carrier.
+    return f.fault("raise without an exception payload");
   }
 }
