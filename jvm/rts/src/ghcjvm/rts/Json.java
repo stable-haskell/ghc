@@ -125,7 +125,10 @@ public final class Json {
       }
     }
     if (ascii) {
-      return new String(bytes, 0, length, StandardCharsets.US_ASCII);
+      // W293: the scan above already proved every byte < 0x80, so the
+      // Latin-1 fast decoder (no validation rescan, compact-string copy)
+      // yields the identical text as US_ASCII would.
+      return new String(bytes, 0, length, StandardCharsets.ISO_8859_1);
     }
     try {
       return StandardCharsets.UTF_8
@@ -158,7 +161,8 @@ public final class Json {
       sb.append(b ? "true" : "false");
     } else if (v instanceof List<?> xs) {
       sb.append('[');
-      for (int i = 0; i < xs.size(); i++) {
+      int count = xs.size();
+      for (int i = 0; i < count; i++) {
         if (i > 0) {
           sb.append(',');
         }
@@ -172,62 +176,93 @@ public final class Json {
     }
   }
 
-  /** Hot string lane: quoting, backslash, and table-driven control escapes. */
+  /**
+   * Hot string lane: quoting, backslash, and table-driven control escapes.
+   *
+   * <p>W293: plain runs between special characters are copied with one
+   * bulk {@code append(CharSequence, start, end)} instead of one
+   * {@code append(char)} per character, so long string values (the
+   * json-parse-render workload) pay one copy per run. Escaped output is
+   * byte-identical: specials still emit exactly {@code \"}, {@code \\},
+   * or the table-driven {@code \\u00xx} form.
+   */
   private static void renderString(StringBuilder sb, String s) {
     sb.append('"');
-    for (int i = 0; i < s.length(); i++) {
+    int len = s.length();
+    int run = 0;
+    for (int i = 0; i < len; i++) {
       char c = s.charAt(i);
-      if (c == '"') {
-        sb.append("\\\"");
-      } else if (c == '\\') {
-        sb.append("\\\\");
-      } else if (c < 0x20) {
-        sb.append("\\u00").append(HEX[c >> 4]).append(HEX[c & 0xF]);
-      } else {
-        sb.append(c);
+      if (c == '"' || c == '\\' || c < 0x20) {
+        if (i > run) {
+          sb.append(s, run, i);
+        }
+        if (c == '"') {
+          sb.append("\\\"");
+        } else if (c == '\\') {
+          sb.append("\\\\");
+        } else {
+          sb.append("\\u00").append(HEX[c >> 4]).append(HEX[c & 0xF]);
+        }
+        run = i + 1;
       }
+    }
+    if (len > run) {
+      sb.append(s, run, len);
     }
     sb.append('"');
   }
 
-  /** Hot map lane: presorted maps render inline; unsorted maps sort a copy. */
+  /**
+   * Hot map lane: presorted maps render inline in a single entry pass;
+   * unsorted maps rewind to the mark and sort a copy (cold).
+   *
+   * <p>W293: the old lane walked {@code keySet} to prove sortedness, then
+   * walked {@code entrySet} again to render — two traversals and two
+   * iterators for every (overwhelmingly canonical, presorted) map. The
+   * fused lane renders tentatively while checking order against the
+   * previous key; on the first out-of-order key it truncates the builder
+   * back to {@code mark} and takes the sorted-copy lane, discarding only
+   * the wasted tentative prefix. Output is byte-identical either way: a
+   * presorted map emits the same bytes in the same single pass, and an
+   * unsorted map still emits sorted keys from {@link #sortedKeys}.
+   */
   private static void renderMap(StringBuilder sb, Map<?, ?> m) {
+    int mark = sb.length();
+    sb.append('{');
+    boolean first = true;
     String prev = null;
-    boolean sorted = true;
-    for (Object k : m.keySet()) {
-      String s = (String) k;
-      if (prev != null && compareCodePoints(prev, s) > 0) {
-        sorted = false;
-        break;
+    for (Map.Entry<?, ?> e : m.entrySet()) {
+      String key = (String) e.getKey();
+      if (prev != null && compareCodePoints(prev, key) > 0) {
+        sb.setLength(mark);
+        renderSortedMap(sb, m);
+        return;
       }
-      prev = s;
+      prev = key;
+      if (!first) {
+        sb.append(',');
+      }
+      first = false;
+      renderString(sb, key);
+      sb.append(':');
+      renderTo(sb, e.getValue());
     }
-    if (sorted) {
-      sb.append('{');
-      boolean first = true;
-      for (Map.Entry<?, ?> e : m.entrySet()) {
-        if (!first) {
-          sb.append(',');
-        }
-        first = false;
-        renderTo(sb, e.getKey());
-        sb.append(':');
-        renderTo(sb, e.getValue());
+    sb.append('}');
+  }
+
+  /** Cold unsorted lane for maps that arrive out of code-point order. */
+  private static void renderSortedMap(StringBuilder sb, Map<?, ?> m) {
+    List<String> keys = sortedKeys(m);
+    sb.append('{');
+    for (int i = 0; i < keys.size(); i++) {
+      if (i > 0) {
+        sb.append(',');
       }
-      sb.append('}');
-    } else {
-      List<String> keys = sortedKeys(m);
-      sb.append('{');
-      for (int i = 0; i < keys.size(); i++) {
-        if (i > 0) {
-          sb.append(',');
-        }
-        renderTo(sb, keys.get(i));
-        sb.append(':');
-        renderTo(sb, m.get(keys.get(i)));
-      }
-      sb.append('}');
+      renderTo(sb, keys.get(i));
+      sb.append(':');
+      renderTo(sb, m.get(keys.get(i)));
     }
+    sb.append('}');
   }
 
   /** Cold copy-sort lane for maps that arrive out of code-point order. */
@@ -250,11 +285,43 @@ public final class Json {
     return new IllegalArgumentException("not a canonical JSON value: " + v);
   }
 
-  /** Order strings by Unicode code point, not by UTF-16 unit. */
+  /**
+   * Order strings by Unicode code point, not by UTF-16 unit.
+   *
+   * <p>W293 fast lane: while both current units sit outside the surrogate
+   * range, UTF-16 unit order and code-point order coincide, so the common
+   * manifest-key shape (short ASCII keys) compares with two plain
+   * {@code charAt} reads per step instead of {@code codePointAt} plus
+   * {@code charCount}. The first surrogate unit on either side (or a
+   * mismatch involving one) falls through to the exact code-point walk
+   * starting at that offset — the prefix before it is char-identical on
+   * both sides, hence code-point identical, so verdicts are unchanged on
+   * every input, supplementary planes included.
+   */
   public static int compareCodePoints(String a, String b) {
+    int na = a.length();
+    int nb = b.length();
+    int lim = Math.min(na, nb);
     int i = 0;
-    int j = 0;
-    while (i < a.length() && j < b.length()) {
+    while (i < lim) {
+      char ca = a.charAt(i);
+      char cb = b.charAt(i);
+      if (ca != cb) {
+        if (!isSurrogateUnit(ca) && !isSurrogateUnit(cb)) {
+          return ca < cb ? -1 : 1;
+        }
+        break;
+      }
+      if (isSurrogateUnit(ca)) {
+        break;
+      }
+      i++;
+    }
+    if (i == lim) {
+      return Integer.compare(na, nb);
+    }
+    int j = i;
+    while (i < na && j < nb) {
       int ca = a.codePointAt(i);
       int cb = b.codePointAt(j);
       if (ca != cb) {
@@ -263,7 +330,12 @@ public final class Json {
       i += Character.charCount(ca);
       j += Character.charCount(cb);
     }
-    return Integer.compare(a.length() - i, b.length() - j);
+    return Integer.compare(na - i, nb - j);
+  }
+
+  /** True for any UTF-16 surrogate unit (high or low); W293 compare lane. */
+  private static boolean isSurrogateUnit(char c) {
+    return c >= 0xD800 && c <= 0xDFFF;
   }
 
   // ------------------------------------------------------------- accessors
@@ -305,12 +377,21 @@ public final class Json {
     throw coldExpected(what, "a boolean");
   }
 
-  /** The value of a required key. */
+  /**
+   * The value of a required key.
+   *
+   * <p>W293: one lookup on the common path. A present {@code null} value
+   * (only reachable from a caller-built map; the parser never stores one)
+   * still resolves through the {@code containsKey} fallback, so the
+   * missing-key refusal and a stored-{@code null} return keep their exact
+   * historical meaning.
+   */
   public static Object get(Map<String, Object> m, String key, String what) throws Refused {
-    if (!m.containsKey(key)) {
-      throw coldMissingKey(what, key);
+    Object v = m.get(key);
+    if (v != null || m.containsKey(key)) {
+      return v;
     }
-    return m.get(key);
+    throw coldMissingKey(what, key);
   }
 
   /** Cold mistyped-value refusal (See Note [Json cold refusals]). */
@@ -327,12 +408,15 @@ public final class Json {
 
   private static final class Parser {
     private final String s;
+    /** Cached {@code s.length()} (W293): hot lanes compare against this field. */
+    private final int n;
     private final int limit;
     int pos;
     private int depth;
 
     Parser(String s, int limit) {
       this.s = s;
+      this.n = s.length();
       this.limit = limit;
     }
 
@@ -341,7 +425,7 @@ public final class Json {
     }
 
     Object value() throws Refused {
-      if (pos >= s.length()) {
+      if (pos >= n) {
         throw refuse("unexpected end of input");
       }
       char c = s.charAt(pos);
@@ -373,29 +457,42 @@ public final class Json {
       return v;
     }
 
+    /**
+     * W293 single pass: digits are accumulated while scanning instead of
+     * by a second re-read loop. Accumulation saturates past ten digits
+     * (already refused below, and ten digits always fit a {@code long}),
+     * and the refusal checks keep their historical order — leading zero,
+     * then fraction/exponent, then digit count, then the 2^31 bound — so
+     * every verdict and offset is unchanged.
+     */
     private Integer number() throws Refused {
       int start = pos;
-      while (pos < s.length() && s.charAt(pos) >= '0' && s.charAt(pos) <= '9') {
+      long acc = 0;
+      int digits = 0;
+      while (pos < n) {
+        char c = s.charAt(pos);
+        if (c < '0' || c > '9') {
+          break;
+        }
+        if (digits <= 10) {
+          acc = acc * 10 + (c - '0');
+        }
+        digits++;
         pos++;
       }
-      int digits = pos - start;
       if (digits > 1 && s.charAt(start) == '0') {
         throw refuse("leading zero");
       }
-      if (pos < s.length() && (s.charAt(pos) == '.' || s.charAt(pos) == 'e' || s.charAt(pos) == 'E')) {
+      if (pos < n && (s.charAt(pos) == '.' || s.charAt(pos) == 'e' || s.charAt(pos) == 'E')) {
         throw refuse("fraction or exponent");
       }
       if (digits == 0 || digits > 10) {
         throw refuse("number out of range");
       }
-      long n = 0;
-      for (int i = start; i < pos; i++) {
-        n = n * 10 + (s.charAt(i) - '0');
-      }
-      if (n >= (1L << 31)) {
+      if (acc >= (1L << 31)) {
         throw refuse("number out of range");
       }
-      return (int) n;
+      return (int) acc;
     }
 
     private String string() throws Refused {
@@ -404,7 +501,7 @@ public final class Json {
       int end = start;
       // Fast path: plain ASCII run with no escapes or controls ends at the
       // next quote; substring once instead of per-char StringBuilder churn.
-      while (end < s.length()) {
+      while (end < n) {
         char c = s.charAt(end);
         if (c == '"') {
           String out = s.substring(start, end);
@@ -429,7 +526,7 @@ public final class Json {
      */
     private String finishString(StringBuilder sb) throws Refused {
       while (true) {
-        if (pos >= s.length()) {
+        if (pos >= n) {
           throw refuse("unterminated string");
         }
         char c = s.charAt(pos++);
@@ -443,14 +540,14 @@ public final class Json {
           sb.append(c);
           continue;
         }
-        if (pos >= s.length()) {
+        if (pos >= n) {
           throw refuse("unterminated escape");
         }
         char e = s.charAt(pos++);
         if (e == '"' || e == '\\') {
           sb.append(e);
         } else if (e == 'u') {
-          if (pos + 4 > s.length() || !s.startsWith("00", pos)) {
+          if (pos + 4 > n || !s.startsWith("00", pos)) {
             throw refuse("only \\u00xx escapes of control characters are canonical");
           }
           char h1 = s.charAt(pos + 2);
@@ -494,9 +591,16 @@ public final class Json {
       List<Object> xs = new ArrayList<>(8);
       while (true) {
         xs.add(value());
-        if (peek(',')) {
+        // W293: one read serves both separator arms (the old lane peeked
+        // ',' then ']'). pos advances only on a matched separator, so the
+        // refusal offset stays on the offending character as before.
+        if (pos >= n) {
+          throw refuse("expected ',' or ']'");
+        }
+        char sep = s.charAt(pos);
+        if (sep == ',') {
           pos++;
-        } else if (peek(']')) {
+        } else if (sep == ']') {
           pos++;
           depth--;
           return Collections.unmodifiableList(xs);
@@ -533,9 +637,15 @@ public final class Json {
         }
         pos++;
         m.put(key, value());
-        if (peek(',')) {
+        // W293: one read serves both separator arms (see array()); pos
+        // advances only on a match, keeping the refusal offset exact.
+        if (pos >= n) {
+          throw refuse("expected ',' or '}'");
+        }
+        char sep = s.charAt(pos);
+        if (sep == ',') {
           pos++;
-        } else if (peek('}')) {
+        } else if (sep == '}') {
           pos++;
           depth--;
           return Collections.unmodifiableMap(m);
@@ -568,7 +678,7 @@ public final class Json {
     }
 
     private boolean peek(char c) {
-      return pos < s.length() && s.charAt(pos) == c;
+      return pos < n && s.charAt(pos) == c;
     }
   }
 }

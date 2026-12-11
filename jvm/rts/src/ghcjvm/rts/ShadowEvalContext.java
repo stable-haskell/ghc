@@ -67,6 +67,15 @@ public final class ShadowEvalContext {
   public final long watchEpochId;
 
   /**
+   * Sentinel stored in {@link #shadowMemo} for a memoized {@code null}
+   * payload (W293): one {@code get} then distinguishes hit-{@code null},
+   * hit-value, and miss, where the old lane paid a second
+   * {@code containsKey} lookup on every miss and null hit. Identity-only;
+   * never escapes (translated back to {@code null} on return).
+   */
+  private static final Object NULL_RESULT = new Object();
+
+  /**
    * Private memo of shadow-episode results, keyed by pre-existing thunk
    * identity. Never published as an indirection; discarded whole by {@link
    * #discard()} on resume/step (ADR 0019: non-semantic once the episode
@@ -128,19 +137,14 @@ public final class ShadowEvalContext {
     if (t == null) {
       return null;
     }
+    // W293: single lookup; NULL_RESULT marks a memoized null payload.
     Object hit = shadowMemo.get(t);
-    if (hit != null || shadowMemo.containsKey(t)) {
-      return hit;
+    if (hit != null) {
+      return hit == NULL_RESULT ? null : hit;
     }
     int st = t.stateAcquire();
-    Object result;
-    if (st == Thunk.INDIRECTION) {
-      result = t.payload();
-      shadowMemo.put(t, result);
-    } else {
-      result = t;
-      shadowMemo.put(t, result);
-    }
+    Object result = st == Thunk.INDIRECTION ? t.payload() : t;
+    shadowMemo.put(t, result == null ? NULL_RESULT : result);
     return result;
   }
 
@@ -178,8 +182,10 @@ public final class ShadowEvalContext {
     if (value instanceof Con c) {
       return renderCon(c, depth, ids);
     }
-    if (value instanceof String || value instanceof Number || value instanceof Boolean
-        || value instanceof Character) {
+    if (value instanceof String s) {
+      return s;
+    }
+    if (value instanceof Number || value instanceof Boolean || value instanceof Character) {
       return String.valueOf(value);
     }
     return renderOther(value);
@@ -249,21 +255,26 @@ public final class ShadowEvalContext {
     if (name == null) {
       name = "Con";
     }
-    StringBuilder sb = new StringBuilder();
-    sb.append(name);
-    int arity;
+    // W293: read both counts once and reuse them for the arity test and
+    // the field caps, instead of re-asking wordCount()/refCount() (the
+    // old lane asked each twice). Same try/catch fallback either way.
+    int wcAll;
+    int rcAll;
     try {
-      arity = c.refCount() + c.wordCount();
+      wcAll = c.wordCount();
+      rcAll = c.refCount();
     } catch (RuntimeException e) {
       return renderConEnv(name);
     }
-    if (arity == 0) {
+    if (wcAll + rcAll == 0) {
       return name;
     }
+    StringBuilder sb = new StringBuilder(32);
+    sb.append(name);
     sb.append('(');
     int shown = 0;
     try {
-      int wc = Math.min(c.wordCount(), MAX_RENDER_FIELDS);
+      int wc = Math.min(wcAll, MAX_RENDER_FIELDS);
       for (int i = 0; i < wc; i++) {
         if (shown > 0) {
           sb.append(',');
@@ -271,7 +282,7 @@ public final class ShadowEvalContext {
         sb.append(c.word(i));
         shown++;
       }
-      int rc = Math.min(c.refCount(), MAX_RENDER_FIELDS - shown);
+      int rc = Math.min(rcAll, MAX_RENDER_FIELDS - shown);
       for (int i = 0; i < rc; i++) {
         if (shown > 0) {
           sb.append(',');
@@ -305,11 +316,13 @@ public final class ShadowEvalContext {
    * work, PRD section 4.3 rule 1).
    */
   public static boolean isBlackholedByPaused(Thunk t, Set<Fiber> paused) {
-    if (t == null || t.stateAcquire() != Thunk.BLACKHOLE) {
+    // W293: the cheap null guards first, so a null paused set (or thunk)
+    // costs no acquire reads; verdicts are unchanged.
+    if (t == null || paused == null || t.stateAcquire() != Thunk.BLACKHOLE) {
       return false;
     }
     // P7-3: acquire-read owner, matching the peek path above.
     Fiber owner = t.blackholeOwnerAcquire();
-    return owner != null && paused != null && paused.contains(owner);
+    return owner != null && paused.contains(owner);
   }
 }

@@ -83,7 +83,7 @@ public final class SpeculativeEvalBootstrap {
    */
   public static CallSite bootstrap(
       MethodHandles.Lookup lookup, String name, MethodType type, int slot) {
-    if (type == null || !type.returnType().equals(Object.class)) {
+    if (type == null || type.returnType() != Object.class) {
       throw bootstrapReturnFail(type);
     }
     // WO-W41-07-GATE: the v2 optimistic-eval fast path links only when the
@@ -339,13 +339,25 @@ public final class SpeculativeEvalBootstrap {
    * @return the number of call sites flushed.
    */
   public static int flushSyncBatch() {
+    MutableCallSite first = SYNC_QUEUE.poll();
+    if (first == null) {
+      return 0;
+    }
+    MutableCallSite second = SYNC_QUEUE.poll();
+    if (second == null) {
+      // W293 single-flip fast lane: one exact array, no set allocation.
+      // The common capability-yield flush carries a lone flipped site.
+      PENDING_SYNCS.decrementAndGet();
+      MutableCallSite.syncAll(new MutableCallSite[] {first});
+      SYNC_BATCHES.incrementAndGet();
+      return 1;
+    }
     LinkedHashSet<MutableCallSite> batch = new LinkedHashSet<>();
+    batch.add(first);
+    batch.add(second);
     MutableCallSite next;
     while ((next = SYNC_QUEUE.poll()) != null) {
       batch.add(next);
-    }
-    if (batch.isEmpty()) {
-      return 0;
     }
     PENDING_SYNCS.addAndGet(-batch.size());
     MutableCallSite.syncAll(batch.toArray(new MutableCallSite[0]));
@@ -408,7 +420,8 @@ public final class SpeculativeEvalBootstrap {
    * prefix copy lands in the fresh output array).
    */
   static Object[] peekAll(Object[] args) {
-    for (int i = 0; i < args.length; i++) {
+    int len = args.length;
+    for (int i = 0; i < len; i++) {
       if (args[i] instanceof Thunk) {
         // See Note [W290 Fused Enter Claim and Settled-Peek Chain] in
         // Thunk: poll the single-carrier lane once for the whole array
@@ -416,11 +429,23 @@ public final class SpeculativeEvalBootstrap {
         // and peek every remaining capture on that lane — one poll
         // total instead of one per Thunk capture. Verdicts, the
         // prefix arraycopy, and the first-abort throw are unchanged.
+        // W293: the tail loop inlines the lane peek (non-Thunk captures
+        // copy through with no call) instead of delegating per element
+        // to peekOrAbortLane; that helper remains for its other callers.
         boolean fast = RtsSwitchPoints.isSingleCarrierFast();
-        Object[] out = new Object[args.length];
+        Object[] out = new Object[len];
         System.arraycopy(args, 0, out, 0, i);
-        for (int j = i; j < args.length; j++) {
-          out[j] = peekOrAbortLane(args[j], fast);
+        for (int j = i; j < len; j++) {
+          Object x = args[j];
+          if (x instanceof Thunk t) {
+            Object settled = Thunk.settledConPeekLane(t, fast);
+            if (settled == null) {
+              throw new SpeculationProfiler.SpeculativeAbort("<outer-thunk>");
+            }
+            out[j] = settled;
+          } else {
+            out[j] = x;
+          }
         }
         return out;
       }
@@ -488,9 +513,11 @@ public final class SpeculativeEvalBootstrap {
    * @return the wrapped lazy value.
    */
   public static Object consumeProbe(ProbeBox box) {
-    V2Site s = V2_BY_INDEX.get(box.slot);
+    // W293: latch first, look the site up only on the winning CAS.
+    // Repeat consumes (the steady-state shape) pay no V2_BY_INDEX.get
+    // at all; first-consume counting is exactly as before.
     if (box.consumed.compareAndSet(false, true)) {
-      s.forced.incrementAndGet();
+      V2_BY_INDEX.get(box.slot).forced.incrementAndGet();
     }
     return box.payload;
   }
