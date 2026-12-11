@@ -378,6 +378,8 @@ public final class BigNatOps {
   private static final long POW10_9 = 1_000_000_000L;
   /** Lane 5D: {@code 10^18} remainder modulus for {@link #write19}. */
   private static final long POW10_18 = 1_000_000_000_000_000_000L;
+  /** w288: {@code 10^16} head modulus for the quad-table {@link #write19}. */
+  private static final long POW10_16 = 10_000_000_000_000_000L;
 
   /** Lane 5D: emit one {@link #DEC_PAIRS} pair (exactly 2 digits) at {@code buf[off]}. */
   private static void putPair(byte[] buf, int off, int p) {
@@ -3228,16 +3230,41 @@ public final class BigNatOps {
     return i < n ? a.readInt64(i << 3) : 0L;
   }
 
+  // Note [w288 single-guard small-limb snapshot]
+  // The 1-4 limb kernels below read up to eight limbs per operand through
+  // `limbAt`, i.e. eight guarded `readInt64` calls (SwitchPoint + epoch
+  // fence + segment lane) per operand. Each kernel now fetches the
+  // operand's `words[]` view ONCE via `smallView` (LE host, unpinned,
+  // null/empty-safe) and reads every limb as a plain array load through
+  // `limbAtView`, with the exact `readInt64` fallback for pinned,
+  // short, or BE shapes limb-for-limb. Pure duplicate-fetch fusion:
+  // outputs, trims, and decline shapes are bit-identical; gating is only
+  // on limb counts and the view shape (INV-QUAL-006).
+  private static long[] smallView(ByteArray a, int n) {
+    return n > 0 && HEAP_WORDS_LE ? a.wordsIfUnpinned() : null;
+  }
+
+  /** View-backed {@link #limbAt}: plain load on a live view, else exact read. */
+  private static long limbAtView(ByteArray a, long[] v, int n, int i) {
+    if (i >= n) {
+      return 0L;
+    }
+    return v != null && i < v.length ? v[i] : a.readInt64(i << 3);
+  }
+
   /** W16-4: unrolled 1-4 limb unsigned addition (straight-line carry chain). */
   static ByteArray addSmall(ByteArray av, int an, ByteArray bv, int bn) {
-    long a0 = limbAt(av, an, 0);
-    long a1 = limbAt(av, an, 1);
-    long a2 = limbAt(av, an, 2);
-    long a3 = limbAt(av, an, 3);
-    long b0 = limbAt(bv, bn, 0);
-    long b1 = limbAt(bv, bn, 1);
-    long b2 = limbAt(bv, bn, 2);
-    long b3 = limbAt(bv, bn, 3);
+    // See Note [w288 single-guard small-limb snapshot].
+    long[] va = smallView(av, an);
+    long[] vb = smallView(bv, bn);
+    long a0 = limbAtView(av, va, an, 0);
+    long a1 = limbAtView(av, va, an, 1);
+    long a2 = limbAtView(av, va, an, 2);
+    long a3 = limbAtView(av, va, an, 3);
+    long b0 = limbAtView(bv, vb, bn, 0);
+    long b1 = limbAtView(bv, vb, bn, 1);
+    long b2 = limbAtView(bv, vb, bn, 2);
+    long b3 = limbAtView(bv, vb, bn, 3);
     long s0 = a0 + b0;
     long c = Long.compareUnsigned(s0, a0) < 0 ? 1L : 0L;
     long s1 = a1 + b1;
@@ -3360,14 +3387,17 @@ public final class BigNatOps {
   }
 
   static ByteArray subSmall(ByteArray av, int an, ByteArray bv, int bn) {
-    long a0 = limbAt(av, an, 0);
-    long a1 = limbAt(av, an, 1);
-    long a2 = limbAt(av, an, 2);
-    long a3 = limbAt(av, an, 3);
-    long b0 = limbAt(bv, bn, 0);
-    long b1 = limbAt(bv, bn, 1);
-    long b2 = limbAt(bv, bn, 2);
-    long b3 = limbAt(bv, bn, 3);
+    // See Note [w288 single-guard small-limb snapshot].
+    long[] va = smallView(av, an);
+    long[] vb = smallView(bv, bn);
+    long a0 = limbAtView(av, va, an, 0);
+    long a1 = limbAtView(av, va, an, 1);
+    long a2 = limbAtView(av, va, an, 2);
+    long a3 = limbAtView(av, va, an, 3);
+    long b0 = limbAtView(bv, vb, bn, 0);
+    long b1 = limbAtView(bv, vb, bn, 1);
+    long b2 = limbAtView(bv, vb, bn, 2);
+    long b3 = limbAtView(bv, vb, bn, 3);
     long pre = subSmallPreamble(a0, a1, a2, a3, an, b0, b1, b2, b3, bn);
     int ae = (int) (pre >>> 35);
     int cmp = ((int) (pre & 7L)) - 1;
@@ -4191,8 +4221,11 @@ public final class BigNatOps {
     int sn = nLimbs(bv);
     if (rn <= 4 && sn <= 4) {
       // W16-4: 1-limb, 128-bit 2-limb, and 256-bit 3-4 limb scalar kernels.
-      long a0 = limbAt(av, rn, 0);
-      long b0 = limbAt(bv, sn, 0);
+      // See Note [w288 single-guard small-limb snapshot].
+      long[] va = smallView(av, rn);
+      long[] vb = smallView(bv, sn);
+      long a0 = limbAtView(av, va, rn, 0);
+      long b0 = limbAtView(bv, vb, sn, 0);
       if (rn <= 1 && sn <= 1) {
         // B3I: the 1-limb leg lives in the outlined `mul11Into` (same
         // zero leg and exact-size product as below, keeping this hot
@@ -4203,20 +4236,20 @@ public final class BigNatOps {
         // w282: register 2x2 leg (see Note [w282 1-2 limb zero-temp
         // kernels]): exact-size result only, no 5-slot staging product
         // plus pack trim-copy.
-        mul22Into(f, a0, limbAt(av, rn, 1), b0, limbAt(bv, sn, 1));
+        mul22Into(f, a0, limbAtView(av, va, rn, 1), b0, limbAtView(bv, vb, sn, 1));
         return true;
       } else if (rn <= 3 && sn <= 3) {
         // w286-e04: register 3x3 leg (BigNatFastArithShow.mul33 column
         // sums): exact-size result only, no mul44 long[9] staging plus
         // pack trim-copy at 1-3 limbs. Zero limbs ride as terms, so
         // ragged raw counts keep bit-identical products.
-        long[] p = BigNatFastArithShow.mul33(limbAt(av, rn, 2), limbAt(av, rn, 1), a0,
-            limbAt(bv, sn, 2), limbAt(bv, sn, 1), b0);
+        long[] p = BigNatFastArithShow.mul33(limbAtView(av, va, rn, 2), limbAtView(av, va, rn, 1), a0,
+            limbAtView(bv, vb, sn, 2), limbAtView(bv, vb, sn, 1), b0);
         f.r[0] = pack(p, p.length);
         return true;
       }
-      long[] p = mul44(a0, limbAt(av, rn, 1), limbAt(av, rn, 2), limbAt(av, rn, 3),
-          b0, limbAt(bv, sn, 1), limbAt(bv, sn, 2), limbAt(bv, sn, 3));
+      long[] p = mul44(a0, limbAtView(av, va, rn, 1), limbAtView(av, va, rn, 2), limbAtView(av, va, rn, 3),
+          b0, limbAtView(bv, vb, sn, 1), limbAtView(bv, vb, sn, 2), limbAtView(bv, vb, sn, 3));
       f.r[0] = pack(p, p.length);
       return true;
     }
@@ -4273,10 +4306,12 @@ public final class BigNatOps {
     if (rn <= 4) {
       // W16-4: 1-limb, symmetric 2-limb, and shared 256-bit 3-4 limb
       // scalar squares (zero-copy reads, no staging arrays).
-      long a0 = limbAt(av, rn, 0);
-      long a1 = limbAt(av, rn, 1);
-      long a2 = limbAt(av, rn, 2);
-      long a3 = limbAt(av, rn, 3);
+      // See Note [w288 single-guard small-limb snapshot].
+      long[] va = smallView(av, rn);
+      long a0 = limbAtView(av, va, rn, 0);
+      long a1 = limbAtView(av, va, rn, 1);
+      long a2 = limbAtView(av, va, rn, 2);
+      long a3 = limbAtView(av, va, rn, 3);
       int eff = rn;
       if (eff == 4 && a3 == 0L) {
         eff = 3;
@@ -6942,8 +6977,11 @@ public final class BigNatOps {
    */
   private static boolean quotScalarLeg(Fiber f, ByteArray av, ByteArray bv, int ae, int be) {
     if (ae >= 1 && ae <= 2 && be >= 1 && be <= 2) {
-      long[] qm = quotMagSmall(ae > 1 ? av.readInt64(8) : 0L, av.readInt64(0), ae,
-          be > 1 ? bv.readInt64(8) : 0L, bv.readInt64(0), be);
+      // See Note [w288 single-guard small-limb snapshot].
+      long[] va = smallView(av, ae);
+      long[] vb = smallView(bv, be);
+      long[] qm = quotMagSmall(ae > 1 ? limbAtView(av, va, ae, 1) : 0L, limbAtView(av, va, ae, 0), ae,
+          be > 1 ? limbAtView(bv, vb, be, 1) : 0L, limbAtView(bv, vb, be, 0), be);
       if (qm != null) {
         f.r[0] = pack(qm, qm.length);
         return true;
@@ -6963,10 +7001,13 @@ public final class BigNatOps {
       Fiber f, ByteArray av, int an0, int ae, ByteArray bv, int bn, int be) {
     if (an0 <= 4 && bn <= 4) {
       // W16-4: 1-4 limb scalar Knuth (base-2^64 estimates, no BigInteger).
-      long[][] qr = quotRemSmall(limbAt(av, an0, 0), limbAt(av, an0, 1),
-          limbAt(av, an0, 2), limbAt(av, an0, 3), ae,
-          limbAt(bv, bn, 0), limbAt(bv, bn, 1), limbAt(bv, bn, 2),
-          limbAt(bv, bn, 3), be);
+      // See Note [w288 single-guard small-limb snapshot].
+      long[] va = smallView(av, an0);
+      long[] vb = smallView(bv, bn);
+      long[][] qr = quotRemSmall(limbAtView(av, va, an0, 0), limbAtView(av, va, an0, 1),
+          limbAtView(av, va, an0, 2), limbAtView(av, va, an0, 3), ae,
+          limbAtView(bv, vb, bn, 0), limbAtView(bv, vb, bn, 1), limbAtView(bv, vb, bn, 2),
+          limbAtView(bv, vb, bn, 3), be);
       f.r[0] = pack(qr[0], qr[0].length);
       return true;
     }
@@ -7086,10 +7127,13 @@ public final class BigNatOps {
     }
     if (an0 <= 4 && bn <= 4) {
       // W16-4: 1-4 limb scalar Knuth (base-2^64 estimates, no BigInteger).
-      long[][] qr = quotRemSmall(limbAt(av, an0, 0), limbAt(av, an0, 1),
-          limbAt(av, an0, 2), limbAt(av, an0, 3), ae,
-          limbAt(bv, bn, 0), limbAt(bv, bn, 1), limbAt(bv, bn, 2),
-          limbAt(bv, bn, 3), be);
+      // See Note [w288 single-guard small-limb snapshot].
+      long[] va = smallView(av, an0);
+      long[] vb = smallView(bv, bn);
+      long[][] qr = quotRemSmall(limbAtView(av, va, an0, 0), limbAtView(av, va, an0, 1),
+          limbAtView(av, va, an0, 2), limbAtView(av, va, an0, 3), ae,
+          limbAtView(bv, vb, bn, 0), limbAtView(bv, vb, bn, 1), limbAtView(bv, vb, bn, 2),
+          limbAtView(bv, vb, bn, 3), be);
       f.r[0] = pack(qr[1], qr[1].length);
       return true;
     }
@@ -7204,10 +7248,13 @@ public final class BigNatOps {
     }
     if (an0 <= 4 && bn <= 4) {
       // W16-4: 1-4 limb scalar Knuth (base-2^64 estimates, no BigInteger).
-      long[][] qr = quotRemSmall(limbAt(av, an0, 0), limbAt(av, an0, 1),
-          limbAt(av, an0, 2), limbAt(av, an0, 3), ae,
-          limbAt(bv, bn, 0), limbAt(bv, bn, 1), limbAt(bv, bn, 2),
-          limbAt(bv, bn, 3), be);
+      // See Note [w288 single-guard small-limb snapshot].
+      long[] va = smallView(av, an0);
+      long[] vb = smallView(bv, bn);
+      long[][] qr = quotRemSmall(limbAtView(av, va, an0, 0), limbAtView(av, va, an0, 1),
+          limbAtView(av, va, an0, 2), limbAtView(av, va, an0, 3), ae,
+          limbAtView(bv, vb, bn, 0), limbAtView(bv, vb, bn, 1), limbAtView(bv, vb, bn, 2),
+          limbAtView(bv, vb, bn, 3), be);
       f.r[0] = pack(qr[0], qr[0].length);
       f.r[1] = pack(qr[1], qr[1].length);
       return true;
@@ -16471,10 +16518,28 @@ public final class BigNatOps {
    * remainder), so the head is below 1000 and every quad below 10000.
    */
   private static void write19(byte[] buf, int off, long v) {
-    long top = Long.divideUnsigned(v, POW10_18);
-    long rem = v - top * POW10_18;
-    buf[off] = (byte) ('0' + (int) top);
-    write18(buf, off + 1, rem);
+    // w288: the quad-table split the DEC_QUADS note describes (the pair
+    // split via write18/write9 above paid ten divisions per chunk: one
+    // by 10^18, one by 10^9, and eight by 100). One unsigned division by
+    // 10^16 leaves a 3-digit head plus a below-10^16 remainder (fits a
+    // signed long), and three scaled divisions with multiply-subtract
+    // remainders peel the four quads: five divisions total, remainders
+    // never re-divided. Byte-identical digits on every v < 10^19.
+    long head = Long.divideUnsigned(v, POW10_16);
+    long rem = v - head * POW10_16;
+    long headHi = head / 100L;
+    buf[off] = (byte) ('0' + (int) headHi);
+    putPair(buf, off + 1, (int) (head - headHi * 100L));
+    long q1 = rem / 1000000000000L;
+    rem -= q1 * 1000000000000L;
+    long q2 = rem / 100000000L;
+    rem -= q2 * 100000000L;
+    long q3 = rem / 10000L;
+    long q4 = rem - q3 * 10000L;
+    putQuad(buf, off + 3, (int) q1);
+    putQuad(buf, off + 7, (int) q2);
+    putQuad(buf, off + 11, (int) q3);
+    putQuad(buf, off + 15, (int) q4);
   }
 
   /**
@@ -16836,6 +16901,110 @@ public final class BigNatOps {
     pos += topDigits;
     for (int i = nc - 2; i >= 0; i--) {
       write19(out, pos, i == 0 ? c0 : i == 1 ? c1 : i == 2 ? c2 : c3);
+      pos += 19;
+    }
+    long v = topChunk;
+    int p = start + topDigits;
+    while (p > start) {
+      long q = Long.divideUnsigned(v, 10L);
+      out[--p] = (byte) ('0' + (int) (v - q * 10L));
+      v = q;
+    }
+    return out;
+  }
+
+  /**
+   * w288: single-pass {@code eff == 4} decimal render in pure registers
+   * (the {@code decimalBytesSmall123} kernel extended by one limb): the
+   * chunk loop unrolls the {@code top == 4} passes straight-line over
+   * {@code (w3:w2:w1:w0)} into five chunk locals ({@code < 2^256 < 10^78},
+   * so five chunks always suffice), sizes the exact output from the top
+   * chunk, and renders in the same pass — replacing both the
+   * {@code decimalBytesBase} work-copy/chunk-vector leg at four limbs
+   * and the {@code decimalSmall4} measure-then-render double division
+   * on the {@code integerToStringBytes} path. The returned buffer is
+   * the only allocation; bytes are identical to {@code decimalSmall4}
+   * on every input (same {@link #divQuot1e19}/{@link #write19}
+   * arithmetic). Callers guarantee {@code eff == 4}, trimmed limbs.
+   */
+  private static byte[] decimalBytesSmall1234(long w0, long w1, long w2, long w3, boolean neg) {
+    long c0 = 0L, c1 = 0L, c2 = 0L, c3 = 0L, c4 = 0L;
+    int nc = 0;
+    int top = 4;
+    while (top > 0) {
+      long rem;
+      if (top == 4) {
+        long q = divQuot1e19(0L, w3);
+        rem = w3 - q * DEC_CHUNK;
+        w3 = q;
+        long q2 = divQuot1e19(rem, w2);
+        rem = w2 - q2 * DEC_CHUNK;
+        w2 = q2;
+        long q1 = divQuot1e19(rem, w1);
+        rem = w1 - q1 * DEC_CHUNK;
+        w1 = q1;
+        long q0 = divQuot1e19(rem, w0);
+        rem = w0 - q0 * DEC_CHUNK;
+        w0 = q0;
+      } else if (top == 3) {
+        long q = divQuot1e19(0L, w2);
+        rem = w2 - q * DEC_CHUNK;
+        w2 = q;
+        long q1 = divQuot1e19(rem, w1);
+        rem = w1 - q1 * DEC_CHUNK;
+        w1 = q1;
+        long q0 = divQuot1e19(rem, w0);
+        rem = w0 - q0 * DEC_CHUNK;
+        w0 = q0;
+      } else if (top == 2) {
+        long q = divQuot1e19(0L, w1);
+        rem = w1 - q * DEC_CHUNK;
+        w1 = q;
+        long q0 = divQuot1e19(rem, w0);
+        rem = w0 - q0 * DEC_CHUNK;
+        w0 = q0;
+      } else {
+        long q = divQuot1e19(0L, w0);
+        rem = w0 - q * DEC_CHUNK;
+        w0 = q;
+      }
+      if (nc == 0) {
+        c0 = rem;
+      } else if (nc == 1) {
+        c1 = rem;
+      } else if (nc == 2) {
+        c2 = rem;
+      } else if (nc == 3) {
+        c3 = rem;
+      } else {
+        c4 = rem;
+      }
+      nc++;
+      if (top == 4 && w3 == 0L) {
+        top = 3;
+      }
+      if (top == 3 && w2 == 0L) {
+        top = 2;
+      }
+      if (top == 2 && w1 == 0L) {
+        top = 1;
+      }
+      if (top == 1 && w0 == 0L) {
+        top = 0;
+      }
+    }
+    long topChunk = nc == 1 ? c0 : nc == 2 ? c1 : nc == 3 ? c2 : nc == 4 ? c3 : c4;
+    int topDigits = BigNatFastArithShow.decimalDigitsUnsigned(topChunk);
+    byte[] out = new byte[(neg ? 1 : 0) + topDigits + (nc - 1) * 19];
+    int pos = 0;
+    if (neg) {
+      out[pos++] = (byte) '-';
+    }
+    int start = pos;
+    pos += topDigits;
+    for (int i = nc - 2; i >= 0; i--) {
+      long ch = i == 0 ? c0 : i == 1 ? c1 : i == 2 ? c2 : i == 3 ? c3 : c4;
+      write19(out, pos, ch);
       pos += 19;
     }
     long v = topChunk;
@@ -17477,6 +17646,12 @@ public final class BigNatOps {
       // (no work copy, no chunk vector, no measure+render double pass).
       return decimalBytesSmall123(mag[0], mag[1], mag[2], false);
     }
+    if (eff == 4) {
+      // w288: 4-limb show single-pass via decimalBytesSmall1234 (no
+      // work copy, no chunk vector, no measure+render double pass;
+      // previously the decimalBytesTiny scratch leg).
+      return decimalBytesSmall1234(mag[0], mag[1], mag[2], mag[3], false);
+    }
     return decimalBytesBase(mag, eff);
   }
 
@@ -17518,25 +17693,26 @@ public final class BigNatOps {
       // w282: 2-limb show single-pass via decimalBytesSmall12 (see its
       // doc): limbs read straight from the backing, no magnitude clone,
       // no scratch rental, no measure+render double division.
-      return decimalBytesSmall12(sba2.readInt64(0), sba2.readInt64(8), 2, sign < 0);
+      // w288: one view fetch for both limbs (see Note [w288
+      // single-guard small-limb snapshot]); pinned shapes keep the
+      // exact readInt64 lane via limbAtView's fallback.
+      long[] v2 = smallView(sba2, 2);
+      return decimalBytesSmall12(limbAtView(sba2, v2, 2, 0), limbAtView(sba2, v2, 2, 1), 2, sign < 0);
     }
     if (eff == 3 && c instanceof Con.R1 sr3 && sr3.r0 instanceof ByteArray sba3) {
       // w286-e04: 3-limb show single-pass via decimalBytesSmall123
       // (see decimalBytesFromEff): no clone, no double division.
-      return decimalBytesSmall123(sba3.readInt64(0), sba3.readInt64(8), sba3.readInt64(16), sign < 0);
+      long[] v3 = smallView(sba3, 3);
+      return decimalBytesSmall123(limbAtView(sba3, v3, 3, 0), limbAtView(sba3, v3, 3, 1),
+          limbAtView(sba3, v3, 3, 2), sign < 0);
     }
-    if (eff <= 4 && c instanceof Con.R1 sr && sr.r0 instanceof ByteArray sba) {
-      // w279-s1b: 2..4-limb show in pure registers (see decimalSmall4):
-      // limbs read straight from the backing, no magnitude clone, no
-      // scratch rental; the exact-size output buffer is the only alloc.
-      long w0 = sba.readInt64(0);
-      long w1 = eff > 1 ? sba.readInt64(8) : 0L;
-      long w2 = eff > 2 ? sba.readInt64(16) : 0L;
-      long w3 = eff > 3 ? sba.readInt64(24) : 0L;
-      boolean neg = sign < 0;
-      byte[] out = new byte[decimalSmall4(w0, w1, w2, w3, eff, neg, null)];
-      decimalSmall4(w0, w1, w2, w3, eff, neg, out);
-      return out;
+    if (eff == 4 && c instanceof Con.R1 sr && sr.r0 instanceof ByteArray sba) {
+      // w288: 4-limb show single-pass via decimalBytesSmall1234 (see
+      // its doc): one view fetch, no clone, no scratch rental, and no
+      // measure+render double division (the old decimalSmall4 pair).
+      long[] v4 = smallView(sba, 4);
+      return decimalBytesSmall1234(limbAtView(sba, v4, 4, 0), limbAtView(sba, v4, 4, 1),
+          limbAtView(sba, v4, 4, 2), limbAtView(sba, v4, 4, 3), sign < 0);
     }
     // P2 sub2x remediation: zero-copy magnitude view. No decimal engine
     // mutates its input (the serial engine divides a rented-scratch or
@@ -17586,10 +17762,13 @@ public final class BigNatOps {
         if (eff <= 4 && c instanceof Con.R1 lr && lr.r0 instanceof ByteArray lba) {
           // w279-s1b: 2..4-limb length in pure registers (see
           // decimalSmall4): zero allocation, no byte[] materialization.
-          return decimalSmall4(lba.readInt64(0),
-              eff > 1 ? lba.readInt64(8) : 0L,
-              eff > 2 ? lba.readInt64(16) : 0L,
-              eff > 3 ? lba.readInt64(24) : 0L,
+          // w288: one view fetch for all limbs (see Note [w288
+          // single-guard small-limb snapshot]).
+          long[] lv = smallView(lba, eff);
+          return decimalSmall4(limbAtView(lba, lv, eff, 0),
+              limbAtView(lba, lv, eff, 1),
+              limbAtView(lba, lv, eff, 2),
+              limbAtView(lba, lv, eff, 3),
               eff, sign < 0, null);
         }
       }
@@ -17612,7 +17791,8 @@ public final class BigNatOps {
       long x = w.w0;
       return x >= 0L ? x : (x == Long.MIN_VALUE ? Long.MIN_VALUE : -x);
     }
-    return ((ByteArray) ((Con.R1) c).r0).readInt64(0);
+    ByteArray ba1 = (ByteArray) ((Con.R1) c).r0;
+    return limbAtView(ba1, smallView(ba1, 1), 1, 0);
   }
 
   /**
