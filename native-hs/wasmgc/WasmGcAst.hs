@@ -45,7 +45,7 @@ module WasmGcAst
   , gcArrayNewFixed, gcRefTest, gcRefTestNull, gcRefCast
   , gcRefCastNull, gcBrOnCast, gcBrOnCastFail, gcRefI31
   , gcI31GetS, gcI31GetU
-  , gcAnyConvertExtern, gcExternConvertAny
+  , gcAnyConvertExtern, gcExternConvertAny, gcRefEq
   , HsXFrameKind (..)
   , hsXFrameKindCode, hsXFieldKind, hsXFieldSavedMask, hsXFieldNext
   , hsXFieldPayload, hsXFrameFields, hsXFrameSubtype
@@ -479,6 +479,24 @@ gcI31GetU = 0x1E
 gcAnyConvertExtern, gcExternConvertAny :: Word32
 gcAnyConvertExtern = 0x1A
 gcExternConvertAny = 0x1B
+
+-- Note [Reference equality in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The WasmGC @ref.eq@ operator (single-byte opcode @0xD3@, recorded
+-- here as 'gcRefEq') compares two @(ref null eq)@ operands by
+-- allocation identity and yields an @i32@ flag. It is deliberately
+-- NOT part of the agreed 'Instr' subset: the binary writer, the
+-- structural verifier and the simulator oracle have no @ref.eq@
+-- lane, so modules in this subset cannot emit it. The compiler
+-- ('MstgToWasmGc', See Note [Atomic MutVar compare-and-swap in
+-- WasmGC]) therefore lowers @casMutVar#@\/@sameMutVar#@\/
+-- @sameMVar#@ identity tests onto an explicit allocation-id field
+-- carried by @$Closure@ (field 1, present exactly in modules using
+-- those primops): every in-module allocation stamps a fresh dense
+-- id from one module counter, and identity is dense-id equality
+-- with id 0 (foreign or default-constructed values) never matching.
+gcRefEq :: Word32
+gcRefEq = 0xD3
 
 -- Note [Explicit Haskell stack frames in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

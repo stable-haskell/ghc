@@ -386,10 +386,76 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- The result sort is the cell value sort ('cellValueSort'):
 -- unboxed values refuse exactly like @readMutVar#@. The
 -- function-taking spellings (@atomicModifyMutVar_#@,
--- @atomicModifyMutVar2#@, @atomicModifyMutVar#@) and the
--- reference-equality spellings (@casMutVar#@, @sameMutVar#@) stay
--- refused: this lane has no @ref.eq@ instruction and no
--- function-valued primop call convention.
+-- @atomicModifyMutVar#@) lower by direct call (See Note [Atomic
+-- MutVar modify in WasmGC]) and the reference-equality spellings
+-- (@casMutVar#@, @sameMutVar#@, @sameMVar#@) by allocation-id
+-- comparison (See Note [Atomic MutVar compare-and-swap in
+-- WasmGC], Note [Reference equality in WasmGC] in 'WasmGcAst'):
+-- this subset has no @ref.eq@ instruction lane, so identity rides
+-- an explicit @$Closure@ field instead.
+--
+-- Note [Atomic MutVar compare-and-swap in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @casMutVar# cell expected new@ (arity 3 after state erasure,
+-- result the previous value on the @$SyncCell@ value lane, sorts
+-- exactly like @atomicSwapMutVar#@) stores @new@ only when the
+-- current value is allocation-identical to @expected@, and yields
+-- the previous value either way. @sameMutVar#@\/@sameMVar#@
+-- (arity 2, @Int#@ 0\/1 result) test cell identity the same way.
+-- Identity cannot use @ref.eq@ (See Note [Reference equality in
+-- WasmGC] in 'WasmGcAst'): exactly when a module uses one of these
+-- spellings ('usesClosureIdPrimops'), @$Closure@ gains a mutable
+-- @i64@ id field at index 1 (shifting every subtype field by one,
+-- tracked by 'teFieldBase'), one trailing module counter global
+-- ('closureIdGlobalIdx') hands out dense ids starting at 1, and
+-- every @$Closure@-subtype allocation site stamps the next id.
+-- Two non-null values are identical iff their ids are equal and
+-- non-zero; id 0 (foreign, imported, or default-constructed
+-- values) never matches, and null equals only null, so unregistered
+-- values fail closed instead of comparing equal. The comparison
+-- reads ids only in branches where both operands are known
+-- non-null (@struct.get@ on null would trap). Modules combining
+-- the identity lane with the @$HsXStack@\/@$StablePtr@\/@$Weak@
+-- carrier subtypes refuse at 'buildTypeEnv': those subtypes are
+-- built by 'WasmGcAst' builders whose field constants assume the
+-- id-less layout, and shifting them here would silently desync
+-- every other consumer of those constants. Sequential semantics:
+-- the read-compare-store sequence is uninterruptible on this lane
+-- (no other writer can intervene), exactly like the swap lane.
+--
+-- Note [Atomic MutVar modify in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @atomicModifyMutVar_# cell f@ (arity 2 after state erasure,
+-- dummy @i64@ 0 result) and @atomicModifyMutVar# cell f@ (arity 2,
+-- the @b@ lane of the function's @(# a, b #)@ result, taken from
+-- the site reps) lower by direct call, like the action primops
+-- (See Note [Action closures through state primops in WasmGC]):
+-- the function argument floats through the same float machinery
+-- (function position is the second primop argument here), the
+-- floated captures precede the trailing state token, and the
+-- current cell value is passed as the function's last parameter.
+-- The call yields @(new, b)@ (or just @new@ for the @#_@ spelling);
+-- both lanes spill through the per-frame sync scratches
+-- ('syncTmpOf': replacement value, @b@ value, @i64@ lane), the
+-- replacement is stored into the cell value slot, and @b@ (or the
+-- dummy) is yielded. A @Double#@ @b@ lane, a function whose last
+-- parameter cannot accept the cell value sort, or a result whose
+-- first lane cannot inhabit the cell slot refuses fail-closed.
+-- Sequential semantics: @(read, call, store)@ is one uninterruptible
+-- step on this lane, so no CAS retry loop is needed (the function
+-- is called exactly once, as GHC's primop contract permits).
+--
+-- Note [Try take\/put MVar in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @tryPutMVar# cell v@ (arity 2, @Int#@ result) stores and yields
+-- @1@ exactly when the cell is empty, else yields @0@ untouched.
+-- @tryTakeMVar# cell@ bypasses the arity table like the weak
+-- readers and yields two lanes @(# Int#, a #)@: @(1, value)@ after
+-- clearing the live flag when full, @(0, null)@ when empty (the
+-- value lane is null there; GHC leaves it unspecified). Both are
+-- the non-blocking twins of @putMVar#@\/@takeMVar#@ on the same
+-- @$SyncCell@ flag discipline, with the cell and flag lanes
+-- spilled through 'syncTmpOf' for the two-lane reader.
 --
 -- Note [Boxed small arrays in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -963,8 +1029,8 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- 'readMVar#' takes without clearing (observably take-then-put on
 -- this single-threaded lane), so it blocks exactly when take would;
 -- 'isEmptyMVar#' reads the flag without blocking. Identity tests
--- ('sameMVar#', 'sameMutVar#') refuse: the lane has no
--- reference-equality operator.
+-- ('sameMVar#', 'sameMutVar#') compare allocation ids (See Note
+-- [Atomic MutVar compare-and-swap in WasmGC]).
 -- 'atomically#' runs its action once by direct call (the action
 -- floats through, See Note [Action closures through state primops
 -- in WasmGC]); 'retry#' traps (a taken retry would block);
@@ -2488,15 +2554,22 @@ minF a b = extremeF I_F64Lt (selF a b negA) a b
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The real GHC 9.14 word-array spellings ('readIntArray#',
 -- 'writeIntArray#', 'casIntArray#', 'fetchAddIntArray#',
--- 'atomicReadIntArray#') register their value-only arities here and
--- their single-lane sorts in the sort rows, so discovery, thunk
--- classification ('isIntrinsicOp'), and the arity gate treat them
--- as known state primops with precise fail-closed messages.
--- Lowering itself stays refused (there is no 'cmpIntrinsic' row):
--- the lane has no multi-byte atomic sequence, so even well-formed
--- sites fail closed with 'unsupported primop'. The trailing state
--- token erases before the arity check like every other state
--- primop row ('stripVoidStateArgs').
+-- 'atomicReadIntArray#', 'atomicWriteIntArray#') register their
+-- value-only arities here and their single-lane sorts in the sort
+-- rows, so discovery, thunk classification ('isIntrinsicOp'), and
+-- the arity gate treat them as known state primops. Lowering
+-- ('cmpIntrinsic' rows): reads and writes are the 8-byte
+-- little-endian wide lanes of See Note [Scalar-width byte-array
+-- accessors in WasmGC]; @casIntArray#@ reads the old word into the
+-- per-frame loop scratch, conditionally writes the replacement,
+-- and yields the old word; @fetchAddIntArray#@ writes
+-- @old + delta@ through the same scratch and yields the old word.
+-- Sequential-lane semantics (See Note [Atomic MutVar
+-- compare-and-swap in WasmGC]): no concurrent last-minute writer
+-- exists between the read and the conditional write on this lane,
+-- and out-of-range elements trap in the first lane access (fail
+-- closed). The trailing state token erases before the arity check
+-- like every other state primop row ('stripVoidStateArgs').
 intrinsicArgCounts :: [(String, Int)]
 intrinsicArgCounts =
   [("wasmByteArrayNew#", 1), ("wasmByteArraySet#", 3)
@@ -2561,7 +2634,7 @@ intrinsicArgCounts =
   -- primop row.
   , ("readIntArray#", 2), ("writeIntArray#", 3)
   , ("casIntArray#", 4), ("fetchAddIntArray#", 3)
-  , ("atomicReadIntArray#", 2)
+  , ("atomicReadIntArray#", 2), ("atomicWriteIntArray#", 3)
   -- See Note [Sequential synchronisation cells in WasmGC]: arities
   -- are counted after 'stripVoidStateArgs' (the trailing state
   -- token is erased, so real @[cell, state]@ sites meet the
@@ -2572,6 +2645,15 @@ intrinsicArgCounts =
   , ("newMutVar#", 1), ("readMutVar#", 1), ("writeMutVar#", 2)
   -- See Note [Atomic MutVar swap in WasmGC].
   , ("atomicSwapMutVar#", 2)
+  -- See Notes [Atomic MutVar compare-and-swap in WasmGC] and
+  -- [Atomic MutVar modify in WasmGC]: value-only counts after
+  -- 'stripVoidStateArgs' (the modify names stay listed for thunk
+  -- classification like the action primops; their lowering
+  -- bypasses this table with the captures attached).
+  , ("casMutVar#", 3), ("sameMutVar#", 2), ("sameMVar#", 2)
+  , ("atomicModifyMutVar#", 2), ("atomicModifyMutVar_#", 2)
+  -- See Note [Try take/put MVar in WasmGC].
+  , ("tryPutMVar#", 2)
   , ("newMVar#", 0), ("newEmptyMVar#", 0), ("takeMVar#", 1)
   , ("putMVar#", 2), ("readMVar#", 1), ("isEmptyMVar#", 1)
   , ("newTVar#", 1), ("readTVar#", 1), ("readTVarIO#", 1)
@@ -2619,6 +2701,17 @@ actionPrimops =
   , "maskUninterruptible#"
   ]
 
+-- | Function-taking cell primops whose suspended function floats
+-- through like an action (See Note [Atomic MutVar modify in
+-- WasmGC]): each takes @[cell, fun, state]@ after 'StgToMstg', so
+-- the function sits at argument position 2 (captures inserted
+-- after it by the float rewrite).
+atomicModifyPrimops :: [String]
+atomicModifyPrimops =
+  [ "atomicModifyMutVar#"
+  , "atomicModifyMutVar_#"
+  ]
+
 -- | Dedicated fail-closed messages for concurrency primops outside
 -- the sequential subset (See Note [Sequential synchronisation cells
 -- in WasmGC]). These stay refused even with closed actions: there
@@ -2643,19 +2736,8 @@ concurrencyGap name = lookup name table
         , "isCurrentThreadBound# needs threads (unsupported)"
         )
       , ("throwTo#", "throwTo# needs threads (unsupported)")
-      , ( "atomicModifyMutVar#"
-        , "atomicModifyMutVar# takes a function argument (unsupported)"
-        )
-      , ("casMutVar#", "casMutVar# needs multi-lane atomics (unsupported)")
-      , ( "sameMutVar#"
-        , "sameMutVar# needs reference equality (unsupported)"
-        )
-      , ("sameMVar#", "sameMVar# needs reference equality (unsupported)")
-      , ( "tryTakeMVar#"
-        , "tryTakeMVar# needs multi-lane results (unsupported)"
-        )
-      , ( "tryPutMVar#"
-        , "tryPutMVar# needs multi-lane results (unsupported)"
+      , ( "atomicModifyMutVar2#"
+        , "atomicModifyMutVar2# needs a function argument (unsupported)"
         )
       ]
 
@@ -2807,7 +2889,23 @@ data TypeEnv = TypeEnv
   , teStablePtrIdx :: Word32
   -- | Index of @$Weak@. Meaningful only when 'usesWeaks' holds.
   , teWeakIdx :: Word32
+  -- | Whether @$Closure@ carries the allocation-id field (See
+  -- Note [Atomic MutVar compare-and-swap in WasmGC]): exactly when
+  -- the module uses a reference-equality primop
+  -- ('usesClosureIdPrimops').
+  , teHasClosureId :: Bool
   } deriving (Show)
+
+-- | First subtype field index in every @$Closure@ subtype layout:
+-- field 0 is the tag, field 1 the allocation id when the identity
+-- lane is present ('teHasClosureId'), so declared fields start at
+-- 1 (id-less) or 2 (identity lane). Every field projection site
+-- goes through this offset (See Note [Atomic MutVar
+-- compare-and-swap in WasmGC]).
+teFieldBase :: TypeEnv -> Word32
+teFieldBase te
+  | teHasClosureId te = 2
+  | otherwise = 1
 
 -- See Note [Unboxed layouts in WasmGC].
 data ConKind
@@ -2990,6 +3088,15 @@ printLaneDecls mod_
 -- [Sequential synchronisation cells in WasmGC]).
 buildTypeEnv :: MstgModule -> Either String TypeEnv
 buildTypeEnv mod_ = do
+  -- See Note [Atomic MutVar compare-and-swap in WasmGC]: the
+  -- identity lane shifts every @$Closure@ subtype field by one,
+  -- which the @$HsXStack@\/@$StablePtr@\/@$Weak@ subtypes built by
+  -- 'WasmGcAst' (field constants assume the id-less layout) cannot
+  -- follow, so the combination refuses fail-closed here.
+  _ <- case closureIdOn
+        && (usesHsXStackMod mod_ || usesStablePtrs mod_ || usesWeaks mod_) of
+    True -> refuse "casMutVar#/sameMutVar# lane with catch/mask/StablePtr/Weak carriers unsupported"
+    False -> Right ()
   conInfos <- mapM (conInfo tyMap) allCons
   let fieldMap = Map.fromList [(con, fields) | (con, _, _, Just fields, _) <- conInfos]
       parentMap = Map.fromList [(con, ty) | (con, ty, _, _, _) <- conInfos]
@@ -3009,8 +3116,8 @@ buildTypeEnv mod_ = do
   mapM_ (checkTyconTags conInfos) allTys
   subs <- mapM (subOf tyIdx fieldMap parentMap) entries
   let fullSubs =
-        [ SubType False [] (CT_Struct [i32Field])
-        , SubType False [0] (CT_Struct [i32Field, mutI32Field, mutI64Field])
+        [ SubType False [] (CT_Struct ([i32Field] ++ idFields))
+        , SubType False [0] (CT_Struct ([i32Field] ++ idFields ++ [mutI32Field, mutI64Field]))
         ]
           ++ subs
       byteArrIdx = fromIntegral (length fullSubs)
@@ -3033,7 +3140,7 @@ buildTypeEnv mod_ = do
             -- @$Closure@ like every heap type, so an 'IORef'
             -- value can flow into lifted ('RLifted') positions
             -- such as 'IO' continuation parameters.
-            [SubType True [closureIdx] (CT_Struct [i32Field, syncValField, mutI64Field])]
+            [SubType True [closureIdx] (CT_Struct ([i32Field] ++ idFields ++ [syncValField, mutI64Field]))]
         | otherwise = []
       -- See Note [Explicit Haskell stack exceptions in WasmGC]:
       -- @$HsXStack@ trails @$SyncCell@ exactly when the module
@@ -3086,12 +3193,21 @@ buildTypeEnv mod_ = do
       , teHasHsX = hasHsX
       , teStablePtrIdx = stablePtrIdx
       , teWeakIdx = weakIdx
+      , teHasClosureId = closureIdOn
       }
   where
     -- Index of @$Closure@: the head of 'fullSubs', hence the root
     -- every heap object subtypes
     -- (See Note [Lifted heap references in WasmGC]).
     closureIdx = 0
+    -- See Note [Atomic MutVar compare-and-swap in WasmGC]: the
+    -- mutable allocation-id field, present in @$Closure@ and every
+    -- subtype layout exactly when the module uses an identity
+    -- primop; id-less modules keep their pinned layouts.
+    closureIdOn = usesClosureIdPrimops mod_
+    idFields
+      | closureIdOn = [mutI64Field]
+      | otherwise = []
     -- See Note [Print-lane declarations in WasmGC].
     (allCons, allTys) = printLaneDecls mod_
     tyMap = Map.fromList [(tyconIdent ty, ty) | ty@(MstgTyCon _ _) <- allTys]
@@ -3122,13 +3238,13 @@ buildTypeEnv mod_ = do
           | tag < 0 = refuse ("constructor tag must be non-negative: " ++ show con)
           | otherwise = Right ()
     subOf tyIdx fieldMap parentMap entry = case entry of
-      Right _ -> Right (SubType False [0] (CT_Struct [i32Field]))
+      Right _ -> Right (SubType False [0] (CT_Struct ([i32Field] ++ idFields)))
       Left con -> do
         parent <- orRefuse (Map.lookup con parentMap) ("unknown constructor: " ++ show con)
         parentIdx <- orRefuse (Map.lookup parent tyIdx) ("unknown tycon: " ++ show parent)
         fields <- orRefuse (Map.lookup con fieldMap) ("unknown constructor: " ++ show con)
         fieldTypes <- mapM (fieldType tyIdx) fields
-        return (SubType True [parentIdx] (CT_Struct (i32Field : fieldTypes)))
+        return (SubType True [parentIdx] (CT_Struct ([i32Field] ++ idFields ++ fieldTypes)))
     fieldType tyIdx field = case field of
       RInt -> Right i64Field
       RDouble -> Right f64Field
@@ -3318,6 +3434,12 @@ funTargetsInExpr expr = case expr of
     -- position is a function.
     | p `elem` actionPrimops -> case args of
         MVarArg fun : _ -> [fun]
+        _ -> []
+    -- Atomic-modify functions are call edges too (See Note
+    -- [Atomic MutVar modify in WasmGC]): the function sits at
+    -- argument position 2, after the cell.
+    | p `elem` atomicModifyPrimops -> case args of
+        _ : MVarArg fun : _ -> [fun]
         _ -> []
   MOp _ _ _ _ -> []
   MCase scrut _ _ alts -> funTargetsInExpr scrut ++ concatMap funTargetsInAlt alts
@@ -3777,7 +3899,7 @@ rawValueSorts te callee env expr = case expr of
           | name == "sizeofMutableByteArray#" -> Right [RInt]
           | name == "getSizeofMutableByteArray#" -> Right [RInt]
           -- See Note [Sequential integer-array atomics in WasmGC].
-          | name `elem` ["readIntArray#", "writeIntArray#", "casIntArray#", "fetchAddIntArray#", "atomicReadIntArray#"] ->
+          | name `elem` ["readIntArray#", "writeIntArray#", "casIntArray#", "fetchAddIntArray#", "atomicReadIntArray#", "atomicWriteIntArray#"] ->
               Right [RInt]
           -- See Note [Tier-3 primop families]: the dual-lane
           -- quotient\/remainder primops.
@@ -3790,13 +3912,16 @@ rawValueSorts te callee env expr = case expr of
           -- See Note [Sequential synchronisation cells in WasmGC].
           | name `elem` ["newMutVar#", "newMVar#", "newEmptyMVar#", "newTVar#"] ->
               Right [RSyncCell]
-          | name `elem` ["readMutVar#", "readTVar#", "readTVarIO#", "readMVar#", "takeMVar#", "atomically#", "retry#", "atomicSwapMutVar#"] ->
+          | name `elem` ["readMutVar#", "readTVar#", "readTVarIO#", "readMVar#", "takeMVar#", "atomically#", "retry#", "atomicSwapMutVar#", "casMutVar#"] ->
               cellValueSort resReps
+          -- See Note [Atomic MutVar modify in WasmGC]: the modify
+          -- result is its @b@ lane from the site reps.
+          | name == "atomicModifyMutVar#" -> repLaneRawSorts resReps
           -- Mask primops yield their action's lane (See Note
           -- [Explicit Haskell stack exceptions in WasmGC]).
           | name `elem` ["maskAsyncExceptions#", "unmaskAsyncExceptions#", "maskUninterruptible#"] ->
               repLaneRawSorts resReps
-          | name `elem` ["writeMutVar#", "writeTVar#", "putMVar#", "isEmptyMVar#", "getMaskingState#"] ->
+          | name `elem` ["writeMutVar#", "writeTVar#", "putMVar#", "isEmptyMVar#", "getMaskingState#", "sameMutVar#", "sameMVar#", "tryPutMVar#", "atomicModifyMutVar_#"] ->
               Right [RInt]
           -- See Note [Explicit Haskell stack exceptions in WasmGC].
           | name == "catch#" || name == "raise#" -> repLaneRawSorts resReps
@@ -3804,7 +3929,7 @@ rawValueSorts te callee env expr = case expr of
           | name == "makeStablePtr#" -> Right [RStablePtr]
           | name == "deRefStablePtr#" -> cellValueSort resReps
           | name `elem` ["eqStablePtr#", "freeStablePtr#", "touch#"] -> Right [RInt]
-          | name `elem` ["deRefWeak#", "finalizeWeak#"] -> Right [RInt, RLifted]
+          | name `elem` ["deRefWeak#", "finalizeWeak#", "tryTakeMVar#"] -> Right [RInt, RLifted]
           | otherwise -> refusePrimop name
       MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
       MForeignDynamic _ _
@@ -5077,6 +5202,7 @@ data LaySt = LaySt
   , lsHsXTmpUsed :: Bool
   , lsStableTmpUsed :: Bool
   , lsWeakTmpUsed :: Bool
+  , lsSyncTmpUsed :: Bool
   , lsGlob :: Word32
   }
 
@@ -5121,6 +5247,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       , lsHsXTmpUsed = False
       , lsStableTmpUsed = False
       , lsWeakTmpUsed = False
+      , lsSyncTmpUsed = False
       , lsGlob = globBase
       }
     foldParams st [] = Right st
@@ -5276,10 +5403,21 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
           (locals10, weakTmp) = case lsWeakTmpUsed st of
             False -> (locals9, Nothing)
             True -> (locals9 ++ [weakRefSort, VT_I64], Just (weakBase, weakBase + 1))
+          -- See Notes [Atomic MutVar modify in WasmGC] and [Try
+          -- take/put MVar in WasmGC]: the sync spill slots follow
+          -- the weak slots.
+          syncBase = weakBase + case weakTmp of
+            Nothing -> 0
+            Just _ -> 2
+          syncRefSort = VT_Ref (RefType True (HT_Var (teSyncCellIdx te)))
+          (locals11, syncTmp) = case lsSyncTmpUsed st of
+            False -> (locals10, Nothing)
+            True -> ( locals10 ++ [syncRefSort, closureSort te, closureSort te, VT_I64]
+                    , Just (syncBase, syncBase + 1, syncBase + 2, syncBase + 3) )
       return
         ( Layout
             { layParamCount = paramCount
-            , layLocals = locals10
+            , layLocals = locals11
             , layVars = vars
             , layMemos = lsMemos st
             , layNeedsScratch = lsScratchUsed st
@@ -5294,6 +5432,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
             , layHsXTmp = hsXTmp
             , layStableTmp = stableTmp
             , layWeakTmp = weakTmp
+            , laySyncTmp = syncTmp
             , layLets = lsLets st
             }
         , lsGlob st
@@ -5436,6 +5575,15 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
           st {lsStableTmpUsed = True}
       | name `elem` ["deRefWeak#", "finalizeWeak#"] =
           st {lsWeakTmpUsed = True}
+      -- See Notes [Atomic MutVar modify in WasmGC] and [Try
+      -- take/put MVar in WasmGC]: modify and try-take spill
+      -- through the sync slots; integer-array atomics ride the
+      -- loop scratch (See Note [Sequential integer-array atomics
+      -- in WasmGC]).
+      | name `elem` atomicModifyPrimops || name == "tryTakeMVar#" =
+          st {lsSyncTmpUsed = True}
+      | name `elem` ["casIntArray#", "fetchAddIntArray#"] =
+          st {lsLoopTmpUsed = True}
     markLoop st _ = st
     walkLet st binder rhs body = do
       cls <- orRefuse (Map.lookup (key, binderIdent binder) classMap) "unclassified let binding"
@@ -5662,6 +5810,12 @@ data Layout = Layout
   -- a spill slot.
   , layStableTmp :: Maybe Word32
   , layWeakTmp :: Maybe (Word32, Word32)
+  -- | Synchronisation-cell spill slots (See Notes [Atomic MutVar
+  -- modify in WasmGC] and [Try take/put MVar in WasmGC]): cell
+  -- cursor, replacement value, second value lane, and an @i64@
+  -- flag\/lane slot, allocated exactly when a function uses
+  -- @tryTakeMVar#@ or an atomic-modify primop.
+  , laySyncTmp :: Maybe (Word32, Word32, Word32, Word32)
   , layLets :: Map.Map MstgIdent LetClass
   } deriving (Show)
 
@@ -5980,16 +6134,17 @@ cafValueUses expr = case expr of
 -- | The value of a nullary constructor twin, if the identity is
 -- one (See Note [Nullary constructor twins as values in
 -- WasmGC]).
-nullaryConTwin :: TypeEnv -> MstgIdent -> Maybe ([Instr], ValType)
-nullaryConTwin te ident = do
-  let con = ident {miNamespace = "d"}
+nullaryConTwin :: Ctx -> MstgIdent -> Maybe ([Instr], ValType)
+nullaryConTwin ctx ident = do
+  let te = cxTe ctx
+      con = ident {miNamespace = "d"}
   cidx <- Map.lookup con (teConIdx te)
   tag <- Map.lookup con (teConTag te)
   parent <- Map.lookup con (teConTycon te)
   parentIdx <- Map.lookup parent (teTyIdx te)
   fields <- Map.lookup con (teConFields te)
   case fields of
-    [] -> Just ([I_I32Const tag, I_StructNew cidx], VT_Ref (RefType True (HT_Var parentIdx)))
+    [] -> Just ([I_I32Const tag] ++ closureIdFrag ctx ++ [I_StructNew cidx], VT_Ref (RefType True (HT_Var parentIdx)))
     _ -> Nothing
 
 -- | The body of a deferred effect thunk bound in the current
@@ -6068,7 +6223,7 @@ cmpVar ctx env ident
           -- WasmGC]: a bare nullary constructor spelled in the
           -- value namespace (the @[]@ tail of a list literal)
           -- has no binder to call, so it materialises directly.
-          False -> case nullaryConTwin (cxTe ctx) ident of
+          False -> case nullaryConTwin ctx ident of
             Just value -> Right value
             Nothing -> refuse ("unbound variable: " ++ show ident)
 
@@ -6276,6 +6431,11 @@ cmpOp ctx env op args resReps mTycon isTail = case op of
       | name `elem` weakPrimops -> cmpWeakRead ctx env name (stripVoidStateArgs args) isTail
       | name == "catch#" -> cmpCatch ctx env args isTail
       | name == "raise#" -> cmpRaise ctx env args resReps isTail
+      -- See Note [Atomic MutVar modify in WasmGC]: the modify pair
+      -- bypasses the fixed-arity table like the action primops.
+      | name `elem` atomicModifyPrimops -> cmpAtomicModify ctx env name args isTail
+      -- See Note [Try take/put MVar in WasmGC].
+      | name == "tryTakeMVar#" -> cmpTryTake ctx env (stripVoidStateArgs args) isTail
       | name `elem` actionPrimops -> cmpActionPrimop ctx env name args isTail
       | otherwise -> case lookup name intrinsicArgCounts of
           Just arity -> do
@@ -6426,7 +6586,7 @@ cmpTagToEnum ctx env args resReps mTycon isTail = do
   return (chain, [parentSort])
   where
     wrapArm tagFrag resultT (cidx, ghcTag) rest =
-      tagFrag ++ [I_I64Const (ghcTag - 1), I_I64Eq, I_If (BT_Val resultT) [I_I32Const ghcTag, I_StructNew cidx] rest]
+      tagFrag ++ [I_I64Const (ghcTag - 1), I_I64Eq, I_If (BT_Val resultT) ([I_I32Const ghcTag] ++ closureIdFrag ctx ++ [I_StructNew cidx]) rest]
 
 -- | Constructor tag of one enumeration member (See Note [Tag
 -- conversions in WasmGC]): a known nullary heap constructor of the
@@ -6578,6 +6738,16 @@ weakTmpOf ctx env = do
   layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
   orRefuse (layWeakTmp layout) "internal: Weak handling without carrier slots"
 
+-- | Synchronisation spill slots (cell cursor, replacement value,
+-- second value lane, @i64@ lane) for 'cmpAtomicModify' and
+-- 'cmpTryTake' (See Notes [Atomic MutVar modify in WasmGC] and
+-- [Try take/put MVar in WasmGC]), allocated by the layout builder
+-- exactly when the function uses either.
+syncTmpOf :: Ctx -> Env -> Either String (Word32, Word32, Word32, Word32)
+syncTmpOf ctx env = do
+  layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
+  orRefuse (laySyncTmp layout) "internal: sync-cell handling without carrier slots"
+
 -- | Index of the StablePtr id-counter global (See Note [StablePtr
 -- and Weak explicit tables in WasmGC]): appended after the mask,
 -- CAF and explicit-stack head globals. Only meaningful when the
@@ -6606,6 +6776,30 @@ weakHeadIdx ctx =
     + (case usesStablePtrsDefs (Map.elems (cxDefs ctx)) of
         True -> 1
         False -> 0)
+
+-- | Index of the allocation-id counter global (See Note [Atomic
+-- MutVar compare-and-swap in WasmGC]): appended after the Weak
+-- chain head when the identity lane is present ('buildGlobals'
+-- emits it there). Only meaningful when 'teHasClosureId' holds.
+closureIdGlobalIdx :: Ctx -> Word32
+closureIdGlobalIdx ctx =
+  weakHeadIdx ctx
+    + (case usesWeaksDefs (Map.elems (cxDefs ctx)) of
+        True -> 1
+        False -> 0)
+
+-- | The allocation-id stamp fragment for one @$Closure@-subtype
+-- allocation (See Note [Atomic MutVar compare-and-swap in
+-- WasmGC]): empty on id-less modules (pinned layouts unchanged),
+-- otherwise leaves the counter's old value (the fresh dense id,
+-- starting at 1) on the stack for the id field and advances the
+-- counter. @struct.new@ operand order is tag, id, then fields.
+closureIdFrag :: Ctx -> [Instr]
+closureIdFrag ctx
+  | teHasClosureId (cxTe ctx) =
+      let ctr = closureIdGlobalIdx ctx
+      in [I_GlobalGet ctr, I_GlobalGet ctr, I_I64Const 1, I_I64Add, I_GlobalSet ctr]
+  | otherwise = []
 
 -- | Push one @$HsXStack@ frame of the given kind onto the chain
 -- head, saving the current mask lane (See Note [Explicit
@@ -6714,9 +6908,9 @@ exprAny p expr = p expr || case expr of
 -- cell struct), but keeping them in the predicate holds every
 -- synchronisation-lane module byte-identical while pure programs drop
 -- the dead struct. Refused lane spellings ('fork#', 'orElse#',
--- 'catchSTM#', 'catch#', 'raiseIO#', 'sameMVar#', 'sameMutVar#') never
--- reach emission, so they are not members: a module mentioning only
--- them still refuses downstream exactly as before.
+-- 'catchSTM#', 'catch#', 'raiseIO#') never reach emission, so they
+-- are not members: a module mentioning only them still refuses
+-- downstream exactly as before.
 syncCellPrimops :: [String]
 syncCellPrimops =
   [ "newMutVar#", "newMVar#", "newEmptyMVar#", "newTVar#"
@@ -6726,7 +6920,37 @@ syncCellPrimops =
   , "writeMutVar#", "writeTVar#", "putMVar#", "isEmptyMVar#", "getMaskingState#"
   -- See Note [Atomic MutVar swap in WasmGC].
   , "atomicSwapMutVar#"
+  -- See Notes [Atomic MutVar compare-and-swap in WasmGC], [Atomic
+  -- MutVar modify in WasmGC] and [Try take/put MVar in WasmGC].
+  , "casMutVar#", "sameMutVar#", "sameMVar#"
+  , "atomicModifyMutVar#", "atomicModifyMutVar_#"
+  , "tryTakeMVar#", "tryPutMVar#"
   ]
+
+-- | The reference-equality primop spellings (See Note [Atomic
+-- MutVar compare-and-swap in WasmGC]): presence of any one stamps
+-- the allocation-id field into @$Closure@ ('buildTypeEnv').
+closureIdPrimops :: [String]
+closureIdPrimops = ["casMutVar#", "sameMutVar#", "sameMVar#"]
+
+-- | Whether any top-level binding of the module uses a
+-- reference-equality primop, scanning bodies exactly like
+-- 'usesSyncCells' below.
+usesClosureIdPrimops :: MstgModule -> Bool
+usesClosureIdPrimops mod_ = any itemUses (mstgItems mod_)
+  where
+    itemUses (MBindGroup _ binds) = any bindUses binds
+    itemUses (MStringItem _ _) = False
+    bindUses (MstgBind _ rhs) = case rhs of
+      MClosure _ _ _ _ body _ _ -> exprAny isIdOp body
+      MThunk body -> exprAny isIdOp body
+      MSingleEntry body -> exprAny isIdOp body
+      MConRhs _ _ _ _ -> False
+      MSelector _ _ _ -> False
+    isIdOp expr = case expr of
+      MOp (MPrimOp name) _ _ _
+        | name `elem` closureIdPrimops -> True
+      _ -> False
 
 -- | Whether any top-level binding of the module uses a
 -- synchronisation-lane primop (See Note [Sequential synchronisation
@@ -7190,6 +7414,10 @@ cmpIntrinsic ctx env name args isTail = do
       -- See Note [Sequential synchronisation cells in WasmGC].
       cellIdx = teSyncCellIdx te
       cellRef = VT_Ref (RefType True (HT_Var cellIdx))
+      -- See Note [Atomic MutVar compare-and-swap in WasmGC]: cell
+      -- value\/flag field indices shift by one on the identity lane.
+      valField = teFieldBase te
+      flagField = valField + 1
       -- See Note [StablePtr and Weak explicit tables in WasmGC].
       stableRef = VT_Ref (RefType True (HT_Var (teStablePtrIdx te)))
       valSort = closureSort te
@@ -7221,14 +7449,34 @@ cmpIntrinsic ctx env name args isTail = do
         _ -> refuse "intrinsic arity disagrees"
       syncNew val = do
         valCode <- cmpRefArg ctx env valSort val
-        return ([I_I32Const 0] ++ valCode ++ [I_I64Const 1, I_StructNew cellIdx], [cellRef])
+        return ([I_I32Const 0] ++ closureIdFrag ctx ++ valCode ++ [I_I64Const 1, I_StructNew cellIdx], [cellRef])
       syncGet cell = do
         cellCode <- cmpRefArg ctx env cellRef cell
-        return (cellCode ++ [I_StructGet cellIdx 1], [valSort])
+        return (cellCode ++ [I_StructGet cellIdx valField], [valSort])
       syncSet cell val = do
         cellCode <- cmpRefArg ctx env cellRef cell
         valCode <- cmpRefArg ctx env valSort val
-        return (cellCode ++ valCode ++ [I_StructSet cellIdx 1, I_I64Const 0], [VT_I64])
+        return (cellCode ++ valCode ++ [I_StructSet cellIdx valField, I_I64Const 0], [VT_I64])
+      -- See Note [Atomic MutVar compare-and-swap in WasmGC]:
+      -- cell identity is allocation-id equality, guarded so null
+      -- cells and unregistered (id 0) cells never match.
+      sameCellArm a b = do
+        aCode <- cmpRefArg ctx env cellRef a
+        bCode <- cmpRefArg ctx env cellRef b
+        let closIdx = teClosureIdx te
+            aId = aCode ++ [I_StructGet closIdx 1]
+            bId = bCode ++ [I_StructGet closIdx 1]
+            bothId = aId ++ bId ++ [I_I64Eq] ++ aId
+              ++ [I_I64Eqz, I_I32Eqz, I_I32And]
+            eqCode = aCode ++ [I_RefIsNull]
+              ++ [ I_If
+                     (BT_Val VT_I32)
+                     [I_I32Const 0]
+                     ( bCode ++ [I_RefIsNull]
+                         ++ [I_If (BT_Val VT_I32) [I_I32Const 0] bothId]
+                     )
+                 ]
+        return (eqCode ++ [I_I64ExtendI32U], [VT_I64])
       -- See Note [Scalar-width byte-array accessors in WasmGC]:
       -- little-endian assemble/disassemble over the packed-i8
       -- @$ByteArr@ lane. Operand fragments are effect-free per
@@ -7384,6 +7632,41 @@ cmpIntrinsic ctx env name args isTail = do
     "indexIntArray#" -> wideReadArm 8 True
     "readIntArray#" -> wideReadArm 8 True
     "writeIntArray#" -> wideWriteArm 8
+    -- See Note [Sequential integer-array atomics in WasmGC]:
+    -- sequential-lane atomics over the 8-byte wide lane; the old
+    -- word rides the loop scratch between read and write.
+    "atomicReadIntArray#" -> wideReadArm 8 True
+    "atomicWriteIntArray#" -> wideWriteArm 8
+    "casIntArray#" -> case args of
+      [arr, idx, expected, newVal] -> do
+        tmp <- loopTmpOf ctx env
+        arrCode <- cmpRefArg ctx env byteRef arr
+        idxCode <- cmpIntArg ctx env idx
+        expCode <- cmpIntArg ctx env expected
+        newCode <- cmpIntArg ctx env newVal
+        let oldCode = wideGetC 8 True arrCode idxCode
+            writeCode = wideSetC 8 arrCode idxCode newCode ++ [I_Drop]
+        return
+          ( oldCode ++ [I_LocalSet tmp, I_LocalGet tmp] ++ expCode
+              ++ [I_I64Eq, I_If BT_Empty writeCode []]
+              ++ [I_LocalGet tmp]
+          , [VT_I64]
+          )
+      _ -> refuse "intrinsic arity disagrees"
+    "fetchAddIntArray#" -> case args of
+      [arr, idx, delta] -> do
+        tmp <- loopTmpOf ctx env
+        arrCode <- cmpRefArg ctx env byteRef arr
+        idxCode <- cmpIntArg ctx env idx
+        deltaCode <- cmpIntArg ctx env delta
+        let oldCode = wideGetC 8 True arrCode idxCode
+            writeCode = wideSetC 8 arrCode idxCode
+              ([I_LocalGet tmp] ++ deltaCode ++ [I_I64Add]) ++ [I_Drop]
+        return
+          ( oldCode ++ [I_LocalSet tmp] ++ writeCode ++ [I_LocalGet tmp]
+          , [VT_I64]
+          )
+      _ -> refuse "intrinsic arity disagrees"
     "indexCharArray#" -> wideReadArm 4 False
     "readCharArray#" -> wideReadArm 4 False
     "writeCharArray#" -> wideWriteArm 4
@@ -7598,13 +7881,13 @@ cmpIntrinsic ctx env name args isTail = do
       [val] -> syncNew val
       _ -> refuse "intrinsic arity disagrees"
     "newMVar#" -> case args of
-      [] -> return ([I_I32Const 0, I_RefNull (HT_Var (teClosureIdx te)), I_I64Const 0, I_StructNew cellIdx], [cellRef])
+      [] -> return ([I_I32Const 0] ++ closureIdFrag ctx ++ [I_RefNull (HT_Var (teClosureIdx te)), I_I64Const 0, I_StructNew cellIdx], [cellRef])
       _ -> refuse "intrinsic arity disagrees"
     "newTVar#" -> case args of
       [val] -> syncNew val
       _ -> refuse "intrinsic arity disagrees"
     "newEmptyMVar#" -> case args of
-      [] -> return ([I_I32Const 0, I_RefNull (HT_Var (teClosureIdx te)), I_I64Const 0, I_StructNew cellIdx], [cellRef])
+      [] -> return ([I_I32Const 0] ++ closureIdFrag ctx ++ [I_RefNull (HT_Var (teClosureIdx te)), I_I64Const 0, I_StructNew cellIdx], [cellRef])
       _ -> refuse "intrinsic arity disagrees"
     "readMutVar#" -> case args of
       [cell] -> syncGet cell
@@ -7624,7 +7907,61 @@ cmpIntrinsic ctx env name args isTail = do
       [cell, val] -> do
         cellCode <- cmpRefArg ctx env cellRef cell
         valCode <- cmpRefArg ctx env valSort val
-        return (cellCode ++ [I_StructGet cellIdx 1] ++ cellCode ++ valCode ++ [I_StructSet cellIdx 1], [valSort])
+        return (cellCode ++ [I_StructGet cellIdx valField] ++ cellCode ++ valCode ++ [I_StructSet cellIdx valField], [valSort])
+      _ -> refuse "intrinsic arity disagrees"
+    -- See Note [Atomic MutVar compare-and-swap in WasmGC]:
+    -- identity is allocation-id equality (field 1 of @$Closure@,
+    -- read only where both operands are known non-null).
+    "casMutVar#" -> case args of
+      [cell, expected, newVal] -> do
+        cellCode <- cmpRefArg ctx env cellRef cell
+        expCode <- cmpRefArg ctx env valSort expected
+        newCode <- cmpRefArg ctx env valSort newVal
+        let closIdx = teClosureIdx te
+            curVal = cellCode ++ [I_StructGet cellIdx valField]
+            curId = curVal ++ [I_StructGet closIdx 1]
+            expId = expCode ++ [I_StructGet closIdx 1]
+            bothId = curId ++ expId ++ [I_I64Eq] ++ curId
+              ++ [I_I64Eqz, I_I32Eqz, I_I32And]
+            eqCode = curVal ++ [I_RefIsNull]
+              ++ [ I_If
+                     (BT_Val VT_I32)
+                     (expCode ++ [I_RefIsNull])
+                     ( expCode ++ [I_RefIsNull]
+                         ++ [I_If (BT_Val VT_I32) [I_I32Const 0] bothId]
+                     )
+                 ]
+        return
+          ( eqCode
+              ++ [ I_If
+                     (BT_Val valSort)
+                     (curVal ++ cellCode ++ newCode ++ [I_StructSet cellIdx valField])
+                     curVal
+                 ]
+          , [valSort]
+          )
+      _ -> refuse "intrinsic arity disagrees"
+    "sameMutVar#" -> case args of
+      [a, b] -> sameCellArm a b
+      _ -> refuse "intrinsic arity disagrees"
+    "sameMVar#" -> case args of
+      [a, b] -> sameCellArm a b
+      _ -> refuse "intrinsic arity disagrees"
+    -- See Note [Try take/put MVar in WasmGC]: store exactly when
+    -- empty, yielding the 1\/0 flag as @Int#@.
+    "tryPutMVar#" -> case args of
+      [cell, val] -> do
+        cellCode <- cmpRefArg ctx env cellRef cell
+        valCode <- cmpRefArg ctx env valSort val
+        return
+          ( cellCode ++ [I_StructGet cellIdx flagField, I_I32WrapI64]
+              ++ [ I_If
+                     (BT_Val VT_I64)
+                     [I_I64Const 0]
+                     (cellCode ++ valCode ++ [I_StructSet cellIdx valField] ++ cellCode ++ [I_I64Const 1, I_StructSet cellIdx flagField, I_I64Const 1])
+                 ]
+          , [VT_I64]
+          )
       _ -> refuse "intrinsic arity disagrees"
     "writeTVar#" -> case args of
       [cell, val] -> syncSet cell val
@@ -7636,10 +7973,10 @@ cmpIntrinsic ctx env name args isTail = do
         -- traps (would block). The flag is an @i64@ word; the @if@
         -- condition needs an @i32@.
         return
-          ( cellCode ++ [I_StructGet cellIdx 2, I_I32WrapI64]
+          ( cellCode ++ [I_StructGet cellIdx flagField, I_I32WrapI64]
               ++ [ I_If
                      (BT_Val valSort)
-                     (cellCode ++ [I_StructGet cellIdx 1] ++ cellCode ++ [I_I64Const 0, I_StructSet cellIdx 2])
+                     (cellCode ++ [I_StructGet cellIdx valField] ++ cellCode ++ [I_I64Const 0, I_StructSet cellIdx flagField])
                      [I_Unreachable]
                  ]
           , [valSort]
@@ -7653,11 +7990,11 @@ cmpIntrinsic ctx env name args isTail = do
         -- traps (would block). The flag is an @i64@ word; the @if@
         -- condition needs an @i32@.
         return
-          ( cellCode ++ [I_StructGet cellIdx 2, I_I32WrapI64]
+          ( cellCode ++ [I_StructGet cellIdx flagField, I_I32WrapI64]
               ++ [ I_If
                      (BT_Val VT_I64)
                      [I_Unreachable]
-                     (cellCode ++ valCode ++ [I_StructSet cellIdx 1] ++ cellCode ++ [I_I64Const 1, I_StructSet cellIdx 2, I_I64Const 0])
+                     (cellCode ++ valCode ++ [I_StructSet cellIdx valField] ++ cellCode ++ [I_I64Const 1, I_StructSet cellIdx flagField, I_I64Const 0])
                  ]
           , [VT_I64]
           )
@@ -7669,10 +8006,10 @@ cmpIntrinsic ctx env name args isTail = do
         -- with the flag kept set. The flag is an @i64@ word; the @if@
         -- condition needs an @i32@.
         return
-          ( cellCode ++ [I_StructGet cellIdx 2, I_I32WrapI64]
+          ( cellCode ++ [I_StructGet cellIdx flagField, I_I32WrapI64]
               ++ [ I_If
                      (BT_Val valSort)
-                     (cellCode ++ [I_StructGet cellIdx 1] ++ cellCode ++ [I_I64Const 1, I_StructSet cellIdx 2])
+                     (cellCode ++ [I_StructGet cellIdx valField] ++ cellCode ++ [I_I64Const 1, I_StructSet cellIdx flagField])
                      [I_Unreachable]
                  ]
           , [valSort]
@@ -7681,7 +8018,7 @@ cmpIntrinsic ctx env name args isTail = do
     "isEmptyMVar#" -> case args of
       [cell] -> do
         cellCode <- cmpRefArg ctx env cellRef cell
-        return (cellCode ++ [I_StructGet cellIdx 2, I_I64Eqz, I_I64ExtendI32U], [VT_I64])
+        return (cellCode ++ [I_StructGet cellIdx flagField, I_I64Eqz, I_I64ExtendI32U], [VT_I64])
       _ -> refuse "intrinsic arity disagrees"
     -- See Note [Masking state in WasmGC].
     "getMaskingState#" -> case args of
@@ -7839,6 +8176,100 @@ cmpMakeWeak ctx env key val mfin isTail = do
              ]
   _ <- checkTail te env [weakRef] isTail
   return (code, [weakRef])
+
+-- | Compile an atomic-modify primop (See Note [Atomic MutVar
+-- modify in WasmGC]): read the current value, pass it as the
+-- floated function's last parameter (captures first), spill the
+-- @(new, b)@ pair, store @new@, and yield @b@ (or the unit dummy
+-- for the @#_@ spelling). The trailing state token erases before
+-- the capture split, exactly like the action primops keep it
+-- positional.
+cmpAtomicModify :: Ctx -> Env -> String -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpAtomicModify ctx env name args isTail = do
+  let te = cxTe ctx
+      cellIdx = teSyncCellIdx te
+      cellRef = VT_Ref (RefType True (HT_Var cellIdx))
+      valSort = closureSort te
+      valField = teFieldBase te
+  (cellArg, funIdent, capArgs) <- case stripVoidStateArgs args of
+    cellA : MVarArg fun : caps -> Right (cellA, fun, caps)
+    _ -> refuse (name ++ " needs a cell, a function and a state token")
+  target <- resolveCallTarget ctx env funIdent
+  (params, results, funCode, callOp) <- case target of
+    CTGlobal key -> do
+      fparams <- orRefuse (Map.lookup key (cxFunParams ctx)) "unknown function parameters"
+      fresults <- orRefuse (Map.lookup key (cxFunResults ctx)) "unknown function results"
+      fidx <- orRefuse (Map.lookup key (cxFunIdx ctx)) "unknown function"
+      return (fparams, fresults, [], [I_Call fidx])
+    CTLocal sigIdx sig -> do
+      (fcode, _) <- cmpVar ctx env funIdent
+      return (ftParams sig, ftResults sig, fcode, [I_CallRef sigIdx])
+  (oldParam, capParams) <- case reverse params of
+    (p : prest) -> Right (p, reverse prest)
+    [] -> refuse (name ++ " function takes no value argument")
+  _ <- case length capArgs == length capParams of
+    True -> Right ()
+    False -> refuse (name ++ " capture count disagrees with function parameters")
+  _ <- case heapSubtypeOf te valSort oldParam of
+    True -> Right ()
+    False -> refuse (name ++ " function value argument disagrees")
+  cellCode <- cmpRefArg ctx env cellRef cellArg
+  (_, aSlot, bSlot, i64Slot) <- syncTmpOf ctx env
+  capCode <- concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip capParams capArgs)
+  let callCode = capCode ++ (cellCode ++ [I_StructGet cellIdx valField]) ++ funCode ++ callOp
+      storeCode = [I_LocalSet aSlot] ++ cellCode ++ [I_LocalGet aSlot, I_StructSet cellIdx valField]
+      fitsCell newSort = case heapSubtypeOf te newSort valSort of
+        True -> Right ()
+        False -> refuse (name ++ " replacement value disagrees with the cell sort")
+  case (name, results) of
+    ("atomicModifyMutVar_#", [newSort]) -> do
+      _ <- fitsCell newSort
+      _ <- checkTail te env [VT_I64] isTail
+      return (callCode ++ storeCode ++ [I_I64Const 0], [VT_I64])
+    ("atomicModifyMutVar#", [newSort, bSort]) -> do
+      _ <- fitsCell newSort
+      _ <- case bSort of
+        VT_I64 -> Right ()
+        VT_Ref _ | heapSubtypeOf te bSort valSort -> Right ()
+        _ -> refuse (name ++ " result lane unsupported")
+      _ <- checkTail te env [bSort] isTail
+      let spillB = case bSort of
+            VT_I64 -> [I_LocalSet i64Slot]
+            _ -> [I_LocalSet bSlot]
+          yieldB = case bSort of
+            VT_I64 -> [I_LocalGet i64Slot]
+            _ -> [I_LocalGet bSlot]
+      return (callCode ++ spillB ++ storeCode ++ yieldB, [bSort])
+    _ -> refuse (name ++ " function result signature disagrees")
+
+-- | Compile @tryTakeMVar#@ (See Note [Try take/put MVar in
+-- WasmGC]): spill the cell and its live flag, then yield
+-- @(flag, value-or-null)@, clearing the flag on a take.
+cmpTryTake :: Ctx -> Env -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpTryTake ctx env args isTail = do
+  let te = cxTe ctx
+      cellIdx = teSyncCellIdx te
+      cellRef = VT_Ref (RefType True (HT_Var cellIdx))
+      valSort = closureSort te
+      valField = teFieldBase te
+      flagField = valField + 1
+  cell <- case args of
+    [c] -> Right c
+    _ -> refuse "tryTakeMVar# needs a cell"
+  (cellSlot, _, _, flagSlot) <- syncTmpOf ctx env
+  cellCode <- cmpRefArg ctx env cellRef cell
+  let code = cellCode ++ [I_LocalSet cellSlot]
+        ++ [I_LocalGet cellSlot, I_StructGet cellIdx flagField, I_LocalSet flagSlot, I_LocalGet flagSlot]
+        ++ [ I_LocalGet flagSlot, I_I32WrapI64
+           , I_If
+               (BT_Val valSort)
+               [ I_LocalGet cellSlot, I_StructGet cellIdx valField
+               , I_LocalGet cellSlot, I_I64Const 0, I_StructSet cellIdx flagField
+               ]
+               [I_RefNull (HT_Var (teClosureIdx te))]
+           ]
+  _ <- checkTail te env [VT_I64, valSort] isTail
+  return (code, [VT_I64, valSort])
 
 -- | Compile an action primop (See Note [Action closures through
 -- state primops in WasmGC]): call the (floated) action with its
@@ -8084,8 +8515,8 @@ cmpItosCode ctx env numCode spineCode isTail = do
     False -> refuse "print (:) tail is not a heap spine"
   (work, acc, sign) <- itosTmpOf ctx env
   _ <- checkTail (cxTe ctx) env [closureSort te] isTail
-  let charCell payload = [I_I32Const charTag] ++ payload ++ [I_StructNew charIdx]
-      consCell hd tl = [I_I32Const consTag] ++ hd ++ tl ++ [I_StructNew consIdx]
+  let charCell payload = [I_I32Const charTag] ++ closureIdFrag ctx ++ payload ++ [I_StructNew charIdx]
+      consCell hd tl = [I_I32Const consTag] ++ closureIdFrag ctx ++ hd ++ tl ++ [I_StructNew consIdx]
   return
     ( numCode ++ [I_LocalSet work]
         ++ spineCode ++ [I_LocalSet acc]
@@ -8102,7 +8533,7 @@ cmpItosCode ctx env numCode spineCode isTail = do
         -- unconditional 'br' past the conditional exit.
         ++ [ I_Block BT_Empty
                [ I_Loop BT_Empty
-                   ( [I_I32Const consTag]
+                   ( [I_I32Const consTag] ++ closureIdFrag ctx
                        ++ charCell [I_LocalGet work, I_I64Const 10, I_I64RemU, I_I64Const 48, I_I64Add]
                        ++ [I_LocalGet acc, I_StructNew consIdx, I_LocalSet acc]
                        ++ [ I_LocalGet work, I_I64Const 10, I_I64DivU, I_LocalTee work, I_I64Eqz
@@ -8176,8 +8607,8 @@ cmpPutStrCode ctx env fdCode spineCode newline isTail = do
   _ <- checkTail (cxTe ctx) env [VT_I64] isTail
   let nonNull idx = RefType False (HT_Var idx)
       headPayload =
-        [ I_LocalGet cur, I_RefCast (nonNull consIdx), I_StructGet consIdx 1
-        , I_RefCast (nonNull charIdx), I_StructGet charIdx 1
+        [ I_LocalGet cur, I_RefCast (nonNull consIdx), I_StructGet consIdx (teFieldBase te)
+        , I_RefCast (nonNull charIdx), I_StructGet charIdx (teFieldBase te)
         ]
       addrCode = [I_LocalGet cnt, I_I64Const printStringBase, I_I64Add, I_I32WrapI64]
       -- The iovs sit at the top of page one: rendering must stop
@@ -8202,7 +8633,7 @@ cmpPutStrCode ctx env fdCode spineCode newline isTail = do
                     ++ boundGuard
                     ++ addrCode ++ headPayload ++ [I_I32WrapI64, I_I32Store8 0 0]
                     ++ [ I_LocalGet cnt, I_I64Const 1, I_I64Add, I_LocalSet cnt
-                       , I_LocalGet cur, I_RefCast (nonNull consIdx), I_StructGet consIdx 2
+                       , I_LocalGet cur, I_RefCast (nonNull consIdx), I_StructGet consIdx (teFieldBase te + 1)
                        , I_LocalSet cur, I_Br 0
                        ]
                 )
@@ -8324,8 +8755,8 @@ cmpExitWith ctx env args isTail = do
       tagCode = [I_LocalGet cur, I_RefCast (nonNull parentIdx), I_StructGet parentIdx 0]
       succBranch = [I_I32Const 0, I_Call (procExitIdx ctx), I_Unreachable]
       failBranch =
-        [ I_LocalGet cur, I_RefCast (nonNull failIdx), I_StructGet failIdx 1
-        , I_RefCast (nonNull intIdx), I_StructGet intIdx 1
+        [ I_LocalGet cur, I_RefCast (nonNull failIdx), I_StructGet failIdx (teFieldBase te)
+        , I_RefCast (nonNull intIdx), I_StructGet intIdx (teFieldBase te)
         , I_I32WrapI64, I_Call (procExitIdx ctx), I_Unreachable
         ]
       dispatch =
@@ -8368,7 +8799,7 @@ intConInfo ctx = boxedConInfo ctx printIntCon VT_I64
 unboxBoxedArg :: Ctx -> Env -> Word32 -> MstgArg -> Either String [Instr]
 unboxBoxedArg ctx env conIdx arg = do
   code <- cmpRefArg ctx env (closureSort (cxTe ctx)) arg
-  Right (code ++ [I_RefCast (RefType False (HT_Var conIdx)), I_StructGet conIdx 1])
+  Right (code ++ [I_RefCast (RefType False (HT_Var conIdx)), I_StructGet conIdx (teFieldBase (cxTe ctx))])
 
 -- Note [Boxed Int Num operators in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -8422,7 +8853,7 @@ cmpNumIntOp ctx env fun args isTail = do
         (_, "*") -> [I_I64Mul]
         _ -> [intOp]
       resultRef = VT_Ref (RefType True (HT_Var conIdx))
-  Right ([I_I32Const conTag] ++ aCode ++ bCode ++ opInstr ++ [I_StructNew conIdx], [resultRef])
+  Right ([I_I32Const conTag] ++ closureIdFrag ctx ++ aCode ++ bCode ++ opInstr ++ [I_StructNew conIdx], [resultRef])
 
 -- Note [Boxed Eq/Ord and negate in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -8528,7 +8959,7 @@ cmpBoxedCmpOp ctx env fun args isTail = do
   _ <- checkTail te env [boolSort] isTail
   aCode <- unboxBoxedArg ctx env conIdx aArg
   bCode <- unboxBoxedArg ctx env conIdx bArg
-  let boxAt idx tag = [I_I32Const tag, I_StructNew idx]
+  let boxAt idx tag = [I_I32Const tag] ++ closureIdFrag ctx ++ [I_StructNew idx]
   Right (aCode ++ bCode ++ [cmpInstr, I_If (BT_Val boolSort) (boxAt trueIdx trueTag) (boxAt falseIdx falseTag)], [boolSort])
 
 -- | Compile a boxed @negate@ application (See Note [Boxed Eq/Ord
@@ -8551,7 +8982,7 @@ cmpNumNegateOp ctx env _fun args isTail = do
   let negCode = case payloadSort of
         VT_F64 -> aCode ++ [I_F64Neg]
         _ -> [I_I64Const 0] ++ aCode ++ [I_I64Sub]
-  Right ([I_I32Const conTag] ++ negCode ++ [I_StructNew conIdx], [VT_Ref (RefType True (HT_Var conIdx))])
+  Right ([I_I32Const conTag] ++ closureIdFrag ctx ++ negCode ++ [I_StructNew conIdx], [VT_Ref (RefType True (HT_Var conIdx))])
 
 -- Note [Decimal rendering in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -8618,11 +9049,11 @@ cmpPrintCode ctx env kind valueCode isTail = do
   let te = cxTe ctx
   nilIdx <- orRefuse (Map.lookup printNilCon (teConIdx te)) ("unknown constructor: " ++ show printNilCon)
   nilTag <- orRefuse (Map.lookup printNilCon (teConTag te)) ("unknown constructor: " ++ show printNilCon)
-  let spineCode = [I_I32Const nilTag, I_StructNew nilIdx]
+  let spineCode = [I_I32Const nilTag] ++ closureIdFrag ctx ++ [I_StructNew nilIdx]
   renderCode <- case kind of
     PrintInt -> do
       (intIdx, _) <- intConInfo ctx
-      let numCode = valueCode ++ [I_RefCast (RefType False (HT_Var intIdx)), I_StructGet intIdx 1]
+      let numCode = valueCode ++ [I_RefCast (RefType False (HT_Var intIdx)), I_StructGet intIdx (teFieldBase te)]
       (code, _) <- cmpItosCode ctx env numCode spineCode False
       Right code
     PrintDouble -> renderDouble printDoubleCon spineCode
@@ -8631,7 +9062,7 @@ cmpPrintCode ctx env kind valueCode isTail = do
   where
     renderDouble con spineCode = do
       (conIdx, _) <- boxedConInfo ctx con VT_F64
-      let numCode = valueCode ++ [I_RefCast (RefType False (HT_Var conIdx)), I_StructGet conIdx 1]
+      let numCode = valueCode ++ [I_RefCast (RefType False (HT_Var conIdx)), I_StructGet conIdx (teFieldBase (cxTe ctx))]
       (code, _) <- cmpDtosCode ctx env numCode spineCode False
       Right code
 
@@ -8655,18 +9086,18 @@ cmpShow ctx env args isTail = do
   nilTag <- orRefuse (Map.lookup printNilCon (teConTag te)) ("unknown constructor: " ++ show printNilCon)
   valueCode <- cmpRefArg ctx env (closureSort te) valueArg
   _ <- checkTail te env [closureSort te] isTail
-  let spineCode = [I_I32Const nilTag, I_StructNew nilIdx]
+  let spineCode = [I_I32Const nilTag] ++ closureIdFrag ctx ++ [I_StructNew nilIdx]
   case kind of
     PrintInt -> do
       (intIdx, _) <- intConInfo ctx
-      let numCode = valueCode ++ [I_RefCast (RefType False (HT_Var intIdx)), I_StructGet intIdx 1]
+      let numCode = valueCode ++ [I_RefCast (RefType False (HT_Var intIdx)), I_StructGet intIdx (teFieldBase te)]
       cmpItosCode ctx env numCode spineCode isTail
     PrintDouble -> renderShow printDoubleCon valueCode spineCode
     PrintFloat -> renderShow printFloatCon valueCode spineCode
   where
     renderShow con valueCode spineCode = do
       (conIdx, _) <- boxedConInfo ctx con VT_F64
-      let numCode = valueCode ++ [I_RefCast (RefType False (HT_Var conIdx)), I_StructGet conIdx 1]
+      let numCode = valueCode ++ [I_RefCast (RefType False (HT_Var conIdx)), I_StructGet conIdx (teFieldBase (cxTe ctx))]
       cmpDtosCode ctx env numCode spineCode isTail
 
 -- | The @[]@\\/@:\\/@\\/@C#@ spine shape shared by the heap-string
@@ -8694,8 +9125,8 @@ cmpDtosCode ctx env numCode spineCode isTail = do
   (consIdx, consTag, _nilIdx, _nilTag, charIdx, charTag, _listIdx) <- spineShape ctx
   (valL, remL, intL, packL, lenL, signL, accL) <- dtosTmpOf ctx env
   _ <- checkTail te env [closureSort te] isTail
-  let charCell payload = [I_I32Const charTag] ++ payload ++ [I_StructNew charIdx]
-      consCell hd tl = [I_I32Const consTag] ++ hd ++ tl ++ [I_StructNew consIdx]
+  let charCell payload = [I_I32Const charTag] ++ closureIdFrag ctx ++ payload ++ [I_StructNew charIdx]
+      consCell hd tl = [I_I32Const consTag] ++ closureIdFrag ctx ++ hd ++ tl ++ [I_StructNew consIdx]
       digitC d = charCell [I_I64Const d]
       -- First exit guard of a @block { loop { ... } }@ (the
       -- 'cmpPutStrCode' walk precedent): from inside the @if@ the
@@ -8868,7 +9299,7 @@ cmpMap ctx env args isTail = do
     -- both branches).
     toUpperHead tmp hd = do
       (_consIdx, _consTag, _nilIdx, _nilTag, charIdx, charTag, _listIdx) <- spineShape ctx
-      let payload = hd ++ [I_RefCast (RefType False (HT_Var charIdx)), I_StructGet charIdx 1]
+      let payload = hd ++ [I_RefCast (RefType False (HT_Var charIdx)), I_StructGet charIdx (teFieldBase (cxTe ctx))]
           inRange =
             [ I_LocalTee tmp, I_I64Const 97, I_I64GeS
             , I_LocalGet tmp, I_I64Const 122, I_I64LeS, I_I32And
@@ -8879,13 +9310,13 @@ cmpMap ctx env args isTail = do
                      [I_LocalGet tmp, I_I64Const 32, I_I64Sub]
                      [I_LocalGet tmp]
                  ]
-      Right ([I_I32Const charTag] ++ payload ++ shifted ++ [I_StructNew charIdx])
+      Right ([I_I32Const charTag] ++ closureIdFrag ctx ++ payload ++ shifted ++ [I_StructNew charIdx])
 
 -- | The empty-spine cell fragment shared by the heap-string loops.
 nilSpineCode :: Ctx -> Either String [Instr]
 nilSpineCode ctx = do
   (_consIdx, _consTag, nilIdx, nilTag, _charIdx, _charTag, _listIdx) <- spineShape ctx
-  Right [I_I32Const nilTag, I_StructNew nilIdx]
+  Right ([I_I32Const nilTag] ++ closureIdFrag ctx ++ [I_StructNew nilIdx])
 
 -- | Resolve a function-valued argument to its signature index,
 -- signature and effect-free funcref fragment (the 'cmpCallArg'
@@ -8918,8 +9349,8 @@ spineLoopCode ctx _env curL accL resL firstCode tailCode transform = do
   nilCode <- nilSpineCode ctx
   let nonNull idx = RefType False (HT_Var idx)
       tagCode = [I_LocalGet curL, I_RefCast (nonNull listIdx), I_StructGet listIdx 0]
-      headCode = [I_LocalGet curL, I_RefCast (nonNull consIdx), I_StructGet consIdx 1]
-      tailCode' = [I_LocalGet curL, I_RefCast (nonNull consIdx), I_StructGet consIdx 2]
+      headCode = [I_LocalGet curL, I_RefCast (nonNull consIdx), I_StructGet consIdx (teFieldBase te)]
+      tailCode' = [I_LocalGet curL, I_RefCast (nonNull consIdx), I_StructGet consIdx (teFieldBase te + 1)]
       guardExit =
         tagCode ++ [I_I32Const nilTag, I_I32Eq, I_If BT_Empty [I_Br 2] []]
           ++ tagCode ++ [I_I32Const consTag, I_I32Ne, I_If BT_Empty [I_Unreachable] []]
@@ -8952,7 +9383,7 @@ spineLoopCode ctx _env curL accL resL firstCode tailCode transform = do
     , [closureSort te]
     )
   where
-    consCellInstr cTag cIdx hd tl = [I_I32Const cTag] ++ hd ++ tl ++ [I_StructNew cIdx]
+    consCellInstr cTag cIdx hd tl = [I_I32Const cTag] ++ closureIdFrag ctx ++ hd ++ tl ++ [I_StructNew cIdx]
 
 -- Note [Deferred effect thunks in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -9006,7 +9437,7 @@ cmpNewIORef ctx env args isTail = do
   let cellIdx = teSyncCellIdx te
       cellRef = VT_Ref (RefType True (HT_Var cellIdx))
   _ <- checkTail te env [cellRef] isTail
-  Right ([I_I32Const 0] ++ valCode ++ [I_I64Const 1, I_StructNew cellIdx], [cellRef])
+  Right ([I_I32Const 0] ++ closureIdFrag ctx ++ valCode ++ [I_I64Const 1, I_StructNew cellIdx], [cellRef])
 
 -- | Compile a 'readIORef' application (See Note [IORef in
 -- WasmGC]): @[cell]@ (state erased) projects the stored value.
@@ -9021,7 +9452,7 @@ cmpReadIORef ctx env args isTail = do
   (rawCellCode, _cellSort) <- cmpForceArg ctx env cellArg
   let cellCode = rawCellCode ++ [I_RefCast (RefType False (HT_Var cellIdx))]
   _ <- checkTail te env [closureSort te] isTail
-  Right (cellCode ++ [I_StructGet cellIdx 1], [closureSort te])
+  Right (cellCode ++ [I_StructGet cellIdx (teFieldBase te)], [closureSort te])
 
 -- | Compile a 'writeIORef' application (See Note [IORef in
 -- WasmGC]): @[cell, value]@ (state erased) stores and yields the
@@ -9038,7 +9469,7 @@ cmpWriteIORef ctx env args isTail = do
   let cellCode = rawCellCode ++ [I_RefCast (RefType False (HT_Var cellIdx))]
   valCode <- cmpRefArg ctx env (closureSort te) valArg
   _ <- checkTail te env [VT_I64] isTail
-  Right (cellCode ++ valCode ++ [I_StructSet cellIdx 1, I_I64Const 0], [VT_I64])
+  Right (cellCode ++ valCode ++ [I_StructSet cellIdx (teFieldBase te), I_I64Const 0], [VT_I64])
 
 -- | Force one action operand to its single result value (See
 -- Note [IORef in WasmGC]): variables force through 'cmpVar' at
@@ -9177,7 +9608,7 @@ cmpCon ctx env con args isTail = do
   let parentSort = VT_Ref (RefType True (HT_Var parentIdx))
   argCode <- concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip fieldSorts args)
   _ <- checkTail (cxTe ctx) env [parentSort] isTail
-  return ([I_I32Const tag] ++ argCode ++ [I_StructNew cidx], [parentSort])
+  return ([I_I32Const tag] ++ closureIdFrag ctx ++ argCode ++ [I_StructNew cidx], [parentSort])
 
 -- | Compile field projection through a checked downcast.
 cmpSel :: Ctx -> Env -> Int -> MstgIdent -> MstgArg -> Bool -> Either String ([Instr], [ValType])
@@ -9202,7 +9633,7 @@ cmpSel ctx env field con scrut isTail = do
     MLitArg _ -> refuse "selector scrutinee must be a reference"
   _ <- checkTail (cxTe ctx) env [fieldSort] isTail
   let cast = I_RefCast (RefType False (HT_Var cidx))
-  return (scrutCode ++ [cast, I_StructGet cidx (fromIntegral field + 1)], [fieldSort])
+  return (scrutCode ++ [cast, I_StructGet cidx (fromIntegral field + teFieldBase te)], [fieldSort])
 
 -- | Compile a primitive case: the scrutinee is bound, then literal
 -- tests plus the trailing default (or an 'unreachable' trap when the
@@ -9515,7 +9946,7 @@ cmpAlgCase ctx env scrut tycon binder alts isTail = do
       _ <- case length binders == length fields of
         True -> Right ()
         False -> refuse "alt binder count disagrees with constructor field count"
-      fieldSets <- concat <$> mapM (fieldSet cidx binderIdx) (zip3 [1 ..] binders fields)
+      fieldSets <- concat <$> mapM (fieldSet cidx binderIdx) (zip3 [teFieldBase (cxTe ctx) ..] binders fields)
       (rhsCode, rhsSorts) <- cmpExpr ctx env rhs isTail
       _ <- checkArmSorts ctx env results (rhsCode, rhsSorts)
       return (tag, cidx, fieldSets ++ rhsCode)
@@ -10025,6 +10456,20 @@ collectRefFuncs ctx order = dedup <$> concat <$> mapM (walkDef ctx) order
                 -- argument does (See Note [Action closures through
                 -- state primops in WasmGC]).
                 MVarArg fun : _
+                  | isLocalIdent fun -> case Map.lookup (key, fun) (cxLiftBind ctx_) of
+                      Just name -> do
+                        lkey <- orRefuse (Map.lookup name (cxLiftKey ctx_)) "unknown lifted function"
+                        return [lkey]
+                      Nothing -> Right []
+                  | otherwise -> case Map.lookup fun (cxGlobOf ctx_) of
+                      Just gkey -> Right [gkey]
+                      Nothing -> refuse ("unknown function: " ++ show fun)
+                _ -> Right []
+            -- Atomic-modify targets materialise exactly like
+            -- action targets (See Note [Atomic MutVar modify in
+            -- WasmGC]), at argument position 2.
+            | p `elem` atomicModifyPrimops -> case args of
+                _ : MVarArg fun : _
                   | isLocalIdent fun -> case Map.lookup (key, fun) (cxLiftBind ctx_) of
                       Just name -> do
                         lkey <- orRefuse (Map.lookup name (cxLiftKey ctx_)) "unknown lifted function"
@@ -12343,6 +12788,25 @@ rwActionArgs env shadow args = case args of
     _ -> args
   _ -> args
 
+-- | Rewrite an atomic-modify application through the float
+-- environment (See Note [Atomic MutVar modify in WasmGC]): the
+-- cell argument stays first, the floated function becomes the
+-- second argument with its captures inserted after it (the
+-- trailing state token stays last for 'stripVoidStateArgs').
+rwAtomicArgs
+  :: Map.Map MstgIdent (MstgIdent, [MstgBinder])
+  -> Set.Set MstgIdent
+  -> [MstgArg]
+  -> [MstgArg]
+rwAtomicArgs env shadow args = case args of
+  cellArg : MVarArg fun : rest -> case Map.lookup fun env of
+    Just (newFun, caps)
+      | Set.notMember fun shadow
+      , Set.null (Set.intersection (Set.fromList (map binderIdent caps)) shadow) ->
+          cellArg : MVarArg newFun : map (MVarArg . binderIdent) caps ++ rest
+    _ -> args
+  _ -> args
+
 -- | Rewrite direct calls through the float environment (See Note
 -- [Floated capturing closures in WasmGC]).
 rwExpr
@@ -12360,6 +12824,8 @@ rwExpr env shadow expr = case expr of
   MOp (MPrimOp p) args repsCall ty
     | p `elem` actionPrimops ->
         MOp (MPrimOp p) (rwActionArgs env shadow args) repsCall ty
+    | p `elem` atomicModifyPrimops ->
+        MOp (MPrimOp p) (rwAtomicArgs env shadow args) repsCall ty
   MOp _ _ _ _ -> expr
   MDirectCall fun args repsCall ->
     let (fun1, args1) = rwTarget env shadow fun args
@@ -12482,6 +12948,17 @@ scanUses b arity caps shadow expr = go shadow expr
         , length rest == arity
         , Set.null (Set.intersection caps sh) -> (True, 1, 1)
       _ -> scanArgs sh args
+    -- See Note [Atomic MutVar modify in WasmGC]: an atomic-modify
+    -- function argument (second position, after the cell) counts
+    -- like a saturated direct call; the cell argument is scanned
+    -- as an ordinary value use.
+    scanAtomicArgs sh args = case args of
+      cellArg : MVarArg fun : rest
+        | fun == b && Set.notMember fun sh
+        , length rest == arity
+        , Set.null (Set.intersection caps sh) ->
+            combine (scanArg sh cellArg) (True, 1, 1)
+      _ -> scanArgs sh args
     scanAlt sh (MstgAlt con binders body) =
       let badHead = case con of
             MDataAlt ident -> ident == b && Set.notMember ident sh
@@ -12512,6 +12989,7 @@ scanUses b arity caps shadow expr = go shadow expr
       MCon con args -> combine (conOk sh con) (scanArgs sh args)
       MOp (MPrimOp p) args _ ty
         | p `elem` actionPrimops -> combine (scanActionArgs sh args) (tyOk sh ty)
+        | p `elem` atomicModifyPrimops -> combine (scanAtomicArgs sh args) (tyOk sh ty)
       MOp _ args _ ty -> combine (scanArgs sh args) (tyOk sh ty)
       MDirectCall fun args _ -> combine (callOk sh fun args) (scanArgs sh args)
       MPureRecCall fun args _ _ -> combine (callOk sh fun args) (scanArgs sh args)
@@ -14877,7 +15355,14 @@ compileWith profile mod_ entry exportSpecs = do
           weakGlobals = case usesWeaksDefs defs of
             True -> [WasmGlobal True (VT_Ref (RefType True (HT_Var weakIdx))) [I_RefNull (HT_Var weakIdx)]]
             False -> []
-      return (memoGlobals ++ maskGlobals ++ cafGlobals ++ hsXGlobals ++ stableGlobals ++ weakGlobals)
+          -- See Note [Atomic MutVar compare-and-swap in WasmGC]:
+          -- the allocation-id counter trails every other global
+          -- exactly when the identity lane is present
+          -- ('closureIdGlobalIdx' computes the same index).
+          idGlobals = case teHasClosureId (cxTe ctx) of
+            True -> [WasmGlobal True VT_I64 [I_I64Const 1]]
+            False -> []
+      return (memoGlobals ++ maskGlobals ++ cafGlobals ++ hsXGlobals ++ stableGlobals ++ weakGlobals ++ idGlobals)
     cafGlob ctx key = do
       _cells <- orRefuse (Map.lookup key (cxCafs ctx)) "unknown CAF cells"
       sort <- case Map.lookup key (cxFunResults ctx) of
@@ -14990,7 +15475,7 @@ valSortsResolved te idxToRaw callee env expr = case expr of
         | name == "sizeofMutableByteArray#" -> Right [VT_I64]
         | name == "getSizeofMutableByteArray#" -> Right [VT_I64]
         -- See Note [Sequential integer-array atomics in WasmGC].
-        | name `elem` ["readIntArray#", "writeIntArray#", "casIntArray#", "fetchAddIntArray#", "atomicReadIntArray#"] ->
+        | name `elem` ["readIntArray#", "writeIntArray#", "casIntArray#", "fetchAddIntArray#", "atomicReadIntArray#", "atomicWriteIntArray#"] ->
             Right [VT_I64]
         -- See Note [Tier-3 primop families]: the dual-lane
         -- quotient\/remainder primops.
@@ -15003,11 +15488,13 @@ valSortsResolved te idxToRaw callee env expr = case expr of
         -- See Note [Sequential synchronisation cells in WasmGC].
         | name `elem` ["newMutVar#", "newMVar#", "newEmptyMVar#", "newTVar#"] ->
             Right [syncCellSort]
-        | name `elem` ["readMutVar#", "readTVar#", "readTVarIO#", "readMVar#", "takeMVar#", "atomically#", "retry#", "atomicSwapMutVar#"] ->
+        | name `elem` ["readMutVar#", "readTVar#", "readTVarIO#", "readMVar#", "takeMVar#", "atomically#", "retry#", "atomicSwapMutVar#", "casMutVar#"] ->
             cellValueSortResolved te resReps
+        -- See Note [Atomic MutVar modify in WasmGC].
+        | name == "atomicModifyMutVar#" -> repLaneValSorts te resReps
         | name `elem` ["maskAsyncExceptions#", "unmaskAsyncExceptions#", "maskUninterruptible#"] ->
             repLaneValSorts te resReps
-        | name `elem` ["writeMutVar#", "writeTVar#", "putMVar#", "isEmptyMVar#", "getMaskingState#"] ->
+        | name `elem` ["writeMutVar#", "writeTVar#", "putMVar#", "isEmptyMVar#", "getMaskingState#", "sameMutVar#", "sameMVar#", "tryPutMVar#", "atomicModifyMutVar_#"] ->
             Right [VT_I64]
         -- See Note [Explicit Haskell stack exceptions in WasmGC]:
         -- the catch result is its action's result; raise# takes
@@ -15020,7 +15507,7 @@ valSortsResolved te idxToRaw callee env expr = case expr of
         | name == "makeStablePtr#" -> Right [stablePtrSort]
         | name == "deRefStablePtr#" -> cellValueSortResolved te resReps
         | name `elem` ["eqStablePtr#", "freeStablePtr#", "touch#"] -> Right [VT_I64]
-        | name `elem` ["deRefWeak#", "finalizeWeak#"] -> Right [VT_I64, closureSort te]
+        | name `elem` ["deRefWeak#", "finalizeWeak#", "tryTakeMVar#"] -> Right [VT_I64, closureSort te]
         | otherwise -> refusePrimop name
     MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
     MForeignDynamic _ _
