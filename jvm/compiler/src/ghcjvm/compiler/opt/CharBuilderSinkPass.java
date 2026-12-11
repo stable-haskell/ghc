@@ -245,7 +245,7 @@ public final class CharBuilderSinkPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
   public static final String NAME = "char-builder-sink";
 
-  /**
+  /*
    * Note [Static unroll widening]
    * ------------------------------
    * The static-unroll cap rises {@code 8 -> 16} bytes. Every consumer of
