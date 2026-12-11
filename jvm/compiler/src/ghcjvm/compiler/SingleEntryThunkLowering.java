@@ -19,6 +19,7 @@ import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Iso-03 sub-toggle 1: non-updating {@code "single-entry"} thunk lowering.
@@ -120,6 +121,76 @@ final class SingleEntryThunkLowering {
       return false;
     }
     return estimateForceBytes(cl.body()) <= MAX_FORCE_INLINE_BYTES;
+  }
+
+  /**
+   * Note [W287 inline-force skip plan]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * When {@link #planInlineForce} admits a bind,
+   * the sole forcing use inlines the thunk body at the use site: there
+   * is no {@code SingleEntry} allocation to claim, so the BLACKHOLE
+   * compare-and-set on the thunk header never runs, no
+   * {@code ThunkUpdate} frame is pushed for the completion indirection,
+   * and no enter/indirection dispatch is paid on the forced path. The
+   * plan is present only under the full {@link #isEligible} proof (local
+   * non-recursive, at most one forcing use per path, no heap escape, no
+   * multi-shot continuation capture) plus the
+   * {@link #MAX_FORCE_INLINE_BYTES} budget, so skipping is unobservable:
+   * the body runs exactly once, in place, exactly as the single force
+   * would have driven it. Every accessor below is true by construction
+   * for a present plan; the compact constructor refuses an
+   * out-of-budget estimate so a plan can never name skipped work it did
+   * not prove affordable.
+   */
+  record InlineForcePlan(long estimatedBytes) {
+    InlineForcePlan {
+      if (estimatedBytes < 0 || estimatedBytes > MAX_FORCE_INLINE_BYTES) {
+        throw new IllegalArgumentException(
+            "inline-force plan bytes out of budget: " + estimatedBytes);
+      }
+    }
+
+    /** No thunk header exists at the use site, so no BLACKHOLE CAS runs. */
+    boolean skipsBlackholeCas() {
+      return true;
+    }
+
+    /** The body is evaluated in place once; no completion update frame. */
+    boolean skipsUpdateFrame() {
+      return true;
+    }
+
+    /** No enter/indirection dispatch on the forced path. */
+    boolean skipsEnterIndirection() {
+      return true;
+    }
+
+    /** Headroom left under the force-inline budget, in estimated bytes. */
+    long budgetHeadroom() {
+      return MAX_FORCE_INLINE_BYTES - estimatedBytes;
+    }
+  }
+
+  /**
+   * Plan an inline force for {@code bind} inside {@code let} (see Note
+   * [W287 inline-force skip plan]): present exactly when
+   * {@link #canInlineForce} holds, carrying the estimated inline size.
+   * Fail closed: a null or malformed input, an ineligible bind, or an
+   * over-budget body yields {@link Optional#empty()} (the caller keeps
+   * the allocating single-entry or legacy updatable path).
+   */
+  static Optional<InlineForcePlan> planInlineForce(LetE let, Bind bind) {
+    if (!isEligible(let, bind)) {
+      return Optional.empty();
+    }
+    if (!(bind.rhs() instanceof Closure cl) || cl.body() == null) {
+      return Optional.empty();
+    }
+    long est = estimateForceBytes(cl.body());
+    if (est > MAX_FORCE_INLINE_BYTES) {
+      return Optional.empty();
+    }
+    return Optional.of(new InlineForcePlan(est));
   }
 
   /**

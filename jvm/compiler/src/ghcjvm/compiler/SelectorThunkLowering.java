@@ -19,6 +19,9 @@ import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
+import java.lang.classfile.CodeBuilder;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -767,6 +770,82 @@ final class SelectorThunkLowering {
             "direct WHNF field needs a constructor, a binder position, and one lane");
       }
     }
+
+    /**
+     * Note [W287 direct field emission]: a matched spec is proven WHNF
+     * (see the admission note above), so the projection needs no
+     * updatable selector thunk at all — no BLACKHOLE claim on a fresh
+     * thunk header, no {@code SelectorFrame}/{@code ThunkUpdate} frame,
+     * and no enter/indirection dispatch. The field lane is read
+     * directly off the already-WHNF constructor by
+     * {@link SelectorThunkLowering#emitDirectField}.
+     */
+    boolean skipsBlackholeUpdate() {
+      return true;
+    }
+
+    /** See {@link #skipsBlackholeUpdate}: no update frame is ever pushed. */
+    boolean skipsUpdateFrame() {
+      return true;
+    }
+  }
+
+  /**
+   * Emit a direct field projection for {@code spec} (see Note [W287
+   * direct field emission] on {@link DirectWhnfSpec}). The
+   * operand stack must hold the already-WHNF constructor reference (a
+   * {@code ConE} value or a caller-proven WHNF variable — see
+   * {@link #matchDirectWhnf}); on return the stack holds the projected
+   * field: a plain {@code checkcast} plus {@code getfield r<k>} for a
+   * reference lane, {@code getfield w<k>} (long) for a word lane. No
+   * allocation, no {@code Thunk.selector}, no enter, no blackhole CAS,
+   * no update frame. {@code conClass} is the shape class for the
+   * constructor's lane counts (the caller's
+   * {@code Con.shape(words, refs)} class); a {@code ConE} scrutinee
+   * additionally guarantees the constructor identity at match time, so
+   * the cast cannot fail on the matched shape. Fail closed: a null
+   * builder or spec raises {@link NullPointerException}, a null shape
+   * class raises {@link IllegalArgumentException}, before any emission.
+   */
+  static void emitDirectField(CodeBuilder cb, DirectWhnfSpec spec, ClassDesc conClass) {
+    if (cb == null) {
+      throw new NullPointerException("builder");
+    }
+    if (spec == null) {
+      throw new NullPointerException("spec");
+    }
+    if (conClass == null) {
+      throw new IllegalArgumentException("conClass (direct field shape) required");
+    }
+    cb.checkcast(conClass);
+    if (spec.wordProjection()) {
+      cb.getfield(conClass, "w" + spec.fieldWordIndex(), ConstantDescs.CD_long);
+    } else {
+      cb.getfield(conClass, "r" + spec.fieldRefIndex(), ConstantDescs.CD_Object);
+    }
+  }
+
+  /**
+   * Match {@code caseE} over {@code scrutinee} (see
+   * {@link #matchDirectWhnf}) and, on a match, emit the direct field
+   * projection (see {@link #emitDirectField}); returns whether the
+   * projection was emitted. Fail closed: any non-match, malformed, or
+   * profiling-ticked shape emits nothing and returns false (the caller
+   * keeps the legacy thunk/case path, with its blackhole and update
+   * overhead intact but sound). A null builder raises
+   * {@link NullPointerException} before matching.
+   */
+  static boolean tryEmitDirectField(CodeBuilder cb, Expr scrutinee, CaseE caseE,
+      Set<String> whnfVars, Map<String, Constructor> ctors, ClassDesc conClass) {
+    if (cb == null) {
+      throw new NullPointerException("builder");
+    }
+    Optional<DirectWhnfSpec> spec = matchDirectWhnf(scrutinee, caseE, whnfVars, ctors);
+    if (spec.isEmpty()) {
+      return false;
+    }
+    emitDirectField(cb, spec.get(), conClass);
+    return true;
   }
 
   /** Match an already-WHNF single-constructor field selection; see the note above. */
