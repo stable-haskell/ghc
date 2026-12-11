@@ -125,8 +125,36 @@ public final class PosixPidOps {
     return signo | (coreDump ? 0x80 : 0);
   }
 
-  /** Wait options bits both pinned profiles share: WNOHANG|WUNTRACED|WCONTINUED. */
-  private static final int WAIT_OPTION_BITS = 1 | 2 | 8;
+  /** {@code WNOHANG} wait option (1 on Darwin and Linux). */
+  public static final int WNOHANG = 1;
+  /** {@code WUNTRACED} wait option (2 on Darwin and Linux). */
+  public static final int WUNTRACED = 2;
+  /**
+   * {@code WCONTINUED} wait option: 16 on Darwin ({@code <sys/wait.h>},
+   * host-verified) but 8 on Linux (asm-generic {@code <sys/wait.h>}).
+   * The two profiles disagree here, so the bits are resolved per
+   * platform instead of sharing one constant.
+   */
+  public static final int WCONTINUED = waitOptionBitsFor(
+      System.getProperty("os.name", "")) & ~1 & ~2;
+
+  /** Wait option bits accepted by {@link #waitpidStatus} on this host. */
+  private static final int WAIT_OPTION_BITS = waitOptionBitsFor(
+      System.getProperty("os.name", ""));
+
+  /**
+   * The {@code WNOHANG|WUNTRACED|WCONTINUED} mask for an {@code os.name}
+   * probe string: Darwin selects {@code 1|2|16}, everything else the
+   * Linux {@code 1|2|8}. Package seam for hermetic unit assertion.
+   */
+  static int waitOptionBitsFor(String osName) {
+    if (osName == null) {
+      throw new IllegalArgumentException("osName must be non-null");
+    }
+    String lower = osName.toLowerCase(java.util.Locale.ROOT);
+    boolean darwin = lower.contains("mac") || lower.contains("darwin");
+    return WNOHANG | WUNTRACED | (darwin ? 16 : 8);
+  }
 
   /** Captured-state layout ({@code struct{int errno}}); the state segment leads each call. */
   @SuppressWarnings("restricted")

@@ -75,7 +75,7 @@ import java.util.Map;
  * explicit {@link SymbolLookup#libraryLookup(String, Arena)} against
  * frozen absolute paths only (Darwin {@code
  * /usr/lib/libSystem.B.dylib}; Linux an ordered frozen multiarch
- * {@code libc.so.6} candidate list, first load resolving all five
+ * {@code libc.so.6} candidate list, first load resolving all six
  * symbols wins and is recorded), all-or-nothing bind, no
  * {@code defaultLookup}, no bare-name search, no JNI, no {@code Unsafe}.
  * Every downcall captures {@code errno} ({@link
@@ -189,9 +189,20 @@ public final class PosixTermOps {
    * public facade.
    */
   static Layout layout() {
-    String os = System.getProperty("os.name", "");
-    String arch = System.getProperty("os.arch", "");
-    if (os.startsWith("Mac")) {
+    return layoutFor(
+        System.getProperty("os.name", ""), System.getProperty("os.arch", ""));
+  }
+
+  /**
+   * The pinned layout for an explicit {@code os.name}/{@code os.arch}
+   * probe (hermetic seam for unit checks). OS detection mirrors {@link
+   * PosixOpenFlags#isDarwin}/{@link PosixOpenFlags#isLinux} (case-insensitive
+   * contains, covering {@code Darwin}/{@code macOS} spellings), and Linux
+   * accepts both {@code aarch64} and {@code arm64} arch spellings.
+   */
+  static Layout layoutFor(String os, String arch) {
+    String lower = os.toLowerCase(java.util.Locale.ROOT);
+    if (lower.contains("mac") || lower.contains("darwin")) {
       if (arch.equals("aarch64")
           || arch.equals("arm64")
           || arch.equals("x86_64")
@@ -203,10 +214,10 @@ public final class PosixTermOps {
               + arch
               + " (supported LP64: aarch64/arm64, x86_64/amd64)");
     }
-    if (os.startsWith("Linux") && (arch.equals("amd64") || arch.equals("x86_64"))) {
+    if (lower.contains("linux") && (arch.equals("amd64") || arch.equals("x86_64"))) {
       return LINUX_X86_64;
     }
-    if (os.startsWith("Linux") && arch.equals("aarch64")) {
+    if (lower.contains("linux") && (arch.equals("aarch64") || arch.equals("arm64"))) {
       return LINUX_AARCH64;
     }
     throw new IllegalStateException(
@@ -216,8 +227,24 @@ public final class PosixTermOps {
             + arch);
   }
 
+  /** Case-insensitive Darwin probe shared by layout/binding selection. */
+  static boolean isDarwinOs(String os) {
+    String lower = os.toLowerCase(java.util.Locale.ROOT);
+    return lower.contains("mac") || lower.contains("darwin");
+  }
+
+  /** Case-insensitive Linux probe shared by layout/binding selection. */
+  static boolean isLinuxOs(String os) {
+    return os.toLowerCase(java.util.Locale.ROOT).contains("linux");
+  }
+
   static String layoutName() {
     return layout().name;
+  }
+
+  /** Hermetic layout-name seam for {@link #layoutFor} probes. */
+  static String layoutNameFor(String os, String arch) {
+    return layoutFor(os, arch).name;
   }
 
   static int termiosSize() {
@@ -698,7 +725,7 @@ public final class PosixTermOps {
   static boolean isDarwinX86_64() {
     String os = System.getProperty("os.name", "");
     String arch = System.getProperty("os.arch", "");
-    return os.startsWith("Mac") && (arch.equals("x86_64") || arch.equals("amd64"));
+    return isDarwinOs(os) && (arch.equals("x86_64") || arch.equals("amd64"));
   }
 
   /**
@@ -739,7 +766,7 @@ public final class PosixTermOps {
 
   /**
    * One-way, idempotent native-profile selection: gate, then resolve all
-   * five symbols from the frozen provider with errno capture, or throw
+   * all six symbols from the frozen provider with errno capture, or throw
    * leaving the pure profile in force. Package-private: trusted
    * in-package callers only (startup selection and the same-package
    * check).
@@ -785,7 +812,7 @@ public final class PosixTermOps {
     Integer index = INDEX.get(symbol);
     if (index == null) {
       throw new IllegalArgumentException(
-          "PosixTermOps unknown symbol '" + symbol + "'; not one of the frozen 5");
+          "PosixTermOps unknown symbol '" + symbol + "'; not one of the frozen " + TABLE.size());
     }
     return binding.addresses[index].address();
   }
@@ -802,9 +829,9 @@ public final class PosixTermOps {
   private static Binding bind() {
     String os = System.getProperty("os.name", "");
     String[] candidates;
-    if (os.startsWith("Mac")) {
+    if (isDarwinOs(os)) {
       candidates = DARWIN_LIBS.clone();
-    } else if (os.startsWith("Linux")) {
+    } else if (isLinuxOs(os)) {
       candidates = PosixLibcLookup.extended(LINUX_LIBS).toArray(new String[0]);
     } else {
       throw new IllegalStateException(
@@ -851,7 +878,7 @@ public final class PosixTermOps {
     }
     throw new IllegalStateException(
         "PosixTermOps native-profile selection failed: no frozen provider"
-            + " resolved all 5 symbols:"
+            + " resolved all " + TABLE.size() + " symbols:"
             + failure);
   }
 

@@ -91,9 +91,21 @@ public final class PosixStatFieldsOps {
    * public facade.
    */
   static Layout layout() {
-    String os = System.getProperty("os.name", "");
-    String arch = System.getProperty("os.arch", "");
-    if (os.startsWith("Mac")) {
+    return layoutFor(
+        System.getProperty("os.name", ""), System.getProperty("os.arch", ""));
+  }
+
+  /**
+   * The pinned layout for an explicit {@code os.name}/{@code os.arch}
+   * probe (hermetic seam for unit checks). OS detection mirrors {@link
+   * PosixOpenFlags#isDarwin}/{@link PosixOpenFlags#isLinux} (case-insensitive
+   * contains, covering {@code Darwin}/{@code macOS} spellings some JVMs
+   * report), and Linux accepts both {@code aarch64} and {@code arm64}
+   * arch spellings like the Darwin branch.
+   */
+  static Layout layoutFor(String os, String arch) {
+    String lower = os.toLowerCase(java.util.Locale.ROOT);
+    if (lower.contains("mac") || lower.contains("darwin")) {
       if (arch.equals("aarch64")
           || arch.equals("arm64")
           || arch.equals("x86_64")
@@ -105,10 +117,10 @@ public final class PosixStatFieldsOps {
               + arch
               + " (supported LP64: aarch64/arm64, x86_64/amd64)");
     }
-    if (os.startsWith("Linux") && (arch.equals("amd64") || arch.equals("x86_64"))) {
+    if (lower.contains("linux") && (arch.equals("amd64") || arch.equals("x86_64"))) {
       return LINUX_X86_64;
     }
-    if (os.startsWith("Linux") && arch.equals("aarch64")) {
+    if (lower.contains("linux") && (arch.equals("aarch64") || arch.equals("arm64"))) {
       return LINUX_AARCH64;
     }
     throw new IllegalStateException(
@@ -120,6 +132,11 @@ public final class PosixStatFieldsOps {
 
   static String layoutName() {
     return layout().name;
+  }
+
+  /** Hermetic layout-name seam for {@link #layoutFor} probes. */
+  static String layoutNameFor(String os, String arch) {
+    return layoutFor(os, arch).name;
   }
 
   static int stDevOff() {

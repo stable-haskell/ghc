@@ -434,6 +434,7 @@ public final class ErrorBelchOps {
   private static String formatNumeric(long v, char spec, int lenMod, int flags, int width, int prec) {
     String sign = "";
     String prefix = "";
+    boolean nilPtr = false;
     String digits;
     switch (spec) {
       case 'd':
@@ -468,15 +469,25 @@ public final class ErrorBelchOps {
         break;
       }
       default: // 'p'
-        digits = Long.toHexString(v);
-        prefix = "0x";
+        if (v == 0L && isLinuxHost()) {
+          // glibc/musl print "(nil)" for a null %p (Darwin prints "0x0",
+          // verified against the host libc). Precision/width below pad
+          // around the substituted text like any other digit string.
+          digits = "(nil)";
+          prefix = "";
+          nilPtr = true;
+        } else {
+          digits = Long.toHexString(v);
+          prefix = "0x";
+        }
         break;
     }
     boolean zeroValue = digits.equals("0");
-    if (prec == 0 && zeroValue && spec != 'p') {
-      // C: %#.0o of 0 prints "0"; plain %.0o prints nothing.
+    if (prec == 0 && zeroValue) {
+      // C: %#.0o of 0 prints "0"; plain %.0o prints nothing; %.0p of
+      // null keeps the "0x" prefix with empty digits (host-verified).
       digits = spec == 'o' && (flags & FMT_HASH) != 0 ? "0" : "";
-    } else if (prec > digits.length()) {
+    } else if (prec > digits.length() && !nilPtr) {
       digits = "0".repeat(prec - digits.length()) + digits;
     }
     if (spec == 'o' && (flags & FMT_HASH) != 0 && !digits.startsWith("0")) {
@@ -486,7 +497,7 @@ public final class ErrorBelchOps {
     int total = head.length() + digits.length();
     StringBuilder out = new StringBuilder(Math.max(total, width));
     boolean left = (flags & FMT_LEFT) != 0;
-    boolean zeroPad = (flags & FMT_ZERO) != 0 && !left && prec < 0;
+    boolean zeroPad = (flags & FMT_ZERO) != 0 && !left && prec < 0 && !nilPtr;
     if (!left && !zeroPad && width > total) {
       out.append(" ".repeat(width - total));
     }
@@ -499,6 +510,12 @@ public final class ErrorBelchOps {
       out.append(" ".repeat(width - total));
     }
     return out.toString();
+  }
+
+  /** True on Linux hosts, where libc renders a null {@code %p} as {@code (nil)}. */
+  private static boolean isLinuxHost() {
+    String os = System.getProperty("os.name", "");
+    return os.toLowerCase(java.util.Locale.ROOT).contains("linux");
   }
 
   /**

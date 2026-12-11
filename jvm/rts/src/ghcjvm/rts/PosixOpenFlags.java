@@ -360,6 +360,8 @@ public final class PosixOpenFlags {
       case "S_ISBLK":
       case "s_issock":
       case "S_ISSOCK":
+      case "s_islnk":
+      case "S_ISLNK":
         // Predicate selectors are not integers; callers use the
         // s_is*(mode) helpers. Refuse closed rather than invent a value.
         throw new IllegalArgumentException(
