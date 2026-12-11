@@ -1780,7 +1780,7 @@ stripDeadOps handlers0 ops0 = prune []
 
 -- | Assemble one method into a @method_info@: access, name, descriptor,
 -- and one @Code@ attribute with max stack, max locals, code, and a
--- @StackMapTable@ of @full_frame@ entries.
+-- compact @StackMapTable@ entries (see 'encodeFrames').
 assembleMethod :: AsmMethod -> Pool -> Either String ([Word8], Pool)
 assembleMethod method pool = do
   let (nameIdx, pool0) = intern (CpUtf8 (amName method)) pool
@@ -1923,7 +1923,10 @@ topSlotOf ((slot, _) : rest) = go slot rest
     go acc [] = acc
     go acc ((s, _) : more) = go (if s > acc then s else acc) more
 
--- | Encode @full_frame@ entries sorted by offset. Locals stamping
+-- | Encode compact @StackMapTable@ entries sorted by offset (first
+-- frame @full_frame@, later frames reuse prior locals where JVMS
+-- allows; see the compact-frame note in 'encodeFrames' below).
+-- Locals stamping
 -- uses the per-target liveness from layout: assigned slots carry
 -- their static type, unassigned slots @top@ (tag @0x00@). Claiming a
 -- type for a slot that is @top@ on some incoming path fails
@@ -1932,7 +1935,7 @@ encodeFrames :: Int -> [(Int, [(Int, VType)], [VType])] -> Either String [Word8]
 encodeFrames _ [] = Right []
 encodeFrames objCls frames = do
   merged <- mergeFrames (sortByOffset frames)
-  entries <- encodeEach merged (-1)
+  entries <- encodeEach merged (-1) Nothing
   Right (putU2 (length merged) ++ entries)
   where
     sortByOffset = sortOn (\(off, _, _) -> off)
@@ -1952,35 +1955,70 @@ encodeFrames objCls frames = do
           let merged = Map.toList (Map.intersection (Map.fromList live1) (Map.fromList live2))
           mergeFrames ((off1, merged, stack1) : rest)
       | otherwise = ((off1, live1, stack1) :) <$> mergeFrames ((off2, live2, stack2) : rest)
-    encodeEach [] _ = Right []
-    encodeEach ((off, live, stack) : rest) prev = do
+    -- Compact frames (JVMS 4.10.1.9): each frame after the first
+    -- reuses the previous frame's locals instead of restating every
+    -- slot -- @same_frame@/@same_locals_1_stack_item@ when the locals
+    -- are unchanged, @append_frame@ when 1-3 locals were added,
+    -- @chop_frame@ when 1-3 trailing locals were dropped (local-slot
+    -- reuse: slots past the live prefix are not re-encoded). Anything
+    -- else, and always the first frame, is a @full_frame@. The
+    -- compressed forms carry their offset delta exactly like
+    -- @full_frame@ (extended spellings past 63), so the decoded
+    -- frame sequence is byte-for-byte the frames the full encoding
+    -- would state, only smaller.
+    encodeEach [] _ _ = Right []
+    encodeEach ((off, live, stack) : rest) prev prevEntries = do
       let delta = off - prev - 1
       if delta < 0 || delta > 65535
         then Left ("jvm-bridge: frame offset out of range at " ++ show off ++ " after " ++ show prev)
         else do
-          tailBytes <- encodeEach rest off
           -- One entry per local: a wide local occupies a single entry
           -- and the walk skips its upper half (this is what @javac@
           -- emits and HotSpot accepts; @long,top@ pairs are rejected
           -- as a bad type array size). Holes between assigned slots
-          -- are explicit @Top@ entries.
+          -- are explicit @Top@ entries ('Nothing' here).
           -- B3: one slot map per frame instead of a per-slot
-          -- association-list scan (identical bytes: frame locals
+          -- association-list scan (identical entries: frame locals
           -- carry unique slots; see Note [B3 Mstg Driver Perf] in
           -- 'MstgAst').
-          let topSlot = topSlotOf live
-              liveMap = Map.fromList live
-              localEncs = walkLocals liveMap 0 topSlot
-          Right (fullFrame delta localEncs stack ++ tailBytes)
-    walkLocals liveMap slot top
+          let entries = walkLocals (Map.fromList live) 0 (topSlotOf live)
+          tailBytes <- encodeEach rest off (Just entries)
+          Right (encodeFrame delta prevEntries entries stack ++ tailBytes)
+    walkLocals _ slot top
       | slot > top = []
-      | otherwise = case Map.lookup slot liveMap of
-          Just vtype -> encodeVType objCls vtype : walkLocals liveMap (slot + slotWords vtype) top
-          Nothing -> [0x00] : walkLocals liveMap (slot + 1) top
-    fullFrame delta localEncs stack =
+    walkLocals liveMap slot top = case Map.lookup slot liveMap of
+      Just vtype -> Just vtype : walkLocals liveMap (slot + slotWords vtype) top
+      Nothing -> Nothing : walkLocals liveMap (slot + 1) top
+    encodeEntry Nothing = [0x00]
+    encodeEntry (Just vtype) = encodeVType objCls vtype
+    encodeFrame delta prevEntries entries stack = case prevEntries of
+      Just prevLs
+        | entries == prevLs, [] <- stack -> sameFrame delta
+        | entries == prevLs, [one] <- stack -> sameOneFrame delta one
+        | [] <- stack, Just extra <- appendExtra prevLs entries -> appendFrame delta extra
+        | [] <- stack, Just dropped <- chopCount prevLs entries -> chopFrame delta dropped
+      _ -> fullFrame delta entries stack
+      where
+        appendExtra prevLs ls
+          | n >= 1 && n <= 3 && take (length prevLs) ls == prevLs = Just (drop (length prevLs) ls)
+          | otherwise = Nothing
+          where n = length ls - length prevLs
+        chopCount prevLs ls
+          | n >= 1 && n <= 3 && take (length ls) prevLs == ls = Just n
+          | otherwise = Nothing
+          where n = length prevLs - length ls
+    sameFrame delta
+      | delta <= 63 = [fromIntegral delta]
+      | otherwise = [251] ++ putU2 delta
+    sameOneFrame delta one
+      | delta <= 63 = [fromIntegral (64 + delta)] ++ encodeEntry (Just one)
+      | otherwise = [247] ++ putU2 delta ++ encodeEntry (Just one)
+    appendFrame delta extra = [fromIntegral (251 + length extra)] ++ putU2 delta ++ concatMap encodeEntry extra
+    chopFrame delta dropped = [fromIntegral (251 - dropped)] ++ putU2 delta
+    fullFrame delta entries stack =
       [0xFF] ++ putU2 delta
-        ++ putU2 (length localEncs)
-        ++ concat localEncs
+        ++ putU2 (length entries)
+        ++ concatMap encodeEntry entries
         ++ putU2 (length stack)
         -- Layout stacks are top-first lists; JVMS stack-map stacks
         -- are written bottom-to-top. Reversing matters exactly
@@ -2198,6 +2236,21 @@ data CState = CState
   , csExtraClasses :: [(String, BS.ByteString)]
   , csHandlers :: [ExHandler]
   , csTopMethodCounts :: Map.Map String Int
+  , csBounce :: Maybe BounceCtx
+  } deriving (Show)
+
+-- | Direct tail-bounce context for one worker body (see
+-- 'Closure.tailCallPlan' in "JvmClosureLower"): the loop-head label,
+-- the parameter slots to overwrite, the worker result lane, the
+-- self identifier for the fail-closed fallback call, and the handler
+-- count at worker entry (a bounce is only emitted when no extra
+-- handler is active, so @catch#@ regions are never jumped out of).
+data BounceCtx = BounceCtx
+  { bcLabel :: String
+  , bcSelf :: AstIdent
+  , bcParams :: [(Int, VType)]
+  , bcRet :: VType
+  , bcHandlers :: Int
   } deriving (Show)
 
 -- | Fresh compiler state for one module class.
@@ -2206,7 +2259,7 @@ freshState :: Map.Map String TopInfo -> Map.Map String ConInfo -> String -> Stri
            -> CState
 freshState tops cons clsName modName globals tycons =
   CState 0 0 Map.empty tops cons clsName modName globals Map.empty tycons
-    Map.empty Map.empty Map.empty [] [] [] Map.empty
+    Map.empty Map.empty Map.empty [] [] [] Map.empty Nothing
 
 freshTemp :: VType -> CState -> (Int, CState)
 freshTemp vtype st =
@@ -2912,7 +2965,15 @@ compileBind binder rhs clsName st = case rhs of
         stMarked = foldr markState stParams args
     stChecked <- checkParams args paramTypes stMarked
     let h0 = length (csHandlers stChecked)
-    (retType, ops, stBody) <- cExpr body stChecked
+        -- Direct tail-bounce (see 'Closure.tailCallPlan'): stamp
+        -- saturated self-calls in tail position of this worker body
+        -- and compile against a bounce context naming the loop head.
+        (bounceLabel, stLbl) = freshLabel "tailBounce" stChecked
+        (bodyB, usedBounce) = rewriteTailSelf name (csModule stChecked) args body
+        bounceCtx = BounceCtx bounceLabel (binderIdent binder)
+          (zip paramSlots paramTypes) (tiRet info) h0
+        stBounce = stLbl { csBounce = if usedBounce then Just bounceCtx else Nothing }
+    (retType, ops, stBody) <- cExpr bodyB stBounce
     let ret = tiRet info
         -- The declared result in 'tiDesc' is always 'tiRet': align the
         -- body lane with 'tiRet' via the total lane coercion so multi-rep
@@ -2947,8 +3008,9 @@ compileBind binder rhs clsName st = case rhs of
           nextSlot paramTypes
           ([loadTyped slot vtype | (slot, vtype) <- zip paramSlots paramTypes]
             ++ [OInvokeStatic clsName wname (tiDesc info), typedReturnOp (tiRet info)]) []
+        bodyOps = if usedBounce then OLabel bounceLabel : ops else ops
         method = AsmMethod wname (tiDesc info) 0x0009
-          (csNextSlot stBody) locals (ops ++ alignOps ++ [endOp]) newHandlers
+          (csNextSlot stBody) locals (bodyOps ++ alignOps ++ [endOp]) newHandlers
         stRestored = stBody
           { csHandlers = take h0 (csHandlers stBody)
           , csTopMethodCounts = Map.insert baseName (occ + 1) (csTopMethodCounts stBody)
@@ -3179,6 +3241,7 @@ compileClosureBody baseSlot captures params body st = do
       keepKeys = Map.keysSet localMap
       stW = st
         { csNextSlot = afterAll
+        , csBounce = Nothing
         , csLocals = localMap
         -- B3: 'Set.member' over the key set instead of 'elem'
         -- (which folds the whole set per key; identical filtering;
@@ -3228,6 +3291,67 @@ topFunValue info owner name =
   where
     funCls = topFunClass info owner name
 
+-- | Stamp saturated self-calls in tail position of one worker body
+-- with the bounce marker primop ('Closure.tailCallPlan'): tail
+-- positions are the body root, case-arm bodies, let bodies, and
+-- ticks; scrutinées, let right-hand sides, and nested closure
+-- bodies are never stamped, so a non-tail self-call keeps its
+-- ordinary call. Returns the rewritten body and whether any site
+-- was stamped. A stamped site whose bounce context is unavailable
+-- at lowering time falls back to the ordinary call (see
+-- 'cTailBounce'), so the rewrite alone can never miscompile.
+rewriteTailSelf :: String -> String -> [AstBinder] -> AstExpr -> (AstExpr, Bool)
+rewriteTailSelf selfName selfMod params = go
+  where
+    arity = length params
+    isSelf fun = identName fun == selfName
+      && identOrdinal fun == Nothing
+      && moduleOk (identModule fun)
+    moduleOk Nothing = True
+    moduleOk (Just m) = m == selfMod
+    go (AstApp fun args)
+      | isSelf fun
+        && Closure.tailCallPlan True arity (length args) == Closure.TailBounce
+        = (AstOp (PrimOp Closure.tailBouncePrimop) args [] Nothing, True)
+      | otherwise = (AstApp fun args, False)
+    go (AstCase scrut binder altType alts) =
+      let (alts', used) = goArms alts
+      in (AstCase scrut binder altType alts', used)
+    go (AstLet rec binds body) =
+      let (body', used) = go body in (AstLet rec binds body', used)
+    go (AstLetNoEscape rec binds body) =
+      let (body', used) = go body in (AstLetNoEscape rec binds body', used)
+    go (AstTick kind body) =
+      let (body', used) = go body in (AstTick kind body', used)
+    go other = (other, False)
+    goArms [] = ([], False)
+    goArms (AstAlt con binders armBody : rest) =
+      let (body', used1) = go armBody
+          (rest', used2) = goArms rest
+      in (AstAlt con binders body' : rest', used1 || used2)
+
+-- | Lower one stamped tail-bounce site: evaluate every argument
+-- (values on the operand stack, so overwriting a parameter slot
+-- cannot clobber a not-yet-evaluated argument), store them into the
+-- parameter slots in reverse order, and @goto@ the loop head. The
+-- bounce is refused (ordinary self-call instead) whenever the
+-- handler count differs from worker entry, so a bounce never jumps
+-- out of a @catch#@ protected region or leaks an explicit-stack
+-- frame. With no bounce context at all the marker is a hard refusal.
+cTailBounce :: [AstArg] -> CState -> Either String (VType, [Op], CState)
+cTailBounce args st = case csBounce st of
+  Just ctx
+    | length (csHandlers st) == bcHandlers ctx
+      , length args == length (bcParams ctx) -> do
+        (split, st1) <- cArgsSplit args st
+        (ops, st2) <- coerceSplit split (map snd (bcParams ctx)) st1
+        Right (bcRet ctx
+          , ops ++ [storeTyped slot vtype | (slot, vtype) <- reverse (bcParams ctx)]
+            ++ [OGoto (bcLabel ctx)]
+          , st2)
+    | otherwise -> cApp (bcSelf ctx) args st
+  Nothing -> refuse "tail-bounce marker outside a bounce worker"
+
 -- | Compile an expression to stack code plus its static type.
 cExpr :: AstExpr -> CState -> Either String (VType, [Op], CState)
 cExpr expr st = case expr of
@@ -3237,7 +3361,9 @@ cExpr expr st = case expr of
   AstApp fun [] -> case loadOperand fun st of
     Right (vtype, ops, st1) -> Right (vtype, ops, st1)
     Left _ -> cApp fun [] st
-  AstOp (PrimOp name) args reps tycon -> cPrimOp name args reps tycon st
+  AstOp (PrimOp name) args reps tycon
+    | name == Closure.tailBouncePrimop -> cTailBounce args st
+    | otherwise -> cPrimOp name args reps tycon st
   AstOp _ args reps _ -> cForeignOp args reps st
   AstApp fun args -> cApp fun args st
   AstCon con args _ -> cCon con args st

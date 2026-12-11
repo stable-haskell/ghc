@@ -41,6 +41,9 @@ module JvmClosureLower
   , cyclicTupleCarrier
   , WorkerCallPlan (..)
   , workerCallPlan
+  , TailCallPlan (..)
+  , tailCallPlan
+  , tailBouncePrimop
   , bigNatWordPrimops
   , isBigNatWordPrimop
   , pinnedByteArrayPrimops
@@ -300,6 +303,30 @@ workerCallPlan :: Int -> Int -> WorkerCallPlan
 workerCallPlan arity supplied
   | arity > 0 && supplied == arity = DirectWorker
   | otherwise = PapApply
+
+-- | Tail-call plan for a saturated self-call in tail position of its
+-- own worker: the emitter rewrites it to a compact direct bounce
+-- (evaluate arguments, store them into the parameter slots, @goto@
+-- the loop head) instead of an @invokestatic@+return pair per hop, so
+-- Java stack depth stays constant across arbitrarily many iterations
+-- (INV-STACK-004: direct JVM calls are bounded accelerators, and a
+-- self tail-bounce never grows the Java stack at all). Every other
+-- shape keeps the ordinary call path: non-self, under\/over-applied,
+-- and nullary calls have no reusable parameter slots to bounce into.
+data TailCallPlan = TailBounce | OrdinaryCall deriving (Eq, Show)
+
+-- | Plan for a call by @supplied@ arguments to a worker of @arity@
+-- from inside that same worker (@isSelf@).
+tailCallPlan :: Bool -> Int -> Int -> TailCallPlan
+tailCallPlan isSelf arity supplied
+  | isSelf && arity > 0 && supplied == arity = TailBounce
+  | otherwise = OrdinaryCall
+
+-- | Internal primop name the emitter's tail-position rewrite stamps
+-- on a bounce site (see 'tailCallPlan') before @cExpr@ lowering; it
+-- is intercepted there and never emitted into a class file.
+tailBouncePrimop :: String
+tailBouncePrimop = "__tailBounce#"
 
 -- | Word-pair primops behind @ghc-bignum@ limb arithmetic: carry
 -- add\\/subtract, the 128-bit word sum, the signed double-width
