@@ -120,7 +120,7 @@ import MstgBridge (toJstgDoc)
 import MstgCodec (binaryMagic, freezeBinary, freezeText, thawAny)
 import MstgDriverPipeline (resolvePasses)
 import UnifiedReuse (ReuseReport (..), emptyReuseReport, writeBytesReuse)
-import MstgLint (LintError (..), lintMessage, lintModule, lintScope)
+import MstgLint (LintError (..), enforceLintBoundary, lintMessage, lintScope)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, runMstgPipeline)
 import UnifiedTargetSettings (BackendLeg (..), backendLegName, linkTargetLeg, parseCompilerEpoch, parseJobsFlag)
 import InTreeMstgPipeline (CompiledModule (..), compiledModuleUnit)
@@ -479,14 +479,16 @@ resolveInTreeInputs target langOpt = fmap concat . mapM decodeOne
           Right LangLhs -> Left (name ++ ": .lhs inputs need compileInTreeModules (PhaseHs)")
           Right lang -> case decodeInputBytes profile lang bytes of
             Left err -> Left (name ++ ": " ++ err)
-            Right mm -> Right [(name, mm)]
+            Right mm -> case enforceLintBoundary "decode" True mm of
+              Left errs -> Left (name ++ ": " ++ unlines (map lintText errs))
+              Right checked -> Right [(name, checked)]
     decodeAuto name bytes = case decodeResumableStream bytes of
       Left err -> Left (name ++ ": " ++ err)
       Right mms -> mapM lintOne (zip [(1 :: Int) ..] mms)
       where
-        lintOne (n, mm) = case lintModule mm of
+        lintOne (n, mm) = case enforceLintBoundary "decode" True mm of
           Left errs -> Left (streamName n ++ ": " ++ unlines (map lintText errs))
-          Right () -> Right (streamName n, mm)
+          Right checked -> Right (streamName n, checked)
         streamName 1 = name
         streamName n = name ++ "#" ++ show n
 
@@ -591,9 +593,9 @@ installCaptureHook pending failures =
             }
       liftIO (case exportMstgModule jvm25Profile sinput of
         Left msgs -> modifyIORef' failures ((name, msgs) :)
-        Right mm -> case lintModule mm of
+        Right mm -> case enforceLintBoundary "capture" True mm of
           Left errs -> modifyIORef' failures ((name, map lintText errs) :)
-          Right () -> modifyIORef' pending ((name, mm) :))
+          Right checked -> modifyIORef' pending ((name, checked) :))
       pure (if stgToCmmOmitIfPragmas cfg then mkNameEnv [] else stgLFInfos (stgToCmmPlatform cfg) binds)
 
 -- | The batch progress messager 'G.load' uses.
@@ -632,24 +634,25 @@ stgRhsLFInfo platform binder rhs = case rhs of
 -- @(pre-opt, post-opt)@ pair.
 applyInTreeOpt :: InTreeOptions -> MstgModule -> Either String (MstgModule, MstgModule)
 applyInTreeOpt opts mm = do
-  whenLint (lintModule mm)
+  -- Labelled pre/post-opt boundaries (Note [W289 Pre/Post Mstg Lint
+  -- Boundary]) around the per-pass pipeline gates: the switches honour
+  -- @-fno-mstg-lint@, the malformed-binder precondition holds either
+  -- way, and every refusal names its stage.
+  checked <- case enforceLintBoundary "pre-opt" (itoLint opts) mm of
+    Left errs -> Left (unlines (map lintText errs))
+    Right m -> Right m
   passes <- case resolvePasses (itoOptPasses opts) of
     Left why -> Left ("--opt-mstg: " ++ why)
     Right ps -> Right ps
-  post <- case runMstgPipeline ((defaultOptEnv jvm25Profile) {envLint = itoLint opts}) passes mm of
+  post <- case runMstgPipeline ((defaultOptEnv jvm25Profile) {envLint = itoLint opts}) passes checked of
     Left errs -> Left (unlines (map lintText errs))
     Right m -> Right m
-  whenLint (lintModule post)
-  case toJstgDoc post of
+  final <- case enforceLintBoundary "post-opt" (itoLint opts) post of
+    Left errs -> Left (unlines (map lintText errs))
+    Right m -> Right m
+  case toJstgDoc final of
     Left err -> Left ("lower: " ++ err)
-    Right _ -> Right (mm, post)
-  where
-    whenLint :: Either [LintError] () -> Either String ()
-    whenLint res
-      | not (itoLint opts) = Right ()
-      | otherwise = case res of
-          Left errs -> Left (unlines (map lintText errs))
-          Right () -> Right ()
+    Right _ -> Right (checked, final)
 
 -- ---------------------------------------------------------------------------
 -- Outputs: --mstg-out plus -ddump-mstg[-core]
@@ -747,11 +750,21 @@ linkInTreeTargets opts linkOpts targets mods = do
   prepared <- case prepareForLink boundOpts orderedMods of
     Left err -> Left ("link: " ++ err)
     Right mm -> Right mm
-  linked <- case itoOptPasses opts of
-    Just [] -> Right prepared
-    _ -> case applyLinkOpt orderedTargets prepared of
+  -- Labelled link boundaries (Note [W289 Pre/Post Mstg Lint Boundary]):
+  -- the merged prepared unit is linted before the link-opt passes (and
+  -- still linted when @Just []@ selects no passes), and the exact unit
+  -- handed to 'linkModules' is re-checked after them.
+  preChecked <- case enforceLintBoundary "pre-link-opt" (itoLint opts) prepared of
+    Left errs -> Left ("link: " ++ unlines (map lintText errs))
+    Right m -> Right m
+  linkedRaw <- case itoOptPasses opts of
+    Just [] -> Right preChecked
+    _ -> case applyLinkOpt orderedTargets preChecked of
       Left err -> Left ("mstg-opt: " ++ err)
       Right m -> Right m
+  linked <- case enforceLintBoundary "post-link-opt" (itoLint opts) linkedRaw of
+    Left errs -> Left ("link: " ++ unlines (map lintText errs))
+    Right m -> Right m
   case linkModules boundOpts orderedTargets [linked] of
     Left err -> Left ("link: " ++ err)
     Right [] -> Left "link: no artifacts emitted"

@@ -205,7 +205,7 @@ import PkgCasWriter
   )
 import JvmClosureLower (MutablePlan (..), mutablePlanFor)
 import MstgDriverPipeline (decodeDriverInput, resolveInputFormat, resolvePasses)
-import MstgLint (LintError (..), lintModule)
+import MstgLint (LintError (..), enforceLintBoundary, lintModule)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, defaultPipeline, passName, runMstgPipeline)
 import MstgToCilDll (mstgToDll, mstgToDllEntry)
 import MstgToJvmClass (JvmProgram (..), hsXStackClassName, jvmAssembleJar, mstgToJvmProgram)
@@ -612,11 +612,12 @@ processModule cfg profile hug importIndex input = do
                   , cmOptimized = finalI
                   })
   where
-    checkLint mm
-      | itcLint cfg = case lintModule mm of
-          Left errs -> Left (map (("lint: " ++) . fmtLint) errs)
-          Right () -> Right mm
-      | otherwise = Right mm
+    -- Pre-opt boundary (Note [W289 Pre/Post Mstg Lint Boundary]): the
+    -- configured lint switch governs this door, and the malformed-binder
+    -- precondition holds even with lint off (as in 'runMstgPipeline').
+    checkLint mm = case enforceLintBoundary "pre-opt" (itcLint cfg) mm of
+      Left errs -> Left (map (("lint: " ++) . fmtLint) errs)
+      Right checked -> Right checked
 
 -- | A home module's ABI hash; 'Nothing' for non-home modules.
 hashOf :: HomeUnitGraph -> Module -> IO (Maybe String)
@@ -687,9 +688,20 @@ applyOptPasses cfg mm = do
         TargetJvm25 -> filter ((/= "strength-reduce") . passName) passes0
         _ -> passes0
       env = (defaultOptEnv (targetProfileOf (itcTarget cfg))) {envLint = itcLint cfg}
-  case runMstgPipeline env passes mm of
+  -- Labelled pre/post-opt boundaries around the per-pass pipeline gates
+  -- (Note [W289 Pre/Post Mstg Lint Boundary]): the pre-opt door refuses
+  -- a violating input naming its stage even for an empty pass list, and
+  -- the post-opt door re-checks the exact module the caller receives,
+  -- so no pass selection (including @Just []@) can smuggle an
+  -- unchecked module past this entry point.
+  checked <- case enforceLintBoundary "pre-opt" (itcLint cfg) mm of
     Left errs -> Left (map (("opt: " ++) . fmtLint) errs)
-    Right mm2 -> Right mm2
+    Right m -> Right m
+  case runMstgPipeline env passes checked of
+    Left errs -> Left (map (("opt: " ++) . fmtLint) errs)
+    Right mm2 -> case enforceLintBoundary "post-opt" (itcLint cfg) mm2 of
+      Left errs -> Left (map (("opt: " ++) . fmtLint) errs)
+      Right m2 -> Right m2
 
 -- | Refuse legacy JSTG resume inputs for the single binary: a @.jstg@
 -- (or @.jstg.json@) path or a @-x jstg@ language override is a legacy
@@ -742,11 +754,21 @@ loadIrModule profile langOverride path = do
 
 -- | Decode resumed IR bytes under the fail-closed contract of
 -- 'loadIrModule': unknown formats and corrupt bytes are plain refusals.
+-- Serialized input is untrusted, so a successfully decoded module must
+-- still pass the unconditional @resume@ lint boundary (Note [W289
+-- Pre/Post Mstg Lint Boundary]) before any caller may optimize,
+-- merge, or emit from it: a drifted frame that decodes structurally
+-- (duplicate binders, unknown constructors, rep drift) refuses here
+-- naming the file, never entering the link unit unchecked.
 decodeIrBytes :: TargetProfile -> Maybe String -> FilePath -> BS.ByteString -> Either String MstgModule
-decodeIrBytes profile langOverride path bytes =
-  case resolveInputFormat langOverride path of
+decodeIrBytes profile langOverride path bytes = do
+  fmt <- case resolveInputFormat langOverride path of
     Left why -> Left ("in-tree pipeline: " ++ why)
-    Right fmt -> decodeDriverInput profile fmt bytes
+    Right f -> Right f
+  mm <- decodeDriverInput profile fmt bytes
+  case enforceLintBoundary "resume" True mm of
+    Left errs -> Left ("in-tree pipeline: " ++ path ++ ": " ++ unlines (map fmtLint errs))
+    Right checked -> Right checked
 
 -- | The ABI interface hash recorded in a module's @interface@ header
 -- ('addIfaceHash'), or 'Nothing' when the header is absent.

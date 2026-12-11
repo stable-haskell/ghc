@@ -23,6 +23,7 @@ module MstgLint
   ( LintError (..)
   , lintErrors
   , lintModule
+  , enforceLintBoundary
   , hasBinderShadowing
   , hasRepDrift
   , malformedBinderInput
@@ -93,6 +94,54 @@ lintModule :: MstgModule -> Either [LintError] ()
 lintModule mm = case lintErrors mm of
   [] -> Right ()
   errors -> Left errors
+
+-- | The one labelled pre/post lint boundary shared by every in-tree
+-- pipeline door: decode\/resume, capture, pre-optimization, post-pass,
+-- and post-link-opt. The label is prefixed onto every diagnostic scope
+-- (@<boundary>:<scope>@, mirroring the boundary naming in
+-- 'runMstgPipeline') so a refusal names the stage that refused it
+-- instead of an anonymous @[module]@ scope. Total on the lint switch:
+-- enabled runs the full 'lintModule' check; disabled skips it but
+-- still refuses malformed binder input (shadowing or representation
+-- drift), which is a pass precondition no pass may observe -- the same
+-- regime 'runMstgPipeline' applies at every pass boundary. The module
+-- passes through unchanged on success.
+-- See Note [W289 Pre/Post Mstg Lint Boundary].
+enforceLintBoundary :: String -> Bool -> MstgModule -> Either [LintError] MstgModule
+enforceLintBoundary boundary enabled mm = case enabled of
+  False -> case malformedBinderInput mm of
+    True ->
+      Left
+        [ LintError boundary
+            "malformed binder input refused at lint boundary (shadowing or representation drift)"
+        ]
+    False -> Right mm
+  True -> case lintModule mm of
+    Left errs -> Left (map (prefixBoundary boundary) errs)
+    Right () -> Right mm
+
+prefixBoundary :: String -> LintError -> LintError
+prefixBoundary boundary err = err {lintScope = boundary ++ ":" ++ lintScope err}
+
+-- Note [W289 Pre/Post Mstg Lint Boundary]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Before this slice every door enforced @-dmstg-lint@ (or not) on its
+-- own terms: the capture and optimizer doors linted, the unified
+-- decode door linted inside the phase pipe, but the in-tree resume
+-- door ('loadIrModule') decoded serialized bytes with no lint at all,
+-- so a corrupt or drifted @.mstg@\/@.bmstg@ that the capture door
+-- would refuse entered the link unit silently; and the pre\/post-opt
+-- doors reported anonymous @[module]@ scopes that named no stage.
+-- Now both pipelines route every entry and exit through
+-- 'enforceLintBoundary' with a stage label (@resume@, @capture@,
+-- @decode@, @pre-opt@, @post-opt@, @pre-link-opt@, @post-link-opt@):
+-- serialized input is untrusted and is linted unconditionally at the
+-- decode\/resume doors, the configured @-fno-mstg-lint@ switch
+-- governs only the opt-stage boundaries, and the malformed-binder
+-- precondition holds even with lint off, exactly as in
+-- 'runMstgPipeline'. Zero subprocesses: the boundary is a pure check
+-- over the in-memory module.
+-- See Note [W289 Pre/Post Mstg Lint Boundary].
 
 data Ctx = Ctx
   { ctxProfile :: TargetProfile
