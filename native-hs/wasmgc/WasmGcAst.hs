@@ -55,6 +55,7 @@ module WasmGcAst
   , hsStableFieldNext, hsStablePtrFields, hsStablePtrSubtype
   , hsWeakFieldKey, hsWeakFieldVal, hsWeakFieldFin, hsWeakFieldLive
   , hsWeakFieldNext, hsWeakFields, hsWeakSubtype
+  , hsAddrFieldArr, hsAddrFieldBase, hsAddrFields, hsAddrSubtype
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -649,3 +650,38 @@ hsWeakFields self =
 -- | The final @$Weak@ subtype of @$Closure@ at index @self@.
 hsWeakSubtype :: Word32 -> SubType
 hsWeakSubtype self = SubType True [0] (CT_Struct (hsWeakFields self))
+
+-- Note [Addr# segments in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A genuine @Addr#@ has no host address on this lane, so the
+-- compiler ('MstgToWasmGc') represents one as a @$Addr@ wrapper:
+-- field 0 is the backing @$ByteArr@ (a static @CString#@ segment
+-- materialised byte-for-byte, or a mutable byte array reached
+-- through the offset primops) and field 1 is the @i64@ base
+-- offset (@plusAddr#@ mints a fresh wrapper with an adjusted base;
+-- the backing array is never moved). The subtype trails the
+-- recursive group exactly when a module uses the @Addr#@ primop
+-- lane, so other modules keep their type layout bit-for-bit.
+-- @indexCharOffAddr#@\/@indexWord8OffAddr#@\/@readWord8OffAddr#@
+-- read @$ByteArr@ element @(base + off)@; @writeWord8OffAddr#@
+-- (the UTF-8 write primitive) stores there; out-of-range offsets
+-- trap in the packed access (fail closed). A computed address
+-- that is not a wrapper (a genuine externref) refuses at every
+-- gate, exactly like the @$ByteArr@ lane.
+
+-- | @$Addr@ field indices: backing byte array, base offset.
+hsAddrFieldArr, hsAddrFieldBase :: Word32
+hsAddrFieldArr = 0
+hsAddrFieldBase = 1
+
+-- | The @$Addr@ struct fields over the @$ByteArr@ at @byteArr@.
+hsAddrFields :: Word32 -> [FieldType]
+hsAddrFields byteArr =
+  [ FieldType False (ST_Val (VT_Ref (RefType True (HT_Var byteArr))))
+  , FieldType False (ST_Val VT_I64)
+  ]
+
+-- | The final @$Addr@ subtype (no @$Closure@ supertype: an
+-- address is not a lifted Haskell value).
+hsAddrSubtype :: Word32 -> SubType
+hsAddrSubtype byteArr = SubType True [] (CT_Struct (hsAddrFields byteArr))

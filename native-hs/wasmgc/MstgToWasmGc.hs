@@ -248,6 +248,10 @@ import WasmGcAst
   , hsWeakFieldNext
   , hsWeakFieldVal
   , hsWeakSubtype
+  , hsAddrFieldArr
+  , hsAddrFieldBase
+  , hsAddrSubtype
+  , indexList
   , Instr (..)
   , RecGroup (..)
   , RefType (..)
@@ -2678,6 +2682,13 @@ intrinsicArgCounts =
   , ("makeStablePtr#", 1), ("deRefStablePtr#", 1)
   , ("eqStablePtr#", 2), ("freeStablePtr#", 1)
   , ("touch#", 1)
+  -- See Note [Addr# segments in WasmGC]: value-only counts after
+  -- 'stripVoidStateArgs' (the read\/write state tokens erase like
+  -- every other state-primop row).
+  , ("indexCharOffAddr#", 2), ("indexWord8OffAddr#", 2)
+  , ("readWord8OffAddr#", 2), ("writeWord8OffAddr#", 3)
+  , ("plusAddr#", 2)
+  , ("mutableByteArrayContents#", 1), ("byteArrayContents#", 1)
   ]
 
 -- | A trailing erased-state token: the @void#@ \\/ @void@ binder or
@@ -2814,6 +2825,12 @@ data RawSort
   -- explicit tables in WasmGC]).
   | RStablePtr
   | RWeak
+  -- | @$Addr@ wrapper sort: a genuine @Addr#@ as (backing
+  -- @$ByteArr@, base offset) (See Note [Addr# segments in
+  -- WasmGC] in 'WasmGcAst'). Computed only; a declared
+  -- @"addr"@\/ @"unlifted"@ binder agrees with it via
+  -- 'sameRaw' exactly like the @$ByteArr@ precedent.
+  | RAddr
   | RExtern
   | RRawFun
   -- | Bare-funcref field sort for Tier-2 partial-application closures
@@ -2836,6 +2853,7 @@ parseRep rep@(MstgRep spelling)
   | spelling == "funcref" = Right RRawFunBare
   | isHeapRep rep = Right RLifted
   | spelling == "ref:ByteArr" = Right RByteArr
+  | spelling == "ref:Addr" = Right RAddr
   | spelling == "ref:MutVar" = Right RMutVar
   | spelling == "ref:SmallArr" = Right RSmallArr
   | spelling == "addr" || spelling == "unlifted" = Right RExtern
@@ -2894,6 +2912,11 @@ data TypeEnv = TypeEnv
   , teStablePtrIdx :: Word32
   -- | Index of @$Weak@. Meaningful only when 'usesWeaks' holds.
   , teWeakIdx :: Word32
+  -- | Index of @$Addr@. Meaningful only when 'usesAddrPrimops'
+  -- holds (the subtype then trails the group, after @$Weak@);
+  -- otherwise the index dangles past the group and every gate
+  -- refuses before referencing it.
+  , teAddrIdx :: Word32
   -- | Whether @$Closure@ carries the allocation-id field (See
   -- Note [Atomic MutVar compare-and-swap in WasmGC]): exactly when
   -- the module uses a reference-equality primop
@@ -3168,6 +3191,14 @@ buildTypeEnv mod_ = do
       weakSubs
         | hasWeak = [hsWeakSubtype weakIdx]
         | otherwise = []
+      -- See Note [Addr# segments in WasmGC]: the @$Addr@ wrapper
+      -- subtype trails @$Weak@ exactly when the module uses the
+      -- @Addr#@ primop lane, so other modules keep their layout.
+      hasAddr = usesAddrPrimops mod_
+      addrIdx = weakIdx + (if hasWeak then 1 else 0)
+      addrSubs
+        | hasAddr = [hsAddrSubtype byteArrIdx]
+        | otherwise = []
       full =
         fullSubs
           ++ [ SubType True [] (CT_Array (FieldType True ST_Pack8))
@@ -3178,6 +3209,7 @@ buildTypeEnv mod_ = do
           ++ hsXSubs
           ++ stableSubs
           ++ weakSubs
+          ++ addrSubs
   return
     TypeEnv
       { teConIdx = conIdx
@@ -3198,6 +3230,7 @@ buildTypeEnv mod_ = do
       , teHasHsX = hasHsX
       , teStablePtrIdx = stablePtrIdx
       , teWeakIdx = weakIdx
+      , teAddrIdx = addrIdx
       , teHasClosureId = closureIdOn
       }
   where
@@ -3264,6 +3297,7 @@ buildTypeEnv mod_ = do
       RSmallArr -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       RSyncCell -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       RStablePtr -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
+      RAddr -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       RWeak -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       RRawFun -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       -- Tier-2 partial-application fields (See Note [Tier-2
@@ -3332,6 +3366,7 @@ buildTypeEnv mod_ = do
       RSmallArr -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RSyncCell -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RStablePtr -> refuse ("only self-recursive ref fields supported: " ++ show con)
+      RAddr -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RWeak -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RRawFun -> refuse ("higher-order fields unsupported: " ++ show con)
       -- Tier-2 partial-application fields (See Note [Tier-2
@@ -3722,6 +3757,12 @@ rawValueSorts
   -> MstgExpr
   -> Either String [RawSort]
 rawValueSorts te callee env expr = case expr of
+  -- See Note [Addr# segments in WasmGC]: a residual static
+  -- segment literal sorts as the @$Addr@ wrapper, never as the
+  -- scalar lanes 'litRaw' refuses.
+  MLit (StringLit _)
+    | teAddrIdx te < recLen te -> Right [RAddr]
+    | otherwise -> refuse "string literals are unsupported"
   MLit lit -> (: []) <$> litRaw lit
   MVar ident -> (: []) <$> rawVar env ident
   -- See Note [IORef in WasmGC]: '>>' yields its second action's
@@ -3811,6 +3852,7 @@ rawValueSorts te callee env expr = case expr of
           Just raw@(RSyncCell) -> Right [raw]
           Just raw@(RStablePtr) -> Right [raw]
           Just raw@(RWeak) -> Right [raw]
+          Just raw@(RAddr) -> Right [raw]
           Just raw@(RByteArr) -> Right [raw]
           Just raw@(RSmallArr) -> Right [raw]
           Just raw@(RMutVar) -> Right [raw]
@@ -3884,6 +3926,12 @@ rawValueSorts te callee env expr = case expr of
           | name `elem` ["readArray#", "indexArray#"] -> cellValueSort resReps
           -- See Note [Mutable byte reads and sizes in WasmGC].
           | name == "readWord8Array#" -> Right [RInt]
+          -- See Note [Addr# segments in WasmGC]: Char\/Word8 reads
+          -- ride the @int@ lane, the UTF-8 write yields the erased
+          -- state word, and @plusAddr#@ mints a fresh wrapper.
+          | name `elem` ["indexCharOffAddr#", "indexWord8OffAddr#", "readWord8OffAddr#", "writeWord8OffAddr#"] -> Right [RInt]
+          | name == "plusAddr#" -> Right [RAddr]
+          | name `elem` ["mutableByteArrayContents#", "byteArrayContents#"] -> Right [RAddr]
           -- See Note [Signed byte-array indexing in WasmGC].
           | name `elem` ["indexInt8Array#", "readInt8Array#", "writeInt8Array#"] -> Right [RInt]
           -- See Note [Scalar-width byte-array accessors in WasmGC].
@@ -4009,6 +4057,7 @@ inferArmEnv te scrutSorts binder altType (MstgAlt altCon binders _) =
         RSyncCell -> refuse "primitive case scrutinee must produce one int or double"
         RStablePtr -> refuse "primitive case scrutinee must produce one int or double"
         RWeak -> refuse "primitive case scrutinee must produce one int or double"
+        RAddr -> refuse "primitive case scrutinee must produce one int or double"
         RExtern -> refuse "primitive case scrutinee must produce one int or double"
         RRawFun -> refuse "primitive case scrutinee must produce one int or double"
         -- Bare-funcref Pap slots never scrutinize as primitives
@@ -5192,6 +5241,11 @@ checkBinderRep binder raw = do
     -- same @"unlifted"@ rule for both table carriers.
     sameRaw RExtern RStablePtr = True
     sameRaw RExtern RWeak = True
+    -- See Note [Addr# segments in WasmGC]: real @Addr#@ binders
+    -- declare @"addr"@\/ @"unlifted"@, so the declaration agrees
+    -- with a computed wrapper sort; the computed sort alone gates
+    -- uses, so a genuine externref 'Addr#' still refuses.
+    sameRaw RExtern RAddr = True
     sameRaw (RRefTy a) (RRefTy b)
       | (miUnit a == Nothing && miModule a == Nothing) || (miUnit b == Nothing && miModule b == Nothing) =
           miName a == miName b
@@ -5574,6 +5628,11 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       -- resize needs the loop index and the slice destination slot.
       | name == "resizeMutableByteArray#" =
           st {lsLoopTmpUsed = True, lsSliceTmpUsed = True}
+      -- See Note [Addr# segments in WasmGC]: materialising a
+      -- static segment spills the @$ByteArr@ through the slice
+      -- scratch, like the resize destination.
+      | name `elem` addrPrimopNames =
+          st {lsSliceTmpUsed = True}
       -- See Note [Masking state in WasmGC]: mask implementations
       -- spill the old state to a per-frame slot.
       | name == "maskAsyncExceptions#"
@@ -5631,6 +5690,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
               RSyncCell -> Right ()
               RStablePtr -> Right ()
               RWeak -> Right ()
+              RAddr -> Right ()
               RExtern -> Right ()
               -- Zero-width void never arises in field layouts (one
               -- spelling per field; See Note [Zero-width void binders
@@ -5780,6 +5840,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
         RSyncCell -> Right ()
         RStablePtr -> Right ()
         RWeak -> Right ()
+        RAddr -> Right ()
         RExtern -> Right ()
       sort <- concreteSort te raw
       (st1, _) <- allocStack st binder sort
@@ -5864,6 +5925,9 @@ idxToRawMap te =
           -- emitted, gated by the same structural bound.
           ++ [(teStablePtrIdx te, RStablePtr) | teStablePtrIdx te < recLen te]
           ++ [(teWeakIdx te, RWeak) | teWeakIdx te < recLen te]
+          -- See Note [Addr# segments in WasmGC]: the wrapper entry
+          -- exists exactly when the subtype was emitted.
+          ++ [(teAddrIdx te, RAddr) | teAddrIdx te < recLen te]
       )
 
 -- ------------------------------------------------------------ codegen context
@@ -6292,6 +6356,54 @@ cmpRefArg ctx env expected arg = case arg of
     VT_Ref (RefType _ heap) -> Right [I_RefNull heap]
     _ -> refuse "null literal for a non-reference sort"
   MLitArg _ -> refuse "argument sort disagrees"
+
+-- | Whether @$Addr@ was emitted for this module (structural
+-- bound, like the carrier gates).
+addrLaneOn :: TypeEnv -> Bool
+addrLaneOn te = teAddrIdx te < recLen te
+
+-- | Materialise one static segment (hex payload, terminator
+-- included) as a @$Addr@ wrapper: a fresh zero-filled @$ByteArr@
+-- of the segment length, each byte stored through the per-frame
+-- slice scratch, wrapped at base 0 (See Note [Addr# segments in
+-- WasmGC]). Malformed hex refuses fail-closed.
+cmpStaticAddr :: Ctx -> Env -> String -> Either String ([Instr], ValType)
+cmpStaticAddr ctx env hex = do
+  te <- case addrLaneOn (cxTe ctx) of
+    True -> Right (cxTe ctx)
+    False -> refuse "string literals are unsupported"
+  bytes <- orRefuse (decodeCStringHexAll hex) "malformed string literal segment"
+  tmp <- sliceTmpOf ctx env
+  let byteIdx = teByteArrIdx te
+      addrIdx = teAddrIdx te
+      stores = concatMap storeAt (zip [0 ..] bytes :: [(Int, Int)])
+      storeAt (i, b) =
+        [ I_LocalGet tmp, I_I32Const (fromIntegral i), I_I32Const (fromIntegral b)
+        , I_ArraySet byteIdx ]
+      code =
+        [ I_I32Const (fromIntegral (length bytes)), I_ArrayNewDefault byteIdx
+        , I_LocalTee tmp, I_Drop ]
+          ++ stores
+          ++ [I_LocalGet tmp, I_I64Const 0, I_StructNew addrIdx]
+  return (code, VT_Ref (RefType True (HT_Var addrIdx)))
+
+-- | Compile an @Addr#@ argument on the wrapper lane: a variable
+-- must already carry the wrapper sort (a genuine externref
+-- refuses), a static segment materialises, and the null literal
+-- is a null wrapper (never a dereferenceable address).
+cmpAddrArg :: Ctx -> Env -> MstgArg -> Either String [Instr]
+cmpAddrArg ctx env arg = case arg of
+  MLitArg (StringLit hex) -> fst <$> cmpStaticAddr ctx env hex
+  MLitArg NullAddrLit
+    | addrLaneOn (cxTe ctx) ->
+        Right [I_RefNull (HT_Var (teAddrIdx (cxTe ctx)))]
+    | otherwise -> refuse "string literals are unsupported"
+  MLitArg _ -> refuse "argument sort disagrees"
+  MVarArg ident -> do
+    (code, sort) <- cmpVar ctx env ident
+    case sort == VT_Ref (RefType True (HT_Var (teAddrIdx (cxTe ctx)))) of
+      True -> Right code
+      False -> refuse "argument sort disagrees"
 
 data CallTarget
   = CTGlobal FunKey
@@ -7314,6 +7426,40 @@ usesWeaksDefs defs = any (exprAny isWeakOp . fdBody) defs
       MMakeHaskellWeak _ _ _ -> True
       _ -> False
 
+-- | The @Addr#@ primop lane (See Note [Addr# segments in
+-- WasmGC] in 'WasmGcAst'): char\/word8 offset reads, the
+-- state-paired read, the UTF-8 @writeWord8OffAddr#@ write and
+-- @plusAddr#@ base adjustment.
+addrPrimopNames :: [String]
+addrPrimopNames =
+  [ "indexCharOffAddr#", "indexWord8OffAddr#", "readWord8OffAddr#"
+  , "writeWord8OffAddr#", "plusAddr#"
+  , "mutableByteArrayContents#", "byteArrayContents#" ]
+
+-- | Whether the module (as handed to 'buildTypeEnv', after the
+-- @unpackCString#@ rewrite) uses the @Addr#@ lane: an offset
+-- primop, or a residual static @StringLit@ segment; then and
+-- only then @$Addr@ trails the group.
+usesAddrPrimops :: MstgModule -> Bool
+usesAddrPrimops mod_ = any itemUses (mstgItems mod_)
+  where
+    itemUses (MBindGroup _ binds) = any bindUses binds
+    itemUses (MStringItem _ _) = False
+    bindUses (MstgBind _ rhs) = case rhs of
+      MClosure _ _ _ _ body _ _ -> exprAny isAddrOp body
+      MThunk body -> exprAny isAddrOp body
+      MSingleEntry body -> exprAny isAddrOp body
+      MConRhs _ _ _ _ -> False
+      MSelector _ _ _ -> False
+    isAddrOp expr = case expr of
+      MOp (MPrimOp name) args _ _
+        | name `elem` addrPrimopNames -> True
+        | otherwise -> any isStringLitArg args
+      MLit (StringLit _) -> True
+      _ -> False
+    isStringLitArg (MLitArg (StringLit _)) = True
+    isStringLitArg _ = False
+
 -- | Whether any function body uses a mask primop (See Note [Masking
 -- state in WasmGC]).
 usesMask :: [FunDef] -> Bool
@@ -7594,7 +7740,30 @@ cmpIntrinsic :: Ctx -> Env -> String -> [MstgArg] -> Bool -> Either String ([Ins
 cmpIntrinsic ctx env name args isTail = do
   let te = cxTe ctx
       byteRef = VT_Ref (RefType True (HT_Var (teByteArrIdx te)))
+      addrRef = VT_Ref (RefType True (HT_Var (teAddrIdx te)))
       mutRef = VT_Ref (RefType True (HT_Var (teMutVarIdx te)))
+      -- See Note [Addr# segments in WasmGC]: wrapper projections.
+      addrArrOf arg = do
+        code <- cmpAddrArg ctx env arg
+        return (code ++ [I_StructGet (teAddrIdx te) hsAddrFieldArr])
+      addrBaseOf arg = do
+        code <- cmpAddrArg ctx env arg
+        return (code ++ [I_StructGet (teAddrIdx te) hsAddrFieldBase])
+      addrElemOf addr off = do
+        baseCode <- addrBaseOf addr
+        offCode <- cmpIntArg ctx env off
+        return (baseCode ++ offCode ++ [I_I64Add, I_I32WrapI64])
+      addrContentsArm = case args of
+        [arr] -> do
+          arrCode <- cmpRefArg ctx env byteRef arr
+          return (arrCode ++ [I_I64Const 0, I_StructNew (teAddrIdx te)], [addrRef])
+        _ -> refuse "intrinsic arity disagrees"
+      addrReadArm = case args of
+        [addr, off] -> do
+          arrCode <- addrArrOf addr
+          idxCode <- addrElemOf addr off
+          return (arrCode ++ idxCode ++ [I_ArrayGetU (teByteArrIdx te), I_I64ExtendI32U], [VT_I64])
+        _ -> refuse "intrinsic arity disagrees"
       wrap code = code ++ [I_I32WrapI64]
       -- See Note [Sequential synchronisation cells in WasmGC].
       cellIdx = teSyncCellIdx te
@@ -7769,6 +7938,39 @@ cmpIntrinsic ctx env name args isTail = do
         arrCode <- cmpRefArg ctx env byteRef arr
         idxCode <- wrap <$> cmpIntArg ctx env idx
         return (arrCode ++ idxCode ++ [I_ArrayGetU (teByteArrIdx te), I_I64ExtendI32U], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    -- See Note [Addr# segments in WasmGC]: offset reads index
+    -- @(base + off)@ of the backing @$ByteArr@ (operand fragments
+    -- are effect-free per the wide-lane precedent, so the wrapper
+    -- fragment re-emits per field); the state-paired read shares
+    -- the index shape after state erasure; the UTF-8 write stores
+    -- the low byte and leaves the erased state word @0@;
+    -- @plusAddr#@ mints a wrapper with the base advanced.
+    "indexCharOffAddr#" -> addrReadArm
+    "indexWord8OffAddr#" -> addrReadArm
+    "readWord8OffAddr#" -> addrReadArm
+    "writeWord8OffAddr#" -> case args of
+      -- A direct static segment is immutable: writing it
+      -- refuses fail-closed instead of mutating a copy.
+      [MLitArg (StringLit _), _, _] ->
+        refuse "writeWord8OffAddr# to a static segment"
+      [addr, off, val] -> do
+        arrCode <- addrArrOf addr
+        idxCode <- addrElemOf addr off
+        valCode <- wrap <$> cmpIntArg ctx env val
+        return (arrCode ++ idxCode ++ valCode ++ [I_ArraySet (teByteArrIdx te), I_I64Const 0], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    -- See Note [Addr# segments in WasmGC]: the byte-array
+    -- contents conversions the UTF-8 encode loops start from:
+    -- wrap the backing array at base 0.
+    "mutableByteArrayContents#" -> addrContentsArm
+    "byteArrayContents#" -> addrContentsArm
+    "plusAddr#" -> case args of
+      [addr, off] -> do
+        arrCode <- addrArrOf addr
+        baseCode <- addrBaseOf addr
+        offCode <- cmpIntArg ctx env off
+        return (arrCode ++ baseCode ++ offCode ++ [I_I64Add, I_StructNew (teAddrIdx te)], [addrRef])
       _ -> refuse "intrinsic arity disagrees"
     -- See Note [Signed byte-array indexing in WasmGC]: packed-i8
     -- sign-extending reads (mutable and frozen twins), and the
@@ -10392,6 +10594,12 @@ cmpLet ctx env binder rhs body isTail = do
 -- (parents verify), tail mode requires the enclosing results.
 cmpExpr :: Ctx -> Env -> MstgExpr -> Bool -> Either String ([Instr], [ValType])
 cmpExpr ctx env expr isTail = case expr of
+  -- See Note [Addr# segments in WasmGC]: a residual static
+  -- segment materialises as a fresh @$Addr@ wrapper.
+  MLit (StringLit hex) -> do
+    (code, sort) <- cmpStaticAddr ctx env hex
+    _ <- checkTail (cxTe ctx) env [sort] isTail
+    return (code, [sort])
   MLit lit -> do
     sort <- litSort lit
     _ <- checkTail (cxTe ctx) env [sort] isTail
@@ -11796,6 +12004,24 @@ litWord lit
 -- every downstream pass observes ordinary constructor lets.
 -- See Note [CString literals in WasmGC].
 --
+-- Note [Static Addr# segments in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Beyond @unpackCString#@ (See Note [CString literals in
+-- WasmGC]), a static segment can be read by constant-offset
+-- @indexCharOffAddr#@\/@indexWord8OffAddr#@, advanced by
+-- @plusAddr#@ and compared by @minusAddr#@: 'rwCStringExpr'
+-- folds those over a literal segment (or a collected literal
+-- binder) to the byte, the suffix segment and 0 respectively,
+-- in range only. Every other shape -- a dynamic offset, a
+-- case-binder segment, a mutable buffer -- lowers on the
+-- runtime @$Addr@ wrapper lane (See Note [Addr# segments in
+-- WasmGC] in 'WasmGcAst'): @writeWord8OffAddr#@ is the UTF-8
+-- write primitive there, over a @$ByteArr@ reached by
+-- @plusAddr#@ adjustment. Writes to a static segment are never
+-- folded and refuse at the wrapper gate when the segment was
+-- not produced by this lane.
+-- See Note [Static Addr# segments in WasmGC].
+
 -- | Rewrite one module, materialising @unpackCString#@ literals
 -- (See Note [CString literals in WasmGC]). Total: every mismatch
 -- keeps the input shape.
@@ -11906,6 +12132,24 @@ rwCStringExpr used addrLits expr = case expr of
   MVar _ -> expr
   MLit _ -> expr
   MCon _ _ -> expr
+  -- See Note [Addr# segments in WasmGC]: constant-offset reads
+  -- over a static segment fold to the byte itself, @plusAddr#@
+  -- over a static segment re-denotes the suffix segment, and
+  -- @minusAddr#@ over one segment is 0. Dynamic offsets and
+  -- non-static bases keep their stock shape and lower (or
+  -- refuse) on the runtime wrapper lane; writes to a static
+  -- segment are never folded.
+  MOp (MPrimOp name) args _ _
+    | name `elem` ["indexCharOffAddr#", "indexWord8OffAddr#"]
+    , Just byte <- staticByteAt addrLits args ->
+        MLit (NumberLit "int" (show byte))
+    | name == "plusAddr#"
+    , Just hex <- staticPlusHex addrLits args ->
+        MLit (StringLit hex)
+    | name == "minusAddr#"
+    , Just () <- staticSameSeg addrLits args ->
+        MLit (NumberLit "int" "0")
+    | otherwise -> expr
   MOp _ _ _ _ -> expr
   MDirectCall _ _ _ -> expr
   MPureRecCall _ _ _ _ -> expr
@@ -11935,7 +12179,13 @@ rwCStringExpr used addrLits expr = case expr of
 -- non-hex-digit payloads refuse by returning 'Nothing' so the
 -- case keeps its stock shape and fails closed downstream.
 decodeCStringHex :: String -> Maybe [Int]
-decodeCStringHex text = takeWhile (/= 0) <$> go text
+decodeCStringHex text = takeWhile (/= 0) <$> decodeCStringHexAll text
+
+-- | Decode a 'StringLit' hex payload in full, terminator byte
+-- included (See Note [Addr# segments in WasmGC]): the segment
+-- bytes a static @Addr#@ denotes, stopping nowhere.
+decodeCStringHexAll :: String -> Maybe [Int]
+decodeCStringHexAll text = go text
   where
     go [] = Just []
     go (a : b : rest) = case (hexVal a, hexVal b) of
@@ -11974,6 +12224,56 @@ cstringSpineExpr used bytes =
     headIdent = case bytes of
       [] -> binderIdent nilBinder
       _ -> binderIdent (spineBinder 0)
+
+-- | Static segment hex of an @Addr#@ argument: a direct literal
+-- or a variable in the collected literal table (See Note
+-- [Addr# segments in WasmGC]).
+staticSegHex :: Map.Map MstgIdent String -> MstgArg -> Maybe String
+staticSegHex _ (MLitArg (StringLit hex)) = Just hex
+staticSegHex table (MVarArg ident) = Map.lookup ident table
+staticSegHex _ _ = Nothing
+
+-- | Literal @Int#@ argument value, total.
+staticOffVal :: MstgArg -> Maybe Integer
+staticOffVal (MLitArg (NumberLit _ text)) = tolerantDecimal text
+staticOffVal (MLitArg (CharLit text)) = tolerantDecimal text
+staticOffVal _ = Nothing
+
+-- | Byte at a constant offset of a static segment, in range
+-- only (See Note [Addr# segments in WasmGC]).
+staticByteAt :: Map.Map MstgIdent String -> [MstgArg] -> Maybe Int
+staticByteAt table [addrArg, offArg] = do
+  hex <- staticSegHex table addrArg
+  bytes <- decodeCStringHex hex
+  off <- staticOffVal offArg
+  case indexList bytes (fromInteger off) of
+    Just byte -> Just byte
+    Nothing -> Nothing
+staticByteAt _ _ = Nothing
+
+-- | Suffix segment hex after a constant @plusAddr#@ advance.
+staticPlusHex :: Map.Map MstgIdent String -> [MstgArg] -> Maybe String
+staticPlusHex table [addrArg, offArg] = do
+  hex <- staticSegHex table addrArg
+  bytes <- decodeCStringHexAll hex
+  off <- staticOffVal offArg
+  k <- if off < 0 then Nothing else Just (fromInteger off :: Int)
+  return (concatMap hexByte (drop k bytes))
+  where
+    hexByte b = [hexDig (b `div` 16), hexDig (b `mod` 16)]
+    hexDig n = case indexList "0123456789abcdef" n of
+      Just c -> c
+      Nothing -> '0'
+staticPlusHex _ _ = Nothing
+
+-- | @Just ()@ when both @minusAddr#@ operands denote the one
+-- same static segment.
+staticSameSeg :: Map.Map MstgIdent String -> [MstgArg] -> Maybe ()
+staticSameSeg table [a, b] = case (staticSegHex table a, staticSegHex table b) of
+  (Just hexA, Just hexB)
+    | hexA == hexB -> Just ()
+  _ -> Nothing
+staticSameSeg _ _ = Nothing
 
 -- | Rewrite one module, folding known literals (See Note
 -- [Known-literal folding in WasmGC]). Total: every mismatch keeps
@@ -15581,6 +15881,10 @@ valSortsResolved
   -> MstgExpr
   -> Either String [ValType]
 valSortsResolved te idxToRaw callee env expr = case expr of
+  -- See Note [Addr# segments in WasmGC]: residual static segment.
+  MLit (StringLit _)
+    | teAddrIdx te < recLen te -> Right [VT_Ref (RefType True (HT_Var (teAddrIdx te)))]
+    | otherwise -> refuse "string literals are unsupported"
   MLit lit -> (: []) <$> litSort lit
   MVar ident
     | isWasmBottom ident -> Right [VT_I64]
@@ -15645,6 +15949,10 @@ valSortsResolved te idxToRaw callee env expr = case expr of
             cellValueSortResolved te resReps
         -- See Note [Mutable byte reads and sizes in WasmGC].
         | name == "readWord8Array#" -> Right [VT_I64]
+        -- See Note [Addr# segments in WasmGC].
+        | name `elem` ["indexCharOffAddr#", "indexWord8OffAddr#", "readWord8OffAddr#", "writeWord8OffAddr#"] -> Right [VT_I64]
+        | name == "plusAddr#" -> Right [addrSort]
+        | name `elem` ["mutableByteArrayContents#", "byteArrayContents#"] -> Right [addrSort]
         -- See Note [Signed byte-array indexing in WasmGC].
         | name `elem` ["indexInt8Array#", "readInt8Array#", "writeInt8Array#"] -> Right [VT_I64]
         -- See Note [Scalar-width byte-array accessors in WasmGC].
@@ -15715,6 +16023,7 @@ valSortsResolved te idxToRaw callee env expr = case expr of
       syncCellSort = VT_Ref (RefType True (HT_Var (teSyncCellIdx te)))
       -- See Note [StablePtr and Weak explicit tables in WasmGC].
       stablePtrSort = VT_Ref (RefType True (HT_Var (teStablePtrIdx te)))
+      addrSort = VT_Ref (RefType True (HT_Var (teAddrIdx te)))
       cellValueSortResolved te_ reps = case reps of
         [MstgRep "lifted"] -> Right [closureSort te_]
         _ -> refuse "unboxed cell values unsupported"
@@ -15811,6 +16120,7 @@ valSortsResolved te idxToRaw callee env expr = case expr of
       RSyncCell -> fmap ((,) ident) (concreteSort te raw)
       RStablePtr -> fmap ((,) ident) (concreteSort te raw)
       RWeak -> fmap ((,) ident) (concreteSort te raw)
+      RAddr -> fmap ((,) ident) (concreteSort te raw)
       RExtern -> fmap ((,) ident) (concreteSort te raw)
     conValSort con = do
       _ <- heapFieldsOf te con
@@ -15959,6 +16269,7 @@ concreteSort te raw = case raw of
   RSyncCell -> Right (VT_Ref (RefType True (HT_Var (teSyncCellIdx te))))
   RStablePtr -> Right (VT_Ref (RefType True (HT_Var (teStablePtrIdx te))))
   RWeak -> Right (VT_Ref (RefType True (HT_Var (teWeakIdx te))))
+  RAddr -> Right (VT_Ref (RefType True (HT_Var (teAddrIdx te))))
   RExtern -> Right (VT_Ref (RefType True HT_Extern))
   -- Tier-2 partial-application fields (See Note [Tier-2
   -- partial-application dispatch in WasmGC]): bare-funcref fields
