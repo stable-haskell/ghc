@@ -79,8 +79,9 @@ import java.util.function.Predicate;
  * </ul>
  *
  * <p>{@code $pure} unboxed workers are emitted for leaves whose signature
- * fits the raw convention: at most 6 single-rep formals of kind {@code INT,
- * WORD, INT64, WORD64, CHAR, DOUBLE, FLOAT, LIFTED, UNLIFTED} (w278: plus
+ * fits the raw convention: at most 8 single-rep formals of kind {@code INT,
+ * WORD, INT64, WORD64, CHAR, DOUBLE, FLOAT, LIFTED, UNLIFTED, ADDR}
+ * (w283-s4a: ADDR on the Object ref lane; w278: plus
  * the narrow {@code INT8/16/32}, {@code WORD8/16/32} lanes, canonical on
  * the long lane with sized-primop re-narrowing) and exactly
  * one single-rep result of a word kind (returned as {@code long}), a
@@ -397,7 +398,13 @@ final class PureWorkerLowering {
   }
 
   private static boolean isRefKind(Rep.Kind k) {
-    return k == Rep.Kind.LIFTED || k == Rep.Kind.UNLIFTED;
+    // w283-s4a: ADDR rides the one-slot Object ref lane exactly like
+    // UNLIFTED (laneDesc/slotSize already classify it ref), so Addr#
+    // scalar helpers (identity/threading leaves over pointer formals)
+    // fit $pure. Admission stays signature-only: addrToWord#/wordToAddr#
+    // operands stay refused below, and carrierLane keeps ADDR out of
+    // every multi-result carrier shape.
+    return k == Rep.Kind.LIFTED || k == Rep.Kind.UNLIFTED || k == Rep.Kind.ADDR;
   }
 
   /**
@@ -3751,9 +3758,9 @@ final class PureWorkerLowering {
         return ptrWordOp(op, scope);
       }
       // W258-05: the ADDR-lane pointer words stay refused in $pure.
-      // addrToWord#/wordToAddr# need an Addr# carrier, and ADDR is not
-      // a $pure lane (no $pure signature, local, or case shape carries
-      // it); the $jvmDirect worker owns both legs instead.
+      // addrToWord#/wordToAddr# need an Addr# carrier; w283-s4a admits
+      // ADDR only as a signature ref lane (identity/threading leaves),
+      // never as a primop operand here — these legs stay on $jvmDirect.
       if ("addrToWord#".equals(op.op().name())
           || "wordToAddr#".equals(op.op().name())) {
         return false;

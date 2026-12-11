@@ -2560,18 +2560,28 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
+   * w283-s4a bound: non-void value formals of one {@code $jvmDirect}
+   * worker, aligned with the {@code $pure} cap (8) and the Codegen
+   * {@code directUnboxedFormalsOk} lane gate. One worker method per
+   * admitted closure regardless of arity, so widening 6-&gt;8 adds no
+   * methods (METHODS_SAFE census unchanged in count; descriptors grow
+   * by at most two lanes against the POOL_SAFE-gated census). Depth,
+   * quantum, and total-step bounce bounds are untouched
+   * (INV-STACK-004): recursive calls still pass {@code depth - 1}.
+   */
+  static final int MAX_JVM_DIRECT_FORMALS = 8;
+
+  /**
    * W24b: whether the closure's signature fits the raw {@code $jvmDirect}
-   * convention: at most 6 formals of admitted value lanes
-   * (long-carried word lanes including 64-bit and sub-word, plus lifted
-   * and unlifted references; zero-width state formals are erased and take
-   * no slot), and exactly one non-void admitted result — or an all-void
-   * (state-threaded) result. Address, vector, boxed, and FP lanes stay on
-   * the eager path (fail-closed).
+   * convention: at most {@link #MAX_JVM_DIRECT_FORMALS} non-void formals
+   * of admitted value lanes (long-carried word lanes including 64-bit
+   * and sub-word, plus lifted, unlifted, and address references;
+   * zero-width state formals are erased and take no slot), and exactly
+   * one non-void admitted result — or an all-void (state-threaded)
+   * result. Vector, boxed, and FP lanes stay on the eager path
+   * (fail-closed).
    */
   static boolean jvmDirectSig(Closure cl) {
-    if (cl.args().size() > 6) {
-      return false;
-    }
     int values = 0;
     for (Binder a : cl.args()) {
       if (isVoidFormal(a)) {
@@ -2582,7 +2592,7 @@ final class JvmDirectWorkerLowering {
       }
       values++;
     }
-    if (values > 6) {
+    if (values > MAX_JVM_DIRECT_FORMALS) {
       return false;
     }
     Rep r = resultRep(cl);
@@ -3189,7 +3199,7 @@ final class JvmDirectWorkerLowering {
   /**
    * W24b: resolve one candidate: drop thunks (zero-arg closures carry
    * update/memoization semantics no worker may duplicate), demand
-   * admitted value lanes on formals (at most 6) and on every
+   * admitted value lanes on formals (at most {@link #MAX_JVM_DIRECT_FORMALS}) and on every
    * read-only captured free variable (at most 6; the state token erases),
    * and skip fellow-node references (calls, not captures). Unbound free
    * variables refuse the candidate (fail-closed).
@@ -3218,8 +3228,8 @@ final class JvmDirectWorkerLowering {
       }
       values++;
     }
-    if (values > 6) {
-      liftDbg(c, "refuse >6 value formals");
+    if (values > MAX_JVM_DIRECT_FORMALS) {
+      liftDbg(c, "refuse >" + MAX_JVM_DIRECT_FORMALS + " value formals");
       return null;
     }
     Rep r = resultRep(cl);
