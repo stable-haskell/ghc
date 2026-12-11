@@ -1133,6 +1133,15 @@ public final class IntegerFastOps {
     if (eq != null) {
       return eq;
     }
+    // w280: 1-2 limb pairs (at least one side genuinely 2-limb wide, or
+    // a wide side against a small side) ride the register-only 128-bit
+    // GCD lane before the single-word tail declines them to the exact
+    // BigNatOps chain (two magnitude clones + Stein loop). Zero clones,
+    // zero temporary arrays; single-word pairs keep the word tail.
+    Con wide = evalGcdFast128(f, aSmall, bSmall, wa, wb, la, lb, ea, eb, isInfo, ipInfo);
+    if (wide != null) {
+      return wide;
+    }
     // Single-word pairs: both magnitudes fit in one unsigned word, so
     // the register-only unsigned binary GCD decides with zero clones
     // and zero wrapper allocation. Zero, unit, and equal shapes already
@@ -1214,6 +1223,32 @@ public final class IntegerFastOps {
     ByteArray ba = BigNatOps.pack(new long[] {g}, 1);
     AllocationCharge.chargeAfterSuccess(f, 48L);
     return new Con.R1(ipInfo, ba);
+  }
+
+  /**
+   * w280: 128-bit GCD arm (See Note [Zero, unit, and single-limb GCD fast
+   * paths]). Answers when both magnitudes fit in two limbs and at least
+   * one side is genuinely 2-limb (smaller shapes keep the word tail
+   * below, bit-identical either way); otherwise {@code null}. Magnitudes
+   * decode into scalar (hi:lo) pairs straight from the borrowed limb
+   * views / small words — zero clones, zero temporary arrays — and the
+   * register-only {@link BigNatOps#gcd128Con} core boxes the answer.
+   */
+  private static Con evalGcdFast128(
+      Fiber f, boolean aSmall, boolean bSmall, long wa, long wb,
+      long[] la, long[] lb, int ea, int eb, Info isInfo, Info ipInfo) {
+    boolean a2 = aSmall || ea == 2;
+    boolean b2 = bSmall || eb == 2;
+    boolean aLe2 = aSmall || ea <= 2;
+    boolean bLe2 = bSmall || eb <= 2;
+    if (!aLe2 || !bLe2 || !(a2 && !aSmall || b2 && !bSmall)) {
+      return null;
+    }
+    long a1 = aSmall ? 0L : (ea > 1 ? la[1] : 0L);
+    long a0 = aSmall ? unsignedAbs(wa) : la[0];
+    long b1 = bSmall ? 0L : (eb > 1 ? lb[1] : 0L);
+    long b0 = bSmall ? unsignedAbs(wb) : lb[0];
+    return BigNatOps.gcd128Con(f, a1, a0, b1, b0, isInfo, ipInfo);
   }
 
   /** Unsigned magnitude of a small word as an unsigned 64-bit pattern. */

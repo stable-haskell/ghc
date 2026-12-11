@@ -5268,44 +5268,12 @@ public final class BigNatOps {
    * not both zero. Answers the trimmed GCD (zero is the empty array).
    */
   static long[] gcdPair(long a1, long a0, long b1, long b0) {
-    // u/v working pairs in [lo, hi] slots; two tiny arrays allocated
-    // once, then zero allocation inside the loop.
-    long[] u = new long[] {a0, a1};
-    long[] v = new long[] {b0, b1};
-    int sza = ctzPair(u[1], u[0]);
-    int szb = ctzPair(v[1], v[0]);
-    int shift = Math.min(sza, szb);
-    shrPairInPlace(u, sza);
-    shrPairInPlace(v, szb);
-    while (!isZeroPair(v[1], v[0])) {
-      if (isZeroPair(u[1], u[0])) {
-        u[0] = v[0];
-        u[1] = v[1];
-        break;
-      }
-      shrPairInPlace(v, ctzPair(v[1], v[0]));
-      if (cmpPair(u[1], u[0], v[1], v[0]) > 0) {
-        long t0 = u[0];
-        long t1 = u[1];
-        u[0] = v[0];
-        u[1] = v[1];
-        v[0] = t0;
-        v[1] = t1;
-      }
-      // v -= u (v >= u here).
-      long d0 = v[0] - u[0];
-      long borrow = Long.compareUnsigned(v[0], u[0]) < 0 ? 1L : 0L;
-      long d1 = v[1] - u[1] - borrow;
-      v[0] = d0;
-      v[1] = d1;
-    }
-    // u << shift (the GCD divides both inputs, so at most 2 limbs).
-    long[] big = shlPair(u[1], u[0], shift);
-    int eff = big.length;
-    while (eff > 0 && big[eff - 1] == 0L) {
-      eff--;
-    }
-    return Arrays.copyOf(big, eff);
+    // w280: register-only core (gcd128Into); the only allocation is the
+    // exact trimmed result (was: u/v staging arrays + 3-limb shlPair +
+    // a trimming copyOf, four arrays per call).
+    long[] out = new long[2];
+    int len = gcd128Into(a1, a0, b1, b0, out);
+    return len == 2 ? out : len == 1 ? new long[] {out[0]} : EMPTY_MAG;
   }
 
   /** Logical right shift of a (hi:lo) pair by {@code n} bits, in place. */
@@ -5379,6 +5347,24 @@ public final class BigNatOps {
       long r = mulModWord(fa, fb, m0);
       return r == 0L ? new long[0] : new long[] {r};
     }
+    if (mn == 2 && an <= 2 && bn <= 2 && (m[0] & 1L) != 0L) {
+      // w280: scalar Montgomery lane: reduce both sides in registers,
+      // two CIOS multiplies (a*b*R^-1, then *R^2 to leave Montgomery
+      // form) over one reused scratch. No product/quotient arrays.
+      long[] ra = new long[2];
+      long[] rb = new long[2];
+      rem128x128Into(ra, an > 1 ? a[1] : 0L, a[0], m[1], m[0]);
+      rem128x128Into(rb, bn > 1 ? b[1] : 0L, b[0], m[1], m[0]);
+      long[] r2 = new long[2];
+      pow2Mod128Into(m[1], m[0], 256, r2);
+      long[] t = new long[5];
+      long[] tmp = new long[2];
+      long n0inv = montN0Inv(m[0]);
+      montMul2Into(tmp, t, ra[1], ra[0], rb[1], rb[0], m[1], m[0], n0inv);
+      long[] out = new long[2];
+      montMul2Into(out, t, tmp[1], tmp[0], r2[1], r2[0], m[1], m[0], n0inv);
+      return out[1] != 0L ? out : out[0] != 0L ? new long[] {out[0]} : EMPTY_MAG;
+    }
     long[] p = mulLimbs(a, an, b, bn);
     int pn = effectiveLength(p, p.length);
     if (pn == 0) {
@@ -5411,9 +5397,190 @@ public final class BigNatOps {
       return r == 0L ? new long[0] : new long[] {r};
     }
     if ((m[0] & 1L) != 0L) {
+      if (mn == 2 && baseLen <= 2) {
+        // w280: scalar 2-limb Montgomery ladder (see powModOdd2Into).
+        long[] out = new long[2];
+        int len = powModOdd2Into(baseLen > 1 ? base[1] : 0L, base[0], e, en,
+            m[1], m[0], out);
+        return len == 2 ? out : len == 1 ? new long[] {out[0]} : EMPTY_MAG;
+      }
       return powModOddSmall(base, baseLen, e, en, m, mn);
     }
     return powModEven(base, baseLen, e, en, m, mn);
+  }
+
+  /**
+   * w280: {@code 2^(64*bits) mod m} for a 2-limb odd/even modulus into
+   * caller {@code out[0..2)}, by scalar doubling (x &lt; m, so 2x needs
+   * one conditional subtract; the dropped bit-128 wraps exactly in
+   * {@code long} arithmetic). Zero allocation.
+   */
+  private static void pow2Mod128Into(long m1, long m0, int bits, long[] out) {
+    long h = 0L;
+    long l = 1L;
+    for (int i = 0; i < bits; i++) {
+      long carry = h >>> 63;
+      h = (h << 1) | (l >>> 63);
+      l <<= 1;
+      if (carry != 0L || Long.compareUnsigned(h, m1) > 0
+          || (h == m1 && Long.compareUnsigned(l, m0) >= 0)) {
+        long bor = Long.compareUnsigned(l, m0) < 0 ? 1L : 0L;
+        l -= m0;
+        h = h - m1 - bor;
+      }
+    }
+    out[0] = l;
+    out[1] = h;
+  }
+
+  /**
+   * w280: scalar 2-limb Montgomery multiply {@code a*b*R^-1 mod m}
+   * ({@code R = 2^128}, inputs {@code < m}, odd {@code m}) into caller
+   * {@code out[0..2)}, reusing caller scratch {@code t[0..5)} across
+   * calls. The schoolbook product and CIOS reduction run on scalar
+   * limb locals selected from (a1:a0)/(b1:b0)/(m1:m0); no array is
+   * allocated per multiply (scratch is allocated once per powMod).
+   */
+  private static void montMul2Into(long[] out, long[] t,
+      long a1, long a0, long b1, long b0, long m1, long m0, long n0inv) {
+    java.util.Arrays.fill(t, 0L);
+    for (int i = 0; i < 2; i++) {
+      long ai = i == 0 ? a0 : a1;
+      if (ai == 0L) {
+        continue;
+      }
+      long carry = 0L;
+      long carryTop = 0L;
+      int q = i;
+      for (int j = 0; j < 2; j++, q++) {
+        long bj = j == 0 ? b0 : b1;
+        long pLo = ai * bj;
+        long pHi = Math.unsignedMultiplyHigh(ai, bj);
+        long s = t[q] + pLo;
+        long c = Long.compareUnsigned(s, t[q]) < 0 ? 1L : 0L;
+        s += carry;
+        c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+        long before = s;
+        s += carryTop;
+        c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+        t[q] = s;
+        long nc = pHi + c;
+        carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+        carry = nc;
+      }
+      long s = t[q] + carry;
+      long c = Long.compareUnsigned(s, t[q]) < 0 ? 1L : 0L;
+      long before = s;
+      s += carryTop;
+      c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+      t[q] = s;
+      carry = c;
+      q++;
+      while (carry != 0L && q < t.length) {
+        long w = t[q] + carry;
+        carry = Long.compareUnsigned(w, t[q]) < 0 ? 1L : 0L;
+        t[q] = w;
+        q++;
+      }
+    }
+    for (int i = 0; i < 2; i++) {
+      long u = t[i] * n0inv;
+      long carry = 0L;
+      long carryTop = 0L;
+      for (int j = 0; j < 2; j++) {
+        long mj = j == 0 ? m0 : m1;
+        long pLo = u * mj;
+        long pHi = Math.unsignedMultiplyHigh(u, mj);
+        long s = t[i + j] + pLo;
+        long c = Long.compareUnsigned(s, t[i + j]) < 0 ? 1L : 0L;
+        s += carry;
+        c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+        long before = s;
+        s += carryTop;
+        c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+        t[i + j] = s;
+        long nc = pHi + c;
+        carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+        carry = nc;
+      }
+      int p = i + 2;
+      long s = t[p] + carry;
+      long c = Long.compareUnsigned(s, t[p]) < 0 ? 1L : 0L;
+      long before = s;
+      s += carryTop;
+      c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+      t[p] = s;
+      int q = p + 1;
+      while (c != 0L && q < t.length) {
+        long w = t[q] + c;
+        c = Long.compareUnsigned(w, t[q]) < 0 ? 1L : 0L;
+        t[q] = w;
+        q++;
+      }
+    }
+    boolean ge = t[4] != 0L || Long.compareUnsigned(t[3], m1) > 0
+        || (t[3] == m1 && Long.compareUnsigned(t[2], m0) >= 0);
+    if (ge) {
+      long bor = Long.compareUnsigned(t[2], m0) < 0 ? 1L : 0L;
+      t[2] -= m0;
+      t[3] = t[3] - m1 - bor;
+    }
+    out[0] = t[2];
+    out[1] = t[3];
+  }
+
+  /**
+   * w280: scalar odd 2-limb Montgomery ladder {@code base^e mod m} into
+   * caller {@code out[0..2)}; answers the effective length. Caller
+   * guarantees {@code 0 <= base < m}, {@code e > 0} ({@code en >= 1},
+   * top limb nonzero), odd {@code m} with {@code m1 != 0}. Buffers
+   * ({@code t}, accumulator pair, base-in-Montgomery pair, R^2 pair)
+   * are allocated once here; the bit loop allocates nothing (was:
+   * {@code quotRemMag} R^2 staging plus two {@code padLimbs} copies
+   * and a trimming {@code copyOf} in {@link #powModOddSmall}).
+   */
+  static int powModOdd2Into(long base1, long base0, long[] e, int en,
+      long m1, long m0, long[] out) {
+    long n0inv = montN0Inv(m0);
+    long[] r2 = new long[2];
+    pow2Mod128Into(m1, m0, 256, r2);
+    long[] t = new long[5];
+    long[] bMon = new long[2];
+    montMul2Into(bMon, t, base1, base0, r2[1], r2[0], m1, m0, n0inv);
+    long[] acc = new long[2];
+    long[] tmp = new long[2];
+    montMul2Into(acc, t, 0L, 1L, r2[1], r2[0], m1, m0, n0inv);
+    int totalBits = ((en - 1) << 6) + (64 - Long.numberOfLeadingZeros(e[en - 1]));
+    for (int bit = totalBits - 1; bit >= 0; bit--) {
+      montMul2Into(tmp, t, acc[1], acc[0], acc[1], acc[0], m1, m0, n0inv);
+      long[] swap = acc;
+      acc = tmp;
+      tmp = swap;
+      if (((e[bit >>> 6] >>> (bit & 63)) & 1L) != 0L) {
+        montMul2Into(tmp, t, acc[1], acc[0], bMon[1], bMon[0], m1, m0, n0inv);
+        swap = acc;
+        acc = tmp;
+        tmp = swap;
+      }
+    }
+    montMul2Into(out, t, acc[1], acc[0], 0L, 1L, m1, m0, n0inv);
+    return out[1] != 0L ? 2 : out[0] != 0L ? 1 : 0;
+  }
+
+  /** w280: scalar {@code (a1:a0) % (m1:m0)} into caller {@code out[0..2)}. */
+  private static void rem128x128Into(long[] out, long a1, long a0, long m1, long m0) {
+    if (Long.compareUnsigned(a1, m1) < 0
+        || (a1 == m1 && Long.compareUnsigned(a0, m0) < 0)) {
+      out[0] = a0;
+      out[1] = a1;
+      return;
+    }
+    long q = div22(a1, a0, m1, m0);
+    long p0 = q * m0;
+    long pmid = Math.unsignedMultiplyHigh(q, m0) + q * m1;
+    long bor = Long.compareUnsigned(a0, p0) < 0 ? 1L : 0L;
+    out[0] = a0 - p0;
+    out[1] = a1 - pmid - bor;
   }
 
   /**
@@ -6962,6 +7129,44 @@ public final class BigNatOps {
    * on the 2-limb lane). Bit-identical to the array Stein core.
    */
   private static long[] gcdScalar2(long a1, long a0, long b1, long b0) {
+    long[] out = new long[2];
+    int len = gcd128Into(a1, a0, b1, b0, out);
+    return len == 2 ? out : len == 1 ? new long[] {out[0]} : EMPTY_MAG;
+  }
+
+  /** Scalar {@code (g1:g0) << s} into {@code out[0..2)} (gcd fits 2 limbs). */
+  private static void shl128Into(long g1, long g0, int s, long[] out) {
+    if (s == 0) {
+      out[0] = g0;
+      out[1] = g1;
+    } else if (s >= 64) {
+      out[0] = 0L;
+      out[1] = g0 << (s - 64); // gcd invariant: g1 == 0 here (s>=64 strips both)
+    } else {
+      out[0] = g0 << s;
+      out[1] = (g1 << s) | (g0 >>> (64 - s));
+    }
+  }
+
+  /**
+   * w280: register-only 128-bit GCD core. Writes the trimmed gcd of the
+   * (hi:lo) pairs into caller-owned {@code out[0..2)} and answers its
+   * effective length (0, 1, or 2). Zero pair steps run in scalar locals
+   * only: no temporary array exists at any point in the loop, on either
+   * the 1-limb word finish or the 2-limb Lehmer Euclid. Total: zero
+   * inputs answer the other side (length 0 only when both are zero).
+   */
+  static int gcd128Into(long a1, long a0, long b1, long b0, long[] out) {
+    if ((a1 | a0) == 0L) {
+      out[0] = b0;
+      out[1] = b1;
+      return b1 != 0L ? 2 : b0 != 0L ? 1 : 0;
+    }
+    if ((b1 | b0) == 0L) {
+      out[0] = a0;
+      out[1] = a1;
+      return a1 != 0L ? 2 : 1;
+    }
     int za = ctz128(a1, a0);
     int zb = ctz128(b1, b0);
     int s = Math.min(za, zb);
@@ -6970,11 +7175,48 @@ public final class BigNatOps {
     long v1 = shr128Limb(b1, b0, zb, true);
     long v0 = shr128Limb(b1, b0, zb, false);
     if (u1 == 0L && v1 == 0L) {
-      return shl128Trimmed(0L, gcdWordUnsigned(u0, v0), s);
+      shl128Into(0L, gcdWordUnsigned(u0, v0), s, out);
+    } else {
+      gcdLehmer2Into(u1, u0, v1, v0, out);
+      shl128Into(out[1], out[0], s, out);
     }
-    long[] g = gcdLehmer2(u1, u0, v1, v0);
-    long g1 = g.length > 1 ? g[1] : 0L;
-    return shl128Trimmed(g1, g[0], s);
+    return out[1] != 0L ? 2 : out[0] != 0L ? 1 : 0;
+  }
+
+  /**
+   * w280: 128-bit GCD packed straight into its result {@code ByteArray}.
+   * The single {@code long[2]} scratch becomes the payload on the
+   * 2-limb answer (zero-copy {@link ByteArray#wrapWords}); 1-limb and
+   * zero answers allocate only the exact payload. No temporary array
+   * is retained on any lane.
+   */
+  static ByteArray gcd128Packed(long a1, long a0, long b1, long b0) {
+    long[] out = new long[2];
+    int len = gcd128Into(a1, a0, b1, b0, out);
+    if (len == 2) {
+      return ByteArray.wrapWords(out, 16);
+    }
+    return len == 1 ? ByteArray.wrapWords(new long[] {out[0]}, 8) : new ByteArray(0);
+  }
+
+  /**
+   * w280: 128-bit GCD as a canonical {@code Integer} {@link Con}:
+   * {@code IS} when the gcd fits in a signed word (zero included),
+   * otherwise a single-packed {@code IP} payload (the scratch pair
+   * becomes the payload on the 2-limb answer). Charge mirrors the
+   * single-limb pack leg in {@code IntegerFastOps.evalGcdFastWord}.
+   */
+  static Con gcd128Con(Fiber f, long a1, long a0, long b1, long b0,
+      Info isInfo, Info ipInfo) {
+    long[] out = new long[2];
+    int len = gcd128Into(a1, a0, b1, b0, out);
+    if (len < 2 && out[0] >= 0L) {
+      return boxIS(f, out[0], isInfo);
+    }
+    ByteArray ba = len == 2 ? ByteArray.wrapWords(out, 16)
+        : ByteArray.wrapWords(new long[] {out[0]}, 8);
+    AllocationCharge.chargeAfterSuccess(f, 48L);
+    return new Con.R1(ipInfo, ba);
   }
 
   /**
@@ -7170,6 +7412,13 @@ public final class BigNatOps {
    * only for gcd(0, 0)).
    */
   private static long[] gcdLehmer2(long a1, long a0, long b1, long b0) {
+    long[] out = new long[2];
+    gcdLehmer2Into(a1, a0, b1, b0, out);
+    return out[1] == 0L ? new long[] {out[0]} : out;
+  }
+
+  /** w280: {@link #gcdLehmer2} loop writing into caller {@code out[0..2)}. */
+  private static void gcdLehmer2Into(long a1, long a0, long b1, long b0, long[] out) {
     while ((b1 | b0) != 0L) {
       if (b1 == 0L) {
         long r = (a1 == 0L)
@@ -7206,7 +7455,8 @@ public final class BigNatOps {
         b0 = r0;
       }
     }
-    return a1 == 0L ? new long[]{a0} : new long[]{a0, a1};
+    out[0] = a0;
+    out[1] = a1;
   }
 
   /**
@@ -7453,13 +7703,13 @@ public final class BigNatOps {
     if (be == 1 && b0 == 0L) {
       be = 0;
     }
-    long[] g;
     if (ae <= 1 && be <= 1) {
-      g = new long[] {gcdWordUnsigned(a0, b0)};
+      long gw = gcdWordUnsigned(a0, b0);
+      f.r[0] = gw == 0L ? new ByteArray(0) : pack(new long[] {gw}, 1);
     } else {
-      g = gcdPair(a1, a0, b1, b0);
+      // w280: scalar packed lane (result array is the payload, no temps).
+      f.r[0] = gcd128Packed(a1, a0, b1, b0);
     }
-    f.r[0] = pack(g, g.length);
   }
 
   /**
@@ -8380,7 +8630,7 @@ public final class BigNatOps {
   }
 
   /** W12-3: {@code (x * y) mod m0} for {@code x, y < m0} (both may be 0/1). */
-  private static long mulModWord(long x, long y, long m0) {
+  static long mulModWord(long x, long y, long m0) { // w280: package-visible for Word64Ops
     if (x == 0L || y == 0L) {
       return 0L;
     }
@@ -16815,6 +17065,16 @@ public final class BigNatOps {
     }
     if (eff > BIGINTEGER_SHOW_CROSSOVER) {
       return bigIntegerDecimalBytes(mag, eff);
+    }
+    if (eff <= 2) {
+      // w280: 1-2 limb show in pure registers via decimalSmall4 (no work
+      // copy, no chunk vector, no ShowScratch rental); the exact-size
+      // output buffer is the only allocation. Byte-identical digits.
+      long w0 = mag[0];
+      long w1 = eff > 1 ? mag[1] : 0L;
+      byte[] out = new byte[decimalSmall4(w0, w1, 0L, 0L, eff, false, null)];
+      decimalSmall4(w0, w1, 0L, 0L, eff, false, out);
+      return out;
     }
     return decimalBytesBase(mag, eff);
   }
