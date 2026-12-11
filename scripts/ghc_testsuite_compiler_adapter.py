@@ -6,8 +6,11 @@
 Initial profile: JVM64/Java25, normal/opt/O2 compile_and_run, per-way
 compiler_always_flags default (normal -O0, opt -O1, O2 -O2). This is a
 target-specific recipe, NOT the native mk/test.mk lint recipe. Supplied
-flags are never discarded: supported options are passed to the installed
-native CLI; all others refuse before exec. --make denotes that CLI's
+flags are never discarded except the exact ``-static`` / ``-fPIC``
+native-linkage selectors (see Note [Adapter dropped native-linkage
+selectors]), which this target has no lane for and drops: supported
+options are passed to the installed native CLI; all others refuse
+before exec. --make denotes that CLI's
 existing fresh whole-source/module load and link, not native object
 generation. Exact -O0/-O1/-O2 preserve their order and repeats, so original
 per-test options follow the explicit default flag. O2 forwarding is source
@@ -1170,6 +1173,32 @@ _SAFE_HASKELL_TOGGLES = (
     "-package-trust",
 )
 
+# Note [Adapter dropped native-linkage selectors]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Live Pixel rows (job-1857/1859: ``th:T10697_source`` / ``T15815`` /
+# ``T15843`` via ``config.ghc_th_way_flags="-static"``, and ``th:T25252``
+# via ``-fPIC``) died rc=2 ``unsupported compiler flag ...; not dropped
+# or translated`` although the native oracle passes them. Both are
+# exact GHC ``NoArg`` selectors of the native linkage/relocation model
+# (GHC 9.14 ``Session.hs``: ``"static"`` removes ``WayDyn``; ``"fPIC"``
+# sets ``Opt_PIC``) and neither has a JVM lane: bytecode classes are
+# position-independent by construction, and JAR packaging always
+# bundles the RTS classes, so there is no static/dynamic RTS link
+# choice to honour. The installed native CLI already admits both
+# spellings as build-mode no-ops (w170 B7), so dropping the exact
+# tokens at this seam is deterministic on every variant route and can
+# never reach a lane that misinterprets them. Exact spellings only:
+# ``-fpic`` (not a GHC spelling), ``-fno-PIC``, ``-dynamic``,
+# ``-pie`` / ``-no-pie``, ``=`` payloads and suffixed forms keep the
+# fail-closed refusal below -- no polarity or namespace escape. The
+# ``T25252`` ``.c`` companion still refuses on its own C lane (see Note
+# [Adapter C-companion source refusal]); dropping ``-fPIC`` alone
+# admits no C FFI. See Note [Adapter dropped native-linkage selectors]
+# at the branch in :func:`compile_arguments`.
+_DROPPED_NATIVE_LINKAGE_FLAGS = (
+    "-static", "-fPIC",
+)
+
 # Note [Pixel adapter flag classification]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # ``job-1460`` (``d3`` ``temurin-jar/opt``) showed oracle-PASS rows the
@@ -1192,9 +1221,15 @@ _SAFE_HASKELL_TOGGLES = (
 #       ``=``-payload hole-fit width, ``_REFINEMENT_LEVEL_RE``; GHC
 #       ``intSuffix``).  Every other ``=`` payload still refuses.
 #
+#   DROP (exact spellings, never forwarded, never refused):
+#     * ``-static`` / ``-fPIC`` (see Note [Adapter dropped native-
+#       linkage selectors]): native linkage/relocation selectors with
+#       no JVM lane; bytecode is position-independent and JAR RTS
+#       packaging is unconditional, so both drop cleanly here.
+#
 #   REFUSE (fail closed, deliberately unchanged):
-#     * ``-fasm`` / ``-fllvm`` / ``-fvia-c`` / ``-fPIC``: they select a
-#       native code generator this lane does not have; forwarding would
+#     * ``-fasm`` / ``-fllvm`` / ``-fvia-c``: they select a native
+#       code generator this lane does not have; forwarding would
 #       silently run a different pipeline than the row asks for.
 #     * ``-prof`` / ``-threaded`` / ``-single-threaded`` / ``-fexternal-
 #       interpreter``: execution-model changes (``-fhpc`` is the sole
@@ -1322,8 +1357,9 @@ _PIXEL_W173_TOGGLES = (
 # (order and repeats kept). Exact spellings only: the unevidenced
 # reverse polarities (``-fno-regs-graph``, ``-fno-loopification``)
 # and every neighboring native codegen selector (``-fasm`` /
-# ``-fllvm`` / ``-fvia-c`` / ``-fPIC``, pinned refused by the w172
-# and w258 triads) stay refused -- no polarity or namespace escape.
+# ``-fllvm`` / ``-fvia-c``) stay refused -- no polarity or namespace
+# escape. (``-fPIC`` is no longer refused beside them: it drops under
+# Note [Adapter dropped native-linkage selectors].)
 # See Note [Adapter allocator and loop codegen toggles] at the
 # branch in :func:`compile_arguments`.
 _ALLOCATOR_LOOP_TOGGLES = (
@@ -2486,6 +2522,10 @@ def compile_arguments(argv: list[str],
                       installed: object = None) -> list[str]:
     """Translate structural link mode only; never drop an explicit GHC flag.
 
+    Sole exception: the exact ``-static`` / ``-fPIC`` native-linkage
+    selectors drop cleanly (see Note [Adapter dropped native-linkage
+    selectors]); every surviving token keeps its order and repeats.
+
     ``installed`` is optional package evidence (see
     :func:`installed_package_units`): genuine boot units resolved
     from the active package-db / bootlib index ride beside the
@@ -2725,6 +2765,15 @@ def compile_arguments(argv: list[str],
             forwarded.append(arg)  # preserve order: per-test levels follow default -O0
         elif arg in ('-v0', '-v1'):
             forwarded.append(arg)  # exact verbosity spellings, order/repeats kept
+        elif arg in _DROPPED_NATIVE_LINKAGE_FLAGS:
+            # See Note [Adapter dropped native-linkage selectors]:
+            # the exact ``-static`` / ``-fPIC`` selectors have no JVM
+            # lane (position-independent bytecode, unconditional JAR
+            # RTS packaging), so they drop cleanly -- never forwarded,
+            # never refused. Order/repeats of survivors are preserved;
+            # neighbours (``-fpic``, ``-fno-PIC``, ``-dynamic``,
+            # ``=`` payloads) keep the generic fail-closed refusal.
+            pass
         elif arg in _CPP_FLAGS:
             forwarded.append(arg)  # exact preprocessing spelling; real GHC validates
         elif _is_warning_flag(arg):
