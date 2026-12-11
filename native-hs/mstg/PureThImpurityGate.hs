@@ -244,6 +244,41 @@ stripSandboxedDeps = go Nothing
       (d : ds) -> lexDepLit (d : acc) ds
     isDepBlank d = d == ' ' || d == '\t' || d == '\n' || d == '\r'
 
+-- | The string literal of a dependency-registration argument,
+-- looking through parentheses: @qAddDependentFile ("a.txt")@ is the
+-- same registration as @qAddDependentFile "a.txt"@.
+depLitString :: Exp -> Maybe String
+depLitString e = case e of
+  LitE (StringL p) -> Just p
+  LitE _ -> Nothing
+  ParensE x -> depLitString x
+  -- Total 'Exp' enumeration: every non-literal argument form is not
+  -- a string literal (the occurrence stays visible to the scan).
+  AppE _ _ -> Nothing
+  VarE _ -> Nothing
+  ConE _ -> Nothing
+  AppTypeE _ _ -> Nothing
+  InfixE _ _ _ -> Nothing
+  UInfixE _ _ _ -> Nothing
+  LamE _ _ -> Nothing
+  LamCaseE _ -> Nothing
+  TupE _ -> Nothing
+  UnboxedTupE _ -> Nothing
+  UnboxedSumE _ _ _ -> Nothing
+  ListE _ -> Nothing
+  SigE _ _ -> Nothing
+  LetE _ _ -> Nothing
+  CaseE _ _ -> Nothing
+  CondE _ _ _ -> Nothing
+  MultiIfE _ -> Nothing
+  DoE _ -> Nothing
+  CompE _ -> Nothing
+  ArithSeqE _ -> Nothing
+  TExpE _ -> Nothing
+  SpliceE _ _ _ -> Nothing
+  QuoteE _ _ -> Nothing
+  QuasiE _ _ -> Nothing
+
 -- | Fold an optional subtree into the diagnostic accumulator.
 maybeScan :: (Ctx -> a -> [ImpurityDiagnosis] -> [ImpurityDiagnosis])
           -> Ctx -> Maybe a -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
@@ -254,8 +289,9 @@ maybeScan f ctx (Just x) acc = f ctx x acc
 -- accumulator (O(1) cons per refusal; order unchanged).
 scanExp :: Ctx -> Exp -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
 scanExp ctx e acc = case e of
-  AppE (VarE n) (LitE (StringL p))
-    | isDepFileName (renderName n) ->
+  AppE (VarE n) arg
+    | isDepFileName (renderName n)
+    , Just p <- depLitString arg ->
         if isSandboxedDepPath p
           then acc
           else refuse ctx CatFileIO "qAddDependentFile" "out-of-sandbox dependency paths escape the hermetic build graph; depend only on in-project relative paths" : acc
@@ -493,10 +529,23 @@ scanRaw ctx raw acc =
 scanForeignSpellingD :: Ctx -> String -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
 scanForeignSpellingD ctx clean acc =
   foldr (\(cat, sym, remedy) rest ->
-    if sym `isInfixOf` normalizeBlanks clean
+    if sym `isInfixOf` normalized || compact sym `isInfixOf` compacted
       then refuse ctx cat sym remedy : rest
       else rest) acc foreignSpellings
   where
+    -- Block comments are stripped first, so @foreign /*c*/ import@
+    -- fails closed exactly like the blank-separated spelling.
+    source = stripBlockComments clean
+    normalized = normalizeBlanks source
+    compacted = filter (not . isBlankChar) source
+    compact = filter (not . isBlankChar)
+    isBlankChar c = c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'
+    stripBlockComments [] = []
+    stripBlockComments ('/' : '*' : rest) = stripBlockComments (dropBlockComment rest)
+    stripBlockComments (c : rest) = c : stripBlockComments rest
+    dropBlockComment [] = []
+    dropBlockComment ('*' : '/' : rest) = rest
+    dropBlockComment (_ : rest) = dropBlockComment rest
     foreignSpellings =
       [ (CatForeignImport, "foreign import", "foreign imports are host effects; express the computation in pure Haskell")
       , (CatForeignImport, "foreign export", "foreign exports are host effects; express the computation in pure Haskell")
@@ -525,7 +574,8 @@ scanBannedSymbol :: Ctx -> String -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
 scanBannedSymbol ctx s acc = foldr match acc bannedNames
   where
     match (cat, sym, remedy) rest
-      | s == sym || (sym ++ ".") `isPrefixOf` s || ("." ++ sym) `isSuffixOf` s = refuse ctx cat s remedy : rest
+      | s == sym || (sym ++ ".") `isPrefixOf` s || ("." ++ sym) `isSuffixOf` s
+        || ("." ++ sym ++ ".") `isInfixOf` s = refuse ctx cat s remedy : rest
       | otherwise = rest
     isPrefixOf [] _ = True
     isPrefixOf _ [] = False

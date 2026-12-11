@@ -21,6 +21,7 @@ module PureThReify
   , ReifyEnv (..)
   , emptyReifyEnv
   , envFromDecs
+  , envFromDecsChecked
   , reify
   , reifyType
   , reifyInstances
@@ -42,6 +43,10 @@ data ReifyError
   | NoInstances Name
   | BlankFreshNameBase
   | NegativeFreshCounter Int
+  | DuplicateTyCon Name
+  | DuplicateClass Name
+  | DuplicateVar Name
+  | DuplicateDataCon Name
   deriving (Eq, Show)
 
 -- | A type constructor entry: its declaration plus instances.
@@ -213,6 +218,158 @@ envFromDecs ds = goInsert emptyReifyEnv ds
       RecGadtC _ fs _ -> foldr arrowT' (ConT parent) [t | (_, _, t) <- fs]
     arrowT' a b = AppT (AppT ArrowT a) b
 
+-- | Checked 'envFromDecs': refuse duplicate registrations in the
+-- namespaces 'envFromDecs' prepends (type constructors, classes,
+-- variable signatures, and data constructors), where a later
+-- declaration would silently shadow an earlier one and make
+-- reification depend on declaration order. The first duplicate in
+-- input order is reported. Variable /definitions/ are not counted:
+-- a signature plus its definition is one variable (see 'insertVar').
+envFromDecsChecked :: [Dec] -> Either ReifyError ReifyEnv
+envFromDecsChecked ds = case firstDuplicate ds of
+  Just err -> Left err
+  Nothing -> Right (envFromDecs ds)
+  where
+    firstDuplicate = go [] [] [] []
+    go _ _ _ _ [] = Nothing
+    go tys cls vars cons (d : rest) = case checkDec d of
+      Just err -> Just err
+      Nothing -> go (decTyConNames d ++ tys) (decClassNames d ++ cls)
+                    (decSigNames d ++ vars) (decConNames d ++ cons) rest
+      where
+        checkDec dec = firstOf
+          [ dup DuplicateTyCon tys (decTyConNames dec)
+          , dup DuplicateClass cls (decClassNames dec)
+          , dup DuplicateVar vars (decSigNames dec)
+          , dup DuplicateDataCon cons (decConNames dec)
+          ]
+        firstOf [] = Nothing
+        firstOf (Just err : _) = Just err
+        firstOf (Nothing : more) = firstOf more
+        dup mk seen ns = case filter (`elem` seen) ns of
+          (n : _) -> Just (mk n)
+          [] -> dupWithin mk ns
+        dupWithin _ [] = Nothing
+        dupWithin mk (n : more)
+          | n `elem` more = Just (mk n)
+          | otherwise = dupWithin mk more
+
+-- | Type constructor names one declaration registers (total).
+decTyConNames :: Dec -> [Name]
+decTyConNames d = case d of
+  DataD _ n _ _ _ _ -> [n]
+  NewtypeD _ n _ _ _ _ -> [n]
+  TySynD n _ _ -> [n]
+  DataFamilyD n _ _ -> [n]
+  -- Total 'Dec' enumeration: non-type declarations register none.
+  FunD _ _ -> []
+  ValD _ _ _ -> []
+  ClassD _ _ _ _ _ -> []
+  InstanceD _ _ _ _ -> []
+  SigD _ _ -> []
+  KiSigD _ _ -> []
+  ForeignD _ -> []
+  InfixD _ _ _ -> []
+  DefaultD _ -> []
+  PragmaD _ -> []
+  OpenTypeFamilyD _ -> []
+  ClosedTypeFamilyD _ _ -> []
+  PatSynD _ _ _ -> []
+  PatSynSigD _ _ -> []
+  RoleAnnotD _ _ -> []
+  StandaloneDerivD _ _ _ -> []
+  DefaultSigD _ _ -> []
+  TySynEqn _ _ _ -> []
+
+-- | Class names one declaration registers (total).
+decClassNames :: Dec -> [Name]
+decClassNames d = case d of
+  ClassD _ n _ _ _ -> [n]
+  -- Total 'Dec' enumeration: non-class declarations register none.
+  DataD _ _ _ _ _ _ -> []
+  NewtypeD _ _ _ _ _ _ -> []
+  FunD _ _ -> []
+  ValD _ _ _ -> []
+  TySynD _ _ _ -> []
+  InstanceD _ _ _ _ -> []
+  SigD _ _ -> []
+  KiSigD _ _ -> []
+  ForeignD _ -> []
+  InfixD _ _ _ -> []
+  DefaultD _ -> []
+  PragmaD _ -> []
+  DataFamilyD _ _ _ -> []
+  OpenTypeFamilyD _ -> []
+  ClosedTypeFamilyD _ _ -> []
+  PatSynD _ _ _ -> []
+  PatSynSigD _ _ -> []
+  RoleAnnotD _ _ -> []
+  StandaloneDerivD _ _ _ -> []
+  DefaultSigD _ _ -> []
+  TySynEqn _ _ _ -> []
+
+-- | Variable signature names one declaration registers (total).
+decSigNames :: Dec -> [Name]
+decSigNames d = case d of
+  SigD n _ -> [n]
+  -- Total 'Dec' enumeration: non-signature declarations register none.
+  DataD _ _ _ _ _ _ -> []
+  NewtypeD _ _ _ _ _ _ -> []
+  FunD _ _ -> []
+  ValD _ _ _ -> []
+  TySynD _ _ _ -> []
+  ClassD _ _ _ _ _ -> []
+  InstanceD _ _ _ _ -> []
+  KiSigD _ _ -> []
+  ForeignD _ -> []
+  InfixD _ _ _ -> []
+  DefaultD _ -> []
+  PragmaD _ -> []
+  DataFamilyD _ _ _ -> []
+  OpenTypeFamilyD _ -> []
+  ClosedTypeFamilyD _ _ -> []
+  PatSynD _ _ _ -> []
+  PatSynSigD _ _ -> []
+  RoleAnnotD _ _ -> []
+  StandaloneDerivD _ _ _ -> []
+  DefaultSigD _ _ -> []
+  TySynEqn _ _ _ -> []
+
+-- | Data constructor names one declaration registers (total).
+decConNames :: Dec -> [Name]
+decConNames d = case d of
+  DataD _ _ _ _ cons _ -> concatMap conNameList cons
+  NewtypeD _ _ _ _ c _ -> conNameList c
+  -- Total 'Dec' enumeration: non-data declarations register none.
+  FunD _ _ -> []
+  ValD _ _ _ -> []
+  TySynD _ _ _ -> []
+  ClassD _ _ _ _ _ -> []
+  InstanceD _ _ _ _ -> []
+  SigD _ _ -> []
+  KiSigD _ _ -> []
+  ForeignD _ -> []
+  InfixD _ _ _ -> []
+  DefaultD _ -> []
+  PragmaD _ -> []
+  DataFamilyD _ _ _ -> []
+  OpenTypeFamilyD _ -> []
+  ClosedTypeFamilyD _ _ -> []
+  PatSynD _ _ _ -> []
+  PatSynSigD _ _ -> []
+  RoleAnnotD _ _ -> []
+  StandaloneDerivD _ _ _ -> []
+  DefaultSigD _ _ -> []
+  TySynEqn _ _ _ -> []
+  where
+    conNameList c = case c of
+      NormalC n _ -> [n]
+      RecC n _ -> [n]
+      InfixC _ n _ -> [n]
+      ForallC _ _ k -> conNameList k
+      GadtC ns _ _ -> ns
+      RecGadtC ns _ _ -> ns
+
 -- | Default roles: every parameter is 'RepresentationalR' for data and
 -- newtype declarations without an explicit annotation.
 defaultRoles :: Dec -> [Role]
@@ -311,7 +468,7 @@ newName occurrenceSeed base counter =
 -- the accepted path.
 newNameChecked :: Integer -> String -> Int -> Either ReifyError Name
 newNameChecked occurrenceSeed base counter
-  | all (\c -> c == ' ' || c == '\t' || c == '\n' || c == '\r') base = Left BlankFreshNameBase
+  | all (\c -> c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f') base = Left BlankFreshNameBase
   | counter < 0 = Left (NegativeFreshCounter counter)
   | otherwise = Right (newName occurrenceSeed base counter)
 

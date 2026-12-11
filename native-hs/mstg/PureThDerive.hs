@@ -58,7 +58,21 @@ data DeriveError
   | NotDerivable Name String
   | EmptyTable
   | NegativePower Int
+  | DuplicateLookupKey Integer
+  | BlankLookupName
+  | DuplicateField Name
+  | DuplicateJsonKey String
   deriving (Eq, Show)
+
+-- | First element occurring twice in a list, scanning left to
+-- right (the second occurrence is the reported one).
+firstDup :: Eq a => [a] -> Maybe a
+firstDup = go []
+  where
+    go _ [] = Nothing
+    go seen (x : rest)
+      | x `elem` seen = Just x
+      | otherwise = go (x : seen) rest
 
 -- | Generate @(viewF, setF, overF)@ triples for every field of a
 -- single-constructor record type. @set@ rebuilds the record through
@@ -72,7 +86,9 @@ makeLenses env seed tyName = case lookupTyCon env tyName of
   Just e -> case recordCon (tyConDec e) of
     Nothing -> Left (NotARecord tyName)
     Just (_con, []) -> Left (NoFields tyName)
-    Just (con, fs) -> Right (concatMap (mkLens con fs) (zip [(0 :: Int) ..] fs))
+    Just (con, fs) -> case dupField fs of
+      Just bad -> Left (DuplicateField bad)
+      Nothing -> Right (concatMap (mkLens con fs) (zip [(0 :: Int) ..] fs))
   where
     mkLens con fs (i, (fieldName, fieldType)) =
       let base = nameBase fieldName
@@ -105,6 +121,17 @@ makeLenses env seed tyName = case lookupTyCon env tyName of
          , SigD overN (arrowT (arrowT fieldType fieldType) (arrowT recT recT))
          , FunD overN [Clause [VarP f, VarP r] (NormalB overE) []]
          ]
+    -- Refuse blank fields and fields whose derived lens names collide
+    -- (duplicate bases, or bases differing only in first-letter case,
+    -- e.g. @foo@\/@Foo@ both deriving @viewFoo@), in declaration order.
+    dupField = goFields [] []
+    goFields _ _ [] = Nothing
+    goFields seenBases seenDerived ((fname, _) : rest)
+      | base == "" || base `elem` seenBases || derived `elem` seenDerived = Just fname
+      | otherwise = goFields (base : seenBases) (derived : seenDerived) rest
+      where
+        base = nameBase fname
+        derived = capitalize base
 
 -- | Single record constructor of a declaration, if it declares
 -- exactly one record constructor: the constructor plus its fields.
@@ -283,14 +310,23 @@ deriveJSON env tyName = case lookupTyCon env tyName of
 
 -- | Compile-time lookup table expansion: @(key, value)@ pairs become a
 -- case function @lookupK k = ...@ over integer keys with a default.
+-- A blank function name or a repeated key refuses fail-closed: a
+-- repeated key would make the result depend on match order.
 expandLookupTable :: Integer -> String -> [(Integer, Integer)] -> Either DeriveError [Dec]
 expandLookupTable _ _ [] = Left EmptyTable
-expandLookupTable seed funName pairs =
-  let n = mkNameQ Nothing funName
-      k = newName seed "k" 1
-      matches = [Match (LitP (IntegerL key)) (NormalB (LitE (IntegerL val))) [] | (key, val) <- pairs]
-        ++ [Match WildP (NormalB (LitE (IntegerL 0))) []]
-  in Right [FunD n [Clause [VarP k] (NormalB (CaseE (VarE k) matches)) []]]
+expandLookupTable _ funName _
+  | all blank funName = Left BlankLookupName
+  where blank c = c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'
+expandLookupTable seed funName pairs = case firstDup (map fst pairs) of
+  Just key -> Left (DuplicateLookupKey key)
+  Nothing -> goExpand seed funName pairs
+  where
+    goExpand seed' funName' pairs' =
+      let n = mkNameQ Nothing funName'
+          k = newName seed' "k" 1
+          matches = [Match (LitP (IntegerL key)) (NormalB (LitE (IntegerL val))) [] | (key, val) <- pairs']
+            ++ [Match WildP (NormalB (LitE (IntegerL 0))) []]
+      in Right [FunD n [Clause [VarP k] (NormalB (CaseE (VarE k) matches)) []]]
 
 -- | Blessed pure quasi-quoters: @sql@, @regex@, @uri@, @fmt@.
 -- Every other quoter name fails closed in the impurity gate.
@@ -639,7 +675,29 @@ deriveJSONWith opts env tyName = case lookupTyCon env tyName of
     cmod = optConModifier opts
     deriveFor cons
       | null cons = Left (NotDerivable tyName "empty constructor list")
-      | otherwise = Right [toJSONDec cons, parseJSONDec cons, encodingDec]
+      | otherwise = case jsonCollision cons of
+          Just key -> Left (DuplicateJsonKey key)
+          Nothing -> Right [toJSONDec cons, parseJSONDec cons, encodingDec]
+    -- Modifier-induced key collisions refuse fail-closed: two
+    -- constructors mapping to one tag, or two fields of one record
+    -- mapping to one label, would emit duplicate JSON keys.
+    jsonCollision cons = case firstDup (map conTagOf cons) of
+      Just tag -> Just tag
+      Nothing -> firstFieldCollision cons
+    conTagOf c = case c of
+      NormalC cn _ -> conTagFor cmod cn
+      RecC cn _ -> conTagFor cmod cn
+      -- Total 'Con' enumeration: exotic constructors share the
+      -- explicit unknown tag, so a second one collides.
+      InfixC _ _ _ -> "unknown"
+      ForallC _ _ _ -> "unknown"
+      GadtC _ _ _ -> "unknown"
+      RecGadtC _ _ _ -> "unknown"
+    firstFieldCollision [] = Nothing
+    firstFieldCollision (RecC _ fs : rest) = case firstDup [fieldLabelFor fmod n | (n, _, _) <- fs] of
+      Just label -> Just label
+      Nothing -> firstFieldCollision rest
+    firstFieldCollision (_other : rest) = firstFieldCollision rest
     toJSONDec cons =
       let n = mkNameQ Nothing "toJSON"
           x = newName 7 "x" 1
@@ -724,7 +782,16 @@ makePrisms env seed tyName = case lookupTyCon env tyName of
     notSimple = Left (NotDerivable tyName "prisms require simple constructors")
     prismsFor cons
       | null cons = Left (NotDerivable tyName "empty constructor list")
-      | otherwise = fmap concat (mapM (prismFor (length cons)) (zip [(0 :: Int) ..] cons))
+      | otherwise = case firstDup (concatMap conBaseNames cons) of
+          Just dup -> Left (NotDerivable tyName ("duplicate constructor: " ++ dup))
+          Nothing -> fmap concat (mapM (prismFor (length cons)) (zip [(0 :: Int) ..] cons))
+    conBaseNames c = case c of
+      NormalC cn _ -> [nameBase cn]
+      RecC cn _ -> [nameBase cn]
+      InfixC _ cn _ -> [nameBase cn]
+      ForallC _ _ k -> conBaseNames k
+      GadtC ns _ _ -> map nameBase ns
+      RecGadtC ns _ _ -> map nameBase ns
     prismFor _ (i, c) = case c of
       NormalC cn fs -> Right (mkPrism i cn (length fs))
       RecC cn fs -> Right (mkPrism i cn (length fs))
