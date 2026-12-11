@@ -1302,12 +1302,36 @@ public final class AotWarmupMain {
     }
   }
 
+  /**
+   * True when the startup-trace property is set non-blank. See Note
+   * [Cold-Start Trace-Gated Timings] in {@link JarMain}: the training
+   * entry must not initialize {@code StartupTimings} (label map,
+   * enum map, deque) on untraced record/create runs either.
+   */
+  static boolean startupTraceOn() {
+    String v = System.getProperty("ghcjvm.startup.trace");
+    if (v == null) {
+      return false;
+    }
+    for (int i = 0; i < v.length(); i++) {
+      if (v.charAt(i) > ' ') {
+        return true;
+      }
+    }
+    return false;
+  }
+
   public static void main(String[] argv) {
-    StartupTimings.startImage();
+    boolean traceOn = startupTraceOn();
+    if (traceOn) {
+      StartupTimings.startImage();
+    }
     int status = run(argv);
     System.out.flush();
     System.err.flush();
-    StartupTimings.finish(status);
+    if (traceOn) {
+      StartupTimings.finish(status);
+    }
     System.exit(status);
   }
 

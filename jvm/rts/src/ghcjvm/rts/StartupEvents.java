@@ -172,7 +172,13 @@ public final class StartupEvents {
     if (scheduler == null) {
       throw new NullPointerException("scheduler");
     }
-    NioWait nio = new NioWait(scheduler.trace);
+    // Mirror attachTimers (w288-e14): a non-recording scheduler's NIO
+    // events discard into the silent trace instead of the scheduler
+    // trace list. On every reachable shape both lists discard
+    // identically (the committed fast runtime never retains), so no
+    // event, return value, or close semantics change.
+    NioWait nio =
+        new NioWait(scheduler.recordsTrace() ? scheduler.trace : SILENT);
     scheduler.attachNio(nio);
     return nio;
   }

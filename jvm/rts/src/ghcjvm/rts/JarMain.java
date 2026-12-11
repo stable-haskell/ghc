@@ -9,6 +9,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 
 /**
  * Packaged executable entry point (Goal 0028 packaging): the {@code
@@ -243,17 +244,79 @@ public final class JarMain {
     return named;
   }
 
+  /*
+   * Note [Cold-Start Trace-Gated Timings]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `StartupTimings` is opt-in diagnostics (`ghcjvm.startup.trace`),
+   * but its class initialization builds the phase enum label map, an
+   * `EnumMap`, and a deque on first touch -- paid on EVERY cold fork
+   * by the unconditional `startImage`/`begin`/`finish` calls that used
+   * to bracket this launcher, for a trace that is unset in production.
+   * Both launchers now read the property once (`startupTraceOn`,
+   * blank-safe, no allocation on the unset lane) and touch
+   * `StartupTimings` only on the traced lane, so the default fork
+   * never runs its `<clinit>` at all. Traced launches keep the exact
+   * record shape (the gate reads the same property `configured()`
+   * reads, before any phase opens). The packaged run also drops its
+   * invokedynamic lambda for a named `RunAction`, so the cold path
+   * spins no `LambdaMetafactory` hidden class either.
+   */
+  /** True when the startup-trace property is set non-blank (See Note [Cold-Start Trace-Gated Timings]). */
+  static boolean startupTraceOn() {
+    String v = System.getProperty("ghcjvm.startup.trace");
+    if (v == null) {
+      return false;
+    }
+    for (int i = 0; i < v.length(); i++) {
+      if (v.charAt(i) > ' ') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Open a timing scope on the traced lane only; null (no class init) otherwise. */
+  static StartupTimings.Scope traceScope(boolean on, String phase) {
+    return on ? StartupTimings.begin(phase) : null;
+  }
+
+  /** Close a maybe-null trace scope (untraced lane). */
+  private static void closeScope(StartupTimings.Scope scope) {
+    if (scope != null) {
+      scope.close();
+    }
+  }
+
+  /** Named packaged-run action: no lambda-metafactory spin on the cold path. */
+  private static final class RunAction implements Callable<Integer> {
+    private final String[] argv;
+
+    RunAction(String[] argv) {
+      this.argv = argv;
+    }
+
+    @Override
+    public Integer call() {
+      return run(argv);
+    }
+  }
+
   public static void main(String[] argv) {
     // See Note [Zero-Javaagent Inner Timing for AOTCache Compatibility].
     long innerTimerStartNs = InnerTimer.ON ? System.nanoTime() : -1L;
+    // See Note [Cold-Start Trace-Gated Timings]: untraced forks never
+    // initialize StartupTimings at all.
+    boolean traceOn = startupTraceOn();
     try {
-      StartupTimings.startImage();
+      if (traceOn) {
+        StartupTimings.startImage();
+      }
       // Top-level host-fault guard (see Main.guardTopLevel): a host
       // fault escaping run() (heap exhaustion, linkage/initialization
       // or JIT errors, the SIGNAL-routing tripwire) still drains the
       // coalesced stdout and exits with the typed fault status instead
       // of losing output to the JVM default handler.
-      int status = Main.guardTopLevel(() -> run(argv));
+      int status = Main.guardTopLevel(new RunAction(argv));
       // True process-exit boundary (packaged twin of Main.main): run() has
       // returned, so any signal delivery attempt already ran inside it; a
       // real signal died first and never reaches here, while a surviving
@@ -265,7 +328,9 @@ public final class JarMain {
       DeviceWrite.flushStdout();
       System.out.flush();
       System.err.flush();
-      StartupTimings.finish(status);
+      if (traceOn) {
+        StartupTimings.finish(status);
+      }
       System.exit(status);
     } finally {
       // Fires on every exit path (normal return and abnormal throw alike):
@@ -278,6 +343,9 @@ public final class JarMain {
   }
 
   static int run(String[] argv) {
+    // See Note [Cold-Start Trace-Gated Timings]: one property read gates
+    // every phase scope below; the untraced lane opens no scope at all.
+    boolean traceOn = startupTraceOn();
     Path selfJar;
     try {
       selfJar = Path.of(JarMain.class.getProtectionDomain()
@@ -360,17 +428,18 @@ public final class JarMain {
     // planning caches every byte it needs before the Haskell run starts.
     // A scan refusal here and a bind refusal below are both loud
     // EXIT_LOAD (scan wins by order when both would fail).
-    // W281-s4d: absolutize once (scan + runPackaged share the string).
-    String appJarPath = appJar.toAbsolutePath().toString();
+    // W281-s4d: absolutize once (scan + runPackaged share the string);
+    // an already-absolute code-source path needs no absolutize copy.
+    String appJarPath = appJar.isAbsolute() ? appJar.toString() : appJar.toAbsolutePath().toString();
     Main.LazyJar lazy;
-    StartupTimings.Scope jarScanPhase = StartupTimings.begin("jar_read");
+    StartupTimings.Scope jarScanPhase = traceScope(traceOn, "jar_read");
     try {
       lazy = Main.LazyJar.scan(appJarPath);
     } catch (IOException e) {
       System.err.println("ghc-jvm: load failed: " + e.getMessage());
       return Abi.EXIT_LOAD;
     } finally {
-      jarScanPhase.close();
+      closeScope(jarScanPhase);
     }
     // (2b) In-JAR prim-bounds marker (See Note [In-JAR prim-bounds
     // marker]): an exact marker arms `ghcjvm.checkPrimBounds` before any
@@ -392,13 +461,13 @@ public final class JarMain {
       // with no hook dependence. Failure paths after a successful bind
       // release too.
       Path ownedDir;
-      StartupTimings.Scope nativePhase = StartupTimings.begin("rts_init");
+      StartupTimings.Scope nativePhase = traceScope(traceOn, "rts_init");
       try {
         // W33D bind/select split: extraction (jar bytes to fresh dir, cache
         // hit or fresh write) attributes to native_bind; dlopen selection
         // attributes to native_select; both nest inside rts_init, so
         // exclusive times separate the two dlopen-relevant costs.
-        StartupTimings.Scope bindPhase = StartupTimings.begin("native_bind");
+        StartupTimings.Scope bindPhase = traceScope(traceOn, "native_bind");
         try {
           try {
             ownedDir = bindProgramAssets(selfJar, appJar, lazy);
@@ -407,9 +476,9 @@ public final class JarMain {
             return Abi.EXIT_LOAD;
           }
         } finally {
-          bindPhase.close();
+          closeScope(bindPhase);
         }
-        StartupTimings.Scope selectPhase = StartupTimings.begin("native_select");
+        StartupTimings.Scope selectPhase = traceScope(traceOn, "native_select");
         try {
           try {
             // SLICE F: Hello-critical lanes bind here; termios/iconv/libm
@@ -426,17 +495,17 @@ public final class JarMain {
             return Abi.EXIT_LOAD;
           }
         } finally {
-          selectPhase.close();
+          closeScope(selectPhase);
         }
       } finally {
-        nativePhase.close();
+        closeScope(nativePhase);
       }
       // (4) Recorded program entry + (5) the program, through the same
       // open view: entry.json inflates through the same fetch path the
       // linker uses, and runPackaged links from it.
       Map<String, Object> rootId;
       String declaringModule;
-      StartupTimings.Scope entryMetadataPhase = StartupTimings.begin("metadata_parse");
+      StartupTimings.Scope entryMetadataPhase = traceScope(traceOn, "metadata_parse");
       try {
         byte[] raw;
         try {
@@ -477,7 +546,7 @@ public final class JarMain {
             + " (jar: " + appJar + ")");
         return Abi.EXIT_LINK;
       } finally {
-        entryMetadataPhase.close();
+        closeScope(entryMetadataPhase);
       }
       // (5) The program, through the recorded root. argv0 = program jar path
       // (the app JAR, not the shared cache JAR, so runPackaged links user
@@ -509,7 +578,9 @@ public final class JarMain {
       // carrier unbound inside runIo; die by the signal now.
       System.out.flush();
       System.err.flush();
-      StartupTimings.finishSignalPending();
+      if (traceOn) {
+        StartupTimings.finishSignalPending();
+      }
       status = Main.deliverSignalTerminal();
     }
     return Main.hsExit(status);
