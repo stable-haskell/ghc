@@ -2,7 +2,8 @@
 -- | Bounded small-step reference evaluator for 'MstgModule'.
 --
 -- Supports scalar recursion, algebraic data, 'MRegionVirtualCon',
--- 'MTmcLoop', memoized thunks with a sharing counter, 'MAllocSingleEntry',
+-- 'MTmcLoop', memoized thunks (locals and shared global CAFs, so
+-- nested global sharing stays linear) with a sharing counter, 'MAllocSingleEntry',
 -- 'MAllocSelector', 'MUnboxedReturn' and the @-O0@ base subset. Nodes
 -- that need machine memory or the RTS ('MManagedSlice',
 -- 'MMakeHaskellWeak', foreign calls) fail closed with a structured error.
@@ -23,6 +24,7 @@ module MstgEval
   , evalModuleBoundedCount
   , evalModuleNFBounded
   , evalModuleNFBoundedCount
+  , nullaryEntries
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -95,6 +97,7 @@ data ThunkState
 data EvalStore = EvalStore
   { stNext :: !Addr
   , stThunks :: !(Map.Map Addr ThunkState)
+  , stGlobals :: !(Map.Map MstgIdent Addr)
   , stForces :: !Int
   , stFuel :: !Int
   }
@@ -262,9 +265,7 @@ evalGlobalArg :: MstgIdent -> Eval EvalValue
 evalGlobalArg target = do
   globals <- askGlobals
   case lookup target globals of
-    Just (GThunk expr) -> do
-      addr <- allocThunk (Unevaluated expr [])
-      return (VThunkRef addr)
+    Just (GThunk expr) -> fmap VThunkRef (globalThunkAddr target expr)
     Just (GCon con conArgs) -> fmap (VCon con) (mapM (evalArg []) conArgs)
     Just (GBytes bytes) -> return (VBytes bytes)
     Just _ -> throwE "global function or constructor used as argument"
@@ -302,7 +303,7 @@ callGlobal fun args env = do
       | length params == length args -> applyClosure params body [] env args
       | otherwise -> throwE "arity mismatch in global application"
     Just (GThunk expr)
-      | null args -> forceVal =<< evalExpr [] expr
+      | null args -> forceAddr =<< globalThunkAddr fun expr
       | otherwise -> throwE "thunk applied to arguments"
     Just (GCon con conArgs)
       | null args -> fmap (VCon con) (mapM (evalArg env) conArgs)
@@ -340,7 +341,7 @@ applyFunVal env fun bindings = case lookup fun env of
     case lookup fun globals of
       Just (GClosure params body) -> applyBindings params body [] bindings
       Just (GThunk expr)
-        | null bindings -> forceVal =<< evalExpr [] expr
+        | null bindings -> forceAddr =<< globalThunkAddr fun expr
         | otherwise -> throwE "thunk applied to arguments"
       _ -> throwE "unknown function for value application"
 
@@ -589,7 +590,37 @@ globalEnv mm = concatMap itemDefs (mstgItems mm) ++ mapMaybe extConDef (mstgExte
       MSelector field con scrut -> (binderIdent binder, GSelector field con scrut)
 
 initialStoreWith :: Int -> EvalStore
-initialStoreWith budget = EvalStore 0 Map.empty 0 budget
+initialStoreWith budget = EvalStore 0 Map.empty Map.empty 0 budget
+
+-- | Shared CAF address for a global thunk: allocated once per
+-- evaluation, so a global referenced @n@ times (or nested through
+-- other globals) is evaluated once instead of exponentially many
+-- times. Allocation stays @O(log G)@ via the strict map.
+globalThunkAddr :: MstgIdent -> MstgExpr -> Eval Addr
+globalThunkAddr ident expr = do
+  store <- getStore
+  case Map.lookup ident (stGlobals store) of
+    Just addr -> return addr
+    Nothing -> do
+      addr <- allocThunk (Unevaluated expr [])
+      store2 <- getStore
+      putStore (store2 {stGlobals = Map.insert ident addr (stGlobals store2)})
+      return addr
+
+-- | Top-level nullary entries (thunks, single-entry code, selectors
+-- and nullary closures) evaluable with no arguments, in module
+-- order. The boot-corpus metamorphic harness tries a bounded prefix
+-- of these per module instead of applying open functions.
+nullaryEntries :: MstgModule -> [MstgIdent]
+nullaryEntries mm =
+  [binderIdent binder | MBindGroup _ binds <- mstgItems mm, MstgBind binder rhs <- binds, isNullary rhs]
+  where
+    isNullary (MClosure _ _ _ [] _ _ _) = True
+    isNullary (MThunk _) = True
+    isNullary (MSingleEntry _) = True
+    isNullary (MSelector _ _ _) = True
+    isNullary (MClosure _ _ _ (_ : _) _ _ _) = False
+    isNullary (MConRhs _ _ _ _) = False
 
 -- | Refuse non-positive budgets before any step runs, so a zero or
 -- negative budget can never masquerade as a successful evaluation.

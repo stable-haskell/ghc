@@ -940,7 +940,8 @@ main = do
       okBridge <- checkBridgeIdentity aligned
       okLower <- checkRealLower good
       okOpt <- checkRealOpt good
-      return (okCount && okParse && okLift && okRound && okLint && okBridge && okLower && okOpt)
+      okBootMeta <- checkBootMetamorphic good
+      return (okCount && okParse && okLift && okRound && okLint && okBridge && okLower && okOpt && okBootMeta)
   -- C. Negative lint tests.
   okC1 <- runCheck "lint rejects slice capture" (hasMessage "captured in heap closure" (lintErrors negSliceEscape))
   okC2 <- runCheck "lint rejects slice across call" (hasMessage "suspending/allocating" (lintErrors negSliceCall))
@@ -1375,4 +1376,76 @@ runMetaLevel env c level = case runMstgPipeline env (optLevelPipeline level) (mc
   Right optimized -> case evalMeta (mcDeep c) metaBudget optimized (mcEntry c) (mcArgs c) of
     Left err -> Left (optLevelLabel level ++ " eval: " ++ show err)
     Right (val, _, steps) -> Right (val, steps)
+
+-- I. Boot-corpus metamorphic sweep (w279-s6c, INV-QUAL-003): every
+-- lifted real module must lint clean at -O0/-O1/-O2, and the first
+-- few nullary top-level entries must evaluate identically at -O0
+-- (raw) and -O2 (full pipeline) under a bounded fuel budget.
+-- Entries that fail closed at both tiers (foreign calls, machine
+-- slices, blackholes, fuel exhaustion) are recorded skips, never
+-- hangs: every evaluation is 'evalModuleBoundedCount'-capped, and
+-- global CAFs are memoized in 'MstgEval', so shared boot-module
+-- graphs stay linear instead of re-evaluating per reference.
+
+-- | Per-entry fuel cap for the boot sweep: large enough for the
+-- finite CAF projections in boot modules, small enough that a
+-- diverging entry fails closed in well under a second.
+bootMetaBudget :: Int
+bootMetaBudget = 100000
+
+-- | Nullary entries tried per boot module (deterministic prefix).
+bootMetaEntries :: Int
+bootMetaEntries = 3
+
+bootMetaEval :: MstgModule -> MstgIdent -> Either EvalError (EvalValue, Int, Int)
+bootMetaEval mm entry = evalModuleBoundedCount bootMetaBudget mm entry []
+
+-- | @-O0 == -O2@ for one entry: equal values when both tiers
+-- produce one; a one-sided value is a failure unless the raw tier
+-- alone exhausted fuel (its step count legitimately exceeds the
+-- optimized tier's at the same cap).
+bootMetaAgree :: Either EvalError (EvalValue, Int, Int) -> Either EvalError (EvalValue, Int, Int) -> Bool
+bootMetaAgree (Right (v0, _, _)) (Right (v2, _, _)) = v0 == v2
+bootMetaAgree (Right _) (Left _) = False
+bootMetaAgree (Left (EvalError msg)) (Right _) = "fuel exhausted" `isInfixOf` msg
+bootMetaAgree (Left _) (Left _) = True
+
+checkBootMetamorphic :: [MstgModule] -> Check
+checkBootMetamorphic mods = do
+  let env = defaultOptEnv jvm25Profile
+      tierOf level mm = case runMstgPipeline env (optLevelPipeline level) mm of
+        Left errs -> Left (optLevelLabel level ++ " " ++ show (take 1 errs))
+        Right m2
+          | lintModule m2 == Right () -> Right m2
+          | otherwise -> Left (optLevelLabel level ++ " post-lint")
+      tiers = [(mm, tierOf Opt1 mm, tierOf Opt2 mm) | mm <- mods]
+      lintBad =
+        [ mstgName mm
+        | (mm, t1, t2) <- tiers
+        , isMetaLeft t1 || isMetaLeft t2
+        ]
+      pairs = [(mm, either (const mm) id t2) | (mm, _, t2) <- tiers]
+      results =
+        [ (mm, entry, r0, r2)
+        | (mm, o2) <- pairs
+        , entry <- take bootMetaEntries (nullaryEntries mm)
+        , let r0 = bootMetaEval mm entry
+        , let r2 = bootMetaEval o2 entry
+        ]
+      tried = [(mm, entry) | (mm, entry, _, _) <- results]
+      evalBad =
+        [ mstgName mm ++ ":" ++ miName entry
+        | (mm, entry, r0, r2) <- results
+        , not (bootMetaAgree r0 r2)
+        ]
+      evalOk = length [() | (_, _, r0@(Right _), r2) <- results, bootMetaAgree r0 r2]
+  mapM_ (hPutStrLn stderr . ("  boot-meta lint: " ++)) (take 5 lintBad)
+  mapM_ (hPutStrLn stderr . ("  boot-meta eval: " ++)) (take 5 evalBad)
+  okLint <- runCheck
+    ("boot-meta lint -O0=-O1=-O2 (" ++ show (length mods - length lintBad) ++ "/" ++ show (length mods) ++ ")")
+    (null lintBad && all (\mm -> lintModule mm == Right ()) mods)
+  okEval <- runCheck
+    ("boot-meta eval -O0==-O2 bounded (ok " ++ show evalOk ++ ", tried " ++ show (length tried) ++ ")")
+    (null evalBad)
+  return (okLint && okEval)
 
