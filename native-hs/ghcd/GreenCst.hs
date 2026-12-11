@@ -38,6 +38,9 @@ module GreenCst
   , renderGreenCst
   , spanOfTok
   , moduleDiagnostics
+  , chunkBinders
+  , chunkSignature
+  , chunkTokenAt
     -- * Green tree
   , greenOfChunk
   , greenOfModule
@@ -2068,6 +2071,82 @@ rebuildGreens memo doc = goMemo memo [] 0 (docChunks doc)
                Nothing ->
                  let g = greenOfChunk ls c
                  in goMemo (Map.insert k g m) (g : acc) hits cs
+
+-- Note [CST completion and hover lookups]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Completion and hover must be answerable from the document alone:
+-- 'chunkBinders' is the sorted, deduplicated base-binder vocabulary of
+-- the non-directive, non-dimmed chunks (occurrence suffixes stripped),
+-- 'chunkSignature' extracts the declared type text of the first chunk
+-- whose significant tokens open with @name ::@ (whitespace collapsed,
+-- 'Nothing' when the binder carries no signature chunk), and
+-- 'chunkTokenAt' is the identifier token covering a 1-based-line,
+-- 0-based-column cursor (half-open, per 'spanOfTok'). All three are
+-- pure total projections of the 'ModuleDoc': no subprocess, no GHC
+-- invocation, same document always yields the same sorted result.
+-- Dimmed (inactive CPP) chunks are invisible, matching the
+-- diagnostics split. See Note [CST completion and hover lookups] in
+-- 'LspServer.cstCompletionItems' and 'LspServer.cstHoverAt'.
+
+-- | Sorted base binders of all live chunks in the module.
+chunkBinders :: ModuleDoc -> [String]
+chunkBinders doc =
+  Set.toList (Set.fromList
+    [ stripOcc (chunkKey c)
+    | c <- docChunks doc
+    , not (isDirKey (chunkKey c))
+    , not (chunkDimmed c)
+    , not (null (stripOcc (chunkKey c)))
+    ])
+
+-- | Declared signature text for one binder, from its @name ::@ chunk.
+chunkSignature :: ModuleDoc -> String -> Maybe String
+chunkSignature doc name =
+  case [c | c <- docChunks doc
+          , not (isDirKey (chunkKey c))
+          , not (chunkDimmed c)
+          , stripOcc (chunkKey c) == name
+          , isSigChunk c name] of
+    (c : _rest) -> sigTextOf doc c
+    [] -> Nothing
+  where
+    isSigChunk :: Chunk -> String -> Bool
+    isSigChunk c n = case [tokKind t | t <- chunkToks c, not (isTriviaTok t)] of
+      (TkIdent w : TkOp op : _rest2) -> w == n && op == "::"
+      _uSig -> False
+
+-- | Signature text after the first @::@ of a chunk's source lines,
+-- whitespace-collapsed; empty text is 'Nothing' (fail closed).
+sigTextOf :: ModuleDoc -> Chunk -> Maybe String
+sigTextOf doc c =
+  let ls = drop (chunkStartLine c - 1)
+             (take (chunkEndLine c) (docLines doc))
+      txt = unwords (words (afterSig (unlines ls)))
+  in if null txt then Nothing else Just txt
+  where
+    afterSig :: String -> String
+    afterSig s = case span (\ch -> ch /= ':') s of
+      (_pre, ':' : ':' : rest) -> rest
+      (_pre2, _rest2) -> ""
+
+-- | Identifier token covering @(line, col)@, or 'Nothing'.
+chunkTokenAt :: ModuleDoc -> Line -> Col -> Maybe String
+chunkTokenAt doc line col =
+  case [w | c <- docChunks doc
+          , not (isDirKey (chunkKey c))
+          , not (chunkDimmed c)
+          , t <- chunkToks c
+          , w <- identAt t] of
+    (w : _rest) -> Just w
+    [] -> Nothing
+  where
+    identAt :: Tok -> [String]
+    identAt t = case tokKind t of
+      TkIdent w
+        | tokLine t == line
+        , col >= tokCol t
+        , col < tokCol t + tokWidth t -> [w]
+      _uTok -> []
 
 -- | Render a lexed\/chunked module back to source text.
 renderGreenCst :: ModuleDoc -> String

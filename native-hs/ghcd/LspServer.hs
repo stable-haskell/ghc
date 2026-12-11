@@ -42,6 +42,8 @@ module LspServer
   , workspaceReferencesAt
   , workspaceCompletionAt
   , workspaceHover
+  , cstCompletionItems
+  , cstHoverAt
   , workspaceDiagnostics
   , workspaceDiagnosticsFor
   , workspaceDirtyFiles
@@ -738,8 +740,79 @@ workspaceDefinition ws f l c = case Map.lookup f (wsFiles ws) of
 -- resolves locally and the type facts render from the defining file
 -- (Stage-A immediately, Stage-B upgrade when seeded there).
 -- See Note [Multi-file workspace].
+-- Note [CST completion and hover lookups]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'cstCompletionItems' and 'cstHoverAt' answer completion and
+-- type-signature hover from the 'GreenCst' document plus the
+-- 'IncrementalChecker' world alone (zero subprocess spawns, no GHC
+-- invocation): the name vocabulary is the sorted union of world
+-- declaration names and 'chunkBinders' of the owning document, so a
+-- source-only server (no caller-supplied 'Decl' metadata) still
+-- completes and hovers. Detail precedence is deterministic: a
+-- declared 'declSig' from the checker wins, then the CST signature
+-- chunk ('chunkSignature'), then @"inferred"@ (the Stage-A default).
+-- Hover resolves the cursor through 'chunkTokenAt', refuses
+-- non-binder tokens and invalid positions fail-closed, and renders
+-- through 'hoverStageA' (Stage-A facts only; Stage-B upgrades stay
+-- on the indexed paths). 'completionJson', 'hoverJson',
+-- 'workspaceHover' and the bare branch of 'workspaceCompletionAt'
+-- all union these CST items in, preserving their existing shapes.
+-- See Note [CST completion and hover lookups] in 'GreenCst'.
+
+-- | Deterministic @(name, signature detail)@ completions for a
+-- prefix: sorted union of checker decls and CST binders.
+-- See Note [CST completion and hover lookups].
+cstCompletionItems :: ServerState -> String -> [(String, String)]
+cstCompletionItems srv prefix =
+  [(n, detailOf n)
+  | n <- sort (orderedNub
+      (Map.keys (wDecls (srvWorld srv)) ++ chunkBinders (srvDoc srv)))
+  , prefix `isPrefixOf` n]
+  where
+    detailOf :: String -> String
+    detailOf n = case lookupDecl (srvWorld srv) n of
+      Just d -> case declSig d of
+        Just s -> s
+        Nothing -> cstSig n
+      Nothing -> cstSig n
+    cstSig :: String -> String
+    cstSig n = fromMaybe "inferred" (chunkSignature (srvDoc srv) n)
+
+-- | Type-signature hover at a 1-based-line, 0-based-column cursor,
+-- resolved from the CST token and rendered with Stage-A facts.
+-- Non-binder tokens and invalid positions yield 'Nothing'.
+-- See Note [CST completion and hover lookups].
+cstHoverAt :: ServerState -> Int -> Int -> Maybe String
+cstHoverAt srv l c
+  | not (validPos l c) = Nothing
+  | otherwise = case chunkTokenAt (srvDoc srv) l c of
+      Just name
+        | name `Set.member` knownNames -> Just (hoverStageA (effDecl name))
+      _uNoTok -> Nothing
+  where
+    knownNames :: Set.Set String
+    knownNames = Set.fromList
+      (Map.keys (wDecls (srvWorld srv)) ++ chunkBinders (srvDoc srv))
+    effDecl :: String -> Decl
+    effDecl name = case lookupDecl (srvWorld srv) name of
+      Just d -> case declSig d of
+        Just _s -> d
+        Nothing -> d { declSig = chunkSignature (srvDoc srv) name }
+      Nothing -> Decl name (chunkSignature (srvDoc srv) name)
+                     SigComplete True "" Nothing [] False False False
+
+-- | Workspace hover with a CST fallback for source-only files whose
+-- index holds no shard for the cursor binder.
+-- See Note [CST completion and hover lookups].
 workspaceHover :: Workspace -> FileId -> Int -> Int -> Maybe String
-workspaceHover ws f l c
+workspaceHover ws f l c = case workspaceHoverIdx ws f l c of
+  Just txt -> Just txt
+  Nothing -> case Map.lookup f (wsFiles ws) of
+    Just srv -> cstHoverAt srv l c
+    Nothing -> Nothing
+
+workspaceHoverIdx :: Workspace -> FileId -> Int -> Int -> Maybe String
+workspaceHoverIdx ws f l c
   | not (validPos l c) = Nothing
   | otherwise = case Map.lookup f (wsFiles ws) of
   Nothing -> Nothing
@@ -885,7 +958,13 @@ workspaceCompletionAt :: Workspace -> FileId -> String
 workspaceCompletionAt ws f prefix = case Map.lookup f (wsFiles ws) of
   Nothing -> []
   Just srv -> case qualifierOf prefix of
-    Nothing -> bareItems (scopeWorlds ws srv) prefix
+    Nothing ->
+      let worlds = scopeWorlds ws srv
+          worldNames = concatMap (Map.keys . wDecls . snd) worlds
+          extras = [(n, d, Nothing)
+                   | (n, d) <- cstCompletionItems srv prefix
+                   , n `notElem` worldNames]
+      in sort (extras ++ bareItems worlds prefix)
     Just q -> case scopeModule ws srv q of
       Nothing -> [(prefix, "import " ++ q, Just ("import " ++ q ++ "\n"))]
       Just (dm, world) ->
@@ -2196,7 +2275,9 @@ hoverJson srv msg = case requestPos msg of
   Right (file, l, c) ->
     let rid = reqId msg
     in case stabCursor (srvIndex srv) file l c of
-       Nothing -> respOk rid "null"
+       Nothing -> case cstHoverAt srv l c of
+         Just txt -> respOk rid ("{\"contents\":\"" ++ jsonEscape txt ++ "\"}")
+         Nothing -> respOk rid "null"
        Just n ->
          let base = nodeType n ++ "  [" ++ hoverFacts n ++ "]"
              full = case lookupDecl (srvWorld srv) (symBinder srv n) of
@@ -2398,12 +2479,11 @@ locJson locs =
 completionJson :: ServerState -> JVal -> String
 completionJson srv msg =
   let prefix = fromMaybe "" (optStr msg "prefix")
-      names = sort [declName d | d <- Map.elems (wDecls (srvWorld srv))]
+      cstItems = cstCompletionItems srv ""
+      names = map fst cstItems
       hits = [n | n <- names, prefix `isPrefixOf` n]
       item n =
-        let detail = case lookupDecl (srvWorld srv) n of
-                       Just d -> fromMaybe "inferred" (declSig d)
-                       Nothing -> "inferred"
+        let detail = fromMaybe "inferred" (lookup n cstItems)
             edit = case qualifierOf prefix of
                      Just q -> ",\"additionalTextEdits\":[{\"newText\":\"import "
                                ++ jsonEscape q ++ "\\n\"}]"
