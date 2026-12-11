@@ -207,6 +207,23 @@ public final class KnownHofSpecializePass implements JstgPass {
   /** Update flag that never qualifies as a specialization argument. */
   private static final String UPDATE_JUMPED_TO = "jumped-to";
 
+  /** Update flag of a heap thunk sibling (bound before fun values). */
+  private static final String UPDATE_UPDATABLE = "updatable";
+
+  /** Update flag of a single-entry thunk sibling (bound before fun values). */
+  private static final String UPDATE_SINGLE_ENTRY = "single-entry";
+
+  /**
+   * True for a zero-argument closure Codegen allocates as a heap thunk
+   * (updatable or single-entry): only these nullary siblings ever receive
+   * a local slot at a let point (See Note [Clone satellite allocation
+   * scope]).
+   */
+  private static boolean isThunkShape(Closure c) {
+    return c.args().isEmpty()
+        && (UPDATE_UPDATABLE.equals(c.update()) || UPDATE_SINGLE_ENTRY.equals(c.update()));
+  }
+
   /** Rule name for the nested capture-list repair sweep. */
   private static final String CAPTURE_REPAIR = "capture-repair";
 
@@ -1242,7 +1259,21 @@ public final class KnownHofSpecializePass implements JstgPass {
    * it is allocation-available at the let point. Let scope itself follows
    * the verifier: non-recursive group binders are absent from sibling
    * right-hand sides, so a shadowed same-keyed sibling never hides the
-   * outer local a satellite actually captures.
+   * outer local a satellite actually captures. Two further allocation
+   * facts matter (live: '$w$sreadNumber2$hofspec113: free variable n#0 of
+   * function value $w$sreadNumber2_sat#2 is not in scope'): only
+   * thunk-shaped nullary siblings (updatable or single-entry) ever
+   * receive a local slot -- a nullary reentrant or {@code jumped-to}
+   * sibling is admitted upstream only as a join or not at all, never as
+   * a heap thunk -- so availability adds thunk shapes only, never every
+   * empty-argument closure; and a local known function (or join) body
+   * snapshots the enclosing method's locals before any sibling thunk or
+   * fun-value allocation (recursive-group pre-registration aside), so
+   * its captures are admitted against that pre-allocation snapshot
+   * ({@code preAvail}), with references to known functions themselves
+   * resolving through the function table rather than locals. The known
+   * set mirrors Codegen's local-known-function fixpoint over the
+   * finished clone body ({@link #knownFunctions}).
    */
   private Expr exactCloneFrees(Expr body, List<Binder> formals, Ident cloneId) {
     Map<String, Ident> scope = new LinkedHashMap<>();
@@ -1254,12 +1285,114 @@ public final class KnownHofSpecializePass implements JstgPass {
     Set<String> allowed = new HashSet<>(tops.keySet());
     allowed.addAll(extKeys);
     allowed.add(cloneId.key());
-    return exactFreesExpr(body, scope, avail, allowed);
+    return exactFreesExpr(body, scope, avail, allowed, knownFunctions(body));
+  }
+
+  /** One recorded use of a local identity (mirrors Codegen's use scan). */
+  private record KnownUse(char kind, int argc, String owner) {}
+
+  /**
+   * Local known functions of a finished clone body: the greatest fixpoint
+   * of reentrant non-empty closures in non-{@code noEscape} lets whose
+   * every use is an exact-arity call or a free-list entry of a join, a
+   * chosen candidate, or itself (mirrors {@code LocalFunctions}).
+   */
+  private static Set<String> knownFunctions(Expr body) {
+    Map<String, Integer> cand = new HashMap<>();
+    Set<String> joins = new HashSet<>();
+    Map<String, List<KnownUse>> uses = new HashMap<>();
+    scanKnownUses(body, cand, joins, uses);
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (String key : new ArrayList<>(cand.keySet())) {
+        boolean bad = false;
+        for (KnownUse u : uses.getOrDefault(key, List.of())) {
+          if (u.kind() == 'C') {
+            bad |= u.argc() != cand.get(key);
+          } else if (u.kind() == 'F') {
+            bad |= !(joins.contains(u.owner()) || cand.containsKey(u.owner())
+                || key.equals(u.owner()));
+          } else {
+            bad = true;
+          }
+        }
+        if (bad) {
+          cand.remove(key);
+          changed = true;
+        }
+      }
+    }
+    return cand.keySet();
+  }
+
+  /** Record candidates, joins, and uses (mirrors {@code LocalFunctions.Scan}). */
+  private static void scanKnownUses(Expr e, Map<String, Integer> cand, Set<String> joins,
+      Map<String, List<KnownUse>> uses) {
+    if (e instanceof App a) {
+      noteKnownUse(uses, a.fun(), new KnownUse('C', a.args().size(), null));
+      noteKnownArgUses(uses, a.args());
+      return;
+    }
+    if (e instanceof ConE c) {
+      noteKnownArgUses(uses, c.args());
+      return;
+    }
+    if (e instanceof OpE o) {
+      noteKnownArgUses(uses, o.args());
+      return;
+    }
+    if (e instanceof CaseE c) {
+      scanKnownUses(c.scrut(), cand, joins, uses);
+      for (Alt a : c.alts()) {
+        scanKnownUses(a.rhs(), cand, joins, uses);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        String key = b.binder().id().key();
+        if (b.rhs() instanceof Closure cl) {
+          if (l.noEscape()) {
+            joins.add(key);
+          } else if (isFunction(cl)) {
+            cand.put(key, cl.args().size());
+          }
+          for (Ident f : cl.free()) {
+            noteKnownUse(uses, f, new KnownUse('F', 0, key));
+          }
+          scanKnownUses(cl.body(), cand, joins, uses);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          noteKnownArgUses(uses, cr.args());
+        }
+      }
+      scanKnownUses(l.body(), cand, joins, uses);
+      return;
+    }
+    if (e instanceof TickE t) {
+      scanKnownUses(t.body(), cand, joins, uses);
+    }
+  }
+
+  /** Record one value use per variable argument (mirrors {@code Scan.values}). */
+  private static void noteKnownArgUses(Map<String, List<KnownUse>> uses, List<Arg> args) {
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v) {
+        noteKnownUse(uses, v.id(), new KnownUse('O', 0, null));
+      }
+    }
+  }
+
+  /** Append one use under the identity key (locals only are ever chosen). */
+  private static void noteKnownUse(Map<String, List<KnownUse>> uses, Ident id, KnownUse use) {
+    if (id != null && id.isLocal()) {
+      uses.computeIfAbsent(id.key(), k -> new ArrayList<>()).add(use);
+    }
   }
 
   /** Exact-free repair over one clone-body expression, or null to decline. */
   private static Expr exactFreesExpr(Expr e, Map<String, Ident> scope, Set<String> avail,
-      Set<String> allowed) {
+      Set<String> allowed, Set<String> known) {
     if (e instanceof App a) {
       return refInScope(a.fun(), scope, allowed) && argsInScope(a.args(), scope, allowed) ? e : null;
     }
@@ -1273,7 +1406,7 @@ public final class KnownHofSpecializePass implements JstgPass {
       return e;
     }
     if (e instanceof CaseE c) {
-      Expr scrut = exactFreesExpr(c.scrut(), scope, avail, allowed);
+      Expr scrut = exactFreesExpr(c.scrut(), scope, avail, allowed, known);
       if (scrut == null) {
         return null;
       }
@@ -1290,7 +1423,7 @@ public final class KnownHofSpecializePass implements JstgPass {
           altScope.put(bd.id().key(), bd.id());
           altAvail.add(bd.id().key());
         }
-        Expr rhs = exactFreesExpr(a.rhs(), altScope, altAvail, allowed);
+        Expr rhs = exactFreesExpr(a.rhs(), altScope, altAvail, allowed, known);
         if (rhs == null) {
           return null;
         }
@@ -1308,9 +1441,26 @@ public final class KnownHofSpecializePass implements JstgPass {
           rhsScope.put(b.binder().id().key(), b.binder().id());
         }
       }
+      // Pre-allocation snapshot (See Note [Clone satellite allocation
+      // scope]): known-function and join bodies read exactly the locals
+      // bound before sibling allocation -- the entering allocation set
+      // plus recursive-group pre-registration (constructor, thunk, and
+      // fun-value binders that are not themselves known functions).
+      Set<String> preAvail = new HashSet<>(avail);
+      if (l.rec() && !l.noEscape()) {
+        for (Bind b : l.binds()) {
+          String key = b.binder().id().key();
+          if (b.rhs() instanceof ConRhs) {
+            preAvail.add(key);
+          } else if (b.rhs() instanceof Closure cl && !known.contains(key)
+              && (isThunkShape(cl) || isFunction(cl))) {
+            preAvail.add(key);
+          }
+        }
+      }
       Set<String> rhsAvail = new HashSet<>(avail);
       for (Bind b : l.binds()) {
-        if (b.rhs() instanceof Closure cl && cl.args().isEmpty()) {
+        if (b.rhs() instanceof Closure cl && isThunkShape(cl)) {
           rhsAvail.add(b.binder().id().key());
         } else if (l.rec() && b.rhs() instanceof ConRhs) {
           rhsAvail.add(b.binder().id().key());
@@ -1322,11 +1472,13 @@ public final class KnownHofSpecializePass implements JstgPass {
         Bind nb = b;
         if (b.rhs() instanceof Closure cl) {
           Set<String> availForB = rhsAvail;
-          if (l.rec() && !cl.args().isEmpty()) {
+          if (known.contains(b.binder().id().key()) || l.noEscape()) {
+            availForB = preAvail;
+          } else if (l.rec() && !cl.args().isEmpty()) {
             availForB = new HashSet<>(rhsAvail);
             availForB.add(b.binder().id().key());
           }
-          nb = exactFreesClosure(b, cl, rhsScope, availForB, allowed, l.rec());
+          nb = exactFreesClosure(b, cl, rhsScope, availForB, allowed, known, l.rec());
           if (nb == null) {
             return null;
           }
@@ -1343,11 +1495,11 @@ public final class KnownHofSpecializePass implements JstgPass {
       for (Bind b : l.binds()) {
         bodyScope.put(b.binder().id().key(), b.binder().id());
         if (b.rhs() instanceof ConRhs
-            || (b.rhs() instanceof Closure cl && cl.args().isEmpty())) {
+            || (b.rhs() instanceof Closure cl && isThunkShape(cl))) {
           bodyAvail.add(b.binder().id().key());
         }
       }
-      Expr be = exactFreesExpr(l.body(), bodyScope, bodyAvail, allowed);
+      Expr be = exactFreesExpr(l.body(), bodyScope, bodyAvail, allowed, known);
       if (be == null) {
         return null;
       }
@@ -1355,7 +1507,7 @@ public final class KnownHofSpecializePass implements JstgPass {
       return changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), be) : e;
     }
     if (e instanceof TickE t) {
-      Expr be = exactFreesExpr(t.body(), scope, avail, allowed);
+      Expr be = exactFreesExpr(t.body(), scope, avail, allowed, known);
       return be == null ? null : (be == t.body() ? e : new TickE(t.tick(), be));
     }
     return e;
@@ -1363,7 +1515,7 @@ public final class KnownHofSpecializePass implements JstgPass {
 
   /** Repair one nested closure bind: exact free list, or null to decline. */
   private static Bind exactFreesClosure(Bind b, Closure cl, Map<String, Ident> rhsScope,
-      Set<String> rhsAvail, Set<String> allowed, boolean recGroup) {
+      Set<String> rhsAvail, Set<String> allowed, Set<String> known, boolean recGroup) {
     Map<String, Integer> bound = new HashMap<>((cl.args().size() * 2) + 1);
     for (Binder fa : cl.args()) {
       scopeAdd(bound, fa.id().key());
@@ -1378,7 +1530,15 @@ public final class KnownHofSpecializePass implements JstgPass {
       innerAvail.add(fa.id().key());
     }
     for (String key : neededPre) {
-      if (allowed.contains(key)) {
+      if (allowed.contains(key) || known.contains(key)) {
+        // Top-level, external, clone-self, and local known-function
+        // references resolve without a local slot (See Note [Clone
+        // satellite allocation scope]); carry the identity for body
+        // reference checks when a binder is in lexical scope.
+        Ident knownId = rhsScope.get(key);
+        if (knownId != null) {
+          innerScope.put(key, knownId);
+        }
         continue;
       }
       Ident id = rhsScope.get(key);
@@ -1398,7 +1558,7 @@ public final class KnownHofSpecializePass implements JstgPass {
         }
       }
     }
-    Expr newBody = exactFreesExpr(cl.body(), innerScope, innerAvail, allowed);
+    Expr newBody = exactFreesExpr(cl.body(), innerScope, innerAvail, allowed, known);
     if (newBody == null) {
       return null;
     }
