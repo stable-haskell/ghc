@@ -33,7 +33,7 @@ import qualified Data.Map.Strict as Map
 import GhcdDapEngine (DapRequest (..), DapResponse (..), ModelFiber (..),
                       Session, ThreadId, attachAtGeneration, atSafePoint, dispatch,
                       maxBpLine, maxCondLen,
-                      sessBreakpoints, sessExcFilters, sessGotTrapped,
+                      sessBreakpoints, sessEffects, sessExcFilters, sessGotTrapped,
                       sessHeap, sessLogpoints, sessPaused, sessThreads,
                       sessWatchpoints, setBreakpointsAtGeneration)
 import GhcdDapJson (Json (..))
@@ -84,7 +84,11 @@ import GhcdDapJson (Json (..))
 -- outcomes under the pause protocol (See Note [Gate pause protocol]).
 -- A hit evaluated off a safe point (catch/blocked/empty/corrupt stack,
 -- See Note [HsXStack explicit frame inspection] in GhcdDapEngine)
--- never pauses; 'GHsXStack' inspects that stack read-only.
+-- never pauses; 'GHsXStack' inspects that stack read-only. The same
+-- safe-point rule gates 'pauseWhenValue' (and, in the engine,
+-- 'ReqEvaluate' itself, See Note [Shadow watch safe points] in
+-- GhcdDapEngine), so unwinding 'HsXStack' via step-out re-gates both
+-- watches and conditional pauses to the new top frame.
 --
 -- See Note [Conditional pause] at 'Gate', 'GateAction', 'runAction' and
 -- 'pauseWhenValue'.
@@ -266,22 +270,27 @@ runAction g act = case act of
     return resp
 
 -- | Pause the thread iff the watch expression classifies as a plain
--- value on a session snapshot (peek without forcing): thunks, effect
--- fences and unknown watches never pause.
--- See Note [Conditional pause].
+-- value on a session snapshot (peek without forcing) at a safe point
+-- ('atSafePoint'): thunks, effect fences, unknown watches and any
+-- evaluation off a suspended unsafe stack never pause.
+-- See Note [Conditional pause] and Note [Shadow watch safe points]
+-- in GhcdDapEngine.
 pauseWhenValue :: Gate -> ThreadId -> String -> IO DapResponse
 pauseWhenValue _g _tid expr
   | length expr > maxCondLen =
       return (RespError "bad condition: condition too long")
 pauseWhenValue g tid expr = do
   s <- readMVar (gateSession g)
-  case shadowWatch s tid expr of
-    (ShadowValue, _) ->
-      modifyMVar (gatePaused g) (\p ->
-        return (if tid `elem` p then p else tid : p, RespOk (JBool True)))
-    (ShadowThunk, _) -> return (RespOk (JBool False))
-    (ShadowEffectFence, _) -> return (RespOk (JBool False))
-    (ShadowUnknown, _) -> return (RespOk (JBool False))
+  case lookup tid (sessThreads s) of
+    Just live
+      | atSafePoint tid live -> case shadowWatch s tid expr of
+          (ShadowValue, _) ->
+            modifyMVar (gatePaused g) (\p ->
+              return (if tid `elem` p then p else tid : p, RespOk (JBool True)))
+          (ShadowThunk, _) -> return (RespOk (JBool False))
+          (ShadowEffectFence, _) -> return (RespOk (JBool False))
+          (ShadowUnknown, _) -> return (RespOk (JBool False))
+    _unevaluated -> return (RespOk (JBool False))
 
 -- | A stepping action refuses deterministically on a paused thread and
 -- otherwise dispatches under the writer lock. Both pause sets are
@@ -374,7 +383,11 @@ sessionDigest g = do
 -- | Pure digest of one session snapshot: thread depths canonicalized by
 -- thread id (concurrent updates prepend, so raw order is
 -- schedule-dependent), heap rendered as constructed (no dispatch path
--- mutates it), breakpoints and trapped slots sorted.
+-- mutates it), breakpoints and trapped slots sorted, and the effects
+-- log in order so a shadow watch that wrongly wrote its engine session
+-- back (effect fence logged) changes the digest observably.
+-- See Note [Shadow evaluation] and Note [Shadow watch safe points]
+-- in GhcdDapEngine.
 sessionDigestOf :: Session -> String
 sessionDigestOf s =
   "threads=" ++ show (sort [(tid, length (fiberFrames f)) | (tid, f) <- sessThreads s])
@@ -384,6 +397,7 @@ sessionDigestOf s =
   ++ " exc=" ++ show (sort (sessExcFilters s))
   ++ " watch=" ++ show (sort (sessWatchpoints s))
   ++ " logpoints=" ++ show (Map.toAscList (sessLogpoints s))
+  ++ " effects=" ++ show (sessEffects s)
 
 -- | Live thread depths canonicalized by caller: @(threadId, depth)@.
 gateThreads :: Gate -> IO [(ThreadId, Int)]

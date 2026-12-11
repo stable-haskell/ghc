@@ -70,6 +70,7 @@ module GhcdDapEngine
   , DapRequest (..)
   , DapResponse (..)
   , stepSafePoint
+  , evalSafePoint
   , frameSafePoint
   , atSafePoint
   , hsXStackJson
@@ -718,6 +719,31 @@ stepSafePoint tid f = case fiberBlockedOn f of
       | frameLine fr < 1 || frameLine fr > frameEndLine fr ->
           Just ("not at safe point: bad line " ++ show (frameLine fr))
       | otherwise -> Nothing
+
+-- Note [Shadow watch safe points]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'ReqEvaluate' (shadow peek and force-in-place alike) is only defined
+-- over a suspended closure at a safe point ('atSafePoint', See Note
+-- [HsXStack explicit frame inspection]): blocked, catch/thunk-update
+-- topped, corrupt-line and empty stacks refuse fail-closed with the
+-- session byte-identical, so no effect is logged and no thunk is peeked
+-- or forced off a frame a stepper cannot honour ('evalSafePoint').
+-- 'HsXStack' unwinding re-gates evaluation to the new top frame:
+-- 'ReqStepOut' onto a catch frame or off the last frame makes the next
+-- watch refuse until a safe frame is reached again. At a safe point
+-- the transactional semantics are unchanged (thunk/value peek, effect
+-- fence logged at the engine, blackhole forced only in place).
+-- See Note [Shadow watch safe points] at 'evalSafePoint' and
+-- 'DapRuntimeGate.pauseWhenValue'.
+--
+-- | Safe-point refusal for one watch evaluation, or 'Nothing' at a
+-- safe point. See Note [Shadow watch safe points].
+evalSafePoint :: ThreadId -> ModelFiber -> Maybe String
+evalSafePoint tid f
+  | atSafePoint tid f = Nothing
+  | otherwise = Just (case stepSafePoint tid f of
+      Just msg -> msg
+      Nothing -> "not at safe point: empty stack thread " ++ show tid)
 
 -- | Blocked-thread refusal shared by 'ReqStepDemand'.
 -- See Note [DAP step safe-points].
@@ -1886,33 +1912,37 @@ dispatch s (ReqVariables ref) = case resolveVariables s ref of
   Nothing -> (s, RespError ("unknown variablesReference " ++ show ref))
   Just vars -> (s, RespOk (JObj [("variables", JArr vars)]))
 
--- | Watch evaluation: transactional shadow semantics. A watch over a
--- blackholed thunk reports the owner instead of deadlocking; an effectful
--- watch aborts deterministically with a 'PureFenceAbort'-style message.
+-- | Watch evaluation: transactional shadow semantics at a safe point
+-- only ('evalSafePoint', See Note [Shadow watch safe points]). A watch
+-- over a blackholed thunk reports the owner instead of deadlocking; an
+-- effectful watch aborts deterministically with a
+-- 'PureFenceAbort'-style message.
 dispatch s (ReqEvaluate tid expr forceInPlace) = case lookupThread s tid of
   Nothing -> (s, RespError ("unknown thread " ++ show tid))
-  Just _thread -> case matchWatch s expr of
-    WatchBlackholed k ->
-      if forceInPlace
-      then (s, RespOk (JObj [("result", jstr ("<forced in place on Fiber #" ++ show k ++ ">"))
-                            , ("type", jstr "forced")]))
-      else (s, RespOk (JObj [("result", jstr ("<blackholed by paused Fiber #" ++ show k ++ ">"))
-                            , ("type", jstr "thunk")]))
-    WatchEffect prim ->
-      ( Session (sessBreakpoints s) (sessThreads s) (sessHeap s) (sessJournal s)
-          ((expr ++ " :: " ++ prim) : sessEffects s)
-          (sessGotRegistry s) (sessGotTrapped s)
-          (sessPaused s) (sessConds s) (sessGeneration s)
-          (sessExcFilters s) (sessWatchpoints s) (sessLogpoints s)
-      , RespOk (JObj [ ("result", jstr ("<effectful watch blocked: " ++ prim
-                                       ++ " -- click Force In-Place to execute>"))
-                     , ("type", jstr "fence") ]))
-    WatchThunk rendered ->
-      (s, RespOk (JObj [("result", jstr rendered), ("type", jstr "thunk")]))
-    WatchValue rendered ->
-      (s, RespOk (JObj [("result", jstr rendered), ("type", jstr "value")]))
-    WatchUnknown ->
-      (s, RespError ("cannot resolve watch " ++ show expr))
+  Just thread -> case evalSafePoint tid thread of
+    Just msg -> (s, RespError msg)
+    Nothing -> case matchWatch s expr of
+      WatchBlackholed k ->
+        if forceInPlace
+        then (s, RespOk (JObj [("result", jstr ("<forced in place on Fiber #" ++ show k ++ ">"))
+                              , ("type", jstr "forced")]))
+        else (s, RespOk (JObj [("result", jstr ("<blackholed by paused Fiber #" ++ show k ++ ">"))
+                              , ("type", jstr "thunk")]))
+      WatchEffect prim ->
+        ( Session (sessBreakpoints s) (sessThreads s) (sessHeap s) (sessJournal s)
+            ((expr ++ " :: " ++ prim) : sessEffects s)
+            (sessGotRegistry s) (sessGotTrapped s)
+            (sessPaused s) (sessConds s) (sessGeneration s)
+            (sessExcFilters s) (sessWatchpoints s) (sessLogpoints s)
+        , RespOk (JObj [ ("result", jstr ("<effectful watch blocked: " ++ prim
+                                         ++ " -- click Force In-Place to execute>"))
+                       , ("type", jstr "fence") ]))
+      WatchThunk rendered ->
+        (s, RespOk (JObj [("result", jstr rendered), ("type", jstr "thunk")]))
+      WatchValue rendered ->
+        (s, RespOk (JObj [("result", jstr rendered), ("type", jstr "value")]))
+      WatchUnknown ->
+        (s, RespError ("cannot resolve watch " ++ show expr))
 
 dispatch s (ReqStepIn tid)
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
