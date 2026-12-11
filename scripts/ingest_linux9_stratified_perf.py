@@ -106,6 +106,24 @@ def _refuse(reason: str) -> tuple[None, str]:
     return None, f"INV-TEST-004: {reason}"
 
 
+_MODE_SHORT = {"cold": "cold", "cold-e2e": "cold", "warm": "warm",
+               "warm-jit": "warm", "phase": "phase",
+               "phase-split": "phase"}
+
+
+def _cell_mode(cell: dict) -> str | None:
+    """Normalized execution mode (cold/warm/phase) or None if untagged."""
+    raw = cell.get("execution_mode") or cell.get("mode")
+    return _MODE_SHORT.get(raw) if isinstance(raw, str) else None
+
+
+def _mode_geo(cells: list, mode: str) -> float | None:
+    vals = [float(c["ratio_target_over_native"]) for c in cells
+            if _cell_mode(c) == mode]
+    return (float(math.exp(sum(math.log(v) for v in vals) / len(vals)))
+            if vals else None)
+
+
 def _check_ratio_consistency(cell: dict) -> str | None:
     """Refusal reason when a paired ratio disagrees with its timings."""
     native_ms = cell.get("native_ms")
@@ -280,9 +298,19 @@ def verify_receipt(receipt: object) -> tuple[dict | None, str]:
         if tier not in runner.STRATIFIED_TIERS:
             return _refuse(
                 f"{where} names unknown tier {tier!r}; refusing ingest")
+        raw_mode = cell.get("execution_mode") or cell.get("mode")
+        if raw_mode is not None and _cell_mode(cell) is None:
+            return _refuse(
+                f"{where} names unknown execution mode {raw_mode!r}; "
+                "refusing ingest")
         workload_tag = _cell_workload_tag(cell)
         key = (f"{benchmark}:{workload_tag}:{tier}:{variant}"
                if workload_tag else f"{benchmark}:{tier}:{variant}")
+        if _cell_mode(cell) is not None:
+            # Cold and warm cells for one variant are distinct
+            # measurements; conflating them under one key would merge
+            # cold-e2e cost into the warm geomean (or vice versa).
+            key = f"{key}:{_cell_mode(cell)}"
         if key in seen:
             return _refuse(
                 f"{where} duplicates stratified cell {key!r}; "
@@ -322,6 +350,9 @@ def verify_receipt(receipt: object) -> tuple[dict | None, str]:
             entry["target_ms"] = cell["target_ms"]
             entry["ratio_target_over_native"] = cell[
                 "ratio_target_over_native"]
+            if _cell_mode(cell) is not None:
+                entry["execution_mode"] = cell.get(
+                    "execution_mode") or cell.get("mode")
         elif verdict == cmb.VERDICT_UNSUPPORTED:
             if status != cmb.STATUS_GAP:
                 return _refuse(
@@ -435,6 +466,12 @@ def build_snapshot(receipt: dict, verdict: dict) -> dict:
             "canonical_source_sha256": cell[
                 "canonical_source_sha256"],
         }
+        if _cell_mode(cell) is not None:
+            history_cells[key]["execution_mode"] = cell.get(
+                "execution_mode") or cell.get("mode")
+    cold_geo = _mode_geo(ok_cells, "cold")
+    warm_geo = _mode_geo(ok_cells, "warm")
+    any_tagged = any(_cell_mode(c) is not None for c in ok_cells)
     return {
         "id": snapshot_id,
         "timestamp": stamp,
@@ -451,10 +488,14 @@ def build_snapshot(receipt: dict, verdict: dict) -> dict:
         "suite_summary": {
             "paired_cells": len(ok_cells),
             "geomean_ratio": geomean,
-            # Same recomputed wall-clock geomean under the warm key the
-            # shared trendline renderers read, so this snapshot trends
-            # instead of rendering as None.
-            "geomean_warm_ratio": geomean,
+            # Clean cold/warm split: when cells carry execution modes
+            # the warm key is the warm-only geomean (never cold cells
+            # renamed warm); untagged legacy receipts keep the overall
+            # wall-clock geomean under the warm key so they still trend.
+            "geomean_cold_ratio": cold_geo,
+            "geomean_by_mode": {"cold": cold_geo, "warm": warm_geo,
+                                "phase": _mode_geo(ok_cells, "phase")},
+            "geomean_warm_ratio": warm_geo if any_tagged else geomean,
             "median_ratio": median,
         },
         "cells": history_cells,

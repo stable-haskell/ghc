@@ -114,6 +114,31 @@ def stratify_snapshots(history: dict) -> dict[str, list[dict]]:
     return dict(sorted(groups.items()))
 
 
+_MODE_SHORT = {"cold": "cold", "cold-e2e": "cold", "warm": "warm",
+               "warm-jit": "warm", "phase": "phase",
+               "phase-split": "phase"}
+
+
+def _cell_mode(cell: object) -> str | None:
+    """Normalized execution mode (cold/warm/phase) of a ledger cell."""
+    if not isinstance(cell, dict):
+        return None
+    raw = cell.get("execution_mode") or cell.get("mode")
+    return _MODE_SHORT.get(raw) if isinstance(raw, str) else None
+
+
+def _cold_geomean(snap: dict) -> float | None:
+    """Claimed cold geomean; never falls back to warm/overall keys."""
+    summary = snap.get("suite_summary")
+    if not isinstance(summary, dict):
+        return None
+    value = summary.get("geomean_cold_ratio")
+    if (not isinstance(value, bool) and isinstance(value, (int, float))
+            and math.isfinite(value) and value > 0):
+        return float(value)
+    return None
+
+
 def _warm_geomean(snap: dict) -> float | None:
     summary = snap.get("suite_summary")
     if not isinstance(summary, dict):
@@ -140,6 +165,7 @@ def platform_trendline(snaps: list[dict]) -> list[dict]:
             "timestamp": snap.get("timestamp"),
             "host": snap.get("host"),
             "geomean_warm_ratio": _warm_geomean(snap),
+            "geomean_cold_ratio": _cold_geomean(snap),
         }
         for snap in snaps
     ]
@@ -185,6 +211,9 @@ def platform_payload(history: dict,
             "latest_host": latest.get("host"),
             "latest_timestamp": latest.get("timestamp"),
             "latest_geomean_warm_ratio": latest_geo,
+            "latest_geomean_cold_ratio": _cold_geomean(latest),
+            "previous_geomean_cold_ratio": (
+                _cold_geomean(snaps[-2]) if len(snaps) >= 2 else None),
             "previous_geomean_warm_ratio": (
                 delta["old_geomean_warm_ratio"] if delta else None),
             "delta_pct_vs_previous_same_platform": (
@@ -595,7 +624,49 @@ def _snapshot_geomean_problem(snap: dict) -> str | None:
                 f"{paired!r} disagrees with {len(ratios)} ratio-bearing "
                 "pair cell(s): partial snapshot; refusing")
     geomean = math.exp(sum(math.log(r) for r in ratios) / len(ratios))
+    # Mode-tagged pair cells: cold/warm claims must recompute from
+    # their own mode subset, never from the pooled geomean (a warm
+    # value stamped as cold, or cold cells folded into warm, distorts
+    # both trendlines). The pooled check below then only governs
+    # ``geomean_ratio`` plus untagged-legacy warm keys.
+    tagged: dict[str, list[float]] = {"cold": [], "warm": [], "phase": []}
+    for _v, c in _canonical_pair_cells(snap):
+        m = _cell_mode(c)
+        r = _finite_positive(c.get("ratio_target_over_native"))
+        if m is not None and r is not None:
+            tagged[m].append(r)
+    any_tagged = any(tagged.values())
+
+    def _split_problem(key: str, vals: list[float]) -> str | None:
+        if key not in summary or summary.get(key) is None:
+            return None
+        if not vals:
+            return (f"INV-TEST-004: suite_summary.{key} claims a "
+                    "mode with no tagged pair cells: unproven cold/warm "
+                    "split; refusing")
+        claimed = _finite_positive(summary.get(key))
+        if claimed is None:
+            return (f"INV-TEST-004: suite_summary.{key} "
+                    f"{summary.get(key)!r} is not finite positive; "
+                    "refusing")
+        want = math.exp(sum(math.log(r) for r in vals) / len(vals))
+        if abs(claimed - want) > 0.01 * max(1.0, want):
+            return (f"INV-TEST-004: suite_summary.{key}={claimed} "
+                    f"disagrees with {key} geomean {want} recomputed "
+                    "from mode-tagged pair cells: conflated cold/warm "
+                    "claim; refusing")
+        return None
+
+    problem = _split_problem("geomean_cold_ratio", tagged["cold"])
+    if problem is not None:
+        return problem
+    if any_tagged:
+        problem = _split_problem("geomean_warm_ratio", tagged["warm"])
+        if problem is not None:
+            return problem
     for key in ("geomean_warm_ratio", "geomean_ratio"):
+        if key == "geomean_warm_ratio" and tagged["warm"]:
+            continue  # validated against the warm subset above
         if key not in summary or summary.get(key) is None:
             continue
         claimed = _finite_positive(summary.get(key))
@@ -830,11 +901,21 @@ def variant_evidence_for_snapshot(snap: dict) -> dict[str, dict[str, str]]:
             elif ratios:
                 geo = math.exp(sum(math.log(r) for r in ratios)
                                / len(ratios))
+                split = ""
+                for m in ("cold", "warm", "phase"):
+                    mv = [_finite_positive(c.get(
+                        "ratio_target_over_native"))
+                        for c in pair_cells if _cell_mode(c) == m]
+                    mv = [v for v in mv if v is not None]
+                    if mv:
+                        mg = math.exp(sum(math.log(v) for v in mv)
+                                      / len(mv))
+                        split += f", {m}-geomean {mg:.3f}x"
                 evidence[variant] = {
                     "status": "measured",
                     "detail": (f"{len(pair_cells)} canonical pair "
                                f"cell(s), SHA-256 verified, geomean "
-                               f"{geo:.3f}x")}
+                               f"{geo:.3f}x{split}")}
             else:
                 evidence[variant] = {
                     "status": "measured",

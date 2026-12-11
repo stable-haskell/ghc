@@ -2339,6 +2339,49 @@ def aggregate_sidecar_metrics(records: list[dict]) -> dict:
     return aggregate
 
 
+def mode_split_geomeans(cells: list[dict]) -> dict:
+    """Clean cold/warm/phase geomeans over summary ``cells`` (pure).
+
+    Cells are classified by ``mode``/``execution_mode`` through
+    ``MODE_ALIASES`` (cold-e2e->cold, warm-jit->warm, phase-split->
+    phase). Only finite positive non-bool ``ratio`` values count;
+    unknown-mode or invalid-ratio cells are excluded everywhere
+    (fail-closed: an unclassifiable cell must not distort any split
+    or the overall geomean). Returns per-mode and per-runtime splits
+    with ``None`` for empty groups, never mixing modes into one claim.
+    """
+    def _geo(vals: list[float]) -> float | None:
+        return (float(math.exp(sum(math.log(v) for v in vals) / len(vals)))
+                if vals else None)
+
+    groups: dict[str, list[float]] = {"cold": [], "warm": [], "phase": []}
+    by_runtime: dict[str, dict[str, list[float]]] = {}
+    overall: list[float] = []
+    for cell in cells if isinstance(cells, list) else []:
+        if not isinstance(cell, dict):
+            continue
+        ratio = cell.get("ratio")
+        if (isinstance(ratio, bool) or not isinstance(ratio, (int, float))
+                or not math.isfinite(ratio) or ratio <= 0):
+            continue
+        raw = cell.get("mode") or cell.get("execution_mode")
+        mode = MODE_ALIASES.get(raw, raw) if isinstance(raw, str) else None
+        short = {"cold-e2e": "cold", "warm-jit": "warm",
+                 "phase-split": "phase"}.get(mode)  # type: ignore[arg-type]
+        if short is None:
+            continue
+        groups[short].append(float(ratio))
+        overall.append(float(ratio))
+        runtime = cell.get("runtime") or cell.get("variant") or "unknown"
+        by_runtime.setdefault(str(runtime), {"cold": [], "warm": [],
+                                              "phase": []})[short].append(
+            float(ratio))
+    return {"overall": _geo(overall), "cold": _geo(groups["cold"]),
+            "warm": _geo(groups["warm"]), "phase": _geo(groups["phase"]),
+            "by_runtime": {rt: {m: _geo(v[m]) for m in v}
+                           for rt, v in by_runtime.items()}}
+
+
 def summarize_cells(
     samples_by_cell: dict[str, dict[str, list]],
     cell_meta: dict[str, dict],
