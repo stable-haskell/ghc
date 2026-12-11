@@ -55,6 +55,10 @@ module WasmGcExnDispatch
   , encodeMaskState
   , decodeMaskStateAt
   , deliveryDecision
+  , tagExnClass
+  , routeThrow
+  , clauseTag
+  , checkRouteOrder
   , throwOp
   , throwRefOp
   , tryTableOp
@@ -418,6 +422,24 @@ deliveryDecision Unmasked ExnAsync = DeliverNow
 deliveryDecision MaskedInterruptible ExnAsync = DeferUntilUnmask
 deliveryDecision MaskedUninterruptible ExnAsync = DeferUntilUnmask
 
+-- | The RTS tag convention: tag 0 wraps synchronous exceptions,
+-- tag 1 asynchronous ones.  Any other tag has no RTS routing, so
+-- 'routeThrow' refuses it fail-closed instead of guessing a class
+-- (which could deliver an asynchronous exception through a masked
+-- region, or defer a synchronous one forever).
+tagExnClass :: Word32 -> Either String ExnClass
+tagExnClass 0 = Right ExnSync
+tagExnClass 1 = Right ExnAsync
+tagExnClass tag =
+  exnErr ("throw tag outside RTS sync/async routing: " ++ show tag)
+
+-- | Route one @throw@ of @tag@ under @mask@: sync delivery always
+-- proceeds, async delivery follows 'deliveryDecision', and tags
+-- outside the sync\/async pair are refused (See Note [Shadowed
+-- catch routing]).
+routeThrow :: MaskState -> Word32 -> Either String Delivery
+routeThrow mask tag = fmap (deliveryDecision mask) (tagExnClass tag)
+
 -- | Encode one mask state: @0x00@ unmasked, @0x01@
 -- masked-interruptible, @0x02@ masked-uninterruptible.
 encodeMaskState :: MaskState -> [Word8]
@@ -592,6 +614,7 @@ decodeTryTableAt typeCount tagCount labelBound bs off = do
       (res, afterRes) <- decodeTryResultAt typeCount bs (off + 1)
       (count, afterCount) <- readU32At bs afterRes
       (catches, next) <- decodeCatchesAt afterCount count
+      checkRouteOrder catches
       Right (TryTable res catches, next)
   where
     decodeCatchesAt pos 0 = Right ([], pos)
@@ -608,6 +631,47 @@ decodeTryTableAt typeCount tagCount labelBound bs off = do
 -- refuses an empty catch vector fail-closed before admitting any
 -- arm.  See Note [Unbalanced catch tables].
 
+-- | The tag one clause routes on, if any: tagged clauses carry
+-- their tag, catch-all clauses route every tag and carry none.
+clauseTag :: CatchClause -> Maybe Word32
+clauseTag (CatchTag tag _) = Just tag
+clauseTag (CatchRef tag _) = Just tag
+clauseTag (CatchAll _) = Nothing
+clauseTag (CatchAllRef _) = Nothing
+
+-- Note [Shadowed catch routing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @try_table@ clauses fire in order, first match wins.  An arm
+-- after a @catch_all@\/@catch_all_ref@ can therefore never fire,
+-- and a second arm naming an already-routed tag (in either
+-- payload form, at any label) is dead for the same reason: the
+-- first arm takes every exception of that tag.  Admitting either
+-- shape silently drops the later @catch#@ handler, so the
+-- exception escapes its protected region with no Haskell frame on
+-- the explicit stack to run -- the host sees a bare @throw@.
+-- 'checkRouteOrder' refuses both shapes fail-closed, from
+-- 'checkTryTable' and from 'decodeTryTableAt', so no admitted or
+-- decoded header carries a dead arm.  'coalesceCatches' remains
+-- the repair pass for exact duplicates and dead tails; a
+-- same-tag arm in the other payload form is ambiguous (which
+-- label is correct?) and stays a refusal rather than a guess.
+-- See Note [Shadowed catch routing].
+
+-- | Refuse shadowed catch routing: any arm after a catch-all, and
+-- any second arm for an already-routed tag (See Note [Shadowed
+-- catch routing]).
+checkRouteOrder :: [CatchClause] -> Either String ()
+checkRouteOrder = go Set.empty False
+  where
+    go _ _ [] = Right ()
+    go _ True (_ : _) = exnErr "shadowed catch arm after catch_all"
+    go seen False (clause : rest) = case clauseTag clause of
+      Just tag
+        | Set.member tag seen ->
+            exnErr ("duplicate catch tag routing: " ++ show tag)
+        | otherwise -> go (Set.insert tag seen) False rest
+      Nothing -> go seen True rest
+
 -- | Validate a 'TryTable' against ambient bounds without decoding:
 -- the catch vector is non-empty (See Note [Unbalanced catch
 -- tables]), every signature index lands in the type table, every
@@ -616,6 +680,7 @@ decodeTryTableAt typeCount tagCount labelBound bs off = do
 checkTryTable :: Word32 -> Word32 -> Word32 -> TryTable -> Either String ()
 checkTryTable typeCount tagCount labelBound tt = do
   requireLive tt
+  checkRouteOrder (ttCatches tt)
   case ttResult tt of
     TryNoResult -> Right ()
     TryOne _ -> Right ()

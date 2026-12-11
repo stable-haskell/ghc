@@ -63,6 +63,7 @@ module WasmGcExnTable
   , decodeExnTable
   , coalesceExnFrames
   , canonExnTable
+  , checkFrameRoute
   , checkExnTable
   , checkDistinctB3
   , coalesceExnFramesB3
@@ -317,7 +318,9 @@ decodeExnTable tagCount labelBound bs = do
         (frames, final) <- decodeFrames afterFrameCount frameCount
         if final /= BS.length bs
           then exnTableErr "trailing bytes in table"
-          else Right (ExnTable arities frames)
+          else do
+            checkFrameRoute frames
+            Right (ExnTable arities frames)
   where
     decodeArities :: Int -> Word32 -> Either String ([(Word32, Word32)], Int)
     decodeArities pos 0 = Right ([], pos)
@@ -434,6 +437,32 @@ canonExnTableB3 table =
 -- fail-closed before admitting any frame.  See Note [Unbalanced
 -- catch tables].
 
+-- | Refuse shadowed handler routing over the frame vector: any
+-- frame after a @catch_all@\/@catch_all_ref@ frame, and any second
+-- tagged frame for an already-routed tag (See Note [Shadowed catch
+-- routing] in 'WasmGcExnDispatch').  The frame-level twin of
+-- 'WasmGcExnDispatch.checkRouteOrder', with the @exn-table:@
+-- prefix; called from 'checkExnTable' and 'decodeExnTable' so no
+-- admitted or decoded table carries a dead handler frame.
+-- 'coalesceExnFrames' repairs exact-duplicate frames only; a
+-- same-tag frame at a different label stays a refusal.
+checkFrameRoute :: [ExnFrame] -> Either String ()
+checkFrameRoute = go Set.empty False
+  where
+    go _ _ [] = Right ()
+    go _ True (_ : _) =
+      exnTableErr "shadowed handler frame after catch_all"
+    go seen False (frame : rest)
+      | isBare (efClause frame) = go seen True rest
+      | Set.member (efTag frame) seen =
+          exnTableErr ("duplicate handler tag routing: "
+            ++ show (efTag frame))
+      | otherwise = go (Set.insert (efTag frame) seen) False rest
+    isBare CK_CatchAll = True
+    isBare CK_CatchAllRef = True
+    isBare CK_Catch = False
+    isBare CK_CatchRef = False
+
 -- | Admit one unwinding table against ambient bounds: the frame
 -- vector is non-empty (See Note [Unbalanced catch tables]), every
 -- tagged clause names a known tag, every label lands in the label
@@ -448,6 +477,7 @@ checkExnTable :: Word32 -> Word32 -> ExnTable -> Either String ()
 checkExnTable tagCount labelBound table = do
   requireLive table
   checkArityBounds (etArities table)
+  checkFrameRoute (etFrames table)
   mapM_ checkFrame (etFrames table)
   where
     -- | Refuse a table with no frames: installing zero handlers is
