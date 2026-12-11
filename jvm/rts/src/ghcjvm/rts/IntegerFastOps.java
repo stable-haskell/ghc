@@ -81,6 +81,9 @@ public final class IntegerFastOps {
   public static final int QUOT_REM = 0;
   public static final int DIV_MOD = 1;
 
+  /** Three-way {@code compareInteger} opcode (mirror {@code IntegerCallSiteIntrinsic}). */
+  public static final int COMPARE3 = 26;
+
   private static final BigInteger TWO_POW_63 = BigInteger.ONE.shiftLeft(63);
 
   /**
@@ -734,6 +737,12 @@ public final class IntegerFastOps {
    * same-sign {@code IP}/{@code IN} values compare raw limbs directly.
    */
   public static int evalCompare(Object a, Object b, Info isInfo, Info ipInfo, Info inInfo) {
+    // Direct IS/IS leg (w279-s1c): two W1 boxes with the exact IS info
+    // compare as signed longs with no unwrap/trim walk at all.
+    if (a instanceof Con.W1 wa && b instanceof Con.W1 wb
+        && wa.info == isInfo && wb.info == isInfo) {
+      return Long.compare(wa.w0, wb.w0);
+    }
     Con ca = unwrapValid(a, isInfo, ipInfo, inInfo);
     Con cb = unwrapValid(b, isInfo, ipInfo, inInfo);
     if (ca == null || cb == null) {
@@ -1272,5 +1281,99 @@ public final class IntegerFastOps {
     ByteArray ba = BigNatOps.pack(new long[] {w}, 1);
     AllocationCharge.chargeAfterSuccess(f, 48L);
     return new Con.R1(ipInfo, ba);
+  }
+
+  /*
+   * Note [Direct static Integer entries without temporary closures]
+   *
+   * <p>w279-s1c ({@code integer-divmod} Phase-2 perf): direct
+   * {@code invokestatic}-shaped entries for the hot shapes so a caller that
+   * already holds primitive payloads (an {@code IS} word, a {@code Word#}
+   * payload, or a scalarized unboxed local) never allocates temporary
+   * {@code Integer} boxes just to unbox them again inside the fast path.
+   * {@link #compareIS}, {@link #evalBinaryIS}, and {@link #evalPairIS} take
+   * raw {@code long} payloads; the named boxed entries
+   * ({@link #compareInteger}, {@link #andInteger}, {@link #orInteger},
+   * {@link #xorInteger}, {@link #quotRemInteger}, {@link #divModInteger})
+   * are thin direct delegations to {@link #evalCompare},
+   * {@link #evalBinaryOrNull}, and {@link #evalPairToScratch}, so every
+   * decline (unevaluated argument, zero divisor, unknown opcode, overflow)
+   * and every allocation charge is exactly the existing medium-path
+   * behaviour. The primitive pair entry does not seed the
+   * quotRem-to-divMod derive cache: it has no input boxes to key on, and
+   * skipping the note leaves that cache untouched rather than poisoned.
+   */
+  /** Signed three-way compare of two raw {@code IS} payloads. */
+  public static int compareIS(long x, long y) {
+    return Long.compare(x, y);
+  }
+
+  /** Three-way {@code compareInteger}; {@code Integer.MIN_VALUE} declines. */
+  public static int compareInteger(Object a, Object b, Info isInfo, Info ipInfo, Info inInfo) {
+    return evalCompare(a, b, isInfo, ipInfo, inInfo);
+  }
+
+  /** Direct {@code IS op IS} on raw payloads; {@code null} declines like {@link #evalBinaryOrNull}. */
+  public static Con evalBinaryIS(Fiber f, int binOp, long x, long y, Info isInfo) {
+    return evalBinarySmall(f, binOp, x, y, isInfo);
+  }
+
+  /** Direct {@code integerAnd} entry; {@code null} declines to the imported call. */
+  public static Con andInteger(Fiber f, Object a, Object b, Info isInfo, Info ipInfo, Info inInfo) {
+    return evalBinaryOrNull(f, AND, a, b, isInfo, ipInfo, inInfo);
+  }
+
+  /** Direct {@code integerOr} entry; {@code null} declines to the imported call. */
+  public static Con orInteger(Fiber f, Object a, Object b, Info isInfo, Info ipInfo, Info inInfo) {
+    return evalBinaryOrNull(f, OR, a, b, isInfo, ipInfo, inInfo);
+  }
+
+  /** Direct {@code integerXor} entry; {@code null} declines to the imported call. */
+  public static Con xorInteger(Fiber f, Object a, Object b, Info isInfo, Info ipInfo, Info inInfo) {
+    return evalBinaryOrNull(f, XOR, a, b, isInfo, ipInfo, inInfo);
+  }
+
+  /**
+   * Direct pair division on raw {@code IS} payloads (truncating for
+   * {@link #QUOT_REM}, flooring for {@link #DIV_MOD}). Writes
+   * {@code f.r[0] = q} / {@code f.r[1] = r} and returns {@code true}, or
+   * {@code false} with registers untouched on a zero divisor or unknown
+   * pair opcode. No input boxes are allocated or consulted.
+   */
+  public static boolean evalPairIS(
+      Fiber f, int pairOp, long x, long y, Info isInfo, Info ipInfo, Info inInfo) {
+    if (pairOp != QUOT_REM && pairOp != DIV_MOD) {
+      return false;
+    }
+    long ub = unsignedAbs(y);
+    if (ub == 0L) {
+      return false;
+    }
+    int sa = Long.signum(x);
+    int sb = Long.signum(y);
+    long ua = unsignedAbs(x);
+    long qmag = Long.divideUnsigned(ua, ub);
+    long rmag = Long.remainderUnsigned(ua, ub);
+    boolean qneg = (sa < 0) != (sb < 0);
+    if (pairOp == QUOT_REM || rmag == 0L || sa == sb || sa == 0) {
+      f.r[0] = boxSignedMag(f, qmag != 0L && qneg, qmag, isInfo, ipInfo, inInfo);
+      f.r[1] = boxSignedMag(f, sa < 0 && rmag != 0L, rmag, isInfo, ipInfo, inInfo);
+      return true;
+    }
+    f.r[0] = boxSignedMag(f, true, qmag + 1L, isInfo, ipInfo, inInfo);
+    f.r[1] = boxSignedMag(f, sb < 0, ub - rmag, isInfo, ipInfo, inInfo);
+    return true;
+  }
+
+  /** Direct {@code integerQuotRem#} to scratch; {@code false} declines with registers untouched. */
+  public static boolean quotRemInteger(
+      Fiber f, Object a, Object b, Info isInfo, Info ipInfo, Info inInfo) {
+    return evalPairToScratch(f, QUOT_REM, a, b, isInfo, ipInfo, inInfo);
+  }
+
+  /** Direct {@code integerDivMod#} to scratch; {@code false} declines with registers untouched. */
+  public static boolean divModInteger(
+      Fiber f, Object a, Object b, Info isInfo, Info ipInfo, Info inInfo) {
+    return evalPairToScratch(f, DIV_MOD, a, b, isInfo, ipInfo, inInfo);
   }
 }

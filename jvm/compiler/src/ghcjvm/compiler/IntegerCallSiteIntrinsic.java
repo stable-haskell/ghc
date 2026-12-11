@@ -85,6 +85,11 @@ final class IntegerCallSiteIntrinsic {
   /** {@code Integer} shifts by an unboxed count (mirror {@code IntegerFastOps}). */
   static final int SHIFT_L = 40;
   static final int SHIFT_R = 41;
+  /** Pair results (mirror {@code IntegerFastOps}): truncating / flooring. */
+  static final int QUOT_REM = 0;
+  static final int DIV_MOD = 1;
+  /** Three-way {@code compareInteger} (mirror {@code IntegerFastOps}). */
+  static final int COMPARE3 = 26;
 
   /** True for a call into the known Bignum Integer module. */
   static boolean isKnownIntegerFun(Jstg.Ident f) {
@@ -106,7 +111,7 @@ final class IntegerCallSiteIntrinsic {
       return -1;
     }
     return switch (name.length()) {
-      case 9 -> "integerOr".equals(name) ? OR : -1;
+      case 9 -> ("integerOr".equals(name) || "orInteger".equals(name)) ? OR : -1;
       case 10 -> binaryOp3(name);
       case 11 -> "integerQuot".equals(name) ? QUOT : -1;
       default -> -1;
@@ -125,6 +130,8 @@ final class IntegerCallSiteIntrinsic {
       case "integerDiv" -> DIV;
       case "integerMod" -> MOD;
       case "integerGcd" -> GCD;
+      case "andInteger" -> AND;
+      case "xorInteger" -> XOR;
       default -> -1;
     };
   }
@@ -143,8 +150,33 @@ final class IntegerCallSiteIntrinsic {
       case "integerFromInt#" -> FROM_INT_SHARP;
       case "integerFromInt" -> FROM_INT;
       case "integerFromWord#" -> FROM_WORD;
+      case "word2Integer" -> FROM_WORD;
       default -> -1;
     };
+  }
+
+  /**
+   * Pair opcode for {@code name}, or -1 (w279-s1c direct entries):
+   * {@code integerQuotRem#} / {@code quotRemInteger} truncating,
+   * {@code integerDivMod#} / {@code divModInteger} flooring. Mirrors
+   * {@code IntegerFastOps.quotRemInteger} / {@code divModInteger}, which
+   * answer on raw payloads or evaluated boxes with no temporary
+   * {@code Integer} closures.
+   */
+  static int pairOp(String name) {
+    if (name == null) {
+      return -1;
+    }
+    return switch (name) {
+      case "integerQuotRem#", "quotRemInteger" -> QUOT_REM;
+      case "integerDivMod#", "divModInteger" -> DIV_MOD;
+      default -> -1;
+    };
+  }
+
+  /** Three-way compare opcode for {@code name}, or -1 ({@code compareInteger}). */
+  static int compare3Op(String name) {
+    return "compareInteger".equals(name) ? COMPARE3 : -1;
   }
 
   /** Comparison opcode for {@code name}, or -1. */
@@ -170,7 +202,7 @@ final class IntegerCallSiteIntrinsic {
     }
     return switch (name) {
       case "integerToInt#" -> TO_INT;
-      case "integerToWord#" -> TO_WORD;
+      case "integerToWord#", "integer2Word" -> TO_WORD;
       default -> -1;
     };
   }
