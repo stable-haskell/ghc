@@ -48,6 +48,7 @@ module MstgOpt
   , defaultPipeline
   , passPeephole
   , passLocalCse
+  , passStrictPrimopCseJoinFloatIn
   , passEtaReduce
   , passSingleEntrySelector
   , passVirtualCon
@@ -83,6 +84,7 @@ import MstgOptGeneral
   , lambdaLift
   , localCse
   , specConstr
+  , strictPrimopCseJoinFloatIn
   , strengthReduceExpr
   , strictConProjectionElim
   , strictFusion
@@ -108,6 +110,18 @@ strictLeft f = go
 -- in 'MstgOptGeneral'). Join points are never merged.
 passLocalCse :: MstgToDo
 passLocalCse = MstgPass "local-cse" (\_ -> localCse)
+
+-- | 'MstgOptGeneral.strictPrimopCseJoinFloatIn' as a pipeline step:
+-- strict scalar primop duplicates merge into pre-case\/pre-join keepers
+-- and single-use scalar bindings float into their sole jumped-to join
+-- body (see Note [Strict Primop CSE and Join-Point Float-In] in
+-- 'MstgOptGeneral'). Runs in every tier, after 'passLocalCse'.
+passStrictPrimopCseJoinFloatIn :: MstgToDo
+passStrictPrimopCseJoinFloatIn = MstgPass "strict-primop-cse-join-float-in" run
+  where
+    run _ mm
+      | malformedBinderInput mm = mm
+      | otherwise = strictPrimopCseJoinFloatIn mm
 
 -- | 'MstgOptGeneral.inlineNullaryJoins' as a pipeline step: splice
 -- nullary join points at their jump sites before lambda lifting can
@@ -264,6 +278,7 @@ defaultPipeline =
   , passStrengthReduce
   , passFloatOutDeadArm
   , passLocalCse
+  , passStrictPrimopCseJoinFloatIn
   , passSingleEntrySelector
   , passVirtualCon
   , passNullaryJoinInline

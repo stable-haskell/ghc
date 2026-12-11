@@ -121,6 +121,8 @@ module MstgOptGeneral
   , countSpecConstrSites
   , localCse
   , countCseSites
+  , strictPrimopCseJoinFloatIn
+  , countStrictPrimopCseJoinSites
   , strengthReduceExpr
   , arithSimplifyExpr
   , arithReassoc
@@ -6351,6 +6353,212 @@ cseSubst dup keep = go Set.empty
       | otherwise = blocked
     hideBinds binds blocked = hideList [binder | MstgBind binder _ <- binds] blocked
     hideOne = hideBinder
+
+-- Note [Strict Primop CSE and Join-Point Float-In]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'localCse' merges duplicate pure bindings only down one straight-line
+-- let chain, resetting availability at every case, closure, and join
+-- point. This pass extends availability for /strict scalar primop/
+-- bindings -- single-binding thunks over one whitelisted total primop
+-- ('sjStrictPrimOps': the 'csePrimOps' family minus the trapping
+-- quotient\/remainder spellings) with all-scalar result lanes
+-- ('isScalarSpine') and an all-scalar binder of the same lanes:
+--
+-- * Availability flows down let chains (through tick\/charge wrappers)
+--   into case scrutinees and every case alternative, and into closure
+--   and thunk bodies -- including @\"jumped-to\"@ join bodies -- after
+--   filtering out entries whose keeper or primop operands are rebound
+--   by crossed binders. A duplicate inside a branch or join body
+--   merges into the pre-branch keeper via 'cseSubst'; when a rewrite
+--   fires 'refreshFrees' recomputes capture lists, so a keeper first
+--   occurring free inside a nested closure is declared there.
+-- * Join-point float-in: a single-binding non-recursive strictly
+--   scalar primop binding whose binder occurs only inside the body of
+--   a single-binding non-recursive @MLetNoEscape@ @\"jumped-to\"@ join
+--   (and nowhere in the join continuation, in no capture list the
+--   move would strand, and never in function position) sinks into
+--   that join body as its first let. The binding then evaluates only
+--   on a taken jump; purity and determinism keep every observable
+--   value identical. Join points themselves are never merged, dropped,
+--   or rebound (see Note [Join-Point Preservation] in 'MstgLint').
+--
+-- Soundness gates (every violation leaves the node untouched):
+-- scalar-lane binder and primop results agreeing exactly; duplicate
+-- genuinely used, never applied, and neither binder rebound inside
+-- the continuation; floated operands disjoint from join parameters,
+-- the join binder, and binders inside the join body; float-in targets
+-- single non-recursive join groups only. Malformed binder inputs
+-- pass through unchanged via 'malformedBinderInput', and the pipeline
+-- re-lints (§-dmstg-lint§) before and after the pass.
+strictPrimopCseJoinFloatIn :: MstgModule -> MstgModule
+strictPrimopCseJoinFloatIn mm
+  | malformedBinderInput mm = mm
+  | otherwise = case sjModule mm of
+      (_, 0) -> mm
+      (mm2, _) -> refreshFrees mm2
+
+-- | Number of merges and float-ins 'strictPrimopCseJoinFloatIn' fires.
+countStrictPrimopCseJoinSites :: MstgModule -> Int
+countStrictPrimopCseJoinSites mm
+  | malformedBinderInput mm = 0
+  | otherwise = snd (sjModule mm)
+
+-- | Total (non-trapping) strict primops: 'csePrimOps' minus quot\/rem.
+sjStrictPrimOps :: [String]
+sjStrictPrimOps = filter ok csePrimOps
+  where ok op = not ("quot" `isInfixOf` op) && not ("rem" `isInfixOf` op)
+
+-- | Available strict primop bindings: @(primop expr, keeper, operands)@.
+type SjAvail = [(MstgExpr, MstgIdent, Set.Set MstgIdent)]
+
+sjScalarBinder :: MstgBinder -> Bool
+sjScalarBinder binder =
+  not (null (binderReps binder)) && all (scalarLane . repSpelling) (binderReps binder)
+
+-- | The strict primop expression of an eligible binding, if any.
+sjPrimopOf :: MstgBinder -> MstgRhs -> Maybe MstgExpr
+sjPrimopOf binder rhs
+  | not (sjScalarBinder binder) = Nothing
+  | otherwise = case peeled rhs of
+      Just e@(MOp (MPrimOp op) _ reps _) | op `elem` sjStrictPrimOps && isScalarSpine (MPrimOp op) reps && reps == binderReps binder -> Just e
+      _ -> Nothing
+  where
+    peeled (MThunk body) = Just (peel body)
+    peeled (MSingleEntry body) = Just (peel body)
+    peeled _ = Nothing
+    peel (MTick _ body) = peel body
+    peel (MChargeBytes _ body) = peel body
+    peel e = e
+
+sjFilter :: Set.Set MstgIdent -> SjAvail -> SjAvail
+sjFilter bound avail =
+  [entry | entry@(_, keep, ops) <- avail
+  , keep `Set.notMember` bound
+  , Set.null (ops `Set.intersection` bound)]
+
+sjModule :: MstgModule -> (MstgModule, Int)
+sjModule mm = (mm {mstgItems = reverse itemsR}, n)
+  where
+    (itemsR, n) = strictLeft step ([], 0) (mstgItems mm)
+    step (acc, k) item =
+      let (item', k2) = sjItem item in (item' : acc, k + k2)
+    sjItem (MBindGroup rec binds) =
+      let (binds', k) = sjBinds [] binds in (MBindGroup rec binds', k)
+    sjItem other@(MStringItem _ _) = (other, 0)
+
+sjBinds :: SjAvail -> [MstgBind] -> ([MstgBind], Int)
+sjBinds avail binds = (reverse bindsR, n)
+  where
+    (bindsR, n) = strictLeft step ([], 0) binds
+    step (acc, k) bind =
+      let (bind', k2) = sjBind avail bind in (bind' : acc, k + k2)
+
+sjBind :: SjAvail -> MstgBind -> (MstgBind, Int)
+sjBind avail (MstgBind binder rhs) =
+  let (rhs', k) = sjRhs avail rhs in (MstgBind binder rhs', k)
+
+sjRhs :: SjAvail -> MstgRhs -> (MstgRhs, Int)
+sjRhs avail rhs = case rhs of
+  MClosure u c free args body tr dd ->
+    let bound = Set.fromList (map binderIdent args)
+        (body', k) = sjExpr (sjFilter (bound `Set.union` boundIdentsExpr body) avail) body
+     in (MClosure u c free args body' tr dd, k)
+  MThunk body ->
+    let (body', k) = sjExpr (sjFilter (boundIdentsExpr body) avail) body
+     in (MThunk body', k)
+  MSingleEntry body ->
+    let (body', k) = sjExpr (sjFilter (boundIdentsExpr body) avail) body
+     in (MSingleEntry body', k)
+  MConRhs _ _ _ _ -> (rhs, 0)
+  MSelector _ _ _ -> (rhs, 0)
+
+sjExpr :: SjAvail -> MstgExpr -> (MstgExpr, Int)
+sjExpr avail expr = case expr of
+  MLet False [MstgBind binder rhs] body ->
+    let (rhs', k1) = sjRhs avail rhs
+        bind' = MstgBind binder rhs'
+        dup = binderIdent binder
+        entry = fmap (\e -> (e, dup, freeVarsExprSet e)) (sjPrimopOf binder rhs')
+        avail' = maybe avail (: avail) entry
+        (body', k2) = sjExpr avail' body
+        boundBody = boundIdentsExpr body'
+     in case sjKeepFor avail bind' body' boundBody of
+          Just keep -> (cseSubst dup keep body', k1 + k2 + 1)
+          Nothing -> case entry >>= \ent -> sjFloatIn ent bind' body' boundBody of
+            Just floated -> (floated, k1 + k2 + 1)
+            Nothing -> (MLet False [bind'] body', k1 + k2)
+  MLet rec binds body ->
+    let (binds', k1) = sjBinds avail binds
+        (body', k2) = sjExpr avail body
+     in (MLet rec binds' body', k1 + k2)
+  MLetNoEscape rec binds body ->
+    let (binds', k1) = sjBinds avail binds
+        (body', k2) = sjExpr avail body
+     in (MLetNoEscape rec binds' body', k1 + k2)
+  MCase scrut binder altType alts ->
+    let (scrut', k1) = sjExpr avail scrut
+        bound1 = Set.singleton (binderIdent binder)
+        stepA (acc, k) alt =
+          let (alt', k3) = sjAlt (sjFilter (bound1 `Set.union` Set.fromList [binderIdent b | MstgAlt _ bs _ <- [alt], b <- bs]) avail) alt
+           in (alt' : acc, k + k3)
+        (altsR, k2) = strictLeft stepA ([], 0) alts
+     in (MCase scrut' binder altType (reverse altsR), k1 + k2)
+  MTick tick body ->
+    let (body', k) = sjExpr avail body in (MTick tick body', k)
+  MSpeculativeEval budget fast fallback ->
+    let (fast', k1) = sjExpr [] fast
+        (fallback', k2) = sjExpr [] fallback
+     in (MSpeculativeEval budget fast' fallback', k1 + k2)
+  MTmcLoop hole input nil cons elemFn tailFn ->
+    let (nil', k) = sjExpr (sjFilter (Set.insert (binderIdent hole) (boundIdentsExpr nil)) avail) nil
+     in (MTmcLoop hole input nil' cons elemFn tailFn, k)
+  MSimdCountedLoop width idx bound body ->
+    let (body', k) = sjExpr (sjFilter (Set.insert (binderIdent idx) (boundIdentsExpr body)) avail) body
+     in (MSimdCountedLoop width idx bound body', k)
+  MChargeBytes n body ->
+    let (body', k) = sjExpr avail body in (MChargeBytes n body', k)
+  _ -> (expr, 0)
+  where
+    sjAlt av (MstgAlt con binders rhs) =
+      let (rhs', k) = sjExpr av rhs in (MstgAlt con binders rhs', k)
+
+-- | Earlier keeper for a strict primop duplicate, if the merge is safe.
+sjKeepFor :: SjAvail -> MstgBind -> MstgExpr -> Set.Set MstgIdent -> Maybe MstgIdent
+sjKeepFor avail (MstgBind binder rhs) body boundBody
+  | dup `Set.notMember` freeVarsExprStrict body = Nothing
+  | dup `Set.member` appliedFunIdents body = Nothing
+  | dup `Set.member` boundBody = Nothing
+  | otherwise = case matches of
+      ((_, keep, _) : _) | keep `Set.notMember` boundBody -> Just keep
+      _ -> Nothing
+  where
+    dup = binderIdent binder
+    matches = case sjPrimopOf binder rhs of
+      Just e -> [entry | entry@(e2, keep, _) <- avail
+              , e2 == e, keep /= dup
+              , dup `Set.notMember` freeVarsExprSet e
+              , keep `Set.notMember` freeVarsExprSet e]
+      Nothing -> []
+
+-- | Float one strict primop binding into a single jumped-to join body.
+sjFloatIn :: (MstgExpr, MstgIdent, Set.Set MstgIdent) -> MstgBind -> MstgExpr -> Set.Set MstgIdent -> Maybe MstgExpr
+sjFloatIn (_, bid, ops) bind body _boundBody = case body of
+  MLetNoEscape False [MstgBind jb (MClosure "jumped-to" cc _free params jbody tr dd)] cont
+    | bid `Set.member` freeVarsExprStrict jbody
+    , bid `Set.notMember` freeVarsExprStrict cont
+    , bid `Set.notMember` closureFreeIdentsExpr cont
+    , bid `Set.notMember` appliedFunIdents jbody
+    , bid `Set.notMember` boundIdentsExpr cont
+    , Set.null (Set.fromList (map binderIdent params) `Set.intersection` ops)
+    , binderIdent jb `Set.notMember` ops
+    , bid `Set.notMember` ops
+    , bid `Set.notMember` Set.fromList (map binderIdent params)
+    , Set.null (ops `Set.intersection` boundIdentsExpr jbody)
+    , bid `Set.notMember` boundIdentsExpr jbody ->
+        let inner = MLet False [bind] jbody
+            join' = MstgBind jb (MClosure "jumped-to" cc _free params inner tr dd)
+         in Just (MLetNoEscape False [join'] cont)
+  _ -> Nothing
 
 -- Note [Invariant Lambda Float-Out]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
