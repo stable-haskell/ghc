@@ -96,17 +96,36 @@ compileBootDocsToExecutableJar :: [AstDoc] -> Either String (BS.ByteString, Boot
 compileBootDocsToExecutableJar = packBootDocs True
 
 packBootDocs :: Bool -> [AstDoc] -> Either String (BS.ByteString, BootCompileStats)
-packBootDocs executable docs = do
-  (classes, stats) <- compileBootArchive docs
-  (verifierName, verifierBytes) <- bootVerifierClass
-  let allClasses = (verifierName, verifierBytes) : classes
-      entries = [(name ++ ".class", bytes) | (name, bytes) <- sortOn fst allClasses]
-      dotName = map (\c -> if c == '/' then '.' else c) verifierName
-  _ <- verifyEmittedClasses verifierName allClasses
-  jar <- case executable of
-    False -> jvmClassesToJar allClasses
-    True -> writeJar (Just dotName) entries
-  Right (jar, toStats jar stats)
+packBootDocs executable docs
+  | null docs =
+      Left "boot-archive: empty module set (no documents to compile)"
+  | otherwise = do
+      (classes, stats) <- compileBootArchive docs
+      (verifierName, verifierBytes) <- bootVerifierClass
+      let allClasses = (verifierName, verifierBytes) : classes
+          entries = [(name ++ ".class", bytes) | (name, bytes) <- sortOn fst allClasses]
+          dotName = map (\c -> if c == '/' then '.' else c) verifierName
+      checkBootClassSet verifierName classes
+      _ <- verifyEmittedClasses verifierName allClasses
+      jar <- case executable of
+        False -> jvmClassesToJar allClasses
+        True -> writeJar (Just dotName) entries
+      Right (jar, toStats jar stats)
+
+-- | Boot-set shape gate before the shared emission gate (see
+-- Note [W293 Boot Archive Non-Empty Set]): a lowered archive must
+-- carry at least one module class, and no module class may claim
+-- the verifier's own binary name (the spliced verifier would
+-- shadow it, or be shadowed, in the jar). Duplicate module classes
+-- are refused downstream by 'verifyEmittedClasses' (see
+-- Note [W293 Exact Class-Set Shape] in 'JvmEmitVerify').
+checkBootClassSet :: String -> [(String, BS.ByteString)] -> Either String ()
+checkBootClassSet verifierName classes
+  | null classes =
+      Left "boot-archive: empty class set (no module classes lowered)"
+  | verifierName `elem` map fst classes =
+      Left ("boot-archive: module class collides with verifier " ++ verifierName)
+  | otherwise = Right ()
 
 -- | Pack optimized-lowered documents: identical to
 -- 'compileBootDocsToJar' (the caller optimizes first).
@@ -170,6 +189,20 @@ compileBootArchiveToExecutableJarEpoch expected modules = do
   (jar, stats) <- compileBootArchiveToExecutableJar modules
   _ <- verifyJarEpoch expected jar
   Right (jar, stats)
+
+{-
+Note [W293 Boot Archive Non-Empty Set]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'packBootDocs' refuses an empty document list and an empty lowered
+class set before any jar byte is written: previously an empty
+archive silently produced a jar carrying only the spliced runtime
+and verifier classes, statted as a zero-module success. A boot
+archive with no modules is a caller error, not a valid epoch
+input. The verifier-collision guard in 'checkBootClassSet' keeps
+a module class from ever shadowing (or being shadowed by) the
+spliced @bridge\/rt\/BootVerifier@ entry.
+See Note [W293 Boot Archive Non-Empty Set].
+-}
 
 {-
 Note [W287 Boot Archive Jar Epoch]

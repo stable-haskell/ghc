@@ -82,6 +82,21 @@
 -- no-table exemption. Classes that cannot be walked structurally
 -- keep the shallow header gate only (legacy truncated headers).
 -- See Note [Emitted-Class Verification Gate].
+--
+-- Note [W293 Exact Class-Set Shape]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The gate also pins the class-set shape itself, not only per-class
+-- bytes: an empty class name or a duplicate binary name refuses
+-- (a jar cannot carry two entries under one path, and a lookup by
+-- name would silently pick one), and every structurally complete
+-- class must declare (@this_class@ through its @CONSTANT_Class@ pool
+-- entry) exactly the internal name it is gated under. HotSpot
+-- resolves a jar entry by that declared name, so gating bytes under
+-- a different name proved nothing about the class that would load.
+-- Classes that cannot be walked structurally keep the documented
+-- shallow header gate only (legacy truncated headers), where no
+-- declared name exists to compare.
+-- See Note [W293 Exact Class-Set Shape].
 module JvmEmitVerify
   ( EmitVerifyReport (..)
   , emitClassMinor
@@ -104,7 +119,7 @@ module JvmEmitVerify
   ) where
 
 import Data.Char (ord)
-import Data.List (isPrefixOf)
+import Data.List (isPrefixOf, sort)
 import qualified Data.ByteString as BS
 
 -- | Minor version every emitted class must carry (Java 25 @v69@).
@@ -285,11 +300,35 @@ verifyClassSet classes = verifyClassesAgainst (map fst classes) classes
 verifyClassesAgainst :: [String] -> [(String, BS.ByteString)] -> Either String EmitVerifyReport
 verifyClassesAgainst _ [] = Left "emit-verify: empty program has no classes to verify"
 verifyClassesAgainst programNames classes = do
+  checkClassSetShape classes
   mapM_ (verifyOneClass programNames) classes
   Right (EmitVerifyReport (length classes) smt total)
   where
     smt = length (filter (hasStackMapTable . snd) classes)
     total = sum (map (BS.length . snd) classes)
+
+-- | Class-set shape gate (see Note [W293 Exact Class-Set Shape]):
+-- no empty binary name and no duplicate binary name, wherever the
+-- bytes came from. Sorted-adjacent scan: 'O(n log n)', 'base' only
+-- (this gate stays dependency-free).
+-- See Note [W293 Exact Class-Set Shape].
+checkClassSetShape :: [(String, BS.ByteString)] -> Either String ()
+checkClassSetShape classes
+  | any (null . fst) classes =
+      Left "emit-verify: class with empty name in program"
+  | otherwise = case firstDuplicate (map fst classes) of
+      Just dup -> Left ("emit-verify: duplicate class name " ++ dup)
+      Nothing -> Right ()
+
+-- | First duplicated name in a list, by sorting and scanning
+-- adjacent pairs; 'Nothing' when every name is unique.
+firstDuplicate :: [String] -> Maybe String
+firstDuplicate names = go (sort names)
+  where
+    go (a : b : rest)
+      | a == b = Just a
+      | otherwise = go (b : rest)
+    go _ = Nothing
 
 -- | Gate one class file: length, magic, v69 version, pool count,
 -- then the @Loader@ allowlist over its @CONSTANT_Class@ references.
@@ -300,7 +339,7 @@ verifyOneClass programNames (name, bytes)
   | magic /= [0xCA, 0xFE, 0xBA, 0xBE] = Left ("emit-verify: bad magic in " ++ name)
   | minor /= Just emitClassMinor || major /= Just emitClassMajor =
       Left ("emit-verify: bad version in " ++ name ++ " (want minor 0 major 69)")
-  | otherwise = checkPool poolCount >>= \() -> checkLeaks
+  | otherwise = checkPool poolCount >>= \() -> checkDeclared >>= \() -> checkLeaks
   where
     magic = map fromEnum (BS.unpack (BS.take 4 bytes))
     minor = word16beOpt (BS.take 2 (BS.drop 4 bytes))
@@ -317,6 +356,20 @@ verifyOneClass programNames (name, bytes)
       [] -> Right ()
       (r : _) -> Left ("emit-verify: class " ++ name ++ " references " ++ r
         ++ ", outside its module, the runtime allowlist and the java.lang allowlist")
+    -- Declared-name gate (see Note [W293 Exact Class-Set Shape]):
+    -- a structurally complete class must declare this_class equal
+    -- to the name it is gated under; an unresolved this_class
+    -- (zero, or naming no CONSTANT_Class/Utf8 pool entry) refuses.
+    -- Truncated bytes keep the shallow header gate only.
+    checkDeclared = case scanClass bytes of
+      Just (_, declared, _) -> case declared of
+        Just d
+          | d == name -> Right ()
+          | otherwise -> Left ("emit-verify: class " ++ name
+              ++ " declares this_class " ++ d ++ " (entry-name mismatch)")
+        Nothing -> Left ("emit-verify: class " ++ name
+          ++ " has unresolved this_class")
+      Nothing -> Right ()
     checkLeaks
       | hasEmptyStackMapTable bytes =
           Left ("emit-verify: empty dead StackMapTable in " ++ name)
@@ -343,7 +396,7 @@ word16beOpt bs = pairValue (map fromEnum (BS.unpack bs))
 -- See Note [Exact StackMapTable Verification].
 hasStackMapTable :: BS.ByteString -> Bool
 hasStackMapTable bytes = case scanClass bytes of
-  Just (_, methods) -> any (\(_, _, smts) -> not (null smts)) methods
+  Just (_, _, methods) -> any (\(_, _, smts) -> not (null smts)) methods
   Nothing -> containsText "StackMapTable" bytes
 
 -- | Byte-substring scan (same shape as the historic gate).
@@ -541,7 +594,7 @@ asciiBytes = BS.pack . map (fromIntegral . ord)
 -- See Note [Emitted-Class Verification Gate].
 hasEmptyStackMapTable :: BS.ByteString -> Bool
 hasEmptyStackMapTable bytes = case scanClass bytes of
-  Just (_, methods) -> any (\(_, _, smts) -> any smtEmpty smts) methods
+  Just (_, _, methods) -> any (\(_, _, smts) -> any smtEmpty smts) methods
   Nothing -> False
   where
     smtEmpty [] = True
@@ -557,7 +610,7 @@ hasThrowableLeak :: String -> BS.ByteString -> Bool
 hasThrowableLeak name bytes
   | "bridge/rt/" `isPrefixOf` name = False
   | otherwise = case scanClass bytes of
-      Just (utf8s, _) -> asciiBytes "java/lang/Throwable" `elem` utf8s
+      Just (utf8s, _, _) -> asciiBytes "java/lang/Throwable" `elem` utf8s
       Nothing -> containsText "java/lang/Throwable" bytes
 
 -- | Per-method scan facts: @Code@ bytes, exception-table entry
@@ -567,20 +620,29 @@ hasThrowableLeak name bytes
 -- See Note [Exact StackMapTable Verification].
 type MethodScan = ([Int], Int, [[Int]])
 
--- | Walk a complete class file: its pool @Utf8@ entries and one
--- 'MethodScan' per @Code@-carrying method. 'Nothing' on any
--- truncation or unknown pool tag.
-scanClass :: BS.ByteString -> Maybe ([BS.ByteString], [MethodScan])
+-- | Walk a complete class file: its pool @Utf8@ entries, the
+-- declared @this_class@ internal name (resolved through its
+-- @CONSTANT_Class@ entry; 'Nothing' when the index is zero or
+-- names no pool entry), and one 'MethodScan' per @Code@-carrying
+-- method. 'Nothing' on any truncation or unknown pool tag.
+-- See Note [W293 Exact Class-Set Shape].
+scanClass :: BS.ByteString -> Maybe ([BS.ByteString], Maybe String, [MethodScan])
 scanClass bytes = do
   poolN <- word16beOpt (BS.take 2 (BS.drop 8 bytes))
-  (utf8s, rest0) <- walkPool poolN 1 (BS.drop 10 bytes) []
+  (utf8s, classes, rest0) <- walkPoolFull poolN 1 (BS.drop 10 bytes) [] []
   rest1 <- skipBytes 6 rest0
   ifaceN <- rdU2 rest1
   rest2 <- skipBytes (2 + 2 * ifaceN) rest1
   (_, rest3) <- scanMembers (lookupUtf8 utf8s) rest2 False
   (methods, rest4) <- scanMembers (lookupUtf8 utf8s) rest3 True
   (_, _, _) <- scanAttrs (lookupUtf8 utf8s) rest4 False
-  Just (map snd utf8s, methods)
+  Just (map snd utf8s, declaredName utf8s classes rest0, methods)
+  where
+    declaredName us cs rest = do
+      thisIdx <- rdU2 (BS.drop 2 rest)
+      nameIdx <- lookup thisIdx cs
+      body <- lookup nameIdx us
+      Just (map (toEnum . fromEnum) (BS.unpack body))
 
 lookupUtf8 :: [(Int, BS.ByteString)] -> Int -> BS.ByteString
 lookupUtf8 [] _ = BS.empty
@@ -601,37 +663,40 @@ skipBytes n bs
   | BS.length bs >= n = Just (BS.drop n bs)
   | otherwise = Nothing
 
-walkPool :: Int -> Int -> BS.ByteString -> [(Int, BS.ByteString)]
-         -> Maybe ([(Int, BS.ByteString)], BS.ByteString)
-walkPool poolN idx rest acc
-  | idx >= poolN = Just (reverse acc, rest)
+walkPoolFull :: Int -> Int -> BS.ByteString -> [(Int, BS.ByteString)]
+             -> [(Int, Int)]
+             -> Maybe ([(Int, BS.ByteString)], [(Int, Int)], BS.ByteString)
+walkPoolFull poolN idx rest accU accC
+  | idx >= poolN = Just (reverse accU, reverse accC, rest)
   | otherwise = case BS.uncons rest of
       Nothing -> Nothing
       Just (tag, afterTag) -> case tag of
         1 -> do len <- rdU2 afterTag
                 (body, more) <- splitBytes len (BS.drop 2 afterTag)
-                walkPool poolN (idx + 1) more ((idx, body) : acc)
-        5 -> skipPool 8 2 afterTag
-        6 -> skipPool 8 2 afterTag
-        3 -> skipPool 4 1 afterTag
-        4 -> skipPool 4 1 afterTag
-        7 -> skipPool 2 1 afterTag
-        8 -> skipPool 2 1 afterTag
-        16 -> skipPool 2 1 afterTag
-        19 -> skipPool 2 1 afterTag
-        20 -> skipPool 2 1 afterTag
-        9 -> skipPool 4 1 afterTag
-        10 -> skipPool 4 1 afterTag
-        11 -> skipPool 4 1 afterTag
-        12 -> skipPool 4 1 afterTag
-        17 -> skipPool 4 1 afterTag
-        18 -> skipPool 4 1 afterTag
-        15 -> skipPool 3 1 afterTag
+                walkPoolFull poolN (idx + 1) more ((idx, body) : accU) accC
+        5 -> skipPool 8 2 afterTag accC
+        6 -> skipPool 8 2 afterTag accC
+        3 -> skipPool 4 1 afterTag accC
+        4 -> skipPool 4 1 afterTag accC
+        7 -> case rdU2 afterTag of
+               Just nameIdx -> skipPool 2 1 afterTag ((idx, nameIdx) : accC)
+               Nothing -> Nothing
+        8 -> skipPool 2 1 afterTag accC
+        16 -> skipPool 2 1 afterTag accC
+        19 -> skipPool 2 1 afterTag accC
+        20 -> skipPool 2 1 afterTag accC
+        9 -> skipPool 4 1 afterTag accC
+        10 -> skipPool 4 1 afterTag accC
+        11 -> skipPool 4 1 afterTag accC
+        12 -> skipPool 4 1 afterTag accC
+        17 -> skipPool 4 1 afterTag accC
+        18 -> skipPool 4 1 afterTag accC
+        15 -> skipPool 3 1 afterTag accC
         _ -> Nothing
   where
-    skipPool n step afterTag = do
+    skipPool n step afterTag accC2 = do
       more <- skipBytes n afterTag
-      walkPool poolN (idx + step) more acc
+      walkPoolFull poolN (idx + step) more accU accC2
 
 splitBytes :: Int -> BS.ByteString -> Maybe (BS.ByteString, BS.ByteString)
 splitBytes n bs
@@ -695,7 +760,7 @@ splitCodeBody body = do
 stackMapTableDefect :: BS.ByteString -> Maybe String
 stackMapTableDefect bytes = case scanClass bytes of
   Nothing -> Nothing
-  Just (_, methods) -> firstDefect (map checkMethod methods)
+  Just (_, _, methods) -> firstDefect (map checkMethod methods)
   where
     firstDefect [] = Nothing
     firstDefect (Just why : _) = Just why

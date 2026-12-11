@@ -50,7 +50,7 @@ module JvmProductionLower
 import Data.Bits (shiftR, (.&.))
 import Data.Char (ord)
 import Data.Int (Int64)
-import Data.List (sortOn)
+import Data.List (sort, sortOn)
 import Data.Word (Word8)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
@@ -210,15 +210,65 @@ lowerProductionModule mm entry = do
 -- | Pack a production program as a deterministic @.jar@ (entries sort
 -- by path; the writer fixes timestamps). No manifest @Main-Class@:
 -- launch spells the main class explicitly
--- (@java -cp ghc-jvm-rts.jar:prog.jar mstg.prod.Main@).
+-- (@java -cp ghc-jvm-rts.jar:prog.jar mstg.prod.Main@). The program
+-- shape and the @bridge\/rt@ self-gate re-run here (see
+-- Note [W293 Production Packaging Gate]): 'ProductionProgram' is
+-- an exported constructor, so a hand-built program must never be
+-- packed on the strength of a gate it never passed.
 productionJar :: ProductionProgram -> Either String BS.ByteString
-productionJar prog = writeJar Nothing entries
+productionJar prog = do
+  checkProgramShape prog
+  prodGate prog
+  writeJar Nothing entries
   where
     entries = [(name ++ ".class", bytes) | (name, bytes) <- sortOn fst (prodClasses prog)]
+
+-- | Program-shape gate shared by every packaging path (see
+-- Note [W293 Production Packaging Gate]): non-empty class set, no
+-- empty or duplicate binary name, and the declared main class
+-- present among the emitted classes.
+checkProgramShape :: ProductionProgram -> Either String ()
+checkProgramShape prog
+  | null classes = Left "production-rts: empty program has no classes"
+  | any (null . fst) classes =
+      Left "production-rts: class with empty name in program"
+  | otherwise = case firstDuplicate (map fst classes) of
+      Just dup -> Left ("production-rts: duplicate class name " ++ dup)
+      Nothing
+        | prodMainClass prog `elem` map fst classes -> Right ()
+        | otherwise -> Left ("production-rts: main class "
+            ++ prodMainClass prog ++ " missing from program")
+  where
+    classes = prodClasses prog
+
+-- | First duplicated name in a list, by sorting and scanning
+-- adjacent pairs; 'Nothing' when every name is unique.
+firstDuplicate :: [String] -> Maybe String
+firstDuplicate names = go (sort names)
+  where
+    go (a : b : rest)
+      | a == b = Just a
+      | otherwise = go (b : rest)
+    go _ = Nothing
 
 -- ---------------------------------------------------------------------------
 -- Entry resolution
 -- ---------------------------------------------------------------------------
+--
+-- Note [W293 Production Packaging Gate]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'lowerProductionModule' and 'lowerProductionProgram' gate their
+-- output with 'prodGate' at lowering time, but 'ProductionProgram'
+-- and 'ProductionLink' are exported constructors: any caller can
+-- assemble a program value directly. Every packaging path
+-- ('productionJar', 'packageProductionLink') therefore re-runs
+-- 'checkProgramShape' (non-empty, unique names, main present) and
+-- 'prodGate' before writing a jar byte, and refuses duplicate jar
+-- entry paths across the class and manifest rows. Duplicate input
+-- modules are refused in 'lowerProductionProgram' before planning:
+-- two same-named modules would otherwise emit two same-named owner
+-- classes and silently shadow one another in the jar.
+-- See Note [W293 Production Packaging Gate].
 
 -- | Top-level binds across all binding groups, in module order.
 topBinds :: MstgModule -> [(String, MstgRhs)]
@@ -1112,6 +1162,9 @@ productionModuleClass mm = "hs/main/" ++ Closure.escapeBase (mstgName mm)
 lowerProductionProgram :: [MstgModule] -> String -> Either String ProductionLink
 lowerProductionProgram mods entry = do
   (modName, bindName) <- splitEntry entry
+  case firstDuplicate (map mstgName mods) of
+    Just dup -> Left ("production-rts: duplicate module in link: " ++ dup)
+    Nothing -> Right ()
   plans <- mapM planModule mods
   entryPlan <- case filter ((== modName) . mstgName . mpModule) plans of
     [] -> Left ("production-rts: entry module not linked: " ++ modName)
@@ -1150,7 +1203,13 @@ checkEntryShape entry cb
 -- its @.link.json@, sorted by path. The optional manifest main class
 -- is documentary (launch spells the RTS launcher explicitly).
 packageProductionLink :: ProductionLink -> Maybe String -> Either String BS.ByteString
-packageProductionLink link mMain = productionJarWith entries mMain
+packageProductionLink link mMain = do
+  checkProgramShape prog
+  prodGate prog
+  case firstDuplicate (map fst entries) of
+    Just dup -> Left ("production-rts: duplicate jar entry " ++ dup)
+    Nothing -> Right ()
+  productionJarWith entries mMain
   where
     prog = plProgram link
     classRows = [(name ++ ".class", bytes) | (name, bytes) <- prodClasses prog]
