@@ -122,6 +122,9 @@ module MstgOptGeneral
   , localCse
   , countCseSites
   , strengthReduceExpr
+  , arithSimplifyExpr
+  , arithReassoc
+  , countArithSites
   , floatOutInvariant
   , countFloatOutSites
   , pruneDeadAlts
@@ -2554,6 +2557,260 @@ readDec text = case text of
     digitsValue = go 0
     go acc [] = acc
     go acc (d : ds) = go (acc * 10 + toInteger (fromEnum d - fromEnum '0')) ds
+
+-- Note [Integer Identity and Reassociation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @x + 0@, @0 + x@, @x - 0@ and @x * 1@\/@1 * x@ collapse to @x@ (the
+-- surviving operand keeps its own evaluation, so strictness is
+-- unchanged), and a let-chained @(x + c1) + c2@ (likewise +\/- mixes and
+-- @(x * c1) * c2@) reassociates to @x + (c1 + c2)@ with the combined
+-- constant wrapped to the lane width: two's-complement addition and
+-- multiplication are associative modulo @2^w@, signed and unsigned
+-- alike. @MstgOp@ arguments are flat atoms, so the intermediate
+-- 'MOp' can only appear behind a thunk binder; availability flows
+-- down non-recursive let chains only and resets at case alternatives,
+-- closure bodies, speculative branches and loop holes. Gates: one
+-- operand is a lane-typed canonical literal, the node carries no
+-- result tycon and its reps (when present) name the lane, and the
+-- subtrahend position never reassociates (@c - (x + d)@ has no
+-- @x + delta@ form). @x * 0@ deliberately refuses: dropping to a
+-- literal would drop the forcing of @x@. See 'arithSimplifyExpr'.
+
+data ArithFam = ArithFam
+  { afAdd :: String
+  , afSub :: String
+  , afMul :: String
+  , afLane :: String
+  , afWidth :: Integer
+  , afSigned :: Bool
+  } deriving (Eq, Show)
+
+arithFams :: [ArithFam]
+arithFams =
+  [ ArithFam "+#" "-#" "*#" "int" 64 True
+  , ArithFam "plusInt8#" "subInt8#" "timesInt8#" "int8" 8 True
+  , ArithFam "plusInt16#" "subInt16#" "timesInt16#" "int16" 16 True
+  , ArithFam "plusInt32#" "subInt32#" "timesInt32#" "int32" 32 True
+  , ArithFam "plusInt64#" "subInt64#" "timesInt64#" "int64" 64 True
+  , ArithFam "plusWord#" "subWord#" "timesWord#" "word" 64 False
+  , ArithFam "plusWord8#" "subWord8#" "timesWord8#" "word8" 8 False
+  , ArithFam "plusWord16#" "subWord16#" "timesWord16#" "word16" 16 False
+  , ArithFam "plusWord32#" "subWord32#" "timesWord32#" "word32" 32 False
+  , ArithFam "plusWord64#" "subWord64#" "timesWord64#" "word64" 64 False
+  ]
+
+famOfOp :: String -> Maybe ArithFam
+famOfOp op
+  | op == "timesInt#" = atLane "int"
+  | op == "mulWord#" = atLane "word"
+  | otherwise = case [f | f <- arithFams, op `elem` [afAdd f, afSub f, afMul f]] of
+      (f : _) -> Just f
+      [] -> Nothing
+  where
+    atLane lane = case [f | f <- arithFams, afLane f == lane] of
+      (f : _) -> Just f
+      [] -> Nothing
+
+wrapArith :: ArithFam -> Integer -> Integer
+wrapArith fam n
+  | afSigned fam = ((n + half) `mod` (2 * half)) - half
+  | otherwise = n `mod` (2 ^ afWidth fam)
+  where
+    half = 2 ^ (afWidth fam - 1)
+
+arithConst :: ArithFam -> MstgArg -> Maybe Integer
+arithConst fam arg = case arg of
+  MLitArg (NumberLit typ text)
+    | typ == afLane fam -> wrapArith fam <$> readDec text
+  _ -> Nothing
+
+arithRepsOk :: ArithFam -> [MstgRep] -> Bool
+arithRepsOk fam reps = null reps || reps == [MstgRep (afLane fam)]
+
+-- | One identity step: @x + 0@, @0 + x@, @x - 0@, @x * 1@, @1 * x@.
+arithSimplifyExpr :: MstgExpr -> MstgExpr
+arithSimplifyExpr expr = case expr of
+  MOp (MPrimOp op) [a1, a2] reps Nothing
+    | Just fam <- famOfOp op
+    , arithRepsOk fam reps -> fromMaybe expr (identityStep fam op a1 a2)
+  _ -> expr
+  where
+    identityStep fam op a1 a2
+      | op == afAdd fam = constSide fam 0 a1 a2
+      | op == afSub fam = case arithConst fam a2 of
+          Just 0 -> Just (srArgExpr a1)
+          _ -> Nothing
+      | op == afMul fam || op == "timesInt#" && afLane fam == "int"
+          || op == "mulWord#" && afLane fam == "word" = constSide fam 1 a1 a2
+      | otherwise = Nothing
+    constSide fam want x y = case (arithConst fam x, arithConst fam y) of
+      (Just v, _) | v == want -> Just (srArgExpr y)
+      (_, Just v) | v == want -> Just (srArgExpr x)
+      _ -> Nothing
+
+data ArithDef
+  = ArAdd ArithFam MstgArg Integer
+  | ArMul ArithFam MstgArg Integer
+
+type ArithEnv = Map.Map MstgIdent ArithDef
+
+-- | Definition shape if @expr@ is @base +/- const@ or @base * const@
+-- over a variable base (or an alias of a known definition).
+arithDefOf :: ArithEnv -> MstgExpr -> Maybe ArithDef
+arithDefOf env expr = case expr of
+  MVar v -> Map.lookup v env
+  MOp (MPrimOp op) [a1, a2] reps Nothing
+    | Just fam <- famOfOp op
+    , arithRepsOk fam reps -> defStep fam op a1 a2
+  _ -> Nothing
+  where
+    -- (other operand, wrapped constant); other must be a variable so
+    -- both-literal pairs stay with the peephole folder.
+    varConst fam x y = case (arithConst fam x, arithConst fam y, x, y) of
+      (Just c, _, _, MVarArg _) -> Just (y, c)
+      (_, Just c, MVarArg _, _) -> Just (x, c)
+      _ -> Nothing
+    defStep fam op a1 a2
+      | op == afAdd fam = case varConst fam a1 a2 of
+          Just (base, c) -> Just (ArAdd fam base c)
+          Nothing -> Nothing
+      | op == afSub fam = case arithConst fam a2 of
+          Just c -> case a1 of
+            MVarArg _ -> Just (ArAdd fam a1 (0 - c))
+            _ -> Nothing
+          Nothing -> Nothing
+      | op == afMul fam || op == "timesInt#" && afLane fam == "int"
+          || op == "mulWord#" && afLane fam == "word" = case varConst fam a1 a2 of
+          Just (base, c) -> Just (ArMul fam base c)
+          Nothing -> Nothing
+      | otherwise = Nothing
+
+-- | Reassociate one node against an available let-chain definition.
+arithReassocStep :: ArithEnv -> MstgExpr -> Maybe MstgExpr
+arithReassocStep env expr = case expr of
+  MOp (MPrimOp op) [a1, a2] reps Nothing
+    | Just fam <- famOfOp op
+    , arithRepsOk fam reps -> step fam op a1 a2 reps
+  _ -> Nothing
+  where
+    step fam op a1 a2 reps
+      | op == afAdd fam || op == afSub fam = addStep fam op a1 a2 reps
+      | op == afMul fam || op == "timesInt#" && afLane fam == "int"
+          || op == "mulWord#" && afLane fam == "word" = mulStep fam a1 a2 reps
+      | otherwise = Nothing
+    litArg fam n = MLitArg (NumberLit (afLane fam) (show (wrapArith fam n)))
+    addStep fam op a1 a2 reps = case (a1, arithConst fam a2) of
+      (MVarArg t, Just c) -> case Map.lookup t env of
+        Just (ArAdd fam2 base delta)
+          | fam2 == fam ->
+              let d = wrapArith fam (if op == afAdd fam then delta + c else delta - c)
+               in Just (if d == 0 then srArgExpr base
+                        else MOp (MPrimOp (afAdd fam)) [base, litArg fam d] reps Nothing)
+        _ -> Nothing
+      _ -> case (arithConst fam a1, a2) of
+        (Just c, MVarArg t)
+          | op == afAdd fam -> case Map.lookup t env of
+              Just (ArAdd fam2 base delta)
+                | fam2 == fam ->
+                    let d = wrapArith fam (delta + c)
+                     in Just (if d == 0 then srArgExpr base
+                              else MOp (MPrimOp (afAdd fam)) [base, litArg fam d] reps Nothing)
+              _ -> Nothing
+        _ -> Nothing
+    mulStep fam a1 a2 reps = case (a1, arithConst fam a2) of
+      (MVarArg t, Just c) -> useMul fam reps t c
+      _ -> case (arithConst fam a1, a2) of
+        (Just c, MVarArg t) -> useMul fam reps t c
+        _ -> Nothing
+    useMul fam reps t c = case Map.lookup t env of
+      Just (ArMul fam2 base factor)
+        | fam2 == fam ->
+            let f = wrapArith fam (factor * c)
+             in Just (if f == 1 then srArgExpr base
+                      else MOp (MPrimOp (afMul fam)) [base, litArg fam f] reps Nothing)
+      _ -> Nothing
+
+-- | Identity + reassociation sweep (see Note [Integer Identity and
+-- Reassociation]). Malformed binder inputs pass through unchanged.
+arithReassoc :: MstgModule -> MstgModule
+arithReassoc mm
+  | malformedBinderInput mm = mm
+  | otherwise = fst (arithModule mm)
+
+-- | Number of identity\/reassociation nodes 'arithReassoc' rewrites.
+countArithSites :: MstgModule -> Int
+countArithSites mm
+  | malformedBinderInput mm = 0
+  | otherwise = snd (arithModule mm)
+
+arithModule :: MstgModule -> (MstgModule, Int)
+arithModule mm = (mm {mstgItems = reverse itemsR}, n)
+  where
+    (itemsR, n) = strictLeft step ([], 0) (mstgItems mm)
+    step (acc, k) item =
+      let (item', k2) = arithItem item in (item' : acc, k + k2)
+    arithItem (MBindGroup rec binds) =
+      let (binds', k) = strictLeft stepB ([], 0) binds
+          stepB (acc, j) (MstgBind binder rhs) =
+            let (rhs', j2) = walkRhs Map.empty rhs in (MstgBind binder rhs' : acc, j + j2)
+       in (MBindGroup rec (reverse binds'), k)
+    arithItem other@(MStringItem _ _) = (other, 0)
+    walkRhs env rhs = case rhs of
+      MClosure u c free args body tr dd ->
+        let (body', k) = walkExpr Map.empty body in (MClosure u c free args body' tr dd, k)
+      MThunk body -> let (b', k) = walkExpr env body in (MThunk b', k)
+      MSingleEntry body -> let (b', k) = walkExpr env body in (MSingleEntry b', k)
+      _ -> (rhs, 0)
+    walkExpr env expr = case expr of
+      MLet rec binds body ->
+        let (binds', envBody, k1) = walkBinds rec env binds
+            (body', k2) = walkExpr envBody body
+         in (MLet rec binds' body', k1 + k2)
+      MLetNoEscape rec binds body ->
+        let (binds', envBody, k1) = walkBinds rec env binds
+            (body', k2) = walkExpr envBody body
+         in (MLetNoEscape rec binds' body', k1 + k2)
+      MCase scrut binder altTy alts ->
+        let (scrut', k1) = walkExpr env scrut
+            (altsR, k2) = strictLeft stepA ([], 0) alts
+            stepA (acc, k) (MstgAlt con bs rhs) =
+              let (rhs', k3) = walkExpr Map.empty rhs in (MstgAlt con bs rhs' : acc, k + k3)
+         in (MCase scrut' binder altTy (reverse altsR), k1 + k2)
+      MTick tick body -> let (b', k) = walkExpr env body in (MTick tick b', k)
+      MChargeBytes nb body -> let (b', k) = walkExpr env body in (MChargeBytes nb b', k)
+      MSpeculativeEval budget fast fallback ->
+        let (f', k1) = walkExpr Map.empty fast
+            (b', k2) = walkExpr Map.empty fallback
+         in (MSpeculativeEval budget f' b', k1 + k2)
+      MTmcLoop hole input nil cons elemFn tailFn ->
+        let (nil', k) = walkExpr (Map.delete (binderIdent hole) env) nil
+         in (MTmcLoop hole input nil' cons elemFn tailFn, k)
+      MSimdCountedLoop width idx bound body ->
+        let (body', k) = walkExpr (Map.delete (binderIdent idx) env) body
+         in (MSimdCountedLoop width idx bound body', k)
+      MOp _ _ _ _ -> case arithReassocStep env expr of
+        Just e -> (e, 1)
+        Nothing -> case arithSimplifyExpr expr of
+          e | e == expr -> (expr, 0)
+            | otherwise -> (e, 1)
+      _ -> (expr, 0)
+    walkBinds rec env binds = (reverse bindsR, envBody, kTot)
+      where
+        (bindsR, envEnd, kTot) = strictLeft stepB ([], env, 0) binds
+        envBody
+          | rec = strictLeft (\e (MstgBind b _) -> Map.delete (binderIdent b) e) env binds
+          | otherwise = envEnd
+        stepB (acc, e, k) (MstgBind binder rhs) =
+          let eIn = if rec then Map.delete (binderIdent binder) e else e
+              (rhs', k2) = walkRhs eIn rhs
+              def = case rhs' of
+                MThunk b -> arithDefOf eIn b
+                MSingleEntry b -> arithDefOf eIn b
+                _ -> Nothing
+              eOut = case def of
+                Just d | not rec -> Map.insert (binderIdent binder) d (Map.delete (binderIdent binder) e)
+                _ -> Map.delete (binderIdent binder) e
+           in (MstgBind binder rhs' : acc, eOut, k + k2)
 
 -- | The taken branch of a known-constructor scrutiny: exactly one
 -- 'MDataAlt' head equal to the scrutinee constructor, with every
@@ -6009,7 +6266,21 @@ csePure expr = case expr of
   _ -> False
 
 csePrimOps :: [String]
-csePrimOps = ["+#", "-#", "*#", "==#", "/=#", "<#", "<=#", ">#", ">=#", "negateInt#"]
+csePrimOps =
+  [ "+#", "-#", "*#", "timesInt#", "negateInt#"
+  , "plusInt8#", "subInt8#", "timesInt8#", "quotInt8#", "remInt8#", "negateInt8#"
+  , "plusInt16#", "subInt16#", "timesInt16#", "quotInt16#", "remInt16#", "negateInt16#"
+  , "plusInt32#", "subInt32#", "timesInt32#", "quotInt32#", "remInt32#", "negateInt32#"
+  , "plusInt64#", "subInt64#", "timesInt64#", "quotInt64#", "remInt64#", "negateInt64#"
+  , "plusWord#", "subWord#", "timesWord#", "mulWord#", "quotWord#", "remWord#"
+  , "plusWord8#", "subWord8#", "timesWord8#", "quotWord8#", "remWord8#"
+  , "plusWord16#", "subWord16#", "timesWord16#", "quotWord16#", "remWord16#"
+  , "plusWord32#", "subWord32#", "timesWord32#", "quotWord32#", "remWord32#"
+  , "plusWord64#", "subWord64#", "timesWord64#", "quotWord64#", "remWord64#"
+  , "and#", "or#", "xor#", "and64#", "or64#", "xor64#"
+  , "uncheckedShiftL#", "uncheckedShiftRL#", "uncheckedShiftRA#"
+  , "==#", "/=#", "<#", "<=#", ">#", ">=#"
+  ]
 
 cseArgPure :: MstgArg -> Bool
 cseArgPure (MVarArg _) = True

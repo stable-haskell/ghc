@@ -64,6 +64,7 @@ module MstgOpt
   , passChargeCoalesce
   , passStrengthReduce
   , passFloatOutDeadArm
+  , passArithReassoc
   ) where
 
 import Data.Bits ((.&.), (.|.), xor)
@@ -73,7 +74,8 @@ import Data.Maybe (fromMaybe)
 import MstgAst
 import MstgLint (LintError (..), lintErrors, malformedBinderInput)
 import MstgOptGeneral
-  ( contify
+  ( arithReassoc
+  , contify
   , floatOutDeadArm
   , etaReduce
   , generalWorkerTier
@@ -193,6 +195,17 @@ passFloatOutDeadArm = MstgPass "float-out-dead-arm" run
       | malformedBinderInput mm = mm
       | otherwise = floatOutDeadArm mm
 
+-- | 'MstgOptGeneral.arithReassoc' as a pipeline step: integer identity
+-- (@x + 0@, @x * 1@) and let-chain reassociation (@(x + c1) + c2@).
+-- Runs in every tier of 'defaultPipeline' (value-identical at -O0);
+-- see Note [Integer Identity and Reassociation] in 'MstgOptGeneral'.
+passArithReassoc :: MstgToDo
+passArithReassoc = MstgPass "arith-reassoc" run
+  where
+    run _ mm
+      | malformedBinderInput mm = mm
+      | otherwise = arithReassoc mm
+
 
 -- Pipeline plumbing.
 
@@ -247,6 +260,7 @@ runMstgPipeline env passes mm =
 defaultPipeline :: [MstgToDo]
 defaultPipeline =
   [ passPeephole
+  , passArithReassoc
   , passStrengthReduce
   , passFloatOutDeadArm
   , passLocalCse
@@ -266,6 +280,8 @@ defaultPipeline =
   -- them before accounting keeps the pipeline at a joint fixpoint
   -- (without it, a second pipeline run would observe new folds and
   -- break idempotence).
+  , passPeephole
+  , passArithReassoc
   , passPeephole
   , passChargeCoalesce
   ]
