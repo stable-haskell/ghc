@@ -360,6 +360,15 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
+   * W281-s1b: canonical signed 64-bit pattern of a number/char literal,
+   * delegating to the emitter's {@code litWord} so ColdArmOutlining's
+   * duplicate-lit key and worker dispatch agree bit-for-bit.
+   */
+  static long litWordBits(Lit l) throws Codegen.Failure {
+    return Emitter.litWord(l);
+  }
+
+  /**
    * W28F-2: external Integer workers admitted as total edges inside
    * {@code $jvmDirect} speculation ({@code bignum-arith-show:arith}:
    * {@code Main.$wlimb} calls {@code integerMul}/{@code integerAdd}, the
@@ -6822,7 +6831,14 @@ final class JvmDirectWorkerLowering {
         }
         Rep want = f.reps().get(0);
         Rep got = argRep(app.args().get(i), scope);
-        if (got == null || !got.equals(want)) {
+        // W281-s1b: unboxed-sum tag/slot args cross INT/WORD between a
+        // fellow (nested) worker's call site and its formals (Int# tag
+        // lit/binder into a Word# tag formal, Word# payload into an Int#
+        // slot); both ride the one long lane at emission (loadArg), so
+        // Admission.sameWordLane is the exact agreement test here, as
+        // at the declared-lane gate above. Sized/reference crossings
+        // still refuse APP_ARG_LANE.
+        if (got == null || !Admission.sameWordLane(got, want)) {
           if (traceArmed) {
             System.err.println("W24WHY app " + key + " arg" + i + " got=" + got + " want=" + want);
           }
@@ -8065,7 +8081,10 @@ final class JvmDirectWorkerLowering {
           }
           if (lane == null) {
             lane = r;
-          } else if (!lane.equals(r)) {
+          } else if (!lane.equals(r) && !Admission.sameWordLane(lane, r)) {
+            // W281-s1b: mirror laneOf's arm join (W276-s1c): unboxed-sum
+            // arms cross INT/WORD on the one long lane (Int# lit arm vs
+            // Word# payload/default arm); sized/reference joins refuse.
             return deny("CASE_ARM_LANE");
           }
         } finally {
@@ -17639,7 +17658,13 @@ final class JvmDirectWorkerLowering {
           }
         }
         bind("word-dflt", dflt, dispatchLive);
-        for (Alt a : c.alts()) {
+        // W281-s1b: Codegen's prim partition keeps the LAST default arm
+        // (deflt overwritten per alt, duplicates dropped first-match)
+        // and refCase above mirrors it; emit that same last default
+        // here instead of the first, so shadowed defaults stay dead
+        // in workers exactly as on the eager path.
+        for (int ai = c.alts().size() - 1; ai >= 0; ai--) {
+          Alt a = c.alts().get(ai);
           if ("default".equals(a.c())) {
             depthProven = afterScrut;
             try {

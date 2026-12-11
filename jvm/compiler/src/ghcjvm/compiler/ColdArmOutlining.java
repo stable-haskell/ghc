@@ -601,8 +601,12 @@ public final class ColdArmOutlining {
     try {
       switch (l.kind()) {
         case "number" -> {
-          return "n:" + (l.type() != null && l.type().startsWith("word")
-              ? Long.parseUnsignedLong(l.value()) : Long.parseLong(l.value()));
+          // W281-s1b: key on the canonical signed 64-bit pattern via
+          // JvmDirectWorkerLowering.litWordBits (Codegen.switchLitKey's
+          // literal(l).word() semantics), so Int# -1 and Word# 2**64-1
+          // tag lits are one dispatch key and the later arm is
+          // shadowed; malformed lits fall back to the lit itself below.
+          return "n:" + JvmDirectWorkerLowering.litWordBits(l);
         }
         case "char" -> {
           return "n:" + Long.parseLong(l.value());
@@ -619,7 +623,9 @@ public final class ColdArmOutlining {
           return l;
         }
       }
-    } catch (RuntimeException e) {
+    } catch (Exception e) {
+      // W281-s1b: litWord's checked Failure (malformed number lit) and
+      // any runtime parse failure both keep the fail-closed lit key.
       return l;
     }
   }
