@@ -245,6 +245,88 @@ public final class TmcLowering {
   }
 
   /**
+   * Note [W279 binary-constructor wraps]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A tail-modulo-wrap leaf is a constructor application carrying the
+   * evaluated recursive result in exactly one field (the hole); every
+   * other field is a variable bound before the call. The list cons
+   * {@code (x : _)} is the 2-ref case (hole at index 1, head sibling
+   * first); {@code Node} (binary-trees) and ref-only {@code Bin}
+   * (rb-tree-map) are the multi-ref cases (hole in either subtree
+   * field). Recognition is emitter-independent: {@link #isBinaryWrap}
+   * marks the recognized {@code Node}/{@code Bin}/cons family, while
+   * {@link #isEmitterSupportedWrap} stays exactly the 2-ref seal the
+   * loop emitter can lay out. A word-lane sibling (e.g. a {@code Bin}
+   * size field) classifies the wrap but is neither binary nor
+   * emitter-supported. Missing manifests, field-count mismatches,
+   * literal siblings, duplicate siblings, and zero/multiple holes
+   * refuse: {@code decide} claims only emitter-supported wraps and
+   * refuses recognized tree wraps at the claim boundary until a
+   * multi-ref seal exists.
+   */
+  public record WrapShape(
+      String conKey, int fieldCount, int holeIndex, ConsShape shape,
+      int wordSiblings, List<String> siblingKeys) {}
+
+  /** Classify one modulo-wrap application; empty on every malformed shape. */
+  public static Optional<WrapShape> classifyWrap(ConE ce, String tailKey, Constructor kc) {
+    if (ce == null || ce.con() == null || ce.args() == null || kc == null
+        || kc.fieldReps() == null || tailKey == null || tailKey.isEmpty()) {
+      return Optional.empty();
+    }
+    List<Rep> fields = new ArrayList<>();
+    for (Rep r : kc.fieldReps()) {
+      if (r != null && !r.isVoid()) {
+        fields.add(r);
+      }
+    }
+    if (fields.isEmpty() || fields.size() != ce.args().size()) {
+      return Optional.empty();
+    }
+    int hole = -1;
+    int wordSiblings = 0;
+    List<String> siblings = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    for (int i = 0; i < ce.args().size(); i++) {
+      if (!(ce.args().get(i) instanceof VarArg v) || v.id() == null) {
+        return Optional.empty();
+      }
+      String key = v.id().key();
+      if (key.equals(tailKey)) {
+        if (hole >= 0) {
+          return Optional.empty();
+        }
+        hole = i;
+        continue;
+      }
+      if (!seen.add(key)) {
+        return Optional.empty();
+      }
+      siblings.add(key);
+      if (!fields.get(i).isRef()) {
+        wordSiblings++;
+      }
+    }
+    if (hole < 0) {
+      return Optional.empty();
+    }
+    return Optional.of(new WrapShape(ce.con().key(), ce.args().size(), hole,
+        consShape(kc), wordSiblings, List.copyOf(siblings)));
+  }
+
+  /** True for a recognized cons/Node/Bin wrap (no word-lane siblings). */
+  public static boolean isBinaryWrap(WrapShape w) {
+    return w != null && w.shape() != ConsShape.OTHER && w.fieldCount() >= 2
+        && w.wordSiblings() == 0;
+  }
+
+  /** True only for the 2-ref cons seal the loop emitter can emit today. */
+  public static boolean isEmitterSupportedWrap(WrapShape w) {
+    return w != null && w.shape() == ConsShape.LIST_2REF && w.holeIndex() == 1
+        && w.wordSiblings() == 0;
+  }
+
+  /**
    * Leaf census of a spine: {@code safePoints} counts LINK+SKIP
    * backedges, {@code sealFenceRequired} marks a needed seal fence,
    * and {@code sealable} holds when a LINK exists (plan-level audit
@@ -790,6 +872,8 @@ public final class TmcLowering {
     /** Wrap constructor (preset for LIST, discovered from the first LINK leaf for COUNTER). */
     String consKey;
     Ident consId;
+    /** First LINK leaf's wrap shape (see Note [W279 binary-constructor wraps]). */
+    WrapShape wrap;
     int links;
     int skips;
     int exits;
@@ -949,46 +1033,79 @@ public final class TmcLowering {
       return null;
     }
     Expr tail = unwrapTicks(recAlt.rhs());
-    if (!(tail instanceof ConE ce)
-        || ce.args().size() != 2
-        || !(ce.args().get(0) instanceof VarArg h)
-        || !(ce.args().get(1) instanceof VarArg t)) {
-      ctx.refusal = "not-tmc: recursive result is not wrapped in a two-variable cons";
+    if (!(tail instanceof ConE ce) || ce.con() == null || ce.args() == null
+        || ce.args().isEmpty()) {
+      ctx.refusal = "not-tmc: recursive result is not wrapped in a constructor";
       return null;
     }
-    String headKey = h.id().key();
-    String tailKey = t.id().key();
-    if (headKey.equals(tailKey)) {
-      ctx.refusal = "not-tmc: head and tail are the same variable";
-      return null;
-    }
-    // The wrap constructor: preset for LIST, discovered (and
-    // manifest-checked) for COUNTER.
-    if (ctx.consKey == null) {
-      if (!isTwoRefCon(constructors.get(ce.con().key()))) {
-        ctx.refusal = "not-tmc: cons wrap is not a 0-word 2-ref constructor";
+    // The hole must be the case-bound result variable: either the link
+    // case binder (empty alt binders) or the single alt binder (B3: the
+    // two-element candidate set is a direct comparison, no allocation).
+    // Exactly one field may carry it (see Note [W279 binary-constructor
+    // wraps]); every sibling is an all-variable field.
+    String tailKey = null;
+    int holeCount = 0;
+    for (Arg a : ce.args()) {
+      if (!(a instanceof VarArg v)) {
+        ctx.refusal = "not-tmc: recursive result is not wrapped in an all-variable constructor";
         return null;
       }
-      ctx.consKey = ce.con().key();
-      ctx.consId = ce.con();
-    } else if (!ctx.consKey.equals(ce.con().key())) {
-      ctx.refusal = "not-tmc: cons wrap uses a different constructor";
-      return null;
+      if (isLinkTailCandidate(c, recAlt, v.id().key())) {
+        tailKey = v.id().key();
+        holeCount++;
+      }
     }
-    // The tail must be the case-bound result variable: either the link
-    // case binder (empty alt binders) or the single alt binder. B3: the
-    // two-element candidate set is a direct comparison (no allocation).
-    if (!isLinkTailCandidate(c, recAlt, tailKey)) {
+    if (holeCount == 0) {
       ctx.refusal = "not-tmc: cons tail is not the evaluated result";
       return null;
     }
-    if (isLinkTailCandidate(c, recAlt, headKey)) {
+    if (holeCount > 1) {
+      ctx.refusal = "not-tmc: cons has multiple evaluated-result fields";
+      return null;
+    }
+    Optional<WrapShape> classified = classifyWrap(ce, tailKey, constructors.get(ce.con().key()));
+    if (classified.isEmpty()) {
+      ctx.refusal = constructors.get(ce.con().key()) == null
+          ? "not-tmc: cons wrap has no manifest constructor"
+          : "not-tmc: cons wrap fields disagree with its manifest constructor";
+      return null;
+    }
+    WrapShape wrap = classified.get();
+    // The wrap constructor: preset for LIST, discovered (and
+    // manifest-checked) for COUNTER. Only the emitter-supported seal
+    // claims today; a recognized multi-ref tree wrap refuses here, at
+    // the claim boundary, until a multi-ref seal exists.
+    if (!isEmitterSupportedWrap(wrap)) {
+      ctx.refusal = wrap.shape() == ConsShape.TREE_MULTIREF && wrap.wordSiblings() == 0
+          ? "not-tmc: multi-ref tree wrap recognized but no multi-ref seal yet"
+          : "not-tmc: cons wrap is not a 0-word 2-ref constructor";
+      return null;
+    }
+    if (ctx.consKey == null) {
+      ctx.consKey = ce.con().key();
+      ctx.consId = ce.con();
+      ctx.wrap = wrap;
+    } else if (!ctx.consKey.equals(ce.con().key())) {
+      ctx.refusal = "not-tmc: cons wrap uses a different constructor";
+      return null;
+    } else if (ctx.wrap != null
+        && (ctx.wrap.holeIndex() != wrap.holeIndex()
+            || ctx.wrap.fieldCount() != wrap.fieldCount())) {
+      ctx.refusal = "not-tmc: cons leaves disagree on wrap shape";
+      return null;
+    } else if (ctx.wrap == null) {
+      ctx.wrap = wrap;
+    }
+    String headKey = wrap.siblingKeys().isEmpty() ? null : wrap.siblingKeys().get(0);
+    if (headKey == null || headKey.equals(tailKey)) {
       ctx.refusal = "not-tmc: cons head is the evaluated result";
       return null;
     }
-    if (!bound.contains(headKey)) {
-      ctx.refusal = "not-tmc: cons head is not bound before the call";
-      return null;
+    for (String sibling : wrap.siblingKeys()) {
+      if (!bound.contains(sibling)) {
+        ctx.refusal = "not-tmc: cons sibling is not bound before the call";
+        return null;
+      }
     }
     if (ctx.links == 0) {
       ctx.headVarKey = headKey;

@@ -97,6 +97,47 @@ public final class PapSpecializer {
     return decideInline(supplied, expected, knownFun).allocatesHeapPap();
   }
 
+  /**
+   * Note [W279 opaque-Pap fast saturation]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A higher-order argument seen only as an opaque heap {@code Pap}
+   * (the {@code map}/{@code foldr} function argument) fails {@link
+   * #decideInline}'s known-fun gate and always allocates. When the
+   * underlying arity is known, the verdict needs only counts: a Pap
+   * already carrying {@code alreadySupplied} arguments plus the
+   * {@code nowSupplied} arguments the enclosing applicative site
+   * supplies saturates inline -- no fresh {@code Pap} is materialized
+   * -- exactly when the total equals the expected arity (the
+   * {@code fusion} shape: the HOF body applies its argument once per
+   * element, so each application is Pap-free). A still-partial total
+   * keeps its exact remainder; oversaturated, negative, unknown-arity,
+   * and overflowing counts fail closed to the allocating path.
+   */
+  public static InlineDecision decideOpaquePap(
+      int alreadySupplied, int expectedArity, int nowSupplied) {
+    if (expectedArity < 0 || alreadySupplied < 0 || nowSupplied < 0) {
+      return new InlineDecision(Relation.UNKNOWN, false, true, -1, "opaque-pap-unknown-arity");
+    }
+    if (nowSupplied > Integer.MAX_VALUE - alreadySupplied) {
+      return new InlineDecision(Relation.UNKNOWN, false, true, -1, "opaque-pap-overflow");
+    }
+    int total = alreadySupplied + nowSupplied;
+    Relation rel = classify(total, expectedArity);
+    return switch (rel) {
+      case SATURATED -> new InlineDecision(rel, true, false, 0, "opaque-pap-saturated");
+      case PARTIAL -> new InlineDecision(rel, false, true, expectedArity - total,
+          "opaque-pap-partial");
+      case OVERSATURATED -> new InlineDecision(rel, false, true, -1, "opaque-pap-oversaturated");
+      case UNKNOWN -> new InlineDecision(rel, false, true, -1, "opaque-pap-unknown-arity");
+    };
+  }
+
+  /** True when an opaque Pap saturated by prefix + site arguments inlines Pap-free. */
+  public static boolean canInlineSaturatedOpaquePap(
+      int alreadySupplied, int expectedArity, int nowSupplied) {
+    return decideOpaquePap(alreadySupplied, expectedArity, nowSupplied).inlineSaturated();
+  }
+
   /** Args still needed to saturate, or {@code -1} when not a known partial/saturated shape. */
   public static int remainingArity(int supplied, int expected) {
     Relation rel = classify(supplied, expected);
