@@ -35,6 +35,8 @@ module PureThCasCache
   , validCasKey
   , cacheInsertChecked
   , cacheLookupTarget
+  , cacheInsertEpochChecked
+  , cacheLookupEpochTarget
   , sliceEnv
   , renderKey
   , renderEnv
@@ -336,6 +338,24 @@ cacheLookupTarget target k cache
   | blankPart target || not (validCasKey k) = Nothing
   | otherwise = case cacheLookup k cache of
       Just entry | ceTarget entry == target -> Just entry
+      _other -> Nothing
+
+-- | Epoch-scoped checked insert: recomputes the live epoch key (never a
+-- hand-built key), then applies the same malformed-key / blank-target
+-- refusals as 'cacheInsertChecked'. See Note [INV-COMP-008 epoch keying].
+cacheInsertEpochChecked :: Epoch -> Exp -> ReifyEnv -> CasEntry -> SpliceCache -> Either CasError SpliceCache
+cacheInsertEpochChecked epoch e env entry cache =
+  cacheInsertChecked (epochSpliceKey epoch e env) entry cache
+
+-- | Epoch- and target-scoped lookup: hit only when the entry was keyed
+-- under the live 'Epoch', its key is well-formed, and it was stamped for
+-- exactly the requested target. Retired epochs, foreign targets, and
+-- malformed keys deterministically miss.
+cacheLookupEpochTarget :: Epoch -> String -> Exp -> ReifyEnv -> SpliceCache -> Maybe CasEntry
+cacheLookupEpochTarget epoch target e env cache
+  | blankPart target = Nothing
+  | otherwise = case cacheLookupEpoch epoch e env cache of
+      Just entry | validCasKey (epochSpliceKey epoch e env) && ceTarget entry == target -> Just entry
       _other -> Nothing
 
 -- | All names occurring in an expression (functions, constructors,

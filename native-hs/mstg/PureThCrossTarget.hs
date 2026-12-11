@@ -43,6 +43,13 @@ module PureThCrossTarget
   , spliceDecl
   , mstgForTarget
   , renderXProof
+  , XBackend (..)
+  , backendLegs
+  , xTargetBackend
+  , standardEpoch
+  , xBackendName
+  , proveCrossTargetEpoch
+  , evalEpochCached
   ) where
 
 import Data.Word (Word8)
@@ -211,7 +218,9 @@ targetsAgreeOn proofs want = case goB3 0 True proofs of
 -- shared key plus @(evaluations, cache hits)@: exactly one evaluation
 -- followed by one hit per remaining target.
 cacheHitsAcrossTargets :: CasKey -> (CasKey, Int, Int)
-cacheHitsAcrossTargets key = (key, 1, length allXTargets - 1)
+cacheHitsAcrossTargets key
+  | not (validCasKey key) = (key, 0, 0)
+  | otherwise = (key, 1, length allXTargets - 1)
 
 -- | Splice a computed integer back as a top-level 'DeclSCC' surface
 -- declaration: @name = value@.
@@ -222,6 +231,82 @@ spliceDecl fun val =
 -- | Stamp the per-target MSTG 3.0 splice module one codegen leg consumes.
 mstgForTarget :: EvalConfig -> XTarget -> Exp -> Either SpliceError MstgModule
 mstgForTarget cfg t e = buildSpliceModule (cfg { ecTarget = xTargetTriple t }) e
+
+-- | Named backend legs of the GOAL 0037 matrix. The seven-triple
+-- 'allXTargets' matrix above is normative; these five legs name the
+-- JVM, NCG, LLVM, CLR, and WasmGC emitters bound to representative
+-- triples (native NCG on Darwin arm64, native LLVM on Linux rv64).
+data XBackend = BJvm | BNcg | BLlvm | BClr | BWasmGc
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Backend leg name, as accepted by drivers selecting one leg.
+xBackendName :: XBackend -> String
+xBackendName b = case b of
+  BJvm -> "jvm"; BNcg -> "ncg"; BLlvm -> "llvm"; BClr -> "clr"; BWasmGc -> "wasmgc"
+
+-- | The five named backend legs paired with their representative target.
+backendLegs :: [(String, XBackend, XTarget)]
+backendLegs =
+  [ ("jvm", BJvm, XJvm), ("ncg", BNcg, XDarwinArm64), ("llvm", BLlvm, XLinuxRv64)
+  , ("clr", BClr, XClr), ("wasmgc", BWasmGc, XWasm) ]
+
+-- | Backend leg a target triple is stamped for. Native triples beyond
+-- the representative pair share the native (NCG) leg.
+xTargetBackend :: XTarget -> XBackend
+xTargetBackend t = case t of
+  XJvm -> BJvm; XClr -> BClr; XWasm -> BWasmGc
+  XLinuxRv64 -> BLlvm; _other -> BNcg
+
+-- | The pinned toolchain epoch for this build: non-blank components
+-- satisfying 'mkEpoch', rotated whenever compiler, RTS, or codegen
+-- binaries change (INV-COMP-008). Drivers with live fingerprints
+-- should pass their own 'mkEpoch' result to the epoch-scoped APIs.
+standardEpoch :: Epoch
+standardEpoch = Epoch "ghc-9.14" "jvm-rts-bcov2" "bcov2-jvm-ncg-llvm-clr-wasmgc"
+
+-- Note [PureTH cross-target epoch binding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'proveCrossTarget' stamps plain 'spliceKey' proofs, invisible to
+-- toolchain drift. Epoch-scoped callers use 'proveCrossTargetEpoch':
+-- every leg carries the one 'epochSpliceKey', so a retired epoch
+-- miss is uniform across JVM/NCG/LLVM/CLR/WasmGC and native legs.
+-- 'evalEpochCached' is the single fail-closed choke point: bounds
+-- and the impurity gate run before any cache probe (a hand-inserted
+-- entry can never launder an impure splice), a hit reuses the epoch
+-- entry with zero re-evaluations, a miss evaluates once through
+-- 'evalSplice' and inserts via the checked epoch insert, and every
+-- refusal leaves the cache unchanged.
+
+-- | Epoch-scoped cross-target proof: like 'proveCrossTarget' but every
+-- leg carries 'epochSpliceKey epoch' and the gate refuses impure
+-- splices on every leg (identical 'GateRefusals' failure per leg).
+proveCrossTargetEpoch :: Epoch -> EvalConfig -> Exp -> ReifyEnv -> [XProof]
+proveCrossTargetEpoch epoch cfg e env = map proof allXTargets
+  where
+    key = epochSpliceKey epoch e env
+    proof t = case evalSplice (cfg { ecTarget = xTargetTriple t }) e of
+      Left err -> XProof t (Left err) key []
+      Right r -> XProof t (Right (srValue r)) key (srPrimops r)
+
+-- | Evaluate a splice through the epoch-scoped CAS cache. Returns the
+-- value (or closed failure), the resulting cache, and whether the
+-- value was a cache hit. Bounds and impurity gate run first; refusals
+-- never mutate the cache. See Note [PureTH cross-target epoch binding].
+evalEpochCached :: Epoch -> EvalConfig -> Exp -> ReifyEnv -> SpliceCache
+  -> (Either SpliceError Integer, SpliceCache, Bool)
+evalEpochCached epoch cfg e env cache =
+  case spliceCheckBounds cfg e of
+    Left err -> (Left err, cache, False)
+    Right () -> case spliceCheckGate cfg e of
+      Left err -> (Left err, cache, False)
+      Right () -> case cacheLookupEpoch epoch e env cache of
+        Just entry -> (Right (ceValue entry), cache, True)
+        Nothing -> case evalSplice cfg e of
+          Left err -> (Left err, cache, False)
+          Right r -> case cacheInsertEpochChecked epoch e env
+              (CasEntry (srValue r) (ecTarget cfg)) cache of
+            Right cache' -> (Right (srValue r), cache', False)
+            Left _cerr -> (Right (srValue r), cache, False)
 
 -- | Render a cross-target proof row.
 renderXProof :: XProof -> String

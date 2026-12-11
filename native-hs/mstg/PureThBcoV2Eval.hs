@@ -48,6 +48,8 @@ module PureThBcoV2Eval
   , expandUnitPat
   , expandExp
   , expandNestedLoc
+  , spliceCheckBounds
+  , spliceCheckGate
   ) where
 
 -- Note [PureTH BCO fuel and depth]
@@ -258,6 +260,15 @@ decDepth d = case d of
   ClassD _ _ _ _ ds -> 1 + maxDepthsBy decDepth ds
   InstanceD _ _ _ ds -> 1 + maxDepthsBy decDepth ds
   _ -> 1
+
+-- | Exported aliases so cross-target cache callers can run the exact
+-- bounds\/gate checks of 'evalSplice' without name clashes.
+spliceCheckBounds :: EvalConfig -> Exp -> Either SpliceError ()
+spliceCheckBounds = checkBounds
+
+-- | See 'spliceCheckBounds'.
+spliceCheckGate :: EvalConfig -> Exp -> Either SpliceError ()
+spliceCheckGate = checkGate
 
 -- | Impurity gate as a splice error, shared by 'evalSplice' and
 -- 'buildSpliceModule' so each entry point gates exactly once.
