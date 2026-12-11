@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * Process-environment bridge for the pinned environment foreign rows
@@ -15,7 +19,10 @@ import java.util.Set;
  * overwrite, State#) -> CInt}, and {@code
  * __hsbase_unsetenv(Addr# name, State#) -> CInt} (the POSIX
  * {@code unsetenv} twin pinned by the Pixel sweep; the plain {@code
- * unsetenv} label and {@code putenv} stay refused at admission).
+ * unsetenv} label stays refused at admission). Two further rows ride
+ * the same overlay: {@code putenv(Addr# "name=value") -> CInt}
+ * ({@code setEnv1}) and the {@code __hscore_environ} {@code char**}
+ * variable import ({@code getEnvironment1}), served by {@link #environ()}.
  *
  * <p>{@code getenv} mirrors C exactly: the NUL-terminated name decodes
  * as strict UTF-8 (via {@link CStringOps}, so STATIC payloads carry
@@ -70,6 +77,18 @@ public final class EnvOps {
 
   /** Guest-removed names shadowing the host snapshot. Guarded by lock. */
   private static final Set<String> TOMBSTONES = new HashSet<>();
+
+  /** Hard cap on merged {@code environ} entries (fail closed above it). */
+  static final int MAX_ENV_ENTRIES = 4096;
+
+  /** Hard cap on total bytes of one {@code environ} snapshot. */
+  static final int MAX_ENV_SNAPSHOT_BYTES = 8 << 20;
+
+  /** Retained {@code environ} tables kept live for guest pointers. */
+  static final int MAX_RETAINED_ENVIRONS = 16;
+
+  /** Live {@code environ} tables (segment groups), oldest first. Guarded by lock. */
+  private static final List<List<NativeSegment>> RETAINED_ENVIRONS = new ArrayList<>();
 
   /**
    * Reads an environment variable, mirroring C {@code getenv}.
@@ -172,6 +191,118 @@ public final class EnvOps {
       OVERLAY.remove(key);
       TOMBSTONES.add(key);
       return 0;
+    }
+  }
+
+  /**
+   * Sets an environment variable, mirroring POSIX {@code putenv} over
+   * the guest overlay: the argument is one {@code "name=value"} string.
+   * Unlike C, which retains the caller's pointer, the value is copied
+   * into the overlay, so later guest mutation of the source string
+   * cannot corrupt process state.
+   *
+   * @param assignment NUL-terminated UTF-8 {@code "name=value"} string;
+   *     the value may be empty and may contain further {@code '='}
+   * @return {@code 0} on success, {@code -1} when the string has no
+   *     {@code '='}, an empty name, or an over-cap entry (the C
+   *     {@code EINVAL}/{@code ENOMEM} failures read as {@code -1})
+   */
+  public static int putenv(Addr assignment) {
+    if (assignment == null) {
+      throw new IllegalStateException("REFUSED: putenv with null Addr");
+    }
+    String raw = CStringOps.decodeCString(assignment);
+    int eq = raw.indexOf('=');
+    if (eq <= 0) {
+      return -1;
+    }
+    String key = raw.substring(0, eq);
+    String val = raw.substring(eq + 1);
+    if (key.getBytes(StandardCharsets.UTF_8).length > MAX_ENV_VALUE_BYTES
+        || val.getBytes(StandardCharsets.UTF_8).length > MAX_ENV_VALUE_BYTES) {
+      return -1;
+    }
+    synchronized (OVERLAY_LOCK) {
+      OVERLAY.put(key, val);
+      TOMBSTONES.remove(key);
+      return 0;
+    }
+  }
+
+  /**
+   * Answers the {@code __hscore_environ} {@code char**} table: a fresh
+   * FFM table of NUL-terminated {@code "name=value"} strings (host
+   * snapshot merged with the guest overlay, tombstones removed),
+   * sorted by name for deterministic emission and NULL-terminated in
+   * the {@code (n+1)*8}-byte table slot. The guest walks it exactly
+   * like C {@code environ} (peek each entry until NULL). Each call
+   * builds a fresh retained snapshot; at most
+   * {@link #MAX_RETAINED_ENVIRONS} tables stay live, the oldest is
+   * released beyond the cap.
+   *
+   * @return the NATIVE {@code char**} table address
+   * @throws IllegalStateException when the merged environment exceeds
+   *     the entry or byte cap (fail closed, never truncated)
+   */
+  public static Addr environ() {
+    Map<String, String> merged = new TreeMap<>(System.getenv());
+    synchronized (OVERLAY_LOCK) {
+      for (String dead : TOMBSTONES) {
+        merged.remove(dead);
+      }
+      merged.putAll(OVERLAY);
+    }
+    if (merged.size() > MAX_ENV_ENTRIES) {
+      throw new IllegalStateException(
+          "REFUSED: environ with " + merged.size() + " entries over cap");
+    }
+    List<byte[]> entries = new ArrayList<>(merged.size());
+    long total = 0;
+    for (Map.Entry<String, String> e : merged.entrySet()) {
+      byte[] body = (e.getKey() + "=" + e.getValue()).getBytes(StandardCharsets.UTF_8);
+      total += body.length + 1L;
+      if (total > MAX_ENV_SNAPSHOT_BYTES) {
+        throw new IllegalStateException("REFUSED: environ snapshot over byte cap");
+      }
+      byte[] entry = new byte[body.length + 1];
+      System.arraycopy(body, 0, entry, 0, body.length);
+      entries.add(entry);
+    }
+    List<NativeSegment> segs = new ArrayList<>(entries.size() + 1);
+    boolean done = false;
+    try {
+      for (byte[] entry : entries) {
+        NativeSegment seg = new NativeSegment(entry.length);
+        seg.segment().asSlice(0, entry.length).copyFrom(MemorySegment.ofArray(entry));
+        segs.add(seg);
+      }
+      NativeSegment table = new NativeSegment((entries.size() + 1L) * 8L);
+      segs.add(table);
+      table.fill(0, table.byteSize(), (byte) 0);
+      Addr tableAddr = table.addr(0);
+      for (int i = 0; i < entries.size(); i++) {
+        NativePointerStoreOps.writeAddrOffAt(tableAddr, i * 8L, segs.get(i).addr(0));
+      }
+      synchronized (OVERLAY_LOCK) {
+        RETAINED_ENVIRONS.add(segs);
+        while (RETAINED_ENVIRONS.size() > MAX_RETAINED_ENVIRONS) {
+          for (NativeSegment seg : RETAINED_ENVIRONS.remove(0)) {
+            seg.close();
+          }
+        }
+      }
+      done = true;
+      return tableAddr;
+    } finally {
+      if (!done) {
+        for (NativeSegment seg : segs) {
+          try {
+            seg.close();
+          } catch (RuntimeException | Error ignored) {
+            // Best-effort release on the failure path.
+          }
+        }
+      }
     }
   }
 }

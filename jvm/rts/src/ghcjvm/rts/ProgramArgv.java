@@ -29,10 +29,11 @@ import java.util.List;
  *
  * <p>First-slice identity. Ordinary and full argv are IDENTICAL in this slice:
  * both FFI labels share the single fill entry {@link #fillArgv}, and no GHC
- * RTS-option parsing is claimed anywhere. {@code setProgArgv}, {@code
- * withArgs}, and {@code withProgName} are refused scope: they have no entry
- * in this class and must stay refused at admission, never silently mapped
- * onto {@link #fillArgv}.
+ * RTS-option parsing is claimed anywhere. The {@code setProgArgv} setter
+ * ({@link #setProgArgv}, the {@code withArgs} leg) decodes the guest
+ * {@code char**} table into a fresh virtual holder installed as
+ * {@link #virtualArgv()}; {@code withArgs} / {@code withProgName} machinery
+ * itself (restore-on-exit, Haskell-side list handling) stays guest code.
  *
  * <p>Encoding (explicit supported profile). Every arg is a valid Java string
  * carried as UTF-8 bytes plus one NUL terminator. Capture rejects loudly
@@ -76,6 +77,15 @@ import java.util.List;
  * #fillArgv}.
  */
 public final class ProgramArgv implements AutoCloseable {
+  /** Hard cap on {@code setProgArgv} argc (fail closed above it). */
+  static final int MAX_ARGC = 4096;
+
+  /** Hard cap on total decoded argv bytes in one {@code setProgArgv}. */
+  static final int MAX_ARGV_BYTES = 4 << 20;
+
+  /** Virtual holder installed by {@link #setProgArgv}; guarded by class lock. */
+  private static ProgramArgv VIRTUAL;
+
   private final NativeSegment table;
   private final List<NativeSegment> args;
   private final int argc;
@@ -242,6 +252,106 @@ public final class ProgramArgv implements AutoCloseable {
         f.r[i] = null;
       }
       return Abi.RETURN;
+    }
+  }
+
+  /**
+   * Serves the pinned {@code setProgArgv(int argc, char *argv[])} setter
+   * (the {@code withArgs} leg): decodes {@code argc} guest C strings from
+   * the {@code char**} table, captures them into a fresh holder, and
+   * installs it as the virtual argv (see {@link #virtualArgv()}), closing
+   * the superseded virtual holder. Guest strings are copied, so later
+   * guest mutation of the table cannot corrupt the installed argv.
+   * {@code argc == 0} with any table installs the empty argv
+   * ({@code argv0 == ""}, no program args).
+   *
+   * @param argcLane the CInt argc on the long lane; must fit signed
+   *     32-bit and lie in {@code [0, MAX_ARGC]}
+   * @param argv the {@code char**} table as a NATIVE {@link Addr}
+   *     (required non-null when {@code argc > 0})
+   * @throws IllegalStateException with a named {@code REFUSED}
+   *     diagnostic on any shape, cap, null-entry, or decode failure;
+   *     the previously installed virtual argv is left untouched
+   */
+  public static void setProgArgv(long argcLane, Object argv) {
+    if (argcLane != (int) argcLane) {
+      throw new IllegalStateException(
+          "REFUSED: setProgArgv argc " + argcLane + " outside the int32 lane");
+    }
+    int argc = (int) argcLane;
+    if (argc < 0 || argc > MAX_ARGC) {
+      throw new IllegalStateException(
+          "REFUSED: setProgArgv argc " + argc + " outside [0," + MAX_ARGC + "]");
+    }
+    List<String> decoded = new ArrayList<>(argc);
+    if (argc > 0) {
+      if (!(argv instanceof Addr table)) {
+        throw new IllegalStateException(
+            "REFUSED: setProgArgv argv table must be an Addr, got "
+                + (argv == null ? "Java null" : argv.getClass().getName()));
+      }
+      long total = 0;
+      for (int i = 0; i < argc; i++) {
+        Addr entry;
+        try {
+          entry = table.readAddrOff(i);
+        } catch (RuntimeException e) {
+          throw new IllegalStateException(
+              "REFUSED: setProgArgv argv entry " + i + " unreadable: " + e.getMessage(), e);
+        }
+        if (entry == null || entry.profile() == Addr.Profile.PURE && entry.token == 0L) {
+          throw new IllegalStateException(
+              "REFUSED: setProgArgv argv entry " + i + " is null");
+        }
+        String s;
+        try {
+          s = CStringOps.decodeCString(entry);
+        } catch (RuntimeException e) {
+          throw new IllegalStateException(
+              "REFUSED: setProgArgv argv entry " + i + " undecodable: " + e.getMessage(), e);
+        }
+        total += s.getBytes(StandardCharsets.UTF_8).length + 1L;
+        if (total > MAX_ARGV_BYTES) {
+          throw new IllegalStateException("REFUSED: setProgArgv argv over byte cap");
+        }
+        decoded.add(s);
+      }
+    }
+    String argv0 = decoded.isEmpty() ? "" : decoded.get(0);
+    List<String> rest = decoded.size() <= 1 ? List.of() : List.copyOf(decoded.subList(1, decoded.size()));
+    ProgramArgv fresh = capture(argv0, rest);
+    ProgramArgv old;
+    synchronized (ProgramArgv.class) {
+      old = VIRTUAL;
+      VIRTUAL = fresh;
+    }
+    if (old != null) {
+      old.close();
+    }
+  }
+
+  /**
+   * The virtual argv most recently installed by {@link #setProgArgv}, or
+   * {@code null} when none was installed (or after
+   * {@link #clearVirtualArgvForTests()}). The returned holder belongs to
+   * the virtual slot: a later {@code setProgArgv} closes it, so callers
+   * must use it promptly or retain their own {@link #capture}.
+   */
+  public static ProgramArgv virtualArgv() {
+    synchronized (ProgramArgv.class) {
+      return VIRTUAL;
+    }
+  }
+
+  /** Test hook: closes and clears the virtual argv slot. */
+  public static void clearVirtualArgvForTests() {
+    ProgramArgv old;
+    synchronized (ProgramArgv.class) {
+      old = VIRTUAL;
+      VIRTUAL = null;
+    }
+    if (old != null) {
+      old.close();
     }
   }
 
