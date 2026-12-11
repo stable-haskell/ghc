@@ -188,6 +188,96 @@ public final class PapSpecializer {
   }
 
   /**
+   * Note [W290 wide exact-arity Pap specialization]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Saturated shapes above the w289 exact tier (0..5) -- strict-container
+   * keyed operations with a leading dictionary ({@code insertWithKey},
+   * {@code findWithDefault}, {@code mapAccumWithKey} at arities 6..8 in
+   * their JSTG spelling) and wide HOF sites -- re-derived a fresh
+   * {@link InlineDecision} and re-scanned the descriptor per site.
+   * Exact-arity verdicts for 0..8 supplied/expected counts are
+   * precomputed once and shared (identical instance per coordinate
+   * triple, zero per-site allocation), widening the w289 tier without
+   * changing it: {@link #decideExactArityPap} keeps its 0..5 bound and
+   * {@code exact-arity-fallback} verdicts. Wider or negative
+   * coordinates return the shared fail-closed fallback; callers use
+   * the general {@link #decideInline} path -- never a guessed verdict.
+   */
+  public static final int MAX_WIDE_ARITY_SPECIALIZATION = 8;
+
+  private static final InlineDecision WIDE_FALLBACK = new InlineDecision(
+      Relation.UNKNOWN, false, true, -1, "wide-arity-fallback-general-path");
+
+  /** Cached {@code [supplied][expected][knownFun?1:0]} for arities 0..8. */
+  private static final InlineDecision[][][] WIDE_ARITY_CACHE = buildWideArityCache();
+
+  private static InlineDecision[][][] buildWideArityCache() {
+    int n = MAX_WIDE_ARITY_SPECIALIZATION + 1;
+    InlineDecision[][][] cache = new InlineDecision[n][n][2];
+    for (int s = 0; s < n; s++) {
+      for (int e = 0; e < n; e++) {
+        cache[s][e][0] = decideInline(s, e, false);
+        cache[s][e][1] = decideInline(s, e, true);
+      }
+    }
+    return cache;
+  }
+
+  /**
+   * Wide exact-arity verdict for 0..8 supplied/expected args: the
+   * identical cached instance on every call. Out-of-range or negative
+   * coordinates return the shared fail-closed fallback (see Note).
+   */
+  public static InlineDecision decideWideArityPap(
+      int supplied, int expected, boolean knownFun) {
+    if (supplied < 0 || expected < 0 || supplied > MAX_WIDE_ARITY_SPECIALIZATION
+        || expected > MAX_WIDE_ARITY_SPECIALIZATION) {
+      return WIDE_FALLBACK;
+    }
+    return WIDE_ARITY_CACHE[supplied][expected][knownFun ? 1 : 0];
+  }
+
+  /** Int-only wide-arity saturation test (0..8): no record allocation. */
+  public static boolean isWideAritySaturated(int supplied, int expected, boolean knownFun) {
+    return knownFun && supplied >= 0 && supplied == expected
+        && expected <= MAX_WIDE_ARITY_SPECIALIZATION;
+  }
+
+  /**
+   * w290-e03: opaque-Pap verdicts widened to exact coordinates 0..8
+   * (every count in range), precomputed once and shared per coordinate
+   * triple -- the wide-arity {@link #decideOpaquePapExact} tier.
+   * Out-of-range or negative coordinates delegate to
+   * {@link #decideOpaquePap} unchanged; no coordinate ever guesses.
+   */
+  private static final InlineDecision[][][] OPAQUE_WIDE_CACHE = buildOpaqueWideCache();
+
+  private static InlineDecision[][][] buildOpaqueWideCache() {
+    int n = MAX_WIDE_ARITY_SPECIALIZATION + 1;
+    InlineDecision[][][] cache = new InlineDecision[n][n][n];
+    for (int a = 0; a < n; a++) {
+      for (int e = 0; e < n; e++) {
+        for (int s = 0; s < n; s++) {
+          cache[a][e][s] = decideOpaquePap(a, e, s);
+        }
+      }
+    }
+    return cache;
+  }
+
+  /** Cached wide exact-coordinate opaque-Pap verdict (see field note). */
+  public static InlineDecision decideOpaquePapWide(
+      int alreadySupplied, int expectedArity, int nowSupplied) {
+    if (alreadySupplied < 0 || expectedArity < 0 || nowSupplied < 0
+        || alreadySupplied > MAX_WIDE_ARITY_SPECIALIZATION
+        || expectedArity > MAX_WIDE_ARITY_SPECIALIZATION
+        || nowSupplied > MAX_WIDE_ARITY_SPECIALIZATION) {
+      return decideOpaquePap(alreadySupplied, expectedArity, nowSupplied);
+    }
+    return OPAQUE_WIDE_CACHE[alreadySupplied][expectedArity][nowSupplied];
+  }
+
+  /**
    * True when a known function saturated by {@code supplied} args inlines,
    * Pap-free. w289-e03: pure int arithmetic -- the saturated verdict of
    * {@link #decideInline} without allocating its record per site.
@@ -424,6 +514,92 @@ public final class PapSpecializer {
   }
 
   /**
+   * Note [W290 allocation-free chained Pap dispatch]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * {@link #canInlineSaturatedChainedOpaquePap} and
+   * {@link #canInlineSaturatedUnrolledPap} route through their record
+   * deciders, allocating one verdict record per application site.
+   * These int-only forms reproduce the exact saturated verdicts (and,
+   * for {@link #remainingChainedPapExact}, the exact remainder verdict)
+   * of {@link #decideChainedOpaquePap}/{@link #decideUnrolledPap} with
+   * pure bounded arithmetic: same early-saturation, negative,
+   * null-stage, and overflow refusals, no record allocation. Total on
+   * every coordinate including a null stage array (fail closed).
+   */
+  public static boolean canInlineSaturatedChainedPapExact(
+      int alreadySupplied, int expectedArity, int... stageSupplied) {
+    if (expectedArity < 0 || alreadySupplied < 0 || stageSupplied == null) {
+      return false;
+    }
+    int total = alreadySupplied;
+    for (int i = 0; i < stageSupplied.length; i++) {
+      int stage = stageSupplied[i];
+      if (stage < 0 || stage > Integer.MAX_VALUE - total) {
+        return false;
+      }
+      total += stage;
+      if (i < stageSupplied.length - 1 && stage > 0 && total >= expectedArity) {
+        return false;
+      }
+    }
+    return total == expectedArity;
+  }
+
+  /**
+   * Remainder of {@link #decideChainedOpaquePap} without the record:
+   * {@code 0} when exactly saturated, the exact number still needed
+   * when still partial, {@code -1} for every oversaturated, early-
+   * saturating, negative, null-stage, or overflowing shape.
+   */
+  public static int remainingChainedPapExact(
+      int alreadySupplied, int expectedArity, int... stageSupplied) {
+    if (expectedArity < 0 || alreadySupplied < 0 || stageSupplied == null) {
+      return -1;
+    }
+    int total = alreadySupplied;
+    for (int i = 0; i < stageSupplied.length; i++) {
+      int stage = stageSupplied[i];
+      if (stage < 0 || stage > Integer.MAX_VALUE - total) {
+        return -1;
+      }
+      total += stage;
+      if (i < stageSupplied.length - 1 && stage > 0 && total >= expectedArity) {
+        return -1;
+      }
+    }
+    if (total == expectedArity) {
+      return 0;
+    }
+    return total < expectedArity ? expectedArity - total : -1;
+  }
+
+  /** Allocation-free saturated verdict of {@link #decideUnrolledPap} (see Note). */
+  public static boolean canInlineSaturatedUnrolledPapExact(
+      int alreadySupplied, int expectedArity, int... stageSupplied) {
+    if (expectedArity < 0 || alreadySupplied < 0 || stageSupplied == null) {
+      return false;
+    }
+    int lastProductive = -1;
+    for (int i = 0; i < stageSupplied.length; i++) {
+      if (stageSupplied[i] > 0) {
+        lastProductive = i;
+      }
+    }
+    int total = alreadySupplied;
+    for (int i = 0; i < stageSupplied.length; i++) {
+      int stage = stageSupplied[i];
+      if (stage < 0 || stage > Integer.MAX_VALUE - total) {
+        return false;
+      }
+      total += stage;
+      if (i < lastProductive && stage > 0 && total >= expectedArity) {
+        return false;
+      }
+    }
+    return total == expectedArity;
+  }
+
+  /**
    * Note [W282 lane-typed Pap chains]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * {@link #decideUnrolledPap} flattens a multi-stage call by arity
@@ -545,13 +721,13 @@ public final class PapSpecializer {
         || invokeType.parameterList().isEmpty()) {
       return false;
     }
-    // w284-s6a, extended w289-e03: exact-arity (<=5) non-closure-import
-    // sites saturate on int counts alone (directDescriptorBroken is
-    // arity-only there -- always false for non-closure imports once the
-    // coordinates above are sound -- so the shortcut verdict is
-    // identical), avoiding its descriptor re-scan. Closure imports keep
-    // the full audit below.
-    if (suppliedArity <= MAX_EXACT_ARITY_SPECIALIZATION && !isClosureImport(callee)
+    // w284-s6a, extended w289-e03, widened w290-e03: wide exact-arity
+    // (<=8) non-closure-import sites saturate on int counts alone
+    // (directDescriptorBroken is arity-only there -- always false for
+    // non-closure imports once the coordinates above are sound -- so
+    // the shortcut verdict is identical), avoiding its descriptor
+    // re-scan. Closure imports keep the full audit below.
+    if (suppliedArity <= MAX_WIDE_ARITY_SPECIALIZATION && !isClosureImport(callee)
         && saturated(suppliedArity, invokeType.parameterList().size() - 1)) {
       return true;
     }

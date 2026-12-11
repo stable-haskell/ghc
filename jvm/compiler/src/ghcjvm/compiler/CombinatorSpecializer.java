@@ -380,6 +380,11 @@ public final class CombinatorSpecializer {
       if ("Data.Set".equals(module)) {
         return SET_COMBINATORS.get(callee.name());
       }
+      // w290-e03: Data.Sequence (containers) -- finger-tree sequences;
+      // indices ride the word lane, elements/sequences boxed.
+      if ("Data.Sequence".equals(module)) {
+        return SEQUENCE_COMBINATORS.get(callee.name());
+      }
     }
     return null;
   }
@@ -399,6 +404,31 @@ public final class CombinatorSpecializer {
     reps.add(Jstg.Rep.INT);
     for (int i = 1; i < strict.length; i++) {
       reps.add(Jstg.Rep.LIFTED);
+    }
+    return new KnownCombinator(name, strict.length, List.copyOf(reps), List.of(strict));
+  }
+
+  /**
+   * w290-e03: a combinator whose first argument rides the word lane
+   * ({@code take}/{@code drop}/{@code splitAt} counts, {@code Data.Sequence}
+   * indices), boxed lanes after -- {@link #intKey}'s shape under a
+   * family-neutral name for the non-{@code IntMap} tables.
+   */
+  private static KnownCombinator intFirst(String name, String... strict) {
+    return strict.length == 0 ? lifted(name) : intKey(name, strict);
+  }
+
+  /**
+   * w290-e03: a combinator whose second argument rides the word lane
+   * (a leading function or default-value argument first, then the key
+   * or index: {@code Data.IntMap.Strict.adjust}/{@code findWithDefault}/
+   * {@code insertWith}, {@code Data.Sequence.adjust}), boxed elsewhere.
+   * Lane 1 stays boxed on a sub-binary shape (no word lane exists).
+   */
+  private static KnownCombinator intSecond(String name, String... strict) {
+    List<Jstg.Rep> reps = new ArrayList<>(strict.length);
+    for (int i = 0; i < strict.length; i++) {
+      reps.add(i == 1 ? Jstg.Rep.INT : Jstg.Rep.LIFTED);
     }
     return new KnownCombinator(name, strict.length, List.copyOf(reps), List.of(strict));
   }
@@ -450,6 +480,46 @@ public final class CombinatorSpecializer {
     put(t, lifted("repeat", "L"));
     put(t, lifted("cycle", "L"));
     put(t, lifted("until", "L", "L", "L"));
+    // w290-e03: word-lane count splitters (take/drop/splitAt/replicate
+    // force their Int count, hence S on lane 0).
+    put(t, intFirst("take", "S", "L"));
+    put(t, intFirst("drop", "S", "L"));
+    put(t, intFirst("splitAt", "S", "L"));
+    put(t, intFirst("replicate", "S", "L"));
+    // w290-e03: Eq/Ord-dictionary membership, sorting, grouping, and
+    // extrema (dictionary first where the export is constrained), all
+    // boxed lanes; comparator variants carry the function boxed.
+    put(t, lifted("elem", "L", "L", "L"));
+    put(t, lifted("notElem", "L", "L", "L"));
+    put(t, lifted("nub", "L", "L"));
+    put(t, lifted("nubBy", "L", "L"));
+    put(t, lifted("delete", "L", "L", "L"));
+    put(t, lifted("insert", "L", "L", "L"));
+    put(t, lifted("union", "L", "L", "L"));
+    put(t, lifted("intersect", "L", "L", "L"));
+    put(t, lifted("\\", "L", "L", "L"));
+    put(t, lifted("sort", "L", "L"));
+    put(t, lifted("sortBy", "L", "L"));
+    put(t, lifted("sortOn", "L", "L"));
+    put(t, lifted("insertBy", "L", "L", "L"));
+    put(t, lifted("deleteBy", "L", "L", "L"));
+    put(t, lifted("group", "L", "L"));
+    put(t, lifted("groupBy", "L", "L"));
+    put(t, lifted("maximum", "L", "L"));
+    put(t, lifted("minimum", "L", "L"));
+    put(t, lifted("maximumBy", "L", "L"));
+    put(t, lifted("minimumBy", "L", "L"));
+    // w290-e03: prefix/suffix enumeration and word producers (boxed).
+    put(t, lifted("inits", "L"));
+    put(t, lifted("tails", "L"));
+    put(t, lifted("permutations", "L"));
+    put(t, lifted("transpose", "L"));
+    put(t, lifted("subsequences", "L"));
+    put(t, lifted("intercalate", "L", "L"));
+    put(t, lifted("lines", "L"));
+    put(t, lifted("unlines", "L"));
+    put(t, lifted("words", "L"));
+    put(t, lifted("unwords", "L"));
     return Map.copyOf(t);
   }
 
@@ -482,6 +552,10 @@ public final class CombinatorSpecializer {
     put(t, lifted("isRight", "S"));
     put(t, lifted("fromLeft", "L", "S"));
     put(t, lifted("fromRight", "L", "S"));
+    // w290-e03: either-list producers (all boxed lanes).
+    put(t, lifted("rights", "L"));
+    put(t, lifted("lefts", "L"));
+    put(t, lifted("partitionEithers", "L"));
     return Map.copyOf(t);
   }
 
@@ -525,6 +599,62 @@ public final class CombinatorSpecializer {
     put(t, intMap ? intKey("split", "S", "L") : lifted("split", "L", "S", "L"));
     put(t, intMap ? lifted("findMin", "L") : lifted("findMin", "L", "L"));
     put(t, intMap ? lifted("findMax", "L") : lifted("findMax", "L", "L"));
+    // w290-e03: nullary/projection family and keyed folds (mirrors the
+    // toList convention: projections carry the map lane only).
+    put(t, lifted("empty"));
+    put(t, lifted("keys", "L"));
+    put(t, lifted("elems", "L"));
+    put(t, lifted("assocs", "L"));
+    put(t, lifted("toAscList", "L"));
+    put(t, lifted("toDescList", "L"));
+    put(t, intMap ? intKey("singleton", "S", "S") : lifted("singleton", "L", "S", "S"));
+    put(t, lifted("foldrWithKey", "L", "L", "L"));
+    put(t, lifted("foldlWithKey", "L", "S", "S"));
+    // w290-e03: combining builds and keyed binary operations (Map
+    // carries the leading Ord dictionary; IntMap does not).
+    put(t, intMap ? lifted("fromListWith", "L", "S") : lifted("fromListWith", "L", "L", "S"));
+    put(t, intMap ? lifted("fromAscListWith", "L", "S")
+        : lifted("fromAscListWith", "L", "L", "S"));
+    put(t, intMap ? lifted("fromAscListWithKey", "L", "S")
+        : lifted("fromAscListWithKey", "L", "L", "S"));
+    put(t, intMap ? lifted("unionWithKey", "L", "L", "L")
+        : lifted("unionWithKey", "L", "L", "L", "L"));
+    put(t, intMap ? lifted("intersectionWithKey", "L", "L", "L")
+        : lifted("intersectionWithKey", "L", "L", "L", "L"));
+    put(t, intMap ? lifted("differenceWithKey", "L", "L", "L")
+        : lifted("differenceWithKey", "L", "L", "L", "L"));
+    put(t, intMap ? lifted("partitionWithKey", "L", "L")
+        : lifted("partitionWithKey", "L", "L", "L"));
+    put(t, intMap ? lifted("mapKeysWith", "L", "L") : lifted("mapKeysWith", "L", "L", "L"));
+    put(t, intMap ? lifted("maxView", "L") : lifted("maxView", "L", "L"));
+    put(t, intMap ? lifted("minView", "L") : lifted("minView", "L", "L"));
+    put(t, intMap ? lifted("mapAccum", "L", "L", "L") : lifted("mapAccum", "L", "L", "L", "L"));
+    put(t, intMap ? lifted("mapAccumWithKey", "L", "L", "L")
+        : lifted("mapAccumWithKey", "L", "L", "L", "L"));
+    // w290-e03: keyed point operations. IntMap keys sit second behind
+    // a leading function/default (intSecond) or first where the key
+    // leads (splitLookup); strict modules force key and value (S).
+    put(t, intMap ? intKey("splitLookup", "S", "L") : lifted("splitLookup", "L", "S", "L"));
+    put(t, intMap ? intSecond("findWithDefault", "L", "S", "L")
+        : lifted("findWithDefault", "L", "L", "S", "L"));
+    put(t, intMap ? intSecond("insertWith", "L", "S", "S", "L")
+        : lifted("insertWith", "L", "L", "S", "S", "L"));
+    put(t, intMap ? intSecond("insertWithKey", "L", "S", "S", "L")
+        : lifted("insertWithKey", "L", "L", "S", "S", "L"));
+    put(t, intMap ? intSecond("insertLookupWithKey", "L", "S", "S", "L")
+        : lifted("insertLookupWithKey", "L", "L", "S", "S", "L"));
+    put(t, intMap ? intSecond("insertLookup", "S", "S", "L")
+        : lifted("insertLookup", "L", "S", "S", "L"));
+    put(t, intMap ? intSecond("adjust", "L", "S", "L") : lifted("adjust", "L", "L", "S", "L"));
+    put(t, intMap ? intSecond("adjustWithKey", "L", "S", "L")
+        : lifted("adjustWithKey", "L", "L", "S", "L"));
+    put(t, intMap ? intSecond("update", "L", "S", "L") : lifted("update", "L", "L", "S", "L"));
+    put(t, intMap ? intSecond("updateWithKey", "L", "S", "L")
+        : lifted("updateWithKey", "L", "L", "S", "L"));
+    put(t, intMap ? intSecond("alter", "L", "S", "L") : lifted("alter", "L", "L", "S", "L"));
+    if (!intMap) {
+      put(t, lifted("fromSet", "L", "L", "S"));
+    }
     return Map.copyOf(t);
   }
 
@@ -550,6 +680,60 @@ public final class CombinatorSpecializer {
     put(t, lifted("split", "L", "S", "L"));
     put(t, lifted("findMin", "L", "L"));
     put(t, lifted("findMax", "L", "L"));
+    // w290-e03: singleton/folds/partition, ordered lookups, relations,
+    // and ascending producers (dictionary-first where constrained,
+    // mirroring the shapes ImportDirectLowering.strictHelper filed).
+    put(t, lifted("singleton", "S"));
+    put(t, lifted("foldr", "L", "L", "L"));
+    put(t, lifted("foldr'", "L", "S", "S"));
+    put(t, lifted("partition", "L", "L", "L"));
+    put(t, lifted("splitMember", "L", "S", "L"));
+    put(t, lifted("lookupLT", "L", "S", "L"));
+    put(t, lifted("lookupLE", "L", "S", "L"));
+    put(t, lifted("lookupGT", "L", "S", "L"));
+    put(t, lifted("lookupGE", "L", "S", "L"));
+    put(t, lifted("subsetOf", "L", "L", "L"));
+    put(t, lifted("isSubsetOf", "L", "L", "L"));
+    put(t, lifted("isProperSubsetOf", "L", "L", "L"));
+    put(t, lifted("disjoint", "L", "L", "L"));
+    put(t, lifted("toAscList", "L"));
+    put(t, lifted("fromAscList", "L", "S"));
+    put(t, lifted("mapMonotonic", "L", "L"));
+    put(t, lifted("powerSet", "L"));
+    put(t, lifted("cartesianProduct", "L", "L"));
+    return Map.copyOf(t);
+  }
+
+  /**
+   * w290-e03: canonical {@code containers} {@code Data.Sequence}
+   * combinators. Index/count arguments ride the word lane first
+   * ({@code index}/{@code take}/{@code update}/{@code insertAt});
+   * {@code adjust} takes its index second behind the function;
+   * sequences and elements are boxed lanes.
+   */
+  private static final Map<String, KnownCombinator> SEQUENCE_COMBINATORS = sequenceTable();
+
+  private static Map<String, KnownCombinator> sequenceTable() {
+    Map<String, KnownCombinator> t = new HashMap<>();
+    put(t, lifted("fromList", "L"));
+    put(t, lifted("toList", "L"));
+    put(t, lifted("reverse", "L"));
+    put(t, lifted("length", "L"));
+    put(t, lifted("null", "L"));
+    put(t, lifted("map", "L", "L"));
+    put(t, lifted("mapWithIndex", "L", "L"));
+    put(t, lifted("zipWith", "L", "L", "L"));
+    put(t, lifted("foldr", "L", "L", "L"));
+    put(t, lifted("foldl'", "L", "S", "S"));
+    put(t, intFirst("index", "S", "L"));
+    put(t, intFirst("take", "S", "L"));
+    put(t, intFirst("drop", "S", "L"));
+    put(t, intFirst("splitAt", "S", "L"));
+    put(t, intFirst("deleteAt", "S", "L"));
+    put(t, intFirst("replicate", "S", "L"));
+    put(t, intFirst("update", "S", "L", "L"));
+    put(t, intFirst("insertAt", "S", "L", "L"));
+    put(t, intSecond("adjust", "L", "S", "L"));
     return Map.copyOf(t);
   }
 

@@ -40,8 +40,9 @@ import java.util.function.Predicate;
  * or recursive, and when the right-hand side is not a thunk whose body is a
  * direct application. Case scrutinees, alternatives and closure bodies are
  * left to their own visits (each {@code LetE} is fused on emission), so this
- * pass walks only the nested-{@code LetE}-body spine, capped at {@link
- * #MAX_SPINE_FUSE} levels. Within the cap fusion is flat: the
+ * pass walks only the nested-{@code LetE}-body spine (w290-e03: also
+ * through {@code TickE} wrappers between levels, reapplied on rebuild),
+ * capped at {@link #MAX_SPINE_FUSE} levels. Within the cap fusion is flat: the
  * innermost-out acc evolution is simulated over callee keys and
  * argument-key sets first, then the fused argument list is built in
  * one pre-sized allocation, so a spine coalesces in linear time
@@ -73,13 +74,30 @@ public final class PapCoalesce {
     }
     // B3: pre-sized to the fuse cap (no regrow on deep spines).
     List<LetE> spine = new ArrayList<>(MAX_SPINE_FUSE);
+    // w290-e03: TickE wrappers between spine levels (a profiling tick
+    // around the next let, per level; null = no tick). The spine walks
+    // through them and the rebuild reapplies each tick around
+    // everything inside its level, so a ticked intermediate let no
+    // longer breaks fusion of the whole spine. Ticks around the final
+    // core keep the established unwrap/reapply path below.
+    List<List<String>> spineTicks = new ArrayList<>(MAX_SPINE_FUSE);
     Expr cur = let;
     while (cur instanceof LetE l
         && l.binds().size() == 1
         && !l.rec()
         && spine.size() < MAX_SPINE_FUSE) {
       spine.add(l);
-      cur = l.body();
+      Expr body = l.body();
+      List<String> between = new ArrayList<>(2);
+      Expr next = unwrapTicks(body, between);
+      if (next instanceof LetE) {
+        spineTicks.add(between.isEmpty() ? null : between);
+        cur = next;
+      } else {
+        spineTicks.add(null);
+        cur = body;
+        break;
+      }
     }
     if (spine.isEmpty()) {
       return let;
@@ -180,8 +198,15 @@ public final class PapCoalesce {
     result = wrapTicks(result, ticks);
     // w283-s6c: rebuild every non-fused spine let around the fused core,
     // innermost first (original nesting order), keeping every
-    // referenced binder in scope.
+    // referenced binder in scope. w290-e03: each level's between-tick
+    // is reapplied around everything inside that level (fused or not)
+    // before the level's own let is rebuilt, restoring the original
+    // LetE(TickE(...)) nesting around the fused core.
     for (int i = spine.size() - 1; i >= 0; i--) {
+      List<String> betweenTicks = spineTicks.get(i);
+      if (betweenTicks != null) {
+        result = wrapTicks(result, betweenTicks);
+      }
       if (!fusedFlags[i]) {
         LetE l = spine.get(i);
         result = new LetE(l.noEscape(), l.rec(), l.binds(), result);
