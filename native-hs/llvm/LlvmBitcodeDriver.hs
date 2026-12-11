@@ -211,6 +211,7 @@ data Opts = Opts
   , optCompileObj :: !(Maybe FilePath)
   , optLinkExe :: !(Maybe FilePath)
   , optFromBmstg :: !(Maybe FilePath)
+  , optOptLevel :: !(Maybe Int)
   , optTargetName :: !(Maybe String)
   , optOutputBc :: !(Maybe FilePath)
   , optRest :: ![String]
@@ -227,10 +228,34 @@ defaultOpts = Opts
   , optCompileObj = Nothing
   , optLinkExe = Nothing
   , optFromBmstg = Nothing
+  , optOptLevel = Nothing
   , optTargetName = Nothing
   , optOutputBc = Nothing
   , optRest = []
   }
+
+-- Note [W279 LLVM Pipe -O Determinism]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @-O0@/@-O1@/@-O2@/@-O@ ride both driver modes (mirroring
+-- @MstgLlvmDriver@'s pipe opt levels): last wins, recorded in
+-- 'optOptLevel'. In @--from-bmstg@ mode optimization already
+-- happened upstream in MSTG, so the level is echoed but lowering
+-- via 'encodeModuleChecked' is unchanged -- every spelling emits
+-- bit-identical @.bc@; the level only reaches the optional clang
+-- @--compile-obj@/@--link-exe@ legs (default @-O2@ when absent).
+-- In Cmm mode the level is re-emitted to GHC's own flags. Any
+-- other @-O*@ spelling (@-O3@, @-Os@, ...) is refused fail-closed.
+optLevelFlag :: Opts -> [String]
+optLevelFlag o = case optOptLevel o of
+  Nothing -> []
+  Just n -> ["-O" ++ show n]
+
+#if defined(WITH_MSTG_PIPE)
+clangOptFlag :: Opts -> String
+clangOptFlag o = case optOptLevel o of
+  Nothing -> "-O2"
+  Just n -> "-O" ++ show n
+#endif
 
 parseOpts :: [String] -> Either String Opts
 parseOpts = go defaultOpts
@@ -245,6 +270,10 @@ parseOpts = go defaultOpts
       "-ddump-bitcode" : xs -> go o {optDumpBitcode = True} xs
       "--compile-obj" : d : xs -> go o {optCompileObj = Just d} xs
       "--link-exe" : d : xs -> go o {optLinkExe = Just d} xs
+      "-O0" : xs -> go o {optOptLevel = Just 0} xs
+      "-O1" : xs -> go o {optOptLevel = Just 1} xs
+      "-O2" : xs -> go o {optOptLevel = Just 2} xs
+      "-O" : xs -> go o {optOptLevel = Just 1} xs
       "--from-bmstg" : d : xs -> go o {optFromBmstg = Just d} xs
       "--target" : t : xs -> go o {optTargetName = Just t} xs
       "-o" : d : xs -> go o {optOutputBc = Just d} xs
@@ -258,6 +287,9 @@ parseOpts = go defaultOpts
             go o {optFromBmstg = Just d} xs
         | Just t <- stripPrefix "--target=" f ->
             go o {optTargetName = Just t} xs
+        | take 2 f == "-O" ->
+            Left ("unknown optimization level: " ++ f
+                  ++ " (want -O0, -O1, -O2 or -O)")
         | otherwise -> go o {optRest = f : optRest o} xs
 
 usage :: String -> IO a
@@ -267,7 +299,7 @@ usage msg = do
     ++ " [--clang-bin CLANG] --bitcode-out DIR [--thinlto] [-ddump-bitcode]"
     ++ " [--compile-obj OUT.o] [--link-exe OUT] GHC-FLAGS... MODULES...")
   hPutStrLn stderr ("   or: llvm-bitcode-driver --from-bmstg IN.bmstg --target=llvm"
-    ++ " -o OUT.bc [--compile-obj OUT.o] [--link-exe OUT] [--clang-bin CLANG]")
+    ++ " [-O0|-O1|-O2] -o OUT.bc [--compile-obj OUT.o] [--link-exe OUT] [--clang-bin CLANG]")
   exitWith (ExitFailure 2)
 
 -- ---------------------------------------------------------------------------
@@ -668,6 +700,10 @@ runFromBmstg opts src = do
   modul <- either278 "lowering failed"
     (lowerDocWithLayoutTarget InfoFatSlot Nothing target Map.empty Map.empty doc)
   let bytes = encodeModuleChecked modul
+  case optOptLevel opts of
+    Just lvl -> hPutStrLn stderr ("llvm-bitcode-driver: -O" ++ show lvl
+      ++ " accepted (MSTG optimized upstream; lowering unchanged)")
+    Nothing -> pure ()
   createDirectoryIfMissing True (takeDirectory outBc)
   atomicWriteFile outBc bytes
   hPutStrLn stderr ("llvm-bitcode-driver: wrote " ++ outBc
@@ -684,7 +720,7 @@ runFromBmstg opts src = do
 compileBmstgObj :: Opts -> String -> FilePath -> FilePath -> IO ()
 compileBmstgObj opts triple bc obj = do
   (code, _out, err) <- readProcessWithExitCode (optClangBin opts)
-    ["-O2", "-Wno-override-module", "--target=" ++ triple, "-c", bc, "-o", obj] ""
+    [clangOptFlag opts, "-Wno-override-module", "--target=" ++ triple, "-c", bc, "-o", obj] ""
   case code of
     ExitSuccess -> pure ()
     ExitFailure n -> die278 ("clang -c failed for " ++ bc
@@ -692,8 +728,8 @@ compileBmstgObj opts triple bc obj = do
 
 linkBmstgExe :: Opts -> String -> FilePath -> FilePath -> IO ()
 linkBmstgExe opts triple input exe = do
-  let flags | os == "darwin" = ["-O2", "-Wl,-dead_strip"]
-            | otherwise = ["-O2", "-ffunction-sections", "-fdata-sections",
+  let flags | os == "darwin" = [clangOptFlag opts, "-Wl,-dead_strip"]
+            | otherwise = [clangOptFlag opts, "-ffunction-sections", "-fdata-sections",
                            "-Wl,--gc-sections"]
   (code, _out, err) <- readProcessWithExitCode (optClangBin opts)
     (flags ++ ["--target=" ++ triple, input, "-lm", "-o", exe]) ""
@@ -751,7 +787,7 @@ compileViaGhc opts = do
     -- via 'mkLlvmCgConfig'.
     (df1, files, _warns) <-
       G.parseDynamicFlags (hsc_logger env0) df0
-        (map noLoc (optRest opts ++ ["-fllvm", "-no-link"]))
+        (map noLoc (optRest opts ++ ["-fllvm", "-no-link"] ++ optLevelFlag opts))
     -- Isolate GHC's own artifacts to owned scratch when the caller did
     -- not pass @-odir@ (never beside sources or in shared build dirs).
     -- Explicit caller @-odir@ is honored as-is.
