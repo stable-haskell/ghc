@@ -49,6 +49,8 @@ module UnifiedInTreePipeline
   , resolveInTreeInputs
   , decodeResumableBytes
   , encodeResumableBytes
+  , decodeResumableStream
+  , encodeResumableStream
   , compileInTreeModules
   , applyInTreeOpt
   , writeInTreeOutputs
@@ -72,7 +74,7 @@ import Control.Exception (IOException, SomeException, try)
 import Control.Monad (forM_, unless)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
-import Data.List (isPrefixOf, isSuffixOf, nub, sort, sortBy)
+import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, sort, sortBy)
 
 import qualified Data.Set as Set
 import Data.Maybe (fromMaybe)
@@ -115,7 +117,7 @@ import GHC.Types.SourceError (throwErrors)
 import JvmRtsAbi (RtsAbi, defaultRtsAbi, parseRtsAbi)
 import MstgAst (MstgModule (..), jvm25Profile)
 import MstgBridge (toJstgDoc)
-import MstgCodec (freezeBinary, freezeText, thawAny)
+import MstgCodec (binaryMagic, freezeBinary, freezeText, thawAny)
 import MstgDriverPipeline (resolvePasses)
 import UnifiedReuse (ReuseReport (..), emptyReuseReport, writeBytesReuse)
 import MstgLint (LintError (..), lintMessage, lintModule, lintScope)
@@ -369,15 +371,104 @@ encodeResumableBytes :: Bool -> MstgModule -> BS.ByteString
 encodeResumableBytes True = freezeBinary
 encodeResumableBytes False = freezeText
 
+-- Note [W282 Multi-Module Resumable Stream]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A multi-module compile emits one canonical frame per home module
+-- (@ghc --dump-bmstg -@ over @Lib.hs Main.hs@), so the stdout pipe
+-- carries /concatenated/ frames while 'decodeResumableBytes' admits
+-- exactly one module and refuses the rest as "trailing bytes": the
+-- pipe door could resume a single module but never a package.
+-- 'decodeResumableStream' splits the stream frame by frame: a binary
+-- frame ends at the next @BMSTG@ magic (or EOF), a text frame at the
+-- next newline-terminated line boundary (or EOF), and each candidate
+-- frame must decode canonically (re-freeze byte-identical), so a
+-- magic\/newline inside a payload string is skipped as a false
+-- boundary and truncation, corruption or non-canonical bytes fail
+-- closed naming the frame. 'encodeResumableStream' is its exact
+-- inverse, so @encodeResumableStream b (decodeResumableStream s) == s@
+-- for every accepted stream and stages compose as @ghc | ghc | ghc@
+-- over whole packages, not just single modules.
+-- See Note [W282 Multi-Module Resumable Stream].
+
+-- | Decode a concatenated resumable-IR stream (one canonical
+-- @.bmstg@\/@.mstg@ frame per module) into every module, in stream
+-- order. Empty, truncated, corrupt, or non-canonical frames fail
+-- closed with the 1-based frame number named.
+decodeResumableStream :: BS.ByteString -> Either String [MstgModule]
+decodeResumableStream bytes
+  | BS.null bytes = Left "resumable stream: empty stream (want at least one .bmstg/.mstg frame)"
+  | otherwise = go bytes (1 :: Int)
+  where
+    go rest n
+      | BS.null rest = Right []
+      | otherwise = do
+          (mm, frameLen) <- decodeFirstFrame n rest
+          (mm :) <$> go (BS.drop frameLen rest) (n + 1)
+    decodeFirstFrame n rest =
+      case firstFrameOf rest of
+        Just (mm, frameLen) -> Right (mm, frameLen)
+        Nothing -> Left ("resumable stream frame " ++ show n ++ ": " ++ singleError rest)
+    singleError rest = case decodeResumableBytes rest of
+      Left err -> err
+      Right _ -> "non-canonical frame (re-frozen bytes differ from the stream)"
+    firstFrameOf rest = case search candidates of
+      hit@(Just _) -> hit
+      Nothing
+        | isBinary rest -> boundarySearch 8 (BS.length rest)
+        | otherwise -> Nothing
+      where
+        isBinary bs = BS.take 5 bs == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47]
+        -- Fallback boundary search for a binary frame followed by
+        -- non-frame bytes (no next magic to bound it): prefix decodes
+        -- fail as truncated below the frame end and as trailing-bytes
+        -- above it, so binary search finds the exact canonical end
+        -- in O(log n) probes instead of trusting the garbage tail.
+        boundarySearch lo hi
+          | lo > hi = Nothing
+          | otherwise = case decodeResumableBytes (BS.take mid rest) of
+              Right mm | freezeBinary mm == BS.take mid rest -> Just (mm, mid)
+              Left err | "trailing bytes" `isInfixOf` err -> boundarySearch lo (mid - 1)
+              _ -> boundarySearch (mid + 1) hi
+          where
+            mid = (lo + hi) `div` 2
+        search [] = Nothing
+        search (end : ends) = case decodeResumableBytes (BS.take end rest) of
+          Right mm | encodeFrame mm == BS.take end rest -> Just (mm, end)
+          _ -> search ends
+        encodeFrame mm
+          | BS.take 5 rest == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47] = freezeBinary mm
+          | otherwise = freezeText mm
+        candidates
+          | BS.take 5 rest == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47] =
+              [i | i <- [8 .. BS.length rest - 1], binaryMagic `BS.isPrefixOf` BS.drop i rest]
+                ++ [BS.length rest]
+          | otherwise =
+              [ i + 1
+              | i <- [0 .. BS.length rest - 1]
+              , BS.index rest i == 0x0A
+              , i + 1 == BS.length rest || BS.index rest (i + 1) == 0x28
+              ]
+
+-- | Freeze every module for the next pipe stage as one concatenated
+-- canonical stream: 'True' emits binary @.bmstg@ frames, 'False'
+-- canonical @.mstg@ text frames. The exact inverse of
+-- 'decodeResumableStream'.
+encodeResumableStream :: Bool -> [MstgModule] -> BS.ByteString
+encodeResumableStream binary = BS.concat . map (encodeResumableBytes binary)
+
 -- | Decode named IR inputs under the target profile and the @-x@
 -- override. @.hs@ inputs are refused here: they enter through
 -- 'compileInTreeModules' (PhaseHs). The stdin name @\"-\"@ and the
 -- @\"auto\"@ override (set by @--from-mstg@) decode through
--- 'decodeResumableBytes' plus the same lint boundary as every other
--- serialized input, since a suffix cannot be read off a stream.
+-- 'decodeResumableStream' plus the same lint boundary as every other
+-- serialized input, since a suffix cannot be read off a stream: a
+-- multi-module stdout pipe expands to one row per frame (the first
+-- keeps the input name, later frames are @name#2@, @name#3@, ...),
+-- so a whole package resumes from the single stdin stream
+-- (see Note [W282 Multi-Module Resumable Stream]).
 resolveInTreeInputs
   :: LinkTarget -> Maybe String -> [InTreeInputs] -> Either String [(FilePath, MstgModule)]
-resolveInTreeInputs target langOpt = mapM decodeOne
+resolveInTreeInputs target langOpt = fmap concat . mapM decodeOne
   where
     profile = linkTargetProfile target
     decodeOne (InTreeInputs name bytes)
@@ -388,12 +479,16 @@ resolveInTreeInputs target langOpt = mapM decodeOne
           Right LangLhs -> Left (name ++ ": .lhs inputs need compileInTreeModules (PhaseHs)")
           Right lang -> case decodeInputBytes profile lang bytes of
             Left err -> Left (name ++ ": " ++ err)
-            Right mm -> Right (name, mm)
-    decodeAuto name bytes = case decodeResumableBytes bytes of
+            Right mm -> Right [(name, mm)]
+    decodeAuto name bytes = case decodeResumableStream bytes of
       Left err -> Left (name ++ ": " ++ err)
-      Right mm -> case lintModule mm of
-        Left errs -> Left (name ++ ": " ++ unlines (map lintText errs))
-        Right () -> Right (name, mm)
+      Right mms -> mapM lintOne (zip [(1 :: Int) ..] mms)
+      where
+        lintOne (n, mm) = case lintModule mm of
+          Left errs -> Left (streamName n ++ ": " ++ unlines (map lintText errs))
+          Right () -> Right (streamName n, mm)
+        streamName 1 = name
+        streamName n = name ++ "#" ++ show n
 
 -- ---------------------------------------------------------------------------
 -- GHC session: post-unarise STG capture through public Hooks
