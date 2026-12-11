@@ -389,19 +389,23 @@ public final class FoldCasePass implements JstgPass {
    * Note [Nested known-tag switches]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * {@code case (case X of Pi -> Con C ai) of Qj -> Fj}: when every inner
-   * arm builds the same constructor tag {@code C} (behind optional ticks,
-   * rewrapped per arm so each tick still evaluates exactly once), the
-   * outer switch is already decided on every non-bottom path. The single
-   * outer {@code data} hit arm for {@code C} substitutes per inner arm,
-   * yielding one case over {@code X} whose arms are the inner arms with
-   * substituted hit bodies. Floating the whole outer case into each inner
-   * arm instead would duplicate its {@code default} branch per arm; by
-   * requiring a hit arm (never the default) no default is duplicated and
-   * unreachable outer arms drop out. Fails closed when tags differ, no
-   * hit arm covers {@code C}, arities disagree, substitution refuses
-   * capture, an inner arm binder would capture a free variable of the hit
-   * body, the hit body reads either case binder, or the result would
-   * orphan a surviving stored free. Evaluation order and count are
+   * arm builds a constructor tag (behind optional ticks, rewrapped per
+   * arm so each tick still evaluates exactly once) and the outer switch
+   * carries exactly one {@code data} hit arm per built tag, the outer
+   * switch is already decided on every non-bottom path. Each hit arm
+   * substitutes into the inner arms building its tag, yielding one case
+   * over {@code X} whose arms are the inner arms with substituted hit
+   * bodies; inner arms need not agree on one tag, so a mixed-tag inner
+   * switch ({@code Left}/{@code Right} arms under both outer hits)
+   * collapses too. Floating the whole outer case into each inner arm
+   * instead would duplicate its {@code default} branch per arm; by
+   * requiring a hit arm per tag (never the default) no default is
+   * duplicated and unreachable outer arms drop out. Fails closed when
+   * an inner tag has no hit or a duplicate hit, arities disagree,
+   * substitution refuses capture, an inner arm binder would capture a
+   * free variable of the hit body, the hit body reads either case
+   * binder, or the result would orphan a surviving stored free.
+   * Evaluation order and count are
    * unchanged: {@code X}, then the taken inner construction, then the
    * substituted hit body. The same known-tag principle is applied before
    * case-float by
@@ -433,34 +437,36 @@ public final class FoldCasePass implements JstgPass {
         || inner.alts().isEmpty()) {
       return c;
     }
-    String tag = null;
-    for (Alt a : inner.alts()) {
-      Expr r = peelTicks(a.rhs());
-      if (!(r instanceof ConE ce) || ce.con() == null) {
-        return c;
-      }
-      if (tag == null) {
-        tag = ce.con().key();
-      } else if (!tag.equals(ce.con().key())) {
-        return c;
-      }
-    }
-    Alt hit = null;
+    // Per-tag hits (see Note [Nested known-tag switches]): inner arms may
+    // build different tags, so index the outer data arms by constructor
+    // key instead of requiring one shared tag. A duplicated hit for any
+    // tag is ambiguous and fails closed; hits for tags no inner arm
+    // builds are simply unreachable and drop out with the outer case.
+    Map<String, Alt> hitsByTag = new HashMap<>((c.alts().size() * 2) + 1);
     for (Alt q : c.alts()) {
-      if ("data".equals(q.c()) && q.con() != null && q.con().key().equals(tag)) {
-        if (hit != null) {
-          return c;
-        }
-        hit = q;
+      if ("data".equals(q.c()) && q.con() != null
+          && hitsByTag.putIfAbsent(q.con().key(), q) != null) {
+        return c;
       }
-    }
-    if (hit == null || mentions(hit.rhs(), c.binder().id().key())
-        || mentions(hit.rhs(), inner.binder().id().key())) {
-      return c;
     }
     List<Alt> arms = new ArrayList<>(inner.alts().size());
+    Set<String> validatedTags = new HashSet<>();
     for (Alt a : inner.alts()) {
-      ConE ce = (ConE) peelTicks(a.rhs());
+      if (!(peelTicks(a.rhs()) instanceof ConE ce) || ce.con() == null) {
+        return c;
+      }
+      Alt hit = hitsByTag.get(ce.con().key());
+      if (hit == null) {
+        return c;
+      }
+      // Each used hit body is checked once against both case binders:
+      // the outer binder disappears with the outer case and the inner
+      // binder is rebound by the collapsed case over the inner scrutinee.
+      if (validatedTags.add(ce.con().key())
+          && (mentions(hit.rhs(), c.binder().id().key())
+              || mentions(hit.rhs(), inner.binder().id().key()))) {
+        return c;
+      }
       if (hit.binders().size() != ce.args().size()) {
         return c;
       }

@@ -101,13 +101,14 @@ import java.util.Set;
  * pairwise distinct and disjoint from the formals and the case binder;
  * a target naming an arm binder refuses exactly like a formal callee
  * (the same out-of-scope leak). Framed wrappers resolve to an
- * external terminus, directly or by forwarding through plain
- * (unframed) local wrappers (see Note [Framed forwarding through
- * plain wrappers]), and no chain ever inherits a frame as an
- * intermediate link (fail closed). Composing one forcing dispatch
- * through another is left to the general small-wrapper inliner, as
- * are {@code let}-wrapped redirections, which duplicate allocation
- * discipline this redirection never touches.
+ * external terminus, directly or by forwarding through other local
+ * wrappers (see Note [Framed forwarding through plain wrappers] and
+ * Note [Composed forcing frames]): a chain may pass through framed
+ * links, whose forcing frames compose (outer frames outermost) under
+ * binder-collision, hop, and pattern bounds, failing closed otherwise.
+ * {@code let}-wrapped redirections are left to the general
+ * small-wrapper inliner, as they duplicate allocation discipline this
+ * redirection never touches.
  *
  * <p>Note [Ticked forcing frames]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -133,9 +134,31 @@ import java.util.Set;
  * bounded by {@link #MAX_CHAIN_HOPS}. The frames rebuild around the
  * direct terminus call exactly as for an external target, so the
  * forcing evaluation is unchanged and one fewer closure entry is
- * taken at the site. Forwarding into a framed wrapper still fails
- * closed (frames never compose into frames), as does any cycle or
- * chain ending at a local non-wrapper.
+ * taken at the site. Forwarding into a framed wrapper composes its
+ * frames after this wrapper's (see Note [Composed forcing frames]);
+ * cycles and chains ending at a local non-wrapper still fail closed.
+ *
+ * <p>Note [Composed forcing frames]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A strict worker often forwards into another strict worker
+ * ({@code \\s acc -> case s of MkW a -> w0 a acc} where {@code w0}
+ * itself unboxes before its tail call). Resolution therefore composes
+ * frames across links, framed or plain, in both directions: the
+ * forwarded-to wrapper's resolved patterns map over this wrapper's
+ * patterns (formal patterns substitute, literal patterns pass through,
+ * arm patterns name the appended frames), and its frames append after
+ * this wrapper's own, outermost first, with each appended scrutinee
+ * remapped through this wrapper's patterns (a formal pattern becomes
+ * the new scrutinee formal, an arm pattern becomes an arm-sourced
+ * scrutinee; a literal pattern feeding a scrutinee formal fails
+ * closed). Case/arm binder keys must stay pairwise distinct across
+ * the composed chain or resolution fails closed, as it does on cycles,
+ * hop overflow ({@link #MAX_CHAIN_HOPS}), and chains ending at a local
+ * non-wrapper. At a saturated site {@link #rebuildSite} rebuilds the
+ * composed frames nested around the direct terminus call, so every
+ * forcing case still forces exactly the value the entered wrappers
+ * would have forced, with one closure entry taken instead of one per
+ * link.
  *
  * <p>Note [Chained forcing frames]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -146,9 +169,9 @@ import java.util.Set;
  * a formal or of an earlier frame's arm binder, all case/arm binders are
  * pairwise distinct and disjoint from the formals, and any other shape
  * fails closed. Chained forcing frames forward through plain wrappers
- * exactly like the single frame they generalize, and never into
- * another framed wrapper (see Note [Framed forwarding through plain
- * wrappers]). At a saturated site
+ * exactly like the single frame they generalize, and through framed
+ * wrappers by composition (see Note [Composed forcing frames]). At a
+ * saturated site
  * the frames rebuild nested, inside-out, around the direct terminus
  * call: an arm-sourced scrutinee forces its (now enclosing) arm binder,
  * while a formal-sourced scrutinee actual must not be captured by any
@@ -314,7 +337,9 @@ public final class SaturatedTailCallPass implements JstgPass {
     final String directTarget;
     final Ident directFun;
     final List<String> ticks;
-    final List<Frame> frames;
+    // Non-final: resolution may append the forwarded-to wrapper's frames
+    // (see Note [Composed forcing frames]).
+    List<Frame> frames;
     String terminusKey;
     Ident terminusFun;
     int chainHops;
@@ -601,6 +626,86 @@ public final class SaturatedTailCallPass implements JstgPass {
     }
   }
 
+  /**
+   * Compose {@code next}'s resolved terminus patterns over {@code w}'s
+   * patterns (see Note [Composed forcing frames]). Formal patterns
+   * substitute through {@code w}'s pattern at the same index (bounds
+   * checked), literal patterns pass through, and arm patterns name
+   * {@code next}'s appended frames verbatim. Returns null (fail closed)
+   * on any out-of-range formal index or unknown pattern shape.
+   */
+  private static List<Pattern> composeResolvedPatterns(Wrapper w, Wrapper next) {
+    // Pre-sized: one composed pattern per resolved terminus pattern
+    // (see Note [B3 Opt Pass Throughput]).
+    List<Pattern> composed = new ArrayList<>(next.resolved.size());
+    for (Pattern p : next.resolved) {
+      if (p instanceof FormalAt f) {
+        if (f.index() < 0 || f.index() >= w.patterns.size()) {
+          return null;
+        }
+        composed.add(w.patterns.get(f.index()));
+      } else if (p instanceof LitAt l) {
+        composed.add(l);
+      } else if (p instanceof ArmAt a) {
+        composed.add(a);
+      } else {
+        return null;
+      }
+    }
+    return List.copyOf(composed);
+  }
+
+  /**
+   * Compose {@code w}'s frames with {@code next}'s appended frames,
+   * outermost first (see Note [Composed forcing frames]). Each appended
+   * frame's formal scrutinee remaps through {@code w}'s patterns; an
+   * arm-sourced scrutinee stays arm-sourced. Returns null (fail closed)
+   * when a case/arm binder key repeats across the composed chain, a
+   * remapped scrutinee index is out of range, or a literal pattern
+   * feeds a scrutinee formal.
+   */
+  private static List<Frame> composeFrames(Wrapper w, Wrapper next) {
+    List<Frame> frames = new ArrayList<>(w.frames.size() + next.frames.size());
+    frames.addAll(w.frames);
+    Set<String> bound = new HashSet<>();
+    for (Frame f : w.frames) {
+      bound.add(f.caseBinder.id().key());
+      for (Binder ab : f.armBinders) {
+        bound.add(ab.id().key());
+      }
+    }
+    for (Frame nf : next.frames) {
+      if (!bound.add(nf.caseBinder.id().key())) {
+        return null;
+      }
+      for (Binder ab : nf.armBinders) {
+        if (!bound.add(ab.id().key())) {
+          return null;
+        }
+      }
+      int scrutFormal = nf.scrutFormal;
+      String scrutArmKey = nf.scrutArmKey;
+      if (scrutArmKey == null) {
+        if (scrutFormal < 0 || scrutFormal >= w.patterns.size()) {
+          return null;
+        }
+        Pattern sp = w.patterns.get(scrutFormal);
+        if (sp instanceof FormalAt fa) {
+          scrutFormal = fa.index();
+        } else if (sp instanceof ArmAt aa) {
+          scrutArmKey = aa.key();
+          scrutFormal = -1;
+        } else {
+          // A literal scrutinee has no frame shape to rebuild; fail closed.
+          return null;
+        }
+      }
+      frames.add(new Frame(scrutFormal, scrutArmKey, nf.caseBinder, nf.caseAltType,
+          nf.armKind, nf.armCon, nf.armBinders));
+    }
+    return List.copyOf(frames);
+  }
+
   private static Wrapper resolveOne(String key, Map<String, Bind> tops,
       Map<String, Wrapper> wrappers, Set<String> visiting) {
     Wrapper w = wrappers.get(key);
@@ -621,9 +726,10 @@ public final class SaturatedTailCallPass implements JstgPass {
     try {
       // See Note [Framed forwarding through plain wrappers]: a framed
       // wrapper resolves to an external terminus directly, or by
-      // forwarding through plain (unframed) wrappers only. Forwarding
-      // into a framed wrapper fails closed (frames never compose), as
-      // does a chain ending at a local non-wrapper.
+      // forwarding through another local wrapper, plain or framed; a
+      // framed link's frames compose after this wrapper's own (see
+      // Note [Composed forcing frames]). A chain ending at a local
+      // non-wrapper still fails closed.
       if (!w.frames.isEmpty()) {
         if (!tops.containsKey(w.directTarget)) {
           w.terminusKey = w.directTarget;
@@ -635,7 +741,7 @@ public final class SaturatedTailCallPass implements JstgPass {
         }
         Wrapper next = resolveOne(w.directTarget, tops, wrappers, visiting);
         if (next == null || next.resolved == null || next.terminusFun == null
-            || !next.frames.isEmpty() || next.resolvedTicks == null) {
+            || next.resolvedTicks == null) {
           return null;
         }
         if (w.patterns.size() != next.formals.size()) {
@@ -645,23 +751,12 @@ public final class SaturatedTailCallPass implements JstgPass {
         if (hops > MAX_CHAIN_HOPS) {
           return null;
         }
-        // Compose the plain chain's resolved patterns over this
-        // wrapper's patterns: formal patterns map through (to a
-        // formal or an arm-binder pattern), literals pass through,
-        // and an arm pattern here would mean the next link was
-        // framed, which the guard above already refused.
-        List<Pattern> composed = new ArrayList<>(next.resolved.size());
-        for (Pattern p : next.resolved) {
-          if (p instanceof FormalAt f) {
-            if (f.index() < 0 || f.index() >= w.patterns.size()) {
-              return null;
-            }
-            composed.add(w.patterns.get(f.index()));
-          } else if (p instanceof LitAt l) {
-            composed.add(l);
-          } else {
-            return null;
-          }
+        // Compose the next link's resolved patterns and frames over
+        // this wrapper (see Note [Composed forcing frames]).
+        List<Pattern> composed = composeResolvedPatterns(w, next);
+        List<Frame> frames = composed == null ? null : composeFrames(w, next);
+        if (composed == null || frames == null) {
+          return null;
         }
         List<String> ticks = new ArrayList<>(w.ticks.size() + next.resolvedTicks.size());
         ticks.addAll(w.ticks);
@@ -669,8 +764,9 @@ public final class SaturatedTailCallPass implements JstgPass {
         w.terminusKey = next.terminusKey;
         w.terminusFun = next.terminusFun;
         w.chainHops = hops;
-        w.resolved = List.copyOf(composed);
+        w.resolved = composed;
         w.resolvedTicks = List.copyOf(ticks);
+        w.frames = frames;
         return w;
       }
       if (!tops.containsKey(w.directTarget)) {
@@ -682,10 +778,8 @@ public final class SaturatedTailCallPass implements JstgPass {
         return w;
       }
       Wrapper next = resolveOne(w.directTarget, tops, wrappers, visiting);
-      if (next == null || next.resolved == null || next.terminusFun == null) {
-        return null;
-      }
-      if (!next.frames.isEmpty() || next.resolvedTicks == null) {
+      if (next == null || next.resolved == null || next.terminusFun == null
+          || next.resolvedTicks == null) {
         return null;
       }
       if (w.patterns.size() != next.formals.size()) {
@@ -697,20 +791,14 @@ public final class SaturatedTailCallPass implements JstgPass {
       if (hops > MAX_CHAIN_HOPS) {
         return null;
       }
-      // Pre-sized: one entry per next-link pattern (see Note [B3 Opt Pass
-      // Throughput]).
-      List<Pattern> composed = new ArrayList<>(next.patterns.size());
-      for (Pattern p : next.patterns) {
-        if (p instanceof FormalAt f) {
-          if (f.index() < 0 || f.index() >= w.patterns.size()) {
-            return null;
-          }
-          composed.add(w.patterns.get(f.index()));
-        } else if (p instanceof LitAt l) {
-          composed.add(l);
-        } else {
-          return null;
-        }
+      // Compose over the next link's RESOLVED (terminus) patterns, not
+      // its one-hop patterns, so multi-hop plain chains land on the
+      // terminus arity; a framed link's frames append (see Note
+      // [Composed forcing frames]).
+      List<Pattern> composed = composeResolvedPatterns(w, next);
+      List<Frame> frames = composed == null ? null : composeFrames(w, next);
+      if (composed == null || frames == null) {
+        return null;
       }
       // Pre-sized for the concatenation (see Note [B3 Opt Pass Throughput]).
       List<String> ticks = new ArrayList<>(w.ticks.size() + next.resolvedTicks.size());
@@ -719,8 +807,9 @@ public final class SaturatedTailCallPass implements JstgPass {
       w.terminusKey = next.terminusKey;
       w.terminusFun = next.terminusFun;
       w.chainHops = hops;
-      w.resolved = List.copyOf(composed);
+      w.resolved = composed;
       w.resolvedTicks = List.copyOf(ticks);
+      w.frames = frames;
       return w;
     } finally {
       visiting.remove(key);

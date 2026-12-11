@@ -598,9 +598,22 @@ public final class ConstructorSpecializePass implements JstgPass {
   /**
    * {@code case (Con C args) of alts}: select the matching arm and
    * substitute the atomic args for the arm binders.
+   *
+   * <p>Note [Ticked con-reduce]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The manifest constructor may sit behind transparent profiling ticks
+   * ({@code case (tick (Con C args)) of alts}, as emitted around strict
+   * scrutinee constructions): the ticks peel off for the tag match and
+   * re-wrap the substituted body in order, so each tick still evaluates
+   * exactly once and no allocation is duplicated or dropped. Every other
+   * guard (unique hit, arity, unread case binder, capture-refusing
+   * substitution) is unchanged and still fails closed on the peeled shape.
    */
   private Expr tryConReduce(OptCtx ctx, Ctx c, CaseE ce) {
-    if (!(ce.scrut() instanceof ConE con) || !isBoxedAlgCon(c, con.con())) {
+    // See Note [Ticked con-reduce]: profiling ticks around the manifest
+    // constructor scrutinee are transparent; they peel off here and
+    // re-wrap the substituted arm body below, evaluating exactly once.
+    if (!(peelTicks(ce.scrut()) instanceof ConE con) || !isBoxedAlgCon(c, con.con())) {
       return null;
     }
     Alt def = null;
@@ -658,7 +671,9 @@ public final class ConstructorSpecializePass implements JstgPass {
     }
     ctx.recordMatch(NAME, CON_REDUCE);
     ctx.recordRewrite(NAME, CON_REDUCE);
-    return out;
+    // See Note [Ticked con-reduce]: ticks that wrapped the constructor
+    // scrutinee re-wrap the substituted body in order (no-op unticked).
+    return rewrapTicks(ce.scrut(), out);
   }
 
   /** Literal scrutinee check for single-field unboxed constructors. */
@@ -673,9 +688,12 @@ public final class ConstructorSpecializePass implements JstgPass {
    * Note [Known-tag specialization]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * {@code case (case X of Pi -> Con C ai) of Qj -> Fj} where every inner
-   * arm builds the same boxed tag {@code C}: the outer switch is decided
-   * on every non-bottom path, so the single outer {@code data} hit arm
-   * for {@code C} substitutes per inner arm into one case over {@code X}.
+   * arm builds a boxed tag covered by exactly one outer {@code data} hit
+   * arm: the outer switch is decided on every non-bottom path, so each
+   * hit arm substitutes into the inner arms building its tag, yielding
+   * one case over {@code X}. Inner arms need not agree on one tag (a
+   * mixed-tag inner switch under both outer hits collapses per tag, even
+   * where case-float's copy budget would refuse the duplication below).
    * This runs before {@link #tryCaseFloat}, which would copy the whole
    * outer case -- including a duplicate {@code default} branch -- into
    * every inner arm; requiring a hit arm (never the default) means no
@@ -711,7 +729,6 @@ public final class ConstructorSpecializePass implements JstgPass {
         || inner.alts().size() > MAX_COPIES) {
       return null;
     }
-    String tag = null;
     for (Alt a : inner.alts()) {
       // See Note [Ticked known-tag specialization]: peel profiling
       // ticks to expose the built tag; the ticks re-wrap per arm below.
@@ -719,39 +736,45 @@ public final class ConstructorSpecializePass implements JstgPass {
           || !isBoxedAlgCon(c, ce.con())) {
         return null;
       }
-      if (tag == null) {
-        tag = ce.con().key();
-      } else if (!tag.equals(ce.con().key())) {
+    }
+    // Per-tag hits (see Note [Known-tag specialization]): index the
+    // outer data arms by constructor key; a duplicated hit for any tag
+    // is ambiguous and fails closed, and an inner tag without a hit
+    // refuses per arm below. Hits no inner arm builds drop out unused.
+    Map<String, Alt> hitsByTag = new HashMap<>((outer.alts().size() * 2) + 1);
+    for (Alt q : outer.alts()) {
+      if ("data".equals(q.c()) && q.con() != null
+          && hitsByTag.putIfAbsent(q.con().key(), q) != null) {
         return null;
       }
-    }
-    Alt hit = null;
-    for (Alt q : outer.alts()) {
-      if ("data".equals(q.c()) && q.con() != null && q.con().key().equals(tag)) {
-        if (hit != null) {
-          return null;
-        }
-        hit = q;
-      }
-    }
-    if (hit == null) {
-      return null;
     }
     Set<String> outerFree = freeVarsAlts(outer.binder(), outer.alts());
     if (outerFree.contains(inner.binder().id().key())) {
       return null;
     }
-    Set<String> hitFree = freeVars(hit.rhs());
-    for (Binder hb : hit.binders()) {
-      hitFree.remove(hb.id().key());
-    }
-    if (hitFree.contains(outer.binder().id().key())
-        || hitFree.contains(inner.binder().id().key())) {
-      return null;
-    }
     List<Alt> arms = new ArrayList<>(inner.alts().size());
+    Map<String, Set<String>> hitFreeByTag = new HashMap<>();
     for (Alt a : inner.alts()) {
       ConE ce = (ConE) peelTicks(a.rhs());
+      Alt hit = hitsByTag.get(ce.con().key());
+      if (hit == null) {
+        return null;
+      }
+      // Each used hit's free set (minus its own binders) is computed
+      // once per tag and checked against both case binders, exactly as
+      // the single-tag rule checked its one hit.
+      Set<String> hitFree = hitFreeByTag.get(ce.con().key());
+      if (hitFree == null) {
+        hitFree = freeVars(hit.rhs());
+        for (Binder hb : hit.binders()) {
+          hitFree.remove(hb.id().key());
+        }
+        if (hitFree.contains(outer.binder().id().key())
+            || hitFree.contains(inner.binder().id().key())) {
+          return null;
+        }
+        hitFreeByTag.put(ce.con().key(), hitFree);
+      }
       if (hit.binders().size() != ce.args().size()) {
         return null;
       }
