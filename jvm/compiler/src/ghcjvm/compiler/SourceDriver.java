@@ -266,7 +266,18 @@ public final class SourceDriver {
             closure.get().docsDir().toString());
         System.setProperty(EXTRA_CLOSURE_JAR_PROP, closure.get().jar().toString());
       }
-      return DriverPipeline.run(request);
+      Result result = DriverPipeline.run(request);
+      // See Note [Multi-module Linking progress] in {@code Main}: the
+      // frontend runs {@code -no-link}, so its verbatim Compiling lines
+      // never include the stock final Linking step; a published
+      // multi-module link build appends it here, after the artifact.
+      int moduleCount = localRequestModuleCount(request);
+      if (shouldEmitLinkingProgress(request.frontendVerbose(), request.compileOnly(),
+          result.status() == Status.OK && result.output() != null, moduleCount)) {
+        System.err.println(Main.linkingProgressLine(
+            moduleCount, linkingOutputSpelling(request)));
+      }
+      return result;
     } finally {
       restoreProperty(EXTRA_CLOSURE_DOCS_PROP, prevClosureDocs);
       restoreProperty(EXTRA_CLOSURE_JAR_PROP, prevClosureJar);
@@ -1293,6 +1304,171 @@ public final class SourceDriver {
       }
     }
     return null;
+  }
+
+  /*
+   * Note [Multi-module Linking progress in SourceDriver]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The frontend exports documents with {@code -no-link} at the ghc
+   * binary's default verbosity, so a multi-module build's verbatim
+   * stderr already carries its {@code [i of n] Compiling} lines but
+   * never stock GHC's final {@code [n of n] Linking} step (the pixel
+   * {@code T23829_tardy} stderr diff). {@link #compile} appends that
+   * one line after a published link-lane build, sized by the local
+   * import closure of the request roots ({@link
+   * #localModuleClosureCount}): the same transitive local modules the
+   * frontend compiled. The count is line-lexical and fail-open like
+   * the pragma scan -- an unreadable file is a leaf, an unresolved
+   * import (boot/prelude) is not local -- because on the success path
+   * the frontend has already validated every reached module; this
+   * scan only sizes progress text and never gates the build.
+   * Explicit {@code -v0} (frontend silenced) and {@code -c} stay
+   * silent, exactly like stock {@code ghc}.
+   */
+  /** True when a published link build must append the Linking step. */
+  public static boolean shouldEmitLinkingProgress(boolean frontendVerbose, boolean compileOnly,
+      boolean published, int moduleCount) {
+    return frontendVerbose && !compileOnly && published && moduleCount >= 2;
+  }
+
+  /** Local modules reached from {@code roots} through {@code dirs}. */
+  public static int localModuleClosureCount(Path cwd, java.util.List<Path> roots,
+      java.util.List<Path> dirs) {
+    Objects.requireNonNull(cwd, "cwd");
+    Objects.requireNonNull(roots, "roots");
+    Objects.requireNonNull(dirs, "dirs");
+    java.util.Set<String> seen = new java.util.HashSet<>();
+    java.util.ArrayDeque<Path> work = new java.util.ArrayDeque<>();
+    for (Path root : roots) {
+      if (root != null && seen.add(moduleKey(root))) {
+        work.add(root);
+      }
+    }
+    int count = 0;
+    while (!work.isEmpty()) {
+      Path current = work.poll();
+      count++;
+      for (String imported : importedModules(current)) {
+        Path resolved = resolveWithImportDirs(cwd, imported, dirs);
+        if (resolved != null && seen.add(moduleKey(resolved))) {
+          work.add(resolved);
+        }
+      }
+    }
+    return count;
+  }
+
+  /** Closure size for one request: roots resolved like CLI operands. */
+  private static int localRequestModuleCount(Request request) {
+    java.util.List<Path> dirs = importDirs(request.extraFrontendArgs(), request.invocationCwd());
+    java.util.List<Path> roots = new java.util.ArrayList<>();
+    java.util.List<String> spellings = new java.util.ArrayList<>();
+    spellings.add(request.sourceSpelling());
+    spellings.addAll(request.extraSourceSpellings());
+    for (String spelling : spellings) {
+      Path resolved = resolveWithImportDirs(request.invocationCwd(), spelling, dirs);
+      if (resolved != null) {
+        roots.add(resolved);
+      }
+    }
+    return localModuleClosureCount(request.invocationCwd(), roots, dirs);
+  }
+
+  /** Output spelling for Linking: cwd-relative when under the cwd. */
+  private static String linkingOutputSpelling(Request request) {
+    Path output = request.output().toAbsolutePath().normalize();
+    Path cwd = request.invocationCwd().toAbsolutePath().normalize();
+    return output.startsWith(cwd) ? cwd.relativize(output).toString() : output.toString();
+  }
+
+  /** Dedup key for one closure file: real path when readable. */
+  private static String moduleKey(Path path) {
+    try {
+      return path.toRealPath().toString();
+    } catch (java.io.IOException | RuntimeException e) {
+      return path.toAbsolutePath().normalize().toString();
+    }
+  }
+
+  /**
+   * Dotted module names imported by one source, line-lexical over a
+   * bounded head (see Note [Multi-module Linking progress in
+   * SourceDriver]): a trimmed line opening with {@code import}, then
+   * optional {@code qualified}/{@code safe} keywords, then the dotted
+   * module token. Unreadable files yield no imports (fail-open leaf);
+   * later lines of a continued import and imports inside comments or
+   * strings are conservatively included or missed -- sizing only.
+   */
+  private static java.util.List<String> importedModules(Path source) {
+    byte[] buffer = new byte[OPT_PRAGMA_SCAN_LIMIT];
+    int total = 0;
+    try (java.io.InputStream in = java.nio.file.Files.newInputStream(source)) {
+      int read;
+      while (total < buffer.length
+          && (read = in.read(buffer, total, buffer.length - total)) != -1) {
+        total += read;
+      }
+    } catch (java.io.IOException | SecurityException e) {
+      return java.util.List.of();
+    }
+    String text = new String(buffer, 0, total, java.nio.charset.StandardCharsets.UTF_8);
+    java.util.List<String> modules = new java.util.ArrayList<>();
+    for (String line : text.split("\n", -1)) {
+      String module = importedModuleOf(line.strip());
+      if (module != null) {
+        modules.add(module);
+      }
+    }
+    return modules;
+  }
+
+  /** Dotted module named by one trimmed line, or null (see above). */
+  private static String importedModuleOf(String trimmed) {
+    if (!trimmed.startsWith("import")) {
+      return null;
+    }
+    int k = 6;
+    if (k >= trimmed.length() || (trimmed.charAt(k) != ' ' && trimmed.charAt(k) != '\t')) {
+      return null;
+    }
+    while (k < trimmed.length()
+        && (trimmed.charAt(k) == ' ' || trimmed.charAt(k) == '\t')) {
+      k++;
+    }
+    // Optional qualified/safe keywords, in either order, each followed
+    // by whitespace (Haskell permits {@code import qualified safe M}).
+    for (int step = 0; step < 2; step++) {
+      boolean advanced = false;
+      for (String keyword : java.util.List.of("qualified", "safe")) {
+        int after = k + keyword.length();
+        if (trimmed.startsWith(keyword, k) && after < trimmed.length()
+            && (trimmed.charAt(after) == ' ' || trimmed.charAt(after) == '\t')) {
+          k = after;
+          while (k < trimmed.length()
+              && (trimmed.charAt(k) == ' ' || trimmed.charAt(k) == '\t')) {
+            k++;
+          }
+          advanced = true;
+          break;
+        }
+      }
+      if (!advanced) {
+        break;
+      }
+    }
+    int start = k;
+    while (k < trimmed.length()) {
+      char c = trimmed.charAt(k);
+      if (!Character.isLetterOrDigit(c) && c != '_' && c != '.') {
+        break;
+      }
+      k++;
+    }
+    if (k <= start || !Character.isLetter(trimmed.charAt(start))) {
+      return null;
+    }
+    String module = trimmed.substring(start, k);
+    return module.endsWith(".") ? module.substring(0, module.length() - 1) : module;
   }
 
   /**

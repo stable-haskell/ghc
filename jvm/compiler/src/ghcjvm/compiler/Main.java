@@ -441,7 +441,46 @@ public final class Main {
     }
   }
 
+  /*
+   * Note [Multi-module Linking progress]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Stock {@code ghc --make} prints one {@code [i of n] Compiling} line
+   * per module and finishes with {@code [n of n] Linking <output>},
+   * where linking itself is the final counted step (two modules render
+   * {@code [1 of 3]} / {@code [2 of 3]} / {@code [3 of 3] Linking}).
+   * The frontend lane runs {@code -no-link}, so its verbatim output
+   * carries the Compiling lines but never the Linking step; this
+   * compiler owns the actual JAR write, so a successful verbose
+   * multi-document compile emits the missing final line here (and the
+   * {@code SourceDriver} facade emits the same line for source builds,
+   * whose Compiling lines arrive via the frontend). Emission is gated
+   * on an explicit {@code -v>=1} in this argv plus at least two
+   * compiled documents, and only after the JAR write succeeds, so
+   * quiet builds, refusals, and single-document compiles stay silent
+   * exactly like stock {@code ghc}.
+   */
+  /**
+   * The stock final progress step for a build of {@code moduleCount}
+   * modules linking to {@code outputSpelling}: linking counts as one
+   * further step, so both numbers are {@code moduleCount + 1}.
+   *
+   * @throws IllegalArgumentException on a non-positive module count or
+   *     an empty output spelling (fail-closed; never renders junk)
+   */
+  public static String linkingProgressLine(int moduleCount, String outputSpelling) {
+    if (moduleCount < 1) {
+      throw new IllegalArgumentException("moduleCount must be positive: " + moduleCount);
+    }
+    java.util.Objects.requireNonNull(outputSpelling, "outputSpelling");
+    if (outputSpelling.isEmpty()) {
+      throw new IllegalArgumentException("outputSpelling must not be empty");
+    }
+    int step = moduleCount + 1;
+    return "[" + step + " of " + step + "] Linking " + outputSpelling;
+  }
+
   private static int run(String[] argv, Trace trace) {
+    int verbosity = 0;
     Path jar = null;
     List<Path> bootDirs = new ArrayList<>();
     List<Path> refDocs = new ArrayList<>();
@@ -533,6 +572,9 @@ public final class Main {
       } else if (verbosityLevel(argv[i]) >= 0) {
         // Per-request verbosity (see Note [Per-request verbosity in
         // Main]): diagnostic only, already folded into the trace above.
+        // Last-wins within this argv; also gates Linking progress
+        // (see Note [Multi-module Linking progress]).
+        verbosity = verbosityLevel(argv[i]);
       } else if (argv[i].equals("--print-libdir")) {
         // w277-s4c: exact spelling only (stock: --print-libdir=foo is
         // unrecognised); prints the libdir and exits 0 where reached.
@@ -634,6 +676,11 @@ public final class Main {
         writeJar(jar, result.entries);
       } finally {
         end(writing);
+      }
+      // See Note [Multi-module Linking progress]: the JAR write is this
+      // lane's link step, so the stock final progress line follows it.
+      if (verbosity >= 1 && docs.size() >= 2) {
+        System.err.println(linkingProgressLine(docs.size(), jar.toString()));
       }
       // The target record publishes only FULL compiler success including
       // the JAR write: a writeJar failure publishes no record even though
