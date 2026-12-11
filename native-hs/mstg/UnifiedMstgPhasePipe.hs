@@ -122,6 +122,10 @@ module UnifiedMstgPhasePipe
   , writeBytesStdout
   , HsUnit (..)
   , lowerHsSources
+  , BackendStage (..)
+  , resolveStageBackend
+  , planStageBackend
+  , checkStageModuleBackend
   ) where
 
 import Control.Exception (SomeException, evaluate, try)
@@ -144,6 +148,12 @@ import System.IO (hFlush, hSetBinaryMode, stdin, stdout)
 import MstgDriverPipeline (driverOutputName, parseOptMstg, resolvePasses)
 import MstgLint (lintModule, malformedBinderInput)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, runMstgPipeline)
+import GHC.Driver.Backend (UnifiedBackend (..), backendName)
+import UnifiedBackendPipeline
+  ( backendEmitArtifact
+  , backendTargetSpelling
+  , parseBackendTargetsStrict
+  )
 import PkgCasFormat (pkgCasOptLevelTag)
 import PkgCasWriter (CasDagPlan (..), CasDagSpec (..), CasFingerprint (..), CasIfaceDagSpec (..), casKeyHex, casTargetKey, planCasDag, planCasDagIface)
 
@@ -1758,9 +1768,10 @@ lowerHsSources jobs files = do
 -- @--dump-bmstg -@ / @-ddump-bmstg@, @--dump-mstg -@ / @-ddump-mstg@ and
 -- the @--dump-*-stdout@ spellings write the canonical freeze to stdout;
 -- @--to-target=@ selects the single backend emitted by the stage
--- (@jvm@, @llvm-bc@, @wasmgc@, @clr@, or a canonical name; validated by
--- @StgMultiTargetPipeline.parsePipeTarget@, stored raw here so this
--- module stays free of the backend closure). Stages compose as
+-- (@jvm@, @llvm-bc@, @wasmgc@, @clr@, or a canonical name; stored raw
+-- here and resolved fail-closed by 'resolveStageBackend' through
+-- @UnifiedBackendPipeline@, see Note [W284 Backend Stage Binding]).
+-- Stages compose as
 -- @ghc --dump-bmstg - \| ghc --from-mstg - --to-target=jvm@.
 -- Short pipe spellings are aliases: @--emit-bmstg@ for
 -- @--dump-bmstg@, @--opt[=passes]@ for @--opt-mstg@, @--target@ for
@@ -1837,6 +1848,105 @@ parseStagePipeArgs args = do
       | arg == "--dump-bmstg-stdout" =
           extract (acc {spoDumpStdout = True, spoDumpBinary = True}) rest
       | otherwise = (\(a, rs) -> (a, arg : rs)) <$> extract acc rest
+
+-- ---------------------------------------------------------------------------
+-- Backend selection over serializable stages
+-- ---------------------------------------------------------------------------
+
+-- | One resolved pipe-stage backend selection: the registry leg, its
+-- canonical in-tree @--target@ spelling, the exact 'TargetProfile'
+-- for that spelling, and the emission artifact extension. Produced
+-- only by 'resolveStageBackend' (fail-closed); a raw @spoToTarget@
+-- string is never a selection. See Note [W284 Backend Stage Binding].
+data BackendStage = BackendStage
+  { bsBackend :: UnifiedBackend
+  , bsSpelling :: String
+  , bsProfile :: TargetProfile
+  , bsArtifact :: String
+  } deriving (Eq, Show)
+
+-- | Resolve one @--to-target@ spelling to its backend stage through
+-- the unified registry ('parseBackendTargetsStrict' in
+-- @UnifiedBackendPipeline@: backend names, @--target@ spellings and
+-- GHC @-f@ codegen switches all resolve there, aliases counting as
+-- the same leg). The pipe alias @llvm-bc@ (the
+-- @StgMultiTargetPipeline@ spelling) maps to the @llvm@ leg first.
+-- Fails closed on an empty, @all@, or unknown spelling; the native
+-- leg (@ncg@\/@-fasm@\/@aarch64-apple-darwin@) has no in-tree MSTG
+-- emission artifact ('backendEmitArtifact') and is refused rather
+-- than misrouted. The profile is taken at the canonical spelling,
+-- so 'targetProfileFor'\\'s unknown-id fallback can never silently
+-- re-profile a stage. See Note [W284 Backend Stage Binding].
+resolveStageBackend :: String -> Either String BackendStage
+resolveStageBackend spelling
+  | null spelling = Left "stage: empty --to-target (a pipe stage emits exactly one backend)"
+  | spelling == "all" =
+      Left "stage: --to-target=all refused (a pipe stage emits exactly one backend)"
+  | otherwise = do
+      leg <- resolveLeg spelling
+      artifact <- backendEmitArtifact leg
+      let canonical = backendTargetSpelling leg
+      Right BackendStage
+        { bsBackend = leg
+        , bsSpelling = canonical
+        , bsProfile = targetProfileFor canonical
+        , bsArtifact = artifact
+        }
+  where
+    resolveLeg "llvm-bc" = Right BackendLLVM
+    resolveLeg other = case parseBackendTargetsStrict [other] of
+      Right [leg] -> Right leg
+      Right _ -> Left ("stage: --to-target refused: " ++ show other)
+      Left err -> Left ("stage: " ++ err)
+
+-- | Plan the backend for one stage: an intermediate @ghc | ghc@
+-- stage without @--to-target@ (a @--dump-bmstg@\/@--opt@ hop)
+-- plans 'Nothing' and passes the serialized module on untouched;
+-- a terminal stage plans exactly one backend. See Note [W284
+-- Backend Stage Binding].
+planStageBackend :: StagePipeOpts -> Either String (Maybe BackendStage)
+planStageBackend opts = case spoToTarget opts of
+  Nothing -> Right Nothing
+  Just spelling -> Just <$> resolveStageBackend spelling
+
+-- | Agree a decoded module with a planned stage: the module\\'s
+-- target spelling must resolve to the stage\\'s leg, so a @jvm25@
+-- module is never emitted through a @clr@ stage (or vice versa)
+-- and an unknown module target fails closed instead of inheriting
+-- the stage profile. See Note [W284 Backend Stage Binding].
+checkStageModuleBackend :: BackendStage -> MstgModule -> Either String ()
+checkStageModuleBackend stage mm =
+  case resolveStageBackend (mstgTarget mm) of
+    Left err ->
+      Left
+        ( "stage: module " ++ mstgName mm ++ " target " ++ show (mstgTarget mm)
+            ++ " does not resolve (" ++ err ++ ")"
+        )
+    Right moduleStage
+      | bsBackend moduleStage == bsBackend stage -> Right ()
+      | otherwise ->
+          Left
+            ( "stage: cross-backend mismatch: module target "
+                ++ show (mstgTarget mm) ++ " resolves to " ++ backendName (bsBackend moduleStage)
+                ++ " but the stage selected " ++ backendName (bsBackend stage)
+                ++ " (refusing rather than emitting one leg's object under another leg's ABI)"
+            )
+
+-- Note [W284 Backend Stage Binding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The composable pipe (@ghc | ghc | ghc@) previously stored
+-- @--to-target@ raw in 'spoToTarget' and left validation to an
+-- unrelated module, while 'targetProfileFor' silently defaults any
+-- unknown spelling to the JVM profile: together a typo could
+-- re-profile (and mis-emit) a stage instead of failing. This binding
+-- closes the seam in the pipe itself: 'resolveStageBackend' is the
+-- single fail-closed door from a stage spelling to (leg, canonical
+-- spelling, exact profile, artifact) through the unified registry
+-- in @UnifiedBackendPipeline@, 'planStageBackend' lets intermediate
+-- stages pass with no backend, and 'checkStageModuleBackend'
+-- refuses cross-leg emission. The native leg is refused at this
+-- door (no in-tree artifact), never defaulted to @jvm25@\/@jar@.
+-- See Note [W284 Backend Stage Binding].
 
 -- | Checked stream decode for pipe re-entry (the single stdin door):
 -- an empty stream fails closed; a leading @BMSTG@ selects the binary

@@ -7,7 +7,10 @@
 -- but selection alone does not say which in-tree target spelling a
 -- leg compiles through, which artifact an emission produces, or under
 -- which verifier flags a @.jar@ may be accepted. This module is that
--- binding, and it is total and fail-closed:
+-- binding, and it is total and fail-closed. The serializable-stage
+-- consumer is @UnifiedMstgPhasePipe@: its @ghc | ghc | ghc@ stage
+-- pipe resolves @--to-target@ through 'parseBackendTargetsStrict'
+-- here (see Note [W284 Backend Stage Binding] there):
 --
 -- * 'backendTargetSpelling' maps every leg to its canonical in-tree
 --   @--target@ spelling (the spellings 'parseInTreeTarget' and
