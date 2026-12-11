@@ -60,6 +60,7 @@ data GhcIfaceError
   | GhcEmptyOccName Int
   | GhcUnknownNamespace String
   | GhcBadPrecedence Int
+  | GhcDuplicateRecord String
   | GhcSessionFailed String
   deriving (Eq, Show)
 
@@ -71,6 +72,7 @@ renderGhcIfaceError failure = case failure of
   GhcEmptyOccName idx -> "RealGhcHi: refusing to project empty occurrence name at index " ++ show idx
   GhcUnknownNamespace tag -> "RealGhcHi: unknown name-space tag " ++ show tag ++ " (expected v, tc, d, or tv)"
   GhcBadPrecedence prec -> "RealGhcHi: fixity precedence out of range: " ++ show prec ++ " (expected 0..9)"
+  GhcDuplicateRecord occ -> "RealGhcHi: refusing to project duplicate records for occurrence " ++ show occ
   GhcSessionFailed msg -> "RealGhcHi: GHC session failed: " ++ msg
 
 -- | Project canonical interface records onto a real GHC 9.14 'ModIface'
@@ -86,8 +88,34 @@ projectToGhcModIface unitStr modStr records
   | null unitStr = Left GhcEmptyUnitName
   | null modStr = Left GhcEmptyModuleName
   | otherwise = do
+      let sortedRecords = sort records
+      case duplicateRecordKey sortedRecords of
+        Just dupOcc -> Left (GhcDuplicateRecord dupOcc)
+        Nothing -> projectSorted unitStr modStr sortedRecords
+
+-- | First duplicate @(occurrence, namespace)@ key in canonical
+-- (sorted) order, if any. Two records for one export of the projected
+-- module -- even with different digests -- would emit two 'Avail's
+-- for one name with different uniques, so the projection refuses
+-- instead of picking a winner. Total on every input.
+--
+-- See Note [Real GHC interface projection].
+duplicateRecordKey :: [Proj.IfaceRecord] -> Maybe String
+duplicateRecordKey records = go (sort keyed)
+  where
+    -- Keys sorted by (occurrence, namespace) themselves, not by the
+    -- full record order: duplicates are adjacent in key order even
+    -- when other fields would separate them in record order.
+    keyed = [(Proj.irOccName r, Proj.irNameSpace r) | r <- records]
+    go ((occA, nsA) : (occB, nsB) : rest)
+      | occA == occB && nsA == nsB = Just occA
+      | otherwise = go ((occB, nsB) : rest)
+    go _ = Nothing
+
+projectSorted :: String -> String -> [Proj.IfaceRecord] -> Either GhcIfaceError ModIface
+projectSorted unitStr modStr sortedRecords = do
       let ghcMod = mkModule (stringToUnit unitStr) (mkModuleName modStr)
-      entries <- mapM (uncurry (recordEntry ghcMod)) (zip ([0 ..] :: [Int]) (sort records))
+      entries <- mapM (uncurry (recordEntry ghcMod)) (zip ([0 ..] :: [Int]) sortedRecords)
       -- See Note [B3 Mstg Omni Perf]: one right fold builds all three
       -- projection lists (was three full traversals of 'entries').
       let (avails, decls, fixities) = foldr collect ([], [], []) entries

@@ -24,6 +24,7 @@ module UnifiedReuse
   , isSha256
   , sameFingerprint
   , hiEpochFingerprint
+  , checkHiEpoch
   , writeBytesReuse
   , writeBytesReuseStamped
   ) where
@@ -76,8 +77,9 @@ sameFingerprint cached current =
 -- | Epoch fingerprint over a set of @.hi@ digests (@H_sig@\/@H_sem@
 -- byte strings): a 32-byte tag (so 'isSha256' accepts it and it can be
 -- passed straight to 'writeBytesReuseStamped' \/ 'sameFingerprint')
--- computed over the digests sorted and u32-length-framed. Order-free
--- (the same digest set in any order tags identically), boundary-aware
+-- computed over the digests sorted, deduplicated, and
+-- u32-length-framed. Order-free and duplicate-free (the same digest
+-- *set* tags identically however often a digest repeats), boundary-aware
 -- (@["ab","c"]@ and @["a","bc"]@ tag differently), and total on every
 -- input, including @[]@ (the empty framing). The tag is a deterministic
 -- FNV-1a-64 fold in four lanes -- an integrity/epoch tag in the same
@@ -88,7 +90,16 @@ hiEpochFingerprint :: [BS.ByteString] -> BS.ByteString
 hiEpochFingerprint digests =
   BS.pack (concatMap laneBytes [0 .. 3 :: Int])
   where
-    framed = BS.concat (map frameDigest (sort digests))
+    framed = BS.concat (map frameDigest (dedupeSorted (sort digests)))
+    -- Adjacent-duplicate removal over an already-sorted list: total,
+    -- strict-accumulator recursion (one pass).
+    dedupeSorted [] = []
+    dedupeSorted (d : rest) = go d rest []
+      where
+        go prev [] acc = reverse (prev : acc)
+        go prev (next : more) acc
+          | next == prev = go prev more acc
+          | otherwise = go next more (prev : acc)
     frameDigest bs =
       BS.pack [fromIntegral (BS.length bs `shiftR` (8 * k)) | k <- [0 .. 3 :: Int]] <> bs
     laneBytes laneIdx =
@@ -102,6 +113,53 @@ hiEpochFingerprint digests =
                in acc' `seq` go acc' (i + 1)
     fnvOffset = 1469598103934665603 :: Word64
     fnvPrime = 1099511628211 :: Word64
+
+-- | Freshness gate for a cached @.hi@ epoch (INV-COMP-008): refuse
+-- unless the cached fingerprint is a well-formed 32-byte SHA256 tag
+-- and 'hiEpochFingerprint' of the current digest set equals it
+-- exactly. Returns the (matching) epoch on success. Current digests
+-- may be any framed byte strings (e.g. 'LegacyHiProjector'\'s
+-- per-record framings): their well-formedness is the projector\'s
+-- validation domain, while the cached tag -- the stamp a previous
+-- writer persisted -- must always be a full 32-byte tag. Any
+-- malformed cached tag or stale mismatch is a 'Left' refusal --
+-- never a silent reuse -- so a caller that only wants the
+-- write-skip must use 'writeBytesReuseStamped', whose stale path
+-- re-emits instead.
+--
+-- See Note [Hi epoch fingerprint set semantics].
+checkHiEpoch :: BS.ByteString -> [BS.ByteString] -> Either String BS.ByteString
+checkHiEpoch cached current
+  | not (isSha256 cached) =
+      Left
+        ( "UnifiedReuse: malformed cached hi epoch fingerprint (expected 32 bytes, got "
+            ++ show (BS.length cached)
+            ++ ")"
+        )
+  | otherwise =
+      let epoch = hiEpochFingerprint current
+       in if epoch == cached
+            then Right epoch
+            else
+              Left "UnifiedReuse: stale hi epoch digest (cached epoch does not match current records)"
+
+{-
+Note [Hi epoch fingerprint set semantics]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'hiEpochFingerprint' is documented as a tag over the digest *set*,
+but the retired fold framed the sorted *list*, duplicates included:
+the same set with one digest repeated tagged differently, so a
+record duplicated by a buggy upstream pass looked like epoch drift
+(false stale), and -- worse for the stamped writer -- any caller
+comparing tags computed over differently-duplicated inputs could
+not rely on set equality. Sorting plus adjacent deduplication makes
+the tag a pure function of the set: for inputs without duplicates
+the tag is byte-identical to the retired fold (same framing, same
+lanes), so existing distinct-digest caches stay fresh. 'checkHiEpoch'
+layers the fail-closed contract on top: a cached tag that is empty,
+truncated, or simply from an older record set refuses with a named
+diagnostic instead of being compared byte-wise into a reuse.
+-}
 
 {-
 Note [Hi epoch fingerprint]

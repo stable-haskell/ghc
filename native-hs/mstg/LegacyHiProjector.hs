@@ -27,7 +27,11 @@ module LegacyHiProjector
   , IfaceRecord (..)
   , LegacyHiBlob (..)
   , projectLegacyHi
+  , projectLegacyHiChecked
   , decodeLegacyHi
+  , decodeLegacyHiChecked
+  , validateIfaceRecords
+  , recordsEpochDigests
   , hiDigestBytes
   , legacyHiMagic
   , legacyHiVersion
@@ -145,6 +149,122 @@ projectLegacyHi records = BL.toStrict (BB.toLazyByteString body)
       BB.byteString legacyHiMagic
         <> BB.byteString payloadBytes
         <> putU32 (fnv1a32 payloadBytes)
+
+-- | Validate canonical records before projection, failing closed on
+-- every defect the total encoder would otherwise saturate or silently
+-- duplicate: record\/field table bounds, empty module\/occurrence
+-- names, fixity precedences outside @0..9@ (the wire encoder saturates
+-- those into range, so @prec=99@ and @prec=9@ would collide), and
+-- duplicate @(module, occurrence, namespace)@ keys (two records for
+-- one export with different digests). Total on every input.
+--
+-- See Note [Hi epoch checked projection].
+validateIfaceRecords :: [IfaceRecord] -> Either String ()
+validateIfaceRecords records
+  | length records > legacyHiMaxRecords =
+      Left "LegacyHi: record count exceeds bounded table length (max records)"
+  | otherwise = validateSorted (0 :: Int) (sort records)
+  where
+    validateSorted _ [] = Right ()
+    validateSorted idx (record : rest) = do
+      validateRecord idx record
+      case rest of
+        (next : _)
+          | recordKey record == recordKey next ->
+              Left
+                ( "LegacyHi: duplicate record key at sorted index "
+                    ++ show idx
+                    ++ " (module="
+                    ++ irModule record
+                    ++ ", occurrence="
+                    ++ irOccName record
+                    ++ ", namespace="
+                    ++ irNameSpace record
+                    ++ ")"
+                )
+          | otherwise -> validateSorted (idx + 1) rest
+        [] -> validateSorted (idx + 1) rest
+    recordKey record = (irModule record, irOccName record, irNameSpace record)
+    validateRecord idx record = do
+      if null (irModule record)
+        then Left ("LegacyHi: empty module name at sorted index " ++ show idx)
+        else Right ()
+      if null (irOccName record)
+        then Left ("LegacyHi: empty occurrence name at sorted index " ++ show idx)
+        else Right ()
+      case irFixity record of
+        NoFixity -> Right ()
+        FixitySpec _ prec
+          | prec < 0 || prec > 9 ->
+              Left ("LegacyHi: fixity precedence out of range at sorted index " ++ show idx ++ " (expected 0..9, got " ++ show prec ++ ")")
+          | otherwise -> Right ()
+      mapM_ (checkFieldSize idx) (fieldSizes record)
+    fieldSizes record =
+      [ ("module", B.length (utf8Bytes (irModule record)))
+      , ("occurrence", B.length (utf8Bytes (irOccName record)))
+      , ("namespace", B.length (utf8Bytes (irNameSpace record)))
+      , ("type", B.length (utf8Bytes (irTypeRepr record)))
+      , ("strictness", B.length (utf8Bytes (irStrictness record)))
+      , ("demand", B.length (utf8Bytes (irDemand record)))
+      , ("roles", length (irRoles record))
+      , ("H_sig", B.length (irHSig record))
+      , ("H_sem", B.length (irHSem record))
+      ]
+    checkFieldSize idx (name, size)
+      | size > legacyHiMaxFieldBytes =
+          Left ("LegacyHi: " ++ name ++ " field exceeds bounded table length at sorted index " ++ show idx)
+      | otherwise = Right ()
+
+-- | Checked projection: 'validateIfaceRecords' first, then the exact
+-- bytes of 'projectLegacyHi' (identical bytes for valid input, so
+-- checked and legacy consumers can never drift apart).
+--
+-- See Note [Hi epoch checked projection].
+projectLegacyHiChecked :: [IfaceRecord] -> Either String B.ByteString
+projectLegacyHiChecked records = do
+  validateIfaceRecords records
+  Right (projectLegacyHi records)
+
+-- | Decode and then validate the recovered records, refusing wire
+-- blobs the plain decoder accepts but the checked projector would
+-- never emit (duplicate record keys, out-of-range precedences are
+-- already refused by the codec). Total on every input.
+--
+-- See Note [Hi epoch checked projection].
+decodeLegacyHiChecked :: B.ByteString -> Either String LegacyHiBlob
+decodeLegacyHiChecked input = do
+  blob <- decodeLegacyHi input
+  validateIfaceRecords (blobRecords blob)
+  Right blob
+
+-- | The framed per-record digests ('hiDigestBytes') in canonical
+-- sorted order: the exact input list 'UnifiedReuse.hiEpochFingerprint'
+-- \/ @checkHiEpoch@ expect for an epoch \/ stale-digest check over
+-- this record set. Pure and total; duplicate records keep duplicate
+-- digests here (the epoch fold deduplicates set-wise).
+recordsEpochDigests :: [IfaceRecord] -> [B.ByteString]
+recordsEpochDigests records = map hiDigestBytes (sort records)
+
+{-
+Note [Hi epoch checked projection]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The total 'projectLegacyHi' encoder cannot refuse anything: its
+'putFixity' saturates precedences into @0..9@ and it happily encodes
+duplicate export keys, so a record whose fixity drifted from 9 to 99,
+or a second conflicting record for the same occurrence, projects to
+bytes downstream resume checks may treat as fresh. The checked path
+is therefore the epoch-caching contract: 'validateIfaceRecords'
+refuses saturation-masked precedences, empty names, oversized fields,
+and duplicate @(module, occurrence, namespace)@ keys before any byte
+is emitted, while 'projectLegacyHiChecked' returns byte-identical
+output to 'projectLegacyHi' for valid sets. 'decodeLegacyHiChecked'
+applies the same validation after decoding, so a hand-forged blob
+with a valid checksum but duplicate keys fails closed at the reader
+too. Callers caching by epoch feed 'recordsEpochDigests' to
+'UnifiedReuse.checkHiEpoch', which additionally requires the
+cached epoch tag to be a well-formed 32-byte fingerprint matching
+the current set exactly.
+-}
 
 -- | Decode projected bytes back, failing closed on any corruption.
 decodeLegacyHi :: B.ByteString -> Either String LegacyHiBlob
