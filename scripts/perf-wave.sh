@@ -106,6 +106,13 @@ RUN_SUITE35="${REPO}/scripts/run_canonical_multibackend_suite35.py"
 # ---- Early fail-closed preflight (BEFORE any long campaign) ----
 entry_check_disk_min_gb 30 "." "/tmp"
 entry_check_git_rev "${REV}" "${ALLOW_NO_GIT}" "${ALLOW_DIRTY}"
+# Stamp the exact HEAD captured at preflight (never re-derived later,
+# so a HEAD move mid-wave cannot skew plan/receipt pins).
+if [[ "${ALLOW_NO_GIT}" == "1" ]]; then
+  PIN_SHA="no-git"
+else
+  PIN_SHA="$(entry_head_commit)"
+fi
 PERF_PYTHON="$(entry_resolve_python)"
 export PYTHON="${PERF_PYTHON}"
 PATH="$(dirname "${PERF_PYTHON}"):${PATH}"
@@ -165,7 +172,7 @@ print_wave_plan() {
   printf '%s\n' "=== perf-wave.sh dry-run (nothing executed) ==="
   printf 'target: %s\n' "${TARGET}"
   printf 'mode: %s\n' "${MODE}"
-  printf 'PIN_SHA: %s\n' "$(git rev-parse HEAD 2>/dev/null || printf 'no-git')"
+  printf 'PIN_SHA: %s\n' "${PIN_SHA}"
   printf 'budget-seconds: %s\n' "${BUDGET_SECONDS}"
   printf 'PYTHON=%s\n' "${PERF_PYTHON}"
   printf 'JAVA_HOME=%s\n' "${JAVA_HOME:-}"
@@ -203,6 +210,7 @@ print_wave_plan() {
 # Execute the wave leg by leg with real argv arrays (no eval).
 run_wave_plan() {
   local leg m jh suite_target args
+  entry_log "wave: PIN_SHA=${PIN_SHA} target=${TARGET} mode=${MODE}"
   mkdir -p "${OUT_DIR}"
   for leg in "${TARGETS[@]}"; do
     case "${leg}" in

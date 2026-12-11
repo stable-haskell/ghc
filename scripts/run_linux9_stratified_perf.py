@@ -373,6 +373,55 @@ def git_head_commit(cwd: Path | str | None = None,
 current_git_commit = git_head_commit
 
 
+def git_dirty_paths(cwd: Path | str | None = None,
+                    timeout: int = 10) -> list[str]:
+    """Tracked-dirty paths in *cwd* (repo root by default).
+
+    Mirrors ``entry_check_git_rev``: ``--untracked-files=no`` so
+    untracked scratch/output never blocks a wave. Returns ``[]`` on
+    a clean tree and when git/HEAD is unavailable (callers that
+    must stamp a commit fail closed separately on ``None`` HEAD).
+    """
+    root = Path(cwd) if cwd is not None else REPO_ROOT
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), "status", "--porcelain",
+             "--untracked-files=no"],
+            capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if proc.returncode != 0:
+        return []
+    return [line[3:].strip() for line in (proc.stdout or "").splitlines()
+            if len(line) > 3 and line[3:].strip()]
+
+
+def resolve_java(explicit: str | None = None,
+                 env: dict[str, str] | None = None) -> str:
+    """Resolve the ``java`` launcher, honouring a Nix-store JAVA_HOME.
+
+    Explicit ``--java`` wins verbatim. Otherwise a set ``JAVA_HOME``
+    (e.g. ``/nix/store/<hash>-temurin-bin-25.0.3`` on remote perf
+    hosts) must name an executable ``bin/java`` -- a broken explicit
+    setting fails closed (``ValueError``) instead of silently
+    falling back to an ambient JDK of the wrong major. Unset
+    ``JAVA_HOME`` falls back to ``"java"`` on PATH.
+    """
+    if explicit:
+        return explicit
+    environ = os.environ if env is None else env
+    java_home = environ.get("JAVA_HOME", "")
+    if java_home:
+        candidate = Path(java_home) / "bin" / "java"
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+        raise ValueError(
+            f"JAVA_HOME={java_home!r} has no executable bin/java "
+            "(set JAVA_HOME to a valid JDK, e.g. a Nix-store "
+            "temurin/graalvm 25 tree, or unset it)")
+    return "java"
+
+
 def _ghc_version(ghc: str, timeout: int = 10) -> tuple[int, int]:
     """(major, minor) from ``ghc --version``; ``(0, 0)`` if unknown."""
     try:
@@ -952,11 +1001,21 @@ def write_receipt(results: list[dict], args: argparse.Namespace,
             "refusing receipt without a git HEAD commit "
             "(git rev-parse HEAD failed); INV-TEST-004 receipts "
             "must pin a real commit")
+    # Refuse dirty tracked trees cleanly (mirrors entry_check_git_rev
+    # in _entrypoint_common.sh): a receipt stamped at HEAD must not
+    # describe uncommitted sources. --allow-dirty opts out honestly.
+    dirty = git_dirty_paths(getattr(args, "repo_root", None))
+    if dirty and not getattr(args, "allow_dirty", False):
+        raise ValueError(
+            f"refusing receipt on dirty worktree (tracked "
+            f"modifications: {', '.join(sorted(dirty))}); commit/"
+            "stash or pass --allow-dirty")
     if not getattr(args, "ghc", None):
         args.ghc = discover_ghc(None)
     receipt = {
         "schema": RECEIPT_SCHEMA,
         "commit": commit,
+        "dirty": bool(dirty),
         "timestamp": datetime.datetime.now(
             datetime.timezone.utc).isoformat(),
         "host": host_label or (os.uname().nodename
@@ -968,6 +1027,9 @@ def write_receipt(results: list[dict], args: argparse.Namespace,
             "compiler": getattr(args, "compiler_resolved", None),
             "jar_compiler": getattr(args, "jar_compiler_resolved", None),
             "harness_dir": getattr(args, "harness_dir", None),
+            "java": getattr(args, "java", None) or "java",
+            "java_home": os.environ.get("JAVA_HOME") or None,
+            "python": sys.executable,
         },
         "invocation": {
             "tiers": args.tiers.split(","),
@@ -1086,8 +1148,14 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--harness-dir", default="benchmarks/harness",
                     help="BenchmarkHarness.hs directory added to the "
                          "native compile search path")
-    ap.add_argument("--java", default="java",
-                    help="java launcher for .jar target artifacts")
+    ap.add_argument("--java", default=None,
+                    help="java launcher for .jar target artifacts "
+                         "(default: $JAVA_HOME/bin/java when set -- "
+                         "e.g. a Nix-store JDK -- else PATH java)")
+    ap.add_argument("--allow-dirty", action="store_true",
+                    help="proceed on a dirty tracked worktree "
+                         "(recorded as dirty in the receipt; "
+                         "default refuses dirty trees cleanly)")
     ap.add_argument("--iterations", type=int, default=3,
                     help="harness measured iterations per run")
     ap.add_argument("--warmup", type=int, default=1,
@@ -1132,6 +1200,24 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    # Graceful Nix-store interpreter guard: a PYTHONPATH/site-packages
+    # mismatch on a remote builder must fail cleanly here (exit 2),
+    # not as a deep traceback mid-campaign. The shell entrypoints
+    # probe this earlier (entry_python_ok); direct invocations get
+    # the same refusal at the CLI boundary.
+    try:
+        import jsonschema  # noqa: F401
+    except ImportError:
+        print(f"refusing: {sys.executable} cannot import jsonschema "
+              "(need the pinned Nix-store python with jsonschema; "
+              "export PYTHON=<nix python3> or enter nix develop)",
+              file=sys.stderr)
+        return 2
+    try:
+        args.java = resolve_java(args.java)
+    except ValueError as exc:
+        print(f"refusing unresolved java: {exc}", file=sys.stderr)
+        return 2
     args.ghc = discover_ghc(args.ghc)
 
     try:
@@ -1202,6 +1288,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"refusing to write protected file: {out_path}",
                   file=sys.stderr)
             return 2
+
+    # Exact-HEAD + clean-tree preflight (before any compile minute):
+    # receipts must pin a real HEAD and never describe dirty sources.
+    args.repo_root = REPO_ROOT
+    if git_head_commit(REPO_ROOT) is None and not args.dry_run:
+        print("refusing: no git HEAD commit (cannot stamp exact "
+              "commit SHA); INV-TEST-004 receipts must pin a real "
+              "commit", file=sys.stderr)
+        return 2
+    dirty = git_dirty_paths(REPO_ROOT)
+    if dirty and not args.allow_dirty:
+        print(f"refusing dirty worktree (tracked modifications: "
+              f"{', '.join(sorted(dirty))}); commit/stash or pass "
+              "--allow-dirty", file=sys.stderr)
+        return 2
 
     if args.dry_run:
         for leg in matrix:

@@ -120,6 +120,24 @@ entry_check_git_rev() {
   printf 'rev-ok: %s\n' "${head}" >&2
 }
 
+# Print the exact HEAD commit SHA (40-hex) or fail closed. Callers
+# stamp this captured value so a HEAD move between preflight and
+# receipt/plan printing can never skew the recorded pin.
+entry_head_commit() {
+  local head
+  head="$(git rev-parse HEAD 2>/dev/null)" \
+    || entry_fail "cannot read git HEAD (no .git or unborn HEAD; cannot stamp exact commit SHA)"
+  case "${head}" in
+    *[!0-9a-f]* | "")
+      entry_fail "cannot read git HEAD: '${head}' is not a hex commit SHA"
+      ;;
+  esac
+  if [[ "${#head}" -lt 40 ]]; then
+    entry_fail "cannot read git HEAD: '${head}' is not a full commit SHA"
+  fi
+  printf '%s\n' "${head}"
+}
+
 # Resolve and validate the GHC source tree. Prints the directory.
 # Refuses trees that are not pinned-9.14 (never 9.9), trees without a
 # testsuite driver (nofib-only/raw-src checkouts), and missing trees.
