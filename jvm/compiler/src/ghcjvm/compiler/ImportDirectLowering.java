@@ -270,8 +270,9 @@ public final class ImportDirectLowering {
    * {@link Reader}-registered document (boot-archive / {@code --ref-doc}
    * callees): the closure arity, one rep per argument binder (null when
    * any binder is multi-rep, i.e. arity-only evidence), and the filed
-   * strictness tokens (null when absent). Keyed by
-   * {@code unit\0module\0name}. {@code arity < 0} is the conflict
+   * strictness tokens (null when absent). Keyed by the canonical
+   * library-family {@code unit\0module\0name} (w279-s3a, see
+   * {@link #knownKey}). {@code arity < 0} is the conflict
    * sentinel: two compiled documents filed disagreeing evidence for
    * the same coordinates, so every direct site to that callee fails
    * closed to the legacy path.
@@ -282,7 +283,19 @@ public final class ImportDirectLowering {
   private static final Map<String, KnownCallee> KNOWN = new ConcurrentHashMap<>();
 
   private static String knownKey(Ident callee) {
-    return callee.unit() + "\0" + callee.module() + "\0" + callee.name();
+    // w279-s3a: canonical library-family coordinates (see
+    // CombinatorSpecializer.canonicalLibraryUnit/canonicalModule):
+    // a boot-archive filing under ghc-internal/GHC.Internal.* or a
+    // versioned bytestring/containers unit matches a caller naming
+    // the same export under base/GHC.* or the bare unit. Non-library
+    // coordinates stay verbatim, so unrelated units never collide;
+    // disagreeing alias filings share one key and poison it to the
+    // conflict sentinel (fail closed, never a guessed worker shape).
+    // Only the evidence key canonicalizes -- the minted site still
+    // carries the caller's own (unit, module, symbol, arity).
+    return CombinatorSpecializer.canonicalLibraryUnit(callee.unit()) + "\0"
+        + CombinatorSpecializer.canonicalModule(callee.unit(), callee.module()) + "\0"
+        + callee.name();
   }
 
   /**
@@ -371,7 +384,7 @@ public final class ImportDirectLowering {
       return null;
     }
     boolean broken = CombinatorSpecializer.knownSiteBroken(
-        arity, known.arity(), known.reps(), known.strictness(), invokeType);
+        callee, arity, known.arity(), known.reps(), known.strictness(), invokeType);
     return broken ? Boolean.TRUE : Boolean.FALSE;
   }
 

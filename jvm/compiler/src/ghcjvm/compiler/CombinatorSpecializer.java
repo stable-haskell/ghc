@@ -141,4 +141,98 @@ public final class CombinatorSpecializer {
     return !PapSpecializer.saturated(suppliedArity, knownArity)
         || (expectedReps != null && lanesBroken(expectedReps, invokeType));
   }
+
+  // ------------------------------------------ w279-s3a library boundaries
+
+  /** True for a bare or versioned ({@code -<digit>...}) spelling of {@code family}. */
+  private static boolean familyUnit(String unit, String family) {
+    if (unit == null) {
+      return false;
+    }
+    if (unit.equals(family)) {
+      return true;
+    }
+    return unit.startsWith(family + "-")
+        && unit.length() > family.length() + 1
+        && Character.isDigit(unit.charAt(family.length() + 1));
+  }
+
+  /**
+   * w279-s3a: the canonical library family for {@code unit}, or the unit
+   * verbatim outside the boot libraries. {@code ghc-internal} is the
+   * split-out internal half of {@code base} in the pinned frontend:
+   * the same export is filed from a boot-archive document under
+   * {@code ghc-internal} and named from a caller under {@code base}
+   * (Codegen's integer/bits fast paths already treat the pair as one
+   * unit), and the {@code bytestring}/{@code containers} families ride
+   * versioned unit spellings ({@code bytestring-0.12...},
+   * {@code containers-0.6...}) against bare caller units. Null in,
+   * null out; lookalikes such as {@code baseball-1} stay verbatim.
+   */
+  public static String canonicalLibraryUnit(String unit) {
+    if (unit == null) {
+      return null;
+    }
+    if (familyUnit(unit, "base") || familyUnit(unit, "ghc-internal")) {
+      return "base";
+    }
+    if (familyUnit(unit, "bytestring")) {
+      return "bytestring";
+    }
+    if (familyUnit(unit, "containers")) {
+      return "containers";
+    }
+    return unit;
+  }
+
+  /** True when {@code unit} names one of the boot library families above. */
+  public static boolean isLibraryBoundaryUnit(String unit) {
+    String canonical = canonicalLibraryUnit(unit);
+    return "base".equals(canonical) || "bytestring".equals(canonical)
+        || "containers".equals(canonical);
+  }
+
+  /**
+   * w279-s3a: the canonical module coordinate for the known-callee
+   * key. Only the base family strips the {@code GHC.Internal.}
+   * segment ({@code GHC.Internal.List} is the defining module of the
+   * caller-visible {@code GHC.List}); every other module -- notably
+   * {@code Data.ByteString.Internal}, a real distinct module -- is
+   * verbatim. Null in, null out.
+   */
+  public static String canonicalModule(String unit, String module) {
+    if (module == null) {
+      return null;
+    }
+    if ("base".equals(canonicalLibraryUnit(unit)) && module.startsWith("GHC.Internal.")) {
+      return "GHC." + module.substring("GHC.Internal.".length());
+    }
+    return module;
+  }
+
+  /**
+   * w279-s3a: {@link #knownSiteBroken} plus the library-boundary
+   * descriptor rule. Boot-library strict/worker exports (the
+   * {@code $w*} clones and {@code S}-strict wrappers filed from
+   * boot-archive / {@code --ref-doc} documents) exist at exactly
+   * their saturated lane shape, so when multi-rep binders leave
+   * arity-only evidence ({@code expectedReps == null}) a library
+   * site whose non-{@code Fiber} lane count differs from the
+   * supplied arity -- or whose site type is missing -- names a
+   * worker shape never emitted and must fail closed. Non-library
+   * callees and unknown callees keep the established leniency; a
+   * null callee delegates to the arity-only gate unchanged.
+   */
+  public static boolean knownSiteBroken(
+      Jstg.Ident callee, int suppliedArity, int knownArity, List<Jstg.Rep> expectedReps,
+      List<String> strictness, MethodTypeDesc invokeType) {
+    if (knownSiteBroken(suppliedArity, knownArity, expectedReps, strictness, invokeType)) {
+      return true;
+    }
+    if (callee == null || expectedReps != null || !isLibraryBoundaryUnit(callee.unit())) {
+      return false;
+    }
+    return invokeType == null || invokeType.parameterList().isEmpty()
+        || invokeType.parameterList().size() - 1 != suppliedArity;
+  }
 }
