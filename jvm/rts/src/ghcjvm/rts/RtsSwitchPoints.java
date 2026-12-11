@@ -7,6 +7,7 @@ import java.lang.invoke.MutableCallSite;
 import java.lang.invoke.SwitchPoint;
 import java.lang.invoke.VarHandle;
 import java.lang.ref.WeakReference;
+import java.util.function.BooleanSupplier;
 
 /**
  * Whole-world speculative fast-path guards (Wave 13-0).
@@ -103,17 +104,56 @@ public final class RtsSwitchPoints {
 
   /**
    * Slice-1 profiling gates (See Note [Cost-Centre Stacks and -xc Exception Traces]).
-   * Plain one-way runtime
-   * options, not speculation guards: both start {@code false} so
-   * non-profiling execution observes a single predictably-false volatile
-   * read on paths that name them, and no hot {@code Thunk}/{@code Pap}
-   * method reads either. Armed by {@link ProfReportEmitter#apply} from
-   * {@code -prof} / {@code +RTS -p} ({@code profilingEnabled}) and
-   * {@code +RTS -xc} ({@code xcEnabled}); cleared by
-   * {@link #resetForTests}.
+   * Plain runtime options, not speculation guards: both start {@code false}
+   * and, since W286-e15, probes read them through folded
+   * {@code MCS_PROFILING_ENABLED}/{@code MCS_XC_ENABLED} sites (constant-
+   * folded while steady) instead of a volatile read per call. Armed by
+   * {@link ProfReportEmitter#apply} from {@code -prof} / {@code +RTS -p}
+   * ({@code profilingEnabled}) and {@code +RTS -xc} ({@code xcEnabled});
+   * cleared by {@link #resetForTests}.
    */
   private static volatile boolean profilingEnabled = false;
   private static volatile boolean xcEnabled = false;
+
+  /**
+   * W286-e15: folded steady-state form of the two gates above. Declared
+   * (and initialized to constant-false) <em>before</em> the launch-props
+   * static block below so arming during class init can publish through
+   * the sites. While steady, C2/Graal fold {@code INVOKER_*.invokeExact()}
+   * to a constant, so the always-off probes in {@code ProfReportEmitter} /
+   * {@code CostCentreStack} pay zero instructions instead of a volatile
+   * read per call; the volatiles remain the deopt fallback and the
+   * change-only idempotence source. Unlike the one-way speculation guards
+   * these sites flip both ways (arming is a plain runtime option), each
+   * flip published with {@link MutableCallSite#syncAll}.
+   */
+  private static final MutableCallSite MCS_PROFILING_ENABLED =
+      new MutableCallSite(MethodHandles.constant(boolean.class, false));
+  private static final MutableCallSite MCS_XC_ENABLED =
+      new MutableCallSite(MethodHandles.constant(boolean.class, false));
+  private static final MethodHandle INVOKER_PROFILING_ENABLED =
+      MCS_PROFILING_ENABLED.dynamicInvoker();
+  private static final MethodHandle INVOKER_XC_ENABLED = MCS_XC_ENABLED.dynamicInvoker();
+
+  private static final MethodHandle CONSTANT_TRUE =
+      MethodHandles.constant(boolean.class, true);
+  private static final MethodHandle CONSTANT_FALSE =
+      MethodHandles.constant(boolean.class, false);
+
+  /**
+   * W286-e15: the single folded-check shape shared by every {@code is*}
+   * predicate — one {@code invokeExact} exception table in one place
+   * instead of seven copies. The fallback supplier runs only on the
+   * throw path (interpreted/deopt); call sites pass non-capturing
+   * suppliers over the volatile flags, so the verdict is identical.
+   */
+  private static boolean folded(MethodHandle invoker, BooleanSupplier fallback) {
+    try {
+      return (boolean) invoker.invokeExact();
+    } catch (Throwable t) {
+      return fallback.getAsBoolean();
+    }
+  }
 
   static {
     // Launch seam for the driver profiling flags: the CLI maps
@@ -133,6 +173,12 @@ public final class RtsSwitchPoints {
    * arming with {@link #resetForTests} afterwards.
    */
   public static void applySystemProperties() {
+    // W286-e15: steady-state repeats (both gates already armed) skip the
+    // property lookups entirely; arming routes through the change-only
+    // setters so each folded site flips at most once here.
+    if (profilingEnabled && xcEnabled) {
+      return;
+    }
     boolean prof;
     boolean xc;
     try {
@@ -141,41 +187,66 @@ public final class RtsSwitchPoints {
     } catch (SecurityException e) {
       return;
     }
-    if (!prof && !xc) {
-      return;
+    if (prof) {
+      setProfilingEnabled(true);
     }
-    synchronized (LOCK) {
-      if (prof) {
-        profilingEnabled = true;
-      }
-      if (xc) {
-        xcEnabled = true;
-      }
+    if (xc) {
+      setXcEnabled(true);
     }
   }
 
-  /** True once {@code -prof} / {@code +RTS -p} (or tests) armed profiling. */
+  /**
+   * True once {@code -prof} / {@code +RTS -p} (or tests) armed profiling.
+   * W286-e15: single folded {@code MCS_PROFILING_ENABLED} check (constant-
+   * folded while steady); the volatile is the fallback only.
+   */
   public static boolean isProfilingEnabled() {
-    return profilingEnabled;
+    return folded(INVOKER_PROFILING_ENABLED, () -> profilingEnabled);
   }
 
   /** True once {@code +RTS -xc} (or tests) armed exception CCS traces. */
   public static boolean isXcEnabled() {
-    return xcEnabled;
+    return folded(INVOKER_XC_ENABLED, () -> xcEnabled);
   }
 
-  /** Arm or disarm {@code .prof} attribution. Idempotent. */
+  /** W286-e15: either profiling gate, as two folded checks (one per site). */
+  public static boolean isProfilingOrXcEnabled() {
+    return folded(INVOKER_PROFILING_ENABLED, () -> profilingEnabled)
+        || folded(INVOKER_XC_ENABLED, () -> xcEnabled);
+  }
+
+  /** Arm or disarm {@code .prof} attribution. Idempotent; steady-state calls are free. */
   public static void setProfilingEnabled(boolean enabled) {
+    if (profilingEnabled == enabled) {
+      return;
+    }
     synchronized (LOCK) {
+      if (profilingEnabled == enabled) {
+        return;
+      }
       profilingEnabled = enabled;
+      flipTo(MCS_PROFILING_ENABLED, enabled);
     }
   }
 
-  /** Arm or disarm {@code -xc} exception traces. Idempotent. */
+  /** Arm or disarm {@code -xc} exception traces. Idempotent; steady-state calls are free. */
   public static void setXcEnabled(boolean enabled) {
-    synchronized (LOCK) {
-      xcEnabled = enabled;
+    if (xcEnabled == enabled) {
+      return;
     }
+    synchronized (LOCK) {
+      if (xcEnabled == enabled) {
+        return;
+      }
+      xcEnabled = enabled;
+      flipTo(MCS_XC_ENABLED, enabled);
+    }
+  }
+
+  /** W286-e15: publish one folded gate's new steady verdict JVM-wide. */
+  private static void flipTo(MutableCallSite site, boolean value) {
+    site.setTarget(value ? CONSTANT_TRUE : CONSTANT_FALSE);
+    MutableCallSite.syncAll(new MutableCallSite[] {site});
   }
 
   /**
@@ -262,11 +333,7 @@ public final class RtsSwitchPoints {
    * instructions while valid); the volatile flag is the fallback only.
    */
   public static boolean isSingleCapability() {
-    try {
-      return (boolean) INVOKER_SINGLE_CAPABILITY.invokeExact();
-    } catch (Throwable t) {
-      return singleCapabilityActive;
-    }
+    return folded(INVOKER_SINGLE_CAPABILITY, () -> singleCapabilityActive);
   }
 
   /**
@@ -434,11 +501,7 @@ public final class RtsSwitchPoints {
    * valid); the volatile flag is the fallback only.
    */
   public static boolean isNoPinOrShrink() {
-    try {
-      return (boolean) INVOKER_NO_PIN_OR_SHRINK.invokeExact();
-    } catch (Throwable t) {
-      return noPinOrShrink;
-    }
+    return folded(INVOKER_NO_PIN_OR_SHRINK, () -> noPinOrShrink);
   }
 
   /**
@@ -463,38 +526,22 @@ public final class RtsSwitchPoints {
    * the fallback only.
    */
   public static boolean fastSingleCapNoPinOrShrink() {
-    try {
-      return (boolean) INVOKER_SINGLE_CAP_NO_PIN_OR_SHRINK.invokeExact();
-    } catch (Throwable t) {
-      return singleCapabilityActive && noPinOrShrink;
-    }
+    return folded(INVOKER_SINGLE_CAP_NO_PIN_OR_SHRINK, () -> singleCapabilityActive && noPinOrShrink);
   }
 
   /** True while no {@code Compact#} region has ever been allocated. */
   public static boolean isNoCompactRegions() {
-    try {
-      return (boolean) INVOKER_NO_COMPACT_REGIONS.invokeExact();
-    } catch (Throwable t) {
-      return noCompactRegions;
-    }
+    return folded(INVOKER_NO_COMPACT_REGIONS, () -> noCompactRegions);
   }
 
   /** True while no prompt / capture frame has ever been pushed. */
   public static boolean isNoPrompts() {
-    try {
-      return (boolean) INVOKER_NO_PROMPTS.invokeExact();
-    } catch (Throwable t) {
-      return noPrompts;
-    }
+    return folded(INVOKER_NO_PROMPTS, () -> noPrompts);
   }
 
   /** True while no {@code throwTo#} / {@code AsyncReq} has ever been queued. */
   public static boolean isNoAsyncThrow() {
-    try {
-      return (boolean) INVOKER_NO_ASYNC_THROW.invokeExact();
-    } catch (Throwable t) {
-      return noAsyncThrow;
-    }
+    return folded(INVOKER_NO_ASYNC_THROW, () -> noAsyncThrow);
   }
 
   /**
@@ -506,11 +553,9 @@ public final class RtsSwitchPoints {
    * composing guard flipped first through its own entry.
    */
   public static boolean isSingleFiberUnbounded() {
-    try {
-      return (boolean) INVOKER_SINGLE_FIBER_UNBOUNDED.invokeExact();
-    } catch (Throwable t) {
-      return singleFiberUnbounded && singleCapabilityActive && noAsyncThrow;
-    }
+    return folded(
+        INVOKER_SINGLE_FIBER_UNBOUNDED,
+        () -> singleFiberUnbounded && singleCapabilityActive && noAsyncThrow);
   }
 
   /**
@@ -555,6 +600,16 @@ public final class RtsSwitchPoints {
   /** Hot-loop predicate for the single-fiber unbounded fast path. */
   public static MethodHandle mhSingleFiberUnbounded() {
     return INVOKER_SINGLE_FIBER_UNBOUNDED;
+  }
+
+  /** Hot-loop predicate for the profiling gate (W286-e15). */
+  public static MethodHandle mhProfilingEnabled() {
+    return INVOKER_PROFILING_ENABLED;
+  }
+
+  /** Hot-loop predicate for the {@code -xc} gate (W286-e15). */
+  public static MethodHandle mhXcEnabled() {
+    return INVOKER_XC_ENABLED;
   }
 
   /**
@@ -640,9 +695,8 @@ public final class RtsSwitchPoints {
    * straight-line compiled guards on its own.
    */
   private static void flipToFalse(MutableCallSite... sites) {
-    MethodHandle f = MethodHandles.constant(boolean.class, false);
     for (MutableCallSite site : sites) {
-      site.setTarget(f);
+      site.setTarget(CONSTANT_FALSE);
     }
     MutableCallSite.syncAll(sites);
   }
@@ -797,14 +851,16 @@ public final class RtsSwitchPoints {
       spSingleFiberUnbounded = new SwitchPoint();
       // W21-5: reinstall constant-true targets and publish JVM-wide so the
       // folded guards observe the reset era.
-      MethodHandle t = MethodHandles.constant(boolean.class, true);
-      MCS_SINGLE_CAPABILITY.setTarget(t);
-      MCS_NO_PIN_OR_SHRINK.setTarget(t);
-      MCS_NO_COMPACT_REGIONS.setTarget(t);
-      MCS_NO_PROMPTS.setTarget(t);
-      MCS_NO_ASYNC_THROW.setTarget(t);
-      MCS_SINGLE_FIBER_UNBOUNDED.setTarget(t);
-      MCS_SINGLE_CAP_NO_PIN_OR_SHRINK.setTarget(t);
+      MCS_SINGLE_CAPABILITY.setTarget(CONSTANT_TRUE);
+      MCS_NO_PIN_OR_SHRINK.setTarget(CONSTANT_TRUE);
+      MCS_NO_COMPACT_REGIONS.setTarget(CONSTANT_TRUE);
+      MCS_NO_PROMPTS.setTarget(CONSTANT_TRUE);
+      MCS_NO_ASYNC_THROW.setTarget(CONSTANT_TRUE);
+      MCS_SINGLE_FIBER_UNBOUNDED.setTarget(CONSTANT_TRUE);
+      MCS_SINGLE_CAP_NO_PIN_OR_SHRINK.setTarget(CONSTANT_TRUE);
+      // W286-e15: profiling/xc gates reset to their steady-off verdict.
+      MCS_PROFILING_ENABLED.setTarget(CONSTANT_FALSE);
+      MCS_XC_ENABLED.setTarget(CONSTANT_FALSE);
       MutableCallSite.syncAll(
           new MutableCallSite[] {
             MCS_SINGLE_CAPABILITY,
@@ -813,7 +869,9 @@ public final class RtsSwitchPoints {
             MCS_NO_PROMPTS,
             MCS_NO_ASYNC_THROW,
             MCS_SINGLE_FIBER_UNBOUNDED,
-            MCS_SINGLE_CAP_NO_PIN_OR_SHRINK
+            MCS_SINGLE_CAP_NO_PIN_OR_SHRINK,
+            MCS_PROFILING_ENABLED,
+            MCS_XC_ENABLED
           });
     }
   }

@@ -58,9 +58,32 @@ public final class RtsFlags {
   static final int DEFAULT_GENERATIONS = 2;
 
   private static volatile int generations = DEFAULT_GENERATIONS;
-  private static volatile boolean compactGc;
-  private static volatile boolean ringBell;
   private static volatile String eventlogStyles = "";
+
+  /**
+   * W286-e15: the three boolean flags packed into one volatile word.
+   * Launch parsing is single-threaded, so a bit OR / AND-NOT is a visible
+   * atomic step and the getters can never observe a torn intermediate
+   * state across fields (previously three separate volatile booleans).
+   * The steady state is the {@code static final} zero word — every flag
+   * off, generations at {@link #DEFAULT_GENERATIONS} — so a packed read
+   * is a single plain load decoding to all-false.
+   */
+  static final int FLAG_COMPACT_GC = 1;
+  static final int FLAG_RING_BELL = 2;
+  static final int FLAG_EVENTLOG = 4;
+  private static volatile int flags;
+
+  /**
+   * W286-e15 one-shot launch snapshots: system properties and the
+   * {@code GHCRTS} environment are immutable inputs to process startup,
+   * so after a successful apply the no-arg entry points are a single
+   * volatile read. A refusal never latches (the caller may fix the
+   * value and retry); {@link #resetForTest} clears both guards. The
+   * {@link #applyEnv(String)} test seam stays unguarded by design.
+   */
+  private static volatile boolean launchPropertiesApplied;
+  private static volatile boolean envApplied;
 
   /** Current {@code -G<n>} generations value (pinned default {@link #DEFAULT_GENERATIONS}). */
   static int generations() {
@@ -69,12 +92,21 @@ public final class RtsFlags {
 
   /** Whether {@code -c} (compacting GC) was requested; execution is HotSpot-owned. */
   static boolean compactGc() {
-    return compactGc;
+    return (flags & FLAG_COMPACT_GC) != 0;
   }
 
   /** Whether {@code -B} (ring bell on heap overflow) was requested. */
   static boolean ringBell() {
-    return ringBell;
+    return (flags & FLAG_RING_BELL) != 0;
+  }
+
+  /** Whether any {@code -l<styles>} (or the eventlog launch property) armed the gate. */
+  static boolean eventlogEnabled() {
+    return (flags & FLAG_EVENTLOG) != 0;
+  }
+
+  private static void setFlag(int bit, boolean on) {
+    flags = on ? flags | bit : flags & ~bit;
   }
 
   /** Eventlog style letters from the last {@code -l<styles>} (empty when none). */
@@ -135,7 +167,11 @@ public final class RtsFlags {
    * so command-line flags override the environment, as pinned.
    */
   static void applyEnv() {
+    if (envApplied) {
+      return;
+    }
     applyEnv(System.getenv("GHCRTS"));
+    envApplied = true;
   }
 
   /** Test seam for {@link #applyEnv()}: applies one raw env value. */
@@ -170,17 +206,20 @@ public final class RtsFlags {
    * Malformed values refuse fail-closed.
    */
   static void applyLaunchProperties() {
+    if (launchPropertiesApplied) {
+      return;
+    }
     String gens = System.getProperty("ghcjvm.rts.generations");
     if (gens != null) {
       generations = parseGenerations(gens, "-Dghcjvm.rts.generations");
     }
     String compact = System.getProperty("ghcjvm.rts.compactGc");
     if (compact != null) {
-      compactGc = parseBoolProp(compact, "compactGc");
+      setFlag(FLAG_COMPACT_GC, parseBoolProp(compact, "compactGc"));
     }
     String bell = System.getProperty("ghcjvm.rts.ringBell");
     if (bell != null) {
-      ringBell = parseBoolProp(bell, "ringBell");
+      setFlag(FLAG_RING_BELL, parseBoolProp(bell, "ringBell"));
     }
     String ev = System.getProperty("ghcjvm.rts.eventlog");
     if (ev != null && !"false".equals(ev)) {
@@ -189,6 +228,9 @@ public final class RtsFlags {
       }
       enableEventlog("");
     }
+    // Reached only on a fully successful apply: a refusal above leaves
+    // the guard clear so a corrected value can be retried.
+    launchPropertiesApplied = true;
   }
 
   /** Applies one in-bracket RTS token; unknown shapes refuse. */
@@ -202,7 +244,7 @@ public final class RtsFlags {
           throw refuse("bad ring-bell flag " + tok);
         }
       }
-      ringBell = true;
+      setFlag(FLAG_RING_BELL, true);
     } else if (tok.equals("-c") || tok.startsWith("-c")) {
       String rest = tok.substring(2);
       if (!rest.isEmpty()) {
@@ -212,7 +254,7 @@ public final class RtsFlags {
           throw refuse("bad compact threshold in " + tok);
         }
       }
-      compactGc = true;
+      setFlag(FLAG_COMPACT_GC, true);
     } else if (tok.startsWith("-l")) {
       String styles = tok.substring(2);
       for (int k = 0; k < styles.length(); k++) {
@@ -231,7 +273,12 @@ public final class RtsFlags {
 
   private static void enableEventlog(String styles) {
     eventlogStyles = styles;
-    StartupEvents.initEventLogging(true);
+    // W286-e15: arm the TraceSink gate only on the false->true transition;
+    // repeated -l tokens update the styles without a redundant re-arm.
+    if ((flags & FLAG_EVENTLOG) == 0) {
+      setFlag(FLAG_EVENTLOG, true);
+      StartupEvents.initEventLogging(true);
+    }
   }
 
   private static int parseGenerations(String digits, String tok) {
@@ -272,8 +319,9 @@ public final class RtsFlags {
   /** Test support: restores pinned defaults and disables the eventlog gate. */
   static void resetForTest() {
     generations = DEFAULT_GENERATIONS;
-    compactGc = false;
-    ringBell = false;
+    flags = 0;
+    launchPropertiesApplied = false;
+    envApplied = false;
     eventlogStyles = "";
     StartupEvents.initEventLogging(false);
   }
