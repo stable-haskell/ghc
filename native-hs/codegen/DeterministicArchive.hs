@@ -351,6 +351,18 @@ readArchiveMembers bs = do
           let hdr = B.take headerLen (B.drop off bs)
           refuseUnless (B.drop (headerLen - 2) hdr == B.pack [0x60, 0x0A]) "bad member header terminator"
           rawName <- getHeaderField hdr 0 nameWidth
+          -- Zero-stamp refusal (See Note [Deterministic native -jN bundles]):
+          -- the reader seals the same fixed stamp the writer emits and the
+          -- auditor already enforced, so a tampered/nonzero header fails
+          -- closed here too instead of being silently accepted.
+          mtime <- getHeaderField hdr nameWidth timeWidth
+          uid <- getHeaderField hdr (nameWidth + timeWidth) uidWidth
+          gid <- getHeaderField hdr (nameWidth + timeWidth + uidWidth) gidWidth
+          mode <- getHeaderField hdr (nameWidth + timeWidth + uidWidth + gidWidth) modeWidth
+          refuseUnless (mtime == "0") "nonzero member timestamp"
+          refuseUnless (uid == "0") "nonzero member uid"
+          refuseUnless (gid == "0") "nonzero member gid"
+          refuseUnless (mode == "100644") "unexpected member mode"
           sizeText <- getHeaderField hdr (nameWidth + timeWidth + uidWidth + gidWidth + modeWidth) sizeWidth
           size <- case reads sizeText of
             [(n, "")] -> Right (n :: Int)

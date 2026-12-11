@@ -71,11 +71,31 @@ getBytes bs off len
   | off < 0 || len < 0 || off + len > B.length bs = Left "elf: out of bounds (bytes)"
   | otherwise = Right (B.take len (B.drop off bs))
 
+-- | Overflow-safe file-range test in 'Word64': @off@ and @size@ come from
+-- untrusted header fields, so @off + size@ in either width can wrap past
+-- the end and pass a naive @>@ check. Refuse unless the whole range lies
+-- inside @len@, computed without ever forming the overflowing sum.
+-- See Note [Truncated ELF header tables].
+rangeWithin :: Word64 -> Word64 -> Int -> Bool
+rangeWithin off size len =
+  let total = fromIntegral len :: Word64
+   in off <= total && size <= total - off
+
+-- Note [Truncated ELF header tables]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Program-header and section-header tables are counted by untrusted
+-- @e_phnum@\/@e_shnum@ and located by @e_phoff@\/@e_shoff@. Conversion to
+-- 'Int' before the bounds check wraps huge offsets negative and lets a
+-- truncated (or overflowing) table through to unchecked indexing.
+-- 'rangeWithin' on the raw 'Word64' fields refuses every such table
+-- before any header byte is read.
+-- See Note [Truncated ELF header tables].
+
 getCString :: B.ByteString -> Int -> Either String String
 getCString bs off = go off []
   where
     go i acc
-      | i >= B.length bs = Left "elf: unterminated string"
+      | i < 0 || i >= B.length bs = Left "elf: unterminated string"
       | B.index bs i == 0 = Right (reverse acc)
       | length acc > 512 = Left "elf: string too long"
       | otherwise = go (i + 1) (toEnum (fromIntegral (B.index bs i)) : acc)
@@ -122,10 +142,10 @@ verifyElf kind machine bs = do
   expectEq "e_shentsize" 64 eShentsize
   expectEq "e_shnum" 6 eShnum
   expectEq "e_shstrndx" 5 eShstrndx
-  if fromIntegral ePhoff + fromIntegral ePhnum * 56 > B.length bs
+  if not (rangeWithin ePhoff (fromIntegral ePhnum * 56) (B.length bs))
     then Left "elf: phdrs out of bounds"
     else Right ()
-  if fromIntegral eShoff + fromIntegral eShnum * 64 > B.length bs
+  if not (rangeWithin eShoff (fromIntegral eShnum * 64) (B.length bs))
     then Left "elf: shdrs out of bounds"
     else Right ()
   -- Program headers: PT_PHDR, PT_LOAD RX, PT_LOAD R.
@@ -189,7 +209,7 @@ verifyElf kind machine bs = do
   if symSize `mod` 24 /= 0 || nSyms < 2
     then Left "elf: bad .symtab size"
     else Right ()
-  if strOff + strSize > fromIntegral (B.length bs)
+  if not (rangeWithin strOff strSize (B.length bs))
     then Left "elf: .strtab out of bounds"
     else Right ()
   syms <- mapM (readElfSym bs (fromIntegral symOff) (fromIntegral strOff)) [1 .. fromIntegral nSyms - 1]
@@ -290,10 +310,10 @@ verifyElfShared machine bs = do
   let totalLen = B.length bs
       phAt i = fromIntegral ePhoff + i * 56
       shAt i = fromIntegral eShoff + i * 64
-  if fromIntegral ePhoff + fromIntegral ePhnum * 56 > totalLen
+  if not (rangeWithin ePhoff (fromIntegral ePhnum * 56) totalLen)
     then Left "elf-shared: phdrs out of bounds"
     else Right ()
-  if fromIntegral eShoff + fromIntegral eShnum * 64 > totalLen
+  if not (rangeWithin eShoff (fromIntegral eShnum * 64) totalLen)
     then Left "elf-shared: shdrs out of bounds"
     else Right ()
   -- Program headers: PT_PHDR, PT_LOAD RX, PT_LOAD R, PT_DYNAMIC.
@@ -334,7 +354,7 @@ verifyElfShared machine bs = do
   expectEq "PT_DYNAMIC" 2 dynPtType
   expectEq "dynamic flags R--" 4 dynPtFlags
   expectEq "dynamic filesz==memsz" dynPtFilesz dynPtMemsz
-  if dynPtOff + dynPtFilesz > fromIntegral totalLen
+  if not (rangeWithin dynPtOff dynPtFilesz totalLen)
     then Left "elf-shared: PT_DYNAMIC out of bounds"
     else Right ()
   -- Section headers.
@@ -379,10 +399,10 @@ verifyElfShared machine bs = do
   if dynsymSize `mod` 24 /= 0 || nSyms < 2
     then Left "elf-shared: bad .dynsym size"
     else Right ()
-  if dynsymOff + dynsymSize > fromIntegral totalLen
+  if not (rangeWithin dynsymOff dynsymSize totalLen)
     then Left "elf-shared: .dynsym out of bounds"
     else Right ()
-  if dynstrOff + dynstrSize > fromIntegral totalLen
+  if not (rangeWithin dynstrOff dynstrSize totalLen)
     then Left "elf-shared: .dynstr out of bounds"
     else Right ()
   let symOffI = fromIntegral dynsymOff :: Int
@@ -402,7 +422,7 @@ verifyElfShared machine bs = do
   expectEq ".hash link" 3 hashLink
   expectEq ".hash info" 0 hashInfo
   withinLoad ".hash" hashOff hashVma hashSize
-  if hashOff + hashSize > fromIntegral totalLen
+  if not (rangeWithin hashOff hashSize totalLen)
     then Left "elf-shared: .hash out of bounds"
     else Right ()
   nbucket32 <- getU32 bs (fromIntegral hashOff)
@@ -439,7 +459,7 @@ verifyElfShared machine bs = do
   if relaSize `mod` 24 /= 0
     then Left "elf-shared: bad .rela.dyn size"
     else Right ()
-  if relaOff + relaSize > fromIntegral totalLen
+  if not (rangeWithin relaOff relaSize totalLen)
     then Left "elf-shared: .rela.dyn out of bounds"
     else Right ()
   let nRela = fromIntegral (relaSize `div` 24) :: Int
@@ -462,7 +482,7 @@ verifyElfShared machine bs = do
   if dynSecSize `mod` 16 /= 0
     then Left "elf-shared: bad .dynamic size"
     else Right ()
-  if dynSecOff + dynSecSize > fromIntegral totalLen
+  if not (rangeWithin dynSecOff dynSecSize totalLen)
     then Left "elf-shared: .dynamic out of bounds"
     else Right ()
   let nDyn = fromIntegral (dynSecSize `div` 16) :: Int
@@ -614,10 +634,10 @@ verifyElfWithGot kind machine bs = do
   let totalLen = B.length bs
       phAt i = fromIntegral ePhoff + i * 56
       shAt i = fromIntegral eShoff + i * 64
-  if fromIntegral ePhoff + fromIntegral ePhnum * 56 > totalLen
+  if not (rangeWithin ePhoff (fromIntegral ePhnum * 56) totalLen)
     then Left "elf-got: phdrs out of bounds"
     else Right ()
-  if fromIntegral eShoff + fromIntegral eShnum * 64 > totalLen
+  if not (rangeWithin eShoff (fromIntegral eShnum * 64) totalLen)
     then Left "elf-got: shdrs out of bounds"
     else Right ()
   -- Program headers: PT_PHDR, PT_LOAD RX, PT_LOAD R, PT_LOAD RW (.got).
@@ -656,7 +676,7 @@ verifyElfWithGot kind machine bs = do
   expectEq "PT_LOAD got" 1 gotPtType
   expectEq "got flags RW-" 6 gotPtFlags
   expectEq "got filesz==memsz" gotPtFilesz gotPtMemsz
-  if gotPtOff + gotPtFilesz > fromIntegral totalLen
+  if not (rangeWithin gotPtOff gotPtFilesz totalLen)
     then Left "elf-got: PT_LOAD RW out of bounds"
     else Right ()
   -- Section headers.
@@ -707,7 +727,7 @@ verifyElfWithGot kind machine bs = do
   if gotSize `mod` 8 /= 0
     then Left "elf-got: bad .got size"
     else Right ()
-  if gotOff + gotSize > fromIntegral totalLen
+  if not (rangeWithin gotOff gotSize totalLen)
     then Left "elf-got: .got out of bounds"
     else Right ()
   let nGot = fromIntegral (gotSize `div` 8) :: Int
@@ -731,7 +751,7 @@ verifyElfWithGot kind machine bs = do
   if relaSize `mod` 24 /= 0
     then Left "elf-got: bad .rela.dyn size"
     else Right ()
-  if relaOff + relaSize > fromIntegral totalLen
+  if not (rangeWithin relaOff relaSize totalLen)
     then Left "elf-got: .rela.dyn out of bounds"
     else Right ()
   let nRela = fromIntegral (relaSize `div` 24) :: Int
@@ -755,7 +775,7 @@ verifyElfWithGot kind machine bs = do
   if symSize `mod` 24 /= 0 || nSyms < 2
     then Left "elf-got: bad .symtab size"
     else Right ()
-  if strOff + strSize > fromIntegral totalLen
+  if not (rangeWithin strOff strSize totalLen)
     then Left "elf-got: .strtab out of bounds"
     else Right ()
   syms <- mapM (readElfSym bs (fromIntegral symOff) (fromIntegral strOff)) [1 .. fromIntegral nSyms - 1]

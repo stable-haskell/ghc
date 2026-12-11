@@ -24,6 +24,8 @@ import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import qualified Data.Map.Strict as Map
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR, xor)
+import Data.List (sort, sortBy)
+import Data.Ord (comparing)
 import Data.Word (Word8, Word32, Word64)
 import CodeAtom
 import GotImageSection (buildGotSlots, ghcColdTableSymbol, ghcEntryGotSymbol)
@@ -31,6 +33,28 @@ import GotImageSection (buildGotSlots, ghcColdTableSymbol, ghcEntryGotSymbol)
 -- | Canonical link base (the kernel slides @ET_DYN@ images).
 elfBase :: Word64
 elfBase = 0x400000
+
+-- | Canonical symbol-table order: name-sorted, so @.symtab@\/@.strtab@
+-- (and the @.hash@ insertion order over them) are a pure function of the
+-- exported name multiset, never of atom\/link discovery order. Stable, so
+-- duplicate names keep their relative order.
+-- See Note [Deterministic ELF symtab].
+canonicalSymNames :: [String] -> [String]
+canonicalSymNames = sort
+
+-- | Name-sorted linked symbols, matching 'canonicalSymNames' over the
+-- same multiset. See Note [Deterministic ELF symtab].
+sortLinkedSymbols :: [(String, Word64, SymKind)] -> [(String, Word64, SymKind)]
+sortLinkedSymbols = sortBy (comparing (\(n, _, _) -> n))
+
+-- Note [Deterministic ELF symtab]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every emitter derives its @strtab@ from 'canonicalSymNames' and its
+-- symtab from 'sortLinkedSymbols'; both multisets coincide (atom exports
+-- plus any appended table overrides), so @st_name@ prefix offsets stay
+-- exact under either ordering, while permuted atom lists that produce
+-- the same layout now seal byte-identical symbol tables.
+-- See Note [Deterministic ELF symtab].
 
 -- | Image flavour.
 data ElfKind = ElfPie | ElfExec
@@ -51,7 +75,7 @@ emitElf kind machine atoms entry = do
   let codeLen = alCodeSize lay
       rodataLen = alRodataSize lay
       hasRodata = rodataLen > 0
-      names = concatMap atomExports atoms
+      names = canonicalSymNames (concatMap atomExports atoms)
       strtab = B.concat (B.singleton 0 : [B.pack (map (fromIntegral . fromEnum) (n ++ "\0")) | n <- names])
       strLen = B.length strtab
       nsyms = 1 + length names -- null + globals
@@ -199,7 +223,7 @@ emitElf kind machine atoms entry = do
 -- | @.symtab@ contents: null entry plus one @(GLOBAL, FUNC|OBJECT)@ entry
 -- per linked symbol, with @st_name@ as a prefix scan over 'strtab'.
 buildElfSymtab :: LinkedImage -> Either String B.ByteString
-buildElfSymtab img = Right (B.concat (nullEnt : go 1 (liSymbols img)))
+buildElfSymtab img = Right (B.concat (nullEnt : go 1 (sortLinkedSymbols (liSymbols img))))
   where
     nullEnt = B.replicate 24 0
     go _ [] = []
@@ -338,7 +362,7 @@ emitElfShared machine atoms entry = do
   let codeLen = alCodeSize lay
       rodataLen = alRodataSize lay
       hasRodata = rodataLen > 0
-      names = concatMap atomExports atoms
+      names = canonicalSymNames (concatMap atomExports atoms)
       strtab = B.concat (B.singleton 0 : [B.pack (map (fromIntegral . fromEnum) (n ++ "\0")) | n <- names])
       strLen = B.length strtab
       nsyms = 1 + length names -- null + globals
@@ -381,7 +405,7 @@ emitElfShared machine atoms entry = do
       fileLen = shOff + shNum * 64
   img <- placeAndPatch want textVma rodataVma entry lay
   dynsym <- buildElfSymtab img
-  let symNames = [n | (n, _, _) <- liSymbols img]
+  let symNames = [n | (n, _, _) <- sortLinkedSymbols (liSymbols img)]
       symIdx = zip symNames ([1 ..] :: [Int])
   relaEntries <- mapM (mkSharedRela img textVma machine symIdx) absSites
   let relaBlob = B.concat relaEntries
@@ -589,7 +613,7 @@ emitElfWithGot kind machine atoms entry coldBytes gotSyms = do
       -- up; 'placeAndPatchWithOverrides' below resolves them to the section
       -- VMAs either way.
       atomNames = concatMap atomExports atoms
-      names = atomNames ++ [s | s <- [ghcEntryGotSymbol, ghcColdTableSymbol], s `notElem` atomNames]
+      names = canonicalSymNames (atomNames ++ [s | s <- [ghcEntryGotSymbol, ghcColdTableSymbol], s `notElem` atomNames])
       strtab = B.concat (B.singleton 0 : [B.pack (map (fromIntegral . fromEnum) (n ++ "\0")) | n <- names])
       strLen = B.length strtab
       nsyms = 1 + length names -- null + globals
