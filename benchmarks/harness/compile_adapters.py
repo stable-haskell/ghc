@@ -1100,7 +1100,7 @@ class FullBackendDriver:
         try:
             self._proc = subprocess.Popen(
                 [
-                    self.java, "-Xmx2g", "-XX:ActiveProcessorCount=4",
+                    self.java, "-Xmx4g", "-XX:ActiveProcessorCount=4",
                     f"-Djava.io.tmpdir={tmpdir}",
                     *compiler_opts,
                     "-cp", classpath,

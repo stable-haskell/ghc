@@ -428,17 +428,18 @@ public final class ColdArmOutlining {
     // inline in both tiers; live arms keep the exact prior decision.
     boolean[] shadowed = shadowedArms(alts, ctx.doc.constructors());
     // w278-s2d tier 3 gate: an unshadowed default (failure/fallback) arm
-    // at or above the lift floor qualifies the case on its own. Such an
-    // arm is by construction the cold path, so it must never ride inline
-    // in the hot dispatch method where Graal/C2 would compile its failure
-    // graph into the Tier-2 hot body, even when the residual weight is
-    // already under the tier-2 budget.
+    // in a multi-way switch (n >= 3) at or above the lift floor qualifies
+    // the case on its own. Single-arm default seqs (n == 1) and 2-arm
+    // binary comparisons (n == 2, e.g. x <=# y with 1#/default) execute
+    // their default arm as a normal hot path and must keep it inline.
     boolean coldDefault = false;
-    for (int i = 0; i < n; i++) {
-      if (!shadowed[i] && "default".equals(alts.get(i).c())
-          && armW[i] >= ClassLimits.ARM_LIFT_FLOOR_WEIGHT) {
-        coldDefault = true;
-        break;
+    if (n >= 3) {
+      for (int i = 0; i < n; i++) {
+        if (!shadowed[i] && "default".equals(alts.get(i).c())
+            && armW[i] >= ClassLimits.ARM_LIFT_FLOOR_WEIGHT) {
+          coldDefault = true;
+          break;
+        }
       }
     }
     if (n < MIN_ARMS && !coldDefault) {
@@ -447,7 +448,7 @@ public final class ColdArmOutlining {
         total += w;
       }
       if (total <= CASE_WEIGHT_BUDGET && weight(c) <= CASE_WEIGHT_BUDGET
-          && HotMethodOutliner.estimatedExprBytes(c) < HotMethodOutliner.FREQ_INLINE_SIZE) {
+          && (n < 3 || HotMethodOutliner.estimatedExprBytes(c) < HotMethodOutliner.FREQ_INLINE_SIZE)) {
         return c;
       }
     }
@@ -502,7 +503,7 @@ public final class ColdArmOutlining {
     // by bytes (the binding constraint); each lift is marked tried
     // first, so a non-saving or refused lift still terminates.
     while (residual > ClassLimits.INLINE_CASE_WEIGHT_MAX
-        || residualBytes >= HotMethodOutliner.FREQ_INLINE_SIZE) {
+        || (n >= 3 && residualBytes >= HotMethodOutliner.FREQ_INLINE_SIZE)) {
       int best = -1;
       for (int i = 0; i < n; i++) {
         if (tried[i] || armW[i] < ClassLimits.ARM_LIFT_FLOOR_WEIGHT) {

@@ -16060,10 +16060,15 @@ final class JvmDirectWorkerLowering {
         multiConTuple(c, tupleArm, sc, tail);
         return;
       }
-      if (tupleArm != null && c.scrut() instanceof App app) {
-        JRecTarget t = ctx.recTarget(ctx.resolveKey(app.fun().key()));
+      if (tupleArm != null && c.scrut() instanceof App app && !isBignumPairCall(app.fun())) {
+        String callee = ctx.resolveKey(app.fun().key());
+        JRecTarget t = ctx.recTarget(callee);
         if (t != null && isMultiLanes(t.resultLanes())) {
           multiWorkerApp(c, tupleArm, t, app, tail);
+          return;
+        }
+        if (ctx.isKnownFunction(callee)) {
+          deoptCall(app);
           return;
         }
       }
