@@ -68,6 +68,49 @@ final class MemchrIntrinsic {
       MethodTypeDesc.of(CD_long, CD_Object, CD_Object, CD_long);
 
   /*
+   * Note [W283-s4c Scan Length Classes + SWAR Contract]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Statically-known scan lengths classify fail-closed: negative lengths
+   * keep the legacy C path (read as size_t there), and lengths above the
+   * int range refuse the intrinsic too, so no helper ever narrows a span
+   * silently. A statically-known zero length emits the POSIX answer
+   * directly (memchr -> nullAddr, memcmp -> 0) with no helper call and no
+   * dereference, matching memchrOffset/memcmpCrossSpace's own len==0
+   * prologues. Remaining scans ride the RTS helpers: the Addr carrier is
+   * opaque at this site (ByteArray / byte[] / NativeSegment / boxed /
+   * PURE profiles), so the word-at-a-time SWAR scan itself lives in the
+   * helper; firstByteInWord pins that scan's exact contract here (eight
+   * bytes per word, needle masked & 0xFF like C, first hit wins).
+   */
+  static final long MAX_SCAN_LEN = Integer.MAX_VALUE;
+  private static final long SWAR_ONES = 0x0101010101010101L;
+  private static final long SWAR_HIGHS = 0x8080808080808080L;
+
+  /** -1 refused (negative/oversize), 0 empty, 1 scan. See Note above. */
+  static int scanLenClass(long len) {
+    if (len < 0L || len > MAX_SCAN_LEN) {
+      return -1;
+    }
+    return len == 0L ? 0 : 1;
+  }
+
+  /** C {@code (unsigned char) c} needle mask. */
+  static int needleByte(long needle) {
+    return (int) (needle & 0xFFL);
+  }
+
+  /**
+   * SWAR first-hit index of {@code needle} inside one 64-bit word
+   * (little-endian byte order), or -1 when absent. Classic zero-byte
+   * detection on {@code word ^ broadcast(needle)}.
+   */
+  static int firstByteInWord(long word, int needle) {
+    long x = word ^ (needleByte(needle) * SWAR_ONES);
+    long hit = (x - SWAR_ONES) & ~x & SWAR_HIGHS;
+    return hit == 0L ? -1 : Long.numberOfTrailingZeros(hit) >> 3;
+  }
+
+  /*
    * Note [W194-02 Memchr Call-Site Null Guards]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * The gates below index op fields directly (op kind/label/conv/safety/
@@ -284,12 +327,11 @@ final class MemchrIntrinsic {
     if (!base0.ref() || !base1.ref() || !isWordVal(len)) {
       return false;
     }
-    // w188-06: a statically-known negative length keeps the legacy foreign
-    // path. The emitted `memcmpCrossSpace` helper refuses negative spans
-    // loudly, while the reference C `memcmp` call reads its length as
-    // `size_t` (wrap); declining preserves the exact reference semantics
-    // for the degenerate constant instead of faulting.
-    if (len.word() != null && len.word() < 0L) {
+    // w188-06 + W283-s4c (Note [Scan Length Classes]): a statically-known
+    // negative or oversize length keeps the legacy foreign path (C reads
+    // it as size_t); a statically-known zero length answers 0 directly.
+    int scanClass = len.word() == null ? 1 : scanLenClass(len.word());
+    if (scanClass < 0) {
       return false;
     }
     if (!isVoidToken(op.args().get(3), m)) {
@@ -297,6 +339,13 @@ final class MemchrIntrinsic {
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty("memcmp"), 96);
     CodeBuilder cb = m.cb;
+    if (scanClass == 0) {
+      cb.lconst_0();
+      Codegen.Local zero = m.alloc(false);
+      cb.lstore(zero.slot());
+      ctx.deliver(List.of(new Codegen.Val(zero, null)), k, m);
+      return true;
+    }
     // Both bases ride the reference lane straight into the helper (the
     // helper resolves Addr profiles and ByteArray carriers itself), the
     // length rides the word lane; the C int result stays on the word lane.
@@ -364,15 +413,13 @@ final class MemchrIntrinsic {
     if (!base.ref() || !isWordVal(needle) || !isWordVal(len)) {
       return false;
     }
-    // w188-06: a statically-known negative length keeps the legacy foreign
-    // path. The emitted `memchrOffset` helper refuses negative spans
-    // loudly (and answers `-1` for `len == 0` without dereferencing, per
-    // POSIX `memchr(p, c, 0) == NULL`), while the reference C `memchr`
-    // call reads its length as `size_t` (wrap); declining preserves the
-    // exact reference semantics for the degenerate constant. A NUL needle
-    // (`needle & 0xFF == 0`) stays eligible: the helper scans NUL bytes
-    // exactly like C.
-    if (len.word() != null && len.word() < 0L) {
+    // w188-06 + W283-s4c (Note [Scan Length Classes]): a statically-known
+    // negative or oversize length keeps the legacy foreign path (C reads
+    // it as size_t); a statically-known zero length answers nullAddr
+    // directly (POSIX memchr(p, c, 0) == NULL, no dereference). A NUL
+    // needle stays eligible: the helper scans NUL bytes exactly like C.
+    int scanClass = len.word() == null ? 1 : scanLenClass(len.word());
+    if (scanClass < 0) {
       return false;
     }
     if (!isVoidToken(op.args().get(3), m)) {
@@ -380,6 +427,13 @@ final class MemchrIntrinsic {
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty(label), 96);
     CodeBuilder cb = m.cb;
+    if (scanClass == 0) {
+      cb.invokestatic(CD_ADDR, "nullAddr", MT_NULL_ADDR);
+      Codegen.Local none = m.alloc(true);
+      cb.astore(none.slot());
+      ctx.deliver(List.of(new Codegen.Val(none, null)), k, m);
+      return true;
+    }
     // Keep the base Addr: the helper reads through it, then plus/null rebox.
     Codegen.Local baseKept = m.alloc(true);
     ctx.load(base, cb);

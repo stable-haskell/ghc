@@ -126,18 +126,41 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
             .concat(Integer.toString(slot)));
   }
 
+  /**
+   * W283-s4c: local slots are u2 indices in the classfile; a slot above
+   * {@code 65535} would truncate or refuse obscurely inside the classfile
+   * API instead of failing closed with attribution at this primop.
+   */
+  static final int MAX_SLOT = 65535;
+
   /** Slot-bounds guard: every physical slot must name an allocated local. */
+  static void requireSlot(String op, int slot) {
+    if (slot < 0 || slot > MAX_SLOT) {
+      throw refuseSlot(op, slot);
+    }
+  }
+
   private static void requireSlots(String op, int[] args, int[] results) {
     for (int s : args) {
-      if (s < 0) {
-        throw refuseSlot(op, s);
-      }
+      requireSlot(op, s);
     }
     for (int s : results) {
-      if (s < 0) {
-        throw refuseSlot(op, s);
-      }
+      requireSlot(op, s);
     }
+  }
+
+  /**
+   * W283-s4c overflow-safe bulk-range refusal mirroring the RTS
+   * {@code checkCopyRange} contract for {@code set/copy/compare}
+   * ({@code ByteArrayOps} validates every runtime range; this predicate
+   * pins the same arithmetic at the emitter boundary). The subtraction
+   * form {@code len > size - off} never computes {@code off + len}, so
+   * near-{@code Long.MAX_VALUE} offsets cannot wrap into acceptance.
+   * Empty ranges at {@code off == size} stay valid (upstream
+   * CheckBoundsOK parity, Note [W191-03] below).
+   */
+  static boolean bulkRangeRefused(long off, long len, long size) {
+    return off < 0L || len < 0L || size < 0L || off > size || len > size - off;
   }
 
   /**

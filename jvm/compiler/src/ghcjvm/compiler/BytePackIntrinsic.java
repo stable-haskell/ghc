@@ -46,6 +46,22 @@ import java.util.Map;
 public final class BytePackIntrinsic {
   private BytePackIntrinsic() {}
 
+  /**
+   * W283-s4c: compile-time-constant mirror of the RTS pack cap
+   * ({@code ByteStringPackOps.MAX_PACK}, inlined at compile time).
+   * Runtime demands stay refused inside {@code tryPackShort} with
+   * NO_PROGRESS back to the STG body; {@link #packDemandRefused} pins
+   * the same bound here so a statically-known demand (negative or past
+   * cap) is classified fail-closed instead of relying on the spine scan
+   * to discover it. Zero demand stays valid (empty pack).
+   */
+  static final int MAX_PACK_DEMAND = ghcjvm.rts.ByteStringPackOps.MAX_PACK;
+
+  /** True when a pack demand is negative or past the RTS short-pack cap. */
+  static boolean packDemandRefused(long demand) {
+    return demand < 0L || demand > MAX_PACK_DEMAND;
+  }
+
   private static final ClassDesc CD_PACK_OPS = ClassDesc.of("ghcjvm.rts.ByteStringPackOps");
   private static final ClassDesc CD_RTS_INFO = ClassDesc.of("ghcjvm.rts.Info");
   private static final ClassDesc CD_OBJECT = ConstantDescs.CD_Object;
