@@ -1334,6 +1334,106 @@ public final class DirectoryAndProcessOps {
     return startHandle(pb);
   }
 
+  // ---- wait-status word decoding (w287-p03) ----
+  //
+  // Note [Wait status decoding]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  // Total `WIF*` primitives over the kernel wait-status word (identical
+  // layout on Darwin and Linux LP64): low 7 bits 0 = exited (code in
+  // bits 8..15); low 7 bits 1..0x7e = killed by that signal (bit 7 =
+  // core dumped); low 7 bits 0x7f = stopped (signal in bits 8..15),
+  // except the continued word 0xffff. Every leg here is total over
+  // all `int` values: no throw, no narrowing. `decodeWaitStatus`
+  // maps exited to the code (0..255) and signal death to `-signo`
+  // (the native GHC `ExitFailure` convention, see Note [Posix spawn
+  // path]); stopped/continued have no ExitFailure decoding (this RTS
+  // never waits with WUNTRACED/WCONTINUED) and answer `OP_FAILED`
+  // fail-closed instead of the throwing shape in
+  // `PosixPidOps.decodeWaitStatus`. Encoders are the exact inverses
+  // and answer `OP_FAILED` outside their ranges (exit 0..255,
+  // signal 1..126 where 0x7f is the stopped marker). A SIGINT death
+  // decodes to -2, numerically equal to `PROCESS_RUNNING`; callers
+  // that poll must use the nullable reap result (tryReapPosix),
+  // never this int alone, to tell death from still-running.
+  // Errno: a refused/failed process leg (unknown handle, interrupted
+  // wait, child already reaped elsewhere) publishes EBADF/EINTR/
+  // ECHILD here so `throwErrnoIfMinus1` in base reads a fresh value
+  // instead of a stale cell; every successful leg (including a
+  // still-running poll) preserves errno exactly, like C.
+
+  /** {@code ECHILD} (10 on Linux and Darwin): no unwaited-for child. */
+  private static final int ECHILD = 10;
+
+  /** {@code ESRCH} (3 on Linux and Darwin): no such process. */
+  private static final int ESRCH = 3;
+
+  /** True when the wait word reports a normal exit. */
+  public static boolean wifExited(int status) {
+    return (status & 0x7f) == 0;
+  }
+
+  /** True when the wait word reports death by signal (core bit aside). */
+  public static boolean wifSignaled(int status) {
+    int low = status & 0x7f;
+    return low != 0 && low != 0x7f;
+  }
+
+  /** True when the wait word reports a stopped child (not continued). */
+  public static boolean wifStopped(int status) {
+    return (status & 0x7f) == 0x7f && status != 0xffff;
+  }
+
+  /** True when the wait word reports a continued child (0xffff). */
+  public static boolean wifContinued(int status) {
+    return status == 0xffff;
+  }
+
+  /** Exit code carried by an exited wait word, 0..255. */
+  public static int wexitStatus(int status) {
+    return (status >>> 8) & 0xff;
+  }
+
+  /** Signal that killed the child (core-dumped bit excluded). */
+  public static int wtermsig(int status) {
+    return status & 0x7f;
+  }
+
+  /** Signal that stopped the child. */
+  public static int wstopsig(int status) {
+    return (status >>> 8) & 0xff;
+  }
+
+  /**
+   * Decode a wait word to the native-GHC exit convention: exited
+   * code 0..255, signal death `-signo`, stopped/continued refused
+   * closed with {@link #OP_FAILED}. Total; errno untouched.
+   */
+  public static int decodeWaitStatus(int status) {
+    if (wifExited(status)) {
+      return wexitStatus(status);
+    }
+    if (wifSignaled(status)) {
+      return -wtermsig(status);
+    }
+    return OP_FAILED;
+  }
+
+  /** Encode an exited wait word; {@link #OP_FAILED} outside 0..255. */
+  public static int encodeWaitStatusExited(int code) {
+    if (code < 0 || code > 255) {
+      return OP_FAILED;
+    }
+    return (code & 0xff) << 8;
+  }
+
+  /** Encode a signal-death wait word; {@link #OP_FAILED} outside 1..126. */
+  public static int encodeWaitStatusSignaled(int signo, boolean coreDump) {
+    if (signo <= 0 || signo >= 0x7f) {
+      return OP_FAILED;
+    }
+    return signo | (coreDump ? 0x80 : 0);
+  }
+
   /**
    * Legacy-fallback only: normalize a Java {@link Process} exit value
    * to the native-GHC {@code ExitFailure} convention (w282; the posix
@@ -1403,11 +1503,12 @@ public final class DirectoryAndProcessOps {
     if (System.getProperty("ghcjvm.rts.spawnDebug") != null) {
       System.err.println("tryReapPosix pid=" + child.pid + " status=" + status);
     }
-    try {
-      return cacheDecoded(handle, child, PosixPidOps.decodeWaitStatus(status));
-    } catch (RuntimeException e) {
+    // See Note [Wait status decoding]: stopped/continued words have
+    // no ExitFailure decoding and must never be cached as an exit.
+    if (!wifExited(status) && !wifSignaled(status)) {
       return REAP_FAILED;
     }
+    return cacheDecoded(handle, child, decodeWaitStatus(status));
   }
 
   /**
@@ -1420,6 +1521,7 @@ public final class DirectoryAndProcessOps {
    */
   public static int getProcessExitCode(long handle) {
     if (handle <= 0) {
+      DeviceErrno.set(DeviceErrno.EBADF);
       return OP_FAILED;
     }
     Integer cached = EXIT_CACHE.get(handle);
@@ -1428,6 +1530,7 @@ public final class DirectoryAndProcessOps {
     }
     Child child = PROCS.get(handle);
     if (child == null) {
+      DeviceErrno.set(DeviceErrno.EBADF);
       return OP_FAILED;
     }
     if (!child.isLegacy()) {
@@ -1435,7 +1538,11 @@ public final class DirectoryAndProcessOps {
       if (r == null) {
         return PROCESS_RUNNING;
       }
-      return r == REAP_FAILED ? OP_FAILED : r;
+      if (r == REAP_FAILED) {
+        DeviceErrno.set(ECHILD);
+        return OP_FAILED;
+      }
+      return r;
     }
     Process proc = child.legacy;
     if (proc.isAlive()) {
@@ -1459,6 +1566,7 @@ public final class DirectoryAndProcessOps {
    */
   public static int waitForProcess(long handle) {
     if (handle <= 0) {
+      DeviceErrno.set(DeviceErrno.EBADF);
       return OP_FAILED;
     }
     Integer cached = EXIT_CACHE.get(handle);
@@ -1467,6 +1575,7 @@ public final class DirectoryAndProcessOps {
     }
     Child child = PROCS.get(handle);
     if (child == null) {
+      DeviceErrno.set(DeviceErrno.EBADF);
       return OP_FAILED;
     }
     if (!child.isLegacy()) {
@@ -1476,12 +1585,17 @@ public final class DirectoryAndProcessOps {
       while (true) {
         Integer r = tryReapPosix(handle, child);
         if (r != null) {
-          return r == REAP_FAILED ? OP_FAILED : r;
+          if (r == REAP_FAILED) {
+            DeviceErrno.set(ECHILD);
+            return OP_FAILED;
+          }
+          return r;
         }
         try {
           Thread.sleep(1L);
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
+          DeviceErrno.set(DeviceErrno.EINTR);
           return OP_FAILED;
         }
       }
@@ -1491,6 +1605,7 @@ public final class DirectoryAndProcessOps {
       return cacheExit(handle, proc.waitFor());
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
+      DeviceErrno.set(DeviceErrno.EINTR);
       return OP_FAILED;
     }
   }
@@ -1512,10 +1627,12 @@ public final class DirectoryAndProcessOps {
    */
   public static int terminateProcess(long handle) {
     if (handle <= 0) {
+      DeviceErrno.set(DeviceErrno.EBADF);
       return OP_FAILED;
     }
     Child child = PROCS.get(handle);
     if (child == null) {
+      DeviceErrno.set(DeviceErrno.EBADF);
       return OP_FAILED;
     }
     try {
@@ -1533,10 +1650,12 @@ public final class DirectoryAndProcessOps {
   /** OS pid of a spawned handle, or {@code -1} for negative/unknown. */
   public static long getProcessPid(long handle) {
     if (handle <= 0) {
+      DeviceErrno.set(DeviceErrno.EBADF);
       return INVALID_HANDLE;
     }
     Child child = PROCS.get(handle);
     if (child == null) {
+      DeviceErrno.set(DeviceErrno.EBADF);
       return INVALID_HANDLE;
     }
     return child.pid > 0 ? child.pid : INVALID_HANDLE;
@@ -1570,15 +1689,27 @@ public final class DirectoryAndProcessOps {
    * leg. Never guesses the parent group.
    */
   public static long getProcessGroupIDOfPid(long pid) {
-    if (pid <= 0 || pid > Integer.MAX_VALUE || GETPGID == null) {
+    if (pid <= 0 || pid > Integer.MAX_VALUE) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
+      return INVALID_HANDLE;
+    }
+    if (GETPGID == null) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
       return INVALID_HANDLE;
     }
     try {
       int pgid = (int) GETPGID.invokeExact((int) pid);
-      return pgid > 0 ? pgid : INVALID_HANDLE;
+      if (pgid <= 0) {
+        DeviceErrno.set(ESRCH);
+        return INVALID_HANDLE;
+      }
+      return pgid;
     } catch (Throwable e) {
       if (e instanceof InterruptedException) {
         Thread.currentThread().interrupt();
+        DeviceErrno.set(DeviceErrno.EINTR);
+      } else {
+        DeviceErrno.set(ESRCH);
       }
       return INVALID_HANDLE;
     }
@@ -1760,6 +1891,7 @@ public final class DirectoryAndProcessOps {
   /** {@code 1} alive, {@code 0} exited, {@code -1} unknown handle. */
   public static int processAlive(long handle) {
     if (handle <= 0) {
+      DeviceErrno.set(DeviceErrno.EBADF);
       return OP_FAILED;
     }
     if (EXIT_CACHE.get(handle) != null) {
@@ -1767,6 +1899,7 @@ public final class DirectoryAndProcessOps {
     }
     Child child = PROCS.get(handle);
     if (child == null) {
+      DeviceErrno.set(DeviceErrno.EBADF);
       return OP_FAILED;
     }
     if (!child.isLegacy()) {

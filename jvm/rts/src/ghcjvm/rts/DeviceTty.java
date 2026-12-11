@@ -64,8 +64,12 @@ public final class DeviceTty {
       DeviceErrno.set(DeviceErrno.EBADF);
       return 0L;
     }
-    // W19-2: an isatty probe observes a drained stdout (the query itself
-    // sets errno appropriately below, so the flush never leaks errno).
+    // W19-2: an isatty probe observes a drained stdout. A successful
+    // isatty preserves errno exactly like C, so save the cell across
+    // the flush (whose own failure may publish errno) and restore it
+    // on the terminal path (w287-p03); every 0 path sets its errno
+    // below, overwriting whatever the flush published.
+    int savedErrno = DeviceErrno.get();
     DeviceWrite.flushStdout();
     FileChannel ch = channelFor(fd);
     if (!ch.isOpen()) {
@@ -78,7 +82,15 @@ public final class DeviceTty {
       DeviceErrno.set(DeviceErrno.ENOTTY);
       return 0L;
     }
+    if (procMissing(fd)) {
+      // /proc exists but carries no entry for this fd: the descriptor
+      // was closed underneath its still-open channel. C answers 0
+      // with EBADF; the console-bit fallback would guess (w287-p03).
+      DeviceErrno.set(DeviceErrno.EBADF);
+      return 0L;
+    }
     if (terminal(fd)) {
+      DeviceErrno.set(savedErrno);
       return 1L;
     }
     DeviceErrno.set(DeviceErrno.ENOTTY);
@@ -148,6 +160,29 @@ public final class DeviceTty {
   }
 
   /**
+   * True when {@code /proc/self/fd} exists but has no entry for fd:
+   * the descriptor is gone while its Java channel may still look
+   * open. False wherever {@code /proc} is absent (macOS keeps the
+   * documented console-bit fallback). Never faults.
+   */
+  static boolean procMissing(long fd) {
+    return procMissing(PROC_SELF_FD, fd);
+  }
+
+  /** The injected-root form of {@link #procMissing(long)}. Never faults. */
+  static boolean procMissing(Path fdDir, long fd) {
+    try {
+      if (!Files.isDirectory(fdDir)) {
+        return false;
+      }
+      return !Files.exists(fdDir.resolve(Long.toString(fd)),
+          java.nio.file.LinkOption.NOFOLLOW_LINKS);
+    } catch (RuntimeException ex) {
+      return false;
+    }
+  }
+
+  /**
    * The fd-dir answer for fd N: {@code fdDir} is
    * {@code /proc/self/fd} in production; tests inject a fake root
    * (DV3F3-2). Null when the entry is absent, unreadable or denied.
@@ -171,6 +206,14 @@ public final class DeviceTty {
    * terminal devices outside this rule are target-defined.
    */
   static boolean terminalTarget(String target) {
-    return target.startsWith("/dev/pts/") || target.startsWith("/dev/tty");
+    // Total over null/empty (w287-p03): a malformed link target is
+    // simply not a terminal, never an NPE out of the probe.
+    if (target == null || target.isEmpty()) {
+      return false;
+    }
+    return target.startsWith("/dev/pts/")
+        || target.startsWith("/dev/tty")
+        || target.startsWith("/dev/vc/")
+        || target.equals("/dev/console");
   }
 }

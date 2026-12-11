@@ -30,6 +30,13 @@ package ghcjvm.rts;
  * is the chosen ordering for these terminal setup/teardown legs; native uses a plain
  * array with no locking. No VarHandle, no CAS, no measured contention claim.
  *
+ * <p>Errno (w287-p03): every leg here -- get, set, {@link
+ * #hasSavedTermios}, {@link #clearSavedTermios} -- is infallible by
+ * construction (out-of-range fds are silent no-ops, as in native),
+ * so none of them touches the errno cell: a successful call
+ * preserves errno exactly, and storing C {@code NULL} normalizes to
+ * an empty Java slot.
+ *
  * <p>Scope is PROGRAM/RUNTIME-wide: the slots are never cleared on Scheduler shutdown.
  * Teardown is explicit and program-level-quiescent via {@link #resetQuiescent}, which only
  * clears the slots. The native {@code resetTerminalSettings} restore loop (SIGTTOU block,
@@ -53,7 +60,43 @@ public final class SavedTermiosStore {
       return Addr.nullAddr();
     }
     Addr stored = SLOTS[(int) fd];
-    return stored == null ? Addr.nullAddr() : stored;
+    return isNull(stored) ? Addr.nullAddr() : stored;
+  }
+
+  /** True for a Java-null or C-NULL (`nullAddr()`) slot value. */
+  private static boolean isNull(Addr termios) {
+    return termios == null || termios == Addr.nullAddr()
+        || (termios.owner == null && termios.token == 0L);
+  }
+
+  /**
+   * Whether an in-range slot currently holds a saved termios.
+   * Out-of-range fds answer false, exactly as {@link
+   * #getSavedTermios} answers NULL there. Never fails and never
+   * touches errno (w287-p03): the native legs cannot fail, so a
+   * successful probe preserves the errno cell like every other
+   * successful call here.
+   */
+  public static synchronized boolean hasSavedTermios(long fd) {
+    if (fd < 0 || fd >= SLOTS.length) {
+      return false;
+    }
+    return !isNull(SLOTS[(int) fd]);
+  }
+
+  /**
+   * Clear one in-range slot. Returns true when a saved termios was
+   * present and is now cleared, false when the slot was already
+   * empty or the fd is out of range (silently, as in native).
+   * Never fails and never touches errno.
+   */
+  public static synchronized boolean clearSavedTermios(long fd) {
+    if (fd < 0 || fd >= SLOTS.length) {
+      return false;
+    }
+    boolean had = !isNull(SLOTS[(int) fd]);
+    SLOTS[(int) fd] = null;
+    return had;
   }
 
   /**
@@ -65,7 +108,10 @@ public final class SavedTermiosStore {
     if (fd < 0 || fd >= SLOTS.length) {
       return;
     }
-    SLOTS[(int) fd] = termios;
+    // Normalize C NULL to a Java-null slot (w287-p03): storing the
+    // nullAddr() object itself would leave a non-null slot behind
+    // that reads as present to any direct slot inspection.
+    SLOTS[(int) fd] = isNull(termios) ? null : termios;
   }
 
   /**
