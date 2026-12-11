@@ -15,7 +15,10 @@ module GhcDiagnosticsJson
   , registrySeverity
   , Diagnostic (..)
   , QuickFix (..)
+  , severityText
+  , parseSeverity
   , renderJsonl
+  , renderJsonlChecked
   , parseJsonl
   , validateDiagnostic
   , diagnosticToJson
@@ -150,6 +153,17 @@ severityText SevWarning = "warning"
 severityText SevInfo = "info"
 severityText SevHint = "hint"
 
+-- | Parse a rendered severity; unknown spellings are 'Nothing'
+-- (fail-closed), never a defaulted severity. See Note [Fail-closed
+-- diagnostic spans].
+parseSeverity :: String -> Maybe Severity
+parseSeverity s = case s of
+  "error" -> Just SevError
+  "warning" -> Just SevWarning
+  "info" -> Just SevInfo
+  "hint" -> Just SevHint
+  _other -> Nothing
+
 spanToJson :: Span -> JVal
 spanToJson s = jObj
   [ ("file", jStr (spanFile s))
@@ -214,7 +228,12 @@ parseJsonl = mapM parseJson . filter (not . null) . lines
 -- without being equal admit no deterministic application order, so both
 -- fail closed ('Left') instead of rendering. Identical spans are ranked
 -- alternatives for one site (the hole-fix pattern) and stay valid;
--- 'FixAstPatch' carries no span and never overlaps.
+-- 'FixAstPatch' carries no span and never overlaps. The registry
+-- severity for the code is likewise load-bearing: a record whose
+-- 'diagSeverity' disagrees with 'registrySeverity', whose span file
+-- disagrees with 'diagFile', or whose 'FixEdit' file disagrees with
+-- its span file fails closed, as does 'renderJsonlChecked' on any
+-- invalid record (no partial stream).
 
 -- | A span is well-formed when its lines are 1-based, its columns are
 -- non-negative (columns may be 0-based LSP columns), and its start
@@ -241,18 +260,50 @@ editsDisjoint fixes = all ok pairs
     pairs = [(x, y) | (x : ys) <- tails edits, y <- ys]
     ok ((f1, s1), (f2, s2)) = f1 /= f2 || s1 == s2 || not (spansOverlap s1 s2)
 
--- | Schema validation: known code, fixes sorted by rank, well-formed
--- spans and disjoint same-file text edits (See Note [Fail-closed
--- diagnostic spans]), no timestamps. Unknown codes, ill-formed spans
--- and overlapping edits are 'Left' (schema error).
+-- | Fail-closed JSONL render: every record is validated before any
+-- line is emitted, so an invalid diagnostic can never appear as a
+-- partial stream. Valid input renders byte-identically to
+-- 'renderJsonl'. See Note [Fail-closed diagnostic spans].
+renderJsonlChecked :: [Diagnostic] -> Either String String
+renderJsonlChecked ds = case firstInvalid ds of
+  Left err -> Left err
+  Right () -> Right (renderJsonl ds)
+  where
+    firstInvalid [] = Right ()
+    firstInvalid (d : rest) = case validateDiagnostic d of
+      Left err -> Left err
+      Right () -> firstInvalid rest
+
+-- | Schema validation: known code, severity equal to the registry
+-- severity for the code, non-empty file/message, span file agreeing
+-- with 'diagFile', fixes sorted by non-negative rank with each
+-- 'FixEdit' file agreeing with its span file, non-empty skolem names,
+-- well-formed spans and disjoint same-file text edits (See Note
+-- [Fail-closed diagnostic spans]), no timestamps. Unknown codes,
+-- severity/file disagreements, ill-formed spans and overlapping
+-- edits are 'Left' (schema error).
 validateDiagnostic :: Diagnostic -> Either String ()
 validateDiagnostic d = do
   case parseDiagCode (diagCodeText (diagCode d)) of
     Nothing -> Left "unknown diagnostic code"
     Just c | c /= diagCode d -> Left "code round-trip mismatch"
     Just _code -> Right ()
+  if diagSeverity d == registrySeverity (diagCode d)
+    then Right ()
+    else Left ("severity mismatch for " ++ diagCodeText (diagCode d))
+  if null (diagFile d) then Left "empty diagnostic file" else Right ()
+  if spanFile (diagSpan d) == diagFile d
+    then Right () else Left "span file mismatch"
+  if null (diagMessage d) then Left "empty diagnostic message" else Right ()
   let ranks = map fixRank (diagFixes d)
+  if any (< 0) ranks then Left "negative fix rank" else Right ()
   if ranks == sort ranks then Right () else Left "fixes not rank-sorted"
+  case [() | FixEdit fp sp _ _ <- diagFixes d, null fp || fp /= spanFile sp] of
+    [] -> Right ()
+    _bad -> Left "fix file mismatch"
+  case [() | (name, _sp) <- diagSkolems d, null name] of
+    [] -> Right ()
+    _bad -> Left "empty skolem name"
   let spans = diagSpan d
             : [sp | FixEdit _ sp _ _ <- diagFixes d]
             ++ [sp | (_, sp) <- diagSkolems d]

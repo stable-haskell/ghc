@@ -49,6 +49,7 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word64)
+import GhcdMcpEpoch (utf8ByteLength)
 import GhcdMcpTypes
 
 -- Note [B3 GHCD LSP MCP Perf]
@@ -610,12 +611,16 @@ maxToolTextBytes :: Int
 maxToolTextBytes = 1024 * 1024
 
 -- | A text tool parameter must be non-empty and within budget. See
--- Note [W185 fail-closed tool parameters].
+-- Note [W185 fail-closed tool parameters]. The budget is measured in
+-- UTF-8 bytes ('GhcdMcpEpoch.utf8ByteLength'), not 'Char's: a frame
+-- of multibyte text is larger on the wire than its char count, so
+-- char-counting would admit up to 4x the budget. ASCII counts are
+-- unchanged (1 byte per char) and the refusal format is stable.
 checkToolText :: String -> String -> Either String String
 checkToolText field value
   | null value = Left (field ++ ": missing or empty parameter")
-  | length value > maxToolTextBytes =
-      Left (field ++ ": oversized parameter (" ++ show (length value)
+  | utf8ByteLength value > maxToolTextBytes =
+      Left (field ++ ": oversized parameter (" ++ show (utf8ByteLength value)
         ++ " chars, limit " ++ show maxToolTextBytes ++ ")")
   | otherwise = Right value
 

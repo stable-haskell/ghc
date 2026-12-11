@@ -54,6 +54,8 @@ module GhcdMcpEpoch
   , EpochTokenError (..)
   , renderEpochTokenError
   , checkFrameBytes
+  , utf8ByteLength
+  , checkFrameTextBytes
   , validateEpochToken
     -- * W275 daemon epoch binding (INV-COMP-008)
   , storeFingerprint
@@ -64,6 +66,7 @@ module GhcdMcpEpoch
   ) where
 
 import Control.Concurrent.MVar (MVar, newMVar, readMVar, modifyMVar, modifyMVar_)
+import Data.Char (ord)
 import Data.List (isInfixOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -439,6 +442,7 @@ data EpochTokenError
   = EpochTokenBad !String
   | EpochTokenUnknown !EpochId
   | EpochTokenStale !EpochId
+  | EpochTokenFingerprintMismatch !String !String
   deriving (Eq, Show)
 
 -- | Dispatcher-style render of an 'EpochTokenError'. See Note [W185
@@ -448,6 +452,8 @@ renderEpochTokenError e = case e of
   EpochTokenBad why -> "bad epoch token: " ++ why
   EpochTokenUnknown eid -> "unknown epoch " ++ show eid
   EpochTokenStale eid -> "stale epoch " ++ show eid
+  EpochTokenFingerprintMismatch bound presented ->
+    "daemon epoch mismatch: store bound to " ++ bound ++ " presented " ++ presented
 
 -- | Refuse a negative or oversized request frame. See Note [W185
 -- fail-closed epoch tokens and frames].
@@ -458,6 +464,25 @@ checkFrameBytes n
       Left (EpochTokenBad ("oversized frame " ++ show n
         ++ " bytes (limit " ++ show maxMcpFrameBytes ++ ")"))
   | otherwise = Right ()
+
+-- | UTF-8 byte length of a 'Char' string, counted from code-point
+-- ranges (1 byte below U+0080, then 2/3/4). Frame and text budgets
+-- are wire budgets: counting 'Char's undercounts multibyte input by
+-- up to 4x, so every size check on text goes through this. Total.
+utf8ByteLength :: String -> Int
+utf8ByteLength = foldl' (\acc c -> acc + charBytes c) 0
+  where
+    charBytes c
+      | ord c < 128 = 1
+      | ord c < 2048 = 2
+      | ord c < 65536 = 3
+      | otherwise = 4
+
+-- | Refuse a text frame whose UTF-8 byte length exceeds
+-- 'maxMcpFrameBytes'. See Note [W185 fail-closed epoch tokens and
+-- frames].
+checkFrameTextBytes :: String -> Either EpochTokenError ()
+checkFrameTextBytes frame = checkFrameBytes (utf8ByteLength frame)
 
 -- | Resolve an epoch token against a store snapshot (INV-COMP-008).
 -- Resident branches pass with their epoch; issued-but-evicted tokens
@@ -514,9 +539,10 @@ validateEpochTokenBound st presented eid
       Left (EpochTokenBad "daemon epoch refused: malformed fingerprint")
   | null (stFingerprint st) =
       Left (EpochTokenBad "daemon epoch refused: unbound epoch store")
+  | not (validEpochFingerprint (stFingerprint st)) =
+      Left (EpochTokenBad "daemon epoch refused: bound fingerprint malformed")
   | stFingerprint st /= presented =
-      Left (EpochTokenBad ("daemon epoch mismatch: store bound to "
-        ++ stFingerprint st ++ " presented " ++ presented))
+      Left (EpochTokenFingerprintMismatch (stFingerprint st) presented)
   | otherwise = validateEpochToken st eid
 
 -- | 'validateEpochTokenBound' against the live store. See Note [W275
