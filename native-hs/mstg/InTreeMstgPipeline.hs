@@ -205,7 +205,7 @@ import PkgCasWriter
 import JvmClosureLower (MutablePlan (..), mutablePlanFor)
 import MstgDriverPipeline (decodeDriverInput, resolveInputFormat, resolvePasses)
 import MstgLint (LintError (..), lintModule)
-import MstgOpt (MstgOptEnv (..), defaultOptEnv, defaultPipeline, runMstgPipeline)
+import MstgOpt (MstgOptEnv (..), defaultOptEnv, defaultPipeline, passName, runMstgPipeline)
 import MstgToCilDll (mstgToDll, mstgToDllEntry)
 import MstgToJvmClass (JvmProgram (..), hsXStackClassName, jvmAssembleJar, mstgToJvmProgram)
 import qualified JvmEmitVerify as EmitVerify
@@ -661,14 +661,31 @@ fmtLint err = "[" ++ lintScope err ++ "] " ++ lintMessage err
 -- | Run the configured pass pipeline over one module with the target
 -- profile and the configured lint switch. 'Nothing' selects the default
 -- 6-pass pipeline; @Just ps@ selects exactly @ps@ (possibly @[]@).
+--
+-- Note [W279-s8c Strength-Reduce JVM Guard]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The JVM target drops the @strength-reduce@ pass here: it rewrites
+-- @x *# 2^k@ (and quot\/rem twins) to plain @uncheckedShiftL#@\/
+-- @uncheckedShiftRL#@\/@uncheckedShiftRA#@ nodes, but the JVM class
+-- lowering only maps the @uncheckedIShiftL#@\/narrow spellings to
+-- @ishl@\/@ishru@, so a variable-operand product silently miscompiles
+-- (@f x = x * 2; f 21@ ran to @0@ instead of @42@, and @either@
+-- over @Data.Either@ with a @(* 2)@ branch lost the @Left@ arm).
+-- Literal-constant products folded earlier by GHC were unaffected,
+-- which hid the defect. Other targets keep the pass. Remove this
+-- guard only when the JVM lowering maps the plain shift spellings.
+-- See Note [W279-s8c Strength-Reduce JVM Guard].
 applyOptPasses :: InTreeConfig -> MstgModule -> Either [String] MstgModule
 applyOptPasses cfg mm = do
-  passes <- case itcOptPasses cfg of
+  passes0 <- case itcOptPasses cfg of
     Nothing -> Right defaultPipeline
     Just names -> case resolvePasses (Just names) of
       Left why -> Left ["unknown opt pass: " ++ why]
       Right ps -> Right ps
-  let env = (defaultOptEnv (targetProfileOf (itcTarget cfg))) {envLint = itcLint cfg}
+  let passes = case itcTarget cfg of
+        TargetJvm25 -> filter ((/= "strength-reduce") . passName) passes0
+        _ -> passes0
+      env = (defaultOptEnv (targetProfileOf (itcTarget cfg))) {envLint = itcLint cfg}
   case runMstgPipeline env passes mm of
     Left errs -> Left (map (("opt: " ++) . fmtLint) errs)
     Right mm2 -> Right mm2
