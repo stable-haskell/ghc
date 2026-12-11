@@ -24,6 +24,8 @@
 module LlvmBitcodeWriter
   ( encodeModule
   , encodeModuleChecked
+  , mergeModules
+  , encodeLinkedModulesChecked
   , writeBitcodeFile
   , pinnedDataLayout
   , checkTargetTripleLayout
@@ -2771,5 +2773,130 @@ encodeModuleChecked m
   where
     first = encodeModule m
     second = encodeModule m
+
+-- Note [W280 Deterministic Multi-Module Link]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'mergeModules' links independently lowered modules (e.g. a
+-- two-module library plus @Main@ from 'LlvmBitcodeDriver') into one
+-- module for a single linked @.bc@. Members are first put in a total
+-- canonical order (source file, then full 'show' text), so the
+-- result -- including which declaration spelling survives a
+-- declaration-only group -- is independent of input permutation.
+-- A definition beats a declaration of the same name only when every
+-- spelling agrees on type/prototype (globals: value type and
+-- constness; functions: calling convention, result and parameter
+-- types); two distinct definitions, disagreeing declarations,
+-- cross-table name collisions, and mismatched non-empty target
+-- triples/data layouts are refused fail-closed. Identical
+-- duplicates collapse to one entry. The sole exception is
+-- @llvm.used@/@llvm.compiler.used@, whose per-module entry lists
+-- are unioned (sorted, deduplicated) into one appending global,
+-- matching @llvm-link@. The merged module then goes
+-- through the ordinary canonical name sort in 'encodeModule', so
+-- linked bytes are byte-identical for any input order.
+mergeModules :: [LlvmModule] -> Either String LlvmModule
+mergeModules [] = Left "no modules to link"
+mergeModules ms0 = do
+  triple <- agreeField "target triple" modTriple
+  layout <- agreeField "data layout" modDataLayout
+  globals <- resolveGlobals [g | m <- ms, g <- modGlobals m]
+  funcs <- resolveFuncs [f | m <- ms, f <- modFuncs m]
+  aliases <- resolveAliases [a | m <- ms, a <- modAliases m]
+  let gNames = Set.fromList (map globName globals)
+      fNames = Set.fromList (map funName funcs)
+      aNames = Set.fromList (map aliasName aliases)
+      clash | not (Set.null (Set.intersection gNames fNames)) =
+                Just "global/function name collision in linked modules"
+            | not (Set.null (Set.intersection gNames aNames))
+              || not (Set.null (Set.intersection fNames aNames)) =
+                Just "alias name collides with a global/function in linked modules"
+            | otherwise = Nothing
+  case clash of
+    Just e -> Left e
+    Nothing -> Right LlvmModule
+      { modTriple = triple
+      , modDataLayout = layout
+      , modSourceFile = case nub [modSourceFile m | m <- ms, not (null (modSourceFile m))] of
+          [src] -> src
+          _other -> ""
+      , modGlobals = globals
+      , modAliases = aliases
+      , modFuncs = funcs
+      , modThinLtoSummary = any modThinLtoSummary ms
+      }
+  where
+    ms = sortBy (comparing (\m -> (modSourceFile m, show m))) ms0
+    agreeField what sel = case nub [sel m | m <- ms, not (null (sel m))] of
+      [] -> Right ""
+      [v] -> Right v
+      _other -> Left ("mismatched " ++ what ++ " across linked modules")
+
+resolveGlobals :: [LlvmGlobal] -> Either String [LlvmGlobal]
+resolveGlobals gs = mapM resolve (Map.toList (groupByName gs))
+  where
+    groupByName = foldr (\g acc -> Map.insertWith (++) (globName g) [g] acc) Map.empty
+    resolve (name, grp)
+      | name == "llvm.used" || name == "llvm.compiler.used" = mergeUsed name grp
+      | otherwise = resolveOrdinary name grp
+    -- llvm-link semantics for the compiler-generated used lists:
+    -- union every member's entries into one appending global.
+    mergeUsed name grp = case [g | g <- grp, globInit g /= Nothing] of
+      [] -> Left ("llvm.used-style global " ++ show name ++ " has no definition to link")
+      (def0 : _rest) -> case mapM initElems [g | g <- grp, globInit g /= Nothing] of
+        Nothing -> Left ("malformed " ++ show name ++ " initializer across linked modules")
+        Just elemss ->
+          let elems = sortBy (comparing show) (nub (concat elemss))
+          in Right def0 { globType = TyArray (fromIntegral (length elems)) TyPtr
+                        , globInit = Just (ConstArray elems) }
+    initElems g = case globInit g of
+      Just (ConstArray elems)
+        | globIsConst g && all isUsedElem elems -> Just elems
+      _other -> Nothing
+    isUsedElem (ConstGlobalAddr _n) = True
+    isUsedElem (ConstBitCast TyPtr (ConstGlobalAddr _n)) = True
+    isUsedElem _other = False
+    resolveOrdinary name grp = case nub [g | g <- grp, globInit g /= Nothing] of
+      [] -> case nub (map (\g -> (globType g, globIsConst g)) grp) of
+        [_one] -> case grp of
+          (g0 : _rest) -> Right g0
+          [] -> Left ("empty declaration group for global " ++ show name)
+        _other -> Left ("conflicting declarations for global " ++ show name)
+      [def]
+        | all (\g -> (globType g, globIsConst g) == (globType def, globIsConst def)) grp ->
+            Right def
+        | otherwise -> Left ("declaration disagrees with definition of global " ++ show name)
+      _other -> Left ("conflicting definitions for global " ++ show name)
+
+resolveFuncs :: [LlvmFunc] -> Either String [LlvmFunc]
+resolveFuncs fs = mapM resolve (Map.toList (groupByName fs))
+  where
+    groupByName = foldr (\f acc -> Map.insertWith (++) (funName f) [f] acc) Map.empty
+    proto f = (funCallConv f, funRetType f, funParams f)
+    resolve (name, grp) = case nub [f | f <- grp, funBody f /= Nothing] of
+      [] -> case nub (map proto grp) of
+        [_one] -> case grp of
+          (f0 : _rest) -> Right f0
+          [] -> Left ("empty declaration group for function " ++ show name)
+        _other -> Left ("conflicting declarations for function " ++ show name)
+      [def]
+        | all (\f -> proto f == proto def) grp -> Right def
+        | otherwise -> Left ("declaration disagrees with definition of function " ++ show name)
+      _other -> Left ("conflicting definitions for function " ++ show name)
+
+resolveAliases :: [LlvmAlias] -> Either String [LlvmAlias]
+resolveAliases as = mapM resolve (Map.toList (groupByName as))
+  where
+    groupByName = foldr (\a acc -> Map.insertWith (++) (aliasName a) [a] acc) Map.empty
+    resolve (name, grp) = case nub grp of
+      [one] -> Right one
+      _other -> Left ("conflicting aliases for " ++ show name)
+
+-- | Encode a linked multi-module unit deterministically: merge
+-- (fail-closed via 'werr' on refusal), then the double-encode
+-- determinism gate of 'encodeModuleChecked'.
+encodeLinkedModulesChecked :: [LlvmModule] -> ByteString
+encodeLinkedModulesChecked ms = case mergeModules ms of
+  Left e -> werr ("linked module merge refused: " ++ e)
+  Right merged -> encodeModuleChecked merged
 
 

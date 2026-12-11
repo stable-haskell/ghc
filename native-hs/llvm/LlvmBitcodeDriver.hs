@@ -41,6 +41,7 @@
 module Main (main) where
 
 import qualified Data.ByteString as BS
+import qualified Data.Map.Strict as Map
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef
@@ -49,7 +50,7 @@ import qualified Data.Set as Set
 import System.Directory (createDirectoryIfMissing, doesFileExist, renameFile)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitWith)
-import System.FilePath ((</>), (<.>))
+import System.FilePath ((</>), (<.>), takeDirectory)
 import System.IO (hPutStrLn, stderr, stdout)
 import System.Process (readProcessWithExitCode)
 
@@ -97,7 +98,8 @@ import GHC.Utils.Logger (Logger)
 
 import CmmLlvmToBitcode
   (bitcodeSummary, cmmStreamToBitcodeThin, requireWellFormedTriple)
-import LlvmBitcodeWriter (pinnedDataLayout)
+import LlvmBitcodeAst (LlvmModule)
+import LlvmBitcodeWriter (encodeModuleChecked, mergeModules, pinnedDataLayout)
 #if defined(WITH_MSTG_PIPE)
 -- Note [W278 --from-bmstg mode]: the @.bmstg -> .bc@ lowering lives in
 -- 'MstgToLlvmBitcode' over 'native-hs/mstg' + 'native-hs/jstg', which
@@ -106,9 +108,7 @@ import LlvmBitcodeWriter (pinnedDataLayout)
 -- compiled only under @WITH_MSTG_PIPE@ (same macro as
 -- @MstgLlvmDriver@); without it @--from-bmstg@ is refused fail-closed
 -- and the Cmm mode is byte-for-byte the pre-W278 driver.
-import qualified Data.Map.Strict as Map
 import qualified Jstg.Ast as Ast
-import LlvmBitcodeWriter (encodeModuleChecked)
 import MstgBridge (toJstgDoc)
 import MstgCodec (thawAny)
 import MstgToLlvmBitcode
@@ -117,7 +117,6 @@ import MstgToLlvmBitcode
   , resolveTargetLayout
   , stripDeadMetadataBinds
   )
-import System.FilePath (takeDirectory)
 import System.Info (os)
 #endif
 
@@ -210,6 +209,7 @@ data Opts = Opts
   , optDumpBitcode :: !Bool
   , optCompileObj :: !(Maybe FilePath)
   , optLinkExe :: !(Maybe FilePath)
+  , optLinkBc :: !(Maybe FilePath)
   , optFromBmstg :: !(Maybe FilePath)
   , optOptLevel :: !(Maybe Int)
   , optTargetName :: !(Maybe String)
@@ -227,6 +227,7 @@ defaultOpts = Opts
   , optDumpBitcode = False
   , optCompileObj = Nothing
   , optLinkExe = Nothing
+  , optLinkBc = Nothing
   , optFromBmstg = Nothing
   , optOptLevel = Nothing
   , optTargetName = Nothing
@@ -270,6 +271,7 @@ parseOpts = go defaultOpts
       "-ddump-bitcode" : xs -> go o {optDumpBitcode = True} xs
       "--compile-obj" : d : xs -> go o {optCompileObj = Just d} xs
       "--link-exe" : d : xs -> go o {optLinkExe = Just d} xs
+      "--link-bc" : d : xs -> go o {optLinkBc = Just d} xs
       "-O0" : xs -> go o {optOptLevel = Just 0} xs
       "-O1" : xs -> go o {optOptLevel = Just 1} xs
       "-O2" : xs -> go o {optOptLevel = Just 2} xs
@@ -280,7 +282,7 @@ parseOpts = go defaultOpts
       [flag]
         | flag `elem` ["--ghc-libdir", "--ghc-bin", "--clang-bin",
                        "--bitcode-out", "--compile-obj", "--link-exe",
-                       "--from-bmstg", "--target", "-o"] ->
+                       "--link-bc", "--from-bmstg", "--target", "-o"] ->
           Left (flag ++ " needs an argument")
       f : xs
         | Just d <- stripPrefix "--from-bmstg=" f ->
@@ -297,7 +299,7 @@ usage msg = do
   hPutStrLn stderr ("llvm-bitcode-driver: " ++ msg)
   hPutStrLn stderr ("usage: llvm-bitcode-driver [--ghc-libdir DIR] [--ghc-bin GHC]"
     ++ " [--clang-bin CLANG] --bitcode-out DIR [--thinlto] [-ddump-bitcode]"
-    ++ " [--compile-obj OUT.o] [--link-exe OUT] GHC-FLAGS... MODULES...")
+    ++ " [--compile-obj OUT.o] [--link-exe OUT] [--link-bc LINKED.bc] GHC-FLAGS... MODULES...")
   hPutStrLn stderr ("   or: llvm-bitcode-driver --from-bmstg IN.bmstg --target=llvm"
     ++ " [-O0|-O1|-O2] -o OUT.bc [--compile-obj OUT.o] [--link-exe OUT] [--clang-bin CLANG]")
   exitWith (ExitFailure 2)
@@ -342,6 +344,7 @@ data HookEnv = HookEnv
   , heLogger :: !Logger
   , heLlvmCache :: !LlvmConfigCache
   , heEmitted :: !(IORef (Set.Set String))
+  , heModules :: !(IORef (Map.Map String LlvmModule))
   }
 
 -- | Query the pinned clang for the data layout of one explicit
@@ -471,6 +474,11 @@ bitcodeHook he dflags mbMod srtStream = do
   let bcPath = heOutDir he </> name <.> "bc"
   atomicWriteFile bcPath bs
   atomicModifyIORef' (heEmitted he) (\ms -> (Set.insert name ms, ()))
+  -- Note [W280 linked .bc accumulation]: keep the lowered module
+  -- itself (not just its name) so --link-bc can merge the whole
+  -- compile into one deterministic linked .bc after GHC succeeds;
+  -- a module compiled twice replaces its earlier entry.
+  atomicModifyIORef' (heModules he) (\ms -> (Map.insert name modul ms, ()))
   case heDump he of
     False -> return ()
     True -> do
@@ -677,6 +685,8 @@ runFromBmstg opts src = do
     Just "llvm" -> pure ()
     Just t -> usage ("--from-bmstg got --target=" ++ t ++ " (want --target=llvm)")
     Nothing -> usage "--from-bmstg needs --target=llvm"
+  unless (optLinkBc opts == Nothing) $
+    usage "--link-bc belongs to Cmm mode (see --bitcode-out); --from-bmstg -o already names its single .bc"
   unless (null (optRest opts)) $
     usage ("--from-bmstg takes no GHC flags/modules, got: " ++ unwords (optRest opts))
   outBc <- case optOutputBc opts of
@@ -773,6 +783,7 @@ compileViaGhc opts = do
   -- beside the sources or in shared build dirs.
   let scratch = outDir </> "ghc-tmp"
   emitted <- newIORef Set.empty
+  lowered <- newIORef Map.empty
   compiled <- G.runGhc (Just (optLibdir opts)) $ do
     env0 <- getSession
     df0 <- G.getSessionDynFlags
@@ -820,6 +831,7 @@ compileViaGhc opts = do
           , heLogger = hsc_logger env
           , heLlvmCache = cache
           , heEmitted = emitted
+          , heModules = lowered
           }
     installBitcodeHook cache he
 #if __GLASGOW_HASKELL__ >= 910
@@ -847,6 +859,24 @@ compileViaGhc opts = do
     _ -> pure ()
   hPutStrLn stderr ("llvm-bitcode-driver: wrote "
     ++ show (length mods) ++ " modules: " ++ unwords mods)
+  -- Note [W280 --link-bc]: merge every lowered module (name-ordered
+  -- via the accumulation map) into one deterministic linked .bc
+  -- through the writer's fail-closed merge; a refusal exits before
+  -- any linked file is written, and per-module .bc files above are
+  -- untouched either way.
+  case optLinkBc opts of
+    Nothing -> pure ()
+    Just linked -> do
+      mmap <- readIORef lowered
+      case mergeModules [m | (_name, m) <- Map.toList mmap] of
+        Left e -> do
+          hPutStrLn stderr ("llvm-bitcode-driver: --link-bc merge refused: " ++ e)
+          exitWith (ExitFailure 1)
+        Right merged -> do
+          createDirectoryIfMissing True (takeDirectory linked)
+          atomicWriteFile linked (encodeModuleChecked merged)
+          hPutStrLn stderr ("llvm-bitcode-driver: wrote linked " ++ linked
+            ++ " from " ++ show (Map.size mmap) ++ " modules")
   -- @--compile-obj@ is single-module by construction (one @.bc@ maps to
   -- one @.o@); multi-module programs link via @--link-exe@.
   case optCompileObj opts of
