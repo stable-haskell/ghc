@@ -841,6 +841,21 @@ public final class ForeignPtrOps {
     }
 
     private static int drainCase(Fiber f, DrainEnv env, Object old) {
+      // See Note [ForeignPtr lazy spine chase] below.
+      java.util.IdentityHashMap<Thunk, Boolean> seen = null;
+      while (old instanceof Thunk t) {
+        Object u = t.unwrapWhnfOrNull();
+        if (u == null) {
+          return f.fault("foreignptr-drain: finalizers are not a constructor");
+        }
+        if (seen == null) {
+          seen = new java.util.IdentityHashMap<>();
+        }
+        if (seen.put(t, Boolean.TRUE) != null) {
+          return f.fault("foreignptr-drain: finalizers are not a constructor");
+        }
+        old = u;
+      }
       if (!(old instanceof Con oc)) {
         return f.fault("foreignptr-drain: finalizers are not a constructor");
       }
@@ -926,6 +941,27 @@ public final class ForeignPtrOps {
    * per enter, no Java-stack growth; unwind drops the spilled values exactly like compiled
    * spills. The shared {@code [unit, nil]} pair rides below every tail: the end test is
    * reference identity against the linker's canonical empty list.
+   *
+   * <p>Note [ForeignPtr lazy spine chase]: a lazy finalizer spine (the
+   * worker body's selector-thunk install) reaches {@code step} as a
+   * {@link Thunk}, and a settled thunk stays a {@code Thunk} object whose
+   * payload is the list cell. Testing {@code instanceof Thunk} alone
+   * re-entered that same thunk on every resume: forcing settles its slot
+   * in place, the stack still holds the thunk object, and the next step
+   * pushed a fresh ENTER for it — an unbounded ENTER loop ending in fuel
+   * exhaustion (the pixel rc=3 shape). {@code step} now chases settled
+   * indirections first ({@code unwrapWhnfOrNull}, one acquire per hop,
+   * exactly the entry drain's peek in {@link DrainCode#run}) and only an
+   * unsettled thunk takes the ENTER arm; the resume then unwraps the
+   * settled payload. {@link DrainCode#drainCase} carries the same chase
+   * for a chained cell value, faulting the pre-existing not-a-constructor
+   * diagnostic on an unsettled or repeated thunk. The chase records
+   * visited thunks in an identity set allocated only on the lazy-spine
+   * path (no Java-stack growth): revisiting one faults deterministically
+   * instead of chasing an indirection cycle forever, and every hop
+   * strictly follows a published payload, so acyclic spines terminate.
+   * LIFO order, drain
+   * once, and the shared {@code [unit, nil]} stack shape are unchanged.
    */
   static final class SeqCode extends Code {
     static final SeqCode CODE = new SeqCode();
@@ -960,16 +996,35 @@ public final class ForeignPtrOps {
       return "foreignptr-seq: bad resume label " + label;
     }
 
+    /** Cold refusal: cyclic settled-thunk spine (See Note [ForeignPtr lazy spine chase]). */
+    private static String coldCyclicSpine() {
+      return "foreignptr-seq: cyclic finalizer spine";
+    }
+
     private static int step(Fiber f, Object list) {
-      if (list instanceof Thunk) {
-        // Lazy spine: force it under the enter label, exactly like the compiled case.
-        if (!f.reserve(0, 2)) {
-          return f.reserveFailed();
+      // See Note [ForeignPtr lazy spine chase] below.
+      java.util.IdentityHashMap<Thunk, Boolean> seen = null;
+      while (list instanceof Thunk t) {
+        Object u = t.unwrapWhnfOrNull();
+        if (u == null) {
+          // Unsettled lazy spine: force it under the resume, exactly like
+          // the compiled case. The resume re-enters step, where the now
+          // settled thunk unwraps to its payload instead of re-entering.
+          if (!f.reserve(0, 2)) {
+            return f.reserveFailed();
+          }
+          f.pushR(list);
+          f.pushContinuation(SEQ_RESUME);
+          f.r[0] = list;
+          return Abi.ENTER;
         }
-        f.pushR(list);
-        f.pushContinuation(SEQ_RESUME);
-        f.r[0] = list;
-        return Abi.ENTER;
+        if (seen == null) {
+          seen = new java.util.IdentityHashMap<>();
+        }
+        if (seen.put(t, Boolean.TRUE) != null) {
+          return f.fault(coldCyclicSpine());
+        }
+        list = u;
       }
       if (!(list instanceof Con)) {
         return f.fault("foreignptr-seq: finalizer spine is not a list");
