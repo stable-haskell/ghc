@@ -2121,7 +2121,9 @@ assembleClassWith clsName superName fields methods = do
     Nothing -> Right ()
   (methodBytes, pool5) <- emitMethods methods pool4
   (fieldBytes, pool6) <- emitFields fields pool5
-  _ <- if poolNextFree pool6 > 65535
+  -- Pre-output pool cap is the shared emit-gate predicate, so it
+  -- agrees exactly with JvmEmitVerify (Codegen.assertBuiltSizes parity).
+  _ <- if EmitVerify.poolCountOversize (poolNextFree pool6)
     then Left ("jvm-bridge: constant pool overflow in " ++ clsName)
     else Right ()
   let bytes =
