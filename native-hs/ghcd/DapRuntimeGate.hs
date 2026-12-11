@@ -34,7 +34,7 @@ import Control.Concurrent.MVar (MVar, modifyMVar, newMVar, readMVar, withMVar)
 import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import GhcdDapEngine (DapRequest (..), DapResponse (..), ModelFiber (..),
-                      Session, ThreadId, WaitReason, attachAtGeneration, atSafePoint, dispatch,
+                      Session, ThreadId, WaitReason, attachAtGeneration, atSafePointIn, dispatch,
                       waitReasonOf,
                       maxBpLine, maxCondLen,
                       sessBreakpoints, sessEffects, sessExcFilters, sessGotTrapped,
@@ -267,7 +267,7 @@ runAction g act = case act of
           case lookup tid (sessThreads s) of
             Nothing -> return (RespError ("unknown thread " ++ show tid))
             Just live
-              | not (atSafePoint tid live && waitReasonOf s tid live == Nothing) ->
+              | not (atSafePointIn s tid live) ->
                   return (RespOk (JBool False))
               | otherwise -> do
                   m <- readMVar (gateConds g)
@@ -307,9 +307,16 @@ runAction g act = case act of
     return resp
 
 -- | Pause the thread iff the watch expression classifies as a plain
--- value on a session snapshot (peek without forcing) at a safe point
--- ('atSafePoint'): thunks, effect fences, unknown watches and any
--- evaluation off a suspended unsafe stack never pause.
+-- value on a session snapshot (peek without forcing) at a heap-aware
+-- safe point ('atSafePointIn', which subsumes the previous
+-- @atSafePoint tid live && waitReasonOf s tid live == Nothing@
+-- conjunction: a fiber at a
+-- frame safe point is blocked exactly when 'waitRefusal' fires):
+-- thunks, effect fences, unknown watches and any evaluation off a
+-- suspended unsafe stack never pause. This is the same gate
+-- 'ReqEvaluate' now uses in the engine (See Note [Shadow watch
+-- heap-aware safe points] in GhcdDapEngine), so a conditional pause
+-- and a shadow watch refuse on exactly the same waits.
 -- See Note [Conditional pause] and Note [Shadow watch safe points]
 -- in GhcdDapEngine.
 pauseWhenValue :: Gate -> ThreadId -> String -> IO DapResponse
@@ -323,7 +330,7 @@ pauseWhenValue g tid expr = case validateThreadId tid of
     case lookup tid (sessThreads s) of
       Nothing -> return (RespError ("unknown thread " ++ show tid))
       Just live
-        | atSafePoint tid live && waitReasonOf s tid live == Nothing ->
+        | atSafePointIn s tid live ->
             case shadowWatch s tid expr of
               (ShadowValue, _) ->
                 modifyMVar (gatePaused g) (\p ->

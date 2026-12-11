@@ -37,7 +37,10 @@ module GreenCst
   , splicedLines
   , editCommutes
   , commutationFailures
+  , sequentialCommutationFailures
   , verifyEditCommutation
+  , commutationProjection
+  , applyEditSchedule
   , declSccDigests
   , cppAffected
   , logicalLine
@@ -1861,13 +1864,15 @@ fullRechunk doc newLines =
 
 -- | Clamp an edit span to the valid range for a line vector of length
 -- @n@: starts below 1 clamp to 1, ends past @n + 1@ clamp to @n + 1@,
--- and reversed spans normalize to the ordered range. The result always
--- satisfies @1 <= sl' <= el' <= n + 1@; valid spans are returned
+-- reversed spans normalize to the ordered range, and a negative @n@
+-- is treated as the empty vector. The result always satisfies
+-- @1 <= sl' <= el' <= max 1 (n + 1)@; valid spans are returned
 -- unchanged. See Note [Fail-closed edit spans].
 clampEditSpan :: Int -> Line -> Line -> (Line, Line)
 clampEditSpan n sl el =
-  let slC = max 1 (min sl (n + 1))
-      elC = max 1 (min el (n + 1))
+  let nC = max 0 n
+      slC = max 1 (min sl (nC + 1))
+      elC = max 1 (min el (nC + 1))
   in (min slC elC, max slC elC)
 
 -- | Apply a line-span edit (@[startLine, endLine)@, 1-based, @endLine@
@@ -1898,6 +1903,8 @@ clampEditSpan n sl el =
 -- spans]), so corrupt schedules verify (or fail) deterministically
 -- instead of throwing. Complexity is one bounded repair plus one
 -- fresh parse per edit: @O(n)@ in the module size, no quadratic scans.
+-- Schedules are judged step by step against the evolving document
+-- (See Note [Sequential edit schedules]).
 
 -- | Observable projection used by the commutation verifier: the line
 -- vector, the full chunk records, and the module diagnostics. Two
@@ -1927,16 +1934,66 @@ editCommutes doc sl el newLs =
       fresh = chunkModuleLines (docConfig doc) (splicedLines doc sl el newLs)
   in commutationProjection repaired == commutationProjection fresh
 
+-- Note [Sequential edit schedules]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A schedule of edits addresses the /evolving/ document: each span is
+-- in the coordinates of the text produced by the edits before it, so
+-- verifying a schedule must fold 'applyEdit' over it and judge each
+-- edit against the document that edit actually lands on. Checking
+-- every edit against the original document instead -- the previous
+-- behaviour of 'commutationFailures' -- splices later edits into the
+-- wrong lines whenever an earlier edit inserts or deletes lines: an
+-- edit meant for the shifted declaration is judged (and may pass)
+-- against the line it would have replaced before the shift, so the
+-- schedule verifies while the sequentially applied result clobbers a
+-- different line than the one that was verified.
+-- 'sequentialCommutationFailures' folds the schedule in order,
+-- recording the spans that fail 'editCommutes' at their step and
+-- continuing with the repaired document (never a fresh parse), so
+-- later coordinates keep the caller's intended meaning even after a
+-- failure. 'commutationFailures' and 'verifyEditCommutation' now
+-- carry exactly this sequential semantics; 'applyEditSchedule' is
+-- the same fold without the per-step check, so
+-- @applyEditSchedule doc edits@ is the document whose projections the
+-- verifier compared at the final step. Complexity is one bounded
+-- repair plus one fresh parse per edit, as for single edits.
+--
+-- See Note [Sequential edit schedules] at 'applyEditSchedule',
+-- 'sequentialCommutationFailures', 'commutationFailures', and
+-- 'verifyEditCommutation'.
+
+-- | Apply a schedule of edits in order, each span addressing the
+-- document produced by the preceding edits.
+-- See Note [Sequential edit schedules].
+applyEditSchedule :: ModuleDoc -> [(Line, Line, [String])] -> ModuleDoc
+applyEditSchedule doc edits =
+  foldl (\d (sl, el, newLs) -> fst (applyEdit d sl el newLs)) doc edits
+
+-- | The spans (in input order) whose edits do not commute with a
+-- fresh parse /at their step of the schedule/: each edit is judged
+-- against the evolving document produced by the preceding edits, and
+-- verification continues from the repaired document after a failure.
+-- Empty means the whole schedule verifies.
+-- See Note [Sequential edit schedules].
+sequentialCommutationFailures :: ModuleDoc -> [(Line, Line, [String])] -> [(Line, Line)]
+sequentialCommutationFailures doc edits = goSched doc [] edits
+  where
+    goSched _ acc [] = reverse acc
+    goSched cur acc ((sl, el, newLs) : rest) =
+      let acc' = if editCommutes cur sl el newLs then acc else (sl, el) : acc
+      in goSched (fst (applyEdit cur sl el newLs)) acc' rest
+
 -- | The spans (in input order) whose edits do not commute with a fresh
--- parse. Empty means the whole schedule verifies.
--- See Note [Edit commutation verification].
+-- parse of the sequentially spliced lines. Empty means the whole
+-- schedule verifies. This is 'sequentialCommutationFailures' under
+-- its historical name.
+-- See Note [Sequential edit schedules].
 commutationFailures :: ModuleDoc -> [(Line, Line, [String])] -> [(Line, Line)]
-commutationFailures doc edits =
-  [(sl, el) | (sl, el, newLs) <- edits, not (editCommutes doc sl el newLs)]
+commutationFailures doc edits = sequentialCommutationFailures doc edits
 
 -- | Boolean fold of 'commutationFailures': @True@ exactly when every
--- edit in the schedule commutes with a fresh parse.
--- See Note [Edit commutation verification].
+-- edit in the schedule commutes with a fresh parse at its step.
+-- See Note [Sequential edit schedules].
 verifyEditCommutation :: ModuleDoc -> [(Line, Line, [String])] -> Bool
 verifyEditCommutation doc edits = null (commutationFailures doc edits)
 

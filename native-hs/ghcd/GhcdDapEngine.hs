@@ -71,6 +71,7 @@ module GhcdDapEngine
   , DapResponse (..)
   , stepSafePoint
   , evalSafePoint
+  , evalSafePointIn
   , frameSafePoint
   , atSafePoint
   , stoppedRefusal
@@ -849,7 +850,9 @@ stepSafePoint tid f = case fiberBlockedOn f of
 -- the transactional semantics are unchanged (thunk/value peek, effect
 -- fence logged at the engine, blackhole forced only in place).
 -- See Note [Shadow watch safe points] at 'evalSafePoint' and
--- 'DapRuntimeGate.pauseWhenValue'.
+-- 'DapRuntimeGate.pauseWhenValue'; the heap-aware form actually
+-- gating 'ReqEvaluate' is in Note [Shadow watch heap-aware safe
+-- points].
 --
 -- | Safe-point refusal for one watch evaluation, or 'Nothing' at a
 -- safe point. See Note [Shadow watch safe points].
@@ -859,6 +862,39 @@ evalSafePoint tid f
   | otherwise = Just (case stepSafePoint tid f of
       Just msg -> msg
       Nothing -> "not at safe point: empty stack thread " ++ show tid)
+
+-- Note [Shadow watch heap-aware safe points]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'evalSafePoint' is session-free: it folds 'atSafePoint', which
+-- reads only 'fiberBlockedOn' and the top frame. A fiber with
+-- @blockedOn = Nothing@, an active top frame with its cursor in
+-- span, but whose demand-chain head is a blackholed thunk therefore
+-- passed the watch gate and was shadow-evaluated -- or, with
+-- force-in-place, forced -- as if runnable, even though every line
+-- step on the same fiber refuses (See Note [DAP blocked fiber wait
+-- reasons]). 'evalSafePointIn' is the heap-aware form used by
+-- 'ReqEvaluate': it gates on 'atSafePointIn' and reports the
+-- 'waitRefusal' text verbatim (@blocked thread N: BlackHole #k ...
+-- owned by Fiber #m@), so evaluation, stepping, variable inspection
+-- ('stoppedRefusalIn') and conditional pauses all refuse on exactly
+-- the same waits, session byte-identical. The session-free
+-- 'evalSafePoint' remains for callers without a session to judge
+-- against; no evaluation path in 'dispatch' uses it any more.
+--
+-- See Note [Shadow watch heap-aware safe points] at
+-- 'evalSafePointIn' and 'dispatch'.
+
+-- | Heap-aware safe-point refusal for one watch evaluation in one
+-- session, or 'Nothing' at a safe point.
+-- See Note [Shadow watch heap-aware safe points].
+evalSafePointIn :: Session -> ThreadId -> ModelFiber -> Maybe String
+evalSafePointIn s tid f
+  | atSafePointIn s tid f = Nothing
+  | otherwise = Just (case waitRefusal s tid f of
+      Just msg -> msg
+      Nothing -> case stepSafePoint tid f of
+        Just msg -> msg
+        Nothing -> "not at safe point: empty stack thread " ++ show tid)
 
 -- | Blocked-thread refusal shared by 'ReqStepDemand'.
 -- See Note [DAP step safe-points].
@@ -2248,7 +2284,8 @@ dispatch s (ReqVariables ref) = case resolveVariables s ref of
   Right vars -> (s, RespOk (JObj [("variables", JArr vars)]))
 
 -- | Watch evaluation: transactional shadow semantics at a safe point
--- only ('evalSafePoint', See Note [Shadow watch safe points]). A watch
+-- only ('evalSafePointIn', See Note [Shadow watch safe points] and
+-- Note [Shadow watch heap-aware safe points]). A watch
 -- over a blackholed thunk reports the owner instead of deadlocking; an
 -- effectful watch aborts deterministically with a
 -- 'PureFenceAbort'-style message.
@@ -2259,7 +2296,7 @@ dispatch s (ReqEvaluate tid expr forceInPlace)
                      ++ show maxCondLen ++ ")"))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
-      Just thread -> case evalSafePoint tid thread of
+      Just thread -> case evalSafePointIn s tid thread of
         Just msg -> (s, RespError msg)
         Nothing -> case matchWatch s expr of
           WatchBlackholed k ->
