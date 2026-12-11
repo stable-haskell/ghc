@@ -569,7 +569,12 @@ public final class FloatLaneLowering {
    */
   public static void emitFpCmpBranches(String name, CodeBuilder cb, Label isTrue,
       Label isFalse) {
-    checkFpCmpName(name);
+    // w287-e02: one string dispatch per comparison in the compiler process
+    // (was a validate switch plus the emit switch). The fused switch still
+    // refuses bogus names before emitting anything, and the null checks
+    // still precede emission; only the doubly-invalid (bogus name plus
+    // null builder/label) refusal kind changes, from the name check to the
+    // null check. Emitted bytecode is identical.
     Objects.requireNonNull(cb, "FloatLaneLowering emitFpCmpBranches builder must not be null");
     Objects.requireNonNull(isTrue,
         "FloatLaneLowering emitFpCmpBranches isTrue label must not be null");
@@ -598,6 +603,16 @@ public final class FloatLaneLowering {
       Label isTrue) {
     checkFpBinaryName(arith);
     checkFpCmpName(cmp);
+    emitFpBinaryCmpBranchUnchecked(arith, cmp, cb, isTrue);
+  }
+
+  /**
+   * w287-e02: {@link #emitFpBinaryCmpBranch} body without the name gates
+   * (callers validate both names before any emission, so a bogus cmp name
+   * still refuses with no partial bytecode). Bytecode identical.
+   */
+  private static void emitFpBinaryCmpBranchUnchecked(String arith, String cmp, CodeBuilder cb,
+      Label isTrue) {
     emitFpBinary(arith, cb);
     switch (cmp) {
       case "<##" -> { cb.dcmpl(); cb.ifgt(isTrue); }
@@ -654,7 +669,9 @@ public final class FloatLaneLowering {
    * Name and builder are validated before any emission.
    */
   public static void emitFpCmpSelect(String name, CodeBuilder cb) {
-    checkFpCmpName(name);
+    // w287-e02: single dispatch (see emitFpCmpBranches): the switch below
+    // refuses bogus names before emitting, and the builder null check
+    // still precedes emission. Bytecode identical.
     Objects.requireNonNull(cb, "FloatLaneLowering emitFpCmpSelect builder must not be null");
     switch (name) {
       case "==##" -> { cb.dcmpl(); selectNonzeroCmp(cb); invertSelect(cb); }
@@ -693,7 +710,9 @@ public final class FloatLaneLowering {
         "FloatLaneLowering emitFpBinaryCmpBranches isTrue label must not be null");
     Objects.requireNonNull(isFalse,
         "FloatLaneLowering emitFpBinaryCmpBranches isFalse label must not be null");
-    emitFpBinaryCmpBranch(arith, cmp, cb, isTrue);
+    // w287-e02: names already validated above; emit through the unchecked
+    // core instead of re-dispatching both gates in the single-target form.
+    emitFpBinaryCmpBranchUnchecked(arith, cmp, cb, isTrue);
     cb.goto_(isFalse);
   }
 }

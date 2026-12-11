@@ -8336,10 +8336,14 @@ final class PureWorkerLowering {
           // W19-1: FP comparisons use dcmpl/dcmpg/fcmpl/fcmpg with the same
           // NaN polarity as the bit-lane families (see FloatLaneLowering).
           if (isFloatKind(def.in0())) {
+            // w287-e02: branchless select (dcmp/fcmp folded to the 0/1 int
+            // with ALU only, then widened to the long INT lane): no branch
+            // labels, no 0L/1L materialization tail in hot arithmetic loops.
+            // NaN polarity is exactly emitFpCmpBranch's (see FloatLaneLowering).
             loadArg(op.args().get(0));
             loadArg(op.args().get(1));
-            FloatLaneLowering.emitFpCmp(name, m.cb);
-            cmpBranch(name);
+            FloatLaneLowering.emitFpCmpSelect(name, m.cb);
+            m.cb.i2l();
             break;
           }
           // Unsigned lanes (WORD, WORD64) bias by MIN_VALUE so a signed
@@ -10582,6 +10586,135 @@ final class PureWorkerLowering {
       }
     }
 
+    /**
+     * w287-e02: the FP comparison {@code OpE} to dispatch fused in
+     * {@link #wordCase}, or null when the case keeps the materializing
+     * dispatch. Fused shape, fail-closed on every miss: exactly one lit
+     * alternative (value 0 or 1) plus one default, an INT-typed prim case,
+     * a tick-transparent FP CMP primop scrutinee admitted in {@link
+     * #PURE_PRIMOPS} with two arguments, and a case binder that is absent,
+     * void, or mentioned by no alternative body (conservative scan: any
+     * mention anywhere, shadowed or not, refuses).
+     */
+    OpE fusedFpCmpScrutinee(CaseE c) {
+      if (c.alts() == null || c.alts().size() != 2 || c.altType() == null
+          || c.altType().rep() == null || c.altType().rep().kind() != Rep.Kind.INT) {
+        return null;
+      }
+      int lits = 0;
+      int defaults = 0;
+      for (Alt a : c.alts()) {
+        if ("lit".equals(a.c())) {
+          lits++;
+          long v;
+          try {
+            v = litWord(a.lit());
+          } catch (Codegen.Failure e) {
+            return null;
+          }
+          if (v != 0 && v != 1) {
+            return null;
+          }
+        } else if ("default".equals(a.c())) {
+          defaults++;
+        } else {
+          return null;
+        }
+      }
+      if (lits != 1 || defaults != 1) {
+        return null;
+      }
+      if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
+          && !c.binder().reps().get(0).isVoid()) {
+        if (c.binder().reps().get(0).kind() != Rep.Kind.INT) {
+          return null;
+        }
+        String key = c.binder().id().key();
+        for (Alt a : c.alts()) {
+          if (mentionsKey(a.rhs(), key)) {
+            return null;
+          }
+        }
+      }
+      Expr e = c.scrut();
+      while (e instanceof TickE tick) {
+        e = tick.body();
+      }
+      if (!(e instanceof OpE op) || op.op() == null || !"primop".equals(op.op().k())
+          || op.args() == null || op.args().size() != 2) {
+        return null;
+      }
+      PrimDef def = PURE_PRIMOPS.get(op.op().name());
+      if (def == null || def.cat() != PrimCat.CMP || !isFloatKind(def.in0())) {
+        return null;
+      }
+      return op;
+    }
+
+    /** w287-e02: conservative mention scan for {@link #fusedFpCmpScrutinee}. */
+    boolean mentionsKey(Expr e, String key) {
+      if (e instanceof App app) {
+        if (app.fun().key().equals(key)) {
+          return true;
+        }
+        for (Arg a : app.args()) {
+          if (a instanceof VarArg va && va.id().key().equals(key)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      if (e instanceof ConE con) {
+        if (con.con().key().equals(key)) {
+          return true;
+        }
+        for (Arg a : con.args()) {
+          if (a instanceof VarArg va && va.id().key().equals(key)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      if (e instanceof OpE op) {
+        for (Arg a : op.args()) {
+          if (a instanceof VarArg va && va.id().key().equals(key)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      if (e instanceof CaseE nested) {
+        if (mentionsKey(nested.scrut(), key)) {
+          return true;
+        }
+        for (Alt a : nested.alts()) {
+          if (mentionsKey(a.rhs(), key)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      if (e instanceof LetE let) {
+        for (Bind b : let.binds()) {
+          if (b.rhs() instanceof Closure cl && mentionsKey(cl.body(), key)) {
+            return true;
+          }
+          if (b.rhs() instanceof ConRhs cr) {
+            for (Arg a : cr.args()) {
+              if (a instanceof VarArg va && va.id().key().equals(key)) {
+                return true;
+              }
+            }
+          }
+        }
+        return mentionsKey(let.body(), key);
+      }
+      if (e instanceof TickE tick) {
+        return mentionsKey(tick.body(), key);
+      }
+      return false;
+    }
+
     void wordCase(CaseE c, boolean tail) throws Codegen.Failure {
       // W19-1: an FP scrutinee stays native; literal arms compare by value
       // (dcmpl/fcmpl), so NaN matches nothing — exactly like compareLiteral.
@@ -10589,15 +10722,32 @@ final class PureWorkerLowering {
       boolean fp = isFloatKind(scrutLane.kind());
       // W34E: charge a straight-line sibling spine once before its head call.
       fuelSpineHead(c, tail);
-      // P0 B3 (See Note [Tight scalar worker materialization]): a
-      // scrutinee already resident in a JVM local of the agreeing lane
-      // dispatches straight from that local (no value spill, no fresh
-      // slot); anything else materializes exactly as before.
-      Codegen.Local t = scrutineeLocal(c.scrut(), fp ? scrutLane : null);
-      if (t == null) {
-        value(c.scrut());
-        t = tmp(fp ? scrutLane : Rep.INT);
-        storeLocal(t);
+      // w287-e02: an FP comparison scrutinee over a lit-0/1 + default
+      // case with a dead case binder dispatches fused (dcmp/fcmp plus the
+      // dual-target branch straight to the arm labels): no 0/1 word
+      // materialization into a temp and no second dispatch compare. The
+      // dummy temp only gives altBody a lane-agreeing binder target; the
+      // binder is proven unmentioned, so it is never loaded.
+      OpE fusedCmp = fusedFpCmpScrutinee(c);
+      Codegen.Local t;
+      if (fusedCmp != null) {
+        Rep binderRep = Rep.INT;
+        if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
+            && !c.binder().reps().get(0).isVoid()) {
+          binderRep = c.binder().reps().get(0);
+        }
+        t = tmp(binderRep);
+      } else {
+        // P0 B3 (See Note [Tight scalar worker materialization]): a
+        // scrutinee already resident in a JVM local of the agreeing lane
+        // dispatches straight from that local (no value spill, no fresh
+        // slot); anything else materializes exactly as before.
+        t = scrutineeLocal(c.scrut(), fp ? scrutLane : null);
+        if (t == null) {
+          value(c.scrut());
+          t = tmp(fp ? scrutLane : Rep.INT);
+          storeLocal(t);
+        }
       }
       Label end = m.cb.newLabel();
       Label dflt = null;
@@ -10616,22 +10766,35 @@ final class PureWorkerLowering {
       if (dflt == null) {
         throw new Codegen.Failure("pure worker: prim case needs a default");
       }
-      for (int i = 0; i < lits.size(); i++) {
-        loadLocal(t);
-        Lit lit = lits.get(i).lit();
-        if ("double".equals(lit.kind())) {
-          EmitterSupport.pushDoubleBits(m.cb, litWord(lit));
-          m.cb.dcmpl();
-        } else if ("float".equals(lit.kind())) {
-          EmitterSupport.pushFloatBits(m.cb, (int) litWord(lit));
-          m.cb.fcmpl();
-        } else {
-          EmitterSupport.pushLong(m.cb, litWord(lit));
-          m.cb.lcmp();
+      if (fusedCmp != null) {
+        // w287-e02: the single lit arm matches exactly when the comparison
+        // result equals its 0/1 literal, so the fused dual-target branch
+        // goes straight to the lit arm or the default arm (NaN polarity
+        // exactly as emitFpCmpBranchFused; see FloatLaneLowering).
+        long litVal = litWord(lits.get(0).lit());
+        Label litLabel = arms.get(0);
+        loadArg(fusedCmp.args().get(0));
+        loadArg(fusedCmp.args().get(1));
+        FloatLaneLowering.emitFpCmpBranches(fusedCmp.op().name(), m.cb,
+            litVal == 1 ? litLabel : dflt, litVal == 1 ? dflt : litLabel);
+      } else {
+        for (int i = 0; i < lits.size(); i++) {
+          loadLocal(t);
+          Lit lit = lits.get(i).lit();
+          if ("double".equals(lit.kind())) {
+            EmitterSupport.pushDoubleBits(m.cb, litWord(lit));
+            m.cb.dcmpl();
+          } else if ("float".equals(lit.kind())) {
+            EmitterSupport.pushFloatBits(m.cb, (int) litWord(lit));
+            m.cb.fcmpl();
+          } else {
+            EmitterSupport.pushLong(m.cb, litWord(lit));
+            m.cb.lcmp();
+          }
+          m.cb.ifeq(arms.get(i));
         }
-        m.cb.ifeq(arms.get(i));
+        m.cb.goto_(dflt);
       }
-      m.cb.goto_(dflt);
       // W21-5: alternatives are disjoint forks: each arm restarts from the
       // post-scrutinee proof (the scrutinee dominates every arm) and the
       // join keeps the proof only when every arm preserves it.
