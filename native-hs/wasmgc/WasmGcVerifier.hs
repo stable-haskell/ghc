@@ -1956,6 +1956,7 @@ checkModule mod_ = do
   if any (\(RecGroup ss) -> null ss) (wmTypes mod_)
     then Left "empty rec group"
     else Right ()
+  checkRecScopes (wmTypes mod_)
   mapM_ (\(i, s) -> checkSub flat i s) (zip [0 ..] flat)
   checkScopes flat (wmImports mod_) (wmGlobals mod_)
   checkImportCompat (wmImports mod_)
@@ -2034,6 +2035,44 @@ checkMem m
 -- through 'WasmGcLeb128' canonical decoders and 'structField';
 -- the w276 triad pins those refusals (live and dead code) so a
 -- future refactor cannot silently reopen them.
+
+-- Note [W279 rec-group forward-reference refusal]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkScopes' bounds heap indices but allowed a definition in
+-- one @rec@ group to name a type in a /later/ group (a singleton
+-- struct field referencing the next singleton), which the spec
+-- forbids: a heap reference inside the type section may target
+-- its own group (in any member position, so mutual recursion
+-- inside one explicit group stays valid) or an earlier group,
+-- never a later one. References outside the type section
+-- (imports, globals, bodies) keep the whole-table scope. The
+-- byte parser assembles groups in file order, so this one check
+-- covers both entry points. See Note [W279 rec-group
+-- forward-reference refusal].
+--
+-- | Refuse a type-section heap reference to a later @rec@ group.
+checkRecScopes :: [RecGroup] -> Either String ()
+checkRecScopes groups = mapM_ checkSubRefs entries
+  where
+    starts = scanl (+) 0 [length ss | RecGroup ss <- groups]
+    indexed = zip3 [0 :: Int ..] starts groups
+    groupOf = Map.fromList
+      [ (start + k, gi)
+      | (gi, start, RecGroup ss) <- indexed
+      , k <- [0 .. length ss - 1]
+      ]
+    entries =
+      [ (gi, s)
+      | (gi, _, RecGroup ss) <- indexed
+      , s <- ss
+      ]
+    checkSubRefs (gi, s) = mapM_ (checkRef gi) (compositeRefs (stComp s))
+    checkRef gi r = case rtHeap r of
+      HT_Var t
+        | Just gj <- Map.lookup (fromIntegral t) groupOf
+        , gj > gi ->
+            Left "heap type reference to later rec group"
+      _ -> Right ()
 
 -- | Check one subtype: at most one supertype, supertypes precede
 -- it, are non-final, and kinds match

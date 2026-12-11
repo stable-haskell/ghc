@@ -96,7 +96,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
-import Data.List (sortBy)
+import Data.List (minimumBy, nub, sortBy)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
 import Data.Word (Word8, Word32)
@@ -741,55 +741,249 @@ funcRefs = concatMap go
       I_RefFunc f -> [f]
       _ -> []
 
+-- Note [W279 canonical type and function tables]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The W276 stage canonicalised imports, exports and elements but
+-- left the type and defined-function tables in declaration order,
+-- so the same linked program assembled with its type groups or
+-- functions collected in another order emitted different bytes.
+-- 'canonicalTypeOrder' now orders whole @rec@ groups (members keep
+-- their relative order, so mutual recursion inside a group is
+-- preserved) by a dependency-aware topological pass: a group
+-- becomes ready once every group its supertypes and heap
+-- references name is placed, and among ready groups the smallest
+-- index-erased encoding wins, so the order is a function of the
+-- group contents, not of collection order.  Defined functions
+-- then sort by @(name, canonical type index, index-erased body,
+-- locals)@, and every type immediate (@HT_Var@, function/tag type
+-- indices, block types, heap immediates) and every function
+-- immediate in bodies, global initialisers, element segments,
+-- exports and @start@ is remapped through the same permutations.
+-- Group order respects the verifier's rec-group scoping
+-- (See Note [W279 rec-group forward-reference refusal] in
+-- 'WasmGcVerifier'), and the checked entry point still verifies
+-- the canonical module before framing a single section.
+-- See Note [W279 canonical type and function tables].
+--
+-- | Rewrite every concrete type index through the given map.
+tmapHeap :: (Word32 -> Word32) -> HeapType -> HeapType
+tmapHeap f (HT_Var i) = HT_Var (f i)
+tmapHeap _ h = h
+
+tmapRefType :: (Word32 -> Word32) -> RefType -> RefType
+tmapRefType f (RefType n h) = RefType n (tmapHeap f h)
+
+tmapValType :: (Word32 -> Word32) -> ValType -> ValType
+tmapValType f (VT_Ref r) = VT_Ref (tmapRefType f r)
+tmapValType _ v = v
+
+tmapStorage :: (Word32 -> Word32) -> StorageType -> StorageType
+tmapStorage f (ST_Val v) = ST_Val (tmapValType f v)
+tmapStorage _ s = s
+
+tmapFieldType :: (Word32 -> Word32) -> FieldType -> FieldType
+tmapFieldType f fld = fld {ftStorage = tmapStorage f (ftStorage fld)}
+
+tmapFuncType :: (Word32 -> Word32) -> FuncType -> FuncType
+tmapFuncType f (FuncType ps rs) =
+  FuncType (map (tmapValType f) ps) (map (tmapValType f) rs)
+
+tmapComposite :: (Word32 -> Word32) -> CompositeType -> CompositeType
+tmapComposite f (CT_Struct fs) = CT_Struct (map (tmapFieldType f) fs)
+tmapComposite f (CT_Array fld) = CT_Array (tmapFieldType f fld)
+tmapComposite f (CT_Func ft) = CT_Func (tmapFuncType f ft)
+
+tmapSubType :: (Word32 -> Word32) -> SubType -> SubType
+tmapSubType f s =
+  s {stSupers = map f (stSupers s), stComp = tmapComposite f (stComp s)}
+
+tmapBlockType :: (Word32 -> Word32) -> BlockType -> BlockType
+tmapBlockType f (BT_Type i) = BT_Type (f i)
+tmapBlockType f (BT_Val v) = BT_Val (tmapValType f v)
+tmapBlockType _ BT_Empty = BT_Empty
+
+-- | Rewrite every type-index immediate in one instruction; all
+-- other immediates are preserved constructor-for-constructor.
+remapTypeInstr :: (Word32 -> Word32) -> Instr -> Instr
+remapTypeInstr tf instr = case instr of
+  I_Block bt xs -> I_Block (tmapBlockType tf bt) (map (remapTypeInstr tf) xs)
+  I_Loop bt xs -> I_Loop (tmapBlockType tf bt) (map (remapTypeInstr tf) xs)
+  I_If bt xs ys ->
+    I_If (tmapBlockType tf bt) (map (remapTypeInstr tf) xs) (map (remapTypeInstr tf) ys)
+  I_TryTable bt cs xs ->
+    I_TryTable (tmapBlockType tf bt) cs (map (remapTypeInstr tf) xs)
+  I_CallRef t -> I_CallRef (tf t)
+  I_ReturnCallRef t -> I_ReturnCallRef (tf t)
+  I_StructNew t -> I_StructNew (tf t)
+  I_StructNewDefault t -> I_StructNewDefault (tf t)
+  I_StructGet t fld -> I_StructGet (tf t) fld
+  I_StructGetS t fld -> I_StructGetS (tf t) fld
+  I_StructGetU t fld -> I_StructGetU (tf t) fld
+  I_StructSet t fld -> I_StructSet (tf t) fld
+  I_ArrayNew t -> I_ArrayNew (tf t)
+  I_ArrayNewDefault t -> I_ArrayNewDefault (tf t)
+  I_ArrayGet t -> I_ArrayGet (tf t)
+  I_ArrayGetS t -> I_ArrayGetS (tf t)
+  I_ArrayGetU t -> I_ArrayGetU (tf t)
+  I_ArraySet t -> I_ArraySet (tf t)
+  I_RefTest rt -> I_RefTest (tmapRefType tf rt)
+  I_RefCast rt -> I_RefCast (tmapRefType tf rt)
+  I_BrOnCast lab a b -> I_BrOnCast lab (tmapRefType tf a) (tmapRefType tf b)
+  I_RefNull h -> I_RefNull (tmapHeap tf h)
+  other -> other
+
+heapRefsVal :: ValType -> [Word32]
+heapRefsVal (VT_Ref (RefType _ (HT_Var i))) = [i]
+heapRefsVal _ = []
+
+heapRefsStorage :: StorageType -> [Word32]
+heapRefsStorage (ST_Val v) = heapRefsVal v
+heapRefsStorage _ = []
+
+heapRefsComposite :: CompositeType -> [Word32]
+heapRefsComposite (CT_Struct fs) = concatMap (heapRefsStorage . ftStorage) fs
+heapRefsComposite (CT_Array fld) = heapRefsStorage (ftStorage fld)
+heapRefsComposite (CT_Func (FuncType ps rs)) = concatMap heapRefsVal (ps ++ rs)
+
+heapRefsSub :: SubType -> [Word32]
+heapRefsSub s = stSupers s ++ heapRefsComposite (stComp s)
+
+-- | Canonical type-group order and the old-to-new index map
+-- (See Note [W279 canonical type and function tables]).
+canonicalTypeOrder :: [RecGroup] -> ([RecGroup], Word32 -> Word32)
+canonicalTypeOrder groups0 = (canonGroups, tf)
+  where
+    subsOf gi = case indexList groups0 gi of
+      Just (RecGroup ss) -> ss
+      Nothing -> []
+    starts = scanl (+) 0 [length ss | RecGroup ss <- groups0]
+    startOf = Map.fromList (zip [0 :: Int ..] starts)
+    groupOfOld = Map.fromList
+      [ (fromIntegral (start + k), gi)
+      | (gi, start, RecGroup ss) <- zip3 [0 :: Int ..] starts groups0
+      , k <- [0 .. length ss - 1]
+      ]
+    depsOf gi =
+      sortBy (comparing id)
+        (nub [ gj | s <- subsOf gi, t <- heapRefsSub s
+                   , Just gj <- [Map.lookup t groupOfOld], gj /= gi ])
+    eraseSub s = s {stSupers = [], stComp = tmapComposite (const 0) (stComp s)}
+    erasedKey gi = encGroup (RecGroup (map eraseSub (subsOf gi)))
+    keyOf gi = (erasedKey gi, map erasedKey (depsOf gi), length (subsOf gi))
+    order = go [] [0 .. length groups0 - 1]
+    go acc [] = acc
+    go acc remaining =
+      let ready = [gi | gi <- remaining, all (`elem` acc) (depsOf gi)]
+          pool = if null ready then remaining else ready
+          pick = minimumBy (comparing keyOf) pool
+       in go (acc ++ [pick]) (filter (/= pick) remaining)
+    newStarts = scanl (+) 0 [length (subsOf gi) | gi <- order]
+    oldToNew = Map.fromList
+      [ (fromIntegral (oldStart + k), fromIntegral (newStart + k))
+      | (gi, newStart) <- zip order newStarts
+      , let oldStart = Map.findWithDefault 0 gi startOf
+      , k <- [0 .. length (subsOf gi) - 1]
+      ]
+    tf old = Map.findWithDefault old old oldToNew
+    canonGroups =
+      [RecGroup (map (tmapSubType tf) (subsOf gi)) | gi <- order]
+
 -- | Canonicalise a linked module for deterministic emission (See
--- Note [W276 deterministic multi-module linking]): sorted imports
--- and exports, ascending element indices, and every function
--- reference remapped through the import permutation.  Duplicate
--- import names, duplicate export names, and out-of-range function
--- references refuse fail-closed with the @writer:@ prefix.
+-- Note [W276 deterministic multi-module linking]): canonically
+-- ordered type groups and defined functions (See Note [W279
+-- canonical type and function tables]), sorted imports and
+-- exports, ascending element indices, and every function
+-- reference remapped through the import and function permutations.
+-- Duplicate import names, duplicate export names, and
+-- out-of-range function references refuse fail-closed with the
+-- @writer:@ prefix.
 canonicalizeModule :: WasmModule -> Either String WasmModule
 canonicalizeModule mod_ = do
   checkDupImports sortedImports
   checkDupExports sortedExports
   mapM_ checkRef allRefs
-  Right mod_
-    { wmImports = sortedImports
+  Right modT
+    { wmTypes = canonGroups
+    , wmImports = sortedImports
     , wmExports = map remapExport sortedExports
-    , wmFuncs = map remapFunc (wmFuncs mod_)
-    , wmGlobals = map remapGlobal (wmGlobals mod_)
-    , wmElems = map remapElem (wmElems mod_)
-    , wmStart = fmap fan (wmStart mod_)
+    , wmFuncs = sortedFuncs
+    , wmGlobals = map remapGlobal (wmGlobals modT)
+    , wmElems = map remapElem (wmElems modT)
+    , wmStart = fmap fan (wmStart modT)
     }
   where
-    indexed = zip [0 ..] (wmImports mod_) :: [(Word32, WasmImport)]
+    (canonGroups, tf) = canonicalTypeOrder (wmTypes mod_)
+    modT = mod_
+      { wmTypes = canonGroups
+      , wmImports =
+          map (\w -> w {wiType = tmapFuncType tf (wiType w)}) (wmImports mod_)
+      , wmFuncs =
+          map
+            ( \fnc ->
+                fnc
+                  { wfTypeIdx = tf (wfTypeIdx fnc)
+                  , wfLocals = map (tmapValType tf) (wfLocals fnc)
+                  , wfBody = map (remapTypeInstr tf) (wfBody fnc)
+                  }
+            )
+            (wmFuncs mod_)
+      , wmGlobals =
+          map
+            ( \g ->
+                g
+                  { wgType = tmapValType tf (wgType g)
+                  , wgInit = map (remapTypeInstr tf) (wgInit g)
+                  }
+            )
+            (wmGlobals mod_)
+      , wmTags = map (\t -> t {wtTypeIdx = tf (wtTypeIdx t)}) (wmTags mod_)
+      }
+    indexed = zip [0 ..] (wmImports modT) :: [(Word32, WasmImport)]
     sortedIndexed =
       sortBy (comparing (withOld . snd)) indexed
     withOld w = (wiModule w, wiName w, encFuncType (wiType w))
     sortedImports = map snd sortedIndexed
-    sortedExports = canonicalExportOrder (wmExports mod_)
+    sortedExports = canonicalExportOrder (wmExports modT)
     permOf =
       Map.fromList
         [ (old, new)
         | (new, (old, _)) <- zip [(0 :: Word32) ..] sortedIndexed
         ]
-    nImp = fromIntegral (length (wmImports mod_)) :: Word32
-    totalFuncs = nImp + fromIntegral (length (wmFuncs mod_))
+    indexedFuncs = zip [0 ..] (wmFuncs modT) :: [(Word32, WasmFunc)]
+    sortedIndexedFuncs =
+      sortBy (comparing (withOldFunc . snd)) indexedFuncs
+    withOldFunc fnc =
+      ( wfName fnc
+      , wfTypeIdx fnc
+      , show (map (remapFuncInstr (const 0)) (wfBody fnc))
+      , show (wfLocals fnc)
+      )
+    definedPermOf =
+      Map.fromList
+        [ (old, new)
+        | (new, (old, _)) <- zip [(0 :: Word32) ..] sortedIndexedFuncs
+        ]
+    nImp = fromIntegral (length (wmImports modT)) :: Word32
+    totalFuncs = nImp + fromIntegral (length (wmFuncs modT))
     fan f
       | f < nImp = case Map.lookup f permOf of
         Just newIdx -> newIdx
         Nothing -> f
-      | otherwise = f
+      | otherwise = case Map.lookup (f - nImp) definedPermOf of
+        Just newDef -> nImp + newDef
+        Nothing -> f
     remapFunc fnc = fnc {wfBody = map (remapFuncInstr fan) (wfBody fnc)}
+    sortedFuncs = map (remapFunc . snd) sortedIndexedFuncs
     remapGlobal glb = glb {wgInit = map (remapFuncInstr fan) (wgInit glb)}
     remapElem seg = seg {weFuncIdxs = sortBy (comparing id) (map fan (weFuncIdxs seg))}
     remapExport (ExpFunc n i) = ExpFunc n (fan i)
     remapExport other = other
     allRefs =
-      concatMap (funcRefs . wfBody) (wmFuncs mod_)
-        ++ concatMap (funcRefs . wgInit) (wmGlobals mod_)
-        ++ concatMap weFuncIdxs (wmElems mod_)
-        ++ maybe [] (: []) (wmStart mod_)
-        ++ [i | ExpFunc _ i <- wmExports mod_]
+      concatMap (funcRefs . wfBody) (wmFuncs modT)
+        ++ concatMap (funcRefs . wgInit) (wmGlobals modT)
+        ++ concatMap weFuncIdxs (wmElems modT)
+        ++ maybe [] (: []) (wmStart modT)
+        ++ [i | ExpFunc _ i <- wmExports modT]
     checkRef f
       | f < totalFuncs = Right ()
       | otherwise =
