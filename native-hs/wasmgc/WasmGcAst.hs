@@ -37,6 +37,8 @@ module WasmGcAst
   , lookupSubType
   , lookupSubTypeB3
   , funcTypeOf
+  , f32BitsOfF64
+  , f64OfF32Bits
   , wasmMagic
   , wasmVersion
   , secType, secImport, secFunction, secGlobal, secExport
@@ -685,3 +687,108 @@ hsAddrFields byteArr =
 -- address is not a lifted Haskell value).
 hsAddrSubtype :: Word32 -> SubType
 hsAddrSubtype byteArr = SubType True [] (CT_Struct (hsAddrFields byteArr))
+
+-- Note [Binary32 bitcast fragments in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This subset has no @f32@ lane: @Float#@ rides the widened @f64@
+-- lane (See Note [Float widening] in 'MstgToWasmGc'), so the
+-- binary32 bitcasts (@castFloatToWord32#@ \/ @castWord32ToFloat#@)
+-- compose from the @i64@ lane instead of a reinterpret opcode.
+-- Each builder takes an effect-free operand fragment (the usual
+-- re-emission discipline, See Note [Quotient guards] in
+-- 'MstgToWasmGc') and emits straight-line @select@\/shift\/mask
+-- code over the existing instruction set, so the writer,
+-- verifiers and sim oracle need no new opcode.
+--
+-- 'f32BitsOfF64' narrows a widened @Float#@ to its binary32 bit
+-- pattern with round-to-nearest-even on the dropped mantissa bits
+-- (normal, subnormal\/zero and overflow-to-inf\/NaN arms; a NaN
+-- whose payload would vanish keeps its quiet bit). Exact widened
+-- inputs narrow exactly. 'f64OfF32Bits' widens a 32-bit pattern
+-- (normal, subnormal normalised through 'I_I64Clz', inf\/NaN) to
+-- the @f64@ lane bits and reinterprets. Both are total: no input
+-- traps, matching the bitcast primops (unlike the truncating
+-- numeric conversions, which trap out of range).
+
+-- | @select@ over @i64@ arms: true arm first (the
+-- 'WasmGcSimOracle'\/engine convention).
+selI32 :: [Instr] -> [Instr] -> [Instr] -> [Instr]
+selI32 t f c = t ++ f ++ c ++ [I_Select]
+
+i64c :: Integer -> [Instr]
+i64c n = [I_I64Const n]
+
+shiftRightU :: Integer -> [Instr] -> [Instr]
+shiftRightU n code = code ++ [I_I64Const n, I_I64ShrU]
+
+shiftLeft :: Integer -> [Instr] -> [Instr]
+shiftLeft n code = code ++ [I_I64Const n, I_I64Shl]
+
+maskWith :: Integer -> [Instr] -> [Instr]
+maskWith n code = code ++ [I_I64Const n, I_I64And]
+
+addI :: [Instr] -> [Instr] -> [Instr]
+addI x y = x ++ y ++ [I_I64Add]
+
+-- | Round-to-nearest-even increment for dropping @shift@ low bits
+-- of the significand fragment @sig@: the dropped round bit,
+-- sticky bits below it, and the kept least-significant bit decide.
+rneInc :: [Instr] -> [Instr] -> [Instr]
+rneInc sig shift =
+  let shiftM1 = shift ++ [I_I64Const 1, I_I64Sub]
+      roundBit = maskWith 1 (sig ++ shiftM1 ++ [I_I64ShrU]) ++ [I_I32WrapI64]
+      mask = [I_I64Const 1] ++ shiftM1 ++ [I_I64Shl, I_I64Const 1, I_I64Sub]
+      stickyNz = (sig ++ mask ++ [I_I64And]) ++ [I_I64Eqz, I_I32Eqz]
+      keptOdd = maskWith 1 (sig ++ shift ++ [I_I64ShrU]) ++ [I_I32WrapI64]
+  in roundBit ++ stickyNz ++ keptOdd ++ [I_I32Or, I_I32And, I_I64ExtendI32U]
+
+-- | Binary32 bit pattern (zero-extended @i64@) of the @f64@ value
+-- produced by the operand fragment: round-to-nearest-even
+-- narrowing with subnormal and overflow arms (See Note [Binary32
+-- bitcast fragments in WasmGC]).
+f32BitsOfF64 :: [Instr] -> [Instr]
+f32BitsOfF64 a =
+  let b = a ++ [I_I64ReinterpretF64]
+      sign = shiftLeft 31 (shiftRightU 63 b)
+      exp64 = maskWith 2047 (shiftRightU 52 b)
+      mant = maskWith 4503599627370495 b
+      exp32 = exp64 ++ [I_I64Const 896, I_I64Sub]
+      keptN = mant ++ i64c 29 ++ [I_I64ShrU]
+      normBits = addI (addI sign (shiftLeft 23 exp32))
+                      (addI keptN (rneInc mant (i64c 29)))
+      sig = mant ++ [I_I64Const 4503599627370496, I_I64Or]
+      sRaw = i64c 30 ++ exp32 ++ [I_I64Sub]
+      sSh = selI32 sRaw (i64c 63) (sRaw ++ [I_I64Const 63, I_I64LeS])
+      keptS = sig ++ sSh ++ [I_I64ShrU]
+      subBits = addI sign (addI keptS (rneInc sig sSh))
+      mantN = mant ++ i64c 29 ++ [I_I64ShrU]
+      nanCond = (mantN ++ [I_I64Const 0, I_I64Eq])
+                ++ (mant ++ [I_I64Eqz, I_I32Eqz]) ++ [I_I32And]
+      ovfBits = addI (addI sign (i64c 2139095040))
+                     (selI32 (i64c 4194304) mantN nanCond)
+  in selI32 sign
+       (selI32 ovfBits
+          (selI32 subBits normBits (exp32 ++ [I_I64Const 1, I_I64LtS]))
+          (exp32 ++ [I_I64Const 255, I_I64GeS]))
+       (exp64 ++ [I_I64Const 0, I_I64Eq])
+
+-- | Widened @f64@ value (as an @f64@ fragment ending in
+-- @f64.reinterpret_i64@) of the binary32 pattern in the low 32
+-- bits of the operand fragment (See Note [Binary32 bitcast
+-- fragments in WasmGC]).
+f64OfF32Bits :: [Instr] -> [Instr]
+f64OfF32Bits w0 =
+  let w = maskWith 4294967295 w0
+      sign = shiftLeft 63 (shiftRightU 31 w)
+      expF32 = maskWith 255 (shiftRightU 23 w)
+      mant = maskWith 8388607 w
+      normBits = addI (addI sign (shiftLeft 52 (expF32 ++ [I_I64Const 896, I_I64Add])))
+                      (shiftLeft 29 mant)
+      clz = mant ++ [I_I64Clz]
+      sigSh = mant ++ (clz ++ [I_I64Const 11, I_I64Sub]) ++ [I_I64Shl]
+      expSub = i64c 937 ++ clz ++ [I_I64Sub]
+      subBits = addI (addI sign (shiftLeft 52 expSub))
+                     (maskWith 4503599627370495 sigSh)
+      subRes = selI32 sign subBits (mant ++ [I_I64Const 0, I_I64Eq])
+  in selI32 subRes normBits (expF32 ++ [I_I64Const 0, I_I64Eq])
+     ++ [I_F64ReinterpretI64]

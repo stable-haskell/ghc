@@ -251,6 +251,8 @@ import WasmGcAst
   , hsAddrFieldArr
   , hsAddrFieldBase
   , hsAddrSubtype
+  , f32BitsOfF64
+  , f64OfF32Bits
   , indexList
   , Instr (..)
   , RecGroup (..)
@@ -569,10 +571,10 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- matches the differential oracle. Element indices are in
 -- element units; an out-of-range element traps in the first
 -- out-of-bounds lane access (fail closed). The @Float#@ twins
--- stay refused: @Float#@ rides the widened @f64@ lane here and
--- this subset has no @f32@ reinterpret lane to recover the
--- stored 32-bit pattern. The vector spellings (@indexWord16X8Array#@
--- etc.) and the @Addr#@-based copies stay refused.
+-- lower through the binary32 bitcast fragments (See Note
+-- [Binary32 bitcasts and Float byte-array accessors in WasmGC]).
+-- The vector spellings (@indexWord16X8Array#@ etc.) and the
+-- @Addr#@-based copies stay refused.
 --
 -- Note [Mutable byte reads and sizes in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -661,11 +663,11 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- @f64.reinterpret_i64@ ('I_F64ReinterpretI64', @0xBF@). Both are
 -- total: every bit pattern, including NaN payloads, infinities and
 -- both signed zeros, is a defined result. The binary32 twins
--- (@castFloatToWord32#@, @castWord32ToFloat#@) stay refused
--- ('floatBitcastGap'): @Float#@ is widened onto @f64@
--- (See Note [Float widening]) and a correct binary32 pattern needs
--- an @f32@ lane this subset does not have, so those spellings fail
--- closed instead of returning the widened @f64@ bits.
+-- (@castFloatToWord32#@, @castWord32ToFloat#@) lower through the
+-- composed binary32 fragments (See Note [Binary32 bitcasts and
+-- Float byte-array accessors in WasmGC]): @Float#@ is widened onto
+-- @f64@ (See Note [Float widening]) and the fragments narrow and
+-- widen on the @i64@ lane, so no @f32@ lane is needed.
 --
 -- Note [Float rounding in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -744,6 +746,32 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- encoders emit it, the five 'WasmGcHeapLowering' sweeps thread it,
 -- and 'WasmGcSimOracle' applies 'abs' (which clears the sign of
 -- @-0.0@ and NaN in GHC.Float, matching the opcode).
+--
+-- Note [Binary32 bitcasts and Float byte-array accessors in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The binary32 twins @castFloatToWord32#@ and
+-- @castWord32ToFloat#@ are ordinary 'primSpec' rows ('f2i' \/
+-- 'i2f': @Word32#@ rides the zero-extended @i64@ lane) over the
+-- composed fragments 'f32BitsOfF64' \/ 'f64OfF32Bits' in
+-- 'WasmGcAst' (See Note [Binary32 bitcast fragments in WasmGC]):
+-- round-to-nearest-even narrowing with subnormal, overflow,
+-- inf\/NaN and signed-zero arms, and widening with subnormal
+-- normalisation. Both are total (bitcasts never trap). This
+-- closes the former @floatBitcastGap@ refusal without an @f32@
+-- lane or a new instruction.
+--
+-- The @Float#@ byte-array accessors (@indexFloatArray#@,
+-- @readFloatArray#@, @writeFloatArray#@; value-only arities 2, 2
+-- and 3 after 'stripVoidStateArgs') mirror the @Double#@ rows one
+-- width down: reads assemble the 4 little-endian bytes with
+-- 'wideGetC' and widen through 'f64OfF32Bits', writes narrow with
+-- 'f32BitsOfF64' and store with 'wideSetC', yielding @i64@ 0.
+-- Reads and writes therefore round-trip the stored binary32
+-- pattern exactly, including subnormals; element indices are in
+-- @Float#@ units (4 bytes) and out-of-range elements trap in the
+-- first lane access (fail closed). @shrinkMutableByteArray#@
+-- stays refused for the reason in See Note [ByteArray resize and
+-- pinned allocation in WasmGC].
 --
 -- Note [Sub-word bit counts in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2321,6 +2349,8 @@ primSpec name = lookup name (table ++ sizedIntRows ++ sizedWordRows)
       -- See Note [Float-word conversions in WasmGC].
       , ("float2Word#", f2i (unary (++ [I_I64TruncUF64])))
       -- See Note [Double-word bitcasts in WasmGC].
+      , ("castFloatToWord32#", f2i (unary f32BitsOfF64))
+      , ("castWord32ToFloat#", i2f (unary f64OfF32Bits))
       , ("castDoubleToWord64#", f2i (unary (++ [I_I64ReinterpretF64])))
       , ("castWord64ToDouble#", i2f (unary (++ [I_F64ReinterpretI64])))
       , ("float2Double#", f1 (unary id))
@@ -2637,6 +2667,8 @@ intrinsicArgCounts =
   , ("writeWideCharArray#", 3)
   , ("indexDoubleArray#", 2), ("readDoubleArray#", 2)
   , ("writeDoubleArray#", 3)
+  , ("indexFloatArray#", 2), ("readFloatArray#", 2)
+  , ("writeFloatArray#", 3)
   , ("sizeofMutableByteArray#", 1), ("getSizeofMutableByteArray#", 1)
   -- See Note [Sequential integer-array atomics in WasmGC]: arities
   -- are counted after 'stripVoidStateArgs' like every other state
@@ -2757,29 +2789,15 @@ concurrencyGap name = lookup name table
         )
       ]
 
--- | Binary32 bitcasts stay refused (See Note [Double-word bitcasts
--- in WasmGC]). Returning the widened @f64@ bits would miscompile
--- @Word32#@.
-floatBitcastGap :: String -> Maybe String
-floatBitcastGap name = lookup name table
-  where
-    table =
-      [ ( "castFloatToWord32#"
-        , "castFloatToWord32# needs an f32 lane (unsupported)"
-        )
-      , ( "castWord32ToFloat#"
-        , "castWord32ToFloat# needs an f32 lane (unsupported)"
-        )
-      ]
-
--- | Refuse with the dedicated concurrency or binary32-bitcast
--- message when one exists, else the generic unknown-primop refusal.
+-- | Refuse with the dedicated concurrency message when one
+-- exists, else the generic unknown-primop refusal. (The binary32
+-- bitcasts formerly refused here lower through 'f32BitsOfF64' \/
+-- 'f64OfF32Bits', See Note [Binary32 bitcasts and Float byte-array
+-- accessors in WasmGC].)
 refusePrimop :: String -> Either String a
 refusePrimop name = case concurrencyGap name of
   Just msg -> refuse msg
-  Nothing -> case floatBitcastGap name of
-    Just msg -> refuse msg
-    Nothing -> refuse ("unsupported primop: " ++ name)
+  Nothing -> refuse ("unsupported primop: " ++ name)
 
 -- | Value-lane sort of a cell primop from the site result reps (See
 -- Note [Sequential synchronisation cells in WasmGC]): boxed values
@@ -3946,8 +3964,8 @@ rawValueSorts te callee env expr = case expr of
                         , "indexCharArray#", "readCharArray#", "writeCharArray#"
                         , "indexWideCharArray#", "readWideCharArray#"
                         , "writeWideCharArray#" ] -> Right [RInt]
-          | name `elem` ["indexDoubleArray#", "readDoubleArray#", "writeDoubleArray#"]
-              -> if name == "writeDoubleArray#" then Right [RInt] else Right [RDouble]
+          | name `elem` ["indexDoubleArray#", "readDoubleArray#", "writeDoubleArray#", "indexFloatArray#", "readFloatArray#", "writeFloatArray#"]
+              -> if name `elem` ["writeDoubleArray#", "writeFloatArray#"] then Right [RInt] else Right [RDouble]
           | name == "sizeofByteArray#" -> Right [RInt]
           | name == "sizeofMutableByteArray#" -> Right [RInt]
           | name == "getSizeofMutableByteArray#" -> Right [RInt]
@@ -8077,6 +8095,26 @@ cmpIntrinsic ctx env name args isTail = do
         valCode <- cmpDblArg ctx env val
         return (wideSetC 8 arrCode idxCode
           (valCode ++ [I_I64ReinterpretF64]), [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    -- See Note [Binary32 bitcasts and Float byte-array accessors
+    -- in WasmGC]: 4-byte little-endian lanes through the binary32
+    -- fragments, mirroring the @Double#@ rows above.
+    "indexFloatArray#" -> case args of
+      [arr, idx] -> do
+        (code, _) <- wideGet 4 False arr idx
+        return (f64OfF32Bits code, [VT_F64])
+      _ -> refuse "intrinsic arity disagrees"
+    "readFloatArray#" -> case args of
+      [arr, idx] -> do
+        (code, _) <- wideGet 4 False arr idx
+        return (f64OfF32Bits code, [VT_F64])
+      _ -> refuse "intrinsic arity disagrees"
+    "writeFloatArray#" -> case args of
+      [arr, idx, val] -> do
+        arrCode <- cmpRefArg ctx env byteRef arr
+        idxCode <- cmpIntArg ctx env idx
+        valCode <- cmpDblArg ctx env val
+        return (wideSetC 4 arrCode idxCode (f32BitsOfF64 valCode), [VT_I64])
       _ -> refuse "intrinsic arity disagrees"
     "sizeofByteArray#" -> case args of
       [arr] -> do
@@ -15967,8 +16005,8 @@ valSortsResolved te idxToRaw callee env expr = case expr of
                       , "indexCharArray#", "readCharArray#", "writeCharArray#"
                       , "indexWideCharArray#", "readWideCharArray#"
                       , "writeWideCharArray#" ] -> Right [VT_I64]
-        | name `elem` ["indexDoubleArray#", "readDoubleArray#"] -> Right [VT_F64]
-        | name == "writeDoubleArray#" -> Right [VT_I64]
+        | name `elem` ["indexDoubleArray#", "readDoubleArray#", "indexFloatArray#", "readFloatArray#"] -> Right [VT_F64]
+        | name `elem` ["writeDoubleArray#", "writeFloatArray#"] -> Right [VT_I64]
         | name == "sizeofByteArray#" -> Right [VT_I64]
         | name == "sizeofMutableByteArray#" -> Right [VT_I64]
         | name == "getSizeofMutableByteArray#" -> Right [VT_I64]
