@@ -49,6 +49,56 @@ public final class Word64Ops implements PrimopFamilySpi {
     return NO_HANDLERS;
   }
 
+  // Fail-closed slot discipline (w285-s1a, sibling families): malformed
+  // shapes refuse with an op-attributed IllegalArgumentException before
+  // any emission instead of surfacing raw JVM bounds/null refusals.
+  // Valid arities delegate unchanged (byte-identical emission).
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "word64 " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  private static IllegalArgumentException refuseNull(String op) {
+    return new IllegalArgumentException(
+        "word64 " + op + " emitter null slot: refusing null builder or slot array");
+  }
+
+  private static IllegalArgumentException refuseSlot(
+      String op, String lane, int position, int slot) {
+    return new IllegalArgumentException(
+        "word64 " + op + " emitter slot index out of bounds: "
+            + lane + " " + position + " saw " + slot + ", want [0, 65535]");
+  }
+
+  private static void checkSlots(String op, int[] a, int[] r) {
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] < 0 || a[i] > 0xFFFF) {
+        throw refuseSlot(op, "arg", i, a[i]);
+      }
+    }
+    for (int i = 0; i < r.length; i++) {
+      if (r[i] < 0 || r[i] > 0xFFFF) {
+        throw refuseSlot(op, "result", i, r[i]);
+      }
+    }
+  }
+
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (cb == null || a == null || r == null) {
+        throw refuseNull(op);
+      }
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      checkSlots(op, a, r);
+      body.emit(cb, a, r);
+    };
+  }
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
   // B3 word-lane descriptor sharing: the private J_I/J_J duplicates now
   // live in EmitterSupport (see Note [B3 Arith Descriptor and Constant
@@ -57,33 +107,35 @@ public final class Word64Ops implements PrimopFamilySpi {
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
-    out.put("popCnt64#", EmitterSupport.unary(
+    out.put("popCnt64#", checked("popCnt64#", 1, 1, EmitterSupport.unary(
         cb -> {
           cb.invokestatic(CD_Long, "bitCount", EmitterSupport.J_I);
           cb.i2l();
-        }));
-    out.put("clz64#", EmitterSupport.unary(
+        })));
+    out.put("clz64#", checked("clz64#", 1, 1, EmitterSupport.unary(
         cb -> {
           cb.invokestatic(CD_Long, "numberOfLeadingZeros", EmitterSupport.J_I);
           cb.i2l();
-        }));
-    out.put("ctz64#", EmitterSupport.unary(
+        })));
+    out.put("ctz64#", checked("ctz64#", 1, 1, EmitterSupport.unary(
         cb -> {
           cb.invokestatic(CD_Long, "numberOfTrailingZeros", EmitterSupport.J_I);
           cb.i2l();
-        }));
-    out.put("byteSwap64#", EmitterSupport.unary(
-        cb -> cb.invokestatic(CD_Long, "reverseBytes", EmitterSupport.J_J)));
-    out.put("bitReverse64#", EmitterSupport.unary(
-        cb -> cb.invokestatic(CD_Long, "reverse", EmitterSupport.J_J)));
+        })));
+    out.put("byteSwap64#", checked("byteSwap64#", 1, 1, EmitterSupport.unary(
+        cb -> cb.invokestatic(CD_Long, "reverseBytes", EmitterSupport.J_J))));
+    out.put("bitReverse64#", checked("bitReverse64#", 1, 1, EmitterSupport.unary(
+        cb -> cb.invokestatic(CD_Long, "reverse", EmitterSupport.J_J))));
     // B3 sharing (see Note [B3 Arithmetic Families Inline & Alloc] in
     // WordFamily): the 64-bit rows are the width-64 instances of the
     // governor's narrow loops (identical stack discipline: operand stack
     // plus the result slot, no scratch locals, so production Codegen slot
     // allocation is unaffected). One shared loop body, byte-identical
     // emission.
-    out.put("pdep64#", (cb, a, r) -> WordFamily.emitPdepNarrow(cb, a, r, 64));
-    out.put("pext64#", (cb, a, r) -> WordFamily.emitPextNarrow(cb, a, r, 64));
+    out.put("pdep64#", checked("pdep64#", 2, 1,
+        (cb, a, r) -> WordFamily.emitPdepNarrow(cb, a, r, 64)));
+    out.put("pext64#", checked("pext64#", 2, 1,
+        (cb, a, r) -> WordFamily.emitPextNarrow(cb, a, r, 64)));
     return Map.copyOf(out);
   }
 
