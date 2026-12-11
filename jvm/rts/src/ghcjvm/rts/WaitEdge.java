@@ -124,7 +124,12 @@ public final class WaitEdge {
    * lose to a concurrent cancel must keep {@link #tryAwake}.
    */
   void awakeUnderLock() {
-    STATE.setRelease(this, State.AWAKE);
+    // Exactly-once settlement (see Note [Deadlock Raises Only At Idle] in
+    // Scheduler): a single CAS attempt, never a blind store, so an edge a
+    // concurrent cancel already settled CANCELLED can never resurrect to
+    // AWAKE and apply a stale wake. Callers that proved BLOCKED under
+    // RtsLock.LOCK observe the identical AWAKE post-state.
+    STATE.compareAndSet(this, State.BLOCKED, State.AWAKE);
   }
 
   /** CAS BLOCKED → CANCELLED. Returns false if already settled. */

@@ -15,10 +15,16 @@ public final class ForkOps {
     return spawn(scheduler, parent, action, parent.capId, false);
   }
 
-  /** Spawn an unbound, capability-locked child on the unsigned CPU residue. */
+  /**
+   * Spawn an unbound, capability-locked child on the CPU residue. The base
+   * contract interprets the capability modulo the capability count with
+   * Haskell {@code mod} (floor) semantics, so negative and oversized
+   * indices land on the same capability native GHC selects;
+   * {@code remainderUnsigned} would send negative indices elsewhere.
+   */
   public static ThreadId forkOn(Fiber parent, long cpu, Object action) {
     Scheduler scheduler = ownedScheduler(parent);
-    int cap = (int) Long.remainderUnsigned(cpu, scheduler.caps.size());
+    int cap = Math.floorMod(cpu, scheduler.caps.size());
     return spawn(scheduler, parent, action, cap, true);
   }
 

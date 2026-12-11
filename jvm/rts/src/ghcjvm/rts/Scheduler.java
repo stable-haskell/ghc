@@ -3218,6 +3218,21 @@ public final class Scheduler implements Waker {
     List<Fiber> owners = snap.fiberOwners();
     boolean wokeAny = false;
     synchronized (RtsLock.LOCK) {
+      // Note [Deadlock Raises Only At Idle]: a BLOCK/YIELD-boundary census
+      // is not an idle scheduler. While any capability still holds runnable
+      // work (run queue, direct handoff, or an unapplied inbox wake) a
+      // blocked MVar/STM waiter may yet be woken normally, so raising
+      // BlockedIndefinitely here would pre-empt that wakeup (and any
+      // weak finalizer the runnable work is about to run). The idle leg
+      // re-checks under the same lock before its fresh-census raise.
+      if (directHandoff != null) {
+        return false;
+      }
+      for (Capability cap : caps) {
+        if (!cap.runq.isEmpty() || cap.inboxPending) {
+          return false;
+        }
+      }
       for (int i = 0; i < owners.size() && i < retained.length; i++) {
         if (retained[i]) {
           continue;
@@ -3232,7 +3247,12 @@ public final class Scheduler implements Waker {
           payload = RtsExceptions.nonTermination();
         } else if (block instanceof StmRetryGroup || block instanceof TVar) {
           payload = RtsExceptions.blockedIndefinitelyOnSTM();
-        } else if (block instanceof MVar || block instanceof ThrowToBlocker) {
+        } else if (block instanceof MVar) {
+          // A ThrowToBlocker sender is not an MVar waiter: it parks for the
+          // target's raise/death acknowledgement, which the target's own
+          // deadlock raise (or death drain) releases. Raising
+          // BlockedIndefinitelyOnMVar on the sender would cancel the
+          // in-flight throwTo and deliver the wrong exception (INV-RTS-002).
           payload = RtsExceptions.blockedIndefinitelyOnMVar();
         } else {
           continue;
@@ -3351,8 +3371,12 @@ public final class Scheduler implements Waker {
       if (directHandoff != null || !caps.get(0).runq.isEmpty()) {
         return true;
       }
+      // ThrowToBlocker senders are never deadlock-raised here (see the
+      // matching arm in wakeDeadlockedFibers): they park for the target's
+      // raise/death acknowledgement, and the target's own raise above
+      // releases them. Only genuine MVar/STM/black-hole waits are raised.
       for (int preferNonRoot = 0; preferNonRoot < 2; preferNonRoot++) {
-        for (int pass = 0; pass < 2; pass++) {
+        for (int pass = 0; pass < 1; pass++) {
           for (Fiber bf : registry) {
             if ((preferNonRoot == 0) != (bf != root)) {
               continue;
@@ -3368,22 +3392,14 @@ public final class Scheduler implements Waker {
             }
             Object block = bf.blockedOn;
             Object payload;
-            if (pass == 0) {
-              if (block instanceof Thunk) {
-                payload = RtsExceptions.nonTermination();
-              } else if (block instanceof StmRetryGroup || block instanceof TVar) {
-                payload = RtsExceptions.blockedIndefinitelyOnSTM();
-              } else if (block instanceof MVar) {
-                payload = RtsExceptions.blockedIndefinitelyOnMVar();
-              } else {
-                continue;
-              }
+            if (block instanceof Thunk) {
+              payload = RtsExceptions.nonTermination();
+            } else if (block instanceof StmRetryGroup || block instanceof TVar) {
+              payload = RtsExceptions.blockedIndefinitelyOnSTM();
+            } else if (block instanceof MVar) {
+              payload = RtsExceptions.blockedIndefinitelyOnMVar();
             } else {
-              if (block instanceof ThrowToBlocker) {
-                payload = RtsExceptions.blockedIndefinitelyOnMVar();
-              } else {
-                continue;
-              }
+              continue;
             }
             CancelResult cr = bf.clearBlockForAsync();
             if (cr == CancelResult.REMOVED) {
