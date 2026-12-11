@@ -583,7 +583,9 @@ static int cleanup_finish(pid_t child, int status_fd, int exact_ready,
          * every host: kill() on an owned live-or-zombie child never
          * reports EPERM, so any failure there is genuinely alarming.
          */
-        if (killpg(child, SIGKILL) != 0) {
+        if (child <= 1) {
+            kf = 1;
+        } else if (kill(-child, SIGKILL) != 0) {
             int e = errno;
             if (e != ESRCH
 #if defined(__APPLE__)
