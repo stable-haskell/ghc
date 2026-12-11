@@ -643,19 +643,30 @@ verifyElfStub bs = verifyElf ElfPie ElfX86_64 bs >> Right ()
 -- segment (across both @\/@ and @\\@), no POSIX or Windows drive/UNC
 -- prefix, and no control character (a newline or tab in a path would
 -- inject extra lines into the line-oriented response files this
--- module emits).
+-- module emits). A segment made only of dots and spaces with at
+-- least two dots (@.. @, @...@, @.. .@) also escapes confinement:
+-- Win32 path normalization strips trailing spaces and dots from
+-- each segment, collapsing such a segment onto @..@ (or the empty
+-- segment) on Windows RIDs even though it is not textually @..@.
+-- A lone @.@ segment (current directory) stays confined.
 isConfinedPath :: FilePath -> Bool
 isConfinedPath p =
   not (null p)
     && not (any isControl p)
     && not (isAbs p)
-    && ".." `notElem` splitPath p
+    && not (any isEscapeSegment (splitPath p))
   where
     isAbs :: FilePath -> Bool
     isAbs ('/' : _) = True
     isAbs ('\\' : _) = True
     isAbs (d : ':' : _) | isAlpha d = True
     isAbs _ = False
+    isEscapeSegment :: String -> Bool
+    isEscapeSegment seg =
+      length (filter (== '.') seg) >= 2 && all isDotOrSpace seg
+      where
+        isDotOrSpace :: Char -> Bool
+        isDotOrSpace c = c == '.' || c == ' '
     splitPath :: FilePath -> [String]
     splitPath = splitSeps
     splitSeps :: String -> [String]
@@ -807,13 +818,20 @@ validateIlcCapFlags flags
     checkRidFlags rids =
       Left ("refusing conflicting ilc runtimeidentifiers: " ++ unwords rids)
     -- A flag token is one response-file token: embedded whitespace
-    -- or a control character would split it into extra injected
-    -- lines when emitted, so such flags refuse fail-closed.
+    -- would split it into extra injected tokens when emitted, and
+    -- an embedded control character (e.g. @\\x01@, which is neither
+    -- whitespace nor printable) would smuggle invisible bytes into
+    -- the response file, so both refuse fail-closed. The control
+    -- case matters because the whitespace predicate alone admits
+    -- every non-space control character.
     checkFlagTokens :: [String] -> Either String ()
-    checkFlagTokens fs = case filter (any isSpace) fs of
+    checkFlagTokens fs = case filter badToken fs of
       (bad : _) ->
-        Left ("refusing ilc capability flag with whitespace: " ++ bad)
+        Left ("refusing ilc capability flag with whitespace/control: " ++ bad)
       [] -> Right ()
+      where
+        badToken :: String -> Bool
+        badToken tok = any isSpace tok || any isControl tok
     -- Reference flags (@-r:<path>@, the shape 'ilcResponseFile'
     -- emits) must name confined build-directory inputs: an absolute,
     -- traversal, or remote reference would read outside the build.
@@ -829,9 +847,15 @@ validateIlcCapFlags flags
 -- non-blank (missing), neither @"."@ nor confined-path escapes
 -- (absolute paths, @..@ escapes, control characters, and remote URLs
 -- via 'confineOutputPath' are refused), free of path separators (an
--- assembly name is not a path), and free of @.dll@\/@.exe@ suffixes
+-- assembly name is not a path), free of @.dll@\/@.exe@ suffixes
 -- in any letter case (the pipeline appends extensions itself via
--- 'aotBundleFiles').
+-- 'aotBundleFiles'), with no leading or trailing whitespace and no
+-- trailing dot (loaders and filesystems strip both, so an
+-- edge-padded name would silently resolve to a different assembly),
+-- and free of the Windows-invalid filename characters
+-- @< > " | ? *@ (bundle members are emitted as filenames, so such
+-- a name is unrepresentable on a supported RID). Interior spaces
+-- remain accepted.
 validateAssemblyName :: String -> Either String String
 validateAssemblyName "" = Left "refusing empty assembly name"
 validateAssemblyName app
@@ -840,10 +864,24 @@ validateAssemblyName app
       Left "refusing assembly name '.': not a simple name"
   | otherwise = do
       confined <- confineOutputPath app
+      checkEdges confined
       checkSeparators confined
+      checkInvalidChars confined
       checkSuffix confined
       Right confined
   where
+    checkEdges :: String -> Either String ()
+    checkEdges s
+      | leadingSpace s || trailingSpaceOrDot s =
+          Left ("refusing assembly name with edge whitespace/dot: " ++ s)
+      | otherwise = Right ()
+    leadingSpace :: String -> Bool
+    leadingSpace (c : _) = isSpace c
+    leadingSpace [] = False
+    trailingSpaceOrDot :: String -> Bool
+    trailingSpaceOrDot s = case reverse s of
+      (c : _) -> isSpace c || c == '.'
+      [] -> False
     checkSeparators :: String -> Either String ()
     checkSeparators s
       | any isSep s =
@@ -851,6 +889,14 @@ validateAssemblyName app
       | otherwise = Right ()
     isSep :: Char -> Bool
     isSep c = c == '/' || c == '\\' || c == ':'
+    checkInvalidChars :: String -> Either String ()
+    checkInvalidChars s
+      | any isInvalid s =
+          Left ("refusing assembly name with invalid filename character: " ++ s)
+      | otherwise = Right ()
+    isInvalid :: Char -> Bool
+    isInvalid c =
+      c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'
     checkSuffix :: String -> Either String ()
     checkSuffix s
       | any (`isSuffixOf` map toLower s) [".dll", ".exe"] =

@@ -162,6 +162,14 @@ renderCppDefinesB11 isAot =
 -- match (see Note [Tier11 B3 Target Probes]). The five comparisons
 -- name the 'hostileHostMacros' entries one by one; the regression
 -- gate pins the hostile list itself so the two cannot drift apart.
+--
+-- Each definition is matched under its macro name: an optional
+-- @-D@ prefix and any @=value@ suffix (the exact emission shape of
+-- 'clrCppDefines', e.g. @-Dlinux_HOST_OS=1@) are stripped before
+-- comparison, so a hostile macro leaks a hit in every spelling a
+-- caller can supply instead of only the bare-name spelling one
+-- particular caller happens to pre-strip. Matching stays
+-- case-sensitive: a near-miss spelling is a different macro.
 clrLeakedHostMacrosB11 :: [String] -> [String]
 clrLeakedHostMacrosB11 defs =
   [macro | (macro, hit) <- zip hostileHostMacros hits, hit]
@@ -176,13 +184,24 @@ clrLeakedHostMacrosB11 defs =
       let acc' = mark acc def in acc' `seq` foldDefs acc' rest
     mark :: [Bool] -> String -> [Bool]
     mark [seenX86, seenAarch64, seenDarwin, seenLinux, seenMingw] def =
-      [ seenX86 || def == "x86_64_HOST_ARCH"
-      , seenAarch64 || def == "aarch64_HOST_ARCH"
-      , seenDarwin || def == "darwin_HOST_OS"
-      , seenLinux || def == "linux_HOST_OS"
-      , seenMingw || def == "mingw32_HOST_OS"
-      ]
+      let name = macroNameOf def
+      in [ seenX86 || name == "x86_64_HOST_ARCH"
+         , seenAarch64 || name == "aarch64_HOST_ARCH"
+         , seenDarwin || name == "darwin_HOST_OS"
+         , seenLinux || name == "linux_HOST_OS"
+         , seenMingw || name == "mingw32_HOST_OS"
+         ]
     mark seen _def = seen
+    -- | The macro name carried by one definition token: drop an
+    -- optional @-D@ prefix, then drop any @=value@ suffix. Total
+    -- on every input, including @""@ and bare @-D@.
+    macroNameOf :: String -> String
+    macroNameOf def =
+      takeWhile (/= '=') (dropD def)
+      where
+        dropD :: String -> String
+        dropD ('-' : 'D' : rest) = rest
+        dropD other = other
 
 -- | From a list of @-D@ macro names, return those that leak host identity.
 clrLeakedHostMacros :: [String] -> [String]

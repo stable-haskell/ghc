@@ -406,6 +406,29 @@ checkTypeSigDepth depth
       Left "blob: type signature nesting exceeds maximum depth"
   | otherwise = Right ()
 
+-- | Fail closed on a @SZARRAY@ element type that cannot appear in
+-- value position (ECMA-335 II.23.2.12): @VOID@ is the absence of a
+-- type, so an array of @VOID@ is corrupt input, never an empty
+-- array. The encoder and decoder share this gate, so a blob the
+-- encoder refuses can never arrive through the decoder either.
+checkSzArrayElem :: CilType -> Either String ()
+checkSzArrayElem TVoid =
+  Left "blob: SZARRAY of VOID is not a valid type signature"
+checkSzArrayElem _otherElem = Right ()
+
+-- | Fail closed on a @BYREF@ pointee that cannot appear in value
+-- position (ECMA-335 II.23.2.12): @BYREF@ to @VOID@ takes the
+-- address of nothing, and a nested @BYREF@ (a managed pointer to a
+-- managed pointer) is not a CLI type. Shared by the encoder and
+-- the decoder so the accepted @Type@ language stays identical in
+-- both directions.
+checkByRefPointee :: CilType -> Either String ()
+checkByRefPointee TVoid =
+  Left "blob: BYREF to VOID is not a valid type signature"
+checkByRefPointee (TByRef _nested) =
+  Left "blob: BYREF to BYREF is not a valid type signature"
+checkByRefPointee _otherPointee = Right ()
+
 -- | ECMA-335 II.23.2.12 @Type@ signature (@ELEMENT_TYPE_*@ codes).
 encodeTypeSig :: TypeRefResolver -> CilType -> Either String [Word8]
 encodeTypeSig resolve ty = encodeTypeSigAt resolve 0 ty
@@ -440,10 +463,14 @@ encodeTypeSigAt resolve depth ty = do
       coded <- resolve ref >>= encodeTypeDefOrRef
       countBytes <- encodeSigCount coded
       Right (0x11 : countBytes)
-    TSzArray elemTy -> (0x1D :) <$> encodeTypeSigAt resolve (depth + 1) elemTy
+    TSzArray elemTy -> do
+      _ <- checkSzArrayElem elemTy
+      (0x1D :) <$> encodeTypeSigAt resolve (depth + 1) elemTy
     -- ECMA-335 II.23.2.12 @ELEMENT_TYPE_BYREF@ is 0x10, followed by
     -- the pointed-to @Type@.
-    TByRef pointeeTy -> (0x10 :) <$> encodeTypeSigAt resolve (depth + 1) pointeeTy
+    TByRef pointeeTy -> do
+      _ <- checkByRefPointee pointeeTy
+      (0x10 :) <$> encodeTypeSigAt resolve (depth + 1) pointeeTy
     TGenericInst headTy args -> case headTy of
       TClass _ -> genericInst 0x12
       TValueType _ -> genericInst 0x11
@@ -509,9 +536,11 @@ decodeTypeSigAt unresolve depth bytes = case bytes of
     0x12 -> classOrValue TClass rest
     0x1D -> do
       (elemTy, rest1) <- decodeTypeSigAt unresolve (depth + 1) rest
+      _ <- checkSzArrayElem elemTy
       Right (TSzArray elemTy, rest1)
     0x10 -> do
       (pointeeTy, rest1) <- decodeTypeSigAt unresolve (depth + 1) rest
+      _ <- checkByRefPointee pointeeTy
       Right (TByRef pointeeTy, rest1)
     0x15 -> case rest of
       (code2 : rest2) | code2 == 0x11 || code2 == 0x12 -> do
@@ -596,19 +625,27 @@ decodeTypeList unresolve count restBytes = go count restBytes []
       (ty, rest1) <- decodeTypeSig unresolve restTail
       go (n - 1) rest1 (ty : acc)
 
--- | Decode a compressed unsigned integer and prove its encoding is
--- the canonical minimal form by re-encoding: the bytes consumed by
--- 'decodeCompressedUInt' must be exactly @encodeCompressedUInt v@.
--- 'decodeCompressedUInt' already refuses non-canonical forms; this
--- gate additionally pins the consumed prefix so a future decoder
--- change cannot silently widen the accepted encoding language.
+-- | Decode a compressed unsigned integer in signature position and
+-- prove its encoding is the canonical minimal ECMA-335 form by
+-- re-encoding: the bytes consumed by 'decodeCompressedUInt' must be
+-- exactly @encodeCompressedUInt v@, and @v@ must fit the 29-bit
+-- range ('maxSigCount'). 'decodeCompressedUInt' already refuses
+-- non-canonical forms; this gate additionally pins the consumed
+-- prefix so a future decoder change cannot silently widen the
+-- accepted encoding language, and refuses the 5-byte writer
+-- extension outright: a value above @0x1FFFFFFF@ is canonical as a
+-- heap length but corrupt wherever a signature count or coded
+-- index is expected, so this signature-position gate fails closed
+-- on it instead of round-tripping it through the extension.
 checkCanonicalCompressedUInt :: [Word8] -> Either String Word32
 checkCanonicalCompressedUInt bytes = do
   (v, tailBytes) <- decodeCompressedUInt bytes
   let consumed = take (length bytes - length tailBytes) bytes
-  if encodeCompressedUInt v == consumed
-    then Right v
-    else Left "blob: non-canonical compressed integer encoding"
+  if encodeCompressedUInt v /= consumed
+    then Left "blob: non-canonical compressed integer encoding"
+    else if v > maxSigCount
+      then Left "blob: signature count exceeds 29-bit compressed range"
+      else Right v
 
 -- | Split a coded @TypeDefOrRef@ value into table and row, refusing
 -- coded values wider than the 29-bit compressed range (see
@@ -836,8 +873,12 @@ encodeCustomAttributeTypeArray typeNames =
 -- ---------------------------------------------------------- text codecs
 
 -- | Encode a 'String' as UTF-8 bytes (for the @#Strings@ heap and
--- @SerString@ values). Surrogate code points are encoded as 3-byte
--- sequences; astral characters use 4-byte sequences.
+-- @SerString@ values). Lone surrogate code points have no valid
+-- UTF-8 encoding (the former 3-byte CESU-8 form is rejected by
+-- strict UTF-8 readers, including this project's own decoder), so
+-- they encode as U+FFFD REPLACEMENT CHARACTER, matching the .NET
+-- default replacement fallback; astral characters use 4-byte
+-- sequences.
 encodeUtf8 :: String -> [Word8]
 encodeUtf8 s = encodeUtf8B7 s []
 
@@ -1024,11 +1065,15 @@ encodeUtf8B7 :: String -> [Word8] -> [Word8]
 encodeUtf8B7 [] out = out
 encodeUtf8B7 (c : cs) out = emitUtf8 c (encodeUtf8B7 cs out)
 
--- | Emit one UTF-8 character onto a builder output.
+-- | Emit one UTF-8 character onto a builder output. Lone
+-- surrogates (@U+D800..U+DFFF@) emit U+FFFD instead of the invalid
+-- 3-byte CESU-8 sequence (see 'encodeUtf8').
 emitUtf8 :: Char -> [Word8] -> [Word8]
 emitUtf8 c tailBs =
   let n = ord c
-  in if n <= 0x7F then fromIntegral n : tailBs
+  in if 0xD800 <= n && n <= 0xDFFF then
+      0xEF : 0xBF : 0xBD : tailBs
+    else if n <= 0x7F then fromIntegral n : tailBs
     else if n <= 0x7FF then
       fromIntegral (0xC0 .|. (n `shiftR` 6))
         : fromIntegral (0x80 .|. (n .&. 0x3F)) : tailBs
