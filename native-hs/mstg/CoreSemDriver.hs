@@ -585,13 +585,30 @@ hashModule hcfg home st (ms, guts) = do
 -- derive identical epochs deterministically across runs.
 driverSemEpoch :: DriverConfig -> Word64
 driverSemEpoch cfg = semEpochFor
-  (["core-sem-driver-2", "rts-abi-1", "unfolding-std", "cache-format-epoch:" ++ show defaultSemEpoch]
-  ++ filter (not . isPathFlag) (dcExtraFlags cfg)
+  -- Tag bumped -2 -> -3 (W291g02): the flag normalization below
+  -- changes which flags partition the epoch, so old and new
+  -- derivations must never alias.
+  (["core-sem-driver-3", "rts-abi-1", "unfolding-std", "cache-format-epoch:" ++ show defaultSemEpoch]
+  ++ epochFlags (dcExtraFlags cfg)
   ++ ["ghc-libdir:" ++ dcGhcLibdir cfg]
   ++ ["nominal:" ++ t | t <- Set.toList (dcNominalTags cfg)])
   where
-    isPathFlag ('-' : 'i' : _) = True
-    isPathFlag _ = False
+    -- Fail-closed flag normalization (W291g02): only unambiguous
+    -- include-path forms are excluded -- the separate @-i DIR@ pair
+    -- (flag and path argument together) and attached @-i/@DIR@,
+    -- @-i.@DIR@ spellings. The old @('-':'i':_)@ prefix test also
+    -- dropped semantic flags such as @-imacros FILE@ (preprocessor
+    -- input, which changes Core) and left the @DIR@ of a separate
+    -- @-i DIR@ pair behind as a stray epoch component. Anything
+    -- not provably path-only stays in the epoch: uncertainty
+    -- partitions the cache (safe miss), never shares it.
+    epochFlags [] = []
+    epochFlags ("-i" : _arg : rest) = epochFlags rest
+    epochFlags (f : rest)
+      | isAttachedInclude f = epochFlags rest
+      | otherwise = f : epochFlags rest
+    isAttachedInclude ('-' : 'i' : c : _) = c == '/' || c == '.'
+    isAttachedInclude _ = False
 
 hasherConfigOf :: DriverConfig -> Set String -> HasherConfig
 hasherConfigOf cfg home = defaultHasherConfig
@@ -772,26 +789,34 @@ driverUsage = intercalate "\n"
   , "  --verify-receipt --cache-dir DIR HEX PROJIDX"
   ]
 
--- | Common CLI flags shared by the subcommands.
-parseCommon :: [String] -> (DriverConfig, [String])
+-- | Common CLI flags shared by the subcommands. A flag missing its
+-- argument is a hard 'Left' (W291g02): the old fall-through treated
+-- a trailing @--ghc-libdir@ as an input filename and failed later
+-- inside the GHC session with an unrelated message.
+parseCommon :: [String] -> Either String (DriverConfig, [String])
 parseCommon = go defaultDriverConfig
   where
-    go cfg [] = (cfg, [])
+    go cfg [] = Right (cfg, [])
     go cfg ("--ghc-libdir" : d : rest) = go (cfg { dcGhcLibdir = d }) rest
     go cfg ("--hi-dir" : d : rest) = go (cfg { dcHiDir = Just d }) rest
     go cfg ("--cache-dir" : d : rest) = go (cfg { dcCacheDir = Just d }) rest
     go cfg ("--nominal-tag" : t : rest) =
       go (cfg { dcNominalTags = Set.insert t (dcNominalTags cfg) }) rest
-    go cfg (f : rest) =
-      let (cfg', fs) = go cfg rest
-      in (cfg', f : fs)
+    go cfg (f : rest)
+      | f `elem` knownValueFlags = Left (f ++ " requires an argument")
+      | otherwise = case go cfg rest of
+          Right (cfg', fs) -> Right (cfg', f : fs)
+          Left e -> Left e
+    knownValueFlags = ["--ghc-libdir", "--hi-dir", "--cache-dir", "--nominal-tag"]
 
 -- | CLI entry point: @--hash-core@, @--compile-graph --cache-dir DIR@,
 -- @--verify-receipt@.
 driverMain :: [String] -> IO ()
 driverMain args = case args of
   ("--hash-core" : rest) -> do
-    let (cfg, files) = parseCommon rest
+    (cfg, files) <- case parseCommon rest of
+      Left e -> usageFail e
+      Right cf -> return cf
     when (null files) (usageFail "no input files")
     r <- hashCoreFiles cfg files
     case r of
@@ -801,7 +826,9 @@ driverMain args = case args of
           forM_ (shMembers sh) $ \(v, i) ->
             putStrLn (mhModule mh ++ " " ++ occOf v ++ " " ++ show i ++ " " ++ hash256Hex (shSem sh))
   ("--compile-graph" : rest) -> do
-    let (cfg, files) = parseCommon rest
+    (cfg, files) <- case parseCommon rest of
+      Left e -> usageFail e
+      Right cf -> return cf
     when (null files) (usageFail "no input files")
     when (dcCacheDir cfg == Nothing) (usageFail "--cache-dir is required")
     r <- compilePackageGraph cfg files
@@ -814,10 +841,12 @@ driverMain args = case args of
         putStrLn ("cached=" ++ show (length (cachedSccs res))
           ++ " recompiled=" ++ show (length (recompiledSccs res)))
   ("--verify-receipt" : rest) -> do
-    let (cfg, positional) = parseCommon rest
+    (cfg, positional) <- case parseCommon rest of
+      Left e -> usageFail e
+      Right cf -> return cf
     case (dcCacheDir cfg, positional) of
-      (Just dir, [hex, projS]) -> case reads projS of
-        [(proj, "")] -> do
+      (Just dir, [hex, projS]) -> case cliProj projS of
+        Just proj -> do
           -- Epoch-checked (W290g10): the CLI flags above must
           -- reproduce the compile-time 'driverSemEpoch', or the
           -- receipt is refused fail-closed.
@@ -835,10 +864,20 @@ driverMain args = case args of
                   ++ " seed=" ++ show (receiptSeed rc)
                   ++ " tests=" ++ show (receiptNumTests rc)
                   ++ " passed=" ++ show (receiptPassed rc))
-        _ -> usageFail "PROJIDX must be an integer"
+        Nothing -> usageFail "PROJIDX must be a non-negative decimal integer"
       _ -> usageFail "--verify-receipt --cache-dir DIR HEX PROJIDX"
   _ -> usageFail "expected --hash-core | --compile-graph | --verify-receipt"
   where
+    -- Strict CLI projIdx (W291g02): unsigned ASCII decimal in 'Int'
+    -- range only. Bare 'reads' accepted hex (@0x10@), signs and
+    -- surrounding spaces, and wrapped overflow modulo 2^64.
+    cliProj s
+      | null s || not (all isDigit s) = Nothing
+      | otherwise = case reads s :: [(Integer, String)] of
+          [(n, "")] | n <= toInteger (maxBound :: Int) -> Just (fromIntegral n)
+          _ -> Nothing
+      where
+        isDigit c = c >= '0' && c <= '9'
     occOf v = occNameString (getOccName (varName v))
     dieErr e = hPutStrLn stderr ("coresem-driver: " ++ e) >> exitFailure
     usageFail e = hPutStrLn stderr ("coresem-driver: " ++ e ++ "\n" ++ driverUsage) >> exitFailure

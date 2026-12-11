@@ -296,12 +296,21 @@ varint64 w0
 -- config, encoded canonically (sorted, length-prefixed), so
 -- identical configs hash identically and any drift re-salts
 -- every digest deterministically.
+--
+-- The home-module set joins the salt in W291g02, by the same
+-- argument: whether a reference resolves as a home 'ExtSemRef'
+-- or a canonical external triple is a property of the whole
+-- compilation context, so hashing one file standalone and inside
+-- a package must not silently share digests for its leaf SCCs.
+-- Drift partitions (safe miss); identical contexts still hit.
 epochSalt :: HasherConfig -> BB.Builder
 epochSalt cfg =
   tag 0x60 <> varint64 (hcEpoch cfg) <> putText (hcUnfolding cfg)
   <> varint (length nominals) <> mconcat (map putText nominals)
+  <> varint (length homes) <> mconcat (map putText homes)
   where
     nominals = Set.toList (hcNominalTags cfg)
+    homes = Set.toList (hcHomeModules cfg)
 
 putRole :: Role -> BB.Builder
 putRole Nominal = tag 0x01

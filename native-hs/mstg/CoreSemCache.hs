@@ -478,7 +478,14 @@ decodeEntryJSONWith mEpoch bs = do
   case v of
     JObj fs -> do
       case mEpoch of
-        Nothing -> return ()
+        -- Legacy unstamped reads accept any epoch value, but a
+        -- present stamp must still be exactly one well-formed
+        -- unsigned literal (W291g02): duplicate or overflowing
+        -- stamps are malformed at every mode.
+        Nothing -> case filter (\fkey -> fkey == "epoch") (map fst fs) of
+          [] -> return ()
+          ["epoch"] -> reqWord64 fs "epoch" >> return ()
+          _ -> Left "duplicate field: epoch"
         Just want -> do
           -- Exactly one stamp: 'lookup' would otherwise honour the
           -- first of two crafted @epoch@ fields and ignore the
@@ -491,6 +498,10 @@ decodeEntryJSONWith mEpoch bs = do
           if got == want then return () else Left "epoch mismatch: stale cache format"
       h <- reqStr fs "semHash" >>= hash256FromHex
       proj <- reqInt fs "projIdx"
+      -- Negative slots never decode (W291g02): writers refuse them
+      -- at memory and disk layers, so a negative @projIdx@ in a
+      -- file is corrupt, not a slow-path miss.
+      if proj < 0 then Left "projIdx: need non-negative" else Right ()
       arity <- reqInt fs "arity"
       whnf <- reqBool fs "isWhnf"
       osa <- reqInts fs "oneShotArgs"
@@ -499,22 +510,22 @@ decodeEntryJSONWith mEpoch bs = do
       isize <- reqInt fs "inlineSize"
       unfHex <- reqStr fs "unfolding"
       unf <- bytesOfHex unfHex
-      mstg <- case lookup "mstg" fs of
-        Just JNull -> Right Nothing
-        Just (JStr s) -> fmap Just (hash256FromHex s)
-        Just (JNum _) -> Left "mstg: need string or null"
-        Just (JBool _) -> Left "mstg: need string or null"
-        Just (JArr _) -> Left "mstg: need string or null"
-        Just (JObj _) -> Left "mstg: need string or null"
-        Nothing -> Left "missing field: mstg"
-      recs <- case lookup "receipts" fs of
-        Just (JArr rs) -> mapM parseReceipt rs
-        Just (JStr _) -> Left "receipts: need array"
-        Just (JNum _) -> Left "receipts: need array"
-        Just (JBool _) -> Left "receipts: need array"
-        Just JNull -> Left "receipts: need array"
-        Just (JObj _) -> Left "receipts: need array"
-        Nothing -> Left "receipts: need array"
+      mstgV <- reqField fs "mstg"
+      mstg <- case mstgV of
+        JNull -> Right Nothing
+        JStr s -> fmap Just (hash256FromHex s)
+        JNum _ -> Left "mstg: need string or null"
+        JBool _ -> Left "mstg: need string or null"
+        JArr _ -> Left "mstg: need string or null"
+        JObj _ -> Left "mstg: need string or null"
+      recsV <- reqField fs "receipts"
+      recs <- case recsV of
+        JArr rs -> mapM parseReceipt rs
+        JStr _ -> Left "receipts: need array"
+        JNum _ -> Left "receipts: need array"
+        JBool _ -> Left "receipts: need array"
+        JNull -> Left "receipts: need array"
+        JObj _ -> Left "receipts: need array"
       return SemSummaryEntry
         { semHash = h
         , semProjIdx = proj
@@ -533,6 +544,7 @@ decodeEntryJSONWith mEpoch bs = do
       p <- reqStr rfs "propertyId"
       s <- reqWord64 rfs "seed"
       n <- reqInt rfs "numTests"
+      if n < 0 then Left "numTests: need non-negative" else Right ()
       b <- reqBool rfs "passed"
       return (PropertyReceipt p s n b)
     parseReceipt (JStr _) = Left "receipt: need object"
@@ -569,6 +581,7 @@ parseSymbolRow (JObj fs) = do
   c2 <- reqInt fs "col2"
   h <- reqStr fs "sem" >>= hash256FromHex
   p <- reqInt fs "proj"
+  if p < 0 then Left "proj: need non-negative" else Right ()
   return (SymbolEntry cc u m o ns f l1 c1 l2 c2 h p)
 parseSymbolRow (JStr _) = Left "symbol: need object"
 parseSymbolRow (JNum _) = Left "symbol: need object"
@@ -618,8 +631,9 @@ decodeSymbolsJSONMode mEpoch bs = do
         Nothing -> return ()
         Just want ->
           if got == want then return () else Left "symbols: epoch mismatch"
-      case lookup "symbols" fs of
-        Just (JArr xs) -> mapM parseSymbolRow xs
+      symsV <- reqField fs "symbols"
+      case symsV of
+        JArr xs -> mapM parseSymbolRow xs
         _ -> Left "symbols: need array"
     JStr _ -> Left "symbols: need array or stamped object"
     JNum _ -> Left "symbols: need array or stamped object"
@@ -630,11 +644,20 @@ decodeSymbolsJSONMode mEpoch bs = do
 -- whole input succeeds; anything else (no parse, a partial parse, or
 -- ambiguity) fails closed. The three list shapes are exhaustive, so
 -- no whole-pattern wildcard is needed.
+--
+-- The parse runs through 'Integer' with an explicit @Int@ range
+-- check (W291g02): @reads@ at type 'Int' wraps out-of-range
+-- literals modulo 2^64, so a crafted @projIdx@ of @2^64@ aliased
+-- slot @0@ and passed the disk identity check. Out-of-range values
+-- are now refused fail-closed, mirroring 'parseWord64Strict'.
 readsInt :: String -> Either String Int
 readsInt s
   | not (isDecimal s) = Left "bad number"
-  | otherwise = case reads s of
-      [(n, rest)] -> if null rest then Right n else Left "bad number"
+  | otherwise = case reads s :: [(Integer, String)] of
+      [(n, rest)]
+        | null rest && n >= toInteger (minBound :: Int) && n <= toInteger (maxBound :: Int) ->
+            Right (fromIntegral n)
+        | otherwise -> Left "bad number"
       [] -> Left "bad number"
       (_ : _ : _) -> Left "bad number"
   where
@@ -644,27 +667,41 @@ readsInt s
     isDecimal ds = not (null ds) && all isDigit ds
     isDigit c = c >= '0' && c <= '9'
 
+-- | Exactly-one field lookup (W291g02): 'lookup' is first-wins, so a
+-- crafted duplicate @projIdx@\/@semHash@\/receipt field rode along
+-- behind the honest first occurrence. Every required field (entry,
+-- receipt and symbol rows alike) must now occur exactly once;
+-- missing and duplicate fields both fail closed. Unknown fields are
+-- tolerated (forward-compatible); duplicates of any name are not.
+reqField :: [(String, JVal)] -> String -> Either String JVal
+reqField fs k = case [v | (k', v) <- fs, k' == k] of
+  [v] -> Right v
+  [] -> Left ("missing field: " ++ k)
+  (_ : _ : _) -> Left ("duplicate field: " ++ k)
+
 reqStr :: [(String, JVal)] -> String -> Either String String
-reqStr fs k = case lookup k fs of
-  Just (JStr s) -> Right s
-  Just (JNum _) -> Left (k ++ ": need string")
-  Just (JBool _) -> Left (k ++ ": need string")
-  Just JNull -> Left (k ++ ": need string")
-  Just (JArr _) -> Left (k ++ ": need string")
-  Just (JObj _) -> Left (k ++ ": need string")
-  Nothing -> Left ("missing field: " ++ k)
+reqStr fs k = do
+  v <- reqField fs k
+  case v of
+    JStr s -> Right s
+    JNum _ -> Left (k ++ ": need string")
+    JBool _ -> Left (k ++ ": need string")
+    JNull -> Left (k ++ ": need string")
+    JArr _ -> Left (k ++ ": need string")
+    JObj _ -> Left (k ++ ": need string")
 
 reqInt :: [(String, JVal)] -> String -> Either String Int
-reqInt fs k = case lookup k fs of
-  Just (JNum s) -> case readsInt s of
-    Right n -> Right n
-    Left _ -> Left (k ++ ": bad number")
-  Just (JStr _) -> Left (k ++ ": need number")
-  Just (JBool _) -> Left (k ++ ": need number")
-  Just JNull -> Left (k ++ ": need number")
-  Just (JArr _) -> Left (k ++ ": need number")
-  Just (JObj _) -> Left (k ++ ": need number")
-  Nothing -> Left ("missing field: " ++ k)
+reqInt fs k = do
+  v <- reqField fs k
+  case v of
+    JNum s -> case readsInt s of
+      Right n -> Right n
+      Left _ -> Left (k ++ ": bad number")
+    JStr _ -> Left (k ++ ": need number")
+    JBool _ -> Left (k ++ ": need number")
+    JNull -> Left (k ++ ": need number")
+    JArr _ -> Left (k ++ ": need number")
+    JObj _ -> Left (k ++ ": need number")
 
 -- | Unsigned JSON decimal: non-empty ASCII digits only (rejects
 -- signs, hex and spaces that 'reads' would otherwise accept).
@@ -689,36 +726,39 @@ parseWord64Strict s
       (_ : _ : _) -> Left "bad number"
 
 reqWord64 :: [(String, JVal)] -> String -> Either String Word64
-reqWord64 fs k = case lookup k fs of
-  Just (JNum s) -> case parseWord64Strict s of
-    Right n -> Right n
-    Left _ -> Left (k ++ ": bad number")
-  Just (JStr _) -> Left (k ++ ": need number")
-  Just (JBool _) -> Left (k ++ ": need number")
-  Just JNull -> Left (k ++ ": need number")
-  Just (JArr _) -> Left (k ++ ": need number")
-  Just (JObj _) -> Left (k ++ ": need number")
-  Nothing -> Left ("missing field: " ++ k)
+reqWord64 fs k = do
+  v <- reqField fs k
+  case v of
+    JNum s -> case parseWord64Strict s of
+      Right n -> Right n
+      Left _ -> Left (k ++ ": bad number")
+    JStr _ -> Left (k ++ ": need number")
+    JBool _ -> Left (k ++ ": need number")
+    JNull -> Left (k ++ ": need number")
+    JArr _ -> Left (k ++ ": need number")
+    JObj _ -> Left (k ++ ": need number")
 
 reqBool :: [(String, JVal)] -> String -> Either String Bool
-reqBool fs k = case lookup k fs of
-  Just (JBool b) -> Right b
-  Just (JStr _) -> Left (k ++ ": need bool")
-  Just (JNum _) -> Left (k ++ ": need bool")
-  Just JNull -> Left (k ++ ": need bool")
-  Just (JArr _) -> Left (k ++ ": need bool")
-  Just (JObj _) -> Left (k ++ ": need bool")
-  Nothing -> Left ("missing field: " ++ k)
+reqBool fs k = do
+  v <- reqField fs k
+  case v of
+    JBool b -> Right b
+    JStr _ -> Left (k ++ ": need bool")
+    JNum _ -> Left (k ++ ": need bool")
+    JNull -> Left (k ++ ": need bool")
+    JArr _ -> Left (k ++ ": need bool")
+    JObj _ -> Left (k ++ ": need bool")
 
 reqInts :: [(String, JVal)] -> String -> Either String [Int]
-reqInts fs k = case lookup k fs of
-  Just (JArr xs) -> mapM num xs
-  Just (JStr _) -> Left (k ++ ": need array")
-  Just (JNum _) -> Left (k ++ ": need array")
-  Just (JBool _) -> Left (k ++ ": need array")
-  Just JNull -> Left (k ++ ": need array")
-  Just (JObj _) -> Left (k ++ ": need array")
-  Nothing -> Left ("missing field: " ++ k)
+reqInts fs k = do
+  v <- reqField fs k
+  case v of
+    JArr xs -> mapM num xs
+    JStr _ -> Left (k ++ ": need array")
+    JNum _ -> Left (k ++ ": need array")
+    JBool _ -> Left (k ++ ": need array")
+    JNull -> Left (k ++ ": need array")
+    JObj _ -> Left (k ++ ": need array")
   where
     num (JNum s) = case readsInt s of
       Right n -> Right n
@@ -730,16 +770,17 @@ reqInts fs k = case lookup k fs of
     num (JObj _) = Left (k ++ ": need numbers")
 
 reqMaybeInt :: [(String, JVal)] -> String -> Either String (Maybe Int)
-reqMaybeInt fs k = case lookup k fs of
-  Just JNull -> Right Nothing
-  Just (JNum s) -> case readsInt s of
-    Right n -> Right (Just n)
-    Left _ -> Left (k ++ ": bad number")
-  Just (JStr _) -> Left (k ++ ": need number or null")
-  Just (JBool _) -> Left (k ++ ": need number or null")
-  Just (JArr _) -> Left (k ++ ": need number or null")
-  Just (JObj _) -> Left (k ++ ": need number or null")
-  Nothing -> Left ("missing field: " ++ k)
+reqMaybeInt fs k = do
+  v <- reqField fs k
+  case v of
+    JNull -> Right Nothing
+    JNum s -> case readsInt s of
+      Right n -> Right (Just n)
+      Left _ -> Left (k ++ ": bad number")
+    JStr _ -> Left (k ++ ": need number or null")
+    JBool _ -> Left (k ++ ": need number or null")
+    JArr _ -> Left (k ++ ": need number or null")
+    JObj _ -> Left (k ++ ": need number or null")
 
 parseJson :: String -> Either String JVal
 parseJson s = case pValue (skipWs s) of
@@ -775,10 +816,14 @@ parseJson s = case pValue (skipWs s) of
           't' -> go rest ('\t' : acc)
           'u' -> case rest of
             a : b : c : d : more -> case reads ("0x" ++ [a, b, c, d]) of
-              [(n, okRest)] ->
-                if null okRest
-                  then go more (toEnum (n :: Int) : acc)
-                  else Left "bad \\u escape"
+              -- Surrogate escapes are refused (W291g02): 'bytesToStr'
+              -- rejects surrogate code points in UTF-8 input, so a
+              -- lone-surrogate escape here decoded to a 'Char' the
+              -- encoder could never write back losslessly.
+              [(n, okRest)]
+                | not (null okRest) -> Left "bad \\u escape"
+                | n >= 55296 && n < 57344 -> Left "surrogate \\u escape"
+                | otherwise -> go more (toEnum (n :: Int) : acc)
               [] -> Left "bad \\u escape"
               (_ : _ : _) -> Left "bad \\u escape"
             [] -> Left "truncated \\u escape"
@@ -914,9 +959,15 @@ lookupSemCacheEpoch (CoreSemCache v) epoch h proj = modifyMVar v $ \c ->
             Nothing -> return (c { cscMisses = cscMisses c + 1 }, Nothing)
             Just (e, syms) -> do
               now <- getMonotonicTimeNSec
-              let (entries', bytes') = insertBounded (h, proj)
-                    (CacheEntry e syms (entryBytes e) now)
-                    (cscEntries c) (cscBytes c) (cscMaxEntries c) (cscMaxBytes c)
+              -- Oversized disk entries are served but never stored
+              -- (W291g02): 'insertSemCacheEpoch' refuses entries over
+              -- @cscMaxBytes@, and inserting one here evicted innocent
+              -- older entries (then itself) to chase an impossible fit.
+              let (entries', bytes')
+                    | entryBytes e > cscMaxBytes c = (cscEntries c, cscBytes c)
+                    | otherwise = insertBounded (h, proj)
+                        (CacheEntry e syms (entryBytes e) now)
+                        (cscEntries c) (cscBytes c) (cscMaxEntries c) (cscMaxBytes c)
                   c' = c { cscEntries = entries'
                          , cscBytes = bytes'
                          , cscHits = cscHits c + 1 }
@@ -1054,6 +1105,22 @@ semSymPath dir h proj =
 -- range-checked ('parseWord64Strict') and must occur exactly
 -- once, and negative projection indices never reach the disk
 -- layer (safe miss / no-op write).
+--
+-- Note [W291g02 Exactly-Once Fields and Range-Checked Integers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- W290g10 enforced exactly-once only for the @epoch@ stamp; every
+-- other field went through first-wins 'lookup', so a crafted
+-- duplicate @projIdx@, @semHash@ or receipt @seed@ rode along
+-- behind the honest first occurrence. All required fields now go
+-- through 'reqField' (exactly once, entry\/receipt\/symbol rows),
+-- including the legacy-mode @epoch@ when present. 'readsInt'
+-- parses through 'Integer' with an 'Int' range check because
+-- @reads@ at type 'Int' wraps overflow modulo 2^64 (@2^64@
+-- aliased slot @0@). Negative @projIdx@\/@proj@\/@numTests@
+-- never decode, surrogate @\\u@ escapes are refused (matching
+-- 'bytesToStr'), oversized disk hits are served without an
+-- eviction cascade, and atomic-write temps are qualified by
+-- epoch + length + content prefix (see 'writeEntryDiskWith').
 
 writeEntryDisk :: FilePath -> SemSummaryEntry -> [SymbolEntry] -> IO ()
 writeEntryDisk dir e syms = writeEntryDiskWith dir Nothing e syms
@@ -1092,8 +1159,20 @@ writeEntryDiskWith dir mEpoch e syms
       case mEpoch of
         Nothing -> atomicWrite spath (encodeSymbolsJSON syms)
         Just ep -> atomicWrite spath (encodeSymbolsJSONEpoch ep syms)
+    -- Temp names carry the epoch tag, byte length and a content
+    -- prefix (W291g02): two writers racing on one slot under
+    -- different epochs (ghcd + driver) previously shared the single
+    -- @\<path\>.tmp@ scratch file and could publish torn bytes;
+    -- identical content still maps to one deterministic temp name.
+    tmpFor path bs =
+      path ++ ".tmp-" ++ epochTag ++ "-" ++ show (BS.length bs)
+      ++ "-" ++ hexOfBytes (BS.take 8 bs)
+      where
+        epochTag = case mEpoch of
+          Nothing -> "legacy"
+          Just ep -> "e" ++ show ep
     atomicWrite path bs = do
-      let tmp = path ++ ".tmp"
+      let tmp = tmpFor path bs
       h <- IO.openBinaryFile tmp IO.WriteMode
       BS.hPut h bs
       hFlush h
