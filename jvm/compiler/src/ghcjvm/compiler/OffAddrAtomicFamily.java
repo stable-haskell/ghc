@@ -121,15 +121,6 @@ public final class OffAddrAtomicFamily implements PrimopFamilySpi {
             .concat(Integer.toString(wantResults)).concat(")"));
   }
 
-  /**
-   * Slot count with a null-hostile sentinel (the ArrayFamily precedent): a
-   * null array saws -1, never 0, so a null carrier cannot alias a valid
-   * zero-slot shape in the arity diagnostic below.
-   */
-  private static int slotCount(int[] slots) {
-    return slots == null ? -1 : slots.length;
-  }
-
   /** Largest admittable method-local index (JVMS max_locals is u2). */
   private static final int MAX_LOCAL = 0xFFFF;
 
@@ -187,6 +178,19 @@ public final class OffAddrAtomicFamily implements PrimopFamilySpi {
    * Emission itself is untouched: the generated sequence stays the same
    * single {@code invokevirtual} into the RTS VarHandle lane, so the
    * seq-cst ordering owned by the RTS (INV-RTS-004) cannot drift here.
+   *
+   * <p>Note [W291-07 OffAddrAtomic unrolled slot scan]: the OR word is
+   * now accumulated straight-line by the verified arity (switch on
+   * {@code wantArgs}/{@code wantResults}, whose equality with the array
+   * lengths was just checked) instead of two counted loops, so a CAS emit
+   * pays no loop control and the lambda stays a single straight-line
+   * sequence the JIT can inline whole. The {@code default} arms keep the
+   * loop for any future row shape, so the accumulation remains total,
+   * and a bad word still cold-delegates to {@link #checkSlots}, which
+   * attributes lane, position, and value exactly as before. The now
+   * unused {@code slotCount} helper is gone: the null arm above has
+   * already refused a null carrier, so the arity diagnostic reads the
+   * lengths directly.
    */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
@@ -197,14 +201,21 @@ public final class OffAddrAtomicFamily implements PrimopFamilySpi {
         throw refuseNullSlots(op, wantArgs, wantResults);
       }
       if (a.length != wantArgs || r.length != wantResults) {
-        throw refuseArity(op, slotCount(a), slotCount(r), wantArgs, wantResults);
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
       }
       int slotOr = 0;
-      for (int s : a) {
-        slotOr |= s;
+      switch (wantArgs) {
+        case 4 -> slotOr |= a[0] | a[1] | a[2] | a[3];
+        case 3 -> slotOr |= a[0] | a[1] | a[2];
+        case 2 -> slotOr |= a[0] | a[1];
+        case 1 -> slotOr |= a[0];
+        default -> { for (int s : a) { slotOr |= s; } }
       }
-      for (int s : r) {
-        slotOr |= s;
+      switch (wantResults) {
+        case 2 -> slotOr |= r[0] | r[1];
+        case 1 -> slotOr |= r[0];
+        case 0 -> { }
+        default -> { for (int s : r) { slotOr |= s; } }
       }
       if ((slotOr >>> 16) != 0) {
         checkSlots(op, a, r);

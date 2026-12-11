@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
-import static java.lang.constant.ConstantDescs.CD_Object;
 import static java.lang.constant.ConstantDescs.CD_long;
 import static java.lang.constant.ConstantDescs.CD_void;
 
@@ -33,10 +32,20 @@ import java.util.Set;
  */
 public final class ByteArrayAtomicFamily implements PrimopFamilySpi {
   private static final ClassDesc OPS = ClassDesc.of("ghcjvm.rts.ByteArrayOps");
-  private static final MethodTypeDesc OJ_J = MethodTypeDesc.of(CD_long, CD_Object, CD_long);
-  private static final MethodTypeDesc OJJ_V = MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long);
-  private static final MethodTypeDesc OJJJ_J = MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_long, CD_long);
-  private static final MethodTypeDesc OJJ_J = MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_long);
+  // W291-07 typed VarHandle lane: carriers are ByteArray objects by the
+  // Mstg ByteArray# contract, so the emitted checkcast + typed overload
+  // descriptors below drop the per-CAS asBA instanceof/call frame the
+  // Object overloads paid before reaching ByteArray.casWord. The RTS
+  // entries keep their exact names, elem() index guards, seqlock entry,
+  // and VH_WORDS_ATOMIC seq-cst exchange ordering, so
+  // INV-RTS-004 cannot drift; a non-ByteArray carrier now fails closed
+  // with ClassCastException at the checkcast instead of the asBA
+  // IllegalArgumentException, with no wrong-lane access either way.
+  private static final ClassDesc CD_BYTEARRAY = ClassDesc.of("ghcjvm.rts.ByteArray");
+  private static final MethodTypeDesc OJ_J = MethodTypeDesc.of(CD_long, CD_BYTEARRAY, CD_long);
+  private static final MethodTypeDesc OJJ_V = MethodTypeDesc.of(CD_void, CD_BYTEARRAY, CD_long, CD_long);
+  private static final MethodTypeDesc OJJJ_J = MethodTypeDesc.of(CD_long, CD_BYTEARRAY, CD_long, CD_long, CD_long);
+  private static final MethodTypeDesc OJJ_J = MethodTypeDesc.of(CD_long, CD_BYTEARRAY, CD_long, CD_long);
 
   // B3 intword static registries: the dispatch fill and S3 gates query these
   // per instantiation, so fresh per-call maps/sets would allocate with zero
@@ -155,6 +164,15 @@ public final class ByteArrayAtomicFamily implements PrimopFamilySpi {
    * Emission itself is untouched: the generated sequence stays the same
    * single {@code invokestatic} into the RTS VarHandle lane, so the
    * seq-cst ordering owned by the RTS (INV-RTS-004) cannot drift here.
+   *
+   * <p>Note [W291-07 ByteArrayAtomic unrolled slot scan]: the OR word is
+   * now accumulated straight-line by the verified arity (switch on
+   * {@code wantArgs}/{@code wantResults}, whose equality with the array
+   * lengths was just checked) instead of two counted loops, so a CAS emit
+   * pays no loop control and the lambda stays a single straight-line
+   * sequence the JIT can inline whole. The {@code default} arms keep the
+   * loop for any future row shape, so the accumulation remains total,
+   * and a bad word still cold-delegates to {@link #requireSlots}.
    */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
@@ -171,11 +189,18 @@ public final class ByteArrayAtomicFamily implements PrimopFamilySpi {
         throw refuseArity(op, sawArgs, sawResults, wantArgs, wantResults);
       }
       int slotOr = 0;
-      for (int s : a) {
-        slotOr |= s;
+      switch (wantArgs) {
+        case 4 -> slotOr |= a[0] | a[1] | a[2] | a[3];
+        case 3 -> slotOr |= a[0] | a[1] | a[2];
+        case 2 -> slotOr |= a[0] | a[1];
+        case 1 -> slotOr |= a[0];
+        default -> { for (int s : a) { slotOr |= s; } }
       }
-      for (int s : r) {
-        slotOr |= s;
+      switch (wantResults) {
+        case 2 -> slotOr |= r[0] | r[1];
+        case 1 -> slotOr |= r[0];
+        case 0 -> { }
+        default -> { for (int s : r) { slotOr |= s; } }
       }
       if ((slotOr >>> 16) != 0) {
         requireSlots(op, a, r);
@@ -209,7 +234,8 @@ public final class ByteArrayAtomicFamily implements PrimopFamilySpi {
 
   private static void cas(java.lang.classfile.CodeBuilder cb, int[] a, int[] r,
       String method, MethodTypeDesc type) {
-    cb.aload(a[0]); cb.lload(a[1]); cb.lload(a[2]); cb.lload(a[3]);
+    cb.aload(a[0]); cb.checkcast(CD_BYTEARRAY);
+    cb.lload(a[1]); cb.lload(a[2]); cb.lload(a[3]);
     cb.invokestatic(OPS, method, type); cb.lstore(r[0]);
   }
 
@@ -219,7 +245,7 @@ public final class ByteArrayAtomicFamily implements PrimopFamilySpi {
    */
   private static Primops.Emitter loadEmitter(String method, MethodTypeDesc type) {
     return (cb, a, r) -> {
-      cb.aload(a[0]); cb.lload(a[1]);
+      cb.aload(a[0]); cb.checkcast(CD_BYTEARRAY); cb.lload(a[1]);
       cb.invokestatic(OPS, method, type); cb.lstore(r[0]);
     };
   }
@@ -230,13 +256,13 @@ public final class ByteArrayAtomicFamily implements PrimopFamilySpi {
    */
   private static Primops.Emitter storeEmitter(String method, MethodTypeDesc type) {
     return (cb, a, r) -> {
-      cb.aload(a[0]); cb.lload(a[1]); cb.lload(a[2]);
+      cb.aload(a[0]); cb.checkcast(CD_BYTEARRAY); cb.lload(a[1]); cb.lload(a[2]);
       cb.invokestatic(OPS, method, type);
     };
   }
 
   private static void fetch(java.lang.classfile.CodeBuilder cb, int[] a, int[] r, String method) {
-    cb.aload(a[0]); cb.lload(a[1]); cb.lload(a[2]);
+    cb.aload(a[0]); cb.checkcast(CD_BYTEARRAY); cb.lload(a[1]); cb.lload(a[2]);
     cb.invokestatic(OPS, method, OJJ_J); cb.lstore(r[0]);
   }
 
