@@ -33,6 +33,8 @@
 -- are parsed here; their effects live in the driver.
 module UnifiedCliFlags
   ( StopPhase (..)
+  , stopPhaseName
+  , parseStopPhaseName
   , InputLanguage (..)
   , DaemonMode (..)
   , PureThMode (..)
@@ -74,6 +76,35 @@ data StopPhase
   | StopC
   | StopAsm
   deriving (Eq, Show)
+
+-- | Canonical resumable-phase name of a stop phase, as accepted by
+-- @--phase=\<name\>@ after a partial (@ghc | ghc@) run.
+-- See Note [W287 Resumable Stop-Phase Selection].
+stopPhaseName :: StopPhase -> String
+stopPhaseName StopPreprocess = "preprocess"
+stopPhaseName StopCompile = "compile"
+stopPhaseName StopC = "c"
+stopPhaseName StopAsm = "asm"
+
+-- | Parse one resumable-phase name: the canonical names
+-- (@preprocess|compile|c|asm@) or the GHC stop letters
+-- (@E|C|S@). Fails closed on empty, unknown, and miscased names,
+-- never a silent default phase.
+-- See Note [W287 Resumable Stop-Phase Selection].
+parseStopPhaseName :: String -> Either String StopPhase
+parseStopPhaseName name = case name of
+  "preprocess" -> Right StopPreprocess
+  "E" -> Right StopPreprocess
+  "compile" -> Right StopCompile
+  "c" -> Right StopC
+  "C" -> Right StopC
+  "asm" -> Right StopAsm
+  "S" -> Right StopAsm
+  other ->
+    Left
+      ( "unknown stop phase: " ++ other
+          ++ " (want preprocess|compile|c|asm)"
+      )
 
 -- | Language forced by @-x@ for following positional inputs.
 data InputLanguage
@@ -242,13 +273,24 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
   where
     (stripped, sawDyn) = acceptDynamicToo raw
     go acc [] = finish acc
-    go acc ("-E" : rest) = go acc {flagStop = Just StopPreprocess} rest
-    go acc ("-c" : rest) = go acc {flagStop = Just StopCompile} rest
-    go acc ("-C" : rest) = go acc {flagStop = Just StopC} rest
-    go acc ("-S" : rest) = go acc {flagStop = Just StopAsm} rest
+    -- See Note [W287 Resumable Stop-Phase Selection]: every stop
+    -- spelling (@-E@\/@-c@\/@-C@\/@-S@, @--phase@, @--stop-phase@)
+    -- feeds the one 'noteStopPhase' choke point.
+    go acc ("-E" : rest) = noteStopGo acc StopPreprocess rest
+    go acc ("-c" : rest) = noteStopGo acc StopCompile rest
+    go acc ("-C" : rest) = noteStopGo acc StopC rest
+    go acc ("-S" : rest) = noteStopGo acc StopAsm rest
+    go acc ("--phase" : val : rest) = case parseStopPhaseName val of
+      Left why -> Left why
+      Right phase -> noteStopGo acc phase rest
+    go acc ("--stop-phase" : val : rest) = case parseStopPhaseName val of
+      Left why -> Left why
+      Right phase -> noteStopGo acc phase rest
     go acc ("-prof" : rest) = go acc {flagProf = True} rest
     go acc ("-ddump-mstg-core" : rest) = go acc {flagDumpMstgCore = True} rest
+    go acc ("--ddump-mstg-core" : rest) = go acc {flagDumpMstgCore = True} rest
     go acc ("-ddump-mstg" : rest) = go acc {flagDumpMstg = True} rest
+    go acc ("--ddump-mstg" : rest) = go acc {flagDumpMstg = True} rest
     go acc ("--dump-mstg" : rest) = go acc {flagDumpMstg = True} rest
     go acc ("-ddump-jstg" : rest) = go acc {flagDumpMstg = True} rest
     go acc ("-dmstg-lint" : rest) = go acc {flagLint = True} rest
@@ -362,6 +404,10 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
       Left "-fbackend requires a backend name (want -fbackend=clr|-fbackend=jvm|-fbackend=llvm|-fbackend=ncg|-fbackend=wasmgc)"
     go _ ("--target" : []) =
       Left "--target requires a target spelling (want jvm25|clr10|wasmgc|llvm-phaseB|aarch64-apple-darwin)"
+    go _ ("--phase" : []) =
+      Left "--phase requires a stop phase (want preprocess|compile|c|asm)"
+    go _ ("--stop-phase" : []) =
+      Left "--stop-phase requires a stop phase (want preprocess|compile|c|asm)"
     go acc ("--rts-abi" : val : rest) = case parseRtsAbi val of
       Left why -> Left why
       Right abi -> go acc {flagRtsAbi = abi} rest
@@ -408,6 +454,16 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
             Right acc' -> go acc' rest
       | "--target=" `isPrefixOf` arg =
           go acc {flagTargets = drop (length "--target=") arg : flagTargets acc} rest
+      -- See Note [W287 Resumable Stop-Phase Selection]: @=@ forms
+      -- feed the same 'noteStopPhase' choke point as the space forms.
+      | "--stop-phase=" `isPrefixOf` arg =
+          case parseStopPhaseName (drop (length "--stop-phase=") arg) of
+            Left why -> Left why
+            Right phase -> noteStopGo acc phase rest
+      | "--phase=" `isPrefixOf` arg =
+          case parseStopPhaseName (drop (length "--phase=") arg) of
+            Left why -> Left why
+            Right phase -> noteStopGo acc phase rest
       | "--opt-mstg=" `isPrefixOf` arg =
           go acc {flagOptMstg = Just (splitOptPasses (drop (length "--opt-mstg=") arg))} rest
       | "--mstg-out=" `isPrefixOf` arg =
@@ -454,6 +510,9 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
       | "-" `isPrefixOf` arg && arg /= "-" =
           Left ("unknown flag: " ++ arg ++ suggestUnknownFlag DriverUnified arg)
       | otherwise = go acc {flagInputs = arg : flagInputs acc} rest
+    noteStopGo acc phase rest = case noteStopPhase acc phase of
+      Left why -> Left why
+      Right acc' -> go acc' rest
     finish acc
       | flagReuseAbi acc && flagRegenCodegen acc =
           Left "cannot combine --reuse-abi with --regen-codegen"
@@ -606,6 +665,24 @@ noteBackend acc val = case parseBackendName val of
                 ++ "' (at most one backend)"
             )
 
+-- | Record one stop-phase selection: a second selection naming a
+-- *different* phase is a conflict (an identical repeat is benign,
+-- so @-c --phase=compile@ composes), mirroring 'noteBackend'.
+-- Distinct stops were previously last-wins, silently resuming a
+-- @ghc | ghc@ pipe at the wrong phase.
+-- See Note [W287 Resumable Stop-Phase Selection].
+noteStopPhase :: CliFlags -> StopPhase -> Either String CliFlags
+noteStopPhase acc phase = case flagStop acc of
+  Nothing -> Right acc {flagStop = Just phase}
+  Just prev
+    | prev == phase -> Right acc
+    | otherwise ->
+        Left
+          ( "conflicting stop phases: '" ++ stopPhaseName prev
+              ++ "' vs '" ++ stopPhaseName phase
+              ++ "' (at most one stop phase)"
+          )
+
 -- | Record one @-fmstg-in@ occurrence: empty values fail closed and
 -- a second source naming a *different* path (or stdin) is a conflict
 -- (an identical repeat is benign), mirroring 'noteBackend'.
@@ -727,6 +804,22 @@ validateBackendTargets backend targets = do
 -- to drivers. @--dump-mstg@ is accepted as a long spelling of
 -- @-ddump-mstg@, matching the phase-pipe drivers.
 -- See Note [W285 Unified CLI Flag Parity].
+
+-- Note [W287 Resumable Stop-Phase Selection]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A resumable @ghc | ghc@ pipe restarts at the stop phase the
+-- previous stage reached, so the stop selection must be nameable
+-- ('--phase=\<name\>'\/@--stop-phase\<name\>@, via
+-- 'parseStopPhaseName' over 'stopPhaseName') and must never be
+-- silently overridden: '-E'\/'-c'\/'-C'\/'-S' and both phase
+-- spellings now feed 'noteStopPhase', which refuses distinct
+-- phases fail-closed and admits identical repeats (so
+-- @-c --phase=compile@ composes). '--ddump-mstg@ is accepted as
+-- the double-dash long spelling of '-ddump-mstg' alongside
+-- '--ddump-mstg-core'. Daemon\/protocol exclusivity is unchanged:
+-- at most one of '--lsp'\/'--dap'\/'--mcp', and no engaged daemon
+-- mode with any protocol mode ('DaemonNoDaemon' still composes).
+-- See Note [W287 Resumable Stop-Phase Selection].
 
 -- | Parse an @-x@ language name.
 parseInputLanguage :: String -> Maybe InputLanguage

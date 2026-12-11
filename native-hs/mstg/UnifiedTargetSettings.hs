@@ -32,6 +32,7 @@ module UnifiedTargetSettings
   , knownBackendEqualsFlags
   , parseBackendFlagLeg
   , parseBackendLeg
+  , parseBackendSelection
   , resolveBackendTarget
   , backendLegTriple
   , backendLegManaged
@@ -271,6 +272,38 @@ parseBackendLeg name = case name of
   "ncg" -> Right LegNCG
   "wasmgc" -> Right LegWasmGC
   other -> Left ("unknown backend: " ++ other ++ " (want clr|jvm|llvm|ncg|wasmgc)")
+
+-- | Resolve any accepted backend-selection spelling to its leg in
+-- one total door: a bare leg name (@jvm@), the GHC 9.14
+-- @-fbackend=\<name\>@ and unified @--backend=\<name\>@ spellings, a
+-- GHC @-f@ codegen switch (@-fasm@, @-fllvm@, @-fjvm@, @-fclr@,
+-- @-fwasmgc@), or a documented @--target@ spelling
+-- ('resolveBackendTarget'). Fails closed on empty, uppercase,
+-- suffixed, bare-flag, and unknown spellings, never a silent
+-- default leg. See Note [W287 Backend Selection Parity].
+parseBackendSelection :: String -> Either String BackendLeg
+parseBackendSelection spelling
+  | "-fbackend=" `isPrefixOf` spelling =
+      parseBackendLeg (drop (length "-fbackend=") spelling)
+  | "--backend=" `isPrefixOf` spelling =
+      parseBackendLeg (drop (length "--backend=") spelling)
+  | spelling == "-fbackend" || spelling == "--backend" =
+      Left (spelling ++ " requires a backend name (want clr|jvm|llvm|ncg|wasmgc)")
+  | otherwise = case spelling of
+      "-fasm" -> Right LegNCG
+      "-fllvm" -> Right LegLLVM
+      "-fjvm" -> Right LegJVM
+      "-fclr" -> Right LegCLR
+      "-fwasmgc" -> Right LegWasmGC
+      _ -> case parseBackendLeg spelling of
+        Right leg -> Right leg
+        Left _ -> case resolveBackendTarget spelling of
+          Right leg -> Right leg
+          Left _ ->
+            Left
+              ( "unknown backend selection: " ++ spelling
+                  ++ " (want clr|jvm|llvm|ncg|wasmgc|-fbackend=clr|-fbackend=jvm|-fbackend=llvm|-fbackend=ncg|-fbackend=wasmgc|-fasm|-fllvm|-fjvm|-fclr|-fwasmgc|jvm25|clr10|wasmgc|llvm-phaseB|aarch64-apple-darwin)"
+              )
 
 -- | Resolve one documented @--target@ spelling to its leg. Fails
 -- closed on unknown targets, never a silent default.
@@ -550,6 +583,21 @@ linkTargetLeg name = case name of
 -- value instead of silently defaulting. The spellings here mirror
 -- 'UnifiedCliFlags.knownBackendEqualsFlags' spelling-for-spelling.
 -- See Note [W285 Backend Flag Parity].
+
+-- Note [W287 Backend Selection Parity]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'UnifiedCliFlags' and the phase-pipe stages each grew their own
+-- spelling tables, so one backend could be spelled in ways the
+-- other door refused. 'parseBackendSelection' is now the single
+-- total door in target settings: it delegates the name after
+-- @-fbackend=@\/@--backend=@ to 'parseBackendLeg', maps the five
+-- GHC @-f@ switches directly, and falls back to 'parseBackendLeg'
+-- then 'resolveBackendTarget' for bare names and target spellings.
+-- Empty, uppercase, suffixed, bare-flag, and unknown spellings all
+-- fail closed with one diagnostic; the native leg still resolves
+-- here (refusal happens at emission, e.g. 'backendLegArtifact'),
+-- never at spelling time.
+-- See Note [W287 Backend Selection Parity].
 
 {-
 Note [B3 Mstg Omni Perf]

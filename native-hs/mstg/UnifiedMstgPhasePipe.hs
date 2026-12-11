@@ -1805,16 +1805,20 @@ parseStagePipeArgs args = do
     extract acc ("--" : rest) = (\(a, rs) -> (a, "--" : rs)) <$> extract acc rest
     extract acc (arg : rest)
       -- @--target@ is the short pipe alias of @--to-target@.
-      | arg == "--to-target" || arg == "--target" = case rest of
-          [] -> Left "missing argument to flag --to-target"
-          (val : more)
-            | null val -> Left "empty argument to flag --to-target"
-            | otherwise -> extract (acc {spoToTarget = Just val}) more
+      -- See Note [W287 Stage Backend Spelling Parity]: the unified
+      -- @-fbackend@\/@--backend@ spellings are stage aliases too,
+      -- and every spelling feeds 'noteStageTarget'.
+      | arg == "--to-target" || arg == "--target"
+        || arg == "-fbackend" || arg == "--backend" = case rest of
+          [] -> Left ("missing argument to flag " ++ arg)
+          (val : more) -> noteStageTarget acc val more
       | "--to-target=" `isPrefixOf` arg || "--target=" `isPrefixOf` arg =
           let val = drop 1 (dropWhile (/= '=') arg)
-          in if null val
-            then Left "empty argument to flag --to-target"
-            else extract (acc {spoToTarget = Just val}) rest
+          in noteStageTarget acc val rest
+      | "-fbackend=" `isPrefixOf` arg =
+          noteStageTarget acc (drop (length "-fbackend=") arg) rest
+      | "--backend=" `isPrefixOf` arg =
+          noteStageTarget acc (drop (length "--backend=") arg) rest
       | arg == "--from-mstg" = case rest of
           ("-" : more) -> extract (acc {spoFromMstgStdout = True}) more
           _ -> extract (acc {spoFromMstgStdout = True}) rest
@@ -1828,26 +1832,45 @@ parseStagePipeArgs args = do
                      <$> extract acc rest
       -- @--emit-bmstg@ is the pipe alias of @--dump-bmstg@ (stdout).
       | arg == "--dump-bmstg" || arg == "-ddump-bmstg" || arg == "--emit-bmstg" = case rest of
-          ("-" : more) -> extract (acc {spoDumpStdout = True, spoDumpBinary = True}) more
-          _ -> extract (acc {spoDumpStdout = True, spoDumpBinary = True}) rest
+          ("-" : more) -> noteDump acc True more
+          _ -> noteDump acc True rest
       | "--dump-bmstg=" `isPrefixOf` arg || "--emit-bmstg=" `isPrefixOf` arg =
           let val = drop 1 (dropWhile (/= '=') arg)
           in if val == "-"
-            then extract (acc {spoDumpStdout = True, spoDumpBinary = True}) rest
+            then noteDump acc True rest
             else Left ("refused --dump-bmstg operand " ++ show val ++ " (want - for stdout)")
       | arg == "--dump-mstg" || arg == "-ddump-mstg" = case rest of
-          ("-" : more) -> extract (acc {spoDumpStdout = True, spoDumpBinary = False}) more
-          _ -> extract (acc {spoDumpStdout = True, spoDumpBinary = False}) rest
+          ("-" : more) -> noteDump acc False more
+          _ -> noteDump acc False rest
       | "--dump-mstg=" `isPrefixOf` arg =
           let val = drop (length "--dump-mstg=") arg
           in if val == "-"
-            then extract (acc {spoDumpStdout = True, spoDumpBinary = False}) rest
+            then noteDump acc False rest
             else Left ("refused --dump-mstg operand " ++ show val ++ " (want - for stdout)")
       | arg == "--dump-mstg-stdout" =
-          extract (acc {spoDumpStdout = True, spoDumpBinary = False}) rest
+          noteDump acc False rest
       | arg == "--dump-bmstg-stdout" =
-          extract (acc {spoDumpStdout = True, spoDumpBinary = True}) rest
+          noteDump acc True rest
       | otherwise = (\(a, rs) -> (a, arg : rs)) <$> extract acc rest
+    -- See Note [W287 Stage Backend Spelling Parity]: one stage, one
+    -- backend and one dump format. Identical repeats are benign;
+    -- distinct selections fail closed instead of last-wins.
+    noteStageTarget acc val more
+      | null val = Left "empty argument to flag --to-target"
+      | otherwise = case spoToTarget acc of
+          Nothing -> extract (acc {spoToTarget = Just val}) more
+          Just prev
+            | prev == val -> extract acc more
+            | otherwise ->
+                Left
+                  ( "conflicting stage targets: '" ++ prev ++ "' vs '"
+                      ++ val ++ "' (a pipe stage emits exactly one backend)"
+                  )
+    noteDump acc binary more
+      | spoDumpStdout acc && spoDumpBinary acc /= binary =
+          Left "conflicting stage dump formats: --dump-bmstg and --dump-mstg both select stdout (at most one dump format)"
+      | otherwise =
+          extract (acc {spoDumpStdout = True, spoDumpBinary = binary}) more
 
 -- ---------------------------------------------------------------------------
 -- Backend selection over serializable stages
@@ -1947,6 +1970,19 @@ checkStageModuleBackend stage mm =
 -- refuses cross-leg emission. The native leg is refused at this
 -- door (no in-tree artifact), never defaulted to @jvm25@\/@jar@.
 -- See Note [W284 Backend Stage Binding].
+
+-- Note [W287 Stage Backend Spelling Parity]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The composable pipe stage previously accepted only
+-- @--to-target@\/@--target@ for its terminal backend and silently
+-- took the last spelling and the last dump format. It now also
+-- accepts the unified @-fbackend=\<name\>@\/@--backend=\<name\>@
+-- spellings (space and @=@ forms, storing the raw name for
+-- 'resolveStageBackend', so @-fbackend=ncg@ still refuses at that
+-- door), and 'noteStageTarget'\/'noteDump' make one stage emit
+-- exactly one backend in exactly one dump format: identical
+-- repeats are benign, distinct selections fail closed.
+-- See Note [W287 Stage Backend Spelling Parity].
 
 -- | Checked stream decode for pipe re-entry (the single stdin door):
 -- an empty stream fails closed; a leading @BMSTG@ selects the binary
