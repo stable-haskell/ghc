@@ -3,6 +3,7 @@ package ghcjvm.compiler;
 
 import static java.lang.constant.ConstantDescs.CD_long;
 
+import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
@@ -52,12 +53,20 @@ public final class AddrAddFamily implements PrimopFamilySpi {
 
   private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
   private static final ClassDesc CD_OBJECT = ClassDesc.of("java.lang.Object");
+  private static final ClassDesc CD_PROFILE = ClassDesc.of("ghcjvm.rts.Addr$Profile");
+  private static final ClassDesc CD_LONG = ClassDesc.of("java.lang.Long");
   private static final MethodTypeDesc MT_ADDR_PLUS =
       MethodTypeDesc.of(CD_ADDR, CD_long);
   private static final MethodTypeDesc MT_ADDR_MINUS_CARRIER =
       MethodTypeDesc.of(CD_long, CD_OBJECT, CD_OBJECT);
+  private static final MethodTypeDesc MT_ADDR_MINUS =
+      MethodTypeDesc.of(CD_long, CD_ADDR);
+  private static final MethodTypeDesc MT_ADDR_PROFILE =
+      MethodTypeDesc.of(CD_PROFILE);
   private static final MethodTypeDesc MT_ADDR_REM =
       MethodTypeDesc.of(CD_long, CD_long);
+  private static final MethodTypeDesc MT_REMAINDER_UNSIGNED =
+      MethodTypeDesc.of(CD_long, CD_long, CD_long);
 
   /*
    * Note [W193-02 AddrAdd Emitter Slot Guards]
@@ -174,7 +183,21 @@ public final class AddrAddFamily implements PrimopFamilySpi {
       if (a.length != wantArgs || r.length != wantResults) {
         throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
       }
-      checkSlots(op, a, r);
+      // W288: every registered row is (2,1), so the slot proof is three
+      // inline compares -- no checkSlots helper call on the emit path.
+      if (wantArgs == 2 && wantResults == 1) {
+        if (a[0] < 0 || a[0] > MAX_LOCAL) {
+          throw refuseSlot(op, "arg", 0, a[0]);
+        }
+        if (a[1] < 0 || a[1] > MAX_LOCAL) {
+          throw refuseSlot(op, "arg", 1, a[1]);
+        }
+        if (r[0] < 0 || r[0] > MAX_LOCAL) {
+          throw refuseSlot(op, "result", 0, r[0]);
+        }
+      } else {
+        checkSlots(op, a, r);
+      }
       body.emit(cb, a, r);
     };
   }
@@ -183,40 +206,87 @@ public final class AddrAddFamily implements PrimopFamilySpi {
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
-    // plusAddr#: (ADDR, INT) -> ADDR via Addr.plus.
-    out.put("plusAddr#", checked("plusAddr#", 2, 1, addrVirtual("plus", MT_ADDR_PLUS, true)));
-    // minusAddr#: (ADDR, ADDR) -> INT via Addr.minusCarrier.
+    // plusAddr#: (ADDR, INT) -> ADDR via Addr.plus. Already minimal
+    // (checkcast + word lane + one invokevirtual); Addr.plusCarrier is
+    // exactly that cast+call, so no inline lane removes a helper here --
+    // the profile/anchor/open-owner validation inside plus stays the
+    // single authority on every offset, zero included.
+    out.put("plusAddr#", checked("plusAddr#", 2, 1, (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_ADDR);
+      cb.lload(a[1]);
+      cb.invokevirtual(CD_ADDR, "plus", MT_ADDR_PLUS);
+      cb.astore(r[0]);
+    }));
+    // minusAddr#: (ADDR, ADDR) -> INT. W288 inline lane: both operands
+    // proven Addr by instanceof standalones, then one invokevirtual
+    // minus -- minusCarrier's own instanceof/checkcast pair and its
+    // static hop fall away on the common lane. Non-Addr carriers (the
+    // allowUserFfi StablePtr lane, or the ClassCastException lane) keep
+    // the exact minusCarrier slow path below.
     out.put("minusAddr#", checked("minusAddr#", 2, 1, (cb, a, r) -> {
+      Label slow = cb.newLabel();
+      Label done = cb.newLabel();
+      cb.aload(a[0]);
+      cb.instanceOf(CD_ADDR);
+      cb.ifeq(slow);
+      cb.aload(a[1]);
+      cb.instanceOf(CD_ADDR);
+      cb.ifeq(slow);
+      cb.aload(a[0]);
+      cb.checkcast(CD_ADDR);
+      cb.aload(a[1]);
+      cb.checkcast(CD_ADDR);
+      cb.invokevirtual(CD_ADDR, "minus", MT_ADDR_MINUS);
+      cb.lstore(r[0]);
+      cb.goto_(done);
+      cb.labelBinding(slow);
       cb.aload(a[0]);
       cb.aload(a[1]);
       cb.invokestatic(CD_ADDR, "minusCarrier", MT_ADDR_MINUS_CARRIER);
       cb.lstore(r[0]);
+      cb.labelBinding(done);
     }));
-    // remAddr#: (ADDR, INT) -> INT via Addr.rem. Same call shape as
-    // plusAddr# (reference receiver plus word lane, invokevirtual); the
-    // unsigned remainder rides the word lane.
-    out.put("remAddr#", checked("remAddr#", 2, 1, addrVirtual("rem", MT_ADDR_REM, false)));
-    return Map.copyOf(out);
-  }
-
-  /**
-   * Shared (ADDR, INT) virtual-call lowering: checked receiver plus word
-   * lane, one {@code invokevirtual}, result on the address lane (plus) or
-   * the word lane (rem). B3 table-driven shape; exact RTS targets kept.
-   */
-  private static Primops.Emitter addrVirtual(
-      String method, MethodTypeDesc type, boolean resultAddr) {
-    return (cb, a, r) -> {
+    // remAddr#: (ADDR, INT) -> INT. W288 inline lane: a nonzero modulus
+    // on a PURE-profile carrier is exactly wordBits()==token (PURE is
+    // neither STATIC nor MANAGED nor NATIVE-open), so the hot lane is
+    // getfield token + Long.remainderUnsigned -- the rem, refuseIfStatic
+    // and wordBits helper calls fall away. Every other shape (zero
+    // modulus, STATIC refusal, NATIVE open-address arithmetic, MANAGED
+    // refusal) keeps the exact Addr.rem slow path below.
+    out.put("remAddr#", checked("remAddr#", 2, 1, (cb, a, r) -> {
+      Label slow = cb.newLabel();
+      Label slowFast = cb.newLabel();
+      Label done = cb.newLabel();
+      cb.lload(a[1]);
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifeq(slow);
+      cb.aload(a[0]);
+      cb.checkcast(CD_ADDR);
+      cb.dup();
+      cb.invokevirtual(CD_ADDR, "profile", MT_ADDR_PROFILE);
+      cb.getstatic(CD_PROFILE, "PURE", CD_PROFILE);
+      cb.if_acmpne(slowFast); // non-PURE -> slow lane; stack: [addr]
+      cb.getfield(CD_ADDR, "token", CD_long);
+      cb.lload(a[1]);
+      cb.invokestatic(CD_LONG, "remainderUnsigned", MT_REMAINDER_UNSIGNED);
+      cb.lstore(r[0]);
+      cb.goto_(done);
+      cb.labelBinding(slowFast); // [addr]
+      cb.lload(a[1]);
+      cb.invokevirtual(CD_ADDR, "rem", MT_ADDR_REM);
+      cb.lstore(r[0]);
+      cb.goto_(done);
+      cb.labelBinding(slow);
       cb.aload(a[0]);
       cb.checkcast(CD_ADDR);
       cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, method, type);
-      if (resultAddr) {
-        cb.astore(r[0]);
-      } else {
-        cb.lstore(r[0]);
-      }
-    };
+      cb.invokevirtual(CD_ADDR, "rem", MT_ADDR_REM);
+      cb.lstore(r[0]);
+      cb.labelBinding(done);
+    }));
+    return Map.copyOf(out);
   }
 
   @Override

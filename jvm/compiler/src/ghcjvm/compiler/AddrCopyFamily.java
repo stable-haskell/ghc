@@ -158,7 +158,22 @@ public final class AddrCopyFamily implements PrimopFamilySpi {
       if (a.length != wantArgs || r.length != wantResults) {
         throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
       }
-      checkSlots(op, a, r);
+      // W288: the only registered shape is (3,0), so its slot proof is
+      // three inline compares -- no checkSlots helper call and no loop
+      // on the emit hot path. Any other shape keeps the generic scan.
+      if (wantArgs == 3 && wantResults == 0) {
+        if (a[0] < 0 || a[0] > MAX_LOCAL) {
+          throw refuseSlot(op, "arg", 0, a[0]);
+        }
+        if (a[1] < 0 || a[1] > MAX_LOCAL) {
+          throw refuseSlot(op, "arg", 1, a[1]);
+        }
+        if (a[2] < 0 || a[2] > MAX_LOCAL) {
+          throw refuseSlot(op, "arg", 2, a[2]);
+        }
+      } else {
+        checkSlots(op, a, r);
+      }
       body.emit(cb, a, r);
     };
   }
@@ -166,25 +181,29 @@ public final class AddrCopyFamily implements PrimopFamilySpi {
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // copyAddrToAddr#: Addr# -> Addr# -> Int# -> State# RealWorld -> State# RealWorld
-    out.put("copyAddrToAddr#", copyEmitter("copyAddrToAddr#", "copy"));
-    // copyAddrToAddrNonOverlapping#: same shape, disjoint-spans promise (unchecked).
-    out.put("copyAddrToAddrNonOverlapping#",
-        copyEmitter("copyAddrToAddrNonOverlapping#", "copyNonOverlapping"));
-    return Map.copyOf(out);
-  }
-
-  /**
-   * Shared (ADDR, ADDR, INT) copy lowering over the frozen copy-profile
-   * entries. B3 table-driven shape; exact RTS targets kept. Each row
-   * keeps its own name in the arity refusal.
-   */
-  private static Primops.Emitter copyEmitter(String op, String method) {
-    return checked(op, 3, 0, (cb, a, r) -> {
+    // W288: explicit per-row emitters (no factory hop at
+    // registration); emitted bytes are the three loads plus the one
+    // frozen invokestatic, unchanged. Zero-length copies deliberately
+    // keep routing through AddrCopyOps: copyImpl validates carrier
+    // profiles, closure, spans and checked length BEFORE its zero
+    // return, so an emitter-side zero skip (the copyAddrToByteArray#
+    // flag-gated RTS lane) would drop those refusals here. Each row
+    // keeps its own name in the arity refusal.
+    out.put("copyAddrToAddr#", checked("copyAddrToAddr#", 3, 0, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.aload(a[1]);
       cb.lload(a[2]);
-      cb.invokestatic(CD_OPS, method, MT_COPY);
-    });
+      cb.invokestatic(CD_OPS, "copy", MT_COPY);
+    }));
+    // copyAddrToAddrNonOverlapping#: same shape, disjoint-spans promise (unchecked).
+    out.put("copyAddrToAddrNonOverlapping#",
+        checked("copyAddrToAddrNonOverlapping#", 3, 0, (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.aload(a[1]);
+          cb.lload(a[2]);
+          cb.invokestatic(CD_OPS, "copyNonOverlapping", MT_COPY);
+        }));
+    return Map.copyOf(out);
   }
 
   @Override

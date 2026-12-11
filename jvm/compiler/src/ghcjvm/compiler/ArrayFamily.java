@@ -135,6 +135,9 @@ public final class ArrayFamily implements PrimopFamilySpi {
   /** Largest admittable method-local index (JVMS max_locals is u2). */
   static final int MAX_LOCAL = 0xFFFF;
 
+  /** W288 copyMutable word lanes (srcOff, destOff, n) proven in int range. */
+  private static final int[] COPY_WORD_SLOTS = {1, 3, 4};
+
   /**
    * Deterministic slot guard (w285-s6a): negative or past-limit slots name
    * no allocated local. Previously only negatives refused here and an
@@ -223,43 +226,90 @@ public final class ArrayFamily implements PrimopFamilySpi {
       cb.invokestatic(CD_HS_ARRAY, "newFilled", MT_NEW_FILLED);
       cb.astore(r[0]);
     };
+    // W288 inline lanes (readArr/writeArr/copyMutable below): the index
+    // word is proven in [0, Integer.MAX_VALUE] by two standalone long
+    // compares before the carrier is ever loaded, so the hot lane narrows
+    // with l2i and compares in the int domain (if_icmpge) -- no
+    // Math.toIntExact helper call, no i2l widening, and no length() call
+    // on guard-failed lanes. Every failing index (negative, past int
+    // range, or >= logical length) falls through to the original
+    // exact-int + HsArray lane, so ArithmeticException (wide) and
+    // IndexOutOfBoundsException (negative/end, from HsArray.bounds) keep
+    // their previous types and messages exactly. HsArray.read/write still
+    // re-prove bounds internally as the final authority; the emitter only
+    // removes the redundant narrowing helper on proven-valid lanes.
     Primops.Emitter writeArr = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_HS_ARRAY);
-      EmitterSupport.emitExactInt(cb, a[1]);
-      cb.aload(a[2]);
-      cb.invokevirtual(CD_HS_ARRAY, "write", MT_ARRAY_WRITE);
-    };
-    // readArr (w285-s6a): valid indices take an inline-lane guard against
-    // the logical length (see indexRefused) and narrow with l2i -- no
-    // Math.toIntExact call and no boxing on the arr018 read loop. Any
-    // out-of-range index (negative, >= length, or past int range) leaves
-    // the fast lane for the original exact-int + HsArray.read path, so
-    // every trap keeps its previous exception type and message exactly.
-    Primops.Emitter readArr = (cb, a, r) -> {
       Label slow = cb.newLabel();
-      Label negSlow = cb.newLabel();
+      Label slowFast = cb.newLabel();
       Label done = cb.newLabel();
+      cb.lload(a[1]);
+      cb.lconst_0();
+      cb.lcmp();
+      cb.iflt(slow);
+      cb.lload(a[1]);
+      cb.ldc(2147483647L);
+      cb.lcmp();
+      cb.ifgt(slow);
       cb.aload(a[0]);
       cb.checkcast(CD_HS_ARRAY);
       cb.dup();
       cb.invokevirtual(CD_HS_ARRAY, "length", MT_ARRAY_LENGTH); // [arr, len]
       cb.lload(a[1]);
+      cb.l2i(); // [arr, len, idx]
+      cb.if_icmpge(slowFast); // idx >= len -> slow lane; stack: [arr]
+      cb.lload(a[1]);
+      cb.l2i();
+      cb.aload(a[2]);
+      cb.invokevirtual(CD_HS_ARRAY, "write", MT_ARRAY_WRITE);
+      cb.goto_(done);
+      cb.labelBinding(slowFast); // [arr]
+      EmitterSupport.emitExactInt(cb, a[1]);
+      cb.aload(a[2]);
+      cb.invokevirtual(CD_HS_ARRAY, "write", MT_ARRAY_WRITE);
+      cb.goto_(done);
+      cb.labelBinding(slow);
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      EmitterSupport.emitExactInt(cb, a[1]);
+      cb.aload(a[2]);
+      cb.invokevirtual(CD_HS_ARRAY, "write", MT_ARRAY_WRITE);
+      cb.labelBinding(done);
+    };
+    // readArr (w285-s6a guard, W288 int-domain tightening): same proven
+    // shape as writeArr above -- no Math.toIntExact call and no boxing on
+    // the arr018 read loop; slow lane keeps the previous trap contracts.
+    Primops.Emitter readArr = (cb, a, r) -> {
+      Label slow = cb.newLabel();
+      Label slowFast = cb.newLabel();
+      Label done = cb.newLabel();
+      cb.lload(a[1]);
       cb.lconst_0();
       cb.lcmp();
-      cb.iflt(negSlow); // [arr, len]
-      cb.i2l();
+      cb.iflt(slow);
       cb.lload(a[1]);
-      cb.lcmp(); // [arr, cmp(len, idx)]
-      cb.ifle(slow); // len <= idx -> slow lane; stack: [arr]
+      cb.ldc(2147483647L);
+      cb.lcmp();
+      cb.ifgt(slow);
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      cb.dup();
+      cb.invokevirtual(CD_HS_ARRAY, "length", MT_ARRAY_LENGTH); // [arr, len]
+      cb.lload(a[1]);
+      cb.l2i(); // [arr, len, idx]
+      cb.if_icmpge(slowFast); // idx >= len -> slow lane; stack: [arr]
       cb.lload(a[1]);
       cb.l2i();
       cb.invokevirtual(CD_HS_ARRAY, "read", MT_ARRAY_READ);
       cb.astore(r[0]);
       cb.goto_(done);
-      cb.labelBinding(negSlow); // [arr, len]
-      cb.pop(); // [arr]
-      cb.labelBinding(slow); // [arr]
+      cb.labelBinding(slowFast); // [arr]
+      EmitterSupport.emitExactInt(cb, a[1]);
+      cb.invokevirtual(CD_HS_ARRAY, "read", MT_ARRAY_READ);
+      cb.astore(r[0]);
+      cb.goto_(done);
+      cb.labelBinding(slow);
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
       EmitterSupport.emitExactInt(cb, a[1]);
       cb.invokevirtual(CD_HS_ARRAY, "read", MT_ARRAY_READ);
       cb.astore(r[0]);
@@ -301,11 +351,42 @@ public final class ArrayFamily implements PrimopFamilySpi {
       // w272-s4c empty-range parity (see the W191-03 note above): n == 0
       // touches no element, so skip the validating call entirely; any
       // nonzero length (including negative) still traps via copyTo.
+      // W288: nonzero copies whose three words are proven in
+      // [0, Integer.MAX_VALUE] by standalone compares (same proven shape
+      // as readArr/writeArr) narrow with l2i -- three Math.toIntExact
+      // helper calls fall away on the hot lane. Any negative/wide word
+      // takes the exact-int slow lane, keeping ArithmeticException
+      // (wide) and copyTo's IndexOutOfBoundsException (negative/overrun)
+      // contracts exactly; copyTo remains the range authority.
       Label done = cb.newLabel();
+      Label slow = cb.newLabel();
       cb.lload(a[4]);
       cb.lconst_0();
       cb.lcmp();
       cb.ifeq(done);
+      for (int slot : COPY_WORD_SLOTS) {
+        cb.lload(a[slot]);
+        cb.lconst_0();
+        cb.lcmp();
+        cb.iflt(slow);
+        cb.lload(a[slot]);
+        cb.ldc(2147483647L);
+        cb.lcmp();
+        cb.ifgt(slow);
+      }
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      cb.aload(a[2]);
+      cb.checkcast(CD_HS_ARRAY);
+      cb.lload(a[1]);
+      cb.l2i();
+      cb.lload(a[3]);
+      cb.l2i();
+      cb.lload(a[4]);
+      cb.l2i();
+      cb.invokevirtual(CD_HS_ARRAY, "copyTo", MT_COPY_TO);
+      cb.goto_(done);
+      cb.labelBinding(slow);
       cb.aload(a[0]);
       cb.checkcast(CD_HS_ARRAY);
       cb.aload(a[2]);
