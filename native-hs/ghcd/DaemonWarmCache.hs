@@ -27,6 +27,8 @@ module DaemonWarmCache
     -- * W281-s7d generation-guarded planning (interleaved cancel/rebuild)
   , warmCacheGeneration
   , planWarmRecompileForEpochQG
+    -- * W289-g08 binary SHA drift fail-closed seals (INV-COMP-008)
+  , validSealedWarmEpoch
     -- * W286-g07 fail-closed epoch rebind and seal hygiene (INV-COMP-008)
   , maxQuerySealLength
   , validQuerySeal
@@ -269,6 +271,27 @@ validQuerySeal :: String -> Bool
 validQuerySeal s =
   length s <= maxQuerySealLength && all (\c -> c /= '\0' && c /= '\n' && c /= '\r') s
 
+-- Note [W289-g08 binary SHA drift fail-closed seals]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008: entries sealed with no epoch binding (the legacy
+-- unbound cache, epoch @""@) carry no compiler/RTS binary SHA, so an
+-- epoch-bound plan must never reuse them: 'planWarmRecompileForEpochQ'
+-- treats an unbound or malformed sealed epoch as a cold invalidation
+-- (Handshake 'checkWarmCacheEpochQ' already refused the same cache,
+-- but the planner previously reused its modules -- fail open). The
+-- legacy 'planWarmRecompile' path keeps its pre-W275 reuse only for
+-- the unbound cache; a malformed non-empty sealed epoch plans cold
+-- under that same epoch, so the entries stay sealed yet can never be
+-- reported cached until an explicit epoch rebind reseals cold.
+-- See Note [W289-g08 binary SHA drift fail-closed seals].
+
+-- | A sealed epoch is well-formed iff unbound (@""@, legacy only) or
+-- a valid SHA-256 daemon fingerprint. See Note
+-- [W289-g08 binary SHA drift fail-closed seals].
+validSealedWarmEpoch :: String -> Bool
+validSealedWarmEpoch epoch =
+  null epoch || validDaemonEpochFingerprint epoch
+
 -- | Fail-closed epoch rebind handshake for resident loops. Matching
 -- epoch+seal keeps the sealed cache; any other well-formed pair
 -- reseals cold under the presented pair at the next generation;
@@ -343,6 +366,8 @@ checkWarmCacheEpochQ cache presented presentedSeal
       Left "warm cache query seal refused: malformed seal"
   | null (wcEpoch cache) =
       Left "daemon epoch refused: unbound warm cache"
+  | not (validSealedWarmEpoch (wcEpoch cache)) =
+      Left "daemon epoch refused: malformed sealed fingerprint"
   | wcEpoch cache /= presented =
       Left ("daemon epoch mismatch: warm cache sealed under "
         ++ wcEpoch cache ++ " presented " ++ presented)
@@ -360,7 +385,19 @@ planWarmRecompile :: ModGraph -> WarmCache -> [(String, HSig, HSig)]
 planWarmRecompile graph cache entries =
   case planWarmRecompileForEpoch (wcEpoch cache) graph cache entries of
     Right planned -> planned
-    Left _err -> planBound (wcGeneration cache + 1) graph cache (wcEpoch cache) (wcQuery cache) entries
+    Left _err
+      | not (null (wcEpoch cache))
+        && not (validDaemonEpochFingerprint (wcEpoch cache)) ->
+          -- Malformed sealed epoch (binary SHA drift / corrupt seal):
+          -- plan cold under that same epoch, never reporting the
+          -- sealed modules cached. See Note
+          -- [W289-g08 binary SHA drift fail-closed seals].
+          planBound (wcGeneration cache + 1) graph
+            (cache { wcModules = Map.empty, wcOrder = [] })
+            (wcEpoch cache) (wcQuery cache) entries
+      | otherwise ->
+          planBound (wcGeneration cache + 1) graph cache
+            (wcEpoch cache) (wcQuery cache) entries
 
 -- | Epoch-bound planning (INV-COMP-008). Malformed presented
 -- fingerprints fail closed; a bound cache sealed under a different
@@ -390,6 +427,8 @@ planWarmRecompileForEpochQ presented presentedSeal graph cache entries
       Left "warm cache query seal refused: malformed seal"
   | any artifactName [m | (m, _a, _c) <- entries] =
       Left "warm recompile refused: artifact module entry (.hi/.bmstg is sealed output, not a source module)"
+  | not (validDaemonEpochFingerprint (wcEpoch cache)) =
+      Right (sort (Set.toList fresh), [], invalidated)
   | not (null (wcEpoch cache)) && wcEpoch cache /= presented =
       Right (sort (Set.toList fresh), [], invalidated)
   | wcQuery cache /= presentedSeal =

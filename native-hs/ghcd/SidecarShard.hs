@@ -48,6 +48,9 @@ module SidecarShard
   , decodeShardSummaryForEpoch
   , indexEpochFingerprint
   , checkIndexEpoch
+    -- * W289-g08 daemon binary SHA-bound index handshake (INV-COMP-008)
+  , indexEpochFingerprintForDaemon
+  , checkIndexEpochForDaemon
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -537,18 +540,57 @@ decodeShardSummaryForEpoch fp s
             if kS == shardSha256 body then Just (a, b, c) else Nothing
       _notBound -> Nothing
 
+-- | Canonical index payload: per symbol in sorted order, its
+-- shard's structural counts plus span-entry total. See Note
+-- [W286-g07 SHA-256 shard summary codec].
+indexPayload :: EpochIndex -> String
+indexPayload idx = concatMap entry (Map.toList (epochShards idx))
+  where
+    entry (sym, sh) =
+      show sym ++ ":" ++ show (summaryCounts sh) ++ ":"
+      ++ show (sum (map Seq.length (Map.elems (shardSpans sh)))) ++ ";"
+
 -- | Deterministic SHA-256 fingerprint of a whole index: epoch number
 -- plus, per symbol in sorted order, its shard's structural counts.
 -- Any shard insert/delete changes it. See Note
 -- [W286-g07 SHA-256 shard summary codec].
 indexEpochFingerprint :: EpochIndex -> String
 indexEpochFingerprint idx =
-  epochFingerprint (epochNo idx) "sidecar-index/v1" payload
-  where
-    payload = concatMap entry (Map.toList (epochShards idx))
-    entry (sym, sh) =
-      show sym ++ ":" ++ show (summaryCounts sh) ++ ":"
-      ++ show (sum (map Seq.length (Map.elems (shardSpans sh)))) ++ ";"
+  epochFingerprint (epochNo idx) "sidecar-index/v1" (indexPayload idx)
+
+-- Note [W289-g08 daemon-bound sidecar index fingerprint]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008: 'indexEpochFingerprint' binds only index content,
+-- so a fingerprint minted under a replaced compiler/RTS binary
+-- still verifies after binary SHA drift whenever the shard contents
+-- are unchanged. 'indexEpochFingerprintForDaemon' additionally folds
+-- the live daemon epoch fingerprint (SHA-256 over the running
+-- executable's bytes, see Note [W286-g07 daemon live epoch binding]
+-- in "GhcdMain") into the seal, and 'checkIndexEpochForDaemon'
+-- refuses fail-closed on a malformed daemon fingerprint, a
+-- malformed presented fingerprint, or any drift: a stale-binary
+-- index fingerprint never handshakes under the new daemon epoch.
+-- See Note [W289-g08 daemon-bound sidecar index fingerprint].
+
+-- | SHA-256 fingerprint of a whole index bound to a daemon epoch
+-- fingerprint. See Note [W289-g08 daemon-bound sidecar index
+-- fingerprint].
+indexEpochFingerprintForDaemon :: String -> EpochIndex -> String
+indexEpochFingerprintForDaemon daemonFp idx =
+  epochFingerprint (epochNo idx) "sidecar-index-daemon/v1"
+    (daemonFp ++ "\n" ++ indexPayload idx)
+
+-- | Fail-closed daemon-bound index handshake: malformed or
+-- drifted-binary fingerprints refuse. See Note
+-- [W289-g08 daemon-bound sidecar index fingerprint].
+checkIndexEpochForDaemon :: EpochIndex -> String -> String -> Either String ()
+checkIndexEpochForDaemon idx daemonFp presented
+  | not (isSha256Hex daemonFp) =
+      Left "daemon epoch refused: malformed fingerprint"
+  | not (isSha256Hex presented) =
+      Left "daemon epoch refused: malformed fingerprint"
+  | presented == indexEpochFingerprintForDaemon daemonFp idx = Right ()
+  | otherwise = Left "daemon epoch mismatch: stale sidecar index for daemon epoch"
 
 -- | Fail-closed index handshake: malformed or stale fingerprints
 -- refuse. See Note [W286-g07 SHA-256 shard summary codec].

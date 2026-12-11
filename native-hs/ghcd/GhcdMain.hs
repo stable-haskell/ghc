@@ -116,6 +116,7 @@ import GHC.Driver.Daemon
   , scheduleWaves
   , showIfaceOf
   , validHaddockOpt
+  , validDaemonEpochFingerprint
   )
 import GreenCst (chunkModule, renderGreenCst)
 import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
@@ -189,8 +190,10 @@ import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
                       workspaceFoldersOf,
                       workspaceApplyWatchedOverlay)
 import GhcdSlice9 (BootIface (..), detectCycle, resolveClosure)
-import SidecarShard (checkIndexEpoch, decodeShardSummary, emptyIndex,
+import SidecarShard (checkIndexEpoch, checkIndexEpochForDaemon,
+                     decodeShardSummary, emptyIndex,
                      emptyShard, encodeShardSummary, indexEpochFingerprint,
+                     indexEpochFingerprintForDaemon,
                      validateShard)
 import GhcdDapEngine (DapFrame (..), DapRequest (..),
                       DapResponse (RespError, RespOk),
@@ -2138,19 +2141,45 @@ liveDaemonEpochInputs mtarget exeHex = DaemonEpochInputs
   , deiTargetTriple = maybe ncgTriple id mtarget
   }
 
+-- Note [W289-g08 unreadable binary fails closed]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008: an unreadable running executable must never mint an
+-- epoch. Hashing a placeholder digest (the pre-W289 behaviour)
+-- produced a well-formed fingerprint shared by EVERY unreadable
+-- binary, so a replaced/corrupted compiler or RTS binary that
+-- could no longer be read silently kept the sealed warm cache.
+-- 'daemonEpochForExeHex' accepts only a well-formed SHA-256 hex
+-- digest of the executable bytes, and 'liveDaemonEpoch' refuses
+-- fail-closed ('Left') when the executable cannot be read; every
+-- caller then refuses the compile/startup and retains the old
+-- cache instead of planning or seeding under a placeholder epoch.
+-- See Note [W289-g08 unreadable binary fails closed] at
+-- 'daemonEpochForExeHex'.
+
+-- | Pure live epoch for an executable digest: 'Nothing' unless the
+-- digest is well-formed SHA-256 hex (a placeholder such as
+-- @"unavailable"@ refuses). See Note
+-- [W289-g08 unreadable binary fails closed].
+daemonEpochForExeHex :: Maybe String -> String -> Maybe String
+daemonEpochForExeHex mtarget exeHex
+  | validDaemonEpochFingerprint exeHex =
+      Just (daemonEpochFingerprint
+        (liveDaemonEpochInputs mtarget exeHex))
+  | otherwise = Nothing
+
 -- | Live epoch fingerprint: SHA-256 over the running executable's
 -- bytes plus version, tier, and target. An unreadable executable
--- hashes as the literal @"unavailable"@ (still a pure function of
--- the remaining inputs, never a silent reuse of a sealed entry).
--- See Note [W286-g07 daemon live epoch binding].
-liveDaemonEpoch :: Maybe String -> IO String
+-- refuses fail-closed. See Note [W289-g08 unreadable binary fails
+-- closed].
+liveDaemonEpoch :: Maybe String -> IO (Either String String)
 liveDaemonEpoch mtarget = do
   exe <- getExecutablePath
   bytes <- try (B.readFile exe) :: IO (Either SomeException B.ByteString)
-  let exeHex = case bytes of
-        Right bs -> toHexLower (sha256 bs)
-        Left _e -> "unavailable"
-  pure (daemonEpochFingerprint (liveDaemonEpochInputs mtarget exeHex))
+  pure $ case bytes of
+    Left _e -> Left "daemon epoch refused: unreadable executable (binary SHA unavailable)"
+    Right bs -> case daemonEpochForExeHex mtarget (toHexLower (sha256 bs)) of
+      Just fp -> Right fp
+      Nothing -> Left "daemon epoch refused: malformed executable digest"
 
 -- | 'serveDaemon' under an optional canonical trailing target: the
 -- @info@ reply gains a @target: B@ line iff a qualifier was given.
@@ -2167,8 +2196,8 @@ serveDaemonWith mtarget = do
     go = do
       hSetBuffering stdin LineBuffering
       hSetBuffering stdout LineBuffering
-      fp <- liveDaemonEpoch mtarget
-      case newWarmCache fp of
+      liveFp <- liveDaemonEpoch mtarget
+      case liveFp >>= newWarmCache of
         Left e -> hPutStrLn stderr ("error: " ++ singleLine e)
         Right seeded -> loop seeded
     loop cache = do
@@ -2183,8 +2212,11 @@ serveDaemonWith mtarget = do
             "version" -> putStrLn ghcdVersion >> loop cache
             "health" -> putStrLn ghcdHealth >> loop cache
             "ping" -> putStrLn "pong" >> loop cache
-            "epoch" -> liveDaemonEpoch mtarget >>= \fp ->
-                         putStrLn ("epoch: " ++ fp) >> loop cache
+            "epoch" -> do
+              liveFp <- liveDaemonEpoch mtarget
+              case liveFp of
+                Right fp -> putStrLn ("epoch: " ++ fp) >> loop cache
+                Left e -> putStrLn (singleLine ("error: " ++ e)) >> loop cache
             "info" -> mapM_ putStrLn daemonInfoLines >> loop cache
             "" -> loop cache
             _other -> case words line of
@@ -2300,16 +2332,21 @@ warmCompile mtarget files cache = do
       -- A stale epoch refuses this compile and reseals cold; a
       -- duplicate-entry or stale-generation plan refuses and retains
       -- the old cache. See Note [W286-g07 daemon live epoch binding].
-      liveFp <- liveDaemonEpoch mtarget
-      case checkWarmCacheEpochQ oldCache liveFp seal of
-        Left e -> pure ([singleLine ("error: " ++ e)],
-                        either (const oldCache) id
-                          (rebindWarmCacheEpoch oldCache liveFp seal))
-        Right () ->
-          case planWarmRecompileForEpochQG (warmCacheGeneration oldCache)
-                   False liveFp seal graph oldCache entries of
-            Left e -> pure ([singleLine ("error: " ++ e)], oldCache)
-            Right (dirty, cached, planned) -> finishPlanned dirty cached planned
+      liveFpE <- liveDaemonEpoch mtarget
+      case liveFpE of
+        -- Unreadable binary (W289-g08): refuse this compile and
+        -- retain the old cache; never plan under a placeholder epoch.
+        Left e -> pure ([singleLine ("error: " ++ e)], oldCache)
+        Right liveFp ->
+          case checkWarmCacheEpochQ oldCache liveFp seal of
+            Left e -> pure ([singleLine ("error: " ++ e)],
+                            either (const oldCache) id
+                              (rebindWarmCacheEpoch oldCache liveFp seal))
+            Right () ->
+              case planWarmRecompileForEpochQG (warmCacheGeneration oldCache)
+                       False liveFp seal graph oldCache entries of
+                Left e -> pure ([singleLine ("error: " ++ e)], oldCache)
+                Right (dirty, cached, planned) -> finishPlanned dirty cached planned
       where
         donePlanned dirty cached planned =
           (["compiled: " ++ fmtShown dirty, "cached: " ++ fmtShown cached], planned)
@@ -3639,6 +3676,22 @@ selfCheck = do
         && checkIndexEpoch emptyIndex (indexEpochFingerprint emptyIndex)
              == Right ()
         && checkIndexEpoch emptyIndex (replicate 64 '0') /= Right ()
+        -- W289-g08: binary SHA drift fails closed (unreadable exe
+        -- mints no epoch; daemon-bound index seal refuses drift).
+        && daemonEpochForExeHex (Just "jvm") "unavailable" == Nothing
+        && daemonEpochForExeHex (Just "jvm") (replicate 64 'A') == Nothing
+        && daemonEpochForExeHex (Just "jvm") (replicate 64 'a')
+             == Just (daemonEpochFingerprint
+                        (liveDaemonEpochInputs (Just "jvm") (replicate 64 'a')))
+        && checkIndexEpochForDaemon emptyIndex (replicate 64 'a')
+             (indexEpochFingerprintForDaemon (replicate 64 'a') emptyIndex)
+             == Right ()
+        && checkIndexEpochForDaemon emptyIndex (replicate 64 'b')
+             (indexEpochFingerprintForDaemon (replicate 64 'a') emptyIndex)
+             /= Right ()
+        && checkIndexEpochForDaemon emptyIndex "nope"
+             (indexEpochFingerprintForDaemon (replicate 64 'a') emptyIndex)
+             /= Right ()
         && resolveClosure [("Main", ["Lib"]), ("Lib", [])]
              [BootIface "Boot" (replicate 32 'a') []] "Nope"
              == Left "unknown module Nope"
