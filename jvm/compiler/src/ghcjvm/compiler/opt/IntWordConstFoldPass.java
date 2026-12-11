@@ -26,6 +26,7 @@ import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -131,9 +132,31 @@ import java.util.Map;
  * sweep still cannot enable a fold in an already-visited subtree beyond
  * what {@code prim-lit-case} already accounts for.
  *
- * <p>Termination: neither rule creates an {@link OpE} or a {@link CaseE},
- * so the per-sweep {@link OpE} and {@link CaseE} counts never grow and
- * each firing strictly decreases one of them; the fixpoint loop ends
+ * <p>Note [Nested shift/mask reassociation]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * {@code nested-shift-mask}: JSTG primop operands are atomic, so a
+ * nested shift/mask chain arrives as a let-bound (or case-bound)
+ * zero-argument primop thunk feeding an outer primop. The sweep
+ * threads a binder-key environment of those thunks (scope-correct:
+ * let binders shadow outer entries, recursive groups contribute none,
+ * a case binder maps to its {@code OpE} scrutinee) and reassociates
+ * the provable pairs in two's-complement 64-bit arithmetic: same-kind
+ * shifts compose by adding amounts ({@code (x <<# a) <<# b = x <<#
+ * (a+b)} when {@code a+b < 64}), masks compose by conjunction
+ * ({@code (x & m1) & m2 = x & (m1 & m2)}), and a shift-out/in pair at
+ * equal amounts collapses to one mask ({@code (x <<# a) >>u# a = x &
+ * ((-1) >>> a)} and its mirror). The result is a single {@code OpE}
+ * over the inner variable operand, so no work is duplicated and the
+ * thunk binder stays available to its other uses. Everything else
+ * fails closed: sums reaching {@code 64} (outside the unchecked
+ * contract), cross-lane or wrong-literal-type operands, non-literal
+ * amounts, and inner operands that are not a bare variable.
+ *
+ * <p>Termination: no rule creates a {@link CaseE}, and a reassociation
+ * replaces the outer site with one {@link OpE} over a bare variable
+ * (strictly less nesting), so the per-sweep {@link OpE} and {@link CaseE}
+ * counts never grow and each firing strictly decreases one of them or
+ * the nesting depth; the fixpoint loop ends
  * when a sweep rewrites nothing. One sweep is a single bottom-up walk
  * with no tables and no per-binding scans, so the pass is linear in the
  * document size.
@@ -157,6 +180,7 @@ public final class IntWordConstFoldPass implements JstgPass {
   /** Rule names for match/rewrite statistics. */
   public static final String CONST_OP_FOLD = "const-op-fold";
   public static final String VAR_OP_IDENTITY = "var-op-identity";
+  public static final String NESTED_SHIFT_MASK = "nested-shift-mask";
   public static final String PRIM_LIT_CASE = "prim-lit-case";
 
   @Override
@@ -219,7 +243,7 @@ public final class IntWordConstFoldPass implements JstgPass {
         List<Bind> src = g.binds();
         for (int i = 0; i < src.size(); i++) {
           Bind b = src.get(i);
-          Bind nb = rewriteBind(ctx, b, litFired);
+          Bind nb = rewriteBind(ctx, b, litFired, Map.of());
           if (nb != b && binds == null) {
             binds = new ArrayList<>(src.subList(0, i));
           }
@@ -242,11 +266,12 @@ public final class IntWordConstFoldPass implements JstgPass {
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface()), true, litFired[0]);
   }
 
-  private static Bind rewriteBind(OptCtx ctx, Bind b, boolean[] litFired) {
+  private static Bind rewriteBind(OptCtx ctx, Bind b, boolean[] litFired,
+      Map<String, OpE> env) {
     if (b == null || !(b.rhs() instanceof Closure cl) || cl.body() == null) {
       return b;
     }
-    Expr body = rewriteExpr(ctx, cl.body(), litFired);
+    Expr body = rewriteExpr(ctx, cl.body(), litFired, env);
     if (body == cl.body()) {
       return b;
     }
@@ -254,24 +279,28 @@ public final class IntWordConstFoldPass implements JstgPass {
         cl.typeReps(), cl.deadEnd()));
   }
 
-  private static Expr rewriteExpr(OptCtx ctx, Expr e, boolean[] litFired) {
+  private static Expr rewriteExpr(OptCtx ctx, Expr e, boolean[] litFired,
+      Map<String, OpE> env) {
     if (e instanceof OpE o) {
       // OpE operands are atomic Args: no Expr children to visit first.
       Expr folded = foldOp(ctx, o);
+      if (folded == null) {
+        folded = foldNestedShiftMask(ctx, o, env);
+      }
       return folded == null ? e : folded;
     }
     if (e instanceof CaseE c) {
       // Cold case arm lives out of line so the hot walker stays small
       // enough to inline (see the C2 budget pins in
       // PerfOptCseSimplB3Check).
-      return rewriteCaseExpr(ctx, c, litFired);
+      return rewriteCaseExpr(ctx, c, litFired, env);
     }
     if (e instanceof LetE l) {
       List<Bind> binds = null;
       if (l.binds() != null) {
         for (int i = 0; i < l.binds().size(); i++) {
           Bind b = l.binds().get(i);
-          Bind nb = b == null ? null : rewriteBind(ctx, b, litFired);
+          Bind nb = b == null ? null : rewriteBind(ctx, b, litFired, env);
           if (nb != b) {
             if (binds == null) {
               binds = new ArrayList<>(l.binds());
@@ -280,7 +309,12 @@ public final class IntWordConstFoldPass implements JstgPass {
           }
         }
       }
-      Expr body = l.body() == null ? null : rewriteExpr(ctx, l.body(), litFired);
+      // See Note [Nested shift/mask reassociation]: the body sees this
+      // group's own shift/mask thunks; bind right-hand sides were
+      // rewritten under the outer environment above.
+      Expr body = l.body() == null ? null
+          : rewriteExpr(ctx, l.body(), litFired,
+              letBodyEnv(env, binds == null ? l.binds() : binds, l.rec()));
       if (binds == null && body == l.body()) {
         return e;
       }
@@ -288,7 +322,7 @@ public final class IntWordConstFoldPass implements JstgPass {
           binds == null ? l.binds() : List.copyOf(binds), body);
     }
     if (e instanceof TickE t) {
-      Expr inner = t.body() == null ? null : rewriteExpr(ctx, t.body(), litFired);
+      Expr inner = t.body() == null ? null : rewriteExpr(ctx, t.body(), litFired, env);
       if (inner == t.body()) {
         return e;
       }
@@ -301,8 +335,22 @@ public final class IntWordConstFoldPass implements JstgPass {
    * Cold {@code CaseE} arm of {@link #rewriteExpr}: pure move, no
    * decision change.
    */
-  private static Expr rewriteCaseExpr(OptCtx ctx, CaseE c, boolean[] litFired) {
-    Expr scrut = c.scrut() == null ? null : rewriteExpr(ctx, c.scrut(), litFired);
+  private static Expr rewriteCaseExpr(OptCtx ctx, CaseE c, boolean[] litFired,
+      Map<String, OpE> env) {
+    Expr scrut = c.scrut() == null ? null : rewriteExpr(ctx, c.scrut(), litFired, env);
+    // See Note [Nested shift/mask reassociation]: arms see the case
+    // binder mapped to a shift/mask scrutinee primop (and no stale entry
+    // for the binder key from an outer scope).
+    Map<String, OpE> altEnv = env;
+    if (c.binder() != null && c.binder().id() != null && c.binder().id().key() != null) {
+      OpE scrutOp = scrut instanceof OpE so ? nestedOpOf(so) : null;
+      Map<String, OpE> copy = new HashMap<>(env);
+      copy.remove(c.binder().id().key());
+      if (scrutOp != null) {
+        copy.put(c.binder().id().key(), scrutOp);
+      }
+      altEnv = copy;
+    }
     List<Alt> alts = null;
     if (c.alts() != null) {
       for (int i = 0; i < c.alts().size(); i++) {
@@ -310,7 +358,7 @@ public final class IntWordConstFoldPass implements JstgPass {
         if (a == null || a.rhs() == null) {
           continue;
         }
-        Expr rhs = rewriteExpr(ctx, a.rhs(), litFired);
+        Expr rhs = rewriteExpr(ctx, a.rhs(), litFired, altEnv);
         if (rhs != a.rhs()) {
           if (alts == null) {
             alts = new ArrayList<>(c.alts());
@@ -332,6 +380,164 @@ public final class IntWordConstFoldPass implements JstgPass {
       litFired[0] = true;
     }
     return folded.expr();
+  }
+
+  // ------------------------------------------------------- nested-shift-mask
+
+  /** True for the shift/mask primop names the reassociation composes. */
+  private static boolean isNestedPrimop(String name) {
+    return switch (name) {
+      case "andI#", "and#", "uncheckedIShiftL#", "uncheckedIShiftRA#",
+          "uncheckedIShiftRL#", "uncheckedShiftL#", "uncheckedShiftRL#" -> true;
+      default -> false;
+    };
+  }
+
+  /** Shift-family tag: {@code L}, {@code RA}, {@code RL}, or empty. */
+  private static String shiftKind(String name) {
+    return switch (name) {
+      case "uncheckedIShiftL#", "uncheckedShiftL#" -> "L";
+      case "uncheckedIShiftRA#" -> "RA";
+      case "uncheckedIShiftRL#", "uncheckedShiftRL#" -> "RL";
+      default -> "";
+    };
+  }
+
+  /**
+   * The primop of {@code e} when it is a single-result shift/mask
+   * primop site eligible for the environment, else null. See Note
+   * [Nested shift/mask reassociation].
+   */
+  private static OpE nestedOpOf(Expr e) {
+    if (!(e instanceof OpE o) || o.op() == null || !"primop".equals(o.op().k())
+        || o.op().name() == null || !isNestedPrimop(o.op().name())
+        || o.args() == null || o.args().size() != 2 || o.resultReps() == null
+        || o.resultReps().size() != 1 || o.resultReps().get(0) == null) {
+      return null;
+    }
+    return o;
+  }
+
+  /**
+   * Body environment for one let group: outer entries shadowed by the
+   * group's binder keys, plus the group's own zero-argument shift/mask
+   * thunks (non-recursive groups only; a recursive thunk may read its
+   * siblings, so it never enters the environment). The binder's single
+   * representation must match the primop result representation.
+   */
+  private static Map<String, OpE> letBodyEnv(Map<String, OpE> env, List<Bind> binds,
+      boolean rec) {
+    if (binds == null || binds.isEmpty()) {
+      return env;
+    }
+    Map<String, OpE> out = new HashMap<>(env);
+    for (Bind b : binds) {
+      if (b != null && b.binder() != null && b.binder().id() != null
+          && b.binder().id().key() != null) {
+        out.remove(b.binder().id().key());
+      }
+    }
+    if (!rec) {
+      for (Bind b : binds) {
+        if (b == null || b.binder() == null || b.binder().id() == null
+            || b.binder().id().key() == null || b.binder().reps() == null
+            || b.binder().reps().size() != 1 || b.binder().reps().get(0) == null
+            || !(b.rhs() instanceof Closure cl) || cl.args() == null
+            || !cl.args().isEmpty()) {
+          continue;
+        }
+        OpE op = nestedOpOf(cl.body());
+        if (op != null && op.resultReps().get(0).kind() == b.binder().reps().get(0).kind()) {
+          out.put(b.binder().id().key(), op);
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Reassociate one outer shift/mask primop over a variable bound to an
+   * inner shift/mask primop in {@code env}. See Note [Nested shift/mask
+   * reassociation]. Returns null (fail closed) on any other shape.
+   */
+  private static Expr foldNestedShiftMask(OptCtx ctx, OpE o, Map<String, OpE> env) {
+    if (env == null || env.isEmpty() || o.op() == null || !"primop".equals(o.op().k())
+        || o.op().name() == null || o.args() == null || o.args().size() != 2
+        || o.resultReps() == null || o.resultReps().size() != 1
+        || o.resultReps().get(0) == null) {
+      return null;
+    }
+    String name = o.op().name();
+    if (!isNestedPrimop(name)) {
+      return null;
+    }
+    IntLane lane = laneOf(name);
+    if (lane == null || lane == IntLane.CONV
+        || o.resultReps().get(0).kind() != (lane == IntLane.INT ? Rep.Kind.INT : Rep.Kind.WORD)) {
+      return null;
+    }
+    Ident v0 = varOperand(o.args().get(0));
+    if (v0 == null) {
+      return null;
+    }
+    OpE inner = env.get(v0.key());
+    if (inner == null || inner.op() == null || inner.op().name() == null
+        || inner.args() == null || inner.args().size() != 2
+        || inner.resultReps() == null || inner.resultReps().size() != 1
+        || inner.resultReps().get(0) == null
+        || inner.resultReps().get(0).kind() != o.resultReps().get(0).kind()) {
+      return null;
+    }
+    String inName = inner.op().name();
+    if (laneOf(inName) != lane || !isNestedPrimop(inName)) {
+      return null;
+    }
+    Ident x = varOperand(inner.args().get(0));
+    Long i1 = litOperand(inName, 1, inner.args().get(1), lane);
+    Long o1 = litOperand(name, 1, o.args().get(1), lane);
+    if (x == null || i1 == null || o1 == null) {
+      return null;
+    }
+    String outName = null;
+    Long outLit = null;
+    String litType = null;
+    String outerKind = shiftKind(name);
+    String innerKind = shiftKind(inName);
+    if (!outerKind.isEmpty() && outerKind.equals(innerKind)) {
+      if (!inShiftRange(i1) || !inShiftRange(o1) || i1 + o1 >= 64) {
+        return null;
+      }
+      outName = name;
+      outLit = i1 + o1;
+      litType = "int";
+    } else if (("andI#".equals(name) && "andI#".equals(inName))
+        || ("and#".equals(name) && "and#".equals(inName))) {
+      outName = name;
+      outLit = i1 & o1;
+      litType = lane == IntLane.INT ? "int" : "word";
+    } else if ("RL".equals(outerKind) && "L".equals(innerKind) && i1.equals(o1)
+        && inShiftRange(i1)) {
+      outName = lane == IntLane.INT ? "andI#" : "and#";
+      outLit = -1L >>> i1;
+      litType = lane == IntLane.INT ? "int" : "word";
+    } else if ("L".equals(outerKind) && "RL".equals(innerKind) && i1.equals(o1)
+        && inShiftRange(i1)) {
+      outName = lane == IntLane.INT ? "andI#" : "and#";
+      outLit = -1L << i1;
+      litType = lane == IntLane.INT ? "int" : "word";
+    } else {
+      return null;
+    }
+    ctx.recordMatch(NAME, NESTED_SHIFT_MASK);
+    Op orig = o.op();
+    Expr out = new OpE(new Op(orig.k(), outName, orig.unit(), orig.conv(), orig.safety(),
+        orig.target(), orig.isFunction()),
+        List.of(new VarArg(x),
+            new LitArg(new Lit("number", litType, format(lane, outName, outLit),
+                null, null, null, null, null))),
+        o.resultReps(), null);
+    ctx.recordRewrite(NAME, NESTED_SHIFT_MASK);
+    return out;
   }
 
   // ------------------------------------------------------------ const-op-fold

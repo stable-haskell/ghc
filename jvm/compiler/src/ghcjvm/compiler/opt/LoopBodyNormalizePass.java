@@ -16,6 +16,7 @@ import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rhs;
@@ -139,7 +140,16 @@ import java.util.Set;
  * the core stay inside the loop body, keeping per-iteration tick
  * multiplicity. The stripped loop recurses into the projection/guard
  * hoists above, and every duplicated loop closure gains exactly the
- * hoisted binders its new body reads as stored captures.
+ * hoisted binders its new body reads as stored captures. The peel
+ * also continues below the first variant header let (typically the
+ * accumulator update the rule must leave in place): a plain
+ * single-bind unboxed read/computation thunk there whose recomputed
+ * reads and stored captures name no formal, the loop binder, or a
+ * variant binder -- and whose binder no variant right-hand side
+ * mentions -- floats above the loop while the variant lets keep
+ * their order directly around the stripped core. The invariant
+ * read therefore happens once instead of per iteration, below the
+ * accumulator it does not depend on.
  */
 public final class LoopBodyNormalizePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -308,7 +318,9 @@ public final class LoopBodyNormalizePass implements JstgPass {
       return e;
     }
     // See Note [Invariant let hoist]: peel ticks and invariant plain
-    // lets; with no invariant let the shapes below run unchanged.
+    // lets, continuing below the first variant (accumulator) let for
+    // invariant unboxed reads; with no invariant let the shapes below
+    // run unchanged.
     {
       String gPre = b.binder().id().key();
       Set<String> preFormals = new HashSet<>((cl.args().size() * 2) + 1);
@@ -316,6 +328,7 @@ public final class LoopBodyNormalizePass implements JstgPass {
         preFormals.add(f.id().key());
       }
       List<LetE> invLets = null;
+      List<LetE> variantLets = null;
       List<String> preTicks = null;
       Expr peeled = cl.body();
       while (true) {
@@ -325,8 +338,22 @@ public final class LoopBodyNormalizePass implements JstgPass {
           }
           preTicks.add(t.tick());
           peeled = t.body();
-        } else if (peeled instanceof LetE le
+        } else if (peeled instanceof LetE le && variantLets == null
             && isHoistableInvariantLet(le, gPre, preFormals, cl, entry, invLets)) {
+          if (invLets == null) {
+            invLets = new ArrayList<>();
+          }
+          invLets.add(le);
+          peeled = le.body();
+        } else if (peeled instanceof LetE le && variantLets == null
+            && isPlainSingleLet(le)) {
+          // First variant header let: look below it for invariant reads.
+          variantLets = new ArrayList<>();
+          variantLets.add(le);
+          peeled = le.body();
+        } else if (peeled instanceof LetE le && variantLets != null
+            && isHoistableBelowVariantLet(le, gPre, preFormals, cl, entry, invLets,
+                variantLets)) {
           if (invLets == null) {
             invLets = new ArrayList<>();
           }
@@ -337,10 +364,11 @@ public final class LoopBodyNormalizePass implements JstgPass {
         }
       }
       if (invLets != null) {
-        return finishInvariantLetHoist(ctx, l, b, cl, entry, invLets, preTicks, peeled,
-            gPre, preFormals);
+        return finishInvariantLetHoist(ctx, l, b, cl, entry, invLets, variantLets, preTicks,
+            peeled, gPre, preFormals);
       }
-      Expr accSubst = trySubstHeaderAccumulator(ctx, l, b, cl, entry, peeled, preTicks);
+      Expr substCore = variantLets != null ? variantLets.get(0) : peeled;
+      Expr accSubst = trySubstHeaderAccumulator(ctx, l, b, cl, entry, substCore, preTicks);
       if (accSubst != null) {
         return accSubst;
       }
@@ -620,6 +648,125 @@ public final class LoopBodyNormalizePass implements JstgPass {
     return true;
   }
 
+  /** True for a plain (non-recursive, non-join-point) single-bind let. */
+  private static boolean isPlainSingleLet(LetE le) {
+    return le != null && !le.rec() && !le.noEscape() && le.binds() != null
+        && le.binds().size() == 1 && le.binds().get(0) != null
+        && le.binds().get(0).binder() != null && le.binds().get(0).binder().id() != null
+        && le.binds().get(0).binder().id().key() != null;
+  }
+
+  /**
+   * True when a tick-unwrapped body is an unboxed computation/read: one
+   * primop over atomic operands, or a single-arm case returning a bare
+   * variable. See Note [Invariant let hoist].
+   */
+  private static boolean isUnboxedReadShape(Expr body) {
+    Expr b = body;
+    while (b instanceof TickE t) {
+      b = t.body();
+    }
+    if (b instanceof OpE o) {
+      if (o.op() == null || !"primop".equals(o.op().k()) || o.args() == null) {
+        return false;
+      }
+      for (Arg a : o.args()) {
+        if (!(a instanceof VarArg) && !(a instanceof LitArg)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (b instanceof CaseE c) {
+      if (c.alts() == null || c.alts().size() != 1) {
+        return false;
+      }
+      Alt a = c.alts().get(0);
+      return a != null && a.rhs() instanceof App app && app.fun() != null
+          && app.args() != null && app.args().isEmpty();
+    }
+    return false;
+  }
+
+  /**
+   * True when {@code le} below a variant header let may float above the
+   * loop. See Note [Invariant let hoist]: every gate of
+   * {@link #isHoistableInvariantLet} applies, plus the read must not
+   * mention a formal, the loop binder, or any variant binder (recomputed
+   * reads and stored captures alike), no variant right-hand side may
+   * mention the candidate binder (its mention would re-resolve to the
+   * hoisted binder), and the candidate must be an unboxed read/computation
+   * thunk. All failures keep the shape.
+   */
+  private static boolean isHoistableBelowVariantLet(LetE le, String gKey,
+      Set<String> formalKeys, Closure cl, App entry, List<LetE> soFar,
+      List<LetE> variantLets) {
+    if (!isPlainSingleLet(le)) {
+      return false;
+    }
+    Bind bind = le.binds().get(0);
+    if (!(bind.rhs() instanceof Closure rc) || rc.args() == null || !rc.args().isEmpty()
+        || "jumped-to".equals(rc.update()) || "single-entry".equals(rc.update())
+        || !isUnboxedReadShape(rc.body())) {
+      return false;
+    }
+    String k = bind.binder().id().key();
+    if (k.equals(gKey) || formalKeys.contains(k)) {
+      return false;
+    }
+    Set<String> variantKeys = new HashSet<>((variantLets.size() * 2) + 1);
+    for (LetE vle : variantLets) {
+      String vk = vle.binds().get(0).binder().id().key();
+      variantKeys.add(vk);
+      if (k.equals(vk)) {
+        return false;
+      }
+    }
+    if (soFar != null) {
+      for (LetE p : soFar) {
+        if (k.equals(p.binds().get(0).binder().id().key())) {
+          return false;
+        }
+      }
+    }
+    for (Ident f : cl.free()) {
+      if (f != null && k.equals(f.key())) {
+        return false;
+      }
+    }
+    for (Arg arg : entry.args()) {
+      if (arg instanceof VarArg v && k.equals(v.id().key())) {
+        return false;
+      }
+    }
+    Set<String> refs = new HashSet<>();
+    collectFreeRhs(bind.rhs(), Set.of(), refs);
+    Set<String> stored = new HashSet<>();
+    collectStoredFree(bind.rhs(), stored);
+    for (String key : refs) {
+      if (key.equals(gKey) || formalKeys.contains(key) || variantKeys.contains(key)) {
+        return false;
+      }
+    }
+    for (String key : stored) {
+      if (key.equals(gKey) || formalKeys.contains(key) || variantKeys.contains(key)) {
+        return false;
+      }
+    }
+    for (LetE vle : variantLets) {
+      for (Bind vb : vle.binds()) {
+        Set<String> vrefs = new HashSet<>();
+        collectFreeRhs(vb.rhs(), Set.of(), vrefs);
+        Set<String> vstored = new HashSet<>();
+        collectStoredFree(vb.rhs(), vstored);
+        if (vrefs.contains(k) || vstored.contains(k)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   /**
    * Hoist the peeled invariant lets above the tail loop. See Note
    * [Invariant let hoist]: the stripped loop (ticks re-wrapped inside)
@@ -629,10 +776,19 @@ public final class LoopBodyNormalizePass implements JstgPass {
    * binders its body reads.
    */
   private static Expr finishInvariantLetHoist(OptCtx ctx, LetE l, Bind b, Closure cl,
-      App entry, List<LetE> invLets, List<String> ticks, Expr core, String gKey,
-      Set<String> formalKeys) {
+      App entry, List<LetE> invLets, List<LetE> variantLets, List<String> ticks, Expr core,
+      String gKey, Set<String> formalKeys) {
     ctx.recordMatch(NAME, LOOP_INVARIANT_LET_HOIST);
     Expr strippedBody = coldWrapTicks(ticks, core);
+    // Variant header lets peeled on the way to a below-variant invariant
+    // read stay in the loop, in their original relative order, directly
+    // around the stripped core (see Note [Invariant let hoist]).
+    if (variantLets != null) {
+      for (int i = variantLets.size() - 1; i >= 0; i--) {
+        LetE vle = variantLets.get(i);
+        strippedBody = new LetE(vle.noEscape(), vle.rec(), vle.binds(), strippedBody);
+      }
+    }
     Closure strippedCl = new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), strippedBody,
         cl.typeReps(), cl.deadEnd());
     LetE strippedLet = new LetE(l.noEscape(), l.rec(),

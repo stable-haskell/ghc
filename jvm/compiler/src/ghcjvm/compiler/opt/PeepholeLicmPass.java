@@ -81,7 +81,11 @@ import java.util.function.Function;
  *       body whose body is one total bitwise/shift/arithmetic Int#/Word#
  *       primop over loop-invariant operands floats to a preheader above
  *       the loop (see Note [Loop-invariant alloc float-out]); quot/rem
- *       thunks and loop-variant operands stay put.</li>
+ *       thunks and loop-variant operands stay put. Invariant unboxed
+ *       projection reads ({@code licm-unboxed-read-float}) -- a
+ *       single-arm case returning one unboxed field/binder -- float
+ *       the same way, so a per-iteration unpack of an invariant boxed
+ *       value becomes one preheader read.</li>
  *   <li>Canonical {@code Integer} zero-divisor guard folding
  *       ({@code nonzero-int-guard-fold}). A {@code case m of default -> D;
  *       IS x -> case x of default -> R; 0# -> divZeroError/overflowError}
@@ -6406,6 +6410,9 @@ public final class PeepholeLicmPass implements JstgPass {
    * ({@link #LICM_TOTAL_PRIMOPS}): thunk allocation stays lazy, the
    * primop cannot bottom (quot/rem are excluded, per INV-RTS-002), and
    * sharing the memoized pure result across iterations is sound.
+   * Single-arm unboxed projection reads ({@code
+   * licm-unboxed-read-float}) float identically: the case only
+   * reifies an unboxed field/binder of its scrutinee.
    * {@code jumped-to}/{@code single-entry} closures never float.
    * Candidates mention neither the loop formals, the
    * loop key itself, nor a sibling bind that stays inside; the loop
@@ -6435,6 +6442,7 @@ public final class PeepholeLicmPass implements JstgPass {
     }
     Set<String> floatedKeys = new HashSet<>();
     boolean primopFloated = false;
+    boolean readFloated = false;
     List<Bind> floated = new ArrayList<>();
     List<Bind> kept = new ArrayList<>();
     Map<String, Integer> innerKeyCounts = new HashMap<>();
@@ -6444,7 +6452,9 @@ public final class PeepholeLicmPass implements JstgPass {
     for (Bind ib : inner.binds()) {
       String ibKey = ib.binder().id().key();
       boolean primopThunk = isInvariantPrimopThunk(ib);
-      if ((!(ib.rhs() instanceof ConRhs) && !primopThunk) || loopInternal.contains(ibKey)) {
+      boolean readThunk = isInvariantUnboxedReadThunk(ib);
+      if ((!(ib.rhs() instanceof ConRhs) && !primopThunk && !readThunk)
+          || loopInternal.contains(ibKey)) {
         kept.add(ib);
         continue;
       }
@@ -6470,6 +6480,7 @@ public final class PeepholeLicmPass implements JstgPass {
           && !occursFree(l.body(), ibKey, Set.of())) {
         floated.add(ib);
         primopFloated |= primopThunk;
+        readFloated |= readThunk;
         floatedKeys.add(ibKey);
       } else {
         kept.add(ib);
@@ -6500,7 +6511,8 @@ public final class PeepholeLicmPass implements JstgPass {
     for (int i = floated.size() - 1; i >= 0; i--) {
       res = new LetE(false, false, List.of(floated.get(i)), res);
     }
-    String rule = primopFloated ? "licm-primop-float" : "licm-loop-alloc-float";
+    String rule = primopFloated ? "licm-primop-float"
+        : readFloated ? "licm-unboxed-read-float" : "licm-loop-alloc-float";
     ctx.recordMatch(NAME, rule);
     ctx.recordRewrite(NAME, rule);
     return res;
@@ -6538,6 +6550,65 @@ public final class PeepholeLicmPass implements JstgPass {
       }
     }
     return true;
+  }
+
+  /**
+   * {@code licm-unboxed-read-float} candidate shape: a pure
+   * zero-argument thunk whose (tick-unwrapped) body is a single-arm
+   * case returning one unboxed binder -- the {@code prim} default arm
+   * returning the case binder, or an {@code alg} {@code data} arm
+   * returning one unboxed field binder -- over a bare-variable
+   * scrutinee. The projection cannot bottom beyond the scrutinee's
+   * own forcing, which the first iteration performs anyway; sharing
+   * the memoized read across iterations is sound once the caller's
+   * blocked-set gate proves the scrutinee loop-invariant. See Note
+   * [Loop-invariant alloc float-out].
+   */
+  private static boolean isInvariantUnboxedReadThunk(Bind ib) {
+    if (!(ib.rhs() instanceof Closure c) || c.args() == null || !c.args().isEmpty()
+        || "jumped-to".equals(c.update()) || "single-entry".equals(c.update())) {
+      return false;
+    }
+    Expr body = c.body();
+    while (body instanceof TickE t) {
+      body = t.body();
+    }
+    if (!(body instanceof CaseE sc) || sc.altType() == null || sc.altType().t() == null
+        || sc.binder() == null || sc.binder().id() == null
+        || sc.alts() == null || sc.alts().size() != 1
+        || !(sc.scrut() instanceof App scrut) || scrut.fun() == null
+        || scrut.args() == null || !scrut.args().isEmpty()) {
+      return false;
+    }
+    Alt alt = sc.alts().get(0);
+    if (alt == null || alt.rhs() == null || alt.binders() == null
+        || !(alt.rhs() instanceof App app) || app.fun() == null
+        || app.fun().key() == null || app.args() == null || !app.args().isEmpty()) {
+      return false;
+    }
+    boolean primDefault = "prim".equals(sc.altType().t()) && "default".equals(alt.c());
+    boolean algData = "alg".equals(sc.altType().t()) && "data".equals(alt.c());
+    if (!primDefault && !algData) {
+      return false;
+    }
+    if (primDefault && app.fun().key().equals(sc.binder().id().key())) {
+      return isUnboxedBinder(sc.binder());
+    }
+    for (Binder f : alt.binders()) {
+      if (f != null && f.id() != null && app.fun().key().equals(f.id().key())) {
+        return isUnboxedBinder(f);
+      }
+    }
+    return false;
+  }
+
+  /** True for a binder with exactly one non-lifted, non-void representation. */
+  private static boolean isUnboxedBinder(Binder b) {
+    if (b == null || b.reps() == null || b.reps().size() != 1 || b.reps().get(0) == null) {
+      return false;
+    }
+    Rep.Kind kind = b.reps().get(0).kind();
+    return kind != Rep.Kind.LIFTED && kind != Rep.Kind.VOID;
   }
 
   /** W28F: local free-variable keys of a float candidate bind RHS. */
