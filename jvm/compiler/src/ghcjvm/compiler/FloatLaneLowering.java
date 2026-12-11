@@ -19,6 +19,7 @@ import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
@@ -531,9 +532,51 @@ public final class FloatLaneLowering {
    * refuses fail-closed with no partial bytecode.
    */
   public static void emitFpCmpBranchFused(String name, CodeBuilder cb, Label isTrue) {
+    // W281-s2d: one switch emits compare+branch (was validate + emitFpCmp
+    // + emitFpCmpBranch: three string dispatches per comparison in the
+    // compiler process). Polarity table identical to the two helpers.
+    switch (name) {
+      case "==##" -> { cb.dcmpl(); cb.ifeq(isTrue); }
+      case "/=##" -> { cb.dcmpl(); cb.ifne(isTrue); }
+      case "<##" -> { cb.dcmpg(); cb.iflt(isTrue); }
+      case "<=##" -> { cb.dcmpg(); cb.ifle(isTrue); }
+      case ">##" -> { cb.dcmpl(); cb.ifgt(isTrue); }
+      case ">=##" -> { cb.dcmpl(); cb.ifge(isTrue); }
+      case "eqFloat#" -> { cb.fcmpl(); cb.ifeq(isTrue); }
+      case "neFloat#" -> { cb.fcmpl(); cb.ifne(isTrue); }
+      case "ltFloat#" -> { cb.fcmpg(); cb.iflt(isTrue); }
+      case "leFloat#" -> { cb.fcmpg(); cb.ifle(isTrue); }
+      case "gtFloat#" -> { cb.fcmpl(); cb.ifgt(isTrue); }
+      case "geFloat#" -> { cb.fcmpl(); cb.ifge(isTrue); }
+      default -> throw refuseFpCmp(name);
+    }
+  }
+
+  /**
+   * W281-s2d dual-target fused compare-branch: compare plus a jump to
+   * {@code isTrue} when the ordered test holds, else a jump to {@code
+   * isFalse} -- directly from the two native stack operands. The
+   * materializing route ({@code dcmp} + conditional branch over pushed
+   * 0/1 constants into a word lane, then {@code tagToEnum#} to the Bool
+   * constructor a {@code case} scrutinee dispatches on) allocates the
+   * flag word and the enum closure on every n-body/spectral-norm loop
+   * test; this shape emits neither (no boxing, no {@code Double}/
+   * {@code Float} constant, no flag local, no enum allocation). Null
+   * builder/labels and bogus names refuse before any emission. NaN
+   * polarity is exactly {@link #emitFpCmpBranchFused}: unordered tests
+   * jump to {@code isFalse} except {@code /=}/{@code ne}, which jump to
+   * {@code isTrue}.
+   */
+  public static void emitFpCmpBranches(String name, CodeBuilder cb, Label isTrue,
+      Label isFalse) {
     checkFpCmpName(name);
-    emitFpCmp(name, cb);
-    emitFpCmpBranch(name, cb, isTrue);
+    Objects.requireNonNull(cb, "FloatLaneLowering emitFpCmpBranches builder must not be null");
+    Objects.requireNonNull(isTrue,
+        "FloatLaneLowering emitFpCmpBranches isTrue label must not be null");
+    Objects.requireNonNull(isFalse,
+        "FloatLaneLowering emitFpCmpBranches isFalse label must not be null");
+    emitFpCmpBranchFused(name, cb, isTrue);
+    cb.goto_(isFalse);
   }
 
   /**
@@ -571,5 +614,29 @@ public final class FloatLaneLowering {
       case "neFloat#" -> { cb.fcmpl(); cb.ifne(isTrue); }
       default -> throw refuseFpCmp(cmp);
     }
+  }
+
+  /**
+   * W281-s2d dual-target twin of {@link #emitFpBinaryCmpBranch}: the
+   * arithmetic-then-compare sequence jumps straight to {@code isTrue}
+   * or {@code isFalse}, so a following {@code case} scrutinee needs no
+   * materialized 0/1 word and no {@code tagToEnum#} Bool allocation
+   * (the n-body {@code (a *## b) <=## c} / spectral-norm loop-test
+   * shape). Same mirrored polarity and two-rounding arithmetic as the
+   * single-target form; both names and both labels are validated
+   * before any emission, so bogus shapes refuse fail-closed.
+   */
+  public static void emitFpBinaryCmpBranches(String arith, String cmp, CodeBuilder cb,
+      Label isTrue, Label isFalse) {
+    checkFpBinaryName(arith);
+    checkFpCmpName(cmp);
+    Objects.requireNonNull(cb,
+        "FloatLaneLowering emitFpBinaryCmpBranches builder must not be null");
+    Objects.requireNonNull(isTrue,
+        "FloatLaneLowering emitFpBinaryCmpBranches isTrue label must not be null");
+    Objects.requireNonNull(isFalse,
+        "FloatLaneLowering emitFpBinaryCmpBranches isFalse label must not be null");
+    emitFpBinaryCmpBranch(arith, cmp, cb, isTrue);
+    cb.goto_(isFalse);
   }
 }

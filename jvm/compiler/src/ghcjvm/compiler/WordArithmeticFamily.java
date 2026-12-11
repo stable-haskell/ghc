@@ -216,6 +216,12 @@ public final class WordArithmeticFamily implements PrimopFamilySpi {
     }
     Objects.requireNonNull(cb, "wordarithmetic emitWordCarryBranch builder must not be null");
     Objects.requireNonNull(isCarry, "wordarithmetic emitWordCarryBranch label must not be null");
+    emitWordUnsignedCmp(cb, subtract, argA, argB);
+    cb.iflt(isCarry);
+  }
+
+  /** Unsigned compare int on the stack: borrow {@code a<b} or carry {@code a+b<a}. */
+  private static void emitWordUnsignedCmp(CodeBuilder cb, boolean subtract, int argA, int argB) {
     cb.lload(argA);
     cb.lload(argB);
     if (subtract) {
@@ -227,7 +233,34 @@ public final class WordArithmeticFamily implements PrimopFamilySpi {
       cb.lload(argA);
       cb.invokestatic(CD_Long, "compareUnsigned", EmitterSupport.JJ_I);
     }
+  }
+
+  /**
+   * W281-s2d dual-target carry-branch: jump to {@code isCarry} iff the
+   * unsigned carry/borrow is 1, else to {@code isNoCarry}, straight from
+   * {@code Long.compareUnsigned}. Like {@link #emitWordCarryBranch} no
+   * flag word is materialized, and unlike it no 0/1 then {@code
+   * tagToEnum#} Bool allocation is needed by a following {@code case}
+   * scrutinee. Slots and labels are validated before any emission, so
+   * bad shapes refuse fail-closed exactly as the single-target form.
+   */
+  public static void emitWordCarryBranches(CodeBuilder cb, boolean subtract,
+      int argA, int argB, java.lang.classfile.Label isCarry,
+      java.lang.classfile.Label isNoCarry) {
+    if (argA < 0 || argA > MAX_LOCAL) {
+      throw refuseSlot("emitWordCarryBranches", "arg", 0, argA);
+    }
+    if (argB < 0 || argB > MAX_LOCAL) {
+      throw refuseSlot("emitWordCarryBranches", "arg", 1, argB);
+    }
+    Objects.requireNonNull(cb, "wordarithmetic emitWordCarryBranches builder must not be null");
+    Objects.requireNonNull(isCarry,
+        "wordarithmetic emitWordCarryBranches isCarry label must not be null");
+    Objects.requireNonNull(isNoCarry,
+        "wordarithmetic emitWordCarryBranches isNoCarry label must not be null");
+    emitWordUnsignedCmp(cb, subtract, argA, argB);
     cb.iflt(isCarry);
+    cb.goto_(isNoCarry);
   }
 
   @Override
