@@ -28,9 +28,64 @@ ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 
 # Toolchain: PINNED_GHC, then PATH (the caller's pinned fast PATH must
 # win over any ghcup install), then ghcup as last-resort fallback.
+#
+# Note [Linux-9 auto-resolution w294-g02]: the Linux-9 fleet pins only
+# GHC_PKG_914 (its ghc may not be on the bare-SSH PATH at all), and
+# ghcd.cabal links -lcrypto with no library directory. Resolution,
+# highest precedence first, no ad-hoc caller wrapper needed:
+#   GHC_PKG_914: explicit env/make value, else ghc-pkg-9.14 on PATH,
+#     else ghcup, else /nix/store/*/bin/ghc-pkg-9.14 (Linux).
+#   GHC: PINNED_GHC, else (when GHC_PKG_914 was explicit) its sibling
+#     ghc-9.14/ghc, else PATH ghc, else ghcup. An explicit PINNED_GHC
+#     always wins over the GHC_PKG_914 sibling derivation.
+#   GHC_PKG: explicit GHC_PKG_914, else derived from GHC (ghc ->
+#     ghc-pkg, ghc-9.14 -> ghc-pkg-9.14), else auto-found GHC_PKG_914.
+#   OPENSSL_LIB_DIR: explicit env, else $OPENSSL_ROOT_DIR/lib, else
+#     first /nix/store/*openssl*-dev/lib then /nix/store/*openssl*/lib
+#     actually containing libcrypto.so (the -lcrypto-ready file; a
+#     libcrypto.so.3-only runtime dir cannot satisfy -lcrypto), else
+#     /run/current-system/sw/lib. Passed to cabal as --extra-lib-dirs.
+UNAME_S ?= $(shell uname -s 2>/dev/null)
+GHC_PKG_914_ENV := $(strip $(GHC_PKG_914))
+ifeq ($(strip $(GHC_PKG_914)),)
+override GHC_PKG_914 := $(or $(shell command -v ghc-pkg-9.14 2>/dev/null),$(wildcard $(HOME)/.ghcup/bin/ghc-pkg-9.14))
+ifeq ($(UNAME_S),Linux)
+ifeq ($(strip $(GHC_PKG_914)),)
+override GHC_PKG_914 := $(firstword $(wildcard /nix/store/*/bin/ghc-pkg-9.14))
+endif
+endif
+endif
+ifeq ($(strip $(PINNED_GHC)),)
+ifneq ($(GHC_PKG_914_ENV),)
+GHC_PKG_914_SUFFIX := $(patsubst ghc-pkg%,%,$(notdir $(GHC_PKG_914_ENV)))
+GHC := $(or $(wildcard $(dir $(GHC_PKG_914_ENV))ghc$(GHC_PKG_914_SUFFIX)),$(wildcard $(dir $(GHC_PKG_914_ENV))ghc),$(dir $(GHC_PKG_914_ENV))ghc$(GHC_PKG_914_SUFFIX))
+endif
+endif
 GHC ?= $(or $(PINNED_GHC),$(shell command -v ghc 2>/dev/null),$(wildcard $(HOME)/.ghcup/bin/ghc))
-CABAL ?= $(or $(shell command -v cabal 2>/dev/null),$(wildcard $(HOME)/.ghcup/bin/cabal))
-GHC_PKG := $(patsubst %ghc,%ghc-pkg,$(GHC))
+CABAL ?= $(or $(shell command -v cabal 2>/dev/null),$(wildcard $(dir $(GHC))cabal),$(wildcard $(HOME)/.ghcup/bin/cabal))
+GHC_PKG_FROM_GHC := $(patsubst %ghc,%ghc-pkg,$(GHC))
+ifeq ($(GHC_PKG_FROM_GHC),$(GHC))
+GHC_PKG_FROM_GHC := $(dir $(GHC))ghc-pkg$(patsubst ghc%,%,$(notdir $(GHC)))
+endif
+GHC_PKG := $(GHC_PKG_FROM_GHC)
+ifneq ($(GHC_PKG_914_ENV),)
+GHC_PKG := $(GHC_PKG_914_ENV)
+else
+ifeq ($(wildcard $(GHC_PKG_FROM_GHC)),)
+ifneq ($(strip $(GHC_PKG_914)),)
+GHC_PKG := $(strip $(GHC_PKG_914))
+endif
+endif
+endif
+ifeq ($(strip $(OPENSSL_LIB_DIR)),)
+ifneq ($(strip $(OPENSSL_ROOT_DIR)),)
+override OPENSSL_LIB_DIR := $(patsubst %/libcrypto.so,%,$(firstword $(wildcard $(OPENSSL_ROOT_DIR)/lib/libcrypto.so)))
+endif
+endif
+ifeq ($(strip $(OPENSSL_LIB_DIR)),)
+override OPENSSL_LIB_DIR := $(patsubst %/libcrypto.so,%,$(firstword $(wildcard /nix/store/*openssl*-dev/lib/libcrypto.so /nix/store/*openssl*/lib/libcrypto.so /run/current-system/sw/lib/libcrypto.so)))
+endif
+OPENSSL_CABAL_FLAGS := $(if $(strip $(OPENSSL_LIB_DIR)),--extra-lib-dirs=$(OPENSSL_LIB_DIR),)
 
 BUILD := $(ROOT)/.build/goal0037
 STAGE1_DIR := $(BUILD)/dist-stage1
@@ -55,8 +110,8 @@ STAGE_SRC := $(BUILD)/stage-src
 # omission of WasmGcCallbackTable from other-modules (w275-s6c; the
 # w276/w277/w278 triad farm builds use the same single demotion) --
 # every other -Wall/-Werror gate in ghcd.cabal stays in force.
-CABAL_FLAGS_1 = --project-file=$(ROOT)/cabal.project.stage1 --builddir=$(STAGE1_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) --disable-shared --ghc-options=-Wno-missing-home-modules
-CABAL_FLAGS_2 = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(STAGE2_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) --disable-shared --ghc-options=-Wno-missing-home-modules
+CABAL_FLAGS_1 = --project-file=$(ROOT)/cabal.project.stage1 --builddir=$(STAGE1_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) --disable-shared $(OPENSSL_CABAL_FLAGS) --ghc-options=-Wno-missing-home-modules
+CABAL_FLAGS_2 = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(STAGE2_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) --disable-shared $(OPENSSL_CABAL_FLAGS) --ghc-options=-Wno-missing-home-modules
 
 # The real four-package closure, built explicitly in both stages.
 REAL_PKGS = exe:ghcd exe:ghc lib:ghc-jvm-umbrella lib:pkg-cas lib:cas-ghc-lib
@@ -68,9 +123,12 @@ REAL_PKGS = exe:ghcd exe:ghc lib:ghc-jvm-umbrella lib:pkg-cas lib:cas-ghc-lib
 all: stage1 stage2 target-dispatch-check make-multitarget-check parallel-dump-hi-check dynamic-haddock-check stage2-multitarget-chain-check dump-stg-mstg-check ## Build both stages (default).
 
 check-tools: ## Fail closed when the Haskell toolchain is missing.
-	@command -v "$(GHC)" >/dev/null 2>&1 || { echo "goal0037: no GHC found (set GHC= or PINNED_GHC=)" >&2; exit 1; }
-	@test -x "$(GHC_PKG)" || { echo "goal0037: no ghc-pkg found at $(GHC_PKG) (derives from GHC)" >&2; exit 1; }
+	@echo "goal0037: GHC=$(GHC) GHC_PKG=$(GHC_PKG) GHC_PKG_914=$(if $(strip $(GHC_PKG_914)),$(strip $(GHC_PKG_914)),<derived>) CABAL=$(CABAL) OPENSSL_LIB_DIR=$(if $(strip $(OPENSSL_LIB_DIR)),$(OPENSSL_LIB_DIR),<system-default>)"
+	@if [ -n "$(GHC_PKG_914_ENV)" ]; then test -x "$(GHC_PKG_914_ENV)" || { echo "goal0037: GHC_PKG_914=$(GHC_PKG_914_ENV) is not executable (explicit override fails closed)" >&2; exit 1; }; fi
+	@command -v "$(GHC)" >/dev/null 2>&1 || { echo "goal0037: no GHC found (set GHC=, PINNED_GHC=, or GHC_PKG_914=)" >&2; exit 1; }
+	@test -x "$(GHC_PKG)" || { echo "goal0037: no ghc-pkg found at $(GHC_PKG) (derives from GHC; GHC_PKG_914=$(strip $(GHC_PKG_914)))" >&2; exit 1; }
 	@command -v "$(CABAL)" >/dev/null 2>&1 || { echo "goal0037: no cabal found (set CABAL=)" >&2; exit 1; }
+	@if [ "$(UNAME_S)" = Linux ]; then if [ -n "$(OPENSSL_LIB_DIR)" ]; then test -f "$(OPENSSL_LIB_DIR)/libcrypto.so" || { echo "goal0037: OPENSSL_LIB_DIR=$(OPENSSL_LIB_DIR) has no libcrypto.so for -lcrypto (auto-resolve searched /nix/store/*openssl*/lib; fix or unset OPENSSL_LIB_DIR)" >&2; exit 1; }; else test -f /usr/lib/libcrypto.so -o -f /usr/lib64/libcrypto.so -o -f /run/current-system/sw/lib/libcrypto.so || { echo "goal0037: Linux -lcrypto not found: no /nix/store/*openssl*/lib/libcrypto.so auto-resolved and no system libcrypto.so (set OPENSSL_LIB_DIR=)" >&2; exit 1; }; fi; fi
 
 prepare-src: ## Symlink the real sources into per-package staging farms.
 	@for d in codegen declscc mstg jstg clr llvm wasmgc ghcd; do test -d "$(ROOT)/native-hs/$$d" || { echo "goal0037: missing source dir native-hs/$$d (sparse checkout? git sparse-checkout add native-hs/$$d)" >&2; exit 1; }; done
@@ -185,7 +243,7 @@ target-dispatch-check: stage1 ## Smoke --target={jvm,llvm,clr,wasmgc,ncg} + alia
 	@test ! -e "$(BUILD)/target-dispatch/bogus.bin" || { echo "goal0037: bogus target left artifact (dispatch)" >&2; exit 1; }
 
 # W276-s5b: --make -hidir/-odir over a 2-module package for every
-# target door (poisoned PATH: in-process only, no Python/Hadrian, no
+# target door (poisoned PATH: in-process only, no Python/legacy-builder, no
 # ghc/javac subprocess; java runs solely the emitted jvm jar).
 make-multitarget-check: stage1 ## Smoke --make -hidir/-odir 2-module package across jvm/llvm/clr/wasmgc.
 	@command -v java >/dev/null 2>&1 || { echo "goal0037: no java found for make-multitarget-check" >&2; exit 1; }
@@ -215,7 +273,7 @@ make-multitarget-check: stage1 ## Smoke --make -hidir/-odir 2-module package acr
 
 # W277-s5a: -j<N> parallel scheduling + -ddump-hi/--show-iface parity
 # on both compile doors (poisoned PATH: in-process only, no Python,
-# no Hadrian, no ghc/javac subprocess; java solely runs the jar).
+# no legacy builder, no ghc/javac subprocess; java solely runs the jar).
 # Jars are byte-identical for -j1/-j2/-j4/bare -j; -ddump-hi writes
 # GHCD-HI 1 text to stderr; --show-iface round-trips a -hidir file
 # and refuses a tampered abi-hash.
@@ -273,7 +331,7 @@ dynamic-haddock-check: stage1 ## Smoke -dynamic-too companion, -haddock-opts rec
 # W279-s7a: stage2 self-host repeated --target accumulation: ONE
 # --make invocation builds the LibA<-LibB library chain (-c) and the
 # Main binary for jvm/llvm/clr/wasmgc (poisoned PATH: in-process only,
-# no Python/Hadrian/subprocess; java solely runs the jvm jar).
+# no Python/legacy-builder/subprocess; java solely runs the jvm jar).
 stage2-multitarget-chain-check: stage2 ## Smoke stage2 --make repeated --target library+binary chain across jvm/llvm/clr/wasmgc.
 	@command -v java >/dev/null 2>&1 || { echo "goal0037: no java found for stage2-multitarget-chain-check" >&2; exit 1; }
 	@mkdir -p "$(BUILD)/stage2-multi/poison-empty"
@@ -308,7 +366,7 @@ stage2-multitarget-chain-check: stage2 ## Smoke stage2 --make repeated --target 
 
 # W280-s7a: -ddump-stg-final/-ddump-mstg/--show-iface parity on the
 # stage2 multi-package --make door (poisoned PATH: in-process only,
-# no Python/Hadrian/subprocess; java solely runs the jvm jar). Dumps
+# no Python/legacy-builder/subprocess; java solely runs the jvm jar). Dumps
 # go to stderr and never change artifact bytes.
 dump-stg-mstg-check: stage2 ## Smoke stage2 -ddump-stg-final/-ddump-mstg stderr dumps + --show-iface round-trip.
 	@command -v java >/dev/null 2>&1 || { echo "goal0037: no java found for dump-stg-mstg-check" >&2; exit 1; }

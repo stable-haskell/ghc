@@ -14,7 +14,10 @@ smoke checks there, and writes one atomic JSON receipt. The driver is a
 Hadrian-free refusal guard: it never invokes the legacy builder itself
 and fails closed (nonzero exit, diagnostic on stderr, ``fail`` receipt)
 when any forbidden build-system mention, any unwired unified package,
-or any unpinned host leaks into the offload path.
+or any unpinned host leaks into the offload path. The remote shell
+auto-resolves the Linux-9 toolchain (``GHC_PKG_914`` and the OpenSSL
+``-L`` dir for ``-lcrypto``) before invoking make, so callers need no
+ad-hoc environment wrapper (w294-g02; the makefile mirrors the rules).
 
 Standard library only. Local unit checks stay deterministic by
 injecting a fake ``run_cmd``; only real runs touch the network.
@@ -28,6 +31,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -183,6 +187,118 @@ def find_missing_packages(text: str) -> list[str]:
     return [pkg for pkg in REAL_STAGE_PACKAGES if pkg not in present]
 
 
+# Note [Linux-9 toolchain auto-resolution w294-g02]: bare SSH on
+# x86_64-linux-9 pins at most GHC_PKG_914 and has no OpenSSL -L dir for
+# ghcd.cabal's -lcrypto. The shell below resolves both before make
+# (explicit values win; the makefile re-resolves identically, so the
+# nix-develop inner shell re-runs it rather than trusting inheritance).
+# Only a libcrypto.so-bearing dir qualifies: -lcrypto needs that exact
+# linker name, not a libcrypto.so.3-only runtime dir. Double quotes
+# only, so the snippet embeds verbatim inside single quotes.
+LINUX9_RESOLVE_SHELL = (
+    'if [ -z "${GHC_PKG_914:-}" ]; then\n'
+    '  for _c in "$(command -v ghc-pkg-9.14 2>/dev/null)" '
+    '"$HOME/.ghcup/bin/ghc-pkg-9.14" /nix/store/*/bin/ghc-pkg-9.14; do\n'
+    '    if [ -n "$_c" ] && [ -x "$_c" ]; then GHC_PKG_914="$_c"; break; fi\n'
+    '  done\n'
+    'fi\n'
+    'export GHC_PKG_914\n'
+    'if [ -z "${OPENSSL_LIB_DIR:-}" ]; then\n'
+    '  for _d in /nix/store/*openssl*-dev/lib /nix/store/*openssl*/lib '
+    '/run/current-system/sw/lib; do\n'
+    '    if [ -e "$_d/libcrypto.so" ]; then OPENSSL_LIB_DIR="$_d"; break; fi\n'
+    '  done\n'
+    'fi\n'
+    'export OPENSSL_LIB_DIR\n'
+    'echo "goal0037-stage12 toolchain: GHC_PKG_914=${GHC_PKG_914:-<path-default>} '
+    'OPENSSL_LIB_DIR=${OPENSSL_LIB_DIR:-<system-default>}"\n'
+)
+
+
+def _has_libcrypto(directory: Path) -> bool:
+    """True when *directory* can satisfy ``-lcrypto`` (libcrypto.so)."""
+    return (directory / "libcrypto.so").is_file()
+
+
+def find_openssl_lib_dir(env: dict | None = None,
+                         store_root: str = "/nix/store") -> str:
+    """Resolve the OpenSSL ``-L`` dir ("" = system default may suffice).
+
+    Explicit ``OPENSSL_LIB_DIR`` must be absolute and contain
+    libcrypto.so, else fail closed. Otherwise $OPENSSL_ROOT_DIR/lib,
+    then the first ``*openssl*-dev/lib`` / ``*openssl*/lib`` store dir
+    containing libcrypto.so (dev first: it carries the linker name),
+    then /run/current-system/sw/lib on the real store only.
+    """
+    env = os.environ if env is None else env
+    override = (env.get("OPENSSL_LIB_DIR") or "").strip()
+    if override:
+        candidate = Path(override)
+        if not candidate.is_absolute() or not _has_libcrypto(candidate):
+            raise OffloadError(
+                f"OPENSSL_LIB_DIR={override!r} has no libcrypto.so for "
+                "-lcrypto; fix it or unset it to auto-resolve "
+                "/nix/store/*openssl*/lib"
+            )
+        return str(candidate)
+    root_dir = (env.get("OPENSSL_ROOT_DIR") or "").strip()
+    if root_dir and _has_libcrypto(Path(root_dir) / "lib"):
+        return str(Path(root_dir) / "lib")
+    seen: list[Path] = []
+    for pattern in ("*openssl*-dev/lib", "*openssl*/lib"):
+        for candidate in sorted(Path(store_root).glob(pattern)):
+            if candidate not in seen:
+                seen.append(candidate)
+    for candidate in seen:
+        if _has_libcrypto(candidate):
+            return str(candidate)
+    system = Path("/run/current-system/sw/lib")
+    if str(store_root) == "/nix/store" and _has_libcrypto(system):
+        return str(system)
+    return ""
+
+
+def find_ghc_pkg_914(env: dict | None = None, store_root: str = "/nix/store",
+                     home: str | Path | None = None, which=None) -> str:
+    """Resolve ghc-pkg-9.14 ("" when none is found; make fails closed).
+
+    Explicit ``GHC_PKG_914`` must be an absolute existing file, else
+    fail closed. Otherwise PATH, then ghcup, then the Nix store.
+    """
+    env = os.environ if env is None else env
+    override = (env.get("GHC_PKG_914") or "").strip()
+    if override:
+        candidate = Path(override)
+        if not candidate.is_absolute() or not candidate.is_file():
+            raise OffloadError(
+                f"GHC_PKG_914={override!r} is not an existing file; "
+                "fix it or unset it to auto-resolve ghc-pkg-9.14"
+            )
+        return str(candidate)
+    found = (shutil.which if which is None else which)("ghc-pkg-9.14")
+    if found:
+        return str(found)
+    home_path = Path(home) if home else Path.home()
+    ghcup = home_path / ".ghcup" / "bin" / "ghc-pkg-9.14"
+    if ghcup.is_file():
+        return str(ghcup)
+    for candidate in sorted(Path(store_root).glob("*/bin/ghc-pkg-9.14")):
+        if candidate.is_file():
+            return str(candidate)
+    return ""
+
+
+def derive_ghc_from_pkg(ghc_pkg_914: str) -> str:
+    """Sibling compiler for a ghc-pkg path (ghc-pkg-9.14 -> ghc-9.14)."""
+    pkg = Path(ghc_pkg_914)
+    suffix = pkg.name[len("ghc-pkg"):] if pkg.name.startswith("ghc-pkg") else ""
+    mapped = pkg.with_name(f"ghc{suffix}")
+    if mapped.is_file():
+        return str(mapped)
+    plain = pkg.with_name("ghc")
+    return str(plain) if plain.is_file() else str(mapped)
+
+
 def build_remote_shell(remote_dir: str) -> str:
     """Remote build + smoke shell (single ssh payload, Hadrian-free)."""
     quoted = shlex.quote(remote_dir)
@@ -199,14 +315,18 @@ def build_remote_shell(remote_dir: str) -> str:
         "set -euo pipefail\n"
         f"cd {quoted}\n"
         + wiring_probes +
+        LINUX9_RESOLVE_SHELL +
         # Note [NixOS bare-PATH make]: bare SSH on x86_64-linux-9 lacks
         # make/cabal; fall back to the flake devshell (offline) so the
-        # exact same make line runs with a complete PATH.
+        # exact same make line runs with a complete PATH. The inner
+        # shell re-runs the same auto-resolution (w294-g02) instead of
+        # trusting that exported variables survive nix develop.
         "if command -v make >/dev/null 2>&1; then\n"
         f"make -f {STAGE_MAKEFILE} stage1 stage2\n"
         "else\n"
-        "nix develop --offline . --command bash -lc "
-        f"'make -f {STAGE_MAKEFILE} stage1 stage2'\n"
+        "nix develop --offline . --command bash -lc '\n"
+        + LINUX9_RESOLVE_SHELL
+        + f"make -f {STAGE_MAKEFILE} stage1 stage2'\n"
         "fi\n"
         'echo "goal0037-stage12 smoke: ghcd --version --health '
         '--self-check (--daemon/--make modes covered by ghcd triads)"\n'
@@ -223,6 +343,13 @@ def build_remote_shell(remote_dir: str) -> str:
 def preflight_local(repo_root: Path) -> dict:
     """Gate local stage files (present ones must be clean), never raises."""
     notes: dict = {"checked": [], "skipped": [], "violations": []}
+    try:
+        notes["toolchain"] = {
+            "ghc_pkg_914": find_ghc_pkg_914() or "<auto: PATH/ghcup/store>",
+            "openssl_lib_dir": find_openssl_lib_dir() or "<system-default>",
+        }
+    except OffloadError as exc:  # bad explicit env fails preflight closed
+        notes["violations"].append(f"toolchain env: {exc}")
     for name in (*LOCAL_STAGE_FILES, STAGE_MAKEFILE):
         path = repo_root / name
         if not path.is_file():

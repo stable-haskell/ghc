@@ -168,6 +168,10 @@ executable ghcd
     , X86_64BinaryEncode
     , X86_64ImageEmit
   -- IncrementalChecker seals HSig/HSem with OS SHA-256: OpenSSL on Linux.
+  -- No library directory is hardcoded here (no store paths in cabal):
+  -- mk/goal0037-stage12.mk + the linux9 driver auto-resolve
+  -- OPENSSL_LIB_DIR (/nix/store/*openssl*/lib, libcrypto.so-bearing)
+  -- and pass --extra-lib-dirs=... so -lcrypto links on bare Linux-9.
   if os(linux)
     extra-libraries: crypto
 
@@ -289,5 +293,9 @@ executable ghc
     , X86_64BinaryEncode
     , X86_64ImageEmit
   -- IncrementalChecker seals HSig/HSem with OS SHA-256: OpenSSL on Linux.
+  -- No library directory is hardcoded here (no store paths in cabal):
+  -- mk/goal0037-stage12.mk + the linux9 driver auto-resolve
+  -- OPENSSL_LIB_DIR (/nix/store/*openssl*/lib, libcrypto.so-bearing)
+  -- and pass --extra-lib-dirs=... so -lcrypto links on bare Linux-9.
   if os(linux)
     extra-libraries: crypto
