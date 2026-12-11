@@ -196,6 +196,29 @@ public final class HotMethodOutliner {
     return armWeight >= ClassLimits.ARM_LIFT_FLOOR_WEIGHT || isColdArmBytes(armBytes);
   }
 
+  /**
+   * Recursive hot-path policy (w291-e01): an arm that (transitively, in
+   * tail or argument position) calls the enclosing function or a member
+   * of its recursive group is the hot continuation of a recursive loop
+   * (tak's else branch, nqueens' cons/recursion arm, rb-tree insert's
+   * Node arm), whatever pattern selects it: a {@code default} there is
+   * the remaining-constructors continuation, not a failure arm. Outlining
+   * it replaces the $direct/$pure self-tail with a generic call through
+   * the lifted {@code $arm} entry on every iteration, defeating Graal/C2
+   * inlining, loop peeling, and tail-call threading (the w291 Graal
+   * regressions: nqueens 1.04x-&gt;11.2x, integer-divmod 3.1x-&gt;10.4x,
+   * rb-tree-map 3.9x-&gt;8.0x, tak 4.2x-&gt;6.5x after w286-e01/w289-e02
+   * widened the byte legs and the cold-qualification gate). Such arms
+   * therefore stay inline in every tier, even when the case is over
+   * budget; the size legs keep lifting the genuinely cold arms around
+   * them. The one exception is a diverging cold arm (dead-end tail,
+   * {@link #shouldOutlineErrorArm}): it never returns, so it cannot be
+   * the recursive continuation and still lifts at any weight.
+   */
+  public static boolean shouldKeepInlineRecursive(boolean selfRecursive, boolean diverging) {
+    return selfRecursive && !diverging;
+  }
+
   /** Saturation cap for {@link #estimatedExprBytes} (overflow-proof). */
   private static final long BYTE_EST_CAP = 1L << 22;
 

@@ -67,7 +67,14 @@ import java.util.function.Predicate;
  * hot-inline comfort target), charges let-bound closure capture packs
  * and per-rep pattern-binder stores in the byte estimator, and tracks
  * the tier-2 residual with the rep-aware outlined call site ({@link
- * HotMethodOutliner#outlinedCallBytes}) instead of a flat per-arg rate)
+ * HotMethodOutliner#outlinedCallBytes}) instead of a flat per-arg rate;
+ * w291-e01 additionally keeps arms calling the enclosing function or its
+ * recursive group inline in every tier ({@link
+ * HotMethodOutliner#shouldKeepInlineRecursive}: a {@code default} there
+ * is the recursive continuation, not a failure arm) and restricts a
+ * small case qualified only by a cold/error arm to lifting that cold arm
+ * alone, so the w286/w289 byte legs no longer cascade lifts onto the
+ * hot arms of recursive loops)
  * is lifted into a fresh
  * module-local function {@code <fun>$arm<case>_<arm>} taking the case
  * binder plus the pattern binders plus any enclosing value locals as
@@ -208,6 +215,10 @@ public final class ColdArmOutlining {
     final List<Bind> added = new ArrayList<>();
     final Set<String> addedKeys = new LinkedHashSet<>();
     String funName = "";
+    // w291-e01: keys of the enclosing function (or its recursive group):
+    // an arm referencing one is the recursive hot continuation and stays
+    // inline in every tier; see HotMethodOutliner.shouldKeepInlineRecursive.
+    Set<String> funKeys = Set.of();
     String funCcs = "none";
     int caseSeq;
 
@@ -269,10 +280,20 @@ public final class ColdArmOutlining {
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         List<Bind> binds = new ArrayList<>(g.binds().size());
+        // w291-e01: recursive-group keys guard mutual recursion too
+        // (nqueens-style queens/try pairs), not just direct self-calls.
+        Set<String> groupKeys = Set.of();
+        if (g.rec()) {
+          groupKeys = new LinkedHashSet<>(g.binds().size() * 2 + 1);
+          for (Bind gb : g.binds()) {
+            groupKeys.add(gb.binder().id().key());
+          }
+        }
         for (Bind b : g.binds()) {
           if (b.rhs() instanceof Closure cl && !substituted.test(b.binder().id())) {
             Ident bid = b.binder().id();
             ctx.funName = bid.ord() > 0 ? bid.name() + "$" + bid.ord() : bid.name();
+            ctx.funKeys = g.rec() ? groupKeys : Set.of(bid.key());
             ctx.funCcs = cl.ccs();
             ctx.caseSeq = 0;
             // See Note [B3 Compiler Lowering Perf]: presized to the
@@ -464,6 +485,15 @@ public final class ColdArmOutlining {
     for (int i = 0; i < n; i++) {
       errorArm[i] = !shadowed[i] && isErrorArm(ctx, alts.get(i).rhs());
     }
+    // w291-e01: arms calling the enclosing function/recursive group are
+    // the hot continuation (tak else-branch, nqueens recursion arm,
+    // rb-tree Node arm), whatever pattern selects them. Outlining one
+    // puts a generic $arm call on every recursive iteration and defeats
+    // $direct/Graal inlining; they stay inline in every tier below.
+    boolean[] recursive = new boolean[n];
+    for (int i = 0; i < n; i++) {
+      recursive[i] = !shadowed[i] && callsEnclosingFun(ctx, alts.get(i).rhs());
+    }
     // w278-s2d tier 3 gate, widened in w289-e02: an unshadowed default
     // (failure/fallback) arm in a multi-way switch (n >= 3) qualifies
     // the case on its own, now on EITHER the weight floor OR the cold
@@ -486,17 +516,26 @@ public final class ColdArmOutlining {
         break;
       }
     }
-    if (n < MIN_ARMS && !coldDefault) {
+    // w291-e01: a small case that fits the inline budgets but qualified
+    // only through its cold/error arm is coldOnly: tier 1 must then lift
+    // ONLY diverging error arms. Before this guard the cold qualification
+    // cascaded into the ordinary tier-1 weight lift, outlining the hot
+    // arms beside the cold one (integer-divmod's divMod pack arm beside
+    // its zero-divisor error arm) on every iteration.
+    boolean coldOnly = false;
+    if (n < MIN_ARMS) {
       long total = 1;
       for (int w : armW) {
         total += w;
       }
       // w286-e01: the byte gate keys on shouldColdSplit (260B comfortable
       // margin for n>=3; 1-2 arm hot branches never split on bytes).
-      if (total <= CASE_WEIGHT_BUDGET && weight(c) <= CASE_WEIGHT_BUDGET
-          && !HotMethodOutliner.shouldColdSplit(n, HotMethodOutliner.estimatedExprBytes(c))) {
+      boolean fitsInline = total <= CASE_WEIGHT_BUDGET && weight(c) <= CASE_WEIGHT_BUDGET
+          && !HotMethodOutliner.shouldColdSplit(n, HotMethodOutliner.estimatedExprBytes(c));
+      if (fitsInline && !coldDefault) {
         return c;
       }
+      coldOnly = fitsInline && coldDefault;
     }
     int seq = ctx.caseSeq++;
     Bind[] lifts = new Bind[n];
@@ -515,6 +554,8 @@ public final class ColdArmOutlining {
       // never executes on the hot path, so the cold call costs nothing
       // there); other arms keep the tier-1 weight threshold.
       if (shadowed[i]
+          || HotMethodOutliner.shouldKeepInlineRecursive(recursive[i], errorArm[i])
+          || (coldOnly && !errorArm[i])
           || (armW[i] < ARM_OUTLINE_MIN_WEIGHT
               && !HotMethodOutliner.shouldOutlineErrorArm(n, errorArm[i]))) {
         continue;
@@ -551,8 +592,11 @@ public final class ColdArmOutlining {
     boolean[] tried = new boolean[n];
     for (int i = 0; i < n; i++) {
       // w289-e02: error arms were settled in tier 1 at any weight.
+      // w291-e01: recursive hot continuations are settled inline too, so
+      // tier 2 never picks (or cold-prioritises) a recursive default arm.
       tried[i] = shadowed[i] || armW[i] >= ARM_OUTLINE_MIN_WEIGHT
-          || HotMethodOutliner.shouldOutlineErrorArm(n, errorArm[i]);
+          || HotMethodOutliner.shouldOutlineErrorArm(n, errorArm[i])
+          || HotMethodOutliner.shouldKeepInlineRecursive(recursive[i], errorArm[i]);
     }
     // w283-s6c: the loop also runs while the residual byte estimate is
     // at/over the hot-inline budget, picking the largest remaining arm
@@ -624,7 +668,12 @@ public final class ColdArmOutlining {
       // default below the weight floor but at/over COLD_ARM_MIN_BYTES
       // (carrier-pack/wide tails) still cold-splits out of the hot
       // method instead of riding tier 2's residual loop.
-      if (lifts[i] != null || tried[i] || shadowed[i] || !"default".equals(alts.get(i).c())
+      // w291-e01: in a coldOnly case tier 1 deliberately settled heavy
+      // arms inline, so `tried` must not block the tier-3 cold-default
+      // lift there; outside coldOnly the tier-1/2 settlement stands.
+      if (lifts[i] != null || shadowed[i] || !"default".equals(alts.get(i).c())
+          || (tried[i] && !coldOnly)
+          || HotMethodOutliner.shouldKeepInlineRecursive(recursive[i], errorArm[i])
           || !HotMethodOutliner.shouldOutlineColdDefault(n, armW[i], armBytes[i])) {
         continue;
       }
@@ -651,6 +700,29 @@ public final class ColdArmOutlining {
       return c;
     }
     return new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(out));
+  }
+
+  /**
+   * w291-e01: true when {@code rhs} freely references the enclosing
+   * function or a member of its recursive group (tail or argument
+   * position, through nested lets/cases/closures; occurrences bound
+   * inside {@code rhs} itself do not count). Reuses {@link #freeIdents},
+   * so the scan is lexical and terminates on every finite arm. No names
+   * are recognised: the keys come from the enclosing bind's own group.
+   */
+  private static boolean callsEnclosingFun(Ctx ctx, Expr rhs) {
+    if (ctx.funKeys.isEmpty()) {
+      return false;
+    }
+    // B3 misc: presized to the group size (its max distinct key count).
+    Map<String, Ident> refs = new LinkedHashMap<>(ctx.funKeys.size() * 2 + 1);
+    freeIdents(rhs, Set.of(), refs);
+    for (String key : ctx.funKeys) {
+      if (refs.containsKey(key)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
