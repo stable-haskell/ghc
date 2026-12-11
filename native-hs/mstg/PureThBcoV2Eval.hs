@@ -37,6 +37,8 @@ module PureThBcoV2Eval
   , crossTargets
   , evalSpliceInt
   , evalSplice
+  , evalDeterministic
+  , evalCrossTargetAgree
   , buildSpliceModule
   , lowerSpliceExp
   , usedPrimops
@@ -154,6 +156,63 @@ renderSpliceError e = case e of
 -- | Evaluate an integer splice to its value.
 evalSpliceInt :: EvalConfig -> Exp -> Either SpliceError Integer
 evalSpliceInt cfg e = fmap srValue (evalSplice cfg e)
+
+-- Note [PureTH BCO determinism]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Splice evaluation is a pure function of (config, expression): the
+-- lowering supply starts at a fixed ordinal, the module is closed and
+-- target-stamped only, and interpretation is fuel-bounded with no
+-- environment reads. 'evalDeterministic' makes that contract
+-- executable at the choke point: it evaluates twice and refuses any
+-- divergence (value, spliced literal, or primop trace) as a closed
+-- 'InterpFailed' instead of returning one run's answer unchecked.
+-- 'evalCrossTargetAgree' extends the same check across
+-- 'crossTargets': every leg must agree on the value, or agree on the
+-- identical closed failure; a mixed or divergent matrix fails closed
+-- with a deterministic rendering (leg outcomes in 'crossTargets'
+-- order), never a first-leg accident.
+
+-- | Evaluate twice and require identical outcomes: equal
+-- 'SpliceResult's (value, spliced literal, primop trace) succeed;
+-- equal failures propagate unchanged; any divergence fails closed
+-- with 'InterpFailed'. See Note [PureTH BCO determinism].
+evalDeterministic :: EvalConfig -> Exp -> Either SpliceError SpliceResult
+evalDeterministic cfg e =
+  let first = evalSplice cfg e
+      second = evalSplice cfg e
+  in case first of
+    Right r1 -> case second of
+      Right r2 -> if r1 == r2 then Right r1
+        else Left (InterpFailed ("nondeterministic splice value: "
+          ++ show (srValue r1) ++ " vs " ++ show (srValue r2)))
+      Left err2 -> Left (InterpFailed ("nondeterministic splice outcome: value "
+        ++ show (srValue r1) ++ " vs " ++ renderSpliceError err2))
+    Left err1 -> case second of
+      Right r2 -> Left (InterpFailed ("nondeterministic splice outcome: "
+        ++ renderSpliceError err1 ++ " vs value " ++ show (srValue r2)))
+      Left err2 -> if err1 == err2 then Left err1
+        else Left (InterpFailed ("nondeterministic splice failure: "
+          ++ renderSpliceError err1 ++ " vs " ++ renderSpliceError err2))
+
+-- | Evaluate under every member of 'crossTargets' (the config target
+-- is overridden per leg) and require agreement: all legs returning
+-- the same integer yields that integer; all legs failing with the
+-- same 'SpliceError' yields that failure; anything else fails closed
+-- with 'InterpFailed' rendering every leg in 'crossTargets' order.
+-- The matrix has seven entries, so the check is linear and the
+-- rendering stays bounded. See Note [PureTH BCO determinism].
+evalCrossTargetAgree :: EvalConfig -> Exp -> Either SpliceError Integer
+evalCrossTargetAgree cfg e = case map leg crossTargets of
+  outcomes -> case outcomes of
+    (first : rest)
+      | all (== first) rest -> first
+      | otherwise -> Left (InterpFailed ("cross-target divergence: " ++ agreementDrift outcomes))
+    [] -> Left (InterpFailed "cross-target divergence: empty target matrix")
+  where
+    leg t = evalSpliceInt cfg { ecTarget = t } e
+    agreementDrift outcomes =
+      unwords (zipWith (\t o -> t ++ "=" ++ showOutcome o) crossTargets outcomes)
+    showOutcome o = either renderSpliceError show o
 
 -- | Refuse out-of-budget inputs before any lowering. Negative fuel
 -- is already exhausted; over-deep inputs would force unbounded

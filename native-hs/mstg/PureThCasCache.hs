@@ -40,6 +40,7 @@ module PureThCasCache
   , cacheLookupTarget
   , cacheInsertEpochChecked
   , cacheLookupEpochTarget
+  , cachePruneToKeys
   , sliceEnv
   , blankPart
   , renderKey
@@ -178,18 +179,31 @@ epochFingerprint (Epoch compiler rts codegen) =
   where
     frame part = show (length part) ++ ":" ++ part
 
+-- | Sentinel key minted for an epoch 'validateEpoch' rejects: both
+-- halves empty, so 'validCasKey' is 'False' and every checked or
+-- target-scoped consumer refuses it. Without the sentinel an invalid
+-- epoch still hashed into a well-formed-looking 64-hex key that
+-- checked inserts accepted, laundering an underspecified epoch into
+-- a live cache generation. See Note [INV-COMP-008 epoch keying].
+invalidEpochKey :: CasKey
+invalidEpochKey = CasKey "" ""
+
 -- | Epoch-scoped content address: the epoch fingerprint is mixed into
 -- both digests, so compiler, RTS, or codegen drift changes both key
 -- halves and the stale entry deterministically misses under the
 -- unchanged 'cacheLookup'. Key shape is unchanged (two 64-hex
 -- digests), so 'renderKey' and epoch-agnostic tooling keep working.
+-- An invalid epoch yields 'invalidEpochKey' instead of a hash: drift
+-- must never mint a reusable key under a blank fingerprint.
 epochSpliceKey :: Epoch -> Exp -> ReifyEnv -> CasKey
-epochSpliceKey epoch e env =
-  let fp = epochFingerprint epoch
-  in CasKey
-    { ckExprHash = hexOf (fp ++ "\0" ++ renderExp e)
-    , ckEnvHash = hexOf (fp ++ "\0" ++ renderEnv (sliceEnv e env))
-    }
+epochSpliceKey epoch e env
+  | not (epochValid epoch) = invalidEpochKey
+  | otherwise =
+      let fp = epochFingerprint epoch
+      in CasKey
+        { ckExprHash = hexOf (fp ++ "\0" ++ renderExp e)
+        , ckEnvHash = hexOf (fp ++ "\0" ++ renderEnv (sliceEnv e env))
+        }
 
 -- | Checked epoch key: refuses an epoch 'validateEpoch' rejects, so
 -- a hand-built blank epoch cannot mint weakly scoped keys.
@@ -200,14 +214,33 @@ epochSpliceKeyChecked epoch e env = case validateEpoch epoch of
 
 -- | Epoch-scoped lookup: the key is recomputed under the live epoch, so
 -- an entry cached under a retired epoch deterministically misses; see
--- Note [INV-COMP-008 epoch keying].
+-- Note [INV-COMP-008 epoch keying]. An invalid epoch misses
+-- deterministically instead of probing under a weakly keyed entry.
 cacheLookupEpoch :: Epoch -> Exp -> ReifyEnv -> SpliceCache -> Maybe CasEntry
-cacheLookupEpoch epoch e env = cacheLookup (epochSpliceKey epoch e env)
+cacheLookupEpoch epoch e env cache
+  | not (epochValid epoch) = Nothing
+  | otherwise = cacheLookup (epochSpliceKey epoch e env) cache
 
 -- | Epoch-scoped insert: the entry is keyed under the live epoch, so a
--- later epoch's lookup can never observe it.
+-- later epoch's lookup can never observe it. An invalid epoch refuses
+-- by leaving the cache unchanged, mirroring the checked insert.
 cacheInsertEpoch :: Epoch -> Exp -> ReifyEnv -> CasEntry -> SpliceCache -> SpliceCache
-cacheInsertEpoch epoch e env entry = cacheInsert (epochSpliceKey epoch e env) entry
+cacheInsertEpoch epoch e env entry cache
+  | not (epochValid epoch) = cache
+  | otherwise = cacheInsert (epochSpliceKey epoch e env) entry cache
+
+-- | Evict every entry whose key is not in the live set: after an epoch
+-- rotation the retired generation is unreachable through
+-- 'cacheLookupEpoch' but still occupies the cache, so callers prune to
+-- the live epoch keys ('cachePruneToKeys' (map (epochSpliceKey ep e)
+-- exprs) cache) to reclaim it deterministically. Pruning is total and
+-- order-free: the result depends only on the live-key set and the
+-- input cache, never on traversal order, so size and survivors are
+-- identical on every run. See Note [INV-COMP-008 epoch keying].
+cachePruneToKeys :: [CasKey] -> SpliceCache -> SpliceCache
+cachePruneToKeys liveKeys cache =
+  let live = S.fromList liveKeys
+  in Map.filterWithKey (\k _ -> S.member k live) cache
 
 -- | Stale-key predicate: 'True' exactly when the candidate key equals the
 -- live epoch key. A retired-epoch key fails the predicate, so stale

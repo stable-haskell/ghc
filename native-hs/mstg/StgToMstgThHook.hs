@@ -52,6 +52,7 @@ module StgToMstgThHook
   , renderThHookError
   , EvaluatedSplice (..)
   , cacheLookupValid
+  , evictHookKeys
   , ThHookModule (..)
   , runThHookOnSource
   , runThHookOnSources
@@ -94,6 +95,7 @@ import PureThCasCache
   , cacheInsertEpochChecked
   , cacheLookup
   , cacheLookupEpochTarget
+  , cachePruneToKeys
   , emptyCache
   , epochSpliceKey
   , validCasKey
@@ -520,6 +522,16 @@ cachedEval epoch cfg env st e =
              Right cache' ->
                (Right (srValue r, key, False),
                 st { thsCache = cache', thsEvals = thsEvals st + 1 })
+
+-- | Evict hook-cache entries outside the live key set (for example
+-- every retired-epoch key after a 'tpEpoch' rotation): the counters
+-- and hit history are preserved, only unreachable entries leave.
+-- Deterministic and order-free via 'cachePruneToKeys', so a repeated
+-- prune with the same live set is a no-op. See Note
+-- [INV-COMP-008 epoch keying] in 'PureThCasCache'.
+evictHookKeys :: [CasKey] -> ThHookState -> ThHookState
+evictHookKeys liveKeys st =
+  st { thsCache = cachePruneToKeys liveKeys (thsCache st) }
 
 -- | Lower one evaluated splice to its lint-clean 'MstgModule',
 -- restamped to the fixture module and the policy target.
