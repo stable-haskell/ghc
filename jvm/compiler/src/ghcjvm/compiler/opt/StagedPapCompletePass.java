@@ -90,6 +90,17 @@ import java.util.Set;
  * referenced in the same enclosing body, and no nested closure ever
  * referenced {@code p} (any such use vetoed the binding).
  *
+ * <p>Multi-step chains ({@code let p = F a in let q = p b in q c}, the
+ * {@code higher-order-pap} shape) resolve through {@code resolveChain}:
+ * single-bind nested stagings of the current target along the direct
+ * body spine peel into one flat prefix against the proved root callee,
+ * gated by the same update/cost-centre/dead-end/export checks, the
+ * strict {@code prefix < arity} bound at every step, and a
+ * free-variable bound (no prefix variable names the callee or any spine
+ * key; no dropped spine key is mentioned in the final body or by a
+ * sibling). A spine candidate failing any gate fails the whole binding
+ * closed. Sites then complete exactly as the single-step rule.
+ *
  * <p>Complementary to {@code PapCoalesce} in {@code Codegen}, which fuses
  * only single-use spine nests through <em>unknown</em> callees (known
  * functions are refused there because only exact-arity calls are sound for
@@ -499,13 +510,46 @@ public final class StagedPapCompletePass implements JstgPass {
         return null;
       }
     }
+    // Multi-step chains: peel single-bind nested stagings of the current
+    // target ({@code let q = p args in}) into one flat prefix against the
+    // root callee. See Note [Staged PAP completion].
+    ChainRes chain = resolveChain(let.body(), target, inner.args(), arity, funKey);
+    if (chain == null) {
+      return null;
+    }
+    String chainTarget = chain.target();
+    List<Arg> chainPrefix = List.copyOf(chain.prefix());
+    need = arity - chainPrefix.size();
+    if (need < 1) {
+      return null;
+    }
+    pargVars = new HashSet<>((chainPrefix.size() * 2) + 1);
+    for (Arg a : chainPrefix) {
+      if (a instanceof VarArg v) {
+        pargVars.add(v.id().key());
+      }
+    }
+    if (sibKeys.contains(chainTarget)) {
+      return null;
+    }
+    for (String dropped : chain.dropped()) {
+      if (sibKeys.contains(dropped) || mentions(chain.body(), dropped, new HashSet<>())) {
+        return null;
+      }
+    }
+    for (String p : pargVars) {
+      if (sibKeys.contains(p)) {
+        return null;
+      }
+    }
+    target = chainTarget;
     ctx.recordMatch(NAME, PAP_COMPLETE);
-    Occurs occ = collectUses(let.body(), target, funKey, pargVars, need, ticks);
+    Occurs occ = collectUses(chain.body(), target, funKey, pargVars, need, ticks);
     if (occ == null || occ.sites().isEmpty()) {
       return null;
     }
-    List<Arg> prefix = List.copyOf(inner.args());
-    Expr body = let.body();
+    List<Arg> prefix = chainPrefix;
+    Expr body = chain.body();
     for (int[] site : occ.sites()) {
       Expr next = spliceAt(body, site, 0, target, inner.fun(), prefix, need);
       if (next == null) {
@@ -529,7 +573,81 @@ public final class StagedPapCompletePass implements JstgPass {
     return new LetE(let.noEscape(), let.rec(), List.copyOf(rest), body);
   }
 
+  /** One resolved PAP chain: flat prefix, final staging key, dropped keys. */
+  private record ChainRes(Expr body, String target, List<Arg> prefix, List<String> dropped) {}
+
+  /**
+   * Peel a multi-step staging spine directly under {@code body}:
+   * {@code let q1 = p a.. in let q2 = q1 b.. in E} resolves to the flat
+   * prefix {@code a.. ++ b..} against the root callee with final target
+   * {@code q2} and body {@code E}. Only single-bind, non-recursive,
+   * non-{@code noEscape} lets at the same tick path (no {@code TickE}
+   * crossed: the spine is direct body nesting) whose bind passes the
+   * staging gates of Note [Staged PAP completion] peel; a spine bind
+   * naming the current target but failing any gate fails the whole
+   * chain closed (null) rather than stopping, since its use would
+   * otherwise dangle. Arity bound: the flat prefix stays strictly below
+   * {@code arity} at every step (the completion site must still supply
+   * at least one argument). Free-variable bound: no prefix variable may
+   * name the root callee, any staging key on the spine, or its own step
+   * key, so dropping every spine binding below rebinds nothing.
+   */
+  private static ChainRes resolveChain(Expr body, String target, List<Arg> prefix,
+      int arity, String funKey) {
+    List<Arg> flat = new ArrayList<>(prefix);
+    List<String> dropped = new ArrayList<>();
+    Set<String> spineKeys = new HashSet<>();
+    spineKeys.add(funKey);
+    spineKeys.add(target);
+    String cur = target;
+    Expr curBody = body;
+    while (curBody instanceof LetE nl && !nl.rec() && !nl.noEscape()
+        && nl.binds().size() == 1) {
+      Bind nb = nl.binds().get(0);
+      if (!(nb.rhs() instanceof Closure nc) || !nc.args().isEmpty()
+          || !(nc.body() instanceof App ninner) || ninner.args().isEmpty()
+          || !ninner.fun().key().equals(cur)) {
+        break;
+      }
+      // A spine candidate for the current target: every gate must hold.
+      String qKey = nb.binder().id().key();
+      if (nb.binder().exported() || nc.deadEnd() || spineKeys.contains(qKey)
+          || flat.size() + ninner.args().size() >= arity
+          || !("reentrant".equals(nc.update()) || "updatable".equals(nc.update())
+              || "single-entry".equals(nc.update()))
+          || !("none".equals(nc.ccs()) || "dont-care".equals(nc.ccs())
+              || "current".equals(nc.ccs()))) {
+        return null;
+      }
+      for (Arg a : ninner.args()) {
+        if (a instanceof VarArg v && (spineKeys.contains(v.id().key())
+            || v.id().key().equals(qKey))) {
+          return null;
+        }
+      }
+      dropped.add(cur);
+      flat.addAll(ninner.args());
+      spineKeys.add(qKey);
+      cur = qKey;
+      curBody = nl.body();
+    }
+    // Prefix variables from the first step must also clear later keys.
+    for (Arg a : flat) {
+      if (a instanceof VarArg v && spineKeys.contains(v.id().key())
+          && !v.id().key().equals(funKey)) {
+        return null;
+      }
+    }
+    for (Arg a : flat) {
+      if (a instanceof VarArg v && v.id().key().equals(funKey)) {
+        return null;
+      }
+    }
+    return new ChainRes(curBody, cur, List.copyOf(flat), List.copyOf(dropped));
+  }
+
   /** True when the sibling's right-hand side or capture list names {@code key}. */
+
   private static boolean siblingMentions(Bind sib, String key) {
     Rhs rhs = sib.rhs();
     if (rhs instanceof Closure cl) {

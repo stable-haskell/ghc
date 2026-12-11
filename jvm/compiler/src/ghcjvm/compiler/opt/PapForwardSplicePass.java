@@ -163,8 +163,53 @@ public final class PapForwardSplicePass implements JstgPass {
   /** Rule name for match/rewrite statistics. */
   public static final String PAP_FORWARD_SPLICE = "pap-forward-splice";
 
-  /** Maximum fixpoint sweeps over one document (rewrites are monotone). */
+  /** Minimum fixpoint sweeps over one document (rewrites are monotone). */
   private static final int MAX_ITERS = 8;
+
+  /**
+   * Fixpoint sweep bound for one document: every changing sweep drops at
+   * least one staging binding, so {@code binds + 1} sweeps always reach
+   * the fixpoint however long a staged PAP chain runs (the chainBound).
+   * The constant floor keeps tiny documents on the historical budget.
+   */
+  static int maxSweeps(Doc doc) {
+    return Math.max(MAX_ITERS, countBinds(doc) + 1);
+  }
+
+  /** Total binding count over the document (the chainBound census). */
+  private static int countBinds(Doc doc) {
+    int n = 0;
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          n += 1 + countBindsInRhs(b.rhs());
+        }
+      }
+    }
+    return n;
+  }
+
+  private static int countBindsInRhs(Rhs rhs) {
+    return rhs instanceof Closure cl && cl.body() != null ? countBindsInExpr(cl.body()) : 0;
+  }
+
+  private static int countBindsInExpr(Expr e) {
+    int n = 0;
+    if (e instanceof CaseE c) {
+      n += countBindsInExpr(c.scrut());
+      for (Alt a : c.alts()) {
+        n += countBindsInExpr(a.rhs());
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        n += 1 + countBindsInRhs(b.rhs());
+      }
+      n += countBindsInExpr(l.body());
+    } else if (e instanceof TickE t) {
+      n += countBindsInExpr(t.body());
+    }
+    return n;
+  }
 
   @Override
   public String name() {
@@ -229,7 +274,7 @@ public final class PapForwardSplicePass implements JstgPass {
     Set<String> deadEnds = new HashSet<>();
     Map<String, Integer> arities = topArities(doc, deadEnds);
     Doc out = doc;
-    for (int i = 0; i < MAX_ITERS; i++) {
+    for (int i = 0, max = maxSweeps(doc); i < max; i++) {
       Doc next = sweepOnce(c, out, arities, deadEnds);
       if (next == out) {
         return out;
@@ -483,7 +528,21 @@ public final class PapForwardSplicePass implements JstgPass {
       if (!(cur instanceof LetE cl)) {
         break;
       }
-      Expr next = trySpliceOne(ctx, arities, deadEnds, cl, b, ticks, above);
+      // Re-fetch the bind from the threaded group: an earlier splice in
+      // this group may have rewritten this member's right-hand side
+      // (chain step) or dropped it; the stale original would splice a
+      // dangling staging shape and drop nothing by identity.
+      Bind curBind = null;
+      for (Bind cb : cl.binds()) {
+        if (cb.binder().id().key().equals(b.binder().id().key())) {
+          curBind = cb;
+          break;
+        }
+      }
+      if (curBind == null) {
+        continue;
+      }
+      Expr next = trySpliceOne(ctx, arities, deadEnds, cl, curBind, ticks, above);
       if (next != null) {
         cur = next;
       }
