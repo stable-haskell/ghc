@@ -185,8 +185,35 @@ public final class CompactGraphOps {
         + " (known: FLAG_SHARING=1)");
   }
 
+  // Note [W294 Compact Mutable/Pinned Raise Delivery]
+  //
+  // Pinned rts/Compact.cmm:125,148 raises HsIface_cannotCompactMutable /
+  // HsIface_cannotCompactPinned (GHC.Internal.IO.Exception.CompactionFailed
+  // Show text "compaction failed: cannot compact mutable|pinned objects"),
+  // exactly like the function arm at :140. A bare FAULT here exits rc=3 with
+  // the REFUSED text instead of the uncaught-exception rc=1 rendering, so
+  // (like faultSessionFault) the refusal also records f.raised. The payload
+  // is an interim CP-2 placeholder Con whose info name carries the exact
+  // pinned display text that TopHandler's Con fallback renders verbatim;
+  // typed CompactionFailed matching stays HELD (same posture as
+  // RtsExceptions.cannotCompactFunction). The FAULT diagnostic text is
+  // unchanged.
+
+  /** Pinned display text for the mutable refusal (TopHandler Con fallback). */
+  private static final Con MUTABLE_PLACEHOLDER = new Con.C0(Info.constructor(
+      "ghc-internal:GHC.Internal.IO.Exception.CompactionFailed:\n\n"
+          + "compaction failed: cannot compact mutable objects", 1, new byte[0]));
+
+  /** Pinned display text for the pinned refusal (TopHandler Con fallback). */
+  private static final Con PINNED_PLACEHOLDER = new Con.C0(Info.constructor(
+      "ghc-internal:GHC.Internal.IO.Exception.CompactionFailed:\n\n"
+          + "compaction failed: cannot compact pinned objects", 1, new byte[0]));
+
   /** Cold mutable/pinned refusal (message built here; {@link #copyInto} stays lean). */
   private static int faultMutable(Fiber f, String kind) {
+    f.raised = new HsException(HsException.USER,
+        kind.contains("pinned") ? PINNED_PLACEHOLDER : MUTABLE_PLACEHOLDER);
+    CostCentreStack.stampRaiseSite(f, f.raised);
     return faultNull(f, "REFUSED: compact graph copy of a " + kind
         + " (compact regions are immutable; pinned/mutable closures cannot be members)");
   }

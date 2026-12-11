@@ -3,9 +3,11 @@ package ghcjvm.rts;
 
 /**
  * Partial {@code closureSize#}: pinned 64-bit nonprofiling logical native
- * size for ORDINARY manifest-linked boxed DataCons and for dynamic
+ * size for ORDINARY manifest-linked boxed DataCons, for dynamic
  * UNEVALUATED non-CAF full-width THUNKs (THUNK-CLOSURE-SIZE-ADOPTED
- * narrow extension; not a full-closureSize claim, not Goal 0013).
+ * narrow extension), and (W294) for FUN/PAP closures, HsArray, and
+ * ByteArray carriers at their pinned header-plus-payload sizes; not a
+ * full-closureSize claim, not Goal 0013.
  *
  * <p>Status entry: {@link #closureSize} returns {@link Abi#RETURN} with the
  * size in machine words in {@code f.w[0]}, or {@link Abi#FAULT} with a
@@ -27,8 +29,9 @@ package ghcjvm.rts;
  * machine words (two header words plus the captured environment, NOT a
  * max-payload rule; minimum total 2, zero-payload 2). CAF, BLACKHOLE,
  * INDIRECTION, drifted, unproven-width, non-pointer-slot, and untrusted
- * thunks refuse with the gate's named diagnostic; PAPs and all other
- * carriers refuse as non-constructor non-THUNK values.
+ * thunks refuse with the gate's named diagnostic; every other carrier
+ * except the W294 PAP/array admissions refuses as a non-constructor
+ * non-THUNK value.
  *
  * <p>Pinned layout (64-bit, nonprofiling, logical native constructor):
  * {@code 1 + max(1, packedPayloadWords)}. The header is one standard word.
@@ -214,6 +217,38 @@ public final class HeapClosureOps {
       clearStaleRefs(f);
       return Abi.RETURN;
     }
+    // Note [W294 closureSize# PAP/Array/ByteArray Admission]
+    //
+    // Pinned MEASUREMENT sizes (64-bit nonprofiling): FUN/PAP closures
+    // measure 1 + packed captured payload words (no constructor payload
+    // floor: a zero-capture function measures 1, pap 1 measuring 2);
+    // BYTEARRAY/MUT_BYTEARRAY measure 2 + ceil(bytes/8) (header plus the
+    // bytes word; empty measures 2); ARRAY/MUT_ARRAY/SMALL_ARRAY measure
+    // 3 + elements (header plus size and cardinality words; empty
+    // measures 3). These are the exact values libraries/ghc-heap
+    // closure_size/closure_size_noopt assert; refusing them exited rc=3.
+    // Every other carrier still refuses below.
+    if (closure instanceof Pap pap) {
+      final long words;
+      try {
+        words = papSizeWords(pap);
+      } catch (IllegalStateException refused) {
+        return f.fault(refused.getMessage());
+      }
+      f.w[0] = words;
+      clearStaleRefs(f);
+      return Abi.RETURN;
+    }
+    if (closure instanceof HsArray array) {
+      f.w[0] = 3L + array.length();
+      clearStaleRefs(f);
+      return Abi.RETURN;
+    }
+    if (closure instanceof ByteArray bytes) {
+      f.w[0] = 2L + (bytes.length() + 7L) / WORD_BYTES;
+      clearStaleRefs(f);
+      return Abi.RETURN;
+    }
     if (!(closure instanceof Con con)) {
       return f.fault("REFUSED: closureSize# on a non-constructor non-THUNK value (partial: ordinary manifest-linked boxed DataCons and dynamic THUNKs only)");
     }
@@ -289,6 +324,39 @@ public final class HeapClosureOps {
     int sizeWords = HEADER_WORDS + (int) Math.max(1, payloadWords);
     info.cachedConstructorSizeWords = sizeWords;
     return sizeWords;
+  }
+
+  /**
+   * Pure logical PAP/FUN size in machine words (See Note [W294 closureSize#
+   * PAP/Array/ByteArray Admission]): one header word plus the packed
+   * captured payload, pointers first then the aligned non-pointer section,
+   * with NO payload floor (zero captures measure exactly 1). Unknown
+   * capture lanes throw with the exact {@code closureSize#} refusal text.
+   * Package-visible for the {@link #closureSize} entry only.
+   */
+  static long papSizeWords(Pap pap) {
+    byte[] reps = pap.argReps();
+    int pointers = 0;
+    long sectionBytes = 0;
+    for (int i = 0; i < reps.length; i++) {
+      if (reps[i] == Abi.REP_REF) {
+        pointers++;
+        continue;
+      }
+      int bytes = fieldBytes(reps[i]);
+      if (bytes < 0) {
+        throw unknownPapLaneFailure(reps[i], i);
+      }
+      int align = Math.min(WORD_BYTES, bytes);
+      sectionBytes = alignUp(sectionBytes, align) + bytes;
+    }
+    long payloadWords = (long) pointers + (sectionBytes + WORD_BYTES - 1) / WORD_BYTES;
+    return (long) HEADER_WORDS + payloadWords;
+  }
+
+  private static IllegalStateException unknownPapLaneFailure(byte rep, int i) {
+    return new IllegalStateException("REFUSED: closureSize# on a PAP descriptor"
+        + " with unknown lane " + rep + " at field " + i);
   }
 
   /**
