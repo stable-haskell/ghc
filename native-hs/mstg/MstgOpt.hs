@@ -4,8 +4,9 @@
 -- plugin hook and pre\/post-pass @-dmstg-lint@ verification.
 --
 -- Twelve semantics-preserving pass steps: @peephole@ (unboxed constant folding,
--- case-of-known-constructor, dead pure @Let@ elimination, eta reduction
--- and dead-parameter elimination via 'MstgOptGeneral.etaReduce' -- also
+-- case-of-known-constructor, dead pure @Let@ elimination, eta reduction,
+-- small leaf-wrapper inlining and dead-parameter elimination via
+-- 'MstgOptGeneral.etaReduce' -- also
 -- exposed standalone as @eta-reduce@),
 -- @single-entry-selector@ ('AllocSingleEntry' promotion and
 -- 'AllocSelector' shortening), @virtual-con@ (non-escaping local
@@ -147,7 +148,9 @@ passSpecConstr :: MstgToDo
 passSpecConstr = MstgPass "spec-constr" (\_ -> specConstr)
 
 -- | 'MstgOptGeneral.etaReduce' as a standalone pipeline step: eta
--- wrappers (\a .. -> f a ..) lose their binder and dead closure
+-- wrappers (\a .. -> f a ..) lose their binder, small leaf wrappers
+-- (one primop\/constructor\/application node over parameter atoms)
+-- inline at saturated call sites, and dead closure
 -- parameters drop with their call-site arguments. Not a separate
 -- 'defaultPipeline' entry: the peephole step already closes
 -- 'etaReduce' to a fixpoint (see 'passPeephole'), so -O1/-O2 tiers

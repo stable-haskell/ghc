@@ -2232,13 +2232,17 @@ refreshFrees mm = mm { mstgItems = map refreshItem (mstgItems mm) }
 -- gate inspects binder, constructor, primop, or literal identities or
 -- spellings. The rule fires only when all of the following hold:
 --
--- * The scrutinee is a bare 'MCon', 'MUnboxedReturn', or 'MLit' node.
---   A manifest unboxed-tuple return folds exactly like a manifest
---   constructor application: 'MstgEval' evaluates both to the same
---   'VCon' value, and the multi-value return performs no allocation
---   and carries no effect, so dropping the scrutiny removes one case
---   dispatch with no observable difference. Tick, charge, and
---   allocation wrappers fail closed: they stay a runtime scrutiny.
+-- * The scrutinee is a manifest 'MCon', 'MUnboxedReturn',
+--   'MAllocCon', 'MRegionVirtualCon', or 'MLit' node, possibly under
+--   tick\/charge wrappers. A manifest unboxed-tuple return folds
+--   exactly like a manifest constructor application: 'MstgEval'
+--   evaluates all four constructor forms to the same 'VCon' value,
+--   and tick\/charge wrappers are transparent there, so dropping
+--   the scrutiny removes one box-to-case-unbox roundtrip (one
+--   allocation plus one dispatch) with no observable difference.
+--   This is the deforestation step that lets a producer emitted as
+--   an allocated cell (or a region-virtual cell) feed its strict
+--   consumer without materializing the box.
 -- * The alternative list holds exactly one matching branch head (the
 --   scrutinee constructor with agreeing arity, or the equal literal
 --   with no binders); every remaining alternative is a dead
@@ -2276,14 +2280,23 @@ refreshFrees mm = mm { mstgItems = map refreshItem (mstgItems mm) }
 -- 'caseKnownValue' for the rule entry point.
 
 -- | R3 (case of known value) entry point: eliminate a @case@ over a
--- manifest constructor, manifest unboxed-tuple return, or literal
--- scrutinee. Anything else (including a second or non-matching branch
--- head, a live case binder, or a capture, callee, or free-list
--- hazard) returns 'Nothing' and the scrutiny stays (fail closed).
+-- manifest constructor, allocated or region-virtual constructor,
+-- manifest unboxed-tuple return, or literal scrutinee, possibly
+-- under tick\/charge wrappers. Anything else (including a second or
+-- non-matching branch head, a live case binder, or a capture,
+-- callee, or free-list hazard) returns 'Nothing' and the scrutiny
+-- stays (fail closed).
 -- See Note [Case-Known Constructor and Literal Elimination].
 caseKnownValue :: MstgExpr -> MstgBinder -> [MstgAlt] -> Maybe MstgExpr
 caseKnownValue scrut binder alts = case unwrapScrut scrut of
   MCon con args -> foldCon con args
+  -- Allocated and region-virtual cells evaluate to the same 'VCon'
+  -- as a bare constructor application, so scrutinizing one at its
+  -- known tag is a pure box-to-case-unbox roundtrip: folding drops
+  -- both the allocation and the dispatch.
+  -- See Note [Case-Known Constructor and Literal Elimination].
+  MAllocCon _ con args -> foldCon con args
+  MRegionVirtualCon con args -> foldCon con args
   -- Manifest unboxed-tuple returns scrutinized at their known tag
   -- fold exactly like manifest constructor applications: 'MstgEval'
   -- evaluates both to the same 'VCon' value, so the taken branch and
@@ -2323,8 +2336,10 @@ isCaseKnownSite scrut binder alts = case caseKnownValue scrut binder alts of
   Nothing -> False
 
 -- | Count of 'caseKnownValue' elimination sites in a module: 'MCase'
--- nodes over a bare 'MCon', 'MUnboxedReturn', or 'MLit' scrutinee
--- whose alternative list holds the unique matching head. A structural
+-- nodes over a manifest constructor form ('MCon', 'MAllocCon',
+-- 'MRegionVirtualCon', 'MUnboxedReturn') or 'MLit' scrutinee,
+-- possibly under tick\/charge wrappers, whose alternative list
+-- holds the unique matching head. A structural
 -- testing query keyed on AST shape only; the metamorphic checker
 -- reports it to prove the R3 tightening is exercised across seeded
 -- programs.
@@ -5397,6 +5412,18 @@ safeIndex (_ : rest) n
 --   variables of the body ('freeVarsExprStrict') is dropped from
 --   the closure and the matching argument is dropped at every
 --   call site. Recursive calls in the body are call sites too.
+-- * Leaf inline: a wrapper whose body is one leaf node
+--   ('leafBodyOf': a literal, a parameter, a constructor\/alloc\/
+--   region\/unboxed form, a primop, or one application, all over
+--   parameter\/literal atoms, under tick\/charge wrappers) is
+--   inlined at every saturated call site ('EtaLeafInline'),
+--   substituting the call arguments for the parameters. This
+--   covers permuted and partially-used wrappers that eta cannot
+--   retarget, and constructor leaves that then feed R3 case
+--   elimination in the same fixpoint. Arguments are atomic
+--   (variables or literals), so substitution copies no computation
+--   and the leaf binds nothing, hence no capture is possible; a
+--   self-application or parameter application is not a leaf.
 --
 -- Soundness gates (every violation leaves the binder untouched):
 --
@@ -5467,11 +5494,68 @@ etaTargetOf (MstgBind binder (MClosure _ _ _ params@(_ : _) body _ _)) =
       | otherwise = Nothing
 etaTargetOf _ = Nothing
 
--- | Count of structurally eta-shaped, eligible, uniquely bound
--- closures in a module (testing query; firing additionally
--- requires the use-shape gates in 'etaOnce').
+-- | Whether a closure body is one leaf node over its parameters
+-- (see Note [Eta Reduction and Dead Parameter Elimination]):
+-- constructor, primop, or single-application forms whose arguments
+-- are all parameters or literals, so inlining the body at a call
+-- site copies no computation. A self-application, a parameter
+-- applied in function position, and every binder-bearing form
+-- refuse. Keyed strictly on AST shape and parameter identity.
+leafBodyOf :: MstgIdent -> [MstgBinder] -> MstgExpr -> Bool
+leafBodyOf target params body = not (null params) && go body
+  where
+    ps = map binderIdent params
+    atom (MLitArg _) = True
+    atom (MVarArg v) = v `elem` ps
+    go e = case e of
+      MLit _ -> True
+      MVar v -> v `elem` ps
+      MCon _ args -> all atom args
+      MAllocCon _ _ args -> all atom args
+      MRegionVirtualCon _ args -> all atom args
+      MUnboxedReturn _ args -> all atom args
+      MOp (MPrimOp _) args _ _ -> all atom args
+      MOp _ _ _ _ -> False
+      MApp fun args -> fun /= target && fun `notElem` ps && all atom args
+      MTick _ inner -> go inner
+      MChargeBytes _ inner -> go inner
+      _ -> False
+
+-- | Substitute call arguments for parameters in a validated leaf
+-- body ('leafBodyOf'). The leaf binds nothing, so no occurrence can
+-- be captured; argument atoms land exactly where the parameter
+-- variables stood. Unvalidated shapes pass through unchanged (the
+-- caller only applies this to leaves).
+substLeafArgs :: [(MstgIdent, MstgArg)] -> MstgExpr -> MstgExpr
+substLeafArgs pairs body = go body
+  where
+    sub = Map.fromList pairs
+    goArg arg = case arg of
+      MVarArg v -> case Map.lookup v sub of
+        Just replacement -> replacement
+        Nothing -> arg
+      MLitArg _ -> arg
+    goVar v = case Map.lookup v sub of
+      Just (MVarArg v2) -> MVar v2
+      Just (MLitArg l) -> MLit l
+      Nothing -> MVar v
+    go e = case e of
+      MVar v -> goVar v
+      MApp fun args -> MApp fun (map goArg args)
+      MCon con args -> MCon con (map goArg args)
+      MAllocCon mode con args -> MAllocCon mode con (map goArg args)
+      MRegionVirtualCon con args -> MRegionVirtualCon con (map goArg args)
+      MUnboxedReturn con args -> MUnboxedReturn con (map goArg args)
+      MOp op args reps tycon -> MOp op (map goArg args) reps tycon
+      MTick tick inner -> MTick tick (go inner)
+      MChargeBytes n inner -> MChargeBytes n (go inner)
+      _ -> e
+
+-- | Count of structurally eta-shaped or leaf-shaped, eligible,
+-- uniquely bound closures in a module (testing query; firing
+-- additionally requires the use-shape gates in 'etaOnce').
 countEtaSites :: MstgModule -> Int
-countEtaSites mm = length [() | bind <- binds, etaEligible mm uniques bind, etaTargetOf bind /= Nothing]
+countEtaSites mm = length [() | bind@(MstgBind binder (MClosure _ _ _ ps body _ _)) <- binds, etaEligible mm uniques bind, etaTargetOf bind /= Nothing || leafBodyOf (binderIdent binder) ps body]
   where
     binds = etaAllBinds mm
     uniques = etaUniqueIdents binds
@@ -5551,12 +5635,13 @@ etaScanUses target mm = foldr itemUses ([], 0) (mstgItems mm)
     altUses (MstgAlt _ _ rhs) acc = exprUses rhs acc
 
 -- | How call sites of the rewritten binder change.
-data EtaRewrite = EtaRetarget MstgIdent | EtaStrip [Int] deriving (Eq, Show)
+data EtaRewrite = EtaRetarget MstgIdent | EtaStrip [Int] | EtaLeafInline [MstgIdent] MstgExpr deriving (Eq, Show)
 
 etaStripArgs :: EtaRewrite -> [MstgArg] -> [MstgArg]
 etaStripArgs (EtaStrip idxs) args =
   [arg | (i, arg) <- zip [0 :: Int ..] args, i `notElem` idxs]
 etaStripArgs (EtaRetarget _) args = args
+etaStripArgs (EtaLeafInline _ _) args = args
 
 etaNewFun :: MstgIdent -> EtaRewrite -> MstgIdent -> MstgIdent
 etaNewFun target rw fun
@@ -5564,6 +5649,7 @@ etaNewFun target rw fun
   | otherwise = case rw of
       EtaRetarget newFun -> newFun
       EtaStrip _ -> fun
+      EtaLeafInline _ _ -> fun
 
 -- | Retarget or re-arite every function-position use of a binder.
 etaRewriteFuns :: MstgIdent -> EtaRewrite -> MstgModule -> MstgModule
@@ -5579,7 +5665,9 @@ etaRewriteFuns target rw mm = mm {mstgItems = map walkItem (mstgItems mm)}
       MSingleEntry body -> MSingleEntry (walkExpr body)
       MSelector _ _ _ -> rhs
     walkExpr expr = case expr of
-      MApp fun args -> MApp (etaNewFun target rw fun) (etaStripAt fun args)
+      MApp fun args -> case leafInlineAt fun args of
+        Just inlined -> inlined
+        Nothing -> MApp (etaNewFun target rw fun) (etaStripAt fun args)
       MVar _ -> expr
       MLit _ -> expr
       MCon _ _ -> expr
@@ -5589,9 +5677,12 @@ etaRewriteFuns target rw mm = mm {mstgItems = map walkItem (mstgItems mm)}
       MLet rec binds body -> MLet rec (map walkBind binds) (walkExpr body)
       MLetNoEscape rec binds body -> MLetNoEscape rec (map walkBind binds) (walkExpr body)
       MTick tick body -> MTick tick (walkExpr body)
-      MDirectCall fun args reps -> MDirectCall (etaNewFun target rw fun) (etaStripAt fun args) reps
-      MPureRecCall fun args depth reps ->
-        MPureRecCall (etaNewFun target rw fun) (etaStripAt fun args) depth reps
+      MDirectCall fun args reps -> case leafInlineAt fun args of
+        Just inlined -> inlined
+        Nothing -> MDirectCall (etaNewFun target rw fun) (etaStripAt fun args) reps
+      MPureRecCall fun args depth reps -> case leafInlineAt fun args of
+        Just inlined -> inlined
+        Nothing -> MPureRecCall (etaNewFun target rw fun) (etaStripAt fun args) depth reps
       MUnboxedReturn _ _ -> expr
       MAllocCon _ _ _ -> expr
       MAllocSelector _ _ _ -> expr
@@ -5607,6 +5698,17 @@ etaRewriteFuns target rw mm = mm {mstgItems = map walkItem (mstgItems mm)}
     etaStripAt fun args
       | fun == target = etaStripArgs rw args
       | otherwise = args
+    -- Leaf inline replaces the whole saturated call node (in any
+    -- of the three call forms; the node-local reps metadata leaves
+    -- with the node) by the substituted leaf body. Arity agreement
+    -- is the caller's gate, rechecked here so no site is ever
+    -- short- or over-substituted.
+    leafInlineAt fun args
+      | fun /= target = Nothing
+      | otherwise = case rw of
+          EtaLeafInline ps leafBody
+            | length args == length ps -> Just (substLeafArgs (zip ps args) leafBody)
+          _ -> Nothing
 
 -- | Drop the eta wrapper binder, or shrink the closure parameters
 -- by the dead indices. Emptied nested groups become their body;
@@ -5624,6 +5726,7 @@ etaDropOrShrink target rw mm = mm {mstgItems = concatMap walkItem (mstgItems mm)
       | binderIdent binder /= target = [MstgBind binder (walkRhs rhs)]
       | otherwise = case (rw, rhs) of
           (EtaRetarget _, _) -> []
+          (EtaLeafInline _ _, _) -> []
           (EtaStrip idxs, MClosure u c free params body tr dd) ->
             [ MstgBind binder
                 (MClosure u c free [p | (i, p) <- zip [0 :: Int ..] params, i `notElem` idxs] (walkExpr body) tr dd)
@@ -5675,9 +5778,11 @@ etaOnce mm = tryBinds binds
         (arities, bad) = etaScanUses target mm
         plan = case etaTargetOf bind of
           Just fun -> Just (EtaRetarget fun)
-          Nothing ->
-            let idxs = [i | (i, p) <- zip [0 :: Int ..] params, binderIdent p `Set.notMember` freeVarsExprStrict body]
-             in if null idxs then Nothing else Just (EtaStrip idxs)
+          Nothing
+            | leafBodyOf target params body -> Just (EtaLeafInline (map binderIdent params) body)
+            | otherwise ->
+                let idxs = [i | (i, p) <- zip [0 :: Int ..] params, binderIdent p `Set.notMember` freeVarsExprStrict body]
+                 in if null idxs then Nothing else Just (EtaStrip idxs)
     tryBinds (_ : rest) = tryBinds rest
 
 -- | Eta reduction plus dead-parameter elimination to a fixpoint
