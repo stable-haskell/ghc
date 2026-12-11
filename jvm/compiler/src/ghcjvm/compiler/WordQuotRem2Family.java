@@ -39,7 +39,10 @@ import java.util.Set;
  * subtracting the divisor (and setting the quotient bit) iff the shifted
  * remainder reaches it. Per step {@code rem < d} is restored and the
  * subtracted value is exact, so the final pair equals the 128-by-64 unsigned
- * quotient and remainder, with the quotient fitting 64 bits.
+ * quotient and remainder, with the quotient fitting 64 bits. The
+ * high-word guard's unsigned order test is inlined as a sign-flip
+ * compare (see {@code emitUnsignedGeCmp}); the restoring loop keeps
+ * its signed shortcut plus library compare per step.
  *
  * <p>B3 intword slice: both divide descriptors are the shared
  * {@link EmitterSupport#JJ_J}/{@link EmitterSupport#JJ_I} statics (no
@@ -207,9 +210,9 @@ public final class WordQuotRem2Family implements PrimopFamilySpi {
       cb.ifne(preOk);
       cb.goto_(coldDivZero);
       cb.labelBinding(preOk);
-      cb.lload(a[0]);
-      cb.lload(a[2]);
-      cb.invokestatic(CD_Long, "compareUnsigned", EmitterSupport.JJ_I);
+      // High-word guard with the unsigned order test inlined (no call):
+      // cmp < 0 iff the high word is unsigned-below the divisor.
+      emitUnsignedGeCmp(cb, a[0], a[2]);
       cb.iflt(preOk2);
       cb.goto_(coldHigh);
       cb.labelBinding(preOk2);
@@ -284,6 +287,27 @@ public final class WordQuotRem2Family implements PrimopFamilySpi {
       cb.labelBinding(done);
     }));
     return Map.copyOf(out);
+  }
+
+  /**
+   * Leaves the signed compare result of the sign-bit-flipped operands
+   * on the stack: {@code >= 0} iff the long in {@code remSlot} is
+   * unsigned-greater-or-equal to the long in {@code divisorSlot}. The
+   * unsigned order test is inlined as two xors and an {@code lcmp}
+   * (no call); flipping both sign bits maps the unsigned order onto
+   * the signed order exactly, for every divisor width. Used by the
+   * high-word guard; the restoring loop keeps its signed shortcut
+   * plus library compare, whose two-jump label shape the classfile
+   * stack-map generator accepts (an inlined loop compare desyncs it).
+   */
+  private static void emitUnsignedGeCmp(CodeBuilder cb, int remSlot, int divisorSlot) {
+    cb.lload(remSlot);
+    cb.ldc(Long.MIN_VALUE);
+    cb.lxor();
+    cb.lload(divisorSlot);
+    cb.ldc(Long.MIN_VALUE);
+    cb.lxor();
+    cb.lcmp();
   }
 
   /**

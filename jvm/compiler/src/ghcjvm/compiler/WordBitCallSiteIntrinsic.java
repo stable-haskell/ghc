@@ -48,15 +48,30 @@ final class WordBitCallSiteIntrinsic {
     return f != null && UNIT.equals(f.unit()) && MODULE.equals(f.module());
   }
 
-  /** Same-box opcode for {@code name}, or -1. */
+  /**
+   * Same-box opcode for {@code name}, or -1. Length-stratified dispatch
+   * (the {@code IntegerCallSiteIntrinsic} B3-2 discipline): length 8 is
+   * {@code byteSwap} alone, length 12 is {@code bitReverse64} alone, and
+   * the four length-10 names share one small dispatcher, so every probe
+   * at a word-bit call site stays under C2's {@code FreqInlineSize}.
+   * Classification is identical to the flat switch (exact name match).
+   */
   static int sameBoxOp(String name) {
     if (name == null) {
       return -1;
     }
+    return switch (name.length()) {
+      case 8 -> "byteSwap".equals(name) ? BSWAP : -1;
+      case 10 -> sameBoxOp10(name);
+      case 12 -> "bitReverse64".equals(name) ? BREV64 : -1;
+      default -> -1;
+    };
+  }
+
+  /** Same-box opcodes of length 10. */
+  private static int sameBoxOp10(String name) {
     return switch (name) {
       case "byteSwap64" -> BSWAP64;
-      case "bitReverse64" -> BREV64;
-      case "byteSwap" -> BSWAP;
       case "bitReverse" -> BREV;
       case "byteSwap32" -> BSWAP32;
       case "byteSwap16" -> BSWAP16;
@@ -64,25 +79,50 @@ final class WordBitCallSiteIntrinsic {
     };
   }
 
-  /** Int-returning opcode for {@code name}, or -1. */
+  /**
+   * Int-returning opcode for {@code name}, or -1. Length-stratified:
+   * the dictionary-entry names are 21/23/36/37/38/39 long, one per
+   * (width, operation) pair, so each length arm is a single exact
+   * equals test and near-miss lengths decline without any string work.
+   */
   static int intOp(String name) {
     if (name == null) {
       return -1;
     }
-    return switch (name) {
-      case "$fBitsWord64_$cpopCount" -> POPCOUNT64;
-      case "$fFiniteBitsWord64_$ccountLeadingZeros" -> CLZ64;
-      case "$fFiniteBitsWord64_$ccountTrailingZeros" -> CTZ64;
-      case "$fBitsWord_$cpopCount" -> POPCOUNT;
-      case "$fFiniteBitsWord_$ccountLeadingZeros" -> CLZ;
-      case "$fFiniteBitsWord_$ccountTrailingZeros" -> CTZ;
+    return switch (name.length()) {
+      case 21 -> "$fBitsWord_$cpopCount".equals(name) ? POPCOUNT : -1;
+      case 23 -> "$fBitsWord64_$cpopCount".equals(name) ? POPCOUNT64 : -1;
+      case 36 -> "$fFiniteBitsWord_$ccountLeadingZeros".equals(name) ? CLZ : -1;
+      case 37 -> "$fFiniteBitsWord_$ccountTrailingZeros".equals(name) ? CTZ : -1;
+      case 38 ->
+          "$fFiniteBitsWord64_$ccountLeadingZeros".equals(name) ? CLZ64 : -1;
+      case 39 ->
+          "$fFiniteBitsWord64_$ccountTrailingZeros".equals(name) ? CTZ64 : -1;
       default -> -1;
     };
   }
 
-  /** True when {@code name} is either word-bit family. */
+  /**
+   * True when {@code name} is either word-bit family. One
+   * length-stratified dispatch instead of two full opcode probes:
+   * same-box lengths route to {@link #sameBoxOp}, int-returning lengths
+   * (21 and up) route to {@link #intOp}, and every other length
+   * declines immediately. Same classification as the disjunction.
+   */
   static boolean isWordBitOp(String name) {
-    return sameBoxOp(name) >= 0 || intOp(name) >= 0;
+    if (name == null) {
+      return false;
+    }
+    return switch (name.length()) {
+      case 8, 10, 12 -> isWordBitOp3(name);
+      case 21, 23, 36, 37, 38, 39 -> intOp(name) >= 0;
+      default -> false;
+    };
+  }
+
+  /** Same-box admission for the length-8/10/12 word-bit names. */
+  private static boolean isWordBitOp3(String name) {
+    return sameBoxOp(name) >= 0;
   }
 
   /**

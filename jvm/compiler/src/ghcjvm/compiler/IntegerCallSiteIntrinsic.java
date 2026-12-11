@@ -30,13 +30,19 @@ final class IntegerCallSiteIntrinsic {
    * The unit/module gate keeps user-land same-named functions out.
    */
   static int realOp(Jstg.Ident f) {
-    if (f == null || !UNIT.equals(f.unit()) || !REAL_MODULE.equals(f.module())) {
+    if (f == null || f.name() == null || !UNIT.equals(f.unit())
+        || !REAL_MODULE.equals(f.module())) {
       return -1;
     }
-    return switch (f.name()) {
-      case "$w$sreduce" -> REAL_REDUCE;
-      case "$w$s%" -> REAL_PERCENT;
-      case "$w$s$c+" -> REAL_PLUS;
+    // Length-stratified (B3-2 discipline): lengths 5/7/10 are one name
+    // each, so admission is a length switch plus one exact equals test.
+    // The null-name guard above keeps the classifier total: a nameless
+    // identity used to escape here as a raw NullPointerException from
+    // the switch instead of declining fail-closed like sibling probes.
+    return switch (f.name().length()) {
+      case 5 -> "$w$s%".equals(f.name()) ? REAL_PERCENT : -1;
+      case 7 -> "$w$s$c+".equals(f.name()) ? REAL_PLUS : -1;
+      case 10 -> "$w$sreduce".equals(f.name()) ? REAL_REDUCE : -1;
       default -> -1;
     };
   }
@@ -118,20 +124,33 @@ final class IntegerCallSiteIntrinsic {
     };
   }
 
-  /** Binary opcodes spelled {@code integer} plus three letters. */
+  /**
+   * Binary opcodes spelled {@code integer} plus three letters (length
+   * 10, so index 7 is the suffix's first letter). The two colliding
+   * first letters ({@code A} for Add/And, {@code M} for Mul/Mod) fall
+   * to exact equals leaves; the reversed-spelling aliases
+   * ({@code andInteger} / {@code xorInteger}) keep their own small
+   * switch. Every leaf is an exact match, so classification is
+   * identical to the flat switch over the same eleven names.
+   */
   private static int binaryOp3(String name) {
-    return switch (name) {
-      case "integerAdd" -> ADD;
-      case "integerSub" -> SUB;
-      case "integerMul" -> MUL;
-      case "integerXor" -> XOR;
-      case "integerAnd" -> AND;
-      case "integerRem" -> REM;
-      case "integerDiv" -> DIV;
-      case "integerMod" -> MOD;
-      case "integerGcd" -> GCD;
-      case "andInteger" -> AND;
-      case "xorInteger" -> XOR;
+    if (name.charAt(0) != 'i') {
+      return switch (name) {
+        case "andInteger" -> AND;
+        case "xorInteger" -> XOR;
+        default -> -1;
+      };
+    }
+    return switch (name.charAt(7)) {
+      case 'A' ->
+          "integerAdd".equals(name) ? ADD : ("integerAnd".equals(name) ? AND : -1);
+      case 'S' -> "integerSub".equals(name) ? SUB : -1;
+      case 'M' ->
+          "integerMul".equals(name) ? MUL : ("integerMod".equals(name) ? MOD : -1);
+      case 'X' -> "integerXor".equals(name) ? XOR : -1;
+      case 'R' -> "integerRem".equals(name) ? REM : -1;
+      case 'D' -> "integerDiv".equals(name) ? DIV : -1;
+      case 'G' -> "integerGcd".equals(name) ? GCD : -1;
       default -> -1;
     };
   }
@@ -139,6 +158,43 @@ final class IntegerCallSiteIntrinsic {
   /** True for the infallible total binary operators (never raise, never diverge). */
   static boolean isBinaryTotal(int op) {
     return op == ADD || op == SUB || op == MUL || op == XOR || op == AND || op == OR;
+  }
+
+  /** True for binary operators whose fixnum leg must refuse a zero divisor. */
+  static boolean needsDivisorGuard(int op) {
+    return op == QUOT || op == REM || op == DIV || op == MOD;
+  }
+
+  /** True for binary operators whose fixnum leg must refuse on overflow. */
+  static boolean needsOverflowGuard(int op) {
+    return op == ADD || op == SUB || op == MUL;
+  }
+
+  /** Unary {@code IS -> IS} fixnum operators (mirror the eager unary leg). */
+  static final int NEGATE = 50;
+  static final int ABS = 51;
+  static final int SIGNUM = 52;
+
+  /**
+   * Unary fixnum opcode for {@code name}, or -1. Length-stratified
+   * over the three eager unary workers ({@code integerAbs} length 10;
+   * {@code integerNegate} / {@code integerSignum} length 13). Kept as
+   * its own table, like {@link #toFloatOp}, so the unary fixnum legs
+   * can never be misclassified into a binary lane; the eager emitter
+   * joins this probe when it routes its unary leg through the table
+   * instead of restating the three name tests.
+   */
+  static int unaryOp(String name) {
+    if (name == null) {
+      return -1;
+    }
+    return switch (name.length()) {
+      case 10 -> "integerAbs".equals(name) ? ABS : -1;
+      case 13 ->
+          "integerNegate".equals(name) ? NEGATE
+              : ("integerSignum".equals(name) ? SIGNUM : -1);
+      default -> -1;
+    };
   }
 
   /** Construction opcode for {@code name}, or -1. */
@@ -265,15 +321,17 @@ final class IntegerCallSiteIntrinsic {
     // B3-2: length-stratified dispatch over the same twelve workers, so
     // every dispatcher stays under C2's FreqInlineSize and inlines.
     // Lengths: 9 for Or alone, 10 for the other 3-letter suffixes, 13 for
-    // Negate/Signum, 14 for FromInt, 15 for the #-suffixed constructors.
+    // Negate/Signum, 14 for FromInt, 15 for FromInt#, 16 for FromWord#.
+    // (FromWord# at 16: it sat in the length-15 arm, unreachable, so the
+    // eager admission silently declined that constructor; fixed here.)
     return switch (name.length()) {
       case 9 -> "integerOr".equals(name);
       case 10 -> isEagerSuffix3(name);
       case 13 ->
           "integerNegate".equals(name) || "integerSignum".equals(name);
       case 14 -> "integerFromInt".equals(name);
-      case 15 ->
-          "integerFromInt#".equals(name) || "integerFromWord#".equals(name);
+      case 15 -> "integerFromInt#".equals(name);
+      case 16 -> "integerFromWord#".equals(name);
       default -> false;
     };
   }
@@ -283,9 +341,16 @@ final class IntegerCallSiteIntrinsic {
    * {@code Or} is length 9 and handled inline by the caller).
    */
   private static boolean isEagerSuffix3(String name) {
-    return switch (name) {
-      case "integerAdd", "integerSub", "integerMul", "integerXor",
-          "integerAnd", "integerAbs" -> true;
+    // Index 7 is the suffix's first letter (length 10 is checked by the
+    // caller): 'A' carries Add/And/Abs (exact equals leaves), the rest
+    // are single-name arms. Identical classification to the flat set.
+    return switch (name.charAt(7)) {
+      case 'A' ->
+          "integerAdd".equals(name) || "integerAnd".equals(name)
+              || "integerAbs".equals(name);
+      case 'S' -> "integerSub".equals(name);
+      case 'M' -> "integerMul".equals(name);
+      case 'X' -> "integerXor".equals(name);
       default -> false;
     };
   }
@@ -303,8 +368,8 @@ final class IntegerCallSiteIntrinsic {
       case 13 -> ("integerNegate".equals(name)
           || "integerSignum".equals(name)) ? 1 : -1;
       case 14 -> "integerFromInt".equals(name) ? 1 : -1;
-      case 15 -> ("integerFromInt#".equals(name)
-          || "integerFromWord#".equals(name)) ? 1 : -1;
+      case 15 -> "integerFromInt#".equals(name) ? 1 : -1;
+      case 16 -> "integerFromWord#".equals(name) ? 1 : -1;
       default -> -1;
     };
   }
