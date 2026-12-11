@@ -411,8 +411,15 @@ public final class ColdArmOutlining {
     List<Alt> alts = c.alts();
     int n = alts.size();
     int[] armW = new int[n];
+    // w283-s6c: per-arm byte estimates alongside weights. The weight
+    // budget (400 nodes) is looser than the 325B hot-inline budget, so
+    // the case gate and the tier-2 residual loop also key on bytes:
+    // a sub-budget-weight case whose arms estimate over 325B keeps its
+    // cold (failure/default and medium) arms out of the hot method.
+    long[] armBytes = new long[n];
     for (int i = 0; i < n; i++) {
       armW[i] = weight(alts.get(i).rhs());
+      armBytes[i] = HotMethodOutliner.estimatedExprBytes(alts.get(i).rhs());
     }
     // w274-s1c: an arm shadowed by an earlier default or an identical
     // earlier lit/data pattern can never be selected, so lifting it
@@ -439,7 +446,8 @@ public final class ColdArmOutlining {
       for (int w : armW) {
         total += w;
       }
-      if (total <= CASE_WEIGHT_BUDGET && weight(c) <= CASE_WEIGHT_BUDGET) {
+      if (total <= CASE_WEIGHT_BUDGET && weight(c) <= CASE_WEIGHT_BUDGET
+          && HotMethodOutliner.estimatedExprBytes(c) < HotMethodOutliner.FREQ_INLINE_SIZE) {
         return c;
       }
     }
@@ -474,9 +482,13 @@ public final class ColdArmOutlining {
     // arm at or above the floor; unliftable arms (joins, register
     // budget, unresolved free refs) are skipped once and stay inline.
     long residual = 1;
+    long residualBytes = HotMethodOutliner.estimatedExprBytes(c);
     for (int i = 0; i < n; i++) {
       if (lifts[i] == null) {
         residual += armW[i];
+      } else {
+        // w283-s6c: a lifted arm leaves only its cold call site behind.
+        residualBytes -= armBytes[i] - HotMethodOutliner.coldCallBytes(callArgs(lifts[i]).size());
       }
     }
     // Tier-1 candidates (heavy arms, lifted or refused) are settled;
@@ -485,7 +497,12 @@ public final class ColdArmOutlining {
     for (int i = 0; i < n; i++) {
       tried[i] = shadowed[i] || armW[i] >= ARM_OUTLINE_MIN_WEIGHT;
     }
-    while (residual > ClassLimits.INLINE_CASE_WEIGHT_MAX) {
+    // w283-s6c: the loop also runs while the residual byte estimate is
+    // at/over the hot-inline budget, picking the largest remaining arm
+    // by bytes (the binding constraint); each lift is marked tried
+    // first, so a non-saving or refused lift still terminates.
+    while (residual > ClassLimits.INLINE_CASE_WEIGHT_MAX
+        || residualBytes >= HotMethodOutliner.FREQ_INLINE_SIZE) {
       int best = -1;
       for (int i = 0; i < n; i++) {
         if (tried[i] || armW[i] < ClassLimits.ARM_LIFT_FLOOR_WEIGHT) {
@@ -496,7 +513,7 @@ public final class ColdArmOutlining {
           tried[i] = true;
           continue;
         }
-        if (best < 0 || armW[i] > armW[best]) {
+        if (best < 0 || armBytes[i] > armBytes[best]) {
           best = i;
         }
       }
@@ -512,6 +529,7 @@ public final class ColdArmOutlining {
       ctx.added.add(lift);
       ctx.addedKeys.add(lift.binder().id().key());
       residual -= armW[best];
+      residualBytes -= armBytes[best] - HotMethodOutliner.coldCallBytes(callArgs(lift).size());
     }
     // Tier 3 (w278-s2d): strictly outline the cold default arm. Tier 2
     // stops once the residual fits the dispatch budget, which can leave

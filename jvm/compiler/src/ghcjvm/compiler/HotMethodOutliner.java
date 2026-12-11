@@ -65,6 +65,84 @@ public final class HotMethodOutliner {
     return codeBytes > 0 && codeBytes < FREQ_INLINE_SIZE;
   }
 
+  /** Saturation cap for {@link #estimatedExprBytes} (overflow-proof). */
+  private static final long BYTE_EST_CAP = 1L << 22;
+
+  /**
+   * w283-s6c: conservative upper-bound {@code code_length} estimate of an
+   * expression as lowered into one hot {@code $direct} method: loads cost
+   * ~3B/arg, calls/allocations a wide-invoke tail, a case a switch tail
+   * plus ~5B/alternative, lets their thunk allocations. Saturates at
+   * {@link #BYTE_EST_CAP}. This is the byte-side companion to
+   * {@code ColdArmOutlining}'s AST-weight budget: 400 weight nodes can
+   * still exceed the 325B hot-inline budget, so outlining decisions key
+   * on bytes. Pure and shape-only (zero symbol recognition).
+   *
+   * @throws IllegalArgumentException when {@code e} is null
+   */
+  public static long estimatedExprBytes(Jstg.Expr e) {
+    if (e == null) {
+      throw new IllegalArgumentException("estimatedExprBytes requires an expression");
+    }
+    return est(e, 0);
+  }
+
+  private static long satAdd(long a, long b) {
+    long s = a + b;
+    return s >= BYTE_EST_CAP ? BYTE_EST_CAP : s;
+  }
+
+  private static long est(Jstg.Expr e, long acc) {
+    if (acc >= BYTE_EST_CAP) {
+      return BYTE_EST_CAP;
+    }
+    switch (e) {
+      case Jstg.LitE ignored -> {
+        return satAdd(acc, 5);
+      }
+      case Jstg.App a -> {
+        return satAdd(acc, 8 + 3L * a.args().size());
+      }
+      case Jstg.ConE c -> {
+        return satAdd(acc, 10 + 3L * c.args().size());
+      }
+      case Jstg.OpE o -> {
+        return satAdd(acc, 8 + 3L * o.args().size());
+      }
+      case Jstg.TickE t -> {
+        return est(t.body(), satAdd(acc, 4));
+      }
+      case Jstg.LetE l -> {
+        long n = satAdd(acc, 10L * l.binds().size());
+        for (Jstg.Bind b : l.binds()) {
+          n = b.rhs() instanceof Jstg.Closure cl ? est(cl.body(), satAdd(n, 6))
+              : satAdd(n, b.rhs() instanceof Jstg.ConRhs cr ? 10 + 3L * cr.args().size() : 6);
+        }
+        return est(l.body(), n);
+      }
+      case Jstg.CaseE c -> {
+        long n = est(c.scrut(), satAdd(acc, 10 + 5L * c.alts().size()));
+        for (Jstg.Alt a : c.alts()) {
+          n = est(a.rhs(), n);
+        }
+        return n;
+      }
+    }
+  }
+
+  /** Byte estimate of one outlined cold call with {@code nargs} arguments. */
+  public static long coldCallBytes(int nargs) {
+    if (nargs < 0) {
+      throw new IllegalArgumentException("coldCallBytes requires nargs >= 0: " + nargs);
+    }
+    return 8 + 3L * nargs;
+  }
+
+  /** True when {@code e}'s byte estimate fits the hot-inline budget. */
+  public static boolean fitsHotInlineExpr(Jstg.Expr e) {
+    return fitsHotInline((int) Math.min(Integer.MAX_VALUE, estimatedExprBytes(e)));
+  }
+
   /**
    * Total fields a Graal-PEA-friendly constructor shape may carry
    * (w279-s2c): the widened {@code RegionEscapeLowering} bounds

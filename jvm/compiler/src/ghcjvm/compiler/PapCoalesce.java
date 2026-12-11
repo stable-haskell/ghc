@@ -8,6 +8,7 @@ import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -75,17 +76,31 @@ public final class PapCoalesce {
     }
     Expr acc = cur;
     boolean changed = false;
+    boolean[] fusedFlags = new boolean[spine.size()];
     for (int i = spine.size() - 1; i >= 0; i--) {
       LetE l = spine.get(i);
       Expr fused = tryFuseSingle(l.binds().get(0), acc, isKnownFun);
       if (fused != null) {
         acc = fused;
         changed = true;
-      } else if (changed) {
+        fusedFlags[i] = true;
+      }
+    }
+    if (!changed) {
+      return let;
+    }
+    // w283-s6c: rebuild every non-fused spine let around the fused core,
+    // innermost first (original nesting order). A deeper level that
+    // failed to fuse was previously dropped when a shallower level
+    // fused, leaving its binder dangling in the fused arguments;
+    // restoring each live let keeps every referenced binder in scope.
+    for (int i = spine.size() - 1; i >= 0; i--) {
+      if (!fusedFlags[i]) {
+        LetE l = spine.get(i);
         acc = new LetE(l.noEscape(), l.rec(), l.binds(), acc);
       }
     }
-    return changed ? acc : let;
+    return acc;
   }
 
   /**
@@ -100,7 +115,19 @@ public final class PapCoalesce {
     if (isKnownFun == null) {
       throw new IllegalArgumentException("tryFuseSingle requires an exact-arity callee predicate");
     }
-    if (!(body instanceof App outer)) {
+    // w283-s6c: fuse through TickE wrappers around the outer saturated
+    // call (profiling ticks annotate the call site, not the PAP frame);
+    // the ticks are reapplied around the fused call in original order.
+    List<String> ticks = null;
+    Expr core = body;
+    while (core instanceof TickE t) {
+      if (ticks == null) {
+        ticks = new ArrayList<>(4);
+      }
+      ticks.add(t.tick());
+      core = t.body();
+    }
+    if (!(core instanceof App outer)) {
       return null;
     }
     Binder binder = b.binder();
@@ -135,7 +162,13 @@ public final class PapCoalesce {
     List<Arg> fused = new ArrayList<>(inner.args().size() + outer.args().size());
     fused.addAll(inner.args());
     fused.addAll(outer.args());
-    return new App(inner.fun(), Collections.unmodifiableList(fused));
+    Expr result = new App(inner.fun(), Collections.unmodifiableList(fused));
+    if (ticks != null) {
+      for (int i = ticks.size() - 1; i >= 0; i--) {
+        result = new TickE(ticks.get(i), result);
+      }
+    }
+    return result;
   }
 
   /**
