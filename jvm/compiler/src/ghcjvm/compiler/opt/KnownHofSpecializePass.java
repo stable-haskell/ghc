@@ -1061,7 +1061,13 @@ public final class KnownHofSpecializePass implements JstgPass {
             }
           }
         }
-        if (!l.rec()) {
+      }
+      // Verifier scope discipline (See Note [Clone satellite allocation
+      // scope]): a non-recursive group's binders are in scope only in the
+      // body, never in a sibling right-hand side, so a same-keyed sibling
+      // never shadows an outer local for capture purposes.
+      if (!l.rec()) {
+        for (Bind b : l.binds()) {
           scopeAdd(bound, b.binder().id().key());
           idents.putIfAbsent(b.binder().id().key(), b.binder().id());
         }
@@ -1108,13 +1114,13 @@ public final class KnownHofSpecializePass implements JstgPass {
    * local entries (stale captures scrubbed, non-local entries never
    * capture). All fail closed: the generic call is kept untouched.
    */
-  private static void collectDanglingRefs(Expr e, Set<String> bound, Set<String> refs) {
+  private static void collectDanglingRefs(Expr e, Map<String, Integer> bound, Set<String> refs) {
     if (e instanceof App a) {
-      if (!bound.contains(a.fun().key())) {
+      if (!bound.containsKey(a.fun().key())) {
         refs.add(a.fun().key());
       }
       for (Arg arg : a.args()) {
-        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+        if (arg instanceof VarArg v && !bound.containsKey(v.id().key())) {
           refs.add(v.id().key());
         }
       }
@@ -1122,7 +1128,7 @@ public final class KnownHofSpecializePass implements JstgPass {
     }
     if (e instanceof ConE ce) {
       for (Arg arg : ce.args()) {
-        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+        if (arg instanceof VarArg v && !bound.containsKey(v.id().key())) {
           refs.add(v.id().key());
         }
       }
@@ -1130,7 +1136,7 @@ public final class KnownHofSpecializePass implements JstgPass {
     }
     if (e instanceof OpE o) {
       for (Arg arg : o.args()) {
-        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+        if (arg instanceof VarArg v && !bound.containsKey(v.id().key())) {
           refs.add(v.id().key());
         }
       }
@@ -1141,52 +1147,56 @@ public final class KnownHofSpecializePass implements JstgPass {
     }
     if (e instanceof CaseE c) {
       collectDanglingRefs(c.scrut(), bound, refs);
-      bound.add(c.binder().id().key());
+      scopeAdd(bound, c.binder().id().key());
       for (Alt a : c.alts()) {
         for (Binder bd : a.binders()) {
-          bound.add(bd.id().key());
+          scopeAdd(bound, bd.id().key());
         }
         collectDanglingRefs(a.rhs(), bound, refs);
         for (Binder bd : a.binders()) {
-          bound.remove(bd.id().key());
+          scopeRemove(bound, bd.id().key());
         }
       }
-      bound.remove(c.binder().id().key());
+      scopeRemove(bound, c.binder().id().key());
       return;
     }
     if (e instanceof LetE l) {
-      Set<String> group = new HashSet<>();
-      for (Bind b : l.binds()) {
-        group.add(b.binder().id().key());
-      }
+      // Depth-counted scope with verifier let discipline (See Note [Clone
+      // satellite allocation scope]): shadowed outer keys survive the group.
       if (l.rec()) {
-        bound.addAll(group);
+        for (Bind b : l.binds()) {
+          scopeAdd(bound, b.binder().id().key());
+        }
       }
       for (Bind b : l.binds()) {
         if (b.rhs() instanceof Closure cl) {
           for (Ident f : cl.free()) {
-            if (!bound.contains(f.key())) {
+            if (!bound.containsKey(f.key())) {
               refs.add(f.key());
             }
           }
-          Set<String> inner = new HashSet<>(bound);
+          Map<String, Integer> inner = new HashMap<>(bound);
           for (Binder fa : cl.args()) {
-            inner.add(fa.id().key());
+            scopeAdd(inner, fa.id().key());
           }
           collectDanglingRefs(cl.body(), inner, refs);
         } else if (b.rhs() instanceof ConRhs cr) {
           for (Arg arg : cr.args()) {
-            if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+            if (arg instanceof VarArg v && !bound.containsKey(v.id().key())) {
               refs.add(v.id().key());
             }
           }
         }
-        if (!l.rec()) {
-          bound.add(b.binder().id().key());
+      }
+      if (!l.rec()) {
+        for (Bind b : l.binds()) {
+          scopeAdd(bound, b.binder().id().key());
         }
       }
       collectDanglingRefs(l.body(), bound, refs);
-      bound.removeAll(group);
+      for (Bind b : l.binds()) {
+        scopeRemove(bound, b.binder().id().key());
+      }
       return;
     }
     if (e instanceof TickE t) {
@@ -1214,20 +1224,42 @@ public final class KnownHofSpecializePass implements JstgPass {
    * point -- an uncaptured outer local -- declines the clone (null)
    * instead of minting a broken top-level binding. References in
    * ordinary positions are audited against the same let-point scope.
+   *
+   * <p>Note [Clone satellite allocation scope]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Lexical scope alone is not Codegen scope at a let point. Codegen
+   * checks a fun-value's free list against the locals bound at group
+   * allocation time: thunks and fun-values of the group are bound first,
+   * recursive-group constructor binders are pre-registered, but
+   * non-recursive constructor binders are bound only after fun-value
+   * allocation and callee-only known-function siblings live in the
+   * function table, never in locals. A satellite capturing either kind
+   * (live: '$w$sreadNumber2$hofspec87: free variable n#0 of function
+   * value $w$sreadNumber2_sat#2 is not in scope') must therefore decline.
+   * The repair threads an allocation-available= set beside lexical scope
+   * (formals, case/alt binders, zero-argument thunk binders, recursive
+   * self/sibling constructor binders) and admits a needed free only when
+   * it is allocation-available at the let point. Let scope itself follows
+   * the verifier: non-recursive group binders are absent from sibling
+   * right-hand sides, so a shadowed same-keyed sibling never hides the
+   * outer local a satellite actually captures.
    */
   private Expr exactCloneFrees(Expr body, List<Binder> formals, Ident cloneId) {
     Map<String, Ident> scope = new LinkedHashMap<>();
+    Set<String> avail = new HashSet<>();
     for (Binder fb : formals) {
       scope.put(fb.id().key(), fb.id());
+      avail.add(fb.id().key());
     }
     Set<String> allowed = new HashSet<>(tops.keySet());
     allowed.addAll(extKeys);
     allowed.add(cloneId.key());
-    return exactFreesExpr(body, scope, allowed);
+    return exactFreesExpr(body, scope, avail, allowed);
   }
 
   /** Exact-free repair over one clone-body expression, or null to decline. */
-  private static Expr exactFreesExpr(Expr e, Map<String, Ident> scope, Set<String> allowed) {
+  private static Expr exactFreesExpr(Expr e, Map<String, Ident> scope, Set<String> avail,
+      Set<String> allowed) {
     if (e instanceof App a) {
       return refInScope(a.fun(), scope, allowed) && argsInScope(a.args(), scope, allowed) ? e : null;
     }
@@ -1241,20 +1273,24 @@ public final class KnownHofSpecializePass implements JstgPass {
       return e;
     }
     if (e instanceof CaseE c) {
-      Expr scrut = exactFreesExpr(c.scrut(), scope, allowed);
+      Expr scrut = exactFreesExpr(c.scrut(), scope, avail, allowed);
       if (scrut == null) {
         return null;
       }
       Map<String, Ident> inner = new LinkedHashMap<>(scope);
       inner.put(c.binder().id().key(), c.binder().id());
+      Set<String> innerAvail = new HashSet<>(avail);
+      innerAvail.add(c.binder().id().key());
       List<Alt> alts = new ArrayList<>(c.alts().size());
       boolean changed = scrut != c.scrut();
       for (Alt a : c.alts()) {
         Map<String, Ident> altScope = new LinkedHashMap<>(inner);
+        Set<String> altAvail = new HashSet<>(innerAvail);
         for (Binder bd : a.binders()) {
           altScope.put(bd.id().key(), bd.id());
+          altAvail.add(bd.id().key());
         }
-        Expr rhs = exactFreesExpr(a.rhs(), altScope, allowed);
+        Expr rhs = exactFreesExpr(a.rhs(), altScope, altAvail, allowed);
         if (rhs == null) {
           return null;
         }
@@ -1264,10 +1300,20 @@ public final class KnownHofSpecializePass implements JstgPass {
       return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : e;
     }
     if (e instanceof LetE l) {
+      // Verifier let discipline: non-recursive binders join scope only for
+      // the body (See Note [Clone satellite allocation scope]).
       Map<String, Ident> rhsScope = new LinkedHashMap<>(scope);
       if (l.rec()) {
         for (Bind b : l.binds()) {
           rhsScope.put(b.binder().id().key(), b.binder().id());
+        }
+      }
+      Set<String> rhsAvail = new HashSet<>(avail);
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && cl.args().isEmpty()) {
+          rhsAvail.add(b.binder().id().key());
+        } else if (l.rec() && b.rhs() instanceof ConRhs) {
+          rhsAvail.add(b.binder().id().key());
         }
       }
       List<Bind> binds = new ArrayList<>(l.binds().size());
@@ -1275,7 +1321,12 @@ public final class KnownHofSpecializePass implements JstgPass {
       for (Bind b : l.binds()) {
         Bind nb = b;
         if (b.rhs() instanceof Closure cl) {
-          nb = exactFreesClosure(b, cl, rhsScope, allowed, l.rec());
+          Set<String> availForB = rhsAvail;
+          if (l.rec() && !cl.args().isEmpty()) {
+            availForB = new HashSet<>(rhsAvail);
+            availForB.add(b.binder().id().key());
+          }
+          nb = exactFreesClosure(b, cl, rhsScope, availForB, allowed, l.rec());
           if (nb == null) {
             return null;
           }
@@ -1286,11 +1337,17 @@ public final class KnownHofSpecializePass implements JstgPass {
         }
         binds.add(nb);
         changed |= nb != b;
-        if (!l.rec()) {
-          rhsScope.put(b.binder().id().key(), b.binder().id());
+      }
+      Map<String, Ident> bodyScope = new LinkedHashMap<>(scope);
+      Set<String> bodyAvail = new HashSet<>(avail);
+      for (Bind b : l.binds()) {
+        bodyScope.put(b.binder().id().key(), b.binder().id());
+        if (b.rhs() instanceof ConRhs
+            || (b.rhs() instanceof Closure cl && cl.args().isEmpty())) {
+          bodyAvail.add(b.binder().id().key());
         }
       }
-      Expr be = exactFreesExpr(l.body(), rhsScope, allowed);
+      Expr be = exactFreesExpr(l.body(), bodyScope, bodyAvail, allowed);
       if (be == null) {
         return null;
       }
@@ -1298,7 +1355,7 @@ public final class KnownHofSpecializePass implements JstgPass {
       return changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), be) : e;
     }
     if (e instanceof TickE t) {
-      Expr be = exactFreesExpr(t.body(), scope, allowed);
+      Expr be = exactFreesExpr(t.body(), scope, avail, allowed);
       return be == null ? null : (be == t.body() ? e : new TickE(t.tick(), be));
     }
     return e;
@@ -1306,7 +1363,7 @@ public final class KnownHofSpecializePass implements JstgPass {
 
   /** Repair one nested closure bind: exact free list, or null to decline. */
   private static Bind exactFreesClosure(Bind b, Closure cl, Map<String, Ident> rhsScope,
-      Set<String> allowed, boolean recGroup) {
+      Set<String> rhsAvail, Set<String> allowed, boolean recGroup) {
     Map<String, Integer> bound = new HashMap<>((cl.args().size() * 2) + 1);
     for (Binder fa : cl.args()) {
       scopeAdd(bound, fa.id().key());
@@ -1315,29 +1372,33 @@ public final class KnownHofSpecializePass implements JstgPass {
     Map<String, Ident> harvestPre = new LinkedHashMap<>();
     collectUsedKeys(cl.body(), bound, neededPre, harvestPre);
     Map<String, Ident> innerScope = new LinkedHashMap<>();
+    Set<String> innerAvail = new HashSet<>();
     for (Binder fa : cl.args()) {
       innerScope.put(fa.id().key(), fa.id());
+      innerAvail.add(fa.id().key());
     }
     for (String key : neededPre) {
       if (allowed.contains(key)) {
         continue;
       }
       Ident id = rhsScope.get(key);
-      if (id == null) {
+      if (id == null || !rhsAvail.contains(key)) {
         return null;
       }
       innerScope.put(key, id);
+      innerAvail.add(key);
     }
     if (recGroup) {
       // Sibling binders are already in rhsScope and neededPre above admits
-      // them; the body scope also carries them via neededPre captures.
+      // the allocation-available ones; the body scope also carries them
+      // via neededPre captures.
       for (Map.Entry<String, Ident> en : rhsScope.entrySet()) {
         if (neededPre.contains(en.getKey())) {
           innerScope.putIfAbsent(en.getKey(), en.getValue());
         }
       }
     }
-    Expr newBody = exactFreesExpr(cl.body(), innerScope, allowed);
+    Expr newBody = exactFreesExpr(cl.body(), innerScope, innerAvail, allowed);
     if (newBody == null) {
       return null;
     }
@@ -2203,7 +2264,7 @@ public final class KnownHofSpecializePass implements JstgPass {
       return null;
     }
     Set<String> danglingRefs = new HashSet<>();
-    collectDanglingRefs(body, new HashSet<>(formalBound.keySet()), danglingRefs);
+    collectDanglingRefs(body, new HashMap<>(formalBound), danglingRefs);
     for (String k : danglingRefs) {
       if (!k.equals(cloneId.key()) && !tops.containsKey(k) && !extKeys.contains(k)) {
         return null;
