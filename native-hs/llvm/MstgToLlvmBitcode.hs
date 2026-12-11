@@ -240,6 +240,8 @@ import MstgToLlvm
   , validateCellType
   , validateRaiseArity
   , validateUnboxedSumLayout
+  , validateUnboxedSumTag
+  , intPrimopFlags
   , rtsHookPrimopByName
   , validateRtsHookPrimop
   , weakCellBytes
@@ -3329,6 +3331,12 @@ lowerCon ctx con args = do
     Just (UnboxedLayout kind) | kind == "sum" -> do
       _ <- eitherFail
         (validateUnboxedSumLayout kind tag arity (length payloads))
+      -- Tag-range gate (See Note [W277 Unboxed Sums and ByteArray
+      -- Bulk Policy] in 'MstgToLlvm'): a tag at or past the tycon's
+      -- alternative count allocates an object no switch arm selects.
+      _ <- case sumAltCountOf ctx con of
+             Just altCount -> eitherFail (validateUnboxedSumTag tag altCount)
+             Nothing -> pure ()
       allocObject (intConst i64 tag) payloads
     Just (UnboxedLayout _) | length payloads /= 1 ->
       buildStruct (map snd payloads) payloads
@@ -3359,6 +3367,18 @@ lowerCon ctx con args = do
 
 -- | Constructor layout from the document table, if declared.
 -- See Note [Unboxed Tuple Returns].
+-- | Alternative count of an unboxed-sum constructor's tycon, from
+-- the table-ordered parent index ('ctxTyconConMap'): a constructor
+-- whose parent is undeclared yields 'Nothing' and the tag-range gate
+-- in 'lowerCon' stays open (the layout gate above still ran).
+sumAltCountOf :: Ctx -> AstIdent -> Maybe Integer
+sumAltCountOf ctx con =
+  case [parent | AstConstructor c parent _ _ _ <- ctxCons ctx, c == con] of
+    (parent : _) ->
+      (\(consTagArity) -> fromIntegral (length consTagArity))
+        <$> Map.lookup (show parent) (ctxTyconConMap ctx)
+    [] -> Nothing
+
 conLayoutOf :: Ctx -> AstIdent -> Maybe ConstructorLayout
 conLayoutOf ctx con =
   -- Layout index instead of a per-use table scan (see Note [B3 LLVM
@@ -4325,6 +4345,69 @@ lowerPrimopDispatch ctx name args rets tycon = case name of
   "geWord32#" -> intCmp False ICmpUge
   "ltWord32#" -> intCmp False ICmpUlt
   "leWord32#" -> intCmp False ICmpUle
+  -- Remaining 'Word32#'/'Int32#' fast-int spellings verified present
+  -- in pinned GHC 9.14 via 'GHC.Exts' name probes (W286): 'minusWord32#'
+  -- and 'notWord32#' arrive alongside the arithmetic above, 32-bit
+  -- shifts arrive as 'uncheckedShiftL32#'/'uncheckedShiftRL32#' (Word)
+  -- and 'uncheckedIShiftL32#'/'RA32#'/'RL32#' (Int), and 'Int32#'
+  -- arithmetic\\/comparisons arrive as 'plusInt32#'\\/...\\/eqInt32#.
+  -- (The 'and32#'/'or32#'/'xor32#' spellings do not exist in GHC 9.14
+  -- and still refuse loudly.) Same width-polymorphic lanes as above;
+  -- See Note [Fast Integer Flags Discipline] in 'MstgToLlvm'.
+  "minusWord32#" -> intBinop False BSub
+  "notWord32#" -> intNot
+  "uncheckedShiftL32#" -> intBinop False BShl
+  "uncheckedShiftRL32#" -> intBinop False BLShr
+  "plusInt32#" -> intBinop True BAdd
+  "timesInt32#" -> intBinop True BMul
+  "quotInt32#" -> intBinop True BSDiv
+  "remInt32#" -> intBinop True BSRem
+  "negateInt32#" -> intNegate
+  "uncheckedIShiftL32#" -> intBinop True BShl
+  "uncheckedIShiftRA32#" -> intBinop True BAShr
+  "uncheckedIShiftRL32#" -> intBinop True BLShr
+  "eqInt32#" -> intCmp True ICmpEq
+  "neInt32#" -> intCmp True ICmpNe
+  "gtInt32#" -> intCmp True ICmpSgt
+  "geInt32#" -> intCmp True ICmpSge
+  "ltInt32#" -> intCmp True ICmpSlt
+  "leInt32#" -> intCmp True ICmpSle
+  -- Narrow 'Int16#'/'Word16#' and 'Int8#'/'Word8#' fast-int families
+  -- verified present in pinned GHC 9.14 the same way (W286): plain
+  -- width-polymorphic binops on the i16\\/i8 lanes ('intBinop' unifies
+  -- operand and result widths, so narrow results stay narrow).
+  "plusInt16#" -> intBinop True BAdd
+  "timesInt16#" -> intBinop True BMul
+  "quotInt16#" -> intBinop True BSDiv
+  "remInt16#" -> intBinop True BSRem
+  "negateInt16#" -> intNegate
+  "plusWord16#" -> intBinop False BAdd
+  "minusWord16#" -> intBinop False BSub
+  "timesWord16#" -> intBinop False BMul
+  "andWord16#" -> intBinop False BAnd
+  "orWord16#" -> intBinop False BOr
+  "xorWord16#" -> intBinop False BXor
+  "quotWord16#" -> intBinop False BUDiv
+  "remWord16#" -> intBinop False BURem
+  "notWord16#" -> intNot
+  "plusInt8#" -> intBinop True BAdd
+  "timesInt8#" -> intBinop True BMul
+  "quotInt8#" -> intBinop True BSDiv
+  "remInt8#" -> intBinop True BSRem
+  "negateInt8#" -> intNegate
+  "plusWord8#" -> intBinop False BAdd
+  "timesWord8#" -> intBinop False BMul
+  "andWord8#" -> intBinop False BAnd
+  "orWord8#" -> intBinop False BOr
+  "xorWord8#" -> intBinop False BXor
+  "quotWord8#" -> intBinop False BUDiv
+  "remWord8#" -> intBinop False BURem
+  "notWord8#" -> intNot
+  -- Checked machine-word shift spellings GHC 9.14 also emits
+  -- ('shiftL#' for 'Int#', 'shiftRL#' for 'Word#'; verified present
+  -- by name probe, W286): identical lanes to the unchecked spellings.
+  "shiftL#" -> intBinop True BShl
+  "shiftRL#" -> intBinop False BLShr
   -- 'Int64#' arithmetic (same two's-complement machine words as
   -- 'Int#'; signed division semantics, like 'Int#').
   "plusInt64#" -> intBinop True BAdd
@@ -4789,12 +4872,19 @@ lowerPrimopDispatch ctx name args rets tycon = case name of
     -- verified against the pinned native oracle.
     intBinop signed op = case args of
       [a, b] -> do
+        -- See Note [Fast Integer Flags Discipline] in 'MstgToLlvm':
+        -- overflow flags come from the total policy table, never a
+        -- per-arm guess; unknown spellings refuse here.
+        flags <- case intPrimopFlags name of
+          Just fs -> pure fs
+          Nothing -> lowerFail
+            ("MstgToLlvmBitcode: no fast-int flag policy for primop: " ++ name)
         (x, y, t) <- ints2 signed a b
         ret <- oneRet rets name
         coercedT <- unifyInt t ret
         x' <- coerceTo (x, t) coercedT
         y' <- coerceTo (y, t) coercedT
-        val <- emitV (IBinop op [] coercedT x' y')
+        val <- emitV (IBinop op flags coercedT x' y')
         out <- coerceTo (val, coercedT) ret
         pure (out, ret)
       _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 2 args")

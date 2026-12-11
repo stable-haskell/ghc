@@ -21,8 +21,12 @@
 -- NUL-bearing symbol names, invalid alignments, misplaced or
 -- duplicate-predecessor @phi@s, and illegal cast shapes (wrong
 -- widening\/narrowing direction, float-kind or bitcast width
--- mismatch), which fail closed
--- as 'LintMalformed' instead of passing silent garbage downstream.
+-- mismatch), illegal overflow-flag shapes (@nsw@\\/@nuw@ off
+-- add\\/sub\\/mul\\/shl, @exact@ off div\\/rem\\/shifts, duplicates) and
+-- @musttail@ sites that are not penultimate carrying @ret@s in the
+-- caller's convention with the caller's exact prototype (W286),
+-- which fail closed as 'LintMalformed' instead of passing silent
+-- garbage downstream.
 --
 -- Remote build (GHC 9.14; execute on the remote host, never locally here):
 --
@@ -130,6 +134,7 @@ lintFunc fnMap syms funcNames f = case funBody f of
       ++ [LintUnknownLabel fname lab | lab <- Set.toList unknownLabs]
       ++ checkAllBlocks (zip [0 ..] blocks)
       ++ protoIssues
+      ++ tailIssues
       ++ concatMap checkInstCasts flat
       ++ concatMap checkStructural flat
       ++ dupBlockIssues
@@ -196,6 +201,51 @@ lintFunc fnMap syms funcNames f = case funBody f of
                                (map fst (funParams target)) False)]
           | otherwise -> []
         Nothing -> []
+      -- | Overflow-flag legality (See Note [Fast Integer Flags
+      -- Discipline] in 'MstgToLlvm'): LLVM admits @nsw@\\/@nuw@ only
+      -- on add\\/sub\\/mul\\/shl and @exact@ only on div\\/rem\\/shifts,
+      -- never duplicated. Shapes the verifier rejects must not pass
+      -- the linter silently.
+      flagIssues :: Binop -> [OverflowFlag] -> [LintIssue]
+      flagIssues op flags = concat
+        [ [LintMalformed fname ("duplicate overflow flag: " ++ show fl)]
+        | fl <- [NoUnsignedWrap, NoSignedWrap, Exact]
+        , length (filter (== fl) flags) > 1
+        ]
+        ++ [ LintMalformed fname
+               ("overflow flag " ++ show fl ++ " illegal on " ++ show op)
+           | fl <- flags
+           , not (flagLegal fl op)
+           ]
+      flagLegal :: OverflowFlag -> Binop -> Bool
+      flagLegal Exact op =
+        op `elem` [BSDiv, BUDiv, BSRem, BURem, BShl, BAShr, BLShr]
+      flagLegal _ op = op `elem` [BAdd, BSub, BMul, BShl]
+      -- | Strict-tail discipline (W286): a @musttail@ call must sit
+      -- penultimately before the @ret@ that carries its result, use
+      -- the caller's own convention, and spell the caller's exact
+      -- (non-variadic) prototype -- the three facts the LLVM
+      -- verifier demands of a guaranteed tail call. Anything else
+      -- refuses here, before encoding.
+      tailIssues :: [LintIssue]
+      tailIssues =
+        [ LintMalformed fname detail
+        | blk <- blocks
+        , (inst, nxt) <- zip (blockInsts blk) (map Just (drop 1 (blockInsts blk)) ++ [Nothing])
+        , ICall TailMustTail cc ty _ _ _ <- [inst]
+        , detail <- musttailDetail cc ty nxt
+        ]
+      musttailDetail :: CallConv -> LlvmType -> Maybe LlvmInst -> [String]
+      musttailDetail cc ty nxt = concat
+        [ [ "musttail call convention disagrees with caller: "
+              ++ show cc ++ " /= " ++ show (funCallConv f)
+          | cc /= funCallConv f ]
+        , [ "musttail prototype disagrees with caller: " ++ show ty
+          | ty /= TyFun (funRetType f) (map fst (funParams f)) False ]
+        , case nxt of
+            Just (IRet (Just _)) -> []
+            _ -> ["musttail call not followed by carrying ret"]
+        ]
       -- | Check every block's uses with per-block positions.
       checkAllBlocks :: [(Int, LlvmBlock)] -> [LintIssue]
       checkAllBlocks = concatMap (uncurry checkBlockUses)
@@ -324,7 +374,7 @@ lintFunc fnMap syms funcNames f = case funBody f of
           Just c ->
             [LintMalformed fname ("duplicate switch case: " ++ show c)]
           Nothing -> []
-        IBinop {} -> []
+        IBinop op flags _ _ _ -> flagIssues op flags
         IFNeg {} -> []
         ICast op v dt -> castIssues op v dt
         ICmp {} -> []

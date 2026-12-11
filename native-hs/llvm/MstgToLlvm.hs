@@ -104,6 +104,8 @@ module MstgToLlvm
   , validateByteArrayPrimop
   , validateByteArraySize
   , validateUnboxedSumLayout
+  , validateUnboxedSumTag
+  , intPrimopFlags
   , validateShiftAmount
   , auditShiftAndIntWidths
   , FloatPrimop (..)
@@ -1290,6 +1292,66 @@ validateUnboxedSumLayout kind tag arity payloadCount
       Left ("MstgToLlvm: unboxed sum arity mismatch: declared "
         ++ show arity ++ ", applied to " ++ show payloadCount)
   | otherwise = Right ()
+
+-- | Validate an unboxed-sum constructor tag against the declared
+-- alternative count (See Note [W277 Unboxed Sums and ByteArray Bulk
+-- Policy]): 'validateUnboxedSumLayout' pins kind, non-negativity and
+-- payload arity, but a tag at or past the alternative count would
+-- allocate an object no @switch@ arm can ever select -- a silent
+-- unreachable constructor. Fail closed instead.
+validateUnboxedSumTag :: Integer -> Integer -> Either String ()
+validateUnboxedSumTag tag altCount
+  | altCount <= 0 =
+      Left ("MstgToLlvm: unboxed sum has no alternatives: " ++ show altCount)
+  | tag < 0 || tag >= altCount =
+      Left ("MstgToLlvm: unboxed sum tag out of range: " ++ show tag
+        ++ " with " ++ show altCount ++ " alternatives")
+  | otherwise = Right ()
+
+-- Note [Fast Integer Flags Discipline]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC machine arithmetic is defined modulo 2^width: @+#@, @*#@,
+-- @plusWord#@ and friends wrap on overflow, shifts discard shifted-out
+-- bits, and division is the truncating@quot@\\/@rem@ pair. LLVM's
+-- @nsw@\\/@nuw@\\/@exact@ flags turn exactly those defined outcomes
+-- into poison, so no GHC integer primop may ever carry one: the fast
+-- lane is the plain width-polymorphic binop (one instruction, no
+-- helper call), and 'intPrimopFlags' is the total table pinning that
+-- answer per spelling. 'Nothing' refuses unknown spellings at the
+-- policy layer instead of letting a new dispatch arm guess flags.
+-- 'BitcodeLinter' independently refuses flag shapes LLVM rejects.
+intPrimopFlags :: String -> Maybe [OverflowFlag]
+intPrimopFlags name
+  | name `elem` wrapping = Just []
+  | otherwise = Nothing
+  where
+    wrapping =
+      [ "+#", "-#", "*#", "quotInt#", "remInt#", "and#", "or#", "xor#"
+      , "andI#", "orI#", "xorI#"
+      , "uncheckedIShiftL#", "uncheckedIShiftRA#", "uncheckedIShiftRL#"
+      , "plusWord#", "minusWord#", "timesWord#", "quotWord#", "remWord#"
+      , "uncheckedShiftL#", "uncheckedShiftRL#"
+      , "shiftL#", "shiftRL#"
+      , "plusWord64#", "subWord64#", "timesWord64#", "quotWord64#"
+      , "remWord64#", "and64#", "or64#", "xor64#"
+      , "andInt64#", "orInt64#", "xorInt64#"
+      , "andWord64#", "orWord64#", "xorWord64#"
+      , "uncheckedShiftL64#", "uncheckedShiftRL64#"
+      , "plusInt64#", "subInt64#", "timesInt64#", "quotInt64#"
+      , "remInt64#"
+      , "uncheckedIShiftL64#", "uncheckedIShiftRA64#", "uncheckedIShiftRL64#"
+      , "plusWord32#", "minusWord32#", "subWord32#", "timesWord32#", "quotWord32#"
+      , "remWord32#"
+      , "uncheckedShiftL32#", "uncheckedShiftRL32#"
+      , "plusInt32#", "timesInt32#", "quotInt32#", "remInt32#"
+      , "uncheckedIShiftL32#", "uncheckedIShiftRA32#", "uncheckedIShiftRL32#"
+      , "plusInt16#", "timesInt16#", "quotInt16#", "remInt16#"
+      , "plusWord16#", "minusWord16#", "timesWord16#", "andWord16#"
+      , "orWord16#", "xorWord16#", "quotWord16#", "remWord16#"
+      , "plusInt8#", "timesInt8#", "quotInt8#", "remInt8#"
+      , "plusWord8#", "timesWord8#", "andWord8#", "orWord8#", "xorWord8#"
+      , "quotWord8#", "remWord8#"
+      ]
 
 -- | The @ByteArray#@ primops this lane lowers (See Note
 -- [W267-07 ByteArray and Shift Validation]).
