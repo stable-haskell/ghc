@@ -499,24 +499,29 @@ public final class ByteArrayOps {
         return false;
       }
       long broadcast = (v & 0xFFL) * 0x0101010101010101L;
+      // W291-e05: the span fit above (subtraction form) proves
+      // off <= logicalLen - len, so this single end formation is inside
+      // the logical length and cannot wrap; every lane below consumes
+      // this one proven end instead of re-forming off + len per bound.
+      int end = off + len;
       if (aligned) {
-        Arrays.fill(w, off >>> 3, (off + len) >>> 3, broadcast);
+        Arrays.fill(w, off >>> 3, end >>> 3, broadcast);
       } else {
         // W289-e14 unaligned set: scalar head to the next word boundary,
         // one broadcast fill over the aligned middle words, scalar tail.
-        // Fill bounds are word-aligned inside the proven [off, off+len)
+        // Fill bounds are word-aligned inside the proven [off, end)
         // span, so no byte outside the span is touched.
         long bv = v & 0xFFL;
-        int headEnd = Math.min(off + len, (off + 7) & ~7);
+        int headEnd = Math.min(end, (off + 7) & ~7);
         for (int di = off; di < headEnd; di++) {
           int sh = (di & 7) << 3;
           w[di >>> 3] = (w[di >>> 3] & ~(0xFFL << sh)) | (bv << sh);
         }
-        int alignedEnd = (off + len) & ~7;
+        int alignedEnd = end & ~7;
         if (headEnd < alignedEnd) {
           Arrays.fill(w, headEnd >>> 3, alignedEnd >>> 3, broadcast);
         }
-        for (int di = Math.max(headEnd, alignedEnd); di < off + len; di++) {
+        for (int di = Math.max(headEnd, alignedEnd); di < end; di++) {
           int sh = (di & 7) << 3;
           w[di >>> 3] = (w[di >>> 3] & ~(0xFFL << sh)) | (bv << sh);
         }
@@ -544,9 +549,18 @@ public final class ByteArrayOps {
    */
   public static long indexWord8Hoisted(Object ba, ByteArray.CountedLoopView v, long i) {
     ByteArray a = asBA(ba);
-    if (v != null && ByteArray.countedLoopSingleCap(v) && i >= 0 && i < (long) v.length) {
+    if (v != null && v.words != null && ByteArray.countedLoopSingleCap(v)
+        && i >= 0 && i < (long) v.length) {
       int ii = (int) i;
-      return (v.words[ii >>> 3] >>> ((ii & 7) << 3)) & 0xFFL;
+      // W291-e05 exact word-index fit: the logical-length check above
+      // bounds i by v.length, but a view whose words[] is truncated
+      // w.r.t. that length (stale or hand-assembled views) must decline
+      // to the legacy lane instead of faulting mid-word on ii >>> 3.
+      // The fit is the same last-word index the bulk SWAR lanes prove
+      // (see lastWordFits); every in-range genuine view satisfies it.
+      if ((ii >>> 3) < v.words.length) {
+        return (v.words[ii >>> 3] >>> ((ii & 7) << 3)) & 0xFFL;
+      }
     }
     return indexWord8(a, i);
   }
@@ -577,13 +591,19 @@ public final class ByteArrayOps {
   public static void writeWord8Hoisted(
       Object ba, ByteArray.CountedLoopView v, long i, long val) {
     ByteArray a = asBA(ba);
-    if (v != null && !a.isFrozen() && ByteArray.countedLoopSingleCap(v)
+    if (v != null && v.words != null && !a.isFrozen() && ByteArray.countedLoopSingleCap(v)
         && i >= 0 && i < (long) v.length) {
       int ii = (int) i;
-      int sh = (ii & 7) << 3;
-      long mask = 0xFFL << sh;
-      v.words[ii >>> 3] = (v.words[ii >>> 3] & ~mask) | ((val & 0xFFL) << sh);
-      return;
+      // W291-e05 exact word-index fit, mirroring indexWord8Hoisted: a
+      // truncated-words view declines to the legacy store below (which
+      // reproduces the precise bounds fault or success) instead of
+      // faulting on the shift/mask lane after the length check passed.
+      if ((ii >>> 3) < v.words.length) {
+        int sh = (ii & 7) << 3;
+        long mask = 0xFFL << sh;
+        v.words[ii >>> 3] = (v.words[ii >>> 3] & ~mask) | ((val & 0xFFL) << sh);
+        return;
+      }
     }
     writeWord8(a, i, val);
   }

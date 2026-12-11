@@ -219,10 +219,12 @@ public final class ByteStringPackOps {
       // (pure reads, no writes until all eight prove out); any irregular
       // cell (nil mid-block, thunk tail, non-W8# head) falls through to
       // the 4x/scalar legs below, which reach the identical verdict.
-      // Counted demand is honoured by requiring i+8 <= limit. The common
-      // mid-spine run of direct cells now unwraps once per eight elements
-      // instead of once per four.
-      if (i + 8 <= limit && cur instanceof Con.R2 p0 && p0.info == consInfo
+      // Counted demand is honoured by requiring limit - i >= 8
+      // (W291-e05 subtraction form: i < limit was proven just above, so
+      // the difference is exact and no i+8 sum is ever formed). The
+      // common mid-spine run of direct cells now unwraps once per eight
+      // elements instead of once per four.
+      if (limit - i >= 8 && cur instanceof Con.R2 p0 && p0.info == consInfo
           && p0.r0 instanceof Con.W1 q0 && q0.info == w8Info
           && p0.r1 instanceof Con.R2 p1 && p1.info == consInfo
           && p1.r0 instanceof Con.W1 q1 && q1.info == w8Info
@@ -254,8 +256,9 @@ public final class ByteStringPackOps {
       // writes until all four prove out); any irregular cell (nil mid-block,
       // thunk tail, non-W8# head) falls through to the scalar leg below,
       // which reaches the identical verdict. Counted demand is honoured by
-      // requiring i+4 <= limit before entering the block.
-      if (i + 4 <= limit && cur instanceof Con.R2 p0 && p0.info == consInfo
+      // requiring limit - i >= 4 (W291-e05 subtraction form, as above)
+      // before entering the block.
+      if (limit - i >= 4 && cur instanceof Con.R2 p0 && p0.info == consInfo
           && p0.r0 instanceof Con.W1 q0 && q0.info == w8Info
           && p0.r1 instanceof Con.R2 p1 && p1.info == consInfo
           && p1.r0 instanceof Con.W1 q1 && q1.info == w8Info
@@ -277,7 +280,8 @@ public final class ByteStringPackOps {
       // the scalar leg's unwrapIndirection fallback check per element;
       // the 2x leg unwraps the tail once for the pair and reaches the
       // identical verdict (any irregular cell falls through to scalar).
-      if (i + 2 <= limit && cur instanceof Con.R2 p0 && p0.info == consInfo
+      // W291-e05: subtraction-form demand fit (limit - i >= 2), as above.
+      if (limit - i >= 2 && cur instanceof Con.R2 p0 && p0.info == consInfo
           && p0.r0 instanceof Con.W1 q0 && q0.info == w8Info
           && p0.r1 instanceof Con.R2 p1 && p1.info == consInfo
           && p1.r0 instanceof Con.W1 q1 && q1.info == w8Info) {
@@ -323,7 +327,11 @@ public final class ByteStringPackOps {
     // view shorter than the claimed length, and never allocate a
     // destination outside the pack cap. Failure declines (false) so the
     // caller runs the reference STG body, per the fail-closed contract.
-    if (n < 0 || n > MAX_PACK || n > stage.buf.length || stage.view.byteSize() < n) {
+    // W291-e05: the view fit takes subtraction form (byteSize - n < 0)
+    // so the guard forms no viewSize+n-style sum and reads exactly like
+    // spanFitsOwner in ByteStringOps; the earlier disjuncts short-circuit
+    // n<0/n>cap before the difference is ever consulted.
+    if (n < 0 || n > MAX_PACK || n > stage.buf.length || stage.view.byteSize() - n < 0) {
       return false;
     }
     ByteArray arr = ByteArrayOps.newPinnedByteArray(n);

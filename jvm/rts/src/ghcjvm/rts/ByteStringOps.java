@@ -76,34 +76,21 @@ final class ByteStringOps {
     // indirection links and field reads, no fiber mutation), so validating
     // first and declining once on `i < 0 || i >= n` reaches the identical
     // NO_PROGRESS verdict with one fewer branch on the hot path.
-    if (!(ListOps.unwrapIndirection(bs) instanceof Con c) || c.info != bsInfo) {
+    // W291-e05: reuse the shared validatedSpan + spanFitsOwner exact fit
+    // (see tryElemIndexByte) instead of the duplicated inline carrier
+    // walk. The old walk trusted the claimed length c.word(0) alone and
+    // leaned on the read fault below for over-claims: an index inside
+    // the owner but past a bogus claimed span still published a byte.
+    // Now an over-claimed (or base-overrun) span declines fail-closed
+    // before any read, exactly like every other lane in this class;
+    // genuine spans reach the identical verdict (same descriptor
+    // checks, same reachability fence, same published box).
+    Span span = validatedSpan(bs, bsInfo, fptrInfo, unpackedBs);
+    if (span == null || !spanFitsOwner(span)) {
       return NO_PROGRESS;
     }
-    Addr contents;
-    long n;
-    try {
-      if (c.wordCount() < 1) {
-        return NO_PROGRESS;
-      }
-      n = c.word(0);
-      if (unpackedBs) {
-        if (c.refCount() < 1 || !(c.ref(0) instanceof Addr a)) {
-          return NO_PROGRESS;
-        }
-        contents = a;
-      } else {
-        if (c.refCount() < 1 || !(c.ref(0) instanceof Con fp)
-            || fp.info != fptrInfo) {
-          return NO_PROGRESS;
-        }
-        if (fp.refCount() < 1 || !(fp.ref(0) instanceof Addr a)) {
-          return NO_PROGRESS;
-        }
-        contents = a;
-      }
-    } catch (RuntimeException e) {
-      return NO_PROGRESS;
-    }
+    Addr contents = span.contents;
+    long n = span.n;
     if (i < 0 || i >= n) {
       return NO_PROGRESS;
     }
@@ -602,6 +589,15 @@ final class ByteStringOps {
           int aoff = (int) ta;
           int boff = (int) tb;
           int common = (int) Math.min(sa.n, sb.n);
+          // W291-e05 exact in-lane fit (subtraction form, no base+n sum):
+          // re-prove both short spans inside their owner arrays before
+          // the first word load, mirroring scanShortBytes' in-lane
+          // guard, so a future caller that skips spanFitsOwner still
+          // declines fail-closed instead of reading past the owner.
+          if (aoff < 0 || boff < 0 || common < 0
+              || common > ba.length - aoff || common > bb.length - boff) {
+            return Integer.MIN_VALUE;
+          }
           int i = 0;
           while (common - i >= 8) {
             long x = wordAt(ba, aoff + i);
@@ -634,9 +630,18 @@ final class ByteStringOps {
         // tail) instead of the general compare call chain; the proven
         // segment bounds keep every load inside its segment.
         if (sa.n <= 64L && sb.n <= 64L) {
+          // W291-e05 exact in-lane fit (subtraction form, byteSize - base):
+          // re-prove both short spans inside their segments before the
+          // first SWAR load, mirroring the byte[] twin above and
+          // scanShortBytes, so the lane never depends solely on the
+          // caller's spanFitsOwner proof for its load bounds.
+          long common = Math.min(sa.n, sb.n);
+          if (ta < 0L || tb < 0L || common < 0L
+              || common > ga.byteSize() - ta || common > gb.byteSize() - tb) {
+            return Integer.MIN_VALUE;
+          }
           java.lang.foreign.MemorySegment segA = ga.segmentOpen();
           java.lang.foreign.MemorySegment segB = gb.segmentOpen();
-          long common = Math.min(sa.n, sb.n);
           long i = 0;
           while (common - i >= 8L) {
             long x = segA.get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, ta + i);
