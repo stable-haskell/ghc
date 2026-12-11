@@ -812,6 +812,42 @@ checkField :: CilField -> Either String ()
 checkField f = do
   check (not (null (fldName f))) "empty field name"
   check (not (isVoidType (fldType f))) "void field type"
+  checkTypeDepth (fldType f)
+
+-- | Maximum structural nesting of a signature type tree. The blob
+-- encoder and the verifier both recurse over the type tree, so an
+-- adversarially / accidentally deep @TSzArray@/@TByRef@/
+-- @TGenericInst@ nest must refuse at validation instead of exhausting
+-- the stack during emission. Mirrors @PeCliVerifier.maxSigDepth@.
+maxWriterTypeDepth :: Int
+maxWriterTypeDepth = 64
+
+checkTypeDepth :: CilType -> Either String ()
+checkTypeDepth = go 0
+  where
+    go :: Int -> CilType -> Either String ()
+    go depth t
+      | depth > maxWriterTypeDepth =
+          Left ("CilDllWriter: signature type exceeds maximum nesting depth "
+            ++ show maxWriterTypeDepth)
+      | otherwise = case t of
+          TSzArray e -> go (depth + 1) e
+          TByRef e -> go (depth + 1) e
+          TGenericInst h args -> go depth h >> mapM_ (go (depth + 1)) args
+          TVoid -> Right ()
+          TInt32 -> Right ()
+          TInt64 -> Right ()
+          TNativeInt -> Right ()
+          TFloat32 -> Right ()
+          TFloat64 -> Right ()
+          TBool -> Right ()
+          TChar -> Right ()
+          TUInt8 -> Right ()
+          TString -> Right ()
+          TObject -> Right ()
+          TClass _ -> Right ()
+          TValueType _ -> Right ()
+          TMVar _ -> Right ()
 
 -- Note [Tier-3 Runtime Delegate Bodies]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -847,6 +883,7 @@ checkMethod policy localSet memberIdx parent m = do
   mapM_ checkSigType (map snd (metParams m))
   mapM_ checkSigType (map locType (metLocals m))
   check (noMVars (metReturn m)) "mvar outside generic signature"
+  checkTypeDepth (metReturn m)
   check (not (metUnmanagedCallersOnly m) || metStatic m)
     "uco method must be static"
   check (not (metUnmanagedCallersOnly m) || not (metVirtual m))
@@ -876,6 +913,7 @@ checkMethod policy localSet memberIdx parent m = do
     checkSigType t = do
       check (not (isVoidType t)) "void type outside return position"
       check (noMVars t) "mvar outside generic signature"
+      checkTypeDepth t
 
 -- | Label discipline: no duplicate definitions, every branch target
 -- defined, no dangling label at the end, no branch into nothing.

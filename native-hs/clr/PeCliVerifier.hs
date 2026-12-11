@@ -61,6 +61,9 @@ module PeCliVerifier
   , dedupSortedB3
   , allDistinctB3
   , countDistinctB3
+  , checkTypeSigBytes
+  , checkMethodSigBytes
+  , maxSigDepth
   ) where
 
 import qualified Data.ByteString as BS
@@ -776,7 +779,8 @@ resolveString env idx = do
     then Left ("#Strings index " ++ show idx
       ++ " out of bounds (heap size " ++ show (BS.length heap) ++ ")")
     else Right ()
-  (s, _) <- getCString heap (fromIntegral idx) (BS.length heap)
+  (s, _) <- getCString heap (fromIntegral idx)
+    (BS.length heap - fromIntegral idx)
   Right s
 
 -- | Read one table row: a list of little-endian column values with the
@@ -801,7 +805,14 @@ checkStrIdx ctx env row idx =
     then Left (ctx ++ " row " ++ show row ++ ": #Strings index "
       ++ show idx ++ " out of bounds (heap size "
       ++ show (BS.length (teStrings env)) ++ ")")
-    else Right ()
+    else if BS.elemIndex 0 (BS.drop (fromIntegral idx) (teStrings env)) == Nothing
+      -- An in-bounds index whose string runs to the heap end without a
+      -- NUL terminator is truncated: refuse at ingest instead of
+      -- letting a row that is never resolved later verify clean.
+      then Left (ctx ++ " row " ++ show row ++ ": #Strings index "
+        ++ show idx ++ " is not NUL-terminated within the heap (size "
+        ++ show (BS.length (teStrings env)) ++ ")")
+      else Right ()
 
 checkBlobIdx :: String -> TablesEnv -> Int -> Word32 -> Either String ()
 checkBlobIdx ctx env row idx =
@@ -1393,17 +1404,51 @@ decCompSigned bs = do
 isCustomMod :: Word8 -> Bool
 isCustomMod b = b == 0x1F || b == 0x20
 
+-- | Maximum structural nesting of a decoded signature type. A blob of
+-- @SZARRAY@/@PTR@/@GENERICINST@ prefixes can otherwise force recursion
+-- proportional to the blob length (stack exhaustion on hostile input);
+-- every nesting step now consumes one unit of this budget and refuses
+-- fail-closed. Legitimate writer types nest far shallower.
+maxSigDepth :: Int
+maxSigDepth = 64
+
+-- | Maximum CustomMod prefix run on one type (same rationale: the
+-- modifier spine becomes nested @STMod@ nodes of that depth).
+maxCustomMods :: Int
+maxCustomMods = 32
+
+checkSigDepth :: Int -> Either String ()
+checkSigDepth depth
+  | depth > maxSigDepth =
+      Left ("signature type exceeds maximum nesting depth "
+        ++ show maxSigDepth)
+  | otherwise = Right ()
+
+-- | A declared element count larger than the remaining byte count is
+-- certainly truncated (every element consumes at least one byte), so
+-- refuse before recursing count-many times over a short blob.
+checkCountFits :: String -> Word32 -> [Word8] -> Either String ()
+checkCountFits what n bs
+  | fromIntegral n > length bs =
+      Left ("truncated " ++ what ++ ": declared count " ++ show n
+        ++ " exceeds remaining signature bytes " ++ show (length bs))
+  | otherwise = Right ()
+
 decCustomMods :: [Word8] -> Either String ([(Bool, Word32)], [Word8])
 decCustomMods bs = go bs []
   where
     go :: [Word8] -> [(Bool, Word32)] -> Either String ([(Bool, Word32)], [Word8])
     go [] acc = Right (reverse acc, [])
     go allBs@(b : rest) acc
-      | isCustomMod b = case rest of
-          [] -> Left "truncated CustomMod in signature"
-          _ -> do
-            (coded, rest2) <- decComp rest
-            go rest2 ((b == 0x20, coded) : acc)
+      | isCustomMod b =
+          if length acc >= maxCustomMods
+            then Left ("signature type exceeds maximum CustomMod count "
+              ++ show maxCustomMods)
+            else case rest of
+              [] -> Left "truncated CustomMod in signature"
+              _ -> do
+                (coded, rest2) <- decComp rest
+                go rest2 ((b == 0x20, coded) : acc)
       | otherwise = Right (reverse acc, allBs)
 
 applyMods :: [(Bool, Word32)] -> SigType -> SigType
@@ -1412,14 +1457,19 @@ applyMods ((req, c) : ms) t = STMod req c (applyMods ms t)
 
 -- | Parse one type, consuming CustomMod* prefixes.
 decType :: [Word8] -> Either String (SigType, [Word8])
-decType bs = do
+decType = decTypeD 0
+
+decTypeD :: Int -> [Word8] -> Either String (SigType, [Word8])
+decTypeD depth bs = do
+  checkSigDepth depth
   (mods, rest0) <- decCustomMods bs
-  (base, rest1) <- decTypeBase rest0
+  checkSigDepth (depth + length mods)
+  (base, rest1) <- decTypeBaseD depth rest0
   Right (applyMods mods base, rest1)
 
-decTypeBase :: [Word8] -> Either String (SigType, [Word8])
-decTypeBase [] = Left "truncated type in signature"
-decTypeBase (b : rest) = case b of
+decTypeBaseD :: Int -> [Word8] -> Either String (SigType, [Word8])
+decTypeBaseD _depth [] = Left "truncated type in signature"
+decTypeBaseD depth (b : rest) = case b of
   0x01 -> Right (STVoid, rest)
   0x02 -> Right (STBool, rest)
   0x03 -> Right (STChar, rest)
@@ -1435,10 +1485,10 @@ decTypeBase (b : rest) = case b of
   0x0D -> Right (STR8, rest)
   0x0E -> Right (STString, rest)
   0x0F -> do
-    (t, r) <- decType rest
+    (t, r) <- decTypeD (depth + 1) rest
     Right (STPtr t, r)
   0x10 -> do
-    (t, r) <- decType rest
+    (t, r) <- decTypeD (depth + 1) rest
     Right (STByRef t, r)
   0x11 -> do
     (c, r) <- decComp rest
@@ -1450,8 +1500,11 @@ decTypeBase (b : rest) = case b of
     (n, r) <- decComp rest
     Right (STVar n, r)
   0x14 -> do
-    (t, r1) <- decType rest
+    (t, r1) <- decTypeD (depth + 1) rest
     (rank, r2) <- decComp r1
+    if rank == 0
+      then Left "ARRAY signature has rank 0"
+      else Right ()
     (nSizes, r3) <- decComp r2
     (sizes, r4) <- decN nSizes r3
     (nLo, r5) <- decComp r4
@@ -1469,7 +1522,10 @@ decTypeBase (b : rest) = case b of
         ++ show kind ++ " (expected 0x11 or 0x12)")
     (headCoded, r2) <- decComp r1
     (genArgCount, r3) <- decComp r2
-    (args, r4) <- decNTypes genArgCount r3
+    if genArgCount == 0
+      then Left "GENERICINST signature has zero generic arguments"
+      else Right ()
+    (args, r4) <- decNTypesD (depth + 1) genArgCount r3
     Right (STGenericInst (kind == 0x11) kind headCoded args, r4)
   0x16 -> Right (STTypedRef, rest)
   0x18 -> Right (STInt, rest)
@@ -1477,11 +1533,11 @@ decTypeBase (b : rest) = case b of
   -- ECMA-335 II.23.1.16: @FNPTR@ is 0x1B, @OBJECT@ is 0x1C,
   -- @SZARRAY@ is 0x1D; 0x1A is unused.
   0x1B -> do
-    (ms, r) <- decMethodSig rest
+    (ms, r) <- decMethodSigD (depth + 1) rest
     Right (STFnPtr ms, r)
   0x1C -> Right (STObject, rest)
   0x1D -> do
-    (t, r) <- decType rest
+    (t, r) <- decTypeD (depth + 1) rest
     Right (STSzArray t, r)
   0x1E -> do
     (n, r) <- decComp rest
@@ -1489,32 +1545,46 @@ decTypeBase (b : rest) = case b of
   _ -> Left ("unknown ELEMENT_TYPE 0x" ++ hex2 b ++ " in signature")
 
 decN :: Word32 -> [Word8] -> Either String ([Word32], [Word8])
-decN 0 bs = Right ([], bs)
 decN n bs = do
-  (v, r1) <- decComp bs
-  (vs, r2) <- decN (n - 1) r1
-  Right (v : vs, r2)
+  checkCountFits "ARRAY size count" n bs
+  go n bs []
+  where
+    go :: Word32 -> [Word8] -> [Word32] -> Either String ([Word32], [Word8])
+    go 0 r acc = Right (reverse acc, r)
+    go k r acc = do
+      (v, r1) <- decComp r
+      go (k - 1) r1 (v : acc)
 
 decNSigned :: Word32 -> [Word8] -> Either String ([Int], [Word8])
-decNSigned 0 bs = Right ([], bs)
 decNSigned n bs = do
-  (v, r1) <- decCompSigned bs
-  (vs, r2) <- decNSigned (n - 1) r1
-  Right (v : vs, r2)
+  checkCountFits "ARRAY lower-bound count" n bs
+  go n bs []
+  where
+    go :: Word32 -> [Word8] -> [Int] -> Either String ([Int], [Word8])
+    go 0 r acc = Right (reverse acc, r)
+    go k r acc = do
+      (v, r1) <- decCompSigned r
+      go (k - 1) r1 (v : acc)
 
-decNTypes :: Word32 -> [Word8] -> Either String ([SigType], [Word8])
-decNTypes 0 bs = Right ([], bs)
-decNTypes n bs = do
-  (t, r1) <- decType bs
-  (ts, r2) <- decNTypes (n - 1) r1
-  Right (t : ts, r2)
+decNTypesD :: Int -> Word32 -> [Word8] -> Either String ([SigType], [Word8])
+decNTypesD depth n bs = do
+  checkCountFits "generic argument count" n bs
+  go n bs []
+  where
+    go :: Word32 -> [Word8] -> [SigType] -> Either String ([SigType], [Word8])
+    go 0 r acc = Right (reverse acc, r)
+    go k r acc = do
+      (t, r1) <- decTypeD depth r
+      go (k - 1) r1 (t : acc)
 
 -- | Parse a return type. CustomMod* prefixes are consumed exactly once;
 -- the plain-type fallback uses decTypeBase (not decType) so the same mod
 -- bytes are never parsed twice (which would break re-encoding).
-decRetType :: [Word8] -> Either String (RetType, [Word8])
-decRetType bs = do
+decRetTypeD :: Int -> [Word8] -> Either String (RetType, [Word8])
+decRetTypeD depth bs = do
+  checkSigDepth depth
   (mods, rest0) <- decCustomMods bs
+  checkSigDepth (depth + length mods)
   case rest0 of
     [] -> Left "truncated return type in signature"
     (0x01 : r) ->
@@ -1523,15 +1593,19 @@ decRetType bs = do
       Right (if null mods then RetTypedRef
         else RetType (applyMods mods STTypedRef), r)
     (0x10 : r) -> do
-      (t, r2) <- decType r
+      (t, r2) <- decTypeD (depth + 1) r
       Right (RetByRef (applyMods mods t), r2)
     _ -> do
-      (base, r) <- decTypeBase rest0
+      (base, r) <- decTypeBaseD depth rest0
       Right (RetType (applyMods mods base), r)
 
 decMethodSig :: [Word8] -> Either String (MethodSig, [Word8])
-decMethodSig [] = Left "truncated method signature"
-decMethodSig (cc : rest0) = do
+decMethodSig = decMethodSigD 0
+
+decMethodSigD :: Int -> [Word8] -> Either String (MethodSig, [Word8])
+decMethodSigD _depth [] = Left "truncated method signature"
+decMethodSigD depth (cc : rest0) = do
+  checkSigDepth depth
   let low = cc .&. 0x0F
   if low /= 0x00 && low /= 0x05
     then Left ("bad method calling convention 0x" ++ hex2 cc)
@@ -1541,50 +1615,56 @@ decMethodSig (cc : rest0) = do
       then decComp rest0
       else Right (0, rest0)
   (paramCount, rest2) <- decComp rest1
-  (ret, rest3) <- decRetType rest2
-  (params, rest4) <- decParams paramCount (low == 0x05) rest3
+  (ret, rest3) <- decRetTypeD depth rest2
+  (params, rest4) <- decParamsD depth paramCount (low == 0x05) rest3
   Right (MethodSig cc genP ret params, rest4)
 
-decParams :: Word32 -> Bool -> [Word8]
+decParamsD :: Int -> Word32 -> Bool -> [Word8]
   -> Either String ([SigParam], [Word8])
-decParams 0 _ bs = Right ([], bs)
-decParams n _ [] = Left ("method signature declares " ++ show n
-  ++ " more parameter(s) than present")
-decParams n vararg (0x41 : rest)
-  | n > 0 =
-      if vararg
-        then do
-          (ps, r) <- decParams (n - 1) vararg rest
-          Right (SPSentinel : ps, r)
-        else Left "SENTINEL marker in non-vararg method signature"
-decParams n vararg bs = do
-  (t, r1) <- decType bs
-  (ps, r2) <- decParams (n - 1) vararg r1
-  Right (SPType t : ps, r2)
+decParamsD depth n vararg bs = do
+  checkCountFits "method parameter count" n bs
+  go n bs []
+  where
+    go :: Word32 -> [Word8] -> [SigParam] -> Either String ([SigParam], [Word8])
+    go 0 r acc = Right (reverse acc, r)
+    go _k [] _acc = Left ("method signature declares " ++ show n
+      ++ " more parameter(s) than present")
+    go k (0x41 : rest) acc
+      | vararg = go (k - 1) rest (SPSentinel : acc)
+      | otherwise = Left "SENTINEL marker in non-vararg method signature"
+    go k r acc = do
+      (t, r1) <- decTypeD depth r
+      go (k - 1) r1 (SPType t : acc)
 
 decFieldSig :: [Word8] -> Either String (SigType, [Word8])
 decFieldSig [] = Left "truncated field signature"
-decFieldSig (0x06 : rest) = decType rest
+decFieldSig (0x06 : rest) = decTypeD 0 rest
 decFieldSig _ = Left "field signature does not start with 0x06"
 
-decLocalVar :: [Word8] -> Either String (LocalVar, [Word8])
-decLocalVar bs = do
+decLocalVarD :: Int -> [Word8] -> Either String (LocalVar, [Word8])
+decLocalVarD depth bs = do
+  checkSigDepth depth
   (mods, rest0) <- decCustomMods bs
+  checkSigDepth (depth + length mods)
   let (pinned, rest1) = case rest0 of
         (0x45 : r) -> (True, r)
         _ -> (False, rest0)
       (byref, rest2) = case rest1 of
         (0x10 : r) -> (True, r)
         _ -> (False, rest1)
-  (t, rest3) <- decType rest2
+  (t, rest3) <- decTypeD depth rest2
   Right (LocalVar pinned byref (applyMods mods t), rest3)
 
 decNLocals :: Word32 -> [Word8] -> Either String ([LocalVar], [Word8])
-decNLocals 0 bs = Right ([], bs)
 decNLocals n bs = do
-  (l, r1) <- decLocalVar bs
-  (ls, r2) <- decNLocals (n - 1) r1
-  Right (l : ls, r2)
+  checkCountFits "local-var count" n bs
+  go n bs []
+  where
+    go :: Word32 -> [Word8] -> [LocalVar] -> Either String ([LocalVar], [Word8])
+    go 0 r acc = Right (reverse acc, r)
+    go k r acc = do
+      (l, r1) <- decLocalVarD 0 r
+      go (k - 1) r1 (l : acc)
 
 decLocalVarSig :: [Word8] -> Either String ([LocalVar], [Word8])
 decLocalVarSig [] = Left "truncated local-var signature"
@@ -1597,7 +1677,7 @@ decInstantiation :: [Word8] -> Either String ([SigType], [Word8])
 decInstantiation [] = Left "truncated generic instantiation"
 decInstantiation (0x0A : rest) = do
   (count, r1) <- decComp rest
-  decNTypes count r1
+  decNTypesD 0 count r1
 decInstantiation _ = Left "generic instantiation does not start with 0x0A"
 
 -- ---------------------------------------------------------------------------
@@ -1770,6 +1850,12 @@ encInstantiation args = do
 fullDecode :: String -> ([Word8] -> Either String (a, [Word8]))
   -> (a -> Either String [Word8]) -> ByteString -> Either String ()
 fullDecode what dec enc raw = do
+  _ <- fullDecodeAst what dec enc raw
+  Right ()
+
+fullDecodeAst :: String -> ([Word8] -> Either String (a, [Word8]))
+  -> (a -> Either String [Word8]) -> ByteString -> Either String a
+fullDecodeAst what dec enc raw = do
   let bytes = BS.unpack raw
   (ast, rest) <- case dec bytes of
     Left err -> Left (what ++ ": " ++ err)
@@ -1780,9 +1866,97 @@ fullDecode what dec enc raw = do
     else Right ()
   encBytes <- enc ast
   if encBytes == bytes
-    then Right ()
+    then Right ast
     else Left (what ++ ": signature does not round-trip "
       ++ "(decode/re-encode mismatch)")
+
+-- | Validate one @TypeDefOrRefOrSpec@ coded index from a signature
+-- against the actual table row counts: tag 0/1/2 name TypeDef (2),
+-- TypeRef (1) and TypeSpec (27); row 0 and rows past the table end
+-- refuse. Decode alone cannot see this, so a bit-flipped coded byte
+-- that still round-trips byte-exactly was previously accepted.
+checkCodedType :: TablesEnv -> String -> Word32 -> Either String ()
+checkCodedType env what coded =
+  let tag = coded .&. 3
+      rid = coded `shiftR` 2
+      checkRow :: Word8 -> String -> Either String ()
+      checkRow t name
+        | rid == 0 = Left (what ++ ": TypeDefOrRefOrSpec coded index 0x"
+            ++ hex8 coded ++ " names " ++ name ++ " row 0 (invalid)")
+        | fromIntegral rid > lookupRows env t =
+            Left (what ++ ": TypeDefOrRefOrSpec coded index 0x" ++ hex8 coded
+              ++ " points at " ++ name ++ " row " ++ show rid
+              ++ " out of range (only " ++ show (lookupRows env t) ++ " rows)")
+        | otherwise = Right ()
+  in case tag of
+    0 -> checkRow 2 "TypeDef"
+    1 -> checkRow 1 "TypeRef"
+    2 -> checkRow 27 "TypeSpec"
+    _ -> Left (what ++ ": TypeDefOrRefOrSpec coded index 0x" ++ hex8 coded
+      ++ " has bad tag " ++ show tag)
+
+validateSigType :: TablesEnv -> String -> SigType -> Either String ()
+validateSigType env what t = case t of
+  STPtr e -> validateSigType env what e
+  STByRef e -> validateSigType env what e
+  STValueType c -> checkCodedType env what c
+  STClass c -> checkCodedType env what c
+  STSzArray e -> validateSigType env what e
+  STArray e _ _ _ -> validateSigType env what e
+  STGenericInst _ _ headCoded args -> do
+    checkCodedType env what headCoded
+    mapM_ (validateSigType env what) args
+  STFnPtr ms -> validateMethodSig env what ms
+  STMod _ c e -> do
+    checkCodedType env what c
+    validateSigType env what e
+  STVoid -> Right ()
+  STBool -> Right ()
+  STChar -> Right ()
+  STI1 -> Right ()
+  STU1 -> Right ()
+  STI2 -> Right ()
+  STU2 -> Right ()
+  STI4 -> Right ()
+  STU4 -> Right ()
+  STI8 -> Right ()
+  STU8 -> Right ()
+  STR4 -> Right ()
+  STR8 -> Right ()
+  STString -> Right ()
+  STObject -> Right ()
+  STTypedRef -> Right ()
+  STInt -> Right ()
+  STUInt -> Right ()
+  STVar _ -> Right ()
+  STMVar _ -> Right ()
+
+validateRetType :: TablesEnv -> String -> RetType -> Either String ()
+validateRetType env what r = case r of
+  RetVoid -> Right ()
+  RetTypedRef -> Right ()
+  RetByRef t -> validateSigType env what t
+  RetType t -> validateSigType env what t
+
+validateMethodSig :: TablesEnv -> String -> MethodSig -> Either String ()
+validateMethodSig env what ms = do
+  validateRetType env what (msRet ms)
+  mapM_ validateParam (msParams ms)
+  where
+    validateParam :: SigParam -> Either String ()
+    validateParam SPSentinel = Right ()
+    validateParam (SPType t) = validateSigType env what t
+
+-- | Bounded standalone type-signature check (decode, depth cap and
+-- canonical round-trip) for fuzz corpora that are not whole DLLs.
+checkTypeSigBytes :: ByteString -> Either String ()
+checkTypeSigBytes raw =
+  fullDecode "type signature" decType encType raw
+
+-- | Bounded standalone method-signature check (see 'checkTypeSigBytes').
+checkMethodSigBytes :: ByteString -> Either String ()
+checkMethodSigBytes raw =
+  fullDecode "method signature" decMethodSig encMethodSig raw
 
 checkSignatures :: TablesEnv -> Either String TablesEnv
 checkSignatures env = do
@@ -1797,8 +1971,9 @@ checkMethodDefSigBlob :: TablesEnv -> (Int, Word32, Word32, Word32)
   -> Either String ()
 checkMethodDefSigBlob env (rid, _rva, _name, sigI) = do
   raw <- resolveBlob (teBlob env) sigI
-  fullDecode ("MethodDef row " ++ show rid ++ " MethodDefSig")
-    decMethodSig encMethodSig raw
+  let ctx = "MethodDef row " ++ show rid ++ " MethodDefSig"
+  ms <- fullDecodeAst ctx decMethodSig encMethodSig raw
+  validateMethodSig env ctx ms
 
 checkMemberRefSigBlob :: TablesEnv -> (Int, Word32, Word32, Word32)
   -> Either String ()
@@ -1806,28 +1981,41 @@ checkMemberRefSigBlob env (rid, _cls, _name, sigI) = do
   raw <- resolveBlob (teBlob env) sigI
   let ctx = "MemberRef row " ++ show rid ++ " signature"
   case BS.unpack raw of
-    (0x06 : _) -> fullDecode ctx decFieldSig encFieldSig raw
-    _ -> fullDecode ctx decMethodSig encMethodSig raw
+    (0x06 : _) -> do
+      t <- fullDecodeAst ctx decFieldSig encFieldSig raw
+      validateSigType env ctx t
+    _ -> do
+      ms <- fullDecodeAst ctx decMethodSig encMethodSig raw
+      validateMethodSig env ctx ms
 
 checkStandAloneSigBlob :: TablesEnv -> (Int, Word32) -> Either String ()
 checkStandAloneSigBlob env (rid, sigI) = do
   raw <- resolveBlob (teBlob env) sigI
   let ctx = "StandAloneSig row " ++ show rid ++ " signature"
   case BS.unpack raw of
-    (0x07 : _) -> fullDecode ctx decLocalVarSig encLocalVarSig raw
-    (0x06 : _) -> fullDecode ctx decFieldSig encFieldSig raw
-    _ -> fullDecode ctx decMethodSig encMethodSig raw
+    (0x07 : _) -> do
+      lvs <- fullDecodeAst ctx decLocalVarSig encLocalVarSig raw
+      mapM_ (validateSigType env ctx . lvType) lvs
+    (0x06 : _) -> do
+      t <- fullDecodeAst ctx decFieldSig encFieldSig raw
+      validateSigType env ctx t
+    _ -> do
+      ms <- fullDecodeAst ctx decMethodSig encMethodSig raw
+      validateMethodSig env ctx ms
 
 checkTypeSpecSigBlob :: TablesEnv -> (Int, Word32) -> Either String ()
 checkTypeSpecSigBlob env (rid, sigI) = do
   raw <- resolveBlob (teBlob env) sigI
-  fullDecode ("TypeSpec row " ++ show rid ++ " type") decType encType raw
+  let ctx = "TypeSpec row " ++ show rid ++ " type"
+  t <- fullDecodeAst ctx decType encType raw
+  validateSigType env ctx t
 
 checkMethodSpecBlob :: TablesEnv -> (Int, Word32, Word32) -> Either String ()
 checkMethodSpecBlob env (rid, _meth, instI) = do
   raw <- resolveBlob (teBlob env) instI
-  fullDecode ("MethodSpec row " ++ show rid ++ " instantiation")
-    decInstantiation encInstantiation raw
+  let ctx = "MethodSpec row " ++ show rid ++ " instantiation"
+  args <- fullDecodeAst ctx decInstantiation encInstantiation raw
+  mapM_ (validateSigType env ctx) args
 
 -- ---------------------------------------------------------------------------
 -- CIL opcode table (grounded against ECMA-335 III; unassigned bytes are
@@ -2681,8 +2869,9 @@ parseBody bs secs env (saCount, saMap) rva = do
               ++ " missing")
             Just s -> Right s
           raw <- resolveBlob (teBlob env) sigI
-          fullDecode ("method body RVA 0x" ++ hex8 rva ++ " LocalVarSig")
-            decLocalVarSig encLocalVarSig raw
+          let lctx = "method body RVA 0x" ++ hex8 rva ++ " LocalVarSig"
+          lvs <- fullDecodeAst lctx decLocalVarSig encLocalVarSig raw
+          mapM_ (validateSigType env lctx . lvType) lvs
 
 -- ---------------------------------------------------------------------------
 -- Top-level entry points
