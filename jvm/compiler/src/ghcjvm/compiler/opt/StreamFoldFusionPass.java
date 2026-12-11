@@ -10005,6 +10005,30 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
   }
 
+  /**
+   * Note [Pack builder sink size widening]
+   * --------------------------------------
+   * The pack size cap was the default builder chunk payload (8160):
+   * any larger literal pack refused the sink at the prologue, even
+   * though the consumer rewrite already re-checks the size twice —
+   * {@code n <=# lim} on the outer case and the remaining-space guard
+   * on the inner case, with the original allocation kept verbatim on
+   * both cold paths. The cap is therefore widened to
+   * {@link #PACK_SINK_MAX_BYTES} and the start offset must lie inside
+   * the allocation ({@code 0 <= start <= n}); the two downstream
+   * guards remain the soundness gates, so a pack above the consumer's
+   * own limit still refuses there, fail-closed, with no partial
+   * rewrite. Prologue let-stripping likewise rises to
+   * {@link #PACK_SINK_MAX_LET_STRIP} nested lets.
+   */
+  private static final long PACK_SINK_MAX_BYTES = 65536L;
+  private static final int PACK_SINK_MAX_LET_STRIP = 64;
+
+  /** Total admissibility check for a literal pack size/start pair. */
+  private static boolean packSinkSizeAdmissible(long n, long start) {
+    return n >= 1 && n <= PACK_SINK_MAX_BYTES && start >= 0 && start <= n;
+  }
+
   /** Validated pack prologue inside a {@code bs} thunk. */
   private record PackPrologue(long n, long start, Ident worker, List<Arg> restArgs,
       List<Ident> freeIds) {}
@@ -10153,7 +10177,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     Expr cur = stripPackTicks(cl.body());
     int depth = 0;
-    while (cur instanceof LetE l && depth < 32) {
+    while (cur instanceof LetE l && depth < PACK_SINK_MAX_LET_STRIP) {
       cur = stripPackTicks(l.body());
       depth++;
     }
@@ -10173,7 +10197,7 @@ public final class StreamFoldFusionPass implements JstgPass {
       return null;
     }
     Long nVal = packLongValue(nLit);
-    if (nVal == null || nVal < 1 || nVal > 8160) {
+    if (nVal == null || nVal < 1 || nVal > PACK_SINK_MAX_BYTES) {
       return null;
     }
     if (c1.alts().size() != 1) {
@@ -10211,7 +10235,8 @@ public final class StreamFoldFusionPass implements JstgPass {
       return null;
     }
     Long sVal = packLongValue(sArg.lit());
-    if (sVal == null) {
+    // See Note [Pack builder sink size widening].
+    if (sVal == null || !packSinkSizeAdmissible(nVal, sVal)) {
       return null;
     }
     if (c3.alts().size() != 1 || !isPackDefaultAlt(c3.alts().get(0))
@@ -14548,9 +14573,19 @@ public final class StreamFoldFusionPass implements JstgPass {
   // accumulator, swapped generator bound, or non-plain call argument
   // refuses the site.
 
-  /** Parsed strict-fold worker: cons binders plus strict-step shape. */
+  /**
+   * Parsed strict-fold worker: cons binders plus strict-step shape.
+   *
+   * <p>Note [Counted fold operator widening]: the strict step may fold
+   * with {@code +#} or {@code *#} (both commutative {@code Int#} ops, so
+   * the {@code swapped} operand order stays sound for either). The
+   * operator name rides along here because the fused loop must rebuild
+   * the step with the worker's own operator, each guarded by
+   * {@link Primops#supported} at the fusion site; every other operator
+   * (including non-commutative {@code -#}) still refuses the site.
+   */
   private record SfGo(String accKey, String headKey, String tailKey,
-      boolean swapped, Expr exitTemplate) {}
+      boolean swapped, String foldOp, Expr exitTemplate) {}
 
   /** Parsed counted generator worker. */
   private record SfGen(String iKey, String hiKey, String arrKey,
@@ -14642,12 +14677,15 @@ public final class StreamFoldFusionPass implements JstgPass {
         || foldCase.alts().size() != 1 || !foldCase.altType().t().equals("prim")
         || !sfReps(foldCase.binder(), Rep.INT)
         || !(foldCase.scrut() instanceof OpE fold)
-        || !fold.op().name().equals("+#") || fold.args().size() != 2
+        || !(fold.op().name().equals("+#") || fold.op().name().equals("*#"))
+        || fold.args().size() != 2
         || !fold.resultReps().equals(List.of(Rep.INT))
         || !foldCase.alts().get(0).c().equals("default")
         || !foldCase.alts().get(0).binders().isEmpty()) {
       return null;
     }
+    // See Note [Counted fold operator widening].
+    String foldOp = fold.op().name();
     boolean swapped;
     if (sfIsVar(fold.args().get(0), strictKey) && sfIsVar(fold.args().get(1), headKey)) {
       swapped = false;
@@ -14670,7 +14708,7 @@ public final class StreamFoldFusionPass implements JstgPass {
         || chain.contains(go.args().get(1).id().key())) {
       return null;
     }
-    return new SfGo(accKey, headKey, tailKey, swapped, exitT);
+    return new SfGo(accKey, headKey, tailKey, swapped, foldOp, exitT);
   }
 
   /** Parse the counted indexArray# generator; null on any deviation. */
@@ -14726,7 +14764,8 @@ public final class StreamFoldFusionPass implements JstgPass {
         || !step.altType().t().equals("prim") || !sfReps(step.binder(), Rep.INT)
         || !(step.scrut() instanceof OpE plus) || !plus.op().name().equals("+#")
         || plus.args().size() != 2 || !plus.resultReps().equals(List.of(Rep.INT))
-        || !sfIsVar(plus.args().get(0), iKey) || !sfIsIntLit(plus.args().get(1), "1")
+        || !(sfIsVar(plus.args().get(0), iKey) && sfIsIntLit(plus.args().get(1), "1")
+            || sfIsIntLit(plus.args().get(0), "1") && sfIsVar(plus.args().get(1), iKey))
         || !step.alts().get(0).c().equals("default")
         || !step.alts().get(0).binders().isEmpty()) {
       return null;
@@ -14808,6 +14847,11 @@ public final class StreamFoldFusionPass implements JstgPass {
     if (g == null || s == null) {
       return body;
     }
+    // See Note [Counted fold operator widening]: the rebuilt step uses
+    // the worker's own operator, so it must be a supported primop here.
+    if (!Primops.supported(g.foldOp())) {
+      return body;
+    }
     Arg initArg = call.args().get(0);
     Arg loArg = genApp.args().get(0);
     Arg hiArg = genApp.args().get(1);
@@ -14842,7 +14886,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     List<Arg> foldArgs = g.swapped()
         ? List.of(new VarArg(elemF.id()), new VarArg(strictF.id()))
         : List.of(new VarArg(strictF.id()), new VarArg(elemF.id()));
-    Expr fold = primDefaultCase(sfOp("+#", foldArgs, List.of(Rep.INT)), foldF, inc);
+    Expr fold = primDefaultCase(sfOp(g.foldOp(), foldArgs, List.of(Rep.INT)), foldF, inc);
     Expr strict = primDefaultCase(new App(accF.id(), List.of()), strictF, fold);
     Expr load = new CaseE(sfOp("indexArray#",
         List.of(new VarArg(arrF.id()), new VarArg(iF.id())), List.of(Rep.LIFTED)),

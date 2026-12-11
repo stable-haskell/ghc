@@ -1380,6 +1380,26 @@ public final class CountedArrayLoopPass implements JstgPass {
   private static final Set<String> G_FOLD_OPS = Set.of("or#", "xor#");
   private static final Set<String> G_SHIFT_OPS = Set.of("uncheckedShiftL#");
   private static final Set<String> G_SCALE_OPS = Set.of("*#");
+  // See Note [Gather amount shift form]: the lane amount may also be
+  // spelled uncheckedIShiftL# idx 3 (idx * 8 as a shift); the value-side
+  // shift stays restricted to uncheckedShiftL# over the loaded byte.
+  private static final Set<String> G_AMOUNT_SHIFT_OPS = Set.of("uncheckedIShiftL#");
+
+  /**
+   * Note [Gather amount shift form]
+   * -------------------------------
+   * A gather lane amount is a pure function of the counted index:
+   * {@code idx *# 8} (either operand order) or, equivalently in wrapping
+   * {@code Int#} arithmetic, {@code uncheckedIShiftL# idx 3}. Both forms
+   * denote the same bit pattern for every index, including overflow, so
+   * the word loop's lane correspondence is unchanged. The amount side
+   * only is widened: the value side must remain an
+   * {@code uncheckedShiftL#} of the zero-extended byte, because an
+   * {@code Int#} shift there would compute a signed lane the
+   * {@code or#}/{@code xor#} word fold does not reproduce. Any other
+   * amount definition (a different literal, a non-index operand, a
+   * checked shift) still fails closed.
+   */
 
   /**
    * Wave 34Q fast-path kill switch: {@code -Dghcjvm.w34q.disable=true}
@@ -1693,9 +1713,12 @@ public final class CountedArrayLoopPass implements JstgPass {
         }
       } else if (R_ZEXT_OPS.contains(on)) {
         defs.put(binderKey, new Def(on, op.args()));
-      } else if (G_SHIFT_OPS.contains(on) || G_SCALE_OPS.contains(on)) {
+      } else if (G_SHIFT_OPS.contains(on) || G_SCALE_OPS.contains(on)
+          || G_AMOUNT_SHIFT_OPS.contains(on)) {
         // W34Q gather-chain definitions, kept in a separate map so the sum
-        // path (resolveZext) never observes them.
+        // path (resolveZext) never observes them. See Note [Gather amount
+        // shift form]: amount-shift definitions land here too, and only
+        // isGatherScale ever reads them as an amount.
         if (op.args().size() != 2) {
           return null;
         }
@@ -1961,19 +1984,37 @@ public final class CountedArrayLoopPass implements JstgPass {
     return isGatherScale(gdefs, amtKey, h);
   }
 
-  /** W34Q: true when {@code key} is a {@code *# idx 8} definition. */
+  /**
+   * W34Q: true when {@code key} is a gather amount definition.
+   * See Note [Gather amount shift form]: {@code *# idx 8} in either
+   * operand order, or {@code uncheckedIShiftL# idx 3} in either order.
+   * The shift-by-3 amount is recognised only here, never as the
+   * value-side shift (which {@link #resolvesGather} restricts to
+   * {@link #G_SHIFT_OPS}), so an {@code Int#} value shift still fails
+   * closed.
+   */
   private static boolean isGatherScale(Map<String, Def> gdefs, String key, Head h) {
     Def d = gdefs.get(key);
-    if (d == null || !G_SCALE_OPS.contains(d.op()) || d.args().size() != 2) {
+    if (d == null || d.args().size() != 2) {
       return false;
     }
     Arg a0 = d.args().get(0);
     Arg a1 = d.args().get(1);
-    boolean fwd = a0 instanceof VarArg v0 && v0.id().key().equals(h.idxKey())
-        && isIntLit(a1, "8");
-    boolean bwd = a1 instanceof VarArg v1 && v1.id().key().equals(h.idxKey())
-        && isIntLit(a0, "8");
-    return fwd || bwd;
+    if (G_SCALE_OPS.contains(d.op())) {
+      boolean fwd = a0 instanceof VarArg v0 && v0.id().key().equals(h.idxKey())
+          && isIntLit(a1, "8");
+      boolean bwd = a1 instanceof VarArg v1 && v1.id().key().equals(h.idxKey())
+          && isIntLit(a0, "8");
+      return fwd || bwd;
+    }
+    if (G_AMOUNT_SHIFT_OPS.contains(d.op())) {
+      boolean fwd = a0 instanceof VarArg v0 && v0.id().key().equals(h.idxKey())
+          && isIntLit(a1, "3");
+      boolean bwd = a1 instanceof VarArg v1 && v1.id().key().equals(h.idxKey())
+          && isIntLit(a0, "3");
+      return fwd || bwd;
+    }
+    return false;
   }
 
   private record LoadParsed(String bufKey, Arg bufArg, Arg stateArg,
@@ -2263,6 +2304,10 @@ public final class CountedArrayLoopPass implements JstgPass {
 
   // ------------------------------------------------------------ fill
 
+  // Total ALU only: every op here is copied verbatim into each word-lane
+  // value segment, so notI#/not# (bitwise complement, no traps) widen the
+  // fill scan exactly like the shifts already listed; trapping or
+  // memory ops stay refused by omission.
   private static final Set<String> F_VALUE_OPS = Set.of(
       "+#", "-#", "*#", "quotInt#", "remInt#", "divInt#", "modInt#",
       "quotWord#", "remWord#", "divWord#", "modWord#",
@@ -2270,7 +2315,7 @@ public final class CountedArrayLoopPass implements JstgPass {
       "narrow8Int#", "narrow16Int#", "narrow32Int#",
       "uncheckedIShiftL#", "uncheckedIShiftRA#", "uncheckedIShiftRL#",
       "plusWord#", "minusWord#", "timesWord#", "and#", "or#", "xor#",
-      "uncheckedShiftL#", "uncheckedShiftRL#",
+      "uncheckedShiftL#", "uncheckedShiftRL#", "notI#", "not#",
       "int2Word#", "word2Int#", "word8ToWord#", "wordToWord8#",
       "plusAddr#", "minusAddr#",
       "<#", "<=#", "==#", "/=#", ">=#", ">#",

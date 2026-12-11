@@ -248,6 +248,134 @@ public final class CharBuilderSinkPass implements JstgPass {
   /** Longest static byte string unrolled into a cons chain. */
   private static final int MAX_UNROLL = 8;
 
+  /**
+   * Note [UTF-8 builder sink widening]
+   * -----------------------------------
+   * The {@code Utf8} unpack siblings ({@code unpackCStringUtf8#} /
+   * {@code unpackAppendCStringUtf8#}) previously unrolled only when every
+   * static byte was printable ASCII, because {@link #validBytes} rejects
+   * bytes {@code >= 0x80} and a byte-at-a-time unroll would then mint
+   * Latin-1 characters instead of the UTF-8 decoding the primop performs.
+   * The widening below decodes the static bytes strictly (see
+   * {@link #decodeUtf8Strict}) into Unicode code points and unrolls one
+   * {@code C#} cell per code point, so a static {@code "héllo→"} prefix
+   * sinks onto its tail with no unpack call and no spine copy. The
+   * non-{@code Utf8} primops keep the byte-exact ASCII rule unchanged:
+   * {@code unpackCString#} bytes denote characters only in the ASCII
+   * range this pass already validates. Bounds stay fail-closed and
+   * total: at most {@link #MAX_UTF8_BYTES} static bytes and
+   * {@link #MAX_UTF8_CODEPOINTS} code points per site, and any malformed
+   * sequence (truncation, stray continuation, overlong form, surrogate,
+   * or value above U+10FFFF) refuses the site exactly like a non-static
+   * argument does.
+   */
+  private static final int MAX_UTF8_BYTES = 32;
+  private static final int MAX_UTF8_CODEPOINTS = 16;
+
+  /**
+   * Strictly decode static UTF-8 bytes into code points, or return
+   * {@code null} fail-closed on any malformed input. Mirrors the
+   * control-character bar of {@link #validBytes}: tab, LF and CR pass,
+   * other code points below {@code 0x20} and {@code 0x7F} refuse.
+   */
+  private static int[] decodeUtf8Strict(byte[] bytes) {
+    if (bytes == null || bytes.length == 0 || bytes.length > MAX_UTF8_BYTES) {
+      return null;
+    }
+    int[] out = new int[MAX_UTF8_CODEPOINTS];
+    int n = 0;
+    int i = 0;
+    while (i < bytes.length) {
+      if (n >= MAX_UTF8_CODEPOINTS) {
+        return null;
+      }
+      int b0 = bytes[i] & 0xFF;
+      int cp;
+      int len;
+      if (b0 < 0x80) {
+        cp = b0;
+        len = 1;
+      } else if (b0 >= 0xC2 && b0 <= 0xDF) {
+        cp = b0 & 0x1F;
+        len = 2;
+      } else if (b0 >= 0xE0 && b0 <= 0xEF) {
+        cp = b0 & 0x0F;
+        len = 3;
+      } else if (b0 >= 0xF0 && b0 <= 0xF4) {
+        cp = b0 & 0x07;
+        len = 4;
+      } else {
+        // 0x80..0xC1 (stray continuation / overlong lead) and 0xF5..0xFF.
+        return null;
+      }
+      if (i + len > bytes.length) {
+        return null;
+      }
+      for (int j = 1; j < len; j++) {
+        int bx = bytes[i + j] & 0xFF;
+        if (bx < 0x80 || bx > 0xBF) {
+          return null;
+        }
+        cp = (cp << 6) | (bx & 0x3F);
+      }
+      // Overlong, surrogate and range checks per sequence length: the
+      // minima below are the smallest value each length may encode, and
+      // the lead-byte ranges above already exclude the C0/C1 overlongs.
+      int min = switch (len) {
+        case 2 -> 0x80;
+        case 3 -> 0x800;
+        case 4 -> 0x10000;
+        default -> 0;
+      };
+      if (cp < min || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+        return null;
+      }
+      if ((cp < 0x20 && cp != 0x09 && cp != 0x0A && cp != 0x0D) || cp == 0x7F) {
+        return null;
+      }
+      out[n++] = cp;
+      i += len;
+    }
+    return Arrays.copyOf(out, n);
+  }
+
+  /** {@link #buildChain} over decoded code points (see the widening note). */
+  private Expr buildChainCodePoints(int[] codePoints, Arg tail) {
+    if (!(tail instanceof VarArg tv)) {
+      return null;
+    }
+    int n = codePoints.length;
+    if (n == 0) {
+      return new App(tv.id(), List.of());
+    }
+    if (consColon == null || conChar == null) {
+      return null;
+    }
+    List<Arg> eff = new ArrayList<>(n);
+    for (int cp : codePoints) {
+      Ident cell = internCharLit(charLitOf(cp));
+      if (cell == null) {
+        return null;
+      }
+      eff.add(new VarArg(cell));
+    }
+    if (n == 1) {
+      return new ConE(consColon, List.of(eff.get(0), new VarArg(tv.id())), List.of());
+    }
+    List<Ident> cells = new ArrayList<>(n);
+    for (int i = 0; i < n; i++) {
+      cells.add(freshLocal("cbs_c"));
+    }
+    Expr body = new App(cells.get(0), List.of());
+    for (int i = 0; i < n; i++) {
+      Arg next = (i == n - 1) ? new VarArg(tv.id()) : new VarArg(cells.get(i + 1));
+      Bind cell = new Bind(new Binder(cells.get(i), List.of(Rep.LIFTED), false),
+          new ConRhs("current", consColon, List.of(eff.get(i), next), List.of()));
+      body = new LetE(false, false, List.of(cell), body);
+    }
+    return body;
+  }
+
   private int freshSeq;
   private Set<String> taken;
   private Map<String, byte[]> strings;
@@ -3279,6 +3407,18 @@ public final class CharBuilderSinkPass implements JstgPass {
             return chain;
           }
         }
+        // See Note [UTF-8 builder sink widening]: a strictly valid UTF-8
+        // static under the Utf8 primop unrolls per code point directly
+        // onto the tail, ahead of the append-sibling fusion below.
+        if ("unpackCStringUtf8#".equals(a.fun().name())) {
+          int[] cps = decodeUtf8Strict(bytes);
+          if (cps != null) {
+            Expr chain = buildChainCodePoints(cps, new VarArg(tail));
+            if (chain != null) {
+              return chain;
+            }
+          }
+        }
         // A non-static leaf fuses into the sibling append primop, which is
         // denotationally the outer append already:
         // `unpackCString# s ++ tail` is `unpackAppendCString# s tail`
@@ -3313,6 +3453,28 @@ public final class CharBuilderSinkPass implements JstgPass {
           Bind wb = new Bind(new Binder(w, List.of(Rep.LIFTED), false), wc);
           return new LetE(false, false, List.of(wb),
               buildChain(bytes, new VarArg(w)));
+        }
+        // See Note [UTF-8 builder sink widening]: same per-code-point
+        // unroll for a strictly valid UTF-8 prefix under the Utf8 primop.
+        if ("unpackAppendCStringUtf8#".equals(a.fun().name())
+            && consColon != null && conChar != null) {
+          int[] cps = decodeUtf8Strict(bytes);
+          if (cps != null) {
+            if (isNilRef(rest.id().key())
+                || rest.id().key().equals(tail.key())) {
+              return buildChainCodePoints(cps, new VarArg(tail));
+            }
+            Ident w = freshLocal("cbs_w");
+            Closure wc = new Closure("updatable", "current",
+                captureFor(List.of(rest.id(), tail)),
+                List.of(),
+                new App(appendFun,
+                    List.of(new VarArg(rest.id()), new VarArg(tail))),
+                List.of(Rep.LIFTED), false);
+            Bind wb = new Bind(new Binder(w, List.of(Rep.LIFTED), false), wc);
+            return new LetE(false, false, List.of(wb),
+                buildChainCodePoints(cps, new VarArg(w)));
+          }
         }
         // Non-static prefix: still thread the tail through the rest, so
         // the outer copy disappears even though the prefix stays packed.
@@ -8690,6 +8852,35 @@ public final class CharBuilderSinkPass implements JstgPass {
         Expr chain = buildChain(bytes, a.args().get(1));
         if (chain != null) {
           ctx.recordRewrite(NAME, "unpack-append");
+          return chain;
+        }
+      }
+      return a;
+    }
+    // See Note [UTF-8 builder sink widening]: the Utf8 siblings decode
+    // the static bytes as UTF-8, so a strictly valid multi-byte static
+    // unrolls per code point; malformed bytes keep the call untouched.
+    if (canUnroll && a.fun().name().equals("unpackCStringUtf8#") && a.args().size() == 1
+        && isUnpackFun(a, 1)) {
+      ctx.recordMatch(NAME, "unpack-cstring-utf8");
+      int[] cps = decodeUtf8Strict(resolveBytes(a.args().get(0)));
+      if (cps != null) {
+        Expr chain = buildChainCodePoints(cps, new VarArg(nilValue));
+        if (chain != null) {
+          ctx.recordRewrite(NAME, "unpack-cstring-utf8");
+          return chain;
+        }
+      }
+      return a;
+    }
+    if (canUnroll && a.fun().name().equals("unpackAppendCStringUtf8#")
+        && a.args().size() == 2 && isUnpackFun(a, 2)) {
+      ctx.recordMatch(NAME, "unpack-append-utf8");
+      int[] cps = decodeUtf8Strict(resolveBytes(a.args().get(0)));
+      if (cps != null) {
+        Expr chain = buildChainCodePoints(cps, a.args().get(1));
+        if (chain != null) {
+          ctx.recordRewrite(NAME, "unpack-append-utf8");
           return chain;
         }
       }
