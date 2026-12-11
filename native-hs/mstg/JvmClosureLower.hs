@@ -39,6 +39,14 @@ module JvmClosureLower
   , forceCafDesc
   , forceCafAccess
   , cyclicTupleCarrier
+  , WorkerCallPlan (..)
+  , workerCallPlan
+  , bigNatWordPrimops
+  , isBigNatWordPrimop
+  , pinnedByteArrayPrimops
+  , isPinnedByteArrayPrimop
+  , addrCopyByteArrayPrimops
+  , isAddrCopyByteArrayPrimop
   ) where
 
 import Data.Char (isDigit, ord)
@@ -280,3 +288,54 @@ cyclicTupleCarrier n
   | n == 3 = Just "bridge/rt/Tuple3"
   | n == 4 = Just "bridge/rt/Tuple4"
   | otherwise = Nothing
+
+-- | Saturated-call plan for a static worker: an exact-arity call
+-- goes straight to the worker (the strict fast path: scalar
+-- arguments ride JVM locals, never a boxed @Pap@ array); every
+-- other shape keeps the partial-application machinery.
+data WorkerCallPlan = DirectWorker | PapApply deriving (Eq, Show)
+
+-- | Plan for @supplied@ arguments against a worker of @arity@.
+workerCallPlan :: Int -> Int -> WorkerCallPlan
+workerCallPlan arity supplied
+  | arity > 0 && supplied == arity = DirectWorker
+  | otherwise = PapApply
+
+-- | Word-pair primops behind @ghc-bignum@ limb arithmetic: carry
+-- add\\/subtract, the 128-bit word sum, the signed double-width
+-- product, and the 128\\/64 quotient\\/remainder. The emitter lowers
+-- each exactly on the 64-bit word lane (the @Int#@ product lane
+-- rides the backend 32-bit @Int#@, like 'addIntC#').
+bigNatWordPrimops :: [String]
+bigNatWordPrimops =
+  [ "addWordC#", "subWordC#", "plusWord2#", "timesInt2#", "quotRemWord2#" ]
+
+-- | Membership in 'bigNatWordPrimops'.
+isBigNatWordPrimop :: String -> Bool
+isBigNatWordPrimop name = name `elem` bigNatWordPrimops
+
+-- | Byte-array pinning queries: JVM heap objects never move, so a
+-- @ByteArr@ carrier is always pinned (its @Addr#@ view is the
+-- carrier itself, never a raw machine address).
+pinnedByteArrayPrimops :: [String]
+pinnedByteArrayPrimops =
+  [ "isByteArrayPinned#", "isByteArrayWeaklyPinned#"
+  , "isMutableByteArrayPinned#", "isMutableByteArrayWeaklyPinned#" ]
+
+-- | Membership in 'pinnedByteArrayPrimops'.
+isPinnedByteArrayPrimop :: String -> Bool
+isPinnedByteArrayPrimop name = name `elem` pinnedByteArrayPrimops
+
+-- | Byte copies between a @ByteArray#@\\/mutable carrier and an
+-- @Addr#@ view of one (plus the non-overlapping mutable copy):
+-- @System.arraycopy@ shapes over the carrier @bytes@ fields
+-- (to-addr: @(src, srcOff, addr, len)@; from-addr:
+-- @(addr, dst, dstOff, len)@, as on the native lane).
+addrCopyByteArrayPrimops :: [String]
+addrCopyByteArrayPrimops =
+  [ "copyMutableByteArrayNonOverlapping#", "copyByteArrayToAddr#"
+  , "copyMutableByteArrayToAddr#", "copyAddrToByteArray#" ]
+
+-- | Membership in 'addrCopyByteArrayPrimops'.
+isAddrCopyByteArrayPrimop :: String -> Bool
+isAddrCopyByteArrayPrimop name = name `elem` addrCopyByteArrayPrimops

@@ -3702,6 +3702,61 @@ cIntPrimOp name args st = do
              , OGetField "bridge/rt/ByteArr" "bytes" "[B"
              , OArrayLength ] ++ discardVals rest, st1)
         _ -> Right (VInt, discardVals split ++ [OConstInt 0], st1)
+      -- Pinning queries: JVM carriers never move (see
+      -- 'Closure.pinnedByteArrayPrimops'), so the answer is 1.
+      pinnedTrue = Right (VInt, discardVals split ++ [OConstInt 1], st1)
+      -- @mulIntMayOflo#@: 1 iff the 32-bit lane product overflows
+      -- (widen to @long@, compare against sign-extended low word).
+      mulMayOflo = case split of
+        [(haveA, oA), (haveB, oB)] -> do
+          let (prodT, stA) = freshTemp VLong st1
+              (flagT, stB) = freshTemp VInt stA
+              evalP = oA ++ coerceOps haveA VInt ++ [OIntToLong]
+                ++ oB ++ coerceOps haveB VInt ++ [OIntToLong, OLongMul, OStoreLong prodT]
+              cmpOps = [OLoadLong prodT, OLoadLong prodT, OLongToInt, OIntToLong]
+          (_, cmpEmitted, stC) <- cLongCompare KNe cmpOps stB
+          Right (VInt, evalP ++ cmpEmitted ++ [OStoreInt flagT, OLoadInt flagT], stC)
+        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      -- @compareByteArrays#@: unsigned lexicographic byte compare
+      -- over the carrier @bytes@ fields; -1\\/0\\/1 like native.
+      compareByteArr = case split of
+        (haveA, oA) : (haveOA, oOA) : (haveB, oB) : (haveOB, oOB) : (haveN, oN) : rest -> do
+          let (aT, stA) = freshTemp VRef st1
+              (bT, stB) = freshTemp VRef stA
+              (oaT, stC) = freshTemp VInt stB
+              (obT, stD) = freshTemp VInt stC
+              (nT, stE) = freshTemp VInt stD
+              (iT, stF) = freshTemp VInt stE
+              (rT, stG) = freshTemp VInt stF
+              (xT, stH) = freshTemp VInt stG
+              (yT, stI) = freshTemp VInt stH
+              (lloop, stJ) = freshLabel "cmpLoop" stI
+              (ldiff, stK) = freshLabel "cmpDiff" stJ
+              (ldone, stL) = freshLabel "cmpDone" stK
+              bytesOf have o tmp = o ++ coerceOps have VRef
+                ++ [OCheckCast "bridge/rt/ByteArr"
+                  , OGetField "bridge/rt/ByteArr" "bytes" "[B", OStoreRef tmp]
+              evalArgs = bytesOf haveA oA aT
+                ++ oOA ++ coerceOps haveOA VInt ++ [OStoreInt oaT]
+                ++ bytesOf haveB oB bT
+                ++ oOB ++ coerceOps haveOB VInt ++ [OStoreInt obT]
+                ++ oN ++ coerceOps haveN VInt ++ [OStoreInt nT, OConstInt 0, OStoreInt rT, OConstInt 0, OStoreInt iT]
+              byteAt arrT offT = [OLoadRef arrT, OCheckCast "[B", OLoadInt offT, OLoadInt iT, OIAdd, OBALoad, OConstInt 255, OIAnd]
+              loopOps = [ OLabel lloop
+                , OLoadInt iT, OLoadInt nT, OIfIcmp KGe ldone ]
+                ++ byteAt aT oaT ++ [OStoreInt xT]
+                ++ byteAt bT obT ++ [OStoreInt yT
+                , OLoadInt xT, OLoadInt yT, OIfIcmp KNe ldiff
+                , OLoadInt iT, OConstInt 1, OIAdd, OStoreInt iT, OGoto lloop
+                , OLabel ldiff
+                , OLoadInt xT, OLoadInt yT, OIfIcmp KLt lneg
+                , OConstInt 1, OStoreInt rT, OGoto ldone
+                , OLabel lneg, OConstInt (-1), OStoreInt rT
+                , OLabel ldone
+                , OLoadInt rT ] ++ discardVals rest
+              (lneg, stM) = freshLabel "cmpNeg" stL
+          Right (VInt, evalArgs ++ loopOps, stM)
+        _ -> Right (VInt, discardVals split ++ [OConstInt 0], st1)
       -- @HsArr@ element load with integer unboxing: the stack holds
       -- @[arr, idx]@, so swap before the checked cast; trailing state
       -- arguments evaluate and discard.
@@ -3806,6 +3861,9 @@ cIntPrimOp name args st = do
       | name == "sizeofByteArray#" -> byteArrLength
       | name == "sizeofMutableByteArray#" -> byteArrLength
       | name == "getSizeofMutableByteArray#" -> byteArrLength
+      | Closure.isPinnedByteArrayPrimop name -> pinnedTrue
+      | name == "mulIntMayOflo#" -> mulMayOflo
+      | name == "compareByteArrays#" -> compareByteArr
       | name `elem` ["readArray#", "readSmallArray#", "indexArray#", "indexSmallArray#"
                     , "readIntArray#", "indexIntArray#"] -> arrRead
       -- Typed @ByteArray@ loads (w273-s9c): element-scaled offsets,
@@ -4452,7 +4510,8 @@ cMultiPrimOp name args reps st = do
     "addIntC#" -> intAddCarry split types st1
     "subIntC#" -> intSubBorrow split types st1
     "casMutVar#" -> mutCas split types st1
-    _ | Primop.isDeRefWeakOp name -> weakDeRef split types st1
+    _ | Closure.isBigNatWordPrimop name -> bigNatWord name split types st1
+      | Primop.isDeRefWeakOp name -> weakDeRef split types st1
       | otherwise -> multiStub split types st1
   where
     multiStub splitM typesM stM = do
@@ -4595,6 +4654,108 @@ cMultiPrimOp name args reps st = do
               (carrierOps, stG) <- wrapCarrier 2 arraySlot stF
               Right (VRef, evalW ++ evalV ++ evalF ++ discardVals rest ++ arrayOps ++ carrierOps, stG)
       _ -> multiStub splitM typesM stM
+    -- BigNat word-pair kernel (see 'Closure.bigNatWordPrimops'):
+    -- exact 64-bit carry arithmetic via @Long.compareUnsigned@,
+    -- the signed double-width product on the 32-bit @Int#@ lane,
+    -- and 128\\/64 division through JDK @BigInteger@ (only the
+    -- quotient\\/remainder words survive, as on the native lane).
+    bigNatWord bnName splitM typesM stM = case bnName of
+      "addWordC#" -> wordCarry False splitM typesM stM
+      "subWordC#" -> wordCarry True splitM typesM stM
+      "plusWord2#" -> wordCarry False splitM typesM stM
+      "timesInt2#" -> timesInt2 splitM typesM stM
+      _ -> quotRemWord2 splitM typesM stM
+    wordCarry isSub splitM typesM stM = case splitM of
+      [(haveA, oA), (haveB, oB)]
+        | typesM == [VLong, VInt] || typesM == [VLong, VLong] -> do
+            let (aT, stA) = freshTemp VLong stM
+                (bT, stB) = freshTemp VLong stA
+                (sT, stC) = freshTemp VLong stB
+                (cT, stD) = freshTemp VInt stC
+                evalArgs = oA ++ coerceOps haveA VLong ++ [OStoreLong aT]
+                  ++ oB ++ coerceOps haveB VLong ++ [OStoreLong bT]
+                evalS = [OLoadLong aT, OLoadLong bT
+                        , if isSub || name == "subWordC#" then OLongSub else OLongAdd
+                        , OStoreLong sT]
+                cmpOps = if isSub || name == "subWordC#"
+                  then [OLoadLong aT, OLoadLong bT]
+                  else [OLoadLong sT, OLoadLong aT]
+            (_, cmpEmitted, stE) <- cUnsignedCompare KLt cmpOps stD
+            let boxed = if typesM == [VLong, VLong]
+                  then [(VLong, [OLoadInt cT, OIntToLong]), (VLong, [OLoadLong sT])]
+                  else [(VLong, [OLoadLong sT]), (VInt, [OLoadInt cT])]
+                (arrayOps, arraySlot, stF) = boxArgsToArray boxed stE
+            (carrierOps, stG) <- wrapCarrier 2 arraySlot stF
+            Right (VRef, evalArgs ++ evalS ++ cmpEmitted ++ [OStoreInt cT]
+              ++ arrayOps ++ carrierOps, stG)
+      _ -> multiStub splitM typesM stM
+    timesInt2 splitM typesM stM = case splitM of
+      [(haveA, oA), (haveB, oB)]
+        | typesM == [VInt, VInt, VInt] -> do
+            let (aT, stA) = freshTemp VInt stM
+                (bT, stB) = freshTemp VInt stA
+                (pT, stC) = freshTemp VLong stB
+                (loT, stD) = freshTemp VInt stC
+                (hiT, stE) = freshTemp VInt stD
+                (fT, stF) = freshTemp VInt stE
+                evalArgs = oA ++ coerceOps haveA VInt ++ [OStoreInt aT]
+                  ++ oB ++ coerceOps haveB VInt ++ [OStoreInt bT]
+                evalP = [OLoadInt aT, OIntToLong, OLoadInt bT, OIntToLong
+                        , OLongMul, OStoreLong pT
+                        , OLoadLong pT, OLongToInt, OStoreInt loT
+                        , OLoadLong pT, OConstInt 32, OLongShr, OLongToInt, OStoreInt hiT]
+                cmpOps = [OLoadLong pT, OLoadInt loT, OIntToLong]
+            (_, cmpEmitted, stG) <- cLongCompare KNe cmpOps stF
+            let boxed = [(VInt, [OLoadInt fT]), (VInt, [OLoadInt hiT]), (VInt, [OLoadInt loT])]
+                (arrayOps, arraySlot, stH) = boxArgsToArray boxed stG
+            (carrierOps, stI) <- wrapCarrier 3 arraySlot stH
+            Right (VRef, evalArgs ++ evalP ++ cmpEmitted ++ [OStoreInt fT]
+              ++ arrayOps ++ carrierOps, stI)
+      _ -> multiStub splitM typesM stM
+    quotRemWord2 splitM typesM stM = case splitM of
+      [(haveHi, oHi), (haveLo, oLo), (haveD, oD)]
+        | typesM == [VLong, VLong] -> do
+            let (hiT, stA) = freshTemp VLong stM
+                (loT, stB) = freshTemp VLong stA
+                (dT, stC) = freshTemp VLong stB
+                (hiUB, stD) = freshTemp VRef stC
+                (loUB, stE) = freshTemp VRef stD
+                (dUB, stF) = freshTemp VRef stE
+                (divT, stG) = freshTemp VRef stF
+                (arrT, stH) = freshTemp VRef stG
+                (qT, stI) = freshTemp VLong stH
+                (rT, stJ) = freshTemp VLong stI
+                biVal = "java/math/BigInteger"
+                valOf = OInvokeStatic biVal "valueOf" "(J)Ljava/math/BigInteger;"
+                maskOps = [OLdcLong 1, valOf, OConstInt 64
+                  , OInvokeVirtual biVal "shiftLeft" "(I)Ljava/math/BigInteger;"
+                  , OLdcLong 1, valOf
+                  , OInvokeVirtual biVal "subtract" "(Ljava/math/BigInteger;)Ljava/math/BigInteger;"]
+                unsignedOf tmp = [OLoadLong tmp, valOf] ++ maskOps
+                  ++ [OInvokeVirtual biVal "and" "(Ljava/math/BigInteger;)Ljava/math/BigInteger;"]
+                evalArgs = oHi ++ coerceOps haveHi VLong ++ [OStoreLong hiT]
+                  ++ oLo ++ coerceOps haveLo VLong ++ [OStoreLong loT]
+                  ++ oD ++ coerceOps haveD VLong ++ [OStoreLong dT]
+                evalBI = unsignedOf hiT ++ [OStoreRef hiUB]
+                  ++ unsignedOf loT ++ [OStoreRef loUB]
+                  ++ unsignedOf dT ++ [OStoreRef dUB]
+                  ++ [ OLoadRef hiUB, OConstInt 64
+                     , OInvokeVirtual biVal "shiftLeft" "(I)Ljava/math/BigInteger;"
+                     , OLoadRef loUB
+                     , OInvokeVirtual biVal "add" "(Ljava/math/BigInteger;)Ljava/math/BigInteger;"
+                     , OStoreRef divT
+                     , OLoadRef divT, OLoadRef dUB
+                     , OInvokeVirtual biVal "divideAndRemainder" "(Ljava/math/BigInteger;)[Ljava/math/BigInteger;"
+                     , OStoreRef arrT
+                     , OLoadRef arrT, OConstInt 0, OAALoad
+                     , OInvokeVirtual biVal "longValue" "()J", OStoreLong qT
+                     , OLoadRef arrT, OConstInt 1, OAALoad
+                     , OInvokeVirtual biVal "longValue" "()J", OStoreLong rT ]
+                boxed = [(VLong, [OLoadLong qT]), (VLong, [OLoadLong rT])]
+                (arrayOps, arraySlot, stK) = boxArgsToArray boxed stJ
+            (carrierOps, stL) <- wrapCarrier 2 arraySlot stK
+            Right (VRef, evalArgs ++ evalBI ++ arrayOps ++ carrierOps, stL)
+      _ -> multiStub splitM typesM stM
     wrapCarrier arityM arraySlot stM
       | arityM >= 2 && arityM <= 4 = case tupleCarrier arityM of
           Just carrier ->
@@ -4655,6 +4816,49 @@ cVoidPrimOp name args st = do
           ++ oN ++ coerceOps haveN VInt
           ++ [OInvokeStatic "java/lang/System" "arraycopy" "(Ljava/lang/Object;ILjava/lang/Object;II)V"]
           ++ discardVals rest ++ [ONull], st1)
+        _ -> Right (VRef, discardVals split ++ [ONull], st1)
+      -- @copy*ByteArray*Addr#@ family: the @Addr#@ side is a
+      -- @ByteArr@ carrier in this backend. To-addr primops take
+      -- @(src, srcOff, addr, len)@; the from-addr primop takes
+      -- @(addr, dst, dstOff, len)@ (native arg shapes). Both share
+      -- the @System.arraycopy@ shape over the carrier @bytes@.
+      copyAddrByteElem = case split of
+        (haveSrc, oSrc) : (haveSO, oSO) : (haveDst, oDst) : (haveN, oN) : rest ->
+          let (srcT, stA) = freshTemp VRef st1
+              (dstT, stB) = freshTemp VRef stA
+              (soT, stC) = freshTemp VInt stB
+              (nT, stD) = freshTemp VInt stC
+              bytesField = [OCheckCast "bridge/rt/ByteArr"
+                          , OGetField "bridge/rt/ByteArr" "bytes" "[B"]
+          in Right (VRef,
+            oSrc ++ coerceOps haveSrc VRef ++ bytesField ++ [OStoreRef srcT]
+            ++ oSO ++ coerceOps haveSO VInt ++ [OStoreInt soT]
+            ++ oDst ++ coerceOps haveDst VRef ++ bytesField ++ [OStoreRef dstT]
+            ++ oN ++ coerceOps haveN VInt ++ [OStoreInt nT]
+            ++ [ OLoadRef srcT, OLoadInt soT, OLoadRef dstT, OConstInt 0
+               , OLoadInt nT
+               , OInvokeStatic "java/lang/System" "arraycopy"
+                   "(Ljava/lang/Object;ILjava/lang/Object;II)V" ]
+            ++ discardVals rest ++ [ONull], stD)
+        _ -> Right (VRef, discardVals split ++ [ONull], st1)
+      copyFromAddrByteElem = case split of
+        (haveSrc, oSrc) : (haveDst, oDst) : (haveDO, oDO) : (haveN, oN) : rest ->
+          let (srcT, stA) = freshTemp VRef st1
+              (dstT, stB) = freshTemp VRef stA
+              (doT, stC) = freshTemp VInt stB
+              (nT', stD) = freshTemp VInt stC
+              bytesField = [OCheckCast "bridge/rt/ByteArr"
+                          , OGetField "bridge/rt/ByteArr" "bytes" "[B"]
+          in Right (VRef,
+            oSrc ++ coerceOps haveSrc VRef ++ bytesField ++ [OStoreRef srcT]
+            ++ oDst ++ coerceOps haveDst VRef ++ bytesField ++ [OStoreRef dstT]
+            ++ oDO ++ coerceOps haveDO VInt ++ [OStoreInt doT]
+            ++ oN ++ coerceOps haveN VInt ++ [OStoreInt nT']
+            ++ [ OLoadRef srcT, OConstInt 0, OLoadRef dstT, OLoadInt doT
+               , OLoadInt nT'
+               , OInvokeStatic "java/lang/System" "arraycopy"
+                   "(Ljava/lang/Object;ILjava/lang/Object;II)V" ]
+            ++ discardVals rest ++ [ONull], stD)
         _ -> Right (VRef, discardVals split ++ [ONull], st1)
       -- @setByteArray#@: fill a byte range through the carrier.
       -- Straight-line @Arrays.fill@: a hand loop would need a
@@ -4725,6 +4929,9 @@ cVoidPrimOp name args st = do
       | name == "writeTVar#" -> writeCell "bridge/rt/HsTVar"
       | Primop.isCopyByteArrayOp name -> copyByteElem
       | name == "copyMutableByteArray#" -> copyByteElem
+      | name == "copyMutableByteArrayNonOverlapping#" -> copyByteElem
+      | name == "copyAddrToByteArray#" -> copyFromAddrByteElem
+      | Closure.isAddrCopyByteArrayPrimop name -> copyAddrByteElem
       -- Typed @ByteArray@ stores (w273-s9c): element-scaled typed
       -- spellings and byte-offset @As*@ spellings, little-endian.
       | name `elem` ["writeInt64Array#", "writeWord64Array#"] ->
@@ -5585,7 +5792,7 @@ cApp fun args st = case resolveAppTarget fun st of
     TopTarget info owner
       | tiArity info > 0 && null args ->
           Right (VRef, topFunValue info owner (identName fun), st)
-      | length args == tiArity info -> do
+      | Closure.workerCallPlan (tiArity info) (length args) == Closure.DirectWorker -> do
           (split, st1) <- cArgsSplit args st
           (ops, st2) <- coerceSplit split (tiParams info) st1
           Right (tiRet info, ops ++ [OInvokeStatic owner (topCallName info (identName fun)) (tiDesc info)], st2)
@@ -5786,7 +5993,7 @@ cExtApp info args st
 -- chain through the runtime dispatcher.
 cLocalApp :: AstIdent -> LocalFun -> [AstArg] -> CState -> Either String (VType, [Op], CState)
 cLocalApp fun local args st
-  | length args == lfArity local = do
+  | Closure.workerCallPlan (lfArity local) (length args) == Closure.DirectWorker = do
       (slot, _) <- lookupLocal fun st
       (split, st1) <- cArgsSplit args st
       (ops, st2) <- coerceSplit split (lfParams local) st1
