@@ -137,7 +137,24 @@ public final class AddrPointerAtomicFamily implements PrimopFamilySpi {
     }
   }
 
-  /** Null/arity/slot-index guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  /**
+   * Null/arity/slot-index guard: fail closed on malformed slots, delegate unchanged otherwise.
+   *
+   * <p>Note [W288-05 AddrPointerAtomic branchless slot scan]: the hot path
+   * OR-accumulates every physical slot into one word and tests it once,
+   * {@code (slotOr >>> 16) != 0}. That single unsigned test subsumes both
+   * old per-slot compares: a negative slot sets high bits, and any slot
+   * past {@code 0xFFFF} (JVMS max_locals is u2) sets a bit at or above
+   * 16, so the accumulated word's high half is nonzero iff some slot is
+   * bad (OR is monotone: no bad slot can be masked by a good one). The
+   * observable verdict is unchanged -- only a bad word cold-delegates to
+   * {@link #checkSlots}, which attributes lane, position, and value
+   * exactly as before. Valid shapes fall through with zero per-slot
+   * branches and no helper call, which is the CAS/XCHG emit hot path.
+   * Emission itself is untouched: the generated sequence stays the same
+   * single {@code invokestatic} into the RTS VarHandle lane, so the
+   * seq-cst ordering owned by the RTS (INV-RTS-004) cannot drift here.
+   */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
     if (body == null) {
@@ -151,7 +168,16 @@ public final class AddrPointerAtomicFamily implements PrimopFamilySpi {
       if (a.length != wantArgs || r.length != wantResults) {
         throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
       }
-      checkSlots(op, a, r);
+      int slotOr = 0;
+      for (int s : a) {
+        slotOr |= s;
+      }
+      for (int s : r) {
+        slotOr |= s;
+      }
+      if ((slotOr >>> 16) != 0) {
+        checkSlots(op, a, r);
+      }
       body.emit(cb, a, r);
     };
   }
@@ -196,8 +222,12 @@ public final class AddrPointerAtomicFamily implements PrimopFamilySpi {
    * {@code invokestatic}, witness on the reference lane. B3 table-driven
    * shape with the row flattened to final captures (no per-emit virtual
    * dispatch); exact RTS targets kept. The hot lambda stays a straight
-   * line of loads plus one call, well under the C2 325 B inline budget;
-   * the operand load itself is outlined below.
+   * line of loads plus one call, well under the C2 325 B inline budget.
+   * W288-05: each operand load is inlined here (one {@code aload} plus
+   * one {@code checkcast} to the Addr lane) instead of funneling through
+   * a per-operand helper call, so a CAS emit is a single straight-line
+   * sequence with no emitter-side call layer between the guard and the
+   * {@code invokestatic}. The emitted bytecode is unchanged.
    */
   private static Primops.Emitter atomicEmitter(String method, MethodTypeDesc type, int operands) {
     if (operands == 2) {
@@ -205,8 +235,8 @@ public final class AddrPointerAtomicFamily implements PrimopFamilySpi {
       // AddrPointerAtomicOps.exchangeAddr. (3, 2); the VOID state lanes are
       // omitted from the slot arrays by the generic caller.
       return (cb, a, r) -> {
-        loadAddrOperand(cb, a[0]);
-        loadAddrOperand(cb, a[1]);
+        cb.aload(a[0]); cb.checkcast(CD_ADDR);
+        cb.aload(a[1]); cb.checkcast(CD_ADDR);
         cb.invokestatic(CD_OPS, method, type);
         cb.astore(r[0]);
       };
@@ -214,18 +244,12 @@ public final class AddrPointerAtomicFamily implements PrimopFamilySpi {
     // atomicCasAddrAddr#: (ADDR, ADDR, ADDR) -> ADDR via
     // AddrPointerAtomicOps.casAddr. (4, 2).
     return (cb, a, r) -> {
-      loadAddrOperand(cb, a[0]);
-      loadAddrOperand(cb, a[1]);
-      loadAddrOperand(cb, a[2]);
+      cb.aload(a[0]); cb.checkcast(CD_ADDR);
+      cb.aload(a[1]); cb.checkcast(CD_ADDR);
+      cb.aload(a[2]); cb.checkcast(CD_ADDR);
       cb.invokestatic(CD_OPS, method, type);
       cb.astore(r[0]);
     };
-  }
-
-  /** Outlined shared operand load: one checked address lane. */
-  private static void loadAddrOperand(java.lang.classfile.CodeBuilder cb, int slot) {
-    cb.aload(slot);
-    cb.checkcast(CD_ADDR);
   }
 
   @Override

@@ -140,12 +140,27 @@ public final class ByteArrayAtomicFamily implements PrimopFamilySpi {
    * cannot alias a valid zero-slot shape); negative slots refuse via the
    * cold slot arm. An exact-arity, non-negative shape delegates unchanged,
    * so valid arities emit byte-identical bodies.
+   *
+   * <p>Note [W288-05 ByteArrayAtomic branchless slot scan]: the hot path
+   * OR-accumulates every physical slot into one word and tests it once,
+   * {@code (slotOr >>> 16) != 0}. That single unsigned test subsumes both
+   * old per-slot compares: a negative slot sets high bits, and any slot
+   * past {@code 0xFFFF} (JVMS max_locals is u2) sets a bit at or above
+   * 16, so the accumulated word's high half is nonzero iff some slot is
+   * bad (OR is monotone: no bad slot can be masked by a good one). The
+   * observable verdict is unchanged -- only a bad word cold-delegates to
+   * {@link #requireSlots}, which attributes the first offending slot
+   * exactly as before. Valid shapes fall through with zero per-slot
+   * branches and no helper call, which is the CAS/fetch emit hot path.
+   * Emission itself is untouched: the generated sequence stays the same
+   * single {@code invokestatic} into the RTS VarHandle lane, so the
+   * seq-cst ordering owned by the RTS (INV-RTS-004) cannot drift here.
    */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
     Objects.requireNonNull(op, "bytearrayatomic emitter op must not be null");
     Objects.requireNonNull(body,
-        "bytearrayatomic ".concat(op).concat(" emitter body must not be null"));
+        () -> "bytearrayatomic ".concat(op).concat(" emitter body must not be null"));
     return (cb, a, r) -> {
       if (cb == null) {
         throw refuseBuilder(op);
@@ -155,7 +170,16 @@ public final class ByteArrayAtomicFamily implements PrimopFamilySpi {
       if (sawArgs != wantArgs || sawResults != wantResults) {
         throw refuseArity(op, sawArgs, sawResults, wantArgs, wantResults);
       }
-      requireSlots(op, a, r);
+      int slotOr = 0;
+      for (int s : a) {
+        slotOr |= s;
+      }
+      for (int s : r) {
+        slotOr |= s;
+      }
+      if ((slotOr >>> 16) != 0) {
+        requireSlots(op, a, r);
+      }
       body.emit(cb, a, r);
     };
   }

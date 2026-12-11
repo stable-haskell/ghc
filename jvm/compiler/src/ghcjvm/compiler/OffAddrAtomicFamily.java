@@ -172,6 +172,21 @@ public final class OffAddrAtomicFamily implements PrimopFamilySpi {
    * unchanged otherwise. The audit probe ({@code null}, {@code []}, {@code
    * []}) refuses closed here via the null arm (fail-closed parity with the
    * ArrayFamily precedent: no emission, an attributed diagnostic).
+   *
+   * <p>Note [W288-05 OffAddrAtomic branchless slot scan]: the hot path
+   * OR-accumulates every physical slot into one word and tests it once,
+   * {@code (slotOr >>> 16) != 0}. That single unsigned test subsumes both
+   * old per-slot compares: a negative slot sets high bits, and any slot
+   * past {@code 0xFFFF} (JVMS max_locals is u2) sets a bit at or above
+   * 16, so the accumulated word's high half is nonzero iff some slot is
+   * bad (OR is monotone: no bad slot can be masked by a good one). The
+   * observable verdict is unchanged -- only a bad word cold-delegates to
+   * {@link #checkSlots}, which attributes lane, position, and value
+   * exactly as before. Valid shapes fall through with zero per-slot
+   * branches and no helper call, which is the CAS/RMW emit hot path.
+   * Emission itself is untouched: the generated sequence stays the same
+   * single {@code invokevirtual} into the RTS VarHandle lane, so the
+   * seq-cst ordering owned by the RTS (INV-RTS-004) cannot drift here.
    */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
@@ -184,7 +199,16 @@ public final class OffAddrAtomicFamily implements PrimopFamilySpi {
       if (a.length != wantArgs || r.length != wantResults) {
         throw refuseArity(op, slotCount(a), slotCount(r), wantArgs, wantResults);
       }
-      checkSlots(op, a, r);
+      int slotOr = 0;
+      for (int s : a) {
+        slotOr |= s;
+      }
+      for (int s : r) {
+        slotOr |= s;
+      }
+      if ((slotOr >>> 16) != 0) {
+        checkSlots(op, a, r);
+      }
       body.emit(cb, a, r);
     };
   }
