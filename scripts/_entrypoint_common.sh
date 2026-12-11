@@ -239,50 +239,112 @@ entry_resolve_make() {
   entry_fail "no make: \$MAKE unset and no non-SIP gmake/make on PATH or the Nix dirs (export MAKE=<nix gmake>)"
 }
 
+# True when $1 (a java binary) banners the wanted flavor at major
+# 25. The banner, not the path, decides: a Temurin-21 JAVA_HOME must
+# not pass for a 25 lane, and a store path hash must not fake "25".
+# Hermetic seams: ENTRYPOINT_NIX_STORE (default /nix/store) and
+# ENTRYPOINT_JVM_DIR (default /Library/JavaVirtualMachines).
+entry_jdk_matches() {
+  local java_bin="$1" flavor="$2" banner home
+  [[ -x "${java_bin}" ]] || return 1
+  home="$(dirname "$(dirname "${java_bin}")")"
+  banner="$("${java_bin}" -version 2>&1)" || banner=""
+  case "${banner}" in
+    *'"25'* | *'Temurin-25'* | *'GraalVM 25'* | *'Temurin 25'* | *' 25+'*) ;;
+    *) return 1 ;;
+  esac
+  case "${flavor}" in
+    temurin)
+      case "${banner} ${home}" in *[Tt]emurin*) return 0 ;; *) return 1 ;; esac
+      ;;
+    graal)
+      case "${banner} ${home}" in *[Gg]raal*) return 0 ;; *) return 1 ;; esac
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 # Resolve JAVA_HOME for a JVM flavor (temurin|graal). Prints the dir.
-# Explicit $JAVA_HOME wins when it exists and matches the flavor;
-# else a PATH java whose version banner matches; else the first
-# /nix/store JDK of the flavor. Fail closed when none found.
+# A matching $JAVA_HOME wins; a JAVA_HOME naming a nonexistent JDK
+# fails fast (broken explicit setting), while a valid JDK of the
+# wrong flavor/major only warns and falls through (remote builders
+# export a Temurin JAVA_HOME into graal lanes, and perf-wave "all"
+# needs both flavors in one run). Then PATH, macOS JVM dirs, then
+# the Nix store. Fails closed when no candidate banners flavor+25.
 entry_resolve_jdk() {
-  local flavor="$1" jh banner pat cand
+  local flavor="$1" cand home pat reason=""
   case "${flavor}" in
     temurin) pat='*temurin*25*' ;;
     graal) pat='*graalvm*25*' ;;
     *) entry_fail "unknown JDK flavor '${flavor}' (want temurin|graal)" ;;
   esac
   if [[ -n "${JAVA_HOME:-}" ]]; then
-    [[ -x "${JAVA_HOME}/bin/java" ]] \
-      || entry_fail "JAVA_HOME='${JAVA_HOME}' has no bin/java (need a ${flavor} 25 JDK)"
-    case "${flavor}" in
-      temurin)
-        case "${JAVA_HOME}" in
-          *[Tt]emurin*) printf '%s\n' "${JAVA_HOME}"; return 0 ;;
-          *) entry_fail "JAVA_HOME='${JAVA_HOME}' is not a Temurin JDK (need ${pat})" ;;
-        esac
-        ;;
-      graal)
-        case "${JAVA_HOME}" in
-          *[Gg]raal*) printf '%s\n' "${JAVA_HOME}"; return 0 ;;
-          *) entry_fail "JAVA_HOME='${JAVA_HOME}' is not a GraalVM JDK (need ${pat})" ;;
-        esac
-        ;;
-    esac
+    if [[ ! -x "${JAVA_HOME}/bin/java" ]]; then
+      entry_fail "no ${flavor} 25 JDK: JAVA_HOME='${JAVA_HOME}' has no bin/java (set JAVA_HOME to a valid ${flavor} 25 JDK or unset it)"
+    elif entry_jdk_matches "${JAVA_HOME}/bin/java" "${flavor}"; then
+      printf '%s\n' "${JAVA_HOME}"
+      return 0
+    else
+      reason="JAVA_HOME='${JAVA_HOME}' is not a ${flavor} 25 JDK"
+    fi
+    entry_log "preflight: ignoring ${reason}; searching for a ${flavor} 25 JDK"
   fi
   cand="$(command -v java 2>/dev/null || true)"
-  if [[ -n "${cand}" && -x "${cand}" ]]; then
-    banner="$("${cand}" -version 2>&1)" || banner=""
-    case "${flavor}:${banner}" in
-      temurin:*[Tt]emurin*) jh="$(dirname "$(dirname "${cand}")")"; printf '%s\n' "${jh}"; return 0 ;;
-      graal:*[Gg]raalVM*) jh="$(dirname "$(dirname "${cand}")")"; printf '%s\n' "${jh}"; return 0 ;;
-    esac
+  if [[ -n "${cand}" ]] && entry_jdk_matches "${cand}" "${flavor}"; then
+    home="$(dirname "$(dirname "${cand}")")"
+    printf '%s\n' "${home}"
+    return 0
   fi
-  for cand in /nix/store/${pat}; do
-    if [[ -x "${cand}/bin/java" ]]; then
+  for cand in "${ENTRYPOINT_JVM_DIR:-/Library/JavaVirtualMachines}/"${pat}.jdk/Contents/Home; do
+    if entry_jdk_matches "${cand}/bin/java" "${flavor}"; then
       printf '%s\n' "${cand}"
       return 0
     fi
   done
-  entry_fail "no ${flavor} 25 JDK: set JAVA_HOME to ${pat} (need bin/java)"
+  for cand in "${ENTRYPOINT_NIX_STORE:-/nix/store}/"${pat}; do
+    if entry_jdk_matches "${cand}/bin/java" "${flavor}"; then
+      printf '%s\n' "${cand}"
+      return 0
+    fi
+  done
+  entry_fail "no ${flavor} 25 JDK: ${reason:-no candidate matched} (set JAVA_HOME to a ${flavor} 25 JDK with bin/java)"
+}
+
+# True when $1 is an executable python importing jsonschema. The
+# bench chain reaches the validator through the target compiler, so
+# this probe (not a path sniff) is the preflight gate: it catches a
+# mismatched PYTHONPATH/site-packages pairing on remote builders.
+entry_python_ok() {
+  [[ -x "$1" ]] || return 1
+  "$1" -c 'import jsonschema' >/dev/null 2>&1
+}
+
+# Resolve the python for perf/runner legs. Prints the binary.
+# Explicit $PYTHON must pass the jsonschema probe or fail fast;
+# else PATH, the Nix profiles, then Nix-store python3.12/3.13.
+# ENTRYPOINT_NIX_STORE overrides the store root (hermetic seam).
+entry_resolve_python() {
+  local cand
+  if [[ -n "${PYTHON:-}" ]]; then
+    [[ -x "${PYTHON}" ]] \
+      || entry_fail "PYTHON='${PYTHON}' is missing or not executable (need a Nix python3 that imports jsonschema)"
+    entry_python_ok "${PYTHON}" \
+      || entry_fail "PYTHON='${PYTHON}' cannot import jsonschema (need the pinned Nix python; sanitize PYTHONPATH or unset PYTHON)"
+    printf '%s\n' "${PYTHON}"
+    return 0
+  fi
+  for cand in "$(command -v python3 2>/dev/null || true)" \
+    "${HOME}/.nix-profile/bin/python3" \
+    "/nix/var/nix/profiles/default/bin/python3" \
+    "${ENTRYPOINT_NIX_STORE:-/nix/store}"/*python3.13*/bin/python3 \
+    "${ENTRYPOINT_NIX_STORE:-/nix/store}"/*python3.12*/bin/python3 \
+    "${ENTRYPOINT_NIX_STORE:-/nix/store}"/*python3.11*/bin/python3; do
+    if entry_python_ok "${cand}"; then
+      printf '%s\n' "${cand}"
+      return 0
+    fi
+  done
+  entry_fail "no python3 with jsonschema on PATH, in the Nix profiles or store (enter nix develop or export PYTHON=<nix python3 with jsonschema>)"
 }
 
 # Validate a caller-owned chmod-600 Seatbelt profile named by $1.
@@ -306,23 +368,65 @@ entry_ensure_profile() {
   printf '%s\n' "${val}"
 }
 
-# Freshness for JVM lanes: the boot-archive validation receipt must
-# exist, and nothing under jvm/ may be newer than it (stale artifacts
-# fail closed before any build minute is spent).
-entry_check_jvm_build_fresh() {
-  local build_root receipt="" cand newer
-  build_root="$(entry_build_root)"
+entry_find_boot_receipt() {
+  local root="$1" cand
   for cand in \
-    "${build_root}/boot-archive/boot-native-receipt.json" \
-    "${build_root}/boot-archive/boot-archive-producer-receipt.sha256" \
-    "${build_root}/boot-archive/validation-receipt.json"; do
+    "${root}/boot-archive/boot-native-receipt.json" \
+    "${root}/boot-archive/boot-archive-producer-receipt.sha256" \
+    "${root}/boot-archive/validation-receipt.json" \
+    "${root}/boot-archive/.boot-epoch.sha256" \
+    "${root}/validation-receipt.json" \
+    "${root}/.boot-epoch.sha256"; do
     if [[ -f "${cand}" ]]; then
-      receipt="${cand}"
-      break
+      printf '%s\n' "${cand}"
+      return 0
     fi
   done
+  return 1
+}
+
+# Freshness for JVM lanes. Receipts are discovered in the build
+# root, its fleet golden-build snapshot, and the remote
+# boot-snapshots (ENTRYPOINT_BOOT_SNAPSHOTS, colon-separated,
+# defaults to the d3/d4/d5 snapshot dirs). A receipt carrying a
+# 40-hex "commit" pin must match HEAD; otherwise nothing under
+# jvm/ may be newer than the receipt. Stale/missing fail closed
+# before any build minute is spent.
+entry_check_jvm_build_fresh() {
+  local build_root receipt="" root rest snaps newer commit head
+  build_root="$(entry_build_root)"
+  for root in "${build_root}" "${build_root}/fleet/golden-build"; do
+    receipt="$(entry_find_boot_receipt "${root}" || true)"
+    [[ -n "${receipt}" ]] && break
+  done
+  if [[ -z "${receipt}" ]]; then
+    snaps="${ENTRYPOINT_BOOT_SNAPSHOTS:-/private/tmp/d3-boot-snap:/private/tmp/d4-boot-snap:/private/tmp/d5-boot-snap:/tmp/d3-boot-snap:/tmp/d4-boot-snap:/tmp/d5-boot-snap}"
+    rest="${snaps}"
+    while [[ -n "${rest}" ]]; do
+      case "${rest}" in
+        *:*)
+          root="${rest%%:*}"
+          rest="${rest#*:}"
+          ;;
+        *)
+          root="${rest}"
+          rest=""
+          ;;
+      esac
+      [[ -n "${root}" ]] || continue
+      receipt="$(entry_find_boot_receipt "${root}" || true)"
+      [[ -n "${receipt}" ]] && break
+    done
+  fi
   [[ -n "${receipt}" ]] \
-    || entry_fail "stale build: missing boot-archive receipt under ${build_root}/boot-archive (rebuild the boot archive first)"
+    || entry_fail "stale build: no boot-archive receipt under ${build_root}/boot-archive, ${build_root}/fleet/golden-build or the boot-snapshots (run make prepare-boot-archive first)"
+  commit="$(grep -o -E '"commit"[[:space:]]*:[[:space:]]*"[0-9a-f]{40}"' "${receipt}" 2>/dev/null | grep -o -E '[0-9a-f]{40}' | head -n 1)" || commit=""
+  if [[ -n "${commit}" ]]; then
+    head="$(git rev-parse HEAD 2>/dev/null || true)"
+    if [[ -n "${head}" && "${head}" != "${commit}" ]]; then
+      entry_fail "stale build: ${receipt} pins commit ${commit} but HEAD is ${head} (rebuild the boot archive first)"
+    fi
+  fi
   if [[ -d "$(entry_repo_root)/jvm" ]]; then
     newer="$(find "$(entry_repo_root)/jvm" -newer "${receipt}" -print -quit 2>/dev/null)" || newer=""
     if [[ -n "${newer}" ]]; then

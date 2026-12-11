@@ -106,6 +106,10 @@ RUN_SUITE35="${REPO}/scripts/run_canonical_multibackend_suite35.py"
 # ---- Early fail-closed preflight (BEFORE any long campaign) ----
 entry_check_disk_min_gb 30 "." "/tmp"
 entry_check_git_rev "${REV}" "${ALLOW_NO_GIT}" "${ALLOW_DIRTY}"
+PERF_PYTHON="$(entry_resolve_python)"
+export PYTHON="${PERF_PYTHON}"
+PATH="$(dirname "${PERF_PYTHON}"):${PATH}"
+export PATH
 
 if [[ -z "${OUT_DIR}" ]]; then
   # Runner requires --out outside the repo (require_out_dir).
@@ -147,10 +151,11 @@ fi
 if [[ " ${TARGETS[*]} " == *" clr "* || " ${TARGETS[*]} " == *" wasmgc "* || " ${TARGETS[*]} " == *" llvm "* ]]; then
   COMPILER_BIN="$(entry_check_native_cli_fresh)"
 fi
+TEMURIN_JAVA_HOME=""; GRAAL_JAVA_HOME=""
 for leg in "${TARGETS[@]}"; do
   case "${leg}" in
-    temurin) entry_resolve_jdk temurin >/dev/null ;;
-    graal) entry_resolve_jdk graal >/dev/null ;;
+    temurin) TEMURIN_JAVA_HOME="$(entry_resolve_jdk temurin)" ;;
+    graal) GRAAL_JAVA_HOME="$(entry_resolve_jdk graal)" ;;
   esac
 done
 
@@ -162,14 +167,24 @@ print_wave_plan() {
   printf 'mode: %s\n' "${MODE}"
   printf 'PIN_SHA: %s\n' "$(git rev-parse HEAD 2>/dev/null || printf 'no-git')"
   printf 'budget-seconds: %s\n' "${BUDGET_SECONDS}"
+  printf 'PYTHON=%s\n' "${PERF_PYTHON}"
   printf 'JAVA_HOME=%s\n' "${JAVA_HOME:-}"
+  if [[ -n "${TEMURIN_JAVA_HOME}" ]]; then
+    printf 'JAVA_HOME (temurin)=%s\n' "${TEMURIN_JAVA_HOME}"
+  fi
+  if [[ -n "${GRAAL_JAVA_HOME}" ]]; then
+    printf 'JAVA_HOME (graal)=%s\n' "${GRAAL_JAVA_HOME}"
+  fi
   for leg in "${TARGETS[@]}"; do
     case "${leg}" in
       temurin | graal)
-        jh="$(entry_resolve_jdk "${leg}")"
+        case "${leg}" in
+          temurin) jh="${TEMURIN_JAVA_HOME}" ;;
+          *) jh="${GRAAL_JAVA_HOME}" ;;
+        esac
         for m in "${MODES[@]}"; do
-          printf 'CMD: python3 %s --tier all --mode %s --jvm %s --java %s/bin/java --budget-seconds %s --out %s/bench-%s-%s --json %s/bench-%s-%s.json\n' \
-            "${RUN_BENCH}" "${m}" "${leg}" "${jh}" "${BUDGET_SECONDS}" "${OUT_DIR}" "${leg}" "${m}" "${OUT_DIR}" "${leg}" "${m}"
+          printf 'CMD: %s %s --tier all --mode %s --jvm %s --java %s/bin/java --budget-seconds %s --out %s/bench-%s-%s --json %s/bench-%s-%s.json\n' \
+            "${PERF_PYTHON}" "${RUN_BENCH}" "${m}" "${leg}" "${jh}" "${BUDGET_SECONDS}" "${OUT_DIR}" "${leg}" "${m}" "${OUT_DIR}" "${leg}" "${m}"
         done
         ;;
       clr | wasmgc | llvm)
@@ -178,8 +193,8 @@ print_wave_plan() {
           wasmgc) suite_target="wasmgc" ;;
           *) suite_target="llvm-pb" ;;
         esac
-        printf 'CMD: python3 %s --compiler %s --targets %s --out %s/suite35-%s.json\n' \
-          "${RUN_SUITE35}" "${COMPILER_BIN}" "${suite_target}" "${OUT_DIR}" "${leg}"
+        printf 'CMD: %s %s --compiler %s --targets %s --out %s/suite35-%s.json\n' \
+          "${PERF_PYTHON}" "${RUN_SUITE35}" "${COMPILER_BIN}" "${suite_target}" "${OUT_DIR}" "${leg}"
         ;;
     esac
   done
@@ -192,14 +207,17 @@ run_wave_plan() {
   for leg in "${TARGETS[@]}"; do
     case "${leg}" in
       temurin | graal)
-        jh="$(entry_resolve_jdk "${leg}")"
+        case "${leg}" in
+          temurin) jh="${TEMURIN_JAVA_HOME}" ;;
+          *) jh="${GRAAL_JAVA_HOME}" ;;
+        esac
         for m in "${MODES[@]}"; do
-          args=(python3 "${RUN_BENCH}" --tier all --mode "${m}" --jvm "${leg}"
+          args=("${PERF_PYTHON}" "${RUN_BENCH}" --tier all --mode "${m}" --jvm "${leg}"
             --java "${jh}/bin/java" --budget-seconds "${BUDGET_SECONDS}"
             --out "${OUT_DIR}/bench-${leg}-${m}"
             --json "${OUT_DIR}/bench-${leg}-${m}.json")
           entry_log "wave: ${args[*]}"
-          "${args[@]}"
+          JAVA_HOME="${jh}" "${args[@]}"
         done
         ;;
       clr | wasmgc | llvm)
@@ -208,7 +226,7 @@ run_wave_plan() {
           wasmgc) suite_target="wasmgc" ;;
           *) suite_target="llvm-pb" ;;
         esac
-        args=(python3 "${RUN_SUITE35}" --compiler "${COMPILER_BIN}"
+        args=("${PERF_PYTHON}" "${RUN_SUITE35}" --compiler "${COMPILER_BIN}"
           --targets "${suite_target}" --out "${OUT_DIR}/suite35-${leg}.json")
         entry_log "wave: ${args[*]}"
         "${args[@]}"
