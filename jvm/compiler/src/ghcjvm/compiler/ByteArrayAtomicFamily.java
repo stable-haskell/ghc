@@ -174,38 +174,105 @@ public final class ByteArrayAtomicFamily implements PrimopFamilySpi {
    * loop for any future row shape, so the accumulation remains total,
    * and a bad word still cold-delegates to {@link #requireSlots}.
    */
+  // Note [W295-01 ByteArrayAtomic arity-specialized guard]: the W291-07
+  // unrolled scan still paid two tableswitches on the captured
+  // `wantArgs`/`wantResults` fields per emit. The guard is now selected
+  // once at construction-time (outside any emit) by arg arity, so every
+  // hot lambda is a straight-line null/arity/OR-test/emit sequence with
+  // zero dispatch on shape fields. The `default` arm keeps a total loop
+  // lane for any future row shape. Verdicts, refusal texts, the
+  // `(slotOr >>> 16) != 0` test, and the emitted bytecode are unchanged:
+  // only the dispatch location moved (INV-RTS-004 untouched -- the RTS
+  // VarHandle lane still owns seq-cst ordering).
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
     Objects.requireNonNull(op, "bytearrayatomic emitter op must not be null");
     Objects.requireNonNull(body,
         () -> "bytearrayatomic ".concat(op).concat(" emitter body must not be null"));
-    return (cb, a, r) -> {
-      if (cb == null) {
-        throw refuseBuilder(op);
-      }
-      int sawArgs = slotCount(a);
-      int sawResults = slotCount(r);
-      if (sawArgs != wantArgs || sawResults != wantResults) {
-        throw refuseArity(op, sawArgs, sawResults, wantArgs, wantResults);
-      }
-      int slotOr = 0;
-      switch (wantArgs) {
-        case 4 -> slotOr |= a[0] | a[1] | a[2] | a[3];
-        case 3 -> slotOr |= a[0] | a[1] | a[2];
-        case 2 -> slotOr |= a[0] | a[1];
-        case 1 -> slotOr |= a[0];
-        default -> { for (int s : a) { slotOr |= s; } }
-      }
-      switch (wantResults) {
-        case 2 -> slotOr |= r[0] | r[1];
-        case 1 -> slotOr |= r[0];
-        case 0 -> { }
-        default -> { for (int s : r) { slotOr |= s; } }
-      }
-      if ((slotOr >>> 16) != 0) {
-        requireSlots(op, a, r);
-      }
-      body.emit(cb, a, r);
+    return switch (wantArgs) {
+      case 2 -> (cb, a, r) -> {
+        if (cb == null) {
+          throw refuseBuilder(op);
+        }
+        int sawArgs = slotCount(a);
+        int sawResults = slotCount(r);
+        if (sawArgs != wantArgs || sawResults != wantResults) {
+          throw refuseArity(op, sawArgs, sawResults, wantArgs, wantResults);
+        }
+        int slotOr = a[0] | a[1];
+        if (wantResults == 1) {
+          slotOr |= r[0];
+        } else if (wantResults == 2) {
+          slotOr |= r[0] | r[1];
+        } else if (wantResults != 0) {
+          for (int s : r) { slotOr |= s; }
+        }
+        if ((slotOr >>> 16) != 0) {
+          requireSlots(op, a, r);
+        }
+        body.emit(cb, a, r);
+      };
+      case 3 -> (cb, a, r) -> {
+        if (cb == null) {
+          throw refuseBuilder(op);
+        }
+        int sawArgs = slotCount(a);
+        int sawResults = slotCount(r);
+        if (sawArgs != wantArgs || sawResults != wantResults) {
+          throw refuseArity(op, sawArgs, sawResults, wantArgs, wantResults);
+        }
+        int slotOr = a[0] | a[1] | a[2];
+        if (wantResults == 1) {
+          slotOr |= r[0];
+        } else if (wantResults == 2) {
+          slotOr |= r[0] | r[1];
+        } else if (wantResults != 0) {
+          for (int s : r) { slotOr |= s; }
+        }
+        if ((slotOr >>> 16) != 0) {
+          requireSlots(op, a, r);
+        }
+        body.emit(cb, a, r);
+      };
+      case 4 -> (cb, a, r) -> {
+        if (cb == null) {
+          throw refuseBuilder(op);
+        }
+        int sawArgs = slotCount(a);
+        int sawResults = slotCount(r);
+        if (sawArgs != wantArgs || sawResults != wantResults) {
+          throw refuseArity(op, sawArgs, sawResults, wantArgs, wantResults);
+        }
+        int slotOr = a[0] | a[1] | a[2] | a[3];
+        if (wantResults == 1) {
+          slotOr |= r[0];
+        } else if (wantResults == 2) {
+          slotOr |= r[0] | r[1];
+        } else if (wantResults != 0) {
+          for (int s : r) { slotOr |= s; }
+        }
+        if ((slotOr >>> 16) != 0) {
+          requireSlots(op, a, r);
+        }
+        body.emit(cb, a, r);
+      };
+      default -> (cb, a, r) -> {
+        if (cb == null) {
+          throw refuseBuilder(op);
+        }
+        int sawArgs = slotCount(a);
+        int sawResults = slotCount(r);
+        if (sawArgs != wantArgs || sawResults != wantResults) {
+          throw refuseArity(op, sawArgs, sawResults, wantArgs, wantResults);
+        }
+        int slotOr = 0;
+        for (int s : a) { slotOr |= s; }
+        for (int s : r) { slotOr |= s; }
+        if ((slotOr >>> 16) != 0) {
+          requireSlots(op, a, r);
+        }
+        body.emit(cb, a, r);
+      };
     };
   }
 

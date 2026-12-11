@@ -192,35 +192,95 @@ public final class OffAddrAtomicFamily implements PrimopFamilySpi {
    * already refused a null carrier, so the arity diagnostic reads the
    * lengths directly.
    */
+  // Note [W295-01 OffAddrAtomic arity-specialized guard]: the W291-07
+  // unrolled scan still paid two tableswitches on the captured shape
+  // fields per emit. The guard is now selected once at
+  // construction-time by arg arity, so every hot lambda is a
+  // straight-line null/arity/OR-test/emit sequence with zero dispatch
+  // on shape fields (the `default` arm keeps a total loop lane for any
+  // future row shape). Verdicts, refusal texts, the
+  // `(slotOr >>> 16) != 0` test, and emitted bytecode are unchanged;
+  // the RTS VarHandle lane still owns seq-cst ordering (INV-RTS-004).
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
     Objects.requireNonNull(body,
         () -> "offaddratomic ".concat(op).concat(" emitter body must not be null"));
-    return (cb, a, r) -> {
-      if (cb == null || a == null || r == null) {
-        throw refuseNullSlots(op, wantArgs, wantResults);
-      }
-      if (a.length != wantArgs || r.length != wantResults) {
-        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
-      }
-      int slotOr = 0;
-      switch (wantArgs) {
-        case 4 -> slotOr |= a[0] | a[1] | a[2] | a[3];
-        case 3 -> slotOr |= a[0] | a[1] | a[2];
-        case 2 -> slotOr |= a[0] | a[1];
-        case 1 -> slotOr |= a[0];
-        default -> { for (int s : a) { slotOr |= s; } }
-      }
-      switch (wantResults) {
-        case 2 -> slotOr |= r[0] | r[1];
-        case 1 -> slotOr |= r[0];
-        case 0 -> { }
-        default -> { for (int s : r) { slotOr |= s; } }
-      }
-      if ((slotOr >>> 16) != 0) {
-        checkSlots(op, a, r);
-      }
-      body.emit(cb, a, r);
+    return switch (wantArgs) {
+      case 1 -> (cb, a, r) -> {
+        if (cb == null || a == null || r == null) {
+          throw refuseNullSlots(op, wantArgs, wantResults);
+        }
+        if (a.length != wantArgs || r.length != wantResults) {
+          throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+        }
+        int slotOr = a[0];
+        if (wantResults == 1) {
+          slotOr |= r[0];
+        } else if (wantResults == 2) {
+          slotOr |= r[0] | r[1];
+        } else if (wantResults != 0) {
+          for (int s : r) { slotOr |= s; }
+        }
+        if ((slotOr >>> 16) != 0) {
+          checkSlots(op, a, r);
+        }
+        body.emit(cb, a, r);
+      };
+      case 2 -> (cb, a, r) -> {
+        if (cb == null || a == null || r == null) {
+          throw refuseNullSlots(op, wantArgs, wantResults);
+        }
+        if (a.length != wantArgs || r.length != wantResults) {
+          throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+        }
+        int slotOr = a[0] | a[1];
+        if (wantResults == 1) {
+          slotOr |= r[0];
+        } else if (wantResults == 2) {
+          slotOr |= r[0] | r[1];
+        } else if (wantResults != 0) {
+          for (int s : r) { slotOr |= s; }
+        }
+        if ((slotOr >>> 16) != 0) {
+          checkSlots(op, a, r);
+        }
+        body.emit(cb, a, r);
+      };
+      case 3 -> (cb, a, r) -> {
+        if (cb == null || a == null || r == null) {
+          throw refuseNullSlots(op, wantArgs, wantResults);
+        }
+        if (a.length != wantArgs || r.length != wantResults) {
+          throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+        }
+        int slotOr = a[0] | a[1] | a[2];
+        if (wantResults == 1) {
+          slotOr |= r[0];
+        } else if (wantResults == 2) {
+          slotOr |= r[0] | r[1];
+        } else if (wantResults != 0) {
+          for (int s : r) { slotOr |= s; }
+        }
+        if ((slotOr >>> 16) != 0) {
+          checkSlots(op, a, r);
+        }
+        body.emit(cb, a, r);
+      };
+      default -> (cb, a, r) -> {
+        if (cb == null || a == null || r == null) {
+          throw refuseNullSlots(op, wantArgs, wantResults);
+        }
+        if (a.length != wantArgs || r.length != wantResults) {
+          throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+        }
+        int slotOr = 0;
+        for (int s : a) { slotOr |= s; }
+        for (int s : r) { slotOr |= s; }
+        if ((slotOr >>> 16) != 0) {
+          checkSlots(op, a, r);
+        }
+        body.emit(cb, a, r);
+      };
     };
   }
 

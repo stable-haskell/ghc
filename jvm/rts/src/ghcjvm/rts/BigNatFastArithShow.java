@@ -63,8 +63,22 @@ final class BigNatFastArithShow {
         return (((long) INVALID) << 32) | (0xFFFFFFFFL);
       }
       int n = raw >>> 3;
-      while (n > 0 && ba.readInt64((n - 1) << 3) == 0L) {
-        n--;
+      // W295: one guarded view fetch for the whole trim scan (the same
+      // `wordsIfUnpinned` gate `snapshotView` uses; `n <= vw.length`
+      // keeps every scanned index inside the live backing, where
+      // `vw[i]` is exactly limb `i`). The per-limb `readInt64` loop
+      // stays bit-identical for pinned, BE, or short views. Zero
+      // behavior change: same trimmed count, same sign, same
+      // INVALID shapes (general view-shape gating, INV-QUAL-006).
+      long[] vw = HEAP_WORDS_LE ? ba.wordsIfUnpinned() : null;
+      if (vw != null && n <= vw.length) {
+        while (n > 0 && vw[n - 1] == 0L) {
+          n--;
+        }
+      } else {
+        while (n > 0 && ba.readInt64((n - 1) << 3) == 0L) {
+          n--;
+        }
       }
       if (n == 0) {
         return (((long) INVALID) << 32);
@@ -166,28 +180,52 @@ final class BigNatFastArithShow {
 
   /**
    * W278/w292-e10: unsigned decimal digit count of one limb in pure longs
-   * (no {@code long[]} magnitude staging, no chunk vector). Binary search
-   * over {@link #POW10_THRESHOLDS} decides the width in at most five
-   * unsigned compares (the old nested cascade paid up to sixteen
-   * sequential compares on the common small-value path); zero answers one
-   * digit ({@code "0"}), exactly like the decimal engine's empty case.
-   * Answers identical to the cascade on every {@code u < 2^64}.
+   * (no {@code long[]} magnitude staging, no chunk vector); zero answers
+   * one digit ({@code "0"}), exactly like the decimal engine's empty case.
+   * W295: a leading-zeros estimate corrected against
+   * {@link #POW10_THRESHOLDS} (see the body) decides the width in about
+   * two unsigned compares on the common path. Answers identical to the
+   * former binary search on every {@code u < 2^64}.
    */
   static int decimalDigitsUnsigned(long u) {
     if (u == 0L) {
       return 1;
     }
-    int lo = 0;
-    int hi = POW10_THRESHOLDS.length;
-    while (lo < hi) {
-      int mid = (lo + hi) >>> 1;
-      if (Long.compareUnsigned(u, POW10_THRESHOLDS[mid]) < 0) {
-        hi = mid;
-      } else {
-        lo = mid + 1;
-      }
+    // W295: leading-zeros estimate plus exact threshold correction.
+    // `bits * 1233 >> 12` approximates `floor(bits * log10(2))` within
+    // one for every bits in [1, 64], so the estimate lands within one
+    // digit of the truth; the two correction loops then settle on the
+    // unique `d` with `10^(d-1) <= u < 10^d` by construction (each
+    // step strictly moves `d` toward that fixed point, and the
+    // `d < 20` / `d > 1` guards keep every table index in [0, 18]).
+    // Answers are therefore identical to the binary search above on
+    // every `u < 2^64` -- including every power-of-ten seam -- while
+    // the common small-value path pays one multiply and about two
+    // unsigned compares instead of five search iterations.
+    int bits = 64 - Long.numberOfLeadingZeros(u);
+    int d = ((bits * 1233) >>> 12) + 1;
+    while (d < 20 && Long.compareUnsigned(u, POW10_THRESHOLDS[d - 1]) >= 0) {
+      d++;
     }
-    return lo + 1;
+    while (d > 1 && Long.compareUnsigned(u, POW10_THRESHOLDS[d - 2]) < 0) {
+      d--;
+    }
+    return d;
+  }
+
+  // W295: two-digit ASCII pairs "00".."99" for the tiny-Show lane.
+  // Static and read-only after class init; indexed only by a value in
+  // [0, 100) proven at each site, so every lookup is exact-size and
+  // division-free. Sized by decimal place only (INV-QUAL-006).
+  private static final byte[] SMALL_PAIRS = buildSmallPairs();
+
+  private static byte[] buildSmallPairs() {
+    byte[] t = new byte[200];
+    for (int i = 0; i < 100; i++) {
+      t[i << 1] = (byte) ('0' + i / 10);
+      t[(i << 1) + 1] = (byte) ('0' + i % 10);
+    }
+    return t;
   }
 
   /**
@@ -201,6 +239,16 @@ final class BigNatFastArithShow {
    * multiply-subtract remainders throughout).
    */
   static void writeTopDecimal(byte[] buf, int start, int end, long v) {
+    // W295: exact two-digit head from the pair table -- no unsigned
+    // divmod-by-100 on the width-2 tail the small-Show lanes hit most.
+    // The caller guarantee `v < 10^(end-start)` makes `v < 100` here,
+    // and `v >= 0` keeps the table index in [0, 200) on every input.
+    if (end - start == 2 && v >= 0L && v < 100L) {
+      int vi = ((int) v) << 1;
+      buf[start] = SMALL_PAIRS[vi];
+      buf[start + 1] = SMALL_PAIRS[vi + 1];
+      return;
+    }
     int p = end;
     int width = end - start;
     while (width >= 2) {
@@ -228,6 +276,30 @@ final class BigNatFastArithShow {
     if (u == 0L) {
       return new byte[] {(byte) '0'};
     }
+    // W295: tiny magnitudes (the overwhelmingly common Show shapes)
+    // render division-free from the pair table. The `u >= 0` conjunct
+    // is load-bearing: every bit pattern at or above 2^63 is
+    // signed-negative yet unsigned-huge, so a bare `u < 100` signed
+    // test would wrongly capture it. Byte-identical to the general
+    // lane below on every admitted input, sign included.
+    if (u >= 0L && u < 10L) {
+      return neg
+          ? new byte[] {(byte) '-', (byte) ('0' + (int) u)}
+          : new byte[] {(byte) ('0' + (int) u)};
+    }
+    if (u >= 0L && u < 100L) {
+      byte[] tiny = new byte[neg ? 3 : 2];
+      int vi = ((int) u) << 1;
+      if (neg) {
+        tiny[0] = (byte) '-';
+        tiny[1] = SMALL_PAIRS[vi];
+        tiny[2] = SMALL_PAIRS[vi + 1];
+      } else {
+        tiny[0] = SMALL_PAIRS[vi];
+        tiny[1] = SMALL_PAIRS[vi + 1];
+      }
+      return tiny;
+    }
     int digits = decimalDigitsUnsigned(u);
     byte[] buf = new byte[digits + (neg ? 1 : 0)];
     int pos = buf.length;
@@ -239,10 +311,12 @@ final class BigNatFastArithShow {
       // temporary arrays; chunk < 10^9 fits int). Byte-identical digits.
       int c = (int) (v - q * 1000000000L);
       for (int k = 0; k < 4; k++) {
-        int p = c % 100;
+        // W295: pair-table digits (pos advances two per step exactly
+        // as the %10//10 form did); chunk < 10^9 keeps `p` in [0,100).
+        int p = (c % 100) << 1;
         c /= 100;
-        buf[--pos] = (byte) ('0' + p % 10);
-        buf[--pos] = (byte) ('0' + p / 10);
+        buf[--pos] = SMALL_PAIRS[p + 1];
+        buf[--pos] = SMALL_PAIRS[p];
       }
       buf[--pos] = (byte) ('0' + c);
       v = q;
@@ -337,10 +411,22 @@ final class BigNatFastArithShow {
     long[] rv = snapshotView(r, rn);
     if (bn == rn) {
       int top = 0;
-      for (int i = bn - 1; i >= 0; i--) {
-        top = Long.compareUnsigned(limbAt(cb, bv, bn, i), limbAt(r, rv, rn, i));
-        if (top != 0) {
-          break;
+      // W295: live-view top compare as plain array loads (snapshot
+      // gate `eff <= view.length` covers every index); the `limbAt`
+      // lane below is the exact W1/pinned/short-view fallback.
+      if (bv != null && rv != null) {
+        for (int i = bn - 1; i >= 0; i--) {
+          top = Long.compareUnsigned(bv[i], rv[i]);
+          if (top != 0) {
+            break;
+          }
+        }
+      } else {
+        for (int i = bn - 1; i >= 0; i--) {
+          top = Long.compareUnsigned(limbAt(cb, bv, bn, i), limbAt(r, rv, rn, i));
+          if (top != 0) {
+            break;
+          }
         }
       }
       if (top <= 0) {
@@ -427,14 +513,38 @@ final class BigNatFastArithShow {
     // exact `conLimb` fallback for `W1`, pinned, or short views.
     long[] av = snapshotView(ca, an);
     long[] bv = snapshotView(cb, bn);
-    long a0 = limbAt(ca, av, an, 0);
-    long a1 = limbAt(ca, av, an, 1);
-    long a2 = limbAt(ca, av, an, 2);
-    long a3 = limbAt(ca, av, an, 3);
-    long b0 = limbAt(cb, bv, bn, 0);
-    long b1 = limbAt(cb, bv, bn, 1);
-    long b2 = limbAt(cb, bv, bn, 2);
-    long b3 = limbAt(cb, bv, bn, 3);
+    // W295: when both single-guard views are live, the eight scalars
+    // are plain array loads (the snapshot gate `eff <= view.length`
+    // makes every `i < eff` load in-bounds, and `i >= eff` answers 0
+    // exactly as `limbAt` does); otherwise the exact `limbAt` lane
+    // below serves W1, pinned, or short views limb-for-limb.
+    long a0;
+    long a1;
+    long a2;
+    long a3;
+    long b0;
+    long b1;
+    long b2;
+    long b3;
+    if (av != null && bv != null) {
+      a0 = av[0];
+      a1 = an > 1 ? av[1] : 0L;
+      a2 = an > 2 ? av[2] : 0L;
+      a3 = an > 3 ? av[3] : 0L;
+      b0 = bv[0];
+      b1 = bn > 1 ? bv[1] : 0L;
+      b2 = bn > 2 ? bv[2] : 0L;
+      b3 = bn > 3 ? bv[3] : 0L;
+    } else {
+      a0 = limbAt(ca, av, an, 0);
+      a1 = limbAt(ca, av, an, 1);
+      a2 = limbAt(ca, av, an, 2);
+      a3 = limbAt(ca, av, an, 3);
+      b0 = limbAt(cb, bv, bn, 0);
+      b1 = limbAt(cb, bv, bn, 1);
+      b2 = limbAt(cb, bv, bn, 2);
+      b3 = limbAt(cb, bv, bn, 3);
+    }
     long aTop = an == 4 ? a3 : an == 3 ? a2 : a1;
     long bTop = bn == 4 ? b3 : bn == 3 ? b2 : bn == 2 ? b1 : b0;
     if (aTop == 0L || bTop == 0L) {

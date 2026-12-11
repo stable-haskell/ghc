@@ -3257,14 +3257,38 @@ public final class BigNatOps {
     // See Note [w288 single-guard small-limb snapshot].
     long[] va = smallView(av, an);
     long[] vb = smallView(bv, bn);
-    long a0 = limbAtView(av, va, an, 0);
-    long a1 = limbAtView(av, va, an, 1);
-    long a2 = limbAtView(av, va, an, 2);
-    long a3 = limbAtView(av, va, an, 3);
-    long b0 = limbAtView(bv, vb, bn, 0);
-    long b1 = limbAtView(bv, vb, bn, 1);
-    long b2 = limbAtView(bv, vb, bn, 2);
-    long b3 = limbAtView(bv, vb, bn, 3);
+    // W295: when both views cover their operand widths, the eight
+    // scalars are plain array loads with `i >= n` answering 0 --
+    // exactly `limbAtView`'s answers (its `i < v.length` conjunct is
+    // subsumed by the `va.length >= an` gate). Pinned/short/BE shapes
+    // keep the exact `limbAtView` lane limb-for-limb.
+    long a0;
+    long a1;
+    long a2;
+    long a3;
+    long b0;
+    long b1;
+    long b2;
+    long b3;
+    if (va != null && vb != null && va.length >= an && vb.length >= bn) {
+      a0 = an > 0 ? va[0] : 0L;
+      a1 = an > 1 ? va[1] : 0L;
+      a2 = an > 2 ? va[2] : 0L;
+      a3 = an > 3 ? va[3] : 0L;
+      b0 = bn > 0 ? vb[0] : 0L;
+      b1 = bn > 1 ? vb[1] : 0L;
+      b2 = bn > 2 ? vb[2] : 0L;
+      b3 = bn > 3 ? vb[3] : 0L;
+    } else {
+      a0 = limbAtView(av, va, an, 0);
+      a1 = limbAtView(av, va, an, 1);
+      a2 = limbAtView(av, va, an, 2);
+      a3 = limbAtView(av, va, an, 3);
+      b0 = limbAtView(bv, vb, bn, 0);
+      b1 = limbAtView(bv, vb, bn, 1);
+      b2 = limbAtView(bv, vb, bn, 2);
+      b3 = limbAtView(bv, vb, bn, 3);
+    }
     long s0 = a0 + b0;
     long c = Long.compareUnsigned(s0, a0) < 0 ? 1L : 0L;
     long s1 = a1 + b1;
@@ -3390,14 +3414,35 @@ public final class BigNatOps {
     // See Note [w288 single-guard small-limb snapshot].
     long[] va = smallView(av, an);
     long[] vb = smallView(bv, bn);
-    long a0 = limbAtView(av, va, an, 0);
-    long a1 = limbAtView(av, va, an, 1);
-    long a2 = limbAtView(av, va, an, 2);
-    long a3 = limbAtView(av, va, an, 3);
-    long b0 = limbAtView(bv, vb, bn, 0);
-    long b1 = limbAtView(bv, vb, bn, 1);
-    long b2 = limbAtView(bv, vb, bn, 2);
-    long b3 = limbAtView(bv, vb, bn, 3);
+    // W295: direct-view scalar loads under the width-covering gate,
+    // exact `limbAtView` fallback otherwise (see `addSmall`).
+    long a0;
+    long a1;
+    long a2;
+    long a3;
+    long b0;
+    long b1;
+    long b2;
+    long b3;
+    if (va != null && vb != null && va.length >= an && vb.length >= bn) {
+      a0 = an > 0 ? va[0] : 0L;
+      a1 = an > 1 ? va[1] : 0L;
+      a2 = an > 2 ? va[2] : 0L;
+      a3 = an > 3 ? va[3] : 0L;
+      b0 = bn > 0 ? vb[0] : 0L;
+      b1 = bn > 1 ? vb[1] : 0L;
+      b2 = bn > 2 ? vb[2] : 0L;
+      b3 = bn > 3 ? vb[3] : 0L;
+    } else {
+      a0 = limbAtView(av, va, an, 0);
+      a1 = limbAtView(av, va, an, 1);
+      a2 = limbAtView(av, va, an, 2);
+      a3 = limbAtView(av, va, an, 3);
+      b0 = limbAtView(bv, vb, bn, 0);
+      b1 = limbAtView(bv, vb, bn, 1);
+      b2 = limbAtView(bv, vb, bn, 2);
+      b3 = limbAtView(bv, vb, bn, 3);
+    }
     long pre = subSmallPreamble(a0, a1, a2, a3, an, b0, b1, b2, b3, bn);
     int ae = (int) (pre >>> 35);
     int cmp = ((int) (pre & 7L)) - 1;
