@@ -12,6 +12,7 @@ import java.nio.channels.Selector;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -445,6 +446,10 @@ public final class NioWait implements AutoCloseable {
    * (F1).
    */
   public Registration waitReadable(Fiber fiber) throws ClosedChannelException {
+    // w287-p01: argument validation precedes the closed fast-fail, so a
+    // null fiber always surfaces as NullPointerException (fail-fast)
+    // instead of being masked as ClosedChannelException once closed.
+    Objects.requireNonNull(fiber, "fiber");
     if (closed) {
       throw new ClosedChannelException();
     }
@@ -575,7 +580,7 @@ public final class NioWait implements AutoCloseable {
           for (Iterator<SelectionKey> it = selector.selectedKeys().iterator(); it.hasNext(); ) {
             SelectionKey key = it.next();
             it.remove();
-            if (!key.isValid() || !key.isReadable()) {
+            if (!isReadableKey(key)) {
               continue;
             }
             drainSource();
@@ -602,7 +607,10 @@ public final class NioWait implements AutoCloseable {
     // rolls back before its credit can be observed (rollback fix).
     int budget;
     synchronized (creditLock) {
-      budget = pendingSignals.getAndSet(0);
+      // w287-p01: clamp at zero so a (practically unreachable) credit
+      // counter overflow can never become a negative wake budget that
+      // selection would misread; surplus handling stays in selectAndPost.
+      budget = Math.max(0, pendingSignals.getAndSet(0));
     }
     // Selection (membership + settle + trace) runs under RtsLock; the
     // wake posts run outside the guard. A selected completion stays in
@@ -658,13 +666,42 @@ public final class NioWait implements AutoCloseable {
       ThreadLocal.withInitial(() -> ByteBuffer.allocate(64));
 
   /**
+   * Whether a selected key is genuinely readable (w287-p01): the key must
+   * still be valid, and {@code OP_READ} must appear in <em>both</em> the
+   * ready ops and the interest ops. Trusting ready ops alone would wake on
+   * a write-ready or since-deregistered readable bit. Package-private for
+   * the w287 triad probe. May throw {@link CancelledKeyException} from an
+   * accessor when a concurrent cancel lands; {@link #poll} already maps
+   * that shape to its return-0 quiet path.
+   */
+  static boolean isReadableKey(SelectionKey key) {
+    if (!key.isValid()) {
+      return false;
+    }
+    return (key.readyOps() & key.interestOps() & SelectionKey.OP_READ) != 0;
+  }
+
+  /**
+   * Upper bound on one drain pass, in reads (w287-p01): the wakeup pipe
+   * holds at most 64&nbsp;KiB, i.e. 1024 reads of the 64-byte {@link
+   * #DRAIN_BUF}, so a full pass always fits the bound. The bound exists
+   * only so a writer flooding {@link #signal} concurrently can never keep
+   * one {@link #poll} draining forever: leftover bytes simply keep the
+   * selector readable for the next poll.
+   */
+  private static final int MAX_DRAIN_READS = 1024;
+
+  /**
    * Drain the source channel. Caller holds {@link #transportLock}, so a
    * concurrent close cannot tear the channel down mid-drain.
    */
   private void drainSource() throws IOException {
     ByteBuffer buf = DRAIN_BUF.get();
     buf.clear();
-    while (pipe.source().read(buf) > 0) {
+    for (int reads = 0; reads < MAX_DRAIN_READS; reads++) {
+      if (pipe.source().read(buf) <= 0) {
+        return;
+      }
       buf.clear();
     }
   }

@@ -49,6 +49,17 @@ import java.util.concurrent.locks.LockSupport;
  * duration (real callers marshal a CInt, so larger budgets are
  * out-of-contract). Every negative budget canonicalizes to {@code -1}
  * (infinite, matching C {@code INFTIM} for any negative timeout).
+ *
+ * <p>Readiness hardening (w287-p01): every {@code revents} predicate fails
+ * closed on a negative word. The native probe uses {@code -1} as its
+ * timeout/error sentinel, whose bits are all set, so an unguarded mask
+ * test would report a miss as ready; predicates normalize through {@link
+ * #maskedRevents} instead. Priority data ({@code POLLPRI}) is read
+ * readiness, exactly as in C. A negative scalar fd is not a {@code pollfd}
+ * array entry to ignore: this row fails closed with {@code -1}/{@code
+ * EBADF}. A finite or infinite wait checks the interrupt flag before its
+ * first probe and surfaces {@code EINTR} (flag kept) instead of answering
+ * ready; the zero-timeout probe still polls exactly once.
  */
 public final class DevicePoll {
   private DevicePoll() {}
@@ -82,54 +93,72 @@ public final class DevicePoll {
   public static final int EV_EOF = 0x8000;
 
   /**
-   * Readiness mask for {@code poll} revents: a read is ready on data or
-   * error, and on hangup (pipe EOF arrives as {@code POLLIN|POLLHUP}, and
+   * Normalize a {@code revents} word for the predicates below (w287-p01):
+   * a negative word (the probe's {@code -1} timeout/error sentinel, or any
+   * sign-extended/foreign shape) carries no readiness and normalizes to
+   * {@code 0}; a non-negative word keeps only the low 16 poll bits, so
+   * stray high bits can never manufacture readiness. Failing closed here
+   * means a probe miss can never be misread as a hit (every bit of
+   * {@code -1} is set, so a bare mask test would say ready).
+   */
+  static int maskedRevents(int revents) {
+    return revents < 0 ? 0 : revents & 0xFFFF;
+  }
+
+  /**
+   * Readiness mask for {@code poll} revents: a read is ready on data
+   * ({@code POLLIN}, or priority data {@code POLLPRI} as in C) or error,
+   * and on hangup (pipe EOF arrives as {@code POLLIN|POLLHUP}, and
    * {@code POLLHUP}-only reads must wake a waiter so it observes EOF
    * instead of parking forever); a write is ready on writable, error, or
    * hangup. {@code POLLNVAL} alone is never readiness.
    */
   public static int pollReadyMask(boolean write) {
-    return write ? (POLLOUT | POLLHUP | POLLERR) : (POLLIN | POLLHUP | POLLERR);
+    return write ? (POLLOUT | POLLHUP | POLLERR) : (POLLIN | POLLPRI | POLLHUP | POLLERR);
   }
 
   /** Whether {@code revents} signals readiness in the given direction. */
   public static boolean pollIsReady(int revents, boolean write) {
-    return (revents & pollReadyMask(write)) != 0;
+    return (maskedRevents(revents) & pollReadyMask(write)) != 0;
   }
 
   /**
-   * Read readiness for the fd-0 native probe: a data or error bit
-   * ({@code POLLIN|POLLERR}). Pipe EOF pairs {@code POLLIN} with {@code
-   * POLLHUP} and is ready; {@code POLLHUP}-only (e.g. {@code /dev/null})
-   * and {@code POLLNVAL}-only shapes are not data readiness.
+   * Read readiness for the fd-0 native probe: a data bit ({@code POLLIN}
+   * or priority data {@code POLLPRI}) or an error bit ({@code POLLERR}).
+   * Pipe EOF pairs {@code POLLIN} with {@code POLLHUP} and is ready;
+   * {@code POLLHUP}-only (e.g. {@code /dev/null}) and {@code POLLNVAL}-only
+   * shapes are not data readiness.
    */
   public static boolean pollReadReady(int revents) {
-    return (revents & (POLLIN | POLLERR)) != 0;
+    return (maskedRevents(revents) & (POLLIN | POLLPRI | POLLERR)) != 0;
   }
 
   /** Whether {@code revents} carries a hangup bit. */
   public static boolean pollIsHangup(int revents) {
-    return (revents & POLLHUP) != 0;
+    return (maskedRevents(revents) & POLLHUP) != 0;
   }
 
   /** Pipe-EOF edge: {@code POLLIN|POLLHUP} (readable and peer closed). */
   public static boolean pollIsPipeEof(int revents) {
-    return (revents & POLLIN) != 0 && (revents & POLLHUP) != 0;
+    int masked = maskedRevents(revents);
+    return (masked & POLLIN) != 0 && (masked & POLLHUP) != 0;
   }
 
   /** Whether a kevent {@code flags} word carries EV_EOF. */
   public static boolean keventIsEof(short flags) {
-    return (flags & EV_EOF) != 0;
+    return ((flags & 0xFFFF) & EV_EOF) != 0;
   }
 
   /**
    * Whether a delivered kevent is readiness: any delivered event is
    * ready by construction, and {@code EV_EOF} (read EOF / write hangup)
    * and {@code EV_ERROR} must also wake waiters rather than be dropped.
+   * The flags word is masked to its 16 defined bits first, so sign
+   * extension of the {@code short} can never invent a flag.
    */
   public static boolean keventIsReady(int filter, short flags) {
     return filter == EVFILT_READ || filter == EVFILT_WRITE
-        || (flags & (EV_EOF | EV_ERROR)) != 0;
+        || ((flags & 0xFFFF) & (EV_EOF | EV_ERROR)) != 0;
   }
 
   /** Park slice for the msecs wait loop. */
@@ -151,15 +180,24 @@ public final class DevicePoll {
    * @param msecs wait budget; 0 polls once, negative waits until ready
    *     (a closed-pipe EOF stdin is ready at once)
    * @param isSock ignored (the POSIX C branch ignores it too)
-   * @return 1 ready, 0 not ready, -1 with EINTR when interrupted. errno is
-   *     preserved on 1 and 0, matching C. (C instead retries poll on EINTR
-   *     and never surfaces it; v3 surfaces the host interrupt. See the
-   *     allowlist row.)
+   * @return 1 ready, 0 not ready, -1 with EINTR when interrupted, or -1
+   *     with EBADF for a negative fd (w287-p01 fail-closed; the {@code -1}
+   *     ignore-entry rule of a {@code pollfd} array does not apply to this
+   *     scalar row). errno is preserved on 1 and 0, matching C. (C instead
+   *     retries poll on EINTR and never surfaces it; v3 surfaces the host
+   *     interrupt. See the allowlist row.)
    */
   public static long ready(long fd, long write, long msecs, long isSock) {
     // B3 I/O hot-path cold outlining: refusal construction rides cold
     // helpers so this entry carries zero string concatenation.
     // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link PosixFdOps}).
+    if (fd < 0L) {
+      // w287-p01: a negative scalar fd fails closed with EBADF (same shape
+      // as a recorded-closed stdio fd in FdReadySafe), never a false ready
+      // or timeout and never a guessed probe of a foreign descriptor.
+      DeviceErrno.set(DeviceErrno.EBADF);
+      return -1L;
+    }
     if (fd != 0L && fd != 1L && fd != 2L) {
       throw refusePollFd(fd);
     }
@@ -180,11 +218,20 @@ public final class DevicePoll {
    * directions probe the kernel; no {@code available()} guessing). A
    * probe miss (timeout/error shape, {@code revents == -1}) is not-ready,
    * never a false ready; readiness uses the read mask
-   * ({@code POLLIN|POLLERR}) or the write mask
+   * ({@code POLLIN|POLLPRI|POLLERR}) or the write mask
    * ({@code POLLOUT|POLLHUP|POLLERR}) respectively. Errno is preserved on
    * 1/0; an interrupt answers -1 with {@code EINTR}, flag kept.
    */
   private static long waitReady(long fd, short events, boolean write, long budget) {
+    // w287-p01: a bounded wait surfaces a pending interrupt as EINTR
+    // before its first probe, matching C poll interrupted before any
+    // readiness is observed; the flag is read, never cleared. The
+    // zero-timeout shape is exempt: it is a single non-blocking probe, so
+    // it still polls exactly once (below) whatever the flag holds.
+    if (budget != 0L && Thread.currentThread().isInterrupted()) {
+      DeviceErrno.set(DeviceErrno.EINTR);
+      return -1L;
+    }
     if (POLL_PROBE == null) {
       throw refuseNoProbe();
     }

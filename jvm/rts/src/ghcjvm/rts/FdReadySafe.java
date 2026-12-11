@@ -152,7 +152,9 @@ public final class FdReadySafe {
    *
    * <p>Non-blocking: never parks. The returned handle completes when the lane
    * worker releases its permit; poll it with {@link #tryTake} or wait with
-   * {@link #awaitPermit}. A post-enqueue recheck closes the submit-vs-death
+   * {@link #awaitPermit}. A negative fd (w287-p01) instead completes inline
+   * with {@code -1}/{@code EBADF}, permit already released. A post-enqueue
+   * recheck closes the submit-vs-death
    * window: a death landing between the pre-check and the enqueue removes the
    * task when still queued (throwing below) or leaves an already-released
    * task whose take observes the death error. No submitter hangs.
@@ -167,6 +169,16 @@ public final class FdReadySafe {
    */
   public static PollHandle submitPoll(long fd, long write, long msecs, long isSock) {
     PollTask t = new PollTask(fd, write, msecs, isSock);
+    if (fd < 0L) {
+      // w287-p01: a negative scalar fd fails closed immediately (mirrors
+      // DevicePoll and the recorded-closed stdio shape in call()/ready()):
+      // the task completes inline with -1/EBADF and never hops the lane,
+      // so tryTake/awaitPermit/tryAwait all observe the same outcome.
+      t.answer = -1L;
+      t.errno = DeviceErrno.EBADF;
+      t.gate.release();
+      return new PollHandle(t);
+    }
     POLL_LANE.submitTask(t);
     return new PollHandle(t);
   }
@@ -269,6 +281,12 @@ public final class FdReadySafe {
    *     message when the cell is not this row
    */
   public static Outcome call(long fd, long write, long msecs, long isSock) {
+    // w287-p01: a negative scalar fd fails closed with EBADF without
+    // touching the caller's errno cell (explicit-Outcome contract) and
+    // without a lane hop, exactly like the recorded-closed shape below.
+    if (fd < 0L) {
+      return new Outcome(-1L, DeviceErrno.EBADF);
+    }
     // W185-06: a recorded close of a stdio fd fails closed here, like C's
     // POLLNVAL on a closed descriptor, without touching the caller's
     // errno cell (explicit-Outcome contract) and without a lane hop.
@@ -300,6 +318,12 @@ public final class FdReadySafe {
     // wait, same fault rethrow, same -1-only errno rule as
     // call()/outcomeOf() above.
     // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link PosixFdOps}).
+    // w287-p01: a negative scalar fd fails closed with EBADF before the
+    // lane submit, mirroring DevicePoll and call() above.
+    if (fd < 0L) {
+      DeviceErrno.set(DeviceErrno.EBADF);
+      return -1L;
+    }
     // W185-06: recorded-closed stdio fails closed with EBADF before the
     // lane submit (C-identical POLLNVAL shape for this stdio-only row).
     if (isKnownClosedStd(fd)) {
