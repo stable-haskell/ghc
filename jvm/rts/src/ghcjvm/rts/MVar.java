@@ -5,14 +5,19 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.ArrayDeque;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * MVar (Goal 0009 / W1.3). Empty/full with GHC-faithful single hand-off
  * ({@code PrimOps.cmm}): one logical waiter queue — readers head-inserted
  * (LIFO among readers), takers/putters tail FIFO. Put serves consecutive
- * readers then one taker; MVar stays EMPTY after a taker, FULL after
- * readers-only. Take refill from a putter leaves FULL.
+ * readers then one taker; ownership transfers at put time (cell EMPTY,
+ * value in the taker's r[0]), backed by a recovery record restored to
+ * the cell if an async exception lands in the wake-to-resume window
+ * (See Note [Handed-off taker recovery on async delivery] at
+ * {@link #takeSlow}). Take refill from a putter leaves FULL.
  *
  * <p>O2T-4 / CC-12: payload is stored <em>before</em> FULL is published
  * (release). Takers observe the value only after a FULL→EMPTY acquire CAS.
@@ -176,9 +181,125 @@ public final class MVar implements Blocker {
    */
   private static final AtomicLong waiterAllocCount = new AtomicLong(0L);
 
+  /**
+   * Handed-off taker recovery records (w294-p07, See Note [Handed-off
+   * taker recovery on async delivery]): fiber identity ->
+   * {@code {mvar, encodedValue}} for a put-time hand-off, held only
+   * until the taker's staged resume runs (label 1 drops it) or an
+   * async delivery commit restores it via {@link #recoverHandedOff}.
+   * Guarded by {@link RtsLock#LOCK} alone (every mutator already holds
+   * it; Java monitors are reentrant for the nested Stm.cancel funnel).
+   * Administrative only (INV-HEAP-002): a WeakHashMap so a dead fiber's
+   * record never pins it, and membership is never a Haskell root.
+   */
+  private static final Map<Fiber, Object[]> handedOff = new WeakHashMap<>();
+
+  /**
+   * FIFO queue of encoded values restored by async deliveries while
+   * this cell was already FULL with a newer value; served ahead of
+   * newer fills at the next contended install/refill (never dropped,
+   * never reordered behind a later put). Lazy (null until the first
+   * such restore). Guarded by {@link RtsLock#LOCK}.
+   */
+  private ArrayDeque<Object> restorePending;
+
   /** W21-3 test seam: fresh Waiter allocations so far. */
   static long waiterAllocations() {
     return waiterAllocCount.get();
+  }
+
+  /** Register one put-time taker hand-off (caller holds RtsLock). */
+  private static void noteHandedOff(Fiber taker, MVar mvar, Object encodedValue) {
+    synchronized (RtsLock.LOCK) {
+      handedOff.put(taker, new Object[] {mvar, encodedValue});
+    }
+  }
+
+  /**
+   * Drop one fiber's recovery record: its staged take resume ran, so
+   * ownership of the handed value is the fiber's own (package-visible
+   * for {@link MVarPutResume}).
+   */
+  static void clearHandedOff(Fiber taker) {
+    synchronized (RtsLock.LOCK) {
+      handedOff.remove(taker);
+    }
+  }
+
+  /**
+   * Async-delivery funnel (w294-p07): when a throwTo/killThread commit
+   * reaches a fiber that was handed a take value but has not resumed
+   * yet, put the value back. Every commit shape funnels here through
+   * {@link Stm#cancel} (direct-unblocked replication and
+   * {@code clearBlockForAsync}'s tail both call it); a fiber that
+   * already resumed (record dropped at its take resume) or was never
+   * handed off is a no-op, so ordinary deliveries are untouched. A
+   * restored value that finds the cell already FULL with a newer
+   * value queues in {@link #restorePending} (FIFO) and is served
+   * ahead of later puts at the next contended fill.
+   */
+  static void recoverHandedOff(Fiber victim) {
+    Object[] rec;
+    synchronized (RtsLock.LOCK) {
+      rec = handedOff.remove(victim);
+    }
+    if (rec == null) {
+      return;
+    }
+    MVar mvar = (MVar) rec[0];
+    synchronized (RtsLock.LOCK) {
+      mvar.restoreLocked(rec[1]);
+    }
+  }
+
+  /** Republish one recovered value ahead of newer fills (caller holds RtsLock). */
+  private void restoreLocked(Object encoded) {
+    Object s = state;
+    if (s == EMPTY && (restorePending == null || restorePending.isEmpty())
+        && STATE.compareAndSet(this, s, encoded)) {
+      return;
+    }
+    // Contended (or a lost flat race): the ensure hook serves any
+    // older queued restores first; then this value either fills the
+    // now-empty cell or queues behind the resident newer value.
+    Contended c = ensureContendedLocked(s);
+    if (!c.full) {
+      putIntoEmptyLocked(encoded, c);
+      maybeUninstallLocked(c);
+    } else {
+      if (restorePending == null) {
+        restorePending = new ArrayDeque<>();
+      }
+      restorePending.addLast(encoded);
+    }
+  }
+
+  /**
+   * Serve queued restored values into an empty contended episode
+   * (caller holds RtsLock, {@code state == c}): each head either
+   * hands to the next taker (cell stays empty, serve the next head)
+   * or publishes FULL (stop). FIFO ahead of every later put.
+   */
+  private void serveRestorePendingIn(Contended c) {
+    while (restorePending != null && !restorePending.isEmpty() && !c.full) {
+      Object head = restorePending.pollFirst();
+      putIntoEmptyLocked(head, c);
+    }
+  }
+
+  /**
+   * Serve queued restored values into a just-emptied flat cell after
+   * a locked take consumed the resident value (caller holds
+   * RtsLock): one CAS per head; a lost race to a lock-free put leaves
+   * the rest queued for the next contended fill.
+   */
+  private void serveRestorePendingFlat() {
+    while (restorePending != null && !restorePending.isEmpty()) {
+      if (!STATE.compareAndSet(this, EMPTY, restorePending.peekFirst())) {
+        return;
+      }
+      restorePending.pollFirst();
+    }
   }
 
   /**
@@ -447,10 +568,18 @@ public final class MVar implements Blocker {
     // See Note [B3 Hot-Cold Inline Splits]: the already-installed hit is
     // the whole steady-state slow path; the install loop below is cold (at
     // most once per episode) and stays outlined.
-    if (observed instanceof Contended c) {
-      return c;
+    Contended c;
+    if (observed instanceof Contended cc) {
+      c = cc;
+    } else {
+      c = ensureContendedCold(observed);
     }
-    return ensureContendedCold(observed);
+    // w294-p07: a queued async-restored value fills an empty episode
+    // ahead of the caller's own fill (FIFO; see restorePending).
+    if (restorePending != null && !restorePending.isEmpty() && !c.full) {
+      serveRestorePendingIn(c);
+    }
+    return c;
   }
 
   /**
@@ -933,6 +1062,12 @@ public final class MVar implements Blocker {
       for (;;) {
         Object s = state;
         if (s == EMPTY) {
+          // w294-p07: an async-restored value queued ahead of this put
+          // fills first (ensure hook); re-read and park behind it.
+          if (restorePending != null && !restorePending.isEmpty()) {
+            ensureContendedLocked(s);
+            continue;
+          }
           // Flat empty: claim it, else a concurrent lock-free put won.
           if (STATE.compareAndSet(this, EMPTY, v)) {
             note("mvar-put");
@@ -1023,24 +1158,32 @@ public final class MVar implements Blocker {
             }
             return Abi.CONTINUE;
           }
-          if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
-            // O2R-1: parking stages only the pending operation (next +
-            // r[1]); the result register r[0] is left untouched. A
-            // hand-off delivery writes r[0] + clears r[1]; the retry in
-            // MVarPutResume reads r[1] only. Clearing r[0] here would
-            // clobber the caller's register on a pure BLOCK.
-            f.next = MVarPutResume.takeFrame();
-            f.r[1] = this;
-          }
+          // Note [Handed-off taker recovery on async delivery]
+          // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+          // Parking always stages the take resume (next + r[1] = this;
+          // r[0] untouched, O2R-1), for every next shape — not only the
+          // generated-return-frame shape. The hand-off on the put side
+          // transfers ownership at put time exactly as before (cell
+          // EMPTY, value pre-delivered in r[0]; see
+          // putIntoEmptyLocked), but registers a recovery record: an
+          // async exception committed in the wake-to-resume window
+          // (throwTo/killThread funnels through Stm.cancel) restores
+          // the value to this cell instead of discarding it with the
+          // dying fiber's r[0] (the pre-fix loss hung modifyMVar_
+          // loops such as throwto003 on an empty cell). A taker that
+          // does resume reaches MVarPutResume label 1 first, which
+          // drops the record; async delivered after that point lands
+          // at the next safe point inside the caller's region (the
+          // native order: take already returned its value).
+          f.next = MVarPutResume.takeFrame();
+          f.r[1] = this;
           return parkLocked(f, KIND_TAKE, false, "mvar-block-take", cc);
         }
         if (s instanceof Contended c) {
           if (!c.full) {
-            if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
-              // O2R-1: park stages next + r[1] only; r[0] untouched (see above).
-              f.next = MVarPutResume.takeFrame();
-              f.r[1] = this;
-            }
+            // See Note [Handed-off taker recovery on async delivery].
+            f.next = MVarPutResume.takeFrame();
+            f.r[1] = this;
             return parkLocked(f, KIND_TAKE, false, "mvar-block-take", c);
           }
           Object raw = decode(c.val);
@@ -1060,6 +1203,7 @@ public final class MVar implements Blocker {
           f.r[0] = decode(s);
           f.r[1] = null;
           note("mvar-take");
+          serveRestorePendingFlat();
           return Abi.CONTINUE;
         }
       }
@@ -1721,6 +1865,11 @@ public final class MVar implements Blocker {
       for (;;) {
         Object s = state;
         if (s == EMPTY) {
+          // w294-p07: serve an async-restored value ahead of this put.
+          if (restorePending != null && !restorePending.isEmpty()) {
+            ensureContendedLocked(s);
+            continue;
+          }
           if (STATE.compareAndSet(this, EMPTY, v)) {
             consumePut(f);
             f.w[0] = 1;
@@ -1868,7 +2017,8 @@ public final class MVar implements Blocker {
         if (STATE.compareAndSet(this, s, EMPTY)) {
           f.r[0] = decode(s);
           f.w[0] = 1;
-          note("mvar-try-take");
+          note("mvar-take");
+          serveRestorePendingFlat();
           return Abi.CONTINUE;
         }
       }
@@ -1955,8 +2105,10 @@ public final class MVar implements Blocker {
 
   /**
    * GHC put-into-empty hand-off under lock. Serve all queued readers, then at
-   * most one taker. Leave EMPTY if a taker was served; otherwise publish value
-   * then FULL (O2T-4).
+   * most one taker. A served taker owns the value at put time (cell stays
+   * EMPTY, value pre-delivered in its r[0]) backed by a recovery record
+   * (See Note [Handed-off taker recovery on async delivery]); with no
+   * taker the value publishes FULL (O2T-4).
    *
    * <p>w188-02 fairness order (pinned by the w188 triad — do not reorder):
    * readers broadcast first ({@link #wakeAll} polls the read deque head-first;
@@ -1982,9 +2134,20 @@ public final class MVar implements Blocker {
     }
     Waiter taker = pollTakerIn(c);
     if (taker != null) {
-      // Hand off without publishing FULL — cell stays EMPTY.
+      // See Note [Handed-off taker recovery on async delivery]:
+      // ownership transfers now (cell stays EMPTY, r[0] pre-delivered
+      // and the pending slot consumed exactly as the pre-fix hand-off
+      // did), backed by a recovery record an async delivery in the
+      // wake-to-resume window restores via recoverHandedOff. Direct
+      // refs write + plain wake (no maybeDirectResume): the taker
+      // must pass through MVarPutResume label 1, which drops the
+      // record exactly once when it resumes. Readers above keep
+      // their direct r[0] delivery: they never consume, and the
+      // no-taker publish below backs their copy.
       note("mvar-put");
-      postHandOff(taker, raw);
+      taker.fiber.writeHandoffRefs01(raw, null);
+      noteHandedOff(taker.fiber, this, encodedV);
+      postWake(taker);
       releaseWaiter(taker);
       note("mvar-wake");
       c.val = null;
@@ -2004,6 +2167,14 @@ public final class MVar implements Blocker {
    * putter.
    */
   private void wakePutterLocked(Contended c) {
+    // w294-p07: an async-restored value queued ahead of the putter
+    // refills first; the putter stays queued behind it.
+    if (restorePending != null && !restorePending.isEmpty() && !c.full) {
+      serveRestorePendingIn(c);
+      if (c.full) {
+        return;
+      }
+    }
     Waiter putter = pollPutterIn(c);
     if (putter == null) {
       return;

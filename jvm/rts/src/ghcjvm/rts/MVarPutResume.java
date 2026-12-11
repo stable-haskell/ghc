@@ -6,6 +6,17 @@ package ghcjvm.rts;
  * for async cancellation preserves both so an AP_STACK can retry the put.
  * Successful immediate/queued publication consumes both under RtsLock;
  * null r[0] then means RETURN of VOID, without replaying the operation.
+ *
+ * <p>The take/read resumes are the mirror image (w294-p07): a parked taker
+ * always stages {@link #takeFrame} with r[1] holding its MVar. The putter's
+ * hand-off transfers ownership at put time (cell EMPTY, value in r[0],
+ * pending consumed), so label 1 normally sees a null pending: that is
+ * the completed-hand-off signal, and label 1 drops the taker's
+ * async-recovery record there (an async delivery before the resume
+ * restores the value to the cell instead; See Note [Handed-off taker
+ * recovery on async delivery] in {@link MVar}). A label-1 resume that
+ * still finds its MVar pending (spurious wake or cancel-retry) falls
+ * through to the take() retry below, exactly as before.
  */
 public final class MVarPutResume extends Code implements ResumePoint {
   private static final MVarPutResume CODE = new MVarPutResume();
@@ -70,6 +81,13 @@ public final class MVarPutResume extends Code implements ResumePoint {
     }
     Object pending = (label == 1 || label == 2) ? f.r[1] : f.r[0];
     if (pending == null) {
+      // w294-p07: a null take pending is the completed put-time
+      // hand-off (value pre-delivered in r[0]); the taker has resumed,
+      // so drop its async-recovery record exactly here, once. Read
+      // resumes never register.
+      if (label == 1) {
+        MVar.clearHandedOff(f);
+      }
       return Abi.RETURN;
     }
     if (label == 1 || label == 2) {
