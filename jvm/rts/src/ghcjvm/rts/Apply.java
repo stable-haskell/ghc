@@ -1623,6 +1623,21 @@ public final class Apply {
    * call plus one cold call, under HotSpot's 35-byte inline budget;
    * {@code apply1W}/{@code apply1R} delegate to the same bodies they
    * duplicated verbatim, so there is one canonical copy per lane.
+   *
+   * <p>Note [W287 Pap-First Two-Argument Entries]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The four untyped two-argument entries ({@link #applyRR}, {@link
+   * #applyRW}, {@link #applyWR}, {@link #applyWW}) used to test {@link
+   * Thunk} first and then re-test {@link Pap} inside {@link #asPap} on every
+   * settled-Pap call. They now follow the W285 shape above: one {@code
+   * instanceof Pap} test dispatches straight to the flat {@code
+   * apply2**} arm, and the Thunk-indirection resolve (identical headroom
+   * peaks), single upfront reserve, fused frame pushes, and {@code asPap}
+   * faults ride the {@code *Cold} twins verbatim. {@code Pap} and {@code
+   * Thunk} are disjoint receiver classes, so the reordering cannot change
+   * any verdict, status, stack depth, or fault; the typed {@code apply2**}
+   * wrappers keep their existing bodies. No safe point moves
+   * (INV-STACK-001..005, INV-RTS-001/002/004 unchanged).
    */
   /** Apply one word-lane argument to {@code target}. */
   public static int applyWord(Fiber f, Object target, long w) {
@@ -1685,6 +1700,17 @@ public final class Apply {
    * mutation (single upfront reserve).
    */
   public static int applyRR(Fiber f, Object fn, Object a0, Object a1) {
+    // W287: Pap-first flattening (See Note [W285] for the one-lane form):
+    // the settled-Pap target dispatches straight to the flat saturating
+    // arm with no Thunk test and no asPap re-test on the hot line.
+    if (fn instanceof Pap pap) {
+      return pap.apply2RR(f, a0, a1);
+    }
+    return applyRRCold(f, fn, a0, a1);
+  }
+
+  /** Cold Thunk/bare-Info arms of {@link #applyRR} (See Note [W287]). */
+  private static int applyRRCold(Fiber f, Object fn, Object a0, Object a1) {
     if (fn instanceof Thunk thunk) {
       Pap ind = resolveIndirectionPap(f, thunk, 0, 5);
       if (ind == null) {
@@ -1711,6 +1737,15 @@ public final class Apply {
    * {@link #applyRR}.
    */
   public static int applyRW(Fiber f, Object fn, Object a0, long a1) {
+    // W287: Pap-first flattening (see applyRR).
+    if (fn instanceof Pap pap) {
+      return pap.apply2RW(f, a0, a1);
+    }
+    return applyRWCold(f, fn, a0, a1);
+  }
+
+  /** Cold Thunk/bare-Info arms of {@link #applyRW} (See Note [W287]). */
+  private static int applyRWCold(Fiber f, Object fn, Object a0, long a1) {
     if (fn instanceof Thunk thunk) {
       Pap ind = resolveIndirectionPap(f, thunk, 1, 4);
       if (ind == null) {
@@ -1736,6 +1771,15 @@ public final class Apply {
    * oversaturation rules match {@link #applyRR}.
    */
   public static int applyWR(Fiber f, Object fn, long a0, Object a1) {
+    // W287: Pap-first flattening (see applyRR).
+    if (fn instanceof Pap pap) {
+      return pap.apply2WR(f, a0, a1);
+    }
+    return applyWRCold(f, fn, a0, a1);
+  }
+
+  /** Cold Thunk/bare-Info arms of {@link #applyWR} (See Note [W287]). */
+  private static int applyWRCold(Fiber f, Object fn, long a0, Object a1) {
     if (fn instanceof Thunk thunk) {
       Pap ind = resolveIndirectionPap(f, thunk, 1, 4);
       if (ind == null) {
@@ -1761,6 +1805,15 @@ public final class Apply {
    * match {@link #applyRR}.
    */
   public static int applyWW(Fiber f, Object fn, long a0, long a1) {
+    // W287: Pap-first flattening (see applyRR).
+    if (fn instanceof Pap pap) {
+      return pap.apply2WW(f, a0, a1);
+    }
+    return applyWWCold(f, fn, a0, a1);
+  }
+
+  /** Cold Thunk/bare-Info arms of {@link #applyWW} (See Note [W287]). */
+  private static int applyWWCold(Fiber f, Object fn, long a0, long a1) {
     if (fn instanceof Thunk thunk) {
       Pap ind = resolveIndirectionPap(f, thunk, 2, 3);
       if (ind == null) {

@@ -56,6 +56,13 @@ public interface Stack {
    * two {@link #popR} calls (one causal truncate each); {@code Fiber}
    * overrides with one truncate to the final depth (monotonic trim, same
    * end state). Word slots are never nulled: they pin no GC root.
+   *
+   * <p>W287 contract: the fused pushes refuse a special frame (checking
+   * fibers) before either slot is written, and the fused pops truncate
+   * causally exactly once on {@code Fiber}; paired-slot callers (Pap
+   * oversaturation arms, the saturation drain) rely on both halves and
+   * keep their single upfront {@link #reserve} as the sole overflow gate.
+   * No safepoint sits inside any fused push/pop (INV-STACK-001..005).
    */
   default Object popRefFrame() {
     popR();

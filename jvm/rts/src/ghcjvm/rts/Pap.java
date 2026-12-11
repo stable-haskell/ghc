@@ -2045,16 +2045,19 @@ public abstract sealed class Pap
     Info wordFrame = ApplyFrame.word();
     int remaining = pap.arityLeft - 1;
     for (int i = 0; i < remaining; i++) {
-      // WO-NOFIB-FIBER-STACK-FAST: one popR per drained frame instead of
-      // topInfo() plus a discarding popR() (two loads of the same slot).
-      // popR() nulls the slot and runs the causal guard exactly as the old
-      // sequence did; the cast fails with ClassCastException on a corrupt
-      // stack exactly like topInfo() did.
-      Info top = (Info) f.popR();
+      // W287: peek the frame Info, then one fused pop per lane frame (one
+      // causal truncate, both slots nulled) instead of a popR Info discard
+      // plus a second popR/popW truncate. The peek casts exactly like the
+      // old popped-Info cast (ClassCastException on a corrupt stack), void
+      // and unknown frames still discard only the Info slot, and lane order
+      // is unchanged (INV-STACK-001/002/003).
+      Info top = f.topInfo();
       if (top == refFrame) {
-        f.r[rIdx++] = f.popR();
+        f.r[rIdx++] = f.popRefFrame();
       } else if (top == wordFrame) {
-        f.w[wIdx++] = f.popW();
+        f.w[wIdx++] = f.popWordFrame();
+      } else {
+        f.popR();
       }
     }
     if (rIdx == 0) {
@@ -2119,6 +2122,22 @@ public abstract sealed class Pap
    * undersaturated drainApply/finishUnder tail.
    * Wave42PapSaturationFastpathCheck pins the budgets, the
    * devirtualization, and the end states.
+   *
+   * <p>Note [W287 Fused Oversaturation and Drain Frame Traffic]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The four two-argument oversaturation arms ({@code arityLeft == 1}) used
+   * to push the surplus frame as a slot push plus a separate continuation
+   * push: two dispatches, two checking branches, and two rsp/rhw updates
+   * per surplus argument, with a refused special frame able to strand the
+   * slot. They now push through {@link Stack#pushRefFrame}/
+   * {@link Stack#pushWordFrame} (one branch, one update pair, refusal
+   * before any mutation on {@code Fiber}). {@link #enterFromStack} likewise
+   * drains each frame with one fused pop (one causal truncate) instead of
+   * a discard pop plus a lane pop. Every arm keeps its single upfront
+   * {@code reserve} verbatim, so bank-overflow and spilling behaviour,
+   * safepoint placement (no safe point inside a push/pop), fuel, and lane
+   * order are byte-identical to the paired sequences
+   * (INV-STACK-001..005, INV-RTS-002/004 unchanged).
    */
 
   /**
@@ -2357,8 +2376,11 @@ public abstract sealed class Pap
       if (!f.reserve(1, 1)) {
         return f.reserveFailed();
       }
-      f.pushW(w1);
-      f.pushContinuation(ApplyFrame.word());
+      // W287: one fused frame push (one checking branch, one rsp/rhw
+      // update, one framesPushed increment) replaces the pushW +
+      // pushContinuation pair; the upfront reserve above is unchanged, so
+      // the overflow guarantee is identical (See the W287 note below).
+      f.pushWordFrame(w1, ApplyFrame.word());
       return Pap.enterWithWord(f, this, w0);
     }
     return finishUnder(f, Apply.papExtendWW(this, w0, w1));
@@ -2403,8 +2425,8 @@ public abstract sealed class Pap
       if (!f.reserve(0, 2)) {
         return f.reserveFailed();
       }
-      f.pushR(r1);
-      f.pushContinuation(ApplyFrame.ref());
+      // W287: fused frame push (see apply2WW above).
+      f.pushRefFrame(r1, ApplyFrame.ref());
       return Pap.enterWithRef(f, this, r0);
     }
     return finishUnder(f, Apply.papExtendRR(this, r0, r1));
@@ -2450,8 +2472,8 @@ public abstract sealed class Pap
       if (!f.reserve(0, 2)) {
         return f.reserveFailed();
       }
-      f.pushR(r1);
-      f.pushContinuation(ApplyFrame.ref());
+      // W287: fused frame push (see apply2WW above).
+      f.pushRefFrame(r1, ApplyFrame.ref());
       return Pap.enterWithWord(f, this, w0);
     }
     return finishUnder(f, Apply.papExtendWR(this, w0, r1));
@@ -2497,8 +2519,8 @@ public abstract sealed class Pap
       if (!f.reserve(1, 1)) {
         return f.reserveFailed();
       }
-      f.pushW(w1);
-      f.pushContinuation(ApplyFrame.word());
+      // W287: fused frame push (see apply2WW above).
+      f.pushWordFrame(w1, ApplyFrame.word());
       return Pap.enterWithRef(f, this, r0);
     }
     return finishUnder(f, Apply.papExtendRW(this, r0, w1));
