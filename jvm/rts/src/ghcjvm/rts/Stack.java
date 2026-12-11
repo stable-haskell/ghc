@@ -59,6 +59,57 @@ public interface Stack {
     pushContinuation(i);
   }
 
+  /*
+   * Note [W290 Guarded Fused Frame Pushes]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The fused pushes above assume the caller already reserved the frame's
+   * slots; a caller that forgets (or reserves for a larger slow-path peak
+   * than the frame actually needs) either overflows the bank or refuses
+   * late. The three {@code tryPush*} defaults fold the exact-fit reserve
+   * into the push itself: one {@link #reserve} for precisely the frame's
+   * slots (ref frame: 2 refs; word frame: 1 word + 1 ref; bare
+   * continuation: 1 ref) and only then the fused push, so a refused reserve
+   * returns {@code false} with zero slots written and a taken push is
+   * guaranteed bank- and limit-safe. {@code Fiber} overrides the inner
+   * pushes but not these defaults, so its fused single-truncate bodies run
+   * unchanged behind the same reserve. Single-frame slow-to-fast sites
+   * (the void-frame fallbacks in Apply) route through here instead of
+   * repeating the reserve/push pair; Pap oversaturation arms and the
+   * multi-frame cold arms keep their explicit upfront reserve plus fused
+   * push, which stays the atomic gate. No safe point sits inside a tryPush
+   * (INV-STACK-001..005 unchanged).
+   */
+
+  /**
+   * Guarded {@link #pushRefFrame}: reserves (0, 2) first; on refusal no
+   * slot is written and the caller reports via {@code reserveFailed()}.
+   */
+  default boolean tryPushRefFrame(Object o, Info i) {
+    if (!reserve(0, 2)) {
+      return false;
+    }
+    pushRefFrame(o, i);
+    return true;
+  }
+
+  /** Guarded {@link #pushWordFrame}: reserves (1, 1) first; see {@link #tryPushRefFrame}. */
+  default boolean tryPushWordFrame(long v, Info i) {
+    if (!reserve(1, 1)) {
+      return false;
+    }
+    pushWordFrame(v, i);
+    return true;
+  }
+
+  /** Guarded bare continuation push: reserves (0, 1) first; see {@link #tryPushRefFrame}. */
+  default boolean tryPushContinuation(Info i) {
+    if (!reserve(0, 1)) {
+      return false;
+    }
+    pushContinuation(i);
+    return true;
+  }
+
   /**
    * W279 fused frame pops: discard the {@link Info} on top, return the
    * argument slot below it, nulling both reference slots. Defaults compose

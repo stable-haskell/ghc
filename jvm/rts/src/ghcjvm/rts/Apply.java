@@ -1875,92 +1875,29 @@ public final class Apply {
     return applyRef(f, target, arg);
   }
 
-  /** W28 typed two-word apply (cf. {@link #applyWW}). */
+  /**
+   * W28 typed two-word apply (cf. {@link #applyWW}). W290: delegates to the
+   * untyped body verbatim, so the typed entry rides the same Pap-first
+   * shortcut and the same single-reserve cold framing instead of carrying
+   * a second Thunk-test/asPap copy that missed the Pap-first fast path.
+   */
   public static int apply2WW(Fiber f, Object fn, long w0, long w1) {
-    if (fn instanceof Thunk thunk) {
-      Pap ind = resolveIndirectionPap(f, thunk, 2, 3);
-      if (ind == null) {
-        if (!f.reserve(2, 2)) {
-          return f.reserveFailed();
-        }
-        f.pushWordFrame(w1, ApplyFrame.word());
-        f.pushWordFrame(w0, ApplyFrame.word());
-        f.r[0] = thunk;
-        return Abi.ENTER;
-      }
-      fn = ind;
-    }
-    Pap pap = asPap(f, fn);
-    if (pap == null) {
-      return Abi.FAULT;
-    }
-    return pap.apply2WW(f, w0, w1);
+    return applyWW(f, fn, w0, w1);
   }
 
-  /** W28 typed two-reference apply (cf. {@link #applyRR}). */
+  /** W28 typed two-reference apply (cf. {@link #applyRR}); see {@link #apply2WW}. */
   public static int apply2RR(Fiber f, Object fn, Object r0, Object r1) {
-    if (fn instanceof Thunk thunk) {
-      Pap ind = resolveIndirectionPap(f, thunk, 0, 5);
-      if (ind == null) {
-        if (!f.reserve(0, 4)) {
-          return f.reserveFailed();
-        }
-        f.pushRefFrame(r1, ApplyFrame.ref());
-        f.pushRefFrame(r0, ApplyFrame.ref());
-        f.r[0] = thunk;
-        return Abi.ENTER;
-      }
-      fn = ind;
-    }
-    Pap pap = asPap(f, fn);
-    if (pap == null) {
-      return Abi.FAULT;
-    }
-    return pap.apply2RR(f, r0, r1);
+    return applyRR(f, fn, r0, r1);
   }
 
-  /** W28 typed word-then-reference apply (cf. {@link #applyWR}). */
+  /** W28 typed word-then-reference apply (cf. {@link #applyWR}); see {@link #apply2WW}. */
   public static int apply2WR(Fiber f, Object fn, long w0, Object r1) {
-    if (fn instanceof Thunk thunk) {
-      Pap ind = resolveIndirectionPap(f, thunk, 1, 4);
-      if (ind == null) {
-        if (!f.reserve(1, 3)) {
-          return f.reserveFailed();
-        }
-        f.pushRefFrame(r1, ApplyFrame.ref());
-        f.pushWordFrame(w0, ApplyFrame.word());
-        f.r[0] = thunk;
-        return Abi.ENTER;
-      }
-      fn = ind;
-    }
-    Pap pap = asPap(f, fn);
-    if (pap == null) {
-      return Abi.FAULT;
-    }
-    return pap.apply2WR(f, w0, r1);
+    return applyWR(f, fn, w0, r1);
   }
 
-  /** W28 typed reference-then-word apply (cf. {@link #applyRW}). */
+  /** W28 typed reference-then-word apply (cf. {@link #applyRW}); see {@link #apply2WW}. */
   public static int apply2RW(Fiber f, Object fn, Object r0, long w1) {
-    if (fn instanceof Thunk thunk) {
-      Pap ind = resolveIndirectionPap(f, thunk, 1, 4);
-      if (ind == null) {
-        if (!f.reserve(1, 3)) {
-          return f.reserveFailed();
-        }
-        f.pushWordFrame(w1, ApplyFrame.word());
-        f.pushRefFrame(r0, ApplyFrame.ref());
-        f.r[0] = thunk;
-        return Abi.ENTER;
-      }
-      fn = ind;
-    }
-    Pap pap = asPap(f, fn);
-    if (pap == null) {
-      return Abi.FAULT;
-    }
-    return pap.apply2RW(f, r0, w1);
+    return applyRW(f, fn, r0, w1);
   }
 
   /**
@@ -1973,7 +1910,22 @@ public final class Apply {
     return f.fault("PAP saturation exceeds register capacity");
   }
 
-  private static int enterSaturatedRR(Fiber f, Pap pap, Object a0, Object a1) {
+  /*
+   * Note [W290 One Saturation Cascade]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The four register tails below are package-visible (not private) since
+   * W290: Pap.apply2** arity==2 arms delegate here instead of carrying a
+   * second copy of the direct-probe -> hidden-class specialization ->
+   * register-install cascade. One cascade, one capacity guard
+   * (faultSaturationCapacity), one lane-clearing/fuel tail; the Pap arms
+   * they replace were byte-identical in verdict, status, and fault text.
+   * The typed Apply.apply2** entries likewise delegate to the untyped
+   * Pap-first bodies above, so slow-to-fast framing (Pap shortcut, thunk
+   * indirection resolve, single upfront reserve, fused pushes) exists
+   * exactly once per lane combination (INV-STACK-001..005 unchanged).
+   */
+
+  static int enterSaturatedRR(Fiber f, Pap pap, Object a0, Object a1) {
     int direct = tryDirectRR(f, pap, a0, a1);
     if (direct != Integer.MIN_VALUE) {
       return direct;
@@ -2003,7 +1955,7 @@ public final class Apply {
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
-  private static int enterSaturatedRW(Fiber f, Pap pap, Object a0, long a1) {
+  static int enterSaturatedRW(Fiber f, Pap pap, Object a0, long a1) {
     int direct = tryDirectRW(f, pap, a0, a1);
     if (direct != Integer.MIN_VALUE) {
       return direct;
@@ -2034,7 +1986,7 @@ public final class Apply {
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
-  private static int enterSaturatedWR(Fiber f, Pap pap, long a0, Object a1) {
+  static int enterSaturatedWR(Fiber f, Pap pap, long a0, Object a1) {
     int direct = tryDirectWR(f, pap, a0, a1);
     if (direct != Integer.MIN_VALUE) {
       return direct;
@@ -2065,7 +2017,7 @@ public final class Apply {
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
-  private static int enterSaturatedWW(Fiber f, Pap pap, long a0, long a1) {
+  static int enterSaturatedWW(Fiber f, Pap pap, long a0, long a1) {
     int direct = tryDirectWW(f, pap, a0, a1);
     if (direct != Integer.MIN_VALUE) {
       return direct;
@@ -2172,10 +2124,11 @@ public final class Apply {
     // like a thunk instead of faulting: push the void frame, then ENTER,
     // which runs the suspended computation via the Dispatcher ApStack arm.
     if (target instanceof ApStack ap) {
-      if (!f.reserve(0, 1)) {
+      // W290: guarded fused push (See Note [W290 Guarded Fused Frame Pushes]
+      // in Stack): the exact-fit reserve and the push are one operation.
+      if (!f.tryPushContinuation(ApplyFrame.voidFrame())) {
         return f.reserveFailed();
       }
-      f.pushContinuation(ApplyFrame.voidFrame());
       f.r[0] = ap;
       return Abi.ENTER;
     }
@@ -2184,10 +2137,10 @@ public final class Apply {
     }
     if (target instanceof Info info && info.kind == Abi.FUNCTION) {
       if (info.formalArity == 0) {
-        if (!f.reserve(0, 1)) {
+        // W290: guarded fused push (see the ApStack arm above).
+        if (!f.tryPushContinuation(ApplyFrame.voidFrame())) {
           return f.reserveFailed();
         }
-        f.pushContinuation(ApplyFrame.voidFrame());
         // Wave 34AJ: a bare formal-0 proxy Info enters its real entry directly.
         f.next = Linker.resolvedImportTarget(info);
         return Abi.CONTINUE;
@@ -2299,10 +2252,10 @@ public final class Apply {
         return enterSaturatedRef(f, fn, arg);
       }
     }
-    if (!f.reserve(0, 1)) {
+    // W290: guarded fused push (see the ApStack arm of applyVoid).
+    if (!f.tryPushContinuation(ApplyFrame.voidFrame())) {
       return f.reserveFailed();
     }
-    f.pushContinuation(ApplyFrame.voidFrame());
     return applyRef(f, target, arg);
   }
 
@@ -2328,10 +2281,10 @@ public final class Apply {
         return enterSaturatedWord(f, fn, arg);
       }
     }
-    if (!f.reserve(0, 1)) {
+    // W290: guarded fused push (see the ApStack arm of applyVoid).
+    if (!f.tryPushContinuation(ApplyFrame.voidFrame())) {
       return f.reserveFailed();
     }
-    f.pushContinuation(ApplyFrame.voidFrame());
     return applyWord(f, target, arg);
   }
 

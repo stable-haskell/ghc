@@ -2037,18 +2037,29 @@ public abstract sealed class Pap
     // (absence of) exceptions, zero dispatch.
     int wIdx = Apply.wordCountOf(pap);
     int rIdx = Apply.refCountOf(pap);
-    if (wIdx + pap.arityLeft > Abi.REGISTER_CAPACITY || rIdx + pap.arityLeft > Abi.REGISTER_CAPACITY) {
-      return -1;
-    }
-    pap.installCaptures(f);
-    if (headKind == 0) {
-      f.w[wIdx++] = headW;
-    } else if (headKind == 1) {
-      f.r[rIdx++] = headR;
-    }
     Info refFrame = ApplyFrame.ref();
     Info wordFrame = ApplyFrame.word();
     int remaining = pap.arityLeft - 1;
+    // W290 exact-capacity guard: the former bound (capture lanes plus the
+    // whole arityLeft on BOTH lanes) refused void-heavy saturations whose
+    // exact lane image fits REGISTER_CAPACITY (e.g. 259 void frames plus
+    // one word head). A read-only pre-scan of the current segment -- the
+    // same walk combineDrainedGeneral proves before popping --
+    // counts the exact final lanes (head plus one lane per word/ref frame;
+    // void and unknown frames take no lane, exactly like the pop loop
+    // below). Only an exact overflow, or a run that leaves the segment
+    // (a ref frame without its argument slot), refuses with -1 before any
+    // pop or install, preserving the caller's legacy single-step fallback
+    // and leaving the explicit stack untouched (INV-STACK-001/002/003).
+    if (exactImageOverflows(f, headKind, wIdx, rIdx, remaining, refFrame, wordFrame)) {
+      return -1;
+    }
+    pap.installCaptures(f);
+    if (headKind == Apply.HEAD_WORD) {
+      f.w[wIdx++] = headW;
+    } else if (headKind == Apply.HEAD_REF) {
+      f.r[rIdx++] = headR;
+    }
     for (int i = 0; i < remaining; i++) {
       // W287: peek the frame Info, then one fused pop per lane frame (one
       // causal truncate, both slots nulled) instead of a popR Info discard
@@ -2071,6 +2082,42 @@ public abstract sealed class Pap
     // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
     f.next = pap.resolvedFun();
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+  }
+
+  /**
+   * W290 cold arm of {@link #enterFromStack}'s exact-capacity guard (see
+   * the guard comment there): walks {@code remaining} frames in the
+   * current segment top-down without mutating anything and reports
+   * whether the exact final lane image (captures plus head plus one lane
+   * per word/ref frame) exceeds {@link Abi#REGISTER_CAPACITY}, or the run
+   * leaves the segment (a ref frame without its argument slot). Outlined
+   * so {@code enterFromStack} keeps its C2 inline budget.
+   */
+  private static boolean exactImageOverflows(
+      Fiber f, int headKind, int wIdx, int rIdx, int remaining, Info refFrame, Info wordFrame) {
+    int exactW = wIdx + (headKind == Apply.HEAD_WORD ? 1 : 0);
+    int exactR = rIdx + (headKind == Apply.HEAD_REF ? 1 : 0);
+    int scanP = f.rsp;
+    Object[] scanR = f.rs;
+    for (int i = 0; i < remaining; i++) {
+      if (scanP < 1) {
+        return true;
+      }
+      Object topScan = scanR[scanP - 1];
+      if (topScan == refFrame) {
+        if (scanP < 2) {
+          return true;
+        }
+        scanP -= 2;
+        exactR++;
+      } else if (topScan == wordFrame) {
+        scanP -= 1;
+        exactW++;
+      } else {
+        scanP -= 1;
+      }
+    }
+    return exactW > Abi.REGISTER_CAPACITY || exactR > Abi.REGISTER_CAPACITY;
   }
 
   // ------------------------------------------------- W28 typed fast-apply
@@ -2348,34 +2395,10 @@ public abstract sealed class Pap
   @Override
   public final int apply2WW(Fiber f, long w0, long w1) {
     if (arityLeft == 2) {
-      int direct = Apply.tryDirectWW(f, this, w0, w1);
-      if (direct != Integer.MIN_VALUE) {
-        return direct;
-      }
-      int specialized = PapSpecializer.tryEnterWW(f, this, w0, w1);
-      if (specialized != Integer.MIN_VALUE) {
-        return specialized;
-      }
-      // W42: sealed-shapeTag counts, no megamorphic dispatch.
-      // See Note [W42 Pap Saturation Fast Path].
-      int nw = Apply.wordCountOf(this);
-      int rLen = Apply.refCountOf(this);
-      int wLen = nw + 2;
-      if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-        return saturationCapacityFault(f);
-      }
-      installCaptures(f);
-      f.w[nw] = w0;
-      f.w[nw + 1] = w1;
-      if (!FAST_RUNTIME || f.checking) {
-        Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
-        Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
-      } else if (rLen == 0) {
-        f.r[0] = null;
-      }
-      // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
-      f.next = resolvedFun();
-      return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+      // W290: the one saturation cascade lives in Apply.enterSaturated*
+      // (direct probe, hidden-class specialization, register install);
+      // this arm no longer carries a second copy of it.
+      return Apply.enterSaturatedWW(f, this, w0, w1);
     }
     if (arityLeft == 1) {
       if (!f.reserve(1, 1)) {
@@ -2399,32 +2422,10 @@ public abstract sealed class Pap
   @Override
   public final int apply2RR(Fiber f, Object r0, Object r1) {
     if (arityLeft == 2) {
-      int direct = Apply.tryDirectRR(f, this, r0, r1);
-      if (direct != Integer.MIN_VALUE) {
-        return direct;
-      }
-      int specialized = PapSpecializer.tryEnterRR(f, this, r0, r1);
-      if (specialized != Integer.MIN_VALUE) {
-        return specialized;
-      }
-      // W42: sealed-shapeTag counts, no megamorphic dispatch.
-      // See Note [W42 Pap Saturation Fast Path].
-      int wLen = Apply.wordCountOf(this);
-      int nr = Apply.refCountOf(this);
-      int rLen = nr + 2;
-      if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-        return saturationCapacityFault(f);
-      }
-      installCaptures(f);
-      f.r[nr] = r0;
-      f.r[nr + 1] = r1;
-      if (!FAST_RUNTIME || f.checking) {
-        Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
-        Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
-      }
-      // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
-      f.next = resolvedFun();
-      return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+      // W290: the one saturation cascade lives in Apply.enterSaturated*
+      // (direct probe, hidden-class specialization, register install);
+      // this arm no longer carries a second copy of it.
+      return Apply.enterSaturatedRR(f, this, r0, r1);
     }
     if (arityLeft == 1) {
       if (!f.reserve(0, 2)) {
@@ -2445,33 +2446,10 @@ public abstract sealed class Pap
   @Override
   public final int apply2WR(Fiber f, long w0, Object r1) {
     if (arityLeft == 2) {
-      int direct = Apply.tryDirectWR(f, this, w0, r1);
-      if (direct != Integer.MIN_VALUE) {
-        return direct;
-      }
-      int specialized = PapSpecializer.tryEnterWR(f, this, w0, r1);
-      if (specialized != Integer.MIN_VALUE) {
-        return specialized;
-      }
-      // W42: sealed-shapeTag counts, no megamorphic dispatch.
-      // See Note [W42 Pap Saturation Fast Path].
-      int nw = Apply.wordCountOf(this);
-      int nr = Apply.refCountOf(this);
-      int wLen = nw + 1;
-      int rLen = nr + 1;
-      if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-        return saturationCapacityFault(f);
-      }
-      installCaptures(f);
-      f.w[nw] = w0;
-      f.r[nr] = r1;
-      if (!FAST_RUNTIME || f.checking) {
-        Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
-        Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
-      }
-      // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
-      f.next = resolvedFun();
-      return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+      // W290: the one saturation cascade lives in Apply.enterSaturated*
+      // (direct probe, hidden-class specialization, register install);
+      // this arm no longer carries a second copy of it.
+      return Apply.enterSaturatedWR(f, this, w0, r1);
     }
     if (arityLeft == 1) {
       if (!f.reserve(0, 2)) {
@@ -2492,33 +2470,10 @@ public abstract sealed class Pap
   @Override
   public final int apply2RW(Fiber f, Object r0, long w1) {
     if (arityLeft == 2) {
-      int direct = Apply.tryDirectRW(f, this, r0, w1);
-      if (direct != Integer.MIN_VALUE) {
-        return direct;
-      }
-      int specialized = PapSpecializer.tryEnterRW(f, this, r0, w1);
-      if (specialized != Integer.MIN_VALUE) {
-        return specialized;
-      }
-      // W42: sealed-shapeTag counts, no megamorphic dispatch.
-      // See Note [W42 Pap Saturation Fast Path].
-      int nw = Apply.wordCountOf(this);
-      int nr = Apply.refCountOf(this);
-      int wLen = nw + 1;
-      int rLen = nr + 1;
-      if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-        return saturationCapacityFault(f);
-      }
-      installCaptures(f);
-      f.w[nw] = w1;
-      f.r[nr] = r0;
-      if (!FAST_RUNTIME || f.checking) {
-        Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
-        Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
-      }
-      // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
-      f.next = resolvedFun();
-      return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+      // W290: the one saturation cascade lives in Apply.enterSaturated*
+      // (direct probe, hidden-class specialization, register install);
+      // this arm no longer carries a second copy of it.
+      return Apply.enterSaturatedRW(f, this, r0, w1);
     }
     if (arityLeft == 1) {
       if (!f.reserve(1, 1)) {
