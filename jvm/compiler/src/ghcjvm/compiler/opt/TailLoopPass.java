@@ -63,11 +63,20 @@ import java.util.Set;
  * key the outer case binds or reads (its case binder plus every free key
  * of its alternative right-hand sides) collides with an inner
  * alternative binder key: the moved dispatch must resolve every name
- * exactly as before (fail closed on any capture). Only a directly nested
- * {@code case} scrutinee floats; a tick or let between the cases keeps
- * its shape. No binder is minted and no binding crosses a scope, so
+ * exactly as before (fail closed on any capture). No binder is minted
+ * and no binding crosses a scope, so
  * capture lists need no repair. Each site floats at most once per
  * traversal, so one application cannot loop or compound growth.
+ * Transparent tick and plain (non-recursive, non-join-point) {@code let}
+ * wrappers between the two cases peel for the float and re-wrap the
+ * floated dispatch in their original order, so a layered loop body with
+ * accumulator thunks between its dispatches still collapses: the wrappers
+ * evaluate and allocate exactly once, before the inner scrutinee, in
+ * both shapes. A wrapper {@code let} binder colliding with the inner
+ * case binder, an inner alternative binder, the outer case binder, an
+ * outer alternative binder, or a name the outer alternatives read keeps
+ * the nest (fail closed on any capture). The same peel applies inside
+ * each inner arm (see Note [Arm wrapper float]).
  *
  * <p>Every floated arm must keep a well-typed moved dispatch: the moved
  * case re-scrutinizes the arm's value with the outer binder, so the
@@ -108,6 +117,19 @@ import java.util.Set;
  * lists can over-approximate a dropped use, and the backend scope check
  * requires every stored free to resolve), exactly like the merge gate
  * in Note [Loop body normalize].
+ *
+ * <p>Note [Arm wrapper float]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * An inner arm whose right-hand side is a tick or plain-let prefix over
+ * a floatable core floats the same way: the prefix re-wraps the moved
+ * dispatch (after any literal/constructor settle of the core), so a
+ * scalar accumulator thunk in an arm (``let acc1 = acc +# x in acc1``)
+ * forwards outside the moved dispatch under its own binder and the
+ * back-edge carries the scalar lane. A bare core variable naming a
+ * peeled let binder proves the moved representations exactly like the
+ * bare prim-field arm in Note [Tail loop]. Recursive or join-point arm
+ * lets never peel, and a peeled binder colliding with any key the moved
+ * dispatch binds or reads fails the whole float closed.
  */
 public final class TailLoopPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -262,7 +284,11 @@ public final class TailLoopPass implements JstgPass {
    * arm (see Note [Tail loop]).
    */
   private static Expr floatCaseOfCase(OptCtx ctx, CaseE outer) {
-    if (!(outer.scrut() instanceof CaseE inner)) {
+    // See Note [Tail loop]: tick/plain-let wrappers between the cases peel
+    // for the float and re-wrap the floated dispatch below.
+    List<Expr> scrutWrappers = new ArrayList<>();
+    Expr core = peelWrappers(outer.scrut(), scrutWrappers);
+    if (!(core instanceof CaseE inner)) {
       return outer;
     }
     ctx.recordMatch(NAME, CASE_OF_CASE);
@@ -286,12 +312,14 @@ public final class TailLoopPass implements JstgPass {
     if (innerBinderKeys.contains(outer.binder().id().key())) {
       return outer;
     }
+    Set<String> outerAltBinderKeys = new HashSet<>();
     Set<String> outerRefs = new HashSet<>();
     for (Alt a : outer.alts()) {
       Set<String> bound = new HashSet<>();
       bound.add(outer.binder().id().key());
       for (Binder b : a.binders()) {
         bound.add(b.id().key());
+        outerAltBinderKeys.add(b.id().key());
       }
       collectFree(a.rhs(), bound, outerRefs);
     }
@@ -300,25 +328,104 @@ public final class TailLoopPass implements JstgPass {
         return outer;
       }
     }
+    // See Note [Tail loop] / Note [Arm wrapper float]: a peeled wrapper
+    // binder must collide with nothing the moved dispatch binds or reads.
+    Set<String> forbidden = new HashSet<>(innerBinderKeys);
+    forbidden.add(outer.binder().id().key());
+    forbidden.addAll(outerAltBinderKeys);
+    forbidden.addAll(outerRefs);
+    if (wrapperLetKeys(scrutWrappers, forbidden)) {
+      return outer;
+    }
     // See Note [Tail loop]: the moved dispatch re-scrutinizes each arm's
     // value with the outer binder, so every arm must prove its value
     // carries the binder's representations first.
+    List<List<Expr>> armWrappers = new ArrayList<>(inner.alts().size());
+    List<Expr> armCores = new ArrayList<>(inner.alts().size());
     for (Alt a : inner.alts()) {
-      if (!floatableArmRhs(a.rhs(), outer, a)) {
+      List<Expr> peel = new ArrayList<>();
+      Expr armCore = peelWrappers(a.rhs(), peel);
+      List<Binder> letBinders = new ArrayList<>();
+      for (Expr w : peel) {
+        if (w instanceof LetE l) {
+          for (Bind b : l.binds()) {
+            letBinders.add(b.binder());
+          }
+        }
+      }
+      if (wrapperLetKeys(peel, forbidden)
+          || !floatableArmRhs(armCore, outer, a, letBinders)) {
         return outer;
       }
+      armWrappers.add(peel);
+      armCores.add(armCore);
     }
     List<Alt> floated = new ArrayList<>();
-    for (Alt a : inner.alts()) {
-      CaseE moved = new CaseE(a.rhs(), outer.binder(), outer.altType(), outer.alts());
-      Expr settled = settleLitArm(ctx, moved, a);
+    for (int i = 0; i < inner.alts().size(); i++) {
+      Alt a = inner.alts().get(i);
+      CaseE moved = new CaseE(armCores.get(i), outer.binder(), outer.altType(), outer.alts());
+      // Settle matching reads the arm's manifest core, not its prefix.
+      Alt coreAlt = new Alt(a.c(), a.con(), a.lit(), a.binders(), armCores.get(i));
+      Expr settled = settleLitArm(ctx, moved, coreAlt);
       if (settled == moved) {
-        settled = settleConArm(ctx, moved, a);
+        settled = settleConArm(ctx, moved, coreAlt);
       }
+      settled = wrapPeeled(armWrappers.get(i), settled);
       floated.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), settled));
     }
     ctx.recordRewrite(NAME, CASE_OF_CASE);
-    return new CaseE(inner.scrut(), inner.binder(), inner.altType(), List.copyOf(floated));
+    Expr result = new CaseE(inner.scrut(), inner.binder(), inner.altType(), List.copyOf(floated));
+    return wrapPeeled(scrutWrappers, result);
+  }
+
+  /**
+   * Peel tick and plain-let layers off {@code e}, appending each peeled
+   * node (outermost first) to {@code out} and returning the core. See
+   * Note [Tail loop] / Note [Arm wrapper float]: recursive or join-point
+   * lets stop the peel, so their cores fail the caller's shape gates and
+   * the whole float keeps its nest.
+   */
+  private static Expr peelWrappers(Expr e, List<Expr> out) {
+    Expr cur = e;
+    while (true) {
+      if (cur instanceof TickE) {
+        out.add(cur);
+        cur = ((TickE) cur).body();
+      } else if (cur instanceof LetE l && !l.rec() && !l.noEscape()) {
+        out.add(cur);
+        cur = l.body();
+      } else {
+        return cur;
+      }
+    }
+  }
+
+  /** Re-wrap {@code out} in peeled nodes, innermost wrapper first. */
+  private static Expr wrapPeeled(List<Expr> peel, Expr out) {
+    Expr result = out;
+    for (int i = peel.size() - 1; i >= 0; i--) {
+      Expr w = peel.get(i);
+      if (w instanceof TickE t) {
+        result = new TickE(t.tick(), result);
+      } else if (w instanceof LetE l) {
+        result = new LetE(l.noEscape(), l.rec(), l.binds(), result);
+      }
+    }
+    return result;
+  }
+
+  /** True when any peeled let binder key is in {@code forbidden}. */
+  private static boolean wrapperLetKeys(List<Expr> peel, Set<String> forbidden) {
+    for (Expr w : peel) {
+      if (w instanceof LetE l) {
+        for (Bind b : l.binds()) {
+          if (forbidden.contains(b.binder().id().key())) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
   }
 
   /**
@@ -330,14 +437,16 @@ public final class TailLoopPass implements JstgPass {
    * them by kind under a {@code prim} outer; a constructor is refused
    * under a {@code prim} outer (a heap value under an unboxed dispatch)
    * and left to the settle path under any other outer; a bare variable
-   * naming this alt's own INT#/WORD# field under a {@code prim} outer is
-   * the same proof by alt binder (see Note [Bare prim-field tail]).
+   * naming this alt's own INT#/WORD# field (or a peeled arm-let binder,
+   * see Note [Arm wrapper float]) under a {@code prim} outer is
+   * the same proof by binder (see Note [Bare prim-field tail]).
    * Anything else —
    * variables and applications of unverifiable representations, lets,
    * ticks, primops or literals of unknown or mismatching
    * representations — fails the whole float closed.
    */
-  private static boolean floatableArmRhs(Expr rhs, CaseE outer, Alt innerArm) {
+  private static boolean floatableArmRhs(Expr rhs, CaseE outer, Alt innerArm,
+      List<Binder> letBinders) {
     if (rhs instanceof CaseE) {
       return true;
     }
@@ -355,6 +464,14 @@ public final class TailLoopPass implements JstgPass {
         && outer.altType() != null && "prim".equals(outer.altType().t())
         && (binderReps.equals(List.of(Rep.INT)) || binderReps.equals(List.of(Rep.WORD)))) {
       for (Binder b : innerArm.binders()) {
+        if (b.id().key().equals(app.fun().key()) && b.reps().equals(binderReps)) {
+          return true;
+        }
+      }
+      // Note [Arm wrapper float]: a bare core variable naming a peeled
+      // arm-let binder of the same representations is the scalar
+      // accumulator forwarded outside the moved dispatch.
+      for (Binder b : letBinders) {
         if (b.id().key().equals(app.fun().key()) && b.reps().equals(binderReps)) {
           return true;
         }

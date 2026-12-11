@@ -94,6 +94,28 @@ import java.util.Set;
  * {@code redundant-prim-guard} collapse in {@code PeepholeLicmPass}
  * removes inner prim guards re-dispatching a variable an enclosing
  * default arm already dispatched.
+ *
+ * <p>Note [Loop prim guard hoist]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The same hoist applies to a header {@code prim} case with exactly one
+ * {@code lit} alternative and one {@code default} alternative (a
+ * single-branch literal comparison) on a bare loop-invariant variable:
+ * {@code let rec go = \as -> case v of { lit L -> e1; default -> e2 }}
+ * with entry call {@code go args'} becomes {@code case v of { lit L ->
+ * let rec go = \as -> e1 in go args'; default -> let rec go = \as -> e2
+ * in go args' }}. The entry call evaluates the loop unconditionally, so
+ * forcing {@code v} at the hoisted comparison is the first-iteration
+ * forcing made once, and the invariant scrutinee selects the same arm
+ * on every iteration. Only the closure/entry skeleton duplicates (one
+ * copy per arm); the arm bodies move unsplit, ticks re-wrap per arm so
+ * per-iteration multiplicity is kept, and every gate of Note
+ * [Loop-invariant projection hoist] applies across both alternatives:
+ * the scrutinee is neither the loop binder, a formal, nor any
+ * alternative binder, no moved binder collides with the loop binder or
+ * a formal, no entry variable argument names a moved binder, and no
+ * stored loop capture names one. Each arm's closure stored free list
+ * gains exactly the moved binders its own body reads. Any other header
+ * keeps its shape.
  */
 public final class LoopBodyNormalizePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -107,6 +129,9 @@ public final class LoopBodyNormalizePass implements JstgPass {
 
   /** Rule name for loop-projection-hoist match statistics. */
   public static final String LOOP_PROJECTION_HOIST = "loop-projection-hoist";
+
+  /** Rule name for prim lit/default guard hoist match statistics. */
+  public static final String LOOP_PRIM_GUARD_HOIST = "loop-prim-guard-hoist";
 
   @Override
   public String name() {
@@ -261,8 +286,14 @@ public final class LoopBodyNormalizePass implements JstgPass {
       ticks.add(t.tick());
       body = t.body();
     }
-    if (!(body instanceof CaseE hc) || !"alg".equals(hc.altType().t())
-        || hc.alts().size() != 1) {
+    if (!(body instanceof CaseE hc)) {
+      return e;
+    }
+    // See Note [Loop prim guard hoist].
+    if (hc.altType() != null && "prim".equals(hc.altType().t())) {
+      return hoistPrimGuard(ctx, l, b, cl, entry, hc, ticks);
+    }
+    if (hc.altType() == null || !"alg".equals(hc.altType().t()) || hc.alts().size() != 1) {
       return e;
     }
     Alt alt = hc.alts().get(0);
@@ -328,6 +359,95 @@ public final class LoopBodyNormalizePass implements JstgPass {
     ctx.recordRewrite(NAME, LOOP_PROJECTION_HOIST);
     return new CaseE(hc.scrut(), hc.binder(), hc.altType(),
         List.of(new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), newLet)));
+  }
+
+  /**
+   * Hoist a {@code prim} header case with exactly one {@code lit} and one
+   * {@code default} alternative on a bare loop-invariant variable above
+   * its tail loop. See Note [Loop prim guard hoist]: every gate fails
+   * closed on the shape left untouched.
+   */
+  private static Expr hoistPrimGuard(OptCtx ctx, LetE l, Bind b, Closure cl,
+      App entry, CaseE hc, List<String> ticks) {
+    if (hc.alts().size() != 2
+        || !(hc.scrut() instanceof App scrutApp) || !scrutApp.args().isEmpty()) {
+      return l;
+    }
+    Alt litAlt = null;
+    Alt defAlt = null;
+    for (Alt a : hc.alts()) {
+      if ("lit".equals(a.c()) && a.lit() != null && litAlt == null) {
+        litAlt = a;
+      } else if ("default".equals(a.c()) && defAlt == null) {
+        defAlt = a;
+      }
+    }
+    if (litAlt == null || defAlt == null) {
+      return l;
+    }
+    String gKey = b.binder().id().key();
+    String vKey = scrutApp.fun().key();
+    String cbKey = hc.binder().id().key();
+    Set<String> formalKeys = new HashSet<>((cl.args().size() * 2) + 1);
+    for (Binder f : cl.args()) {
+      formalKeys.add(f.id().key());
+    }
+    Set<String> altKeys = new HashSet<>(4);
+    for (Alt a : hc.alts()) {
+      for (Binder f : a.binders()) {
+        altKeys.add(f.id().key());
+      }
+    }
+    if (vKey.equals(gKey) || formalKeys.contains(vKey) || altKeys.contains(vKey)
+        || cbKey.equals(gKey) || formalKeys.contains(cbKey) || altKeys.contains(cbKey)) {
+      return l;
+    }
+    for (String k : altKeys) {
+      if (k.equals(gKey) || formalKeys.contains(k)) {
+        return l;
+      }
+    }
+    // Entry arguments and stored loop captures move inside the case
+    // scope; naming a moved binder would re-resolve to it (fail closed,
+    // see Note [Loop prim guard hoist]).
+    for (Arg arg : entry.args()) {
+      if (arg instanceof VarArg v
+          && (v.id().key().equals(cbKey) || altKeys.contains(v.id().key()))) {
+        return l;
+      }
+    }
+    for (Ident f : cl.free()) {
+      if (f != null && (cbKey.equals(f.key()) || altKeys.contains(f.key()))) {
+        return l;
+      }
+    }
+    ctx.recordMatch(NAME, LOOP_PRIM_GUARD_HOIST);
+    List<Alt> moved = new ArrayList<>(hc.alts().size());
+    for (Alt a : hc.alts()) {
+      Expr newBody = coldWrapTicks(ticks, a.rhs());
+      Set<String> refs = new HashSet<>();
+      collectFree(newBody, formalKeys, refs);
+      // The moved case/alt binders are now captures of this arm's loop
+      // closure: its stored free list gains exactly those it reads.
+      List<Ident> newFree = new ArrayList<>(cl.free());
+      if (refs.contains(cbKey)) {
+        newFree.add(hc.binder().id());
+      }
+      for (Binder f : a.binders()) {
+        if (refs.contains(f.id().key())) {
+          newFree.add(f.id());
+        }
+      }
+      Closure newCl = new Closure(cl.update(), cl.ccs(), List.copyOf(newFree), cl.args(),
+          newBody, cl.typeReps(), cl.deadEnd());
+      // Keep the original rec discipline on both arms: an exit arm whose
+      // body never tail-calls still enters through the same rec let.
+      LetE newLet = new LetE(l.noEscape(), l.rec(),
+          List.of(new Bind(b.binder(), newCl)), entry);
+      moved.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), newLet));
+    }
+    ctx.recordRewrite(NAME, LOOP_PRIM_GUARD_HOIST);
+    return new CaseE(hc.scrut(), hc.binder(), hc.altType(), List.copyOf(moved));
   }
 
   /**
