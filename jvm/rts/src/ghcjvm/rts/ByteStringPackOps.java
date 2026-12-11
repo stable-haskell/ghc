@@ -199,6 +199,27 @@ public final class ByteStringPackOps {
       if (i >= limit) {
         return -1;
       }
+      // packWords 4x unroll: peek four direct (:)/W8# cells (pure reads, no
+      // writes until all four prove out); any irregular cell (nil mid-block,
+      // thunk tail, non-W8# head) falls through to the scalar leg below,
+      // which reaches the identical verdict. Counted demand is honoured by
+      // requiring i+4 <= limit before entering the block.
+      if (i + 4 <= limit && cur instanceof Con.R2 p0 && p0.info == consInfo
+          && p0.r0 instanceof Con.W1 q0 && q0.info == w8Info
+          && p0.r1 instanceof Con.R2 p1 && p1.info == consInfo
+          && p1.r0 instanceof Con.W1 q1 && q1.info == w8Info
+          && p1.r1 instanceof Con.R2 p2 && p2.info == consInfo
+          && p2.r0 instanceof Con.W1 q2 && q2.info == w8Info
+          && p2.r1 instanceof Con.R2 p3 && p3.info == consInfo
+          && p3.r0 instanceof Con.W1 q3 && q3.info == w8Info) {
+        buf[i] = (byte) (q0.w0 & 0xFFL);
+        buf[i + 1] = (byte) (q1.w0 & 0xFFL);
+        buf[i + 2] = (byte) (q2.w0 & 0xFFL);
+        buf[i + 3] = (byte) (q3.w0 & 0xFFL);
+        i += 4;
+        cur = ListOps.unwrapIndirection(p3.r1);
+        continue;
+      }
       if (!(cur instanceof Con.R2 cell) || cell.info != consInfo) {
         return -1;
       }

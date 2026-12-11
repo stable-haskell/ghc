@@ -539,6 +539,16 @@ final class ListOps {
    *     {@link #ADVANCED} with the remaining suffix in {@code f.r[0]} when the loop
    *     stops after progress; {@link #NO_PROGRESS} with registers untouched otherwise
    */
+  // Direct cons/ThreadId head of one cell, or null (scalar/fast shape).
+  private static ThreadId fastThreadIdHead(Object cell, Info infoCons) {
+    if (cell instanceof Con.R2 cons && cons.info == infoCons
+        && cons.r0 instanceof Con.R1 c && c.info != null && c.info.tag == 1
+        && c.r0 instanceof ThreadId t) {
+      return t;
+    }
+    return null;
+  }
+
   static int elemThreadId(Fiber f, Object dict, Object needle, Object list,
       Info infoCons, Info infoNil, Object nilCon, Object falseCon, Object trueCon) {
     if (f == null || dict == null || needle == null || list == null
@@ -578,15 +588,36 @@ final class ListOps {
           && f.fuel > 64) {
         int steps = 0;
         while (steps < 64 && f.pollFlags == 0) {
+          // elem 4x unroll: peek four direct cons/ThreadId cells (pure
+          // reads); any irregular cell falls through to the scalar step
+          // below with the identical verdict and fuel accounting.
+          if (steps + 4 <= 64) {
+            ThreadId t0 = fastThreadIdHead(cur, infoCons);
+            Object c1 = t0 == null ? null : ((Con.R2) cur).r1;
+            ThreadId t1 = fastThreadIdHead(c1, infoCons);
+            Object c2 = t1 == null ? null : ((Con.R2) c1).r1;
+            ThreadId t2 = fastThreadIdHead(c2, infoCons);
+            Object c3 = t2 == null ? null : ((Con.R2) c2).r1;
+            ThreadId t3 = fastThreadIdHead(c3, infoCons);
+            if (t3 != null) {
+              if (t0.id == want.id || t1.id == want.id || t2.id == want.id
+                  || t3.id == want.id) {
+                f.fuel -= steps + (t0.id == want.id ? 0 : t1.id == want.id ? 1
+                    : t2.id == want.id ? 2 : 3);
+                f.r[0] = trueCon;
+                return DONE;
+              }
+              steps += 4;
+              cur = ((Con.R2) c3).r1;
+              advanced = true;
+              continue;
+            }
+          }
           if (!(cur instanceof Con.R2 cons) || cons.info != infoCons) {
             break;
           }
-          Object h = cons.r0;
-          ThreadId ht = null;
-          if (h instanceof Con.R1 c && c.info != null && c.info.tag == 1
-              && c.r0 instanceof ThreadId t) {
-            ht = t;
-          } else {
+          ThreadId ht = fastThreadIdHead(cur, infoCons);
+          if (ht == null) {
             break;
           }
           if (ht.id == want.id) {

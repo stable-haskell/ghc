@@ -356,6 +356,90 @@ final class ByteStringOps {
   }
 
   /**
+   * Try {@code ByteString} equality over two evaluated operands via the
+   * vectorized {@link MemchrIntrinsic} mismatch lanes (byte[] ->
+   * Arrays.mismatch, segment -> 4-word SWAR). Same fail-closed contract as
+   * {@link #tryElemIndexByte}; mixed owner kinds decline. Success publishes
+   * the caller-supplied canonical boolean constructor (no allocation).
+   */
+  static int tryEqualsByte(Fiber f, Object a, Object b, Info bsInfo, Info fptrInfo,
+      Object trueCon, Object falseCon, boolean unpackedBs) {
+    if (declineUpFront(f, bsInfo) || trueCon == null || falseCon == null) {
+      return NO_PROGRESS;
+    }
+    int cmp = compareSpans(f, a, b, bsInfo, fptrInfo, unpackedBs);
+    if (cmp == Integer.MIN_VALUE) {
+      return NO_PROGRESS;
+    }
+    f.r[0] = cmp == 0 ? trueCon : falseCon;
+    f.fuel--;
+    return DONE;
+  }
+
+  /**
+   * Try lexicographic unsigned {@code ByteString} compare (LT/EQ/GT are the
+   * caller-supplied canonical Ordering constructors; no allocation).
+   * Same fail-closed contract and lanes as {@link #tryEqualsByte}.
+   */
+  static int tryCompareByte(Fiber f, Object a, Object b, Info bsInfo, Info fptrInfo,
+      Object ltCon, Object eqCon, Object gtCon, boolean unpackedBs) {
+    if (declineUpFront(f, bsInfo) || ltCon == null || eqCon == null || gtCon == null) {
+      return NO_PROGRESS;
+    }
+    int cmp = compareSpans(f, a, b, bsInfo, fptrInfo, unpackedBs);
+    if (cmp == Integer.MIN_VALUE) {
+      return NO_PROGRESS;
+    }
+    f.r[0] = cmp < 0 ? ltCon : cmp > 0 ? gtCon : eqCon;
+    f.fuel--;
+    return DONE;
+  }
+
+  /** Shared span compare; Integer.MIN_VALUE declines (exotic/mixed/thunk). */
+  private static int compareSpans(Fiber f, Object a, Object b, Info bsInfo,
+      Info fptrInfo, boolean unpackedBs) {
+    Span sa = validatedSpan(a, bsInfo, fptrInfo, unpackedBs);
+    Span sb = validatedSpan(b, bsInfo, fptrInfo, unpackedBs);
+    if (sa == null || sb == null) {
+      return Integer.MIN_VALUE;
+    }
+    try {
+      // Identical span fast path: same owner, base and length.
+      if (sa.contents.owner == sb.contents.owner && sa.contents.token == sb.contents.token
+          && sa.n == sb.n) {
+        return 0;
+      }
+      Object oa = sa.contents.owner;
+      Object ob = sb.contents.owner;
+      if (oa instanceof byte[] ba && ob instanceof byte[] bb) {
+        long ta = sa.contents.token;
+        long tb = sb.contents.token;
+        if (ta < 0 || tb < 0 || ta > ba.length || tb > bb.length
+            || sa.n > ba.length - ta || sb.n > bb.length - tb
+            || sa.n > Integer.MAX_VALUE || sb.n > Integer.MAX_VALUE) {
+          return Integer.MIN_VALUE;
+        }
+        return MemchrIntrinsic.compare(ba, (int) ta, (int) sa.n, bb, (int) tb, (int) sb.n);
+      }
+      if (oa instanceof NativeSegment ga && ob instanceof NativeSegment gb
+          && !ga.isClosed() && !gb.isClosed()) {
+        long ta = sa.contents.token;
+        long tb = sb.contents.token;
+        if (ta < 0 || tb < 0 || sa.n > ga.byteSize() - ta || sb.n > gb.byteSize() - tb) {
+          return Integer.MIN_VALUE;
+        }
+        return MemchrIntrinsic.compare(ga.segmentOpen(), ta, sa.n, gb.segmentOpen(), tb, sb.n);
+      }
+      return Integer.MIN_VALUE;
+    } catch (RuntimeException e) {
+      return Integer.MIN_VALUE;
+    } finally {
+      java.lang.ref.Reference.reachabilityFence(a);
+      java.lang.ref.Reference.reachabilityFence(b);
+    }
+  }
+
+  /**
    * Note [Index fast-path inline budget]: the up-front decline guard and
    * the boxing/allocation tail live out of line so the bounds-check/read
    * core of {@link #tryIndexByte} stays small for C2/Graal inlining. Same

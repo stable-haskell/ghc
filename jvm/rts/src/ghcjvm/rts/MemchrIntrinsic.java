@@ -82,6 +82,17 @@ final class MemchrIntrinsic {
     long repeated = (needle & 0xFFL) * ONES;
     long end = off + len;
     long at = off;
+    while (at + 32L <= end) { // 4-word unroll: four loads, then four hit tests
+      long h0 = swarHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at), repeated);
+      long h1 = swarHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at + 8L), repeated);
+      long h2 = swarHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at + 16L), repeated);
+      long h3 = swarHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at + 24L), repeated);
+      if (h0 != 0L) return (at - off) + (Long.numberOfTrailingZeros(h0) >>> 3);
+      if (h1 != 0L) return (at - off) + 8L + (Long.numberOfTrailingZeros(h1) >>> 3);
+      if (h2 != 0L) return (at - off) + 16L + (Long.numberOfTrailingZeros(h2) >>> 3);
+      if (h3 != 0L) return (at - off) + 24L + (Long.numberOfTrailingZeros(h3) >>> 3);
+      at += 32L;
+    }
     while (at + 8L <= end) {
       long hit = swarHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at), repeated);
       if (hit != 0L) {
@@ -110,6 +121,17 @@ final class MemchrIntrinsic {
     long repeated = (needle & 0xFFL) * ONES;
     int end = off + len;
     int at = off;
+    while (at + 32 <= end) { // 4-word unroll over the VarHandle lane
+      long h0 = swarHit(wordAt(a, at), repeated);
+      long h1 = swarHit(wordAt(a, at + 8), repeated);
+      long h2 = swarHit(wordAt(a, at + 16), repeated);
+      long h3 = swarHit(wordAt(a, at + 24), repeated);
+      if (h0 != 0L) return (at - off) + (Long.numberOfTrailingZeros(h0) >>> 3);
+      if (h1 != 0L) return (at - off) + 8 + (Long.numberOfTrailingZeros(h1) >>> 3);
+      if (h2 != 0L) return (at - off) + 16 + (Long.numberOfTrailingZeros(h2) >>> 3);
+      if (h3 != 0L) return (at - off) + 24 + (Long.numberOfTrailingZeros(h3) >>> 3);
+      at += 32;
+    }
     while (at + 8 <= end) {
       long hit = swarHit(wordAt(a, at), repeated);
       if (hit != 0L) {
@@ -265,12 +287,86 @@ final class MemchrIntrinsic {
    * {@code b[bOff, bOff+len)} (the {@code Arrays.mismatch} delta), so
    * {@code == len} iff the two windows are elementwise equal.
    */
+  // Byte-window mismatch via vectorized Arrays.mismatch (len when equal).
+  static int mismatch(byte[] a, int aOff, byte[] b, int bOff, int len) {
+    if (a == null || b == null || len < 0) {
+      throw new IllegalArgumentException("REFUSED: mismatchIntrinsic null/negative span");
+    }
+    int m = Arrays.mismatch(a, aOff, aOff + len, b, bOff, bOff + len);
+    return m < 0 ? len : m; // Arrays.mismatch index is window-relative
+  }
+
+  /** Segment-window mismatch: 4-word SWAR xor scan, scalar tail (len when equal). */
+  static long mismatch(MemorySegment a, long aOff, MemorySegment b, long bOff, long len) {
+    if (a == null || b == null || len < 0L) {
+      throw new IllegalArgumentException("REFUSED: mismatchIntrinsic null/negative span");
+    }
+    long at = 0L;
+    while (at + 32L <= len) {
+      long x = a.get(ValueLayout.JAVA_LONG_UNALIGNED, aOff + at)
+          ^ b.get(ValueLayout.JAVA_LONG_UNALIGNED, bOff + at);
+      long y = a.get(ValueLayout.JAVA_LONG_UNALIGNED, aOff + at + 8L)
+          ^ b.get(ValueLayout.JAVA_LONG_UNALIGNED, bOff + at + 8L);
+      long z = a.get(ValueLayout.JAVA_LONG_UNALIGNED, aOff + at + 16L)
+          ^ b.get(ValueLayout.JAVA_LONG_UNALIGNED, bOff + at + 16L);
+      long w = a.get(ValueLayout.JAVA_LONG_UNALIGNED, aOff + at + 24L)
+          ^ b.get(ValueLayout.JAVA_LONG_UNALIGNED, bOff + at + 24L);
+      if (x != 0L) return at + (Long.numberOfTrailingZeros(x) >>> 3);
+      if (y != 0L) return at + 8L + (Long.numberOfTrailingZeros(y) >>> 3);
+      if (z != 0L) return at + 16L + (Long.numberOfTrailingZeros(z) >>> 3);
+      if (w != 0L) return at + 24L + (Long.numberOfTrailingZeros(w) >>> 3);
+      at += 32L;
+    }
+    while (at + 8L <= len) {
+      long x = a.get(ValueLayout.JAVA_LONG_UNALIGNED, aOff + at)
+          ^ b.get(ValueLayout.JAVA_LONG_UNALIGNED, bOff + at);
+      if (x != 0L) return at + (Long.numberOfTrailingZeros(x) >>> 3);
+      at += 8L;
+    }
+    while (at < len) {
+      if (a.get(ValueLayout.JAVA_BYTE, aOff + at) != b.get(ValueLayout.JAVA_BYTE, bOff + at)) {
+        return at;
+      }
+      at++;
+    }
+    return len;
+  }
+
+  /** Lexicographic unsigned compare of byte windows, normalized to -1/0/1. */
+  static int compare(byte[] a, int aOff, int aLen, byte[] b, int bOff, int bLen) {
+    if (a == null || b == null || aLen < 0 || bLen < 0) {
+      throw new IllegalArgumentException("REFUSED: compareIntrinsic null/negative span");
+    }
+    int n = Math.min(aLen, bLen);
+    int m = mismatch(a, aOff, b, bOff, n);
+    if (m < n) {
+      return Integer.compare(a[aOff + m] & 0xFF, b[bOff + m] & 0xFF);
+    }
+    return Integer.compare(aLen, bLen);
+  }
+
+  /** Segment twin of {@link #compare(byte[], int, int, byte[], int, int)}. */
+  static int compare(MemorySegment a, long aOff, long aLen,
+      MemorySegment b, long bOff, long bLen) {
+    if (a == null || b == null || aLen < 0L || bLen < 0L) {
+      throw new IllegalArgumentException("REFUSED: compareIntrinsic null/negative span");
+    }
+    long n = Math.min(aLen, bLen);
+    long m = mismatch(a, aOff, b, bOff, n);
+    if (m < n) {
+      int x = a.get(ValueLayout.JAVA_BYTE, aOff + m) & 0xFF;
+      int y = b.get(ValueLayout.JAVA_BYTE, bOff + m) & 0xFF;
+      return Integer.compare(x, y);
+    }
+    return Long.compare(aLen, bLen) < 0 ? -1 : Long.compare(aLen, bLen) > 0 ? 1 : 0;
+  }
+
   static int mismatch(int[] a, int aOff, int[] b, int bOff, int len) {
     if (a == null || b == null || len < 0) {
       throw new IllegalArgumentException("REFUSED: mismatchIntrinsic null/negative span");
     }
-    // Arrays.mismatch returns -1 when the windows are fully equal.
+    // Arrays.mismatch returns -1 when equal, else the window-relative index.
     int m = Arrays.mismatch(a, aOff, aOff + len, b, bOff, bOff + len);
-    return m < 0 ? len : m - aOff;
+    return m < 0 ? len : m;
   }
 }
