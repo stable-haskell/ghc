@@ -2710,7 +2710,7 @@ primTable = Map.fromList $
           "timesWord#", "timesWord64#", "mulWord64#"], PArith IMul)
       , (["quotInt64#", "divInt64#", "divInt64", "quotInt64", "quotInt#", "divInt#", "quot#"], PArith IDiv)
       , (["remInt64#", "remInt64", "remInt#", "rem#"], PArith IRem)
-      , (["quotWord#", "quotWord64#", "divWord64#", "quotWord32#", "quotWord16#", "quotWord8#"], PDivU)
+      , (["quotWord#", "quotWord64#", "divWord64#", "quotWord32#", "divWord32#", "quotWord16#", "divWord16#", "quotWord8#", "divWord8#"], PDivU)
       , (["remWord#", "remWord64#", "remWord32#", "remWord16#", "remWord8#"], PRemU)
       , (["quotInt32#", "quotInt16#", "quotInt8#"], PArith IDiv)
       , (["remInt32#", "remInt16#", "remInt8#"], PArith IRem)
@@ -2779,23 +2779,35 @@ primTable = Map.fromList $
       -- Sub-word integer arithmetic wraps at the lane width (narrow
       -- after the operation); comparisons are exact on narrowed
       -- lanes, which the producer maintains.
-      , (["plusInt32#", "plusInt16#", "plusInt8#",
-          "plusWord8#", "plusWord16#", "plusWord32#"], PArith IAdd)
-      , (["subInt32#", "subInt16#", "subInt8#",
-          "subWord8#", "subWord16#", "subWord32#"], PArith ISub)
-      , (["timesInt32#", "timesInt16#", "timesInt8#",
-          "timesWord8#", "timesWord16#", "timesWord32#"], PArith IMul)
+      , (["plusInt32#", "addInt32#", "plusInt16#", "addInt16#", "plusInt8#", "addInt8#",
+          "plusWord8#", "addWord8#", "plusWord16#", "addWord16#", "plusWord32#", "addWord32#"], PArith IAdd)
+      , (["subInt32#", "minusInt32#", "subInt16#", "minusInt16#", "subInt8#", "minusInt8#",
+          "subWord8#", "minusWord8#", "subWord16#", "minusWord16#", "subWord32#", "minusWord32#"], PArith ISub)
+      , (["timesInt32#", "mulInt32#", "timesInt16#", "mulInt16#", "timesInt8#", "mulInt8#",
+          "timesWord8#", "mulWord8#", "timesWord16#", "mulWord16#", "timesWord32#", "mulWord32#"], PArith IMul)
       , (["negateInt32#", "negateInt16#", "negateInt8#"], PNeg)
-      , (["andWord8#", "andWord16#", "andWord32#"], PArith IAnd)
-      , (["orWord8#", "orWord16#", "orWord32#"], PArith IOr)
-      , (["notWord8#", "notWord16#", "notWord32#"], PNot)
+      , (["andWord8#", "andWord16#", "andWord32#", "andInt32#", "andInt16#", "andInt8#"], PArith IAnd)
+      , (["orWord8#", "orWord16#", "orWord32#", "orInt32#", "orInt16#", "orInt8#"], PArith IOr)
+      , (["notWord8#", "notWord16#", "notWord32#", "notInt32#", "notInt16#", "notInt8#"], PNot)
+      , (["xorWord8#", "xorWord16#", "xorWord32#", "xorInt32#", "xorInt16#", "xorInt8#"], PArith IXor)
       , (["uncheckedShiftRLInt8#", "uncheckedShiftRLInt16#",
           "uncheckedShiftRLInt32#"], PShift IShrUn)
       , (["uncheckedShiftLInt32#", "uncheckedIShiftLInt32#",
+          "uncheckedShiftLInt16#", "uncheckedIShiftLInt16#",
+          "uncheckedShiftLInt8#", "uncheckedIShiftLInt8#",
           "uncheckedShiftLWord8#", "uncheckedShiftLWord16#",
           "uncheckedShiftLWord32#", "uncheckedIShiftLWord32#"], PShift IShl)
       , (["uncheckedShiftRLWord8#", "uncheckedShiftRLWord16#",
           "uncheckedShiftRLWord32#", "uncheckedIShiftRLWord32#"], PShift IShrUn)
+      -- Arithmetic right shift on the signed Int8/16/32 lanes (the
+      -- 64-bit spellings ride 'PShift IShr' in the TInt64 table);
+      -- Word right-arithmetic spellings are logical in GHC.
+      , (["uncheckedShiftRAInt32#", "uncheckedIShiftRAInt32#",
+          "uncheckedShiftRAInt16#", "uncheckedIShiftRAInt16#",
+          "uncheckedShiftRAInt8#", "uncheckedIShiftRAInt8#"], PShift IShr)
+      , (["uncheckedShiftRAWord32#", "uncheckedIShiftRAWord32#",
+          "uncheckedShiftRAWord16#", "uncheckedIShiftRAWord16#",
+          "uncheckedShiftRAWord8#", "uncheckedIShiftRAWord8#"], PShift IShrUn)
       -- Word8/16/32 values ride the signed 'TInt32' lane (values
       -- at or above 2^31 are negative there), so their ordering
       -- comparisons must use the unsigned @.un@ operators.

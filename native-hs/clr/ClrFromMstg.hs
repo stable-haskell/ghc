@@ -29,6 +29,7 @@ module ClrFromMstg
   , resumableEvalFromBytes
   , resumableEvalMultiFromBytes
   , evalEmittedDll
+  , validateEmittedDllBounds
   , validateModuleRtsHooks
   , runClrFromMstg
   , clrFromMstgMain
@@ -37,7 +38,9 @@ module ClrFromMstg
 import qualified Data.ByteString as BS
 import Control.Exception (SomeException, evaluate, try)
 import Data.Char (toLower)
+import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.List (isSuffixOf, sortBy)
+import Data.Word (Word32)
 import Data.Ord (comparing)
 import System.Directory (createDirectoryIfMissing)
 import System.Environment (getProgName)
@@ -53,6 +56,7 @@ import MstgAst (MstgModule (..))
 import MstgCodec (freezeBinary)
 import JstgToCil (checkClrRtsHooks)
 import MstgToCilDll (mstgModulesToDll, mstgToCilAssembly, mstgToDll)
+import PeCliVerifier (verifyDll)
 import UnifiedMstgPhasePipe
   ( decodeBmstgBytesCheckedSafe
   , decodeBmstgStreamCheckedSafe
@@ -110,12 +114,86 @@ validateModuleRtsHooks mm = do
   asm <- mstgToCilAssembly mm
   checkClrRtsHooks asm
 
+
+-- Note [Emitted PE Bounds Gate]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'emitClrDll' output and any '@evalEmittedDll@' input pass
+-- 'validateEmittedDllBounds' before a byte leaves this module:
+-- a total, bounds-checked walk of the DOS/PE/COFF/optional-header
+-- chain (MZ magic, @e_lfanew@ inside the image, PE signature,
+-- section table inside the file, CLI data directory 14 mapped
+-- through its section with the COR20 header and metadata range
+-- inside raw section data), followed by the full 'verifyDll'
+-- audit. A malformed header refuses with the offset and field
+-- named ('Left') instead of reaching the simulator or the caller
+-- as a truncated/overlapping image.
+validateEmittedDllBounds :: BS.ByteString -> Either String ()
+validateEmittedDllBounds dll = do
+  checkLen 64 "truncated DOS header"
+  checkBytes [0x4D, 0x5A] 0 "bad MZ magic"
+  pe <- u32le 0x3C
+  checkLenFrom (fromIntegral pe + 24) "truncated PE/COFF header"
+  checkBytes [0x50, 0x45, 0x00, 0x00] (fromIntegral pe) "bad PE signature"
+  let opt = fromIntegral pe + 24
+  sizeOpt <- u32le (fromIntegral pe + 20) >>= \v ->
+    checkLenFrom (opt + fromIntegral (v .&. 0xFFFF)) "optional header out of bounds"
+      >> Right (fromIntegral (v .&. 0xFFFF) :: Word32)
+  magic <- u16le opt
+  dirBase <- case magic of
+    0x20B -> Right (opt + 112)
+    0x10B -> Right (opt + 96)
+    _ -> Left ("clr --from-mstg: bad optional-header magic 0x" ++ showHex magic)
+  nDirs <- if magic == 0x20B then u32le (opt + 108) else u32le (opt + 92)
+  check (nDirs > 14) "optional header has no CLI data directory (14)"
+  cliRVA <- u32le (dirBase + 14 * 8)
+  cliSize <- u32le (dirBase + 14 * 8 + 4)
+  check (cliRVA /= 0 && cliSize >= 72) "CLI header directory out of bounds"
+  nSec <- u16le (fromIntegral pe + 6)
+  let secBase = opt + fromIntegral sizeOpt
+  checkLenFrom (secBase + fromIntegral nSec * 40) "truncated section table"
+  (secVA, secRawPtr, secRawSize) <- findSection secBase (fromIntegral nSec :: Int) cliRVA
+  let cliOff = fromIntegral secRawPtr + (fromIntegral cliRVA - fromIntegral secVA)
+      secEnd = fromIntegral secRawPtr + fromIntegral secRawSize
+  check (cliOff + 72 <= secEnd && cliOff + 72 <= len)
+    "CLI header runs past its section raw data"
+  cb <- u32le cliOff
+  check (cb == 72) "CLI header cb out of bounds (want 72)"
+  metaRVA <- u32le (cliOff + 8)
+  metaSize <- u32le (cliOff + 12)
+  let metaOff = fromIntegral secRawPtr + (fromIntegral metaRVA - fromIntegral secVA)
+  check (metaRVA >= secVA && metaSize > 0
+    && metaOff + fromIntegral metaSize <= secEnd
+    && metaOff + fromIntegral metaSize <= len)
+    "metadata directory out of bounds"
+  _ <- verifyDll dll
+  Right ()
+  where
+    len = BS.length dll
+    showHex v = let h = "0123456789abcdef" in [h !! fromIntegral ((v `shiftR` sh) .&. 0xF) | sh <- [12, 8, 4, 0]]
+    check b msg = if b then Right () else Left ("clr --from-mstg: " ++ msg)
+    checkLen n msg = check (len >= n) msg
+    checkLenFrom n msg = check (n <= len && n >= 0) msg
+    checkBytes want off msg =
+      if off + length want <= len && BS.unpack (BS.take (length want) (BS.drop off dll)) == want
+        then Right () else Left ("clr --from-mstg: " ++ msg ++ " at offset " ++ show off)
+    u8le o = if o >= 0 && o < len then Right (fromIntegral (BS.index dll o) :: Word32) else Left ("clr --from-mstg: header read out of bounds at offset " ++ show o)
+    u16le o = do b0 <- u8le o; b1 <- u8le (o + 1); Right (b0 .|. (b1 `shiftL` 8))
+    u32le o = do b0 <- u16le o; b1 <- u16le (o + 2); Right (b0 .|. (b1 `shiftL` 16))
+    findSection _ 0 _ = Left "clr --from-mstg: CLI RVA in no section"
+    findSection base n rva
+      | rva >= va && rva < va + max vsize rawsize = Right (va, rawptr, rawsize)
+      | otherwise = findSection (base + 40) (n - 1) rva
+      where
+        va = secField 12; vsize = secField 8; rawsize = secField 16; rawptr = secField 20
+        secField o = case u32le (base + o) of Right v -> v; Left _ -> 0
+
 -- | Emit the verified deterministic @.dll@ for one resumed module
 -- ('mstgToDll': JSTG lowering, PE32+\/CIL emission, verifier gate),
 -- gated on 'validateModuleRtsHooks' so every resumed DLL carries
 -- the explicit RTS concurrency hooks.
 emitClrDll :: MstgModule -> Either String BS.ByteString
 emitClrDll mm = validateModuleRtsHooks mm >> mstgToDll mm
+  >>= \dll -> validateEmittedDllBounds dll >> Right dll
 
 -- | Pure resume core: checked-format bytes to verified DLL bytes.
 -- The decode half is 'IO' (exception-safe checked decode); lowering
@@ -213,7 +291,8 @@ resumableEvalMultiFromBytes format inputs method args = do
 -- above and by callers holding a DLL from 'emitClrDll').
 evalEmittedDll
   :: BS.ByteString -> String -> [Integer] -> Either String OracleValue
-evalEmittedDll dll method args = evalMethod dll method args
+evalEmittedDll dll method args =
+  validateEmittedDllBounds dll >> evalMethod dll method args
 
 fail2 :: String -> IO Int
 fail2 msg = hPutStrLn stderr msg >> pure 2

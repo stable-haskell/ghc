@@ -27,6 +27,9 @@ module CilDllWriter
   , pinvokeFlagsCdecl
   , pinvokeFlagsCdeclSafe
   , checkPInvokeDecl
+  , checkTableRowBound
+  , checkCliTableBounds
+  , maxCliTableRows
   , compactBlobTableB3
   , canonicalBlobTableB3
   , blobDedupSavingsB3
@@ -718,6 +721,7 @@ checkAssembly policy asm = do
   check (not (null (caName asm))) "empty assembly name"
   check (not (null (caTypes asm))) "empty type list"
   checkVersion asm
+  checkCliTableBounds asm
   let tds = caTypes asm
       names = map typeFullName tds
   check (length names == length (dedup names)) "duplicate type full name"
@@ -740,6 +744,48 @@ checkVersion asm = mapM_ fits
     fits :: (String, Word32) -> Either String ()
     fits (what, n) =
       check (n <= 0xFFFF) ("bad assembly version " ++ what)
+
+-- | Maximum rows in any ECMA-335 @#~@ table: the tilde header stores
+-- row counts as @u32@, but coded/routine indexes and the verifier
+-- contract cap a table at the 24-bit RID space ('checkCount' in
+-- 'emitTables' enforces the same bound late; this early refusal
+-- fails before any model/heap construction on an oversized input).
+maxCliTableRows :: Int
+maxCliTableRows = 0xFFFFFF
+
+-- | Refuse one CLI table whose row count exceeds 'maxCliTableRows'.
+checkTableRowBound :: String -> Int -> Either String ()
+checkTableRowBound what n =
+  check (n <= maxCliTableRows)
+    ("CLI table " ++ what ++ " row count " ++ show n
+      ++ " exceeds maximum row bound " ++ show maxCliTableRows)
+
+-- | Early PE/CLI bounds refusal over the assembly shape: every
+-- modelled table row count, plus the per-method @u16@ width bounds
+-- the Param sequence numbers and local indexes live in. A method
+-- with more than 65535 parameters otherwise emits a wrapped Param
+-- sequence (@coded16@ truncation in 'paramRow') and a silently
+-- corrupt row index space.
+checkCliTableBounds :: CilAssembly -> Either String ()
+checkCliTableBounds asm = do
+  checkTableRowBound "TypeDef" (1 + length (caTypes asm))
+  checkTableRowBound "MethodDef" (length allMethods)
+  checkTableRowBound "Field" (length allFields)
+  checkTableRowBound "Param" (length allParams)
+  mapM_ checkMethodBounds allMethods
+  where
+    allMethods = [m | td <- caTypes asm, m <- tdMethods td]
+    allFields = [f | td <- caTypes asm, f <- tdFields td]
+    allParams = [pp | m <- allMethods, pp <- metParams m]
+    checkMethodBounds m = do
+      check (length (metParams m) <= 0xFFFF)
+        ("method " ++ metName m ++ " param count "
+          ++ show (length (metParams m))
+          ++ " exceeds u16 param sequence bound 65535")
+      check (length (metLocals m) <= 0xFFFF)
+        ("method " ++ metName m ++ " local count "
+          ++ show (length (metLocals m))
+          ++ " exceeds u16 local index bound 65535")
 
 -- | The entry point must name a defined static managed method.
 checkEntryPoint
