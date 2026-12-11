@@ -192,12 +192,18 @@ data BuildReport = BuildReport
 
 -- ------------------------------------------------------------ validation
 
--- | Check a 32-byte content hash field.
+-- | Check a bound 32-byte content hash field: exactly 32 bytes and
+-- not the all-zero unbound sentinel. Every field validated here
+-- (wire\/call\/rts\/iface header digests, SCC sem\/mstg hashes, code
+-- MSTG\/epoch digests) is 'INV-COMP-008' key material, so a zero
+-- field would emit a pack keyed to the unbound epoch that no honest
+-- reader may serve. See Note [PkgCas Strict SHA-256 Key Components]
+-- in 'PkgCasFormat' and 'checkBoundEpochDigest'.
 needHash32 :: String -> B.ByteString -> Either PkgCasError ()
 needHash32 field bs
-  | B.length bs == 32 = Right ()
+  | isBoundEpochDigest bs = Right ()
   | otherwise =
-      Left (pkgCasCorrupt "build" 0 0 (field ++ ": expected 32 bytes"))
+      Left (pkgCasCorrupt "build" 0 0 (field ++ ": expected bound 32-byte SHA-256 digest (non-zero)"))
 
 -- | Validate the whole-unit input (programmer errors fail before any I\/O).
 validateUnit :: PkgCasUnit -> Either PkgCasError ()

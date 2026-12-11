@@ -72,6 +72,7 @@ module PkgCasFormat
   , isBoundEpochDigest
   , isSha256HexDigest
   , checkSha256Digest
+  , checkBoundEpochDigest
   , maxCasDepKeys
   , maxReexportDepth
   , maxTypesynDepth
@@ -433,7 +434,7 @@ validatePkgCasHeader total hdr = do
   mapM_
     (\(off, nm) -> do
        checkRange "header" (fromIntegral (B.length hdr)) off 32
-       checkSha256Digest "header" off nm (B.take 32 (B.drop (fromIntegral off) hdr)))
+       checkBoundEpochDigest "header" off nm (B.take 32 (B.drop (fromIntegral off) hdr)))
     [(0x0C, "wireHash"), (0x2C, "callHash"), (0x4C, "rtsHash")]
   _ <- checkRange "header" (fromIntegral (B.length hdr)) 0x6F 1
   if B.index hdr 0x6F /= 0
@@ -517,6 +518,17 @@ checkSha256Digest :: String -> Word64 -> String -> B.ByteString -> Either PkgCas
 checkSha256Digest section off field bs
   | isSha256Digest bs = Right ()
   | otherwise = Left (pkgCasCorrupt section off (fromIntegral (B.length bs)) (field ++ ": expected 32-byte SHA-256 digest"))
+
+-- | Fail closed unless a field is a /bound/ epoch digest: exactly
+-- 32 bytes and not the all-zero unbound sentinel. Header epoch
+-- fields (wire\/call\/rts) and per-atom code epochs are key material
+-- under 'INV-COMP-008': a zero field would key every such pack to
+-- the same unbound epoch, aliasing distinct compiler\/RTS\/CAS
+-- identities. See Note [PkgCas Strict SHA-256 Key Components].
+checkBoundEpochDigest :: String -> Word64 -> String -> B.ByteString -> Either PkgCasError ()
+checkBoundEpochDigest section off field bs
+  | isBoundEpochDigest bs = Right ()
+  | otherwise = Left (pkgCasCorrupt section off (fromIntegral (B.length bs)) (field ++ ": expected bound 32-byte SHA-256 digest (non-zero)"))
 
 -- | Hard bound on dependency keys folded into one CAS store key:
 -- refused before sorting/hashing, never silently truncated.

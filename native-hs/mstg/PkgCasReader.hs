@@ -442,6 +442,12 @@ parseHeader total hdr = do
   if ver /= pkgCasVersion
     then Left (pkgCasCorrupt "header" 0x08 2 "unsupported version")
     else Right ()
+  -- Twin of 'validatePkgCasHeader': the magic's version digit must
+  -- agree with the version word, so a truncated/cyclic header cannot
+  -- alias a future format by editing only one of the two.
+  if B.index hdr 7 /= fromIntegral (0x30 + pkgCasVersion)
+    then Left (pkgCasCorrupt "header" 7 1 "magic version digit disagrees with version word")
+    else Right ()
   flags <- getU16le hdr 0x0A
   -- Unknown flag bits are reserved: accepting one would let a corrupt
   -- header smuggle a key change past the fingerprint check.
@@ -456,9 +462,9 @@ parseHeader total hdr = do
   -- PkgCasFormat): epoch digests must be present 32-byte SHA-256
   -- fields, checked before any fingerprint use of the header.
   -- See Note [PkgCas Strict SHA-256 Key Components] in PkgCasFormat.
-  _ <- checkSha256Digest "header" 0x0C "wireHash" wire
-  _ <- checkSha256Digest "header" 0x2C "callHash" call
-  _ <- checkSha256Digest "header" 0x4C "rtsHash" rts
+  _ <- checkBoundEpochDigest "header" 0x0C "wireHash" wire
+  _ <- checkBoundEpochDigest "header" 0x2C "callHash" call
+  _ <- checkBoundEpochDigest "header" 0x4C "rtsHash" rts
   _tp <- checkedBytes hdr 0x6C 4
   reserved <- checkedBytes hdr 0x6F 1
   if reserved /= B.singleton 0
@@ -503,6 +509,7 @@ parseToc :: Word64 -> B.ByteString -> Word64 -> Either PkgCasError [TocEntry]
 parseToc total tocRaw sectionCount = do
   entries <- mapM (parseOne tocRaw) [0 .. sectionCount - 1]
   mapM_ checkEntry entries
+  checkDuplicateTags entries
   checkOverlap entries
   checkRequired entries
   return entries
@@ -516,9 +523,27 @@ parseToc total tocRaw sectionCount = do
       elems <- getU64le raw (base + 24)
       checkRange "toc" (fromIntegral (B.length raw)) (base + 32) 32
       let sha = B.take 32 (B.drop (fromIntegral (base + 32)) raw)
+      -- Section digests are verified against body SHA-256 on read;
+      -- a zero sentinel can never match an honest body, so refuse
+      -- it here instead of letting it alias an unverified section.
+      _ <- checkBoundEpochDigest "toc" (base + 32) "sectionSha" sha
       return (TocEntry tag flags off len elems sha)
+    -- Duplicate tags would make the section map silently keep the
+    -- last row (two TOC rows aliasing one section body: a cyclic
+    -- header). Refuse at open, before any map is built.
+    checkDuplicateTags entries = case firstDuplicate (map teTag entries) of
+      Just tg -> Left (pkgCasCorrupt "toc" 0 0 ("duplicate TOC section tag: " ++ show tg))
+      Nothing -> Right ()
     checkEntry e = do
       checkRange "toc-entry" total (teOff e) (teLen e)
+      -- Zero-length sections alias whatever lives at their offset and
+      -- evade the overlap scan; every honest section is 64-padded.
+      if teLen e == 0
+        then Left (pkgCasCorrupt "toc-entry" (teOff e) 0 "zero-length section")
+        else Right ()
+      if teElems e > maxTableElems
+        then Left (pkgCasCorrupt "toc-entry" (teOff e) (teElems e) "elemCount exceeds bound")
+        else Right ()
       checkAligned "toc-entry" (teOff e) 64 (teLen e)
       if teLen e `mod` 64 /= 0
         then Left (pkgCasCorrupt "toc-entry" (teOff e) (teLen e) "section length not 64-multiple")
@@ -854,6 +879,7 @@ parseUnitEntry auth src total sec = case sec tagUNIT "UNIT" of
           if sha256 uidBytes /= B.take 32 (B.drop 32 auth)
             then Left (pkgCasCorrupt "UNIT" 0 32 "unitIdHash mismatch")
             else Right ()
+          _ <- checkBoundEpochDigest "UNIT" 0 "ifaceHash" (B.take 32 body)
           return (uidBytes, B.take 32 body)
 
 -- | Parse Section 1: arena, string descriptors, modules, re-exports.
@@ -1130,7 +1156,11 @@ parseCodeEntry src total secMap = case Map.lookup tagCODE secMap of
       relocCount <- getU32le body (base + 104)
       return (mstg, arch, epoch, codeOff, codeLen, rodataLen, rodataOff, relocOff, relocCount)
     checkAtom e (mstg, arch, epoch, codeOff, codeLen, rodataLen, rodataOff, relocOff, relocCount) = do
-      _ <- Right (mstg, epoch)
+      -- Per-atom MSTG/epoch digests are INV-COMP-008 key material
+      -- ('packEpochRoot' hashes the epoch): a zero sentinel would
+      -- key the atom to the unbound epoch. Refuse at open.
+      _ <- checkBoundEpochDigest "CODE" (teOff e) "codeMstg" mstg
+      _ <- checkBoundEpochDigest "CODE" (teOff e) "codeEpoch" epoch
       if arch < 1 || arch > 9
         then Left (pkgCasCorrupt "CODE" codeOff 0 "bad arch code")
         else Right ()
@@ -1600,8 +1630,10 @@ readCodeEntry pack i = case packCodeBase pack of
             return $ do
               let mstg = B.take 32 bytes
                   arch = B.index bytes 32
+              _ <- checkBoundEpochDigest "CODE" 0 "codeMstg" mstg
               checkRange "CODE" (fromIntegral (B.length bytes)) 40 32
               let epoch = B.take 32 (B.drop 40 bytes)
+              _ <- checkBoundEpochDigest "CODE" 40 "codeEpoch" epoch
               codeOff <- getU64le bytes 72
               codeLen <- getU32le bytes 80
               rodataLen <- getU32le bytes 84
