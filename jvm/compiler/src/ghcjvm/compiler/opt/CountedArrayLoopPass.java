@@ -779,6 +779,42 @@ public final class CountedArrayLoopPass implements JstgPass {
     return new LitDef(litArm, defaultArm);
   }
 
+  /*
+   * Note [Reversed counted bound test]
+   * -----------------------------------
+   * GHC also spells the counted exit test with the bound first:
+   * {@code case <=#(len, idx)} (exit on true, {@code idx >= len}) or
+   * {@code case >#(len, idx)} (continue on true, {@code idx < len}). Both
+   * are the exact complements of the forward {@code >=#}/{@code <#} forms
+   * over {@code (idx, len)}, so {@link #canonBoundOp} folds them onto the
+   * canonical forward operator and every downstream layout check
+   * ({@link #isStandardLayout}, {@link #boundDirection}) runs unchanged on
+   * the canonical spelling. Only the two complementary reversed pairings
+   * are admitted: reversed {@code <#} ({@code len < idx}, i.e.
+   * {@code idx > len}) and reversed {@code >=#} ({@code len >= idx}, i.e.
+   * {@code idx <= len}) are off-by-one bounds that would admit
+   * {@code idx == len} (or drop the last element), so they fail closed,
+   * as do degenerate tests naming the index on both sides. In the plain
+   * head the forward reading wins when the first operand already names a
+   * loop {@code Int#} argument (the pre-existing behaviour, preserved
+   * bit-for-bit); the reversed reading is tried only when the forward
+   * index identification fails, so no previously matched loop changes
+   * shape. Reversed operators are only matched, never constructed, and
+   * are additionally gated on {@link Primops#supported}.
+   */
+  private static String canonBoundOp(String op, boolean reversed) {
+    if (!reversed) {
+      return op.equals(">=#") || op.equals("<#") ? op : null;
+    }
+    if (op.equals(">#") && Primops.supported(op)) {
+      return "<#";
+    }
+    if (op.equals("<=#") && Primops.supported(op)) {
+      return ">=#";
+    }
+    return null;
+  }
+
   /**
    * True for the standard exit-when-false layout: the body arm runs exactly
    * while the bound test is false ({@code idx < len} for either operator).
@@ -824,20 +860,28 @@ public final class CountedArrayLoopPass implements JstgPass {
     if (!(t.scrut() instanceof OpE test)) {
       return null;
     }
-    String op = test.op().name();
-    if (!op.equals(">=#") && !op.equals("<#")) {
-      return null;
-    }
+    String rawOp = test.op().name();
     if (test.args().size() != 2 || !test.resultReps().equals(INT)) {
       return null;
     }
     if (!t.altType().t().equals("prim")) {
       return null;
     }
-    if (!(test.args().get(0) instanceof VarArg idxV)
-        || !idxV.id().key().equals(idxKey)) {
+    // See Note [Reversed counted bound test]: exactly one operand names
+    // the index; a reversed test carries the bound first and only the
+    // complementary operators (># / <=#) canonicalize.
+    boolean leftIdx = test.args().get(0) instanceof VarArg lv
+        && lv.id().key().equals(idxKey);
+    boolean rightIdx = test.args().get(1) instanceof VarArg rv
+        && rv.id().key().equals(idxKey);
+    if (leftIdx == rightIdx) {
       return null;
     }
+    String op = canonBoundOp(rawOp, rightIdx);
+    if (op == null) {
+      return null;
+    }
+    Arg boundArg = test.args().get(rightIdx ? 0 : 1);
     LitDef arms = splitLitDefault(t);
     if (arms == null) {
       return null;
@@ -873,7 +917,7 @@ public final class CountedArrayLoopPass implements JstgPass {
     Alt bodyAlt = litIsBody ? arms.litArm() : arms.defaultArm();
     Alt exitAlt = litIsBody ? arms.defaultArm() : arms.litArm();
     return new TestSplit(bodyArm, exitArm, bodyAlt, exitAlt,
-        litIsBody, litVal, test.args().get(1), op);
+        litIsBody, litVal, boundArg, op);
   }
 
   /**
@@ -896,34 +940,57 @@ public final class CountedArrayLoopPass implements JstgPass {
     if (!(exit.scrut() instanceof OpE test)) {
       return null;
     }
-    String op = test.op().name();
-    if (!op.equals(">=#") && !op.equals("<#")) {
-      return null;
-    }
+    String rawOp = test.op().name();
     if (test.args().size() != 2 || !test.resultReps().equals(INT)) {
       return null;
     }
     if (!exit.altType().t().equals("prim")) {
       return null;
     }
-    if (!(test.args().get(0) instanceof VarArg idxV)) {
-      return null;
-    }
-    String idxKey = idxV.id().key();
-    int idxPos = -1;
+    // See Note [Reversed counted bound test]: the forward reading (first
+    // operand is the loop Int# index) wins exactly as before; only when it
+    // fails do we try the reversed reading (index second, bound first).
     List<Binder> args = loop.args();
-    for (int i = 0; i < args.size(); i++) {
-      if (args.get(i).id().key().equals(idxKey)) {
-        if (!args.get(i).reps().equals(INT)) {
-          return null;
+    String idxKey = null;
+    int idxPos = -1;
+    Arg lenArg = null;
+    boolean reversed = false;
+    if (test.args().get(0) instanceof VarArg fwd) {
+      for (int i = 0; i < args.size(); i++) {
+        if (args.get(i).id().key().equals(fwd.id().key())) {
+          if (!args.get(i).reps().equals(INT)) {
+            return null;
+          }
+          idxPos = i;
+          idxKey = fwd.id().key();
         }
-        idxPos = i;
+      }
+      if (idxPos >= 0) {
+        lenArg = test.args().get(1);
       }
     }
-    if (idxPos < 0) {
+    if (idxPos < 0 && test.args().get(1) instanceof VarArg rev) {
+      for (int i = 0; i < args.size(); i++) {
+        if (args.get(i).id().key().equals(rev.id().key())) {
+          if (!args.get(i).reps().equals(INT)) {
+            return null;
+          }
+          idxPos = i;
+          idxKey = rev.id().key();
+        }
+      }
+      if (idxPos >= 0) {
+        reversed = true;
+        lenArg = test.args().get(0);
+      }
+    }
+    if (idxPos < 0 || idxKey == null || lenArg == null) {
       return null;
     }
-    Arg lenArg = test.args().get(1);
+    String op = canonBoundOp(rawOp, reversed);
+    if (op == null) {
+      return null;
+    }
     String lenKey = lenArg instanceof VarArg lv ? lv.id().key() : null;
     LitDef arms = splitLitDefault(exit);
     if (arms == null) {
@@ -1214,8 +1281,11 @@ public final class CountedArrayLoopPass implements JstgPass {
   }
 
   private static String outerOpName(CaseE t) {
+    // See Note [Reversed counted bound test]: the affine gate only checks
+    // non-null; the split itself canonicalizes reversed spellings.
     if (t.scrut() instanceof OpE o
-        && (o.op().name().equals(">=#") || o.op().name().equals("<#"))) {
+        && (o.op().name().equals(">=#") || o.op().name().equals("<#")
+            || o.op().name().equals(">#") || o.op().name().equals("<=#"))) {
       return o.op().name();
     }
     return null;

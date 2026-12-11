@@ -79,7 +79,7 @@ import java.util.Set;
  *   <li><b>{@code append-nil-left}.</b> {@code [] ++ ys -> ys}.</li>
  *   <li><b>{@code append-nil-right}.</b> {@code xs ++ [] -> xs}.</li>
  *   <li><b>{@code unpack-cstring}.</b> {@code unpackCString# s} with
- *       {@code s} resolving to short printable-ASCII bytes ({@code len <= 8},
+ *       {@code s} resolving to short printable-ASCII bytes ({@code len <= 16},
  *       no NUL, no bytes {@code >= 0x80}) unrolls to a direct {@code (:)} /
  *       {@code C#} chain ending in {@code []}. Laziness-equivalent: the tail
  *       is not forced until the last cons cell is demanded.</li>
@@ -167,7 +167,7 @@ import java.util.Set;
  *       {@code needle} resolving through top-level statics (string items,
  *       {@code unpackCString#}, {@code unpackAppendCString#}, {@code (:)}
  *       chains of character literals) to ASCII bytes of length {@code k}
- *       ({@code 0 <= k <= 8}) and {@code ww} statically equal to
+ *       ({@code 0 <= k <= 16}) and {@code ww} statically equal to
  *       {@code k} becomes an inline unrolled prefix match on {@code s}
  *       (nested {@code (:)} / {@code C#} cases with one {@code ord#} +
  *       literal-alt case per character), returning {@code A} after
@@ -195,7 +195,7 @@ import java.util.Set;
  *   <li value="12"><b>{@code elem-static}.</b> {@code elem dict x xs} with
  *       the standard character-equality dictionary, {@code x} a variable,
  *       and {@code xs} resolving through the same static chain to
- *       {@code k} ASCII bytes ({@code 0 <= k <= 8}) becomes an inline
+ *       {@code k} ASCII bytes ({@code 0 <= k <= 16}) becomes an inline
  *       {@code C#} + {@code ord#} literal cascade returning
  *       {@code True}/{@code False} constructor values, with no list spine,
  *       dictionary dispatch, or per-element method call. Guards: the
@@ -245,8 +245,27 @@ public final class CharBuilderSinkPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
   public static final String NAME = "char-builder-sink";
 
+  /**
+   * Note [Static unroll widening]
+   * ------------------------------
+   * The static-unroll cap rises {@code 8 -> 16} bytes. Every consumer of
+   * {@link #MAX_UNROLL} is length-generic: {@link #buildChain} mints one
+   * interned {@code C#} head plus one {@code (:)} cell per byte (nested
+   * lets for {@code n > 1}), {@link #buildPrefixMatch} and
+   * {@link #buildElemTest} recurse once per needle/entry byte, and the
+   * static resolvers ({@link #checkedBytes}, {@link #concatChecked},
+   * {@code consChainBytes}) only measure the resolved length. No site
+   * assumes a fixed width, so 9..16-byte statics (punctuation runs,
+   * keywords, short format strings) now sink exactly like 8-byte ones,
+   * while the printable-ASCII alphabet of {@link #validBytes}, the
+   * {@link #MAX_STATIC_LINKS} builder cap, and the separate UTF-8 caps
+   * are unchanged. Statics above 16 bytes still refuse fail-closed and
+   * keep the {@code unpackCString#} call, so the widening is bounded by
+   * the same cost model (one interned head per distinct character,
+   * shared across sites) with no new allocation shape.
+   */
   /** Longest static byte string unrolled into a cons chain. */
-  private static final int MAX_UNROLL = 8;
+  private static final int MAX_UNROLL = 16;
 
   /**
    * Note [UTF-8 builder sink widening]

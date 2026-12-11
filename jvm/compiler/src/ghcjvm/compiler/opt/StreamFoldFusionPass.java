@@ -14583,9 +14583,29 @@ public final class StreamFoldFusionPass implements JstgPass {
    * the step with the worker's own operator, each guarded by
    * {@link Primops#supported} at the fusion site; every other operator
    * (including non-commutative {@code -#}) still refuses the site.
+   *
+   * <p>W290 widening: the commutative bitwise {@code Int#} ops
+   * {@code andI#}/{@code orI#}/{@code xorI#} (see {@link #SF_FOLD_OPS})
+   * join {@code +#}/{@code *#} under exactly the same gates: commutative
+   * (so either operand order folds identically), total (no traps, no
+   * partiality the fused loop could reorder), and rebuilt verbatim from
+   * {@code foldOp} behind the same {@code Primops.supported} check. The
+   * counted generator bound likewise admits the reversed complementary
+   * spelling {@code <=#(hi, i)} (exit-on-true, {@code i >= hi}) alongside
+   * {@code >=#(i, hi)}, recorded in {@link SfGen#swappedExit}; the fused
+   * loop always emits the canonical {@code >=#}. Reversed {@code >#(hi,
+   * i)} under the exit-on-true layout and every non-commutative fold
+   * ({@code -#}, division, shifts) still refuse the site identically.
    */
   private record SfGo(String accKey, String headKey, String tailKey,
       boolean swapped, String foldOp, Expr exitTemplate) {}
+
+  /**
+   * Commutative total {@code Int#} fold operators admitted by
+   * {@link #sfParseGo} (see Note [Counted fold operator widening]).
+   */
+  private static final Set<String> SF_FOLD_OPS =
+      Set.of("+#", "*#", "andI#", "orI#", "xorI#");
 
   /** Parsed counted generator worker. */
   private record SfGen(String iKey, String hiKey, String arrKey,
@@ -14677,7 +14697,7 @@ public final class StreamFoldFusionPass implements JstgPass {
         || foldCase.alts().size() != 1 || !foldCase.altType().t().equals("prim")
         || !sfReps(foldCase.binder(), Rep.INT)
         || !(foldCase.scrut() instanceof OpE fold)
-        || !(fold.op().name().equals("+#") || fold.op().name().equals("*#"))
+        || !SF_FOLD_OPS.contains(fold.op().name())
         || fold.args().size() != 2
         || !fold.resultReps().equals(List.of(Rep.INT))
         || !foldCase.alts().get(0).c().equals("default")
@@ -14718,17 +14738,28 @@ public final class StreamFoldFusionPass implements JstgPass {
         || !sfReps(gen.args().get(0), Rep.INT) || !sfReps(gen.args().get(1), Rep.INT)
         || !sfReps(gen.args().get(2), Rep.UNLIFTED)
         || !(gen.body() instanceof CaseE bound)
-        || !(bound.scrut() instanceof OpE test) || !test.op().name().equals(">=#")
+        || !(bound.scrut() instanceof OpE test)
         || test.args().size() != 2
         || !test.resultReps().equals(List.of(Rep.INT))
-        || !sfIsVar(test.args().get(0), gen.args().get(0).id().key())
-        || !sfIsVar(test.args().get(1), gen.args().get(1).id().key())
         || !bound.altType().t().equals("prim") || bound.alts().size() != 2) {
       return null;
     }
     String iKey = gen.args().get(0).id().key();
     String hiKey = gen.args().get(1).id().key();
     String arrKey = gen.args().get(2).id().key();
+    // See Note [Counted fold operator widening]: forward >=#(i, hi) or the
+    // reversed complementary <=#(hi, i); both are exit-on-true. Any other
+    // operator/order (including >#(hi, i) under this layout) refuses.
+    boolean swappedExit;
+    if (test.op().name().equals(">=#")
+        && sfIsVar(test.args().get(0), iKey) && sfIsVar(test.args().get(1), hiKey)) {
+      swappedExit = false;
+    } else if (test.op().name().equals("<=#")
+        && sfIsVar(test.args().get(0), hiKey) && sfIsVar(test.args().get(1), iKey)) {
+      swappedExit = true;
+    } else {
+      return null;
+    }
     Alt nilArm = null;
     Alt bodyArm = null;
     for (Alt a : bound.alts()) {
@@ -14793,7 +14824,7 @@ public final class StreamFoldFusionPass implements JstgPass {
         || genChain.contains(arrKey)) {
       return null;
     }
-    return new SfGen(iKey, hiKey, arrKey, lalt.con(), load.altType(), false);
+    return new SfGen(iKey, hiKey, arrKey, lalt.con(), load.altType(), swappedExit);
   }
 
   /**
