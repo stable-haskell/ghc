@@ -58,7 +58,7 @@ import qualified Data.ByteString as BS
 import Control.Exception (IOException, try)
 import Data.Char (toUpper)
 import Text.Read (readMaybe)
-import Data.List (isPrefixOf, isSuffixOf, sort)
+import Data.List (isPrefixOf, isSuffixOf, sort, sortOn)
 import Data.Word (Word32)
 import qualified Data.Set as Set
 import System.Directory
@@ -137,10 +137,32 @@ readInputFile path = do
     Left err -> return (refuse ("cannot read " ++ path ++ ": " ++ show err))
     Right bytes -> return (Right bytes)
 
+-- Note [Deterministic Directory Walk Ordering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'walkDir' rows travel in ascending full unix-relative-path order,
+-- never in raw @listDirectory@ order and never in per-directory DFS
+-- order (where a sibling file like @a.txt@ would trail the whole
+-- @a/@ subtree). The internal walk sorts each directory level; the
+-- wrapper re-sorts the flattened rows by full path, so the row order
+-- is a pure function of the tree shape on every host. The final jar
+-- sorts again by entry path, so this pins the intermediate contract
+-- the prune comparison and duplicate checks consume.
+-- See Note [Deterministic Directory Walk Ordering].
+
 -- | Recursively list regular files under a directory as
--- @(unix-relative-path, bytes)@ rows in ascending path order.
+-- @(unix-relative-path, bytes)@ rows in ascending full-path order
+-- (See Note [Deterministic Directory Walk Ordering]).
 walkDir :: FilePath -> FilePath -> IO (Either String [(FilePath, BS.ByteString)])
 walkDir root rel = do
+  rows <- walkRows root rel
+  case rows of
+    Left why -> return (Left why)
+    Right found -> return (Right (sortOn fst found))
+
+-- | Depth-first walk with each directory level sorted; 'walkDir'
+-- owns the final full-path ordering.
+walkRows :: FilePath -> FilePath -> IO (Either String [(FilePath, BS.ByteString)])
+walkRows root rel = do
   let dir = if null rel then root else root </> rel
   namesResult <- try (listDirectory dir) :: IO (Either IOException [FilePath])
   case namesResult of
@@ -156,7 +178,7 @@ walkDir root rel = do
       restRows <- go rest
       case (isDir, isFile, restRows) of
         (True, _, Right rows) -> do
-          sub <- walkDir root relPath
+          sub <- walkRows root relPath
           case sub of
             Left why -> return (Left why)
             Right subRows -> return (Right (subRows ++ rows))
@@ -493,9 +515,14 @@ assembleExecutableJarPrunedBytes bootLinksStoredJar spec = do
     rtsEntries <- rts
     nativeEntries <- native
     licenseEntries <- licenses
-    case [(zerPath e, zerCrc32 e, zerUncompSize e)
+    -- Canonical multiset comparison (See Note [Deterministic
+    -- Directory Walk Ordering]): the stored-links archive and the
+    -- boot archive may legitimately travel in different entry
+    -- orders, so both triple lists sort before comparing; any
+    -- path, CRC32 or size disagreement still refuses below.
+    case sort [(zerPath e, zerCrc32 e, zerUncompSize e)
           | e <- bootEntries, ".link.json" `isSuffixOf` zerPath e]
-      == [(path, crc32 payload, fromIntegral (BS.length payload))
+      == sort [(path, crc32 payload, fromIntegral (BS.length payload))
           | (path, payload) <- storedLinks] of
       True -> Right ()
       False -> refuse "stored boot links disagree with boot archive .link.json entries (path, CRC32 or uncompressed size)"
@@ -613,9 +640,14 @@ preloadBootCache bootArchiveJar mBootLinksStoredJar bcprovJar rtsDir mNativeDir 
         -- (See Note [HsCodegenCompileSpeed CRC-32] in @JarWriter@).
         let withCrc =
               [(path, payload, crc32 payload) | (path, payload) <- links]
-        case [(zerPath e, zerCrc32 e, zerUncompSize e)
+        -- Canonical multiset comparison (See Note [Deterministic
+        -- Directory Walk Ordering]): both triple lists sort before
+        -- comparing, so a stored-links archive travelling in a
+        -- different entry order still validates; any path, CRC32
+        -- or size disagreement still refuses below.
+        case sort [(zerPath e, zerCrc32 e, zerUncompSize e)
               | e <- bootEntries, ".link.json" `isSuffixOf` zerPath e]
-          == [(path, storedCrc, fromIntegral (BS.length payload))
+          == sort [(path, storedCrc, fromIntegral (BS.length payload))
               | (path, payload, storedCrc) <- withCrc] of
           True -> Right ()
           False -> refuse "stored boot links disagree with boot archive .link.json entries (path, CRC32 or uncompressed size)"

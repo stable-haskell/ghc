@@ -1835,16 +1835,28 @@ frameEntries :: [FT] -> [FT]
 frameEntries [] = []
 frameEntries (typ : rest) = typ : frameEntries (drop (ftWords typ - 1) rest)
 
--- | The @StackMapTable@ body for frames in offset order: each delta
--- is relative to the previous frame (@-1@ before the first). A frame
--- whose locals repeat the previous frame's entries with an empty stack
--- and a @0..63@ delta travels as one @same_frame@ byte instead of a
--- @full_frame@; anything else keeps the exact historical @full_frame@
--- encoding. The choice is a pure function of the sorted frame list, so
--- emission stays deterministic and byte-identical across runs.
+-- Note [Deterministic StackMapTable Emission]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Frames travel in strictly ascending code-offset order: the stable
+-- @sortOn@ fixes the order, and a duplicate or decreasing offset
+-- refuses here instead of emitting a negative @offset_delta@ that
+-- only HotSpot would reject at load. Each delta is relative to the
+-- previous frame (@-1@ before the first). A frame whose locals repeat
+-- the previous frame's entries with an empty stack and a @0..63@
+-- delta travels as one @same_frame@ byte instead of a @full_frame@;
+-- anything else keeps the exact historical @full_frame@ encoding.
+-- The choice is a pure function of the sorted frame list, so emission
+-- stays deterministic and byte-identical across runs. Frame bodies
+-- accumulate in reverse and flatten once (@O(f)@, never @acc ++ [x]@).
+-- See Note [Deterministic StackMapTable Emission] at 'encodeFrames'
+-- and at the 'emitMethodCode' frame gate.
+
+-- | The @StackMapTable@ body (See Note [Deterministic StackMapTable
+-- Emission]).
 encodeFrames :: CP -> Map.Map Int Int -> [(Int, FlowState)] -> Either String (CP, [Word8])
 encodeFrames cp newOffsets frames = do
   checkU2 "StackMapTable frame count" (length frames)
+  checkAscending (map fst sorted)
   go cp (-1) [] sorted []
   where
     -- Both callers dedupe offsets first, so the stable ascending
@@ -1852,9 +1864,19 @@ encodeFrames cp newOffsets frames = do
     -- @O(f log f)@ instead of @O(f^2)@.
     sorted :: [(Int, FlowState)]
     sorted = sortOn fst frames
+    -- Total strictly-ascending gate over the sorted list: equal or
+    -- decreasing neighbours refuse with the offending offset pair.
+    checkAscending :: [Int] -> Either String ()
+    checkAscending [] = Right ()
+    checkAscending [_] = Right ()
+    checkAscending (a : (b : rest))
+      | a < b = checkAscending (b : rest)
+      | otherwise =
+          Left ("classfile writer: StackMapTable frame offsets not strictly"
+            ++ " ascending: " ++ show a ++ " then " ++ show b)
     go :: CP -> Int -> [FT] -> [(Int, FlowState)] -> [[Word8]] -> Either String (CP, [Word8])
-    go c _ _ [] acc = Right (c, u2 (length frames) ++ concat acc)
-    go c prev prevEntries ((off, st) : rest) acc = do
+    go c _ _ [] revAcc = Right (c, u2 (length frames) ++ concat (reverse revAcc))
+    go c prev prevEntries ((off, st) : rest) revAcc = do
       let delta = off - prev - 1
           entries = frameEntries (flowLocals st)
       (c1, entry) <-
@@ -1862,7 +1884,7 @@ encodeFrames cp newOffsets frames = do
           && 0 <= delta && delta <= 63
           then Right (c, [fromIntegral delta])
           else encodeFrame c newOffsets delta st
-      go c1 off entries rest (acc ++ [entry])
+      go c1 off entries rest (entry : revAcc)
 
 -- ------------------------------------------------------------ emitters
 
@@ -2196,14 +2218,26 @@ emitMethodCode tables cls cp m = do
       targetOffs =
         [off | t <- branchTargets, Just li <- [Map.lookup t labelIndex]
              , Just off <- [IntMap.lookup li offMap]]
-      rawFrames =
-        [ (off, st)
+      -- Every label carrying a frame must have a dataflow state:
+      -- validation already refuses unreachable ops, so a missing
+      -- state is an internal inconsistency and refuses here rather
+      -- than silently dropping the frame and deferring an opaque
+      -- verifier failure to class-load time (See Note
+      -- [Deterministic StackMapTable Emission]).
+      requiredFrames =
+        [ (i, off)
         | (i, op, off) <- zip3 [0 ..] code itemOffs
         , FLabel _ <- [op]
         , off > 0 || off `elem` targetOffs
-        , Just st <- [Map.lookup i states]
         ]
-      frameStates = dedupeOffsets rawFrames
+      frameAt :: (Int, Int) -> Either String (Int, FlowState)
+      frameAt (i, off) = case Map.lookup i states of
+        Just st -> Right (off, st)
+        Nothing ->
+          Left ("classfile writer method(" ++ fmName m
+            ++ "): frame label without flow state at offset " ++ show off)
+  rawFrames <- mapM frameAt requiredFrames
+  let frameStates = dedupeOffsets rawFrames
   (cp2, frameBytes) <- encodeFrames cp1 newOffsets frameStates
   let frames = if null frameStates then Nothing else Just frameBytes
       flags = case workerSuffix (fmName m) of
