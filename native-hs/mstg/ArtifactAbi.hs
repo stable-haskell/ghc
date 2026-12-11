@@ -41,6 +41,7 @@ module ArtifactAbi
   , exportedInterfaceHash
   , epochZero
   , epochOf
+  , validSha256Digest
   , sameTarget
   , sameAbiLayers
     -- * Deterministic binary envelope
@@ -175,18 +176,36 @@ epochZero = epochOf "epoch-zero"
 epochOf :: String -> BackendPassEpoch
 epochOf label = BackendPassEpoch (domainHash "ABI-BACKEND-EPOCH-v1" [utf8Bytes label])
 
+-- | A well-formed SHA256 fingerprint digest is exactly 32 bytes.
+-- Empty, truncated, or oversized digests are missing fingerprints, never
+-- matches (INV-COMP-008): two empty stamps must not compare equal.
+validSha256Digest :: B.ByteString -> Bool
+validSha256Digest digest = B.length digest == 32
+
 -- | Target identity equality (GHC source profile, backend, bits, purity).
 sameTarget :: TargetProfileId -> TargetProfileId -> Bool
 sameTarget = (==)
 
 -- | The three global ABI layers agree (wire schema, calling\/closure,
--- RTS\/primop). The per-module exported-interface layer is compared
--- separately by the reuse planner over reverse-dependency cones.
+-- RTS\/primop) AND every compared digest on both sides is a well-formed
+-- 32-byte SHA256 fingerprint: equal malformed digests are missing
+-- fingerprints, not matches. The per-module exported-interface layer is
+-- compared separately by the reuse planner over reverse-dependency cones.
 sameAbiLayers :: ArtifactABI -> ArtifactABI -> Bool
 sameAbiLayers expected actual =
-  abiWireSchemaHash expected == abiWireSchemaHash actual
+  globalLayersWellFormed expected
+    && globalLayersWellFormed actual
+    && abiWireSchemaHash expected == abiWireSchemaHash actual
     && abiCallingAndClosureHash expected == abiCallingAndClosureHash actual
     && abiRtsAndPrimopHash expected == abiRtsAndPrimopHash actual
+
+-- | All three global layer digests of one stamp are well-formed SHA256
+-- fingerprints (exactly 32 bytes each).
+globalLayersWellFormed :: ArtifactABI -> Bool
+globalLayersWellFormed abi =
+  validSha256Digest (abiWireSchemaHash abi)
+    && validSha256Digest (abiCallingAndClosureHash abi)
+    && validSha256Digest (abiRtsAndPrimopHash abi)
 
 -- ------------------------------------------------------------ binary envelope
 
@@ -492,10 +511,25 @@ artifactAbiFromJson input = do
 
 -- ------------------------------------------------------------ link compat
 
+-- | Refusal payload for one malformed (non-32-byte) layer fingerprint.
+-- Equal malformed digests are missing fingerprints, never a match
+-- (INV-COMP-008 fail-closed discipline).
+malformedMismatch :: String -> String -> AbiMismatch
+malformedMismatch layer name =
+  AbiMismatch
+    { mismatchLayer = layer
+    , mismatchDetail =
+        name
+          ++ " is a malformed SHA256 fingerprint (expected exactly 32 bytes on both sides)"
+    }
+
+
 -- | Link compatibility: the target identity and the three global ABI
--- layers must agree. The optimization epoch is intentionally ignored
--- (ABI-preserving pass tweaks stay link-compatible), and the per-module
--- exported-interface layer is checked per module ('checkModuleLinkCompatible').
+-- layers must agree, and every compared layer digest on both sides must
+-- be a well-formed 32-byte SHA256 fingerprint. The optimization epoch
+-- is intentionally ignored (ABI-preserving pass tweaks stay
+-- link-compatible), and the per-module exported-interface layer is
+-- checked per module ('checkModuleLinkCompatible').
 checkLinkCompatible :: ArtifactABI -> ArtifactABI -> Either AbiMismatch ()
 checkLinkCompatible expected actual
   | abiTarget expected /= abiTarget actual =
@@ -506,6 +540,12 @@ checkLinkCompatible expected actual
                 show (abiTarget expected) ++ " /= " ++ show (abiTarget actual)
             }
         )
+  | not (validSha256Digest (abiWireSchemaHash expected) && validSha256Digest (abiWireSchemaHash actual)) =
+      Left (malformedMismatch "wireSchemaHash" "wire schema hash")
+  | not (validSha256Digest (abiCallingAndClosureHash expected) && validSha256Digest (abiCallingAndClosureHash actual)) =
+      Left (malformedMismatch "callingAndClosureHash" "calling/closure hash")
+  | not (validSha256Digest (abiRtsAndPrimopHash expected) && validSha256Digest (abiRtsAndPrimopHash actual)) =
+      Left (malformedMismatch "rtsAndPrimopHash" "RTS/primop hash")
   | abiWireSchemaHash expected /= abiWireSchemaHash actual =
       Left
         ( AbiMismatch
@@ -530,19 +570,24 @@ checkLinkCompatible expected actual
   | otherwise = Right ()
 
 -- | Module-level link compatibility: global layers plus the exported
--- interface of the exact module being linked.
+-- interface of the exact module being linked. The interface digests on
+-- both sides must be well-formed 32-byte SHA256 fingerprints: two equal
+-- malformed interface digests are missing fingerprints, not a match.
 checkModuleLinkCompatible :: ArtifactABI -> ArtifactABI -> Either AbiMismatch ()
 checkModuleLinkCompatible expected actual = do
   checkLinkCompatible expected actual
-  if abiExportedInterfaceHash expected /= abiExportedInterfaceHash actual
-    then
-      Left
-        ( AbiMismatch
-            { mismatchLayer = "exportedInterfaceHash"
-            , mismatchDetail = "exported interface of this module changed"
-            }
-        )
-    else Right ()
+  if not (validSha256Digest (abiExportedInterfaceHash expected) && validSha256Digest (abiExportedInterfaceHash actual))
+    then Left (malformedMismatch "exportedInterfaceHash" "exported interface hash")
+    else
+      if abiExportedInterfaceHash expected /= abiExportedInterfaceHash actual
+        then
+          Left
+            ( AbiMismatch
+                { mismatchLayer = "exportedInterfaceHash"
+                , mismatchDetail = "exported interface of this module changed"
+                }
+            )
+        else Right ()
 
 -- ------------------------------------------------------------ byte helpers
 

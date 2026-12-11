@@ -117,6 +117,26 @@ layersValid abi =
     && validSha256 (ABI.abiCallingAndClosureHash abi)
     && validSha256 (ABI.abiRtsAndPrimopHash abi)
 
+-- | The per-module exported-interface fingerprint is trustworthy for one
+-- module: the cached digest is a well-formed 32-byte SHA256 value, and
+-- when the stamp tracks this module its digest is well-formed too. A
+-- malformed digest on either side is a missing fingerprint, never a
+-- match (INV-COMP-008), so equal empty\/truncated interfaces fail closed.
+interfaceDigestValid :: CompilerBuildStamp -> ModuleId -> CachedArtifact -> Bool
+interfaceDigestValid stamp moduleId cached =
+  validSha256 cachedInterface
+    && case Map.lookup moduleId (cbPerModuleInterface stamp) of
+      Nothing -> True
+      Just newInterface -> validSha256 newInterface
+  where
+    cachedInterface = ABI.abiExportedInterfaceHash (caArtifactAbi cached)
+
+-- | A backend-pass epoch digest is a well-formed 32-byte SHA256 value.
+-- Regeneration (which keys on an epoch-only change) requires trustworthy
+-- epoch fingerprints on both sides; reuse never gates on the epoch.
+epochDigestValid :: ABI.BackendPassEpoch -> Bool
+epochDigestValid (ABI.BackendPassEpoch digest) = validSha256 digest
+
 -- | The cached artifact's backend lane equals the stamp's lane. A
 -- target-profile drift inside one lane (GHC source, bits, purity) makes
 -- the artifact stale for this stamp; a different lane is untouched.
@@ -174,8 +194,12 @@ transitiveCone dependents seeds = go seeds (Seq.fromList (Set.toList seeds))
        in go visitedNow (rest Seq.>< Seq.fromList next)
 
 -- | Modules whose exported interface changed between the cached receipt
--- and the new stamp. Modules absent from the stamp map count as
--- unchanged (the stamp only tracks modules it just compiled).
+-- and the new stamp, entering the reverse-dependency cone. Modules
+-- absent from the stamp map count as unchanged only when their cached
+-- interface fingerprint is well-formed (the stamp only tracks modules
+-- it just compiled). A malformed fingerprint on either side counts as
+-- changed (INV-COMP-008): an untrustworthy interface invalidates the
+-- module and its whole dependent cone, never silently reuses.
 changedInterfaceModules ::
   CompilerBuildStamp -> Map.Map ModuleId CachedArtifact -> Set.Set ModuleId
 changedInterfaceModules stamp cache =
@@ -183,7 +207,12 @@ changedInterfaceModules stamp cache =
     ( \changed moduleId cached ->
         case Map.lookup moduleId (cbPerModuleInterface stamp) of
           Just newInterface
-            | newInterface /= ABI.abiExportedInterfaceHash (caArtifactAbi cached) ->
+            | not (validSha256 newInterface)
+                || not (validSha256 (ABI.abiExportedInterfaceHash (caArtifactAbi cached)))
+                || newInterface /= ABI.abiExportedInterfaceHash (caArtifactAbi cached) ->
+                Set.insert moduleId changed
+          Nothing
+            | not (validSha256 (ABI.abiExportedInterfaceHash (caArtifactAbi cached))) ->
                 Set.insert moduleId changed
           _ -> changed
     )
@@ -229,12 +258,16 @@ planRebuild mode stamp cache graph =
           RecompileFromSource
       | not (globalLayersMatch cached) =
           RecompileFromSource
+      | not (interfaceDigestValid stamp moduleId cached) =
+          RecompileFromSource
       | moduleId `Set.member` invalidCone =
           RecompileFromSource
       | otherwise = ReuseCached
     -- Regen: skip Frontend\/Core on epoch-only changes; regenerate
-    -- backend atoms from cached H_mstg checkpoints. A malformed
-    -- checkpoint digest cannot be regenerated from: recompile.
+    -- backend atoms from cached H_mstg checkpoints. Malformed
+    -- checkpoint fingerprints cannot be regenerated from: a malformed
+    -- H_mstg, H_sem, or epoch digest on either side (an epoch-only
+    -- change cannot be proven from a missing fingerprint) recompiles.
     decideRegen moduleId cached
       | ABI.abiTarget (caArtifactAbi cached) /= cbTarget stamp
           && not (sameBackendLane cached stamp) =
@@ -243,7 +276,15 @@ planRebuild mode stamp cache graph =
           RecompileFromSource
       | not (globalLayersMatch cached) =
           RecompileFromSource
+      | not (interfaceDigestValid stamp moduleId cached) =
+          RecompileFromSource
       | not (validSha256 (caHmstg cached)) =
+          RecompileFromSource
+      | not (validSha256 (caHsem cached)) =
+          RecompileFromSource
+      | not (epochDigestValid (caBackendEpoch cached)) =
+          RecompileFromSource
+      | not (epochDigestValid (cbBackendEpoch stamp)) =
           RecompileFromSource
       | moduleId `Set.member` invalidCone =
           RecompileFromSource
@@ -281,9 +322,9 @@ planForcedLink ::
   CompilerBuildStamp -> Map.Map ModuleId CachedArtifact -> RebuildPlan
 planForcedLink stamp cache =
   RebuildPlan
-    (Map.mapWithKey (\_ cached -> decideForced cached) cache)
+    (Map.mapWithKey (\moduleId cached -> decideForced moduleId cached) cache)
   where
-    decideForced cached
+    decideForced moduleId cached
       | ABI.abiTarget (caArtifactAbi cached) /= cbTarget stamp
           && not (sameBackendLane cached stamp) =
           ReuseCached
@@ -291,6 +332,8 @@ planForcedLink stamp cache =
           RefusedAbiMismatch "target"
       | not (layersValid stampGlobal && layersValid (caArtifactAbi cached)) =
           RefusedAbiMismatch "sha256Fingerprint"
+      | not (interfaceDigestValid stamp moduleId cached) =
+          RefusedAbiMismatch "exportedInterfaceHash"
       | otherwise = case ABI.checkLinkCompatible stampGlobal (caArtifactAbi cached) of
           Right () -> ReuseCached
           Left mismatch -> RefusedAbiMismatch (ABI.mismatchLayer mismatch)

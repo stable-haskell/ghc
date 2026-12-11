@@ -17,8 +17,10 @@ module Main (main) where
 import qualified AbiReusePlanner as Planner
 import qualified ArtifactAbi as ABI
 import qualified Data.ByteString as B
+import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
+import qualified Jstg.Ast as Ast
 import qualified RepoAbiExtractor as Ext
 import System.Directory (listDirectory)
 import System.Environment (getArgs, getProgName)
@@ -117,17 +119,18 @@ loadLiveLayers ::
   StampOptions
   -> ABI.TargetBackend
   -> IO (B.ByteString, B.ByteString)
-loadLiveLayers options backend = do
+loadLiveLayers options _backend = do
   parsed <- Ext.readAbiJavaAt (optRepo options)
   case parsed of
-    Left _ -> return (ABI.callingClosureHash [fallback backend], ABI.rtsPrimopHash [fallback backend])
+    -- Fail closed (INV-COMP-008): a fabricated fallback descriptor hash
+    -- is a forged fingerprint. An unreadable or unparseable Abi.java
+    -- contract refuses to stamp or plan instead of inventing layers.
+    Left err -> hPutStrLn stderr ("refusing to stamp: " ++ err) >> exitFailure
     Right consts ->
       return
         ( Ext.extractCallingAndClosure consts
         , Ext.extractRtsAndPrimop consts
         )
-  where
-    fallback lane = "fallback-descriptor:" ++ show lane
 
 -- | Stamp one document (binary envelope or canonical JSON).
 runStamp :: StampOptions -> FilePath -> FilePath -> Bool -> IO ()
@@ -196,13 +199,31 @@ runDiff firstPath secondPath = do
   where
     report layer same = putStrLn (layer ++ ": " ++ (if same then "SAME" else "DIFFER"))
 
--- | Scan a directory and compare legacy vs reuse rebuild counts.
+-- | Content fingerprint of a document's SCC digests: identical documents
+-- share an H_sem under any scan order or file name, and distinct
+-- documents never collide by index coincidence.
+hsemOf :: Ast.AstDoc -> B.ByteString
+hsemOf doc =
+  ABI.hashText
+    (concatMap (\(label, digest) -> label ++ ":" ++ ABI.toHex digest ++ ";") (Ext.sccDigestsOf doc))
+
+-- | Scan a directory and compare legacy vs reuse rebuild counts. Fails
+-- closed (INV-COMP-008) when any scanned module does not parse: a
+-- partial scan planned as a complete one is a silent fingerprint hole.
 runPlanReuse :: StampOptions -> FilePath -> IO ()
 runPlanReuse options dir = do
   entries <- listDirectory dir
-  let modules = [dir </> entry | entry <- entries, takeExtension entry == ".json"]
-  docs <- mapM Ext.readAstDocFile modules
-  let okDocs = [doc | Right doc <- docs]
+  -- Sorted scan order: module identities and content digests below must
+  -- not depend on filesystem enumeration order.
+  let modules = sort [dir </> entry | entry <- entries, takeExtension entry == ".json"]
+  results <- mapM Ext.readAstDocFile modules
+  let failures = [err | Left err <- results]
+  case failures of
+    [] -> return ()
+    _ -> do
+      mapM_ (hPutStrLn stderr . ("refusing to plan-reuse: " ++)) failures
+      exitFailure
+  let okDocs = [doc | Right doc <- results]
   backend <- parseBackend "jvm25"
   (calling, rts) <- loadLiveLayers options backend
   let target = ABI.TargetProfileId "ghc-9.14" backend ABI.Bits64 ABI.ProfilePure
@@ -222,8 +243,8 @@ runPlanReuse options dir = do
               , Planner.CachedArtifact
                   { Planner.caModule = modName index
                   , Planner.caArtifactAbi = abiOf doc
-                  , Planner.caHsem = ABI.hashText ("hsem:" ++ modName index)
-                  , Planner.caHmstg = ABI.hashText ("hmstg:" ++ modName index)
+                  , Planner.caHsem = hsemOf doc
+                  , Planner.caHmstg = ABI.hashText (show doc)
                   , Planner.caBackendEpoch = ABI.epochZero
                   , Planner.caCompilerBinaryHash = "old-ghc-binary"
                   }
