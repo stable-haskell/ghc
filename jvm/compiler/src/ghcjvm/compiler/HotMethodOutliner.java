@@ -168,6 +168,34 @@ public final class HotMethodOutliner {
         && (armWeight >= ClassLimits.ARM_LIFT_FLOOR_WEIGHT || isColdArmBytes(armBytes));
   }
 
+  /**
+   * Tier-2 candidate policy (w290-e02): an arm may be lifted by the
+   * residual-budget loop when it clears EITHER the AST weight floor
+   * ({@code ClassLimits.ARM_LIFT_FLOOR_WEIGHT}) OR the cold byte leg
+   * ({@link #COLD_ARM_MIN_BYTES}). Before w290 the loop keyed on weight
+   * alone, so a case driven over {@link #HOT_INLINE_TARGET_BYTES} by
+   * byte-heavy/weight-light lit or data arms (multi-result primop packs
+   * at weight 5, wide-lane constructors, capture-heavy let ladders) had
+   * no liftable candidate and stayed inline past {@link
+   * #FREQ_INLINE_SIZE}. The byte leg is the same floor tier 3 applies to
+   * the failure default, generalized to every arm: at or above it an
+   * outlined call always nets a smaller hot method (worst outlined call
+   * site {@code outlinedCallBytes} of a full register bank aside, the
+   * typical 2-4 parameter lift costs well under the floor). Arms below
+   * both legs stay inline even when the case is over budget by switch
+   * head alone, so light-arm dispatch never pays gratuitous cold calls.
+   *
+   * @throws IllegalArgumentException on negative weight or bytes
+   */
+  public static boolean isTier2Liftable(int armWeight, long armBytes) {
+    if (armWeight < 0 || armBytes < 0) {
+      throw new IllegalArgumentException(
+          "isTier2Liftable requires armWeight >= 0 and armBytes >= 0: "
+              + armWeight + ", " + armBytes);
+    }
+    return armWeight >= ClassLimits.ARM_LIFT_FLOOR_WEIGHT || isColdArmBytes(armBytes);
+  }
+
   /** Saturation cap for {@link #estimatedExprBytes} (overflow-proof). */
   private static final long BYTE_EST_CAP = 1L << 22;
 
@@ -187,6 +215,15 @@ public final class HotMethodOutliner {
    * ({@code resultReps} with &gt;=2 non-void lanes) pays its carrier-pack
    * stores, so a boxed-tuple or divMod#-style arm no longer estimates
    * under the comfort target while staying inline in the hot method.
+   * Refined in w290-e02 for let-bound closure captures and case pattern
+   * binders: a closure allocation pays its capture pack (allocation tail
+   * plus the boxed rate per captured free variable, via {@link
+   * #closureCaptureBytes}) instead of a flat charge, and each pattern
+   * binder pays per-rep field-read plus store bytes (void lanes free,
+   * wide lanes widest, via {@link #binderStoreBytes}) instead of a flat
+   * per-binder charge, so an 8-capture let ladder or a wide-tuple
+   * destructure no longer estimates under the comfort target while its
+   * emitted Env/field sequence sits in the hot method.
    * Saturates at {@link #BYTE_EST_CAP}.
    * This is the byte-side companion to {@code ColdArmOutlining}'s
    * AST-weight budget: 400 weight nodes can still exceed the 325B
@@ -210,6 +247,38 @@ public final class HotMethodOutliner {
 
   /** w287-e01: shared constructor allocation tail (new/dup/invokespecial). */
   private static final long CON_ALLOC_BYTES = 14;
+
+  /**
+   * w290-e02: field-read plus store charge of one pattern-binder lane.
+   * An {@code alg} arm reads each field from the scrutinee constructor
+   * ({@code getfield}) and stores it into the binder slot: reference
+   * lanes pay the boxed rate, wide lanes (int64/word64/double) the wide
+   * store form, narrow scalars one slot, and zero-width (State# token)
+   * lanes nothing. A null rep charges the narrow-scalar rate (the
+   * binder still occupies a slot unless every lane is void).
+   */
+  private static long binderStoreBytes(Jstg.Rep r) {
+    if (r == null) {
+      return 5;
+    }
+    return switch (r.kind()) {
+      case VOID -> 0;
+      case INT64, WORD64, DOUBLE -> 9;
+      case LIFTED, UNLIFTED, BOXED, ADDR, VEC -> 7;
+      default -> 5;
+    };
+  }
+
+  /**
+   * w290-e02: capture-pack charge of one let-bound closure allocation:
+   * the shared allocation tail plus the boxed field rate per captured
+   * free variable (Env/Thunk/Pap stores each captured lane). A null
+   * free list charges the bare allocation tail only.
+   */
+  private static long closureCaptureBytes(Jstg.Closure cl) {
+    long n = cl.free() == null ? 0 : cl.free().size();
+    return satAdd(CON_ALLOC_BYTES, 8L * n);
+  }
 
   /**
    * w287-e01: load+store charge of one constructor field lane. Wide lanes
@@ -312,16 +381,31 @@ public final class HotMethodOutliner {
       case Jstg.LetE l -> {
         long n = satAdd(acc, 12L * l.binds().size());
         for (Jstg.Bind b : l.binds()) {
-          n = b.rhs() instanceof Jstg.Closure cl ? est(cl.body(), satAdd(n, 12))
+          // w290-e02: a closure bind pays its capture pack (per captured
+          // free variable), not a flat 12B, so capture-heavy lets charge
+          // their emitted Env allocation.
+          n = b.rhs() instanceof Jstg.Closure cl ? est(cl.body(), satAdd(n, closureCaptureBytes(cl)))
               : satAdd(n, b.rhs() instanceof Jstg.ConRhs cr ? conBytes(cr.args().size(), null) : 6);
         }
         return est(l.body(), n);
       }
       case Jstg.CaseE c -> {
         // Switch head + per-arm compare/branch + pattern-binder stores.
+        // w290-e02: each binder pays per-rep field-read/store bytes
+        // (binderStoreBytes) instead of a flat 4B, so wide/multi-lane
+        // destructures charge their emitted getfield+store sequence; a
+        // rep-less binder keeps the prior flat charge.
         long head = 18 + 9L * c.alts().size();
         for (Jstg.Alt a : c.alts()) {
-          head += 4L * a.binders().size();
+          for (Jstg.Binder binder : a.binders()) {
+            if (binder.reps() == null || binder.reps().isEmpty()) {
+              head += 4;
+            } else {
+              for (Jstg.Rep r : binder.reps()) {
+                head += binderStoreBytes(r);
+              }
+            }
+          }
         }
         long n = est(c.scrut(), satAdd(acc, head));
         for (Jstg.Alt a : c.alts()) {
@@ -338,6 +422,43 @@ public final class HotMethodOutliner {
       throw new IllegalArgumentException("coldCallBytes requires nargs >= 0: " + nargs);
     }
     return 8 + 3L * nargs;
+  }
+
+  /**
+   * w290-e02: rep-aware byte estimate of the cold call site an outlined
+   * arm leaves in the hot method. The flat {@link #coldCallBytes} rate
+   * (8 + 3/arg) undercharges wide parameters, whose loads take the wide
+   * form past slot 3, so tier-2 residualBytes stopped lifting while the
+   * true residual was still over {@link #HOT_INLINE_TARGET_BYTES}. This
+   * charges the function load plus invoke/result tail (10B, matching the
+   * {@code App} estimator lane) plus one load per formal lane: wide
+   * lanes (int64/word64/double) 6B, reference lanes 5B, narrow scalars
+   * 4B (equal to the flat App per-arg rate, so a narrow-only call site
+   * tracks its re-estimate exactly), and zero-width lanes 2B (the slot
+   * is still passed as the lifted token). A null rep element charges
+   * the narrow-scalar rate, keeping the estimator total on unfiled
+   * reps. Saturates at {@link #BYTE_EST_CAP}.
+   *
+   * @throws IllegalArgumentException when {@code paramReps} is null
+   */
+  public static long outlinedCallBytes(List<Jstg.Rep> paramReps) {
+    if (paramReps == null) {
+      throw new IllegalArgumentException("outlinedCallBytes requires parameter reps");
+    }
+    long n = 10;
+    for (Jstg.Rep r : paramReps) {
+      if (r == null) {
+        n = satAdd(n, 4);
+        continue;
+      }
+      n = satAdd(n, switch (r.kind()) {
+        case VOID -> 2;
+        case INT64, WORD64, DOUBLE -> 6;
+        case LIFTED, UNLIFTED, BOXED, ADDR, VEC -> 5;
+        default -> 4;
+      });
+    }
+    return n;
   }
 
   /** True when {@code e}'s byte estimate fits the hot-inline budget. */

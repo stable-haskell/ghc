@@ -60,7 +60,15 @@ import java.util.function.Predicate;
  * to a dead-end global) at any weight in multi-arm cases, gives tier 3 a
  * byte leg ({@link HotMethodOutliner#COLD_ARM_MIN_BYTES}) beside the
  * weight floor, and lifts cold arms before hot arms in tier 2, so cold
- * exception arms never inflate a hot worker frame) is lifted into a fresh
+ * exception arms never inflate a hot worker frame; w290-e02 generalizes
+ * the byte leg to tier 2 itself ({@link
+ * HotMethodOutliner#isTier2Liftable}: weight floor OR cold byte leg, so
+ * byte-heavy lit/data arms lift when they drive the residual over the
+ * hot-inline comfort target), charges let-bound closure capture packs
+ * and per-rep pattern-binder stores in the byte estimator, and tracks
+ * the tier-2 residual with the rep-aware outlined call site ({@link
+ * HotMethodOutliner#outlinedCallBytes}) instead of a flat per-arg rate)
+ * is lifted into a fresh
  * module-local function {@code <fun>$arm<case>_<arm>} taking the case
  * binder plus the pattern binders plus any enclosing value locals as
  * parameters, and the arm is replaced by a saturated call. The hot switch
@@ -532,7 +540,10 @@ public final class ColdArmOutlining {
         residual += armW[i];
       } else {
         // w283-s6c: a lifted arm leaves only its cold call site behind.
-        residualBytes -= armBytes[i] - HotMethodOutliner.coldCallBytes(callArgs(lifts[i]).size());
+        // w290-e02: the call site is charged rep-aware (outlinedCallBytes
+        // over the lift's formal lanes), not the flat per-arg rate, so
+        // wide-parameter lifts do not overstate the residual saving.
+        residualBytes -= armBytes[i] - HotMethodOutliner.outlinedCallBytes(formalReps(lifts[i]));
       }
     }
     // Tier-1 candidates (heavy arms, lifted or refused) are settled;
@@ -555,7 +566,12 @@ public final class ColdArmOutlining {
       int best = -1;
       int bestCold = -1;
       for (int i = 0; i < n; i++) {
-        if (tried[i] || armW[i] < ClassLimits.ARM_LIFT_FLOOR_WEIGHT) {
+        // w290-e02: tier-2 candidates clear EITHER leg (weight floor or
+        // cold byte leg), so byte-heavy/weight-light lit/data arms lift
+        // when they drive the residual over the comfort target instead
+        // of leaving the case inline past FreqInlineSize with no
+        // liftable candidate. Arms below both legs still stay inline.
+        if (tried[i] || !HotMethodOutliner.isTier2Liftable(armW[i], armBytes[i])) {
           continue;
         }
         if (!ctx.excluded.isEmpty()
@@ -590,7 +606,10 @@ public final class ColdArmOutlining {
       ctx.added.add(lift);
       ctx.addedKeys.add(lift.binder().id().key());
       residual -= armW[best];
-      residualBytes -= armBytes[best] - HotMethodOutliner.coldCallBytes(callArgs(lift).size());
+      // w290-e02: rep-aware outlined call site (see the tier-1 residual
+      // accounting above); the loop terminates regardless, since the
+      // chosen arm was marked tried before the lift attempt.
+      residualBytes -= armBytes[best] - HotMethodOutliner.outlinedCallBytes(formalReps(lift));
     }
     // Tier 3 (w278-s2d): strictly outline the cold default arm. Tier 2
     // stops once the residual fits the dispatch budget, which can leave
@@ -771,6 +790,30 @@ public final class ColdArmOutlining {
 
   private static String liftName(String fun, int seq, int arm) {
     return fun + "$arm" + seq + "_" + arm;
+  }
+
+  /**
+   * w290-e02: flattened formal-lane reps of a lifted arm (the parameters
+   * {@link #callArgs} passes at the outlined call site), for the
+   * rep-aware residual charge in {@link
+   * HotMethodOutliner#outlinedCallBytes}. Null binder reps contribute
+   * one narrow-scalar lane, matching the estimator's null-rep default;
+   * a lift whose rhs is not a closure (impossible from {@link #tryLift})
+   * charges no lanes beyond the call tail.
+   */
+  private static List<Rep> formalReps(Bind lift) {
+    if (!(lift.rhs() instanceof Closure cl)) {
+      return List.of();
+    }
+    List<Rep> reps = new ArrayList<>(cl.args().size() * 2);
+    for (Binder p : cl.args()) {
+      if (p.reps() == null || p.reps().isEmpty()) {
+        reps.add(Rep.INT);
+      } else {
+        reps.addAll(p.reps());
+      }
+    }
+    return List.copyOf(reps);
   }
 
   private static List<Arg> callArgs(Bind lift) {
