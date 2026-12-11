@@ -2104,6 +2104,44 @@ final class Codegen {
    */
   boolean sdirectEmitted = false;
 
+  /**
+   * Note [Pool-Budget $sdirect Gate] (w281): true when this module's
+   * projected constant pool crosses {@link ClassLimits#POOL_SAFE} once
+   * the in-class {@code $sdirect} forwarders are included, so
+   * {@link #buildClass} emits none of them. The forwarders are pure
+   * cross-module overhead (same-module callers keep the instance
+   * {@code $direct} worker; the manifest simply omits the {@code direct}
+   * section and cross-module callers keep the ImportBootstrap fallback),
+   * so dropping them under pool pressure trades only cross-module
+   * direct-call speed on oversized modules, never correctness.
+   * {@code Data.Sequence.Internal} (4469 blocks, 2912 $direct) measured
+   * a pool above 65535 against a 41263 floor (ratio &gt;= 1.59); the gate
+   * projects at 8/5 of the floor and trips exactly there, while
+   * normal-sized modules (whose floor projects far below POOL_SAFE)
+   * keep every forwarder. See Note [Codegen Compile-Time Shape Caches]
+   * for the census this reads. {@code POOL_SAFE} is never raised and
+   * {@code requirePool}/{@code requireStage1Footprint} still enforce
+   * the measured pool after build.
+   */
+  boolean sdirectGated = false;
+
+  /**
+   * Note [Pool-Budget $direct Gate] (w281): second-stage pool relief,
+   * set by {@code Main} only after a measured {@code POOL_SAFE} refusal
+   * on the ungated compile (fresh {@code Codegen} per round, F4-style).
+   * When set, no block in this module becomes {@code directCapable}:
+   * every {@code b<N>} carries its body directly, no {@code $direct}
+   * worker, no {@code $sdirect} forwarder, and no {@code runDirect*}
+   * override is emitted, while all legacy dispatch paths (Pap/Thunk
+   * application, ImportBootstrap handles) serve the functions exactly
+   * as before $direct existed. The gate is consulted at all three
+   * {@code directCapable} assignment sites (top entry pre-pass, local
+   * functions, Pap workers) so emission and call-site selection agree
+   * order-independently, mirroring the existing gates. Normal-sized
+   * modules never refuse, never retry, and keep every direct-call win.
+   */
+  boolean directGated = false;
+
   private final List<Failure> failures = new ArrayList<>();
 
   /**
@@ -3976,7 +4014,8 @@ final class Codegen {
               // any other callee, so a wider body could never take the fast
               // path), and no substitution lane replaces this entry (mirrors
               // the second pass selection exactly).
-              spec.directCapable = lanes[0] <= 4
+              spec.directCapable = !directGated
+                  && lanes[0] <= 4
                   && lanes[1] <= 4
                   && isSmallFrameTarget(cl)
                   && !substituted(b.binder().id());
@@ -4314,6 +4353,21 @@ final class Codegen {
       // Wave 22B Gate-2: every $direct entry adds one in-class $sdirect static
       // forwarder (committed on; bulk condy stays opt-in).
       int sdirectCount = directCount;
+      // Note [Pool-Budget $sdirect Gate]: project the real pool at 8/5
+      // of the provable floor (the largest closure module measured a
+      // ratio >= 1.59 of floor to actual, so the floor alone under-projects
+      // by exactly the $sdirect-era margin). When the projection crosses
+      // POOL_SAFE, drop the forwarders and recompute the census without
+      // them; the measured post-build checks still enforce the cap.
+      int dispatchedWithSdirect = blocks.size() + directCount + sdirectCount;
+      int methodTotalWithSdirect = blocks.size() + 3 + directCount + sdirectCount + runDirectCount
+              + addr2Count + runDirectAddrCount + pureCount + unboxedCount + jvmDirectCount
+              + sccPlans.size(); // b* + <init> + run + info
+      long projectedPool = 8L * poolFloorEstimate(dispatchedWithSdirect, methodTotalWithSdirect) / 5L;
+      sdirectGated = projectedPool > ClassLimits.POOL_SAFE;
+      if (sdirectGated) {
+        sdirectCount = 0;
+      }
       int methodTotal = blocks.size() + 3 + directCount + sdirectCount + runDirectCount + addr2Count
               + runDirectAddrCount + pureCount + unboxedCount + jvmDirectCount + sccPlans.size(); // b* + <init> + run + info
       ClassLimits.requireMethodCount(ownerPretty, methodTotal);
@@ -4526,7 +4580,10 @@ final class Codegen {
     Set<Integer> topEntryLabels = new HashSet<>(entryLabel.values());
     for (int i = 0; i < blocks.size(); i++) {
       BlockSpec b = blocks.get(i);
-      if (b.directBody != null && topEntryLabels.contains(b.label)) {
+      // Note [Pool-Budget $sdirect Gate]: oversized modules emit no
+      // forwarders at all; the manifest branch below then omits the
+      // $sdirect section and cross-module callers fall back cleanly.
+      if (!sdirectGated && b.directBody != null && topEntryLabels.contains(b.label)) {
         owner = b.owner;
         emitSdirectForwarder(clb, b);
         sdirectEmitted = true;
@@ -5792,7 +5849,7 @@ final class Codegen {
     for (BlockSpec b : blocks) {
       if (b.directBody != null) {
         directExtra++;
-        if (topEntryLabels.contains(b.label)) {
+        if (!sdirectGated && topEntryLabels.contains(b.label)) {
           directExtra++;
         }
       }
@@ -11851,7 +11908,7 @@ final class Codegen {
       // unless emitted inside a cold call-site fallback subtree.
       boolean allowInline = !spec.inCallSiteFallback;
       Set<String> laneKeys = analyzeLaneParams(cl, b.binder().id());
-      if (lanes[0] <= 4 && lanes[1] <= 4 && isSmallFrameTarget(cl) && laneKeys.isEmpty()) {
+      if (!directGated && lanes[0] <= 4 && lanes[1] <= 4 && isSmallFrameTarget(cl) && laneKeys.isEmpty()) {
         spec.directCapable = true;
         spec.directWords = lanes[0];
         spec.directRefs = lanes[1];
@@ -14688,7 +14745,7 @@ final class Codegen {
       // and every call site are lane-general; only this gate was narrow.
       boolean wideCatchWorker = elidedCatchHandlers.contains(p.bind().binder().id().key())
           && lanes[0] <= 2 && lanes[1] <= 5;
-      if ((lanes[0] <= 4 && lanes[1] <= 4) || wideCatchWorker) {
+      if (!directGated && ((lanes[0] <= 4 && lanes[1] <= 4) || wideCatchWorker)) {
         spec.directCapable = true;
         spec.directWords = lanes[0];
         spec.directRefs = lanes[1];
@@ -30142,6 +30199,7 @@ final class Codegen {
     }
     Codegen probe =
         new Codegen(admission, doc, verdicts, workerSub, planSel, collectionSel, frameSel);
+    probe.directGated = directGated;
     probe.ffiPlans = Map.of();
     probe.collectedPlanKeys = new ArrayList<>();
     probe.compile();

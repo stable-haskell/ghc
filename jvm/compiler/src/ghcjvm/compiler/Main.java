@@ -2665,11 +2665,17 @@ public final class Main {
     Codegen cg;
     byte[] cls;
     int attempt = 0;
+    // Note [Pool-Budget $direct Gate] (w281): one measured-refusal retry
+    // with $direct workers gated off (see Codegen.directGated). Only a
+    // Stage-1 pool/method footprint refusal triggers it; every other
+    // failure keeps the F4 owner-refusal round below unchanged.
+    boolean poolDirectGated = false;
     while (true) {
       attempt++;
       Phase constructing = trace == null ? null : trace.begin("codegen-construct", identity(d), attempt);
       try {
         cg = new Codegen(admission, d, verdicts, workerSub, planSel, collectionSel, frameSel);
+        cg.directGated = poolDirectGated;
       } finally {
         end(constructing);
       }
@@ -2682,6 +2688,12 @@ public final class Main {
         }
         break;
       } catch (Codegen.Failure f) {
+        String fmsg = f.getMessage();
+        if (!poolDirectGated && fmsg != null
+            && (fmsg.contains("POOL_SAFE") || fmsg.contains("METHODS_SAFE"))) {
+          poolDirectGated = true;
+          continue;
+        }
         Verdict v = f.owner() == null ? null : verdicts.get(f.owner().key());
         if (v == null || v.refusal() != null) {
           throw f;
