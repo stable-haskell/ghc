@@ -234,6 +234,78 @@ diamondModule = fixtureModule "Diamond" [MBindGroup False [bind]]
             (MOp (MPrimOp "+#") [MVarArg (binderIdent xB), MVarArg (binderIdent xB)] [intR] Nothing)
         )
 
+-- caseArmSharing (w280-s6c): let x = 10 * 20 in case x of 200 -> x + x; _ -> x + x.
+-- The expensive thunk is both scrutinee and used twice in the taken arm;
+-- duplicating it across arms or uses would raise the force count above 1.
+
+caseArmModule :: MstgModule
+caseArmModule = fixtureModule "CaseArmShare" [MBindGroup False [bind]]
+  where
+    xB = intB "x" 0
+    scrutB = intB "scrut" 1
+    thunkE = MOp (MPrimOp "*#") [MLitArg (NumberLit "int" "10"), MLitArg (NumberLit "int" "20")] [intR] Nothing
+    sumE = MOp (MPrimOp "+#") [MVarArg (binderIdent xB), MVarArg (binderIdent xB)] [intR] Nothing
+    bind =
+      closure0 (g "caseShare")
+        ( MLet False [MstgBind xB (MThunk thunkE)]
+            ( MCase (MVar (binderIdent xB)) scrutB (MPrimAlt intR)
+                [ MstgAlt (MLitAlt (NumberLit "int" "200")) [] sumE
+                , MstgAlt MDefaultAlt [] sumE
+                ]
+            )
+        )
+
+-- cafCaseSharing: shared = 6 * 7 (global CAF); entry scrutinizes it and
+-- uses it twice in the taken arm. Global thunks must stay memoized (1 force).
+
+cafCaseModule :: MstgModule
+cafCaseModule = fixtureModule "CafCaseShare" [MBindGroup True [sharedBind, entryBind]]
+  where
+    scrutB = intB "scrut" 1
+    sharedBind =
+      MstgBind
+        (MstgBinder (g "shared") [intR] (Just False))
+        (MThunk (MOp (MPrimOp "*#") [MLitArg (NumberLit "int" "6"), MLitArg (NumberLit "int" "7")] [intR] Nothing))
+    sumE = MOp (MPrimOp "+#") [MVarArg (g "shared"), MVarArg (g "shared")] [intR] Nothing
+    entryBind =
+      closure0 (g "cafShare")
+        ( MCase (MVar (g "shared")) scrutB (MPrimAlt intR)
+            [ MstgAlt (MLitAlt (NumberLit "int" "42")) [] sumE
+            , MstgAlt MDefaultAlt [] sumE
+            ]
+        )
+
+-- blackholeLoop (w280-s6c negative): loop_x = let rec x = x + 1 in x.
+-- Forcing x blackholes itself; every tier must fail closed identically.
+-- (Recursive let: lint scopes the binder over its own thunk.)
+
+blackholeModule :: MstgModule
+blackholeModule = fixtureModule "Blackhole" [MBindGroup False [bind]]
+  where
+    xB = intB "x" 0
+    bind =
+      closure0 (g "loopX")
+        ( MLet True [MstgBind xB (MThunk (MOp (MPrimOp "+#") [MVarArg (binderIdent xB), MLitArg (NumberLit "int" "1")] [intR] Nothing))]
+            (MVar (binderIdent xB))
+        )
+
+-- dupDiamondModule (verifier negative): two independent copies of the
+-- diamond thunk compute twice (2 forces), so 'sharingParity' must refuse.
+
+dupDiamondModule :: MstgModule
+dupDiamondModule = fixtureModule "DupDiamond" [MBindGroup False [bind]]
+  where
+    xB = intB "x" 0
+    yB = intB "y" 1
+    prodE = MOp (MPrimOp "*#") [MLitArg (NumberLit "int" "10"), MLitArg (NumberLit "int" "20")] [intR] Nothing
+    bind =
+      closure0 (g "d")
+        ( MLet False [MstgBind xB (MThunk prodE)]
+            ( MLet False [MstgBind yB (MThunk prodE)]
+                (MOp (MPrimOp "+#") [MVarArg (binderIdent xB), MVarArg (binderIdent yB)] [intR] Nothing)
+            )
+        )
+
 -- keepBinder: the outer case scrutinizes a known constructor while its case
 -- binder stays live in the chosen branch (scrutinized again by the inner
 -- case). Peephole must rebind the scrutinee value, not drop the binder.
@@ -987,13 +1059,15 @@ main = do
   -- H. Phase-2 perf metamorphic fuzzing: -O0/-O1/-O2 equality under
   -- bounded step budgets (INV-QUAL-003).
   okH <- checkOptMetamorphic
+  -- J. Blackhole/thunk-sharing parity across -O0/-O1/-O2 (w280-s6c).
+  okJ <- checkSharingParity
   let allOk =
         [ okA1, okA2, okA3, okA4, okA5, okA6, okB
         , okC1, okC2, okC3, okC4, okC5, okC6, okC7
         , okD1, okD2, okD3, okD4, okD5, okD6, okD7, okD8, okD9
         , okE1, okE2, okE3, okE4, okE5, okE6, okE7, okF
         , okG1, okG2, okG3, okG4, okG5, okG6, okG7, okG8, okG9, okG10, okG11
-        , okH
+        , okH, okJ
         ]
   putStrLn (show (length (filter id allOk)) ++ "/" ++ show (length allOk) ++ " check groups green")
   if and allOk then exitSuccess else exitFailure
@@ -1110,6 +1184,58 @@ checkDiamond passes = do
             putStrLn ("FAIL diamond [" ++ label ++ "] eval: " ++ err)
             return False
           Right (got, forces) -> runCheck ("diamond [" ++ label ++ "]") (got == want && forces == 1)
+
+-- J. Sharing parity (w280-s6c): -O0/-O1/-O2 must preserve thunk-update
+-- (blackhole-sharing) counts, never duplicating expensive thunk work
+-- across 'MCase' arms. Values alone cannot see duplication, so every
+-- case asserts 'sharingParity' force equality, not just 'evalModule'.
+
+checkSharingParity :: Check
+checkSharingParity = do
+  oks <- mapM checkShareCase shareCases
+  okBlackhole <- checkBlackholeParity
+  let dupParity = sharingParity diamondModule dupDiamondModule (g "d") []
+      mixedParity = sharingParity diamondModule blackholeModule (g "d") []
+  okDup <- runCheck "sharingParity rejects duplicated thunk (1 vs 2 forces)"
+    (dupParity == SharingParity 1 2 True False && not (sharingPreserved diamondModule dupDiamondModule (g "d") []))
+  okMixed <- runCheck "sharingParity rejects one-sided failure" (not (spPreserved mixedParity))
+  return (and oks && okBlackhole && okDup && okMixed)
+  where
+    shareCases =
+      [ ("diamond", diamondModule, g "d", VInt 400)
+      , ("caseArm", caseArmModule, g "caseShare", VInt 400)
+      , ("cafCase", cafCaseModule, g "cafShare", VInt 84)
+      ]
+    checkShareCase (name, raw, entry, want) = do
+      let env = defaultOptEnv (targetProfileFor (mstgTarget raw))
+      results <- mapM (runLevel env) allOptLevels
+      okRaw <- runCheck ("sharingParity " ++ name ++ " raw value+1 force")
+        (evalModuleCount raw entry [] == Right (want, 1))
+      return (okRaw && and results)
+      where
+        runLevel env level = case runMstgPipeline env (optLevelPipeline level) raw of
+          Left errs -> do
+            putStrLn ("FAIL sharingParity " ++ name ++ " [" ++ optLevelLabel level ++ "] lint: " ++ show (take 1 errs))
+            return False
+          Right optimized -> do
+            let parity = sharingParity raw optimized entry []
+            runCheck ("sharingParity " ++ name ++ " [" ++ optLevelLabel level ++ "] forces preserved")
+              (parity == SharingParity 1 1 True True && evalModule optimized entry [] == Right want)
+    checkBlackholeParity = do
+      let env = defaultOptEnv (targetProfileFor (mstgTarget blackholeModule))
+          rawFailsBlackhole = case evalModuleCount blackholeModule (g "loopX") [] of
+            Left (EvalError msg) -> "blackhole" `isInfixOf` msg
+            Right _ -> False
+      okRaw <- runCheck "sharingParity blackhole raw fails closed (blackhole)" rawFailsBlackhole
+      case runMstgPipeline env (optLevelPipeline Opt2) blackholeModule of
+        Left errs -> do
+          putStrLn ("FAIL sharingParity blackhole [-O2] lint: " ++ show (take 1 errs))
+          return False
+        Right optimized -> do
+          let parity = sharingParity blackholeModule optimized (g "loopX") []
+          okOpt <- runCheck "sharingParity blackhole [-O2] identical failure (0 forces)"
+            (parity == SharingParity 0 0 True True)
+          return (okRaw && okOpt)
 
 hasMessage :: String -> [LintError] -> Bool
 hasMessage sub = any (\err -> sub `isInfixOf` lintMessage err || sub `isInfixOf` lintScope err)

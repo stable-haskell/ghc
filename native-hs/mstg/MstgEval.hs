@@ -25,6 +25,9 @@ module MstgEval
   , evalModuleNFBounded
   , evalModuleNFBoundedCount
   , nullaryEntries
+  , SharingParity (..)
+  , sharingParity
+  , sharingPreserved
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -699,6 +702,39 @@ forceDeep val = do
 evalModuleCount :: MstgModule -> MstgIdent -> [EvalValue] -> Either EvalError (EvalValue, Int)
 evalModuleCount mm entry args =
   fmap (\(val, forces, _) -> (val, forces)) (evalModuleBoundedCount defaultStepBudget mm entry args)
+
+-- | Thunk-sharing parity between a reference module and a candidate
+-- (typically @-O2@-optimized) module evaluated at the same entry.
+--
+-- @spPreserved@ holds iff both evaluations agree on the value @and@
+-- on the number of thunk computations (@spRawForces@ \/ @spOptForces@,
+-- i.e. thunk updates): an optimizer that duplicates an expensive
+-- thunk across 'MCase' arms or per use recomputes it and breaks
+-- parity even when the final value is unchanged. When both sides
+-- fail closed with the identical error (e.g. forcing a blackhole
+-- thunk), parity holds with zero forces on both sides and
+-- @spValueEq@ meaning \"identical failure\"; a one-sided failure or
+-- differing failures never preserve parity.
+data SharingParity = SharingParity
+  { spRawForces :: !Int
+  , spOptForces :: !Int
+  , spValueEq :: !Bool
+  , spPreserved :: !Bool
+  } deriving (Eq, Show)
+
+-- | Compare thunk-update counts (and values) of @raw@ and @opt@.
+sharingParity :: MstgModule -> MstgModule -> MstgIdent -> [EvalValue] -> SharingParity
+sharingParity raw opt entry args = case (evalModuleCount raw entry args, evalModuleCount opt entry args) of
+  (Right (rawVal, rawForces), Right (optVal, optForces)) ->
+    SharingParity rawForces optForces (rawVal == optVal) (rawVal == optVal && rawForces == optForces)
+  (Left rawErr, Left optErr) ->
+    SharingParity 0 0 (rawErr == optErr) (rawErr == optErr)
+  (Right (_, rawForces), Left _) -> SharingParity rawForces 0 False False
+  (Left _, Right (_, optForces)) -> SharingParity 0 optForces False False
+
+-- | Boolean projection of 'sharingParity': @-O2@ preserved sharing.
+sharingPreserved :: MstgModule -> MstgModule -> MstgIdent -> [EvalValue] -> Bool
+sharingPreserved raw opt entry args = spPreserved (sharingParity raw opt entry args)
 
 -- | Resolve a top-level entry applied to argument values to the local
 -- environment and expression to evaluate. Function entries bind their
