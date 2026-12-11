@@ -38,7 +38,7 @@ public final class MallocOps {
     // w277-s3d: deterministic cap refusal (see MemoryOps.MAX_MALLOC_BYTES)
     // before any allocation attempt; at/below the cap host OOM still signals.
     MemoryOps.requireMallocable(bytes, "malloc");
-    return new NativeSegment(bytes).addr(0);
+    return newSegment("malloc", bytes).addr(0);
   }
 
   /**
@@ -59,6 +59,37 @@ public final class MallocOps {
    */
   private static IllegalStateException coldNegativeMalloc(long bytes) {
     return new IllegalStateException("REFUSED: malloc of negative size " + bytes);
+  }
+
+  /**
+   * Segment construction for the alloc legs, with the host OOM refusal
+   * named deterministically (w281-s1d): a request at/below the cap whose
+   * envelope the host cannot back (e.g. a calloc product just under
+   * {@link MemoryOps#MAX_MALLOC_BYTES}) surfaces the raw FFM "Unable to
+   * allocate" text otherwise. The refusal stays {@link OutOfMemoryError}
+   * (the resource-failure signal {@code testmblockalloc} loops on), now
+   * naming op, size, and cap; the original OOM is the cause.
+   */
+  private static NativeSegment newSegment(String op, long bytes) {
+    try {
+      return new NativeSegment(bytes);
+    } catch (OutOfMemoryError oom) {
+      throw coldSegmentOom(op, bytes, oom);
+    }
+  }
+
+  private static OutOfMemoryError coldSegmentOom(String op, long bytes, OutOfMemoryError cause) {
+    OutOfMemoryError refused =
+        new OutOfMemoryError(
+            "REFUSED: "
+                + op
+                + " of "
+                + bytes
+                + " bytes exceeds available host memory (max malloc cap "
+                + MemoryOps.MAX_MALLOC_BYTES
+                + ")");
+    refused.initCause(cause);
+    return refused;
   }
 
   /**
@@ -166,7 +197,7 @@ public final class MallocOps {
           "REFUSED: calloc size overflow " + count + " * " + each);
     }
     MemoryOps.requireMallocable(total, "calloc");
-    NativeSegment seg = new NativeSegment(total);
+    NativeSegment seg = newSegment("calloc", total);
     if (total > 0) {
       seg.fill(0, total, (byte) 0);
     }
@@ -181,20 +212,29 @@ public final class MallocOps {
     if (newSize < 0) {
       throw coldNegativeRealloc(newSize);
     }
-    // w277-s3d: over-cap refusal happens before the old segment is touched.
+    // w281-s1d: pointer validation precedes the cap refusal, so an
+    // interior/closed/non-native pointer reports its own refusal even
+    // when the size is also over-cap; validation mutates nothing, and
+    // the w277-s3d over-cap refusal still lands before the old segment
+    // is touched (copied from, freed, or handed to libc).
+    boolean nullPtr = ptr == null || (ptr.profile() == Addr.Profile.PURE && ptr.token == 0L);
+    NativeSegment seg = null;
+    if (!nullPtr) {
+      if (!(ptr.owner instanceof NativeSegment owned)) {
+        throw new IllegalStateException("REFUSED: realloc of non-native Addr");
+      }
+      seg = owned;
+      if (ptr.token != 0L) {
+        throw new IllegalStateException(
+            "REFUSED: realloc of interior pointer at offset " + ptr.token);
+      }
+      if (seg.isClosed()) {
+        throw new IllegalStateException("REFUSED: realloc of closed segment (use-after-free)");
+      }
+    }
     MemoryOps.requireMallocable(newSize, "realloc");
-    if (ptr == null || (ptr.profile() == Addr.Profile.PURE && ptr.token == 0L)) {
+    if (nullPtr) {
       return malloc(newSize);
-    }
-    if (!(ptr.owner instanceof NativeSegment seg)) {
-      throw new IllegalStateException("REFUSED: realloc of non-native Addr");
-    }
-    if (ptr.token != 0L) {
-      throw new IllegalStateException(
-          "REFUSED: realloc of interior pointer at offset " + ptr.token);
-    }
-    if (seg.isClosed()) {
-      throw new IllegalStateException("REFUSED: realloc of closed segment (use-after-free)");
     }
     if (newSize == 0L) {
       free(ptr);
@@ -204,7 +244,7 @@ public final class MallocOps {
       return libcReallocBorrow(seg, newSize);
     }
     long oldSize = seg.byteSize();
-    NativeSegment next = new NativeSegment(newSize);
+    NativeSegment next = newSegment("realloc", newSize);
     long n = Math.min(oldSize, newSize);
     if (n > 0) {
       next.segment().asSlice(0, n).copyFrom(seg.segment().asSlice(0, n));

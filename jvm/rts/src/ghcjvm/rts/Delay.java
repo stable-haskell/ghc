@@ -23,6 +23,11 @@ package ghcjvm.rts;
  * asserts the sleep lasts at least the requested microseconds, so REAL
  * deadlines are now compared in nanoseconds. {@code delay# 0}
  * parks-and-fires (deadline {@code == now}, yields at least once).
+ * Saturation boundary (w281-s1d audit): {@code us == Long.MAX_VALUE/1000}
+ * converts exactly ({@code ...775000} ns); one microsecond more saturates
+ * to {@code Long.MAX_VALUE} ns and parks (never wraps to an immediate
+ * fire), and {@link TimerService#armNanos} saturates the absolute
+ * deadlines from there in both REAL and VIRTUAL modes.
  *
  * <p>RC-2 / INV-STACK-003: the caller (the {@code DelayFamily} handler)
  * must install {@code ContinueResume.frame()} into {@code f.next} BEFORE

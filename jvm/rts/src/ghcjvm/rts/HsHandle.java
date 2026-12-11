@@ -48,11 +48,15 @@ public final class HsHandle implements AutoCloseable {
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * Debug.Trace.trace writes one line to stderr and (in GHC) the line is
    * visible immediately: stderr is unbuffered/line-flushed and any pending
-   * stdout precedes it on a merged stream. traceToStderr drains coalesced
-   * stdout first (DeviceWrite.flushStdout), serializes whole lines on one
-   * lock, appends a newline only when missing, and flushes stderr before
-   * returning, so trace001 interleavings hold even when fd 1 is a pipe.
-   * A null message refuses closed with no output and no flush side effect.
+   * stdout precedes it on a merged stream. traceToStderr drains C stdio
+   * first (MallocOps.flushCStdioIfNeeded, the same {@code fflush(NULL)}
+   * drain DeviceWrite performs before fd writes, so foreign {@code printf}
+   * output buffered by libc cannot overtake the line), then drains
+   * coalesced stdout (DeviceWrite.flushStdout), serializes whole lines on
+   * one lock, appends a newline only when missing, and flushes stderr
+   * before returning, so trace001 interleavings hold even when fd 1 is a
+   * pipe. A null message refuses closed with no output and no flush side
+   * effect.
    */
   private static final Object TRACE_LOCK = new Object();
 
@@ -64,6 +68,7 @@ public final class HsHandle implements AutoCloseable {
     String line = message.endsWith("\n") ? message : message + "\n";
     byte[] bytes = line.getBytes(java.nio.charset.StandardCharsets.UTF_8);
     synchronized (TRACE_LOCK) {
+      MallocOps.flushCStdioIfNeeded();
       DeviceWrite.flushStdout();
       System.err.write(bytes, 0, bytes.length);
       System.err.flush();
