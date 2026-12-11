@@ -3948,17 +3948,52 @@ public final class ByteArray {
   }
 
   /**
-   * Frozen, declared-pinned contents only. Freezing before materialization
-   * still shares the same canonical storage with mutable/thawed aliases. This
-   * representation change never calls mutate(); ordinary frozen guest writes
-   * remain refused. Addr is writable, as required by pinned alloca's action.
+   * Frozen contents address; pins on demand when not yet pinned. See Note
+   * [W294 Pin-on-Demand Immutable Contents]: real GHC {@code
+   * byteArrayContents#} returns the payload {@code Addr#} of an immutable
+   * ByteArray# unconditionally — pinnedness is a declared allocation
+   * property whose hazard belongs to the caller, and libraries (primitive;
+   * NoFib {@code real/ben-raytrace}) apply it to frozen {@code newByteArray}
+   * arrays never declared pinned. The mutable refusal runs before any
+   * pinning side effect and this path never calls {@code mutate()}, so
+   * frozen guest writes stay refused while the returned Addr stays
+   * writable, as pinned alloca's action requires. Pinning is the ordinary
+   * transition — speculation invalidated and the fast epoch drained before
+   * the heap-to-native materialization copy, {@code pinned} set under the
+   * seq bracket and the shared Pin monitor — so the Addr aliases canonical
+   * storage and no post-transition fast lane reads stale heap words.
+   * Freezing before materialization still shares that storage with
+   * mutable/thawed aliases, frozen arrays can never unpin (the transition
+   * is permanent here), and a racing unpin on the mutable {@code
+   * allowUserFfi} arm fails closed under the monitor exactly as in {@link
+   * #mutableContents}. Addr lifetime rules are unchanged: storage-only
+   * leaf owner, no backreference, shrink retains the allocation.
    */
   Addr immutableContents() {
-    synchronized (ensurePin()) {
-      if (!frozen && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
-        throw new IllegalStateException("REFUSED: byteArrayContents# on mutable ByteArray");
+    Pin p0 = lengthOwner.pin;
+    if (!frozen && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      throw new IllegalStateException("REFUSED: byteArrayContents# on mutable ByteArray");
+    }
+    if (p0 == null || !p0.pinned) {
+      // Mirror pin(): retire fast-path speculation and drain in-epoch
+      // stores BEFORE the materialization copy inside the monitor, so no
+      // acknowledged fast write is lost to the native view.
+      RtsSwitchPoints.invalidateNoPinOrShrink();
+      awaitFastQuiescence();
+      synchronized (ensurePin()) {
+        seqBegin(); // See Note [Atomic seqlock fast lane].
+        try {
+          materializeNativeViewLocked();
+          sharedPin().pinned = true;
+        } finally {
+          seqEnd();
+        }
       }
+    }
+    synchronized (ensurePin()) {
       if (!sharedPin().pinned) {
+        // Racing unpin between the transition and the monitor: fail
+        // closed rather than hand out an Addr over heap-canonical storage.
         throw new IllegalStateException("REFUSED: byteArrayContents# on unpinned ByteArray");
       }
       return contentsAddressLocked();

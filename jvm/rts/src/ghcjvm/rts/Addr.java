@@ -921,6 +921,33 @@ public final class Addr {
     }
   }
 
+  /**
+   * Note [W294 Envelope-Pad Byte Read]: a 1-byte native read at an offset
+   * in the owner's same-base physical envelope pad {@code [logicalSize,
+   * envelopeSize)} (the {@code roundUp4} alignment slack; NoFib
+   * {@code shootout/fannkuch-redux} reads one carry byte past a 10-byte
+   * {@code allocaArray}, where native memmove-era allocation slop yields
+   * a zero byte) reads as zero — the pad is zero-filled and never read
+   * physically, exactly the AddrCopyOps Note [W292 Envelope-Pad Source]
+   * doctrine for copy tails, and the native analogue of the STATIC
+   * NUL-terminator read at {@code len}. Any offset at or past the
+   * envelope end is a real OOB and keeps the FFM/lane refusal; writes to
+   * the pad stay refused (only reads are admitted) and multi-byte lanes
+   * keep their exact span checks, so CheckBounds-style protection for
+   * every other access is unchanged. External/libc borrows carry their
+   * exact segment as envelope, so they contribute no pad.
+   */
+  private static boolean isEnvelopePadByte(NativeSegment seg, long at) {
+    long size = seg.byteSize();
+    if (at < size) {
+      return false;
+    }
+    MemorySegment envelope = seg.atomicStorage().envelope();
+    return envelope.byteSize() > size
+        && envelope.address() == seg.segmentOpen().address()
+        && at < envelope.byteSize();
+  }
+
   /** Native {@code writeInt8OffAddr#} at {@code this + offset}. */
   public void writeInt8Off(long offset, byte v) {
     // W20-5 single-capability fast path: like readInt8Off, plus the
@@ -966,7 +993,10 @@ public final class Addr {
     if (o instanceof NativeSegment seg
         && RtsSwitchPoints.isSingleCapability()
         && !seg.closedPlain()) {
-      return seg.getByteOpen(byteAddress(offset));
+      long at = byteAddress(offset);
+      // See Note [W294 Envelope-Pad Byte Read]: pad bytes read zero; every
+      // other past-end offset keeps the exact FFM span refusal below.
+      return isEnvelopePadByte(seg, at) ? (byte) 0 : seg.getByteOpen(at);
     }
     if (profile() == Profile.STATIC) {
       long at;
@@ -986,7 +1016,8 @@ public final class Addr {
       return bytes[(int) at];
     }
     NativeSegment seg = openNative("readInt8OffAddr#");
-    return seg.getByteOpen(byteAddress(offset));
+    long at = byteAddress(offset);
+    return isEnvelopePadByte(seg, at) ? (byte) 0 : seg.getByteOpen(at);
   }
 
   /**
@@ -1856,7 +1887,8 @@ public final class Addr {
     if (o instanceof NativeSegment seg
         && RtsSwitchPoints.isSingleCapability()
         && !seg.closedPlain()) {
-      return seg.getByteOpen(checkedAdd(token + plusDelta, offset));
+      long at = checkedAdd(token + plusDelta, offset);
+      return isEnvelopePadByte(seg, at) ? (byte) 0 : seg.getByteOpen(at);
     }
     plusValidate();
     long base = effToken(plusDelta);
@@ -1878,7 +1910,8 @@ public final class Addr {
       return bytes[(int) at];
     }
     NativeSegment seg = openNative("readInt8OffAddr#");
-    return seg.getByteOpen(checkedAdd(base, offset));
+    long at = checkedAdd(base, offset);
+    return isEnvelopePadByte(seg, at) ? (byte) 0 : seg.getByteOpen(at);
   }
 
   /** Fused {@code plusAddr#} then {@code writeInt8OffAddr#}. */
@@ -2697,7 +2730,7 @@ public final class Addr {
       } catch (ArithmeticException e) {
         throw new IndexOutOfBoundsException("addr+offset overflow");
       }
-      return seg.getByteOpen(at);
+      return isEnvelopePadByte(seg, at) ? (byte) 0 : seg.getByteOpen(at);
     }
     if (profileOf(owner) == Profile.STATIC) {
       long at;
@@ -2717,7 +2750,8 @@ public final class Addr {
       return bytes[(int) at];
     }
     NativeSegment seg = openNativeStatic(owner, "readInt8OffAddr#");
-    return seg.getByteOpen(byteAddressStatic(base, offset));
+    long at = byteAddressStatic(base, offset);
+    return isEnvelopePadByte(seg, at) ? (byte) 0 : seg.getByteOpen(at);
   }
 
   /** 2-lane {@code readWord8OffAddr#} (unsigned byte). */

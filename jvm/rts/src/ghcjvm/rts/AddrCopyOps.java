@@ -22,6 +22,10 @@ import java.lang.foreign.MemorySegment;
  * unchecked vendor precondition (callers promise disjointness) but stays
  * overlap-correct rather than refusing or mis-copying overlap.
  *
+ * <p>The scalar 1-byte read twin of this pad doctrine is Note [W294
+ * Envelope-Pad Byte Read] in {@link Addr}: pad bytes read zero there and
+ * zero-fill here, writes and past-envelope ends stay refused everywhere.
+ *
  * <p>Note [W292 Envelope-Pad Source]: a NATIVE source end may reach into
  * the owner's physical envelope padding (the same-base {@code
  * AtomicStorage} span, at most the {@code roundUp4} slack) while the

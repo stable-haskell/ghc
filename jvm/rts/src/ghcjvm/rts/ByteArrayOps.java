@@ -66,7 +66,11 @@ public final class ByteArrayOps {
     return asBA(ba).mutableContents();
   }
 
-  /** Frozen pinned storage only; retains the writable canonical Addr view. */
+  /**
+   * Frozen contents address; pins an unpinned frozen array on demand (see
+   * Note [W294 Pin-on-Demand Immutable Contents] in {@link ByteArray}),
+   * retaining the writable canonical Addr view. Mutable carriers refuse.
+   */
   public static Addr byteArrayContents(Object ba) {
     // See Note [Single-validation Object overloads].
     return asBA(ba).immutableContents();
