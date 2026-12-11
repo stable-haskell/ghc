@@ -7592,113 +7592,142 @@ final class PureWorkerLowering {
      */
     void emitTilePrecheck() {
       TilePlan plan = tilePlan;
+      Label fuelBail = m.cb.newLabel();
+      Label fuelDone = m.cb.newLabel();
+      // w281: the local fuel rides the operand stack (dup) across the
+      // compare and the guard, so the tile charge needs no second load.
+      // The bail edge pops it before joining the scalar head, keeping
+      // every scalar-head arrival at an empty stack (the fuelQuantum
+      // refill-edge discipline).
       m.cb.iload(localFuel.slot());
+      m.cb.dup();
       m.cb.ldc(SIMD_TILE);
-      m.cb.if_icmplt(scalarHead);
+      m.cb.if_icmplt(fuelBail);
       emitTileGuard(plan);
-      m.cb.iload(localFuel.slot());
       m.cb.ldc(SIMD_TILE);
       m.cb.isub();
       m.cb.istore(localFuel.slot());
       EmitterSupport.pushInt(m.cb, SIMD_TILE);
       m.cb.istore(tileRemain.slot());
+      m.cb.goto_(fuelDone);
+      m.cb.labelBinding(fuelBail);
+      m.cb.pop();
+      m.cb.goto_(scalarHead);
+      m.cb.labelBinding(fuelDone);
     }
 
     /**
      * W31: overflow guard for one tile entry. All comparisons are signed
      * {@code long} ({@code lcmp}); every subtraction in the guard itself is
      * proven overflow-free by program order (the range bound is checked
-     * before it is subtracted). Falls through on success, jumps to {@link
-     * #scalarHead} otherwise.
+     * before it is subtracted). Falls through on success (the precheck
+     * fuel value still rides the stack below the guard temporaries),
+     * otherwise the bail trampoline pops bound+fuel and joins {@link
+     * #scalarHead} at an empty stack.
+     *
+     * <p>w281: the invariant bound is loaded once and rides the operand
+     * stack ({@code dup}) across the range check into the stride check
+     * ({@code bound±steps} against the index via one {@code lcmp}; the
+     * bail direction flips with the side because the adjusted bound is
+     * now the first {@code lcmp} operand). The range check still gates
+     * the adjust, so program order keeps every adjust exact.
      */
     void emitTileGuard(TilePlan plan) {
       long steps = (long) SIMD_TILE * plan.stepMag();
       Codegen.Local idxLocal = rec.formals().get(plan.idxPay());
+      Label guardBail = m.cb.newLabel();
+      Label guardDone = m.cb.newLabel();
       switch (plan.cond()) {
         case LT -> {
           // remaining = limit - idx >= steps, no wrap: limit >= MIN+steps
           // (so limit-steps is exact) and idx <= limit-steps.
           loadTileBound(plan);
+          m.cb.dup();
           EmitterSupport.pushLong(m.cb, Long.MIN_VALUE + steps);
           m.cb.lcmp();
-          m.cb.iflt(scalarHead);
-          loadLocal(idxLocal);
-          loadTileBound(plan);
+          m.cb.iflt(guardBail);
           EmitterSupport.pushLong(m.cb, steps);
           m.cb.lsub();
+          loadLocal(idxLocal);
           m.cb.lcmp();
-          m.cb.ifgt(scalarHead);
+          m.cb.iflt(guardBail);
         }
         case LE -> {
           // remaining = limit - idx + 1 >= steps: limit >= MIN+steps-1 and
           // idx <= limit-(steps-1) (idx+steps-1 <= limit <= MAX: no wrap).
           loadTileBound(plan);
+          m.cb.dup();
           EmitterSupport.pushLong(m.cb, Long.MIN_VALUE + steps - 1L);
           m.cb.lcmp();
-          m.cb.iflt(scalarHead);
-          loadLocal(idxLocal);
-          loadTileBound(plan);
+          m.cb.iflt(guardBail);
           EmitterSupport.pushLong(m.cb, steps - 1L);
           m.cb.lsub();
+          loadLocal(idxLocal);
           m.cb.lcmp();
-          m.cb.ifgt(scalarHead);
+          m.cb.iflt(guardBail);
         }
         case GT -> {
           // remaining = idx - limit >= steps, no wrap: limit <= MAX-steps
           // and idx >= limit+steps.
           loadTileBound(plan);
+          m.cb.dup();
           EmitterSupport.pushLong(m.cb, Long.MAX_VALUE - steps);
           m.cb.lcmp();
-          m.cb.ifgt(scalarHead);
-          loadLocal(idxLocal);
-          loadTileBound(plan);
+          m.cb.ifgt(guardBail);
           EmitterSupport.pushLong(m.cb, steps);
           m.cb.ladd();
+          loadLocal(idxLocal);
           m.cb.lcmp();
-          m.cb.iflt(scalarHead);
+          m.cb.ifgt(guardBail);
         }
         case GE -> {
           // remaining = idx - limit + 1 >= steps: limit <= MAX-(steps-1)
           // and idx >= limit+(steps-1).
           loadTileBound(plan);
+          m.cb.dup();
           EmitterSupport.pushLong(m.cb, Long.MAX_VALUE - steps + 1L);
           m.cb.lcmp();
-          m.cb.ifgt(scalarHead);
-          loadLocal(idxLocal);
-          loadTileBound(plan);
+          m.cb.ifgt(guardBail);
           EmitterSupport.pushLong(m.cb, steps - 1L);
           m.cb.ladd();
+          loadLocal(idxLocal);
           m.cb.lcmp();
-          m.cb.iflt(scalarHead);
+          m.cb.ifgt(guardBail);
         }
         case NE -> {
           // Direction decides the signed side; the unused-iteration refund
           // below keeps this exact when the bound lands inside the tile.
           if (plan.stepSign() > 0) {
             loadTileBound(plan);
+            m.cb.dup();
             EmitterSupport.pushLong(m.cb, Long.MIN_VALUE + steps);
             m.cb.lcmp();
-            m.cb.iflt(scalarHead);
-            loadLocal(idxLocal);
-            loadTileBound(plan);
+            m.cb.iflt(guardBail);
             EmitterSupport.pushLong(m.cb, steps);
             m.cb.lsub();
+            loadLocal(idxLocal);
             m.cb.lcmp();
-            m.cb.ifgt(scalarHead);
+            m.cb.iflt(guardBail);
           } else {
             loadTileBound(plan);
+            m.cb.dup();
             EmitterSupport.pushLong(m.cb, Long.MAX_VALUE - steps);
             m.cb.lcmp();
-            m.cb.ifgt(scalarHead);
-            loadLocal(idxLocal);
-            loadTileBound(plan);
+            m.cb.ifgt(guardBail);
             EmitterSupport.pushLong(m.cb, steps);
             m.cb.ladd();
+            loadLocal(idxLocal);
             m.cb.lcmp();
-            m.cb.iflt(scalarHead);
+            m.cb.ifgt(guardBail);
           }
         }
       }
+      m.cb.goto_(guardDone);
+      m.cb.labelBinding(guardBail);
+      m.cb.pop();
+      m.cb.pop();
+      m.cb.goto_(scalarHead);
+      m.cb.labelBinding(guardDone);
     }
 
     /** W31: push the tile bound (invariant formal or literal) as a long. */

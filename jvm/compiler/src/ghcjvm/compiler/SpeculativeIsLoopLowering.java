@@ -1151,9 +1151,14 @@ public final class SpeculativeIsLoopLowering {
       case "integerAdd", "integerSub" -> {
         boolean isAdd = outer.equals("integerAdd");
         Binder t1 = tmpBinder(taken, "t1W", rep);
-        Binder t2 = tmpBinder(taken, "t2W", rep);
-        Binder t = tmpBinder(taken, "tW", rep);
-        // t1 = acc ^ r; t2 = (add ? x : acc) ^ r; t = t1 & t2.
+        // w281: the and-result and the overflow case reuse the dead t1
+        // binder (its value was consumed computing the and/isNeg; neither
+        // arm reads it), and xor2 reuses the dead x binder (consumed by
+        // the update and, for add, by xor2's own scrutinee, which is
+        // evaluated before the rebound store), instead of two fresh
+        // locals per checked hot step.
+        Binder t = t1;
+        // t1 = acc ^ r; x-slot = (add ? x : acc) ^ r; t = t1 & x-slot.
         // ADD overflows iff ((a^r)&(x^r)) < 0; SUB iff ((a^x)&(a^r)) < 0.
         OpE xor1 = new OpE(primop("xorI#"),
             List.of(new VarArg(accH.id()),
@@ -1163,7 +1168,7 @@ public final class SpeculativeIsLoopLowering {
             List.of(new VarArg(isAdd ? xH.id() : accH.id()), new VarArg(rH.id())),
             List.of(Rep.INT), null);
         OpE and = new OpE(primop("andI#"),
-            List.of(new VarArg(t1.id()), new VarArg(t2.id())),
+            List.of(new VarArg(t1.id()), new VarArg(xH.id())),
             List.of(Rep.INT), null);
         OpE isNeg = new OpE(primop("<#"),
             List.of(new VarArg(t.id()), new LitArg(intLit(0))),
@@ -1177,7 +1182,7 @@ public final class SpeculativeIsLoopLowering {
                 new Alt("lit", null, intLit(1), List.of(), slowCall),
                 new Alt("default", null, null, List.of(), recCall)));
         yield primCase(update, rH,
-            primCase(xor1, t1, primCase(xor2, t2, primCase(and, t, overflow))));
+            primCase(xor1, t1, primCase(xor2, xH, primCase(and, t, overflow))));
       }
       case "integerMul" -> {
         OpE mayOvf = new OpE(primop("mulIntMayOflo#"),

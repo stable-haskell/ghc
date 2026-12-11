@@ -300,16 +300,14 @@ public final class ImmediateContAndTailLowering {
       // bytecode on any path that can carry them, so only the body counts.
       return astNodes(t.body(), budget, depth + 1);
     } else if (e instanceof LetE l) {
+      // w281: one budget check per child below (not after every partial
+      // addition): a child called with a non-positive remaining budget
+      // short-circuits to remaining+1, pinning the running total at
+      // budget+1, so the removed intermediate checks were exact no-ops.
       n += l.binds().size();
-      if (n > budget) {
-        return budget + 1;
-      }
       for (Bind b : l.binds()) {
         if (b.rhs() instanceof Closure cl) {
           n += 1 + cl.args().size();
-          if (n > budget) {
-            return budget + 1;
-          }
           n += astNodes(cl.body(), budget - n, depth + 1);
         } else if (b.rhs() instanceof ConRhs cr) {
           // See Note [Zero-cost tick continuation accounting]: a
@@ -331,9 +329,6 @@ public final class ImmediateContAndTailLowering {
       }
       for (Alt a : c.alts()) {
         n += 1 + a.binders().size();
-        if (n > budget) {
-          return budget + 1;
-        }
         n += astNodes(a.rhs(), budget - n, depth + 1);
         if (n > budget) {
           return budget + 1;
