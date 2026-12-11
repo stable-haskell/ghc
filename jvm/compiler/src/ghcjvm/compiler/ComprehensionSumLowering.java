@@ -312,6 +312,28 @@ public final class ComprehensionSumLowering {
     return new Bail(why);
   }
 
+  /**
+   * Note [W281 tick-transparent lazy matching]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Lazy spine pipelines from STG routinely arrive tick-wrapped
+   * ({@code scc} cost-centre ticks around the producer/consumer bodies
+   * and their scrutinees, casts around the calls): ticks carry
+   * attribution, never values, and every piece the fused loop copies is
+   * copied from the peeled shape's arms verbatim, so matching through
+   * leading non-{@code prof} ticks is the same match. One exception
+   * keeps it fail closed: peeling stops at a {@code prof} tick (the
+   * wrapper stays, the {@code instanceof} match fails, and the legacy
+   * lazy path keeps its profiling attribution), mirroring
+   * {@code SelectorThunkLowering}. Matching only: stored alternatives
+   * are the originals, so copied scaffolding keeps its inner ticks.
+   */
+  private static Expr peelTick(Expr e) {
+    while (e instanceof TickE t && !"prof".equals(t.tick())) {
+      e = t.body();
+    }
+    return e;
+  }
+
   // ------------------------------------------------------------ entry point
 
   private static LetE fuse(LetE let, Map<String, Constructor> ctors, Set<String> avoid) {
@@ -579,13 +601,13 @@ public final class ComprehensionSumLowering {
       throw refuse("producer captures free variables");
     }
     noNestedClosures(cl.body());
-    if (!(cl.body() instanceof CaseE c)) {
+    if (!(peelTick(cl.body()) instanceof CaseE c)) {
       throw refuse("producer body is not a case");
     }
     if (!"alg".equals(c.altType() == null ? null : c.altType().t())) {
       throw refuse("producer case is not algebraic");
     }
-    if (!(c.scrut() instanceof App s) || !s.fun().key().equals(cl.args().get(0).id().key())
+    if (!(peelTick(c.scrut()) instanceof App s) || !s.fun().key().equals(cl.args().get(0).id().key())
         || !s.args().isEmpty()) {
       throw refuse("producer does not scrutinize its list formal");
     }
@@ -613,7 +635,7 @@ public final class ComprehensionSumLowering {
         if (nilAlt != null) {
           throw refuse("two nil alternatives");
         }
-        if (!(a.rhs() instanceof ConE n) || !n.con().key().equals(a.con().key())
+        if (!(peelTick(a.rhs()) instanceof ConE n) || !n.con().key().equals(a.con().key())
             || !n.args().isEmpty()) {
           throw refuse("nil arm does not return []");
         }
@@ -665,7 +687,7 @@ public final class ComprehensionSumLowering {
       throw refuse("nested inner case is not algebraic");
     }
     Ident ysFormal = cl.args().get(1).id();
-    if (!(ic.scrut() instanceof App s) || !s.fun().key().equals(ysFormal.key())
+    if (!(peelTick(ic.scrut()) instanceof App s) || !s.fun().key().equals(ysFormal.key())
         || !s.args().isEmpty()) {
       throw refuse("nested inner case does not scrutinize the inner cursor");
     }
@@ -715,7 +737,7 @@ public final class ComprehensionSumLowering {
       throw refuse("consumer captures free variables");
     }
     noNestedClosures(cl.body());
-    if (!(cl.body() instanceof CaseE c)) {
+    if (!(peelTick(cl.body()) instanceof CaseE c)) {
       throw refuse("consumer body is not a case");
     }
     if (!"alg".equals(c.altType() == null ? null : c.altType().t())) {
@@ -728,7 +750,7 @@ public final class ComprehensionSumLowering {
         || (!Rep.INT.equals(lane) && !Rep.DOUBLE.equals(lane) && !Rep.FLOAT.equals(lane))) {
       throw refuse("consumer accumulator is not an Int, Double, or Float word");
     }
-    if (!(c.scrut() instanceof App s) || !s.fun().key().equals(zsFormal.id().key())
+    if (!(peelTick(c.scrut()) instanceof App s) || !s.fun().key().equals(zsFormal.id().key())
         || !s.args().isEmpty()) {
       throw refuse("consumer does not scrutinize its list formal");
     }
@@ -754,7 +776,7 @@ public final class ComprehensionSumLowering {
         if (nilKey != null) {
           throw refuse("two consumer nil alternatives");
         }
-        if (!(a.rhs() instanceof App n) || !n.fun().key().equals(accFormal.id().key())
+        if (!(peelTick(a.rhs()) instanceof App n) || !n.fun().key().equals(accFormal.id().key())
             || !n.args().isEmpty()) {
           throw refuse("consumer nil arm does not return the accumulator");
         }
@@ -780,13 +802,13 @@ public final class ComprehensionSumLowering {
     if (nilKey == null || consKey == null) {
       throw refuse("consumer case needs nil and cons alternatives");
     }
-    if (!(consRhs instanceof CaseE e)) {
+    if (!(peelTick(consRhs) instanceof CaseE e)) {
       throw refuse("consumer cons arm is not an element case");
     }
     if (!"alg".equals(e.altType() == null ? null : e.altType().t())) {
       throw refuse("consumer element case is not algebraic");
     }
-    if (!(e.scrut() instanceof App es) || !es.fun().key().equals(wBinder.id().key())
+    if (!(peelTick(e.scrut()) instanceof App es) || !es.fun().key().equals(wBinder.id().key())
         || !es.args().isEmpty()) {
       throw refuse("consumer element case does not scrutinize the head");
     }
@@ -834,7 +856,7 @@ public final class ComprehensionSumLowering {
     if (!"prim".equals(step.altType() == null ? null : step.altType().t())) {
       throw refuse("accumulator step is not a primitive case");
     }
-    if (!(step.scrut() instanceof OpE op) || !"primop".equals(op.op().k())
+    if (!(peelTick(step.scrut()) instanceof OpE op) || !"primop".equals(op.op().k())
         || !plusPrimop(lane).equals(op.op().name()) || op.args() == null || op.args().size() != 2
         || !(op.args().get(0) instanceof VarArg accUse)
         || !accUse.id().key().equals(accFormal.id().key())
@@ -845,7 +867,7 @@ public final class ComprehensionSumLowering {
     if (step.alts().size() != 1 || !"default".equals(step.alts().get(0).c())) {
       throw refuse("accumulator step needs exactly a default arm");
     }
-    Expr stepRhs = step.alts().get(0).rhs();
+    Expr stepRhs = peelTick(step.alts().get(0).rhs());
     if (!(stepRhs instanceof App rec) || !rec.fun().key().equals(sumId.key())
         || rec.args().size() != 2 || !(rec.args().get(0) instanceof VarArg nextAcc)
         || !(rec.args().get(1) instanceof VarArg nextZs)) {
@@ -876,7 +898,7 @@ public final class ComprehensionSumLowering {
     if (!"alg".equals(outer.altType() == null ? null : outer.altType().t())) {
       throw refuse("scope body outer case is not algebraic");
     }
-    if (!(outer.scrut() instanceof App prodCall) || !prodCall.fun().key().equals(prod.prod().key())
+    if (!(peelTick(outer.scrut()) instanceof App prodCall) || !prodCall.fun().key().equals(prod.prod().key())
         || prodCall.args().size() != prod.formals().size()) {
       throw refuse("scope body does not apply the producer");
     }
@@ -892,14 +914,14 @@ public final class ComprehensionSumLowering {
     if (listBinder == null) {
       throw refuse("scope body outer case has no binder");
     }
-    Expr inner = outer.alts().get(0).rhs();
+    Expr inner = peelTick(outer.alts().get(0).rhs());
     if (!(inner instanceof CaseE innerCase)) {
       throw refuse("scope body inner is not a case");
     }
     if (!"prim".equals(innerCase.altType() == null ? null : innerCase.altType().t())) {
       throw refuse("scope body inner case is not a primitive case");
     }
-    if (!(innerCase.scrut() instanceof App sumCall)
+    if (!(peelTick(innerCase.scrut()) instanceof App sumCall)
         || !sumCall.fun().key().equals(sum.sum().key()) || sumCall.args().size() != 2
         || !(sumCall.args().get(0) instanceof LitArg seed) || !isSeedLit(seed, sum.lane())
         || !(sumCall.args().get(1) instanceof VarArg listUse)
@@ -912,7 +934,7 @@ public final class ComprehensionSumLowering {
     if (innerCase.binder() == null) {
       throw refuse("scope body inner case has no binder");
     }
-    Expr tail = innerCase.alts().get(0).rhs();
+    Expr tail = peelTick(innerCase.alts().get(0).rhs());
     if (!(tail instanceof App ret) || !ret.fun().key().equals(innerCase.binder().id().key())
         || !ret.args().isEmpty()) {
       throw refuse("scope body does not return the result");
@@ -1212,14 +1234,14 @@ public final class ComprehensionSumLowering {
     if (listBinder == null) {
       throw refuse("scope body outer case has no binder");
     }
-    Expr inner = outer.alts().get(0).rhs();
+    Expr inner = peelTick(outer.alts().get(0).rhs());
     if (!(inner instanceof CaseE innerCase)) {
       throw refuse("scope body inner is not a case");
     }
     if (!"prim".equals(innerCase.altType() == null ? null : innerCase.altType().t())) {
       throw refuse("scope body inner case is not a primitive case");
     }
-    if (!(innerCase.scrut() instanceof App sumCall)
+    if (!(peelTick(innerCase.scrut()) instanceof App sumCall)
         || !sumCall.fun().key().equals(sum.sum().key()) || sumCall.args().size() != 2
         || !(sumCall.args().get(0) instanceof LitArg seed) || !isSeedLit(seed, sum.lane())
         || !(sumCall.args().get(1) instanceof VarArg listUse)
@@ -1232,7 +1254,7 @@ public final class ComprehensionSumLowering {
     if (innerCase.binder() == null) {
       throw refuse("scope body inner case has no binder");
     }
-    Expr tail = innerCase.alts().get(0).rhs();
+    Expr tail = peelTick(innerCase.alts().get(0).rhs());
     if (!(tail instanceof App ret) || !ret.fun().key().equals(innerCase.binder().id().key())
         || !ret.args().isEmpty()) {
       throw refuse("scope body does not return the result");

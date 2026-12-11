@@ -19,6 +19,7 @@ import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -559,6 +560,208 @@ final class SelectorThunkLowering {
       return identityCaseProjection(ic);
     }
     return null;
+  }
+
+  /**
+   * Note [W281 nested selector elision]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A chained selector (`case t of {P .. a .. -> case a of {Q .. b .. -> b}}`,
+   * and deeper nestings of the same shape) pays one updatable thunk plus
+   * one case frame per link when lowered link-by-link. The composed ref
+   * path in {@link NestedSpec} addresses the innermost field directly
+   * from the outer target, so every intermediate link elides: the value
+   * is the same field reference the innermost case would return, forced
+   * by the same single demand on the target. Fail closed exactly like
+   * {@link #match}: ticks peel (a {@code prof} tick refuses), every link
+   * scrutinizes a binder of the enclosing alternative and projects a
+   * single-lane reference binder through one data alternative, no
+   * binder reuses the target key, and a present constructor descriptor
+   * must saturate the binder spine and agree on lane kinds. Word-lane
+   * links refuse here (the single-link word shape stays {@link #match}'s
+   * job); a plain (depth-one) selector is not nested and refuses.
+   */
+  record NestedSpec(String targetKey, List<String> conKeys, List<Integer> refPath) {
+    NestedSpec {
+      if (targetKey == null || conKeys == null || refPath == null
+          || conKeys.size() != refPath.size() || refPath.size() < 2
+          || conKeys.stream().anyMatch(java.util.Objects::isNull)
+          || refPath.stream().anyMatch(i -> i == null || i < 0)) {
+        throw new IllegalArgumentException(
+            "nested selector needs a target and a >=2 ref path with constructors");
+      }
+      conKeys = List.copyOf(conKeys);
+      refPath = List.copyOf(refPath);
+    }
+
+    /** Number of selector links in the chain (outer link first). */
+    int depth() {
+      return refPath.size();
+    }
+
+    /** Intermediate selector links elided by composing the whole path. */
+    int elidedIntermediates() {
+      return depth() - 1;
+    }
+
+    boolean elidesIntermediate() {
+      return depth() >= 2;
+    }
+  }
+
+  /** Match a chained (nested) selector; see Note [W281 nested selector elision]. */
+  static Optional<NestedSpec> matchNested(Bind bind, Map<String, Constructor> ctors) {
+    if (!enabled() || bind == null || bind.binder() == null || bind.rhs() == null) {
+      return Optional.empty();
+    }
+    if (!(bind.rhs() instanceof Closure cl) || cl.args() == null || cl.body() == null
+        || !cl.args().isEmpty() || !"updatable".equals(cl.update())) {
+      return Optional.empty();
+    }
+    Peeled body = peel(cl.body());
+    if (body.prof() || !(body.expr() instanceof CaseE c)) {
+      return Optional.empty();
+    }
+    Peeled scrut = peel(c.scrut());
+    if (scrut.prof() || !(scrut.expr() instanceof App s) || s.args() == null
+        || !s.args().isEmpty() || s.fun() == null || s.fun().key() == null
+        || Admission.isAbsentSumBottom(s.fun())) {
+      return Optional.empty();
+    }
+    String target = s.fun().key();
+    if (c.alts() == null || c.alts().size() != 1) {
+      return Optional.empty();
+    }
+    Alt alt = c.alts().get(0);
+    if (alt == null || !"data".equals(alt.c()) || !validBinders(alt.binders(), target)
+        || (c.binder() != null && c.binder().id() != null
+            && target.equals(c.binder().id().key()))) {
+      return Optional.empty();
+    }
+    List<Binder> binders = alt.binders();
+    String conKey = alt.con() == null ? null : alt.con().key();
+    List<String> conKeys = new ArrayList<>();
+    List<Integer> refPath = new ArrayList<>();
+    Expr e = alt.rhs();
+    while (true) {
+      Peeled p = peel(e);
+      if (p.prof() || p.expr() == null) {
+        return Optional.empty();
+      }
+      if (p.expr() instanceof App proj) {
+        if (proj.args() == null || !proj.args().isEmpty() || proj.fun() == null
+            || proj.fun().key() == null) {
+          return Optional.empty();
+        }
+        int pos = binderPos(binders, proj.fun().key());
+        int ref = pos < 0 ? -1 : refIndexAt(binders, pos);
+        if (ref < 0 || !descMatches(ctors, conKey, binders, pos)) {
+          return Optional.empty();
+        }
+        conKeys.add(conKey);
+        refPath.add(ref);
+        break;
+      }
+      if (!(p.expr() instanceof CaseE ic)) {
+        return Optional.empty();
+      }
+      Peeled is = peel(ic.scrut());
+      if (is.prof() || !(is.expr() instanceof App sa) || sa.args() == null
+          || !sa.args().isEmpty() || sa.fun() == null || sa.fun().key() == null) {
+        return Optional.empty();
+      }
+      int pos = binderPos(binders, sa.fun().key());
+      int ref = pos < 0 ? -1 : refIndexAt(binders, pos);
+      if (ref < 0 || !descMatches(ctors, conKey, binders, pos)
+          || ic.alts() == null || ic.alts().size() != 1) {
+        return Optional.empty();
+      }
+      Alt ia = ic.alts().get(0);
+      if (ia == null || !"data".equals(ia.c()) || !validBinders(ia.binders(), target)
+          || (ic.binder() != null && ic.binder().id() != null
+              && target.equals(ic.binder().id().key()))) {
+        return Optional.empty();
+      }
+      conKeys.add(conKey);
+      refPath.add(ref);
+      binders = ia.binders();
+      conKey = ia.con() == null ? null : ia.con().key();
+      e = ia.rhs();
+    }
+    if (conKeys.size() < 2 || conKeys.stream().anyMatch(java.util.Objects::isNull)) {
+      return Optional.empty();
+    }
+    return Optional.of(new NestedSpec(target, conKeys, refPath));
+  }
+
+  /** Non-empty, well-framed, duplicate-free binder spine not shadowing {@code target}. */
+  private static boolean validBinders(List<Binder> binders, String target) {
+    if (binders == null || binders.isEmpty()) {
+      return false;
+    }
+    for (int i = 0; i < binders.size(); i++) {
+      Binder b = binders.get(i);
+      if (b == null || b.id() == null || b.id().key() == null || target.equals(b.id().key())) {
+        return false;
+      }
+      for (int j = 0; j < i; j++) {
+        if (b.id().key().equals(binders.get(j).id().key())) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  private static int binderPos(List<Binder> binders, String key) {
+    for (int i = 0; i < binders.size(); i++) {
+      if (key.equals(binders.get(i).id().key())) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /** Ref index of binder {@code pos}, or -1 unless it rides a single ref lane. */
+  private static int refIndexAt(List<Binder> binders, int pos) {
+    List<Rep> reps = binders.get(pos).reps();
+    if (reps == null || reps.size() != 1 || reps.get(0) == null || !reps.get(0).isRef()) {
+      return -1;
+    }
+    int ref = 0;
+    for (int i = 0; i < pos; i++) {
+      List<Rep> r = binders.get(i).reps();
+      if (r != null && r.size() == 1 && r.get(0) != null && r.get(0).isRef()) {
+        ref++;
+      }
+    }
+    return ref;
+  }
+
+  /** Present descriptors must saturate the spine and agree on lane kinds. */
+  private static boolean descMatches(Map<String, Constructor> ctors, String conKey,
+      List<Binder> binders, int pos) {
+    if (conKey == null || ctors == null) {
+      return true;
+    }
+    Constructor d = ctors.get(conKey);
+    if (d == null || d.fieldReps() == null) {
+      return true;
+    }
+    if (!PapSpecializer.saturated(binders.size(), d.fieldReps().size())) {
+      return false;
+    }
+    for (int i = 0; i < binders.size(); i++) {
+      Rep dr = d.fieldReps().get(i);
+      List<Rep> br = binders.get(i).reps();
+      if (dr == null) {
+        return false;
+      }
+      if (br != null && br.size() == 1 && br.get(0) != null
+          && (dr.isRef() != br.get(0).isRef() || dr.isVoid() != br.get(0).isVoid())) {
+        return false;
+      }
+    }
+    return true;
   }
 
 }

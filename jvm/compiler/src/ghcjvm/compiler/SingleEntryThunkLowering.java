@@ -356,6 +356,14 @@ final class SingleEntryThunkLowering {
               break;
             }
           }
+        } else if (scrutineeChainDepth(scrutExpr, key) > 0) {
+          // Note [W281 nested selector scrutinee]: a chained selector
+          // scrutinee (`case (case x of P a b -> a) of ...`) forces x
+          // exactly once at its base and otherwise only projects inner
+          // binders, so the recursive walk of the whole chain collapses
+          // to the single base mention (see nestedSelectorChainDepth for
+          // the fail-closed shape gate; anything else keeps the walk).
+          scrut = mention(!insideCon && !insideClosure);
         } else if (wordBinder && scrutExpr instanceof ConE ce && ce.args() != null) {
           // w280-s3c: a word-rep binder boxed into a constructor
           // scrutinee (I# x / (x, 1)) is consumed in place by the case
@@ -485,6 +493,84 @@ final class SingleEntryThunkLowering {
       return true;
     }
     return bindersContainKey(alt.binders(), key);
+  }
+
+  /**
+   * Note [W281 nested selector scrutinee]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Depth of the nested-selector chain wrapping {@code key} as the
+   * scrutinee of {@code e}: 0 for a plain {@code App(key, args)}
+   * scrutinee, {@code n + 1} for a projecting case chain of depth
+   * {@code n} over it, and -1 on any other shape. Every chain link must
+   * be a case whose alternatives are all tick-peeled projections of an
+   * alternative binder (or the case binder), no link binder may shadow
+   * {@code key}, and the base/head applications may not carry {@code key}
+   * as an argument: exactly the shapes whose recursive {@link #pathUses}
+   * walk is one forcing mention and no continuation capture (there is
+   * no {@code OpE} anywhere in a chain). See the fast path in the
+   * {@code CaseE} arm of {@code pathUses}.
+   */
+  static int nestedSelectorChainDepth(Expr e, String key) {
+    if (e instanceof CaseE c) {
+      int d = scrutineeChainDepth(c.scrut(), key);
+      return d < 0 ? -1 : d + 1;
+    }
+    return scrutineeChainDepth(e, key);
+  }
+
+  private static int scrutineeChainDepth(Expr e, String key) {
+    if (e == null || key == null) {
+      return -1;
+    }
+    while (e instanceof TickE t) {
+      e = t.body();
+      if (e == null) {
+        return -1;
+      }
+    }
+    if (e instanceof App a) {
+      if (a.fun() == null || a.args() == null || !key.equals(a.fun().key())) {
+        return -1;
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg va && va.id() != null && key.equals(va.id().key())) {
+          return -1;
+        }
+      }
+      return 0;
+    }
+    if (e instanceof CaseE c) {
+      if (c.alts() == null || c.alts().isEmpty()
+          || (c.binder() != null && c.binder().id() != null
+              && key.equals(c.binder().id().key()))) {
+        return -1;
+      }
+      for (Alt alt : c.alts()) {
+        if (alt == null || alt.rhs() == null || bindersContainKey(alt.binders(), key)) {
+          return -1;
+        }
+        Expr rhs = alt.rhs();
+        while (rhs instanceof TickE t) {
+          rhs = t.body();
+          if (rhs == null) {
+            return -1;
+          }
+        }
+        if (!(rhs instanceof App proj) || proj.args() == null || !proj.args().isEmpty()
+            || proj.fun() == null || proj.fun().key() == null) {
+          return -1;
+        }
+        String pk = proj.fun().key();
+        boolean own = (c.binder() != null && c.binder().id() != null
+            && pk.equals(c.binder().id().key())) || bindersContainKey(alt.binders(), pk);
+        if (!own) {
+          return -1;
+        }
+      }
+      int d = scrutineeChainDepth(c.scrut(), key);
+      return d < 0 ? -1 : d + 1;
+    }
+    return -1;
   }
 
   private static PathUses argUses(Arg a, String key, boolean insideCon, boolean insideClosure) {
