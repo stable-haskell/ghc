@@ -14,6 +14,12 @@
 --   @PkgCasCheck@ evidence note) plus the published empty-input vector.
 module PkgCasHash
   ( sha256
+  , sha256Checked
+  , sha256DigestSize
+  , isSha256Digest
+  , isBoundSha256Digest
+  , sameSha256Digest
+  , sha256Matches
   , xxh3_64
   , toHexLower
   , kSecretBytes
@@ -78,6 +84,66 @@ sha256 bs = unsafePerformIO $
   where
     len64 = fromIntegral (B.length bs) :: Word64
 {-# NOINLINE sha256 #-}
+
+-- Note [PkgCas SHA-256 Digest Shape]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A digest that is not exactly 32 bytes (truncated, flipped-length, or
+-- empty) or that is the all-zero unbound sentinel can never be honest
+-- SHA-256 output for keying purposes: equality alone would let two
+-- equally truncated fields verify each other. 'sameSha256Digest'
+-- therefore pins both lengths before a constant-shape fold, and
+-- 'isBoundSha256Digest' additionally refuses the zero sentinel.
+-- 'sha256Checked' refuses inputs past the C length domain (Darwin
+-- @CC_SHA256@ takes a 32-bit length) instead of silently wrapping to
+-- the digest of a shorter prefix. Verified readers fail closed on
+-- 'Nothing' \/ 'False' rather than comparing raw bytes.
+
+-- | Exact byte length of a SHA-256 digest.
+sha256DigestSize :: Int
+sha256DigestSize = 32
+
+-- | Longest input the C one-shot length domain accepts exactly.
+sha256MaxInput :: Int
+#ifdef darwin_HOST_OS
+sha256MaxInput = 4294967295
+#else
+sha256MaxInput = maxBound
+#endif
+
+-- | Checked SHA-256: 'Nothing' past the C length domain (wrapping
+-- would hash a prefix and alias a different input). See Note above.
+sha256Checked :: B.ByteString -> Maybe B.ByteString
+sha256Checked bs
+  | B.length bs > sha256MaxInput = Nothing
+  | otherwise = Just (sha256 bs)
+
+-- | @True@ iff exactly one SHA-256 digest. See Note above.
+isSha256Digest :: B.ByteString -> Bool
+isSha256Digest bs = B.length bs == sha256DigestSize
+
+-- | @True@ iff a 32-byte digest that is not the all-zero sentinel.
+-- See Note above.
+isBoundSha256Digest :: B.ByteString -> Bool
+isBoundSha256Digest bs = isSha256Digest bs && B.any (/= 0) bs
+
+-- | Strict digest equality: both operands must be full digests and
+-- byte-identical (folded without early exit). See Note above.
+sameSha256Digest :: B.ByteString -> B.ByteString -> Bool
+sameSha256Digest a b =
+  isSha256Digest a && isSha256Digest b && foldXor a b 0 sha256DigestSize == 0
+  where
+    foldXor _ _ acc i
+      | i <= 0 = acc
+      | otherwise =
+          let acc' = acc .|. (B.index a (i - 1) `xor` B.index b (i - 1))
+           in acc' `seq` foldXor a b acc' (i - 1)
+
+-- | @True@ iff @digest@ is the full SHA-256 of @payload@ within the
+-- checked length domain. See Note above.
+sha256Matches :: B.ByteString -> B.ByteString -> Bool
+sha256Matches payload digest = case sha256Checked payload of
+  Nothing -> False
+  Just actual -> sameSha256Digest actual digest
 
 -- | Lowercase hex rendering (64 digits for a digest).
 --

@@ -109,9 +109,19 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
 import qualified Data.Set as Set
-import Data.Word (Word8, Word32, Word64)
+import Data.Word (Word8, Word16, Word32, Word64)
 import PkgCasFormat
-import PkgCasHash (h2Of, posHash, sha256, symDigest, toHexLower, xxh3_64)
+import PkgCasHash
+  ( h2Of
+  , isBoundSha256Digest
+  , posHash
+  , sameSha256Digest
+  , sha256
+  , sha256Matches
+  , symDigest
+  , toHexLower
+  , xxh3_64
+  )
 
 -- | ABI\/version tags stamped in the 128 B header: the three content
 -- digests plus the backend\/bits\/purity codes, plus the CAS-schema
@@ -155,14 +165,24 @@ sameEpoch a b = epochMismatch a b == Nothing
 -- purity, cas-schema. See Note [PkgCas Epoch Drift Cache Miss].
 epochMismatch :: UnitAbi -> UnitAbi -> Maybe String
 epochMismatch a b
+  | not (bound (abiWire a) && bound (abiWire b)) = Just "wire"
   | abiWire a /= abiWire b = Just "wire"
+  | not (bound (abiCall a) && bound (abiCall b)) = Just "call"
   | abiCall a /= abiCall b = Just "call"
+  | not (bound (abiRts a) && bound (abiRts b)) = Just "rts"
   | abiRts a /= abiRts b = Just "rts"
   | abiBackend a /= abiBackend b = Just "backend"
   | abiBits a /= abiBits b = Just "bits"
   | abiPurity a /= abiPurity b = Just "purity"
   | abiCasSchema a /= abiCasSchema b = Just "cas-schema"
+  | abiCasSchema a /= pkgCasSchemaTag = Just "cas-schema"
   | otherwise = Nothing
+  where
+    -- Truncated or all-zero epoch components are corrupt key material,
+    -- never an agreeing epoch: shape-check before equality so two
+    -- equally broken stamps cannot pass as a cache hit.
+    -- See Note [PkgCas SHA-256 Digest Shape] in PkgCasHash.
+    bound = isBoundSha256Digest
 
 -- | A verified in-memory unit pack: the resident bytes plus the parsed
 -- index needed for dependency resolution and symbol lookup.
@@ -319,6 +339,7 @@ data MemHeader = MemHeader
   , mhTotal :: !Word64
   , mhSc :: !Word64
   , mhTl :: !Word64
+  , mhFlags :: !Word16
   } deriving (Eq, Show)
 
 -- | Parse only the 128 B header: size\/magic\/version\/flags, the
@@ -349,6 +370,15 @@ parseMemHeader bytes = do
   wire <- memSlice bytes 0x0C 32
   callH <- memSlice bytes 0x2C 32
   rtsH <- memSlice bytes 0x4C 32
+  -- Epoch key components must be bound digests: an all-zero wire\/call\/rts
+  -- field is a corrupt header (unbound epoch), not a matching stamp.
+  -- Mirrors the file-backed reader's header digest shape check.
+  mapM_
+    (\(off, nm, dg) ->
+       if isBoundSha256Digest dg
+         then Right ()
+         else Left (pkgCasCorrupt "mem-header" off 32 (nm ++ ": unbound SHA-256 digest")))
+    [(0x0C, "wireHash", wire), (0x2C, "callHash", callH), (0x4C, "rtsHash", rtsH)]
   target <- memSlice bytes 0x6C 4
   if B.index target 3 /= 0
     then Left (pkgCasCorrupt "mem-header" 0x6F 1 "non-zero target reserved byte")
@@ -378,7 +408,7 @@ parseMemHeader bytes = do
   if tocBase + tl > total
     then Left (pkgCasCorrupt "mem-header" 0xC0 tl "TOC past end of pack")
     else Right ()
-  return (MemHeader abi total sc tl)
+  return (MemHeader abi total sc tl flags)
 
 -- Note [PkgCas Header Epoch Precheck]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -432,10 +462,11 @@ openUnitPack bytes = do
   hdr <- memSlice bytes 0 headerSize
   tocRaw <- memSlice bytes tocBase tl
   auth <- memSlice bytes headerSize authSize
-  if sha256 (hdr `B.append` tocRaw) /= B.take 32 auth
+  if not (sha256Matches (hdr `B.append` tocRaw) (B.take 32 auth))
     then Left (pkgCasCorrupt "mem-header" 0 192 "header+TOC digest mismatch")
     else Right ()
   tocs <- parseMemToc tocRaw sc total tocEnd
+  checkMemFlagPresence (mhFlags hdrInfo) tocs
   mapM_ (verifyMemSection bytes) tocs
   (uidBytes, uidStr, ifaceH) <- parseMemUnit bytes tocs auth
   (wayRows, wayOff, wayLen) <- parseMemWay bytes tocs
@@ -483,6 +514,31 @@ memUpto64 n
   | n == 0 = []
   | otherwise = [0 .. n - 1]
 
+-- | Header-flag \/ section-presence agreement in memory, mirroring
+-- the file-backed reader: a stamped CODE\/DOCS\/HDRS\/LINK\/BKPK flag
+-- whose section is absent (or a section whose flag was cleared) is a
+-- corrupt header, refused before any section is trusted.
+checkMemFlagPresence :: Word16 -> [MemToc] -> Either PkgCasError ()
+checkMemFlagPresence flags tocs = do
+  let tags = map mtTag tocs
+      has t = t `elem` tags
+      wantBit tag bit name =
+        if has tag == ((flags .&. bit) /= 0)
+          then Right ()
+          else Left (pkgCasCorrupt "mem-header" 0 0 ("flag/tag mismatch: " ++ name))
+  wantBit tagCODE flagHasCode "CODE"
+  wantBit tagDOCS flagHasDocs "DOCS"
+  wantBit tagHDRS flagHasHdrs "HDRS"
+  wantBit tagLINK flagHasLink "LINK"
+  wantBit tagBKPK flagHasBkpk "BKPK"
+
+-- | Range-checked single-byte read: corrupt offsets fail closed
+-- instead of raising a partial-index exception.
+memU8 :: B.ByteString -> Word64 -> Either PkgCasError Word8
+memU8 bs off = do
+  checkRange "mem-slice" (fromIntegral (B.length bs)) off 1
+  return (B.index bs (fromIntegral off))
+
 -- | Parse the raw TOC into range-checked rows.
 parseMemToc :: B.ByteString -> Word64 -> Word64 -> Word64 -> Either PkgCasError [MemToc]
 parseMemToc tocRaw sc total tocEnd = do
@@ -501,7 +557,12 @@ parseMemToc tocRaw sc total tocEnd = do
     parseOne i = do
       let base = i * tocEntrySize
       tag <- getU32le tocRaw base
-      _flags <- getU32le tocRaw (base + 4)
+      tocFlags <- getU32le tocRaw (base + 4)
+      -- Writer stamps zero TOC flags for every v1 section; unknown
+      -- bits are a corrupt TOC, refused instead of ignored.
+      if tocFlags /= 0
+        then Left (pkgCasCorrupt "mem-toc" (base + 4) 4 "non-zero TOC flags")
+        else Right ()
       off <- getU64le tocRaw (base + 8)
       len <- getU64le tocRaw (base + 16)
       elems <- getU64le tocRaw (base + 24)
@@ -539,7 +600,7 @@ parseMemToc tocRaw sc total tocEnd = do
 verifyMemSection :: B.ByteString -> MemToc -> Either PkgCasError ()
 verifyMemSection bytes e = do
   body <- memSlice bytes (mtOff e) (mtLen e)
-  if sha256 body /= mtSha e
+  if not (sha256Matches body (mtSha e))
     then Left (pkgCasCorrupt "mem-verify" (mtOff e) (mtLen e) "section digest mismatch")
     else Right ()
 
@@ -576,7 +637,7 @@ parseMemUnit bytes tocs auth = do
     then Left (pkgCasCorrupt "mem-UNIT" padStart padLen "non-zero padding")
     else Right ()
   uidStr <- utf8Decode uidBytes
-  if sha256 uidBytes /= B.take 32 (B.drop 32 auth)
+  if not (sha256Matches uidBytes (B.take 32 (B.drop 32 auth)))
     then Left (pkgCasCorrupt "mem-UNIT" 0 32 "unitIdHash mismatch")
     else Right ()
   return (uidBytes, uidStr, B.take 32 body)
@@ -720,8 +781,8 @@ parseMemStr bytes tocs selfH = do
       let base = modBase + fromIntegral i * 20
       p <- getU32le body base
       n <- getU32le body (base + 4)
-      _safe <- Right (B.index body (fromIntegral base + 8))
-      _trust <- Right (B.index body (fromIntegral base + 9))
+      _safe <- memU8 body (base + 8)
+      _trust <- memU8 body (base + 9)
       _flags <- getU16le body (base + 10)
       cnt <- getU32le body (base + 12)
       baseRec <- getU32le body (base + 16)
@@ -738,7 +799,7 @@ parseMemStr bytes tocs selfH = do
       let base = availBase + fromIntegral i * 52
       fm <- getU32le body base
       fo <- getU32le body (base + 4)
-      let fns = B.index body (fromIntegral base + 8)
+      fns <- memU8 body (base + 8)
       th <- memSlice body (base + 12) 32
       tm <- getU32le body (base + 44)
       to <- getU32le body (base + 48)
@@ -844,9 +905,9 @@ validateMemSlots
 validateMemSlots h2bytes slots cap modCount strCount modRanges sccCount =
   mapM_ validate (memUpto cap)
   where
-    validate i =
-      let h = B.index h2bytes (fromIntegral i)
-       in if h == ctrlEmpty || h == ctrlDeleted
+    validate i = do
+      h <- memU8 h2bytes (fromIntegral i)
+      if h == ctrlEmpty || h == ctrlDeleted
             then Right ()
             else do
               (mi, oi, ri, nsCode) <- readMemSlot slots i
@@ -882,8 +943,24 @@ checkUnitPackIndex p = do
   if uidStr /= upUnitId p
     then Left (pkgCasCorrupt "mem-resolve" 0 0 ("unitId index mismatch: " ++ upUnitId p))
     else Right ()
-  if sha256 (upUnitIdBytes p) /= upSelfHash p
+  if not (sameSha256Digest (sha256 (upUnitIdBytes p)) (upSelfHash p))
     then Left (pkgCasCorrupt "mem-resolve" 0 0 ("selfHash index mismatch: " ++ upUnitId p))
+    else Right ()
+  -- Interface and epoch stamps must be bound digests: a hand-built or
+  -- corrupted record with truncated key material never enters
+  -- resolution. See Note [PkgCas SHA-256 Digest Shape] in PkgCasHash.
+  mapM_
+    (\(nm, dg) ->
+       if isBoundSha256Digest dg
+         then Right ()
+         else Left (pkgCasCorrupt "mem-resolve" 0 0 (nm ++ " index mismatch: " ++ upUnitId p)))
+    [ ("ifaceHash", upIface p)
+    , ("wireHash", abiWire (upAbi p))
+    , ("callHash", abiCall (upAbi p))
+    , ("rtsHash", abiRts (upAbi p))
+    ]
+  if abiCasSchema (upAbi p) /= pkgCasSchemaTag
+    then Left (pkgCasCorrupt "mem-resolve" 0 0 ("casSchema index mismatch: " ++ upUnitId p))
     else Right ()
 
 -- | Refuse duplicate unit-ids or self-hashes within one pack set.
@@ -1053,9 +1130,15 @@ lookupInModule pack mi modB occB ns =
 probeMem
   :: UnitPack -> Word32 -> Word32 -> NsTag -> B.ByteString -> B.ByteString
   -> Either PkgCasError (Maybe Word32)
-probeMem pack mi oi ns modB occB = go 0 start
+probeMem pack mi oi ns modB occB =
+  if cap == 0 || h2Len /= cap64 || slotLen /= cap64 * 16
+    then Left (pkgCasCorrupt "mem-lookup" 0 0 "corrupt table geometry")
+    else go 0 start
   where
     cap = upTabCap pack
+    cap64 = fromIntegral cap :: Word64
+    h2Len = fromIntegral (B.length (upH2 pack)) :: Word64
+    slotLen = fromIntegral (B.length (upSlots pack)) :: Word64
     digest = symDigest (upUnitIdBytes pack) modB occB ns
     h2 = h2Of digest
     start = fromIntegral (posHash digest `mod` fromIntegral cap) :: Word32

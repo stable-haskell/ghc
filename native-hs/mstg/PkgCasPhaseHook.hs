@@ -76,6 +76,7 @@ import PkgCasFormat
   , pkgCasCorrupt
   , pkgCasVersion
   )
+import PkgCasHash (isSha256Digest, sameCasEpoch, sameSha256Digest)
 import PkgCasReader
   ( LookupResult (lrRecIdx, lrRecord)
   , Pack
@@ -175,6 +176,14 @@ versionSkewRefusal got =
 missingKeyRefusal :: String -> PkgCasError
 missingKeyRefusal occ = pkgCasCorrupt "snapshot" 0 0 ("missing key: " ++ occ)
 
+-- | A pinned entry whose digests are not both full SHA-256 outputs
+-- is corrupt index state, never a hit: two equally truncated fields
+-- would otherwise verify each other in 'verifyPkgCasEntry'.
+-- See Note [PkgCas SHA-256 Digest Shape] in PkgCasHash.
+corruptEntryRefusal :: PkgCasRefusal
+corruptEntryRefusal =
+  PkgCasRefusal "pkgCasLookup" "corrupt entry: pinned digest is not a 32-byte SHA-256 digest"
+
 -- | Deterministic archive lookup. A version-skewed index is refused
 -- before any entry is observed; an absent key is a clean miss.
 -- See Note [PkgCas PhaseHook Bridge].
@@ -186,8 +195,11 @@ lookupPkgCasEntry idx pkg modName occ ns
   | otherwise =
       case Map.lookup (pkg, modName, occ, ns) (pixEntries idx) of
         Nothing -> Right PkgCasMiss
-        Just entry ->
-          Right (PkgCasHit (peRecIdx entry) (peHSem entry) (peHMstg entry))
+        Just entry
+          | not (isSha256Digest (peHSem entry) && isSha256Digest (peHMstg entry)) ->
+              Left corruptEntryRefusal
+          | otherwise ->
+              Right (PkgCasHit (peRecIdx entry) (peHSem entry) (peHMstg entry))
 
 -- | Content-addressed verification: the presented digests must equal
 -- the pinned entry byte for byte. Any @H_sem@ \/ @H_mstg@ mismatch
@@ -197,9 +209,11 @@ verifyPkgCasEntry
   :: PkgCasEntry -> B.ByteString -> B.ByteString
   -> Either PkgCasRefusal ()
 verifyPkgCasEntry expected actualSem actualMstg
-  | peHSem expected /= actualSem =
+  | not (all isSha256Digest [peHSem expected, peHMstg expected, actualSem, actualMstg]) =
+      Left (PkgCasRefusal "pkgCasVerify" "digest length mismatch: expected 32-byte SHA-256 digests")
+  | not (sameSha256Digest (peHSem expected) actualSem) =
       Left (PkgCasRefusal "pkgCasVerify" "H_sem mismatch: presented digest differs from the pinned entry")
-  | peHMstg expected /= actualMstg =
+  | not (sameSha256Digest (peHMstg expected) actualMstg) =
       Left (PkgCasRefusal "pkgCasVerify" "H_mstg mismatch: presented digest differs from the pinned entry")
   | otherwise = Right ()
 
@@ -212,10 +226,20 @@ verifyPkgCasProjection
   :: PkgCasIndex -> [(Word32, B.ByteString, B.ByteString)]
   -> Either PkgCasRefusal ()
 verifyPkgCasProjection idx actual =
-  case checkTriples (indexToTriples idx) actual of
-    Nothing -> Right ()
-    Just reason -> Left (PkgCasRefusal "pkgCasProjection" reason)
+  case checkShapes (indexToTriples idx) of
+    Just shp -> Left (PkgCasRefusal "pkgCasProjection" shp)
+    Nothing -> case checkShapes actual of
+      Just shp -> Left (PkgCasRefusal "pkgCasProjection" shp)
+      Nothing -> case checkTriples (indexToTriples idx) actual of
+        Nothing -> Right ()
+        Just reason -> Left (PkgCasRefusal "pkgCasProjection" reason)
   where
+    -- Truncated digests on either side are corruption, not agreement:
+    -- shape-check before any byte comparison. See Note above.
+    checkShapes [] = Nothing
+    checkShapes ((_, s, m) : rest)
+      | isSha256Digest s && isSha256Digest m = checkShapes rest
+      | otherwise = Just "projection digest length mismatch: expected 32-byte SHA-256 digests"
     checkTriples [] [] = Nothing
     checkTriples [] (_ : _) = Just "projection length mismatch: live pack has entries the index never pinned"
     checkTriples (_ : _) [] = Just "projection length mismatch: live pack lost pinned entries"
@@ -235,7 +259,7 @@ verifyPkgCasEpoch
 verifyPkgCasEpoch idx live
   | B.null (pixEpoch idx) =
       Left (PkgCasRefusal "pkgCasEpoch" "epoch unbound: index never observed a live pack")
-  | pixEpoch idx /= live =
+  | not (sameCasEpoch (pixEpoch idx) live) =
       Left (PkgCasRefusal "pkgCasEpoch" "epoch mismatch: live pack epoch differs from the pinned snapshot")
   | otherwise = Right ()
 
