@@ -37,13 +37,18 @@ import GhcdDapEngine (DapRequest (..), DapResponse (..), ModelFiber (..),
                       maxBpLine, maxCondLen,
                       sessBreakpoints, sessEffects, sessExcFilters, sessGotTrapped,
                       sessHeap, sessLogpoints, sessPaused, sessThreads,
-                      sessWatchpoints, setBreakpointsAtGeneration)
+                      sessWatchpoints, setBreakpointsAtGeneration,
+                      validateThreadId)
 import GhcdDapJson (Json (..))
 
 -- Note [Gate pause protocol]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The pause set lives beside the session: 'GPause' inserts a thread id
--- (idempotently), 'GResume' removes it, and every stepping action
+-- (idempotently, only for a valid 1-based id naming a live thread;
+-- unknown ids refuse @unknown thread N@ with the pause set untouched,
+-- checked under the pause lock so the validation and the landing are
+-- atomic), 'GResume' removes it (invalid ids refuse the same way),
+-- and every stepping action
 -- ('GStepIn', 'GNext', 'GStepOut', 'GStepDemand') on a paused thread
 -- refuses with a stable @"paused thread N"@ error without touching the
 -- session or the journal. A step and a pause racing on the same thread
@@ -164,12 +169,19 @@ newGate s = do
 -- | Run one action through the gate.
 runAction :: Gate -> GateAction -> IO DapResponse
 runAction g act = case act of
-  GPause tid ->
-    modifyMVar (gatePaused g) (\p ->
-      return (if tid `elem` p then p else tid : p, RespOk (JBool True)))
-  GResume tid ->
-    modifyMVar (gatePaused g) (\p ->
-      return (filter (/= tid) p, RespOk (JBool True)))
+  GPause tid -> case validateThreadId tid of
+    Left msg -> return (RespError msg)
+    Right _valid -> modifyMVar (gatePaused g) (\p -> do
+      s <- readMVar (gateSession g)
+      return (case lookup tid (sessThreads s) of
+        Nothing -> (p, RespError ("unknown thread " ++ show tid))
+        Just _live ->
+          ( if tid `elem` p then p else tid : p, RespOk (JBool True) )))
+  GResume tid -> case validateThreadId tid of
+    Left msg -> return (RespError msg)
+    Right _valid ->
+      modifyMVar (gatePaused g) (\p ->
+        return (filter (/= tid) p, RespOk (JBool True)))
   GStepIn tid -> runStep g tid (ReqStepIn tid)
   GNext tid -> runStep g tid (ReqNext tid)
   GStepOut tid -> runStep g tid (ReqStepOut tid)
@@ -297,18 +309,22 @@ pauseWhenValue :: Gate -> ThreadId -> String -> IO DapResponse
 pauseWhenValue _g _tid expr
   | length expr > maxCondLen =
       return (RespError "bad condition: condition too long")
-pauseWhenValue g tid expr = do
-  s <- readMVar (gateSession g)
-  case lookup tid (sessThreads s) of
-    Just live
-      | atSafePoint tid live && waitReasonOf s tid live == Nothing -> case shadowWatch s tid expr of
-          (ShadowValue, _) ->
-            modifyMVar (gatePaused g) (\p ->
-              return (if tid `elem` p then p else tid : p, RespOk (JBool True)))
-          (ShadowThunk, _) -> return (RespOk (JBool False))
-          (ShadowEffectFence, _) -> return (RespOk (JBool False))
-          (ShadowUnknown, _) -> return (RespOk (JBool False))
-    _unevaluated -> return (RespOk (JBool False))
+pauseWhenValue g tid expr = case validateThreadId tid of
+  Left msg -> return (RespError msg)
+  Right _valid -> do
+    s <- readMVar (gateSession g)
+    case lookup tid (sessThreads s) of
+      Nothing -> return (RespError ("unknown thread " ++ show tid))
+      Just live
+        | atSafePoint tid live && waitReasonOf s tid live == Nothing ->
+            case shadowWatch s tid expr of
+              (ShadowValue, _) ->
+                modifyMVar (gatePaused g) (\p ->
+                  return (if tid `elem` p then p else tid : p, RespOk (JBool True)))
+              (ShadowThunk, _) -> return (RespOk (JBool False))
+              (ShadowEffectFence, _) -> return (RespOk (JBool False))
+              (ShadowUnknown, _) -> return (RespOk (JBool False))
+        | otherwise -> return (RespOk (JBool False))
 
 -- | A stepping action refuses deterministically on a paused thread and
 -- otherwise dispatches under the writer lock. Both pause sets are

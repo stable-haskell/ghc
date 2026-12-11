@@ -82,6 +82,8 @@ module GhcdDapEngine
   , waitReasonJson
   , dapUsesUnsafeThreadSuspension
   , hsXStackJson
+  , frameSourcePath
+  , frameColumn
   , BpCond (..)
   , dispatch
   , maxScopedFrame
@@ -119,7 +121,7 @@ import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (find, intercalate, isInfixOf, isPrefixOf, isSuffixOf, sort, sortBy)
-import Data.Char (isAlpha, isAlphaNum, isUpper, toLower)
+import Data.Char (isAlpha, isAlphaNum, isDigit, isUpper, toLower)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word8)
@@ -575,13 +577,97 @@ jstr = JStr
 jnum :: Int -> Json
 jnum = JNum . fromIntegral
 
+-- Note [DAP source-location mapping]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- DAP clients navigate by structured source, not by scraping
+-- provenance text: every stack frame ('frameToJson' and
+-- 'hsXFrameToJson' alike) now carries @source: {name, path}@ plus a
+-- 1-based @column@, and every verified breakpoint ('breakpointsJson')
+-- carries the same @source@ object for its file. The path is parsed
+-- total-fashion from the provenance span
+-- @Module.f (Path.hs:L:C)@ ('frameSourcePath' / 'frameColumn');
+-- @name@ is the basename of that path. Synthetic frames without a
+-- parseable span (the @call from X@ callee pushed by 'ReqStepIn')
+-- fall back deterministically to the dotted frame name's module
+-- prefix (@Lib.helper@ -> @Lib.hs@) at column 1, never to a crash or
+-- an empty source a client cannot open. The frame's line cursor
+-- ('frameLine') stays authoritative for @line@; the provenance line
+-- is only validated numeric during the parse.
+-- See Note [DAP stepping semantics] and Note [Cross-module DAP
+-- binding].
+--
+-- See Note [DAP source-location mapping] at 'frameSourcePath',
+-- 'frameColumn', 'frameToJson', 'hsXFrameToJson' and
+-- 'breakpointsJson'.
+
+-- | Basename of a source path (total: after the last @/@).
+sourceBaseName :: String -> String
+sourceBaseName p = reverse (takeWhile (/= '/') (reverse p))
+
+-- | Split at the last separator (total).
+splitLastColon :: String -> Maybe (String, String)
+splitLastColon s = case break (== ':') (reverse s) of
+  (afterRev, _sep : beforeRev) -> Just (reverse beforeRev, reverse afterRev)
+  _missing -> Nothing
+
+-- | Parse a non-empty digit string (total).
+parseNat :: String -> Maybe Int
+parseNat s
+  | null s = Nothing
+  | all isDigit s =
+      Just (foldl (\n d -> n * 10 + (fromEnum d - fromEnum '0')) 0 s)
+  | otherwise = Nothing
+
+-- | The @(path, line, column)@ inside a provenance @(...@ span
+-- (total: 'Nothing' when absent or malformed).
+provenanceSpan :: String -> Maybe (String, Int, Int)
+provenanceSpan prov = do
+  inner <- case dropWhile (/= '(') prov of
+    (_open : rest) -> case break (== ')') rest of
+      (txt, _close : _tail) -> Just txt
+      _unterminated -> Nothing
+    _noSpan -> Nothing
+  (beforeCol, colS) <- splitLastColon inner
+  (path, lineS) <- splitLastColon beforeCol
+  col <- parseNat colS
+  line <- parseNat lineS
+  if null path || col < 1 then Nothing else Just (path, line, col)
+
+-- | Deterministic fallback source for frames without a provenance
+-- span: the frame name's module prefix plus @.hs@ (total).
+fallbackSourcePath :: DapFrame -> String
+fallbackSourcePath fr =
+  let prefix = takeWhile (\c -> isAlphaNum c || c == '_' || c == '-')
+                 (takeWhile (/= '.') (frameName fr))
+  in if null prefix then "unknown.hs" else prefix ++ ".hs"
+
+-- | Structured DAP @source@ for one frame. See Note [DAP
+-- source-location mapping].
+frameSourcePath :: DapFrame -> String
+frameSourcePath fr = case provenanceSpan (frameProvenance fr) of
+  Just (p, _line, _col) -> p
+  Nothing -> fallbackSourcePath fr
+
+-- | 1-based source column for one frame (fallback 1). See Note [DAP
+-- source-location mapping].
+frameColumn :: DapFrame -> Int
+frameColumn fr = case provenanceSpan (frameProvenance fr) of
+  Just (_p, _line, col) -> col
+  Nothing -> 1
+
+-- | DAP @source@ object for a path: basename as @name@, full @path@.
+sourceJson :: String -> Json
+sourceJson p = JObj [ ("name", jstr (sourceBaseName p)), ("path", jstr p) ]
+
 frameToJson :: Int -> DapFrame -> Json
 frameToJson i f = JObj
   [ ("id", jnum i)
   , ("name", jstr (frameName f))
   , ("kind", jstr (show (frameKind f)))
   , ("provenance", jstr (frameProvenance f))
+  , ("source", sourceJson (frameSourcePath f))
   , ("line", jnum (frameLine f))
+  , ("column", jnum (frameColumn f))
   , ("endLine", jnum (frameEndLine f))
   , ("callTarget", case frameCallTarget f of
       Just t -> jstr t
@@ -623,7 +709,9 @@ hsXFrameToJson i f = JObj
   , ("name", jstr (frameName f))
   , ("kind", jstr (show (frameKind f)))
   , ("provenance", jstr (frameProvenance f))
+  , ("source", sourceJson (frameSourcePath f))
   , ("line", jnum (frameLine f))
+  , ("column", jnum (frameColumn f))
   , ("endLine", jnum (frameEndLine f))
   , ("safePoint", jbool (frameSafePoint f))
   , ("callTarget", case frameCallTarget f of
@@ -1321,13 +1409,15 @@ applyBreakpoints s file ls =
        (sessPaused s) conds' (sessGeneration s)
        (sessExcFilters s) (sessWatchpoints s) (sessLogpoints s)
 
--- | Verified-line payload shared by the breakpoint setters. See Note
--- [DAP pause and conditional breakpoints].
-breakpointsJson :: [Int] -> Json
-breakpointsJson ls = JObj
+-- | Verified-line payload shared by the breakpoint setters, each
+-- entry carrying its file's @source@ object. See Note [DAP pause and
+-- conditional breakpoints] and Note [DAP source-location mapping].
+breakpointsJson :: String -> [Int] -> Json
+breakpointsJson file ls = JObj
   [ ("breakpoints"
     , JArr [ JObj [ ("verified", jbool True)
-                  , ("line", jnum l) ] | l <- ls ]) ]
+                  , ("line", jnum l)
+                  , ("source", sourceJson file) ] | l <- ls ]) ]
 
 -- Note [DAP epoch-pinned attach and breakpoints]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1622,9 +1712,12 @@ checkBpCount ls
 -- file's breakpoints drops its stale gates (a cleared line keeps no
 -- gate). Every refusal names a stable message and leaves the session
 -- byte-identical; malformed thread and frame ids refuse instead of
--- hanging. Unknown threads refuse @"unknown thread N"@; unlike the
--- gate's scheduler-side 'GPause' (which never validates), the wire
--- engine refuses to pause a thread that does not exist.
+-- hanging. Unknown threads refuse @"unknown thread N"@, and ids below
+-- 1 refuse before any pause-set or snapshot check, so a poisoned id
+-- can never alias a live thread. The gate's scheduler-side 'GPause'
+-- validates identically (See Note [Gate pause protocol] in
+-- DapRuntimeGate). See Note [DAP source-location mapping] for the
+-- structured @source@/@column@ frame and breakpoint mapping.
 --
 -- See Note [DAP pause and conditional breakpoints] at 'BpCond',
 -- 'dispatch', 'setPaused', 'setConds', 'pauseThread' and
@@ -2042,7 +2135,7 @@ dispatch s (ReqSetBreakpoints file ls)
       Left msg -> (s, RespError msg)
       Right ok -> case badBpLine ok of
         Just bad -> (s, RespError ("bad breakpoint line " ++ show bad))
-        Nothing -> (applyBreakpoints s file ok, RespOk (breakpointsJson ok))
+        Nothing -> (applyBreakpoints s file ok, RespOk (breakpointsJson file ok))
 
 -- | 'ReqThreads': enumerate every live fiber in canonical thread-id
 -- order. Read-only and total over stopped and running fibers alike.
@@ -2058,41 +2151,48 @@ dispatch s ReqThreads =
            , ("mask", jstr (show (fiberMask f)))
            ]
 
-dispatch s (ReqStackTrace tid) = case lookupThread s tid of
-  Nothing -> (s, RespError ("unknown thread " ++ show tid))
-  Just f ->
-    ( s
-    , RespOk (JObj [ ("stackFrames", JArr (zipWith frameToJson [1 ..] (fiberFrames f)))
-                   , ("totalFrames", jnum (length (fiberFrames f))) ]))
+dispatch s (ReqStackTrace tid)
+  | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
+  | otherwise = case lookupThread s tid of
+      Nothing -> (s, RespError ("unknown thread " ++ show tid))
+      Just f ->
+        ( s
+        , RespOk (JObj [ ("stackFrames", JArr (zipWith frameToJson [1 ..] (fiberFrames f)))
+                       , ("totalFrames", jnum (length (fiberFrames f))) ]))
 
 -- | 'ReqHsXStack': explicit HsXStack frame inspection (read-only).
 -- See Note [HsXStack explicit frame inspection].
-dispatch s (ReqHsXStack tid) = case hsXStackJson s tid of
-  Nothing -> (s, RespError ("unknown thread " ++ show tid))
-  Just j -> (s, RespOk j)
+dispatch s (ReqHsXStack tid)
+  | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
+  | otherwise = case hsXStackJson s tid of
+      Nothing -> (s, RespError ("unknown thread " ++ show tid))
+      Just j -> (s, RespOk j)
 
 -- | 'ReqScopes': publish scope references only for a fiber stopped
 -- at a safe point; unstopped fibers refuse fail-closed. See Note
 -- [Concurrent thread enumeration and stopped inspection].
-dispatch s (ReqScopes tid frameId) = case lookupThread s tid of
-  Nothing -> (s, RespError ("unknown thread " ++ show tid))
-  Just f
-    | Just msg <- stoppedRefusalIn s tid f ->
-        (s, RespError msg)
-    | frameId < 1 || frameId > length (fiberFrames f) ->
-        (s, RespError ("unknown frame " ++ show frameId))
-    | frameId > maxScopedFrame ->
-        (s, RespError ("frame " ++ show frameId
-                       ++ " exceeds variablesReference range (max "
-                       ++ show maxScopedFrame ++ ")"))
-    | otherwise ->
-        ( s
-        , RespOk (JObj [ ("scopes"
-                         , JArr [ JObj [ ("name", jstr "Locals")
-                                       , ("variablesReference", jnum (tid * 1000 + frameId)) ]
-                                , JObj [ ("name", jstr "Registers")
-                                       , ("variablesReference", jnum (tid * 1000 + frameId + 500)) ]
-                                ]) ]))
+dispatch s (ReqScopes tid frameId)
+  | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
+  | frameId < 1 = (s, RespError ("unknown frame " ++ show frameId))
+  | otherwise = case lookupThread s tid of
+      Nothing -> (s, RespError ("unknown thread " ++ show tid))
+      Just f
+        | Just msg <- stoppedRefusalIn s tid f ->
+            (s, RespError msg)
+        | frameId > length (fiberFrames f) ->
+            (s, RespError ("unknown frame " ++ show frameId))
+        | frameId > maxScopedFrame ->
+            (s, RespError ("frame " ++ show frameId
+                           ++ " exceeds variablesReference range (max "
+                           ++ show maxScopedFrame ++ ")"))
+        | otherwise ->
+            ( s
+            , RespOk (JObj [ ("scopes"
+                             , JArr [ JObj [ ("name", jstr "Locals")
+                                           , ("variablesReference", jnum (tid * 1000 + frameId)) ]
+                                    , JObj [ ("name", jstr "Registers")
+                                           , ("variablesReference", jnum (tid * 1000 + frameId + 500)) ]
+                                    ]) ]))
 
 -- | 'ReqVariables': scope-shaped references resolve only for a fiber
 -- stopped at a safe point ('resolveVariables' carries the refusal).
@@ -2106,34 +2206,37 @@ dispatch s (ReqVariables ref) = case resolveVariables s ref of
 -- over a blackholed thunk reports the owner instead of deadlocking; an
 -- effectful watch aborts deterministically with a
 -- 'PureFenceAbort'-style message.
-dispatch s (ReqEvaluate tid expr forceInPlace) = case lookupThread s tid of
-  Nothing -> (s, RespError ("unknown thread " ++ show tid))
-  Just thread -> case evalSafePoint tid thread of
-    Just msg -> (s, RespError msg)
-    Nothing -> case matchWatch s expr of
-      WatchBlackholed k ->
-        if forceInPlace
-        then (s, RespOk (JObj [("result", jstr ("<forced in place on Fiber #" ++ show k ++ ">"))
-                              , ("type", jstr "forced")]))
-        else (s, RespOk (JObj [("result", jstr ("<blackholed by paused Fiber #" ++ show k ++ ">"))
-                              , ("type", jstr "thunk")]))
-      WatchEffect prim ->
-        ( Session (sessBreakpoints s) (sessThreads s) (sessHeap s) (sessJournal s)
-            ((expr ++ " :: " ++ prim) : sessEffects s)
-            (sessGotRegistry s) (sessGotTrapped s)
-            (sessPaused s) (sessConds s) (sessGeneration s)
-            (sessExcFilters s) (sessWatchpoints s) (sessLogpoints s)
-        , RespOk (JObj [ ("result", jstr ("<effectful watch blocked: " ++ prim
-                                         ++ " -- click Force In-Place to execute>"))
-                       , ("type", jstr "fence") ]))
-      WatchThunk rendered ->
-        (s, RespOk (JObj [("result", jstr rendered), ("type", jstr "thunk")]))
-      WatchValue rendered ->
-        (s, RespOk (JObj [("result", jstr rendered), ("type", jstr "value")]))
-      WatchUnknown ->
-        (s, RespError ("cannot resolve watch " ++ show expr))
+dispatch s (ReqEvaluate tid expr forceInPlace)
+  | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
+  | otherwise = case lookupThread s tid of
+      Nothing -> (s, RespError ("unknown thread " ++ show tid))
+      Just thread -> case evalSafePoint tid thread of
+        Just msg -> (s, RespError msg)
+        Nothing -> case matchWatch s expr of
+          WatchBlackholed k ->
+            if forceInPlace
+            then (s, RespOk (JObj [("result", jstr ("<forced in place on Fiber #" ++ show k ++ ">"))
+                                  , ("type", jstr "forced")]))
+            else (s, RespOk (JObj [("result", jstr ("<blackholed by paused Fiber #" ++ show k ++ ">"))
+                                  , ("type", jstr "thunk")]))
+          WatchEffect prim ->
+            ( Session (sessBreakpoints s) (sessThreads s) (sessHeap s) (sessJournal s)
+                ((expr ++ " :: " ++ prim) : sessEffects s)
+                (sessGotRegistry s) (sessGotTrapped s)
+                (sessPaused s) (sessConds s) (sessGeneration s)
+                (sessExcFilters s) (sessWatchpoints s) (sessLogpoints s)
+            , RespOk (JObj [ ("result", jstr ("<effectful watch blocked: " ++ prim
+                                             ++ " -- click Force In-Place to execute>"))
+                           , ("type", jstr "fence") ]))
+          WatchThunk rendered ->
+            (s, RespOk (JObj [("result", jstr rendered), ("type", jstr "thunk")]))
+          WatchValue rendered ->
+            (s, RespOk (JObj [("result", jstr rendered), ("type", jstr "value")]))
+          WatchUnknown ->
+            (s, RespError ("cannot resolve watch " ++ show expr))
 
 dispatch s (ReqStepIn tid)
+  | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
@@ -2144,6 +2247,7 @@ dispatch s (ReqStepIn tid)
           Nothing -> stepOutcome s tid (stepIn f)
 
 dispatch s (ReqNext tid)
+  | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
@@ -2154,6 +2258,7 @@ dispatch s (ReqNext tid)
           Nothing -> stepOutcome s tid (stepNext f)
 
 dispatch s (ReqStepOut tid)
+  | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
@@ -2164,6 +2269,7 @@ dispatch s (ReqStepOut tid)
           Nothing -> stepOutcome s tid (stepOut f)
 
 dispatch s (ReqStepDemand tid)
+  | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
@@ -2192,6 +2298,8 @@ dispatch s ReqEpochHistory = (s, RespOk (epochHistoryJson s))
 -- heap is never mutated. See Note [Slice 20 restartFrame and
 -- read-only hover evaluation].
 dispatch s (ReqRestartFrame tid frameId knownDepth)
+  | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
+  | frameId < 1 = (s, RespError ("unknown frame " ++ show frameId))
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
@@ -2218,6 +2326,8 @@ dispatch s (ReqRestartFrame tid frameId knownDepth)
 -- extended and no heap handle escapes. See Note [Slice 20
 -- restartFrame and read-only hover evaluation].
 dispatch s (ReqHoverEval tid frameId expr)
+  | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
+  | frameId < 1 = (s, RespError ("unknown frame " ++ show frameId))
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
@@ -2270,6 +2380,8 @@ dispatch s (ReqHoverEval tid frameId expr)
 -- and never leak a handle. See Note [Slice 21 conditional
 -- watchpoint evaluation].
 dispatch s (ReqEvalWatchpoint tid frameId dataId cond knownDepth)
+  | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
+  | frameId < 1 = (s, RespError ("unknown frame " ++ show frameId))
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
@@ -2302,21 +2414,25 @@ dispatch s (ReqEvalWatchpoint tid frameId dataId cond knownDepth)
 -- Total: unknown threads refuse fail-closed; the pause set clears.
 -- See Note [DAP live session] and
 -- See Note [DAP pause and conditional breakpoints].
-dispatch s (ReqContinue tid) = case lookupThread s tid of
-  Nothing -> (s, RespError ("unknown thread " ++ show tid))
-  Just _paused ->
-    ( resumeThread s tid
-    , RespOk (JObj [("continued", jbool True), ("threadId", jnum tid)]))
+dispatch s (ReqContinue tid)
+  | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
+  | otherwise = case lookupThread s tid of
+      Nothing -> (s, RespError ("unknown thread " ++ show tid))
+      Just _paused ->
+        ( resumeThread s tid
+        , RespOk (JObj [("continued", jbool True), ("threadId", jnum tid)]))
 
 -- | 'ReqPause': record a thread paused (idempotent). Total:
 -- unknown threads refuse fail-closed instead of hanging a client
 -- waiting on a stop event that can never arrive.
 -- See Note [DAP pause and conditional breakpoints].
-dispatch s (ReqPause tid) = case lookupThread s tid of
-  Nothing -> (s, RespError ("unknown thread " ++ show tid))
-  Just _live ->
-    ( pauseThread s tid
-    , RespOk (JObj [("paused", jbool True), ("threadId", jnum tid)]))
+dispatch s (ReqPause tid)
+  | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
+  | otherwise = case lookupThread s tid of
+      Nothing -> (s, RespError ("unknown thread " ++ show tid))
+      Just _live ->
+        ( pauseThread s tid
+        , RespOk (JObj [("paused", jbool True), ("threadId", jnum tid)]))
 
 -- | 'ReqSetCondBp': validate and record one breakpoint gate.
 -- See Note [DAP pause and conditional breakpoints].
@@ -2356,6 +2472,7 @@ dispatch s (ReqClearCondBp file line)
 -- conservatively; no gate means no pause).
 -- See Note [DAP pause and conditional breakpoints].
 dispatch s (ReqCheckCond tid file line)
+  | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
   | null file = (s, RespError "missing source")
   | line < 1 || line > maxBpLine =
       (s, RespError ("bad breakpoint line " ++ show line))
@@ -2377,27 +2494,35 @@ dispatch s (ReqCheckCond tid file line)
             ( pauseThread s tid
             , RespOk (JObj [("paused", jbool True)]))
 
-dispatch s (ReqInspectPaused tid) = case inspectPausedJson s tid of
-  Nothing -> (s, RespError ("unknown thread " ++ show tid))
-  Just j -> (s, RespOk j)
+dispatch s (ReqInspectPaused tid)
+  | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
+  | otherwise = case inspectPausedJson s tid of
+      Nothing -> (s, RespError ("unknown thread " ++ show tid))
+      Just j -> (s, RespOk j)
 
-dispatch s (ReqTsoState tid) = case tsoStateJson s tid of
-  Nothing -> (s, RespError ("unknown thread " ++ show tid))
-  Just j -> (s, RespOk j)
+dispatch s (ReqTsoState tid)
+  | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
+  | otherwise = case tsoStateJson s tid of
+      Nothing -> (s, RespError ("unknown thread " ++ show tid))
+      Just j -> (s, RespOk j)
 
-dispatch s (ReqCostTrace tid) = case costTraceJson s tid of
-  Nothing -> (s, RespError ("unknown thread " ++ show tid))
-  Just j -> (s, RespOk j)
+dispatch s (ReqCostTrace tid)
+  | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
+  | otherwise = case costTraceJson s tid of
+      Nothing -> (s, RespError ("unknown thread " ++ show tid))
+      Just j -> (s, RespOk j)
 
 -- | 'ReqShadowInspect': fuel-capped structured value inspection over
 -- the shadow snapshot. Read-only: the session is returned unchanged.
 -- See Note [Slice 16 shadow-eval structured inspection and hot-swap
 -- generation].
-dispatch s (ReqShadowInspect tid ref fuel) = case lookupThread s tid of
-  Nothing -> (s, RespError ("unknown thread " ++ show tid))
-  Just _live -> case shadowInspect (shadowContextOf s) ref fuel of
-    Left err -> (s, RespError err)
-    Right view -> (s, RespOk (shadowViewJson (sessGeneration s) ref view))
+dispatch s (ReqShadowInspect tid ref fuel)
+  | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
+  | otherwise = case lookupThread s tid of
+      Nothing -> (s, RespError ("unknown thread " ++ show tid))
+      Just _live -> case shadowInspect (shadowContextOf s) ref fuel of
+        Left err -> (s, RespError err)
+        Right view -> (s, RespOk (shadowViewJson (sessGeneration s) ref view))
 
 -- | 'ReqHotSwap': install a hot-swap generation atomically and
 -- re-verify every retained breakpoint line. See Note [Slice 16
