@@ -25,11 +25,14 @@
 -- consulted.
 module BootValidation
   ( BootFailure (..)
+  , maxBootDocBytes
+  , maxBootBatchCount
   , validateBootDocuments
   , validateBootTexts
   ) where
 
 import BoundedInput (BoundedInput (..), InputFailure (..), readBoundedInput)
+import Data.Char (isControl)
 import FullValidation (validateBootPipelineStages)
 import Jstg.Json (JVal)
 import Validate (Verdict (..))
@@ -49,6 +52,12 @@ data BootFailure
 -- no shape change is owed here beyond hoisting the magic bound.
 maxBootDocBytes :: Integer
 maxBootDocBytes = 16777216
+
+-- | Bound on documents in one pure validation batch. The retained boot
+-- corpus is 207 documents; 4096 leaves generous headroom while keeping a
+-- composable pipe stage from being handed an unbounded batch to hold.
+maxBootBatchCount :: Int
+maxBootBatchCount = 4096
 
 -- | Bounded read of every document in order, failing at the first refusal.
 -- Documents past the first failure are never opened. The caller cap must
@@ -81,16 +90,38 @@ validateBootDocuments schema cap paths
 -- 16 MiB byte-cap prerequisites; this establishes no full207 semantic
 -- qualification.
 validateBootTexts :: JVal -> [(FilePath, String)] -> Either BootFailure ()
-validateBootTexts schema pairs = case firstDuplicatePath pairs of
-  Just path ->
-    Left (BootSemantic path "duplicate" "boot document path duplicated in one validation batch; refusing")
-  Nothing -> go pairs
+validateBootTexts schema pairs = case firstBoundsRefusal pairs of
+  Just (path, reason) -> Left (BootSemantic path "bounds" reason)
+  Nothing -> case firstDuplicatePath pairs of
+    Just path ->
+      Left (BootSemantic path "duplicate" "boot document path duplicated in one validation batch; refusing")
+    Nothing -> go pairs
   where
     go [] = Right ()
     go ((path, raw) : rest) =
       case firstRefusal (validateBootPipelineStages schema raw) of
         Nothing -> go rest
         Just (stage, verdict) -> Left (BootSemantic path stage (verdictReason verdict))
+
+-- | First composable-pipe bounds violation in one batch, before any
+-- pipeline stage runs: batch larger than 'maxBootBatchCount', an empty or
+-- control/NUL-bearing document path, or text longer (in characters, hence
+-- never more than the byte cap for ASCII and a conservative screen
+-- otherwise) than 'maxBootDocBytes'. Deterministic in batch order.
+firstBoundsRefusal :: [(FilePath, String)] -> Maybe (FilePath, String)
+firstBoundsRefusal pairs
+  | length pairs > maxBootBatchCount = Just (batchPath pairs, "boot validation batch exceeds the document-count bound; refusing")
+  | otherwise = go pairs
+  where
+    batchPath [] = ""
+    batchPath ((path, _) : _) = path
+    go [] = Nothing
+    go ((path, raw) : rest)
+      | null path || any (\c -> isControl c || c == '\0') path =
+          Just (path, "boot document path is empty or contains control/NUL characters; refusing")
+      | toInteger (length raw) > maxBootDocBytes =
+          Just (path, "boot document text exceeds the 16 MiB bound; refusing")
+      | otherwise = go rest
 
 firstRefusal :: [(String, Verdict)] -> Maybe (String, Verdict)
 firstRefusal [] = Nothing

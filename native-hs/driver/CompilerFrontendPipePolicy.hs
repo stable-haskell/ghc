@@ -12,7 +12,14 @@
 -- and deny-only renderings carry no such grant.
 module CompilerFrontendPipePolicy
   ( frontendPipeFdReadRule
+  , minFrontendPipeFd
+  , maxFrontendPipeFd
+  , validFrontendPipeFd
+  , frontendPipeFdReadRuleFor
+  , matchesFrontendPipeFdPath
   ) where
+
+import Data.Char (isDigit)
 
 -- Note [B3 Prune Diag Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -27,3 +34,56 @@ frontendPipeFdReadRule :: [String]
 frontendPipeFdReadRule =
   [ "(allow file-read-data (regex #\"^/dev/fd/[0-9]+$\"))"
   ]
+
+-- | Lowest inheritable descriptor this composable pipe stage will name.
+-- 0, 1 and 2 are the standard streams and are never granted by the
+-- numeric rule, however the descriptor was inherited.
+minFrontendPipeFd :: Int
+minFrontendPipeFd = 3
+
+-- | Highest descriptor number this stage will name. Four decimal digits
+-- cap keeps the rendered regex and any path spelling it must match
+-- bounded; descriptors above this refuse fail-closed ('Nothing').
+maxFrontendPipeFd :: Int
+maxFrontendPipeFd = 4095
+
+validFrontendPipeFd :: Int -> Bool
+validFrontendPipeFd fd = fd >= minFrontendPipeFd && fd <= maxFrontendPipeFd
+
+-- | Single numeric-FD read rule for one validated descriptor, or
+-- 'Nothing' outside 'minFrontendPipeFd'..'maxFrontendPipeFd'. The
+-- generic 'frontendPipeFdReadRule' above is byte-unchanged.
+frontendPipeFdReadRuleFor :: Int -> Maybe [String]
+frontendPipeFdReadRuleFor fd
+  | validFrontendPipeFd fd =
+      Just ["(allow file-read-data (regex #\"^/dev/fd/" ++ show fd ++ "$\"))"]
+  | otherwise = Nothing
+
+-- | Total matcher for the exact canonical spelling a numeric rule
+-- names: @/dev/fd/@ followed by the decimal descriptor with no sign, no
+-- leading zero, no suffix, and a value inside the validated range.
+matchesFrontendPipeFdPath :: String -> Bool
+matchesFrontendPipeFdPath path = case stripPrefix "/dev/fd/" path of
+  Nothing -> False
+  Just digits -> validDigits digits
+  where
+    validDigits ds =
+      not (null ds)
+        && length ds <= 4
+        && all isDigit ds
+        && not (isLeadingZero ds)
+        && validFrontendPipeFd (digitsValue ds)
+    isLeadingZero ('0' : _ : _) = True
+    isLeadingZero _ = False
+    digitsValue = go 0
+      where
+        go acc [] = acc
+        go acc (c : rest) = go (acc * 10 + digitValue c) rest
+    digitValue :: Char -> Int
+    digitValue c = fromEnum c - fromEnum '0'
+    stripPrefix prefix value
+      | prefix `isPrefix` value = Just (drop (length prefix) value)
+      | otherwise = Nothing
+    isPrefix [] _ = True
+    isPrefix (_ : _) [] = False
+    isPrefix (p : ps) (v : vs) = p == v && isPrefix ps vs

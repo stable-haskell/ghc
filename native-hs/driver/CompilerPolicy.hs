@@ -19,6 +19,7 @@ module CompilerPolicy
   , compilerPolicy
   , compilerPolicyWithDarwinRuntime
   , compilerPolicyWithDarwinFrontend
+  , compilerPolicyWithDarwinFrontendFd
   , darwinRuntimeBaseline
   , wrapStageArgv
   , maxPathCount
@@ -28,7 +29,7 @@ module CompilerPolicy
   , validPathList
   ) where
 
-import CompilerFrontendPipePolicy (frontendPipeFdReadRule)
+import CompilerFrontendPipePolicy (frontendPipeFdReadRule, frontendPipeFdReadRuleFor)
 import Data.Char (isControl, isAscii)
 import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as Map
@@ -173,9 +174,11 @@ validPathList paths = case scanPaths paths of
 -- | True when the first canonical path is the second path or lies beneath it.
 -- Decided without allocating the @root ++ "/"@ prefix per comparison.
 withinRoot :: FilePath -> FilePath -> Bool
-withinRoot path root =
-  path == root
-    || (root `isPrefixOf` path && sepAt (drop (length root) path))
+withinRoot path root
+  | root == "/" = "/" `isPrefixOf` path
+  | otherwise =
+      path == root
+        || (root `isPrefixOf` path && sepAt (drop (length root) path))
   where
     sepAt ('/' : _) = True
     sepAt _ = False
@@ -267,11 +270,25 @@ splitOn delimiter = go []
       | char == delimiter = reverse current : go [] rest
       | otherwise = go (char : current) rest
 
+-- | The pinned launcher executables ('envExecutable' and
+-- 'sandboxExecutable', the fixed prefix every wrapped stage runs
+-- through) may not live at or beneath a writable root: a stage that
+-- can write there could replace the very launcher the profile relies
+-- on. Staged tool executables under a stage root remain allowed --
+-- that is the established staged-frontend shape. Refusal is
+-- fail-closed in every renderer and in 'wrapStageArgv' via
+-- 'validStageInputs'.
+noExecUnderWritable :: StageInputs -> Bool
+noExecUnderWritable inputs =
+  not (any (\exe -> any (withinRoot exe) (writableRoots inputs))
+            [envExecutable, sandboxExecutable])
+
 validStageInputs :: StageInputs -> Bool
 validStageInputs inputs =
   validPathList (readablePaths inputs)
     && validPathList (writableRoots inputs)
     && validPathList (allowedExecs inputs)
+    && noExecUnderWritable inputs
     && envExecutable `elem` allowedExecs inputs
     && sandboxExecutable `elem` allowedExecs inputs
     && validPinnedEnv inputs
@@ -294,7 +311,7 @@ validArgv argv = case argv of
           count' = count + 1
           chars' = chars + n
       in count' `seq` chars' `seq`
-         not (null arg) && n <= maxArgChars && not (hasNul arg)
+         not (null arg) && n <= maxArgChars && not (hasNul arg) && not (hasControl arg)
            && go count' chars' rest
 
 validProfileLocation :: StageInputs -> FilePath -> Bool
@@ -435,6 +452,19 @@ compilerPolicyWithDarwinFrontend :: StageInputs -> String
 compilerPolicyWithDarwinFrontend inputs
   | validStageInputs inputs = renderDarwinRuntimePolicy inputs ++ "(allow process-fork)\n" ++ unlines frontendPipeFdReadRule
   | otherwise = denyOnlyPolicy
+
+-- | Per-descriptor frontend renderer for composable pipes: the Darwin
+-- frontend profile narrowed to one validated numeric descriptor (see
+-- 'frontendPipeFdReadRuleFor'). An out-of-range descriptor refuses to
+-- the same deny-only fallback as invalid stage inputs -- no fork line
+-- and no numeric-FD line are rendered. Existing renderers above are
+-- byte-unchanged.
+compilerPolicyWithDarwinFrontendFd :: Int -> StageInputs -> String
+compilerPolicyWithDarwinFrontendFd fd inputs
+  | not (validStageInputs inputs) = denyOnlyPolicy
+  | otherwise = case frontendPipeFdReadRuleFor fd of
+      Just rule -> renderDarwinRuntimePolicy inputs ++ "(allow process-fork)\n" ++ unlines rule
+      Nothing -> denyOnlyPolicy
 
 -- | Prefix the tool argv with a clean environment and one sandbox invocation.
 -- Values are argv elements, not shell text; the original tool argv is retained.
