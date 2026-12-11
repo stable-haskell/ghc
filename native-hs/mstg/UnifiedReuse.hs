@@ -10,11 +10,21 @@
 -- a byte-identical rewrite is always sound (identical bytes are the
 -- identical artifact) and keeps downstream build tools from seeing
 -- spurious mtime changes.
+--
+-- INV-COMP-008: byte identity alone does not prove the on-disk
+-- artifact was produced by the current compiler \/ RTS \/ CAS epoch.
+-- 'writeBytesReuseStamped' therefore additionally requires the cached
+-- and current epoch fingerprints to be well-formed, equal SHA256
+-- digests; any drift or malformed fingerprint fails closed and the
+-- artifact is emitted again instead of silently reused.
 module UnifiedReuse
   ( ReuseReport (..)
   , emptyReuseReport
   , reuseReportText
+  , isSha256
+  , sameFingerprint
   , writeBytesReuse
+  , writeBytesReuseStamped
   ) where
 
 import Control.Exception (IOException, try)
@@ -47,6 +57,27 @@ reuseReportText (ReuseReport emitted reused) =
       . showString " emitted)\n"
   )
     ""
+
+-- | A well-formed SHA256 fingerprint is exactly 32 bytes.
+isSha256 :: BS.ByteString -> Bool
+isSha256 digest = BS.length digest == 32
+
+-- | Two epoch fingerprints match only when both are well-formed
+-- SHA256 digests and equal. Equal empty or truncated values are
+-- missing fingerprints, never a match (INV-COMP-008 fail closed).
+sameFingerprint :: BS.ByteString -> BS.ByteString -> Bool
+sameFingerprint cached current =
+  isSha256 cached && isSha256 current && cached == current
+
+-- | Stamped write (INV-COMP-008): like 'writeBytesReuse', but the
+-- byte-identical skip additionally requires 'sameFingerprint' of the
+-- cached (on-disk) and current epoch fingerprints. Any fingerprint
+-- drift or malformed digest emits the artifact again.
+writeBytesReuseStamped ::
+  Bool -> BS.ByteString -> BS.ByteString -> FilePath -> BS.ByteString -> IO (Either String Bool)
+writeBytesReuseStamped reuse cachedFp currentFp path bytes
+  | reuse && sameFingerprint cachedFp currentFp = writeBytesReuse True path bytes
+  | otherwise = writeBytesReuse False path bytes
 
 -- | Write @bytes@ to @path@: @True@ reuses a byte-identical file
 -- already on disk (the write is skipped), @False@ always writes.

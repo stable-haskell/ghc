@@ -19,6 +19,15 @@
 -- target identity or the wire \/ calling \/ RTS layers deterministically
 -- invalidates 100% of that target's artifacts, and a changed exported
 -- interface invalidates exactly its transitive reverse-dependency cone.
+--
+-- INV-COMP-008 fail-closed fingerprint discipline: a cached artifact is
+-- reusable only when every SHA256 layer digest on both sides is exactly
+-- 32 bytes and equal. Empty or short digests never count as matching
+-- (two empty stamps must not reuse), a same-backend-lane target-profile
+-- drift (GHC source, word bits, or purity) is stale rather than
+-- untouched, and regeneration needs a well-formed 32-byte H_mstg
+-- checkpoint digest. Artifacts from a different backend lane stay
+-- untouched: they belong to a different target's plans.
 module AbiReusePlanner
   ( ModuleId
   , ReuseMode (..)
@@ -95,6 +104,25 @@ data RebuildAction
 newtype RebuildPlan = RebuildPlan
   { rpActions :: Map.Map ModuleId RebuildAction
   } deriving (Eq, Show)
+
+-- | A well-formed SHA256 digest is exactly 32 bytes. Anything else
+-- (empty, truncated, oversized) is a missing fingerprint, never a match.
+validSha256 :: B.ByteString -> Bool
+validSha256 digest = B.length digest == 32
+
+-- | All three global ABI layer digests are well-formed SHA256 values.
+layersValid :: ABI.ArtifactABI -> Bool
+layersValid abi =
+  validSha256 (ABI.abiWireSchemaHash abi)
+    && validSha256 (ABI.abiCallingAndClosureHash abi)
+    && validSha256 (ABI.abiRtsAndPrimopHash abi)
+
+-- | The cached artifact's backend lane equals the stamp's lane. A
+-- target-profile drift inside one lane (GHC source, bits, purity) makes
+-- the artifact stale for this stamp; a different lane is untouched.
+sameBackendLane :: CachedArtifact -> CompilerBuildStamp -> Bool
+sameBackendLane cached stamp =
+  ABI.tpBackend (ABI.abiTarget (caArtifactAbi cached)) == ABI.tpBackend (cbTarget stamp)
 
 -- | The empty dependency graph.
 emptyGraph :: DependencyGraph
@@ -182,27 +210,40 @@ planRebuild mode stamp cache graph =
       ModeStrictLegacy -> decideLegacy cached
       ModeReuseAbi -> decideReuseAbi moduleId cached
       ModeRegenCodegen -> decideRegen moduleId cached
-    -- Legacy: any compiler-binary change rebuilds everything.
+    -- Legacy: any compiler-binary change rebuilds everything; an
+    -- empty binary fingerprint on either side never counts as a match.
     decideLegacy cached
-      | cbCompilerBinaryHash stamp /= caCompilerBinaryHash cached =
+      | null (cbCompilerBinaryHash stamp)
+          || null (caCompilerBinaryHash cached)
+          || cbCompilerBinaryHash stamp /= caCompilerBinaryHash cached =
           RecompileFromSource
       | otherwise = ReuseCached
     -- Reuse: compare layered stamps; epoch and binary hash never
-    -- invalidate on their own.
+    -- invalidate on their own. A same-lane target-profile drift is
+    -- stale (recompile); a different backend lane stays untouched.
     decideReuseAbi moduleId cached
-      | ABI.abiTarget (caArtifactAbi cached) /= cbTarget stamp =
+      | ABI.abiTarget (caArtifactAbi cached) /= cbTarget stamp
+          && not (sameBackendLane cached stamp) =
           ReuseCached
+      | ABI.abiTarget (caArtifactAbi cached) /= cbTarget stamp =
+          RecompileFromSource
       | not (globalLayersMatch cached) =
           RecompileFromSource
       | moduleId `Set.member` invalidCone =
           RecompileFromSource
       | otherwise = ReuseCached
     -- Regen: skip Frontend\/Core on epoch-only changes; regenerate
-    -- backend atoms from cached H_mstg checkpoints.
+    -- backend atoms from cached H_mstg checkpoints. A malformed
+    -- checkpoint digest cannot be regenerated from: recompile.
     decideRegen moduleId cached
-      | ABI.abiTarget (caArtifactAbi cached) /= cbTarget stamp =
+      | ABI.abiTarget (caArtifactAbi cached) /= cbTarget stamp
+          && not (sameBackendLane cached stamp) =
           ReuseCached
+      | ABI.abiTarget (caArtifactAbi cached) /= cbTarget stamp =
+          RecompileFromSource
       | not (globalLayersMatch cached) =
+          RecompileFromSource
+      | not (validSha256 (caHmstg cached)) =
           RecompileFromSource
       | moduleId `Set.member` invalidCone =
           RecompileFromSource
@@ -218,7 +259,13 @@ planRebuild mode stamp cache graph =
         , ABI.abiExportedInterfaceHash = B.empty
         , ABI.abiBackendEpoch = cbBackendEpoch stamp
         }
-    globalLayersMatch cached = ABI.sameAbiLayers stampGlobal (caArtifactAbi cached)
+    -- Fail closed (INV-COMP-008): matching means well-formed 32-byte
+    -- SHA256 layer digests on both sides AND equal layers. Equal empty
+    -- or truncated digests are missing fingerprints, not matches.
+    globalLayersMatch cached =
+      layersValid stampGlobal
+        && layersValid (caArtifactAbi cached)
+        && ABI.sameAbiLayers stampGlobal (caArtifactAbi cached)
     invalidCone =
       transitiveCone (reverseDependents graph) (changedInterfaceModules stamp cache)
 
@@ -226,22 +273,27 @@ planRebuild mode stamp cache graph =
 -- against cached artifacts built under a different stamp: every module
 -- whose cached stamp is not link-compatible with the new stamp is
 -- refused loudly ('RefusedAbiMismatch') instead of silently reused.
--- Matching modules (including cross-target ones) stay reused.
+-- Matching modules stay reused; artifacts from a different backend
+-- lane stay untouched (not part of this target's link), while a
+-- same-lane target-profile drift or a malformed SHA256 fingerprint
+-- is refused.
 planForcedLink ::
   CompilerBuildStamp -> Map.Map ModuleId CachedArtifact -> RebuildPlan
 planForcedLink stamp cache =
   RebuildPlan
-    ( Map.mapWithKey
-        ( \_ cached ->
-            if ABI.abiTarget (caArtifactAbi cached) /= cbTarget stamp
-              then ReuseCached
-              else case ABI.checkLinkCompatible stampGlobal (caArtifactAbi cached) of
-                Right () -> ReuseCached
-                Left mismatch -> RefusedAbiMismatch (ABI.mismatchLayer mismatch)
-        )
-        cache
-    )
+    (Map.mapWithKey (\_ cached -> decideForced cached) cache)
   where
+    decideForced cached
+      | ABI.abiTarget (caArtifactAbi cached) /= cbTarget stamp
+          && not (sameBackendLane cached stamp) =
+          ReuseCached
+      | ABI.abiTarget (caArtifactAbi cached) /= cbTarget stamp =
+          RefusedAbiMismatch "target"
+      | not (layersValid stampGlobal && layersValid (caArtifactAbi cached)) =
+          RefusedAbiMismatch "sha256Fingerprint"
+      | otherwise = case ABI.checkLinkCompatible stampGlobal (caArtifactAbi cached) of
+          Right () -> ReuseCached
+          Left mismatch -> RefusedAbiMismatch (ABI.mismatchLayer mismatch)
     stampGlobal :: ABI.ArtifactABI
     stampGlobal =
       ABI.ArtifactABI
