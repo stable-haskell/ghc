@@ -31,6 +31,15 @@ public interface Stack {
   void pushContinuation(Info i);
 
   /**
+   * W289 cold underflow refusal for the fused-pop defaults below: thrown
+   * before either slot is popped, so a short stack is left exactly as
+   * found instead of half-popped (INV-STACK-001/002/003).
+   */
+  static IllegalStateException fusedPopUnderflow() {
+    return new IllegalStateException("fused frame pop exceeds stack depth");
+  }
+
+  /**
    * W279 fused frame pushes: argument slot plus its {@link Info} on top, in
    * one call (one pointer/rhw update, one {@code framesPushed} increment).
    * The defaults compose the paired {@code pushR}/{@code pushW} +
@@ -65,12 +74,20 @@ public interface Stack {
    * No safepoint sits inside any fused push/pop (INV-STACK-001..005).
    */
   default Object popRefFrame() {
+    // W289: prove both slots exist before the first pop (one depth read
+    // per lane; Fiber's override keeps its single-truncate fast lane).
+    if (depthRefs() < 2) {
+      throw fusedPopUnderflow();
+    }
     popR();
     return popR();
   }
 
   /** Word-lane twin of {@link #popRefFrame}: pops the Info, returns the word. */
   default long popWordFrame() {
+    if (depthRefs() < 1 || depthWords() < 1) {
+      throw fusedPopUnderflow();
+    }
     popR();
     return popW();
   }

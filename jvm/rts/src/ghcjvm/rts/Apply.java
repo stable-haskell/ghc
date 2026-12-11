@@ -225,7 +225,8 @@ public final class Apply {
     return pap.refAt(index);
   }
 
-  private static byte[] argRepsOf(Pap pap) {
+  /** W289: package-visible so {@link Pap} tails reuse this tableswitch. */
+  static byte[] argRepsOf(Pap pap) {
     return switch (pap.shapeTag) {
       case Pap.TAG_C0 -> Pap.canonicalReps(0, 0);
       case Pap.TAG_W1 -> Pap.canonicalReps(0, 1);
@@ -327,7 +328,8 @@ public final class Apply {
     pap.copyRefsInto(dst, dstPos);
   }
 
-  private static Info infoOf(Pap pap) {
+  /** W289: package-visible so {@link Pap} tails reuse this tableswitch. */
+  static Info infoOf(Pap pap) {
     return switch (pap.shapeTag) {
       case Pap.TAG_C0,
           Pap.TAG_W1,
@@ -510,101 +512,118 @@ public final class Apply {
   }
 
   /**
+   * W289 cold refusal for {@link #combineDrainedGeneral}: a drained frame run
+   * whose shape or depth does not match {@code k} (corrupt or hand-built
+   * stack). Thrown from the non-mutating pre-pass, before any pop, so the
+   * explicit stack is left exactly as found (INV-STACK-001/002/003).
+   */
+  private static IllegalStateException drainedFrameFault() {
+    return new IllegalStateException("drained ApplyFrame run is malformed or under-depth");
+  }
+
+  /**
    * W43-7 out-of-line general fold for {@link #combineDrained} deep stacks
-   * ({@code k >= 5}, rare). Byte-identical semantics to the former inline
-   * tail: pops {@code k} contiguous {@link ApplyFrame}s top-down, appends
-   * word/ref lanes in pop order with the head argument first, replays the
-   * rep suffix in application order (canonical table for short totals, grown
+   * ({@code k >= 5}, rare); W289 makes it zero-scratch (see the body note).
+   * Byte-identical semantics to the former scratch-array tail: pops
+   * {@code k} contiguous {@link ApplyFrame}s top-down, appends word/ref
+   * lanes in pop order with the head argument first, replays the rep
+   * suffix in application order (canonical table for short totals, grown
    * array past it; the unbounded suffix is never packed into an int
-   * bitmask), and adopts the fresh lanes. Scratch {@code kinds}/{@code
-   * wVals}/{@code rVals} never escape (same adopt contract). Explicit-stack
-   * traffic only ({@code topInfo}/{@code popR}/{@code popW}); no VarHandle
-   * ordering, safepoint, or black-hole state involved (INV-STACK-001/002/003
-   * unchanged from the inline body).
+   * bitmask), and adopts the fresh lanes. Explicit-stack traffic only
+   * ({@code topInfo}/{@code popR}/{@code popW} after the read-only
+   * pre-pass); no VarHandle ordering, safepoint, or black-hole state
+   * involved (INV-STACK-001/002/003 unchanged).
    */
   private static Pap combineDrainedGeneral(
       Fiber f, Pap pap, int headKind, long headW, Object headR, int k) {
-    int[] kinds = new int[k];
-    long[] wVals = new long[k];
-    Object[] rVals = new Object[k];
-    int wNew = 0;
-    int rNew = 0;
+    // W289 zero-scratch fold: a non-mutating pre-pass over the current
+    // segment's ref bank classifies the k frames top-down (the pop order),
+    // counts both lanes, and accumulates the rep suffix. Only the exact
+    // final lanes are then allocated and the pops store straight into
+    // them: no kinds/wVals/rVals scratch arrays (the former k>=5 tail
+    // allocated three). Bounds are proven before the first pop: every
+    // frame must sit inside the segment (ref frames need their argument
+    // slot) and the logical depths must cover the run, so a malformed
+    // stack refuses fail-closed with the stack untouched instead of
+    // faulting half-drained. Application order (head, then top-down
+    // pops), lane/rep correspondence, canonical reps for total <= 8, and
+    // the unbounded-suffix element fill past it are unchanged.
     Info refFrame = ApplyFrame.ref();
     Info wordFrame = ApplyFrame.word();
+    Info voidFrame = ApplyFrame.voidFrame();
+    Object[] stackR = f.rs;
+    int p = f.rsp;
+    int wNew = 0;
+    int rNew = 0;
+    int suffixMask = headKind == HEAD_REF ? 1 : 0;
+    int suffixBit = headKind == HEAD_VOID ? 0 : 1;
+    int addLen = suffixBit;
     for (int i = 0; i < k; i++) {
-      Info top = f.topInfo();
-      f.popR();
-      if (top == refFrame) {
-        rVals[i] = f.popR();
-        kinds[i] = HEAD_REF;
-        rNew++;
-      } else if (top == wordFrame) {
-        wVals[i] = f.popW();
-        kinds[i] = HEAD_WORD;
-        wNew++;
-      } else {
-        kinds[i] = HEAD_VOID;
+      if (p < 1) {
+        throw drainedFrameFault();
       }
+      Object top = stackR[p - 1];
+      if (top == refFrame) {
+        if (p < 2) {
+          throw drainedFrameFault();
+        }
+        p -= 2;
+        rNew++;
+        suffixMask |= 1 << suffixBit;
+        suffixBit++;
+        addLen++;
+      } else if (top == wordFrame) {
+        p -= 1;
+        wNew++;
+        suffixBit++;
+        addLen++;
+      } else if (top == voidFrame) {
+        p -= 1;
+      } else {
+        throw drainedFrameFault();
+      }
+    }
+    if (f.depthRefs() < rNew + k || f.depthWords() < wNew) {
+      throw drainedFrameFault();
     }
     // Flat-preserving lanes; adopt keeps flat shapes flat (see grownWords).
     byte[] pa = argRepsOf(pap);
     long[] nw = grownWords(pap, wNew + (headKind == HEAD_WORD ? 1 : 0));
     Object[] nr = grownRefs(pap, rNew + (headKind == HEAD_REF ? 1 : 0));
     // W10-2: canonical reps (zero byte[] allocation for total <= 8). The
-    // suffix replays application order: head first, then top-down pops.
-    // The unbounded suffix (k >= 5) is never packed into an int bitmask:
-    // Java int shifts wrap mod 32, so lane 32+ would decode to the wrong
-    // rep. Short totals use the canonical table; longer ones fill the
-    // fresh array element-by-element.
-    int addLen = headKind == HEAD_VOID ? 0 : 1;
-    for (int i = 0; i < k; i++) {
-      if (kinds[i] != HEAD_VOID) {
-        addLen++;
-      }
-    }
-    byte[] na;
-    if (pa.length + addLen <= Pap.CANONICAL_REPS_MAX_LEN) {
-      int suffixMask = 0;
-      int suffixBit = 0;
-      if (headKind == HEAD_REF) {
-        suffixMask |= 1;
-      }
-      if (headKind != HEAD_VOID) {
-        suffixBit++;
-      }
-      for (int i = 0; i < k; i++) {
-        if (kinds[i] == HEAD_REF) {
-          suffixMask |= (1 << suffixBit);
-        }
-        if (kinds[i] != HEAD_VOID) {
-          suffixBit++;
-        }
-      }
-      na = Pap.concatReps(pa, suffixMask, addLen);
-    } else {
-      na = growReps(pa, addLen);
-      int p = pa.length;
-      if (headKind != HEAD_VOID) {
-        na[p++] = headKind == HEAD_REF ? Abi.REP_REF : Abi.REP_INT;
-      }
-      for (int i = 0; i < k; i++) {
-        if (kinds[i] != HEAD_VOID) {
-          na[p++] = kinds[i] == HEAD_REF ? Abi.REP_REF : Abi.REP_INT;
-        }
-      }
-    }
+    // unbounded suffix (k >= 5, total > 8) is never packed into an int
+    // bitmask: Java int shifts wrap mod 32, so lane 32+ would decode to
+    // the wrong rep; longer totals fill the fresh array element-by-element
+    // during the pop loop below (suffixMask is only read on the short arm).
+    boolean canonical = pa.length + addLen <= Pap.CANONICAL_REPS_MAX_LEN;
+    byte[] na = canonical ? Pap.concatReps(pa, suffixMask, addLen) : growReps(pa, addLen);
     int wi = wordCountOf(pap);
     int ri = refCountOf(pap);
+    int np = pa.length;
     if (headKind == HEAD_WORD) {
       nw[wi++] = headW;
+      if (!canonical) {
+        na[np++] = Abi.REP_INT;
+      }
     } else if (headKind == HEAD_REF) {
       nr[ri++] = headR;
+      if (!canonical) {
+        na[np++] = Abi.REP_REF;
+      }
     }
     for (int i = 0; i < k; i++) {
-      if (kinds[i] == HEAD_WORD) {
-        nw[wi++] = wVals[i];
-      } else if (kinds[i] == HEAD_REF) {
-        nr[ri++] = rVals[i];
+      Info top = f.topInfo();
+      f.popR();
+      if (top == refFrame) {
+        nr[ri++] = f.popR();
+        if (!canonical) {
+          na[np++] = Abi.REP_REF;
+        }
+      } else if (top == wordFrame) {
+        nw[wi++] = f.popW();
+        if (!canonical) {
+          na[np++] = Abi.REP_INT;
+        }
       }
     }
     // W7-3: nw/nr/na are freshly allocated above and never escape: adopt.

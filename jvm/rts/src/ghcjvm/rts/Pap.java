@@ -1522,7 +1522,9 @@ public abstract sealed class Pap
    * Preserves the W9-4 zero-growth sharing identity for array-backed sources.
    */
   private Object[] snapshotRefs() {
-    int n = refCount();
+    // W289: sealed-shapeTag tableswitch readers (same values, same
+    // backing-share identity) instead of megamorphic virtual dispatch.
+    int n = Apply.refCountOf(this);
     if (n == 0) {
       return EMPTY_REFS;
     }
@@ -1531,13 +1533,13 @@ public abstract sealed class Pap
       return backing;
     }
     Object[] out = new Object[n];
-    copyRefsInto(out, 0);
+    Apply.copyRefsInto(this, out, 0);
     return out;
   }
 
   /** Snapshot of the word lane; sharing discipline mirrors {@link #snapshotRefs}. */
   private long[] snapshotWords() {
-    int n = wordCount();
+    int n = Apply.wordCountOf(this);
     if (n == 0) {
       return EMPTY_WORDS;
     }
@@ -1546,7 +1548,7 @@ public abstract sealed class Pap
       return backing;
     }
     long[] out = new long[n];
-    copyWordsInto(out, 0);
+    Apply.copyWordsInto(this, out, 0);
     return out;
   }
 
@@ -1749,9 +1751,9 @@ public abstract sealed class Pap
     // both carry the real entry after its wave materializes.
     Info eff = resolvedFun();
     if (left == 0) {
-      int nw = wordCount();
+      int nw = Apply.wordCountOf(this);
       long[] grown = new long[nw + 1];
-      copyWordsInto(grown, 0);
+      Apply.copyWordsInto(this, grown, 0);
       grown[nw] = w;
       // The reference lane is immutable and unchanged by a word apply: share
       // it instead of cloning (post-seal PAP payloads are never mutated).
@@ -1761,17 +1763,18 @@ public abstract sealed class Pap
     if (flat != null) {
       return flat;
     }
-    int nw = wordCount();
+    int nw = Apply.wordCountOf(this);
     long[] grown = new long[nw + 1];
-    copyWordsInto(grown, 0);
+    Apply.copyWordsInto(this, grown, 0);
     grown[nw] = w;
     // The reference lane is immutable and unchanged by a word apply: share
     // it instead of cloning (post-seal PAP payloads are never mutated).
     Object[] keepRefs = snapshotRefs();
     // W10-2: lane-only prefixes reuse the canonical layout (zero byte[]
     // allocation for total <= 8); exotic external prefixes copy verbatim.
-    byte[] nr = concatReps(argReps(), 0, 1);
-    return adopt(info(), eff, grown, keepRefs, nr, left);
+    // W289: tableswitch lane/rep/info readers, no virtual dispatch.
+    byte[] nr = concatReps(Apply.argRepsOf(this), 0, 1);
+    return adopt(Apply.infoOf(this), eff, grown, keepRefs, nr, left);
   }
 
   /**
@@ -1789,9 +1792,9 @@ public abstract sealed class Pap
     Info eff = resolvedFun();
     if (left == 0) {
       long[] keepWords = snapshotWords();
-      int nr = refCount();
+      int nr = Apply.refCountOf(this);
       Object[] grown = new Object[nr + 1];
-      copyRefsInto(grown, 0);
+      Apply.copyRefsInto(this, grown, 0);
       grown[nr] = r;
       return new Saturated(eff, keepWords, grown);
     }
@@ -1803,13 +1806,14 @@ public abstract sealed class Pap
       return flat;
     }
     long[] keepWords = snapshotWords();
-    int nr = refCount();
+    int nr = Apply.refCountOf(this);
     Object[] grown = new Object[nr + 1];
-    copyRefsInto(grown, 0);
+    Apply.copyRefsInto(this, grown, 0);
     grown[nr] = r;
     // W10-2: see applyWord for the canonical-layout sharing.
-    byte[] nreps = concatReps(argReps(), 1, 1);
-    return adopt(info(), eff, keepWords, grown, nreps, left);
+    // W289: tableswitch lane/rep/info readers, no virtual dispatch.
+    byte[] nreps = concatReps(Apply.argRepsOf(this), 1, 1);
+    return adopt(Apply.infoOf(this), eff, keepWords, grown, nreps, left);
   }
 
   /**
@@ -1842,8 +1846,9 @@ public abstract sealed class Pap
     // materialize (no backing array exists); empty lanes share the singleton.
     long[] keepWords = snapshotWords();
     Object[] keepRefs = snapshotRefs();
-    byte[] sharedReps = argReps().length == 0 ? EMPTY_REPS : argReps();
-    return adopt(info(), eff, keepWords, keepRefs, sharedReps, left);
+    byte[] reps0 = Apply.argRepsOf(this);
+    byte[] sharedReps = reps0.length == 0 ? EMPTY_REPS : reps0;
+    return adopt(Apply.infoOf(this), eff, keepWords, keepRefs, sharedReps, left);
   }
 
   /** Install saturated arguments onto {@code f} and set {@code f.next}. */
