@@ -755,7 +755,31 @@ public final class FoldShowLowering {
    * field rep. See Note [Boxed-Char consumer inline].
    */
   private record InlineUse(Closure consumer, Ident accFormal, Ident chFormal,
-      boolean boxedChar, boolean word8Char) {}
+      boolean boxedChar, boolean word8Char, boolean charDirect, Ident directField,
+      Expr directBody) {}
+
+  /*
+   * Note [Direct-field sink lane]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A boxed-Char builder sink usually only destructures its char
+   * (`case c of C# w -> sink acc w`) or discards it (counting sink). The
+   * boxed inline paid a per-byte `let chL = C# cw` ConRhs thunk plus box
+   * (and the applied-formal gate refused the case shape entirely, keeping
+   * the legacy ConE case). When the sole char use is that single-field
+   * C# case scrutinee, the case peels to its alt body and the field
+   * binder binds straight to the loop's `chr#` lane: no Con, no thunk.
+   * When the char is never referenced, chr#+C# vanish altogether. Any
+   * other use (escape, multi-use, wrong field rep, case-binder capture)
+   * declines fail-closed to the boxed/legacy path. See
+   * {@link #stripCharCase} and the gate in {@link #resolveInlineConsumer}.
+   */
+  private record CharCase(Ident field, Ident caseBinder, Expr body) {}
+
+  /** Mutable peel state for {@link #stripCharCase} (single match only). */
+  private static final class CharStrip {
+    boolean dup;
+    CharCase hit;
+  }
 
   /**
    * W34V: resolve the consumer {@code f} to an inlinable 2-argument closure.
@@ -846,13 +870,215 @@ public final class FoldShowLowering {
     }
     String accKey = fc.args().get(0).id().key();
     String chKey = fc.args().get(1).id().key();
+    // See Note [Direct-field sink lane]: a boxed char whose only use is
+    // the peeled C# case scrutinee (or no use at all) is admitted here;
+    // the applied-formal refusal below still guards every other shape.
+    boolean charDirect = false;
+    Ident directField = null;
+    Expr directBody = fc.body();
+    if (boxedChar) {
+      try {
+        CharCase cc = stripCharCase(fc.body(), chKey, charField);
+        if (cc != null && countRefs(cc.body(), chKey, Set.of()) == 0
+            && (cc.caseBinder() == null
+                || countRefs(cc.body(), cc.caseBinder().key(), Set.of()) == 0)) {
+          charDirect = true;
+          directField = cc.field();
+          directBody = cc.body();
+        } else if (cc == null && countRefs(fc.body(), chKey, Set.of()) == 0) {
+          charDirect = true;
+          directBody = fc.body();
+        }
+      } catch (NullPointerException | IndexOutOfBoundsException ex) {
+        charDirect = false;
+        directField = null;
+        directBody = fc.body();
+      }
+    }
     for (String k : freeFuns) {
-      if (closureKeys.contains(k) || k.equals(accKey) || k.equals(chKey)) {
+      if (closureKeys.contains(k) || k.equals(accKey)
+          || (k.equals(chKey) && !charDirect)) {
         return null;
       }
     }
     return new InlineUse(fc, fc.args().get(0).id(), fc.args().get(1).id(), boxedChar,
-        word8Char);
+        word8Char, charDirect, directField, directBody);
+  }
+
+  /**
+   * See Note [Direct-field sink lane]: peel the unique
+   * {@code case <ch> of C# w -> body} scrutinee-use to {@code body}
+   * (field binder left as a dangling key the caller substitutes with the
+   * loop's chr# lane binder). Null when no such single-field alg case
+   * exists; a second match marks {@code dup} and also answers null.
+   * Throws on malformed subtrees so the caller declines fail-closed.
+   */
+  private static CharCase stripCharCase(Expr body, String chKey, Rep charField) {
+    CharStrip st = new CharStrip();
+    Expr out = xformCharCase(body, chKey, charField, Set.of(), st);
+    return st.dup || st.hit == null ? null : new CharCase(st.hit.field(), st.hit.caseBinder(), out);
+  }
+
+  private static Expr xformCharCase(
+      Expr e, String chKey, Rep charField, Set<String> bound, CharStrip st) {
+    Expr cur = stripTick(e);
+    if (cur instanceof CaseE c) {
+      Expr scrut = stripTick(c.scrut());
+      Alt alt = c.alts() != null && c.alts().size() == 1 ? c.alts().get(0) : null;
+      Binder fb = alt == null || alt.binders() == null || alt.binders().size() != 1
+          ? null : alt.binders().get(0);
+      boolean peel = !bound.contains(chKey) && !st.dup
+          && scrut instanceof App a && a.fun() != null && chKey.equals(a.fun().key())
+          && a.args() != null && a.args().isEmpty()
+          && c.altType() != null && "alg".equals(c.altType().t())
+          && alt != null && alt.con() != null && fb != null && fb.id() != null
+          && fb.reps() != null && fb.reps().size() == 1
+          && charField.equals(fb.reps().get(0));
+      if (peel) {
+        if (st.hit != null) {
+          st.dup = true;
+          return cur;
+        }
+        Ident cbId = c.binder() == null ? null : c.binder().id();
+        st.hit = new CharCase(fb.id(), cbId, alt.rhs());
+        Set<String> inner = new LinkedHashSet<>(bound);
+        if (cbId != null) {
+          inner.add(cbId.key());
+        }
+        inner.add(fb.id().key());
+        return xformCharCase(alt.rhs(), chKey, charField, inner, st);
+      }
+      Expr newScrut = xformCharCase(c.scrut(), chKey, charField, bound, st);
+      Set<String> inner = new LinkedHashSet<>(bound);
+      if (c.binder() != null && c.binder().id() != null) {
+        inner.add(c.binder().id().key());
+      }
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      for (Alt a2 : c.alts()) {
+        Set<String> altScope = new LinkedHashSet<>(inner);
+        for (Binder ab : a2.binders()) {
+          altScope.add(ab.id().key());
+        }
+        alts.add(new Alt(a2.c(), a2.con(), a2.lit(), a2.binders(),
+            xformCharCase(a2.rhs(), chKey, charField, altScope, st)));
+      }
+      return new CaseE(newScrut, c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (cur instanceof LetE l) {
+      Set<String> rhsScope = new LinkedHashSet<>(bound);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      Set<String> bodyScope = new LinkedHashSet<>(rhsScope);
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          Set<String> clScope = new LinkedHashSet<>(rhsScope);
+          for (Binder a2 : cl.args()) {
+            clScope.add(a2.id().key());
+          }
+          binds.add(new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(),
+              cl.args(), xformCharCase(cl.body(), chKey, charField, clScope, st),
+              cl.typeReps(), cl.deadEnd())));
+        } else {
+          binds.add(b);
+        }
+        if (!l.rec()) {
+          bodyScope.add(b.binder().id().key());
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds),
+          xformCharCase(l.body(), chKey, charField, bodyScope, st));
+    }
+    return cur;
+  }
+
+  /** Scope-correct count of references to {@code key} (VarArg, App-fun, free). */
+  private static int countRefs(Expr e, String key, Set<String> bound) {
+    Expr cur = stripTick(e);
+    if (cur instanceof App app) {
+      int n = app.fun() != null && key.equals(app.fun().key()) && !bound.contains(key) ? 1 : 0;
+      if (app.args() != null) {
+        for (Arg a : app.args()) {
+          if (a instanceof VarArg v && key.equals(v.id().key()) && !bound.contains(key)) {
+            n++;
+          }
+        }
+      }
+      return n;
+    }
+    if (cur instanceof ConE c) {
+      int n = 0;
+      for (Arg a : c.args()) {
+        if (a instanceof VarArg v && key.equals(v.id().key()) && !bound.contains(key)) {
+          n++;
+        }
+      }
+      return n;
+    }
+    if (cur instanceof OpE o) {
+      int n = 0;
+      for (Arg a : o.args()) {
+        if (a instanceof VarArg v && key.equals(v.id().key()) && !bound.contains(key)) {
+          n++;
+        }
+      }
+      return n;
+    }
+    if (cur instanceof CaseE c) {
+      int n = countRefs(c.scrut(), key, bound);
+      Set<String> inner = new LinkedHashSet<>(bound);
+      inner.add(c.binder().id().key());
+      for (Alt alt : c.alts()) {
+        Set<String> altScope = new LinkedHashSet<>(inner);
+        for (Binder ab : alt.binders()) {
+          altScope.add(ab.id().key());
+        }
+        n += countRefs(alt.rhs(), key, altScope);
+      }
+      return n;
+    }
+    if (cur instanceof LetE l) {
+      int n = 0;
+      Set<String> rhsScope = new LinkedHashSet<>(bound);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      Set<String> bodyScope = new LinkedHashSet<>(rhsScope);
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          if (cl.free() != null) {
+            for (Ident f : cl.free()) {
+              if (key.equals(f.key()) && !rhsScope.contains(key)) {
+                n++;
+              }
+            }
+          }
+          Set<String> clScope = new LinkedHashSet<>(rhsScope);
+          for (Binder a2 : cl.args()) {
+            clScope.add(a2.id().key());
+          }
+          n += countRefs(cl.body(), key, clScope);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg a : cr.args()) {
+            if (a instanceof VarArg v && key.equals(v.id().key()) && !rhsScope.contains(key)) {
+              n++;
+            }
+          }
+        }
+        if (!l.rec()) {
+          bodyScope.add(b.binder().id().key());
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      return n + countRefs(l.body(), key, bodyScope);
+    }
+    return 0;
   }
 
   /**
@@ -1182,7 +1408,21 @@ public final class FoldShowLowering {
     App recCall = new App(goId, recArgs);
     Expr bumpStep = primCase(bump, i2B, recCall);
     Expr perByte;
-    if (inline != null && inline.boxedChar()) {
+    if (inline != null && inline.charDirect()) {
+      // See Note [Direct-field sink lane]: the peeled alt body runs over
+      // the chr# lane binder directly (or the char is dead and chr# is
+      // skipped below); no per-byte Con box or let thunk at all.
+      Map<String, Ident> sub = new LinkedHashMap<>();
+      sub.put(inline.accFormal().key(), accF.id());
+      sub.put(inline.chFormal().key(), cwB.id());
+      if (inline.directField() != null) {
+        sub.put(inline.directField().key(), cwB.id());
+      }
+      Expr inlinedBody = inlineSubst(inline.directBody(), sub, taken);
+      perByte = new CaseE(inlinedBody, rB,
+          new AltType("poly", 0, null, null),
+          List.of(new Alt("default", null, null, List.of(), bumpStep)));
+    } else if (inline != null && inline.boxedChar()) {
       Binder chL = tmpBinder(taken, "fsK", Rep.LIFTED);
       Map<String, Ident> sub = new LinkedHashMap<>();
       sub.put(inline.accFormal().key(), accF.id());
@@ -1224,7 +1464,8 @@ public final class FoldShowLowering {
     }
     // See Note [Unboxed-Word8 consumer lane]: chr# is identity-to-bytes
     // here (ASCII digits), so the WORD8 lane feeds w8B straight through.
-    Expr chrStep = inline != null && inline.word8Char() ? perByte
+    Expr chrStep = inline != null && (inline.word8Char()
+        || (inline.charDirect() && inline.directField() == null)) ? perByte
         : primCase(new OpE(primop("chr#"), List.of(new VarArg(w8B.id())),
             List.of(Rep.INT), null), cwB, perByte);
     Expr idxStep = primCase(new OpE(primop("indexWord8Array#"),

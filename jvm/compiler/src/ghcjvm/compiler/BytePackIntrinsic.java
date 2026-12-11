@@ -91,6 +91,7 @@ public final class BytePackIntrinsic {
    * the per-attempt {@code List.of} allocations from the pack/index
    * dispatchers. Shapes are value-identical to the inlined lists.
    */
+  private static final List<Rep> SHAPE_NIL = List.of();
   private static final List<Rep> SHAPE_CONS = List.of(Rep.LIFTED, Rep.LIFTED);
   private static final List<Rep> SHAPE_W8 = List.of(Rep.WORD);
   private static final List<Rep> SHAPE_W8_8 = List.of(Rep.WORD8);
@@ -110,6 +111,20 @@ public final class BytePackIntrinsic {
     List<Binder> args = cl.args();
     if (args == null) {
       return null;
+    }
+    // W280-s3d: the common all-live shape (builder/pack workers) returns
+    // the caller's list untouched — no filtered copy per attempt. Callers
+    // only read the result, so sharing is sound (same B3 iterator-free
+    // indexed scan first).
+    boolean anyVoid = false;
+    for (int i = 0, n = args.size(); i < n; i++) {
+      if (Codegen.isVoidFormal(args.get(i))) {
+        anyVoid = true;
+        break;
+      }
+    }
+    if (!anyVoid) {
+      return args;
     }
     List<Binder> live = new ArrayList<>(args.size());
     for (int i = 0, n = args.size(); i < n; i++) {
@@ -131,6 +146,22 @@ public final class BytePackIntrinsic {
   private static List<Rep> liveReps(List<Rep> res) {
     if (res == null) {
       return List.of();
+    }
+    // W280-s3d: all-live result reps (the pack/index dispatchers) return
+    // the input list untouched instead of allocating a filtered copy.
+    boolean anyVoid = false;
+    for (int i = 0, n = res.size(); i < n; i++) {
+      Rep r = res.get(i);
+      if (r == null) {
+        return null;
+      }
+      if (r.isVoid()) {
+        anyVoid = true;
+        break;
+      }
+    }
+    if (!anyVoid) {
+      return res;
     }
     List<Rep> out = new ArrayList<>(res.size());
     for (int i = 0, n = res.size(); i < n; i++) {
@@ -245,16 +276,18 @@ public final class BytePackIntrinsic {
     // descriptors, and the helper only builds values of the resolved
     // descriptors. B3-2 single-pass hits: descriptor and table key arrive
     // together, so the six second-pass key scans are gone.
-    CtorHit cons = findCtorKey(doc, ":", SHAPE_CONS);
-    CtorHit nil = findCtorKey(doc, "[]", List.of());
-    CtorHit w8 = findCtorKey(doc, "W8#", SHAPE_W8);
-    CtorHit fptr = findCtorKey(doc, "ForeignPtr", SHAPE_FPTR);
-    CtorHit plain = findCtorKey(doc, "PlainPtr", SHAPE_PLAIN);
-    CtorHit bsBoxed = findCtorKey(doc, "BS", SHAPE_BS_BOXED);
+    // W280-s3d: one constructor-table pass resolves all seven pack hits
+    // (was seven entrySet scans per builder-sink pack attempt).
+    PackCtors found = resolvePackCtors(doc);
+    CtorHit cons = found.cons();
+    CtorHit nil = found.nil();
+    CtorHit w8 = found.w8();
+    CtorHit fptr = found.fptr();
+    CtorHit plain = found.plain();
     boolean unpacked = false;
-    CtorHit bs = bsBoxed;
+    CtorHit bs = found.bsBoxed();
     if (bs == null) {
-      bs = findCtorKey(doc, "BS", SHAPE_BS);
+      bs = found.bsUnpacked();
       unpacked = bs != null;
     }
     if (cons == null || nil == null || w8 == null || fptr == null || plain == null || bs == null) {
@@ -471,13 +504,14 @@ public final class BytePackIntrinsic {
    * HashMap} (buckets, nodes, boxing) with zero allocation; first-index
    * wins exactly like the {@code putIfAbsent} loop it replaces.
    */
-  private static Integer indexOfFormal(List<Binder> live, String key) {
+  private static int indexOfFormal(List<Binder> live, String key) {
+    // W280-s3d: primitive -1 sentinel instead of a boxed Integer per probe.
     for (int i = 0; i < live.size(); i++) {
       if (live.get(i).id().key().equals(key)) {
         return i;
       }
     }
-    return null;
+    return -1;
   }
 
   /**
@@ -495,26 +529,26 @@ public final class BytePackIntrinsic {
   private static int[] matchIndexFormals(Closure cl, List<Binder> live) {
     Map<String, String> scrutTycon = new LinkedHashMap<>();
     collectAlgScruts(cl.body(), scrutTycon);
-    Integer idxPos = null;
-    Integer bsPos = null;
+    int idxPos = -1;
+    int bsPos = -1;
     for (Map.Entry<String, String> e : scrutTycon.entrySet()) {
-      Integer p = indexOfFormal(live, e.getKey());
-      if (p == null) {
+      int p = indexOfFormal(live, e.getKey());
+      if (p < 0) {
         continue;
       }
       if ("Int".equals(e.getValue())) {
-        if (idxPos != null && !idxPos.equals(p)) {
+        if (idxPos >= 0 && idxPos != p) {
           return null;
         }
         idxPos = p;
       } else if ("ByteString".equals(e.getValue())) {
-        if (bsPos != null && !bsPos.equals(p)) {
+        if (bsPos >= 0 && bsPos != p) {
           return null;
         }
         bsPos = p;
       }
     }
-    if (idxPos == null || bsPos == null || idxPos.equals(bsPos)) {
+    if (idxPos < 0 || bsPos < 0 || idxPos == bsPos) {
       return null;
     }
     if (live.size() == 2) {
@@ -583,6 +617,47 @@ public final class BytePackIntrinsic {
    * preference order (same-document-unit first, otherwise first match).
    */
   private record CtorHit(Jstg.Constructor ctor, String key) {}
+
+  /** W280-s3d: all pack constructor hits from one table pass. */
+  private record PackCtors(CtorHit cons, CtorHit nil, CtorHit w8, CtorHit fptr,
+      CtorHit plain, CtorHit bsBoxed, CtorHit bsUnpacked) {}
+
+  /**
+   * W280-s3d single-pass pack hit resolution with {@link #findCtorKey}'s
+   * exact preference per slot (same-document unit first, else first
+   * match): seven scans of the constructor table per pack attempt become
+   * one indexed pass over pre-interned shapes ({@link #SHAPE_NIL} included).
+   */
+  private static PackCtors resolvePackCtors(Jstg.Doc doc) {
+    CtorHit[] hits = new CtorHit[7];
+    boolean[] unitWon = new boolean[7];
+    for (var e : doc.constructors().entrySet()) {
+      Jstg.Constructor c = e.getValue();
+      if (c == null || c.id() == null || c.id().name() == null) {
+        continue;
+      }
+      int slot = switch (c.id().name()) {
+        case ":" -> SHAPE_CONS.equals(c.fieldReps()) ? 0 : -1;
+        case "[]" -> SHAPE_NIL.equals(c.fieldReps()) ? 1 : -1;
+        case "W8#" -> SHAPE_W8.equals(c.fieldReps()) ? 2 : -1;
+        case "ForeignPtr" -> SHAPE_FPTR.equals(c.fieldReps()) ? 3 : -1;
+        case "PlainPtr" -> SHAPE_PLAIN.equals(c.fieldReps()) ? 4 : -1;
+        case "BS" -> SHAPE_BS_BOXED.equals(c.fieldReps()) ? 5
+            : SHAPE_BS.equals(c.fieldReps()) ? 6 : -1;
+        default -> -1;
+      };
+      if (slot < 0 || unitWon[slot]) {
+        continue;
+      }
+      if (doc.unit() != null && doc.unit().equals(c.id().unit())) {
+        hits[slot] = new CtorHit(c, e.getKey());
+        unitWon[slot] = true;
+      } else if (hits[slot] == null) {
+        hits[slot] = new CtorHit(c, e.getKey());
+      }
+    }
+    return new PackCtors(hits[0], hits[1], hits[2], hits[3], hits[4], hits[5], hits[6]);
+  }
 
   private static CtorHit findCtorKey(Jstg.Doc doc, String name, List<Rep> fields) {
     CtorHit any = null;
