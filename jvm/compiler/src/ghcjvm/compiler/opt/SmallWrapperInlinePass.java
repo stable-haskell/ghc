@@ -200,6 +200,32 @@ import java.util.Set;
  * substitution map is pre-sized from the formal count. Every rewrite
  * decision is unchanged.
  *
+ * <p>Note [Graal-35B wrapper budget and computed free keys]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The node budget alone admits a 48-node case body whose duplicated
+ * alternatives bloat every caller past GraalVM's default 35-byte
+ * {@code MaxInlineSize} (the budget {@code SingleEntryThunkLowering}
+ * charges emitted force bytes against), so registration additionally
+ * charges an emitted-byte estimate ({@link #graalBodyBytes}): loads and
+ * the apply invoke for applications, allocation for constructors,
+ * primop cascades for {@code OpE}, and the scrutinee plus <em>every</em>
+ * alternative for a {@code CaseE} (an inlined copy duplicates all of
+ * them, unlike a thunk force which runs one arm). A scrutinizing or
+ * nested-closure body over the 35-byte budget registers nothing;
+ * straight-line primop/application/constructor cascades keep the node
+ * budget alone, because they emit flat code with no join to duplicate.
+ * Successful inlines also charge their byte estimate against
+ * per-wrapper/per-document byte budgets, so total duplicated bytecode
+ * stays bounded independently of site and node counts. Chained hops
+ * through the re-drive obey the same byte gate (the first hop is
+ * unchanged, exactly as the scrutiny gate left it): a wide
+ * scrutiny-free link may inline at its own call sites but does not
+ * multiply into every outer expansion. Finally, the site capture veto
+ * uses free keys <em>computed</em> from the body (scope-aware walk,
+ * formals bound) unioned with the declared closure {@code free} list:
+ * a stale free list that omits a body free key can no longer smuggle a
+ * capture past the veto when a site binder rebinds that key.
+ *
  * <p>Note [Nested-closure monomorphic wrapper inline]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * A wrapper body holding a nested closure used to refuse registration
@@ -262,6 +288,25 @@ public final class SmallWrapperInlinePass implements JstgPass {
 
   /** Node-weighted per-document inline budget (see {@link #MAX_INLINE_NODES_PER_WRAPPER}). */
   static final int MAX_INLINE_NODES_PER_DOC = MAX_SITES_PER_DOC * MAX_BODY_NODES;
+
+  /**
+   * GraalVM default {@code MaxInlineSize} in emitted bytecode bytes,
+   * matching {@code SingleEntryThunkLowering.GRAAL_MAX_INLINE_BYTES}.
+   * See Note [Graal-35B wrapper budget and computed free keys].
+   */
+  static final int GRAAL_MAX_INLINE_BYTES = 35;
+
+  /** Saturating sentinel for {@link #graalBodyBytes}: any over-budget shape. */
+  private static final int GRAAL_OVER_BUDGET = GRAAL_MAX_INLINE_BYTES + 1;
+
+  /** Maximum case/let nesting depth the byte estimator charges before saturating. */
+  private static final int GRAAL_MAX_DEPTH = 6;
+
+  /** Byte-weighted per-wrapper inline budget (see {@link #MAX_INLINE_NODES_PER_WRAPPER}). */
+  static final int MAX_GRAAL_BYTES_PER_WRAPPER = MAX_SITES_PER_WRAPPER * GRAAL_MAX_INLINE_BYTES;
+
+  /** Byte-weighted per-document inline budget (see {@link #MAX_GRAAL_BYTES_PER_WRAPPER}). */
+  static final int MAX_GRAAL_BYTES_PER_DOC = MAX_SITES_PER_DOC * GRAAL_MAX_INLINE_BYTES;
 
   /** Profiling-agnostic cost centres a wrapper body may carry. */
   private static final Set<String> AGNOSTIC_CCS = Set.of("none", "dont-care");
@@ -435,8 +480,13 @@ public final class SmallWrapperInlinePass implements JstgPass {
     }
   }
 
-  /** One inlinable wrapper: its formals, body, and free keys. */
-  private record Wrapper(List<Binder> formals, Expr body, Set<String> freeKeys, int bodyNodes) {}
+  /**
+   * One inlinable wrapper: its formals, body, free keys (declared union
+   * body-computed, see Note [Graal-35B wrapper budget and computed free
+   * keys]), node count, and emitted-byte estimate.
+   */
+  private record Wrapper(List<Binder> formals, Expr body, Set<String> freeKeys, int bodyNodes,
+      int graalBytes) {}
 
   /** True when every formal rides at most one representation lane. */
   private static boolean isMonomorphicFormal(Binder b) {
@@ -527,6 +577,9 @@ public final class SmallWrapperInlinePass implements JstgPass {
     /** Node-weighted charges per wrapper (see Note [Nested-closure monomorphic wrapper inline]). */
     final Map<String, Integer> nodesPerWrapper = new HashMap<>();
     int totalNodes;
+    /** Byte-weighted charges per wrapper (see Note [Graal-35B wrapper budget and computed free keys]). */
+    final Map<String, Integer> graalPerWrapper = new HashMap<>();
+    int totalGraalBytes;
     final java.util.ArrayDeque<String> chain = new java.util.ArrayDeque<>();
     /**
      * Mirror of {@link #chain} for O(1) membership: the deque stays the
@@ -586,6 +639,15 @@ public final class SmallWrapperInlinePass implements JstgPass {
     if (stats.nodes() > MAX_BODY_NODES) {
       return;
     }
+    // See Note [Graal-35B wrapper budget and computed free keys]: a
+    // scrutinizing or nested-closure body over the 35-byte emitted
+    // budget registers nothing (its copied join/allocation shape would
+    // bloat every caller); straight-line cascades keep the node budget.
+    int graalBytes = graalBodyBytes(cl.body());
+    if ((stats.hasClosure() || containsScrutiny(cl.body()))
+        && graalBytes > GRAAL_MAX_INLINE_BYTES) {
+      return;
+    }
     // See Note [Nested-closure monomorphic wrapper inline]: a body with
     // nested closures registers only for monomorphic formals over
     // non-dead-end nested closures; every other shape keeps the call.
@@ -621,11 +683,13 @@ public final class SmallWrapperInlinePass implements JstgPass {
       ambiguous.add(key);
       return;
     }
-    Set<String> freeKeys = new HashSet<>();
-    for (Ident f : cl.free()) {
-      freeKeys.add(f.key());
-    }
-    wrappers.put(key, new Wrapper(List.copyOf(cl.args()), cl.body(), Set.copyOf(freeKeys), stats.nodes()));
+    // See Note [Graal-35B wrapper budget and computed free keys]: the
+    // site veto keys are the declared free list unioned with the free
+    // keys computed from the body, so a stale free list cannot hide a
+    // capturable reference from registration.
+    Set<String> freeKeys = computedFreeKeys(cl);
+    wrappers.put(key, new Wrapper(List.copyOf(cl.args()), cl.body(), Set.copyOf(freeKeys),
+        stats.nodes(), graalBytes));
     ctx.recordMatch(NAME, WRAP_INLINE);
   }
 
@@ -739,6 +803,242 @@ public final class SmallWrapperInlinePass implements JstgPass {
    * the census counts exactly the nodes the old counter counted and
    * reports a closure exactly where the old scan did.
    */
+  /**
+   * Saturating add for the byte estimator: any sum past the budget
+   * collapses to the over-budget sentinel (fail closed, no overflow).
+   */
+  private static int satAdd(int a, int b) {
+    int r = a + b;
+    return r < 0 || r > GRAAL_OVER_BUDGET ? GRAAL_OVER_BUDGET : r;
+  }
+
+  /**
+   * Estimated emitted bytes of one inlined copy of {@code e}. Charges
+   * mirror the {@code SingleEntryThunkLowering} force estimator
+   * (application loads plus invoke, constructor allocation, literal
+   * load), extended with primop cascades, {@code let} allocation
+   * shells, and case joins charged over <em>all</em> alternatives
+   * because a copy duplicates every arm. Ticks are free. Any malformed
+   * or over-deep shape saturates to {@link #GRAAL_OVER_BUDGET}. See
+   * Note [Graal-35B wrapper budget and computed free keys].
+   */
+  private static int graalBodyBytes(Expr e) {
+    return graalBodyBytes(e, 0);
+  }
+
+  private static int graalBodyBytes(Expr e, int depth) {
+    if (e == null || depth > GRAAL_MAX_DEPTH) {
+      return GRAAL_OVER_BUDGET;
+    }
+    if (e instanceof TickE t) {
+      return graalBodyBytes(t.body(), depth);
+    }
+    if (e instanceof LitE) {
+      return 4;
+    }
+    if (e instanceof App a) {
+      if (a.fun() == null || a.args() == null) {
+        return GRAAL_OVER_BUDGET;
+      }
+      for (Arg arg : a.args()) {
+        if (arg == null) {
+          return GRAAL_OVER_BUDGET;
+        }
+      }
+      return satAdd(6, satAdd(3 * a.args().size(), 0));
+    }
+    if (e instanceof ConE c) {
+      if (c.con() == null || c.args() == null) {
+        return GRAAL_OVER_BUDGET;
+      }
+      for (Arg arg : c.args()) {
+        if (arg == null) {
+          return GRAAL_OVER_BUDGET;
+        }
+      }
+      return satAdd(8, 4 * c.args().size());
+    }
+    if (e instanceof OpE o) {
+      if (o.op() == null || o.args() == null) {
+        return GRAAL_OVER_BUDGET;
+      }
+      for (Arg arg : o.args()) {
+        if (arg == null) {
+          return GRAAL_OVER_BUDGET;
+        }
+      }
+      return satAdd(5, 3 * o.args().size());
+    }
+    if (e instanceof CaseE c) {
+      if (c.alts() == null || c.alts().isEmpty()) {
+        return GRAAL_OVER_BUDGET;
+      }
+      int total = c.scrut() == null ? 4 : graalBodyBytes(c.scrut(), depth + 1);
+      if (total > GRAAL_MAX_INLINE_BYTES) {
+        return GRAAL_OVER_BUDGET;
+      }
+      total = satAdd(total, 4);
+      for (Alt alt : c.alts()) {
+        if (alt == null || alt.rhs() == null) {
+          return GRAAL_OVER_BUDGET;
+        }
+        total = satAdd(total, satAdd(2, graalBodyBytes(alt.rhs(), depth + 1)));
+        if (total > GRAAL_MAX_INLINE_BYTES) {
+          return GRAAL_OVER_BUDGET;
+        }
+      }
+      return total;
+    }
+    if (e instanceof LetE l) {
+      if (l.binds() == null || l.body() == null) {
+        return GRAAL_OVER_BUDGET;
+      }
+      // A let shell itself emits no bytecode beyond its binders'
+      // allocation stores, already charged per bind below.
+      int total = 2;
+      for (Bind b : l.binds()) {
+        if (b == null || b.rhs() == null) {
+          return GRAAL_OVER_BUDGET;
+        }
+        total = satAdd(total, graalRhsBytes(b.rhs(), depth + 1));
+        if (total > GRAAL_MAX_INLINE_BYTES) {
+          return GRAAL_OVER_BUDGET;
+        }
+      }
+      return satAdd(total, graalBodyBytes(l.body(), depth + 1));
+    }
+    return GRAAL_OVER_BUDGET;
+  }
+
+  /** Emitted-byte charge of one {@code let} right-hand side in a copy. */
+  private static int graalRhsBytes(Rhs rhs, int depth) {
+    if (rhs instanceof Closure c) {
+      if (c.args() == null || c.body() == null) {
+        return GRAAL_OVER_BUDGET;
+      }
+      return satAdd(satAdd(8, 2 * c.args().size()), graalBodyBytes(c.body(), depth));
+    }
+    if (rhs instanceof ConRhs cr) {
+      if (cr.args() == null) {
+        return GRAAL_OVER_BUDGET;
+      }
+      return satAdd(8, 4 * cr.args().size());
+    }
+    return GRAAL_OVER_BUDGET;
+  }
+
+  /**
+   * Free keys the site capture veto must honor: the closure's declared
+   * {@code free} list unioned with the scope-aware free keys computed
+   * from the body with the formals bound. Registration-time only; the
+   * walk allocates branch copies deliberately (correctness over
+   * throughput on this cold census). See Note [Graal-35B wrapper
+   * budget and computed free keys].
+   */
+  private static Set<String> computedFreeKeys(Closure cl) {
+    Set<String> out = new HashSet<>();
+    for (Ident f : cl.free()) {
+      if (f != null) {
+        out.add(f.key());
+      }
+    }
+    Set<String> bound = new HashSet<>();
+    for (Binder a : cl.args()) {
+      bound.add(a.id().key());
+    }
+    collectFree(cl.body(), bound, out);
+    return out;
+  }
+
+  /** Scope-aware free-key collection over one expression. */
+  private static void collectFree(Expr e, Set<String> bound, Set<String> out) {
+    if (e == null) {
+      return;
+    }
+    if (e instanceof App a) {
+      if (a.fun() != null && !bound.contains(a.fun().key())) {
+        out.add(a.fun().key());
+      }
+      collectFreeArgs(a.args(), bound, out);
+      return;
+    }
+    if (e instanceof ConE c) {
+      collectFreeArgs(c.args(), bound, out);
+      return;
+    }
+    if (e instanceof OpE o) {
+      collectFreeArgs(o.args(), bound, out);
+      return;
+    }
+    if (e instanceof CaseE c) {
+      collectFree(c.scrut(), bound, out);
+      Set<String> inner = new HashSet<>(bound);
+      if (c.binder() != null) {
+        inner.add(c.binder().id().key());
+      }
+      for (Alt alt : c.alts()) {
+        Set<String> altBound = new HashSet<>(inner);
+        for (Binder b : alt.binders()) {
+          altBound.add(b.id().key());
+        }
+        collectFree(alt.rhs(), altBound, out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      Set<String> groupKeys = new HashSet<>();
+      for (Bind b : l.binds()) {
+        groupKeys.add(b.binder().id().key());
+      }
+      Set<String> rhsBound = new HashSet<>(bound);
+      if (l.rec()) {
+        rhsBound.addAll(groupKeys);
+      }
+      for (Bind b : l.binds()) {
+        collectFreeRhs(b.rhs(), rhsBound, out);
+      }
+      Set<String> bodyBound = new HashSet<>(bound);
+      bodyBound.addAll(groupKeys);
+      collectFree(l.body(), bodyBound, out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectFree(t.body(), bound, out);
+    }
+  }
+
+  /** Free-key collection over the variable arguments of one application. */
+  private static void collectFreeArgs(List<Arg> args, Set<String> bound, Set<String> out) {
+    if (args == null) {
+      return;
+    }
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v && v.id() != null && !bound.contains(v.id().key())) {
+        out.add(v.id().key());
+      }
+    }
+  }
+
+  /** Free-key collection over one right-hand side (nested closure formals bound). */
+  private static void collectFreeRhs(Rhs rhs, Set<String> bound, Set<String> out) {
+    if (rhs instanceof Closure c) {
+      for (Ident f : c.free()) {
+        if (f != null && !bound.contains(f.key())) {
+          out.add(f.key());
+        }
+      }
+      Set<String> inner = new HashSet<>(bound);
+      for (Binder a : c.args()) {
+        inner.add(a.id().key());
+      }
+      collectFree(c.body(), inner, out);
+      return;
+    }
+    if (rhs instanceof ConRhs cr) {
+      collectFreeArgs(cr.args(), bound, out);
+    }
+  }
+
   /** Expression-node count plus nested-closure presence in one walk. */
   private static BodyStats bodyStats(Expr e) {
     if (e instanceof App) {
@@ -1032,7 +1332,10 @@ public final class SmallWrapperInlinePass implements JstgPass {
     if (st.total >= MAX_SITES_PER_DOC
         || st.perWrapper.getOrDefault(funKey, 0) >= MAX_SITES_PER_WRAPPER
         || st.totalNodes + w.bodyNodes() > MAX_INLINE_NODES_PER_DOC
-        || st.nodesPerWrapper.getOrDefault(funKey, 0) + w.bodyNodes() > MAX_INLINE_NODES_PER_WRAPPER) {
+        || st.nodesPerWrapper.getOrDefault(funKey, 0) + w.bodyNodes() > MAX_INLINE_NODES_PER_WRAPPER
+        || st.totalGraalBytes + w.graalBytes() > MAX_GRAAL_BYTES_PER_DOC
+        || st.graalPerWrapper.getOrDefault(funKey, 0) + w.graalBytes()
+            > MAX_GRAAL_BYTES_PER_WRAPPER) {
       return a;
     }
     // See Note [Chained wrapper collapse]: a call naming a wrapper already
@@ -1067,6 +1370,13 @@ public final class SmallWrapperInlinePass implements JstgPass {
     // for the fused-call shape this protects). A direct call-site inline
     // (empty delegation stack) is unchanged.
     if (!st.delegation.isEmpty() && containsScrutiny(w.body())) {
+      return a;
+    }
+    // See Note [Graal-35B wrapper budget and computed free keys]: a
+    // chained hop over the 35-byte budget keeps the call even when
+    // scrutiny-free, so a wide link cannot multiply into every outer
+    // expansion; its own call sites still inline on the first hop.
+    if (!st.delegation.isEmpty() && w.graalBytes() > GRAAL_MAX_INLINE_BYTES) {
       return a;
     }
     // See Note [Small wrapper inline]: every bound local is freshened so
@@ -1104,6 +1414,8 @@ public final class SmallWrapperInlinePass implements JstgPass {
       }
       st.total++;
       st.totalNodes += w.bodyNodes();
+      st.totalGraalBytes += w.graalBytes();
+      st.graalPerWrapper.put(funKey, st.graalPerWrapper.getOrDefault(funKey, 0) + w.graalBytes());
       st.nodesPerWrapper.put(funKey, st.nodesPerWrapper.getOrDefault(funKey, 0) + w.bodyNodes());
       bumpCount(st.perWrapper, funKey);
       st.ctx.recordRewrite(NAME, WRAP_INLINE);

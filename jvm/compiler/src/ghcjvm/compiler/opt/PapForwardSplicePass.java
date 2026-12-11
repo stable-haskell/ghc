@@ -123,8 +123,14 @@ import java.util.Set;
  * alive for every site); a fan over a proved known callee still fails
  * closed here because {@link StagedPapCompletePass} owns
  * exact-saturation completion for known callees and runs immediately
- * before this pass, and a fan over an enclosing-scope local callee
- * fails closed as a staged chain (its own level decides saturation).
+ * before this pass. A fan over an enclosing formal callee splices
+ * under the tighter bounded-fan budgets ({@link #fanWithinBudget}):
+ * its fused call goes through the same checked apply entry points a
+ * single use uses, and the staged arguments are atoms whose references
+ * alone duplicate, so a small fan over a formal callee drops the Pap
+ * exactly like a small external fan. A fan over a let-bound callee
+ * (the previous chain link) still fails closed: its own level decides
+ * saturation, as before, and an over-budget fan keeps the staging.
  * The one rebinding that stays transparent is a
  * trivial self-rebinding ({@code t = t}: a zero-argument non-bottom
  * non-attributing closure over a bare same-key reference) of a sensitive
@@ -173,6 +179,19 @@ public final class PapForwardSplicePass implements JstgPass {
 
   /** Minimum fixpoint sweeps over one document (rewrites are monotone). */
   private static final int MAX_ITERS = 8;
+
+  /**
+   * Bounded-fan budgets (see Note [Pap-forward splice]): a fan duplicates
+   * the staged argument references at every site, so site count, staged
+   * width, duplicated references, fused width, and newly captured keys
+   * are all capped; anything past a cap keeps the staging binding.
+   */
+  static final int MAX_FAN_SITES_EXTERNAL = 8;
+  static final int MAX_FAN_SITES_LOCAL = 4;
+  static final int MAX_FAN_STAGED_ARGS = 8;
+  static final int MAX_FAN_DUPLICATED_REFS = 32;
+  static final int MAX_FAN_FUSED_ARGS = 16;
+  static final int MAX_FAN_CAPTURE_KEYS = 8;
 
   /**
    * Fixpoint sweep bound for one document: every changing sweep drops at
@@ -385,8 +404,12 @@ public final class PapForwardSplicePass implements JstgPass {
       above.add(a.id().key());
     }
     // Mutable working tick path: TickE bodies extend it in place (see
-    // Note [Shared working scopes in pap-forward-splice]).
-    Expr body = rewriteExpr(ctx, arities, deadEnds, cl.body(), new ArrayList<>(), above);
+    // Note [Shared working scopes in pap-forward-splice]). The formal
+    // set starts as the top-level formals and tracks closure formals
+    // only (see fanWithinBudget callers): a let-bound callee is a chain
+    // link, a formal callee is not.
+    Expr body = rewriteExpr(ctx, arities, deadEnds, cl.body(), new ArrayList<>(), above,
+        new HashSet<>(above));
     if (body == cl.body()) {
       return b;
     }
@@ -400,10 +423,11 @@ public final class PapForwardSplicePass implements JstgPass {
    * boundaries; {@code above} holds every binder key in scope.
    */
   private static Expr rewriteExpr(OptCtx ctx, Map<String, Integer> arities,
-      Set<String> deadEnds, Expr e, List<String> ticks, Set<String> above) {
+      Set<String> deadEnds, Expr e, List<String> ticks, Set<String> above,
+      Set<String> formals) {
     if (e instanceof CaseE c) {
       Expr scrut = c.scrut() == null ? null
-          : rewriteExpr(ctx, arities, deadEnds, c.scrut(), ticks, above);
+          : rewriteExpr(ctx, arities, deadEnds, c.scrut(), ticks, above, formals);
       // See Note [Shared working scopes in pap-forward-splice]: one
       // shared scope for the whole case.
       boolean addedCb = c.binder() != null && scopeAdd(above, c.binder().id().key());
@@ -414,7 +438,7 @@ public final class PapForwardSplicePass implements JstgPass {
           boolean[] addedAlt = scopePushBinderKeys(above, alt.binders());
           Expr rhs;
           try {
-            rhs = rewriteExpr(ctx, arities, deadEnds, alt.rhs(), ticks, above);
+            rhs = rewriteExpr(ctx, arities, deadEnds, alt.rhs(), ticks, above, formals);
           } finally {
             scopePopBinderKeys(above, alt.binders(), addedAlt);
           }
@@ -445,7 +469,7 @@ public final class PapForwardSplicePass implements JstgPass {
       try {
         for (int i = 0; i < l.binds().size(); i++) {
           Bind b = l.binds().get(i);
-          Bind nb = rewriteBind(ctx, arities, deadEnds, b, ticks, above);
+          Bind nb = rewriteBind(ctx, arities, deadEnds, b, ticks, above, formals);
           if (nb != b) {
             if (binds == null) {
               binds = new ArrayList<>(l.binds());
@@ -462,13 +486,13 @@ public final class PapForwardSplicePass implements JstgPass {
       boolean[] bodyAdded = scopePushBinds(above, l.binds());
       Expr body;
       try {
-        body = rewriteExpr(ctx, arities, deadEnds, l.body(), ticks, above);
+        body = rewriteExpr(ctx, arities, deadEnds, l.body(), ticks, above, formals);
       } finally {
         scopePopBinds(above, l.binds(), bodyAdded);
       }
       LetE rebuilt = (binds != null || body != l.body())
           ? new LetE(l.noEscape(), l.rec(), cur, body) : l;
-      Expr out = trySpliceGroup(ctx, arities, deadEnds, rebuilt, ticks, above);
+      Expr out = trySpliceGroup(ctx, arities, deadEnds, rebuilt, ticks, above, formals);
       return out == null ? rebuilt : out;
     }
     if (e instanceof TickE t) {
@@ -477,7 +501,7 @@ public final class PapForwardSplicePass implements JstgPass {
       ticks.add(t.tick());
       Expr body;
       try {
-        body = rewriteExpr(ctx, arities, deadEnds, t.body(), ticks, above);
+        body = rewriteExpr(ctx, arities, deadEnds, t.body(), ticks, above, formals);
       } finally {
         ticks.remove(ticks.size() - 1);
       }
@@ -491,12 +515,13 @@ public final class PapForwardSplicePass implements JstgPass {
 
   /** Rewrite one nested binding's right-hand side. */
   private static Bind rewriteBind(OptCtx ctx, Map<String, Integer> arities,
-      Set<String> deadEnds, Bind b, List<String> ticks, Set<String> above) {
+      Set<String> deadEnds, Bind b, List<String> ticks, Set<String> above,
+      Set<String> formals) {
     if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
       return b;
     }
     if (cl.args().isEmpty()) {
-      Expr body = rewriteExpr(ctx, arities, deadEnds, cl.body(), ticks, above);
+      Expr body = rewriteExpr(ctx, arities, deadEnds, cl.body(), ticks, above, formals);
       if (body == cl.body()) {
         return b;
       }
@@ -506,10 +531,12 @@ public final class PapForwardSplicePass implements JstgPass {
     // Formals push onto the shared scope for the body, then restore —
     // the same contents the old scopeWithFormals copy described.
     boolean[] added = scopePushBinderKeys(above, cl.args());
+    boolean[] formalAdded = scopePushBinderKeys(formals, cl.args());
     Expr body;
     try {
-      body = rewriteExpr(ctx, arities, deadEnds, cl.body(), ticks, above);
+      body = rewriteExpr(ctx, arities, deadEnds, cl.body(), ticks, above, formals);
     } finally {
+      scopePopBinderKeys(formals, cl.args(), formalAdded);
       scopePopBinderKeys(above, cl.args(), added);
     }
     if (body == cl.body()) {
@@ -527,7 +554,8 @@ public final class PapForwardSplicePass implements JstgPass {
    * the group dissolves), or null when no member splices.
    */
   private static Expr trySpliceGroup(OptCtx ctx, Map<String, Integer> arities,
-      Set<String> deadEnds, LetE let, List<String> ticks, Set<String> above) {
+      Set<String> deadEnds, LetE let, List<String> ticks, Set<String> above,
+      Set<String> formals) {
     if (let.rec() || let.noEscape()) {
       return null;
     }
@@ -550,7 +578,7 @@ public final class PapForwardSplicePass implements JstgPass {
       if (curBind == null) {
         continue;
       }
-      Expr next = trySpliceOne(ctx, arities, deadEnds, cl, curBind, ticks, above);
+      Expr next = trySpliceOne(ctx, arities, deadEnds, cl, curBind, ticks, above, formals);
       if (next != null) {
         cur = next;
       }
@@ -564,7 +592,8 @@ public final class PapForwardSplicePass implements JstgPass {
    * See Note [Pap-forward splice].
    */
   private static Expr trySpliceOne(OptCtx ctx, Map<String, Integer> arities,
-      Set<String> deadEnds, LetE let, Bind b, List<String> ticks, Set<String> above) {
+      Set<String> deadEnds, LetE let, Bind b, List<String> ticks, Set<String> above,
+      Set<String> formals) {
     if (!(b.rhs() instanceof Closure c) || !c.args().isEmpty()) {
       return null;
     }
@@ -639,6 +668,10 @@ public final class PapForwardSplicePass implements JstgPass {
       }
     }
     boolean shadowedAbove = above.contains(funKey);
+    // A formal callee is a value bound outside the staging chain; a
+    // let-bound callee is the previous chain link, whose own level
+    // decides saturation (fans over it fail closed below).
+    boolean formalFun = formals.contains(funKey);
     boolean knownFun = !shadowedAbove && arities.containsKey(funKey);
     if (!shadowedAbove && deadEnds.contains(funKey)) {
       return null;
@@ -650,13 +683,15 @@ public final class PapForwardSplicePass implements JstgPass {
     // a proved known callee fails closed here (see Note [Pap-forward
     // splice]): StagedPapCompletePass owns known-callee completion.
     List<UseSite> uses = findForwardingUses(let.body(), target, inner, ticks);
-    // Fan-out splices only over a callee bound outside the enclosing
-    // scope (external or same-document top-level without a proved
-    // arity): a fan over a proved known callee is StagedPapComplete's
-    // exact-saturation domain, and a fan over an enclosing-scope local
-    // callee is a staged chain whose own splice/completion decides
-    // saturation level by level.
-    if (uses == null || (uses.size() > 1 && (knownFun || shadowedAbove))) {
+    // Fan-out splices only within the bounded-fan budgets below: a fan
+    // over a proved known callee stays StagedPapComplete's domain, while
+    // a fan over an external or enclosing-scope local callee splices
+    // every site when the duplicated staged references stay small (the
+    // staged arguments are atoms, so duplication copies references
+    // only). See Note [Pap-forward splice].
+    if (uses == null || (uses.size() > 1 && knownFun)
+        || (uses.size() > 1 && shadowedAbove && !formalFun)
+        || (uses.size() > 1 && !fanWithinBudget(inner, uses, shadowedAbove))) {
       return null;
     }
     Map<App, App> replacements = new IdentityHashMap<>();
@@ -688,6 +723,14 @@ public final class PapForwardSplicePass implements JstgPass {
         needed.add(v.id());
       }
     }
+    // Bounded-fan capture cap: a fan that would grow every enclosing
+    // closure's free list by more than the cap keeps the staging Pap
+    // (free-list bloat at every site outweighs the saved allocation).
+    // Single uses are uncapped: they replace one node in place. See
+    // Note [Pap-forward splice].
+    if (uses.size() > 1 && needed.size() > MAX_FAN_CAPTURE_KEYS) {
+      return null;
+    }
     Splicer splicer = new Splicer(replacements, target, List.copyOf(needed));
     Expr body = splicer.splice(let.body());
     if (!splicer.replaced) {
@@ -706,6 +749,38 @@ public final class PapForwardSplicePass implements JstgPass {
       return body;
     }
     return new LetE(let.noEscape(), let.rec(), List.copyOf(rest), body);
+  }
+
+  /**
+   * True when a multi-use fan stays inside the duplication budgets:
+   * site count (tighter over an enclosing-scope local callee, whose
+   * fused call still goes through checked apply but whose staging may
+   * itself be a chain link), staged width, total duplicated staged
+   * references, and every fused width. Staged arguments are {@link Arg}
+   * atoms, so duplication copies references only and never evaluates
+   * anything twice; the caps bound caller-method growth instead. See
+   * Note [Pap-forward splice].
+   */
+  private static boolean fanWithinBudget(App inner, List<UseSite> uses, boolean localCallee) {
+    int sites = uses.size();
+    int siteCap = localCallee ? MAX_FAN_SITES_LOCAL : MAX_FAN_SITES_EXTERNAL;
+    if (sites > siteCap) {
+      return false;
+    }
+    int staged = inner.args() == null ? Integer.MAX_VALUE : inner.args().size();
+    if (staged > MAX_FAN_STAGED_ARGS) {
+      return false;
+    }
+    if ((long) sites * staged > MAX_FAN_DUPLICATED_REFS) {
+      return false;
+    }
+    for (UseSite use : uses) {
+      if (use.node() == null || use.node().args() == null
+          || staged + use.node().args().size() > MAX_FAN_FUSED_ARGS) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
