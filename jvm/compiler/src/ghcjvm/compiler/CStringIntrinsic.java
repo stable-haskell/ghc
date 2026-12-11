@@ -64,6 +64,156 @@ public final class CStringIntrinsic {
           Codegen.CD_INFO);
   private static final MethodTypeDesc MT_PRED = MethodTypeDesc.of(CD_boolean, CD_int);
 
+  /*
+   * Note [W288-e13 CString SWAR Length + UTF-8 Span Scans]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The unpack drivers delegate per byte to CStringOps; the compiler-side
+   * window contracts they mirror are now pinned word-at-a-time here:
+   * indexOfNul is the cstring-length scan (classic zero-byte SWAR over
+   * little-endian packed words, scalar tail), asciiSpan stops at the
+   * first word with any high bit set (bytes >= 0x80 lanes share the
+   * 0x8080.. mask, so one AND classifies eight bytes), and utf8Span
+   * walks lead/continuation structure with overlong, surrogate, and
+   * > U+10FFFF refusals — a truncated or invalid sequence ends the span
+   * before it, never inside it. Every scan answers {@code -2} on a
+   * refused window (null carrier, negative/escaping off/len,
+   * overflow-safe) so refusal never aliases an empty/absent span; the
+   * emitted intrinsic paths above are unchanged.
+   */
+  private static final long SWAR_ONES = 0x0101010101010101L;
+  private static final long SWAR_HIGHS = 0x8080808080808080L;
+
+  /** Pack 8 bytes at {@code off} little-endian; caller proved the window. */
+  private static long packLE8(byte[] data, int off) {
+    return (data[off] & 0xFFL)
+        | ((data[off + 1] & 0xFFL) << 8)
+        | ((data[off + 2] & 0xFFL) << 16)
+        | ((data[off + 3] & 0xFFL) << 24)
+        | ((data[off + 4] & 0xFFL) << 32)
+        | ((data[off + 5] & 0xFFL) << 40)
+        | ((data[off + 6] & 0xFFL) << 48)
+        | ((data[off + 7] & 0xFFL) << 56);
+  }
+
+  /** True when the window escapes the carrier (overflow-safe). */
+  private static boolean windowRefused(byte[] data, int off, int len) {
+    return data == null || off < 0 || len < 0 || off > data.length - len;
+  }
+
+  /** SWAR first zero-byte index in one word (LE), or -1 when absent. */
+  static int firstNulInWord(long word) {
+    long hit = (word - SWAR_ONES) & ~word & SWAR_HIGHS;
+    return hit == 0L ? -1 : Long.numberOfTrailingZeros(hit) >> 3;
+  }
+
+  /**
+   * Relative index of the first NUL in {@code data[off, off+len)} (the
+   * cstring length), SWAR over full words with a scalar tail. -1 absent,
+   * -2 refused window. See Note [W288-e13 CString SWAR Length + UTF-8
+   * Span Scans].
+   */
+  static int indexOfNul(byte[] data, int off, int len) {
+    if (windowRefused(data, off, len)) {
+      return -2;
+    }
+    int i = 0;
+    while (len - i >= 8) {
+      int hit = firstNulInWord(packLE8(data, off + i));
+      if (hit >= 0) {
+        return i + hit;
+      }
+      i += 8;
+    }
+    while (i < len) {
+      if (data[off + i] == 0) {
+        return i;
+      }
+      i++;
+    }
+    return -1;
+  }
+
+  /**
+   * Length of the leading ASCII run (bytes {@code < 0x80}) of the window:
+   * one high-bit AND classifies a full packed word. -2 refused window.
+   * See Note [W288-e13 CString SWAR Length + UTF-8 Span Scans].
+   */
+  static int asciiSpan(byte[] data, int off, int len) {
+    if (windowRefused(data, off, len)) {
+      return -2;
+    }
+    int i = 0;
+    while (len - i >= 8) {
+      long hit = packLE8(data, off + i) & SWAR_HIGHS;
+      if (hit != 0L) {
+        return i + (Long.numberOfTrailingZeros(hit) >> 3);
+      }
+      i += 8;
+    }
+    while (i < len && (data[off + i] & 0x80) == 0) {
+      i++;
+    }
+    return i;
+  }
+
+  /** Continuation byte {@code 10xxxxxx} at absolute index {@code at}. */
+  private static boolean isCont(byte[] data, int off, int at, int len) {
+    return at < len && (data[off + at] & 0xC0) == 0x80;
+  }
+
+  /**
+   * Length of the leading structurally-valid UTF-8 span of the window:
+   * ASCII fast lane, then 2/3/4-byte sequences with continuation checks
+   * and overlong/surrogate/range refusals ending the span *before* the
+   * offending sequence. -2 refused window. See Note [W288-e13 CString
+   * SWAR Length + UTF-8 Span Scans].
+   */
+  static int utf8Span(byte[] data, int off, int len) {
+    if (windowRefused(data, off, len)) {
+      return -2;
+    }
+    int i = 0;
+    while (i < len) {
+      int b0 = data[off + i] & 0xFF;
+      if (b0 < 0x80) {
+        i++;
+      } else if ((b0 & 0xE0) == 0xC0) {
+        if (!isCont(data, off, i + 1, len)) {
+          break;
+        }
+        int cp = ((b0 & 0x1F) << 6) | (data[off + i + 1] & 0x3F);
+        if (cp < 0x80) {
+          break;
+        }
+        i += 2;
+      } else if ((b0 & 0xF0) == 0xE0) {
+        if (!isCont(data, off, i + 1, len) || !isCont(data, off, i + 2, len)) {
+          break;
+        }
+        int cp = ((b0 & 0x0F) << 12) | ((data[off + i + 1] & 0x3F) << 6)
+            | (data[off + i + 2] & 0x3F);
+        if (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF)) {
+          break;
+        }
+        i += 3;
+      } else if ((b0 & 0xF8) == 0xF0) {
+        if (!isCont(data, off, i + 1, len) || !isCont(data, off, i + 2, len)
+            || !isCont(data, off, i + 3, len)) {
+          break;
+        }
+        int cp = ((b0 & 0x07) << 18) | ((data[off + i + 1] & 0x3F) << 12)
+            | ((data[off + i + 2] & 0x3F) << 6) | (data[off + i + 3] & 0x3F);
+        if (cp < 0x10000 || cp > 0x10FFFF) {
+          break;
+        }
+        i += 4;
+      } else {
+        break;
+      }
+    }
+    return i;
+  }
+
   /**
    * B3: hoisted constructor identity keys. Each is a pure function of
    * constants, so interning them once per class-load removes the per-attempt

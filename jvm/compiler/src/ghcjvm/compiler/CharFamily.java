@@ -127,6 +127,23 @@ public final class CharFamily implements PrimopFamilySpi {
    * arity diagnostic and only exact-arity calls reach the value scan.
    */
   private static void checkSlots(String op, int[] a, int[] r) {
+    // W288-e13: every registered row is (1,1) or (2,1) after the arity
+    // gate, so check those shapes with direct comparisons (no loop
+    // setup, indices are compile-time lanes) and keep the generic scan
+    // only as the unreachable-shape fallback. Diagnostics unchanged:
+    // same lane/position/value in every refusal.
+    if (r.length == 1 && (a.length == 1 || a.length == 2)) {
+      if (a[0] < 0 || a[0] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", 0, a[0]);
+      }
+      if (a.length == 2 && (a[1] < 0 || a[1] > MAX_LOCAL)) {
+        throw refuseSlot(op, "arg", 1, a[1]);
+      }
+      if (r[0] < 0 || r[0] > MAX_LOCAL) {
+        throw refuseSlot(op, "result", 0, r[0]);
+      }
+      return;
+    }
     for (int i = 0; i < a.length; i++) {
       if (a[i] < 0 || a[i] > MAX_LOCAL) {
         throw refuseSlot(op, "arg", i, a[i]);
@@ -137,6 +154,51 @@ public final class CharFamily implements PrimopFamilySpi {
         throw refuseSlot(op, "result", i, r[i]);
       }
     }
+  }
+
+  /*
+   * Note [W288-e13 Char ASCII Class + Packed SWAR Scans]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Char# codepoints ride the word lane unchecked, so the ASCII /
+   * Latin-1 classes are single unsigned-domain tests: masking away the
+   * class bits must vanish, which also refuses negative lanes (their
+   * sign bits survive the mask) with no separate sign branch.
+   * isAsciiDigit keeps the two-sided range (negative fails the low
+   * bound). For packed byte lanes (Latin-1 text words, little-endian),
+   * one AND against the 0x8080.. high-bit mask finds the first
+   * non-ASCII byte in all eight lanes at once
+   * (firstNonAsciiInWord/allAsciiInWord); these pin the RTS predicate
+   * tables' < 256 / ASCII fast-lane contracts at the emitter site.
+   */
+  private static final long SWAR_HIGHS = 0x8080808080808080L;
+
+  /** True for codepoints {@code [0, 0x80)}; negatives refuse. */
+  static boolean isAscii(long cp) {
+    return (cp & ~0x7FL) == 0L;
+  }
+
+  /** True for codepoints {@code [0, 0x100)}; negatives refuse. */
+  static boolean isLatin1(long cp) {
+    return (cp & ~0xFFL) == 0L;
+  }
+
+  /** True for ASCII digits {@code '0'..'9'}; negatives refuse. */
+  static boolean isAsciiDigit(long cp) {
+    return cp >= '0' && cp <= '9';
+  }
+
+  /**
+   * First lane (LE byte index) whose packed byte is {@code >= 0x80},
+   * or -1 when all eight lanes are ASCII. See Note above.
+   */
+  static int firstNonAsciiInWord(long packed) {
+    long hit = packed & SWAR_HIGHS;
+    return hit == 0L ? -1 : Long.numberOfTrailingZeros(hit) >> 3;
+  }
+
+  /** True when every packed byte lane is ASCII. See Note above. */
+  static boolean allAsciiInWord(long packed) {
+    return (packed & SWAR_HIGHS) == 0L;
   }
 
   /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */

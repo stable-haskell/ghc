@@ -105,9 +105,121 @@ final class MemchrIntrinsic {
    * detection on {@code word ^ broadcast(needle)}.
    */
   static int firstByteInWord(long word, int needle) {
-    long x = word ^ (needleByte(needle) * SWAR_ONES);
+    return firstByteInWordMasked(word, broadcastByte(needle));
+  }
+
+  /*
+   * Note [W288-e13 ASCII Scan SWAR Windows]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The single-word kernel above is the contract; byte-window scans now
+   * ride it word-at-a-time instead of per-byte loops: the needle is
+   * broadcast once (broadcastByte) and reused across every packed word
+   * (firstByteInWordMasked), full 8-byte blocks pack little-endian
+   * (packLE8), and the sub-word tail stays a masked scalar compare.
+   * Results: relative index, {@code -1} absent, {@code -2} refused
+   * (null carrier or a window escaping the array), so a refusal can
+   * never alias an absent answer. Counts popcount the same hit mask
+   * (one high bit per matching byte). firstZeroByteInWord is the
+   * needle-0 special case the cstring-length scans share. The emitted
+   * intrinsic still delegates to the RTS helpers (opaque Addr
+   * carriers); these pins fix the exact window semantics here.
+   */
+  /** {@code (unsigned char) needle} broadcast into all eight bytes. */
+  static long broadcastByte(int needle) {
+    return needleByte(needle) * SWAR_ONES;
+  }
+
+  /** SWAR first-hit index against a pre-broadcast needle, or -1. */
+  static int firstByteInWordMasked(long word, long broadcast) {
+    long x = word ^ broadcast;
     long hit = (x - SWAR_ONES) & ~x & SWAR_HIGHS;
     return hit == 0L ? -1 : Long.numberOfTrailingZeros(hit) >> 3;
+  }
+
+  /** SWAR count of {@code needle} bytes in one word (popcount of hits). */
+  static int countByteInWord(long word, int needle) {
+    long x = word ^ broadcastByte(needle);
+    long hit = (x - SWAR_ONES) & ~x & SWAR_HIGHS;
+    return Long.bitCount(hit);
+  }
+
+  /** SWAR first zero-byte index in one word (LE), or -1 when absent. */
+  static int firstZeroByteInWord(long word) {
+    long hit = (word - SWAR_ONES) & ~word & SWAR_HIGHS;
+    return hit == 0L ? -1 : Long.numberOfTrailingZeros(hit) >> 3;
+  }
+
+  /** Pack 8 bytes at {@code off} little-endian; caller proved the window. */
+  private static long packLE8(byte[] data, int off) {
+    return (data[off] & 0xFFL)
+        | ((data[off + 1] & 0xFFL) << 8)
+        | ((data[off + 2] & 0xFFL) << 16)
+        | ((data[off + 3] & 0xFFL) << 24)
+        | ((data[off + 4] & 0xFFL) << 32)
+        | ((data[off + 5] & 0xFFL) << 40)
+        | ((data[off + 6] & 0xFFL) << 48)
+        | ((data[off + 7] & 0xFFL) << 56);
+  }
+
+  /** True when the window escapes the carrier (overflow-safe). */
+  private static boolean windowRefused(byte[] data, int off, int len) {
+    return data == null || off < 0 || len < 0 || off > data.length - len;
+  }
+
+  /**
+   * Relative index of the first {@code needle} (masked {@code & 0xFF})
+   * in {@code data[off, off+len)}: SWAR over full words, scalar tail.
+   * -1 absent, -2 refused window. See Note [W288-e13 ASCII Scan SWAR
+   * Windows].
+   */
+  static int firstByteInBytes(byte[] data, int off, int len, int needle) {
+    if (windowRefused(data, off, len)) {
+      return -2;
+    }
+    int want = needleByte(needle);
+    long broadcast = broadcastByte(needle);
+    int i = 0;
+    while (len - i >= 8) {
+      int hit = firstByteInWordMasked(packLE8(data, off + i), broadcast);
+      if (hit >= 0) {
+        return i + hit;
+      }
+      i += 8;
+    }
+    while (i < len) {
+      if ((data[off + i] & 0xFF) == want) {
+        return i;
+      }
+      i++;
+    }
+    return -1;
+  }
+
+  /**
+   * Count of {@code needle} (masked {@code & 0xFF}) in the window:
+   * SWAR popcount over full words, scalar tail. -2 refused window.
+   * See Note [W288-e13 ASCII Scan SWAR Windows].
+   */
+  static int countByteInBytes(byte[] data, int off, int len, int needle) {
+    if (windowRefused(data, off, len)) {
+      return -2;
+    }
+    int want = needleByte(needle);
+    long broadcast = broadcastByte(needle);
+    int count = 0;
+    int i = 0;
+    while (len - i >= 8) {
+      long x = packLE8(data, off + i) ^ broadcast;
+      count += Long.bitCount((x - SWAR_ONES) & ~x & SWAR_HIGHS);
+      i += 8;
+    }
+    while (i < len) {
+      if ((data[off + i] & 0xFF) == want) {
+        count++;
+      }
+      i++;
+    }
+    return count;
   }
 
   /*

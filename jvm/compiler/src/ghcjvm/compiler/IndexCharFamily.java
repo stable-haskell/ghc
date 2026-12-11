@@ -123,6 +123,22 @@ public final class IndexCharFamily implements PrimopFamilySpi {
    * arity diagnostic and only exact-arity calls reach the value scan.
    */
   private static void checkSlots(String op, int[] a, int[] r) {
+    // W288-e13: the one registered row is (2,1) after the arity gate,
+    // so check it with direct comparisons (no loop setup, compile-time
+    // lanes) and keep the generic scan as the fallback. Diagnostics
+    // unchanged: same lane/position/value in every refusal.
+    if (a.length == 2 && r.length == 1) {
+      if (a[0] < 0 || a[0] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", 0, a[0]);
+      }
+      if (a[1] < 0 || a[1] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", 1, a[1]);
+      }
+      if (r[0] < 0 || r[0] > MAX_LOCAL) {
+        throw refuseSlot(op, "result", 0, r[0]);
+      }
+      return;
+    }
     for (int i = 0; i < a.length; i++) {
       if (a[i] < 0 || a[i] > MAX_LOCAL) {
         throw refuseSlot(op, "arg", i, a[i]);
@@ -133,6 +149,77 @@ public final class IndexCharFamily implements PrimopFamilySpi {
         throw refuseSlot(op, "result", i, r[i]);
       }
     }
+  }
+
+  /*
+   * Note [W288-e13 IndexChar SWAR Window Read + Scan]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * charOff is the total byte-window mirror of the one registered row:
+   * the unsigned byte at a byte offset, or {@code -1} on any refusal
+   * (null carrier, negative offset, past-span offset — the long-domain
+   * comparison refuses Long.MAX_VALUE-scale offsets without narrowing
+   * overflow). indexOfChar scans the window word-at-a-time: full
+   * blocks pack little-endian and ride the zero-byte SWAR kernel
+   * against the once-broadcast needle (masked {@code & 0xFF} like the
+   * Char# lane), the tail is a masked scalar compare; relative index,
+   * {@code -1} absent, {@code -2} refused window (overflow-safe), so
+   * refusal never aliases absence. The emitted row still delegates to
+   * Addr.readCharOff (opaque Addr carriers); these pins fix the exact
+   * window semantics at this family site.
+   */
+  private static final long SWAR_ONES = 0x0101010101010101L;
+  private static final long SWAR_HIGHS = 0x8080808080808080L;
+
+  /**
+   * Unsigned byte at byte {@code off}, or -1 refused (null carrier,
+   * negative or past-span offset). See Note above.
+   */
+  static int charOff(byte[] data, long off) {
+    if (data == null || off < 0L || off >= (long) data.length) {
+      return -1;
+    }
+    return data[(int) off] & 0xFF;
+  }
+
+  /** Pack 8 bytes at {@code off} little-endian; caller proved the window. */
+  private static long packLE8(byte[] data, int off) {
+    return (data[off] & 0xFFL)
+        | ((data[off + 1] & 0xFFL) << 8)
+        | ((data[off + 2] & 0xFFL) << 16)
+        | ((data[off + 3] & 0xFFL) << 24)
+        | ((data[off + 4] & 0xFFL) << 32)
+        | ((data[off + 5] & 0xFFL) << 40)
+        | ((data[off + 6] & 0xFFL) << 48)
+        | ((data[off + 7] & 0xFFL) << 56);
+  }
+
+  /**
+   * Relative index of the first byte equal to {@code ch} (masked
+   * {@code & 0xFF}) in {@code data[off, off+len)}: SWAR over full
+   * words, scalar tail. -1 absent, -2 refused window. See Note above.
+   */
+  static int indexOfChar(byte[] data, int off, int len, int ch) {
+    if (data == null || off < 0 || len < 0 || off > data.length - len) {
+      return -2;
+    }
+    int want = ch & 0xFF;
+    long broadcast = want * SWAR_ONES;
+    int i = 0;
+    while (len - i >= 8) {
+      long x = packLE8(data, off + i) ^ broadcast;
+      long hit = (x - SWAR_ONES) & ~x & SWAR_HIGHS;
+      if (hit != 0L) {
+        return i + (Long.numberOfTrailingZeros(hit) >> 3);
+      }
+      i += 8;
+    }
+    while (i < len) {
+      if ((data[off + i] & 0xFF) == want) {
+        return i;
+      }
+      i++;
+    }
+    return -1;
   }
 
   /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
