@@ -126,7 +126,7 @@ public final class StartupEvents {
     if (eventLoggingOn == enable) {
       return;
     }
-    synchronized (StartupEvents.class) {
+    synchronized (EVENT_GATE_LOCK) {
       if (eventLoggingOn == enable) {
         return;
       }
@@ -152,10 +152,18 @@ public final class StartupEvents {
    * delegate returns, so a throwing delegate leaves the pre-call
    * state intact for a fail-closed retry; concurrent transitions
    * serialize on the class lock with a re-check inside. No event,
-   * return value, or diagnostic changes on any lane.
+   * return value, or diagnostic changes on any lane. The transition
+   * lock is the private {@code EVENT_GATE_LOCK}, never
+   * {@code StartupEvents.class}: the Class-object monitor is the same
+   * lock class-initialization bookkeeping contends on during cold
+   * start, and a dedicated lock keeps the every-launch gate check
+   * entirely off it (the same-value fast path never locks at all).
    */
   /** Mirror of the {@link TraceSink} gate (See Note [Cold-Start Event-Logging Gate]). */
   private static volatile boolean eventLoggingOn;
+
+  /** Private transition lock (See Note [Cold-Start Event-Logging Gate]). */
+  private static final Object EVENT_GATE_LOCK = new Object();
 
   /**
    * Attach real event services to {@code scheduler}.

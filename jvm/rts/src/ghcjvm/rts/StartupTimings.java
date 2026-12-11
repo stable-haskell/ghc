@@ -37,34 +37,62 @@ public final class StartupTimings {
       this.label = label;
     }
 
-    /**
-     * B3 label cache: {@code values()} allocates a fresh array per call,
-     * so the per-begin parse consults this pre-built map instead.
-     * Unknown labels still map to null; semantics unchanged.
+    /*
+     * Note [Cold-Start Allocation-Free Phase Parse]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * The label map this enum used to build at class init (a HashMap
+     * plus an immutable copy) was allocated on EVERY untraced cold fork
+     * that touches `begin` — the Main/Linker lanes call it
+     * unconditionally, unlike the JarMain lane which guards the call.
+     * `parse` is now a string switch: hash-and-dispatch with zero
+     * allocation and no map classes loaded. Unknown and null labels
+     * still map to null; semantics unchanged. `ALL` caches the
+     * `values()` array once at init so the finish-record loop does not
+     * clone it per append.
      */
-    private static final java.util.Map<String, Phase> BY_LABEL = buildLabels();
-
-    private static java.util.Map<String, Phase> buildLabels() {
-      java.util.Map<String, Phase> m = new java.util.HashMap<>();
-      for (Phase phase : values()) {
-        m.put(phase.label, phase);
-      }
-      return java.util.Map.copyOf(m);
-    }
+    private static final Phase[] ALL = values();
 
     private static Phase parse(String value) {
       if (value == null) {
         return null;
       }
-      return BY_LABEL.get(value);
+      return switch (value) {
+        case "jar_read" -> JAR_READ;
+        case "metadata_parse" -> METADATA_PARSE;
+        case "reachability_linking" -> REACHABILITY_LINKING;
+        case "generated_class_load_init" -> GENERATED_CLASS_LOAD_INIT;
+        case "rts_init" -> RTS_INIT;
+        case "native_bind" -> NATIVE_BIND;
+        case "native_select" -> NATIVE_SELECT;
+        case "haskell_run_main_io" -> HASKELL_RUN_MAIN_IO;
+        case "shutdown" -> SHUTDOWN;
+        default -> null;
+      };
     }
   }
 
   private static final StartupTimings INSTANCE = configured();
   private final Path destination;
   private final String imageId;
-  private final Deque<Scope> active = new ArrayDeque<>();
-  private final EnumMap<Phase, Totals> totals = new EnumMap<>(Phase.class);
+
+  /*
+   * Note [Cold-Start Lazy Timing Aggregates]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The untraced singleton (destination == null, the default on every
+   * cold fork) used to allocate an ArrayDeque and an EnumMap at class
+   * init even though no scope can open without a destination. Both
+   * stay null on that lane until the first traced `open` allocates
+   * them under the instance lock; every traced-only path
+   * (checkpoint/finish/records) is destination-guarded, so the null
+   * shape is unreachable there. `cachedSafeVmFlags` holds the
+   * once-computed flag snapshot (See Note [Cold-Start
+   * ManagementFactory-Free Startup Clock]): process argv cannot change
+   * during an image, so the counters-off and counters-on records share
+   * one computation instead of rescanning argv per record.
+   */
+  private Deque<Scope> active;
+  private EnumMap<Phase, Totals> totals;
+  private String cachedSafeVmFlags;
   private long imageStartNanos;
   private Long jvmUptimeAtImageStartMillis;
   private boolean checkpointed;
@@ -74,6 +102,8 @@ public final class StartupTimings {
     this.destination = destination;
     this.imageId = destination == null ? "" : UUID.randomUUID().toString();
     this.imageStartNanos = destination == null ? 0L : System.nanoTime();
+    this.active = destination == null ? null : new ArrayDeque<>();
+    this.totals = destination == null ? null : new EnumMap<>(Phase.class);
   }
 
   private static StartupTimings configured() {
@@ -88,9 +118,12 @@ public final class StartupTimings {
 
   /** Start one of the fixed phase aggregates; unknown labels are ignored. */
   public static Scope begin(String phaseName) {
-    Phase phase = phaseName == null ? null : Phase.parse(phaseName);
-    if (INSTANCE.destination == null || phase == null) return Scope.NOOP;
-    return INSTANCE.open(phase);
+    // Destination first (See Note [Cold-Start Allocation-Free Phase
+    // Parse]): the untraced lane — every default cold fork — returns
+    // NOOP without hashing or parsing the label at all.
+    if (INSTANCE.destination == null) return Scope.NOOP;
+    Phase phase = Phase.parse(phaseName);
+    return phase == null ? Scope.NOOP : INSTANCE.open(phase);
   }
 
   /*
@@ -173,6 +206,13 @@ public final class StartupTimings {
 
   private synchronized Scope open(Phase phase) {
     if (finished || checkpointed) return Scope.NOOP;
+    if (active == null) {
+      // First traced open on a lazily-built singleton (See Note
+      // [Cold-Start Lazy Timing Aggregates]); unreachable untraced
+      // because begin() returns NOOP before open without a destination.
+      active = new ArrayDeque<>();
+      totals = new EnumMap<>(Phase.class);
+    }
     Scope parent = active.peekLast();
     Scope scope = new Scope(this, phase, parent, System.nanoTime());
     active.addLast(scope);
@@ -194,6 +234,7 @@ public final class StartupTimings {
   }
 
   private void closeActive(long endNanos) {
+    if (active == null) return;
     while (!active.isEmpty()) close(active.peekLast(), endNanos);
   }
 
@@ -238,8 +279,8 @@ public final class StartupTimings {
         .append(",\"unattributed\":\"JVM startup/exec overhead and other untimed launcher/runtime work; compare only outer wall time\"")
         .append(",\"phases\":[");
     boolean first = true;
-    for (Phase phase : Phase.values()) {
-      Totals value = totals.get(phase);
+    for (Phase phase : Phase.ALL) {
+      Totals value = totals == null ? null : totals.get(phase);
       if (value == null) continue;
       if (!first) record.append(',');
       first = false;
@@ -307,8 +348,24 @@ public final class StartupTimings {
     }
   }
 
+  /**
+   * Cached flag snapshot (See Note [Cold-Start Lazy Timing
+   * Aggregates]): computed once per image — argv is immutable for the
+   * process — and shared by the phase and counters records. Called
+   * only under the checkpoint/finish lock, so the cache needs no lock
+   * of its own. Never null: the empty-input shape is {@code "[]"}.
+   */
+  private String safeVmFlags() {
+    String cached = cachedSafeVmFlags;
+    if (cached == null) {
+      cached = computeSafeVmFlags();
+      cachedSafeVmFlags = cached;
+    }
+    return cached;
+  }
+
   /** Record reviewed resource caps only; arbitrary properties and agents stay private. */
-  private static String safeVmFlags() {
+  private static String computeSafeVmFlags() {
     List<String> flags = new ArrayList<>();
     try {
       // See Note [Cold-Start ManagementFactory-Free Startup Clock]: the
