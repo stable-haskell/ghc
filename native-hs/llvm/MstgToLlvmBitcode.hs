@@ -191,6 +191,8 @@ module MstgToLlvmBitcode
   , docSigMapFor
   , coalesceAllocSlabsFunc
   , isDirectWorkerSig
+  , resolveTailCalleeCc
+  , keepMusttailForFrame
   , wordPowLoopTailSeq
   , resolveTargetLayout
   , targetDataLayout
@@ -7552,12 +7554,48 @@ tailCallActuals calleeSig freevals args = do
 -- callee definition's convention regardless; see Note [Tail-Call
 -- Fastcc Continuation Jumps]. Direct-worker shapes are pinned by
 -- 'isDirectWorkerSig' (See Note [W278 Direct Fastcc Workers]).
-finishDirectTail :: TailKind -> Sig -> String -> [LlvmValue] -> M ()
-finishDirectTail tk calleeSig name argVals = do
+-- Note [W291 Direct Tail Fastcc Demotion]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'finishDirectTail' serves user-code tail jumps, whose frames are
+-- all @tailcc@, but it hardcoded both the call convention (@CCTail@)
+-- and the requested marker. A callee pinned @fastcc@ in the
+-- prototype table (a direct worker or runtime helper reached by
+-- 'lowerDirectTail') canonicalizes to a @musttail@ @fastcc@ call
+-- inside a @tailcc@ frame -- exactly the mixed pair LLVM 21 rejects
+-- -- and only the late frame audit refused it. The call now spells
+-- the callee's own convention ('resolveTailCalleeCc': prototype
+-- table first, then the direct-worker fallback) and a @musttail@
+-- marker demotes to the @tail@ hint unless it agrees with the
+-- enclosing frame ('keepMusttailForFrame'); semantics never change,
+-- the guaranteed jump simply becomes a hinted one.
+
+-- | Calling convention for a direct tail jump to one callee: the
+-- prototype table's pinned convention when present, else @fastcc@
+-- for an unboxed direct-worker signature and @tailcc@ for a user
+-- function (See Note [W291 Direct Tail Fastcc Demotion]).
+resolveTailCalleeCc :: Maybe CallConv -> Bool -> CallConv
+resolveTailCalleeCc (Just cc) _ = cc
+resolveTailCalleeCc Nothing True = CCFast
+resolveTailCalleeCc Nothing False = CCTail
+
+-- | Keep a @musttail@ marker only when callee and enclosing-frame
+-- conventions agree; every other marker passes through unchanged
+-- (See Note [W291 Direct Tail Fastcc Demotion]).
+keepMusttailForFrame :: CallConv -> CallConv -> TailKind -> TailKind
+keepMusttailForFrame frameCc calleeCc tk
+  | tk == TailMustTail && calleeCc /= frameCc = TailCall
+  | otherwise = tk
+
+finishDirectTail :: Ctx -> TailKind -> Sig -> String -> [LlvmValue] -> M ()
+finishDirectTail ctx tk calleeSig name argVals = do
   let funTy =
         TyFun (sigRet calleeSig) (sigParams calleeSig) False
+      calleeCc = resolveTailCalleeCc
+        (cfpCC <$> Map.lookup name (ctxProtos ctx))
+        (isDirectWorkerSig calleeSig)
       call =
-        ICall tk CCTail funTy (ValGlobal name) argVals []
+        ICall (keepMusttailForFrame CCTail calleeCc tk) calleeCc
+          funTy (ValGlobal name) argVals []
   if sigRet calleeSig == TyVoid
     then do
       _ <- emit call
@@ -7628,7 +7666,7 @@ lowerDirectTail ctx _self sig callee args = do
           -- takes the same static-global @musttail@ jump with no
           -- closure allocation; user callees stay @tailcc@ here and
           -- the @fastcc@ helpers emit through 'lowerDirectWorkerSeq'.
-          finishDirectTail (tailKindFor calleeSig TailMustTail) calleeSig name
+          finishDirectTail ctx (tailKindFor calleeSig TailMustTail) calleeSig name
             (capVs ++ keptU)
     Just (name, calleeSig, freevals)
       | sigRet calleeSig == sigRet sig
@@ -7637,7 +7675,7 @@ lowerDirectTail ctx _self sig callee args = do
           -- registers cross, so a @tail@ hint is sound (see Note
           -- [Tail-Call Fastcc Continuation Jumps]).
           (capVs, keptU, _) <- tailCallActuals calleeSig freevals args
-          finishDirectTail TailCall calleeSig name (capVs ++ keptU)
+          finishDirectTail ctx TailCall calleeSig name (capVs ++ keptU)
     Just (name, calleeSig, freevals)
       | sigRet calleeSig == sigRet sig
         && not (null (sigOverflow calleeSig))
@@ -7661,7 +7699,7 @@ lowerDirectTail ctx _self sig callee args = do
                 if sigParams calleeSig == sigParams sig
                   then TailMustTail
                   else TailCall
-          finishDirectTail tk calleeSig name
+          finishDirectTail ctx tk calleeSig name
             (capVs ++ keptU ++ [incoming])
     Just (name, calleeSig, freevals)
       | sigRet calleeSig == sigRet sig
@@ -7676,7 +7714,7 @@ lowerDirectTail ctx _self sig callee args = do
                 if sigParams calleeSig == sigParams sig
                   then TailMustTail
                   else TailCall
-          finishDirectTail tk calleeSig name (capVs ++ keptU ++ [heap])
+          finishDirectTail ctx tk calleeSig name (capVs ++ keptU ++ [heap])
     _ -> do
       tickDirectDepth
       emitStackBound CcDirect True

@@ -217,6 +217,7 @@ module MstgToLlvm
   ) where
 
 import LlvmBitcodeAst
+import LlvmCastEliminator (producesResult)
 
 import qualified Data.ByteString as BS
 import Data.List (isPrefixOf, isSuffixOf, sortBy)
@@ -1896,17 +1897,22 @@ auditFloatWideTail m = case auditSimd128 m of
       Nothing -> goFuncs rest
     auditFunc f = case funBody f of
       Nothing -> Nothing
-      Just blocks -> firstJustMay [ auditBlock f blk | blk <- blocks ]
+      Just blocks -> firstJustMay (goBlocks 0 blocks)
+      where
+        goBlocks _ [] = []
+        goBlocks rid (blk : rest) =
+          auditBlock f rid blk
+            : goBlocks (rid + length (filter producesResult (blockInsts blk))) rest
     firstJustMay [] = Nothing
     firstJustMay (Just e : _) = Just e
     firstJustMay (Nothing : rest) = firstJustMay rest
-    auditBlock f blk = goInsts (blockInsts blk)
+    auditBlock f rid blk = goInsts rid (blockInsts blk)
       where
-        goInsts [] = Nothing
-        goInsts (inst : rest) = case auditInst f inst rest of
+        goInsts _ [] = Nothing
+        goInsts r (inst : rest) = case auditInst f r inst rest of
           Just e -> Just e
-          Nothing -> goInsts rest
-    auditInst f inst rest = case inst of
+          Nothing -> goInsts (if producesResult inst then r + 1 else r) rest
+    auditInst f rid inst rest = case inst of
       IBinop op _ ty _ _
         | isFloatBinop op ->
             if isFloatLaneType ty
@@ -1942,7 +1948,7 @@ auditFloatWideTail m = case auditSimd128 m of
       ICast _ _ _ -> Nothing
       ISwitch ty _ defBlock cases -> auditSwitchCases ty defBlock cases
       ICall TailMustTail cc ft _ args _ ->
-        auditMustTail f cc ft args rest
+        auditMustTail f rid cc ft args rest
       ICall _ _ _ _ _ _ -> Nothing
       _ -> Nothing
     elemTy (TyVector _ e) = e
@@ -1950,7 +1956,7 @@ auditFloatWideTail m = case auditSimd128 m of
     isIntLaneTy (TyInt _) = True
     isIntLaneTy (TyVector _ (TyInt _)) = True
     isIntLaneTy _ = False
-    auditMustTail f cc ft args rest = case ft of
+    auditMustTail f rid cc ft args rest = case ft of
       TyFun ret params vararg
         | vararg ->
             Just "MstgToLlvm: musttail call to a variadic function type"
@@ -1971,12 +1977,33 @@ auditFloatWideTail m = case auditSimd128 m of
               | ret == TyVoid -> Nothing
               | otherwise ->
                   Just "MstgToLlvm: musttail non-void call followed by ret void"
-            (IRet (Just (rTy, _)) : _)
+            (IRet (Just (rTy, v)) : _)
               | ret == TyVoid ->
                   Just "MstgToLlvm: musttail void call followed by valued ret"
-              | rTy == ret -> Nothing
-              | otherwise ->
+              | rTy /= ret ->
                   Just "MstgToLlvm: musttail ret type disagrees with call"
+              | v == ValTmp rid -> Nothing
+              | otherwise ->
+                  Just "MstgToLlvm: musttail call not followed by carrying ret"
+            -- See Note [W291 Musttail Bitcast Lane and Carried
+            -- Identity]: one bitcast to the call's return type may
+            -- carry the result instead (consuming this call's
+            -- temporary, with the ret carrying the bitcast's); the
+            -- bitcast does not rescue a mismatched return type.
+            -- Mirrors 'carriesRet' above and 'BitcodeLinter'.
+            (ICast CBitCast arg dest : IRet (Just (rTy, v)) : _)
+              | ret == TyVoid ->
+                  Just "MstgToLlvm: musttail call not followed by carrying ret"
+              | dest /= ret || rTy /= dest ->
+                  Just "MstgToLlvm: musttail ret type disagrees with call"
+              | arg == ValTmp rid && v == ValTmp (rid + 1) -> Nothing
+              | otherwise ->
+                  Just "MstgToLlvm: musttail call not followed by carrying ret"
+            (ICast CBitCast _ _ : IRet Nothing : _)
+              | ret == TyVoid ->
+                  Just "MstgToLlvm: musttail call not followed by carrying ret"
+              | otherwise ->
+                  Just "MstgToLlvm: musttail non-void call followed by ret void"
             _ -> Just "MstgToLlvm: musttail call not followed by carrying ret"
       _ -> Just "MstgToLlvm: musttail call with a non-function type"
 
@@ -3173,36 +3200,44 @@ auditTailccFrames m =
     firstJustMay (Nothing : rest) = firstJustMay rest
     auditFunc f = case funBody f of
       Nothing -> Nothing
-      Just blocks ->
-        firstJustMay [auditBlock f blk | blk <- blocks]
-    auditBlock f blk =
-      firstJustMay [auditPair f inst next
-                   | (inst, next) <- zip insts (drop 1 insts)]
-        `orElse` auditLast f (lastMay insts)
+      Just blocks -> firstJustMay (goBlocks 0 blocks)
       where
-        insts = blockInsts blk
-        orElse (Just e) _ = Just e
-        orElse Nothing other = other
-    auditLast f (Just inst) = case inst of
-      ICall TailMustTail _ _ callee _ _ ->
-        Just ("MstgToLlvm: musttail call in " ++ funName f
-          ++ " is not followed by a carrying ret: " ++ show callee)
-      ICall _ _ _ (ValGlobal name) _ _
-        | isStackmapName name ->
-            Just ("MstgToLlvm: stackmap/statepoint call refused in "
-              ++ funName f ++ ": " ++ name)
-      _ -> Nothing
-    auditLast _ Nothing = Nothing
-    auditPair f inst next = case inst of
+        -- Result indices are function-wide (the writer's numbering):
+        -- thread the running count across blocks so the carried
+        -- value check names this call's own temporary (W291).
+        goBlocks _ [] = []
+        goBlocks rid (blk : rest) =
+          auditBlock rid f blk
+            : goBlocks (rid + countResults (blockInsts blk)) rest
+        countResults insts = length (filter producesResult insts)
+    auditBlock rid f blk =
+      firstJustMay [auditInst mrid f inst nxt nxt2
+                   | (mrid, inst, nxt, nxt2) <- instTriples rid (blockInsts blk)]
+    -- | Each instruction with its result index (if it produces one)
+    -- and the two successors in its block (W291).
+    instTriples :: Int -> [LlvmInst]
+                -> [(Maybe Int, LlvmInst, Maybe LlvmInst, Maybe LlvmInst)]
+    instTriples start insts = go start insts
+      where
+        go _ [] = []
+        go rid (i : is) =
+          (if producesResult i then Just rid else Nothing
+          , i, nextAt 0 is, nextAt 1 is)
+            : go (if producesResult i then rid + 1 else rid) is
+        nextAt :: Int -> [LlvmInst] -> Maybe LlvmInst
+        nextAt _ [] = Nothing
+        nextAt 0 (j : _) = Just j
+        nextAt n (_ : js) = nextAt (n - 1) js
+    auditInst mrid f inst nxt nxt2 = case inst of
       ICall TailMustTail cc ft callee _ _ ->
-        auditMustTail f cc ft callee next
+        auditMustTail f cc ft callee mrid nxt nxt2
       ICall _ _ _ (ValGlobal name) _ _
         | isStackmapName name ->
             Just ("MstgToLlvm: stackmap/statepoint call refused in "
               ++ funName f ++ ": " ++ name
               ++ " (frameless tailcc frames spill roots; see Note [W273 Tailcc Mutual Recursion and Frame Invariants])")
       _ -> Nothing
-    auditMustTail f cc ft callee next
+    auditMustTail f cc ft callee mrid nxt nxt2
       | cc /= funCallConv f =
           Just ("MstgToLlvm: musttail tailcc/fastcc call convention disagrees with caller frame "
             ++ funName f ++ ": call " ++ show cc
@@ -3211,7 +3246,7 @@ auditTailccFrames m =
           TyFun ret _ vararg
             | vararg ->
                 Just "MstgToLlvm: musttail call to a variadic function type"
-            | not (carriesRet ret next) ->
+            | not (carriesRet ret mrid nxt nxt2) ->
                 Just ("MstgToLlvm: musttail call in " ++ funName f
                   ++ " is not followed by a carrying ret: " ++ show callee)
             | otherwise -> Nothing
@@ -3219,10 +3254,27 @@ auditTailccFrames m =
     -- See Note [W289 Musttail Void and Ret-Type Discipline]: a
     -- @void@ jump is carried only by @ret void@, never a valued
     -- @ret@ whose type happens to equal @void@.
-    carriesRet TyVoid (IRet Nothing) = True
-    carriesRet TyVoid (IRet (Just _)) = False
-    carriesRet ret (IRet (Just (rty, _))) = rty == ret
-    carriesRet _ _ = False
+    -- Note [W291 Musttail Bitcast Lane and Carried Identity]: the
+    -- carrying @ret@ must carry the call's own result temporary
+    -- ('mrid'), or one @bitcast@ to the call's return type must
+    -- consume that temporary and be what the @ret@ carries -- the
+    -- two lanes the writer's validity pass admits (a bitcast does
+    -- not rescue mismatched return types at LLVM 21). The pre-W291
+    -- audit compared only the @ret@ type, so a same-typed argument
+    -- or earlier temporary passed here and failed at the writer;
+    -- this mirrors 'retLaneDetail' in 'BitcodeLinter'.
+    carriesRet TyVoid _ (Just (IRet Nothing)) _ = True
+    carriesRet TyVoid _ _ _ = False
+    carriesRet ret mrid (Just (IRet (Just (rty, v)))) _ =
+      rty == ret && isCallTmp mrid v
+    carriesRet ret mrid (Just (ICast CBitCast arg dest))
+      (Just (IRet (Just (rty, v)))) =
+        dest == ret && rty == dest && isCallTmp mrid arg && isBcTmp mrid v
+    carriesRet _ _ _ _ = False
+    isCallTmp (Just rid) v = v == ValTmp rid
+    isCallTmp Nothing _ = False
+    isBcTmp (Just rid) v = v == ValTmp (rid + 1)
+    isBcTmp Nothing _ = False
     isStackmapName name =
       "llvm.experimental.stackmap" `isPrefixOf` name
         || "llvm.experimental.gc.statepoint" `isPrefixOf` name

@@ -28,7 +28,11 @@
 -- whose carrying @ret@ disagrees with the call's result lane
 -- (@ret void@ after a non-void call, a valued @ret@ after a
 -- @void@ call, or a @ret@ type other than the call's return type;
--- W289), and negative @CCOther@ calling-convention ids on a
+-- W289), the optional single-bitcast lane (the bitcast must consume
+-- the call result, land on the call's return type, and be what the
+-- @ret@ carries; the @ret@ must carry the call result itself, never
+-- a same-typed argument or earlier temporary; W291), and negative
+-- @CCOther@ calling-convention ids on a
 -- function or call (mirroring the writer's emission bound), which
 -- fail closed as 'LintMalformed' instead of passing silent garbage
 -- downstream.
@@ -286,27 +290,43 @@ lintFunc fnMap syms funcNames f = lintCcBad (funName f) (funCallConv f) ++ case 
       tailIssues :: [LintIssue]
       tailIssues =
         [ LintMalformed fname detail
-        | blk <- blocks
-        , (inst, nxt) <- zip (blockInsts blk) (map Just (drop 1 (blockInsts blk)) ++ [Nothing])
+        | (blk, rids) <- zip blocks poss
+        , (inst, mrid, nxt, nxt2) <- instTriples rids (blockInsts blk)
         , ICall TailMustTail cc ty _ _ _ <- [inst]
-        , detail <- musttailDetail cc ty nxt
+        , detail <- musttailDetail cc ty mrid nxt nxt2
         ]
-      musttailDetail :: CallConv -> LlvmType -> Maybe LlvmInst -> [String]
-      musttailDetail cc ty nxt = concat
+      -- | Each instruction with its result index ('poss' row) and the
+      -- two successors in its block (W291): the musttail lane check
+      -- needs the second successor for the optional-bitcast shape.
+      instTriples :: [Maybe Int] -> [LlvmInst]
+                  -> [(LlvmInst, Maybe Int, Maybe LlvmInst, Maybe LlvmInst)]
+      instTriples rids insts = go rids insts
+        where
+          go _ [] = []
+          go (r : rs) (i : is) = (i, r, nextAt 0 is, nextAt 1 is) : go rs is
+          go [] (i : is) = (i, Nothing, nextAt 0 is, nextAt 1 is) : go [] is
+          nextAt :: Int -> [LlvmInst] -> Maybe LlvmInst
+          nextAt _ [] = Nothing
+          nextAt 0 (j : _) = Just j
+          nextAt n (_ : js) = nextAt (n - 1) js
+      musttailDetail :: CallConv -> LlvmType -> Maybe Int
+                     -> Maybe LlvmInst -> Maybe LlvmInst -> [String]
+      musttailDetail cc ty mrid nxt nxt2 = concat
         [ [ "musttail call convention disagrees with caller: "
               ++ show cc ++ " /= " ++ show (funCallConv f)
           | cc /= funCallConv f ]
         , [ "musttail prototype disagrees with caller: " ++ show ty
           | ty /= TyFun (funRetType f) (map fst (funParams f)) False ]
-        , retLaneDetail ty nxt
+        , retLaneDetail ty mrid nxt nxt2
         ]
       -- | The carrying-@ret@ lane check for one @musttail@ call
       -- type (Note [W289 Musttail Ret-Lane Discipline]): total
       -- over the call-type shape -- a non-function type, a
       -- variadic type, and each void\/non-void mismatch refuses
       -- with its own detail instead of falling through a wildcard.
-      retLaneDetail :: LlvmType -> Maybe LlvmInst -> [String]
-      retLaneDetail ty nxt = case ty of
+      retLaneDetail :: LlvmType -> Maybe Int
+                    -> Maybe LlvmInst -> Maybe LlvmInst -> [String]
+      retLaneDetail ty mrid nxt nxt2 = case ty of
         TyFun ret _ vararg
           | vararg ->
               ["musttail call to a variadic function type"]
@@ -316,15 +336,65 @@ lintFunc fnMap syms funcNames f = lintCcBad (funName f) (funCallConv f) ++ case 
                 ["musttail void call followed by valued ret"]
               _ -> ["musttail call not followed by carrying ret"]
           | otherwise -> case nxt of
-              Just (IRet (Just (rty, _)))
-                | rty == ret -> []
-                | otherwise ->
+              Just (IRet (Just (rty, v)))
+                | rty /= ret ->
                     [ "musttail ret type disagrees with call: "
                         ++ show rty ++ " /= " ++ show ret ]
+                | isTmp v -> []
+                | otherwise -> [carryingDetail v "the call result"]
               Just (IRet Nothing) ->
                 ["musttail non-void call followed by ret void"]
+              Just (ICast CBitCast arg dest) ->
+                bitcastLaneDetail ret arg dest nxt2
               _ -> ["musttail call not followed by carrying ret"]
         _ -> ["musttail call with a non-function type: " ++ show ty]
+        where
+          -- Note [W291 Musttail Bitcast Lane and Carried Identity]:
+          -- the writer's validity pass (and LLVM 21, confirmed on
+          -- llvm-as: a bitcast does NOT rescue mismatched return
+          -- types) admits exactly two lanes -- the @ret@ carries the
+          -- call's own result, or one @bitcast@ step to the call's
+          -- return type carries it. The pre-W291 lane check compared
+          -- only the @ret@ type, so a @ret@ of the right type
+          -- carrying an argument or an earlier temporary linted
+          -- clean and failed at the verifier, while the legal
+          -- bitcast lane was refused as "not followed by ret". The
+          -- carried value is now compared against the call's result
+          -- index ('mrid' from 'poss'), and the bitcast lane checks
+          -- its operand, destination, and carried value in turn.
+          isTmp :: LlvmValue -> Bool
+          isTmp v = case mrid of
+            Just rid -> v == ValTmp rid
+            Nothing -> False
+          isBcTmp :: LlvmValue -> Bool
+          isBcTmp v = case mrid of
+            Just rid -> v == ValTmp (rid + 1)
+            Nothing -> False
+          carryingDetail :: LlvmValue -> String -> String
+          carryingDetail v what =
+            "musttail call not followed by carrying ret: ret carries "
+              ++ show v ++ " instead of " ++ what
+          bitcastLaneDetail :: LlvmType -> LlvmValue -> LlvmType
+                            -> Maybe LlvmInst -> [String]
+          bitcastLaneDetail ret arg dest after = concat
+            [ [ "musttail call not followed by carrying ret: bitcast consumes "
+                  ++ show arg ++ " instead of the call result"
+              | not (isTmp arg) ]
+            , [ "musttail bitcast destination disagrees with call: "
+                  ++ show dest ++ " /= " ++ show ret
+              | dest /= ret ]
+            , case after of
+                Just (IRet (Just (rty, v)))
+                  | isTmp arg && dest == ret && rty == dest && isBcTmp v -> []
+                  | rty /= dest ->
+                      [ "musttail ret type disagrees with call: "
+                          ++ show rty ++ " /= " ++ show dest ]
+                  | isBcTmp v -> []
+                  | otherwise -> [carryingDetail v "the bitcast result"]
+                Just (IRet Nothing) ->
+                  ["musttail non-void call followed by ret void"]
+                _ -> ["musttail call not followed by carrying ret"]
+            ]
       -- | Check every block's uses with per-block positions.
       checkAllBlocks :: [(Int, LlvmBlock)] -> [LintIssue]
       checkAllBlocks = concatMap (uncurry checkBlockUses)
