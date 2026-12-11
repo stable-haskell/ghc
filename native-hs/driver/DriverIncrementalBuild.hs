@@ -102,18 +102,24 @@ defaultBuildOptTier = BuildO2
 
 -- | Scan argv for @-O@ flags: the last one wins, bare @-O@ is
 -- @-O1@, and the result records whether any tier was explicit.
--- Any other @-O...@ spelling is refused. Total.
+-- The long pipe spellings @--opt-O@\/@--opt-O0@\/@--opt-O1@\/
+-- @--opt-O2@ select the same tiers (parity with
+-- @UnifiedMstgPhasePipe.optTierForArg@, so a composable
+-- @--emit-bmstg | --opt-O2 | --target@ stage is tiered exactly
+-- like one-shot @-O2@ and never falls back to the untagged
+-- default). Any other @-O...@\/@--opt-O...@ spelling is refused.
+-- Total.
 optTierOfArgv :: [String] -> Either String (BuildOptTier, Bool)
 optTierOfArgv = foldl step (Right (defaultBuildOptTier, False))
   where
     step :: Either String (BuildOptTier, Bool) -> String -> Either String (BuildOptTier, Bool)
     step acc@Left {} _ = acc
     step acc@(Right _) arg
-      | arg == "-O" = Right (BuildO1, True)
-      | arg == "-O0" = Right (BuildO0, True)
-      | arg == "-O1" = Right (BuildO1, True)
-      | arg == "-O2" = Right (BuildO2, True)
-      | "-O" `isPrefixOf` arg =
+      | arg == "-O" || arg == "--opt-O" = Right (BuildO1, True)
+      | arg == "-O0" || arg == "--opt-O0" = Right (BuildO0, True)
+      | arg == "-O1" || arg == "--opt-O1" = Right (BuildO1, True)
+      | arg == "-O2" || arg == "--opt-O2" = Right (BuildO2, True)
+      | "-O" `isPrefixOf` arg || "--opt-O" `isPrefixOf` arg =
           Left ("opt tier: unsupported flag " ++ arg ++ " (want -O0, -O1 or -O2)")
       | otherwise = acc
 
@@ -347,6 +353,11 @@ driverIncrementalBuildOptTierSelfCheck =
         _ -> False)
   , SelfCheckItem "tier-last-flag-wins"
       (optTierOfArgv ["-O0", "-O2"] == Right (BuildO2, True) && optTierOfArgv ["-O"] == Right (BuildO1, True))
+  , SelfCheckItem "tier-long-spelling-parity"
+      (optTierOfArgv ["--opt-O2"] == Right (BuildO2, True) && optTierOfArgv ["--opt-O0"] == Right (BuildO0, True)
+        && optTierOfArgv ["--opt-O"] == Right (BuildO1, True) && optTierOfArgv ["-O0", "--opt-O2"] == Right (BuildO2, True))
+  , SelfCheckItem "tier-long-spelling-unsupported-refuses"
+      (either (const True) (const False) (optTierOfArgv ["--opt-O3"]) && either (const True) (const False) (optTierOfArgv ["--opt-Ox"]))
   ]
   where
     sampleTwo :: [MstgInput]
