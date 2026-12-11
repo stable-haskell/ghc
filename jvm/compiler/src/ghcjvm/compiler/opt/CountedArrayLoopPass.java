@@ -1447,7 +1447,10 @@ public final class CountedArrayLoopPass implements JstgPass {
   // folded operand is an uncheckedShiftL# of the loaded byte by *# idx 8
   // (either operand order). Checked/64-bit shift towers and masked lanes
   // fail closed: their overflow guards break the linear case chain.
-  private static final Set<String> G_FOLD_OPS = Set.of("or#", "xor#");
+  // W292 widening: and# joins or#/xor# (see Note [Gather fold widening]),
+  // and a shifted plusWord# operand is classified as a gather in the sum
+  // branch below, whose word loop then folds the loaded word directly.
+  private static final Set<String> G_FOLD_OPS = Set.of("or#", "xor#", "and#");
   private static final Set<String> G_SHIFT_OPS = Set.of("uncheckedShiftL#");
   private static final Set<String> G_SCALE_OPS = Set.of("*#");
   // See Note [Gather amount shift form]: the lane amount may also be
@@ -1469,6 +1472,41 @@ public final class CountedArrayLoopPass implements JstgPass {
    * {@code or#}/{@code xor#} word fold does not reproduce. Any other
    * amount definition (a different literal, a non-index operand, a
    * checked shift) still fails closed.
+   *
+   * <p>Note [Gather fold widening]
+   * --------------------------------
+   * The gather word loop folds the loaded 64-bit word directly with the
+   * scalar fold operator, so admission is limited to operators whose
+   * per-lane action commutes with packing eight lane-shifted bytes into
+   * one word. Within one word block the scalar iterations shift their
+   * bytes into lanes {@code 8*0 .. 8*7} (the backend masks shift amounts
+   * modulo 64, so block-relative lanes are exact for every absolute
+   * index, including wrapped shifts past bit 63). For the bitwise
+   * operators {@code or#}/{@code xor#}/{@code and#} each bit belongs to
+   * exactly one lane, hence folding the packed word once is bit-identical
+   * to folding the eight shifted bytes in sequence. For {@code plusWord#}
+   * the eight shifted bytes occupy disjoint bit ranges, so their sum is
+   * exactly the packed word value and addition modulo 2^64 is
+   * associative: {@code acc + b0 + (b1<<8) + ...} equals
+   * {@code acc + W} for every accumulator and every byte block, with no
+   * cross-lane carry because the addends never overlap. All four
+   * operators are total wrapping operations: no traps, no partiality,
+   * and no overflow guard whose reordering could become observable.
+   * {@code minusWord#} and {@code timesWord#} stay excluded even though
+   * repeated subtraction is arithmetically associative modulo 2^64,
+   * because admitting four more spellings for a shape GHC's little-endian
+   * word assembly does not emit would widen the trusted surface without
+   * a corresponding corpus shape; division, remainder, and shifts as
+   * the fold itself remain excluded outright (trapping or
+   * lane-reordering). A shifted {@code plusWord#} is recognised in the
+   * sum branch by the same {@link #resolvesGather} proof the bitwise
+   * gathers use, never by operand shape alone, and the
+   * loop-carried accumulator side must still resolve from outside the
+   * chain, so an aliased accumulator (a chain binder shadowing the
+   * threaded value) fails closed exactly as before. The reconstructed
+   * operator is the matched one, gated on
+   * {@link Primops#supported} by the shared lane probe
+   * ({@code and#} and {@code plusWord#} are both probed there).
    */
 
   /**
@@ -1819,7 +1857,23 @@ public final class CountedArrayLoopPass implements JstgPass {
           // is resolved positionally at the tail call.
           boolean o1load = resolvesTo(defs, v1.id().key(), loadBinderKey);
           boolean o0load = resolvesTo(defs, v0.id().key(), loadBinderKey);
-          if (o1load != o0load) {
+          // See Note [Gather fold widening]: a plusWord# whose loaded
+          // operand is lane-shifted is a gather, not a byte sum. The
+          // shifted proof runs through resolvesGather exactly like the
+          // bitwise gathers; an unshifted plusWord# keeps the sum shape.
+          boolean o1gather = on.equals("plusWord#")
+              && resolvesGather(gdefs, defs, v1.id().key(), loadBinderKey, h);
+          boolean o0gather = on.equals("plusWord#")
+              && resolvesGather(gdefs, defs, v0.id().key(), loadBinderKey, h);
+          if (o1gather != o0gather) {
+            String accKey = o1gather ? v0.id().key() : v1.id().key();
+            if (shadow.contains(accKey)) {
+              return null;
+            }
+            operand = o1gather ? v1.id().key() : v0.id().key();
+            foldAccKey = accKey;
+            gather = true;
+          } else if (o1load != o0load) {
             String accKey = o1load ? v0.id().key() : v1.id().key();
             if (shadow.contains(accKey)) {
               return null;
@@ -1844,7 +1898,8 @@ public final class CountedArrayLoopPass implements JstgPass {
         foldBinderKey = binderKey;
         accReps = reps;
       } else if (!w34qDisabled() && G_FOLD_OPS.contains(on)) {
-        // W34Q bitwise-gather fold: or#/xor# of a shifted load. Only the
+        // W34Q bitwise-gather fold: or#/xor#/and# of a shifted load (see
+        // Note [Gather fold widening]). Only the
         // first fold op in the chain is considered; anything else bails
         // (fail closed, like the sum path above).
         if (foldOp != null) {
@@ -4902,6 +4957,18 @@ public final class CountedArrayLoopPass implements JstgPass {
     if (first > last) {
       return null;
     }
+    // See Note [Multi-stride counted unroll]: the copier substitutes the
+    // Java-long literals first + k*stride and the span test computes
+    // last - first, so both endpoints must sit well inside the long
+    // range for that arithmetic to be exact rather than wrapping. The
+    // 2^60 window keeps first + k*stride (k < trips <= 64, stride <= 16)
+    // and last - first (within 2^61) exact in signed 64 bits; endpoints
+    // outside it refuse the unroll instead of substituting wrapped
+    // literal indices GHC would never have produced.
+    if (first < -(1L << 60) || first > (1L << 60)
+        || last < -(1L << 60) || last > (1L << 60)) {
+      return null;
+    }
     // See Note [Multi-stride counted unroll]: a non-divisible span never
     // hits the lit-arm index in the scalar shape, so it refuses here
     // (0-trip and negative spans already refused above).
@@ -5262,7 +5329,11 @@ public final class CountedArrayLoopPass implements JstgPass {
    * self-call index argument is case-bound to {@code +# [x, S]} (either
    * order) where {@code x} is the current index value (the formal or a
    * case alias of a bare application of the formal) and {@code S} is an
-   * int literal in {@code [1, 8]}. Stride 1 is the original shape. A
+   * int literal in {@code [1, 16]} (widened from {@code [1, 8]}: the
+   * copier substitutes literal indices, so a wider literal stride costs
+   * no additional proof obligation beyond the exact trip count and the
+   * endpoint overflow window enforced by the caller). Stride 1 is the
+   * original shape. A
    * zero, negative, or oversized literal refuses (fail closed): the
    * unrolled copies substitute the literal index {@code first + k*S}
    * and thread the accumulator as a plain scalar argument, so no
@@ -5311,7 +5382,7 @@ public final class CountedArrayLoopPass implements JstgPass {
       // the threaded index argument is the stride proof; an out-of-range
       // literal there refuses the whole unroll rather than searching on.
       long stride = intLitValue(strideArg, -1);
-      if (stride < 1 || stride > 8
+      if (stride < 1 || stride > 16
           || !(strideArg instanceof LitArg l && "int".equals(l.lit().type()))) {
         return -1;
       }

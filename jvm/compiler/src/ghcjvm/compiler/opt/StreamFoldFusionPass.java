@@ -14596,6 +14596,52 @@ public final class StreamFoldFusionPass implements JstgPass {
    * loop always emits the canonical {@code >=#}. Reversed {@code >#(hi,
    * i)} under the exit-on-true layout and every non-commutative fold
    * ({@code -#}, division, shifts) still refuse the site identically.
+   *
+   * <p>W292 widening: {@code -#} joins the fold set in the strict-head
+   * operand order only ({@code acc -# y}); the swapped order
+   * ({@code y -# acc}) computes a different value, so it refuses.
+   * Subtraction is total and trap-free, so the fused loop's forcing
+   * order (load, strict-acc case, fold, step) is observably identical
+   * to the scalar generator/consumer pair. Division, remainder, and
+   * shifts stay excluded: they trap or are non-commutative in both
+   * orders, and a trap reordered across the array load could change
+   * which failure surfaces first.
+   *
+   * <p>Note [Counted generator bound layouts and stride]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The counted generator's bound test may be spelled in either
+   * polarity. Exit-on-true forms ({@code >=#(i, hi)} forward,
+   * {@code <=#(hi, i)} reversed) put {@code []} on the literal-1 arm
+   * and the load on the default arm. Continue-on-true forms
+   * ({@code <#(i, hi)} forward, {@code >#(hi, i)} reversed) put the
+   * load on the literal-1 arm and {@code []} on the literal-0 arm
+   * (or a default arm when the test is continue-on-true). All four
+   * denote exactly {@code i >= hi} as the exit condition, so the
+   * fused loop's canonical {@code >=#} guard is unchanged; a pairing
+   * whose literal arm disagrees with its operator polarity (for
+   * example {@code <#(i, hi)} with {@code []} on literal 1, which
+   * would generate while {@code i >= hi}) refuses the site, as do
+   * off-by-one forward spellings ({@code >#(i, hi)} / {@code <=#(i,
+   * hi)} as exit tests). Reversed operators are matched only, never
+   * constructed, and are gated on {@link Primops#supported}.
+   *
+   * <p>The generator step may advance by a literal stride
+   * {@code S} in {@code [1, 8]} ({@code +# i S} in either operand
+   * order) instead of only {@code +# i 1}. The fused loop threads the
+   * identical index sequence {@code lo, lo+S, lo+2S, ...} (mod 2^64,
+   * exactly the generator's wrapping {@code Int#} arithmetic) and
+   * tests the identical bound before every load, so empty, negative,
+   * and non-divisible ranges take the same exit arm and touch the
+   * array at the same indices as the scalar pair. A zero, negative,
+   * or oversized literal refuses: a non-positive stride never
+   * reaches the bound the way the scalar loop's author intended, and
+   * an unbounded literal could not be emitted as a bounded step
+   * without a separate overflow proof. The accumulator still rides
+   * the unboxed {@code Int#} lane throughout (no heap boxing of the
+   * index, accumulator, or element), and the two workers' existing
+   * capture-free/equality gates are unchanged, so no aliasing between
+   * the generator's array binder and the fold's accumulator binder
+   * can be introduced by the wider spellings.
    */
   private record SfGo(String accKey, String headKey, String tailKey,
       boolean swapped, String foldOp, Expr exitTemplate) {}
@@ -14605,11 +14651,17 @@ public final class StreamFoldFusionPass implements JstgPass {
    * {@link #sfParseGo} (see Note [Counted fold operator widening]).
    */
   private static final Set<String> SF_FOLD_OPS =
-      Set.of("+#", "*#", "andI#", "orI#", "xorI#");
+      Set.of("+#", "*#", "andI#", "orI#", "xorI#", "-#");
 
-  /** Parsed counted generator worker. */
+  /**
+   * Parsed counted generator worker.
+   *
+   * <p>{@code stride} is the literal generator step in {@code [1, 8]}
+   * (see Note [Counted generator bound layouts and stride]);
+   * {@code swappedExit} records the reversed bound spelling.
+   */
   private record SfGen(String iKey, String hiKey, String arrKey,
-      Ident tupleCon, AltType loadAltType, boolean swappedExit) {}
+      Ident tupleCon, AltType loadAltType, boolean swappedExit, long stride) {}
 
   private static OpE sfOp(String name, List<Arg> args, List<Rep> reps) {
     return new OpE(new Op("primop", name, null, null, null, null, null),
@@ -14628,6 +14680,25 @@ public final class StreamFoldFusionPass implements JstgPass {
   private static boolean sfIsIntLit(Arg a, String value) {
     return a instanceof LitArg l && "number".equals(l.lit().kind())
         && "int".equals(l.lit().type()) && value.equals(l.lit().value());
+  }
+
+  /**
+   * The value of a number/int {@code LitArg}, or {@code -1} when the
+   * argument is not a well-formed int literal. Used for the generator
+   * stride proof (see Note [Counted generator bound layouts and
+   * stride]): malformed spellings fail closed into the caller's range
+   * check instead of throwing on the parse.
+   */
+  private static long sfIntLitValue(Arg a) {
+    if (a instanceof LitArg l && "number".equals(l.lit().kind())
+        && "int".equals(l.lit().type()) && l.lit().value() != null) {
+      try {
+        return Long.parseLong(l.lit().value());
+      } catch (NumberFormatException e) {
+        return -1;
+      }
+    }
+    return -1;
   }
 
   private static boolean sfReps(Binder b, Rep rep) {
@@ -14715,6 +14786,12 @@ public final class StreamFoldFusionPass implements JstgPass {
     } else {
       return null;
     }
+    // See Note [Counted generator bound layouts and stride]:
+    // subtraction is not commutative, so only the strict-head order
+    // (acc -# y) folds to the same value in the fused loop.
+    if (foldOp.equals("-#") && swapped) {
+      return null;
+    }
     if (!(foldCase.alts().get(0).rhs() instanceof App tail)
         || tail.args().size() != 2
         || !sfIsVar(tail.args().get(0), foldCase.binder().id().key())
@@ -14747,28 +14824,74 @@ public final class StreamFoldFusionPass implements JstgPass {
     String iKey = gen.args().get(0).id().key();
     String hiKey = gen.args().get(1).id().key();
     String arrKey = gen.args().get(2).id().key();
-    // See Note [Counted fold operator widening]: forward >=#(i, hi) or the
-    // reversed complementary <=#(hi, i); both are exit-on-true. Any other
-    // operator/order (including >#(hi, i) under this layout) refuses.
+    // See Note [Counted generator bound layouts and stride]: forward
+    // >=#(i, hi) or the reversed complementary <=#(hi, i) are
+    // exit-on-true; forward <#(i, hi) or the reversed >#(hi, i) are
+    // continue-on-true. All four exit exactly at i >= hi. Any other
+    // operator/order (including the off-by-one forward >#(i, hi) and
+    // <=#(i, hi) exit spellings) refuses, as does a reversed operator
+    // this profile does not admit.
     boolean swappedExit;
-    if (test.op().name().equals(">=#")
+    boolean exitOnTrue;
+    String boundOp = test.op().name();
+    if (boundOp.equals(">=#")
         && sfIsVar(test.args().get(0), iKey) && sfIsVar(test.args().get(1), hiKey)) {
       swappedExit = false;
-    } else if (test.op().name().equals("<=#")
+      exitOnTrue = true;
+    } else if (boundOp.equals("<=#")
         && sfIsVar(test.args().get(0), hiKey) && sfIsVar(test.args().get(1), iKey)) {
       swappedExit = true;
+      exitOnTrue = true;
+    } else if (boundOp.equals("<#")
+        && sfIsVar(test.args().get(0), iKey) && sfIsVar(test.args().get(1), hiKey)) {
+      swappedExit = false;
+      exitOnTrue = false;
+    } else if (boundOp.equals(">#")
+        && sfIsVar(test.args().get(0), hiKey) && sfIsVar(test.args().get(1), iKey)) {
+      swappedExit = true;
+      exitOnTrue = false;
     } else {
       return null;
     }
+    if (swappedExit && !Primops.supported(boundOp)) {
+      return null;
+    }
+    // The nil arm is the one on the exit side of the test: literal 1
+    // for exit-on-true forms, literal 0 (or default) for
+    // continue-on-true forms. A literal arm on the wrong side of its
+    // operator's polarity, or a duplicated side, refuses the site.
     Alt nilArm = null;
     Alt bodyArm = null;
+    String nilLit = exitOnTrue ? "1" : "0";
     for (Alt a : bound.alts()) {
       if (a.c().equals("lit") && a.binders().isEmpty() && a.lit() != null
-          && "1".equals(a.lit().value()) && "number".equals(a.lit().kind())
-          && "int".equals(a.lit().type())) {
-        nilArm = a;
+          && "number".equals(a.lit().kind())
+          && "int".equals(a.lit().type())
+          && (nilLit.equals(a.lit().value())
+              || (exitOnTrue ? "0" : "1").equals(a.lit().value()))) {
+        if (nilLit.equals(a.lit().value())) {
+          if (nilArm != null) {
+            return null;
+          }
+          nilArm = a;
+        } else {
+          if (bodyArm != null) {
+            return null;
+          }
+          bodyArm = a;
+        }
       } else if (a.c().equals("default") && a.binders().isEmpty()) {
-        bodyArm = a;
+        if (exitOnTrue) {
+          if (bodyArm != null) {
+            return null;
+          }
+          bodyArm = a;
+        } else {
+          if (nilArm != null) {
+            return null;
+          }
+          nilArm = a;
+        }
       } else {
         return null;
       }
@@ -14795,10 +14918,22 @@ public final class StreamFoldFusionPass implements JstgPass {
         || !step.altType().t().equals("prim") || !sfReps(step.binder(), Rep.INT)
         || !(step.scrut() instanceof OpE plus) || !plus.op().name().equals("+#")
         || plus.args().size() != 2 || !plus.resultReps().equals(List.of(Rep.INT))
-        || !(sfIsVar(plus.args().get(0), iKey) && sfIsIntLit(plus.args().get(1), "1")
-            || sfIsIntLit(plus.args().get(0), "1") && sfIsVar(plus.args().get(1), iKey))
         || !step.alts().get(0).c().equals("default")
         || !step.alts().get(0).binders().isEmpty()) {
+      return null;
+    }
+    // See Note [Counted generator bound layouts and stride]: the step
+    // is +# i S or +# S i for a literal S in [1, 8]. The literal is
+    // range-checked here so the fused loop can emit it verbatim as a
+    // bounded positive step; any other spelling refuses the site.
+    Arg strideArg = null;
+    if (sfIsVar(plus.args().get(0), iKey)) {
+      strideArg = plus.args().get(1);
+    } else if (sfIsVar(plus.args().get(1), iKey)) {
+      strideArg = plus.args().get(0);
+    }
+    long stride = strideArg == null ? -1 : sfIntLitValue(strideArg);
+    if (stride < 1 || stride > 8) {
       return null;
     }
     // Lazy tail thunk: let t = gen i2 hi arr in e : t (threading exact).
@@ -14824,7 +14959,7 @@ public final class StreamFoldFusionPass implements JstgPass {
         || genChain.contains(arrKey)) {
       return null;
     }
-    return new SfGen(iKey, hiKey, arrKey, lalt.con(), load.altType(), swappedExit);
+    return new SfGen(iKey, hiKey, arrKey, lalt.con(), load.altType(), swappedExit, stride);
   }
 
   /**
@@ -14910,9 +15045,14 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     Expr tail = new App(fusedId, List.of(new VarArg(foldF.id()),
         new VarArg(nextF.id()), new VarArg(hiF.id()), new VarArg(arrF.id())));
+    // See Note [Counted generator bound layouts and stride]: the step
+    // literal rides verbatim from the parsed generator (range-checked
+    // to [1, 8] in sfParseGen), so the fused index sequence is the
+    // generator's own wrapping sequence.
     Expr inc = primDefaultCase(sfOp("+#",
         List.of(new VarArg(iF.id()),
-            new LitArg(new Lit("number", "int", "1", null, null, null, null, null))),
+            new LitArg(new Lit("number", "int", String.valueOf(s.stride()),
+                null, null, null, null, null))),
         List.of(Rep.INT)), nextF, tail);
     List<Arg> foldArgs = g.swapped()
         ? List.of(new VarArg(elemF.id()), new VarArg(strictF.id()))
