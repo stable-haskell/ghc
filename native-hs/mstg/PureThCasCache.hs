@@ -130,8 +130,19 @@ data EpochError
 -- | A fingerprint is blank when it carries no visible character
 -- (all whitespace) or smuggles a frame separator ('\NUL').
 blankPart :: String -> Bool
-blankPart s = all (\c -> c == ' ' || c == '\t' || c == '\n' || c == '\r') s
-  || any (== '\NUL') s
+blankPart = goWs
+  where
+    -- One pass, two phases: blank iff all-whitespace or any NUL
+    -- anywhere (a NUL after visible text still blanks, so the
+    -- post-visible phase must keep scanning for it).
+    goWs [] = True
+    goWs ('\NUL' : _) = True
+    goWs (c : cs)
+      | c == ' ' || c == '\t' || c == '\n' || c == '\r' = goWs cs
+      | otherwise = goRest cs
+    goRest [] = False
+    goRest ('\NUL' : _) = True
+    goRest (_ : cs) = goRest cs
 
 -- | Smart constructor: empty or blank components refuse instead of
 -- keying weakly under an underspecified epoch. See Note
@@ -160,10 +171,12 @@ epochFingerprint (Epoch compiler rts codegen) =
 -- unchanged 'cacheLookup'. Key shape is unchanged (two 64-hex
 -- digests), so 'renderKey' and epoch-agnostic tooling keep working.
 epochSpliceKey :: Epoch -> Exp -> ReifyEnv -> CasKey
-epochSpliceKey epoch e env = CasKey
-  { ckExprHash = hexOf (epochFingerprint epoch ++ "\0" ++ renderExp e)
-  , ckEnvHash = hexOf (epochFingerprint epoch ++ "\0" ++ renderEnv (sliceEnv e env))
-  }
+epochSpliceKey epoch e env =
+  let fp = epochFingerprint epoch
+  in CasKey
+    { ckExprHash = hexOf (fp ++ "\0" ++ renderExp e)
+    , ckEnvHash = hexOf (fp ++ "\0" ++ renderEnv (sliceEnv e env))
+    }
 
 -- | Epoch-scoped lookup: the key is recomputed under the live epoch, so
 -- an entry cached under a retired epoch deterministically misses; see
@@ -228,9 +241,10 @@ sliceEnv e env =
 -- lookups.
 keepFor :: ReifyEnv -> S.Set Name -> Name -> Bool
 keepFor _ want =
-  let baseModSet = S.fromList [(nameBase x, nameModule x) | x <- S.toList want]
-      qualifiedBases = S.fromList
-        [nameBase x | x <- S.toList want, case nameModule x of Just _ -> True; Nothing -> False]
+  let (baseModSet, qualifiedBases) = S.foldl' step (S.empty, S.empty) want
+      step (mods, quals) x = case nameModule x of
+        Just _ -> (S.insert (nameBase x, nameModule x) mods, S.insert (nameBase x) quals)
+        Nothing -> (S.insert (nameBase x, nameModule x) mods, quals)
   in \n -> S.member n want
     || S.member (nameBase n, nameModule n) baseModSet
     || S.member (nameBase n, Nothing) baseModSet
@@ -252,21 +266,33 @@ keepFor _ want =
 -- absent from the environment keep nothing extra. Unrelated entries
 -- stay sliced out, preserving the unrelated-edit cache hit.
 expandClosure :: ReifyEnv -> S.Set Name -> S.Set Name
-expandClosure env want =
-  let want' = S.union want (S.fromList (closureNames env (keepFor env want)))
-  in if want' == want then want else expandClosure env want'
+expandClosure env want0 =
+  let (entries, dataCons) = closureEntryNames env
+      go want =
+        let keep = keepFor env want
+            found = concatMap snd (filter (keep . fst) entries)
+              ++ concatMap snd (filter (\((n, parent), _) -> keep n || keep parent) dataCons)
+            want' = S.union want (S.fromList found)
+        in if want' == want then want else go want'
+  in go want0
 
--- | Names occurring in the entries 'keep' retains.
-closureNames :: ReifyEnv -> (Name -> Bool) -> [Name]
-closureNames env keep =
-  concatMap (\(_, x) -> decFreeNamesD (tyConDec x) (foldr decFreeNamesD [] (tyConInstances x)))
-    (filter (keep . fst) (envTyCons env))
-  ++ concatMap (\(_, c) -> decFreeNamesD (classDec c) (foldr decFreeNamesD [] (classInstances c)))
-    (filter (keep . fst) (envClasses env))
-  ++ concatMap (\(_, v) -> typeNamesD (varType v) (maybeD decFreeNamesD (varDec v) []))
-    (filter (keep . fst) (envVars env))
-  ++ concatMap (\(_, (parent, t)) -> parent : typeNamesD t [])
-    (filter (\(n, (parent, _)) -> keep n || keep parent) (envDataCons env))
+-- | Per-entry occurring names, computed once per 'expandClosure'
+-- call. The fixpoint loop then only filters these precomputed
+-- lists; was: every iteration re-traversed each kept entry's
+-- declarations ('closureNames' rebuilt the same name lists to a
+-- fixpoint), so deep dependency chains paid the full AST walk
+-- once per closure round. Resulting wanted set is unchanged.
+closureEntryNames :: ReifyEnv -> ([(Name, [Name])], [((Name, Name), [Name])])
+closureEntryNames env =
+  ( [ (n, decFreeNamesD (tyConDec x) (foldr decFreeNamesD [] (tyConInstances x)))
+    | (n, x) <- envTyCons env ]
+    ++ [ (n, decFreeNamesD (classDec c) (foldr decFreeNamesD [] (classInstances c)))
+       | (n, c) <- envClasses env ]
+    ++ [ (n, typeNamesD (varType v) (maybeD decFreeNamesD (varDec v) []))
+       | (n, v) <- envVars env ]
+  , [ ((n, parent), parent : typeNamesD t [])
+    | (n, (parent, t)) <- envDataCons env ]
+  )
 
 -- | Fail-closed cache refusals for the checked accessors.
 data CasError
@@ -279,7 +305,18 @@ data CasError
 validCasKey :: CasKey -> Bool
 validCasKey k = isDigest (ckExprHash k) && isDigest (ckEnvHash k)
   where
-    isDigest s = length s == 64 && all isHexLower s
+    -- One strict pass counting and checking (was 'length' plus
+    -- 'all': two traversals of every digest).
+    isDigest s = go (0 :: Int) s
+    go n []
+      | n == 64 = True
+      | otherwise = False
+    go n (c : cs)
+      | n >= 64 = False
+      | isHexLower c =
+          let n' = n + 1
+          in n' `seq` go n' cs
+      | otherwise = False
     isHexLower c =
       (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
 

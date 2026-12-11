@@ -179,18 +179,18 @@ expDepth e = case e of
   UInfixE a o b -> 1 + max3 (expDepth a) (expDepth o) (expDepth b)
   ParensE x -> 1 + expDepth x
   LamE _ b -> 1 + expDepth b
-  LamCaseE cs -> 1 + maxDepths (map clauseDepth cs)
-  TupE xs -> 1 + maxDepths (map maybeDepth xs)
-  UnboxedTupE xs -> 1 + maxDepths (map maybeDepth xs)
+  LamCaseE cs -> 1 + maxDepthsBy clauseDepth cs
+  TupE xs -> 1 + maxDepthsBy maybeDepth xs
+  UnboxedTupE xs -> 1 + maxDepthsBy maybeDepth xs
   UnboxedSumE x _ _ -> 1 + expDepth x
-  ListE xs -> 1 + maxDepths (map expDepth xs)
+  ListE xs -> 1 + maxDepthsBy expDepth xs
   SigE x _ -> 1 + expDepth x
-  LetE ds b -> 1 + max (maxDepths (map decDepth ds)) (expDepth b)
-  CaseE s ms -> 1 + max (expDepth s) (maxDepths (map matchDepth ms))
+  LetE ds b -> 1 + max (maxDepthsBy decDepth ds) (expDepth b)
+  CaseE s ms -> 1 + max (expDepth s) (maxDepthsBy matchDepth ms)
   CondE c t f -> 1 + max3 (expDepth c) (expDepth t) (expDepth f)
-  MultiIfE gs -> 1 + maxDepths (map pairDepth gs)
-  DoE ss -> 1 + maxDepths (map stmtDepth ss)
-  CompE ss -> 1 + maxDepths (map stmtDepth ss)
+  MultiIfE gs -> 1 + maxDepthsBy pairDepth gs
+  DoE ss -> 1 + maxDepthsBy stmtDepth ss
+  CompE ss -> 1 + maxDepthsBy stmtDepth ss
   ArithSeqE r -> 1 + rangeDepth r
   TExpE x -> 1 + expDepth x
   SpliceE _ _ x -> 1 + expDepth x
@@ -202,23 +202,30 @@ expDepth e = case e of
     pairDepth (g, x) = max (guardDepth g) (expDepth x)
     max3 a b c = max a (max b c)
 
--- | Deepest of a list of depths; empty is zero.
-maxDepths :: [Int] -> Int
-maxDepths = foldr max 0
+-- | Deepest mapped depth; empty is zero. Strict tail loop: no
+-- intermediate depth list and no lazy accumulator (was
+-- @foldr max 0 . map f@, allocating one thunk per element).
+maxDepthsBy :: (a -> Int) -> [a] -> Int
+maxDepthsBy f xs = go 0 xs
+  where
+    go acc [] = acc
+    go acc (x : rest) =
+      let acc' = max acc (f x)
+      in acc' `seq` go acc' rest
 
 -- | Statement depth on the evaluation spine.
 stmtDepth :: Stmt -> Int
 stmtDepth s = case s of
   BindS _ x -> 1 + expDepth x
-  LetS ds -> 1 + maxDepths (map decDepth ds)
+  LetS ds -> 1 + maxDepthsBy decDepth ds
   NoBindS x -> 1 + expDepth x
-  ParS xss -> 1 + maxDepths (map (maxDepths . map stmtDepth) xss)
+  ParS xss -> 1 + maxDepthsBy (maxDepthsBy stmtDepth) xss
 
 -- | Body depth on the evaluation spine.
 bodyDepth :: Body -> Int
 bodyDepth b = case b of
   NormalB x -> 1 + expDepth x
-  GuardedB gs -> 1 + maxDepths (map (\(g, x) -> max (guardDepth g) (expDepth x)) gs)
+  GuardedB gs -> 1 + maxDepthsBy (\(g, x) -> max (guardDepth g) (expDepth x)) gs
 
 -- | Guard depth on the evaluation spine.
 guardDepth :: Guard -> Int
@@ -246,20 +253,27 @@ matchDepth (Match _ b _) = 1 + bodyDepth b
 -- bodies plus class/instance members; anything else is a leaf.
 decDepth :: Dec -> Int
 decDepth d = case d of
-  FunD _ cs -> 1 + maxDepths (map clauseDepth cs)
-  ValD _ b ds -> 1 + max (bodyDepth b) (maxDepths (map decDepth ds))
-  ClassD _ _ _ _ ds -> 1 + maxDepths (map decDepth ds)
-  InstanceD _ _ _ ds -> 1 + maxDepths (map decDepth ds)
+  FunD _ cs -> 1 + maxDepthsBy clauseDepth cs
+  ValD _ b ds -> 1 + max (bodyDepth b) (maxDepthsBy decDepth ds)
+  ClassD _ _ _ _ ds -> 1 + maxDepthsBy decDepth ds
+  InstanceD _ _ _ ds -> 1 + maxDepthsBy decDepth ds
   _ -> 1
 
+-- | Impurity gate as a splice error, shared by 'evalSplice' and
+-- 'buildSpliceModule' so each entry point gates exactly once.
+checkGate :: EvalConfig -> Exp -> Either SpliceError ()
+checkGate cfg e = case checkExp (ecOccurrence cfg) e of
+  GateRefused ds -> Left (GateRefusals ds)
+  GateClean -> Right ()
+
 -- | Evaluate a splice: bound, gate, lower, compile, run, splice back.
+-- Bounds and gate run once here; the checked builder below must not
+-- repeat them (was: 'buildSpliceModule' re-ran both traversals).
 evalSplice :: EvalConfig -> Exp -> Either SpliceError SpliceResult
 evalSplice cfg e = do
   checkBounds cfg e
-  case checkExp (ecOccurrence cfg) e of
-    GateRefused ds -> Left (GateRefusals ds)
-    GateClean -> Right ()
-  m <- buildSpliceModule cfg e
+  checkGate cfg e
+  m <- buildSpliceModuleChecked cfg e
   let prims = usedPrimops m
   case checkEvalTrace (ecOccurrence cfg) prims of
     GateRefused ds -> Left (GateRefusals ds)
@@ -276,10 +290,14 @@ evalSplice cfg e = do
 buildSpliceModule :: EvalConfig -> Exp -> Either SpliceError MstgModule
 buildSpliceModule cfg e = do
   checkBounds cfg e
-  case checkExp (ecOccurrence cfg) e of
-    GateRefused ds -> Left (GateRefusals ds)
-    GateClean -> Right ()
-  case lowerSpliceExp e of
+  checkGate cfg e
+  buildSpliceModuleChecked cfg e
+
+-- | Lowering half of 'buildSpliceModule' for callers that already
+-- ran bounds and gate ('evalSplice'); direct callers use the
+-- checking wrapper above so no path bypasses either check.
+buildSpliceModuleChecked :: EvalConfig -> Exp -> Either SpliceError MstgModule
+buildSpliceModuleChecked cfg e = case lowerSpliceExp e of
     Left msg -> Left (UnsupportedExp msg)
     Right (body, spin) ->
       Right MstgModule
@@ -353,7 +371,7 @@ runModule cfg m =
 wordToInt :: Word -> Integer
 wordToInt w =
   let n = toInteger w
-  in if n >= 2 ^ (63 :: Int) then n - 2 ^ (64 :: Int) else n
+  in if n >= 9223372036854775808 then n - 18446744073709551616 else n
 
 -- | Integer representation spelling.
 intRep :: MstgRep
@@ -376,7 +394,7 @@ arithOpMap = Map.fromList
 
 -- | Lower a splice expression to a managed expression body.
 lowerSpliceExp :: Exp -> Either String (MstgExpr, Maybe (MstgBinder, MstgBinder))
-lowerSpliceExp e = case runLower (lowerExpr e) (LSt 1 [] [] Nothing) of
+lowerSpliceExp e = case runLower (lowerExpr e) (LSt 1 [] Map.empty Nothing) of
   Left msg -> Left msg
   Right (x, st) -> Right (x, lsSpin st)
 
@@ -388,7 +406,7 @@ lowerSpliceExp e = case runLower (lowerExpr e) (LSt 1 [] [] Nothing) of
 data LSt = LSt
   { lsNext :: Integer
   , lsScope :: [MstgIdent]
-  , lsVars :: [(Name, MstgIdent)]
+  , lsVars :: Map.Map Name MstgIdent
   , lsSpin :: Maybe (MstgBinder, MstgBinder)
   } deriving (Eq, Show)
 
@@ -429,10 +447,13 @@ pushScope b (Lower g) = Lower (\(LSt n scope vars spin) -> case g (LSt n (binder
   Left msg -> Left msg
   Right (a, LSt n' _ _ spin') -> Right (a, LSt n' (binderIdent b : scope) vars spin'))
 
--- | Run with resolved @let@ variables in scope. The pre-bound association
--- list shadows outer bindings; the outer list is restored afterwards.
+-- | Run with resolved @let@ variables in scope. The pre-bound map
+-- shadows outer bindings ('Map.union' is left-biased); the outer map
+-- is restored afterwards. Was an association list: @env ++ vars@
+-- recopied the whole scope at every nested @let@ and each variable
+-- lookup scanned linearly.
 extendVars :: [(Name, MstgIdent)] -> Lower a -> Lower a
-extendVars env (Lower g) = Lower (\(LSt n scope vars spin) -> case g (LSt n scope (env ++ vars) spin) of
+extendVars env (Lower g) = Lower (\(LSt n scope vars spin) -> case g (LSt n scope (Map.union (Map.fromList env) vars) spin) of
   Left msg -> Left msg
   Right (a, LSt n' scope' _ spin') -> Right (a, LSt n' scope' vars spin'))
 
@@ -454,7 +475,7 @@ lowerExpr e = case e of
   LitE (IntegerL n) -> return (MLit (NumberLit "int" (show n)))
   LitE (IntPrimL n) -> return (MLit (NumberLit "int" (show n)))
   ParensE x -> lowerExpr x
-  VarE n -> Lower (\(LSt next scope vars spin) -> case lookup n vars of
+  VarE n -> Lower (\(LSt next scope vars spin) -> case Map.lookup n vars of
     Just ident -> Right (MVar ident, LSt next scope vars spin)
     Nothing -> Left ("unsupported splice expression: " ++ renderExp (VarE n)))
   LetE ds b -> lowerLet ds b
@@ -517,7 +538,7 @@ lowerLet ds b = case mapM asVal ds of
     loopFn <- needSpinner
     return (MApp loopFn [MLitArg (NumberLit "int" "0")])
   Just pairs
-    | any (\(n, rhs) -> n `elem` varOccs rhs) pairs ->
+    | any (\(n, rhs) -> occursVar n rhs) pairs ->
         lowerFail "recursive let bindings are unsupported in splices, except a direct self-loop (which deterministically exhausts fuel)"
     | otherwise -> lowerNonRec pairs b
   where
@@ -534,64 +555,58 @@ lowerNonRec ((n, rhs) : rest) b = do
   body <- extendVars [(n, binderIdent w)] (lowerNonRec rest b)
   return (MCase rr w (MPrimAlt intRep) [MstgAlt MDefaultAlt [] body])
 
--- | Variable occurrences in an expression (for recursion detection).
---
--- See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207': the worker
--- threads a difference list (was left-nested @(++)@ composition);
--- occurrence order is unchanged.
-varOccs :: Exp -> [Name]
-varOccs x = varOccsD x []
-
--- | Difference-list worker for 'varOccs'.
-varOccsD :: Exp -> [Name] -> [Name]
-varOccsD x rest = case x of
-  VarE n -> n : rest
-  AppE f y -> varOccsD f (varOccsD y rest)
-  AppTypeE f _ -> varOccsD f rest
-  InfixE ml o mr -> travOcc ml (varOccsD o (travOcc mr rest))
-  UInfixE a o q -> varOccsD a (varOccsD o (varOccsD q rest))
-  ParensE y -> varOccsD y rest
-  LamE _ y -> varOccsD y rest
-  LamCaseE cs -> foldr clauseOcc rest cs
-  TupE ys -> foldr optOcc rest ys
-  UnboxedTupE ys -> foldr optOcc rest ys
-  UnboxedSumE y _ _ -> varOccsD y rest
-  ListE ys -> foldr varOccsD rest ys
-  SigE y _ -> varOccsD y rest
-  LetE ds y -> foldr decOcc (varOccsD y rest) ds
-  CaseE s ms -> varOccsD s (foldr matchOcc rest ms)
-  CondE c t f -> varOccsD c (varOccsD t (varOccsD f rest))
-  MultiIfE gs -> foldr (\(_, y) r -> varOccsD y r) rest gs
-  DoE ss -> foldr stmtOcc rest ss
-  CompE ss -> foldr stmtOcc rest ss
-  ArithSeqE r -> rangeOcc r rest
-  TExpE y -> varOccsD y rest
-  SpliceE _ _ y -> varOccsD y rest
-  QuoteE _ _ -> rest
-  QuasiE _ _ -> rest
-  ConE _ -> rest
-  LitE _ -> rest
+-- | Does a variable occur in an expression (recursion detection)?
+-- Early-exit Boolean traversal mirroring the old difference-list
+-- occurrence collection: (@||@) short-circuits at the first hit
+-- instead of materializing the full occurrence list per binding
+-- and scanning it linearly with @elem@.
+occursVar :: Name -> Exp -> Bool
+occursVar n x = case x of
+  VarE m -> n == m
+  AppE f y -> occursVar n f || occursVar n y
+  AppTypeE f _ -> occursVar n f
+  InfixE ml o mr -> occM ml || occursVar n o || occM mr
+  UInfixE a o q -> occursVar n a || occursVar n o || occursVar n q
+  ParensE y -> occursVar n y
+  LamE _ y -> occursVar n y
+  LamCaseE cs -> any clauseOcc cs
+  TupE ys -> any occM ys
+  UnboxedTupE ys -> any occM ys
+  UnboxedSumE y _ _ -> occursVar n y
+  ListE ys -> any (occursVar n) ys
+  SigE y _ -> occursVar n y
+  LetE ds y -> any decOcc ds || occursVar n y
+  CaseE s ms -> occursVar n s || any matchOcc ms
+  CondE c t f -> occursVar n c || occursVar n t || occursVar n f
+  MultiIfE gs -> any (\(_, y) -> occursVar n y) gs
+  DoE ss -> any stmtOcc ss
+  CompE ss -> any stmtOcc ss
+  ArithSeqE r -> rangeOcc r
+  TExpE y -> occursVar n y
+  SpliceE _ _ y -> occursVar n y
+  QuoteE _ _ -> False
+  QuasiE _ _ -> False
+  ConE _ -> False
+  LitE _ -> False
   where
-    travOcc Nothing r = r
-    travOcc (Just e) r = varOccsD e r
-    optOcc Nothing r = r
-    optOcc (Just e) r = varOccsD e r
-    clauseOcc (Clause _ (NormalB y) _) r = varOccsD y r
-    clauseOcc _ r = r
-    decOcc (ValD _ (NormalB r_) _) r = varOccsD r_ r
-    decOcc _ r = r
-    matchOcc (Match _ (NormalB y) _) r = varOccsD y r
-    matchOcc _ r = r
-    stmtOcc s r = case s of
-      BindS _ y -> varOccsD y r
-      LetS _ -> r
-      NoBindS y -> varOccsD y r
-      ParS xss -> foldr (\xs r2 -> foldr stmtOcc r2 xs) r xss
-    rangeOcc r_ r = case r_ of
-      FromR y -> varOccsD y r
-      FromThenR y z -> varOccsD y (varOccsD z r)
-      FromToR y z -> varOccsD y (varOccsD z r)
-      FromThenToR y z w -> varOccsD y (varOccsD z (varOccsD w r))
+    occM Nothing = False
+    occM (Just e) = occursVar n e
+    clauseOcc (Clause _ (NormalB y) _) = occursVar n y
+    clauseOcc _ = False
+    decOcc (ValD _ (NormalB r) _) = occursVar n r
+    decOcc _ = False
+    matchOcc (Match _ (NormalB y) _) = occursVar n y
+    matchOcc _ = False
+    stmtOcc s = case s of
+      BindS _ y -> occursVar n y
+      LetS _ -> False
+      NoBindS y -> occursVar n y
+      ParS xss -> any (any stmtOcc) xss
+    rangeOcc r = case r of
+      FromR y -> occursVar n y
+      FromThenR y z -> occursVar n y || occursVar n z
+      FromToR y z -> occursVar n y || occursVar n z
+      FromThenToR y z w -> occursVar n y || occursVar n z || occursVar n w
 
 -- | Lower argument expressions: literals inline, computed values bind
 -- through case-of-value in A-normal form. The backend passes thunk
@@ -701,35 +716,39 @@ expandExp cfg e = case checkBounds cfg e of
   Left err -> Left (renderSpliceError err)
   Right () -> expandChecked cfg e
 
--- | 'expandExp' after the bounds check: recursion re-enters
--- 'expandExp', so nested frames refuse over-deep subtrees as well.
+-- | 'expandExp' after the bounds check. Internal recursion stays
+-- here: every subtree of a bounds-checked root has depth at most
+-- the root's, so re-running 'checkBounds' (a full 'expDepth'
+-- traversal) at every frame was pure O(depth x size) waste.
+-- Fresh trees (quasiquote results) re-enter 'expandExp' and are
+-- checked; splices re-enter 'evalSplice', which checks its own.
 expandChecked :: EvalConfig -> Exp -> Either String Exp
 expandChecked cfg e = case e of
   SpliceE k raw x -> case evalSplice cfg x of
     Left err -> Left ("in $(" ++ raw ++ "): " ++ renderSpliceError err)
     Right r -> Right (srExp r)
     where _ = k
-  AppE f x -> AppE <$> expandExp cfg f <*> expandExp cfg x
-  AppTypeE f t -> AppTypeE <$> expandExp cfg f <*> pure t
-  InfixE ml o mr -> InfixE <$> trav ml <*> expandExp cfg o <*> trav mr
-    where trav = maybe (Right Nothing) (fmap Just . expandExp cfg)
-  UInfixE a o b -> UInfixE <$> expandExp cfg a <*> expandExp cfg o <*> expandExp cfg b
-  ParensE x -> ParensE <$> expandExp cfg x
-  LamE ps b -> LamE ps <$> expandExp cfg b
+  AppE f x -> AppE <$> expandChecked cfg f <*> expandChecked cfg x
+  AppTypeE f t -> AppTypeE <$> expandChecked cfg f <*> pure t
+  InfixE ml o mr -> InfixE <$> trav ml <*> expandChecked cfg o <*> trav mr
+    where trav = maybe (Right Nothing) (fmap Just . expandChecked cfg)
+  UInfixE a o b -> UInfixE <$> expandChecked cfg a <*> expandChecked cfg o <*> expandChecked cfg b
+  ParensE x -> ParensE <$> expandChecked cfg x
+  LamE ps b -> LamE ps <$> expandChecked cfg b
   LamCaseE cs -> LamCaseE <$> mapM (expandClause cfg) cs
-  TupE xs -> TupE <$> mapM (maybe (Right Nothing) (fmap Just . expandExp cfg)) xs
-  UnboxedTupE xs -> UnboxedTupE <$> mapM (maybe (Right Nothing) (fmap Just . expandExp cfg)) xs
-  UnboxedSumE x alt arity -> (\y -> UnboxedSumE y alt arity) <$> expandExp cfg x
-  ListE xs -> ListE <$> mapM (expandExp cfg) xs
-  SigE x t -> SigE <$> expandExp cfg x <*> pure t
-  LetE ds b -> LetE ds <$> expandExp cfg b
-  CaseE s ms -> CaseE <$> expandExp cfg s <*> mapM (expandMatch cfg) ms
-  CondE c t f -> CondE <$> expandExp cfg c <*> expandExp cfg t <*> expandExp cfg f
-  MultiIfE gs -> MultiIfE <$> mapM (\(g, x) -> (,) <$> expandGuard cfg g <*> expandExp cfg x) gs
+  TupE xs -> TupE <$> mapM (maybe (Right Nothing) (fmap Just . expandChecked cfg)) xs
+  UnboxedTupE xs -> UnboxedTupE <$> mapM (maybe (Right Nothing) (fmap Just . expandChecked cfg)) xs
+  UnboxedSumE x alt arity -> (\y -> UnboxedSumE y alt arity) <$> expandChecked cfg x
+  ListE xs -> ListE <$> mapM (expandChecked cfg) xs
+  SigE x t -> SigE <$> expandChecked cfg x <*> pure t
+  LetE ds b -> LetE ds <$> expandChecked cfg b
+  CaseE s ms -> CaseE <$> expandChecked cfg s <*> mapM (expandMatch cfg) ms
+  CondE c t f -> CondE <$> expandChecked cfg c <*> expandChecked cfg t <*> expandChecked cfg f
+  MultiIfE gs -> MultiIfE <$> mapM (\(g, x) -> (,) <$> expandGuard cfg g <*> expandChecked cfg x) gs
   DoE ss -> DoE <$> mapM (expandStmt cfg) ss
   CompE ss -> CompE <$> mapM (expandStmt cfg) ss
   ArithSeqE r -> ArithSeqE <$> expandRange cfg r
-  TExpE x -> TExpE <$> expandExp cfg x
+  TExpE x -> TExpE <$> expandChecked cfg x
   QuoteE _ _ -> Right e
   QuasiE q raw -> case expandQuasi q raw of
     Left err -> Left err
@@ -743,7 +762,7 @@ expandChecked cfg e = case e of
 -- 'expandExp': supported integer splices evaluate through BCOv2 and
 -- splice back as literals; anything else fails closed.
 expandNestedLoc :: EvalConfig -> (Int, Int) -> Exp -> Either String (Exp, (Int, Int))
-expandNestedLoc cfg loc e = case expandExp cfg e of
+expandNestedLoc cfg loc e = case expandChecked cfg e of
   Right out -> Right (out, loc)
   Left err -> Left err
 
@@ -758,30 +777,30 @@ expandMatch cfg (Match p b ds) = Match p <$> expandBody cfg b <*> pure ds
 -- | Expand a body.
 expandBody :: EvalConfig -> Body -> Either String Body
 expandBody cfg b = case b of
-  NormalB x -> NormalB <$> expandExp cfg x
-  GuardedB gs -> GuardedB <$> mapM (\(g, x) -> (,) <$> expandGuard cfg g <*> expandExp cfg x) gs
+  NormalB x -> NormalB <$> expandChecked cfg x
+  GuardedB gs -> GuardedB <$> mapM (\(g, x) -> (,) <$> expandGuard cfg g <*> expandChecked cfg x) gs
 
 -- | Expand a guard.
 expandGuard :: EvalConfig -> Guard -> Either String Guard
 expandGuard cfg g = case g of
-  NormalG x -> NormalG <$> expandExp cfg x
+  NormalG x -> NormalG <$> expandChecked cfg x
   PatG s -> PatG <$> expandStmt cfg s
 
 -- | Expand a statement.
 expandStmt :: EvalConfig -> Stmt -> Either String Stmt
 expandStmt cfg s = case s of
-  BindS p x -> BindS p <$> expandExp cfg x
+  BindS p x -> BindS p <$> expandChecked cfg x
   LetS ds -> Right (LetS ds)
-  NoBindS x -> NoBindS <$> expandExp cfg x
+  NoBindS x -> NoBindS <$> expandChecked cfg x
   ParS xss -> ParS <$> mapM (mapM (expandStmt cfg)) xss
 
 -- | Expand an arithmetic sequence.
 expandRange :: EvalConfig -> Range -> Either String Range
 expandRange cfg r = case r of
-  FromR x -> FromR <$> expandExp cfg x
-  FromThenR x y -> FromThenR <$> expandExp cfg x <*> expandExp cfg y
-  FromToR x y -> FromToR <$> expandExp cfg x <*> expandExp cfg y
-  FromThenToR x y z -> FromThenToR <$> expandExp cfg x <*> expandExp cfg y <*> expandExp cfg z
+  FromR x -> FromR <$> expandChecked cfg x
+  FromThenR x y -> FromThenR <$> expandChecked cfg x <*> expandChecked cfg y
+  FromToR x y -> FromToR <$> expandChecked cfg x <*> expandChecked cfg y
+  FromThenToR x y z -> FromThenToR <$> expandChecked cfg x <*> expandChecked cfg y <*> expandChecked cfg z
 
 -- | Expand a blessed quasi-quoter (library implementation).
 expandQuasi :: String -> String -> Either String Exp
