@@ -28,6 +28,7 @@ module LegacyHiProjector
   , LegacyHiBlob (..)
   , projectLegacyHi
   , decodeLegacyHi
+  , hiDigestBytes
   , legacyHiMagic
   , legacyHiVersion
   , legacyHiMaxFieldBytes
@@ -179,6 +180,28 @@ decodeLegacyHi input = do
               if checksum /= fnv1a32 framed
                 then Left "LegacyHi: checksum mismatch (tampered blob)"
                 else Right (LegacyHiBlob { blobVersion = fromIntegral version, blobRecords = records })
+
+-- | Framed fingerprint input for one record: its @H_sig@ and @H_sem@
+-- digests, each behind its own u32 length prefix (the wire 'putBytes'
+-- framing), so the digest boundary is unambiguous -- @(sig="ab",
+-- sem="c")@ and @(sig="a", sem="bc")@ frame differently and can never
+-- collide downstream. Total on every digest length (empty digests
+-- frame as zero-length fields); see Note [Hi digest framing].
+hiDigestBytes :: IfaceRecord -> B.ByteString
+hiDigestBytes record =
+  BL.toStrict (BB.toLazyByteString (putBytes (irHSig record) <> putBytes (irHSem record)))
+
+{-
+Note [Hi digest framing]
+~~~~~~~~~~~~~~~~~~~~~~~~
+'hiDigestBytes' is the single byte string a record contributes to any
+upstream fingerprint ('RealGhcHi.recordFingerprint' feeds it to GHC's
+own 'GHC.Utils.Fingerprint.fingerprintByteString'). Length framing --
+not bare concatenation -- is what makes the projection injective over
+the @(H_sig, H_sem)@ pair: with bare concatenation the two digest
+splits above would hash identically and a signature/semantics swap
+across the boundary would be invisible to recompilation checks.
+-}
 
 -- ------------------------------------------------------------ record codec
 

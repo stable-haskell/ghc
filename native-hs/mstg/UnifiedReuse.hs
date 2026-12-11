@@ -23,11 +23,15 @@ module UnifiedReuse
   , reuseReportText
   , isSha256
   , sameFingerprint
+  , hiEpochFingerprint
   , writeBytesReuse
   , writeBytesReuseStamped
   ) where
 
 import Control.Exception (IOException, try)
+import Data.Bits (shiftR, xor)
+import Data.List (sort)
+import Data.Word (Word64)
 import qualified Data.ByteString as BS
 import System.Directory (doesFileExist)
 
@@ -68,6 +72,52 @@ isSha256 digest = BS.length digest == 32
 sameFingerprint :: BS.ByteString -> BS.ByteString -> Bool
 sameFingerprint cached current =
   isSha256 cached && isSha256 current && cached == current
+
+-- | Epoch fingerprint over a set of @.hi@ digests (@H_sig@\/@H_sem@
+-- byte strings): a 32-byte tag (so 'isSha256' accepts it and it can be
+-- passed straight to 'writeBytesReuseStamped' \/ 'sameFingerprint')
+-- computed over the digests sorted and u32-length-framed. Order-free
+-- (the same digest set in any order tags identically), boundary-aware
+-- (@["ab","c"]@ and @["a","bc"]@ tag differently), and total on every
+-- input, including @[]@ (the empty framing). The tag is a deterministic
+-- FNV-1a-64 fold in four lanes -- an integrity/epoch tag in the same
+-- non-cryptographic sense as the legacy projector's checksum, never a
+-- security claim; callers needing a cryptographic epoch digest pass
+-- their own 32-byte SHA256 instead. See Note [Hi epoch fingerprint].
+hiEpochFingerprint :: [BS.ByteString] -> BS.ByteString
+hiEpochFingerprint digests =
+  BS.pack (concatMap laneBytes [0 .. 3 :: Int])
+  where
+    framed = BS.concat (map frameDigest (sort digests))
+    frameDigest bs =
+      BS.pack [fromIntegral (BS.length bs `shiftR` (8 * k)) | k <- [0 .. 3 :: Int]] <> bs
+    laneBytes laneIdx =
+      [fromIntegral (foldLane laneIdx `shiftR` (8 * k)) | k <- [0 .. 7 :: Int]]
+    foldLane laneIdx = go (fnvOffset `xor` ((fromIntegral laneIdx :: Word64) * fnvPrime)) 0
+      where
+        go acc i
+          | i >= BS.length framed = acc
+          | otherwise =
+              let acc' = (acc `xor` fromIntegral (BS.index framed i)) * fnvPrime
+               in acc' `seq` go acc' (i + 1)
+    fnvOffset = 1469598103934665603 :: Word64
+    fnvPrime = 1099511628211 :: Word64
+
+{-
+Note [Hi epoch fingerprint]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'hiEpochFingerprint' bridges the .hi digest world and the stamped
+reuse writer: a caller that persisted the tag of the digest set it
+last emitted can let 'writeBytesReuseStamped' fail closed when the
+current records' digests drift. Sorting before framing makes the tag
+a function of the digest *set* (record order is canonicalised by the
+projector already, but the epoch must not depend on caller order);
+length framing keeps digest boundaries unambiguous, mirroring
+Note [Hi digest framing] in 'LegacyHiProjector'. The empty digest
+list tags the empty framing deterministically -- it is a valid tag,
+and 'sameFingerprint' still refuses matching only when both sides are
+well-formed 32-byte values, which this output always is.
+-}
 
 -- | Stamped write (INV-COMP-008): like 'writeBytesReuse', but the
 -- byte-identical skip additionally requires 'sameFingerprint' of the

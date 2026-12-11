@@ -16,6 +16,7 @@ module RealGhcHi
   ( GhcIfaceError (..)
   , renderGhcIfaceError
   , projectToGhcModIface
+  , recordFingerprint
   , writeRealLegacyHi
   , getHostProfile
   ) where
@@ -47,7 +48,7 @@ import GHC.Unit.Module.ModIface
   , set_mi_top_env
   )
 import GHC.Unit.Types (Module, mkModule, stringToUnit)
-import GHC.Utils.Fingerprint (Fingerprint, fingerprint0)
+import GHC.Utils.Fingerprint (Fingerprint, fingerprintByteString)
 import Language.Haskell.Syntax.Module.Name (mkModuleName)
 import qualified LegacyHiProjector as Proj
 
@@ -106,7 +107,7 @@ recordEntry ghcMod idx record = do
   occ <- occNameOf ns idx (Proj.irOccName record)
   let name = mkExternalName (mkUnique 'P' (fromIntegral idx)) ghcMod occ (UnhelpfulSpan UnhelpfulGenerated)
       avail = Avail name
-      decl = (fingerprint0, IfaceId name (IfaceTyVar (mkIfLclName (fsLit "a"))) IfVanillaId [])
+      decl = (recordFingerprint record, IfaceId name (IfaceTyVar (mkIfLclName (fsLit "a"))) IfVanillaId [])
   fixity <- fixityOf occ (Proj.irFixity record)
   Right (avail, decl, fixity)
 
@@ -139,6 +140,17 @@ fixityOf occ (Proj.FixitySpec assoc prec)
     assocDir Proj.AssocLeft = InfixL
     assocDir Proj.AssocRight = InfixR
     assocDir Proj.AssocNone = InfixN
+
+-- | Upstream GHC 9.14 fingerprint of one record, projected from its
+-- @H_sig@\/@H_sem@ digests through GHC's own
+-- 'GHC.Utils.Fingerprint.fingerprintByteString' over the framed
+-- 'Proj.hiDigestBytes'. Every projected declaration carries this
+-- fingerprint (never a shared constant), so a digest-only change to a
+-- record changes its @.hi@ fingerprint and downstream recompilation
+-- checks observe the drift. See Note [Hi digest framing] in
+-- 'LegacyHiProjector' and Note [Real GHC interface projection] below.
+recordFingerprint :: Proj.IfaceRecord -> Fingerprint
+recordFingerprint record = fingerprintByteString (Proj.hiDigestBytes record)
 
 -- | Serialise a projected interface with the pinned GHC 9.14 binary
 -- writer. The emitted file loads in every real GHC 9.14 consumer
@@ -176,10 +188,13 @@ records, then 'writeBinIface' performs the real GHC 9.14 serialisation
 (symbol tables, name caches, binary magic, interface version). Every name
 is an 'mkExternalName' in the projected module with a position-derived
 unique, so repeated runs over the same records emit identical interfaces.
-Anything this projection cannot know -- declaration fingerprints (no Core
-is available at this boundary), unfolding info, per-declaration types
-beyond a placeholder variable -- stays at its empty value rather than
-being invented; see the field sites for the rationale in each case.
+Declaration fingerprints are projected, not invented: each record's
+'recordFingerprint' runs its framed @H_sig@\/@H_sem@ digests through
+GHC's own 'fingerprintByteString', replacing the former shared
+@fingerprint0@ constant that made digest-only changes invisible.
+Anything else this projection cannot know -- unfolding info,
+per-declaration types beyond a placeholder variable -- stays at its
+empty value rather than being invented; see the field sites.
 
 Note [Vanilla WayDyn-erased profile]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
