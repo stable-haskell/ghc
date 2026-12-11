@@ -705,7 +705,12 @@ parseSections bs o lastNum seenCustom partial
       let end = o2 + fromIntegral slen
       if end > B.length bs
         then Left "section length exceeds input"
-        else do
+        -- See Note [W289 canonical empty sections]: the canonical
+        -- writer omits empty sections, so a zero-length numeric
+        -- section is non-canonical framing, not a valid empty vec.
+        else if sid /= 0 && slen == 0
+          then Left ("empty numeric section in canonical module: " ++ show sid)
+          else do
           let slice = B.take (fromIntegral slen) (B.drop o2 bs)
           (lastNum', seenCustom') <- checkOrder sid
           partial' <- parseSection slice sid 0 (B.length slice) partial
@@ -725,37 +730,43 @@ parseSection ::
   ByteString -> Word8 -> Off -> Int -> Partial -> Either String Partial
 parseSection slice sid o end partial = dispatch sid
   where
+    -- See Note [W289 canonical empty sections]: a vec section with
+    -- count zero is omitted by the canonical writer, so it refuses
+    -- here instead of assembling a silently empty table.
+    nonEmpty what xs
+      | null xs = Left ("empty " ++ what ++ " section in canonical module")
+      | otherwise = Right ()
     dispatch s
       | s == secType = do
           (gs, o') <- pVec pTypeEntry slice o
-          exact o'
+          exact o' >> nonEmpty "type" gs
           Right partial {partTypes = partTypes partial ++ gs}
       | s == secImport = do
           (is, o') <- pVec (pImport (flattenTypes (partTypes partial))) slice o
-          exact o'
+          exact o' >> nonEmpty "import" is
           Right partial {partImports = partImports partial ++ is}
       | s == secFunction = do
           (ts, o') <- pVec L.decodeU32Canonical slice o
-          exact o'
+          exact o' >> nonEmpty "function" ts
           case partFuncIdxs partial of
             Nothing ->
               Right partial {partFuncIdxs = Just ts}
             Just _ -> Left "duplicate function section"
       | s == secMemory = do
           (ms, o') <- pVec pMem slice o
-          exact o'
+          exact o' >> nonEmpty "memory" ms
           Right partial {partMems = partMems partial ++ ms}
       | s == secTag = do
           (ts, o') <- pVec pTag slice o
-          exact o'
+          exact o' >> nonEmpty "tag" ts
           Right partial {partTags = partTags partial ++ ts}
       | s == secGlobal = do
           (gs, o') <- pVec pGlobal slice o
-          exact o'
+          exact o' >> nonEmpty "global" gs
           Right partial {partGlobals = partGlobals partial ++ gs}
       | s == secExport = do
           (es, o') <- pVec pExport slice o
-          exact o'
+          exact o' >> nonEmpty "export" es
           Right partial {partExports = partExports partial ++ es}
       | s == secStart = do
           (i, o') <- L.decodeU32Canonical slice o
@@ -765,15 +776,18 @@ parseSection slice sid o end partial = dispatch sid
             Just _ -> Left "duplicate start section"
       | s == secElem = do
           (es, o') <- pVec pElem slice o
-          exact o'
+          exact o' >> nonEmpty "element" es
           Right partial {partElems = partElems partial ++ es}
       | s == secCode = do
           (n, o') <- L.decodeU32Canonical slice o
-          (bodies, o'') <- pBodies slice o' (fromIntegral n)
-          exact o''
-          case partBodies partial of
-            Nothing -> Right partial {partBodies = Just bodies}
-            Just _ -> Left "duplicate code section"
+          if n == 0
+            then Left "empty code section in canonical module"
+            else do
+              (bodies, o'') <- pBodies slice o' (fromIntegral n)
+              exact o''
+              case partBodies partial of
+                Nothing -> Right partial {partBodies = Just bodies}
+                Just _ -> Left "duplicate code section"
       | s == 0 = do
           (names, o') <- pCustom slice o
           exact o'
@@ -1129,6 +1143,63 @@ heapSub _ HT_Eq HT_Any = True
 heapSub _ HT_NoFunc HT_Func = True
 heapSub _ HT_NoExtern HT_Extern = True
 heapSub _ _ _ = False
+
+-- Note [W289 ref.cast hierarchy comparability]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @ref.test@\/@ref.cast@ were checked with a constant-true operand
+-- predicate, so casting an @externref@ (or @funcref@\/@exnref@) to a
+-- struct type verified here while every engine refuses it
+-- ("expected anyref, found externref"). The operand heap type must
+-- sit in the same hierarchy as the cast target: the @any@ hierarchy
+-- (@any@\/@eq@\/@i31@\/@struct@\/@array@ and concrete struct\/array
+-- types, so sibling structs and @i31@ casts stay valid), the @func@
+-- hierarchy, the @extern@ hierarchy, or @exn@ alone. Cross-hierarchy
+-- casts between disjoint hierarchies refuse fail-closed; unknown
+-- (dead-code) operands keep the existing leniency. See Note [W289
+-- ref.cast hierarchy comparability].
+
+-- | Top of the heap hierarchy one heap type belongs to.
+data HierW289 = HierAny | HierFunc | HierExtern | HierExn deriving (Eq)
+
+heapHierW289 :: Ctx -> HeapType -> Maybe HierW289
+heapHierW289 _ HT_Any = Just HierAny
+heapHierW289 _ HT_Eq = Just HierAny
+heapHierW289 _ HT_I31 = Just HierAny
+heapHierW289 _ HT_Struct = Just HierAny
+heapHierW289 _ HT_Array = Just HierAny
+heapHierW289 _ HT_Func = Just HierFunc
+heapHierW289 _ HT_NoFunc = Just HierFunc
+heapHierW289 _ HT_Extern = Just HierExtern
+heapHierW289 _ HT_NoExtern = Just HierExtern
+heapHierW289 _ HT_Exn = Just HierExn
+heapHierW289 cx (HT_Var t) = case compKind cx t of
+  Just StructK -> Just HierAny
+  Just ArrayK -> Just HierAny
+  Just FuncK -> Just HierFunc
+  Nothing -> Nothing
+
+-- | True when a cast operand and target share one heap hierarchy
+-- (See Note [W289 ref.cast hierarchy comparability]).
+castCompatible :: Ctx -> HeapType -> HeapType -> Bool
+castCompatible cx src dst = case (heapHierW289 cx src, heapHierW289 cx dst) of
+  (Just a, Just b) -> a == b
+  _ -> False
+
+-- Note [W289 memarg alignment bounds]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Load\/store @memarg@ alignment immediates were ignored entirely, so
+-- @i32.load@ with align 3 (8-byte) or @i32.load8_u@ with align 1
+-- verified here while every engine refuses ("alignment must not be
+-- larger than natural"). The align immediate is a log2 byte
+-- alignment and must not exceed the access width: 2 for 4-byte
+-- accesses, 3 for 8-byte, 0 for 1-byte. See Note [W289 memarg
+-- alignment bounds].
+
+-- | Refuse a memarg alignment past the natural access width.
+checkMemArgW289 :: String -> Word32 -> Word32 -> Either String ()
+checkMemArgW289 what align maxAlign
+  | align <= maxAlign = Right ()
+  | otherwise = Left (what ++ ": memarg alignment exceeds natural alignment")
 
 -- | 'Nothing' (unknown, from dead code) matches any expected type.
 matchOp :: Ctx -> Maybe ValType -> ValType -> Bool
@@ -1588,28 +1659,34 @@ checkInstr cx _ st I_ExternConvertAny = do
     Just r -> Right (sPush (VT_Ref (RefType (rtNullable r) HT_Extern)) st1)
 -- See Note [WASI linear-memory operators] in 'WasmGcAst': every
 -- memory access requires a declared linear memory.
-checkInstr cx _ st (I_I32Load _ _) = do
+checkInstr cx _ st (I_I32Load align _) = do
   requireMem cx "i32.load"
+  checkMemArgW289 "i32.load" align 2
   st1 <- sPopMatch cx VT_I32 st
   Right (sPush VT_I32 st1)
-checkInstr cx _ st (I_I64Load _ _) = do
+checkInstr cx _ st (I_I64Load align _) = do
   requireMem cx "i64.load"
+  checkMemArgW289 "i64.load" align 3
   st1 <- sPopMatch cx VT_I32 st
   Right (sPush VT_I64 st1)
-checkInstr cx _ st (I_I32Load8U _ _) = do
+checkInstr cx _ st (I_I32Load8U align _) = do
   requireMem cx "i32.load8_u"
+  checkMemArgW289 "i32.load8_u" align 0
   st1 <- sPopMatch cx VT_I32 st
   Right (sPush VT_I32 st1)
-checkInstr cx _ st (I_I32Store _ _) = do
+checkInstr cx _ st (I_I32Store align _) = do
   requireMem cx "i32.store"
+  checkMemArgW289 "i32.store" align 2
   st1 <- sPopMatch cx VT_I32 st
   sPopMatch cx VT_I32 st1
-checkInstr cx _ st (I_I64Store _ _) = do
+checkInstr cx _ st (I_I64Store align _) = do
   requireMem cx "i64.store"
+  checkMemArgW289 "i64.store" align 3
   st1 <- sPopMatch cx VT_I64 st
   sPopMatch cx VT_I32 st1
-checkInstr cx _ st (I_I32Store8 _ _) = do
+checkInstr cx _ st (I_I32Store8 align _) = do
   requireMem cx "i32.store8"
+  checkMemArgW289 "i32.store8" align 0
   st1 <- sPopMatch cx VT_I32 st
   sPopMatch cx VT_I32 st1
 checkInstr cx _ st I_MemorySize = do
@@ -1699,11 +1776,11 @@ checkInstr cx _ st I_ArrayLen = do
   Right (sPush VT_I32 st1)
 checkInstr cx _ st (I_RefTest rt) = do
   checkRefValid cx rt
-  (_, st1) <- popRefOp cx "ref.test" (const True) st
+  (_, st1) <- popRefOp cx "ref.test" (\r -> castCompatible cx (rtHeap r) (rtHeap rt)) st
   Right (sPush VT_I32 st1)
 checkInstr cx _ st (I_RefCast rt) = do
   checkRefValid cx rt
-  (_, st1) <- popRefOp cx "ref.cast" (const True) st
+  (_, st1) <- popRefOp cx "ref.cast" (\r -> castCompatible cx (rtHeap r) (rtHeap rt)) st
   Right (sPush (VT_Ref rt) st1)
 -- Note [Br_on_cast narrows its source bound]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

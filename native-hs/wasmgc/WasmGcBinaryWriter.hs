@@ -384,6 +384,24 @@ checkDispatchBounds mod_ =
         | idx < nTypes -> Right ()
         | otherwise -> Left ("writer: heap type index out of range: " ++ show idx)
       _ -> Right ()
+    -- See Note [W289 writer ref-cast and memarg bounds]: a non-null
+    -- ref.cast/ref.test/br_on_cast target naming an empty heap type
+    -- (@nofunc@/@noextern@) can never be inhabited, exactly the
+    -- verifier's 'checkRefValid' rule; the standalone dispatch gate
+    -- previously bounded only the concrete index.
+    checkRefBounds rt
+      | not (rtNullable rt) = case rtHeap rt of
+          HT_NoFunc -> Left "writer: non-null reference to empty heap type"
+          HT_NoExtern -> Left "writer: non-null reference to empty heap type"
+          _ -> checkHeap rt
+      | otherwise = checkHeap rt
+    -- Memarg alignment is a log2 byte alignment and must not exceed
+    -- the access width (See Note [W289 memarg alignment bounds] in
+    -- 'WasmGcVerifier'); oversized aligns encode fine as LEB128.
+    checkAlign what maxAlign align
+      | align <= maxAlign = Right ()
+      | otherwise =
+          Left ("writer: " ++ what ++ " memarg alignment out of range: " ++ show align)
     checkTypeIdx what idx
       | idx < nTypes = Right ()
       | otherwise = Left ("writer: " ++ what ++ " type index out of range: " ++ show idx)
@@ -445,7 +463,7 @@ checkDispatchBounds mod_ =
       I_BrIf lab -> checkLabel depth "br_if" lab
       I_BrTable labs def -> checkLabel depth "br_table" def >> mapM_ (checkLabel depth "br_table") labs
       I_BrOnCast lab rt1 rt2 ->
-        checkLabel depth "br_on_cast" lab >> checkHeap rt1 >> checkHeap rt2
+        checkLabel depth "br_on_cast" lab >> checkRefBounds rt1 >> checkRefBounds rt2
           >> checkNarrow rt1 rt2
       I_Throw t -> checkTag "throw" t
       I_ThrowRef -> Right ()
@@ -471,8 +489,15 @@ checkDispatchBounds mod_ =
       I_ArrayGetS t -> checkArrayType "array.get_s" t
       I_ArrayGetU t -> checkArrayType "array.get_u" t
       I_ArraySet t -> checkArrayType "array.set" t
-      I_RefTest rt -> checkHeap rt
-      I_RefCast rt -> checkHeap rt
+      I_RefTest rt -> checkRefBounds rt
+      I_RefCast rt -> checkRefBounds rt
+      I_RefNull h -> checkHeap (RefType True h)
+      I_I32Load a _ -> checkAlign "i32.load" 2 a
+      I_I64Load a _ -> checkAlign "i64.load" 3 a
+      I_I32Load8U a _ -> checkAlign "i32.load8_u" 0 a
+      I_I32Store a _ -> checkAlign "i32.store" 2 a
+      I_I64Store a _ -> checkAlign "i64.store" 3 a
+      I_I32Store8 a _ -> checkAlign "i32.store8" 0 a
       I_Call f -> checkFuncIdx "call" f
       I_ReturnCall f -> checkFuncIdx "return_call" f
       I_CallRef t -> checkTypeIdx "call_ref" t
@@ -1216,6 +1241,17 @@ isCanonicalOrder secs = planSections secs == secs
 -- section sizes cross the 2- and 3-byte LEB128 boundaries, so the
 -- walk is over byte offsets, never a per-element recount.
 --
+-- Note [W289 canonical section ids and lengths]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The span walk accepted any section id whose rank happened to
+-- ascend (secret table/datacount sections ranked between the real
+-- ones) and any zero-length payload, neither of which the canonical
+-- writer ever emits. Ids are now pinned to the emitted subset
+-- (@0,1,2,3,5,6,7,8,9,10,13@) and zero-length sections refuse
+-- fail-closed, mirroring the verifier's canonical-empty rule (See
+-- Note [W289 canonical empty sections] in 'WasmGcVerifier'). See
+-- Note [W289 canonical section ids and lengths].
+--
 -- | Canonical section spans of an emitted module: @(id, payload
 -- offset, payload length)@ per section, in file order (See Note
 -- [W278 canonical section spans at large scale]).
@@ -1236,6 +1272,8 @@ sectionSpansB278 bs
           Left err -> Left ("writer: section spans: " ++ err)
           Right (lenW, payloadOff)
             | endOff > total -> refuse "section length past end of input"
+            | lenW == 0 -> refuse "zero-length section"
+            | not (canonicalSidW289 sid) -> refuse "unknown section id"
             | not (orderOk sid) -> refuse "section out of canonical order"
             | otherwise ->
                 go endOff ((sid, payloadOff, fromIntegral lenW) : acc)
@@ -1251,6 +1289,9 @@ sectionSpansB278 bs
                 | s == 0 = True
                 | seenCustom = False
                 | otherwise = secRank s > prevRank
+              -- Emitted-subset section ids (See Note [W289 canonical
+              -- section ids and lengths]).
+              canonicalSidW289 s = s `elem` [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 13]
 
 -- Note [B3 buffered section emission and duplicate compaction]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
