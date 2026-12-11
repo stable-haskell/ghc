@@ -20,10 +20,10 @@
 --   the displacement is @0@, one byte when it fits in @[-128,127]@, else
 --   four bytes. The @disp == 0@ \/ mod @00@ form is skipped when the base
 --   register has low 3 bits @101@ (@RBP@ or @R13@), where it would mean
---   RIP-relative addressing; a @0@ disp8 is emitted instead. Only the low
---   32 bits of out-of-range displacements are stored, so callers must keep
---   displacements in 'Int32' range (true of every frame and object offset
---   this backend emits).
+--   RIP-relative addressing; a @0@ disp8 is emitted instead. The plain
+--   encoders store only the low 32 bits, so data-derived displacements
+--   must use the checked forms (See Note [Checked disp32 and branches]),
+--   which refuse out-of-'Int32' values instead of wrapping.
 -- * 'encMovSIBLoad' masks the scale exponent with @.&. 3@; callers pass
 --   @0..3@. Its base must not be @RBP@\/@R13@ and its index must not be
 --   @RSP@\/@R12@ (those fields have special ModRM\/SIB meanings under
@@ -97,11 +97,25 @@ module X86_64BinaryEncode
   , encCallMemRip
   , encRet
   , encSyscall
+    -- * Checked (refusing) forms: see Note [Checked disp32 and branches]
+  , checkDisp32
+  , encMovLoadChecked
+  , encMovStoreChecked
+  , encStoreM8Checked
+  , encMovzx8MemChecked
+  , encMovSIBLoadChecked
+  , encLeaRipChecked
+  , encJmpRel32Checked
+  , encJccRel32Checked
+  , encCallRel32Checked
+  , encCallMemRipChecked
+  , encJmpRel8Checked
+  , encJccRel8Checked
   ) where
 
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import qualified Data.ByteString as B
-import Data.Int (Int32)
+import Data.Int (Int32, Int64)
 import Data.Word (Word8, Word32, Word64)
 
 -- ------------------------------------------------------------ registers
@@ -701,6 +715,91 @@ encMovzx8Mem dst base disp =
     <> suffix
   where
     (mrm, suffix) = memEnc (low3 dst) base disp
+
+-- ------------------------------------------------------------ checked forms
+
+-- Note [Checked disp32 and branches]
+-- The plain encoders above are total by truncation: a displacement or
+-- relative offset outside 'Int32' (resp. 'Int8') wraps silently
+-- (@disp = 2^31@ encoded as @-2^31@). Callers deriving offsets from data
+-- (VMA differences, frame sizes, section spans) must use these checked
+-- forms, which refuse with a @refuse-x86:@ diagnostic instead. SIB loads
+-- additionally refuse scale exponents outside @0..3@, a @RBP@\/@R13@ base
+-- (mod @00@ would mean RIP-relative) and a @RSP@\/@R12@ index (mod @00@
+-- would mean no index), which the plain form silently reinterprets.
+refuseX86 :: String -> Bool -> Either String ()
+refuseX86 what ok
+  | ok = Right ()
+  | otherwise = Left ("refuse-x86: " ++ what)
+
+checkInt32Value :: String -> Integer -> Either String Int32
+checkInt32Value what v
+  | v >= -2147483648 && v <= 2147483647 = Right (fromIntegral v)
+  | otherwise = Left ("refuse-x86: " ++ what)
+
+-- | Refuse a memory displacement outside the 'Int32' range.
+checkDisp32 :: Int -> Either String Int32
+checkDisp32 disp = checkInt32Value "displacement out of Int32 range" (toInteger disp)
+
+-- | 'encMovLoad' refusing out-of-'Int32' displacements.
+encMovLoadChecked :: Reg -> Reg -> Int -> Either String B.ByteString
+encMovLoadChecked dst base disp = encMovLoad dst base disp <$ checkDisp32 disp
+
+-- | 'encMovStore' refusing out-of-'Int32' displacements.
+encMovStoreChecked :: Reg -> Reg -> Int -> Either String B.ByteString
+encMovStoreChecked src base disp = encMovStore src base disp <$ checkDisp32 disp
+
+-- | 'encStoreM8' refusing out-of-'Int32' displacements.
+encStoreM8Checked :: Reg -> Reg -> Int -> Either String B.ByteString
+encStoreM8Checked src base disp = encStoreM8 src base disp <$ checkDisp32 disp
+
+-- | 'encMovzx8Mem' refusing out-of-'Int32' displacements.
+encMovzx8MemChecked :: Reg -> Reg -> Int -> Either String B.ByteString
+encMovzx8MemChecked dst base disp = encMovzx8Mem dst base disp <$ checkDisp32 disp
+
+-- | 'encMovSIBLoad' refusing bad scale, @RBP@\/@R13@ base, @RSP@\/@R12@ index.
+encMovSIBLoadChecked :: Reg -> Reg -> Reg -> Int -> Either String B.ByteString
+encMovSIBLoadChecked dst base index scaleExp =
+  encMovSIBLoad dst base index scaleExp
+    <$ refuseX86 "SIB scale exponent outside 0..3" (scaleExp >= 0 && scaleExp <= 3)
+    <* refuseX86 "SIB base RBP/R13 needs a displacement form" (low3 base /= 5)
+    <* refuseX86 "SIB index RSP/R12 encodes no index" (low3 index /= 4)
+
+rel32Checked :: String -> Int64 -> Either String Int32
+rel32Checked what v = checkInt32Value what (toInteger v)
+
+-- | 'encLeaRip' refusing a RIP-relative offset outside 'Int32'.
+encLeaRipChecked :: Reg -> Int64 -> Either String B.ByteString
+encLeaRipChecked dst v = (\d -> encLeaRip dst d) <$> rel32Checked "lea rip-relative offset out of Int32 range" v
+
+-- | 'encJmpRel32' refusing an out-of-'Int32' relative offset.
+encJmpRel32Checked :: Int64 -> Either String B.ByteString
+encJmpRel32Checked v = (\d -> encJmpRel32 d) <$> rel32Checked "jmp rel32 offset out of Int32 range" v
+
+-- | 'encJccRel32' refusing an out-of-'Int32' relative offset.
+encJccRel32Checked :: Cond -> Int64 -> Either String B.ByteString
+encJccRel32Checked cc v = (\d -> encJccRel32 cc d) <$> rel32Checked "jcc rel32 offset out of Int32 range" v
+
+-- | 'encCallRel32' refusing an out-of-'Int32' relative offset.
+encCallRel32Checked :: Int64 -> Either String B.ByteString
+encCallRel32Checked v = (\d -> encCallRel32 d) <$> rel32Checked "call rel32 offset out of Int32 range" v
+
+-- | 'encCallMemRip' refusing an out-of-'Int32' RIP-relative offset.
+encCallMemRipChecked :: Int64 -> Either String B.ByteString
+encCallMemRipChecked v = (\d -> encCallMemRip d) <$> rel32Checked "call [rip+rel32] offset out of Int32 range" v
+
+checkInt8Value :: Int -> Either String Word8
+checkInt8Value v
+  | v >= -128 && v <= 127 = Right (fromIntegral v)
+  | otherwise = Left "refuse-x86: rel8 offset out of Int8 range"
+
+-- | 'encJmpRel8' refusing an out-of-'Int8' relative offset.
+encJmpRel8Checked :: Int -> Either String B.ByteString
+encJmpRel8Checked v = (\d -> encJmpRel8 d) <$> checkInt8Value v
+
+-- | 'encJccRel8' refusing an out-of-'Int8' relative offset.
+encJccRel8Checked :: Cond -> Int -> Either String B.ByteString
+encJccRel8Checked cc v = (\d -> encJccRel8 cc d) <$> checkInt8Value v
 
 -- ------------------------------------------------------------ branches
 

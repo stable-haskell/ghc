@@ -40,6 +40,21 @@ module Arm64MstgCodegen
   , encLdr64Checked
   , encStpPre64Checked
   , encLdpPost64Checked
+  , encAddImm64Checked
+  , encSubImm64Checked
+  , encCmpImm64Checked
+  , encMovzChecked
+  , encMovkChecked
+  , encBChecked
+  , encBlChecked
+  , encBCondChecked
+  , encCbz64Checked
+  , encCbnz64Checked
+  , encAdrChecked
+  , encAdrpChecked
+  , encUbfx64Checked
+  , encLsr64Checked
+  , encLsl64Checked
   , encStrb
   , encLdrb
   , encLsr64
@@ -92,6 +107,7 @@ import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import Data.Int (Int64)
 import Data.Word (Word8, Word32)
 import CodeAtom
 import GotImageSection (ghcEntryGotSymbol)
@@ -252,6 +268,114 @@ encStpPre64Checked rt1 rt2 rn imm =
 encLdpPost64Checked :: Word8 -> Word8 -> Word8 -> Int -> Either String Word32
 encLdpPost64Checked rt1 rt2 rn imm =
   encLdpPost64 rt1 rt2 rn imm <$ checkA64Off "LDP immediate must be 8-aligned in -512..504" (imm `mod` 8 == 0 && imm >= -512 && imm <= 504)
+
+-- Note [Checked A64 immediates and branches]
+-- The plain imm\/branch encoders are total by masking: @imm12 = 4096@
+-- encodes as @0@, a branch placeholder leaves the field zero for the
+-- linker. Data-derived immediates and byte offsets must use these forms,
+-- which refuse out-of-range or misaligned values with a @refuse-a64:@
+-- diagnostic. Ranges mirror 'applyCodeReloc' in "CodeAtom": B\/BL words
+-- @-33554432..33554431@ (4-byte aligned), B.cond\/CBZ\/CBNZ words
+-- @-262144..262143@, ADR bytes @-1048576..1048575@, ADRP page deltas
+-- @-1048576..1048575@ pages (byte offset 4096-aligned).
+-- See Note [Checked A64 offset encoders].
+
+-- | 'encAddImm64' refusing @imm12 > 0xFFF@.
+encAddImm64Checked :: Word8 -> Word8 -> Word32 -> Either String Word32
+encAddImm64Checked rd rn imm =
+  encAddImm64 rd rn imm <$ checkA64Off "ADD immediate must be in 0..4095" (imm <= 0xFFF)
+
+-- | 'encSubImm64' refusing @imm12 > 0xFFF@.
+encSubImm64Checked :: Word8 -> Word8 -> Word32 -> Either String Word32
+encSubImm64Checked rd rn imm =
+  encSubImm64 rd rn imm <$ checkA64Off "SUB immediate must be in 0..4095" (imm <= 0xFFF)
+
+-- | 'encCmpImm64' refusing @imm12 > 0xFFF@.
+encCmpImm64Checked :: Word8 -> Word32 -> Either String Word32
+encCmpImm64Checked rn imm =
+  encCmpImm64 rn imm <$ checkA64Off "CMP immediate must be in 0..4095" (imm <= 0xFFF)
+
+-- | 'encMovz' refusing @imm16 > 0xFFFF@ or @hw > 3@.
+encMovzChecked :: Word8 -> Word32 -> Word8 -> Either String Word32
+encMovzChecked rd imm hw =
+  encMovz rd imm hw <$ checkA64Off "MOVZ immediate must be in 0..65535, hw in 0..3" (imm <= 0xFFFF && hw <= 3)
+
+-- | 'encMovk' refusing @imm16 > 0xFFFF@ or @hw > 3@.
+encMovkChecked :: Word8 -> Word32 -> Word8 -> Either String Word32
+encMovkChecked rd imm hw =
+  encMovk rd imm hw <$ checkA64Off "MOVK immediate must be in 0..65535, hw in 0..3" (imm <= 0xFFFF && hw <= 3)
+
+branch26Checked :: Word32 -> Int64 -> Either String Word32
+branch26Checked base off
+  | off `mod` 4 /= 0 = Left "refuse-a64: branch offset not 4-byte aligned"
+  | q < -33554432 || q > 33554431 = Left "refuse-a64: branch offset out of +/-128MB range"
+  | otherwise = Right (base .|. (fromIntegral q .&. 0x3FFFFFF))
+  where q = off `div` 4
+
+-- | @B@ to a byte offset, refusing misaligned\/out-of-range offsets.
+encBChecked :: Int64 -> Either String Word32
+encBChecked = branch26Checked 0x14000000
+
+-- | @BL@ to a byte offset, refusing misaligned\/out-of-range offsets.
+encBlChecked :: Int64 -> Either String Word32
+encBlChecked = branch26Checked 0x94000000
+
+branch19Checked :: Word32 -> Int64 -> Either String Word32
+branch19Checked base off
+  | off `mod` 4 /= 0 = Left "refuse-a64: branch offset not 4-byte aligned"
+  | q < -262144 || q > 262143 = Left "refuse-a64: branch offset out of +/-1MB range"
+  | otherwise = Right (base .|. ((fromIntegral q .&. 0x7FFFF) `shiftL` 5))
+  where q = off `div` 4
+
+-- | @B.cond@ to a byte offset, refusing misaligned\/out-of-range offsets.
+encBCondChecked :: Cond -> Int64 -> Either String Word32
+encBCondChecked c off = (.|. fromIntegral (condBits c)) <$> branch19Checked 0x54000000 off
+
+-- | @CBZ@ to a byte offset, refusing misaligned\/out-of-range offsets.
+encCbz64Checked :: Word8 -> Int64 -> Either String Word32
+encCbz64Checked rt off = (.|. (fromIntegral rt .&. 0x1F)) <$> branch19Checked 0xB4000000 off
+
+-- | @CBNZ@ to a byte offset, refusing misaligned\/out-of-range offsets.
+encCbnz64Checked :: Word8 -> Int64 -> Either String Word32
+encCbnz64Checked rt off = (.|. (fromIntegral rt .&. 0x1F)) <$> branch19Checked 0xB5000000 off
+
+adr21Word :: Word32 -> Word8 -> Int64 -> Either String Word32
+adr21Word base rd imm =
+  Right (base .|. ((immW .&. 0x3) `shiftL` 29) .|. (((immW `shiftR` 2) .&. 0x7FFFF) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F))
+  where immW = fromIntegral imm .&. 0x1FFFFF :: Word32
+
+-- | @ADR@ to a byte offset, refusing offsets outside @-1048576..1048575@.
+encAdrChecked :: Word8 -> Int64 -> Either String Word32
+encAdrChecked rd off
+  | off < -1048576 || off > 1048575 = Left "refuse-a64: ADR offset out of +/-1MB range"
+  | otherwise = adr21Word 0x10000000 rd off
+
+-- | @ADRP@ by a byte offset, refusing non-page-aligned or out-of-range.
+encAdrpChecked :: Word8 -> Int64 -> Either String Word32
+encAdrpChecked rd off
+  | off `mod` 4096 /= 0 = Left "refuse-a64: ADRP offset not 4096-byte aligned"
+  | pd < -1048576 || pd > 1048575 = Left "refuse-a64: ADRP page delta out of +/-4GB range"
+  | otherwise = adr21Word 0x90000000 rd pd
+  where pd = off `div` 4096
+
+-- | 'encUbfx64' refusing @width = 0@ or @lsb + width > 64@.
+encUbfx64Checked :: Word8 -> Word8 -> Word32 -> Word32 -> Either String Word32
+encUbfx64Checked rd rn lsb width =
+  encUbfx64 rd rn lsb width
+    <$ checkA64Off "UBFX requires 1<=width and lsb+width<=64" (w >= 1 && l <= 63 && l + w <= 64)
+  where
+    l = fromIntegral lsb :: Int
+    w = fromIntegral width :: Int
+
+-- | 'encLsr64' refusing shift counts above 63.
+encLsr64Checked :: Word8 -> Word8 -> Word32 -> Either String Word32
+encLsr64Checked rd rn sh =
+  encLsr64 rd rn sh <$ checkA64Off "LSR shift must be in 0..63" (sh <= 63)
+
+-- | 'encLsl64' refusing shift counts above 63.
+encLsl64Checked :: Word8 -> Word8 -> Word32 -> Either String Word32
+encLsl64Checked rd rn sh =
+  encLsl64 rd rn sh <$ checkA64Off "LSL shift must be in 0..63" (sh <= 63)
 
 -- | @STRB Wt, [Xn]@ (store one byte).
 encStrb :: Word8 -> Word8 -> Word32

@@ -21,6 +21,8 @@ module X86_64ImageEmit
   , peImageBaseOf
   , peSectionByName
   , elfLinkBase
+  , checkVmaAlign
+  , gotSlotInBounds
   ) where
 
 import qualified Data.ByteString as B
@@ -82,12 +84,33 @@ elfEntryVma bs = do
 
 expectMagic :: B.ByteString -> Either String ()
 expectMagic bs = do
+  -- Length first: indexing bytes 4\/5 of a 4\/5-byte image crashed here
+  -- (regression covered by DirectNativeRangeCheck) instead of refusing.
+  if B.length bs < 6 then Left "x86emit: truncated ELF header" else Right ()
   magic <- safeTake bs 0 4
   if magic == B.pack [0x7F, 0x45, 0x4C, 0x46]
     then Right ()
     else Left "x86emit: bad ELF magic"
   if B.index bs 4 /= 2 then Left "x86emit: not ELF64" else Right ()
   if B.index bs 5 /= 1 then Left "x86emit: not LSB" else Right ()
+
+-- | Refuse a section VMA whose alignment is not a positive power of two
+-- or to which the VMA is not congruent. Section alignment is load-bearing
+-- for GOT slots (8) and entry text (16) in the emitted images below.
+checkVmaAlign :: String -> Word64 -> Word64 -> Either String ()
+checkVmaAlign _name align _vma
+  | align == 0 || (align .&. (align - 1)) /= 0 =
+      Left ("x86emit: bad section alignment for " ++ _name)
+checkVmaAlign name align vma
+  | vma `mod` align /= 0 =
+      Left ("x86emit: section " ++ name ++ " VMA not aligned")
+  | otherwise = Right ()
+
+-- | Overflow-safe GOT-slot bound: @slot@ indexes 8-byte slots in a section
+-- of @size@ bytes. Division form avoids the @(slot+1)*8@ overflow wrap
+-- that a near-'maxBound' slot would otherwise trigger.
+gotSlotInBounds :: Int -> Int -> Bool
+gotSlotInBounds slot size = slot >= 0 && size >= 0 && slot < size `div` 8
 
 safeTake :: B.ByteString -> Int -> Int -> Either String B.ByteString
 safeTake bs off len
@@ -105,6 +128,10 @@ elfSectionByName bs = do
   let shAt :: Int -> Int
       shAt i = fromIntegral eShoff + i * 64
       n = fromIntegral eShnum :: Int
+  -- Word64 bounds first: converting a huge eShoff to Int would wrap.
+  if eShoff > fromIntegral (B.length bs)
+    then Left "x86emit: section headers out of bounds"
+    else Right ()
   if fromIntegral eShoff + n * 64 > B.length bs
     then Left "x86emit: section headers out of bounds"
     else Right ()
@@ -113,6 +140,9 @@ elfSectionByName bs = do
     else Right ()
   strOff <- getU64 bs (shAt (fromIntegral eShstrndx) + 24)
   strSize <- getU64 bs (shAt (fromIntegral eShstrndx) + 32)
+  if strOff > fromIntegral (B.length bs) || strSize > fromIntegral (B.length bs)
+    then Left "x86emit: shstrtab out of bounds"
+    else Right ()
   strtab <- safeTake bs (fromIntegral strOff) (fromIntegral strSize)
   rows <- mapM (readShdr bs strtab shAt) [0 .. n - 1]
   Right (eEntry, rows)
@@ -149,7 +179,7 @@ elfGotSlot :: B.ByteString -> Int -> Either String Word64
 elfGotSlot bs slot = do
   (_, rows) <- elfSectionByName bs
   (_, off, size) <- findSection ".got" rows
-  if slot < 0 || (slot + 1) * 8 > size
+  if not (gotSlotInBounds slot size)
     then Left "x86emit: GOT slot out of bounds"
     else getU64 bs (off + slot * 8)
 
@@ -160,10 +190,10 @@ patchElfGotSlot bs slot vma = do
   (_, rows) <- elfSectionByName bs
   (_, off, size) <- findSection ".got" rows
   (_, relaOff, relaSize) <- findSection ".rela.dyn" rows
-  if slot < 0 || (slot + 1) * 8 > size
+  if not (gotSlotInBounds slot size)
     then Left "x86emit: GOT slot out of bounds"
     else Right ()
-  if (slot + 1) * 24 > relaSize
+  if slot < 0 || slot >= relaSize `div` 24
     then Left "x86emit: .rela.dyn entry out of bounds"
     else Right ()
   -- Note [B3 Multi-Arch NCG Perf]
@@ -259,6 +289,9 @@ emitX86Elf cx = do
   (gotVma, _, _) <- findSection ".got" rows
   (textVma, _, _) <- findSection ".text" rows
   (rodataVma, _, _) <- findSection ".rodata" rows
+  checkVmaAlign ".text" 16 textVma
+  checkVmaAlign ".rodata" 8 rodataVma
+  checkVmaAlign ".got" 8 gotVma
   pass2 <- x86ResolveAll textVma rodataVma gotVma cx reach
   emitElfWithGot ElfPie ElfX86_64 pass2 (cxEntry cx) (cxColdBytes cx) (cxGotSyms cx)
 
@@ -276,6 +309,9 @@ emitX86Pe cx = do
   let textVma = base + fromIntegral textRVA
       rodataVma = base + fromIntegral rdataRVA
       gotVma = base + fromIntegral dataRVA
+  checkVmaAlign ".text" 16 textVma
+  checkVmaAlign ".rdata" 8 rodataVma
+  checkVmaAlign ".data" 8 gotVma
   pass2 <- x86ResolveAll textVma rodataVma gotVma cx reach
   emitPeWithGot PeAmd64 PeExe pass2 "main" [] (cxColdBytes cx) (cxGotSyms cx)
 
