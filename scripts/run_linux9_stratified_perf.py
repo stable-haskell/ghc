@@ -82,13 +82,50 @@ STRATIFIED_TIERS = ("tier1", "tier2", "tier3")
 # Native GHC variants compile the canonical .hs directly; jar
 # variants need the JVM build chain (hook below) or report an
 # honest gap when it is absent.
-_GHC_NATIVE_VARIANTS = ("stock", "ghc-ng-ncg", "ghc-ng-llvm")
+_GHC_NATIVE_VARIANTS = ("stock", "stock-stable-ghc", "ghc-ng-ncg",
+                        "ghc-ng-llvm", "temurin-ncg", "temurin-llvm")
+_LLVM_VARIANTS = ("ghc-ng-llvm", "temurin-llvm")
 
 _VARIANT_BACKEND_FLAGS: dict[str, tuple[str, ...]] = {
     "stock": (),
+    "stock-stable-ghc": (),
     "ghc-ng-ncg": ("-fasm",),
     "ghc-ng-llvm": ("-fllvm",),
+    "temurin-ncg": ("-fasm",),
+    "temurin-llvm": ("-fllvm",),
 }
+
+# Every exact key in COMPILER-VARIANTS.md (registry order). Aliases
+# (``jvm``, ``temurin``, ``graal``, ``hotspot``, ``ghc-ng``, source-tree
+# names, case/whitespace variants) are NEVER normalized into keys.
+CANONICAL_VARIANTS: tuple[str, ...] = cv.VARIANT_ORDER
+
+
+def require_canonical_variant(variant: str) -> str:
+    """Return *variant* iff it is an exact canonical registry key."""
+    if not isinstance(variant, str) or variant not in CANONICAL_VARIANTS:
+        raise ValueError(
+            f"unknown variant {variant!r}: want exact canonical "
+            f"key (one of {', '.join(CANONICAL_VARIANTS)}); "
+            "aliases are not accepted")
+    return variant
+
+
+def parse_variants(spec: str) -> list[str]:
+    """Parse a comma-separated variant spec, failing closed.
+
+    Rejects empty specs, empty segments, whitespace-padded segments,
+    duplicates, and any non-canonical alias (no silent dropping).
+    """
+    if not isinstance(spec, str) or not spec:
+        raise ValueError(f"empty variant spec: {spec!r}")
+    parts = spec.split(",")
+    if any(not p or p != p.strip() for p in parts):
+        raise ValueError(f"malformed variant spec {spec!r}: empty or "
+                         "whitespace-padded segment")
+    if len(set(parts)) != len(parts):
+        raise ValueError(f"duplicate variant in spec {spec!r}")
+    return [require_canonical_variant(p) for p in parts]
 
 # Optional external jar-compile hook: argv template naming
 # ``{src}`` and ``{out}``. Unset (the default) means jar variants
@@ -183,20 +220,26 @@ def quiet_host_snapshot(max_load_per_core: float = 1.0) -> dict:
 
 
 def variant_kind(variant: str) -> str:
-    """``"ghc-native"`` or ``"jar"``; raises on unknown variants."""
+    """``"ghc-native"``, ``"jar"``, or ``"unsupported"``.
+
+    Raises ``ValueError`` on any non-canonical alias. Canonical but
+    not executable here (``ghc-ng-wasmgc``/``ghc-ng-clr``) yields
+    ``"unsupported"`` so cells gap honestly instead of raising.
+    """
+    require_canonical_variant(variant)
     if variant in _GHC_NATIVE_VARIANTS:
         return "ghc-native"
     if variant in ("temurin-jar", "graal-jar"):
         return "jar"
-    raise ValueError(
-        f"unknown variant {variant!r}: want one of "
-        f"{', '.join(MATRIX_VARIANTS)}")
+    return "unsupported"
 
 
 def plan_matrix(variants: list[str], tiers: list[str]) -> list[dict[str, str]]:
     """Full cross product of variants x tiers (stratified matrix)."""
     for variant in variants:
-        variant_kind(variant)
+        require_canonical_variant(variant)
+    if len(set(variants)) != len(variants):
+        raise ValueError(f"duplicate variant in matrix: {variants!r}")
     for tier in tiers:
         if tier not in STRATIFIED_TIERS:
             raise ValueError(
@@ -240,7 +283,7 @@ def _llvm_assembler_override(variant: str, ghc: str,
     flags (-fPIC -x assembler -c) to settings['LLVM llvm-as command'];
     when settings records bare 'llvm-as' (no clang), gcc assembles it.
     """
-    if variant != "ghc-ng-llvm":
+    if variant not in _LLVM_VARIANTS:
         return []
     effective = _ghc_libdir(ghc, libdir)
     if effective is None:
@@ -274,6 +317,10 @@ def resolve_ghc_native_cmd(variant: str, ghc: str, src: Path,
     failure fired before the target leg). Mirrors
     ``run_canonical_multibackend``'s native leg exactly.
     """
+    if variant_kind(variant) != "ghc-native":
+        raise ValueError(
+            f"variant {variant!r} is not a ghc-native variant; "
+            "resolve_ghc_native_cmd accepts only exact native keys")
     argv = [ghc, "-O2", *_VARIANT_BACKEND_FLAGS[variant],
             *_llvm_assembler_override(variant, ghc, libdir), str(src)]
     argv += [str(p) for p in (companions or [])]
@@ -508,19 +555,20 @@ def llvm_toolchain_gap(variant: str, ghc: str,
     note naming the first missing piece. An undeterminable libdir
     (no ``--print-libdir``) is NOT a gap -- ghc itself will judge.
     """
-    if variant != "ghc-ng-llvm":
+    require_canonical_variant(variant)
+    if variant not in _LLVM_VARIANTS:
         return None
     effective = _ghc_libdir(ghc, libdir)
     if effective is not None and not (Path(effective)
                                       / "llvm-targets").is_file():
-        return ("unsupported-canonical-gap: ghc-ng-llvm toolchain "
+        return (f"unsupported-canonical-gap: {variant} toolchain "
                 f"incomplete (missing {effective}/llvm-targets; "
                 "the native-ghc oracle must install llvm-targets "
                 "alongside settings into $out/lib); "
                 "no compile attempted, no ratio recorded")
     for tool in ("llc", "opt"):
         if shutil.which(tool) is None:
-            return ("unsupported-canonical-gap: ghc-ng-llvm "
+            return (f"unsupported-canonical-gap: {variant} "
                     f"toolchain incomplete (missing {tool} on PATH; "
                     "GHC -fllvm discovers llc/opt via PATH); "
                     "no compile attempted, no ratio recorded")
@@ -556,7 +604,10 @@ def resolve_jar_cmd(variant: str, src: Path, out: Path,
     hooks and ghc-style drivers are returned untouched. The default
     (``libdir=None``) omits the flag everywhere (INV-COMP-001).
     """
-    variant_kind(variant)  # raise on unknown variants (fail-closed)
+    if variant_kind(variant) != "jar":
+        raise ValueError(
+            f"variant {variant!r} is not a jar variant; "
+            "resolve_jar_cmd accepts only temurin-jar/graal-jar")
     template = os.environ.get(JAR_COMPILE_ENV)
     if template:
         argv: list[str] = []
@@ -662,6 +713,14 @@ def run_cell(cell: dict, variant: str, args: argparse.Namespace,
         record["note"] = f"INV-TEST-003/004: same-source check failed: {exc}"
         return record
     record["canonical_source_sha256"] = src_hash
+    if kind == "unsupported":
+        record["status"] = cmb.STATUS_GAP
+        record["note"] = (
+            f"unsupported-canonical-gap: {variant} is a canonical "
+            "COMPILER-VARIANTS key but is not executable by this "
+            "stratified runner (no ghc-native/jar leg); "
+            "no compile attempted, no ratio recorded")
+        return record
 
     harness = is_harness_cell(cell)
     harness_dir = Path(getattr(args, "harness_dir", "benchmarks/harness"))
@@ -1089,16 +1148,23 @@ def main(argv: list[str] | None = None) -> int:
               "directory", file=sys.stderr)
         return 2
 
-    if args.variant and args.variants:
-        listed = [v for v in args.variants.split(",") if v]
-        if listed != [args.variant]:
+    try:
+        if args.variant:
+            require_canonical_variant(args.variant)
+        parsed_variants = (parse_variants(args.variants)
+                           if args.variants else None)
+    except ValueError as exc:
+        print(f"refusing unknown variant: {exc}", file=sys.stderr)
+        return 2
+    if args.variant and parsed_variants is not None:
+        if parsed_variants != [args.variant]:
             print(f"refusing conflicting --variant {args.variant!r} "
                   f"with --variants {args.variants!r}", file=sys.stderr)
             return 2
     if args.variant:
         variants = [args.variant]
-    elif args.variants:
-        variants = [v for v in args.variants.split(",") if v]
+    elif parsed_variants is not None:
+        variants = parsed_variants
     else:
         # --matrix (or the bare default) sweeps the full matrix.
         variants = list(MATRIX_VARIANTS)

@@ -34,6 +34,41 @@ from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
 try:
+    from scripts import compiler_variants as _compiler_variants
+    CANONICAL_VARIANT_KEYS: tuple[str, ...] = _compiler_variants.VARIANT_ORDER
+except Exception:  # direct scripts/ execution or missing registry module
+    try:
+        import compiler_variants as _compiler_variants  # type: ignore[no-redef]
+        CANONICAL_VARIANT_KEYS = _compiler_variants.VARIANT_ORDER
+    except Exception:
+        CANONICAL_VARIANT_KEYS = (
+            "stock", "stock-stable-ghc", "ghc-ng-ncg", "ghc-ng-llvm",
+            "temurin-jar", "temurin-ncg", "temurin-llvm", "graal-jar",
+            "ghc-ng-wasmgc", "ghc-ng-clr",
+        )
+
+#: Alias spelling for callers that expect the runner-style name.
+CANONICAL_VARIANTS = CANONICAL_VARIANT_KEYS
+
+
+def require_canonical_variant(variant: object) -> str:
+    """Return *variant* iff it is an exact COMPILER-VARIANTS.md key.
+
+    No normalization: aliases (``jvm``, ``temurin``, ``graal``,
+    ``hotspot``, ``ghc-ng``, source-tree names), case/whitespace
+    variants, and non-strings fail closed with ``ValueError``.
+    Note this validates compiler-variant keys, NOT the per-cell
+    benchmark ``variant`` field (``default``, ``int64``, ...).
+    """
+    if not isinstance(variant, str) or variant not in CANONICAL_VARIANT_KEYS:
+        raise ValueError(
+            f"unrecognized compiler variant {variant!r}: want exact "
+            f"canonical key (one of {', '.join(CANONICAL_VARIANT_KEYS)}); "
+            "aliases are not accepted")
+    return variant
+
+
+try:
     from scripts.perf_nofib_scaling import (
         DEFAULT_SCALING_JSON,
         load_nofib_scaling_data,
@@ -2498,6 +2533,23 @@ _CANONICAL_TARGET_BACKENDS: dict[str, str] = {
     "wasmgc": "wasmgc_wasmtime47",
 }
 
+#: Exact canonical receipt ``target`` keys (no aliases).
+CANONICAL_TARGET_KEYS: tuple[str, ...] = tuple(_CANONICAL_TARGET_BACKENDS)
+
+
+def require_canonical_target(target: object) -> str:
+    """Dashboard backend for an exact canonical receipt ``target``.
+
+    Rejects aliases (``llvm``, ``wasm``, ``clr_net10``, ``jvm``,
+    ``coreclr``), case/whitespace variants, and non-strings.
+    """
+    if not isinstance(target, str) or target not in _CANONICAL_TARGET_BACKENDS:
+        raise ValueError(
+            f"unrecognized target {target!r}: want exact canonical "
+            f"target (one of {', '.join(CANONICAL_TARGET_KEYS)}); "
+            "aliases are not accepted")
+    return _CANONICAL_TARGET_BACKENDS[target]
+
 # --------------------------------------------------------------------------
 # INV-TEST-004: Cryptographic same-source ``.hs`` provenance gate.
 #
@@ -3352,6 +3404,10 @@ def canonical_backend_cell_maps(
     failed: dict[str, set[str]] = {"warm": set(), "cold": set()}
     whynot: dict[str, dict[str, str]] = {}
     for cell in cells:
+        if cell.get("target") is not None:
+            # Fail closed on alias targets instead of silently dropping
+            # the cell for every backend (exact COMPILER-VARIANTS keys).
+            require_canonical_target(cell.get("target"))
         if _CANONICAL_TARGET_BACKENDS.get(cell.get("target")) != backend:
             continue
         benchmark = cell.get("benchmark")
