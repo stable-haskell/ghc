@@ -50,16 +50,16 @@ import java.util.concurrent.ThreadLocalRandom;
  * stg_compactGetFirstBlockzh} ({@code rts/Compact.cmm:379-399}) and {@code
  * stg_compactGetNextBlockzh} ({@code rts/Compact.cmm:401-433}): handles expose the REAL
  * region group reservations (resolved live from the retained {@link CompactRegion} at
- * every step, never cached bytes), and utilized sizes are the exact pinned empty-region
- * headers: 104 bytes for the first group ({@code sizeof(StgCompactNFDataBlock) +
- * sizeof(StgCompactNFData)}; {@code CNF.c:386-389} parks {@code bd->free} at {@code self
- * + 80}) and 24 bytes for later groups ({@code CNF.c:416-419}), matching native
- * bit-for-bit while the region holds no copied graph. A region whose retained graph
- * storage has charged words refuses block export loudly: per-group utilized bytes with
- * copied graphs are unrepresentable here (copies live as ordinary JVM objects, never
- * bump-allocated into the reservations), and reporting header-only sizes past a copy
- * would silently underreport the serialization the walk exists to serve. A last block
- * answers ({@code nullAddr#}, 0) exactly like native ({@code Compact.cmm:409-411}).
+ * every step, never cached bytes), and utilized sizes are the serialize cursor framing:
+ * the attached storage's per-group free-word cursor times 8 (13 words = 104 bytes for
+ * an empty first group, 3 words = 24 bytes for an empty later group, exactly the
+ * pinned headers {@code CNF.c:386-389,416-419}), advancing past every placed node and
+ * rollback hole alike. Regions with no storage attached report the bare headers. The
+ * walk therefore stays valid after copies, after {@code compactResize#} appends new
+ * groups (handles resolve live, so a walk minted before a resize continues into the
+ * appended group), and across GC (the caller-held {@code Compact#} keeps its weak
+ * handle resolution exact). A last block answers ({@code nullAddr#}, 0) exactly like
+ * native ({@code Compact.cmm:409-411}).
  *
  * <p>Handles are pure-profile {@link Addr} tokens from a dedicated registry (opaque by
  * the {@code Addr} contract, never machine addresses): each token resolves to exactly one
@@ -141,7 +141,7 @@ public final class CompactBlockOps {
   // Every per-operation entry in this file (contains, containsAny,
   // firstBlock, nextBlock, allocateBlock, fixupPointers, add,
   // addWithSharing) plus the add-path guards (ensureStorage,
-  // chargedRefusal, requireFiber, stableGroupHandle) stays at most 325
+  // utilizedBytes, requireFiber, stableGroupHandle) stays at most 325
   // bytes of bytecode (-XX:FreqInlineSize=325), verified from real
   // compiled .class bytes by PerfRtsCompactCombB3Check. All refusal
   // message construction, diagnostic rendering (describeBlock,
@@ -238,8 +238,8 @@ public final class CompactBlockOps {
 
   /**
    * {@code compactGetFirstBlock#}: the group-0 handle in {@code r[0]} and its utilized
-   * bytes in {@code w[0]}. Faults on a bad carrier or when the region holds a copied
-   * graph (per-group utilized unrepresentable; see the class note).
+   * bytes in {@code w[0]} (serialize cursor framing; see the class note). Faults only
+   * on a bad carrier.
    */
   public static int firstBlock(Fiber f, Object region) {
     requireFiber(f, "compactGetFirstBlock#");
@@ -247,12 +247,8 @@ public final class CompactBlockOps {
     if (target == null) {
       return faultFirstBlockCarrier(f, region);
     }
-    String charged = chargedRefusal(target, "compactGetFirstBlock#");
-    if (charged != null) {
-      return fault(f, charged);
-    }
     f.r[0] = stableGroupHandle(target, 0);
-    f.w[0] = FIRST_GROUP_UTILIZED_BYTES;
+    f.w[0] = utilizedBytes(target, 0);
     clearRefsAbove(f, 1);
     return Abi.RETURN;
   }
@@ -260,8 +256,9 @@ public final class CompactBlockOps {
   /**
    * {@code compactGetNextBlock#}: the following group handle in {@code r[0]} and its
    * utilized bytes in {@code w[0]}, or ({@code nullAddr#}, 0) past the last group. Faults
-   * on a bad carrier, an unknown/foreign/collected block handle, a handle of another
-   * region, or a region holding a copied graph.
+   * on a bad carrier, an unknown/foreign/collected block handle, or a handle of another
+   * region. Group count and cursors resolve live, so the walk continues across a
+   * {@code compactResize#} append and across GC while the carrier stays reachable.
    */
   public static int nextBlock(Fiber f, Object region, Object block) {
     requireFiber(f, "compactGetNextBlock#");
@@ -280,10 +277,6 @@ public final class CompactBlockOps {
     if (owner != target) {
       return faultNextBlockForeign(f);
     }
-    String charged = chargedRefusal(target, "compactGetNextBlock#");
-    if (charged != null) {
-      return fault(f, charged);
-    }
     int next = handle.index() + 1;
     int groups = target.groupCount();
     if (handle.index() < 0 || handle.index() >= groups) {
@@ -296,7 +289,7 @@ public final class CompactBlockOps {
       return Abi.RETURN;
     }
     f.r[0] = stableGroupHandle(target, next);
-    f.w[0] = LATER_GROUP_UTILIZED_BYTES;
+    f.w[0] = utilizedBytes(target, next);
     clearRefsAbove(f, 1);
     return Abi.RETURN;
   }
@@ -318,23 +311,22 @@ public final class CompactBlockOps {
     if (Long.compareUnsigned(blocks, CompactBlockAccounting.HEAP_OVERFLOW_BLOCKS) >= 0) {
       throw heapOverflowBlocks(blocks);
     }
-    if (!isNullAddr(previous) && !isLiveImportBase(previous)) {
+    NativeSegment prev = previousSegmentOrNull(previous);
+    if (!isNullAddr(previous) && prev == null) {
       return faultAllocatePrevious(f, previous);
     }
     NativeSegment segment = new NativeSegment(aligned);
     segment.setLong(IMPORT_SELF_OFFSET, segment.baseAddress());
-    if (!isNullAddr(previous)) {
+    if (prev != null && !linkPrevious(prev, segment)) {
       // Pinned previous->next (rts/sm/CNF.c:598-599): the link word is the new
       // block's absolute base address (the native StgCompactNFDataBlock*
       // analog). Import memory is never relocated or closed, so the word stays
       // valid for the segment's lifetime. Every import block spans at least
       // one 4096-byte group, so the 8-byte word at offset 16 is always in span.
-      NativeSegment prev = ((Addr) previous).owner instanceof NativeSegment owned
-          ? owned : null;
-      if (prev == null || prev.isClosed()) {
-        return faultAllocateStale(f, previous);
-      }
-      prev.setLong(IMPORT_NEXT_LINK_OFFSET, segment.baseAddress());
+      // linkPrevious revalidates the previous segment before linking; on a
+      // stale close it closes the fresh segment (no leases exist yet) so the
+      // fault path leaks no native memory.
+      return faultAllocateStale(f, previous);
     }
     synchronized (IMPORTS) {
       IMPORTS.put(segment, Boolean.TRUE);
@@ -450,13 +442,41 @@ public final class CompactBlockOps {
     return null;
   }
 
-  /** The block-export refusal when the region holds a copied graph, else null. */
-  private static String chargedRefusal(CompactRegion target, String op) {
+  /**
+   * Serialize cursor framing for one group: the attached storage's free-word cursor
+   * in bytes (empty groups read exactly the pinned 104/24-byte headers), resolved
+   * live so resizes and placements since the handle was minted are reflected. A
+   * group the storage has not reconciled yet (a resize notification in flight) is
+   * by construction still empty, so the bare header is exact there too.
+   */
+  private static long utilizedBytes(CompactRegion target, int index) {
     CompactGraphStorage storage = CompactGraphStorage.forRegion(target);
-    if (storage != null && storage.usedWords() > 0) {
-      return chargedMessage(op, storage.usedWords(), storage.capacityWords());
+    if (storage != null && index < storage.groupCount()) {
+      return storage.groupFreeOffset(index) * CompactBlockAccounting.WORD_SIZE;
     }
-    return null;
+    return index == 0 ? FIRST_GROUP_UTILIZED_BYTES : LATER_GROUP_UTILIZED_BYTES;
+  }
+
+  /** The live previous import segment, or null for nullAddr#/stale/foreign input. */
+  private static NativeSegment previousSegmentOrNull(Object previous) {
+    if (isNullAddr(previous) || !isLiveImportBase(previous)) {
+      return null;
+    }
+    return ((Addr) previous).owner instanceof NativeSegment owned && !owned.isClosed()
+        ? owned : null;
+  }
+
+  /**
+   * Link {@code prev} to the fresh block (pinned {@code previous->next}); on a stale
+   * close, close the fresh segment so no native memory leaks, and return false.
+   */
+  private static boolean linkPrevious(NativeSegment prev, NativeSegment segment) {
+    if (prev.isClosed()) {
+      segment.close();
+      return false;
+    }
+    prev.setLong(IMPORT_NEXT_LINK_OFFSET, segment.baseAddress());
+    return true;
   }
 
   /**
@@ -675,14 +695,6 @@ public final class CompactBlockOps {
 
   private static String attachFailedMessage(String op, IllegalStateException alreadyAttached) {
     return "REFUSED: " + op + " storage attach failed: " + alreadyAttached.getMessage();
-  }
-
-  private static String chargedMessage(String op, long usedWords, long capacityWords) {
-    return "REFUSED: " + op + " of a region holding a copied graph (used "
-        + usedWords + " of " + capacityWords + " words): per-group"
-        + " utilized bytes are unrepresentable once copies exist (copies live as ordinary"
-        + " JVM objects, never bump-allocated into the reservations), so export refuses"
-        + " rather than underreport the serialization the walk exists to serve";
   }
 
   private static NullPointerException nullFiber(String op) {

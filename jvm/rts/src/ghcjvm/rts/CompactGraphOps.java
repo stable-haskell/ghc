@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.util.ArrayDeque;
+import java.util.IdentityHashMap;
+
 /**
  * Compact-region graph copy entry points (Goal 0028 bounded slice).
  *
@@ -13,6 +16,15 @@ package ghcjvm.rts;
  * <p>Unevaluated components evaluate in place (pinned eval loop) and
  * function closures raise the pinned cannot-compact-functions refusal; see
  * {@link CompactCopySession}.
+ *
+ * <p>Mutable/pinned refusal: a pre-session identity scan ({@link #refusedMutable})
+ * deterministically faults before any placement when the evaluated graph reaches a
+ * {@link MutVar}, {@link MVar}, {@link TVar}, or pinned {@link ByteArray} in a closure
+ * or payload reference slot. Compact regions are immutable, so copying such a value
+ * would silently share (payload slot) or detach (closure slot) mutable state; the
+ * refusal charges no cursor words and roots no partial copy. Unevaluated thunks are
+ * left to the session eval loop (a thunk forcing to a mutable value still faults
+ * there as a non-constructor).
  *
  * <p>Elision ports the pinned {@code rts/Compact.cmm:271-280} static rule:
  * only a linker static constructor with zero GC-pointer fields (counted
@@ -82,6 +94,10 @@ public final class CompactGraphOps {
     CompactGraphStorage storage = CompactGraphStorage.forRegion(region);
     if (storage == null) {
       return faultNoStorage(f);
+    }
+    String mutable = refusedMutable(root, region);
+    if (mutable != null) {
+      return faultMutable(f, mutable);
     }
     CompactCopySession session =
         new CompactCopySession(storage, root, (flags & FLAG_SHARING) != 0, f);
@@ -167,6 +183,105 @@ public final class CompactGraphOps {
   private static int faultUnknownFlags(Fiber f, int flags) {
     return faultNull(f, "REFUSED: compact graph copy with unknown flag bits " + flags
         + " (known: FLAG_SHARING=1)");
+  }
+
+  /** Cold mutable/pinned refusal (message built here; {@link #copyInto} stays lean). */
+  private static int faultMutable(Fiber f, String kind) {
+    return faultNull(f, "REFUSED: compact graph copy of a " + kind
+        + " (compact regions are immutable; pinned/mutable closures cannot be members)");
+  }
+
+  /** The refusal kind naming {@code node} when it is mutable or pinned, else null. */
+  private static String mutableKind(Object node) {
+    if (node instanceof MutVar) {
+      return "MutVar closure";
+    }
+    if (node instanceof MVar) {
+      return "MVar closure";
+    }
+    if (node instanceof TVar) {
+      return "TVar closure";
+    }
+    if (node instanceof ByteArray bytes && bytes.isPinned()) {
+      return "pinned ByteArray closure";
+    }
+    return null;
+  }
+
+  /**
+   * Pre-session mutable/pinned scan over the evaluated graph reachable from
+   * {@code root}: explicit identity work stack (cycles and sharing terminate via the
+   * visited set; no Java recursion and no session steps consumed). Closure slots
+   * descend; payload slots are inspected but not descended (the copy carries them
+   * as-is, so a mutable payload would silently alias). Already-owned members and
+   * elision-eligible statics are not descended: members were admitted under this
+   * same rule, and elided statics return the original without copying. Thunk
+   * indirections follow their payload; unevaluated thunks stop the scan (the
+   * session eval loop owns them). Returns the refusal kind, or null when clean.
+   */
+  private static String refusedMutable(Object root, Object region) {
+    if (root == null) {
+      return null;
+    }
+    ArrayDeque<Object> work = new ArrayDeque<>();
+    IdentityHashMap<Object, Boolean> seen = new IdentityHashMap<>();
+    work.push(root);
+    long steps = 0;
+    while (!work.isEmpty()) {
+      if (++steps > MAX_TOTAL_STEPS) {
+        return null;
+      }
+      Object node = work.pop();
+      if (node == null) {
+        continue;
+      }
+      String kind = mutableKind(node);
+      if (kind != null) {
+        return kind;
+      }
+      if (Thunk.isLinkHolder(node)) {
+        Object resolved = Thunk.derefLinkHolder(node);
+        if (resolved != node && resolved != null) {
+          work.push(resolved);
+        }
+        continue;
+      }
+      if (node instanceof Thunk thunk) {
+        if (thunk.stateAcquire() == Thunk.INDIRECTION && thunk.payload() != null) {
+          work.push(thunk.payload());
+        }
+        continue;
+      }
+      if (!(node instanceof Con con) || seen.put(con, Boolean.TRUE) != null) {
+        continue;
+      }
+      if (regionOf(con) == region || isEligibleStatic(con)) {
+        continue;
+      }
+      Info info = con.info;
+      if (info == null || info.kind != Abi.CONSTRUCTOR || !info.hasSemanticFieldReps()) {
+        continue;
+      }
+      int slot = 0;
+      for (int i = 0; i < info.fieldCount(); i++) {
+        if (Abi.isWord(info.fieldRep(i))) {
+          continue;
+        }
+        Object ref = slot < con.refCount() ? con.ref(slot) : null;
+        slot++;
+        if (info.fieldIsClosure(i)) {
+          if (ref != null) {
+            work.push(ref);
+          }
+        } else {
+          String payloadKind = mutableKind(ref);
+          if (payloadKind != null) {
+            return payloadKind;
+          }
+        }
+      }
+    }
+    return null;
   }
 
   /**
