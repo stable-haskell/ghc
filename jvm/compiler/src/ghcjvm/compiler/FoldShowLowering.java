@@ -755,7 +755,7 @@ public final class FoldShowLowering {
    * field rep. See Note [Boxed-Char consumer inline].
    */
   private record InlineUse(Closure consumer, Ident accFormal, Ident chFormal,
-      boolean boxedChar) {}
+      boolean boxedChar, boolean word8Char) {}
 
   /**
    * W34V: resolve the consumer {@code f} to an inlinable 2-argument closure.
@@ -802,11 +802,24 @@ public final class FoldShowLowering {
     // See Note [Boxed-Char consumer inline]: the unboxed C# field rep keeps
     // the legacy direct substitution; the canonical boxed Char formal is
     // admitted and inlined over a per-byte C# box bound by the fused loop.
+    // Note [Unboxed-Word8 consumer lane]: a WORD8 formal (a bytestring /
+    // builder worker consumer) is admitted too. integerToStringBytes only
+    // ever emits ASCII '-' and '0'..'9', where the byte value, the Char#
+    // code point and the Word8# value coincide, so the loop feeds the
+    // indexWord8Array# result straight to the inlined body and skips both
+    // chr# and the C# box. Wider/other lanes (WORD64, DOUBLE, ...) refuse
+    // fail-closed to the legacy call.
     boolean boxedChar;
-    if (chReps.get(0).equals(charField)) {
+    boolean word8Char;
+    if (chReps.get(0).equals(Rep.WORD8)) {
       boxedChar = false;
+      word8Char = true;
+    } else if (chReps.get(0).equals(charField)) {
+      boxedChar = false;
+      word8Char = false;
     } else if (chReps.get(0).equals(Rep.LIFTED)) {
       boxedChar = true;
+      word8Char = false;
     } else {
       return null;
     }
@@ -838,7 +851,8 @@ public final class FoldShowLowering {
         return null;
       }
     }
-    return new InlineUse(fc, fc.args().get(0).id(), fc.args().get(1).id(), boxedChar);
+    return new InlineUse(fc, fc.args().get(0).id(), fc.args().get(1).id(), boxedChar,
+        word8Char);
   }
 
   /**
@@ -1186,7 +1200,9 @@ public final class FoldShowLowering {
       if (inline != null) {
         Map<String, Ident> sub = new LinkedHashMap<>();
         sub.put(inline.accFormal().key(), accF.id());
-        sub.put(inline.chFormal().key(), chB.id());
+        // See Note [Unboxed-Word8 consumer lane]: the byte binder itself
+        // feeds a WORD8 formal; otherwise the C# field binder does.
+        sub.put(inline.chFormal().key(), inline.word8Char() ? w8B.id() : chB.id());
         Expr inlinedBody = inlineSubst(inline.consumer().body(), sub, taken);
         forceStep = new CaseE(inlinedBody, rB,
             new AltType("poly", 0, null, null),
@@ -1197,15 +1213,20 @@ public final class FoldShowLowering {
             new AltType("poly", 0, null, null),
             List.of(new Alt("default", null, null, List.of(), bumpStep)));
       }
-      perByte = new CaseE(
+      // See Note [Unboxed-Word8 consumer lane]: no C# case at all when the
+      // inlined consumer takes the byte directly.
+      perByte = inline != null && inline.word8Char() ? forceStep : new CaseE(
           new ConE(charCon.id(), List.of(new VarArg(cwB.id())),
               List.of(List.of(charField))),
           tmpBinder(taken, "fsD", Rep.LIFTED),
           new AltType("alg", 0, charCon.tycon(), null),
           List.of(new Alt("data", charCon.id(), null, List.of(chB), forceStep)));
     }
-    Expr chrStep = primCase(new OpE(primop("chr#"), List.of(new VarArg(w8B.id())),
-        List.of(Rep.INT), null), cwB, perByte);
+    // See Note [Unboxed-Word8 consumer lane]: chr# is identity-to-bytes
+    // here (ASCII digits), so the WORD8 lane feeds w8B straight through.
+    Expr chrStep = inline != null && inline.word8Char() ? perByte
+        : primCase(new OpE(primop("chr#"), List.of(new VarArg(w8B.id())),
+            List.of(Rep.INT), null), cwB, perByte);
     Expr idxStep = primCase(new OpE(primop("indexWord8Array#"),
         List.of(new VarArg(bF.id()), new VarArg(iF.id())), List.of(Rep.WORD8), null),
         w8B, chrStep);

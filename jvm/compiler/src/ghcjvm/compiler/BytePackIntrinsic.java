@@ -416,7 +416,10 @@ public final class BytePackIntrinsic {
     }
     return switch (module) {
       case "Data.ByteString" -> {
-        if ("pack".equals(name)) {
+        // `$wpack` is the strict worker GHC actually calls from hot loops
+        // (builder/json kernels); it shares the pack-spine contract and
+        // every arity/shape gate below, exactly like `$windex`.
+        if ("pack".equals(name) || "$wpack".equals(name)) {
           yield Kind.PACK_SPINE;
         }
         yield isIndexName(name) ? Kind.INDEX : null;
@@ -437,8 +440,10 @@ public final class BytePackIntrinsic {
    */
   private static Kind matchInternalType(String name) {
     return switch (name) {
-      case "packBytes" -> Kind.PACK_SPINE;
-      case "unsafePackLenBytes" -> Kind.PACK_LEN_SPINE;
+      // `$wpackBytes`/`$wunsafePackLenBytes`: the strict workers behind
+      // the wrappers, sharing their spine contracts and all gates below.
+      case "packBytes", "$wpackBytes" -> Kind.PACK_SPINE;
+      case "unsafePackLenBytes", "$wunsafePackLenBytes" -> Kind.PACK_LEN_SPINE;
       default -> isIndexName(name) ? Kind.INDEX : null;
     };
   }
