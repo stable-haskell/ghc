@@ -524,9 +524,12 @@ def load_reuse_native(
             f"run_native_vs_jvm_bench: --reuse-native-from {path}: "
             f"cannot read campaign JSON: {exc}"
         ) from exc
+    provenance_claim: dict | None = None
     if isinstance(raw, dict):
         cells = raw.get("cells")
         env = raw.get("environment") if isinstance(raw, dict) else None
+        if isinstance(raw.get("provenance"), dict):
+            provenance_claim = raw["provenance"]
     elif isinstance(raw, list):
         cells = raw
         env = None
@@ -540,7 +543,30 @@ def load_reuse_native(
             f"run_native_vs_jvm_bench: --reuse-native-from {path}: "
             "missing required field 'cells'"
         )
-    native_by_key: dict[tuple[str, str, str, str], dict] = {}
+    class _ReuseMap(dict):  # key -> denominator record
+        """Fail closed on conflicting duplicate keys (per-runtime cells
+        legitimately repeat a key with the identical denominator)."""
+
+        def __setitem__(self, key, value):  # type: ignore[override]
+            pending = getattr(self, "_pending", None)
+            if pending is not None:
+                value.setdefault("canonical_source_sha256", pending[0])
+                value.setdefault("stdout_byte_identical", pending[1])
+            prior = self.get(key)
+            if prior is not None:
+                sig = ("native_mean_ns", "native_geomean_ns",
+                       "native_fork_ns", "unpaired_degenerate",
+                       "unpaired_zero_blocks")
+                if any(prior.get(f) != value.get(f) for f in sig):
+                    raise ValueError(
+                        f"run_native_vs_jvm_bench: --reuse-native-from "
+                        f"{path}: conflicting duplicate native "
+                        f"records for {key}")
+                return
+            super().__setitem__(key, value)
+
+    native_by_key: dict[tuple[str, str, str, str], dict] = _ReuseMap()
+
     for entry in cells:
         if not isinstance(entry, dict):
             continue
@@ -548,6 +574,19 @@ def load_reuse_native(
         variant = entry.get("variant")
         if not benchmark or not variant:
             continue
+        # INV-TEST-004 binding (w280-s5d): carry the recorded canonical
+        # `.hs` hash and stdout-identity flag with the denominator so
+        # reuse can refuse source/stdout drift instead of trusting it.
+        entry_canonical = entry.get("canonical_source_sha256")
+        if not isinstance(entry_canonical, str) and provenance_claim:
+            _claim = provenance_claim.get("canonical_source_sha256")
+            if isinstance(_claim, dict):
+                entry_canonical = _claim.get(
+                    f"{benchmark}:{variant}", _claim.get(str(benchmark)))
+        entry_stdout = entry.get("stdout_byte_identical")
+        native_by_key._pending = (  # type: ignore[attr-defined]
+            entry_canonical if isinstance(entry_canonical, str) else None,
+            entry_stdout)
         mean_ns = entry.get("native_mean_ns")
         try:
             blocks = int(entry.get("native_blocks", 0) or 0)
@@ -574,12 +613,12 @@ def load_reuse_native(
             # --reuse-native-from runs do not reject the campaign while
             # crashed native cells (jvm_blocks > 0, native_blocks < 2)
             # still fail closed.
-            native_by_key.setdefault(key, {
+            native_by_key[key] = {
                 "native_mean_ns": None,
                 "native_blocks": 0,
                 "unpaired_zero_blocks": True,
                 "input_manifest_sha256": entry.get("input_manifest_sha256"),
-            })
+            }
             continue
         fork_values = _reuse_recorded_fork_values(entry)
         geomean_ns = _reuse_positive_finite(entry.get("native_geomean_ns"))
@@ -674,9 +713,115 @@ def load_reuse_native(
             "input_manifest_sha256": entry.get("input_manifest_sha256"),
         }
     seed = None
-    if isinstance(env, dict) and isinstance(env.get("seed"), int):
-        seed = int(env["seed"])
-    return native_by_key, {"seed": seed, "path": str(path)}
+    seed_src: dict = {}
+    if isinstance(env, dict) and "seed" in env:
+        seed_src = env
+    elif isinstance(raw, dict) and "seed" in raw:
+        seed_src = raw
+    if seed_src:
+        raw_seed = seed_src.get("seed")
+        if isinstance(raw_seed, bool) or not isinstance(raw_seed, int):
+            raise ValueError(
+                f"run_native_vs_jvm_bench: --reuse-native-from {path}: "
+                f"recorded seed {raw_seed!r} is not an int; refusing "
+                "an unbindable reuse denominator")
+        seed = int(raw_seed)
+    return native_by_key, {"seed": seed, "path": str(path),
+                            "provenance": provenance_claim}
+
+
+def reuse_native_problems(
+    native_by_key: dict,
+    file_meta: dict | None,
+    cells: Sequence[dict],
+    *,
+    mode: str,
+    opt: str,
+    seed: int | None = None,
+    canonical_hashes: dict | None = None,
+) -> list[str]:
+    """Fail-closed binding check for ``--reuse-native-from`` (pure).
+
+    A recorded denominator may be replayed only when every selected
+    cell matches on benchmark+variant+mode+opt (via
+    :func:`reuse_record_for`), the recorded ``--seed`` equals the
+    current seed, the recorded input-manifest SHA-256 equals the
+    current cell parameters hash, the recorded canonical ``.hs``
+    SHA-256 equals the committed suite source hash, and stdout was
+    recorded byte-identical (per entry or campaign provenance).
+    Legacy bare-list summaries carry no provenance claim and skip the
+    canonical/stdout legs; a present claim is verified strictly.
+    Positive denominators without an input-manifest hash refuse;
+    zero-block/degenerate records (no ratio is ever derived) keep
+    their established accommodation.
+    """
+    problems: list[str] = []
+    meta = file_meta if isinstance(file_meta, dict) else {}
+    recorded_seed = meta.get("seed")
+    if recorded_seed is not None and seed is not None \
+            and recorded_seed != seed:
+        problems.append(
+            f"seed mismatch (recorded {recorded_seed} != current "
+            f"{seed}); A/B arms must share the same --seed")
+    provenance = meta.get("provenance")
+    if not isinstance(provenance, dict):
+        provenance = None
+    if provenance is not None \
+            and provenance.get("stdout_byte_identical") is not True:
+        problems.append(
+            "recorded provenance stdout_byte_identical is not True; "
+            "refusing to reuse denominators from a campaign whose "
+            "canonical .hs stdout did not match identically")
+    claim_map = provenance.get("canonical_source_sha256") \
+        if provenance else None
+    hashes: dict = canonical_hashes if canonical_hashes is not None else {}
+    for cell in cells or []:
+        if not isinstance(cell, dict) or "id" not in cell \
+                or "variant" not in cell:
+            continue
+        slug = f"{cell['id']}:{cell['variant']}"
+        exec_mode = cell_execution_mode(cell, mode)
+        recorded = reuse_record_for(
+            native_by_key, cell, exec_mode, mode, opt)
+        if recorded is None:
+            problems.append(
+                f"{slug}: no recorded native cell for "
+                f"mode={exec_mode} opt={opt}")
+            continue
+        current_sha = hashlib.sha256(json.dumps(
+            cell.get("parameters", {}), sort_keys=True).encode()
+        ).hexdigest()
+        recorded_sha = recorded.get("input_manifest_sha256")
+        has_denominator = (
+            recorded.get("native_mean_ns") is not None
+            and not recorded.get("unpaired_zero_blocks")
+            and not recorded.get("unpaired_degenerate"))
+        if recorded_sha != current_sha \
+                and (recorded_sha is not None or has_denominator):
+            problems.append(
+                f"{slug}: input-manifest mismatch (recorded "
+                f"{recorded_sha} != current {current_sha}); "
+                "re-record the native baseline")
+        claimed = recorded.get("canonical_source_sha256")
+        if isinstance(claim_map, dict) and claimed is None \
+                and slug not in claim_map \
+                and str(cell["id"]) not in claim_map:
+            problems.append(
+                f"{slug}: recorded provenance carries no "
+                "canonical_source_sha256 for this cell")
+        elif claimed is not None:
+            expected = hashes.get(slug, hashes.get(str(cell["id"])))
+            if expected is None or str(claimed) != str(expected):
+                problems.append(
+                    f"{slug}: canonical_source_sha256 mismatch "
+                    f"(recorded {claimed} != canonical {expected}); "
+                    "reused denominator must come from the identical "
+                    "committed .hs sources")
+        entry_stdout = recorded.get("stdout_byte_identical")
+        if entry_stdout is not None and entry_stdout is not True:
+            problems.append(
+                f"{slug}: recorded stdout_byte_identical is not True")
+    return problems
 
 
 def _module_graph_cache_key(
@@ -3632,7 +3777,7 @@ def main(argv: list[str] | None = None) -> int:
         jvm_extra_flags
     )
     reuse_native: dict[tuple[str, str, str, str], dict] | None = None
-    reuse_seed: int | None = None
+    reuse_meta: dict = {}
     if args.reuse_native_from is not None:
         try:
             reuse_native, reuse_meta = load_reuse_native(
@@ -3640,16 +3785,6 @@ def main(argv: list[str] | None = None) -> int:
             )
         except ValueError as exc:
             print(f"{exc}", file=sys.stderr)
-            return 2
-        reuse_seed = reuse_meta.get("seed")
-        if reuse_seed is not None and reuse_seed != args.seed:
-            print(
-                f"run_native_vs_jvm_bench: --reuse-native-from "
-                f"{args.reuse_native_from}: seed mismatch (recorded "
-                f"{reuse_seed} != current {args.seed}); A/B arms must "
-                f"share the same --seed",
-                file=sys.stderr,
-            )
             return 2
     manifest = load_manifest()
     calibration = load_calibration(args.input_manifest)
@@ -3659,31 +3794,15 @@ def main(argv: list[str] | None = None) -> int:
         print("run_native_vs_jvm_bench: no cells selected", file=sys.stderr)
         return 2
     if reuse_native is not None:
-        reuse_problems: list[str] = []
-        for cell in cells:
-            exec_mode = cell_execution_mode(cell, mode)
-            recorded = reuse_record_for(
-                reuse_native, cell, exec_mode, mode, args.opt
-            )
-            if recorded is None:
-                reuse_problems.append(
-                    f"{cell['id']}:{cell['variant']}: no recorded native "
-                    f"cell for mode={exec_mode} opt={args.opt}"
-                )
-                continue
-            current_sha = hashlib.sha256(
-                json.dumps(cell["parameters"], sort_keys=True).encode()
-            ).hexdigest()
-            recorded_sha = recorded.get("input_manifest_sha256")
-            if (
-                recorded_sha is not None
-                and recorded_sha != current_sha
-            ):
-                reuse_problems.append(
-                    f"{cell['id']}:{cell['variant']}: input-manifest "
-                    f"mismatch (recorded {recorded_sha} != current "
-                    f"{current_sha}); re-record the native baseline"
-                )
+        try:
+            _reuse_hashes = canonical_source_hashes()
+        except Exception:  # noqa: BLE001 - unresolvable hashes fail closed
+            _reuse_hashes = {}
+        reuse_problems = reuse_native_problems(
+            reuse_native, reuse_meta, cells, mode=mode, opt=args.opt,
+            seed=args.seed,
+            canonical_hashes=_reuse_hashes
+            if isinstance(_reuse_hashes, dict) else {})
         if reuse_problems:
             for problem in reuse_problems:
                 print(

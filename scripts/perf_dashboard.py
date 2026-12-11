@@ -2866,6 +2866,66 @@ def verify_nonjvm_provenance(
         "(manifest pin)")
 
 
+def verify_reused_native_provenance(
+    payload: object,
+    suite_root: str | Path = ROOT / "benchmarks" / "suite",
+    manifest_path: str | Path = SUITE_MANIFEST,
+) -> tuple[bool, str]:
+    """Verify reused native denominators in a bench payload (fail-closed).
+
+    A campaign summary whose cells carry ``native_reused_from`` claims
+    ratios against denominators recorded by an earlier campaign. Such
+    a payload must carry a canonical provenance claim that verifies
+    exactly like ``verify_nonjvm_provenance`` for every reused cell:
+    ``canonical-hs-pipeline`` mode, per-cell ``canonical_source_sha256``
+    matching the committed ``.hs`` bytes, identical argv,
+    byte-identical stdout, and a passing seeded canary; a provenance
+    ``seed`` must also agree with ``environment.seed`` when both are
+    recorded. Payloads with no reuse and no provenance claim keep the
+    legacy ingest path (see Note [INV-TEST-004 gate]).
+    """
+    if isinstance(payload, dict):
+        raw_cells = payload.get("cells")
+    elif isinstance(payload, list):
+        raw_cells = payload
+    else:
+        raw_cells = None
+    reused_ids = [
+        f"{c.get('benchmark')}:{c.get('variant')}"
+        for c in (raw_cells or []) if isinstance(c, dict)
+        and c.get("native_reused_from")
+        and c.get("benchmark") and c.get("variant")
+    ]
+    provenance = extract_ingest_provenance(payload)
+    if not reused_ids:
+        return True, "INV-TEST-004: no reused native denominators"
+    if provenance is None:
+        return False, (
+            "INV-TEST-004: refusing reused native denominators: "
+            "cells carry native_reused_from but the payload carries "
+            "no provenance claim (canonical_source_sha256, "
+            "stdout_byte_identical, seeded_canary_passed required)")
+    ok, reason = verify_nonjvm_provenance(
+        provenance, reused_ids, suite_root=suite_root,
+        manifest_path=manifest_path)
+    if not ok:
+        return False, ("INV-TEST-004: refusing reused native "
+                       f"denominators: {reason}")
+    prov_seed = provenance.get("seed") if isinstance(provenance, dict) \
+        else None
+    env = payload.get("environment") if isinstance(payload, dict) else None
+    env_seed = env.get("seed") if isinstance(env, dict) else None
+    if prov_seed is not None and env_seed is not None \
+            and prov_seed != env_seed:
+        return False, (
+            "INV-TEST-004: refusing reused native denominators: "
+            f"seed mismatch (provenance {prov_seed!r} != "
+            f"environment {env_seed!r})")
+    return True, (
+        "INV-TEST-004: reused native denominators verified against "
+        f"canonical .hs provenance for {len(reused_ids)} cell(s)")
+
+
 def verify_nofib_provenance(provenance: object) -> tuple[bool, str]:
     """Verify a NoFib-payload provenance claim (fail-closed).
 
@@ -13289,6 +13349,14 @@ def main(argv: list[str] | None = None) -> int:
                     f"tier={bench_raw.get('tier')!r} (expected --tier all "
                     "so Tier-4 cells like json-parse-render stay paired; "
                     "pass --allow-partial-tier to override)",
+                    file=sys.stderr,
+                )
+                return 2
+            _reuse_ok, _reuse_reason = verify_reused_native_provenance(
+                bench_raw)
+            if not _reuse_ok:
+                print(
+                    f"perf_dashboard: {_reuse_reason} ({bench_path})",
                     file=sys.stderr,
                 )
                 return 2
