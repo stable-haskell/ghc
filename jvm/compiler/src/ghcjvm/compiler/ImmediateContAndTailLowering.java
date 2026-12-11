@@ -242,7 +242,63 @@ public final class ImmediateContAndTailLowering {
         return false;
       }
     }
-    return astNodes(c, IMMEDIATE_RETURN_MAX_NODES) <= IMMEDIATE_RETURN_MAX_NODES;
+    int budget = continuationBudget(IMMEDIATE_RETURN_MAX_NODES, results);
+    return astNodes(c, budget) <= budget;
+  }
+
+  /**
+   * Note [Multi-Result Continuation Charge]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * (w287-e03) Every non-void delivered result materializes one
+   * {@code loadParam} local in {@code deliver} at every inline site, so a
+   * continuation returning {@code k} results costs {@code k - 1} nodes
+   * beyond the tree {@link #astNodes} counts. The flat budgets admitted a
+   * 3-result continuation at the same 8/12-node cap as a 1-result one,
+   * under-measuring exactly the multi-return shapes hot worker loops
+   * deliver per iteration. {@link #continuationBudget} charges one node
+   * per extra non-void result (void results deliver nothing and stay
+   * free); single-result budgets are unchanged, so every pinned
+   * single-result verdict stands. {@link #unknownReturnInlineEligible}
+   * additionally admits the pure two-reference pair (the tuple-return
+   * shape) and one-reference mixed multi-results under the charged
+   * budget: their epilogue sites already load each result generically
+   * and gate on local headroom, so the pop-then-inline path needs no
+   * frame allocation for them either. Three or more references refuse.
+   */
+  static int continuationBudget(int maxNodes, List<Rep> results) {
+    int charge = 0;
+    if (results != null) {
+      int nonVoid = 0;
+      for (Rep r : results) {
+        if (r != null && !r.isVoid()) {
+          nonVoid++;
+        }
+      }
+      charge = Math.max(0, nonVoid - 1);
+    }
+    return maxNodes - charge;
+  }
+
+  /** w287-e03: count of reference-lane results (nulls count as neither). */
+  private static int refResultCount(List<Rep> results) {
+    int refs = 0;
+    for (Rep r : results) {
+      if (r != null && r.isRef()) {
+        refs++;
+      }
+    }
+    return refs;
+  }
+
+  /** w287-e03: count of non-void results (nulls count as neither). */
+  private static int nonVoidResultCount(List<Rep> results) {
+    int n = 0;
+    for (Rep r : results) {
+      if (r != null && !r.isVoid()) {
+        n++;
+      }
+    }
+    return n;
   }
 
   /**
@@ -252,8 +308,10 @@ public final class ImmediateContAndTailLowering {
    * nodes. See Note [Zero-cost tick continuation accounting]) for
    * scalar (unboxed word) results, plus the single-reference
    * constructor-unboxing shape (exactly one {@link Rep#isRef} result).
-   * Multi-alternative dispatches and larger trees refuse, so they keep the
-   * exact legacy path.
+   * w287-e03: one-reference mixed multi-results and the pure two-reference
+   * pair admit under the charged budget of Note [Multi-Result Continuation
+   * Charge]; three or more references refuse. Multi-alternative dispatches
+   * and larger trees refuse, so they keep the exact legacy path.
    */
   static boolean unknownReturnInlineEligible(CaseE c, boolean outerIsTail, List<Rep> results) {
     if (c == null || !outerIsTail || results == null) {
@@ -262,18 +320,22 @@ public final class ImmediateContAndTailLowering {
     if (c.alts().size() != 1) {
       return false;
     }
-    boolean allScalar = true;
     for (Rep r : results) {
-      if (r == null || r.isRef()) {
-        allScalar = false;
-        break;
+      if (r == null) {
+        return false;
       }
     }
-    boolean singleRef = results.size() == 1 && results.get(0) != null && results.get(0).isRef();
-    if (!allScalar && !singleRef) {
+    int refs = refResultCount(results);
+    int nonVoid = nonVoidResultCount(results);
+    // See Note [Multi-Result Continuation Charge]: all-scalar (any arity),
+    // one-reference mixed multi-results, and the pure two-reference pair
+    // admit under the charged budget; three or more references refuse.
+    boolean pairRef = refs == 2 && nonVoid == 2;
+    if (refs > 1 && !pairRef) {
       return false;
     }
-    return astNodes(c, UNKNOWN_RETURN_MAX_NODES) <= UNKNOWN_RETURN_MAX_NODES;
+    int budget = continuationBudget(UNKNOWN_RETURN_MAX_NODES, results);
+    return astNodes(c, budget) <= budget;
   }
 
   /**
@@ -291,10 +353,20 @@ public final class ImmediateContAndTailLowering {
    * loop member (which would need a real frame, per {@link
    * #hasSelfNonTailApp}). Failing any clause keeps the exact legacy
    * push/pop path. Nulls fail closed.
+   *
+   * <p>w287-e03: the pure two-reference pair keeps its frame push even
+   * though {@link #unknownReturnInlineEligible} inlines it pop-then-deliver
+   * at the epilogue: omitting the push entirely is the strongest elision
+   * (no frame survives a bounce), and a two-reference result pair is the
+   * shape whose asynchronous resume most needs the canonical pushed frame.
+   * Scalar and one-reference mixed multi-results still elide the push.
    */
   static boolean redundantFramePushEligible(CaseE c, boolean outerIsTail,
       List<Rep> results, boolean directReturnGuaranteed, Set<String> loopKeys) {
     if (c == null || !outerIsTail || results == null || !directReturnGuaranteed) {
+      return false;
+    }
+    if (refResultCount(results) == 2 && nonVoidResultCount(results) == 2) {
       return false;
     }
     if (!immediateReturnEligible(c, true, results)

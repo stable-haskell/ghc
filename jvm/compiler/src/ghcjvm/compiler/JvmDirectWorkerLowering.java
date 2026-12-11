@@ -11416,6 +11416,60 @@ final class JvmDirectWorkerLowering {
       return m.alloc(rep.isRef());
     }
 
+    /*
+     * Note [Worker Sibling-Arm Slot Rewind]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * (w287-e03, mirroring Codegen's Note [Sibling-Arm Slot Rewind]) A
+     * $jvmDirect worker loop emits mutually exclusive case arms into one
+     * method, but {@code tmp} allocated monotonically, so a loop with N
+     * arms each allocating k temps carried maxLocals at the SUM of arm
+     * temps though one arm runs per iteration, and sequential
+     * {@code multi}-case lane temps in one loop body accumulated the same
+     * way. Every StackMap frame then listed dead locals, pushing hot
+     * workers past the C2/Graal inline budgets that keep multi-return
+     * loops allocation-free.
+     *
+     * <p>{@link #armCheckpoint} is taken after every local live across arms
+     * is bound (the scrutinee temp, the fused-compare binder), and
+     * {@link #rewindArm} restores it before each sibling arm and before
+     * the arm join: each arm writes any fallthrough value on the operand
+     * stack (non-tail) or transfers terminally (tail), and the merge reads
+     * only pre-checkpoint slots, so slots at/above the checkpoint are dead
+     * between arms. Sequential multi-case bodies rewind to their lane-temp
+     * floor in their {@code finally} after env/laneEnv restoration. The
+     * rewind never crosses a case boundary with a live binding: hoisted
+     * HO caches, formals, depth, steps, and qFuel all sit below every
+     * checkpoint, arm-scoped env entries are restored before the rewind,
+     * and reused slot numbers always ride fresh {@code Local} objects, so
+     * no stale slot identity survives. An out-of-range checkpoint fails
+     * closed in {@code Method.rewindSlots}.
+     */
+    /** w287-e03: current slot watermark for sibling-arm reuse (see Note above). */
+    int armCheckpoint() {
+      return m.slotCheckpoint();
+    }
+
+    /** w287-e03: reuse slots at/above {@code cp} (see Note [Worker Sibling-Arm Slot Rewind]). */
+    void rewindArm(int cp) throws Codegen.Failure {
+      m.rewindSlots(cp);
+    }
+
+    /**
+     * w287-e03: rewind to the lowest slot in {@code tmps} after their
+     * scoped body restored every binding (sequential multi-case reuse; see
+     * Note [Worker Sibling-Arm Slot Rewind]). An empty list is a no-op.
+     */
+    void rewindAfterTemps(List<Codegen.Local> tmps) throws Codegen.Failure {
+      if (tmps == null || tmps.isEmpty()) {
+        return;
+      }
+      int floor = Integer.MAX_VALUE;
+      for (Codegen.Local t : tmps) {
+        floor = Math.min(floor, t.slot());
+      }
+      rewindArm(floor);
+    }
+
     boolean tryLoadStaticOrNullaryRef(Ident id) {
       Integer idx = ctx.sharedNullaryIndex(ctx.resolveKey(id.key()));
       String conKey = conKeyOrNull(id);
@@ -15951,6 +16005,11 @@ final class JvmDirectWorkerLowering {
             env.put(k, prevs.get(i));
           }
         }
+        // w287-e03: lane temps and body temps die with the arm (value on
+        // the stack or a terminal transfer); sequential multi-cases in
+        // one loop body reuse their slots (see Note [Worker Sibling-Arm
+        // Slot Rewind]).
+        rewindAfterTemps(tmps);
       }
     }
 
@@ -16198,6 +16257,11 @@ final class JvmDirectWorkerLowering {
             env.put(added.get(i), prevs.get(i));
           }
         }
+        // w287-e03: result temps (plus the case-binder copy above) and
+        // body temps die with the arm; the next sequential multi-case in
+        // the loop body reuses their slots (see Note [Worker Sibling-Arm
+        // Slot Rewind]).
+        rewindAfterTemps(resultTmps);
       }
     }
 
@@ -17416,10 +17480,15 @@ final class JvmDirectWorkerLowering {
       }
       m.cb.goto_(fallLab);
       terminal();
+      // w287-e03: the materialized binder b (when live) is read by both
+      // arms; arm temps above this checkpoint are not (see Note
+      // [Worker Sibling-Arm Slot Rewind]).
+      int armCp = armCheckpoint();
       try {
         boolean afterScrut = depthProven;
         boolean joinProven = true;
         boolean joinLive = false;
+        rewindArm(armCp);
         bind("fused-cmp-fall", fallLab, dispatchLive);
         depthProven = afterScrut;
         boolean fallOk = false;
@@ -17439,6 +17508,7 @@ final class JvmDirectWorkerLowering {
             terminal();
           }
         }
+        rewindArm(armCp);
         bind("fused-cmp-true", trueLab, dispatchLive);
         depthProven = afterScrut;
         boolean trueOk = false;
@@ -17460,6 +17530,7 @@ final class JvmDirectWorkerLowering {
         }
         depthProven = afterScrut && joinProven;
         joinLive |= live;
+        rewindArm(armCp);
         bindJoin("fused-cmp-end", end, joinLive);
       } finally {
         dispatchLive = outerDispatch;
@@ -17648,6 +17719,9 @@ final class JvmDirectWorkerLowering {
       // the spine.
       boolean outerDispatch = dispatchLive;
       dispatchLive = live;
+      // w287-e03: scrutinee temp t is live across arms; arm temps are not
+      // (see Note [Worker Sibling-Arm Slot Rewind]).
+      int armCp = armCheckpoint();
       try {
         m.cb.goto_(dflt);
         terminal();
@@ -17655,6 +17729,7 @@ final class JvmDirectWorkerLowering {
         boolean joinProven = true;
         boolean joinLive = false;
         for (int i = 0; i < lits.size(); i++) {
+          rewindArm(armCp);
           bind("word-arm", arms.get(i), dispatchLive);
           depthProven = afterScrut;
           try {
@@ -17672,6 +17747,7 @@ final class JvmDirectWorkerLowering {
             terminal();
           }
         }
+        rewindArm(armCp);
         bind("word-dflt", dflt, dispatchLive);
         // W281-s1b: Codegen's prim partition keeps the LAST default arm
         // (deflt overwritten per alt, duplicates dropped first-match)
@@ -17696,6 +17772,9 @@ final class JvmDirectWorkerLowering {
         // W24c: in tail position every arm is terminal, so joinLive is
         // false and `end` (never targeted there) is dropped, never bound;
         // in non-tail it binds exactly when a live edge reaches it.
+        // w287-e03: the join reads only pre-checkpoint slots; reuse the
+        // arm slots for whatever follows the case in the loop body.
+        rewindArm(armCp);
         bindJoin("word-end", end, joinLive);
       } finally {
         dispatchLive = outerDispatch;
@@ -18082,6 +18161,11 @@ final class JvmDirectWorkerLowering {
         }
         Codegen.Local t = tmp(Rep.LIFTED);
         storeLocal(t);
+        // w287-e03: peeked-constructor temp t is live across arms; field
+        // and body temps are not (see Note [Worker Sibling-Arm Slot
+        // Rewind]). dataArm restores its env bindings on exit, so no
+        // arm-scoped Local survives into a sibling.
+        int armCp = armCheckpoint();
         Label end = m.cb.newLabel();
         if (datas.isEmpty()) {
           // W24: default-only over a reference binds the already-evaluated
@@ -18106,6 +18190,7 @@ final class JvmDirectWorkerLowering {
             m.cb.goto_(end);
             terminal();
           }
+          rewindArm(armCp);
           bindJoin("ref-end0", end, joinLive);
           return;
         }
@@ -18118,6 +18203,7 @@ final class JvmDirectWorkerLowering {
           // W24c: the join is live exactly when the arm fell through (a
           // deoptimized arm contributes no live edge; in tail position the
           // arm is always terminal so `end`, never targeted, is dropped).
+          rewindArm(armCp);
           bindJoin("ref-end1", end, live);
           return;
         }
@@ -18159,6 +18245,7 @@ final class JvmDirectWorkerLowering {
         // contributes no live edge (a dead join unwinds, see bindJoin).
         boolean joinLiveData = false;
         for (int i = 0; i < datas.size(); i++) {
+          rewindArm(armCp);
           bind("ref-arm", arms.get(i), dispatchLive);
           depthProven = afterScrutData;
           try {
@@ -18175,6 +18262,7 @@ final class JvmDirectWorkerLowering {
             terminal();
           }
         }
+        rewindArm(armCp);
         bind("ref-dflt", dfltLabel, dispatchLive);
         if (dflt != null) {
           depthProven = afterScrutData;
@@ -18195,6 +18283,7 @@ final class JvmDirectWorkerLowering {
         }
         depthProven = afterScrutData && joinProvenData;
         joinLiveData |= live;
+        rewindArm(armCp);
         bindJoin("ref-end", end, joinLiveData);
       } finally {
         dispatchLive = outerDispatch;
