@@ -241,8 +241,14 @@ public final class ByteArrayOps {
   /** Aligned copy/compare/set lane cap in bytes (longer spans: legacy). */
   private static final int SHORT_WORDS_MAX = 512;
 
-  /** Unaligned byte-lane cap in bytes for copy/compare/set. */
-  private static final int SHORT_BYTES_MAX = 64;
+  /**
+   * Unaligned lane cap in bytes for copy/compare/set. W289-e14: the
+   * unaligned lanes below now run word-at-a-time (head bytes to the
+   * destination/peers' alignment, combined-word middle, scalar tail), so
+   * medium spans up to the aligned cap stay in the epoch lane instead of
+   * declining to the segment machinery for want of a byte loop.
+   */
+  private static final int SHORT_BYTES_MAX = 512;
 
   /** Decline sentinel for {@link #tryCompareWords} (verdicts are [-255,255]). */
   private static final long CMP_DECLINE = Long.MIN_VALUE;
@@ -272,6 +278,12 @@ public final class ByteArrayOps {
       if (sw == dw && so < doff + n && doff < so + n) {
         return false; // same-storage overlap: legacy memmove owns it
       }
+      // W289-e14: combined-word loads read one word past a chunk's first
+      // word; the last byte's word index bounds every such read. Failure
+      // declines to the exact legacy lane (never a stray epoch read).
+      if (!aligned && (((so + n - 1) >>> 3) >= sw.length || ((doff + n - 1) >>> 3) >= dw.length)) {
+        return false;
+      }
       if (aligned) {
         System.arraycopy(sw, so >>> 3, dw, doff >>> 3, n >>> 3);
       } else {
@@ -283,13 +295,52 @@ public final class ByteArrayOps {
     }
   }
 
+  /**
+   * One little-endian word at an arbitrary byte offset. The caller proves
+   * {@code off + 7} is inside the logical span (and the lane proves that
+   * span's last word index is inside {@code w}), so the straddling second
+   * word read is in bounds whenever the shift is non-zero.
+   */
+  private static long loadWordAt(long[] w, int off) {
+    int sh = (off & 7) << 3;
+    long lo = w[off >>> 3] >>> sh;
+    return sh == 0 ? lo : lo | (w[(off >>> 3) + 1] << (64 - sh));
+  }
+
+  /** Extract the {@code k}-th byte (0 = lowest address, LE) of a word. */
+  private static long wordByte(long w, int k) {
+    return (w >>> (k << 3)) & 0xFFL;
+  }
+
+  /**
+   * W289-e14 unaligned copy: scalar head bytes align the destination,
+   * then one combined-word load + one aligned word store per 8 bytes,
+   * then a scalar tail. Same-storage overlap already declined to legacy
+   * memmove, and both spans are length-proven inside the epoch, so the
+   * word stores touch exactly the proven destination words.
+   */
   private static void copyBytesWords(long[] sw, int so, long[] dw, int doff, int n) {
-    for (int i = 0; i < n; i++) {
-      int si = so + i;
-      int di = doff + i;
-      long b = (sw[si >>> 3] >>> ((si & 7) << 3)) & 0xFFL;
+    int done = 0;
+    while (done < n && ((doff + done) & 7) != 0) {
+      int si = so + done;
+      int di = doff + done;
       int sh = (di & 7) << 3;
+      long b = (sw[si >>> 3] >>> ((si & 7) << 3)) & 0xFFL;
       dw[di >>> 3] = (dw[di >>> 3] & ~(0xFFL << sh)) | (b << sh);
+      done++;
+    }
+    while (n - done >= 8) {
+      int di = doff + done;
+      dw[di >>> 3] = loadWordAt(sw, so + done);
+      done += 8;
+    }
+    while (done < n) {
+      int si = so + done;
+      int di = doff + done;
+      int sh = (di & 7) << 3;
+      long b = (sw[si >>> 3] >>> ((si & 7) << 3)) & 0xFFL;
+      dw[di >>> 3] = (dw[di >>> 3] & ~(0xFFL << sh)) | (b << sh);
+      done++;
     }
   }
 
@@ -319,6 +370,13 @@ public final class ByteArrayOps {
       if (n == 0 || (a == b && ao == bo)) {
         return 0L;
       }
+      // W289-e14: combined-word loads straddle one word past a chunk's
+      // first word; bound them by the last byte's word index on each side
+      // or decline to the exact legacy compare.
+      if (!aligned
+          && (((ao + n - 1) >>> 3) >= aw.length || ((bo + n - 1) >>> 3) >= bw.length)) {
+        return CMP_DECLINE;
+      }
       if (aligned) {
         int words = n >>> 3;
         int ai = ao >>> 3;
@@ -327,18 +385,19 @@ public final class ByteArrayOps {
           long x = aw[ai + i];
           long y = bw[bi + i];
           if (x != y) {
-            for (int k = 0; k < 8; k++) {
-              long xb = (x >>> (k << 3)) & 0xFFL;
-              long yb = (y >>> (k << 3)) & 0xFFL;
-              if (xb != yb) {
-                return xb - yb;
-              }
-            }
+            // LE: the lowest differing byte is the trailing-zero byte of
+            // the xor; its unsigned difference decides the order (the
+            // pre-w289 inner extraction loop reached the same byte).
+            int k = Long.numberOfTrailingZeros(x ^ y) >>> 3;
+            return wordByte(x, k) - wordByte(y, k);
           }
         }
         return 0L;
       }
-      for (int i = 0; i < n; i++) {
+      // W289-e14 unaligned compare: scalar head aligns the left span,
+      // combined-word middle (either side may straddle), scalar tail.
+      int i = 0;
+      while (i < n && ((ao + i) & 7) != 0) {
         int ai2 = ao + i;
         int bi2 = bo + i;
         long xb = (aw[ai2 >>> 3] >>> ((ai2 & 7) << 3)) & 0xFFL;
@@ -346,6 +405,26 @@ public final class ByteArrayOps {
         if (xb != yb) {
           return xb - yb;
         }
+        i++;
+      }
+      while (n - i >= 8) {
+        long x = loadWordAt(aw, ao + i);
+        long y = loadWordAt(bw, bo + i);
+        if (x != y) {
+          int k = Long.numberOfTrailingZeros(x ^ y) >>> 3;
+          return wordByte(x, k) - wordByte(y, k);
+        }
+        i += 8;
+      }
+      while (i < n) {
+        int ai2 = ao + i;
+        int bi2 = bo + i;
+        long xb = (aw[ai2 >>> 3] >>> ((ai2 & 7) << 3)) & 0xFFL;
+        long yb = (bw[bi2 >>> 3] >>> ((bi2 & 7) << 3)) & 0xFFL;
+        if (xb != yb) {
+          return xb - yb;
+        }
+        i++;
       }
       return 0L;
     } finally {
@@ -370,13 +449,25 @@ public final class ByteArrayOps {
       if (w == null || off > a.length() - len) {
         return false;
       }
+      long broadcast = (v & 0xFFL) * 0x0101010101010101L;
       if (aligned) {
-        long broadcast = (v & 0xFFL) * 0x0101010101010101L;
         Arrays.fill(w, off >>> 3, (off + len) >>> 3, broadcast);
       } else {
+        // W289-e14 unaligned set: scalar head to the next word boundary,
+        // one broadcast fill over the aligned middle words, scalar tail.
+        // Fill bounds are word-aligned inside the proven [off, off+len)
+        // span, so no byte outside the span is touched.
         long bv = v & 0xFFL;
-        for (int i = 0; i < len; i++) {
-          int di = off + i;
+        int headEnd = Math.min(off + len, (off + 7) & ~7);
+        for (int di = off; di < headEnd; di++) {
+          int sh = (di & 7) << 3;
+          w[di >>> 3] = (w[di >>> 3] & ~(0xFFL << sh)) | (bv << sh);
+        }
+        int alignedEnd = (off + len) & ~7;
+        if (headEnd < alignedEnd) {
+          Arrays.fill(w, headEnd >>> 3, alignedEnd >>> 3, broadcast);
+        }
+        for (int di = Math.max(headEnd, alignedEnd); di < off + len; di++) {
           int sh = (di & 7) << 3;
           w[di >>> 3] = (w[di >>> 3] & ~(0xFFL << sh)) | (bv << sh);
         }

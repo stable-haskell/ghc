@@ -257,6 +257,22 @@ public final class ByteStringPackOps {
         cur = ListOps.unwrapIndirection(p3.r1);
         continue;
       }
+      // packWords 2x unroll (W289-e14): peek two direct (:)/W8# cells
+      // (pure reads, no writes until both prove out). Short spines and
+      // the 2-3 element tail left after an 8x/4x block previously paid
+      // the scalar leg's unwrapIndirection fallback check per element;
+      // the 2x leg unwraps the tail once for the pair and reaches the
+      // identical verdict (any irregular cell falls through to scalar).
+      if (i + 2 <= limit && cur instanceof Con.R2 p0 && p0.info == consInfo
+          && p0.r0 instanceof Con.W1 q0 && q0.info == w8Info
+          && p0.r1 instanceof Con.R2 p1 && p1.info == consInfo
+          && p1.r0 instanceof Con.W1 q1 && q1.info == w8Info) {
+        buf[i] = (byte) (q0.w0 & 0xFFL);
+        buf[i + 1] = (byte) (q1.w0 & 0xFFL);
+        i += 2;
+        cur = ListOps.unwrapIndirection(p1.r1);
+        continue;
+      }
       if (!(cur instanceof Con.R2 cell) || cell.info != consInfo) {
         return -1;
       }

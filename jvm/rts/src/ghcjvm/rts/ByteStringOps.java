@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
+
 /**
  * W34Q bytestring fast paths (RTS half).
  *
@@ -233,14 +237,17 @@ final class ByteStringOps {
         }
         int off = (int) base;
         int len = (int) span.n;
-        // W287-e14: short-span scalar lane. Spans of at most 16 bytes
-        // paid the SWAR setup (repeated-needle broadcast, word loads past
-        // the tail guards) for a handful of bytes; a straight loop over
-        // the already-validated owner span is shorter and stays in
-        // registers. Verdicts are mode-identical to the MemchrIntrinsic
-        // lanes (find: first hit or -1; break: first mismatch or len;
-        // span-eq: leading-equal count).
-        if (len <= 16) {
+        // W289-e14: short-span word lane (widened from the w287 scalar
+        // <=16 lane). Spans up to 64 bytes now scan one SWAR word per
+        // step with a trailing-zeros hit decode, instead of one byte per
+        // step; the scalar tail covers the final <8 bytes. Verdicts are
+        // mode-identical to the MemchrIntrinsic lanes (find/break: first
+        // index of the needle, -1/len when absent; span-eq: leading-equal
+        // count). Regression notes: the w287 scalar lane returned the
+        // first *mismatch* for SCAN_BREAK, diverging from breakByte's
+        // first-needle split that the >64 lane (spanNotEq) implements;
+        // the word lane returns the first hit for both modes.
+        if (len <= 64) {
           return scanShortBytes(bytes, off, len, mode, needle);
         }
         return switch (mode) {
@@ -267,20 +274,66 @@ final class ByteStringOps {
     }
   }
 
-  /** Scalar short-span scan for {@link #scanByteSpan} (len &lt;= 16, bounds proven). */
+  /** Little-endian long view over a {@code byte[]}; offset is a byte offset. */
+  private static final VarHandle BYTE_LONG_LE =
+      MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+
+  private static final long SWAR_ONES = 0x0101010101010101L;
+  private static final long SWAR_HIGHS = 0x8080808080808080L;
+
+  /** One LE word at {@code at}; caller proves {@code at + 8} inside the span. */
+  private static long wordAt(byte[] a, int at) {
+    return (long) BYTE_LONG_LE.get(a, at);
+  }
+
+  /** SWAR zero-byte hit mask for {@code w ^ repeated}, or 0 when absent. */
+  private static long swarHit(long w, long repeated) {
+    long x = w ^ repeated;
+    return (x - SWAR_ONES) & ~x & SWAR_HIGHS;
+  }
+
+  /** Unsigned byte at lane {@code k} (0 = lowest address, LE) of a word. */
+  private static int wordByte(long w, int k) {
+    return (int) ((w >>> (k << 3)) & 0xFFL);
+  }
+
+  /**
+   * Word-at-a-time short-span scan for {@link #scanByteSpan} (len &lt;= 64,
+   * owner-span bounds already proven by the caller, so every word load
+   * {@code off + i .. off + i + 7} with {@code i + 8 <= len} is inside the
+   * owner array). SCAN_FIND and SCAN_BREAK both split at the first needle
+   * byte (breakByte = span (/= b)); they differ only in the absent verdict
+   * (-1 vs len). SCAN_SPAN_EQ counts leading needle bytes, rechecking the
+   * first mixed word byte-wise.
+   */
   private static long scanShortBytes(byte[] a, int off, int len, int mode, byte needle) {
+    long repeated = (needle & 0xFFL) * SWAR_ONES;
+    int i = 0;
+    while (len - i >= 8) {
+      long hit = swarHit(wordAt(a, off + i), repeated);
+      if (mode == SCAN_SPAN_EQ) {
+        if (hit != SWAR_HIGHS) {
+          break;
+        }
+        i += 8;
+        continue;
+      }
+      if (hit != 0L) {
+        return i + (Long.numberOfTrailingZeros(hit) >>> 3);
+      }
+      i += 8;
+    }
     if (mode == SCAN_SPAN_EQ) {
-      int i = 0;
       while (i < len && a[off + i] == needle) {
         i++;
       }
       return i;
     }
-    for (int i = 0; i < len; i++) {
-      byte b = a[off + i];
-      if (mode == SCAN_BREAK ? b != needle : b == needle) {
+    while (i < len) {
+      if (a[off + i] == needle) {
         return i;
       }
+      i++;
     }
     return mode == SCAN_BREAK ? len : -1L;
   }
@@ -504,21 +557,35 @@ final class ByteStringOps {
             || sa.n > Integer.MAX_VALUE || sb.n > Integer.MAX_VALUE) {
           return Integer.MIN_VALUE;
         }
-        // W287-e14: short-span scalar compare. Two payloads of at most 32
-        // bytes paid Arrays.mismatch dispatch plus the length tie-break
-        // call chain; a fused unsigned loop over the validated spans
-        // reaches the identical verdict (first unsigned mismatch diff,
-        // else length order) in one pass.
-        if (sa.n <= 32L && sb.n <= 32L) {
+        // W289-e14: short-span word compare (widened from the w287
+        // <=32 scalar lane). Payloads up to 64 bytes compare one LE word
+        // per step with a trailing-zeros first-difference decode and a
+        // scalar <8 tail, instead of Arrays.mismatch dispatch or one
+        // byte per step; identical verdict (first unsigned mismatch diff,
+        // else length order). Word loads stay inside both owner arrays:
+        // the span bounds above prove ta+sa.n / tb+sb.n, and a load at
+        // offset i requires i+8 <= common <= each span length.
+        if (sa.n <= 64L && sb.n <= 64L) {
           int aoff = (int) ta;
           int boff = (int) tb;
           int common = (int) Math.min(sa.n, sb.n);
-          for (int i = 0; i < common; i++) {
+          int i = 0;
+          while (common - i >= 8) {
+            long x = wordAt(ba, aoff + i);
+            long y = wordAt(bb, boff + i);
+            if (x != y) {
+              int k = Long.numberOfTrailingZeros(x ^ y) >>> 3;
+              return wordByte(x, k) - wordByte(y, k);
+            }
+            i += 8;
+          }
+          while (i < common) {
             int x = ba[aoff + i] & 0xFF;
             int y = bb[boff + i] & 0xFF;
             if (x != y) {
               return x - y;
             }
+            i++;
           }
           return sa.n < sb.n ? -1 : sa.n > sb.n ? 1 : 0;
         }
@@ -530,6 +597,34 @@ final class ByteStringOps {
         long tb = sb.contents.token;
         if (ta < 0 || tb < 0 || sa.n > ga.byteSize() - ta || sb.n > gb.byteSize() - tb) {
           return Integer.MIN_VALUE;
+        }
+        // W289-e14: short segment spans (<=64) use the same word lane as
+        // the byte[] twin above (unaligned LE loads, tz decode, scalar
+        // tail) instead of the general compare call chain; the proven
+        // segment bounds keep every load inside its segment.
+        if (sa.n <= 64L && sb.n <= 64L) {
+          java.lang.foreign.MemorySegment segA = ga.segmentOpen();
+          java.lang.foreign.MemorySegment segB = gb.segmentOpen();
+          long common = Math.min(sa.n, sb.n);
+          long i = 0;
+          while (common - i >= 8L) {
+            long x = segA.get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, ta + i);
+            long y = segB.get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, tb + i);
+            if (x != y) {
+              int k = Long.numberOfTrailingZeros(x ^ y) >>> 3;
+              return wordByte(x, k) - wordByte(y, k);
+            }
+            i += 8L;
+          }
+          while (i < common) {
+            int x = segA.get(java.lang.foreign.ValueLayout.JAVA_BYTE, ta + i) & 0xFF;
+            int y = segB.get(java.lang.foreign.ValueLayout.JAVA_BYTE, tb + i) & 0xFF;
+            if (x != y) {
+              return x - y;
+            }
+            i++;
+          }
+          return sa.n < sb.n ? -1 : sa.n > sb.n ? 1 : 0;
         }
         return MemchrIntrinsic.compare(ga.segmentOpen(), ta, sa.n, gb.segmentOpen(), tb, sb.n);
       }
