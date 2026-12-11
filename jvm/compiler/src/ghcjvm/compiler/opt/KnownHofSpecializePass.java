@@ -152,7 +152,8 @@ import java.util.TreeMap;
  * <p>See Note [Self-recursive HOF specialization]: saturated self-calls
  * carrying the same mapping thread directly to the fresh clone, so
  * recursive accumulator loops specialize instead of vetoing on the
- * threaded function parameter.
+ * threaded function parameter. See Note [Recursive group HOF indexing]
+ * (multi-bind rec groups) and See Note [Strict clone FV closedness].
  *
  * <p>See Note [Clone-body dead-bind pruning]: staging bindings orphaned
  * inside the finished clone body itself are pruned bottom-up with the
@@ -561,13 +562,16 @@ public final class KnownHofSpecializePass implements JstgPass {
     }
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
+        // Note [Recursive group HOF indexing]: every function bind is
+        // indexed from any group (single or multi-bind, rec or not), so a
+        // recursive tree/list HOF sharing a rec group with its worker is
+        // specializable exactly like a lone binder. Only the wrapper-inline
+        // gate consumes singleNonRec (single-bind non-rec groups only).
+        boolean singleNonRec = g.binds().size() == 1 && !g.rec();
         for (Bind b : g.binds()) {
           taken.add(b.binder().id().key());
-        }
-        if (g.binds().size() == 1) {
-          Bind b = g.binds().get(0);
           if (b.rhs() instanceof Closure c && isFunction(c)) {
-            tops.put(b.binder().id().key(), new TopFun(b, c, !g.rec()));
+            tops.put(b.binder().id().key(), new TopFun(b, c, singleNonRec));
           }
         }
       }
@@ -1074,6 +1078,111 @@ public final class KnownHofSpecializePass implements JstgPass {
     idents.putIfAbsent(id.key(), id);
     if (!bound.containsKey(id.key())) {
       used.add(id.key());
+    }
+  }
+
+  /*
+   * Note [Strict clone FV closedness]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A minted clone lands at top level, where JstgVerify Rule 3 admits a
+   * body reference only when it is bound inside the clone, listed in its
+   * free captures, a top-level bind, or an external. collectUsedKeys only
+   * notes local references, so a dangling non-local key (neither top nor
+   * external) would slip the mint gate and fail verification downstream.
+   * collectDanglingRefs therefore walks the finished clone body with the
+   * same scope discipline (formals, case/alt binders, let groups) and
+   * records every referenced key bound nowhere inside -- App callees,
+   * variable arguments, and nested closure free entries, mirroring the
+   * verifier's own reference walk; constructor identities are not variable
+   * references and are never recorded. The mint gate refuses the clone
+   * unless every dangling key is the clone itself, a known top-level bind,
+   * or an external, and the clone free list keeps only still-referenced
+   * local entries (stale captures scrubbed, non-local entries never
+   * capture). All fail closed: the generic call is kept untouched.
+   */
+  private static void collectDanglingRefs(Expr e, Set<String> bound, Set<String> refs) {
+    if (e instanceof App a) {
+      if (!bound.contains(a.fun().key())) {
+        refs.add(a.fun().key());
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+          refs.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof ConE ce) {
+      for (Arg arg : ce.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+          refs.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+          refs.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof LitE) {
+      return;
+    }
+    if (e instanceof CaseE c) {
+      collectDanglingRefs(c.scrut(), bound, refs);
+      bound.add(c.binder().id().key());
+      for (Alt a : c.alts()) {
+        for (Binder bd : a.binders()) {
+          bound.add(bd.id().key());
+        }
+        collectDanglingRefs(a.rhs(), bound, refs);
+        for (Binder bd : a.binders()) {
+          bound.remove(bd.id().key());
+        }
+      }
+      bound.remove(c.binder().id().key());
+      return;
+    }
+    if (e instanceof LetE l) {
+      Set<String> group = new HashSet<>();
+      for (Bind b : l.binds()) {
+        group.add(b.binder().id().key());
+      }
+      if (l.rec()) {
+        bound.addAll(group);
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          for (Ident f : cl.free()) {
+            if (!bound.contains(f.key())) {
+              refs.add(f.key());
+            }
+          }
+          Set<String> inner = new HashSet<>(bound);
+          for (Binder fa : cl.args()) {
+            inner.add(fa.id().key());
+          }
+          collectDanglingRefs(cl.body(), inner, refs);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+              refs.add(v.id().key());
+            }
+          }
+        }
+        if (!l.rec()) {
+          bound.add(b.binder().id().key());
+        }
+      }
+      collectDanglingRefs(l.body(), bound, refs);
+      bound.removeAll(group);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectDanglingRefs(t.body(), bound, refs);
     }
   }
 
@@ -1871,6 +1980,12 @@ public final class KnownHofSpecializePass implements JstgPass {
     body = deepPruneDeadBinds(body);
     // Top-level closures may never carry free local variables; fail closed if
     // any specialization left an unbound local reference in the clone body.
+    // See Note [Strict clone FV closedness]: the same gate now also refuses
+    // any referenced key that is neither bound inside the clone, a known
+    // top-level bind, an external, nor the clone itself -- exactly the
+    // JstgVerify Rule 3 top-level closedness contract -- and the minted
+    // clone's free list is scrubbed to entries still referenced in the
+    // finished body (non-local entries resolve top-level and never capture).
     Map<String, Integer> formalBound = new HashMap<>((shape.formals().size() * 2) + 1);
     for (Binder fb : shape.formals()) {
       scopeAdd(formalBound, fb.id().key());
@@ -1880,9 +1995,22 @@ public final class KnownHofSpecializePass implements JstgPass {
     if (!unboundLocals.isEmpty()) {
       return null;
     }
+    Set<String> danglingRefs = new HashSet<>();
+    collectDanglingRefs(body, new HashSet<>(formalBound.keySet()), danglingRefs);
+    for (String k : danglingRefs) {
+      if (!k.equals(cloneId.key()) && !tops.containsKey(k) && !extKeys.contains(k)) {
+        return null;
+      }
+    }
+    List<Ident> cloneFree = new ArrayList<>(hc.free().size());
+    for (Ident f : hc.free()) {
+      if (f.isLocal() && danglingRefs.contains(f.key())) {
+        cloneFree.add(f);
+      }
+    }
     boolean selfRec =
         PeepholeLicmPass.occursFree(body, cloneId.key(), new HashSet<>());
-    Closure clone = new Closure(hc.update(), hc.ccs(), List.copyOf(hc.free()),
+    Closure clone = new Closure(hc.update(), hc.ccs(), List.copyOf(cloneFree),
         shape.formals(), body, hc.typeReps(), hc.deadEnd());
     Bind cloneBind = new Bind(
         new Binder(cloneId, hof.bind().binder().reps(), false), clone);

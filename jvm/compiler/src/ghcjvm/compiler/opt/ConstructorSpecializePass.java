@@ -90,7 +90,8 @@ import java.util.Set;
  *       refused (inlining under a lambda would duplicate the allocation
  *       per call).</li>
  *   <li>{@code scrutinee-inline}: {@code case (f a1..an) of alts} inlines
- *       the body of a same-module, non-recursive, non-{@code deadEnd}
+ *       the body of a same-module, non-{@code deadEnd} closure (recursive
+ *       callees only under See Note [Recursive accumulator scrutinee unroll])
  *       closure at a saturated case-scrutinee call with atomic args, then
  *       lets the rules above collapse the exposed constructors. The
  *       original binding is kept (everything here is exported), so other
@@ -111,6 +112,19 @@ import java.util.Set;
  * {@code Either}-over-{@code List} dispatches float and reduce within each
  * recursive parser. Recursive boundary constructors (the value itself) are
  * still built exactly once per value, as the type requires.
+ *
+ * <p>Note [Recursive accumulator scrutinee unroll]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Rule 4 normally refuses recursive callees. A recursive tree/list
+ * accumulator (a fold/worker threading a constructor accumulator) may
+ * still unroll exactly once at a saturated scrutinee when its body is
+ * top-level FV-closed under strict JstgVerify Rule 3 discipline (every
+ * free key of the freshened body resolves to a top-level bind, an
+ * external, the callee itself, or a freshened formal), contains a case
+ * for the float/reduce rules to consume, and stays within the
+ * per-document unroll budget on top of the rule-5 growth cap. The
+ * inlined self-calls keep naming the original binder, so recursion is
+ * preserved; any dangling free key refuses the unroll fail-closed.
  *
  * <p>Note [Let freshening scope]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -150,6 +164,8 @@ public final class ConstructorSpecializePass implements JstgPass {
   private static final int MAX_COPIES = 8;
   private static final int MAX_SAT_NODES = 32;
   private static final int FRESH_BASE = 2000000;
+  /** Per-document budget for recursive scrutinee unrolls (cascade guard). */
+  private static final int MAX_REC_UNROLLS = 32;
 
   @Override
   public String name() {
@@ -226,6 +242,7 @@ public final class ConstructorSpecializePass implements JstgPass {
     final Set<String> taken = new HashSet<>();
     boolean deepTaken = false;
     int freshSeq;
+    int recUnrolls;
 
     Ctx(Doc doc) {
       this.doc = doc;
@@ -1287,11 +1304,19 @@ public final class ConstructorSpecializePass implements JstgPass {
       }
     }
     Bind callee = c.tops.get(app.fun().key());
-    if (callee == null || Boolean.TRUE.equals(c.topRec.get(app.fun().key()))) {
+    if (callee == null) {
       return null;
     }
+    boolean recursiveCallee = Boolean.TRUE.equals(c.topRec.get(app.fun().key()));
     if (!(callee.rhs() instanceof Closure cl) || cl.deadEnd() || !cl.free().isEmpty()
         || !hasSingleBoxedResult(cl)) {
+      return null;
+    }
+    // See Note [Recursive accumulator scrutinee unroll]: a recursive callee
+    // unrolls exactly once here, and only under strict top-level FV
+    // closedness plus a case in its body for the float/reduce rules to
+    // consume; the per-document budget bounds cascade across sweeps.
+    if (recursiveCallee && (c.recUnrolls >= MAX_REC_UNROLLS || !containsCase(cl.body()))) {
       return null;
     }
     // The call is saturated with at least one atomic argument in strict
@@ -1309,11 +1334,31 @@ public final class ConstructorSpecializePass implements JstgPass {
       return null;
     }
     if (selfRefers(cl.body(), app.fun().key())) {
-      return null;
+      recursiveCallee = true;
+      if (c.recUnrolls >= MAX_REC_UNROLLS || !containsCase(cl.body())) {
+        return null;
+      }
     }
     FreshClosure fresh = freshenClosure(c, cl);
     if (fresh == null || fresh.args().size() != app.args().size()) {
       return null;
+    }
+    if (recursiveCallee) {
+      // Strict top-level FV closedness (JstgVerify Rule 3): every free key
+      // of the freshened body must resolve to a top-level bind, an
+      // external, the callee itself, or a freshened formal. A dangling
+      // local would be captured by the enclosing case binder scope.
+      Set<String> closed = new HashSet<>(c.tops.keySet());
+      if (c.doc.externals() != null) {
+        closed.addAll(c.doc.externals().keySet());
+      }
+      closed.add(app.fun().key());
+      for (Binder fa : fresh.args()) {
+        closed.add(fa.id().key());
+      }
+      if (!fvClosed(fresh.body(), closed)) {
+        return null;
+      }
     }
     // Map the freshened formals to the call args. Pre-sized from the
     // formal count (see Note [B3 Opt Pass Throughput]).
@@ -1325,9 +1370,36 @@ public final class ConstructorSpecializePass implements JstgPass {
     if (inlined == null) {
       return null;
     }
+    if (recursiveCallee) {
+      c.recUnrolls++;
+    }
     ctx.recordMatch(NAME, SCRUT_INLINE);
     ctx.recordRewrite(NAME, SCRUT_INLINE);
     return new CaseE(inlined, ce.binder(), ce.altType(), ce.alts());
+  }
+
+  /** True when some {@code CaseE} occurs in {@code e} (unroll progress gate). */
+  private static boolean containsCase(Expr e) {
+    if (e instanceof CaseE) {
+      return true;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && containsCase(cl.body())) {
+          return true;
+        }
+      }
+      return containsCase(l.body());
+    }
+    if (e instanceof TickE t) {
+      return containsCase(t.body());
+    }
+    return false;
+  }
+
+  /** Strict FV closedness: every free key of {@code e} lies in {@code allowed}. */
+  private static boolean fvClosed(Expr e, Set<String> allowed) {
+    return allowed.containsAll(freeVars(e));
   }
 
   // (countUses remains for self-reference checks via selfRefers.)
