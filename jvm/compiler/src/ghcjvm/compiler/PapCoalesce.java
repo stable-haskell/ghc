@@ -7,12 +7,15 @@ import ghcjvm.compiler.Jstg.Bind;
 import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
 
 /**
@@ -38,7 +41,11 @@ import java.util.function.Predicate;
  * direct application. Case scrutinees, alternatives and closure bodies are
  * left to their own visits (each {@code LetE} is fused on emission), so this
  * pass walks only the nested-{@code LetE}-body spine, capped at {@link
- * #MAX_SPINE_FUSE} levels to keep compilation linear.
+ * #MAX_SPINE_FUSE} levels. Within the cap fusion is flat: the
+ * innermost-out acc evolution is simulated over callee keys and
+ * argument-key sets first, then the fused argument list is built in
+ * one pre-sized allocation, so a spine coalesces in linear time
+ * instead of re-copying the accumulated arguments at every level.
  */
 public final class PapCoalesce {
   private PapCoalesce() {}
@@ -74,33 +81,100 @@ public final class PapCoalesce {
       spine.add(l);
       cur = l.body();
     }
-    Expr acc = cur;
-    boolean changed = false;
+    if (spine.isEmpty()) {
+      return let;
+    }
+    // Fuse through TickE wrappers around the innermost call (profiling
+    // ticks annotate the call site, not the PAP frames); the ticks are
+    // reapplied around the fused call in original order.
+    List<String> ticks = null;
+    Expr core = cur;
+    while (core instanceof TickE t) {
+      if (ticks == null) {
+        ticks = new ArrayList<>(4);
+      }
+      ticks.add(t.tick());
+      core = t.body();
+    }
+    if (!(core instanceof App outer) || outer.fun() == null || outer.args() == null) {
+      return let;
+    }
+    // Flat simulation of the innermost-out fusion the incremental
+    // tryFuseSingle loop performs: track only the acc callee key and
+    // the acc argument keys (rest arguments plus the staged segments
+    // fused so far), applying tryFuseSingle's gates in its order per
+    // level. Same fused set, same rebuild, no per-level arg copying.
     boolean[] fusedFlags = new boolean[spine.size()];
+    Set<String> accKeys = new HashSet<>();
+    for (Arg a : outer.args()) {
+      if (a instanceof VarArg v && v.id() != null) {
+        accKeys.add(v.id().key());
+      }
+    }
+    String accFun = outer.fun().key();
+    Ident fusedFun = null;
+    int fusedArgCount = outer.args().size();
+    boolean changed = false;
     for (int i = spine.size() - 1; i >= 0; i--) {
-      LetE l = spine.get(i);
-      Expr fused = tryFuseSingle(l.binds().get(0), acc, isKnownFun);
-      if (fused != null) {
-        acc = fused;
-        changed = true;
-        fusedFlags[i] = true;
+      Bind b = spine.get(i).binds().get(0);
+      String key = b.binder().id().key();
+      if (!accFun.equals(key) || b.binder().exported() || accKeys.contains(key)) {
+        continue;
+      }
+      if (!(b.rhs() instanceof Closure c) || !c.args().isEmpty()) {
+        continue;
+      }
+      if (!(c.body() instanceof App inner) || inner.args() == null || inner.fun() == null) {
+        continue;
+      }
+      String innerKey = inner.fun().key();
+      if (innerKey.equals(key) || argsMention(inner.args(), key)) {
+        continue;
+      }
+      if (isKnownFun.test(innerKey)) {
+        continue;
+      }
+      fusedFlags[i] = true;
+      changed = true;
+      fusedFun = inner.fun();
+      accFun = innerKey;
+      fusedArgCount += inner.args().size();
+      for (Arg a : inner.args()) {
+        if (a instanceof VarArg v && v.id() != null) {
+          accKeys.add(v.id().key());
+        }
       }
     }
     if (!changed) {
       return let;
     }
+    // One pre-sized allocation: staged segments outermost-fused first,
+    // then the innermost call's rest arguments (the acc order the
+    // incremental loop produced by successive prepends).
+    List<Arg> fusedArgs = new ArrayList<>(fusedArgCount);
+    for (int i = 0; i < spine.size(); i++) {
+      if (fusedFlags[i]) {
+        Closure c = (Closure) spine.get(i).binds().get(0).rhs();
+        fusedArgs.addAll(((App) c.body()).args());
+      }
+    }
+    fusedArgs.addAll(outer.args());
+    Expr result = new App(fusedFun, Collections.unmodifiableList(fusedArgs));
+    if (ticks != null) {
+      for (int i = ticks.size() - 1; i >= 0; i--) {
+        result = new TickE(ticks.get(i), result);
+      }
+    }
     // w283-s6c: rebuild every non-fused spine let around the fused core,
-    // innermost first (original nesting order). A deeper level that
-    // failed to fuse was previously dropped when a shallower level
-    // fused, leaving its binder dangling in the fused arguments;
-    // restoring each live let keeps every referenced binder in scope.
+    // innermost first (original nesting order), keeping every
+    // referenced binder in scope.
     for (int i = spine.size() - 1; i >= 0; i--) {
       if (!fusedFlags[i]) {
         LetE l = spine.get(i);
-        acc = new LetE(l.noEscape(), l.rec(), l.binds(), acc);
+        result = new LetE(l.noEscape(), l.rec(), l.binds(), result);
       }
     }
-    return acc;
+    return result;
   }
 
   /**

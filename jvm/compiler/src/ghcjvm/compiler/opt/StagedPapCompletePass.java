@@ -23,6 +23,7 @@ import ghcjvm.compiler.Jstg.VarArg;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -126,7 +127,11 @@ import java.util.Set;
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * Throughput-only shapes: the census maps and the sweep/scratch
  * lists/sets are pre-sized from their known bounds, and the sweep bind
- * lists are lazy prefix-copies. Every rewrite decision is unchanged.
+ * lists are lazy prefix-copies. Completion sites are collected as
+ * {@code App} node identities and spliced in one descent
+ * ({@link #spliceAll}), so a multi-site fan copies each ancestor once
+ * instead of once per site along a recorded child-index path. Every
+ * rewrite decision is unchanged.
  */
 public final class StagedPapCompletePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -548,15 +553,14 @@ public final class StagedPapCompletePass implements JstgPass {
     if (occ == null || occ.sites().isEmpty()) {
       return null;
     }
-    List<Arg> prefix = chainPrefix;
-    Expr body = chain.body();
-    for (int[] site : occ.sites()) {
-      Expr next = spliceAt(body, site, 0, target, inner.fun(), prefix, need);
-      if (next == null) {
-        return null;
-      }
-      body = next;
+    Map<App, App> replacements = new IdentityHashMap<>();
+    for (App site : occ.sites()) {
+      List<Arg> args = new ArrayList<>(chainPrefix.size() + site.args().size());
+      args.addAll(chainPrefix);
+      args.addAll(site.args());
+      replacements.put(site, new App(inner.fun(), List.copyOf(args)));
     }
+    Expr body = spliceAll(chain.body(), replacements);
     for (int i = 0; i < occ.sites().size(); i++) {
       ctx.recordRewrite(NAME, PAP_COMPLETE);
     }
@@ -767,8 +771,8 @@ public final class StagedPapCompletePass implements JstgPass {
     return false;
   }
 
-  /** One completion site as a child-index path from the let body. */
-  private record Occurs(List<int[]> sites) {}
+  /** Completion sites as {@code App} node identities in the let body. */
+  private record Occurs(List<App> sites) {}
 
   /**
    * Collect every completion site for {@code target} in the let body.
@@ -777,23 +781,23 @@ public final class StagedPapCompletePass implements JstgPass {
    */
   private static Occurs collectUses(Expr body, String target, String funKey,
       Set<String> pargVars, int need, List<String> letTicks) {
-    List<int[]> sites = new ArrayList<>();
+    List<App> sites = new ArrayList<>();
     // The working tick path starts as a copy of the definition path and is
     // extended in place (add/remove around TickE bodies), so nested ticks
     // cost no per-node list copies; every exit restores the entry content.
     if (!collectInto(body, target, funKey, pargVars, need, letTicks,
         new ArrayList<>(letTicks),
-        new HashSet<>(), false, new ArrayList<>(), sites)) {
+        new HashSet<>(), false, sites)) {
       return null;
     }
     return new Occurs(List.copyOf(sites));
   }
 
   /**
-   * Depth-first use walk. Child paths use small integer steps: CaseE
-   * scrutinee -1, alternative i as i; LetE body -3; TickE body -5. Closure
-   * bodies are never descended for rewriting (any target mention there,
-   * free list included, fails closed); sibling and nested-closure
+   * Depth-first use walk. Completion sites are recorded by node identity
+   * for the single-descent splice ({@link #spliceAll}). Closure bodies
+   * are never descended for rewriting (any target mention there, free
+   * list included, fails closed); sibling and nested-closure
    * right-hand sides are scanned veto-only by the caller. The tick path
    * (profiling-tick names from the root) must match the definition path
    * exactly at every completion site, so tick-wrapped sites stay in
@@ -801,7 +805,7 @@ public final class StagedPapCompletePass implements JstgPass {
    */
   private static boolean collectInto(Expr e, String target, String funKey, Set<String> pargVars,
       int need, List<String> defTicks, List<String> ticks, Set<String> shadowed,
-      boolean underClosure, List<Integer> path, List<int[]> sites) {
+      boolean underClosure, List<App> sites) {
     if (e instanceof App a) {
       if (!shadowed.contains(a.fun().key()) && a.fun().key().equals(target)) {
         // Exact saturation only: the splice concatenates the partial and
@@ -815,7 +819,7 @@ public final class StagedPapCompletePass implements JstgPass {
             return false;
           }
         }
-        sites.add(toArray(path));
+        sites.add(a);
         return true;
       }
       for (Arg arg : a.args()) {
@@ -845,10 +849,8 @@ public final class StagedPapCompletePass implements JstgPass {
       return true;
     }
     if (e instanceof CaseE ce) {
-      path.add(-1);
       boolean ok = collectInto(ce.scrut(), target, funKey, pargVars, need, defTicks, ticks,
-          shadowed, underClosure, path, sites);
-      path.remove(path.size() - 1);
+          shadowed, underClosure, sites);
       if (!ok) {
         return false;
       }
@@ -901,17 +903,15 @@ public final class StagedPapCompletePass implements JstgPass {
             }
           }
           boolean[] addedAltWalk = scopePushBinderKeys(shadowed, alt.binders());
-          path.add(i);
           boolean altOk;
           try {
             if (altShadow) {
               altOk = !mentions(alt.rhs(), target, shadowed);
             } else {
               altOk = collectInto(alt.rhs(), target, funKey, pargVars, need, defTicks, ticks,
-                  shadowed, underClosure, path, sites);
+                  shadowed, underClosure, sites);
             }
           } finally {
-            path.remove(path.size() - 1);
             scopePopBinderKeys(shadowed, alt.binders(), addedAltWalk);
           }
           if (!altOk) {
@@ -972,26 +972,17 @@ public final class StagedPapCompletePass implements JstgPass {
             return true;
           }
         }
-        path.add(-3);
-        boolean ok;
-        try {
-          ok = collectInto(l.body(), target, funKey, pargVars, need, defTicks, ticks,
-              shadowed, underClosure, path, sites);
-        } finally {
-          path.remove(path.size() - 1);
-        }
-        return ok;
+        return collectInto(l.body(), target, funKey, pargVars, need, defTicks, ticks,
+            shadowed, underClosure, sites);
       } finally {
         scopePopBinds(shadowed, l.binds(), bodyAdded);
       }
     }
     if (e instanceof TickE t) {
-      path.add(-5);
       ticks.add(t.tick());
       boolean ok = collectInto(t.body(), target, funKey, pargVars, need, defTicks,
-          ticks, shadowed, underClosure, path, sites);
+          ticks, shadowed, underClosure, sites);
       ticks.remove(ticks.size() - 1);
-      path.remove(path.size() - 1);
       return ok;
     }
     return true;
@@ -1009,13 +1000,6 @@ public final class StagedPapCompletePass implements JstgPass {
     return false;
   }
 
-  private static int[] toArray(List<Integer> path) {
-    int[] out = new int[path.size()];
-    for (int i = 0; i < path.size(); i++) {
-      out[i] = path.get(i);
-    }
-    return out;
-  }
 
   /**
    * True when the nested closure body mentions the target at all (sites
@@ -1057,68 +1041,67 @@ public final class StagedPapCompletePass implements JstgPass {
   }
 
   /**
-   * Splice one completion site: {@code App(target, rest)} becomes {@code
-   * App(fun, prefix ++ rest)}. The path was recorded by {@link
-   * #collectInto}; arity was already proved there, and the checks below
-   * fail closed (null) on any inconsistency instead of throwing.
+   * Splice every completion site in one descent: each recorded {@code
+   * App(target, rest)} node (by identity, see {@link #collectInto})
+   * becomes its prebuilt {@code App(fun, prefix ++ rest)}. Sites are
+   * never under a nested closure (collection fails closed there), so
+   * no capture repair is needed; untouched subtrees keep their
+   * references, and each ancestor is copied at most once however many
+   * sites the fan contains.
    */
-  private static Expr spliceAt(Expr e, int[] site, int at, String target, Ident fun,
-      List<Arg> prefix, int need) {
-    if (at == site.length) {
-      if (!(e instanceof App a) || !a.fun().key().equals(target)
-          || a.args().size() != need) {
-        return null;
-      }
-      List<Arg> args = new ArrayList<>(prefix.size() + a.args().size());
-      args.addAll(prefix);
-      args.addAll(a.args());
-      return new App(fun, List.copyOf(args));
+  private static Expr spliceAll(Expr e, Map<App, App> replacements) {
+    if (e == null) {
+      return null;
     }
-    int step = site[at];
+    App replacement = replacements.get(e);
+    if (replacement != null) {
+      return replacement;
+    }
     if (e instanceof CaseE c) {
-      if (step == -1) {
-        Expr scrut = spliceAt(c.scrut(), site, at + 1, target, fun, prefix, need);
-        if (scrut == null) {
-          return null;
+      Expr scrut = spliceAll(c.scrut(), replacements);
+      List<Alt> alts = null;
+      for (int i = 0; i < c.alts().size(); i++) {
+        Alt alt = c.alts().get(i);
+        Expr rhs = spliceAll(alt.rhs(), replacements);
+        if (rhs != alt.rhs()) {
+          if (alts == null) {
+            alts = new ArrayList<>(c.alts());
+          }
+          alts.set(i, new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), rhs));
         }
-        return scrut == c.scrut() ? e
-            : new CaseE(scrut, c.binder(), c.altType(), c.alts());
       }
-      if (step < 0 || step >= c.alts().size()) {
-        return null;
-      }
-      Alt alt = c.alts().get(step);
-      Expr rhs = spliceAt(alt.rhs(), site, at + 1, target, fun, prefix, need);
-      if (rhs == null) {
-        return null;
-      }
-      if (rhs == alt.rhs()) {
+      if (scrut == c.scrut() && alts == null) {
         return e;
       }
-      List<Alt> alts = new ArrayList<>(c.alts());
-      alts.set(step, new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), rhs));
-      return new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(alts));
+      return new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
     }
     if (e instanceof LetE l) {
-      if (step != -3) {
-        return null;
+      List<Bind> binds = null;
+      for (int i = 0; i < l.binds().size(); i++) {
+        Bind b = l.binds().get(i);
+        if (b.rhs() instanceof Closure cl && cl.body() != null) {
+          Expr body = spliceAll(cl.body(), replacements);
+          if (body != cl.body()) {
+            if (binds == null) {
+              binds = new ArrayList<>(l.binds());
+            }
+            binds.set(i, new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(),
+                cl.args(), body, cl.typeReps(), cl.deadEnd())));
+          }
+        }
       }
-      Expr body = spliceAt(l.body(), site, at + 1, target, fun, prefix, need);
-      if (body == null) {
-        return null;
+      Expr body = spliceAll(l.body(), replacements);
+      if (binds == null && body == l.body()) {
+        return e;
       }
-      return body == l.body() ? e : new LetE(l.noEscape(), l.rec(), l.binds(), body);
+      return new LetE(l.noEscape(), l.rec(),
+          binds == null ? l.binds() : List.copyOf(binds), body);
     }
     if (e instanceof TickE t) {
-      if (step != -5) {
-        return null;
-      }
-      Expr inner = spliceAt(t.body(), site, at + 1, target, fun, prefix, need);
-      if (inner == null) {
-        return null;
-      }
+      Expr inner = spliceAll(t.body(), replacements);
       return inner == t.body() ? e : new TickE(t.tick(), inner);
     }
-    return null;
+    return e;
   }
 }

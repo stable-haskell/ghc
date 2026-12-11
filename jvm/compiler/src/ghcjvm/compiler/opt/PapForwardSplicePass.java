@@ -23,6 +23,7 @@ import ghcjvm.compiler.Jstg.VarArg;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -89,8 +90,8 @@ import java.util.Set;
  * <p>A forwarding use is {@code App(f, fargs)} with {@code fargs} non-empty
  * (a bare {@code App(f, [])} or a bare variable occurrence is a value use:
  * entering the staging thunk, not forwarding through it, so splicing it
- * would only inline the allocation). The binding must have exactly one
- * forwarding use and zero value uses in its whole dominated region
+ * would only inline the allocation). Every forwarding use (one, or a
+ * whole fan) must splice and zero value uses may exist in its whole dominated region
  * (sibling right-hand sides, nested lets, case scrutinees and alternatives,
  * and tick bodies are all counted uniformly). The use may sit anywhere an
  * expression may, including inside a nested closure body (the staged
@@ -115,9 +116,16 @@ import java.util.Set;
  * a forwarding argument mentioning the staging key
  * (which would dangle once the binding drops), an exported staging binder,
  * a recursive or {@code noEscape} group, a constructor callee, or a
- * known-callee arity mismatch. Multi-use fans fail closed (a follow-up may
- * splice every forwarding site or nothing); the common staged-predicate
- * chain is single-use. The one rebinding that stays transparent is a
+ * known-callee arity mismatch. Multi-use fans splice every forwarding
+ * site or nothing (each site fused in place with its own arguments, so a
+ * fan over an external or top-level callee without a proved arity drops
+ * the staging binding instead of keeping one intermediate {@code Pap}
+ * alive for every site); a fan over a proved known callee still fails
+ * closed here because {@link StagedPapCompletePass} owns
+ * exact-saturation completion for known callees and runs immediately
+ * before this pass, and a fan over an enclosing-scope local callee
+ * fails closed as a staged chain (its own level decides saturation).
+ * The one rebinding that stays transparent is a
  * trivial self-rebinding ({@code t = t}: a zero-argument non-bottom
  * non-attributing closure over a bare same-key reference) of a sensitive
  * key in a non-recursive group with no intervening shadow: it denotes
@@ -636,20 +644,31 @@ public final class PapForwardSplicePass implements JstgPass {
       return null;
     }
     ctx.recordMatch(NAME, PAP_FORWARD_SPLICE);
-    // Exactly one forwarding use in the dominated body, at the same tick
-    // path, with no shadowing of the staging, callee, or staged-argument
-    // keys on the definition-to-use path.
-    UseSite use = findForwardingUse(let.body(), target, inner, ticks);
-    if (use == null) {
+    // Every forwarding use in the dominated body (one, or a whole fan)
+    // at the same tick path, with no shadowing of the staging, callee,
+    // or staged-argument keys on any definition-to-use path. A fan over
+    // a proved known callee fails closed here (see Note [Pap-forward
+    // splice]): StagedPapCompletePass owns known-callee completion.
+    List<UseSite> uses = findForwardingUses(let.body(), target, inner, ticks);
+    // Fan-out splices only over a callee bound outside the enclosing
+    // scope (external or same-document top-level without a proved
+    // arity): a fan over a proved known callee is StagedPapComplete's
+    // exact-saturation domain, and a fan over an enclosing-scope local
+    // callee is a staged chain whose own splice/completion decides
+    // saturation level by level.
+    if (uses == null || (uses.size() > 1 && (knownFun || shadowedAbove))) {
       return null;
     }
-    if (knownFun && inner.args().size() + use.node().args().size() != arities.get(funKey)) {
-      return null;
+    Map<App, App> replacements = new IdentityHashMap<>();
+    for (UseSite use : uses) {
+      if (knownFun && inner.args().size() + use.node().args().size() != arities.get(funKey)) {
+        return null;
+      }
+      List<Arg> fused = new ArrayList<>(inner.args().size() + use.node().args().size());
+      fused.addAll(inner.args());
+      fused.addAll(use.node().args());
+      replacements.put(use.node(), new App(fun, List.copyOf(fused)));
     }
-    List<Arg> fused = new ArrayList<>(inner.args().size() + use.node().args().size());
-    fused.addAll(inner.args());
-    fused.addAll(use.node().args());
-    App replacement = new App(fun, List.copyOf(fused));
     // Keys the fused call newly references at the use site: a local callee
     // and local staged arguments. Every enclosing closure on the
     // definition-to-use path must capture them (unless bound as its own
@@ -669,7 +688,7 @@ public final class PapForwardSplicePass implements JstgPass {
         needed.add(v.id());
       }
     }
-    Splicer splicer = new Splicer(use.node(), replacement, target, List.copyOf(needed));
+    Splicer splicer = new Splicer(replacements, target, List.copyOf(needed));
     Expr body = splicer.splice(let.body());
     if (!splicer.replaced) {
       return null;
@@ -680,7 +699,9 @@ public final class PapForwardSplicePass implements JstgPass {
         rest.add(cur);
       }
     }
-    ctx.recordRewrite(NAME, PAP_FORWARD_SPLICE);
+    for (int i = 0; i < uses.size(); i++) {
+      ctx.recordRewrite(NAME, PAP_FORWARD_SPLICE);
+    }
     if (rest.isEmpty()) {
       return body;
     }
@@ -719,18 +740,18 @@ public final class PapForwardSplicePass implements JstgPass {
     return a.fun() != null && b.binder().id().key().equals(a.fun().key());
   }
 
-  /** One validated forwarding site plus its innermost enclosing closure. */
-  private record UseSite(App node, Closure closure) {}
+  /** One validated forwarding site plus its tick path from the root. */
+  private record UseSite(App node, List<String> ticks) {}
 
   /**
-   * Find the single forwarding use of the staging key in the dominated
-   * body. Fails closed (null) on zero or multiple forwarding uses, any
-   * value use, a use at a different tick path, or any binder on the
-   * definition-to-use path reusing the staging, callee, or staged-argument
-   * keys. Shadowing the staging key prunes that subtree (occurrences there
-   * name the shadow, never the staging binding).
+   * Find every forwarding use of the staging key in the dominated body.
+   * Fails closed (null) on zero forwarding uses, any value use, a use at
+   * a different tick path, or any binder on a definition-to-use path
+   * reusing the staging, callee, or staged-argument keys. Shadowing the
+   * staging key prunes that subtree (occurrences there name the shadow,
+   * never the staging binding).
    */
-  private static UseSite findForwardingUse(Expr body, String target, App staging,
+  private static List<UseSite> findForwardingUses(Expr body, String target, App staging,
       List<String> defTicks) {
     Set<String> sensitive = new HashSet<>();
     sensitive.add(staging.fun().key());
@@ -750,13 +771,15 @@ public final class PapForwardSplicePass implements JstgPass {
     // Note [Shared working scopes in pap-forward-splice]); the definition
     // path itself is never mutated, only copied here once.
     walkUse(body, search, new Frame(new HashSet<>(), new ArrayList<>(defTicks), new ArrayList<>()));
-    if (search.veto || search.forwards != 1 || search.valueUses != 0 || search.use == null) {
+    if (search.veto || search.uses.isEmpty() || search.valueUses != 0) {
       return null;
     }
-    if (!search.useTicks.equals(defTicks)) {
-      return null;
+    for (UseSite use : search.uses) {
+      if (!use.ticks().equals(defTicks)) {
+        return null;
+      }
     }
-    return new UseSite(search.use, search.useClosure);
+    return List.copyOf(search.uses);
   }
 
   /** Mutable use-search state (single-threaded per sweep). */
@@ -764,12 +787,9 @@ public final class PapForwardSplicePass implements JstgPass {
     Set<String> sensitive = Set.of();
     String target = "";
     List<String> defTicks = List.of();
-    int forwards = 0;
     int valueUses = 0;
     boolean veto = false;
-    App use = null;
-    List<String> useTicks = List.of();
-    Closure useClosure = null;
+    final List<UseSite> uses = new ArrayList<>();
   }
 
   /** Lexical frame for the use search: bound keys, tick path, closure stack. */
@@ -811,15 +831,7 @@ public final class PapForwardSplicePass implements JstgPass {
         return;
       }
     }
-    search.forwards++;
-    if (search.forwards > 1) {
-      search.veto = true;
-      return;
-    }
-    search.use = a;
-    search.useTicks = List.copyOf(frame.ticks());
-    search.useClosure = frame.closures().isEmpty() ? null
-        : frame.closures().get(frame.closures().size() - 1);
+    search.uses.add(new UseSite(a, List.copyOf(frame.ticks())));
   }
 
   /** Record a bare variable occurrence (value use unless shadowed). */
@@ -962,21 +974,20 @@ public final class PapForwardSplicePass implements JstgPass {
    * their references.
    */
   private static final class Splicer {
-    final App target;
-    final App replacement;
+    final Map<App, App> replacements;
     final String stagingKey;
     final List<Ident> needed;
     boolean replaced;
 
-    Splicer(App target, App replacement, String stagingKey, List<Ident> needed) {
-      this.target = target;
-      this.replacement = replacement;
+    Splicer(Map<App, App> replacements, String stagingKey, List<Ident> needed) {
+      this.replacements = replacements;
       this.stagingKey = stagingKey;
       this.needed = needed;
     }
 
     Expr splice(Expr e) {
-      if (e == target) {
+      App replacement = replacements.get(e);
+      if (replacement != null) {
         replaced = true;
         return replacement;
       }
