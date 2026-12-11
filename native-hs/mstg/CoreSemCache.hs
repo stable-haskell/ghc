@@ -12,10 +12,12 @@
 -- 'CoreSemCache' is a bounded in-memory LRU ('MVar'-guarded) with an
 -- atomic write-temp-and-rename JSON disk level under
 -- @\<cacheDir\>/sem/\<2-hex-shard\>/\<64-hex\>_\<projIdx\>.json@
--- (plus a @.sym.json@ 'SymbolEntry' sidecar). Disk entries are
--- stamped with 'defaultSemEpoch'; unstamped or mismatched-stamp
--- files fail closed (see Note [W287g07 Epoch-Stamped Sem Disk
--- Entries]). The disk layout
+-- (plus a @.sym.json@ 'SymbolEntry' sidecar). Disk entries (and
+-- their sidecars) are stamped with the owning cache instance's
+-- epoch (@cscEpoch@, 'defaultSemEpoch' for 'newCoreSemCache');
+-- unstamped or mismatched-stamp files fail closed (see Note
+-- [W290g10 Instance-Epoch Sem Disk Stamps], refining Note
+-- [W287g07 Epoch-Stamped Sem Disk Entries]). The disk layout
 -- convention is shared with the @ghcd@ hook in
 -- @native-hs/codegen/PureCompilerDaemon.hs@
 -- ('semDiskPath' there mirrors 'semEntryPath' here).
@@ -70,6 +72,8 @@ module CoreSemCache
   , decodeEntryJSONEpoch
   , encodeSymbolsJSON
   , decodeSymbolsJSON
+  , encodeSymbolsJSONEpoch
+  , decodeSymbolsJSONEpoch
   ) where
 
 import Control.Concurrent.MVar (MVar, modifyMVar, modifyMVar_, newMVar, readMVar)
@@ -476,6 +480,13 @@ decodeEntryJSONWith mEpoch bs = do
       case mEpoch of
         Nothing -> return ()
         Just want -> do
+          -- Exactly one stamp: 'lookup' would otherwise honour the
+          -- first of two crafted @epoch@ fields and ignore the
+          -- second, letting a poisoned duplicate ride along
+          -- (W290g10, fail closed).
+          case filter (\fkey -> fkey == "epoch") (map fst fs) of
+            ["epoch"] -> return ()
+            _ -> Left "epoch mismatch: stale cache format"
           got <- reqWord64 fs "epoch"
           if got == want then return () else Left "epoch mismatch: stale cache format"
       h <- reqStr fs "semHash" >>= hash256FromHex
@@ -535,32 +546,85 @@ decodeSymbolsJSON bs = do
   txt <- bytesToStr bs
   v <- parseJson txt
   case v of
-    JArr xs -> mapM one xs
+    JArr xs -> mapM parseSymbolRow xs
     JStr _ -> Left "symbols: need array"
     JNum _ -> Left "symbols: need array"
     JBool _ -> Left "symbols: need array"
     JNull -> Left "symbols: need array"
     JObj _ -> Left "symbols: need array"
-  where
-    one (JObj fs) = do
-      cc <- reqWord64 fs "costCenterId"
-      u <- reqStr fs "unit"
-      m <- reqStr fs "module"
-      o <- reqStr fs "occ"
-      ns <- reqStr fs "ns"
-      f <- reqStr fs "file"
-      l1 <- reqInt fs "line1"
-      c1 <- reqInt fs "col1"
-      l2 <- reqInt fs "line2"
-      c2 <- reqInt fs "col2"
-      h <- reqStr fs "sem" >>= hash256FromHex
-      p <- reqInt fs "proj"
-      return (SymbolEntry cc u m o ns f l1 c1 l2 c2 h p)
-    one (JStr _) = Left "symbol: need object"
-    one (JNum _) = Left "symbol: need object"
-    one (JBool _) = Left "symbol: need object"
-    one JNull = Left "symbol: need object"
-    one (JArr _) = Left "symbol: need object"
+
+-- | One symbol row object (shared by the legacy bare-array and the
+-- epoch-stamped sidecar codecs; total: every 'JVal' shape handled).
+parseSymbolRow :: JVal -> Either String SymbolEntry
+parseSymbolRow (JObj fs) = do
+  cc <- reqWord64 fs "costCenterId"
+  u <- reqStr fs "unit"
+  m <- reqStr fs "module"
+  o <- reqStr fs "occ"
+  ns <- reqStr fs "ns"
+  f <- reqStr fs "file"
+  l1 <- reqInt fs "line1"
+  c1 <- reqInt fs "col1"
+  l2 <- reqInt fs "line2"
+  c2 <- reqInt fs "col2"
+  h <- reqStr fs "sem" >>= hash256FromHex
+  p <- reqInt fs "proj"
+  return (SymbolEntry cc u m o ns f l1 c1 l2 c2 h p)
+parseSymbolRow (JStr _) = Left "symbol: need object"
+parseSymbolRow (JNum _) = Left "symbol: need object"
+parseSymbolRow (JBool _) = Left "symbol: need object"
+parseSymbolRow JNull = Left "symbol: need object"
+parseSymbolRow (JArr _) = Left "symbol: need object"
+
+-- | Epoch-stamped symbol sidecar: @{"epoch":\<n\>,"symbols":[...]}@
+-- with the rows in the legacy 'encodeSymbolsJSON' array shape.
+-- Sidecars written by the cache carry the instance epoch beside
+-- the entry stamp, so a sidecar left behind by an older format
+-- (same @(H_sem, projIdx)@ slot, older epoch) fails closed on
+-- epoch-checked reads instead of poisoning the fresh entry's
+-- rows (W290g10; see Note [W290g10 Instance-Epoch Sem Disk
+-- Stamps]).
+encodeSymbolsJSONEpoch :: Word64 -> [SymbolEntry] -> BS.ByteString
+encodeSymbolsJSONEpoch epoch ss =
+  strToBytes ("{\"epoch\":" ++ show epoch ++ ",\"symbols\":")
+  `BS.append` encodeSymbolsJSON ss
+  `BS.append` strToBytes "}"
+
+-- | Epoch-checked sidecar decoding: the object form must carry
+-- exactly one @epoch@ stamp equal to @epoch@; the legacy bare
+-- array (pre-stamp sidecar) is refused. Use 'decodeSymbolsJSON'
+-- for the legacy unstamped shape.
+decodeSymbolsJSONEpoch :: Word64 -> BS.ByteString -> Either String [SymbolEntry]
+decodeSymbolsJSONEpoch epoch = decodeSymbolsJSONMode (Just epoch)
+
+-- | Sidecar decoding for disk reads: 'Just' epoch requires the
+-- stamped object form with a matching single stamp; 'Nothing'
+-- (legacy unstamped reads) accepts the stamped object (any
+-- epoch) or the bare array, refusing every other shape.
+decodeSymbolsJSONMode :: Maybe Word64 -> BS.ByteString -> Either String [SymbolEntry]
+decodeSymbolsJSONMode mEpoch bs = do
+  txt <- bytesToStr bs
+  v <- parseJson txt
+  case v of
+    JArr xs -> case mEpoch of
+      Nothing -> mapM parseSymbolRow xs
+      Just _ -> Left "symbols: unstamped sidecar refused for epoch"
+    JObj fs -> do
+      case filter (\fkey -> fkey == "epoch") (map fst fs) of
+        ["epoch"] -> return ()
+        _ -> Left "symbols: need exactly one epoch stamp"
+      got <- reqWord64 fs "epoch"
+      case mEpoch of
+        Nothing -> return ()
+        Just want ->
+          if got == want then return () else Left "symbols: epoch mismatch"
+      case lookup "symbols" fs of
+        Just (JArr xs) -> mapM parseSymbolRow xs
+        _ -> Left "symbols: need array"
+    JStr _ -> Left "symbols: need array or stamped object"
+    JNum _ -> Left "symbols: need array or stamped object"
+    JBool _ -> Left "symbols: need array or stamped object"
+    JNull -> Left "symbols: need array or stamped object"
 
 -- | 'reads' yields a list of parses: exactly one parse consuming the
 -- whole input succeeds; anything else (no parse, a partial parse, or
@@ -608,14 +672,27 @@ isUnsignedDecimal :: String -> Bool
 isUnsignedDecimal ds = not (null ds) && all isDigit ds
   where isDigit c = c >= '0' && c <= '9'
 
+-- | Strict unsigned parse: ASCII digits only (see
+-- 'isUnsignedDecimal') and the value must fit in 'Word64'.
+-- The former bare @reads@ wrapped overflow modulo 2^64, so a
+-- crafted stamp @epoch + 2^64@ aliased the wanted epoch and
+-- passed the stamp check; comparing through 'Integer' refuses
+-- every out-of-range literal fail-closed (W290g10).
+parseWord64Strict :: String -> Either String Word64
+parseWord64Strict s
+  | not (isUnsignedDecimal s) = Left "bad number"
+  | otherwise = case reads s :: [(Integer, String)] of
+      [(n, rest)]
+        | null rest && n >= 0 && n <= 18446744073709551615 -> Right (fromIntegral n)
+        | otherwise -> Left "bad number"
+      [] -> Left "bad number"
+      (_ : _ : _) -> Left "bad number"
+
 reqWord64 :: [(String, JVal)] -> String -> Either String Word64
 reqWord64 fs k = case lookup k fs of
-  Just (JNum s)
-    | not (isUnsignedDecimal s) -> Left (k ++ ": bad number")
-    | otherwise -> case reads s of
-        [(n, rest)] -> if null rest then Right n else Left (k ++ ": bad number")
-        [] -> Left (k ++ ": bad number")
-        (_ : _ : _) -> Left (k ++ ": bad number")
+  Just (JNum s) -> case parseWord64Strict s of
+    Right n -> Right n
+    Left _ -> Left (k ++ ": bad number")
   Just (JStr _) -> Left (k ++ ": need number")
   Just (JBool _) -> Left (k ++ ": need number")
   Just JNull -> Left (k ++ ": need number")
@@ -828,7 +905,11 @@ lookupSemCacheEpoch (CoreSemCache v) epoch h proj = modifyMVar v $ \c ->
       Nothing -> case cscDir c of
         Nothing -> return (c { cscMisses = cscMisses c + 1 }, Nothing)
         Just dir -> do
-          mbs <- readEntryDiskEpoch dir defaultSemEpoch h proj
+          -- Disk fallback is checked against this instance's
+          -- epoch, never the default: a second cache bound to a
+          -- different epoch must miss on a foreign epoch's files
+          -- even for an identical (H_sem, projIdx) slot (W290g10).
+          mbs <- readEntryDiskEpoch dir (cscEpoch c) h proj
           case mbs of
             Nothing -> return (c { cscMisses = cscMisses c + 1 }, Nothing)
             Just (e, syms) -> do
@@ -877,7 +958,10 @@ insertSemCacheEpoch (CoreSemCache v) epoch e syms = modifyMVar_ v $ \c -> do
             (cscEntries c) (cscBytes c) (cscMaxEntries c) (cscMaxBytes c)
       case cscDir c of
         Nothing -> return ()
-        Just dir -> writeEntryDiskEpoch dir defaultSemEpoch e syms
+        -- Stamp the instance epoch (not the default) so the
+        -- entry + sidecar pair is readable only by caches bound
+        -- to the same epoch (W290g10).
+        Just dir -> writeEntryDiskEpoch dir (cscEpoch c) e syms
       return c { cscEntries = entries', cscBytes = bytes' }
 
 insertBounded
@@ -948,18 +1032,46 @@ semSymPath dir h proj =
 -- Symbol sidecars carry no stamp of their own: every row must name
 -- the requested @(H_sem, projIdx)@ slot, otherwise the sidecar is
 -- treated as corrupt and yields @[]@ rows (entry still loads).
+--
+-- Note [W290g10 Instance-Epoch Sem Disk Stamps]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- W287g07 stamped with 'defaultSemEpoch' unconditionally, but a
+-- cache instance may be bound to a non-default epoch
+-- ('newCoreSemCacheEpoch', e.g. the driver's config-derived
+-- epoch): the disk fallback then read files stamped with the
+-- default epoch regardless of the instance epoch, so a foreign
+-- epoch cache scored a disk HIT on another epoch's entry under
+-- the same @(H_sem, projIdx)@ slot. The cache now stamps and
+-- checks @cscEpoch@ (its own bound epoch) for entry and sidecar
+-- alike; 'newCoreSemCache' instances are unaffected (@cscEpoch@
+-- is 'defaultSemEpoch'). Direct 'writeEntryDiskEpoch' /
+-- 'readEntryDiskEpoch' callers pass the format epoch explicitly.
+-- Epoch-checked sidecar reads ('decodeSymbolsJSONEpoch', used
+-- whenever the entry read is epoch-checked) refuse unstamped
+-- bare-array sidecars and mismatched/duplicate stamps (rows
+-- degrade to @[]@, the entry still loads); legacy unstamped
+-- reads accept stamped or bare sidecars. Stamp literals are
+-- range-checked ('parseWord64Strict') and must occur exactly
+-- once, and negative projection indices never reach the disk
+-- layer (safe miss / no-op write).
 
 writeEntryDisk :: FilePath -> SemSummaryEntry -> [SymbolEntry] -> IO ()
 writeEntryDisk dir e syms = writeEntryDiskWith dir Nothing e syms
 
 -- | Epoch-stamped disk write (see Note [W287g07 Epoch-Stamped Sem
--- Disk Entries]). The cache stamps 'defaultSemEpoch'; direct
+-- Disk Entries]). The cache stamps its instance epoch
+-- (see Note [W290g10 Instance-Epoch Sem Disk Stamps]); direct
 -- callers pass the format epoch they are writing for.
 writeEntryDiskEpoch :: FilePath -> Word64 -> SemSummaryEntry -> [SymbolEntry] -> IO ()
 writeEntryDiskEpoch dir epoch e syms = writeEntryDiskWith dir (Just epoch) e syms
 
 writeEntryDiskWith :: FilePath -> Maybe Word64 -> SemSummaryEntry -> [SymbolEntry] -> IO ()
-writeEntryDiskWith dir mEpoch e syms = do
+writeEntryDiskWith dir mEpoch e syms
+  -- Negative slot indices never reach disk (W290g10): the memory
+  -- layer already refuses them, and a planted @_-1.json@ file
+  -- must not become readable through the direct disk API.
+  | semProjIdx e < 0 = return ()
+  | otherwise = do
   -- Totality (INV-QUAL-004): narrowed 'IOException' (every step below
   -- is plain file I\/O); disk stays best-effort.
   res <- try go :: IO (Either IOException ())
@@ -975,7 +1087,11 @@ writeEntryDiskWith dir mEpoch e syms = do
       -- traversals) for an identical directory.
       createDirectoryIfMissing True (takeDirectory path)
       atomicWrite path (encodeEntryJSONWith mEpoch e)
-      atomicWrite spath (encodeSymbolsJSON syms)
+      -- Stamped writes stamp the sidecar with the same epoch
+      -- (W290g10); unstamped legacy writes keep the bare array.
+      case mEpoch of
+        Nothing -> atomicWrite spath (encodeSymbolsJSON syms)
+        Just ep -> atomicWrite spath (encodeSymbolsJSONEpoch ep syms)
     atomicWrite path bs = do
       let tmp = path ++ ".tmp"
       h <- IO.openBinaryFile tmp IO.WriteMode
@@ -995,7 +1111,10 @@ readEntryDiskEpoch :: FilePath -> Word64 -> Hash256 -> Int -> IO (Maybe (SemSumm
 readEntryDiskEpoch dir epoch h proj = readEntryDiskWith dir (Just epoch) h proj
 
 readEntryDiskWith :: FilePath -> Maybe Word64 -> Hash256 -> Int -> IO (Maybe (SemSummaryEntry, [SymbolEntry]))
-readEntryDiskWith dir mEpoch h proj = do
+readEntryDiskWith dir mEpoch h proj
+  -- Negative slots are a safe miss at every layer (W290g10).
+  | proj < 0 = return Nothing
+  | otherwise = do
   -- Totality (INV-QUAL-004): narrowed 'IOException' (existence probe
   -- plus 'ByteString' reads); corrupt bytes stay a pure 'Left'.
   res <- try go :: IO (Either IOException (Maybe (SemSummaryEntry, [SymbolEntry])))
@@ -1027,7 +1146,9 @@ readEntryDiskWith dir mEpoch h proj = do
         then return []
         else do
           raw <- BS.readFile spath
-          case decodeSymbolsJSON raw of
+          -- Epoch-checked entry reads require an epoch-checked
+          -- sidecar (W290g10); legacy reads accept either shape.
+          case decodeSymbolsJSONMode mEpoch raw of
             Left _ -> return []
             Right ss
               | all (\s -> symSem s == hh && symProj s == pp) ss -> return ss

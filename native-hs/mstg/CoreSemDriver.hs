@@ -744,10 +744,13 @@ verifyReceipt cacheDir hex proj = case hash256FromHex hex of
       Just (e, _) -> return (Right e)
 
 -- | Epoch-checked receipt lookup (INV-COMP-008): the on-disk
--- entry's stamp must equal @epoch@ exactly (pass
--- 'defaultSemEpoch' for entries written by 'compilePackageGraph'
--- or 'insertSemCache'). Missing/mismatched stamps, a negative
--- projection index, and malformed hex all fail closed.
+-- entry's stamp must equal @epoch@ exactly. Entries written by
+-- 'compilePackageGraph' carry the instance stamp
+-- @driverSemEpoch cfg@ (W290g10: the cache stamps its bound
+-- epoch, not 'defaultSemEpoch'); plain 'insertSemCache' entries
+-- from a 'newCoreSemCache' carry 'defaultSemEpoch'. Missing or
+-- mismatched stamps, a negative projection index, and malformed
+-- hex all fail closed.
 verifyReceiptEpoch :: Word64 -> FilePath -> String -> Int -> IO (Either String SemSummaryEntry)
 verifyReceiptEpoch epoch cacheDir hex proj
   | proj < 0 = return (Left "projIdx: need non-negative")
@@ -815,7 +818,10 @@ driverMain args = case args of
     case (dcCacheDir cfg, positional) of
       (Just dir, [hex, projS]) -> case reads projS of
         [(proj, "")] -> do
-          r <- verifyReceipt dir hex proj
+          -- Epoch-checked (W290g10): the CLI flags above must
+          -- reproduce the compile-time 'driverSemEpoch', or the
+          -- receipt is refused fail-closed.
+          r <- verifyReceiptEpoch (driverSemEpoch cfg) dir hex proj
           case r of
             Left e -> dieErr e
             Right e -> do

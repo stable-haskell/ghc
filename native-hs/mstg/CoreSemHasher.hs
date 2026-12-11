@@ -287,9 +287,21 @@ varint64 w0
   | otherwise =
       BB.word8 (fromIntegral (w0 `mod` 128) + 128) <> varint64 (w0 `div` 128)
 
--- | Epoch salt prefixing every SCC digest stream.
+-- | Epoch salt prefixing every SCC digest stream. The nominal-tag
+-- set is folded in sorted ('Set.toList' order) beside the epoch
+-- and unfolding policy (W290g10): previously only tagged
+-- 'TyCon's saw the set (via 'nominalSalt'), so two configs
+-- differing only in nominal tags shared digests for every
+-- untagged SCC. The salt is now a pure function of the whole
+-- config, encoded canonically (sorted, length-prefixed), so
+-- identical configs hash identically and any drift re-salts
+-- every digest deterministically.
 epochSalt :: HasherConfig -> BB.Builder
-epochSalt cfg = tag 0x60 <> varint64 (hcEpoch cfg) <> putText (hcUnfolding cfg)
+epochSalt cfg =
+  tag 0x60 <> varint64 (hcEpoch cfg) <> putText (hcUnfolding cfg)
+  <> varint (length nominals) <> mconcat (map putText nominals)
+  where
+    nominals = Set.toList (hcNominalTags cfg)
 
 putRole :: Role -> BB.Builder
 putRole Nominal = tag 0x01
@@ -590,17 +602,24 @@ exprMemberKeys members expr = go expr []
 -- the branch body.
 encAlts :: EncEnv -> [Alt Var] -> BB.Builder
 encAlts ee alts =
-  let one a@(Alt con _ _) =
+  let one a@(Alt con bs rhs) =
         let (isDef, conB) = case con of
               DEFAULT -> (0 :: Int, buildStrict (tag 0x00))
               LitAlt l -> (1, buildStrict (tag 0x01 <> encLit ee l))
               DataAlt dc -> (1, buildStrict (tag 0x02 <> encDataConRef ee dc))
-        in ((isDef, conB), a)
+            -- Full branch blob as tie-break (W290g10): binder
+            -- types are encoded progressively exactly as emitted
+            -- below, so the sort key is the emitted bytes. Ties
+            -- on @conB@ alone previously fell back to input order
+            -- (stable sort), leaking alt declaration order into
+            -- @H_sem@ for duplicate-key branches.
+            blobB = buildStrict
+              (encAltBinderTypes ee bs <> encExpr (bindVars bs ee) rhs)
+        in ((isDef, conB, blobB), a)
       keyed = sortBy (comparing fst) (map one alts)
   in varint (length keyed) <> mconcat
-       [ BB.byteString conB <> varint (length bs)
-         <> encAltBinderTypes ee bs <> encExpr (bindVars bs ee) rhs
-       | ((_, conB), Alt _ bs rhs) <- keyed
+       [ BB.byteString conB <> varint (length bs) <> BB.byteString blobB
+       | ((_, conB, blobB), Alt _ bs _) <- keyed
        ]
 
 encTick :: EncEnv -> CoreTickish -> CoreExpr -> BB.Builder
