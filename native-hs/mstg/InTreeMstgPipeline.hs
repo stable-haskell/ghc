@@ -161,6 +161,7 @@ import MstgAst
   , MstgBinder (..)
   , MstgDataCon (..)
   , MstgExpr (..)
+  , MstgExternal (..)
   , MstgIdent (..)
   , MstgItem (..)
   , MstgLit (..)
@@ -1206,12 +1207,65 @@ mergeForLink doLint entry mms = do
       | "entry right-hand side is not a function" `isInfixOf` why ->
           Right (dedupeTopBinders linked)
     other -> other
-  _ <- checkUniqueTopNames pruned
+  let resolved = resolveBaseMapExternal pruned
+  _ <- checkUniqueTopNames resolved
   if doLint
-    then case lintModule pruned of
+    then case lintModule resolved of
       Left errs -> Left ("link lint failed: " ++ unlines (map fmtLint (take 5 errs)))
-      Right () -> Right pruned
-    else Right pruned
+      Right () -> Right resolved
+    else Right resolved
+
+-- | Resolve the pure base @map@ external at link time by synthesizing
+-- its definition as a top-level binder of the merged unit and dropping
+-- the external row, so references resolve to the real closure instead
+-- of the boxed external stub (which returns the type default, @null@
+-- for a lifted result). Fail-soft: without the external row, without
+-- both list constructors, or when a home top already binds @map@, the
+-- module passes through unchanged for the backends to refuse honestly.
+-- See Note [W280-s8c Base Map External Resolution].
+resolveBaseMapExternal :: MstgModule -> MstgModule
+resolveBaseMapExternal mm = case (mapExternal, nilCon, consInfo) of
+  (Just mapId, Just nilC, Just (consC, listTy))
+    | "map" `notElem` topOccNames mm ->
+        mm { mstgExternals = [e | e@(MstgExternal i _ _ _ _ _) <- mstgExternals mm, i /= mapId]
+           , mstgItems = mstgItems mm ++ [MBindGroup True [mapBind mapId nilC consC listTy]]
+           }
+  _ -> mm
+  where
+    isBaseMap i = miName i == "map"
+      && miModule i `elem` map Just ["GHC.Internal.Base", "GHC.Base"]
+    mapExternal = case [i | MstgExternal i _ _ _ _ _ <- mstgExternals mm, isBaseMap i] of
+      (i : _) -> Just i
+      [] -> Nothing
+    isListCon i = miModule i `elem` map Just ["GHC.Internal.Types", "GHC.Types"]
+    conOf nm = case [c | c@(MstgDataCon i _ _ _ _) <- mstgDataCons mm, miName i == nm, isListCon i] of
+      (c : _) -> Just c
+      [] -> Nothing
+    nilCon = case conOf "[]" of
+      Just (MstgDataCon c _ _ _ _) -> Just c
+      Nothing -> Nothing
+    consInfo = case conOf ":" of
+      Just (MstgDataCon c ty _ _ _) -> Just (c, ty)
+      Nothing -> Nothing
+    liftedB nm ord = MstgBinder (localIdent nm ord) [MstgRep "lifted"] Nothing
+    mapBind mapId nilC consC listTy =
+      let fB = liftedB "w280MapF" 9100
+          xsB = liftedB "w280MapXs" 9101
+          scrB = liftedB "w280MapScr" 9102
+          xB = liftedB "w280MapX" 9103
+          xsB' = liftedB "w280MapXs'" 9104
+          yB = liftedB "w280MapY" 9105
+          tB = liftedB "w280MapT" 9106
+          fid = binderIdent fB
+          body = MCase (MVar (binderIdent xsB)) scrB (MAlgAlt listTy)
+            [ MstgAlt (MDataAlt nilC) [] (MCon nilC [])
+            , MstgAlt (MDataAlt consC) [xB, xsB'] $
+                MLet False [MstgBind yB (MThunk (MApp fid [MVarArg (binderIdent xB)]))]
+                  (MLet False [MstgBind tB (MThunk (MApp mapId [MVarArg fid, MVarArg (binderIdent xsB')]))]
+                    (MCon consC [MVarArg (binderIdent yB), MVarArg (binderIdent tB)]))
+            ]
+      in MstgBind (MstgBinder mapId [MstgRep "lifted"] (Just False))
+           (MClosure "reentrant" "current" [] [fB, xsB] body (Just [MstgRep "lifted"]) Nothing)
 
 -- | Keep the first top-level binder per name, in module order (the
 -- unpruned constant-entry fallback above: per-module generated tops
@@ -1708,6 +1762,23 @@ planRewrite cons plan args _reps _con fields body = case plan of
     laterIdent (MVarArg i) = Set.singleton i
     laterIdent (MLitArg _) = Set.empty
 
+{-
+Note [W280-s8c Base Map External Resolution]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A home module whose @map@ use GHC leaves as an external reference
+(@GHC.Internal.Base.map@, arity 2) linked through the boxed external
+stub, whose lifted result is the type default @null@: a custom
+library function such as @scaleList k = map (k *)@ returned @null@
+cross-module (a same-module @map@ use GHC unfolds to a local worker
+and never took the stub). 'resolveBaseMapExternal' runs at the end of
+'mergeForLink': when the merged unit carries that external row, binds
+no home top named @map@, and has both list constructors, it appends
+the recursive definition as a top-level binder under the external
+identity (top-level binders resolve before externals by name) and
+drops the row. The synthesis is the total pure @map@ definition over
+the unit's own @[]@\\/@:@ constructors, so it is exact for every
+element type and lazy in the tail thunk, matching base semantics.
+-}
 {-
 Note [W275 Sequential Mutable Primop Lowering]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
