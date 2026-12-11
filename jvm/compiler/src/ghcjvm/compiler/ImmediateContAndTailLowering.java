@@ -101,6 +101,20 @@ public final class ImmediateContAndTailLowering {
    */
   static final int LOOP_RETURN_MAX_INLINE = 3;
 
+  /**
+   * w279: tighter node budget for a loop-return inline nested inside an
+   * already-inlined continuation ({@code inlinedLoopReturns > 0}). The
+   * nested copy duplicates into a body that already duplicated once, so
+   * it inflates the Graal Tier-2 frame/branch profile quadratically;
+   * the first sibling keeps the w278 {@link #LOOP_RETURN_MAX_NODES}.
+   */
+  static final int LOOP_RETURN_NESTED_MAX_NODES = 24;
+
+  /** AST-node budget for the next loop-return inline at the given nesting. */
+  static int loopReturnBudget(int inlinedLoopReturns) {
+    return inlinedLoopReturns > 0 ? LOOP_RETURN_NESTED_MAX_NODES : LOOP_RETURN_MAX_NODES;
+  }
+
   /** Whether loop-body return continuations may inline (committed on). */
   public static boolean loopReturnInline() {
     return true;

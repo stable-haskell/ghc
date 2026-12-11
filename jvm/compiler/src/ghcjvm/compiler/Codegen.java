@@ -806,6 +806,8 @@ final class Codegen {
   static final MethodTypeDesc MT_BOOLEAN = MethodTypeDesc.of(CD_boolean);
   /** w278: outlined direct-lane fuel poll {@code (Fiber) -> boolean}. */
   static final MethodTypeDesc MT_FIBER_Z = MethodTypeDesc.of(CD_boolean, CD_FIBER);
+  /** w279: outlined bounded-tail release {@code (Fiber, int) -> int}. */
+  static final MethodTypeDesc MT_FIBER_I_I = MethodTypeDesc.of(CD_int, CD_FIBER, CD_int);
   /** No-arg {@code Object} callees ({@code popR}). */
   static final MethodTypeDesc MT_POP_R = MethodTypeDesc.of(CD_Object);
   /** No-arg {@code long} callees ({@code popW}). */
@@ -1877,6 +1879,10 @@ final class Codegen {
   private final ClassDesc thisClass;
   /** w278: set by {@link #pollFuel} when a direct-lane backedge outlines to {@code fuelPoll}. */
   private boolean needFuelPollHelper;
+  /** w279: set at bounded-tail exits when the release bracket outlines to {@code releaseTail}. */
+  private boolean needReleaseTailHelper;
+  /** w279: set by {@link #pollFuel} when the hoisted-fuel guard outlines to {@code fuelFresh}. */
+  private boolean needFuelFreshHelper;
   /** D-085: post-rewrite SrcLoc file-literal key set, retained from construction. */
   private final Set<String> srcLocFiles;
   /** D-087: partitioned CAF shards, computed once after block emission finishes. */
@@ -4598,6 +4604,47 @@ final class Codegen {
             cb.putfield(CD_FIBER, "unboxedStatus", CD_int);
             cb.aconst_null();
             cb.areturn();
+          });
+    }
+    // w279: shared outlined bounded-tail release (see the releaseTail
+    // call sites). Each hot exit used to inline iload/ldc BLOCK/branch/
+    // goto/aload/leaveBoundedTail/iload/ireturn (~22B, 2 branches, the
+    // status local reloaded twice); the helper keeps one iload + call.
+    if (needReleaseTailHelper) {
+      clb.withMethodBody("releaseTail", MT_FIBER_I_I,
+          ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC | ClassFile.ACC_FINAL, cb -> {
+            cb.iload(1);
+            ldcInt(cb, Abi.BLOCK);
+            Label ret = cb.newLabel();
+            cb.if_icmpeq(ret);
+            cb.aload(0);
+            cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MT_VOID);
+            cb.labelBinding(ret);
+            cb.iload(1);
+            cb.ireturn();
+          });
+    }
+    // w279: shared outlined hoisted-fuel guard (see pollFuel). The hot
+    // backedge keeps one aload + invokestatic + branch instead of the
+    // guard call plus a volatile fuel getfield/lcmp in the hot loop.
+    if (needFuelFreshHelper) {
+      clb.withMethodBody("fuelFresh", MT_FIBER_Z,
+          ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC | ClassFile.ACC_FINAL, cb -> {
+            cb.invokestatic(CD_INFO, "isSingleFiberUnbounded", MT_BOOLEAN);
+            Label fals = cb.newLabel();
+            cb.ifeq(fals);
+            cb.aload(0);
+            cb.getfield(CD_FIBER, "fuel", CD_long);
+            cb.lconst_1();
+            cb.lcmp();
+            Label tru = cb.newLabel();
+            cb.ifgt(tru);
+            cb.labelBinding(fals);
+            cb.iconst_0();
+            cb.ireturn();
+            cb.labelBinding(tru);
+            cb.iconst_1();
+            cb.ireturn();
           });
     }
     // w278: shared outlined direct-lane fuel poll (see pollFuel). Emitted
@@ -15616,17 +15663,11 @@ final class Codegen {
         // share this emission stay exact.
         Local tailSt = m.alloc(false);
         m.cb.istore(tailSt.slot());
-        Label releaseTail = m.cb.newLabel();
-        Label joinedTail = m.cb.newLabel();
-        m.cb.iload(tailSt.slot());
-        ldcInt(m.cb, Abi.BLOCK);
-        m.cb.if_icmpne(releaseTail);
-        m.cb.goto_(joinedTail);
-        m.cb.labelBinding(releaseTail);
+        // w279: outlined release bracket (one iload + call; see releaseTail).
+        m.codegen().needReleaseTailHelper = true;
         m.cb.aload(1);
-        m.cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MT_VOID);
-        m.cb.labelBinding(joinedTail);
         m.cb.iload(tailSt.slot());
+        m.cb.invokestatic(m.codegen().thisClass, "releaseTail", MT_FIBER_I_I);
         m.cb.ireturn();
         if (!leafLink) {
           m.cb.labelBinding(slowTail);
@@ -16333,16 +16374,12 @@ final class Codegen {
     }
     Local st = m.alloc(false);
     cb.istore(st.slot());
-    Label releaseTail = cb.newLabel();
-    Label joinedTail = cb.newLabel();
-    cb.iload(st.slot());
-    ldcInt(cb, Abi.BLOCK);
-    cb.if_icmpne(releaseTail);
-    cb.goto_(joinedTail);
-    cb.labelBinding(releaseTail);
+    // w279: outlined release bracket, status stored back for the checks below.
+    m.codegen().needReleaseTailHelper = true;
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MT_VOID);
-    cb.labelBinding(joinedTail);
+    cb.iload(st.slot());
+    cb.invokestatic(m.codegen().thisClass, "releaseTail", MT_FIBER_I_I);
+    cb.istore(st.slot());
     Label decline = cb.newLabel();
     cb.iload(st.slot());
     ldcInt(cb, Abi.RETURN);
@@ -20537,19 +20574,11 @@ final class Codegen {
       cb.aload(1);
       cb.invokevirtual(thisClass, "b" + returnLabel, MT_BLOCK);
       cb.istore(st.slot());
-      // Wave 32D: the return-block Java frame came back — release the
-      // bounded-tail unit unless the fiber parked (BLOCK).
-      Label releaseRet = cb.newLabel();
-      Label joinedRet = cb.newLabel();
-      cb.iload(st.slot());
-      ldcInt(cb, Abi.BLOCK);
-      cb.if_icmpne(releaseRet);
-      cb.goto_(joinedRet);
-      cb.labelBinding(releaseRet);
+      // w279: outlined release bracket (release unless BLOCK; see releaseTail).
+      m.codegen().needReleaseTailHelper = true;
       cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MT_VOID);
-      cb.labelBinding(joinedRet);
       cb.iload(st.slot());
+      cb.invokestatic(m.codegen().thisClass, "releaseTail", MT_FIBER_I_I);
       cb.ireturn();
       cb.labelBinding(noTail);
       cb.iload(st.slot());
@@ -25090,18 +25119,11 @@ final class Codegen {
     cb.aload(1);
     cb.invokevirtual(thisClass, "b" + frame.returnLabel(), MT_BLOCK);
     cb.istore(stSlot);
-    // Wave 32D: release the bounded-tail unit unless the fiber parked.
-    Label releaseFrame = cb.newLabel();
-    Label joinedFrame = cb.newLabel();
-    cb.iload(stSlot);
-    ldcInt(cb, Abi.BLOCK);
-    cb.if_icmpne(releaseFrame);
-    cb.goto_(joinedFrame);
-    cb.labelBinding(releaseFrame);
+    // w279: outlined release bracket (release unless BLOCK; see releaseTail).
+    m.codegen().needReleaseTailHelper = true;
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MT_VOID);
-    cb.labelBinding(joinedFrame);
     cb.iload(stSlot);
+    cb.invokestatic(m.codegen().thisClass, "releaseTail", MT_FIBER_I_I);
     cb.ireturn();
     cb.labelBinding(skipDirect);
   }
@@ -25212,14 +25234,11 @@ final class Codegen {
     cb.invokevirtual(thisClass, "b" + returnLabel, MT_BLOCK);
     Local st = m.alloc(false);
     cb.istore(st.slot());
-    Label done = cb.newLabel();
-    cb.iload(st.slot());
-    ldcInt(cb, Abi.BLOCK);
-    cb.if_icmpeq(done);
+    // w279: outlined release bracket (release unless BLOCK; see releaseTail).
+    m.codegen().needReleaseTailHelper = true;
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MT_VOID);
-    cb.labelBinding(done);
     cb.iload(st.slot());
+    cb.invokestatic(m.codegen().thisClass, "releaseTail", MT_FIBER_I_I);
     cb.ireturn();
     cb.labelBinding(bounce);
     ldcInt(cb, Abi.RETURN);
@@ -25313,7 +25332,7 @@ final class Codegen {
         return false;
       }
     }
-    int budget = ImmediateContAndTailLowering.LOOP_RETURN_MAX_NODES;
+    int budget = ImmediateContAndTailLowering.loopReturnBudget(m.inlinedLoopReturns);
     int total = 0;
     for (CaseE c : layers) {
       int n = ImmediateContAndTailLowering.astNodes(c, budget - total);
@@ -26039,14 +26058,13 @@ final class Codegen {
       // promptly. The fuel>0 conjunct preserves exact legacy exhaustion:
       // fuel spent through tryEnterDirect (or a prior invalid era) still
       // decrements into the yield.
-      cb.invokestatic(CD_INFO, "isSingleFiberUnbounded", MT_BOOLEAN);
+      // w279: guard outlined to fuelFresh (see buildClass); the hot
+      // backedge keeps one aload + invokestatic, no fuel getfield here.
+      m.codegen().needFuelFreshHelper = true;
+      cb.aload(1);
+      cb.invokestatic(m.codegen().thisClass, "fuelFresh", MT_FIBER_Z);
       Label slow = cb.newLabel();
       cb.ifeq(slow);
-      cb.aload(1);
-      cb.getfield(CD_FIBER, "fuel", CD_long);
-      cb.lconst_1();
-      cb.lcmp();
-      cb.ifle(slow);
       cb.goto_(go);
       cb.labelBinding(slow);
     }
@@ -26495,17 +26513,11 @@ final class Codegen {
     cb.aload(1);
     cb.invokevirtual(thisClass, "b" + returnLabel, MT_BLOCK);
     cb.istore(st.slot());
-    Label rel = cb.newLabel();
-    Label done = cb.newLabel();
-    cb.iload(st.slot());
-    ldcInt(cb, Abi.BLOCK);
-    cb.if_icmpne(rel);
-    cb.goto_(done);
-    cb.labelBinding(rel);
+    // w279: outlined release bracket (release unless BLOCK; see releaseTail).
+    m.codegen().needReleaseTailHelper = true;
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MT_VOID);
-    cb.labelBinding(done);
     cb.iload(st.slot());
+    cb.invokestatic(m.codegen().thisClass, "releaseTail", MT_FIBER_I_I);
     cb.ireturn();
     cb.labelBinding(bounce);
     cb.iload(st.slot());

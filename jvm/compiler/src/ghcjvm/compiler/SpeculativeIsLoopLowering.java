@@ -1180,11 +1180,16 @@ public final class SpeculativeIsLoopLowering {
         OpE mayOvf = new OpE(primop("mulIntMayOflo#"),
             List.of(new VarArg(accH.id()), new VarArg(xH.id())),
             List.of(Rep.INT), null);
+        // w279: hot recCall rides the default arm (as in add/sub above);
+        // the cold slowCall is the lit-1 arm. Exact: mulIntMayOflo#'s
+        // emitter (IntFamily via CompareFamily.selectNonzero,
+        // x | -x >>> 31) has codomain {0,1}, so lit-1/default partition
+        // the nonzero/zero outcomes with no third case.
         CaseE check = new CaseE(mayOvf, tmpBinder(taken, "cW", rep),
             new AltType("prim", 0, null, Rep.INT),
             List.of(
-                new Alt("lit", null, intLit(0), List.of(), recCall),
-                new Alt("default", null, null, List.of(), slowCall)));
+                new Alt("lit", null, intLit(1), List.of(), slowCall),
+                new Alt("default", null, null, List.of(), recCall)));
         yield primCase(update, rH, check);
       }
       default -> throw refuse("unsupported outer operator " + outer);
