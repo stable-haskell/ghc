@@ -835,9 +835,17 @@ strictPrimopArityOk name supplied = case strictPrimopArity name of
   Nothing -> True
 
 -- | Fail closed when a strict scalar primop is applied to the wrong
--- number of arguments; @ctx@ names the lowering site.
+-- number of arguments; @ctx@ names the lowering site. A negative
+-- supplied count fails closed for every name, strict or unknown:
+-- counts reach here from @length@ in production, so a negative is
+-- a corrupt hand-built frame shape, and the unknown-name stub path
+-- must not silently accept it (see Note [Fail-closed PAP frame
+-- shapes] in 'JvmClosureLower').
 checkStrictPrimopArity :: String -> String -> Int -> Either String ()
 checkStrictPrimopArity ctx name supplied
+  | supplied < 0 =
+      Left (ctx ++ ": primop supplied count out of range: " ++ name
+        ++ " got " ++ show supplied)
   | strictPrimopArityOk name supplied = Right ()
   | otherwise = case strictPrimopArity name of
       Just want -> Left (ctx ++ ": primop arity mismatch: " ++ name

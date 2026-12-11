@@ -42,6 +42,9 @@ module JvmClosureLower
   , cafLoopMessage
   , PapPlan (..)
   , papPlanFor
+  , checkPapArgs
+  , checkFunDescriptor
+  , checkNullaryWorkerDesc
   , cyclicTupleCarrier
   , WorkerCallPlan (..)
   , workerCallPlan
@@ -331,6 +334,74 @@ papPlanFor arity supplied
   | supplied == arity = SaturatedDirect
   | supplied < arity = UnderApplied
   | otherwise = OverApplied
+
+-- Note [Fail-closed PAP frame shapes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'papPlanFor' is a total classifier, but a negative count has no
+-- reading: @papPlanFor (-1) 0@ reported 'OverApplied' and a
+-- negative supplied count reported 'UnderApplied', so a corrupt
+-- arity record (or a hand-built call site passing one) planned a
+-- saturated worker as an over-application chain whose frame
+-- indices (argument slots @0..arity-1@) were nonsense. The
+-- multi-argument PAP, local-application, and external-application
+-- sites in 'MstgToJvmClass' now route through 'checkPapArgs',
+-- which refuses negative counts at the lowering boundary and
+-- otherwise returns exactly the 'papPlanFor' verdict, so every
+-- valid program plans identically and every corrupt shape fails
+-- closed where it is diagnosable. The same discipline guards the
+-- two generated-frame boundaries below: 'checkFunDescriptor'
+-- refuses a worker descriptor whose parameter prefix does not
+-- match the capture fields (the old @drop captures@ in
+-- 'MstgToJvmClass.emitFunClass' silently yielded a zero-arity
+-- @apply@ frame for a short descriptor), and
+-- 'checkNullaryWorkerDesc' refuses a non-nullary worker descriptor
+-- for a top-thunk @compute@ that invokes it with no arguments.
+-- See Note [Fail-closed PAP frame shapes].
+
+-- | Fail closed on a negative PAP shape; otherwise the
+-- 'papPlanFor' verdict for @supplied@ against @arity@. @ctx@ names
+-- the lowering site.
+checkPapArgs :: String -> Int -> Int -> Either String PapPlan
+checkPapArgs ctx arity supplied
+  | arity < 0 =
+      Left (ctx ++ ": pap arity out of range: arity=" ++ show arity
+        ++ " supplied=" ++ show supplied)
+  | supplied < 0 =
+      Left (ctx ++ ": pap supplied count out of range: arity="
+        ++ show arity ++ " supplied=" ++ show supplied)
+  | otherwise = Right (papPlanFor arity supplied)
+
+-- | Fail closed when a worker descriptor cannot frame the closure
+-- it carries: the descriptor parameter spellings must begin with
+-- exactly the capture field spellings (in capture order), and the
+-- remaining suffix is the parameter list @apply@ unboxes. Returns
+-- the parameter count. Without this gate a descriptor shorter
+-- than the capture list (or with a skewed capture position)
+-- emitted an @apply@ whose locals and stack frame disagreed with
+-- the static worker it invoked, surfacing only as a HotSpot
+-- @VerifyError@ at class load instead of a lowering refusal.
+checkFunDescriptor :: String -> [String] -> [String] -> Either String Int
+checkFunDescriptor ctx captureDescs paramDescs
+  | length paramDescs < length captureDescs =
+      Left (ctx ++ ": fun descriptor has " ++ show (length paramDescs)
+        ++ " parameter(s) for " ++ show (length captureDescs)
+        ++ " capture(s)")
+  | take (length captureDescs) paramDescs /= captureDescs =
+      Left (ctx ++ ": fun descriptor capture prefix mismatch: captures="
+        ++ show captureDescs ++ " params=" ++ show paramDescs)
+  | otherwise = Right (length paramDescs - length captureDescs)
+
+-- | Fail closed when a top-thunk worker descriptor is not
+-- nullary: the generated @compute@ invokes the worker with zero
+-- arguments, so any parameter in the descriptor would frame an
+-- @invokestatic@ whose stack disagrees with the callee locals.
+checkNullaryWorkerDesc :: String -> [String] -> Either String ()
+checkNullaryWorkerDesc ctx paramDescs
+  | null paramDescs = Right ()
+  | otherwise =
+      Left (ctx ++ ": top-thunk worker takes "
+        ++ show (length paramDescs) ++ " parameter(s), compute passes 0: "
+        ++ show paramDescs)
 
 -- | Carrier class for a cyclic unboxed tuple of the given arity:
 -- arities 2-4 ride the shared @Tuple2..4@ carriers (whose fields

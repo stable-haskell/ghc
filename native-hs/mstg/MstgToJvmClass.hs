@@ -3214,6 +3214,11 @@ topFunClass info owner name = case tiFunClass info of
 emitFunClass :: String -> String -> [(AstIdent, VType)] -> String -> String -> VType
              -> Either String (String, BS.ByteString)
 emitFunClass funCls owner captures worker desc ret = do
+  -- See Note [Fail-closed PAP frame shapes] in 'JvmClosureLower':
+  -- refuse a descriptor whose capture prefix does not frame this
+  -- closure instead of emitting an @apply@ with a skewed frame.
+  _ <- Closure.checkFunDescriptor ("jvm-bridge: fun class " ++ funCls)
+    (map (fieldDesc . snd) captures) (map fieldDesc (descParamTypes desc))
   let capNames = Closure.closureFieldNames (length captures)
       capFields =
         [FieldSpec field (fieldDesc vtype) 0x0001 | (field, (_, vtype)) <- zip capNames captures]
@@ -3328,6 +3333,11 @@ emitThunkClass thunkCls captures bodyMaxLocals bodyOps ret handlers = do
 emitTopThunkClass :: String -> String -> String -> String -> VType
                   -> Either String (String, BS.ByteString)
 emitTopThunkClass thunkCls owner worker desc ret = do
+  -- See Note [Fail-closed PAP frame shapes] in 'JvmClosureLower':
+  -- @compute@ invokes the worker with no arguments, so a non-nullary
+  -- descriptor would emit a frame disagreeing with the callee.
+  _ <- Closure.checkNullaryWorkerDesc ("jvm-bridge: top thunk " ++ thunkCls)
+    (map fieldDesc (descParamTypes desc))
   let ctor = AsmMethod "<init>" "()V" 0x0001 1 [VRef]
         [OLoadRef 0, OInvokeSpecial "bridge/rt/Thunk" "<init>" "()V", OReturn] []
       computeM = AsmMethod "compute" Closure.thunkComputeDesc 0x0001 1 [VRef]
@@ -6546,45 +6556,49 @@ cThrowErrorApp _name info args st
 -- the full array, unboxing to the declared result. Arity mismatches
 -- route through the 'Fun' adapter and the 'Pap' machinery.
 cExtApp :: ExtInfo -> [AstArg] -> CState -> Either String (VType, [Op], CState)
-cExtApp info args st = case Closure.papPlanFor (eiArity info) (length args) of
-  Closure.SaturatedDirect -> do
-    (split, st1) <- cArgsSplit args st
-    let (arrayOps, arraySlot, st2) = boxArgsToArray split st1
-    Right (eiRet info
-      , arrayOps
-        ++ [ OLoadRef arraySlot
-           , OInvokeStatic (eiOwner info) (eiMethod info) extStubDesc
-           ]
-        ++ unboxOps (eiRet info)
-      , st2)
-  Closure.UnderApplied ->
-    cUnderApp [ONew (eiFun info), ODup, OInvokeSpecial (eiFun info) "<init>" "()V"] args st
-  Closure.OverApplied ->
-    cOverApp [ONew (eiFun info), ODup, OInvokeSpecial (eiFun info) "<init>" "()V"] args (eiRet info) st
+cExtApp info args st = do
+  plan <- Closure.checkPapArgs "jvm-bridge: external application" (eiArity info) (length args)
+  case plan of
+    Closure.SaturatedDirect -> do
+      (split, st1) <- cArgsSplit args st
+      let (arrayOps, arraySlot, st2) = boxArgsToArray split st1
+      Right (eiRet info
+        , arrayOps
+          ++ [ OLoadRef arraySlot
+             , OInvokeStatic (eiOwner info) (eiMethod info) extStubDesc
+             ]
+          ++ unboxOps (eiRet info)
+        , st2)
+    Closure.UnderApplied ->
+      cUnderApp [ONew (eiFun info), ODup, OInvokeSpecial (eiFun info) "<init>" "()V"] args st
+    Closure.OverApplied ->
+      cOverApp [ONew (eiFun info), ODup, OInvokeSpecial (eiFun info) "<init>" "()V"] args (eiRet info) st
 
 -- | Compile an application of a local closure value. Saturated calls
 -- reload the captures from the closure object and invoke the static
 -- worker; under-applications allocate a @Pap@ node; over-applications
 -- chain through the runtime dispatcher.
 cLocalApp :: AstIdent -> LocalFun -> [AstArg] -> CState -> Either String (VType, [Op], CState)
-cLocalApp fun local args st = case Closure.papPlanFor (lfArity local) (length args) of
-  -- Local closures always carry positive arity (nullary locals ride
-  -- thunks, never 'LocalFun'), so 'SaturatedDirect' here coincides
-  -- with 'Closure.workerCallPlan' DirectWorker.
-  Closure.SaturatedDirect -> do
-    (slot, _) <- lookupLocal fun st
-    (split, st1) <- cArgsSplit args st
-    (ops, st2) <- coerceSplit split (lfParams local) st1
-    let reload = concat
-          [ [OLoadRef slot, OGetField (lfClass local) field (fieldDesc vtype)]
-          | (field, vtype) <- lfCaptures local
-          ]
-    Right (lfRet local
-      , reload ++ ops ++ [OInvokeStatic (lfOwner local) (lfWorker local) (lfDesc local)], st2)
-  Closure.UnderApplied -> cPapAlloc fun local args st
-  Closure.OverApplied -> do
-    (slot, _) <- lookupLocal fun st
-    cOverApp [OLoadRef slot, OCheckCast "bridge/rt/Fun"] args (lfRet local) st
+cLocalApp fun local args st = do
+  plan <- Closure.checkPapArgs "jvm-bridge: local application" (lfArity local) (length args)
+  case plan of
+    -- Local closures always carry positive arity (nullary locals ride
+    -- thunks, never 'LocalFun'), so 'SaturatedDirect' here coincides
+    -- with 'Closure.workerCallPlan' DirectWorker.
+    Closure.SaturatedDirect -> do
+      (slot, _) <- lookupLocal fun st
+      (split, st1) <- cArgsSplit args st
+      (ops, st2) <- coerceSplit split (lfParams local) st1
+      let reload = concat
+            [ [OLoadRef slot, OGetField (lfClass local) field (fieldDesc vtype)]
+            | (field, vtype) <- lfCaptures local
+            ]
+      Right (lfRet local
+        , reload ++ ops ++ [OInvokeStatic (lfOwner local) (lfWorker local) (lfDesc local)], st2)
+    Closure.UnderApplied -> cPapAlloc fun local args st
+    Closure.OverApplied -> do
+      (slot, _) <- lookupLocal fun st
+      cOverApp [OLoadRef slot, OCheckCast "bridge/rt/Fun"] args (lfRet local) st
 
 -- | Allocate anonymous temp slots without binding names.
 allocTemps :: [VType] -> CState -> ([Int], CState)
