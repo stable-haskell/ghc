@@ -708,6 +708,24 @@ public final class ApplyBootstrap {
   // per-site (wNeed, rNeed) peak headroom constants match Apply's own
   // resolveIndirectionPap call sites.
 
+  /*
+   * Note [W285 Flattened PIC Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The invokedynamic PIC chain is capped at two shapes (see
+   * {@link #MAX_DEPTH}), so steady-state sites are monomorphic or
+   * bimorphic and C2's {@code TypeProfileWidth = 2} budget applies.
+   * The nine general guards used to duplicate the guardPap +
+   * fun/counts tail verbatim; they now delegate to the single
+   * {@code testShape} tail below (one canonical copy per lane, each
+   * delegator under HotSpot's 35-byte inline budget), and the exact
+   * guards delegate to the one {@code testExactPap} cast. The
+   * bare-Info arm of {@code guardPap} rides the cold
+   * {@code guardInfoPap} twin (identical verdicts; arity-0 keeps the
+   * fault path). Settled-Pap targets never touch the Thunk peek, and
+   * the peek itself never mutates fuel (guard misses stay
+   * side-effect-free) — INV-RTS-004 acquire/release pairing over the
+   * single multiplexed slot word is unchanged.
+   */
   private static Pap guardPap(Fiber f, Object target, int wNeed, int rNeed) {
     if (target instanceof Pap p) {
       return p;
@@ -715,6 +733,11 @@ public final class ApplyBootstrap {
     if (target instanceof Thunk t) {
       return Apply.peekIndirectionPap(f, t, wNeed, rNeed);
     }
+    return guardInfoPap(target);
+  }
+
+  /** Cold bare-FUNCTION-Info arm of {@link #guardPap} (See Note [W285]). */
+  private static Pap guardInfoPap(Object target) {
     // Wave 32C: bare FUNCTION Info targets (zero-capture fully-unsaturated
     // function values) resolve to a cached zero-capture Pap so PIC sites
     // stabilize instead of spinning on fallback forever. Arity-0 keeps the
@@ -765,50 +788,48 @@ public final class ApplyBootstrap {
     return n.words.length == cw && n.refs.length == cr;
   }
 
-  static boolean testVoid(Fiber f, Object target, Info fun, int cw, int cr) {
-    Pap p = guardPap(f, target, 0, 1);
+  // See Note [W285 Flattened PIC Guards]: one canonical guard tail.
+  private static boolean testShape(
+      Fiber f, Object target, Info fun, int cw, int cr, int wNeed, int rNeed) {
+    Pap p = guardPap(f, target, wNeed, rNeed);
     return p != null && p.fun == fun && matchesCounts(p, cw, cr);
+  }
+
+  static boolean testVoid(Fiber f, Object target, Info fun, int cw, int cr) {
+    return testShape(f, target, fun, cw, cr, 0, 1);
   }
 
   static boolean testRef(Fiber f, Object target, Object arg, Info fun, int cw, int cr) {
-    Pap p = guardPap(f, target, 0, 3);
-    return p != null && p.fun == fun && matchesCounts(p, cw, cr);
+    return testShape(f, target, fun, cw, cr, 0, 3);
   }
 
   static boolean testWord(Fiber f, Object target, long arg, Info fun, int cw, int cr) {
-    Pap p = guardPap(f, target, 1, 2);
-    return p != null && p.fun == fun && matchesCounts(p, cw, cr);
+    return testShape(f, target, fun, cw, cr, 1, 2);
   }
 
   static boolean testRR(
       Fiber f, Object target, Object a0, Object a1, Info fun, int cw, int cr) {
-    Pap p = guardPap(f, target, 0, 5);
-    return p != null && p.fun == fun && matchesCounts(p, cw, cr);
+    return testShape(f, target, fun, cw, cr, 0, 5);
   }
 
   static boolean testRW(Fiber f, Object target, Object a0, long a1, Info fun, int cw, int cr) {
-    Pap p = guardPap(f, target, 1, 4);
-    return p != null && p.fun == fun && matchesCounts(p, cw, cr);
+    return testShape(f, target, fun, cw, cr, 1, 4);
   }
 
   static boolean testWR(Fiber f, Object target, long a0, Object a1, Info fun, int cw, int cr) {
-    Pap p = guardPap(f, target, 1, 4);
-    return p != null && p.fun == fun && matchesCounts(p, cw, cr);
+    return testShape(f, target, fun, cw, cr, 1, 4);
   }
 
   static boolean testWW(Fiber f, Object target, long a0, long a1, Info fun, int cw, int cr) {
-    Pap p = guardPap(f, target, 2, 3);
-    return p != null && p.fun == fun && matchesCounts(p, cw, cr);
+    return testShape(f, target, fun, cw, cr, 2, 3);
   }
 
   static boolean testRV(Fiber f, Object target, Object arg, Info fun, int cw, int cr) {
-    Pap p = guardPap(f, target, 0, 4);
-    return p != null && p.fun == fun && matchesCounts(p, cw, cr);
+    return testShape(f, target, fun, cw, cr, 0, 4);
   }
 
   static boolean testWV(Fiber f, Object target, long arg, Info fun, int cw, int cr) {
-    Pap p = guardPap(f, target, 1, 3);
-    return p != null && p.fun == fun && matchesCounts(p, cw, cr);
+    return testShape(f, target, fun, cw, cr, 1, 3);
   }
 
   /**
@@ -822,34 +843,27 @@ public final class ApplyBootstrap {
    * uses a single {@link MethodHandles#insertArguments} with no extra
    * {@code BoundMethodHandle} reinvoker frames.
    */
+  // See Note [W285 Flattened PIC Guards]: one canonical exact cast.
   static boolean testExactPap(Object target, Class<?> cls, Info fun, int arityLeft) {
-    return target != null
-        && target.getClass() == cls
-        && ((Pap) target).fun == fun
-        && ((Pap) target).arityLeft == arityLeft;
+    if (target == null || target.getClass() != cls) {
+      return false;
+    }
+    Pap p = (Pap) target;
+    return p.fun == fun && p.arityLeft == arityLeft;
   }
 
   static boolean testExactVoid(Fiber f, Object target, Class<?> cls, Info fun, int arityLeft) {
-    return target != null
-        && target.getClass() == cls
-        && ((Pap) target).fun == fun
-        && ((Pap) target).arityLeft == arityLeft;
+    return testExactPap(target, cls, fun, arityLeft);
   }
 
   static boolean testExactRef(
       Fiber f, Object target, Object arg, Class<?> cls, Info fun, int arityLeft) {
-    return target != null
-        && target.getClass() == cls
-        && ((Pap) target).fun == fun
-        && ((Pap) target).arityLeft == arityLeft;
+    return testExactPap(target, cls, fun, arityLeft);
   }
 
   static boolean testExactWord(
       Fiber f, Object target, long arg, Class<?> cls, Info fun, int arityLeft) {
-    return target != null
-        && target.getClass() == cls
-        && ((Pap) target).fun == fun
-        && ((Pap) target).arityLeft == arityLeft;
+    return testExactPap(target, cls, fun, arityLeft);
   }
 
   /** Link-time method types of the exact-prefix guards (0 {@code dropArguments}). */

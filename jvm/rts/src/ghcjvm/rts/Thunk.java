@@ -2247,6 +2247,19 @@ public sealed class Thunk implements Blocker
       return super.payload();
     }
 
+    // See Note [W285 Flattened WHNF Peek] on the base method.
+    @Override
+    public Object unwrapWhnfOrNull() {
+      Object cur = slotAcquire();
+      if (cur == W1_EVALUATED) {
+        return boxedW1();
+      }
+      if (cur == UNEVAL_SENTINEL || cur instanceof Fiber || cur instanceof ContendedBlackhole) {
+        return null;
+      }
+      return unboxPayload(cur);
+    }
+
     /**
      * Update-frame completion for scalar bodies. A {@code Con.W1} result
      * completes unboxed through {@link #updateW1} (scalar bodies may either
@@ -2719,6 +2732,19 @@ public sealed class Thunk implements Blocker
         return boxSettled();
       }
       return super.payload();
+    }
+
+    // See Note [W285 Flattened WHNF Peek] on the base method.
+    @Override
+    public Object unwrapWhnfOrNull() {
+      Object cur = slotAcquire();
+      if (cur == SETTLED_PRIM) {
+        return boxSettled();
+      }
+      if (cur == UNEVAL_SENTINEL || cur instanceof Fiber || cur instanceof ContendedBlackhole) {
+        return null;
+      }
+      return unboxPayload(cur);
     }
 
     /**
@@ -4666,22 +4692,30 @@ public sealed class Thunk implements Blocker
    * ADR 0013 multiplexes state and payload into this one reference, so
    * the single acquire can never observe a torn state/payload pair.
    */
-  public final Object unwrapWhnfOrNull() {
+  /*
+   * Note [W285 Flattened WHNF Peek]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The single-thread WHNF peek sits on every force/apply hot loop, so
+   * the base shape (every flat carrier plus {@code Selector}/{@code N})
+   * carries only the slot decode: one {@link #slotAcquire} (plain read
+   * under the single-carrier poll, else one {@code getAcquire} pairing
+   * the publisher's release store over the one multiplexed word,
+   * INV-RTS-004 unchanged), the sentinel/black-hole refusals, and the
+   * collision-carrier unwrap. That straight line is under HotSpot's
+   * 35-byte {@code MaxInlineSize}, so C2 inlines it unconditionally at
+   * monomorphic sites. The two scalar marker shapes ({@link ThunkW1},
+   * {@link PrimResult}) override this method with the identical decode
+   * plus their marker arm (one read, marker first): dispatch is
+   * bimorphic at worst, inside C2's {@code TypeProfileWidth = 2}
+   * inline budget, and verdicts are byte-identical to the old final
+   * method (marker checks were already gated on the receiver's class).
+   * No safepoint, lock, or blocking call sits between poll and decode;
+   * no explicit-stack state is touched (INV-STACK-001..005).
+   */
+  public Object unwrapWhnfOrNull() {
     Object cur = slotAcquire();
     if (cur == UNEVAL_SENTINEL || cur instanceof Fiber || cur instanceof ContendedBlackhole) {
       return null;
-    }
-    // Wave 41B: the W1_EVALUATED marker is an internal sentinel, never a
-    // value. Surface the memoized canonical box instead.
-    // See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
-    if (cur == ThunkW1.W1_EVALUATED && this instanceof ThunkW1 w1) {
-      return w1.boxedW1();
-    }
-    // Wave 41-02: the SETTLED_PRIM marker is an internal sentinel, never a
-    // value. Surface the on-demand box instead (never cached on the thunk).
-    // See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
-    if (cur == PrimResult.SETTLED_PRIM && this instanceof PrimResult pr) {
-      return pr.boxSettled();
     }
     return unboxPayload(cur);
   }

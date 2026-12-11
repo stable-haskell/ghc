@@ -1607,36 +1607,63 @@ public final class Apply {
     return (words == 1 && refs == 1) || (words == 2 && refs == 1) || (words == 1 && refs == 2);
   }
 
+  /*
+   * Note [W285 Flattened Monomorphic Apply Entries]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The one-lane apply entries are the innermost invokedynamic targets,
+   * so the settled-Pap shape (monomorphic at steady-state sites) is
+   * tested first and dispatches straight to the flat {@code Pap}
+   * saturating arm with no {@link #asPap} fault machinery on the hot
+   * line. The Thunk-indirection and bare-Info arms (bimorphic at most)
+   * ride the cold twins below with identical order, fuel debits
+   * ({@link #resolveIndirectionPap}), headroom peaks, and explicit-stack
+   * effects (INV-STACK-001..005, INV-RTS-004 unchanged: the acquire
+   * chase the cold twin runs pairs with the publisher's release store
+   * exactly as before). Each hot entry is a Pap test plus one virtual
+   * call plus one cold call, under HotSpot's 35-byte inline budget;
+   * {@code apply1W}/{@code apply1R} delegate to the same bodies they
+   * duplicated verbatim, so there is one canonical copy per lane.
+   */
   /** Apply one word-lane argument to {@code target}. */
   public static int applyWord(Fiber f, Object target, long w) {
+    if (target instanceof Pap pap) {
+      return pap.apply1W(f, w);
+    }
+    return applyWordCold(f, target, w);
+  }
+
+  /** Cold Thunk/bare-Info arms of {@link #applyWord} (See Note [W285]). */
+  private static int applyWordCold(Fiber f, Object target, long w) {
     if (target instanceof Thunk thunk) {
       Pap ind = resolveIndirectionPap(f, thunk, 1, 2);
       if (ind == null) {
         return enterThenApplyWord(f, thunk, w);
       }
-      target = ind;
+      return ind.apply1W(f, w);
     }
     Pap pap = asPap(f, target);
-    if (pap == null) {
-      return Abi.FAULT;
-    }
-    return pap.apply1W(f, w);
+    return pap == null ? Abi.FAULT : pap.apply1W(f, w);
   }
 
   /** Apply one reference-lane argument to {@code target}. */
   public static int applyRef(Fiber f, Object target, Object arg) {
+    if (target instanceof Pap pap) {
+      return pap.apply1R(f, arg);
+    }
+    return applyRefCold(f, target, arg);
+  }
+
+  /** Cold Thunk/bare-Info arms of {@link #applyRef} (See Note [W285]). */
+  private static int applyRefCold(Fiber f, Object target, Object arg) {
     if (target instanceof Thunk thunk) {
       Pap ind = resolveIndirectionPap(f, thunk, 0, 3);
       if (ind == null) {
         return enterThenApplyRef(f, thunk, arg);
       }
-      target = ind;
+      return ind.apply1R(f, arg);
     }
     Pap pap = asPap(f, target);
-    if (pap == null) {
-      return Abi.FAULT;
-    }
-    return pap.apply1R(f, arg);
+    return pap == null ? Abi.FAULT : pap.apply1R(f, arg);
   }
 
   /**
@@ -1766,36 +1793,14 @@ public final class Apply {
   // subclasses (ISO-05). No {@code Fiber.w}/{@code Fiber.r} traffic and no
   // {@code EvalBootstrap} PIC is consulted to dispatch.
 
-  /** W28 typed one-word apply (cf. {@link #applyWord}). */
+  /** W28 typed one-word apply: the {@link #applyWord} body verbatim (W285). */
   public static int apply1W(Fiber f, Object target, long w) {
-    if (target instanceof Thunk thunk) {
-      Pap ind = resolveIndirectionPap(f, thunk, 1, 2);
-      if (ind == null) {
-        return enterThenApplyWord(f, thunk, w);
-      }
-      target = ind;
-    }
-    Pap pap = asPap(f, target);
-    if (pap == null) {
-      return Abi.FAULT;
-    }
-    return pap.apply1W(f, w);
+    return applyWord(f, target, w);
   }
 
-  /** W28 typed one-reference apply (cf. {@link #applyRef}). */
+  /** W28 typed one-reference apply: the {@link #applyRef} body verbatim (W285). */
   public static int apply1R(Fiber f, Object target, Object arg) {
-    if (target instanceof Thunk thunk) {
-      Pap ind = resolveIndirectionPap(f, thunk, 0, 3);
-      if (ind == null) {
-        return enterThenApplyRef(f, thunk, arg);
-      }
-      target = ind;
-    }
-    Pap pap = asPap(f, target);
-    if (pap == null) {
-      return Abi.FAULT;
-    }
-    return pap.apply1R(f, arg);
+    return applyRef(f, target, arg);
   }
 
   /** W28 typed two-word apply (cf. {@link #applyWW}). */
