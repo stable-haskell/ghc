@@ -121,6 +121,77 @@ public final class DirectoryAndProcessOps {
     }
   }
 
+  /*
+   * Note [Errno publication on the -1 legs]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every int/long leg here answers -1 fail-closed and the Haskell
+   * caller then reads the device errno cell (`throwErrnoIfMinus1`);
+   * a leg that returns -1 without publishing leaves a STALE cell from
+   * an unrelated earlier call, so the IOError type/message is wrong
+   * (the w294 Pixel mkdirExists/process shape). The process legs
+   * below already publish (see Note [Wait status decoding]); the
+   * filesystem legs now publish identically: EINVAL for an empty/
+   * traversal/out-of-range refusal, the mapped POSIX code for a real
+   * filesystem failure. Success never touches the cell (C semantics).
+   */
+  private static final int ENOENT = 2;
+  private static final int EACCES = 13;
+  private static final int EEXIST = 17;
+  private static final int ENOTDIR = 20;
+  private static final int EISDIR = 21;
+  private static final int ENOTEMPTY = enotempty();
+
+  private static int enotempty() {
+    return System.getProperty("os.name", "").startsWith("Mac") ? 66 : 39;
+  }
+
+  /** Publish {@code errno} and answer the fail-closed sentinel. */
+  private static int fail(int errno) {
+    DeviceErrno.set(errno);
+    return OP_FAILED;
+  }
+
+  /** Map a failure to its POSIX errno, publish it, answer {@code -1}. */
+  private static int failWith(Throwable failure) {
+    return fail(errnoForIo(failure));
+  }
+
+  /** POSIX errno for a filesystem failure (mirrors WithFileIoOps). */
+  static int errnoForIo(Throwable failure) {
+    if (failure instanceof java.nio.file.FileAlreadyExistsException) {
+      return EEXIST;
+    }
+    if (failure instanceof java.nio.file.NoSuchFileException) {
+      return ENOENT;
+    }
+    if (failure instanceof java.nio.file.AccessDeniedException) {
+      return EACCES;
+    }
+    if (failure instanceof java.nio.file.DirectoryNotEmptyException) {
+      return ENOTEMPTY;
+    }
+    if (failure instanceof java.nio.file.NotDirectoryException) {
+      return ENOTDIR;
+    }
+    if (failure instanceof IOException e) {
+      String m = e.getMessage();
+      if (m != null) {
+        if (m.contains("Is a directory")) return EISDIR;
+        if (m.contains("Directory not empty")) return ENOTEMPTY;
+        if (m.contains("File exists")) return EEXIST;
+        if (m.contains("No such file")) return ENOENT;
+        if (m.contains("Permission denied")) return EACCES;
+        if (m.contains("Not a directory")) return ENOTDIR;
+        if (m.contains("error=2")) return ENOENT;
+        if (m.contains("error=13")) return EACCES;
+      }
+    }
+    if (failure instanceof SecurityException) {
+      return EACCES;
+    }
+    return DeviceErrno.EIO;
+  }
+
   /**
    * Create a single directory. Returns {@code 0} on success,
    * {@code -1} when the path is empty, traverses, already exists,
@@ -129,13 +200,13 @@ public final class DirectoryAndProcessOps {
   public static int mkdir(String path) {
     Path p = checkedPath(path);
     if (p == null) {
-      return OP_FAILED;
+      return fail(DeviceErrno.EINVAL);
     }
     try {
       Files.createDirectory(p);
       return 0;
     } catch (IOException | RuntimeException e) {
-      return OP_FAILED;
+      return failWith(e);
     }
   }
 
@@ -147,16 +218,19 @@ public final class DirectoryAndProcessOps {
   public static int rmdir(String path) {
     Path p = checkedPath(path);
     if (p == null) {
-      return OP_FAILED;
+      return fail(DeviceErrno.EINVAL);
     }
     try {
-      if (!Files.isDirectory(p)) {
-        return OP_FAILED;
+      if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS)) {
+        return fail(ENOENT);
+      }
+      if (!Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) {
+        return fail(ENOTDIR);
       }
       Files.delete(p);
       return 0;
     } catch (IOException | RuntimeException e) {
-      return OP_FAILED;
+      return failWith(e);
     }
   }
 
@@ -170,13 +244,13 @@ public final class DirectoryAndProcessOps {
     Path src = checkedPath(from);
     Path dst = checkedPath(to);
     if (src == null || dst == null) {
-      return OP_FAILED;
+      return fail(DeviceErrno.EINVAL);
     }
     try {
       Files.move(src, dst);
       return 0;
     } catch (IOException | RuntimeException e) {
-      return OP_FAILED;
+      return failWith(e);
     }
   }
 
@@ -194,32 +268,19 @@ public final class DirectoryAndProcessOps {
     if (p == null) {
       // w274: publish errno like C unlink on the -1 path (EINVAL for
       // empty/traversal), so throwErrnoIfMinus1 in base reads it.
-      DeviceErrno.set(DeviceErrno.EINVAL);
-      return OP_FAILED;
+      return fail(DeviceErrno.EINVAL);
     }
     try {
       if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) {
-        DeviceErrno.set(21); // EISDIR
-        return OP_FAILED;
+        return fail(EISDIR);
       }
       if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS)) {
-        DeviceErrno.set(2); // ENOENT
-        return OP_FAILED;
+        return fail(ENOENT);
       }
       Files.delete(p);
       return 0;
-    } catch (java.nio.file.NoSuchFileException e) {
-      DeviceErrno.set(2);
-      return OP_FAILED;
-    } catch (java.nio.file.AccessDeniedException e) {
-      DeviceErrno.set(13); // EACCES
-      return OP_FAILED;
-    } catch (java.nio.file.DirectoryNotEmptyException e) {
-      DeviceErrno.set(39); // ENOTEMPTY
-      return OP_FAILED;
     } catch (IOException | RuntimeException e) {
-      DeviceErrno.set(DeviceErrno.EIO);
-      return OP_FAILED;
+      return failWith(e);
     }
   }
 
@@ -526,6 +587,7 @@ public final class DirectoryAndProcessOps {
   public static FileStatus fileStatus(String path) {
     Path p = checkedPath(path);
     if (p == null) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
       return null;
     }
     boolean symlinkPre = Files.isSymbolicLink(p);
@@ -575,6 +637,7 @@ public final class DirectoryAndProcessOps {
             symlink);
       }
     } catch (IOException | RuntimeException e) {
+      DeviceErrno.set(errnoForIo(e));
       return null;
     }
   }
@@ -601,11 +664,13 @@ public final class DirectoryAndProcessOps {
   public static String realpath(String path) {
     Path p = checkedPath(path);
     if (p == null) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
       return null;
     }
     try {
       return p.toRealPath().toString();
     } catch (IOException | RuntimeException e) {
+      DeviceErrno.set(errnoForIo(e));
       return null;
     }
   }
@@ -679,10 +744,16 @@ public final class DirectoryAndProcessOps {
   public static long opendir(String path) {
     Path p = checkedPath(path);
     if (p == null) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
       return INVALID_HANDLE;
     }
     try {
+      if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS)) {
+        DeviceErrno.set(ENOENT);
+        return INVALID_HANDLE;
+      }
       if (!Files.isDirectory(p)) {
+        DeviceErrno.set(ENOTDIR);
         return INVALID_HANDLE;
       }
       List<String> names = new ArrayList<>();
@@ -697,6 +768,7 @@ public final class DirectoryAndProcessOps {
       DIRS.put(fd, new DirHandle(names));
       return fd;
     } catch (IOException | RuntimeException e) {
+      DeviceErrno.set(errnoForIo(e));
       return INVALID_HANDLE;
     }
   }
@@ -726,7 +798,10 @@ public final class DirectoryAndProcessOps {
    * {@code -1} for an unknown handle (including a process handle).
    */
   public static int closedir(long fd) {
-    return DIRS.remove(fd) != null ? 0 : OP_FAILED;
+    if (DIRS.remove(fd) != null) {
+      return 0;
+    }
+    return fail(DeviceErrno.EBADF);
   }
 
   /**
@@ -801,10 +876,12 @@ public final class DirectoryAndProcessOps {
     for (String a : argv) {
       Objects.requireNonNull(a, "argv element");
       if (a.indexOf('\0') >= 0) {
+        DeviceErrno.set(DeviceErrno.EINVAL);
         return null;
       }
     }
     if (argv.length == 0 || argv[0].isEmpty()) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
       return null;
     }
     if (env != null) {
@@ -813,6 +890,7 @@ public final class DirectoryAndProcessOps {
         String v = e.getValue();
         if (k == null || k.isEmpty() || k.indexOf('=') >= 0 || k.indexOf('\0') >= 0
             || v == null || v.indexOf('\0') >= 0) {
+          DeviceErrno.set(DeviceErrno.EINVAL);
           return null;
         }
       }
@@ -821,6 +899,7 @@ public final class DirectoryAndProcessOps {
     if (cwd != null && !cwd.isEmpty()) {
       dir = checkedPath(cwd);
       if (dir == null) {
+        DeviceErrno.set(DeviceErrno.EINVAL);
         return null;
       }
       if (!dir.isAbsolute()) {
@@ -830,6 +909,7 @@ public final class DirectoryAndProcessOps {
         }
       }
       if (!Files.isDirectory(dir)) {
+        DeviceErrno.set(Files.exists(dir, LinkOption.NOFOLLOW_LINKS) ? ENOTDIR : ENOENT);
         return null;
       }
     }
@@ -863,6 +943,7 @@ public final class DirectoryAndProcessOps {
       PROCS.put(handle, new Child(proc.pid(), proc, null));
       return handle;
     } catch (IOException | RuntimeException e) {
+      DeviceErrno.set(errnoForIo(e));
       return INVALID_HANDLE;
     }
   }
@@ -1162,6 +1243,10 @@ public final class DirectoryAndProcessOps {
         int ignoredDestroy2 = (int) p.actionsDestroy.invokeExact(actions);
       }
       if (rc != 0 || pid <= 0) {
+        // posix_spawnp reports the child-side errno as its return
+        // value (ENOENT for a missing program); publish it so the
+        // Haskell spawn failure reads a fresh cell, not a stale one.
+        DeviceErrno.set(rc != 0 ? rc : DeviceErrno.EIO);
         arena.close();
         return INVALID_HANDLE;
       }
@@ -1174,6 +1259,9 @@ public final class DirectoryAndProcessOps {
       }
       if (e instanceof InterruptedException) {
         Thread.currentThread().interrupt();
+        DeviceErrno.set(DeviceErrno.EINTR);
+      } else {
+        DeviceErrno.set(DeviceErrno.EIO);
       }
       try {
         if (attrLive && attr != null) {
@@ -1240,6 +1328,7 @@ public final class DirectoryAndProcessOps {
       PROCS.put(handle, new Child(proc.pid(), proc, null));
       return handle;
     } catch (IOException | RuntimeException e) {
+      DeviceErrno.set(errnoForIo(e));
       return INVALID_HANDLE;
     }
   }
@@ -1293,6 +1382,7 @@ public final class DirectoryAndProcessOps {
   public static long spawnProcessFd(String[] argv, String cwd,
                                     int stdinFd, int stdoutFd, int stderrFd) {
     if (stdinFd < -1 || stdoutFd < -1 || stderrFd < -1) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
       return INVALID_HANDLE;
     }
     SpawnSpec spec = validateSpawn(argv, cwd, null);
@@ -1317,9 +1407,11 @@ public final class DirectoryAndProcessOps {
       if ((stdinFd >= 0 && PosixFdOps.fcntlRead(stdinFd, PosixFdOps.fcntlGetfd()) < 0)
           || (stdoutFd >= 0 && PosixFdOps.fcntlRead(stdoutFd, PosixFdOps.fcntlGetfd()) < 0)
           || (stderrFd >= 0 && PosixFdOps.fcntlRead(stderrFd, PosixFdOps.fcntlGetfd()) < 0)) {
+        DeviceErrno.set(DeviceErrno.EBADF);
         return INVALID_HANDLE;
       }
     } catch (RuntimeException e) {
+      DeviceErrno.set(DeviceErrno.EBADF);
       return INVALID_HANDLE;
     }
     if (stdinFd >= 0) {
@@ -1731,13 +1823,13 @@ public final class DirectoryAndProcessOps {
     Path src = checkedPath(from);
     Path dst = checkedPath(to);
     if (src == null || dst == null) {
-      return OP_FAILED;
+      return fail(DeviceErrno.EINVAL);
     }
     try {
       Files.createLink(dst, src);
       return 0;
     } catch (IOException | RuntimeException e) {
-      return OP_FAILED;
+      return failWith(e);
     }
   }
 
@@ -1752,13 +1844,13 @@ public final class DirectoryAndProcessOps {
   public static int symlinkPath(String target, String link) {
     Path dst = checkedPath(link);
     if (target == null || dst == null || target.isEmpty()) {
-      return OP_FAILED;
+      return fail(DeviceErrno.EINVAL);
     }
     try {
       Files.createSymbolicLink(dst, Paths.get(target));
       return 0;
     } catch (IOException | RuntimeException e) {
-      return OP_FAILED;
+      return failWith(e);
     }
   }
 
@@ -1782,7 +1874,7 @@ public final class DirectoryAndProcessOps {
   public static int chmodPath(String path, int mode) {
     Path p = checkedPath(path);
     if (p == null || mode < 0 || (mode & ~0777) != 0) {
-      return OP_FAILED;
+      return fail(DeviceErrno.EINVAL);
     }
     try {
       Set<PosixFilePermission> perms = EnumSet.noneOf(PosixFilePermission.class);
@@ -1798,7 +1890,7 @@ public final class DirectoryAndProcessOps {
       Files.setPosixFilePermissions(p, perms);
       return 0;
     } catch (IOException | RuntimeException e) {
-      return OP_FAILED;
+      return failWith(e);
     }
   }
 
@@ -1809,17 +1901,20 @@ public final class DirectoryAndProcessOps {
    */
   public static int accessPath(String path, int mode) {
     Path p = checkedPath(path);
-    if (p == null || (mode & ~7) != 0 || !Files.exists(p, LinkOption.NOFOLLOW_LINKS)) {
-      return OP_FAILED;
+    if (p == null || (mode & ~7) != 0) {
+      return fail(DeviceErrno.EINVAL);
+    }
+    if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS)) {
+      return fail(ENOENT);
     }
     if ((mode & 4) != 0 && !Files.isReadable(p)) {
-      return OP_FAILED;
+      return fail(EACCES);
     }
     if ((mode & 2) != 0 && !Files.isWritable(p)) {
-      return OP_FAILED;
+      return fail(EACCES);
     }
     if ((mode & 1) != 0 && !Files.isExecutable(p)) {
-      return OP_FAILED;
+      return fail(EACCES);
     }
     return 0;
   }
@@ -1830,21 +1925,24 @@ public final class DirectoryAndProcessOps {
    */
   public static int utimePath(String path, long atimeMillis, long mtimeMillis) {
     Path p = checkedPath(path);
-    if (p == null || (!Files.exists(p, LinkOption.NOFOLLOW_LINKS))) {
-      return OP_FAILED;
+    if (p == null) {
+      return fail(DeviceErrno.EINVAL);
+    }
+    if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS)) {
+      return fail(ENOENT);
     }
     try {
       BasicFileAttributeView view =
           Files.getFileAttributeView(p, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
       if (view == null) {
-        return OP_FAILED;
+        return fail(DeviceErrno.EIO);
       }
       FileTime atime = atimeMillis < 0 ? null : FileTime.fromMillis(atimeMillis);
       FileTime mtime = mtimeMillis < 0 ? null : FileTime.fromMillis(mtimeMillis);
       view.setTimes(mtime, atime, null);
       return 0;
     } catch (IOException | RuntimeException e) {
-      return OP_FAILED;
+      return failWith(e);
     }
   }
 
@@ -1873,18 +1971,34 @@ public final class DirectoryAndProcessOps {
   /** {@code mkfifo(path, mode)}; {@code 0}/{@code -1} fail-closed. */
   public static int mkfifoPath(String path, int mode) {
     Path p = checkedPath(path);
-    if (p == null || MKFIFO == null || mode < 0 || (mode & ~07777) != 0) {
-      return OP_FAILED;
+    if (p == null || mode < 0 || (mode & ~07777) != 0) {
+      return fail(DeviceErrno.EINVAL);
+    }
+    if (MKFIFO == null) {
+      return fail(DeviceErrno.EIO);
+    }
+    if (Files.exists(p, LinkOption.NOFOLLOW_LINKS)) {
+      return fail(EEXIST);
+    }
+    Path parent = p.getParent();
+    if (parent != null && !Files.isDirectory(parent)) {
+      return fail(Files.exists(parent, LinkOption.NOFOLLOW_LINKS) ? ENOTDIR : ENOENT);
     }
     try (var arena = java.lang.foreign.Arena.ofConfined()) {
       java.lang.foreign.MemorySegment seg = arena.allocateFrom(path, StandardCharsets.UTF_8);
       int r = (int) MKFIFO.invokeExact(seg, mode);
+      if (r != 0) {
+        // The downcall carries no errno capture; refuse closed with
+        // the generic code rather than publishing a stale cell.
+        return fail(DeviceErrno.EIO);
+      }
       return r;
     } catch (Throwable e) {
       if (e instanceof InterruptedException) {
         Thread.currentThread().interrupt();
+        return fail(DeviceErrno.EINTR);
       }
-      return OP_FAILED;
+      return fail(DeviceErrno.EIO);
     }
   }
 

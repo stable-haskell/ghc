@@ -197,6 +197,12 @@ public final class WithFileIoOps {
   public static final int ESPIPE = 29;
   /** Resource busy: GHC {@code ResourceBusy} ("file is locked"). */
   public static final int EBUSY = 16;
+  /** Illegal byte sequence: 92 on Darwin, 84 on Linux (IconvOps precedent). */
+  public static final int EILSEQ = eilseq();
+
+  private static int eilseq() {
+    return System.getProperty("os.name", "").startsWith("Mac") ? 92 : 84;
+  }
 
   /** One open handle: the channel plus its declared mode bits. */
   public static final class Handle implements AutoCloseable {
@@ -614,11 +620,28 @@ public final class WithFileIoOps {
     }
   }
 
-  /** Read the whole file and apply the handle's newline translation. */
+  /**
+   * Read the whole file and apply the handle's newline translation.
+   * The UTF-8 decode is strict (REPORT, never REPLACE): malformed
+   * bytes refuse closed with an {@code EILSEQ} {@link IoError}
+   * instead of silently materializing U+FFFD, which would hide the
+   * decoding error from the Haskell reader (the w294 decodingerror
+   * shape; CStringOps/IconvOps strict-decode precedent).
+   */
   public static String readAllText(Handle handle) throws IoError {
     Entry entry = liveEntry(handle, "hGetContents");
     byte[] raw = readAll(handle);
-    return translateForRead(new String(raw, StandardCharsets.UTF_8), entry.binary);
+    String text;
+    try {
+      text = StandardCharsets.UTF_8.newDecoder()
+          .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+          .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+          .decode(java.nio.ByteBuffer.wrap(raw))
+          .toString();
+    } catch (java.nio.charset.CharacterCodingException e) {
+      throw new IoError("hGetContents", entry.path, EILSEQ, "invalid byte sequence", e);
+    }
+    return translateForRead(text, entry.binary);
   }
 
   /** Write bytes at the current position. */
@@ -648,7 +671,21 @@ public final class WithFileIoOps {
     if (text == null) {
       throw new IoError("hPutStr", entry.path, EINVAL, "null text", null);
     }
-    writeAll(handle, translateForWrite(text, entry.binary).getBytes(StandardCharsets.UTF_8));
+    String translated = translateForWrite(text, entry.binary);
+    byte[] encoded;
+    try {
+      java.nio.ByteBuffer buf = StandardCharsets.UTF_8.newEncoder()
+          .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+          .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+          .encode(java.nio.CharBuffer.wrap(translated));
+      encoded = new byte[buf.remaining()];
+      buf.get(encoded);
+    } catch (java.nio.charset.CharacterCodingException e) {
+      // Unpaired surrogates have no UTF-8 encoding; refuse closed
+      // like the strict read side instead of writing replacements.
+      throw new IoError("hPutStr", entry.path, EILSEQ, "invalid byte sequence", e);
+    }
+    writeAll(handle, encoded);
   }
 
   /** Set the handle's declared blocking flag (recorded intent; see class note). */
@@ -1461,6 +1498,9 @@ public final class WithFileIoOps {
     }
     if (errno == EBUSY) {
       return "resource busy";
+    }
+    if (errno == EILSEQ) {
+      return "Illegal byte sequence";
     }
     return "Unknown error";
   }
