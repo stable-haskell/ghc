@@ -1019,7 +1019,14 @@ persistUnifiedModules opts hiDir mods = case itoPkgCasDir opts of
     Right () -> fmap sequence (mapM (storeOne casDir) mods)
   where
     fp = unifiedCasFingerprint opts
-    storeOne casDir (name, mm) = do
+    -- Cas-store boundary (Note [W290 Tightened Lint Boundaries]):
+    -- lint before any store IO, under the configured switch, so a
+    -- violating module never enters the store this binary writes
+    -- (the malformed-binder precondition holds even with lint off).
+    storeOne casDir (name, mm) = case enforceLintBoundary "cas-store" (itoLint opts) mm of
+      Left errs -> pure (Left ("pkg-cas: store " ++ name ++ " refused: " ++ unlines (map lintText errs)))
+      Right _ -> storeChecked casDir (name, mm)
+    storeChecked casDir (name, mm) = do
       let nested = inTreeHiPath name
           hiPath = hiDir </> nested ++ ".hi"
       exists <- doesFileExist hiPath
@@ -1061,4 +1068,16 @@ lookupUnifiedModule opts name mm = case itoPkgCasDir opts of
     Left err -> pure (Left err)
     Right () -> do
       loaded <- loadCasModule casDir (unifiedCasFingerprint opts) name (freezeText mm) []
-      pure (fmap (\entry -> (clBmstg entry, clHi entry)) loaded)
+      -- Cas-resume boundary (Note [W290 Tightened Lint Boundaries]):
+      -- a verified hit returns the stored @.bmstg@ bytes verbatim, but
+      -- only after the thawed unit passes the unconditional lint
+      -- boundary -- hash verification proves the bytes are the stored
+      -- bytes, not that a lint-off or older-binary store wrote a
+      -- lint-clean module. A violating entry refuses here instead of
+      -- handing unchecked bytes to the caller's thaw.
+      let resumeChecked entry = case thawAny (clBmstg entry) of
+            Left err -> Left ("pkg-cas: cannot thaw bmstg for " ++ name ++ ": " ++ err)
+            Right stored -> case enforceLintBoundary "cas-resume" True stored of
+              Left errs -> Left ("pkg-cas: " ++ name ++ ": " ++ unlines (map lintText errs))
+              Right _ -> Right (clBmstg entry, clHi entry)
+      pure (loaded >>= resumeChecked)

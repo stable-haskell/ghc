@@ -24,6 +24,7 @@ module MstgLint
   , lintErrors
   , lintModule
   , enforceLintBoundary
+  , malformedBinderErrors
   , hasBinderShadowing
   , hasRepDrift
   , malformedBinderInput
@@ -108,17 +109,29 @@ lintModule mm = case lintErrors mm of
 -- passes through unchanged on success.
 -- See Note [W289 Pre/Post Mstg Lint Boundary].
 enforceLintBoundary :: String -> Bool -> MstgModule -> Either [LintError] MstgModule
-enforceLintBoundary boundary enabled mm = case enabled of
-  False -> case malformedBinderInput mm of
-    True ->
+enforceLintBoundary boundary enabled mm
+  | null boundary =
       Left
-        [ LintError boundary
-            "malformed binder input refused at lint boundary (shadowing or representation drift)"
+        [ LintError "lint-boundary"
+            "empty lint boundary label refused (every boundary names its stage)"
         ]
-    False -> Right mm
-  True -> case lintModule mm of
-    Left errs -> Left (map (prefixBoundary boundary) errs)
-    Right () -> Right mm
+  | otherwise = case enabled of
+      False -> case malformedBinderErrors mm of
+        [] -> Right mm
+        errs -> Left (map (prefixBoundary boundary) errs)
+      True -> case lintModule mm of
+        Left errs -> Left (map (prefixBoundary boundary) errs)
+        Right () -> Right mm
+
+-- | The malformed-binder precondition as structured errors: every
+-- shadowing site and every representation-drift identity in the
+-- module, in 'lintErrors' order. The lint-off boundary reports these
+-- exact sites (prefixed with its stage label) instead of one generic
+-- refusal, so a disabled lint switch never downgrades a diagnosable
+-- precondition failure into an anonymous one.
+-- See Note [W290 Tightened Lint Boundaries].
+malformedBinderErrors :: MstgModule -> [LintError]
+malformedBinderErrors mm = shadowErrors mm ++ repDriftErrors mm
 
 prefixBoundary :: String -> LintError -> LintError
 prefixBoundary boundary err = err {lintScope = boundary ++ ":" ++ lintScope err}
@@ -142,6 +155,33 @@ prefixBoundary boundary err = err {lintScope = boundary ++ ":" ++ lintScope err}
 -- 'runMstgPipeline'. Zero subprocesses: the boundary is a pure check
 -- over the in-memory module.
 -- See Note [W289 Pre/Post Mstg Lint Boundary].
+
+-- Note [W290 Tightened Lint Boundaries]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- W289 labelled every capture\/opt\/decode door, but four loosenesses
+-- remained and w290-g02 closes them at the shared boundary and its two
+-- pipeline callers. First, the lint-off branch collapsed every
+-- malformed-binder refusal into one generic message naming neither
+-- the shadowing binder nor the drifted identity; it now reports the
+-- exact 'malformedBinderErrors' sites, still prefixed with the stage
+-- label, so @-fno-mstg-lint@ downgrades breadth (no full lint) without
+-- downgrading diagnosability. Second, an empty boundary label used to
+-- prefix scopes into anonymous @:<scope>@ strings; the boundary now
+-- refuses fail-closed (even with lint off, even for a clean module):
+-- a stage that cannot name itself may not admit modules. Third, the
+-- CAS doors are boundaries like every other serialized-input door:
+-- 'persist*' refuses to store a module the configured switch would
+-- refuse at @pre-opt@ (label @cas-store@), and every thaw\/lookup of
+-- stored bytes re-lints unconditionally at @cas-resume@, because a
+-- store written under a lint-off session (or by an older binary) is
+-- untrusted input exactly like a @.bmstg@ file. Fourth, the in-tree
+-- merge\/link door routes its final check through the same boundary
+-- at @post-link@ instead of a raw unlabelled 'lintModule' truncated
+-- to five errors, and the malformed-binder precondition now holds
+-- there even when the caller passes @doLint = False@ -- merging is
+-- the last transformation before emission, so no caller switch may
+-- smuggle an unchecked merged unit into a backend.
+-- See Note [W290 Tightened Lint Boundaries].
 
 data Ctx = Ctx
   { ctxProfile :: TargetProfile

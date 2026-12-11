@@ -205,7 +205,7 @@ import PkgCasWriter
   )
 import JvmClosureLower (MutablePlan (..), mutablePlanFor)
 import MstgDriverPipeline (decodeDriverInput, resolveInputFormat, resolvePasses)
-import MstgLint (LintError (..), enforceLintBoundary, lintModule)
+import MstgLint (LintError (..), enforceLintBoundary)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, defaultPipeline, passName, runMstgPipeline)
 import MstgToCilDll (mstgToDll, mstgToDllEntry)
 import MstgToJvmClass (JvmProgram (..), hsXStackClassName, jvmAssembleJar, mstgToJvmProgram)
@@ -1231,11 +1231,15 @@ mergeForLink doLint entry mms = do
     other -> other
   let resolved = resolveBaseMapExternal pruned
   _ <- checkUniqueTopNames resolved
-  if doLint
-    then case lintModule resolved of
-      Left errs -> Left ("link lint failed: " ++ unlines (map fmtLint (take 5 errs)))
-      Right () -> Right resolved
-    else Right resolved
+  -- Labelled post-link boundary (Note [W290 Tightened Lint
+  -- Boundaries]): the merged unit is the exact value every backend
+  -- receives, so it passes the shared boundary at @post-link@ with
+  -- the caller's switch -- full lint when on, and the
+  -- malformed-binder precondition (specific sites, never a generic
+  -- message) even when off. No truncation: every violation is named.
+  case enforceLintBoundary "post-link" doLint resolved of
+    Left errs -> Left ("link lint failed: " ++ unlines (map fmtLint errs))
+    Right checked -> Right checked
 
 -- | Resolve the pure base @map@ external at link time by synthesizing
 -- its definition as a top-level binder of the merged unit and dropping
@@ -2364,7 +2368,15 @@ persistCompiledModules cfg casDir epoch sources mods =
       Right keys -> fmap sequence (mapM (storeOne keys) mods)
   where
     fp = inTreeCasFingerprint cfg epoch
-    storeOne keys cm = case lookup (cmName cm) keys of
+    -- Cas-store boundary (Note [W290 Tightened Lint Boundaries]):
+    -- a module the configured switch would refuse at @pre-opt@ is
+    -- never written into the store, so an all-hit resume can never
+    -- thaw back a unit this binary itself would have refused. The
+    -- malformed-binder precondition holds even with lint off.
+    storeOne keys cm = case enforceLintBoundary "cas-store" (itcLint cfg) (cmOptimized cm) of
+      Left errs -> pure (Left ("pkg-cas: store " ++ cmName cm ++ " refused: " ++ unlines (map fmtLint errs)))
+      Right _ -> storeChecked keys cm
+    storeChecked keys cm = case lookup (cmName cm) keys of
       Nothing -> pure (Left ("pkg-cas: no source for compiled module " ++ cmName cm))
       Just _key -> case [(s, ds) | (n, s, ds) <- sources, n == cmName cm] of
         [] -> pure (Left ("pkg-cas: missing source bytes for " ++ cmName cm))
@@ -2436,16 +2448,25 @@ compileModulesWithCas cfg casDir epoch files =
           Nothing -> Left ("pkg-cas: internal missing load for " ++ name)
           Just (Left err) -> Left err
           Just (Right loaded) -> case (lookup name keys, thawAny (clBmstg loaded)) of
-            (Just key, Right mm) -> Right
-              ( CompiledModule
-                  { cmName = name
-                  , cmIfaceHash = Just (toHexLower (sha256 (clBmstg loaded)))
-                  , cmImports = [(dn, casKeyHex dk) | dn <- depNames, Just dk <- [lookup dn keys]]
-                  , cmDirect = mm
-                  , cmOptimized = mm
-                  }
-              , CasModuleReport name (casKeyHex key) True
-              )
+            (Just key, Right mm) -> case enforceLintBoundary "cas-resume" True mm of
+              -- Stored bytes are untrusted input (Note [W290
+              -- Tightened Lint Boundaries]): a store written under a
+              -- lint-off session or by an older binary thaws
+              -- structurally yet may violate lint, so the all-hit
+              -- resume re-lints unconditionally before the module
+              -- may enter a 'CompiledModule' -- exactly like the
+              -- @resume@ door on serialized files.
+              Left errs -> Left ("pkg-cas: " ++ name ++ ": " ++ unlines (map fmtLint errs))
+              Right checked -> Right
+                ( CompiledModule
+                    { cmName = name
+                    , cmIfaceHash = Just (toHexLower (sha256 (clBmstg loaded)))
+                    , cmImports = [(dn, casKeyHex dk) | dn <- depNames, Just dk <- [lookup dn keys]]
+                    , cmDirect = checked
+                    , cmOptimized = checked
+                    }
+                , CasModuleReport name (casKeyHex key) True
+                )
             (Just _, Left err) -> Left ("pkg-cas: cannot thaw bmstg for " ++ name ++ ": " ++ err)
             (Nothing, _) -> Left ("pkg-cas: internal missing key for " ++ name)
 
