@@ -3465,11 +3465,27 @@ runStack ce hasRet instrs handlers codeSize rva = do
 -- body is the same refusal. Tiny bodies declare nothing and
 -- keep the fixed limit of 8.
 
+-- Note [Negative Stack Depth]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkDeclaredMaxStack' compared depths with a bare @<=@: a
+-- negative computed depth (impossible from 'runStack', but this
+-- gate is exported and unit-driven) satisfied @computed <=
+-- declared@ against any non-negative declaration, and a negative
+-- declaration was misreported as merely below-computed. Both
+-- depths are stack slot counts and must be non-negative; the
+-- gate now refuses either negative depth by name before the
+-- order comparison (see Note [Fat MaxStack Declaration]).
+
 -- | Fat-header declaration gate (see Note [Fat MaxStack
--- Declaration]): refuse when the computed stack depth exceeds
--- the depth the fat header declares.
+-- Declaration] and Note [Negative Stack Depth]): refuse when
+-- either depth is negative, or when the computed stack depth
+-- exceeds the depth the fat header declares.
 checkDeclaredMaxStack :: Word32 -> Int -> Int -> Either String ()
 checkDeclaredMaxStack rva computed declared
+  | computed < 0 || declared < 0 =
+      Left ("negative stack depth at body RVA 0x" ++ hex8 rva
+        ++ ": computed " ++ show computed
+        ++ ", declared " ++ show declared)
   | computed <= declared = Right ()
   | otherwise = Left ("declared maxstack " ++ show declared
       ++ " at body RVA 0x" ++ hex8 rva
@@ -3487,21 +3503,39 @@ checkDeclaredMaxStack rva computed declared
 -- desynchronising every field after it. 'checkFatHeaderFields'
 -- refuses both, naming the body RVA and the offending field.
 
--- | Fat-header field gate (see Note [Fat Header Fields]): the
--- header-size nibble must be @3@ and the code size must be
--- positive.
+-- Note [Fat Header Format Bits]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The fat gate checked the header-size nibble and code size but
+-- never the format field itself: flags @0x3000@ (size 3, format
+-- 0) passed the exported gate even though ECMA-335 II.25.4.3
+-- defines bits 0-2 as the format tag and fat is exactly @3@
+-- (@parseFat@ only ever sees that value because its dispatch
+-- pre-filters, but direct callers of this gate did not). The
+-- gate now refuses any format tag other than 3 by name, beside
+-- the header-size and code-size refusals (see Note [Fat Header
+-- Fields]).
+
+-- | Fat-header field gate (see Note [Fat Header Fields] and
+-- Note [Fat Header Format Bits]): the header-size nibble must
+-- be @3@, the format tag must be @3@, and the code size must
+-- be positive.
 checkFatHeaderFields :: Word32 -> Word16 -> Word32 -> Either String ()
 checkFatHeaderFields rva flags codeSizeW
   | headerSize /= 3 =
       Left ("fat method header at body RVA 0x" ++ hex8 rva
         ++ " has header size " ++ show headerSize
         ++ " (want 3 DWORDs, 12 bytes)")
+  | formatTag /= 3 =
+      Left ("fat method header at body RVA 0x" ++ hex8 rva
+        ++ " has format " ++ show formatTag
+        ++ " (want 3)")
   | codeSizeW == 0 =
       Left ("fat method header at body RVA 0x" ++ hex8 rva
         ++ " has code size 0 (want at least 1 byte)")
   | otherwise = Right ()
   where
     headerSize = fromIntegral ((flags `shiftR` 12) .&. 0xF) :: Int
+    formatTag = fromIntegral (flags .&. 0x7) :: Int
 
 -- Note [Stack Balance In VerifyDll]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

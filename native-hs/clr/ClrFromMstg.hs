@@ -172,6 +172,20 @@ validateModulesRtsHooks modules = mapM_ validateModuleRtsHooks modules
 -- audit. A malformed header refuses with the offset and field
 -- named ('Left') instead of reaching the simulator or the caller
 -- as a truncated/overlapping image.
+-- Note [Optional Header Bounds]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The bounds walk read @NumberOfRvaAndSizes@ and CLI data
+-- directory 14 at fixed offsets from the optional-header base
+-- without proving those offsets lie inside the declared
+-- @SizeOfOptionalHeader@: a patched-shrunken size made the walk
+-- read directory bytes out of the following section table and
+-- refuse only downstream with a misleading section message.
+-- The count field and all 15 directory slots through index 14
+-- must now lie within @opt + sizeOpt@ before either is read.
+-- Section fields likewise propagate their bounds refusal
+-- instead of silently defaulting to zero. See Note [Emitted PE
+-- Bounds Gate].
+
 validateEmittedDllBounds :: BS.ByteString -> Either String ()
 validateEmittedDllBounds dll = do
   checkLen 64 "truncated DOS header"
@@ -188,8 +202,14 @@ validateEmittedDllBounds dll = do
     0x20B -> Right (opt + 112)
     0x10B -> Right (opt + 96)
     _ -> Left ("clr --from-mstg: bad optional-header magic 0x" ++ showHex magic)
-  nDirs <- if magic == 0x20B then u32le (opt + 108) else u32le (opt + 92)
+  let optEnd = opt + fromIntegral sizeOpt
+      countOff = if magic == 0x20B then opt + 108 else opt + 92
+  check (countOff + 4 <= optEnd)
+    "NumberOfRvaAndSizes outside optional header"
+  nDirs <- u32le countOff
   check (nDirs > 14) "optional header has no CLI data directory (14)"
+  check (dirBase + 15 * 8 <= optEnd)
+    "CLI data directory (14) outside optional header"
   cliRVA <- u32le (dirBase + 14 * 8)
   cliSize <- u32le (dirBase + 14 * 8 + 4)
   check (cliRVA /= 0 && cliSize >= 72) "CLI header directory out of bounds"
@@ -215,7 +235,13 @@ validateEmittedDllBounds dll = do
   Right ()
   where
     len = BS.length dll
-    showHex v = let h = "0123456789abcdef" in [h !! fromIntegral ((v `shiftR` sh) .&. 0xF) | sh <- [12, 8, 4, 0]]
+    showHex v = [hexDigit ((v `shiftR` sh) .&. 0xF) | sh <- [12, 8, 4, 0]]
+    hexDigit :: Word32 -> Char
+    hexDigit 0 = '0'; hexDigit 1 = '1'; hexDigit 2 = '2'; hexDigit 3 = '3'
+    hexDigit 4 = '4'; hexDigit 5 = '5'; hexDigit 6 = '6'; hexDigit 7 = '7'
+    hexDigit 8 = '8'; hexDigit 9 = '9'; hexDigit 10 = 'a'; hexDigit 11 = 'b'
+    hexDigit 12 = 'c'; hexDigit 13 = 'd'; hexDigit 14 = 'e'; hexDigit 15 = 'f'
+    hexDigit _ = '0'
     check b msg = if b then Right () else Left ("clr --from-mstg: " ++ msg)
     checkLen n msg = check (len >= n) msg
     checkLenFrom n msg = check (n <= len && n >= 0) msg
@@ -227,11 +253,17 @@ validateEmittedDllBounds dll = do
     u32le o = do b0 <- u16le o; b1 <- u16le (o + 2); Right (b0 .|. (b1 `shiftL` 16))
     findSection _ 0 _ = Left "clr --from-mstg: CLI RVA in no section"
     findSection base n rva
-      | rva >= va && rva < va + max vsize rawsize = Right (va, rawptr, rawsize)
-      | otherwise = findSection (base + 40) (n - 1) rva
+      | n < 0 = Left "clr --from-mstg: CLI RVA in no section"
+      | otherwise = do
+          va <- secField 12
+          vsize <- secField 8
+          rawsize <- secField 16
+          rawptr <- secField 20
+          if rva >= va && rva < va + max vsize rawsize
+            then Right (va, rawptr, rawsize)
+            else findSection (base + 40) (n - 1) rva
       where
-        va = secField 12; vsize = secField 8; rawsize = secField 16; rawptr = secField 20
-        secField o = case u32le (base + o) of Right v -> v; Left _ -> 0
+        secField o = u32le (base + o)
 
 -- | Emit the verified deterministic @.dll@ for one resumed module
 -- ('mstgToDll': JSTG lowering, PE32+\/CIL emission, verifier gate),

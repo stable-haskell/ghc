@@ -15716,8 +15716,10 @@ ilCtorText site = do
 -- assembly-wide IL-layer gate the resume door
 -- ("ClrFromMstg") runs next to the RTS-hook census: every managed
 -- method's pin must lie in @0..65535@ and agree with its computed
--- peak via 'ilCheckedPeak'. PInvoke leaves carry no body and no
--- stack metadata, so they are skipped by construction.
+-- peak via 'ilCheckedPeak'. PInvoke leaves carry no body, so
+-- they skip the balance proof by construction -- but a pin they
+-- nevertheless carry is still range-checked (see Note [PInvoke
+-- Pin Range]).
 
 -- | Assembly-wide stack-metadata gate (see Note [CIL Stack
 -- Metadata]): every managed method's pinned @metMaxStack@, when
@@ -15729,17 +15731,30 @@ checkCilStackMetadata asm = mapM_ checkTypeDef (caTypes asm)
     checkTypeDef :: CilTypeDef -> Either String ()
     checkTypeDef td = mapM_ checkMethod (tdMethods td)
     checkMethod :: CilMethod -> Either String ()
-    checkMethod m = case metPInvoke m of
-      Just _ -> Right ()
-      Nothing -> do
-        case metMaxStack m of
-          Just pin
-            | pin < 0 || pin > 65535 ->
-                Left ("il: pinned maxstack out of range in " ++ metName m
-                  ++ ": " ++ show pin ++ " (want 0..65535)")
-          _ -> Right ()
-        _ <- ilCheckedPeak m
-        Right ()
+    checkMethod m = do
+      -- See Note [PInvoke Pin Range]: the pin range gate runs for
+      -- every method, PInvoke leaves included; only the balance
+      -- proof is managed-only.
+      case metMaxStack m of
+        Just pin
+          | pin < 0 || pin > 65535 ->
+              Left ("il: pinned maxstack out of range in " ++ metName m
+                ++ ": " ++ show pin ++ " (want 0..65535)")
+        _ -> Right ()
+      case metPInvoke m of
+        Just _ -> Right ()
+        Nothing -> ilCheckedPeak m >> Right ()
+
+-- Note [PInvoke Pin Range]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkCilStackMetadata' used to range-check a pinned
+-- @metMaxStack@ only on managed methods: the PInvoke case
+-- returned before the gate, so a PInvoke leaf carrying an
+-- out-of-range (or negative) pin passed the assembly-wide
+-- metadata gate cleanly even though no two-byte fat-header
+-- field could ever hold that pin. PInvoke leaves still skip
+-- the balance proof (they carry no body), but the pin range
+-- now runs first for every method shape.
 
 -- | Checked peak for one method: computed height agrees with a
 -- pinned @.maxstack@ and fits the two-byte header field.
