@@ -187,14 +187,34 @@ public final class UnsafeFfiFastPath {
    * static-final handle itself.
    */
   public static MethodHandle pinnedHandle(String symbol, String sig, MethodType type) {
-    if (type == null || !isUnsafeFastEligible(symbol, sig, "unsafe", false, false)) {
+    if (symbol == null || type == null) {
       return null;
     }
-    MethodHandle mh = preboundHandle(symbol);
-    // W283-s5b: identity first -- condy/bootstrap call sites carry the very
-    // MethodType instance the pinned handle reports, so the common pin
-    // skips MethodType.equals' component walk; verdict-identical.
-    return mh != null && (mh.type() == type || mh.type().equals(type)) ? mh : null;
+    // Note [W288 FFI Condy Fast Binding]: one switch dispatch folds the
+    // eligibility row (exact sig + linked handle), the handle lookup, and
+    // the exact-type pin that used to cost two symbol switches (the
+    // isUnsafeFastEligible gate, then preboundHandle) plus two mh.type()
+    // reads. Identity against the row's canonical MethodType constant
+    // first (condy/bootstrap sites carry that very instance), equals as
+    // the fallback; verdict-identical to the composed gates above,
+    // including null sig (constant.equals(null) is false, never throws).
+    return switch (symbol) {
+      case "abs" -> pinnedRow(ABS_HANDLE, SIG_INT32_TO_INT32, sig, type);
+      case "labs" -> pinnedRow(LABS_HANDLE, SIG_INT64_TO_INT64, sig, type);
+      case "llabs" -> pinnedRow(LLABS_HANDLE, SIG_INT64_TO_INT64, sig, type);
+      case "fabs" -> pinnedRow(FABS_HANDLE, SIG_DOUBLE_TO_DOUBLE, sig, type);
+      default -> null;
+    };
+  }
+
+  /** One pinned row: linked handle + exact sig + exact type, else null. */
+  private static MethodHandle pinnedRow(
+      MethodHandle mh, String rowSig, String sig, MethodType type) {
+    if (mh == null || !rowSig.equals(sig)) {
+      return null;
+    }
+    MethodType mhType = mh.type();
+    return (mhType == type || mhType.equals(type)) ? mh : null;
   }
 
   /**
@@ -614,6 +634,9 @@ public final class UnsafeFfiFastPath {
     VERIFIED_LEAF_CACHE.clear();
     // W283-s5b: the memo is a window into the cache; it must not outlive it.
     lastVerifiedLeaf = null;
+    // Note [W288 FFI Condy Fast Binding]: the FfiDowncallBootstrap site
+    // memo derives from the same resolved plans; drop it with the flush.
+    FfiDowncallBootstrap.clearPlanSiteMemo();
   }
 
   /** Test seam (B3): cached verified-leaf entries (invalidation observable). */
