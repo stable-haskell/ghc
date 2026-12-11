@@ -108,7 +108,15 @@ public final class OptimisticEval {
    * workers can toggle or A/B both modes in one JVM.
    */
   public static boolean isEnabled() {
-    return Boolean.parseBoolean(System.getProperty("ghcjvm.optimisticEval", "true"));
+    String v = System.getProperty("ghcjvm.optimisticEval", "true");
+    // W287 monomorphic fastpath: still read dynamically on every call
+    // (in-JVM harnesses toggle the property in one JVM, so caching the
+    // verdict in <clinit> would break that contract), but the dominant
+    // unset/default shape is the interned literal "true" itself, so an
+    // identity hit skips parseBoolean's equalsIgnoreCase scan. Every
+    // other string (dynamically built "true", "false", garbage) rides
+    // the unchanged parseBoolean verdict bit-for-bit.
+    return v == "true" || Boolean.parseBoolean(v);
   }
 
   /** Classification outcome for one thunk right-hand side. */
@@ -151,6 +159,16 @@ public final class OptimisticEval {
     if (guards == null) {
       return List.of();
     }
+    // W287 small-plan fastpath: the dominant shapes carry at most
+    // MAX_RUNTIME_GUARDS entries, so the map + list + sort + copy below
+    // allocated four objects (and a comparator lambda) to canonicalize
+    // one or two records. canonicalSmallGuards returns the identical
+    // plan (same validation, merge, conflict, and ordering verdicts)
+    // with zero allocation beyond the immutable result list; larger
+    // inputs keep the general map path unchanged.
+    if (guards.size() <= MAX_RUNTIME_GUARDS) {
+      return canonicalSmallGuards(guards);
+    }
     Map<String, RuntimeGuard> byKey = new LinkedHashMap<>();
     for (RuntimeGuard g : guards) {
       if (g == null || g.var() == null || g.var().key() == null) {
@@ -169,6 +187,52 @@ public final class OptimisticEval {
       return c != 0 ? c : a.var().key().compareTo(b.var().key());
     });
     return List.copyOf(out);
+  }
+
+  /**
+   * Zero-map canonicalization for plans of at most {@link
+   * #MAX_RUNTIME_GUARDS} entries (the only sizes the fastpath above
+   * routes here). Verdict-identical to the map path: a null entry,
+   * variable, or key fails closed to the empty plan; duplicate keys
+   * merge exactly like {@link #proposeGuard} (a constructor guard
+   * subsumes a WHNF guard, keeping the upgrading entry's variable;
+   * conflicting constructors empty the plan); distinct keys sort WHNF
+   * before constructor, then by key. Distinct-count overflow cannot
+   * occur at this size, so no size check is needed.
+   */
+  private static List<RuntimeGuard> canonicalSmallGuards(List<RuntimeGuard> guards) {
+    if (guards.isEmpty()) {
+      return List.of();
+    }
+    RuntimeGuard a = guards.get(0);
+    if (a == null || a.var() == null || a.var().key() == null) {
+      return List.of();
+    }
+    if (guards.size() == 1) {
+      return List.of(a);
+    }
+    RuntimeGuard b = guards.get(1);
+    if (b == null || b.var() == null || b.var().key() == null) {
+      return List.of();
+    }
+    String ka = a.var().key();
+    String kb = b.var().key();
+    if (ka.equals(kb)) {
+      if (a.conOrNull() != null && b.conOrNull() != null
+          && !a.conOrNull().key().equals(b.conOrNull().key())) {
+        return List.of();
+      }
+      if (a.conOrNull() == null && b.conOrNull() != null) {
+        return List.of(new RuntimeGuard(b.var(), b.conOrNull()));
+      }
+      return List.of(a);
+    }
+    boolean aCon = a.conOrNull() != null;
+    boolean bCon = b.conOrNull() != null;
+    if (aCon != bCon) {
+      return aCon ? List.of(b, a) : List.of(a, b);
+    }
+    return ka.compareTo(kb) <= 0 ? List.of(a, b) : List.of(b, a);
   }
 
   /**
@@ -523,8 +587,15 @@ public final class OptimisticEval {
     if (!collectGuards(body, ctx, guards)) {
       return null;
     }
-    List<RuntimeGuard> canonical =
-        canonicalRuntimeGuards(new ArrayList<>(guards.values()));
+    // W287: collectGuards already merged duplicates through
+    // proposeGuard, so an over-budget distinct count canonicalizes to
+    // the empty plan by construction; refusing here skips the values
+    // copy plus the canonical map/sort on every over-budget attempt.
+    // At or under budget, List.copyOf shares the small-plan fastpath.
+    if (guards.size() > MAX_RUNTIME_GUARDS) {
+      return null;
+    }
+    List<RuntimeGuard> canonical = canonicalRuntimeGuards(List.copyOf(guards.values()));
     if (canonical.isEmpty()) {
       return null;
     }
@@ -2592,12 +2663,17 @@ public final class OptimisticEval {
     if (budget[0]-- <= 0) {
       return true;
     }
+    // W287: LitE is a leaf; testing it first saves the App/ConE/
+    // OpE instanceof chain on literal scrutinees (disjoint types).
+    if (e instanceof LitE) {
+      return false;
+    }
     if (e instanceof App app) {
-      if (app.fun().key().equals(key)) {
+      if (app.fun().key() == key || app.fun().key().equals(key)) {
         return true;
       }
       for (Arg arg : app.args()) {
-        if (arg instanceof VarArg va && va.id().key().equals(key)) {
+        if (arg instanceof VarArg va && (va.id().key() == key || va.id().key().equals(key))) {
           return true;
         }
       }
@@ -2605,7 +2681,7 @@ public final class OptimisticEval {
     }
     if (e instanceof ConE con) {
       for (Arg arg : con.args()) {
-        if (arg instanceof VarArg va && va.id().key().equals(key)) {
+        if (arg instanceof VarArg va && (va.id().key() == key || va.id().key().equals(key))) {
           return true;
         }
       }
@@ -2613,13 +2689,10 @@ public final class OptimisticEval {
     }
     if (e instanceof OpE op) {
       for (Arg arg : op.args()) {
-        if (arg instanceof VarArg va && va.id().key().equals(key)) {
+        if (arg instanceof VarArg va && (va.id().key() == key || va.id().key().equals(key))) {
           return true;
         }
       }
-      return false;
-    }
-    if (e instanceof LitE) {
       return false;
     }
     if (e instanceof CaseE c) {
@@ -2635,7 +2708,7 @@ public final class OptimisticEval {
     }
     if (e instanceof LetE let) {
       for (Bind bind : let.binds()) {
-        if (bind.binder().id().key().equals(key)) {
+        if (bind.binder().id().key() == key || bind.binder().id().key().equals(key)) {
           return true;
         }
         if (bind.rhs() instanceof Closure cl && mentions(cl.body(), key, budget)) {

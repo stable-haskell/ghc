@@ -226,6 +226,47 @@ public sealed class Thunk implements Blocker
    * empty snapshots, never a fence, a state, or a waiter transition.
    */
 
+  /*
+   * Note [W287 Single-Read Evaluated Fastpath]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Monomorphic evaluated-thunk sites used to pay for the same slot
+   * observation twice: the scalar {@code payload()} overrides read the
+   * slot once for their marker test and again inside
+   * {@code super.payload()} (a second {@code isSingleCarrierFast} poll
+   * plus, on the acquire lane, a second {@code getAcquire});
+   * {@link #unwrapWhnfDeepPlain}/{@code Acquire} called
+   * {@code boxedIfEvaluated}/{@code boxedIfSettled}, which re-read the
+   * slot that the hop had just observed (and, on the plain lane,
+   * re-polled the speculation the caller had hoisted);
+   * {@link #unwrapIfCon} re-acquired a settled {@link PrimResult} it had
+   * already read; and the static {@link #unwrapWhnf(Object)} dispatched
+   * virtually through the base/{@code ThunkW1}/{@code PrimResult}
+   * overrides (trimorphic at monomorphic sites, past C2's inline
+   * profile width). Every fused shape below reads the multiplexed slot
+   * exactly once per hop and decodes marker, black-hole, and payload
+   * from that one snapshot.
+   *
+   * <p>JMM (INV-RTS-004) is preserved, not weakened: the single read is
+   * still {@code getAcquire} off the single-carrier lane (or the plain
+   * read under the caller's one poll on the fast lane), pairing with the
+   * publisher's single release store of the marker or payload over the
+   * one multiplexed word (Note [Thunk Single-Word Claim-Publish-Revert]).
+   * Scalar reads ({@code boxedW1} memo, {@code boxSettled} opaque word)
+   * still happen strictly after that acquire/release pairing, exactly as
+   * the old re-reads ordered them; observing the first snapshot instead
+   * of a possibly newer second read is the same linearizability class
+   * as Note [Fused Indirection Peek]. Verdicts are identical on every
+   * shape: scalar markers box only on their owning receiver, a scalar
+   * shape in any other state keeps the old per-shape answer (null peek,
+   * original thunk in the deep walk, original value in the Con chase),
+   * and collision carriers still unwrap through {@link #unboxPayload}.
+   * No safepoint, lock, or blocking call sits between the read and the
+   * decode, so the single-carrier widening discipline and
+   * INV-STACK-001..005 are unchanged. 100% general-purpose: the fusion
+   * fires on closure shape only (INV-QUAL-006).
+   * See Note [W287 Single-Read Evaluated Fastpath].
+   */
+
   /**
    * Cold missing-word-lane refusal, outlined (See Note [B3 Thunk CAF
    * Cold-Format Outlining]): keeps the string assembly off the hot lane
@@ -281,29 +322,20 @@ public sealed class Thunk implements Blocker
   private static Object unwrapWhnfDeepPlain(Object value) {
     Object v = value;
     while (v instanceof Thunk t) {
-      // Wave 41B: an evaluated ThunkW1 carries its scalar in a primitive
-      // field behind the W1_EVALUATED marker, not a Con. Publish the
-      // memoized canonical box so an outer thunk never observes the marker.
-      // See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
-      if (t instanceof ThunkW1 w1) {
-        Object b = w1.boxedIfEvaluated();
-        if (b == null) {
-          return v;
-        }
-        return b;
-      }
-      // Wave 41-02: a settled PrimResult carries its scalar behind the
-      // SETTLED_PRIM marker, never a Con. Publish the on-demand box so an
-      // outer thunk never observes the marker.
-      // See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
-      if (t instanceof PrimResult pr) {
-        Object b = pr.boxedIfSettled();
-        if (b == null) {
-          return v;
-        }
-        return b;
-      }
+      // See Note [W287 Single-Read Evaluated Fastpath]: one plain read
+      // per hop under the caller's poll; the scalar markers decode from
+      // that same snapshot instead of re-acquiring inside
+      // boxedIfEvaluated/boxedIfSettled (which also re-polled).
       Object raw = t.stateOrPayload;
+      if (raw == ThunkW1.W1_EVALUATED && t instanceof ThunkW1 w1) {
+        return w1.boxedW1();
+      }
+      if (raw == PrimResult.SETTLED_PRIM && t instanceof PrimResult pr) {
+        return pr.boxSettled();
+      }
+      if (t instanceof ThunkW1 || t instanceof PrimResult) {
+        return v;
+      }
       if (raw == UNEVAL_SENTINEL || raw instanceof Fiber || raw instanceof ContendedBlackhole) {
         return v;
       }
@@ -320,29 +352,20 @@ public sealed class Thunk implements Blocker
   private static Object unwrapWhnfDeepAcquire(Object value) {
     Object v = value;
     while (v instanceof Thunk t) {
-      // Wave 41B: an evaluated ThunkW1 carries its scalar in a primitive
-      // field behind the W1_EVALUATED marker, not a Con. Publish the
-      // memoized canonical box so an outer thunk never observes the marker.
-      // See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
-      if (t instanceof ThunkW1 w1) {
-        Object b = w1.boxedIfEvaluated();
-        if (b == null) {
-          return v;
-        }
-        return b;
-      }
-      // Wave 41-02: a settled PrimResult carries its scalar behind the
-      // SETTLED_PRIM marker, never a Con. Publish the on-demand box so an
-      // outer thunk never observes the marker.
-      // See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
-      if (t instanceof PrimResult pr) {
-        Object b = pr.boxedIfSettled();
-        if (b == null) {
-          return v;
-        }
-        return b;
-      }
+      // See Note [W287 Single-Read Evaluated Fastpath]: one getAcquire
+      // per hop (pairing with the publisher's release store); the
+      // scalar markers decode from that same snapshot, and the scalar
+      // read below still happens strictly after the acquire.
       Object raw = STATE_OR_PAYLOAD.getAcquire(t);
+      if (raw == ThunkW1.W1_EVALUATED && t instanceof ThunkW1 w1) {
+        return w1.boxedW1();
+      }
+      if (raw == PrimResult.SETTLED_PRIM && t instanceof PrimResult pr) {
+        return pr.boxSettled();
+      }
+      if (t instanceof ThunkW1 || t instanceof PrimResult) {
+        return v;
+      }
       if (raw == UNEVAL_SENTINEL || raw instanceof Fiber || raw instanceof ContendedBlackhole) {
         return v;
       }
@@ -1377,8 +1400,10 @@ public sealed class Thunk implements Blocker
     }
 
     private boolean envLive() {
-      return !(slotPlain() instanceof BoxedPayload)
-          && decodeState(slotPlain()) != INDIRECTION;
+      // See Note [W287 Single-Read Evaluated Fastpath]: one slot load
+      // decoded locally instead of two slotPlain() reads per call.
+      Object s = slotPlain();
+      return !(s instanceof BoxedPayload) && decodeState(s) != INDIRECTION;
     }
 
     @Override
@@ -1516,8 +1541,10 @@ public sealed class Thunk implements Blocker
     }
 
     private boolean envLive() {
-      return !(slotPlain() instanceof BoxedPayload)
-          && decodeState(slotPlain()) != INDIRECTION;
+      // See Note [W287 Single-Read Evaluated Fastpath]: one slot load
+      // decoded locally instead of two slotPlain() reads per call.
+      Object s = slotPlain();
+      return !(s instanceof BoxedPayload) && decodeState(s) != INDIRECTION;
     }
 
     @Override
@@ -1663,8 +1690,10 @@ public sealed class Thunk implements Blocker
     }
 
     private boolean envLive() {
-      return !(slotPlain() instanceof BoxedPayload)
-          && decodeState(slotPlain()) != INDIRECTION;
+      // See Note [W287 Single-Read Evaluated Fastpath]: one slot load
+      // decoded locally instead of two slotPlain() reads per call.
+      Object s = slotPlain();
+      return !(s instanceof BoxedPayload) && decodeState(s) != INDIRECTION;
     }
 
     @Override
@@ -1803,8 +1832,10 @@ public sealed class Thunk implements Blocker
     }
 
     private boolean envLive() {
-      return !(slotPlain() instanceof BoxedPayload)
-          && decodeState(slotPlain()) != INDIRECTION;
+      // See Note [W287 Single-Read Evaluated Fastpath]: one slot load
+      // decoded locally instead of two slotPlain() reads per call.
+      Object s = slotPlain();
+      return !(s instanceof BoxedPayload) && decodeState(s) != INDIRECTION;
     }
 
     @Override
@@ -2241,10 +2272,15 @@ public sealed class Thunk implements Blocker
      */
     @Override
     public Object payload() {
-      if (slotAcquire() == W1_EVALUATED) {
+      // See Note [W287 Single-Read Evaluated Fastpath]: one slotAcquire
+      // (one poll, one acquire pairing with the marker release store);
+      // the non-marker lane decodes the same snapshot via
+      // unboxIfIndirect instead of re-reading through super.payload().
+      Object cur = slotAcquire();
+      if (cur == W1_EVALUATED) {
         return boxedW1();
       }
-      return super.payload();
+      return unboxIfIndirect(cur);
     }
 
     // See Note [W285 Flattened WHNF Peek] on the base method.
@@ -2728,10 +2764,15 @@ public sealed class Thunk implements Blocker
      */
     @Override
     public Object payload() {
-      if (slotAcquire() == SETTLED_PRIM) {
+      // See Note [W287 Single-Read Evaluated Fastpath]: one slotAcquire
+      // (one poll, one acquire pairing with the marker release store);
+      // the non-marker lane decodes the same snapshot via
+      // unboxIfIndirect instead of re-reading through super.payload().
+      Object cur = slotAcquire();
+      if (cur == SETTLED_PRIM) {
         return boxSettled();
       }
-      return super.payload();
+      return unboxIfIndirect(cur);
     }
 
     // See Note [W285 Flattened WHNF Peek] on the base method.
@@ -2780,8 +2821,10 @@ public sealed class Thunk implements Blocker
     }
 
     private boolean envLive() {
-      return !(slotPlain() instanceof BoxedPayload)
-          && decodeState(slotPlain()) != INDIRECTION;
+      // See Note [W287 Single-Read Evaluated Fastpath]: one slot load
+      // decoded locally instead of two slotPlain() reads per call.
+      Object s = slotPlain();
+      return !(s instanceof BoxedPayload) && decodeState(s) != INDIRECTION;
     }
 
     private boolean hasWordLane() {
@@ -4728,10 +4771,55 @@ public sealed class Thunk implements Blocker
    * payload and leaves anything else alone).
    */
   public static Object unwrapWhnf(Object c) {
-    if (c instanceof Thunk t) {
-      return t.unwrapWhnfOrNull();
+    // See Note [W287 Single-Read Evaluated Fastpath]: the static peek
+    // used to dispatch virtually through the trimorphic
+    // unwrapWhnfOrNull overrides. This entry stays a <=35B instanceof
+    // plus direct static call (W285 inline budget) into the fused
+    // single-read decode below.
+    return c instanceof Thunk t ? unwrapWhnfOf(t) : c;
+  }
+
+  /**
+   * Fused single-read decode behind {@link #unwrapWhnf(Object)} (See
+   * Note [W287 Single-Read Evaluated Fastpath]): one {@code
+   * slotAcquire} (plain on the single-carrier lane, else the single
+   * {@code getAcquire} pairing with the publisher's release store,
+   * INV-RTS-004) decoded locally — scalar markers box through their
+   * owning receiver strictly after the acquire, unevaluated/
+   * black-holed slots answer null, and every other indirection
+   * unwraps collision carriers exactly like the three {@code
+   * unwrapWhnfOrNull} override bodies it replaces (base, {@code
+   * ThunkW1}, {@code PrimResult} verdicts identical, markers included).
+   */
+  private static Object unwrapWhnfOf(Thunk t) {
+    Object cur = t.slotAcquire();
+    if (cur == ThunkW1.W1_EVALUATED && t instanceof ThunkW1 w1) {
+      return w1.boxedW1();
     }
-    return c;
+    if (cur == PrimResult.SETTLED_PRIM && t instanceof PrimResult pr) {
+      return pr.boxSettled();
+    }
+    if (cur == UNEVAL_SENTINEL || cur instanceof Fiber || cur instanceof ContendedBlackhole) {
+      return null;
+    }
+    return unboxPayload(cur);
+  }
+
+  /**
+   * Single-read evaluated check (See Note [W287 Single-Read Evaluated
+   * Fastpath]): one {@link #slotAcquire} decoded with {@link
+   * #decodeState}; true exactly when the slot holds {@link
+   * #INDIRECTION} (a published payload, a scalar marker, or a collision
+   * carrier wrapping one, including a boxed {@code null}). Callers that
+   * need the value as well should use {@link #payloadIfIndirect}
+   * instead of pairing this check with a second slot read: the old
+   * {@code stateAcquire} + {@code payload} pair paid two polls and two
+   * fences for one multiplexed word. The single acquire still pairs
+   * with the publisher's release store (INV-RTS-004); no safepoint,
+   * lock, or blocking call sits between the read and the decode.
+   */
+  public final boolean isEvaluatedAcquire() {
+    return decodeState(slotAcquire()) == INDIRECTION;
   }
 
   /**
@@ -4775,12 +4863,17 @@ public sealed class Thunk implements Blocker
     if (cur instanceof Con) {
       return cur;
     }
-    // Wave 41-02: a settled PrimResult peeks as its on-demand box, never
-    // the private marker; anything unsettled stays a slow-path thunk.
-    // See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
-    if (t instanceof PrimResult pr) {
-      Object b = pr.boxedIfSettled();
-      return b != null ? b : x;
+    // See Note [W287 Single-Read Evaluated Fastpath]: a settled
+    // PrimResult's marker is already in hand from the single plain
+    // read above, so box from that snapshot instead of re-acquiring
+    // inside boxedIfSettled (which also re-polled the speculation the
+    // caller hoisted). An unsettled PrimResult keeps the old verdict
+    // (the original value) and never chains.
+    if (cur == PrimResult.SETTLED_PRIM && t instanceof PrimResult pr) {
+      return pr.boxSettled();
+    }
+    if (t instanceof PrimResult) {
+      return x;
     }
     return cur instanceof Thunk ? unwrapIfConChainPlain(x, cur) : x;
   }
@@ -4794,9 +4887,15 @@ public sealed class Thunk implements Blocker
     if (cur instanceof Con) {
       return cur;
     }
-    if (t instanceof PrimResult pr) {
-      Object b = pr.boxedIfSettled();
-      return b != null ? b : x;
+    // See Note [W287 Single-Read Evaluated Fastpath]: the settled
+    // marker decoded from the one getAcquire above boxes from that
+    // snapshot (the scalar read still follows the acquire pairing);
+    // an unsettled PrimResult keeps the old original-value verdict.
+    if (cur == PrimResult.SETTLED_PRIM && t instanceof PrimResult pr) {
+      return pr.boxSettled();
+    }
+    if (t instanceof PrimResult) {
+      return x;
     }
     return cur instanceof Thunk ? unwrapIfConChainAcquire(x, cur) : x;
   }
@@ -4812,14 +4911,14 @@ public sealed class Thunk implements Blocker
   /** Fast-lane chain hops: plain reads under the caller's poll (see Note [W44]). */
   private static Object unwrapIfConChainPlain(Object orig, Object cur) {
     for (int i = 1; i < 4; i++) {
-      // Wave 41-02: a settled PrimResult mid-chain peeks as its on-demand
-      // box, never the private marker.
-      // See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
-      if (cur instanceof PrimResult pr) {
-        Object b = pr.boxedIfSettled();
-        return b != null ? b : orig;
-      }
+      // See Note [W287 Single-Read Evaluated Fastpath]: read the hop
+      // slot once (plain, under the caller's poll); a settled
+      // PrimResult mid-chain boxes from that snapshot, never the
+      // marker, and an unsettled one keeps the original value.
       Object p = ((Thunk) cur).stateOrPayload;
+      if (cur instanceof PrimResult pr) {
+        return p == PrimResult.SETTLED_PRIM ? pr.boxSettled() : orig;
+      }
       if (p instanceof Con) {
         return p;
       }
@@ -4834,11 +4933,13 @@ public sealed class Thunk implements Blocker
   /** Acquire-lane twin of {@link #unwrapIfConChainPlain} (verdicts identical). */
   private static Object unwrapIfConChainAcquire(Object orig, Object cur) {
     for (int i = 1; i < 4; i++) {
-      if (cur instanceof PrimResult pr) {
-        Object b = pr.boxedIfSettled();
-        return b != null ? b : orig;
-      }
+      // See Note [W287 Single-Read Evaluated Fastpath]: one getAcquire
+      // per hop; a settled PrimResult mid-chain boxes from that
+      // snapshot (scalar read after the acquire), unsettled keeps orig.
       Object p = STATE_OR_PAYLOAD.getAcquire((Thunk) cur);
+      if (cur instanceof PrimResult pr) {
+        return p == PrimResult.SETTLED_PRIM ? pr.boxSettled() : orig;
+      }
       if (p instanceof Con) {
         return p;
       }

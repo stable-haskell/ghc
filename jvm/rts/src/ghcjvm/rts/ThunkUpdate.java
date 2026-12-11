@@ -58,8 +58,15 @@ public final class ThunkUpdate extends Code {
       // deterministic failure again by re-execution, never by a stored
       // poison pill. No wedged blackholes; the oracle stays exact.
       String unwindTag = f.raised == null ? null : f.raised.tag();
+      // W287 monomorphic fastpath: HsException tags are the published
+      // constants (thrown with the constant String itself), so an
+      // identity hit settles the common revert arms without an
+      // equals scan; equal-but-distinct tag strings keep the exact
+      // equals verdict bit-for-bit.
       if (f.raised != null
+          && unwindTag != HsException.STACK_OVERFLOW
           && !HsException.STACK_OVERFLOW.equals(unwindTag)
+          && unwindTag != HsException.SPACE_LEAK
           && !HsException.SPACE_LEAK.equals(unwindTag)) {
         thunk.publishRaise(f.raised);
       } else {
@@ -74,12 +81,15 @@ public final class ThunkUpdate extends Code {
     Object result = f.r[0];
     // Slice 3: capture the causal attribution before the two-slot pop
     // truncates it (shared helper with the FAST_RUNTIME collapse loop).
-    // M2: gated on isEnabledFast so disabled runs never call into the
-    // telemetry (and peek itself returns the UNTRACKED singleton).
-    CausalJfrTelemetry.ForceAttribution attr = null;
-    if (CausalJfrTelemetry.isEnabledFast()) {
-      attr = CausalJfrTelemetry.peekForceAttribution(f);
-    }
+    // W287 single-poll fastpath: gating on isEnabledFast here and then
+    // calling peekForceAttribution (which re-checks isEnabledFast)
+    // paid two MutableCallSite invokeExact polls per update. Peek
+    // itself returns the UNTRACKED singleton whenever disabled or
+    // untracked, and completeForceAttribution treats UNTRACKED as a
+    // no-op, so one peek plus an identity skip below is verdict-
+    // identical with a single poll on every update.
+    CausalJfrTelemetry.ForceAttribution attr =
+        CausalJfrTelemetry.peekForceAttribution(f);
     // Wave 9-5: one checked two-slot pop for the (updatee, Info) pair —
     // half the stack traffic of two popRs with identical clearing.
     Object raw = f.popThunkUpdatee();
@@ -95,7 +105,7 @@ public final class ThunkUpdate extends Code {
     // commit, and so no Throwable inside JFR emission can ever leave a
     // popped-but-unpublished blackhole (ADR 0013 L4).
     thunk.publish(result);
-    if (attr != null) {
+    if (attr != CausalJfrTelemetry.ForceAttribution.UNTRACKED) {
       CausalJfrTelemetry.completeForceAttribution(f, attr);
     }
     f.r[0] = result;
