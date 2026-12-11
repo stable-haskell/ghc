@@ -660,28 +660,15 @@ public final class Apply {
     } else {
       k0 = HEAD_VOID;
     }
-    // Flat-preserving lanes; adopt keeps flat shapes flat (see grownWords).
-    byte[] pa = argRepsOf(pap);
-    long[] nw = grownWords(pap, (headKind == HEAD_WORD ? 1 : 0) + (k0 == HEAD_WORD ? 1 : 0));
-    Object[] nr = grownRefs(pap, (headKind == HEAD_REF ? 1 : 0) + (k0 == HEAD_REF ? 1 : 0));
-    // W10-2: canonical reps; suffix bits in application order (head, then k0).
-    int headLane = headKind == HEAD_VOID ? 0 : 1;
-    int suffixMask = (headKind == HEAD_REF ? 1 : 0) | (k0 == HEAD_REF ? (1 << headLane) : 0);
-    int suffixLen = headLane + (k0 == HEAD_VOID ? 0 : 1);
-    byte[] na = Pap.concatReps(pa, suffixMask, suffixLen);
-    int wi = wordCountOf(pap);
-    int ri = refCountOf(pap);
-    if (headKind == HEAD_WORD) {
-      nw[wi++] = headW;
-    } else if (headKind == HEAD_REF) {
-      nr[ri++] = headR;
-    }
-    if (k0 == HEAD_WORD) {
-      nw[wi++] = w0;
-    } else if (k0 == HEAD_REF) {
-      nr[ri++] = r0;
-    }
-    return Pap.adopt(infoOf(pap), pap.fun, nw, nr, na, pap.arityLeft - 2);
+    // W280: the lane/rep tail rides the shared foldDrained with void
+    // second/third lanes (they append nothing and extend no rep), exactly
+    // as combineDrained2 does. aritySub 2 consumes head plus k0, so the
+    // folded image, lane sharing, canonical reps, and adopt arity are
+    // identical to the former inline tail, while this hot entry drops
+    // comfortably under C2/Graal FreqInlineSize (325 B). Explicit-stack
+    // pops above are unchanged (INV-STACK-001/002/003).
+    return foldDrained(
+        f, pap, headKind, headW, headR, k0, w0, r0, HEAD_VOID, 0L, null, HEAD_VOID, 0L, null, 2);
   }
 
   /**
@@ -789,67 +776,49 @@ public final class Apply {
    * discipline as {@link #combineDrained3}.
    */
   private static Pap combineDrained4(Fiber f, Pap pap, int headKind, long headW, Object headR) {
+    // W280: the four frame pops ride one shared helper (non-escaping
+    // holder, scalarized by escape analysis) so this hot entry stays
+    // comfortably under C2/Graal FreqInlineSize (325 B). Pop order, lane
+    // decode, and the foldDrained/foldOneMore tail are unchanged
+    // (INV-STACK-001/002/003).
     Info refFrame = ApplyFrame.ref();
     Info wordFrame = ApplyFrame.word();
-    long w0 = 0L;
-    long w1 = 0L;
-    long w2 = 0L;
-    long w3 = 0L;
-    Object r0 = null;
-    Object r1 = null;
-    Object r2 = null;
-    Object r3 = null;
-    Info top0 = f.topInfo();
-    f.popR();
-    int k0;
-    if (top0 == refFrame) {
-      r0 = f.popR();
-      k0 = HEAD_REF;
-    } else if (top0 == wordFrame) {
-      w0 = f.popW();
-      k0 = HEAD_WORD;
-    } else {
-      k0 = HEAD_VOID;
-    }
-    Info top1 = f.topInfo();
-    f.popR();
-    int k1;
-    if (top1 == refFrame) {
-      r1 = f.popR();
-      k1 = HEAD_REF;
-    } else if (top1 == wordFrame) {
-      w1 = f.popW();
-      k1 = HEAD_WORD;
-    } else {
-      k1 = HEAD_VOID;
-    }
-    Info top2 = f.topInfo();
-    f.popR();
-    int k2;
-    if (top2 == refFrame) {
-      r2 = f.popR();
-      k2 = HEAD_REF;
-    } else if (top2 == wordFrame) {
-      w2 = f.popW();
-      k2 = HEAD_WORD;
-    } else {
-      k2 = HEAD_VOID;
-    }
-    Info top3 = f.topInfo();
-    f.popR();
-    int k3;
-    if (top3 == refFrame) {
-      r3 = f.popR();
-      k3 = HEAD_REF;
-    } else if (top3 == wordFrame) {
-      w3 = f.popW();
-      k3 = HEAD_WORD;
-    } else {
-      k3 = HEAD_VOID;
-    }
+    PoppedFrame p0 = popDrainedFrame(f, refFrame, wordFrame);
+    PoppedFrame p1 = popDrainedFrame(f, refFrame, wordFrame);
+    PoppedFrame p2 = popDrainedFrame(f, refFrame, wordFrame);
+    PoppedFrame p3 = popDrainedFrame(f, refFrame, wordFrame);
     Pap folded =
-        foldDrained(f, pap, headKind, headW, headR, k0, w0, r0, k1, w1, r1, k2, w2, r2, 4);
-    return foldOneMore(folded, k3, w3, r3);
+        foldDrained(
+            f, pap, headKind, headW, headR,
+            p0.kind, p0.w, p0.r, p1.kind, p1.w, p1.r, p2.kind, p2.w, p2.r, 4);
+    return foldOneMore(folded, p3.kind, p3.w, p3.r);
+  }
+
+  /** One popped drained frame (W280 holder for {@link #popDrainedFrame}). */
+  private static final class PoppedFrame {
+    int kind = HEAD_VOID;
+    long w;
+    Object r;
+  }
+
+  /**
+   * Pop one {@link ApplyFrame} (top first) and decode its lane, exactly as
+   * the former inline pop blocks in {@link #combineDrained4} did: the Info
+   * on top is discarded, then the ref/word lane below it is read (void
+   * frames carry no lane). Explicit-stack traffic only.
+   */
+  private static PoppedFrame popDrainedFrame(Fiber f, Info refFrame, Info wordFrame) {
+    Info top = f.topInfo();
+    f.popR();
+    PoppedFrame out = new PoppedFrame();
+    if (top == refFrame) {
+      out.r = f.popR();
+      out.kind = HEAD_REF;
+    } else if (top == wordFrame) {
+      out.w = f.popW();
+      out.kind = HEAD_WORD;
+    }
+    return out;
   }
 
   /**

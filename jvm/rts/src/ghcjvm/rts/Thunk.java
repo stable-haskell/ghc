@@ -5428,6 +5428,38 @@ public sealed class Thunk implements Blocker
   }
 
   /**
+   * Note [W280 Direct-Force Inline Budget]: shared gate prefix and
+   * settled-stack predicate of the three direct-force loops
+   * ({@link #forceDirect}, {@link #forceForApplyDirect},
+   * {@link #enterForCaseReturnSlow}). Pure code motion: the gate keeps
+   * its short-circuit order among the shared predicates (the caller-side
+   * {@code instanceof} test and grant acquisition stay in the caller, in
+   * their original relative order), and the settled predicate is the
+   * verbatim depth/top/drain/fuel conjunction. The multiplexed slot is
+   * still read only through {@link #slotAcquireOf} (one
+   * {@code getAcquire} pairing with the publisher's release store on the
+   * multi-carrier lane, INV-RTS-004 unchanged); no safe point, lock, or
+   * Java-stack state is introduced (INV-STACK-001/002/003 unchanged).
+   * Outlining the pair brings each hot loop comfortably under C2/Graal
+   * {@code FreqInlineSize} (325 B) so generated callers can inline them.
+   */
+  private static boolean directForceGateClosed(Fiber f) {
+    return CausalJfrTelemetry.isEnabledFast()
+        || !directThunkForceEnabled()
+        || !FAST_RUNTIME
+        || !Apply.drainGateOpen(f)
+        || f.fuel <= 2;
+  }
+
+  /** Verbatim settled-stack conjunction; see Note [W280 Direct-Force Inline Budget]. */
+  private static boolean settledStackIntact(Fiber f, Info expectedTop, int expectedDepth) {
+    return f.stackDepthRefs() == expectedDepth
+        && f.topInfo() == expectedTop
+        && Apply.drainGateOpen(f)
+        && f.fuel > 1;
+  }
+
+  /**
    * Wave 32A: bounded direct forcing of a case scrutinee, called from the
    * {@code CaseE} slow path immediately after the caller has pushed its
    * {@code expectedReturnInfo} continuation frame
@@ -5457,12 +5489,8 @@ public sealed class Thunk implements Blocker
    * {@link Throwable}, which is fatal) releases exactly one grant.
    */
   public static int forceDirect(Fiber f, Object scrut, Info expectedReturnInfo, int expectedReturnDepth) {
-    if (CausalJfrTelemetry.isEnabledFast()
-        || !directThunkForceEnabled()
-        || !FAST_RUNTIME
+    if (directForceGateClosed(f)
         || !(scrut instanceof Thunk root)
-        || !Apply.drainGateOpen(f)
-        || f.fuel <= 2
         || !f.tryEnterThunkDirect()) {
       f.r[0] = scrut;
       return Abi.ENTER;
@@ -5473,10 +5501,7 @@ public sealed class Thunk implements Blocker
         Object raw = slotAcquireOf(cur);
         if (raw != UNEVAL_SENTINEL) {
           if (raw instanceof Con) {
-            if (f.stackDepthRefs() == expectedReturnDepth
-                && f.topInfo() == expectedReturnInfo
-                && Apply.drainGateOpen(f)
-                && f.fuel > 1) {
+            if (settledStackIntact(f, expectedReturnInfo, expectedReturnDepth)) {
               f.popFrame(expectedReturnInfo);
               f.leaveDirect();
               f.r[0] = raw;
@@ -5490,9 +5515,7 @@ public sealed class Thunk implements Blocker
             cur = next;
             continue;
           }
-          f.leaveDirect();
-          f.r[0] = cur;
-          return Abi.ENTER;
+          break; // decline: shared leave/r[0]/ENTER tail below (W280)
         }
         if (cur instanceof Selector sel) {
           // See Note [W43 Selector Known-Unevaluated Shorten]: raw above
@@ -5501,9 +5524,7 @@ public sealed class Thunk implements Blocker
             step--;
             continue;
           }
-          f.leaveDirect();
-          f.r[0] = cur;
-          return Abi.ENTER;
+          break; // decline: shared leave/r[0]/ENTER tail below (W280)
         }
         // Both body-running arms live out of line in a single cold helper
         // (Pass 2 of the W42 ApplyDirect Force Budget note); the chain step
@@ -5740,7 +5761,7 @@ public sealed class Thunk implements Blocker
    * single {@code forceDirectBodySlow} helper (Pass 2 shape, Pass 4 fold
    * kept). The fused helper stays over {@code FreqInlineSize} by design so
    * C2 never pulls cold updating-thunk machinery into {@code forceDirect};
-   * {@code forceDirect} itself stays compact (~311 B) and never inlines body
+   * {@code forceDirect} itself stays compact (W280: comfortably under FreqInlineSize) and never inlines body
    * arms into updating-thunk callers. Hot loop, gates, order, return codes,
    * and the {@code FORCE_CHAIN} protocol are unchanged; 100% general-purpose,
    * no benchmark, symbol, or posture special-casing (INV-QUAL-006),
@@ -5800,12 +5821,7 @@ public sealed class Thunk implements Blocker
    */
   public static int forceForApplyDirect(Fiber f, Thunk root, Info expectedTopFrame,
       int expectedDepthRefs) {
-    if (CausalJfrTelemetry.isEnabledFast()
-        || !directThunkForceEnabled()
-        || !FAST_RUNTIME
-        || !Apply.drainGateOpen(f)
-        || f.fuel <= 2
-        || !f.tryEnterThunkDirect()) {
+    if (directForceGateClosed(f) || !f.tryEnterThunkDirect()) {
       return Abi.ENTER;
     }
     try {
@@ -5815,32 +5831,23 @@ public sealed class Thunk implements Blocker
         if (raw != UNEVAL_SENTINEL) {
           if (raw instanceof Pap
               || (raw instanceof Info info && info.kind == Abi.FUNCTION)) {
-            if (f.stackDepthRefs() == expectedDepthRefs
-                && f.topInfo() == expectedTopFrame
-                && Apply.drainGateOpen(f)
-                && f.fuel > 1) {
+            if (settledStackIntact(f, expectedTopFrame, expectedDepthRefs)) {
               f.leaveDirect();
               f.r[0] = raw;
               return Integer.MIN_VALUE;
             }
             // Disturbed stack: decline so the caller never pops a frame it
             // did not push; the dispatcher enters the thunk normally.
-            f.leaveDirect();
-            f.r[0] = cur;
-            return Abi.ENTER;
+            break; // shared leave/r[0]/ENTER tail below (W280)
           }
           if (raw instanceof Thunk next) {
             cur = next;
             continue;
           }
-          f.leaveDirect();
-          f.r[0] = cur;
-          return Abi.ENTER;
+          break; // decline: shared leave/r[0]/ENTER tail below (W280)
         }
         if (cur instanceof Selector) {
-          f.leaveDirect();
-          f.r[0] = cur;
-          return Abi.ENTER;
+          break; // decline: shared leave/r[0]/ENTER tail below (W280)
         }
         if (cur instanceof SingleEntry se) {
           // Body-running arm lives out of line (see Note [W42 ApplyDirect
@@ -6100,12 +6107,8 @@ public sealed class Thunk implements Blocker
   }
 
   private static int enterForCaseReturnSlow(Fiber f, Object target) {
-    if (CausalJfrTelemetry.isEnabledFast()
-        || !directThunkForceEnabled()
-        || !FAST_RUNTIME
+    if (directForceGateClosed(f)
         || !(target instanceof Thunk root)
-        || !Apply.drainGateOpen(f)
-        || f.fuel <= 2
         || !f.tryEnterThunkDirect()) {
       f.r[0] = target;
       return Abi.ENTER;
@@ -6118,25 +6121,18 @@ public sealed class Thunk implements Blocker
         Object raw = slotAcquireOf(cur);
         if (raw != UNEVAL_SENTINEL) {
           if (raw instanceof Con || raw instanceof Pap) {
-            if (f.stackDepthRefs() == entryDepth
-                && f.topInfo() == entryTop
-                && Apply.drainGateOpen(f)
-                && f.fuel > 1) {
+            if (settledStackIntact(f, entryTop, entryDepth)) {
               f.leaveDirect();
               f.r[0] = raw;
               return Abi.RETURN;
             }
-            f.leaveDirect();
-            f.r[0] = cur;
-            return Abi.ENTER;
+            break; // decline: shared leave/r[0]/ENTER tail below (W280)
           }
           if (raw instanceof Thunk next) {
             cur = next;
             continue;
           }
-          f.leaveDirect();
-          f.r[0] = cur;
-          return Abi.ENTER;
+          break; // decline: shared leave/r[0]/ENTER tail below (W280)
         }
         if (cur instanceof Selector sel) {
           // See Note [W43 Selector Known-Unevaluated Shorten]: raw above
@@ -6145,9 +6141,7 @@ public sealed class Thunk implements Blocker
             step--;
             continue;
           }
-          f.leaveDirect();
-          f.r[0] = cur;
-          return Abi.ENTER;
+          break; // decline: shared leave/r[0]/ENTER tail below (W280)
         }
         // Both body-running arms live out of line in the single cold
         // enterForCaseReturnBodySlow helper (Pass 6 of the W42 Note); the
