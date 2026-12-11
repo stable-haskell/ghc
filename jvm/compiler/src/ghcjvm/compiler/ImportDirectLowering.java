@@ -351,6 +351,15 @@ public final class ImportDirectLowering {
             || !(bind.rhs() instanceof Closure closure)) {
           continue;
         }
+        // w280-s3a: a 0-arg thunk whose body applies a global worker is
+        // an intermediate Pap wrapper, not an arity-0 callee: filing it
+        // at arity 0 would poison the derived remaining shape below to
+        // the conflict sentinel. Pass 2 derives (or refuses) it.
+        if (closure.args().isEmpty() && closure.body() instanceof App papApp
+            && papApp.fun() != null && !papApp.fun().isLocal()
+            && papApp.fun() != bind.binder().id()) {
+          continue;
+        }
         List<Jstg.Rep> reps = new ArrayList<>(closure.args().size());
         for (Binder arg : closure.args()) {
           reps.add(arg != null && arg.reps() != null && arg.reps().size() == 1
@@ -365,6 +374,51 @@ public final class ImportDirectLowering {
         }
         registerKnownCallee(bind.binder().id(), closure.args().size(), reps,
             facts == null ? null : facts.strictness());
+      }
+    }
+    filePapWrapperCallees(doc);
+  }
+
+  /**
+   * w280-s3a: file intermediate {@code Pap} wrappers by their remaining
+   * shape. A top-level 0-arg thunk whose body is {@code App(worker,
+   * prefix)} partially applies a compiled worker already filed in
+   * {@link #KNOWN} (same document's pass 1, or an earlier boot/library
+   * document): callers naming the wrapper supply only the remainder,
+   * so the wrapper is filed at {@code workerArity - prefix} with the
+   * worker's suffix reps/strictness -- but only when the worker is
+   * known-all-strict (see {@code CombinatorSpecializer.papWrapperBroken});
+   * every other shape (unknown/lazy worker, saturating or
+   * oversaturating prefix, self-application) files nothing and keeps
+   * the legacy path. The minted site still carries the caller's own
+   * wrapper coordinates, so cross-module dispatch names the wrapper's
+   * own {@code $direct}, never a guessed worker shape.
+   */
+  private static void filePapWrapperCallees(Doc doc) {
+    for (Item item : doc.bindings()) {
+      if (!(item instanceof BindGroup group)) {
+        continue;
+      }
+      for (Bind bind : group.binds()) {
+        if (bind.binder() == null || bind.binder().id() == null
+            || bind.binder().id().isLocal()
+            || !(bind.rhs() instanceof Closure closure)
+            || !closure.args().isEmpty()
+            || !(closure.body() instanceof App app)
+            || app.fun() == null || app.fun().isLocal()
+            || app.fun() == bind.binder().id()) {
+          continue;
+        }
+        KnownCallee worker = knownCallee(app.fun());
+        int prefix = app.args() == null ? -1 : app.args().size();
+        if (worker == null
+            || CombinatorSpecializer.papWrapperBroken(
+                worker.arity(), worker.strictness(), prefix)) {
+          continue;
+        }
+        registerKnownCallee(bind.binder().id(), worker.arity() - prefix,
+            CombinatorSpecializer.remainingReps(worker.reps(), prefix),
+            CombinatorSpecializer.remainingStrictness(worker.strictness(), prefix));
       }
     }
   }

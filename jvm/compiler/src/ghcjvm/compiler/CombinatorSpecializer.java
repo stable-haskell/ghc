@@ -235,4 +235,74 @@ public final class CombinatorSpecializer {
     return invokeType == null || invokeType.parameterList().isEmpty()
         || invokeType.parameterList().size() - 1 != suppliedArity;
   }
+
+  // --------------------------------------- w280-s3a Pap-wrapper remainders
+
+  /**
+   * w280-s3a: true when filed {@code strictness} is complete evidence
+   * that every one of {@code arity} arguments is strict: non-null,
+   * well-formed ({@link #strictnessBroken}), positive arity, and every
+   * token {@code S}. Only such known-strict workers may be seen
+   * through an intermediate {@code Pap} wrapper (see
+   * {@link #papWrapperBroken}); a lazy/absent token leaves the
+   * remaining shape a guess.
+   */
+  public static boolean knownStrict(List<String> strictness, int arity) {
+    if (arity <= 0 || strictness == null || strictnessBroken(strictness, arity)) {
+      return false;
+    }
+    for (String tok : strictness) {
+      if (!"S".equals(tok)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * w280-s3a: true when a {@code Pap} wrapper that already captured
+   * {@code prefixArity} arguments of an {@code workerArity}-ary worker
+   * must not derive a remaining direct shape: unknown/conflict worker
+   * arity, a prefix that saturates or oversaturates the worker (the
+   * wrapper is then a value, not a callable), or a worker whose filed
+   * strictness is not known-all-strict ({@link #knownStrict}).
+   */
+  public static boolean papWrapperBroken(
+      int workerArity, List<String> workerStrictness, int prefixArity) {
+    return workerArity <= 0 || prefixArity < 0 || prefixArity >= workerArity
+        || !knownStrict(workerStrictness, workerArity);
+  }
+
+  /**
+   * w280-s3a: the reps remaining after a {@code Pap} prefix of {@code
+   * prefixArity} arguments (null reps stay null: arity-only evidence).
+   * Null when the prefix cannot be a prefix of {@code reps} at all --
+   * callers must gate on {@link #papWrapperBroken} first and file
+   * nothing on a broken shape, never a guessed suffix.
+   */
+  public static List<Jstg.Rep> remainingReps(List<Jstg.Rep> reps, int prefixArity) {
+    if (reps == null) {
+      return null;
+    }
+    if (prefixArity < 0 || prefixArity > reps.size()) {
+      return null;
+    }
+    return List.copyOf(reps.subList(prefixArity, reps.size()));
+  }
+
+  /**
+   * w280-s3a: the strictness tokens remaining after a {@code Pap}
+   * prefix (null stays null). Null when the prefix cannot be a prefix
+   * of {@code strictness}; see {@link #remainingReps}.
+   */
+  public static List<String> remainingStrictness(
+      List<String> strictness, int prefixArity) {
+    if (strictness == null) {
+      return null;
+    }
+    if (prefixArity < 0 || prefixArity > strictness.size()) {
+      return null;
+    }
+    return List.copyOf(strictness.subList(prefixArity, strictness.size()));
+  }
 }
