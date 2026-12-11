@@ -65,18 +65,59 @@ public final class HotMethodOutliner {
     return codeBytes > 0 && codeBytes < FREQ_INLINE_SIZE;
   }
 
+  /**
+   * Comfortable hot-inline target (w286-e01): 80% of {@link
+   * #FREQ_INLINE_SIZE}, the same headroom fraction as {@code
+   * SccSupermethodLowering.MAX_INLINE_EST_BYTES} and {@code
+   * SingleEntryThunkLowering}. A $pure/$jvmDirect loop method whose
+   * byte estimate sits in [260, 325) may still miss hot inlining once
+   * the call-site forwarder frame and estimator error are charged, so
+   * cold-split selection for &gt;=3-arm cases keys on this margin
+   * instead of the exact C2 cliff.
+   */
+  public static final int HOT_INLINE_TARGET_BYTES = 260;
+
+  /** True when {@code codeBytes} fits hot inlining with the 80% margin. */
+  public static boolean fitsHotInlineComfortably(int codeBytes) {
+    return codeBytes > 0 && codeBytes < HOT_INLINE_TARGET_BYTES;
+  }
+
+  /**
+   * Cold-split policy (w286-e01): split when the residual hot-method
+   * estimate has consumed the comfortable margin, but only for &gt;=3-arm
+   * cases. 1-2 arm branches (seqs, binary comparisons) execute on
+   * every hot iteration, so a cold call there costs more than the
+   * inline miss (w285); they stay inline at any estimate.
+   *
+   * @throws IllegalArgumentException on negative arm count or bytes
+   */
+  public static boolean shouldColdSplit(int nAlts, long residualBytes) {
+    if (nAlts < 0 || residualBytes < 0) {
+      throw new IllegalArgumentException(
+          "shouldColdSplit requires nAlts >= 0 and residualBytes >= 0: "
+              + nAlts + ", " + residualBytes);
+    }
+    return nAlts >= 3 && residualBytes >= HOT_INLINE_TARGET_BYTES;
+  }
+
   /** Saturation cap for {@link #estimatedExprBytes} (overflow-proof). */
   private static final long BYTE_EST_CAP = 1L << 22;
 
   /**
    * w283-s6c: conservative upper-bound {@code code_length} estimate of an
-   * expression as lowered into one hot {@code $direct} method: loads cost
-   * ~3B/arg, calls/allocations a wide-invoke tail, a case a switch tail
-   * plus ~5B/alternative, lets their thunk allocations. Saturates at
-   * {@link #BYTE_EST_CAP}. This is the byte-side companion to
-   * {@code ColdArmOutlining}'s AST-weight budget: 400 weight nodes can
-   * still exceed the 325B hot-inline budget, so outlining decisions key
-   * on bytes. Pure and shape-only (zero symbol recognition).
+   * expression as lowered into one hot {@code $direct} method. Refined in
+   * w286-e01 against the emitted $pure/$jvmDirect shapes: argument loads
+   * and result stores carry wide-index forms (~4-6B/lane), a primop lane
+   * is its operand loads plus a branchy/select tail (e.g. {@code
+   * mulIntMayOflo#} emits ~35-45B for two operands, not ~14B), a case is
+   * the switch head plus per-arm compare/branch and pattern-binder
+   * stores (~9B/alternative before binder lanes), and lets/constructors
+   * pay their allocation sequences. Saturates at {@link #BYTE_EST_CAP}.
+   * This is the byte-side companion to {@code ColdArmOutlining}'s
+   * AST-weight budget: 400 weight nodes can still exceed the 325B
+   * hot-inline budget, so outlining decisions key on bytes. Pure and
+   * shape-only (zero symbol recognition; primop cost keys on arity and
+   * result lanes only).
    *
    * @throws IllegalArgumentException when {@code e} is null
    */
@@ -97,31 +138,44 @@ public final class HotMethodOutliner {
       return BYTE_EST_CAP;
     }
     switch (e) {
-      case Jstg.LitE ignored -> {
-        return satAdd(acc, 5);
+      case Jstg.LitE lit -> {
+        // Wide constants (ldc2_w + wide store) cost more than sipush/iconst.
+        long wide = lit.lit() != null && ("float".equals(lit.lit().kind())
+            || "double".equals(lit.lit().kind()) || "string".equals(lit.lit().kind())) ? 4 : 0;
+        return satAdd(acc, 5 + wide);
       }
       case Jstg.App a -> {
-        return satAdd(acc, 8 + 3L * a.args().size());
+        // Function load + wide invoke tail + per-arg loads.
+        return satAdd(acc, 10 + 4L * a.args().size());
       }
       case Jstg.ConE c -> {
-        return satAdd(acc, 10 + 3L * c.args().size());
+        // new/dup/invokespecial allocation plus per-field stores.
+        return satAdd(acc, 12 + 4L * c.args().size());
       }
       case Jstg.OpE o -> {
-        return satAdd(acc, 8 + 3L * o.args().size());
+        // Operand loads + primop tail + result stores; branchy primops
+        // (overflow probes, truncating div/rem) dominate the simple lane.
+        long reps = o.resultReps() == null ? 0 : o.resultReps().size();
+        return satAdd(acc, 20 + 6L * o.args().size() + 3L * reps);
       }
       case Jstg.TickE t -> {
         return est(t.body(), satAdd(acc, 4));
       }
       case Jstg.LetE l -> {
-        long n = satAdd(acc, 10L * l.binds().size());
+        long n = satAdd(acc, 12L * l.binds().size());
         for (Jstg.Bind b : l.binds()) {
-          n = b.rhs() instanceof Jstg.Closure cl ? est(cl.body(), satAdd(n, 6))
-              : satAdd(n, b.rhs() instanceof Jstg.ConRhs cr ? 10 + 3L * cr.args().size() : 6);
+          n = b.rhs() instanceof Jstg.Closure cl ? est(cl.body(), satAdd(n, 12))
+              : satAdd(n, b.rhs() instanceof Jstg.ConRhs cr ? 12 + 4L * cr.args().size() : 6);
         }
         return est(l.body(), n);
       }
       case Jstg.CaseE c -> {
-        long n = est(c.scrut(), satAdd(acc, 10 + 5L * c.alts().size()));
+        // Switch head + per-arm compare/branch + pattern-binder stores.
+        long head = 18 + 9L * c.alts().size();
+        for (Jstg.Alt a : c.alts()) {
+          head += 4L * a.binders().size();
+        }
+        long n = est(c.scrut(), satAdd(acc, head));
         for (Jstg.Alt a : c.alts()) {
           n = est(a.rhs(), n);
         }
@@ -141,6 +195,11 @@ public final class HotMethodOutliner {
   /** True when {@code e}'s byte estimate fits the hot-inline budget. */
   public static boolean fitsHotInlineExpr(Jstg.Expr e) {
     return fitsHotInline((int) Math.min(Integer.MAX_VALUE, estimatedExprBytes(e)));
+  }
+
+  /** True when {@code e}'s byte estimate fits with the 80% margin. */
+  public static boolean fitsHotInlineComfortablyExpr(Jstg.Expr e) {
+    return fitsHotInlineComfortably((int) Math.min(Integer.MAX_VALUE, estimatedExprBytes(e)));
   }
 
   /**

@@ -107,8 +107,8 @@ class Triad(unittest.TestCase):
     def test_source_pins(self) -> None:
         src = COLD.read_text(encoding="utf-8")
         self.assertIn("if (n >= 3)", src)
-        self.assertIn("n < 3 || HotMethodOutliner.estimatedExprBytes", src)
-        self.assertIn("n >= 3 && residualBytes >= HotMethodOutliner.FREQ_INLINE_SIZE", src)
+        self.assertIn("!HotMethodOutliner.shouldColdSplit(n, HotMethodOutliner.estimatedExprBytes(c))", src)
+        self.assertIn("HotMethodOutliner.shouldColdSplit(n, Math.max(0L, residualBytes))", src)
         self.assertLessEqual(len(Path(__file__).read_text(encoding="utf-8").splitlines()), 135)
         self.assertEqual(find_banned_git_log_s([Path(__file__)]), [])
     @classmethod

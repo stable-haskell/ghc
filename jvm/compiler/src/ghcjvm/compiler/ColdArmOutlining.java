@@ -447,8 +447,10 @@ public final class ColdArmOutlining {
       for (int w : armW) {
         total += w;
       }
+      // w286-e01: the byte gate keys on shouldColdSplit (260B comfortable
+      // margin for n>=3; 1-2 arm hot branches never split on bytes).
       if (total <= CASE_WEIGHT_BUDGET && weight(c) <= CASE_WEIGHT_BUDGET
-          && (n < 3 || HotMethodOutliner.estimatedExprBytes(c) < HotMethodOutliner.FREQ_INLINE_SIZE)) {
+          && !HotMethodOutliner.shouldColdSplit(n, HotMethodOutliner.estimatedExprBytes(c))) {
         return c;
       }
     }
@@ -502,8 +504,11 @@ public final class ColdArmOutlining {
     // at/over the hot-inline budget, picking the largest remaining arm
     // by bytes (the binding constraint); each lift is marked tried
     // first, so a non-saving or refused lift still terminates.
+    // w286-e01: bytes key on shouldColdSplit (260B comfortable margin;
+    // n<3 never cold-splits on bytes, so the weight leg alone governs
+    // 1-2 arm branches exactly as before).
     while (residual > ClassLimits.INLINE_CASE_WEIGHT_MAX
-        || (n >= 3 && residualBytes >= HotMethodOutliner.FREQ_INLINE_SIZE)) {
+        || HotMethodOutliner.shouldColdSplit(n, Math.max(0L, residualBytes))) {
       int best = -1;
       for (int i = 0; i < n; i++) {
         if (tried[i] || armW[i] < ClassLimits.ARM_LIFT_FLOOR_WEIGHT) {

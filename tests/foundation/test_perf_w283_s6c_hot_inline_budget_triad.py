@@ -105,7 +105,7 @@ class Triad(unittest.TestCase):
     def test_source_pins(self) -> None:
         hot, cold, pap = (p.read_text() for p in SRC)
         self.assertIn("estimatedExprBytes", hot); self.assertIn("coldCallBytes", hot)
-        self.assertIn("FREQ_INLINE_SIZE", cold); self.assertIn("armBytes", cold)
+        self.assertIn("shouldColdSplit", cold); self.assertIn("armBytes", cold)
         self.assertIn("TickE", pap); self.assertLessEqual(len(Path(__file__).read_text().splitlines()), 140)
         self.assertEqual(find_banned_git_log_s([Path(__file__)]), [])
     @classmethod

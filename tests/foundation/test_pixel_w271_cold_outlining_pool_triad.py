@@ -85,7 +85,7 @@ public final class ColdPoolProbe {
     try { ClassLimits.requireMethodCode("t",ClassLimits.METHOD_CODE_MAX+1);
       throw new AssertionError("code cap accepted"); }
     catch(Codegen.Failure f){ must(f.getMessage().contains("METHOD_CODE_MAX"),f.getMessage()); }
-    Doc small=doc(3,1);
+    Doc small=doc(2,1); // w286-e01: 259B estimate, below the 260B comfortable target (doc(3,1) estimates 365B and rightly lifts)
     ColdArmOutlining.Result sr=ColdArmOutlining.rewrite(small,
       new Admission(Map.of("M",small)),id->false);
     must(sr.added().isEmpty()&&sr.doc()==small,"small case rewritten");
