@@ -59,6 +59,7 @@ module Arm64MstgCodegen
   , encUbfx64Checked
   , encLsr64Checked
   , encLsl64Checked
+  , checkA64Frame
   , encStrb
   , encLdrb
   , encLsr64
@@ -444,6 +445,35 @@ encLsr64Checked rd rn sh =
 encLsl64Checked :: Word8 -> Word8 -> Word32 -> Either String Word32
 encLsl64Checked rd rn sh =
   encLsl64 rd rn sh <$ checkA64Off "LSL shift must be in 0..63" (sh <= 63)
+
+-- Note [w289-g04 A64 frame totals]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A frame total used to be a bare constant in each lowering: the
+-- prologue @STP X29, X30, [SP, #-16]!@ + @SUB SP, SP, #total-16@ and the
+-- epilogue @ADD SP, SP, #total-16@ + @LDP X29, X30, [SP], #16@ are only
+-- encodable when @total@ is positive, 16-byte aligned (AAPCS64 @SP@
+-- alignment at every call), and @total - 16@ fits the unsigned imm12
+-- field (@0..4095@). The plain encoders mask, so an oversized or
+-- misaligned total silently wrapped to a corrupt @SP@ adjustment.
+-- 'checkA64Frame' refuses those totals fail-closed and re-checks the
+-- canonical saved-pair adjustments through the checked encoders; the
+-- @MstgToArm64Atoms@ frame gate delegates to it.
+-- See Note [w289-g04 A64 frame totals].
+
+-- | Fail unless @total@ is a positive 16-aligned frame size whose
+-- prologue adjustment @total - 16@ is imm12-encodable and whose
+-- saved-pair @STP@\/@LDP@ adjustments pass the checked encoders.
+checkA64Frame :: Int -> Either String Int
+checkA64Frame total
+  | total <= 0 = Left "refuse-a64: frame total is not positive"
+  | total `mod` 16 /= 0 = Left "refuse-a64: frame total is not 16-byte aligned"
+  | total - 16 > 0xFFF = Left "refuse-a64: frame adjustment exceeds imm12 (SUB/ADD SP)"
+  | otherwise = do
+      _ <- encStpPre64Checked 29 30 31 (-16)
+      _ <- encLdpPost64Checked 29 30 31 16
+      _ <- encSubImm64Checked 31 31 (fromIntegral (total - 16))
+      _ <- encAddImm64Checked 31 31 (fromIntegral (total - 16))
+      Right total
 
 -- | @STRB Wt, [Xn]@ (store one byte).
 encStrb :: Word8 -> Word8 -> Word32

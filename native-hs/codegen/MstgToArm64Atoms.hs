@@ -28,6 +28,8 @@ module MstgToArm64Atoms
   , checkArmSpill
   , checkArmFrameLayout
   , checkArmArgReg
+  , checkArmSlotOffsets
+  , checkArmArgReload
   , wordCmpPrimOps
   , nubOrdB3
   , nubLastB3
@@ -38,6 +40,7 @@ module MstgToArm64Atoms
 import qualified Data.ByteString as B
 import Arm64MstgCodegen
   ( Cond (..)
+  , checkA64Frame
   , encAddImm64
   , encAddReg64
   , encAdrp
@@ -662,12 +665,12 @@ maxSlots = 26
 -- instead of emitting a corrupt atom.
 -- See Note [w188-09 NCG frame and register gates] in 'AArch64NcgAbiOps'.
 
--- | Fail unless the module frame total is a positive 16-aligned size.
+-- | Fail unless the module frame total is a positive 16-aligned size
+-- whose prologue adjustment is imm12-encodable (delegates to
+-- 'checkA64Frame'; See Note [w289-g04 A64 frame totals] in
+-- "Arm64MstgCodegen").
 checkArmFrame :: Either String Int
-checkArmFrame
-  | frameBytes <= 0 = refuse "frame total is not positive"
-  | frameBytes `mod` 16 /= 0 = refuse "frame total is not 16-byte aligned"
-  | otherwise = Right frameBytes
+checkArmFrame = checkA64Frame frameBytes
 
 -- | Fail unless @off@ is an 8-byte @SP@-relative spill slot of this frame.
 checkArmSpill :: String -> Int -> Either String Int
@@ -677,17 +680,16 @@ checkArmSpill what off
   | off + 8 > frameBytes = refuse (what ++ ": spill slot escapes the frame")
   | otherwise = Right off
 
--- | Pin the whole frame layout: staging window, prim-scratch pair, user
--- window and 'tmpSlot' pairwise disjoint inside @[0, frameBytes)@.
+-- | Pin the whole frame layout: every staging, prim-scratch, user and
+-- 'tmpSlot' slot individually inside @[0, frameBytes)@ (not just the
+-- window endpoints, so a non-monotone slot formula cannot slip a
+-- middle slot out of the frame), and the windows pairwise disjoint.
 checkArmFrameLayout :: Either String ()
 checkArmFrameLayout = do
   _ <- checkArmFrame
-  _ <- checkArmSpill "arg-staging-lo" (argScratch 0)
-  _ <- checkArmSpill "arg-staging-hi" (argScratch 7)
-  _ <- checkArmSpill "prim-scratch-lo" primScratchSlot
-  _ <- checkArmSpill "prim-scratch-hi" (primScratchSlot + 8)
-  _ <- checkArmSpill "user-lo" slotBase
-  _ <- checkArmSpill "user-hi" (slotBase + 8 * maxSlots - 8)
+  mapM_ (checkArmSpill "arg-staging") [argScratch i | i <- [0 .. 7]]
+  mapM_ (checkArmSpill "prim-scratch") [primScratchSlot, primScratchSlot + 8]
+  mapM_ (checkArmSpill "user") [slotBase + 8 * k | k <- [0 .. maxSlots - 1]]
   _ <- checkArmSpill "tmp" tmpSlot
   if argScratch 7 + 8 <= primScratchSlot
     && primScratchSlot + 16 <= slotBase
@@ -695,6 +697,44 @@ checkArmFrameLayout = do
     && tmpSlot + 8 <= frameBytes
     then Right ()
     else refuse "frame windows overlap"
+
+-- Note [w289-g04 monotonic slot allocation and reload gates]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'nextSlot' used to derive the next free slot from the @Map@ sizes of
+-- @envSlots@\/@envThunks@: inserting a binder that shadows an existing
+-- one replaces its entry (size unchanged), so the next allocation
+-- reissued a slot still owned by a live variable and silently aliased
+-- the two. Allocation is now monotone in the highest allocated offset
+-- ('nextSlot'), so a shadow always receives a fresh slot and deep
+-- shadow nesting refuses @frame overflow@ instead of aliasing.
+-- 'checkArmSlotOffsets' pins the allocation contract (each slot valid,
+-- consecutive slots exactly 8 apart ascending, hence distinct);
+-- 'checkArmArgReload' pins the fused reload plan (base register and
+-- count within @X0@--@X30@ destinations, at most 8 reloads), which the
+-- plain @LDP@\/@LDR@ encoders would otherwise mask or alias onto @XZR@.
+-- See Note [w289-g04 monotonic slot allocation and reload gates].
+
+-- | Fail unless @offs@ is a valid ascending run of frame slots, each
+-- exactly 8 bytes past its predecessor (hence pairwise distinct).
+checkArmSlotOffsets :: String -> [Int] -> Either String ()
+checkArmSlotOffsets what offs = do
+  mapM_ (checkArmSpill what) offs
+  go offs
+  where
+    go (a : b : rest)
+      | b - a == 8 = go (b : rest)
+      | otherwise = refuse (what ++ ": slot offsets are not a distinct ascending 8-stepped run")
+    go _ = Right ()
+
+-- | Fail unless reloading @n@ argument registers starting at @base@
+-- keeps every destination in @X0@--@X30@ (@X31@ is @XZR@\/@SP@, never a
+-- reload destination) and @n@ within the 8-register argument file.
+checkArmArgReload :: Word8 -> Int -> Either String ()
+checkArmArgReload base n
+  | n < 0 || n > 8 = refuse ("argument reload count outside 0..8: " ++ show n)
+  | base > 30 = refuse ("argument reload base is not X0--X30: X" ++ show base)
+  | fromIntegral base + n > 31 = refuse "argument reload escapes into X31 (XZR/SP)"
+  | otherwise = Right ()
 
 -- | Fail unless @r@ is an AAPCS64 argument register (@x0@--@x7@).
 checkArmArgReg :: Int -> Either String Int
@@ -1228,6 +1268,7 @@ stageArgs label maxArity env ctx args b0
 emitCallArgs :: Env -> Ctx -> [MstgArg] -> Asm -> Either String Asm
 emitCallArgs env ctx args b0 = do
   b1 <- stageArgs "call arity exceeds 8 registers" 8 env ctx args b0
+  checkArmArgReload 0 (length args)
   Right (emitArgReloads 0 (length args) b1)
 
 -- | Emit a call through @__ghc_entry_got@; tail self-calls become a loop.
@@ -1258,6 +1299,7 @@ emitApply :: Env -> Ctx -> MstgIdent -> [MstgArg] -> Asm -> Either String Asm
 emitApply env ctx cloIdent args b = do
   loc <- lookupVar env cloIdent
   b1 <- stageArgs "closure application exceeds 7 arguments" 7 env ctx args b
+  checkArmArgReload 1 (length args)
   let b1Loaded = emitArgReloads 1 (length args) b1
       b2 = emitW (encOrr64 0 31 12) (emitVarMove 12 loc b1Loaded)
       b3 = emitW (encLdr64 9 12 0) b2
@@ -1313,6 +1355,7 @@ emitExpr env expr isTail loopLabel ctx b = case expr of
 emitTupleArgs :: Env -> Ctx -> [MstgArg] -> Asm -> Either String Asm
 emitTupleArgs env ctx args b0 = do
   b1 <- stageArgs "unboxed tuple exceeds 4 lanes" 4 env ctx args b0
+  checkArmArgReload 0 (length args)
   Right (emitArgReloads 0 (length args) b1)
 
 -- | Single-field selector: @x0 = payload[n]@ of the heap object. Applied
@@ -1425,17 +1468,27 @@ singleSlot [off] = Right off
 singleSlot _ = refuse "internal: slot allocation mismatch"
 
 
+-- | Next free user slot: one past the highest slot allocated anywhere
+-- in this environment lineage (monotone; See Note [w289-g04 monotonic
+-- slot allocation and reload gates]). Deriving it from map sizes let a
+-- shadowing insert (which replaces an entry without growing the map)
+-- reissue a live slot.
 nextSlot :: Env -> Int
-nextSlot env = slotBase + 8 * (Map.size (envSlots env) + Map.size (envThunks env))
+nextSlot env = case highest of
+  Just m -> m + 8
+  Nothing -> slotBase
+  where
+    highest :: Maybe Int
+    highest = foldr max Nothing (map Just (Map.elems (envSlots env) ++ map fst (Map.elems (envThunks env))))
 
 allocSlots :: Env -> Int -> Either String [Int]
 allocSlots env n = do
   let base = nextSlot env
-  if base + 8 * n > slotBase + 8 * maxSlots
+  if n < 0 || base + 8 * n > slotBase + 8 * maxSlots
     then refuse "frame overflow: too many live let-bound scalars"
     else do
       let offs = [base + 8 * i | i <- [0 .. n - 1]]
-      mapM_ (checkArmSpill "spill-slot") offs
+      checkArmSlotOffsets "spill-slot" offs
       Right offs
 
 -- | Lower @let@\/@let-no-escape@. Strict values spill to frame slots;

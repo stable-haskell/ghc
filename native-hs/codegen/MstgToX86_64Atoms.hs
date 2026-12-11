@@ -68,6 +68,7 @@ module MstgToX86_64Atoms
   , checkX86Frame
   , checkX86Spill
   , checkX86FrameLayout
+  , checkX86SlotOffsets
   , x86ReservedRegs
   , checkX86Scratch
   , checkX86RegTables
@@ -466,9 +467,18 @@ checkX86Scratch r
   | otherwise = Right r
 
 -- | Pin the register tables: every argument, lane and apply register is
--- usable scratch (caller-saved, unreserved).
+-- usable scratch (caller-saved, unreserved), and each table is pairwise
+-- distinct within itself (a duplicated lane would silently overwrite an
+-- earlier staged value; overlap across tables is by design).
 checkX86RegTables :: Either String ()
-checkX86RegTables = mapM_ checkX86Scratch (argRegs ++ laneRegs ++ applyRegs)
+checkX86RegTables = do
+  mapM_ checkX86Scratch (argRegs ++ laneRegs ++ applyRegs)
+  mapM_ checkDistinct [("argRegs", argRegs), ("laneRegs", laneRegs), ("applyRegs", applyRegs)]
+  mapM_ checkX86IncomingArgOff x86IncomingArgOffs
+  where
+    checkDistinct (what, regs)
+      | Set.size (Set.fromList regs) == length regs = Right ()
+      | otherwise = refuse (what ++ ": register table has a duplicate entry")
 
 -- | Incoming argument registers (first 6 of up to 8 arguments).
 argRegs :: [Reg]
@@ -481,6 +491,57 @@ laneRegs = [RAX, RDX, RCX, R8]
 -- | Generic-apply argument registers (closure travels in @RDI@).
 applyRegs :: [Reg]
 applyRegs = [RSI, RDX, RCX, R8, R9]
+
+-- | Incoming stack-argument offsets (@[RBP+16]@\/@[RBP+24]@ for
+-- arguments 7 and 8, above the saved @RBP@ and return address).
+x86IncomingArgOffs :: [Int]
+x86IncomingArgOffs = [16, 24]
+
+-- | Fail unless @off@ is a stack-argument offset strictly above the
+-- saved-@RBP@\/return-address pair (never inside the negative-offset
+-- spill frame) and 8-aligned.
+checkX86IncomingArgOff :: Int -> Either String Int
+checkX86IncomingArgOff off
+  | off < 16 = refuse ("incoming stack-arg offset is not above saved RBP/return address: " ++ show off)
+  | off `mod` 8 /= 0 = refuse ("incoming stack-arg offset is not 8-aligned: " ++ show off)
+  | otherwise = Right off
+
+-- Note [w289-g04 x86 monotonic slot allocation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'allocSlots' used to derive the next user index from the @Map@ sizes
+-- of @envSlots@\/@envThunks@: inserting a binder that shadows an
+-- existing one replaces its entry (size unchanged), so the next
+-- allocation reissued a live slot and silently aliased the two
+-- variables. Allocation is now monotone in the lowest (most negative)
+-- offset ever allocated in the environment lineage ('usedSlots'), so a
+-- shadow always receives a fresh slot and deep shadow nesting refuses
+-- @frame overflow@ instead of aliasing. 'checkX86SlotOffsets' pins the
+-- allocation contract (each slot valid via 'checkX86Spill', consecutive
+-- slots exactly 8 bytes apart descending, hence distinct).
+-- See Note [w289-g04 x86 monotonic slot allocation].
+
+-- | Fail unless @offs@ is a valid descending run of frame slots, each
+-- exactly 8 bytes below its predecessor (hence pairwise distinct).
+checkX86SlotOffsets :: String -> [Int] -> Either String ()
+checkX86SlotOffsets what offs = do
+  mapM_ (checkX86Spill what) offs
+  go offs
+  where
+    go (a : b : rest)
+      | a - b == 8 = go (b : rest)
+      | otherwise = refuse (what ++ ": slot offsets are not a distinct descending 8-stepped run")
+    go _ = Right ()
+
+-- | Number of user slots ever allocated in this environment lineage:
+-- one past the largest index @k@ with @userOff k@ present in the
+-- slot\/thunk maps (monotone; see Note above), 0 when none.
+usedSlots :: Env -> Int
+usedSlots env = foldr step 0 allOffs
+  where
+    step off acc
+      | off <= -72 && off `mod` 8 == 0 = max acc ((-(off + 72)) `div` 8 + 1)
+      | otherwise = acc
+    allOffs = Map.elems (envSlots env) ++ map fst (Map.elems (envThunks env))
 
 -- ------------------------------------------------------------ shared runtime
 
@@ -1460,12 +1521,12 @@ singleSlot _ = refuse "internal: slot allocation mismatch"
 
 allocSlots :: Env -> Int -> Either String [Int]
 allocSlots env n = do
-  let used = Map.size (envSlots env) + Map.size (envThunks env)
-  if used + n > maxSlots
+  let used = usedSlots env
+  if n < 0 || used + n > maxSlots
     then refuse "frame overflow: too many live let-bound scalars"
     else do
       let offs = [userOff (used + i) | i <- [0 .. n - 1]]
-      mapM_ (checkX86Spill "spill-slot") offs
+      checkX86SlotOffsets "spill-slot" offs
       Right offs
 
 -- | Lower @let@\/@let-no-escape@. Strict values spill to frame slots;
