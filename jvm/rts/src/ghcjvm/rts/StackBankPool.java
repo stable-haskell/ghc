@@ -30,6 +30,23 @@ package ghcjvm.rts;
  * nothing. A stashed pair is scrubbed exactly like a shared one and is
  * visible only to its owning thread, so no cross-thread publication occurs;
  * {@link #pooledPairs()} counts shared pairs only.
+ *
+ * <p>Note [W289 Spawn Bookkeeping Budget]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Frequent forkIO spawn/park churn pays this pool on both transitions, so
+ * the hot legs shed every per-transition fence and allocation the contract
+ * allows: (1) hit/miss counters are plain {@code long}s — the shared-stack
+ * legs increment them under the monitor (exact), while a stash hit
+ * increments its owning thread's plain field with no AtomicLong RMW, no
+ * fence, and no cache-line ping-pong (concurrent stash hits on one pool may
+ * lose counter updates; the counters are test introspection only, never a
+ * semantic root or program-observable value, and single-threaded counts
+ * stay exact); (2) {@link #acquireInto} installs a popped pair directly on
+ * the {@link Fiber} with no {@link BankPair} record allocation — the
+ * record-returning {@link #acquire} remains for the recycled-carrier caller
+ * in {@code Scheduler}. Scrub extent, retention bound, and decline behavior
+ * are unchanged — in particular a full-pool decline leaves the caller's
+ * arrays untouched (pinned by the w284-s6c triad, INV-HEAP-002).
  */
 final class StackBankPool {
   /** Maximum retained pairs per capability (W20-3 tuning: 8). */
@@ -45,11 +62,13 @@ final class StackBankPool {
   private final long[][] wsPool = new long[MAX_PAIRS][];
   private final Object[][] rsPool = new Object[MAX_PAIRS][];
   private int size;
-  // Atomic: the thread-local fast path increments without the monitor.
-  private final java.util.concurrent.atomic.AtomicLong hits =
-      new java.util.concurrent.atomic.AtomicLong();
-  private final java.util.concurrent.atomic.AtomicLong misses =
-      new java.util.concurrent.atomic.AtomicLong();
+  // W289 (See Note [W289 Spawn Bookkeeping Budget]): plain counters, no
+  // AtomicLong. Shared-stack legs increment under the monitor (exact);
+  // the thread-local stash leg increments without the monitor and without
+  // an atomic RMW fence on every spawn. Introspection only: concurrent
+  // stash hits may lose updates, single-threaded counts stay exact.
+  private long hits;
+  private long misses;
 
   /** Mutable once-per-(thread,pool) stash cell; fields null when empty. */
   private static final class Stash {
@@ -67,12 +86,12 @@ final class StackBankPool {
       Object[] rs = s.rs;
       s.ws = null;
       s.rs = null;
-      hits.incrementAndGet();
+      hits++;
       return new BankPair(ws, rs);
     }
     synchronized (this) {
       if (size == 0) {
-        misses.incrementAndGet();
+        misses++;
         return null;
       }
       size--;
@@ -80,9 +99,51 @@ final class StackBankPool {
       Object[] rs = rsPool[size];
       wsPool[size] = null;
       rsPool[size] = null;
-      hits.incrementAndGet();
+      hits++;
       return new BankPair(ws, rs);
     }
+  }
+
+  /**
+   * W289 allocation-free checkout (See Note [W289 Spawn Bookkeeping
+   * Budget]): pop a scrubbed pair (thread-local stash first, shared stack
+   * second) and install it directly on {@code f}, allocating no {@link
+   * BankPair} record. Returns {@code false} on a miss and leaves {@code f}
+   * untouched, so the caller allocates fresh banks exactly as the
+   * {@link #acquire} miss path did. Only called by {@link
+   * Fiber#newPooledScheduledFiber} on a bankless scheduled fiber.
+   *
+   * @param f the bankless fiber to install pooled banks on; non-null
+   * @return true when a pooled pair was installed
+   */
+  boolean acquireInto(Fiber f) {
+    Stash s = stash.get();
+    if (s.ws != null) {
+      long[] ws = s.ws;
+      Object[] rs = s.rs;
+      s.ws = null;
+      s.rs = null;
+      hits++;
+      f.installPooledBanks(ws, rs);
+      return true;
+    }
+    long[] ws;
+    Object[] rs;
+    synchronized (this) {
+      if (size == 0) {
+        misses++;
+        return false;
+      }
+      size--;
+      ws = wsPool[size];
+      rs = rsPool[size];
+      wsPool[size] = null;
+      rsPool[size] = null;
+      hits++;
+    }
+    // Install outside the monitor: field writes only, never re-enters here.
+    f.installPooledBanks(ws, rs);
+    return true;
   }
 
   /**
@@ -143,13 +204,20 @@ final class StackBankPool {
     return size;
   }
 
-  /** Successful acquires since construction (test introspection). */
+  /**
+   * Successful acquires since construction (test introspection). Exact
+   * single-threaded and on shared-stack legs; concurrent stash hits may
+   * lose updates (See Note [W289 Spawn Bookkeeping Budget]).
+   */
   long acquireHits() {
-    return hits.get();
+    return hits;
   }
 
-  /** Empty-pool acquires since construction (test introspection). */
+  /**
+   * Empty-pool acquires since construction (test introspection; same
+   * exactness as {@link #acquireHits}).
+   */
   long acquireMisses() {
-    return misses.get();
+    return misses;
   }
 }

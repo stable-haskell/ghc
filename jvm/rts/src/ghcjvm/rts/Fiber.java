@@ -249,14 +249,17 @@ public final class Fiber implements Stack {
    * <p>Per-fiber snapshot of {@code SP_SINGLE_FIBER_UNBOUNDED} refreshed on
    * every {@code false -> true} nursery-buffering transition (see {@link
    * AllocationCounterOps#enterNurseryBuffering}, the sole path that
-   * activates buffering). Charge leaves ({@code BigNatOps.chargeCon},
-   * {@code AllocationCharge.chargeAfterSuccess}) consult this plain field
-   * instead of re-invoking the speculation {@code MethodHandle} on every
-   * charged constructor: in the interpreter one handle invocation costs
-   * hundreds of nanoseconds while the field load costs a couple, and a
-   * single benchmark seed charges tens of thousands of constructors, so
-   * the per-charge handle probe dominates warm execution. Compiled code
-   * keeps the same shape (one loop-invariant field load per method).
+   * activates buffering). The remaining charge leaf that consults this
+   * plain field is {@code BigNatOps.chargeCon}; it replaced the
+   * speculation {@code MethodHandle} invocation on every charged
+   * constructor: in the interpreter one handle invocation costs hundreds
+   * of nanoseconds while the field load costs a couple, and a single
+   * benchmark seed charges tens of thousands of constructors, so the
+   * per-charge handle probe dominated warm execution. Compiled code kept
+   * the same shape (one loop-invariant field load per method). W289:
+   * {@code AllocationCharge.chargeAfterSuccess} no longer reads the
+   * snapshot — its buffered leg is the identical plain accumulation
+   * chargeCurrent already performed, so the load bought nothing there.
    *
    * <p>Used only for the buffered-vs-atomic charge choice, never for
    * control flow: both legs land the identical total in {@code
@@ -276,6 +279,21 @@ public final class Fiber implements Stack {
       unchargedAllocBytes = 0L;
       allocCounter.getAndAdd(-u);
     }
+  }
+
+  /**
+   * W289 park/death nursery teardown (See Note [W289 Spawn Bookkeeping
+   * Budget] in {@link StackBankPool}): flush buffered charges and
+   * deactivate buffering in one call, replacing the open-coded
+   * flush-then-store pair at {@link #parkImpl}, {@link
+   * #releaseDoneStorage}, and {@link #resetForUpcallPoolReuse}. Assembly
+   * is one buffered-load, one conditional atomic RMW (zero when nothing
+   * is buffered — the common park after a dispatch-exit flush), and one
+   * flag store; totals are bit-identical to the pair it replaces.
+   */
+  void flushNurseryAndDeactivate() {
+    flushNurseryAlloc();
+    nurseryBufferingActive = false;
   }
   private int wsp;
   // Wave 32D: package-visible (see rs above).
@@ -482,8 +500,7 @@ public final class Fiber implements Stack {
    * here cannot disturb the recorded root status.
    */
   void releaseDoneStorage() {
-    flushNurseryAlloc();
-    nurseryBufferingActive = false;
+    flushNurseryAndDeactivate();
     wsp = 0;
     rsp = 0;
     // Wave 29X: capture the live ref-bank extent before zeroing it so the
@@ -570,8 +587,7 @@ public final class Fiber implements Stack {
       releaseDoneStorage();
       return false;
     }
-    flushNurseryAlloc();
-    nurseryBufferingActive = false;
+    flushNurseryAndDeactivate();
     wsp = 0; rsp = 0;
     // Wave 29M: stale refs can only hide below the high-water mark (every
     // push raises rhw past the slot it writes; every pop nulls what it
@@ -721,6 +737,21 @@ public final class Fiber implements Stack {
    * back. Shapes are validated defensively.
    */
   void mountPooledBanks(long[] banksW, Object[] banksR) {
+    installPooledBanks(banksW, banksR);
+  }
+
+  /**
+   * W289 allocation-free pooled-bank install (See Note [W289 Spawn
+   * Bookkeeping Budget] in {@link StackBankPool}): attach an exclusive
+   * default-sized pair popped by {@link StackBankPool#acquireInto}
+   * directly, with no intermediate {@code BankPair} record. Shape
+   * validation is identical to {@link #mountPooledBanks} (which delegates
+   * here): wrong-shape pairs fail closed with {@link
+   * IllegalArgumentException} before any field is touched, so a declined
+   * install leaves the fiber bankless. The pair is caller-owned from here
+   * until {@link #releaseDoneStorage} offers it back.
+   */
+  void installPooledBanks(long[] banksW, Object[] banksR) {
     if (banksW == null
         || banksR == null
         || banksW.length != INITIAL_BANK_SLOTS
@@ -730,6 +761,22 @@ public final class Fiber implements Stack {
     this.ws = banksW;
     this.rs = banksR;
     this.allocatedStackSlots = 2L * INITIAL_BANK_SLOTS;
+    recomputeMax();
+  }
+
+  /**
+   * W289: allocate fresh default banks on a bankless scheduled fiber
+   * (pool-miss leg of {@link #newPooledScheduledFiber}). Sizing is exactly
+   * the {@link #newScheduledFiber} shape — {@code min(max(64,
+   * INITIAL_BANK_SLOTS), stackLimit)} slots per lane, JVM-zeroed — so a
+   * miss allocates the same banks the pre-W289 factory allocated, and a
+   * hit allocates none.
+   */
+  private void mountFreshDefaultBanks() {
+    int init = Math.min(Math.max(INITIAL_BANK_SLOTS, INITIAL_BANK_SLOTS), stackLimit);
+    this.ws = new long[init];
+    this.rs = new Object[init];
+    this.allocatedStackSlots = 2L * init;
     recomputeMax();
   }
 
@@ -825,7 +872,13 @@ public final class Fiber implements Stack {
     nurseryBufferingActive = false;
     singleUnboundedSnap = false;
     allocLimitEnabled = false;
-    allocCounter.set(0L);
+    // W289 (See Note [W289 Spawn Bookkeeping Budget] in StackBankPool):
+    // lazySet, not set — this shell is DONE, unpublished, and reset under
+    // the checkout lock (see the method contract above), so no fence is
+    // needed here; the lock release that publishes the fiber to its
+    // run queue orders the store before any carrier can read it. Saves
+    // one volatile-store fence per recycled-carrier spawn.
+    allocCounter.lazySet(0L);
     limitDisabledForTest = false;
     directDepth = 0;
     unwindFastJumps = 0L;
@@ -1654,39 +1707,42 @@ public final class Fiber implements Stack {
    */
   static Fiber newPooledScheduledFiber(
       Scheduler owner, int cap, long fuel, int stackLimit, boolean checking) {
-    StackBankPool.BankPair pooled = null;
+    // W289 (See Note [W289 Spawn Bookkeeping Budget] in StackBankPool):
+    // build bankless, then let the pool install a scrubbed pair in place.
+    // A hit allocates zero bank arrays and no BankPair record; a miss
+    // allocates the same fresh default banks newScheduledFiber allocated.
+    Fiber f = new Fiber(fuel, stackLimit, checking, true);
     if (owner != null
         && stackLimit >= INITIAL_BANK_SLOTS
         && cap >= 0
-        && cap < owner.caps.size()) {
-      pooled = owner.caps.get(cap).bankPool.acquire();
+        && cap < owner.caps.size()
+        && owner.caps.get(cap).bankPool.acquireInto(f)) {
+      return f;
     }
-    if (pooled != null) {
-      return new Fiber(fuel, stackLimit, checking, pooled);
-    }
-    return newScheduledFiber(fuel, stackLimit, checking);
+    f.mountFreshDefaultBanks();
+    return f;
   }
 
   /**
-   * W20-3 pooled-bank constructor: installs an exclusive pool pair instead
-   * of allocating. The pair is caller-owned from here until {@link
-   * #releaseDoneStorage} offers it back; shapes are validated defensively
-   * (the pool only stores default-sized pairs).
+   * W289 bankless scheduled-fiber constructor: the {@code emptyBanks} leg
+   * of the general constructor shape with zero-length lanes and zero
+   * allocated stack slots, for {@link #newPooledScheduledFiber} to fill
+   * from the pool (or freshly, on a miss) before publication. Never
+   * escapes unmounted-bankless: the factory mounts banks on both legs
+   * before returning, and {@link #installPooledBanks} /
+   * {@link #mountFreshDefaultBanks} are the only installs. Fuel/stack
+   * validation is identical to every other constructor.
    */
-  private Fiber(
-      long fuel, int stackLimit, boolean checking, StackBankPool.BankPair pooled) {
+  private Fiber(long fuel, int stackLimit, boolean checking, boolean bankless) {
+    if (!bankless) {
+      throw new IllegalArgumentException("bankless constructor requires bankless=true");
+    }
     if (fuel <= 0 || stackLimit <= 0) {
       throw new IllegalArgumentException("fuel and stack limit must be positive");
     }
-    if (pooled == null
-        || pooled.ws().length != INITIAL_BANK_SLOTS
-        || pooled.rs().length != INITIAL_BANK_SLOTS
-        || stackLimit < INITIAL_BANK_SLOTS) {
-      throw new IllegalArgumentException("pooled banks have wrong shape");
-    }
-    this.ws = pooled.ws();
-    this.rs = pooled.rs();
-    this.allocatedStackSlots = 2L * INITIAL_BANK_SLOTS;
+    this.ws = EMPTY_WORDS_0;
+    this.rs = EMPTY_REFS_0;
+    this.allocatedStackSlots = 0L;
     this.scheduled = true;
     this.w = UNMOUNTED_W;
     this.r = UNMOUNTED_R;
@@ -3022,8 +3078,7 @@ public final class Fiber implements Stack {
     // Abi.BLOCK, so unwinding direct frames must not call leaveDirect() on a
     // BLOCK status (the depth is already zero here).
     fiber.directDepth = 0;
-    fiber.flushNurseryAlloc();
-    fiber.nurseryBufferingActive = false;
+    fiber.flushNurseryAndDeactivate();
     // Cross-scheduler replacement re-park (Wave 8-1 P2): before overwriting
     // blockedOn, prune any stale throwTo edge for this sender in its previous
     // foreign index and unlink the prior wait through its owning scheduler.

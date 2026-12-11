@@ -203,10 +203,14 @@ public final class AllocationCharge {
     if (f == null) {
       rejectNullFiber("AllocationCharge.chargeAfterSuccess fiber");
     }
-    // See Note [Charge speculation snapshot] in Fiber: the per-charge handle
-    // probe becomes one snapshot-field load (identical totals either way).
-    if (f.nurseryBufferingActive && f.singleUnboundedSnap) {
-      // Owner-local fast path: plain accumulation, wraps mod 2^64.
+    // W289: the buffered leg accumulates directly whatever the snapshot
+    // bit: AllocationCounterOps.chargeCurrent's active leg is this same
+    // plain accumulation (wraps mod 2^64, identical totals — see the
+    // Wave 19 Track 4 note above), so the snapshot load plus funnel call
+    // bought nothing on the multi-fiber buffered path that dominates
+    // spawn/park churn. The snapshot field still serves BigNatOps' own
+    // direct-charge leg; allocation limits stay refused here either way.
+    if (f.nurseryBufferingActive) {
       f.unchargedAllocBytes += bytes;
       return;
     }
