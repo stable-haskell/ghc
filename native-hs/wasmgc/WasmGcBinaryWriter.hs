@@ -337,6 +337,14 @@ checkDispatchBounds mod_ =
     checkTypeIdx what idx
       | idx < nTypes = Right ()
       | otherwise = Left ("writer: " ++ what ++ " type index out of range: " ++ show idx)
+    -- Direct-call immediates are dispatch bounds too: a @call@ or
+    -- @return_call@ naming a missing function encodes fine as LEB128
+    -- (See Note [W281 tail-call result subtyping] for the verifier's
+    -- signature half of the tail-call gate).
+    checkFuncIdx what idx
+      | idx < nFuncs = Right ()
+      | otherwise =
+          Left ("writer: " ++ what ++ " function index out of range: " ++ show idx)
     -- Bounds-refusal for heap-op immediates (See Note [W275 array
     -- and struct immediate kinds in the WasmGC writer]): an
     -- @array.*@ op must name an array composite type and a
@@ -416,6 +424,8 @@ checkDispatchBounds mod_ =
       I_ArraySet t -> checkArrayType "array.set" t
       I_RefTest rt -> checkHeap rt
       I_RefCast rt -> checkHeap rt
+      I_Call f -> checkFuncIdx "call" f
+      I_ReturnCall f -> checkFuncIdx "return_call" f
       I_CallRef t -> checkTypeIdx "call_ref" t
       I_ReturnCallRef t -> checkTypeIdx "return_call_ref" t
       I_RefFunc f

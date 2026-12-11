@@ -42,8 +42,9 @@
 -- * @struct.set@\/@array.set@ require a mutable field (and fail
 --   otherwise); @struct.get_s@\/@get_u@\/@array.get_s@\/@get_u@
 --   require packed fields while plain @get@ requires an unpacked
---   field; @return_call@\/@return_call_ref@ require the callee
---   signature to equal the current function signature exactly;
+--   field; @return_call@\/@return_call_ref@ require each callee
+--   result type to be a subtype of the corresponding current
+--   function result type (See Note [W281 tail-call result subtyping]);
 -- * @br_on_cast@ requires its label to have result arity 1 (of any
 --   single type); both heap immediates must be in scope, the target
 --   must narrow the source (@rt2 <: rt1@, mirroring
@@ -1154,6 +1155,14 @@ popsMatch cx (e : es) st = do
   st1 <- popsMatch cx es st
   sPopMatch cx e st1
 
+-- | Callee results delivered by a tail call must each be a subtype
+-- of the corresponding current-function result (same arity)
+-- (See Note [W281 tail-call result subtyping]).
+tailResultsSub :: Ctx -> FuncType -> Cfg -> Bool
+tailResultsSub cx sig cfg =
+  length (ftResults sig) == length (cfgResults cfg)
+    && and (zipWith (valSub cx) (ftResults sig) (cfgResults cfg))
+
 -- | Peek-check the branch target types without popping.
 peekMatch :: Ctx -> [ValType] -> St -> Either String ()
 peekMatch cx es st
@@ -1504,10 +1513,21 @@ checkInstr cx _ st (I_Call f) = do
   sig <- sigAt cx f
   st1 <- popsMatch cx (ftParams sig) st
   Right (sPushVs (ftResults sig) st1)
+-- Note [W281 tail-call result subtyping]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A tail call replaces the current frame, so its results are
+-- delivered where the current function's results are expected.
+-- The spec validates that delivery by subtyping -- exactly like
+-- 'I_Return' popping against 'cfgResults' -- not by equality:
+-- a callee returning @(ref $sub)@ (a declared-subtype, non-null
+-- reference) satisfies a caller declared to return
+-- @(ref null $super)@, while the converse, an arity change, or an
+-- unrelated type refuses.  The historic @==@ check refused the
+-- valid subtype shape; 'tailResultsSub' is the shared predicate.
 checkInstr cx cfg st (I_ReturnCall f) = do
   sig <- sigAt cx f
   st1 <- popsMatch cx (ftParams sig) st
-  if ftResults sig == cfgResults cfg
+  if tailResultsSub cx sig cfg
     then Right (st1 {stLive = False})
     else Left "return_call signature mismatch"
 checkInstr cx _ st (I_CallRef t) = do
@@ -1519,7 +1539,7 @@ checkInstr cx cfg st (I_ReturnCallRef t) = do
   sig <- funcSigAt cx "return_call_ref" t
   (_, st1) <- popRefOp cx "return_call_ref" (\r -> heapSub cx (rtHeap r) (HT_Var t)) st
   st2 <- popsMatch cx (ftParams sig) st1
-  if ftResults sig == cfgResults cfg
+  if tailResultsSub cx sig cfg
     then Right (st2 {stLive = False})
     else Left "return_call_ref signature mismatch"
 checkInstr cx _ st (I_RefNull h) = do
