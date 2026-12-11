@@ -101,6 +101,73 @@ public final class HotMethodOutliner {
     return nAlts >= 3 && residualBytes >= HOT_INLINE_TARGET_BYTES;
   }
 
+  /**
+   * Cold-arm byte leg (w289-e02): a failure/default arm whose byte
+   * estimate reaches this floor is cold-split out of the hot method even
+   * when its AST weight sits below {@code
+   * ClassLimits.ARM_LIFT_FLOOR_WEIGHT}. Byte-heavy/weight-light arms
+   * (multi-result primop carrier packs, wide-lane constructor tails,
+   * long string-literal error payloads) previously slipped the
+   * weight-only tier-3 gate and inflated the hot worker frame. The floor
+   * is ~15% of {@link #HOT_INLINE_TARGET_BYTES} and above the worst
+   * outlined cold-call site ({@code coldCallBytes(8) = 32}), so an arm
+   * at the floor always nets a smaller hot method when lifted.
+   */
+  public static final int COLD_ARM_MIN_BYTES = 48;
+
+  /**
+   * True when one arm's byte estimate clears {@link #COLD_ARM_MIN_BYTES}.
+   *
+   * @throws IllegalArgumentException on negative bytes
+   */
+  public static boolean isColdArmBytes(long armBytes) {
+    if (armBytes < 0) {
+      throw new IllegalArgumentException(
+          "isColdArmBytes requires armBytes >= 0: " + armBytes);
+    }
+    return armBytes >= COLD_ARM_MIN_BYTES;
+  }
+
+  /**
+   * Diverging-arm policy (w289-e02): an arm whose tail calls a dead-end
+   * global (error/throw/undefined-shaped: it never returns) is always
+   * cold-split out of a multi-arm case, at any weight or byte size, so
+   * exception arms never inflate hot worker frames. Single-arm cases
+   * (sequencing) keep their sole arm inline: there the arm IS the body
+   * and outlining only adds a hop. Non-diverging arms never qualify
+   * here; they follow the weight/byte tiers.
+   *
+   * @throws IllegalArgumentException on negative arm count
+   */
+  public static boolean shouldOutlineErrorArm(int nAlts, boolean diverging) {
+    if (nAlts < 0) {
+      throw new IllegalArgumentException(
+          "shouldOutlineErrorArm requires nAlts >= 0: " + nAlts);
+    }
+    return diverging && nAlts >= 2;
+  }
+
+  /**
+   * Cold-default policy (w289-e02): in a >=3-arm switch the unshadowed
+   * default is the failure arm, so it cold-splits on EITHER leg reaching
+   * its floor (AST weight {@code ClassLimits.ARM_LIFT_FLOOR_WEIGHT} or
+   * {@link #COLD_ARM_MIN_BYTES} estimated bytes). 1-2 arm cases keep
+   * their default inline at any size: there it is the hot binary branch
+   * (e.g. a comparison's false side), not a failure arm, and a cold call
+   * on every iteration costs more than the inline bytes (w285/w286).
+   *
+   * @throws IllegalArgumentException on negative arm count, weight, or bytes
+   */
+  public static boolean shouldOutlineColdDefault(int nAlts, int armWeight, long armBytes) {
+    if (nAlts < 0 || armWeight < 0 || armBytes < 0) {
+      throw new IllegalArgumentException(
+          "shouldOutlineColdDefault requires nAlts >= 0, armWeight >= 0, armBytes >= 0: "
+              + nAlts + ", " + armWeight + ", " + armBytes);
+    }
+    return nAlts >= 3
+        && (armWeight >= ClassLimits.ARM_LIFT_FLOOR_WEIGHT || isColdArmBytes(armBytes));
+  }
+
   /** Saturation cap for {@link #estimatedExprBytes} (overflow-proof). */
   private static final long BYTE_EST_CAP = 1L << 22;
 

@@ -56,7 +56,11 @@ import java.util.function.Predicate;
  * while the residual inline weight exceeds
  * {@link ClassLimits#INLINE_CASE_WEIGHT_MAX}; w278-s2d tier 3 additionally
  * always outlines the unshadowed default failure arm at or above the
- * floor) is lifted into a fresh
+ * floor; w289-e02 additionally outlines diverging ERROR arms (tail call
+ * to a dead-end global) at any weight in multi-arm cases, gives tier 3 a
+ * byte leg ({@link HotMethodOutliner#COLD_ARM_MIN_BYTES}) beside the
+ * weight floor, and lifts cold arms before hot arms in tier 2, so cold
+ * exception arms never inflate a hot worker frame) is lifted into a fresh
  * module-local function {@code <fun>$arm<case>_<arm>} taking the case
  * binder plus the pattern binders plus any enclosing value locals as
  * parameters, and the arm is replaced by a saturated call. The hot switch
@@ -185,6 +189,13 @@ public final class ColdArmOutlining {
     final Predicate<Ident> substituted;
     final Set<String> topKeys = new LinkedHashSet<>();
     final Set<String> ctorKeys = new LinkedHashSet<>();
+    // w289-e02: keys of dead-end (never-returning) globals declared in
+    // this document: top-level Closure binds carrying the deadEnd claim
+    // and externals filed deadEnd. An arm tail-calling one of these is a
+    // cold ERROR arm; see isErrorArm. Imported dead-end callees not
+    // declared here are still recognised through the admission probe in
+    // deadEndGlobal.
+    final Set<String> deadEndKeys = new LinkedHashSet<>();
     final Set<String> excluded;
     final List<Bind> added = new ArrayList<>();
     final Set<String> addedKeys = new LinkedHashSet<>();
@@ -201,9 +212,19 @@ public final class ColdArmOutlining {
         if (item instanceof BindGroup g) {
           for (Bind b : g.binds()) {
             topKeys.add(b.binder().id().key());
+            if (b.rhs() instanceof Closure cl && cl.deadEnd()) {
+              deadEndKeys.add(b.binder().id().key());
+            }
           }
         } else if (item instanceof Jstg.StringItem s) {
           topKeys.add(s.binder().id().key());
+        }
+      }
+      if (doc.externals() != null) {
+        for (Jstg.External ext : doc.externals().values()) {
+          if (ext != null && ext.deadEnd() && ext.id() != null) {
+            deadEndKeys.add(ext.id().key());
+          }
         }
       }
       for (Map.Entry<String, Jstg.Constructor> e : doc.constructors().entrySet()) {
@@ -222,7 +243,7 @@ public final class ColdArmOutlining {
       // membership probes (pure lookup hoist; same verdicts).
       String key = id.key();
       if (topKeys.contains(key) || addedKeys.contains(key)
-          || ctorKeys.contains(key)) {
+          || ctorKeys.contains(key) || deadEndKeys.contains(key)) {
         return true;
       }
       try {
@@ -427,19 +448,34 @@ public final class ColdArmOutlining {
     // a dead entry block) for zero dispatch saving. Shadowed arms stay
     // inline in both tiers; live arms keep the exact prior decision.
     boolean[] shadowed = shadowedArms(alts, ctx.doc.constructors());
-    // w278-s2d tier 3 gate: an unshadowed default (failure/fallback) arm
-    // in a multi-way switch (n >= 3) at or above the lift floor qualifies
-    // the case on its own. Single-arm default seqs (n == 1) and 2-arm
-    // binary comparisons (n == 2, e.g. x <=# y with 1#/default) execute
-    // their default arm as a normal hot path and must keep it inline.
+    // w289-e02: cold ERROR arms (tail calls a dead-end global; never
+    // return) are classified per arm before any tier runs. They are
+    // cold whatever pattern selects them (default, lit, or data) and
+    // whatever their weight.
+    boolean[] errorArm = new boolean[n];
+    for (int i = 0; i < n; i++) {
+      errorArm[i] = !shadowed[i] && isErrorArm(ctx, alts.get(i).rhs());
+    }
+    // w278-s2d tier 3 gate, widened in w289-e02: an unshadowed default
+    // (failure/fallback) arm in a multi-way switch (n >= 3) qualifies
+    // the case on its own, now on EITHER the weight floor OR the cold
+    // byte floor (HotMethodOutliner.shouldOutlineColdDefault), so a
+    // byte-heavy/weight-light failure arm (carrier packs, wide tails)
+    // no longer slips under the weight-only gate. A diverging error arm
+    // (shouldOutlineErrorArm, n >= 2) qualifies the case on its own at
+    // any size. Single-arm default seqs (n == 1) and 2-arm binary
+    // comparisons (n == 2, e.g. x <=# y with 1#/default) execute their
+    // non-diverging default arm as a normal hot path and keep it inline.
     boolean coldDefault = false;
-    if (n >= 3) {
-      for (int i = 0; i < n; i++) {
-        if (!shadowed[i] && "default".equals(alts.get(i).c())
-            && armW[i] >= ClassLimits.ARM_LIFT_FLOOR_WEIGHT) {
-          coldDefault = true;
-          break;
-        }
+    for (int i = 0; i < n; i++) {
+      if (shadowed[i]) {
+        continue;
+      }
+      if (HotMethodOutliner.shouldOutlineErrorArm(n, errorArm[i])
+          || ("default".equals(alts.get(i).c())
+              && HotMethodOutliner.shouldOutlineColdDefault(n, armW[i], armBytes[i]))) {
+        coldDefault = true;
+        break;
       }
     }
     if (n < MIN_ARMS && !coldDefault) {
@@ -467,7 +503,12 @@ public final class ColdArmOutlining {
           && ctx.excluded.contains(liftName(ctx.funName, seq, i))) {
         continue;
       }
-      if (shadowed[i] || armW[i] < ARM_OUTLINE_MIN_WEIGHT) {
+      // w289-e02: a diverging error arm lifts at ANY weight (its call
+      // never executes on the hot path, so the cold call costs nothing
+      // there); other arms keep the tier-1 weight threshold.
+      if (shadowed[i]
+          || (armW[i] < ARM_OUTLINE_MIN_WEIGHT
+              && !HotMethodOutliner.shouldOutlineErrorArm(n, errorArm[i]))) {
         continue;
       }
       Bind lift = tryLift(ctx, seq, i, c.binder(), alts.get(i), enclosing, joins);
@@ -498,7 +539,9 @@ public final class ColdArmOutlining {
     // tier 2 only considers the medium band below the tier-1 threshold.
     boolean[] tried = new boolean[n];
     for (int i = 0; i < n; i++) {
-      tried[i] = shadowed[i] || armW[i] >= ARM_OUTLINE_MIN_WEIGHT;
+      // w289-e02: error arms were settled in tier 1 at any weight.
+      tried[i] = shadowed[i] || armW[i] >= ARM_OUTLINE_MIN_WEIGHT
+          || HotMethodOutliner.shouldOutlineErrorArm(n, errorArm[i]);
     }
     // w283-s6c: the loop also runs while the residual byte estimate is
     // at/over the hot-inline budget, picking the largest remaining arm
@@ -510,6 +553,7 @@ public final class ColdArmOutlining {
     while (residual > ClassLimits.INLINE_CASE_WEIGHT_MAX
         || HotMethodOutliner.shouldColdSplit(n, Math.max(0L, residualBytes))) {
       int best = -1;
+      int bestCold = -1;
       for (int i = 0; i < n; i++) {
         if (tried[i] || armW[i] < ClassLimits.ARM_LIFT_FLOOR_WEIGHT) {
           continue;
@@ -522,6 +566,17 @@ public final class ColdArmOutlining {
         if (best < 0 || armBytes[i] > armBytes[best]) {
           best = i;
         }
+        // w289-e02: cold arms (the failure default; error arms are
+        // already settled in tier 1) lift BEFORE hot arms of any size,
+        // so a budget satisfied by the first lift never leaves a cold
+        // exception arm inflating the hot frame.
+        if (isColdArm(alts.get(i), errorArm[i])
+            && (bestCold < 0 || armBytes[i] > armBytes[bestCold])) {
+          bestCold = i;
+        }
+      }
+      if (bestCold >= 0) {
+        best = bestCold;
       }
       if (best < 0) {
         break;
@@ -546,8 +601,12 @@ public final class ColdArmOutlining {
     // inline fail-closed through tryLift. At most one default survives
     // shadowing, so this lifts at most one arm.
     for (int i = 0; i < n; i++) {
+      // w289-e02: the byte leg joins the weight floor here too, so a
+      // default below the weight floor but at/over COLD_ARM_MIN_BYTES
+      // (carrier-pack/wide tails) still cold-splits out of the hot
+      // method instead of riding tier 2's residual loop.
       if (lifts[i] != null || tried[i] || shadowed[i] || !"default".equals(alts.get(i).c())
-          || armW[i] < ClassLimits.ARM_LIFT_FLOOR_WEIGHT) {
+          || !HotMethodOutliner.shouldOutlineColdDefault(n, armW[i], armBytes[i])) {
         continue;
       }
       Bind lift = tryLift(ctx, seq, i, c.binder(), alts.get(i), enclosing, joins);
@@ -573,6 +632,62 @@ public final class ColdArmOutlining {
       return c;
     }
     return new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(out));
+  }
+
+  /**
+   * w289-e02: true when {@code alt} is a cold arm that must never ride
+   * in a hot worker frame: a diverging error arm, or the failure
+   * default of a multi-way switch. Shape/metadata only (pattern kind
+   * plus the dead-end claim); zero symbol-name recognition.
+   */
+  private static boolean isColdArm(Alt a, boolean errorArm) {
+    return errorArm || "default".equals(a.c());
+  }
+
+  /**
+   * w289-e02: true when the arm body diverges in tail position: through
+   * {@code TickE} wrappers and enclosing {@code LetE} bodies it ends in
+   * an {@code App} to a dead-end global (error/throw/undefined-shaped
+   * callee, which never returns). Structural descent only, so it
+   * terminates on every finite arm; a non-App or locally-called tail is
+   * never an error arm, so ordinary hot calls keep their inline shape.
+   */
+  private static boolean isErrorArm(Ctx ctx, Expr rhs) {
+    Expr cur = rhs;
+    while (true) {
+      if (cur instanceof TickE t) {
+        cur = t.body();
+      } else if (cur instanceof LetE l) {
+        cur = l.body();
+      } else {
+        break;
+      }
+    }
+    return cur instanceof App a && deadEndGlobal(ctx, a.fun());
+  }
+
+  /**
+   * w289-e02: true when {@code id} names a dead-end global: declared in
+   * this document ({@link Ctx#deadEndKeys}: deadEnd binds/externals) or
+   * admitted as a top-level Closure carrying the deadEnd claim in its
+   * own module. Fail-closed: a null/local/unresolvable ident (or an
+   * admission probe that throws) is not dead-end, so the arm keeps the
+   * legacy tier decisions below.
+   */
+  private static boolean deadEndGlobal(Ctx ctx, Ident id) {
+    if (id == null || id.isLocal()) {
+      return false;
+    }
+    if (ctx.deadEndKeys.contains(id.key())) {
+      return true;
+    }
+    try {
+      Admission.Top top = ctx.admission.top(id);
+      return top != null && top.bind() != null
+          && top.bind().rhs() instanceof Closure cl && cl.deadEnd();
+    } catch (RuntimeException e) {
+      return false;
+    }
   }
 
   /**
