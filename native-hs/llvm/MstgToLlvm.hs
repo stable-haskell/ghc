@@ -2862,6 +2862,8 @@ lowerCcTailSeq what cc site ft callee args resultTmp
       Left ("MstgToLlvm: " ++ what ++ " musttail outside tail position")
   | tsSpillsStack site =
       Left ("MstgToLlvm: " ++ what ++ " musttail crosses a caller-stack spill")
+  | tsVararg site =
+      Left ("MstgToLlvm: " ++ what ++ " musttail call to a variadic function type")
   | tsCallerCc site /= cc =
       Left ("MstgToLlvm: " ++ what ++ " musttail needs a " ++ what
         ++ " caller, got: " ++ show (tsCallerCc site))

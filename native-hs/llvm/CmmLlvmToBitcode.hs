@@ -36,6 +36,8 @@ module CmmLlvmToBitcode
   , requireSupportedCallConv
   , lowerCallConv
   , lowerCallConvChecked
+  , lowerType
+  , tailOf
   , requireThinLabel
   , lowerLit
   , lowerLitChecked
