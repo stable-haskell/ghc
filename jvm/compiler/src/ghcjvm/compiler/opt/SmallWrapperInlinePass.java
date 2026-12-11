@@ -75,9 +75,8 @@ import java.util.Set;
  * frontend proved the closure runs at most once, and duplicating its body
  * across sites (or moving it under another evaluation context) would
  * break that contract, so such wrappers fail closed. Bodies with nested
- * closures never qualify: substitution into a nested closure could
- * otherwise stale its recorded {@code free} list, so such wrappers fail
- * closed (their call sites keep the call). Targets may name any callee
+ * closures qualify only under Note [Nested-closure monomorphic wrapper
+ * inline]. Targets may name any callee
  * reachable from the wrapper body, including module-local helpers and
  * higher-order formals applied in function position; only the wrapper's
  * own key is forbidden (no self-reference), so inlining can neither loop
@@ -135,6 +134,25 @@ import java.util.Set;
  * is hoisted across the saturation/budget/delegation gates, and the
  * substitution map is pre-sized from the formal count. Every rewrite
  * decision is unchanged.
+ *
+ * <p>Note [Nested-closure monomorphic wrapper inline]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A wrapper body holding a nested closure used to refuse registration
+ * wholesale for fear of staling the nested closure's recorded {@code
+ * free} list. Both halves of the inliner now discharge that fear:
+ * alpha-renaming renames the nested closure's free list through the
+ * enclosing environment ({@code renameRhs}), and {@code Substitution}
+ * rebuilds a nested closure's {@code free} list exactly when a
+ * substituted formal is captured (dropping literal/top-level
+ * replacements, keeping local actuals), failing closed on capture. So
+ * a nested-closure body qualifies when every formal is monomorphic
+ * (at most one representation lane; multi-lane formals keep the call),
+ * no nested closure is dead-end, and all standing gates (reentrant,
+ * agnostic ccs, no local captures at top level, node budget, no
+ * self-reference, no one-shot mark) still hold. Growth stays bounded
+ * twice over: the standing per-wrapper/per-document site caps plus the
+ * node-weighted budgets {@link #MAX_INLINE_NODES_PER_WRAPPER} and
+ * {@link #MAX_INLINE_NODES_PER_DOC}, charged per successful inline.
  */
 public final class SmallWrapperInlinePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -161,6 +179,17 @@ public final class SmallWrapperInlinePass implements JstgPass {
 
   /** Maximum inlined sites per document (code-growth budget). */
   static final int MAX_SITES_PER_DOC = 512;
+
+  /**
+   * Node-weighted inline budgets: site caps alone admit
+   * {@code 64 x 48} nodes per wrapper, so charging each inline its body
+   * node count makes the growth ceiling explicit and independent of the
+   * site caps (see Note [Nested-closure monomorphic wrapper inline]).
+   */
+  static final int MAX_INLINE_NODES_PER_WRAPPER = MAX_SITES_PER_WRAPPER * MAX_BODY_NODES;
+
+  /** Node-weighted per-document inline budget (see {@link #MAX_INLINE_NODES_PER_WRAPPER}). */
+  static final int MAX_INLINE_NODES_PER_DOC = MAX_SITES_PER_DOC * MAX_BODY_NODES;
 
   /** Profiling-agnostic cost centres a wrapper body may carry. */
   private static final Set<String> AGNOSTIC_CCS = Set.of("none", "dont-care");
@@ -331,7 +360,39 @@ public final class SmallWrapperInlinePass implements JstgPass {
   }
 
   /** One inlinable wrapper: its formals, body, and free keys. */
-  private record Wrapper(List<Binder> formals, Expr body, Set<String> freeKeys) {}
+  private record Wrapper(List<Binder> formals, Expr body, Set<String> freeKeys, int bodyNodes) {}
+
+  /** True when every formal rides at most one representation lane. */
+  private static boolean isMonomorphicFormal(Binder b) {
+    return b.reps() == null || b.reps().size() <= 1;
+  }
+
+  /** True when no nested closure under {@code e} is dead-end (fail-closed census). */
+  private static boolean nestedClosuresOk(Expr e) {
+    if (e instanceof LetE l) {
+      for (Bind bind : l.binds()) {
+        if (bind.rhs() instanceof Closure c && (c.deadEnd() || !nestedClosuresOk(c.body()))) {
+          return false;
+        }
+      }
+      return nestedClosuresOk(l.body());
+    }
+    if (e instanceof CaseE c) {
+      if (c.scrut() != null && !nestedClosuresOk(c.scrut())) {
+        return false;
+      }
+      for (Alt alt : c.alts()) {
+        if (!nestedClosuresOk(alt.rhs())) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof TickE t) {
+      return nestedClosuresOk(t.body());
+    }
+    return true;
+  }
 
   /*
    * Note [Chained wrapper collapse]
@@ -385,6 +446,9 @@ public final class SmallWrapperInlinePass implements JstgPass {
     final Map<String, Wrapper> wrappers;
     final Set<String> avoid;
     final Map<String, Integer> perWrapper = new HashMap<>();
+    /** Node-weighted charges per wrapper (see Note [Nested-closure monomorphic wrapper inline]). */
+    final Map<String, Integer> nodesPerWrapper = new HashMap<>();
+    int totalNodes;
     final java.util.ArrayDeque<String> chain = new java.util.ArrayDeque<>();
     /**
      * Mirror of {@link #chain} for O(1) membership: the deque stays the
@@ -437,8 +501,18 @@ public final class SmallWrapperInlinePass implements JstgPass {
     if (stats.nodes() > MAX_BODY_NODES) {
       return;
     }
+    // See Note [Nested-closure monomorphic wrapper inline]: a body with
+    // nested closures registers only for monomorphic formals over
+    // non-dead-end nested closures; every other shape keeps the call.
     if (stats.hasClosure()) {
-      return;
+      if (!nestedClosuresOk(cl.body())) {
+        return;
+      }
+      for (Binder formal : cl.args()) {
+        if (!isMonomorphicFormal(formal)) {
+          return;
+        }
+      }
     }
     String key = b.binder().id().key();
     if (PeepholeLicmPass.occursFree(cl.body(), key, new HashSet<>())) {
@@ -466,7 +540,7 @@ public final class SmallWrapperInlinePass implements JstgPass {
     for (Ident f : cl.free()) {
       freeKeys.add(f.key());
     }
-    wrappers.put(key, new Wrapper(List.copyOf(cl.args()), cl.body(), Set.copyOf(freeKeys)));
+    wrappers.put(key, new Wrapper(List.copyOf(cl.args()), cl.body(), Set.copyOf(freeKeys), stats.nodes()));
     ctx.recordMatch(NAME, WRAP_INLINE);
   }
 
@@ -719,7 +793,9 @@ public final class SmallWrapperInlinePass implements JstgPass {
       }
     }
     if (st.total >= MAX_SITES_PER_DOC
-        || st.perWrapper.getOrDefault(funKey, 0) >= MAX_SITES_PER_WRAPPER) {
+        || st.perWrapper.getOrDefault(funKey, 0) >= MAX_SITES_PER_WRAPPER
+        || st.totalNodes + w.bodyNodes() > MAX_INLINE_NODES_PER_DOC
+        || st.nodesPerWrapper.getOrDefault(funKey, 0) + w.bodyNodes() > MAX_INLINE_NODES_PER_WRAPPER) {
       return a;
     }
     // See Note [Chained wrapper collapse]: a call naming a wrapper already
@@ -790,6 +866,8 @@ public final class SmallWrapperInlinePass implements JstgPass {
         return a;
       }
       st.total++;
+      st.totalNodes += w.bodyNodes();
+      st.nodesPerWrapper.put(funKey, st.nodesPerWrapper.getOrDefault(funKey, 0) + w.bodyNodes());
       bumpCount(st.perWrapper, funKey);
       st.ctx.recordRewrite(NAME, WRAP_INLINE);
       // See Note [Chained wrapper collapse]: re-drive the copy so a nested
@@ -860,9 +938,8 @@ public final class SmallWrapperInlinePass implements JstgPass {
    * True when the expression scrutinizes anywhere (a {@link CaseE} at any
    * depth, under ticks and lets). See Note [Chained wrapper collapse]:
    * only scrutiny-free nested bodies keep collapsing through the
-   * re-drive. Registered bodies never contain a nested closure, so the
-   * closure arm below is unreachable on registered bodies and stays for
-   * totality over the shared expression grammar.
+   * re-drive. The closure arm below covers nested closures admitted
+   * under Note [Nested-closure monomorphic wrapper inline].
    */
   private static boolean containsScrutiny(Expr e) {
     if (e instanceof CaseE) {
@@ -1025,9 +1102,8 @@ public final class SmallWrapperInlinePass implements JstgPass {
   }
 
   private static Rhs renameRhs(Rhs rhs, Map<String, Ident> env, State st) {
-    // See Note [Small wrapper inline]: registered wrappers never contain
-    // a nested closure, so this arm is unreachable on inlined copies; it
-    // stays for totality over the shared expression grammar.
+    // See Note [Nested-closure monomorphic wrapper inline]: nested
+    // closures rename through the enclosing environment, free list included.
     if (rhs instanceof Closure c) {
       Map<String, Ident> inner = new LinkedHashMap<>(env);
       List<Binder> args = new ArrayList<>(c.args().size());

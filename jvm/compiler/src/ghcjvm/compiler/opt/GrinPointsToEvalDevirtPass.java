@@ -99,6 +99,12 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
   /** Maximum points-to chain links followed (cycle/depth guard). */
   private static final int MAX_RESOLVE_DEPTH = 64;
 
+  /** Per-document devirtualization budget: sites past it keep their eval call. */
+  static final int MAX_DEVIRT_SITES = 512;
+
+  /** Maximum saturated singleton-target wrapper hops followed per scrutinee. */
+  private static final int MAX_APP_CHAIN = 4;
+
   /** Suffix of compiler-generated direct worker loops (see the direct-loop guard Note). */
   private static final String JVM_DIRECT_SUFFIX = "$jvmDirect";
 
@@ -725,6 +731,8 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
     private final Set<String> extKeys = new HashSet<>();
     /** Innermost shadowing-aware local environment (see scope helpers below). */
     private final Map<String, Bind> local = new HashMap<>();
+    /** Successful devirtualizations so far (see {@link #MAX_DEVIRT_SITES}). */
+    private int devirtSites;
 
     Rewriter(OptCtx ctx, Doc doc) {
       this.ctx = ctx;
@@ -924,6 +932,24 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
      * unknown scrutinee still resolves to UNKNOWN and stays untouched
      * (fail closed).
      */
+    /*
+     * Note [Saturated singleton-target eval devirtualization]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * A saturated scrutinee {@code case (mk a1..an) of ...} whose single
+     * target {@code mk} is a known closure whose (tick-peeled) body is a
+     * direct {@code ConE} devirtualizes by substituting the actuals for
+     * the formals in that constructor: entering {@code mk} binds the
+     * formals and builds exactly that {@code ConE}, actuals are atomic
+     * {@code Arg}s so no work duplicates, and constructor fields stay
+     * lazy either way. Chains through saturated app bodies follow the
+     * same substitution, bounded by {@link #MAX_APP_CHAIN} hops and a
+     * visited set. Fail closed: callee shadowed/aliased/known-con,
+     * arity mismatch, dead-end or {@code $jvmDirect} callee, a formal in
+     * callee position, a non-atomic constructor argument after
+     * substitution, or a substituted field unbound at the use site
+     * ({@link #argsBound}). Total rewrites per document are capped by
+     * {@link #MAX_DEVIRT_SITES}; sites past the budget keep the call.
+     */
     private Expr tryDevirtScrutinee(CaseE c, Expr scrut) {
       Expr core = scrut;
       List<String> ticks = null;
@@ -934,11 +960,23 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
         ticks.add(tk.tick());
         core = tk.body();
       }
-      if (!(core instanceof App s) || !s.args().isEmpty() || s.fun() == null) {
+      if (!(core instanceof App s) || s.fun() == null) {
         return null;
       }
-      Target t = resolveVar(s.fun().key());
-      if (!(t instanceof Target.KnownCon kc)) {
+      Target.KnownCon kc;
+      if (s.args().isEmpty()) {
+        Target t = resolveVar(s.fun().key());
+        if (!(t instanceof Target.KnownCon k0)) {
+          return null;
+        }
+        kc = k0;
+      } else {
+        kc = resolveAppCon(s, new HashSet<>(32), 0);
+        if (kc == null) {
+          return null;
+        }
+      }
+      if (devirtSites >= MAX_DEVIRT_SITES) {
         return null;
       }
       ctx.recordMatch(NAME, CASE_KNOWN_CON);
@@ -946,6 +984,7 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
       if (con == null) {
         return null;
       }
+      devirtSites++;
       ctx.recordRewrite(NAME, CASE_KNOWN_CON);
       if (ticks == null) {
         return con;
@@ -955,6 +994,69 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
         out = new TickE(ticks.get(i), out);
       }
       return out;
+    }
+
+    /** Substitute formals by actuals in one constructor/app argument, or null. */
+    private static Arg substFormal(Arg arg, Map<String, Arg> sub) {
+      if (arg instanceof VarArg v) {
+        Arg r = sub.get(v.id().key());
+        return r != null ? r : arg;
+      }
+      return arg instanceof LitArg ? arg : null;
+    }
+
+    /**
+     * Resolve a saturated application to its known constructor by beta
+     * substitution (see Note [Saturated singleton-target eval
+     * devirtualization]), or null when any fail-closed condition trips.
+     */
+    private Target.KnownCon resolveAppCon(App a, Set<String> visiting, int depth) {
+      if (depth > MAX_APP_CHAIN || a.fun() == null) {
+        return null;
+      }
+      String funKey = a.fun().key();
+      String funName = a.fun().name();
+      if ((funName != null && funName.endsWith(JVM_DIRECT_SUFFIX))
+          || binderKnown.containsKey(funKey) || binderAlias.containsKey(funKey)
+          || shadow.containsKey(funKey) || !visiting.add(funKey)) {
+        return null;
+      }
+      Bind b = local.containsKey(funKey) ? local.get(funKey) : topBinds.get(funKey);
+      if (b == null || !(b.rhs() instanceof Closure cl) || cl.body() == null
+          || cl.deadEnd() || cl.args().size() != a.args().size()) {
+        return null;
+      }
+      Map<String, Arg> sub = new HashMap<>((cl.args().size() * 2) + 1);
+      for (int i = 0; i < cl.args().size(); i++) {
+        sub.put(cl.args().get(i).id().key(), a.args().get(i));
+      }
+      Expr body = cl.body();
+      while (body instanceof TickE tk) {
+        body = tk.body();
+      }
+      if (body instanceof ConE ce) {
+        List<Arg> args = new ArrayList<>(ce.args().size());
+        for (Arg arg : ce.args()) {
+          Arg sArg = substFormal(arg, sub);
+          if (sArg == null) {
+            return null;
+          }
+          args.add(sArg);
+        }
+        return new Target.KnownCon(ce.con(), List.copyOf(args));
+      }
+      if (body instanceof App inner && inner.fun() != null && !sub.containsKey(inner.fun().key())) {
+        List<Arg> args = new ArrayList<>(inner.args().size());
+        for (Arg arg : inner.args()) {
+          Arg sArg = substFormal(arg, sub);
+          if (sArg == null) {
+            return null;
+          }
+          args.add(sArg);
+        }
+        return resolveAppCon(new App(inner.fun(), List.copyOf(args)), visiting, depth + 1);
+      }
+      return null;
     }
 
     /**
@@ -991,6 +1093,11 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
       if (core instanceof ConE ce) {
         Target.KnownCon kc = new Target.KnownCon(ce.con(), ce.args());
         return argsBound(kc) ? kc : null;
+      }
+      if (core instanceof App s && s.fun() != null && !s.args().isEmpty()) {
+        // See Note [Saturated singleton-target eval devirtualization].
+        Target.KnownCon kc = resolveAppCon(s, new HashSet<>(32), 0);
+        return kc != null && argsBound(kc) ? kc : null;
       }
       if (scrut instanceof App s && s.args().isEmpty() && s.fun() != null) {
         Target t = resolveVar(s.fun().key());
