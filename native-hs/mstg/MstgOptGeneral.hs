@@ -100,6 +100,8 @@ module MstgOptGeneral
   , isEnclosingCaseSite
   , countEnclosingCaseSites
   , refreshFrees
+  , fvClosedErrors
+  , isFvClosed
   , inlineNullaryJoins
   , generalWorkerTier
   , moGrinEvalDevirt
@@ -897,7 +899,8 @@ spliceJoinUses target splice isTail expr = case expr of
 lambdaLift :: MstgModule -> MstgModule
 lambdaLift mm
   | malformedBinderInput mm = mm
-  | otherwise = goFix (0 :: Int) mm
+  | otherwise = let lifted = goFix (0 :: Int) mm
+                 in if lifted == mm then lifted else refreshFrees lifted
   where
     goFix k m
       | k >= 25 = m
@@ -2223,6 +2226,101 @@ refreshFrees mm = mm { mstgItems = map refreshItem (mstgItems mm) }
         MSimdCountedLoop width idx bound (refreshExpr body)
       MMakeHaskellWeak key val fin -> MMakeHaskellWeak key val fin
       MChargeBytes nbytes body -> MChargeBytes nbytes (refreshExpr body)
+
+-- Note [Closure Free-Variable Closedness]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Real STG lint refuses a closure whose body uses a variable it does
+-- not capture: 'PhaseLinter.captureErr' (mirroring GHC @StgLint@)
+-- reports every free variable of a @StgFun@\/@StgThunk@ body absent
+-- from its 'ClosureInfo' capture list. 'MstgLint' checks the dual
+-- facts for MSTG (declared frees are in scope, body locals resolve
+-- lexically) but not this containment, so a rewrite that moves a
+-- local use into a closure without extending its declared list
+-- passed lint and reached backends with a missing capture cell.
+-- 'fvClosedErrors' is the MSTG counterpart of 'captureErr': for
+-- every 'MClosure', the locals free in its body minus its
+-- parameters must be declared in its free list. Globals need no
+-- capture declaration (link-time references), and stale extra
+-- declarations are tolerated here exactly as 'captureErr' tolerates
+-- them -- 'refreshFrees' is the canonicalizer that removes them.
+-- One MSTG-specific exemption: binders of an enclosing recursive
+-- group are reached through the group cell (join-point and mutual
+-- recursion semantics), never through a capture cell, so a closure
+-- inside a recursive group's right-hand side may reference its
+-- group siblings undeclared. The exemption stops at the group
+-- boundary: the continuation and non-recursive groups capture
+-- normally.
+-- Traversal order is module order and missing locals ascend by
+-- identity ('Set.toAscList' over the derived 'Ord'), so the error
+-- list is deterministic. See Note [Capture-List Refresh After Fusion].
+--
+-- | Every uncaptured-free-variable violation in the module, in
+-- deterministic traversal order (empty means FV-closed).
+fvClosedErrors :: MstgModule -> [String]
+fvClosedErrors mm = concatMap itemErrors (mstgItems mm)
+  where
+    itemErrors (MBindGroup rec binds) =
+      let exempt = if rec then groupBinderSet binds else Set.empty
+       in concatMap (bindErrors exempt) binds
+    itemErrors (MStringItem _ _) = []
+    groupBinderSet binds =
+      Set.fromList [binderIdent b | MstgBind b _ <- binds]
+    bindErrors exempt (MstgBind binder rhs) =
+      rhsErrors exempt (show (binderIdent binder)) rhs
+    rhsErrors exempt ctx rhs = case rhs of
+      MClosure _ _ free args body _ _ ->
+        closureErrors exempt ctx free args body ++ exprErrors exempt ctx body
+      MConRhs _ _ _ _ -> []
+      MThunk body -> exprErrors exempt ctx body
+      MSingleEntry body -> exprErrors exempt ctx body
+      MSelector _ _ _ -> []
+    closureErrors exempt ctx free args body =
+      [ "closure " ++ ctx ++ ": uncaptured free var " ++ show ident
+        | ident <- Set.toAscList missing ]
+      where
+        missing =
+          ((Set.filter isLocalIdent (freeVarsExprSet body)
+            `Set.difference` Set.fromList (map binderIdent args))
+            `Set.difference` Set.fromList free)
+            `Set.difference` exempt
+    exprErrors exempt ctx expr = case expr of
+      MApp _ _ -> []
+      MVar _ -> []
+      MLit _ -> []
+      MCon _ _ -> []
+      MOp _ _ _ _ -> []
+      MCase scrut _ _ alts ->
+        exprErrors exempt ctx scrut ++ concatMap (altErrors exempt ctx) alts
+      MLet rec binds body ->
+        bindListErrors (groupExempt exempt rec binds) ctx binds
+          ++ exprErrors exempt ctx body
+      MLetNoEscape rec binds body ->
+        bindListErrors (groupExempt exempt rec binds) ctx binds
+          ++ exprErrors exempt ctx body
+      MTick _ body -> exprErrors exempt ctx body
+      MDirectCall _ _ _ -> []
+      MPureRecCall _ _ _ _ -> []
+      MUnboxedReturn _ _ -> []
+      MAllocCon _ _ _ -> []
+      MAllocSelector _ _ _ -> []
+      MSpeculativeEval _ fast fallback ->
+        exprErrors exempt ctx fast ++ exprErrors exempt ctx fallback
+      MRegionVirtualCon _ _ -> []
+      MTmcLoop _ _ nil _ _ _ -> exprErrors exempt ctx nil
+      MManagedSlice _ _ _ -> []
+      MSimdCountedLoop _ _ _ body -> exprErrors exempt ctx body
+      MMakeHaskellWeak _ _ _ -> []
+      MChargeBytes _ body -> exprErrors exempt ctx body
+    groupExempt exempt rec binds =
+      if rec then Set.union exempt (groupBinderSet binds) else exempt
+    altErrors exempt c (MstgAlt _ _ rhs) = exprErrors exempt c rhs
+    bindListErrors exempt c binds = concatMap (bindErrorsCtx exempt c) binds
+    bindErrorsCtx exempt c (MstgBind binder rhs) =
+      rhsErrors exempt (c ++ "." ++ show (binderIdent binder)) rhs
+
+-- | Whether every closure declares every local it captures.
+isFvClosed :: MstgModule -> Bool
+isFvClosed mm = null (fvClosedErrors mm)
 
 -- Note [Case-Known Constructor and Literal Elimination]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

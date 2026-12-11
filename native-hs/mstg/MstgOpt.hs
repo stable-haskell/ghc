@@ -66,6 +66,7 @@ module MstgOpt
   , passStrengthReduce
   , passFloatOutDeadArm
   , passArithReassoc
+  , fvClosedErrors
   ) where
 
 import Data.Bits ((.&.), (.|.), xor)
@@ -78,6 +79,7 @@ import MstgOptGeneral
   ( arithReassoc
   , contify
   , floatOutDeadArm
+  , fvClosedErrors
   , etaReduce
   , generalWorkerTier
   , inlineNullaryJoins
@@ -247,26 +249,49 @@ passName (MstgPass name _) = name
 installMstgToDos :: ([MstgToDo] -> [MstgToDo]) -> MstgOptEnv -> MstgOptEnv
 installMstgToDos modifier env = env {envModify = modifier . envModify env}
 
--- | Run a pipeline: lint the input once, then each pass with a post-pass
--- lint when 'envLint' is set. Any violation fails closed with the
--- offending pass name prefixed onto the scope. Malformed binder
--- inputs (shadowing or representation drift reported by 'lintErrors')
--- are refused before pass 0, so no pass ever observes an ambiguous
--- binder or an undefined lane assignment.
+-- | Run a pipeline with a lint gate at every boundary, mirroring
+-- GHC's @StgLint@ hooks around the STG pass sequence: the input is
+-- checked once before pass 0 (the pre-pass hook) and every pass
+-- output is checked before the next pass runs (the post-pass hook,
+-- which is the next pass's pre-pass hook). One shared
+-- 'boundaryErrors' gate implements both, in deterministic order
+-- (pass list order, then 'lintErrors' traversal order, then
+-- FV-closedness traversal order). Any violation fails closed with
+-- the boundary name prefixed onto the scope.
+--
+-- Malformed binder inputs (shadowing or representation drift) are
+-- refused at every boundary even when 'envLint' is off: they are
+-- pass preconditions (every pass body refuses them), so no pass
+-- ever observes an ambiguous binder or an undefined lane
+-- assignment. When 'envLint' is on, the malformed facts ride the
+-- 'lintErrors' report instead of a duplicate dedicated error.
+-- FV-closedness ('fvClosedErrors', the MSTG counterpart of
+-- @PhaseLinter.captureErr@) runs with the lint regime, like GHC's
+-- @-dlint@-gated @StgLint@.
 runMstgPipeline :: MstgOptEnv -> [MstgToDo] -> MstgModule -> Either [LintError] MstgModule
 runMstgPipeline env passes mm =
-  if envLint env
-    then case lintErrors mm of
-      (_ : _) -> Left (map (prefix "input") (lintErrors mm))
-      [] -> go (envModify env passes) mm
-    else Right (strictLeft (\m (MstgPass _ f) -> f env m) mm (envModify env passes))
+  case boundaryErrors "input" mm of
+    errs@(_ : _) -> Left errs
+    [] -> go (envModify env passes) mm
   where
     go [] m = Right m
     go ((MstgPass name f) : rest) m =
       let m2 = f env m
-       in case lintErrors m2 of
+       in case boundaryErrors name m2 of
             [] -> go rest m2
-            errs -> Left (map (prefix name) errs)
+            errs -> Left errs
+    boundaryErrors name m =
+      lintPart ++ malformedPart ++ fvPart
+      where
+        lintPart =
+          if envLint env then map (prefix name) (lintErrors m) else []
+        malformedPart =
+          if not (envLint env) && malformedBinderInput m
+            then [LintError name "malformed binder input refused at pipeline boundary (shadowing or representation drift)"]
+            else []
+        fvPart =
+          [ LintError (name ++ ":fv-closed") msg
+            | envLint env, msg <- fvClosedErrors m ]
     prefix name err = err {lintScope = name ++ ":" ++ lintScope err}
 
 -- | Default Phase-0 pipeline order (later passes unlock on earlier ones;

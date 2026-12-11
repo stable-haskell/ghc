@@ -15,7 +15,7 @@
 module PhasePipeline
   ( IrToDo (..), IrOptEnv (..)
   , coreToDos, stgToDos, ustgToDos, cmmToDos
-  , installToDos, runToDos
+  , installToDos, runToDos, runToDosLinted
   , coreToStg, unariseStg, ustgToCmm
   , ustgToJstgDoc, ustgToDll
   , coreEval, stgEval, ustgEval, cmmEval
@@ -44,20 +44,53 @@ data IrToDo ir = IrToDo
 -- | Environment selecting passes by name (the @--opt=p1,p2@ surface).
 newtype IrOptEnv = IrOptEnv { optNames :: [String] }
 
--- | Plugin hook: select and order installed passes by name. Unknown
--- names fail closed instead of silently running the full pipeline.
+-- | Plugin hook: select and order installed passes by name, in
+-- exactly the requested order (the deterministic-ordering surface:
+-- the same request always runs the same sequence). Unknown names
+-- fail closed instead of silently running the full pipeline, and
+-- duplicate installed names fail closed too: a first-match pick
+-- among duplicates would silently depend on installed-list order.
 installToDos :: [String] -> [IrToDo ir] -> Either String [IrToDo ir]
-installToDos names installed = mapM pick names
+installToDos names installed = case duplicateInstalled of
+  Just n -> Left ("installToDos: duplicate installed pass " ++ n)
+  Nothing -> mapM pick names
   where
+    duplicateInstalled = go Set.empty (map todoName installed)
+    go _ [] = Nothing
+    go seen (n : rest)
+      | n `Set.member` seen = Just n
+      | otherwise = go (Set.insert n seen) rest
     pick n = case filter ((== n) . todoName) installed of
-      (p : _) -> Right p
+      [p] -> Right p
       [] -> Left ("installToDos: unknown pass " ++ n)
+      _ -> Left ("installToDos: ambiguous pass " ++ n)
 
 runToDos :: [IrToDo ir] -> ir -> ir
 runToDos [] ir = ir
 runToDos (p : rest) ir =
   let ir2 = todoPass p ir
    in ir2 `seq` runToDos rest ir2
+
+-- | 'runToDos' with GHC-style pre\/post lint hooks: the input is
+-- linted once before pass 0 and every pass output is linted before
+-- the next pass runs (the post-pass hook is the next pre-pass
+-- hook), in pass-list order. Any violation fails closed with the
+-- offending pass name prefixed onto the formatted lint report;
+-- no later pass ever observes a lint-dirty intermediate.
+runToDosLinted :: (ir -> [LintError]) -> [IrToDo ir] -> ir -> Either String ir
+runToDosLinted lint passes ir0 = case gate "input" ir0 of
+  Left err -> Left err
+  Right () -> go passes ir0
+  where
+    gate name ir = case lintGate (lint ir) of
+      Left err -> Left (name ++ ": " ++ err)
+      Right () -> Right ()
+    go [] ir = Right ir
+    go (p : rest) ir =
+      let ir2 = todoPass p ir
+       in case gate (todoName p) ir2 of
+            Left err -> Left err
+            Right () -> go rest ir2
 
 -- ------------------------------------------------------------ Core utils
 
