@@ -266,22 +266,43 @@ public final class DemandThunkElisionPass implements JstgPass {
     if (docs == null) {
       return env;
     }
+    List<Doc> list = new ArrayList<>();
     for (Doc doc : docs) {
-      if (doc == null) {
-        continue;
+      if (doc != null) {
+        list.add(doc);
       }
-      for (Item item : doc.bindings()) {
-        if (item instanceof BindGroup g) {
-          for (Bind b : g.binds()) {
-            StrictSig sig = strictSigOf(doc, b);
-            if (sig != null) {
-              env.put(b.binder().id().key(), sig);
+    }
+    // Pass 1 derives 1-level entry strictness; pass 2 adds one
+    // through-call level against pass-1 facts (See Note [Two-level
+    // strict scrutiny through a strict call]). ENTRY wins on merge.
+    for (int pass = 0; pass < 2; pass++) {
+      for (Doc doc : list) {
+        for (Item item : doc.bindings()) {
+          if (item instanceof BindGroup g) {
+            for (Bind b : g.binds()) {
+              StrictSig sig = strictSigOf(doc, b, null, pass == 0 ? null : env);
+              if (sig != null) {
+                env.merge(b.binder().id().key(), sig, DemandThunkElisionPass::mergeSig);
+              }
             }
           }
         }
       }
     }
     return env;
+  }
+
+  /** Union of two sigs for one key: ENTRY beats LAZY_S, safe sets union. */
+  private static StrictSig mergeSig(StrictSig a, StrictSig b) {
+    Map<Integer, Kind> strict = new HashMap<>(a.strictArgs());
+    for (Map.Entry<Integer, Kind> e : b.strictArgs().entrySet()) {
+      if (e.getValue() == Kind.ENTRY || !strict.containsKey(e.getKey())) {
+        strict.put(e.getKey(), e.getValue());
+      }
+    }
+    Set<Integer> safe = new HashSet<>(a.prefetchSafe());
+    safe.addAll(b.prefetchSafe());
+    return new StrictSig(a.arity(), Map.copyOf(strict), Set.copyOf(safe));
   }
 
   /**
@@ -302,6 +323,17 @@ public final class DemandThunkElisionPass implements JstgPass {
    * never changed by this pass) and fall back to the document registry.
    */
   static StrictSig strictSigOf(Doc doc, Bind b, IdentityHashMap<Bind, OptFacts> carried) {
+    return strictSigOf(doc, b, carried, null);
+  }
+
+  /**
+   * {@link #strictSigOf(Doc, Bind, IdentityHashMap)} with the strictness
+   * environment of already-derived callees, enabling one through-call
+   * level of entry derivation. See Note [Two-level strict scrutiny
+   * through a strict call]. A null environment derives 1-level facts only.
+   */
+  static StrictSig strictSigOf(Doc doc, Bind b, IdentityHashMap<Bind, OptFacts> carried,
+      Map<String, StrictSig> env) {
     if (b == null || !(b.rhs() instanceof Closure c)) {
       return null;
     }
@@ -339,7 +371,7 @@ public final class DemandThunkElisionPass implements JstgPass {
         }
       }
     }
-    for (int entry : entryStrictPositions(c, formalIndex)) {
+    for (int entry : entryStrictPositions(c, formalIndex, env)) {
       strict.put(entry, Kind.ENTRY);
     }
     if (strict.isEmpty()) {
@@ -347,7 +379,7 @@ public final class DemandThunkElisionPass implements JstgPass {
     }
     Set<Integer> safe = new HashSet<>();
     for (Map.Entry<Integer, Kind> e : strict.entrySet()) {
-      if (e.getValue() == Kind.LAZY_S && headPrefetchSafe(c, e.getKey())) {
+      if (e.getValue() == Kind.LAZY_S && headPrefetchSafe(c, e.getKey(), env)) {
         safe.add(e.getKey());
       }
     }
@@ -366,7 +398,7 @@ public final class DemandThunkElisionPass implements JstgPass {
    * (fail closed).
    */
   private static Set<Integer> entryStrictPositions(
-      Closure c, Map<String, Integer> formalIndex) {
+      Closure c, Map<String, Integer> formalIndex, Map<String, StrictSig> env) {
     Set<Integer> out = new HashSet<>();
     Set<String> shadowed = new HashSet<>();
     Expr e = c.body();
@@ -388,13 +420,20 @@ public final class DemandThunkElisionPass implements JstgPass {
       }
     }
     if (e instanceof CaseE k) {
-      if (k.alts() == null || k.alts().isEmpty() || !(k.scrut() instanceof App s)
-          || !s.args().isEmpty() || s.fun() == null) {
+      if (k.alts() == null || k.alts().isEmpty()) {
         return Set.of();
       }
-      Integer idx = formalIndex.get(s.fun().key());
-      if (idx != null && !shadowed.contains(s.fun().key())) {
-        out.add(idx);
+      Expr scrut = unwrapTicks(k.scrut());
+      if (scrut instanceof App s && s.fun() != null) {
+        if (s.args().isEmpty()) {
+          Integer idx = formalIndex.get(s.fun().key());
+          if (idx != null && !shadowed.contains(s.fun().key())) {
+            out.add(idx);
+          }
+        } else {
+          // See Note [Two-level strict scrutiny through a strict call].
+          out.addAll(demandsThroughCall(s, formalIndex, shadowed, env));
+        }
       }
       return out;
     }
@@ -405,9 +444,86 @@ public final class DemandThunkElisionPass implements JstgPass {
       Integer idx = formalIndex.get(a.fun().key());
       if (idx != null && !shadowed.contains(a.fun().key())) {
         out.add(idx);
+      } else if (!a.args().isEmpty()) {
+        out.addAll(demandsThroughCall(a, formalIndex, shadowed, env));
       }
     }
     return out;
+  }
+
+  /*
+   * Note [Two-level strict scrutiny through a strict call]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * One-level entry derivation recognizes a body head that cases (or
+   * tail-calls) a formal directly. The widened derivation also recognizes
+   * a body head whose demanded evaluation goes through one saturated call
+   * to a callee already known/entry-derived strict at the passed position:
+   * {@code case (h ... x ...) of alts} with non-empty alternatives, or a
+   * saturated tail call {@code h ... x ...}. Entering {@code h} cases its
+   * formal before any other effect (that is what ENTRY certifies, and
+   * ENTRY sigs in the environment are only ever derived from a genuine
+   * non-empty case / tail-call head), so the outer formal is demanded
+   * first on every path exactly as in the 1-level shape. This is the
+   * common tree/parser shape: a tuple/Either-valued worker scrutinizes
+   * its argument, and the caller-side function immediately cases the
+   * worker's result ({@code case (h x) of (a, b) -> ...}). Derivation is
+   * bounded to one through-call hop against a previously derived
+   * environment (two passes in {@link #strictnessEnvOf}); no recursive
+   * derivation is attempted, so self-through-calls cannot self-certify.
+   *
+   * <p>Fail closed: the inner call must be saturated against the inner
+   * sig, the passed actual a plain variable argument at an ENTRY
+   * position (a LAZY_S position certifies no order, and a formal passed
+   * at a lazy position demands nothing), the callee must not be one of
+   * the outer formals or shadowed by a prefix let, and the outer case
+   * (when present) must have alternatives. Bottom semantics are
+   * unchanged: a bottom formal diverges inside the same inner case that
+   * already demanded it, at the same program point relative to every
+   * other effect. INV-STACK is unchanged: the rewrite this unlocks is
+   * the existing {@code case RHS of t -> call} shape evaluated by the
+   * explicit-stack runtime; no Java frame becomes load-bearing and no
+   * new expression shape is emitted.
+   */
+  /**
+   * Formal positions demanded first through one saturated inner call whose
+   * callee is ENTRY-strict at the passed variable-argument position.
+   * See Note [Two-level strict scrutiny through a strict call].
+   */
+  private static Set<Integer> demandsThroughCall(App call,
+      Map<String, Integer> formalIndex, Set<String> shadowed,
+      Map<String, StrictSig> env) {
+    if (env == null || call.fun() == null || call.args() == null
+        || shadowed.contains(call.fun().key())
+        || formalIndex.containsKey(call.fun().key())) {
+      return Set.of();
+    }
+    StrictSig sig = env.get(call.fun().key());
+    if (sig == null || call.args().size() != sig.arity()) {
+      return Set.of();
+    }
+    Set<Integer> out = new HashSet<>();
+    for (Map.Entry<Integer, Kind> e : sig.strictArgs().entrySet()) {
+      if (e.getValue() != Kind.ENTRY || e.getKey() < 0
+          || e.getKey() >= call.args().size()) {
+        continue;
+      }
+      if (call.args().get(e.getKey()) instanceof VarArg v && v.id() != null
+          && !shadowed.contains(v.id().key())) {
+        Integer idx = formalIndex.get(v.id().key());
+        if (idx != null) {
+          out.add(idx);
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Unwrap profiling/cost-centre ticks (evaluation-neutral). */
+  private static Expr unwrapTicks(Expr e) {
+    while (e instanceof TickE t) {
+      e = t.body();
+    }
+    return e;
   }
 
   /**
@@ -422,7 +538,7 @@ public final class DemandThunkElisionPass implements JstgPass {
    * ahead of such a head would overtake that evaluation; see Note
    * [Strict-actual prefetch].
    */
-  private static boolean headPrefetchSafe(Closure c, int pos) {
+  private static boolean headPrefetchSafe(Closure c, int pos, Map<String, StrictSig> env) {
     Binder formal = pos >= 0 && pos < c.args().size() ? c.args().get(pos) : null;
     if (formal == null || formal.id() == null) {
       return false;
@@ -451,11 +567,55 @@ public final class DemandThunkElisionPass implements JstgPass {
       return true;
     }
     if (e instanceof CaseE k) {
-      return k.scrut() instanceof App s && s.args().isEmpty() && s.fun() != null
-          && key.equals(s.fun().key());
+      if (k.alts() == null || k.alts().isEmpty()) {
+        return false;
+      }
+      Expr scrut = unwrapTicks(k.scrut());
+      if (scrut instanceof App s && s.fun() != null && s.args().isEmpty()) {
+        return key.equals(s.fun().key());
+      }
+      // See Note [Two-level strict scrutiny through a strict call]: a
+      // demanded inner call that ENTRY-demands this formal first also
+      // evaluates nothing before demanding it.
+      return scrut instanceof App s && demandsFormalThroughCall(s, c, key, env);
     }
     if (e instanceof App a) {
-      return a.fun() != null && key.equals(a.fun().key());
+      if (a.fun() != null && key.equals(a.fun().key())) {
+        return true;
+      }
+      return a.fun() != null && !a.args().isEmpty()
+          && demandsFormalThroughCall(a, c, key, env);
+    }
+    return false;
+  }
+
+  /**
+   * True when saturated call {@code call} passes formal {@code formalKey}
+   * at a position where its callee is ENTRY-strict. The callee must not be
+   * one of {@code c}'s formals (an argument function value is unknown).
+   * See Note [Two-level strict scrutiny through a strict call].
+   */
+  private static boolean demandsFormalThroughCall(App call, Closure c,
+      String formalKey, Map<String, StrictSig> env) {
+    if (env == null || call.fun() == null || call.args() == null) {
+      return false;
+    }
+    for (Binder a : c.args()) {
+      if (a != null && a.id() != null && call.fun().key().equals(a.id().key())) {
+        return false;
+      }
+    }
+    StrictSig sig = env.get(call.fun().key());
+    if (sig == null || call.args().size() != sig.arity()) {
+      return false;
+    }
+    for (Map.Entry<Integer, Kind> e : sig.strictArgs().entrySet()) {
+      if (e.getValue() == Kind.ENTRY && e.getKey() >= 0
+          && e.getKey() < call.args().size()
+          && call.args().get(e.getKey()) instanceof VarArg v && v.id() != null
+          && formalKey.equals(v.id().key())) {
+        return true;
+      }
     }
     return false;
   }
@@ -477,17 +637,10 @@ public final class DemandThunkElisionPass implements JstgPass {
 
   @Override
   public Doc apply(OptCtx ctx, Doc doc) {
+    // Two-pass build (See Note [Two-level strict scrutiny through a
+    // strict call]): document facts override any extra environment.
     Map<String, StrictSig> env = new LinkedHashMap<>(extraEnv);
-    for (Item item : doc.bindings()) {
-      if (item instanceof BindGroup g) {
-        for (Bind b : g.binds()) {
-          StrictSig sig = strictSigOf(doc, b);
-          if (sig != null) {
-            env.put(b.binder().id().key(), sig);
-          }
-        }
-      }
-    }
+    env.putAll(strictnessEnvOf(List.of(doc)));
     IdentityHashMap<Bind, OptFacts> carried = new IdentityHashMap<>();
     List<Item> items = new ArrayList<>(doc.bindings());
     boolean changed = true;
@@ -532,7 +685,7 @@ public final class DemandThunkElisionPass implements JstgPass {
             binds.add(nb);
           }
           groupChanged |= nb != b;
-          StrictSig sig = strictSigOf(doc, nb, carried);
+          StrictSig sig = strictSigOf(doc, nb, carried, round);
           if (sig != null) {
             round.put(nb.binder().id().key(), sig);
           }
@@ -696,7 +849,7 @@ public final class DemandThunkElisionPass implements JstgPass {
     // the incoming reference is observationally identical.
     Map<String, StrictSig> inner = env;
     for (Bind b : l.binds()) {
-      StrictSig sig = strictSigOf(doc, b, carried);
+      StrictSig sig = strictSigOf(doc, b, carried, inner);
       if (sig != null) {
         if (inner == env) {
           inner = new LinkedHashMap<>(env);
@@ -929,7 +1082,7 @@ public final class DemandThunkElisionPass implements JstgPass {
     // the first contributed signature instead of copying unconditionally.
     Map<String, StrictSig> inner = env;
     for (Bind b : l.binds()) {
-      StrictSig sig = strictSigOf(doc, b, carried);
+      StrictSig sig = strictSigOf(doc, b, carried, inner);
       if (sig != null) {
         if (inner == env) {
           inner = new LinkedHashMap<>(env);

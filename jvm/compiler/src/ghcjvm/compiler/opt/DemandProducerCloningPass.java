@@ -64,10 +64,13 @@ import java.util.Set;
  *       no-op: clones are recognized by their own suffixes and demanding
  *       sites already target them.</li>
  *   <li>Only top-level, non-recursive, saturated-call producers whose body
- *       is a constructor application over a known single-constructor
- *       tycon are eligible. Polymorphic bodies (returning a formal or an
- *       unknown call), unknown/external callees, recursive or mutually
- *       recursive groups, and cyclic flows are never rewritten.</li>
+ *       is a constructor application over a known tycon are eligible;
+ *       single-constructor results take the 1-level demand shapes, and
+ *       multi-constructor results only the two-level field-scrutiny shape
+ *       (See Note [Two-level strict field scrutiny]). Polymorphic bodies
+ *       (returning a formal or an unknown call), unknown/external callees,
+ *       recursive or mutually recursive groups, and cyclic flows are
+ *       never rewritten.</li>
  *   <li>Clones are inserted into the producer's own top-level group, so
  *       {@link JstgVerify} free-variable and scope invariants hold without
  *       touching any binder lists.</li>
@@ -172,7 +175,7 @@ public final class DemandProducerCloningPass implements JstgPass {
     // get their own maps (see Note [Join-key retarget maps without
     // string concat]): one lookup per retargeted site, no per-case
     // key join allocation.
-    // Pre-sized from the demand count (see Note [B3 Opt Pass Throughput]).
+    // Pre-sized from the demand count (See Note [B3 Opt Pass Throughput]).
     Map<String, Ident> cloneIdents = new HashMap<>((demands.size() * 2) + 1);
     Map<String, String> retargetCpr = new HashMap<>((demands.size() * 2) + 1);
     Map<String, String> retargetStrict = new HashMap<>((demands.size() * 2) + 1);
@@ -227,7 +230,7 @@ public final class DemandProducerCloningPass implements JstgPass {
     // Phase 2: retarget demanding scrutinee calls at the emitted clones.
     // The complete clone map is known, so group order cannot matter.
     Retargeter rt = new Retargeter(ctx, cloneIdents, retargetCpr, retargetStrict,
-        planner.producerArity());
+        planner.producerArity(), planner.producerSingle(), doc);
     List<Item> out = new ArrayList<>(items.size());
     for (int ti = 0, tn = items.size(); ti < tn; ti++) {
       Item item = items.get(ti);
@@ -280,6 +283,7 @@ public final class DemandProducerCloningPass implements JstgPass {
     private final Map<String, Bind> topBinds = new LinkedHashMap<>();
     private final Map<String, Set<String>> groupKeys = new HashMap<>();
     private final Map<String, Integer> producerArity = new HashMap<>();
+    private final Map<String, Boolean> producerSingle = new HashMap<>();
 
     Planner(Doc doc) {
       this.doc = doc;
@@ -303,6 +307,11 @@ public final class DemandProducerCloningPass implements JstgPass {
 
     Map<String, Integer> producerArity() {
       return producerArity;
+    }
+
+    /** Producer key to whether its result tycon has exactly one constructor. */
+    Map<String, Boolean> producerSingle() {
+      return producerSingle;
     }
 
     /**
@@ -420,15 +429,145 @@ public final class DemandProducerCloningPass implements JstgPass {
       }
       // See Note [Default-arm demand].
       Alt alt = demandingDataAlt(c);
-      if (alt == null) {
+      if (alt != null) {
+        // See Note [Two-level strict field scrutiny]: the 1-level
+        // $cpr/$strictFields classification is single-constructor only.
+        if (!isSingleCtorProducer(key)) {
+          return;
+        }
+        Demand d = demands.computeIfAbsent(key, k -> new Demand());
+        if (alt.binders() == null || alt.binders().isEmpty()) {
+          d.cpr = true;
+        } else {
+          d.strictFields = true;
+        }
         return;
       }
-      Demand d = demands.computeIfAbsent(key, k -> new Demand());
-      if (alt.binders() == null || alt.binders().isEmpty()) {
-        d.cpr = true;
-      } else {
-        d.strictFields = true;
+      // See Note [Two-level strict field scrutiny].
+      if (strictTwoLevelAlts(doc, c)) {
+        demands.computeIfAbsent(key, k -> new Demand()).strictFields = true;
       }
+    }
+
+    /*
+     * Note [Two-level strict field scrutiny]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * A demanding case over a multi-constructor result (the Either
+     * shape: {@code case f a of Left l -> ...; Right r -> ...}) carries
+     * no single data alternative, so the 1-level demand shapes refuse
+     * it and a multi-constructor producer was ineligible outright. The
+     * widened shape requires, fail-closed: at least two data
+     * alternatives (plus at most one dead default), one per constructor
+     * of a single known tycon (distinct constructors whose count covers
+     * the tycon), every data alternative binding at least one field,
+     * and every data alternative's right-hand side -- past evaluation-
+     * neutral ticks only -- immediately scrutinizing one of those field
+     * binders ({@code case field of ...} with non-empty alternatives).
+     * That second-level scrutiny is what makes the field-strict clone
+     * classification honest: the field is demanded on every taken path
+     * before anything else in the arm runs.
+     *
+     * <p>Soundness is exactly the 1-level argument and no stronger claim
+     * is made: clones are body-identical siblings, retargeting swaps only
+     * the callee identity at an already-demanded scrutinee call, and no
+     * expression is evaluated earlier, later, or additionally. A bottom
+     * field diverges in the arm's inner case just as it did through the
+     * original entry; a bottom producer result diverges at the outer
+     * case before any arm runs. The 1-level $cpr path stays
+     * single-constructor only ({@link #isSingleCtorProducer}), so a lone
+     * alternative over a multi-constructor result -- which cannot be
+     * exhaustive -- still refuses. INV-STACK is untouched: no new
+     * expression shapes, frames, or Java-stack reliance are introduced;
+     * the emitted program differs only in which identical body a demanded
+     * call enters. Keyed only on constructor/tycon registry facts and
+     * expression shapes: no benchmark, module, or symbol recognition.
+     */
+    /**
+     * True when {@code c} is an exhaustive multi-constructor case whose
+     * every data arm immediately scrutinizes a bound field. See Note
+     * [Two-level strict field scrutiny].
+     */
+    private static boolean strictTwoLevelAlts(Doc doc, CaseE c) {
+      if (doc == null || c.alts() == null || c.alts().size() < 2) {
+        return false;
+      }
+      String tyconKey = null;
+      TyConEntry tycon = null;
+      Set<String> seenCons = new HashSet<>();
+      int dataAlts = 0;
+      boolean sawDefault = false;
+      for (Alt a : c.alts()) {
+        if ("default".equals(a.c())) {
+          if (sawDefault) {
+            return false;
+          }
+          sawDefault = true;
+          continue;
+        }
+        if (!"data".equals(a.c()) || a.con() == null
+            || a.binders() == null || a.binders().isEmpty()
+            || !seenCons.add(a.con().key())) {
+          return false;
+        }
+        TyConEntry t = tyconOf(doc, a.con());
+        if (t == null || t.id() == null) {
+          return false;
+        }
+        if (tyconKey == null) {
+          tyconKey = t.id().key();
+          tycon = t;
+        } else if (!tyconKey.equals(t.id().key())) {
+          return false;
+        }
+        if (!altScrutinizesField(a)) {
+          return false;
+        }
+        dataAlts++;
+      }
+      return dataAlts >= 2 && tycon != null && tycon.constructors() != null
+          && tycon.constructors().size() == dataAlts;
+    }
+
+    /** True when the arm RHS past ticks immediately cases a bound field. */
+    private static boolean altScrutinizesField(Alt a) {
+      Expr e = a.rhs();
+      while (e instanceof TickE t) {
+        e = t.body();
+      }
+      if (!(e instanceof CaseE ic) || ic.alts() == null || ic.alts().isEmpty()) {
+        return false;
+      }
+      Expr scrut = ic.scrut();
+      while (scrut instanceof TickE t) {
+        scrut = t.body();
+      }
+      if (!(scrut instanceof App s) || s.args() == null || !s.args().isEmpty()
+          || s.fun() == null) {
+        return false;
+      }
+      for (Binder bd : a.binders()) {
+        if (bd != null && bd.id() != null && s.fun().key().equals(bd.id().key())) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /** Registry tycon entry for a constructor, or null when unknown. */
+    private static TyConEntry tyconOf(Doc doc, Ident con) {
+      if (doc.constructors() == null || doc.tycons() == null || con == null) {
+        return null;
+      }
+      Constructor desc = doc.constructors().get(con.key());
+      if (desc == null || desc.tycon() == null) {
+        return null;
+      }
+      return doc.tycons().get(desc.tycon().key());
+    }
+
+    /** True when the producer's result tycon has exactly one constructor. */
+    private boolean isSingleCtorProducer(String key) {
+      return Boolean.TRUE.equals(producerSingle.get(key));
     }
 
     /**
@@ -495,9 +634,14 @@ public final class DemandProducerCloningPass implements JstgPass {
         body = t.body();
       }
       if (body instanceof ConE ce && ce.con() != null) {
-        if (!isSingleConstructor(ce.con())) {
+        // See Note [Two-level strict field scrutiny]: any known tycon is
+        // eligible; the single-constructor flag gates the 1-level paths.
+        TyConEntry resultTycon = tyconOf(doc, ce.con());
+        if (resultTycon == null || resultTycon.constructors() == null
+            || resultTycon.constructors().isEmpty()) {
           return false;
         }
+        producerSingle.put(key, resultTycon.constructors().size() == 1);
         if (mentionsKeyDirect(body, key) || mentionsGroup(body, key)) {
           // Recursive or mutually-recursive producer: never clone.
           return false;
@@ -546,9 +690,12 @@ public final class DemandProducerCloningPass implements JstgPass {
       if (!(hBody instanceof ConE hce) || hce.con() == null) {
         return false;
       }
-      if (!isSingleConstructor(hce.con())) {
+      TyConEntry hTycon = tyconOf(doc, hce.con());
+      if (hTycon == null || hTycon.constructors() == null
+          || hTycon.constructors().isEmpty()) {
         return false;
       }
+      producerSingle.put(key, hTycon.constructors().size() == 1);
       if (mentionsKeyDirect(hBody, hKey) || mentionsGroup(hBody, hKey)) {
         return false;
       }
@@ -593,19 +740,6 @@ public final class DemandProducerCloningPass implements JstgPass {
         return false;
       }
       return mentionsAnyExcept(body, group, key, except);
-    }
-
-    private boolean isSingleConstructor(Ident con) {
-      if (doc.constructors() == null || doc.tycons() == null) {
-        return false;
-      }
-      Constructor desc = doc.constructors().get(con.key());
-      if (desc == null || desc.tycon() == null) {
-        return false;
-      }
-      TyConEntry tycon = doc.tycons().get(desc.tycon().key());
-      return tycon != null && tycon.constructors() != null
-          && tycon.constructors().size() == 1;
     }
 
     /** True when the body references the producer itself (direct recursion). */
@@ -905,15 +1039,20 @@ public final class DemandProducerCloningPass implements JstgPass {
     private final Map<String, String> retargetCpr;
     private final Map<String, String> retargetStrict;
     private final Map<String, Integer> producerArity;
+    private final Map<String, Boolean> producerSingle;
+    private final Doc doc;
 
     Retargeter(OptCtx ctx, Map<String, Ident> cloneIdents,
         Map<String, String> retargetCpr, Map<String, String> retargetStrict,
-        Map<String, Integer> producerArity) {
+        Map<String, Integer> producerArity, Map<String, Boolean> producerSingle,
+        Doc doc) {
       this.ctx = ctx;
       this.cloneIdents = cloneIdents;
       this.retargetCpr = retargetCpr;
       this.retargetStrict = retargetStrict;
       this.producerArity = producerArity;
+      this.producerSingle = producerSingle;
+      this.doc = doc;
     }
 
     Bind rewriteBind(Bind b) {
@@ -1012,14 +1151,22 @@ public final class DemandProducerCloningPass implements JstgPass {
         // state was captured above under the outer scope.
         // See Notes [Clone retarget shadowing], [Tick-wrapped demanding
         // scrutinees], and [Default-arm demand]. One arity probe per site
-        // (see Note [B3 Opt Pass Throughput]); the unboxing below matches
+        // (See Note [B3 Opt Pass Throughput]); the unboxing below matches
         // the old `containsKey` + `get` pair exactly.
         Integer arity = (s == null || s.fun() == null)
             ? null : producerArity.get(s.fun().key());
         if (!scrutineeShadowed && arity != null) {
           Alt alt = Planner.demandingDataAlt(c);
-          if (alt != null && s.args() != null && s.args().size() == arity) {
-            boolean fieldDemand = alt.binders() != null && !alt.binders().isEmpty();
+          // See Note [Two-level strict field scrutiny]: 1-level demand
+          // retargets single-constructor producers only; an exhaustive
+          // multi-constructor case whose arms scrutinize their fields
+          // retargets at the field-strict clone.
+          boolean twoLevel = alt == null && Planner.strictTwoLevelAlts(doc, c);
+          boolean singleOk = alt != null
+              && Boolean.TRUE.equals(producerSingle.get(s.fun().key()));
+          if ((singleOk || twoLevel) && s.args() != null && s.args().size() == arity) {
+            boolean fieldDemand = twoLevel
+                || (alt.binders() != null && !alt.binders().isEmpty());
             // See Note [Join-key retarget maps without string concat].
             String cloneKey = fieldDemand
                 ? retargetStrict.get(s.fun().key()) : retargetCpr.get(s.fun().key());
