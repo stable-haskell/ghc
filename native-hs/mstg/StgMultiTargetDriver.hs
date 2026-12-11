@@ -184,9 +184,41 @@ data Opts = Opts
   , optRest :: [String]
   }
 
-parseOpts :: [String] -> Either String Opts
-parseOpts = go (Opts Nothing allTargets [] "entry" Nothing Nothing "prog" Nothing False True []) . normalize
+-- | Refuse empty values for the driver's own value-taking flags
+-- (spelled bare or as @--key=@) and @--stem@ values carrying a path
+-- separator or dot segment, which would escape @--out-dir@ when
+-- artifacts are named @\<stem\>\<suffix\>@. A trailing flag with no
+-- value at all is left to 'go', which refuses it as needing an
+-- argument. Total on the normalized argument list.
+-- See Note [W293 Strict Driver Values].
+emptyValueRefusal :: [String] -> Either String ()
+emptyValueRefusal = scan
   where
+    valueFlags = ["--ghc-libdir", "--target", "--entry", "-o", "--out-dir", "--stem", "--emit-bmstg"]
+    scan [] = Right ()
+    scan [_flag] = Right ()
+    scan (flag : value : rest)
+      | flag `elem` valueFlags && null value =
+          Left (flag ++ " needs a non-empty argument")
+      | flag == "--stem" && ('/' `elem` value || '\\' `elem` value || value == "." || value == "..") =
+          Left ("--stem refuses path separator or dot segment: " ++ value)
+      | otherwise = scan (value : rest)
+--
+-- Note [W293 Strict Driver Values]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Empty spellings (@--stem=@, @--entry ""@) used to flow into path
+-- and entry resolution: an empty stem wrote @\<out-dir\>/.jar@ and
+-- an empty entry silently fell back to the first binder. The
+-- driver now refuses them (exit 2) before parsing, and a stem with
+-- a separator cannot escape the output directory either. GHC flags
+-- in the passthrough tail keep their historical treatment.
+
+parseOpts :: [String] -> Either String Opts
+parseOpts args = case emptyValueRefusal normalized of
+  Left err -> Left err
+  Right () -> go (Opts Nothing allTargets [] "entry" Nothing Nothing "prog" Nothing False True []) normalized
+  where
+    normalized = normalize args
     -- Accept @--key=value@ for every long driver option (the check suite
     -- spells @--target=all@); anything else passes through untouched so
     -- GHC @--flag=value@ forms still reach the frontend.

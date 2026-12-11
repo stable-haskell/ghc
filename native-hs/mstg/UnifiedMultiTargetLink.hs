@@ -19,6 +19,7 @@ module UnifiedMultiTargetLink
   ( LinkTarget (..)
   , allLinkTargets
   , sortLinkTargets
+  , validateLinkTargetRequest
   , parseLinkTargetsStrict
   , linkTargetSpellings
   , validateLinkInputs
@@ -188,6 +189,35 @@ parseLinkTarget name =
 -- See Note [W185 Strict Multi-Target Link].
 sortLinkTargets :: [LinkTarget] -> [LinkTarget]
 sortLinkTargets = sort . nub
+
+-- | Fail-closed validation of an already-parsed link request at the
+-- library boundary: no targets and duplicated legs refuse (naming
+-- the leg); otherwise the request passes through in canonical
+-- emission order. Twin of the pipeline 'validateTargetRequest':
+-- 'linkModules' canonicalized silently before, so @[]@ emitted zero
+-- artifacts as a successful link and duplicates were dropped.
+-- See Note [W293 Strict Link Target Request].
+validateLinkTargetRequest :: [LinkTarget] -> Either String [LinkTarget]
+validateLinkTargetRequest [] =
+  Left "link: missing link targets (want jvm-jar|cil-dll|wasm-gc|darwin-arm64)"
+validateLinkTargetRequest targets = case firstDuplicate (sort targets) of
+  Just dup -> Left ("link: duplicate link target: " ++ linkTargetName dup)
+  Nothing -> Right (sortLinkTargets targets)
+  where
+    firstDuplicate (a : b : rest)
+      | a == b = Just a
+      | otherwise = firstDuplicate (b : rest)
+    firstDuplicate _ = Nothing
+--
+-- Note [W293 Strict Link Target Request]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'parseLinkTargetsStrict' refused malformed spellings at the CLI
+-- boundary, but 'linkModules' itself accepted @[]@ and duplicated
+-- legs from any programmatic caller, emitting nothing (or a
+-- deduplicated subset) as success. 'linkModules' now validates its
+-- request through 'validateLinkTargetRequest' before any input,
+-- script, or emission step, matching the pipeline contract exactly.
+-- See Note [W293 Strict Link Target Request].
 
 -- | Strictly validate a multi-target link request. Fails closed on a
 -- missing request (no targets at all), an empty spelling, an unknown
@@ -587,12 +617,13 @@ emitLinkTarget opts target mm = do
 linkModules
   :: LinkOptions -> [LinkTarget] -> [MstgModule] -> Either String [LinkArtifact]
 linkModules opts targets mms = do
+  requested <- validateLinkTargetRequest targets
   validated <- validateLinkInputs mms
   _ <- checkUniformModuleTarget validated
   _ <- checkDuplicateEntryUnits validated
-  _ <- requireLinkScripts targets (loLinkScripts opts)
+  _ <- requireLinkScripts requested (loLinkScripts opts)
   prepared <- prepareForLink opts validated
-  emitted <- mapM (\target -> emitLinkTarget opts target prepared) (sortLinkTargets targets)
+  emitted <- mapM (\target -> emitLinkTarget opts target prepared) requested
   checkArtifactsForTargets emitted
 
 -- ---------------------------------------------------------------------------

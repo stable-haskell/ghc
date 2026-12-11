@@ -1466,6 +1466,32 @@ epochBundleKey fp opts mms = case mms of
   where
     (unitId, source, depKeys) = bundleInputs opts mms
 
+-- | Refuse any bundle target set that is not exactly the four
+-- bundle targets, each once: a duplicated leg names the duplicate,
+-- otherwise every missing leg is named. Total on the request list.
+-- See Note [W293 Exact Four-Target Bundle].
+checkExactFourTargets :: [MultiTarget] -> Either String ()
+checkExactFourTargets targets = case firstDuplicate (sort targets) of
+  Just dup -> Left ("bundle: duplicate bundle target: " ++ targetName dup)
+  Nothing -> case missing of
+    [] -> Right ()
+    names -> Left ("bundle: missing bundle target(s): " ++ intercalate "|" names)
+  where
+    missing = [targetName t | (t, _) <- fourCasTargets, t `notElem` targets]
+    firstDuplicate (a : b : rest)
+      | a == b = Just a
+      | otherwise = firstDuplicate (b : rest)
+    firstDuplicate _ = Nothing
+--
+-- Note [W293 Exact Four-Target Bundle]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'storeFourBundle' documented an exact-four contract but only
+-- checked membership, so a partial or duplicated artifact set was
+-- stored (and later loaded) as if it were the full bundle. Both
+-- wrappers now run 'checkExactFourTargets' before any byte is
+-- written or returned, and 'loadFourBundle' additionally reorders
+-- hits into canonical bundle order instead of store order.
+
 -- | Store the four artifacts of a multi-target compile as one
 -- epoch-bound bundle. The artifact set must be exactly the four
 -- bundle targets; any other target (or a missing\/duplicate one)
@@ -1477,7 +1503,9 @@ storeFourBundle dir fp opts mms arts = case mms of
   [] -> pure (Left "bundle: no input modules")
   _ -> case bundleArtsOf arts of
     Left err -> pure (Left err)
-    Right named -> storeCasBundle dir fp unitId source depKeys named
+    Right named -> case checkExactFourTargets (map taTarget arts) of
+      Left err -> pure (Left err)
+      Right () -> storeCasBundle dir fp unitId source depKeys named
   where
     (unitId, source, depKeys) = bundleInputs opts mms
     bundleArtsOf [] = Right []
@@ -1505,11 +1533,15 @@ loadFourBundle dir fp opts mms = case mms of
       Left err -> Left err
       Right named -> case withTargets named of
         Left err -> Left err
-        Right pairs -> case mapM (\(t, b) -> verifyArtifactMagic t b >> Right (t, b)) pairs of
+        Right pairs -> case checkExactFourTargets (map fst pairs) of
           Left err -> Left err
-          Right checked -> Right checked)
+          Right () -> case mapM (\(t, b) -> verifyArtifactMagic t b >> Right (t, b)) pairs of
+            Left err -> Left err
+            Right checked -> Right (canonicalOrder checked))
   where
     (unitId, source, depKeys) = bundleInputs opts mms
+    canonicalOrder pairs =
+      [pair | (t, _) <- fourCasTargets, pair@(t', _) <- pairs, t' == t]
     withTargets [] = Right []
     withTargets ((name, bytes) : rest) = case lookup name (map (\(t, n) -> (n, t)) fourCasTargets) of
       Nothing -> Left ("bundle: unknown bundle target " ++ name)
@@ -1517,20 +1549,33 @@ loadFourBundle dir fp opts mms = case mms of
         Left err -> Left err
         Right pairs -> Right ((t, bytes) : pairs)
 
+-- Note [W293 Total Artifact Magic Dispatch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The wildcard arm below used to route every remaining target
+-- through the ELF check, so @TargetX86_64Pe@ both refused genuine
+-- @MZ@ bytes and accepted misrouted ELF bytes filed under the PE
+-- leg. Every one of the eight legs now names its own container
+-- magic explicitly (total on 'MultiTarget', INV-QUAL-004): PE legs
+-- (@cil-dll@, @x86_64-pe@) require @MZ@, ELF legs require
+-- @\x7fELF@, and a swapped object fails closed on every leg.
+--
 -- | Fail closed unless @bytes@ carry the magic of @target@'s family:
 -- a cache hit serving another target's bytes is refused, never
 -- returned as this target's artifact.
+-- See Note [W293 Total Artifact Magic Dispatch].
 verifyArtifactMagic :: MultiTarget -> BS.ByteString -> Either String ()
 verifyArtifactMagic target bytes = case target of
   TargetJvmJar -> need [0x50, 0x4B, 0x03, 0x04] "PK"
   TargetCilDll -> need [0x4D, 0x5A] "MZ"
   TargetWasmGc -> need [0x00, 0x61, 0x73, 0x6D] "wasm"
   TargetLlvmBc -> need [0x42, 0x43, 0xC0, 0xDE] "BC"
+  TargetX86_64Pe -> need [0x4D, 0x5A] "MZ"
+  TargetArm64Elf -> need [0x7F, 0x45, 0x4C, 0x46] "ELF"
+  TargetX86_64Elf -> need [0x7F, 0x45, 0x4C, 0x46] "ELF"
   TargetArm64Macho ->
     if BS.unpack (BS.take 4 bytes) `elem` [[0xCF, 0xFA, 0xED, 0xFE], [0xFE, 0xED, 0xFA, 0xCF]]
       then Right ()
       else Left (targetName target ++ ": cached artifact lacks Mach-O magic")
-  _ -> need [0x7F, 0x45, 0x4C, 0x46] "ELF"
   where
     need magic label
       | BS.unpack (BS.take (length magic) bytes) == magic = Right ()
