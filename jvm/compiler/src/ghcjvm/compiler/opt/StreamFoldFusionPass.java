@@ -3628,7 +3628,7 @@ public final class StreamFoldFusionPass implements JstgPass {
    */
   private record PairProd(CaseE testCase, Alt baseAlt, Alt stepAlt, OpE nextOp,
       String nextBinderKey, App selfCall, String tailKey, String headKey,
-      Ident headBoxCon, String headValueKey) {}
+      Ident headBoxCon, String headValueKey, OpE headMapOp, String headMapBinderKey) {}
 
   private record RepInfo(String nKey, String vKey, boolean vIsFree, PairProd prod) {}
 
@@ -3649,14 +3649,17 @@ public final class StreamFoldFusionPass implements JstgPass {
     if (pp == null) {
       return null;
     }
+    String stateKey = pp.nextOp() != null && pp.nextOp().args() != null
+        && pp.nextOp().args().size() == 2
+        && pp.nextOp().args().get(0) instanceof VarArg sv ? sv.id().key() : pp.headValueKey();
     String hi = null;
     for (Binder a : cl.args()) {
-      if (!a.id().key().equals(pp.headValueKey())) {
+      if (!a.id().key().equals(stateKey)) {
         hi = a.id().key();
         break;
       }
     }
-    return new EnumInfo(pp.headValueKey(), hi, pp);
+    return new EnumInfo(stateKey, hi, pp);
   }
 
   /**
@@ -3671,6 +3674,11 @@ public final class StreamFoldFusionPass implements JstgPass {
    * the scalar loop would spin where the source already cannot leave;
    * the site refuses cleanly with no rewrite. A variable step threads
    * as a loop parameter and keeps the source's own (non)termination.
+   * A second primop layer whose binder feeds only the head box is a
+   * mapped head (inlined {@code map f [lo..hi]}): it is carried into
+   * the loop verbatim around the re-synthesized head box, restricted
+   * to total {@code +#/-#/*#} ops so its order against the next-state
+   * primop is unobservable; trapping or unthreaded layers refuse.
    */
   private PairProd matchPairProducer(Bind b, Closure cl, Map<String, Constructor> ctors,
       boolean replicate) {
@@ -3725,6 +3733,10 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     OpE nextOp = null;
     String nextKey = null;
+    OpE headMapOp = null;
+    String headMapKey = null;
+    List<OpE> primLayers = new ArrayList<>();
+    List<String> primBinderKeys = new ArrayList<>();
     App selfCall = null;
     String tailKey = null;
     Ident headBoxCon = null;
@@ -3737,11 +3749,12 @@ public final class StreamFoldFusionPass implements JstgPass {
         && ("default".equals(c.alts().get(0).c()) || "data".equals(c.alts().get(0).c()))) {
       Expr scrut = c.scrut();
       if (scrut instanceof OpE op && "primop".equals(op.op().k())) {
-        if (nextOp != null) {
-          return null;
-        }
-        nextOp = op;
-        nextKey = c.binder().id().key();
+        // Primop layers are classified after the peel (see below): the
+        // layer threading into the self call is the next-state step, the
+        // layer feeding the head box is a mapped head. See Note [Pair
+        // scalar fusion].
+        primLayers.add(op);
+        primBinderKeys.add(c.binder().id().key());
       } else if (scrut instanceof App app && app.fun().key().equals(pKey)) {
         if (selfCall != null) {
           return null;
@@ -3763,7 +3776,7 @@ public final class StreamFoldFusionPass implements JstgPass {
       e = c.alts().get(0).rhs();
     }
     if (!(e instanceof ConE cons) || !isConsKey(cons.con(), ctors)
-        || cons.args().size() != 2 || nextOp == null || selfCall == null) {
+        || cons.args().size() != 2 || selfCall == null) {
       return null;
     }
     if (!(cons.args().get(0) instanceof VarArg hv)
@@ -3789,6 +3802,50 @@ public final class StreamFoldFusionPass implements JstgPass {
         return null;
       }
     }
+    // Classify primop layers: a binder threaded into the self call is the
+    // next-state step; a binder feeding only the head box is a mapped
+    // head (`map f [lo..hi]` inlined). Ambiguous or unthreaded layers, a
+    // duplicated class, and trapping map ops refuse. See Note [Pair
+    // scalar fusion].
+    Set<String> selfArgKeys = new HashSet<>();
+    for (Arg a : selfCall.args()) {
+      if (a instanceof VarArg va) {
+        selfArgKeys.add(va.id().key());
+      }
+    }
+    for (int i = 0; i < primLayers.size(); i++) {
+      String bk = primBinderKeys.get(i);
+      boolean isHead = bk.equals(headValueKey);
+      boolean isNext = selfArgKeys.contains(bk);
+      if (isHead && isNext) {
+        return null;
+      } else if (isHead) {
+        if (headMapOp != null || headBoxCon == null) {
+          return null;
+        }
+        headMapOp = primLayers.get(i);
+        headMapKey = bk;
+      } else if (isNext) {
+        if (nextOp != null) {
+          return null;
+        }
+        nextOp = primLayers.get(i);
+        nextKey = bk;
+      } else {
+        return null;
+      }
+    }
+    if (nextOp == null || (headMapOp != null && !"+#".equals(headMapOp.op().name())
+        && !"-#".equals(headMapOp.op().name()) && !"*#".equals(headMapOp.op().name()))) {
+      return null;
+    }
+    if (headMapOp != null && nextOp.args() != null) {
+      for (Arg a : nextOp.args()) {
+        if (a instanceof VarArg va && va.id().key().equals(headMapKey)) {
+          return null;
+        }
+      }
+    }
     if (nextOp.args() == null || nextOp.args().size() != 2
         || !(nextOp.args().get(0) instanceof VarArg stateVar)) {
       return null;
@@ -3806,13 +3863,15 @@ public final class StreamFoldFusionPass implements JstgPass {
       if (!"+#".equals(nextOp.op().name()) && !"-#".equals(nextOp.op().name())) {
         return null;
       }
-      if (headBoxCon == null || !headValueKey.equals(stateVar.id().key())
+      if (headBoxCon == null
+          || (headMapOp == null ? !headValueKey.equals(stateVar.id().key())
+              : !headValueKey.equals(headMapKey))
           || Long.valueOf(0L).equals(litStep(nextOp.args().get(1)))) {
         return null;
       }
     }
     return new PairProd(test, baseAlt, stepAlt, nextOp, nextKey, selfCall, tailKey,
-        headKey, headBoxCon, headValueKey);
+        headKey, headBoxCon, headValueKey, headMapOp, headMapKey);
   }
 
   /** Literal step of a next-state primop, or null when not a literal. */
@@ -3870,7 +3929,19 @@ public final class StreamFoldFusionPass implements JstgPass {
       formalSub.put(f.id().key(), new VarArg(pf));
     }
     freshSeq++;
-    Arg headValueArg = formalSub.get(pp.headValueKey());
+    Expr headMapExpr = null;
+    Ident headMapId = null;
+    if (pp.headMapOp() != null) {
+      headMapExpr = Substitution.apply(formalSub, pp.headMapOp());
+      if (headMapExpr == null) {
+        return null;
+      }
+      headMapId = freshLocalId("sf_pair_map_" + freshSeq, taken);
+      taken.add(headMapId.key());
+      freshSeq++;
+    }
+    Arg headValueArg = headMapId != null ? new VarArg(headMapId)
+        : formalSub.get(pp.headValueKey());
     if (headValueArg == null) {
       Ident freeHead = null;
       for (Ident f : prodCl.free()) {
@@ -3926,6 +3997,13 @@ public final class StreamFoldFusionPass implements JstgPass {
           new AltType("alg", 0, null, null),
           List.of(new Alt("data", pp.headBoxCon(), null,
               List.of(new Binder(hwId, List.of(Rep.INT), false)), step)));
+    }
+    if (headMapExpr != null) {
+      // Mapped head: total primop around the head box (see Note [Pair
+      // scalar fusion]); the consumer arm below sees the boxed result.
+      step = new CaseE(headMapExpr, new Binder(headMapId, List.of(Rep.INT), false),
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(new Alt("default", null, null, List.of(), step)));
     }
     for (String k : List.of(consumer.goKey(), consumer.headKey(), consumer.tailKey(),
         consumer.accKey(), consumer.xsKey(), pp.tailKey())) {

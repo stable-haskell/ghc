@@ -836,7 +836,7 @@ public final class EnumFoldFusionPass implements JstgPass {
   /** Matched enumeration producer loop. See Note [Enum-fold fusion]. */
   private record Producer(Bind bind, Closure cl, List<Binder> formals, CaseE testCase, Alt baseAlt,
       Alt stepAlt, App selfCall, List<Bind> restBinds, String headKey, ConRhs headRhs,
-      ConE consCell) {}
+      ConE consCell, boolean direct) {}
 
   /**
    * Attempt fusion at one application node. Fail-closed: any unfamiliar
@@ -1090,6 +1090,12 @@ public final class EnumFoldFusionPass implements JstgPass {
         return null;
       }
     }
+    // Direct strict-enum shape (the body is the test case itself, cons in
+    // the step arm) normalizes into the same Producer below.
+    // See Note [Direct enum producer].
+    if (cl.body() instanceof CaseE directTest) {
+      return matchDirectProducer(ctx, b, cl, directTest, ctors);
+    }
     if (!(cl.body() instanceof LetE tLet) || tLet.rec() || tLet.binds().size() != 1) {
       return null;
     }
@@ -1233,7 +1239,185 @@ public final class EnumFoldFusionPass implements JstgPass {
     // No second producer call anywhere in the body.
     ctx.recordMatch(NAME, "enum-producer");
     return new Producer(b, cl, List.copyOf(cl.args()), test, baseAlt, stepAlt, selfCall,
-        List.copyOf(restBinds), headKey, headRhs, cons);
+        List.copyOf(restBinds), headKey, headRhs, cons, false);
+  }
+
+  /**
+   * Note [Direct enum producer]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A strict {@code [lo..hi]} worker whose body is the primop test case
+   * itself (base arm exactly {@code []}, step arm a nest of single-alt
+   * primop-next / self-tail / head-box cases ending in one {@code (:)}
+   * over the self tail) normalizes to the thunk Producer: the self-tail
+   * and head-box layers drop away, the head box is re-synthesized as the
+   * sole rest bind, kept primop layers must thread into the self call,
+   * and a literal zero step refuses exactly as in the thunk shape. The
+   * one semantic difference is the base arm: a direct producer emits no
+   * head cell on base, so the fused base path runs the consumer nil arm
+   * at the loop threads instead of folding a final head (see
+   * {@link #buildFused}). A formal head variable may stand in for the
+   * box layer when an {@code I#} constructor view exists; anything else
+   * (extra primop layers, multi-use binders, inline heads) refuses.
+   */
+  private Producer matchDirectProducer(OptCtx ctx, Bind b, Closure cl, CaseE test,
+      Map<String, ConstructorView> ctors) {
+    if (test.alts().size() != 2 || hasTick(cl.body())) {
+      return null;
+    }
+    if (!(test.scrut() instanceof OpE) || !"primop".equals(((OpE) test.scrut()).op().k())) {
+      return null;
+    }
+    boolean mentionsFormal = false;
+    for (Binder a : cl.args()) {
+      if (usesKey(test.scrut(), a.id().key())) {
+        mentionsFormal = true;
+      }
+    }
+    if (!mentionsFormal) {
+      return null;
+    }
+    String pKey = b.binder().id().key();
+    Alt baseAlt = null;
+    Alt stepAlt = null;
+    for (Alt a : test.alts()) {
+      boolean nilRhs = a.rhs() instanceof ConE ce
+          && isNilKey(ce.con(), ctors) && ce.args().isEmpty();
+      if (nilRhs) {
+        for (Binder bd : a.binders()) {
+          if (countFreeUses(a.rhs(), bd.id().key()) != 0) {
+            nilRhs = false;
+          }
+        }
+      }
+      boolean hasSelf = countFreeUses(a.rhs(), pKey) != 0;
+      if (nilRhs && !hasSelf) {
+        if (baseAlt != null) {
+          return null;
+        }
+        baseAlt = a;
+      } else if (hasSelf && !nilRhs) {
+        if (stepAlt != null) {
+          return null;
+        }
+        stepAlt = a;
+      } else {
+        return null;
+      }
+    }
+    if (baseAlt == null || stepAlt == null || countFreeUses(cl.body(), pKey) != 1) {
+      return null;
+    }
+    for (Binder bd : stepAlt.binders()) {
+      if (countFreeUses(stepAlt.rhs(), bd.id().key()) != 0) {
+        return null;
+      }
+    }
+    List<CaseE> kept = new ArrayList<>();
+    App selfCall = null;
+    String tailKey = null;
+    String headKey = null;
+    Binder headBinder = null;
+    ConRhs headRhs = null;
+    Expr e = stepAlt.rhs();
+    while (e instanceof CaseE c && c.alts().size() == 1
+        && ("default".equals(c.alts().get(0).c()) || "data".equals(c.alts().get(0).c()))) {
+      Alt alt = c.alts().get(0);
+      Expr scrut = c.scrut();
+      if (scrut instanceof OpE opE && "primop".equals(opE.op().k())) {
+        if (opE.op() != null && ("+#".equals(opE.op().name()) || "-#".equals(opE.op().name()))
+            && opE.args() != null && opE.args().size() == 2) {
+          for (Arg a : opE.args()) {
+            if (a instanceof LitArg la && la.lit() != null && "0".equals(la.lit().value())) {
+              return null;
+            }
+          }
+        }
+        kept.add(c);
+      } else if (scrut instanceof App app && app.fun().key().equals(pKey)) {
+        if (selfCall != null) {
+          return null;
+        }
+        selfCall = app;
+        tailKey = c.binder().id().key();
+      } else if (scrut instanceof ConE ce && ce.con() != null && "I#".equals(ce.con().name())
+          && ce.args().size() == 1 && ce.args().get(0) instanceof VarArg
+          && "data".equals(alt.c()) && alt.binders().size() == 1) {
+        if (headKey != null || countFreeUses(alt.rhs(), alt.binders().get(0).id().key()) != 0) {
+          return null;
+        }
+        headKey = c.binder().id().key();
+        headBinder = c.binder();
+        headRhs = new ConRhs("current", ce.con(), List.of(ce.args().get(0)), List.of());
+      } else {
+        return null;
+      }
+      e = alt.rhs();
+    }
+    if (!(e instanceof ConE cons) || !isConsKey(cons.con(), ctors) || cons.args().size() != 2) {
+      return null;
+    }
+    if (!(cons.args().get(0) instanceof VarArg hv)) {
+      return null;
+    }
+    if (headKey == null) {
+      Binder formal = null;
+      for (Binder a : cl.args()) {
+        if (a.id().key().equals(hv.id().key())) {
+          formal = a;
+        }
+      }
+      Ident boxCon = null;
+      for (ConstructorView cv : ctors.values()) {
+        if (cv != null && cv.id() != null && "I#".equals(cv.id().name())) {
+          boxCon = cv.id();
+        }
+      }
+      if (formal == null || boxCon == null || formal.reps() == null
+          || formal.reps().size() != 1
+          || !ghcjvm.compiler.Jstg.Rep.INT.equals(formal.reps().get(0))) {
+        return null;
+      }
+      headKey = hv.id().key();
+      headBinder = new Binder(hv.id(), List.of(ghcjvm.compiler.Jstg.Rep.LIFTED), false);
+      headRhs = new ConRhs("current", boxCon, List.of(hv), List.of());
+    } else if (!hv.id().key().equals(headKey)) {
+      return null;
+    }
+    Expr inner;
+    if (cons.args().get(1) instanceof VarArg tv && tailKey != null
+        && tv.id().key().equals(tailKey)) {
+      inner = selfCall;
+    } else {
+      return null;
+    }
+    if (selfCall == null || selfCall.args().size() != cl.args().size()
+        || countVarOccurrences(stepAlt.rhs(), headKey) != 1
+        || (tailKey != null && countVarOccurrences(stepAlt.rhs(), tailKey) != 1)) {
+      return null;
+    }
+    Set<String> selfArgKeys = new HashSet<>();
+    for (Arg a : selfCall.args()) {
+      if (a instanceof VarArg va) {
+        selfArgKeys.add(va.id().key());
+      }
+    }
+    for (CaseE kc : kept) {
+      if (!selfArgKeys.contains(kc.binder().id().key())) {
+        return null;
+      }
+    }
+    Expr skel = inner;
+    for (int i = kept.size() - 1; i >= 0; i--) {
+      CaseE kc = kept.get(i);
+      Alt ka = kc.alts().get(0);
+      skel = new CaseE(kc.scrut(), kc.binder(), kc.altType(),
+          List.of(new Alt(ka.c(), ka.con(), ka.lit(), ka.binders(), skel)));
+    }
+    Alt synthStep = new Alt(stepAlt.c(), stepAlt.con(), stepAlt.lit(), stepAlt.binders(), skel);
+    Bind headBind = new Bind(headBinder, headRhs);
+    ctx.recordMatch(NAME, "enum-producer-direct");
+    return new Producer(b, cl, List.copyOf(cl.args()), test, baseAlt, synthStep, selfCall,
+        List.of(headBind), headKey, headRhs, cons, true);
   }
 
   private static void collectCalls(Expr e, String key, Set<String> shadowed, List<App> out) {
@@ -1372,6 +1556,60 @@ public final class EnumFoldFusionPass implements JstgPass {
       return countFreeUses(t.body(), key, shadowed);
     }
     return 0;
+  }
+
+  /**
+   * Unscoped variable occurrences (function and argument positions,
+   * ignoring binders). Used for direct-producer layer binders, whose
+   * scoped use count is hidden by their own binding case; the peel
+   * structure already fixes every other occurrence site. See Note
+   * [Direct enum producer].
+   */
+  private static int countVarOccurrences(Expr e, String key) {
+    int n = 0;
+    if (e instanceof App a) {
+      if (a.fun().key().equals(key)) {
+        n++;
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(key)) {
+          n++;
+        }
+      }
+    } else if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(key)) {
+          n++;
+        }
+      }
+    } else if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(key)) {
+          n++;
+        }
+      }
+    } else if (e instanceof CaseE c) {
+      n += countVarOccurrences(c.scrut(), key);
+      for (Alt a : c.alts()) {
+        n += countVarOccurrences(a.rhs(), key);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind bd : l.binds()) {
+        if (bd.rhs() instanceof Closure cl && cl.body() != null) {
+          n += countVarOccurrences(cl.body(), key);
+        } else if (bd.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg v && v.id().key().equals(key)) {
+              n++;
+            }
+          }
+        }
+      }
+      n += countVarOccurrences(l.body(), key);
+    } else if (e instanceof TickE t) {
+      n += countVarOccurrences(t.body(), key);
+    }
+    return n;
   }
 
   /** Whether an expression mentions one key (shadowing-aware). */
@@ -2360,6 +2598,12 @@ public final class EnumFoldFusionPass implements JstgPass {
     if (nilTpl == null) {
       return null;
     }
+    // Direct producer base: no head cell exists, so the loop threads run
+    // straight into the consumer nil arm. See Note [Direct enum producer].
+    Expr nilLoop = prod.direct ? substAll(sub1, con.nilAlt.rhs()) : null;
+    if (prod.direct && nilLoop == null) {
+      return null;
+    }
     // Producer step with the self-call replaced by the consumer tail turn:
     // recur with the producer's next state and the consumer's next acc.
     // With a combining spine the tail turn is wrapped in the freshened
@@ -2387,7 +2631,8 @@ public final class EnumFoldFusionPass implements JstgPass {
     if (consBase == null) {
       return null;
     }
-    Expr baseFull = new LetE(false, false, List.copyOf(prod.restBinds), consBase);
+    Expr baseFull = prod.direct ? nilLoop
+        : new LetE(false, false, List.copyOf(prod.restBinds), consBase);
     Alt baseAlt = new Alt(prod.baseAlt.c(), prod.baseAlt.con(), prod.baseAlt.lit(),
         List.of(), baseFull);
     Alt stepAlt = new Alt(prod.stepAlt.c(), prod.stepAlt.con(), prod.stepAlt.lit(),
