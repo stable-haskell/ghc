@@ -38,6 +38,8 @@ module WasmGcClosureLayout
   , dispatchCensus
   , callTableIdxs
   , checkCallTable
+  , checkModuleFieldLayout
+  , checkCanonicalLayout
   ) where
 
 import Data.ByteString (ByteString)
@@ -55,7 +57,8 @@ import MstgAst
   )
 import MstgToWasmGc (compileModule)
 import WasmGcAst
-  ( CompositeType (..)
+  ( CatchClause (..)
+  , CompositeType (..)
   , FieldType (..)
   , HeapType (..)
   , Instr (..)
@@ -67,6 +70,7 @@ import WasmGcAst
   , WasmFunc (..)
   , WasmModule (..)
   , WasmModuleSummary (..)
+  , checkSubTypeLayout
   , flattenTypes
   )
 import WasmGcBinaryWriter (writeWasmEither)
@@ -137,6 +141,7 @@ census = foldr (add . one) (0, 0, 0)
       I_Block _ xs -> census xs
       I_Loop _ xs -> census xs
       I_If _ xs ys -> add (census xs) (census ys)
+      I_TryTable _ _ xs -> census xs
       _ -> (0, 0, 0)
 
 -- Note [B3 closure packing census]
@@ -190,6 +195,7 @@ censusPacked = foldr (add . one) (0, 0, 0, 0, 0)
       I_Block _ xs -> censusPacked xs
       I_Loop _ xs -> censusPacked xs
       I_If _ xs ys -> add (censusPacked xs) (censusPacked ys)
+      I_TryTable _ _ xs -> censusPacked xs
       _ -> (0, 0, 0, 0, 0)
 
 -- Note [B3 WasmGC Emit Perf]
@@ -513,6 +519,11 @@ dispatchCensus wmod = do
       | lab < fromIntegral depth = Right ()
       | otherwise =
           Left ("refuse-wasmgc: dispatch label out of range: " ++ show lab)
+    clauseLabel clause = case clause of
+      CatchTag _ lab -> lab
+      CatchAll lab -> lab
+      CatchTagRef _ lab -> lab
+      CatchAllRef lab -> lab
     censusBody :: Int -> [Instr] -> Either String (Int, Int, Int, Int)
     censusBody _depth [] = Right (0, 0, 0, 0)
     censusBody depth (instr : rest) = do
@@ -522,6 +533,9 @@ dispatchCensus wmod = do
     censusOne depth instr = case instr of
       I_Block _ xs -> censusBody (depth + 1) xs
       I_Loop _ xs -> censusBody (depth + 1) xs
+      I_TryTable _ clauses xs -> do
+        mapM_ (checkLabel depth . clauseLabel) clauses
+        censusBody (depth + 1) xs
       I_If _ xs ys -> do
         (a, b, c, d) <- censusBody (depth + 1) xs
         (a', b', c', d') <- censusBody (depth + 1) ys
@@ -570,6 +584,7 @@ checkCallTable wmod = do
         one (I_Block _ xs) = concatMap one xs
         one (I_Loop _ xs) = concatMap one xs
         one (I_If _ xs ys) = concatMap one xs ++ concatMap one ys
+        one (I_TryTable _ _ xs) = concatMap one xs
         one _ = []
     checkOne covered nFuncs idx
       | idx >= nFuncs =
@@ -580,3 +595,58 @@ checkCallTable wmod = do
             ( "refuse-wasmgc: ref.func without call-table cover: "
                 ++ show idx
             )
+
+-- Note [W288 canonical closure layout gate]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkClosureFieldCounts' pins dense indices and field-count
+-- bounds, but a layout could still pass with a drifted @rec@ head
+-- (index 0 not the @$Closure@ @FUN@ root, index 1 not the @$Thunk@
+-- descriptor) or supertype edges pointing at itself, forward, or
+-- out of range -- exactly the slots the field-index consumers
+-- read. 'checkCanonicalLayout' layers those canonical invariants
+-- over the field-count gate: head kind @CK_Fun@ at index 0,
+-- @CK_Thunk@ at index 1 when present, and every supertype edge
+-- strictly below its own index, in range, and duplicate-free.
+-- 'checkModuleFieldLayout' applies the AST-level gate
+-- ('checkSubTypeLayout' in 'WasmGcAst') to every flattened subtype
+-- of a module. All refusals carry the @refuse-wasmgc:@ prefix.
+
+-- | Apply the AST field-layout gate to every flattened subtype
+-- (See Note [W288 canonical closure layout gate]).
+checkModuleFieldLayout :: WasmModule -> Either String ()
+checkModuleFieldLayout wmod =
+  mapM_ (uncurry checkSubTypeLayout) (zip [0 ..] (flattenTypes (wmTypes wmod)))
+
+-- | Pin the canonical head kinds and supertype edges of one
+-- lowered layout over the field-count gate (See Note [W288
+-- canonical closure layout gate]).
+checkCanonicalLayout :: ClosureLayout -> Either String [Int]
+checkCanonicalLayout lay = do
+  counts <- checkClosureFieldCounts lay
+  checkHead
+  mapM_ checkDesc descs
+  Right counts
+  where
+    descs = clDescs lay
+    nTypes = fromIntegral (length descs) :: Word32
+    checkHead = case descs of
+      (headDesc : secondDescs)
+        | cdKind headDesc /= CK_Fun ->
+            Left "refuse-wasmgc: canonical closure root is not FUN"
+        | otherwise -> case secondDescs of
+            (secondDesc : _)
+              | cdKind secondDesc /= CK_Thunk ->
+                  Left "refuse-wasmgc: canonical index 1 is not THUNK"
+            _ -> Right ()
+      [] -> Left "refuse-wasmgc: empty closure descriptor group"
+    checkDesc desc = mapM_ (checkSuper desc) (cdSupers desc) >> checkDup desc
+    checkSuper desc sup
+      | sup >= cdIndex desc =
+          Left ("refuse-wasmgc: closure supertype not below own index: " ++ show (cdIndex desc))
+      | sup >= nTypes =
+          Left ("refuse-wasmgc: closure supertype out of range: " ++ show sup)
+      | otherwise = Right ()
+    checkDup desc
+      | length (nub (cdSupers desc)) /= length (cdSupers desc) =
+          Left ("refuse-wasmgc: duplicate closure supertypes at index: " ++ show (cdIndex desc))
+      | otherwise = Right ()

@@ -28,6 +28,9 @@ module WasmGcAst
   , WasmModule (..)
   , WasmModuleSummary (..)
   , concreteRefType
+  , maxStructFields
+  , checkStructFields
+  , checkSubTypeLayout
   , hostCImportModule
   , validHostCLabel
   , flattenTypes
@@ -98,6 +101,47 @@ data RefType = RefType
 -- a null scrutinee must answer false rather than match.
 concreteRefType :: Word32 -> RefType
 concreteRefType idx = RefType False (HT_Var idx)
+
+-- Note [W288 canonical GC struct field layout]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The AST admits any field list a caller constructs, so a struct
+-- with an absurd field count, a subtype naming itself as its own
+-- supertype, or multiple supertypes (the verifier allows at most
+-- one) could be built and only fail far downstream. This subset's
+-- canonical bound is 'maxStructFields'; 'checkStructFields' pins
+-- one struct's field list inside it and 'checkSubTypeLayout' pins
+-- a subtype at its flattened index: at most one supertype, never
+-- itself, and struct fields inside the bound. Every violation
+-- fails closed with the @refuse-wasmgc:@ prefix. Heap-type field
+-- references are deliberately not re-checked here: 'WasmGcVerifier'
+-- owns index resolution against the whole module.
+
+-- | Canonical bound on one struct's field count in this subset
+-- (See Note [W288 canonical GC struct field layout]).
+maxStructFields :: Int
+maxStructFields = 1000000
+
+-- | Pin one struct field list inside 'maxStructFields' (See Note
+-- [W288 canonical GC struct field layout]).
+checkStructFields :: [FieldType] -> Either String ()
+checkStructFields fields
+  | length fields > maxStructFields =
+      Left "refuse-wasmgc: struct field count out of range"
+  | otherwise = Right ()
+
+-- | Pin one subtype at flattened index @self@: at most one
+-- supertype, never itself, struct fields in bound (See Note
+-- [W288 canonical GC struct field layout]).
+checkSubTypeLayout :: Word32 -> SubType -> Either String ()
+checkSubTypeLayout self sub
+  | length (stSupers sub) > 1 =
+      Left "refuse-wasmgc: subtype names multiple supertypes"
+  | self `elem` stSupers sub =
+      Left "refuse-wasmgc: subtype is its own supertype"
+  | otherwise = case stComp sub of
+      CT_Struct fields -> checkStructFields fields
+      CT_Array _ -> Right ()
+      CT_Func _ -> Right ()
 
 -- | Storage types: value types plus packed 8\/16-bit lanes.
 data StorageType

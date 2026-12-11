@@ -26,6 +26,11 @@ module WasmGcLeb128
   , decodeS32Canonical
   , decodeS64Canonical
   , decodeS33Canonical
+  , decodeVecCanonical
+  , decodeNameCanonical
+  , lebByteLengthS32
+  , lebByteLengthS64
+  , lebByteLengthS33
   , lebByteLengthU32
   , lebByteLengthU64
   , encodeU32Fast
@@ -50,7 +55,7 @@ module WasmGcLeb128
 import Data.Bits (Bits, shift, shiftL, shiftR, (.&.), (.|.))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as BB
-import Data.Char (ord)
+import Data.Char (chr, ord)
 import Data.Int (Int32, Int64)
 import Data.Word (Word8, Word32, Word64)
 
@@ -749,3 +754,82 @@ decodeS33Canonical bs off = do
 -- | The raw input bytes consumed by one decode.
 sliceBytes :: BS.ByteString -> Int -> Int -> [Word8]
 sliceBytes bs off next = BS.unpack (BS.take (next - off) (BS.drop off bs))
+
+-- Note [W288 canonical varint and vec/name refusal]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The @decode*Canonical@ entry points above pin scalar widths, but
+-- length-prefixed payloads (@vec@\/@name@) still framed through the
+-- permissive 'decodeU32', so a non-canonical length prefix or a
+-- truncated payload verified here while real engines refuse it.
+-- 'decodeVecCanonical' demands a canonical length and an exact
+-- payload fit; 'decodeNameCanonical' additionally demands strict
+-- UTF-8 (no overlong forms, surrogates, values past @U+10FFFF@,
+-- stray continuations, or truncated sequences). The signed width
+-- helpers report the same minimal widths the encoders emit, so
+-- framers can reserve exact sizes without materialising bytes.
+--
+-- | Minimal signed-LEB128 width of an 'Int32' (See Note [W288
+-- canonical varint and vec/name refusal]).
+lebByteLengthS32 :: Int32 -> Int
+lebByteLengthS32 = length . encodeS32
+
+-- | Minimal signed-LEB128 width of an 'Int64' (See Note [W288
+-- canonical varint and vec/name refusal]).
+lebByteLengthS64 :: Int64 -> Int
+lebByteLengthS64 = length . encodeS64
+
+-- | Minimal signed-LEB128 width of an s33 type index (See Note
+-- [W288 canonical varint and vec/name refusal]).
+lebByteLengthS33 :: Integer -> Int
+lebByteLengthS33 = length . encodeS33
+
+-- | Decode a length-prefixed byte payload: canonical 'Word32'
+-- length, then exactly that many payload bytes (See Note [W288
+-- canonical varint and vec/name refusal]).
+decodeVecCanonical :: BS.ByteString -> Int -> Either String ([Word8], Int)
+decodeVecCanonical bs off = do
+  (n, payloadOff) <- decodeU32Canonical bs off
+  let remaining = BS.length bs - payloadOff
+  if toInteger n > toInteger remaining
+    then Left "leb128: truncated vec payload"
+    else Right (BS.unpack (BS.take (fromIntegral n) (BS.drop payloadOff bs)), payloadOff + fromIntegral n)
+
+-- | Strict UTF-8 decoding for names: overlong forms, surrogates,
+-- values past @U+10FFFF@, stray continuations and truncated
+-- sequences all refuse (See Note [W288 canonical varint and
+-- vec/name refusal]).
+decodeUtf8Strict :: [Word8] -> Either String String
+decodeUtf8Strict = go
+  where
+    bad = Left "leb128: invalid utf8 in name"
+    cont8 w = w >= 0x80 && w <= 0xBF
+    code2 b c1 = chr (fromIntegral ((b .&. 0x1F) `shiftL` 6 .|. (c1 .&. 0x3F)))
+    code3 b c1 c2 = chr (fromIntegral ((b .&. 0x0F) `shiftL` 12 .|. (c1 .&. 0x3F) `shiftL` 6 .|. (c2 .&. 0x3F)))
+    code4 b c1 c2 c3 = chr (fromIntegral ((b .&. 0x07) `shiftL` 18 .|. (c1 .&. 0x3F) `shiftL` 12 .|. (c2 .&. 0x3F) `shiftL` 6 .|. (c3 .&. 0x3F)))
+    go [] = Right []
+    go (b : bs)
+      | b < 0x80 = (chr (fromIntegral b) :) <$> go bs
+      | b < 0xC2 = bad
+      | b < 0xE0 = case bs of
+          (c1 : rest) | cont8 c1 -> (code2 b c1 :) <$> go rest
+          _ -> bad
+      | b < 0xF0 = case bs of
+          (c1 : c2 : rest)
+            | cont8 c1 && cont8 c2 && (b /= 0xE0 || c1 >= 0xA0) && (b /= 0xED || c1 <= 0x9F) ->
+                (code3 b c1 c2 :) <$> go rest
+          _ -> bad
+      | b < 0xF5 = case bs of
+          (c1 : c2 : c3 : rest)
+            | cont8 c1 && cont8 c2 && cont8 c3 && (b /= 0xF0 || c1 >= 0x90) && (b /= 0xF4 || c1 <= 0x8F) ->
+                (code4 b c1 c2 c3 :) <$> go rest
+          _ -> bad
+      | otherwise = bad
+
+-- | Decode a length-prefixed UTF-8 name: canonical length, exact
+-- payload fit, and strict UTF-8 (See Note [W288 canonical varint
+-- and vec/name refusal]).
+decodeNameCanonical :: BS.ByteString -> Int -> Either String (String, Int)
+decodeNameCanonical bs off = do
+  (payload, next) <- decodeVecCanonical bs off
+  name <- decodeUtf8Strict payload
+  Right (name, next)
