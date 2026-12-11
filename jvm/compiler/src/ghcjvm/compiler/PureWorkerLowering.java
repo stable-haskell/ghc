@@ -485,10 +485,20 @@ final class PureWorkerLowering {
    * {@code Spec} shapes in {@code Primops} exactly (note {@code subWordC#}'s
    * borrow-out is {@code INT}, and {@code plusWord2#}'s high carry comes
    * first, matching {@code WordArithmeticFamily}).
+   *
+   * <p>w291-e08: the simultaneous division pairs {@code quotRemInt#} /
+   * {@code quotRemWord#} join the table ({@code Primops} {@code Spec}
+   * 2&nbsp;args&nbsp;&rarr;&nbsp;2 results, matching {@code IntFamily} /
+   * {@code WordFamily}). Both results are evaluated words bound to long
+   * locals, so a divmod arithmetic loop (quotient and remainder consumed
+   * in one recursive worker) admits into {@code $pureRec} with one
+   * division and no boxed pair carrier. The pair is abort-capable (zero
+   * divisor; signed {@code MIN_VALUE / -1} overflow), so admission marks
+   * the worker guarded exactly like a single {@code DIV} leg.
    */
   private record MultiDef(Rep.Kind in0, Rep.Kind in1, Rep.Kind out0, Rep.Kind out1) {}
 
-  /** W20-4: every two-result carry/overflow primop admitted in {@code $pure} multi cases. */
+  /** W20-4/w291-e08: every two-result primop admitted in {@code $pure} multi cases. */
   private static final Map<String, MultiDef> MULTI_OPS = Map.of(
       "addIntC#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT),
       "subIntC#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT),
@@ -497,7 +507,10 @@ final class PureWorkerLowering {
       "addWordC#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT),
       "plusWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD),
       "subWordC#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT),
-      "timesWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD));
+      "timesWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD),
+      // w291-e08: simultaneous truncated quotient/remainder (# quot, rem #).
+      "quotRemInt#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT),
+      "quotRemWord#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD));
 
   /**
    * W20-4: unsigned guarded-division primops (the signed ones use {@code
@@ -531,8 +544,9 @@ final class PureWorkerLowering {
    *   <li>W20-4: guarded division ({@code DIV}) checks the divisor nonzero
    *   and bails out to the shared abort block (the root callsite runs the
    *   normal explicit-stack path, so the standard RTS division-by-zero path
-   *   executes with exact Haskell frames); only {@code MULTI_OPS} overflow
-   *   primops and the simultaneous {@code quotRem} pairs stay out of value
+   *   executes with exact Haskell frames); only {@code MULTI_OPS} primops
+   *   (carry/overflow pairs and, since w291-e08, the simultaneous
+   *   {@code quotRemInt#}/{@code quotRemWord#} pairs) stay out of value
    *   position (multi-result primops bind only through {@code multi}
    *   unboxed-tuple cases).</li>
    * </ul>
@@ -785,8 +799,9 @@ final class PureWorkerLowering {
           new PrimDef(PrimCat.FMA, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT, 0)),
       Map.entry("fnmsubFloat#",
           new PrimDef(PrimCat.FMA, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT, 0))
-      // Note: quotRemInt#/quotRemWord# stay refused (two results; the value
-      // evaluator lowers exactly one stack value).
+      // Note: quotRemInt#/quotRemWord# are two-result primops admitted only
+      // through MULTI_OPS multi cases (w291-e08); the value evaluator here
+      // lowers exactly one stack value, so they never appear in this table.
       //
       // W19-1/W20-4 union: the INT/WORD quot/rem keys stay single DIV
       // entries (general guarded division). A site whose divisor is a pure
@@ -3889,6 +3904,14 @@ final class PureWorkerLowering {
             || breps.get(0).kind() != want) {
           return null;
         }
+      }
+      // w291-e08: a quotRem pair can bail (zero divisor, signed MIN/-1
+      // overflow), so it needs the abort channel exactly like a single
+      // guarded DIV leg (see primOp above). Every admission scan routes
+      // through here, so the flag reaches both the $pureGuarded leaf
+      // shape and the $unboxed/$pureRec(multi) guarded verdicts.
+      if (op.op().name().startsWith("quotRem")) {
+        sawGuarded = true;
       }
       return md;
     }
@@ -9846,6 +9869,73 @@ final class PureWorkerLowering {
           loadLocal(x);
           loadLocal(y);
           m.cb.lmul();
+          storeLocal(r1);
+        }
+        case "quotRemInt#" -> {
+          // w291-e08: one signed division plus the exact remainder identity
+          // r = x - q*y (IntFamily.truncQuotRem discipline), results in two
+          // long locals (no boxed pair). Divisor zero and the MIN_VALUE/-1
+          // overflow row bail to the guard abort block, where the eager
+          // path raises exactly; a Java ArithmeticException never escapes
+          // the worker.
+          if (guardAbort == null) {
+            throw refuseDetail("quotRem needs an abort channel:", name);
+          }
+          loadLocal(y);
+          m.cb.lconst_0();
+          m.cb.lcmp();
+          bounceUsed = true;
+          m.cb.ifeq(guardAbort);
+          if (inTile) {
+            tileAbortTaken = true;
+          }
+          Label ok = m.cb.newLabel();
+          loadLocal(y);
+          m.cb.ldc(-1L);
+          m.cb.lcmp();
+          m.cb.ifne(ok);
+          loadLocal(x);
+          m.cb.ldc(Long.MIN_VALUE);
+          m.cb.lcmp();
+          m.cb.ifne(ok);
+          bounceUsed = true;
+          m.cb.goto_(guardAbort);
+          m.cb.labelBinding(ok);
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.ldiv();
+          storeLocal(r0);
+          loadLocal(x);
+          loadLocal(r0);
+          loadLocal(y);
+          m.cb.lmul();
+          m.cb.lsub();
+          storeLocal(r1);
+        }
+        case "quotRemWord#" -> {
+          // w291-e08: one unsigned division (Long.divideUnsigned) plus
+          // r = x - q*y; q*y <= x unsigned so the truncated product is
+          // exact. Divisor zero bails like the signed arm above.
+          if (guardAbort == null) {
+            throw refuseDetail("quotRem needs an abort channel:", name);
+          }
+          loadLocal(y);
+          m.cb.lconst_0();
+          m.cb.lcmp();
+          bounceUsed = true;
+          m.cb.ifeq(guardAbort);
+          if (inTile) {
+            tileAbortTaken = true;
+          }
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.invokestatic(CD_JLONG, "divideUnsigned", EmitterSupport.JJ_J);
+          storeLocal(r0);
+          loadLocal(x);
+          loadLocal(r0);
+          loadLocal(y);
+          m.cb.lmul();
+          m.cb.lsub();
           storeLocal(r1);
         }
         default -> throw refuseDetail("bad multi primop", name);

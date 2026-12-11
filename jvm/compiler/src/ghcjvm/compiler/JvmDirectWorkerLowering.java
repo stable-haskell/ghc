@@ -400,13 +400,22 @@ final class JvmDirectWorkerLowering {
    */
   record MultiDef(Rep.Kind in0, Rep.Kind in1, Rep.Kind out0, Rep.Kind out1) {}
 
-  /** Wave 34A: every two-result carry/overflow primop admitted in {@code $jvmDirect} multi cases. */
+  /**
+   * Wave 34A/w291-e08: every two-result primop admitted in {@code $jvmDirect}
+   * multi cases. Since w291-e08 the simultaneous division pairs
+   * {@code quotRemInt#} / {@code quotRemWord#} (one division, both halves in
+   * long locals, no boxed pair carrier) and {@code addWordC#} (parity with
+   * {@code $pureRec}) join the carry/overflow rows.
+   */
   private static final Map<String, MultiDef> MULTI_OPS = Map.of(
       "addIntC#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT),
       "subIntC#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT),
+      "addWordC#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT),
       "plusWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD),
       "subWordC#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT),
-      "timesWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD));
+      "timesWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD),
+      "quotRemInt#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT),
+      "quotRemWord#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD));
 
   static boolean isBignumDirectCall(Ident fun) {
     if (fun == null || !BIGNUM_INTEGER_MOD.equals(fun.module())) {
@@ -15889,6 +15898,78 @@ final class JvmDirectWorkerLowering {
           loadLocal(x);
           loadLocal(y);
           m.cb.lmul();
+          storeLocal(r1);
+        }
+        case "addWordC#" -> {
+          // w291-e08: parity with $pureRec (# low sum, carry-out #); carry
+          // iff the truncated sum wrapped below its first addend.
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.ladd();
+          storeLocal(r0);
+          loadLocal(r0);
+          loadLocal(x);
+          m.cb.invokestatic(CD_JLONG, "compareUnsigned", EmitterSupport.JJ_I);
+          Label one = m.cb.newLabel();
+          Label done = m.cb.newLabel();
+          m.cb.iflt(one);
+          m.cb.lconst_0();
+          m.cb.goto_(done);
+          m.cb.labelBinding(one);
+          m.cb.lconst_1();
+          m.cb.labelBinding(done);
+          storeLocal(r1);
+        }
+        case "quotRemInt#" -> {
+          // w291-e08: one signed division plus r = x - q*y into two long
+          // locals (no boxed pair). Zero divisor and MIN_VALUE/-1 bail to
+          // the shared abort block (refAbort + abortLab, exactly like
+          // divOp), so the eager path raises exactly.
+          loadLocal(y);
+          m.cb.lconst_0();
+          m.cb.lcmp();
+          refAbort();
+          m.cb.ifeq(abortLab);
+          Label ok = m.cb.newLabel();
+          loadLocal(y);
+          m.cb.ldc(-1L);
+          m.cb.lcmp();
+          m.cb.ifne(ok);
+          loadLocal(x);
+          m.cb.ldc(Long.MIN_VALUE);
+          m.cb.lcmp();
+          m.cb.ifne(ok);
+          m.cb.goto_(abortLab);
+          m.cb.labelBinding(ok);
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.ldiv();
+          storeLocal(r0);
+          loadLocal(x);
+          loadLocal(r0);
+          loadLocal(y);
+          m.cb.lmul();
+          m.cb.lsub();
+          storeLocal(r1);
+        }
+        case "quotRemWord#" -> {
+          // w291-e08: one unsigned division plus r = x - q*y (q*y <= x
+          // unsigned, so the truncated product is exact). Zero divisor
+          // bails to the shared abort block like divOp.
+          loadLocal(y);
+          m.cb.lconst_0();
+          m.cb.lcmp();
+          refAbort();
+          m.cb.ifeq(abortLab);
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.invokestatic(CD_JLONG, "divideUnsigned", EmitterSupport.JJ_J);
+          storeLocal(r0);
+          loadLocal(x);
+          loadLocal(r0);
+          loadLocal(y);
+          m.cb.lmul();
+          m.cb.lsub();
           storeLocal(r1);
         }
         default -> throw refuseDetail("bad multi pair primop", name);
