@@ -27,6 +27,9 @@ module LspServer
   , seedStageB
   , refreshWorld
   , handleJson
+  , maxLspMessageChars
+  , maxDocChars
+  , maxJsonDepth
   , hieBytesWritten
   , serverDiagnostics
   , jsonEscape
@@ -165,7 +168,7 @@ import qualified Data.Sequence as Seq
 import qualified Data.Set as Set
 import Data.Char (chr, isAlpha, isAlphaNum, isDigit, isSpace, isUpper, ord)
 import Data.List (intercalate, isInfixOf, isPrefixOf, sort, sortBy)
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Ord (comparing)
 import Data.Word (Word64)
 
@@ -208,6 +211,8 @@ data ServerState = ServerState
   , srvLinked :: !(Set.Set SymId)
   , srvXCalls :: !(Map.Map String [String])
   , srvFolders :: !(Set.Set String)
+  , srvInitialized :: !Bool
+  , srvShutdown :: !Bool
   } deriving (Eq, Show)
 
 -- | 'SymId'-keyed binder directory for one module: hover resolves the
@@ -281,7 +286,7 @@ newServerAt f src cfg decls calls fixities =
       idx = buildIndex f doc world
   in ServerState doc world idx Map.empty 0 (diagsOf doc) f
                  (symNamesOf (docName doc) world) (lineRangesOf doc)
-                 Set.empty Map.empty Set.empty
+                 Set.empty Map.empty Set.empty False False
 
 -- | Seed one Stage-B record, keyed by the declaration's current @H_sem@.
 seedStageB :: ServerState -> String -> LoweredPerfFacts -> ServerState
@@ -1921,19 +1926,57 @@ data JVal
   | JObj ![(String, JVal)]
   deriving (Eq, Show)
 
+-- Note [Bounded JSON-RPC parsing and session lifecycle]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Wire input is untrusted: 'handleJson' refuses a message longer
+-- than 'maxLspMessageChars' before parsing, the parser refuses
+-- container nesting deeper than 'maxJsonDepth' (a flat
+-- @[[[[...]]]]@ probe otherwise grows the Haskell stack without
+-- bound), and duplicate object keys refuse instead of letting
+-- 'lookup' pick a winner a second reader may disagree on.
+-- 'jInt' accepts only the strict integer lexeme (see
+-- 'strictIntLexeme'): @1.5@, @01@ and out-of-'Int' magnitudes
+-- refuse rather than truncating. Session lifecycle is likewise
+-- fail-closed state, owned by the server: a second @initialize@
+-- refuses @already initialized@, and after @shutdown@ every
+-- method except @exit@ refuses @server shut down@ with the state
+-- untouched (requests) or is dropped silently (notifications),
+-- isolating one session's lifecycle from the next. Document
+-- texts above 'maxDocChars' refuse in @didOpen@\/@didChange@
+-- with the prior document intact.
+--
+-- See Note [Bounded JSON-RPC parsing and session lifecycle] at
+-- 'handleJson', 'dispatch', 'parseJson', 'jInt' and 'openDoc'.
+
+-- | Largest accepted JSON-RPC message, in chars (16 Mi chars).
+maxLspMessageChars :: Int
+maxLspMessageChars = 16777216
+
+-- | Largest accepted document text in @didOpen@\/@didChange@,
+-- in chars (8 Mi chars); larger texts refuse with the prior
+-- document intact. See Note [Bounded JSON-RPC parsing and
+-- session lifecycle].
+maxDocChars :: Int
+maxDocChars = 8388608
+
+-- | Largest accepted container nesting depth in one message.
+maxJsonDepth :: Int
+maxJsonDepth = 128
+
 -- | Parse a whole message; trailing garbage is a parse failure.
--- See Note [JSON-RPC parsing].
+-- See Note [JSON-RPC parsing] and
+-- Note [Bounded JSON-RPC parsing and session lifecycle].
 parseJson :: String -> Maybe JVal
-parseJson s = case parseValue (dropWhile isSpace s) of
+parseJson s = case parseValueD maxJsonDepth (dropWhile isSpace s) of
   Just (v, rest) | all isSpace rest -> Just v
   _uC5 -> Nothing
 
-parseValue :: String -> Maybe (JVal, String)
-parseValue s = case s of
-  ('{' : cs) -> case parseMembers cs of
+parseValueD :: Int -> String -> Maybe (JVal, String)
+parseValueD depth s = case s of
+  ('{' : cs) | depth > 0 -> case parseMembers depth cs of
     Just (fs, rest) -> Just (JObj fs, rest)
     Nothing -> Nothing
-  ('[' : cs) -> case parseElems cs of
+  ('[' : cs) | depth > 0 -> case parseElems depth cs of
     Just (vs, rest) -> Just (JArr vs, rest)
     Nothing -> Nothing
   ('"' : _) -> parseStrVal s
@@ -2054,15 +2097,22 @@ hexVal c
   | c >= 'A' && c <= 'F' = Just (ord c - ord 'A' + 10)
   | otherwise = Nothing
 
-parseMembers :: String -> Maybe ([(String, JVal)], String)
-parseMembers s0 = case dropWhile isSpace s0 of
+-- | Object members at one nesting level: child values parse with
+-- @depth - 1@, and a key repeated later in the same object refuses
+-- the whole message (duplicate keys are malformed, never a
+-- first-wins or last-wins coin flip). See
+-- Note [Bounded JSON-RPC parsing and session lifecycle].
+parseMembers :: Int -> String -> Maybe ([(String, JVal)], String)
+parseMembers depth s0 = case dropWhile isSpace s0 of
   ('}' : cs) -> Just ([], cs)
   s1 -> case parseStrVal s1 of
     Just (JStr k, r1) -> case dropWhile isSpace r1 of
-      (':' : r2) -> case parseValue (dropWhile isSpace r2) of
+      (':' : r2) -> case parseValueD (depth - 1) (dropWhile isSpace r2) of
         Just (v, r3) -> case dropWhile isSpace r3 of
-          (',' : r4) -> case parseMembers r4 of
-            Just (fs, r5) -> Just ((k, v) : fs, r5)
+          (',' : r4) -> case parseMembers depth r4 of
+            Just (fs, r5)
+              | k `elem` map fst fs -> Nothing
+              | otherwise -> Just ((k, v) : fs, r5)
             Nothing -> Nothing
           ('}' : r4) -> Just ([(k, v)], r4)
           _uC11 -> Nothing
@@ -2070,12 +2120,12 @@ parseMembers s0 = case dropWhile isSpace s0 of
       _uC12 -> Nothing
     _uC13 -> Nothing
 
-parseElems :: String -> Maybe ([JVal], String)
-parseElems s0 = case dropWhile isSpace s0 of
+parseElems :: Int -> String -> Maybe ([JVal], String)
+parseElems depth s0 = case dropWhile isSpace s0 of
   (']' : cs) -> Just ([], cs)
-  s1 -> case parseValue s1 of
+  s1 -> case parseValueD (depth - 1) s1 of
     Just (v, r1) -> case dropWhile isSpace r1 of
-      (',' : r2) -> case parseElems r2 of
+      (',' : r2) -> case parseElems depth r2 of
         Just (vs, r3) -> Just (v : vs, r3)
         Nothing -> Nothing
       (']' : r2) -> Just ([v], r2)
@@ -2136,10 +2186,37 @@ jStr (JStr s) = Just s
 jStr _ = Nothing
 
 jInt :: JVal -> Maybe Int
-jInt (JNum s) = case reads s of
-  ((n, _) : _) -> Just n
-  _uC15 -> Nothing
+jInt (JNum s) = strictIntLexeme s
 jInt _ = Nothing
+
+-- | Strict integer lexeme for 'jInt': an optional @-@ followed by
+-- @0@ or a non-zero digit and further digits, within the 'Int'
+-- range. Fractions (@1.5@), exponents (@1e3@), leading zeros
+-- (@01@) and out-of-range magnitudes refuse instead of
+-- truncating through 'reads'. Total. See
+-- Note [Bounded JSON-RPC parsing and session lifecycle].
+strictIntLexeme :: String -> Maybe Int
+strictIntLexeme s0 =
+  let neg = case s0 of
+        ('-' : _r) -> True
+        _uNeg -> False
+      ds = case s0 of
+        ('-' : r) -> r
+        _uDs -> s0
+      lim = if neg
+            then negate (toInteger (minBound :: Int))
+            else toInteger (maxBound :: Int)
+      mag = foldl (\a c -> a * 10 + toInteger (ord c - ord '0')) 0 ds
+            :: Integer
+  in if validNatLexeme ds && mag <= lim
+     then Just (fromInteger (if neg then negate mag else mag))
+     else Nothing
+
+-- | @0@ or a non-zero-leading digit run; nothing else.
+validNatLexeme :: String -> Bool
+validNatLexeme [] = False
+validNatLexeme ('0' : ds) = null ds
+validNatLexeme (c : ds) = isDigit c && all isDigit ds
 
 -- | Handler scope: @params@ when present, else the top level, so field
 -- reads stay total on either framing.
@@ -2193,13 +2270,16 @@ notif method body =
 -- messages (a result, or a @publishDiagnostics@ notification for edits).
 -- See Note [JSON-RPC parsing].
 handleJson :: ServerState -> String -> (ServerState, [String])
-handleJson srv msg = case parseJson msg of
-  Nothing -> (srv, [respErr 0 (-32700) "parse error"])
-  Just v -> case jField v "method" of
-    Just m -> case jStr m of
-      Just name -> dispatch srv name v
-      Nothing -> (srv, [respErr (reqId v) (-32600) "missing method"])
-    Nothing -> (srv, [respErr (reqId v) (-32600) "missing method"])
+handleJson srv msg
+  | length msg > maxLspMessageChars =
+      (srv, [respErr 0 (-32700) "parse error"])
+  | otherwise = case parseJson msg of
+      Nothing -> (srv, [respErr 0 (-32700) "parse error"])
+      Just v -> case jField v "method" of
+        Just m -> case jStr m of
+          Just name -> dispatch srv name v
+          Nothing -> (srv, [respErr (reqId v) (-32600) "missing method"])
+        Nothing -> (srv, [respErr (reqId v) (-32600) "missing method"])
 
 -- | Session predicate for the stdio framing loop: @True@ exactly for
 -- the @exit@ notification, after which the server terminates the
@@ -2226,10 +2306,25 @@ isExitRequest s = case parseJson s of
 -- See Note [Stdio session methods] at 'dispatch', 'openDoc',
 -- 'didChange' and 'isExitRequest'.
 
--- See Note [JSON-RPC parsing]. See Note [Stdio session methods].
+-- | Lifecycle gate (See Note [Bounded JSON-RPC parsing and
+-- session lifecycle]): a second @initialize@ refuses, and after
+-- @shutdown@ only @exit@ proceeds -- requests refuse @-32600@
+-- and notifications drop silently, both with the state untouched.
+-- Everything else reaches 'dispatchLive'.
 dispatch :: ServerState -> String -> JVal -> (ServerState, [String])
-dispatch srv m msg = case m of
-  "initialize" -> (srv, [respOk rid caps])
+dispatch srv m msg
+  | srvShutdown srv && m /= "exit" =
+      if isJust (jField msg "id")
+      then (srv, [respErr (reqId msg) (-32600) "server shut down"])
+      else (srv, [])
+  | m == "initialize" && srvInitialized srv =
+      (srv, [respErr (reqId msg) (-32600) "already initialized"])
+  | otherwise = dispatchLive srv m msg
+
+-- See Note [JSON-RPC parsing]. See Note [Stdio session methods].
+dispatchLive :: ServerState -> String -> JVal -> (ServerState, [String])
+dispatchLive srv m msg = case m of
+  "initialize" -> (srv { srvInitialized = True }, [respOk rid caps])
     where
       rid = reqId msg
       caps = "{\"capabilities\":{\"hover\":true,\"signatureHelp\":true,\"completion\":true,"
@@ -2248,7 +2343,7 @@ dispatch srv m msg = case m of
   "initialized" -> (srv, [])
   "textDocument/didOpen" -> openDoc srv msg
   "textDocument/didChange" -> didChange srv msg
-  "shutdown" -> (srv, [respOk (reqId msg) "null"])
+  "shutdown" -> (srv { srvShutdown = True }, [respOk (reqId msg) "null"])
   "exit" -> (srv, [])
   "textDocument/diagnostic" -> (srv, [pullDiagResp srv msg])
   "textDocument/hover" -> (srv, [hoverJson srv msg])
@@ -2311,6 +2406,15 @@ docTextOf v = case jField (scopeOf v) "textDocument" of
 -- @[{text}]@ item replaces the whole document (LSP full sync). 'Nothing'
 -- when the notification carries a legacy span edit instead.
 -- See Note [Stdio session methods].
+-- | A @contentChanges@ array is present (even when its first item
+-- carries no usable @text@): the span-edit fallback must not then
+-- reinterpret the notification as an empty-text edit. See
+-- Note [Bounded JSON-RPC parsing and session lifecycle].
+hasContentChanges :: JVal -> Bool
+hasContentChanges v = case jField (scopeOf v) "contentChanges" of
+  Just (JArr _items) -> True
+  _uNoChanges -> False
+
 fullChangeText :: JVal -> Maybe String
 fullChangeText v = case jField (scopeOf v) "contentChanges" of
   Just (JArr (JObj fs : _rest)) -> case lookup "text" fs of
@@ -2365,13 +2469,35 @@ docEdges doc binders =
 -- | @didOpen@: install the full document text and push
 -- @publishDiagnostics@, acking when the notification carries an id.
 -- See Note [Stdio session methods].
+-- | Oversized document text refuses fail-closed with the prior
+-- state untouched. See Note [Bounded JSON-RPC parsing and
+-- session lifecycle].
+docTooLargeRefusal :: ServerState -> JVal -> String
+                     -> Maybe (ServerState, [String])
+docTooLargeRefusal srv msg txt
+  | length txt > maxDocChars =
+      Just (srv, [respErr (reqId msg) (-32602)
+                    ("invalid params: document too large (max "
+                     ++ show maxDocChars ++ " chars)")])
+  | otherwise = Nothing
+
 openDoc :: ServerState -> JVal -> (ServerState, [String])
 openDoc srv msg = case docVersionOf msg of
   Left why ->
     (srv, [respErr (reqId msg) (-32602) ("version-bad-header: " ++ why)])
-  Right _version ->
-    let txt = fromMaybe "" (docTextOf msg)
-        f = srvFile srv
+  Right _version -> case docTextOf msg of
+    Nothing ->
+      (srv, [respErr (reqId msg) (-32602)
+                    "invalid params: missing document text"])
+    Just txt -> case docTooLargeRefusal srv msg txt of
+      Just refusal -> refusal
+      Nothing -> openDocWith srv msg txt
+
+-- | @didOpen@ body once the text is present and within budget.
+-- See Note [Bounded JSON-RPC parsing and session lifecycle].
+openDocWith :: ServerState -> JVal -> String -> (ServerState, [String])
+openDocWith srv msg txt =
+    let f = srvFile srv
         doc0 = chunkModule [] txt
         decls0 = declsOfDoc doc0
         world0 = buildWorld decls0
@@ -2379,6 +2505,7 @@ openDoc srv msg = case docVersionOf msg of
         srv' = ServerState doc0 world0 (buildIndex f doc0 world0) Map.empty 0
                            (diagsOf doc0) f (symNamesOf (docName doc0) world0)
                            (lineRangesOf doc0) Set.empty Map.empty (srvFolders srv)
+                           (srvInitialized srv) (srvShutdown srv)
         body = "{\"uri\":\"file://1\",\"diagnostics\":["
                ++ intercalate "," (map diagJson (srvDiags srv')) ++ "]}"
         ack = case jField msg "id" of
@@ -2397,12 +2524,18 @@ didChange srv msg = case docVersionOf msg of
     (srv, [respErr (reqId msg) (-32602) ("version-bad-header: " ++ why)])
   Right _version ->
     case fullChangeText msg of
-      Just txt ->
-        let old = srvDoc srv
-            n = length (docLines old)
-            (doc', _stats) = applyEdit old 1 (n + 1) (lines txt)
-            srv' = refreshWorld old (srv { srvDoc = doc' })
-        in (srv', pushAndAck srv' msg)
+      Just txt -> case docTooLargeRefusal srv msg txt of
+        Just refusal -> refusal
+        Nothing ->
+          let old = srvDoc srv
+              n = length (docLines old)
+              (doc', _stats) = applyEdit old 1 (n + 1) (lines txt)
+              srv' = refreshWorld old (srv { srvDoc = doc' })
+          in (srv', pushAndAck srv' msg)
+      Nothing
+        | hasContentChanges msg ->
+            (srv, [respErr (reqId msg) (-32602)
+                          "invalid params: malformed contentChanges"])
       Nothing ->
         let mSl = optInt msg "startLine"
             mEl = optInt msg "endLine"
@@ -2420,7 +2553,11 @@ didChange srv msg = case docVersionOf msg of
             explicit = mSl /= Nothing || mEl /= Nothing
                        || mSc /= Nothing || mEc /= Nothing
                        || malformed
-        in if malformed || (explicit && not (validRange sl sc el ec))
+        in if length txt > maxDocChars
+           then (srv, [respErr (reqId msg) (-32602)
+                                ("invalid params: document too large (max "
+                                 ++ show maxDocChars ++ " chars)")])
+           else if malformed || (explicit && not (validRange sl sc el ec))
            then (srv, [respErr (reqId msg) (-32602)
                                 "edit-bad-range: invalid range"])
            else

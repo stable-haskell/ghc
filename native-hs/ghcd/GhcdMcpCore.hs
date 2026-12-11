@@ -38,6 +38,7 @@ module GhcdMcpCore
   , sigVarSpan
     -- * W185 fail-closed tool-parameter shapes
   , maxToolTextBytes
+  , maxExprDepth
   , checkToolText
   , checkSliceDepth
   , checkEquivCount
@@ -250,14 +251,36 @@ tokenize = go . dropWhile isSpace
       let (tok, rest) = span (\c -> not (isSpace c) && c /= '(' && c /= ')') s
       in tok : go (dropWhile isSpace rest)
 
+-- | Largest accepted parenthesis nesting in one expression:
+-- deeper inputs refuse before the recursive-descent parser runs,
+-- so a flat @(((...)))@ probe cannot grow the stack without
+-- bound. See Note [W185 fail-closed tool parameters].
+maxExprDepth :: Int
+maxExprDepth = 256
+
+-- | Deepest @(@ nesting over a token stream (a @)@ at depth 0
+-- stays at 0, so unbalanced closers keep their parse refusal).
+maxNesting :: [String] -> Int
+maxNesting = go 0 0
+  where
+    go _depth best [] = best
+    go depth best ("(" : rest) = go (depth + 1) (max best (depth + 1)) rest
+    go depth best (")" : rest) = go (max 0 (depth - 1)) best rest
+    go depth best (_tok : rest) = go depth best rest
+
 -- | Total expression parser; 'Left' names the first offending token.
+-- Nesting beyond 'maxExprDepth' refuses fail-closed first. See
+-- Note [W185 fail-closed tool parameters].
 parseExpr :: String -> Either String Expr
 parseExpr s = case tokenize s of
   [] -> Left "empty expression"
-  toks -> case parseOne toks of
-    Just (e, []) -> Right e
-    Just (_, extra) -> Left ("trailing tokens: " ++ unwords (take 3 extra))
-    Nothing -> Left ("cannot parse: " ++ take 40 s)
+  toks
+    | maxNesting toks > maxExprDepth ->
+        Left ("expression too deep (max " ++ show maxExprDepth ++ ")")
+    | otherwise -> case parseOne toks of
+        Just (e, []) -> Right e
+        Just (_, extra) -> Left ("trailing tokens: " ++ unwords (take 3 extra))
+        Nothing -> Left ("cannot parse: " ++ take 40 s)
 
 parseOne :: [String] -> Maybe (Expr, [String])
 parseOne [] = Nothing
@@ -531,19 +554,23 @@ fingerprintDecls decls prev = go (Map.union prev seedZero) (0 :: Int)
 -- Deterministic test generation (LCG) + shrinking
 -- ---------------------------------------------------------------------------
 
--- | 'n' deterministic inputs of a given arity in [-20, 20] from @seed@.
+-- | 'n' deterministic inputs of a given arity in [-20, 20] from
+-- @seed@. A negative arity clamps to 0 (empty rows) and a
+-- negative count to no rows: neither may diverge. See
+-- Note [W185 fail-closed tool parameters].
 genInputs :: Word64 -> Int -> Int -> [[Int]]
-genInputs seed arity n = take n (go seed)
+genInputs seed arity n = take (max 0 n) (go seed)
   where
     go s =
-      let (vals, s2) = genRow s arity
+      let (vals, s2) = genRow s (max 0 arity)
       in vals : go s2
-    genRow s 0 = ([], s)
-    genRow s k =
-      let s1 = 6364136223846793005 * s + 1442695040888963407
-          v = fromIntegral (s1 `div` 256 `mod` 41) - 20
-          (rest, s2) = genRow s1 (k - 1)
-      in (v : rest, s2)
+    genRow s k
+      | k <= 0 = ([], s)
+      | otherwise =
+          let s1 = 6364136223846793005 * s + 1442695040888963407
+              v = fromIntegral (s1 `div` 256 `mod` 41) - 20
+              (rest, s2) = genRow s1 (k - 1)
+          in (v : rest, s2)
 
 -- | Greedy shrink toward zero while @stillDiverges@ holds.
 shrinkInput :: ([Int] -> Bool) -> [Int] -> [Int]
@@ -600,6 +627,10 @@ fixityTable =
 -- 'checkSliceDepth' pins the @get_decl_slice@ depth to @0..32@;
 -- 'checkEquivCount' pins the @check_equiv@ sample count to a
 -- terminating range. 'GhcdMcpTools' composes these per method.
+-- The same fail-closed shape bounds the pure core: 'parseExpr'
+-- refuses nesting beyond 'maxExprDepth' before descending,
+-- 'genInputs' clamps negative arity/count instead of diverging,
+-- and 'checkToolText' treats all-whitespace text as empty.
 -- See Note [W185 fail-closed tool parameters] at 'checkToolText',
 -- 'checkSliceDepth', 'checkEquivCount' and
 -- 'GhcdMcpTools.validateSpeculateArgs'.
@@ -618,7 +649,7 @@ maxToolTextBytes = 1024 * 1024
 -- unchanged (1 byte per char) and the refusal format is stable.
 checkToolText :: String -> String -> Either String String
 checkToolText field value
-  | null value = Left (field ++ ": missing or empty parameter")
+  | all isSpace value = Left (field ++ ": missing or empty parameter")
   | utf8ByteLength value > maxToolTextBytes =
       Left (field ++ ": oversized parameter (" ++ show (utf8ByteLength value)
         ++ " chars, limit " ++ show maxToolTextBytes ++ ")")

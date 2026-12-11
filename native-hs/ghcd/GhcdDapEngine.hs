@@ -91,6 +91,8 @@ module GhcdDapEngine
   , maxBpLine
   , maxBpCount
   , maxDapFrameBytes
+  , maxDapHeaderBytes
+  , maxJournalDepth
     -- * INV-COMP-008 epoch-pinned attach and wire validation
   , validateSeq
   , maxSeq
@@ -435,6 +437,15 @@ setFiberFrames f fr =
 
 snapshotThreads :: Session -> [(ThreadId, [DapFrame])]
 snapshotThreads s = map (\(tid, f) -> (tid, fiberFrames f)) (sessThreads s)
+
+-- | One-thread snapshot for the journal: frames of @tid@ only
+-- ('snapshotThreads' fallback when the thread is absent, which
+-- the stepping callers never produce). See
+-- Note [Bounded DAP journal and headers].
+snapshotThread :: ThreadId -> Session -> [(ThreadId, [DapFrame])]
+snapshotThread tid s = case lookupThread s tid of
+  Just f -> [(tid, fiberFrames f)]
+  Nothing -> snapshotThreads s
 
 restoreThreads :: Session -> [(ThreadId, [DapFrame])] -> Session
 restoreThreads s snap =
@@ -1005,7 +1016,7 @@ demandStep :: Session -> ThreadId -> ModelFiber -> (Session, DapResponse)
 demandStep s tid f = case stepDemandFrames f of
   Nothing -> (s, RespOk (JObj [("atEnd", jbool True)]))
   Just (f', desc) ->
-    let s' = pushJournal s
+    let s' = pushJournal tid s
     in ( updateThread s' tid f'
        , RespOk (JObj [("atEnd", jbool False), ("demand", jstr desc)]) )
 
@@ -1013,17 +1024,29 @@ demandStep s tid f = case stepDemandFrames f of
 -- move. See Note [Slice 22 no-op steps and scope reference range].
 stepOutcome :: Session -> ThreadId -> (ModelFiber, Bool) -> (Session, DapResponse)
 stepOutcome s tid (f', stepped)
-  | stepped = ( updateThread (pushJournal s) tid f'
+  | stepped = ( updateThread (pushJournal tid s) tid f'
               , RespOk (JObj [("stepped", jbool True)]) )
   | otherwise = (s, RespOk (JObj [("stepped", jbool False)]))
 
-pushJournal :: Session -> Session
-pushJournal s =
+-- | Most journal entries retained: older snapshots drop off, so a
+-- long stepping session cannot grow the journal without bound.
+-- The retained depth is the @knownDepth@ pin space of
+-- 'ReqRestartFrame'. See Note [Bounded DAP journal and headers].
+maxJournalDepth :: Int
+maxJournalDepth = 1024
+
+-- | Snapshot only the stepping thread's frames and push, capped
+-- at 'maxJournalDepth': @ReqStepBack@ then unwinds exactly the
+-- thread that stepped, never rewinding a sibling thread that
+-- progressed independently since. See
+-- Note [Bounded DAP journal and headers].
+pushJournal :: ThreadId -> Session -> Session
+pushJournal tid s =
   Session
     (sessBreakpoints s)
     (sessThreads s)
     (sessHeap s)
-    (snapshotThreads s : sessJournal s)
+    (take maxJournalDepth (snapshotThread tid s : sessJournal s))
     (sessEffects s)
     (sessGotRegistry s)
     (sessGotTrapped s)
@@ -1648,12 +1671,35 @@ toInfoId n =
 -- See Note [DAP wire limits] at 'maxDapFrameBytes', 'maxBpLine',
 -- 'maxBpCount', 'decodeFrame', 'badBpLine' and 'dispatch'.
 
+-- Note [Bounded DAP journal and headers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Two unbounded-growth surfaces refuse fail-closed. The step
+-- journal ('pushJournal') snapshots only the stepping thread and
+-- retains at most 'maxJournalDepth' entries (oldest drop off), so
+-- @ReqStepBack@ unwinds one thread's own history and a long
+-- stepping session cannot grow the journal without bound.
+-- 'decodeFrame' searches the header terminator only within the
+-- first 'maxDapHeaderBytes' bytes: a header block beyond the cap
+-- refuses @header too large@ instead of scanning an arbitrarily
+-- large buffer for a terminator that may never come, while the
+-- body itself is still sliced from the full input by the
+-- declared length.
+--
+-- See Note [Bounded DAP journal and headers] at 'maxJournalDepth',
+-- 'pushJournal', 'maxDapHeaderBytes' and 'decodeFrame'.
+
 -- | Largest accepted DAP frame body in bytes (1 MiB, matching
 -- 'GhcdDapJson.maxJsonBytes'): larger declared @Content-Length@
 -- values refuse fail-closed before the body is buffered.
 -- See Note [DAP wire limits].
 maxDapFrameBytes :: Int
 maxDapFrameBytes = 1048576
+
+-- | Largest accepted DAP header block in bytes (64 KiB): a
+-- terminator beyond the cap refuses @header too large@. See
+-- Note [Bounded DAP journal and headers].
+maxDapHeaderBytes :: Int
+maxDapHeaderBytes = 65536
 
 -- | Largest accepted breakpoint line. Lines outside @1..maxBpLine@
 -- name no span and refuse fail-closed. See Note [DAP wire limits].
@@ -2208,6 +2254,9 @@ dispatch s (ReqVariables ref) = case resolveVariables s ref of
 -- 'PureFenceAbort'-style message.
 dispatch s (ReqEvaluate tid expr forceInPlace)
   | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
+  | length expr > maxCondLen =
+      (s, RespError ("bad evaluate expression: too long (max "
+                     ++ show maxCondLen ++ ")"))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
       Just thread -> case evalSafePoint tid thread of
@@ -2313,7 +2362,7 @@ dispatch s (ReqRestartFrame tid frameId knownDepth)
             Just fr -> case restartRefusal f fr frameId of
               Just msg -> (s, RespError msg)
               Nothing ->
-                let s2 = pushJournal s
+                let s2 = pushJournal tid s
                     frs2 = drop (frameId - 1) (fiberFrames f)
                 in ( updateThread s2 tid (setFiberFrames f frs2)
                    , RespOk (JObj [ ("restarted", jbool True)
@@ -2805,9 +2854,12 @@ encodeFrame body =
 -- companions like @Content-Type@; See Note [DAP framing].
 decodeFrame :: B.ByteString -> Either String B.ByteString
 decodeFrame bs =
-  let (hdr, rest) = B.breakSubstring "\r\n\r\n" bs
+  let probe = B.take (maxDapHeaderBytes + 4) bs
+      (hdr, rest) = B.breakSubstring "\r\n\r\n" probe
   in if B.null rest
-     then Left "GhcdDapEngine.decodeFrame: missing header terminator"
+     then Left (if B.length bs > maxDapHeaderBytes
+                then "GhcdDapEngine.decodeFrame: header too large"
+                else "GhcdDapEngine.decodeFrame: missing header terminator")
      else case contentLengthValues (splitHeaders hdr) of
        [] -> Left "GhcdDapEngine.decodeFrame: missing Content-Length"
        (_cl1 : _cl2 : _cls) ->
@@ -2817,7 +2869,10 @@ decodeFrame bs =
          | n > maxDapFrameBytes ->
              Left "GhcdDapEngine.decodeFrame: frame too large"
          | otherwise ->
-             let body = B.drop 4 rest
+             -- The body is sliced from the full input (the probe
+             -- above may end inside it); see
+             -- Note [Bounded DAP journal and headers].
+             let body = B.drop (B.length hdr + 4) bs
              in if B.length body >= n
                 then Right (B.take n body)
                 else Left "GhcdDapEngine.decodeFrame: short body"
