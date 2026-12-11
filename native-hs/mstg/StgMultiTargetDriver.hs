@@ -23,11 +23,17 @@
 -- All GHC file artifacts are isolated to scratch dirs under the output
 -- root, exactly like the @--jstg-only@ route.
 --
--- After the whole batch compiles, the per-module direct outputs are linked
--- in memory ('mergeMstgModules'), pruned to the uniform @--entry@ binder
--- ('pruneDeadFromEntry'), linted, optionally optimized with the 6-pass
+-- After the whole batch compiles, the per-module direct outputs enter the
+-- one shared preparation every compile entry uses
+-- ('prepareLinkedModule': top-level worker disambiguation by exact
+-- identity, merge, alternative-order normalization, boxed-@Int@ entry
+-- unboxing, pruning to the uniform @--entry@ binder, top-level name
+-- uniqueness), are linted, optionally optimized with the 6-pass
 -- 'MstgOpt' pipeline, and emitted once per target
--- ('compileModulesToTargets'):
+-- ('compileModulesToTargets') -- the same preparation and emitters
+-- @UnifiedMultiTargetLink.linkModules@ routes through, fed directly by
+-- the live GHC 9.14 @CgStgTopBinding@s the hook captures (no subprocess
+-- frontend, no @.jstg.json@):
 --
 -- * @--target=jvm-jar -o out.jar@ (executable @ClassFile v69@ JAR),
 -- * @--target=cil-dll -o out.dll@ (verified ECMA-335 @PE32+@),

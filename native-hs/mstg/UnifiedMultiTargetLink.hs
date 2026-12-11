@@ -20,6 +20,7 @@ module UnifiedMultiTargetLink
   , allLinkTargets
   , sortLinkTargets
   , parseLinkTargetsStrict
+  , linkTargetSpellings
   , validateLinkInputs
   , checkUniformModuleTarget
   , checkDuplicateEntryUnits
@@ -67,15 +68,11 @@ import MstgToJvmClass (jvmAssembleJar, mstgToJvmProgram)
 import MstgToWasmGc (compileModule)
 import StgMultiTargetPipeline
   ( MultiTarget (..)
-  , checkUniqueTopNames
-  , disambiguateTopBinders
-  , mergeMstgModules
-  , normalizeAltOrder
-  , pruneDeadFromEntry
+  , PipelineOpts (..)
+  , prepareLinkedModule
   , targetName
   , targetProfile
   , targetSuffix
-  , unboxIntEntry
   )
 import WasmGcBinaryWriter (writeWasm)
 
@@ -153,16 +150,37 @@ linkTargetsOfMultiTargets = mapM project
           ("link: pipeline target " ++ targetName target
             ++ " has no link leg (want a subset of jvm-jar|cil-dll|wasm-gc|arm64-macho)")
 
--- | Parse @--target@: one concrete name or @all@.
+-- | Every spelling that selects one link leg: the link leg's own
+-- name, the canonical pipeline name of its pipeline counterpart
+-- ('targetName' over 'multiTargetOfLinkTarget' -- so @arm64-macho@
+-- selects the leg the link table calls @darwin-arm64@), and the
+-- composable-pipe aliases the pipeline accepts (@jvm@, @clr@,
+-- @wasmgc@). One shared spelling table: the driver, the pipeline,
+-- and the link can never drift on what a leg is called.
+-- See Note [W291 Unified Link Preparation].
+linkTargetSpellings :: LinkTarget -> [String]
+linkTargetSpellings target =
+  nub (linkTargetName target : targetName (multiTargetOfLinkTarget target) : pipeAliases target)
+  where
+    pipeAliases LinkJvmJar = ["jvm"]
+    pipeAliases LinkCilDll = ["clr"]
+    pipeAliases LinkWasmGc = ["wasmgc"]
+    pipeAliases LinkDarwinMachO = []
+
+-- | Parse @--target@: one concrete name or @all@. Accepts every
+-- spelling in 'linkTargetSpellings' (link names, canonical pipeline
+-- names, and pipe aliases), so @--target=arm64-macho@ and
+-- @--target=darwin-arm64@ route to the same leg; unknown spellings
+-- fail closed naming the canonical set.
 parseLinkTarget :: String -> Either String [LinkTarget]
 parseLinkTarget "all" = Right allLinkTargets
 parseLinkTarget name =
-  case [target | target <- allLinkTargets, linkTargetName target == name] of
+  case [target | target <- allLinkTargets, name `elem` linkTargetSpellings target] of
     [target] -> Right [target]
     _ ->
       Left
         ("unknown link target: " ++ name
-          ++ " (want jvm-jar|cil-dll|wasm-gc|darwin-arm64|all)")
+          ++ " (want jvm-jar|cil-dll|arm64-macho|wasm-gc|darwin-arm64|all)")
 
 -- | Canonicalize a link-target request for @-jN@ execution:
 -- deduplicate and sort into stable emission order so every worker
@@ -446,10 +464,14 @@ resolveWasmEntry want mm = case closures of
 -- 'StgMultiTargetPipeline'. Fails closed with the offending stage named.
 prepareForLink :: LinkOptions -> [MstgModule] -> Either String MstgModule
 prepareForLink opts mms = do
-  merged <- mergeMstgModules (disambiguateTopBinders (loEntry opts) mms)
-  let unboxed = unboxIntEntry (loEntry opts) (normalizeAltOrder merged)
-  pruned <- pruneDeadFromEntry (loEntry opts) unboxed
-  _ <- checkUniqueTopNames pruned
+  -- The shared pipeline preparation (disambiguate before merge, then
+  -- normalize, unbox, prune, uniqueness); this link adds only its
+  -- final unconditional lint below. See Note [W291 Unified Link
+  -- Preparation] in 'StgMultiTargetPipeline'.
+  pruned <-
+    prepareLinkedModule
+      PipelineOpts {poEntry = loEntry opts, poTargets = [], poOptMstg = loOptMstg opts, poLint = True}
+      mms
   case runMstgPipeline (defaultOptEnv (llvmPhaseBProfile)) [] pruned of
     Right checked -> Right checked
     Left errs -> Left ("link: lint: " ++ unlines (map show errs))

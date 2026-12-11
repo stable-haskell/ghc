@@ -65,6 +65,7 @@ module StgMultiTargetPipeline
   , pipelineOptTier
   , runMstgOptTier
   , compileModulesToTargetsTiered
+  , prepareLinkedModule
   , TargetArtifact (..)
   , compileModulesToTargets
   , compileModulesToTargetsCached
@@ -1292,6 +1293,53 @@ materializeWasmTopRefs mm = mm {mstgItems = map matItem (mstgItems mm)}
 -- Full pipeline: link, prune, lint, optimize, emit, verify
 -- ---------------------------------------------------------------------------
 
+-- Note [W291 Unified Link Preparation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Before this slice the driver path merged validated modules directly
+-- while @UnifiedMultiTargetLink.prepareForLink@ first ran
+-- 'disambiguateTopBinders': a two-module batch whose entry slice reaches
+-- two distinct same-named top-level workers (@Lib.go@ and @Main.go@,
+-- both @NOINLINE@ so STG keeps them) linked through the link path but
+-- failed @checkUniqueTopNames@ with exit 3 on the live-GHC driver path.
+-- 'prepareLinkedModule' is now the single preparation every compile
+-- entry shares -- tiered, epoch-cached, DAG-cached, @.bmstg@ dump, and
+-- the link's @prepareForLink@ (which adds only its final lint): rename
+-- colliding top-level workers by exact identity, merge, normalize
+-- alternative order, unbox the boxed-@Int@ entry, prune to the entry
+-- slice, and enforce top-level name uniqueness. Disambiguation is a
+-- fixpoint on collision-free units (unique names pass through
+-- untouched), so previously linking inputs produce byte-identical
+-- modules and cache keys; only inputs that used to collide get the
+-- qualified names the link path always gave them.
+--
+-- Cache-key stability matters here: epoch, DAG, and bundle keys derive
+-- from module bytes, so a preparation change that rewrote every module
+-- would spuriously miss every cache in the fleet. It does not:
+-- 'disambiguateTopBinders' renames only occurrence names claimed by two
+-- or more distinct identities (the resolved entry identity excepted),
+-- so a collision-free unit comes out byte-identical and every key
+-- derived from it is unchanged. The DAG-cached path still plans from
+-- the original input modules and its miss path re-enters the direct
+-- compile, which prepares again; because preparation is a fixpoint on
+-- already-prepared units, hit and miss artifacts agree byte for byte.
+-- The @.bmstg@ dump gains the same property: a colliding multi-module
+-- batch now freezes the disambiguated module the backends will see
+-- instead of a stream whose re-entry would fail uniqueness.
+-- See Note [W291 Unified Link Preparation].
+
+-- | Prepare validated input modules for emission: the shared
+-- disambiguate-then-merge-then-prune step of
+-- Note [W291 Unified Link Preparation]. Fails closed with the
+-- offending stage named; never spawns a subprocess.
+prepareLinkedModule :: PipelineOpts -> [MstgModule] -> Either String MstgModule
+prepareLinkedModule opts validated = do
+  merged <-
+    mergeMstgModules (disambiguateTopBinders (poEntry opts) validated)
+  let unboxed = unboxIntEntry (poEntry opts) (normalizeAltOrder merged)
+  pruned <- pruneDeadFromEntry (poEntry opts) unboxed
+  checkUniqueTopNames pruned
+  Right pruned
+
 -- | Link, prune to the entry, then compile the pruned module once per
 -- target (per-target profile, lint boundary, optional 6-pass 'MstgOpt',
 -- backend emission, structural verification). Zero JSON on the path.
@@ -1308,11 +1356,7 @@ compileModulesToTargetsTiered :: MstgOptTier -> PipelineOpts -> [MstgModule] -> 
 compileModulesToTargetsTiered tier opts mms = do
   validated <- validatePipelineInputs mms
   targets <- validateTargetRequest (poTargets opts)
-  merged <- mergeMstgModules validated
-  let normed = normalizeAltOrder merged
-      unboxed = unboxIntEntry (poEntry opts) normed
-  pruned <- pruneDeadFromEntry (poEntry opts) unboxed
-  checkUniqueTopNames pruned
+  pruned <- prepareLinkedModule opts validated
   mapM (compileOne pruned) targets
   where
     compileOne base target = do
@@ -1505,11 +1549,7 @@ compileModulesToTargetsCached
 compileModulesToTargetsCached fp cache0 opts mms = do
   validated <- validatePipelineInputs mms
   targets <- validateTargetRequest (poTargets opts)
-  merged <- mergeMstgModules validated
-  let normed = normalizeAltOrder merged
-      unboxed = unboxIntEntry (poEntry opts) normed
-  pruned <- pruneDeadFromEntry (poEntry opts) unboxed
-  checkUniqueTopNames pruned
+  pruned <- prepareLinkedModule opts validated
   go pruned cache0 targets []
   where
     go _pruned cache [] acc = Right (reverse acc, cache)
@@ -1582,11 +1622,7 @@ compileDagCachedWith plannedByTarget fp cache0 opts mms
   | otherwise = do
       validated <- validatePipelineInputs mms
       targets <- validateTargetRequest (poTargets opts)
-      merged <- mergeMstgModules validated
-      let normed = normalizeAltOrder merged
-          unboxed = unboxIntEntry (poEntry opts) normed
-      pruned <- pruneDeadFromEntry (poEntry opts) unboxed
-      checkUniqueTopNames pruned
+      pruned <- prepareLinkedModule opts validated
       let firstTarget = case targets of
             (t : _) -> t
             [] -> TargetJvmJar
@@ -1684,11 +1720,7 @@ dagIfacePlanModules ifaceOf fp target mms = do
 dumpBmstgStdout :: PipelineOpts -> [MstgModule] -> Either String BS.ByteString
 dumpBmstgStdout opts mms = do
   validated <- validatePipelineInputs mms
-  merged <- mergeMstgModules validated
-  let normed = normalizeAltOrder merged
-      unboxed = unboxIntEntry (poEntry opts) normed
-  pruned <- pruneDeadFromEntry (poEntry opts) unboxed
-  checkUniqueTopNames pruned
+  pruned <- prepareLinkedModule opts validated
   linted <-
     if poLint opts
       then case lintModule (cleanupOptModule pruned) of
