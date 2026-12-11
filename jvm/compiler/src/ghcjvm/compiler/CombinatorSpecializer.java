@@ -305,4 +305,65 @@ public final class CombinatorSpecializer {
     }
     return List.copyOf(strictness.subList(prefixArity, strictness.size()));
   }
+
+  // -------------------------------------- w281-s3a known higher-order combinators
+
+  /** Canonical evidence for one known higher-order combinator. */
+  public record KnownCombinator(
+      String name, int arity, List<Jstg.Rep> reps, List<String> strictness) {}
+
+  /**
+   * w281-s3a: the canonical {@code base} list combinator named by
+   * {@code callee}, or null when it is not exactly one. Only the
+   * {@code base} family ({@code GHC.List}, its defining
+   * {@code GHC.Internal.List} spelling, and the {@code Data.List}
+   * re-export) qualifies: {@code map} in {@code containers} or a user
+   * unit is a different function and never inherits this evidence.
+   * Every argument rides the boxed lane ({@code LIFTED}); specialized
+   * unboxed workers are different exports and stay governed by filed
+   * evidence. {@code foldl'} is lazy in its combining function and
+   * strict in seed and spine ({@code L,S,S}, mirroring
+   * {@code FoldShowLowering}'s name-and-module gate); the other three
+   * are lazy in every argument.
+   */
+  public static KnownCombinator knownCombinator(Jstg.Ident callee) {
+    if (callee == null || callee.isLocal() || callee.name() == null
+        || !"base".equals(canonicalLibraryUnit(callee.unit()))) {
+      return null;
+    }
+    String module = canonicalModule(callee.unit(), callee.module());
+    if (!"GHC.List".equals(module) && !"Data.List".equals(module)) {
+      return null;
+    }
+    Jstg.Rep lifted = Jstg.Rep.LIFTED;
+    return switch (callee.name()) {
+      case "map" -> new KnownCombinator("map", 2,
+          List.of(lifted, lifted), List.of("L", "L"));
+      case "filter" -> new KnownCombinator("filter", 2,
+          List.of(lifted, lifted), List.of("L", "L"));
+      case "foldl'" -> new KnownCombinator("foldl'", 3,
+          List.of(lifted, lifted, lifted), List.of("L", "S", "S"));
+      case "zipWith" -> new KnownCombinator("zipWith", 3,
+          List.of(lifted, lifted, lifted), List.of("L", "L", "L"));
+      default -> null;
+    };
+  }
+
+  /**
+   * w281-s3a: true when a direct site to a canonical combinator must
+   * fail closed to the legacy {@code Closure.enter}/{@code Pap} path:
+   * no canonical evidence (null combinator), an arity that does not
+   * exactly saturate the canonical arity (partial applications build
+   * a {@code Pap} through the generic lane; oversaturated ones push
+   * apply frames), malformed canonical strictness, or site lanes that
+   * disagree with the boxed canonical reps ({@link #knownSiteBroken}).
+   */
+  public static boolean combinatorSiteBroken(
+      KnownCombinator combinator, int suppliedArity, MethodTypeDesc invokeType) {
+    if (combinator == null) {
+      return true;
+    }
+    return knownSiteBroken(suppliedArity, combinator.arity(), combinator.reps(),
+        combinator.strictness(), invokeType);
+  }
 }

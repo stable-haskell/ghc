@@ -435,7 +435,18 @@ public final class ImportDirectLowering {
       MethodTypeDesc invokeType) {
     KnownCallee known = knownCallee(callee);
     if (known == null) {
-      return null;
+      // w281-s3a: no filed evidence -- a canonical base combinator
+      // (map/filter/foldl'/zipWith) carries its own evidence, so an
+      // exactly saturating, lane-exact site links directly even from
+      // a hand-built caller document, and every other shape to one
+      // fails closed instead of minting a guessed worker. Filed
+      // evidence above always wins over the canonical table.
+      var combinator = CombinatorSpecializer.knownCombinator(callee);
+      if (combinator == null) {
+        return null;
+      }
+      return CombinatorSpecializer.combinatorSiteBroken(combinator, arity, invokeType)
+          ? Boolean.TRUE : Boolean.FALSE;
     }
     boolean broken = CombinatorSpecializer.knownSiteBroken(
         callee, arity, known.arity(), known.reps(), known.strictness(), invokeType);
