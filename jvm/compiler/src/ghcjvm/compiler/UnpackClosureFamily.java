@@ -6,6 +6,7 @@ import static java.lang.constant.ConstantDescs.CD_int;
 
 import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.rts.Abi;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
@@ -177,6 +178,29 @@ public final class UnpackClosureFamily implements PrimopFamilySpi {
     // Null result list refuses here instead of the JVM's own NPE (W207).
     if (op.resultReps() == null || op.resultReps().size() != 3) {
       throw new Codegen.Failure(name + " expects three results");
+    }
+    requireResultKinds(name, op.resultReps());
+  }
+
+  /*
+   * Note [W295 Unpack Result Kind Gate]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Count alone admitted word lanes (`INT`) in the `Addr#` slot: the
+   * handler then delivered reference values into word lanes and the
+   * emitted bytecode failed JVM verification (validator-refused rows)
+   * instead of a clean Codegen.Failure. Admission pins the exact Spec
+   * lanes `ADDR, UNLIFTED, UNLIFTED`, so the handler now refuses any
+   * other kind (or a null element) the same way, before any emission.
+   */
+  private static void requireResultKinds(String name, List<Rep> results)
+      throws Codegen.Failure {
+    Rep r0 = results.get(0);
+    Rep r1 = results.get(1);
+    Rep r2 = results.get(2);
+    if (r0 == null || r0.kind() != Rep.Kind.ADDR
+        || r1 == null || r1.kind() != Rep.Kind.UNLIFTED
+        || r2 == null || r2.kind() != Rep.Kind.UNLIFTED) {
+      throw new Codegen.Failure(name + " expects Addr#/reference/reference results");
     }
   }
 

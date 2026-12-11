@@ -497,7 +497,12 @@ public final class BytePackIntrinsic {
   }
 
   private static boolean isLiftedFormal(Binder b) {
-    return b.reps().size() == 1 && b.reps().get(0) == Rep.LIFTED;
+    // W295: total over null carriers (null binder/reps/element declines
+    // instead of NPE); the W194 dispatcher guard only covered null lists.
+    return b != null
+        && b.reps() != null
+        && b.reps().size() == 1
+        && b.reps().get(0) == Rep.LIFTED;
   }
 
   /**

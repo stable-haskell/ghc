@@ -171,7 +171,10 @@ public final class OptimisticEval {
     }
     Map<String, RuntimeGuard> byKey = new LinkedHashMap<>();
     for (RuntimeGuard g : guards) {
-      if (g == null || g.var() == null || g.var().key() == null) {
+      // W295: a null-key constructor guard fails closed like a null var;
+      // proposeGuard dereferences con keys when merging duplicates.
+      if (g == null || g.var() == null || g.var().key() == null
+          || (g.conOrNull() != null && g.conOrNull().key() == null)) {
         return List.of();
       }
       if (!proposeGuard(byKey, g.var(), g.conOrNull())) {
@@ -205,14 +208,16 @@ public final class OptimisticEval {
       return List.of();
     }
     RuntimeGuard a = guards.get(0);
-    if (a == null || a.var() == null || a.var().key() == null) {
+    if (a == null || a.var() == null || a.var().key() == null
+        || (a.conOrNull() != null && a.conOrNull().key() == null)) {
       return List.of();
     }
     if (guards.size() == 1) {
       return List.of(a);
     }
     RuntimeGuard b = guards.get(1);
-    if (b == null || b.var() == null || b.var().key() == null) {
+    if (b == null || b.var() == null || b.var().key() == null
+        || (b.conOrNull() != null && b.conOrNull().key() == null)) {
       return List.of();
     }
     String ka = a.var().key();

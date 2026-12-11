@@ -591,7 +591,11 @@ public final class JarAsm {
         }
         checkRooted(name, whence);
         String canonical = normalizeEntryName(name, whence);
-        if (canonical.equals(MANIFEST_PATH) || isStaleSignature(canonical) || isModuleInfo(canonical)) {
+        // See Note [W295 Case-Insensitive Jar Metadata Screening]: JAR
+        // metadata names are case-insensitive, so a lowercase
+        // `meta-inf/manifest.mf` or `meta-inf/*.sf` must strip too.
+        if (canonical.equalsIgnoreCase(MANIFEST_PATH) || isStaleSignature(canonical)
+            || isModuleInfo(canonical)) {
           continue;
         }
         if (out.containsKey(canonical)) {
@@ -722,9 +726,23 @@ public final class JarAsm {
     return kept.toString();
   }
 
+  /*
+   * Note [W295 Case-Insensitive Jar Metadata Screening]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The JAR specification treats `META-INF` names case-insensitively
+   * (JarFile's manifest lookup does too), but the screening above only
+   * matched the exact uppercase prefix: a dependency carrying
+   * `meta-inf/FOO.SF` beside our replaced manifest survived assembly
+   * and the jar verifier refused the stale signature at load. The
+   * prefix (and the manifest comparison in `readDepJar`) now folds
+   * case; extension matching was already case-insensitive. Every
+   * entry takes the same branchless scan, so merged bytes for
+   * uppercase-metadata jars are unchanged.
+   */
+
   /** Jar signing material under {@code META-INF/}: stale once our manifest replaces the signed one. */
   private static boolean isStaleSignature(String name) {
-    if (!name.startsWith("META-INF/")) {
+    if (name.length() < 9 || !name.regionMatches(true, 0, "META-INF/", 0, 9)) {
       return false;
     }
     int dot = name.lastIndexOf('.');

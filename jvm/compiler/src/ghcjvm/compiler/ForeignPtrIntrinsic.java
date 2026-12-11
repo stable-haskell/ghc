@@ -97,6 +97,9 @@ public final class ForeignPtrIntrinsic {
    */
   private static List<Binder> liveFormals(Closure cl) {
     List<Binder> args = cl.args();
+    if (args == null) {
+      return null;
+    }
     List<Binder> live = new ArrayList<>(args.size());
     for (int i = 0, n = args.size(); i < n; i++) {
       Binder b = args.get(i);
@@ -121,6 +124,9 @@ public final class ForeignPtrIntrinsic {
     List<Rep> out = new ArrayList<>(res.size());
     for (int i = 0, n = res.size(); i < n; i++) {
       Rep r = res.get(i);
+      if (r == null) {
+        return null;
+      }
       if (!r.isVoid()) {
         out.add(r);
       }
@@ -159,7 +165,11 @@ public final class ForeignPtrIntrinsic {
   }
 
   private static boolean isLiftedFormal(Binder b) {
-    return b.reps().size() == 1 && b.reps().get(0).kind() == Rep.Kind.LIFTED;
+    return b != null
+        && b.reps() != null
+        && b.reps().size() == 1
+        && b.reps().get(0) != null
+        && b.reps().get(0).kind() == Rep.Kind.LIFTED;
   }
 
   /**
@@ -168,13 +178,29 @@ public final class ForeignPtrIntrinsic {
    * @return {@code true} when the preamble was emitted (the caller still emits the normal STG
    *     body right after as the {@code fallback} target); {@code false} otherwise
    */
+  /*
+   * Note [W295 ForeignPtr Entry Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * This dispatcher is a speculation: the caller emits the ordinary STG
+   * body right after, so any doubt must decline (false), never throw.
+   * BytePack hardened this shape in W194; ForeignPtr still dereferenced
+   * fn/cl/free/args unguarded, so a null carrier or null formal list
+   * escaped as a raw NullPointerException and killed the whole compile
+   * (validator-refused Pixel rows) instead of running the library body.
+   * Null carriers, a null free list, a null formal list, or a null
+   * result-rep element now decline before any lookup; valid shapes are
+   * byte-identical.
+   */
   public static boolean emitFastPathIfApplicable(
       Codegen cg, Ident fn, Closure cl, Codegen.Method m) throws Codegen.Failure {
+    if (cg == null || fn == null || cl == null || m == null) {
+      return false;
+    }
     Kind kind = match(fn.name());
     if (kind == null) {
       return false;
     }
-    if (!cl.free().isEmpty()) {
+    if (cl.free() == null || !cl.free().isEmpty()) {
       return false;
     }
     final Jstg.Doc doc;
@@ -195,10 +221,14 @@ public final class ForeignPtrIntrinsic {
     // (contents-or-fp, finalizer, void#): exactly two lifted formals. The worker itself
     // returns unlifted void; the wrappers return the lifted IO () value.
     List<Binder> live = liveFormals(cl);
-    if (live.size() != 2 || !isLiftedFormal(live.get(0)) || !isLiftedFormal(live.get(1))) {
+    if (live == null || live.size() != 2
+        || !isLiftedFormal(live.get(0)) || !isLiftedFormal(live.get(1))) {
       return false;
     }
     List<Rep> liveRes = liveReps(cl.typeReps());
+    if (liveRes == null) {
+      return false;
+    }
     if (kind == Kind.WORKER) {
       if (!liveRes.isEmpty()) {
         return false;
