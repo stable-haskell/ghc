@@ -191,6 +191,7 @@ module MstgToLlvmBitcode
   , docSigMapFor
   , coalesceAllocSlabsFunc
   , isDirectWorkerSig
+  , wordPowLoopTailSeq
   , resolveTargetLayout
   , targetDataLayout
   , targetFastccGprLimit
@@ -13152,11 +13153,33 @@ emitWordPowLoop =
     -- so its tail jump is a @musttail@ @fastcc@ call to its own
     -- static label with no closure allocation.
     baseTmp <- M $ \st -> Right (stNext st, st)
-    let site = TailSite True False CCFast CCFast True False i64
-        spec = DirectWorkerSpec "mstg.wordPowLoop" i64 [i64, i64, i64]
-    case lowerDirectWorkerSeq site spec (ValGlobal "mstg.wordPowLoop") [r2, b2, e2] baseTmp of
+    case wordPowLoopTailSeq r2 b2 e2 baseTmp of
       Left err -> lowerFail err
       Right insts -> mapM_ emit insts
+
+-- Note [W289 WordPowLoop Fastcc Tail Sequence]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The SSA tail jump of @mstg.wordPowLoop@, named as a pure
+-- function so its shape is testable without driving the whole
+-- JSTG lowering: 'lowerDirectWorkerSeq' over the loop's own
+-- static label with the uniform @fastcc@ pair (caller and callee
+-- both @fastcc@, exact prototype, no variadic lane, tail
+-- position, no caller-stack spill) and the caller return lane
+-- @i64@. The emitted pair is the @musttail@ @fastcc@ call to
+-- @mstg.wordPowLoop@ followed by its carrying @ret@ (See Note
+-- [W289 Musttail Void and Ret-Type Discipline] in 'MstgToLlvm'
+-- for the terminator lane rule, and 'BitcodeLinter' for the
+-- lint-side mirror). Extracting the site\/spec construction from
+-- 'emitWordPowLoop' changes no emitted instruction.
+wordPowLoopTailSeq :: LlvmValue -> LlvmValue -> LlvmValue -> Int -> Either String [LlvmInst]
+wordPowLoopTailSeq r2 b2 e2 resultTmp =
+  lowerDirectWorkerSeq wordPowLoopTailSite wordPowLoopSpec
+    (ValGlobal "mstg.wordPowLoop") [r2, b2, e2] resultTmp
+  where
+    wordPowLoopTailSite :: TailSite
+    wordPowLoopTailSite = TailSite True False CCFast CCFast True False i64
+    wordPowLoopSpec :: DirectWorkerSpec
+    wordPowLoopSpec = DirectWorkerSpec "mstg.wordPowLoop" i64 [i64, i64, i64]
 
 -- | Emit the word power core once per document (see 'ensureHelper'):
 -- the key is a function the group always defines.

@@ -25,8 +25,13 @@
 -- add\\/sub\\/mul\\/shl, @exact@ off div\\/rem\\/shifts, duplicates) and
 -- @musttail@ sites that are not penultimate carrying @ret@s in the
 -- caller's convention with the caller's exact prototype (W286),
--- which fail closed as 'LintMalformed' instead of passing silent
--- garbage downstream.
+-- whose carrying @ret@ disagrees with the call's result lane
+-- (@ret void@ after a non-void call, a valued @ret@ after a
+-- @void@ call, or a @ret@ type other than the call's return type;
+-- W289), and negative @CCOther@ calling-convention ids on a
+-- function or call (mirroring the writer's emission bound), which
+-- fail closed as 'LintMalformed' instead of passing silent garbage
+-- downstream.
 --
 -- Remote build (GHC 9.14; execute on the remote host, never locally here):
 --
@@ -124,16 +129,41 @@ lintModule m =
 -- * Per-function lint
 -- ---------------------------------------------------------------------------
 
--- | Lint one function body. Declarations (no body) are trivially clean.
+-- | Negative 'CCOther' ids carried by one convention, if any
+-- (top-level so both the per-function 'where' call-site scan and
+-- the declaration check in 'lintFunc' share one total classifier;
+-- see the W289 note on call-site bounds below).
+ccOtherNegative :: CallConv -> [Int]
+ccOtherNegative cc = case cc of
+  CCOther n
+    | n < 0 -> [n]
+    | otherwise -> []
+  CCC -> []
+  CCFast -> []
+  CCGhc -> []
+  CCTail -> []
+
+-- | Refuse a negative 'CCOther' convention id on one function
+-- (W289): the writer refuses it at emission, so even a bodiless
+-- declaration spelling one must not lint clean.
+lintCcBad :: String -> CallConv -> [LintIssue]
+lintCcBad fname cc =
+  [ LintMalformed fname
+      ("W289 linter: calling convention out of range: " ++ show n)
+  | n <- ccOtherNegative cc ]
+
+-- | Lint one function body. Declarations (no body) are trivially
+-- clean apart from the convention-id bound above.
 lintFunc :: Map String LlvmFunc -> Set String -> Set String -> LlvmFunc
          -> [LintIssue]
-lintFunc fnMap syms funcNames f = case funBody f of
+lintFunc fnMap syms funcNames f = lintCcBad (funName f) (funCallConv f) ++ case funBody f of
   Nothing -> []
   Just blocks ->
     concatMap (checkTerm fname) blocks
       ++ [LintUnknownLabel fname lab | lab <- Set.toList unknownLabs]
       ++ checkAllBlocks (zip [0 ..] blocks)
       ++ protoIssues
+      ++ callCcIssues
       ++ tailIssues
       ++ concatMap checkInstCasts flat
       ++ concatMap checkStructural flat
@@ -201,6 +231,19 @@ lintFunc fnMap syms funcNames f = case funBody f of
                                (map fst (funParams target)) False)]
           | otherwise -> []
         Nothing -> []
+      -- | Calling-convention id bounds (W289): the writer refuses
+      -- a negative 'CCOther' id at emission ('encCC'), so a module
+      -- spelling one on a declaration, a definition, or a call site
+      -- can never re-thaw; refuse it here as malformed instead.
+      -- Declarations are checked too: 'funBody' being 'Nothing'
+      -- must not smuggle an unencodable convention past the lint.
+      callCcIssues :: [LintIssue]
+      callCcIssues =
+        [ LintMalformed fname
+            ("W289 linter: calling convention out of range: " ++ show n)
+        | blk <- blocks
+        , ICall _ cc _ _ _ _ <- blockInsts blk
+        , n <- ccOtherNegative cc ]
       -- | Overflow-flag legality (See Note [Fast Integer Flags
       -- Discipline] in 'MstgToLlvm'): LLVM admits @nsw@\\/@nuw@ only
       -- on add\\/sub\\/mul\\/shl and @exact@ only on div\\/rem\\/shifts,
@@ -227,6 +270,19 @@ lintFunc fnMap syms funcNames f = case funBody f of
       -- (non-variadic) prototype -- the three facts the LLVM
       -- verifier demands of a guaranteed tail call. Anything else
       -- refuses here, before encoding.
+      --
+      -- Note [W289 Musttail Ret-Lane Discipline]: the carrying
+      -- terminator must also agree with the call's result lane --
+      -- a @void@ call is carried by @ret void@ ('IRet Nothing'),
+      -- never a valued @ret@, and a non-void call is carried only
+      -- by a @ret@ whose type is the call's return type. The
+      -- pre-W289 check accepted any @IRet (Just _)@, so a fastcc
+      -- worker returning @i32@ through an @i64@ frame (or a valued
+      -- @ret@ after a @void@ call) linted clean and failed only
+      -- at the external verifier, while a correct @void@ musttail
+      -- pair was spuriously refused. This mirrors
+      -- 'carriesRet' in 'MstgToLlvm' (See Note [W289 Musttail
+      -- Void and Ret-Type Discipline] there).
       tailIssues :: [LintIssue]
       tailIssues =
         [ LintMalformed fname detail
@@ -242,10 +298,33 @@ lintFunc fnMap syms funcNames f = case funBody f of
           | cc /= funCallConv f ]
         , [ "musttail prototype disagrees with caller: " ++ show ty
           | ty /= TyFun (funRetType f) (map fst (funParams f)) False ]
-        , case nxt of
-            Just (IRet (Just _)) -> []
-            _ -> ["musttail call not followed by carrying ret"]
+        , retLaneDetail ty nxt
         ]
+      -- | The carrying-@ret@ lane check for one @musttail@ call
+      -- type (Note [W289 Musttail Ret-Lane Discipline]): total
+      -- over the call-type shape -- a non-function type, a
+      -- variadic type, and each void\/non-void mismatch refuses
+      -- with its own detail instead of falling through a wildcard.
+      retLaneDetail :: LlvmType -> Maybe LlvmInst -> [String]
+      retLaneDetail ty nxt = case ty of
+        TyFun ret _ vararg
+          | vararg ->
+              ["musttail call to a variadic function type"]
+          | ret == TyVoid -> case nxt of
+              Just (IRet Nothing) -> []
+              Just (IRet (Just _)) ->
+                ["musttail void call followed by valued ret"]
+              _ -> ["musttail call not followed by carrying ret"]
+          | otherwise -> case nxt of
+              Just (IRet (Just (rty, _)))
+                | rty == ret -> []
+                | otherwise ->
+                    [ "musttail ret type disagrees with call: "
+                        ++ show rty ++ " /= " ++ show ret ]
+              Just (IRet Nothing) ->
+                ["musttail non-void call followed by ret void"]
+              _ -> ["musttail call not followed by carrying ret"]
+        _ -> ["musttail call with a non-function type: " ++ show ty]
       -- | Check every block's uses with per-block positions.
       checkAllBlocks :: [(Int, LlvmBlock)] -> [LintIssue]
       checkAllBlocks = concatMap (uncurry checkBlockUses)

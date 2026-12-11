@@ -1963,7 +1963,17 @@ auditFloatWideTail m = case auditSimd128 m of
         | length args /= length params ->
             Just "MstgToLlvm: musttail arity disagrees with prototype"
         | otherwise -> case rest of
+            -- See Note [W289 Musttail Void and Ret-Type
+            -- Discipline]: a @void@ jump is carried by @ret void@
+            -- only; a valued @ret@ after a @void@ call refuses by
+            -- lane, not by type equality with @void@.
+            (IRet Nothing : _)
+              | ret == TyVoid -> Nothing
+              | otherwise ->
+                  Just "MstgToLlvm: musttail non-void call followed by ret void"
             (IRet (Just (rTy, _)) : _)
+              | ret == TyVoid ->
+                  Just "MstgToLlvm: musttail void call followed by valued ret"
               | rTy == ret -> Nothing
               | otherwise ->
                   Just "MstgToLlvm: musttail ret type disagrees with call"
@@ -3037,8 +3047,26 @@ lowerCcTailSeq what cc site ft callee args resultTmp
               ++ show (length params) ++ " args, got " ++ show (length args))
         | otherwise ->
             Right [ICall TailMustTail cc ft callee args []
-                  , IRet (Just (ret, ValTmp resultTmp))]
+                  , musttailRetInst ret resultTmp]
       _ -> Left ("MstgToLlvm: " ++ what ++ " musttail call with a non-function type")
+  where
+    -- Note [W289 Musttail Void and Ret-Type Discipline]: the
+    -- carrying terminator spells the call's result lane exactly --
+    -- a @void@ guaranteed tail jump ends in @ret void@
+    -- ('IRet Nothing'), because a valued @ret@ of type @void@
+    -- encodes a return-with-operand the LLVM verifier rejects,
+    -- and the call produces no SSA result for 'resultTmp' to name.
+    -- A non-void jump keeps the valued @ret@ of the call result.
+    -- 'auditTailccFrames' (below) and 'retLaneDetail' in
+    -- 'BitcodeLinter' refuse the mismatched shapes fail-closed at
+    -- audit\/lint time instead of at the external verifier. The
+    -- pre-W289 emitter spelled even a @void@ jump as
+    -- @IRet (Just (TyVoid, _))@, which 'carriesRet' then accepted
+    -- by return-type equality alone.
+    musttailRetInst :: LlvmType -> Int -> LlvmInst
+    musttailRetInst ret rtmp = case ret of
+      TyVoid -> IRet Nothing
+      _ -> IRet (Just (ret, ValTmp rtmp))
 
 -- | Fail-closed audit over a whole module (See Note [W271 Float
 -- Conversions, Heap Closures and Fastcc/Tailcc]): @sitofp@\/
@@ -3188,7 +3216,11 @@ auditTailccFrames m =
                   ++ " is not followed by a carrying ret: " ++ show callee)
             | otherwise -> Nothing
           _ -> Just "MstgToLlvm: musttail call with a non-function type"
+    -- See Note [W289 Musttail Void and Ret-Type Discipline]: a
+    -- @void@ jump is carried only by @ret void@, never a valued
+    -- @ret@ whose type happens to equal @void@.
     carriesRet TyVoid (IRet Nothing) = True
+    carriesRet TyVoid (IRet (Just _)) = False
     carriesRet ret (IRet (Just (rty, _))) = rty == ret
     carriesRet _ _ = False
     isStackmapName name =
