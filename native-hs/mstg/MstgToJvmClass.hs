@@ -71,6 +71,11 @@ module MstgToJvmClass
   , forkRunnerClasses
   , hsThreadClasses
   , hsThreadClassName
+  , assembleClassWith
+  , AsmMethod (..)
+  , FieldSpec (..)
+  , Op (..)
+  , VType (..)
   ) where
 
 import Data.Bits (shiftR, (.&.))
@@ -570,6 +575,8 @@ sanitize = Closure.escapeBase
 classFilePoolCount :: BS.ByteString -> Either String Int
 classFilePoolCount bytes
   | BS.length bytes < 10 = Left "jvm-bridge: class file too short for pool count"
+  | BS.unpack (BS.take 4 bytes) /= [0xCA, 0xFE, 0xBA, 0xBE] =
+      Left "jvm-bridge: bad class magic for pool count"
   | otherwise = case map fromEnum (BS.unpack (BS.take 2 (BS.drop 8 bytes))) of
       [hi, lo] -> Right (hi * 256 + lo)
       _ -> Left "jvm-bridge: class file pool count unreadable"
@@ -1860,6 +1867,11 @@ assembleMethod method pool = do
   (smtIdx, pool4) <- internUtf8 "StackMapTable" pool3
   (objIdx, pool5) <- internUtf8 "java/lang/Object" pool4
   let (objCls, pool6) = intern (CpClass objIdx) pool5
+  _ <- Closure.checkU2Limit
+    ("jvm-bridge: max_stack for " ++ amName method) maxStack
+  _ <- Closure.checkU2Limit
+    ("jvm-bridge: exception handlers for " ++ amName method)
+    (length liveHandlers)
   _ <- mapM (resolveHandler labelOff) liveHandlers
   frameBytes <- case encodeFrames objCls frames of
     Left why -> Left (amName method ++ ": " ++ why)
@@ -1990,6 +2002,7 @@ encodeFrames :: Int -> [(Int, [(Int, VType)], [VType])] -> Either String [Word8]
 encodeFrames _ [] = Right []
 encodeFrames objCls frames = do
   merged <- mergeFrames (sortByOffset frames)
+  _ <- Closure.checkU2Limit "jvm-bridge: frame count" (length merged)
   entries <- encodeEach merged (-1) Nothing
   Right (putU2 (length merged) ++ entries)
   where
@@ -2156,8 +2169,41 @@ assembleClass clsName fields methods =
 -- | Assemble a complete @ClassFile v69@ with an explicit superclass
 -- and per-field access flags (used for @Fun@\/@Thunk@ subclasses and
 -- volatile @MutVar@ cells).
+-- | First duplicate in a sorted key list, or 'Nothing': total
+-- adjacent scan (the caller sorts, so duplicates are adjacent).
+adjacentDup :: [(String, String)] -> Maybe (String, String)
+adjacentDup ((n1, d1) : (n2, d2) : rest)
+  | n1 == n2 && d1 == d2 = Just (n1, d1)
+  | otherwise = adjacentDup ((n2, d2) : rest)
+adjacentDup _ = Nothing
+
 assembleClassWith :: String -> String -> [FieldSpec] -> [AsmMethod] -> Either String BS.ByteString
 assembleClassWith clsName superName fields methods = do
+  -- W293 assembly-boundary invariants (see Note [W293 Descriptor
+  -- and class-name invariants] in JvmClosureLower): refuse spellings
+  -- HotSpot would reject at load before any pool byte is written.
+  _ <- Closure.checkClassBinaryName "jvm-bridge: class name" clsName
+  _ <- Closure.checkClassBinaryName "jvm-bridge: superclass name" superName
+  _ <- if clsName == superName
+    then Left ("jvm-bridge: class is its own superclass: " ++ clsName)
+    else Right ()
+  _ <- Primop.checkPrimopInventories "jvm-bridge: primop inventories"
+  _ <- mapM_ (\f -> do
+    _ <- Closure.checkUnqualifiedName
+      ("jvm-bridge: field name in " ++ clsName) False (fsName f)
+    Closure.checkFieldDescriptor
+      ("jvm-bridge: field descriptor for " ++ fsName f) (fsDesc f)) fields
+  _ <- mapM_ (\m -> do
+    _ <- Closure.checkUnqualifiedName
+      ("jvm-bridge: method name in " ++ clsName) True (amName m)
+    _ <- Closure.checkMethodDescriptor
+      ("jvm-bridge: method descriptor for " ++ amName m) (amDesc m)
+    Closure.checkU2Limit
+      ("jvm-bridge: max_locals for " ++ amName m) (amMaxLocals m)) methods
+  let fieldKeys = sort [(fsName f, fsDesc f) | f <- fields]
+  _ <- case adjacentDup fieldKeys of
+    Just (n, d) -> Left ("jvm-bridge: duplicate field " ++ n ++ d ++ " in " ++ clsName)
+    Nothing -> Right ()
   let pool0 = emptyPool
   (thisIdx, pool1) <- internUtf8 clsName pool0
   let (thisCls, pool2) = intern (CpClass thisIdx) pool1

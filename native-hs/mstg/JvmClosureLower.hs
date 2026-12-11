@@ -67,6 +67,10 @@ module JvmClosureLower
   , localSlotSize
   , maxDescriptorParams
   , checkClosureArity
+  , checkMethodDescriptor
+  , checkFieldDescriptor
+  , checkClassBinaryName
+  , checkUnqualifiedName
   ) where
 
 import Data.Char (isDigit, ord)
@@ -154,9 +158,13 @@ thunkClassFor :: String -> String -> Maybe Int -> String
 thunkClassFor owner base uniq =
   owner ++ "/" ++ escapeBase base ++ "$Thunk" ++ maybe "" show uniq
 
--- | Capture field names: @c0 .. c(n-1)@ in capture order.
+-- | Capture field names: @c0 .. c(n-1)@ in capture order. A
+-- non-positive count has no captures (the refusal gate for a
+-- corrupt count is 'checkClosureArity' at the lowering site).
 closureFieldNames :: Int -> [String]
-closureFieldNames n = ["c" ++ show i | i <- [0 .. n - 1]]
+closureFieldNames n
+  | n <= 0 = []
+  | otherwise = ["c" ++ show i | i <- [0 .. n - 1]]
 
 -- | @Fun.apply@ descriptor from the runtime contract.
 funApplyDesc :: String
@@ -242,8 +250,9 @@ byteArrFieldName = "bytes"
 -- chunk naming the JVM emitter packs oversized modules into, so
 -- cross-shard direct calls name their owner class deterministically.
 shardClassFor :: String -> Int -> String
-shardClassFor cls 0 = cls
-shardClassFor cls shard = cls ++ "$C" ++ show shard
+shardClassFor cls shard
+  | shard <= 0 = cls
+  | otherwise = cls ++ "$C" ++ show shard
 
 -- | Module class owning a shard class: strips a trailing @$C<digits>@
 -- chunk suffix; a class without one is its own owner.
@@ -331,6 +340,7 @@ data PapPlan = SaturatedDirect | UnderApplied | OverApplied
 -- (both non-negative counts from @length@ of argument lists).
 papPlanFor :: Int -> Int -> PapPlan
 papPlanFor arity supplied
+  | arity < 0 || supplied < 0 = UnderApplied
   | supplied == arity = SaturatedDirect
   | supplied < arity = UnderApplied
   | otherwise = OverApplied
@@ -507,6 +517,8 @@ maxU2Value = 65535
 checkU2Limit :: String -> Int -> Either String ()
 checkU2Limit ctx n
   | n >= 0 && n <= maxU2Value = Right ()
+  | n < 0 =
+      Left (ctx ++ ": u2 limit exceeded: " ++ show n ++ " < 0")
   | otherwise =
       Left (ctx ++ ": u2 limit exceeded: " ++ show n ++ " > 65535")
 
@@ -603,3 +615,129 @@ checkClosureArity ctx captures params
       Left (ctx ++ ": closure captures+params exceed 255: "
         ++ show (captures + params))
   | otherwise = Right ()
+
+-- Note [W293 Descriptor and class-name invariants]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The assembly boundary used to trust three spellings verbatim:
+-- a method descriptor (the frame walk re-parsed it leniently, so
+-- @(Lfoo)V@ or @(I@ framed locals that disagreed with the callee),
+-- a field descriptor, and class\/method names (a trailing @/@ or a
+-- dotted segment is a @ClassFormatError@ at load). The four gates
+-- below parse those spellings strictly under JVMS 4.2\/4.3 and
+-- refuse before any pool byte is written; every descriptor the
+-- emitter itself synthesizes satisfies them by construction.
+
+-- | True for a character no JVM name segment may carry: the
+-- separator spellings of JVMS 4.2 (@.@, @;@, @[@, @/@, @<@, @>@)
+-- plus the descriptor brackets, and ASCII control characters.
+badNameChar :: Char -> Bool
+badNameChar c = c `elem` ".;[/<>()" || ord c < 0x20 || ord c == 0x7f
+
+-- | Fail closed on a binary class name that HotSpot would refuse
+-- as a @ClassFormatError@: empty, a leading or trailing @/@, an
+-- empty package segment, or a forbidden separator character.
+-- @$@ (nested\/synthetic segments) and @/@ (package separators
+-- the caller supplies) are legal here.
+checkClassBinaryName :: String -> String -> Either String ()
+checkClassBinaryName ctx name
+  | null name = Left (ctx ++ ": empty class binary name")
+  | leadingSlash = Left (ctx ++ ": class name starts with '/': " ++ name)
+  | trailingSlash = Left (ctx ++ ": class name ends with '/': " ++ name)
+  | emptySegment = Left (ctx ++ ": class name has an empty segment: " ++ name)
+  | otherwise = case filter badClassChar name of
+      [] -> Right ()
+      (c : _) -> Left (ctx ++ ": class name contains illegal character "
+        ++ show c ++ ": " ++ name)
+  where
+    badClassChar c = c /= '/' && badNameChar c
+    leadingSlash = case name of
+      ('/' : _) -> True
+      _ -> False
+    trailingSlash = case reverse name of
+      ('/' : _) -> True
+      _ -> False
+    emptySegment = hasDoubleSlash name
+    hasDoubleSlash ('/' : '/' : _) = True
+    hasDoubleSlash (_ : rest) = hasDoubleSlash rest
+    hasDoubleSlash [] = False
+
+-- | Fail closed on an unqualified name (method or field) HotSpot
+-- would refuse: empty, or carrying a separator character. The
+-- special spellings @<init>@\/@<clinit>@ are legal only where
+-- @allowSpecial@ (method names) says so.
+checkUnqualifiedName :: String -> Bool -> String -> Either String ()
+checkUnqualifiedName ctx allowSpecial name
+  | name == "<init>" || name == "<clinit>" =
+      if allowSpecial
+        then Right ()
+        else Left (ctx ++ ": special name " ++ name ++ " not allowed here")
+  | null name = Left (ctx ++ ": empty unqualified name")
+  | otherwise = case filter badNameChar name of
+      [] -> Right ()
+      (c : _) -> Left (ctx ++ ": unqualified name contains illegal character "
+        ++ show c ++ ": " ++ name)
+
+-- | Parse one field type at the head of a descriptor suffix:
+-- the word count it occupies (@J@\/@D@ are two, arrays and
+-- references one) plus the unconsumed rest. @V@ is refused here;
+-- only a method return position accepts it.
+parseFieldType :: String -> Either String (Int, String)
+parseFieldType [] = Left "truncated descriptor"
+parseFieldType (c : rest)
+  | c `elem` "BCSZI" = Right (1, rest)
+  | c == 'F' = Right (1, rest)
+  | c == 'J' || c == 'D' = Right (2, rest)
+  | c == 'L' = case span (/= ';') rest of
+      (nm, ';' : more)
+        | not (null nm) && null (filter badClassChar nm) -> Right (1, more)
+        | otherwise -> Left ("bad class type in descriptor: L" ++ nm ++ ";")
+      _ -> Left "unterminated class type in descriptor"
+  | c == '[' = case parseFieldType rest of
+      Left why -> Left why
+      Right (_, more) -> Right (1, more)
+  | otherwise = Left ("illegal descriptor type character: " ++ [c])
+  where
+    badClassChar ch = ch /= '/' && badNameChar ch
+
+-- | Fail closed on a field descriptor that is not exactly one
+-- field type (JVMS 4.3.2): empty, multi-type, void, or malformed.
+checkFieldDescriptor :: String -> String -> Either String ()
+checkFieldDescriptor ctx desc = case parseFieldType desc of
+  Left why -> Left (ctx ++ ": " ++ why ++ ": " ++ desc)
+  Right (_, []) -> Right ()
+  Right _ -> Left (ctx ++ ": field descriptor carries extra types: " ++ desc)
+
+-- | Fail closed on a method descriptor (JVMS 4.3.3) that is not
+-- exactly @(@ parameters @)@ return-type: malformed parameter or
+-- return spellings, a missing parenthesis, trailing text, more
+-- than 'maxDescriptorParams' parameters, or more than
+-- 'maxDescriptorParams' parameter words (@J@\/@D@ count two).
+-- Returns the parameter count on success.
+checkMethodDescriptor :: String -> String -> Either String Int
+checkMethodDescriptor ctx desc = case desc of
+  '(' : rest -> case parseParams rest 0 0 of
+    Left why -> Left (ctx ++ ": " ++ why ++ ": " ++ desc)
+    Right (count, pwords, ')' : ret) ->
+      case parseReturn ret of
+        Left why -> Left (ctx ++ ": " ++ why ++ ": " ++ desc)
+        Right ()
+          | count > maxDescriptorParams ->
+              Left (ctx ++ ": method descriptor has " ++ show count
+                ++ " parameter(s), limit 255: " ++ desc)
+          | pwords > maxDescriptorParams ->
+              Left (ctx ++ ": method descriptor needs " ++ show pwords
+                ++ " parameter word(s), limit 255: " ++ desc)
+          | otherwise -> Right count
+    Right _ -> Left (ctx ++ ": unterminated parameter list: " ++ desc)
+  _ -> Left (ctx ++ ": method descriptor must start with '(': " ++ desc)
+  where
+    parseParams [] _ _ = Left "unterminated parameter list"
+    parseParams (')' : more) count pwords = Right (count, pwords, ')' : more)
+    parseParams text count pwords = case parseFieldType text of
+      Left why -> Left why
+      Right (w, more) -> parseParams more (count + 1) (pwords + w)
+    parseReturn ('V' : []) = Right ()
+    parseReturn text = case parseFieldType text of
+      Left why -> Left why
+      Right (_, []) -> Right ()
+      Right _ -> Left "trailing text after return type"

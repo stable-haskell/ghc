@@ -91,6 +91,7 @@ module JvmPrimopLower
   , strictPrimopArity
   , strictPrimopArityOk
   , checkStrictPrimopArity
+  , checkPrimopInventories
   ) where
 
 import qualified Data.Set as Set
@@ -828,11 +829,14 @@ strictPrimopArity name
   | otherwise = Nothing
 
 -- | True when @supplied@ matches the strict arity of @name@
--- (names without a strict arity always pass).
+-- (names without a strict arity pass, but a negative count never
+-- passes: it is a corrupt frame shape, not an application).
 strictPrimopArityOk :: String -> Int -> Bool
-strictPrimopArityOk name supplied = case strictPrimopArity name of
-  Just want -> supplied == want
-  Nothing -> True
+strictPrimopArityOk name supplied
+  | supplied < 0 = False
+  | otherwise = case strictPrimopArity name of
+      Just want -> supplied == want
+      Nothing -> True
 
 -- | Fail closed when a strict scalar primop is applied to the wrong
 -- number of arguments; @ctx@ names the lowering site. A negative
@@ -851,3 +855,36 @@ checkStrictPrimopArity ctx name supplied
       Just want -> Left (ctx ++ ": primop arity mismatch: " ++ name
         ++ " takes " ++ show want ++ " argument(s), got " ++ show supplied)
       Nothing -> Right ()
+
+-- Note [W293 Primop inventory invariants]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Three inventories in this module are contracts between the
+-- classifier sets and the emitter dispatch: 'unsignedDivRemOps'
+-- versus 'unsignedDivRemCall', the strict unary\/binary split,
+-- and the signed\/unsigned division spellings. Each held by
+-- construction alone: a future edit adding a name to an inventory
+-- without its lowering (or a signed spelling to the unsigned
+-- list) would drift silently. 'checkPrimopInventories' re-derives
+-- every invariant from the sets themselves and fails closed, so
+-- the class-assembly boundary can gate on it once per class.
+
+-- | Fail closed when a primop inventory invariant drifts: every
+-- name in 'unsignedDivRemOps' resolves through
+-- 'unsignedDivRemCall' exactly once, no signed
+-- @quotInt#@\/@remInt#@ spelling sits in the unsigned inventory,
+-- and the strict unary and binary sets are disjoint.
+checkPrimopInventories :: String -> Either String ()
+checkPrimopInventories ctx
+  | not (null unresolved) =
+      Left (ctx ++ ": unsignedDivRemOps without a call: " ++ show unresolved)
+  | not (null signedLeaks) =
+      Left (ctx ++ ": signed div/rem in unsigned inventory: " ++ show signedLeaks)
+  | Set.size (Set.fromList unsignedDivRemOps) /= length unsignedDivRemOps =
+      Left (ctx ++ ": duplicate unsignedDivRemOps entries")
+  | not (Set.null overlap) =
+      Left (ctx ++ ": strict unary/binary overlap: " ++ show (Set.toList overlap))
+  | otherwise = Right ()
+  where
+    unresolved = [n | n <- unsignedDivRemOps, not (isUnsignedDivRemOp n)]
+    signedLeaks = [n | n <- unsignedDivRemOps, n == "quotInt#" || n == "remInt#"]
+    overlap = Set.intersection strictUnaryOpSet strictBinaryOpSet
