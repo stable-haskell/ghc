@@ -91,7 +91,19 @@ public final class CafRegistry {
    * #cells} are unchanged (INV-RTS-003, INV-RTS-004).
    * See Note [Caf Registry Has No Class Initialization].
    */
-  private static final ThreadLocal<Map<String, Object>> staged = new ThreadLocal<>();
+  // Note [W282 Lazy Staged ThreadLocal]: the holder initializes only on
+  // first staged access (begin/commit/abort, or a read while a stage is
+  // active somewhere), so cold forks that merely load this class pay no
+  // ThreadLocal allocation. See Note [Caf Registry Has No Class Initialization].
+  private static final class StagedHolder {
+    static final ThreadLocal<Map<String, Object>> STAGED = new ThreadLocal<>();
+
+    private StagedHolder() {}
+  }
+
+  private static ThreadLocal<Map<String, Object>> staged() {
+    return StagedHolder.STAGED;
+  }
 
   /**
    * Process-wide count of active link stages (See Note [Staged-Link Fast
@@ -127,10 +139,10 @@ public final class CafRegistry {
    * active refuses.
    */
   public static void beginLinkStage() {
-    if (staged.get() != null) {
+    if (staged().get() != null) {
       throw refuseStageActive();
     }
-    staged.set(new LinkedHashMap<>());
+    staged().set(new LinkedHashMap<>());
     // Set-then-count: this thread's later reads observe the stage.
     // See Note [Staged-Link Fast Path].
     incStageCount();
@@ -147,14 +159,14 @@ public final class CafRegistry {
    * {@code fillCafs}.
    */
   public static void commitLinkStage() {
-    Map<String, Object> pending = staged.get();
+    Map<String, Object> pending = staged().get();
     if (pending == null) {
       throw refuseNoStage();
     }
     // Remove-then-count: a zero count never coexists with this thread's
     // staged map (See Note [Staged-Link Fast Path]). The decrement runs
     // even on the conflict refusal below.
-    staged.remove();
+    staged().remove();
     decStageCount();
     // B3 (See Note [B3 Thunk CAF Cold-Format Outlining] in Thunk): the
     // rollback list is allocated lazily on the first staged insert, so a
@@ -230,11 +242,11 @@ public final class CafRegistry {
 
   /** Discard the calling thread's staged registrations without publishing. */
   public static void abortLinkStage() {
-    if (staged.get() == null) {
+    if (staged().get() == null) {
       throw refuseNoStage();
     }
     // Remove-then-count (See Note [Staged-Link Fast Path]).
-    staged.remove();
+    staged().remove();
     decStageCount();
   }
 
@@ -245,8 +257,8 @@ public final class CafRegistry {
    * is already ended when {@link #commitLinkStage} throws.
    */
   public static void abortLinkStageIfActive() {
-    if (staged.get() != null) {
-      staged.remove();
+    if (staged().get() != null) {
+      staged().remove();
       decStageCount();
     }
   }
@@ -266,7 +278,7 @@ public final class CafRegistry {
     // The staged probe runs only while some thread holds a stage.
     // See Note [Staged-Link Fast Path].
     Map<String, Object> pending =
-        (this == RUNTIME && stageCount > 0) ? staged.get() : null;
+        (this == RUNTIME && stageCount > 0) ? staged().get() : null;
     if (pending == null) {
       // W281-s4d: steady state is one volatile load + probe inline here;
       // cellsForWrite (double-checked creation) runs only pre-first-write.
@@ -314,7 +326,7 @@ public final class CafRegistry {
     // Skip the thread-local probe while no stage is active anywhere.
     // See Note [Staged-Link Fast Path].
     Map<String, Object> pending =
-        (this == RUNTIME && stageCount > 0) ? staged.get() : null;
+        (this == RUNTIME && stageCount > 0) ? staged().get() : null;
     if (pending != null) {
       Object s = pending.get(key);
       if (s != null) {

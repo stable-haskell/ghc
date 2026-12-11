@@ -542,6 +542,13 @@ public final class JarMain {
    * hook could ever observe a not-yet-unlinked dir.
    */
   static Path bindProgramAssets(Path selfJar, Path appJar, Main.LazyJar lazy) {
+    // W282-s5a: classic java -jar lane (appJar is the launcher JAR) binds
+    // from the scanned archive unconditionally, so the INDEX_ENTRY scan
+    // probe is skipped entirely; selectBindJar would return appJar
+    // regardless of the probe result on this lane.
+    if (appJar.equals(selfJar)) {
+      return NativeAssets.bindPackagedAssets(appJar, lazy, false);
+    }
     Path bindJar = selectBindJar(selfJar, appJar, lazy.contains(NativeAssets.INDEX_ENTRY));
     // W281-s4d: selectBindJar returns the appJar reference itself on both
     // single-open lanes, so identity hits skip both toAbsolutePath calls;

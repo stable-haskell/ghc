@@ -1759,7 +1759,11 @@ public final class AotWarmupMain {
    */
   static int trainBootArchive(boolean expectBoot) throws Loader.Rejected, IOException {
     ClassLoader cl = AotWarmupMain.class.getClassLoader();
-    Map<String, byte[]> files = new HashMap<>();
+    // W282-s5a: the map is allocated only after the first boot class is
+    // actually visible, so the bare-RTS trivial lane (no boot-archive on
+    // the classpath, expectBoot off) probes resources and returns 0
+    // without allocating the staging map.
+    Map<String, byte[]> files = null;
     for (String internal : BOOT_TRAINING_CLASSES) {
       String resource = internal + ".class";
       try (InputStream in = cl.getResourceAsStream(resource)) {
@@ -1768,6 +1772,9 @@ public final class AotWarmupMain {
             throw new Loader.Rejected("aot-warmup: boot class not visible: " + resource);
           }
           return 0;
+        }
+        if (files == null) {
+          files = new HashMap<>();
         }
         files.put(internal, in.readAllBytes());
       }
