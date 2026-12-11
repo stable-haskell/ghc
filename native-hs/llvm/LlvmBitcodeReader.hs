@@ -735,13 +735,26 @@ decUnnamedAddr w = case w of
   _ -> Left ("bitcode: unknown unnamed_addr: " ++ show w)
 
 -- | Calling-convention ids.
-decCallConv :: Word64 -> CallConv
+--
+-- Note [W287 CC and type-record bounds]: 'decCallConv' narrowed any
+-- word through 'fromIntegral' into a (possibly negative) 'Int', so a
+-- hostile @FUNCTION@\/@CALL@ word past @maxBound Int@ decoded to a
+-- nonsense convention a downstream consumer could not refuse; it is
+-- now range-checked like every other id. The same hole existed in
+-- 'decType': @ARRAY@\/@VECTOR@ lengths, opaque-pointer address
+-- spaces, struct packed flags and function vararg flags were taken
+-- unchecked (a huge-element array or address space thawed happily
+-- and died, or wrapped, in later passes). Lengths and address
+-- spaces now cap at 'countCap' (the writer refuses the same bound,
+-- so writer-emitted modules are unaffected) and the flags refuse
+-- past @1@, exactly the writer's spelling.
+decCallConv :: Word64 -> Either String CallConv
 decCallConv w = case w of
-  0 -> CCC
-  8 -> CCFast
-  10 -> CCGhc
-  18 -> CCTail
-  _ -> CCOther (fromIntegral w)
+  0 -> Right CCC
+  8 -> Right CCFast
+  10 -> Right CCGhc
+  18 -> Right CCTail
+  _ -> CCOther <$> checkIx "calling convention" w
 
 -- | Atomic ordering codes.
 decOrdering :: Word64 -> Either String AtomicOrdering
@@ -1089,12 +1102,17 @@ decType look r = case recCode r of
     [w] | w >= 1 && w <= 16777216 -> Right (typeLeaf (TyInt (fromIntegral w)))
     _ -> Left "bitcode type block: bad INTEGER record"
   11 -> case recNums r of
+    -- See Note [W287 CC and type-record bounds].
+    [n, _] | n > countCap ->
+      Left ("bitcode type block: array length exceeds bound: " ++ show n)
     [n, e] -> do
       (et, d, s) <- look e
       (d1, s1) <- typeComp (0, 0) [(d, s)]
       Right (TyArray n et, d1, s1)
     _ -> Left "bitcode type block: bad ARRAY record"
   12 -> case recNums r of
+    [n, _] | n > countCap ->
+      Left ("bitcode type block: vector length exceeds bound: " ++ show n)
     [n, e] -> do
       (et, d, s) <- look e
       (d1, s1) <- typeComp (0, 0) [(d, s)]
@@ -1103,15 +1121,21 @@ decType look r = case recCode r of
   25 -> case recNums r of
     [a] -> do
       i <- checkIx "address space" a
-      Right (typeLeaf (if i == 0 then TyPtr else TyPtrAddr i))
+      if fromIntegral i > countCap
+        then Left ("bitcode type block: address space exceeds bound: " ++ show i)
+        else Right (typeLeaf (if i == 0 then TyPtr else TyPtrAddr i))
     _ -> Left "bitcode type block: bad OPAQUEPOINTER record"
   18 -> case recNums r of
+    (p : _) | p > 1 ->
+      Left ("bitcode type block: bad packed flag: " ++ show p)
     (p : es) -> do
       ks <- mapM look es
       (d1, s1) <- typeComp (0, 0) [(d, s) | (_, d, s) <- ks]
       Right (TyStruct (p /= 0) [t | (t, _, _) <- ks], d1, s1)
     [] -> Left "bitcode type block: bad STRUCT record"
   21 -> case recNums r of
+    (va : _ : _) | va > 1 ->
+      Left ("bitcode type block: bad vararg flag: " ++ show va)
     (va : rt : ps) -> do
       kret <- look rt
       kps <- mapM look ps
@@ -1735,8 +1759,9 @@ decFuncDecl ge rf = case rfOps rf of
     sec <- decSection ge secW
     vis <- decVisibility visW
     un <- decUnnamedAddr unW
+    cc <- decCallConv ccW
     let params = zip ps paramAs
-    Right (params, retA, fnA, ret, fty, decCallConv ccW, prefixC,
+    Right (params, retA, fnA, ret, fty, cc, prefixC,
            lnk, vis, sec, mal, un)
   _ -> Left "bitcode: FUNCTION record must have 21 operands"
 
@@ -2134,14 +2159,20 @@ decOvFlags op w
 -- decode to the exact original spelling.
 decCCInfo :: Word64 -> Either String (TailKind, CallConv)
 decCCInfo w = case
-  [ (tk, decCallConv ((w `xor` f) `shiftR` 1))
+  [ (tk, cc)
   | (tk, f) <- cands
   , (w .&. f) == f
   , (w .&. 1) == (f .&. 1)
+  , Right cc <- [decCallConv ((w `xor` f) `shiftR` 1)]
   ] of
   ((tk, cc) : _) -> Right (tk, cc)
-  [] -> Left "bitcode: bad CALL CCInfo"
+  [] -> Left ("bitcode: bad CALL CCInfo: " ++ ccErr)
   where
+    -- See Note [W287 CC and type-record bounds]: no candidate
+    -- survived the range check, so name that refusal (the plain
+    -- @TailNone@ candidate) instead of a bare code.
+    ccErr = either id (const "no candidate flags matched")
+              (decCallConv ((w `xor` 0x8000) `shiftR` 1))
     cands :: [(TailKind, Word64)]
     cands =
       [ (TailNoTail, 0x18000)

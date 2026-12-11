@@ -258,7 +258,9 @@ encCC CCC         = fromIntegral ccC
 encCC CCFast      = fromIntegral ccFast
 encCC CCGhc       = fromIntegral ccGhc
 encCC CCTail      = fromIntegral ccTail
-encCC (CCOther n) = fromIntegral n
+encCC (CCOther n)
+  | n < 0     = werr ("W287 writer: calling convention out of range: " ++ show n)
+  | otherwise = fromIntegral n
 
 -- | Linkage encoding (matches @getEncodedLinkage@).
 encLinkage :: Linkage -> Word64
@@ -1358,9 +1360,24 @@ emitType tab t = case t of
     | n >= 1 && n <= 16777216 -> rec typeCodeInteger [fromIntegral n]
     | otherwise -> werr ("integer width out of range: " ++ show n)
   TyPtr         -> rec typeCodeOpaquePointer [0]
-  TyPtrAddr a   -> rec typeCodeOpaquePointer [fromIntegral a]
-  TyArray n e   -> rec typeCodeArray [n, fromIntegral (typeId tab e)]
-  TyVector n e  -> rec typeCodeVector [n, fromIntegral (typeId tab e)]
+  -- Note [W287 writer bounds]: negative address spaces wrapped
+  -- through 'fromIntegral' into huge words the reader refuses, and
+  -- @TyPtrAddr 0@ re-reads as plain 'TyPtr', so both broke the
+  -- round-trip bar; array\/vector lengths past the reader's
+  -- 'countCap' (16777216, the 'TyInt' cap above) emitted records no
+  -- hardened reader accepts. All refuse loudly at emission instead.
+  TyPtrAddr a
+    | a < 1 || a > 16777216 ->
+        werr ("W287 writer: address space out of range: " ++ show a)
+    | otherwise -> rec typeCodeOpaquePointer [fromIntegral a]
+  TyArray n e
+    | n > 16777216 ->
+        werr ("W287 writer: array length exceeds bound: " ++ show n)
+    | otherwise -> rec typeCodeArray [n, fromIntegral (typeId tab e)]
+  TyVector n e
+    | n > 16777216 ->
+        werr ("W287 writer: vector length exceeds bound: " ++ show n)
+    | otherwise -> rec typeCodeVector [n, fromIntegral (typeId tab e)]
   TyStruct p es -> rec typeCodeStructAnon
                     ((if p then 1 else 0) : map (fromIntegral . typeId tab) es)
   TyFun r ps va -> rec typeCodeFunction

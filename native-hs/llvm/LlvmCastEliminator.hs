@@ -166,6 +166,17 @@ constFold tbl c = case c of
       -- (the constant takes its type from context under opaque @ptr@).
       ConstNull | isPtrTy t -> ConstNull
       ConstZeroInit | isPtrTy t -> ConstZeroInit
+      -- W287: @bitcast (ptrtoint @64 @g)@ to a pointer is @g itself
+      -- (pointer-sized launder only, mirroring the instruction fold
+      -- in 'foldInst'); to @i64@ it is the @ptrtoint@ itself, an
+      -- identity bitcast. Symmetrically @bitcast (inttoptr @64 @x)@
+      -- to @i64@ over an @i64@ payload is @x@.
+      ConstPtrToInt (TyInt 64) innerC
+        | isPtrTy t, isGlobalAddrConst innerC -> innerC
+      ConstPtrToInt (TyInt 64) _
+        | t == TyInt 64 -> inner'
+      ConstIntToPtr (TyInt 64) innerC
+        | t == TyInt 64, constTypeOf innerC == Just (TyInt 64) -> innerC
       _ | constTypeOf inner' == Just t -> inner'
         | otherwise -> ConstBitCast t inner'
   ConstGep inb st base idxs
@@ -187,6 +198,8 @@ constFold tbl c = case c of
     isPtrTy TyPtr = True
     isPtrTy (TyPtrAddr _) = True
     isPtrTy _ = False
+    isGlobalAddrConst (ConstGlobalAddr _) = True
+    isGlobalAddrConst _ = False
 
 -- ---------------------------------------------------------------------------
 -- * Per-function SSA rewrite
@@ -524,6 +537,83 @@ chainTarget ctx im tys fm dt v0 =
             _ -> cur
       _ -> cur
 
+-- | Integer constant payload of an operand, with its type.
+constIntVal :: LlvmValue -> Maybe (LlvmType, Integer)
+constIntVal v = case v of
+  ValConst c -> case c of
+    ConstInt t n -> Just (t, n)
+    _ -> Nothing
+  ValConstTy t c -> case c of
+    ConstInt _ n -> Just (t, n)
+    _ -> Nothing
+  ValArg _ -> Nothing
+  ValTmp _ -> Nothing
+  ValGlobal _ -> Nothing
+
+-- | Commutative operators, every constructor classified explicitly
+-- so a future 'Binop' constructor fails '-Wall -Werror' here.
+commutativeOp :: Binop -> Bool
+commutativeOp BAdd = True
+commutativeOp BMul = True
+commutativeOp BAnd = True
+commutativeOp BOr = True
+commutativeOp BXor = True
+commutativeOp BSub = False
+commutativeOp BUDiv = False
+commutativeOp BSDiv = False
+commutativeOp BURem = False
+commutativeOp BSRem = False
+commutativeOp BShl = False
+commutativeOp BLShr = False
+commutativeOp BAShr = False
+commutativeOp BFAdd = True
+commutativeOp BFSub = False
+commutativeOp BFMul = True
+commutativeOp BFDiv = False
+commutativeOp BFRem = False
+
+-- | Note [W287 identity arithmetic folds]: @add x, 0@, @mul x, 1@,
+-- @and x, -1@, @or x, 0@, @xor x, 0@ (either operand order),
+-- @sub x, 0@ and shifts by 0 (constant second) forward @x@. The
+-- constant must carry the result width exactly. Forwarding the
+-- non-constant operand is poison-exact (the identity operation
+-- propagates poison\/undef from @x@ unchanged), unlike absorbing
+-- folds such as @mul x, 0@, which are deliberately not made.
+identityFold :: LlvmType -> Binop -> LlvmValue -> LlvmValue -> Bool
+             -> Maybe LlvmValue
+identityFold ty op x c cSecond = case constIntVal c of
+  Just (ct, n) | ct == ty -> go n
+  _ -> Nothing
+  where
+    go n = case op of
+      BAdd | n == 0 -> Just x
+      BMul | n == 1 -> Just x
+      BAnd | n == -1 -> Just x
+      BOr | n == 0 -> Just x
+      BXor | n == 0 -> Just x
+      BSub | cSecond && n == 0 -> Just x
+      BShl | cSecond && n == 0 -> Just x
+      BLShr | cSecond && n == 0 -> Just x
+      BAShr | cSecond && n == 0 -> Just x
+      BSub -> Nothing
+      BShl -> Nothing
+      BLShr -> Nothing
+      BAShr -> Nothing
+      BUDiv -> Nothing
+      BSDiv -> Nothing
+      BURem -> Nothing
+      BSRem -> Nothing
+      BAdd -> Nothing
+      BMul -> Nothing
+      BAnd -> Nothing
+      BOr -> Nothing
+      BXor -> Nothing
+      BFAdd -> Nothing
+      BFSub -> Nothing
+      BFMul -> Nothing
+      BFDiv -> Nothing
+      BFRem -> Nothing
+
 -- | Decide whether an instruction (operands already resolved) folds
 -- to a forwarded value. Returns the replacement value. The
 -- @inttoptr (add ...)@ arithmetic case is handled by 'rewriteInst'
@@ -611,6 +701,22 @@ foldInst ctx tys im fm inst = case inst of
             Just target -> Just target
             Nothing -> Nothing
         _ -> Nothing
+  -- W287: @fneg (fneg x)@ is @x@: 'IFNeg' flips the sign bit, so
+  -- the double negation restores every bit pattern exactly,
+  -- including NaN payloads and signed zeros.
+  IFNeg _ v
+    | Just (IFNeg _ x) <- instBehind im (resolveFold fm v) ->
+        Just (resolveFold fm x)
+  -- W287: identity arithmetic forwards its non-constant operand
+  -- (see Note [W287 identity arithmetic folds]).
+  IBinop op _ ty a b -> case ty of
+    TyInt _ ->
+      case identityFold ty op a b True of
+        Just v -> Just v
+        Nothing
+          | commutativeOp op -> identityFold ty op b a False
+          | otherwise -> Nothing
+    _ -> Nothing
   -- B3: a @select@ with identical arms is the arm itself (LLVM
   -- @instsimplify@ parity). Operands are already resolved above, and
   -- both arms dominate this same-block instruction in lint-clean
@@ -1020,7 +1126,8 @@ narrowStep ctx tys im ridOf (fm, rw) (fi, inst) =
       Nothing -> (fm, rw)
     Nothing -> (fm, rw)
 
--- | The @trunc (sext x)@ rule: boundary widths forward, narrower
+-- | The @trunc (sext x)@ \/ @trunc (zext x)@ rule (W287): boundary
+-- widths forward, narrower
 -- destinations rewrite in place. The @x /= ValTmp rid@ guard rejects
 -- resolution cycles in malformed input (mirroring Tier-3's boundary
 -- guards), and wider destinations are refused.
@@ -1028,13 +1135,19 @@ narrowRule :: Ctx -> Map Int (Maybe LlvmType) -> Map Int LlvmInst
            -> Int -> LlvmInst -> Maybe (Either LlvmValue LlvmInst)
 narrowRule ctx tys im rid inst = case inst of
   ICast CTrunc v (TyInt m) -> case instBehind im v of
-    Just (ICast CSExt x _)
-      | x /= ValTmp rid -> case widthOf x of
-          Just w
-            | w == m -> Just (Left x)
-            | m < w -> Just (Right (ICast CTrunc x (TyInt m)))
-          _ -> Nothing
+    Just (ICast CSExt x _) -> narrowWith x
+    -- W287: @trunc (zext x)@ is the same dead cast as the 'CSExt'
+    -- case: the low @m@ bits survive both compositions unchanged.
+    Just (ICast CZExt x _) -> narrowWith x
     _ -> Nothing
+    where
+      narrowWith x
+        | x == ValTmp rid = Nothing
+        | otherwise = case widthOf x of
+            Just w
+              | w == m -> Just (Left x)
+              | m < w -> Just (Right (ICast CTrunc x (TyInt m)))
+            _ -> Nothing
   _ -> Nothing
   where
     widthOf :: LlvmValue -> Maybe Int
