@@ -68,6 +68,8 @@ module MstgToJvmClass
   , hsXStackClasses
   , hsXStackClassBytes
   , forkRunnerClasses
+  , hsThreadClasses
+  , hsThreadClassName
   ) where
 
 import Data.Bits (shiftR, (.&.))
@@ -134,7 +136,7 @@ jvmCompileModules docs entry args = do
     else refuse "duplicate sanitized module class"
   let classes = [(name, bytes) | (name, bytes, _) <- parts]
         ++ concat [extras | (_, _, extras) <- parts]
-        ++ pureRtsClasses ++ hsXStackClasses ++ forkRunnerClasses
+        ++ pureRtsClasses ++ hsXStackClasses ++ forkRunnerClasses ++ hsThreadClasses
       mainCls = namer entryDoc
   merged <- mergeClasses classes
   Right (JvmProgram mainCls merged)
@@ -258,7 +260,7 @@ compileBootArchive docs = do
   parts <- mapM (compileOneModule globals namer "" "" []) ordered
   let modClasses = [(name, bytes) | (name, bytes, _) <- parts]
       extras = concat [xs | (_, _, xs) <- parts]
-  merged <- mergeClasses (modClasses ++ extras ++ pureRtsClasses ++ hsXStackClasses ++ forkRunnerClasses)
+  merged <- mergeClasses (modClasses ++ extras ++ pureRtsClasses ++ hsXStackClasses ++ forkRunnerClasses ++ hsThreadClasses)
   binds <- mapM topBinds ordered
   let stats = BootArchiveStats (length ordered) (sum (map length binds)) (length merged) 0 0
   Right (merged, stats)
@@ -390,6 +392,59 @@ forkRunnerClassBytes = assembleClassWith forkRunnerClassName "java/lang/Thread"
       , OInvokeVirtual "bridge/rt/Fun" "apply" Closure.funApplyDesc
       , OInvokeStatic "bridge/rt/Thunk" "force" Closure.thunkForceDesc
       , OPop, OReturn ] []
+  ]
+
+-- | Binary name of the async-delivery carrier (@bridge\/rt\/HsThread@):
+-- a lazily-initialised @ConcurrentHashMap<Thread,Object>@ of pending
+-- exception payloads keyed by target thread. See
+-- Note [In-process JVM async-thread and boxed-scalar primops] in
+-- 'JvmPrimopLower'. Delivery is @put@ + @Thread.interrupt@, so a
+-- target sleeping in @delay#@ wakes at the @sleepMs@ safe point and
+-- polls; a self-target polls inline at the delivery site.
+hsThreadClassName :: String
+hsThreadClassName = "bridge/rt/HsThread"
+
+hsThreadCls, hsThreadMapDesc :: String
+hsThreadCls = hsThreadClassName
+hsThreadMapDesc = "Ljava/util/concurrent/ConcurrentHashMap;"
+
+hsThreadClasses :: [(String, BS.ByteString)]
+hsThreadClasses = case hsThreadClassBytes of
+  Right bytes -> [(hsThreadClassName, bytes)]
+  Left _ -> []
+
+hsThreadClassBytes :: Either String BS.ByteString
+hsThreadClassBytes = assembleClassWith hsThreadClassName "java/lang/Object"
+  [FieldSpec "pending" hsThreadMapDesc 0x0009]
+  [ AsmMethod "<init>" "()V" 0x0001 1 [VRef]
+      [ OLoadRef 0, OInvokeSpecial "java/lang/Object" "<init>" "()V", OReturn ] []
+  , AsmMethod "ensureMap" ("()" ++ hsThreadMapDesc) 0x0009 0 []
+      [ OGetStatic hsThreadCls "pending" hsThreadMapDesc, ODup, OIfNonNull "haveM"
+      , OPop, ONew "java/util/concurrent/ConcurrentHashMap", ODup
+      , OInvokeSpecial "java/util/concurrent/ConcurrentHashMap" "<init>" "()V"
+      , ODup, OPutStatic hsThreadCls "pending" hsThreadMapDesc
+      , OLabel "haveM", OCheckCast "java/util/concurrent/ConcurrentHashMap", OAReturn ] []
+  , AsmMethod "deliver" "(Ljava/lang/Thread;Ljava/lang/Object;)V" 0x0009 2 [VRef, VRef]
+      [ OInvokeStatic hsThreadCls "ensureMap" ("()" ++ hsThreadMapDesc)
+      , OLoadRef 0, OLoadRef 1
+      , OInvokeVirtual "java/util/concurrent/ConcurrentHashMap" "put"
+          "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", OPop
+      , OLoadRef 0, OInvokeVirtual "java/lang/Thread" "interrupt" "()V", OReturn ] []
+  , AsmMethod "poll" "()Ljava/lang/Object;" 0x0009 1 [VRef]
+      [ OInvokeStatic hsThreadCls "ensureMap" ("()" ++ hsThreadMapDesc)
+      , OInvokeStatic "java/lang/Thread" "currentThread" "()Ljava/lang/Thread;"
+      , OInvokeVirtual "java/util/concurrent/ConcurrentHashMap" "remove"
+          "(Ljava/lang/Object;)Ljava/lang/Object;", OAReturn ] []
+  -- @sleepMs@: @Thread.sleep@ with the interrupt caught here (never
+  -- propagated as a raw Java exception into Haskell code); returns
+  -- @true@ when interrupted so the caller polls for a pending payload.
+  , AsmMethod "sleepMs" "(J)Z" 0x0009 3 [VLong, VLong, VRef]
+      [ OLabel "tryS", OLoadLong 0
+      , OInvokeStatic "java/lang/Thread" "sleep" "(J)V"
+      , OConstInt 0, OIReturn
+      , OLabel "tryE", OGoto "tryH"
+      , OLabel "tryH", OPop, OConstInt 1, OIReturn ]
+      [ExHandler "tryS" "tryE" "tryH" (Just "java/lang/InterruptedException")]
   ]
 
 -- | The pure-Haskell @BootVerifier@ class (@bridge\/rt\/BootVerifier@,
@@ -2460,15 +2515,19 @@ boxOps VFloat = [OInvokeStatic "java/lang/Float" "valueOf" "(F)Ljava/lang/Float;
 boxOps VRef = []
 
 -- | Unbox the @Thunk.force@\/@Fun.apply@ object result to one value.
+-- Boxed numeric carriers unify under @java.lang.Number@: a boxed
+-- @Word8#@ rides the word lane (@Long@) while its @word8ToInt#@
+-- consumer unboxes to the int lane (@Integer@ shape), so unboxing
+-- through @Number@ accepts every boxed numeric carrier shape.
 unboxOps :: VType -> [Op]
 unboxOps VInt =
-  [OCheckCast "java/lang/Integer", OInvokeVirtual "java/lang/Integer" "intValue" "()I"]
+  [OCheckCast "java/lang/Number", OInvokeVirtual "java/lang/Number" "intValue" "()I"]
 unboxOps VLong =
-  [OCheckCast "java/lang/Long", OInvokeVirtual "java/lang/Long" "longValue" "()J"]
+  [OCheckCast "java/lang/Number", OInvokeVirtual "java/lang/Number" "longValue" "()J"]
 unboxOps VDouble =
-  [OCheckCast "java/lang/Double", OInvokeVirtual "java/lang/Double" "doubleValue" "()D"]
+  [OCheckCast "java/lang/Number", OInvokeVirtual "java/lang/Number" "doubleValue" "()D"]
 unboxOps VFloat =
-  [OCheckCast "java/lang/Float", OInvokeVirtual "java/lang/Float" "floatValue" "()F"]
+  [OCheckCast "java/lang/Number", OInvokeVirtual "java/lang/Number" "floatValue" "()F"]
 unboxOps VRef = []
 
 repType :: AstRep -> VType
@@ -2835,7 +2894,7 @@ compileModule doc entry args = do
   globals <- buildGlobals jvmMainClassName [doc]
   (_, mainBytes, extras) <-
     compileOneModule globals jvmMainClassName (astModule doc) entry args doc
-  Right ((jvmMainClassName doc, mainBytes) : extras ++ pureRtsClasses ++ hsXStackClasses ++ forkRunnerClasses)
+  Right ((jvmMainClassName doc, mainBytes) : extras ++ pureRtsClasses ++ hsXStackClasses ++ forkRunnerClasses ++ hsThreadClasses)
 
 -- | Compile one module to its class bytes, entry method, and extra
 -- classes (data classes plus 'Fun'\/'Thunk' subclasses). The entry
@@ -3628,6 +3687,13 @@ cPrimOp name args reps tycon st
   | Primop.isStdoutOp name = cStdoutOp name args st
   | Primop.isTagOp name = cTagOp name args reps tycon st
   | name == "unpackCharList#" = cUnpackCharList args tycon st
+  | Primop.isAsyncThreadOp name = cAsyncPrimOp name args reps st
+  -- Boxed scalar primops (lifted result rep): compute on the scalar
+  -- lane and box, instead of the reference-lane null stub.
+  | Primop.isBoxedScalarOp name
+    && (case reps of
+          [rep] -> Primop.laneOfRep (repSpelling rep) == Primop.OtherLane
+          _ -> False) = cBoxedPrimOp name args st
   | Primop.isCharOp name = cCharPrimOp name args st
   | otherwise = case reps of
       [] -> cVoidPrimOp name args st
@@ -3996,6 +4062,7 @@ cIntPrimOp name args st = do
                     , "uncheckedShiftLInt32#", "uncheckedShiftRAInt8#"
                     , "uncheckedShiftRAInt16#", "uncheckedShiftRAInt32#"] -> intShift
       | Primop.isIntConvOp name -> convFamily
+      | Primop.isNarrowToIntOp name -> convFamily
       | name `elem` ["double2Int#", "float2Int#"] -> convFamily
       | name `elem` ["==##", "/=##", "<##", "<=##", ">##", ">=##"
                     , "eqFloat#", "neFloat#", "gtFloat#", "geFloat#", "ltFloat#", "leFloat#"
@@ -4373,16 +4440,168 @@ delaySleepOps split st = case split of
           , OConstInt 0, OStoreInt uTmp, OLabel posLbl ]
         sleepOps =
           [ OLoadInt uTmp, OConstInt 1000, OIDiv, OIntToLong
-          , OInvokeStatic "java/lang/Thread" "sleep" "(J)V" ]
+          , OInvokeStatic hsThreadCls "sleepMs" "(J)Z", OPop ]
+        (pollOps, stC) = pollRaiseOps stB
     in (oU ++ coerceOps haveU VInt ++ [OStoreInt uTmp] ++ discardVals rest
-      ++ clampOps ++ sleepOps, stB)
+      ++ clampOps ++ sleepOps ++ pollOps, stC)
   _ -> (discardVals split, st)
 
 -- | Cooperative reschedule for @yield#@: evaluate every argument,
--- then @Thread.yield@. Leaves nothing on the stack.
-yieldOps :: [(VType, [Op])] -> [Op]
-yieldOps split =
-  discardVals split ++ [OInvokeStatic "java/lang/Thread" "yield" "()V"]
+-- then @Thread.yield@, then poll for a pending async exception.
+-- Leaves nothing on the stack.
+yieldOps :: [(VType, [Op])] -> CState -> ([Op], CState)
+yieldOps split st =
+  let (pollOps, st1) = pollRaiseOps st
+  in (discardVals split ++ [OInvokeStatic "java/lang/Thread" "yield" "()V"] ++ pollOps, st1)
+
+-- | Poll the @HsThread@ pending slot for the current thread; when a
+-- payload is pending, raise it through the explicit Haskell stack
+-- (nearest @catch#@ handler, else @HsExn@ -- the same shape as
+-- 'cRaise', with the handler result consumed because safe-point
+-- callers continue in statement position). Leaves nothing on the
+-- stack. Safe points: @delay#@, @yield#@, self @throwTo#@\/
+-- @killThread#@ delivery.
+pollRaiseOps :: CState -> ([Op], CState)
+pollRaiseOps st =
+  let (pTmp, st1) = freshTemp VRef st
+      (hTmp, st2) = freshTemp VRef st1
+      (caught, st3) = freshLabel "asyncCaught" st2
+      (done, st4) = freshLabel "asyncDone" st3
+      ops = [ OInvokeStatic hsThreadCls "poll" "()Ljava/lang/Object;"
+            , OStoreRef pTmp, OLoadRef pTmp, OIfNull done ]
+          ++ xStackCurrentOps
+          ++ [ OLoadRef pTmp
+             , OInvokeVirtual hsXStackCls "raise" "(Ljava/lang/Object;)Ljava/lang/Object;"
+             , OStoreRef hTmp, OLoadRef hTmp, OIfNonNull caught
+             , ONew "bridge/rt/HsExn", ODup, OLoadRef pTmp
+             , OInvokeSpecial "bridge/rt/HsExn" "<init>" "(Ljava/lang/Object;)V", OAThrow
+             , OLabel caught
+             , OLoadRef hTmp, OCheckCast "bridge/rt/Fun"
+             , OConstInt 2, OANewArray "java/lang/Object"
+             , ODup, OConstInt 0, OLoadRef pTmp, OAAStore
+             , ODup, OConstInt 1, ONull, OAAStore
+             , OInvokeVirtual "bridge/rt/Fun" "apply" Closure.funApplyDesc, OPop
+             , OLabel done ]
+  in (ops, st4)
+
+-- | Deliver a pending exception: @throwTo#@ carries its exception
+-- argument, @killThread#@ carries a fresh @HsExn("ThreadKilled")@.
+-- A null ThreadId refuses fail-closed at the delivery site. Self
+-- delivery polls inline (the payload was just queued); other-thread
+-- delivery interrupts, waking @delay#@ safe points. Trailing state
+-- tokens evaluate and discard. Leaves nothing on the stack.
+asyncDeliverOps :: String -> [(VType, [Op])] -> CState -> Either String ([Op], CState)
+asyncDeliverOps name split st = case split of
+  (haveT, oT) : rest0 | Primop.isThrowToOp name -> case rest0 of
+    (haveE, oE) : rest ->
+      let (tTmp, st1) = freshTemp VRef st
+          (eTmp, st2) = freshTemp VRef st1
+          (okLbl, st3) = freshLabel "asyncOk" st2
+          (doneLbl, st4) = freshLabel "asyncDone" st3
+          (pollOps, st5) = pollRaiseOps st4
+          ops = oT ++ coerceOps haveT VRef ++ [OStoreRef tTmp]
+            ++ oE ++ coerceOps haveE VRef ++ [OStoreRef eTmp]
+            ++ discardVals rest
+            ++ asyncNullCheckOps name tTmp okLbl
+            ++ [ OLoadRef tTmp, OCheckCast "java/lang/Thread", OLoadRef eTmp
+               , OInvokeStatic hsThreadCls "deliver" "(Ljava/lang/Thread;Ljava/lang/Object;)V"
+               , OInvokeStatic "java/lang/Thread" "currentThread" "()Ljava/lang/Thread;"
+               , OLoadRef tTmp, OIfAcmpNe doneLbl ]
+            ++ pollOps ++ [OLabel doneLbl]
+      in Right (ops, st5)
+    _ -> Left (name ++ ": missing exception argument")
+  (haveT, oT) : rest ->
+    let (tTmp, st1) = freshTemp VRef st
+        (eTmp, st2) = freshTemp VRef st1
+        (okLbl, st3) = freshLabel "asyncOk" st2
+        (doneLbl, st4) = freshLabel "asyncDone" st3
+        (pollOps, st5) = pollRaiseOps st4
+        ops = oT ++ coerceOps haveT VRef ++ [OStoreRef tTmp]
+          ++ [ ONew "bridge/rt/HsExn", ODup, OLdcString "ThreadKilled"
+             , OInvokeSpecial "bridge/rt/HsExn" "<init>" "(Ljava/lang/Object;)V"
+             , OStoreRef eTmp ]
+          ++ discardVals rest
+          ++ asyncNullCheckOps name tTmp okLbl
+          ++ [ OLoadRef tTmp, OCheckCast "java/lang/Thread", OLoadRef eTmp
+             , OInvokeStatic hsThreadCls "deliver" "(Ljava/lang/Thread;Ljava/lang/Object;)V"
+             , OInvokeStatic "java/lang/Thread" "currentThread" "()Ljava/lang/Thread;"
+             , OLoadRef tTmp, OIfAcmpNe doneLbl ]
+          ++ pollOps ++ [OLabel doneLbl]
+    in Right (ops, st5)
+  _ -> Left (name ++ ": missing ThreadId argument")
+
+-- | Fail-closed null-ThreadId refusal at the delivery site.
+asyncNullCheckOps :: String -> Int -> String -> [Op]
+asyncNullCheckOps name tTmp okLbl =
+  [ OLoadRef tTmp, OIfNonNull okLbl
+  , ONew "java/lang/IllegalArgumentException", ODup
+  , OLdcString (name ++ ": null ThreadId")
+  , OInvokeSpecial "java/lang/IllegalArgumentException" "<init>" "(Ljava/lang/String;)V"
+  , OAThrow, OLabel okLbl ]
+
+-- | @Thread.currentThread@ -- the @ThreadId#@ carrier @fork#@ returns.
+myThreadIdOps :: [Op]
+myThreadIdOps = [OInvokeStatic "java/lang/Thread" "currentThread" "()Ljava/lang/Thread;"]
+
+-- | Wrap an @Object[]@ carrier slot in a @Tuple2..4@ (pure form of
+-- the local carrier wrap in 'cMultiPrimOp').
+wrapTupleCarrier :: Int -> Int -> [Op]
+wrapTupleCarrier arityM arraySlot
+  | arityM >= 2 && arityM <= 4 = case tupleCarrier (toInteger arityM) of
+      Just carrier ->
+        let desc = "(" ++ concat (replicate arityM "Ljava/lang/Object;") ++ ")V"
+        in [ONew carrier, ODup]
+          ++ concat [[OLoadRef arraySlot, OConstInt idx, OAALoad] | idx <- [0 .. arityM - 1]]
+          ++ [OInvokeSpecial carrier "<init>" desc]
+      Nothing -> [OLoadRef arraySlot]
+  | otherwise = [OLoadRef arraySlot]
+
+-- | Async-thread primops by result shape: @myThreadId#@ is the
+-- current thread (multi shape carries @(tid, nullState)@);
+-- @throwTo#@\/@killThread#@ deliver then push the state\/void token
+-- (multi shape carries default tokens after the effect).
+cAsyncPrimOp :: String -> [AstArg] -> [AstRep] -> CState -> Either String (VType, [Op], CState)
+cAsyncPrimOp name args reps st = do
+  (split, st1) <- cArgsSplit args st
+  case reps of
+    [] | Primop.isMyThreadIdOp name ->
+         Right (VRef, discardVals split ++ myThreadIdOps, st1)
+       | otherwise -> do
+           (ops, st2) <- asyncDeliverOps name split st1
+           Right (VRef, ops ++ [ONull], st2)
+    [rep] | Primop.isMyThreadIdOp name ->
+         Right (VRef, discardVals split ++ myThreadIdOps ++ coerceOps VRef (repType rep), st1)
+          | otherwise -> do
+           (ops, st2) <- asyncDeliverOps name split st1
+           Right (repType rep, ops ++ zeroOps (repType rep), st2)
+    _ | Primop.isMyThreadIdOp name -> do
+          let boxed = (VRef, myThreadIdOps) : replicate (length reps - 1) (VRef, [ONull])
+              (arrayOps, arraySlot, st2) = boxArgsToArray boxed st1
+          Right (VRef, discardVals split ++ arrayOps ++ wrapTupleCarrier (length reps) arraySlot, st2)
+      | otherwise -> do
+           (ops, st2) <- asyncDeliverOps name split st1
+           let boxed = replicate (length reps) (VRef, [ONull])
+               (arrayOps, arraySlot, st3) = boxArgsToArray boxed st2
+           Right (VRef, ops ++ arrayOps ++ wrapTupleCarrier (length reps) arraySlot, st3)
+
+-- | Boxed @Char#@\/@Word8#@ primops: compute on the scalar lane
+-- (@chr#\/ord#@\/cmp on @VInt@, @Word8#@ arith\/cmp\/conv on the word
+-- lane), mask @Word8#@ arithmetic results to 8 bits, then box to the
+-- lifted carrier the consumer expects.
+cBoxedPrimOp :: String -> [AstArg] -> CState -> Either String (VType, [Op], CState)
+cBoxedPrimOp name args st = do
+  (scalarType, scalarOps, st1) <- scalarLane
+  Right (VRef, scalarOps ++ boxedMaskOps scalarType ++ boxOps scalarType, st1)
+  where
+    scalarLane
+      | Primop.isBoxedCharOp name = cCharPrimOp name args st
+      | name `elem` ["word8ToInt#", "word8ToInt8#"] = cIntPrimOp name args st
+      | otherwise = cWordPrimOp name args st
+    boxedMaskOps VLong
+      | Primop.isBoxedWord8ArithOp name = [OLdcLong 255, OLongAnd]
+    boxedMaskOps VInt
+      | Primop.isBoxedWord8ArithOp name = [OConstInt 255, OIAnd]
+    boxedMaskOps _ = []
 
 -- | The reference lane: real carriers for arrays, byte arrays, cells,
 -- masking, concurrency, and address indexing; unknown names lower to
@@ -4489,7 +4708,8 @@ cRefPrimOp name args reps st = do
       -- itself; forked children run concurrently on real threads).
       | Primop.isAtomicallyOp name -> cMaskApply name args want st1
       | Primop.isYieldOp name ->
-          Right (want, yieldOps split ++ zeroOps want, st1)
+          let (yOps, stY) = yieldOps split st1
+          in Right (want, yOps ++ zeroOps want, stY)
       | Primop.isDelayOp name ->
           let (sleepOps, stD) = delaySleepOps split st1
           in Right (want, sleepOps ++ zeroOps want, stD)
@@ -4497,7 +4717,7 @@ cRefPrimOp name args reps st = do
           (spawnOps, tTmp, stF) <- spawnForkThread (name == "forkOn#") split st1
           Right (want, spawnOps ++ [OLoadRef tTmp] ++ coerceOps VRef want, stF)
       | name `elem` ["retry#", "catchRetry#", "catchSTM#", "check#"] -> stub
-      | name `elem` ["myThreadId#", "getCurrentCCS#", "getCCSOf#"
+      | name `elem` ["getCurrentCCS#", "getCCSOf#"
                     , "closureSize#", "whereFrom#", "threadLabel#"] -> stub
       | otherwise -> stub
 
@@ -4740,7 +4960,7 @@ cMultiPrimOp name args reps st = do
     _ | Closure.isBigNatWordPrimop name -> bigNatWord name split types st1
       | Primop.isAtomicallyOp name -> cMaskApply name args VRef st
       | Primop.isForkOp name -> forkMulti split types st1
-      | Primop.isYieldOp name -> effectMulti (yieldOps split) types st1
+      | Primop.isYieldOp name -> let (yOps, stY) = yieldOps split st1 in effectMultiFrom yOps types stY
       | Primop.isDelayOp name -> case delaySleepOps split st1 of
           (sleepOps, stA) -> effectMultiFrom sleepOps types stA
       | Primop.isDeRefWeakOp name -> weakDeRef split types st1
@@ -4753,7 +4973,6 @@ cMultiPrimOp name args reps st = do
       Right (VRef, discardVals splitM ++ arrayOps ++ carrierOps, stB)
     -- @yield#@\/@delay#@ multi shape @(# (), State# #)@: effect first,
     -- then the default carrier (unit token plus null state).
-    effectMulti effectOps typesM stM = effectMultiFrom effectOps typesM stM
     effectMultiFrom effectOps typesM stM = do
       let defaults = [(t, zeroOps t) | t <- typesM]
           (arrayOps, arraySlot, stA) = boxArgsToArray defaults stM
@@ -5209,7 +5428,9 @@ cVoidPrimOp name args st = do
       | name `elem` ["writeWord8Array#", "writeWord8ArrayAsChar#"
                     , "writeWord8ArrayAsAddr#", "writeWord8ArrayAsStablePtr#"] ->
           writeByteElem
-      | Primop.isYieldOp name -> Right (VRef, yieldOps split ++ [ONull], st1)
+      | Primop.isYieldOp name ->
+          let (yOps, stY) = yieldOps split st1
+          in Right (VRef, yOps ++ [ONull], stY)
       | Primop.isDelayOp name ->
           let (sleepOps, stD) = delaySleepOps split st1
           in Right (VRef, sleepOps ++ [ONull], stD)

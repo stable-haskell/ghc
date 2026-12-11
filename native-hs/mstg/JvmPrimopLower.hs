@@ -68,6 +68,15 @@ module JvmPrimopLower
   , isDelayOp
   , isAtomicallyOp
   , isConcurrencyOp
+  , isThrowToOp
+  , isMyThreadIdOp
+  , isKillThreadOp
+  , isAsyncThreadOp
+  , isBoxedCharOp
+  , isBoxedWord8Op
+  , isBoxedWord8ArithOp
+  , isBoxedWord8CmpOp
+  , isBoxedScalarOp
   , isProfilingOp
   , isPrimitiveRep
   , isPrimitiveWorkerCall
@@ -235,7 +244,7 @@ maskOpSet = Set.fromList
 voidResultOpSet = Set.fromList
   [ "touch#", "keepAlive#", "noDuplicate#", "yield#", "waitRead#", "waitWrite#"
   , "delay#", "setAddrRange#", "copyAddrToAddr#", "copyAddrToAddrNonOverlapping#"
-  , "copyAddrToByteArray#", "copyByteArrayToAddr#", "writeTVar#", "killThread#"
+  , "copyAddrToByteArray#", "copyByteArrayToAddr#", "writeTVar#", "killThread#", "throwTo#"
   , "labelThread#", "fork#", "forkOn#", "traceEvent#", "traceMarker#"
   ]
 arrayOpSet, byteArrayOpSet, mutVarOpSet, mVarOpSet :: Set.Set String
@@ -303,7 +312,7 @@ stablePtrOpSet = Set.fromList
   , "eqStableName#", "eqStablePtr#", "stableNameToInt#", "stablePtrToInt#"
   ]
 threadOpSet = Set.fromList
-  ["fork#", "forkOn#", "killThread#", "yield#", "myThreadId#", "labelThread#"
+  ["fork#", "forkOn#", "killThread#", "throwTo#", "yield#", "myThreadId#", "labelThread#"
   , "threadStatus#", "listThreads#", "delay#", "waitRead#", "waitWrite#"
   , "par#", "spark#", "getSpark#", "numSparks#", "getMaskingState#"
   , "setThreadAllocationCounter#", "threadLabel#"
@@ -603,6 +612,66 @@ isAtomicallyOp name = name == "atomically#"
 isConcurrencyOp :: String -> Bool
 isConcurrencyOp name =
   isForkOp name || isYieldOp name || isDelayOp name || isAtomicallyOp name
+
+-- Note [In-process JVM async-thread and boxed-scalar primops]
+-- @throwTo#@\/@killThread#@ deliver a pending exception to the target
+-- @java.lang.Thread@ carrier (see 'MstgToJvmClass' @HsThread@):
+-- interrupt wakes a sleeping target at its @delay#@ safe point, and a
+-- self-target raises inline through the explicit Haskell stack.
+-- @myThreadId#@ is @Thread.currentThread@ -- the same carrier @fork#@
+-- returns. Boxed scalars are the @Char#@\/@Word8#@ families spelled
+-- with a lifted result rep: they compute on the scalar lane and box,
+-- instead of falling to the reference-lane null stub.
+
+-- | @throwTo#@ (deliver an exception to another thread).
+isThrowToOp :: String -> Bool
+isThrowToOp name = name == "throwTo#"
+
+-- | @myThreadId#@ (the current thread's identity).
+isMyThreadIdOp :: String -> Bool
+isMyThreadIdOp name = name == "myThreadId#"
+
+-- | @killThread#@ (deliver @ThreadKilled@ to another thread).
+isKillThreadOp :: String -> Bool
+isKillThreadOp name = name == "killThread#"
+
+-- | Any of the three async-thread primops above.
+isAsyncThreadOp :: String -> Bool
+isAsyncThreadOp name =
+  isThrowToOp name || isMyThreadIdOp name || isKillThreadOp name
+
+boxedWord8ArithOpSet, boxedWord8CmpOpSet, boxedWord8ConvOpSet :: Set.Set String
+boxedWord8ArithOpSet = Set.fromList
+  [ "plusWord8#", "subWord8#", "timesWord8#"
+  , "andWord8#", "orWord8#", "xorWord8#", "notWord8#"
+  ]
+boxedWord8CmpOpSet = Set.fromList
+  ["eqWord8#", "neWord8#", "gtWord8#", "geWord8#", "ltWord8#", "leWord8#"]
+boxedWord8ConvOpSet = Set.fromList
+  ["word8ToInt#", "word8ToInt8#", "word8ToWord#", "wordToWord8#", "intToWord8#"]
+
+-- | Boxed @Char#@ primops (the @charOpSet@ family at a lifted rep).
+isBoxedCharOp :: String -> Bool
+isBoxedCharOp = (`Set.member` charOpSet)
+
+-- | Boxed @Word8#@ primops (arith\/cmp\/conv families at a lifted rep).
+isBoxedWord8Op :: String -> Bool
+isBoxedWord8Op name =
+  Set.member name boxedWord8ArithOpSet
+    || Set.member name boxedWord8CmpOpSet
+    || Set.member name boxedWord8ConvOpSet
+
+-- | Boxed @Word8#@ arithmetic (result masked to 8 bits before boxing).
+isBoxedWord8ArithOp :: String -> Bool
+isBoxedWord8ArithOp = (`Set.member` boxedWord8ArithOpSet)
+
+-- | Boxed @Word8#@ comparisons (unsigned decision, @0\/1@ boxed).
+isBoxedWord8CmpOp :: String -> Bool
+isBoxedWord8CmpOp = (`Set.member` boxedWord8CmpOpSet)
+
+-- | Any boxed scalar primop (@Char#@ or @Word8#@ family).
+isBoxedScalarOp :: String -> Bool
+isBoxedScalarOp name = isBoxedCharOp name || isBoxedWord8Op name
 
 -- | Profiling\/debugging primops (verified stubs).
 isProfilingOp :: String -> Bool
