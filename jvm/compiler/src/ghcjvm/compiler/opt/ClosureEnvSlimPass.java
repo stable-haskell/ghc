@@ -301,6 +301,23 @@ public final class ClosureEnvSlimPass implements JstgPass {
    * all closure binds (self/cycle mentions make the mention analysis
    * there conservative by design). Gates are purely structural: rhs
    * shape plus mention liveness, never names or modules.
+   *
+   * <p>Note [Rec-group inward used sets]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * In a recursive group every right-hand-side and body mention of a
+   * group key resolves to the group binder, never to a same-keyed outer
+   * capture. The threaded scope therefore gains the group keys for the
+   * body walk in both group kinds, and the reference sets returned to
+   * the enclosing level (used and mention alike) have the group keys
+   * removed for recursive groups. Without this, {@code rec g = ...g...}
+   * inside a closure capturing an outer {@code g} leaked the group key
+   * into the enclosing used set and pinned the shadowed outer capture
+   * in every enclosing environment; with it the shadowed capture sinks
+   * while every genuine outer reference (a key that is not a group key,
+   * referenced unshadowed) is kept exactly as before. No bind is
+   * pruned by this rule: recursive-group binds keep the scalar-sink
+   * discipline above, so liveness outcomes are unchanged and only the
+   * leaked used-set entries disappear.
    */
   private SlimResult slimLetUsed(OptCtx ctx, LetE l, Map<String, Integer> tScope,
       Map<String, Integer> eScope) {
@@ -343,19 +360,20 @@ public final class ClosureEnvSlimPass implements JstgPass {
         }
       }
     }
-    // 2. Slim the body. The threaded scope gains the group keys for a
-    // non-recursive group (references from the body resolve inward);
-    // the mention scope stays fresh, mirroring the old fixpoint.
+    // 2. Slim the body. The threaded scope gains the group keys (see
+    // Note [Rec-group inward used sets]): body references to group keys
+    // resolve inward in both group kinds; the mention scope stays fresh,
+    // mirroring the old fixpoint.
     Set<String> bodyT = new HashSet<>();
     Set<String> bodyE = new HashSet<>();
     Map<String, Integer> bodyEScope = new HashMap<>();
     // Pre-sized from the group size (see Note [B3 Opt Pass Throughput]).
     List<String> tAdded = new ArrayList<>(l.binds().size());
-    if (!l.rec()) {
-      for (Bind b : l.binds()) {
-        scopeAdd(tScope, b.binder().id().key());
-        tAdded.add(b.binder().id().key());
-      }
+    Set<String> groupKeys = new HashSet<>((l.binds().size() * 2) + 1);
+    for (Bind b : l.binds()) {
+      scopeAdd(tScope, b.binder().id().key());
+      tAdded.add(b.binder().id().key());
+      groupKeys.add(b.binder().id().key());
     }
     Expr newBody = slimUsed(ctx, l.body(), tScope, bodyT, bodyEScope, bodyE);
     for (String k : tAdded) {
@@ -428,7 +446,12 @@ public final class ClosureEnvSlimPass implements JstgPass {
     }
     if (binds.isEmpty()) {
       Set<String> tRefs = new HashSet<>(bodyT);
-      return new SlimResult(newBody, tRefs, new HashSet<>(bodyE));
+      Set<String> eRefs = new HashSet<>(bodyE);
+      if (l.rec()) {
+        tRefs.removeAll(groupKeys);
+        eRefs.removeAll(groupKeys);
+      }
+      return new SlimResult(newBody, tRefs, eRefs);
     }
     // 4. Reference sets for the enclosing level, over the surviving binds.
     Set<String> tRefs = new HashSet<>(bodyT);
@@ -438,6 +461,14 @@ public final class ClosureEnvSlimPass implements JstgPass {
         tRefs.addAll(bindT.get(i));
         eRefs.addAll(bindE.get(i));
       }
+    }
+    // See Note [Rec-group inward used sets]: in a recursive group every
+    // rhs/body mention of a group key resolves to the group binder, so
+    // group keys never leak into the enclosing used/mention sets (a
+    // same-keyed outer capture shadowed by the group then sinks).
+    if (l.rec()) {
+      tRefs.removeAll(groupKeys);
+      eRefs.removeAll(groupKeys);
     }
     if (!nestedChanged && !prunedAny && newBody == l.body()) {
       return new SlimResult(l, tRefs, eRefs);

@@ -1045,14 +1045,46 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
      * substitution (see Note [Saturated singleton-target eval
      * devirtualization]), or null when any fail-closed condition trips.
      */
+    /*
+     * Note [Saturated thunk-body points-to]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * A 0-arg thunk whose (peeled) body is a saturated application
+     * {@code t = mk a1..an} evaluates exactly the saturated call, so
+     * points-to resolution of {@code t} follows the same beta-substitution
+     * as a direct {@code case (mk a1..an) of ...} scrutinee (see Note
+     * [Saturated singleton-target eval devirtualization]); likewise a
+     * saturated callee whose body is a nullary application to a known
+     * thunk {@code mk p = t} / {@code mk p = tc} (a {@code ConRhs} or
+     * 0-arg closure thunk) resolves through that thunk. Both hops share
+     * the one {@code visiting} set with {@link #resolveVar}: every hop
+     * adds its callee/thunk key before descending and never removes it,
+     * so a saturated cycle ({@code t = mk av}, {@code mk p = t}) revisits
+     * a key and fails closed with UNKNOWN/null instead of ping-ponging
+     * between the two resolvers (termination is the shared visited set,
+     * not either depth counter). Fail closed unchanged: {@code $jvmDirect}
+     * callees, shadowed/aliased saturated callees, arity mismatch,
+     * dead-end saturated callees, non-atomic substituted fields, and
+     * fields unbound at the use site ({@link #argsBound} in
+     * {@link #materialize}) all keep the call.
+     */
     private Target.KnownCon resolveAppCon(App a, Set<String> visiting, int depth) {
       if (depth > MAX_APP_CHAIN || a.fun() == null) {
         return null;
       }
       String funKey = a.fun().key();
       String funName = a.fun().name();
-      if ((funName != null && funName.endsWith(JVM_DIRECT_SUFFIX))
-          || binderKnown.containsKey(funKey) || binderAlias.containsKey(funKey)
+      if (funName != null && funName.endsWith(JVM_DIRECT_SUFFIX)) {
+        return null;
+      }
+      // See Note [Saturated thunk-body points-to]: a nullary hop resolves
+      // through points-to (case-binder known values, aliases, ConRhs and
+      // 0-arg closure thunks), sharing the visited set so cycles fail
+      // closed instead of diverging between the two resolvers.
+      if (a.args().isEmpty()) {
+        Target t = resolveVar(funKey, visiting, 0);
+        return t instanceof Target.KnownCon kc ? kc : null;
+      }
+      if (binderKnown.containsKey(funKey) || binderAlias.containsKey(funKey)
           || shadow.containsKey(funKey) || !visiting.add(funKey)) {
         return null;
       }
@@ -1277,8 +1309,15 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
         if (body instanceof ConE ce) {
           return new Target.KnownCon(ce.con(), ce.args());
         }
-        if (body instanceof App a && a.args().isEmpty() && a.fun() != null) {
-          return resolveVar(a.fun().key(), visiting, depth + 1);
+        if (body instanceof App a && a.fun() != null) {
+          if (a.args().isEmpty()) {
+            return resolveVar(a.fun().key(), visiting, depth + 1);
+          }
+          // See Note [Saturated thunk-body points-to]: a saturated thunk
+          // body resolves by the same beta-substitution as a direct
+          // saturated scrutinee, sharing the visited set (cycle fail-closed).
+          Target.KnownCon resolved = resolveAppCon(a, visiting, 0);
+          return resolved != null ? resolved : Target.Unknown.INSTANCE;
         }
       }
       return Target.Unknown.INSTANCE;

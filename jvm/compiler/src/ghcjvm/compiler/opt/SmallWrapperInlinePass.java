@@ -119,6 +119,23 @@ import java.util.Set;
  * wrapper inline] for the saturated-call discipline this complements
  * (thunks never beta-reduce; guarded alias copies are the whole rule).
  *
+ * <p>Note [Tick-wrapped trivial thunk bypass]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A trivial thunk whose body is a bounded nest of cost-centre ticks
+ * around one saturated application, {@code w = Tick(tk, g a1..an)},
+ * bypasses exactly like the bare alias of Note [Trivial thunk bypass]:
+ * registration peels at most {@link #MAX_THUNK_TICKS} tick layers to
+ * validate the application (self-target, string-literal, and local
+ * actual gates unchanged), stores the whole ticked body as the
+ * template, and charges each copy its full template node count (ticks
+ * plus application plus actuals) against the standing site/node
+ * budgets. The copy keeps the tick nest intact at the use site, where
+ * it fires at the same evaluation point entering {@code w} fired it,
+ * re-driven through the rewriter under the chain guard so
+ * ticked-thunk-to-wrapper hops collapse in the same sweep. Deeper
+ * nests, null tick bodies, and non-application cores register nothing
+ * (fail closed). See Note [Trivial thunk bypass] for the bare form.
+ *
  * <p>Note [Wrapper inline preserves string literal actuals]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * An expression-level string literal materializes as a static
@@ -198,6 +215,13 @@ public final class SmallWrapperInlinePass implements JstgPass {
    */
   static final int MAX_BODY_NODES = 48;
 
+  /**
+   * Maximum tick layers peeled from a trivial-thunk body (see Note
+   * [Tick-wrapped trivial thunk bypass]). SCC/tick wrappers carry one or
+   * two layers in practice; deeper nests stay thunk calls (fail closed).
+   */
+  static final int MAX_THUNK_TICKS = 8;
+
   /** Maximum inlined sites per wrapper (code-growth budget). */
   static final int MAX_SITES_PER_WRAPPER = 64;
 
@@ -262,7 +286,7 @@ public final class SmallWrapperInlinePass implements JstgPass {
     // See Note [Trivial thunk bypass]: zero-formal alias templates, keyed
     // disjointly from the wrapper map (formals decide which map a key
     // could ever enter).
-    Map<String, App> thunks = new HashMap<>();
+    Map<String, Expr> thunks = new HashMap<>();
     Set<String> ambiguous = new HashSet<>();
     // See Note [Small wrapper inline]: a filed frontend one_shot mark
     // fails closed, so collect the marked top-level keys up front. Keyed
@@ -473,7 +497,7 @@ public final class SmallWrapperInlinePass implements JstgPass {
     final OptCtx ctx;
     final Map<String, Wrapper> wrappers;
     /** Trivial thunk templates by key (see Note [Trivial thunk bypass]). */
-    final Map<String, App> thunks;
+    final Map<String, Expr> thunks;
     final Set<String> avoid;
     final Map<String, Integer> perWrapper = new HashMap<>();
     /** Node-weighted charges per wrapper (see Note [Nested-closure monomorphic wrapper inline]). */
@@ -491,7 +515,7 @@ public final class SmallWrapperInlinePass implements JstgPass {
     int total = 0;
     int seq = 0;
 
-    State(OptCtx ctx, Map<String, Wrapper> wrappers, Map<String, App> thunks, Set<String> avoid) {
+    State(OptCtx ctx, Map<String, Wrapper> wrappers, Map<String, Expr> thunks, Set<String> avoid) {
       this.ctx = ctx;
       this.wrappers = wrappers;
       this.thunks = thunks;
@@ -506,7 +530,7 @@ public final class SmallWrapperInlinePass implements JstgPass {
    * untouched (fail closed).
    */
   private static void register(Bind b, Map<String, Integer> topCounts,
-      Map<String, Wrapper> wrappers, Map<String, App> thunks, Set<String> ambiguous,
+      Map<String, Wrapper> wrappers, Map<String, Expr> thunks, Set<String> ambiguous,
       Set<String> oneShotKeys, OptCtx ctx) {
     if (!(b.rhs() instanceof Closure cl)) {
       return;
@@ -589,11 +613,25 @@ public final class SmallWrapperInlinePass implements JstgPass {
    * non-string literal, and the target must not be the thunk itself.
    */
   private static void registerThunk(Bind b, Closure cl, Map<String, Integer> topCounts,
-      Map<String, App> thunks, Set<String> ambiguous, Set<String> oneShotKeys, OptCtx ctx) {
+      Map<String, Expr> thunks, Set<String> ambiguous, Set<String> oneShotKeys, OptCtx ctx) {
     if (!UPDATE_REENTRANT.equals(cl.update()) || cl.deadEnd() || !AGNOSTIC_CCS.contains(cl.ccs())) {
       return;
     }
-    if (!(cl.body() instanceof App app) || app.fun() == null) {
+    // See Note [Tick-wrapped trivial thunk bypass]: peel a bounded tick
+    // nest to the application; the ticks stay on the stored template and
+    // fire at the copied site exactly as entering the thunk fired them.
+    Expr core = cl.body();
+    int tickLayers = 0;
+    while (core instanceof TickE tk) {
+      if (++tickLayers > MAX_THUNK_TICKS) {
+        return;
+      }
+      core = tk.body();
+      if (core == null) {
+        return;
+      }
+    }
+    if (!(core instanceof App app) || app.fun() == null) {
       return;
     }
     for (Ident f : cl.free()) {
@@ -630,7 +668,7 @@ public final class SmallWrapperInlinePass implements JstgPass {
       ambiguous.add(key);
       return;
     }
-    thunks.put(key, app);
+    thunks.put(key, cl.body());
     ctx.recordMatch(NAME, WRAP_INLINE);
   }
 
@@ -856,6 +894,28 @@ public final class SmallWrapperInlinePass implements JstgPass {
   }
 
   /**
+   * Node charge of one registered thunk template: tick layers plus the
+   * application plus its actuals (see Note [Tick-wrapped trivial thunk
+   * bypass]). Registered templates always peel to an application; any
+   * other core charges the tick layers alone (fail-closed accounting).
+   */
+  private static int templateNodes(Expr template) {
+    int nodes = 1;
+    Expr core = template;
+    while (core instanceof TickE tk) {
+      nodes++;
+      core = tk.body();
+      if (core == null) {
+        return nodes;
+      }
+    }
+    if (core instanceof App app && app.args() != null) {
+      nodes += app.args().size();
+    }
+    return nodes;
+  }
+
+  /**
    * Beta-reduce one saturated call to a small wrapper. Returns the
    * original application when the site fails closed (unknown callee,
    * arity mismatch, shadowed free key, growth budget spent, or a capture
@@ -869,10 +929,10 @@ public final class SmallWrapperInlinePass implements JstgPass {
     // alias thunk becomes a copy of its template application, re-driven
     // under the chain guard. Shadowed sites, sites with arguments, spent
     // budgets, and in-progress cycles keep the thunk entry (fail closed).
-    App template = st.thunks.get(funKey);
+    Expr template = st.thunks.get(funKey);
     if (template != null && a.args().isEmpty() && !scope.isBound(funKey)
         && !st.chainSet.contains(funKey)) {
-      int nodes = 1 + template.args().size();
+      int nodes = templateNodes(template);
       if (st.total >= MAX_SITES_PER_DOC
           || st.perWrapper.getOrDefault(funKey, 0) >= MAX_SITES_PER_WRAPPER
           || st.totalNodes + nodes > MAX_INLINE_NODES_PER_DOC
@@ -887,7 +947,7 @@ public final class SmallWrapperInlinePass implements JstgPass {
         st.nodesPerWrapper.put(funKey, st.nodesPerWrapper.getOrDefault(funKey, 0) + nodes);
         bumpCount(st.perWrapper, funKey);
         st.ctx.recordRewrite(NAME, WRAP_INLINE);
-        return rewriteExpr(st, new App(template.fun(), template.args()), scope);
+        return rewriteExpr(st, template, scope);
       } finally {
         st.chain.removeLast();
         st.chainSet.remove(funKey);
