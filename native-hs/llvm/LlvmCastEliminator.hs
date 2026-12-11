@@ -27,8 +27,9 @@
 --   @getelementptr i8, ptr p, off@ (pointer-sized add and base, and an
 --   integer-typed offset, only);
 -- * drops @inttoptr@ applied to an already-@ptr@-typed value at the
---   same destination type, identity @T -> T@ and opaque
---   @TyPtr -> TyPtr@ 'CBitCast's;
+--   same destination type, identity @T -> T@, opaque
+--   @TyPtr -> TyPtr@ and global-address-to-@TyPtr@ 'CBitCast's
+--   (W282), and null-constant @bitcast@s to a pointer type;
 -- * folds constant casts ('ConstIntToPtr'\/'ConstPtrToInt' round-trips,
 --   @bitcast (global -> ptr)@), each guarded by the same
 --   pointer-sized-launder and result-type-preservation checks;
@@ -161,6 +162,10 @@ constFold tbl c = case c of
     let inner' = constFold tbl inner
     in case inner' of
       ConstGlobalAddr g | isPtrTy t -> ConstGlobalAddr g
+      -- W282: a null @bitcast@ to a pointer type is the null itself
+      -- (the constant takes its type from context under opaque @ptr@).
+      ConstNull | isPtrTy t -> ConstNull
+      ConstZeroInit | isPtrTy t -> ConstZeroInit
       _ | constTypeOf inner' == Just t -> inner'
         | otherwise -> ConstBitCast t inner'
   ConstGep inb st base idxs
@@ -580,6 +585,12 @@ foldInst ctx tys im fm inst = case inst of
       _ -> case rv of
         ValConst c
           | constTypeOf (constFold (ctxTbl ctx) c) == Just dt -> Just rv
+        -- W282: a global address is an opaque @ptr@, so @bitcast@ to
+        -- 'TyPtr' is the identity. ('valTypeOf' only recovers function
+        -- globals, so non-function globals reach this arm.) Any other
+        -- destination (e.g. an address-space change) survives.
+        ValGlobal _
+          | dt == TyPtr -> Just rv
         ValTmp j -> case instBehind im (ValTmp j) of
           -- B3-W183: @bitcast (ptrtoint p)@ to a pointer type is @p@
           -- only over a pointer-sized launder: the integer

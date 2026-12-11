@@ -33,12 +33,15 @@ module LlvmTypedClosureBuilder
   , checkThunkPayload
   , checkPapArity
   , checkFieldIndex
+  , checkFieldType
+  , fieldType
   , checkAlignBytes
   , mkConGlobalChecked
   , mkThunkGlobalChecked
   , gepFieldChecked
   , loadFieldChecked
   , storeFieldChecked
+  , storeFieldTypedChecked
   ) where
 
 import LlvmBitcodeAst
@@ -307,6 +310,31 @@ checkFieldIndex (TyStruct _ fields) k
 checkFieldIndex sty _ =
   Left ("field access on non-struct type: " ++ show sty)
 
+-- | The declared type of struct field @k@, when @sty@ is a struct and
+-- @k@ is in range (W282).
+fieldType :: LlvmType -> Int -> Maybe LlvmType
+fieldType (TyStruct _ fields) k
+  | k >= 0 = indexList fields k
+  | otherwise = Nothing
+fieldType _ _ = Nothing
+
+-- | Refuse a field access whose stated type disagrees with the
+-- struct's declared field type (W282): under opaque pointers a
+-- mismatched load\/store type is exactly what @opt -passes=verify@
+-- rejects, so the checked constructors refuse it up front. Index
+-- refusal is inherited from 'checkFieldIndex'.
+checkFieldType :: LlvmType -> Int -> LlvmType -> Either String ()
+checkFieldType sty k ft = case checkFieldIndex sty k of
+  Left e -> Left e
+  Right () -> case fieldType sty k of
+    Just declared
+      | declared == ft -> Right ()
+      | otherwise ->
+          Left ("field type mismatch at " ++ show k ++ ": declared "
+            ++ show declared ++ ", stated " ++ show ft)
+    Nothing ->
+      Left ("field index out of range: " ++ show k)
+
 -- | Refuse alignments LLVM rejects: @Nothing@ (unspecified) is fine,
 -- otherwise the byte count must be a power of two within the
 -- writer's range.
@@ -344,10 +372,11 @@ gepFieldChecked base sty k = case checkFieldIndex sty k of
   Left e -> Left e
   Right () -> Right (gepField base sty k)
 
--- | 'loadField' guarded by the field-index check.
+-- | 'loadField' guarded by the field-index and field-type checks
+-- (W282: the stated load type must be the declared field type).
 loadFieldChecked :: LlvmValue -> LlvmType -> Int -> LlvmType
                  -> Either String (Cb LlvmValue)
-loadFieldChecked base sty k ft = case checkFieldIndex sty k of
+loadFieldChecked base sty k ft = case checkFieldType sty k ft of
   Left e -> Left e
   Right () -> Right (loadField base sty k ft)
 
@@ -357,3 +386,14 @@ storeFieldChecked :: LlvmValue -> LlvmType -> Int -> LlvmValue
 storeFieldChecked base sty k val = case checkFieldIndex sty k of
   Left e -> Left e
   Right () -> Right (storeField base sty k val)
+
+-- | 'storeField' additionally guarded by the declared field type
+-- (W282): callers stating the field type get the same fail-closed
+-- check 'loadFieldChecked' applies, instead of a raw store whose
+-- value type only the verifier would catch.
+storeFieldTypedChecked :: LlvmValue -> LlvmType -> Int -> LlvmType
+                       -> LlvmValue -> Either String (Cb ())
+storeFieldTypedChecked base sty k ft val =
+  case checkFieldType sty k ft of
+    Left e -> Left e
+    Right () -> Right (storeField base sty k val)

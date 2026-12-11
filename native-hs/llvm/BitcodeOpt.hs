@@ -42,7 +42,9 @@
 --   the transitive closure over 'ValGlobal'\/'ConstGlobalAddr' (plus
 --   alias-target and prefix-data) references.
 -- * 'bcCanonicalClean': folds identity @getelementptr@s (every index
---   a constant zero) to their base pointer, forwards single-arm
+--   a constant zero, plain or typed-integer-null; W282) to their base
+--   pointer, folds opaque-pointer identity @bitcast@s over syntactic
+--   pointer sources (W282), forwards single-arm
 --   @phi@s and same-value @phi@s over non-SSA values, forwards
 --   identical-arm @select@s, and sweeps the orphaned pure producers
 --   with 'bcTrivialDce'. Every replacement value is an operand of
@@ -1366,6 +1368,12 @@ foldCanon flat ridOf = go Map.empty (zip [0 ..] flat)
       -- Both arms are the same operand.
       ISelect _ _ t e
         | t == e -> Just t
+      -- W282: an opaque-pointer identity @bitcast@ over a syntactically
+      -- pointer source (a global address, a global-address constant,
+      -- or an already-@ptr@-typed constant) forwards its source. Any
+      -- other destination (address-space change, integer) survives.
+      ICast CBitCast v TyPtr
+        | isOpaquePtrSrc v -> Just v
       _ -> Nothing
     isZero :: LlvmValue -> Bool
     isZero v = case v of
@@ -1374,10 +1382,26 @@ foldCanon flat ridOf = go Map.empty (zip [0 ..] flat)
       -- it is classified here.
       ValConst (ConstInt _ 0) -> True
       ValConst _ -> False
+      -- W282: typed integer nulls are zero indices too (emitters spell
+      -- the struct step this way); a pointer-typed null is malformed
+      -- here and never counts.
+      ValConstTy (TyInt _) ConstNull -> True
+      ValConstTy (TyInt _) ConstZeroInit -> True
       ValConstTy _ _ -> False
       ValArg _ -> False
       ValTmp _ -> False
       ValGlobal _ -> False
+    -- | Syntactically-pointer sources for the W282 identity-bitcast
+    -- fold; every other 'LlvmValue' constructor is explicitly not one.
+    isOpaquePtrSrc :: LlvmValue -> Bool
+    isOpaquePtrSrc v = case v of
+      ValGlobal _ -> True
+      ValConst (ConstGlobalAddr _) -> True
+      ValConst _ -> False
+      ValConstTy TyPtr _ -> True
+      ValConstTy _ _ -> False
+      ValArg _ -> False
+      ValTmp _ -> False
     isTmp :: LlvmValue -> Bool
     isTmp v = case v of
       -- Only temporaries are SSA-carried (no wildcard) so a future
