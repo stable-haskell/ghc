@@ -556,7 +556,10 @@ public final class SourceDriver {
       // carry the frontend's own diagnostics instead.
       "-keep-hi-files", "-user-package-db", "-no-global-package-db",
       "-clear-package-db", "-hide-all-plugin-packages",
-      "-trust-all-packages", "-rdynamic", "-no-link", "-shared",
+      // W285: -distrust-all-packages exact-match only: without it the
+      // joined-prefix lane splits it at -distrust (stock GHC 9.14
+      // lists it as its own NoArg flag, verified -c rc 0 silent).
+      "-trust-all-packages", "-distrust-all-packages", "-rdynamic", "-no-link", "-shared",
       "-staticlib", "-split-sections", "-ticky",
       "-eventlog", "-syslib", "-no-user-package-conf",
       "-include-cpp-deps", "-include-pkg-deps", "-dep-makefile",
@@ -1640,6 +1643,67 @@ public final class SourceDriver {
         || token.equals("-Wwarn=") || token.equals("-Wno-error=");
   }
 
+  /*
+   * Note [W285 sourceless -unit @file make lane]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Stock `ghc --make -unit @<file>` takes its targets from the unit
+   * definition file (e.g. `-i -i. A -reexported-module B ...
+   * -this-unit-id unit-warnings`): no positional operand exists, so
+   * the driver answered no-input-files (or a fabricated source name)
+   * instead of letting the frontend emit the unit diagnostics
+   * (GHC-38189/GHC-68286). Resolve the file's bare target words
+   * (value-flag pairs consumed exactly like the argv lane) as the
+   * operands; `-unit @<file>` itself still rides verbatim for the
+   * frontend's own wording. Missing, oversized, absolute, or
+   * escaping unit files yield no targets and keep the fail-closed
+   * no-input-files refusal.
+   */
+  private static java.util.List<String> unitFileTargets(
+      java.nio.file.Path cwd, java.util.List<String> frontendArgs) {
+    java.util.List<String> targets = new java.util.ArrayList<>();
+    for (int k = 0; k + 1 < frontendArgs.size(); k++) {
+      if (!frontendArgs.get(k).equals("-unit")) {
+        continue;
+      }
+      String value = frontendArgs.get(k + 1);
+      if (!value.startsWith("@") || value.length() < 2) {
+        continue;
+      }
+      String rel = value.substring(1);
+      if (java.nio.file.Path.of(rel).isAbsolute() || rel.indexOf('\0') >= 0) {
+        continue;
+      }
+      java.nio.file.Path file = cwd.resolve(rel).normalize();
+      if (!file.startsWith(cwd) || !java.nio.file.Files.isRegularFile(file)) {
+        continue;
+      }
+      String text;
+      try {
+        if (java.nio.file.Files.size(file) > 1_000_000L) {
+          continue;
+        }
+        text = java.nio.file.Files.readString(file, java.nio.charset.StandardCharsets.UTF_8);
+      } catch (java.io.IOException | RuntimeException e) {
+        continue;
+      }
+      String[] tokens = text.trim().split("\\s+");
+      for (int j = 0; j < tokens.length; j++) {
+        String tok = tokens[j];
+        if (tok.isEmpty()) {
+          continue;
+        }
+        if (FRONTEND_VALUE_FLAGS.contains(tok) || tok.equals("-o")) {
+          j++;
+          continue;
+        }
+        if (!tok.startsWith("-")) {
+          targets.add(tok);
+        }
+      }
+    }
+    return targets;
+  }
+
   private static boolean consumesJoinedValue(String token) {
     return FRONTEND_VALUE_FLAGS.contains(token)
         || NativeAssets.isBareOptPrefix(token)
@@ -2165,7 +2229,21 @@ public final class SourceDriver {
       if (trailingMissingArg != null) {
         return missingArgumentError(trailingMissingArg);
       }
-      return noInputFilesError();
+      // W285: sourceless `--make -unit @<file>` takes its operands
+      // from the unit definition (see unitFileTargets); no targets
+      // keeps the fail-closed no-input-files refusal.
+      if (makeSeen) {
+        java.nio.file.Path cwdNow = java.nio.file.Path
+            .of(System.getProperty("user.dir", ".")).toAbsolutePath().normalize();
+        java.util.List<String> unitTargets = unitFileTargets(cwdNow, extraFrontendArgs);
+        for (String target : unitTargets) {
+          sourceArgs.add(target);
+          sourceExtensions.add(null);
+        }
+      }
+      if (sourceArgs.isEmpty()) {
+        return noInputFilesError();
+      }
     }
     java.nio.file.Path cwd =
         java.nio.file.Path.of(System.getProperty("user.dir", ".")).toAbsolutePath();

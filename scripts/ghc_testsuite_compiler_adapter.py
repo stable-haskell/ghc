@@ -4076,17 +4076,28 @@ def _align_make_progress(out: bytes, err: bytes, argv: list[str],
 # write stdout first unconditionally, inverting the depanal
 # shape. :func:`_diag_first` recognises exactly the anchored
 # ``<no location info>:`` head (after any leading blank lines the
-# frontend envelope leaves); the forwarding paths then write
-# stderr first and :func:`_align_make_progress` keeps the
+# frontend envelope leaves) carrying one of the four depanal
+# diagnostic codes (``Codes.hs``: DriverMissingHomeModules 32850,
+# DriverUnknownHiddenModules 38189, DriverUnknownReexportedModules
+# 68286, DriverUnusedPackages 42258); the forwarding paths then
+# write stderr first and :func:`_align_make_progress` keeps the
 # synthesised ``Linking`` line after progress on stdout. Every
 # other shape keeps the progress-first order byte-identical, and
 # separately-captured streams are unaffected (write order only).
+# W285: the Safe Haskell package-trust error (GHC-08674,
+# ``checkPkgTrust`` during compilation) is also ``<no location
+# info>:`` shaped but logged *after* progress (``Check08`` golden),
+# so the bare prefix alone inverted it ahead of progress.
 _NO_LOCATION_PREFIX = b"<no location info>:"
+_DEPANAL_HEAD_RE = re.compile(
+    rb"(?m)^<no location info>:[^\r\n]*\[GHC-(?:32850|38189|68286|42258)\]")
 
 
 def _diag_first(err: bytes) -> bool:
     """True when ``err`` opens with a depanal ``<no location info>:`` head."""
-    return err.lstrip(b"\r\n").startswith(_NO_LOCATION_PREFIX)
+    head = err.lstrip(b"\r\n")
+    return head.startswith(_NO_LOCATION_PREFIX) and \
+        _DEPANAL_HEAD_RE.match(head) is not None
 
 
 def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
@@ -4901,6 +4912,14 @@ def forward_worker_result(result: tuple[int, str, str],
         out_b = strip_make_progress(out_b)
     mapped_rc = _forwarded_exit_code(rc, err_b)
     err_b = forward_compiler_stderr(err_b, keep_progress=keep)
+    # W285: the warm route must align kept --make progress exactly
+    # like the cold route (see Note [W269 make-progress link-step
+    # alignment]): link-step totals, source-stem objects, and the
+    # synthesised Linking line. Without it the socket-served
+    # multimod goldens (DefaultImport*, overloadedrecfldsfail04)
+    # differed from the cold route on progress bytes alone.
+    if keep:
+        out_b, err_b = _align_make_progress(out_b, err_b, argv, rc == 0)
     # See Note [W277 depanal diagnostic-first merged order].
     if keep and out_b and _diag_first(err_b):
         sys.stderr.buffer.write(err_b)
