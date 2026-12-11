@@ -184,6 +184,7 @@ import CilAst
   , Label (..)
   , SwitchPlan (..)
   , denseSwitch
+  , staticRodataInstrs
   , mscorlibRef
   , rtConsole
   , rtEnvironment
@@ -2540,6 +2541,45 @@ hexNibble c
   | c >= 'a' && c <= 'f' = Just (fromEnum c - fromEnum 'a' + 10)
   | otherwise = Nothing
 
+-- | Strict UTF-8 decoding of literal bytes (see Note [Static
+-- UTF-8/CString Rodata]). Overlong forms, surrogates, truncated
+-- sequences, and code points above U+10FFFF refuse ('Nothing');
+-- callers fall back to the byte-wise Latin-1 reading so lowering
+-- stays total and never crashes on a malformed literal.
+decodeUtf8Bytes :: [Int] -> Maybe String
+decodeUtf8Bytes [] = Just []
+decodeUtf8Bytes (b0 : b1 : b2 : b3 : rest)
+  | utf8In 0xF0 0xF4 b0 && utf8Cont b1 && utf8Cont b2 && utf8Cont b3
+    && (b0 /= 0xF0 || b1 >= 0x90) && (b0 /= 0xF4 || b1 <= 0x8F) =
+      utf8Emit (((b0 - 0xF0) * 64 + (b1 - 0x80)) * 64 * 64
+        + (b2 - 0x80) * 64 + (b3 - 0x80)) (decodeUtf8Bytes rest)
+decodeUtf8Bytes (b0 : b1 : b2 : rest)
+  | utf8In 0xE0 0xEF b0 && utf8Cont b1 && utf8Cont b2
+    && (b0 /= 0xE0 || b1 >= 0xA0) && (b0 /= 0xED || b1 <= 0x9F) =
+      utf8Emit ((b0 - 0xE0) * 64 * 64 + (b1 - 0x80) * 64 + (b2 - 0x80))
+        (decodeUtf8Bytes rest)
+decodeUtf8Bytes (b0 : b1 : rest)
+  | utf8In 0xC2 0xDF b0 && utf8Cont b1 =
+      utf8Emit ((b0 - 0xC0) * 64 + (b1 - 0x80)) (decodeUtf8Bytes rest)
+decodeUtf8Bytes (b0 : rest)
+  | b0 >= 0 && b0 < 0x80 = (toEnum b0 :) <$> decodeUtf8Bytes rest
+  | otherwise = Nothing
+
+-- | Byte-range test for 'decodeUtf8Bytes'.
+utf8In :: Int -> Int -> Int -> Bool
+utf8In lo hi v = v >= lo && v <= hi
+
+-- | UTF-8 continuation-byte test (0x80..0xBF).
+utf8Cont :: Int -> Bool
+utf8Cont v = utf8In 0x80 0xBF v
+
+-- | Emit one decoded code point, refusing surrogates and values
+-- above U+10FFFF.
+utf8Emit :: Int -> Maybe String -> Maybe String
+utf8Emit cp ms
+  | cp < 0 || cp > 0x10FFFF || utf8In 0xD800 0xDFFF cp = Nothing
+  | otherwise = (toEnum cp :) <$> ms
+
 -- | Lower a JSTG literal to its CIL type and loading code.
 lowerLiteral :: Ast.AstLiteral -> Either String (CilType, [CilInstr])
 lowerLiteral lit = case lit of
@@ -2548,9 +2588,23 @@ lowerLiteral lit = case lit of
     n <- maybe (Left ("bad char literal: " ++ val)) Right (parseDec val)
     when (n < 0 || n > 1114111) (Left ("char literal out of range: " ++ val))
     Right (TInt32, [ILdcI4 (fromInteger n)])
+  -- Note [Static UTF-8/CString Rodata]
+  -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  -- A string literal is an 'Addr#' rodata table, not a managed
+  -- string: GHC stores primitive literals as their UTF-8 (or
+  -- Latin-1, for @unpackCString#@) byte sequence, and every
+  -- address-relative lane ('indexCharOffAddr#', 'plusAddr#',
+  -- 'eqAddr#', the byte blits) reads those bytes. Materializing
+  -- the literal as a 'GhcByteArray'-backed 'GhcAddr' via
+  -- 'staticRodataInstrs' makes all of those lanes exact.
+  -- Character-spine consumers ('unpackCString#' family) decode
+  -- the same bytes at compile time in 'lowerUnpackW' instead of
+  -- casting the address to a string. Invalid hex refuses here,
+  -- before any code is emitted.
   Ast.StringLiteral hexText -> do
     bytes <- maybe (Left "bad string literal hex") Right (hexBytes hexText)
-    Right (TString, [ILdStr (map toEnum bytes)])
+    Right (TObject, staticRodataInstrs byteArrayNew byteArraySetByte
+      ghcAddrNew bytes)
   Ast.FloatBits bits -> do
     bytes <- maybe (Left "bad float literal bits") Right (hexBytes bits)
     when (length bytes /= 4) (Left "bad float literal width")
@@ -2665,6 +2719,7 @@ primTable = Map.fromList $
       , (["xor#", "xorI#", "xor64#", "xorInt64#", "xorWord64#"], PArith IXor)
       , (["uncheckedShiftL#", "uncheckedIShiftL#", "uncheckedShiftL64#",
           "uncheckedIShiftL64#", "uncheckedShiftLInt64#", "uncheckedIShiftLInt64#",
+          "uncheckedShiftLWord#", "uncheckedIShiftLWord#",
           "uncheckedShiftLWord64#", "uncheckedIShiftLWord64#"], PShift IShl)
       , (["uncheckedShiftRA#", "uncheckedIShiftRA#", "uncheckedShiftRA64#",
           "uncheckedIShiftRA#", "uncheckedIShiftRA64#", "uncheckedShiftRAInt64#",
@@ -2672,6 +2727,8 @@ primTable = Map.fromList $
       -- The Word64 arithmetic-right spelling is logical in GHC
       -- (defined through the RL lane), so it rides 'IShrUn'.
       , (["uncheckedShiftRAWord64#", "uncheckedIShiftRAWord64#",
+          "uncheckedShiftRAWord#", "uncheckedIShiftRAWord#",
+          "uncheckedShiftRLWord#", "uncheckedIShiftRLWord#",
           "uncheckedShiftRLWord64#", "uncheckedIShiftRLWord64#"], PShift IShrUn)
       , (["uncheckedShiftRL#", "uncheckedIShiftRL#", "uncheckedShiftRL64#",
           "uncheckedIShiftRL#", "uncheckedIShiftRL64#", "uncheckedShiftRLInt64#",
@@ -2711,8 +2768,8 @@ primTable = Map.fromList $
   ] ++
   [ (name, (TInt32, shape))
   | (names, shape) <-
-      [ (["eqChar#"], PCmpEq)
-      , (["neChar#"], PCmpNe)
+      [ (["eqChar#", "eqWord8#", "eqWord16#", "eqWord32#"], PCmpEq)
+      , (["neChar#", "neWord8#", "neWord16#", "neWord32#"], PCmpNe)
       , (["ltChar#"], PCmpLt)
       , (["leChar#"], PCmpLe)
       , (["gtChar#"], PCmpGt)
@@ -2732,14 +2789,22 @@ primTable = Map.fromList $
       , (["notWord8#", "notWord16#", "notWord32#"], PNot)
       , (["uncheckedShiftRLInt8#", "uncheckedShiftRLInt16#",
           "uncheckedShiftRLInt32#"], PShift IShrUn)
-      , (["ltInt32#", "ltInt16#", "ltInt8#",
-          "ltWord8#", "ltWord16#", "ltWord32#"], PCmpLt)
-      , (["leInt32#", "leInt16#", "leInt8#",
-          "leWord8#", "leWord16#", "leWord32#"], PCmpLe)
-      , (["gtInt32#", "gtInt16#", "gtInt8#",
-          "gtWord8#", "gtWord16#", "gtWord32#"], PCmpGt)
-      , (["geInt32#", "geInt16#", "geInt8#",
-          "geWord8#", "geWord16#", "geWord32#"], PCmpGe)
+      , (["uncheckedShiftLInt32#", "uncheckedIShiftLInt32#",
+          "uncheckedShiftLWord8#", "uncheckedShiftLWord16#",
+          "uncheckedShiftLWord32#", "uncheckedIShiftLWord32#"], PShift IShl)
+      , (["uncheckedShiftRLWord8#", "uncheckedShiftRLWord16#",
+          "uncheckedShiftRLWord32#", "uncheckedIShiftRLWord32#"], PShift IShrUn)
+      -- Word8/16/32 values ride the signed 'TInt32' lane (values
+      -- at or above 2^31 are negative there), so their ordering
+      -- comparisons must use the unsigned @.un@ operators.
+      , (["ltInt32#", "ltInt16#", "ltInt8#"], PCmpLt)
+      , (["leInt32#", "leInt16#", "leInt8#"], PCmpLe)
+      , (["gtInt32#", "gtInt16#", "gtInt8#"], PCmpGt)
+      , (["geInt32#", "geInt16#", "geInt8#"], PCmpGe)
+      , (["ltWord8#", "ltWord16#", "ltWord32#"], PCmpLtU)
+      , (["leWord8#", "leWord16#", "leWord32#"], PCmpLeU)
+      , (["gtWord8#", "gtWord16#", "gtWord32#"], PCmpGtU)
+      , (["geWord8#", "geWord16#", "geWord32#"], PCmpGeU)
       ]
   , name <- names
   ] ++
@@ -3749,8 +3814,8 @@ collectBinds doc =
 -- unit and module names) as 'Ast.AstString' items, and constructor
 -- payloads (@TrNameS@) as well as value-position references resolve
 -- through the binding. The binder's @addr@ representation rides
--- 'TObject'; the 'TString' body coerces through the reference
--- conversion in 'coerceTo'.
+-- 'TObject'; the body is the static rodata table of
+-- Note [Static UTF-8/CString Rodata].
 stringRhs :: String -> Ast.AstRhs
 stringRhs bytes = Ast.AstClosure "reentrant" "current" [] []
   (Ast.AstLit (Ast.StringLiteral bytes)) Nothing Nothing
@@ -6503,6 +6568,9 @@ laneSub lane i = sub
 -- sub-index (see 'laneSub'). Leaves the representation lane.
 elemReadCode :: ElemLane -> [CilInstr] -> [CilInstr]
   -> Either String (CilType, [CilInstr])
+elemReadCode lane arr sub
+  | elRep lane == ElChar && isAddrElemOp lane =
+      Right (TInt32, arr ++ sub ++ [ICall byteArrayGetByte, IConv ConvI4])
 elemReadCode lane arr sub = do
   let read32 = arr ++ sub ++ [ICall byteArrayGetWord32U]
   case (elWidth lane, elRep lane) of
@@ -6545,6 +6613,10 @@ lowerElemWrite lane (aty, acode) (ity, icode) (vty, vcode) = do
 -- sub-index doubles as the byte offset.
 elemWriteCode :: ElemLane -> [CilInstr] -> [CilInstr]
   -> (CilType, [CilInstr]) -> Either String [CilInstr]
+elemWriteCode lane arr sub (vty, vcode)
+  | elRep lane == ElChar && isAddrElemOp lane = do
+      v <- coerceTo TInt64 (vty, vcode)
+      Right (arr ++ sub ++ v ++ [ICall byteArraySetByte])
 elemWriteCode lane arr sub (vty, vcode) =
   case (elWidth lane, elRep lane) of
     (1, _) -> do
@@ -7959,7 +8031,12 @@ laneSubOff lane base i = sub
     w = elWidth lane
     scaled = case elSrc lane of
       ElOffAddr
-        | w == 1 -> i
+        -- Address-relative Char lanes are byte lanes (see Note
+        -- [Static UTF-8/CString Rodata]): 'indexCharOffAddr#'
+        -- reads one byte at the given byte offset, matching
+        -- pinned GHC on primitive literals and CString loops.
+        -- Array Char lanes keep their 4-byte element stride.
+        | w == 1 || elRep lane == ElChar -> i
         | otherwise -> i ++ [ILdcI8 (fromIntegral w), IMul]
       _ -> i
     byteOff = base ++ scaled ++ [IAdd]
@@ -10103,7 +10180,9 @@ data CanonBuiltin
   | CanonThrowIO
   | CanonForkIO2
   | CanonUnpack
+  | CanonUnpackUtf8
   | CanonUnpackAppend
+  | CanonUnpackAppendUtf8
   | CanonEqString
   | CanonMap
   | CanonZip
@@ -10197,11 +10276,11 @@ matchCanonBuiltin fun args =
     (Just "ghc-internal", Just "GHC.Internal.CString", "unpackCString#",
       [_]) -> Just CanonUnpack
     (Just "ghc-internal", Just "GHC.Internal.CString", "unpackCStringUtf8#",
-      [_]) -> Just CanonUnpack
+      [_]) -> Just CanonUnpackUtf8
     (Just "ghc-internal", Just "GHC.Internal.CString", "unpackAppendCString#",
       [_, _]) -> Just CanonUnpackAppend
     (Just "ghc-internal", Just "GHC.Internal.CString",
-      "unpackAppendCStringUtf8#", [_, _]) -> Just CanonUnpackAppend
+      "unpackAppendCStringUtf8#", [_, _]) -> Just CanonUnpackAppendUtf8
     (Just "ghc-internal", Just "GHC.Internal.Base", "eqString", [_, _]) ->
       Just CanonEqString
     -- See Note [Canonical Show Int Rendering]: the @Show Int@
@@ -10368,8 +10447,10 @@ lowerCanonBuiltin builtin args = case builtin of
   CanonIOError -> lowerIOError args
   CanonThrowIO -> lowerThrowIO args
   CanonForkIO2 -> lowerForkIO2Applied args
-  CanonUnpack -> lowerUnpack args
-  CanonUnpackAppend -> lowerUnpackAppend args
+  CanonUnpack -> lowerUnpackW False args
+  CanonUnpackUtf8 -> lowerUnpackW True args
+  CanonUnpackAppend -> lowerUnpackAppendW False args
+  CanonUnpackAppendUtf8 -> lowerUnpackAppendW True args
   CanonEqString -> lowerEqString args
   CanonMap -> lowerMap args
   CanonZip -> lowerZip args
@@ -11665,36 +11746,52 @@ lowerDivRaise name reps _ = do
         _ -> "underflowError"
   return (lane, throwExn ("canonical " ++ fault ++ ": arithmetic fault"))
 
--- | Lower 'unpackCString#' of a string literal to its '[Char]'
--- spine. Only literal addresses lower (the adaptor materializes
--- every static string as a literal); anything else refuses closed.
-lowerUnpack :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
-lowerUnpack [addrA] = do
+-- | String code for an 'unpackCString#' address argument (see
+-- Note [Static UTF-8/CString Rodata]): literal addresses decode
+-- their rodata bytes at compile time (strict UTF-8 for the
+-- @Utf8@ spellings, byte-wise Latin-1 otherwise, with a Latin-1
+-- fallback for malformed UTF-8 so lowering stays total);
+-- non-literal string values keep the historical cast lane.
+literalStringCode :: Bool -> Ast.AstArg -> Lower [CilInstr]
+literalStringCode utf8 (Ast.AstLitArg (Ast.StringLiteral hexText)) = do
+  bytes <- either throwL return
+    (maybe (Left "bad string literal hex") Right (hexBytes hexText))
+  let text
+        | utf8 = case decodeUtf8Bytes bytes of
+            Just decoded -> decoded
+            Nothing -> map toEnum bytes
+        | otherwise = map toEnum bytes
+  return [ILdStr text]
+literalStringCode _ addrA = do
   (addrTy, addrCode) <- lowerArg addrA
-  strCode <- case addrTy of
+  case addrTy of
     TString -> return addrCode
     TObject -> return (addrCode ++ [ICastClass TString])
     _ -> throwL "unpackCString# needs a string literal address"
+
+-- | Lower 'unpackCString#' of a string literal to its '[Char]'
+-- spine. Only literal addresses lower (the adaptor materializes
+-- every static string as a literal); anything else refuses closed.
+lowerUnpackW :: Bool -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerUnpackW utf8 [addrA] = do
+  strCode <- literalStringCode utf8 addrA
   nilTag <- conTagOf listNilKey
   dotnetStringToSpine strCode (nullaryCon nilTag)
-lowerUnpack _ = throwL "unpackCString# needs exactly (address)"
+lowerUnpackW _ _ = throwL "unpackCString# needs exactly (address)"
 
 -- | Lower 'unpackAppendCString#' (literal address plus existing tail)
 -- to the address characters consed onto the tail spine.
-lowerUnpackAppend :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
-lowerUnpackAppend [addrA, tailA] = do
-  (addrTy, addrCode) <- lowerArg addrA
-  strCode <- case addrTy of
-    TString -> return addrCode
-    TObject -> return (addrCode ++ [ICastClass TString])
-    _ -> throwL "unpackAppendCString# needs a string literal address"
+lowerUnpackAppendW :: Bool -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerUnpackAppendW utf8 [addrA, tailA] = do
+  strCode <- literalStringCode utf8 addrA
   (tailTy, tailCode) <- lowerArg tailA
   tailObj <- case coerceTo TObject (tailTy, tailCode) of
     Left err -> throwL err
     Right code -> return code
   dotnetStringToSpine strCode tailObj
-lowerUnpackAppend _ =
+lowerUnpackAppendW _ _ =
   throwL "unpackAppendCString# needs exactly (address, tail)"
+
 
 -- | The qualified pair-constructor key for 'zip' results. The tag
 -- comes from the linked table, never from a literal.

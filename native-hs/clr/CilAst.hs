@@ -82,6 +82,7 @@ module CilAst
   , Label (..)
   , SwitchPlan (..)
   , denseSwitch
+  , staticRodataInstrs
   , CilInstr (..)
   , IndKind (..)
   , ElemKind (..)
@@ -482,6 +483,28 @@ data CilInstr
   | ITail CilInstr
   | ILabel Label
   deriving (Eq, Ord, Show)
+
+-- | Static rodata table: allocate a byte container of the given
+-- length with @newCall@ (@i4 -> arr@), store each byte with
+-- @setByteCall@ (@arr, i8, i8 -> void@) via a @dup@ juggling the
+-- container reference across stores, then wrap it at offset zero
+-- with @addrCall@ (@arr, i8 -> addr@). Byte values reduce modulo
+-- 256, so the sequence is total for any integer input; callers
+-- pass genuine byte values decoded from the literal. Leaves
+-- exactly the wrapped address on the stack, with no locals.
+staticRodataInstrs :: CallSite -> CallSite -> CallSite -> [Int] -> [CilInstr]
+staticRodataInstrs newCall setByteCall addrCall bytes =
+  [ILdcI4 (fromIntegral (length bytes)), ICall newCall]
+    ++ concatMap storeByte (zip [0 ..] bytes)
+    ++ [ILdcI8 0, ICall addrCall]
+  where
+    storeByte :: (Int, Int) -> [CilInstr]
+    storeByte (idx, b) =
+      [ IDup
+      , ILdcI8 (fromIntegral idx)
+      , ILdcI8 (fromIntegral (b `mod` 256))
+      , ICall setByteCall
+      ]
 
 -- | Indirect load/store widths (ECMA-335 III @ldind.*@/@stind.*@).
 data IndKind
