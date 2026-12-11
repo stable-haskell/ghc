@@ -55,9 +55,9 @@ import ClrCompilerMain
   )
 import MstgAst (MstgModule (..))
 import MstgCodec (freezeBinary)
-import JstgToCil (checkClrRtsHooks)
+import JstgToCil (checkCilStackMetadata, checkClrRtsHooks)
 import MstgToCilDll (mstgModulesToDll, mstgToCilAssembly, mstgToDll)
-import PeCliVerifier (verifyDll)
+import PeCliVerifier (maxStackVerify, verifyDll)
 import UnifiedMstgPhasePipe
   ( decodeBmstgBytesCheckedSafe
   , decodeBmstgStreamCheckedSafe
@@ -114,6 +114,23 @@ validateModuleRtsHooks :: MstgModule -> Either String ()
 validateModuleRtsHooks mm = do
   asm <- mstgToCilAssembly mm
   checkClrRtsHooks asm
+  checkCilStackMetadata asm
+
+-- Note [Stack Metadata Resume Gates]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The resume door gated lowered assemblies on the RTS-hook census
+-- and emitted bytes on 'verifyDll', but neither gate proved stack
+-- discipline at this door: 'checkCilStackMetadata' (see Note [CIL
+-- Stack Metadata] in "JstgToCil") now runs beside the hook census
+-- in 'validateModuleRtsHooks', so a resumed module whose lowered
+-- methods underflow, imbalance, or pin an out-of-range
+-- @metMaxStack@ refuses before emission; and
+-- 'validateEmittedDllBounds' additionally runs 'maxStackVerify'
+-- over the emitted bytes, so the declared-vs-computed fat
+-- @MaxStack@ agreement (see Note [Fat MaxStack Declaration] in
+-- "PeCliVerifier") is checked at the door even though
+-- 'verifyDll' now includes the same pass (see Note [Stack
+-- Balance In VerifyDll] there).
 
 -- Note [Multi-Module Resume Gates]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -194,6 +211,7 @@ validateEmittedDllBounds dll = do
     && metaOff + fromIntegral metaSize <= len)
     "metadata directory out of bounds"
   _ <- verifyDll dll
+  _ <- maxStackVerify dll
   Right ()
   where
     len = BS.length dll

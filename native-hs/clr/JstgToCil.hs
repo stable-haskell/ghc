@@ -123,6 +123,7 @@ module JstgToCil
   , concatDiffB3
   , renderIl
   , checkIlAssembly
+  , checkCilStackMetadata
   , ilStackPeak
   , checkIlTailParity
   , IlBody (..)
@@ -15703,6 +15704,42 @@ ilCtorText site = do
     _ -> Left "il: generic newobj"
   return ("instance void " ++ typ ++ "::" ++ name ++ gen
     ++ "(" ++ ilJoin ", " params ++ ")")
+
+-- Note [CIL Stack Metadata]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'ilCheckedPeak' proves one method's abstract stack balance, and
+-- it refuses a pinned @metMaxStack@ that disagrees with the
+-- computed peak. What it never gated was the pin itself: a
+-- negative pin, or one above the fat header's two-byte @MaxStack@
+-- field, surfaced only as a generic mismatch (or, at emission, as
+-- a silently truncated field). 'checkCilStackMetadata' is the
+-- assembly-wide IL-layer gate the resume door
+-- ("ClrFromMstg") runs next to the RTS-hook census: every managed
+-- method's pin must lie in @0..65535@ and agree with its computed
+-- peak via 'ilCheckedPeak'. PInvoke leaves carry no body and no
+-- stack metadata, so they are skipped by construction.
+
+-- | Assembly-wide stack-metadata gate (see Note [CIL Stack
+-- Metadata]): every managed method's pinned @metMaxStack@, when
+-- present, fits the two-byte header field, and its abstract stack
+-- balances with the pin agreeing.
+checkCilStackMetadata :: CilAssembly -> Either String ()
+checkCilStackMetadata asm = mapM_ checkTypeDef (caTypes asm)
+  where
+    checkTypeDef :: CilTypeDef -> Either String ()
+    checkTypeDef td = mapM_ checkMethod (tdMethods td)
+    checkMethod :: CilMethod -> Either String ()
+    checkMethod m = case metPInvoke m of
+      Just _ -> Right ()
+      Nothing -> do
+        case metMaxStack m of
+          Just pin
+            | pin < 0 || pin > 65535 ->
+                Left ("il: pinned maxstack out of range in " ++ metName m
+                  ++ ": " ++ show pin ++ " (want 0..65535)")
+          _ -> Right ()
+        _ <- ilCheckedPeak m
+        Right ()
 
 -- | Checked peak for one method: computed height agrees with a
 -- pinned @.maxstack@ and fits the two-byte header field.

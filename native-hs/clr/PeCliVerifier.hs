@@ -62,6 +62,7 @@ module PeCliVerifier
   , allDistinctB3
   , countDistinctB3
   , checkDeclaredMaxStack
+  , checkFatHeaderFields
   , checkTypeSigBytes
   , checkMethodSigBytes
   , maxSigDepth
@@ -2834,6 +2835,9 @@ parseBody bs secs env (saCount, saMap) rva = do
         else Right ()
       maxStackW <- getU16le bs (foff + 2)
       codeSizeW <- getU32le bs (foff + 4)
+      -- ECMA-335 II.25.4.3 fat-header field gate (see Note [Fat
+      -- Header Fields]): header size 3 and a non-empty code body.
+      _ <- checkFatHeaderFields rva flags codeSizeW
       localsTok <- getU32le bs (foff + 8)
       let codeSize = fromIntegral codeSizeW :: Int
           maxStack = fromIntegral maxStackW :: Int
@@ -3000,22 +3004,26 @@ verifyDll bs = do
         (teMethodDefs env) mNames
       memberRows = zipWith (\(rid, cls, _, sigI) nm -> (rid, cls, sigI, nm))
         (teMemberRefs env) mrNames
-  Right DllSummary
-    { dsSections = secs
-    , dsCli = cli
-    , dsMetadataVersion = mrVersion root
-    , dsTablesVersion = teTablesVersion env
-    , dsHeapSizes = teHeapSizes env
-    , dsStreams = streams
-    , dsTableRowCounts = [(tableIdName t, n) | (t, n) <- teRowCounts env]
-    , dsBlobHeap = heapB
-    , dsMethodDefs = methodRows
-    , dsMethodParents = methodParents
-    , dsMemberRefs = memberRows
-    , dsStandAloneSigs = teStandAloneSigs env
-    , dsMethodSpecs = teMethodSpecs env
-    , dsMethodBodies = bodies
-    }
+  let ds = DllSummary
+        { dsSections = secs
+        , dsCli = cli
+        , dsMetadataVersion = mrVersion root
+        , dsTablesVersion = teTablesVersion env
+        , dsHeapSizes = teHeapSizes env
+        , dsStreams = streams
+        , dsTableRowCounts = [(tableIdName t, n) | (t, n) <- teRowCounts env]
+        , dsBlobHeap = heapB
+        , dsMethodDefs = methodRows
+        , dsMethodParents = methodParents
+        , dsMemberRefs = memberRows
+        , dsStandAloneSigs = teStandAloneSigs env
+        , dsMethodSpecs = teMethodSpecs env
+        , dsMethodBodies = bodies
+        }
+  -- See Note [Stack Balance In VerifyDll]: the abstract stack pass
+  -- is part of verification itself, not an optional follow-up.
+  _ <- methodStackTriples ds
+  Right ds
   where
     resolveMethodName :: TablesEnv -> (Int, Word32, Word32, Word32)
       -> Either String String
@@ -3467,13 +3475,53 @@ checkDeclaredMaxStack rva computed declared
       ++ " at body RVA 0x" ++ hex8 rva
       ++ " is below computed stack depth " ++ show computed)
 
--- | Compute max stack per method body: (RVA, computed, declared).
-maxStackVerify :: ByteString -> Either String [(Word32, Int, Int)]
-maxStackVerify bs = do
-  ds <- verifyDll bs
-  let ce = callEnvOf ds
-  mapM (checkOne ce ds) (dsMethodBodies ds)
+-- Note [Fat Header Fields]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- ECMA-335 II.25.4.3 defines the fat header as three DWORDs: the
+-- flags word's high nibble is the header size in DWORDs and must
+-- be @3@ (the 12-byte header this parser walks), and the code-size
+-- field must name at least one instruction byte -- a zero-size fat
+-- body has no @ret@ and can never return. 'parseFat' masked the
+-- size nibble out as layout and accepted both corruptions, so a
+-- patched header size or zeroed code size verified clean while
+-- desynchronising every field after it. 'checkFatHeaderFields'
+-- refuses both, naming the body RVA and the offending field.
+
+-- | Fat-header field gate (see Note [Fat Header Fields]): the
+-- header-size nibble must be @3@ and the code size must be
+-- positive.
+checkFatHeaderFields :: Word32 -> Word16 -> Word32 -> Either String ()
+checkFatHeaderFields rva flags codeSizeW
+  | headerSize /= 3 =
+      Left ("fat method header at body RVA 0x" ++ hex8 rva
+        ++ " has header size " ++ show headerSize
+        ++ " (want 3 DWORDs, 12 bytes)")
+  | codeSizeW == 0 =
+      Left ("fat method header at body RVA 0x" ++ hex8 rva
+        ++ " has code size 0 (want at least 1 byte)")
+  | otherwise = Right ()
   where
+    headerSize = fromIntegral ((flags `shiftR` 12) .&. 0xF) :: Int
+
+-- Note [Stack Balance In VerifyDll]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The abstract stack pass ('runStack', plus the Tiny limit and
+-- 'checkDeclaredMaxStack') used to live only in 'maxStackVerify',
+-- which 'verifyDll' never called. Every caller that gated on
+-- 'verifyDll' alone -- notably the resume door in
+-- "ClrFromMstg" -- therefore accepted bodies with underflowing or
+-- unbalanced stacks and fat headers declaring less than the
+-- computed depth, even though each such image decodes cleanly.
+-- 'verifyDll' now runs 'methodStackTriples' over every parsed
+-- body before returning its summary, and 'maxStackVerify' is the
+-- same pass re-exported over raw bytes for callers that want the
+-- @(RVA, computed, declared)@ triples.
+
+-- | Abstract-interpret every parsed body: (RVA, computed, declared).
+methodStackTriples :: DllSummary -> Either String [(Word32, Int, Int)]
+methodStackTriples ds = mapM (checkOne ce ds) (dsMethodBodies ds)
+  where
+    ce = callEnvOf ds
     checkOne :: CallEnv -> DllSummary -> MethodBodyInfo
       -> Either String (Word32, Int, Int)
     checkOne ce2 ds2 body = do
@@ -3501,6 +3549,12 @@ maxStackVerify bs = do
           -- depth must cover the computed depth.
           checkDeclaredMaxStack rva computed (mbiMaxStack body)
           Right (rva, computed, mbiMaxStack body)
+
+-- | Compute max stack per method body: (RVA, computed, declared).
+-- 'verifyDll' already runs this pass (see Note [Stack Balance In
+-- VerifyDll]); this spelling re-derives the triples over raw bytes.
+maxStackVerify :: ByteString -> Either String [(Word32, Int, Int)]
+maxStackVerify bs = verifyDll bs >>= methodStackTriples
 
 -- ------------------------------------------------------------ B3 live driver
 --
