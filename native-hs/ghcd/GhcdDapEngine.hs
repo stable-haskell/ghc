@@ -73,6 +73,12 @@ module GhcdDapEngine
   , evalSafePoint
   , frameSafePoint
   , atSafePoint
+  , atSafePointIn
+  , WaitReason (..)
+  , waitReasonOf
+  , waitReasonText
+  , waitReasonJson
+  , dapUsesUnsafeThreadSuspension
   , hsXStackJson
   , BpCond (..)
   , dispatch
@@ -636,7 +642,10 @@ hsXStackJson s tid = case lookupThread s tid of
     [ ("thread", jnum tid)
     , ("hsXStack", JArr (zipWith hsXFrameToJson [1 ..] (fiberFrames f)))
     , ("depth", jnum (length (fiberFrames f)))
-    , ("atSafePoint", jbool (atSafePoint tid f))
+    , ("atSafePoint", jbool (atSafePointIn s tid f))
+    , ("waitReason", case waitReasonOf s tid f of
+        Just wr -> waitReasonJson wr
+        Nothing -> JNull)
     ])
 
 -- | Peek-without-forcing renderer over a heap association list:
@@ -751,6 +760,91 @@ blockedRefusal :: ThreadId -> ModelFiber -> Maybe String
 blockedRefusal tid f = case fiberBlockedOn f of
   Just b -> Just ("blocked thread " ++ show tid ++ ": " ++ b)
   Nothing -> Nothing
+
+-- Note [DAP blocked fiber wait reasons]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'stepSafePoint' read only the free-text 'fiberBlockedOn', so a fiber
+-- with @blockedOn = Nothing@ whose demand chain head is a blackholed
+-- thunk (owned by any fiber, itself included) stepped -- and via
+-- 'ReqStepDemand' forced -- as if runnable. 'waitReasonOf' surfaces the
+-- wait structurally: a verbatim 'WaitMVar'/'WaitBlocked' from
+-- 'fiberBlockedOn' (legacy refusal text preserved), else a demand
+-- head 'HThunk' carrying a blackhole owner as
+-- @WaitBlackHole var name owner@ (head only: a blackhole deeper in
+-- the chain is a later demand, and the updating fiber's own plain
+-- head is progress, not a wait). Every line step and 'ReqStepDemand'
+-- refuse on it session-byte-identical via 'waitRefusal'
+-- (@blocked thread N: <waitReasonText>@), 'atSafePointIn' folds it into
+-- the whole-stack safe point used by 'hsXStackJson', the TSO snapshot
+-- and conditional pauses, and the refusal is pure model inspection:
+-- no host thread is ever suspended or stopped to probe a fiber
+-- ('dapUsesUnsafeThreadSuspension' is 'False' by construction).
+--
+-- See Note [DAP blocked fiber wait reasons] at 'waitReasonOf',
+-- 'waitReasonText', 'waitReasonJson', 'atSafePointIn', 'dispatch'.
+
+-- | Why one fiber cannot step, or 'Nothing' when it is runnable.
+-- See Note [DAP blocked fiber wait reasons].
+data WaitReason
+  = WaitMVar String
+  | WaitBlocked String
+  | WaitBlackHole Int String ThreadId
+  deriving (Eq, Show)
+
+-- | Classify one fiber's wait against the model heap (total).
+-- See Note [DAP blocked fiber wait reasons].
+waitReasonOf :: Session -> ThreadId -> ModelFiber -> Maybe WaitReason
+waitReasonOf _s _tid f = case fiberBlockedOn f of
+  Just b
+    | "MVar" `isInfixOf` b -> Just (WaitMVar b)
+    | otherwise -> Just (WaitBlocked b)
+  Nothing -> case fiberDemandChain f of
+    [] -> Nothing
+    (vid : _rest) -> case lookup vid (sessHeap _s) of
+      Just (HThunk name _w _r (Just owner)) -> Just (WaitBlackHole vid name owner)
+      _other -> Nothing
+
+-- | Stable refusal text for one wait reason (legacy text preserved
+-- for verbatim blocked reasons). See Note [DAP blocked fiber wait reasons].
+waitReasonText :: WaitReason -> String
+waitReasonText (WaitMVar b) = b
+waitReasonText (WaitBlocked b) = b
+waitReasonText (WaitBlackHole vid name owner) =
+  "BlackHole #" ++ show vid ++ " (" ++ name ++ ") owned by Fiber #" ++ show owner
+
+-- | Structured @waitReason@ payload (@kind@ + @detail@).
+-- See Note [DAP blocked fiber wait reasons].
+waitReasonJson :: WaitReason -> Json
+waitReasonJson wr = JObj
+  [ ("kind", jstr (case wr of
+      WaitMVar _b -> "mvar"
+      WaitBlocked _b -> "blocked"
+      WaitBlackHole _vid _name _owner -> "blackhole"))
+  , ("detail", jstr (waitReasonText wr))
+  ]
+
+-- | Heap-aware blocked refusal: verbatim for 'fiberBlockedOn' waits
+-- (via 'blockedRefusal'), derived for blackhole waits.
+-- See Note [DAP blocked fiber wait reasons].
+waitRefusal :: Session -> ThreadId -> ModelFiber -> Maybe String
+waitRefusal s tid f = case blockedRefusal tid f of
+  Just msg -> Just msg
+  Nothing -> case waitReasonOf s tid f of
+    Just wr -> Just ("blocked thread " ++ show tid ++ ": " ++ waitReasonText wr)
+    Nothing -> Nothing
+
+-- | Whole-stack safe point in one session ('atSafePoint' plus no
+-- heap-derived wait). See Note [DAP blocked fiber wait reasons].
+atSafePointIn :: Session -> ThreadId -> ModelFiber -> Bool
+atSafePointIn s tid f = case waitRefusal s tid f of
+  Just _msg -> False
+  Nothing -> atSafePoint tid f
+
+-- | Witness: stepping probes fibers by pure model inspection only;
+-- no host-thread suspension primitive is used anywhere on this path.
+-- See Note [DAP blocked fiber wait reasons].
+dapUsesUnsafeThreadSuspension :: Bool
+dapUsesUnsafeThreadSuspension = False
 
 -- | 'ReqStepDemand' core: jump to the next thunk-force frame,
 -- journalled. See Note [DAP step safe-points].
@@ -1278,6 +1372,9 @@ tsoStateJson s tid = case lookupThread s tid of
     , ("mask", jstr (show (fiberMask f)))
     , ("blockedOn", case fiberBlockedOn f of
         Just b -> jstr b
+        Nothing -> JNull)
+    , ("waitReason", case waitReasonOf s tid f of
+        Just wr -> waitReasonJson wr
         Nothing -> JNull)
     , ("depth", jnum (length (fiberFrames f)))
     , ("demandDepth", jnum (length (fiberDemandChain f)))
@@ -1948,31 +2045,37 @@ dispatch s (ReqStepIn tid)
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
-      Just f -> case stepSafePoint tid f of
+      Just f -> case waitRefusal s tid f of
         Just msg -> (s, RespError msg)
-        Nothing -> stepOutcome s tid (stepIn f)
+        Nothing -> case stepSafePoint tid f of
+          Just msg -> (s, RespError msg)
+          Nothing -> stepOutcome s tid (stepIn f)
 
 dispatch s (ReqNext tid)
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
-      Just f -> case stepSafePoint tid f of
+      Just f -> case waitRefusal s tid f of
         Just msg -> (s, RespError msg)
-        Nothing -> stepOutcome s tid (stepNext f)
+        Nothing -> case stepSafePoint tid f of
+          Just msg -> (s, RespError msg)
+          Nothing -> stepOutcome s tid (stepNext f)
 
 dispatch s (ReqStepOut tid)
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
-      Just f -> case stepSafePoint tid f of
+      Just f -> case waitRefusal s tid f of
         Just msg -> (s, RespError msg)
-        Nothing -> stepOutcome s tid (stepOut f)
+        Nothing -> case stepSafePoint tid f of
+          Just msg -> (s, RespError msg)
+          Nothing -> stepOutcome s tid (stepOut f)
 
 dispatch s (ReqStepDemand tid)
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
-      Just f -> case blockedRefusal tid f of
+      Just f -> case waitRefusal s tid f of
         Just msg -> (s, RespError msg)
         Nothing -> demandStep s tid f
 
@@ -2167,7 +2270,7 @@ dispatch s (ReqCheckCond tid file line)
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
       Just live
-        | not (atSafePoint tid live) ->
+        | not (atSafePointIn s tid live) ->
             (s, RespOk (JObj [("paused", jbool False)]))
         | otherwise -> case Map.lookup (file, line) (sessConds s) of
         Nothing -> (s, RespOk (JObj [("paused", jbool False)]))

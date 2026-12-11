@@ -24,6 +24,7 @@ module DapRuntimeGate
   , gateDigest
   , sessionDigest
   , gateThreads
+  , gateWaitReason
   , shadowWatch
   ) where
 
@@ -31,7 +32,8 @@ import Control.Concurrent.MVar (MVar, modifyMVar, newMVar, readMVar, withMVar)
 import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import GhcdDapEngine (DapRequest (..), DapResponse (..), ModelFiber (..),
-                      Session, ThreadId, attachAtGeneration, atSafePoint, dispatch,
+                      Session, ThreadId, WaitReason, attachAtGeneration, atSafePoint, dispatch,
+                      waitReasonOf,
                       maxBpLine, maxCondLen,
                       sessBreakpoints, sessEffects, sessExcFilters, sessGotTrapped,
                       sessHeap, sessLogpoints, sessPaused, sessThreads,
@@ -230,7 +232,7 @@ runAction g act = case act of
           case lookup tid (sessThreads s) of
             Nothing -> return (RespError ("unknown thread " ++ show tid))
             Just live
-              | not (atSafePoint tid live) ->
+              | not (atSafePoint tid live && waitReasonOf s tid live == Nothing) ->
                   return (RespOk (JBool False))
               | otherwise -> do
                   m <- readMVar (gateConds g)
@@ -283,7 +285,7 @@ pauseWhenValue g tid expr = do
   s <- readMVar (gateSession g)
   case lookup tid (sessThreads s) of
     Just live
-      | atSafePoint tid live -> case shadowWatch s tid expr of
+      | atSafePoint tid live && waitReasonOf s tid live == Nothing -> case shadowWatch s tid expr of
           (ShadowValue, _) ->
             modifyMVar (gatePaused g) (\p ->
               return (if tid `elem` p then p else tid : p, RespOk (JBool True)))
@@ -404,6 +406,17 @@ gateThreads :: Gate -> IO [(ThreadId, Int)]
 gateThreads g = do
   s <- readMVar (gateSession g)
   return [(tid, length (fiberFrames f)) | (tid, f) <- sessThreads s]
+
+-- | Read-only blocked-wait surface for one gated thread ('Nothing'
+-- for runnable and unknown threads alike): a snapshot read only, so
+-- surfacing a wait never suspends a host thread and never blocks a
+-- stepper. See Note [DAP blocked fiber wait reasons] in GhcdDapEngine.
+gateWaitReason :: Gate -> ThreadId -> IO (Maybe WaitReason)
+gateWaitReason g tid = do
+  s <- readMVar (gateSession g)
+  return (case lookup tid (sessThreads s) of
+    Nothing -> Nothing
+    Just live -> waitReasonOf s tid live)
 
 -- | Shadow-classify one watch expression against a session snapshot:
 -- the response plus its 'ShadowEval' class. Total: unknown threads and
