@@ -44,6 +44,8 @@ module GreenCst
   , chunkBinders
   , chunkSignature
   , chunkTokenAt
+  , chunkTokenSpanAt
+  , qualifiedBase
     -- * Green tree
   , greenOfChunk
   , greenOfModule
@@ -2193,24 +2195,48 @@ sigTextOf doc c =
       (_pre, ':' : ':' : rest) -> rest
       (_pre2, _rest2) -> ""
 
--- | Identifier token covering @(line, col)@, or 'Nothing'.
-chunkTokenAt :: ModuleDoc -> Line -> Col -> Maybe String
-chunkTokenAt doc line col =
-  case [w | c <- docChunks doc
-          , not (isDirKey (chunkKey c))
-          , not (chunkDimmed c)
-          , t <- chunkToks c
-          , w <- identAt t] of
-    (w : _rest) -> Just w
+-- | Split a possibly qualified identifier spelling into its
+-- qualifier (everything before the last dot) and base binder name:
+-- @Data.List.map@ is @(Just "Data.List", "map")@ and a bare @map@
+-- is @(Nothing, "map")@. Total: the empty spelling is
+-- @(Nothing, "")@. See Note [CST completion and hover lookups].
+qualifiedBase :: String -> (Maybe String, String)
+qualifiedBase w =
+  let (revBase, rest) = span (/= '.') (reverse w)
+  in case rest of
+       ('.' : revQual) -> (Just (reverse revQual), reverse revBase)
+       _uQBase -> (Nothing, reverse revBase)
+
+-- | Identifier token covering @(line, col)@ with its half-open
+-- column span @(text, startCol, endCol)@, or 'Nothing'. The text is
+-- the full lexed token, so a qualified spelling arrives whole
+-- (@ALib.longerName@); callers that resolve binders compare the
+-- 'qualifiedBase' of the text. See Note [CST completion and hover
+-- lookups].
+chunkTokenSpanAt :: ModuleDoc -> Line -> Col -> Maybe (String, Int, Int)
+chunkTokenSpanAt doc line col =
+  case [x
+        | c <- docChunks doc
+        , not (isDirKey (chunkKey c))
+        , not (chunkDimmed c)
+        , t <- chunkToks c
+        , x <- identAt t] of
+    (x : _rest) -> Just x
     [] -> Nothing
   where
-    identAt :: Tok -> [String]
+    identAt :: Tok -> [(String, Int, Int)]
     identAt t = case tokKind t of
       TkIdent w
         | tokLine t == line
         , col >= tokCol t
-        , col < tokCol t + tokWidth t -> [w]
+        , col < tokCol t + tokWidth t -> [(w, tokCol t, tokCol t + tokWidth t)]
       _uTok -> []
+
+-- | Identifier token covering @(line, col)@, or 'Nothing'.
+chunkTokenAt :: ModuleDoc -> Line -> Col -> Maybe String
+chunkTokenAt doc line col = case chunkTokenSpanAt doc line col of
+  Just (w, _sc, _ec) -> Just w
+  Nothing -> Nothing
 
 -- | Render a lexed\/chunked module back to source text.
 renderGreenCst :: ModuleDoc -> String

@@ -326,17 +326,32 @@ nodeFor modName k d = AstNode k (mkSym modName (declName d))
 -- so cursor queries on a use site resolve the referenced symbol.
 occsOf :: ModuleDoc -> World -> [(String, String, Tok)]
 occsOf doc world =
-  occsOfVocab (Set.fromList (Map.keys (wDecls world))) doc
+  occsOfVocab (Set.fromList (Map.keys (wDecls world)))
+              (Set.singleton (docName doc)) doc
 
 -- | Occurrences over an explicit binder vocabulary: the workspace linker
 -- resolves use sites of imported binders that the owning world does not
--- declare. See Note [Multi-file workspace].
-occsOfVocab :: Set.Set String -> ModuleDoc -> [(String, String, Tok)]
-occsOfVocab vocab doc =
-  [(baseKeyOf c, w, t)
+-- declare. A qualified token (@ALib.foo@, one 'TkIdent') matches when
+-- its qualifier names one of the caller-supplied modules and its base
+-- binder is in the vocabulary; the occurrence then carries the base
+-- name, so index rows key on the bare binder while the token keeps
+-- its full qualified span. See Note [Multi-file workspace] and
+-- Note [Cursor-on-token spans].
+occsOfVocab :: Set.Set String -> Set.Set String -> ModuleDoc
+            -> [(String, String, Tok)]
+occsOfVocab vocab qualMods doc =
+  [(baseKeyOf c, b, t)
   | c <- docChunks doc, take 1 (chunkKey c) /= "#"
   , t <- chunkToks c, TkIdent w <- [tokKind t]
-  , w `Set.member` vocab]
+  , Just b <- [occName w]]
+  where
+    occName :: String -> Maybe String
+    occName w
+      | w `Set.member` vocab = Just w
+      | otherwise = case qualifiedBase w of
+          (Just q, b)
+            | q `Set.member` qualMods && b `Set.member` vocab -> Just b
+          _uOcc -> Nothing
 
 -- | Definition rows for one binder: one row per chunk carrying the
 -- binder's incoming reference sites on the first row. Incoming sites are
@@ -643,11 +658,13 @@ linkState files modDir f srv =
         , let dm = docName (srvDoc fsrv)
         , d <- Map.elems (wDecls (srvWorld fsrv))]
       vocab = Set.fromList [b | (_, b, _, _) <- foreignDecls]
+      qualMods = Set.fromList (importsOf (unlines (docLines (srvDoc srv))))
+      occs = occsOfVocab vocab qualMods (srvDoc srv)
       usesByBinder = Map.fromListWith (++)
-        [(w, [t]) | (_, w, t) <- occsOfVocab vocab (srvDoc srv)]
+        [(w, [t]) | (_, w, t) <- occs]
       xcalls = Map.map (dedupSorted . sort)
         (Map.fromListWith (++)
-          [(b, [w]) | (b, w, _t) <- occsOfVocab vocab (srvDoc srv)
+          [(b, [w]) | (b, w, _t) <- occs
                     , b /= w])
       addForeign (sb, b, dm, d) (ix, nm, ss) =
         let toks = Map.findWithDefault [] b usesByBinder
@@ -719,6 +736,105 @@ workspaceEditFile ws f sl el newLs = case Map.lookup f (wsFiles ws) of
                                 (wsSpecs ws)
       in relinkImporters (refreshDirs (ws { wsFiles = files2, wsSpecs = specs1 })) f
 
+-- Note [Cursor-on-token spans]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Index stabbing alone is too loose for navigation spans: a
+-- whole-chunk span covers every column of its lines, so a cursor on
+-- a literal or operator inside a declaration used to resolve to the
+-- chunk binder (and a qualified @ALib.foo@ use, one token, resolved
+-- to its containing chunk binder). 'cursorNode' therefore gates
+-- every rename\/definition\/hover\/references resolution on the
+-- identifier token actually covering the cursor: the token's base
+-- binder ('qualifiedBase') must equal the stabbed symbol, with the
+-- end-of-token column accepted (clients commonly land there).
+-- Non-identifier tokens, qualified mismatches and known-binder
+-- mismatches refuse fail-closed; a bare spelling unknown to the
+-- owning file keeps the chunk resolution (the slice-3 no-leak
+-- semantics for unimported modules).
+-- Definition ranges tighten from whole-chunk spans (the
+-- @chunkSpan@ sentinel, columns @0..1000@) to the binder heading
+-- token spans of 'binderHeadingSpans' when the defining document
+-- yields them, and reference\/highlight use ranges render the exact
+-- occurrence token spans instead of a one-character guess.
+-- Rename sites derived from token spans start at the base binder
+-- within a qualified token ('binderSiteCol'), so a @WorkspaceEdit@
+-- range replaces exactly the binder text and preserves qualifiers.
+--
+-- See Note [Cursor-on-token spans] at 'cursorNode',
+-- 'binderHeadingSpans', 'binderSiteCol', 'workspaceDefinitionRangesAt'
+-- and 'workspaceRenameIn'.
+
+-- | 'True' for whole-chunk definition spans (the 'chunkSpan'
+-- sentinel: start column @0@, end column @1000@), as opposed to
+-- exact token spans. See Note [Cursor-on-token spans].
+isChunkSpan :: SourceSpan -> Bool
+isChunkSpan s = spanStartCol s == 0 && spanEndCol s == 1000
+
+-- | Cursor resolution gated on the covering identifier token: the
+-- stabbed node's binder must be the base of the token under the
+-- cursor (end-of-token inclusive). See Note [Cursor-on-token spans].
+cursorNode :: ServerState -> FileId -> Int -> Int -> Maybe AstNode
+cursorNode srv f l c = case stabCursor (srvIndex srv) f l c of
+  Nothing -> Nothing
+  Just n -> if cursorOnBinder srv l c (symBinder srv n)
+            then Just n else Nothing
+
+-- | May a cursor at @(l, c)@ resolve to binder @b@? The covering
+-- token must be an identifier (end column inclusive) whose base is
+-- @b@, or a bare spelling unknown to this file's world: an
+-- unimported spelling (the slice-3 no-leak case) keeps the owning
+-- chunk resolution instead of leaking to its home module, while a
+-- qualified spelling or a known different binder at the cursor
+-- refuses fail-closed. See Note [Cursor-on-token spans].
+cursorOnBinder :: ServerState -> Int -> Int -> String -> Bool
+cursorOnBinder srv l c b = case chunkTokenSpanAt (srvDoc srv) l c of
+  Just (txt, _sc, _ec) -> tokenOk txt
+  Nothing -> c > 0 && case chunkTokenSpanAt (srvDoc srv) l (c - 1) of
+    Just (txt, _sc, ec) -> ec == c && tokenOk txt
+    Nothing -> False
+  where
+    tokenOk :: String -> Bool
+    tokenOk txt = case qualifiedBase txt of
+      (_mq, base) | base == b -> True
+      (Nothing, base) -> isIdentSpelling base
+                       && base `Set.notMember` knownHere
+      _uTok -> False
+    isIdentSpelling :: String -> Bool
+    isIdentSpelling (ch : _rest) = isAlpha ch || ch == '_'
+    isIdentSpelling [] = False
+    knownHere :: Set.Set String
+    knownHere = Set.fromList
+      (Map.keys (wDecls (srvWorld srv)) ++ chunkBinders (srvDoc srv))
+
+-- | Exact heading-token spans @(startLine, startCol, endLine,
+-- endCol)@ of binder @b@ in one document: the first significant
+-- token of each of its chunks, when that token spells @b@. Sorted
+-- and duplicate-free. See Note [Cursor-on-token spans].
+binderHeadingSpans :: ServerState -> String -> [(Int, Int, Int, Int)]
+binderHeadingSpans srv b =
+  sort (orderedNub
+    [(tokLine t, tokCol t, tokLine t, tokCol t + length (tokText t))
+    | ch <- docChunks (srvDoc srv), baseKeyOf ch == b
+    , Just t <- [headingTokOf ch], spellsBinder t])
+  where
+    headingTokOf :: Chunk -> Maybe Tok
+    headingTokOf ch = case [t | t <- chunkToks ch, not (isTriviaTok t)] of
+      (t : _rest) -> Just t
+      [] -> Nothing
+    spellsBinder :: Tok -> Bool
+    spellsBinder t = case tokKind t of
+      TkIdent w -> snd (qualifiedBase w) == b
+      _uHead -> False
+
+-- | Rename edit start column for one indexed span of binder @b@:
+-- chunk-sentinel rows keep their start; token rows start at the
+-- base binder, skipping any qualifier prefix. See Note
+-- [Cursor-on-token spans].
+binderSiteCol :: String -> SourceSpan -> Int
+binderSiteCol b s
+  | isChunkSpan s = spanStartCol s
+  | otherwise = spanEndCol s - length b
+
 -- | Goto-definition across the workspace: the cursor resolves in the
 -- owning file's index, then the binder directory routes to the defining
 -- file. Unknown files, dead positions and unimported binders yield no
@@ -727,7 +843,7 @@ workspaceEditFile ws f sl el newLs = case Map.lookup f (wsFiles ws) of
 workspaceDefinition :: Workspace -> FileId -> Int -> Int -> [(FileId, Int, Int)]
 workspaceDefinition ws f l c = case Map.lookup f (wsFiles ws) of
   Nothing -> []
-  Just srv -> case stabCursor (srvIndex srv) f l c of
+  Just srv -> case cursorNode srv f l c of
     Nothing -> []
     Just n -> case Map.lookup (symBinder srv n) (wsDefFile ws) of
       Nothing -> []
@@ -787,11 +903,14 @@ cstCompletionItems srv prefix =
 cstHoverAt :: ServerState -> Int -> Int -> Maybe String
 cstHoverAt srv l c
   | not (validPos l c) = Nothing
-  | otherwise = case chunkTokenAt (srvDoc srv) l c of
+  | otherwise = case baseAt of
       Just name
         | name `Set.member` knownNames -> Just (hoverStageA (effDecl name))
       _uNoTok -> Nothing
   where
+    baseAt :: Maybe String
+    baseAt = fmap (\(txt, _sc, _ec) -> snd (qualifiedBase txt))
+             (chunkTokenSpanAt (srvDoc srv) l c)
     knownNames :: Set.Set String
     knownNames = Set.fromList
       (Map.keys (wDecls (srvWorld srv)) ++ chunkBinders (srvDoc srv))
@@ -818,7 +937,7 @@ workspaceHoverIdx ws f l c
   | not (validPos l c) = Nothing
   | otherwise = case Map.lookup f (wsFiles ws) of
   Nothing -> Nothing
-  Just srv -> case stabCursor (srvIndex srv) f l c of
+  Just srv -> case cursorNode srv f l c of
     Nothing -> Nothing
     Just n -> case Map.lookup (symBinder srv n) (wsDefFile ws) of
       Nothing -> Nothing
@@ -933,7 +1052,7 @@ workspaceReferencesAt ws f l c
   | not (validPos l c) = []
   | otherwise = case Map.lookup f (wsFiles ws) of
       Nothing -> []
-      Just srv -> case stabCursor (srvIndex srv) f l c of
+      Just srv -> case cursorNode srv f l c of
         Nothing -> []
         Just n ->
           let sym = nodeSym n
@@ -1217,7 +1336,7 @@ resolveRenameCursor boots ws f l c = case Map.lookup f (wsFiles ws) of
   Nothing -> Left RefUnknownFile
   Just srv
     | not (validPos l c) -> Left RefBadPosition
-    | otherwise -> case stabCursor (srvIndex srv) f l c of
+    | otherwise -> case cursorNode srv f l c of
         Nothing -> Left RefNoSymbol
         Just n ->
           let b = symBinder srv n
@@ -1241,12 +1360,15 @@ workspacePrepareRenameIn boots ws f l c =
     Left r -> Left r
     Right (df, b, n) -> case Map.lookup df (wsFiles ws) of
       Nothing -> Left RefForeign
-      Just dsrv -> Right (df, b, defStart dsrv n)
+      Just dsrv -> Right (df, b, defStart dsrv b n)
   where
-    defStart :: ServerState -> AstNode -> (Int, Int)
-    defStart dsrv n = case lookupDef (srvIndex dsrv) (nodeSym n) of
-      (s : _rest) -> (spanStartLine s, spanStartCol s)
-      [] -> (0, 0)
+    defStart :: ServerState -> String -> AstNode -> (Int, Int)
+    defStart dsrv b n = case binderHeadingSpans dsrv b of
+      ((sl, sc, _el, _ec) : _rest) -> (sl, sc)
+      [] -> case sort [(spanStartLine s, spanStartCol s)
+                       | s <- lookupDef (srvIndex dsrv) (nodeSym n)] of
+        ((sl, sc) : _rest2) -> (sl, sc)
+        [] -> (0, 0)
 
 -- | 'workspacePrepareRenameIn' with an empty boot set. See Note
 -- [Slice 10 cross-module rename and semantic tokens].
@@ -1275,7 +1397,7 @@ workspaceRenameIn boots ws f l c newName =
         homeBinders = Set.delete b (Set.fromList (Map.keys (wsDefFile ws)))
         sites :: [(FileId, Int, Int)]
         sites = sort (orderedNub
-          [(g, spanStartLine s, spanStartCol s)
+          [(g, spanStartLine s, binderSiteCol b s)
           | (g, srv) <- Map.toList (wsFiles ws)
           , (_gf, s) <- renameEditSites (srvIndex srv) (nodeSym n)])
 
@@ -1614,7 +1736,7 @@ workspaceHoverAt ws f l c = case Map.lookup f (wsFiles ws) of
   Nothing -> Left "hover-unknown-file: unknown file"
   Just srv
     | not (validPos l c) -> Left "hover-bad-position: invalid position"
-    | otherwise -> case stabCursor (srvIndex srv) f l c of
+    | otherwise -> case cursorNode srv f l c of
         Nothing -> Left "hover-no-symbol: no symbol at cursor"
         Just n -> case Map.lookup (symBinder srv n) (wsDefFile ws) of
           Nothing -> Left ("hover-foreign-symbol: symbol outside home modules: "
@@ -2524,16 +2646,19 @@ prepareSingle :: ServerState -> FileId -> Int -> Int
 prepareSingle srv file l c
   | file /= srvFile srv = Left RefUnknownFile
   | not (validPos l c) = Left RefBadPosition
-  | otherwise = case stabCursor (srvIndex srv) file l c of
+  | otherwise = case cursorNode srv file l c of
       Nothing -> Left RefNoSymbol
       Just n ->
         let b = symBinder srv n
-        in Right (b, defStart n)
+        in Right (b, defStart b n)
   where
-    defStart :: AstNode -> (Int, Int)
-    defStart n = case lookupDef (srvIndex srv) (nodeSym n) of
-      (s : _rest) -> (spanStartLine s, spanStartCol s)
-      [] -> (0, 0)
+    defStart :: String -> AstNode -> (Int, Int)
+    defStart b n = case binderHeadingSpans srv b of
+      ((sl, sc, _el, _ec) : _rest) -> (sl, sc)
+      [] -> case sort [(spanStartLine s, spanStartCol s)
+                       | s <- lookupDef (srvIndex srv) (nodeSym n)] of
+        ((sl, sc) : _rest2) -> (sl, sc)
+        [] -> (0, 0)
 
 -- | Single-file rename plan: edit starts over the file's index, or
 -- the structured refusal. Pure query. See Note [Slice 10
@@ -2549,7 +2674,7 @@ renameSingle srv file l c newName = case prepareSingle srv file l c of
     | isReservedRename newName -> Left RefReserved
     | newName /= b && newName `elem` homeBinders b -> Left RefCollision
     | otherwise -> Right
-        [(spanStartLine s, spanStartCol s)
+        [(spanStartLine s, binderSiteCol b s)
         | (_f, s) <- renameEditSites (srvIndex srv) (nodeSymOf b)]
   where
     homeBinders :: String -> [String]
@@ -4460,16 +4585,17 @@ workspaceDefinitionRangesAt ws f l c
   | not (validPos l c) = []
   | otherwise = case Map.lookup f (wsFiles ws) of
       Nothing -> []
-      Just srv -> case stabCursor (srvIndex srv) f l c of
+      Just srv -> case cursorNode srv f l c of
         Nothing -> []
         Just n -> case Map.lookup (symBinder srv n) (wsDefFile ws) of
           Nothing -> []
           Just df -> case Map.lookup df (wsFiles ws) of
             Nothing -> []
-            Just dsrv ->
-              [(gf, spanStartLine s, spanStartCol s
-                  , spanEndLine s, spanEndCol s)
-              | (gf, s) <- sortedDefSpans (srvIndex dsrv) (nodeSym n)]
+            Just dsrv -> case binderHeadingSpans dsrv (symBinder srv n) of
+              [] -> [(gf, spanStartLine s, spanStartCol s
+                      , spanEndLine s, spanEndCol s)
+                    | (gf, s) <- sortedDefSpans (srvIndex dsrv) (nodeSym n)]
+              hs -> [(df, sl, sc, el, ec) | (sl, sc, el, ec) <- hs]
 
 -- | Find-references across the workspace with the declaration
 -- toggle: @(file, startLine, startCol, endLine, endCol)@ over every
@@ -4486,7 +4612,7 @@ workspaceReferencesToggled ws f l c includeDecl
   | not (validPos l c) = []
   | otherwise = case Map.lookup f (wsFiles ws) of
       Nothing -> []
-      Just srv -> case stabCursor (srvIndex srv) f l c of
+      Just srv -> case cursorNode srv f l c of
         Nothing -> []
         Just n ->
           let sym = nodeSym n
@@ -4498,14 +4624,12 @@ workspaceReferencesToggled ws f l c includeDecl
                         (\(_g, s2) -> sortedDefSpans (srvIndex s2) sym)
                         (Map.toList (wsFiles ws))]
                 | otherwise = []
-              uses = [(g, refLine r, refCol r, refLine r, refCol r + 1)
-                     | (g, s2) <- Map.toList (wsFiles ws)
-                     , r <- lookupRefs (srvIndex s2) sym]
-                     ++ [(g2, spanStartLine s, spanStartCol s
-                             , spanEndLine s, spanEndCol s)
-                        | (g2, s) <- concatMap
-                            (\(_g, s2) -> lookupSpans (srvIndex s2) sym)
-                            (Map.toList (wsFiles ws)), g2 /= f]
+              uses = [(g2, spanStartLine s, spanStartCol s
+                       , spanEndLine s, spanEndCol s)
+                     | (g2, s) <- concatMap
+                         (\(_g, s2) -> lookupSpans (srvIndex s2) sym)
+                         (Map.toList (wsFiles ws))
+                     , not (isChunkSpan s)]
           in take slice17MaxRefs (sort (orderedNub (decls ++ uses)))
 
 -- | Ordered-subsequence (fuzzy) match: every query character appears
@@ -4637,12 +4761,14 @@ singleDefinitionRanges :: ServerState -> FileId -> Int -> Int
 singleDefinitionRanges srv file l c
   | file /= srvFile srv = []
   | not (validPos l c) = []
-  | otherwise = case stabCursor (srvIndex srv) file l c of
+  | otherwise = case cursorNode srv file l c of
       Nothing -> []
-      Just n -> sort (orderedNub
-                [(spanStartLine s, spanStartCol s
-                 , spanEndLine s, spanEndCol s)
-                | s <- lookupDef (srvIndex srv) (nodeSym n)])
+      Just n -> case binderHeadingSpans srv (symBinder srv n) of
+        [] -> sort (orderedNub
+                  [(spanStartLine s, spanStartCol s
+                   , spanEndLine s, spanEndCol s)
+                  | s <- lookupDef (srvIndex srv) (nodeSym n)])
+        hs -> hs
 
 -- | Single-file references with the declaration toggle for the
 -- stdio loop: reference sites always, defining spans exactly when
@@ -4654,7 +4780,7 @@ singleReferencesToggled :: ServerState -> FileId -> Int -> Int -> Bool
 singleReferencesToggled srv file l c includeDecl
   | file /= srvFile srv = []
   | not (validPos l c) = []
-  | otherwise = case stabCursor (srvIndex srv) file l c of
+  | otherwise = case cursorNode srv file l c of
       Nothing -> []
       Just n ->
         let sym = nodeSym n
@@ -4664,8 +4790,10 @@ singleReferencesToggled srv file l c includeDecl
                    , spanEndLine s, spanEndCol s)
                   | s <- lookupDef (srvIndex srv) sym]
               | otherwise = []
-            uses = [(refLine r, refCol r, refLine r, refCol r + 1)
-                   | r <- lookupRefs (srvIndex srv) sym]
+            uses = [(spanStartLine s, spanStartCol s
+                     , spanEndLine s, spanEndCol s)
+                    | (_g, s) <- lookupSpans (srvIndex srv) sym
+                    , not (isChunkSpan s)]
         in take slice17MaxRefs (sort (orderedNub (decls ++ uses)))
 
 -- | Single-file symbol search for the stdio loop: @(binder, kind,
@@ -4898,7 +5026,7 @@ workspaceHighlightsAt ws f l c
   | not (validPos l c) = []
   | otherwise = case Map.lookup f (wsFiles ws) of
       Nothing -> []
-      Just srv -> case stabCursor (srvIndex srv) f l c of
+      Just srv -> case cursorNode srv f l c of
         Nothing -> []
         Just n -> case Map.lookup (symBinder srv n) (wsDefFile ws) of
           Nothing -> []
@@ -4908,9 +5036,10 @@ workspaceHighlightsAt ws f l c
                   [(g, spanStartLine sp, spanStartCol sp
                    , spanEndLine sp, spanEndCol sp, 3)
                   | sp <- lookupDef (srvIndex s) sym]
-                  ++ [(g, refLine r, refCol r
-                      , refLine r, refCol r + 1, 2)
-                     | r <- lookupRefs (srvIndex s) sym]
+                  ++ [(g, spanStartLine sp, spanStartCol sp
+                       , spanEndLine sp, spanEndCol sp, 2)
+                     | (_gf, sp) <- lookupSpans (srvIndex s) sym
+                     , not (isChunkSpan sp)]
             in sort (orderedNub
                       (concat [hits g s
                               | (g, s) <- Map.toList (wsFiles ws)]))
@@ -4971,16 +5100,17 @@ singleHighlightsAt :: ServerState -> FileId -> Int -> Int
 singleHighlightsAt srv file l c
   | file /= srvFile srv = []
   | not (validPos l c) = []
-  | otherwise = case stabCursor (srvIndex srv) file l c of
+  | otherwise = case cursorNode srv file l c of
       Nothing -> []
       Just n ->
         let sym = nodeSym n
             defs = [(spanStartLine s, spanStartCol s
                     , spanEndLine s, spanEndCol s, 3)
                    | s <- lookupDef (srvIndex srv) sym]
-            uses = [(refLine r, refCol r
-                    , refLine r, refCol r + 1, 2)
-                   | r <- lookupRefs (srvIndex srv) sym]
+            uses = [(spanStartLine s, spanStartCol s
+                     , spanEndLine s, spanEndCol s, 2)
+                    | (_g, s) <- lookupSpans (srvIndex srv) sym
+                    , not (isChunkSpan s)]
         in sort (orderedNub (defs ++ uses))
 
 -- | Single-file Slice 18 lenses for the stdio loop: @(line, title)@

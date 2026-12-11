@@ -1002,17 +1002,21 @@ planRenameInvalidation g defMod affected
 -- | Replace every whole-word occurrence of @old@ in a text fragment
 -- with @new@, preserving all other characters. Identifiers are
 -- maximal @[A-Za-z_][A-Za-z0-9_']*@ spans, so @old@ never matches
--- inside a longer name. Total.
--- See Note [Safe rename invalidation].
+-- inside a longer name, and a span immediately preceded by an
+-- identifier-tail character (a digit-led fragment such as @1foo@)
+-- is not an identifier start and never matches either. A dot
+-- resets the predecessor, so qualified spellings (@ALib.foo@)
+-- rename their base binder while the qualifier is preserved.
+-- Total. See Note [Safe rename invalidation].
 renameWord :: String -> String -> String -> String
-renameWord old new = go
+renameWord old new = go False
   where
-    go [] = []
-    go (c : cs)
+    go _prev [] = []
+    go prev (c : cs)
       | isAlpha c || c == '_' =
           let (w, rest) = span isIdentTail (c : cs)
-          in (if w == old then new else w) ++ go rest
-      | otherwise = c : go cs
+          in (if w == old && not prev then new else w) ++ go True rest
+      | otherwise = c : go (isIdentTail c) cs
     isIdentTail ch = isAlphaNum ch || ch == '_' || ch == '\''
 
 -- | Rename one binder throughout declaration metadata: declaration
