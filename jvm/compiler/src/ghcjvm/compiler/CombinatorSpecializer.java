@@ -458,6 +458,16 @@ public final class CombinatorSpecializer {
     put(t, lifted("foldl", "L", "L", "L"));
     put(t, lifted("scanl", "L", "L", "L"));
     put(t, lifted("scanr", "L", "L", "L"));
+    // w291-e09: strict-spine scan variant, arity-2 folds/scans, the
+    // four-list zip, and the build producer behind list fusion
+    // (unfoldr/build) -- all boxed lanes, conservative lazy tokens.
+    put(t, lifted("scanl'", "L", "L", "L"));
+    put(t, lifted("foldl1", "L", "L"));
+    put(t, lifted("foldr1", "L", "L"));
+    put(t, lifted("scanl1", "L", "L"));
+    put(t, lifted("scanr1", "L", "L"));
+    put(t, lifted("zipWith3", "L", "L", "L", "L"));
+    put(t, lifted("unfoldr", "L", "L"));
     put(t, lifted("unzip", "L"));
     put(t, lifted("concat", "L"));
     put(t, lifted("length", "L"));

@@ -699,6 +699,88 @@ public final class PapSpecializer {
     return decideLanePapChain(expectedReps, wrappers).inlineSaturated();
   }
 
+  /**
+   * Note [W291 allocation-free lane-chain dispatch]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * {@link #canInlineSaturatedLanePapChain} routes through
+   * {@link #decideLanePapChain}, allocating one verdict record (plus
+   * its null pre-scans) per application site. The fusion hot loop
+   * probes this verdict once per element application, so the record
+   * churn measurably taxed the Graal-warm higher-order-pap ratio.
+   * These exact forms reproduce the decider's saturated and
+   * remaining-arity verdicts with pure bounded arithmetic over the
+   * same coordinates: {@code 0} when exactly saturated, the exact
+   * number still needed when still partial, and {@code -1} for every
+   * lane mismatch, early-saturating, oversaturated, null-coordinate,
+   * or null-rep shape. Void reps consume arity but no lane, exactly
+   * as the decider walks them; a wrapper reaching the expected arity
+   * before the last productive wrapper is oversaturated, never
+   * saturated. Total on every coordinate; no record, no list, and no
+   * stream is allocated per probe.
+   */
+  public static boolean canInlineSaturatedLanePapChainExact(
+      List<Jstg.Rep> expectedReps, List<List<Jstg.Rep>> wrappers) {
+    return laneChainRemainingExact(expectedReps, wrappers) == 0;
+  }
+
+  /** Remainder of {@link #decideLanePapChain} without the record (see Note). */
+  public static int remainingLanePapChainExact(
+      List<Jstg.Rep> expectedReps, List<List<Jstg.Rep>> wrappers) {
+    return laneChainRemainingExact(expectedReps, wrappers);
+  }
+
+  /** Shared exact walk: 0 saturated, positive remainder, -1 broken. */
+  private static int laneChainRemainingExact(
+      List<Jstg.Rep> expectedReps, List<List<Jstg.Rep>> wrappers) {
+    if (expectedReps == null || wrappers == null) {
+      return -1;
+    }
+    int expected = expectedReps.size();
+    for (int i = 0; i < expected; i++) {
+      if (expectedReps.get(i) == null) {
+        return -1;
+      }
+    }
+    int lastProductive = -1;
+    for (int i = 0, n = wrappers.size(); i < n; i++) {
+      List<Jstg.Rep> w = wrappers.get(i);
+      if (w == null) {
+        return -1;
+      }
+      for (int j = 0, m = w.size(); j < m; j++) {
+        if (w.get(j) == null) {
+          return -1;
+        }
+      }
+      if (!w.isEmpty()) {
+        lastProductive = i;
+      }
+    }
+    int total = 0;
+    int lanePos = 0;
+    for (int i = 0, n = wrappers.size(); i < n; i++) {
+      for (Jstg.Rep r : wrappers.get(i)) {
+        total++;
+        if (!r.isVoid()) {
+          while (lanePos < expected && expectedReps.get(lanePos).isVoid()) {
+            lanePos++;
+          }
+          if (lanePos < expected && !sameLane(r, expectedReps.get(lanePos))) {
+            return -1;
+          }
+          lanePos++;
+        }
+      }
+      if (i < lastProductive && total >= expected) {
+        return -1;
+      }
+    }
+    if (total == expected) {
+      return 0;
+    }
+    return total < expected ? expected - total : -1;
+  }
+
   /** Args still needed to saturate, or {@code -1} when not a known partial/saturated shape. */
   public static int remainingArity(int supplied, int expected) {
     Relation rel = classify(supplied, expected);

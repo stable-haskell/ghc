@@ -72,6 +72,19 @@ public final class PapCoalesce {
       // fusing unguarded.
       throw new IllegalArgumentException("coalesceLets requires an exact-arity callee predicate");
     }
+    // w291-e09: single-level fast path -- the dominant fusion shape
+    // (one staged Pap consumed by the enclosing application) fuses
+    // through tryFuseSingle directly, skipping the spine lists, the
+    // simulation HashSet, and the flag array the multi-level walk
+    // allocates. Identical gates and tick reapplication; a refusal
+    // here falls through to the full spine walk, which may still fuse
+    // inner levels only.
+    if (let.binds() != null && let.binds().size() == 1 && !let.rec()) {
+      Expr fused = tryFuseSingle(let.binds().get(0), let.body(), isKnownFun);
+      if (fused != null) {
+        return fused;
+      }
+    }
     // B3: pre-sized to the fuse cap (no regrow on deep spines).
     List<LetE> spine = new ArrayList<>(MAX_SPINE_FUSE);
     // w290-e03: TickE wrappers between spine levels (a profiling tick
@@ -88,10 +101,12 @@ public final class PapCoalesce {
         && spine.size() < MAX_SPINE_FUSE) {
       spine.add(l);
       Expr body = l.body();
-      List<String> between = new ArrayList<>(2);
-      Expr next = unwrapTicks(body, between);
+      // w291-e09: allocate the between-tick sink only when a tick is
+      // actually present (the unticked spine is the hot shape).
+      List<String> between = body instanceof TickE ? new ArrayList<>(2) : null;
+      Expr next = between != null ? unwrapTicks(body, between) : body;
       if (next instanceof LetE) {
-        spineTicks.add(between.isEmpty() ? null : between);
+        spineTicks.add(between);
         cur = next;
       } else {
         spineTicks.add(null);
@@ -132,6 +147,10 @@ public final class PapCoalesce {
       }
     }
     String accFun = outer.fun().key();
+    // w291-e09: unwrapped inner Apps per fused level, cached during
+    // the simulation so the rebuild never re-unwraps (or re-allocates
+    // a tick sink for) the same staged body a second time.
+    App[] fusedInners = null;
     Ident fusedFun = null;
     int fusedArgCount = outer.args().size();
     boolean changed = false;
@@ -149,8 +168,9 @@ public final class PapCoalesce {
       }
       // w289-e03: fuse through TickE wrappers around the inner staged
       // call, exactly as tryFuseSingle does for the one-level shape.
-      List<String> innerTicks = new ArrayList<>(2);
-      Expr innerCore = unwrapTicks(c.body(), innerTicks);
+      // w291-e09: tick sink allocated only for a tick-wrapped body.
+      List<String> innerTicks = c.body() instanceof TickE ? new ArrayList<>(2) : null;
+      Expr innerCore = innerTicks != null ? unwrapTicks(c.body(), innerTicks) : c.body();
       if (!(innerCore instanceof App inner) || inner.args() == null || inner.fun() == null) {
         continue;
       }
@@ -162,6 +182,10 @@ public final class PapCoalesce {
         continue;
       }
       levelTicks.set(i, innerTicks);
+      if (fusedInners == null) {
+        fusedInners = new App[spine.size()];
+      }
+      fusedInners[i] = inner;
       fusedFlags[i] = true;
       changed = true;
       fusedFun = inner.fun();
@@ -182,10 +206,9 @@ public final class PapCoalesce {
     List<Arg> fusedArgs = new ArrayList<>(fusedArgCount);
     for (int i = 0; i < spine.size(); i++) {
       if (fusedFlags[i]) {
-        Closure c = (Closure) spine.get(i).binds().get(0).rhs();
-        // w289-e03: the staged body may be tick-wrapped (fused above);
-        // unwrap to the same App the simulation fused.
-        fusedArgs.addAll(((App) unwrapTicks(c.body(), new ArrayList<>(2))).args());
+        // w291-e09: the App the simulation fused, cached per level --
+        // no second unwrap of the (possibly tick-wrapped) staged body.
+        fusedArgs.addAll(fusedInners[i].args());
       }
     }
     fusedArgs.addAll(outer.args());
