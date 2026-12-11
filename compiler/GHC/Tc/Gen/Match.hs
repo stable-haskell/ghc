@@ -1,11 +1,8 @@
-{-# LANGUAGE CPP #-}
 {-# LANGUAGE ConstraintKinds  #-}
-{-# LANGUAGE DataKinds        #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE RankNTypes       #-}
 {-# LANGUAGE RecordWildCards  #-}
 {-# LANGUAGE TupleSections    #-}
-{-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies     #-}
 {-# LANGUAGE ScopedTypeVariables  #-}
 {-# LANGUAGE MonadComprehensions  #-}
@@ -90,9 +87,6 @@ import Control.Monad
 import Control.Arrow ( second )
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
-#if defined(__MHS__)
-import Unsafe.Coerce (unsafeCoerce)
-#endif
 import Data.Maybe (mapMaybe)
 
 import qualified GHC.LanguageExtensions as LangExt
@@ -518,9 +512,7 @@ tcGuardStmt _ (BodyStmt _ guard _ _) res_ty thing_inside
   = do  { guard' <- tcScalingUsage ManyTy $ tcCheckMonoExpr guard boolTy
           -- Scale the guard to Many (see #19120 and #19193)
         ; thing  <- thing_inside res_ty
-          -- MicroHs instantiates noSyntaxExpr before the expected pass is
-          -- known, so every typechecked statement pins @'Typechecked.
-        ; return (BodyStmt boolTy guard' (noSyntaxExpr @'Typechecked) (noSyntaxExpr @'Typechecked), thing) }
+        ; return (BodyStmt boolTy guard' noSyntaxExpr noSyntaxExpr, thing) }
 
 tcGuardStmt ctxt (BindStmt _ pat rhs) res_ty thing_inside
   = do  { -- The Many on the next line and the unrestricted on the line after
@@ -587,7 +579,7 @@ tcLcStmt :: TyCon       -- The list type constructor ([])
 tcLcStmt _ _ (LastStmt x body noret _) elt_ty thing_inside
   = do { body' <- tcMonoExprNC body elt_ty
        ; thing <- thing_inside (panic "tcLcStmt: thing_inside")
-       ; return (LastStmt x body' noret (noSyntaxExpr @'Typechecked), thing) }
+       ; return (LastStmt x body' noret noSyntaxExpr, thing) }
 
 -- A generator, pat <- rhs
 tcLcStmt m_tc ctxt (BindStmt _ pat rhs) elt_ty thing_inside
@@ -604,19 +596,20 @@ tcLcStmt m_tc ctxt (BindStmt _ pat rhs) elt_ty thing_inside
 tcLcStmt _ _ (BodyStmt _ rhs _ _) elt_ty thing_inside
   = do  { rhs'  <- tcCheckMonoExpr rhs boolTy
         ; thing <- tcScalingUsage ManyTy $ thing_inside elt_ty
-        ; return (BodyStmt boolTy rhs' (noSyntaxExpr @'Typechecked) (noSyntaxExpr @'Typechecked), thing) }
+        ; return (BodyStmt boolTy rhs' noSyntaxExpr noSyntaxExpr, thing) }
 
 -- ParStmt: See notes with tcMcStmt and Note [Scoping in parallel list comprehensions]
 tcLcStmt m_tc ctxt (ParStmt _ bndr_stmts_s _ _) elt_ty thing_inside
   = tcScalingUsage ManyTy $ -- parallel list comprehension never desugars to something linear.
     do  { env <- getLocalRdrEnv
         ; (pairs', thing) <- loop env [] bndr_stmts_s
-        ; return (ParStmt unitTy pairs' noExpr (noSyntaxExpr @'Typechecked), thing) }
+        ; return (ParStmt unitTy pairs' noExpr noSyntaxExpr, thing) }
   where
+    loop
+     :: LocalRdrEnv -> [Name] -> NonEmpty (ParStmtBlock GhcRn GhcRn)
+     -> TcM (NonEmpty (ParStmtBlock GhcTc GhcTc), _)
     -- Invariant: on entry to `loop`, the LocalRdrEnv is set to
-    --            origEnv, the LocalRdrEnv for the entire comprehension.
-    -- No local signature: the second result is thing_inside's type, and
-    -- MicroHs rejects the partial-signature wildcard.
+    --            origEnv, the LocalRdrEnv for the entire comprehension
     loop origEnv priorBinds (ParStmtBlock x stmts names _ :| pairs)
       = do { (stmts', (ids, pairs', thing))
                 <- tcStmtsAndThen ctxt (tcLcStmt m_tc) stmts elt_ty $ \ _elt_ty' ->
@@ -624,11 +617,14 @@ tcLcStmt m_tc ctxt (ParStmt _ bndr_stmts_s _ _) elt_ty thing_inside
                       ; (pairs', thing) <- setLocalRdrEnv origEnv $
                             loop1 origEnv (names ++ priorBinds) pairs
                       ; return (ids, pairs', thing) }
-           ; return ( ParStmtBlock x stmts' ids (noSyntaxExpr @'Typechecked) :| pairs', thing ) }
+           ; return ( ParStmtBlock x stmts' ids noSyntaxExpr :| pairs', thing ) }
 
-    -- matching in the branches. Explicit do: MicroHs has no MonadComprehensions.
-    loop1 _ binds [] = do { a <- bindLocalNames binds (thing_inside elt_ty); return ([], a) }
-    loop1 env binds (x:xs) = do { (ys, a) <- loop env binds (x:|xs); return (toList ys, a) }
+    loop1
+     :: LocalRdrEnv -> [Name] -> [ParStmtBlock GhcRn GhcRn]
+     -> TcM ([ParStmtBlock GhcTc GhcTc], _)
+    -- matching in the branches
+    loop1 _ binds [] = [ ([], a) | a <- bindLocalNames binds (thing_inside elt_ty) ]
+    loop1 env binds (x:xs) = [ (toList ys, a) | (ys, a) <- loop env binds (x:|xs) ]
 
 tcLcStmt m_tc ctxt (TransStmt { trS_form = form, trS_stmts = stmts
                               , trS_bndrs =  bindersMap
@@ -668,8 +664,7 @@ tcLcStmt m_tc ctxt (TransStmt { trS_form = form, trS_stmts = stmts
                              poly_arg_ty `mkVisFunTyMany` poly_res_ty
 
        ; using' <- tcCheckPolyExpr using using_poly_ty
-       -- mapXRec, not fmap: XRec (GhcPass p) has no Functor instance under MicroHs.
-       ; let final_using = mapXRec @(GhcPass 'Typechecked) (mkHsWrap (WpTyApp tup_ty)) using'
+       ; let final_using = fmap (mkHsWrap (WpTyApp tup_ty)) using'
 
              -- 'stmts' returns a result of type (m1_ty tuple_ty),
              -- typically something like [(Int,Bool,Int)]
@@ -689,8 +684,8 @@ tcLcStmt m_tc ctxt (TransStmt { trS_form = form, trS_stmts = stmts
 
        ; return (TransStmt { trS_stmts = stmts', trS_bndrs = bindersMap'
                            , trS_by = fmap fst by', trS_using = final_using
-                           , trS_ret = (noSyntaxExpr @'Typechecked)
-                           , trS_bind = (noSyntaxExpr @'Typechecked)
+                           , trS_ret = noSyntaxExpr
+                           , trS_bind = noSyntaxExpr
                            , trS_fmap = noExpr
                            , trS_ext = unitTy
                            , trS_form = form }, thing) }
@@ -733,11 +728,9 @@ tcMcStmt ctxt (BindStmt xbsrn pat rhs) res_ty thing_inside
 
         ; hasFixedRuntimeRep_syntactic (FRRBindStmt MonadComprehension) rhs_ty
 
-        -- If (but only if) the pattern can fail, typecheck the 'fail' operator.
-        -- Case, not forM: MicroHs Traversable does not cover Maybe.
-        ; fail_op' <- case xbsrn_failOp xbsrn of
-                        Nothing   -> return Nothing
-                        Just fail -> tcMonadFailOp (MCompPatOrigin pat) pat' fail new_res_ty
+        -- If (but only if) the pattern can fail, typecheck the 'fail' operator
+        ; fail_op' <- fmap join . forM (xbsrn_failOp xbsrn) $ \fail ->
+            tcMonadFailOp (MCompPatOrigin pat) pat' fail new_res_ty
 
         ; let xbstc = XBindStmtTc
                 { xbstc_bindOp = bind_op'
@@ -866,8 +859,7 @@ tcMcStmt ctxt (TransStmt { trS_stmts = stmts, trS_bndrs = bindersMap
        -- using :: ((a,b,c)->t) -> m1 (a,b,c) -> m2 (n (a,b,c))
 
        ; using' <- tcCheckPolyExpr using using_poly_ty
-       -- mapXRec, not fmap: XRec (GhcPass p) has no Functor instance under MicroHs.
-       ; let final_using = mapXRec @(GhcPass 'Typechecked) (mkHsWrap (WpTyApp tup_ty)) using'
+       ; let final_using = fmap (mkHsWrap (WpTyApp tup_ty)) using'
 
        --------------- Building the bindersMap ----------------
        ; let mk_n_bndr :: Name -> TcId -> TcId
@@ -932,8 +924,8 @@ tcMcStmt ctxt (ParStmt _ bndr_stmts_s mzip_op bind_op) res_ty thing_inside
 
         -- type dummies since we don't know all binder types yet
        ; tup_tys_and_bndr_stmts_s <- traverse (\ bndr_stmts@(ParStmtBlock _ _ names _) ->
-           do { tup_tys <- mkBigCoreTupTy <$> traverse (const (newFlexiTyVarTy liftedTypeKind)) names
-              ; return (tup_tys, bndr_stmts) }) bndr_stmts_s
+           [ (tup_tys, bndr_stmts)
+           | tup_tys <- mkBigCoreTupTy <$> traverse (const (newFlexiTyVarTy liftedTypeKind)) names ]) bndr_stmts_s
 
        -- Typecheck bind:
        ; let tuple_ty = mk_tuple_ty (NE.map fst tup_tys_and_bndr_stmts_s)
@@ -951,7 +943,9 @@ tcMcStmt ctxt (ParStmt _ bndr_stmts_s mzip_op bind_op) res_ty thing_inside
   where
     mk_tuple_ty tys = foldr1 (\tn tm -> mkBoxedTupleTy [tn, tm]) tys
 
-    -- No local signature: MicroHs rejects the partial-signature wildcard.
+    loop
+     :: Type -> ExpRhoType -> NonEmpty (Type, ParStmtBlock GhcRn GhcRn)
+     -> TcM (NonEmpty (ParStmtBlock GhcTc GhcTc), _)
     loop m_ty inner_res_ty ((tup_ty_in, ParStmtBlock x stmts names return_op) :| xs)
       = do { let m_tup_ty = m_ty `mkAppTy` tup_ty_in
            ; (stmts', (ids, return_op', pairs', thing))
@@ -967,9 +961,12 @@ tcMcStmt ctxt (ParStmt _ bndr_stmts_s mzip_op bind_op) res_ty thing_inside
                       ; return (ids, return_op', pairs', thing) }
            ; return (ParStmtBlock x stmts' ids return_op' :| pairs', thing) }
 
-    -- matching in the branches. Explicit do: MicroHs has no MonadComprehensions.
-    loop1 _ r [] = do { a <- thing_inside r; return ([], a) }
-    loop1 m r (x:xs) = do { (ys, a) <- loop m r (x:|xs); return (toList ys, a) }
+    loop1
+     :: Type -> ExpRhoType -> [(Type, ParStmtBlock GhcRn GhcRn)]
+     -> TcM ([ParStmtBlock GhcTc GhcTc], _)
+    -- matching in the branches
+    loop1 _ r [] = [ ([], a) | a <- thing_inside r ]
+    loop1 m r (x:xs) = [ (toList ys, a) | (ys, a) <- loop m r (x:|xs) ]
 
 tcMcStmt _ stmt _ _
   = pprPanic "tcMcStmt: unexpected Stmt" (ppr stmt)
@@ -985,7 +982,7 @@ tcDoStmt :: TcExprStmtChecker
 tcDoStmt _ (LastStmt x body noret _) res_ty thing_inside
   = do { body' <- tcMonoExprNC body res_ty
        ; thing <- thing_inside (panic "tcDoStmt: thing_inside")
-       ; return (LastStmt x body' noret (noSyntaxExpr @'Typechecked), thing) }
+       ; return (LastStmt x body' noret noSyntaxExpr, thing) }
 tcDoStmt ctxt (BindStmt xbsrn pat rhs) res_ty thing_inside
   = do  {       -- Deal with rebindable syntax:
                 --       (>>=) :: rhs_ty ->_rhs_mult (pat_ty ->_pat_mult new_res_ty) ->_fun_mult res_ty
@@ -1002,11 +999,9 @@ tcDoStmt ctxt (BindStmt xbsrn pat rhs) res_ty thing_inside
 
         ; hasFixedRuntimeRep_syntactic (FRRBindStmt DoNotation) rhs_ty
 
-        -- If (but only if) the pattern can fail, typecheck the 'fail' operator.
-        -- Case, not forM: MicroHs Traversable does not cover Maybe.
-        ; fail_op' <- case xbsrn_failOp xbsrn of
-                        Nothing   -> return Nothing
-                        Just fail -> tcMonadFailOp (DoPatOrigin pat) pat' fail new_res_ty
+        -- If (but only if) the pattern can fail, typecheck the 'fail' operator
+        ; fail_op' <- fmap join . forM (xbsrn_failOp xbsrn) $ \fail ->
+            tcMonadFailOp (DoPatOrigin pat) pat' fail new_res_ty
         ; let xbstc = XBindStmtTc
                 { xbstc_bindOp = bind_op'
                 , xbstc_boundResultType = new_res_ty
@@ -1026,7 +1021,7 @@ tcDoStmt _ (BodyStmt _ rhs then_op _) res_ty thing_inside
                   ; return (rhs', rhs_ty, new_res_ty, thing) }
         ; hasFixedRuntimeRep_syntactic (FRRBodyStmt DoNotation 1) rhs_ty
         ; hasFixedRuntimeRep_syntactic (FRRBodyStmt DoNotation 2) new_res_ty
-        ; return (BodyStmt rhs_ty rhs' then_op' (noSyntaxExpr @'Typechecked), thing) }
+        ; return (BodyStmt rhs_ty rhs' then_op' noSyntaxExpr, thing) }
 tcDoStmt ctxt (RecStmt { recS_stmts = L l stmts, recS_later_ids = later_names
                        , recS_rec_ids = rec_names, recS_ret_fn = ret_op
                        , recS_mfix_fn = mfix_op, recS_bind_fn = bind_op })
@@ -1224,9 +1219,8 @@ tcApplicativeStmts ctxt pairs rhs_ty thing_inside
         do { rhs'      <- tcCheckMonoExprNC rhs exp_ty
            ; (pat', _) <- tcCheckPat (StmtCtxt ctxt) pat (unrestricted pat_ty) $
                           return ()
-           ; fail_op' <- case fail_op of
-                           Nothing   -> return Nothing
-                           Just fail -> tcMonadFailOp (DoPatOrigin pat) pat' fail body_ty
+           ; fail_op' <- fmap join . forM fail_op $ \fail ->
+               tcMonadFailOp (DoPatOrigin pat) pat' fail body_ty
 
            ; return (ApplicativeArgOne
                       { xarg_app_arg_one = fail_op'
@@ -1247,8 +1241,8 @@ tcApplicativeStmts ctxt pairs rhs_ty thing_inside
            ; return (ApplicativeArgMany x stmts' ret' pat' ctxt) }
 
     get_arg_bndrs :: ApplicativeArg GhcTc -> [Id]
-    get_arg_bndrs (ApplicativeArgOne { app_arg_pattern = pat }) = tcPatBinders pat
-    get_arg_bndrs (ApplicativeArgMany { bv_pattern =  pat })    = tcPatBinders pat
+    get_arg_bndrs (ApplicativeArgOne { app_arg_pattern = pat }) = collectPatBinders CollNoDictBinders pat
+    get_arg_bndrs (ApplicativeArgMany { bv_pattern =  pat })    = collectPatBinders CollNoDictBinders pat
 
 {- Note [ApplicativeDo and constraints]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1284,16 +1278,6 @@ the variables they bind into scope, and typecheck the thing_inside.
 ************************************************************************
 -}
 
--- LPat GhcTc is XRec, and [IdP GhcTc] does not reduce to [Id].
--- Same bridge as rnPatBinders in GHC.Tc.Gen.Bind.
-tcPatBinders :: LPat GhcTc -> [Id]
-tcPatBinders pat =
-#if defined(__MHS__)
-  unsafeCoerce (collectPatBinders @GhcTc CollNoDictBinders pat)
-#else
-  collectPatBinders CollNoDictBinders pat
-#endif
-
 -- | @checkArgCounts@ takes a @[RenamedMatch]@ and decides whether the same
 -- number of /required/ (aka visible) args are used in each equation.
 -- Returns the arity, the number of required args
@@ -1324,6 +1308,4 @@ checkArgCounts (MG { mg_alts = L _ (match1:matches) })
 
     reqd_args_in_match :: LocatedA (Match GhcRn body1) -> VisArity
     -- Counts the number of /required/ (aka visible) args in the match
-    -- Same as tcMatchPats: instantiate isVisArgLPat before MicroHs unifies it
-    -- with a GenLocated pattern.
-    reqd_args_in_match (L _ (Match { m_pats = L _ pats })) = count (isVisArgLPat @GhcRn) pats
+    reqd_args_in_match (L _ (Match { m_pats = L _ pats })) = count isVisArgLPat pats

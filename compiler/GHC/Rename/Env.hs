@@ -1,5 +1,3 @@
-{-# LANGUAGE CPP              #-}
-{-# LANGUAGE DataKinds        #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE GADTs            #-}
 {-# LANGUAGE MultiWayIf       #-}
@@ -29,8 +27,8 @@ module GHC.Rename.Env (
         lookupExprOccRn,
         lookupRecFieldOcc,
         lookupRecUpdFields,
-        getFieldUpdLbl, getFieldUpdLblPs,
-        getUpdFieldLbls, getUpdFieldLblsPs,
+        getFieldUpdLbl,
+        getUpdFieldLbls,
 
         ChildLookupResult(..),
         lookupSubBndrOcc_helper,
@@ -118,9 +116,6 @@ import Data.List        ( find, partition, sortBy )
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Semigroup as Semi
 import System.IO.Unsafe ( unsafePerformIO )
-#if defined(__MHS__)
-import Unsafe.Coerce ( unsafeCoerce )
-#endif
 
 {-
 *********************************************************
@@ -1531,22 +1526,6 @@ lookupGlobalOccRn_overloaded rdr_name =
 getFieldUpdLbl :: IsPass p => LHsRecUpdField (GhcPass p) q -> LocatedN RdrName
 getFieldUpdLbl = fieldOccLRdrName . unLoc . hfbLHS . unLoc
 
--- Parsed fields. LHsRecUpdField GhcPs stays XRec, while the polymorphic
--- getter reduces LHsExpr (GhcPass 'Parsed) to GenLocated. Coerce onto
--- that GenLocated shape and read the label from there.
-getFieldUpdLblPs :: LHsRecUpdField GhcPs GhcPs -> LocatedN RdrName
-#if defined(__MHS__)
-getFieldUpdLblPs fld = fieldOccLRdrName occ
-  where
-    L _ (HsFieldBind { hfbLHS = L _ occ }) =
-      unsafeCoerce fld :: GenLocated SrcSpanAnnA
-        (HsFieldBind
-           (LocatedA (FieldOcc (GhcPass 'Parsed)))
-           (LocatedA (HsExpr (GhcPass 'Parsed))))
-#else
-getFieldUpdLblPs = getFieldUpdLbl
-#endif
-
 -- | Returns all possible collections of field labels for the given
 -- record update.
 --
@@ -1574,13 +1553,13 @@ lookupRecUpdFields flds
 -- See Note [Disambiguating record updates] in GHC.Rename.Pat.
   = do { -- (1) Retrieve the possible GlobalRdrElts that each field could refer to.
        ; gre_env <- getGlobalRdrEnv
-       ; fld1_gres NE.:| other_flds_gres <- mapM (lookupFieldGREs gre_env . getFieldUpdLblPs) flds
+       ; fld1_gres NE.:| other_flds_gres <- mapM (lookupFieldGREs gre_env . getFieldUpdLbl) flds
          -- (2) Take an intersection: we are only interested in constructors
          -- which have all of the fields.
        ; let possible_GREs = intersect_by_cons fld1_gres other_flds_gres
 
        ; traceRn "lookupRecUpdFields" $
-           vcat [ text "flds:" <+> ppr (NE.map getFieldUpdLblPs flds)
+           vcat [ text "flds:" <+> ppr (fmap getFieldUpdLbl flds)
                 , text "possible_GREs:" <+>
                     ppr (map (fmap greName . rnRecUpdLabels) possible_GREs) ]
 
@@ -1607,8 +1586,7 @@ lookupRecUpdFields flds
             fld1_cons_fields
               = fmap (lkp_con_fields hsc_env gre_env)
               $ getUniqSet fld1_cons
-          failWithTc $ badFieldsUpd (NE.toList flds) fld1_cons_fields
-          } }
+          failWithTc $ badFieldsUpd (NE.toList flds) fld1_cons_fields } }
 
   where
     intersect_by_cons :: NE.NonEmpty FieldGlobalRdrElt
@@ -1650,22 +1628,6 @@ lookupRecUpdFields flds
 *                                                                      *
 **********************************************************************-}
 
-#if defined(__MHS__)
--- Both call sites pass GhcRn fields. A polymorphic unXRec stays
--- XRec a (HsExpr a); the concrete argument has already reduced to
--- GenLocated. The value is still an HsFieldBind.
-getUpdFieldLbls :: [LHsRecUpdField GhcRn GhcRn] -> [RdrName]
-getUpdFieldLbls = map mhsUpdFieldRdr
-  where
-    mhsUpdFieldRdr :: LHsRecUpdField GhcRn GhcRn -> RdrName
-    mhsUpdFieldRdr fld = fieldOccRdrName occ
-      where
-        L _ (HsFieldBind { hfbLHS = L _ occ }) =
-          unsafeCoerce fld :: GenLocated SrcSpanAnnA
-            (HsFieldBind
-               (LocatedA (FieldOcc GhcRn))
-               (LocatedA (HsExpr GhcRn)))
-#else
 getUpdFieldLbls :: forall p q. IsPass p
                 => [LHsRecUpdField (GhcPass p) q] -> [RdrName]
 getUpdFieldLbls
@@ -1673,10 +1635,6 @@ getUpdFieldLbls
         . unXRec @(GhcPass p)
         . hfbLHS
         . unXRec @(GhcPass p)
-#endif
-
-getUpdFieldLblsPs :: [LHsRecUpdField GhcPs GhcPs] -> [RdrName]
-getUpdFieldLblsPs = map (unLoc . getFieldUpdLblPs)
 
 -- | Create an error message when there is no single 'ConLike' which
 -- has all of the required fields for a record update.
@@ -1690,7 +1648,8 @@ getUpdFieldLblsPs = map (unLoc . getFieldUpdLblPs)
 -- (see Wrinkle [Out of scope constructors] in Note [Disambiguating record updates]
 -- in GHC.Rename.Pat).
 badFieldsUpd
-  :: [LHsRecUpdField GhcPs GhcPs]
+  :: (OutputableBndrId p)
+  => [LHsRecUpdField (GhcPass p) q]
                -- ^ Field names that don't belong to a single datacon
   -> UniqFM ConLikeName [FieldLabel]
       -- ^ The list of field labels for each constructor.
@@ -1698,7 +1657,7 @@ badFieldsUpd
   -> TcRnMessage
 badFieldsUpd rbinds fld1_cons_fields
   = TcRnBadRecordUpdate
-      (getUpdFieldLblsPs rbinds)
+      (getUpdFieldLbls rbinds)
       (NoConstructorHasAllFields conflictingFields)
           -- See Note [Finding the conflicting fields]
   where
@@ -1731,7 +1690,7 @@ badFieldsUpd rbinds fld1_cons_fields
       = sortMembership $
         map
           ( (\fld -> (fld, map (fld `elementOfUniqSet`) fieldLabelSets))
-          . FieldLabelString . occNameFS . rdrNameOcc . unLoc . getFieldUpdLblPs )
+          . FieldLabelString . occNameFS . rdrNameOcc . unLoc . getFieldUpdLbl )
           rbinds
 
     fieldLabelSets :: [UniqSet FieldLabelString]

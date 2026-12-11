@@ -1,5 +1,4 @@
 
-{-# LANGUAGE CPP                 #-}
 {-# LANGUAGE FlexibleContexts    #-}
 {-# LANGUAGE LambdaCase          #-}
 {-# LANGUAGE MultiWayIf          #-}
@@ -86,43 +85,6 @@ import Data.Foldable ( toList, for_ )
 import Data.List.NonEmpty ( NonEmpty(..), head, nonEmpty )
 import Data.Maybe ( isNothing, fromMaybe, mapMaybe, maybeToList )
 import qualified Data.Set as Set ( difference, fromList, toList, null )
-#if defined(__MHS__)
-import Unsafe.Coerce ( unsafeCoerce )
-#endif
-
-#if defined(__MHS__)
--- MicroHs leaves LIdP as a stuck XRec/IdP application. The payload is
--- already the located RdrName or Name, so pin the pass at each use.
-psLId :: a -> LocatedN RdrName
-psLId = unsafeCoerce
-
-rnLIdP :: a -> LIdP GhcRn
-rnLIdP = unsafeCoerce
-#else
-psLId :: LIdP GhcPs -> LocatedN RdrName
-psLId x = x
-
-rnLIdP :: LIdP GhcRn -> LIdP GhcRn
-rnLIdP x = x
-#endif
-
--- Name inside an LIdP. unLoc does not see through a stuck LIdP under MicroHs.
-lIdName :: LIdP GhcRn -> Name
-#if defined(__MHS__)
-lIdName = unLoc . (unsafeCoerce :: LIdP GhcRn -> LocatedN Name)
-#else
-lIdName = unLoc
-#endif
-
--- Extension fields and XRec wrappers whose type families stay stuck under
--- MicroHs. Identity when the families reduce.
-#if defined(__MHS__)
-pinExt :: a -> b
-pinExt = unsafeCoerce
-#else
-pinExt :: a -> a
-pinExt x = x
-#endif
 
 {- | @rnSourceDecl@ "renames" declarations.
 It simultaneously performs dependency analysis and precedence parsing.
@@ -235,9 +197,8 @@ rnSrcDecls group@(HsGroup { hs_valds   = val_decls,
    let { all_bndrs = tc_bndrs `unionNameSet` val_bndr_set } ;
    traceRn "rnSrcDecls fixity" $
      vcat [ text "all_bndrs:" <+> ppr all_bndrs ] ;
-   -- mapM over XRec keeps the Parsed pass under MicroHs. Rebuild each
-   -- signature: Anno (FixitySig (GhcPass p)) is SrcSpanAnnA on every pass.
-   rn_fix_decls <- mapM (rnLFixitySig (TopSigCtxt all_bndrs)) fix_decls ;
+   rn_fix_decls <- mapM (mapM (rnSrcFixityDecl (TopSigCtxt all_bndrs)))
+                        fix_decls ;
 
    -- Rename deprec decls;
    -- check for duplicates and ensure that deprecated things are defined locally
@@ -305,11 +266,6 @@ addTcgDUs tcg_env dus = tcg_env { tcg_dus = tcg_dus tcg_env `plusDU` dus }
 
 rnList :: (a -> RnM (b, FreeVars)) -> [LocatedA a] -> RnM ([LocatedA b], FreeVars)
 rnList f xs = mapFvRn (wrapLocFstMA f) xs
-
-rnLFixitySig :: HsSigCtxt -> LFixitySig GhcPs -> RnM (LFixitySig GhcRn)
-rnLFixitySig ctxt (L l sig) = do
-  sig' <- rnSrcFixityDecl ctxt sig
-  return (L l sig')
 
 {-
 *********************************************************
@@ -421,17 +377,11 @@ rnAnnProvenance provenance = do
 rnDefaultDecl :: DefaultDecl GhcPs -> RnM (DefaultDecl GhcRn, FreeVars)
 rnDefaultDecl (DefaultDecl _ mb_cls tys)
   = do {
-       -- traverse over LIdP keeps the Parsed XRec under MicroHs.
-       ; mb_cls' <- traverse rn_cls mb_cls
+       ; mb_cls' <- traverse (traverse $ lookupOccRn WL_TyCon) mb_cls
        ; (tys', ty_fvs) <- rnLHsTypes doc_str tys
        ; return (DefaultDecl noExtField mb_cls' tys', ty_fvs) }
   where
     doc_str = DefaultDeclCtx
-    rn_cls :: LIdP GhcPs -> RnM (LIdP GhcRn)
-    rn_cls lid = do
-      let L l rdr = psLId lid
-      name <- lookupOccRn WL_TyCon rdr
-      return (rnLIdP (L l name))
 
 {-
 *********************************************************
@@ -460,7 +410,7 @@ rnHsForeignDecl (ForeignExport { fd_name = name, fd_sig_ty = ty, fd_fe = spec })
        ; (ty', fvs) <- rnHsSigType (ForeignDeclCtx name) TypeLevel ty
        ; return (ForeignExport { fd_e_ext = noExtField
                                , fd_name = name', fd_sig_ty = ty'
-                               , fd_fe = ((\(CExport x c) -> CExport x c) :: ForeignExport GhcPs -> ForeignExport GhcRn) spec }
+                               , fd_fe = (\(CExport x c) -> CExport x c) spec }
                 , fvs `addOneFV` unLoc name') }
         -- NB: a foreign export is an *occurrence site* for name, so
         --     we add it to the free-variable list.  It might, for example,
@@ -711,15 +661,11 @@ rnClsInstDecl (ClsInstDecl { cid_ext = (inst_warn_ps, _, _)
        ; let all_fvs = meth_fvs `plusFV` more_fvs
                                 `plusFV` inst_fvs
        ; inst_warn_rn <- mapM rnLWarningTxt inst_warn_ps
-       -- Pin the pass. MicroHs does not reduce XCClsInstDecl, so the
-       -- extension field would otherwise pick a nonsense pass for the
-       -- rest of the record.
-       ; return (ClsInstDecl { cid_ext = pinExt inst_warn_rn
+       ; return (ClsInstDecl { cid_ext = inst_warn_rn
                              , cid_poly_ty = inst_ty', cid_binds = mbinds'
                              , cid_sigs = uprags', cid_tyfam_insts = ats'
-                             , cid_overlap_mode = pinExt oflag
-                             , cid_datafam_insts = adts'
-                             } :: ClsInstDecl GhcRn,
+                             , cid_overlap_mode = oflag
+                             , cid_datafam_insts = adts' },
                  all_fvs) }
              -- We return the renamed associated data type declarations so
              -- that they can be entered into the list of type declarations
@@ -1223,8 +1169,7 @@ rnSrcDerivDecl (DerivDecl (inst_warn_ps, ann) ty mds overlap)
            NFC_StandaloneDerivedInstanceHead
            (getLHsInstDeclHead $ dropWildCards ty')
        ; inst_warn_rn <- mapM rnLWarningTxt inst_warn_ps
-       ; return (DerivDecl (pinExt (inst_warn_rn, ann)) ty' mds' (pinExt overlap)
-                   :: DerivDecl GhcRn, fvs) }
+       ; return (DerivDecl (inst_warn_rn, ann) ty' mds' overlap, fvs) }
   where
     ctxt    = DerivDeclCtx
     nowc_ty = dropWildCards ty
@@ -1241,8 +1186,8 @@ rnHsRuleDecls :: RuleDecls GhcPs -> RnM (RuleDecls GhcRn, FreeVars)
 rnHsRuleDecls (HsRules { rds_ext = (_, src)
                        , rds_rules = rules })
   = do { (rn_rules,fvs) <- rnList rnHsRuleDecl rules
-       ; return (HsRules { rds_ext = pinExt src
-                         , rds_rules = rn_rules } :: RuleDecls GhcRn, fvs) }
+       ; return (HsRules { rds_ext = src
+                         , rds_rules = rn_rules }, fvs) }
 
 rnHsRuleDecl :: RuleDecl GhcPs -> RnM (RuleDecl GhcRn, FreeVars)
 rnHsRuleDecl (HsRule { rd_ext   = (_, st)
@@ -1255,12 +1200,12 @@ rnHsRuleDecl (HsRule { rd_ext   = (_, st)
     do { (lhs', fv_lhs') <- rnLExpr lhs
        ; (rhs', fv_rhs') <- rnLExpr rhs
        ; checkValidRule rule_name tm_names lhs' fv_lhs'
-       ; return (HsRule { rd_ext   = pinExt (HsRuleRn fv_lhs' fv_rhs', st)
+       ; return (HsRule { rd_ext   = (HsRuleRn fv_lhs' fv_rhs', st)
                         , rd_name  = lrule_name
                         , rd_act   = act
                         , rd_bndrs = bndrs'
                         , rd_lhs   = lhs'
-                        , rd_rhs   = rhs' } :: RuleDecl GhcRn
+                        , rd_rhs   = rhs' }
                 , fv_lhs' `plusFV` fv_rhs') }
 
 {-
@@ -1817,7 +1762,6 @@ rnRoleAnnots tc_names role_annots
        ; mapM_ dupRoleAnnotErr dup_annots
        ; mapM (wrapLocMA rn_role_annot1) no_dups }
   where
-    rn_role_annot1 :: RoleAnnotDecl GhcPs -> RnM (RoleAnnotDecl GhcRn)
     rn_role_annot1 (RoleAnnotDecl _ tycon roles)
       = do {  -- the name is an *occurrence*, but look it up only in the
               -- decls defined in this group (see #10263)
@@ -2509,16 +2453,11 @@ rnInjectivityAnn tvBndrs (L _ (TyVarSig _ resTv))
              bindLocalNames (maybeToList (hsLTyVarName resTv)) $
              -- The return type variable scopes over the injectivity annotation
              -- e.g.   type family F a = (r::*) | r -> a
-             do { injFromGre <- rnLTyVar (psLId injFrom)
-                ; injToGre  <- mapM (rnLTyVar . psLId) injTo
-                ; let injFrom' = fmap greName injFromGre
-                      injTo'   = map (fmap greName) injToGre
+             do { injFrom' <- fmap greName <$> rnLTyVar injFrom
+                ; injTo'   <- mapM (fmap (fmap greName) . rnLTyVar) injTo
                 -- Note: srcSpan is unchanged, but typechecker gets
-                -- confused, l2l call makes it happy.
-                -- rnLIdP pins LocatedN Name back to LIdP GhcRn; fmap
-                -- leaves that type family stuck under MicroHs.
-                ; return $ L (l2l srcSpan)
-                             (InjectivityAnn x (rnLIdP injFrom') (map rnLIdP injTo')) }
+                -- confused, l2l call makes it happy
+                ; return $ L (l2l srcSpan) (InjectivityAnn x injFrom' injTo') }
 
    ; let tvNames  = Set.fromList $ hsAllLTyVarNames tvBndrs
 
@@ -2526,8 +2465,8 @@ rnInjectivityAnn tvBndrs (L _ (TyVarSig _ resTv))
                                 ; Just resName -> do {
 
    ; let -- See Note [Renaming injectivity annotation]
-         lhsValid = EQ == (stableNameCmp resName (lIdName injFrom'))
-         rhsValid = Set.fromList (map lIdName injTo') `Set.difference` tvNames
+         lhsValid = EQ == (stableNameCmp resName (unLoc injFrom'))
+         rhsValid = Set.fromList (map unLoc injTo') `Set.difference` tvNames
 
    -- if renaming of type variables ended with errors (eg. there were
    -- not-in-scope variables) don't check the validity of injectivity
@@ -2554,10 +2493,9 @@ rnInjectivityAnn tvBndrs (L _ (TyVarSig _ resTv))
 rnInjectivityAnn _ _ (L srcSpan (InjectivityAnn x injFrom injTo)) =
    setSrcSpanA srcSpan $ do
    (injDecl', _) <- askNoErrs $ do
-     injFromGre <- rnLTyVar (psLId injFrom)
-     injToGre   <- mapM (rnLTyVar . psLId) injTo
-     return $ L srcSpan (InjectivityAnn x (rnLIdP (fmap greName injFromGre))
-                                          (map (rnLIdP . fmap greName) injToGre))
+     injFrom' <- rnLTyVar injFrom
+     injTo'   <- mapM rnLTyVar injTo
+     return $ L srcSpan (InjectivityAnn x (fmap greName injFrom') (fmap (fmap greName) injTo'))
    return $ injDecl'
 
 {-
@@ -2583,7 +2521,7 @@ rnConDecls :: DataDefnCons (LConDecl GhcPs) -> RnM (DataDefnCons (LConDecl GhcRn
 rnConDecls = mapFvRn (wrapLocFstMA rnConDecl)
 
 rnConDecl :: ConDecl GhcPs -> RnM (ConDecl GhcRn, FreeVars)
-rnConDecl (ConDeclH98 { con_name = name, con_ex_tvs = ex_tvs
+rnConDecl decl@(ConDeclH98 { con_name = name, con_ex_tvs = ex_tvs
                            , con_mb_cxt = mcxt, con_args = args
                            , con_doc = mb_doc, con_forall = forall_ })
   = do  { _        <- addLocM checkConName name
@@ -2609,14 +2547,11 @@ rnConDecl (ConDeclH98 { con_name = name, con_ex_tvs = ex_tvs
              , text "new_ex_dqtvs':" <+> ppr new_ex_tvs ])
 
         ; mb_doc' <- traverse rnLHsDoc mb_doc
-        -- Rebuild: MicroHs record update does not retarget the pass.
-        ; return (ConDeclH98 { con_ext = noExtField
-                             , con_name = new_name
-                             , con_forall = forall_  -- Remove when #18311 is fixed
-                             , con_ex_tvs = new_ex_tvs
-                             , con_mb_cxt = new_context
-                             , con_args = new_args
-                             , con_doc = mb_doc' },
+        ; return (decl { con_ext = noExtField
+                       , con_name = new_name, con_ex_tvs = new_ex_tvs
+                       , con_mb_cxt = new_context, con_args = new_args
+                       , con_doc = mb_doc'
+                       , con_forall = forall_ }, -- Remove when #18311 is fixed
                   all_fvs) }}
 
 rnConDecl (ConDeclGADT { con_names   = names
@@ -2747,7 +2682,7 @@ extendPatSynEnv dup_fields_ok has_sel val_decls local_fix_env thing = do {
                                        , psb_args = RecCon as }))) <- bind
       = do
           bnd_name <- newTopSrcBinder (L (l2l bind_loc) n)
-          let field_occs = map ((\ f -> L (noAnnSrcSpan $ getLocA (foLabel f :: LIdP GhcPs)) f) . recordPatSynField) as
+          let field_occs = map ((\ f -> L (noAnnSrcSpan $ getLocA (foLabel f)) f) . recordPatSynField) as
           flds <- mapM (newRecordFieldLabel dup_fields_ok has_sel [bnd_name]) field_occs
           let con_info = mkConInfo ConIsPatSyn (conDetailsVisArity (RecCon as)) flds
           return ((PatSynName bnd_name, con_info) : names)
@@ -2779,9 +2714,9 @@ rnFds fds
   where
     rn_fds :: FunDep GhcPs -> RnM (FunDep GhcRn)
     rn_fds (FunDep x tys1 tys2)
-      = do { tys1n <- rnHsTyVars (map psLId tys1)
-           ; tys2n <- rnHsTyVars (map psLId tys2)
-           ; return (FunDep x (map rnLIdP tys1n) (map rnLIdP tys2n)) }
+      = do { tys1' <- rnHsTyVars tys1
+           ; tys2' <- rnHsTyVars tys2
+           ; return (FunDep x tys1' tys2') }
 
 rnHsTyVars :: [LocatedN RdrName] -> RnM [LocatedN Name]
 rnHsTyVars tvs  = mapM rnHsTyVar tvs

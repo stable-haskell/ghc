@@ -27,7 +27,7 @@ module GHC.Hs.Type (
         HsMultAnn, HsMultAnnOf(..),
         multAnnToHsType, expandHsMultAnnOf,
         EpLinear(..), EpArrowOrColon(..),
-        pprHsArrow, pprHsMultAnn, pprHsMultAnnArrow,
+        pprHsArrow, pprHsMultAnn,
 
         HsType(..), HsCoreTy, LHsType, HsKind, LHsKind,
         HsTypeGhcPsExt(..),
@@ -123,6 +123,7 @@ import GHC.Core.Ppr ( pprOccWithTick)
 import GHC.Core.Type
 import GHC.Core.Multiplicity( pprArrowWithMultiplicity )
 import GHC.Hs.Doc
+import Unsafe.Coerce (unsafeCoerce)
 import GHC.Types.Basic
 import GHC.Types.SrcLoc
 import GHC.Utils.Outputable
@@ -130,7 +131,6 @@ import GHC.Utils.Misc (count)
 
 import Data.Maybe
 import Data.Data (Data)
-import Unsafe.Coerce (unsafeCoerce)
 
 import qualified Data.Semigroup as S
 import GHC.Data.Bag
@@ -372,21 +372,17 @@ hsTyVarBndrFlag = tvb_flag
 -- By specialising to (GhcPass p) we know that XXTyVarBndr is DataConCantHappen
 -- so the equation is exhaustive: extension construction can't happen
 
--- | Set the attached flag.
--- MicroHs keeps the original flag parameter on a record update, so
--- rebuild HsTvb. Same meaning as @tvb { tvb_flag = fl }@.
+-- | Set the attached flag
 setHsTyVarBndrFlag :: flag -> HsTyVarBndr flag' (GhcPass pass)
   -> HsTyVarBndr flag (GhcPass pass)
-setHsTyVarBndrFlag fl (HsTvb ext _ var kind) = HsTvb ext fl var kind
+setHsTyVarBndrFlag fl tvb = tvb { tvb_flag = fl }
 
--- | Update the attached flag.
--- MicroHs keeps the original flag parameter on a record update, so
--- rebuild HsTvb. Same meaning as @tvb { tvb_flag = f (tvb_flag tvb) }@.
+-- | Update the attached flag
 updateHsTyVarBndrFlag
   :: (flag -> flag')
   -> HsTyVarBndr flag  (GhcPass pass)
   -> HsTyVarBndr flag' (GhcPass pass)
-updateHsTyVarBndrFlag f (HsTvb ext fl var kind) = HsTvb ext (f fl) var kind
+updateHsTyVarBndrFlag f tvb = tvb { tvb_flag = f (tvb_flag tvb) }
 
 -- | Get the variable of the type variable binder
 hsBndrVar :: HsTyVarBndr flag (GhcPass pass) -> HsBndrVar (GhcPass pass)
@@ -554,17 +550,7 @@ type instance XExplicitMult _ GhcTc = Mult
 type instance XXMultAnnOf   _ (GhcPass _) = DataConCantHappen
 
 multAnnToHsType :: HsMultAnn GhcRn -> Maybe (LHsType GhcRn)
--- MicroHs does not reduce 'XRec' ('GhcPass' ''Renamed') once 'fmap'
--- has fixed the result as 'GenLocated'. 'LIdOccP' is that 'XRec'.
--- Rebuilding the located name under that signature is the same value
--- as @HsTyVar noAnn NotPromoted . fmap noUserRdr@.
-multAnnToHsType = expandHsMultAnnOf mk_var
-  where
-    mk_var :: LocatedN Name -> HsType GhcRn
-    mk_var (L l n) =
-      let occ :: LIdOccP GhcRn
-          occ = L l (noUserRdr n)
-      in HsTyVar noAnn NotPromoted occ
+multAnnToHsType = expandHsMultAnnOf (HsTyVar noAnn NotPromoted . fmap noUserRdr)
 
 -- | Convert an multiplicity annotation into its corresponding multiplicity.
 -- If no annotation was written, `Nothing` is returned.
@@ -587,23 +573,6 @@ pprHsArrow (HsUnannotated _)    = pprArrowWithMultiplicity visArgTypeLike (Left 
 pprHsArrow (HsLinearAnn _)      = pprArrowWithMultiplicity visArgTypeLike (Left True)
 pprHsArrow (HsExplicitMult _ p) = pprArrowWithMultiplicity visArgTypeLike (Right (ppr p))
 
--- HsMultAnn stores an explicit multiplicity as LHsType (NoGhcTc pass).
--- pprHsArrow therefore wants Outputable of that NoGhcTc type, which needs
--- IsPass (NoGhcTcPass p). MicroHs drops that superclass. Print the
--- multiplicity at the concrete pass NoGhcTc produces. Same document as
--- pprHsArrow (locations stay under -dppr-debug only).
-pprHsMultAnnArrow :: forall p. OutputableBndrId p => HsMultAnn (GhcPass p) -> SDoc
-pprHsMultAnnArrow (HsUnannotated _) = pprArrowWithMultiplicity visArgTypeLike (Left False)
-pprHsMultAnnArrow (HsLinearAnn _)   = pprArrowWithMultiplicity visArgTypeLike (Left True)
-pprHsMultAnnArrow (HsExplicitMult _ m) =
-  pprArrowWithMultiplicity visArgTypeLike (Right (ppr_mult m))
-  where
-    ppr_mult mty = case ghcPass @p of
-      GhcPs -> pprHsType (unLoc (unsafeCoerce mty :: LHsType GhcPs))
-      GhcRn -> pprHsType (unLoc (unsafeCoerce mty :: LHsType GhcRn))
-      -- NoGhcTc of GhcTc is GhcRn.
-      GhcTc -> pprHsType (unLoc (unsafeCoerce mty :: LHsType GhcRn))
-
 -- Used to print, for instance, let bindings:
 --   let %1 x = …
 -- and record field declarations:
@@ -611,13 +580,7 @@ pprHsMultAnnArrow (HsExplicitMult _ m) =
 pprHsMultAnn :: forall id. OutputableBndrId id => HsMultAnn (GhcPass id) -> SDoc
 pprHsMultAnn (HsUnannotated _) = empty
 pprHsMultAnn (HsLinearAnn _) = text "%1"
--- MicroHs drops the IsPass (NoGhcTcPass p) superclass, so ppr of the
--- NoGhcTc multiplicity does not see IsPass from OutputableBndrId.
--- Each GhcPass branch makes that pass concrete. Same document as ppr p.
-pprHsMultAnn (HsExplicitMult _ p) = text "%" <> case ghcPass @id of
-  GhcPs -> ppr p
-  GhcRn -> ppr p
-  GhcTc -> ppr p
+pprHsMultAnn (HsExplicitMult _ p) = text "%" <> ppr p
 
 type instance XConDeclRecField  (GhcPass _) = NoExtField
 type instance XXConDeclRecField (GhcPass _) = DataConCantHappen
@@ -675,20 +638,9 @@ hsLTyVarName = hsTyVarName . unLoc
 hsLTyVarNames :: [LHsTyVarBndr flag (GhcPass p)] -> [IdP (GhcPass p)]
 hsLTyVarNames = mapMaybe hsLTyVarName
 
-hsForAllTelescopeBndrs :: forall p. HsForAllTelescope (GhcPass p) -> [LHsTyVarBndr ForAllTyFlag (GhcPass p)]
--- MicroHs has no Functor (XRec (GhcPass p)), and a where on the last
--- equation is not in scope for the earlier one. Rebuild each located
--- binder. Same value as fmap.
-hsForAllTelescopeBndrs (HsForAllVis _ bndrs) = map reflag bndrs
-  where
-    -- Both locations are SrcSpanAnnA. MicroHs does not reduce Anno, so
-    -- the flag parameter keeps the two applications apart.
-    reflag :: LHsTyVarBndr () (GhcPass p) -> LHsTyVarBndr ForAllTyFlag (GhcPass p)
-    reflag (L l b) = L (unsafeCoerce l) (setHsTyVarBndrFlag Required b)
-hsForAllTelescopeBndrs (HsForAllInvis _ bndrs) = map reflag bndrs
-  where
-    reflag :: LHsTyVarBndr Specificity (GhcPass p) -> LHsTyVarBndr ForAllTyFlag (GhcPass p)
-    reflag (L l b) = L (unsafeCoerce l) (updateHsTyVarBndrFlag Invisible b)
+hsForAllTelescopeBndrs :: HsForAllTelescope (GhcPass p) -> [LHsTyVarBndr ForAllTyFlag (GhcPass p)]
+hsForAllTelescopeBndrs (HsForAllVis   _ bndrs) = map (fmap (setHsTyVarBndrFlag Required)) bndrs
+hsForAllTelescopeBndrs (HsForAllInvis _ bndrs) = map (fmap (updateHsTyVarBndrFlag Invisible)) bndrs
 
 hsForAllTelescopeNames :: HsForAllTelescope (GhcPass p) -> [IdP (GhcPass p)]
 hsForAllTelescopeNames (HsForAllVis _ bndrs) = hsLTyVarNames bndrs
@@ -1308,14 +1260,6 @@ parens_if_kind :: HsBndrKind (GhcPass p) -> SDoc -> SDoc
 parens_if_kind (HsBndrNoKind _) d = d
 parens_if_kind (HsBndrKind _ _) d = parens d
 
--- MicroHs does not reduce Anno, so Outputable (GenLocated (EpAnn a) e)
--- does not match a located binder. The payload is what ppr prints
--- without -dppr-debug.
-hsTyVarBndrPayload :: forall flag pass.
-                      LHsTyVarBndr flag (GhcPass pass)
-                   -> HsTyVarBndr flag (GhcPass pass)
-hsTyVarBndrPayload (L _ b) = b
-
 instance OutputableBndrId p => Outputable (HsSigType (GhcPass p)) where
     ppr (HsSig { sig_bndrs = outer_bndrs, sig_body = body }) =
       pprHsOuterSigTyVarBndrs outer_bndrs <+> ppr body
@@ -1325,14 +1269,11 @@ instance OutputableBndrId p => Outputable (HsType (GhcPass p)) where
 
 instance OutputableBndrId p
        => Outputable (LHsQTyVars (GhcPass p)) where
-    ppr (HsQTvs { hsq_explicit = tvs }) = interppSP (map hsTyVarBndrPayload tvs)
+    ppr (HsQTvs { hsq_explicit = tvs }) = interppSP tvs
 
 instance (OutputableBndrFlag flag p,
           OutputableBndrFlag flag (NoGhcTcPass p),
-          OutputableBndrId p,
-          -- MicroHs drops the IsPass (NoGhcTcPass p) superclass, which
-          -- printing a NoGhcTc binder needs. GHC already has it from IsPass p.
-          IsPass (NoGhcTcPass p))
+          OutputableBndrId p)
        => Outputable (HsOuterTyVarBndrs flag (GhcPass p)) where
     ppr (HsOuterImplicit{hso_ximplicit = imp_tvs}) =
       text "HsOuterImplicit:" <+> case ghcPass @p of
@@ -1340,14 +1281,14 @@ instance (OutputableBndrFlag flag p,
         GhcRn -> ppr imp_tvs
         GhcTc -> ppr imp_tvs
     ppr (HsOuterExplicit{hso_bndrs = exp_tvs}) =
-      text "HsOuterExplicit:" <+> ppr (map hsTyVarBndrPayload exp_tvs)
+      text "HsOuterExplicit:" <+> ppr exp_tvs
 
 instance OutputableBndrId p
        => Outputable (HsForAllTelescope (GhcPass p)) where
     ppr (HsForAllVis { hsf_vis_bndrs = bndrs }) =
-      text "HsForAllVis:" <+> ppr (map hsTyVarBndrPayload bndrs)
+      text "HsForAllVis:" <+> ppr bndrs
     ppr (HsForAllInvis { hsf_invis_bndrs = bndrs }) =
-      text "HsForAllInvis:" <+> ppr (map hsTyVarBndrPayload bndrs)
+      text "HsForAllInvis:" <+> ppr bndrs
 
 instance (OutputableBndrId p, OutputableBndrFlag flag p)
        => Outputable (HsTyVarBndr flag (GhcPass p)) where
@@ -1424,27 +1365,19 @@ pprAnonWildCard = char '_'
 
 -- | Prints the explicit @forall@ in a type family equation if one is written.
 -- If there is no explicit @forall@, nothing is printed.
-pprHsOuterFamEqnTyVarBndrs :: forall p. OutputableBndrId p
+pprHsOuterFamEqnTyVarBndrs :: OutputableBndrId p
                            => HsOuterFamEqnTyVarBndrs (GhcPass p) -> SDoc
 pprHsOuterFamEqnTyVarBndrs (HsOuterImplicit{}) = empty
 pprHsOuterFamEqnTyVarBndrs (HsOuterExplicit{hso_bndrs = qtvs}) =
-  forAllLit <+> (case ghcPass @p of
-    GhcPs -> interppSP (map hsTyVarBndrPayload qtvs)
-    GhcRn -> interppSP (map hsTyVarBndrPayload qtvs)
-    GhcTc -> interppSP (map hsTyVarBndrPayload qtvs)) <> dot
+  forAllLit <+> interppSP qtvs <> dot
 
 -- | Prints the outermost @forall@ in a type signature if one is written.
 -- If there is no outermost @forall@, nothing is printed.
-pprHsOuterSigTyVarBndrs :: forall p. OutputableBndrId p
+pprHsOuterSigTyVarBndrs :: OutputableBndrId p
                         => HsOuterSigTyVarBndrs (GhcPass p) -> SDoc
 pprHsOuterSigTyVarBndrs (HsOuterImplicit{}) = empty
--- The binders are NoGhcTc. MicroHs does not keep IsPass (NoGhcTcPass p)
--- from OutputableBndrId p, so print each concrete pass.
 pprHsOuterSigTyVarBndrs (HsOuterExplicit{hso_bndrs = bndrs}) =
-  case ghcPass @p of
-    GhcPs -> pprHsForAllTelescope (mkHsForAllInvisTele noAnn bndrs)
-    GhcRn -> pprHsForAllTelescope (mkHsForAllInvisTele noAnn bndrs)
-    GhcTc -> pprHsForAllTelescope (mkHsForAllInvisTele noAnn bndrs)
+  pprHsForAllTelescope (mkHsForAllInvisTele noAnn bndrs)
 
 -- | Prints a forall; When passed an empty list, prints @forall .@/@forall ->@
 -- only when @-dppr-debug@ is enabled.
@@ -1469,7 +1402,7 @@ pprHsForAllTelescope tele =
   -- Note: to fix the PprRecordDotSyntax1 ppr roundtrip test, the <>
   -- below needs to be <+>. But it means 94 other test results need to
   -- be updated to match.
-      | otherwise = forAllLit <+> interppSP (map hsTyVarBndrPayload qtvs) <> separator
+      | otherwise = forAllLit <+> interppSP qtvs <> separator
 
 pprLHsContext :: (OutputableBndrId p)
               => Maybe (LHsContext (GhcPass p)) -> SDoc
@@ -1525,14 +1458,10 @@ ppr_mono_ty (HsKindSig _ ty kind)
 ppr_mono_ty (HsListTy _ ty)       = brackets (ppr_mono_lty ty)
 ppr_mono_ty (HsIParamTy _ n ty)   = (ppr n <+> dcolon <+> ppr_mono_lty ty)
 ppr_mono_ty (HsSpliceTy ext s)    =
-    -- MicroHs does not reduce 'XSpliceTy' in a 'ghcPass' branch, so
-    -- 'ext' stays 'XSpliceTy' ('GhcPass' p). On GhcRn that is
-    -- 'HsUntypedSpliceResult' ('LHsType' 'GhcRn').
     case ghcPass @p of
       GhcPs -> pprUntypedSplice True Nothing s
-      GhcRn -> case (unsafeCoerce ext :: HsUntypedSpliceResult (LHsType GhcRn)) of
-        HsUntypedSpliceNested n -> pprUntypedSplice True (Just n) s
-        HsUntypedSpliceTop _ t  -> ppr t
+      GhcRn | HsUntypedSpliceNested n <- ext -> pprUntypedSplice True (Just n) s
+      GhcRn | HsUntypedSpliceTop _ t  <- ext -> ppr t
       GhcTc -> pprUntypedSplice True Nothing s
 ppr_mono_ty (HsExplicitListTy _ prom tys)
   | isPromoted prom = quote $ brackets (maybeAddSpace tys $ interpp'SP tys)
@@ -1575,18 +1504,12 @@ ppr_mono_ty (XHsType t) = case ghcPass @p of
   GhcRn -> ppr (unsafeCoerce t :: HsCoreTy)
 
 --------------------------
-ppr_fun_ty :: forall p. (OutputableBndrId p)
+ppr_fun_ty :: (OutputableBndrId p)
            => HsMultAnn (GhcPass p) -> LHsType (GhcPass p) -> LHsType (GhcPass p) -> SDoc
 ppr_fun_ty mult ty1 ty2
   = let p1 = ppr_mono_lty ty1
         p2 = ppr_mono_lty ty2
-        -- The multiplicity is a NoGhcTc type. MicroHs drops
-        -- IsPass (NoGhcTcPass p) from OutputableBndrId, so print the
-        -- arrow at each concrete pass. Same document as pprHsArrow mult.
-        arr = case ghcPass @p of
-          GhcPs -> pprHsArrow mult
-          GhcRn -> pprHsArrow mult
-          GhcTc -> pprHsArrow mult
+        arr = pprHsArrow mult
     in
     sep [p1, arr <+> p2]
 
@@ -1670,6 +1593,7 @@ lhsTypeHasLeadingPromotionQuote ty
     goL (L _ ty) = go ty
 
     go :: HsType (GhcPass p) -> Bool
+
     go (HsForAllTy{})        = False
     go (HsQualTy{ hst_ctxt = ctxt, hst_body = body})
       | (L _ (c:_)) <- ctxt = goL c
