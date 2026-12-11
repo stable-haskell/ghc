@@ -4,6 +4,11 @@ package ghcjvm.rts;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.util.concurrent.locks.LockSupport;
 
 /**
@@ -21,13 +26,16 @@ import java.util.concurrent.locks.LockSupport;
  *       inspected: a full pipe answers 1 where C with {@code msecs == 0}
  *       answers 0 (documented boundary).</li>
  *   <li>Read-poll of fd 0 answers whether input bytes are available, waiting
- *       up to {@code msecs} ({@code msecs < 0} waits until ready). An
- *       EOF/closed stdin (e.g. {@code /dev/null}, where {@code available()}
- *       is 0 at end of input) answers 0 where C answers 1 (documented
- *       boundary, pinned by a marked test). {@code msecs < 0} on an EOF
- *       stdin never returns: {@code available()} stays 0 at end of input,
- *       where native answers 1 at once. Hello never waits infinitely on
- *       stdin, so v3 leaves the wait unbounded.</li>
+ *       up to {@code msecs} ({@code msecs < 0} waits until ready). A native
+ *       {@code poll(2)} probe (zero timeout, once per wait slice) refines
+ *       the shapes {@code available()} cannot tell apart: a closed pipe at
+ *       EOF arrives as {@code POLLIN|POLLHUP} and is ready at once — even
+ *       for an infinite wait, which previously never returned there —
+ *       while a {@code POLLHUP}-only or {@code POLLNVAL}-only shape (the
+ *       {@code /dev/null} shapes) carries no data/error bit and stays
+ *       not-ready, matching the {@code FdWaitOps} c-literal classification.
+ *       Where no native
+ *       leg exists the probe falls back to {@code available() > 0}.</li>
  *   <li>Read-poll of fd 1/2 and write-poll of fd 0 are loud faults: C answers
  *       there vary by object kind and v3 refuses rather than emulates.</li>
  * </ul>
@@ -92,6 +100,16 @@ public final class DevicePoll {
     return (revents & pollReadyMask(write)) != 0;
   }
 
+  /**
+   * Read readiness for the fd-0 native probe: a data or error bit
+   * ({@code POLLIN|POLLERR}). Pipe EOF pairs {@code POLLIN} with {@code
+   * POLLHUP} and is ready; {@code POLLHUP}-only (e.g. {@code /dev/null})
+   * and {@code POLLNVAL}-only shapes are not data readiness.
+   */
+  public static boolean pollReadReady(int revents) {
+    return (revents & (POLLIN | POLLERR)) != 0;
+  }
+
   /** Whether {@code revents} carries a hangup bit. */
   public static boolean pollIsHangup(int revents) {
     return (revents & POLLHUP) != 0;
@@ -137,7 +155,7 @@ public final class DevicePoll {
    * @param fd file descriptor; only 0, 1 and 2 are this row
    * @param write nonzero to poll for writing, zero to poll for reading
    * @param msecs wait budget; 0 polls once, negative waits until ready
-   *     (never returns on EOF stdin)
+   *     (a closed-pipe EOF stdin is ready at once)
    * @param isSock ignored (the POSIX C branch ignores it too)
    * @return 1 ready, 0 not ready, -1 with EINTR when interrupted. errno is
    *     preserved on 1 and 0, matching C. (C instead retries poll on EINTR
@@ -164,36 +182,93 @@ public final class DevicePoll {
     // and every oversized finite budget is one clamped shape.
     long budget = clampPollMillis(msecs);
     long deadline = budget > 0L ? deadlineAfter(budget) : 0L;
-    for (;;) {
-      int avail;
-      try {
-        avail = IN.available();
-      } catch (IOException ex) {
-        DeviceErrno.set(DeviceErrno.EBADF);
-        return -1L;
+    // Zero-timeout native probe distinguishes closed-pipe EOF
+    // (POLLIN|POLLHUP, ready) from a not-ready fd, which available()
+    // alone cannot: both read 0 there.
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment set = POLL_PROBE == null ? null : arena.allocate(8L);
+      if (set != null) {
+        set.set(ValueLayout.JAVA_INT, 0L, 0);
+        set.set(ValueLayout.JAVA_SHORT, 4L, (short) POLLIN);
       }
-      if (avail > 0) {
-        return 1L;
+      for (;;) {
+        int revents = set == null ? -1 : pollProbeRevents(set);
+        // POLLNVAL-only (the Darwin /dev/null shape) is not readiness and
+        // not an error on this row: pollReadReady rejects it, so the wait
+        // runs to its deadline exactly as the available() probe did.
+        if (revents >= 0 ? pollReadReady(revents) : availableStdin()) {
+          return 1L;
+        }
+        if (budget == 0L) {
+          return 0L;
+        }
+        // Monotonic difference compare: wraparound-safe, and a saturated
+        // deadline (Long.MAX_VALUE) only fires ~292 years out.
+        if (budget > 0L && System.nanoTime() - deadline >= 0L) {
+          return 0L;
+        }
+        // A flag-agnostic park, not a sleep: the wait ends with EINTR when
+        // the host flag is set, and the flag itself is never cleared or
+        // re-asserted here, so no interrupt API is touched and nothing is
+        // swallowed.
+        LockSupport.parkNanos(SLICE_NANOS);
+        if (Thread.currentThread().isInterrupted()) {
+          DeviceErrno.set(DeviceErrno.EINTR);
+          return -1L;
+        }
       }
-      if (budget == 0L) {
-        return 0L;
-      }
-      // Monotonic difference compare: wraparound-safe, and a saturated
-      // deadline (Long.MAX_VALUE) only fires ~292 years out.
-      if (budget > 0L && System.nanoTime() - deadline >= 0L) {
-        return 0L;
-      }
-      // A flag-agnostic park, not a sleep: the wait ends with EINTR when
-      // the host flag is set, and the flag itself is never cleared or
-      // re-asserted here, so no interrupt API is touched and nothing is
-      // swallowed.
-      LockSupport.parkNanos(SLICE_NANOS);
-      if (Thread.currentThread().isInterrupted()) {
-        DeviceErrno.set(DeviceErrno.EINTR);
-        return -1L;
-      }
+    } catch (IOException ex) {
+      DeviceErrno.set(DeviceErrno.EBADF);
+      return -1L;
     }
   }
+
+  /** {@code available() > 0} fallback probe (false at end of input). */
+  private static boolean availableStdin() throws IOException {
+    return IN.available() > 0;
+  }
+
+  /**
+   * One zero-timeout native {@code poll(2)} probe of fd 0 for reading.
+   * Returns the {@code revents} word when the call reports a hit, {@code
+   * -1} on timeout/error/throwable (callers fall back to {@code
+   * available()}); never consumes input and sets no errno (-1 shapes are
+   * indistinguishable from not-ready here, never a false ready).
+   */
+  private static int pollProbeRevents(MemorySegment set) {
+    try {
+      set.set(ValueLayout.JAVA_SHORT, 6L, (short) 0);
+      int rc = (int) POLL_PROBE.invokeExact(set, 1, 0);
+      return rc > 0 ? set.get(ValueLayout.JAVA_SHORT, 6L) & 0xFFFF : -1;
+    } catch (Throwable t) {
+      if (t instanceof InterruptedException) {
+        Thread.currentThread().interrupt();
+      }
+      return -1;
+    }
+  }
+
+  /** Lazily-resolved libc {@code poll} downcall for the fd-0 probe, or null. */
+  @SuppressWarnings("restricted")
+  private static java.lang.invoke.MethodHandle pollProbeHandle() {
+    try {
+      MemorySegment sym = Linker.nativeLinker().defaultLookup().find("poll").orElse(null);
+      if (sym == null) {
+        return null;
+      }
+      return Linker.nativeLinker().downcallHandle(
+          sym,
+          FunctionDescriptor.of(
+              ValueLayout.JAVA_INT,
+              ValueLayout.ADDRESS,
+              ValueLayout.JAVA_INT,
+              ValueLayout.JAVA_INT));
+    } catch (RuntimeException | LinkageError e) {
+      return null;
+    }
+  }
+
+  private static final java.lang.invoke.MethodHandle POLL_PROBE = pollProbeHandle();
 
   /**
    * Canonicalize a wait budget (w188-04): every negative budget is the one

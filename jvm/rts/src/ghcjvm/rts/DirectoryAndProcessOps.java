@@ -700,9 +700,26 @@ public final class DirectoryAndProcessOps {
     return startHandle(pb);
   }
 
+  /**
+   * Normalize a Java {@link Process} exit value to the native-GHC
+   * {@code ExitFailure} convention (w282): Java encodes death by signal
+   * {@code n} as {@code 128 + n} (same value `sh` reports), while native
+   * GHC process reports {@code ExitFailure (-n)}. The {@code 129..192}
+   * band (signal numbers {@code 1..64}) therefore maps back to {@code
+   * -n}; ordinary exit codes {@code 0..128} and {@code 193..255} pass
+   * through byte-identical. Java's encoding merges a genuine {@code exit
+   * 143} with SIGTERM death — unresolvable from {@code exitValue()} alone
+   * — so the band resolves to the signal reading, the shape a terminated
+   * child (notably {@link #terminateProcess}) actually takes.
+   */
+  static int normalizeExitCode(int raw) {
+    return raw >= 129 && raw <= 192 ? -(raw - 128) : raw;
+  }
+
   private static int cacheExit(long handle, int code) {
-    Integer seen = EXIT_CACHE.putIfAbsent(handle, code);
-    return seen != null ? seen : code;
+    int normalized = normalizeExitCode(code);
+    Integer seen = EXIT_CACHE.putIfAbsent(handle, normalized);
+    return seen != null ? seen : normalized;
   }
 
   /**

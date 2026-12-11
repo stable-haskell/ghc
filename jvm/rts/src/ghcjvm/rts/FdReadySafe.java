@@ -4,6 +4,7 @@ package ghcjvm.rts;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
 /**
@@ -73,9 +74,10 @@ import java.util.concurrent.locks.LockSupport;
  * fail at submit. Only a VM error outside the task try block can kill the
  * worker; task failures stay on the task. Callers never hang on a dead lane.
  * One lane is also one head-of-line domain: the unbounded {@code msecs < 0}
- * wait on an EOF stdin blocks later polls behind it (the same unbounded
- * boundary {@link DevicePoll} documents, now lane-scoped). Hello uses bounded
- * probes.
+ * wait on a {@code POLLHUP}-only (e.g. {@code /dev/null}) stdin blocks later
+ * polls behind it (a closed-pipe EOF is ready at once; see {@link
+ * DevicePoll}). {@link #tryAwait} gives such a waiter a timed wakeup
+ * without consuming its handle. Hello uses bounded probes.
  *
  * <h2>Deferred async delivery</h2>
  * <p>No Haskell-side suspension is involved: the call parks only the carrier
@@ -211,6 +213,38 @@ public final class FdReadySafe {
     PollTask t = h.task;
     t.gate.acquireUninterruptibly();
     return outcomeOf(t);
+  }
+
+  /**
+   * Timed wait for one handle's permit ({@code fdReady} timeout wakeup):
+   * parks flag-agnostically up to {@code timeoutMillis}, then returns
+   * {@code null} with the handle unconsumed so the caller may re-poll —
+   * the split seam a scheduler uses to wake on its own clock instead of
+   * parking forever behind the lane. An interrupt during the wait
+   * restores the caller's flag and likewise returns {@code null} (handle
+   * retained); an arrived permit throws transferred faults exactly like
+   * {@link #awaitPermit}. Zero is a single non-blocking probe.
+   *
+   * @param h the handle from {@link #submitPoll}
+   * @param timeoutMillis non-negative budget in milliseconds
+   * @return the outcome when complete within the budget, else null
+   * @throws IllegalArgumentException when {@code timeoutMillis < 0}
+   *     (use {@link #awaitPermit} for an unbounded wait)
+   */
+  public static Outcome tryAwait(PollHandle h, long timeoutMillis) {
+    Objects.requireNonNull(h, "poll handle");
+    if (timeoutMillis < 0L) {
+      throw new IllegalArgumentException("poll timeout must be non-negative: " + timeoutMillis);
+    }
+    PollTask t = h.task;
+    boolean arrived;
+    try {
+      arrived = t.gate.tryAcquire(timeoutMillis, TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return null;
+    }
+    return arrived ? outcomeOf(t) : null;
   }
 
   /** Checked outcome: rethrow a task failure, else the answer plus errno on {@code -1} only. */
