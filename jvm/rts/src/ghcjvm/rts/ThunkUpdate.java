@@ -57,6 +57,16 @@ public final class ThunkUpdate extends Code {
       // cleanly; re-forcing at the same armed limit raises the same
       // deterministic failure again by re-execution, never by a stored
       // poison pill. No wedged blackholes; the oracle stays exact.
+      // W289 single-entry update elision (See Note [W289 Fused Scalar
+      // Publish-Enter and Settled-Con Peek] in Thunk): a SingleEntry
+      // updatee never claimed a blackhole and its publishRaise /
+      // revertBlackhole arms change no slot state (clearEnv-only /
+      // empty; SingleEntry.enter already cleared the environment), so
+      // the raise settlement skips both calls and returns RAISE with
+      // f.raised untouched, exactly as the generic arms left it.
+      if (thunk instanceof Thunk.SingleEntry) {
+        return Abi.RAISE;
+      }
       String unwindTag = f.raised == null ? null : f.raised.tag();
       // W287 monomorphic fastpath: HsException tags are the published
       // constants (thrown with the constant String itself), so an
@@ -104,7 +114,16 @@ public final class ThunkUpdate extends Code {
     // S-publish: publish first so waiters wake without waiting on JFR
     // commit, and so no Throwable inside JFR emission can ever leave a
     // popped-but-unpublished blackhole (ADR 0013 L4).
-    thunk.publish(result);
+    // W289 single-entry update elision (See Note [W289 Fused Scalar
+    // Publish-Enter and Settled-Con Peek] in Thunk): SingleEntry.publish
+    // stores no indirection and wakes no waiters — it only re-clears an
+    // environment SingleEntry.enter already cleared — so the normal
+    // return skips the virtual publish entirely. The thunk stays
+    // UNEVALUATED and r[0] already holds the result, bit-identical to
+    // the elided call. The self-update check above still runs first.
+    if (!(thunk instanceof Thunk.SingleEntry)) {
+      thunk.publish(result);
+    }
     if (attr != CausalJfrTelemetry.ForceAttribution.UNTRACKED) {
       CausalJfrTelemetry.completeForceAttribution(f, attr);
     }

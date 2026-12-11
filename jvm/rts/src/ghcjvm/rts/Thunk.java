@@ -267,6 +267,46 @@ public sealed class Thunk implements Blocker
    * See Note [W287 Single-Read Evaluated Fastpath].
    */
 
+  /*
+   * Note [W289 Fused Scalar Publish-Enter and Settled-Con Peek]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * W287 fused the peeks; W289 fuses the two remaining double
+   * observations on the scalar-update hot path. (1) ThunkW1/PrimResult
+   * publish used to slotAcquire (one poll plus one read) and then call
+   * updateW1/updatePrim, which polled and re-read the slot again before
+   * the marker store; the fused publish polls once, reads once, and
+   * completes from that snapshot through updateW1From/updatePrimFrom
+   * (bare-Fiber witness seeded into the plain store or the release CAS;
+   * every other witness takes the identical locked slow path, which
+   * re-reads under RtsLock). (2) ThunkW1/PrimResult enter (and
+   * PrimResult.forceLong, ThunkW1.evalW1) used to re-read via
+   * super.enter on every non-marker state; they now dispatch from the
+   * one snapshot they already hold (claimUnevaluated / parkWaiter /
+   * enterIndirectee, whose CAS and lock rechecks absorb any concurrent
+   * transition exactly as the re-read arms did). (3) The speculative
+   * capture peek gains settledConPeek: one poll plus one read decoded
+   * locally (Con payload, SETTLED_PRIM box, W1_EVALUATED box) with the
+   * unwrapIfCon chain consulted only on a Thunk-valued first hop, so an
+   * evaluated ThunkW1 capture peeks read-only instead of aborting to
+   * lazy.
+   *
+   * <p>JMM (INV-RTS-004) is preserved, not weakened: the single read is
+   * still plain under the caller's one single-carrier poll or the single
+   * getAcquire pairing with the publisher's release store over the one
+   * multiplexed word (Note [Thunk Single-Word Claim-Publish-Revert]);
+   * scalar word stores still precede the release marker store, and
+   * scalar reads still follow the acquire. Observing the first snapshot
+   * instead of a possibly newer re-read is the same linearizability
+   * class as Note [W287 Single-Read Evaluated Fastpath]: a lost claim
+   * CAS retries through Abi.ENTER, a park rechecks under the lock, and
+   * enterIndirectee still hardens both markers. No safepoint, lock, or
+   * blocking call sits between any poll and its decode/store, so the
+   * widening discipline and INV-STACK-001..005 are unchanged.
+   * 100% general-purpose: fusion fires on closure shape only
+   * (INV-QUAL-006). See Note [W289 Fused Scalar Publish-Enter and
+   * Settled-Con Peek].
+   */
+
   /**
    * Cold missing-word-lane refusal, outlined (See Note [B3 Thunk CAF
    * Cold-Format Outlining]): keeps the string assembly off the hot lane
@@ -2185,7 +2225,10 @@ public sealed class Thunk implements Blocker
       if (cur instanceof Fiber || cur instanceof ContendedBlackhole) {
         return parkWaiter(f);
       }
-      return super.enter(f);
+      // See Note [W289 Fused Scalar Publish-Enter and Settled-Con Peek]:
+      // the indirection arm enters from the one snapshot above instead
+      // of re-reading through super.enter (marker-hardened inside).
+      return enterIndirectee(f, cur);
     }
 
     /**
@@ -2201,9 +2244,26 @@ public sealed class Thunk implements Blocker
      * See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
      */
     public void updateW1(long v) {
+      // See Note [W289 Fused Scalar Publish-Enter and Settled-Con Peek]:
+      // one poll plus one read, shared with the fused publish below.
       if (RtsSwitchPoints.isSingleCarrierFast()) {
-        if (slotPlain() instanceof Fiber) {
-          w1Val = v;
+        updateW1From(v, slotPlain(), true);
+        return;
+      }
+      updateW1From(v, STATE_OR_PAYLOAD.getAcquire(this), false);
+    }
+
+    /**
+     * Marker completion seeded with an already-read slot snapshot (See
+     * Note [W289 Fused Scalar Publish-Enter and Settled-Con Peek]): the
+     * bare-{@link Fiber} witness takes the plain store on the fast lane
+     * or the release CAS on the acquire lane; every other snapshot takes
+     * the identical locked slow path (which re-reads under the lock).
+     */
+    private void updateW1From(long v, Object cur, boolean fast) {
+      if (cur instanceof Fiber) {
+        w1Val = v;
+        if (fast) {
           // Plain store: identical to the base-class zero-CAS lane (a field
           // store would not compile from this static nested subclass, so
           // the plain VarHandle mode is used instead — same semantics).
@@ -2211,12 +2271,6 @@ public sealed class Thunk implements Blocker
           clearEnv();
           return;
         }
-        slowUpdateW1(v);
-        return;
-      }
-      Object cur = STATE_OR_PAYLOAD.getAcquire(this);
-      if (cur instanceof Fiber) {
-        w1Val = v;
         if (STATE_OR_PAYLOAD.compareAndSet(this, cur, W1_EVALUATED)) {
           clearEnv();
           return;
@@ -2258,11 +2312,22 @@ public sealed class Thunk implements Blocker
      */
     @Override
     public int enter(Fiber f) {
-      if (slotAcquire() == W1_EVALUATED) {
+      // See Note [W289 Fused Scalar Publish-Enter and Settled-Con Peek]:
+      // one snapshot decoded locally (marker, claim, park, indirection)
+      // instead of a second poll+read inside super.enter on every
+      // non-marker entry; claim CAS / park recheck absorb races.
+      Object cur = slotAcquire();
+      if (cur == W1_EVALUATED) {
         f.r[0] = boxedW1();
         return Abi.RETURN;
       }
-      return super.enter(f);
+      if (cur == UNEVAL_SENTINEL) {
+        return claimUnevaluated(f);
+      }
+      if (cur instanceof Fiber || cur instanceof ContendedBlackhole) {
+        return parkWaiter(f);
+      }
+      return enterIndirectee(f, cur);
     }
 
     /**
@@ -2308,7 +2373,11 @@ public sealed class Thunk implements Blocker
      */
     @Override
     public void publish(Object value) {
-      Object cur = slotAcquire();
+      // See Note [W289 Fused Scalar Publish-Enter and Settled-Con Peek]:
+      // one poll plus one read completes the scalar arm through
+      // updateW1From instead of re-polling/re-reading inside updateW1.
+      boolean fast = RtsSwitchPoints.isSingleCarrierFast();
+      Object cur = fast ? slotPlain() : STATE_OR_PAYLOAD.getAcquire(this);
       if (cur == W1_EVALUATED) {
         if (value instanceof Con.W1 w && w.w0 != w1Val) {
           throw new IllegalStateException("ThunkW1 double publish with a different word");
@@ -2316,7 +2385,7 @@ public sealed class Thunk implements Blocker
         return;
       }
       if (value instanceof Con.W1 w) {
-        updateW1(w.w0);
+        updateW1From(w.w0, cur, fast);
         return;
       }
       if (value instanceof RaiseClosure || value instanceof ApStack) {
@@ -2654,11 +2723,21 @@ public sealed class Thunk implements Blocker
      * See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
      */
     public long forceLong(Fiber f) {
+      // See Note [W289 Fused Scalar Publish-Enter and Settled-Con Peek]:
+      // non-settled states dispatch from this one snapshot instead of
+      // re-reading through enter -> super.enter (two extra polls/reads).
       Object cur = slotAcquire();
       if (cur == SETTLED_PRIM) {
         return (long) VAL_VH.getOpaque(this);
       }
-      int st = enter(f);
+      int st;
+      if (cur == UNEVAL_SENTINEL) {
+        st = claimUnevaluated(f);
+      } else if (cur instanceof Fiber || cur instanceof ContendedBlackhole) {
+        st = parkWaiter(f);
+      } else {
+        st = enterIndirectee(f, cur);
+      }
       if (st == Abi.RETURN && f.r[0] instanceof Con.W1 w) {
         return w.w0;
       }
@@ -2688,9 +2767,26 @@ public sealed class Thunk implements Blocker
      * See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
      */
     public void updatePrim(long bits) {
+      // See Note [W289 Fused Scalar Publish-Enter and Settled-Con Peek]:
+      // one poll plus one read, shared with the fused publish below.
       if (RtsSwitchPoints.isSingleCarrierFast()) {
-        if (slotPlain() instanceof Fiber) {
-          VAL_VH.setOpaque(this, bits);
+        updatePrimFrom(bits, slotPlain(), true);
+        return;
+      }
+      updatePrimFrom(bits, STATE_OR_PAYLOAD.getAcquire(this), false);
+    }
+
+    /**
+     * Marker completion seeded with an already-read slot snapshot (See
+     * Note [W289 Fused Scalar Publish-Enter and Settled-Con Peek]): the
+     * bare-{@link Fiber} witness takes the plain store on the fast lane
+     * or the release CAS on the acquire lane; every other snapshot takes
+     * the identical locked slow path (which re-reads under the lock).
+     */
+    private void updatePrimFrom(long bits, Object cur, boolean fast) {
+      if (cur instanceof Fiber) {
+        VAL_VH.setOpaque(this, bits);
+        if (fast) {
           // Plain store: identical to the base-class zero-CAS lane (a field
           // store would not compile from this static nested subclass, so
           // the plain VarHandle mode is used instead — same semantics).
@@ -2698,12 +2794,6 @@ public sealed class Thunk implements Blocker
           clearEnv();
           return;
         }
-        slowUpdatePrim(bits);
-        return;
-      }
-      Object cur = STATE_OR_PAYLOAD.getAcquire(this);
-      if (cur instanceof Fiber) {
-        VAL_VH.setOpaque(this, bits);
         if (STATE_OR_PAYLOAD.compareAndSet(this, cur, SETTLED_PRIM)) {
           clearEnv();
           return;
@@ -2746,15 +2836,24 @@ public sealed class Thunk implements Blocker
      */
     @Override
     public int enter(Fiber f) {
-      if (slotAcquire() == SETTLED_PRIM) {
+      // See Note [W289 Fused Scalar Publish-Enter and Settled-Con Peek]:
+      // one snapshot decoded locally (marker, claim, park, indirection)
+      // instead of a second poll+read inside super.enter on every
+      // non-marker entry; a concurrent updatePrim landing after this
+      // read is absorbed by the claim CAS / park recheck, and the
+      // marker-hardened enterIndirectee never leaks the marker.
+      Object cur = slotAcquire();
+      if (cur == SETTLED_PRIM) {
         f.r[0] = boxSettled();
         return Abi.RETURN;
       }
-      // Every other state runs the exact inherited machine; a concurrent
-      // updatePrim that lands between this read and the re-read inside
-      // super.enter is funneled through the marker-hardened
-      // enterIndirectee, so the marker never escapes.
-      return super.enter(f);
+      if (cur == UNEVAL_SENTINEL) {
+        return claimUnevaluated(f);
+      }
+      if (cur instanceof Fiber || cur instanceof ContendedBlackhole) {
+        return parkWaiter(f);
+      }
+      return enterIndirectee(f, cur);
     }
 
     /**
@@ -2800,7 +2899,11 @@ public sealed class Thunk implements Blocker
      */
     @Override
     public void publish(Object value) {
-      Object cur = slotAcquire();
+      // See Note [W289 Fused Scalar Publish-Enter and Settled-Con Peek]:
+      // one poll plus one read completes the scalar arm through
+      // updatePrimFrom instead of re-polling/re-reading inside updatePrim.
+      boolean fast = RtsSwitchPoints.isSingleCarrierFast();
+      Object cur = fast ? slotPlain() : STATE_OR_PAYLOAD.getAcquire(this);
       if (cur == SETTLED_PRIM) {
         if (value instanceof Con.W1 w && w.w0 != (long) VAL_VH.getOpaque(this)) {
           throw new IllegalStateException("PrimResult double publish with a different word");
@@ -2808,7 +2911,7 @@ public sealed class Thunk implements Blocker
         return;
       }
       if (value instanceof Con.W1 w) {
-        updatePrim(w.w0);
+        updatePrimFrom(w.w0, cur, fast);
         return;
       }
       if (value instanceof RaiseClosure || value instanceof ApStack) {
@@ -4952,6 +5055,48 @@ public sealed class Thunk implements Blocker
   }
 
   /**
+   * One-poll settled-{@link Con} peek for speculative captures (See Note
+   * [W289 Fused Scalar Publish-Enter and Settled-Con Peek]): the settled
+   * value when {@code t}'s first hop already settles on a {@link Con}
+   * (direct payload, {@code SETTLED_PRIM} box, or {@code W1_EVALUATED}
+   * box), else null. A {@link Thunk}-valued first hop (rare multi-hop
+   * chain) falls back to {@link #unwrapIfCon} and answers its Con
+   * verdict, so success matches {@code unwrapIfCon(t) instanceof Con}
+   * exactly on every shape except the evaluated-{@link ThunkW1} arm,
+   * which now peeks its box read-only instead of aborting. The single
+   * read is plain under the one single-carrier poll or one
+   * {@code getAcquire} pairing with the publisher's release store
+   * (INV-RTS-004); scalar reads follow that pairing. Never forces,
+   * never mutates.
+   */
+  static Object settledConPeek(Thunk t) {
+    Object cur =
+        RtsSwitchPoints.isSingleCarrierFast()
+            ? t.stateOrPayload
+            : STATE_OR_PAYLOAD.getAcquire(t);
+    Object c = settledConFromSnapshot(t, cur);
+    if (c instanceof Thunk) {
+      Object u = unwrapIfCon(t);
+      return u instanceof Con ? u : null;
+    }
+    return c;
+  }
+
+  /** Decode one slot snapshot for {@link #settledConPeek} (Thunk = chain fallback). */
+  private static Object settledConFromSnapshot(Thunk t, Object cur) {
+    if (cur instanceof Con) {
+      return cur;
+    }
+    if (cur == PrimResult.SETTLED_PRIM && t instanceof PrimResult pr) {
+      return pr.boxSettled();
+    }
+    if (cur == ThunkW1.W1_EVALUATED && t instanceof ThunkW1 w1) {
+      return w1.boxedW1();
+    }
+    return cur instanceof Thunk ? cur : null;
+  }
+
+  /**
    * Wave 32D: true iff {@link #unwrapIfCon(Object)} settles on a {@link
    * Con}. Used by generated WHNF-conditional guards so evaluated thunks
    * take the inline path exactly like direct constructors.
@@ -6802,7 +6947,10 @@ public sealed class Thunk implements Blocker
     }
   }
 
-  private int enterIndirectee(Fiber f, Object raw) {
+  // Package-private (W289): the nested ThunkW1/PrimResult snapshot-enter
+  // arms dispatch here directly (See Note [W289 Fused Scalar
+  // Publish-Enter and Settled-Con Peek]); same-package only, no new API.
+  int enterIndirectee(Fiber f, Object raw) {
     // Wave 41B: a concurrent updateW1 may have published the W1_EVALUATED
     // marker between a ThunkW1.enter read and this re-read. Box through the
     // owning thunk instead of leaking the marker.

@@ -363,12 +363,26 @@ public final class SpeculativeEvalBootstrap {
     return evals > 0 && evals % REPROBE_PERIOD == 0;
   }
 
-  /** Wave 41 v2: peek one capture for the eager path (C-11). */
+  /**
+   * Wave 41 v2: peek one capture for the eager path (C-11).
+   *
+   * <p>W289 (See Note [W289 Fused Scalar Publish-Enter and Settled-Con
+   * Peek] in Thunk): a {@link Thunk} capture takes the one-poll
+   * {@link Thunk#settledConPeek} fast check — one slot read decoded
+   * locally (Con payload, settled PrimResult box, evaluated ThunkW1
+   * box) instead of the full {@code unwrapIfCon} chase — with the chain
+   * walk consulted only on a Thunk-valued first hop. Verdicts match the
+   * old {@code unwrapIfCon instanceof Con} test on every shape except
+   * an evaluated {@code ThunkW1}, which now peeks its settled box
+   * read-only (C-11: settled values only, zero mutation) instead of
+   * aborting to the lazy fallback. Unevaluated, black-holed, raised,
+   * and suspension payloads still abort exactly as before.
+   */
   public static Object peekOrAbort(Object x) {
-    if (x instanceof Thunk) {
-      Object unwrapped = Thunk.unwrapIfCon(x);
-      if (unwrapped instanceof Con) {
-        return unwrapped;
+    if (x instanceof Thunk t) {
+      Object settled = Thunk.settledConPeek(t);
+      if (settled != null) {
+        return settled;
       }
       throw new SpeculationProfiler.SpeculativeAbort("<outer-thunk>");
     }
@@ -379,32 +393,32 @@ public final class SpeculativeEvalBootstrap {
    * Wave 41 v2: peek every capture; any outer thunk aborts (C-11).
    * See Note [B3 Hot-Path Bytecode Budget] in {@link CombinatorSpecializer}:
    * the common all-evaluated shape returns the caller's array untouched
-   * (zero copy, zero allocation) while any {@link Thunk} capture takes the
-   * outlined {@link #peekAllSlow} copy path; both agree exactly because
-   * {@link #peekOrAbort} is the identity on non-thunks.
+   * (zero copy, zero allocation).
+   *
+   * <p>W289 single-pass fusion (See Note [W289 Fused Scalar
+   * Publish-Enter and Settled-Con Peek] in Thunk): the old shape scanned
+   * for the first {@link Thunk}, then re-scanned from index 0 through
+   * {@link #peekOrAbort} on the copy path. The fused scan copies the
+   * (necessarily non-Thunk, identity-peeked) prefix with one arraycopy
+   * at the first thunk and peeks only from there onward, so each
+   * capture is examined once. Verdicts are identical: the first outer
+   * thunk aborts with the same {@link
+   * SpeculationProfiler.SpeculativeAbort}, clean captures unwrap to
+   * the same values, and the caller's array is never mutated (the
+   * prefix copy lands in the fresh output array).
    */
   static Object[] peekAll(Object[] args) {
-    for (Object arg : args) {
-      if (arg instanceof Thunk) {
-        return peekAllSlow(args);
+    for (int i = 0; i < args.length; i++) {
+      if (args[i] instanceof Thunk) {
+        Object[] out = new Object[args.length];
+        System.arraycopy(args, 0, out, 0, i);
+        for (int j = i; j < args.length; j++) {
+          out[j] = peekOrAbort(args[j]);
+        }
+        return out;
       }
     }
     return args;
-  }
-
-  /**
-   * Outlined {@link #peekAll} copy path (see Note [B3 Hot-Path Bytecode
-   * Budget] in {@link CombinatorSpecializer}): entered only when at least
-   * one capture is a {@link Thunk}. Every capture runs through {@link
-   * #peekOrAbort}, so the first outer thunk aborts exactly as the inline
-   * scan did; clean captures unwrap to the same values.
-   */
-  private static Object[] peekAllSlow(Object[] args) {
-    Object[] out = new Object[args.length];
-    for (int i = 0; i < args.length; i++) {
-      out[i] = peekOrAbort(args[i]);
-    }
-    return out;
   }
 
   /**
