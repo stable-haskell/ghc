@@ -55,8 +55,32 @@ public final class DirectoryAndProcessOps {
   private static final AtomicLong NEXT_HANDLE = new AtomicLong(1L);
   private static final ConcurrentMap<Long, DirHandle> DIRS =
       new ConcurrentHashMap<>();
-  private static final ConcurrentMap<Long, Process> PROCS =
+  private static final ConcurrentMap<Long, Child> PROCS =
       new ConcurrentHashMap<>();
+
+  /**
+   * One spawned child. Exactly one shape holds: a legacy Java
+   * {@link Process} (pure-profile fallback, whose exit value merges
+   * {@code exit(128+n)} with signal death) or a {@code posix_spawn}
+   * pid reaped by our own {@code waitpid} (exact decoding; see
+   * Note [Posix spawn path] below). {@code arena} owns the spawn
+   * argv/env/attr segments and is closed once the child is reaped.
+   */
+  private static final class Child {
+    final long pid;
+    final Process legacy;
+    final java.lang.foreign.Arena arena;
+
+    Child(long pid, Process legacy, java.lang.foreign.Arena arena) {
+      this.pid = pid;
+      this.legacy = legacy;
+      this.arena = arena;
+    }
+
+    boolean isLegacy() {
+      return legacy != null;
+    }
+  }
 
   /** Exit status learned by a wait/poll, keyed by spawn handle. */
   private static final ConcurrentMap<Long, Integer> EXIT_CACHE =
@@ -317,18 +341,202 @@ public final class DirectoryAndProcessOps {
     }
   }
 
+  /*
+   * Note [fileStatus real-stat parity]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The NIO "unix" view is NOT used as the primary source even though
+   * it matches on the probed fields: its per-platform native
+   * dispatchers disagree with the pinned GHC wrappers exactly where
+   * the layouts differ -- Darwin st_dev is a signed 32-bit word (the
+   * PosixStatFieldsOps signed-32 contract Java sign-extends only by
+   * accident of its C cast), st_mode is u16 and st_nlink u16 on
+   * Darwin but u32/u64 on Linux x86_64 (u32/u32 swapped on Linux
+   * aarch64), and the time fields sit at layout-specific offsets.
+   * Reading the kernel struct stat ourselves (fstatat, AT_FDCWD,
+   * follow links) with the pinned PosixTermOps layouts makes every
+   * field bit-identical to the native GHC read on Darwin and Linux.
+   * The NIO unix view remains the fallback where no fstatat binding
+   * or pinned layout exists (pure profile, unknown platform).
+   * Offsets (sec fields are i64, nsec the following i32):
+   *   Darwin64: dev i32@0, mode u16@4, nlink u16@6, ino i64@8,
+   *     uid u32@16, gid u32@20, atime@32, mtime@48, ctime@64, size i64@96.
+   *   Linux x86_64: dev u64@0, ino u64@8, nlink u64@16, mode u32@24,
+   *     uid u32@28, gid u32@32, size i64@48, atime@72, mtime@88, ctime@104.
+   *   Linux aarch64: dev u64@0, ino u64@8, mode u32@16, nlink u32@20,
+   *     uid u32@24, gid u32@28, size i64@48, atime@72, mtime@88, ctime@104.
+   */
+  private static final class StatLayout {
+    final int size;
+    final int devWidth;
+    final int modeOff;
+    final int modeWidth;
+    final int nlinkOff;
+    final int nlinkWidth;
+    final int inoOff;
+    final int uidOff;
+    final int gidOff;
+    final int sizeOff;
+    final int atimeOff;
+    final int mtimeOff;
+    final int ctimeOff;
+
+    StatLayout(int size, int devWidth, int modeOff, int modeWidth, int nlinkOff,
+        int nlinkWidth, int inoOff, int uidOff, int gidOff, int sizeOff,
+        int atimeOff, int mtimeOff, int ctimeOff) {
+      this.size = size;
+      this.devWidth = devWidth;
+      this.modeOff = modeOff;
+      this.modeWidth = modeWidth;
+      this.nlinkOff = nlinkOff;
+      this.nlinkWidth = nlinkWidth;
+      this.inoOff = inoOff;
+      this.uidOff = uidOff;
+      this.gidOff = gidOff;
+      this.sizeOff = sizeOff;
+      this.atimeOff = atimeOff;
+      this.mtimeOff = mtimeOff;
+      this.ctimeOff = ctimeOff;
+    }
+  }
+
+  private static StatLayout statLayoutOrNull() {
+    String os = System.getProperty("os.name", "");
+    String arch = System.getProperty("os.arch", "");
+    if (os.startsWith("Mac")) {
+      return (arch.equals("aarch64") || arch.equals("arm64")
+              || arch.equals("x86_64") || arch.equals("amd64"))
+          ? new StatLayout(144, 4, 4, 2, 6, 2, 8, 16, 20, 96, 32, 48, 64)
+          : null;
+    }
+    if (os.startsWith("Linux") && (arch.equals("amd64") || arch.equals("x86_64"))) {
+      return new StatLayout(144, 8, 24, 4, 16, 8, 8, 28, 32, 48, 72, 88, 104);
+    }
+    if (os.startsWith("Linux") && arch.equals("aarch64")) {
+      return new StatLayout(128, 8, 16, 4, 20, 4, 8, 24, 28, 48, 72, 88, 104);
+    }
+    return null;
+  }
+
+  /** Lazily-resolved libc {@code fstatat} downcall (FFM, this class only). */
+  @SuppressWarnings("restricted")
+  private static java.lang.invoke.MethodHandle fstatatHandle() {
+    try {
+      String os = System.getProperty("os.name", "");
+      String arch = System.getProperty("os.arch", "");
+      String name =
+          os.startsWith("Mac") && (arch.equals("x86_64") || arch.equals("amd64"))
+              ? "fstatat$INODE64"
+              : "fstatat";
+      java.lang.foreign.MemorySegment sym =
+          java.lang.foreign.Linker.nativeLinker().defaultLookup().find(name).orElse(null);
+      if (sym == null && name.contains("$")) {
+        sym = java.lang.foreign.Linker.nativeLinker().defaultLookup().find("fstatat").orElse(null);
+      }
+      if (sym == null) {
+        return null;
+      }
+      return java.lang.foreign.Linker.nativeLinker().downcallHandle(
+          sym,
+          java.lang.foreign.FunctionDescriptor.of(
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.ADDRESS,
+              java.lang.foreign.ValueLayout.ADDRESS,
+              java.lang.foreign.ValueLayout.JAVA_INT));
+    } catch (RuntimeException | LinkageError e) {
+      return null;
+    }
+  }
+
+  private static final java.lang.invoke.MethodHandle FSTATAT = fstatatHandle();
+  private static final StatLayout STAT_LAYOUT = statLayoutOrNull();
+
+  private static long statMillis(
+      java.lang.foreign.MemorySegment buf, int secOff) {
+    long sec = buf.get(java.lang.foreign.ValueLayout.JAVA_LONG, secOff);
+    int nsec = buf.get(java.lang.foreign.ValueLayout.JAVA_INT, secOff + 8L);
+    return sec * 1000L + nsec / 1_000_000L;
+  }
+
+  /**
+   * {@link FileStatus} from the kernel {@code struct stat} (following
+   * links), or {@code null} when the binding/layout is absent or the
+   * stat itself fails (missing path answers {@code null} exactly like
+   * the NIO leg). Never throws on a bad path.
+   */
+  private static FileStatus statFileStatus(Path p, boolean symlink) {
+    if (FSTATAT == null || STAT_LAYOUT == null) {
+      return null;
+    }
+    StatLayout l = STAT_LAYOUT;
+    try (var arena = java.lang.foreign.Arena.ofConfined()) {
+      java.lang.foreign.MemorySegment buf = arena.allocate(l.size, 8L);
+      java.lang.foreign.MemorySegment pathSeg =
+          arena.allocateFrom(p.toString(), StandardCharsets.UTF_8);
+      int rc = (int) FSTATAT.invokeExact(-100, pathSeg, buf, 0);
+      if (rc != 0) {
+        return null;
+      }
+      long dev =
+          l.devWidth == 4
+              ? buf.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L)
+              : buf.get(java.lang.foreign.ValueLayout.JAVA_LONG, 0L);
+      int mode =
+          l.modeWidth == 2
+              ? buf.get(java.lang.foreign.ValueLayout.JAVA_SHORT, l.modeOff) & 0xffff
+              : buf.get(java.lang.foreign.ValueLayout.JAVA_INT, l.modeOff);
+      long nlink =
+          l.nlinkWidth == 2
+              ? buf.get(java.lang.foreign.ValueLayout.JAVA_SHORT, l.nlinkOff) & 0xffffL
+              : l.nlinkWidth == 4
+                  ? buf.get(java.lang.foreign.ValueLayout.JAVA_INT, l.nlinkOff) & 0xffff_ffffL
+                  : buf.get(java.lang.foreign.ValueLayout.JAVA_LONG, l.nlinkOff);
+      int type = mode & 0170000;
+      return new FileStatus(
+          dev,
+          buf.get(java.lang.foreign.ValueLayout.JAVA_LONG, l.inoOff),
+          mode,
+          (int) nlink,
+          buf.get(java.lang.foreign.ValueLayout.JAVA_INT, l.uidOff),
+          buf.get(java.lang.foreign.ValueLayout.JAVA_INT, l.gidOff),
+          buf.get(java.lang.foreign.ValueLayout.JAVA_LONG, l.sizeOff),
+          statMillis(buf, l.atimeOff),
+          statMillis(buf, l.mtimeOff),
+          statMillis(buf, l.ctimeOff),
+          type == 0040000,
+          type == 0100000,
+          symlink);
+    } catch (Throwable e) {
+      if (e instanceof InterruptedException) {
+        Thread.currentThread().interrupt();
+      }
+      return null;
+    }
+  }
+
   /**
    * Read the {@link FileStatus} of {@code path}, following symlinks.
-   * The {@code unix} attribute view supplies device/inode/mode/link
-   * count/owner/group/times where the platform supports it; elsewhere
-   * the basic view supplies size/times/type with {@code -1}/{@code 0}
-   * sentinels for the missing numeric fields. Never throws on a bad
-   * path: every refusal answers {@code null}.
+   * The kernel {@code struct stat} is the primary source (see
+   * Note [fileStatus real-stat parity]); where no binding exists the
+   * {@code unix} attribute view supplies the same fields, and
+   * elsewhere the basic view supplies size/times/type with
+   * {@code -1}/{@code 0} sentinels for the missing numeric fields.
+   * Never throws on a bad path: every refusal answers {@code null}.
    */
   public static FileStatus fileStatus(String path) {
     Path p = checkedPath(path);
     if (p == null) {
       return null;
+    }
+    boolean symlinkPre = Files.isSymbolicLink(p);
+    if (FSTATAT != null && STAT_LAYOUT != null) {
+      FileStatus real = statFileStatus(p, symlinkPre);
+      if (real != null) {
+        return real;
+      }
+      // A failed real stat on an existing path (e.g. a socket the
+      // platform refuses) still gets the NIO reading below; a truly
+      // missing path answers null there too.
     }
     try {
       boolean symlink = Files.isSymbolicLink(p);
@@ -534,6 +742,48 @@ public final class DirectoryAndProcessOps {
   }
 
   /*
+   * Note [Posix spawn path]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~
+   * When the libc posix_spawn family is bound, children are spawned
+   * with posix_spawnp and reaped by our own waitpid, for three
+   * reasons ProcessBuilder cannot satisfy:
+   * (1) FD inheritance: ProcessBuilder happens to close parent fds
+   *     >2 in the child, but posix_spawn children inherit EVERY
+   *     non-CLOEXEC fd (event-manager pipes, open files, capture
+   *     pipes) unless closed by file action -- a leaked pipe write
+   *     end makes the reader wait forever for EOF (process003/005
+   *     hang shape). We enumerate the parent's open fds >=3 at
+   *     spawn time and addclose each after the stdio dup2/open
+   *     actions, matching the native fork+exec child.
+   * (2) Signal dispositions: POSIX preserves SIG_IGN across exec and
+   *     the JDK does not reset it in the child, so a SIGHUP ignored
+   *     by the RTS leaks into the child (process009 "[bad stdout]"
+   *     child must die of SIGHUP). POSIX_SPAWN_SETSIGDEF with every
+   *     signal 1..64 plus an empty SETSIGMASK resets the child to
+   *     the native-GHC default-disposition, empty-mask shape.
+   * (3) Exit decoding: the JDK reaper thread reaps the child before
+   *     any caller waitpid can run (ECHILD race, probed), and
+   *     exitValue() merges exit(128+n) with death by signal n. Our
+   *     own waitpid reads the raw status word and
+   *     PosixPidOps.decodeWaitStatus separates exit 143 from
+   *     SIGTERM death exactly.
+   * Where the family is unbound (pure profile, no native access),
+   * the legacy ProcessBuilder legs below remain the fallback with
+   * the documented band-merge limitation of normalizeExitCode.
+   */
+  private static final class SpawnSpec {
+    final String[] argv;
+    final Path cwdDir;
+    final Map<String, String> env;
+
+    SpawnSpec(String[] argv, Path cwdDir, Map<String, String> env) {
+      this.argv = argv;
+      this.cwdDir = cwdDir;
+      this.env = env;
+    }
+  }
+
+  /*
    * Note [Process env and cwd edges]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * A null env inherits the parent environment (the historic legs);
@@ -545,7 +795,7 @@ public final class DirectoryAndProcessOps {
    * cached startup directory, so a child validated here is the child
    * that runs there even after a native chdir.
    */
-  private static ProcessBuilder builderOrNull(
+  private static SpawnSpec validateSpawn(
       String[] argv, String cwd, Map<String, String> env) {
     Objects.requireNonNull(argv, "argv");
     for (String a : argv) {
@@ -567,13 +817,9 @@ public final class DirectoryAndProcessOps {
         }
       }
     }
-    ProcessBuilder pb = new ProcessBuilder(argv.clone());
-    if (env != null) {
-      pb.environment().clear();
-      pb.environment().putAll(env);
-    }
+    Path dir = null;
     if (cwd != null && !cwd.isEmpty()) {
-      Path dir = checkedPath(cwd);
+      dir = checkedPath(cwd);
       if (dir == null) {
         return null;
       }
@@ -586,7 +832,23 @@ public final class DirectoryAndProcessOps {
       if (!Files.isDirectory(dir)) {
         return null;
       }
-      pb.directory(dir.toFile());
+    }
+    return new SpawnSpec(argv.clone(), dir, env);
+  }
+
+  private static ProcessBuilder builderOrNull(
+      String[] argv, String cwd, Map<String, String> env) {
+    SpawnSpec spec = validateSpawn(argv, cwd, env);
+    if (spec == null) {
+      return null;
+    }
+    ProcessBuilder pb = new ProcessBuilder(spec.argv);
+    if (spec.env != null) {
+      pb.environment().clear();
+      pb.environment().putAll(spec.env);
+    }
+    if (spec.cwdDir != null) {
+      pb.directory(spec.cwdDir.toFile());
     }
     return pb;
   }
@@ -598,11 +860,348 @@ public final class DirectoryAndProcessOps {
     try {
       Process proc = pb.start();
       long handle = NEXT_HANDLE.getAndIncrement();
-      PROCS.put(handle, proc);
+      PROCS.put(handle, new Child(proc.pid(), proc, null));
       return handle;
     } catch (IOException | RuntimeException e) {
       return INVALID_HANDLE;
     }
+  }
+
+  // ---- posix_spawn path (see Note [Posix spawn path]) ----
+
+  /** stdio fd sentinel: open {@code /dev/null} onto the target stream. */
+  private static final int STDIO_DEVNULL = -2;
+
+  /*
+   * POSIX_SPAWN_SETSIGDEF/SETSIGMASK flag values DIFFER by libc:
+   * Darwin spawn.h says 0x04/0x08 (probed: a C spawntest with 1/2
+   * silently leaves ignored dispositions in the child on macOS,
+   * while 4/8 resets them); glibc says 0x01/0x02. Select per host.
+   * Flag bits only -- setsigdefault/setsigmask themselves are
+   * portable.
+   */
+  private static final boolean SPAWN_IS_DARWIN =
+      System.getProperty("os.name", "").startsWith("Mac");
+  private static final int SPAWN_SETSIGDEF = SPAWN_IS_DARWIN ? 4 : 1;
+  private static final int SPAWN_SETSIGMASK = SPAWN_IS_DARWIN ? 8 : 2;
+
+  private static final class PosixSpawn {
+    java.lang.invoke.MethodHandle spawnp;
+    java.lang.invoke.MethodHandle attrInit;
+    java.lang.invoke.MethodHandle attrDestroy;
+    java.lang.invoke.MethodHandle attrSetflags;
+    java.lang.invoke.MethodHandle attrSetSigdefault;
+    java.lang.invoke.MethodHandle attrSetSigmask;
+    java.lang.invoke.MethodHandle actionsInit;
+    java.lang.invoke.MethodHandle actionsDestroy;
+    java.lang.invoke.MethodHandle addDup2;
+    java.lang.invoke.MethodHandle addClose;
+    java.lang.invoke.MethodHandle addOpen;
+    java.lang.invoke.MethodHandle addChdir;
+    java.lang.invoke.MethodHandle sigemptyset;
+    java.lang.invoke.MethodHandle sigaddset;
+    java.lang.invoke.MethodHandle fcntlGetfd;
+    java.lang.invoke.MethodHandle sysconf;
+  }
+
+  @SuppressWarnings("restricted")
+  private static java.lang.invoke.MethodHandle spawnHandle(
+      String name, java.lang.foreign.FunctionDescriptor desc) {
+    try {
+      var sym = java.lang.foreign.Linker.nativeLinker().defaultLookup().find(name).orElse(null);
+      if (sym == null) {
+        return null;
+      }
+      return java.lang.foreign.Linker.nativeLinker().downcallHandle(sym, desc);
+    } catch (RuntimeException | LinkageError e) {
+      return null;
+    }
+  }
+
+  private static PosixSpawn posixSpawnOrNull() {
+    var fdAddr = java.lang.foreign.FunctionDescriptor.of(
+        java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.ADDRESS);
+    var fdAddrAddr = java.lang.foreign.FunctionDescriptor.of(
+        java.lang.foreign.ValueLayout.JAVA_INT,
+        java.lang.foreign.ValueLayout.ADDRESS, java.lang.foreign.ValueLayout.ADDRESS);
+    PosixSpawn p = new PosixSpawn();
+    p.spawnp = spawnHandle("posix_spawnp", java.lang.foreign.FunctionDescriptor.of(
+        java.lang.foreign.ValueLayout.JAVA_INT,
+        java.lang.foreign.ValueLayout.ADDRESS, java.lang.foreign.ValueLayout.ADDRESS,
+        java.lang.foreign.ValueLayout.ADDRESS, java.lang.foreign.ValueLayout.ADDRESS,
+        java.lang.foreign.ValueLayout.ADDRESS, java.lang.foreign.ValueLayout.ADDRESS));
+    p.attrInit = spawnHandle("posix_spawnattr_init", fdAddr);
+    p.attrDestroy = spawnHandle("posix_spawnattr_destroy", fdAddr);
+    p.attrSetflags = spawnHandle("posix_spawnattr_setflags",
+        java.lang.foreign.FunctionDescriptor.of(
+            java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.ADDRESS,
+            java.lang.foreign.ValueLayout.JAVA_SHORT));
+    p.attrSetSigdefault = spawnHandle("posix_spawnattr_setsigdefault", fdAddrAddr);
+    p.attrSetSigmask = spawnHandle("posix_spawnattr_setsigmask", fdAddrAddr);
+    p.actionsInit = spawnHandle("posix_spawn_file_actions_init", fdAddr);
+    p.actionsDestroy = spawnHandle("posix_spawn_file_actions_destroy", fdAddr);
+    p.addDup2 = spawnHandle("posix_spawn_file_actions_adddup2",
+        java.lang.foreign.FunctionDescriptor.of(
+            java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.ADDRESS,
+            java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.JAVA_INT));
+    p.addClose = spawnHandle("posix_spawn_file_actions_addclose",
+        java.lang.foreign.FunctionDescriptor.of(
+            java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.ADDRESS,
+            java.lang.foreign.ValueLayout.JAVA_INT));
+    p.addOpen = spawnHandle("posix_spawn_file_actions_addopen",
+        java.lang.foreign.FunctionDescriptor.of(
+            java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.ADDRESS,
+            java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.ADDRESS,
+            java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.JAVA_INT));
+    p.addChdir = spawnHandle("posix_spawn_file_actions_addchdir_np", fdAddrAddr);
+    p.sigemptyset = spawnHandle("sigemptyset", fdAddr);
+    p.sigaddset = spawnHandle("sigaddset",
+        java.lang.foreign.FunctionDescriptor.of(
+            java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.ADDRESS,
+            java.lang.foreign.ValueLayout.JAVA_INT));
+    p.fcntlGetfd = spawnHandle("fcntl",
+        java.lang.foreign.FunctionDescriptor.of(
+            java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.JAVA_INT,
+            java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.JAVA_INT));
+    p.sysconf = spawnHandle("sysconf",
+        java.lang.foreign.FunctionDescriptor.of(
+            java.lang.foreign.ValueLayout.JAVA_LONG, java.lang.foreign.ValueLayout.JAVA_INT));
+    boolean core =
+        p.spawnp != null && p.attrInit != null && p.attrDestroy != null && p.attrSetflags != null
+            && p.attrSetSigdefault != null && p.attrSetSigmask != null && p.actionsInit != null
+            && p.actionsDestroy != null && p.addDup2 != null && p.addClose != null
+            && p.addOpen != null && p.sigemptyset != null && p.sigaddset != null
+            && p.fcntlGetfd != null;
+    return core ? p : null;
+  }
+
+  private static final PosixSpawn POSIX_SPAWN = posixSpawnOrNull();
+
+  private static boolean fdOpen(PosixSpawn p, int fd) {
+    try {
+      int rc = (int) p.fcntlGetfd.invokeExact(fd, 1, 0);
+      return rc >= 0;
+    } catch (Throwable e) {
+      if (e instanceof InterruptedException) {
+        Thread.currentThread().interrupt();
+      }
+      return false;
+    }
+  }
+
+  /**
+   * Open fds {@code >= 3} in this process, for child close actions.
+   * Linux reads {@code /proc/self/fd} (each re-verified with F_GETFD
+   * so the enumeration stream's own transient fd cannot leak in);
+   * elsewhere scans F_GETFD up to {@code sysconf(_SC_OPEN_MAX)}
+   * capped at 65536 (fds above the cap are the caller's CLOEXEC
+   * responsibility, as with any fork-based spawn under a huge
+   * RLIMIT_NOFILE).
+   */
+  private static List<Integer> openFdsAtLeast3(PosixSpawn p) {
+    List<Integer> out = new ArrayList<>();
+    Path procFd = Path.of("/proc/self/fd");
+    if (Files.isDirectory(procFd)) {
+      try (java.util.stream.Stream<Path> s = Files.list(procFd)) {
+        for (Path e : (Iterable<Path>) s::iterator) {
+          try {
+            int fd = Integer.parseInt(e.getFileName().toString());
+            if (fd >= 3 && fdOpen(p, fd)) {
+              out.add(fd);
+            }
+          } catch (NumberFormatException ignored) {
+            // Non-numeric /proc entry; not an fd.
+          }
+        }
+      } catch (IOException | RuntimeException e) {
+        out.clear();
+      }
+      if (!out.isEmpty()) {
+        return out;
+      }
+    }
+    long cap = 1024L;
+    if (p.sysconf != null) {
+      try {
+        long v = (long) p.sysconf.invokeExact(30);
+        if (v > 0) {
+          cap = Math.min(v, 65536L);
+        }
+      } catch (Throwable e) {
+        if (e instanceof InterruptedException) {
+          Thread.currentThread().interrupt();
+        }
+      }
+    }
+    for (int fd = 3; fd < cap; fd++) {
+      if (fdOpen(p, fd)) {
+        out.add(fd);
+      }
+    }
+    return out;
+  }
+
+  private static java.lang.foreign.MemorySegment stringArray(
+      java.lang.foreign.Arena arena, String[] items) {
+    java.lang.foreign.MemorySegment arr =
+        arena.allocate((long) (items.length + 1) * 8L, 8L);
+    for (int i = 0; i < items.length; i++) {
+      java.lang.foreign.MemorySegment s =
+          arena.allocateFrom(items[i], StandardCharsets.UTF_8);
+      arr.set(java.lang.foreign.ValueLayout.ADDRESS, (long) i * 8L, s);
+    }
+    arr.set(java.lang.foreign.ValueLayout.ADDRESS, (long) items.length * 8L,
+        java.lang.foreign.MemorySegment.NULL);
+    return arr;
+  }
+
+  /**
+   * Spawn via posix_spawnp. {@code stdio} holds one entry per stream
+   * (0,1,2): {@code >=0} dup2 source, {@code -1} inherit,
+   * {@link #STDIO_DEVNULL} open /dev/null. Returns a handle or
+   * {@link #INVALID_HANDLE} fail-closed (bad redirect fd, spawn
+   * error, unavailable chdir action); never throws except the null
+   * argv contract already enforced by {@link #validateSpawn}.
+   */
+  private static long spawnPosix(SpawnSpec spec, int[] stdio) {
+    PosixSpawn p = POSIX_SPAWN;
+    DeviceWrite.flushStdout();
+    java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofShared();
+    java.lang.foreign.MemorySegment attr = null;
+    java.lang.foreign.MemorySegment actions = null;
+    boolean attrLive = false;
+    boolean actionsLive = false;
+    try {
+      attr = arena.allocate(1024L, 8L);
+      actions = arena.allocate(1024L, 8L);
+      java.lang.foreign.MemorySegment pidSlot = arena.allocate(4L, 8L);
+      java.lang.foreign.MemorySegment defSet = arena.allocate(128L, 8L);
+      java.lang.foreign.MemorySegment maskSet = arena.allocate(128L, 8L);
+      if ((int) p.attrInit.invokeExact(attr) != 0) {
+        throw new IllegalStateException("posix_spawnattr_init");
+      }
+      attrLive = true;
+      if ((int) p.actionsInit.invokeExact(actions) != 0) {
+        throw new IllegalStateException("posix_spawn_file_actions_init");
+      }
+      actionsLive = true;
+      if (spec.cwdDir != null) {
+        java.lang.foreign.MemorySegment cwdSeg =
+            arena.allocateFrom(spec.cwdDir.toString(), StandardCharsets.UTF_8);
+        if ((int) p.addChdir.invokeExact(actions, cwdSeg) != 0) {
+          throw new IllegalStateException("addchdir_np");
+        }
+      }
+      java.lang.foreign.MemorySegment devNull =
+          arena.allocateFrom("/dev/null", StandardCharsets.UTF_8);
+      for (int target = 0; target < 3; target++) {
+        int src = stdio[target];
+        if (src >= 0) {
+          if ((int) p.addDup2.invokeExact(actions, src, target) != 0) {
+            throw new IllegalStateException("adddup2");
+          }
+        } else if (src == STDIO_DEVNULL) {
+          int oflag = target == 0 ? 0 : 1;
+          if ((int) p.addOpen.invokeExact(actions, target, devNull, oflag, 0) != 0) {
+            throw new IllegalStateException("addopen /dev/null");
+          }
+        }
+      }
+      for (int fd : openFdsAtLeast3(p)) {
+        if ((int) p.addClose.invokeExact(actions, fd) != 0) {
+          throw new IllegalStateException("addclose");
+        }
+      }
+      int setRc = (int) p.sigemptyset.invokeExact(defSet);
+      int addFails = 0;
+      if (setRc == 0) {
+        for (int signo = 1; signo <= 64; signo++) {
+          if ((int) p.sigaddset.invokeExact(defSet, signo) != 0) {
+            addFails++;
+          }
+        }
+      }
+      int maskRc = (int) p.sigemptyset.invokeExact(maskSet);
+      int defRc = (int) p.attrSetSigdefault.invokeExact(attr, defSet);
+      int maskSetRc = (int) p.attrSetSigmask.invokeExact(attr, maskSet);
+      int flagsRc = (int) p.attrSetflags.invokeExact(
+          attr, (short) (SPAWN_SETSIGDEF | SPAWN_SETSIGMASK));
+      if (System.getProperty("ghcjvm.rts.spawnDebug") != null) {
+        System.err.println("sigsetup setRc=" + setRc + " addFails=" + addFails
+            + " maskRc=" + maskRc + " defRc=" + defRc + " maskSetRc=" + maskSetRc
+            + " flagsRc=" + flagsRc + " defSetWord="
+            + defSet.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L));
+      }
+      if (setRc != 0 || maskRc != 0 || defRc != 0 || maskSetRc != 0 || flagsRc != 0) {
+        throw new IllegalStateException("spawnattr sig setup");
+      }
+      java.lang.foreign.MemorySegment argvSeg = stringArray(arena, spec.argv);
+      java.lang.foreign.MemorySegment envSeg = java.lang.foreign.MemorySegment.NULL;
+      if (spec.env != null) {
+        String[] pairs = new String[spec.env.size()];
+        int i = 0;
+        for (Map.Entry<String, String> e : spec.env.entrySet()) {
+          pairs[i++] = e.getKey() + "=" + e.getValue();
+        }
+        envSeg = stringArray(arena, pairs);
+      }
+      // posix_spawnp searches PATH for this file argument (argv[0] is
+      // what the new program sees); a slash-less "/dev/null" here
+      // would try to exec /dev/null and fail EACCES.
+      java.lang.foreign.MemorySegment fileSeg =
+          arena.allocateFrom(spec.argv[0], StandardCharsets.UTF_8);
+      int rc = (int) p.spawnp.invokeExact(pidSlot, fileSeg, actions, attr, argvSeg, envSeg);
+      int pid = pidSlot.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L);
+      if (System.getProperty("ghcjvm.rts.spawnDebug") != null) {
+        System.err.println("spawnPosix rc=" + rc + " pid=" + pid + " argv=" + spec.argv[0]);
+      }
+      if (attrLive) {
+        int ignoredDestroy = (int) p.attrDestroy.invokeExact(attr);
+      }
+      if (actionsLive) {
+        int ignoredDestroy2 = (int) p.actionsDestroy.invokeExact(actions);
+      }
+      if (rc != 0 || pid <= 0) {
+        arena.close();
+        return INVALID_HANDLE;
+      }
+      long handle = NEXT_HANDLE.getAndIncrement();
+      PROCS.put(handle, new Child(pid, null, arena));
+      return handle;
+    } catch (Throwable e) {
+      if (System.getProperty("ghcjvm.rts.spawnDebug") != null) {
+        System.err.println("spawnPosix FAILED argv=" + spec.argv[0] + ": " + e);
+      }
+      if (e instanceof InterruptedException) {
+        Thread.currentThread().interrupt();
+      }
+      try {
+        if (attrLive && attr != null) {
+          int ignored = (int) p.attrDestroy.invokeExact(attr);
+        }
+      } catch (Throwable ignored2) {
+        // Cleanup only; the spawn already refused closed.
+      }
+      try {
+        if (actionsLive && actions != null) {
+          int ignored = (int) p.actionsDestroy.invokeExact(actions);
+        }
+      } catch (Throwable ignored2) {
+        // Cleanup only.
+      }
+      arena.close();
+      return INVALID_HANDLE;
+    }
+  }
+
+  private static boolean posixUsable(SpawnSpec spec) {
+    // The signal profile is required too: terminate/reap-fallback
+    // delivery goes through PosixPidOps.kill -> SignalTerminal,
+    // which refuses loudly without its frozen binding. Partial-
+    // profile embedders (pure tests) keep the legacy spawn shape.
+    return POSIX_SPAWN != null && PosixPidOps.waitpidAvailable()
+        && SignalTerminal.isNativeProfile()
+        && (spec.cwdDir == null || POSIX_SPAWN.addChdir != null);
   }
 
   public static long spawnProcess(String[] argv, String cwd) {
@@ -615,6 +1214,14 @@ public final class DirectoryAndProcessOps {
    * Note [Process env and cwd edges]).
    */
   public static long spawnProcess(String[] argv, String cwd, Map<String, String> env) {
+    SpawnSpec spec = validateSpawn(argv, cwd, env);
+    if (spec == null) {
+      return INVALID_HANDLE;
+    }
+    if (posixUsable(spec)) {
+      return spawnPosix(
+          spec, new int[] {STDIO_DEVNULL, STDIO_DEVNULL, STDIO_DEVNULL});
+    }
     ProcessBuilder pb = builderOrNull(argv, cwd, env);
     if (pb == null) {
       return INVALID_HANDLE;
@@ -630,7 +1237,7 @@ public final class DirectoryAndProcessOps {
         // Child already exited or closed stdin; its stdin reads EOF.
       }
       long handle = NEXT_HANDLE.getAndIncrement();
-      PROCS.put(handle, proc);
+      PROCS.put(handle, new Child(proc.pid(), proc, null));
       return handle;
     } catch (IOException | RuntimeException e) {
       return INVALID_HANDLE;
@@ -653,6 +1260,13 @@ public final class DirectoryAndProcessOps {
   /** As {@link #spawnProcessInherit(String[], String)} with explicit env. */
   public static long spawnProcessInherit(
       String[] argv, String cwd, Map<String, String> env) {
+    SpawnSpec spec = validateSpawn(argv, cwd, env);
+    if (spec == null) {
+      return INVALID_HANDLE;
+    }
+    if (posixUsable(spec)) {
+      return spawnPosix(spec, new int[] {-1, -1, -1});
+    }
     ProcessBuilder pb = builderOrNull(argv, cwd, env);
     if (pb == null) {
       return INVALID_HANDLE;
@@ -666,9 +1280,11 @@ public final class DirectoryAndProcessOps {
    * is {@code >= 0} from/to that already-open OS descriptor (the
    * {@code UseHandle}/pipe shapes: a redirected file handle for
    * stdout+stderr, pipe read/write ends for a {@code cat} chain);
-   * fd {@code -1} inherits that stream. Redirection goes through
-   * {@code /dev/fd/<fd>}, which duplicates the descriptor into the
-   * child; an fd that is not open fails the spawn closed with
+   * fd {@code -1} inherits that stream. The posix path duplicates
+   * the descriptor with a dup2 file action (see
+   * Note [Posix spawn path]); the legacy fallback goes through
+   * {@code /dev/fd/<fd>}. An fd that is not open fails the spawn
+   * closed with
    * {@link #INVALID_HANDLE}, as does any fd {@code < -1}. The caller
    * keeps ownership of every fd and closes its own copies.
    *
@@ -676,16 +1292,34 @@ public final class DirectoryAndProcessOps {
    */
   public static long spawnProcessFd(String[] argv, String cwd,
                                     int stdinFd, int stdoutFd, int stderrFd) {
+    if (stdinFd < -1 || stdoutFd < -1 || stderrFd < -1) {
+      return INVALID_HANDLE;
+    }
+    SpawnSpec spec = validateSpawn(argv, cwd, null);
+    if (spec == null) {
+      return INVALID_HANDLE;
+    }
+    if (posixUsable(spec)) {
+      // dup2 file actions: a closed source fd makes posix_spawn fail
+      // closed in the child pre-exec and report EBADF here.
+      return spawnPosix(spec, new int[] {stdinFd, stdoutFd, stderrFd});
+    }
     ProcessBuilder pb = builderOrNull(argv, cwd);
-    if (pb == null || stdinFd < -1 || stdoutFd < -1 || stderrFd < -1) {
+    if (pb == null) {
       return INVALID_HANDLE;
     }
     // w277-s3c: refuse a closed redirect fd before any spawn attempt
     // (F_GETFD fails only on a genuinely closed descriptor); the caller
     // keeps ownership of valid fds, which are never closed here.
-    if ((stdinFd >= 0 && PosixFdOps.fcntlRead(stdinFd, PosixFdOps.fcntlGetfd()) < 0)
-        || (stdoutFd >= 0 && PosixFdOps.fcntlRead(stdoutFd, PosixFdOps.fcntlGetfd()) < 0)
-        || (stderrFd >= 0 && PosixFdOps.fcntlRead(stderrFd, PosixFdOps.fcntlGetfd()) < 0)) {
+    // w284: the pure-profile fcntl leg throws instead of answering -1;
+    // the fail-closed contract maps that refusal to INVALID_HANDLE.
+    try {
+      if ((stdinFd >= 0 && PosixFdOps.fcntlRead(stdinFd, PosixFdOps.fcntlGetfd()) < 0)
+          || (stdoutFd >= 0 && PosixFdOps.fcntlRead(stdoutFd, PosixFdOps.fcntlGetfd()) < 0)
+          || (stderrFd >= 0 && PosixFdOps.fcntlRead(stderrFd, PosixFdOps.fcntlGetfd()) < 0)) {
+        return INVALID_HANDLE;
+      }
+    } catch (RuntimeException e) {
       return INVALID_HANDLE;
     }
     if (stdinFd >= 0) {
@@ -701,8 +1335,10 @@ public final class DirectoryAndProcessOps {
   }
 
   /**
-   * Normalize a Java {@link Process} exit value to the native-GHC
-   * {@code ExitFailure} convention (w282): Java encodes death by signal
+   * Legacy-fallback only: normalize a Java {@link Process} exit value
+   * to the native-GHC {@code ExitFailure} convention (w282; the posix
+   * path decodes the raw waitpid word exactly instead): Java encodes
+   * death by signal
    * {@code n} as {@code 128 + n} (same value `sh` reports), while native
    * GHC process reports {@code ExitFailure (-n)}. The {@code 129..192}
    * band (signal numbers {@code 1..64}) therefore maps back to {@code
@@ -722,6 +1358,58 @@ public final class DirectoryAndProcessOps {
     return seen != null ? seen : normalized;
   }
 
+  /** Cache an already-decoded code; first writer wins, arena freed once. */
+  private static int cacheDecoded(long handle, Child child, int decoded) {
+    Integer seen = EXIT_CACHE.putIfAbsent(handle, decoded);
+    if (seen == null) {
+      if (child.arena != null) {
+        child.arena.close();
+      }
+      return decoded;
+    }
+    return seen;
+  }
+
+  /** {@link #tryReapPosix} failure marker (outside every decoded range). */
+  private static final int REAP_FAILED = Integer.MIN_VALUE;
+
+  /**
+   * One WNOHANG reap attempt for a posix child: the decoded exit
+   * code (cached, arena freed) once reaped, {@code null} while
+   * alive, {@link #REAP_FAILED} when waitpid refuses and the pid is
+   * gone (reaped elsewhere -- only this leg reaps posix children,
+   * so this is a defensive shape). The result must NOT reuse
+   * {@link #PROCESS_RUNNING} as the running marker: a SIGINT death
+   * decodes to -2, identical to that sentinel (w284 probe: the
+   * wait loop re-polled a reaped child and answered OP_FAILED).
+   */
+  private static Integer tryReapPosix(long handle, Child child) {
+    int status;
+    try {
+      status = PosixPidOps.waitpidStatus(child.pid, 1);
+    } catch (RuntimeException e) {
+      return REAP_FAILED;
+    }
+    if (status == -2) {
+      return null;
+    }
+    if (status < 0) {
+      try {
+        return PosixPidOps.kill(child.pid, 0) == 0 ? null : REAP_FAILED;
+      } catch (RuntimeException e) {
+        return REAP_FAILED;
+      }
+    }
+    if (System.getProperty("ghcjvm.rts.spawnDebug") != null) {
+      System.err.println("tryReapPosix pid=" + child.pid + " status=" + status);
+    }
+    try {
+      return cacheDecoded(handle, child, PosixPidOps.decodeWaitStatus(status));
+    } catch (RuntimeException e) {
+      return REAP_FAILED;
+    }
+  }
+
   /**
    * Non-blocking poll ({@code System.Process.getProcessExitCode}):
    * the exit code once the child has exited (served from the exit
@@ -738,10 +1426,18 @@ public final class DirectoryAndProcessOps {
     if (cached != null) {
       return cached;
     }
-    Process proc = PROCS.get(handle);
-    if (proc == null) {
+    Child child = PROCS.get(handle);
+    if (child == null) {
       return OP_FAILED;
     }
+    if (!child.isLegacy()) {
+      Integer r = tryReapPosix(handle, child);
+      if (r == null) {
+        return PROCESS_RUNNING;
+      }
+      return r == REAP_FAILED ? OP_FAILED : r;
+    }
+    Process proc = child.legacy;
     if (proc.isAlive()) {
       return PROCESS_RUNNING;
     }
@@ -769,10 +1465,28 @@ public final class DirectoryAndProcessOps {
     if (cached != null) {
       return cached;
     }
-    Process proc = PROCS.get(handle);
-    if (proc == null) {
+    Child child = PROCS.get(handle);
+    if (child == null) {
       return OP_FAILED;
     }
+    if (!child.isLegacy()) {
+      // Blocking wait as a WNOHANG poll: interruptible like the
+      // legacy leg (flag restored, nothing cached), EINTR-proof,
+      // and the only reaper of posix children.
+      while (true) {
+        Integer r = tryReapPosix(handle, child);
+        if (r != null) {
+          return r == REAP_FAILED ? OP_FAILED : r;
+        }
+        try {
+          Thread.sleep(1L);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          return OP_FAILED;
+        }
+      }
+    }
+    Process proc = child.legacy;
     try {
       return cacheExit(handle, proc.waitFor());
     } catch (InterruptedException e) {
@@ -800,12 +1514,16 @@ public final class DirectoryAndProcessOps {
     if (handle <= 0) {
       return OP_FAILED;
     }
-    Process proc = PROCS.get(handle);
-    if (proc == null) {
+    Child child = PROCS.get(handle);
+    if (child == null) {
       return OP_FAILED;
     }
     try {
-      proc.destroy();
+      if (!child.isLegacy()) {
+        // SIGTERM (15 on Darwin and Linux): the native terminate shape.
+        return PosixPidOps.kill(child.pid, 15L) == 0 ? 0 : OP_FAILED;
+      }
+      child.legacy.destroy();
       return 0;
     } catch (RuntimeException e) {
       return OP_FAILED;
@@ -817,16 +1535,11 @@ public final class DirectoryAndProcessOps {
     if (handle <= 0) {
       return INVALID_HANDLE;
     }
-    Process proc = PROCS.get(handle);
-    if (proc == null) {
+    Child child = PROCS.get(handle);
+    if (child == null) {
       return INVALID_HANDLE;
     }
-    try {
-      long pid = proc.pid();
-      return pid > 0 ? pid : INVALID_HANDLE;
-    } catch (RuntimeException e) {
-      return INVALID_HANDLE;
-    }
+    return child.pid > 0 ? child.pid : INVALID_HANDLE;
   }
 
   /** Lazily-resolved libc {@code getpgid} downcall (FFM, this class only). */
@@ -1046,11 +1759,22 @@ public final class DirectoryAndProcessOps {
 
   /** {@code 1} alive, {@code 0} exited, {@code -1} unknown handle. */
   public static int processAlive(long handle) {
-    Process proc = PROCS.get(handle);
-    if (proc == null) {
+    if (handle <= 0) {
       return OP_FAILED;
     }
-    return proc.isAlive() ? 1 : 0;
+    if (EXIT_CACHE.get(handle) != null) {
+      return 0;
+    }
+    Child child = PROCS.get(handle);
+    if (child == null) {
+      return OP_FAILED;
+    }
+    if (!child.isLegacy()) {
+      Integer r = tryReapPosix(handle, child);
+      // null = still running; reaped (decoded above) or pid gone: 0.
+      return r == null ? 1 : 0;
+    }
+    return child.legacy.isAlive() ? 1 : 0;
   }
 
   /**

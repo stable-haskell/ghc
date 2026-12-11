@@ -57,4 +57,116 @@ public final class PosixPidOps {
     }
     return SignalTerminal.killPid((int) pid, (int) sig);
   }
+
+  // ---- waitpid status word (w284: exact exit/signal decoding) ----
+  //
+  // Note [Wait status encoding]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  // The kernel wait-status word (identical layout on Darwin and Linux
+  // LP64) packs: low 7 bits 0 = exited, exit code in bits 8..15;
+  // low 7 bits 1..0x7e = killed by that signal (bit 7 = core dumped);
+  // low 7 bits 0x7f = stopped (signal in bits 8..15). Native GHC
+  // System.Process reports exited as ExitFailure code (0..255) and
+  // signal death as ExitFailure (-signo). Java Process.exitValue()
+  // merges exit(128+n) with death by signal n, so the band mapping in
+  // DirectoryAndProcessOps cannot tell them apart; only the raw
+  // waitpid word can (see DirectoryAndProcessOps posix_spawn path).
+
+  /** Decode a wait-status word to the native-GHC exit convention. */
+  public static int decodeWaitStatus(int status) {
+    int low = status & 0x7f;
+    if (low == 0) {
+      return (status >>> 8) & 0xff;
+    }
+    if (low != 0x7f) {
+      return -low;
+    }
+    throw new IllegalStateException(
+        "REFUSED: PosixPidOps.decodeWaitStatus stopped/continued status "
+            + status + " has no ExitFailure decoding (no WUNTRACED/WCONTINUED wait)");
+  }
+
+  /** Encode an exited wait-status word (inverse of {@link #decodeWaitStatus}). */
+  public static int encodeWaitStatusExited(int code) {
+    if (code < 0 || code > 255) {
+      throw new IllegalStateException(
+          "REFUSED: PosixPidOps.encodeWaitStatusExited code " + code + " outside 0..255");
+    }
+    return (code & 0xff) << 8;
+  }
+
+  /** Encode a signal-death wait-status word (inverse of {@link #decodeWaitStatus}). */
+  public static int encodeWaitStatusSignaled(int signo, boolean coreDump) {
+    if (signo <= 0 || signo >= 0x7f) {
+      throw new IllegalStateException(
+          "REFUSED: PosixPidOps.encodeWaitStatusSignaled signo " + signo
+              + " outside 1..126 (0x7f is the stopped marker)");
+    }
+    return signo | (coreDump ? 0x80 : 0);
+  }
+
+  /** Lazily-resolved libc {@code waitpid} downcall (FFM, this class only). */
+  @SuppressWarnings("restricted")
+  private static java.lang.invoke.MethodHandle waitpidHandle() {
+    try {
+      java.lang.foreign.MemorySegment sym =
+          java.lang.foreign.Linker.nativeLinker().defaultLookup().find("waitpid").orElse(null);
+      if (sym == null) {
+        return null;
+      }
+      return java.lang.foreign.Linker.nativeLinker().downcallHandle(
+          sym,
+          java.lang.foreign.FunctionDescriptor.of(
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.ADDRESS,
+              java.lang.foreign.ValueLayout.JAVA_INT));
+    } catch (RuntimeException | LinkageError e) {
+      return null;
+    }
+  }
+
+  private static final java.lang.invoke.MethodHandle WAITPID = waitpidHandle();
+
+  /** True when the {@code waitpid} leg is bound on this JVM. */
+  public static boolean waitpidAvailable() {
+    return WAITPID != null;
+  }
+
+  /**
+   * One {@code waitpid(pid, &status, options)} call. Returns the raw
+   * wait-status word, {@code -2} when {@code WNOHANG} reports the
+   * child still running, or {@code -1} on any kernel error (ECHILD
+   * when already reaped elsewhere, EINTR, EINVAL). Callers poll for
+   * the blocking shape so EINTR retries stay in the caller.
+   */
+  public static int waitpidStatus(long pid, int options) {
+    if (WAITPID == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixPidOps.waitpidStatus has no libc waitpid binding on this JVM");
+    }
+    if (pid <= 0 || pid > Integer.MAX_VALUE) {
+      throw new IllegalStateException(
+          "REFUSED: PosixPidOps.waitpidStatus pid " + pid + " outside positive int32 range");
+    }
+    try (var arena = java.lang.foreign.Arena.ofConfined()) {
+      java.lang.foreign.MemorySegment buf = arena.allocate(4L);
+      int rc = (int) WAITPID.invokeExact((int) pid, buf, options);
+      if (rc == 0) {
+        return -2;
+      }
+      if (rc < 0) {
+        return -1;
+      }
+      return buf.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return -1;
+    } catch (Throwable e) {
+      if (e instanceof IllegalStateException ise) {
+        throw ise;
+      }
+      throw new IllegalStateException("REFUSED: PosixPidOps.waitpidStatus downcall failed: " + e, e);
+    }
+  }
 }
