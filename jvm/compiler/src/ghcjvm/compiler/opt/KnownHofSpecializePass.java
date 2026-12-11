@@ -23,6 +23,7 @@ import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Json;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -469,6 +470,7 @@ public final class KnownHofSpecializePass implements JstgPass {
   private final Map<String, TopFun> tops = new LinkedHashMap<>();
   private final Map<String, Integer> clonesPerHof = new HashMap<>();
   private final Map<String, String> cloneForMapping = new LinkedHashMap<>();
+  private final Set<String> mintedClones = new LinkedHashSet<>();
   private int totalClones;
 
   /** Lambda-free clone-count bump (avoids a per-clone {@code Integer::sum} capture). */
@@ -493,6 +495,7 @@ public final class KnownHofSpecializePass implements JstgPass {
     tops.clear();
     clonesPerHof.clear();
     cloneForMapping.clear();
+    mintedClones.clear();
     unit = doc.unit();
     module = doc.module();
     indexTops(doc);
@@ -554,13 +557,19 @@ public final class KnownHofSpecializePass implements JstgPass {
         items = recaptured;
       }
     }
+    // Later rounds and capture repair may have rewritten inside minted
+    // clones; re-audit every clone against the final body (See Note
+    // [Post-repair known-set fixpoint]) and fail closed on the whole
+    // pass when any clone would now refuse at Codegen allocation.
+    boolean clonesSound = mintedClones.isEmpty() || allClonesAuditOk(items);
     unit = null;
     module = null;
     taken = null;
     noEscapeKeys = null;
     extKeys = null;
     tops.clear();
-    if (!changed) {
+    mintedClones.clear();
+    if (!changed || !clonesSound) {
       return doc;
     }
     return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
@@ -1275,6 +1284,30 @@ public final class KnownHofSpecializePass implements JstgPass {
    * set mirrors Codegen's local-known-function fixpoint over the
    * finished clone body ({@link #knownFunctions}).
    */
+  /*
+   * Note [Post-repair known-set fixpoint]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Exact repair rewrites nested free lists, and Codegen computes its
+   * local-known-function set on the REPAIRED body, while admission above
+   * mirrors that set on the pre-repair body. A repair-dropped stale free
+   * entry can grow the known set (a binder admitted as a plain captured
+   * local becomes a slotless known function), and a repair-added entry
+   * can shrink it. Admission therefore iterates repair and known-set
+   * recomputation to a fixpoint on the finished body (bounded; decline
+   * when it does not converge), and the mint gate additionally audits
+   * the repaired body against Codegen's allocation discipline
+   * ({@link AllocAudit}): known-function lifted sets against the
+   * pre-allocation snapshot, thunk free sets against bound thunk slots,
+   * fun-value free lists against allocation-available locals, and
+   * known-callee lifted loads at call sites inside every method scope.
+   * The bypass in {@link #exactFreesClosure} is likewise scope-aware:
+   * a mirror-known key bypasses allocation admission only when its
+   * binder is in lexical scope at the let point, or when the capturing
+   * closure is itself known (its lifted set is then audited directly);
+   * a slotless known function captured by a plain fun-value or thunk
+   * from a scope that never bound it declines the clone. All fail
+   * closed: the generic call is kept untouched.
+   */
   private Expr exactCloneFrees(Expr body, List<Binder> formals, Ident cloneId) {
     Map<String, Ident> scope = new LinkedHashMap<>();
     Set<String> avail = new HashSet<>();
@@ -1285,7 +1318,22 @@ public final class KnownHofSpecializePass implements JstgPass {
     Set<String> allowed = new HashSet<>(tops.keySet());
     allowed.addAll(extKeys);
     allowed.add(cloneId.key());
-    return exactFreesExpr(body, scope, avail, allowed, knownFunctions(body));
+    Set<String> known = knownFunctions(body);
+    Expr cur = body;
+    for (int iter = 0; iter < 4; iter++) {
+      Expr repaired = exactFreesExpr(cur, scope, avail, allowed, known);
+      if (repaired == null) {
+        return null;
+      }
+      Set<String> again = knownFunctions(repaired);
+      if (again.equals(known)) {
+        Set<String> formalKeys = new HashSet<>(avail);
+        return auditCloneBody(repaired, formalKeys, allowed) ? repaired : null;
+      }
+      known = again;
+      cur = repaired;
+    }
+    return null;
   }
 
   /** One recorded use of a local identity (mirrors Codegen's use scan). */
@@ -1529,8 +1577,16 @@ public final class KnownHofSpecializePass implements JstgPass {
       innerScope.put(fa.id().key(), fa.id());
       innerAvail.add(fa.id().key());
     }
+    // Scope-aware known bypass (See Note [Post-repair known-set
+    // fixpoint]): a mirror-known key resolves without a local slot only
+    // when its binder is in lexical scope at this let point, or when
+    // this closure is itself a known function (its lifted set is then
+    // audited directly by the mint gate). Otherwise the key falls
+    // through to allocation admission below and declines.
+    boolean ownerKnown = known.contains(b.binder().id().key());
     for (String key : neededPre) {
-      if (allowed.contains(key) || known.contains(key)) {
+      if (allowed.contains(key)
+          || (known.contains(key) && (ownerKnown || rhsScope.containsKey(key)))) {
         // Top-level, external, clone-self, and local known-function
         // references resolve without a local slot (See Note [Clone
         // satellite allocation scope]); carry the identity for body
@@ -1590,6 +1646,464 @@ public final class KnownHofSpecializePass implements JstgPass {
     }
     return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), List.copyOf(free),
         cl.args(), newBody, cl.typeReps(), cl.deadEnd()));
+  }
+
+  /** Audit a finished clone body against Codegen allocation discipline. */
+  private static boolean auditCloneBody(Expr body, Set<String> formalKeys, Set<String> allowed) {
+    return new AllocAudit(body, allowed).run(body, formalKeys);
+  }
+
+  /**
+   * Codegen allocation audit over one finished clone body (See Note
+   * [Post-repair known-set fixpoint]): mirrors {@code emitLetInline}
+   * allocation order -- recursive pre-registration, known-function
+   * snapshot, thunk allocation, fun-value allocation -- with method
+   * scopes reset at every closure boundary (formals plus free list for
+   * fun-values, formals plus lifted free variables for known functions,
+   * the computed free set for thunks, formals plus the shared free list
+   * minus the group for joins). Any allocation Codegen would refuse
+   * (an uncaptured free variable, a lifted variable outside the
+   * snapshot, a known-callee lifted load outside the method scope)
+   * declines the clone. Fail closed on every shape it does not model.
+   */
+  private static final class AllocAudit {
+    private final Map<String, Closure> byKey = new HashMap<>();
+    private final Set<String> known;
+    private final Set<String> allowed;
+
+    AllocAudit(Expr body, Set<String> allowed) {
+      collectClosures(body, byKey);
+      this.known = knownFunctions(body);
+      this.allowed = allowed;
+    }
+
+    boolean run(Expr body, Set<String> formalKeys) {
+      return walk(body, new HashSet<>(formalKeys), Set.of(), Map.of());
+    }
+
+    /** Lifted free keys of one known function (free-list walk, known expanded). */
+    private Set<String> lifted(String key) {
+      Set<String> out = new LinkedHashSet<>();
+      Set<String> seen = new HashSet<>();
+      ArrayDeque<String> work = new ArrayDeque<>();
+      work.add(key);
+      seen.add(key);
+      while (!work.isEmpty()) {
+        Closure c = byKey.get(work.removeFirst());
+        if (c == null) {
+          continue;
+        }
+        for (Ident f : c.free()) {
+          String fk = f.key();
+          if (known.contains(fk)) {
+            if (seen.add(fk)) {
+              work.addLast(fk);
+            }
+          } else if (seen.add(fk)) {
+            out.add(fk);
+          }
+        }
+      }
+      return out;
+    }
+
+    /** Free keys of {@code e} escaping {@code bound}, expanding known/join callees in scope. */
+    private Set<String> flow(Expr e, Set<String> bound, Set<String> knownScope,
+        Map<String, Set<String>> joins) {
+      Set<String> out = new LinkedHashSet<>();
+      flowInto(e, bound, knownScope, joins, out);
+      return out;
+    }
+
+    private void flowInto(Expr e, Set<String> bound, Set<String> knownScope,
+        Map<String, Set<String>> joins, Set<String> out) {
+      if (e instanceof App a) {
+        flowId(a.fun(), bound, knownScope, joins, out, true);
+        for (Arg arg : a.args()) {
+          if (arg instanceof VarArg var) {
+            flowId(var.id(), bound, knownScope, joins, out, false);
+          }
+        }
+        return;
+      }
+      if (e instanceof ConE c) {
+        for (Arg arg : c.args()) {
+          if (arg instanceof VarArg var) {
+            flowId(var.id(), bound, knownScope, joins, out, false);
+          }
+        }
+        return;
+      }
+      if (e instanceof OpE o) {
+        for (Arg arg : o.args()) {
+          if (arg instanceof VarArg var) {
+            flowId(var.id(), bound, knownScope, joins, out, false);
+          }
+        }
+        return;
+      }
+      if (e instanceof CaseE c) {
+        flowInto(c.scrut(), bound, knownScope, joins, out);
+        Set<String> inner = new HashSet<>(bound);
+        inner.add(c.binder().id().key());
+        for (Alt alt : c.alts()) {
+          Set<String> altBound = new HashSet<>(inner);
+          for (Binder bd : alt.binders()) {
+            altBound.add(bd.id().key());
+          }
+          flowInto(alt.rhs(), altBound, knownScope, joins, out);
+        }
+        return;
+      }
+      if (e instanceof LetE l) {
+        Set<String> group = groupKeys(l);
+        Set<String> rhsBound = new HashSet<>(bound);
+        if (l.rec() || l.noEscape()) {
+          rhsBound.addAll(group);
+        }
+        Set<String> innerKnown = union(knownScope, groupKnown(l));
+        Map<String, Set<String>> innerJoins = l.noEscape()
+            ? unionJoins(joins, joinFrees(l, knownScope, joins)) : joins;
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure cl) {
+            Set<String> bodyBound = new HashSet<>(rhsBound);
+            for (Binder fa : cl.args()) {
+              bodyBound.add(fa.id().key());
+            }
+            flowInto(cl.body(), bodyBound, innerKnown, innerJoins, out);
+          } else if (b.rhs() instanceof ConRhs cr) {
+            for (Arg arg : cr.args()) {
+              if (arg instanceof VarArg var) {
+                flowId(var.id(), rhsBound, knownScope, joins, out, false);
+              }
+            }
+          }
+        }
+        Set<String> bodyBound = new HashSet<>(bound);
+        bodyBound.addAll(group);
+        flowInto(l.body(), bodyBound, innerKnown, innerJoins, out);
+        return;
+      }
+      if (e instanceof TickE t) {
+        flowInto(t.body(), bound, knownScope, joins, out);
+      }
+    }
+
+    private void flowId(Ident id, Set<String> bound, Set<String> knownScope,
+        Map<String, Set<String>> joins, Set<String> out, boolean callee) {
+      if (id == null || !id.isLocal() || bound.contains(id.key())) {
+        return;
+      }
+      if (callee && knownScope.contains(id.key())) {
+        out.addAll(lifted(id.key()));
+      } else if (callee && joins.containsKey(id.key())) {
+        out.addAll(joins.get(id.key()));
+      } else {
+        out.add(id.key());
+      }
+    }
+
+    /** Shared join free sets of one no-escape group (union minus the group). */
+    private Map<String, Set<String>> joinFrees(LetE l, Set<String> knownScope,
+        Map<String, Set<String>> joins) {
+      Set<String> group = groupKeys(l);
+      Set<String> innerKnown = union(knownScope, groupKnown(l));
+      Set<String> unionFree = new HashSet<>();
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          Set<String> bound = new HashSet<>(group);
+          for (Binder fa : cl.args()) {
+            bound.add(fa.id().key());
+          }
+          unionFree.addAll(flow(cl.body(), bound, innerKnown, joins));
+        }
+      }
+      unionFree.removeAll(group);
+      Map<String, Set<String>> out = new HashMap<>();
+      for (String key : group) {
+        out.put(key, unionFree);
+      }
+      return out;
+    }
+
+    private Set<String> groupKnown(LetE l) {
+      Set<String> out = new HashSet<>();
+      for (Bind b : l.binds()) {
+        if (known.contains(b.binder().id().key())) {
+          out.add(b.binder().id().key());
+        }
+      }
+      return out;
+    }
+
+    private boolean walk(Expr e, Set<String> locals, Set<String> knownScope,
+        Map<String, Set<String>> joins) {
+      if (e instanceof App a) {
+        if (a.fun().isLocal() && knownScope.contains(a.fun().key())) {
+          if (!locals.containsAll(lifted(a.fun().key()))) {
+            return false;
+          }
+        }
+        return refOk(a.fun(), locals, knownScope, joins)
+            && argsOk(a.args(), locals, knownScope, joins);
+      }
+      if (e instanceof ConE c) {
+        return argsOk(c.args(), locals, knownScope, joins);
+      }
+      if (e instanceof OpE o) {
+        return argsOk(o.args(), locals, knownScope, joins);
+      }
+      if (e instanceof LitE) {
+        return true;
+      }
+      if (e instanceof CaseE c) {
+        if (!walk(c.scrut(), locals, knownScope, joins)) {
+          return false;
+        }
+        Set<String> inner = new HashSet<>(locals);
+        inner.add(c.binder().id().key());
+        for (Alt alt : c.alts()) {
+          Set<String> altLocals = new HashSet<>(inner);
+          for (Binder bd : alt.binders()) {
+            altLocals.add(bd.id().key());
+          }
+          if (!walk(alt.rhs(), altLocals, knownScope, joins)) {
+            return false;
+          }
+        }
+        return true;
+      }
+      if (e instanceof TickE t) {
+        return walk(t.body(), locals, knownScope, joins);
+      }
+      if (e instanceof LetE l) {
+        return l.noEscape() ? walkJoins(l, locals, knownScope, joins)
+            : walkLet(l, locals, knownScope, joins);
+      }
+      return false;
+    }
+
+    private boolean walkJoins(LetE l, Set<String> locals, Set<String> knownScope,
+        Map<String, Set<String>> joins) {
+      Map<String, Set<String>> jf = joinFrees(l, knownScope, joins);
+      Set<String> group = groupKeys(l);
+      Set<String> shared = jf.isEmpty() ? Set.of() : jf.values().iterator().next();
+      if (!locals.containsAll(shared)) {
+        return false;
+      }
+      Map<String, Set<String>> innerJoins = unionJoins(joins, jf);
+      for (Bind b : l.binds()) {
+        if (!(b.rhs() instanceof Closure cl)) {
+          return false;
+        }
+        Set<String> bodyLocals = new HashSet<>(shared);
+        for (Binder fa : cl.args()) {
+          bodyLocals.add(fa.id().key());
+        }
+        if (!walk(cl.body(), bodyLocals, knownScope, innerJoins)) {
+          return false;
+        }
+      }
+      return walk(l.body(), locals, knownScope, innerJoins);
+    }
+
+    private boolean walkLet(LetE l, Set<String> locals, Set<String> knownScope,
+        Map<String, Set<String>> joins) {
+      Set<String> groupKnown = groupKnown(l);
+      Set<String> innerKnown = union(knownScope, groupKnown);
+      Set<String> pre = new HashSet<>(locals);
+      Set<String> thunkKeys = new HashSet<>();
+      Set<String> funKeys = new HashSet<>();
+      Set<String> conKeys = new HashSet<>();
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          String key = b.binder().id().key();
+          if (b.rhs() instanceof ConRhs) {
+            pre.add(key);
+          } else if (b.rhs() instanceof Closure cl && !known.contains(key)
+              && (isThunkShape(cl) || isFunction(cl))) {
+            pre.add(key);
+          }
+        }
+      }
+      for (Bind b : l.binds()) {
+        String key = b.binder().id().key();
+        if (b.rhs() instanceof Closure cl && !known.contains(key)) {
+          if (isThunkShape(cl)) {
+            thunkKeys.add(key);
+          } else if (isFunction(cl)) {
+            funKeys.add(key);
+          }
+        } else if (b.rhs() instanceof ConRhs) {
+          conKeys.add(key);
+        }
+      }
+      for (Bind b : l.binds()) {
+        String key = b.binder().id().key();
+        if (b.rhs() instanceof Closure cl) {
+          if (known.contains(key)) {
+            Set<String> liftedSet = lifted(key);
+            if (!pre.containsAll(liftedSet)) {
+              return false;
+            }
+            Set<String> bodyLocals = new HashSet<>(liftedSet);
+            for (Binder fa : cl.args()) {
+              bodyLocals.add(fa.id().key());
+            }
+            if (!walk(cl.body(), bodyLocals, innerKnown, joins)) {
+              return false;
+            }
+          } else if (isThunkShape(cl)) {
+            Set<String> freeSet = flow(cl.body(), Set.of(), innerKnown, joins);
+            Set<String> availSet = new HashSet<>(pre);
+            availSet.addAll(thunkKeys);
+            if (!availSet.containsAll(freeSet)) {
+              return false;
+            }
+            if (!walk(cl.body(), freeSet, innerKnown, joins)) {
+              return false;
+            }
+          } else if (isFunction(cl)) {
+            Set<String> availSet = new HashSet<>(pre);
+            availSet.addAll(thunkKeys);
+            availSet.addAll(funKeys);
+            for (Ident f : cl.free()) {
+              if (f.isLocal() && !availSet.contains(f.key())) {
+                return false;
+              }
+            }
+            Set<String> bodyLocals = new HashSet<>();
+            for (Binder fa : cl.args()) {
+              bodyLocals.add(fa.id().key());
+            }
+            for (Ident f : cl.free()) {
+              if (f.isLocal()) {
+                bodyLocals.add(f.key());
+              }
+            }
+            if (!walk(cl.body(), bodyLocals, innerKnown, joins)) {
+              return false;
+            }
+          } else if (!walk(cl.body(), bodyLocalsOf(cl), innerKnown, joins)) {
+            return false;
+          }
+        } else if (b.rhs() instanceof ConRhs cr) {
+          Set<String> conLocals = new HashSet<>(pre);
+          conLocals.addAll(thunkKeys);
+          conLocals.addAll(funKeys);
+          if (!argsOk(cr.args(), conLocals, innerKnown, joins)) {
+            return false;
+          }
+        }
+      }
+      Set<String> bodyLocals = new HashSet<>(locals);
+      bodyLocals.addAll(thunkKeys);
+      bodyLocals.addAll(funKeys);
+      bodyLocals.addAll(conKeys);
+      if (l.rec()) {
+        bodyLocals.addAll(pre);
+      }
+      return walk(l.body(), bodyLocals, innerKnown, joins);
+    }
+
+    private boolean refOk(Ident id, Set<String> locals, Set<String> knownScope,
+        Map<String, Set<String>> joins) {
+      return id == null || !id.isLocal() || locals.contains(id.key())
+          || knownScope.contains(id.key()) || joins.containsKey(id.key())
+          || allowed.contains(id.key());
+    }
+
+    private boolean argsOk(List<Arg> args, Set<String> locals, Set<String> knownScope,
+        Map<String, Set<String>> joins) {
+      for (Arg arg : args) {
+        if (arg instanceof VarArg var && !refOk(var.id(), locals, knownScope, joins)) {
+          return false;
+        }
+      }
+      return true;
+    }
+  }
+
+  /** Method locals of an unallocated closure shape: formals plus captures. */
+  private static Set<String> bodyLocalsOf(Closure cl) {
+    Set<String> out = new HashSet<>();
+    for (Binder fa : cl.args()) {
+      out.add(fa.id().key());
+    }
+    for (Ident f : cl.free()) {
+      if (f.isLocal()) {
+        out.add(f.key());
+      }
+    }
+    return out;
+  }
+
+  /** Binder keys of one let group. */
+  private static Set<String> groupKeys(LetE l) {
+    Set<String> out = new HashSet<>();
+    for (Bind b : l.binds()) {
+      out.add(b.binder().id().key());
+    }
+    return out;
+  }
+
+  /** Union of two join-free maps (fresh map). */
+  private static Map<String, Set<String>> unionJoins(Map<String, Set<String>> a,
+      Map<String, Set<String>> b) {
+    Map<String, Set<String>> out = new HashMap<>(a);
+    out.putAll(b);
+    return out;
+  }
+
+  /** Collect closure binds by key in scan order (last wins, as in Codegen's scan). */
+  private static void collectClosures(Expr e, Map<String, Closure> byKey) {
+    if (e instanceof CaseE c) {
+      collectClosures(c.scrut(), byKey);
+      for (Alt alt : c.alts()) {
+        collectClosures(alt.rhs(), byKey);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          byKey.put(b.binder().id().key(), cl);
+          collectClosures(cl.body(), byKey);
+        }
+      }
+      collectClosures(l.body(), byKey);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectClosures(t.body(), byKey);
+    }
+  }
+
+  /** True when every minted clone still passes the allocation audit. */
+  private boolean allClonesAuditOk(List<Item> items) {
+    Set<String> allowedNow = new HashSet<>(tops.keySet());
+    allowedNow.addAll(extKeys);
+    for (Item item : items) {
+      if (!(item instanceof BindGroup g)) {
+        continue;
+      }
+      for (Bind b : g.binds()) {
+        String key = b.binder().id().key();
+        if (!mintedClones.contains(key) || !(b.rhs() instanceof Closure c)) {
+          continue;
+        }
+        Set<String> allowed = new HashSet<>(allowedNow);
+        allowed.add(key);
+        Set<String> formalKeys = new HashSet<>();
+        for (Binder fb : c.args()) {
+          formalKeys.add(fb.id().key());
+        }
+        if (!auditCloneBody(c.body(), formalKeys, allowed)) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   /** True when a variable reference resolves in scope, top level, or externals. */
@@ -2443,6 +2957,7 @@ public final class KnownHofSpecializePass implements JstgPass {
     Bind cloneBind = new Bind(
         new Binder(cloneId, hof.bind().binder().reps(), false), clone);
     pending.add(new BindGroup(selfRec, List.of(cloneBind)));
+    mintedClones.add(cloneId.key());
     tops.put(cloneId.key(), new TopFun(cloneBind, clone, !selfRec));
     taken.add(cloneId.key());
     totalClones++;
