@@ -77,6 +77,11 @@ module BcoV2Interp
   , checkRecRefsB3
   , memberRefSetB3
   , parseHexB3
+    -- * Fused stack-arith/compare superinstructions and compact
+    -- branch dispatch (PureTH splice loop; see Note [Fused Prim Branch])
+  , fusedPrimW
+  , relTarget
+  , dispatchTable
   ) where
 
 import qualified Data.ByteString as B
@@ -92,6 +97,7 @@ import Data.Bits
   , xor
   )
 import Data.Char (digitToInt, isHexDigit)
+import qualified Data.IntMap.Strict as IM
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 import qualified Data.Set as Set
@@ -577,22 +583,15 @@ stepMachine m
         Left err -> OFail err
         Right fun -> case codeAt fun (actPC (mAct m)) of
           Left err -> OFail err
-          Right instr -> execInstr (m { mFuel = mFuel m - 1 }) mdl fun instr
+          Right instr ->
+            execInstr (m { mFuel = mFuel m - 1 }) mdl fun (length (funCode fun)) instr
 
 -- | Run to completion. The loop is tail-recursive over explicit
 -- states: host frame depth stays O(1) regardless of interpreted
 -- tail-call or join-loop depth.
 runFunction
   :: Config -> (String, String) -> String -> [InterpValue] -> Either InterpError InterpValue
-runFunction cfg modName name args =
-  initMachine cfg modName name args >>= go
-  where
-    go !m = case stepMachine m of
-      OFinish v -> Right v
-      OFail err -> Left err
-      OCont m' ->
-        let depth = length (mStack m')
-         in go (m' { mMaxDepth = max (mMaxDepth m') depth })
+runFunction cfg modName name args = fmap fst (runDispatch cfg modName name args)
 
 -- | Run to completion, also reporting the maximum continuation-stack
 -- depth observed. Evidence for the O(1) frame-depth obligation:
@@ -601,15 +600,125 @@ runFunction cfg modName name args =
 runFunctionTrace
   :: Config -> (String, String) -> String -> [InterpValue]
   -> Either InterpError (InterpValue, Int)
-runFunctionTrace cfg modName name args =
-  initMachine cfg modName name args >>= go
+runFunctionTrace = runDispatch
+
+-- Note [Fused Prim Branch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- The PureTH splice loop spends its steps on @Prim@ arith/compare
+-- immediately followed by @BrCond@. 'runDispatch' therefore fetches
+-- through a per-function 'dispatchTable' cache (built once per
+-- function, keyed by @(unit, module, fun)@) instead of the linear
+-- 'atIdx' walk per step, and executes a fusible @Prim@ + @BrCond@
+-- adjacent pair as one superinstruction charging two fuel units
+-- (one per original instruction, so @OutOfFuel@ timing is unchanged;
+-- with fewer than two fuel units left the pair falls back to single
+-- stepping). Fusion is observationally identical to the two steps:
+-- inputs are evaluated against the pre-instruction banks, the single
+-- @ResW@ output is installed before the branch test reads it, a taken
+-- branch bounds-checks exactly like 'relJump', and a not-taken branch
+-- advances to @pc+2@ which the next fetch refuses with 'BadPC' if it
+-- fell off the end. Structurally unfusible pairs (non-@ResW@ or
+-- multi-output sites, signed quot/rem/shift, floating lanes) fall
+-- back to the legacy single-step path with identical errors.
+runDispatch
+  :: Config -> (String, String) -> String -> [InterpValue]
+  -> Either InterpError (InterpValue, Int)
+runDispatch cfg modName name args =
+  initMachine cfg modName name args >>= go Map.empty
   where
-    go !m = case stepMachine m of
-      OFinish v -> Right (v, mMaxDepth m)
-      OFail err -> Left err
-      OCont m' ->
+    go !cache !m = case stepFused cache m of
+      (OFinish v, _) -> Right (v, mMaxDepth m)
+      (OFail err, _) -> Left err
+      (OCont m', cache') ->
         let depth = length (mStack m')
-         in go (m' { mMaxDepth = max (mMaxDepth m') depth })
+         in go cache' (m' { mMaxDepth = max (mMaxDepth m') depth })
+
+-- | One compact-dispatch step: indexed fetch plus optional
+-- @Prim@+@BrCond@ fusion. Returns the (possibly extended) cache.
+stepFused :: Map.Map (String, String, Word32) (IM.IntMap Instr)
+          -> Machine -> (Outcome, Map.Map (String, String, Word32) (IM.IntMap Instr))
+stepFused cache m
+  | mFuel m <= 0 = (OFail OutOfFuel, cache)
+  | otherwise = case currentModule m (mAct m) of
+      Left err -> (OFail err, cache)
+      Right mdl -> case currentFun mdl (mAct m) of
+        Left err -> (OFail err, cache)
+        Right fun ->
+          let key = (actUnit (mAct m), actModule (mAct m), actFun (mAct m))
+              (tbl, cache') = case Map.lookup key cache of
+                Just t -> (t, cache)
+                Nothing ->
+                  let t = dispatchTable (funCode fun)
+                   in (t, Map.insert key t cache)
+              pc = actPC (mAct m)
+              codeLen = IM.size tbl
+          in case IM.lookup pc tbl of
+            Nothing -> (OFail (BadPC pc), cache')
+            Just instr@(Prim s)
+              | mFuel m >= 2 ->
+                  case IM.lookup (pc + 1) tbl of
+                    Just (BrCond test scrut disp) ->
+                      case execFusedPrimBr s test scrut disp m mdl fun codeLen of
+                        Just out -> (out, cache')
+                        Nothing -> single cache' m mdl fun codeLen instr
+                    _ -> single cache' m mdl fun codeLen instr
+              | otherwise -> single cache' m mdl fun codeLen instr
+            Just instr -> single cache' m mdl fun codeLen instr
+  where
+    single c m' mdl fun codeLen instr =
+      (execInstr (m' { mFuel = mFuel m' - 1 }) mdl fun codeLen instr, c)
+
+-- | Indexed instruction fetch for compact branch dispatch: @O(log n)@
+-- per step after one @O(n)@ build, replacing the per-step linear
+-- 'atIdx' walk over @funCode@.
+dispatchTable :: [Instr] -> IM.IntMap Instr
+dispatchTable code = IM.fromList (zip [0 ..] code)
+
+-- | Bounds-checked relative branch target. Refuses negative
+-- (underflow) and @>= codeLen@ targets deterministically as 'BadPC'
+-- of the computed target, exactly like the legacy 'jumpTo' check.
+relTarget :: Int -> Int -> Int -> Either InterpError Int
+relTarget codeLen pc disp =
+  let target = pc + 1 + disp
+   in if target < 0 || target >= codeLen then Left (BadPC target) else Right target
+
+-- | Fused @Prim@ (single @ResW@ output) + @BrCond@ superinstruction.
+-- 'Nothing' means structurally unfusible: the caller single-steps the
+-- @Prim@, which reproduces every legacy error (uninitialized input,
+-- void input, output-count mismatch) unchanged.
+execFusedPrimBr :: Word32 -> CondTest -> RegW -> Int
+                -> Machine -> BcoV2Module -> BcoV2Fun -> Int -> Maybe Outcome
+execFusedPrimBr s test scrut disp m mdl fun codeLen = do
+  site <- atWord (funPrimSites fun) s
+  outs <- case psOuts site of
+    [ResW r] -> Just r
+    _ -> Nothing
+  vals <- case mapM (evalPrimHole (mAct m)) (psIns site) of
+    Right vs -> Just vs
+    Left _ -> Nothing
+  w <- case fusedPrimW (psPrim site) vals of
+    Just (Right [x]) -> Just x
+    _ -> Nothing
+  let act = mAct m
+      act' = act { actW = Map.insert (regKey (regW outs)) w (actW act) }
+  scrutVal <- case Map.lookup (regKey (regW scrut)) (actW act') of
+    Just v -> Just v
+    Nothing -> Nothing
+  -- Displacement is relative to the 'BrCond' at @pc+1@, exactly as
+  -- when it executes standalone in the following step.
+  pure $
+    if (scrutVal == 0) == (test == CondZero)
+      then case relTarget codeLen (actPC act + 1) disp of
+             Left err -> OFail err
+             Right target ->
+               OCont (charged m)
+                 { mAct = act' { actPC = target } }
+      else OCont (charged m) { mAct = act' { actPC = actPC act + 2 } }
+  where
+    charged m' = m' { mFuel = mFuel m' - 2 }
+    evalPrimHole act op = do
+      mv <- evalOperand (modConsts mdl) act op
+      maybe (Left (PrimError "void prim input")) Right mv
 
 -- ---------------------------------------------------------------------------
 -- Instruction execution
@@ -621,16 +730,13 @@ liftM = either OFail OCont
 advance :: Machine -> Activation -> Outcome
 advance m act = OCont m { mAct = act { actPC = actPC act + 1 } }
 
-jumpTo :: Machine -> Activation -> Int -> Int -> Outcome
-jumpTo m act target codeLen
-  | target < 0 || target >= codeLen = OFail (BadPC target)
-  | otherwise = OCont m { mAct = act { actPC = target } }
-
 relJump :: Machine -> Activation -> Int -> Int -> Outcome
-relJump m act disp codeLen = jumpTo m act (actPC act + 1 + disp) codeLen
+relJump m act disp codeLen = case relTarget codeLen (actPC act) disp of
+  Left err -> OFail err
+  Right target -> OCont m { mAct = act { actPC = target } }
 
-execInstr :: Machine -> BcoV2Module -> BcoV2Fun -> Instr -> Outcome
-execInstr m mdl fun instr = case instr of
+execInstr :: Machine -> BcoV2Module -> BcoV2Fun -> Int -> Instr -> Outcome
+execInstr m mdl fun codeLen instr = case instr of
   MovW dst src -> case Map.lookup (regKey (regW src)) (actW act) of
     Nothing -> OFail (TypeError ("uninitialized W" ++ show (regW src)))
     Just w -> advance m act { actW = Map.insert (regKey (regW dst)) w (actW act) }
@@ -679,11 +785,11 @@ execInstr m mdl fun instr = case instr of
   AllocThunk s -> allocFun s True m mdl fun
   AllocRecGroup s -> allocRecGroup s m mdl fun
   Prim s -> execPrimSite s m mdl fun
-  Jmp d -> relJump m act d (length (funCode fun))
+  Jmp d -> relJump m act d codeLen
   BrCond test scrut d -> case Map.lookup (regKey (regW scrut)) (actW act) of
     Nothing -> OFail (TypeError ("uninitialized W" ++ show (regW scrut)))
     Just w
-      | (w == 0) == (test == CondZero) -> relJump m act d (length (funCode fun))
+      | (w == 0) == (test == CondZero) -> relJump m act d codeLen
       | otherwise -> advance m act
   Switch s -> execSwitch s m mdl fun
   Enter r -> case Map.lookup (regKey (regR r)) (actR act) of
@@ -1169,7 +1275,9 @@ execPrimSite s m mdl fun = case liftSite of
     PByteArray -> OFail (PrimError "bytearray prims are not in the reference profile")
     PMutVar -> OFail (PrimError "mutvar prims are not in the reference profile")
     _ -> liftM $ do
-      outs <- execPrim (psPrim site) mvs
+      outs <- case fusedPrimW (psPrim site) mvs of
+                Just r -> r
+                Nothing -> execPrim (psPrim site) mvs
       if length outs /= length (psOuts site)
         then Left (PrimError "prim output count does not match site")
         else do
@@ -1359,6 +1467,78 @@ toSigned rep w = do
   mask <- maskFor rep
   let v = toInteger w .&. toInteger mask
   Right (if v >= 2 ^ (n - 1) then v - 2 ^ n else v)
+
+-- | Fused stack-arith/compare fast path over raw 'Word64' lanes
+-- (See Note [Fused Prim Branch]). 'Nothing' declines fusion (signed
+-- quot\/rem\/shr, floating lanes, arity mismatches, unknown ops) and
+-- the caller falls back to 'execPrim', whose errors are reproduced
+-- unchanged. Covered ops agree with 'execPrim' exactly: masking with
+-- the lane mask is the @mod 2^n@ wrap of the legacy 'Integer' path
+-- (for @n = 64@ the mask is 'maxBound' and 'Word64' overflow wraps),
+-- and unsigned quot\/rem by zero fail with the same 'PrimError'.
+fusedPrimW :: PrimDesc -> [InterpValue] -> Maybe (Either InterpError [Word64])
+fusedPrimW desc mvs = do
+  mask <- either (const Nothing) Just (maskFor (primWidth desc))
+  ws <- either (const Nothing) Just (mapM asWord mvs)
+  let fam = primFamily desc
+      op = primOp desc
+      signed = isSignedLane fam
+      cmp1 r = Just (Right [bool r])
+      bool True = 1 :: Word64
+      bool False = 0
+  case (fam, op, ws) of
+    (f, o, [a, b])
+      | (f == PInt || f == PWord || f == PNarrow) && not (signed && o `elem` cmpOps) ->
+          case o of
+            "add" -> bin ((a + b) .&. mask)
+            "sub" -> bin ((a - b) .&. mask)
+            "mul" -> bin ((a * b) .&. mask)
+            "and" -> bin (a .&. b .&. mask)
+            "or" -> bin ((a .|. b) .&. mask)
+            "xor" -> bin ((a `xor` b) .&. mask)
+            "shl" -> bin (shiftMasked mask a (toInteger b))
+            "shr" | not signed ->
+              bin (((if b >= 64 then 0 else a `shiftR` fromIntegral b)) .&. mask)
+            "quot" | not signed -> quotRemW "quot by zero" (a `quot` b)
+            "rem" | not signed -> quotRemW "rem by zero" (a `rem` b)
+            -- Unsigned compares only (guard excludes signed): legacy
+            -- 'compareOp' with signed=False compares raw words.
+            "eq" -> cmp1 (a == b)
+            "ne" -> cmp1 (a /= b)
+            "lt" -> cmp1 (a < b)
+            "le" -> cmp1 (a <= b)
+            "gt" -> cmp1 (a > b)
+            "ge" -> cmp1 (a >= b)
+            _ -> Nothing
+      where
+        bin x = Just (Right [x])
+        quotRemW msg r
+          | b == 0 = Just (Left (PrimError msg))
+          | otherwise = Just (Right [r .&. mask])
+    (f, o, [a])
+      | f == PInt || f == PWord || f == PNarrow ->
+          case o of
+            "neg" -> Just (Right [negate a .&. mask])
+            "not" -> Just (Right [complement a .&. mask])
+            _ -> Nothing
+    (PPopCnt, "popCount", [a]) -> Just (Right [fromIntegral (popCount a)])
+    (PClz, "clz", [a]) -> Just (Right [fromIntegral (countLeadingZeros a)])
+    (PCtz, "ctz", [a]) -> Just (Right [fromIntegral (countTrailingZeros a)])
+    (PChar, o, [a, b]) -> case o of
+      "eq" -> cmp1 (a == b)
+      "ne" -> cmp1 (a /= b)
+      "lt" -> cmp1 (a < b)
+      "le" -> cmp1 (a <= b)
+      "gt" -> cmp1 (a > b)
+      "ge" -> cmp1 (a >= b)
+      _ -> Nothing
+    (PChar, o, [a]) -> case o of
+      "ord" -> Just (Right [a])
+      "chr" -> Just (Right [a])
+      _ -> Nothing
+    _ -> Nothing
+  where
+    cmpOps = ["eq", "ne", "lt", "le", "gt", "ge"]
 
 -- | One typed arithmetic operation. Inputs and outputs are raw words;
 -- signedness comes from the family, lane width from the descriptor.

@@ -91,6 +91,12 @@ module MstgToBcoV2
   , captureIdentsB3
   , eraseTrModuleB3
   , closeSeedB3
+  -- * Fused prim/branch contract and compact branch dispatch
+  -- (See Note [Fused Prim Branch Threading]).
+  , fusedPrimDesc
+  , BlockId (..)
+  , jumpThreadMap
+  , threadJump
   ) where
 
 import Control.Monad (forM, forM_, when)
@@ -1110,6 +1116,7 @@ resolveBodies :: [(BlockId, [Asm], BlockEnd)] -> (BlockId -> Int)
               -> Map.Map BlockId Int -> Int -> [Instr]
 resolveBodies bodies pcOf switchPos nPrim = go bodies 0 0
   where
+    jm = jumpThreadMap bodies
     go [] _ _ = []
     go ((bid, asm, end) : rest) pc hk =
       let (instrs, hkAfter) = resolveAsms bid asm pc hk
@@ -1126,8 +1133,8 @@ resolveBodies bodies pcOf switchPos nPrim = go bodies 0 0
     resolveAsm1 bid a pcCur hkAcc = case a of
       AI i -> (i, hkAcc)
       ABreak _ -> (Break, hkAcc)
-      AJmp t -> (Jmp (pcOf t - (pcCur + 1)), hkAcc)
-      ABrCond test r t -> (BrCond test r (pcOf t - (pcCur + 1)), hkAcc)
+      AJmp t -> (Jmp (pcOf (threadJump jm t) - (pcCur + 1)), hkAcc)
+      ABrCond test r t -> (BrCond test r (pcOf (threadJump jm t) - (pcCur + 1)), hkAcc)
       ASwitch _scrut -> case Map.lookup bid switchPos of
         Just k -> (Switch (fromIntegral k), hkAcc)
         Nothing -> error "MstgToBcoV2: switch node outside switch block"
@@ -1136,12 +1143,64 @@ resolveBodies bodies pcOf switchPos nPrim = go bodies 0 0
       EndFall next
         | pcOf next == pcAfter -> []
         | otherwise -> error "MstgToBcoV2: non-adjacent fallthrough"
-      EndJmp t -> [Jmp (pcOf t - (pcAfter + 1))]
+      EndJmp t -> [Jmp (pcOf (threadJump jm t) - (pcAfter + 1))]
       EndSwitch scrut _ _ -> case reverse asm of
         (ASwitch scrutLast : _) | scrutLast == scrut -> []
         _ -> error "MstgToBcoV2: switch block must end with ASwitch"
       EndStop -> []
       EndDead -> []
+
+-- Note [Fused Prim Branch Threading]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Compact branch dispatch on the compiler side: a block whose whole
+-- body is one 'AJmp' (or empty) ending in 'EndJmp' to the same target
+-- is a pure trampoline, so jumps\/branches to it are threaded to the
+-- ultimate non-trampoline target at resolve time ('threadJump'),
+-- removing one interpreted hop per trampoline from TH splice loops.
+-- Cycles (self-loop dead blocks, mutual trampolines) stop at the
+-- first repeated block, preserving the loop. Fallthrough ('EndFall')
+-- is never threaded: adjacency is a layout contract. The interpreter
+-- counterpart is Note [Fused Prim Branch] in "BcoV2Interp":
+-- 'fusedPrimDesc' classifies exactly the descriptors its
+-- @Prim@+@BrCond@ superinstruction accepts, so compiler emission and
+-- interpreter fusion cannot drift apart.
+
+-- | Pure-jump trampoline edges: block to its sole jump target.
+jumpThreadMap :: [(BlockId, [Asm], BlockEnd)] -> Map.Map BlockId BlockId
+jumpThreadMap bodies =
+  Map.fromList [(b, t) | (b, asm, EndJmp t) <- bodies, pureJump asm t]
+  where
+    pureJump [] _ = True
+    pureJump [AJmp t'] t = t' == t
+    pureJump _ _ = False
+
+-- | Follow trampoline edges to the first non-trampoline (or first
+-- repeated, cycle-preserving) block.
+threadJump :: Map.Map BlockId BlockId -> BlockId -> BlockId
+threadJump jm t = go [t] t
+  where
+    go seen cur = case Map.lookup cur jm of
+      Just nxt | nxt `notElem` seen -> go (nxt : seen) nxt
+      _ -> cur
+
+-- | Whether the interpreter's fused @Prim@ fast path (and, with a
+-- following @BrCond@, its superinstruction) accepts this descriptor.
+-- Signed compares and signed quot\/rem\/shr decline fusion in the
+-- interpreter and must decline here too.
+fusedPrimDesc :: PrimDesc -> Bool
+fusedPrimDesc (PrimDesc fam op _ _) = case fam of
+  PInt -> op `elem` ["add", "sub", "mul", "and", "or", "xor", "shl", "neg", "not"]
+  PWord -> op `elem` wordOps
+  PNarrow -> op `elem` wordOps
+  PPopCnt -> op == "popCount"
+  PClz -> op == "clz"
+  PCtz -> op == "ctz"
+  PChar -> op `elem` ["eq", "ne", "lt", "le", "gt", "ge", "ord", "chr"]
+  _ -> False
+  where
+    wordOps = ["add", "sub", "mul", "and", "or", "xor", "shl", "shr"
+              , "quot", "rem", "neg", "not"
+              , "eq", "ne", "lt", "le", "gt", "ge"]
 
 -- ---------------------------------------------------------------------------
 -- Internal blocks and assembly.
@@ -3202,6 +3261,7 @@ resolveBodiesB3 :: [(BlockId, [Asm], BlockEnd)] -> (BlockId -> Int)
                -> Map.Map BlockId Int -> Int -> [Instr]
 resolveBodiesB3 bodies pcOf switchPos nPrim = go bodies 0 0 id
   where
+    jm = jumpThreadMap bodies
     go [] _ _ dl = dl []
     go ((bid, asm, end) : rest) pc hk dl =
       let (instrs, hkAfter) = resolveAsmsB3 bid asm pc hk
@@ -3219,8 +3279,8 @@ resolveBodiesB3 bodies pcOf switchPos nPrim = go bodies 0 0 id
     resolveAsm1B3 bid a pcCur hkAcc = case a of
       AI i -> (i, hkAcc)
       ABreak _ -> (Break, hkAcc)
-      AJmp t -> (Jmp (pcOf t - (pcCur + 1)), hkAcc)
-      ABrCond test r t -> (BrCond test r (pcOf t - (pcCur + 1)), hkAcc)
+      AJmp t -> (Jmp (pcOf (threadJump jm t) - (pcCur + 1)), hkAcc)
+      ABrCond test r t -> (BrCond test r (pcOf (threadJump jm t) - (pcCur + 1)), hkAcc)
       ASwitch _scrut -> case Map.lookup bid switchPos of
         Just k -> (Switch (fromIntegral k), hkAcc)
         Nothing -> error "MstgToBcoV2: switch node outside switch block"
@@ -3229,7 +3289,7 @@ resolveBodiesB3 bodies pcOf switchPos nPrim = go bodies 0 0 id
       EndFall next
         | pcOf next == pcAfter -> []
         | otherwise -> error "MstgToBcoV2: non-adjacent fallthrough"
-      EndJmp t -> [Jmp (pcOf t - (pcAfter + 1))]
+      EndJmp t -> [Jmp (pcOf (threadJump jm t) - (pcAfter + 1))]
       EndSwitch scrut _ _ -> case reverse asm of
         (ASwitch scrutLast : _) | scrutLast == scrut -> []
         _ -> error "MstgToBcoV2: switch block must end with ASwitch"
