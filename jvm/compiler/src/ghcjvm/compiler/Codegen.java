@@ -3856,6 +3856,40 @@ final class Codegen {
       return l;
     }
 
+    /*
+     * Note [Sibling-Arm Slot Rewind]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * (w284-s3c) Tight workers (eager prim/alg/tuple cases) emit mutually
+     * exclusive arms into one method. `alloc` never rewinds, so N arms each
+     * allocating k temps push maxLocals (and every auto-generated StackMap
+     * frame's locals list) to the SUM of arm temps, though only one arm runs.
+     * `slotCheckpoint`/`rewindSlots` reuse the slots above a checkpoint
+     * between sibling arms: the checkpoint is taken after every local live
+     * across arms (scrutinee temp, case binder, tag) is bound, each arm
+     * writes its result into a pre-checkpoint slot and exits by goto/return,
+     * and the merge reads only pre-checkpoint slots. Soundness relies on
+     * slot-identity discipline: every provenance map is an IdentityHashMap
+     * keyed by Local object, so a reused slot NUMBER under a fresh Local
+     * object never collides with a stale entry; each emitEagerRef arm path
+     * overwrites the result slot's provenance before the merge. The rewind
+     * NEVER crosses a case boundary (no rewind in emitEagerCase's finally),
+     * so field-local provenance referencing arm temps is never loaded after
+     * its slots are reused: every such load is emitted inside the arm that
+     * produced it, before the rewind. An out-of-range checkpoint fails closed.
+     */
+    /** w284-s3c: current slot watermark (see Note [Sibling-Arm Slot Rewind]). */
+    int slotCheckpoint() {
+      return next;
+    }
+
+    /** w284-s3c: reuse slots at/above {@code cp} (see Note above); refuses bad checkpoints. */
+    void rewindSlots(int cp) throws Failure {
+      if (cp < 2 || cp > next) {
+        throw new Failure("slot checkpoint " + cp + " outside [2, " + next + "]");
+      }
+      next = cp;
+    }
+
     Local bind(Binder b) throws Failure {
       if (isVoidFormal(b)) {
         zeroWidth.add(b.id().key());
@@ -13056,10 +13090,14 @@ final class Codegen {
     boolean single = lits.size() + (deflt == null ? 0 : 1) == 1;
     Label done = m.cb.newLabel();
     Ident produced = null;
+    // w284-s3c: temp/bound are live across arms; arm temps are not (see
+    // Note [Sibling-Arm Slot Rewind]).
+    int armBase = this.ctx.slotCheckpoint(m);
     for (Alt alt : lits) {
       Label next = m.cb.newLabel();
       compareLiteral(m.cb, temp, alt.lit());
       m.cb.ifne(next);
+      this.ctx.rewindSlots(m, armBase);
       Ident arm = emitEagerRef(alt.rhs(), slot, ctx, m);
       if (single) {
         produced = arm;
@@ -13068,6 +13106,7 @@ final class Codegen {
       m.cb.labelBinding(next);
     }
     if (deflt != null) {
+      this.ctx.rewindSlots(m, armBase);
       Ident arm = emitEagerRef(deflt.rhs(), slot, ctx, m);
       produced = single ? arm : null;
     } else {
@@ -13171,14 +13210,19 @@ final class Codegen {
         throw new Failure("optimistic tuple primitive case has no default");
       }
       Label done = m.cb.newLabel();
+      // w284-s3c: fields/temp/bound live across arms; arm temps do not
+      // (see Note [Sibling-Arm Slot Rewind]).
+      int armBase = this.ctx.slotCheckpoint(m);
       for (Alt alt : lits) {
         Label next = m.cb.newLabel();
         compareLiteral(m.cb, temp, alt.lit());
         m.cb.ifne(next);
+        this.ctx.rewindSlots(m, armBase);
         emitEagerTuple(alt.rhs(), fields, ctx, m);
         m.cb.goto_(done);
         m.cb.labelBinding(next);
       }
+      this.ctx.rewindSlots(m, armBase);
       emitEagerTuple(deflt.rhs(), fields, ctx, m);
       m.cb.labelBinding(done);
       return;
@@ -13320,8 +13364,11 @@ final class Codegen {
     m.cb.lstore(tag.slot());
     Label next = m.cb.newLabel();
     Label done = m.cb.newLabel();
+    // w284-s3c: tag/src live across both arms; the data arm's field
+    // binders and temps die at its goto (see Note [Sibling-Arm Slot Rewind]).
+    int armBase = this.ctx.slotCheckpoint(m);
     m.cb.lload(tag.slot());
-    m.cb.ldc((long) desc.tag());
+    loadWordConstant(m.cb, (long) desc.tag());
     m.cb.lcmp();
     m.cb.ifne(next);
     readFields(src, desc, data.binders(), m);
@@ -13354,6 +13401,7 @@ final class Codegen {
     m.cb.goto_(done);
     m.cb.labelBinding(next);
     if (deflt != null) {
+      this.ctx.rewindSlots(m, armBase);
       emitEagerRef(deflt.rhs(), slot, ctx, m);
       produced = null;
     } else {
@@ -13450,7 +13498,7 @@ final class Codegen {
         throw new Failure("optimistic literal has no word value");
       }
       Local temp = m.alloc(false);
-      m.cb.ldc(v.word());
+      loadWordConstant(m.cb, v.word());
       m.cb.lstore(temp.slot());
       return temp;
     }
@@ -27586,6 +27634,29 @@ final class Codegen {
    * switch compares with MO_F_Ne: -0.0 matches 0.0 and a NaN matches nothing
    * (Goal 0022 finding A6). Other literals match by their word.
    */
+  /**
+   * w284-s3c: push a word constant without a constant-pool Long entry when
+   * the value fits an {@code iconst} (-1..5): {@code iconst}+{@code i2l}
+   * replaces {@code ldc_w} of a two-slot CP Long on tight eager workers.
+   * Larger values keep the single interned {@code ldc}.
+   */
+  private static void loadWordConstant(CodeBuilder cb, long word) {
+    if (word < -1L || word > 5L) {
+      cb.ldc(word);
+      return;
+    }
+    switch ((int) word) {
+      case -1 -> cb.iconst_m1();
+      case 0 -> cb.iconst_0();
+      case 1 -> cb.iconst_1();
+      case 2 -> cb.iconst_2();
+      case 3 -> cb.iconst_3();
+      case 4 -> cb.iconst_4();
+      default -> cb.iconst_5();
+    }
+    cb.i2l();
+  }
+
   private static void compareLiteral(CodeBuilder cb, Local scrut, Lit lit) throws Failure {
     long word = literal(lit).word();
     cb.lload(scrut.slot());
@@ -27604,7 +27675,7 @@ final class Codegen {
         cb.fcmpl();
       }
       default -> {
-        cb.ldc(word);
+        loadWordConstant(cb, word);
         cb.lcmp();
       }
     }

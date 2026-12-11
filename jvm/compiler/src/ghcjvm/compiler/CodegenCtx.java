@@ -100,6 +100,28 @@ public interface CodegenCtx {
     ClassLimits.requireMethodCode(ctx.ownerPretty(op), codeBytes);
   }
 
+  /*
+   * Note [Sibling-Arm Slot Rewind Ctx Surface]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * (w284-s3c) Additive defaults over `Codegen.Method.slotCheckpoint` /
+   * `rewindSlots` (see Note [Sibling-Arm Slot Rewind] in Codegen): the
+   * frozen surface above is unchanged, `Codegen`'s private `CtxAdapter`
+   * needs no override, and the eager tight-worker arms in `Codegen` itself
+   * call these through its `ctx` field so the surface is exercised, not
+   * dead. Handler families may adopt the same checkpoint discipline at
+   * mutually exclusive arm sites one by one. An out-of-range checkpoint
+   * fails closed with `Codegen.Failure`, exactly as an oversized budget.
+   */
+  /** w284-s3c: slot watermark for sibling-arm reuse (see Note above). */
+  default int slotCheckpoint(Codegen.Method m) {
+    return m.slotCheckpoint();
+  }
+
+  /** w284-s3c: rewind {@code m}'s next slot to {@code cp}; refuses cp outside [2, next]. */
+  default void rewindSlots(Codegen.Method m, int cp) throws Codegen.Failure {
+    m.rewindSlots(cp);
+  }
+
   /**
    * Today's {@code Codegen.argVal} (Codegen.java:2687). Used by every handler
    * except {@code retry#}.
