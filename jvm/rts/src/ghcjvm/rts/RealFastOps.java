@@ -158,12 +158,6 @@ public final class RealFastOps {
     return reducePairToScratch(f, n, d, isInfo, ipInfo, inInfo);
   }
 
-  /**
-   * Shared non-forcing evaluated-shape probe for the {@code +} leg (one
-   * outline instead of four inline unwraps per entry). The peek order
-   * ({@code ww}, {@code ww1}, {@code ww2}, {@code ww3}) forces nothing, so
-   * the pinned unfolding order is unchanged; any thunk declines.
-   */
   // Phase-2 perf (w278): fused Double#/Float# fast entry points delegating
   // to DoubleFamily (single classify extraction, scalar decode, pinned
   // encode, direct Math transcendentals; no boxed arrays/objects).
@@ -182,6 +176,12 @@ public final class RealFastOps {
   public static double sqrt(double x) { return DoubleFamily.sqrt(x); }
   public static double pow(double x, double y) { return DoubleFamily.pow(x, y); }
 
+  /**
+   * Shared non-forcing evaluated-shape probe for the {@code +} leg (one
+   * outline instead of four inline unwraps per entry). The peek order
+   * ({@code ww}, {@code ww1}, {@code ww2}, {@code ww3}) forces nothing, so
+   * the pinned unfolding order is unchanged; any thunk declines.
+   */
   private static boolean allEvaluated(Object ww, Object ww1, Object ww2, Object ww3) {
     // Peek order mirrors the unfolding's forcing order (ww1, ww, ww3, ww2);
     // peeks force nothing, so this is documentation, not semantics.
