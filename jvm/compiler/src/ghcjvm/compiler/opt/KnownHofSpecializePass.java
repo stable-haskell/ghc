@@ -1038,6 +1038,14 @@ public final class KnownHofSpecializePass implements JstgPass {
       }
       for (Bind b : l.binds()) {
         if (b.rhs() instanceof Closure cl) {
+          // A nested closure's free entries are captures at this let point
+          // even when its body never references the variable directly
+          // (See Note [Exact clone free-variable closures]): count them
+          // as used so enclosing closures and lambda definitions carry
+          // every local the nested value actually captures.
+          for (Ident f : cl.free()) {
+            noteUsed(f, bound, used, idents);
+          }
           for (Binder fa : cl.args()) {
             scopeAdd(bound, fa.id().key());
             idents.putIfAbsent(fa.id().key(), fa.id());
@@ -1184,6 +1192,198 @@ public final class KnownHofSpecializePass implements JstgPass {
     if (e instanceof TickE t) {
       collectDanglingRefs(t.body(), bound, refs);
     }
+  }
+
+  /*
+   * Note [Exact clone free-variable closures]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A synthesized clone lands at top level, but its body may contain
+   * nested function values whose free lists were inherited from the HOF
+   * body, a beta-inserted lambda/PAP/box body, a self-call rewrite, or
+   * wrapper inlining -- none of which recomputes every enclosing free
+   * list. Codegen (unlike the flowing-scope verifier walk) resets scope
+   * at each closure boundary to that closure's formals plus free list,
+   * so a nested value listing an outer local that an enclosing closure
+   * never captured fails with "free variable ... of function value ...
+   * is not in scope" (live: '$w$sreadNumber2$hofspec61: free variable
+   * n#0 of function value $w$sreadNumber2_sat#2 is not in scope'). The
+   * mint gate therefore repairs the finished clone body bottom-up:
+   * every nested closure's free list becomes exactly the locals its
+   * repaired body references (directly or through nested captures),
+   * and any needed local that is not in scope at the closure's let
+   * point -- an uncaptured outer local -- declines the clone (null)
+   * instead of minting a broken top-level binding. References in
+   * ordinary positions are audited against the same let-point scope.
+   */
+  private Expr exactCloneFrees(Expr body, List<Binder> formals, Ident cloneId) {
+    Map<String, Ident> scope = new LinkedHashMap<>();
+    for (Binder fb : formals) {
+      scope.put(fb.id().key(), fb.id());
+    }
+    Set<String> allowed = new HashSet<>(tops.keySet());
+    allowed.addAll(extKeys);
+    allowed.add(cloneId.key());
+    return exactFreesExpr(body, scope, allowed);
+  }
+
+  /** Exact-free repair over one clone-body expression, or null to decline. */
+  private static Expr exactFreesExpr(Expr e, Map<String, Ident> scope, Set<String> allowed) {
+    if (e instanceof App a) {
+      return refInScope(a.fun(), scope, allowed) && argsInScope(a.args(), scope, allowed) ? e : null;
+    }
+    if (e instanceof ConE c) {
+      return argsInScope(c.args(), scope, allowed) ? e : null;
+    }
+    if (e instanceof OpE o) {
+      return argsInScope(o.args(), scope, allowed) ? e : null;
+    }
+    if (e instanceof LitE) {
+      return e;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = exactFreesExpr(c.scrut(), scope, allowed);
+      if (scrut == null) {
+        return null;
+      }
+      Map<String, Ident> inner = new LinkedHashMap<>(scope);
+      inner.put(c.binder().id().key(), c.binder().id());
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Map<String, Ident> altScope = new LinkedHashMap<>(inner);
+        for (Binder bd : a.binders()) {
+          altScope.put(bd.id().key(), bd.id());
+        }
+        Expr rhs = exactFreesExpr(a.rhs(), altScope, allowed);
+        if (rhs == null) {
+          return null;
+        }
+        changed |= rhs != a.rhs();
+        alts.add(rhs == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : e;
+    }
+    if (e instanceof LetE l) {
+      Map<String, Ident> rhsScope = new LinkedHashMap<>(scope);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.put(b.binder().id().key(), b.binder().id());
+        }
+      }
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = b;
+        if (b.rhs() instanceof Closure cl) {
+          nb = exactFreesClosure(b, cl, rhsScope, allowed, l.rec());
+          if (nb == null) {
+            return null;
+          }
+        } else if (b.rhs() instanceof ConRhs cr) {
+          if (!argsInScope(cr.args(), rhsScope, allowed)) {
+            return null;
+          }
+        }
+        binds.add(nb);
+        changed |= nb != b;
+        if (!l.rec()) {
+          rhsScope.put(b.binder().id().key(), b.binder().id());
+        }
+      }
+      Expr be = exactFreesExpr(l.body(), rhsScope, allowed);
+      if (be == null) {
+        return null;
+      }
+      changed |= be != l.body();
+      return changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), be) : e;
+    }
+    if (e instanceof TickE t) {
+      Expr be = exactFreesExpr(t.body(), scope, allowed);
+      return be == null ? null : (be == t.body() ? e : new TickE(t.tick(), be));
+    }
+    return e;
+  }
+
+  /** Repair one nested closure bind: exact free list, or null to decline. */
+  private static Bind exactFreesClosure(Bind b, Closure cl, Map<String, Ident> rhsScope,
+      Set<String> allowed, boolean recGroup) {
+    Map<String, Integer> bound = new HashMap<>((cl.args().size() * 2) + 1);
+    for (Binder fa : cl.args()) {
+      scopeAdd(bound, fa.id().key());
+    }
+    LinkedHashSet<String> neededPre = new LinkedHashSet<>();
+    Map<String, Ident> harvestPre = new LinkedHashMap<>();
+    collectUsedKeys(cl.body(), bound, neededPre, harvestPre);
+    Map<String, Ident> innerScope = new LinkedHashMap<>();
+    for (Binder fa : cl.args()) {
+      innerScope.put(fa.id().key(), fa.id());
+    }
+    for (String key : neededPre) {
+      if (allowed.contains(key)) {
+        continue;
+      }
+      Ident id = rhsScope.get(key);
+      if (id == null) {
+        return null;
+      }
+      innerScope.put(key, id);
+    }
+    if (recGroup) {
+      // Sibling binders are already in rhsScope and neededPre above admits
+      // them; the body scope also carries them via neededPre captures.
+      for (Map.Entry<String, Ident> en : rhsScope.entrySet()) {
+        if (neededPre.contains(en.getKey())) {
+          innerScope.putIfAbsent(en.getKey(), en.getValue());
+        }
+      }
+    }
+    Expr newBody = exactFreesExpr(cl.body(), innerScope, allowed);
+    if (newBody == null) {
+      return null;
+    }
+    LinkedHashSet<String> needed = new LinkedHashSet<>();
+    Map<String, Ident> harvest = new LinkedHashMap<>();
+    collectUsedKeys(newBody, bound, needed, harvest);
+    List<Ident> free = new ArrayList<>();
+    Set<String> have = new HashSet<>();
+    for (Ident f : cl.free()) {
+      if (needed.contains(f.key()) && !allowed.contains(f.key()) && have.add(f.key())) {
+        free.add(f);
+      }
+    }
+    for (String key : needed) {
+      if (allowed.contains(key) || !have.add(key)) {
+        continue;
+      }
+      Ident id = harvest.get(key);
+      if (id == null) {
+        id = rhsScope.get(key);
+      }
+      if (id == null || !id.isLocal()) {
+        return null;
+      }
+      free.add(id);
+    }
+    if (newBody == cl.body() && free.equals(cl.free())) {
+      return b;
+    }
+    return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), List.copyOf(free),
+        cl.args(), newBody, cl.typeReps(), cl.deadEnd()));
+  }
+
+  /** True when a variable reference resolves in scope, top level, or externals. */
+  private static boolean refInScope(Ident id, Map<String, Ident> scope, Set<String> allowed) {
+    return id == null || !id.isLocal() || scope.containsKey(id.key()) || allowed.contains(id.key());
+  }
+
+  /** True when every variable argument resolves in scope or above. */
+  private static boolean argsInScope(List<Arg> args, Map<String, Ident> scope, Set<String> allowed) {
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v && !refInScope(v.id(), scope, allowed)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** Depth-counted scope push (shadowing the same key restores exactly). */
@@ -1978,6 +2178,13 @@ public final class KnownHofSpecializePass implements JstgPass {
     // Drop staging bindings that beta completion orphaned inside the clone
     // itself (See Note [Clone-body dead-bind pruning]).
     body = deepPruneDeadBinds(body);
+    // Compute exact nested free-variable closures for the finished clone
+    // body, declining when an outer local is uncaptured at its let point
+    // (See Note [Exact clone free-variable closures]).
+    body = exactCloneFrees(body, shape.formals(), cloneId);
+    if (body == null) {
+      return null;
+    }
     // Top-level closures may never carry free local variables; fail closed if
     // any specialization left an unbound local reference in the clone body.
     // See Note [Strict clone FV closedness]: the same gate now also refuses
