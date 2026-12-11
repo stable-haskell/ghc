@@ -1885,10 +1885,8 @@ final class ListOps {
     // Links are final and set once at construction on this same thread, so
     // the walk terminates at the bottom slab.
     head.sealed = true;
-    int slabs = 0;
     long total = 0L;
     for (Con.TmcSlab s = head; s != null; s = s.prev) {
-      slabs++;
       total += s.len;
     }
     if (total == 0L) {
@@ -1896,19 +1894,14 @@ final class ListOps {
       f.r[0] = nilCon;
       return DONE;
     }
-    Con.TmcSlab[] chain = new Con.TmcSlab[slabs];
-    int idx = slabs;
-    for (Con.TmcSlab s = head; s != null; s = s.prev) {
-      chain[--idx] = s;
-    }
-    // Pass 2: rebuild oldest-first. Prepending onto `out` reverses, so walk
-    // newest-first on both levels: slabs from the head (newest) back to the
-    // bottom (oldest), slots within a slab from newest to oldest. The first
-    // cell built is the newest element; each older element lands in front,
-    // so the finished spine reads oldest-first with plain stores only.
+    // Pass 2: rebuild oldest-first by walking the `prev` links directly,
+    // newest slab first (head) to oldest (bottom) — the chain order pass 1
+    // already walked, so no intermediate slab-index array is materialized.
+    // Prepending onto `out` reverses, so slots within a slab also run
+    // newest-to-oldest: the first cell built is the newest element and each
+    // older element lands in front, leaving the spine oldest-first.
     Object out = nilCon;
-    for (int i = slabs - 1; i >= 0; i--) {
-      Con.TmcSlab s = chain[i];
+    for (Con.TmcSlab s = head; s != null; s = s.prev) {
       Object[] elems = s.elems;
       for (int j = s.len - 1; j >= 0; j--) {
         out = new Con.R2(infoCons, elems[j], out);
@@ -2647,33 +2640,10 @@ final class ListOps {
         if (cons.r0 != w) {
           cleanLinks = false;
         }
-        if (k == 0) {
-          b0 = w;
-        } else if (k == 1) {
-          b1 = w;
-        } else if (k == 2) {
-          b2 = w;
-        } else if (k == 3) {
-          b3 = w;
-        } else {
-          if (extra == null) {
-            extra = f.acquireListOpsScratch();
-          }
-          int ei = k - 4;
-          if (ei < extra.length) {
-            extra[ei] = w;
-            extraUsed = ei + 1;
-          } else {
-            int oi = ei - extra.length;
-            if (overflow == null) {
-              overflow = new Con.W1[256];
-            } else if (oi == overflow.length) {
-              overflow = Arrays.copyOf(overflow,
-                  Math.min(overflow.length * 2, MAX_ESCAPE_SPINE));
-            }
-            overflow[oi] = w;
-          }
-        }
+        // Pass 1 validates and counts only; heads are collected in pass 2
+        // below, once k is known, so the overflow lane allocates one exact
+        // array instead of growing a Con.W1[256] by Arrays.copyOf (each
+        // growth orphaning the previous array as intermediate garbage).
         if (expRule != null) {
           anyEscape = true;
         }
@@ -2702,6 +2672,41 @@ final class ListOps {
       if (f.fuel <= (k >>> 4)) {
         noteListOpsCooldown(f, k);
         return NO_PROGRESS;
+      }
+      // Pass 2 (collect): re-walk the validated spine into the four scalar
+      // slots, the shared scratch, and one exact-size overflow array. The
+      // cells are already-evaluated and immutable and nothing here forces
+      // or re-enters Haskell code, so this walk reproduces pass 1's heads
+      // exactly and cannot fail; the finally block scrubs the scratch.
+      if (k > 4) {
+        extra = f.acquireListOpsScratch();
+        int over = k - 4 - extra.length;
+        if (over > 0) {
+          overflow = new Con.W1[over];
+        }
+      }
+      int idx = 0;
+      int oi = 0;
+      Object cur2 = xs;
+      while (idx < k) {
+        Con.R2 cons = asCons(unwrapIndirection(cur2), infoCons);
+        Con.W1 w = (Con.W1) unwrapIndirection(cons.r0);
+        if (idx == 0) {
+          b0 = w;
+        } else if (idx == 1) {
+          b1 = w;
+        } else if (idx == 2) {
+          b2 = w;
+        } else if (idx == 3) {
+          b3 = w;
+        } else if (idx - 4 < extra.length) {
+          extra[idx - 4] = w;
+          extraUsed = idx - 3;
+        } else {
+          overflow[oi++] = w;
+        }
+        idx++;
+        cur2 = cons.r1;
       }
       Object acc = tail;
       long consBuilt = 0L;
@@ -2924,7 +2929,11 @@ final class ListOps {
             return NO_PROGRESS;
           }
           if (replBoxes == null) {
-            Object[] rb = new Object[16];
+            // Count and validate the replacement spine first (no storage),
+            // then fill one exact-size array: the former doubling growth
+            // orphaned a fresh array per Arrays.copyOf step. The spine is
+            // already-evaluated and immutable, so the fill walk reproduces
+            // the counted heads exactly; the 4096-box refusal is unchanged.
             int rl = 0;
             Object rCur = replacement;
             while (true) {
@@ -2946,10 +2955,15 @@ final class ListOps {
                 noteListOpsCooldownLong(f, scanned);
                 return NO_PROGRESS;
               }
-              if (rl == rb.length) {
-                rb = Arrays.copyOf(rb, rb.length * 2);
-              }
-              rb[rl++] = rw;
+              rl++;
+              rCur = consTail(rCons);
+            }
+            Object[] rb = new Object[rl];
+            int wi = 0;
+            rCur = replacement;
+            while (wi < rl) {
+              Con rCons = asConsAny(unwrapIndirection(rCur), infoCons);
+              rb[wi++] = (Con.W1) unwrapIndirection(consHead(rCons));
               rCur = consTail(rCons);
             }
             replBoxes = rb;
@@ -2977,10 +2991,6 @@ final class ListOps {
       return DONE;
     }
     Con.W1[] prefixBoxes = new Con.W1[endLast];
-    // Parallel unboxed codepoints so the match rescan below runs the
-    // vectorized Arrays.mismatch lane (MemchrIntrinsic) instead of a
-    // scalar per-element compare over boxed cells.
-    int[] prefixCps = new int[endLast];
     Object pCur = firstCons;
     for (int i = 0; i < endLast; i++) {
       // Slot5 TMC fix: the R2 fast path reads direct fields; sealed TmcR2
@@ -2997,14 +3007,23 @@ final class ListOps {
         return NO_PROGRESS;
       }
       prefixBoxes[i] = pw;
-      prefixCps[i] = (int) pw.w0;
       pCur = consTail(pCons);
     }
+    // Match-boundary rescan over the boxed prefix heads (the scan pass
+    // already validated every head's codepoint range): same greedy
+    // left-to-right finds as the former parallel int[] mismatch lane,
+    // without materializing an unboxed codepoint array sized endLast.
     int[] matchStarts = new int[matchCount];
     int mc = 0;
     int pos = 0;
     while (pos + needleLen <= endLast && mc < matchCount) {
-      boolean eq = MemchrIntrinsic.mismatch(prefixCps, pos, needleCps, 0, needleLen) == needleLen;
+      boolean eq = true;
+      for (int j = 0; j < needleLen; j++) {
+        if ((int) prefixBoxes[pos + j].w0 != needleCps[j]) {
+          eq = false;
+          break;
+        }
+      }
       if (eq) {
         matchStarts[mc++] = pos;
         pos += needleLen;

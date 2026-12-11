@@ -215,94 +215,83 @@ public final class ApStackValOps {
   }
 
   /**
-   * Cold fault builders (B3 inline-budget outlining): every string
-   * concatenation for a refusal lives here, never on the hot walk above, so
-   * {@link #get} carries zero {@code invokedynamic} string concats. Messages
-   * are byte-identical to the pre-B3 inline strings.
+   * Cold fault builders (B3 inline-budget outlining): every refusal string
+   * lives here, never on the hot walk above, so {@link #get}/{@link
+   * #probeFrame} carry zero string concatenation. Each message is a single
+   * {@code +} expression (one invokedynamic-sized allocation) instead of a
+   * {@code .concat} chain that materialized an intermediate String per
+   * link; messages are byte-identical to the former concat chains.
    */
-  private static String where(long offset, String frame) {
-    return "offset "
-        .concat(Long.toString(offset))
-        .concat(" in frame ")
-        .concat(String.valueOf(frame));
-  }
-
   private static int faultNegative(Fiber f, long offset) {
     return f.fault(
-        "REFUSED: getApStackVal# offset "
-            .concat(Long.toString(offset))
-            .concat(" is negative (flat index space starts at 0)"));
+        "REFUSED: getApStackVal# offset " + offset
+            + " is negative (flat index space starts at 0)");
   }
 
   private static int faultHeaderSlot(Fiber f, long offset, String frame) {
     return f.fault(
-        "REFUSED: getApStackVal# header slot "
-            .concat(where(offset, frame))
-            .concat(" (Info metadata never leaks as a value)"));
+        "REFUSED: getApStackVal# header slot offset " + offset
+            + " in frame " + frame
+            + " (Info metadata never leaks as a value)");
   }
 
   private static int faultWordLane(Fiber f, long offset, String frame) {
     return f.fault(
-        "REFUSED: getApStackVal# word-lane slot "
-            .concat(where(offset, frame))
-            .concat(" (longs never fabricate references)"));
+        "REFUSED: getApStackVal# word-lane slot offset " + offset
+            + " in frame " + frame
+            + " (longs never fabricate references)");
   }
 
   private static int faultNullRef(Fiber f, long offset, String frame) {
     return f.fault(
-        "REFUSED: getApStackVal# null ref slot "
-            .concat(where(offset, frame))
-            .concat(" (dead register/slot has no lifted value)"));
+        "REFUSED: getApStackVal# null ref slot offset " + offset
+            + " in frame " + frame
+            + " (dead register/slot has no lifted value)");
   }
 
   private static int faultEnteredFunction(Fiber f, long offset, String frame) {
     return f.fault(
-        "REFUSED: getApStackVal# Info ref slot "
-            .concat(where(offset, frame))
-            .concat(" (entered-only function label never leaks as a value)"));
+        "REFUSED: getApStackVal# Info ref slot offset " + offset
+            + " in frame " + frame
+            + " (entered-only function label never leaks as a value)");
   }
 
   private static int faultInfoKind(Fiber f, long offset, String frame, int kind) {
     return f.fault(
-        "REFUSED: getApStackVal# Info ref slot "
-            .concat(where(offset, frame))
-            .concat(" (")
-            .concat(infoKindName(kind))
-            .concat(" metadata never leaks as a value)"));
+        "REFUSED: getApStackVal# Info ref slot offset " + offset
+            + " in frame " + frame
+            + " (" + infoKindName(kind)
+            + " metadata never leaks as a value)");
   }
 
   private static int faultSuspended(Fiber f, long offset, String frame) {
     return f.fault(
-        "REFUSED: getApStackVal# suspended ApStack ref slot "
-            .concat(where(offset, frame))
-            .concat(" (captured suspensions never read as values)"));
+        "REFUSED: getApStackVal# suspended ApStack ref slot offset " + offset
+            + " in frame " + frame
+            + " (captured suspensions never read as values)");
   }
 
   private static int faultUnlifted(Fiber f, long offset, String frame, String carrier) {
     return f.fault(
-        "REFUSED: getApStackVal# unlifted "
-            .concat(String.valueOf(carrier))
-            .concat(" ref slot ")
-            .concat(where(offset, frame))
-            .concat(" (unlifted payload carriers never read as lifted values)"));
+        "REFUSED: getApStackVal# unlifted " + carrier
+            + " ref slot offset " + offset
+            + " in frame " + frame
+            + " (unlifted payload carriers never read as lifted values)");
   }
 
   private static int faultUnclassified(Fiber f, long offset, String frame, String javaClass) {
     return f.fault(
-        "REFUSED: getApStackVal# unclassified ref payload "
-            .concat(where(offset, frame))
-            .concat(" (")
-            .concat(String.valueOf(javaClass))
-            .concat(" is not a lifted Haskell closure)"));
+        "REFUSED: getApStackVal# unclassified ref payload offset " + offset
+            + " in frame " + frame
+            + " (" + javaClass
+            + " is not a lifted Haskell closure)");
   }
 
   private static int faultOutOfBounds(Fiber f, long offset, long extent) {
     return f.fault(
-        "REFUSED: getApStackVal# offset "
-            .concat(Long.toString(offset))
-            .concat(" out of bounds (capture extent ")
-            .concat(Long.toString(extent))
-            .concat(" slots)"));
+        "REFUSED: getApStackVal# offset " + offset
+            + " out of bounds (capture extent " + extent
+            + " slots)");
   }
 
   /** Diagnostic name for an {@link Info} kind that never reads as a value. */
@@ -317,7 +306,7 @@ public final class ApStackValOps {
       case Abi.PAP -> "pap";
       case Abi.BLACKHOLE -> "blackhole";
       case Abi.INDIRECTION -> "indirection";
-      default -> "kind-".concat(Integer.toString(kind));
+      default -> "kind-" + kind;
     };
   }
 

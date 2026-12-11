@@ -718,14 +718,24 @@ public final class JvmDirectSupport {
     long capW1 = 0L;
     Object capR0 = null;
     Object capR1 = null;
-    if (capReps.length > 0) {
-      Object[] caps = new Object[capReps.length];
+    int n = capReps.length;
+    if (n > 0) {
+      // Scalar capture lanes first (the gates admit at most two prefix
+      // captures); the common 1/2-capture binds below pass them straight
+      // to insertArguments instead of staging them through an intermediate
+      // Object[] caps array that insertArguments then copies again.
       int wi = 0;
       int ri = 0;
-      for (int i = 0; i < capReps.length; i++) {
+      Object p0 = null;
+      Object p1 = null;
+      for (int i = 0; i < n; i++) {
         if (capReps[i] == Abi.REP_REF) {
           Object rv = pap.refAt(ri);
-          caps[i] = rv;
+          if (i == 0) {
+            p0 = rv;
+          } else if (i == 1) {
+            p1 = rv;
+          }
           if (ri == 0) {
             capR0 = rv;
           } else {
@@ -734,7 +744,11 @@ public final class JvmDirectSupport {
           ri++;
         } else {
           long wv = pap.wordAt(wi);
-          caps[i] = wv;
+          if (i == 0) {
+            p0 = wv;
+          } else if (i == 1) {
+            p1 = wv;
+          }
           if (wi == 0) {
             capW0 = wv;
           } else {
@@ -743,7 +757,26 @@ public final class JvmDirectSupport {
           wi++;
         }
       }
-      mh = MethodHandles.insertArguments(mh, 1, caps);
+      if (n == 1) {
+        mh = MethodHandles.insertArguments(mh, 1, p0);
+      } else if (n == 2) {
+        mh = MethodHandles.insertArguments(mh, 1, p0, p1);
+      } else {
+        // Defensive totality: unreachable under the resolve gates (at most
+        // two captures), kept allocation-identical to the former array
+        // staging if a future gate ever widens the prefix.
+        Object[] caps = new Object[n];
+        int cwi = 0;
+        int cri = 0;
+        for (int i = 0; i < n; i++) {
+          if (capReps[i] == Abi.REP_REF) {
+            caps[i] = pap.refAt(cri++);
+          } else {
+            caps[i] = pap.wordAt(cwi++);
+          }
+        }
+        mh = MethodHandles.insertArguments(mh, 1, caps);
+      }
     }
     return new HoTarget(mh, wordResult, capW0, capW1, capR0, capR1);
   }
