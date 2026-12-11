@@ -147,16 +147,34 @@ checkFrameBytes n =
 
 -- | Total frame for a callee: one 16-byte @FP@\/@LR@ slot, one slot per
 -- callee-saved pair, plus @localBytes@ rounded up to 16.
+--
+-- Note [W292 overflow-safe frame planning]
+-- The pre-W292 shape computed the total in machine 'Int' and narrowed
+-- with 'fromIntegral' to 'Word32' before range-checking, so counts near
+-- @2^60@ pairs (or near-'Word32'-max locals plus any pair) wrapped
+-- modulo the machine word and planned as a tiny valid frame
+-- (@planFrameBytes (2^60) 0 0 == Right 16@ pre-fix): a fail-open on
+-- attacker-sized counts. The total is now formed in 'Integer' (pair
+-- counts are non-negative here, locals are a 'Word32', so the exact sum
+-- is well-defined) and range-checked against 'maxFrameBytes' before
+-- narrowing, so every oversized plan fails closed with the same
+-- exceeds-range refusal 'checkFrameBytes' already used. Plans that fit
+-- are bit-identical to the old computation.
 planFrameBytes :: Int -> Int -> Word32 -> Either String Word32
 planFrameBytes nGpPairs nDpPairs localBytes =
   if nGpPairs < 0 || nDpPairs < 0
     then Left "frame: negative pair count"
     else
-      let need = 16 * (1 + nGpPairs + nDpPairs) + align16 localBytes
-       in checkFrameBytes (fromIntegral need)
+      let need :: Integer
+          need =
+            16 * (1 + fromIntegral nGpPairs + fromIntegral nDpPairs)
+              + align16 (fromIntegral localBytes)
+       in if need > fromIntegral maxFrameBytes
+            then Left "frame: frame size exceeds SUB/ADD range"
+            else checkFrameBytes (fromIntegral need)
   where
-    align16 :: Word32 -> Int
-    align16 l = 16 * ((fromIntegral l + 15) `div` 16)
+    align16 :: Integer -> Integer
+    align16 l = 16 * ((l + 15) `div` 16)
 
 -- ------------------------------------------------------------ register sets
 
@@ -621,8 +639,34 @@ data FrameDesc = FrameDesc
   }
   deriving (Eq, Show)
 
+-- | Fail unless a large frame's locals chunk (@frameBytes - saveChunk@)
+-- is encodable by the @SUB@\/@ADD SP, SP, #N@ adjustment the large
+-- prologue\/epilogue emit (see Note [W292 descriptor\/emitter agreement]
+-- below). Compact frames need no adjustment and always pass.
+checkLargeLocals :: FrameDesc -> Int -> Either String ()
+checkLargeLocals fd need
+  | fromIntegral (fdFrameBytes fd) <= maxCompactFrame = Right ()
+  | otherwise =
+      case encSubSp (fdFrameBytes fd - fromIntegral need) of
+        Right _ -> Right ()
+        Left _ -> Left "frame: locals size is not encodable by SUB/ADD SP"
+
+-- Note [W292 descriptor\/emitter agreement]
+-- 'checkFrameDesc' used to admit every large frame whose save chunk
+-- fit the pre-index range, including frames whose locals chunk
+-- (@frameBytes - saveChunk@, e.g. 4112 bytes) no @SUB@\/@ADD SP@
+-- encoding can express: a 4128-byte pair-free descriptor checked
+-- @Right ()@ pre-fix while 'emitPrologue' refused it. The checker now
+-- reuses 'encSubSp' itself (the exact predicate the emitter applies)
+-- so descriptor acceptance and emission agree by construction: every
+-- admitted descriptor emits, and every refusal names the descriptor
+-- invariant that failed rather than surfacing mid-emission.
+--
+-- See Note [W292 descriptor\/emitter agreement] from 'emitPrologue'.
+--
 -- | Fail unless the descriptor is well-formed: a well-formed size,
--- in-range ascending pairs, and every save slot inside the frame.
+-- in-range ascending pairs, every save slot inside the frame, and (for
+-- large frames) an encodable locals chunk.
 checkFrameDesc :: FrameDesc -> Either String ()
 checkFrameDesc fd = do
   _ <- checkFrameBytes (fdFrameBytes fd)
@@ -635,7 +679,7 @@ checkFrameDesc fd = do
     then
       if need > maxCompactFrame
         then Left "frame: save chunk exceeds pre-index range"
-        else Right ()
+        else checkLargeLocals fd need
     else Left "frame: frame too small for its callee-saved pairs"
 
 -- | Fused ascending render directly from pair lists: one strict
@@ -736,6 +780,9 @@ prologueLength fd = do
 -- | CFA-relative save offsets (@CFA = x29 + frameBytes@, or the save
 -- chunk for large frames) for the unwinder: @FP@\/@LR@ first, then each
 -- pair in emission order. Every offset is negative and a multiple of 8.
+-- Precondition: @checkFrameDesc fd == Right ()@; the offsets of an
+-- invalid descriptor are meaningless (they can fall outside the frame),
+-- so callers must validate first, as the emitters do.
 frameCfaSaves :: FrameDesc -> [(Word8, Int)]
 frameCfaSaves fd =
   (29, negate s) : (30, 8 - s) : pairSaves 0 (fdGpPairs fd ++ fdDpPairs fd)

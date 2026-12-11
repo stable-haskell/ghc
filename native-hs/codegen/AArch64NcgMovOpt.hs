@@ -112,26 +112,38 @@ legacyMovU64Words r v =
 -- empty sequences, a leading @MOVK@ (no zeroing write), @MOVN@\/
 -- reserved @opc@ rows, and non-move-keyed words. Register fields must
 -- agree across the sequence (single-destination materialization).
+--
+-- Note [W292 duplicate half-word refusal]
+-- The pre-W292 fold OR-accumulated each @MOVK@ half-word, so a repeated
+-- @hw@ decoded as a bitwise OR (@MOVZ x0,#1@ then @MOVK x0,#2@ at
+-- @hw=0@ decoded to @3@) while real @MOVK@ semantics insert (overwrite)
+-- the half-word, yielding @2@: the oracle disagreed with execution on
+-- exactly the adversarial sequences a decoder exists to police. The
+-- fold now carries a seen-half-word bitmask (strict, like the value
+-- accumulator) and refuses any repeated @hw@, including a @MOVK@ that
+-- repeats the leading @MOVZ@ half-word. Both emitters write each
+-- half-word at most once, so every emitted sequence still decodes to
+-- its value; as a corollary no accepted sequence exceeds four words.
 decodeMovU64 :: [Word32] -> Either String Word64
 decodeMovU64 [] = Left "movopt: empty sequence"
 decodeMovU64 (w : ws) = do
-  (r0, acc0) <- firstWord w
-  goStrict r0 acc0 ws
+  (r0, seen0, acc0) <- firstWord w
+  goStrict r0 seen0 acc0 ws
   where
     firstWord x = do
       (opc, hw, imm, rd) <- splitMove x
       if opc /= 2
         then Left "movopt: sequence must start with MOVZ"
-        else Right (rd, fromIntegral imm `shiftL` (16 * hw))
+        else Right (rd, bitOf hw, fromIntegral imm `shiftL` (16 * hw))
     -- | Total strict left fold over the remaining words: same decision
-    -- tree as the old strict fold, but the accumulator is forced at
+    -- tree as the old strict fold, but both accumulators are forced at
     -- every step so a long (attacker-fed) run cannot build thunks.
-    goStrict :: Word8 -> Word64 -> [Word32] -> Either String Word64
-    goStrict _ acc [] = Right acc
-    goStrict r0 acc (x : xs) = do
-      (r1, acc1) <- stepAcc r0 acc x
-      acc1 `seq` goStrict r1 acc1 xs
-    stepAcc r0 v x = do
+    goStrict :: Word8 -> Word32 -> Word64 -> [Word32] -> Either String Word64
+    goStrict _ _ acc [] = Right acc
+    goStrict r0 seen acc (x : xs) = do
+      (r1, seen1, acc1) <- stepAcc r0 seen acc x
+      seen1 `seq` acc1 `seq` goStrict r1 seen1 acc1 xs
+    stepAcc r0 seen v x = do
       (opc, hw, imm, rd) <- splitMove x
       if rd /= r0
         then Left "movopt: destination register changed mid-sequence"
@@ -141,7 +153,17 @@ decodeMovU64 (w : ws) = do
             else
               if opc /= 3
                 then Left "movopt: not a MOVZ/MOVK word"
-                else Right (r0, v .|. (fromIntegral imm `shiftL` (16 * hw)))
+                else
+                  if seen .&. bitOf hw /= 0
+                    then Left "movopt: duplicate half-word in sequence"
+                    else
+                      Right
+                        ( r0
+                        , seen .|. bitOf hw
+                        , v .|. (fromIntegral imm `shiftL` (16 * hw))
+                        )
+    bitOf :: Int -> Word32
+    bitOf hw = 1 `shiftL` hw
     splitMove x = do
       let sf = (x `shiftR` 31) .&. 1
           opc = (x `shiftR` 29) .&. 0x3

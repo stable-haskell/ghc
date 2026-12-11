@@ -15,6 +15,8 @@ module AArch64NcgPeephole
   , fuseCmpZeroBranch
   , encStpOff64
   , encLdpOff64
+  , encStpOff64Checked
+  , encLdpOff64Checked
   , fuseStpPair
   , fuseLdpPair
   , peepholeWords
@@ -149,6 +151,58 @@ encLdpOff64 rt1 rt2 rn off =
     .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5)
     .|. (fromIntegral rt1 .&. 0x1F)
 
+-- Note [W292 checked pair encoders]
+-- 'encStpOff64'\/'encLdpOff64' mask their inputs to the field widths,
+-- so a direct call with an out-of-range offset silently wraps
+-- (@off=512@ encodes as @-512@) and an over-wide register truncates.
+-- The fusion path was safe only because 'checkPair' pre-validated the
+-- split fields -- an invariant invisible at the encoder boundary. The
+-- checked variants validate registers (<= 31) and the scaled offset
+-- (multiple of 8 in -512..504) before delegating, so the masking in
+-- the unchecked encoders is unreachable on the checked path, and
+-- 'fuseStpPair'\/'fuseLdpPair' now emit through them. The unchecked
+-- encoders keep their pinned words for existing callers whose inputs
+-- are already split fields of decoded words.
+--
+-- See Note [W292 checked pair encoders].
+--
+-- | Checked 'encStpOff64': refuses over-wide registers and any offset
+-- that is not a multiple of 8 in -512..504.
+encStpOff64Checked :: Word8 -> Word8 -> Word8 -> Int -> Either String Word32
+encStpOff64Checked rt1 rt2 rn off = do
+  _ <- checkReg64 rt1
+  _ <- checkReg64 rt2
+  _ <- checkReg64 rn
+  _ <- checkOff64 off
+  Right (encStpOff64 rt1 rt2 rn off)
+
+-- | Checked 'encLdpOff64': same refusals as 'encStpOff64Checked'.
+encLdpOff64Checked :: Word8 -> Word8 -> Word8 -> Int -> Either String Word32
+encLdpOff64Checked rt1 rt2 rn off = do
+  _ <- checkReg64 rt1
+  _ <- checkReg64 rt2
+  _ <- checkReg64 rn
+  _ <- checkOff64 off
+  Right (encLdpOff64 rt1 rt2 rn off)
+
+-- | Fail unless the register fits the 5-bit field (no truncation).
+checkReg64 :: Word8 -> Either String ()
+checkReg64 r =
+  if r > 31
+    then Left "peephole: pair register out of range"
+    else Right ()
+
+-- | Fail unless the offset is a multiple of 8 in the signed 7-bit
+-- scaled range -512..504 (no wrap).
+checkOff64 :: Int -> Either String ()
+checkOff64 off =
+  if off `mod` 8 /= 0
+    then Left "peephole: pair offset is not a multiple of 8"
+    else
+      if off < -512 || off > 504
+        then Left "peephole: pair offset out of signed range (-512..504)"
+        else Right ()
+
 -- | Split an @STR Xt, [Xn, #off]@ (unsigned offset, 64-bit) word.
 splitStr :: Word32 -> Either String (Word8, Word8, Int)
 splitStr w
@@ -189,7 +243,7 @@ fuseStpPair w1 w2 = do
   p1 <- splitStr w1
   p2 <- splitStr w2
   (rt1, rt2, rn, off) <- checkPair p1 p2
-  Right (encStpOff64 rt1 rt2 rn off)
+  encStpOff64Checked rt1 rt2 rn off
 
 -- | Fuse two adjacent @LDR@ words into one @LDP@. Refuses non-@LDR@
 -- words and every shape listed in 'checkPair'.
@@ -198,7 +252,7 @@ fuseLdpPair w1 w2 = do
   p1 <- splitLdr w1
   p2 <- splitLdr w2
   (rt1, rt2, rn, off) <- checkPair p1 p2
-  Right (encLdpOff64 rt1 rt2 rn off)
+  encLdpOff64Checked rt1 rt2 rn off
 
 -- | One left-to-right peephole pass over straight-line (fixup-free)
 -- words: drop redundant moves, fuse zero-compare branches, fuse
