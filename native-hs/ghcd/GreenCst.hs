@@ -45,6 +45,7 @@ module GreenCst
   , chunkSignature
   , chunkTokenAt
   , chunkTokenSpanAt
+  , isBinderOp
   , qualifiedBase
     -- * Green tree
   , greenOfChunk
@@ -2179,9 +2180,14 @@ chunkSignature doc name =
     isSigChunk :: Chunk -> String -> Bool
     isSigChunk c n = case [tokKind t | t <- chunkToks c, not (isTriviaTok t)] of
       (TkIdent w : TkOp op : _rest2) -> w == n && op == "::"
+      (TkLParen : TkOp w : TkRParen : TkOp op : _rest3) ->
+        w == n && op == "::" && isBinderOp w
+      (TkOp w : TkOp op : _rest4) -> w == n && op == "::" && isBinderOp w
       _uSig -> False
 
--- | Signature text after the first @::@ of a chunk's source lines,
+-- | Signature text after the first top-level @::@ of a chunk's source
+-- lines (parenthesis depth zero, so a colon-carrying operator binder
+-- such as @(:++) ::@ does not swallow the signature colon),
 -- whitespace-collapsed; empty text is 'Nothing' (fail closed).
 sigTextOf :: ModuleDoc -> Chunk -> Maybe String
 sigTextOf doc c =
@@ -2191,9 +2197,14 @@ sigTextOf doc c =
   in if null txt then Nothing else Just txt
   where
     afterSig :: String -> String
-    afterSig s = case span (\ch -> ch /= ':') s of
-      (_pre, ':' : ':' : rest) -> rest
-      (_pre2, _rest2) -> ""
+    afterSig = scanSig 0
+      where
+        scanSig :: Int -> String -> String
+        scanSig _d [] = ""
+        scanSig 0 (':' : ':' : rest) = rest
+        scanSig d ('(' : cs) = scanSig (d + 1) cs
+        scanSig d (')' : cs) = scanSig (max 0 (d - 1)) cs
+        scanSig d (_c : cs) = scanSig d cs
 
 -- | Split a possibly qualified identifier spelling into its
 -- qualifier (everything before the last dot) and base binder name:
@@ -2207,11 +2218,26 @@ qualifiedBase w =
        ('.' : revQual) -> (Just (reverse revQual), reverse revBase)
        _uQBase -> (Nothing, reverse revBase)
 
+-- | 'True' when an operator spelling can name a binder: a non-empty
+-- run of operator characters other than the punctuation spellings
+-- @::@ (signature), ranges, and the backtick/quote
+-- delimiters. A leading dot is admitted so a qualified operator use
+-- (@ALib.+++@ lexes @ALib@ then @.+++@) keeps its qualifier dot in
+-- the token text; 'qualifiedBase' then yields the base binder.
+isBinderOp :: String -> Bool
+isBinderOp w = case w of
+  [] -> False
+  _uNotOp -> all isOpChar w && w `notElem` ["::", "..", "`", "'"]
+
 -- | Identifier token covering @(line, col)@ with its half-open
 -- column span @(text, startCol, endCol)@, or 'Nothing'. The text is
 -- the full lexed token, so a qualified spelling arrives whole
 -- (@ALib.longerName@); callers that resolve binders compare the
--- 'qualifiedBase' of the text. See Note [CST completion and hover
+-- 'qualifiedBase' of the text. Operator tokens spelling a binder
+-- ('isBinderOp', e.g. @++@ in @x ++ y@ or @(+++)@ headings) are
+-- name tokens too, while numeric literals (lexed 'TkIdent' but
+-- digit-led), the @::@ punctuation operator, and all other token
+-- kinds refuse fail-closed. See Note [CST completion and hover
 -- lookups].
 chunkTokenSpanAt :: ModuleDoc -> Line -> Col -> Maybe (String, Int, Int)
 chunkTokenSpanAt doc line col =
@@ -2227,7 +2253,14 @@ chunkTokenSpanAt doc line col =
     identAt :: Tok -> [(String, Int, Int)]
     identAt t = case tokKind t of
       TkIdent w
-        | tokLine t == line
+        | (ch : _rest) <- w
+        , isIdentStart ch
+        , tokLine t == line
+        , col >= tokCol t
+        , col < tokCol t + tokWidth t -> [(w, tokCol t, tokCol t + tokWidth t)]
+      TkOp w
+        | isBinderOp w
+        , tokLine t == line
         , col >= tokCol t
         , col < tokCol t + tokWidth t -> [(w, tokCol t, tokCol t + tokWidth t)]
       _uTok -> []

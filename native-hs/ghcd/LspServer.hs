@@ -335,16 +335,46 @@ occsOf doc world =
 -- its qualifier names one of the caller-supplied modules and its base
 -- binder is in the vocabulary; the occurrence then carries the base
 -- name, so index rows key on the bare binder while the token keeps
--- its full qualified span. See Note [Multi-file workspace] and
--- Note [Cursor-on-token spans].
+-- its full qualified span. Operator tokens ('isBinderOp') are
+-- occurrences too: a bare use (@x +++ y@) keys on the operator
+-- spelling, and a qualified use (@ALib.+++@ lexes @ALib@ then
+-- @.+++@) keys on the base operator only when the immediately
+-- preceding token spells an admitted qualifier, so a bad qualifier
+-- (@Other.+++@) never leaks a row. See Note [Multi-file workspace]
+-- and Note [Cursor-on-token spans].
 occsOfVocab :: Set.Set String -> Set.Set String -> ModuleDoc
             -> [(String, String, Tok)]
 occsOfVocab vocab qualMods doc =
   [(baseKeyOf c, b, t)
   | c <- docChunks doc, take 1 (chunkKey c) /= "#"
-  , t <- chunkToks c, TkIdent w <- [tokKind t]
-  , Just b <- [occName w]]
+  , (prevT, t) <- sigTokenPairs c
+  , Just b <- [occTokName prevT t]]
   where
+    sigTokenPairs :: Chunk -> [(Maybe Tok, Tok)]
+    sigTokenPairs c =
+      let ts = [t | t <- chunkToks c, not (isTriviaTok t)]
+      in zip (Nothing : map Just ts) ts
+    occTokName :: Maybe Tok -> Tok -> Maybe String
+    occTokName prevT t = case tokKind t of
+      TkIdent w -> occName w
+      TkOp w
+        | isBinderOp w -> opOccName prevT t w
+      _uOccTok -> Nothing
+    opOccName :: Maybe Tok -> Tok -> String -> Maybe String
+    opOccName prevT t w = case qualifiedBase w of
+      (Nothing, b)
+        | b `Set.member` vocab -> Just b
+      (Just "", b) -> case prevT of
+        Just pt
+          | tokLine pt == tokLine t
+          , tokCol pt + length (tokText pt) == tokCol t
+          , TkIdent q <- tokKind pt
+          , q `Set.member` qualMods
+          , b `Set.member` vocab -> Just b
+        _uPrev -> Nothing
+      (Just q, b)
+        | q `Set.member` qualMods && b `Set.member` vocab -> Just b
+      _uOpOcc -> Nothing
     occName :: String -> Maybe String
     occName w
       | w `Set.member` vocab = Just w
@@ -819,11 +849,26 @@ binderHeadingSpans srv b =
   where
     headingTokOf :: Chunk -> Maybe Tok
     headingTokOf ch = case [t | t <- chunkToks ch, not (isTriviaTok t)] of
+      (lpTok : opTok : rpTok : _rest)
+        | isParenTok lpTok, isOpTok opTok, isRParenTok rpTok -> Just opTok
       (t : _rest) -> Just t
       [] -> Nothing
+    isParenTok :: Tok -> Bool
+    isParenTok t = case tokKind t of
+      TkLParen -> True
+      _uLParen -> False
+    isRParenTok :: Tok -> Bool
+    isRParenTok t = case tokKind t of
+      TkRParen -> True
+      _uRParen -> False
+    isOpTok :: Tok -> Bool
+    isOpTok t = case tokKind t of
+      TkOp _w -> True
+      _uOpTok -> False
     spellsBinder :: Tok -> Bool
     spellsBinder t = case tokKind t of
       TkIdent w -> snd (qualifiedBase w) == b
+      TkOp w -> snd (qualifiedBase w) == b && isBinderOp w
       _uHead -> False
 
 -- | Rename edit start column for one indexed span of binder @b@:

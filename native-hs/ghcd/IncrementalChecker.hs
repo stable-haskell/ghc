@@ -1007,6 +1007,9 @@ planRenameInvalidation g defMod affected
 -- is not an identifier start and never matches either. A dot
 -- resets the predecessor, so qualified spellings (@ALib.foo@)
 -- rename their base binder while the qualifier is preserved.
+-- Operator binders (@++@ and kin) rename over maximal operator runs
+-- the same way: a run matches only whole (@++++@ never matches
+-- @++@), and one leading qualifier dot is preserved (@ALib.++@).
 -- Total. See Note [Safe rename invalidation].
 renameWord :: String -> String -> String -> String
 renameWord old new = go False
@@ -1016,8 +1019,20 @@ renameWord old new = go False
       | isAlpha c || c == '_' =
           let (w, rest) = span isIdentTail (c : cs)
           in (if w == old && not prev then new else w) ++ go True rest
+      | isOperatorOld && isOpChar c =
+          let (w, rest) = span isOpChar (c : cs)
+          in renameOpRun w ++ go False rest
       | otherwise = c : go (isIdentTail c) cs
     isIdentTail ch = isAlphaNum ch || ch == '_' || ch == '\''
+    isOpChar ch = ch `elem` ("!#$%&*+./<=>?@\\^|-~:" :: String)
+    isOperatorOld = case old of
+      (ch : _restOld) -> not (isAlphaNum ch || ch == '_' || ch == '\'')
+                        && isOpChar ch
+      [] -> False
+    renameOpRun w = case w of
+      ('.' : opRun)
+        | opRun == old -> '.' : new
+      _uOpRun -> if w == old then new else w
 
 -- | Rename one binder throughout declaration metadata: declaration
 -- name, body text, and footprint callees. Signatures do not mention
