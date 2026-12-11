@@ -17,6 +17,7 @@ module StgToMstg
   , exportMstgModule
   , exportBmstgBytes
   , exportMstgTextBytes
+  , demandInfoKey
   , neverEmptyCase
   , K (..)
   , renderK
@@ -72,9 +73,10 @@ import GHC.Core.TyCon
 import GHC.Data.FastString (unpackFS)
 import GHC.Stg.Syntax
 import GHC.StgToCmm.Types (LambdaFormInfo (..))
-import GHC.Types.Basic (FunctionOrData (..), Levity (..))
+import GHC.Types.Basic (FunctionOrData (..), Levity (..), OneShotInfo (..))
 import GHC.Types.CostCentre (CostCentreStack, isCafCCS, isCurrentCCS, maybeSingletonCCS)
-import GHC.Types.Demand (isDeadEndAppSig)
+import GHC.Types.Cpr (CprSig (..), CprType (..), asConCpr, botCpr, topCpr)
+import GHC.Types.Demand (Demand (..), DmdSig (..), DmdType (..), isDeadEndAppSig, isStrictDmd)
 import GHC.Types.ForeignCall
   ( CCallConv (..)
   , CCallSpec (..)
@@ -82,8 +84,8 @@ import GHC.Types.ForeignCall
   , ForeignCall (..)
   , Safety (..)
   )
-import GHC.Types.Id (Id, idArity, idDetails, idDmdSig, idFunRepArity, idLFInfo_maybe, idName, idType, idUnfolding, isDataConId_maybe, isExportedId)
-import GHC.Types.Id.Info (IdDetails (..))
+import GHC.Types.Id (Id, idArity, idDetails, idDmdSig, idFunRepArity, idInfo, idLFInfo_maybe, idName, idType, idUnfolding, isDataConId_maybe, isExportedId)
+import GHC.Types.Id.Info (IdDetails (..), cprSigInfo, oneShotInfo)
 import GHC.Types.Literal (LitNumType (..), Literal (..))
 import GHC.Types.Name (Name, isExternalName, nameModule_maybe, nameOccName)
 import GHC.Types.Name.Occurrence
@@ -330,6 +332,7 @@ exportMstgModule profile si = case reverse (stErr final) of
       mapM_ recordCallee (siBinds si)
       mapM_ localTyCon (siTyCons si)
       items <- mapM topItem (siBinds si)
+      facts <- fmap concat (mapM topFacts (siBinds si))
       manis <- getsSt (M.elems . stManifest)
       synths <- mapM synthManifest manis
       s <- getsSt id
@@ -348,7 +351,7 @@ exportMstgModule profile si = case reverse (stErr final) of
           (tpName profile)
           "2.2-draft"
           (headerVals (stFeat s))
-          []
+          facts
           (M.elems (stCons s))
           (M.elems (stTyCons s))
           exts
@@ -1046,6 +1049,135 @@ deadEndFieldExt i = case idLFInfo_maybe i of
   Just LFReEntrant {}
     | isDeadEndAppSig (idDmdSig i) (idFunRepArity i) -> pure (Just True)
   _ -> pure Nothing
+
+-- Note [Demand-Info Advisory Facts]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every top-level binder contributes one @demandInfoKey@ advisory fact:
+-- emitted arity, per-argument strictness pattern from its demand
+-- signature (@S@ strict, @L@ lazy, @A@ absent, @B@ bottoming, @-@ when
+-- the signature carries no arguments), CPR kind with its arity,
+-- one-shot flag, and known-constructor evidence (the binder is a
+-- data-con work/wrap id, or its RHS is a constructor application: the
+-- constructor identity plus tag, @-@ otherwise). The JSON path drops
+-- the per-bind advisory keys (@tag_sig@, @cpr@, @one_shot@,
+-- @strictness@) because the reader admits exactly @binder@+@rhs@ per
+-- binding (See Note [Direct MSTG emission normalizations]), so this
+-- MSTG-native channel is the only lossless route; the driver's
+-- commute check strips exactly this key before comparing. Facts are
+-- lint-neutral (backends that do
+-- not consume them ignore them) and the derivation is total: absent
+-- signatures render as @-@, never a partial escape.
+
+-- | Advisory key of the per-top-binder demand facts (see
+-- Note [Demand-Info Advisory Facts]).
+demandInfoKey :: String
+demandInfoKey = "demand-info"
+
+topFacts :: CgStgTopBinding -> Ex [(String, String)]
+topFacts (StgTopStringLit i _) = demandFact i 0 Nothing
+topFacts (StgTopLifted b) = concat <$> mapM (uncurry demandFactRhs) (snd (groupPairs b))
+  where
+    demandFactRhs i r = demandFact i (emittedArity r) (knownConOf i r)
+
+-- | The arity the emitted node carries: closure formals, constructor
+-- representation arity, or zero.
+emittedArity :: CgStgRhs -> Int
+emittedArity = \case
+  StgRhsClosure _ _ _ args _ _ -> length args
+  StgRhsCon _ dc _ _ _ _ -> dataConRepArity dc
+
+-- | Known-constructor evidence for one top binder: a data-con
+-- work/wrap id, or a constructor-application RHS.
+knownConOf :: Id -> CgStgRhs -> Maybe DataCon
+knownConOf i r = case idDetails i of
+  DataConWorkId dc -> Just dc
+  DataConWrapId dc -> Just dc
+  _ -> case r of
+    StgRhsCon _ dc _ _ _ _ -> Just dc
+    _ -> Nothing
+
+-- | The top-level identity of a fact subject, mirroring the
+-- builder-local @topRef@ lookup (facts are derived after every top
+-- identity is assigned, so the @Nothing@ arm is the same fail-closed
+-- error path, never a partial escape).
+topFactRef :: Id -> Ex MstgIdent
+topFactRef i = do
+  m <- getsSt (M.lookup (key i) . stTop)
+  case m of
+    Just j -> pure j
+    Nothing -> failWith ("top-level binder not assigned: " ++ occOf i) >> pure errorIdent
+
+demandFact :: Id -> Int -> Maybe DataCon -> Ex [(String, String)]
+demandFact i arity mCon = do
+  j <- topFactRef i
+  conText <- case mCon of
+    Nothing -> pure "-"
+    Just dc -> do
+      cid <- conRef dc
+      pure (renderFactIdent cid ++ "#" ++ show (dataConTag dc))
+  pure
+    [ ( demandInfoKey
+      , renderFactIdent j
+          ++ "|arity=" ++ show arity
+          ++ "|strict=" ++ strictPattern i
+          ++ "|cpr=" ++ cprText i
+          ++ "|oneshot=" ++ oneShotText i
+          ++ "|con=" ++ conText
+      )
+    ]
+
+-- | Stable identity rendering for advisory facts, mirroring
+-- @renderW41Ident@ (backend re-parses these; @-@ marks absence).
+renderFactIdent :: MstgIdent -> String
+renderFactIdent ident =
+  optText (miUnit ident)
+    ++ "."
+    ++ optText (miModule ident)
+    ++ "."
+    ++ miNamespace ident
+    ++ ":"
+    ++ miName ident
+    ++ optText (miParent ident)
+    ++ "#"
+    ++ ordText (miOrdinal ident)
+  where
+    optText Nothing = "-"
+    optText (Just text) = text
+    ordText Nothing = "-"
+    ordText (Just n) = show n
+
+strictPattern :: Id -> String
+strictPattern i = case idDmdSig i of
+  DmdSig (DmdType _ ds)
+    | null ds -> "-"
+    | otherwise -> concatMap demandChar ds
+
+demandChar :: Demand -> String
+demandChar = \case
+  BotDmd -> "B"
+  AbsDmd -> "A"
+  d -> if isStrictDmd d then "S" else "L"
+
+cprText :: Id -> String
+-- | CPR kind via the exported helpers only: the @Cpr@ constructors
+-- other than the @ConCpr@ pattern are not exported by
+-- @GHC.Types.Cpr@ on either pinned frontend, so bottom/top compare
+-- against @botCpr@/@topCpr@ and product-ness goes through
+-- @asConCpr@; the remaining shape is the flat-constructor kind.
+cprText i = case getCprSig (cprSigInfo (idInfo i)) of
+  CprType arty cpr -> show arty ++ ":" ++ cprKind cpr
+  where
+    cprKind c
+      | c == botCpr = "bot"
+      | c == topCpr = "top"
+      | otherwise = case asConCpr c of
+          Just _ -> "prod"
+          Nothing -> "flat"
+
+oneShotText :: Id -> String
+oneShotText i = case oneShotInfo (idInfo i) of
+  OneShotLam -> "1"
+  NoOneShotInfo -> "0"
 
 rhs :: CgStgRhs -> Ex MstgRhs
 rhs = \case

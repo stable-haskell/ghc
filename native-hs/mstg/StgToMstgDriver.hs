@@ -110,7 +110,7 @@ import MstgBridge (fromJstgDoc)
 import MstgCodec (freezeBinary, freezeText)
 import MstgLint (LintError (..), lintModule)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, defaultPipeline, runMstgPipeline)
-import StgToMstg (StgInput (..), exportMstgModule)
+import StgToMstg (StgInput (..), demandInfoKey, exportMstgModule)
 
 driverVersion :: String
 driverVersion = "ghc-stg-to-mstg 0.1"
@@ -346,11 +346,24 @@ verifyCommute profile einput direct ownHash deps =
           Right ast -> case fromJstgDoc profile ast of
             Left err -> Left ("commute lift failed: " ++ err)
             Right back
-              | back == addIface direct ownHash sortedDeps -> Right ()
+              | back == addIface (stripDemandFacts direct) ownHash sortedDeps -> Right ()
               | otherwise ->
                   Left "commute mismatch: bridge module differs from direct module"
   where
     sortedDeps = nubSort deps
+
+-- | Drop the MSTG-native @demandInfoKey@ advisory facts before the
+-- commute comparison. The JSON path cannot carry them: the reader
+-- admits exactly @binder@+@rhs@ per binding and @fromJstgDoc@
+-- extracts only the four legacy header keys into @mstgAdvisory@, so
+-- no bridge module can reproduce these facts. Everything the JSON
+-- path can express is still compared exactly; the demand facts
+-- themselves are verified by the codec round-trip (they ride in the
+-- module's advisory section) and by
+-- @tests\/foundation\/test_perf_w282_stg_to_mstg_demand_info_triad.py@.
+-- See Note [Demand-Info Advisory Facts] in @StgToMstg@.
+stripDemandFacts :: MstgModule -> MstgModule
+stripDemandFacts mm = mm {mstgAdvisory = filter ((/= demandInfoKey) . fst) (mstgAdvisory mm)}
 
 -- | The post-load document completion (spec V2.7, mirroring
 -- @ghc-jvm-frontend@): prepend the @interface@ header. 'render' sorts keys,
