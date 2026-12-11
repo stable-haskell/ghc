@@ -4783,14 +4783,20 @@ public final class CountedArrayLoopPass implements JstgPass {
     if (bodyBinds.contains(exitKey)) {
       return null;
     }
-    // The index provably advances by exactly one: the self-call index
-    // argument is bound by a `+# [x, 1]` (either order) over the current
-    // index value (the formal, the dispatch binder, or one of their case
-    // aliases).
+    // See Note [Multi-stride counted unroll]: the index provably advances
+    // by a constant stride in [1, 8]: the self-call index argument is
+    // bound by a `+# [x, S]` (either order) over the current index value
+    // (the formal, the dispatch binder, or one of their case aliases).
+    // For S > 1 the accumulator must ride a scalar Int#/Word# lane,
+    // never a boxed lane, across the unrolled copies.
     String nextIdxKey = ((VarArg) selfCall.args().get(0)).id().key();
     String accNextKey = ((VarArg) selfCall.args().get(1)).id().key();
-    if (!indexAdvancesByOne(fold, nextIdxKey, idxKey,
-        d.node().binder().id().key())) {
+    long stride = indexStride(fold, nextIdxKey, idxKey,
+        d.node().binder().id().key());
+    if (stride < 1) {
+      return null;
+    }
+    if (stride > 1 && !accB.reps().equals(INT) && !accB.reps().equals(WORD)) {
       return null;
     }
     // The single entry call in the nest body, with a literal start index.
@@ -4826,7 +4832,13 @@ public final class CountedArrayLoopPass implements JstgPass {
     if (first > last) {
       return null;
     }
-    long trips = last - first + 1;
+    // See Note [Multi-stride counted unroll]: a non-divisible span never
+    // hits the lit-arm index in the scalar shape, so it refuses here
+    // (0-trip and negative spans already refused above).
+    if ((last - first) % stride != 0) {
+      return null;
+    }
+    long trips = (last - first) / stride + 1;
     if (trips < 1 || trips > 64) {
       return null;
     }
@@ -4857,7 +4869,7 @@ public final class CountedArrayLoopPass implements JstgPass {
     }
     // Build T straight-line copies.
     Expr unrolled = UnrollCopier.build(c, loop.body(), d, idxKey, accKey,
-        accNextKey, selfCall, first, (int) trips, accInit);
+        accNextKey, selfCall, first, (int) trips, accInit, stride);
     if (unrolled == null) {
       return null;
     }
@@ -5174,12 +5186,24 @@ public final class CountedArrayLoopPass implements JstgPass {
   }
 
   /**
-   * Prove the loop index advances by exactly one per fold: the self-call
-   * index argument is case-bound to {@code +# [x, 1]} (either order) where
-   * {@code x} is the current index value (the formal or a case alias of a
-   * bare application of the formal).
+   * Note [Multi-stride counted unroll]
+   * ----------------------------------
+   * The constant index stride of a fold, or {@code -1} when unproven: the
+   * self-call index argument is case-bound to {@code +# [x, S]} (either
+   * order) where {@code x} is the current index value (the formal or a
+   * case alias of a bare application of the formal) and {@code S} is an
+   * int literal in {@code [1, 8]}. Stride 1 is the original shape. A
+   * zero, negative, or oversized literal refuses (fail closed): the
+   * unrolled copies substitute the literal index {@code first + k*S}
+   * and thread the accumulator as a plain scalar argument, so no
+   * boxed index or accumulator is ever materialised, but only a
+   * positive bounded step keeps the trip count exact. The caller
+   * additionally requires {@code (last - first) % S == 0} (the lit-arm
+   * index is hit exactly; a non-divisible span would loop forever in
+   * the scalar shape and must not be unrolled) and, for {@code S > 1},
+   * a scalar {@code Int#}/{@code Word#} accumulator lane.
    */
-  private static boolean indexAdvancesByOne(Expr fold, String nextKey, String idxKey,
+  private static long indexStride(Expr fold, String nextKey, String idxKey,
       String dispatchAliasKey) {
     Set<String> aliases = new HashSet<>();
     aliases.add(idxKey);
@@ -5202,16 +5226,28 @@ public final class CountedArrayLoopPass implements JstgPass {
       Arg a0 = o.args().get(0);
       Arg a1 = o.args().get(1);
       String other = null;
-      if (a0 instanceof LitArg && isIntLit(a0, "1") && a1 instanceof VarArg v1) {
+      Arg strideArg = null;
+      if (a0 instanceof LitArg && a1 instanceof VarArg v1) {
         other = v1.id().key();
-      } else if (a1 instanceof LitArg && isIntLit(a1, "1") && a0 instanceof VarArg v0) {
+        strideArg = a0;
+      } else if (a1 instanceof LitArg && a0 instanceof VarArg v0) {
         other = v0.id().key();
+        strideArg = a1;
       }
-      if (other != null && aliases.contains(other)) {
-        return true;
+      if (other == null || !aliases.contains(other)) {
+        continue;
       }
+      // See Note [Multi-stride counted unroll]: the step case bound to
+      // the threaded index argument is the stride proof; an out-of-range
+      // literal there refuses the whole unroll rather than searching on.
+      long stride = intLitValue(strideArg, -1);
+      if (stride < 1 || stride > 8
+          || !(strideArg instanceof LitArg l && "int".equals(l.lit().type()))) {
+        return -1;
+      }
+      return stride;
     }
-    return false;
+    return -1;
   }
 
   /** Case binders of bare applications of the index formal (value aliases). */
@@ -5458,7 +5494,8 @@ public final class CountedArrayLoopPass implements JstgPass {
     private UnrollCopier() {}
 
     static Expr build(Ctx c, Expr body, Dispatch d, String idxKey, String accKey,
-        String accNextKey, App selfCall, long first, int trips, Arg accInit) {
+        String accNextKey, App selfCall, long first, int trips, Arg accInit,
+        long stride) {
       // Every binder one copy may introduce (whole body minus the dropped
       // dispatch node, whose binder is substituted, not renamed, plus the
       // fold and exit arm binders copied separately with the same map).
@@ -5487,10 +5524,13 @@ public final class CountedArrayLoopPass implements JstgPass {
       for (int k = trips - 1; k >= 0; k--) {
         Map<String, Ident> fk = fks.get(k);
         Map<String, Arg> s = new HashMap<>();
-        s.put(idxKey, new LitArg(intLit(Long.toString(first + k))));
+        // See Note [Multi-stride counted unroll]: copy k sees the literal
+        // index first + k*stride on the scalar Int# lane; the accumulator
+        // threads as the plain entering argument, never re-boxed.
+        s.put(idxKey, new LitArg(intLit(Long.toString(first + k * stride))));
         s.put(accKey, enters.get(k));
         s.put(d.node().binder().id().key(),
-            new LitArg(intLit(Long.toString(first + k))));
+            new LitArg(intLit(Long.toString(first + k * stride))));
         boolean isLast = (k == trips - 1);
         Expr arm;
         if (isLast) {

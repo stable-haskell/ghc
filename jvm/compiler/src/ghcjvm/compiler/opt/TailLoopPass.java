@@ -479,7 +479,19 @@ public final class TailLoopPass implements JstgPass {
       return false;
     }
     if (rhs instanceof OpE op) {
-      return op.resultReps() != null && op.resultReps().equals(binderReps);
+      if (op.resultReps() != null) {
+        return op.resultReps().equals(binderReps);
+      }
+      // Note [Strided step tail]: a primop arm with no result reps still
+      // proves its lane when it is a positive constant-stride step over
+      // this alt's own scalar field (or a peeled arm-let binder of the
+      // same lane): `+# x S` / `plusWord# x S` with S in [2, 16] under a
+      // prim INT/WORD outer of the same lane. The moved dispatch then
+      // scrutinizes the stepped scalar directly, so the back-edge
+      // carries the scalar slot with no re-boxing. A zero/negative or
+      // oversized stride, a non-field operand, or an explicit reps
+      // mismatch above fails the whole float closed.
+      return isStridedStepArm(op, outer, innerArm, letBinders, binderReps);
     }
     if (rhs instanceof LitE lit) {
       List<Rep> litReps = literalReps(lit.lit());
@@ -488,6 +500,68 @@ public final class TailLoopPass implements JstgPass {
     }
     if (rhs instanceof ConE) {
       return outer.altType() != null && !"prim".equals(outer.altType().t());
+    }
+    return false;
+  }
+
+  /**
+   * See Note [Strided step tail]: true for a null-reps {@code +#} /
+   * {@code plusWord#} arm stepping this alt's own scalar field (or a
+   * peeled arm-let binder) by a literal stride in {@code [2, 16]} under
+   * a prim outer binder of the same single INT/WORD lane. Either operand
+   * order; every other shape fails closed.
+   */
+  private static boolean isStridedStepArm(OpE op, CaseE outer, Alt innerArm,
+      List<Binder> letBinders, List<Rep> binderReps) {
+    if (outer.altType() == null || !"prim".equals(outer.altType().t())
+        || binderReps == null || binderReps.size() != 1) {
+      return false;
+    }
+    Rep lane = binderReps.get(0);
+    boolean intLane = lane.equals(Rep.INT);
+    if (!intLane && !lane.equals(Rep.WORD)) {
+      return false;
+    }
+    String wantOp = intLane ? "+#" : "plusWord#";
+    if (op.args() == null || op.args().size() != 2 || op.op() == null
+        || !wantOp.equals(op.op().name())) {
+      return false;
+    }
+    Arg a0 = op.args().get(0);
+    Arg a1 = op.args().get(1);
+    Arg varSide = a0 instanceof VarArg ? a0 : a1;
+    Arg litSide = varSide == a0 ? a1 : a0;
+    if (!(varSide instanceof VarArg v) || !(litSide instanceof LitArg l)
+        || l.lit() == null || !"number".equals(l.lit().kind())
+        || l.lit().value() == null) {
+      return false;
+    }
+    String litType = l.lit().type();
+    boolean typeOk = intLane
+        ? "int".equals(litType)
+        : "word".equals(litType) || "word64".equals(litType);
+    if (!typeOk) {
+      return false;
+    }
+    long stride;
+    try {
+      stride = Long.parseLong(l.lit().value());
+    } catch (NumberFormatException e) {
+      return false;
+    }
+    if (stride < 2 || stride > 16) {
+      return false;
+    }
+    String key = v.id().key();
+    for (Binder b : innerArm.binders()) {
+      if (b.id().key().equals(key) && b.reps().equals(binderReps)) {
+        return true;
+      }
+    }
+    for (Binder b : letBinders) {
+      if (b.id().key().equals(key) && b.reps().equals(binderReps)) {
+        return true;
+      }
     }
     return false;
   }
