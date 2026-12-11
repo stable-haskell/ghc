@@ -35,6 +35,7 @@ module ExecutableJarAssembler
   , assembleUserRowsJarCachedBytes
   , spliceExtraJarEntries
   , checkClassPlacement
+  , verifyStoredBridgeClasses
   , depRaws
   , rowPathSetB3
   , hasPathB3
@@ -68,6 +69,7 @@ import System.Directory
   )
 import System.FilePath ((</>), takeDirectory)
 import EnvelopePackager (PackagedEnvelope (..), packageEnvelope)
+import qualified JvmEmitVerify as EmitVerify
 import qualified LinkMetadata as LM
 import qualified MetadataPrunePlan as Prune
 import JarWriter
@@ -310,6 +312,38 @@ isVersionedClass path = case splitSlash path of
           Just v -> v >= 9 && v <= 2147483647
           Nothing -> False
 
+-- | Fail-closed emission gate over the assembled entries: every
+-- STORED emitter-produced @bridge/@ class payload (in-process boot
+-- lowering and Class-phase rows) clears the 'JvmEmitVerify' gate
+-- (magic, v69, pool bounds, @Loader@ allowlist) before any jar
+-- byte is written, with references resolved against every
+-- @.class@ entry name in the archive. DEFLATED payloads (the
+-- pinned boot archive, @bcprov@) are spliced compressed and were
+-- gated at their own emission; @ghcjvm\/rts@ and @hs\/@ classes
+-- are outside the emitter gate's scope (HotSpot @-Xverify:all@
+-- remains the live leg for them). Zero subprocesses: the check is
+-- pure Haskell over bytes already in memory.
+verifyStoredBridgeClasses :: [ZipEntryRaw] -> Either String ()
+verifyStoredBridgeClasses entries = case gated of
+  [] -> Right ()
+  _ -> case EmitVerify.verifyClassesAgainst programNames gated of
+    Left why -> refuse why
+    Right _ -> Right ()
+  where
+    gated =
+      [ (stripClassSuffix (zerPath entry), zerPayload entry)
+      | entry <- entries
+      , zerMethod entry == 0
+      , "bridge/" `isPrefixOf` zerPath entry
+      , ".class" `isSuffixOf` zerPath entry
+      ]
+    programNames =
+      [ stripClassSuffix (zerPath entry)
+      | entry <- entries
+      , ".class" `isSuffixOf` zerPath entry
+      ]
+    stripClassSuffix path = take (length path - 6) path
+
 splitSlash :: String -> [String]
 splitSlash [] = [""]
 splitSlash ('/' : rest) = "" : splitSlash rest
@@ -388,6 +422,7 @@ assembleExecutableJarBytes spec = do
       0 -> Right ()
       _ -> refuse "duplicate zip entry across assembly sources"
     mapM_ (checkClassPlacement . zerPath) combined
+    verifyStoredBridgeClasses combined
     case writeJarWithManifestRaw (Just jarMainClass) manifestExtras combined of
       Left why -> refuse why
       Right bytes -> Right bytes
@@ -494,6 +529,7 @@ assembleExecutableJarPrunedBytes bootLinksStoredJar spec = do
       0 -> Right ()
       _ -> refuse "duplicate zip entry across pruned assembly sources"
     mapM_ (checkClassPlacement . zerPath) combined
+    verifyStoredBridgeClasses combined
     case writeJarWithManifestRaw (Just jarMainClass) manifestExtras combined of
       Left why -> refuse why
       Right bytes -> Right bytes
@@ -618,6 +654,7 @@ assembleExecutableJarCachedBytes cache spec = do
     0 -> Right ()
     _ -> refuse "duplicate zip entry across assembly sources"
   mapM_ (checkClassPlacement . zerPath) combined
+  verifyStoredBridgeClasses combined
   case writeJarWithManifestRaw (Just jarMainClass) manifestExtras combined of
     Left why -> refuse why
     Right bytes -> Right bytes
@@ -677,6 +714,7 @@ assembleExecutableJarPrunedCachedBytes cache spec = do
     0 -> Right ()
     _ -> refuse "duplicate zip entry across pruned assembly sources"
   mapM_ (checkClassPlacement . zerPath) combined
+  verifyStoredBridgeClasses combined
   case writeJarWithManifestRaw (Just jarMainClass) manifestExtras combined of
     Left why -> refuse why
     Right bytes -> Right bytes
@@ -705,6 +743,7 @@ spliceExtraJarEntries extraRows jarBytes = do
     0 -> Right ()
     _ -> refuse "duplicate zip entry across extra assembly sources"
   mapM_ (checkClassPlacement . zerPath) combined
+  verifyStoredBridgeClasses combined
   case writeJarWithManifestRaw
          (if hasEntry then Just jarMainClass else Nothing)
          (if hasEntry then manifestExtras else [])
@@ -746,6 +785,7 @@ assemblePrebuiltUserJarBytes spec userJarBytes extraRows = do
       0 -> Right ()
       _ -> refuse "duplicate zip entry across prebuilt assembly sources"
     mapM_ (checkClassPlacement . zerPath) combined
+    verifyStoredBridgeClasses combined
     case writeJarWithManifestRaw (Just jarMainClass) manifestExtras combined of
       Left why -> refuse why
       Right bytes -> Right bytes
@@ -856,6 +896,7 @@ assembleUserRowsJarBytes spec requireEntry rows = do
       0 -> Right ()
       _ -> refuse "duplicate zip entry across user-rows assembly sources"
     mapM_ (checkClassPlacement . zerPath) combined
+    verifyStoredBridgeClasses combined
     case writeJarWithManifestRaw mainClass extras combined of
       Left why -> refuse why
       Right bytes -> Right bytes
@@ -885,6 +926,7 @@ assembleUserRowsJarCachedBytes cache requireEntry rows = do
     0 -> Right ()
     _ -> refuse "duplicate zip entry across user-rows assembly sources"
   mapM_ (checkClassPlacement . zerPath) combined
+  verifyStoredBridgeClasses combined
   case writeJarWithManifestRaw mainClass extras combined of
     Left why -> refuse why
     Right bytes -> Right bytes

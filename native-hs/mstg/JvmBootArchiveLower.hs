@@ -7,12 +7,17 @@ module JvmBootArchiveLower
   ( BootCompileStats (..)
   , compileBootArchiveToJar
   , compileBootArchiveToJarOpt
+  , compileBootArchiveToExecutableJar
   , compileBootDocsToJar
   , compileBootDocsToJarOpt
+  , compileBootDocsToExecutableJar
   ) where
 
+import Data.List (sortOn)
 import qualified Data.ByteString as BS
+import JarWriter (writeJar)
 import Jstg.Ast (AstDoc)
+import JvmEmitVerify (verifyEmittedClasses)
 import MstgAst (MstgModule, jvm25Profile)
 import MstgBridge (toJstgDoc)
 import MstgOpt (MstgOptEnv, defaultOptEnv, defaultPipeline, runMstgPipeline)
@@ -60,13 +65,41 @@ compileBootArchiveToJarOpt modules = do
       Right opt -> Right opt
       Left errs -> Left ("mstg: optimization failed: " ++ show errs)
 
--- | Pack lowered documents (plus the pure-Haskell @BootVerifier@) as
--- a deterministic standalone jar.
+-- | Compile boot-archive modules to a deterministic standalone
+-- @GhcJvmPure.Boot.jar@ whose manifest names the pure-Haskell
+-- @BootVerifier@ as @Main-Class@: @java -jar <boot.jar> <boot.jar>@
+-- loads and links every entry under HotSpot verification
+-- (@-Xverify:all@ is the test-time second leg; see
+-- 'JvmBootVerifyCheck'). Same emission gate as the library jar.
+compileBootArchiveToExecutableJar :: [MstgModule] -> Either String (BS.ByteString, BootCompileStats)
+compileBootArchiveToExecutableJar modules = do
+  docs <- mapM toJstgDoc modules
+  compileBootDocsToExecutableJar docs
+
+-- | Pack lowered documents (plus the pure-Haskell @BootVerifier@)
+-- as a deterministic standalone jar. Every class (verifier
+-- included) clears the 'JvmEmitVerify' emission gate before any
+-- jar byte is written, so a corrupt class fails closed here
+-- instead of at HotSpot load; entry order is ascending path.
 compileBootDocsToJar :: [AstDoc] -> Either String (BS.ByteString, BootCompileStats)
-compileBootDocsToJar docs = do
+compileBootDocsToJar = packBootDocs False
+
+-- | 'compileBootDocsToJar' with @Main-Class: bridge.rt.BootVerifier@
+-- so the archive is directly runnable as an executable jar.
+compileBootDocsToExecutableJar :: [AstDoc] -> Either String (BS.ByteString, BootCompileStats)
+compileBootDocsToExecutableJar = packBootDocs True
+
+packBootDocs :: Bool -> [AstDoc] -> Either String (BS.ByteString, BootCompileStats)
+packBootDocs executable docs = do
   (classes, stats) <- compileBootArchive docs
   (verifierName, verifierBytes) <- bootVerifierClass
-  jar <- jvmClassesToJar ((verifierName, verifierBytes) : classes)
+  let allClasses = (verifierName, verifierBytes) : classes
+      entries = [(name ++ ".class", bytes) | (name, bytes) <- sortOn fst allClasses]
+      dotName = map (\c -> if c == '/' then '.' else c) verifierName
+  _ <- verifyEmittedClasses verifierName allClasses
+  jar <- case executable of
+    False -> jvmClassesToJar allClasses
+    True -> writeJar (Just dotName) entries
   Right (jar, toStats jar stats)
 
 -- | Pack optimized-lowered documents: identical to

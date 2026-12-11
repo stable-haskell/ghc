@@ -25,7 +25,8 @@
 -- are application-loaded (not @Loader@-checked @hs\/@ guest
 -- modules), so their emitter @java\/lang@ surface (@System@,
 -- @Thread@, ...) stays admitted; the two refused exception carriers
--- are refused universally.
+-- are refused for every owner except the @bridge\/rt@ runtime,
+-- which legitimately names @Throwable@ (see 'loaderAllowsRef').
 --
 -- The gate is intentionally dependency-free (@base@ plus
 -- @bytestring@ only): the header and pool reads duplicate the
@@ -68,6 +69,8 @@ module JvmEmitVerify
   , hasEmptyStackMapTable
   , hasThrowableLeak
   , verifyEmittedClasses
+  , verifyClassSet
+  , verifyClassesAgainst
   , loaderJavaAllowlist
   , loaderRtsAllowlist
   , loaderRefusedRefs
@@ -210,18 +213,36 @@ data EmitVerifyReport = EmitVerifyReport
 -- See Note [Emitted-Class Verification Gate].
 verifyEmittedClasses :: String -> [(String, BS.ByteString)] -> Either String EmitVerifyReport
 verifyEmittedClasses mainName classes = do
-  checkNonEmpty classes
-  checkMain (lookup mainName classes)
-  mapM_ (verifyOneClass (map fst classes)) classes
+  report <- verifyClassSet classes
+  case lookup mainName classes of
+    Just _ -> Right report
+    Nothing ->
+      Left ("emit-verify: main class " ++ mainName ++ " missing from program")
+
+-- | Gate an arbitrary class set with no single-main requirement:
+-- non-empty, then 'verifyOneClass' for every entry (the shared core
+-- of 'verifyEmittedClasses'). Jar assemblers that splice previously
+-- emitted classes (boot archive, envelope rows) run this over the
+-- spliced set so a corrupt class fails closed before any jar byte
+-- is written, whoever produced the bytes.
+-- See Note [Emitted-Class Verification Gate].
+verifyClassSet :: [(String, BS.ByteString)] -> Either String EmitVerifyReport
+verifyClassSet classes = verifyClassesAgainst (map fst classes) classes
+
+-- | 'verifyClassSet' against a wider program-name set: jar
+-- assemblers gate only the payloads they can read (the STORED
+-- emitter-produced classes) while references to sibling classes
+-- spliced compressed (the DEFLATED boot archive) still resolve
+-- through the full entry-name set.
+-- See Note [Emitted-Class Verification Gate].
+verifyClassesAgainst :: [String] -> [(String, BS.ByteString)] -> Either String EmitVerifyReport
+verifyClassesAgainst _ [] = Left "emit-verify: empty program has no classes to verify"
+verifyClassesAgainst programNames classes = do
+  mapM_ (verifyOneClass programNames) classes
   Right (EmitVerifyReport (length classes) smt total)
   where
     smt = length (filter (hasStackMapTable . snd) classes)
     total = sum (map (BS.length . snd) classes)
-    checkNonEmpty [] = Left "emit-verify: empty program has no classes to verify"
-    checkNonEmpty (_ : _) = Right ()
-    checkMain Nothing =
-      Left ("emit-verify: main class " ++ mainName ++ " missing from program")
-    checkMain (Just _) = Right ()
 
 -- | Gate one class file: length, magic, v69 version, pool count,
 -- then the @Loader@ allowlist over its @CONSTANT_Class@ references.
@@ -303,7 +324,7 @@ loaderRefusedRefs =
 -- See Note [Emitted-Class Verification Gate].
 loaderAllowsRef :: String -> [String] -> String -> Bool
 loaderAllowsRef owner programNames ref0
-  | core `elem` loaderRefusedRefs = False
+  | refusedCarrier = False
   | length core == 1 = True
   | core `elem` programNames = True
   | anyOwn = True
@@ -315,6 +336,13 @@ loaderAllowsRef owner programNames ref0
   | otherwise = False
   where
     core = coreTypeName ref0
+    -- The @bridge\/rt@ runtime is application-loaded (never
+    -- @Loader@-checked) and legitimately names @Throwable@ (the
+    -- @BootVerifier@ handler); exempt it exactly as
+    -- 'hasThrowableLeak' does. Every other owner still loses the
+    -- refused carriers.
+    refusedCarrier = core `elem` loaderRefusedRefs
+      && not ("bridge/rt/" `isPrefixOf` owner)
     anyOwn = any (startsWithDollar core) programNames
       || startsWithDollar core owner || startsWithDollar owner core
 
