@@ -1952,15 +1952,19 @@ checkScopes flat imps gs = mapM_ checkRef allRefs
           HT_NoExtern -> Left "non-null reference to empty heap type"
           _ -> Right ()
 
--- | Refuse duplicate imports of one @(module, name)@ pair carrying
--- incompatible signatures (exact duplicates are harmless repeats).
+-- | Refuse duplicate imports of one @(module, name)@ pair: with an
+-- incompatible signature, or at all -- an exact repeat is a second
+-- binding for one canonical import key and refuses like the
+-- canonical writer's duplicate-import gate (See Note [W282
+-- rec-group prefix subtyping and import uniqueness]).
 checkImportCompat :: [WasmImport] -> Either String ()
 checkImportCompat = go []
   where
     go _ [] = Right ()
     go seen (w : ws) = case lookup (wiModule w, wiName w) seen of
       Just sig
-        | sig == wiType w -> go seen ws
+        | sig == wiType w ->
+            Left ("duplicate import " ++ wiModule w ++ "." ++ wiName w)
         | otherwise ->
             Left
               ( "incompatible import signature for duplicate import "
@@ -2094,20 +2098,49 @@ checkRecScopes groups = mapM_ checkSubRefs entries
             Left "heap type reference to later rec group"
       _ -> Right ()
 
+-- Note [W282 rec-group prefix subtyping and import uniqueness]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkSub' pinned only the supertype's kind and finality, so a
+-- subtype whose payload disagreed with its supertype -- fewer
+-- struct fields than the parent, a parent field retyped or made
+-- mutable, a mutable array element retyped, a function supertype
+-- with different arity or variance -- verified here yet every
+-- engine refuses it ("sub type must match super type").  The
+-- payload half now refuses fail-closed: struct subtypes repeat
+-- the parent fields as a prefix (the only encoding 'structField'
+-- indexes), each prefix field keeps the parent's mutability and,
+-- for immutable fields, a storage subtype of the parent's (for
+-- mutable fields, the identical storage); an array subtype keeps
+-- the element mutability with the same mutable/immutable rule;
+-- a function subtype keeps both arities, with parameters
+-- contravariant and results covariant over the declared-supertype
+-- closure.  Exact-duplicate @(module, name)@ imports refuse too:
+-- the canonical writer refuses every duplicate import key
+-- (See Note [W276 deterministic multi-module linking] in
+-- 'WasmGcBinaryWriter'), so the verifier no longer lets an exact
+-- repeat shadow the first binding.  A supertype inside the same
+-- rec group (earlier member) stays valid, matching wasmtime.
+-- See Note [W282 rec-group prefix subtyping and import uniqueness].
+--
 -- | Check one subtype: at most one supertype, supertypes precede
--- it, are non-final, and kinds match
--- (See Note [W276 supertype and rec-group fuzz hardening]).
+-- it, are non-final, kinds match, and the payload is a subtype of
+-- the supertype payload (See Note [W276 supertype and rec-group
+-- fuzz hardening]; See Note [W282 rec-group prefix subtyping and
+-- import uniqueness]).
 checkSub :: [SubType] -> Int -> SubType -> Either String ()
 checkSub flat i s
   | length (stSupers s) > 1 = Left "at most one supertype per subtype"
   | otherwise = mapM_ checkSuper (stSupers s)
   where
+    cx = Ctx flat [] [] [] 0 []
     checkSuper sup
       | fromIntegral sup < i = case totalIndexVer flat (fromIntegral sup) of
           Just supS
             | kindOf (stComp supS) /= kindOf (stComp s) ->
                 Left "supertype kind mismatch"
             | stFinal supS -> Left "supertype is final subtype"
+            | not (compSub (stComp s) (stComp supS)) ->
+                Left "subtype does not match supertype"
             | otherwise -> Right ()
           Nothing -> Left "supertype index must precede subtype"
       | otherwise = Left "supertype index must precede subtype"
@@ -2115,6 +2148,26 @@ checkSub flat i s
     kindOf (CT_Struct _) = 0
     kindOf (CT_Array _) = 1
     kindOf (CT_Func _) = 2
+    storageSub :: StorageType -> StorageType -> Bool
+    storageSub (ST_Val a) (ST_Val b) = valSub cx a b
+    storageSub ST_Pack8 ST_Pack8 = True
+    storageSub ST_Pack16 ST_Pack16 = True
+    storageSub _ _ = False
+    fieldSub :: FieldType -> FieldType -> Bool
+    fieldSub f g
+      | ftMut f /= ftMut g = False
+      | ftMut g = ftStorage f == ftStorage g
+      | otherwise = storageSub (ftStorage f) (ftStorage g)
+    compSub :: CompositeType -> CompositeType -> Bool
+    compSub (CT_Struct fs) (CT_Struct gs) =
+      length gs <= length fs && and (zipWith fieldSub fs gs)
+    compSub (CT_Array f) (CT_Array g) = fieldSub f g
+    compSub (CT_Func (FuncType ps rs)) (CT_Func (FuncType qs ss)) =
+      length ps == length qs
+        && length rs == length ss
+        && and (zipWith (\a b -> valSub cx b a) ps qs)
+        && and (zipWith (valSub cx) rs ss)
+    compSub _ _ = False
 
 -- | Resolve a defined function's signature.
 definedSig :: [SubType] -> WasmFunc -> Either String FuncType

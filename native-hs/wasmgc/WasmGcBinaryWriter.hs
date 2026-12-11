@@ -364,23 +364,21 @@ checkDispatchBounds mod_ =
       | lab < fromIntegral depth = Right ()
       | otherwise =
           Left ("writer: " ++ what ++ " label out of range: " ++ show lab)
-    -- Field bound for one struct type: the larger of its own field
-    -- list and the supertype-chain total (encodings either repeat
-    -- inherited fields or list only new ones); a cycle or a
-    -- non-struct supertype refuses instead of looping.
+    -- Field bound for one struct type: exactly its own field list
+    -- (See Note [W282 rec-group prefix subtyping and import
+    -- uniqueness] in 'WasmGcVerifier': subtypes repeat inherited
+    -- fields as a prefix, so inherited fields are already inside
+    -- the own list); the supertype chain is still walked so a
+    -- cycle or a non-struct supertype refuses instead of looping.
     fieldBound seen idx
       | idx `elem` seen = Left ("writer: cyclic supertype chain at type: " ++ show idx)
       | otherwise = case indexList flat (fromIntegral idx) of
           Nothing -> Left ("writer: struct type index out of range: " ++ show idx)
           Just sub -> case stComp sub of
             CT_Struct own -> do
-              supers <- mapM (fieldBound (idx : seen)) (stSupers sub)
-              Right (length own + sum supers)
+              _ <- mapM (fieldBound (idx : seen)) (stSupers sub)
+              Right (length own)
             _ -> Left ("writer: field access on non-struct type: " ++ show idx)
-    -- The bound above is the own-plus-chain total: exact for
-    -- new-fields-only subtype encodings, and widened by the
-    -- inherited prefix for repeat-inherited encodings like ours;
-    -- the verifier keeps the exact field typing authoritative.
     checkField idx fld = do
       bound <- fieldBound [] idx
       case fromIntegral fld < bound of
