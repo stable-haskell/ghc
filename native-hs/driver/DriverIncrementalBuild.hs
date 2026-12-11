@@ -9,12 +9,23 @@
 -- (INV-COMP-006). See Note [Unified driver incremental execution].
 module DriverIncrementalBuild
   ( IncrementalBuild (..)
+  , BuildOptTier (..)
+  , buildOptTierName
+  , defaultBuildOptTier
+  , optTierOfArgv
+  , optTierOfPlan
+  , TieredClosure (..)
   , runIncrementalBuild
+  , runIncrementalBuildTiered
   , runIncrementalBuildArgv
   , verifyIncrementalBuild
+  , verifyIncrementalBuildTiered
   , renderIncrementalBuild
   , driverIncrementalBuildSelfCheck
+  , driverIncrementalBuildOptTierSelfCheck
   ) where
+
+import Data.List (isPrefixOf)
 
 import DriverClosure (ClosureReceipt (..), UnitKey (..), closeDriverPlan)
 import DriverIncremental
@@ -59,6 +70,74 @@ import UnifiedCli (CompilerJob (..), UnifiedDriverPlan (..), planUnifiedDriver)
 -- keys]); consumers that need integrity must still compare CAS
 -- digests. Nothing here spawns a process or reads a file.
 
+-- Note [Unified driver incremental opt tiers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The @-O@ tier changes optimized output, so it is part of cache
+-- identity (INV-COMP-008), but closure unit keys do not cover argv.
+-- A bare 'ClosureReceipt' therefore carries no tier provenance and
+-- must never be reused for an explicitly tiered plan: the plain
+-- entry points treat such a previous receipt as cold (rebuild all,
+-- never an error, never a stale serve). Callers that know the tier
+-- a receipt was built at wrap it in 'TieredClosure' and use
+-- 'runIncrementalBuildTiered': same tier reuses, a switched tier
+-- rebuilds cleanly. No @-O@ flag keeps the legacy default tier and
+-- the legacy untagged-reuse behaviour. Every build records its tier
+-- in 'ibOptTier' and in the receipt line, and verification refuses
+-- a build whose tier is not the plan's tier. Unsupported @-O...@
+-- spellings (@-O3@, @-Ofast@, ...) fail closed at the @cli@ stage.
+
+-- | Optimization tier of one compile job (see
+-- Note [Unified driver incremental opt tiers]).
+data BuildOptTier = BuildO0 | BuildO1 | BuildO2 deriving (Eq, Ord, Show)
+
+-- | Tier spelling used in receipt lines.
+buildOptTierName :: BuildOptTier -> String
+buildOptTierName BuildO0 = "-O0"
+buildOptTierName BuildO1 = "-O1"
+buildOptTierName BuildO2 = "-O2"
+
+-- | Tier when argv carries no @-O@ flag (legacy default pipeline).
+defaultBuildOptTier :: BuildOptTier
+defaultBuildOptTier = BuildO2
+
+-- | Scan argv for @-O@ flags: the last one wins, bare @-O@ is
+-- @-O1@, and the result records whether any tier was explicit.
+-- Any other @-O...@ spelling is refused. Total.
+optTierOfArgv :: [String] -> Either String (BuildOptTier, Bool)
+optTierOfArgv = foldl step (Right (defaultBuildOptTier, False))
+  where
+    step :: Either String (BuildOptTier, Bool) -> String -> Either String (BuildOptTier, Bool)
+    step acc@Left {} _ = acc
+    step acc@(Right _) arg
+      | arg == "-O" = Right (BuildO1, True)
+      | arg == "-O0" = Right (BuildO0, True)
+      | arg == "-O1" = Right (BuildO1, True)
+      | arg == "-O2" = Right (BuildO2, True)
+      | "-O" `isPrefixOf` arg =
+          Left ("opt tier: unsupported flag " ++ arg ++ " (want -O0, -O1 or -O2)")
+      | otherwise = acc
+
+-- | Tier of a driver plan, with explicitness. Daemon plans carry
+-- no compile argv and refuse. Total.
+optTierOfPlan :: UnifiedDriverPlan -> Either String (BuildOptTier, Bool)
+optTierOfPlan (PlanCompileJob job) = optTierOfArgv (cjArgv job)
+optTierOfPlan (PlanServeDaemon _) =
+  Left "opt tier: daemon plan carries no compile argv"
+
+-- | Tier of a plan when one is determinate; 'Nothing' for daemon
+-- plans and unsupported @-O@ spellings.
+planTier :: UnifiedDriverPlan -> Maybe BuildOptTier
+planTier plan = case optTierOfPlan plan of
+  Right (tier, _) -> Just tier
+  Left _ -> Nothing
+
+-- | A closure receipt tagged with the tier it was built at: the
+-- tier provenance a bare 'ClosureReceipt' lacks.
+data TieredClosure = TieredClosure
+  { tcTier :: !BuildOptTier
+  , tcClosure :: !ClosureReceipt
+  } deriving (Eq, Show)
+
 -- | Result of executing an incremental plan.
 data IncrementalBuild = IncrementalBuild
   { ibPlan :: !IncrementalPlan
@@ -66,26 +145,61 @@ data IncrementalBuild = IncrementalBuild
   , ibEmitted :: !(Maybe DriverEmission)
   , ibExe :: !ExeReceipt
   , ibReceipt :: !String
+  , ibOptTier :: !BuildOptTier
   } deriving (Eq, Show)
 
--- | Execute an incremental build. See Note [Unified driver incremental execution].
+-- | Execute an incremental build at the plan's opt tier (see Note [Unified driver incremental execution] and the opt-tiers note below): an untagged previous
+-- receipt is reused only for a plan with no explicit @-O@ flag; an
+-- explicitly tiered plan rebuilds cold rather than risk serving
+-- another tier's output, and unsupported @-O@ spellings refuse at
+-- the @cli@ stage.
 runIncrementalBuild
   :: UnifiedDriverPlan -> Maybe ClosureReceipt -> [MstgInput]
   -> [(String, [String])] -> [String] -> Either DriverDiag IncrementalBuild
-runIncrementalBuild plan prev inputs deps boot = case planIncremental plan prev inputs deps boot of
-  Left diag -> Left diag
-  Right iplan -> case emitRebuilt iplan of
-    Left err -> Left (asDriverDiag "mstg" err)
-    Right emitted ->
-      let closure = ipClosure iplan
-          reused = [u | u <- crUnits closure, ukModule u `elem` ipCached iplan]
-      in Right IncrementalBuild
-           { ibPlan = iplan
-           , ibReused = reused
-           , ibEmitted = emitted
-           , ibExe = crExe closure
-           , ibReceipt = receiptOf iplan emitted
-           }
+runIncrementalBuild plan prev inputs deps boot = case plan of
+  PlanCompileJob job -> case optTierOfArgv (cjArgv job) of
+    Left refusal -> Left (asDriverDiag "cli" refusal)
+    Right (tier, explicit) ->
+      buildWithTier tier (if explicit then Nothing else prev) plan inputs deps boot
+  PlanServeDaemon _ -> buildWithTier defaultBuildOptTier prev plan inputs deps boot
+
+-- | Execute an incremental build reusing a tier-tagged previous
+-- closure only when its tier is the plan's tier; a switched tier is
+-- a clean cold rebuild. See Note [Unified driver incremental execution] and
+-- Note [Unified driver incremental opt tiers].
+runIncrementalBuildTiered
+  :: UnifiedDriverPlan -> Maybe TieredClosure -> [MstgInput]
+  -> [(String, [String])] -> [String] -> Either DriverDiag IncrementalBuild
+runIncrementalBuildTiered plan prevTiered inputs deps boot = case plan of
+  PlanCompileJob job -> case optTierOfArgv (cjArgv job) of
+    Left refusal -> Left (asDriverDiag "cli" refusal)
+    Right (tier, _) -> buildWithTier tier effectivePrev plan inputs deps boot
+      where
+        effectivePrev = case prevTiered of
+          Just tagged | tcTier tagged == tier -> Just (tcClosure tagged)
+          _ -> Nothing
+  PlanServeDaemon _ -> buildWithTier defaultBuildOptTier Nothing plan inputs deps boot
+
+-- | Shared build core at an already-resolved tier.
+buildWithTier
+  :: BuildOptTier -> Maybe ClosureReceipt -> UnifiedDriverPlan -> [MstgInput]
+  -> [(String, [String])] -> [String] -> Either DriverDiag IncrementalBuild
+buildWithTier tier prev plan inputs deps boot =
+  case planIncremental plan prev inputs deps boot of
+    Left diag -> Left diag
+    Right iplan -> case emitRebuilt iplan of
+      Left err -> Left (asDriverDiag "mstg" err)
+      Right emitted ->
+        let closure = ipClosure iplan
+            reused = [u | u <- crUnits closure, ukModule u `elem` ipCached iplan]
+        in Right IncrementalBuild
+             { ibPlan = iplan
+             , ibReused = reused
+             , ibEmitted = emitted
+             , ibExe = crExe closure
+             , ibReceipt = receiptOf tier iplan emitted
+             , ibOptTier = tier
+             }
   where
     emitRebuilt :: IncrementalPlan -> Either String (Maybe DriverEmission)
     emitRebuilt iplan = case [i | i <- inputs, miModule i `elem` ipRebuilt iplan] of
@@ -101,12 +215,13 @@ runIncrementalBuildArgv argv prev inputs deps boot = case planUnifiedDriver argv
   Left refusal -> Left (asDriverDiag "cli" refusal)
   Right plan -> runIncrementalBuild plan prev inputs deps boot
 
-receiptOf :: IncrementalPlan -> Maybe DriverEmission -> String
-receiptOf iplan emitted =
+receiptOf :: BuildOptTier -> IncrementalPlan -> Maybe DriverEmission -> String
+receiptOf tier iplan emitted =
   "build: incremental reused=" ++ show (length (ipCached iplan))
     ++ " emitted=" ++ show (maybe 0 (length . laModules . deArtifact) emitted)
     ++ " key=" ++ crKey (ipClosure iplan)
     ++ " package=" ++ lrPackage (erLink (crExe (ipClosure iplan)))
+    ++ " opt=" ++ buildOptTierName tier
 
 -- | Re-run the build and refuse on any difference.
 -- See Note [Unified driver incremental execution].
@@ -115,6 +230,7 @@ verifyIncrementalBuild
   -> [(String, [String])] -> [String] -> Either String ()
 verifyIncrementalBuild claimed plan prev inputs deps boot
   | any (`notElem` previousUnits) (ibReused claimed) = Left "build: reused unit not in previous closure"
+  | Just tier <- planTier plan, ibOptTier claimed /= tier = Left "build: stale opt tier"
   | otherwise = case runIncrementalBuild plan prev inputs deps boot of
       Left diag -> Left (show diag)
       Right fresh -> case verifyIncrementalPlan (ibPlan claimed) plan prev inputs deps boot of
@@ -125,11 +241,38 @@ verifyIncrementalBuild claimed plan prev inputs deps boot
     previousUnits = maybe [] crUnits prev
     compareWith :: IncrementalBuild -> Either String ()
     compareWith fresh
+      | ibOptTier claimed /= ibOptTier fresh = Left "build: stale opt tier"
       | ibReused claimed /= ibReused fresh = Left "build: stale reused units"
       | ibEmitted claimed /= ibEmitted fresh = Left "build: stale emission"
       | ibExe claimed /= ibExe fresh = Left "build: stale executable receipt"
       | ibReceipt claimed /= ibReceipt fresh = Left "build: stale receipt line"
       | otherwise = Right ()
+
+-- | Tiered counterpart of 'verifyIncrementalBuild': the claimed
+-- tier must be the plan's tier, reused units must come from the
+-- tagged previous closure (or none, when the tier switched), and
+-- the re-derived tiered build must match field for field. See
+-- Note [Unified driver incremental opt tiers].
+verifyIncrementalBuildTiered
+  :: IncrementalBuild -> UnifiedDriverPlan -> Maybe TieredClosure -> [MstgInput]
+  -> [(String, [String])] -> [String] -> Either String ()
+verifyIncrementalBuildTiered claimed plan prevTiered inputs deps boot
+  | any (`notElem` previousUnits) (ibReused claimed) =
+      Left "build: reused unit not in previous closure"
+  | Just tier <- planTier plan, ibOptTier claimed /= tier =
+      Left "build: stale opt tier"
+  | otherwise = case runIncrementalBuildTiered plan prevTiered inputs deps boot of
+      Left diag -> Left (show diag)
+      Right fresh
+        | ibOptTier claimed /= ibOptTier fresh -> Left "build: stale opt tier"
+        | ibReused claimed /= ibReused fresh -> Left "build: stale reused units"
+        | ibEmitted claimed /= ibEmitted fresh -> Left "build: stale emission"
+        | ibExe claimed /= ibExe fresh -> Left "build: stale executable receipt"
+        | ibReceipt claimed /= ibReceipt fresh -> Left "build: stale receipt line"
+        | otherwise -> Right ()
+  where
+    previousUnits :: [UnitKey]
+    previousUnits = maybe [] (crUnits . tcClosure) prevTiered
 
 -- | One deterministic status line.
 renderIncrementalBuild :: IncrementalBuild -> String
@@ -175,5 +318,58 @@ driverIncrementalBuildSelfCheck =
     build job p ins = runIncrementalBuild job p ins deps ["Prelude"]
     warm :: [MstgInput] -> Either DriverDiag IncrementalBuild
     warm ins = prevOf >>= \c -> build jvmJob (Just c) ins
+    emittedCount :: IncrementalBuild -> Int
+    emittedCount b = maybe 0 (length . laModules . deArtifact) (ibEmitted b)
+
+-- | Opt-tier self-check rows (see Note [Unified driver incremental
+-- opt tiers]): same tier hits, switched tier rebuilds cleanly,
+-- untagged reuse across an explicit tier never leaks, unsupported
+-- tiers refuse, and tiered verification catches a forged tier.
+driverIncrementalBuildOptTierSelfCheck :: [SelfCheckItem]
+driverIncrementalBuildOptTierSelfCheck =
+  [ SelfCheckItem "tier-same-tier-reuses"
+      (fmap (\b -> (length (ibReused b), ibOptTier b)) (tieredJob BuildO2 (Just (TieredClosure BuildO2 sampleClosure))) == Right (2, BuildO2))
+  , SelfCheckItem "tier-switch-rebuilds-all"
+      (fmap (\b -> (length (ibReused b), emittedCount b)) (tieredJob BuildO2 (Just (TieredClosure BuildO0 sampleClosure))) == Right (0, 2))
+  , SelfCheckItem "tier-untagged-explicit-rebuilds-all"
+      (fmap (\b -> (length (ibReused b), emittedCount b, ibOptTier b)) (buildAt BuildO0 (Just sampleClosure)) == Right (0, 2, BuildO0))
+  , SelfCheckItem "tier-absent-legacy-reuse"
+      (fmap (\b -> (length (ibReused b), ibOptTier b)) (build plainJob (Just sampleClosure)) == Right (2, BuildO2))
+  , SelfCheckItem "tier-unsupported-refuses-cli"
+      (either ddStage (const "") (buildAt' ["-O3", "--make", "Foo.hs"] Nothing) == "cli")
+  , SelfCheckItem "tier-verify-forged-tier"
+      (case (tieredJob BuildO2 (Just (TieredClosure BuildO2 sampleClosure)), sampleClosure) of
+        (Right b, c) -> verifyIncrementalBuildTiered b { ibOptTier = BuildO0 } (jobAt BuildO2) (Just (TieredClosure BuildO2 c)) sampleTwo deps' ["Prelude"] == Left "build: stale opt tier"
+        _ -> False)
+  , SelfCheckItem "tier-verify-fresh"
+      (case (tieredJob BuildO1 (Just (TieredClosure BuildO1 sampleClosure)), sampleClosure) of
+        (Right b, c) -> verifyIncrementalBuildTiered b (jobAt BuildO1) (Just (TieredClosure BuildO1 c)) sampleTwo deps' ["Prelude"] == Right ()
+        _ -> False)
+  , SelfCheckItem "tier-last-flag-wins"
+      (optTierOfArgv ["-O0", "-O2"] == Right (BuildO2, True) && optTierOfArgv ["-O"] == Right (BuildO1, True))
+  ]
+  where
+    sampleTwo :: [MstgInput]
+    sampleTwo = [MstgInput "LibA" ["f", "g"], MstgInput "Main" ["main"]]
+    deps' :: [(String, [String])]
+    deps' = [("Main", ["LibA"])]
+    plainJob :: UnifiedDriverPlan
+    plainJob = PlanCompileJob (CompilerJob BackendJvm ["--make", "Foo.hs"])
+    jobAt :: BuildOptTier -> UnifiedDriverPlan
+    jobAt tier = PlanCompileJob (CompilerJob BackendJvm [buildOptTierName tier, "--make", "Foo.hs"])
+    sampleClosure :: ClosureReceipt
+    sampleClosure = case closeDriverPlan plainJob sampleTwo deps' ["Prelude"] of
+      Right c -> c
+      Left _ -> ClosureReceipt
+        (ExeReceipt (LinkReceipt (DriverEmission (LegArtifact BackendJvm [] 0 "" "" 0) "") [] [] "" "") "" "")
+        [] "" ""
+    build :: UnifiedDriverPlan -> Maybe ClosureReceipt -> Either DriverDiag IncrementalBuild
+    build job prev = runIncrementalBuild job prev sampleTwo deps' ["Prelude"]
+    buildAt :: BuildOptTier -> Maybe ClosureReceipt -> Either DriverDiag IncrementalBuild
+    buildAt tier prev = build (jobAt tier) prev
+    buildAt' :: [String] -> Maybe ClosureReceipt -> Either DriverDiag IncrementalBuild
+    buildAt' argv prev = build (PlanCompileJob (CompilerJob BackendJvm argv)) prev
+    tieredJob :: BuildOptTier -> Maybe TieredClosure -> Either DriverDiag IncrementalBuild
+    tieredJob tier prev = runIncrementalBuildTiered (jobAt tier) prev sampleTwo deps' ["Prelude"]
     emittedCount :: IncrementalBuild -> Int
     emittedCount b = maybe 0 (length . laModules . deArtifact) (ibEmitted b)

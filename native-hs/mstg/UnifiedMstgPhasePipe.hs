@@ -94,6 +94,21 @@ module UnifiedMstgPhasePipe
   , casLookupDagKey
   , casStoreDagModules
   , casProbeDag
+  , OptTier (..)
+  , optTierName
+  , optTierLevel
+  , optTierForArg
+  , optSelectionForTier
+  , optTierOfSelection
+  , defaultOptTier
+  , optTierTarget
+  , casEpochKeyOpt
+  , casLookupEpochOpt
+  , casInsertEpochOpt
+  , casProbeEpochOpt
+  , casDagPlanModulesOpt
+  , casStoreDagModulesOpt
+  , casProbeDagOpt
   , StagePipeOpts (..)
   , defaultStagePipeOpts
   , parseStagePipeArgs
@@ -111,6 +126,7 @@ import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (isPrefixOf, isSuffixOf, sort, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (mapMaybe)
+import Data.Word (Word8)
 import qualified Data.Set as Set
 import qualified DeclSccToMstg as Decl
 import Jstg.Ast (bootArchiveAstEnvelope, readAstDocWithEnvelope)
@@ -124,7 +140,7 @@ import System.IO (hFlush, hSetBinaryMode, stdin, stdout)
 import MstgDriverPipeline (driverOutputName, parseOptMstg, resolvePasses)
 import MstgLint (lintModule, malformedBinderInput)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, runMstgPipeline)
-import PkgCasWriter (CasDagPlan (..), CasDagSpec (..), CasFingerprint, casKeyHex, casTargetKey, planCasDag)
+import PkgCasWriter (CasDagPlan (..), CasDagSpec (..), CasFingerprint (..), casKeyHex, casTargetKey, planCasDag)
 
 -- ---------------------------------------------------------------------------
 -- Phase table: StgToMstg -> MstgOpt
@@ -292,6 +308,15 @@ parsePipeArgs = go defaultPipeOptions []
                                else "--opt-mstg" ++ drop 5 arg) of
             Left why -> Left why
             Right sel -> go (opts {poOptSel = Just sel}) paths rest
+      -- @-O0@/@-O1@/@-O2@ (and the GHC @-O@ = @-O1@ spelling) select the
+      -- opt tier through the shared pass selection; the last tier or
+      -- @--opt-mstg@ flag wins. Any other @-O...@ spelling fails closed
+      -- instead of silently degrading to the default pipeline (see
+      -- Note [Opt-tier CAS isolation]).
+      | Just tier <- optTierForArg arg =
+          go (opts {poOptSel = Just (optSelectionForTier tier)}) paths rest
+      | "-O" `isPrefixOf` arg =
+          Left ("unsupported opt tier flag: " ++ arg ++ " (want -O0, -O1 or -O2)")
       | "-" `isPrefixOf` arg = Left ("unknown pipe flag: " ++ arg)
       | otherwise = go opts (arg : paths) rest
     need1 _ [] _ = Left "missing argument to flag"
@@ -1434,6 +1459,117 @@ casProbeDag fp target store mms = do
             Nothing -> True
         ]
   Right (misses, CasStats (length mms - length misses) (length misses))
+
+-- ------------------------------------------------------------ opt tiers
+
+-- Note [Opt-tier CAS isolation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The optimization tier (@-O0@\/@-O1@\/@-O2@) changes the optimized
+-- module bytes, so it is part of the cache identity (INV-COMP-008):
+-- an entry stored under one tier must never serve another. The plain
+-- epoch\/DAG keys above bind fingerprint, target and exact module
+-- bytes, but a caller-built fingerprint may carry @cfOptLevel = 0@
+-- regardless of the tier actually run, so the tiered keys here bind
+-- the tier twice over: 'optTierTarget' suffixes the target string fed
+-- to 'casTargetKey', and @cfOptLevel@ is overridden with the tier
+-- level. Either alone separates the tiers; together they stay
+-- separated even if one binding site is bypassed. Switching tiers is
+-- a clean miss (rebuild), never an error and never a stale serve.
+-- The tier also selects the pass pipeline through 'optSelectionForTier'
+-- (@-O0@: no passes; @-O1@: the cheap peephole pass only; @-O2@: the
+-- default full pipeline), so the stored optimized bytes themselves
+-- differ, not merely their keys.
+
+-- | Optimization tier selectable by @-O0@\/@-O1@\/@-O2@.
+data OptTier = Opt0 | Opt1 | Opt2 deriving (Eq, Ord, Show)
+
+-- | Tier spelling used in target suffixes and diagnostics.
+optTierName :: OptTier -> String
+optTierName Opt0 = "-O0"
+optTierName Opt1 = "-O1"
+optTierName Opt2 = "-O2"
+
+-- | Tier level bound into the CAS fingerprint profile.
+optTierLevel :: OptTier -> Word8
+optTierLevel Opt0 = 0
+optTierLevel Opt1 = 1
+optTierLevel Opt2 = 2
+
+-- | The tier an @-O@ flag spelling selects: @-O@ alone is the GHC
+-- @-O1@ spelling; anything else (@-O3@, @-Ofast@, ...) is 'Nothing'.
+optTierForArg :: String -> Maybe OptTier
+optTierForArg "-O" = Just Opt1
+optTierForArg "-O0" = Just Opt0
+optTierForArg "-O1" = Just Opt1
+optTierForArg "-O2" = Just Opt2
+optTierForArg _ = Nothing
+
+-- | Pass selection for a tier, in the 'PipeOptions' @poOptSel@ shape
+-- (outer 'Just' records that a tier flag was given).
+optSelectionForTier :: OptTier -> Maybe [String]
+optSelectionForTier Opt0 = Just ["none"]
+optSelectionForTier Opt1 = Just ["peephole"]
+optSelectionForTier Opt2 = Nothing
+
+-- | The tier a pass selection came from, when it is exactly one of
+-- the tier spellings; 'Nothing' for custom pass lists. The absent
+-- selection (flag never given) is the default @-O2@ pipeline.
+optTierOfSelection :: Maybe (Maybe [String]) -> Maybe OptTier
+optTierOfSelection Nothing = Just Opt2
+optTierOfSelection (Just Nothing) = Just Opt2
+optTierOfSelection (Just (Just [])) = Just Opt0
+optTierOfSelection (Just (Just ["none"])) = Just Opt0
+optTierOfSelection (Just (Just ["peephole"])) = Just Opt1
+optTierOfSelection (Just (Just _)) = Nothing
+
+-- | The tier when no @-O@ flag is given: the previous default
+-- (full pipeline) behaviour, named @-O2@.
+defaultOptTier :: OptTier
+defaultOptTier = Opt2
+
+-- | Target string namespaced by tier, e.g. @jvm25\/-O0@.
+optTierTarget :: String -> OptTier -> String
+optTierTarget target tier = target ++ "/" ++ optTierName tier
+
+-- | Tier-bound epoch key: see Note [Opt-tier CAS isolation].
+casEpochKeyOpt :: CasFingerprint -> String -> OptTier -> MstgModule -> String
+casEpochKeyOpt fp target tier mm =
+  casKeyHex (casTargetKey (fp {cfOptLevel = optTierLevel tier})
+    (optTierTarget target tier) (casDagUnitId mm) (encodeBmstgBytes mm) [])
+
+-- | Tier-scoped lookup: a hit under a different tier is a miss.
+casLookupEpochOpt :: CasFingerprint -> String -> OptTier -> CasStore -> MstgModule -> Maybe BS.ByteString
+casLookupEpochOpt fp target tier (CasStore store) mm =
+  Map.lookup (casEpochKeyOpt fp target tier mm) store
+
+-- | Insert bytes under their tier-bound epoch key.
+casInsertEpochOpt :: CasFingerprint -> String -> OptTier -> CasStore -> MstgModule -> BS.ByteString -> CasStore
+casInsertEpochOpt fp target tier (CasStore store) mm bytes =
+  CasStore (Map.insert (casEpochKeyOpt fp target tier mm) bytes store)
+
+-- | Split modules into tier-scoped epoch misses with hit\/miss counts.
+casProbeEpochOpt :: CasFingerprint -> String -> OptTier -> CasStore -> [MstgModule] -> ([MstgModule], CasStats)
+casProbeEpochOpt fp target tier store mms =
+  (misses, CasStats hits (length misses))
+  where
+    misses = [mm | mm <- mms, casLookupEpochOpt fp target tier store mm == Nothing]
+    hits = length mms - length misses
+
+-- | DAG plan under a tier-namespaced target (see
+-- Note [Opt-tier CAS isolation]).
+casDagPlanModulesOpt :: CasFingerprint -> String -> OptTier -> [MstgModule] -> Either String [CasDagModulePlan]
+casDagPlanModulesOpt fp target tier =
+  casDagPlanModules (fp {cfOptLevel = optTierLevel tier}) (optTierTarget target tier)
+
+-- | Insert a batch under its tier-bound DAG keys.
+casStoreDagModulesOpt :: CasFingerprint -> String -> OptTier -> CasStore -> [MstgModule] -> Either String CasStore
+casStoreDagModulesOpt fp target tier store mms =
+  casStoreDagModules (fp {cfOptLevel = optTierLevel tier}) (optTierTarget target tier) store mms
+
+-- | Split a batch into tier-scoped DAG misses with hit\/miss counts.
+casProbeDagOpt :: CasFingerprint -> String -> OptTier -> CasStore -> [MstgModule] -> Either String ([MstgModule], CasStats)
+casProbeDagOpt fp target tier store mms =
+  casProbeDag (fp {cfOptLevel = optTierLevel tier}) (optTierTarget target tier) store mms
 
 -- | Digest of one topo layer: OS SHA-256 over the member canonical
 -- bytes concatenated in ascending digest order, so layer order and file
