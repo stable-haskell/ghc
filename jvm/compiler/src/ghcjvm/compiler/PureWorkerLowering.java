@@ -195,6 +195,16 @@ final class PureWorkerLowering {
    */
   static final int PURE_HEADROOM = 512;
 
+  /**
+   * w279-s2b bound: maximum acyclic nested-helper chain length admitted as
+   * {@code $pureRec} without a cycle (wrapper -> wrapper -> ... -> leaf).
+   * Fellow acyclic calls pass {@code depth - 1} exactly like mutual-tail
+   * calls, so Java frames stay bounded by {@link #MAX_PURE_DEPTH} regardless
+   * (INV-STACK-004); the cap only bounds emitted worker count per chain.
+   * Cyclic SCC admission is unchanged and does not consume this budget.
+   */
+  static final int MAX_ACYCLIC_PURE_CHAIN = 8;
+
   /*
    * W21-5 binary-call guard amortization (graduate, committed on): one
    * dominance-proven depth check is shared across sibling recursive calls
@@ -2080,9 +2090,8 @@ final class PureWorkerLowering {
       admit.put(k, nodes.contains(k) && Boolean.TRUE.equals(cyclic.get(k)));
     }
     changedFixpoint(fns, succ, leaf, sig, blocked, comp, admit, layers);
-    if (!admit.containsValue(true)) {
-      return rec;
-    }
+    // w279-s2b: no early return when no cyclic member admits: acyclic
+    // nested-helper chains below still need callerSucc/compExternal.
     // External-caller gate at SCC granularity: an SCC is emitted when any
     // member has a caller outside the SCC (a THUNK/CAF caller, a driver, or
     // a member of another SCC). A self-contained SCC keeps eager $direct.
@@ -2113,7 +2122,97 @@ final class PureWorkerLowering {
         layers.put(k, "PURE_REC_INTERNAL");
       }
     }
+    // w279-s2b: acyclic nested pure numeric helpers (spectral-norm
+    // at/au/av-style wrappers, fannkuch-style perm helpers) previously got
+    // no worker at all: not leaves (they call), not cyclic (no $pureRec).
+    // Admit them under the same $pureRec contract when every target is a
+    // $pure leaf, an admitted cyclic member, or a fellow admitted acyclic
+    // wrapper, the chain stays within MAX_ACYCLIC_PURE_CHAIN, and an
+    // outside caller exists. Fellow calls pass depth-1 (INV-STACK-004).
+    admitAcyclicPureChains(fns, succ, callerSucc, comp, cyclic, nodes, leaf, sig, blocked,
+        rec, layers);
     return rec;
+  }
+
+  /** w279-s2b: least-fixpoint acyclic-chain admission (see {@link #pureRecScc}). */
+  private static void admitAcyclicPureChains(
+      Map<String, Closure> fns,
+      Map<String, Set<String>> succ,
+      Map<String, Set<String>> callerSucc,
+      Map<String, Integer> comp,
+      Map<String, Boolean> cyclic,
+      Set<String> nodes,
+      Map<String, Boolean> leaf,
+      Map<String, Boolean> sig,
+      Predicate<String> blocked,
+      Map<String, Boolean> rec,
+      Map<String, String> layers) {
+    Map<String, Integer> depth = new HashMap<>();
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (String m : fns.keySet()) {
+        if (Boolean.TRUE.equals(rec.get(m)) || !nodes.contains(m)
+            || Boolean.TRUE.equals(cyclic.get(m)) || Boolean.TRUE.equals(leaf.get(m))) {
+          continue;
+        }
+        Set<String> targets = succ.getOrDefault(m, Set.of());
+        if (targets.isEmpty()) {
+          continue;
+        }
+        int d = 0;
+        boolean ok = true;
+        for (String t : targets) {
+          if (Boolean.TRUE.equals(rec.get(t))) {
+            d = Math.max(d, depth.getOrDefault(t, 0));
+          } else if (Boolean.TRUE.equals(leaf.get(t)) && Boolean.TRUE.equals(sig.get(t))
+              && !blocked.test(t)) {
+            // Terminal $pure leaf: depth 0, no depth charge at the call.
+          } else {
+            ok = false;
+            break;
+          }
+        }
+        if (!ok || depth.containsKey(m)) {
+          continue;
+        }
+        if (d + 1 > MAX_ACYCLIC_PURE_CHAIN) {
+          layers.put(m, "PURE_REC_ACYCLIC_DEPTH");
+          continue;
+        }
+        if (!acyclicHasExternalCaller(m, comp, succ, callerSucc)) {
+          layers.put(m, "PURE_REC_ACYCLIC_INTERNAL");
+          continue;
+        }
+        depth.put(m, d + 1);
+        rec.put(m, true);
+        changed = true;
+      }
+    }
+  }
+
+  /** w279-s2b: outside-component caller test for an acyclic singleton. */
+  private static boolean acyclicHasExternalCaller(
+      String m,
+      Map<String, Integer> comp,
+      Map<String, Set<String>> succ,
+      Map<String, Set<String>> callerSucc) {
+    Integer cm = comp.get(m);
+    for (Map.Entry<String, Set<String>> e : callerSucc.entrySet()) {
+      if (e.getValue().contains(m) && !equalsComp(comp.get(e.getKey()), cm)) {
+        return true;
+      }
+    }
+    for (Map.Entry<String, Set<String>> e : succ.entrySet()) {
+      if (e.getValue().contains(m) && !equalsComp(comp.get(e.getKey()), cm)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean equalsComp(Integer a, Integer b) {
+    return a != null && a.equals(b);
   }
 
   /** Greatest-fixpoint pruning for {@code $pureRec} admission (see above). */

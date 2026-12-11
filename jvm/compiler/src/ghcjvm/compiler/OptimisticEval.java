@@ -92,6 +92,14 @@ public final class OptimisticEval {
   public static final int TIER2_NODE_BUDGET = 16;
 
   /**
+   * w279-s2b bound: maximum distinct-callee head-call inlines in one Tier-2
+   * chain (nested pure numeric wrappers f -> g -> h -> total tree). The
+   * distinct-callee set forbids cycles and the final tree must still prove
+   * Tier-1 total under {@link #TIER2_NODE_BUDGET}, so bottom is preserved.
+   */
+  public static final int MAX_TIER2_CHAIN = 4;
+
+  /**
    * Master switch, on by default in production compilation, {@code ghcd} and
    * CLI {@code Codegen}: {@code -Dghcjvm.optimisticEval=false} keeps every
    * thunk lazy (the retired legacy escape hatch always reads as unset).
@@ -331,32 +339,37 @@ public final class OptimisticEval {
       if (integerLet != null) {
         return integerLet;
       }
-      // B3: two-level Tier-2 speculation. A pure small wrapper calling a
-      // second pure small wrapper (f -> g -> total tree) inlines twice
-      // under the same node budget; every level re-checks self-reference
-      // and the final tree must still prove Tier-1 total, so bottom is
-      // preserved exactly as for one level. The second level only runs
-      // for a different callee than the head call (a recursive helper
-      // re-inline would merely restate the same call), and anything
-      // deeper or partial falls through to guarded Tier-1, else lazy.
-      String headKey = headCalleeKey(body);
-      Expr inlined = inlineHeadCall(body, ctx);
-      boolean speculated = inlined != null;
-      for (int level = 0; inlined != null && level < 2; level++) {
-        if (mentions(inlined, ctx.selfKey())) {
-          return Decision.lazy("speculation-self");
-        }
-        int[] fuel2 = {TIER2_NODE_BUDGET};
-        if (isEagerRef(inlined, Map.of(), ctx, fuel2)) {
-          return level == 0 ? Decision.tier2("speculated-total", inlined)
-              : Decision.tier2("speculated-total-chained", inlined);
-        }
-        String inlinedHead = headCalleeKey(inlined);
-        if (inlinedHead == null || inlinedHead.equals(headKey)) {
-          break;
-        }
-        inlined = inlineHeadCall(inlined, ctx);
+      // B3 two-level Tier-2 speculation, extended w279-s2b to a bounded
+      // distinct-callee chain (f -> g -> h -> total tree, at most
+      // MAX_TIER2_CHAIN inlines): every level re-checks self-reference and
+      // the final tree must still prove Tier-1 total under the same node
+      // budget, so bottom is preserved exactly as for one level. A callee
+      // already inlined in this chain never inlines again (a recursive
+      // helper re-inline would merely restate the same call), and anything
+      // partial falls through to guarded Tier-1, else lazy.
+      boolean[] speculated = {false};
+      Decision chained = tier2Chain(body, ctx, speculated);
+      if (chained != null) {
+        return chained;
       }
+      // w279-s2b: let-bound nested helper consumed by a scrutinee
+      // (let t = g x in case t of ...): peel the binding into the
+      // scrutinee, then run the same bounded chain on the result. Any
+      // other use of the bound variable keeps it free in the peeled tree,
+      // so the Tier-1 proof fails closed to lazy.
+      Expr peeled = peelLetCall(body, ctx);
+      if (peeled != null) {
+        speculated[0] = true;
+        int[] peelFuel = {TIER2_NODE_BUDGET};
+        if (isEagerRef(peeled, Map.of(), ctx, peelFuel)) {
+          return Decision.tier2("speculated-total", peeled);
+        }
+        Decision letChained = tier2Chain(peeled, ctx, speculated);
+        if (letChained != null) {
+          return letChained;
+        }
+      }
+      boolean speculatedAny = speculated[0];
       // Wave 33E: runtime-WHNF-guarded Tier-1. The tree is total provided
       // one or two outer locals are WHNF (or a proven constructor) at
       // runtime; the emitter checks each guard around the eager tree and
@@ -365,10 +378,93 @@ public final class OptimisticEval {
       if (guarded != null) {
         return guarded;
       }
-      return Decision.lazy(!speculated ? "non-total-shape" : "speculation-abort");
+      return Decision.lazy(!speculatedAny ? "non-total-shape" : "speculation-abort");
     } catch (RuntimeException e) {
       return Decision.lazy("analysis-error");
     }
+  }
+
+  /**
+   * w279-s2b: bounded distinct-callee Tier-2 head-chain. Inlines the head
+   * call up to {@link #MAX_TIER2_CHAIN} times, re-checking self-reference
+   * and Tier-1 totality at every level; returns the eager decision, a
+   * self-reference lazy decision, or null (partial chain; caller falls
+   * through). {@code speculated[0]} records whether any inline happened.
+   */
+  private static Decision tier2Chain(Expr start, Ctx ctx, boolean[] speculated) {
+    Set<String> seen = new HashSet<>();
+    String headKey = headCalleeKey(start);
+    if (headKey != null) {
+      seen.add(headKey);
+    }
+    Expr inlined = inlineHeadCall(start, ctx);
+    int inlines = 0;
+    while (inlined != null) {
+      speculated[0] = true;
+      inlines++;
+      if (mentions(inlined, ctx.selfKey())) {
+        return Decision.lazy("speculation-self");
+      }
+      int[] fuel2 = {TIER2_NODE_BUDGET};
+      if (isEagerRef(inlined, Map.of(), ctx, fuel2)) {
+        return inlines == 1 && headKey != null
+            ? Decision.tier2("speculated-total", inlined)
+            : Decision.tier2("speculated-total-chained", inlined);
+      }
+      if (inlines >= MAX_TIER2_CHAIN) {
+        return null;
+      }
+      String nextHead = headCalleeKey(inlined);
+      if (nextHead == null || !seen.add(nextHead)) {
+        return null;
+      }
+      inlined = inlineHeadCall(inlined, ctx);
+    }
+    return null;
+  }
+
+  /**
+   * w279-s2b: peel a single non-recursive let-bound saturated helper call
+   * consumed as a case scrutinee into the scrutinee position
+   * ({@code let t = g x in case t of alts} becomes {@code case g-body of
+   * alts} with actuals substituted). Returns null for every other shape;
+   * soundness is discharged by the caller's Tier-1 proof of the peeled
+   * tree (any surviving use of the bound variable stays free and refuses).
+   */
+  private static Expr peelLetCall(Expr body, Ctx ctx) {
+    if (ctx.callees() == null || !(body instanceof LetE let) || let.rec()
+        || let.noEscape() || let.binds().size() != 1) {
+      return null;
+    }
+    Bind b = let.binds().get(0);
+    // JSTG let binds pend only Closure/ConRhs: a let-bound call is a
+    // zero-argument Closure whose body is the saturated App.
+    if (!(b.rhs() instanceof Closure thunk) || !thunk.args().isEmpty()
+        || !(thunk.body() instanceof App app) || app.args().isEmpty()) {
+      return null;
+    }
+    Closure callee = ctx.callees().apply(app.fun().key());
+    if (callee == null) {
+      return null;
+    }
+    Map<String, Arg> subst = matchFormals(callee, app.args(), ctx);
+    if (subst == null) {
+      return null;
+    }
+    if (!(let.body() instanceof CaseE c) || !(c.scrut() instanceof App s)
+        || !s.args().isEmpty() || !s.fun().key().equals(b.binder().id().key())) {
+      return null;
+    }
+    List<String> shadow = new ArrayList<>();
+    if (isValueBinder(c.binder())) {
+      shadow.add(c.binder().id().key());
+    }
+    int[] budget = {SpeculationProfiler.SPECULATION_BUDGET};
+    Expr scrut = substExpr(callee.body(), subst, shadow, budget);
+    if (scrut == null) {
+      return null;
+    }
+    return new CaseE(scrut, c.binder(), c.altType(), c.alts());
   }
 
   /**

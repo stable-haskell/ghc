@@ -1871,6 +1871,8 @@ final class JvmDirectWorkerLowering {
         }
       }
     }
+    // w279-s2b: acyclic chain depths in the rooted helper closure below.
+    Map<String, Integer> chainDepth = new HashMap<>();
     // Helper closure: any candidate called from an admitted node is
     // admitted when its own targets resolve (deopt sites included).
     // Lifted self-recursive loops called from any compiled body are
@@ -1933,9 +1935,17 @@ final class JvmDirectWorkerLowering {
               break;
             }
           }
-          if (!fromAdmitted) {
+          // w279-s2b: acyclic nested helper with a live caller but no
+          // admitted caller seeds from its own targets (pure leaves /
+          // admitted workers) up to the chain cap (INV-STACK-004).
+          int chainD = acyclicChainDepth(m, succ, rec, pureVerdicts, pureCalled, chainDepth);
+          if (!fromAdmitted && !(chainD >= 1 && chainD <= MAX_ACYCLIC_JVM_CHAIN
+              && !Boolean.TRUE.equals(cyclic.get(m)) && hasCaller(m, succ, callerSucc))) {
             layers.put(m, "NO_ADMITTED_CALLER");
             continue;
+          }
+          if (chainD >= 1) {
+            chainDepth.put(m, chainD);
           }
         }
         String badTarget =
@@ -1999,6 +2009,45 @@ final class JvmDirectWorkerLowering {
       }
     }
     return false;
+  }
+
+  /**
+   * w279-s2b bound: maximum acyclic nested-helper chain admitted to
+   * {@code $jvmDirect} without an admitted caller (helper -> helper ->
+   * ... -> admitted worker / total {@code $pure} leaf). Fellow calls pass
+   * {@code depth - 1} under the shared max-depth bound, so Java frames stay
+   * bounded (INV-STACK-004); the cap only bounds emitted worker count.
+   */
+  static final int MAX_ACYCLIC_JVM_CHAIN = 8;
+
+  /**
+   * w279-s2b: chain depth of {@code m} when every call target is an
+   * already-admitted worker (its recorded acyclic depth, 0 for cyclic
+   * roots) or a total unguarded {@code $pure} leaf (depth 0); -1 otherwise
+   * (including zero targets). Least-fixpoint friendly: a caller admits in
+   * a later round than its acyclic callee, never earlier.
+   */
+  private static int acyclicChainDepth(
+      String m, Map<String, Set<String>> succ, Map<String, Boolean> rec,
+      Map<String, PureWorkerLowering.Verdict> pureVerdicts, Set<String> pureCalled,
+      Map<String, Integer> depth) {
+    Set<String> targets = succ.getOrDefault(m, Set.of());
+    if (targets.isEmpty()) {
+      return -1;
+    }
+    int d = 0;
+    for (String t : targets) {
+      if (Boolean.TRUE.equals(rec.get(t))) {
+        d = Math.max(d, depth.getOrDefault(t, 0));
+        continue;
+      }
+      PureWorkerLowering.Verdict tv =
+          pureVerdicts.getOrDefault(t, PureWorkerLowering.Verdict.NONE);
+      if (!(tv.leaf() && tv.pureSig() && !tv.pureGuarded() && pureCalled.contains(t))) {
+        return -1;
+      }
+    }
+    return d + 1;
   }
 
   private static void enforceCommitExits(Map<String, Closure> all,
@@ -2184,6 +2233,9 @@ final class JvmDirectWorkerLowering {
       collectCalls(e.getValue().body(), all, alias, e.getKey(), edges);
       callerSucc.put(e.getKey(), edges);
     }
+    // w279-s2b: acyclic chain depths for helpers admitted below without
+    // an admitted caller (seeded from pure-leaf/admitted targets upward).
+    Map<String, Integer> chainDepth = new HashMap<>();
     boolean changed = true;
     while (changed) {
       changed = false;
@@ -2212,11 +2264,19 @@ final class JvmDirectWorkerLowering {
         }
         // W24d: no cyclic veto here either (see the rooted path above):
         // admission grows only from already-admitted callers.
+        int chainD = acyclicChainDepth(m, succ, rec, pureVerdicts, pureCalled, chainDepth);
         boolean linked = callsFromAdmitted(m, all, succ, rec)
             || (lifted.containsKey(m)
                 && !Boolean.TRUE.equals(cyclic.get(m))
                 && hasCaller(m, succ, callerSucc)
-                && callsAdmitted(m, succ, rec));
+                && callsAdmitted(m, succ, rec))
+            // w279-s2b: acyclic top-level nested helper seeded by its own
+            // targets (pure leaves / admitted workers), mirroring the
+            // lifted arm above; depth caps the chain (INV-STACK-004).
+            || (!lifted.containsKey(m)
+                && !Boolean.TRUE.equals(cyclic.get(m))
+                && hasCaller(m, succ, callerSucc)
+                && chainD >= 1 && chainD <= MAX_ACYCLIC_JVM_CHAIN);
         if (!linked) {
           layers.put(m, "NO_ADMITTED_CALLER");
           continue;
@@ -2225,6 +2285,9 @@ final class JvmDirectWorkerLowering {
             targetsResolve(m, succ, rec, all, nodes, pureVerdicts, pureCalled, admit);
         if (seedBad == null) {
           rec.put(m, true);
+          if (chainD >= 1) {
+            chainDepth.put(m, chainD);
+          }
           changed = true;
         } else if (all.containsKey(seedBad) && nodes.contains(seedBad)) {
           // G2 fellow-target bootstrap, mirrored from the rooted path
