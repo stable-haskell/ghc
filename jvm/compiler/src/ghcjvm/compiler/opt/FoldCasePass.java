@@ -360,7 +360,7 @@ public final class FoldCasePass implements JstgPass {
     }
     // Rule 3b: nested known-tag switch collapses to the single outer hit
     // arm per inner arm, with no duplicated outer default branch.
-    Expr nested = collapseNestedKnownTag(ctx, c);
+    Expr nested = collapseNestedKnownTag(ctx, c, tycons);
     if (nested != c) {
       return nested;
     }
@@ -406,11 +406,30 @@ public final class FoldCasePass implements JstgPass {
    * substituted hit body. The same known-tag principle is applied before
    * case-float by
    * {@code ConstructorSpecializePass.tryKnownTagSpecialize}.
+   *
+   * <p>Note [Ticked nested known-tag switches]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The outer scrutinee may itself sit behind transparent profiling
+   * ticks ({@code case (tick (case X ...)) of ...}): the ticks peel
+   * off, the unticked nest collapses as above, and the ticks re-wrap
+   * outside the result in order, so every tick still evaluates exactly
+   * once and the forcing order (ticks, then {@code X}) is unchanged.
+   * Each substituted hit body is refolded once (see the matching
+   * refold in {@code foldConCase}): substitution can expose a case
+   * over a now-manifest field or a further nested known-tag switch
+   * that the bottom-up walk could not see while the field was still
+   * an arm binder, and collapsing it in this same pass keeps the
+   * one-case shape the rule exists to produce. A refolded body that
+   * would orphan a surviving stored free fails the whole collapse
+   * closed, exactly like the unrefolded result.
    */
-  private static Expr collapseNestedKnownTag(OptCtx ctx, CaseE c) {
+  private static Expr collapseNestedKnownTag(OptCtx ctx, CaseE c, Map<String, TyConEntry> tycons) {
     if (c.altType() == null || "prim".equals(c.altType().t())
-        || !(c.scrut() instanceof CaseE inner)
-        || inner.altType() == null || "prim".equals(inner.altType().t())
+        || innerOf(c.scrut()) == null) {
+      return c;
+    }
+    CaseE inner = innerOf(c.scrut());
+    if (inner.altType() == null || "prim".equals(inner.altType().t())
         || inner.alts().isEmpty()) {
       return c;
     }
@@ -456,16 +475,34 @@ public final class FoldCasePass implements JstgPass {
       if (sub == null || mentions(sub, c.binder().id().key())) {
         return c;
       }
-      Expr body = rewrapTicks(a.rhs(), sub);
+      // See Note [Ticked nested known-tag switches]: refold the
+      // substituted body so a case exposed by the substitution (a
+      // now-manifest field, a further nested known-tag switch)
+      // collapses here instead of surviving to a later pass.
+      Expr refolded = rewriteExpr(ctx, sub, tycons);
+      if (refolded != sub && (mentions(refolded, c.binder().id().key())
+          || LoopBodyNormalizePass.orphansStoredFree(c, refolded))) {
+        return c;
+      }
+      Expr body = rewrapTicks(a.rhs(), refolded);
       arms.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), body));
     }
-    CaseE out = new CaseE(inner.scrut(), inner.binder(), inner.altType(), List.copyOf(arms));
+    Expr out = new CaseE(inner.scrut(), inner.binder(), inner.altType(), List.copyOf(arms));
+    // See Note [Ticked nested known-tag switches]: ticks that wrapped
+    // the inner scrutinee re-wrap outside the collapsed case in order.
+    out = rewrapTicks(c.scrut(), out);
     if (LoopBodyNormalizePass.orphansStoredFree(c, out)) {
       return c;
     }
     ctx.recordMatch(NAME, NESTED_CON);
     ctx.recordRewrite(NAME, NESTED_CON);
     return out;
+  }
+
+  /** The case under any transparent ticks wrapping {@code e}, or null. */
+  private static CaseE innerOf(Expr e) {
+    Expr peeled = peelTicks(e);
+    return peeled instanceof CaseE ce ? ce : null;
   }
 
   private static Expr peelTicks(Expr e) {

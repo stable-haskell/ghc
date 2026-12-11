@@ -686,9 +686,25 @@ public final class ConstructorSpecializePass implements JstgPass {
    * substitution fails closed on capture, outer binder unread in the
    * result, boxed constructor). See Note [Nested known-tag switches] in
    * {@code FoldCasePass}.
+   *
+   * <p>Note [Ticked known-tag specialization]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Profiling ticks are transparent to the tag argument: an inner arm
+   * that builds the tag behind ticks ({@code tick (Con C ai)}) and an
+   * outer scrutinee that wraps the inner case in ticks both keep
+   * their known tag. The ticks peel off per arm (and around the
+   * inner case) and re-wrap the substituted arm bodies (and the
+   * collapsed case) in order, so each tick still evaluates exactly
+   * once and tick-before-inner-case forcing order is unchanged. The
+   * inner case's own scrutinee tick still refuses (case-float
+   * discipline above): the collapsed case keeps that scrutinee
+   * verbatim either way, and the tick there is a forcing annotation
+   * on {@code X} this rule does not move. Every other guard is
+   * unchanged and still fails closed on the peeled shapes.
    */
   private Expr tryKnownTagSpecialize(OptCtx ctx, Ctx c, CaseE outer) {
-    if (!(outer.scrut() instanceof CaseE inner) || !isAlgCase(inner) || !isAlgCase(outer)) {
+    CaseE inner = innerOfKnownTag(outer.scrut());
+    if (inner == null || !isAlgCase(inner) || !isAlgCase(outer)) {
       return null;
     }
     if (inner.scrut() instanceof TickE || inner.alts().isEmpty()
@@ -697,7 +713,9 @@ public final class ConstructorSpecializePass implements JstgPass {
     }
     String tag = null;
     for (Alt a : inner.alts()) {
-      if (!(a.rhs() instanceof ConE ce) || ce.con() == null
+      // See Note [Ticked known-tag specialization]: peel profiling
+      // ticks to expose the built tag; the ticks re-wrap per arm below.
+      if (!(peelTicks(a.rhs()) instanceof ConE ce) || ce.con() == null
           || !isBoxedAlgCon(c, ce.con())) {
         return null;
       }
@@ -733,7 +751,7 @@ public final class ConstructorSpecializePass implements JstgPass {
     }
     List<Alt> arms = new ArrayList<>(inner.alts().size());
     for (Alt a : inner.alts()) {
-      ConE ce = (ConE) a.rhs();
+      ConE ce = (ConE) peelTicks(a.rhs());
       if (hit.binders().size() != ce.args().size()) {
         return null;
       }
@@ -750,11 +768,43 @@ public final class ConstructorSpecializePass implements JstgPass {
       if (body == null || freeVars(body).contains(outer.binder().id().key())) {
         return null;
       }
-      arms.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), body));
+      // See Note [Ticked known-tag specialization]: the arm's own
+      // ticks re-wrap its substituted body, evaluating exactly once.
+      arms.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rewrapTicks(a.rhs(), body)));
     }
     ctx.recordMatch(NAME, KNOWN_TAG);
     ctx.recordRewrite(NAME, KNOWN_TAG);
-    return new CaseE(inner.scrut(), inner.binder(), inner.altType(), List.copyOf(arms));
+    Expr collapsed = new CaseE(inner.scrut(), inner.binder(), inner.altType(), List.copyOf(arms));
+    // Ticks that wrapped the inner case re-wrap the collapsed case.
+    return rewrapTicks(outer.scrut(), collapsed);
+  }
+
+  /** The {@code Expr} under any transparent ticks wrapping {@code e}. */
+  private static Expr peelTicks(Expr e) {
+    while (e instanceof TickE t) {
+      e = t.body();
+    }
+    return e;
+  }
+
+  /** The case under any transparent ticks wrapping {@code e}, or null. */
+  private static CaseE innerOfKnownTag(Expr e) {
+    Expr peeled = peelTicks(e);
+    return peeled instanceof CaseE ce ? ce : null;
+  }
+
+  /** Re-wrap the ticks peeled from {@code orig} around {@code body}, in order. */
+  private static Expr rewrapTicks(Expr orig, Expr body) {
+    List<String> ticks = new ArrayList<>();
+    Expr e = orig;
+    while (e instanceof TickE t) {
+      ticks.add(t.tick());
+      e = t.body();
+    }
+    for (int i = ticks.size() - 1; i >= 0; i--) {
+      body = new TickE(ticks.get(i), body);
+    }
+    return body;
   }
 
   // ---------------------------------------------------------- case-float
@@ -867,6 +917,12 @@ public final class ConstructorSpecializePass implements JstgPass {
    * non-recursive let around one of those.
    */
   private static boolean reducingBody(Expr e) {
+    // See Note [Ticked known-tag specialization]: a tick layer is
+    // transparent to reduction material (the float re-wraps it around
+    // the pushed case via the arm body, evaluated exactly once).
+    if (e instanceof TickE t) {
+      return reducingBody(t.body());
+    }
     if (e instanceof ConE || e instanceof CaseE || e instanceof App) {
       return true;
     }

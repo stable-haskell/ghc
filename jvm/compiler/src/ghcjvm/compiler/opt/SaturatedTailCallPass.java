@@ -100,11 +100,42 @@ import java.util.Set;
  * call with the actual scrutinee. The frame's arm binders must be
  * pairwise distinct and disjoint from the formals and the case binder;
  * a target naming an arm binder refuses exactly like a formal callee
- * (the same out-of-scope leak). Framed wrappers resolve only to an
- * external terminus, and chains never inherit a frame (fail closed):
- * composing through a forcing dispatch is left to the general
- * small-wrapper inliner, as are {@code let}-wrapped redirections, which
- * duplicate allocation discipline this redirection never touches.
+ * (the same out-of-scope leak). Framed wrappers resolve to an
+ * external terminus, directly or by forwarding through plain
+ * (unframed) local wrappers (see Note [Framed forwarding through
+ * plain wrappers]), and no chain ever inherits a frame as an
+ * intermediate link (fail closed). Composing one forcing dispatch
+ * through another is left to the general small-wrapper inliner, as
+ * are {@code let}-wrapped redirections, which duplicate allocation
+ * discipline this redirection never touches.
+ *
+ * <p>Note [Ticked forcing frames]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Profiling ticks between forcing frames, or between the innermost
+ * frame and the redirection, are transparent the same way the ticks
+ * outside the wrapper body already are: they peel off in evaluation
+ * order into the wrapper tick list and re-wrap every retargeted site
+ * in order (see {@link #registerFramedChain}). Each tick still
+ * evaluates exactly once per site; only its position relative to a
+ * forcing dispatch moves, exactly as the pre-existing outer-tick peel
+ * already moves ticks outside the frames. A tick-wrapped shape that
+ * peels to anything other than a further frame or the final
+ * redirection still fails closed.
+ *
+ * <p>Note [Framed forwarding through plain wrappers]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A framed wrapper whose redirection targets a plain (unframed)
+ * local wrapper forwards through it to the resolved external
+ * terminus: the plain wrapper's resolved patterns compose over the
+ * framed wrapper's patterns (formal patterns map to formal or
+ * arm-binder patterns, literals pass through), its ticks append
+ * after the framed wrapper's, and the composed hop distance stays
+ * bounded by {@link #MAX_CHAIN_HOPS}. The frames rebuild around the
+ * direct terminus call exactly as for an external target, so the
+ * forcing evaluation is unchanged and one fewer closure entry is
+ * taken at the site. Forwarding into a framed wrapper still fails
+ * closed (frames never compose into frames), as does any cycle or
+ * chain ending at a local non-wrapper.
  *
  * <p>Note [Chained forcing frames]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -114,8 +145,10 @@ import java.util.Set;
  * (see {@code registerFramedChain}): each scrutinee is a nullary force of
  * a formal or of an earlier frame's arm binder, all case/arm binders are
  * pairwise distinct and disjoint from the formals, and any other shape
- * fails closed. Chained forcing frames never chain to another wrapper,
- * exactly like the single frame they generalize. At a saturated site
+ * fails closed. Chained forcing frames forward through plain wrappers
+ * exactly like the single frame they generalize, and never into
+ * another framed wrapper (see Note [Framed forwarding through plain
+ * wrappers]). At a saturated site
  * the frames rebuild nested, inside-out, around the direct terminus
  * call: an arm-sourced scrutinee forces its (now enclosing) arm binder,
  * while a formal-sourced scrutinee actual must not be captured by any
@@ -459,7 +492,9 @@ public final class SaturatedTailCallPass implements JstgPass {
    * formals; the target must name neither a formal nor any arm binder
    * (the same out-of-scope leak as the {@code unIO} defect). Fails closed
    * on any other scrutinee shape. See Note [Saturated tail call] and
-   * Note [Chained forcing frames].
+   * Note [Chained forcing frames]. Profiling ticks between frames, or
+   * before the final redirection, peel into the wrapper ticks in
+   * evaluation order (see Note [Ticked forcing frames]).
    */
   private static void registerFramedChain(String key, List<String> formals,
       Map<String, Integer> formalIndex, List<String> ticks, CaseE first,
@@ -467,8 +502,18 @@ public final class SaturatedTailCallPass implements JstgPass {
     List<Frame> frames = new ArrayList<>();
     Set<String> armKeys = new HashSet<>();
     Set<String> caseKeys = new HashSet<>();
+    // See Note [Ticked forcing frames]: outer ticks first, then the
+    // ticks peeled between each frame and before the redirection.
+    List<String> allTicks = new ArrayList<>(ticks);
     Expr body = first;
-    while (body instanceof CaseE c) {
+    while (true) {
+      while (body instanceof TickE t) {
+        allTicks.add(t.tick());
+        body = t.body();
+      }
+      if (!(body instanceof CaseE c)) {
+        break;
+      }
       if (c.alts().size() != 1) {
         return;
       }
@@ -534,7 +579,7 @@ public final class SaturatedTailCallPass implements JstgPass {
     }
     ctx.recordMatch(NAME, SAT_TAIL_CALL);
     wrappers.put(key, new Wrapper(List.copyOf(formals), List.copyOf(patterns), target, app.fun(),
-        List.copyOf(ticks), List.copyOf(frames)));
+        List.copyOf(allTicks), List.copyOf(frames)));
   }
 
   /**
@@ -574,18 +619,58 @@ public final class SaturatedTailCallPass implements JstgPass {
       return null;
     }
     try {
-      // See Note [Saturated tail call]: a forcing frame never chains.
-      // The framed wrapper resolves only to an external terminus, and
-      // no chain inherits a frame.
+      // See Note [Framed forwarding through plain wrappers]: a framed
+      // wrapper resolves to an external terminus directly, or by
+      // forwarding through plain (unframed) wrappers only. Forwarding
+      // into a framed wrapper fails closed (frames never compose), as
+      // does a chain ending at a local non-wrapper.
       if (!w.frames.isEmpty()) {
-        if (tops.containsKey(w.directTarget)) {
+        if (!tops.containsKey(w.directTarget)) {
+          w.terminusKey = w.directTarget;
+          w.terminusFun = w.directFun;
+          w.chainHops = 1;
+          w.resolved = w.patterns;
+          w.resolvedTicks = w.ticks;
+          return w;
+        }
+        Wrapper next = resolveOne(w.directTarget, tops, wrappers, visiting);
+        if (next == null || next.resolved == null || next.terminusFun == null
+            || !next.frames.isEmpty() || next.resolvedTicks == null) {
           return null;
         }
-        w.terminusKey = w.directTarget;
-        w.terminusFun = w.directFun;
-        w.chainHops = 1;
-        w.resolved = w.patterns;
-        w.resolvedTicks = w.ticks;
+        if (w.patterns.size() != next.formals.size()) {
+          return null;
+        }
+        int hops = 1 + next.chainHops;
+        if (hops > MAX_CHAIN_HOPS) {
+          return null;
+        }
+        // Compose the plain chain's resolved patterns over this
+        // wrapper's patterns: formal patterns map through (to a
+        // formal or an arm-binder pattern), literals pass through,
+        // and an arm pattern here would mean the next link was
+        // framed, which the guard above already refused.
+        List<Pattern> composed = new ArrayList<>(next.resolved.size());
+        for (Pattern p : next.resolved) {
+          if (p instanceof FormalAt f) {
+            if (f.index() < 0 || f.index() >= w.patterns.size()) {
+              return null;
+            }
+            composed.add(w.patterns.get(f.index()));
+          } else if (p instanceof LitAt l) {
+            composed.add(l);
+          } else {
+            return null;
+          }
+        }
+        List<String> ticks = new ArrayList<>(w.ticks.size() + next.resolvedTicks.size());
+        ticks.addAll(w.ticks);
+        ticks.addAll(next.resolvedTicks);
+        w.terminusKey = next.terminusKey;
+        w.terminusFun = next.terminusFun;
+        w.chainHops = hops;
+        w.resolved = List.copyOf(composed);
+        w.resolvedTicks = List.copyOf(ticks);
         return w;
       }
       if (!tops.containsKey(w.directTarget)) {
