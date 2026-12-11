@@ -369,7 +369,7 @@ public final class Dispatcher {
           // across the rest of this dispatch iteration (park would throw).
           // W3-5b: a raised inboxPending drains on the next block boundary
           // instead of waiting for the 1024-tick throttle.
-          if (!FAST_RUNTIME || ((tick++ & 1023) == 0) || inboxPending(f)) {
+          if (!FAST_RUNTIME || ((tick++ & 1023) == 0) || inboxPending(f, cap)) {
             drainAtSafePoint(f);
           }
           // Inbox drain may commit deliveringAsync on the running fiber; re-check
@@ -403,7 +403,7 @@ public final class Dispatcher {
             while (f.pollFlags == 0) {
               // W3-5b: same pending-inbox fast drain as the outer arm; the
               // volatile read replaces a queue poll on the empty fast path.
-              if ((tick++ & 1023) == 0 || inboxPending(f)) {
+              if ((tick++ & 1023) == 0 || inboxPending(f, cap)) {
                 drainAtSafePoint(f);
                 if (f.deliveringAsync) {
                   status = Abi.RAISE;
@@ -417,8 +417,13 @@ public final class Dispatcher {
               if (next == null) {
                 return faultNullNext(f);
               }
-              // W12-4: buffer charges while running Haskell code.
-              AllocationCounterOps.enterNurseryBuffering(f);
+              // W12-4: buffer charges while running Haskell code. Guarded
+              // re-arm: the outer CONTINUE arm already entered buffering for
+              // this tenure, so steady bounces pay one field read, not a
+              // call; a block that deactivated (park flush) re-enters here.
+              if (!f.nurseryBufferingActive) {
+                AllocationCounterOps.enterNurseryBuffering(f);
+              }
               // Wave 22A (ISO-02a): re-arm the direct tail-call budget. Every
               // block entry starts a fresh excursion of at most TAIL_BUDGET
               // nested $direct tail frames (covers both the bounce path and
@@ -449,8 +454,11 @@ public final class Dispatcher {
                   }
                   continue;
                 } else if (target instanceof Thunk thunk) {
-                  // W12-4: buffer charges while running Haskell code.
-                  AllocationCounterOps.enterNurseryBuffering(f);
+                  // W12-4: buffer charges while running Haskell code
+                  // (guarded re-arm, same shape as the block entry above).
+                  if (!f.nurseryBufferingActive) {
+                    AllocationCounterOps.enterNurseryBuffering(f);
+                  }
                   status = thunk.enter(f);
                   if (status == Abi.CONTINUE) {
                     if (f.fuel <= 0) {
@@ -610,7 +618,7 @@ public final class Dispatcher {
           // DapRuntimeGate gate is isArmedFast (no isArmed exists).
           if (chained
               && f.pollFlags == 0
-              && !inboxPending(f)
+              && !inboxPending(f, cap)
               && RtsSwitchPoints.isNoAsyncThrow()
               && !DapRuntimeGate.isArmedFast()
               && (!f.checking || f.waitToken == null || hasResumeNext(f.next))) {
@@ -696,19 +704,24 @@ public final class Dispatcher {
       if (f.deliveringAsync) {
         return AsyncUnwind.run(f);
       }
-      if (f.stackDepthRefs() == 0) {
+      // Direct depth read: same verdict as stackDepthRefs()==0 (both lanes
+      // are non-negative), one add instead of a call per unwound frame.
+      if (f.committedR + f.rsp == 0) {
         return f.uncaught();
       }
-      Info top = f.topInfo();
+      // Raw top slot first: the MaskFrame identity check (the common custom
+      // unwind) needs no checkcast; only the default/custom split casts.
+      Object topObj = f.rs[f.rsp - 1];
       // Wave 30C: inline the two-instruction MaskFrame restore (the most
       // common custom unwind on catch-heavy paths) instead of a ClassValue
       // lookup plus a virtual unwind call. Net stack/clearing effects are
       // exactly MaskFrame.unwind's.
-      if (top == MaskFrame.frame()) {
+      if (topObj == MaskFrame.frame()) {
         f.popR();
         f.mask = (int) f.popW();
         continue;
       }
+      Info top = (Info) topObj;
       if (isDefaultUnwind(top.code)) {
         f.popFrame(top);
         continue;
@@ -789,6 +802,18 @@ public final class Dispatcher {
       f.r[0] = result;
     }
     return top;
+  }
+
+  /**
+   * Cap-direct leg for {@code runInner} call sites: the loop already holds
+   * the mounted capability, so the per-bounce check reads its volatile bit
+   * directly instead of reloading {@code f.mountedCap} (and, while
+   * unmounted, re-walking the scheduler). Same bit, same verdict: during a
+   * park tenure {@code cap} is still the fiber's own capability.
+   * Package-private probe for tests (the {@code usesDefaultUnwind} precedent).
+   */
+  static boolean inboxPending(Fiber f, Capability cap) {
+    return cap != null ? cap.inboxPending : inboxPending(f);
   }
 
   /**

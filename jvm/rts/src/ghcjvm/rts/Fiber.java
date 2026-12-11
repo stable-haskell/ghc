@@ -5158,7 +5158,29 @@ public final class Fiber implements Stack {
     // range (identical post-state to the split stores: every popped slot
     // null, INV-HEAP-002). Bounds are exact: the fail-closed check above
     // proves 0 <= rsp - refs and rsp + 1 <= old rsp <= rs.length.
-    clearRefs(rs, rsp - refs, rsp + 1);
+    // W286-E10: the unwind hot path pops 0-3 ref slots; inline those direct
+    // stores here instead of a clearRefs call plus a range-length switch.
+    // Larger frames keep the single clearRefs fill (identical post-state).
+    int from = rsp - refs;
+    switch (refs) {
+      case 0 -> rs[rsp] = null;
+      case 1 -> {
+        rs[from] = null;
+        rs[rsp] = null;
+      }
+      case 2 -> {
+        rs[from] = null;
+        rs[from + 1] = null;
+        rs[rsp] = null;
+      }
+      case 3 -> {
+        rs[from] = null;
+        rs[from + 1] = null;
+        rs[from + 2] = null;
+        rs[rsp] = null;
+      }
+      default -> clearRefs(rs, from, rsp + 1);
+    }
     rsp -= refs;
     wsp -= words;
     // WO-NOFIB-FIBER-STACK-FAST: same live-depth guard as popR.
@@ -5190,8 +5212,28 @@ public final class Fiber implements Stack {
     }
     // Alpha.1 lever 1: single null range over the frame ref slots plus the
     // Info slot (the copy above already preserved the values; identical
-    // post-state, INV-HEAP-002). Bounds as in popFrame.
-    clearRefs(rs, rsp - refs, rsp + 1);
+    // post-state, INV-HEAP-002). Bounds as in popFrame. W286-E10: the same
+    // inline tiny range as popFrame (0-3 ref slots are the unwind norm).
+    int from = rsp - refs;
+    switch (refs) {
+      case 0 -> rs[rsp] = null;
+      case 1 -> {
+        rs[from] = null;
+        rs[rsp] = null;
+      }
+      case 2 -> {
+        rs[from] = null;
+        rs[from + 1] = null;
+        rs[rsp] = null;
+      }
+      case 3 -> {
+        rs[from] = null;
+        rs[from + 1] = null;
+        rs[from + 2] = null;
+        rs[rsp] = null;
+      }
+      default -> clearRefs(rs, from, rsp + 1);
+    }
     rsp -= refs;
     if (words > 0) {
       System.arraycopy(ws, wsp - words, wordCopy, 0, words);
