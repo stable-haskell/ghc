@@ -46,10 +46,11 @@ public final class EventManagerStore {
    * setTimerManagerControlFd}). Record-only: no descriptor is re-pointed
    * and no thread is woken (the JVM scheduler never parks on fds).
    *
-   * @param fd the control descriptor to record (any int32; {@code -1}
+   * @param fd the control descriptor to record ({@code -1} absent or {@code >= 0}
    *     means closed/absent)
    */
   public static void setTimerManagerControlFd(int fd) {
+    checkedFd(fd, "setTimerManagerControlFd");
     timerManagerControlFd = fd;
   }
 
@@ -63,10 +64,11 @@ public final class EventManagerStore {
    * setIOManagerControlFd}). Record-only, same contract as {@link
    * #setTimerManagerControlFd}.
    *
-   * @param fd the control descriptor to record (any int32; {@code -1}
+   * @param fd the control descriptor to record ({@code -1} absent or {@code >= 0}
    *     means closed/absent)
    */
   public static void setIOManagerControlFd(int fd) {
+    checkedFd(fd, "setIOManagerControlFd");
     ioManagerControlFd = fd;
   }
 
@@ -79,16 +81,26 @@ public final class EventManagerStore {
    * Record the IO-manager wakeup descriptor ({@code setIOManagerWakeupFd}).
    * Record-only, same contract as {@link #setTimerManagerControlFd}.
    *
-   * @param fd the wakeup descriptor to record (any int32; {@code -1}
+   * @param fd the wakeup descriptor to record ({@code -1} absent or {@code >= 0}
    *     means closed/absent)
    */
   public static void setIOManagerWakeupFd(int fd) {
+    checkedFd(fd, "setIOManagerWakeupFd");
     ioManagerWakeupFd = fd;
   }
 
   /** The last value recorded by {@link #setIOManagerWakeupFd}. */
   public static int ioManagerWakeupFd() {
     return ioManagerWakeupFd;
+  }
+
+  /** Registration guard: {@code -1} (absent) or a real descriptor number only. */
+  private static void checkedFd(int fd, String what) {
+    if (fd < -1) {
+      throw new IllegalStateException(
+          "REFUSED: EventManagerStore." + what + " fd " + fd
+              + " below the -1 absent sentinel; refusing to record");
+    }
   }
 
   /** The system event-thread global (Globals.c event store). */

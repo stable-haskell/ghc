@@ -33,6 +33,26 @@ public final class PosixPidOps {
   }
 
   /**
+   * Parent process id leg for the pinned {@code getppid} foreign op
+   * ({@code c_getppid :: IO CPid}, the {@link #getpid} sibling):
+   * same pure-JDK shape, no downcall and no errno cell (POSIX
+   * {@code getppid} has no failure return). {@code ProcessHandle}
+   * reports the parent the kernel reparented to, so an orphaned
+   * process reads pid 1 (init) exactly as libc does; an absent
+   * parent handle therefore also reads 1 rather than a bogus 0.
+   * Fail closed above the positive {@code int32} {@code CPid} lane,
+   * never narrowing.
+   */
+  public static int getppid() {
+    long ppid = ProcessHandle.current().parent().map(ProcessHandle::pid).orElse(1L);
+    if (ppid <= 0L || ppid > Integer.MAX_VALUE) {
+      throw new IllegalStateException(
+          "REFUSED: PosixPidOps.getppid ppid does not fit a positive int32: " + ppid);
+    }
+    return (int) ppid;
+  }
+
+  /**
    * {@code kill(pid, sig)} leg for the pinned unix {@code c_kill}
    * ({@code CPid -> CInt -> IO CInt}, w271-s3e; {@code signalProcess}):
    * both lanes must fit the signed {@code int32} C-int range before
@@ -105,6 +125,14 @@ public final class PosixPidOps {
     return signo | (coreDump ? 0x80 : 0);
   }
 
+  /** Wait options bits both pinned profiles share: WNOHANG|WUNTRACED|WCONTINUED. */
+  private static final int WAIT_OPTION_BITS = 1 | 2 | 8;
+
+  /** Captured-state layout ({@code struct{int errno}}); the state segment leads each call. */
+  @SuppressWarnings("restricted")
+  private static final java.lang.foreign.StructLayout CAPTURE_LAYOUT =
+      java.lang.foreign.Linker.Option.captureStateLayout();
+
   /** Lazily-resolved libc {@code waitpid} downcall (FFM, this class only). */
   @SuppressWarnings("restricted")
   private static java.lang.invoke.MethodHandle waitpidHandle() {
@@ -120,7 +148,8 @@ public final class PosixPidOps {
               java.lang.foreign.ValueLayout.JAVA_INT,
               java.lang.foreign.ValueLayout.JAVA_INT,
               java.lang.foreign.ValueLayout.ADDRESS,
-              java.lang.foreign.ValueLayout.JAVA_INT));
+              java.lang.foreign.ValueLayout.JAVA_INT),
+          java.lang.foreign.Linker.Option.captureCallState("errno"));
     } catch (RuntimeException | LinkageError e) {
       return null;
     }
@@ -139,28 +168,48 @@ public final class PosixPidOps {
    * child still running, or {@code -1} on any kernel error (ECHILD
    * when already reaped elsewhere, EINTR, EINVAL). Callers poll for
    * the blocking shape so EINTR retries stay in the caller.
+   *
+   * <p>Edge errnos (w288-p03): any signed {@code int32} pid rides to
+   * the kernel verbatim ({@code -1} = any child, {@code 0}/{@code <-1}
+   * = process-group shapes), exactly as C and as {@link #kill}; only
+   * an out-of-{@code int32} lane refuses before the call. Option bits
+   * outside WNOHANG|WUNTRACED|WCONTINUED publish {@code EINVAL} and
+   * return {@code -1} with no downcall. On a kernel {@code -1} the
+   * captured errno is published to {@link DeviceErrno} (ECHILD when
+   * the capture is empty), so Haskell {@code throwErrnoIfMinus1} reads
+   * the real cause; success and WNOHANG-still-running preserve the
+   * cell, matching C. A Java interrupt publishes {@code EINTR} (flag
+   * restored) instead of a stale cell.
    */
   public static int waitpidStatus(long pid, int options) {
     if (WAITPID == null) {
       throw new IllegalStateException(
           "REFUSED: PosixPidOps.waitpidStatus has no libc waitpid binding on this JVM");
     }
-    if (pid <= 0 || pid > Integer.MAX_VALUE) {
+    if (pid < Integer.MIN_VALUE || pid > Integer.MAX_VALUE) {
       throw new IllegalStateException(
-          "REFUSED: PosixPidOps.waitpidStatus pid " + pid + " outside positive int32 range");
+          "REFUSED: PosixPidOps.waitpidStatus pid " + pid + " outside signed int32 range");
+    }
+    if ((options & ~WAIT_OPTION_BITS) != 0) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
+      return -1;
     }
     try (var arena = java.lang.foreign.Arena.ofConfined()) {
       java.lang.foreign.MemorySegment buf = arena.allocate(4L);
-      int rc = (int) WAITPID.invokeExact((int) pid, buf, options);
+      java.lang.foreign.MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+      int rc = (int) WAITPID.invokeExact(state, (int) pid, buf, options);
       if (rc == 0) {
         return -2;
       }
       if (rc < 0) {
+        int captured = state.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L);
+        DeviceErrno.set(captured != 0 ? captured : DeviceErrno.ECHILD);
         return -1;
       }
       return buf.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
+      DeviceErrno.set(DeviceErrno.EINTR);
       return -1;
     } catch (Throwable e) {
       if (e instanceof IllegalStateException ise) {

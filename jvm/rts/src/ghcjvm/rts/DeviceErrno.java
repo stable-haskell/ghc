@@ -59,15 +59,40 @@ public final class DeviceErrno {
   /** Try again: 11 on Linux, 35 on Darwin (selected from {@code os.name}). */
   public static final int EAGAIN = eagain();
 
+  /**
+   * Would block: identical to {@link #EAGAIN} on both pinned profiles
+   * (35 on Darwin, 11 on Linux; POSIX permits the alias and both
+   * kernels use it), so one pin covers either spelling a captured
+   * kernel errno arrives under (w288-p03).
+   */
+  public static final int EWOULDBLOCK = EAGAIN;
+
+  /** No child processes (10 on Linux and Darwin): waitpid with nothing to reap. */
+  public static final int ECHILD = 10;
+
+  /** No such process (3 on Linux and Darwin): kill to a dead pid. */
+  public static final int ESRCH = 3;
+
+  /**
+   * True when {@code errno} is the try-again condition under either
+   * spelling ({@link #EAGAIN} / {@link #EWOULDBLOCK}, the same pin).
+   * Total: every other value, including 0, is false.
+   */
+  public static boolean isEagainOrWouldBlock(int errno) {
+    return errno == EAGAIN;
+  }
+
   private static int eagain() {
-    return System.getProperty("os.name", "").startsWith("Mac") ? 35 : 11;
+    String os = System.getProperty("os.name", "");
+    return os.startsWith("Mac") || os.equals("Darwin") ? 35 : 11;
   }
 
   /** Disk quota exceeded: 122 on Linux, 69 on Darwin (selected from {@code os.name}). */
   public static final int EDQUOT = edquot();
 
   private static int edquot() {
-    return System.getProperty("os.name", "").startsWith("Mac") ? 69 : 122;
+    String os = System.getProperty("os.name", "");
+    return os.startsWith("Mac") || os.equals("Darwin") ? 69 : 122;
   }
 
   /**
