@@ -109,9 +109,23 @@ module GhcdMcpTools
   , validateMcpRequestText
   , validateMcpRequest
   , checkMcpRequestEpoch
+    -- * W281-s7d strict ids, cancel notifications, in-flight registry
+  , validRpcId
+  , maxRpcIdStringLength
+  , mcpIsCancelMethod
+  , mcpCancelTargetId
+  , requestIdOf
+  , renderMcpResult
+  , McpInFlight
+  , newMcpInFlight
+  , registerMcpInFlight
+  , cancelMcpInFlight
+  , finishMcpInFlight
+  , mcpInFlightCancelled
+  , checkMcpInFlight
   ) where
 
-import Control.Concurrent.MVar (MVar, readMVar)
+import Control.Concurrent.MVar (MVar, modifyMVar, newMVar, readMVar)
 import Data.Char (isAlphaNum, isControl, isSpace)
 import Data.List (intercalate, sort, sortOn, isPrefixOf, isSuffixOf)
 -- (Total strict recursion replaces the qualified strict fold; see below.)
@@ -2673,14 +2687,155 @@ renderMcpRpcError e = renderJson (jObj
 rpcErr :: JVal -> Integer -> String -> Either McpRpcError a
 rpcErr i code msg = Left (McpRpcError i code msg)
 
+-- Note [W281-s7d strict JSON-RPC ids and interleaved cancels]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A JSON-RPC id must be usable as an opaque correlation token under
+-- interleaving: a non-empty, control-free string of at most
+-- 'maxRpcIdStringLength' characters, or a @Word64@-range number
+-- (negative and over-wide numbers refused, never wrapped). Null stays
+-- valid as the anonymous id but never registers in-flight. Cancel
+-- notifications (@$/cancelRequest@, @notifications/cancelled@) name
+-- their target in @params.requestId@ (or @params.id@); a missing,
+-- null, or malformed target refuses @-32602@ before dispatch, so a
+-- cancel can never be dispatched as an ordinary rebuild. The
+-- in-flight registry ('registerMcpInFlight' et al.) is the single
+-- arbiter when connections interleave: pre-cancelled tombstones and
+-- duplicate active ids refuse registration, a cancel landing during
+-- dispatch suppresses the result with @-32800@ (see
+-- 'checkMcpInFlight'), and tombstones are bounded FIFO so a cancel
+-- flood cannot grow resident state without bound.
+-- See Note [W281-s7d strict JSON-RPC ids and interleaved cancels].
+
+-- | Maximum accepted string-id length. See Note
+-- [W281-s7d strict JSON-RPC ids and interleaved cancels].
+maxRpcIdStringLength :: Int
+maxRpcIdStringLength = 256
+
+-- | Strict JSON-RPC id predicate. See Note
+-- [W281-s7d strict JSON-RPC ids and interleaved cancels].
 validRpcId :: JVal -> Bool
 validRpcId v = case v of
-  JString _s -> True
-  JNumber _n -> True
+  JString s -> not (null s) && length s <= maxRpcIdStringLength
+    && not (any isControl s)
+  JNumber n -> 0 <= n && n <= maxWord64Int
   JNull -> True
   JObject _kvs -> False
   JArray _xs -> False
   JBool _b -> False
+
+-- | The cancel notification methods. See Note
+-- [W281-s7d strict JSON-RPC ids and interleaved cancels].
+mcpIsCancelMethod :: String -> Bool
+mcpIsCancelMethod m = m == "$/cancelRequest" || m == "notifications/cancelled"
+
+-- | The id a cancel notification targets, when the method is a
+-- cancel method. See Note
+-- [W281-s7d strict JSON-RPC ids and interleaved cancels].
+mcpCancelTargetId :: JVal -> Maybe JVal
+mcpCancelTargetId req@(JObject kvs) = case lookup "method" kvs of
+  Just (JString m) | mcpIsCancelMethod m ->
+    case lookupField "params" req of
+      Just p -> case lookupField "requestId" p of
+        Just t -> Just t
+        Nothing -> lookupField "id" p
+      Nothing -> Nothing
+  _other -> Nothing
+mcpCancelTargetId _nonObject = Nothing
+
+-- | The registrable request id of a request: present, strict-valid,
+-- and non-null. Notifications and anonymous requests register
+-- nothing. See Note [W281-s7d strict JSON-RPC ids and interleaved
+-- cancels].
+requestIdOf :: JVal -> Maybe JVal
+requestIdOf (JObject kvs) = case lookup "id" kvs of
+  Just i | validRpcId i && i /= JNull -> Just i
+  _other -> Nothing
+requestIdOf _nonObject = Nothing
+
+-- | Render one success response as a single JSON line. See Note
+-- [W281-s7d strict JSON-RPC ids and interleaved cancels].
+renderMcpResult :: JVal -> JVal -> String
+renderMcpResult i v = renderJson (jObj
+  [ ("jsonrpc", jStr "2.0"), ("id", i), ("result", v) ])
+
+-- | Bounded FIFO tombstone cap for cancelled ids. See Note
+-- [W281-s7d strict JSON-RPC ids and interleaved cancels].
+maxMcpInFlightTombstones :: Int
+maxMcpInFlightTombstones = 1024
+
+-- | Shared in-flight/cancelled id registry (one per server, across
+-- all connections). See Note
+-- [W281-s7d strict JSON-RPC ids and interleaved cancels].
+data McpInFlightState = McpInFlightState
+  { mifsActive :: !(Set.Set String)
+  , mifsCancelled :: ![String]
+  }
+
+-- | Opaque in-flight registry handle.
+newtype McpInFlight = McpInFlight (MVar McpInFlightState)
+
+-- | A fresh registry with no active or cancelled ids.
+newMcpInFlight :: IO McpInFlight
+newMcpInFlight = McpInFlight <$> newMVar (McpInFlightState Set.empty [])
+
+-- | Canonical registry key for a registrable id (rendered JSON, so
+-- string @\"1\"@ and number @1@ never collide).
+mcpIdKey :: JVal -> Maybe String
+mcpIdKey v | validRpcId v && v /= JNull = Just (renderJson v)
+           | otherwise = Nothing
+
+-- | Register an id as in-flight. Refuses ('False') when the id is
+-- malformed, already active, or tombstoned by an earlier cancel.
+-- See Note [W281-s7d strict JSON-RPC ids and interleaved cancels].
+registerMcpInFlight :: McpInFlight -> JVal -> IO Bool
+registerMcpInFlight (McpInFlight mv) v = case mcpIdKey v of
+  Nothing -> pure False
+  Just k -> modifyMVar mv (\st ->
+    if Set.member k (mifsActive st) || k `elem` mifsCancelled st
+      then pure (st, False)
+      else pure (st { mifsActive = Set.insert k (mifsActive st) }, True))
+
+-- | Cancel an id: an active id moves to the bounded tombstone set
+-- ('True'); an unknown id is tombstoned pre-emptively ('False') so a
+-- late-arriving request with that id refuses registration. See Note
+-- [W281-s7d strict JSON-RPC ids and interleaved cancels].
+cancelMcpInFlight :: McpInFlight -> JVal -> IO Bool
+cancelMcpInFlight (McpInFlight mv) v = case mcpIdKey v of
+  Nothing -> pure False
+  Just k -> modifyMVar mv (\st ->
+    let wasActive = Set.member k (mifsActive st)
+        tombstones
+          | k `elem` mifsCancelled st = mifsCancelled st
+          | otherwise = let xs = mifsCancelled st ++ [k]
+                        in drop (length xs - maxMcpInFlightTombstones) xs
+    in pure ( McpInFlightState (Set.delete k (mifsActive st)) tombstones
+            , wasActive ))
+
+-- | Release an id after dispatch (normal completion only; a
+-- tombstone from a cancel survives so the id stays refused).
+finishMcpInFlight :: McpInFlight -> JVal -> IO ()
+finishMcpInFlight (McpInFlight mv) v = case mcpIdKey v of
+  Nothing -> pure ()
+  Just k -> modifyMVar mv (\st ->
+    pure (st { mifsActive = Set.delete k (mifsActive st) }, ()))
+
+-- | Has this id been cancelled (tombstoned)?
+mcpInFlightCancelled :: McpInFlight -> JVal -> IO Bool
+mcpInFlightCancelled (McpInFlight mv) v = case mcpIdKey v of
+  Nothing -> pure False
+  Just k -> do
+    st <- readMVar mv
+    pure (k `elem` mifsCancelled st)
+
+-- | Post-dispatch gate: a request cancelled while in flight refuses
+-- @-32800@ instead of delivering its (now unwanted) result. See
+-- Note [W281-s7d strict JSON-RPC ids and interleaved cancels].
+checkMcpInFlight :: McpInFlight -> JVal -> IO (Either McpRpcError ())
+checkMcpInFlight flight v = do
+  cancelled <- mcpInFlightCancelled flight v
+  pure (if cancelled
+          then Left (McpRpcError v (-32800) "request cancelled")
+          else Right ())
 
 rpcIdOf :: [(String, JVal)] -> JVal
 rpcIdOf kvs = case lookup "id" kvs of
@@ -2743,7 +2898,14 @@ validateMcpRequest req@(JObject kvs)
       JObject ps -> hasDupKeys (map fst ps)
       _nonObject -> False
     shapeErr = firstErr [ epochShape, fpShape, textShape, rangeShape
-                        , depthShape, countShape, editsShape, runPropsShape ]
+                        , depthShape, countShape, editsShape, runPropsShape
+                        , cancelShape ]
+    cancelShape = case lookup "method" kvs of
+      Just (JString msock) | mcpIsCancelMethod msock ->
+        case mcpCancelTargetId req of
+          Just t | validRpcId t && t /= JNull -> Nothing
+          _badTarget -> Just "invalid params: bad cancel requestId"
+      _nonCancel -> Nothing
     epochShape = firstErr (map epochOne ["epoch", "base_epoch", "old_epoch", "new_epoch"])
     epochOne name = case lookupField name parms of
       Nothing -> Nothing

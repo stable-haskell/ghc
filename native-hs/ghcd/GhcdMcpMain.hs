@@ -12,7 +12,7 @@
 module Main (main) where
 
 import Control.Concurrent (forkIO)
-import Control.Exception (SomeException, try)
+import Control.Exception (SomeException, finally, try)
 import Data.List (isSuffixOf, partition)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -28,10 +28,13 @@ import GhcdMcpHs (HsWorkspace (..), diagnoseHsText, loadHsWorkspace, renderHsLoa
 import Data.Char (isControl)
 import GhcdMcpJson (JVal (..))
 import GhcdMcpJsonRpc (RpcEnv (..), dispatch)
-import GhcdMcpTools (McpRpcError (..), checkMcpRequestEpoch, collectHoles
-                    , mcpRebuildStatus, mcpRebuildStatusBound
-                    , parseWorkspaceFile, renderMcpRebuildStatus
-                    , renderMcpRpcError, toolNames, validateMcpRequestText)
+import GhcdMcpTools (McpInFlight, McpRpcError (..), cancelMcpInFlight
+                    , checkMcpRequestEpoch, collectHoles
+                    , finishMcpInFlight, mcpCancelTargetId, mcpInFlightCancelled
+                    , mcpRebuildStatus, mcpRebuildStatusBound, newMcpInFlight
+                    , parseWorkspaceFile, registerMcpInFlight, renderMcpRebuildStatus
+                    , renderMcpResult, renderMcpRpcError, requestIdOf
+                    , toolNames, validateMcpRequestText)
 import GhcdMcpTransport
 import GhcdMcpTypes
 
@@ -95,14 +98,40 @@ main = do
 -- daemon-fingerprint resolution; only a passing request reaches
 -- 'dispatch'. A refusal is the rendered JSON-RPC error line and
 -- mutates nothing.
-handleLine :: RpcEnv -> String -> IO (Maybe String)
-handleLine env line = case validateMcpRequestText line of
+handleLine :: McpInFlight -> RpcEnv -> String -> IO (Maybe String)
+handleLine flight env line = case validateMcpRequestText line of
   Left e -> pure (Just (renderMcpRpcError e))
-  Right req -> do
-    chk <- checkMcpRequestEpoch (rpcStore env) req
-    case chk of
-      Left e -> pure (Just (renderMcpRpcError e))
-      Right () -> dispatch env line
+  Right req -> case mcpCancelTargetId req of
+    Just target -> do
+      _wasActive <- cancelMcpInFlight flight target
+      pure (fmap (\own -> renderMcpResult own JNull) (requestIdOf req))
+    Nothing -> do
+      chk <- checkMcpRequestEpoch (rpcStore env) req
+      case chk of
+        Left e -> pure (Just (renderMcpRpcError e))
+        Right () -> runRegistered flight env line req
+
+-- | Dispatch one validated, epoch-checked request under the
+-- in-flight registry: a pre-cancelled or duplicate active id
+-- refuses @-32800@ before dispatch, and a cancel landing during
+-- dispatch suppresses the result with the same code (See Note
+-- [W281-s7d strict JSON-RPC ids and interleaved cancels] in
+-- "GhcdMcpTools"). Anonymous requests register nothing.
+runRegistered :: McpInFlight -> RpcEnv -> String -> JVal -> IO (Maybe String)
+runRegistered flight env line req = case requestIdOf req of
+  Nothing -> dispatch env line
+  Just rid -> do
+    registered <- registerMcpInFlight flight rid
+    if not registered
+      then pure (Just (renderMcpRpcError
+             (McpRpcError rid (-32800) "request cancelled or duplicate in-flight id")))
+      else (do resp <- dispatch env line
+               cancelled <- mcpInFlightCancelled flight rid
+               pure (if cancelled
+                       then Just (renderMcpRpcError
+                              (McpRpcError rid (-32800) "request cancelled"))
+                       else resp))
+             `finally` finishMcpInFlight flight rid
 
 -- | Bounded stdio line reader: at most 'maxMcpFrameBytes' characters
 -- are accumulated; a longer line drains (boundedly) to its newline and
@@ -222,39 +251,40 @@ serveStdio seeds = do
   hSetBuffering stdin LineBuffering
   hSetBuffering stdout LineBuffering
   env <- initStore seeds
-  loop env
+  flight <- newMcpInFlight
+  loop flight env
   where
     -- Total over abrupt pipe closes: a throw on read ends the loop
     -- quietly. See Note [Standalone entry fail-closed contract].
-    loop :: RpcEnv -> IO ()
-    loop env = do
+    loop :: McpInFlight -> RpcEnv -> IO ()
+    loop flight env = do
       mline <- readBoundedStdioLine
       case mline of
         Nothing -> pure ()
         Just (Left e) -> do
           ok <- tryEmitLine (renderMcpRpcError e)
-          if ok then loop env else pure ()
+          if ok then loop flight env else pure ()
         Just (Right line) -> do
-          resp <- handleLine env line
+          resp <- handleLine flight env line
           case resp of
             Just r -> do
               ok <- tryEmitLine r
-              if ok then loop env else pure ()
-            Nothing -> loop env
+              if ok then loop flight env else pure ()
+            Nothing -> loop flight env
     tryEmitLine s = do
       r <- try (hPutStrLn stdout s) :: IO (Either SomeException ())
       case r of
         Left _e -> pure False
         Right () -> pure True
 
-serveConn :: RpcEnv -> FdSock -> IO ()
-serveConn env conn = do
+serveConn :: McpInFlight -> RpcEnv -> FdSock -> IO ()
+serveConn flight env conn = do
   let loop = do
         mline <- recvLine conn
         case mline of
           Nothing -> pure ()
           Just line -> do
-            resp <- handleLine env line
+            resp <- handleLine flight env line
             case resp of
               Just r -> sendLine conn r >> loop
               Nothing -> loop
@@ -264,6 +294,7 @@ serveConn env conn = do
 serveTcp :: Int -> [FilePath] -> IO ()
 serveTcp port seeds = do
   env <- initStore seeds
+  flight <- newMcpInFlight
   r <- bindTcpLoopback port
   case r of
     Left e -> putStrLn ("listen: " ++ e) >> exitFailure
@@ -273,12 +304,13 @@ serveTcp port seeds = do
             c <- acceptConn ls
             case c of
               Left _acceptErr -> loop
-              Right conn -> forkIO (serveConn env conn) >> loop
+              Right conn -> forkIO (serveConn flight env conn) >> loop
       loop
 
 serveUds :: FilePath -> [FilePath] -> IO ()
 serveUds path seeds = do
   env <- initStore seeds
+  flight <- newMcpInFlight
   r <- bindUds path
   case r of
     Left e -> putStrLn ("listen: " ++ e) >> exitFailure
@@ -289,7 +321,7 @@ serveUds path seeds = do
             c <- acceptConn ls
             case c of
               Left _acceptErr -> loop
-              Right conn -> forkIO (serveConn env conn) >> loop
+              Right conn -> forkIO (serveConn flight env conn) >> loop
       loop
 
 -- ---------------------------------------------------------------------------

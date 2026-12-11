@@ -24,6 +24,9 @@ module DaemonWarmCache
   , newWarmCacheQ
   , checkWarmCacheEpochQ
   , planWarmRecompileForEpochQ
+    -- * W281-s7d generation-guarded planning (interleaved cancel/rebuild)
+  , warmCacheGeneration
+  , planWarmRecompileForEpochQG
     -- * W279-s7c bounded LRU eviction (INV-COMP-008 memory bound)
   , defaultWarmCacheCapacity
   , maxWarmCacheCapacity
@@ -115,6 +118,18 @@ data ModuleFp = ModuleFp
 -- (A->B->A) invalidate deterministically every time and can never
 -- resurrect an older seal. See Note [W279-s7c bounded LRU warm cache].
 
+-- Note [W281-s7d generation-guarded warm planning]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- An interleaved cancel/rebuild must never let a plan computed
+-- against a superseded cache seal over its successor. Every cache
+-- carries a generation counter bumped by each successful plan;
+-- 'planWarmRecompileForEpochQG' refuses fail-closed when the rebuild
+-- was cancelled, when the presented generation is stale, or when the
+-- entry set carries duplicate module names (fuzz), leaving the
+-- caller's cache untouched. The legacy entry points keep their
+-- pre-W281 behaviour apart from the generation bump.
+-- See Note [W281-s7d generation-guarded warm planning].
+
 -- | Sealed fingerprints between @compile@ commands, keyed by module,
 -- bound to a daemon epoch and a per-query seal (both empty in the
 -- unbound legacy cache), a capacity, and an LRU order (LRU first).
@@ -124,6 +139,7 @@ data WarmCache = WarmCache
   , wcModules :: !(Map.Map String ModuleFp)
   , wcCapacity :: !Int
   , wcOrder :: ![String]
+  , wcGeneration :: !Int
   } deriving (Eq, Show)
 
 -- | Default sealed-module bound for legacy caches. See Note
@@ -142,7 +158,7 @@ validWarmCacheCapacity n = 1 <= n && n <= maxWarmCacheCapacity
 
 -- | The cold, unbound cache: every first compile is dirty.
 emptyWarmCache :: WarmCache
-emptyWarmCache = WarmCache "" "" Map.empty defaultWarmCacheCapacity []
+emptyWarmCache = WarmCache "" "" Map.empty defaultWarmCacheCapacity [] 0
 
 -- | The effective capacity of a cache (invalid stored values fall
 -- back to the default, defensively). See Note [W279-s7c bounded LRU
@@ -193,9 +209,9 @@ trimWarmCache cache =
 -- | Seal exactly the supplied entries under epoch+seal at the given
 -- capacity, in touch order, trimmed to the bound. See Note
 -- [W279-s7c bounded LRU warm cache].
-mkSealed :: Int -> String -> String -> [(String, HSig, HSig)] -> WarmCache
-mkSealed cap epoch seal entries =
-  trimWarmCache (WarmCache epoch seal newMap cap touchOrder)
+mkSealed :: Int -> Int -> String -> String -> [(String, HSig, HSig)] -> WarmCache
+mkSealed gen cap epoch seal entries =
+  trimWarmCache (WarmCache epoch seal newMap cap touchOrder gen)
   where
     newMap = Map.fromList [(m, ModuleFp a c) | (m, a, c) <- entries]
     touchOrder = foldl touch [] [m | (m, _a, _c) <- entries]
@@ -205,6 +221,11 @@ mkSealed cap epoch seal entries =
 -- See Note [W275 daemon epoch binding in the warm cache].
 warmCacheEpoch :: WarmCache -> String
 warmCacheEpoch = wcEpoch
+
+-- | The generation counter bumped by every successful plan. See
+-- Note [W281-s7d generation-guarded warm planning].
+warmCacheGeneration :: WarmCache -> Int
+warmCacheGeneration = wcGeneration
 
 -- | The per-query seal this cache is sealed under ("" if unbound).
 -- See Note [W277-s5c per-query seal in the warm cache].
@@ -216,7 +237,7 @@ warmCacheQuery = wcQuery
 newWarmCache :: String -> Either String WarmCache
 newWarmCache fp
   | validDaemonEpochFingerprint fp =
-      Right (WarmCache fp "" Map.empty defaultWarmCacheCapacity [])
+      Right (WarmCache fp "" Map.empty defaultWarmCacheCapacity [] 0)
   | otherwise = Left "daemon epoch refused: malformed fingerprint"
 
 -- | A cold cache bound to an epoch fingerprint and a per-query seal.
@@ -224,7 +245,7 @@ newWarmCache fp
 newWarmCacheQ :: String -> String -> Either String WarmCache
 newWarmCacheQ fp seal
   | validDaemonEpochFingerprint fp =
-      Right (WarmCache fp seal Map.empty defaultWarmCacheCapacity [])
+      Right (WarmCache fp seal Map.empty defaultWarmCacheCapacity [] 0)
   | otherwise = Left "daemon epoch refused: malformed fingerprint"
 
 -- | A cold bounded cache: capacity outside
@@ -236,7 +257,7 @@ newWarmCacheBounded cap fp seal
       Left ("warm cache capacity refused: " ++ show cap)
   | not (validDaemonEpochFingerprint fp) =
       Left "daemon epoch refused: malformed fingerprint"
-  | otherwise = Right (WarmCache fp seal Map.empty cap [])
+  | otherwise = Right (WarmCache fp seal Map.empty cap [] 0)
 
 -- | Re-bound a cache at a new capacity and trim to it (MRU kept).
 -- Invalid capacities refuse fail-closed, leaving the caller to
@@ -279,7 +300,7 @@ planWarmRecompile :: ModGraph -> WarmCache -> [(String, HSig, HSig)]
 planWarmRecompile graph cache entries =
   case planWarmRecompileForEpoch (wcEpoch cache) graph cache entries of
     Right planned -> planned
-    Left _err -> planBound graph cache (wcEpoch cache) (wcQuery cache) entries
+    Left _err -> planBound (wcGeneration cache + 1) graph cache (wcEpoch cache) (wcQuery cache) entries
 
 -- | Epoch-bound planning (INV-COMP-008). Malformed presented
 -- fingerprints fail closed; a bound cache sealed under a different
@@ -309,18 +330,18 @@ planWarmRecompileForEpochQ presented presentedSeal graph cache entries
       Right (sort (Set.toList fresh), [], invalidated)
   | wcQuery cache /= presentedSeal =
       Right (sort (Set.toList fresh), [], invalidated)
-  | otherwise = Right (planBound graph cache presented presentedSeal entries)
+  | otherwise = Right (planBound (wcGeneration cache + 1) graph cache presented presentedSeal entries)
   where
     fresh = Set.fromList [m | (m, _a, _c) <- entries]
-    invalidated = mkSealed (effectiveCapacity cache) presented
+    invalidated = mkSealed (wcGeneration cache + 1) (effectiveCapacity cache) presented
                     presentedSeal entries
 
-planBound :: ModGraph -> WarmCache -> String -> String
+planBound :: Int -> ModGraph -> WarmCache -> String -> String
           -> [(String, HSig, HSig)]
           -> ([String], [String], WarmCache)
-planBound graph cache@(WarmCache _epoch _seal old _cap _order)
+planBound gen graph cache@(WarmCache _epoch _seal old _cap _order _gen)
           epoch presentedSeal entries =
-  (dirty, cached, mkSealed (effectiveCapacity cache) epoch presentedSeal entries)
+  (dirty, cached, mkSealed gen (effectiveCapacity cache) epoch presentedSeal entries)
   where
     newMap = Map.fromList [(m, ModuleFp a c) | (m, a, c) <- entries]
     fresh = Set.fromList (Map.keys newMap)
@@ -340,3 +361,25 @@ planBound graph cache@(WarmCache _epoch _seal old _cap _order)
     dirtySet = Set.intersection fresh (Set.fromList (concatMap cascade edited))
     dirty = sort (Set.toList dirtySet)
     cached = sort (Set.toList (fresh Set.\\ dirtySet))
+
+-- | Generation-guarded epoch+query planning. A cancelled rebuild, a
+-- stale presented generation (an interleaved rebuild already sealed
+-- a successor cache), or duplicate module entries all refuse
+-- fail-closed; the caller's cache is untouched. See Note
+-- [W281-s7d generation-guarded warm planning].
+planWarmRecompileForEpochQG :: Int -> Bool -> String -> String -> ModGraph
+                            -> WarmCache -> [(String, HSig, HSig)]
+                            -> Either String ([String], [String], WarmCache)
+planWarmRecompileForEpochQG presentedGen cancelled presented presentedSeal graph cache entries
+  | cancelled =
+      Left "warm recompile cancelled: cache unchanged"
+  | hasDuplicateNames =
+      Left "warm recompile refused: duplicate module entries"
+  | presentedGen /= wcGeneration cache =
+      Left ("warm cache stale generation: presented " ++ show presentedGen
+        ++ " sealed " ++ show (wcGeneration cache))
+  | otherwise =
+      planWarmRecompileForEpochQ presented presentedSeal graph cache entries
+  where
+    names = [m | (m, _a, _c) <- entries]
+    hasDuplicateNames = length names /= Set.size (Set.fromList names)
