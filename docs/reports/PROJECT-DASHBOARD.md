@@ -1,20 +1,20 @@
 # GHC-JVM Project Dashboard
 
-HEAD `b8265a0fe` - master - Generated 2026-12-11 12:40 UTC.
+HEAD `baa32c45a` - master - Generated 2026-12-11 17:42 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
 ## Executive KPIs
 
-- JVM warm geomean (Temurin 25): 1.42x vs ghc -O2 (13/36 < 1.0x, 23/36 < 2.0x)
+- JVM warm geomean (Temurin 25): 1.76x vs ghc -O2 (11/38 < 1.0x, 19/38 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 196 (75.0% [x]); flags: 147 permanent, 0 slated for retirement
-- Fleet: 437 commits / 24h; 10 worktrees tracked
+- Fleet: 515 commits / 24h; 10 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 437 commits; 7d: 1777; 14d: 2999; 28d: 4073; 56d: 7513; Since 2026-08-20: 10,546 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 515 commits; 7d: 1708; 14d: 2819; 28d: 4087; 56d: 7220; Since 2026-08-20: 10,670 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -27,7 +27,7 @@ Last 24h: 437 commits; 7d: 1777; 14d: 2999; 28d: 4073; 56d: 7513; Since 2026-08-
 | Release & High-Fidelity Multi-Platform Distribution (.deb/APT, .rpm/DNF, ghcup, Prebuilts, flake.nix static+source, curl|sh, Windows/macOS, OCI) | ACTIVE | 85% | 55% | TODO.md High-Fidelity Packaging & Multi-Platform Distribution + Goal 0036 drop-in prefix installer | Packaging generators & local tarballs/.deb/.rpm/ghcup YAML are built; high-fidelity flake.nix (static prebuilds + hermetic source builds), POSIX curl|sh installer, and live signed/notarized multi-OS publication remain open. |
 | Full-Coverage Performance Parity (<2.0x / ~1.0x across Suite-37, NoFib-118, Cold/AOT & Multi-Backend) | ACTIVE | 80% | 52% | Warm geomean 1.48x (24/37 <2.0x, 13/37 <1.0x); NoFib slow Temurin 6.825x (-20.3% vs wave40); Lane 105 AOT/compute separation (ac35838d7); 39 real INV-TEST-004 multibackend cells (9197985e9) | 13/37 warm cells >=2.0x (top: exception-catch-unwind:async 9.56x, stm-contended-bank 7.90x), 5-10 missing NoFib cells, NoFib slow 6.83x -> <2.0x, and full multi-backend/cold-AOT coverage |
 | Alpha.1 Toolchain Cleanup: Standalone liblink + Abolish ghc-toolchain & system-cxx-std-lib | ACTIVE | 80% | 50% | Both patches git apply --check clean with zero offset against live stable-ghc-9.14@7eb9fecf6; patched tree shows no system-cxx-std-lib/try_libs/INVOKE_GHC_TOOLCHAIN probing; standalone TU compiles -Werror with libc-only undefs and 3-symbol ABI; dlopen smoke + refusal legs green; 32/32 triad tests OK (2 honest ghc-absent skips). | Reopened 2026-12-09 (INV-TEST-005): verified via git apply --check only; full Hadrian-free Cabal/Makefile build against stable-ghc-ng-9.14 remains. |
-| JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | ACTIVE | 60% | 40% | 1.42x warm 36/36 Temurin (13/36 <1.0x, 23/36 <2.0x) | Reopened 2026-12-09 (INV-TEST-005): GraalVM warm regressed 1.23x -> 2.19x, Temurin 1.42x (13/37 >=2.0x), NoFib slow 6.83x, 3.5d stale. |
+| JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | ACTIVE | 60% | 40% | 1.76x warm 38/38 Temurin (11/38 <1.0x, 19/38 <2.0x) | Reopened 2026-12-09 (INV-TEST-005): GraalVM warm regressed 1.23x -> 2.19x, Temurin 1.42x (13/37 >=2.0x), NoFib slow 6.83x, 3.5d stale. |
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | ACTIVE | 60% | 25% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2 | INV-TEST-005 reset: CLR=5/39, WasmGC=5/39, LLVM=28/39 (73.3x outlier); 0 cold/Stackage/Flagships/Pixel on non-JVM targets. |
 | Stackage 9.14 Snapshot Build and Differential test-suite Campaign | ACTIVE | 45% | 5% | Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims | INV-TEST-005 reset: stock & stock-stable-ghc L0=71/71 PASS; 0/71 L0 built on temurin-jar, graal-jar, ghc-ng-*, CLR, or WasmGC; L1-L3=0. |
 | Full Upstream Flagship Applications (alex, happy, hscolour, pandoc, postgrest, xmonad, aura, agda, cardano-node) | ACTIVE | 30% | 5% | CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc + flag-simplex + --check 5/5 & 4/4 MATCH + final-signoff/simplex-live/cardano-live triads green; per-app end-to-end state in sub_tracks (9 cards); parent pct tracks harness + landed slices, not the card mean | INV-TEST-005 reset: 0/9 built on JVM/ghc-ng; only alex/happy/hscolour built on stock/stock-stable-ghc; ShellCheck missing offline source; 4/9 UNSTARTED. |
@@ -144,42 +144,42 @@ Capacity and priority: P0 unblockers: 12 slices (11 IN_FLIGHT, 1 READY_PARALLEL)
 
 ## Recent master Landings
 
-- `b8265a0fe` 2026-12-11 21:40 [PERF] perf(jvm): worker sibling-arm slot rewind, charged multi-result continuations (w287-e03)
-- `69b6f31ee` 2026-12-11 21:39 [GEN] feat(codegen): lower unsigned Word/Word64 comparisons on AArch64+x86_64 NCG (w286-g12)
-- `a2b04a615` 2026-12-11 21:36 [PERF] perf(rts): cap-direct inbox leg, guarded nursery re-arm, inline tiny pop clears (w286-e10)
-- `c9034512f` 2026-12-11 21:31 [GEN] w287-e02: branchless + fused FP compare lanes in $pure workers
-- `24c48e29b` 2026-12-11 21:25 [GEN] w286-g09: lossless .mstg pipe leg, bounded text nesting, lint table integrity
-- `c97de625c` 2026-12-11 21:23 [RTS] feat(rts): waitpid WIF* decoding and TTY/termios errno parity (w287-p03)
-- `1e39e41ce` 2026-12-11 21:11 [PERF] perf(rts): fold profiling/xc gates into MutableCallSites, pack RtsFlags word (w286-e15)
-- `1e5a535d7` 2026-12-11 21:09 [GEN] feat(pureth): epoch-scoped hook cache, blank-target/vtab gates, let-RHS splice expansion (w286-g11)
-- `70ab27080` 2026-12-11 21:08 [PERF] perf(rts): bulk catch pops, direct depth reads, zero-mutation underflow declines (w286-e12)
-- `346569a1e` 2026-12-11 21:06 [GEN] feat(ghcd): bind --daemon warm loop to live SHA-256 epoch, fail closed (w286-g07)
-- `314617ab7` 2026-12-11 21:02 [PERF] perf(compiler): fuse direct strict-enum and mapped-head enum pipelines (w286-e08)
-- `7208527e2` 2026-12-11 21:01 [RTS] opt(rts): SWAR head/tail memchr with tzcnt hit decode, zero-alloc indexOfAny2 (w286-e11)
-- `7a9802b05` 2026-12-11 20:57 [CAS/IR] feat(pkgcas): strict INV-COMP-008 SHA-256 component keying + bounded fuzz refusals (w286-g10)
-- `5d49edc1d` 2026-12-11 20:54 [PERF] perf(compiler): comfortable 260B hot-inline margin + refined  byte estimates (w286-e01)
-- `14acd41de` 2026-12-11 20:43 [GEN] opt: collapse nested known-tag switches, chain strict-worker forcing frames (w286-e14)
-- `a28a687e8` 2026-12-11 20:42 [CAS/IR] feat(wasmgc): br_on_cast label/fallthrough types, catch subtype delivery, writer tag gates (w286-g06)
-- `6ac52756c` 2026-12-11 20:38 [CAS/IR] opt: float case-of-case through tick/let wrappers, hoist prim loop guards (w286-e06)
-- `ae5c3c346` 2026-12-11 20:35 [RTS] feat(opt): elide strictly-demanded thunks around arithmetic/array producers (w286-e07)
-- `125e0332d` 2026-12-11 20:23 [MULTIBACKEND] llvm: fast-int primop families, unboxed-sum tag gate, musttail lint (w286-g04)
-- `5488d23d6` 2026-12-11 20:14 [RTS] feat(rts): unblock stat/lstat/access/umask/pipe/creat/chmod path ops (w286-p01)
-- `3db157833` 2026-12-11 20:12 [GEN] fix(opt): exact free-variable closures for KnownHof clones (w286-p03)
-- `6b28e3b12` 2026-12-11 20:05 [GEN] fix(compiler): dup2 staging local in mulIntMayOflo# $pure emission (w286-e02)
-- `3b2c1ff0e` 2026-12-11 20:01 [PERF] perf(compiler): admit negateInt#/mulIntMayOflo#/FP bit casts/addWordC# in $pure workers (w286-e02)
-- `6938dbc1b` 2026-12-11 20:03 [GEN] feat(jvm-emit): exact StackMapTable verification in JvmEmitVerify (w286-g01)
-- `251e7b015` 2026-12-11 20:02 [PERF] perf(rts): direct-slot <=4 TVar STM commit/validate lane (w286-e05)
-- `13285c965` 2026-12-11 19:57 [RTS] feat(rts): unblock environ/putenv, setProgArgv, sizeof_siginfo_t (w286-p02)
-- `b9f6b1af7` 2026-12-11 19:56 [GEN] w286-e04: zero-temp 1-3 limb BigNat mul/quotRem/show kernels
-- `45e912761` 2026-12-11 19:51 [PERF] perf(opt): specialize recursive tree/list HOF accumulators under strict FV closedness (w285-s2c)
-- `ccebef893` 2026-12-11 19:48 [GEN] fix(ghcd-lsp): operator binder token, signature, hover and rename (w285-s7c)
-- `3aeaa4664` 2026-12-11 19:47 [PERF] fix(perf,compiler): restore pureRec in ColdArmOutlining, deopt UTF8 multi scrutinees, -Xmx4g driver
-- `748bdec5d` 2026-12-11 19:15 [PERF] perf(w285-s6a): deterministic slot/index guards on atomic array+mutvar lanes
-- `f1fdd0812` 2026-12-11 19:10 [GEN] feat(stg-to-mstg): complete unboxed-sum, joinrec, CAF/dynamic lowering (w285-s8a)
-- `e6d8bd5c2` 2026-12-11 19:03 [PERF] perf(rts): flatten monomorphic apply and WHNF peek hot paths (w285-s5a)
-- `e09157128` 2026-12-11 18:59 [PERF] perf(opt): sink scalar captures in lambda-lift, prune dead scalar rec thunks in closure-env-slim (w285-s3a)
-- `eaaa22e85` 2026-12-11 18:56 [GEN] driver: strengthen boot batch, launcher and numeric-FD pipe bounds
-- `fd50d1c64` 2026-12-11 18:50 [GEN] feat(cli): GHC 9.14 flag parity — -fbackend=, -fmstg-in stdio, --dump-mstg (w285-s7a)
+- `baa32c45a` 2026-12-12 02:42 [PERF] perf(w291-e07): lean typed VarHandle CAS lane for atomic families
+- `a0df3a331` 2026-12-12 02:42 [PERF] perf(rts): cut per-spawn charge/stash/underflow overhead (w291-e04)
+- `f7ffe4d0b` 2026-12-12 02:42 [GEN] w291-e03: cut thread-ring modulo, sweep, pool-monitor, and inbox-only poll contention
+- `5a0f4ed2c` 2026-12-12 02:40 [PERF] perf(rts): remove w288 FFI memo indirection behind Graal downcall regression (w291-e02)
+- `b76f18a14` 2026-12-12 02:22 [GEN] w290-g11: harden PureTH derive/reify determinism and impurity gate
+- `dea32b5f0` 2026-12-12 02:03 [GEN] w290-e13: eliminate redundant FP unboxing conversions in scalar lanes
+- `0b167eb76` 2026-12-12 02:12 [PERF] perf(opt): bitmask composition, extremal compares, compare LICM float, multi-arm guard hoists (w290-e11)
+- `a846c1cdc` 2026-12-12 02:15 [GEN] fix(opt): demote dangling static-unroll note to block comment (w290-e10)
+- `dbc71dca3` 2026-12-12 02:13 [PERF] perf(opt): widen reversed counted bounds, bitwise stream folds, static unroll (w290-e10)
+- `fae792e8b` 2026-12-12 01:46 [GEN] w290-e09: per-tag known-constructor collapse and composed saturated frames
+- `481e48dd8` 2026-12-12 01:59 [GEN] w290-e08: tighten spine helpers, eliminate scratch churn in JvmDirectSupport/ListOps/ApStackValOps
+- `74a77e043` 2026-12-12 01:21 [GEN] ghcd: fail-closed LSP/DAP/MCP session isolation (w289-g09)
+- `11ef031fa` 2026-12-12 01:35 [PERF] perf(w289-e13): flatten mutual tail jumps and selector field loads
+- `e5f14a01c` 2026-12-12 02:32 [GEN] feat(goal0037): w290-g04 A64/x86 atom register classes, callee-saved and user-window slot gates
+- `6126c5d2c` 2026-12-12 02:29 [GEN] w290-g09: Stg dead-let fixpoint + capture strip, complete subst; MSTG dead-let/FV multi-pass verified
+- `dca544241` 2026-12-12 02:26 [MULTIBACKEND] goal0037(w290-g07): enforce canonical WasmGC heap, exn dispatch, and safepoint admission
+- `8b27464b3` 2026-12-12 02:21 [GEN] feat(goal0037): w290-g12 hi projector epoch checked projection + stale-digest refusal
+- `742a04249` 2026-12-12 02:17 [GEN] w290-e15: slim sync/async catch-mask unwind probes in ExceptionFamily/MaskFrame/RaiseOps
+- `498720f13` 2026-12-12 02:17 [GEN] w289-g12: fail-close invalid PureTH epochs, add BCO/cache determinism checks
+- `acdcc96ef` 2026-12-12 02:14 [CONSOLIDATION] goal0037(w290-g05): cap CCOther ids at CCInfo packing bound, fold same-width identity casts
+- `dbc57e82f` 2026-12-12 02:14 [CAS/IR] goal0037(w290-g10): instance-epoch CoreSem disk stamps and deterministic hasher salt
+- `00b55205e` 2026-12-12 02:12 [MULTIBACKEND] w290-g06: tighten CLR blob signatures and NativeAOT ILC metadata invariants
+- `7a637adb8` 2026-12-12 02:09 [RTS] w290-e12: evaluated-binding devirt, rec env sink for lifted thunks, constructor-thunk bypass
+- `dfb269852` 2026-12-12 02:08 [CAS/IR] w290-g02: tighten pre/post -dmstg-lint across CAS and link doors
+- `23ce089c2` 2026-12-12 02:05 [PERF] perf(rts): exact offset/length refusal guards on SWAR byte lanes
+- `21c47d873` 2026-12-12 02:01 [RTS] fix(opt): thunk-shape and known-snapshot satellite FV admission (w290-p02)
+- `81b5cd36a` 2026-12-12 02:00 [GEN] w290-g01: three-way Fun.apply PAP dispatch, scalar CAF loop guard, strict primop arity refusal
+- `7a2105165` 2026-12-12 02:00 [GEN] goal0037(w290-g03): harden StackMapTable frames and deterministic jar manifest assembly
+- `384dc7fd7` 2026-12-12 01:57 [PERF] perf(rts): cut per-spawn and underflow overhead in Fiber/AllocationCharge/StackBankPool
+- `e4c04ec99` 2026-12-12 01:52 [GEN] w290-e06: streamline Apply/Pap/Stack slow-to-fast framing and exact-arity shortcuts
+- `b24ce23ea` 2026-12-12 01:41 [GEN] w290-p03: preserve multi-module Linking progress line (T23829_tardy)
+- `a50e4d066` 2026-12-12 01:45 [GEN] w290-e01: eliminate redundant worker local spills, merge identical bailout edges
+- `0a206fef3` 2026-12-12 01:40 [PERF] perf(w290-e02): tighten cold-arm byte tracking so hot paths stay under FreqInlineSize
+- `1da8daf65` 2026-12-12 01:36 [PERF] perf(rts): cut thread-ring park/unpark contention in Capability/Scheduler/Dispatcher
+- `82aa9538a` 2026-12-12 01:34 [GEN] w290-e03: widen exact-arity PAP dispatch and known-combinator devirtualization
+- `2a488d7f5` 2026-12-12 01:33 [RTS] w290-e07: fuse thunk enter claim and settled-peek chain
 
 ## Dependency Graph
 
@@ -260,37 +260,37 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 35.1h (done ~2026-12-12 23:45 UTC); total work: 105.2h; effective parallelism: 3.0x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 35.1h (done ~2026-12-13 04:47 UTC); total work: 105.2h; effective parallelism: 3.0x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
-Estimate calibration: 0.62x median actual/est over 283 samples (MAE 25.6m); calibrated ETA ~21.6h; P50 (nominal) ETA ~35.1h / P80 (conservative) ETA ~60.4h (80th-pct ratio 1.06x).
+Estimate calibration: 0.62x median actual/est over 290 samples (MAE 26.1m); calibrated ETA ~21.7h; P50 (nominal) ETA ~35.1h / P80 (conservative) ETA ~61.5h (80th-pct ratio 1.09x).
 
-- testsuite-pixel/pixel:temurin-jar: -231h40m -> +0h05m on Local-1 [P0 M 139m (raw 240m · M 0.58x)]
+- testsuite-pixel/pixel:temurin-jar: -236h42m -> +0h05m on Local-1 [P0 M 139m (raw 240m · M 0.58x)]
 - unified-ghc-single-binary/unified:fold-ghcd-into-ghc: +0h00m -> +1h09m on Local-10 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-dotnet: -231h10m -> +0h05m on Local-11 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-llvm: -231h10m -> +0h05m on Local-12 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-wasmgc: -231h10m -> +0h05m on Local-2 [P0 M 69m (raw 120m · M 0.58x)]
-- jvm-performance/perf-bisect-graal-2x: -0h09m -> +1h00m on Local-3 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-dotnet: -236h12m -> +0h05m on Local-11 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-llvm: -236h12m -> +0h05m on Local-12 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-wasmgc: -236h12m -> +0h05m on Local-2 [P0 M 69m (raw 120m · M 0.58x)]
+- jvm-performance/perf-bisect-graal-2x: +0h00m -> +1h09m on Local-3 [P0 M 69m (raw 120m · M 0.58x)]
 - ghcd-daemon/ghcd-live-pixel-warm: +0h00m -> +0h35m on Local-4 [P0 M 35m (raw 60m · M 0.58x)]
 - toolchain-liblink-alpha1/alpha1-full-build: +0h00m -> +0h52m on Local-5 [P1 M 52m (raw 90m · M 0.58x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -221h10m -> +0h05m on Local-6 [P2 M 87m (raw 150m · M 0.58x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -221h40m -> +0h05m on Local-7 [P2 M 139m (raw 240m · M 0.58x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -231h10m -> +0h05m on Local-8 [P2 M 23m (raw 40m · M 0.58x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -231h10m -> +0h05m on Local-9 [P2 M 20m (raw 35m · M 0.58x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -225h40m -> +0h05m on Remote-1 [P0 X 150m]
-- testsuite-pixel/pixel:ghc-ng-ncg: -225h40m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -238h40m -> +0h05m on Remote-3 [P0 X 60m]
+- perf-parity-100pct/perf:nofib-118-coverage: -226h12m -> +0h05m on Local-6 [P2 M 87m (raw 150m · M 0.58x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -226h42m -> +0h05m on Local-7 [P2 M 139m (raw 240m · M 0.58x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -236h12m -> +0h05m on Local-8 [P2 M 23m (raw 40m · M 0.58x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -236h12m -> +0h05m on Local-9 [P2 M 20m (raw 35m · M 0.58x)]
+- testsuite-pixel/pixel:ghc-ng-llvm: -230h42m -> +0h05m on Remote-1 [P0 X 150m]
+- testsuite-pixel/pixel:ghc-ng-ncg: -230h42m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -243h42m -> +0h05m on Remote-3 [P0 X 60m]
 - flagship-apps/flagship:alex: +0h20m -> +1h12m on Local-9 [P1 M 52m (raw 90m · M 0.58x)]
 - flagship-apps/flagship:happy: +0h23m -> +1h15m on Local-8 [P1 M 52m (raw 90m · M 0.58x)]
 - flagship-apps/flagship:hscolour: +0h35m -> +1h27m on Local-4 [P1 M 52m (raw 90m · M 0.58x)]
 - release-distribution/dist-flake-nix-source-builds: +0h52m -> +1h59m on Local-5 [P2 L 67m (raw 90m · L 0.74x)]
-- testsuite-pixel/pixel:stock-stable-ghc: -238h40m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -243h42m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:compiler-self-perf: +1h09m -> +2h01m on Local-10 [P2 M 52m (raw 90m · M 0.58x)]
 - release-distribution/dist-curl-sh-installer: +1h09m -> +1h44m on Local-11 [P2 M 35m (raw 60m · M 0.58x)]
 - release-distribution/dist-flake-nix-static-prebuilds: +1h09m -> +1h44m on Local-12 [P2 M 35m (raw 60m · M 0.58x)]
 - perf-parity-100pct/perf:nofib-118-sub2x: +1h27m -> +4h20m on Local-2 [P2 M 173m (raw 300m · M 0.58x)]
-- stackage-conformance/stackage-l0-core-71: -231h10m -> +0h05m on Remote-2 [P2 X 90m] [critical]
-- perf-parity-100pct/perf:cold-startup-aot: -221h10m -> +0h05m on Remote-3 [P2 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -221h10m -> +0h05m on Remote-1 [P2 X 120m]
+- stackage-conformance/stackage-l0-core-71: -236h12m -> +0h05m on Remote-2 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:cold-startup-aot: -226h12m -> +0h05m on Remote-3 [P2 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -226h12m -> +0h05m on Remote-1 [P2 X 120m]
 - unified-ghc-single-binary/unified:haskell-jvm-backend: +3h30m -> +9h30m on Remote-2 [P0 X 360m]
 - testsuite-pixel/pixel:clr: +4h00m -> +8h00m on Remote-3 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h30m -> +8h30m on Remote-1 [P0 X 240m]
@@ -312,55 +312,55 @@ Estimate calibration: 0.62x median actual/est over 283 samples (MAE 25.6m); cali
 
 ## Recent master Landings
 
-- `b8265a0fe` 2026-12-11 21:40 [PERF] perf(jvm): worker sibling-arm slot rewind, charged multi-result continuations (w287-e03)
-- `69b6f31ee` 2026-12-11 21:39 [GEN] feat(codegen): lower unsigned Word/Word64 comparisons on AArch64+x86_64 NCG (w286-g12)
-- `a2b04a615` 2026-12-11 21:36 [PERF] perf(rts): cap-direct inbox leg, guarded nursery re-arm, inline tiny pop clears (w286-e10)
-- `c9034512f` 2026-12-11 21:31 [GEN] w287-e02: branchless + fused FP compare lanes in $pure workers
-- `24c48e29b` 2026-12-11 21:25 [GEN] w286-g09: lossless .mstg pipe leg, bounded text nesting, lint table integrity
-- `c97de625c` 2026-12-11 21:23 [RTS] feat(rts): waitpid WIF* decoding and TTY/termios errno parity (w287-p03)
-- `1e39e41ce` 2026-12-11 21:11 [PERF] perf(rts): fold profiling/xc gates into MutableCallSites, pack RtsFlags word (w286-e15)
-- `1e5a535d7` 2026-12-11 21:09 [GEN] feat(pureth): epoch-scoped hook cache, blank-target/vtab gates, let-RHS splice expansion (w286-g11)
-- `70ab27080` 2026-12-11 21:08 [PERF] perf(rts): bulk catch pops, direct depth reads, zero-mutation underflow declines (w286-e12)
-- `346569a1e` 2026-12-11 21:06 [GEN] feat(ghcd): bind --daemon warm loop to live SHA-256 epoch, fail closed (w286-g07)
-- `314617ab7` 2026-12-11 21:02 [PERF] perf(compiler): fuse direct strict-enum and mapped-head enum pipelines (w286-e08)
-- `7208527e2` 2026-12-11 21:01 [RTS] opt(rts): SWAR head/tail memchr with tzcnt hit decode, zero-alloc indexOfAny2 (w286-e11)
-- `7a9802b05` 2026-12-11 20:57 [CAS/IR] feat(pkgcas): strict INV-COMP-008 SHA-256 component keying + bounded fuzz refusals (w286-g10)
-- `5d49edc1d` 2026-12-11 20:54 [PERF] perf(compiler): comfortable 260B hot-inline margin + refined  byte estimates (w286-e01)
-- `14acd41de` 2026-12-11 20:43 [GEN] opt: collapse nested known-tag switches, chain strict-worker forcing frames (w286-e14)
-- `a28a687e8` 2026-12-11 20:42 [CAS/IR] feat(wasmgc): br_on_cast label/fallthrough types, catch subtype delivery, writer tag gates (w286-g06)
-- `6ac52756c` 2026-12-11 20:38 [CAS/IR] opt: float case-of-case through tick/let wrappers, hoist prim loop guards (w286-e06)
-- `ae5c3c346` 2026-12-11 20:35 [RTS] feat(opt): elide strictly-demanded thunks around arithmetic/array producers (w286-e07)
-- `125e0332d` 2026-12-11 20:23 [MULTIBACKEND] llvm: fast-int primop families, unboxed-sum tag gate, musttail lint (w286-g04)
-- `5488d23d6` 2026-12-11 20:14 [RTS] feat(rts): unblock stat/lstat/access/umask/pipe/creat/chmod path ops (w286-p01)
-- `3db157833` 2026-12-11 20:12 [GEN] fix(opt): exact free-variable closures for KnownHof clones (w286-p03)
-- `6b28e3b12` 2026-12-11 20:05 [GEN] fix(compiler): dup2 staging local in mulIntMayOflo# $pure emission (w286-e02)
-- `3b2c1ff0e` 2026-12-11 20:01 [PERF] perf(compiler): admit negateInt#/mulIntMayOflo#/FP bit casts/addWordC# in $pure workers (w286-e02)
-- `6938dbc1b` 2026-12-11 20:03 [GEN] feat(jvm-emit): exact StackMapTable verification in JvmEmitVerify (w286-g01)
-- `251e7b015` 2026-12-11 20:02 [PERF] perf(rts): direct-slot <=4 TVar STM commit/validate lane (w286-e05)
-- `13285c965` 2026-12-11 19:57 [RTS] feat(rts): unblock environ/putenv, setProgArgv, sizeof_siginfo_t (w286-p02)
-- `b9f6b1af7` 2026-12-11 19:56 [GEN] w286-e04: zero-temp 1-3 limb BigNat mul/quotRem/show kernels
-- `45e912761` 2026-12-11 19:51 [PERF] perf(opt): specialize recursive tree/list HOF accumulators under strict FV closedness (w285-s2c)
-- `ccebef893` 2026-12-11 19:48 [GEN] fix(ghcd-lsp): operator binder token, signature, hover and rename (w285-s7c)
-- `3aeaa4664` 2026-12-11 19:47 [PERF] fix(perf,compiler): restore pureRec in ColdArmOutlining, deopt UTF8 multi scrutinees, -Xmx4g driver
-- `748bdec5d` 2026-12-11 19:15 [PERF] perf(w285-s6a): deterministic slot/index guards on atomic array+mutvar lanes
-- `f1fdd0812` 2026-12-11 19:10 [GEN] feat(stg-to-mstg): complete unboxed-sum, joinrec, CAF/dynamic lowering (w285-s8a)
-- `e6d8bd5c2` 2026-12-11 19:03 [PERF] perf(rts): flatten monomorphic apply and WHNF peek hot paths (w285-s5a)
-- `e09157128` 2026-12-11 18:59 [PERF] perf(opt): sink scalar captures in lambda-lift, prune dead scalar rec thunks in closure-env-slim (w285-s3a)
-- `eaaa22e85` 2026-12-11 18:56 [GEN] driver: strengthen boot batch, launcher and numeric-FD pipe bounds
-- `fd50d1c64` 2026-12-11 18:50 [GEN] feat(cli): GHC 9.14 flag parity — -fbackend=, -fmstg-in stdio, --dump-mstg (w285-s7a)
+- `baa32c45a` 2026-12-12 02:42 [PERF] perf(w291-e07): lean typed VarHandle CAS lane for atomic families
+- `a0df3a331` 2026-12-12 02:42 [PERF] perf(rts): cut per-spawn charge/stash/underflow overhead (w291-e04)
+- `f7ffe4d0b` 2026-12-12 02:42 [GEN] w291-e03: cut thread-ring modulo, sweep, pool-monitor, and inbox-only poll contention
+- `5a0f4ed2c` 2026-12-12 02:40 [PERF] perf(rts): remove w288 FFI memo indirection behind Graal downcall regression (w291-e02)
+- `b76f18a14` 2026-12-12 02:22 [GEN] w290-g11: harden PureTH derive/reify determinism and impurity gate
+- `dea32b5f0` 2026-12-12 02:03 [GEN] w290-e13: eliminate redundant FP unboxing conversions in scalar lanes
+- `0b167eb76` 2026-12-12 02:12 [PERF] perf(opt): bitmask composition, extremal compares, compare LICM float, multi-arm guard hoists (w290-e11)
+- `a846c1cdc` 2026-12-12 02:15 [GEN] fix(opt): demote dangling static-unroll note to block comment (w290-e10)
+- `dbc71dca3` 2026-12-12 02:13 [PERF] perf(opt): widen reversed counted bounds, bitwise stream folds, static unroll (w290-e10)
+- `fae792e8b` 2026-12-12 01:46 [GEN] w290-e09: per-tag known-constructor collapse and composed saturated frames
+- `481e48dd8` 2026-12-12 01:59 [GEN] w290-e08: tighten spine helpers, eliminate scratch churn in JvmDirectSupport/ListOps/ApStackValOps
+- `74a77e043` 2026-12-12 01:21 [GEN] ghcd: fail-closed LSP/DAP/MCP session isolation (w289-g09)
+- `11ef031fa` 2026-12-12 01:35 [PERF] perf(w289-e13): flatten mutual tail jumps and selector field loads
+- `e5f14a01c` 2026-12-12 02:32 [GEN] feat(goal0037): w290-g04 A64/x86 atom register classes, callee-saved and user-window slot gates
+- `6126c5d2c` 2026-12-12 02:29 [GEN] w290-g09: Stg dead-let fixpoint + capture strip, complete subst; MSTG dead-let/FV multi-pass verified
+- `dca544241` 2026-12-12 02:26 [MULTIBACKEND] goal0037(w290-g07): enforce canonical WasmGC heap, exn dispatch, and safepoint admission
+- `8b27464b3` 2026-12-12 02:21 [GEN] feat(goal0037): w290-g12 hi projector epoch checked projection + stale-digest refusal
+- `742a04249` 2026-12-12 02:17 [GEN] w290-e15: slim sync/async catch-mask unwind probes in ExceptionFamily/MaskFrame/RaiseOps
+- `498720f13` 2026-12-12 02:17 [GEN] w289-g12: fail-close invalid PureTH epochs, add BCO/cache determinism checks
+- `acdcc96ef` 2026-12-12 02:14 [CONSOLIDATION] goal0037(w290-g05): cap CCOther ids at CCInfo packing bound, fold same-width identity casts
+- `dbc57e82f` 2026-12-12 02:14 [CAS/IR] goal0037(w290-g10): instance-epoch CoreSem disk stamps and deterministic hasher salt
+- `00b55205e` 2026-12-12 02:12 [MULTIBACKEND] w290-g06: tighten CLR blob signatures and NativeAOT ILC metadata invariants
+- `7a637adb8` 2026-12-12 02:09 [RTS] w290-e12: evaluated-binding devirt, rec env sink for lifted thunks, constructor-thunk bypass
+- `dfb269852` 2026-12-12 02:08 [CAS/IR] w290-g02: tighten pre/post -dmstg-lint across CAS and link doors
+- `23ce089c2` 2026-12-12 02:05 [PERF] perf(rts): exact offset/length refusal guards on SWAR byte lanes
+- `21c47d873` 2026-12-12 02:01 [RTS] fix(opt): thunk-shape and known-snapshot satellite FV admission (w290-p02)
+- `81b5cd36a` 2026-12-12 02:00 [GEN] w290-g01: three-way Fun.apply PAP dispatch, scalar CAF loop guard, strict primop arity refusal
+- `7a2105165` 2026-12-12 02:00 [GEN] goal0037(w290-g03): harden StackMapTable frames and deterministic jar manifest assembly
+- `384dc7fd7` 2026-12-12 01:57 [PERF] perf(rts): cut per-spawn and underflow overhead in Fiber/AllocationCharge/StackBankPool
+- `e4c04ec99` 2026-12-12 01:52 [GEN] w290-e06: streamline Apply/Pap/Stack slow-to-fast framing and exact-arity shortcuts
+- `b24ce23ea` 2026-12-12 01:41 [GEN] w290-p03: preserve multi-module Linking progress line (T23829_tardy)
+- `a50e4d066` 2026-12-12 01:45 [GEN] w290-e01: eliminate redundant worker local spills, merge identical bailout edges
+- `0a206fef3` 2026-12-12 01:40 [PERF] perf(w290-e02): tighten cold-arm byte tracking so hot paths stay under FreqInlineSize
+- `1da8daf65` 2026-12-12 01:36 [PERF] perf(rts): cut thread-ring park/unpark contention in Capability/Scheduler/Dispatcher
+- `82aa9538a` 2026-12-12 01:34 [GEN] w290-e03: widen exact-arity PAP dispatch and known-combinator devirtualization
+- `2a488d7f5` 2026-12-12 01:33 [RTS] w290-e07: fuse thunk enter claim and settled-peek chain
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - -B /private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
-- aarch64-darwin-4.lan: active - -B /private/tmp/jvm-ghc-d4-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
-- aarch64-darwin-5.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: idle - reachable, queue idle
+- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-5.lan: active - -c "import os,shutil,subprocess,sys\ndef _nix_ok():\n  try:\n  import shutil as _sh\n  if not (os.path.isfile('flake.nix
 
 ## Remote Build Queue
 
-Running 4, queued 0, done 2, failed 18, cancelled 0.
-- job-1850: [P1] perf-temurin-all-3aeaa4664 on aarch64-darwin-3.lan: running
-- job-1851: [P1] perf-graal-all-3aeaa4664 on aarch64-darwin-4.lan: running
-- job-1853: [P1] linux9-jvm-boot-and-perf-3aeaa4664 on x86_64-linux-9: running
-- job-1855: [P1] perf-temurin-nofib-1e39e41ce on aarch64-darwin-5.lan: running
+Running 1, queued 3, done 7, failed 13, cancelled 0.
+- job-1873: [P1] perf-temurin-nofib-b76f18a14 on aarch64-darwin-5.lan: running
+- job-1871: [P1] perf-temurin-all-b76f18a14 on aarch64-darwin-3.lan: queued
+- job-1872: [P1] perf-graal-all-b76f18a14 on aarch64-darwin-4.lan: queued
+- job-1874: [P1] linux9-stackage-l0-stock-b76f18a14 on x86_64-linux-9: queued
 

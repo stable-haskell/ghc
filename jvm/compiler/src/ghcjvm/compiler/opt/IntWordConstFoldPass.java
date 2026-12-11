@@ -27,8 +27,10 @@ import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * General unboxed constant folding ({@code "int-word-const-fold"}).
@@ -297,12 +299,62 @@ public final class IntWordConstFoldPass implements JstgPass {
     if (b == null || !(b.rhs() instanceof Closure cl) || cl.body() == null) {
       return b;
     }
-    Expr body = rewriteExpr(ctx, cl.body(), litFired, env);
+    Expr body = rewriteExpr(ctx, cl.body(), litFired, closureEnv(env, cl));
     if (body == cl.body()) {
       return b;
     }
     return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body,
         cl.typeReps(), cl.deadEnd()));
+  }
+
+  /**
+   * Project {@code outer} across a nested {@link Closure} boundary: an outer
+   * shift/mask mapping stays usable inside {@code cl.body()} only when the
+   * replacement's operand variable is already in {@code cl.free()} and neither
+   * key nor operand is shadowed by {@code cl.args()}. Keeping an uncaptured
+   * outer local would introduce a free-variable reference that {@code JstgVerify}
+   * rightly rejects.
+   */
+  private static Map<String, OpE> closureEnv(Map<String, OpE> outer, Closure cl) {
+    if (outer.isEmpty()) {
+      return outer;
+    }
+    Set<String> free = new HashSet<>();
+    if (cl.free() != null) {
+      for (Ident id : cl.free()) {
+        if (id != null && id.key() != null) {
+          free.add(id.key());
+        }
+      }
+    }
+    Set<String> shadowed = Set.of();
+    if (cl.args() != null && !cl.args().isEmpty()) {
+      shadowed = new HashSet<>();
+      for (Binder bd : cl.args()) {
+        if (bd != null && bd.id() != null && bd.id().key() != null) {
+          shadowed.add(bd.id().key());
+        }
+      }
+    }
+    Map<String, OpE> out = null;
+    for (Map.Entry<String, OpE> entry : outer.entrySet()) {
+      if (shadowed.contains(entry.getKey())) {
+        continue;
+      }
+      OpE op = entry.getValue();
+      if (op == null || op.args() == null || op.args().isEmpty()) {
+        continue;
+      }
+      Ident v0 = varOperand(op.args().get(0));
+      if (v0 == null || shadowed.contains(v0.key()) || !free.contains(v0.key())) {
+        continue;
+      }
+      if (out == null) {
+        out = new HashMap<>();
+      }
+      out.put(entry.getKey(), op);
+    }
+    return out == null ? Map.of() : out;
   }
 
   private static Expr rewriteExpr(OptCtx ctx, Expr e, boolean[] litFired,
@@ -816,10 +868,20 @@ public final class IntWordConstFoldPass implements JstgPass {
     long hi = lane == IntLane.WORD ? -1L : Long.MAX_VALUE;
     String op = varFirst ? name : flipCompare(name);
     return switch (op) {
-      case "<#", "ltWord#" -> lit == lo ? 0L : null;
-      case "<=#", "leWord#" -> lit == hi ? 1L : null;
-      case ">#", "gtWord#" -> lit == hi ? 0L : lit == lo ? 1L : null;
-      case ">=#", "geWord#" -> lit == lo ? 1L : lit == hi ? 0L : null;
+      case "<#", "ltWord#" -> lit == lo ? Long.valueOf(0L) : null;
+      case "<=#", "leWord#" -> lit == hi ? Long.valueOf(1L) : null;
+      case ">#", "gtWord#" -> {
+        if (lit == hi) {
+          yield Long.valueOf(0L);
+        }
+        yield lit == lo ? Long.valueOf(1L) : null;
+      }
+      case ">=#", "geWord#" -> {
+        if (lit == lo) {
+          yield Long.valueOf(1L);
+        }
+        yield lit == hi ? Long.valueOf(0L) : null;
+      }
       default -> null;
     };
   }

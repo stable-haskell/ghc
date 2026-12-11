@@ -57,7 +57,7 @@ public final class W290Probe {
     Expr body=new LetE(false,false,List.of(new Bind(bdI(m),thunk(inner,x))),outer);
     return docOf(List.of(grp(top("fc"),fun(List.of(),List.of(bdI(x)),body))));}
   static Doc cmpDoc(int B,int mode){Ident x=loc("xo",B);
-    Expr body=mode==1?opE("ltWord#",Rep.INT,v(x),litA("word","0")):mode==2?opE("<#",Rep.INT,v(x),litA("int","5")):opE("<#",Rep.INT,v(x),litA("int","-9223372036854775808"));
+    Expr body=mode==1?opE("ltWord#",Rep.INT,v(x),litA("word","0")):mode==2?opE("<#",Rep.INT,v(x),litA("int","5")):mode==3?opE(">#",Rep.INT,v(x),litA("int","5")):mode==4?opE(">=#",Rep.INT,v(x),litA("int","5")):mode==5?opE(">#",Rep.INT,v(x),litA("int","-9223372036854775808")):opE("<#",Rep.INT,v(x),litA("int","-9223372036854775808"));
     return docOf(List.of(grp(top("fc"),fun(List.of(),List.of(bdI(x)),body))));}
   static Doc licmDoc(int B,int mode){Ident seed=loc("seed",B),n=loc("no",B+1),co=loc("co",B+2),go=loc("go",B+3),w=loc("wo",B+4);
     Bind tb=mode==1?new Bind(bdI(w),thunk(opE("+#",Rep.INT,v(w),litA("int","1")),w))
@@ -88,6 +88,9 @@ public final class W290Probe {
     Doc n3=run(nestedDoc(700,3),new IntWordConstFoldPass());ck("or#".equals(opName(letBody(bodyOf(n3,"fc")))),"negative cross-lane or refused");
     Doc n4=run(nestedDoc(800,4),new IntWordConstFoldPass());Expr b4=letBody(bodyOf(n4,"fc"));ck("andI#".equals(opName(b4))&&"12".equals(opLit(b4,1)),"negative live-bit mask refused");
     Doc n5=run(cmpDoc(900,2),new IntWordConstFoldPass());ck("<#".equals(opName(bodyOf(n5,"fc"))),"negative non-extremal compare refused");
+    Doc n6=run(cmpDoc(910,3),new IntWordConstFoldPass());ck(">#".equals(opName(bodyOf(n6,"fc"))),"negative non-extremal gt compare refused");
+    Doc n7=run(cmpDoc(920,4),new IntWordConstFoldPass());ck(">=#".equals(opName(bodyOf(n7,"fc"))),"negative non-extremal ge compare refused");
+    Doc c2=run(cmpDoc(930,5),new IntWordConstFoldPass());ck(bodyOf(c2,"fc")instanceof LitE le&&"1".equals(le.lit().value()),"positive gt min compare folds");
     Doc l0=run(licmDoc(1000,0),new PeepholeLicmPass());JstgVerify.verify(l0);ck(topBindIs(bodyOf(l0,"fc"),"co",false),"regression licm floats invariant compare");
     Doc l1=run(licmDoc(1100,1),new PeepholeLicmPass());JstgVerify.verify(l1);ck(topBindIs(bodyOf(l1,"fc"),"wo",false),"positive licm primop float retained");
     Doc l2=run(licmDoc(1200,2),new PeepholeLicmPass());ck(topBindIs(bodyOf(l2,"fc"),"go",true),"negative licm compare over formal refused");
@@ -119,12 +122,10 @@ class ConstFoldLoopTriad(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.out = _run()
     def test_positive_and_regression(self) -> None:
-        for leg in ("regression nested or-mask composes to 11", "regression nested xor cancels to var", "regression shifted-out mask annihilates", "regression extremal signed compare folds", "regression unsigned extremal compare folds", "positive plain const mask folds", "regression licm floats invariant compare", "positive licm primop float retained", "regression multi-lit prim guard hoists", "regression multi-arm projection hoists", "positive single-lit prim guard retained"):
+        for leg in ("regression nested or-mask composes to 11", "regression nested xor cancels to var", "regression shifted-out mask annihilates", "regression extremal signed compare folds", "regression unsigned extremal compare folds", "positive plain const mask folds", "positive gt min compare folds", "regression licm floats invariant compare", "positive licm primop float retained", "regression multi-lit prim guard hoists", "regression multi-arm projection hoists", "positive single-lit prim guard retained"):
             self.assertIn("ok " + leg, self.out, leg)
     def test_negative(self) -> None:
-        for leg in ("negative cross-lane or refused", "negative live-bit mask refused",
-                    "negative non-extremal compare refused", "negative licm compare over formal refused",
-                    "negative guard on formal refused"):
+        for leg in ("negative cross-lane or refused", "negative live-bit mask refused", "negative non-extremal compare refused", "negative non-extremal gt compare refused", "negative non-extremal ge compare refused", "negative licm compare over formal refused", "negative guard on formal refused"):
             self.assertIn("ok " + leg, self.out, leg)
     def test_loc_and_guards(self) -> None:
         p = Path(__file__)

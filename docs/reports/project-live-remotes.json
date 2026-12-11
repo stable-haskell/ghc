@@ -2,9 +2,9 @@
   "hosts": [
     {
       "detail": "reachable, queue idle",
-      "disk_avail_gb": 94.6,
+      "disk_avail_gb": 93.3,
       "disk_total_gb": 460.4,
-      "disk_used_gb": 330.0,
+      "disk_used_gb": 330.3,
       "disk_used_pct": 78,
       "eta": "",
       "host": "aarch64-darwin-1.lan",
@@ -12,37 +12,37 @@
       "state": "idle"
     },
     {
-      "detail": "-B /private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys",
-      "disk_avail_gb": 46.6,
+      "detail": "reachable, queue idle",
+      "disk_avail_gb": 37.3,
       "disk_total_gb": 228.3,
-      "disk_used_gb": 142.0,
-      "disk_used_pct": 76,
+      "disk_used_gb": 149.2,
+      "disk_used_pct": 80,
       "eta": "",
       "host": "aarch64-darwin-3.lan",
       "progress_pct": null,
-      "state": "active"
-    },
-    {
-      "detail": "-B /private/tmp/jvm-ghc-d4-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys",
-      "disk_avail_gb": 43.7,
-      "disk_total_gb": 228.3,
-      "disk_used_gb": 149.9,
-      "disk_used_pct": 78,
-      "eta": "",
-      "host": "aarch64-darwin-4.lan",
-      "progress_pct": null,
-      "state": "active"
+      "state": "idle"
     },
     {
       "detail": "reachable, queue idle",
-      "disk_avail_gb": 58.2,
+      "disk_avail_gb": 35.3,
       "disk_total_gb": 228.3,
-      "disk_used_gb": 148.5,
-      "disk_used_pct": 72,
+      "disk_used_gb": 157.2,
+      "disk_used_pct": 82,
+      "eta": "",
+      "host": "aarch64-darwin-4.lan",
+      "progress_pct": null,
+      "state": "idle"
+    },
+    {
+      "detail": "-c \"import os,shutil,subprocess,sys\\ndef _nix_ok():\\n  try:\\n  import shutil as _sh\\n  if not (os.path.isfile('flake.nix",
+      "disk_avail_gb": 53.8,
+      "disk_total_gb": 228.3,
+      "disk_used_gb": 153.0,
+      "disk_used_pct": 74,
       "eta": "",
       "host": "aarch64-darwin-5.lan",
       "progress_pct": null,
-      "state": "idle"
+      "state": "active"
     }
   ],
   "probed": true
