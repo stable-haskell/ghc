@@ -287,17 +287,25 @@ public final class JarMain {
     }
   }
 
-  /** Named packaged-run action: no lambda-metafactory spin on the cold path. */
+  /**
+   * Named packaged-run action: no lambda-metafactory spin on the cold
+   * path. Carries the trace verdict {@code main} already scanned
+   * (w291-e12), so the packaged launch pays the
+   * {@code ghcjvm.startup.trace} property read exactly once instead of
+   * once in {@code main} and again inside {@code run}.
+   */
   private static final class RunAction implements Callable<Integer> {
     private final String[] argv;
+    private final boolean traceOn;
 
-    RunAction(String[] argv) {
+    RunAction(String[] argv, boolean traceOn) {
       this.argv = argv;
+      this.traceOn = traceOn;
     }
 
     @Override
     public Integer call() {
-      return run(argv);
+      return run(argv, traceOn);
     }
   }
 
@@ -316,7 +324,7 @@ public final class JarMain {
       // or JIT errors, the SIGNAL-routing tripwire) still drains the
       // coalesced stdout and exits with the typed fault status instead
       // of losing output to the JVM default handler.
-      int status = Main.guardTopLevel(new RunAction(argv));
+      int status = Main.guardTopLevel(new RunAction(argv, traceOn));
       // True process-exit boundary (packaged twin of Main.main): run() has
       // returned, so any signal delivery attempt already ran inside it; a
       // real signal died first and never reaches here, while a surviving
@@ -343,9 +351,14 @@ public final class JarMain {
   }
 
   static int run(String[] argv) {
+    return run(argv, startupTraceOn());
+  }
+
+  private static int run(String[] argv, boolean traceOn) {
     // See Note [Cold-Start Trace-Gated Timings]: one property read gates
     // every phase scope below; the untraced lane opens no scope at all.
-    boolean traceOn = startupTraceOn();
+    // w291-e12: `main` passes the verdict it already scanned; this
+    // overload never re-reads the property.
     Path selfJar;
     try {
       selfJar = Path.of(JarMain.class.getProtectionDomain()

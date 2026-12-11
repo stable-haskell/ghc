@@ -1309,16 +1309,11 @@ public final class AotWarmupMain {
    * enum map, deque) on untraced record/create runs either.
    */
   static boolean startupTraceOn() {
-    String v = System.getProperty("ghcjvm.startup.trace");
-    if (v == null) {
-      return false;
-    }
-    for (int i = 0; i < v.length(); i++) {
-      if (v.charAt(i) > ' ') {
-        return true;
-      }
-    }
-    return false;
+    // w291-e12: one implementation of the blank-safe trace scan (the
+    // owning copy in JarMain, See Note [Cold-Start Trace-Gated
+    // Timings] there); this delegate reads the property fresh on every
+    // call exactly like the former local copy.
+    return JarMain.startupTraceOn();
   }
 
   public static void main(String[] argv) {

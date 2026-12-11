@@ -52,8 +52,22 @@ public final class StartupEvents {
    * Local silent trace for production attach (See Note [Cold-Start
    * Silent Event Trace]): the exact `StmTxn#NO_TRACE` discard shape,
    * without loading the STM subsystem on non-STM cold starts.
+   *
+   * <p>w291-e12: the discard list is a named nested class instead of an
+   * anonymous inner class, so {@code StartupEvents} class initialization
+   * no longer spins and verifies the synthetic {@code StartupEvents$1}
+   * class on every cold fork. {@link #SILENT} is the named singleton
+   * itself: same instance identity for every pre-existing reader, same
+   * discard verdicts.
    */
-  static final List<String> SILENT = new java.util.AbstractList<String>() {
+  static final List<String> SILENT = SilentTrace.INSTANCE;
+
+  /** Named discard-list singleton (See {@link #SILENT}): no synthetic class spin at load. */
+  private static final class SilentTrace extends java.util.AbstractList<String> {
+    static final SilentTrace INSTANCE = new SilentTrace();
+
+    private SilentTrace() {}
+
     @Override
     public boolean add(String s) {
       return false;
@@ -68,7 +82,7 @@ public final class StartupEvents {
     public int size() {
       return 0;
     }
-  };
+  }
 
   /** Read-only view of the event services attached to a scheduler. */
   public static final class Handle {
@@ -108,8 +122,40 @@ public final class StartupEvents {
    *     traceBinaryEvent#} / {@code traceMarker#} posts, false to discard them
    */
   public static void initEventLogging(boolean enable) {
-    TraceSink.setEnabled(enable);
+    // See Note [Cold-Start Event-Logging Gate].
+    if (eventLoggingOn == enable) {
+      return;
+    }
+    synchronized (StartupEvents.class) {
+      if (eventLoggingOn == enable) {
+        return;
+      }
+      TraceSink.setEnabled(enable);
+      eventLoggingOn = enable;
+    }
   }
+
+  /*
+   * Note [Cold-Start Event-Logging Gate]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `RtsFlags` calls `initEventLogging` on EVERY launch (the `-l`
+   * absent lane passes false), and the unconditional
+   * `TraceSink.setEnabled` call loaded and initialized the whole
+   * user-event sink (ring deque, counters, lock) on every cold fork --
+   * including the overwhelmingly common no-event-logging launch -- for
+   * a gate write that changes nothing. `TraceSink.enabled` defaults
+   * to false and this class is its only toggle caller (guest bytecode
+   * cannot reach the package-private setter), so the mirror below
+   * starts in the sink's own default state: a same-value call returns
+   * without touching `TraceSink` at all, and only a genuine transition
+   * loads the sink and delegates. The mirror updates only after the
+   * delegate returns, so a throwing delegate leaves the pre-call
+   * state intact for a fail-closed retry; concurrent transitions
+   * serialize on the class lock with a re-check inside. No event,
+   * return value, or diagnostic changes on any lane.
+   */
+  /** Mirror of the {@link TraceSink} gate (See Note [Cold-Start Event-Logging Gate]). */
+  private static volatile boolean eventLoggingOn;
 
   /**
    * Attach real event services to {@code scheduler}.
