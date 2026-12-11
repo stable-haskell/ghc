@@ -2146,10 +2146,50 @@ public final class Fiber implements Stack {
    * ({@code CatchFrame}, {@code MaskFrame}, {@code ThunkUpdate}, {@code
    * ApplyFrame}, ...).
    */
+  @Override
   public void pushContinuation(Info i) {
     if (checking && i.unwindKind != 0) {
       throwPushContinuationSpecialSlow(i);
     }
+    int p = rsp;
+    rs[p++] = i;
+    rsp = p;
+    if (p > rhw) {
+      rhw = p;
+    }
+    framesPushed++;
+  }
+
+  /**
+   * W279 fused overrides (see {@link Stack#pushRefFrame}): the paired
+   * pushR/pushContinuation sequence with one rsp/rhw update and the
+   * checking refusal hoisted before either slot is written, so a refused
+   * special frame leaves the stack bit-identical (INV-STACK-002). The word
+   * twin writes the unboxed slot first (never a GC root, reused as-is on
+   * pop). Both bodies stay C2-leaf-sized; no safepoint, lock, or VarHandle
+   * sits inside (INV-RTS-004 untouched, INV-STACK-001/003 intact).
+   */
+  @Override
+  public void pushRefFrame(Object o, Info i) {
+    if (checking && i.unwindKind != 0) {
+      throwPushContinuationSpecialSlow(i);
+    }
+    int p = rsp;
+    rs[p++] = o;
+    rs[p++] = i;
+    rsp = p;
+    if (p > rhw) {
+      rhw = p;
+    }
+    framesPushed++;
+  }
+
+  @Override
+  public void pushWordFrame(long v, Info i) {
+    if (checking && i.unwindKind != 0) {
+      throwPushContinuationSpecialSlow(i);
+    }
+    ws[wsp++] = v;
     int p = rsp;
     rs[p++] = i;
     rsp = p;
@@ -2714,6 +2754,38 @@ public final class Fiber implements Stack {
       truncateCausalToRsp(committedR + rsp);
     }
     return o;
+  }
+
+  /**
+   * W279 fused overrides (see {@link Stack#popRefFrame}): both reference
+   * slots nulled (INV-HEAP-002), one causal truncate to the final depth
+   * (the trim is monotonic, so the intermediate truncate of the paired
+   * sequence is unobservable), and the word twin reuses its unboxed slot
+   * without a clearing store.
+   */
+  @Override
+  public Object popRefFrame() {
+    int p = rsp - 2;
+    Object o = rs[p];
+    rs[p] = null;
+    rs[p + 1] = null;
+    rsp = p;
+    if (activeThunkUpdateDepth != 0) {
+      truncateCausalToRsp(committedR + rsp);
+    }
+    return o;
+  }
+
+  @Override
+  public long popWordFrame() {
+    int p = rsp - 1;
+    rs[p] = null;
+    rsp = p;
+    long v = ws[--wsp];
+    if (activeThunkUpdateDepth != 0) {
+      truncateCausalToRsp(committedR + rsp);
+    }
+    return v;
   }
 
   /** The return Info on top of the stack. */

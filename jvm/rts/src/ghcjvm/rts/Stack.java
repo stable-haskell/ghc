@@ -23,6 +23,51 @@ public interface Stack {
   /** Push a frame's return {@link Info}, which is always on top of its slots. */
   void pushInfo(Info i);
 
+  /**
+   * Push a normal (non-special) continuation {@link Info} on top of its
+   * slots; checking stacks refuse special frames. {@code Fiber} is the sole
+   * implementor, so this completes the SPI the fused defaults compose over.
+   */
+  void pushContinuation(Info i);
+
+  /**
+   * W279 fused frame pushes: argument slot plus its {@link Info} on top, in
+   * one call (one pointer/rhw update, one {@code framesPushed} increment).
+   * The defaults compose the paired {@code pushR}/{@code pushW} +
+   * {@link #pushContinuation} sequence; {@code Fiber} overrides both with a
+   * straight-line body so hot apply paths pay no second dispatch. Checking
+   * fibers refuse special frames before any mutation (the paired sequence
+   * could leave the argument slot pushed when the Info push refused).
+   */
+  default void pushRefFrame(Object o, Info i) {
+    pushR(o);
+    pushContinuation(i);
+  }
+
+  /** Word-lane twin of {@link #pushRefFrame}. */
+  default void pushWordFrame(long v, Info i) {
+    pushW(v);
+    pushContinuation(i);
+  }
+
+  /**
+   * W279 fused frame pops: discard the {@link Info} on top, return the
+   * argument slot below it, nulling both reference slots. Defaults compose
+   * two {@link #popR} calls (one causal truncate each); {@code Fiber}
+   * overrides with one truncate to the final depth (monotonic trim, same
+   * end state). Word slots are never nulled: they pin no GC root.
+   */
+  default Object popRefFrame() {
+    popR();
+    return popR();
+  }
+
+  /** Word-lane twin of {@link #popRefFrame}: pops the Info, returns the word. */
+  default long popWordFrame() {
+    popR();
+    return popW();
+  }
+
   long popW();
 
   Object popR();

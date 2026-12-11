@@ -1719,10 +1719,8 @@ public final class Apply {
         if (!f.reserve(0, 4)) {
           return f.reserveFailed();
         }
-        f.pushR(a1);
-        f.pushContinuation(ApplyFrame.ref());
-        f.pushR(a0);
-        f.pushContinuation(ApplyFrame.ref());
+        f.pushRefFrame(a1, ApplyFrame.ref());
+        f.pushRefFrame(a0, ApplyFrame.ref());
         f.r[0] = thunk;
         return Abi.ENTER;
       }
@@ -1747,10 +1745,8 @@ public final class Apply {
         if (!f.reserve(1, 3)) {
           return f.reserveFailed();
         }
-        f.pushW(a1);
-        f.pushContinuation(ApplyFrame.word());
-        f.pushR(a0);
-        f.pushContinuation(ApplyFrame.ref());
+        f.pushWordFrame(a1, ApplyFrame.word());
+        f.pushRefFrame(a0, ApplyFrame.ref());
         f.r[0] = thunk;
         return Abi.ENTER;
       }
@@ -1774,10 +1770,8 @@ public final class Apply {
         if (!f.reserve(1, 3)) {
           return f.reserveFailed();
         }
-        f.pushR(a1);
-        f.pushContinuation(ApplyFrame.ref());
-        f.pushW(a0);
-        f.pushContinuation(ApplyFrame.word());
+        f.pushRefFrame(a1, ApplyFrame.ref());
+        f.pushWordFrame(a0, ApplyFrame.word());
         f.r[0] = thunk;
         return Abi.ENTER;
       }
@@ -1801,10 +1795,8 @@ public final class Apply {
         if (!f.reserve(2, 2)) {
           return f.reserveFailed();
         }
-        f.pushW(a1);
-        f.pushContinuation(ApplyFrame.word());
-        f.pushW(a0);
-        f.pushContinuation(ApplyFrame.word());
+        f.pushWordFrame(a1, ApplyFrame.word());
+        f.pushWordFrame(a0, ApplyFrame.word());
         f.r[0] = thunk;
         return Abi.ENTER;
       }
@@ -1869,10 +1861,8 @@ public final class Apply {
         if (!f.reserve(2, 2)) {
           return f.reserveFailed();
         }
-        f.pushW(w1);
-        f.pushContinuation(ApplyFrame.word());
-        f.pushW(w0);
-        f.pushContinuation(ApplyFrame.word());
+        f.pushWordFrame(w1, ApplyFrame.word());
+        f.pushWordFrame(w0, ApplyFrame.word());
         f.r[0] = thunk;
         return Abi.ENTER;
       }
@@ -1893,10 +1883,8 @@ public final class Apply {
         if (!f.reserve(0, 4)) {
           return f.reserveFailed();
         }
-        f.pushR(r1);
-        f.pushContinuation(ApplyFrame.ref());
-        f.pushR(r0);
-        f.pushContinuation(ApplyFrame.ref());
+        f.pushRefFrame(r1, ApplyFrame.ref());
+        f.pushRefFrame(r0, ApplyFrame.ref());
         f.r[0] = thunk;
         return Abi.ENTER;
       }
@@ -1917,10 +1905,8 @@ public final class Apply {
         if (!f.reserve(1, 3)) {
           return f.reserveFailed();
         }
-        f.pushR(r1);
-        f.pushContinuation(ApplyFrame.ref());
-        f.pushW(w0);
-        f.pushContinuation(ApplyFrame.word());
+        f.pushRefFrame(r1, ApplyFrame.ref());
+        f.pushWordFrame(w0, ApplyFrame.word());
         f.r[0] = thunk;
         return Abi.ENTER;
       }
@@ -1941,10 +1927,8 @@ public final class Apply {
         if (!f.reserve(1, 3)) {
           return f.reserveFailed();
         }
-        f.pushW(w1);
-        f.pushContinuation(ApplyFrame.word());
-        f.pushR(r0);
-        f.pushContinuation(ApplyFrame.ref());
+        f.pushWordFrame(w1, ApplyFrame.word());
+        f.pushRefFrame(r0, ApplyFrame.ref());
         f.r[0] = thunk;
         return Abi.ENTER;
       }
@@ -2321,16 +2305,14 @@ public final class Apply {
     if (!f.reserve(1, 2)) {
       return f.reserveFailed();
     }
-    f.pushW(w);
-    f.pushContinuation(ApplyFrame.word());
+    f.pushWordFrame(w, ApplyFrame.word());
     f.r[0] = thunk;
     // Wave 32C: bounded synchronous Thunk -> Pap/Info force (covers applyWord,
     // apply1W, and the applyWordVoid fallback which routes through here).
     int forced = Thunk.forceForApplyDirect(f, thunk, ApplyFrame.word(), f.stackDepthRefs());
     if (forced == Integer.MIN_VALUE) {
       Object fn = f.r[0];
-      f.popR(); // the word ApplyFrame
-      long a = f.popW();
+      long a = f.popWordFrame();
       f.r[0] = fn;
       return applyWord(f, fn, a);
     }
@@ -2342,8 +2324,7 @@ public final class Apply {
     if (!f.reserve(0, 3)) {
       return f.reserveFailed();
     }
-    f.pushR(arg);
-    f.pushContinuation(ApplyFrame.ref());
+    f.pushRefFrame(arg, ApplyFrame.ref());
     f.r[0] = thunk;
     // Wave 32C: bounded synchronous Thunk -> Pap/Info force (covers applyRef,
     // apply1R, applyRR/RW oversaturation tails, and the applyRefVoid fallback
@@ -2351,8 +2332,7 @@ public final class Apply {
     int forced = Thunk.forceForApplyDirect(f, thunk, ApplyFrame.ref(), f.stackDepthRefs());
     if (forced == Integer.MIN_VALUE) {
       Object fn = f.r[0];
-      f.popR(); // the ref ApplyFrame
-      Object a = f.popR(); // the pending argument
+      Object a = f.popRefFrame();
       f.r[0] = fn;
       return applyRef(f, fn, a);
     }
