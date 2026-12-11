@@ -67,6 +67,7 @@ module MstgToJvmClass
   , hsXStackClassName
   , hsXStackClasses
   , hsXStackClassBytes
+  , forkRunnerClasses
   ) where
 
 import Data.Bits (shiftR, (.&.))
@@ -133,7 +134,7 @@ jvmCompileModules docs entry args = do
     else refuse "duplicate sanitized module class"
   let classes = [(name, bytes) | (name, bytes, _) <- parts]
         ++ concat [extras | (_, _, extras) <- parts]
-        ++ pureRtsClasses ++ hsXStackClasses
+        ++ pureRtsClasses ++ hsXStackClasses ++ forkRunnerClasses
       mainCls = namer entryDoc
   merged <- mergeClasses classes
   Right (JvmProgram mainCls merged)
@@ -254,7 +255,7 @@ compileBootArchive docs = do
   parts <- mapM (compileOneModule globals namer "" "" []) ordered
   let modClasses = [(name, bytes) | (name, bytes, _) <- parts]
       extras = concat [xs | (_, _, xs) <- parts]
-  merged <- mergeClasses (modClasses ++ extras ++ pureRtsClasses ++ hsXStackClasses)
+  merged <- mergeClasses (modClasses ++ extras ++ pureRtsClasses ++ hsXStackClasses ++ forkRunnerClasses)
   binds <- mapM topBinds ordered
   let stats = BootArchiveStats (length ordered) (sum (map length binds)) (length merged) 0 0
   Right (merged, stats)
@@ -358,6 +359,35 @@ hsXStackClassBytes = assembleClassWith hsXStackCls "java/lang/Object" fields met
           , OLoadRef 0, OLoadInt 1, OPutField hsXStackCls "mask" "I"
           , OLoadInt 2, OIReturn ] []
       ]
+
+-- | Binary name of the fork child carrier (@bridge\/rt\/ForkRunner@):
+-- a @java.lang.Thread@ subclass holding the action @Fun@. See
+-- Note [In-process JVM concurrency primops] in 'JvmPrimopLower'.
+forkRunnerClassName :: String
+forkRunnerClassName = "bridge/rt/ForkRunner"
+
+forkRunnerClasses :: [(String, BS.ByteString)]
+forkRunnerClasses = case forkRunnerClassBytes of
+  Right bytes -> [(forkRunnerClassName, bytes)]
+  Left _ -> []
+
+forkRunnerClassBytes :: Either String BS.ByteString
+forkRunnerClassBytes = assembleClassWith forkRunnerClassName "java/lang/Thread"
+  [FieldSpec "action" "Ljava/lang/Object;" 0x0001]
+  [ AsmMethod "<init>" "(Ljava/lang/Object;)V" 0x0001 2 [VRef, VRef]
+      [ OLoadRef 0, OInvokeSpecial "java/lang/Thread" "<init>" "()V"
+      , OLoadRef 0, OLoadRef 1
+      , OPutField forkRunnerClassName "action" "Ljava/lang/Object;"
+      , OReturn ] []
+  , AsmMethod "run" "()V" 0x0001 4 [VRef]
+      [ OLoadRef 0, OGetField forkRunnerClassName "action" "Ljava/lang/Object;"
+      , OCheckCast "bridge/rt/Fun"
+      , OConstInt 1, OANewArray "java/lang/Object"
+      , ODup, OConstInt 0, ONull, OAAStore
+      , OInvokeVirtual "bridge/rt/Fun" "apply" Closure.funApplyDesc
+      , OInvokeStatic "bridge/rt/Thunk" "force" Closure.thunkForceDesc
+      , OPop, OReturn ] []
+  ]
 
 -- | The pure-Haskell @BootVerifier@ class (@bridge\/rt\/BootVerifier@,
 -- @ClassFile v69@): @main@ opens the jar at @argv[0]@, loads and links
@@ -2747,7 +2777,7 @@ compileModule doc entry args = do
   globals <- buildGlobals jvmMainClassName [doc]
   (_, mainBytes, extras) <-
     compileOneModule globals jvmMainClassName (astModule doc) entry args doc
-  Right ((jvmMainClassName doc, mainBytes) : extras ++ pureRtsClasses ++ hsXStackClasses)
+  Right ((jvmMainClassName doc, mainBytes) : extras ++ pureRtsClasses ++ hsXStackClasses ++ forkRunnerClasses)
 
 -- | Compile one module to its class bytes, entry method, and extra
 -- classes (data classes plus 'Fun'\/'Thunk' subclasses). The entry
@@ -4165,9 +4195,67 @@ cWordPrimOp name args st = do
                     , "readWord8ArrayAsAddr#", "indexWord8ArrayAsAddr#"] -> offStubLong
       | otherwise -> wordArith
 
+-- | Spawn a fork child: evaluate every argument (the CPU argument of
+-- @forkOn#@ and the trailing @State#@ discard), refuse a null action
+-- fail-closed, then start a 'forkRunnerClassName' thread over the
+-- action and stash it in a fresh temp (returned as the @ThreadId#@
+-- carrier). See Note [In-process JVM concurrency primops].
+spawnForkThread :: Bool -> [(VType, [Op])] -> CState -> Either String ([Op], Int, CState)
+spawnForkThread hasCpu split st = case parts of
+  Just (prefixOps, haveA, oA, rest) ->
+    let (aTmp, stA) = freshTemp VRef st
+        (tTmp, stB) = freshTemp VRef stA
+        (okLbl, stC) = freshLabel "forkOk" stB
+        nullRefuse =
+          [ OLoadRef aTmp, OIfNonNull okLbl
+          , ONew "java/lang/IllegalArgumentException", ODup
+          , OLdcString "fork#: null action"
+          , OInvokeSpecial "java/lang/IllegalArgumentException" "<init>" "(Ljava/lang/String;)V"
+          , OAThrow, OLabel okLbl ]
+        spawnOps =
+          [ ONew forkRunnerClassName, ODup, OLoadRef aTmp
+          , OInvokeSpecial forkRunnerClassName "<init>" "(Ljava/lang/Object;)V"
+          , ODup, OInvokeVirtual "java/lang/Thread" "start" "()V"
+          , OStoreRef tTmp ]
+    in Right (prefixOps ++ oA ++ coerceOps haveA VRef ++ [OStoreRef aTmp]
+      ++ nullRefuse ++ spawnOps ++ discardVals rest, tTmp, stC)
+  Nothing -> Left "fork#: missing action argument"
+  where
+    parts = case split of
+      (haveA, oA) : rest
+        | not hasCpu -> Just ([], haveA, oA, rest)
+      (haveCpu, oCpu) : (haveA, oA) : rest
+        | hasCpu -> Just (discardVals [(haveCpu, oCpu)], haveA, oA, rest)
+      _ -> Nothing
+
+-- | Sleep for the @delay#@ microsecond argument (native
+-- @delay#@ semantics clamped at zero, mirroring the @ghcjvm.rts@
+-- @Delay.delayUs@ policy): evaluate every argument, clamp a negative
+-- count to zero, then @Thread.sleep(ms)@. Leaves nothing on the stack.
+delaySleepOps :: [(VType, [Op])] -> CState -> ([Op], CState)
+delaySleepOps split st = case split of
+  (haveU, oU) : rest ->
+    let (uTmp, stA) = freshTemp VInt st
+        (posLbl, stB) = freshLabel "delayPos" stA
+        clampOps =
+          [ OLoadInt uTmp, OConstInt 0, OIfIcmp KGe posLbl
+          , OConstInt 0, OStoreInt uTmp, OLabel posLbl ]
+        sleepOps =
+          [ OLoadInt uTmp, OConstInt 1000, OIDiv, OIntToLong
+          , OInvokeStatic "java/lang/Thread" "sleep" "(J)V" ]
+    in (oU ++ coerceOps haveU VInt ++ [OStoreInt uTmp] ++ discardVals rest
+      ++ clampOps ++ sleepOps, stB)
+  _ -> (discardVals split, st)
+
+-- | Cooperative reschedule for @yield#@: evaluate every argument,
+-- then @Thread.yield@. Leaves nothing on the stack.
+yieldOps :: [(VType, [Op])] -> [Op]
+yieldOps split =
+  discardVals split ++ [OInvokeStatic "java/lang/Thread" "yield" "()V"]
+
 -- | The reference lane: real carriers for arrays, byte arrays, cells,
--- masking, and address indexing; unknown names lower to verified
--- null stubs.
+-- masking, concurrency, and address indexing; unknown names lower to
+-- verified null stubs.
 cRefPrimOp :: String -> [AstArg] -> [AstRep] -> CState -> Either String (VType, [Op], CState)
 cRefPrimOp name args reps st = do
   (split, st1) <- cArgsSplit args st
@@ -4266,11 +4354,19 @@ cRefPrimOp name args reps st = do
       | name == "deRefStablePtr#" -> stableDeRef
       | Primop.isMkWeakNoFinalizerOp name -> weakNoFin
       | name == "mkWeak#" -> weakNew
-      -- @atomically#@ runs its action inline (single-threaded STM:
-      -- no contention is observable, so commit is the action itself).
-      | name == "atomically#" -> cMaskApply name args want st1
+      -- @atomically#@ runs its action inline (commit is the action
+      -- itself; forked children run concurrently on real threads).
+      | Primop.isAtomicallyOp name -> cMaskApply name args want st1
+      | Primop.isYieldOp name ->
+          Right (want, yieldOps split ++ zeroOps want, st1)
+      | Primop.isDelayOp name ->
+          let (sleepOps, stD) = delaySleepOps split st1
+          in Right (want, sleepOps ++ zeroOps want, stD)
+      | Primop.isForkOp name -> do
+          (spawnOps, tTmp, stF) <- spawnForkThread (name == "forkOn#") split st1
+          Right (want, spawnOps ++ [OLoadRef tTmp] ++ coerceOps VRef want, stF)
       | name `elem` ["retry#", "catchRetry#", "catchSTM#", "check#"] -> stub
-      | name `elem` ["fork#", "forkOn#", "myThreadId#", "getCurrentCCS#", "getCCSOf#"
+      | name `elem` ["myThreadId#", "getCurrentCCS#", "getCCSOf#"
                     , "closureSize#", "whereFrom#", "threadLabel#"] -> stub
       | otherwise -> stub
 
@@ -4511,6 +4607,11 @@ cMultiPrimOp name args reps st = do
     "subIntC#" -> intSubBorrow split types st1
     "casMutVar#" -> mutCas split types st1
     _ | Closure.isBigNatWordPrimop name -> bigNatWord name split types st1
+      | Primop.isAtomicallyOp name -> cMaskApply name args VRef st
+      | Primop.isForkOp name -> forkMulti split types st1
+      | Primop.isYieldOp name -> effectMulti (yieldOps split) types st1
+      | Primop.isDelayOp name -> case delaySleepOps split st1 of
+          (sleepOps, stA) -> effectMultiFrom sleepOps types stA
       | Primop.isDeRefWeakOp name -> weakDeRef split types st1
       | otherwise -> multiStub split types st1
   where
@@ -4519,6 +4620,22 @@ cMultiPrimOp name args reps st = do
           (arrayOps, arraySlot, stA) = boxArgsToArray defaults stM
       (carrierOps, stB) <- wrapCarrier (toInteger (length typesM)) arraySlot stA
       Right (VRef, discardVals splitM ++ arrayOps ++ carrierOps, stB)
+    -- @yield#@\/@delay#@ multi shape @(# (), State# #)@: effect first,
+    -- then the default carrier (unit token plus null state).
+    effectMulti effectOps typesM stM = effectMultiFrom effectOps typesM stM
+    effectMultiFrom effectOps typesM stM = do
+      let defaults = [(t, zeroOps t) | t <- typesM]
+          (arrayOps, arraySlot, stA) = boxArgsToArray defaults stM
+      (carrierOps, stB) <- wrapCarrier (toInteger (length typesM)) arraySlot stA
+      Right (VRef, effectOps ++ arrayOps ++ carrierOps, stB)
+    -- @fork#@ multi shape @(# ThreadId#, State# #)@: spawn first, then
+    -- carry @(thread, nullState)@.
+    forkMulti splitM _typesM stM = do
+      (spawnOps, tTmp, stA) <- spawnForkThread (name == "forkOn#") splitM stM
+      let boxed = [(VRef, [OLoadRef tTmp]), (VRef, [ONull])]
+          (arrayOps, arraySlot, stB) = boxArgsToArray boxed stA
+      (carrierOps, stC) <- wrapCarrier 2 arraySlot stB
+      Right (VRef, spawnOps ++ arrayOps ++ carrierOps, stC)
     intDivMod unsigned splitM typesM stM = case splitM of
       [(haveA, oA), (haveB, oB)]
         -- Int-lane results (notably @quotRemInt#@) divide in 32-bit
@@ -4961,6 +5078,10 @@ cVoidPrimOp name args st = do
       | name `elem` ["writeWord8Array#", "writeWord8ArrayAsChar#"
                     , "writeWord8ArrayAsAddr#", "writeWord8ArrayAsStablePtr#"] ->
           writeByteElem
+      | Primop.isYieldOp name -> Right (VRef, yieldOps split ++ [ONull], st1)
+      | Primop.isDelayOp name ->
+          let (sleepOps, stD) = delaySleepOps split st1
+          in Right (VRef, sleepOps ++ [ONull], stD)
       | otherwise -> stubVoid
 
 -- | The @Double#@\/@Float#@ lane: operands coerce to @Double@, the

@@ -63,6 +63,11 @@ module JvmPrimopLower
   , isMakeStablePtrOp
   , isCopyByteArrayOp
   , isThreadOp
+  , isForkOp
+  , isYieldOp
+  , isDelayOp
+  , isAtomicallyOp
+  , isConcurrencyOp
   , isProfilingOp
   , isPrimitiveRep
   , isPrimitiveWorkerCall
@@ -566,6 +571,38 @@ isCopyByteArrayOp name = name == "copyByteArray#"
 -- | Concurrency primops (verified sequencing stubs).
 isThreadOp :: String -> Bool
 isThreadOp = (`Set.member` threadOpSet)
+
+-- Note [In-process JVM concurrency primops]
+-- The four singletons below name the exact primops 'MstgToJvmClass'
+-- lowers to real concurrent execution: @fork#@\/@forkOn#@ spawn a
+-- @bridge\/rt\/ForkRunner@ thread, @yield#@ calls
+-- @java.lang.Thread.yield@, @delay#@ sleeps (microseconds clamped
+-- non-negative), and @atomically#@ applies its transaction action
+-- inline. The @ghcjvm.rts@ entries (@ForkOps.fork@, @Delay.delayUs@,
+-- @Stm.atomically@) require a scheduler-owned @Fiber@, which bridge
+-- programs do not carry (explicit Haskell stack instead), so routing
+-- never depends on inline name lists at the call site.
+
+-- | @fork#@ \/ @forkOn#@ (spawn the action concurrently).
+isForkOp :: String -> Bool
+isForkOp name = name == "fork#" || name == "forkOn#"
+
+-- | @yield#@ (cooperatively reschedule).
+isYieldOp :: String -> Bool
+isYieldOp name = name == "yield#"
+
+-- | @delay#@ (sleep for a number of microseconds).
+isDelayOp :: String -> Bool
+isDelayOp name = name == "delay#"
+
+-- | @atomically#@ (run the STM action to commit).
+isAtomicallyOp :: String -> Bool
+isAtomicallyOp name = name == "atomically#"
+
+-- | Any of the four in-process concurrency primops above.
+isConcurrencyOp :: String -> Bool
+isConcurrencyOp name =
+  isForkOp name || isYieldOp name || isDelayOp name || isAtomicallyOp name
 
 -- | Profiling\/debugging primops (verified stubs).
 isProfilingOp :: String -> Bool
