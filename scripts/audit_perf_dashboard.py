@@ -585,6 +585,24 @@ FLAG_SPRAWL_MAX_TOTAL = 164
 _FLAG_SPRAWL_BUCKETS = (
     "keep-user", "keep-diagnostic", "retire-commit-default", "retire-dead")
 _FLAG_SPRAWL_KINDS = ("sysprop", "env", "compiler-flag")
+# Phase-2 governance pin (w280-s5a): the keep-sets are frozen exact;
+# adding or silently dropping a documented switch must update this
+# pin deliberately, never drift past A9 unnoticed.
+FLAG_SPRAWL_KEEP_COUNTS: dict[str, int] = {
+    "keep-user": 47,
+    "keep-diagnostic": 100,
+}
+# Toggles pruned in w263b/w278/w279 (fragment-built so this script
+# itself invents no live registry row when scanned). Resurrecting
+# one under any bucket is CRITICAL.
+RETIRED_FLAG_NAMES: tuple[str, ...] = (
+    "ghcjvm." + "fastRuntime",
+    "ghcjvm.rts." + "fastRuntime",
+    "ghcjvm.rts." + "xc",
+    "ghcjvm." + "validator",
+    "ghcjvm.codegen." + "tmc",
+    "ghcjvm.w34q." + "disable",
+)
 
 
 def detect_flag_sprawl_retirements(registry: dict | None) -> list[dict]:
@@ -595,9 +613,13 @@ def detect_flag_sprawl_retirements(registry: dict | None) -> list[dict]:
     internal toggles themselves, so no retire row may be inventoried
     (prune it; the committed default is the only behaviour).
     ``keep-user`` and ``keep-diagnostic`` rows are never flagged, but
-    the registry total must stay below 165 rows. Unknown buckets,
-    malformed registries, duplicate ``(kind, name)`` rows, and
-    summary counts that disagree with the flag rows fail closed as
+    the registry total must stay below 165 rows and the keep-sets
+    are pinned exact (``FLAG_SPRAWL_KEEP_COUNTS``). Unknown buckets
+    or kinds, malformed registries, duplicate ``(kind, name)`` or
+    bare-name rows, rows without a rationale or with a negative /
+    non-integer ``production_reads``, resurrected retired toggles
+    (``RETIRED_FLAG_NAMES``), extra summary keys, and summary
+    counts that disagree with the flag rows fail closed as
     ``CRITICAL``. ``None`` (no registry supplied) is clean by
     construction.
     """
@@ -618,6 +640,7 @@ def detect_flag_sprawl_retirements(registry: dict | None) -> list[dict]:
              "refusing to evaluate retirements")
         return findings
     seen: set[tuple[str, str]] = set()
+    seen_names: set[str] = set()
     buckets: dict[str, int] = {}
     kinds: dict[str, int] = {}
     for index, entry in enumerate(registry["flags"]):
@@ -630,9 +653,34 @@ def detect_flag_sprawl_retirements(registry: dict | None) -> list[dict]:
         key = (entry["kind"], entry["name"])
         if key in seen:
             crit(entry["name"], f"A9: duplicate registry row for {key}")
+        elif entry["name"] in seen_names:
+            crit(entry["name"],
+                 f"A9: duplicate flag name {entry['name']!r} across "
+                 "kinds; registry names are globally unique")
         seen.add(key)
+        seen_names.add(entry["name"])
         buckets[entry["bucket"]] = buckets.get(entry["bucket"], 0) + 1
         kinds[entry["kind"]] = kinds.get(entry["kind"], 0) + 1
+        if entry["kind"] not in _FLAG_SPRAWL_KINDS:
+            crit(entry["name"],
+                 f"A9: unknown kind {entry['kind']!r} for "
+                 f"{entry['name']}; refusing to pass unclassified row")
+        rationale = entry.get("rationale")
+        if not isinstance(rationale, str) or not rationale.strip():
+            crit(entry["name"],
+                 f"A9: {entry['name']} has no rationale; every "
+                 "inventoried flag needs an owner rationale")
+        reads = entry.get("production_reads")
+        if (not isinstance(reads, int) or isinstance(reads, bool)
+                or reads < 0):
+            crit(entry["name"],
+                 f"A9: {entry['name']} production_reads={reads!r} "
+                 "must be a non-negative integer")
+        if entry["name"] in RETIRED_FLAG_NAMES:
+            crit(entry["name"],
+                 f"A9: retired toggle {entry['name']} resurrected "
+                 "as a registry row; pruned phase-2 toggles stay "
+                 "pruned (the committed default is the behaviour)")
         if entry["bucket"] in ("retire-dead", "retire-commit-default"):
             crit(entry["name"],
                  f"A9: {entry['bucket']} row {entry['name']} must be "
@@ -646,6 +694,13 @@ def detect_flag_sprawl_retirements(registry: dict | None) -> list[dict]:
         crit("flag-sprawl-registry.summary",
              f"A9: registry total {len(registry['flags'])} >= 165 "
              f"(max {FLAG_SPRAWL_MAX_TOTAL}); prune retired toggles")
+    for bucket, want in FLAG_SPRAWL_KEEP_COUNTS.items():
+        if buckets.get(bucket, 0) != want:
+            crit(f"summary.{bucket}",
+                 f"A9: summary {bucket}={buckets.get(bucket, 0)} != "
+                 f"pinned keep-count {want} (keep-sets are exact; "
+                 "silently dropping or adding a documented switch "
+                 "must update the pin deliberately)")
     summary = registry.get("summary")
     if not isinstance(summary, dict):
         crit("flag-sprawl-registry.summary",
@@ -659,6 +714,10 @@ def detect_flag_sprawl_retirements(registry: dict | None) -> list[dict]:
             crit(f"summary.{key}",
                  f"A9: summary {key}={summary.get(key)!r} != "
                  f"recomputed {want} (registry drift)")
+    for key in sorted(set(summary) - set(expected)):
+        crit(f"summary.{key}",
+             f"A9: summary key {key!r} is not a registry count "
+             "(extra summary keys are drift; refusing to pass)")
     return findings
 
 
@@ -1316,8 +1375,11 @@ def render_markdown_report(audit: dict, history: dict) -> str:
         "- `A9` flags any phase-2 `retire-dead` / "
         "`retire-commit-default` flag-sprawl registry row (regardless "
         "of production reads, `CRITICAL`), a registry total `>= 165`, "
-        "unknown buckets, duplicate rows, summary drift, and "
-        "malformed registries (fail closed).",
+        "keep-sets off their pinned exact counts, resurrected "
+        "retired toggles, unknown buckets/kinds, duplicate rows, "
+        "rationale-less or negative-read rows, summary drift "
+        "(including extra keys), and malformed registries "
+        "(fail closed).",
         "",
     ]
     return "\n".join(lines)
