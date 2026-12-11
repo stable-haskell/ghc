@@ -127,7 +127,7 @@ class W278DdTest(unittest.TestCase):
         for good in ("note [w278 fused float classify and scalar decode]",
                      "decodedoublemantissa", "decodefloatexponent", "doubleclass", "floatclass"):
             self.assertIn(good, df.lower())
-        self.assertIn("DoubleFamily.doubleClass", rfo)
+        self.assertIn("DoubleFamily.doubleClass", rfo); self.assertTrue(all(rfo.count(s) == 1 for s in ("int doubleClass(long", "int floatClass(int", "long decodeDoubleMantissa", "long decodeDoubleExponent", "int decodeFloatMantissa", "int decodeFloatExponent", "double encodeDouble", "float encodeFloat", "double exp(", "double log(", "double sin(", "double cos(", "double sqrt(", "double pow(")), "w281 duplicate RealFastOps forwarding methods")
         self.assertLessEqual(len(Path(__file__).read_text(encoding="utf-8").splitlines()), 145)
         self.assertEqual(find_banned_git_log_s([Path(__file__)]), [])
 

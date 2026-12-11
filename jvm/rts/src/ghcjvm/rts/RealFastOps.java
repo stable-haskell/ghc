@@ -182,24 +182,6 @@ public final class RealFastOps {
    * ({@code ww}, {@code ww1}, {@code ww2}, {@code ww3}) forces nothing, so
    * the pinned unfolding order is unchanged; any thunk declines.
    */
-  // Phase-2 perf (w278): fused Double#/Float# fast entry points delegating
-  // to DoubleFamily (single classify extraction, scalar decode, pinned
-  // encode, direct Math transcendentals; no boxed arrays/objects).
-  public static int doubleClass(long bits) { return DoubleFamily.doubleClass(bits); }
-  public static int floatClass(int bits) { return DoubleFamily.floatClass(bits); }
-  public static long decodeDoubleMantissa(long bits) { return DoubleFamily.decodeDoubleMantissa(bits); }
-  public static long decodeDoubleExponent(long bits) { return DoubleFamily.decodeDoubleExponent(bits); }
-  public static int decodeFloatMantissa(int bits) { return DoubleFamily.decodeFloatMantissa(bits); }
-  public static int decodeFloatExponent(int bits) { return DoubleFamily.decodeFloatExponent(bits); }
-  public static double encodeDouble(long m, long e) { return DoubleFamily.intEncodeDouble(m, e); }
-  public static float encodeFloat(long m, long e) { return DoubleFamily.intEncodeFloat(m, e); }
-  public static double exp(double x) { return DoubleFamily.exp(x); }
-  public static double log(double x) { return DoubleFamily.log(x); }
-  public static double sin(double x) { return DoubleFamily.sin(x); }
-  public static double cos(double x) { return DoubleFamily.cos(x); }
-  public static double sqrt(double x) { return DoubleFamily.sqrt(x); }
-  public static double pow(double x, double y) { return DoubleFamily.pow(x, y); }
-
   private static boolean allEvaluated(Object ww, Object ww1, Object ww2, Object ww3) {
     // Peek order mirrors the unfolding's forcing order (ww1, ww, ww3, ww2);
     // peeks force nothing, so this is documentation, not semantics.
