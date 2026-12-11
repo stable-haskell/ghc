@@ -737,6 +737,149 @@ final class SelectorThunkLowering {
     return ref;
   }
 
+  /**
+   * Note [W283 direct WHNF field selection]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A field selection whose scrutinee is already in WHNF needs no
+   * updatable selector thunk and no case frame: the field lane can be
+   * addressed directly. "Already WHNF" is proven only two ways, both
+   * fail closed: the scrutinee is a {@link ConE} (the constructor is
+   * literally present, so the matching alternative's lane is known —
+   * even on a multi-constructor type), or the scrutinee is a nullary
+   * variable the caller proves WHNF ({@code whnfVars}, e.g. a binder of
+   * an enclosing case) <em>and</em> its type has exactly one constructor
+   * in the descriptor map (so WHNF determines which constructor, and
+   * the single data alternative is exhaustive — the same discipline as
+   * {@link #match}'s multi-alternative check, strengthened to
+   * singleton). A present descriptor must saturate the binder spine
+   * and agree on every lane kind; ticks peel except {@code prof}, which
+   * refuses so profiling attribution survives on the legacy path (see
+   * Note [Tick-transparent selector admission]).
+   */
+  record DirectWhnfSpec(String conKey, int binderPos, int fieldRefIndex,
+      int fieldWordIndex, boolean wordProjection, boolean scrutIsConstructor) {
+    DirectWhnfSpec {
+      boolean lanesOk = wordProjection
+          ? fieldRefIndex == -1 && fieldWordIndex >= 0
+          : fieldRefIndex >= 0 && fieldWordIndex == -1;
+      if (conKey == null || binderPos < 0 || !lanesOk) {
+        throw new IllegalArgumentException(
+            "direct WHNF field needs a constructor, a binder position, and one lane");
+      }
+    }
+  }
+
+  /** Match an already-WHNF single-constructor field selection; see the note above. */
+  static Optional<DirectWhnfSpec> matchDirectWhnf(Expr scrutinee, CaseE caseE,
+      Set<String> whnfVars, Map<String, Constructor> ctors) {
+    if (!enabled() || scrutinee == null || caseE == null || caseE.alts() == null
+        || caseE.alts().size() != 1) {
+      return Optional.empty();
+    }
+    Alt alt = caseE.alts().get(0);
+    if (alt == null || !"data".equals(alt.c()) || alt.con() == null
+        || alt.con().key() == null) {
+      return Optional.empty();
+    }
+    String conKey = alt.con().key();
+    Peeled caseScrut = peel(caseE.scrut());
+    Peeled scrut = peel(scrutinee);
+    if (caseScrut.prof() || scrut.prof() || caseScrut.expr() == null) {
+      return Optional.empty();
+    }
+    String targetKey = null;
+    boolean scrutIsCon = false;
+    ConE conE = null;
+    if (scrut.expr() instanceof ConE ce) {
+      if (ce.con() == null || ce.con().key() == null || ce.args() == null
+          || !conKey.equals(ce.con().key())
+          || !(caseScrut.expr() instanceof ConE cse) || cse.con() == null
+          || !conKey.equals(cse.con().key())) {
+        return Optional.empty();
+      }
+      scrutIsCon = true;
+      conE = ce;
+    } else if (scrut.expr() instanceof App a && a.args() != null && a.args().isEmpty()
+        && a.fun() != null && a.fun().key() != null && whnfVars != null
+        && whnfVars.contains(a.fun().key()) && !Admission.isAbsentSumBottom(a.fun())
+        && caseScrut.expr() instanceof App ca && ca.args() != null
+        && ca.args().isEmpty() && ca.fun() != null
+        && a.fun().key().equals(ca.fun().key())) {
+      targetKey = a.fun().key();
+    } else {
+      return Optional.empty();
+    }
+    if (!validBinders(alt.binders(), targetKey == null ? "" : targetKey)
+        || (targetKey != null && caseE.binder() != null && caseE.binder().id() != null
+            && targetKey.equals(caseE.binder().id().key()))) {
+      return Optional.empty();
+    }
+    Peeled rhs = peel(alt.rhs());
+    String projKey = rhs.prof() ? null : projectionKey(rhs.expr());
+    int pos = projKey == null ? -1 : binderPos(alt.binders(), projKey);
+    if (pos < 0) {
+      return Optional.empty();
+    }
+    List<Rep> projectedReps = alt.binders().get(pos).reps();
+    if (projectedReps == null || projectedReps.size() != 1 || projectedReps.get(0) == null
+        || projectedReps.get(0).isVoid()) {
+      return Optional.empty();
+    }
+    boolean wordProj = !projectedReps.get(0).isRef();
+    int refIndex = wordProj ? -1 : refIndexAt(alt.binders(), pos);
+    int wordIndex = wordProj ? wordIndexAt(alt.binders(), pos) : -1;
+    if (wordProj ? wordIndex < 0 : refIndex < 0) {
+      return Optional.empty();
+    }
+    Constructor desc = ctors == null ? null : ctors.get(conKey);
+    if (scrutIsCon) {
+      if (pos >= conE.args().size() || conE.args().get(pos) == null) {
+        return Optional.empty();
+      }
+      if (desc != null && desc.fieldReps() != null
+          && (!descMatches(ctors, conKey, alt.binders(), pos)
+              || !repSignature(alt.binders()).equals(repSignatureOf(desc.fieldReps())))) {
+        return Optional.empty();
+      }
+    } else {
+      // WHNF alone does not name the constructor: the descriptor must
+      // prove this type's sole constructor, saturated and lane-agreeing.
+      if (desc == null || desc.fieldReps() == null || desc.tycon() == null
+          || desc.tycon().key() == null || !descMatches(ctors, conKey, alt.binders(), pos)
+          || !repSignature(alt.binders()).equals(repSignatureOf(desc.fieldReps()))) {
+        return Optional.empty();
+      }
+      int tyconCons = 0;
+      for (Constructor dc : ctors.values()) {
+        if (dc != null && dc.tycon() != null && desc.tycon().key().equals(dc.tycon().key())) {
+          tyconCons++;
+        }
+      }
+      if (tyconCons != 1) {
+        return Optional.empty();
+      }
+    }
+    return Optional.of(new DirectWhnfSpec(conKey, pos, refIndex, wordIndex, wordProj, scrutIsCon));
+  }
+
+  /** Word index of binder {@code pos}, or -1 unless it rides a single word lane. */
+  private static int wordIndexAt(List<Binder> binders, int pos) {
+    List<Rep> reps = binders.get(pos).reps();
+    if (reps == null || reps.size() != 1 || reps.get(0) == null || reps.get(0).isRef()
+        || reps.get(0).isVoid()) {
+      return -1;
+    }
+    int word = 0;
+    for (int i = 0; i < pos; i++) {
+      List<Rep> r = binders.get(i).reps();
+      if (r != null && r.size() == 1 && r.get(0) != null && !r.get(0).isRef()
+          && !r.get(0).isVoid()) {
+        word++;
+      }
+    }
+    return word;
+  }
+
   /** Present descriptors must saturate the spine and agree on lane kinds. */
   private static boolean descMatches(Map<String, Constructor> ctors, String conKey,
       List<Binder> binders, int pos) {

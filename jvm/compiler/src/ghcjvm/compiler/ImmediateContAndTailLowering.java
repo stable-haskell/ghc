@@ -276,6 +276,37 @@ public final class ImmediateContAndTailLowering {
     return astNodes(c, UNKNOWN_RETURN_MAX_NODES) <= UNKNOWN_RETURN_MAX_NODES;
   }
 
+  /**
+   * w283-s4b: true when a stack-frame push/pop pair around a direct call
+   * is redundant and may be omitted entirely. The push is redundant only
+   * when every piece of state it would carry is already accounted for:
+   * the continuation is an immediate-return shape ({@link
+   * #immediateReturnEligible} or {@link #unknownReturnInlineEligible},
+   * so on synchronous return the callee's epilogue pops and inlines it
+   * straight-line to a tail), the caller has established that the callee
+   * returns synchronously through its {@code $direct} epilogue ({@code
+   * directReturnGuaranteed} — the epilogue that owns its join, never a
+   * generic-apply bounce, where the dispatcher still needs the pushed
+   * frame), and the continuation's tail contains no non-tail call to a
+   * loop member (which would need a real frame, per {@link
+   * #hasSelfNonTailApp}). Failing any clause keeps the exact legacy
+   * push/pop path. Nulls fail closed.
+   */
+  static boolean redundantFramePushEligible(CaseE c, boolean outerIsTail,
+      List<Rep> results, boolean directReturnGuaranteed, Set<String> loopKeys) {
+    if (c == null || !outerIsTail || results == null || !directReturnGuaranteed) {
+      return false;
+    }
+    if (!immediateReturnEligible(c, true, results)
+        && !unknownReturnInlineEligible(c, true, results)) {
+      return false;
+    }
+    if (c.alts() == null || c.alts().size() != 1 || c.alts().get(0) == null) {
+      return false;
+    }
+    return !hasSelfNonTailApp(c.alts().get(0).rhs(), true, loopKeys);
+  }
+
   /** Bounded AST node count for {@link #immediateReturnEligible}. */
   static int astNodes(Expr e, int budget) {
     return astNodes(e, budget, 0);
