@@ -130,6 +130,7 @@ import MstgAst
   , localIdent
   )
 import MstgCodec (freezeBinary, freezeText)
+import MstgTotal (padHexLeft)
 
 -- Note [Direct MSTG emission normalizations]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -275,7 +276,7 @@ renderKChecked v = fmap ($ "") (go v)
     esc c
       | ord c < 0x20 = showString "\\u00" . showString (pad2 (showHex (ord c) ""))
       | otherwise = showChar c
-    pad2 h = replicate (2 - length h) '0' ++ h
+    pad2 h = padHexLeft 2 h
     distinct (a : b : rest) = a /= b && distinct (b : rest)
     distinct _ = True
 
@@ -1195,6 +1196,11 @@ rhs = \case
     c <- ccsJ ccs
     cid <- conRef dc
     as <- mapM arg args
+    -- Fail-closed parity with 'conAppReps' (See Note [Unboxed-sum lane
+    -- validation on every constructor path]): a constructor-valued
+    -- binder (a CAF-shaped top binding or a local @let@ con binder)
+    -- must not bypass the payload-lane check an application gets.
+    _lanes <- unboxedSumLanes dc
     tickField <- if null ticks then pure Nothing else feature "ticks" >> pure (Just (map tickName ticks))
     pure (MConRhs c cid as tickField)
 
@@ -1310,7 +1316,32 @@ arg = \case
 -- is unknowable fails closed with the same diagnostic 'conRef' uses,
 -- while every known-lane sum lowers exactly like any other application.
 conAppReps :: DataCon -> Ex [MstgRep]
-conAppReps dc
+conAppReps = unboxedSumLanes
+
+-- Note [Unboxed-sum lane validation on every constructor path]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'conAppReps' historically validated unboxed-sum payload lanes only
+-- on the 'StgConApp' expression path. A sum-valued binder reaches the
+-- translation through 'StgRhsCon' instead (a top-level CAF-shaped
+-- binding, a local @let@/@let-no-escape@ con binder, or a
+-- manifest-constant synthesis target), and that path registered the
+-- @UnboxedLayout "sum"@ descriptor via 'conRef' with no lane check at
+-- all: an alternative whose payload representation is unknowable
+-- (for example a polymorphic payload lane) lowered silently there
+-- while the identical application refused the module. Both paths now
+-- call 'unboxedSumLanes', so every constructor-valued occurrence of
+-- an unboxed sum fails closed with the same diagnostic. Post-unarise
+-- monomorphic sums keep their known lanes and lower exactly as
+-- before; the descriptor shape, tag and arity are unchanged, so the
+-- JSON commute on the 207-document corpus is unaffected (unarise
+-- eliminates the polymorphic shapes this guard refuses).
+
+-- | Payload lanes of an unboxed-sum alternative: the concatenated
+-- field representations, fail-closed (recorded error, empty lanes)
+-- when any lane's representation is unknowable. Non-sum constructors
+-- have no lanes to validate.
+unboxedSumLanes :: DataCon -> Ex [MstgRep]
+unboxedSumLanes dc
   | isUnboxedSumDataCon dc = do
       lanes <- forM (dataConRepArgTys dc) $ \st -> case typePrimRep_maybe (scaledThing st) of
         Just rs -> mapM repJ rs
@@ -1399,7 +1430,7 @@ hexBytes :: BS.ByteString -> String
 hexBytes = concatMap (hexN 2 . fromIntegral) . BS.unpack
 
 hexN :: Int -> Word64 -> String
-hexN width w = let h = showHex w "" in replicate (width - length h) '0' ++ h
+hexN width w = padHexLeft width (showHex w "")
 
 -- ---------------------------------------------------------------------------
 -- Wire projections.

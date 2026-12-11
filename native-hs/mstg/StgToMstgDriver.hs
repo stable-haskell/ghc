@@ -415,6 +415,24 @@ instance Applicative Ren where
 instance Monad Ren where
   Ren g >>= k = Ren $ \s -> let (a, s') = g s in runRen (k a) s'
 
+-- Note [Scoped renamer registrations]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The renamer's old-to-new map is lexically scoped: 'withSavedRenMap'
+-- snapshots it around closure formals, a case binder with its
+-- alternatives, each alternative's binders, and each @let@ group with
+-- its body, restoring it on exit (counters keep advancing, see
+-- Note [Module-wide local identities]). Previously registrations
+-- leaked into sibling scopes: harmless while 'StgToMstg.allocLocal'
+-- keeps old identities unique within a top-level item, but a single
+-- reused old identity -- a shadowing case binder @wild@, an
+-- alternative binder re-registering the case binder's identity, a
+-- join formal reused by a nested join -- would silently retarget
+-- later uses in sibling scopes to the wrong fresh identity. Scoping
+-- makes the invariant local: a use resolves only through binders
+-- lexically enclosing it. Output is unchanged whenever the old
+-- identities were already unique per item, which 'StgToMstg'
+-- guarantees today.
+
 -- | Canonicalize local identities to module-wide uniqueness (see
 -- Note [Module-wide local identities]). Total: a use whose binder was
 -- never registered (not producible by 'StgToMstg') is left unchanged
@@ -443,6 +461,16 @@ renameLocalsModule mm = mm {mstgItems = fst (runRen (mapM renItem (mstgItems mm)
     binderRenamed b = do
       i <- registerIdent (binderIdent b)
       pure b {binderIdent = i}
+    -- See Note [Scoped renamer registrations]: run a lexically scoped
+    -- renaming (closure formals, a case binder with its alternatives, a
+    -- @let@ group with its body), restoring the old-to-new map on exit.
+    -- The per-name counters are deliberately not restored: module-wide
+    -- uniqueness is the whole point of the canonicalization.
+    withSavedRenMap m = do
+      saved <- getsRen snd
+      a <- m
+      modifyRen $ \(cs, _) -> (cs, saved)
+      pure a
     renItem item = do
       modifyRen $ \(cs, _) -> (cs, Map.empty)
       case item of
@@ -458,8 +486,10 @@ renameLocalsModule mm = mm {mstgItems = fst (runRen (mapM renItem (mstgItems mm)
     rhsRenamed = \case
       MClosure u c free args body reps dead -> do
         free' <- mapM useIdent free
-        args' <- mapM binderRenamed args
-        body' <- exprRenamed body
+        (args', body') <- withSavedRenMap $ do
+          args' <- mapM binderRenamed args
+          body' <- exprRenamed body
+          pure (args', body')
         pure (MClosure u c free' args' body' reps dead)
       MConRhs c con as ticks -> do
         con' <- useIdent con
@@ -480,8 +510,10 @@ renameLocalsModule mm = mm {mstgItems = fst (runRen (mapM renItem (mstgItems mm)
       MLitAlt l -> pure (MLitAlt l)
     altRenamed (MstgAlt con bs r) = do
       con' <- altConRenamed con
-      bs' <- mapM binderRenamed bs
-      r' <- exprRenamed r
+      (bs', r') <- withSavedRenMap $ do
+        bs' <- mapM binderRenamed bs
+        r' <- exprRenamed r
+        pure (bs', r')
       pure (MstgAlt con' bs' r')
     exprRenamed = \case
       MApp f as -> do f' <- useIdent f; as' <- mapM argRenamed as; pure (MApp f' as')
@@ -494,16 +526,22 @@ renameLocalsModule mm = mm {mstgItems = fst (runRen (mapM renItem (mstgItems mm)
         pure (MOp op as' reps tc')
       MCase scrut binder at alts -> do
         scrut' <- exprRenamed scrut
-        binder' <- binderRenamed binder
-        alts' <- mapM altRenamed alts
+        (binder', alts') <- withSavedRenMap $ do
+          binder' <- binderRenamed binder
+          alts' <- mapM altRenamed alts
+          pure (binder', alts')
         pure (MCase scrut' binder' at alts')
       MLet isRec binds body -> do
-        binds' <- bindsRenamed binds
-        body' <- exprRenamed body
+        (binds', body') <- withSavedRenMap $ do
+          binds' <- bindsRenamed binds
+          body' <- exprRenamed body
+          pure (binds', body')
         pure (MLet isRec binds' body')
       MLetNoEscape isRec binds body -> do
-        binds' <- bindsRenamed binds
-        body' <- exprRenamed body
+        (binds', body') <- withSavedRenMap $ do
+          binds' <- bindsRenamed binds
+          body' <- exprRenamed body
+          pure (binds', body')
         pure (MLetNoEscape isRec binds' body')
       MTick t e -> MTick t <$> exprRenamed e
       MDirectCall f as reps -> do f' <- useIdent f; as' <- mapM argRenamed as; pure (MDirectCall f' as' reps)

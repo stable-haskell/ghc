@@ -12,6 +12,7 @@ module MstgTotal
   , lastMay
   , snocView
   , hexDigitChar
+  , padHexLeft
   ) where
 
 -- Note [Total indexing over guarded lists]
@@ -75,3 +76,22 @@ hexDigitChar 13 = Just 'd'
 hexDigitChar 14 = Just 'e'
 hexDigitChar 15 = Just 'f'
 hexDigitChar _ = Nothing
+
+-- Note [Total hex padding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'StgToMstg.hexN' and the key renderer's two-digit escape padded with
+-- @replicate (width - length h) '0' ++ h@. That expression was only
+-- defined by accident: 'replicate' of a negative count yields @[]@, so
+-- an over-wide hex string (or a negative width from a future caller)
+-- silently changed meaning instead of failing an obvious precondition.
+-- 'padHexLeft' makes the contract explicit and total: a non-positive
+-- width, or a string already at least @width@ long, is returned
+-- unchanged (never truncated, so a value can never lose digits);
+-- otherwise @'0'@s pad on the left to exactly @width@. On every input
+-- the old call sites actually reached (byte hex, 32/64-bit float bits,
+-- control-character escapes: all at most @width@ digits) the result is
+-- byte-identical.
+
+-- | Total left zero-padding to a minimum width; never truncates.
+padHexLeft :: Int -> String -> String
+padHexLeft width s = replicate (max 0 (width - length s)) '0' ++ s
