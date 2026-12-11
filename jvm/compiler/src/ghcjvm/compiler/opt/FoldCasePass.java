@@ -21,6 +21,7 @@ import ghcjvm.compiler.Jstg.Lit;
 import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.TyConEntry;
@@ -112,6 +113,32 @@ import java.util.Set;
  * program and never move a binding across a scope: no capture is
  * possible and no binder is minted.
  *
+ * <p>Note [Let-bound manifest scrutinee]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Recursive workers commonly thread a boxed {@code Just (value, rest)}
+ * (or a manifest literal) through a let-bound satellite and case on it
+ * at the top of the let body:
+ * {@code let sat = Just p in case sat of Just p -> case p of ...}.
+ * The direct-manifest rules cannot see through the satellite force, so
+ * {@link #tryLetManifestScrutinee} folds that shape only under strict
+ * fail-closed discipline: a non-recursive, escapable let; the body is
+ * (behind ticks) one case whose scrutinee is the nullary force of a
+ * uniquely bound satellite; the satellite is a {@code ConRhs} or a
+ * nullary non-bottoming closure whose body is directly a constructor
+ * or literal expression, with the binder representation class matching
+ * the case kind (boxed for constructors, non-boxed for literals); the
+ * satellite key occurs exactly once in the whole let outside its own
+ * right-hand side and never under a nested closure (see
+ * {@link #countScatteredUses}); and the substituted case actually
+ * folds under the existing manifest rules, which keep every forcing
+ * evaluation (see Note [Forcing cases over manifest values]) and
+ * fail closed on capture and orphaned stored frees. Only then is the
+ * satellite bind dropped. Constructor arguments are atomic, so moving
+ * the manifest value into the scrutinee position (evaluated in the
+ * same let-body scope as the force it replaces) duplicates no work
+ * and cannot be captured by the case or alternative binders, which
+ * scope only the arm bodies.
+ *
  * <p>Note [Forcing cases over manifest values]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * A case over a manifest value (a {@link LitE} literal or a {@link
@@ -169,6 +196,9 @@ public final class FoldCasePass implements JstgPass {
 
   /** Rule name for nested known-tag switch collapse statistics. */
   public static final String NESTED_CON = "nested-known-tag";
+
+  /** Rule name for let-bound manifest scrutinee fold statistics. */
+  public static final String LET_MANIFEST = "fold-case-let-manifest";
 
   @Override
   public String name() {
@@ -317,11 +347,275 @@ public final class FoldCasePass implements JstgPass {
       }
     }
     Expr body = rewriteExpr(ctx, l.body(), tycons);
-    if (binds == null && body == l.body()) {
-      return l;
+    LetE cur = (binds == null && body == l.body()) ? l
+        : new LetE(l.noEscape(), l.rec(),
+            binds == null ? l.binds() : List.copyOf(binds), body);
+    // See Note [Let-bound manifest scrutinee]: the bottom-up walk cannot
+    // fold a case over a satellite force, so try the let-level rule on
+    // the rebuilt let (also when the children came back unchanged).
+    Expr folded = tryLetManifestScrutinee(ctx, cur, tycons);
+    return folded != null ? folded : cur;
+  }
+
+  /**
+   * Fold {@code let sat = <manifest> in case sat of alts} by substituting
+   * the manifest value for the satellite force and running the existing
+   * manifest rules on the shadow case. Returns null (keep the let
+   * verbatim) on every refused shape. See Note [Let-bound manifest
+   * scrutinee].
+   */
+  private static Expr tryLetManifestScrutinee(OptCtx ctx, LetE l, Map<String, TyConEntry> tycons) {
+    if (l.rec() || l.noEscape() || l.binds() == null || l.body() == null) {
+      return null;
     }
-    return new LetE(l.noEscape(), l.rec(),
-        binds == null ? l.binds() : List.copyOf(binds), body);
+    if (!(peelTicks(l.body()) instanceof CaseE case0) || case0.altType() == null
+        || case0.scrut() == null || case0.binder() == null) {
+      return null;
+    }
+    if (!(peelTicks(case0.scrut()) instanceof App satApp) || satApp.args() == null
+        || !satApp.args().isEmpty() || satApp.fun() == null) {
+      return null;
+    }
+    String key = satApp.fun().key();
+    if (key == null) {
+      return null;
+    }
+    int satIdx = -1;
+    for (int i = 0; i < l.binds().size(); i++) {
+      Bind b = l.binds().get(i);
+      if (b == null || b.binder() == null || b.binder().id() == null) {
+        return null;
+      }
+      if (key.equals(b.binder().id().key())) {
+        if (satIdx >= 0) {
+          return null;
+        }
+        satIdx = i;
+      }
+    }
+    if (satIdx < 0) {
+      return null;
+    }
+    Expr manifest = manifestOf(l.binds().get(satIdx));
+    if (manifest == null) {
+      return null;
+    }
+    boolean prim = "prim".equals(case0.altType().t());
+    if ((manifest instanceof ConE) == prim) {
+      return null;
+    }
+    // The satellite must not read itself, and its single scattered use
+    // must be this scrutinee force, outside every nested closure.
+    int[] own = {0, 0};
+    countScatteredUsesRhs(l.binds().get(satIdx).rhs(), key, new HashSet<>(), own);
+    if (own[0] > 0) {
+      return null;
+    }
+    int[] acc = {0, 0};
+    Set<String> bound = new HashSet<>((l.binds().size() * 2) + 1);
+    for (int i = 0; i < satIdx; i++) {
+      bound.add(l.binds().get(i).binder().id().key());
+    }
+    for (int i = satIdx + 1; i < l.binds().size(); i++) {
+      countScatteredUsesRhs(l.binds().get(i).rhs(), key, bound, acc);
+      bound.add(l.binds().get(i).binder().id().key());
+    }
+    countScatteredUses(l.body(), key, bound, false, acc);
+    if (acc[0] != 1 || acc[1] != 0) {
+      return null;
+    }
+    CaseE shadow = new CaseE(rewrapTicks(case0.scrut(), manifest), case0.binder(),
+        case0.altType(), case0.alts());
+    Expr folded = foldCase(ctx, shadow, tycons);
+    if (folded == shadow) {
+      return null;
+    }
+    Expr newBody = rewrapTicks(l.body(), folded);
+    List<Bind> rest = new ArrayList<>(l.binds().size());
+    for (int i = 0; i < l.binds().size(); i++) {
+      if (i != satIdx) {
+        rest.add(l.binds().get(i));
+      }
+    }
+    Expr out = rest.isEmpty() ? newBody
+        : new LetE(l.noEscape(), l.rec(), List.copyOf(rest), newBody);
+    if (LoopBodyNormalizePass.orphansStoredFree(l, out)) {
+      return null;
+    }
+    ctx.recordMatch(NAME, LET_MANIFEST);
+    ctx.recordRewrite(NAME, LET_MANIFEST);
+    return out;
+  }
+
+  /**
+   * The manifest value behind a let satellite bind: a constructor
+   * application (from a {@code ConRhs} or a nullary closure body) for a
+   * boxed binder, or a literal expression for a non-boxed binder.
+   * Returns null on every other shape. See Note [Let-bound manifest
+   * scrutinee].
+   */
+  private static Expr manifestOf(Bind b) {
+    if (b == null || b.binder() == null || b.binder().reps() == null
+        || b.binder().reps().size() != 1 || b.binder().reps().get(0) == null
+        || b.binder().reps().get(0).kind() == null) {
+      return null;
+    }
+    Rep.Kind kind = b.binder().reps().get(0).kind();
+    boolean boxed = kind == Rep.Kind.LIFTED || kind == Rep.Kind.BOXED;
+    Rhs rhs = b.rhs();
+    if (rhs instanceof ConRhs cr) {
+      if (!boxed || cr.con() == null || cr.args() == null) {
+        return null;
+      }
+      return new ConE(cr.con(), cr.args(), List.of());
+    }
+    if (rhs instanceof Closure cl) {
+      if (cl.args() == null || !cl.args().isEmpty() || cl.deadEnd() || cl.body() == null) {
+        return null;
+      }
+      if (cl.body() instanceof ConE ce && boxed && ce.con() != null && ce.args() != null) {
+        return ce;
+      }
+      if (cl.body() instanceof LitE && !boxed) {
+        return cl.body();
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Count scattered (scope-resolved) uses of {@code key} under {@code e}
+   * into {@code acc[0]}, and uses inside a nested closure body into
+   * {@code acc[1]}. Scoping mirrors {@link #mentionsScoped}: recursive
+   * let binders shadow their whole right-hand sides and body,
+   * non-recursive binders shadow only later right-hand sides and the
+   * body (progressively), and case/alternative binders shadow arm
+   * bodies. Total on malformed shapes: null subtrees count as no use.
+   */
+  private static void countScatteredUses(Expr e, String key, Set<String> bound,
+      boolean underCl, int[] acc) {
+    if (e == null) {
+      return;
+    }
+    if (e instanceof App a) {
+      if (a.fun() != null && key.equals(a.fun().key()) && !bound.contains(key)) {
+        acc[0]++;
+        if (underCl) {
+          acc[1]++;
+        }
+      }
+      if (a.args() != null) {
+        for (Arg arg : a.args()) {
+          countArgUse(arg, key, bound, underCl, acc);
+        }
+      }
+    } else if (e instanceof ConE c) {
+      if (c.args() != null) {
+        for (Arg arg : c.args()) {
+          countArgUse(arg, key, bound, underCl, acc);
+        }
+      }
+    } else if (e instanceof OpE o) {
+      if (o.args() != null) {
+        for (Arg arg : o.args()) {
+          countArgUse(arg, key, bound, underCl, acc);
+        }
+      }
+    } else if (e instanceof CaseE c) {
+      countScatteredUses(c.scrut(), key, bound, underCl, acc);
+      boolean pushed = c.binder() != null && c.binder().id() != null
+          && bound.add(c.binder().id().key());
+      try {
+        if (c.alts() != null) {
+          for (Alt a : c.alts()) {
+            if (a == null) {
+              continue;
+            }
+            List<String> added = new ArrayList<>(a.binders() == null ? 0 : a.binders().size());
+            if (a.binders() != null) {
+              for (Binder bd : a.binders()) {
+                if (bd != null && bd.id() != null && bound.add(bd.id().key())) {
+                  added.add(bd.id().key());
+                }
+              }
+            }
+            countScatteredUses(a.rhs(), key, bound, underCl, acc);
+            bound.removeAll(added);
+          }
+        }
+      } finally {
+        if (pushed) {
+          bound.remove(c.binder().id().key());
+        }
+      }
+    } else if (e instanceof LetE l) {
+      if (l.binds() == null) {
+        countScatteredUses(l.body(), key, bound, underCl, acc);
+        return;
+      }
+      List<String> added = new ArrayList<>(l.binds().size());
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          if (b != null && b.binder() != null && b.binder().id() != null
+              && bound.add(b.binder().id().key())) {
+            added.add(b.binder().id().key());
+          }
+        }
+        for (Bind b : l.binds()) {
+          if (b != null) {
+            countScatteredUsesRhs(b.rhs(), key, bound, acc);
+          }
+        }
+      } else {
+        for (Bind b : l.binds()) {
+          if (b != null) {
+            countScatteredUsesRhs(b.rhs(), key, bound, acc);
+            if (b.binder() != null && b.binder().id() != null
+                && bound.add(b.binder().id().key())) {
+              added.add(b.binder().id().key());
+            }
+          }
+        }
+      }
+      countScatteredUses(l.body(), key, bound, underCl, acc);
+      bound.removeAll(added);
+    } else if (e instanceof TickE t) {
+      countScatteredUses(t.body(), key, bound, underCl, acc);
+    }
+  }
+
+  /** Counted right-hand-side walk for {@link #countScatteredUses}. */
+  private static void countScatteredUsesRhs(Rhs rhs, String key, Set<String> bound, int[] acc) {
+    if (rhs instanceof Closure c) {
+      List<String> added = new ArrayList<>(c.args() == null ? 0 : c.args().size());
+      if (c.args() != null) {
+        for (Binder a : c.args()) {
+          if (a != null && a.id() != null && bound.add(a.id().key())) {
+            added.add(a.id().key());
+          }
+        }
+      }
+      countScatteredUses(c.body(), key, bound, true, acc);
+      bound.removeAll(added);
+    } else if (rhs instanceof ConRhs c) {
+      if (c.args() != null) {
+        for (Arg arg : c.args()) {
+          countArgUse(arg, key, bound, false, acc);
+        }
+      }
+    }
+  }
+
+  /** Count one argument occurrence of {@code key} for the scattered-use walk. */
+  private static void countArgUse(Arg arg, String key, Set<String> bound,
+      boolean underCl, int[] acc) {
+    if (arg instanceof VarArg v && v.id() != null && key.equals(v.id().key())
+        && !bound.contains(key)) {
+      acc[0]++;
+      if (underCl) {
+        acc[1]++;
+      }
+    }
   }
 
   /**

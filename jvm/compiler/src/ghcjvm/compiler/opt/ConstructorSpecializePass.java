@@ -126,6 +126,29 @@ import java.util.Set;
  * inlined self-calls keep naming the original binder, so recursion is
  * preserved; any dangling free key refuses the unroll fail-closed.
  *
+ * <p>Note [Ticked worker specialization]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A saturated worker whose body sits behind profiling ticks
+ * ({@code mk x = tick (Just x)}) previously refused scrutinee-inline
+ * outright: the freshening walk returned null on {@code TickE}. Ticks
+ * are transparent to alpha-renaming, so {@code freshenExpr} now renames
+ * through a tick and re-wraps it; the inlined body lands in strict
+ * scrutinee position, where the call was already evaluated exactly
+ * once, so every tick still evaluates exactly once. The node budget,
+ * saturation, atomic-argument, and recursive-unroll gates are
+ * unchanged, and a dead-end callee still refuses.
+ *
+ * <p>Note [Ticked satellite scrutinee]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A satellite force behind transparent ticks
+ * ({@code case (tick sat) of alts}) is a scrutinee use for
+ * satellite-inline exactly like the bare force: the use scan peels
+ * ticks to the force, and the replacement peels and re-wraps them
+ * around the inlined constructor, so the tick evaluates exactly once
+ * at the same forcing point. Every other satellite guard (single use,
+ * never under a closure, atomic constructor arguments) is unchanged
+ * and still fails closed on the peeled shape.
+ *
  * <p>Note [Let freshening scope]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * Freshening a {@code let} mints a fresh identity for every group binder
@@ -1389,6 +1412,12 @@ public final class ConstructorSpecializePass implements JstgPass {
   private static void scanScrutinee(Expr s, Set<String> keys,
       Map<String, Integer> counts, Map<String, Boolean> underClosure,
       Map<String, Boolean> scrutineeUse, Scope shadowed, boolean underCl) {
+    // See Note [Ticked satellite scrutinee]: peel transparent ticks to
+    // the satellite force; the tick neither captures nor duplicates.
+    if (s instanceof TickE t) {
+      scanScrutinee(t.body(), keys, counts, underClosure, scrutineeUse, shadowed, underCl);
+      return;
+    }
     if (s instanceof App a && a.args().isEmpty()
         && !shadowed.contains(a.fun().key()) && keys.contains(a.fun().key())) {
       counts.merge(a.fun().key(), 1, Integer::sum);
@@ -1431,9 +1460,11 @@ public final class ConstructorSpecializePass implements JstgPass {
     // are undisturbed.
     if (e instanceof CaseE ce
         && (isAlgCase(ce) || (conIsConRhs && isPolyDefaultCase(ce)))) {
-      if (ce.scrut() instanceof App a && a.args().isEmpty()
+      // See Note [Ticked satellite scrutinee]: peel ticks around the
+      // satellite force and re-wrap them around the inlined value.
+      if (peelTicks(ce.scrut()) instanceof App a && a.args().isEmpty()
           && a.fun().key().equals(key)) {
-        return new CaseE(con, ce.binder(), ce.altType(), ce.alts());
+        return new CaseE(rewrapTicks(ce.scrut(), con), ce.binder(), ce.altType(), ce.alts());
       }
     }
     return null;
@@ -1502,9 +1533,9 @@ public final class ConstructorSpecializePass implements JstgPass {
     if (nodeCount(cl.body(), MAX_CALLEE_NODES + 1) > MAX_CALLEE_NODES) {
       return null;
     }
-    if (containsTick(cl.body())) {
-      return null;
-    }
+    // See Note [Ticked worker specialization]: a ticked callee body no
+    // longer refuses here; freshenExpr renames through ticks and the
+    // inlined copy evaluates each tick once in scrutinee position.
     if (selfRefers(cl.body(), app.fun().key())) {
       recursiveCallee = true;
       if (c.recUnrolls >= MAX_REC_UNROLLS || !containsCase(cl.body())) {
@@ -2122,7 +2153,11 @@ public final class ConstructorSpecializePass implements JstgPass {
       return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), bdy);
     }
     if (e instanceof TickE t) {
-      return null;
+      // See Note [Ticked worker specialization]: rename through the
+      // tick and re-wrap it, so a ticked body freshens exactly like its
+      // unticked shape and each tick still evaluates exactly once.
+      Expr body = freshenExpr(c, t.body(), ren);
+      return body == null ? null : new TickE(t.tick(), body);
     }
     return e;
   }
