@@ -103,6 +103,12 @@ module GhcdMcpTools
   , mcpRebuildStatus
   , mcpRebuildStatusBound
   , renderMcpRebuildStatus
+    -- * W280-s7c JSON-RPC request schema, bounded payload, epoch errors
+  , McpRpcError (..)
+  , renderMcpRpcError
+  , validateMcpRequestText
+  , validateMcpRequest
+  , checkMcpRequestEpoch
   ) where
 
 import Control.Concurrent.MVar (MVar, readMVar)
@@ -2622,3 +2628,226 @@ renderMcpRebuildStatus st = unlines (header : map row (mrsModules st)
       ++ " imports:" ++ intercalate "," (mmsImports r)
       ++ " dependents:" ++ intercalate "," (mmsDependents r)
       ++ " cas:" ++ mmsCasKey r
+
+-- ---------------------------------------------------------------------------
+-- W280-s7c JSON-RPC request schema, bounded payload, epoch errors
+-- ---------------------------------------------------------------------------
+
+-- Note [W280-s7c MCP request schema and epoch errors]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The standalone entry ('GhcdMcpMain') runs every frame through
+-- 'validateMcpRequestText' and 'checkMcpRequestEpoch' before dispatch:
+-- the frame must fit 'maxMcpFrameBytes'; the envelope must be a
+-- duplicate-free object with @jsonrpc == "2.0"@, a non-empty string
+-- @method@, a string/number/null @id@ when present, and object
+-- @params@; typed params must have their tool shapes (epoch tokens are
+-- non-negative @Word64@ integers -- a negative token used to wrap to a
+-- huge unknown epoch -- @depth@/@num_tests@ keep their bounded ranges,
+-- text params are non-empty, control-free and within
+-- 'maxToolTextBytes', @edits@ converts to 'TextEdit's accepted by
+-- 'validateSpeculateArgs'). Envelope/schema refusals are @-32600@/
+-- @-32602@; a present epoch that is stale/unknown, or a well-formed
+-- @daemon_epoch@ that is unbound or mismatched (INV-COMP-008), refuses
+-- @-32000@ before any snapshot is touched. Params a tool does not
+-- name stay ignored for forward compatibility, and a missing epoch
+-- keeps the dispatcher's epoch-0 default. See Note [W280-s7c MCP
+-- request schema and epoch errors] at 'validateMcpRequestText' and
+-- 'checkMcpRequestEpoch'.
+
+-- | One JSON-RPC error response: echoed valid id (or null), code, message.
+data McpRpcError = McpRpcError
+  { mreId :: !JVal
+  , mreCode :: !Integer
+  , mreMessage :: !String
+  } deriving (Eq, Show)
+
+-- | Render one error response as a single JSON line. See Note
+-- [W280-s7c MCP request schema and epoch errors].
+renderMcpRpcError :: McpRpcError -> String
+renderMcpRpcError e = renderJson (jObj
+  [ ("jsonrpc", jStr "2.0")
+  , ("id", mreId e)
+  , ("error", jObj [("code", jNum (mreCode e)), ("message", jStr (mreMessage e))])
+  ])
+
+rpcErr :: JVal -> Integer -> String -> Either McpRpcError a
+rpcErr i code msg = Left (McpRpcError i code msg)
+
+validRpcId :: JVal -> Bool
+validRpcId v = case v of
+  JString _s -> True
+  JNumber _n -> True
+  JNull -> True
+  JObject _kvs -> False
+  JArray _xs -> False
+  JBool _b -> False
+
+rpcIdOf :: [(String, JVal)] -> JVal
+rpcIdOf kvs = case lookup "id" kvs of
+  Just i | validRpcId i -> i
+  _other -> JNull
+
+hasDupKeys :: [String] -> Bool
+hasDupKeys ks = length ks /= Set.size (Set.fromList ks)
+
+maxWord64Int :: Integer
+maxWord64Int = 18446744073709551615
+
+-- | Bound one frame by 'maxMcpFrameBytes', parse it, and validate the
+-- envelope + tool-param schema (See Note [W280-s7c MCP request schema
+-- and epoch errors]).
+validateMcpRequestText :: String -> Either McpRpcError JVal
+validateMcpRequestText frame = case checkFrameBytes (length frame) of
+  Left tokErr -> rpcErr JNull (-32600)
+    ("invalid request: " ++ renderEpochTokenError tokErr)
+  Right () -> case parseJson frame of
+    Left _parseErr -> rpcErr JNull (-32700) "parse error"
+    Right req -> validateMcpRequest req
+
+-- | Validate one parsed request (See Note [W280-s7c MCP request schema
+-- and epoch errors]). Returns the request unchanged when it passes.
+validateMcpRequest :: JVal -> Either McpRpcError JVal
+validateMcpRequest req@(JObject kvs)
+  | hasDupKeys (map fst kvs) =
+      rpcErr (rpcIdOf kvs) (-32600) "invalid request: duplicate envelope keys"
+  | version /= Just (JString "2.0") =
+      rpcErr rid (-32600) "invalid request: bad jsonrpc version"
+  | badId =
+      rpcErr JNull (-32600) "invalid request: bad id"
+  | methodBad =
+      rpcErr rid (-32600) "invalid request: missing method"
+  | paramsBad =
+      rpcErr rid (-32602) "invalid params: params must be an object"
+  | dupParamKeys =
+      rpcErr rid (-32602) "invalid params: duplicate param keys"
+  | otherwise = case shapeErr of
+      Just msg -> rpcErr rid (-32602) msg
+      Nothing -> Right req
+  where
+    rid = rpcIdOf kvs
+    version = lookup "jsonrpc" kvs
+    badId = case lookup "id" kvs of
+      Just i -> not (validRpcId i)
+      Nothing -> False
+    methodBad = case lookup "method" kvs of
+      Just (JString msock) -> null msock || any isControl msock || length msock > maxToolTextBytes
+      _other -> True
+    paramsBad = case lookup "params" kvs of
+      Just (JObject _ps) -> False
+      Just _nonObject -> True
+      Nothing -> False
+    parms = case lookup "params" kvs of
+      Just p@(JObject _ps) -> p
+      _other -> JObject []
+    dupParamKeys = case parms of
+      JObject ps -> hasDupKeys (map fst ps)
+      _nonObject -> False
+    shapeErr = firstErr [ epochShape, fpShape, textShape, rangeShape
+                        , depthShape, countShape, editsShape, runPropsShape ]
+    epochShape = firstErr (map epochOne ["epoch", "base_epoch", "old_epoch", "new_epoch"])
+    epochOne name = case lookupField name parms of
+      Nothing -> Nothing
+      Just (JNumber n) | 0 <= n && n <= maxWord64Int -> Nothing
+      Just (JNumber n) -> Just ("invalid params: " ++ name ++ " out of range: " ++ show n)
+      Just _type -> Just ("invalid params: " ++ name ++ " must be a number")
+    fpShape = case lookupField "daemon_epoch" parms of
+      Nothing -> Nothing
+      Just (JString fp) | validMcpEpochFp fp -> Nothing
+      Just (JString fp) -> Just ("daemon epoch refused: malformed fingerprint: " ++ fp)
+      Just _type -> Just "invalid params: daemon_epoch must be a string"
+    textShape = firstErr (map textOne ["symbol", "decl", "hole", "candidate", "file"])
+    textOne name = case lookupField name parms of
+      Nothing -> Nothing
+      Just (JString sval) -> case checkToolText name sval of
+        Left msg -> Just ("invalid params: " ++ msg)
+        Right _ok | any isControl sval -> Just ("invalid params: " ++ name ++ ": control characters refused")
+        Right _ok -> Nothing
+      Just _type -> Just ("invalid params: " ++ name ++ " must be a string")
+    rangeShape = firstErr [ rangeOne "budget" 0 2147483647
+                          , rangeOne "seed" 0 maxWord64Int
+                          , rangeOne "line" 1 2147483647
+                          , rangeOne "col" 0 2147483647 ]
+    rangeOne name lo hi = case lookupField name parms of
+      Nothing -> Nothing
+      Just (JNumber n) | lo <= n && n <= hi -> Nothing
+      Just (JNumber n) -> Just ("invalid params: " ++ name ++ " out of range: " ++ show n)
+      Just _type -> Just ("invalid params: " ++ name ++ " must be a number")
+    depthShape = case lookupField "depth" parms of
+      Nothing -> Nothing
+      Just (JNumber n) | 0 <= n && n <= 32 -> Nothing
+      Just (JNumber n) -> Just ("invalid params: bad depth " ++ show n ++ ": depth must be 0..32")
+      Just _type -> Just "invalid params: depth must be a number"
+    countShape = case lookupField "num_tests" parms of
+      Nothing -> Nothing
+      Just (JNumber n) | 1 <= n && n <= 100000 -> Nothing
+      Just (JNumber n) -> Just ("invalid params: bad num_tests " ++ show n ++ ": num_tests must be 1..100000")
+      Just _type -> Just "invalid params: num_tests must be a number"
+    editsShape = case lookupField "edits" parms of
+      Nothing -> Nothing
+      Just (JArray es) -> case parseEdits es of
+        Nothing -> Just "invalid params: bad edit in edits array"
+        Just tedits -> case validateSpeculateArgs tedits of
+          Left msg -> Just ("invalid params: " ++ msg)
+          Right _ok -> Nothing
+      Just _type -> Just "invalid params: edits must be an array"
+    runPropsShape = case lookupField "run_props" parms of
+      Nothing -> Nothing
+      Just (JObject _rps) -> Nothing
+      Just _type -> Just "invalid params: run_props must be an object"
+    parseEdits es = mapM parseEdit es
+    parseEdit (JObject ekvs) = do
+      f <- case lookup "file" ekvs of Just (JString s) -> Just s; _other -> Nothing
+      sl <- case lookup "start_line" ekvs of Just (JNumber n) -> Just n; _other -> Nothing
+      el <- case lookup "end_line" ekvs of Just (JNumber n) -> Just n; _other -> Nothing
+      rep <- case lookup "replacement" ekvs of
+        Just (JArray ls) -> mapM (\x -> case x of JString s -> Just s; _other -> Nothing) ls
+        _other -> Nothing
+      if 0 <= sl && sl <= 2147483647 && 0 <= el && el <= 2147483647
+        then Just (TextEdit f (fromInteger sl) (fromInteger el) rep)
+        else Nothing
+    parseEdit _nonObject = Nothing
+    firstErr [] = Nothing
+    firstErr (Just msg : _rest) = Just msg
+    firstErr (Nothing : rest) = firstErr rest
+validateMcpRequest _nonObject = rpcErr JNull (-32600) "invalid request: not an object"
+
+-- | Resolve a validated request's epoch token(s) and daemon fingerprint
+-- against the resident store (See Note [W280-s7c MCP request schema and
+-- epoch errors]). Stale/unknown epochs and unbound/mismatched
+-- fingerprints refuse @-32000@; nothing is mutated.
+checkMcpRequestEpoch :: MVar EpochStore -> JVal -> IO (Either McpRpcError ())
+checkMcpRequestEpoch mv req = do
+  let parms = case lookupField "params" req of
+        Just p@(JObject _ps) -> p
+        _other -> JObject []
+      rid = case req of
+        JObject kvs -> rpcIdOf kvs
+        _nonObject -> JNull
+      epochs = [n | name <- ["epoch", "base_epoch", "old_epoch", "new_epoch"]
+                  , Just (JNumber n) <- [lookupField name parms]]
+      fp = case lookupField "daemon_epoch" parms of
+        Just (JString s) -> Just s
+        _other -> Nothing
+  case fp of
+    Just presented -> case epochs of
+      (e0 : _rest) -> do
+        r <- validateEpochTokenBoundIO mv presented (fromInteger e0)
+        pure (case r of
+          Left tokErr -> Left (McpRpcError rid (-32000) (renderEpochTokenError tokErr))
+          Right _ep -> Right ())
+      [] -> do
+        bound <- storeFingerprint mv
+        pure (if null bound
+                then Left (McpRpcError rid (-32000) "daemon epoch refused: unbound resident epoch")
+                else if bound == presented
+                  then Right ()
+                  else Left (McpRpcError rid (-32000)
+                    ("daemon epoch mismatch: resident " ++ bound ++ " presented " ++ presented)))
+    Nothing -> go rid epochs
+  where
+    go _rid [] = pure (Right ())
+    go rid (n : rest) = do
+      r <- requireEpochForTool mv (fromInteger n)
+      case r of
+        Left msg -> pure (Left (McpRpcError rid (-32000) msg))
+        Right _ep -> go rid rest

@@ -18,16 +18,20 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
-import System.IO (BufferMode (..), hGetLine, hPutStrLn, hSetBuffering, stdin, stdout, stderr, isEOF)
+import System.IO (BufferMode (..), hGetChar, hPutStrLn, hSetBuffering, stdin, stdout, stderr)
 import System.Posix.Files (setFileMode, unionFileModes, ownerReadMode, ownerWriteMode)
 import GHC.Driver.Daemon (seedsOf)
 import GhcDiagnosticsJson
 import GhcdMcpCore
 import GhcdMcpEpoch
 import GhcdMcpHs (HsWorkspace (..), diagnoseHsText, loadHsWorkspace, renderHsLoadError)
+import Data.Char (isControl)
+import GhcdMcpJson (JVal (..))
 import GhcdMcpJsonRpc (RpcEnv (..), dispatch)
-import GhcdMcpTools (collectHoles, mcpRebuildStatus, mcpRebuildStatusBound
-                    , parseWorkspaceFile, renderMcpRebuildStatus, toolNames)
+import GhcdMcpTools (McpRpcError (..), checkMcpRequestEpoch, collectHoles
+                    , mcpRebuildStatus, mcpRebuildStatusBound
+                    , parseWorkspaceFile, renderMcpRebuildStatus
+                    , renderMcpRpcError, toolNames, validateMcpRequestText)
 import GhcdMcpTransport
 import GhcdMcpTypes
 
@@ -67,18 +71,65 @@ main = do
       Just seeds -> serveStdio seeds
       Nothing -> die usageMcp
     ("--listen" : portS : rest) -> case reads portS of
-      [(p, "")] -> case seedsOf rest of
-        Just seeds -> serveTcp p seeds
-        Nothing -> die usageMcp
+      [(p, "")] | all (\c -> '0' <= c && c <= '9') portS, 1 <= p, p <= 65535 ->
+        case seedsOf rest of
+          Just seeds -> serveTcp p seeds
+          Nothing -> die usageMcp
       _nonPort -> die ("bad port: " ++ portS)
-    ("--uds" : path : rest) -> case seedsOf rest of
-      Just seeds -> serveUds path seeds
-      Nothing -> die usageMcp
+    ("--uds" : path : rest)
+      | null path || flagLikeMain path || any isControl path -> die usageMcp
+      | otherwise -> case seedsOf rest of
+          Just seeds -> serveUds path seeds
+          Nothing -> die usageMcp
     ("--diagnostics-json" : [file]) -> emitDiagnostics file
     ("--rebuild-status" : rest) -> emitRebuildStatus rest
     _usage -> die usageMcp
   where
     die msg = putStrLn msg >> exitFailure
+    flagLikeMain ('-' : _rest) = True
+    flagLikeMain _other = False
+
+-- | One transport frame through the W280-s7c gate (See Note [W280-s7c
+-- MCP request schema and epoch errors] in "GhcdMcpTools"): bounded
+-- frame + envelope/tool-param schema first, then resident-epoch and
+-- daemon-fingerprint resolution; only a passing request reaches
+-- 'dispatch'. A refusal is the rendered JSON-RPC error line and
+-- mutates nothing.
+handleLine :: RpcEnv -> String -> IO (Maybe String)
+handleLine env line = case validateMcpRequestText line of
+  Left e -> pure (Just (renderMcpRpcError e))
+  Right req -> do
+    chk <- checkMcpRequestEpoch (rpcStore env) req
+    case chk of
+      Left e -> pure (Just (renderMcpRpcError e))
+      Right () -> dispatch env line
+
+-- | Bounded stdio line reader: at most 'maxMcpFrameBytes' characters
+-- are accumulated; a longer line drains (boundedly) to its newline and
+-- answers the oversized-frame refusal instead of allocating the whole
+-- payload. 'Nothing' is EOF before any character (a final newline-less
+-- line still counts, matching 'hGetLine').
+readBoundedStdioLine :: IO (Maybe (Either McpRpcError String))
+readBoundedStdioLine = go [] 0
+  where
+    go acc n = do
+      mc <- try hGetCharStdio :: IO (Either SomeException Char)
+      case mc of
+        Left _eof -> pure (if n == 0 then Nothing else Just (Right (reverse acc)))
+        Right '\n' -> pure (Just (Right (reverse acc)))
+        Right c
+          | n + 1 > maxMcpFrameBytes -> drain maxMcpFrameBytes
+          | otherwise -> go (c : acc) (n + 1)
+    hGetCharStdio = hGetChar stdin
+    drain 0 = pure (Just (Left oversizedErr))
+    drain k = do
+      mc <- try hGetCharStdio :: IO (Either SomeException Char)
+      case mc of
+        Left _eof -> pure (Just (Left oversizedErr))
+        Right '\n' -> pure (Just (Left oversizedErr))
+        Right _other -> drain (k - 1)
+    oversizedErr = McpRpcError JNull (-32600)
+      ("invalid request: oversized frame (limit " ++ show maxMcpFrameBytes ++ " bytes)")
 
 -- | Usage line printed on fail-closed refusal
 -- (See Note [Standalone entry fail-closed contract]).
@@ -177,21 +228,19 @@ serveStdio seeds = do
     -- quietly. See Note [Standalone entry fail-closed contract].
     loop :: RpcEnv -> IO ()
     loop env = do
-      mdone <- try isEOF :: IO (Either SomeException Bool)
-      case mdone of
-        Left _e -> pure ()
-        Right True -> pure ()
-        Right False -> do
-          mline <- try (hGetLine stdin) :: IO (Either SomeException String)
-          case mline of
-            Left _e2 -> pure ()
-            Right line -> do
-              resp <- dispatch env line
-              case resp of
-                Just r -> do
-                  ok <- tryEmitLine r
-                  if ok then loop env else pure ()
-                Nothing -> loop env
+      mline <- readBoundedStdioLine
+      case mline of
+        Nothing -> pure ()
+        Just (Left e) -> do
+          ok <- tryEmitLine (renderMcpRpcError e)
+          if ok then loop env else pure ()
+        Just (Right line) -> do
+          resp <- handleLine env line
+          case resp of
+            Just r -> do
+              ok <- tryEmitLine r
+              if ok then loop env else pure ()
+            Nothing -> loop env
     tryEmitLine s = do
       r <- try (hPutStrLn stdout s) :: IO (Either SomeException ())
       case r of
@@ -205,7 +254,7 @@ serveConn env conn = do
         case mline of
           Nothing -> pure ()
           Just line -> do
-            resp <- dispatch env line
+            resp <- handleLine env line
             case resp of
               Just r -> sendLine conn r >> loop
               Nothing -> loop
