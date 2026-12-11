@@ -18,6 +18,8 @@ module PkgCasHash
   , toHexLower
   , kSecretBytes
   , symDigest
+  , casEpochHash
+  , sameCasEpoch
   , posHash
   , h2Of
   ) where
@@ -28,7 +30,16 @@ import qualified Data.ByteString.Lazy as BL
 import qualified Data.ByteString.Unsafe as BSU
 import Data.Bits ((.&.), (.|.), shiftL, shiftR, xor)
 import Data.Word (Word8, Word64)
-import PkgCasFormat (NsTag, nsTagCode, putU64le, utf8Encode)
+import PkgCasFormat
+  ( NsTag
+  , nsTagCode
+  , pkgCasOptLevelTag
+  , pkgCasSchemaTag
+  , pkgCasSchemaVersion
+  , putU32le
+  , putU64le
+  , utf8Encode
+  )
 #ifdef darwin_HOST_OS
 import Foreign.C.Types (CUInt (..))
 #else
@@ -451,6 +462,43 @@ symDigest unitId modName occ ns =
         , lenPrefixed32 (B.singleton (nsTagCode ns))
         ]
     )
+
+-- Note [PkgCas Epoch Hashing (INV-COMP-008)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'casEpochHash' binds every epoch component a cache key must never
+-- alias across: the caller components (wire\/call\/RTS digests, in
+-- order), the canonical CAS-schema tag and schema version, and the
+-- optimization-level tag. Each component is length-prefixed under a
+-- fixed domain string, so distinct component lists can never collide
+-- by concatenation ambiguity. An empty list or any empty component
+-- is 'Nothing' (fail closed): an epoch with a missing leg must never
+-- hash to the same key as a complete one.
+--
+-- | Domain-separated epoch digest over @components@ at optimization
+-- @level@, or 'Nothing' when the component list (or any leg) is empty.
+-- See Note [PkgCas Epoch Hashing (INV-COMP-008)].
+casEpochHash :: Word8 -> [B.ByteString] -> Maybe B.ByteString
+casEpochHash lvl components
+  | null components = Nothing
+  | any B.null components = Nothing
+  | otherwise =
+      Just
+        ( sha256
+            ( B.concat
+                [ utf8Encode "pkg-cas-epoch/1"
+                , lenPrefixed32 pkgCasSchemaTag
+                , BL.toStrict (BB.toLazyByteString (putU32le pkgCasSchemaVersion))
+                , lenPrefixed32 (pkgCasOptLevelTag lvl)
+                , B.concat (map lenPrefixed32 components)
+                ]
+            )
+        )
+
+-- | Epoch equality: both digests must be full 32-byte SHA-256 outputs
+-- and byte-identical. A truncated or empty digest never compares
+-- equal, so a corrupt epoch cannot pass as the live one.
+sameCasEpoch :: B.ByteString -> B.ByteString -> Bool
+sameCasEpoch a b = B.length a == 32 && B.length b == 32 && a == b
 
 -- | Position hash: @LE64(digest[0..8])@ selects candidates. Total:
 -- a short digest (never produced by 'symDigest') hashes as zero

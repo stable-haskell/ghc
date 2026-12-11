@@ -30,6 +30,9 @@ module LegacyHiProjector
   , decodeLegacyHi
   , legacyHiMagic
   , legacyHiVersion
+  , legacyHiMaxFieldBytes
+  , legacyHiMaxRecords
+  , legacyHiMinRecordBytes
   ) where
 
 import Data.Bits (shiftL, shiftR, xor, (.&.), (.|.))
@@ -98,6 +101,30 @@ legacyHiMagicLen = B.length legacyHiMagic
 legacyHiVersion :: Word16
 legacyHiVersion = 1
 
+-- Note [LegacyHi Bounded Tables]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Table lengths are bounded before any slicing or looping derives
+-- from them: the record count is refused when it exceeds
+-- 'legacyHiMaxRecords' or when @count * 'legacyHiMinRecordBytes'@
+-- cannot fit the bytes remaining, and every length-prefixed field
+-- is refused above 'legacyHiMaxFieldBytes' before 'takeBytes' runs.
+-- A corrupt count therefore fails closed at the table header with a
+-- bounded-length diagnostic instead of dying mid-record as generic
+-- truncation (or looping over a forged count).
+
+-- | Maximum bytes in any one length-prefixed field (64 MiB).
+legacyHiMaxFieldBytes :: Int
+legacyHiMaxFieldBytes = 64 * 1024 * 1024
+
+-- | Maximum records in one blob.
+legacyHiMaxRecords :: Int
+legacyHiMaxRecords = 1000000
+
+-- | Minimum wire bytes per record: nine u32 length prefixes (the
+-- fixity pair carries none), plus the two fixity bytes.
+legacyHiMinRecordBytes :: Int
+legacyHiMinRecordBytes = 38
+
 -- | Project records to deterministic legacy @.hi@ bytes. Sorting by the
 -- full record key makes input order irrelevant; fixed field order and
 -- zero timestamps make repeated runs byte-identical.
@@ -121,6 +148,12 @@ projectLegacyHi records = BL.toStrict (BB.toLazyByteString body)
 -- | Decode projected bytes back, failing closed on any corruption.
 decodeLegacyHi :: B.ByteString -> Either String LegacyHiBlob
 decodeLegacyHi input = do
+  -- Versioned header: magic (digit encodes the version, mirroring
+  -- GHCPKGC1) + u16 version + u32 count + u32 checksum is the floor.
+  -- See Note [LegacyHi Bounded Tables].
+  if B.length input < legacyHiMagicLen + 2 + 4 + 4
+    then Left "LegacyHi: truncated header (magic+version+count+checksum)"
+    else Right ()
   (magic, rest0) <- takeBytes legacyHiMagicLen input
   if magic /= legacyHiMagic
     then Left "LegacyHi: bad magic (expected GHCLegHi1)"
@@ -130,6 +163,13 @@ decodeLegacyHi input = do
         then Left "LegacyHi: unsupported version (expected 1)"
         else do
           (count, rest2) <- takeU32 rest1
+          -- Bounded table length, refused at the header before any
+          -- record loop: see Note [LegacyHi Bounded Tables].
+          if fromIntegral count > legacyHiMaxRecords
+            then Left "LegacyHi: record count exceeds bounded table length (max records)"
+            else if fromIntegral count * legacyHiMinRecordBytes > B.length rest2
+              then Left "LegacyHi: record count exceeds bounded table length (count*min-record > remaining bytes)"
+              else Right ()
           (records, rest3) <- takeRecords (fromIntegral count) rest2
           (checksum, rest4) <- takeU32 rest3
           if not (B.null rest4)
@@ -302,11 +342,15 @@ takeText input = do
 putBytes :: B.ByteString -> BB.Builder
 putBytes bytes = putU32 (fromIntegral (B.length bytes)) <> BB.byteString bytes
 
--- | Decode a length-prefixed byte field, refusing truncation.
+-- | Decode a length-prefixed byte field, refusing truncation and
+-- lengths above 'legacyHiMaxFieldBytes' (bounded at the prefix,
+-- before any bytes are sliced). See Note [LegacyHi Bounded Tables].
 takeField :: B.ByteString -> Either String (B.ByteString, B.ByteString)
 takeField input = do
   (len, rest) <- takeU32 input
-  takeBytes (fromIntegral len) rest
+  if len > fromIntegral legacyHiMaxFieldBytes
+    then Left "LegacyHi: field length exceeds bounded table length (max field bytes)"
+    else takeBytes (fromIntegral len) rest
 
 -- | Little-endian 16-bit prefix (shifts, never @div@).
 putU16 :: Word16 -> BB.Builder

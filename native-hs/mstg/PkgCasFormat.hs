@@ -63,6 +63,11 @@ module PkgCasFormat
   , pkgCasSchemaTag
   , pkgCasOptLevelTag
   , pkgCasKnownFlags
+  , minPkgCasSectionCount
+  , maxPkgCasSectionCount
+  , maxTableElems
+  , validatePkgCasHeader
+  , checkTableLength
   , maxReexportDepth
   , maxTypesynDepth
     -- * Name-space / kind / arch codes
@@ -130,7 +135,7 @@ module PkgCasFormat
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
-import Data.Bits ((.&.), (.|.), shiftL, shiftR)
+import Data.Bits (complement, (.&.), (.|.), shiftL, shiftR)
 import Data.Char (ord)
 import Data.List (sort)
 import Data.Word (Word8, Word16, Word32, Word64)
@@ -366,6 +371,93 @@ pkgCasKnownFlags :: Word16
 pkgCasKnownFlags =
   flagHasCode .|. flagPureProfile .|. flagHasDocs .|. flagHasHdrs
     .|. flagHasLink .|. flagHasBkpk .|. flagIndefinite
+
+-- | V1 packs carry the four required sections plus the optional
+-- DOCS\/HDRS\/LINK\/BKPK\/WAY projections: @4..11@ TOC entries.
+minPkgCasSectionCount, maxPkgCasSectionCount :: Word64
+minPkgCasSectionCount = 4
+maxPkgCasSectionCount = 11
+
+-- | Hard cap on any single table's element count (@STR@ descriptors,
+-- @TAB@ slots, @COH@ buckets\/members, @SCC@ records, @CODE@ atoms):
+-- refused before any multiplication or allocation derives from it.
+maxTableElems :: Word64
+maxTableElems = 16777216
+
+-- Note [PkgCas Versioned Header Magic & Bounded Tables]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The magic's final byte is an ASCII version digit (@GHCPKGC1@):
+-- 'validatePkgCasHeader' refuses a pack whose digit disagrees with
+-- the version word at @0x08@, so a version bump cannot alias the old
+-- magic. It also pins the reserved target byte (@0x6F@), the known
+-- flag mask, 'sectionCount' in @4..11@ and @<= 'maxSectionCount'@,
+-- @tocByteLen == sectionCount*64@, and the claimed total against the
+-- caller-supplied file size. 'checkTableLength' is the table-side
+-- twin: element count capped by 'maxTableElems', the byte length
+-- multiplication overflow-checked, and the result pinned inside the
+-- section\/file total before any reader slices by it.
+--
+-- | Validate the 128 B header against a caller-supplied total size.
+-- Returns @(flags, sectionCount, tocByteLen)@; every check fails
+-- closed with the offending offset. See Note [PkgCas Versioned
+-- Header Magic & Bounded Tables] and Note [PkgCas INV-COMP-008
+-- Fingerprint Inclusion].
+validatePkgCasHeader :: Word64 -> B.ByteString -> Either PkgCasError (Word16, Word64, Word64)
+validatePkgCasHeader total hdr = do
+  checkRange "header" (fromIntegral (B.length hdr)) 0 headerSize
+  if B.take 8 hdr /= pkgCasMagic
+    then Left (pkgCasCorrupt "header" 0 8 "bad magic (expected GHCPKGC1)")
+    else Right ()
+  ver <- getU16le hdr 0x08
+  if ver /= pkgCasVersion
+    then Left (pkgCasCorrupt "header" 0x08 2 "unsupported version")
+    else Right ()
+  if digitAt7 /= fromIntegral (0x30 + pkgCasVersion)
+    then Left (pkgCasCorrupt "header" 7 1 "magic version digit disagrees with version word")
+    else Right ()
+  flags <- getU16le hdr 0x0A
+  if flags .&. complement pkgCasKnownFlags /= 0
+    then Left (pkgCasCorrupt "header" 0x0A 2 "unknown header flag bits")
+    else Right ()
+  _ <- checkRange "header" (fromIntegral (B.length hdr)) 0x6F 1
+  if B.index hdr 0x6F /= 0
+    then Left (pkgCasCorrupt "header" 0x6F 1 "reserved target byte must be zero")
+    else Right ()
+  totalClaimed <- getU64le hdr 0x70
+  sectionCount <- getU32le hdr 0x78
+  tocLen <- getU32le hdr 0x7C
+  if totalClaimed /= total
+    then Left (pkgCasCorrupt "header" 0x70 8 "st_size != totalByteSize")
+    else Right ()
+  let sc = fromIntegral sectionCount :: Word64
+      tl = fromIntegral tocLen :: Word64
+  if sc < minPkgCasSectionCount || sc > maxPkgCasSectionCount || sc > maxSectionCount
+    then Left (pkgCasCorrupt "header" 0x78 4 "sectionCount outside v1 4..11 bound")
+    else Right ()
+  if tl /= sc * tocEntrySize
+    then Left (pkgCasCorrupt "header" 0x7C 4 "tocByteLen != sectionCount*64")
+    else Right ()
+  _ <- checkRange "header" total tocBase tl
+  return (flags, sc, tl)
+  where
+    digitAt7 = B.index hdr 7
+
+-- | Bounded table length: @checkTableLength section total elems size@
+-- returns the checked byte length. Refuses zero element size, counts
+-- above 'maxTableElems', multiplication overflow, and byte lengths
+-- past @total@. See Note [PkgCas Versioned Header Magic & Bounded
+-- Tables].
+checkTableLength :: String -> Word64 -> Word64 -> Word64 -> Either PkgCasError Word64
+checkTableLength section total elems elemSize
+  | elemSize == 0 =
+      Left (pkgCasCorrupt section 0 elems "zero table element size")
+  | elems > maxTableElems =
+      Left (pkgCasCorrupt section elems elemSize "table element count exceeds bound")
+  | elems > maxBound `div` elemSize =
+      Left (pkgCasCorrupt section elems elemSize "table byte length wraps")
+  | elems * elemSize > total =
+      Left (pkgCasCorrupt section elems (elems * elemSize) "table byte length past total")
+  | otherwise = Right (elems * elemSize)
 
 -- ------------------------------------------------------------ errors
 
