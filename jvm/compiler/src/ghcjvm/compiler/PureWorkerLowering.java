@@ -5282,7 +5282,7 @@ final class PureWorkerLowering {
     emitter.tilePlan = emitter.useLocalFuel
         ? matchTilePlan(ctx, cl, info) : null;
     if (emitter.tilePlan != null) {
-      emitter.tileCount = new Codegen.Local(m.next, false);
+      emitter.tileRemain = new Codegen.Local(m.next, false);
       m.next += 1;
       emitter.tileHead = m.cb.newLabel();
       emitter.tileCont = m.cb.newLabel();
@@ -5616,11 +5616,17 @@ final class PureWorkerLowering {
    * clear of HotSpot's {@code HugeMethodLimit} (8000 bytes, never JIT
    * compiled) and the 64 KiB method limit. Canonical counted loops are a
    * handful of nodes, so this only refuses pathological bodies.
+   * w280: tightened 128 -&gt; 64 so a duplicated tile copy cannot push a
+   * counted worker over Graal's Tier-2 inlining budget; larger bodies
+   * keep the lean single-copy scalar loop.
    */
-  static final int TILE_MAX_AST_NODES = 128;
+  static final int TILE_MAX_AST_NODES = 64;
 
-  /** W28F: maximum CaseE/OpE nodes for a tileable loop body. */
-  static final int TILE_MAX_CASE_OP_NODES = 10;
+  /**
+   * W28F: maximum CaseE/OpE nodes for a tileable loop body.
+   * w280: tightened 10 -&gt; 8 for the same Tier-2 budget reason.
+   */
+  static final int TILE_MAX_CASE_OP_NODES = 8;
 
   /** W28F: maximum arithmetic primops for a tileable loop body. */
   static final int TILE_MAX_ARITH_PRIMOPS = 5;
@@ -6719,11 +6725,15 @@ final class PureWorkerLowering {
     TilePlan tilePlan;
     /** W31: whether the tile copy (rather than the scalar body) is emitting. */
     boolean inTile;
-    /** W31: inner-tile completed-iteration counter ({@code int} local). */
-    Codegen.Local tileCount;
+    /**
+     * W31: inner-tile remaining-iteration countdown ({@code int} local).
+     * w280: counts down from {@link #SIMD_TILE} (was: counts up and reloads
+     * the bound on every backedge/refund).
+     */
+    Codegen.Local tileRemain;
     /** W31: inner-tile loop header. */
     Label tileHead;
-    /** W31: inner-tile backedge join (increments the counter). */
+    /** W31: inner-tile backedge join (decrements the countdown). */
     Label tileCont;
     /** W31: scalar body head (tile precheck failures and exits land here). */
     Label scalarHead;
@@ -6732,8 +6742,8 @@ final class PureWorkerLowering {
      * is non-null). Every abort edge emitted inside the tile copy ({@code
      * abortLab}/{@code guardAbort} are retargeted here while {@link
      * #inTile} is set) refunds the unspent tile charge and jumps to the
-     * shared abort block, so a mid-tile abort never loses {@code SIMD_TILE
-     * - tileCount} pre-charged ticks.
+     * shared abort block, so a mid-tile abort never loses the {@code
+     * tileRemain} pre-charged ticks.
      */
     Label tileAbort;
     /**
@@ -7443,21 +7453,22 @@ final class PureWorkerLowering {
         Label cont = m.cb.newLabel();
         m.cb.ifgt(cont);
         // Local pool exhausted: refill path only when the fiber is drained.
+        // w280: one heap load feeds both compares (dup2 keeps the fuel on
+        // the stack: [f, fuel]); the refill edge drops it with pop2/pop.
         Label refill = m.cb.newLabel();
         m.cb.aload(1);
+        m.cb.dup();
         m.cb.getfield(CD_FIBER, "fuel", CD_long);
+        m.cb.dup2();
         m.cb.lconst_0();
         m.cb.lcmp();
         m.cb.ifle(refill);
-        // f.fuel > 0: take = min(f.fuel, PURE_QUANTUM), exact.
+        // f.fuel > 0: take = min(f.fuel, PURE_QUANTUM), exact. Stack: [f].
         Label takeRest = m.cb.newLabel();
-        m.cb.aload(1);
-        m.cb.getfield(CD_FIBER, "fuel", CD_long);
         m.cb.ldc((long) PURE_QUANTUM);
         m.cb.lcmp();
         m.cb.ifle(takeRest);
-        // f.fuel > PURE_QUANTUM: f.fuel -= Q; localFuel = Q.
-        m.cb.aload(1);
+        // f.fuel > PURE_QUANTUM: f on stack; f.fuel -= Q; localFuel = Q.
         m.cb.dup();
         m.cb.getfield(CD_FIBER, "fuel", CD_long);
         m.cb.ldc((long) PURE_QUANTUM);
@@ -7467,16 +7478,17 @@ final class PureWorkerLowering {
         m.cb.istore(localFuel.slot());
         m.cb.goto_(cont);
         m.cb.labelBinding(takeRest);
-        // 0 < f.fuel <= PURE_QUANTUM: take = (int) f.fuel; f.fuel = 0.
-        m.cb.aload(1);
+        // 0 < f.fuel <= PURE_QUANTUM: f on stack; take = (int) f.fuel; f.fuel = 0.
+        m.cb.dup();
         m.cb.getfield(CD_FIBER, "fuel", CD_long);
         m.cb.l2i();
         m.cb.istore(localFuel.slot());
-        m.cb.aload(1);
         m.cb.lconst_0();
         m.cb.putfield(CD_FIBER, "fuel", CD_long);
         m.cb.goto_(cont);
         m.cb.labelBinding(refill);
+        m.cb.pop2();
+        m.cb.pop();
         abortIfSet("checking");
         abortIfSet("deliveringAsync");
         abortIfSet("allocLimitEnabled");
@@ -7575,7 +7587,8 @@ final class PureWorkerLowering {
      * iteration and its backedge refills) and the overflow guard proves the
      * next {@code 1024 * stepMag} advances cannot wrap and must all take
      * the loop arm. Charges the tile up-front ({@code ticks -= 1024}) and
-     * zeroes the completed-iteration counter.
+     * arms the remaining-iteration countdown at 1024 (w280: countdown, so
+     * the backedge and refund need no bound reload).
      */
     void emitTilePrecheck() {
       TilePlan plan = tilePlan;
@@ -7587,8 +7600,8 @@ final class PureWorkerLowering {
       m.cb.ldc(SIMD_TILE);
       m.cb.isub();
       m.cb.istore(localFuel.slot());
-      EmitterSupport.pushInt(m.cb, 0);
-      m.cb.istore(tileCount.slot());
+      EmitterSupport.pushInt(m.cb, SIMD_TILE);
+      m.cb.istore(tileRemain.slot());
     }
 
     /**
@@ -7698,16 +7711,15 @@ final class PureWorkerLowering {
     }
 
     /**
-     * W31: tile-continuation join. Increments the completed-iteration
-     * counter ({@code iinc}: the textbook C2 counted-loop IV) and loops to
-     * {@link #tileHead} until {@code 1024} iterations complete, then falls
-     * through to the scalar head for the outer re-check.
+     * W31: tile-continuation join. w280: decrements the remaining-
+     * iteration countdown ({@code iinc -1}: the textbook C2 counted-loop
+     * IV) and loops to {@link #tileHead} while any remain, then falls
+     * through to the scalar head for the outer re-check. No bound reload.
      */
     void emitTileContinue() {
-      m.cb.iinc(tileCount.slot(), 1);
-      m.cb.iload(tileCount.slot());
-      m.cb.ldc(SIMD_TILE);
-      m.cb.if_icmplt(tileHead);
+      m.cb.iinc(tileRemain.slot(), -1);
+      m.cb.iload(tileRemain.slot());
+      m.cb.ifgt(tileHead);
     }
 
     /**
@@ -7715,7 +7727,7 @@ final class PureWorkerLowering {
      * same pure relational primop; the arm holding the self-tail call
      * lowers in tail position with backedges joining {@link #tileCont},
      * while the exit arm refunds the unused tile charge ({@code ticks +=
-     * completed}) and transfers to {@link #scalarHead}, which re-evaluates
+     * tileRemain}) and transfers to {@link #scalarHead}, which re-evaluates
      * the (pure) condition and runs the exit exactly.
      */
     void emitTileTopCase(CaseE c, TilePlan plan) throws Codegen.Failure {
@@ -7749,8 +7761,7 @@ final class PureWorkerLowering {
 
     /**
      * W31: refund unused tile iterations and transfer to the scalar head.
-     * The tile charged {@link #SIMD_TILE} up front and completed {@code
-     * tileCount} iterations, so the refund is {@code SIMD_TILE - tileCount}.
+     * w280: the countdown itself is the refund (no bound reload/subtract).
      */
     void emitTileExit() {
       emitTileRefund();
@@ -7758,16 +7769,14 @@ final class PureWorkerLowering {
     }
 
     /**
-     * W31: refund the unspent part of the tile charge ({@code SIMD_TILE -
-     * tileCount}) into the local pool. Used by the tile exit and by the
-     * tile-local abort path (every in-tile abort funnels through {@link
-     * #tileAbort}, which refunds before jumping to the shared abort block).
+     * W31: refund the unspent part of the tile charge ({@code tileRemain})
+     * into the local pool. Used by the tile exit and by the tile-local
+     * abort path (every in-tile abort funnels through {@link #tileAbort},
+     * which refunds before jumping to the shared abort block).
      */
     void emitTileRefund() {
       m.cb.iload(localFuel.slot());
-      m.cb.ldc(SIMD_TILE);
-      m.cb.iload(tileCount.slot());
-      m.cb.isub();
+      m.cb.iload(tileRemain.slot());
       m.cb.iadd();
       m.cb.istore(localFuel.slot());
     }

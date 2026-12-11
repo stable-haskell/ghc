@@ -1168,7 +1168,10 @@ public final class SpeculativeIsLoopLowering {
         OpE isNeg = new OpE(primop("<#"),
             List.of(new VarArg(t.id()), new LitArg(intLit(0))),
             List.of(Rep.INT), null);
-        CaseE overflow = new CaseE(isNeg, tmpBinder(taken, "cW", rep),
+        // w280: the overflow case reuses the dead t binder (its value was
+        // consumed computing isNeg; neither arm reads it) instead of a
+        // fresh cW local, saving one frame slot per checked hot step.
+        CaseE overflow = new CaseE(isNeg, t,
             new AltType("prim", 0, null, Rep.INT),
             List.of(
                 new Alt("lit", null, intLit(1), List.of(), slowCall),
@@ -1185,7 +1188,10 @@ public final class SpeculativeIsLoopLowering {
         // emitter (IntFamily via CompareFamily.selectNonzero,
         // x | -x >>> 31) has codomain {0,1}, so lit-1/default partition
         // the nonzero/zero outcomes with no third case.
-        CaseE check = new CaseE(mayOvf, tmpBinder(taken, "cW", rep),
+        // w280: reuse the dead x binder (consumed by mayOvf; the slow arm
+        // reads acc/idx and the rec arm reads r/idx2/msk) instead of a
+        // fresh cW local, saving one frame slot per checked hot step.
+        CaseE check = new CaseE(mayOvf, xH,
             new AltType("prim", 0, null, Rep.INT),
             List.of(
                 new Alt("lit", null, intLit(1), List.of(), slowCall),

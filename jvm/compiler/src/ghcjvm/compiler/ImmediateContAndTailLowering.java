@@ -84,8 +84,14 @@ public final class ImmediateContAndTailLowering {
    * exits.
    */
 
-  /** Maximum single-alternative case layers in a loop-inline continuation. */
-  static final int LOOP_RETURN_MAX_LAYERS = 4;
+  /**
+   * Maximum single-alternative case layers in a loop-inline continuation.
+   * w280: tightened 4 -&gt; 3; each extra layer duplicates another case
+   * dispatch into the hot worker, and four-deep chains pushed counted
+   * loops past Graal's Tier-2 inlining budget. Deeper continuations keep
+   * the exact legacy bounce path.
+   */
+  static final int LOOP_RETURN_MAX_LAYERS = 3;
 
   /**
    * Maximum AST nodes in a loop-inline continuation (no double counting).
@@ -225,14 +231,14 @@ public final class ImmediateContAndTailLowering {
    * bytecode blowup.
    */
   static boolean immediateReturnEligible(CaseE c, boolean outerIsTail, List<Rep> results) {
-    if (c == null || !outerIsTail) {
+    if (c == null || !outerIsTail || results == null) {
       return false;
     }
     if (c.alts().size() != 1) {
       return false;
     }
     for (Rep r : results) {
-      if (r.isRef()) {
+      if (r == null || r.isRef()) {
         return false;
       }
     }
@@ -250,7 +256,7 @@ public final class ImmediateContAndTailLowering {
    * exact legacy path.
    */
   static boolean unknownReturnInlineEligible(CaseE c, boolean outerIsTail, List<Rep> results) {
-    if (c == null || !outerIsTail) {
+    if (c == null || !outerIsTail || results == null) {
       return false;
     }
     if (c.alts().size() != 1) {
@@ -258,12 +264,12 @@ public final class ImmediateContAndTailLowering {
     }
     boolean allScalar = true;
     for (Rep r : results) {
-      if (r.isRef()) {
+      if (r == null || r.isRef()) {
         allScalar = false;
         break;
       }
     }
-    boolean singleRef = results.size() == 1 && results.get(0).isRef();
+    boolean singleRef = results.size() == 1 && results.get(0) != null && results.get(0).isRef();
     if (!allScalar && !singleRef) {
       return false;
     }
@@ -367,7 +373,7 @@ public final class ImmediateContAndTailLowering {
       return TAIL_BUDGET_DEFAULT;
     }
     String cached = cachedTailRaw;
-    if (cached != null && (raw == cached || raw.equals(cached))) {
+    if (cached != null && raw.equals(cached)) {
       return cachedTailVal;
     }
     int v = TAIL_BUDGET_DEFAULT;
