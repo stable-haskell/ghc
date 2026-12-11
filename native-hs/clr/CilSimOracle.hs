@@ -44,10 +44,18 @@
 -- opcodes such as @ldflda@\/@stind@\/@ldind@, generic external calls):
 -- helper bodies using them are skipped when the environment is built,
 -- and calling one fails loudly; external (@MemberRef@) calls other
--- than zero-argument base @.ctor@s, @throw@, and unknown opcodes
--- decode but fail at execution. Kernel entry bodies always decode
--- strictly, so a kernel that itself leaves the subset still fails
--- loudly.
+-- than zero-argument base @.ctor@s and unknown opcodes decode but
+-- fail at execution. Fat bodies carrying a @MoreSects@ EH section
+-- decode their catch clauses ('mcEh'): @throw@ unwinds the explicit
+-- frame stack (innermost clause by try-range containment, caller
+-- frames searched at their call-site byte) to the handler with the
+-- thrown value as its sole stack entry, and @leave@ branches with
+-- the operand stack cleared (ECMA-335 III); an unwind with no
+-- clause is loud ("uncaught throw"), never a host-stack unwind
+-- (INV-STACK-001\/005). Catch-type matching is identity, the same
+-- documented boundary as @isinst@\/@castclass@ below. Kernel entry
+-- bodies always decode strictly, so a kernel that itself leaves
+-- the subset still fails loudly.
 --
 -- Heap boundaries (documented, not silent): 'SimObj' labels name the
 -- allocating constructor token because 'DllSummary' exposes no
@@ -58,11 +66,11 @@
 -- null (CLR zero-initialization for the reference arrays Day 1 uses).
 -- Static initializers (@.cctor@) never run: Day-1 kernels never read
 -- static state that only a @.cctor@ installs. The depth-guard bounce
--- (@newobj BounceException@ plus @throw@) never fires on Day-1
--- kernels: guarded workers add exactly one depth level per nesting
--- (@fib20@ peaks near 20, @tak@ similarly small) against the
--- fiber budget, and the mutual kernels carry no guard; a firing
--- @throw@ fails loudly by design.
+-- (@newobj BounceException@ plus @throw@) unwinds to the nearest
+-- enclosing catch clause when one exists and fails loudly as
+-- uncaught otherwise; guarded workers add exactly one depth level
+-- per nesting (@fib20@ peaks near 20, @tak@ similarly small) against
+-- the fiber budget, and the mutual kernels carry no guard.
 --
 -- Arithmetic uses unbounded 'Integer'. That is exact for every Day-1
 -- kernel: all intermediates stay within @int32@ (the largest is
@@ -450,6 +458,7 @@ data RtsState = RtsState
   , rtsStable :: IntMap.IntMap (Int, OracleValue)
   , rtsMaskStack :: [Int]
   , rtsPending :: [OracleValue]
+  , rtsPendingRear :: [OracleValue]
   , rtsCatchStack :: [Int]
   , rtsFrameNext :: Int
   , rtsUpdates :: [OracleValue]
@@ -467,6 +476,7 @@ emptyRtsState = RtsState
   , rtsStable = IntMap.empty
   , rtsMaskStack = []
   , rtsPending = []
+  , rtsPendingRear = []
   , rtsCatchStack = []
   , rtsFrameNext = 1
   , rtsUpdates = []
@@ -1140,10 +1150,29 @@ nativeCatch meth params heap store pc = case meth of
       ++ show n ++ " argument(s), found " ++ show (length params)
       ++ " (offset " ++ show pc ++ ")")
 
+-- | Dequeue the oldest pending payload (two-list FIFO): when the
+-- front is empty the reversed rear becomes the front in one
+-- 'reverse' shared by every dequeue it serves, so total work over
+-- any enqueue\/pop sequence is linear. 'Nothing' means no payload
+-- is queued (front and rear both empty, the only empty case).
+dequeuePending :: RtsState -> Maybe (OracleValue, [OracleValue], [OracleValue])
+dequeuePending rts = case normalize (rtsPending rts) (rtsPendingRear rts) of
+  ([], _) -> Nothing
+  (q : qs, rear) -> Just (q, qs, rear)
+  where
+    normalize :: [OracleValue] -> [OracleValue]
+      -> ([OracleValue], [OracleValue])
+    normalize [] rear = (reverse rear, [])
+    normalize front rear = (front, rear)
+
 -- | Masking plus the pending-@throwTo#@ queue. Delivery surfaces at
 -- safe points (@MaskPop@), never by preemption (@INV-RTS-001@): an
 -- empty queue pops to null (the @mask$noq@ path), a queued payload
--- to its object.
+-- to its object. The queue is a two-list FIFO ('rtsPending' front,
+-- oldest first; 'rtsPendingRear' newest first): enqueue is one cons
+-- and dequeue amortized one cons, replacing the former append-per
+-- -enqueue quadratic, so deeply nested masks stay linear
+-- (INV-QUAL-006).
 nativeMask :: String -> [OracleValue] -> Heap -> FieldStore -> Int
   -> Either String (Heap, FieldStore, Maybe OracleValue)
 nativeMask meth params heap store pc = case meth of
@@ -1162,17 +1191,17 @@ nativeMask meth params heap store pc = case meth of
       case rtsMaskStack rts of
         [] -> Left ("CilSimOracle: MaskPop with no mask frame"
           ++ " (offset " ++ show pc ++ ")")
-        (_ : stk) -> case rtsPending rts of
-          [] -> Right (retVal
+        (_ : stk) -> case dequeuePending rts of
+          Nothing -> Right (retVal
             (withRts heap (\s -> s { rtsMaskStack = stk }))
             store VNull)
-          (q : qs) -> Right (retVal
+          Just (q, front, rear) -> Right (retVal
             (withRts heap (\s -> s { rtsMaskStack = stk
-              , rtsPending = qs })) store q)
+              , rtsPending = front, rtsPendingRear = rear })) store q)
     _ -> arity 0
   "MaskEnqueue" -> case params of
     [v] -> Right (retVoid
-      (withRts heap (\s -> s { rtsPending = rtsPending s ++ [v] })) store)
+      (withRts heap (\s -> s { rtsPendingRear = v : rtsPendingRear s })) store)
     _ -> arity 1
   _ -> Left ("CilSimOracle: MaskFrame." ++ meth
     ++ " is not implemented in the oracle (offset " ++ show pc ++ ")")
@@ -1324,12 +1353,27 @@ data SigInfo = SigInfo
   , sigRetVoid :: Bool
   } deriving (Eq, Show)
 
+-- | One decoded EH catch clause: try and handler ranges as
+-- absolute body offsets plus lengths, and the catch class token.
+-- Only flags-0 (typed catch) clauses decode; filter\/finally\/
+-- fault clauses fail closed in 'parseEhClause' (see Note [EH
+-- Clause Validation] in "PeCliVerifier" for the full gate).
+data EhClause = EhClause
+  { ehTryOff :: Int
+  , ehTryLen :: Int
+  , ehHandlerOff :: Int
+  , ehHandlerLen :: Int
+  , ehClass :: Word32
+  } deriving (Eq, Show)
+
 -- | One decoded method: offset -> (op, instruction size), body size,
--- and signature shape. Branch targets are absolute body offsets.
+-- signature shape, and decoded EH clauses. Branch targets are
+-- absolute body offsets.
 data MethodCode = MethodCode
   { mcOps :: IntMap.IntMap (Op, Int)
   , mcSize :: Int
   , mcSig :: SigInfo
+  , mcEh :: [EhClause]
   } deriving (Eq, Show)
 
 -- | Decode every @MethodDef@ row with a matching name (exact, then
@@ -1503,6 +1547,7 @@ data Op
   | OLdElem
   | OStElem
   | OThrow
+  | OLeave Int
   deriving (Eq, Show)
 
 -- | Decode one full method body: map the RVA, parse the Tiny\/Fat
@@ -1512,9 +1557,9 @@ decodeMethodCode :: ByteString -> DllSummary -> Word32 -> SigInfo
 decodeMethodCode raw ds rva sig = do
   foff <- rvaToFile (dsSections ds) rva
   hdr <- getAt raw foff "method header"
-  (codeOff, codeSize) <-
+  (codeOff, codeSize, clauses) <-
     if hdr .&. 0x3 == 0x2
-      then Right (foff + 1, fromIntegral (hdr `shiftR` 2))
+      then Right (foff + 1, fromIntegral (hdr `shiftR` 2), [])
       else if hdr .&. 0x3 == 0x3
         then do
           flags <- readU16At raw foff "fat flags"
@@ -1526,15 +1571,98 @@ decodeMethodCode raw ds rva sig = do
           if (flags .&. 0x0FFF) .&. complement 0x1B /= 0
             then Left "CilSimOracle: unknown fat method header flags"
             else Right ()
-          if flags .&. 0x08 /= 0
-            then Left "CilSimOracle: exception sections unsupported"
-            else Right ()
-          csz <- readU32At raw (foff + 4) "fat code size"
-          Right (foff + 12, fromIntegral csz)
+          cszW <- readU32At raw (foff + 4) "fat code size"
+          let csz = fromIntegral cszW :: Int
+          ehs <- if flags .&. 0x08 /= 0
+            then parseEhSections raw (align4 (foff + 12 + csz)) csz
+            else Right []
+          Right (foff + 12, csz, ehs)
         else Left "CilSimOracle: bad method header flags"
   code <- sliceCode raw codeOff codeSize
   pairs <- decodeLoop code codeSize 0 []
-  Right (MethodCode (IntMap.fromList pairs) codeSize sig)
+  Right (MethodCode (IntMap.fromList pairs) codeSize sig clauses)
+
+-- | Align up to a 4-byte boundary (method data sections start
+-- 4-aligned after the code, ECMA-335 II.25.4.4).
+align4 :: Int -> Int
+align4 n = ((n + 3) `div` 4) * 4
+
+-- | Parse the @MoreSects@ data sections after a fat body: EH-table
+-- sections (small or fat clauses, chained by the more-sections
+-- bit) only; anything else fails closed. Mirrors the section
+-- grammar of "PeCliVerifier" (see Note [EH Clause Validation]
+-- there) with the oracle's diagnostic prefix.
+parseEhSections :: ByteString -> Int -> Int -> Either String [EhClause]
+parseEhSections raw pos codeSize = do
+  kind <- getAt raw pos "EH section kind"
+  if kind .&. 0x3F /= 0x01
+    then Left ("CilSimOracle: unknown method data section kind 0x"
+      ++ showHex32 (fromIntegral kind) ++ " at offset " ++ show pos)
+    else Right ()
+  let isFat = kind .&. 0x40 /= 0
+      more = kind .&. 0x80 /= 0
+  dataSize <- if isFat
+    then do
+      b1 <- getAt raw (pos + 1) "EH section size"
+      b2 <- getAt raw (pos + 2) "EH section size"
+      b3 <- getAt raw (pos + 3) "EH section size"
+      Right (fromIntegral b1 + fromIntegral b2 * 256
+        + fromIntegral b3 * 65536 :: Int)
+    else do
+      b1 <- getAt raw (pos + 1) "EH section size"
+      Right (fromIntegral b1 :: Int)
+  if dataSize < 4 || pos + dataSize > BS.length raw
+    then Left ("CilSimOracle: EH section at offset " ++ show pos
+      ++ " has bad size " ++ show dataSize)
+    else Right ()
+  let clauseSize = if isFat then 24 else 12
+      area = dataSize - 4
+  if area `mod` clauseSize /= 0
+    then Left ("CilSimOracle: EH clause area " ++ show area
+      ++ " is not a multiple of " ++ show clauseSize)
+    else Right ()
+  mine <- mapM (\i -> parseEhClause raw isFat
+    (pos + 4 + i * clauseSize) codeSize) [0 .. area `div` clauseSize - 1]
+  if more
+    then do
+      rest <- parseEhSections raw (align4 (pos + dataSize)) codeSize
+      Right (mine ++ rest)
+    else Right mine
+
+-- | Parse one EH clause (12-byte small or 24-byte fat form):
+-- flags must be 0 (typed catch -- filter\/finally\/fault refuse
+-- here and stay verifier-only), ranges non-empty and in bounds.
+parseEhClause :: ByteString -> Bool -> Int -> Int -> Either String EhClause
+parseEhClause raw isFat pos codeSize = do
+  (flags, tryOff, tryLen, handlerOff, handlerLen, cls) <- if isFat
+    then do
+      f <- readU32At raw pos "EH clause flags"
+      t <- readU32At raw (pos + 4) "EH clause try offset"
+      tl <- readU32At raw (pos + 8) "EH clause try length"
+      h <- readU32At raw (pos + 12) "EH clause handler offset"
+      hl <- readU32At raw (pos + 16) "EH clause handler length"
+      c <- readU32At raw (pos + 20) "EH clause class token"
+      Right ((fromIntegral f, fromIntegral t, fromIntegral tl
+        , fromIntegral h, fromIntegral hl, c) :: (Int, Int, Int, Int, Int, Word32))
+    else do
+      f <- readU16At raw pos "EH clause flags"
+      t <- readU16At raw (pos + 2) "EH clause try offset"
+      tlW <- getAt raw (pos + 4) "EH clause try length"
+      h <- readU16At raw (pos + 5) "EH clause handler offset"
+      hlW <- getAt raw (pos + 7) "EH clause handler length"
+      c <- readU32At raw (pos + 8) "EH clause class token"
+      Right ((fromIntegral f, fromIntegral t, fromIntegral tlW
+        , fromIntegral h, fromIntegral hlW, c) :: (Int, Int, Int, Int, Int, Word32))
+  if flags /= 0
+    then Left ("CilSimOracle: unsupported EH clause flags " ++ show flags
+      ++ " at offset " ++ show pos ++ " (only typed catch decodes)")
+    else Right ()
+  if tryLen <= 0 || handlerLen <= 0
+    || tryOff < 0 || handlerOff < 0
+    || tryOff + tryLen > codeSize || handlerOff + handlerLen > codeSize
+    then Left ("CilSimOracle: EH clause range out of bounds at offset "
+      ++ show pos)
+    else Right (EhClause tryOff tryLen handlerOff handlerLen cls)
 
 sliceCode :: ByteString -> Int -> Int -> Either String ByteString
 sliceCode bs off size
@@ -1746,6 +1874,8 @@ decodeOne code size off = do
         t <- tok (off + 1)
         Right (OIsInst t, 5)
       0x7A -> Right (OThrow, 1)
+      0xDD -> OLeave <$> br32 (off + 1) >>= \t -> Right (t, 5)
+      0xDE -> OLeave <$> br8 (off + 1) >>= \t -> Right (t, 2)
       0x7B -> do
         t <- tok (off + 1)
         Right (OLdFld t, 5)
@@ -2181,6 +2311,49 @@ stepOne env ds store heap fr rest fuel = do
            else Left ("CilSimOracle: unbalanced explicit Haskell stack"
              ++ " at top-level return (catch frames=" ++ show nc
              ++ ", mask frames=" ++ show nm ++ ")")
+      -- | Explicit-stack EH unwind (INV-STACK-001\/005): pop the
+      -- thrown value, then walk the frame list innermost-first --
+      -- a tail loop over the heap-resident frames, never the host
+      -- call stack -- looking for the innermost clause whose try
+      -- range contains the faulting offset (the @throw@ offset in
+      -- the top frame; the last call-instruction byte @pc-1@ in
+      -- caller frames, whose @pc@ already points past the call).
+      -- The handler starts with the thrown value as its only stack
+      -- entry (writer-seeded depth 1); exhausted frames are loud.
+      -- RTS serial stacks (catch\/mask) are not auto-popped: the
+      -- handler pops them explicitly, and 'checkTop' still audits
+      -- the balance at a top-level return.
+      doThrow :: Either String OracleValue
+      doThrow = do
+        (v, _) <- pop1 (frStack fr) (frPc fr) "throw"
+        unwind v True (fr : rest)
+        where
+          unwind :: OracleValue -> Bool -> [Frame]
+            -> Either String OracleValue
+          unwind _ _ [] = Left ("CilSimOracle: uncaught throw of "
+            ++ "value with no enclosing EH clause")
+          unwind v isTop (f : fs) = case innermost (faultPc isTop f) (mcEh (frCode f)) of
+            Just c
+              | IntMap.member (ehHandlerOff c) (mcOps (frCode f)) ->
+                  machine fuel1 env ds store heap
+                    (f { frPc = ehHandlerOff c, frStack = [v] } : fs)
+              | otherwise -> Left ("CilSimOracle: EH handler offset "
+                ++ show (ehHandlerOff c)
+                ++ " is not an instruction boundary")
+            Nothing -> unwind v False fs
+          faultPc :: Bool -> Frame -> Int
+          faultPc True f = frPc f
+          faultPc False f = frPc f - 1
+          innermost :: Int -> [EhClause] -> Maybe EhClause
+          innermost pc = foldl step Nothing
+            where
+              step :: Maybe EhClause -> EhClause -> Maybe EhClause
+              step acc c
+                | ehTryOff c <= pc && pc < ehTryOff c + ehTryLen c =
+                    case acc of
+                      Just a | ehTryLen a <= ehTryLen c -> Just a
+                      _ -> Just c
+                | otherwise = acc
       doReturn :: Either String OracleValue
       doReturn = do
         let wantVoid = sigRetVoid (mcSig (frCode fr))
@@ -2239,7 +2412,11 @@ stepOne env ds store heap fr rest fuel = do
     OCall callee -> doCall callee
     OCallVirt callee -> doCall callee
     ONewObj token -> doNewObj token
-    OThrow -> Left "CilSimOracle: throw is unsupported (no dispatcher)"
+    OThrow -> doThrow
+    -- ECMA-335 @leave@: branch with the operand stack cleared; the
+    -- writer's region shape keeps live results in locals, so the
+    -- cleared depth is the depth every merge at the target expects.
+    OLeave t -> jumpTo t []
     ORet -> doReturn
     OAdd -> wrapArith advance (frPc fr) (frStack fr) (+) (+) "add"
     OSub -> wrapArith advance (frPc fr) (frStack fr) (-) (-) "sub"

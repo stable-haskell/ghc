@@ -2042,40 +2042,57 @@ resolveEhRegion real defs codeLen offsets reg = do
   check (endIdx <= length real) "EH end label past method body"
   checkLeave (handlerIdx - 1) "try"
   checkLeave (endIdx - 1) "handler"
-  let tryOff = offsetAt tryIdx
-      tryLen = offsetAt handlerIdx - tryOff
-      handlerOff = offsetAt handlerIdx
-      handlerLen = offsetAt endIdx - handlerOff
+  tryOff <- offsetAt tryIdx
+  handlerOff <- offsetAt handlerIdx
+  endOff <- offsetAt endIdx
+  let tryLen = handlerOff - tryOff
+      handlerLen = endOff - handlerOff
   check (tryLen > 0) "EH try range is empty"
   check (handlerLen > 0) "EH handler range is empty"
   check (tryOff + tryLen <= codeLen && handlerOff + handlerLen <= codeLen)
     "EH range exceeds code size"
   Right ((ehFlags reg, tryOff, tryLen, handlerOff, handlerLen
-    , ehCatchType reg), [handlerIdx - 1, endIdx - 1], [handlerIdx])
+    , ehCatchType reg), ehLeavesOf real tryIdx endIdx (ehEnd reg)
+    , [handlerIdx])
   where
     labelIdx :: Label -> Either String Int
     labelIdx (Label n) = maybe
       (Left ("CilDllWriter: EH region label not defined: " ++ n))
       Right (Map.lookup n defs)
-    offsetAt :: Int -> Int
+    offsetAt :: Int -> Either String Int
     offsetAt idx
-      | idx >= length real = codeLen
-      | otherwise = offsets Map.! idx
+      | idx >= length real = Right codeLen
+      | otherwise = maybe
+          (Left ("CilDllWriter: EH layout offset missing at index "
+            ++ show idx))
+          Right (Map.lookup idx offsets)
     checkLeave :: Int -> String -> Either String ()
-    checkLeave idx what
-      | idx < 0 || idx >= length real =
-          Left ("CilDllWriter: EH " ++ what ++ " leave index out of range")
-      | otherwise = case realAt idx of
-          IBr l
-            | l == ehEnd reg -> Right ()
-          _ -> Left ("CilDllWriter: EH " ++ what
-            ++ " block must end with IBr to the region end (encodes as leave)")
-    realAt :: Int -> CilInstr
-    realAt idx = go idx real
-      where
-        go 0 (x : _) = x
-        go k (_ : xs) = go (k - 1) xs
-        go _ [] = INop
+    checkLeave idx what = case instrAt real idx of
+      Just (IBr l)
+        | l == ehEnd reg -> Right ()
+      _ -> Left ("CilDllWriter: EH " ++ what
+        ++ " block must end with IBr to the region end (encodes as leave)")
+
+-- | Total instruction lookup by index (INV-QUAL-004: no partial
+-- indexing, no fallback sentinel that could mask a bad index).
+instrAt :: [CilInstr] -> Int -> Maybe CilInstr
+instrAt _ idx | idx < 0 = Nothing
+instrAt [] _ = Nothing
+instrAt (x : _) 0 = Just x
+instrAt (_ : xs) idx = instrAt xs (idx - 1)
+
+-- | Every @IBr@ to the region end issued from inside the try or
+-- handler range encodes as @leave[.s]@ (ECMA-335 III: exiting a
+-- protected region by a plain branch is invalid). The boundary
+-- exits at @handlerIdx-1@\/@endIdx-1@ alone are not enough: an
+-- inner exit (for example the recursive-call path of a try body
+-- that stores its result and leaves) must leave too, so the leaf
+-- set is every such branch in @[tryIdx, endIdx)@. Branches to the
+-- end label from outside the region stay plain branches.
+ehLeavesOf :: [CilInstr] -> Int -> Int -> Label -> [Int]
+ehLeavesOf real tryIdx endIdx end =
+  [ i | (i, ins) <- zip [tryIdx ..] (drop tryIdx real)
+      , i < endIdx, ins == IBr end ]
 
 -- | Proper nesting-or-disjointness of clause ranges (ECMA-335
 -- II.25.4.9): try ranges nest or are disjoint; a handler range
