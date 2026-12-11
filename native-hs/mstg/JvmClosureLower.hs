@@ -50,6 +50,10 @@ module JvmClosureLower
   , isPinnedByteArrayPrimop
   , addrCopyByteArrayPrimops
   , isAddrCopyByteArrayPrimop
+  , maxU2Value
+  , checkU2Limit
+  , checkUtf8Limit
+  , checkCpLimit
   ) where
 
 import Data.Char (isDigit, ord)
@@ -366,3 +370,44 @@ addrCopyByteArrayPrimops =
 -- | Membership in 'addrCopyByteArrayPrimops'.
 isAddrCopyByteArrayPrimop :: String -> Bool
 isAddrCopyByteArrayPrimop name = name `elem` addrCopyByteArrayPrimops
+
+-- | Largest value any @u2@ classfile field can hold (JVMS @4.4@,
+-- @4.7.3@, @4.7.4@): @constant_pool_count@, @max_stack@,
+-- @max_locals@, @code_length@, StackMapTable frame\/local\/stack
+-- counts and attribute counts all travel as two bytes. Every
+-- emitter in this lane must refuse past this bound instead of
+-- letting 'putU2'-style masking silently truncate the count into
+-- a classfile HotSpot rejects at verify time (fail closed on
+-- invalid StackMap\/CP limits, never emit-and-hope).
+maxU2Value :: Int
+maxU2Value = 65535
+
+-- | Fail closed when a @u2@-travelled count exceeds 'maxU2Value'
+-- (or is negative); @ctx@ names the offending field so the refusal
+-- is diagnosable from the compiler log alone.
+checkU2Limit :: String -> Int -> Either String ()
+checkU2Limit ctx n
+  | n >= 0 && n <= maxU2Value = Right ()
+  | otherwise =
+      Left (ctx ++ ": u2 limit exceeded: " ++ show n ++ " > 65535")
+
+-- | Fail closed when a pool text exceeds the @CONSTANT_Utf8@
+-- length bound. Production-lane pool strings are ASCII-only
+-- (enforced by the caller), so character length is byte length.
+checkUtf8Limit :: String -> String -> Either String ()
+checkUtf8Limit ctx text
+  | length text <= maxU2Value = Right ()
+  | otherwise =
+      Left (ctx ++ ": utf8 constant exceeds 65535 bytes: "
+        ++ take 32 text)
+
+-- | Fail closed when the constant pool would need a
+-- @constant_pool_count@ past the @u2@ bound. @count@ is the next
+-- free pool index (slot 0 plus one slot per entry, two for wide
+-- entries), which is exactly the count the header carries.
+checkCpLimit :: String -> Int -> Either String ()
+checkCpLimit ctx count
+  | count >= 1 && count <= maxU2Value = Right ()
+  | otherwise =
+      Left (ctx ++ ": constant pool overflow: " ++ show count
+        ++ " > 65535")

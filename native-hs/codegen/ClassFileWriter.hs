@@ -147,6 +147,11 @@ writeModuleCodeClass spec = do
       allInfos = concatMap fmInfos methods
   validateClassName cls
   check (not (null methods)) "empty method list"
+  -- Class-level u2 counts (methods_count, fields_count) must refuse
+  -- overflow here, before any per-method work: masking them into
+  -- two bytes would emit a classfile HotSpot rejects at load.
+  check (length methods <= 65535) "method count exceeds 65535"
+  check (length fields <= 65535) "field count exceeds 65535"
   mapM_ (validateMethod cls) methods
   let names = map fmName methods
   check (hasNoDups names) "duplicate method name"
@@ -353,6 +358,7 @@ data BsmTables = BsmTables
 buildBootstrapMethods :: [String] -> [(String, String, String, Int)] -> CP -> Either String (CP, [Word8], Int)
 buildBootstrapMethods [] [] cp = Right (cp, [], 0)
 buildBootstrapMethods applyBsms importBsms cp = do
+  checkBsm (length applyBsms + length importBsms <= 65535)
   let (cp1, nameIdx) = cpUtf8 "BootstrapMethods" cp
       (cp2, revApply) = foldLeftStrict internApply (cp1, []) applyBsms
       (cp3, revImport) = foldLeftStrict internImport (cp2, []) importBsms
@@ -362,6 +368,11 @@ buildBootstrapMethods applyBsms importBsms cp = do
       attr = u2 nameIdx ++ u4 (toInteger (length body)) ++ body
   Right (cp3, attr, 1)
   where
+    -- num_bootstrap_methods travels as u2: refuse instead of truncating.
+    checkBsm :: Bool -> Either String ()
+    checkBsm True = Right ()
+    checkBsm False =
+      Left "classfile writer: BootstrapMethods count exceeds 65535"
     internApply :: (CP, [Int]) -> String -> (CP, [Int])
     internApply (c, rev) bsm =
       let (c1, h) = cpMethodHandle refInvokeStaticKind applyBootstrapOwner bsm bootstrapBsmDescriptor c
@@ -1784,9 +1795,22 @@ encodeLocals cp newOffsets (typ : rest) = do
   (cp2, later) <- encodeLocals cp1 newOffsets (drop skip rest)
   Right (cp2, here ++ later)
 
+-- | Fail closed when a StackMapTable @u2@ count overflows 65535.
+checkU2 :: String -> Int -> Either String ()
+checkU2 ctx n
+  | n >= 0 && n <= 65535 = Right ()
+  | otherwise =
+      Left ("classfile writer: " ++ ctx ++ " exceeds 65535: " ++ show n)
+
 -- | One @full_frame@ entry: @u1 255, u2 delta, locals, stack@.
 encodeFrame :: CP -> Map.Map Int Int -> Int -> FlowState -> Either String (CP, [Word8])
 encodeFrame cp newOffsets delta st = do
+  -- offset_delta, number_of_locals and number_of_stack_items all
+  -- travel as u2 in a full_frame: refuse overflow rather than
+  -- masking it into a frame HotSpot rejects at verify time.
+  checkU2 "frame offset_delta" delta
+  checkU2 "frame locals" (countEntries (flowLocals st))
+  checkU2 "frame stack" (length (flowStack st))
   (cp1, locBytes) <- encodeLocals cp newOffsets (flowLocals st)
   let nLoc = countEntries (flowLocals st)
   (cp2, stackBytes) <- encodeStack cp1 newOffsets (flowStack st)
@@ -1819,7 +1843,9 @@ frameEntries (typ : rest) = typ : frameEntries (drop (ftWords typ - 1) rest)
 -- encoding. The choice is a pure function of the sorted frame list, so
 -- emission stays deterministic and byte-identical across runs.
 encodeFrames :: CP -> Map.Map Int Int -> [(Int, FlowState)] -> Either String (CP, [Word8])
-encodeFrames cp newOffsets frames = go cp (-1) [] sorted []
+encodeFrames cp newOffsets frames = do
+  checkU2 "StackMapTable frame count" (length frames)
+  go cp (-1) [] sorted []
   where
     -- Both callers dedupe offsets first, so the stable ascending
     -- @sortOn@ order matches the old insertion sort exactly, in

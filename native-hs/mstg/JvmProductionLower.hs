@@ -57,7 +57,8 @@ import qualified Data.ByteString.Char8 as BSC
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import JarWriter (writeJar)
-import qualified JvmClosureLower as Closure (escapeBase)
+import qualified JvmClosureLower as Closure
+  (checkCpLimit, checkU2Limit, checkUtf8Limit, escapeBase)
 import qualified LinkMetadata as LM
 import MstgAst
   ( MstgAlt (..)
@@ -638,6 +639,9 @@ assembleMain cls pool0 = do
 methodBytes :: Int -> Int -> Int -> Int -> Int -> [Word8] -> Maybe Frame
             -> Pool -> Either String ([Word8], Pool)
 methodBytes nameIdx descIdx access maxStack maxLocals code frame pool0 = do
+  Closure.checkU2Limit "production-rts: max_stack" maxStack
+  Closure.checkU2Limit "production-rts: max_locals" maxLocals
+  Closure.checkU2Limit "production-rts: code_length" (length code)
   (codeIdx, pool1) <- internUtf8 "Code" pool0
   (attrExtra, pool2) <- case frame of
     Nothing -> Right ([], pool1)
@@ -677,6 +681,9 @@ data Frame = Frame
 -- classes may add entries, which must land before the pool freezes).
 encodeFrame :: Pool -> Frame -> Either String ([Word8], Pool)
 encodeFrame pool (Frame off locals stack) = do
+  Closure.checkU2Limit "production-rts: frame offset" off
+  Closure.checkU2Limit "production-rts: frame locals" (length locals)
+  Closure.checkU2Limit "production-rts: frame stack" (length stack)
   (localBytes, pool1) <- encodeVTypes pool locals
   (stackBytes, pool2) <- encodeVTypes pool1 stack
   Right ( (255 : putU2 off ++ putU2 (length locals) ++ localBytes
@@ -735,7 +742,9 @@ intern entry (Pool mapping next) = case Map.lookup entry mapping of
 internUtf8 :: String -> Pool -> Either String (Int, Pool)
 internUtf8 text pool
   | any (\c -> ord c > 127) text = Left "production-rts: non-ASCII pool string"
-  | otherwise = Right (intern (CpUtf8 text) pool)
+  | otherwise = do
+      Closure.checkUtf8Limit "production-rts" text
+      Right (intern (CpUtf8 text) pool)
 
 internClass :: String -> Pool -> Either String (Int, Pool)
 internClass name pool = do
@@ -746,7 +755,9 @@ poolCount :: Pool -> Int
 poolCount = poolNextFree
 
 freezePool :: Pool -> Either String [Word8]
-freezePool (Pool mapping _) = fmap concat (mapM freeze (sortOn snd (Map.toList mapping)))
+freezePool pool = do
+  Closure.checkCpLimit "production-rts" (poolCount pool)
+  fmap concat (mapM freeze (sortOn snd (Map.toList (unPool pool))))
   where
     freeze (CpUtf8 text, _) = Right (1 : putU2 (length text) ++ map (fromIntegral . ord) text)
     freeze (CpInt n, _) = Right (3 : putU4 n)
@@ -3832,12 +3843,17 @@ encodeOpAt off op labelAt pool = case op of
 assembleMethod :: Pool -> CMethod -> Either String ([Word8], Pool, [BsmKey])
 assembleMethod pool cm = do
   (code, frameSpecs, maxStack, pool1, bsms) <- encodeCMethod pool "" cm
+  let maxLocals0 = cmParamSlots cm + sum (map (slotSize . snd) (cmLocals cm))
+  Closure.checkU2Limit "production-rts: max_stack" maxStack
+  Closure.checkU2Limit "production-rts: max_locals" maxLocals0
+  Closure.checkU2Limit "production-rts: code_length" (length code)
+  Closure.checkU2Limit "production-rts: frame count" (length frameSpecs)
   (frameBytes, pool2) <- encodeFrames pool1 cm frameSpecs
   (nameIdx, pool3) <- internUtf8 (cmName cm) pool2
   (descIdx, pool4) <- internUtf8 (cmDesc cm) pool3
   (codeIdx, pool5) <- internUtf8 "Code" pool4
   (smtIdx, pool6) <- internUtf8 "StackMapTable" pool5
-  let maxLocals = cmParamSlots cm + sum (map (slotSize . snd) (cmLocals cm))
+  let maxLocals = maxLocals0
       smtAttr
         | null frameSpecs = []
         | otherwise =
@@ -3860,6 +3876,8 @@ assembleMethod pool cm = do
 assembleClosureClass :: String -> [(String, String)] -> [CMethod] -> BsmKey
                      -> Either String BS.ByteString
 assembleClosureClass owner fields methods bsm = do
+  Closure.checkU2Limit "production-rts: field count" (length fields)
+  Closure.checkU2Limit "production-rts: method count" (length methods)
   (methodBytesList, pool1, bsms) <- assembleAll emptyPool methods
   -- All bootstrap keys must agree: a single linear scan decides
   -- emptiness, unanimity, and conflict directly instead of allocating
