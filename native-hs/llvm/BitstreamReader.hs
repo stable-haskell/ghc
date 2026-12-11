@@ -93,7 +93,11 @@ readBits :: Int -> Cursor -> Either String (Word64, Cursor)
 readBits w c
   | w < 0 = Left "BitstreamReader.readBits: negative width"
   | w > 64 = Left "BitstreamReader.readBits: width above 64"
-  | cPos c + w > cursorLimit c =
+  -- Note [W288 subtraction bounds]: the end check keeps the
+  -- subtraction form @w > limit - pos@ instead of @pos + w > limit@,
+  -- so a cursor advanced past the end (by 'alignTo32' on a truncated
+  -- stream) can never wrap the addition into a false in-range.
+  | w > cursorLimit c - cPos c =
       Left "BitstreamReader.readBits: end of input"
   | otherwise =
       Right (wordAt (cBytes c) (cPos c) w, Cursor (cBytes c) (cPos c + w))
@@ -151,14 +155,28 @@ readVBR w c
     payload = w - 1
     mask = ((1 :: Word64) `shiftL` payload) - 1
     loop :: Word64 -> Int -> Cursor -> Either String (Word64, Cursor)
+    -- Note [W288 VBR terminating overflow]: the pre-W288 loop only
+    -- refused a /continuation/ group past bit 64, so a terminating
+    -- group whose payload crosses bit 64 (e.g. twelve continuation
+    -- groups at width 6, then a final payload at shift 60 with the
+    -- bit-64 payload bit set) silently wrapped in the 'Word64'
+    -- shift and returned a truncated value. The terminating case
+    -- now refuses exactly when payload bits at or past bit 64 are
+    -- set -- a final group whose excess payload bits are zero (the
+    -- writer's encoding of @maxBound@ at width 6) still fits -- and
+    -- the continuation rule is unchanged.
     loop acc sh cur = do
       (g, cur1) <- readBits w cur
-      let acc1 = acc .|. (((g .&. mask) `shiftL` sh))
-      if ((g `shiftR` payload) .&. 1) == 1
-        then if sh + payload >= 64
-             then Left "BitstreamReader.readVBR: value too large"
-             else loop acc1 (sh + payload) cur1
-        else Right (acc1, cur1)
+      let cont = ((g `shiftR` payload) .&. 1) == 1
+          sh1 = sh + payload
+          excess = (g .&. mask) `shiftR` (64 - sh)
+      if excess /= 0 || (cont && sh1 >= 64)
+        then Left "BitstreamReader.readVBR: value too large"
+        else
+          let acc1 = acc .|. ((g .&. mask) `shiftL` sh)
+          in if cont
+             then loop acc1 sh1 cur1
+             else Right (acc1, cur1)
 
 -- | The 64 encodable characters, indexed by 6-bit code.
 char6Table :: String
@@ -204,6 +222,15 @@ readBlob c = do
   if len > avail
     then Left "BitstreamReader.readBlob: end of input"
     else
-      let bs = BS.take len (BS.drop off (cBytes c2))
-          pad = (4 - len `mod` 4) `mod` 4
-      in Right (bs, Cursor (cBytes c2) (cPos c2 + (len + pad) * 8))
+      let pad = (4 - len `mod` 4) `mod` 4
+      -- Note [W288 blob padding bounds]: the pre-W288 reader
+      -- returned the blob and advanced past 'len + pad' bytes
+      -- without checking the padding exists, so a stream truncated
+      -- inside the pad decoded as a valid blob and left the cursor
+      -- beyond the end of input. The pad must fit too; comparing
+      -- against @avail - len@ (>= 0 here) cannot overflow.
+      in if pad > avail - len
+         then Left "BitstreamReader.readBlob: end of input"
+         else
+           let bs = BS.take len (BS.drop off (cBytes c2))
+           in Right (bs, Cursor (cBytes c2) (cPos c2 + (len + pad) * 8))

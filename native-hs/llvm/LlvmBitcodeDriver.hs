@@ -42,12 +42,12 @@ module Main (main) where
 
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
-import Control.Monad (unless)
+import Control.Monad (unless, when)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef
 import Data.List (sort, stripPrefix)
 import qualified Data.Set as Set
-import System.Directory (createDirectoryIfMissing, doesFileExist, renameFile)
+import System.Directory (createDirectoryIfMissing, doesFileExist, removeFile, renameFile)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>), (<.>), takeDirectory)
@@ -263,11 +263,32 @@ clangOptFlag o = case optOptLevel o of
   Just n -> "-O" ++ show n
 #endif
 
+-- | Names of driver-owned options set to an empty value (see
+-- Note [W288 empty separate-arg values] in 'parseOpts').
+emptyOptFields :: Opts -> [String]
+emptyOptFields o =
+  [n | (n, v) <- [ ("--ghc-libdir", optLibdir o), ("--ghc-bin", optGhcBin o)
+                 , ("--clang-bin", optClangBin o) ], null v]
+  ++ [n | (n, Just v) <- [ ("--bitcode-out", optBitcodeOut o)
+                         , ("--compile-obj", optCompileObj o)
+                         , ("--link-exe", optLinkExe o)
+                         , ("--link-bc", optLinkBc o)
+                         , ("--from-bmstg", optFromBmstg o)
+                         , ("--target", optTargetName o)
+                         , ("-o", optOutputBc o) ], null v]
+
 parseOpts :: [String] -> Either String Opts
 parseOpts = go defaultOpts
   where
     go o = \case
-      [] -> Right o {optRest = reverse (optRest o)}
+      -- Note [W288 empty separate-arg values]: the @--flag=Value@
+      -- spellings refuse empty values at their guards above; the
+      -- separate-arg spellings (@--flag \"\"@) are refused here in one
+      -- post-parse sweep, so no empty path or target reaches the
+      -- compile/link lanes regardless of spelling.
+      [] -> case emptyOptFields o of
+              (n : _) -> Left (n ++ " needs a non-empty value")
+              [] -> Right o {optRest = reverse (optRest o)}
       "--ghc-libdir" : d : xs -> go o {optLibdir = d} xs
       "--ghc-bin" : d : xs -> go o {optGhcBin = d} xs
       "--clang-bin" : d : xs -> go o {optClangBin = d} xs
@@ -290,10 +311,19 @@ parseOpts = go defaultOpts
                        "--link-bc", "--from-bmstg", "--target", "-o"] ->
           Left (flag ++ " needs an argument")
       f : xs
+        -- Note [W288 empty --flag= values]: @--target=@ and
+        -- @--from-bmstg=@ used to store @Just \"\"@ and fail later
+        -- (usage exit 2 vs file-not-found exit 1) depending on the
+        -- lane. Empty values now refuse at parse time, uniformly
+        -- exit 2, before any file is touched.
         | Just d <- stripPrefix "--from-bmstg=" f ->
-            go o {optFromBmstg = Just d} xs
+            if null d
+            then Left "--from-bmstg= needs a non-empty path"
+            else go o {optFromBmstg = Just d} xs
         | Just t <- stripPrefix "--target=" f ->
-            go o {optTargetName = Just t} xs
+            if null t
+            then Left "--target= needs a non-empty target name"
+            else go o {optTargetName = Just t} xs
         | take 2 f == "-O" ->
             Left ("unknown optimization level: " ++ f
                   ++ " (want -O0, -O1, -O2 or -O)")
@@ -328,6 +358,11 @@ collectGroups str = go [] (Stream.runStream str)
 atomicWriteFile :: FilePath -> BS.ByteString -> IO ()
 atomicWriteFile final bs = do
   let tmp = final ++ ".tmp"
+  -- Note [W288 stale tmp]: a killed earlier run can leave @final.tmp@
+  -- behind; remove it first so the rename below only ever publishes
+  -- the bytes written by this run, never a leftover mixture.
+  stale <- doesFileExist tmp
+  when stale (removeFile tmp)
   BS.writeFile tmp bs
   renameFile tmp final
 
@@ -913,7 +948,13 @@ compileViaGhc opts = do
     Nothing -> pure ()
     Just linked -> do
       mmap <- readIORef lowered
-      case mergeModules (dropAliasShadowedDecls [mmap Map.! n | n <- sort (Map.keys mmap)]) of
+      -- Note [W288 total sorted link input]: the sorted key list is
+      -- walked with a total 'Map.lookup' (never the partial
+      -- @Map.!@ operator): keys come from 'mmap' itself, so every
+      -- lookup succeeds and the merge input stays name-sorted.
+      let orderedMods =
+            [m | n <- sort (Map.keys mmap), Just m <- [Map.lookup n mmap]]
+      case mergeModules (dropAliasShadowedDecls orderedMods) of
         Left e -> do
           hPutStrLn stderr ("llvm-bitcode-driver: --link-bc merge refused: " ++ e)
           exitWith (ExitFailure 1)

@@ -370,6 +370,7 @@ defineAbbrev :: [AbbrevOp] -> BW Int
 defineAbbrev ops = do
   requireBlock "defineAbbrev"
   checkOps ops
+  checkAidFits
   aid <- BW $ \s -> (bwNext s, s { bwNext = bwNext s + 1
                                  , bwAbbrevs =
                                      Map.insert (bwNext s) ops (bwAbbrevs s) })
@@ -404,11 +405,39 @@ defineAbbrev ops = do
       | otherwise = go rest
     go (OpLit _ : rest) = go rest
     go (OpChar6 : rest) = go rest
+    -- Note [W288 array element widths]: 'checkElem' used to accept
+    -- any element shape, so @OpArray (OpFixed 65)@ or
+    -- @OpArray (OpVBR 1)@ was defined happily and only failed (or
+    -- silently truncated) at first emission. Element widths now get
+    -- the same bounds as top-level operands, at definition time.
+    checkElem (OpFixed x)
+      | x < 0 || x > 64 =
+          error "Bitstream.defineAbbrev: bad array element fixed width"
+      | otherwise = pure ()
+    checkElem (OpVBR x)
+      | x < 2 || x > 64 =
+          error "Bitstream.defineAbbrev: bad array element VBR width"
+      | otherwise = pure ()
+    checkElem OpChar6 = pure ()
+    checkElem (OpLit _) = pure ()
     checkElem (OpArray _) =
       error "Bitstream.defineAbbrev: nested arrays are not supported"
     checkElem OpBlob =
       error "Bitstream.defineAbbrev: blob inside array is not supported"
-    checkElem _ = pure ()
+    -- Note [W288 abbrev id width]: ids are assigned from 4, so a
+    -- width-2 block cannot name even the first abbreviation and a
+    -- width-3 block only four. The pre-W288 writer emitted the id
+    -- with 'emitBits', which silently truncated it modulo
+    -- @2^width@ (id 4 in 2 bits reads back as @END_BLOCK@). Refuse
+    -- definitions whose id does not fit the block width.
+    checkAidFits = BW $ \s ->
+      let w = bwWidth s
+          fits = w >= 64 || bwNext s < (1 `shiftL` w)
+      in if fits
+         then ((), s)
+         else error ("Bitstream.defineAbbrev: abbreviation id "
+                     ++ show (bwNext s) ++ " exceeds block abbrev width "
+                     ++ show w)
     emitOp (OpLit v)   = emitBits 1 1 >> emitVBR v 8
     emitOp (OpFixed x) = emitBits 0 1 >> emitBits 1 3 >> emitVBR (fromIntegral x) 5
     emitOp (OpVBR x)   = emitBits 0 1 >> emitBits 2 3 >> emitVBR (fromIntegral x) 5
