@@ -461,7 +461,9 @@ lookupDecl w n = Map.lookup n (wDecls w)
 -- | @H_sig@: signature text + kind\/forall elaboration flag + fixity of
 -- the binder + header flag. A fixity-only edit changes @H_sig@ without
 -- touching bodies, so Wave 2 re-checks exactly the operator's use cone.
--- See Note [SHA-256 OS crypto].
+-- Components pass through 'escapeSealed' (identity on ordinary source
+-- text). See Note [SHA-256 OS crypto] and Note [Sealed component
+-- escaping].
 hashHSig :: FixityEnv -> Decl -> HSig
 hashHSig fx d = HSig (sha256String payload)
   where
@@ -470,9 +472,9 @@ hashHSig fx d = HSig (sha256String payload)
              (Just (p, a), _) -> show p ++ show a
              (Nothing, Just (p, a)) -> show p ++ show a
              (Nothing, Nothing) -> ""
-    payload = "SIG\0" ++ declName d ++ "\0" ++ sigT
+    payload = "SIG\0" ++ escapeSealed (declName d) ++ "\0" ++ escapeSealed sigT
               ++ "\0" ++ show (declKindElab d)
-              ++ "\0" ++ fixT
+              ++ "\0" ++ escapeSealed fixT
               ++ "\0" ++ show (declIsHeader d)
 
 -- | Normalize a body: strip line and nested block comments and collapse
@@ -945,14 +947,42 @@ planAbiInvalidation g oldAbi newAbi root
 -- See Note [INV-COMP-008 epoch fingerprints] at 'epochFingerprint',
 -- 'diagCacheKey' and 'isDiagCacheStale'.
 
+-- Note [Sealed component escaping]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'epochFingerprint' and 'hashHSig' join components with NUL
+-- separators, but the components themselves are opaque strings: an
+-- RTS fingerprint containing a NUL shifted the boundary, so
+-- @(rts, pkg) = ("a", "b\\0c")@ and @("a\\0b", "c")@ sealed to the
+-- same payload -- a stale diagnostic cache would hit across a real
+-- toolchain change (INV-COMP-008). 'escapeSealed' encodes NUL as
+-- @US 0@ and the unit separator itself as @US 1@, which is injective
+-- (an escaped component never contains a bare NUL, so the separator
+-- boundary is unambiguous) and the identity on every string without
+-- NUL or US characters, so fingerprints of ordinary toolchain
+-- strings (hex digests, paths, version tags) are unchanged.
+--
+-- See Note [Sealed component escaping] at 'escapeSealed',
+-- 'epochFingerprint' and 'hashHSig'.
+
+-- | Injective @NUL@-separator escaping for sealed hash payloads.
+-- See Note [Sealed component escaping].
+escapeSealed :: String -> String
+escapeSealed [] = []
+escapeSealed ('\NUL' : cs) = '\x1f' : '0' : escapeSealed cs
+escapeSealed ('\x1f' : cs) = '\x1f' : '1' : escapeSealed cs
+escapeSealed (c : cs) = c : escapeSealed cs
+
 -- | Cryptographic epoch tag over @(epoch, RTS fingerprint,
 -- @.pkg-cas@ fingerprint)@: the INV-COMP-008 daemon/CAS binding.
 -- Total: fingerprints are opaque strings, the epoch renders with 'show'.
--- See Note [INV-COMP-008 epoch fingerprints].
+-- Components pass through 'escapeSealed' so no embedded NUL can move
+-- the separator boundary. See Note [INV-COMP-008 epoch fingerprints]
+-- and Note [Sealed component escaping].
 epochFingerprint :: Int -> String -> String -> String
 epochFingerprint epoch rts pkg = hsigHex (HSig (sha256String payload))
   where
-    payload = "EPOCH\0" ++ show epoch ++ "\0" ++ rts ++ "\0" ++ pkg
+    payload = "EPOCH\0" ++ show epoch ++ "\0"
+              ++ escapeSealed rts ++ "\0" ++ escapeSealed pkg
 
 -- | Deterministic incremental-diagnostic cache key: the epoch tag plus
 -- the content hash of the sorted snapshot. A toolchain bump or a

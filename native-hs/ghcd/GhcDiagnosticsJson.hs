@@ -238,12 +238,19 @@ parseJsonl = mapM parseJson . filter (not . null) . lines
 -- its span file fails closed, as does 'renderJsonlChecked' on any
 -- invalid record (no partial stream).
 
--- | A span is well-formed when its lines are 1-based, its columns are
--- non-negative (columns may be 0-based LSP columns), and its start
--- precedes or equals its end. See Note [Fail-closed diagnostic spans].
+-- | A span is well-formed when it names a file, its lines are
+-- 1-based, its columns are non-negative (columns may be 0-based LSP
+-- columns), and its start precedes or equals its end. The non-empty
+-- file condition closes the skolem-origin hole: the main span's file
+-- already agrees with the non-empty 'diagFile', but a skolem origin
+-- span (and any fix span not cross-checked against 'diagFile') could
+-- otherwise carry an empty file name past validation and render a
+-- JSONL record no consumer can route. See Note [Fail-closed
+-- diagnostic spans].
 spanWellFormed :: Span -> Bool
 spanWellFormed s =
-  spanStartLine s >= 1 && spanEndLine s >= 1
+  not (null (spanFile s))
+  && spanStartLine s >= 1 && spanEndLine s >= 1
   && spanStartCol s >= 0 && spanEndCol s >= 0
   && (spanStartLine s, spanStartCol s) <= (spanEndLine s, spanEndCol s)
 
@@ -304,6 +311,15 @@ validateDiagnostic d = do
   case [() | FixEdit fp sp _ _ <- diagFixes d, null fp || fp /= spanFile sp] of
     [] -> Right ()
     _bad -> Left "fix file mismatch"
+  -- An AST patch naming no declaration, or carrying no replacement
+  -- core text, is a no-op quick fix: ranked application would either
+  -- patch nothing silently or patch an unnamed declaration. Both
+  -- refuse here, on the encode side and (via 'validateDiagnostic')
+  -- on the strict decode side alike. Text edits keep the empty
+  -- replacement spelling: deleting spanned text is a real edit.
+  case [() | FixAstPatch decl _sym core _ <- diagFixes d, null decl || null core] of
+    [] -> Right ()
+    _bad -> Left "empty ast patch decl/core"
   case [() | (name, _sp) <- diagSkolems d, null name] of
     [] -> Right ()
     _bad -> Left "empty skolem name"
@@ -374,10 +390,13 @@ spanFromJson v = do
   Right (Span file sl sc el ec)
 
 -- | Strict unsigned decimal for one 'SymId' component: non-empty,
--- digits only, within the target word range.
+-- digits only, canonical (no leading zero unless the component is
+-- exactly @0@, so two wire spellings never alias one symbol), and
+-- within the target word range.
 wordField :: Integer -> String -> Maybe Integer
 wordField maxV s
   | null s || any (\c -> c < '0' || c > '9') s = Nothing
+  | ('0' : _more) <- s, length s > 1 = Nothing
   | otherwise =
       let n = goDigits 0 s
           goDigits acc [] = acc

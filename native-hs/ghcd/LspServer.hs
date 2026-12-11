@@ -166,7 +166,7 @@ module LspServer
 import qualified Data.Map.Strict as Map
 import qualified Data.Sequence as Seq
 import qualified Data.Set as Set
-import Data.Char (chr, isAlpha, isAlphaNum, isDigit, isSpace, isUpper, ord)
+import Data.Char (chr, isAlpha, isAlphaNum, isDigit, isSpace, isUpper, ord, toLower)
 import Data.List (intercalate, isInfixOf, isPrefixOf, sort, sortBy)
 import Data.Maybe (fromMaybe, isJust)
 import Data.Ord (comparing)
@@ -4546,15 +4546,37 @@ workspaceApplyIncrementalEdit ws f sl sc el ec newLs =
           let ws2 = workspaceEditFile ws f sl el newLs
           in Right (workspaceDirtyFiles ws2 f True, ws2)
 
+-- | Canonical decimal 'FileId': digits only, no sign, no leading
+-- whitespace, no leading zero (except the single @0@), and within
+-- the 'FileId' range. The previous 'reads'-based parse wrapped
+-- out-of-range input (@file://99999999999999999999999@ aliased file
+-- @4135583743@) and accepted alias spellings (@file://01@, @file:// 1@)
+-- for a different real file -- a workspace-isolation hole: a forged
+-- or overflowing URI reached another file's handlers. Total: every
+-- malformed spelling is 'Nothing', never a wrapped alias.
+strictFileId :: String -> Maybe FileId
+strictFileId s
+  | null s = Nothing
+  | not (all isDigit s) = Nothing
+  | length s > 1 && take 1 s == "0" = Nothing
+  | n > 4294967295 = Nothing
+  | otherwise = Just (fromIntegral n)
+  where
+    n = goDigits 0 s
+    goDigits :: Integer -> String -> Integer
+    goDigits acc [] = acc
+    goDigits acc (c : cs) =
+      let acc' = acc * 10 + toInteger (ord c - ord '0')
+      in acc' `seq` goDigits acc' cs
+
 -- | Parse a @file://N@ request URI to a 'FileId'. Anything else
--- (missing prefix, non-numeric or negative suffix) is 'Nothing':
--- the caller refuses it as an unknown file. See Note [Slice 15
--- folding, selection, linked editing and workspace diagnostics].
+-- (missing prefix, non-canonical or out-of-range suffix, see
+-- 'strictFileId') is 'Nothing': the caller refuses it as an unknown
+-- file. See Note [Slice 15 folding, selection, linked editing and
+-- workspace diagnostics].
 parseFileUri :: String -> Maybe FileId
 parseFileUri s = case splitAt 7 s of
-  ("file://", rest) -> case reads rest of
-    [(n, "")] | n >= 0 -> Just (fromIntegral (n :: Int))
-    _otherwise -> Nothing
+  ("file://", rest) -> strictFileId rest
   _noScheme -> Nothing
 
 -- | Request file resolution: an explicit @uri@ wins over the legacy
@@ -5565,16 +5587,32 @@ splitSlash (c : rest) = case splitSlash rest of
   [] -> [[c]]
 
 -- | Validate a multi-root folder URI: exactly @file://@ plus a
--- non-empty absolute path with no @..@ segment. Returns the path.
--- See Note [Slice 20 multi-root workspace folders and watched-file
--- invalidation].
+-- non-empty absolute path with no @..@ segment, no @%2e@-encoded
+-- @..@ segment (case-insensitive, so a downstream percent-decoder
+-- can never reconstitute a @..@ this validator cannot see), and no
+-- control characters. Returns the path. See Note [Slice 20
+-- multi-root workspace folders and watched-file invalidation].
 parseFolderUri :: String -> Either String String
 parseFolderUri uri = case splitAt 7 uri of
   ("file://", rest)
     | not (null rest) && take 1 rest == "/"
-      && not (".." `elem` splitSlash rest) -> Right rest
+      && not (any hasControl rest)
+      && not (".." `elem` splitSlash rest)
+      && not (any pctDotDot (splitSlash rest)) -> Right rest
     | otherwise -> Left ("folders-bad-uri: malformed folder URI: " ++ uri)
   _notFile -> Left ("folders-bad-uri: not a file URI: " ++ uri)
+  where
+    hasControl :: Char -> Bool
+    hasControl c = ord c < 32 || ord c == 127
+    -- One percent-decoding pass over @%2e@ only: @%252e@ decodes to
+    -- the literal text @%2e@ (not a dot), matching a single-pass
+    -- downstream decoder, so only a real encoded @..@ refuses.
+    pctDotDot :: String -> Bool
+    pctDotDot seg = pctDotDecode (map toLower seg) == ".."
+    pctDotDecode :: String -> String
+    pctDotDecode [] = []
+    pctDotDecode ('%' : '2' : 'e' : cs) = '.' : pctDotDecode cs
+    pctDotDecode (c : cs) = c : pctDotDecode cs
 
 -- | The sorted folder paths of a workspace. See Note [Slice 20
 -- multi-root workspace folders and watched-file invalidation].
@@ -5614,17 +5652,19 @@ workspaceApplyFolders ws deltas =
     Right folders ->
       Right (ws { wsFolders = folders }, sort (Set.toList folders))
 
--- | Validate a watched-file URI: exactly @file://N@ with @N >= 1@.
--- Any @..@ is a path escape (@watchedfiles-path-escape@); anything
--- else malformed is @watchedfiles-bad-uri@. See Note [Slice 20
+-- | Validate a watched-file URI: exactly @file://N@ with @N >= 1@
+-- in canonical decimal (see 'strictFileId': no wrapping overflow,
+-- no leading-zero or whitespace aliases onto another file). Any
+-- @..@ is a path escape (@watchedfiles-path-escape@); anything else
+-- malformed is @watchedfiles-bad-uri@. See Note [Slice 20
 -- multi-root workspace folders and watched-file invalidation].
 parseWatchedUri :: String -> Either String FileId
 parseWatchedUri uri
   | ".." `isInfixOf` uri =
       Left ("watchedfiles-path-escape: path escapes workspace: " ++ uri)
   | otherwise = case splitAt 7 uri of
-      ("file://", rest) -> case reads rest of
-        ((n, "") : _rest) | n >= (1 :: Int) -> Right (fromIntegral n)
+      ("file://", rest) -> case strictFileId rest of
+        Just n | n >= 1 -> Right n
         _noParse ->
           Left ("watchedfiles-bad-uri: malformed watched URI: " ++ uri)
       _notFile -> Left ("watchedfiles-bad-uri: not a file URI: " ++ uri)
