@@ -161,6 +161,24 @@ import java.util.Set;
  * vanishing binder, and at least one field is the strictly unpacked value
  * that anchors the {@code Either}/{@code Tuple2} chain.
  *
+ * <p>Note [W287 strict-frame TMC]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The recursion-result chain may additionally carry up to two strict
+ * single-field wrapper frames ({@code let f = F [cell]}) around the
+ * pair cell, the cons cell, or the element, and the terminator/skip
+ * arms may carry one framed pair. A frame bind is linear and
+ * alias-free by gate: its constructor is disjoint from
+ * cons/pair/Right/Left, its binder key is distinct from every claimed
+ * key (case binders, tails, cell binders, the element), its sole
+ * argument peels through other frames to exactly the expected cell,
+ * and every frame binder is used exactly once in the self-case.
+ * Pair/cons frames are discarded with the intermediate result (the
+ * worker replays the terminator arm verbatim, framed or not); an
+ * element frame is rebuilt per step around the element (or the
+ * rebuilt pair element), exactly like the pair-built variant. Any
+ * aliasing (a frame binder named after the element, a cell consumed
+ * by two frames, an unused frame) refuses fail-closed.
+ *
  * <p>Note [B3 Opt Pass Throughput]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * Throughput-only shapes: the sweep list is pre-sized from the binding
@@ -546,6 +564,10 @@ public final class ResultWrappedTmcPass implements JstgPass {
         : self.guarded()
             ? (self.pairElem() ? RULE_GUARDED_PAIR : RULE_GUARDED)
             : (self.pairElem() ? RULE_PAIR_ELEM : RULE);
+    if (!self.frameBinderKeys().isEmpty()
+        || (self.guarded() && self.guard().skipFrameKey() != null)) {
+      rule = rule + "-framed";
+    }
     ctx.recordMatch(NAME, rule);
     // Element key must be the unpacked value; uses must be single and the
     // recursion argument must not capture vanishing binders. The pair-built
@@ -643,6 +665,20 @@ public final class ResultWrappedTmcPass implements JstgPass {
     // (used once); every other shape keeps the exact Either counts.
     int caseWant = self.leftBinderKey() == null ? -1 : 1;
     int caseUses = uses(selfHist, self.caseBinderKey());
+    // See Note [W287 strict-frame TMC]: every frame binder used once.
+    for (String frameKey : self.frameBinderKeys()) {
+      if (uses(selfHist, frameKey) != 1) {
+        return null;
+      }
+    }
+    if (self.guarded() && self.guard().skipFrameKey() != null) {
+      Map<String, Integer> skipHist = useHistogram(self.guard().skipAlt().rhs());
+      Map<String, Integer> buildHistNow = useHistogram(self.guard().buildAlt().rhs());
+      if (uses(skipHist, self.guard().skipFrameKey()) != 1
+          || uses(buildHistNow, self.guard().skipFrameKey()) != 0) {
+        return null;
+      }
+    }
     if (uses(selfHist, self.consCellKey()) != 1
         || uses(selfHist, self.pairCellKey()) != 1
         || (self.leftBinderKey() != null && uses(selfHist, self.leftBinderKey()) != 0)
@@ -698,8 +734,27 @@ public final class ResultWrappedTmcPass implements JstgPass {
     Binder accBinder = new Binder(accIdent, List.of(Rep.LIFTED), false);
     // acc1 = val : acc at the recursion site. The pair-built variant first
     // rebuilds the (key, val) element cell (a plain pair, never slab-routed),
-    // then threads it into the slab accumulator cell.
+    // then threads it into the slab accumulator cell. See Note [W287
+    // strict-frame TMC]: element frames rebuild innermost-first around
+    // the (possibly pair-built) element before the slab extend.
+    List<Bind> preBinds = new ArrayList<>();
     Ident accHeadIdent = self.pairElem() ? elemPairIdent : self.elemIdent();
+    if (self.pairElem()) {
+      preBinds.add(new Bind(new Binder(elemPairIdent, List.of(Rep.LIFTED), false),
+          new ConRhs(self.elemPairCcs(), pairIdent,
+              List.of(new VarArg(self.elemKeyAIdent()), new VarArg(self.elemKeyBIdent())),
+              self.elemPairTicks())));
+    }
+    for (int fi = self.elemFrames().size() - 1; fi >= 0; fi--) {
+      FrameStep step = self.elemFrames().get(fi);
+      Ident frameIdent = freshLocal("tmc_elem_frame");
+      if (frameIdent == null) {
+        return null;
+      }
+      preBinds.add(new Bind(new Binder(frameIdent, List.of(Rep.LIFTED), false),
+          new ConRhs(step.ccs(), step.con(), List.of(new VarArg(accHeadIdent)), step.ticks())));
+      accHeadIdent = frameIdent;
+    }
     Bind acc1Bind = new Bind(new Binder(acc1Ident, List.of(Rep.LIFTED), false),
         new ConRhs(self.consCcs(), consIdent,
             List.of(new VarArg(accHeadIdent), new VarArg(accIdent)),
@@ -708,14 +763,10 @@ public final class ResultWrappedTmcPass implements JstgPass {
     loopArgs.add(new VarArg(acc1Ident));
     loopArgs.addAll(self.xArgs());
     Expr loopCall = new App(loopIdent, List.copyOf(loopArgs));
-    Expr buildReplacement = self.pairElem()
-        ? new LetE(false, false,
-            List.of(new Bind(new Binder(elemPairIdent, List.of(Rep.LIFTED), false),
-                new ConRhs(self.elemPairCcs(), pairIdent,
-                    List.of(new VarArg(self.elemKeyAIdent()), new VarArg(self.elemKeyBIdent())),
-                    self.elemPairTicks()))),
-            new LetE(false, false, List.of(acc1Bind), loopCall))
-        : new LetE(false, false, List.of(acc1Bind), loopCall);
+    Expr buildReplacement = new LetE(false, false, List.of(acc1Bind), loopCall);
+    for (int pi = preBinds.size() - 1; pi >= 0; pi--) {
+      buildReplacement = new LetE(false, false, List.of(preBinds.get(pi)), buildReplacement);
+    }
     // Guarded variant: rebuild the total-guard dispatch with the same
     // scrutinee, binder, and arm order; the build arm extends the
     // accumulator and loops, the skip arm loops with it untouched.
@@ -944,19 +995,27 @@ public final class ResultWrappedTmcPass implements JstgPass {
     d.valKey = p.binders().get(0).id().key();
   }
 
+  /** One strict wrapper frame step (see Note [W287 strict-frame TMC]). */
+  private record FrameStep(Ident con, String ccs, List<String> ticks) {}
+
+  /** A key peeled through zero or more frame binds (frames outermost-first). */
+  private record Peeled(String key, List<Bind> frames) {}
+
   /**
    * Strict recursion-case match: {@code Either} scrutinee, {@code Left}
    * propagates the case binder, {@code Right} unpacks one {@code Tuple2}
    * and builds exactly {@code (:) val more} / {@code (,) cell r3} /
    * {@code Right} through two single-use {@code ConRhs} lets, optionally
-   * under a total {@link Guard} dispatch (see Note [Guarded-cons TMC]).
+   * under a total {@link Guard} dispatch (see Note [Guarded-cons TMC])
+   * and up to two strict frame binds (see Note [W287 strict-frame TMC]).
    */
   private record SelfCase(List<Arg> xArgs, String elemKey, Ident elemIdent,
       String moreKey, String r3Key, String consCellKey, String pairCellKey,
       String leftBinderKey, String r2Key, String caseBinderKey,
       List<String> internalBinders, String consCcs, List<String> consTicks,
       String elemPairCellKey, Ident elemKeyAIdent, Ident elemKeyBIdent,
-      String elemPairCcs, List<String> elemPairTicks, Guard guard) {
+      String elemPairCcs, List<String> elemPairTicks, Guard guard,
+      List<String> frameBinderKeys, List<FrameStep> elemFrames) {
     /** True for the pair-built-element ({@code restOfObject}) variant. */
     boolean pairElem() {
       return elemPairCellKey != null;
@@ -974,7 +1033,40 @@ public final class ResultWrappedTmcPass implements JstgPass {
    * holds the classic cons build and the other passes the tail through.
    */
   private record Guard(Expr scrut, Binder binder, AltType altType, Alt buildAlt,
-      Alt skipAlt, String skipPairKey, boolean buildFirst) {}
+      Alt skipAlt, String skipPairKey, boolean buildFirst, String skipFrameKey) {}
+
+  /** Skip-arm match: the pair bind plus an optional strict frame binder key. */
+  private record SkipMatch(Bind pairBind, String frameKey) {}
+
+  /** Peel a key through frame binds; null on a cycle or non-variable frame argument. */
+  private static Peeled peelFrames(String start, Map<String, Bind> frameByKey) {
+    List<Bind> frames = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    String cur = start;
+    while (frameByKey.containsKey(cur)) {
+      if (!seen.add(cur)) {
+        return null;
+      }
+      Bind fb = frameByKey.get(cur);
+      ConRhs cr = (ConRhs) fb.rhs();
+      if (cr.args().size() != 1 || !(cr.args().get(0) instanceof VarArg av)
+          || av.id() == null) {
+        return null;
+      }
+      frames.add(fb);
+      cur = av.id().key();
+    }
+    return new Peeled(cur, frames);
+  }
+
+  private static List<FrameStep> frameSteps(List<Bind> frames) {
+    List<FrameStep> out = new ArrayList<>();
+    for (Bind fb : frames) {
+      ConRhs cr = (ConRhs) fb.rhs();
+      out.add(new FrameStep(cr.con(), cr.ccs(), cr.ticks()));
+    }
+    return List.copyOf(out);
+  }
 
   /**
    * Length of a non-recursive {@code LetE} chain ending in
@@ -1004,28 +1096,71 @@ public final class ResultWrappedTmcPass implements JstgPass {
    * {@code Right s}}), or null. The arm rebuilds the tail pair unchanged
    * and mentions neither the element nor any cons cell.
    */
-  private static Bind matchSkipBind(Expr rhs, Ident rightIdent, Ident pairIdent,
+  private static SkipMatch matchSkipBind(Expr rhs, Ident rightIdent, Ident pairIdent,
       String moreKey, String r3Key) {
-    if (!(rhs instanceof LetE l) || l.rec() || l.binds().size() != 1) {
+    List<Bind> binds = new ArrayList<>();
+    Expr cur = rhs;
+    while (cur instanceof LetE l) {
+      if (l.rec() || l.binds() == null || l.binds().isEmpty()) {
+        return null;
+      }
+      binds.addAll(l.binds());
+      cur = l.body();
+    }
+    if (binds.size() != 1 && binds.size() != 2) {
       return null;
     }
-    Bind pb = l.binds().get(0);
-    if (!(pb.rhs() instanceof ConRhs cr) || !cr.con().key().equals(pairIdent.key())
-        || cr.args().size() != 2) {
-      return null;
-    }
-    if (!(cr.args().get(0) instanceof VarArg mv) || !mv.id().key().equals(moreKey)) {
-      return null;
-    }
-    if (!(cr.args().get(1) instanceof VarArg rv) || !rv.id().key().equals(r3Key)) {
-      return null;
-    }
-    if (!(l.body() instanceof ConE ce) || !ce.con().key().equals(rightIdent.key())
+    if (!(cur instanceof ConE ce) || !ce.con().key().equals(rightIdent.key())
         || ce.args().size() != 1 || !(ce.args().get(0) instanceof VarArg pv)
-        || !pv.id().key().equals(pb.binder().id().key())) {
+        || pv.id() == null) {
       return null;
     }
-    return pb;
+    Bind pb = null;
+    String frameKey = null;
+    for (Bind bnd : binds) {
+      if (!(bnd.rhs() instanceof ConRhs cr) || cr.con() == null || cr.args() == null) {
+        return null;
+      }
+      if (cr.con().key().equals(pairIdent.key()) && cr.args().size() == 2) {
+        if (pb != null
+            || !(cr.args().get(0) instanceof VarArg mv) || !mv.id().key().equals(moreKey)
+            || !(cr.args().get(1) instanceof VarArg rv) || !rv.id().key().equals(r3Key)) {
+          return null;
+        }
+        pb = bnd;
+      } else if (cr.args().size() == 1 && !cr.con().key().equals(pairIdent.key())
+          && !cr.con().key().equals(rightIdent.key())
+          && cr.args().get(0) instanceof VarArg fv && fv.id() != null) {
+        if (frameKey != null) {
+          return null;
+        }
+        frameKey = bnd.binder().id().key();
+      } else {
+        return null;
+      }
+    }
+    if (pb == null) {
+      return null;
+    }
+    // See Note [W287 strict-frame TMC]: at most one frame around the skip
+    // pair, alias-free (its binder differs from the pair binder).
+    if (frameKey != null) {
+      if (frameKey.equals(pb.binder().id().key())
+          || !pv.id().key().equals(frameKey)) {
+        return null;
+      }
+      for (Bind bnd : binds) {
+        if (bnd.binder().id().key().equals(frameKey)) {
+          ConRhs cr = (ConRhs) bnd.rhs();
+          if (!((VarArg) cr.args().get(0)).id().key().equals(pb.binder().id().key())) {
+            return null;
+          }
+        }
+      }
+    } else if (!pv.id().key().equals(pb.binder().id().key())) {
+      return null;
+    }
+    return new SkipMatch(pb, frameKey);
   }
 
   /**
@@ -1084,17 +1219,19 @@ public final class ResultWrappedTmcPass implements JstgPass {
     Alt buildAlt = null;
     Alt skipAlt = null;
     String skipPairKey = null;
+    String skipFrameKey = null;
     boolean buildFirst = false;
     List<Alt> alts = guardCase.alts();
     for (int i = 0; i < alts.size(); i++) {
       Alt a = alts.get(i);
-      Bind skip = matchSkipBind(a.rhs(), rightIdent, pairIdent, moreKey, r3Key);
+      SkipMatch skip = matchSkipBind(a.rhs(), rightIdent, pairIdent, moreKey, r3Key);
       if (skip != null) {
         if (skipAlt != null) {
           return null;
         }
         skipAlt = a;
-        skipPairKey = skip.binder().id().key();
+        skipPairKey = skip.pairBind().binder().id().key();
+        skipFrameKey = skip.frameKey();
       } else {
         if (buildAlt != null || letChainBinds(a.rhs(), rightIdent) < 2) {
           return null;
@@ -1107,7 +1244,7 @@ public final class ResultWrappedTmcPass implements JstgPass {
       return null;
     }
     return new Guard(guardCase.scrut(), guardCase.binder(), guardCase.altType(),
-        buildAlt, skipAlt, skipPairKey, buildFirst);
+        buildAlt, skipAlt, skipPairKey, buildFirst, skipFrameKey);
   }
 
   private static SelfCase matchSelfCase(CaseE sc, Closure cl, String fKey,
@@ -1205,64 +1342,110 @@ public final class ResultWrappedTmcPass implements JstgPass {
       cur = l.body();
     }
     if (!(cur instanceof ConE ce) || !ce.con().key().equals(rightIdent.key())
-        || ce.args().size() != 1 || !(ce.args().get(0) instanceof VarArg pv)) {
+        || ce.args().size() != 1 || !(ce.args().get(0) instanceof VarArg pv)
+        || pv.id() == null) {
       return null;
     }
-    if (chain.size() != 2 && chain.size() != 3) {
-      return null;
-    }
+    // Chain classification (see Note [W287 strict-frame TMC]): exactly one
+    // cons bind, one or two pair binds, and up to two strict frame binds
+    // (single-field constructors disjoint from cons/pair/Right/Left).
     Bind consBind = null;
-    Bind pairBind = null;
-    Bind elemPairBind = null;
+    List<Bind> pairBinds = new ArrayList<>();
+    List<Bind> frameBinds = new ArrayList<>();
     for (Bind bnd : chain) {
-      if (!(bnd.rhs() instanceof ConRhs)) {
+      if (bnd.binder() == null || bnd.binder().id() == null
+          || !(bnd.rhs() instanceof ConRhs)) {
         return null;
       }
       ConRhs cr = (ConRhs) bnd.rhs();
+      if (cr.con() == null || cr.args() == null) {
+        return null;
+      }
       if (cr.con().key().equals(consIdent.key()) && cr.args().size() == 2) {
         if (consBind != null) {
           return null;
         }
         consBind = bnd;
       } else if (cr.con().key().equals(pairIdent.key()) && cr.args().size() == 2) {
-        if (chain.size() == 2) {
-          if (pairBind != null) {
-            return null;
-          }
-          pairBind = bnd;
-        } else if (pairBind == null) {
-          pairBind = bnd;
-        } else if (elemPairBind == null) {
-          elemPairBind = bnd;
-        } else {
-          return null;
-        }
+        pairBinds.add(bnd);
+      } else if (cr.args().size() == 1
+          && !cr.con().key().equals(consIdent.key())
+          && !cr.con().key().equals(pairIdent.key())
+          && !cr.con().key().equals(rightIdent.key())
+          && !cr.con().key().equals(leftIdent.key())) {
+        frameBinds.add(bnd);
       } else {
         return null;
       }
     }
-    if (consBind == null || pairBind == null
-        || (chain.size() == 3) != (elemPairBind != null)) {
+    if (consBind == null || pairBinds.isEmpty() || pairBinds.size() > 2
+        || frameBinds.size() > 2) {
       return null;
     }
-    if (elemPairBind != null) {
-      boolean firstIsOuter =
-          pairBind.binder().id().key().equals(pv.id().key());
-      boolean secondIsOuter =
-          elemPairBind.binder().id().key().equals(pv.id().key());
-      if (firstIsOuter == secondIsOuter) {
+    Map<String, Bind> frameByKey = new HashMap<>();
+    for (Bind fb : frameBinds) {
+      if (frameByKey.putIfAbsent(fb.binder().id().key(), fb) != null) {
         return null;
       }
-      if (secondIsOuter) {
-        Bind swap = pairBind;
-        pairBind = elemPairBind;
-        elemPairBind = swap;
+    }
+    // Aliasing guard: frame binders distinct from every claimed key.
+    Set<String> alias = new HashSet<>(List.of(wKey, r2Key, moreKey, r3Key,
+        t.binder().id().key(), consBind.binder().id().key()));
+    if (lKey != null) {
+      alias.add(lKey);
+    }
+    if (valKey != null) {
+      alias.add(valKey);
+    }
+    for (Bind pb : pairBinds) {
+      alias.add(pb.binder().id().key());
+    }
+    for (Bind fb : frameBinds) {
+      if (!alias.add(fb.binder().id().key())) {
+        return null;
       }
+    }
+    // Peel the three strict sites; every frame must be consumed once.
+    Peeled outerPeeled = peelFrames(pv.id().key(), frameByKey);
+    Bind pairBind = null;
+    Bind elemPairBind = null;
+    for (Bind pb : pairBinds) {
+      if (pb.binder().id().key().equals(outerPeeled == null ? null : outerPeeled.key())) {
+        pairBind = pb;
+      } else {
+        elemPairBind = pb;
+      }
+    }
+    if (outerPeeled == null || pairBind == null) {
+      return null;
     }
     ConRhs consCr = (ConRhs) consBind.rhs();
     ConRhs pairCr = (ConRhs) pairBind.rhs();
     if (!(consCr.args().get(1) instanceof VarArg mv)
         || !mv.id().key().equals(moreKey)) {
+      return null;
+    }
+    if (!(consCr.args().get(0) instanceof VarArg headV) || headV.id() == null
+        || !(pairCr.args().get(0) instanceof VarArg cv) || cv.id() == null
+        || !(pairCr.args().get(1) instanceof VarArg rv)
+        || !rv.id().key().equals(r3Key)) {
+      return null;
+    }
+    Peeled headPeeled = peelFrames(headV.id().key(), frameByKey);
+    Peeled consPeeled = peelFrames(cv.id().key(), frameByKey);
+    if (headPeeled == null || consPeeled == null
+        || !consPeeled.key().equals(consBind.binder().id().key())) {
+      return null;
+    }
+    Set<String> consumed = new HashSet<>();
+    for (Peeled peeled : List.of(outerPeeled, headPeeled, consPeeled)) {
+      for (Bind fb : peeled.frames()) {
+        if (!consumed.add(fb.binder().id().key())) {
+          return null;
+        }
+      }
+    }
+    if (consumed.size() != frameBinds.size()) {
       return null;
     }
     String elemPairCellKey = null;
@@ -1272,18 +1455,21 @@ public final class ResultWrappedTmcPass implements JstgPass {
     List<String> elemPairTicks = null;
     String classicElemKey = null;
     Ident classicElemIdent = null;
+    List<FrameStep> elemFrames = frameSteps(headPeeled.frames());
     if (elemPairBind == null) {
-      if (!(consCr.args().get(0) instanceof VarArg ev)) {
+      if (!headPeeled.key().equals(valKey)) {
         return null;
       }
-      if (!ev.id().key().equals(valKey)) {
+      classicElemKey = valKey;
+      classicElemIdent = headPeeled.frames().isEmpty() ? headV.id()
+          : ((ConRhs) headPeeled.frames()
+              .get(headPeeled.frames().size() - 1).rhs()).args().get(0) instanceof VarArg bv
+              ? bv.id() : null;
+      if (classicElemIdent == null) {
         return null;
       }
-      classicElemKey = ev.id().key();
-      classicElemIdent = ev.id();
     } else {
-      if (!(consCr.args().get(0) instanceof VarArg ceHead)
-          || !ceHead.id().key().equals(elemPairBind.binder().id().key())) {
+      if (!headPeeled.key().equals(elemPairBind.binder().id().key())) {
         return null;
       }
       ConRhs elemCr = (ConRhs) elemPairBind.rhs();
@@ -1307,14 +1493,9 @@ public final class ResultWrappedTmcPass implements JstgPass {
       elemPairCcs = elemCr.ccs();
       elemPairTicks = elemCr.ticks();
     }
-    if (!(pairCr.args().get(0) instanceof VarArg cv)
-        || !(pairCr.args().get(1) instanceof VarArg rv)
-        || !cv.id().key().equals(consBind.binder().id().key())
-        || !rv.id().key().equals(r3Key)) {
-      return null;
-    }
-    if (!pv.id().key().equals(pairBind.binder().id().key())) {
-      return null;
+    List<String> frameBinderKeys = new ArrayList<>();
+    for (Bind fb : frameBinds) {
+      frameBinderKeys.add(fb.binder().id().key());
     }
     List<String> internal = new ArrayList<>();
     internal.add(wKey);
@@ -1331,17 +1512,21 @@ public final class ResultWrappedTmcPass implements JstgPass {
     if (guard != null) {
       internal.add(guard.binder().id().key());
       internal.add(guard.skipPairKey());
+      if (guard.skipFrameKey() != null) {
+        internal.add(guard.skipFrameKey());
+      }
     }
     if (elemPairBind == null) {
       return new SelfCase(List.copyOf(s.args()), classicElemKey, classicElemIdent, moreKey,
           r3Key, consBind.binder().id().key(), pairBind.binder().id().key(), lKey, r2Key,
           wKey, internal, consCr.ccs(), consCr.ticks(), null, null, null, null, null,
-          guard);
+          guard, List.copyOf(frameBinderKeys), elemFrames);
     }
     return new SelfCase(List.copyOf(s.args()), elemPairCellKey, null, moreKey, r3Key,
         consBind.binder().id().key(), pairBind.binder().id().key(), lKey, r2Key, wKey,
         internal, consCr.ccs(), consCr.ticks(), elemPairCellKey, elemKeyAIdent,
-        elemKeyBIdent, elemPairCcs, elemPairTicks, guard);
+        elemKeyBIdent, elemPairCcs, elemPairTicks, guard,
+        List.copyOf(frameBinderKeys), elemFrames);
   }
 
   /**
@@ -1399,15 +1584,41 @@ public final class ResultWrappedTmcPass implements JstgPass {
       cur = l.body();
     }
     if (!(cur instanceof ConE ce) || !ce.con().key().equals(rightIdent.key())
-        || ce.args().size() != 1 || !(ce.args().get(0) instanceof VarArg pv)) {
+        || ce.args().size() != 1 || !(ce.args().get(0) instanceof VarArg pv)
+        || pv.id() == null) {
       return null;
+    }
+    // See Note [W287 strict-frame TMC]: peel up to two frame binds around
+    // the terminator pair; the frame binds stay verbatim in the chain and
+    // keep referencing the swapped pair bind.
+    String pairKey = pv.id().key();
+    for (int hops = 0; hops < 2; hops++) {
+      Bind frameBind = null;
+      for (Bind bnd : chain) {
+        if (bnd.binder().id().key().equals(pairKey)
+            && bnd.rhs() instanceof ConRhs cr && cr.con() != null
+            && !cr.con().key().equals(pairIdent.key())
+            && !cr.con().key().equals(rightIdent.key())
+            && cr.args().size() == 1 && cr.args().get(0) instanceof VarArg fv
+            && fv.id() != null) {
+          frameBind = bnd;
+          pairKey = fv.id().key();
+          break;
+        }
+      }
+      if (frameBind == null) {
+        break;
+      }
+      if (hops == 1 && pairKey.equals(pv.id().key())) {
+        return null;
+      }
     }
     Bind pairBind = null;
     for (Bind bnd : chain) {
       if (bnd.rhs() instanceof ConRhs cr && cr.con().key().equals(pairIdent.key())
           && cr.args().size() == 2 && cr.args().get(0) instanceof VarArg nv
           && nilKeys.contains(nv.id().key()) && cr.args().get(1) instanceof VarArg
-          && bnd.binder().id().key().equals(pv.id().key())) {
+          && bnd.binder().id().key().equals(pairKey)) {
         if (pairBind != null) {
           return null;
         }

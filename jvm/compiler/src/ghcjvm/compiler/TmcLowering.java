@@ -697,6 +697,369 @@ public final class TmcLowering {
         List.copyOf(shapes), wordSiblings, List.copyOf(outerSiblings)));
   }
 
+  /**
+   * Note [W287 strict-frames TMC]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A framed wrap reaches the emitter-supported cons through one or
+   * more strict single-field wrapper frames on either side of the
+   * cons cell: {@code let c = (:) h t in F c} (outer frames),
+   * {@code let w = F t in (:) h w} (inner frame around the hole), or
+   * both. A frame is strict and linear by construction: its manifest
+   * has exactly one non-void field, its sole argument is the next cell
+   * (or the tail, innermost), and every cell binder is distinct from
+   * the tail, every sibling, and every other cell (aliasing guard --
+   * a frame binder named after the tail or a sibling refuses, as does
+   * a duplicated cell bind or a sibling that is itself a cell).
+   * {@link #classifyFramedWrap} peels outer frames through the let
+   * cell table, then resolves the core cons fields (hole direct or
+   * through one inner frame chain ending at the tail). Recognition
+   * is analysis-only like nested/chained wraps: {@code Codegen} seals
+   * one bare 2-ref link today, so {@link #decide} still refuses framed
+   * wraps at the claim boundary and {@code emitterSealable} is false;
+   * downstream Pap-free verdicts may use the uniform framed shape
+   * from {@link #analyzeFramedAccumulation}. A word-lane frame field
+   * or cons sibling classifies but is neither framed-binary nor
+   * supported. Plain (frameless) wraps refuse here: they belong to
+   * {@link #classifyWrap}.
+   */
+  public record FramedWrap(
+      String consKey, List<String> frameKeys, int holeIndex, boolean holeThroughFrame,
+      ConsShape consShape, int wordSiblings, List<String> siblingKeys) {}
+
+  /** Recognized framed wraps only: binary cons, at least one frame, no word lanes. */
+  public static boolean isFramedBinaryWrap(FramedWrap w) {
+    return w != null && w.consShape() != ConsShape.OTHER && !w.frameKeys().isEmpty()
+        && w.wordSiblings() == 0;
+  }
+
+  /** True only for frames around the 2-ref cons hole@1 with no word lanes. */
+  public static boolean isFramedEmitterSupportedWrap(FramedWrap w) {
+    return isFramedBinaryWrap(w) && w.consShape() == ConsShape.LIST_2REF
+        && w.holeIndex() == 1;
+  }
+
+  /** Classify one strict-framed wrap expression; empty on every malformed shape. */
+  public static Optional<FramedWrap> classifyFramedWrap(
+      Expr wrapped, String tailKey, Map<String, Constructor> constructors) {
+    if (wrapped == null || tailKey == null || tailKey.isEmpty() || constructors == null) {
+      return Optional.empty();
+    }
+    // Cell table from the non-recursive ConRhs let prefix. Duplicate
+    // cell keys (aliasing) and a cell named after the tail refuse.
+    Map<String, ConRhs> cells = new LinkedHashMap<>();
+    Expr cur = unwrapTicks(wrapped);
+    while (cur instanceof LetE let) {
+      if (let.rec() || let.binds() == null || let.binds().isEmpty()) {
+        return Optional.empty();
+      }
+      for (Bind bnd : let.binds()) {
+        if (bnd.binder() == null || bnd.binder().id() == null
+            || !(bnd.rhs() instanceof ConRhs rhs) || rhs.con() == null || rhs.args() == null) {
+          return Optional.empty();
+        }
+        String ck = bnd.binder().id().key();
+        if (ck.equals(tailKey) || cells.putIfAbsent(ck, rhs) != null) {
+          return Optional.empty();
+        }
+      }
+      cur = unwrapTicks(let.body());
+    }
+    if (!(cur instanceof ConE top) || top.con() == null || top.args() == null
+        || top.args().isEmpty()) {
+      return Optional.empty();
+    }
+    // Peel outer frames (outermost first): a 1-field constructor whose
+    // sole argument is a let cell. The peel stops at the core cons.
+    List<String> frames = new ArrayList<>();
+    int wordSiblings = 0;
+    ConE core = top;
+    while (true) {
+      List<Rep> reps = nonVoidReps(constructors.get(core.con().key()));
+      if (reps == null || reps.isEmpty()) {
+        return Optional.empty();
+      }
+      if (reps.size() == 1 && core.args().size() == 1
+          && core.args().get(0) instanceof VarArg only && only.id() != null
+          && cells.containsKey(only.id().key())) {
+        ConRhs cellRhs = cells.get(only.id().key());
+        frames.add(core.con().key());
+        if (!reps.get(0).isRef()) {
+          wordSiblings++;
+        }
+        core = new ConE(cellRhs.con(), cellRhs.args(), null);
+        continue;
+      }
+      break;
+    }
+    List<Rep> coreReps = nonVoidReps(constructors.get(core.con().key()));
+    if (coreReps == null || coreReps.size() != core.args().size()) {
+      return Optional.empty();
+    }
+    int hole = -1;
+    boolean holeThrough = false;
+    List<String> siblings = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    for (int i = 0; i < core.args().size(); i++) {
+      if (!(core.args().get(i) instanceof VarArg v) || v.id() == null) {
+        return Optional.empty();
+      }
+      String key = v.id().key();
+      if (key.equals(tailKey)) {
+        if (hole >= 0) {
+          return Optional.empty();
+        }
+        hole = i;
+        continue;
+      }
+      // Inner frame chain: cell(s) of 1-field wrappers around the tail.
+      String resolved = key;
+      List<String> innerFrames = new ArrayList<>();
+      Set<String> innerSeen = new HashSet<>();
+      boolean viaFrame = false;
+      while (cells.containsKey(resolved)) {
+        if (!innerSeen.add(resolved)) {
+          return Optional.empty();
+        }
+        ConRhs cellRhs = cells.get(resolved);
+        List<Rep> fr = nonVoidReps(constructors.get(cellRhs.con().key()));
+        if (fr == null || fr.size() != 1 || cellRhs.args().size() != 1
+            || !(cellRhs.args().get(0) instanceof VarArg fv) || fv.id() == null) {
+          return Optional.empty();
+        }
+        innerFrames.add(cellRhs.con().key());
+        if (!fr.get(0).isRef()) {
+          wordSiblings++;
+        }
+        viaFrame = true;
+        resolved = fv.id().key();
+      }
+      if (viaFrame && resolved.equals(tailKey)) {
+        if (hole >= 0) {
+          return Optional.empty();
+        }
+        hole = i;
+        holeThrough = true;
+        frames.addAll(innerFrames);
+        continue;
+      }
+      if (viaFrame || cells.containsKey(key) || key.equals(tailKey) || !seen.add(key)) {
+        return Optional.empty();
+      }
+      siblings.add(key);
+      if (!coreReps.get(i).isRef()) {
+        wordSiblings++;
+      }
+    }
+    if (hole < 0 || frames.isEmpty()) {
+      return Optional.empty();
+    }
+    return Optional.of(new FramedWrap(core.con().key(), List.copyOf(frames), hole,
+        holeThrough, consShape(constructors.get(core.con().key())), wordSiblings,
+        List.copyOf(siblings)));
+  }
+
+  /** A vetted framed accumulation: uniform framed wrap, leaf census, seal verdict. */
+  public record FramedAccumulation(
+      String selfKey, FramedWrap wrap, int links, int skips, int exits,
+      String headVarKey, boolean emitterSealable) {}
+
+  /** Mutable framed-accumulation census (see {@link #analyzeFramedAccumulation}). */
+  private static final class FramedCtx {
+    FramedWrap wrap;
+    int links;
+    int skips;
+    int exits;
+    boolean failed;
+  }
+
+  /**
+   * Framed-accumulation analysis (see Note [W287 strict-frames TMC]):
+   * empty on every refusal {@link #decide} would make, plus non-uniform
+   * framed wraps, unbound siblings, word-lane frames, and
+   * multi-recursion spines. Fail-closed on nulls.
+   */
+  public static Optional<FramedAccumulation> analyzeFramedAccumulation(
+      Ident self, Closure cl, Map<String, Constructor> constructors) {
+    if (self == null || cl == null || constructors == null || cl.args() == null
+        || cl.args().isEmpty()) {
+      return Optional.empty();
+    }
+    String selfKey = self.key();
+    Expr body = unwrapTicks(cl.body());
+    if (!(body instanceof CaseE outer) || !"alg".equals(outer.altType().t())
+        || outer.alts() == null || outer.alts().isEmpty()) {
+      return Optional.empty();
+    }
+    int spineIndex = -1;
+    int totalCalls = 0;
+    for (int i = 0; i < outer.alts().size(); i++) {
+      int n = countSelfCalls(outer.alts().get(i).rhs(), selfKey);
+      totalCalls += n;
+      if (n > 0) {
+        if (spineIndex >= 0) {
+          return Optional.empty();
+        }
+        spineIndex = i;
+      }
+    }
+    if (spineIndex < 0) {
+      return Optional.empty();
+    }
+    Alt spineArm = outer.alts().get(spineIndex);
+    Set<String> bound = new HashSet<>();
+    for (Binder b : cl.args()) {
+      bound.add(b.id().key());
+    }
+    if (spineArm.binders() != null) {
+      for (Binder b : spineArm.binders()) {
+        if (!bound.add(b.id().key())) {
+          return Optional.empty();
+        }
+      }
+    }
+    if (outer.binder() != null && !bound.add(outer.binder().id().key())) {
+      return Optional.empty();
+    }
+    FramedCtx ctx = new FramedCtx();
+    classifyFramedSpine(spineArm.rhs(), selfKey, cl.args(), bound, constructors, ctx);
+    if (ctx.failed || ctx.links < 1 || totalCalls != ctx.links + ctx.skips
+        || (outer.alts().size() < 2 && ctx.exits == 0) || ctx.wrap == null
+        || !isFramedBinaryWrap(ctx.wrap)) {
+      return Optional.empty();
+    }
+    String head = ctx.wrap.siblingKeys().isEmpty() ? null : ctx.wrap.siblingKeys().get(0);
+    noteAnalysis(false);
+    return Optional.of(new FramedAccumulation(selfKey, ctx.wrap, ctx.links, ctx.skips,
+        ctx.exits, head, false));
+  }
+
+  private static void classifyFramedSpine(
+      Expr e, String selfKey, List<Binder> formals, Set<String> bound,
+      Map<String, Constructor> constructors, FramedCtx ctx) {
+    if (ctx.failed) {
+      return;
+    }
+    Expr u = unwrapTicks(e);
+    if (u instanceof LetE let) {
+      if (let.rec() || let.binds() == null) {
+        ctx.failed = true;
+        return;
+      }
+      for (Bind b : let.binds()) {
+        if (countBindSelfCalls(b, selfKey) != 0 || !bound.add(b.binder().id().key())) {
+          ctx.failed = true;
+          return;
+        }
+      }
+      classifyFramedSpine(let.body(), selfKey, formals, bound, constructors, ctx);
+      return;
+    }
+    if (u instanceof CaseE c) {
+      Expr s = unwrapTicks(c.scrut());
+      if (s instanceof App app && !app.args().isEmpty() && app.fun().key().equals(selfKey)) {
+        classifyFramedLink(c, app, selfKey, formals, bound, constructors, ctx);
+        return;
+      }
+      if (countSelfCalls(s, selfKey) != 0 || c.alts() == null || c.alts().isEmpty()) {
+        ctx.failed = true;
+        return;
+      }
+      for (Alt a : c.alts()) {
+        Set<String> inner = new HashSet<>(bound);
+        if (a.binders() != null) {
+          for (Binder b : a.binders()) {
+            if (!inner.add(b.id().key())) {
+              ctx.failed = true;
+              return;
+            }
+          }
+        }
+        if (c.binder() != null && !inner.add(c.binder().id().key())) {
+          ctx.failed = true;
+          return;
+        }
+        classifyFramedSpine(a.rhs(), selfKey, formals, inner, constructors, ctx);
+        if (ctx.failed) {
+          return;
+        }
+      }
+      return;
+    }
+    if (u instanceof App app && app.fun() != null && app.fun().key().equals(selfKey)) {
+      if (app.args() == null || app.args().size() != formals.size()) {
+        ctx.failed = true;
+        return;
+      }
+      for (int i = 0; i < app.args().size(); i++) {
+        Binder f = formals.get(i);
+        if (!f.reps().isEmpty() && !(f.reps().size() == 1 && f.reps().get(0).isVoid())) {
+          if (!(app.args().get(i) instanceof VarArg v) || !bound.contains(v.id().key())) {
+            ctx.failed = true;
+            return;
+          }
+        }
+      }
+      ctx.skips++;
+      return;
+    }
+    if (countSelfCalls(u, selfKey) == 0) {
+      ctx.exits++;
+      return;
+    }
+    ctx.failed = true;
+  }
+
+  private static void classifyFramedLink(
+      CaseE c, App app, String selfKey, List<Binder> formals, Set<String> bound,
+      Map<String, Constructor> constructors, FramedCtx ctx) {
+    if (app.args().size() != formals.size() || c.alts() == null || c.alts().size() != 1
+        || !"default".equals(c.alts().get(0).c())) {
+      ctx.failed = true;
+      return;
+    }
+    for (int i = 0; i < app.args().size(); i++) {
+      Binder f = formals.get(i);
+      if (!f.reps().isEmpty() && !(f.reps().size() == 1 && f.reps().get(0).isVoid())) {
+        if (!(app.args().get(i) instanceof VarArg v) || !bound.contains(v.id().key())) {
+          ctx.failed = true;
+          return;
+        }
+      }
+    }
+    Alt recAlt = c.alts().get(0);
+    String tailKey = recAlt.binders() != null && recAlt.binders().size() == 1
+        ? recAlt.binders().get(0).id().key()
+        : c.binder() == null ? null : c.binder().id().key();
+    if (tailKey == null) {
+      ctx.failed = true;
+      return;
+    }
+    Optional<FramedWrap> classified =
+        classifyFramedWrap(recAlt.rhs(), tailKey, constructors);
+    if (classified.isEmpty() || !isFramedBinaryWrap(classified.get())) {
+      ctx.failed = true;
+      return;
+    }
+    FramedWrap wrap = classified.get();
+    for (String sibling : wrap.siblingKeys()) {
+      if (!bound.contains(sibling)) {
+        ctx.failed = true;
+        return;
+      }
+    }
+    if (ctx.wrap == null) {
+      ctx.wrap = wrap;
+    } else if (!ctx.wrap.consKey().equals(wrap.consKey())
+        || !ctx.wrap.frameKeys().equals(wrap.frameKeys())
+        || ctx.wrap.holeIndex() != wrap.holeIndex()
+        || ctx.wrap.holeThroughFrame() != wrap.holeThroughFrame()
+        || !ctx.wrap.siblingKeys().equals(wrap.siblingKeys())) {
+      ctx.failed = true;
+      return;
+    }
+    ctx.links++;
+  }
+
   /** A vetted nested accumulation: uniform nested wrap, leaf census, seal verdict. */
   public record NestedAccumulation(
       String selfKey, NestedWrap wrap, int links, int skips, int exits,
