@@ -204,6 +204,92 @@ public final class CompareFamily implements PrimopFamilySpi {
     }, branch);
   }
 
+  /** Cold refusal for a bogus signed relation name (see {@link #refuseArity}). */
+  private static IllegalArgumentException refuseCmp(String op) {
+    return new IllegalArgumentException(
+        "compare not a signed comparison op: " + op);
+  }
+
+  /** Branchless nonzero of the stack-top cmp int (see {@link #selectNonzero}). */
+  private static void selectNonzeroInt(CodeBuilder cb) {
+    cb.dup();
+    cb.ineg();
+    cb.ior();
+    cb.bipush(31);
+    cb.iushr();
+  }
+
+  /**
+   * W282-s2b branchless signed compare-select: consume an {@code lcmp}
+   * result (-1/0/1) on the stack, push the {@code Int#} 0/1 for the named
+   * relation with ALU only -- no branch labels over pushed constants, no
+   * stored flag word, no boxed Bool. Formulas mirror
+   * {@link #selectNonzero}: eq {@code 1^nonzero(c)}, ne {@code nonzero(c)},
+   * lt {@code c>>>31}, le {@code nonzero(c-1)}, gt {@code 1^nonzero(c-1)},
+   * ge {@code 1^(c>>>31)}; each is exact on {-1,0,1} and overflow-free
+   * because the probe is {@code lcmp}, never a subtract of the operands.
+   * Name and builder are validated before any emission.
+   */
+  public static void selectCmp(CodeBuilder cb, String name) {
+    if (cb == null) {
+      throw new IllegalArgumentException("compare selectCmp builder must not be null");
+    }
+    switch (name) {
+      case "==#" -> { selectNonzeroInt(cb); cb.iconst_1(); cb.ixor(); }
+      case "/=#" -> selectNonzeroInt(cb);
+      case "<#" -> { cb.bipush(31); cb.iushr(); }
+      case "<=#" -> { cb.iconst_1(); cb.isub(); selectNonzeroInt(cb); }
+      case ">#" -> { cb.iconst_1(); cb.isub(); selectNonzeroInt(cb); cb.iconst_1(); cb.ixor(); }
+      case ">=#" -> { cb.bipush(31); cb.iushr(); cb.iconst_1(); cb.ixor(); }
+      default -> throw refuseCmp(name);
+    }
+  }
+
+  /**
+   * W282-s2b fused signed compare-branch (dual target): {@code lload}/
+   * {@code lload}/{@code lcmp} plus the matching conditional jump straight
+   * to {@code isTrue}/{@code isFalse} -- the Int# twin of
+   * {@code FloatLaneLowering.emitFpCmpBranches}. A {@code case} scrutinee
+   * needs neither the materialized 0/1 word of {@link #signed} nor a
+   * {@code tagToEnum#} Bool allocation (the fannkuch-redux loop-test
+   * shape). Name, slots, builder and labels are validated before any
+   * emission, so bogus shapes refuse fail-closed.
+   */
+  public static void emitSignedCmpBranches(CodeBuilder cb, String name, int argA,
+      int argB, Label isTrue, Label isFalse) {
+    if (argA < 0 || argA > MAX_LOCAL) {
+      throw refuseSlot("emitSignedCmpBranches", "arg", 0, argA);
+    }
+    if (argB < 0 || argB > MAX_LOCAL) {
+      throw refuseSlot("emitSignedCmpBranches", "arg", 1, argB);
+    }
+    if (cb == null) {
+      throw new IllegalArgumentException(
+          "compare emitSignedCmpBranches builder must not be null");
+    }
+    if (isTrue == null || isFalse == null) {
+      throw new IllegalArgumentException(
+          "compare emitSignedCmpBranches labels must not be null");
+    }
+    switch (name) {
+      case "==#" -> { signedCmp(cb, argA, argB); cb.ifeq(isTrue); }
+      case "/=#" -> { signedCmp(cb, argA, argB); cb.ifne(isTrue); }
+      case "<#" -> { signedCmp(cb, argA, argB); cb.iflt(isTrue); }
+      case "<=#" -> { signedCmp(cb, argA, argB); cb.ifle(isTrue); }
+      case ">#" -> { signedCmp(cb, argA, argB); cb.ifgt(isTrue); }
+      case ">=#" -> { signedCmp(cb, argA, argB); cb.ifge(isTrue); }
+      default -> throw refuseCmp(name);
+    }
+    cb.goto_(isFalse);
+  }
+
+  /** Load two word slots and {@code lcmp}: overflow-free signed order. */
+  private static void signedCmp(CodeBuilder cb, int argA, int argB) {
+    cb.lload(argA);
+    cb.lload(argB);
+    cb.lcmp();
+  }
+
   /**
    * Branchless zero/nonzero select for an {@code lcmp} result already on the
    * stack: leaves {@code 0L} when the comparison was equal and {@code 1L}

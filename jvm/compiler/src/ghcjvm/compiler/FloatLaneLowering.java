@@ -616,6 +616,63 @@ public final class FloatLaneLowering {
     }
   }
 
+  /** Branchless nonzero of the stack-top cmp int: dup/ineg/ior/>>>31. */
+  private static void selectNonzeroCmp(CodeBuilder cb) {
+    cb.dup();
+    cb.ineg();
+    cb.ior();
+    cb.bipush(31);
+    cb.iushr();
+  }
+
+  /** Branchless 1 iff cmp int != 1 (i.e. cmp-1 != 0) for cmp in {-1,0,1}. */
+  private static void selectNotOneCmp(CodeBuilder cb) {
+    cb.iconst_1();
+    cb.isub();
+    selectNonzeroCmp(cb);
+  }
+
+  /** Invert a 0/1 select result on the stack top. */
+  private static void invertSelect(CodeBuilder cb) {
+    cb.iconst_1();
+    cb.ixor();
+  }
+
+  /**
+   * W282-s2b branchless FP compare-select: {@code dcmp}/{@code fcmp} on the
+   * two native stack operands, folded straight to the {@code Int#} 0/1
+   * result with ALU only -- no branch labels, no materialized flag word,
+   * no boxed {@code Double}/{@code Float} or Bool enum (the route a value
+   * position otherwise takes: cmp, conditional branch over pushed 0/1,
+   * then {@code tagToEnum#}). The cmp int is in {-1,0,1} even for NaN
+   * (-1 under {@code *cmpl}, +1 under {@code *cmpg}), so: eq is
+   * {@code 1^nonzero(c)}, ne is {@code nonzero(c)}, lt (via {@code *cmpg})
+   * is {@code c>>>31}, le (via {@code *cmpg}) is {@code nonzero(c-1)},
+   * gt (via {@code *cmpl}) is {@code 1^nonzero(c-1)}, ge (via {@code *cmpl})
+   * is {@code 1^(c>>>31)} -- ordered tests stay false on NaN and
+   * {@code /=}/{@code ne} stay true, exactly {@link #emitFpCmpBranchFused}.
+   * Name and builder are validated before any emission.
+   */
+  public static void emitFpCmpSelect(String name, CodeBuilder cb) {
+    checkFpCmpName(name);
+    Objects.requireNonNull(cb, "FloatLaneLowering emitFpCmpSelect builder must not be null");
+    switch (name) {
+      case "==##" -> { cb.dcmpl(); selectNonzeroCmp(cb); invertSelect(cb); }
+      case "/=##" -> { cb.dcmpl(); selectNonzeroCmp(cb); }
+      case "<##" -> { cb.dcmpg(); cb.bipush(31); cb.iushr(); }
+      case "<=##" -> { cb.dcmpg(); selectNotOneCmp(cb); }
+      case ">##" -> { cb.dcmpl(); selectNotOneCmp(cb); invertSelect(cb); }
+      case ">=##" -> { cb.dcmpl(); cb.bipush(31); cb.iushr(); invertSelect(cb); }
+      case "eqFloat#" -> { cb.fcmpl(); selectNonzeroCmp(cb); invertSelect(cb); }
+      case "neFloat#" -> { cb.fcmpl(); selectNonzeroCmp(cb); }
+      case "ltFloat#" -> { cb.fcmpg(); cb.bipush(31); cb.iushr(); }
+      case "leFloat#" -> { cb.fcmpg(); selectNotOneCmp(cb); }
+      case "gtFloat#" -> { cb.fcmpl(); selectNotOneCmp(cb); invertSelect(cb); }
+      case "geFloat#" -> { cb.fcmpl(); cb.bipush(31); cb.iushr(); invertSelect(cb); }
+      default -> throw refuseFpCmp(name);
+    }
+  }
+
   /**
    * W281-s2d dual-target twin of {@link #emitFpBinaryCmpBranch}: the
    * arithmetic-then-compare sequence jumps straight to {@code isTrue}

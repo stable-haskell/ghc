@@ -263,6 +263,106 @@ public final class WordArithmeticFamily implements PrimopFamilySpi {
     cb.goto_(isNoCarry);
   }
 
+  /** Cold refusal for a bogus unsigned word relation name. */
+  private static IllegalArgumentException refuseWordCmp(String op) {
+    return new IllegalArgumentException(
+        "wordarithmetic not an unsigned word comparison op: " + op);
+  }
+
+  /** Cold name gate so fused word sequences refuse before any emission. */
+  private static void checkWordCmpName(String name) {
+    switch (name) {
+      case "eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#" -> { }
+      default -> throw refuseWordCmp(name);
+    }
+  }
+
+  /** Slot gate shared by the fused unsigned word compare forms. */
+  private static void checkWordCmpSlots(String op, int argA, int argB) {
+    if (argA < 0 || argA > MAX_LOCAL) {
+      throw refuseSlot(op, "arg", 0, argA);
+    }
+    if (argB < 0 || argB > MAX_LOCAL) {
+      throw refuseSlot(op, "arg", 1, argB);
+    }
+  }
+
+  /** Load two word slots and {@code Long.compareUnsigned}: -1/0/1 unsigned order. */
+  private static void unsignedCmp(CodeBuilder cb, int argA, int argB) {
+    cb.lload(argA);
+    cb.lload(argB);
+    cb.invokestatic(CD_Long, "compareUnsigned", EmitterSupport.JJ_I);
+  }
+
+  /** Branchless nonzero of the stack-top cmp int (as in {@code CompareFamily}). */
+  private static void selectNonzeroCmp(CodeBuilder cb) {
+    cb.dup();
+    cb.ineg();
+    cb.ior();
+    cb.bipush(31);
+    cb.iushr();
+  }
+
+  /**
+   * W282-s2b fused unsigned {@code Word#} compare-branch (dual target):
+   * {@code compareUnsigned} plus the matching jump straight to
+   * {@code isTrue}/{@code isFalse}. Generalizes {@link
+   * #emitWordCarryBranches} (carry/borrow are the {@code ltWord#} shape on
+   * sum/a) to every unsigned relation, so a {@code case} scrutinee needs
+   * no materialized 0/1 flag word and no {@code tagToEnum#} Bool
+   * allocation. Name, slots, builder and labels are validated before any
+   * emission, so bogus shapes refuse fail-closed.
+   */
+  public static void emitWordUnsignedCmpBranches(CodeBuilder cb, String name,
+      int argA, int argB, java.lang.classfile.Label isTrue,
+      java.lang.classfile.Label isFalse) {
+    checkWordCmpName(name);
+    checkWordCmpSlots("emitWordUnsignedCmpBranches", argA, argB);
+    Objects.requireNonNull(cb,
+        "wordarithmetic emitWordUnsignedCmpBranches builder must not be null");
+    Objects.requireNonNull(isTrue,
+        "wordarithmetic emitWordUnsignedCmpBranches isTrue label must not be null");
+    Objects.requireNonNull(isFalse,
+        "wordarithmetic emitWordUnsignedCmpBranches isFalse label must not be null");
+    switch (name) {
+      case "eqWord#" -> { unsignedCmp(cb, argA, argB); cb.ifeq(isTrue); }
+      case "neWord#" -> { unsignedCmp(cb, argA, argB); cb.ifne(isTrue); }
+      case "ltWord#" -> { unsignedCmp(cb, argA, argB); cb.iflt(isTrue); }
+      case "leWord#" -> { unsignedCmp(cb, argA, argB); cb.ifle(isTrue); }
+      case "gtWord#" -> { unsignedCmp(cb, argA, argB); cb.ifgt(isTrue); }
+      case "geWord#" -> { unsignedCmp(cb, argA, argB); cb.ifge(isTrue); }
+      default -> throw refuseWordCmp(name);
+    }
+    cb.goto_(isFalse);
+  }
+
+  /**
+   * W282-s2b branchless unsigned {@code Word#} compare-select: load the
+   * two word slots, {@code compareUnsigned} (-1/0/1), folded to the
+   * {@code Int#} 0/1 with ALU only -- no branch over pushed constants,
+   * no stored flag word, no boxed Bool. Formulas mirror
+   * {@code CompareFamily.selectCmp}; unsigned meaning comes solely from
+   * the probe, so {@code Long.MIN_VALUE} edges order after every positive
+   * word exactly as {@code ltWord#} spells. Name, slots and builder are
+   * validated before any emission.
+   */
+  public static void emitWordUnsignedCmpSelect(CodeBuilder cb, String name,
+      int argA, int argB) {
+    checkWordCmpName(name);
+    checkWordCmpSlots("emitWordUnsignedCmpSelect", argA, argB);
+    Objects.requireNonNull(cb,
+        "wordarithmetic emitWordUnsignedCmpSelect builder must not be null");
+    switch (name) {
+      case "eqWord#" -> { unsignedCmp(cb, argA, argB); selectNonzeroCmp(cb); cb.iconst_1(); cb.ixor(); }
+      case "neWord#" -> { unsignedCmp(cb, argA, argB); selectNonzeroCmp(cb); }
+      case "ltWord#" -> { unsignedCmp(cb, argA, argB); cb.bipush(31); cb.iushr(); }
+      case "leWord#" -> { unsignedCmp(cb, argA, argB); cb.iconst_1(); cb.isub(); selectNonzeroCmp(cb); }
+      case "gtWord#" -> { unsignedCmp(cb, argA, argB); cb.iconst_1(); cb.isub(); selectNonzeroCmp(cb); cb.iconst_1(); cb.ixor(); }
+      case "geWord#" -> { unsignedCmp(cb, argA, argB); cb.bipush(31); cb.iushr(); cb.iconst_1(); cb.ixor(); }
+      default -> throw refuseWordCmp(name);
+    }
+  }
+
   @Override
   public Map<String, Primops.Emitter> emitters() {
     return EMITTERS;
