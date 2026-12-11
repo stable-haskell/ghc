@@ -147,22 +147,37 @@ public final class Capability {
     private long misses;
 
     /** Take a scrubbed shell built for {@code stackLimit}, or null. */
-    synchronized Fiber acquire(int stackLimit) {
-      for (int i = size - 1; i >= 0; i--) {
-        Fiber f = pool[i];
-        if (f != null && f.stackLimit() == stackLimit) {
-          pool[i] = pool[size - 1];
-          pool[size - 1] = null;
-          size--;
-          f.inCarrierPool = false;
-          hits++;
-          // Post-G/H phase attribution: a scrubbed DONE shell was reused.
-          RtsCounters.bumpCarrierPoolHit();
-          return f;
+    Fiber acquire(int stackLimit) {
+      Fiber hit = null;
+      synchronized (this) {
+        for (int i = size - 1; i >= 0; i--) {
+          Fiber f = pool[i];
+          if (f != null && f.stackLimit() == stackLimit) {
+            pool[i] = pool[size - 1];
+            pool[size - 1] = null;
+            size--;
+            f.inCarrierPool = false;
+            hits++;
+            hit = f;
+            break;
+          }
+        }
+        if (hit == null) {
+          misses++;
         }
       }
-      misses++;
-      return null;
+      // w291-e03: the attribution bump runs after the leaf monitor is
+      // released (was inside it): the bump touches the shared counter
+      // table, so holding the pool monitor across it lengthened every
+      // contended checkout on the fork path. The counter is telemetry
+      // only; it is still bumped before acquire returns, so any observer
+      // that reads it after this call sees the same value as before
+      // (pool state and checkout verdicts are unchanged).
+      if (hit != null) {
+        // Post-G/H phase attribution: a scrubbed DONE shell was reused.
+        RtsCounters.bumpCarrierPoolHit();
+      }
+      return hit;
     }
 
     /**

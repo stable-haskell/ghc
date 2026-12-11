@@ -971,6 +971,19 @@ public final class Dispatcher {
   private static final boolean FAST_RUNTIME =
       Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
 
+  /**
+   * Every {@link Fiber#pollFlags} bit except the inbox drain hint
+   * (w291-e03): delivering, limit, skip, queued, and debug legs. All
+   * operands are compile-time constants, so the mask folds to one
+   * immediate in {@link #pollAsync}.
+   */
+  private static final int POLL_ASYNC_BITS =
+      Fiber.POLL_DELIVERING_BIT
+          | Fiber.POLL_LIMIT_BIT
+          | Fiber.POLL_SKIP_BIT
+          | Fiber.POLL_QUEUED_BIT
+          | Fiber.POLL_DEBUG_BIT;
+
   static int pollAsync(Fiber f, String site) {
     // Wave 19 Track 4: the five per-return legs fold into the summary word;
     // slow paths re-sync it afterwards so the hot check stays exact.
@@ -985,6 +998,28 @@ public final class Dispatcher {
       if (f.skipAsyncPoll && !f.deliveringAsync && !f.allocLimitEnabled) {
         f.skipAsyncPoll = false;
         f.refreshPollFlags();
+        return -1;
+      }
+      // w291-e03: inbox-only poll word declines unlocked. The inbox bit
+      // is a drain hint, not async work: {@code pollAsyncLocked} never
+      // consumes it (the safe-point drain does, and refreshes the word
+      // afterwards), so when no async-summary bit is set and the three
+      // field legs the locked path reads first (deliveringAsync,
+      // the flush-before-read alloc limit, skipAsyncPoll) are all
+      // clear, the locked section provably returns -1 exactly like the
+      // pollFlags == 0 leg above (whose word-trust this extends from
+      // "no bits" to "no async bits": a foreign enqueueAsync refreshes
+      // the queued bit synchronously, and a committed delivery sets
+      // deliveringAsync, which the field check here reads directly).
+      // Saves one RtsLock.LOCK acquisition per BLOCK/CONTINUE safe
+      // point whose only pending word is a wake post (the wake-heavy
+      // ring steady state). INV-RTS-002 unchanged: a real async leg
+      // still takes the locked path at this same safe point.
+      if (!f.deliveringAsync
+          && !f.allocLimitEnabled
+          && !f.skipAsyncPoll
+          && !f.debugStepping
+          && (f.pollFlags & POLL_ASYNC_BITS) == 0) {
         return -1;
       }
     }

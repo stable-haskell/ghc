@@ -1797,13 +1797,16 @@ public final class Scheduler implements Waker {
       // (covers dynamic growth too; idempotent after the first transition).
       RtsSwitchPoints.invalidateSingleCapability();
     }
-    caps.get(capId).casBind(Thread.currentThread());
+    // w291-e03: one currentThread capture for the CAS and the Tier-0
+    // claim (was two captures per bind; the ring binds per hop).
+    Thread self = Thread.currentThread();
+    caps.get(capId).casBind(self);
     if (capId == 0 && RtsSwitchPoints.isSingleCapability()) {
       // W13-4: capability 0 starting under the single speculation claims
       // the ByteArray zero-epoch Tier-0 lane for this carrier thread.
       // casBind above throws on contention, so reaching here proves this
       // thread owns capability 0.
-      RtsSwitchPoints.registerSingleCarrier(Thread.currentThread());
+      RtsSwitchPoints.registerSingleCarrier(self);
     }
   }
 
@@ -1816,12 +1819,15 @@ public final class Scheduler implements Waker {
     if (capId < 0 || capId >= caps.size()) {
       throw new IllegalArgumentException("capId");
     }
-    caps.get(capId).casUnbind(Thread.currentThread());
+    // w291-e03: one currentThread capture for the CAS and the Tier-0
+    // release (was two captures per unbind; the ring unbinds per hop).
+    Thread self = Thread.currentThread();
+    caps.get(capId).casUnbind(self);
     if (capId == 0) {
       // W13-4: leaving capability 0 releases the Tier-0 lane when this
       // thread still holds it (idempotent; a stolen/replaced registration
       // is left alone by thread-identity check).
-      RtsSwitchPoints.clearSingleCarrier(Thread.currentThread());
+      RtsSwitchPoints.clearSingleCarrier(self);
     }
   }
 
@@ -1852,7 +1858,12 @@ public final class Scheduler implements Waker {
    * discipline and O2T-D1/D2 ownership are untouched, INV-RTS-001/004).
    */
   private void unbindOtherCaps(Capability keep, Thread self) {
-    for (Capability c : caps) {
+    // w291-e03: indexed sweep (zero Iterator allocation per call; this
+    // runs per capability per step on the thread ring, mirroring the
+    // W29AN indexed inbox loop in {@link #step}). Same caps, same
+    // order, same opaque-guard verdicts as the for-each form.
+    for (int i = 0, n = caps.size(); i < n; i++) {
+      Capability c = caps.get(i);
       if (c != keep && c.carrierOpaque() == self) {
         c.casUnbind(self);
       }
@@ -4975,10 +4986,13 @@ public final class Scheduler implements Waker {
     if (stopped) {
       return false;
     }
+    // w291-e03: capture the carrier once for the D-014 probe and the
+    // ring loop below (was two currentThread captures per step).
+    Thread self = Thread.currentThread();
     // D-014: refuse an unsupported recursive carrier run before
     // pollIngress, drains, or dequeues. Queues and bindings stay
     // untouched; this is not Haskell recursion.
-    if (carrierDispatchesOnAnyCap(Thread.currentThread())) {
+    if (carrierDispatchesOnAnyCap(self)) {
       if (recordTrace) {
         synchronized (RtsLock.LOCK) {
           trace.add("recursive-carrier-refuse step");
@@ -4986,7 +5000,6 @@ public final class Scheduler implements Waker {
       }
       return false;
     }
-    Thread self = Thread.currentThread();
     // Wave 10: apply already-posted owner wakes on caps owned by this
     // thread BEFORE the global ingress poll, so queued wakes become
     // runnable without a spurious NioWait selectNow() syscall. Only
@@ -4994,15 +5007,27 @@ public final class Scheduler implements Waker {
     // the owning carrier); foreign-owned caps are drained by their owner
     // and unbound caps by the per-capability bind-and-drain below.
     // W29AN: indexed loop (zero Iterator allocation per step, same order).
-    for (int i = 0, n = caps.size(); i < n; i++) {
+    // w291-e03: the capability count is read once per step and shared by
+    // both ring loops (was one size() per loop head plus per iteration).
+    int nCaps = caps.size();
+    for (int i = 0; i < nCaps; i++) {
       Capability c = caps.get(i);
       if (c.inboxPending && c.carrier == self) {
         drainOwnerInbox(c);
       }
     }
     pollIngress();
-    for (int i = 0; i < caps.size(); i++) {
-      int idx = (rr + i) % caps.size();
+    // w291-e03: wrap by conditional subtract instead of modulo division
+    // per probe. Invariants: rr < nCaps (every advance below wraps to 0
+    // at nCaps and rr starts 0) and i < nCaps, so rr + i < 2 * nCaps and
+    // one subtract yields exactly (rr + i) % nCaps, in the same visit
+    // order. On an idle ring step() probes every capability, so the
+    // modulo form paid nCaps divisions per empty step.
+    for (int i = 0; i < nCaps; i++) {
+      int idx = rr + i;
+      if (idx >= nCaps) {
+        idx -= nCaps;
+      }
       Capability c = caps.get(idx);
       unbindOtherCaps(c, self);
       bindCarrier(c.id);
@@ -5015,7 +5040,9 @@ public final class Scheduler implements Waker {
         drainOwnerInbox(c);
         f = takeNext(c);
         if (f != null) {
-          rr = (idx + 1) % caps.size();
+          // w291-e03: modulo-free advance, same value as (idx + 1) % nCaps
+          // for idx < nCaps (idx + 1 <= nCaps; equality wraps to 0).
+          rr = idx + 1 == nCaps ? 0 : idx + 1;
           // Wave B3: the D-128 invalidation, traced run line, STM resume
           // arm, and dispatch are shared with stepCapabilitySlow (the
           // round-robin advance above stays inline; field order between
