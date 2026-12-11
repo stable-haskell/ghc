@@ -29,7 +29,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
@@ -104,15 +103,20 @@ public final class SccSupermethodLowering {
   /**
    * Maximum SCC member count. Bounds the {@code tableswitch} fan-out and the
    * union frame so the supermethod stays far under HotSpot C2's method-size
-   * budget (see {@link #MAX_EST_BYTES}).
+   * budget (see {@link #MAX_EST_BYTES}). W279-s2d: widened 8 -&gt; 16 so
+   * larger mutually recursive loops keep their cross-member tails as
+   * direct intra-method jumps instead of {@code Fiber.next} closure hops
+   * through the {@code Dispatcher}; the node and estimated-byte budgets
+   * below remain the binding JIT-size gates, so no admitted plan grows
+   * past the C2 cliff.
    */
-  public static final int MAX_MEMBERS = 8;
+  public static final int MAX_MEMBERS = 16;
 
   /** Maximum union word (long/double) parameter slots: the JVM frame stays tiny. */
-  public static final int MAX_WORD_SLOTS = 8;
+  public static final int MAX_WORD_SLOTS = 12;
 
   /** Maximum union reference parameter slots: the JVM frame stays tiny. */
-  public static final int MAX_REF_SLOTS = 8;
+  public static final int MAX_REF_SLOTS = 12;
 
   /** Maximum summed AST node weight of all member bodies in one plan. */
   public static final int MAX_PLAN_NODES = 1500;
@@ -155,11 +159,25 @@ public final class SccSupermethodLowering {
   public record Plan(
       String methodName, List<Member> members, int wordSlots, int refSlots, long estBytes,
       int weight) {
-    /** State index of {@code key}, or -1 when it is not a member. */
+    /**
+     * State index of {@code key}, or -1 when it is not a member.
+     * Binary search over the members: {@link #admit} preserves the Tarjan
+     * sorted-key order, so members are ascending by key and the lookup is
+     * O(log k) with zero allocation on every tail-call site Codegen
+     * probes (previously an O(k) linear scan per site).
+     */
     public int indexOf(String key) {
-      for (int i = 0; i < members.size(); i++) {
-        if (members.get(i).key().equals(key)) {
-          return i;
+      int lo = 0;
+      int hi = members.size() - 1;
+      while (lo <= hi) {
+        int mid = (lo + hi) >>> 1;
+        int cmp = members.get(mid).key().compareTo(key);
+        if (cmp < 0) {
+          lo = mid + 1;
+        } else if (cmp > 0) {
+          hi = mid - 1;
+        } else {
+          return mid;
         }
       }
       return -1;
@@ -229,9 +247,16 @@ public final class SccSupermethodLowering {
     // See Note [B3 Compiler Lowering Perf]: presized to the proven SCC
     // count (at most one plan per component; no regrow on the plan path).
     List<Plan> out = new ArrayList<>(sccs.size());
+    // W279-s2d: the binder index is built at most once per module (lazily,
+    // on the first size-eligible SCC) and shared by every admit() below;
+    // previously each SCC re-scanned every document binding.
+    Map<String, Ident> identByKey = null;
     int id = 0;
     for (List<String> scc : sccs) {
-      Plan p = admit(doc, candidates, scc, id);
+      if (scc.size() >= MIN_MEMBERS && identByKey == null) {
+        identByKey = indexIdents(doc);
+      }
+      Plan p = admit(candidates, scc, id, identByKey);
       if (p != null) {
         out.add(p);
         id++;
@@ -255,11 +280,14 @@ public final class SccSupermethodLowering {
     // dropped: the emitter only reaches the tail path on exact saturation
     // (undersaturated builds a Pap, oversaturated goes through the
     // oversaturated path).
-    Map<String, Set<String>> edges = new TreeMap<>();
+    // W279-s2d: presized hash collections (tarjan re-sorts roots and
+    // successors, so map/set iteration order never reaches the output).
+    // collectSaturatedTailApps only adds candidate keys, so the old
+    // retainAll intersection was redundant.
+    Map<String, Set<String>> edges = new HashMap<>(candidates.size() * 2 + 1);
     for (Map.Entry<String, Closure> e : candidates.entrySet()) {
-      Set<String> out = new TreeSet<>();
+      Set<String> out = new HashSet<>();
       collectSaturatedTailApps(e.getValue().body(), true, candidates, out);
-      out.retainAll(candidates.keySet());
       edges.put(e.getKey(), out);
     }
     return edges;
@@ -385,6 +413,14 @@ public final class SccSupermethodLowering {
    * budget, or estimated code size.
    */
   static Plan admit(Doc doc, Map<String, Closure> candidates, List<String> scc, int id) {
+    Map<String, Ident> identByKey =
+        scc.size() >= MIN_MEMBERS ? indexIdents(doc) : null;
+    return admit(candidates, scc, id, identByKey);
+  }
+
+  private static Plan admit(
+      Map<String, Closure> candidates, List<String> scc, int id,
+      Map<String, Ident> identByKey) {
     if (scc.size() < MIN_MEMBERS || scc.size() > MAX_MEMBERS) {
       return null;
     }
@@ -393,8 +429,8 @@ public final class SccSupermethodLowering {
     // binder index is built once per plan instead of scanning the document
     // bindings once per member. Every refusal still yields null and every
     // admission yields the identical plan, so verdicts match the old
-    // two-pass shape exactly.
-    Map<String, Ident> identByKey = indexIdents(doc);
+    // two-pass shape exactly. W279-s2d: callers with several SCCs share
+    // one index built in maybePlan (see there).
     List<Member> members = new ArrayList<>(scc.size());
     int words = 0;
     int refs = 0;
@@ -421,7 +457,7 @@ public final class SccSupermethodLowering {
       if (words > MAX_WORD_SLOTS || refs > MAX_REF_SLOTS) {
         return null;
       }
-      Ident ident = identByKey.get(scc.get(i));
+      Ident ident = identByKey == null ? null : identByKey.get(scc.get(i));
       if (ident == null) {
         return null;
       }
