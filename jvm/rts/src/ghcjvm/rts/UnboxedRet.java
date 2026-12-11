@@ -33,10 +33,11 @@ package ghcjvm.rts;
  * BOUNCE} with reference equality.
  *
  * <p>Admitted lane shapes (Wave 23, Track E): at most 4 scalar lanes ({@code long}
- * word lanes incl. 64-bit opaques, {@code double} float lanes) and at most 4
- * reference lanes, restricted to the thirty-nine shapes below (the Wave 23
+ * word lanes incl. 64-bit opaques, {@code double}/{@code float} lanes) and at most 4
+ * reference lanes, restricted to the forty-six shapes below (the Wave 23
  * fifteen plus the Track E twenty-four: the missing double+reference pairs
- * and the full word/double scalar cube at arities 3-4). Anything else keeps
+ * and the full word/double scalar cube at arities 3-4; plus the Wave 294
+ * seven Float# pairs). Anything else keeps
  * the eager {@code Fiber.w[]}/{@code r[]} path (fail-closed admission in
  * {@code PureWorkerLowering}).
  */
@@ -583,6 +584,94 @@ public class UnboxedRet {
     }
   }
 
+  /* Wave 294: the missing Float# lane pairs. Every other scalar rep rides a
+   * carrier (word/double/ref at arities 2-4, double+ref pairs above), but
+   * Float# had none, so an unboxed-sum alternative carrying a Float#
+   * (unboxedsums3 `(# Void | Float# #)`, unboxedsums6 nested sums) could
+   * not ride the $unboxed / ImportBootstrap carrier ABI at all. A Float#
+   * lane is a native `float` field here (the DOUBLE analogue); on the
+   * eager bank it rides f.w as its raw IEEE-754 binary32 bits,
+   * zero-extended, exactly like every other word-lane value. Field order
+   * is per-kind counters in lane order (w, d, f, r), matching the carriers
+   * above. */
+
+  /** One float plus one word lane {@code (# Float#, Word# #)}. */
+  public static final class RetFW extends UnboxedRet {
+    public final float f0;
+    public final long w0;
+
+    public RetFW(float f0, long w0) {
+      this.f0 = f0;
+      this.w0 = w0;
+    }
+  }
+
+  /** One word plus one float lane {@code (# Word#, Float# #)}. */
+  public static final class RetWF extends UnboxedRet {
+    public final long w0;
+    public final float f0;
+
+    public RetWF(long w0, float f0) {
+      this.w0 = w0;
+      this.f0 = f0;
+    }
+  }
+
+  /** Two float lanes {@code (# Float#, Float# #)}. */
+  public static final class RetFF extends UnboxedRet {
+    public final float f0;
+    public final float f1;
+
+    public RetFF(float f0, float f1) {
+      this.f0 = f0;
+      this.f1 = f1;
+    }
+  }
+
+  /** One float plus one reference lane {@code (# Float#, a #)}. */
+  public static final class RetFR extends UnboxedRet {
+    public final float f0;
+    public final Object r0;
+
+    public RetFR(float f0, Object r0) {
+      this.f0 = f0;
+      this.r0 = r0;
+    }
+  }
+
+  /** One reference plus one float lane {@code (# a, Float# #)}. */
+  public static final class RetRF extends UnboxedRet {
+    public final Object r0;
+    public final float f0;
+
+    public RetRF(Object r0, float f0) {
+      this.r0 = r0;
+      this.f0 = f0;
+    }
+  }
+
+  /** One float plus one double lane {@code (# Float#, Double# #)}. */
+  public static final class RetFD extends UnboxedRet {
+    public final float f0;
+    public final double d0;
+
+    public RetFD(float f0, double d0) {
+      this.f0 = f0;
+      this.d0 = d0;
+    }
+  }
+
+  /** One double plus one float lane {@code (# Double#, Float# #)}. */
+  public static final class RetDF extends UnboxedRet {
+    public final double d0;
+    public final float f0;
+
+    public RetDF(double d0, float f0) {
+      this.d0 = d0;
+      this.f0 = f0;
+    }
+  }
+
   /**
    * Build the carrier for a completed eager call from the register banks:
    * word lanes from {@code f.w[0..n)}, reference lanes via {@link
@@ -657,13 +746,15 @@ public class UnboxedRet {
     if (words == 2 && refs == 1 && doubles == 0) {
       return new RetW2R1(f.w[0], f.w[1], f.takeR(0));
     }
-    if (words == 0 && refs == 2) {
+    // Wave 294: the ref-only arms must also refuse a nonzero doubles count
+    // instead of silently dropping double lanes the triple claims carried.
+    if (words == 0 && refs == 2 && doubles == 0) {
       return new RetRR(f.takeR(0), f.takeR(1));
     }
-    if (words == 0 && refs == 3) {
+    if (words == 0 && refs == 3 && doubles == 0) {
       return new RetRRR(f.takeR(0), f.takeR(1), f.takeR(2));
     }
-    if (words == 0 && refs == 4) {
+    if (words == 0 && refs == 4 && doubles == 0) {
       return new RetRRRR(f.takeR(0), f.takeR(1), f.takeR(2), f.takeR(3));
     }
     throw refuseNoCarrierTriple(words, refs, doubles);
@@ -817,6 +908,35 @@ public class UnboxedRet {
     if (carrier == RetWDDD.class) {
       return new RetWDDD(f.w[0], Double.longBitsToDouble(f.w[1]),
           Double.longBitsToDouble(f.w[2]), Double.longBitsToDouble(f.w[3]));
+    }
+    // Wave 294 float pairs: a Float# bank lane is its raw binary32 bits
+    // zero-extended in f.w, so the (int) cast recovers the exact pattern
+    // (negative floats included); reference lanes transfer via takeR.
+    if (carrier == RetFW.class) {
+      return new RetFW(Float.intBitsToFloat((int) f.w[0]), f.w[1]);
+    }
+    if (carrier == RetWF.class) {
+      return new RetWF(f.w[0], Float.intBitsToFloat((int) f.w[1]));
+    }
+    if (carrier == RetFF.class) {
+      return new RetFF(Float.intBitsToFloat((int) f.w[0]),
+          Float.intBitsToFloat((int) f.w[1]));
+    }
+    if (carrier == RetFR.class) {
+      Object r0 = f.takeR(0);
+      return new RetFR(Float.intBitsToFloat((int) f.w[0]), r0);
+    }
+    if (carrier == RetRF.class) {
+      Object r0 = f.takeR(0);
+      return new RetRF(r0, Float.intBitsToFloat((int) f.w[0]));
+    }
+    if (carrier == RetFD.class) {
+      return new RetFD(Float.intBitsToFloat((int) f.w[0]),
+          Double.longBitsToDouble(f.w[1]));
+    }
+    if (carrier == RetDF.class) {
+      return new RetDF(Double.longBitsToDouble(f.w[0]),
+          Float.intBitsToFloat((int) f.w[1]));
     }
     throw refuseNoCarrier(carrier);
   }
