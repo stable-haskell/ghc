@@ -434,8 +434,10 @@ public final class IntegerFastOps {
     if (ub == 0L) {
       return null;
     }
+    // w281-s4a: one hardware division: the remainder is an exact
+    // multiply-subtract (qmag*ub <= ua < 2^64, so the product never wraps).
     long qmag = Long.divideUnsigned(ua, ub);
-    long rmag = Long.remainderUnsigned(ua, ub);
+    long rmag = ua - qmag * ub;
     boolean qneg = (sa < 0) != (sb < 0);
     return switch (binOp) {
       case QUOT -> boxSignedMag(f, qmag != 0L && qneg, qmag, isInfo, ipInfo, inInfo);
@@ -630,8 +632,10 @@ public final class IntegerFastOps {
     if (ub == 0L) {
       return false;
     }
+    // w281-s4a: one hardware division: the remainder is an exact
+    // multiply-subtract (qmag*ub <= ua < 2^64, so the product never wraps).
     long qmag = Long.divideUnsigned(ua, ub);
-    long rmag = Long.remainderUnsigned(ua, ub);
+    long rmag = ua - qmag * ub;
     boolean qneg = (sa < 0) != (sb < 0);
     if (pairOp == QUOT_REM) {
       Con q = boxSignedMag(f, qmag != 0L && qneg, qmag, isInfo, ipInfo, inInfo);
@@ -1387,8 +1391,10 @@ public final class IntegerFastOps {
     int sa = Long.signum(x);
     int sb = Long.signum(y);
     long ua = unsignedAbs(x);
+    // w281-s4a: one hardware division: the remainder is an exact
+    // multiply-subtract (qmag*ub <= ua < 2^64, so the product never wraps).
     long qmag = Long.divideUnsigned(ua, ub);
-    long rmag = Long.remainderUnsigned(ua, ub);
+    long rmag = ua - qmag * ub;
     boolean qneg = (sa < 0) != (sb < 0);
     if (pairOp == QUOT_REM || rmag == 0L || sa == sb || sa == 0) {
       f.r[0] = boxSignedMag(f, qmag != 0L && qneg, qmag, isInfo, ipInfo, inInfo);

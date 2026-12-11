@@ -74,11 +74,30 @@ public final class Word64Ops {
 
   /** w280: decimal digit count of an unsigned word (zero allocation). */
   public static int decimalDigitsUnsigned64(long w) {
+    // w281-s4a: descending power-of-ten ladder: at most four unsigned
+    // divisions for any word instead of up to eighteen divide-by-ten
+    // steps. Each rung is exact: dividing by 10^k when v >= 10^k adds
+    // exactly k digits and leaves the higher digits to the lower rungs.
     int n = 1;
     long v = w;
-    while (Long.compareUnsigned(v, 10L) >= 0) {
-      v = Long.divideUnsigned(v, 10L);
-      n++;
+    if (Long.compareUnsigned(v, 10000000000L) >= 0) {
+      v = Long.divideUnsigned(v, 10000000000L);
+      n += 10;
+    }
+    if (Long.compareUnsigned(v, 100000000L) >= 0) {
+      v = Long.divideUnsigned(v, 100000000L);
+      n += 8;
+    }
+    if (Long.compareUnsigned(v, 10000L) >= 0) {
+      v = Long.divideUnsigned(v, 10000L);
+      n += 4;
+    }
+    if (Long.compareUnsigned(v, 100L) >= 0) {
+      v = Long.divideUnsigned(v, 100L);
+      n += 2;
+    }
+    if (Long.compareUnsigned(v, 10L) >= 0) {
+      n += 1;
     }
     return n;
   }

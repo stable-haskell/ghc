@@ -457,6 +457,16 @@ public final class BigNatOps {
   private static final ThreadLocal<ShowScratch> SHOW_SCRATCH =
       ThreadLocal.withInitial(ShowScratch::new);
 
+  /**
+   * w281-s4a: reusable D&amp;C quarter chunk buffer (16 chunks are live at
+   * a time, one quarter at a time; 64 slots cover the widest block).
+   * Primitive-only, never published: {@code writeQuarters} is a leaf
+   * (no re-entry through {@code write19}), so one buffer per thread is
+   * exact and retires the per-block {@code new long[nq*16]} churn.
+   */
+  private static final ThreadLocal<long[]> DC_CHUNKS =
+      ThreadLocal.withInitial(() -> new long[64]);
+
   // ---------------- W28F-3F counted Integer recurrence loop runner -------
   //
   // One pre-trained, zero-per-round-allocation RTS loop runner for general
@@ -4330,33 +4340,47 @@ public final class BigNatOps {
    */
 
   static long[] mulLimbs(long[] a, int alen, long[] b, int blen) {
-    while (alen > 0 && a[alen - 1] == 0L) {
+    return mulLimbsRange(a, 0, alen, b, 0, blen);
+  }
+
+  /**
+   * w281-s4a: offset-range multiply dispatcher. Karatsuba hi halves
+   * multiply straight out of the caller's arrays (no per-node
+   * {@code copyOfRange} staging for {@code z2}, recursively), exactly
+   * like the {@code compareRange}/{@code subRange} legs already did for
+   * the difference terms. Inputs are read-only; the intrinsified
+   * {@link BigInteger} crossover (both sides {@code >= 16} limbs past
+   * 64) and the Toom-3 leg materialize their zero-based copies only on
+   * those legs, so every product is bit-identical to the copying
+   * dispatcher on every shape.
+   */
+  static long[] mulLimbsRange(long[] a, int aOff, int alen, long[] b, int bOff, int blen) {
+    while (alen > 0 && a[aOff + alen - 1] == 0L) {
       alen--;
     }
-    while (blen > 0 && b[blen - 1] == 0L) {
+    while (blen > 0 && b[bOff + blen - 1] == 0L) {
       blen--;
     }
     if (alen == 0 || blen == 0) {
       return new long[0];
     }
-    // W28F (W69: >= 64 limbs): BigInteger crossover on raw counts
-    // (both sides >= 16): C2/Graal-intrinsified multiply beats Toom-3 here
-    // while 32..63-limb shapes stay on the pure Karatsuba leg (measured
-    // mul32 pure 1247ns vs BigInteger 1903ns on aarch64-darwin-4).
-    // Smaller shapes stay 100% on the pure-limb legs (1..16 fast paths intact).
     if (Math.max(alen, blen) >= BIGINTEGER_MUL_CROSSOVER
         && Math.min(alen, blen) >= BIGINTEGER_MUL_MIN_BOTH) {
+      long[] ac = aOff == 0 && alen == a.length ? a : Arrays.copyOfRange(a, aOff, aOff + alen);
+      long[] bc = bOff == 0 && blen == b.length ? b : Arrays.copyOfRange(b, bOff, bOff + blen);
       return bigIntegerToLimbs(
-          limbsToBigInteger(a, alen).multiply(limbsToBigInteger(b, blen)));
+          limbsToBigInteger(ac, alen).multiply(limbsToBigInteger(bc, blen)));
     }
     if (Math.min(alen, blen) < 2
         || Math.max(alen, blen) < KARATSUBA_THRESHOLD) {
-      return mulLimbsSchoolbook(a, alen, b, blen);
+      return mulLimbsSchoolbookRange(a, aOff, alen, b, bOff, blen);
     }
     if (Math.max(alen, blen) >= TOOM3_THRESHOLD && Math.min(alen, blen) >= 3) {
-      return mulLimbsToom3(a, alen, b, blen);
+      long[] ac = Arrays.copyOfRange(a, aOff, aOff + alen);
+      long[] bc = Arrays.copyOfRange(b, bOff, bOff + blen);
+      return mulLimbsToom3(ac, alen, bc, blen);
     }
-    return mulLimbsKaratsuba(a, alen, b, blen);
+    return mulLimbsKaratsubaRange(a, aOff, alen, b, bOff, blen);
   }
 
   /**
@@ -4368,29 +4392,33 @@ public final class BigNatOps {
    * the true carry exactly.
    */
   static long[] mulLimbsSchoolbook(long[] a, int alen, long[] b, int blen) {
-    // w263b scalar lanes (exact alen+blen length preserved): 1x1 and 2x2 in
-    // registers, 1xn as a single unboxed carry chain. Result array is the
-    // only allocation (it escapes); no zero-filled acc + nested-loop flush.
+    return mulLimbsSchoolbookRange(a, 0, alen, b, 0, blen);
+  }
+
+  /** w281-s4a: offset-range schoolbook (see {@link #mulLimbsRange}). */
+  static long[] mulLimbsSchoolbookRange(
+      long[] a, int aOff, int alen, long[] b, int bOff, int blen) {
     if (alen == 1 && blen == 1) {
-      return BigNatFastArithShow.mul11(a[0], b[0]);
+      return BigNatFastArithShow.mul11(a[aOff], b[bOff]);
     }
     if (alen == 2 && blen == 2) {
-      return BigNatFastArithShow.mul22(a[1], a[0], b[1], b[0]);
+      return BigNatFastArithShow.mul22(a[aOff + 1], a[aOff], b[bOff + 1], b[bOff]);
     }
     if (alen == 1 || blen == 1) {
       if (alen == 0 || blen == 0) {
         return new long[alen + blen];
       }
-      final long s = alen == 1 ? a[0] : b[0];
+      final long s = alen == 1 ? a[aOff] : b[bOff];
       final long[] m = alen == 1 ? b : a;
+      final int mOff = alen == 1 ? bOff : aOff;
       final int mn = alen == 1 ? blen : alen;
       long[] out = new long[mn + 1];
       if (s != 0L) {
         long carry = 0L;
         for (int i = 0; i < mn; i++) {
-          long pLo = s * m[i];
+          long pLo = s * m[mOff + i];
           long sum = pLo + carry;
-          carry = Math.unsignedMultiplyHigh(s, m[i])
+          carry = Math.unsignedMultiplyHigh(s, m[mOff + i])
               + (Long.compareUnsigned(sum, pLo) < 0 ? 1L : 0L);
           out[i] = sum;
         }
@@ -4400,13 +4428,7 @@ public final class BigNatOps {
     }
     long[] acc = new long[alen + blen];
     for (int i = 0; i < alen; i++) {
-      // Hoist the row operand out of the inner loop: one load of a[i]
-      // per row instead of two per cell (the column operand likewise).
-      final long ai = a[i];
-      // B3: an all-zero row contributes nothing (every partial product is
-      // zero and the carry chain starts and stays zero), so skip it. Exact
-      // no-op skip for sparse magnitudes at any width (general limb test,
-      // never a value or width gate).
+      final long ai = a[aOff + i];
       if (ai == 0L) {
         continue;
       }
@@ -4414,14 +4436,13 @@ public final class BigNatOps {
       long carryTop = 0;
       int k = i;
       for (int j = 0; j < blen; j++, k++) {
-        final long bj = b[j];
+        final long bj = b[bOff + j];
         long pLo = ai * bj;
         long pHi = Math.unsignedMultiplyHigh(ai, bj);
         long s = acc[k] + pLo;
         long c = Long.compareUnsigned(s, acc[k]) < 0 ? 1L : 0L;
         s += carry;
         c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
-        // carryTop is 0 or 1: adding it wraps at most once.
         long before = s;
         s += carryTop;
         c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
@@ -4430,7 +4451,6 @@ public final class BigNatOps {
         carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
         carry = nc;
       }
-      // Flush the (carry, carryTop) pair past the inner-loop window.
       long s = acc[k] + carry;
       long c = Long.compareUnsigned(s, acc[k]) < 0 ? 1L : 0L;
       long before = s;
@@ -4487,6 +4507,34 @@ public final class BigNatOps {
   }
 
   /**
+   * w281-s4a: add {@code 2 * (hi:lo)} (a 129-bit value) at {@code acc[k]}
+   * in one carry pass, replacing the two {@link #addShifted128} passes
+   * the symmetric square paid per off-diagonal product. Exact:
+   * {@code 2*(hi:lo)} splits as {@code lo2 = lo<<1},
+   * {@code hi2 = 2*hi + (lo>>>63)}, {@code top = hi>>>63}.
+   */
+  private static void addShifted128Doubled(long[] acc, int k, long lo, long hi) {
+    long lo2 = lo << 1;
+    long hi2 = (hi << 1) | (lo >>> 63);
+    long s = acc[k] + lo2;
+    long c = Long.compareUnsigned(s, acc[k]) < 0 ? 1L : 0L;
+    acc[k] = s;
+    long t = acc[k + 1] + hi2;
+    long cc = Long.compareUnsigned(t, acc[k + 1]) < 0 ? 1L : 0L;
+    t += c;
+    cc += Long.compareUnsigned(t, c) < 0 ? 1L : 0L;
+    acc[k + 1] = t;
+    long carry = (hi >>> 63) + cc;
+    int j = k + 2;
+    while (carry != 0L) {
+      long u = acc[j] + carry;
+      carry = Long.compareUnsigned(u, acc[j]) < 0 ? 1L : 0L;
+      acc[j] = u;
+      j++;
+    }
+  }
+
+  /**
    * W12-3: pure-limb symmetric square of the first {@code alen} limbs.
    * Adds each diagonal square once and each off-diagonal product twice
    * ({@code a[i]*a[j] == a[j]*a[i]}), roughly halving the 64x64 multiplies
@@ -4525,8 +4573,8 @@ public final class BigNatOps {
         }
         long lo = ai * aj;
         long hi = Math.unsignedMultiplyHigh(ai, aj);
-        addShifted128(acc, i + j, lo, hi);
-        addShifted128(acc, i + j, lo, hi);
+        // w281-s4a: one doubled pass instead of two identical passes.
+        addShifted128Doubled(acc, i + j, lo, hi);
       }
     }
     return acc;
@@ -4598,29 +4646,28 @@ public final class BigNatOps {
    * small parts drop back to schoolbook. Zero {@code BigInteger}.
    */
   static long[] mulLimbsKaratsuba(long[] a, int alen, long[] b, int blen) {
+    return mulLimbsKaratsubaRange(a, 0, alen, b, 0, blen);
+  }
+
+  /** w281-s4a: offset-range Karatsuba body (see {@link #mulLimbsRange}). */
+  static long[] mulLimbsKaratsubaRange(
+      long[] a, int aOff, int alen, long[] b, int bOff, int blen) {
     int h = Math.max(alen, blen) >>> 1;
     int aLoN = Math.min(h, alen);
     int bLoN = Math.min(h, blen);
     int aHiN = alen - aLoN;
     int bHiN = blen - bLoN;
-    long[] z0 = mulLimbs(a, aLoN, b, bLoN);
+    long[] z0 = mulLimbsRange(a, aOff, aLoN, b, bOff, bLoN);
     long[] z2 = (aHiN == 0 || bHiN == 0)
         ? new long[0]
-        : mulLimbs(Arrays.copyOfRange(a, aLoN, alen), aHiN,
-            Arrays.copyOfRange(b, bLoN, blen), bHiN);
-    // B3: |aHi - aLo| and |bHi - bLo| with their signs, computed straight
-    // off the split ranges (no aLo/aHi/bLo/bHi staging copies: four
-    // allocations saved per Karatsuba node). The range helpers trim
-    // logically exactly like the retired copy-then-compare/subtract legs,
-    // so every product below is bit-identical.
-    int cA = compareRange(a, aLoN, aHiN, a, 0, aLoN);
-    int cB = compareRange(b, bLoN, bHiN, b, 0, bLoN);
-    long[] dA = cA >= 0 ? subRange(a, aLoN, aHiN, a, 0, aLoN)
-        : subRange(a, 0, aLoN, a, aLoN, aHiN);
-    long[] dB = cB >= 0 ? subRange(b, bLoN, bHiN, b, 0, bLoN)
-        : subRange(b, 0, bLoN, b, bLoN, bHiN);
-    long[] z1 = mulLimbs(dA, dA.length, dB, dB.length);
-    // mid = z0 + z2 - s*z1, s = sign(cA)*sign(cB).
+        : mulLimbsRange(a, aOff + aLoN, aHiN, b, bOff + bLoN, bHiN);
+    int cA = compareRange(a, aOff + aLoN, aHiN, a, aOff, aLoN);
+    int cB = compareRange(b, bOff + bLoN, bHiN, b, bOff, bLoN);
+    long[] dA = cA >= 0 ? subRange(a, aOff + aLoN, aHiN, a, aOff, aLoN)
+        : subRange(a, aOff, aLoN, a, aOff + aLoN, aHiN);
+    long[] dB = cB >= 0 ? subRange(b, bOff + bLoN, bHiN, b, bOff, bLoN)
+        : subRange(b, bOff, bLoN, b, bOff + bLoN, bHiN);
+    long[] z1 = mulLimbsRange(dA, 0, dA.length, dB, 0, dB.length);
     long[] sum = addMag(z0, z2);
     int s = Integer.signum(cA) * Integer.signum(cB);
     long[] mid;
@@ -4631,7 +4678,6 @@ public final class BigNatOps {
     } else {
       mid = addMag(sum, z1);
     }
-    // out = z0 + mid*B + z2*B^2 (B = 2^(64h)).
     int z0n = effectiveLength(z0, z0.length);
     int midn = effectiveLength(mid, mid.length);
     int z2n = effectiveLength(z2, z2.length);
@@ -16841,15 +16887,15 @@ public final class BigNatOps {
    * width of {@code '0'} bytes: only the most significant block strips.
    */
   private static byte[] decimalBytesDC(long[] mag, int eff) {
-    // Peel fixed-width lower blocks (most significant last), then render
-    // the variable-width top and concatenate top + blocks in order.
-    // Slice H: the first split reads the caller's array directly. No
-    // divide-and-conquer leg mutates its inputs (single-limb, same-length,
-    // and intrinsified legs allocate fresh outputs; Knuth D divides from a
-    // scratch copy via quotRemKnuth64On), so the opening copyOf was a
-    // redundant O(n) clone on every wide show; every later split already
-    // consumes locally-owned quotRemMag outputs.
-    java.util.ArrayList<byte[]> lows = new java.util.ArrayList<>();
+    // w281-s4a: peel into one plain array (each peel retires >= 16 limbs
+    // of quotient, so eff/16+2 slots always suffice; the grow guard is
+    // cold insurance), size the exact output once, and render every
+    // block directly into it: no ArrayList, no per-block byte[]
+    // allocation, and no second copy of the peeled digits.
+    long[][] lows = new long[(eff >>> 4) + 2][];
+    int[] lowChunks = new int[lows.length];
+    int nLow = 0;
+    int totalFixed = 0;
     long[] cur = mag;
     int curLen = eff;
     while (curLen > 16) {
@@ -16865,28 +16911,26 @@ public final class BigNatOps {
         pow = POW_1E19_16;
         chunks = 16;
       }
-      // Thresholds prove the high part is non-zero (2^4096 > 10^1216,
-      // 2^2048 > 10^608, 2^1024 > 10^304), so the top keeps its exact
-      // rendering and every peeled block keeps its full fixed width.
       long[][] qr = quotRemMag(cur, curLen, pow, pow.length);
-      long[] hi = qr[0];
-      long[] lo = qr[1];
-      lows.add(decimalFixedBlock(lo, effOf(lo, lo.length), chunks));
-      cur = hi;
-      curLen = effOf(hi, hi.length);
+      if (nLow == lows.length) {
+        lows = Arrays.copyOf(lows, lows.length * 2);
+        lowChunks = Arrays.copyOf(lowChunks, lowChunks.length * 2);
+      }
+      lows[nLow] = qr[1];
+      lowChunks[nLow] = chunks;
+      nLow++;
+      totalFixed += chunks * 19;
+      cur = qr[0];
+      curLen = effOf(cur, cur.length);
     }
     byte[] top = decimalBytesBase(cur, curLen);
-    int total = top.length;
-    for (byte[] b : lows) {
-      total += b.length;
-    }
-    byte[] out = new byte[total];
+    byte[] out = new byte[top.length + totalFixed];
+    System.arraycopy(top, 0, out, 0, top.length);
     int pos = top.length;
-    System.arraycopy(top, 0, out, 0, pos);
-    for (int i = lows.size() - 1; i >= 0; i--) {
-      byte[] b = lows.get(i);
-      System.arraycopy(b, 0, out, pos, b.length);
-      pos += b.length;
+    for (int i = nLow - 1; i >= 0; i--) {
+      decimalFixedBlockInto(
+          lows[i], effOf(lows[i], lows[i].length), lowChunks[i], out, pos);
+      pos += lowChunks[i] * 19;
     }
     return out;
   }
@@ -16919,11 +16963,21 @@ public final class BigNatOps {
    * {@link #writeQuarters}.
    */
   private static byte[] decimalFixedBlock(long[] mag, int eff, int chunks) {
+    byte[] out = new byte[chunks * 19];
+    decimalFixedBlockInto(mag, eff, chunks, out, 0);
+    return out;
+  }
+
+  /**
+   * w281-s4a: render one fixed-width block straight into {@code out} at
+   * {@code pos} (no intermediate block buffer); quarters pass in
+   * registers instead of a fresh {@code long[][]} wrapper per block.
+   */
+  private static void decimalFixedBlockInto(
+      long[] mag, int eff, int chunks, byte[] out, int pos) {
     if (chunks == 16) {
-      byte[] out = new byte[16 * 19];
-      long[] q0 = pad16Owned(mag, eff);
-      writeQuarters(new long[][]{q0}, out, 0);
-      return out;
+      writeQuarters(pad16Owned(mag, eff), null, null, null, 1, out, pos);
+      return;
     }
     long[] pow;
     if (chunks == 64) {
@@ -16934,50 +16988,37 @@ public final class BigNatOps {
     long[][] qr = quotRemMag(mag, eff, pow, pow.length);
     long[] hiQ = qr[0];
     long[] loQ = qr[1];
-    byte[] out = new byte[chunks * 19];
     if (chunks == 64) {
-      // Least-significant quarter first: lo-low, lo-high, hi-low, hi-high.
-      long[][] q = splitQuarters(hiQ, effOf(hiQ, hiQ.length), POW_1E19_16);
-      long[][] r = splitQuarters(loQ, effOf(loQ, loQ.length), POW_1E19_16);
-      writeQuarters(new long[][]{r[1], r[0], q[1], q[0]}, out, 0);
+      long[][] hiQr = quotRemMag(hiQ, effOf(hiQ, hiQ.length), POW_1E19_16, POW_1E19_16.length);
+      long[][] loQr = quotRemMag(loQ, effOf(loQ, loQ.length), POW_1E19_16, POW_1E19_16.length);
+      writeQuarters(
+          pad16Owned(loQr[1], effOf(loQr[1], loQr[1].length)),
+          pad16Owned(loQr[0], effOf(loQr[0], loQr[0].length)),
+          pad16Owned(hiQr[1], effOf(hiQr[1], hiQr[1].length)),
+          pad16Owned(hiQr[0], effOf(hiQr[0], hiQr[0].length)),
+          4, out, pos);
     } else {
-      long[] q1 = pad16Owned(hiQ, effOf(hiQ, hiQ.length));
-      long[] q0 = pad16Owned(loQ, effOf(loQ, loQ.length));
-      writeQuarters(new long[][]{q0, q1}, out, 0);
+      writeQuarters(
+          pad16Owned(loQ, effOf(loQ, loQ.length)),
+          pad16Owned(hiQ, effOf(hiQ, hiQ.length)),
+          null, null, 2, out, pos);
     }
-    return out;
   }
 
   /**
-   * W28F: split a below-{@code 10^608} magnitude by {@code pow} (for
-   * {@code POW_1E19_16}: both halves land below {@code 10^304}), each half
-   * padded to exactly 16 limbs (zero padding preserves the value;
-   * leading-zero limbs divide through as identity steps).
+   * W28F/w281-s4a: per-quarter 19-digit chunk extraction, one quarter
+   * at a time into the rented {@link #DC_CHUNKS} buffer (16 chunks),
+   * each chunk written straight to its final most-significant-first
+   * offset: no {@code long[nq*16]} chunk vector per block.
+   * {@code qs} are least-significant first, null past {@code nq}.
    */
-  private static long[][] splitQuarters(long[] mag, int eff, long[] pow) {
-    long[][] qr = quotRemMag(mag, eff, pow, pow.length);
-    return new long[][]{
-        pad16Owned(qr[0], effOf(qr[0], qr[0].length)),
-        pad16Owned(qr[1], effOf(qr[1], qr[1].length))};
-  }
-
-  /**
-   * W28F: 4-way lockstep 19-digit chunk extraction over {@code qs}
-   * (least-significant quarter first), each padded to exactly 16 limbs.
-   * Every inner step runs {@code divQuot1e19} on all quarters in parallel
-   * inside the same {@code i} loop, so the four independent remainder
-   * chains stay in flight together; each quarter yields exactly 16
-   * zero-padded chunks and the block writes most-significant first.
-   */
-  private static void writeQuarters(long[][] qs, byte[] out, int pos) {
-    int nq = qs.length;
-    long[] cc = new long[nq * 16];
-    for (int step = 0; step < 16; step++) {
-      for (int q = 0; q < nq; q++) {
-        long[] w = qs[q];
-        // Every pass divides the current quotient array and restarts the
-        // remainder at zero (exactly like the serial engine); the finished
-        // remainder is the emitted chunk, never the next pass's input.
+  private static void writeQuarters(long[] w0, long[] w1, long[] w2, long[] w3,
+      int nq, byte[] out, int pos) {
+    long[] cc = DC_CHUNKS.get();
+    int total = nq * 16;
+    for (int q = 0; q < nq; q++) {
+      long[] w = q == 0 ? w0 : q == 1 ? w1 : q == 2 ? w2 : w3;
+      for (int step = 0; step < 16; step++) {
         long rem = 0L;
         for (int i = 15; i >= 0; i--) {
           long limb = w[i];
@@ -16985,11 +17026,11 @@ public final class BigNatOps {
           w[i] = qi;
           rem = limb - qi * DEC_CHUNK;
         }
-        cc[q * 16 + step] = rem;
+        cc[step] = rem;
       }
-    }
-    for (int j = 0; j < cc.length; j++) {
-      write19(out, pos + (cc.length - 1 - j) * 19, cc[j]);
+      for (int step = 0; step < 16; step++) {
+        write19(out, pos + (total - 1 - (q * 16 + step)) * 19, cc[step]);
+      }
     }
   }
 
