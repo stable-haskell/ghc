@@ -13,7 +13,12 @@ module MstgTotal
   , snocView
   , headMay
   , zipExactMay
+  , zipExactOrRemainder
   , hexDigitChar
+  , hexNibbleValue
+  , decodeHexByte
+  , decodeHexBytes
+  , parseNatBounded
   , padHexLeft
   ) where
 
@@ -121,3 +126,89 @@ hexDigitChar _ = Nothing
 -- | Total left zero-padding to a minimum width; never truncates.
 padHexLeft :: Int -> String -> String
 padHexLeft width s = replicate (max 0 (width - length s)) '0' ++ s
+
+-- Note [Non-truncating exact pairing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'zipExactMay' refuses a length mismatch but discards both leftover
+-- tails, which forced callers that must stay total without a failure
+-- channel (the pure local renamer in "StgToMstgDriver") to fall back to
+-- truncating 'zip'. 'zipExactOrRemainder' pairs the common prefix and
+-- returns the unpaired remainders explicitly, so no caller ever has to
+-- choose between dropping an element and crashing: a caller with an
+-- error channel records the mismatch and refuses; a pure caller
+-- processes the grouped pairs and then the explicit leftovers. On
+-- equal-length inputs the pairs are exactly 'zip' and both remainders
+-- are empty, so reachable behavior is unchanged.
+
+-- | Pair the common prefix exactly; unpaired tails are returned, never
+-- dropped. Both remainders empty iff the inputs had equal length.
+zipExactOrRemainder :: [a] -> [b] -> ([(a, b)], [a], [b])
+zipExactOrRemainder (x : xs) (y : ys) =
+  let (pairs, leftA, leftB) = zipExactOrRemainder xs ys
+   in ((x, y) : pairs, leftA, leftB)
+zipExactOrRemainder xs ys = ([], xs, ys)
+
+-- Note [Total hex and decimal decoding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'hexDigitChar' renders one nibble; the inverse direction previously
+-- had no total form in this module, so readers resorted to 'read' or
+-- hand-rolled digit scans behind distant guards. 'hexNibbleValue' is
+-- the exact inverse on @0..15@ (both cases accepted), 'decodeHexByte'
+-- admits exactly two hex digits, 'decodeHexBytes' admits exactly a
+-- sequence of such pairs, and 'parseNatBounded' parses a non-empty
+-- ASCII decimal numeral by a checked fold (no 'read', no overflow:
+-- the accumulator is an 'Integer' compared against the bound at every
+-- step, and any non-digit, empty input, negative bound, or
+-- over-bound value is 'Nothing'). Every refusal is a value the caller
+-- handles fail-closed; on valid input the decoders round-trip the
+-- encoders above ('hexDigitChar'/'padHexLeft' byte rendering and the
+-- @-O<n>@ digit spelling the driver records).
+
+-- | Total hex nibble value: @Just@ for @0-9@/@a-f@/@A-F@, else 'Nothing'.
+hexNibbleValue :: Char -> Maybe Int
+hexNibbleValue c
+  | c >= '0' && c <= '9' = Just (fromEnum c - fromEnum '0')
+  | c >= 'a' && c <= 'f' = Just (10 + fromEnum c - fromEnum 'a')
+  | c >= 'A' && c <= 'F' = Just (10 + fromEnum c - fromEnum 'A')
+  | otherwise = Nothing
+
+-- | Total two-digit hex byte: 'Nothing' unless exactly two hex digits.
+decodeHexByte :: String -> Maybe Int
+decodeHexByte [hi, lo] = do
+  h <- hexNibbleValue hi
+  l <- hexNibbleValue lo
+  pure (16 * h + l)
+decodeHexByte _ = Nothing
+
+-- | Total hex byte string: 'Nothing' on odd length or any non-hex digit.
+decodeHexBytes :: String -> Maybe [Int]
+decodeHexBytes [] = Just []
+decodeHexBytes (a : b : rest) = do
+  byte <- decodeHexByte [a, b]
+  (byte :) <$> decodeHexBytes rest
+decodeHexBytes _ = Nothing
+
+-- | Total bounded decimal numeral: 'Nothing' for a negative bound,
+-- empty or non-digit input, or a value above the bound.
+parseNatBounded :: Int -> String -> Maybe Int
+parseNatBounded bound digits
+  | bound < 0 = Nothing
+  | otherwise = case foldDigits digits of
+      Nothing -> Nothing
+      Just value
+        | value <= toInteger bound -> Just (fromInteger value)
+        | otherwise -> Nothing
+  where
+    foldDigits [] = Nothing
+    foldDigits (c : cs) = go (toInteger <$> digitValue c) cs
+    go Nothing _ = Nothing
+    go (Just acc) [] = Just acc
+    go (Just acc) (c : cs)
+      | acc > toInteger bound = Nothing
+      | otherwise = go (plusDigit acc c) cs
+    plusDigit acc c = case digitValue c of
+      Nothing -> Nothing
+      Just d -> Just (10 * acc + toInteger d)
+    digitValue c
+      | c >= '0' && c <= '9' = Just (fromEnum c - fromEnum '0')
+      | otherwise = Nothing

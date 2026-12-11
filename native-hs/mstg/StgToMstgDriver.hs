@@ -42,7 +42,7 @@ import qualified Data.ByteString as BS
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (intercalate, isInfixOf, isSuffixOf, sort)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (isNothing, maybeToList)
+import Data.Maybe (isJust, isNothing, maybeToList)
 import qualified Data.Set as Set
 import System.Directory (createDirectoryIfMissing, doesFileExist, renameFile)
 import System.Environment (getArgs)
@@ -121,7 +121,7 @@ import MstgBridge (fromJstgDoc)
 import MstgCodec (freezeBinary, freezeText)
 import MstgLint (LintError (..), lintModule)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, defaultPipeline, runMstgPipeline)
-import MstgTotal (zipExactMay)
+import MstgTotal (lastMay, parseNatBounded, zipExactOrRemainder)
 import StgToMstg (StgInput (..), demandInfoKey, exportMstgModule)
 
 driverVersion :: String
@@ -203,7 +203,8 @@ refusedFlags df =
     parallel = \case
       Nothing -> False
       Just (ParMakeThisMany n) -> n > 1
-      Just _ -> True
+      Just ParMakeNumProcessors -> True
+      Just (ParMakeSemaphore _) -> True
 
 -- | Effective-backend boundary: the literal @-fno-code@ argv guard misses
 -- pragma and effective settings, so any effective backend other than the
@@ -483,17 +484,28 @@ renameLocalsModule mm = mm {mstgItems = fst (runRen (mapM renItem (mstgItems mm)
           pure (MStringItem binder' hex)
     bindsRenamed binds = do
       ids <- mapM (\(MstgBind b _) -> registerIdent (binderIdent b)) binds
-      -- See Note [Exact pairing or refusal] in "MstgTotal": 'ids' comes
-      -- from mapping over 'binds' itself, so the lengths agree by
-      -- construction; the exact zip keeps a future drift from silently
-      -- truncating away a binding (the 'Nothing' fallback is unreachable
-      -- today and only keeps this pure renamer total).
-      let pairs = case zipExactMay binds ids of
-            Just ps -> ps
-            Nothing -> zip binds ids
-      mapM (\(MstgBind b r, i) -> do
+      -- See Note [Non-truncating exact pairing] in "MstgTotal": 'ids'
+      -- comes from mapping over 'binds' itself, so the lengths agree by
+      -- construction and both remainders are empty on every reachable
+      -- input. The pure renamer has no failure channel, so instead of
+      -- the historical truncating 'zip' fallback, any unpaired bind
+      -- (unreachable today) is renamed in its RHS and kept with its
+      -- original binder: no binding is ever silently dropped, and the
+      -- linter refuses the result downstream if it is malformed.
+      let (pairs, leftBinds, _leftIds) = zipExactOrRemainder binds ids
+      paired <-
+        mapM
+          (\(MstgBind b r, i) -> do
               r' <- rhsRenamed r
-              pure (MstgBind b {binderIdent = i} r')) pairs
+              pure (MstgBind b {binderIdent = i} r'))
+          pairs
+      leftovers <-
+        mapM
+          (\(MstgBind b r) -> do
+              r' <- rhsRenamed r
+              pure (MstgBind b r'))
+          leftBinds
+      pure (paired ++ leftovers)
     rhsRenamed = \case
       MClosure u c free args body reps dead -> do
         free' <- mapM useIdent free
@@ -655,8 +667,8 @@ withInterfaceF _ _ other = other
 --   ('insertIface') instead of a 'span' pass plus a @(++)@
 --   re-copy of the leading segment. Insertion position (before the
 --   first key @>= "interface"@) is unchanged.
--- * 'isOptArg' tests digits with direct range comparisons instead
---   of a per-character 'elem' scan over a digit list.
+-- * 'isOptArg' pattern-matches the @-O@ spelling and delegates the
+--   digit suffix to the total bounded parser ("MstgTotal"), one pass.
 -- * Fixed flag\/target tables stay direct comparisons (O(1)
 --   constants); 'summaryIndex' keeps 'Map.fromListWith' (duplicate
 --   module keys do not occur in one dependency graph, so each
@@ -776,10 +788,13 @@ main = do
   when (isNothing (optMstgOut opts) && isNothing (optBmstgOut opts) && not (optDump opts)) $
     usage "at least one of --mstg-out, --bmstg-out or -ddump-mstg-core is required"
   let linkFlags = filter (`elem` ["-link", "-no-link"]) (optRest opts)
-  -- See Note [Total last-wins resolution]
-  case reverse linkFlags of
-    ("-no-link" : _) -> pure ()
-    _ -> usage "stg-to-mstg requires explicit -no-link"
+  -- See Note [Total last-wins resolution]: 'lastMay' decides from the
+  -- final element with explicit absent/other arms, never a partial
+  -- reverse-index.
+  case lastMay linkFlags of
+    Just "-no-link" -> pure ()
+    Just _ -> usage "stg-to-mstg requires explicit -no-link"
+    Nothing -> usage "stg-to-mstg requires explicit -no-link"
   when ("-fno-code" `elem` optRest opts) $
     usage "stg-to-mstg is incompatible with -fno-code"
   libdir <- maybe (usage "--ghc-libdir is required for a development build") pure (maybe Paths.ghcLibdir Just (optLibdir opts))
@@ -805,12 +820,12 @@ main = do
     liftIO $ initUniqSupply (initialUnique df1) (uniqueIncrement df1)
     dfIsolated <- liftIO (isolateArtifacts isoRoot df1)
     _ <- G.setSessionDynFlags (gopt_set dfIsolated Opt_ForceRecomp)
-    -- See Note [Total last-wins resolution]: the seed keeps the
-    -- reversed list non-empty, so the empty arm is unreachable but
-    -- keeps the function total.
-    let optArg = case reverse ("-O0" : filter isOptArg (optRest opts)) of
-          (o : _) -> o
-          [] -> "-O0"
+    -- See Note [Total last-wins resolution]: 'lastMay' over the
+    -- recorded @-O@ arguments, with the absent case defaulting to
+    -- @-O0@ as an explicit arm.
+    let optArg = case lastMay (filter isOptArg (optRest opts)) of
+          Just o -> o
+          Nothing -> "-O0"
     forM_ (maybeToList (optMstgOut opts) ++ maybeToList (optBmstgOut opts)) $ \dir ->
       liftIO (createDirectoryIfMissing True dir)
     missing <- liftIO (filterM (fmap not . doesFileExist) (filter looksFileish (map unLoc files)))
@@ -892,11 +907,17 @@ main = do
   hPutStrLn stderr ("ghc-stg-to-mstg: wrote " ++ show (length docs) ++ " modules: " ++ unwords (sort docs))
 
 -- | @-O@, @-O0@, @-O1@, @-O2@: the arguments that select an optimisation level.
--- Digits use direct range comparisons (no per-character list scan).
+-- The @-O<n>@ spelling is decided by the total bounded decimal parser
+-- ("MstgTotal.parseNatBounded", See Note [Total hex and decimal
+-- decoding] there): a non-empty all-digit suffix whose value fits an
+-- 'Int'. Absurd digit strings that overflow 'Int' fail closed here
+-- (they are not recorded as the selected optimisation argument; GHC's
+-- own flag parsing still judges them downstream). Pattern matching on
+-- the spelling replaces the former @take 2@/@drop 2@/@length@ scan.
 isOptArg :: String -> Bool
-isOptArg a = a == "-O" || (take 2 a == "-O" && all isDigit (drop 2 a) && length a > 2)
-  where
-    isDigit c = c >= '0' && c <= '9'
+isOptArg "-O" = True
+isOptArg ('-' : 'O' : digits) = isJust (parseNatBounded maxBound digits)
+isOptArg _ = False
 
 -- | A leftover target that names a file (rather than a module): it must exist.
 looksFileish :: String -> Bool

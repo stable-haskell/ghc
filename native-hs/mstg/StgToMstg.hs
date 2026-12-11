@@ -27,7 +27,7 @@ module StgToMstg
 import Control.Monad (forM, when)
 import qualified Data.ByteString as BS
 import Data.Char (ord)
-import Data.List (sortOn)
+import Data.List (intercalate, sortOn)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Word (Word64)
@@ -130,7 +130,7 @@ import MstgAst
   , localIdent
   )
 import MstgCodec (freezeBinary, freezeText)
-import MstgTotal (padHexLeft, zipExactMay)
+import MstgTotal (padHexLeft, zipExactOrRemainder)
 
 -- Note [Direct MSTG emission normalizations]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -249,7 +249,23 @@ data K
 -- escapes, @\<0x20@ as @\\u00xx@ lowercase, @JNum@ unquoted decimal).
 -- Total: see Note [Total Key Rendering].
 renderK :: K -> String
-renderK k = either (\msg -> "!invalid-key: " ++ msg) id (renderKChecked k)
+renderK k = either (\msg -> "!invalid-key: " ++ msg ++ " :: " ++ fingerprintK k) id (renderKChecked k)
+
+-- | Total structural fingerprint of a 'K' value, embedded in the
+-- invalid-key marker by 'renderK'. The diagnostic alone did not
+-- identify the defective value: two duplicate-key objects with the
+-- same repeated field name but different values rendered the identical
+-- marker, so distinct identity tables keyed by 'renderK' would collide
+-- on the marker. The fingerprint spells every constructor and leaf
+-- value (numbers via total 'show', even out-of-range ones), so
+-- distinct 'K' values fingerprint distinctly; it is only ever computed
+-- on the 'Left' path, where the export refuses anyway.
+fingerprintK :: K -> String
+fingerprintK (KStr s) = "str:" ++ show s
+fingerprintK (KNum n) = "num:" ++ show n
+fingerprintK (KBool b) = "bool:" ++ show b
+fingerprintK (KArr xs) = "arr:[" ++ intercalate "," (map fingerprintK xs) ++ "]"
+fingerprintK (KObj kvs) = "obj:{" ++ intercalate "," [show keyName ++ "=" ++ fingerprintK value | (keyName, value) <- kvs] ++ "}"
 
 -- | The checking renderer behind 'renderK'.
 renderKChecked :: K -> Either String String
@@ -409,10 +425,12 @@ exportMstgModule profile si = case reverse (stErr final) of
       where
         recordPair (i, StgRhsClosure _ _ upd args _ ty) =
           modifySt $ \s -> s {stCallee = M.insert (key i) (CalleeInfo (length args) ty (isReEntr upd)) (stCallee s)}
-        recordPair _ = pure ()
+        recordPair (_, StgRhsCon _ _ _ _ _ _) = pure ()
         isReEntr = \case
           ReEntrant -> True
-          _ -> False
+          Updatable -> False
+          SingleEntry -> False
+          JumpedTo -> False
 
     localTyCon tc
       | isAlgTyCon tc && not (isClassTyCon tc) && not (isNewTyCon tc) = do
@@ -556,7 +574,9 @@ introLetBinder i (StgRhsClosure _ _ upd args _ _)
   where
     isJumpedTo = \case
       JumpedTo -> True
-      _ -> False
+      ReEntrant -> False
+      Updatable -> False
+      SingleEntry -> False
 introLetBinder i _ = introLocal i
 
 -- | Resolve a use: local, then this module's top level, then external.
@@ -614,6 +634,10 @@ external i j = do
   -- See Note [External Manifest Constants].
   noteManifest i j
   where
+    -- Every 'IdDetails' constructor is spelled out (INV-QUAL-004: no
+    -- silent catch-all on an extensible GHC sum); the constructors
+    -- without a dedicated details spelling keep the historical
+    -- @"other"@ atom, so emitted externals are unchanged.
     details = \case
       DataConWorkId dc -> conRef dc >> pure "con-worker"
       DataConWrapId _ -> pure "con-wrapper"
@@ -621,7 +645,13 @@ external i j = do
       ClassOpId {} -> pure "class-op"
       PrimOpId {} -> pure "primop"
       FCallId {} -> pure "foreign"
-      _ -> pure "other"
+      VanillaId -> pure "other"
+      CoVarId -> pure "other"
+      RepPolyId {} -> pure "other"
+      TickBoxOpId {} -> pure "other"
+      DFunId {} -> pure "other"
+      JoinId {} -> pure "other"
+      WorkerLikeId {} -> pure "other"
     lfName = \case
       Nothing -> "absent"
       Just LFReEntrant {} -> "function"
@@ -698,23 +728,38 @@ manifestConst i = case typePrimRep_maybe (idType i) of
   -- and erased tokens ('void#', 'realWorld#', '(##)') keep their
   -- backend token treatment and must never gain a heap binding.
   Just [BoxedRep (Just Lifted)] -> case idUnfolding i of
-    u@(CoreUnfolding {})
-      | isEvaldUnfolding u -> case collectArgs (uf_tmpl u) of
+    u@(CoreUnfolding {}) ->
+      if isEvaldUnfolding u
+        then case collectArgs (uf_tmpl u) of
           (Var f, args)
             | Just dc <- isDataConId_maybe f -> case mapM argLit args of
                 Just mparts -> Just (dc, [l | Just l <- mparts])
                 Nothing -> Nothing
           _ -> Nothing
-    _ -> Nothing
-  _ -> Nothing
+        else Nothing
+    NoUnfolding -> Nothing
+    BootUnfolding -> Nothing
+    OtherCon _ -> Nothing
+    DFunUnfolding {} -> Nothing
+  Nothing -> Nothing
+  Just _ -> Nothing
   where
     -- Type arguments instantiate the constructor; every other
     -- non-literal argument (coercions, ticks, casts, nested values)
-    -- refuses, keeping materialization to closed literals.
+    -- refuses, keeping materialization to closed literals. Every
+    -- 'Expr' constructor is spelled out so a future GHC argument
+    -- shape refuses here instead of falling through a catch-all.
     argLit :: CoreArg -> Maybe (Maybe Literal)
     argLit (Type _) = Just Nothing
     argLit (Lit l) = Just (Just l)
-    argLit _ = Nothing
+    argLit (Var _) = Nothing
+    argLit (App _ _) = Nothing
+    argLit (Lam _ _) = Nothing
+    argLit (Let _ _) = Nothing
+    argLit (Case _ _ _ _) = Nothing
+    argLit (Cast _ _) = Nothing
+    argLit (Tick _ _) = Nothing
+    argLit (Coercion _) = Nothing
 
 -- | Emit the synthesized home binding for one external manifest
 -- constant (See Note [External Manifest Constants]): a non-recursive
@@ -850,7 +895,8 @@ laneTypes :: Type -> Maybe [Type]
 laneTypes t = case splitTyConApp_maybe t of
   Just (tc, args)
     | isUnboxedTupleTyCon tc -> tupleLanes tc args
-  _ -> Just [t]
+  Just (_, _) -> Just [t]
+  Nothing -> Just [t]
   where
     tupleLanes tc args = case tyConDataCons tc of
       [dc] -> concat <$> mapM (laneTypes . scaledThing) (dataConInstArgTys dc args)
@@ -978,7 +1024,12 @@ importTrigger f args ty
   where
     isFunLf = \case
       Just LFReEntrant {} -> True
-      _ -> False
+      Just LFThunk {} -> False
+      Just LFCon {} -> False
+      Just LFUnknown {} -> False
+      Just LFUnlifted {} -> False
+      Just LFLetNoEscape {} -> False
+      Nothing -> False
 
 -- | P4 (concrete rep mismatch on emitted reps, both sides present,
 -- non-empty, @boxed@-free, differing) then P5 (GHC confirms divergence
@@ -994,7 +1045,9 @@ p4p5 f args ty mHave = do
       , all (not . isBoxedAtom) want
       , repAtomsDiffer have want
       , isDeadEndAppSig (idDmdSig f) (length args) -> pure (Just have)
-    _ -> pure Nothing
+    (Just _, Just _) -> pure Nothing
+    (Just _, Nothing) -> pure Nothing
+    (Nothing, _) -> pure Nothing
 
 -- | Rep atoms compare by spelling; that is exactly what comparing the
 -- canonical renders of the corresponding string arrays compares.
@@ -1032,20 +1085,27 @@ emitEmptyCase reps scrut = do
   -- See Note [Total unboxed-tuple lanes] for the fail-closed pattern: the
   -- trigger only ever offers non-empty reps (the P4 check in 'p4p5'), so
   -- an empty list here is a defect, not a shape to lower. Record the
-  -- error (the whole export refuses) instead of emitting a zero-lane
-  -- @MMultiAlt 0@ marker that no reader admits.
-  when (null reps) $ failWith "empty-case reconstruction with no result representations"
+  -- error (the whole export refuses) and emit a placeholder marker that
+  -- never escapes (a recorded error always turns the export into @Left@),
+  -- instead of a zero-lane @MMultiAlt 0@ that no reader admits.
+  ecAltType <- case emptyCaseAltType reps of
+    Just at -> pure at
+    Nothing ->
+      failWith "empty-case reconstruction with no result representations"
+        >> pure MPolyAlt
   bid <- emptyCaseBinderId
   let binder = MstgBinder bid reps Nothing
-  pure (MCase scrut binder (emptyCaseAltType reps) [])
+  pure (MCase scrut binder ecAltType [])
 
 -- | The length rule: 2+ lanes -> @multi@, one @lifted@ lane -> @poly@,
--- one other lane -> @prim@ with that rep.
-emptyCaseAltType :: [MstgRep] -> MstgAltType
+-- one other lane -> @prim@ with that rep; no lanes -> 'Nothing'
+-- (fail-closed, see 'emitEmptyCase'), never a zero-lane @multi@.
+emptyCaseAltType :: [MstgRep] -> Maybe MstgAltType
+emptyCaseAltType [] = Nothing
 emptyCaseAltType [r]
-  | repSpelling r == "lifted" = MPolyAlt
-  | otherwise = MPrimAlt r
-emptyCaseAltType rs = MMultiAlt (fromIntegral (length rs))
+  | repSpelling r == "lifted" = Just MPolyAlt
+  | otherwise = Just (MPrimAlt r)
+emptyCaseAltType rs = Just (MMultiAlt (fromIntegral (length rs)))
 
 -- | The @$jvm_empty_case@ binder id: per-top-level-binding pre-order
 -- ordinal under the reserved name, allocated through 'stLocalOrd' exactly
@@ -1094,7 +1154,11 @@ deadEndFieldTop :: Id -> CgStgRhs -> Ex (Maybe Bool)
 deadEndFieldTop i (StgRhsClosure _ _ ReEntrant args _ _)
   | not (null args)
   , isDeadEndAppSig (idDmdSig i) (length args) = pure (Just True)
-deadEndFieldTop _ _ = pure Nothing
+deadEndFieldTop _ (StgRhsClosure _ _ ReEntrant _ _ _) = pure Nothing
+deadEndFieldTop _ (StgRhsClosure _ _ Updatable _ _ _) = pure Nothing
+deadEndFieldTop _ (StgRhsClosure _ _ SingleEntry _ _ _) = pure Nothing
+deadEndFieldTop _ (StgRhsClosure _ _ JumpedTo _ _ _) = pure Nothing
+deadEndFieldTop _ (StgRhsCon _ _ _ _ _ _) = pure Nothing
 
 -- | The F1 @dead_end@ fact for an @externals[]@ entry: an interface Id
 -- with the FUNCTION shape and a dead-ending signature at its RepArity.
@@ -1102,7 +1166,13 @@ deadEndFieldExt :: Id -> Ex (Maybe Bool)
 deadEndFieldExt i = case idLFInfo_maybe i of
   Just LFReEntrant {}
     | isDeadEndAppSig (idDmdSig i) (idFunRepArity i) -> pure (Just True)
-  _ -> pure Nothing
+  Just LFReEntrant {} -> pure Nothing
+  Just LFThunk {} -> pure Nothing
+  Just LFCon {} -> pure Nothing
+  Just LFUnknown {} -> pure Nothing
+  Just LFUnlifted {} -> pure Nothing
+  Just LFLetNoEscape {} -> pure Nothing
+  Nothing -> pure Nothing
 
 -- Note [Demand-Info Advisory Facts]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1146,9 +1216,21 @@ knownConOf :: Id -> CgStgRhs -> Maybe DataCon
 knownConOf i r = case idDetails i of
   DataConWorkId dc -> Just dc
   DataConWrapId dc -> Just dc
-  _ -> case r of
-    StgRhsCon _ dc _ _ _ _ -> Just dc
-    _ -> Nothing
+  VanillaId -> rhsConOf r
+  CoVarId -> rhsConOf r
+  RecSelId {} -> rhsConOf r
+  PrimOpId {} -> rhsConOf r
+  FCallId {} -> rhsConOf r
+  ClassOpId {} -> rhsConOf r
+  RepPolyId {} -> rhsConOf r
+  TickBoxOpId {} -> rhsConOf r
+  DFunId {} -> rhsConOf r
+  JoinId {} -> rhsConOf r
+  WorkerLikeId {} -> rhsConOf r
+  where
+    rhsConOf = \case
+      StgRhsCon _ dc _ _ _ _ -> Just dc
+      StgRhsClosure _ _ _ _ _ _ -> Nothing
 
 -- | The top-level identity of a fact subject, mirroring the
 -- builder-local @topRef@ lookup (facts are derived after every top
@@ -1210,7 +1292,10 @@ demandChar :: Demand -> String
 demandChar = \case
   BotDmd -> "B"
   AbsDmd -> "A"
-  d -> if isStrictDmd d then "S" else "L"
+  -- The remaining 'Demand' constructor is not exported by
+  -- "GHC.Types.Demand", so the strict/lazy classification goes
+  -- through the exported predicate on the named demand value.
+  dmd -> if isStrictDmd dmd then "S" else "L"
 
 cprText :: Id -> String
 -- | CPR kind via the exported helpers only: the @Cpr@ constructors
@@ -1256,7 +1341,8 @@ rhsLne :: Maybe Type -> CgStgRhs -> Ex MstgRhs
 rhsLne mTail = \case
   StgRhsClosure fvs ccs upd args body ty ->
     closureJ fvs ccs upd args body ty mTail
-  r -> rhs r
+  StgRhsCon ccs dc ty ticks args mField ->
+    rhs (StgRhsCon ccs dc ty ticks args mField)
 
 -- | Closure RHS with the expected tail threaded to 'exprExp': the
 -- closure's own result type, except for let-no-escape-bound closures,
@@ -1335,10 +1421,22 @@ exprExp mTail = \case
       -- See Note [Exact pairing or refusal] in "MstgTotal": binders and
       -- RHSs are constructed by mapping over the same pair list, so the
       -- lengths agree by construction; a mismatch is a defect and must
-      -- refuse, never silently truncate away a binding via 'zipWith'.
-      binds <- case zipExactMay binders rhss of
-        Just pairs -> pure (map (uncurry MstgBind) pairs)
-        Nothing -> failWith "let binders and RHSs length mismatch" >> pure (zipWith MstgBind binders rhss)
+      -- refuse. The non-truncating pairing keeps the unpaired tails
+      -- explicit in the diagnostic, and the refused let carries no
+      -- binds at all (a recorded error always turns the whole export
+      -- into @Left@, so the empty placeholder never escapes) instead
+      -- of a silently truncated prefix via 'zipWith'.
+      binds <- case zipExactOrRemainder binders rhss of
+        (pairs, [], []) -> pure (map (uncurry MstgBind) pairs)
+        (_, leftBinders, leftRhss) ->
+          failWith
+            ( "let binders and RHSs length mismatch: "
+                ++ show (length leftBinders)
+                ++ " unpaired binder(s), "
+                ++ show (length leftRhss)
+                ++ " unpaired RHS(s)"
+            )
+            >> pure []
       -- No optFactsFields: See Note [Direct MSTG emission normalizations].
       pure (if tag == "let" then MLet isRec binds bj else MLetNoEscape isRec binds bj)
     alt mTailAlt (GenStgAlt con bs r) = do
