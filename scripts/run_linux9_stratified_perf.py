@@ -43,6 +43,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -105,6 +106,16 @@ CMC_BINARY = "canonical-multibackend-compile"
 # Explicit canonical compiler override (``--compiler`` wins, then this
 # env, then the in-tree ``.build/native-cli`` build, then PATH).
 COMPILER_ENV = "LINUX9_COMPILER"
+
+# Default GHC resolution when --ghc is omitted: the linux9 shim
+# (/build/linux9-shims/ghc) and any GHC 9.14 binary win over an
+# older ambient ``ghc`` (9.8.4 on linux9). Explicit --ghc /
+# LINUX9_GHC still wins; ambient ``ghc`` is the last-resort fallback.
+LINUX9_SHIMS_GHC = Path("/build/linux9-shims/ghc")
+LINUX9_NATIVE_GHC = Path("/build/linux9-native-ghc/bin/ghc")
+GHC_ENV = "LINUX9_GHC"
+_GHC_914_NAMES = ("ghc-9.14.1", "ghc-9.14.2", "ghc-9.14")
+REPO_ROOT = DRIVER_DIR.parent
 
 # Real ghc-style JAR compiler (``.hs -> .jar``): ``--jar-compiler``
 # wins, then this env, then in-tree install/native-cli builds, then
@@ -290,6 +301,91 @@ def is_harness_cell(cell: dict) -> bool:
     except OSError:
         return False
     return "BenchmarkHarness" in text
+
+
+def git_head_commit(cwd: Path | str | None = None,
+                    timeout: int = 10) -> str | None:
+    """``git rev-parse HEAD`` in *cwd* (repo root by default).
+
+    Returns the full hex SHA, or ``None`` when git is unavailable,
+    the tree is not a repo, or HEAD is unborn -- callers must fail
+    closed rather than stamp ``unknown`` (INV-TEST-004).
+    """
+    root = Path(cwd) if cwd is not None else REPO_ROOT
+    try:
+        proc = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    sha = (proc.stdout or "").strip()
+    if proc.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40,64}", sha):
+        return None
+    return sha
+
+
+current_git_commit = git_head_commit
+
+
+def _ghc_version(ghc: str, timeout: int = 10) -> tuple[int, int]:
+    """(major, minor) from ``ghc --version``; ``(0, 0)`` if unknown."""
+    try:
+        proc = subprocess.run([ghc, "--version"], capture_output=True,
+                              text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return (0, 0)
+    match = re.search(r"(\d+)\.(\d+)", proc.stdout or "")
+    return (int(match[1]), int(match[2])) if match else (0, 0)
+
+
+def discover_ghc(explicit: str | None = None, *,
+                 candidates: tuple[Path | str, ...] | None = None) -> str:
+    """Resolve the baseline GHC when ``--ghc`` is omitted.
+
+    Precedence: explicit ``--ghc`` > ``LINUX9_GHC`` env >
+    ``/build/linux9-shims/ghc`` (then ``/build/linux9-native-ghc``)
+    > any ``ghc-9.14*`` on PATH or in ``~/.ghcup/bin`` > ambient
+    ``ghc``. The shim/9.14 steps keep an old ambient GHC 9.8.4
+    from silently becoming the INV-TEST-004 oracle denominator.
+    """
+    if explicit:
+        return explicit
+    env = os.environ.get(GHC_ENV)
+    if env:
+        return env
+    pool = (LINUX9_SHIMS_GHC, LINUX9_NATIVE_GHC) \
+        if candidates is None else candidates
+    for cand in pool:
+        path = Path(cand)
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    for name in _GHC_914_NAMES:
+        found = shutil.which(name)
+        if found:
+            return found
+    for base in (Path(p) for p in
+                 os.environ.get("PATH", "").split(os.pathsep) if p):
+        try:
+            hits = sorted((p for p in base.glob("ghc-9.14*")
+                           if p.is_file() and os.access(p, os.X_OK)),
+                          reverse=True)
+        except OSError:
+            continue
+        if hits:
+            return str(hits[0])
+    ambient = shutil.which("ghc") or "ghc"
+    if _ghc_version(ambient) >= (9, 14):
+        return ambient
+    ghcup = Path.home() / ".ghcup" / "bin"
+    try:
+        hits = sorted((p for p in ghcup.glob("ghc-9.14*")
+                       if p.is_file() and os.access(p, os.X_OK)),
+                      reverse=True)
+    except OSError:
+        hits = []
+    return str(hits[0]) if hits else ambient
+
+
+resolve_ghc = discover_ghc
 
 
 def discover_compiler(explicit: str | None = None) -> str | None:
@@ -788,8 +884,20 @@ def write_receipt(results: list[dict], args: argparse.Namespace,
             if cmb.cell_verdict(r.get("status")) == cmb.VERDICT_COMPILE_ERROR),
     }
     host_label = getattr(args, "host", None) or ""
+    # INV-TEST-004: ingest_linux9_stratified_perf refuses any receipt
+    # whose top-level commit is missing/unknown/unrecorded, so always
+    # stamp the real git HEAD -- and refuse to write at all without one.
+    commit = git_head_commit(getattr(args, "repo_root", None))
+    if commit is None:
+        raise ValueError(
+            "refusing receipt without a git HEAD commit "
+            "(git rev-parse HEAD failed); INV-TEST-004 receipts "
+            "must pin a real commit")
+    if not getattr(args, "ghc", None):
+        args.ghc = discover_ghc(None)
     receipt = {
         "schema": RECEIPT_SCHEMA,
+        "commit": commit,
         "timestamp": datetime.datetime.now(
             datetime.timezone.utc).isoformat(),
         "host": host_label or (os.uname().nodename
@@ -946,7 +1054,10 @@ def build_parser() -> argparse.ArgumentParser:
                          "receipt")
     ap.add_argument("--allow-foreign-platform", action="store_true",
                     help="run off x86_64-linux (recorded honestly)")
-    ap.add_argument("--ghc", default="ghc", help="baseline GHC binary")
+    ap.add_argument("--ghc", default=None,
+                    help="baseline GHC binary (default: "
+                         f"{GHC_ENV} env, {LINUX9_SHIMS_GHC}, any "
+                         "ghc-9.14 on PATH/ghcup, then ambient ghc)")
     ap.add_argument("--libdir", default=None,
                     help="explicit pinned GHC libdir forwarded to "
                          "canonical-multibackend-compile (default: "
@@ -962,6 +1073,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    args.ghc = discover_ghc(args.ghc)
 
     try:
         platform = normalize_requested_platform(args.platform, args.host)
