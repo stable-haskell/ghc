@@ -927,6 +927,16 @@ globalName stab ops = case ops of
 -- * Types
 -- ---------------------------------------------------------------------------
 
+-- | Note [W279 type cycles and expansion]: a non-opaque struct
+-- (or array\/vector\/function) entry may only reference earlier
+-- entries, so a self\/forward reference is a cyclic type and is
+-- refused by name instead of looping a later structural walk.
+-- Backward references still form a DAG: {@code t(n+1) = {t(n),t(n)}}
+-- expands exponentially and a 5000-deep vector chain recurses
+-- without bound in 'Eq'\/'Show' and the writer's type collection,
+-- so each entry carries depth\/expanded-size metrics computed once
+-- from its immediate components and capped at decode time.
+--
 -- | Decode @TYPE_BLOCK_NEW@: @NUMENTRY@ followed by type records.
 --
 -- Note [B7 indexed type table]: types accumulate in an id-keyed
@@ -940,56 +950,121 @@ decTypes blk = case blkItems blk of
   (ItRec n : rest) | recCode n == 1 -> case recNums n of
     [countW] -> do
       count <- checkCount "type entries" countW
-      m <- go Map.empty 0 rest
+      m <- go Map.empty Map.empty 0 rest
       if Map.size m == count
-        then Right m
+        then Right (Map.map (\(t, _, _) -> t) m)
         else Left "bitcode type block: NUMENTRY mismatch"
     _ -> Left "bitcode type block: bad NUMENTRY record"
   _ -> Left "bitcode type block: missing NUMENTRY"
   where
-    go :: Map Int LlvmType -> Int -> [Item] -> Either String (Map Int LlvmType)
-    go m _ [] = Right m
-    go _ _ (ItBlk b : _) =
+    -- See Note [W279 type cycles and expansion]: the metrics map
+    -- rides beside the type map so each entry's depth/expanded size
+    -- is computed once from its immediate components (never by
+    -- re-walking the shared component trees).
+    go :: Map Int (LlvmType, Int, Int) -> Map Int (Int, Int) -> Int -> [Item]
+       -> Either String (Map Int (LlvmType, Int, Int))
+    go m _ _ [] = Right m
+    go _ _ _ (ItBlk b : _) =
       Left ("bitcode type block: unexpected subblock " ++ show (blkId b))
-    go m next (ItRec r : rest) = do
-      t <- decType (\w -> checkIx "type id" w >>= idxAt m "type id") r
-      go (Map.insert next t m) (next + 1) rest
+    go m met next (ItRec r : rest) = do
+      t <- decType (lookAt countRef m met next) r
+      let (_, d, s) = t
+      go (Map.insert next t m) (Map.insert next (d, s) met) (next + 1) rest
+    countRef = case blkItems blk of
+      (ItRec n : _) | recCode n == 1 -> case recNums n of
+        [countW] -> either (const 0) id (checkCount "type entries" countW)
+        _ -> 0
+      _ -> 0
+    lookAt :: Int -> Map Int (LlvmType, Int, Int) -> Map Int (Int, Int)
+           -> Int -> Word64 -> Either String (LlvmType, Int, Int)
+    lookAt count m met next w = do
+      i <- checkIx "type id" w
+      if i >= count
+        then Left ("bitcode type block: type id out of range: " ++ show i)
+        else if i >= next
+          then Left ("bitcode type block: cyclic type reference: entry "
+                     ++ show next ++ " references type " ++ show i
+                     ++ " (self or forward reference)")
+          else case (Map.lookup i m, Map.lookup i met) of
+            (Just (t, d, s), Just _) -> Right (t, d, s)
+            _ -> Left "bitcode type block: type id out of range"
+
+-- | Bounds on a decoded type's nesting depth and expanded node
+-- count (see Note [W279 type cycles and expansion]). Writer-emitted
+-- types are shallow (well under 32 deep, hundreds of nodes); the
+-- caps refuse hostile DAGs long before any structural traversal
+-- ('Eq'/'Show'/writer type collection) can expand them.
+maxTypeDepth, maxTypeSize :: Int
+maxTypeDepth = 128
+maxTypeSize = 65536
+
+-- | Leaf/composite metrics: @(depth, expanded size)@ with the size
+-- saturated just past the cap so adversarial sums stay exact enough
+-- to refuse without overflow.
+typeLeaf :: a -> (a, Int, Int)
+typeLeaf t = (t, 1, 1)
+
+typeComp :: (Int, Int) -> [(Int, Int)] -> Either String (Int, Int)
+typeComp (d0, s0) kids
+  | depth > maxTypeDepth =
+      Left ("bitcode type block: type nesting depth exceeds bound: "
+            ++ show depth)
+  | size > maxTypeSize =
+      Left ("bitcode type block: expanded type size exceeds bound: "
+            ++ show size)
+  | otherwise = Right (depth, size)
+  where
+    depth = foldl max (d0 + 1) (map (+ 1) (map fst kids))
+    sat x = if x > maxTypeSize then maxTypeSize + 1 else x
+    size = foldl (\acc (_, s) -> sat (acc + s)) (sat (s0 + 1)) kids
 
 -- | Decode one type record; earlier entries are referenced by id.
-decType :: (Word64 -> Either String LlvmType) -> Record -> Either String LlvmType
+-- Returns the type with its @(depth, expanded size)@ metrics.
+decType :: (Word64 -> Either String (LlvmType, Int, Int)) -> Record
+        -> Either String (LlvmType, Int, Int)
 decType look r = case recCode r of
-  2 -> needNone r >> Right TyVoid
-  3 -> needNone r >> Right TyFloat
-  4 -> needNone r >> Right TyDouble
-  5 -> needNone r >> Right TyLabel
-  16 -> needNone r >> Right TyMetadata
+  2 -> needNone r >> Right (typeLeaf TyVoid)
+  3 -> needNone r >> Right (typeLeaf TyFloat)
+  4 -> needNone r >> Right (typeLeaf TyDouble)
+  5 -> needNone r >> Right (typeLeaf TyLabel)
+  16 -> needNone r >> Right (typeLeaf TyMetadata)
   7 -> case recNums r of
-    [w] | w >= 1 && w <= 16777216 -> Right (TyInt (fromIntegral w))
+    [w] | w >= 1 && w <= 16777216 -> Right (typeLeaf (TyInt (fromIntegral w)))
     _ -> Left "bitcode type block: bad INTEGER record"
   11 -> case recNums r of
-    [n, e] -> TyArray n <$> look e
+    [n, e] -> do
+      (et, d, s) <- look e
+      (d1, s1) <- typeComp (0, 0) [(d, s)]
+      Right (TyArray n et, d1, s1)
     _ -> Left "bitcode type block: bad ARRAY record"
   12 -> case recNums r of
-    [n, e] -> TyVector n <$> look e
+    [n, e] -> do
+      (et, d, s) <- look e
+      (d1, s1) <- typeComp (0, 0) [(d, s)]
+      Right (TyVector n et, d1, s1)
     _ -> Left "bitcode type block: bad VECTOR record"
   25 -> case recNums r of
     [a] -> do
       i <- checkIx "address space" a
-      Right (if i == 0 then TyPtr else TyPtrAddr i)
+      Right (typeLeaf (if i == 0 then TyPtr else TyPtrAddr i))
     _ -> Left "bitcode type block: bad OPAQUEPOINTER record"
   18 -> case recNums r of
     (p : es) -> do
-      ets <- mapM look es
-      Right (TyStruct (p /= 0) ets)
+      ks <- mapM look es
+      (d1, s1) <- typeComp (0, 0) [(d, s) | (_, d, s) <- ks]
+      Right (TyStruct (p /= 0) [t | (t, _, _) <- ks], d1, s1)
     [] -> Left "bitcode type block: bad STRUCT record"
   21 -> case recNums r of
     (va : rt : ps) -> do
-      ret <- look rt
-      args <- mapM look ps
-      Right (TyFun ret args (va /= 0))
+      kret <- look rt
+      kps <- mapM look ps
+      (d1, s1) <- typeComp (0, 0) [(d, s) | (_, d, s) <- kret : kps]
+      Right (TyFun (tOf kret) [t | (t, _, _) <- kps] (va /= 0), d1, s1)
     _ -> Left "bitcode type block: bad FUNCTION record"
   c -> Left ("bitcode type block: unknown record code " ++ show c)
   where
+    tOf :: (LlvmType, Int, Int) -> LlvmType
+    tOf (t, _, _) = t
     needNone :: Record -> Either String ()
     needNone rec
       | null (recNums rec) = Right ()
@@ -1403,10 +1478,20 @@ decConstGep ce site ws = case ws of
     revIdxs <- decPairs [] rest
     case reverse revIdxs of
       [] -> Left "bitcode: constexpr GEP without base"
-      (b : is) -> Right (ConstGep (inbW /= 0) s b is)
+      [_] -> Left "bitcode: constexpr GEP without indices"
+      ((bt, b) : is) -> do
+        case bt of
+          TyPtr -> Right ()
+          TyPtrAddr _ -> Right ()
+          _ -> Left "bitcode: constexpr GEP base with non-pointer type"
+        -- See Note [W279 GEP index bounds]: constexpr indices may
+        -- use any integer width, but descent bounds still apply.
+        checkConstGepIdxs s is
+        Right (ConstGep (inbW /= 0) s b (map snd is))
   _ -> Left "bitcode: bad CE_GEP record"
   where
-    decPairs :: [LlvmConst] -> [Word64] -> Either String [LlvmConst]
+    decPairs :: [(LlvmType, LlvmConst)] -> [Word64]
+             -> Either String [(LlvmType, LlvmConst)]
     decPairs acc [] = Right acc
     decPairs _ [_] = Left "bitcode: bad CE_GEP record"
     decPairs acc (tW : iW : more) = do
@@ -1415,7 +1500,33 @@ decConstGep ce site ws = case ws of
       (rt, c) <- resolveAbsC ce i
       if rt /= t
         then Left "bitcode: constexpr GEP operand type mismatch"
-        else decPairs (c : acc) more
+        else decPairs ((t, c) : acc) more
+    checkConstGepIdxs :: LlvmType -> [(LlvmType, LlvmConst)] -> Either String ()
+    checkConstGepIdxs st idxs0 = case idxs0 of
+      [] -> Left "bitcode: constexpr GEP without indices"
+      ((t0, _c0) : rest) -> requireIntTy t0 >> go st rest
+      where
+        requireIntTy (TyInt _) = Right ()
+        requireIntTy _ = Left "bitcode: constexpr GEP index with non-integer type"
+        go _ [] = Right ()
+        go (TyStruct _ ets) ((t, c) : rest) = do
+          requireIntTy t
+          e <- structFieldC ets c
+          go e rest
+        go (TyArray _ e) ((t, _c) : rest) = requireIntTy t >> go e rest
+        go (TyVector _ e) ((t, _c) : rest) = requireIntTy t >> go e rest
+        go _ _ = Left "bitcode: constexpr GEP index past scalar type"
+        structFieldC ets (ConstInt (TyInt _) k)
+          | k >= 0 && k < toInteger (length ets) =
+              atIx ets (fromIntegral k) "constexpr GEP struct index"
+          | otherwise =
+              Left ("bitcode: constexpr GEP struct index out of range: "
+                    ++ show k)
+        structFieldC ets ConstNull = atIx ets 0 "constexpr GEP struct index"
+        structFieldC ets ConstZeroInit =
+          atIx ets 0 "constexpr GEP struct index"
+        structFieldC _ _ =
+          Left "bitcode: constexpr GEP struct index is not a constant integer"
 
 -- ---------------------------------------------------------------------------
 -- * Globals, functions, aliases
@@ -1830,15 +1941,22 @@ decSingle fe nextId expected (r : rest) = do
 -- carry an explicit type word (the writer emits one); it is accepted
 -- and checked by 'decPairMaybe' (see Note [B3 bounded stack]).
 decOperandList :: FEnv -> Int -> [Word64] -> Either String [LlvmValue]
-decOperandList fe nextId ws = do
+decOperandList fe nextId ws = map fst <$> decTypedOperandList fe nextId ws
+
+-- | Like 'decOperandList' but keeps each operand's type (needed to
+-- validate GEP index descent; see Note [W279 GEP index bounds]).
+decTypedOperandList
+  :: FEnv -> Int -> [Word64] -> Either String [(LlvmValue, LlvmType)]
+decTypedOperandList fe nextId ws = do
   (revVals, _) <- go [] ws
   Right (reverse revVals)
   where
-    go :: [LlvmValue] -> [Word64] -> Either String ([LlvmValue], [Word64])
+    go :: [(LlvmValue, LlvmType)] -> [Word64]
+       -> Either String ([(LlvmValue, LlvmType)], [Word64])
     go acc [] = Right (acc, [])
     go acc cur = do
-      ((v, _), rest) <- decPairMaybe fe nextId Nothing cur
-      go (v : acc) rest
+      (vt, rest) <- decPairMaybe fe nextId Nothing cur
+      go (vt : acc) rest
 
 -- | Block index to generated name. The writer never emits names, so
 -- the reader generates them: the entry block is @entry@ (as
@@ -2084,14 +2202,58 @@ decAllocaAlign w
   | w .&. complement 63 /= 64 = Left "bitcode: bad ALLOCA align word"
   | otherwise = decAlign "alloca" (w .&. 63)
 
+-- | Note [W279 GEP index bounds]: GEP indices were decoded with
+-- inferred types and never checked against the source element
+-- type, so a struct index past the last field (or negative, or
+-- past a scalar) thawed and re-encoded into bitcode LLVM's
+-- verifier refuses ('opt -passes=verify' rejects it, and a
+-- negative struct index crashes it). Instruction GEPs follow the
+-- writer's @checkGepIdxs@ rules (every index integer; a struct
+-- step needs a constant @i32@) plus the field bound the writer
+-- leaves unchecked; constexpr GEPs follow LLVM's wider rule (any
+-- integer width) plus the same bound. The first index steps over
+-- the source type itself and descends nowhere.
+--
+-- | Validate instruction GEP index descent.
+checkGepIdxsE :: LlvmType -> [(LlvmValue, LlvmType)] -> Either String ()
+checkGepIdxsE st idxs0 = case idxs0 of
+  [] -> Left "bitcode: GEP without indices"
+  ((_vt, t0) : rest) -> requireIntTy t0 >> go st rest
+  where
+    requireIntTy (TyInt _) = Right ()
+    requireIntTy _ = Left "bitcode: GEP index with non-integer type"
+    go _ [] = Right ()
+    go (TyStruct _ ets) ((v, t) : rest) = do
+      requireIntTy t
+      e <- structFieldE ets v
+      go e rest
+    go (TyArray _ e) ((_v, t) : rest) = requireIntTy t >> go e rest
+    go (TyVector _ e) ((_v, t) : rest) = requireIntTy t >> go e rest
+    go _ _ = Left "bitcode: GEP index past scalar type"
+    structFieldE ets (ValConst (ConstInt (TyInt 32) k))
+      | k >= 0 && k < toInteger (length ets) =
+          atIx ets (fromIntegral k) "GEP struct index"
+      | otherwise =
+          Left ("bitcode: GEP struct index out of range: " ++ show k)
+    structFieldE ets (ValConstTy (TyInt 32) ConstNull) =
+      atIx ets 0 "GEP struct index"
+    structFieldE ets (ValConstTy (TyInt 32) ConstZeroInit) =
+      atIx ets 0 "GEP struct index"
+    structFieldE ets (ValConst ConstNull) = atIx ets 0 "GEP struct index"
+    structFieldE ets (ValConst ConstZeroInit) =
+      atIx ets 0 "GEP struct index"
+    structFieldE _ _ =
+      Left "bitcode: GEP struct index is not a constant i32"
+
 -- | @[inbounds, srcty, base..., idx...]@.
 decGep :: FEnv -> Int -> [Word64] -> Either String (LlvmInst, Maybe LlvmType)
 decGep fe nextId ws = case ws of
   (inbW : stW : rest) -> do
     st <- geTypeAt (feMod fe) stW
     ((b, _), r1) <- decPair fe nextId TyPtr rest
-    idxs <- decOperandList fe nextId r1
-    Right (IGetElementPtr (inbW /= 0) st b idxs, Just TyPtr)
+    tidxs <- decTypedOperandList fe nextId r1
+    checkGepIdxsE st tidxs
+    Right (IGetElementPtr (inbW /= 0) st b (map fst tidxs), Just TyPtr)
   _ -> Left "bitcode: bad GEP record"
 
 -- | @[ptr..., resty, align, volatile]@.
