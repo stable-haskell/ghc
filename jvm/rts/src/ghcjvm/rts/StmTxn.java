@@ -793,11 +793,24 @@ public final class StmTxn {
     return copy;
   }
 
+  /**
+   * W279-s4b cold null-cell refusal for {@link #read} / {@link #write}:
+   * outlined so the hot entries keep only the inline null compare. Same
+   * {@link NullPointerException} type and message as the former {@code
+   * Objects.requireNonNull} call (B3 fail-closed contract unchanged).
+   */
+  private static NullPointerException nullTVarCold(String msg) {
+    return new NullPointerException(msg);
+  }
+
   public Object read(TVar tv) {
     // B3: fail closed on a null cell (a null TVar reference is a caller
     // bug, never a readable cell — the old reference-identity scan would
     // have treated it as a slot hit and committed a vacuous log).
-    Objects.requireNonNull(tv, "readTVar# of null TVar");
+    // W279-s4b: inline compare + cold refusal (see nullTVarCold).
+    if (tv == null) {
+      throw nullTVarCold("readTVar# of null TVar");
+    }
     // W17-4 small-transaction fast path (the common 1-2 TVar root): the
     // whole log is inline and parentless, so one indexOf scan decides
     // hit/write/miss with no parent walk and no re-scan. Transactions
@@ -1348,7 +1361,10 @@ public final class StmTxn {
 
   public void write(TVar tv, Object value) {
     // B3: fail closed on a null cell (see read above).
-    Objects.requireNonNull(tv, "writeTVar# of null TVar");
+    // W279-s4b: inline compare + cold refusal (see nullTVarCold).
+    if (tv == null) {
+      throw nullTVarCold("writeTVar# of null TVar");
+    }
     // W17-4 small-transaction fast path: one scan, no parent walk, no
     // re-scan. A miss with a free inline slot appends and sets the write
     // bit directly; the 9th distinct TVar falls through to the general

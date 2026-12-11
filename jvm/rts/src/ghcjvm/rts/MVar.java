@@ -64,6 +64,11 @@ import java.util.concurrent.atomic.AtomicLong;
  * cheap field-load short-circuit for unmounted, harness, and foreign
  * threads (which skip the {@code Thread.currentThread()} carrier probe),
  * at the cost of one predictable L1 load on the mounted fast trajectory.
+ * W279-s4b: the ten gates share {@link #singleCarrierLane}, which adds
+ * the mounted capability's own opaque carrier probe ahead of the global
+ * probe and reads the cell with {@code STATE.getOpaque} inside the
+ * verified branch (See Note [W279 Single-Carrier Lane Gate and Opaque
+ * Cell Read] at {@link #singleCarrierLane}).
  */
 public final class MVar implements Blocker {
   private static final VarHandle STATE;
@@ -925,8 +930,8 @@ public final class MVar implements Blocker {
     // -N1..N. Slow/traced paths are outlined so the hot entry stays well under
     // C2 FreqInlineSize (325B).
     if (trace == StmTxn.NO_TRACE) {
-      if (f.mountedCap != null && RtsSwitchPoints.isSingleCarrierCapability()) {
-        if (STATE.get(this) == EMPTY) {
+      if (singleCarrierLane(f)) {
+        if (STATE.getOpaque(this) == EMPTY) {
           STATE.setRelease(this, v);
           consumePut(f);
           return Abi.CONTINUE;
@@ -984,8 +989,8 @@ public final class MVar implements Blocker {
     // call to the monolithic cold takeSlow (intentionally larger than C2
     // FreqInlineSize so it never inlines here), so the hot entry stays tiny.
     if (trace == StmTxn.NO_TRACE) {
-      if (f.mountedCap != null && RtsSwitchPoints.isSingleCarrierCapability()) {
-        Object cur = STATE.get(this);
+      if (singleCarrierLane(f)) {
+        Object cur = STATE.getOpaque(this);
         if (cur != EMPTY && !(cur instanceof Contended)) {
           STATE.setRelease(this, EMPTY);
           f.r[0] = decode(cur);
@@ -1173,6 +1178,46 @@ public final class MVar implements Blocker {
     return true;
   }
 
+  /*
+   * Note [W279 Single-Carrier Lane Gate and Opaque Cell Read]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every verified single-carrier branch below (put/take/read, the three
+   * synchronous fast paths, tryPut/tryTake/tryRead) now enters through
+   * {@link #singleCarrierLane}: the mounted capability's opaque
+   * self-equality probe ({@link Capability#isCurrentCarrierOpaque}) runs
+   * BEFORE the global {@link RtsSwitchPoints#isSingleCarrierCapability()}
+   * registration probe, so a thread that is not the mounted capability's
+   * carrier (harness, foreign, cross-scheduler fibers) fails closed to
+   * the CAS/locked lanes without paying the switchpoint invoker legs.
+   * The conjunction is strictly stronger than either leg alone — the
+   * per-capability leg can only route more executions to the exact
+   * general path — so the blind {@code setRelease} publishes keep the
+   * identical gate premise as before (INV-RTS-002/-004).
+   *
+   * <p>Inside the verified branch the cell is read with {@code
+   * STATE.getOpaque} (a plain load) instead of the volatile {@code
+   * STATE.get}: the gate premise is that this thread is the sole possible
+   * Haskell writer, so every value it can observe was written by this
+   * same thread in program order (or published before this thread
+   * started, which thread-start happens-before covers) — a plain load
+   * observes it exactly as the volatile load did, and a racy foreign
+   * writer is outside the guest contract the blind release store already
+   * assumes (See Note [Single-Carrier Identity for Non-CAS MVar/STM Fast
+   * Paths] in {@link RtsSwitchPoints}). The multi-capability lanes keep
+   * {@code getAcquire} + CAS pairing with the release publishes
+   * unchanged (payload-before-FULL, O2T-4), and every slow path re-reads
+   * the volatile {@code state} under {@link RtsLock#LOCK} exactly as
+   * before, so a lost gate or a miss can never act on an opaque stale
+   * word. Effect is purely cost: one fewer acquire fence (ARM64 {@code
+   * ldar}) per uncontended single-carrier op on the ping-pong lane.
+   */
+  private static boolean singleCarrierLane(Fiber f) {
+    Capability c = f.mountedCap;
+    return c != null
+        && c.isCurrentCarrierOpaque()
+        && RtsSwitchPoints.isSingleCarrierCapability();
+  }
+
   /**
    * Whether the fiber's owner capability has an undrained inbox message
    * (same volatile-flag read as the dispatcher's fast path in {@link
@@ -1228,8 +1273,8 @@ public final class MVar implements Blocker {
     // re-read per hop (a null witness means "probe fresh": traced cells).
     Object hint = null;
     if (trace == StmTxn.NO_TRACE) {
-      if (f.mountedCap != null && RtsSwitchPoints.isSingleCarrierCapability()) {
-        Object cur = STATE.get(this);
+      if (singleCarrierLane(f)) {
+        Object cur = STATE.getOpaque(this);
         if (cur == EMPTY) {
           STATE.setRelease(this, ev);
           return true;
@@ -1354,8 +1399,8 @@ public final class MVar implements Blocker {
     // volatile STATE re-read per hop (null witness: traced cells).
     Object hint = null;
     if (trace == StmTxn.NO_TRACE) {
-      if (f.mountedCap != null && RtsSwitchPoints.isSingleCarrierCapability()) {
-        Object cur = STATE.get(this);
+      if (singleCarrierLane(f)) {
+        Object cur = STATE.getOpaque(this);
         if (cur == EMPTY) {
           return FAST_MISS;
         }
@@ -1435,8 +1480,8 @@ public final class MVar implements Blocker {
     // single-cap !Contended.full; contended FULL delegates to tryReadSyncSlow
     // without disturbing queued putters.
     if (trace == StmTxn.NO_TRACE) {
-      boolean single = f.mountedCap != null && RtsSwitchPoints.isSingleCarrierCapability();
-      Object cur = single ? STATE.get(this) : STATE.getAcquire(this);
+      boolean single = singleCarrierLane(f);
+      Object cur = single ? STATE.getOpaque(this) : STATE.getAcquire(this);
       if (cur == EMPTY) {
         return FAST_MISS;
       }
@@ -1476,8 +1521,8 @@ public final class MVar implements Blocker {
     // invariant. Reads never consume, so concurrent fast readers each observe
     // the same published payload.
     if (trace == StmTxn.NO_TRACE) {
-      Object cur = f.mountedCap != null && RtsSwitchPoints.isSingleCarrierCapability()
-          ? STATE.get(this)
+      Object cur = singleCarrierLane(f)
+          ? STATE.getOpaque(this)
           : STATE.getAcquire(this);
       if (cur != EMPTY && !(cur instanceof Contended)) {
         f.r[0] = decode(cur);
@@ -1584,8 +1629,8 @@ public final class MVar implements Blocker {
     Object v = encode(f.r[1]);
     // W17-4 / W33J / W33M lock-free claim + flat-FULL fast fail.
     if (trace == StmTxn.NO_TRACE) {
-      if (f.mountedCap != null && RtsSwitchPoints.isSingleCarrierCapability()) {
-        Object cur = STATE.get(this);
+      if (singleCarrierLane(f)) {
+        Object cur = STATE.getOpaque(this);
         if (cur == EMPTY) {
           STATE.setRelease(this, v);
           consumePut(f);
@@ -1667,8 +1712,8 @@ public final class MVar implements Blocker {
   public long tryPutDirect(Fiber f, Object rawVal) {
     Object v = encode(rawVal);
     if (trace == StmTxn.NO_TRACE) {
-      if (f.mountedCap != null && RtsSwitchPoints.isSingleCarrierCapability()) {
-        Object cur = STATE.get(this);
+      if (singleCarrierLane(f)) {
+        Object cur = STATE.getOpaque(this);
         if (cur == EMPTY) {
           STATE.setRelease(this, v);
           return 1L;
@@ -1696,8 +1741,8 @@ public final class MVar implements Blocker {
     // W17-4 / W33J lock-free claim (uncontended production cells only; an EMPTY
     // pre-check skips the wasted RMW on the empty path).
     if (trace == StmTxn.NO_TRACE) {
-      if (f.mountedCap != null && RtsSwitchPoints.isSingleCarrierCapability()) {
-        Object cur = STATE.get(this);
+      if (singleCarrierLane(f)) {
+        Object cur = STATE.getOpaque(this);
         if (cur == EMPTY) {
           f.w[0] = 0;
           return Abi.CONTINUE;
@@ -1803,8 +1848,8 @@ public final class MVar implements Blocker {
   public int tryRead(Fiber f) {
     // W17-4 / W33J lock-free read (uncontended production cells only).
     if (trace == StmTxn.NO_TRACE) {
-      Object cur = f.mountedCap != null && RtsSwitchPoints.isSingleCarrierCapability()
-          ? STATE.get(this)
+      Object cur = singleCarrierLane(f)
+          ? STATE.getOpaque(this)
           : STATE.getAcquire(this);
       if (cur != EMPTY && !(cur instanceof Contended)) {
         f.r[0] = decode(cur);

@@ -434,6 +434,24 @@ public final class Capability {
     return (Thread) CARRIER.getOpaque(this);
   }
 
+  /**
+   * W279-s4b: fused self-equality probe for the MVar single-carrier gates.
+   * One opaque load on this capability (the object the gate already loaded
+   * via {@code Fiber.mountedCap}) instead of the global registration probe:
+   * a thread that is not this capability's carrier fails here without
+   * paying the {@code Thread.currentThread()} + switchpoint-invoker legs of
+   * {@link RtsSwitchPoints#isSingleCarrierCapability()}, which the callers
+   * still evaluate conjunctively afterwards. Verdict-identical to {@code
+   * carrierOpaque() == Thread.currentThread()} by construction (See Note
+   * [Single-Carrier Opaque Identity Read] in {@link RtsSwitchPoints}: the
+   * opaque read is verdict-identical for self-equality); it only ever
+   * routes more executions to the CAS/locked lanes, never fewer
+   * (INV-RTS-002/-004: no barrier added or removed, bind/unbind untouched).
+   */
+  boolean isCurrentCarrierOpaque() {
+    return carrierOpaque() == Thread.currentThread();
+  }
+
   public int runnable() {
     synchronized (RtsLock.LOCK) {
       return runq.size();
