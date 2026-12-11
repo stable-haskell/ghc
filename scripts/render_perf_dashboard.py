@@ -452,6 +452,24 @@ def _snapshot_commit_problem(snap: dict) -> str | None:
 _JVM_PAIR_VARIANTS = frozenset(("temurin-jar", "graal-jar"))
 
 
+def _host_platform_mismatch_problem(snap: dict) -> str | None:
+    """Refusal when host positively identifies a different platform."""
+    explicit = snap.get("platform")
+    if not isinstance(explicit, str) or not explicit.strip():
+        return None
+    try:
+        claimed = normalize_platform(explicit, None)
+    except ValueError:
+        return None  # malformed explicit platform: unknown-group path
+    host_platform = normalize_platform(None, snap.get("host"))
+    if host_platform != "unknown" and host_platform != claimed:
+        return (f"INV-TEST-004: snapshot platform {claimed!r} contradicts "
+                f"foreign host {snap.get('host')!r} ({host_platform!r}): "
+                "foreign-host measurements must not enter this "
+                "platform trendline; refusing")
+    return None
+
+
 def _canonical_pair_problem(snap: dict) -> str | None:
     """Refusal for unproven canonical-pair claims (never raises)."""
     pair_cells = _canonical_pair_cells(snap)
@@ -459,8 +477,14 @@ def _canonical_pair_problem(snap: dict) -> str | None:
     # linux9 ingestor's merged snapshot shape that becomes a
     # platform's latest row); list-form wave pair snapshots carry
     # their own ingest gate and may legitimately be single-variant.
+    # Paired means ratio-bearing: a SHA-only JVM gap cell is no pair.
     if (pair_cells and isinstance(snap.get("cells"), dict)
-            and not any(v in _JVM_PAIR_VARIANTS for v, _c in pair_cells)):
+            and not any(v in _JVM_PAIR_VARIANTS
+                        and isinstance(c.get("ratio_target_over_native"),
+                                       (int, float))
+                        and not isinstance(
+                            c.get("ratio_target_over_native"), bool)
+                        for v, c in pair_cells)):
         return ("INV-TEST-004: canonical pair snapshot carries 0 paired "
                 "JVM cells (temurin-jar/graal-jar): a partial "
                 "native-only snapshot must not overwrite the "
@@ -493,29 +517,87 @@ def _canonical_pair_problem(snap: dict) -> str | None:
                     "canonical_source_sha256 digests across variants "
                     "(adapted/non-canonical denominator); refusing")
         seen[benchmark] = digest
+        cell_platform = cell.get("platform")
+        if isinstance(cell_platform, str) and cell_platform.strip():
+            try:
+                cell_canonical = normalize_platform(cell_platform, None)
+            except ValueError:
+                cell_canonical = None
+            snap_platform = snapshot_platform(snap)
+            if (cell_canonical is not None
+                    and snap_platform != "unknown"
+                    and cell_canonical != snap_platform):
+                return (f"INV-TEST-004: canonical pair cell for "
+                        f"{variant!r} platform {cell_canonical!r} "
+                        f"contradicts snapshot platform "
+                        f"{snap_platform!r}: foreign-host cell; refusing")
         ratio = cell.get("ratio_target_over_native")
         native_ms = cell.get("native_ms")
         target_ms = cell.get("target_ms")
-        if ratio is not None and native_ms is not None \
-                and target_ms is not None:
-            if (isinstance(native_ms, bool) or isinstance(target_ms, bool)
-                    or not isinstance(native_ms, (int, float))
-                    or not isinstance(target_ms, (int, float))
-                    or not isinstance(ratio, (int, float))
-                    or isinstance(ratio, bool)):
-                return (f"INV-TEST-004: canonical pair cell for "
-                        f"{variant!r} carries a non-numeric ratio/timing; "
-                        "refusing")
-            if float(native_ms) == 0:
-                return (f"INV-TEST-004: canonical pair cell for "
-                        f"{variant!r} has native_ms=0: no ratio can be "
-                        "proven; refusing")
-            expected = float(target_ms) / float(native_ms)
-            if abs(float(ratio) - expected) > _PAIR_RATIO_TOLERANCE * max(
+        has = (ratio is not None, native_ms is not None,
+               target_ms is not None)
+        if any(has) and not all(has):
+            return (f"INV-TEST-004: canonical pair cell for {variant!r} "
+                    "carries a partial claim (ratio without both "
+                    "timings, or timings without a ratio); refusing")
+        if all(has):
+            for name, value in (("native_ms", native_ms),
+                                ("target_ms", target_ms),
+                                ("ratio_target_over_native", ratio)):
+                if _finite_positive(value) is None:
+                    return (f"INV-TEST-004: canonical pair cell for "
+                            f"{variant!r} carries a non-finite or "
+                            f"non-positive {name}; refusing")
+            expected = float(target_ms) / float(native_ms)  # type: ignore[arg-type]
+            if abs(float(ratio) - expected) > _PAIR_RATIO_TOLERANCE * max(  # type: ignore[arg-type]
                     1.0, expected):
                 return (f"INV-TEST-004: canonical pair cell for "
                         f"{variant!r} ratio_target_over_native disagrees "
                         "with target_ms/native_ms; refusing")
+    return None
+
+
+def _snapshot_geomean_problem(snap: dict) -> str | None:
+    """Refusal when a claimed suite geomean distorts the trendline.
+
+    Dict-form canonical-pair snapshots (linux9 merged shape): any
+    claimed ``geomean_warm_ratio``/``geomean_ratio`` or ``paired_cells``
+    count must recompute from the ratio-bearing pair cells. A claimed
+    geomean over a partial/different cell set is refused, never
+    rendered into the per-platform trendline.
+    """
+    if not isinstance(snap.get("cells"), dict):
+        return None
+    ratios = [_finite_positive(c.get("ratio_target_over_native"))
+              for _v, c in _canonical_pair_cells(snap)]
+    ratios = [r for r in ratios if r is not None]
+    if not ratios:
+        return None
+    summary = snap.get("suite_summary")
+    if not isinstance(summary, dict):
+        return None
+    paired = summary.get("paired_cells")
+    if paired is not None and (isinstance(paired, bool)
+                               or paired != len(ratios)):
+        return ("INV-TEST-004: suite_summary.paired_cells "
+                f"{paired!r} disagrees with {len(ratios)} ratio-bearing "
+                "pair cell(s): partial snapshot; refusing")
+    geomean = math.exp(sum(math.log(r) for r in ratios) / len(ratios))
+    for key in ("geomean_warm_ratio", "geomean_ratio"):
+        if key not in summary or summary.get(key) is None:
+            continue
+        claimed = _finite_positive(summary.get(key))
+        if claimed is None:
+            return (f"INV-TEST-004: suite_summary.{key} "
+                    f"{summary.get(key)!r} is not finite positive; "
+                    "refusing to render a distorted trendline")
+        # 1% relative band absorbs ledger rounding of stored
+        # aggregates while still refusing partial-set geomeans.
+        if abs(claimed - geomean) > 0.01 * max(1.0, geomean):
+            return ("INV-TEST-004: suite_summary."
+                    f"{key}={claimed} disagrees with geomean "
+                    f"{geomean} recomputed from pair cells: claimed "
+                    "aggregate distorts the trendline; refusing")
     return None
 
 
@@ -565,6 +647,14 @@ def snapshot_provenance_verdict(snap: object) -> dict:
         return {**base, "verdict": VERDICT_REFUSED, "reason": problem,
                 "live_backends": live}
     problem = _canonical_pair_problem(snap)
+    if problem is not None:
+        return {**base, "verdict": VERDICT_REFUSED, "reason": problem,
+                "live_backends": live}
+    problem = _host_platform_mismatch_problem(snap)
+    if problem is not None:
+        return {**base, "verdict": VERDICT_REFUSED, "reason": problem,
+                "live_backends": live}
+    problem = _snapshot_geomean_problem(snap)
     if problem is not None:
         return {**base, "verdict": VERDICT_REFUSED, "reason": problem,
                 "live_backends": live}

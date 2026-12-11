@@ -52,6 +52,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -61,6 +62,7 @@ if str(DRIVER_DIR) not in sys.path:
     sys.path.insert(0, str(DRIVER_DIR))
 
 import perf_dashboard as dash  # noqa: E402
+from ingest_wave_results import normalize_platform  # noqa: E402
 import run_canonical_multibackend as cmb  # noqa: E402
 import run_linux9_stratified_perf as runner  # noqa: E402
 
@@ -110,14 +112,12 @@ def _check_ratio_consistency(cell: dict) -> str | None:
     target_ms = cell.get("target_ms")
     ratio = cell.get("ratio_target_over_native")
     for name, value in (("native_ms", native_ms),
-                        ("target_ms", target_ms)):
-        if not isinstance(value, (int, float)) or value < 0:
-            return f"{name} is not a valid timing; refusing ingest"
-    if isinstance(native_ms, (int, float)) and native_ms == 0:
-        return "native_ms is zero: no ratio can be proven; refusing ingest"
-    if not isinstance(ratio, (int, float)) or ratio < 0:
-        return ("ratio_target_over_native is not a valid ratio; "
-                "refusing ingest")
+                        ("target_ms", target_ms),
+                        ("ratio_target_over_native", ratio)):
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or value <= 0):
+            return (f"{name} is not a finite positive timing/ratio; "
+                    "refusing ingest")
     expected = float(target_ms) / float(native_ms)  # type: ignore[arg-type]
     if abs(float(ratio) - expected) > _RATIO_TOLERANCE * max(1.0, expected):
         return ("ratio_target_over_native disagrees with "
@@ -219,6 +219,13 @@ def verify_receipt(receipt: object) -> tuple[dict | None, str]:
             f"platform {platform!r} is not {CANONICAL_PLATFORM!r}: "
             "stratified linux9 receipts never merge off-platform "
             "measurements; refusing ingest")
+    host_platform = normalize_platform(None, receipt.get("host"))
+    if host_platform != "unknown" and host_platform != CANONICAL_PLATFORM:
+        return _refuse(
+            f"host {receipt.get('host')!r} identifies foreign platform "
+            f"{host_platform!r} but receipt claims "
+            f"{CANONICAL_PLATFORM!r}: foreign-host measurements never "
+            "merge into the linux9 trendline; refusing ingest")
     commit = receipt.get("commit")
     if (not isinstance(commit, str) or not commit.strip()
             or commit.strip().lower() in ("unknown", "unrecorded")):
@@ -355,6 +362,30 @@ def verify_receipt(receipt: object) -> tuple[dict | None, str]:
             1 for c in verdict_cells
             if c["verdict"] == cmb.VERDICT_COMPILE_ERROR),
     }
+    if isinstance(counts, dict):
+        expected_counts = {
+            "paired": sum(1 for c in cells
+                          if isinstance(c, dict)
+                          and c.get("status") == cmb.STATUS_PAIRED),
+            "unsupported_canonical_gap": sum(
+                1 for c in cells if isinstance(c, dict)
+                and c.get("status") == cmb.STATUS_GAP),
+        }
+        for key, expected in expected_counts.items():
+            if key in counts and counts[key] != expected:
+                return _refuse(
+                    f"receipt counts.{key}={counts[key]!r} disagrees "
+                    f"with {expected} cell record(s): partial receipt; "
+                    "refusing ingest")
+        claimed_verdicts = counts.get("verdict_counts")
+        if isinstance(claimed_verdicts, dict):
+            for key, expected in verdict_counts.items():
+                if key in claimed_verdicts and (
+                        claimed_verdicts[key] != expected):
+                    return _refuse(
+                        f"receipt counts.verdict_counts.{key}="
+                        f"{claimed_verdicts[key]!r} disagrees with "
+                        f"{expected}: partial receipt; refusing ingest")
     verdict = {
         "cells": verdict_cells,
         "ok_cells": ok_cells,
@@ -409,6 +440,7 @@ def build_snapshot(receipt: dict, verdict: dict) -> dict:
         "timestamp": stamp,
         "commit": str(receipt.get("commit", "unknown")),
         "label": f"linux9-stratified-perf ({CANONICAL_PLATFORM})",
+        "platform": CANONICAL_PLATFORM,
         "method": {
             "runner": "run_linux9_stratified_perf",
             "provenance_mode": cmb.PROVENANCE_MODE_CANONICAL,
