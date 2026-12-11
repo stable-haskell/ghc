@@ -307,8 +307,13 @@ public final class TVar {
   void appendSnapshotInto(StmTxn txn) {
     for (int attempt = 0; ; attempt++) {
       long sq = (long) SEQ.getAcquire(this);
-      Object val = VALUE.getAcquire(this);
-      long ver = (long) VERSION.getAcquire(this);
+      // W291: plain pair inside the SEQ bracket (see Note [W291 Contended
+      // Snapshot Plain Pair] below): the acquire bracket syncs-with the
+      // writer's closing SEQ release, so plain loads observe the whole
+      // published pair without two VarHandle acquire calls (and their
+      // polymorphic dispatch / boxing on GraalVM) per contended first read.
+      Object val = value;
+      long ver = version;
       long sq2 = (long) SEQ.getAcquire(this);
       // See Note [Snapshot Version Stability / ABA]: SEQ bracket alone.
       if ((sq & 1L) == 0L && sq == sq2) {
@@ -447,8 +452,10 @@ public final class TVar {
   void appendSnapshotIntoSmall(StmTxn txn, int slot) {
     for (int attempt = 0; ; attempt++) {
       long sq = (long) SEQ.getAcquire(this);
-      Object val = VALUE.getAcquire(this);
-      long ver = (long) VERSION.getAcquire(this);
+      // W291: plain pair inside the SEQ bracket (see Note [W291 Contended
+      // Snapshot Plain Pair] below).
+      Object val = value;
+      long ver = version;
       long sq2 = (long) SEQ.getAcquire(this);
       // See Note [Snapshot Version Stability / ABA]: SEQ bracket alone.
       if ((sq & 1L) == 0L && sq == sq2) {
@@ -748,6 +755,84 @@ public final class TVar {
     return deferred;
   }
 
+  /*
+   * Note [W291 Contended Snapshot Plain Pair]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The optimistic snapshot appends ({@link #appendSnapshotInto},
+   * {@link #appendSnapshotIntoSmall}) read VALUE/VERSION with VarHandle
+   * acquires inside the SEQ bracket. On GraalVM each polymorphic acquire
+   * call is comparatively expensive (signature-polymorphic dispatch, and a
+   * boxed {@code Long} for the version on the interpreter/C1 tiers), and a
+   * contended transaction pays the quadruple on every distinct-cell first
+   * read — the dominant log-build cost of the stm-contended shapes. The
+   * pair loads are now plain field reads between the two SEQ acquires.
+   * Soundness: every writer brackets its VALUE/VERSION releases with SEQ
+   * releases (odd in flight, even after; see {@link #publishReleases}), and
+   * the reader's closing {@code SEQ.getAcquire} that observes the unchanged
+   * even value synchronizes-with the writer's closing release, so every
+   * write before that release — including the plain field writes of the
+   * published pair — happens-before the reader's plain loads. An unchanged
+   * even bracket still proves no commit was in flight or completed inside
+   * the window, exactly as before (See Note [Snapshot Version Stability /
+   * ABA]); a torn or lagging plain load can only be observed together with
+   * a changed/odd bracket and retries. The bounded
+   * {@link #SNAPSHOT_OPTIMISTIC_TRIPLES} prefix and the {@code commitLock}
+   * fallback (acquire pair under the lock, unchanged) are identical, and
+   * {@link #snapshotSeam} keeps its acquire quadruple (test-seam timing).
+   * Generality is shape-only (any optimistic first read on any workload) —
+   * no workload identity anywhere (INV-QUAL-006). INV-RTS-004: ordering
+   * gains no new mode; the bracket acquire/release pairing is unchanged.
+   */
+
+  /*
+   * Note [W291 Single-TVar Fused Commit]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The dedicated 1-TVar commit ({@code StmTxn.finishInline1Locked}) used
+   * to publish through {@link #publishWriteFused}, which calls
+   * {@link #publishReleases}: two nested calls plus a census parameter the
+   * single-write caller always passes as {@code bitCount(writeMask) == 1}.
+   * On GraalVM the nested chain resisted inlining in the contended loop
+   * (the 12.7x -> 15.8x stm-contended regression). The fused single entry
+   * below carries the release sequence inline (the identical SEQ-bracketed
+   * payload-before-version stores), reads the watcher census once strictly
+   * after the releases, and allocates the drain list (presized 1) only when
+   * this cell actually drains watchers — the cold drain and traced-note
+   * arms reuse the same outlines as {@link #publishWriteFused}. Requires:
+   * caller holds {@link #commitLock}; {@code version == expectedVersion}
+   * (validated under that same lock). Returns the deferred list or null.
+   * Generality is log-cardinality only (exactly one distinct TVar) — no
+   * workload identity anywhere (INV-QUAL-006).
+   */
+
+  /**
+   * W291: fused single-write publication for the dedicated 1-TVar commit
+   * (see Note [W291 Single-TVar Fused Commit]). Same contract as {@link
+   * #publishWriteFused} with the census presize folded to the single write.
+   */
+  List<Watch> publishWriteFusedSingle(long expectedVersion, Object newValue, List<Watch> deferred) {
+    // Identical SEQ-bracketed releases as publishReleases, inlined so the
+    // GraalVM contended loop sees one call for the whole publication.
+    long sq = seq + 1L;
+    SEQ.setRelease(this, sq);
+    seq = sq;
+    VALUE.setRelease(this, newValue);
+    VERSION.setRelease(this, expectedVersion + 1);
+    sq++;
+    SEQ.setRelease(this, sq);
+    seq = sq;
+    if (watcherCount == 0) {
+      if (trace != StmTxn.NO_TRACE) {
+        noteTracedWriteLocked();
+      }
+      return deferred;
+    }
+    if (deferred == null) {
+      deferred = new ArrayList<>(1);
+    }
+    drainWatchersLocked(deferred);
+    return deferred;
+  }
+
   /**
    * B3: the SEQ-bracketed release stores of every publication, shared by
    * {@link #publishWriteLocked}, {@link #publishWriteFused}, and (W284-s5a)
@@ -896,6 +981,33 @@ public final class TVar {
 
   public boolean cancelWatch(Fiber f, long token) {
     synchronized (RtsLock.LOCK) {
+      return cancelWatchLocked(f, token);
+    }
+  }
+
+  /*
+   * Note [W291 Zero-Alloc Retry Cleanup]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Retry cleanup ({@code StmTxn.clearWatchesOnWake}) already holds
+   * {@link RtsLock#LOCK}, yet every watch re-entered the monitor through
+   * {@link #cancelWatch} — a reentrant enter/exit plus a call layer per
+   * watch on the wake/cancel hot path. The core below runs the identical
+   * head-fast-path removal, census step, and edge settlement with the
+   * guard already held; {@link #cancelWatch} is now exactly its
+   * synchronized shell, so the public contract (at most one removal,
+   * stale/double cancels report {@code false}, census never underflows)
+   * is unchanged. No allocation either way (the general arm's iterator is
+   * over the live queue only on a non-head match, as before).
+   * Generality is shape-only (any retry cleanup on any workload) — no
+   * workload identity anywhere (INV-QUAL-006).
+   */
+
+  /**
+   * W291: {@link #cancelWatch} core for callers already holding {@link
+   * RtsLock#LOCK} (the sole watcher-queue guard). Same removal, census,
+   * settlement, and return contract, with no monitor re-entry.
+   */
+  boolean cancelWatchLocked(Fiber f, long token) {
       // B3: head fast path. Parks register in slot order and cleanup visits
       // in the same order, so a TVar holding one watch (the common retry
       // shape) always matches at the head: poll it with no Iterator
@@ -928,7 +1040,6 @@ public final class TVar {
           return true;
         }
       }
-    }
     return false;
   }
 

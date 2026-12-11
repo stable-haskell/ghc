@@ -834,6 +834,14 @@ public final class StmTxn {
       // between this load and the callee's slot gating), replacing the
       // callee's three further field loads on every 1-2 TVar read.
       int n = inlineSize;
+      // W291: the single-TVar slot-0 hit (the contended counter/balance
+      // shape, and every read-your-writes re-read) resolves inline here,
+      // skipping the readSmall2 call layer entirely; same note, same
+      // writeMask rule, same inlineSize gating as the callee's slot-0 arm.
+      if (n == 1 && t0 == tv) {
+        note("stm-read");
+        return (writeMask & 1) != 0 ? w0 : sr0;
+      }
       if (n <= 2) {
         return readSmall2(tv, n);
       }
@@ -1459,6 +1467,14 @@ public final class StmTxn {
       // W282-s5b: one witness load threads into the small-log write
       // (see {@link #readSmall2}); same fiber-private predicate.
       int n = inlineSize;
+      // W291: the single-TVar slot-0 hit stores inline here (see the
+      // sibling shortcut in {@link #read}); same field store and write
+      // bit as writeSmall2's slot-0 arm, no call layer.
+      if (n == 1 && t0 == tv) {
+        w0 = value;
+        writeMask |= 1;
+        return;
+      }
       if (n <= 2) {
         if (writeSmall2(tv, value, n)) {
           return;
@@ -3720,9 +3736,11 @@ public final class StmTxn {
     }
     List<TVar.Watch> deferred = null;
     if ((writeMask & 1) != 0) {
-      // B3: fused census publication (see Note [B3 Fused Census
-      // Publication] in TVar).
-      deferred = t0.publishWriteFused(sv0, w0, deferred, Integer.bitCount(writeMask));
+      // W291: fused single-write publication (Note [W291 Single-TVar Fused Commit]
+      // in TVar) — one call carries the SEQ-bracketed
+      // releases, the post-release census, and the lazy drain; the census
+      // presize is the literal single write, no bitCount.
+      deferred = t0.publishWriteFusedSingle(sv0, w0, deferred);
     }
     note("stm-commit");
     if (deferred != null && !deferred.isEmpty()) {
@@ -4581,6 +4599,17 @@ public final class StmTxn {
       // with a per-watch query on every watch.
       List<StmWatch> watches = fiber.stmWatchTokens;
       int n = watches.size();
+      // W291: the single-watch park (the common 1-TVar retry shape) drains
+      // in one pass through clearWatchesSingle (see Note [W291 Zero-Alloc
+      // Retry Cleanup] in TVar): group pre-cancel, queue removal via the
+      // under-lock core, edge settlement, list clear — exactly the
+      // sequence the two general passes below run for n == 1, with no
+      // second loop, no duplicate-group query, and no monitor re-entry.
+      if (n == 1) {
+        clearWatchesSingle(fiber, watches.get(0));
+        watches.clear();
+        return;
+      }
       StmRetryGroup cancelled = null;
       for (int i = 0; i < n; i++) {
         StmRetryGroup group = watches.get(i).group;
@@ -4596,7 +4625,10 @@ public final class StmTxn {
       boolean lastGroupCancelled = false;
       for (int i = 0; i < n; i++) {
         StmWatch w = watches.get(i);
-        w.tvar.cancelWatch(fiber, w.token);
+        // W291: this section already holds RtsLock, so the under-lock core
+        // runs with no per-watch monitor re-entry (see Note [W291
+        // Zero-Alloc Retry Cleanup] in TVar).
+        w.tvar.cancelWatchLocked(fiber, w.token);
         StmRetryGroup group = w.group;
         if (group == null) {
           continue;
@@ -4610,6 +4642,35 @@ public final class StmTxn {
         }
       }
       watches.clear();
+    }
+  }
+
+  /**
+   * W291: one-pass drain of a single-watch park (see the {@code n == 1}
+   * arm in {@link #clearWatchesOnWake}). Caller holds {@link RtsLock#LOCK}
+   * and owns the (not yet cleared) watch list. The sequence is exactly
+   * the general drain specialized to one watch: group pre-cancel first
+   * (the D-028 cancel boundary — a concurrent claim then finds CANCELLED
+   * and loses), then the under-lock queue removal (which itself settles
+   * the edge when it matches), then the edge settlement the general pass
+   * applies when the edge is not the canonical edge or the group was
+   * cancelled. Settlement is idempotent ({@code tryCancel}), so the
+   * duplicate settle a matching removal already performed is a no-op,
+   * exactly as in the general two-pass form. Zero allocation.
+   */
+  private static void clearWatchesSingle(Fiber fiber, StmWatch w) {
+    StmRetryGroup group = w.group;
+    boolean groupCancelled = false;
+    if (group != null) {
+      group.tryCancelUnderLock();
+      groupCancelled = group.isCancelledUnderLock();
+    }
+    w.tvar.cancelWatchLocked(fiber, w.token);
+    if (group == null) {
+      return;
+    }
+    if (w.edge != group.canonical() || groupCancelled) {
+      w.edge.tryCancel();
     }
   }
 
