@@ -729,6 +729,16 @@ public final class ForeignPtrOps {
    * one that suspends keeps the resume. Partial applications and refusal
    * shapes behave exactly as through the loop, and multi-head lists keep the
    * sequence path untouched.
+   *
+   * <p>Note [ForeignPtr drain bad-label refusal]: {@link #run} dispatches
+   * exactly labels 0 (entry), 1, and 2; any other label faults
+   * deterministically (the {@link SeqCode} sibling shape) instead of falling
+   * through into the entry drain, which would claim the cell and run its
+   * finalizers under a corrupted continuation. Finalizer order itself is
+   * fixed by the install list structure (head-first LIFO; see Note
+   * [ForeignPtr chained install]): the drain claims the cell once and
+   * sequences head-to-tail, so a given install sequence always drains in
+   * the same order.
    */
   static final class DrainCode extends Code {
     static final DrainCode CODE = new DrainCode();
@@ -761,6 +771,12 @@ public final class ForeignPtrOps {
         }
         f.r[0] = env.unitStatic;
         return Abi.RETURN;
+      }
+      if (label != 0) {
+        // Bad resume label (SeqCode precedent): never fall through into the
+        // entry drain, which would claim and run finalizers under a corrupted
+        // continuation instead of faulting deterministically.
+        return f.fault(coldBadDrainLabel(label));
       }
       Object envObj = f.takeR(0);
       Object bx = f.takeR(1);
@@ -802,6 +818,11 @@ public final class ForeignPtrOps {
     // B3: cold arm split for the drain dispatch. drainCase stays under the
     // C2 325-byte inline budget; the C-finalizer arm runs verbatim in the
     // cold helper below with the exact pre-B3 order, faults, and semantics.
+    /** B3 cold refusal: bad drain-resume label (exact SeqCode sibling shape). */
+    private static String coldBadDrainLabel(int label) {
+      return "foreignptr-drain: bad resume label " + label;
+    }
+
     private static int drainCFin(Fiber f, DrainEnv env, Con oc) {
       Object w = singleWeakCell(oc);
       if (w == null) {

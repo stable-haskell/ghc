@@ -98,18 +98,39 @@ public final class MemoryOps {
    * Deterministic allocation-cap guard for the {@link MallocOps} legs:
    * requests above {@link #MAX_MALLOC_BYTES} throw {@link OutOfMemoryError}
    * naming the cap before any allocation attempt, leaving any existing
-   * segment untouched. Negative sizes are the callers' existing refusals and
-   * are not re-decided here.
+   * segment untouched. Total on sentinel inputs: a negative size is refused
+   * loudly ({@link IllegalStateException}, the {@link MallocOps} negative
+   * refusal shape) instead of passing silently to a downstream envelope
+   * check with a different diagnostic, and a null {@code op} answers under
+   * the deterministic label {@code allocation} rather than printing
+   * {@code null} into the refusal. The {@link MallocOps} legs pre-check
+   * negatives with their own messages, so their diagnostics are unchanged.
    */
   public static void requireMallocable(long bytes, String op) {
+    if (bytes < 0) {
+      throw refuseNegative(op, bytes);
+    }
     if (bytes > MAX_MALLOC_BYTES) {
       throw refuseOverCap(op, bytes);
     }
   }
 
+  private static String opLabel(String op) {
+    return op == null ? "allocation" : op;
+  }
+
+  private static IllegalStateException refuseNegative(String op, long bytes) {
+    return new IllegalStateException("REFUSED: " + opLabel(op) + " of negative size " + bytes);
+  }
+
   private static OutOfMemoryError refuseOverCap(String op, long bytes) {
     return new OutOfMemoryError(
-        "REFUSED: " + op + " of " + bytes + " bytes exceeds max malloc cap " + MAX_MALLOC_BYTES);
+        "REFUSED: "
+            + opLabel(op)
+            + " of "
+            + bytes
+            + " bytes exceeds max malloc cap "
+            + MAX_MALLOC_BYTES);
   }
 
   /**
@@ -131,41 +152,56 @@ public final class MemoryOps {
     return false;
   }
 
-  /** Live host-JVM heap bytes in use (MXBean reading, taken now). */
-  public static long heapUsedBytes() {
-    return java.lang.management.ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed();
+  /**
+   * One MXBean usage field, or the {@code -1} undefined sentinel when the
+   * usage reading itself is absent: the MXBean contract lets a usage query
+   * answer null (notably for unmonitored non-heap pools), and dereferencing
+   * it would surface a bare {@code NullPointerException} instead of the
+   * pinned undefined figure. A present reading passes through untouched,
+   * including its own {@code -1} undefined fields.
+   */
+  private static long usageField(boolean heap, int field) {
+    java.lang.management.MemoryUsage usage =
+        heap
+            ? java.lang.management.ManagementFactory.getMemoryMXBean().getHeapMemoryUsage()
+            : java.lang.management.ManagementFactory.getMemoryMXBean().getNonHeapMemoryUsage();
+    if (usage == null) {
+      return -1L;
+    }
+    return switch (field) {
+      case 0 -> usage.getUsed();
+      case 1 -> usage.getCommitted();
+      default -> usage.getMax();
+    };
   }
 
-  /** Live host-JVM heap bytes committed by the JVM (MXBean reading, taken now). */
+  /** Live host-JVM heap bytes in use (MXBean reading, taken now), or {@code -1} when absent. */
+  public static long heapUsedBytes() {
+    return usageField(true, 0);
+  }
+
+  /** Live host-JVM heap bytes committed by the JVM (MXBean reading, taken now), or {@code -1} when absent. */
   public static long heapCommittedBytes() {
-    return java.lang.management.ManagementFactory.getMemoryMXBean()
-        .getHeapMemoryUsage()
-        .getCommitted();
+    return usageField(true, 1);
   }
 
   /** Host-JVM heap max bytes, or {@code -1} when the JVM leaves it undefined. */
   public static long heapMaxBytes() {
-    return java.lang.management.ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getMax();
+    return usageField(true, 2);
   }
 
-  /** Live host-JVM non-heap bytes in use (MXBean reading, taken now). */
+  /** Live host-JVM non-heap bytes in use (MXBean reading, taken now), or {@code -1} when absent. */
   public static long nonHeapUsedBytes() {
-    return java.lang.management.ManagementFactory.getMemoryMXBean()
-        .getNonHeapMemoryUsage()
-        .getUsed();
+    return usageField(false, 0);
   }
 
-  /** Live host-JVM non-heap bytes committed by the JVM (MXBean reading, taken now). */
+  /** Live host-JVM non-heap bytes committed by the JVM (MXBean reading, taken now), or {@code -1} when absent. */
   public static long nonHeapCommittedBytes() {
-    return java.lang.management.ManagementFactory.getMemoryMXBean()
-        .getNonHeapMemoryUsage()
-        .getCommitted();
+    return usageField(false, 1);
   }
 
   /** Host-JVM non-heap max bytes, or {@code -1} when the JVM leaves it undefined. */
   public static long nonHeapMaxBytes() {
-    return java.lang.management.ManagementFactory.getMemoryMXBean()
-        .getNonHeapMemoryUsage()
-        .getMax();
+    return usageField(false, 2);
   }
 }

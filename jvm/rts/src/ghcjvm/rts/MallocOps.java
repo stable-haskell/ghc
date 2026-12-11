@@ -16,9 +16,12 @@ package ghcjvm.rts;
  * segment, so use-after-free throws instead of corrupting memory. Faithful C edges: {@code
  * free(NULL)} (Java {@code null} or {@link Addr#nullAddr()}) is a silent no-op. Target-defined
  * leniency: double-free is a silent no-op through the idempotent close (C calls it
- * undefined behavior; this target never makes it memory-unsafe). Freeing a borrowed or
- * non-native {@code Addr} keeps the owner's loud refusal (fail closed on non-malloc
- * pointers). In-flight safe-io leases keep the existing {@link NativeSegment#close} refusal.
+ * undefined behavior; this target never makes it memory-unsafe). Freeing an interior pointer
+ * ({@code token != 0}) is refused loudly with the segment left open (C calls it undefined
+ * behavior; silently closing the whole owner would destroy the base allocation). Freeing a
+ * borrowed or non-native {@code Addr} keeps the owner's loud refusal (fail closed on
+ * non-malloc pointers). In-flight safe-io leases keep the existing {@link NativeSegment#close}
+ * refusal.
  *
  * <p>No errno: neither leg touches {@link DeviceErrno}. No FFM table rows: allocation rides
  * the existing {@link NativeSegment} constructor.
@@ -103,6 +106,9 @@ public final class MallocOps {
     if (!(ptr.owner instanceof NativeSegment seg)) {
       throw new IllegalStateException("REFUSED: free of non-native Addr");
     }
+    if (ptr.token != 0L) {
+      throw coldInteriorFree(ptr.token);
+    }
     // D-069/D-083: libc-heap borrows (calloc/malloc/realloc/...) free via the
     // cached libc free handle; ordinary external borrows (symbols, stubs)
     // fall through to seg.close() which refuses borrowed closes.
@@ -134,6 +140,10 @@ public final class MallocOps {
    * {@link #free} entry. The message is byte-identical to the pre-B3
    * inline string.
    */
+  private static IllegalStateException coldInteriorFree(long token) {
+    return new IllegalStateException("REFUSED: free of interior pointer at offset " + token);
+  }
+
   private static IllegalStateException coldLibcFreeFailed(Throwable t) {
     return new IllegalStateException("FFI libc free failed: " + t, t);
   }
@@ -159,9 +169,13 @@ public final class MallocOps {
    *   segment (target-defined; C leaves it implementation-defined).
    *   <li>{@code realloc(ptr, size)}: C {@code realloc} semantics. A
    *   negative {@code size} is refused loudly (the old segment stays open
-   *   and usable). A null {@code ptr} allocates fresh (like {@link
-   *   #malloc}); size zero frees {@code ptr} and answers {@code nullAddr}
-   *   (target-defined; C allows either NULL or a freeable minimum). Any
+   *   and usable). A null {@code ptr} with a positive size allocates fresh
+   *   (like {@link #malloc}); size zero is uniform for every pointer shape:
+   *   it frees a non-null {@code ptr} and answers {@code nullAddr} —
+   *   including for a null {@code ptr}, so {@code realloc(NULL, 0)} never
+   *   mints a distinct empty allocation that {@code realloc(p, 0)}'s NULL
+   *   answer would disagree with (target-defined; C allows either NULL or
+   *   a freeable minimum). Any
    *   other resize copies {@code min(old, new)} bytes into a fresh segment
    *   and frees the old owner. Interior pointers ({@code token != 0}),
    *   closed (use-after-free) segments, and non-native carriers are
@@ -233,12 +247,14 @@ public final class MallocOps {
       }
     }
     MemoryOps.requireMallocable(newSize, "realloc");
+    if (newSize == 0L) {
+      if (!nullPtr) {
+        free(ptr);
+      }
+      return Addr.nullAddr();
+    }
     if (nullPtr) {
       return malloc(newSize);
-    }
-    if (newSize == 0L) {
-      free(ptr);
-      return Addr.nullAddr();
     }
     if (seg.isLibcHeapBorrow()) {
       return libcReallocBorrow(seg, newSize);
