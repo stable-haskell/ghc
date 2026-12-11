@@ -339,4 +339,10 @@ release completion claims still require their actual technical outcomes.
   preflight/planner/triage scripts ahead of live builds; keep `INV-QUAL-007`
   triads concise (`<=150` LOC behavioral tests) and keep `>=40%` of wave LOC in
   real compiler/RTS code.
+- **Pause Routine `graal-jar` Pixel Sweeps Until `temurin-jar` Reaches 100%
+  (User Decision, 2026-12-11):** Because `temurin-jar` and `graal-jar` track
+  at exact failure parity (`853` vs `853` FAIL), pause routine `graal-jar`
+  Pixel sweeps until `temurin-jar` reaches 100% conformance, then run a final
+  `graal-jar` parity validation sweep. Redirect the freed Darwin Mac capacity
+  to quiet-host `INV-TEST-004` perf sweeps and faster `temurin-jar` runs.
 
