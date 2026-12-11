@@ -33,4 +33,9 @@
 0033-typecheck-apply-GADT-branch-facts-before-reducing-fa.patch	typecheck	Apply GADT branch facts before reducing families and accept a definite open-family match
 0034-typecheck-improve-stuck-equalities-through-injectivi.patch	typecheck	Improve stuck equalities through injectivity annotations
 0035-typecheck-allow-type-changing-record-updates-error-f.patch	typecheck	Allow type-changing record updates and error when a constructor lacks the field
-0036-runtime-collect-at-a-soft-cell-limit.patch	runtime	Collect at a -g soft cell limit so a large -H reservation is not filled before the first GC
+0036-typecheck-reduce-saturated-family-applications-befor.patch	typecheck	Reduce saturated family applications before splitting an application in unifyR (P3)
+0037-typecheck-stop-superclass-expansion-cycles-reduce-fa.patch	typecheck	Stop superclass expansion cycles and reduce families in given constraints (P5)
+0038-eval.c-add-g-soft-GC-limit-with-gc_free_floor-hyster.patch	runtime	Add -g soft GC limit with gc_free_floor hysteresis to prevent soft-GC storms
+0039-typecheck-fix-injective-family-loop-index-constraint.patch	typecheck	Fix injective-family rigid restart loop, index constraint solver, batch addEq, and memoize matchFamEqn
+0040-compile-memoize-hs-boot-modules-in-session-memory.patch	compile	Memoize hs-boot modules in session memory
+0041-cache-split-combinator-sidecar-for-fno-code-RSS-redu.patch	cache	Split combinator sidecar in .mhscache to cut -fno-code RSS

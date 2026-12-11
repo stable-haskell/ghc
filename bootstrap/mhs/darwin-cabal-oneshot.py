@@ -3,18 +3,18 @@
 
 A cell is 16 bytes. +RTS -H600M -K64M reserves 9.6GB and mhs does not
 collect until that heap is nearly full, so Phase 5 swap-stalls
-macos-latest (run 48402465539). -H400M (6.4GB) does fit. Reloading the
-194MB stage-3 cache used to die with ERR: alloc_node (run 48461486499)
-because the cache parser cannot GCCHECK; patch 0036 collects once when
-the free map is empty. Skipping stage 3 and stage 4 and linking Main
-from the stage-2 cache at -H500M -g360M did not: that reservation is
-8GB, and the link compiled every skipped module with no output until
-the 360-minute cap (run 48552697855).
+macos-latest (run 48402465539). -H400M (6.4GB) does fit, and adding
+-g240M (patch 0038, gc_free_floor hysteresis) keeps live RSS well below
+the 7GB runner cap.
 
-Keep every stage. Rewrite all four +RTS sites to -H400M -K8M -g240M so
-compilation collects around 3.84GB instead of sitting on a 6.4GB heap.
-The cabal pin's eval.c rejects -g; apply patch 0036 after its checkout.
-Linux does not run this script.
+Even more importantly, stock build-cabal-mhs.sh runs every checkpoint
+stage with `-c -o "$MHS_WORK_DIR/${name}.c"` and then deletes the .c
+file, which forces mhs to load ~190MB of combinators into RAM on every
+stage reload. Switching the MicroHs checkout to our patched b8f17c8b
+series (0001..0041, including patch 0041's split combinator sidecar)
+and running intermediate checkpoints with `-fno-code` keeps combinators
+on disk until the final link, eliminating both swap-stalls and
+`ERR: heap exhausted` on Darwin. Linux does not run this script.
 """
 
 import sys
@@ -22,16 +22,21 @@ from pathlib import Path
 
 OLD = "+RTS -H600M -K64M -RTS"
 DARWIN = "+RTS -H400M -K8M -g240M -RTS"
-# cabal's build_toolchain checks this pin out, then compiles eval.c twice
-# (stage-0 install and the self-hosted mhs). Both must see patch 0036.
+OLD_COMMIT = 'MHS_COMMIT="${MHS_COMMIT:-4be0a3cd}"\n'
+NEW_COMMIT = 'MHS_COMMIT="${MHS_COMMIT:-b8f17c8b}"\n'
 CHECKOUT = '    git -C "$MHS_SRC_DIR" checkout "$MHS_COMMIT"\n'
-SOFT_LIMIT = (
+APPLY_PATCHES = (
     '    git -C "$MHS_SRC_DIR" checkout "$MHS_COMMIT"\n'
-    "    # darwin-oneshot: cabal pin eval.c rejects -g; patch 0036 adds it\n"
-    '    git -C "$MHS_SRC_DIR" apply \\\n'
-    '      "$GITHUB_WORKSPACE/bootstrap/mhs/patches/microhs/'
-    '0036-runtime-collect-at-a-soft-cell-limit.patch"\n'
+    "    # darwin-oneshot: apply GHC Stage 1 MicroHs patches (soft-GC -g + sidecar cache)\n"
+    '    for p in "$GITHUB_WORKSPACE"/bootstrap/mhs/patches/microhs/*.patch; do\n'
+    '      git -C "$MHS_SRC_DIR" apply "$p"\n'
+    "    done\n"
 )
+OLD_SELF_CMD = 'MHSDIR=. ./bin/mhs -z -i -imhs -isrc -i"$stage0_shim" -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c'
+NEW_SELF_CMD = 'MHSDIR=. ./bin/mhs +RTS -H150M -RTS -z -i -imhs -isrc -i"$stage0_shim" -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c'
+OLD_STEP_CMD = '"$MHS_BIN" +RTS -H600M -K64M -RTS "${flags[@]}" -c -o "$MHS_WORK_DIR/${name}.c" "$mod"'
+NEW_STEP_CMD = '"$MHS_BIN" +RTS -H400M -K8M -g240M -RTS "${flags[@]}" -fno-code "$mod"'
+
 # Must stay live. Commenting these out folds their modules into the link.
 STAGES = (
     "step_mhs stage1 ",
@@ -55,16 +60,21 @@ def die(msg: str) -> None:
 
 
 def rewrite(text: str) -> str:
-    if OLD not in text:
-        die(f"expected {OLD}")
+    if OLD_COMMIT not in text:
+        die(f"expected {OLD_COMMIT.strip()}")
     if text.count(CHECKOUT) != 1:
         die(f"expected one MicroHs checkout, found {text.count(CHECKOUT)}")
-    text = text.replace(CHECKOUT, SOFT_LIMIT, 1)
-    if text.count("0036-runtime-collect-at-a-soft-cell-limit.patch") != 1:
-        die("soft-limit patch apply was not unique")
+    if text.count(OLD_STEP_CMD) != 1:
+        die(f"expected one step_mhs compile command, found {text.count(OLD_STEP_CMD)}")
+    if text.count(OLD_SELF_CMD) != 1:
+        die(f"expected one self-compile command, found {text.count(OLD_SELF_CMD)}")
+    text = text.replace(OLD_COMMIT, NEW_COMMIT, 1)
+    text = text.replace(CHECKOUT, APPLY_PATCHES, 1)
+    text = text.replace(OLD_SELF_CMD, NEW_SELF_CMD, 1)
+    text = text.replace(OLD_STEP_CMD, NEW_STEP_CMD, 1)
     n = text.count(OLD)
-    if n != 4:
-        die(f"expected 4 {OLD} sites, found {n}")
+    if n != 3:
+        die(f"expected 3 remaining {OLD} sites, found {n}")
     text = text.replace(OLD, DARWIN)
     if "H600M" in text or "K64M" in text or "H500M" in text:
         die("old heap flag survived the rewrite")
@@ -84,7 +94,7 @@ def main() -> None:
     path = Path(sys.argv[1])
     new = rewrite(path.read_text())
     path.write_text(new)
-    print(f"darwin-cabal-oneshot: {path} staged build, {DARWIN}")
+    print(f"darwin-cabal-oneshot: {path} staged -fno-code sidecar build, {DARWIN}")
 
 
 if __name__ == "__main__":
