@@ -252,6 +252,90 @@ final class MemchrIntrinsic {
     return -1L;
   }
 
+  /** Fused SWAR hit mask of {@code w} against two repeated needles. */
+  private static long anyHit2(long w, long rep1, long rep2) {
+    return swarHit(w, rep1) | swarHit(w, rep2);
+  }
+
+  /**
+   * First index in {@code a[off, off+len)} of either needle, or -1.
+   * W286-e11 zero-allocation twin of {@link #indexOfAny(byte[], int, int,
+   * byte[])} for the fixed two-needle case (JSON quote/backslash): both
+   * repeated-needle words live in locals, so the scan allocates nothing
+   * (no needle array, no repeated-word array). 4-word unroll, scalar tail.
+   */
+  static long indexOfAny2(byte[] a, int off, int len, byte n1, byte n2) {
+    if (a == null || len < 0) {
+      throw new IllegalArgumentException("REFUSED: memchrIntrinsicAny2 null/negative span");
+    }
+    long rep1 = (n1 & 0xFFL) * ONES;
+    long rep2 = (n2 & 0xFFL) * ONES;
+    int end = off + len;
+    int at = off;
+    while (at + 32 <= end) { // 4-word unroll: four loads, fused hit tests
+      long h0 = anyHit2(wordAt(a, at), rep1, rep2);
+      long h1 = anyHit2(wordAt(a, at + 8), rep1, rep2);
+      long h2 = anyHit2(wordAt(a, at + 16), rep1, rep2);
+      long h3 = anyHit2(wordAt(a, at + 24), rep1, rep2);
+      if (h0 != 0L) return (at - off) + (Long.numberOfTrailingZeros(h0) >>> 3);
+      if (h1 != 0L) return (at - off) + 8 + (Long.numberOfTrailingZeros(h1) >>> 3);
+      if (h2 != 0L) return (at - off) + 16 + (Long.numberOfTrailingZeros(h2) >>> 3);
+      if (h3 != 0L) return (at - off) + 24 + (Long.numberOfTrailingZeros(h3) >>> 3);
+      at += 32;
+    }
+    while (at + 8 <= end) {
+      long hit = anyHit2(wordAt(a, at), rep1, rep2);
+      if (hit != 0L) {
+        return (at - off) + (Long.numberOfTrailingZeros(hit) >>> 3);
+      }
+      at += 8;
+    }
+    while (at < end) {
+      if (a[at] == n1 || a[at] == n2) {
+        return at - off;
+      }
+      at++;
+    }
+    return -1L;
+  }
+
+  /** Segment twin of {@link #indexOfAny2(byte[], int, int, byte, byte)}. */
+  static long indexOfAny2(MemorySegment seg, long off, long len, byte n1, byte n2) {
+    if (seg == null || len < 0L) {
+      throw new IllegalArgumentException("REFUSED: memchrIntrinsicAny2 null/negative span");
+    }
+    long rep1 = (n1 & 0xFFL) * ONES;
+    long rep2 = (n2 & 0xFFL) * ONES;
+    long end = off + len;
+    long at = off;
+    while (at + 32L <= end) { // 4-word unroll twin of the byte[] lane
+      long h0 = anyHit2(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at), rep1, rep2);
+      long h1 = anyHit2(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at + 8L), rep1, rep2);
+      long h2 = anyHit2(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at + 16L), rep1, rep2);
+      long h3 = anyHit2(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at + 24L), rep1, rep2);
+      if (h0 != 0L) return (at - off) + (Long.numberOfTrailingZeros(h0) >>> 3);
+      if (h1 != 0L) return (at - off) + 8L + (Long.numberOfTrailingZeros(h1) >>> 3);
+      if (h2 != 0L) return (at - off) + 16L + (Long.numberOfTrailingZeros(h2) >>> 3);
+      if (h3 != 0L) return (at - off) + 24L + (Long.numberOfTrailingZeros(h3) >>> 3);
+      at += 32L;
+    }
+    while (at + 8L <= end) {
+      long hit = anyHit2(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at), rep1, rep2);
+      if (hit != 0L) {
+        return (at - off) + (Long.numberOfTrailingZeros(hit) >>> 3);
+      }
+      at += 8L;
+    }
+    while (at < end) {
+      byte b = seg.get(ValueLayout.JAVA_BYTE, at);
+      if (b == n1 || b == n2) {
+        return at - off;
+      }
+      at++;
+    }
+    return -1L;
+  }
+
   /**
    * Break index for a byte-equality split: the span of leading bytes
    * {@code != needle} ({@code ByteString.span (/= b)} / {@code breakByte b}

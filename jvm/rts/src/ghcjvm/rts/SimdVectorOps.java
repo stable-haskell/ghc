@@ -1005,19 +1005,22 @@ final class SimdVectorOps {
   }
 
   private static int indexOfByteScalar(long[] words, int byteOffset, int length, byte target) {
+    // W286-e11: one SWAR hit test per word in every lane, including the
+    // unaligned head and the partial tail word; the hit byte is decoded
+    // with a single trailing-zero count instead of a per-byte recheck.
+    // Head/tail hits are masked to the valid byte count, so lanes past
+    // the span never report. Zero allocation: locals only.
     long bcast = (target & 0xFFL) * ONES;
     int wordOff = byteOffset >>> 3;
     int headSkip = byteOffset & 7;
     int remaining = length;
     int base = byteOffset;
     if (headSkip != 0) {
-      long w = words[wordOff] >>> (headSkip * 8);
+      long v = (words[wordOff] >>> (headSkip * 8)) ^ bcast;
       int take = Math.min(8 - headSkip, remaining);
-      for (int i = 0; i < take; i++) {
-        if ((byte) (w & 0xFFL) == target) {
-          return base + i;
-        }
-        w >>>= 8;
+      long h = ((v - ONES) & ~v & HIGH) & ((1L << (take << 3)) - 1L);
+      if (h != 0) {
+        return base + (Long.numberOfTrailingZeros(h) >>> 3);
       }
       wordOff++;
       base += take;
@@ -1028,19 +1031,17 @@ final class SimdVectorOps {
       long v = words[wordOff + i] ^ bcast;
       long h = (v - ONES) & ~v & HIGH;
       if (h != 0) {
-        long w = words[wordOff + i];
-        for (int k = 0; k < 8; k++) {
-          if ((byte) (w & 0xFFL) == target) {
-            return base + i * 8 + k;
-          }
-          w >>>= 8;
-        }
+        return base + i * 8 + (Long.numberOfTrailingZeros(h) >>> 3);
       }
     }
-    int tailStart = (wordOff + full) * 8;
-    for (int k = 0; k < (remaining & 7); k++) {
-      if ((byte) (byteAt(words, tailStart + k) & 0xFFL) == target) {
-        return tailStart + k;
+    int tail = remaining & 7;
+    if (tail != 0) {
+      // checkBytes proved at least one valid byte in this word, so the
+      // whole-word load is in bounds; mask the hit to the tail bytes.
+      long v = words[wordOff + full] ^ bcast;
+      long h = ((v - ONES) & ~v & HIGH) & ((1L << (tail << 3)) - 1L);
+      if (h != 0) {
+        return base + full * 8 + (Long.numberOfTrailingZeros(h) >>> 3);
       }
     }
     return -1;
@@ -1084,13 +1085,11 @@ final class SimdVectorOps {
       Object mask = MH_COMPARE_NE.invoke(h, zeroVec);
       int first = (int) MH_FIRST_TRUE.invoke(mask);
       if (first < lanes) {
-        long w = words[wordOff + i + first];
-        for (int k = 0; k < 8; k++) {
-          if ((byte) (w & 0xFFL) == target) {
-            noteVectorCall();
-            return base + (i + first) * 8 + k;
-          }
-          w >>>= 8;
+        long hv = words[wordOff + i + first] ^ bcast;
+        long hh = (hv - ONES) & ~hv & HIGH;
+        if (hh != 0) {
+          noteVectorCall();
+          return base + (i + first) * 8 + (Long.numberOfTrailingZeros(hh) >>> 3);
         }
       }
     }
@@ -1098,14 +1097,8 @@ final class SimdVectorOps {
       long v = words[wordOff + i] ^ bcast;
       long h = (v - ONES) & ~v & HIGH;
       if (h != 0) {
-        long w = words[wordOff + i];
-        for (int k = 0; k < 8; k++) {
-          if ((byte) (w & 0xFFL) == target) {
-            noteVectorCall();
-            return base + i * 8 + k;
-          }
-          w >>>= 8;
-        }
+        noteVectorCall();
+        return base + i * 8 + (Long.numberOfTrailingZeros(h) >>> 3);
       }
     }
     int tailStart = (wordOff + full) * 8;

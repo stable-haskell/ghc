@@ -436,18 +436,21 @@ final class ByteStringOps {
     try {
       Object owner = span.contents.owner;
       long base = span.contents.token;
-      byte[] needles = {(byte) needle1, (byte) needle2};
+      // W286-e11: zero-allocation fused two-needle SWAR lane (the prior
+      // fresh byte[] needle array allocated on every call).
       if (owner instanceof byte[] bytes) {
         if (base < 0L || base > bytes.length || span.n > bytes.length - base
             || span.n > Integer.MAX_VALUE) {
           return NO_PROGRESS;
         }
-        hit = MemchrIntrinsic.indexOfAny(bytes, (int) base, (int) span.n, needles);
+        hit = MemchrIntrinsic.indexOfAny2(bytes, (int) base, (int) span.n,
+            (byte) needle1, (byte) needle2);
       } else if (owner instanceof NativeSegment seg && !seg.isClosed()) {
         if (base < 0L || span.n > seg.byteSize() - base) {
           return NO_PROGRESS;
         }
-        hit = MemchrIntrinsic.indexOfAny(seg.segmentOpen(), base, span.n, needles);
+        hit = MemchrIntrinsic.indexOfAny2(seg.segmentOpen(), base, span.n,
+            (byte) needle1, (byte) needle2);
       } else {
         return NO_PROGRESS;
       }
