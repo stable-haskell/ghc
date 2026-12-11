@@ -71,8 +71,12 @@ module ClrIlcPipeline
   , nativeLinkerRspB8
   , nativeLinkerRspChecked
   , verifyIlcResponseFile
+  , verifyNativeLinkerRsp
+  , verifyRootDescriptorXmlB3
   , confineIlcInputs
   , aotBundleFiles
+  , aotBundleFilesChecked
+  , linkerToolFor
   , peCoffStubBytes
   , machoStubBytes
   , elfStubBytes
@@ -100,7 +104,7 @@ module ClrIlcPipeline
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Data.Char (isAlpha)
+import Data.Char (isAlpha, isControl, isSpace, toLower)
 import Data.List (isPrefixOf, isSuffixOf, sort, sortBy)
 import Data.Ord (comparing)
 import CodeAtom (ArchABI (..), CodeAtom, mkAtom)
@@ -386,6 +390,8 @@ rootDescriptorXmlB3Checked
   :: String -> [String] -> [String] -> [String] -> [String] -> Either String String
 rootDescriptorXmlB3Checked app entryPoints ffiExports hotClosures coldClosures
   | null app = Left "refusing empty app name for B3 root descriptor"
+  | any isBlankOrControl (entryPoints ++ ffiExports ++ hotClosures ++ coldClosures) =
+      Left "refusing blank or control-character root descriptor token"
   | not (null overlap) =
       Left ("refusing hot/cold closure overlap: " ++ unwords overlap)
   | otherwise =
@@ -393,6 +399,13 @@ rootDescriptorXmlB3Checked app entryPoints ffiExports hotClosures coldClosures
   where
     hotSet = sortedNubB8 hotClosures
     overlap = intersectSortedB11 (sortedNubB8 coldClosures) hotSet
+
+-- | True for a descriptor\/flag token that cannot name a root: blank
+-- (empty or all-whitespace) or carrying a control character, which
+-- would inject extra lines into the line-oriented @.rd.xml@ and
+-- response-file formats when emitted verbatim.
+isBlankOrControl :: String -> Bool
+isBlankOrControl s = all isSpace s || any isControl s
 
 -- | Exact @ilc@ response file (@<app>.ilc.rsp@) for one RID.
 -- Deterministic: fixed flag order, sorted extra references.
@@ -431,6 +444,8 @@ ilcResponseFileB8 app rid extraRefs =
 ilcResponseFileChecked :: String -> TargetRid -> [String] -> Either String String
 ilcResponseFileChecked app rid extraRefs
   | null app = Left "refusing empty app name for ilc response file"
+  | isBlankOrControl app =
+      Left "refusing blank or control-character app name for ilc response file"
   | otherwise = do
       confined <- confineIlcInputs extraRefs
       Right (ilcResponseFile app rid confined)
@@ -443,15 +458,45 @@ ilcResponseFileChecked app rid extraRefs
 verifyIlcResponseFile :: String -> String -> TargetRid -> [String] -> Either String ()
 verifyIlcResponseFile content app rid extraRefs = do
   canonical <- ilcResponseFileChecked app rid extraRefs
-  case content == canonical of
-    True -> Right ()
-    False -> Left (firstDiff content canonical)
+  verifyCanonicalText "ilc response file" content canonical
+
+-- | Re-parse a candidate native-linker response file against the
+-- canonical emission for @(app, rid, objects)@: exact equality with
+-- the first differing line reported, as for 'verifyIlcResponseFile'.
+-- A swapped RID, reordered or duplicated object line, an injected
+-- extra line, or a confinement violation in the inputs fails closed.
+verifyNativeLinkerRsp
+  :: String -> String -> TargetRid -> [FilePath] -> Either String ()
+verifyNativeLinkerRsp content app rid objects = do
+  canonical <- nativeLinkerRspChecked app rid objects
+  verifyCanonicalText "native linker response file" content canonical
+
+-- | Re-parse a candidate B3 root descriptor against the canonical
+-- emission for its inputs: exact equality with the first differing
+-- line reported. A tampered root (added, dropped, or reclassified
+-- hot\/cold), a swapped app name, or a blank\/overlapping input set
+-- fails closed.
+verifyRootDescriptorXmlB3
+  :: String -> String -> [String] -> [String] -> [String] -> [String]
+  -> Either String ()
+verifyRootDescriptorXmlB3 content app entryPoints ffiExports hotClosures coldClosures = do
+  canonical <- rootDescriptorXmlB3Checked
+    app entryPoints ffiExports hotClosures coldClosures
+  verifyCanonicalText "B3 root descriptor" content canonical
+
+-- | Exact-equality verification of a generated text artifact against
+-- its canonical emission, reporting the first differing line.
+verifyCanonicalText :: String -> String -> String -> Either String ()
+verifyCanonicalText label content canonical
+  | content == canonical = Right ()
+  | otherwise = Left (firstDiff content canonical)
   where
     firstDiff :: String -> String -> String
     firstDiff got want = case mismatch (lines got) (lines want) 1 of
-      Nothing -> "ilc response file differs (line count or trailing newline)"
+      Nothing ->
+        label ++ " differs (line count or trailing newline)"
       Just (n, g, w) ->
-        "ilc response file line " ++ show n
+        label ++ " line " ++ show n
           ++ ": got " ++ show g ++ ", want " ++ show w
     mismatch :: [String] -> [String] -> Int -> Maybe (Int, String, String)
     mismatch (g : gs) (w : ws) n
@@ -504,6 +549,8 @@ confineIlcInputs refs = do
 nativeLinkerRspChecked :: String -> TargetRid -> [FilePath] -> Either String String
 nativeLinkerRspChecked app rid objects
   | null app = Left "refusing empty app name for native linker response file"
+  | isBlankOrControl app =
+      Left "refusing blank or control-character app name for native linker response file"
   | otherwise = do
       confined <- confineIlcInputs objects
       Right (nativeLinkerRsp app rid confined)
@@ -516,6 +563,15 @@ aotBundleFiles app rid =
   , app ++ ".ilc.rsp"
   , app ++ "." ++ ridName rid ++ ".link.rsp"
   ]
+
+-- | Checked AOT bundle member names: the app name must pass
+-- 'validateAssemblyName' and every emitted member name must stay
+-- confined to the build directory, fail-closed. The unchecked
+-- 'aotBundleFiles' remains for callers that already validated.
+aotBundleFilesChecked :: String -> TargetRid -> Either String [FilePath]
+aotBundleFilesChecked app rid = do
+  validApp <- validateAssemblyName app
+  mapM confineOutputPath (aotBundleFiles validApp rid)
 
 -- ------------------------------------------------------------ stubs
 
@@ -584,10 +640,14 @@ verifyElfStub bs = verifyElf ElfPie ElfX86_64 bs >> Right ()
 -- ------------------------------------------------------------ confinement
 
 -- | True when an output path is confined: relative, with no @..@
--- segment (across both @\/@ and @\\@) and no POSIX or Windows drive/UNC prefix.
+-- segment (across both @\/@ and @\\@), no POSIX or Windows drive/UNC
+-- prefix, and no control character (a newline or tab in a path would
+-- inject extra lines into the line-oriented response files this
+-- module emits).
 isConfinedPath :: FilePath -> Bool
 isConfinedPath p =
   not (null p)
+    && not (any isControl p)
     && not (isAbs p)
     && ".." `notElem` splitPath p
   where
@@ -607,6 +667,8 @@ isConfinedPath p =
 -- | Confine an output path to the build directory ('Left' on escape).
 confineOutputPath :: FilePath -> Either String FilePath
 confineOutputPath p
+  | any isControl p =
+      Left ("refusing path with control character: " ++ p)
   | "://" `isInfixOf'` p = Left ("refusing remote path: " ++ p)
   | not (isConfinedPath p) = Left ("refusing unconfined path: " ++ p)
   | otherwise = Right p
@@ -709,6 +771,8 @@ validateIlcCapFlags flags
   | hasDup (sort flags) =
       Left "refusing duplicated ilc capability flags"
   | otherwise = do
+      checkFlagTokens flags
+      checkRefFlags flags
       checkTrimModes (trimModes flags)
       checkRidFlags (ridFlags flags)
       Right flags
@@ -742,20 +806,43 @@ validateIlcCapFlags flags
       Nothing -> Left ("refusing unknown ilc runtimeidentifier: " ++ rid)
     checkRidFlags rids =
       Left ("refusing conflicting ilc runtimeidentifiers: " ++ unwords rids)
+    -- A flag token is one response-file token: embedded whitespace
+    -- or a control character would split it into extra injected
+    -- lines when emitted, so such flags refuse fail-closed.
+    checkFlagTokens :: [String] -> Either String ()
+    checkFlagTokens fs = case filter (any isSpace) fs of
+      (bad : _) ->
+        Left ("refusing ilc capability flag with whitespace: " ++ bad)
+      [] -> Right ()
+    -- Reference flags (@-r:<path>@, the shape 'ilcResponseFile'
+    -- emits) must name confined build-directory inputs: an absolute,
+    -- traversal, or remote reference would read outside the build.
+    checkRefFlags :: [String] -> Either String ()
+    checkRefFlags fs = mapM_ confineOutputPath (refPaths fs)
+    refPaths :: [String] -> [FilePath]
+    refPaths fs =
+      [drop (length refPrefix) f | f <- fs, refPrefix `isPrefixOf` f]
+    refPrefix :: String
+    refPrefix = "-r:"
 
--- | Validate an AOT assembly simple name fail-closed: non-empty
--- (missing), confined to the build directory via
--- 'confineOutputPath' (absolute paths, @..@ escapes, and remote URLs
--- are refused), free of path separators (an assembly name is not a
--- path), and free of @.dll@\/@.exe@ suffixes (the pipeline appends
--- extensions itself via 'aotBundleFiles').
+-- | Validate an AOT assembly simple name fail-closed: non-empty and
+-- non-blank (missing), neither @"."@ nor confined-path escapes
+-- (absolute paths, @..@ escapes, control characters, and remote URLs
+-- via 'confineOutputPath' are refused), free of path separators (an
+-- assembly name is not a path), and free of @.dll@\/@.exe@ suffixes
+-- in any letter case (the pipeline appends extensions itself via
+-- 'aotBundleFiles').
 validateAssemblyName :: String -> Either String String
 validateAssemblyName "" = Left "refusing empty assembly name"
-validateAssemblyName app = do
-  confined <- confineOutputPath app
-  checkSeparators confined
-  checkSuffix confined
-  Right confined
+validateAssemblyName app
+  | all isSpace app = Left "refusing blank assembly name"
+  | app == "." =
+      Left "refusing assembly name '.': not a simple name"
+  | otherwise = do
+      confined <- confineOutputPath app
+      checkSeparators confined
+      checkSuffix confined
+      Right confined
   where
     checkSeparators :: String -> Either String ()
     checkSeparators s
@@ -766,7 +853,7 @@ validateAssemblyName app = do
     isSep c = c == '/' || c == '\\' || c == ':'
     checkSuffix :: String -> Either String ()
     checkSuffix s
-      | any (`isSuffixOf` s) [".dll", ".exe", ".DLL", ".EXE"] =
+      | any (`isSuffixOf` map toLower s) [".dll", ".exe"] =
           Left ("refusing assembly name with binary suffix: " ++ s)
       | otherwise = Right ()
 
@@ -796,6 +883,8 @@ validateStructLayout :: String -> Int -> [StructFieldLayout] -> Either String In
 validateStructLayout name total fields
   | null name =
       Left "refusing struct layout with empty type name"
+  | all isSpace name =
+      Left "refusing struct layout with blank type name"
   | total <= 0 =
       Left ("refusing struct layout with non-positive size: " ++ show total)
   | total > maxStructTotalBytes =

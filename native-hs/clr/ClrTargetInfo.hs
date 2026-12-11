@@ -49,6 +49,8 @@ module ClrTargetInfo
   , renderCppDefinesB11
   , renderCppDefinesB3
   , clrValidateTarget
+  , clrMaxTargetVersion
+  , parseNatBoundedW288
   , parseNatB9
   , clrIsFixedSingleCap
   , clrLeakedHostMacros
@@ -116,9 +118,12 @@ isInfixOfFoldCaseB9 needle hay
       toLower n == toLower h && startsHere ns hs
 
 -- | Exact GHC-compatible @--info@ key-value list for the bindist.
+-- The @Target platform@ field names the selected bindist triple via
+-- 'clrTargetTripleFor', so the AOT bindist reports
+-- @clr-unknown-net10-aot@ rather than the JIT triple.
 clrInfoFields :: Bool -> [(String, String)]
-clrInfoFields _isAot =
-  [ ("Target platform", "clr-unknown-net10")
+clrInfoFields isAot =
+  [ ("Target platform", clrTargetTripleFor isAot)
   , ("Target arch", "ArchCLR")
   , ("Target OS", "OSNet \"10\"")
   , ("Have native code generator", "YES")
@@ -205,15 +210,70 @@ renderCppDefinesB3 isAot = renderCppDefinesB11 isAot ""
 clrLeakedHostMacrosB3 :: [String] -> [String]
 clrLeakedHostMacrosB3 = clrLeakedHostMacrosB11
 
--- | Validate @-fclr-target=N@: digits only and @N >= 10@ (.NET 10 baseline).
+-- | Largest @-fclr-target=N@ value accepted overflow-safely: the
+-- signed 32-bit ceiling, so the parsed version is representable on
+-- every supported @Int@ width and can never wrap.
+clrMaxTargetVersion :: Int
+clrMaxTargetVersion = 2147483647
+
+-- | Outcome of the bounded target-version parse: a value, an
+-- over-range digit string, or a non-digit\/empty input.
+data TargetNatParse
+  = TargetNatOk Int
+  | TargetNatOverflow
+  | TargetNatInvalid
+  deriving (Eq, Show)
+
+-- | Parse a digit string with a capped accumulator: unlike
+-- 'parseNatB9' (whose documented wraparound on overflowing digit
+-- strings can alias a huge version onto a small accepted one, e.g.
+-- @18446744073709551626@ wrapping to @10@), any value above
+-- 'clrMaxTargetVersion' is 'TargetNatOverflow' and the accumulation
+-- stops there, so adversarial digit strings cost O(1) extra work
+-- past the cap regardless of length.
+parseTargetNatW288 :: String -> TargetNatParse
+parseTargetNatW288 = go 0 False
+  where
+    go :: Int -> Bool -> String -> TargetNatParse
+    go acc seen []
+      | seen = TargetNatOk acc
+      | otherwise = TargetNatInvalid
+    go acc _ (c : cs)
+      | isDigit c =
+          let digitI = toInteger (fromEnum c - fromEnum '0')
+              accNextI = toInteger acc * 10 + digitI
+          in if accNextI > toInteger clrMaxTargetVersion
+            then TargetNatOverflow
+            else
+              let accNext = fromInteger accNextI
+              in accNext `seq` go accNext True cs
+      | otherwise = TargetNatInvalid
+
+-- | Parse a non-empty digit string overflow-safely: 'Just' the
+-- value when it fits within 'clrMaxTargetVersion', 'Nothing' for
+-- empty, non-digit, or over-range inputs (never a wrapped value).
+parseNatBoundedW288 :: String -> Maybe Int
+parseNatBoundedW288 raw = case parseTargetNatW288 raw of
+  TargetNatOk n -> Just n
+  TargetNatOverflow -> Nothing
+  TargetNatInvalid -> Nothing
+
+-- | Validate @-fclr-target=N@: digits only, within
+-- 'clrMaxTargetVersion' (over-range digit strings refuse instead of
+-- wrapping, see 'parseNatBoundedW288'), and @N >= 10@ (.NET 10
+-- baseline). Sane inputs keep the exact legacy verdicts and
+-- messages; only previously-wrapping corrupt inputs change.
 -- (see Note [Tier9 B3 Target Probes]).
 clrValidateTarget :: String -> Either String Int
-clrValidateTarget raw = case parseNatB9 raw of
-  Just n
+clrValidateTarget raw = case parseTargetNatW288 raw of
+  TargetNatOk n
     | n >= 10 -> Right n
     | otherwise ->
         Left ("-fclr-target=" ++ raw ++ " refused: need >= 10 (.NET 10 baseline)")
-  Nothing
+  TargetNatOverflow ->
+    Left ("-fclr-target=" ++ raw
+      ++ " refused: version exceeds maximum " ++ show clrMaxTargetVersion)
+  TargetNatInvalid
     | null raw -> Left "-fclr-target wants a version number (want 10)"
     | otherwise -> Left ("-fclr-target wants a numeric version, got: " ++ raw)
 

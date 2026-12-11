@@ -21,6 +21,10 @@ module CilBlobSig
   , decodeCompressedInt
   , TypeDefOrRef (..)
   , encodeTypeDefOrRef
+  , decodeTypeDefOrRef
+  , maxTypeSigDepth
+  , decodeTypeSigExact
+  , checkCanonicalCompressedUInt
   , ResolutionScope (..)
   , encodeResolutionScope
   , decodeResolutionScope
@@ -59,6 +63,7 @@ module CilBlobSig
   , verifyMethodSigRoundtrip
   , verifyFieldSigRoundtrip
   , verifyLocalSigRoundtrip
+  , verifyPropertySigRoundtrip
   ) where
 
 import CilAst
@@ -347,7 +352,8 @@ decodeResolutionScope coded = do
     0 -> Right (RSModuleDef row)
     1 -> Right (RSModuleRef row)
     2 -> Right (RSAssemblyRef row)
-    _ -> Right (RSTypeRef row)
+    3 -> Right (RSTypeRef row)
+    _ -> Left "ResolutionScope: unassigned coded-index tag"
 
 -- | Encode a @MemberRefParent@ coded index.
 encodeMemberRefParent :: MemberRefParent -> Either String Word32
@@ -379,60 +385,89 @@ type TypeRefUnresolver = TypeDefOrRef -> Either String CilTypeRef
 
 -- ------------------------------------------------------------ type sigs
 
+-- | Maximum @Type@ signature nesting depth (@SZARRAY@, @BYREF@, and
+-- @GENERICINST@ argument nesting) accepted by the encoder and the
+-- decoder. ECMA-335 does not bound nesting, but a hostile blob of
+-- 10^6 nested @SZARRAY@ prefixes would otherwise drive the recursive
+-- decoder (and the recursive encoder over a programmatically built
+-- type) into unbounded stack growth before any byte is consumed
+-- productively. 64 levels is far above every emitted shape (the
+-- writer nests at most a handful of levels) and keeps both
+-- traversals' stack bounded; flat parameter lists do not count
+-- against it because each parameter restarts at depth zero.
+maxTypeSigDepth :: Int
+maxTypeSigDepth = 64
+
+-- | Fail closed when a signature traversal has nested beyond
+-- 'maxTypeSigDepth'.
+checkTypeSigDepth :: Int -> Either String ()
+checkTypeSigDepth depth
+  | depth > maxTypeSigDepth =
+      Left "blob: type signature nesting exceeds maximum depth"
+  | otherwise = Right ()
+
 -- | ECMA-335 II.23.2.12 @Type@ signature (@ELEMENT_TYPE_*@ codes).
 encodeTypeSig :: TypeRefResolver -> CilType -> Either String [Word8]
-encodeTypeSig resolve ty = case ty of
-  TVoid -> Right [0x01]
-  TBool -> Right [0x02]
-  TChar -> Right [0x03]
-  TUInt8 -> Right [0x05]
-  TInt32 -> Right [0x08]
-  TInt64 -> Right [0x0A]
-  -- ECMA-335 II.23.1.16 @ELEMENT_TYPE_I@: the delegate
-  -- @.ctor(object, native int)@ second parameter.
-  TNativeInt -> Right [0x18]
-  TFloat32 -> Right [0x0C]
-  TFloat64 -> Right [0x0D]
-  TString -> Right [0x0E]
-  -- ECMA-335 II.23.1.16: @FNPTR@ is 0x1B, @OBJECT@ is 0x1C,
-  -- @SZARRAY@ is 0x1D.
-  TObject -> Right [0x1C]
-  TClass ref -> do
-    coded <- resolve ref >>= encodeTypeDefOrRef
-    countBytes <- encodeSigCount coded
-    Right (0x12 : countBytes)
-  TValueType ref -> do
-    coded <- resolve ref >>= encodeTypeDefOrRef
-    countBytes <- encodeSigCount coded
-    Right (0x11 : countBytes)
-  TSzArray elemTy -> (0x1D :) <$> encodeTypeSig resolve elemTy
-  -- ECMA-335 II.23.2.12 @ELEMENT_TYPE_BYREF@ is 0x10, followed by
-  -- the pointed-to @Type@.
-  TByRef pointeeTy -> (0x10 :) <$> encodeTypeSig resolve pointeeTy
-  TGenericInst headTy args -> case headTy of
-    TClass _ -> genericInst 0x12
-    TValueType _ -> genericInst 0x11
-    _ -> Left "blob: GENERICINST head must be class or valuetype"
-    where
-      genericInst :: Word8 -> Either String [Word8]
-      genericInst code = do
-        _ <- checkArgs
-        _ <- checkCount
-        headBytes <- encodeTypeSig resolve headTy
-        argDiff <- encodeTypeSigListB7 resolve args
-        countBytes <- encodeSigCount (fromIntegral (length args))
-        case headBytes of
-          (_ : codedBytes) -> Right
-            ([0x15, code] ++ codedBytes ++ countBytes ++ argDiff [])
-          [] -> Left "blob: empty generic head encoding"
-      checkCount :: Either String ()
-      checkCount
-        | fromIntegral (length args) > maxSigCount =
-            Left "blob: signature count exceeds 29-bit compressed range"
-        | otherwise = Right ()
-  TMVar idx -> do
-    idxBytes <- encodeSigCount idx
-    Right (0x1E : idxBytes)
+encodeTypeSig resolve ty = encodeTypeSigAt resolve 0 ty
+
+-- | Depth-counted @Type@ encoder: nested element types advance the
+-- depth by one per level, so at most 'maxTypeSigDepth' nested
+-- @SZARRAY@\/@BYREF@\/@GENERICINST@ levels encode.
+encodeTypeSigAt :: TypeRefResolver -> Int -> CilType -> Either String [Word8]
+encodeTypeSigAt resolve depth ty = do
+  _ <- checkTypeSigDepth depth
+  case ty of
+    TVoid -> Right [0x01]
+    TBool -> Right [0x02]
+    TChar -> Right [0x03]
+    TUInt8 -> Right [0x05]
+    TInt32 -> Right [0x08]
+    TInt64 -> Right [0x0A]
+    -- ECMA-335 II.23.1.16 @ELEMENT_TYPE_I@: the delegate
+    -- @.ctor(object, native int)@ second parameter.
+    TNativeInt -> Right [0x18]
+    TFloat32 -> Right [0x0C]
+    TFloat64 -> Right [0x0D]
+    TString -> Right [0x0E]
+    -- ECMA-335 II.23.1.16: @FNPTR@ is 0x1B, @OBJECT@ is 0x1C,
+    -- @SZARRAY@ is 0x1D.
+    TObject -> Right [0x1C]
+    TClass ref -> do
+      coded <- resolve ref >>= encodeTypeDefOrRef
+      countBytes <- encodeSigCount coded
+      Right (0x12 : countBytes)
+    TValueType ref -> do
+      coded <- resolve ref >>= encodeTypeDefOrRef
+      countBytes <- encodeSigCount coded
+      Right (0x11 : countBytes)
+    TSzArray elemTy -> (0x1D :) <$> encodeTypeSigAt resolve (depth + 1) elemTy
+    -- ECMA-335 II.23.2.12 @ELEMENT_TYPE_BYREF@ is 0x10, followed by
+    -- the pointed-to @Type@.
+    TByRef pointeeTy -> (0x10 :) <$> encodeTypeSigAt resolve (depth + 1) pointeeTy
+    TGenericInst headTy args -> case headTy of
+      TClass _ -> genericInst 0x12
+      TValueType _ -> genericInst 0x11
+      _ -> Left "blob: GENERICINST head must be class or valuetype"
+      where
+        genericInst :: Word8 -> Either String [Word8]
+        genericInst code = do
+          _ <- checkArgs
+          _ <- checkCount
+          headBytes <- encodeTypeSigAt resolve (depth + 1) headTy
+          argDiff <- encodeTypeSigListAt resolve (depth + 1) args
+          countBytes <- encodeSigCount (fromIntegral (length args))
+          case headBytes of
+            (_ : codedBytes) -> Right
+              ([0x15, code] ++ codedBytes ++ countBytes ++ argDiff [])
+            [] -> Left "blob: empty generic head encoding"
+        checkCount :: Either String ()
+        checkCount
+          | fromIntegral (length args) > maxSigCount =
+              Left "blob: signature count exceeds 29-bit compressed range"
+          | otherwise = Right ()
+    TMVar idx -> do
+      idxBytes <- encodeSigCount idx
+      Right (0x1E : idxBytes)
   where
     checkArgs :: Either String ()
     checkArgs = case ty of
@@ -444,9 +479,21 @@ encodeTypeSig resolve ty = case ty of
 -- | Decode a @Type@ signature, returning the type and the tail.
 decodeTypeSig
   :: TypeRefUnresolver -> [Word8] -> Either String (CilType, [Word8])
-decodeTypeSig unresolve bytes = case bytes of
+decodeTypeSig unresolve bytes = decodeTypeSigAt unresolve 0 bytes
+
+-- | Depth-counted @Type@ decoder (see 'maxTypeSigDepth'): nested
+-- element types advance the depth by one per level, so a blob with
+-- more than 'maxTypeSigDepth' nested @SZARRAY@\/@BYREF@\/
+-- @GENERICINST@ levels refuses fail-closed instead of recursing
+-- without bound on hostile input.
+decodeTypeSigAt
+  :: TypeRefUnresolver -> Int -> [Word8] -> Either String (CilType, [Word8])
+decodeTypeSigAt unresolve depth bytes = case bytes of
   [] -> Left "blob: truncated type signature"
-  (code : rest) -> case code of
+  (code : rest)
+    | depth > maxTypeSigDepth ->
+        Left "blob: type signature nesting exceeds maximum depth"
+    | otherwise -> case code of
     0x01 -> Right (TVoid, rest)
     0x02 -> Right (TBool, rest)
     0x03 -> Right (TChar, rest)
@@ -461,10 +508,10 @@ decodeTypeSig unresolve bytes = case bytes of
     0x11 -> classOrValue TValueType rest
     0x12 -> classOrValue TClass rest
     0x1D -> do
-      (elemTy, rest1) <- decodeTypeSig unresolve rest
+      (elemTy, rest1) <- decodeTypeSigAt unresolve (depth + 1) rest
       Right (TSzArray elemTy, rest1)
     0x10 -> do
-      (pointeeTy, rest1) <- decodeTypeSig unresolve rest
+      (pointeeTy, rest1) <- decodeTypeSigAt unresolve (depth + 1) rest
       Right (TByRef pointeeTy, rest1)
     0x15 -> case rest of
       (code2 : rest2) | code2 == 0x11 || code2 == 0x12 -> do
@@ -507,22 +554,73 @@ decodeTypeSig unresolve bytes = case bytes of
       tdor <- splitTypeDefOrRef coded
       ref <- unresolve tdor
       let headTy = if code2 == 0x12 then TClass ref else TValueType ref
-      (args, restFinal) <- decodeN count restBytes
+      (args, restFinal) <- decodeTypesAt (depth + 1) count restBytes
       Right (headTy, args, restFinal)
-    decodeN :: Int -> [Word8] -> Either String ([CilType], [Word8])
-    decodeN 0 restBytes = Right ([], restBytes)
-    decodeN n restBytes = do
-      (ty, rest1) <- decodeTypeSig unresolve restBytes
-      (tys, rest2) <- decodeN (n - 1) rest1
-      Right (ty : tys, rest2)
+    -- Flat argument lists decode in one iterative accumulator pass:
+    -- the count can be as large as the blob itself, and a recursive
+    -- descent would grow the stack with the argument count.
+    decodeTypesAt
+      :: Int -> Int -> [Word8] -> Either String ([CilType], [Word8])
+    decodeTypesAt argDepth count restBytes =
+      go count restBytes []
+      where
+        go :: Int -> [Word8] -> [CilType] -> Either String ([CilType], [Word8])
+        go 0 restTail acc = Right (reverse acc, restTail)
+        go n restTail acc = do
+          (ty, rest1) <- decodeTypeSigAt unresolve argDepth restTail
+          go (n - 1) rest1 (ty : acc)
 
--- | Split a coded @TypeDefOrRef@ value into table and row.
+-- | Decode exactly one @Type@ signature and refuse any trailing
+-- bytes: the exact-consumption gate verifiers apply to a standalone
+-- signature blob (a method-signature tail is decoded by its own
+-- composite decoder first, never by this entry point).
+decodeTypeSigExact
+  :: TypeRefUnresolver -> [Word8] -> Either String CilType
+decodeTypeSigExact unresolve bytes = do
+  (ty, tailBytes) <- decodeTypeSig unresolve bytes
+  if null tailBytes
+    then Right ty
+    else Left "blob: trailing bytes after type signature"
+
+-- | Decode a flat list of @Type@ signatures in one iterative
+-- accumulator pass. The count can be as large as the blob itself;
+-- each element restarts at nesting depth zero, so flat parameter
+-- lists never count against 'maxTypeSigDepth'.
+decodeTypeList
+  :: TypeRefUnresolver -> Int -> [Word8] -> Either String ([CilType], [Word8])
+decodeTypeList unresolve count restBytes = go count restBytes []
+  where
+    go :: Int -> [Word8] -> [CilType] -> Either String ([CilType], [Word8])
+    go 0 restTail acc = Right (reverse acc, restTail)
+    go n restTail acc = do
+      (ty, rest1) <- decodeTypeSig unresolve restTail
+      go (n - 1) rest1 (ty : acc)
+
+-- | Decode a compressed unsigned integer and prove its encoding is
+-- the canonical minimal form by re-encoding: the bytes consumed by
+-- 'decodeCompressedUInt' must be exactly @encodeCompressedUInt v@.
+-- 'decodeCompressedUInt' already refuses non-canonical forms; this
+-- gate additionally pins the consumed prefix so a future decoder
+-- change cannot silently widen the accepted encoding language.
+checkCanonicalCompressedUInt :: [Word8] -> Either String Word32
+checkCanonicalCompressedUInt bytes = do
+  (v, tailBytes) <- decodeCompressedUInt bytes
+  let consumed = take (length bytes - length tailBytes) bytes
+  if encodeCompressedUInt v == consumed
+    then Right v
+    else Left "blob: non-canonical compressed integer encoding"
+
+-- | Split a coded @TypeDefOrRef@ value into table and row, refusing
+-- coded values wider than the 29-bit compressed range (see
+-- 'checkCodedCount') and nil rows fail-closed.
 splitTypeDefOrRef :: Word32 -> Either String TypeDefOrRef
-splitTypeDefOrRef coded = case coded .&. 0x03 of
-  0 -> nonNil TDORTypeDef
-  1 -> nonNil TDORTypeRef
-  2 -> nonNil TDORTypeSpec
-  _ -> Left "blob: invalid TypeDefOrRef tag"
+splitTypeDefOrRef coded = do
+  _ <- checkCodedCount coded
+  case coded .&. 0x03 of
+    0 -> nonNil TDORTypeDef
+    1 -> nonNil TDORTypeRef
+    2 -> nonNil TDORTypeSpec
+    _ -> Left "blob: invalid TypeDefOrRef tag"
   where
     nonNil :: (Word32 -> TypeDefOrRef) -> Either String TypeDefOrRef
     nonNil con =
@@ -530,6 +628,12 @@ splitTypeDefOrRef coded = case coded .&. 0x03 of
       in if row == 0
         then Left "blob: nil TypeDefOrRef in signature"
         else Right (con row)
+
+-- | Decode a packed @TypeDefOrRef@ coded index, the exact inverse of
+-- 'encodeTypeDefOrRef': nil rows, the unassigned tag 3, and coded
+-- values wider than the 29-bit compressed range refuse fail-closed.
+decodeTypeDefOrRef :: Word32 -> Either String TypeDefOrRef
+decodeTypeDefOrRef = splitTypeDefOrRef
 
 -- ---------------------------------------------------------- method sigs
 
@@ -578,11 +682,7 @@ decodeMethodDefSig unresolve bytes = case bytes of
     Right (conv .&. 0x20 /= 0, genArity, ret, params, rest4)
   where
     decodeParams :: Int -> [Word8] -> Either String ([CilType], [Word8])
-    decodeParams 0 restBytes = Right ([], restBytes)
-    decodeParams n restBytes = do
-      (ty, rest1) <- decodeTypeSig unresolve restBytes
-      (tys, rest2) <- decodeParams (n - 1) rest1
-      Right (ty : tys, rest2)
+    decodeParams = decodeTypeList unresolve
 
 -- | ECMA-335 II.23.2.2 @MethodRefSig@ for an open generic method
 -- reference: @GENERIC@ (0x10) plus arity, then the @MethodDefSig@
@@ -645,11 +745,7 @@ decodePropertySig unresolve bytes = case bytes of
   _ -> Left "blob: PropertySig must start with PROPERTY (0x08)"
   where
     decodeParams :: Int -> [Word8] -> Either String ([CilType], [Word8])
-    decodeParams 0 restBytes = Right ([], restBytes)
-    decodeParams n restBytes = do
-      (ty, rest1) <- decodeTypeSig unresolve restBytes
-      (tys, rest2) <- decodeParams (n - 1) rest1
-      Right (ty : tys, rest2)
+    decodeParams = decodeTypeList unresolve
 
 -- -------------------------------------------------------------- locals
 
@@ -683,17 +779,20 @@ decodeLocalVarSig unresolve bytes = case bytes of
     decodeLocals (fromIntegral count) rest1
   _ -> Left "blob: LocalVarSig must start with LOCAL_SIG (0x07)"
   where
+    -- Iterative accumulator pass: the local count can be as large
+    -- as the blob itself, so flat locals must not grow the stack.
     decodeLocals :: Int -> [Word8] -> Either String ([CilLocal], [Word8])
-    decodeLocals 0 restBytes = Right ([], restBytes)
-    decodeLocals n restBytes = case restBytes of
-      (0x45 : rest1) -> do
-        (ty, rest2) <- decodeTypeSig unresolve rest1
-        (tys, rest3) <- decodeLocals (n - 1) rest2
-        Right (CilLocal ty True : tys, rest3)
-      _ -> do
-        (ty, rest1) <- decodeTypeSig unresolve restBytes
-        (tys, rest2) <- decodeLocals (n - 1) rest1
-        Right (CilLocal ty False : tys, rest2)
+    decodeLocals count restBytes = go count restBytes []
+      where
+        go :: Int -> [Word8] -> [CilLocal] -> Either String ([CilLocal], [Word8])
+        go 0 restTail acc = Right (reverse acc, restTail)
+        go n restTail acc = case restTail of
+          (0x45 : rest1) -> do
+            (ty, rest2) <- decodeTypeSig unresolve rest1
+            go (n - 1) rest2 (CilLocal ty True : acc)
+          _ -> do
+            (ty, rest1) <- decodeTypeSig unresolve restTail
+            go (n - 1) rest1 (CilLocal ty False : acc)
 
 -- ----------------------------------------------------- custom attributes
 
@@ -852,6 +951,19 @@ verifyLocalSigRoundtrip resolve unresolve locals = do
     then Right ()
     else Left "blob: locals signature roundtrip mismatch"
 
+-- | Prove @decodePropertySig . encodePropertySig == id@.
+verifyPropertySigRoundtrip
+  :: TypeRefResolver -> TypeRefUnresolver
+  -> Bool -> CilType -> [CilType] -> Either String ()
+verifyPropertySigRoundtrip resolve unresolve hasThis ret params = do
+  blob <- encodePropertySig resolve hasThis ret params
+  (hasThis2, ret2, params2, tailBytes) <-
+    decodePropertySig unresolve blob
+  if hasThis2 == hasThis && ret2 == ret && params2 == params
+    && null tailBytes
+    then Right ()
+    else Left "blob: property signature roundtrip mismatch"
+
 -- ------------------------------------------------------------ Tier7 builders
 
 -- Note [Tier7 B3 Blob Builders]
@@ -895,8 +1007,16 @@ spliceBytesB7 prefix body suffix =
 -- | Encode each type and fuse the chunks into one builder output.
 encodeTypeSigListB7
   :: TypeRefResolver -> [CilType] -> Either String ([Word8] -> [Word8])
-encodeTypeSigListB7 resolve tys =
-  concatBlobsB7 <$> mapM (encodeTypeSig resolve) tys
+encodeTypeSigListB7 resolve tys = encodeTypeSigListAt resolve 0 tys
+
+-- | Depth-counted list encoder: every element is encoded at the
+-- given base nesting depth (see 'encodeTypeSigAt'), so nested
+-- @GENERICINST@ arguments count against 'maxTypeSigDepth' instead
+-- of restarting the depth budget per element.
+encodeTypeSigListAt
+  :: TypeRefResolver -> Int -> [CilType] -> Either String ([Word8] -> [Word8])
+encodeTypeSigListAt resolve depth tys =
+  concatBlobsB7 <$> mapM (encodeTypeSigAt resolve depth) tys
 
 -- | Single-pass UTF-8 builder: each character is emitted directly
 -- onto the output spine.
