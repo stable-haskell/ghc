@@ -357,6 +357,18 @@ def merge_shard_summaries(shard_summary_paths: List[Path],
     return True
 
 
+def _local_summary_candidates(local_junit: str) -> List[Path]:
+    """Candidate summary paths for a local JUnit XML (per-shard stem first)."""
+    p = Path(local_junit)
+    stem_summary = p.with_suffix(".summary.txt")
+    sibling = Path(_sibling_summary_path(local_junit))
+    out: List[Path] = []
+    for cand in (stem_summary, sibling):
+        if cand not in out:
+            out.append(cand)
+    return out
+
+
 def fetch_summary_optional(host: str, remote_junit: str, dest: Path) -> bool:
     """Best-effort pull of sibling ``summary.txt`` next to *remote_junit*.
 
@@ -366,7 +378,14 @@ def fetch_summary_optional(host: str, remote_junit: str, dest: Path) -> bool:
     """
     remote_summary = _sibling_summary_path(remote_junit)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    local_src = Path(remote_summary) if host == "local" else None
+    local_src: Optional[Path] = None
+    if host == "local":
+        for cand in _local_summary_candidates(remote_junit):
+            if cand.is_file() and cand.stat().st_size > 0:
+                local_src = cand
+                break
+        if local_src is None:
+            local_src = Path(remote_summary)
     # When dest already is the sibling summary (local re-ingest in
     # place), unlinking/copying would destroy or refuse the source:
     # leave it untouched and report its content.

@@ -105,6 +105,47 @@ class ShardSummaryIngestTriadTests(unittest.TestCase):
             self.assertIn("10 expected passes", stxt)
             self.assertNotIn("6421 expected passes", stxt)
 
+    def test_positive_flat_dir_stem_summaries_merge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            s1, s2 = td / "shard-1.xml", td / "shard-2.xml"
+            s1.write_text(SHARD1_XML, encoding="utf-8")
+            s2.write_text(SHARD2_XML, encoding="utf-8")
+            (td / "shard-1.summary.txt").write_text(
+                _summary("Fri Dec 11 11:45:41 2026", "1:14:51", 5, 6, 4),
+                encoding="utf-8",
+            )
+            (td / "shard-2.summary.txt").write_text(
+                _summary("Fri Dec 11 12:10:17 2026", "1:18:26", 7, 8, 6),
+                encoding="utf-8",
+            )
+            local_dir = td / "out"
+            local_dir.mkdir()
+            store = td / "store.json"
+            import os
+            sv, cv = pixel_auto_ingest.STORE_ENV_VAR, pixel_auto_ingest.CATALOG_ENV_VAR
+            old_env = {k: os.environ.get(k) for k in (sv, cv)}
+            os.environ[sv] = str(store)
+            os.environ[cv] = str(CATALOG)
+            try:
+                rc = pixel_auto_ingest.main([
+                    "--host", "local", "--shard-xml", str(s1), "--shard-xml", str(s2),
+                    "--variant", "temurin-jar", "--way", "normal",
+                    "--commit", "def789012", "--local-dir", str(local_dir),
+                    "--skip-dashboard-refresh",
+                ])
+            finally:
+                for k, v in old_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+            self.assertEqual(rc, 0)
+            data = json.loads(store.read_text(encoding="utf-8"))
+            stxt = data["runs"][0].get("summary_text", "")
+            self.assertIn("merged 2 shards", stxt)
+            self.assertIn("10 expected passes", stxt)
+
     def test_negative_conflicting_summary_flags_refuse(self):
         with tempfile.TemporaryDirectory() as tmp:
             td = Path(tmp)
