@@ -1385,7 +1385,7 @@ public final class CountedArrayLoopPass implements JstgPass {
   // shift stays restricted to uncheckedShiftL# over the loaded byte.
   private static final Set<String> G_AMOUNT_SHIFT_OPS = Set.of("uncheckedIShiftL#");
 
-  /**
+  /*
    * Note [Gather amount shift form]
    * -------------------------------
    * A gather lane amount is a pure function of the counted index:
