@@ -76,6 +76,12 @@ import java.util.function.Function;
  *       inside a filter worker), specializes a guard-free hot inner loop
  *       clone inside the hot arm; cold arms keep the original loop, so
  *       laziness and cold-path behavior are unchanged.</li>
+ *   <li><b>Loop-invariant total primop float ({@code licm-primop-float}).</b>
+ *       A pure zero-argument thunk bound at the top of a recursive loop
+ *       body whose body is one total bitwise/shift/arithmetic Int#/Word#
+ *       primop over loop-invariant operands floats to a preheader above
+ *       the loop (see Note [Loop-invariant alloc float-out]); quot/rem
+ *       thunks and loop-variant operands stay put.</li>
  *   <li>Canonical {@code Integer} zero-divisor guard folding
  *       ({@code nonzero-int-guard-fold}). A {@code case m of default -> D;
  *       IS x -> case x of default -> R; 0# -> divZeroError/overflowError}
@@ -156,6 +162,16 @@ public final class PeepholeLicmPass implements JstgPass {
    * clone however many cold paths the guard distinguishes.
    */
   private static final int MAX_PRIM_GUARD_ARMS = 4;
+  /**
+   * Total Int#/Word# primops whose thunk binds may float out of a loop
+   * ({@code licm-primop-float}): bitwise, shift, and arithmetic lanes that
+   * cannot bottom. {@code quot}/{@code rem} are deliberately absent.
+   */
+  private static final Set<String> LICM_TOTAL_PRIMOPS = Set.of(
+      "+#", "-#", "*#", "negateInt#", "andI#", "orI#", "xorI#", "notI#",
+      "uncheckedIShiftL#", "uncheckedIShiftRA#", "uncheckedIShiftRL#",
+      "plusWord#", "minusWord#", "timesWord#", "and#", "or#", "xor#", "not#",
+      "uncheckedShiftL#", "uncheckedShiftRL#");
 
   private int freshSeq;
   private Set<String> takenKeys;
@@ -6384,10 +6400,14 @@ public final class PeepholeLicmPass implements JstgPass {
    * never bottoms) and non-strict (building it forces nothing), so
    * lifting it to a preheader above the loop preserves laziness and
    * exception behavior exactly while replacing N per-iteration
-   * allocations with one. Candidates are {@code ConRhs} binds only
-   * (never {@code Closure} thunks, which would change memoization
-   * sharing across iterations, and never {@code OpE} primops, which can
-   * bottom, per INV-RTS-002), mentioning neither the loop formals, the
+   * allocations with one. Candidates are {@code ConRhs} binds and, under
+   * rule {@code licm-primop-float}, pure zero-argument {@code Closure}
+   * thunks whose body is a single total bitwise/shift/arithmetic primop
+   * ({@link #LICM_TOTAL_PRIMOPS}): thunk allocation stays lazy, the
+   * primop cannot bottom (quot/rem are excluded, per INV-RTS-002), and
+   * sharing the memoized pure result across iterations is sound.
+   * {@code jumped-to}/{@code single-entry} closures never float.
+   * Candidates mention neither the loop formals, the
    * loop key itself, nor a sibling bind that stays inside; the loop
    * entry body must not mention the floated key (no capture), the key
    * must be unique in the inner group and must not shadow a loop-bound
@@ -6414,6 +6434,7 @@ public final class PeepholeLicmPass implements JstgPass {
       allInnerKeys.add(ib.binder().id().key());
     }
     Set<String> floatedKeys = new HashSet<>();
+    boolean primopFloated = false;
     List<Bind> floated = new ArrayList<>();
     List<Bind> kept = new ArrayList<>();
     Map<String, Integer> innerKeyCounts = new HashMap<>();
@@ -6422,7 +6443,8 @@ public final class PeepholeLicmPass implements JstgPass {
     }
     for (Bind ib : inner.binds()) {
       String ibKey = ib.binder().id().key();
-      if (!(ib.rhs() instanceof ConRhs) || loopInternal.contains(ibKey)) {
+      boolean primopThunk = isInvariantPrimopThunk(ib);
+      if ((!(ib.rhs() instanceof ConRhs) && !primopThunk) || loopInternal.contains(ibKey)) {
         kept.add(ib);
         continue;
       }
@@ -6447,6 +6469,7 @@ public final class PeepholeLicmPass implements JstgPass {
           && innerKeyCounts.getOrDefault(ibKey, 0) == 1
           && !occursFree(l.body(), ibKey, Set.of())) {
         floated.add(ib);
+        primopFloated |= primopThunk;
         floatedKeys.add(ibKey);
       } else {
         kept.add(ib);
@@ -6477,9 +6500,44 @@ public final class PeepholeLicmPass implements JstgPass {
     for (int i = floated.size() - 1; i >= 0; i--) {
       res = new LetE(false, false, List.of(floated.get(i)), res);
     }
-    ctx.recordMatch(NAME, "licm-loop-alloc-float");
-    ctx.recordRewrite(NAME, "licm-loop-alloc-float");
+    String rule = primopFloated ? "licm-primop-float" : "licm-loop-alloc-float";
+    ctx.recordMatch(NAME, rule);
+    ctx.recordRewrite(NAME, rule);
     return res;
+  }
+
+  /**
+   * {@code licm-primop-float} candidate shape: a pure zero-argument thunk
+   * whose (tick-unwrapped) body is one total Int#/Word# primop with a
+   * single unboxed result rep. Loop invariance of the operands is proven
+   * by the caller's blocked-set gate over {@link #floatFreeKeys}; see
+   * Note [Loop-invariant alloc float-out].
+   */
+  private static boolean isInvariantPrimopThunk(Bind ib) {
+    if (!(ib.rhs() instanceof Closure c) || c.args() == null || !c.args().isEmpty()
+        || "jumped-to".equals(c.update()) || "single-entry".equals(c.update())) {
+      return false;
+    }
+    Expr body = c.body();
+    while (body instanceof TickE t) {
+      body = t.body();
+    }
+    if (!(body instanceof OpE o) || o.op() == null || !"primop".equals(o.op().k())
+        || o.op().name() == null || !LICM_TOTAL_PRIMOPS.contains(o.op().name())
+        || o.args() == null || o.resultReps() == null || o.resultReps().size() != 1
+        || o.resultReps().get(0) == null) {
+      return false;
+    }
+    for (Arg a : o.args()) {
+      if (a instanceof VarArg va) {
+        if (va.id() == null || va.id().key() == null) {
+          return false;
+        }
+      } else if (!(a instanceof LitArg)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** W28F: local free-variable keys of a float candidate bind RHS. */

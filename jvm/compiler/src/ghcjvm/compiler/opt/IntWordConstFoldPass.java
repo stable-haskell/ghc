@@ -20,7 +20,9 @@ import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.Lit;
 import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import java.util.ArrayList;
@@ -102,11 +104,32 @@ import java.util.Map;
  *       never sees.</li>
  * </ul>
  *
- * <p>Deliberately excluded: variable-identity rules ({@code x +# 0# = x},
- * {@code x -# x = 0#}, ...). Those only preserve strictness because the
- * variable is unboxed and hence already evaluated, which needs
- * representation facts this pass intentionally does not track; a future
- * pass with a binder-rep environment can add them.
+ * <p>Note [Var-op algebraic identities]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * {@code var-op-identity}: a binary primop in either lane whose operands
+ * are a variable plus a well-typed manifest literal (either order for the
+ * commutative ops), or the same variable twice, folds by the machine-word
+ * algebra: absorbent literals ({@code x andI# 0 = 0}, {@code x *# 0 = 0},
+ * {@code x orI# (-1) = -1}), identity literals ({@code x +# 0 = x},
+ * {@code x andI# (-1) = x}, {@code x <<# 0 = x}, ...), self-cancellation
+ * ({@code x -# x = 0}, {@code x xorI# x = 0}) and self-comparison
+ * ({@code x ==# x = 1}, {@code x <# x = 0}, ...), plus {@code 0 -# x}
+ * rewriting to {@code negateInt# x}. Bit patterns are compared as parsed
+ * 64-bit values, so the word lane's all-ones literal (unsigned
+ * {@code 2^64-1}) is the same {@code -1L} pattern as the int lane's.
+ * Strictness is preserved without a binder-rep environment: a primop
+ * operand in valid JSTG is already an evaluated unboxed value (the
+ * verifier admits no other shape there), so returning the variable (in
+ * the canonical zero-argument {@code App} variable form) or a manifest
+ * literal drops no unevaluated thunk and forces nothing new; the single
+ * result rep is additionally required to match the lane (comparisons
+ * yield {@code int}). Everything else fails closed and keeps the site:
+ * non-trivial literals ({@code x andI# 255}), out-of-range shift amounts
+ * (the unchecked contract promises nothing at {@code 64}), zero divisors,
+ * distinct variables, and literals of the wrong lane type. Results are
+ * {@code LitE}, a variable {@code App}, or one atomic {@code OpE}, so a
+ * sweep still cannot enable a fold in an already-visited subtree beyond
+ * what {@code prim-lit-case} already accounts for.
  *
  * <p>Termination: neither rule creates an {@link OpE} or a {@link CaseE},
  * so the per-sweep {@link OpE} and {@link CaseE} counts never grow and
@@ -133,6 +156,7 @@ public final class IntWordConstFoldPass implements JstgPass {
 
   /** Rule names for match/rewrite statistics. */
   public static final String CONST_OP_FOLD = "const-op-fold";
+  public static final String VAR_OP_IDENTITY = "var-op-identity";
   public static final String PRIM_LIT_CASE = "prim-lit-case";
 
   @Override
@@ -328,6 +352,10 @@ public final class IntWordConstFoldPass implements JstgPass {
     if (lane == null || !isArityOk(name, o.args().size())) {
       return null;
     }
+    Expr identity = foldIdentity(ctx, o, name, lane);
+    if (identity != null) {
+      return identity;
+    }
     long[] vals = new long[o.args().size()];
     for (int i = 0; i < o.args().size(); i++) {
       Arg a = o.args().get(i);
@@ -355,6 +383,113 @@ public final class IntWordConstFoldPass implements JstgPass {
     ctx.recordRewrite(NAME, CONST_OP_FOLD);
     return new LitE(new Lit("number", lane.resultType(name), format(lane, name, result),
         null, null, null, null, null));
+  }
+
+  /**
+   * Fold one variable/literal or same-variable algebraic identity. See
+   * Note [Var-op algebraic identities]. Returns null (fail closed) on any
+   * other shape.
+   */
+  private static Expr foldIdentity(OptCtx ctx, OpE o, String name, IntLane lane) {
+    if (lane == IntLane.CONV || o.args().size() != 2 || o.resultReps() == null
+        || o.resultReps().size() != 1 || o.resultReps().get(0) == null) {
+      return null;
+    }
+    Rep.Kind resultKind = o.resultReps().get(0).kind();
+    boolean comparison = isComparisonOp(name);
+    if (comparison ? resultKind != Rep.Kind.INT
+        : resultKind != (lane == IntLane.INT ? Rep.Kind.INT : Rep.Kind.WORD)) {
+      return null;
+    }
+    Ident v0 = varOperand(o.args().get(0));
+    Ident v1 = varOperand(o.args().get(1));
+    Long l0 = litOperand(name, 0, o.args().get(0), lane);
+    Long l1 = litOperand(name, 1, o.args().get(1), lane);
+    Expr out = null;
+    if (v0 != null && v1 != null && v0.key().equals(v1.key())) {
+      out = switch (name) {
+        case "-#", "minusWord#", "xorI#", "xor#" -> litResult(lane, name, 0);
+        case "==#", "eqWord#", "<=#", "leWord#", ">=#", "geWord#" -> litResult(lane, name, 1);
+        case "/=#", "neWord#", "<#", "ltWord#", ">#", "gtWord#" -> litResult(lane, name, 0);
+        case "andI#", "and#", "orI#", "or#" -> new App(v0, List.of());
+        default -> null;
+      };
+    } else if (v0 != null && l1 != null) {
+      out = varLitIdentity(lane, name, v0, l1, true);
+    } else if (v1 != null && l0 != null && isCommutativeOp(name)) {
+      out = varLitIdentity(lane, name, v1, l0, false);
+    } else if ("-#".equals(name) && l0 != null && l0 == 0L && v1 != null) {
+      Op orig = o.op();
+      out = new OpE(new Op(orig.k(), "negateInt#", orig.unit(), orig.conv(), orig.safety(),
+          orig.target(), orig.isFunction()), List.of(new VarArg(v1)), o.resultReps(), null);
+    }
+    if (out == null) {
+      return null;
+    }
+    ctx.recordMatch(NAME, VAR_OP_IDENTITY);
+    ctx.recordRewrite(NAME, VAR_OP_IDENTITY);
+    return out;
+  }
+
+  /** Identity for {@code var <op> lit} ({@code varFirst}) or its commutative mirror. */
+  private static Expr varLitIdentity(IntLane lane, String name, Ident var, long lit,
+      boolean varFirst) {
+    return switch (name) {
+      case "andI#", "and#" -> lit == 0 ? litResult(lane, name, 0)
+          : lit == -1L ? new App(var, List.of()) : null;
+      case "orI#", "or#" -> lit == 0 ? new App(var, List.of())
+          : lit == -1L ? litResult(lane, name, -1L) : null;
+      case "xorI#", "xor#" -> lit == 0 ? new App(var, List.of()) : null;
+      case "+#", "plusWord#" -> lit == 0 ? new App(var, List.of()) : null;
+      case "*#", "timesWord#" -> lit == 0 ? litResult(lane, name, 0)
+          : lit == 1 ? new App(var, List.of()) : null;
+      case "-#", "minusWord#" -> varFirst && lit == 0 ? new App(var, List.of()) : null;
+      case "uncheckedIShiftL#", "uncheckedIShiftRA#", "uncheckedIShiftRL#",
+          "uncheckedShiftL#", "uncheckedShiftRL#" ->
+          varFirst && lit == 0 ? new App(var, List.of()) : null;
+      default -> null;
+    };
+  }
+
+  /** Manifest literal result in the lane's result type; see Note [Var-op algebraic identities]. */
+  private static Expr litResult(IntLane lane, String name, long value) {
+    return new LitE(new Lit("number", lane.resultType(name), format(lane, name, value),
+        null, null, null, null, null));
+  }
+
+  /** Variable operand ident, or null for any other arg shape. */
+  private static Ident varOperand(Arg a) {
+    if (a instanceof VarArg va && va.id() != null && va.id().key() != null) {
+      return va.id();
+    }
+    return null;
+  }
+
+  /** Parsed literal operand in the lane's expected type, or null (fail closed). */
+  private static Long litOperand(String name, int index, Arg a, IntLane lane) {
+    if (!(a instanceof LitArg la) || la.lit() == null || !"number".equals(la.lit().kind())
+        || la.lit().type() == null || la.lit().value() == null
+        || !lane.operandType(name, index).equals(la.lit().type())) {
+      return null;
+    }
+    return needsUnsignedParse(la.lit().type()) ? parseWord(la.lit().value())
+        : parseInt(la.lit().value());
+  }
+
+  private static boolean isComparisonOp(String name) {
+    return switch (name) {
+      case "==#", "/=#", "<#", "<=#", ">#", ">=#",
+          "eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#" -> true;
+      default -> false;
+    };
+  }
+
+  private static boolean isCommutativeOp(String name) {
+    return switch (name) {
+      case "+#", "*#", "andI#", "orI#", "xorI#",
+          "plusWord#", "timesWord#", "and#", "or#", "xor#" -> true;
+      default -> false;
+    };
   }
 
   /** Which 64-bit lane an op folds in; null when the op never folds. */
