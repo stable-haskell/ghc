@@ -60,13 +60,37 @@
 -- class fails closed here rather than producing a jar HotSpot
 -- would reject at load.
 -- See Note [Emitted-Class Verification Gate].
+--
+-- Note [Exact StackMapTable Verification]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The empty-table refusal above is only the shallow half: a table
+-- that declares a frame HotSpot cannot parse (a @full_frame@ whose
+-- locals overrun the attribute, a reserved @frame_type@, a bad
+-- @verification_type_info@ tag, trailing bytes) or a branching
+-- method with no table at all also fails HotSpot load, yet passed
+-- the gate and reached the jar. 'stackMapTableDefect' closes that
+-- half structurally, per method, in pure Haskell: every frame is
+-- decoded by its JVMS 4.10.1.9 tag (same \/ same-locals-1 \/ chop \/
+-- append \/ full, extended forms included), verification-type tags
+-- must be @0..8@ (@Object@ \/ @Uninitialized@ carry their @u2@),
+-- frames must consume the attribute body exactly, and every frame
+-- offset must land on an instruction boundary of its @Code@ array
+-- (found by a total bytecode-length walk, switches and @wide@
+-- included). A method whose code branches (any @goto@ \/ @if@ \/
+-- @jsr@ \/ switch) or whose exception table is non-empty must carry
+-- a non-empty table; straight-line methods keep the documented
+-- no-table exemption. Classes that cannot be walked structurally
+-- keep the shallow header gate only (legacy truncated headers).
+-- See Note [Emitted-Class Verification Gate].
 module JvmEmitVerify
   ( EmitVerifyReport (..)
   , emitClassMinor
   , emitClassMajor
   , emitPoolMax
   , poolCountOversize
+  , hasStackMapTable
   , hasEmptyStackMapTable
+  , stackMapTableDefect
   , hasThrowableLeak
   , verifyEmittedClasses
   , verifyClassSet
@@ -275,7 +299,9 @@ verifyOneClass programNames (name, bytes)
           Left ("emit-verify: empty dead StackMapTable in " ++ name)
       | hasThrowableLeak name bytes =
           Left ("emit-verify: java/lang/Throwable leak in " ++ name)
-      | otherwise = Right ()
+      | otherwise = case stackMapTableDefect bytes of
+          Just why -> Left ("emit-verify: " ++ why ++ " in " ++ name)
+          Nothing -> Right ()
 
 -- | Big-endian 16-bit word, 'Nothing' unless exactly two bytes follow.
 -- The length guard above guarantees two bytes for every read, so a
@@ -286,13 +312,16 @@ word16beOpt bs = pairValue (map fromEnum (BS.unpack bs))
     pairValue [hi, lo] = Just (hi * 256 + lo)
     pairValue _ = Nothing
 
--- | Structural check: the class bytes carry a @StackMapTable@
--- attribute (same byte-substring scan as
--- 'MstgToJvmClass.hasStackMapTable', kept local so this gate stays
--- dependency-free).
--- See Note [Emitted-Class Verification Gate].
+-- | Structural check: a structurally complete class carries a
+-- @StackMapTable@ attribute in some method's @Code@ (a pool @Utf8@
+-- naming the attribute is not enough: the name alone inflated the
+-- report count for classes with no table at all). Truncated bytes
+-- that cannot be walked keep the byte-substring scan.
+-- See Note [Exact StackMapTable Verification].
 hasStackMapTable :: BS.ByteString -> Bool
-hasStackMapTable bytes = containsText "StackMapTable" bytes
+hasStackMapTable bytes = case scanClass bytes of
+  Just (_, methods) -> any (\(_, _, smts) -> not (null smts)) methods
+  Nothing -> containsText "StackMapTable" bytes
 
 -- | Byte-substring scan (same shape as the historic gate).
 containsText :: String -> BS.ByteString -> Bool
@@ -417,9 +446,13 @@ asciiBytes = BS.pack . map (fromIntegral . ord)
 -- keep only the shallow header gate (see the Note).
 -- See Note [Emitted-Class Verification Gate].
 hasEmptyStackMapTable :: BS.ByteString -> Bool
-hasEmptyStackMapTable bytes = case parseStructure bytes of
-  Just (_, empty) -> empty
+hasEmptyStackMapTable bytes = case scanClass bytes of
+  Just (_, methods) -> any (\(_, _, smts) -> any smtEmpty smts) methods
   Nothing -> False
+  where
+    smtEmpty [] = True
+    smtEmpty [_] = True
+    smtEmpty (hi : lo : _) = hi == 0 && lo == 0
 
 -- | True when a non-@bridge\/rt@ class references
 -- @java\/lang\/Throwable@: exact pool @Utf8@ match on structurally
@@ -429,24 +462,31 @@ hasEmptyStackMapTable bytes = case parseStructure bytes of
 hasThrowableLeak :: String -> BS.ByteString -> Bool
 hasThrowableLeak name bytes
   | "bridge/rt/" `isPrefixOf` name = False
-  | otherwise = case parseStructure bytes of
+  | otherwise = case scanClass bytes of
       Just (utf8s, _) -> asciiBytes "java/lang/Throwable" `elem` utf8s
       Nothing -> containsText "java/lang/Throwable" bytes
 
--- | Walk a complete class file: its pool @Utf8@ entries and
--- whether any @StackMapTable@ attribute is empty. 'Nothing' on
--- any truncation or unknown pool tag.
-parseStructure :: BS.ByteString -> Maybe ([BS.ByteString], Bool)
-parseStructure bytes = do
+-- | Per-method scan facts: @Code@ bytes, exception-table entry
+-- count, and every @StackMapTable@ body found in the method
+-- (@Code@-nested or direct). Byte lists keep the exact frame and
+-- bytecode walks total and dependency-free.
+-- See Note [Exact StackMapTable Verification].
+type MethodScan = ([Int], Int, [[Int]])
+
+-- | Walk a complete class file: its pool @Utf8@ entries and one
+-- 'MethodScan' per @Code@-carrying method. 'Nothing' on any
+-- truncation or unknown pool tag.
+scanClass :: BS.ByteString -> Maybe ([BS.ByteString], [MethodScan])
+scanClass bytes = do
   poolN <- word16beOpt (BS.take 2 (BS.drop 8 bytes))
   (utf8s, rest0) <- walkPool poolN 1 (BS.drop 10 bytes) []
   rest1 <- skipBytes 6 rest0
   ifaceN <- rdU2 rest1
   rest2 <- skipBytes (2 + 2 * ifaceN) rest1
-  (emptyF, rest3) <- walkMembers (lookupUtf8 utf8s) rest2 False
-  (emptyM, rest4) <- walkMembers (lookupUtf8 utf8s) rest3 True
-  (emptyA, _) <- walkAttrs (lookupUtf8 utf8s) rest4 False
-  Just (map snd utf8s, emptyF || emptyM || emptyA)
+  (_, rest3) <- scanMembers (lookupUtf8 utf8s) rest2 False
+  (methods, rest4) <- scanMembers (lookupUtf8 utf8s) rest3 True
+  (_, _, _) <- scanAttrs (lookupUtf8 utf8s) rest4 False
+  Just (map snd utf8s, methods)
 
 lookupUtf8 :: [(Int, BS.ByteString)] -> Int -> BS.ByteString
 lookupUtf8 [] _ = BS.empty
@@ -504,48 +544,197 @@ splitBytes n bs
   | BS.length bs >= n = Just (BS.splitAt n bs)
   | otherwise = Nothing
 
-walkMembers :: (Int -> BS.ByteString) -> BS.ByteString -> Bool
-            -> Maybe (Bool, BS.ByteString)
-walkMembers utf8Of rest isMethod = do
+scanMembers :: (Int -> BS.ByteString) -> BS.ByteString -> Bool
+            -> Maybe ([MethodScan], BS.ByteString)
+scanMembers utf8Of rest isMethod = do
   count <- rdU2 rest
-  go count (BS.drop 2 rest) False
+  go count (BS.drop 2 rest) []
   where
-    go 0 more empty = Just (empty, more)
-    go k more empty = do
+    go 0 more acc = Just (reverse acc, more)
+    go k more acc = do
       afterHead <- skipBytes 6 more
-      (e2, more2) <- walkAttrs utf8Of afterHead isMethod
-      go (k - 1) more2 (empty || e2)
+      (found, direct, more2) <- scanAttrs utf8Of afterHead isMethod
+      go (k - 1) more2 (reverse (map (\(c, e, ss) -> (c, e, ss ++ direct)) found) ++ acc)
 
--- | Walk attributes; in a method, descend into @Code@ bodies so a
--- nested @StackMapTable@ is seen. Empty = @StackMapTable@ whose
--- body declares zero entries (or is too short to declare any).
-walkAttrs :: (Int -> BS.ByteString) -> BS.ByteString -> Bool
-          -> Maybe (Bool, BS.ByteString)
-walkAttrs utf8Of rest isMethod = do
+-- | Walk attributes; in a method, descend into @Code@ bodies.
+-- Returns the scans found (@Code@ attributes), any direct
+-- @StackMapTable@ bodies at this level, and the remaining bytes.
+scanAttrs :: (Int -> BS.ByteString) -> BS.ByteString -> Bool
+          -> Maybe ([MethodScan], [[Int]], BS.ByteString)
+scanAttrs utf8Of rest isMethod = do
   count <- rdU2 rest
-  go count (BS.drop 2 rest) False
+  go count (BS.drop 2 rest) [] []
   where
-    go 0 more empty = Just (empty, more)
-    go k more empty = do
+    go 0 more found direct = Just (reverse found, reverse direct, more)
+    go k more found direct = do
       nameIdx <- rdU2 more
       len <- rdU4 (BS.drop 2 more)
       (body, more2) <- splitBytes len (BS.drop 6 more)
       let nm = utf8Of nameIdx
-          smtEmpty = nm == asciiBytes "StackMapTable"
-                     && (BS.length body < 2
-                         || rdU2 body == Just 0)
-          nested = isMethod && nm == asciiBytes "Code"
-      (e2, _) <- if nested
-                 then walkCodeAttrs utf8Of body
-                 else Just (False, body)
-      go (k - 1) more2 (empty || smtEmpty || e2)
+          bytesOf = map fromEnum (BS.unpack body)
+      (found2, direct2) <- case nm of
+        _ | isMethod && nm == asciiBytes "Code" -> do
+              (code, excN, nestedRest) <- splitCodeBody body
+              (_, nestedSmt, _) <- scanAttrs utf8Of nestedRest False
+              Just ([(code, excN, nestedSmt)], [])
+          | nm == asciiBytes "StackMapTable" ->
+              Just ([], [bytesOf])
+          | otherwise -> Just ([], [])
+      go (k - 1) more2 (reverse found2 ++ found) (reverse direct2 ++ direct)
 
--- | Skip a @Code@ body preamble (max stack\/locals, code,
--- exception table) then walk its nested attributes.
-walkCodeAttrs :: (Int -> BS.ByteString) -> BS.ByteString
-              -> Maybe (Bool, BS.ByteString)
-walkCodeAttrs utf8Of body = do
+-- | Split a @Code@ body: code bytes, exception-table count, and
+-- the nested-attribute bytes that follow the exception table.
+splitCodeBody :: BS.ByteString -> Maybe ([Int], Int, BS.ByteString)
+splitCodeBody body = do
   codeLen <- rdU4 (BS.drop 4 body)
-  excN <- rdU2 (BS.drop (8 + codeLen) body)
-  nested <- skipBytes (10 + codeLen + 8 * excN) body
-  walkAttrs utf8Of nested False
+  (code, after) <- splitBytes codeLen (BS.drop 8 body)
+  excN <- rdU2 after
+  nested <- skipBytes (2 + 8 * excN) after
+  Just (map fromEnum (BS.unpack code), excN, nested)
+
+-- | Exact @StackMapTable@ defect of a class, if any (see the
+-- Note): malformed frame bytes, a frame off an instruction
+-- boundary, unwalkable bytecode, or a branching \/ handler-carrying
+-- method with no non-empty table. Structurally unwalkable classes
+-- keep the shallow gate and report no defect here.
+-- See Note [Exact StackMapTable Verification].
+stackMapTableDefect :: BS.ByteString -> Maybe String
+stackMapTableDefect bytes = case scanClass bytes of
+  Nothing -> Nothing
+  Just (_, methods) -> firstDefect (map checkMethod methods)
+  where
+    firstDefect [] = Nothing
+    firstDefect (Just why : _) = Just why
+    firstDefect (Nothing : rest) = firstDefect rest
+    checkMethod (code, excN, smts) = case walkCode code of
+      Nothing -> Just "unwalkable bytecode in Code attribute"
+      Just (branches, boundaries) -> case traverse parseFrames smts of
+        Left why -> Just ("malformed StackMapTable: " ++ why)
+        Right frameLists ->
+          case [o | offs <- frameLists, o <- offs, o `notElem` boundaries] of
+            (off : _) ->
+              Just ("StackMapTable frame at non-instruction offset " ++ show off)
+            []
+              | (branches || excN > 0) && all null frameLists ->
+                  Just "branching method without StackMapTable"
+              | otherwise -> Nothing
+
+-- | Decode one @StackMapTable@ body to its frame offsets, exactly:
+-- entry count, JVMS 4.10.1.9 frame tags, verification-type tags
+-- @0..8@ (@Object@ \/ @Uninitialized@ carry a @u2@), and no trailing
+-- bytes. Any deviation is a named refusal, never a partial parse.
+parseFrames :: [Int] -> Either String [Int]
+parseFrames body = do
+  (count, rest) <- takeU2 body "truncated StackMapTable entry count"
+  (offsets, rest2) <- goFrames count rest (-1) []
+  if null rest2
+    then Right (reverse offsets)
+    else Left "trailing bytes after StackMapTable frames"
+  where
+    goFrames 0 rest _ acc = Right (acc, rest)
+    goFrames k rest prev acc = do
+      (off, rest') <- takeFrame rest prev
+      goFrames (k - 1) rest' off (off : acc)
+    takeFrame [] _ = Left "truncated StackMapTable frame"
+    takeFrame (tag : rest) prev
+      | tag <= 63 = Right (prev + tag + 1, rest)
+      | tag <= 127 = do
+          rest' <- takeVType rest
+          Right (prev + (tag - 64) + 1, rest')
+      | tag == 247 = do
+          (delta, rest1) <- takeU2 rest "truncated same_locals_1_stack_item_extended frame"
+          rest2 <- takeVType rest1
+          Right (prev + delta + 1, rest2)
+      | tag >= 248 && tag <= 251 = do
+          (delta, rest1) <- takeU2 rest "truncated chop/same frame"
+          Right (prev + delta + 1, rest1)
+      | tag >= 252 && tag <= 254 = do
+          (delta, rest1) <- takeU2 rest "truncated append_frame"
+          rest2 <- takeVTypes (tag - 251) rest1
+          Right (prev + delta + 1, rest2)
+      | tag == 255 = do
+          (delta, rest1) <- takeU2 rest "truncated full_frame"
+          (nLoc, rest2) <- takeU2 rest1 "truncated full_frame locals"
+          rest3 <- takeVTypes nLoc rest2
+          (nStk, rest4) <- takeU2 rest3 "truncated full_frame stack"
+          rest5 <- takeVTypes nStk rest4
+          Right (prev + delta + 1, rest5)
+      | otherwise = Left ("reserved StackMapTable frame_type " ++ show tag)
+    takeVTypes 0 rest = Right rest
+    takeVTypes k rest = do
+      rest' <- takeVType rest
+      takeVTypes (k - 1) rest'
+    takeVType [] = Left "truncated verification_type_info"
+    takeVType (vtag : rest)
+      | vtag <= 6 = Right rest
+      | vtag == 7 || vtag == 8 = do
+          (_, rest') <- takeU2 rest "truncated object verification_type_info"
+          Right rest'
+      | otherwise = Left ("bad verification_type_info tag " ++ show vtag)
+
+takeU2 :: [Int] -> String -> Either String (Int, [Int])
+takeU2 (hi : lo : rest) _ = Right (hi * 256 + lo, rest)
+takeU2 _ why = Left why
+
+-- | Total bytecode walk: branch presence and instruction-boundary
+-- offsets. Switch padding aligns to the code-array start; @wide@
+-- carries its modified opcode. Unwalkable (truncated) code is
+-- 'Nothing', which the exact gate refuses.
+walkCode :: [Int] -> Maybe (Bool, [Int])
+walkCode code = go 0 code False []
+  where
+    total = length code
+    go off [] branches bounds
+      | off == total = Just (branches, reverse bounds)
+      | otherwise = Nothing
+    go off (op : rest) branches bounds = do
+      (len, isBr) <- instrLen off op rest
+      rest' <- if length rest >= len - 1 then Just (drop (len - 1) rest) else Nothing
+      go (off + len) rest' (branches || isBr) (off : bounds)
+    instrLen off op rest
+      | op == 0xAA = switchLen off rest True
+      | op == 0xAB = switchLen off rest False
+      | op == 0xC4 = case rest of
+          (sub : _) -> Just (if sub == 0x84 then 6 else 4, False)
+          [] -> Nothing
+      | otherwise = Just (plainLen op, isBranchOp op)
+    switchLen off rest isTable =
+      let pad = (4 - ((off + 1) `mod` 4)) `mod` 4
+          body = drop pad rest
+      in case takeU4s (if isTable then 3 else 2) body of
+           Nothing -> Nothing
+           Just vals -> switchLenOf pad isTable vals
+    switchLenOf pad True vals = case vals of
+      [_d, low, high]
+        | high >= low -> Just (1 + pad + 12 + 4 * (high - low + 1), True)
+      _other -> Nothing
+    switchLenOf pad False vals = case vals of
+      [_d, pairs]
+        | pairs >= 0 -> Just (1 + pad + 8 + 8 * pairs, True)
+      _other -> Nothing
+    takeU4s :: Int -> [Int] -> Maybe [Int]
+    takeU4s 0 _ = Just []
+    takeU4s k rest = case rest of
+      (a : b : c : d : more) -> (s32 a b c d :) <$> takeU4s (k - 1) more
+      _other -> Nothing
+    s32 a b c d =
+      let v = ((a * 256 + b) * 256 + c) * 256 + d
+      in if v >= 2147483648 then v - 4294967296 else v
+    plainLen op
+      | op == 0x10 || op == 0x12 = 2
+      | op == 0x11 || op == 0x13 || op == 0x14 || op == 0x84 = 3
+      | op >= 0x15 && op <= 0x19 = 2
+      | op >= 0x36 && op <= 0x3A = 2
+      | op >= 0x99 && op <= 0xA8 = 3
+      | op == 0xA9 = 2
+      | op >= 0xB2 && op <= 0xB8 = 3
+      | op == 0xB9 || op == 0xBA = 5
+      | op == 0xBB || op == 0xBD || op == 0xC0 || op == 0xC1 = 3
+      | op == 0xBC = 2
+      | op == 0xC5 = 4
+      | op == 0xC6 || op == 0xC7 = 3
+      | op == 0xC8 || op == 0xC9 = 5
+      | otherwise = 1
+    isBranchOp op =
+      (op >= 0x99 && op <= 0xA8) || op == 0xAA || op == 0xAB
+        || op == 0xC6 || op == 0xC7 || op == 0xC8 || op == 0xC9

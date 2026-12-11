@@ -33,8 +33,9 @@
 -- total: anything outside the real surface is a verified stub, never
 -- a refusal. Zero @java@ calls at compile time ('INV-COMP-006'):
 -- output is verified two ways, first structurally in
--- pure Haskell (magic, version, constant pool, @StackMapTable@
--- presence), then live with @javap -v -c@ and @java -cp@ execution.
+-- pure Haskell (magic, version, constant pool, exact
+-- @StackMapTable@ verification in 'JvmEmitVerify'), then live
+-- with @javap -v -c@ and @java -cp@ execution.
 module MstgToJvmClass
   ( JvmProgram (..)
   , ProbeReport (..)
@@ -573,19 +574,15 @@ classFilePoolCount bytes
       [hi, lo] -> Right (hi * 256 + lo)
       _ -> Left "jvm-bridge: class file pool count unreadable"
 
--- | Structural check: the class bytes carry a @StackMapTable@ attribute
--- (required for verification of branched v69 code). Pure Haskell, no
--- @java@ involved.
+-- | Structural check: the class bytes carry a @StackMapTable@
+-- attribute (required for verification of branched v69 code).
+-- Delegates to the exact structural scan homed in 'JvmEmitVerify'
+-- (a pool @Utf8@ naming the attribute no longer counts: the table
+-- itself must be present in a method @Code@). Pure Haskell, no
+-- @java@ subprocess involved ('INV-COMP-006').
+-- See Note [Exact StackMapTable Verification] in JvmEmitVerify.
 hasStackMapTable :: BS.ByteString -> Bool
-hasStackMapTable bytes =
-  let text = map (toEnum . fromEnum) (BS.unpack bytes) :: String
-      needle = "StackMapTable"
-  in contains needle text
-  where
-    contains _ [] = False
-    contains needle hay@( _ : rest)
-      | take (length needle) hay == needle = True
-      | otherwise = contains needle rest
+hasStackMapTable = EmitVerify.hasStackMapTable
 
 -- ---------------------------------------------------------------------------
 -- Class file emission
