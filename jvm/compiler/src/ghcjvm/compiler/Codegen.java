@@ -30142,6 +30142,18 @@ final class Codegen {
       emitPerformGcForeign(op, k, m);
     } else if (Admission.SET_MAIN_THREAD_LABEL.equals(label)) {
       emitSetMainThread(op, k, m);
+    } else if (Admission.RTS_GET_THREAD_ID_LABEL.equals(label)
+        || Admission.EQ_THREAD_LABEL.equals(label)
+        || Admission.CMP_THREAD_LABEL.equals(label)) {
+      // W283: ThreadId query rows land on the direct MallocOps fast legs in
+      // emitUserForeign (no user-FFI opt-in needed; Admission pinned the
+      // exact shapes).
+      emitThreadIdQueryForeign(op, k, m);
+    } else if (Admission.RTS_ENABLE_ALLOC_LIMIT_LABEL.equals(label)
+        || Admission.RTS_DISABLE_ALLOC_LIMIT_LABEL.equals(label)) {
+      // W283: allocation-limit rows land on the pre-plan MallocOps intercept
+      // through emitUserForeign's boxed plan path (null plan fallback).
+      emitAllocLimitForeign(op, k, m);
     } else if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
       emitUserForeign(op, k, m);
     } else {
@@ -30641,6 +30653,61 @@ final class Codegen {
     cb.invokestatic(CD_TOPHANDLEROPS, "installMainThread", MT_TOPHANDLEROPS_INSTALL);
     cb.pop();
     deliver(List.of(), k, m);
+  }
+
+  /**
+   * W283 ThreadId-query rows: exact {@code rts_getThreadId}/
+   * {@code eq_thread}/{@code cmp_thread} shapes into {@link #emitUserForeign},
+   * whose direct legs land on {@code MallocOps.rtsGetThreadIdFast}/
+   * {@code cmpThreadFast}/{@code eqThreadFast} (zero boxing). Admission has
+   * already refused every other shape; the guards below stay as backstops.
+   */
+  private void emitThreadIdQueryForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    boolean getId = Admission.RTS_GET_THREAD_ID_LABEL.equals(label);
+    boolean eq = Admission.EQ_THREAD_LABEL.equals(label);
+    boolean cmp = Admission.CMP_THREAD_LABEL.equals(label);
+    List<Rep> want = getId ? List.of(Rep.WORD64) : eq ? List.of(Rep.WORD8) : List.of(Rep.INT32);
+    if ((!getId && !eq && !cmp)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != (getId ? 2 : 3)
+        || !want.equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    if (!zeroWidthArg(op.args().get(op.args().size() - 1), m)) {
+      throw refuseStateToken(label);
+    }
+    emitUserForeign(op, k, m);
+  }
+
+  /**
+   * W283 allocation-limit rows: exact
+   * {@code rts_enableThreadAllocationLimit}/
+   * {@code rts_disableThreadAllocationLimit} {@code (unlifted, void#) -> []}
+   * shapes into {@link #emitUserForeign}; the pre-plan intercept in
+   * {@code MallocOps.invokeForeign} arms/disarms the resolved carrier fiber
+   * and refuses unresolvable carriers loudly. Admission has already refused
+   * every other shape; the guards below stay as backstops.
+   */
+  private void emitAllocLimitForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if ((!Admission.RTS_ENABLE_ALLOC_LIMIT_LABEL.equals(label)
+            && !Admission.RTS_DISABLE_ALLOC_LIMIT_LABEL.equals(label))
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !op.resultReps().isEmpty()) {
+      throw refuseForeignReached(label);
+    }
+    if (!zeroWidthArg(op.args().get(1), m)) {
+      throw refuseStateToken(label);
+    }
+    emitUserForeign(op, k, m);
   }
 
   /**

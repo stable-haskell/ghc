@@ -531,6 +531,25 @@ public final class Admission {
   static final String RTS_ISTHREADED_LABEL = "rts_isThreaded";
 
   /**
+   * W283 ThreadId-query / allocation-limit rows: the five pinned
+   * {@code foreign ccall unsafe static} functions of
+   * {@code GHC.Internal.Conc.Sync} ({@code rts_getThreadId :: ThreadId# ->
+   * CULLong}, {@code eq_thread}/{@code cmp_thread},
+   * {@code rts_enableThreadAllocationLimit}/
+   * {@code rts_disableThreadAllocationLimit :: ThreadId# -> IO ()}), landed
+   * on the pre-plan {@link ghcjvm.rts.MallocOps} intercepts and the direct
+   * {@code ThreadId} fast legs. Without these rows the reachable closures
+   * of {@code showThreadId} (listThreads1's {@code print}) and
+   * {@code enableAllocationLimit} (allocLimit1) die at link with rc=3
+   * ({@code foreign operation ...} refusal) before any RTS leg runs.
+   */
+  static final String RTS_GET_THREAD_ID_LABEL = "rts_getThreadId";
+  static final String EQ_THREAD_LABEL = "eq_thread";
+  static final String CMP_THREAD_LABEL = "cmp_thread";
+  static final String RTS_ENABLE_ALLOC_LIMIT_LABEL = "rts_enableThreadAllocationLimit";
+  static final String RTS_DISABLE_ALLOC_LIMIT_LABEL = "rts_disableThreadAllocationLimit";
+
+  /**
    * W257 open/dir const rows: the five remaining pinned {@code foreign
    * ccall unsafe static} nullary {@code (void#) -> int} functions of
    * {@code GHC.Internal.System.Posix.Internals} whose values {@link
@@ -3488,7 +3507,7 @@ public final class Admission {
               // See Note [A8T-2 Spec anchor]: this arm must not call
               // Primops.spec (unchecked throw once ffi is supported).
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdSetErrno(op) || timerManagerControlFd(op) || ioManagerWakeupFd(op) || ioManagerControlFd(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || sptForeign(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
-          || freeHaskellFunPtrForeign(op) || createAdjustorForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdLseek64(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fcntlOfdLock(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
+          || freeHaskellFunPtrForeign(op) || createAdjustorForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdLseek64(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fcntlOfdLock(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || threadIdQueryForeign(op) || allocLimitForeign(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
       || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || dirPathForeign(op) || debugErrLn(op) || debugLn(op) || getpidForeign(op) || pollFdWait(op) || kqueueFdWait(op) || keventFdWait(op) || pipe2Foreign(op) || processForeign(op) || asciiForeign(op) || textForeign(op)) {
                 boolean adjustor = createAdjustorForeign(op);
@@ -6257,6 +6276,64 @@ public final class Admission {
         return false;
       }
       List<Rep> token = argReps(op.args().get(0));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * W283 ThreadId-query rows: exact {@code foreign ccall unsafe static}
+     * shapes of {@code rts_getThreadId} {@code (unlifted, void#) -> word64},
+     * {@code eq_thread} {@code (unlifted, unlifted, void#) -> word8} and
+     * {@code cmp_thread} {@code (unlifted, unlifted, void#) -> int32}. The
+     * unlifted arguments are raw {@code ThreadId#} carriers (resolved to
+     * holder/fiber by the RTS legs, which refuse anything else); every
+     * other label, arity, or result rep stays refused.
+     */
+    boolean threadIdQueryForeign(OpE op) {
+      Op o = op.op();
+      if (!"ccall".equals(o.conv()) || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target()) || !Boolean.TRUE.equals(o.isFunction())) {
+        return false;
+      }
+      String label = o.name();
+      if (RTS_GET_THREAD_ID_LABEL.equals(label)) {
+        return op.args().size() == 2 && ONE_UNLIFTED.equals(argReps(op.args().get(0)))
+            && voidToken(op.args().get(1)) && ONE_WORD64.equals(op.resultReps());
+      }
+      if (EQ_THREAD_LABEL.equals(label) || CMP_THREAD_LABEL.equals(label)) {
+        List<Rep> want = EQ_THREAD_LABEL.equals(label) ? ONE_WORD8 : ONE_INT32;
+        return op.args().size() == 3 && ONE_UNLIFTED.equals(argReps(op.args().get(0)))
+            && ONE_UNLIFTED.equals(argReps(op.args().get(1)))
+            && voidToken(op.args().get(2)) && want.equals(op.resultReps());
+      }
+      return false;
+    }
+
+    /**
+     * W283 allocation-limit rows: exact {@code foreign ccall unsafe static}
+     * {@code rts_enableThreadAllocationLimit} /
+     * {@code rts_disableThreadAllocationLimit} shapes
+     * {@code (unlifted, void#) -> []}. The unlifted argument is the raw
+     * {@code ThreadId#} carrier (resolved to its fiber by the RTS intercept,
+     * which refuses unresolvable carriers loudly); the empty result list is
+     * the observed state-only shape. Any other label or rep stays refused.
+     */
+    boolean allocLimitForeign(OpE op) {
+      Op o = op.op();
+      if (!RTS_ENABLE_ALLOC_LIMIT_LABEL.equals(o.name())
+          && !RTS_DISABLE_ALLOC_LIMIT_LABEL.equals(o.name())) {
+        return false;
+      }
+      if (!"ccall".equals(o.conv()) || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target()) || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2 || !op.resultReps().isEmpty()) {
+        return false;
+      }
+      return ONE_UNLIFTED.equals(argReps(op.args().get(0))) && voidToken(op.args().get(1));
+    }
+
+    /** Void State# token leg shared by the W283 rows (empty or VOID reps). */
+    private boolean voidToken(Arg a) {
+      List<Rep> token = argReps(a);
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 
