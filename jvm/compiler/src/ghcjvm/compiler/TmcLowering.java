@@ -269,50 +269,78 @@ public final class TmcLowering {
       String conKey, int fieldCount, int holeIndex, ConsShape shape,
       int wordSiblings, List<String> siblingKeys) {}
 
-  /** Classify one modulo-wrap application; empty on every malformed shape. */
-  public static Optional<WrapShape> classifyWrap(ConE ce, String tailKey, Constructor kc) {
+  /**
+   * Note [Unboxed wrap classification]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * {@link #classifyWrapOrNull} is the hot core of {@link #classifyWrap}:
+   * it runs on every LINK leaf of every candidate spine, so it allocates
+   * no field-rep copy, no sibling hash set (sibling counts are the
+   * constructor arity, so a linear {@code contains} scan is exact), and
+   * no {@code Optional} box on refusal -- {@code null} is the refusal
+   * sentinel and every malformed shape returns it at exactly the check
+   * that previously returned {@code Optional.empty()}, so claim/refusal
+   * decisions (and their ordering) are bit-identical. The public
+   * {@link #classifyWrap} keeps its {@code Optional} contract for
+   * analysis-only callers by delegating; internal decision code uses
+   * the unboxed core directly.
+   */
+  public static WrapShape classifyWrapOrNull(ConE ce, String tailKey, Constructor kc) {
     if (ce == null || ce.con() == null || ce.args() == null || kc == null
         || kc.fieldReps() == null || tailKey == null || tailKey.isEmpty()) {
-      return Optional.empty();
+      return null;
     }
-    List<Rep> fields = new ArrayList<>();
+    int fieldCount = 0;
     for (Rep r : kc.fieldReps()) {
       if (r != null && !r.isVoid()) {
-        fields.add(r);
+        fieldCount++;
       }
     }
-    if (fields.isEmpty() || fields.size() != ce.args().size()) {
-      return Optional.empty();
+    if (fieldCount == 0 || fieldCount != ce.args().size()) {
+      return null;
     }
     int hole = -1;
     int wordSiblings = 0;
-    List<String> siblings = new ArrayList<>();
-    Set<String> seen = new HashSet<>();
+    int repPos = 0;
+    List<String> siblings = new ArrayList<>(fieldCount);
     for (int i = 0; i < ce.args().size(); i++) {
       if (!(ce.args().get(i) instanceof VarArg v) || v.id() == null) {
-        return Optional.empty();
+        return null;
+      }
+      // Advance to the i-th non-void field lane without copying the table.
+      Rep field = null;
+      while (repPos < kc.fieldReps().size()) {
+        Rep r = kc.fieldReps().get(repPos++);
+        if (r != null && !r.isVoid()) {
+          field = r;
+          break;
+        }
       }
       String key = v.id().key();
       if (key.equals(tailKey)) {
         if (hole >= 0) {
-          return Optional.empty();
+          return null;
         }
         hole = i;
         continue;
       }
-      if (!seen.add(key)) {
-        return Optional.empty();
+      if (siblings.contains(key)) {
+        return null;
       }
       siblings.add(key);
-      if (!fields.get(i).isRef()) {
+      if (!field.isRef()) {
         wordSiblings++;
       }
     }
     if (hole < 0) {
-      return Optional.empty();
+      return null;
     }
-    return Optional.of(new WrapShape(ce.con().key(), ce.args().size(), hole,
-        consShape(kc), wordSiblings, List.copyOf(siblings)));
+    return new WrapShape(ce.con().key(), ce.args().size(), hole,
+        consShape(kc), wordSiblings, List.copyOf(siblings));
+  }
+
+  /** Classify one modulo-wrap application; empty on every malformed shape. */
+  public static Optional<WrapShape> classifyWrap(ConE ce, String tailKey, Constructor kc) {
+    return Optional.ofNullable(classifyWrapOrNull(ce, tailKey, kc));
   }
 
   /** True for a recognized cons/Node/Bin wrap (no word-lane siblings). */
@@ -1614,14 +1642,13 @@ public final class TmcLowering {
       ctx.refusal = "not-tmc: cons has multiple evaluated-result fields";
       return null;
     }
-    Optional<WrapShape> classified = classifyWrap(ce, tailKey, constructors.get(ce.con().key()));
-    if (classified.isEmpty()) {
+    WrapShape wrap = classifyWrapOrNull(ce, tailKey, constructors.get(ce.con().key()));
+    if (wrap == null) {
       ctx.refusal = constructors.get(ce.con().key()) == null
           ? "not-tmc: cons wrap has no manifest constructor"
           : "not-tmc: cons wrap fields disagree with its manifest constructor";
       return null;
     }
-    WrapShape wrap = classified.get();
     // The wrap constructor: preset for LIST, discovered (and
     // manifest-checked) for COUNTER. Only the emitter-supported seal
     // claims today; a recognized multi-ref tree wrap refuses here, at

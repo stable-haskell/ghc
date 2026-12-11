@@ -126,9 +126,26 @@ import java.util.Set;
  * outside the recursion case; the {@code reverse} reference resolves in
  * {@code doc.externals()} (pinned {@code GHC.Internal.List.reverse},
  * arity 1); no binder shadowing of the element key between its unpack and
- * the recursion site; fresh worker/accumulator keys. A {@code Maybe}-
- * wrapped variant is not implemented: no fixture pins its shape, so it is
- * left for a follow-up rather than guessed.
+ * the recursion site; fresh worker/accumulator keys.
+ *
+ * <p>Note [Maybe-wrapped TMC]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The {@code Maybe}-wrapped twin ({@code Just ((val : more), r3)} /
+ * {@code Nothing} abort / {@code Just (([], rest))} terminator) runs the
+ * identical machinery with {@code Just}/{@code Nothing} in the
+ * {@code Right}/{@code Left} slots, retried only when the {@code Either}
+ * attempt fails and both {@code Maybe} constructors are present. The
+ * per-iteration {@code Just} and {@code (,)} boxes vanish exactly as in
+ * the {@code Either} case: the worker threads the slab accumulator and
+ * builds {@code Just} + pair once, at the terminator. Strict ordering on
+ * the aborting branch is preserved by construction: the {@code Nothing}
+ * arm either rebuilds the 0-ary {@code Nothing} or re-propagates the
+ * evaluated case binder, mentions no accumulator-derived binder, and is
+ * never reached by the worker's tail call -- the worker replays the
+ * outer dispatch verbatim, so an abort (or a bottom in any descent
+ * scrutinee) surfaces at the same demand point as in the reference,
+ * before any accumulator extension is forced (the extension bind is a
+ * lazy {@code ConRhs} thunk the abort path never demands).
  *
  * <p>Pair-built-element variant (recorded as
  * {@code either-right-tuple-tmc-pair-elem}): the {@code restOfObject} shape,
@@ -177,6 +194,12 @@ public final class ResultWrappedTmcPass implements JstgPass {
   /** Pair-built-element shape under a total guard. */
   private static final String RULE_GUARDED_PAIR = "either-right-tuple-tmc-guarded-pair-elem";
 
+  /** Maybe-wrapped twin (see Note [Maybe-wrapped TMC]). */
+  private static final String RULE_MAYBE = "maybe-just-tuple-tmc";
+
+  /** Maybe-wrapped shape under a total guard. */
+  private static final String RULE_MAYBE_GUARDED = "maybe-just-tuple-tmc-guarded";
+
   /** Fresh-key ordinal base for worker-local idents (mirrors the sink pass). */
   private static final int FRESH_LOCAL_BASE = 1000000;
 
@@ -222,11 +245,16 @@ public final class ResultWrappedTmcPass implements JstgPass {
   // See Note [Result-wrapped-TMC loop-invariant hoisting].
   private record TmcScope(Ident cons, Ident right, Ident pair, Ident left,
       Ident nilCons, Ident reverse, Set<String> nilKeys,
-      Ident trueIdent, Ident falseIdent) {
+      Ident trueIdent, Ident falseIdent, Ident just, Ident nothing) {
     /** True exactly when the old per-binding gates could pass. */
     boolean armed() {
       return cons != null && right != null && pair != null && left != null
           && nilCons != null && reverse != null && !nilKeys.isEmpty();
+    }
+
+    /** True when the Maybe-wrapped twin (Note [Maybe-wrapped TMC]) may fire. */
+    boolean maybeArmed() {
+      return armed() && just != null && nothing != null;
     }
 
     static TmcScope of(Doc doc) {
@@ -252,8 +280,10 @@ public final class ResultWrappedTmcPass implements JstgPass {
           nilKeys.add(e.id().key());
         }
       }
+      Ident just = findCon(ctors, "Just", 1);
+      Ident nothing = findCon(ctors, "Nothing", 0);
       return new TmcScope(cons, right, pair, left, nilCons, reverse,
-          Set.copyOf(nilKeys), trueIdent, falseIdent);
+          Set.copyOf(nilKeys), trueIdent, falseIdent, just, nothing);
     }
   }
 
@@ -478,21 +508,44 @@ public final class ResultWrappedTmcPass implements JstgPass {
       taken.add(a.id().key());
     }
     // Descend the cons arm to the recursion case, verifying positions.
-    Descent d = new Descent(fKey, leftIdent.key(), rightIdent.key(), pairIdent.key());
+    // See Note [Maybe-wrapped TMC]: the Either attempt runs first; only
+    // when it fails wholesale is the Maybe twin retried with
+    // Just/Nothing in the Right/Left slots.
+    Descent d = new Descent(fKey, leftIdent.key(), rightIdent.key(), pairIdent.key(), false);
     descend(consArm.rhs(), d);
-    if (d.failed || d.selfCase == null || d.valKey == null) {
-      return null;
+    SelfCase self = null;
+    boolean maybe = false;
+    Ident wrapperIdent = rightIdent;
+    if (!d.failed && d.selfCase != null && d.valKey != null) {
+      // Strict recursion-case match.
+      self = matchSelfCase(d.selfCase, cl, fKey, leftIdent, rightIdent,
+          pairIdent, consIdent, scope.trueIdent(), scope.falseIdent(), d.valKey,
+          d.pathCaseBinders, false);
     }
-    // Strict recursion-case match.
-    SelfCase self = matchSelfCase(d.selfCase, cl, fKey, leftIdent, rightIdent,
-        pairIdent, consIdent, scope.trueIdent(), scope.falseIdent(), d.valKey,
-        d.pathCaseBinders);
+    if (self == null && scope.maybeArmed()) {
+      Descent md =
+          new Descent(fKey, scope.nothing().key(), scope.just().key(), pairIdent.key(), true);
+      descend(consArm.rhs(), md);
+      if (!md.failed && md.selfCase != null && md.valKey != null) {
+        SelfCase ms = matchSelfCase(md.selfCase, cl, fKey, scope.nothing(), scope.just(),
+            pairIdent, consIdent, scope.trueIdent(), scope.falseIdent(), md.valKey,
+            md.pathCaseBinders, true);
+        if (ms != null) {
+          self = ms;
+          d = md;
+          maybe = true;
+          wrapperIdent = scope.just();
+        }
+      }
+    }
     if (self == null) {
       return null;
     }
-    String rule = self.guarded()
-        ? (self.pairElem() ? RULE_GUARDED_PAIR : RULE_GUARDED)
-        : (self.pairElem() ? RULE_PAIR_ELEM : RULE);
+    String rule = maybe
+        ? (self.guarded() ? RULE_MAYBE_GUARDED : RULE_MAYBE)
+        : self.guarded()
+            ? (self.pairElem() ? RULE_GUARDED_PAIR : RULE_GUARDED)
+            : (self.pairElem() ? RULE_PAIR_ELEM : RULE);
     ctx.recordMatch(NAME, rule);
     // Element key must be the unpacked value; uses must be single and the
     // recursion argument must not capture vanishing binders. The pair-built
@@ -585,11 +638,16 @@ public final class ResultWrappedTmcPass implements JstgPass {
         return null;
       }
     }
+    // A 0-ary Nothing abort has no binder to leave unused, and its arm
+    // may either rebuild Nothing (case binder unused) or re-propagate it
+    // (used once); every other shape keeps the exact Either counts.
+    int caseWant = self.leftBinderKey() == null ? -1 : 1;
+    int caseUses = uses(selfHist, self.caseBinderKey());
     if (uses(selfHist, self.consCellKey()) != 1
         || uses(selfHist, self.pairCellKey()) != 1
-        || uses(selfHist, self.leftBinderKey()) != 0
+        || (self.leftBinderKey() != null && uses(selfHist, self.leftBinderKey()) != 0)
         || uses(selfHist, self.r2Key()) != 1
-        || uses(selfHist, self.caseBinderKey()) != 1) {
+        || (caseWant < 0 ? caseUses > 1 : caseUses != caseWant)) {
       return null;
     }
     Set<String> vanishing = new HashSet<>(self.internalBinders());
@@ -617,7 +675,7 @@ public final class ResultWrappedTmcPass implements JstgPass {
     }
     // Exactly one terminator build outside the recursion case.
     List<ReverseArm> revs = new ArrayList<>();
-    findReverseArms(body, d.selfCase, rightIdent, pairIdent, nilKeys, revs);
+    findReverseArms(body, d.selfCase, wrapperIdent, pairIdent, nilKeys, revs);
     if (revs.size() != 1) {
       return null;
     }
@@ -732,6 +790,8 @@ public final class ResultWrappedTmcPass implements JstgPass {
     final String leftKey;
     final String rightKey;
     final String pairKey;
+    /** True for the Maybe attempt: the abort constructor is 0-ary. */
+    final boolean maybe;
     final List<String> pathBinders = new ArrayList<>();
     /**
      * Wild-binder keys of {@code CaseE} nodes on the descent path. A case
@@ -744,11 +804,12 @@ public final class ResultWrappedTmcPass implements JstgPass {
     CaseE selfCase;
     String valKey;
 
-    Descent(String fKey, String leftKey, String rightKey, String pairKey) {
+    Descent(String fKey, String leftKey, String rightKey, String pairKey, boolean maybe) {
       this.fKey = fKey;
       this.leftKey = leftKey;
       this.rightKey = rightKey;
       this.pairKey = pairKey;
+      this.maybe = maybe;
     }
   }
 
@@ -832,7 +893,7 @@ public final class ResultWrappedTmcPass implements JstgPass {
         return;
       }
       if (a.con().key().equals(d.leftKey)) {
-        if (left != null || a.binders().size() != 1) {
+        if (left != null || (a.binders().size() != 1 && !(d.maybe && a.binders().isEmpty()))) {
           return;
         }
         left = a;
@@ -848,8 +909,15 @@ public final class ResultWrappedTmcPass implements JstgPass {
     if (left == null || right == null || pathAlt != right) {
       return;
     }
-    if (!(left.rhs() instanceof App la) || !la.args().isEmpty()
-        || !la.fun().key().equals(c.binder().id().key())) {
+    // Abort arm (see Note [Maybe-wrapped TMC]): Either Left propagates
+    // the case binder; Maybe Nothing either propagates it or rebuilds
+    // the 0-ary constructor. Anything else touches accumulators.
+    boolean propagates = left.rhs() instanceof App la && la.args().isEmpty()
+        && la.fun().key().equals(c.binder().id().key());
+    boolean rebuilds = d.maybe && left.binders().isEmpty()
+        && left.rhs() instanceof ConE nc && nc.con().key().equals(d.leftKey)
+        && nc.args().isEmpty();
+    if (!propagates && !rebuilds) {
       return;
     }
     if (!(right.rhs() instanceof CaseE t) || !"alg".equals(t.altType().t())) {
@@ -1044,7 +1112,8 @@ public final class ResultWrappedTmcPass implements JstgPass {
 
   private static SelfCase matchSelfCase(CaseE sc, Closure cl, String fKey,
       Ident leftIdent, Ident rightIdent, Ident pairIdent, Ident consIdent,
-      Ident trueIdent, Ident falseIdent, String valKey, List<String> pathCaseBinders) {
+      Ident trueIdent, Ident falseIdent, String valKey, List<String> pathCaseBinders,
+      boolean maybe) {
     if (!"alg".equals(sc.altType().t())) {
       return null;
     }
@@ -1064,7 +1133,7 @@ public final class ResultWrappedTmcPass implements JstgPass {
         return null;
       }
       if (a.con().key().equals(leftIdent.key())) {
-        if (left != null || a.binders().size() != 1) {
+        if (left != null || (a.binders().size() != 1 && !(maybe && a.binders().isEmpty()))) {
           return null;
         }
         left = a;
@@ -1081,11 +1150,19 @@ public final class ResultWrappedTmcPass implements JstgPass {
       return null;
     }
     String wKey = sc.binder().id().key();
-    if (!(left.rhs() instanceof App la) || !la.args().isEmpty()
-        || !la.fun().key().equals(wKey)) {
+    // Abort arm (see Note [Maybe-wrapped TMC]): a 1-binder abort must
+    // propagate the evaluated case binder; a 0-ary Nothing abort may
+    // rebuild Nothing or propagate it. Neither may touch the element,
+    // the tail, or any accumulator-derived binder.
+    boolean propagates = left.rhs() instanceof App la && la.args().isEmpty()
+        && la.fun().key().equals(wKey);
+    boolean rebuilds = left.binders().isEmpty()
+        && left.rhs() instanceof ConE nc && nc.con().key().equals(leftIdent.key())
+        && nc.args().isEmpty();
+    if (!propagates && !rebuilds) {
       return null;
     }
-    String lKey = left.binders().get(0).id().key();
+    String lKey = left.binders().isEmpty() ? null : left.binders().get(0).id().key();
     String r2Key = right.binders().get(0).id().key();
     if (!(right.rhs() instanceof CaseE t) || !"alg".equals(t.altType().t())) {
       return null;
@@ -1241,7 +1318,9 @@ public final class ResultWrappedTmcPass implements JstgPass {
     }
     List<String> internal = new ArrayList<>();
     internal.add(wKey);
-    internal.add(lKey);
+    if (lKey != null) {
+      internal.add(lKey);
+    }
     internal.add(r2Key);
     internal.add(moreKey);
     internal.add(r3Key);
