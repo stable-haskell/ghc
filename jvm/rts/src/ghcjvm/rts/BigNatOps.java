@@ -4205,6 +4205,15 @@ public final class BigNatOps {
         // plus pack trim-copy.
         mul22Into(f, a0, limbAt(av, rn, 1), b0, limbAt(bv, sn, 1));
         return true;
+      } else if (rn <= 3 && sn <= 3) {
+        // w286-e04: register 3x3 leg (BigNatFastArithShow.mul33 column
+        // sums): exact-size result only, no mul44 long[9] staging plus
+        // pack trim-copy at 1-3 limbs. Zero limbs ride as terms, so
+        // ragged raw counts keep bit-identical products.
+        long[] p = BigNatFastArithShow.mul33(limbAt(av, rn, 2), limbAt(av, rn, 1), a0,
+            limbAt(bv, sn, 2), limbAt(bv, sn, 1), b0);
+        f.r[0] = pack(p, p.length);
+        return true;
       }
       long[] p = mul44(a0, limbAt(av, rn, 1), limbAt(av, rn, 2), limbAt(av, rn, 3),
           b0, limbAt(bv, sn, 1), limbAt(bv, sn, 2), limbAt(bv, sn, 3));
@@ -4293,6 +4302,12 @@ public final class BigNatOps {
         return true;
       } else if (eff == 2) {
         p = sqr22(a0, a1);
+      } else if (eff == 3) {
+        // w286-e04: symmetric register 3x3 (see bigNatMul): exact-size
+        // result only, no mul44 long[9] staging plus pack trim-copy.
+        long[] p3 = BigNatFastArithShow.mul33(a2, a1, a0, a2, a1, a0);
+        f.r[0] = pack(p3, p3.length);
+        return true;
       } else {
         p = mul44(a0, a1, a2, a3, a0, a1, a2, a3);
       }
@@ -4450,6 +4465,15 @@ public final class BigNatOps {
     }
     if (alen == 2 && blen == 2) {
       return BigNatFastArithShow.mul22(a[aOff + 1], a[aOff], b[bOff + 1], b[bOff]);
+    }
+    if (alen >= 1 && alen <= 3 && blen >= 1 && blen <= 3) {
+      // w286-e04: register mul33 (zero-padded missing limbs): exact
+      // trimmed result only, no acc[alen+blen] staging array and no
+      // caller pack trim-copy at 1-3 limbs. Value-identical to the
+      // generic acc loop below on every shape (zero terms are inert).
+      return BigNatFastArithShow.mul33(
+          alen > 2 ? a[aOff + 2] : 0L, alen > 1 ? a[aOff + 1] : 0L, a[aOff],
+          blen > 2 ? b[bOff + 2] : 0L, blen > 1 ? b[bOff + 1] : 0L, b[bOff]);
     }
     if (alen == 1 || blen == 1) {
       if (alen == 0 || blen == 0) {
@@ -5175,6 +5199,13 @@ public final class BigNatOps {
     // arrays below stay for the 3-4 limb shapes they now solely serve.
     if (un <= 2 && vn <= 2) {
       return quotRemSmall12(a0, a1, un, b0, b1, vn);
+    }
+    if (un == 3 && vn >= 1 && vn <= 3) {
+      // w286-e04: register 3-limb leg (BigNatFastArithShow.quotRemSmall3
+      // over the scalar Knuth/quot128 kernels): no vn/un/prod/q staging
+      // arrays and no trim copies below; exact trimmed pair only.
+      // A null decline (zero/ragged divisor) keeps caller ownership.
+      return BigNatFastArithShow.quotRemSmall3(a0, a1, a2, un, b0, b1, b2, vn);
     }
     if (un < vn) {
       long[] r = new long[un];
@@ -16732,6 +16763,92 @@ public final class BigNatOps {
   }
 
   /**
+   * w286-e04: single-pass {@code eff == 3} decimal render in pure
+   * registers (the {@code decimalBytesSmall12} kernel extended by one
+   * limb): the chunk loop unrolls the {@code top == 3} passes
+   * straight-line over {@code (w2:w1:w0)} into four chunk locals
+   * ({@code < 2^192 < 10^58}, so four chunks always suffice), sizes
+   * the exact output from the top chunk, and renders in the same
+   * pass — replacing the {@code decimalBytesBase} work-copy/chunk
+   * vector and the {@code decimalSmall4} measure+render double
+   * division at this width on the {@code bignum-arith-show} show
+   * loop. The returned buffer is the only allocation; bytes are
+   * identical to {@code decimalSmall4} on every input (same
+   * {@link #divQuot1e19}/{@link #write19} arithmetic). Callers
+   * guarantee {@code eff == 3}, trimmed limbs.
+   */
+  private static byte[] decimalBytesSmall123(long w0, long w1, long w2, boolean neg) {
+    long c0 = 0L, c1 = 0L, c2 = 0L, c3 = 0L;
+    int nc = 0;
+    int top = 3;
+    while (top > 0) {
+      long rem;
+      if (top == 3) {
+        long q = divQuot1e19(0L, w2);
+        rem = w2 - q * DEC_CHUNK;
+        w2 = q;
+        long q1 = divQuot1e19(rem, w1);
+        rem = w1 - q1 * DEC_CHUNK;
+        w1 = q1;
+        long q0 = divQuot1e19(rem, w0);
+        rem = w0 - q0 * DEC_CHUNK;
+        w0 = q0;
+      } else if (top == 2) {
+        long q = divQuot1e19(0L, w1);
+        rem = w1 - q * DEC_CHUNK;
+        w1 = q;
+        long q0 = divQuot1e19(rem, w0);
+        rem = w0 - q0 * DEC_CHUNK;
+        w0 = q0;
+      } else {
+        long q = divQuot1e19(0L, w0);
+        rem = w0 - q * DEC_CHUNK;
+        w0 = q;
+      }
+      if (nc == 0) {
+        c0 = rem;
+      } else if (nc == 1) {
+        c1 = rem;
+      } else if (nc == 2) {
+        c2 = rem;
+      } else {
+        c3 = rem;
+      }
+      nc++;
+      if (top == 3 && w2 == 0L) {
+        top = 2;
+      }
+      if (top == 2 && w1 == 0L) {
+        top = 1;
+      }
+      if (top == 1 && w0 == 0L) {
+        top = 0;
+      }
+    }
+    long topChunk = nc == 1 ? c0 : nc == 2 ? c1 : nc == 3 ? c2 : c3;
+    int topDigits = BigNatFastArithShow.decimalDigitsUnsigned(topChunk);
+    byte[] out = new byte[(neg ? 1 : 0) + topDigits + (nc - 1) * 19];
+    int pos = 0;
+    if (neg) {
+      out[pos++] = (byte) '-';
+    }
+    int start = pos;
+    pos += topDigits;
+    for (int i = nc - 2; i >= 0; i--) {
+      write19(out, pos, i == 0 ? c0 : i == 1 ? c1 : i == 2 ? c2 : c3);
+      pos += 19;
+    }
+    long v = topChunk;
+    int p = start + topDigits;
+    while (p > start) {
+      long q = Long.divideUnsigned(v, 10L);
+      out[--p] = (byte) ('0' + (int) (v - q * 10L));
+      v = q;
+    }
+    return out;
+  }
+
+  /**
    * Lane decimal-stream: single-quantum base-{@code 10^19} remainder
    * emission over {@code w[0..top)} (general 64-bit limb window, zero
    * workload-specific special-casing). Appends one 19-digit remainder per
@@ -17355,6 +17472,11 @@ public final class BigNatOps {
       // exact-size output buffer is the only allocation.
       return decimalBytesSmall12(mag[0], eff > 1 ? mag[1] : 0L, eff, false);
     }
+    if (eff == 3) {
+      // w286-e04: 3-limb show single-pass via decimalBytesSmall123
+      // (no work copy, no chunk vector, no measure+render double pass).
+      return decimalBytesSmall123(mag[0], mag[1], mag[2], false);
+    }
     return decimalBytesBase(mag, eff);
   }
 
@@ -17397,6 +17519,11 @@ public final class BigNatOps {
       // doc): limbs read straight from the backing, no magnitude clone,
       // no scratch rental, no measure+render double division.
       return decimalBytesSmall12(sba2.readInt64(0), sba2.readInt64(8), 2, sign < 0);
+    }
+    if (eff == 3 && c instanceof Con.R1 sr3 && sr3.r0 instanceof ByteArray sba3) {
+      // w286-e04: 3-limb show single-pass via decimalBytesSmall123
+      // (see decimalBytesFromEff): no clone, no double division.
+      return decimalBytesSmall123(sba3.readInt64(0), sba3.readInt64(8), sba3.readInt64(16), sign < 0);
     }
     if (eff <= 4 && c instanceof Con.R1 sr && sr.r0 instanceof ByteArray sba) {
       // w279-s1b: 2..4-limb show in pure registers (see decimalSmall4):

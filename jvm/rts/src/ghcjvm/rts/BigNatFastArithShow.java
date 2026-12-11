@@ -1831,6 +1831,109 @@ final class BigNatFastArithShow {
     return new long[] {p0, s1, s2, p3 + c2};
   }
 
+  // w286-e04: 3x3 scalar product, exact column sums in the mul22 idiom
+  // (Note just above) extended to six columns: each column sums its
+  // lo terms plus the hi terms of the products one column below, and
+  // the per-addition unsigned wrap count (a small count, never a limb)
+  // carries into the next column. Zero limbs are ordinary terms, so
+  // 1x3/2x3/3x1/3x2 shapes ride this kernel unchanged. Trims by value
+  // before allocating: the exact-size result (empty for zero) is the
+  // only allocation, replacing the schoolbook acc[alen+blen] staging
+  // plus pack trim-copy and the mul44 long[9] staging at 1-3 limbs.
+  // Gating is only on limb counts (INV-QUAL-006).
+  static long[] mul33(long a2, long a1, long a0, long b2, long b1, long b0) {
+    long p00 = a0 * b0;
+    long s1 = Math.unsignedMultiplyHigh(a0, b0);
+    long t = a0 * b1;
+    long c1 = Long.compareUnsigned(s1 + t, t) < 0 ? 1L : 0L;
+    s1 += t;
+    t = a1 * b0;
+    c1 += Long.compareUnsigned(s1 + t, t) < 0 ? 1L : 0L;
+    s1 += t;
+    long s2 = Math.unsignedMultiplyHigh(a0, b1);
+    long c2 = 0L;
+    t = Math.unsignedMultiplyHigh(a1, b0);
+    c2 += Long.compareUnsigned(s2 + t, t) < 0 ? 1L : 0L;
+    s2 += t;
+    t = a0 * b2;
+    c2 += Long.compareUnsigned(s2 + t, t) < 0 ? 1L : 0L;
+    s2 += t;
+    t = a1 * b1;
+    c2 += Long.compareUnsigned(s2 + t, t) < 0 ? 1L : 0L;
+    s2 += t;
+    t = a2 * b0;
+    c2 += Long.compareUnsigned(s2 + t, t) < 0 ? 1L : 0L;
+    s2 += t;
+    c2 += Long.compareUnsigned(s2 + c1, c1) < 0 ? 1L : 0L;
+    s2 += c1;
+    long s3 = Math.unsignedMultiplyHigh(a0, b2);
+    long c3 = 0L;
+    t = Math.unsignedMultiplyHigh(a1, b1);
+    c3 += Long.compareUnsigned(s3 + t, t) < 0 ? 1L : 0L;
+    s3 += t;
+    t = Math.unsignedMultiplyHigh(a2, b0);
+    c3 += Long.compareUnsigned(s3 + t, t) < 0 ? 1L : 0L;
+    s3 += t;
+    t = a1 * b2;
+    c3 += Long.compareUnsigned(s3 + t, t) < 0 ? 1L : 0L;
+    s3 += t;
+    t = a2 * b1;
+    c3 += Long.compareUnsigned(s3 + t, t) < 0 ? 1L : 0L;
+    s3 += t;
+    c3 += Long.compareUnsigned(s3 + c2, c2) < 0 ? 1L : 0L;
+    s3 += c2;
+    long s4 = Math.unsignedMultiplyHigh(a1, b2);
+    long c4 = 0L;
+    t = Math.unsignedMultiplyHigh(a2, b1);
+    c4 += Long.compareUnsigned(s4 + t, t) < 0 ? 1L : 0L;
+    s4 += t;
+    t = a2 * b2;
+    c4 += Long.compareUnsigned(s4 + t, t) < 0 ? 1L : 0L;
+    s4 += t;
+    c4 += Long.compareUnsigned(s4 + c3, c3) < 0 ? 1L : 0L;
+    s4 += c3;
+    long s5 = Math.unsignedMultiplyHigh(a2, b2) + c4;
+    if (s5 != 0L) {
+      return new long[] {p00, s1, s2, s3, s4, s5};
+    }
+    if (s4 != 0L) {
+      return new long[] {p00, s1, s2, s3, s4};
+    }
+    if (s3 != 0L) {
+      return new long[] {p00, s1, s2, s3};
+    }
+    if (s2 != 0L) {
+      return new long[] {p00, s1, s2};
+    }
+    if (s1 != 0L) {
+      return new long[] {p00, s1};
+    }
+    return p00 != 0L ? new long[] {p00} : EMPTY_MAG;
+  }
+
+  // w286-e04: 3-limb unsigned quotRem over scalar limbs, delegating to
+  // the register Knuth leg above (quotRemKnuth44, vn >= 2) and the
+  // top-down quot128 chain (quotRem1Limb, vn == 1): no vn/un/prod/q
+  // staging arrays, no trim copies; only the exact trimmed q/r pair
+  // allocates. Declines (null) on a zero divisor word or a ragged
+  // zero top divisor limb, exactly where quotRemSmall's caller-owned
+  // contract keeps those shapes. Caller guarantees trimmed
+  // 1 <= vn <= un == 3 limbs (un < vn keeps the caller's a<b leg).
+  static long[][] quotRemSmall3(long a0, long a1, long a2, int un,
+      long b0, long b1, long b2, int vn) {
+    if (vn <= 0 || vn > un || un > 3) {
+      return null;
+    }
+    long bTop = vn == 3 ? b2 : vn == 2 ? b1 : b0;
+    if (bTop == 0L) {
+      return null;
+    }
+    if (vn == 1) {
+      return quotRem1Limb(a0, a1, a2, 0L, un, b0);
+    }
+    return quotRemKnuth44(a0, a1, a2, 0L, un, b0, b1, b2, 0L, vn);
+  }
+
   // See Note [Zero-clone small reduce]: unsigned 4-limb compare of
   // `(a3:a2:a1:a0)` against `(b3:b2:b1:b0)`.
   private static int cmp4(long a3, long a2, long a1, long a0,
