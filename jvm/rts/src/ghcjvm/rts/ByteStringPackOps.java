@@ -132,8 +132,8 @@ public final class ByteStringPackOps {
     if (n < 0 || n > MAX_PACK) {
       return NO_PROGRESS;
     }
-    publishPacked(f, stage, n, bsInfo, fptrInfo, plainInfo, unpackedBs);
-    return DONE;
+    return publishPacked(f, stage, n, bsInfo, fptrInfo, plainInfo, unpackedBs)
+        ? DONE : NO_PROGRESS;
   }
 
   /** Counted shape: stage exactly {@code n} bytes, demanding termination. */
@@ -153,11 +153,17 @@ public final class ByteStringPackOps {
     // `n <= MAX_PACK` bound is enforced by the caller, so the buffer
     // always fits; `stageSpine` stops at `demand`, never at buffer end).
     Stage stage = STAGE.get();
+    // W290-e14 exact entry guard: the counted demand is re-proven against
+    // both the pack cap and the actual staging buffer before any write,
+    // instead of trusting the caller bound alone.
+    if (n < 0 || n > MAX_PACK || n > stage.buf.length) {
+      return NO_PROGRESS;
+    }
     if (stageSpine(spine, consInfo, nilInfo, nilVal, w8Info, stage.buf, n) != n) {
       return NO_PROGRESS;
     }
-    publishPacked(f, stage, n, bsInfo, fptrInfo, plainInfo, unpackedBs);
-    return DONE;
+    return publishPacked(f, stage, n, bsInfo, fptrInfo, plainInfo, unpackedBs)
+        ? DONE : NO_PROGRESS;
   }
 
   /**
@@ -180,12 +186,20 @@ public final class ByteStringPackOps {
   private static int stageSpine(
       Object spine, Info consInfo, Info nilInfo, Object nilVal, Info w8Info,
       byte[] buf, int demand) {
+    // W290-e14 exact staging guard: demand is either -1 (uncounted) or a
+    // counted length in [0, MAX_PACK], and the buffer provably holds the
+    // cap plus the one sentinel/nil-probe slot the uncounted walk may
+    // stage before declining past the cap. Any other demand or a short
+    // buffer refuses before the first spine cell is read.
+    if (buf == null || buf.length < MAX_PACK + 1 || demand < -1 || demand > MAX_PACK) {
+      return -1;
+    }
     // B3: one fused loop limit (See Note [B3 RTS ByteString-ApStack Inline
     // Budget] in ByteArrayPointerOps). The counted shape guarantees
     // `demand <= MAX_PACK < buf.length` and the uncounted shape passes
     // `demand == -1`, so `limit` below admits exactly the inputs the old
     // two-condition guard admitted, with one comparison per element.
-    int limit = demand >= 0 ? demand : buf.length;
+    int limit = demand >= 0 ? demand : MAX_PACK + 1;
     // `cur` is always already unwrapped on loop entry (the spine head is
     // unwrapped once above and every tail is unwrapped at the bottom), so
     // the nil test reads the unwrapped value directly instead of paying a
@@ -297,7 +311,7 @@ public final class ByteStringPackOps {
    * {@code n} staged bytes into a fresh pinned array, then the exact
    * {@code BS} wrapping and allocation charge of the previous shape.
    */
-  private static void publishPacked(
+  private static boolean publishPacked(
       Fiber f,
       Stage stage,
       int n,
@@ -305,6 +319,13 @@ public final class ByteStringPackOps {
       Info fptrInfo,
       Info plainInfo,
       boolean unpackedBs) {
+    // W290-e14 exact publish guard: never bulk-transfer from a staging
+    // view shorter than the claimed length, and never allocate a
+    // destination outside the pack cap. Failure declines (false) so the
+    // caller runs the reference STG body, per the fail-closed contract.
+    if (n < 0 || n > MAX_PACK || n > stage.buf.length || stage.view.byteSize() < n) {
+      return false;
+    }
     ByteArray arr = ByteArrayOps.newPinnedByteArray(n);
     if (n > 0) {
       // B3/W287-e14: the cached per-thread view carried by the Stage
@@ -327,6 +348,7 @@ public final class ByteStringPackOps {
           f, bsInfo.chargeBytes + fptrInfo.chargeBytes + plainInfo.chargeBytes + n);
     }
     f.r[0] = bs;
+    return true;
   }
 
 }

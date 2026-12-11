@@ -177,8 +177,17 @@ public final class ByteArrayOps {
    */
   private static void refuseFrozenOverlap(
       ByteArray s, long srcOff, ByteArray d, long dstOff, long n) {
-    if (n > 0 && s.isFrozen() && s.sharesStorageWith(d)
-        && Math.max(srcOff, dstOff) < Math.min(srcOff + n, dstOff + n)
+    // W290-e14 exact guard: the subtraction overlap form never computes
+    // off+n, so near-MAX offsets/lengths cannot wrap an end-exclusive sum
+    // into a missed (or spurious) overlap verdict. Sizes outside the
+    // int-checkable range fall through untouched: checkSize below refuses
+    // them with the identical exception, so refusal precedence for every
+    // checkable size is unchanged and no valid range is newly admitted.
+    if (n > 0 && n <= Integer.MAX_VALUE
+        && srcOff >= 0 && srcOff <= Integer.MAX_VALUE
+        && dstOff >= 0 && dstOff <= Integer.MAX_VALUE
+        && s.isFrozen() && s.sharesStorageWith(d)
+        && srcOff - dstOff < n && dstOff - srcOff < n
         && Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
       throw new IndexOutOfBoundsException("memcpy range overlap");
     }
@@ -253,6 +262,39 @@ public final class ByteArrayOps {
   /** Decline sentinel for {@link #tryCompareWords} (verdicts are [-255,255]). */
   private static final long CMP_DECLINE = Long.MIN_VALUE;
 
+  /**
+   * W290-e14 exact span fit: {@code [off, off+len)} inside
+   * {@code logicalLen}. Subtraction form only — {@code off + len} is never
+   * formed, so a span ending at {@code Integer.MAX_VALUE} cannot wrap; the
+   * {@code logicalLen - len < 0} case (len past the logical end) refuses
+   * every non-negative off, including the zero-length end-exact case
+   * staying admissible at {@code off == logicalLen}.
+   */
+  private static boolean spanFits(int off, int len, int logicalLen) {
+    return len >= 0 && off >= 0 && off <= logicalLen - len;
+  }
+
+  /**
+   * W290-e14 exact word-index fit: the word holding the last span byte
+   * exists in {@code w}. The caller proves {@link #spanFits} first, so
+   * {@code off + len - 1} is inside the logical length and cannot
+   * overflow. Applied to every lane (aligned included): a short storage
+   * array declines to the legacy lane instead of faulting mid-transfer
+   * after earlier bytes/words already moved.
+   */
+  private static boolean lastWordFits(long[] w, int off, int len) {
+    return len <= 0 || ((off + len - 1) >>> 3) < w.length;
+  }
+
+  /**
+   * W290-e14 exact half-open range overlap for two spans of equal length
+   * {@code n} whose fits are already proven (sums bounded by the logical
+   * lengths, so the difference form cannot overflow).
+   */
+  private static boolean rangesOverlap(int aOff, int bOff, int n) {
+    return aOff - bOff < n && bOff - aOff < n;
+  }
+
   private static boolean tryCopyWords(ByteArray s, int so, ByteArray d, int doff, int n) {
     if (n <= 0 || n > SHORT_WORDS_MAX || !WORDS_LE_LANE || d.isFrozen()) {
       return false;
@@ -271,17 +313,20 @@ public final class ByteArrayOps {
       if (sw == null || dw == null) {
         return false;
       }
-      // so/doff/n are non-negative (checkSize); length()-n < 0 refuses too.
-      if (so > s.length() - n || doff > d.length() - n) {
+      // W290-e14: exact span fits first (subtraction form, no off+n), then
+      // the same-storage overlap test in difference form (fits proven, so
+      // no sum can overflow), then the last-word fit on every lane.
+      if (!spanFits(so, n, s.length()) || !spanFits(doff, n, d.length())) {
         return false;
       }
-      if (sw == dw && so < doff + n && doff < so + n) {
+      if (sw == dw && rangesOverlap(so, doff, n)) {
         return false; // same-storage overlap: legacy memmove owns it
       }
-      // W289-e14: combined-word loads read one word past a chunk's first
-      // word; the last byte's word index bounds every such read. Failure
-      // declines to the exact legacy lane (never a stray epoch read).
-      if (!aligned && (((so + n - 1) >>> 3) >= sw.length || ((doff + n - 1) >>> 3) >= dw.length)) {
+      // Combined-word loads read one word past a chunk's first word; the
+      // last byte's word index bounds every such read (W289-e14), and the
+      // aligned arraycopy/fill lanes now prove the same index up front
+      // (W290-e14) instead of faulting on a short storage array.
+      if (!lastWordFits(sw, so, n) || !lastWordFits(dw, doff, n)) {
         return false;
       }
       if (aligned) {
@@ -364,17 +409,17 @@ public final class ByteArrayOps {
       }
       // n == 0 keeps the legacy range refusal: end-exact OK, past-end and
       // negative (already checkSize-refused) decline to compare's throw.
-      if (ao > a.length() - n || bo > b.length() - n) {
+      // W290-e14: exact span fits in subtraction form (no off+n formed).
+      if (!spanFits(ao, n, a.length()) || !spanFits(bo, n, b.length())) {
         return CMP_DECLINE;
       }
       if (n == 0 || (a == b && ao == bo)) {
         return 0L;
       }
-      // W289-e14: combined-word loads straddle one word past a chunk's
-      // first word; bound them by the last byte's word index on each side
+      // W289-e14/W290-e14: bound every combined-word straddle (and the
+      // aligned word loads) by the last byte's word index on each side,
       // or decline to the exact legacy compare.
-      if (!aligned
-          && (((ao + n - 1) >>> 3) >= aw.length || ((bo + n - 1) >>> 3) >= bw.length)) {
+      if (!lastWordFits(aw, ao, n) || !lastWordFits(bw, bo, n)) {
         return CMP_DECLINE;
       }
       if (aligned) {
@@ -446,7 +491,11 @@ public final class ByteArrayOps {
     }
     try {
       long[] w = a.wordsIfUnpinned();
-      if (w == null || off > a.length() - len) {
+      // W290-e14: exact span fit plus the same last-word fit the copy and
+      // compare lanes prove; the unaligned head/tail scalar stores and
+      // the aligned fill bounds all index through the last span word, so
+      // a short storage array declines before any byte is stored.
+      if (w == null || !spanFits(off, len, a.length()) || !lastWordFits(w, off, len)) {
         return false;
       }
       long broadcast = (v & 0xFFL) * 0x0101010101010101L;

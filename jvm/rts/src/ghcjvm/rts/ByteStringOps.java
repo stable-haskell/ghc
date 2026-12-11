@@ -207,6 +207,39 @@ final class ByteStringOps {
     }
   }
 
+  /**
+   * W290-e14 exact owner-span fit: the claimed {@code [token, token+n)}
+   * span lies inside the actual owner, in subtraction form only
+   * ({@code token + n} is never formed, so a near-MAX claim cannot wrap
+   * into an apparent fit). {@code byte[]} spans additionally refuse
+   * lengths past {@code Integer.MAX_VALUE} (the int-cast lanes below);
+   * open segment spans keep exact long lengths. Null contents, negative
+   * base/length, closed segments, and every other owner profile refuse.
+   * Every SWAR lane (scan, skip, index-of-any, compare — including the
+   * identical-span shortcut) proves this before its first word load, so
+   * an over-claimed length declines fail-closed instead of reading past
+   * the owner or publishing a verdict for bytes never validated.
+   */
+  private static boolean spanFitsOwner(Span span) {
+    if (span == null || span.contents == null || span.n < 0L) {
+      return false;
+    }
+    long base = span.contents.token;
+    if (base < 0L) {
+      return false;
+    }
+    Object owner = span.contents.owner;
+    if (owner instanceof byte[] bytes) {
+      return base <= bytes.length && span.n <= bytes.length - base
+          && span.n <= Integer.MAX_VALUE;
+    }
+    if (owner instanceof NativeSegment seg && !seg.isClosed()) {
+      long size = seg.byteSize();
+      return base <= size && span.n <= size - base;
+    }
+    return false;
+  }
+
   /** Publish an {@code I#} scan result: fresh box, charge, fuel tick. */
   private static int publishIndex(Fiber f, Info idxInfo, long value) {
     f.r[0] = new Con.W1(idxInfo, value);
@@ -228,13 +261,13 @@ final class ByteStringOps {
    */
   private static long scanByteSpan(Object bs, Span span, int mode, byte needle) {
     try {
+      // W290-e14: one exact owner fit gates every scan lane below.
+      if (!spanFitsOwner(span)) {
+        return Long.MIN_VALUE;
+      }
       Object owner = span.contents.owner;
       long base = span.contents.token;
       if (owner instanceof byte[] bytes) {
-        if (base < 0L || base > bytes.length || span.n > bytes.length - base
-            || span.n > Integer.MAX_VALUE) {
-          return Long.MIN_VALUE;
-        }
         int off = (int) base;
         int len = (int) span.n;
         // W289-e14: short-span word lane (widened from the w287 scalar
@@ -257,9 +290,6 @@ final class ByteStringOps {
         };
       }
       if (owner instanceof NativeSegment seg && !seg.isClosed()) {
-        if (base < 0L || span.n > seg.byteSize() - base) {
-          return Long.MIN_VALUE;
-        }
         return switch (mode) {
           case SCAN_BREAK -> MemchrIntrinsic.spanNotEq(seg.segmentOpen(), base, span.n, needle);
           case SCAN_SPAN_EQ -> MemchrIntrinsic.leadingEq(seg.segmentOpen(), base, span.n, needle);
@@ -307,6 +337,13 @@ final class ByteStringOps {
    * first mixed word byte-wise.
    */
   private static long scanShortBytes(byte[] a, int off, int len, int mode, byte needle) {
+    // W290-e14 exact in-lane guard: refuse (decline sentinel, distinct
+    // from every mode verdict except find-absent, which callers already
+    // treat as decline) before the first SWAR word load, even if a
+    // future caller forgets the owner fit in scanByteSpan.
+    if (off < 0 || len < 0 || off > a.length - len) {
+      return Long.MIN_VALUE;
+    }
     long repeated = (needle & 0xFFL) * SWAR_ONES;
     int i = 0;
     while (len - i >= 8) {
@@ -418,18 +455,14 @@ final class ByteStringOps {
     }
     long hit;
     try {
+      if (!spanFitsOwner(span)) {
+        return NO_PROGRESS;
+      }
       Object owner = span.contents.owner;
       long base = span.contents.token;
       if (owner instanceof byte[] bytes) {
-        if (base < 0L || base > bytes.length || span.n > bytes.length - base
-            || span.n > Integer.MAX_VALUE) {
-          return NO_PROGRESS;
-        }
         hit = MemchrIntrinsic.skipWhitespace(bytes, (int) base, (int) span.n);
       } else if (owner instanceof NativeSegment seg && !seg.isClosed()) {
-        if (base < 0L || span.n > seg.byteSize() - base) {
-          return NO_PROGRESS;
-        }
         hit = MemchrIntrinsic.skipWhitespace(seg.segmentOpen(), base, span.n);
       } else {
         return NO_PROGRESS;
@@ -466,17 +499,14 @@ final class ByteStringOps {
       long base = span.contents.token;
       // W286-e11: zero-allocation fused two-needle SWAR lane (the prior
       // fresh byte[] needle array allocated on every call).
+      // W290-e14: the exact owner fit gates the lane before any load.
+      if (!spanFitsOwner(span)) {
+        return NO_PROGRESS;
+      }
       if (owner instanceof byte[] bytes) {
-        if (base < 0L || base > bytes.length || span.n > bytes.length - base
-            || span.n > Integer.MAX_VALUE) {
-          return NO_PROGRESS;
-        }
         hit = MemchrIntrinsic.indexOfAny2(bytes, (int) base, (int) span.n,
             (byte) needle1, (byte) needle2);
       } else if (owner instanceof NativeSegment seg && !seg.isClosed()) {
-        if (base < 0L || span.n > seg.byteSize() - base) {
-          return NO_PROGRESS;
-        }
         hit = MemchrIntrinsic.indexOfAny2(seg.segmentOpen(), base, span.n,
             (byte) needle1, (byte) needle2);
       } else {
@@ -542,7 +572,15 @@ final class ByteStringOps {
       return Integer.MIN_VALUE;
     }
     try {
-      // Identical span fast path: same owner, base and length.
+      // W290-e14 regression fix: prove both exact owner fits BEFORE the
+      // identical-span shortcut. Two BS values claiming the same span
+      // past their owner previously published EQ without ever validating
+      // the claim; now an over-claimed identical pair declines
+      // fail-closed exactly like a mismatched over-claimed pair.
+      if (!spanFitsOwner(sa) || !spanFitsOwner(sb)) {
+        return Integer.MIN_VALUE;
+      }
+      // Identical span fast path: same valid owner, base and length.
       if (sa.contents.owner == sb.contents.owner && sa.contents.token == sb.contents.token
           && sa.n == sb.n) {
         return 0;
@@ -552,11 +590,6 @@ final class ByteStringOps {
       if (oa instanceof byte[] ba && ob instanceof byte[] bb) {
         long ta = sa.contents.token;
         long tb = sb.contents.token;
-        if (ta < 0 || tb < 0 || ta > ba.length || tb > bb.length
-            || sa.n > ba.length - ta || sb.n > bb.length - tb
-            || sa.n > Integer.MAX_VALUE || sb.n > Integer.MAX_VALUE) {
-          return Integer.MIN_VALUE;
-        }
         // W289-e14: short-span word compare (widened from the w287
         // <=32 scalar lane). Payloads up to 64 bytes compare one LE word
         // per step with a trailing-zeros first-difference decode and a
@@ -595,9 +628,7 @@ final class ByteStringOps {
           && !ga.isClosed() && !gb.isClosed()) {
         long ta = sa.contents.token;
         long tb = sb.contents.token;
-        if (ta < 0 || tb < 0 || sa.n > ga.byteSize() - ta || sb.n > gb.byteSize() - tb) {
-          return Integer.MIN_VALUE;
-        }
+        // Exact fits already proven by spanFitsOwner above (W290-e14).
         // W289-e14: short segment spans (<=64) use the same word lane as
         // the byte[] twin above (unaligned LE loads, tz decode, scalar
         // tail) instead of the general compare call chain; the proven
