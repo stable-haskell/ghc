@@ -383,10 +383,16 @@ stgUsedOnce m = Map.fromListWith (+)
     boundSet (StgNonRec b _) = Set.singleton (sidName b)
     boundSet (StgRec pairs) = Set.fromList (map (sidName . fst) pairs)
     goRhs :: Set.Set String -> StgRhs -> [String] -> [String]
+    -- Closure capture declarations count as uses: dropping a binder
+    -- a live closure still names in 'ciCaptures' would strand that
+    -- capture entry (see Note [Dead-Let Fixpoint and Capture Strip]
+    -- on 'stgDeadClosure').
     goRhs bound rhs acc = case rhs of
       StgCon _ args -> goArgs bound args acc
-      StgThunk _ e -> goExpr bound e acc
-      StgFun _ _ e -> goExpr bound e acc
+      StgThunk ci e ->
+        goExpr bound e (foldr (keepBound bound . sidName) acc (ciCaptures ci))
+      StgFun ci _ e ->
+        goExpr bound e (foldr (keepBound bound . sidName) acc (ciCaptures ci))
     goArgs :: Set.Set String -> [StgArg] -> [String] -> [String]
     goArgs bound args acc = foldr (goArg bound) acc args
     goArg :: Set.Set String -> StgArg -> [String] -> [String]
@@ -415,17 +421,166 @@ stgUsedOnce m = Map.fromListWith (+)
       | name `Set.member` bound = acc
       | otherwise = name : acc
 
--- | Dead-closure elimination: drop non-recursive bindings whose
--- binder is never used.
+-- Note [Dead-Let Fixpoint and Capture Strip]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- One sweep of the old top-level rule dropped at most one link of a
+-- dead chain per pipeline run: @a@ used only by dead @b@ survived the
+-- first run (its use count was still nonzero), so @runToDos stgToDos@
+-- was not idempotent and a second run observed a different module.
+-- 'stgDeadClosure' now (1) prunes dead local lets bottom-up (a
+-- non-recursive let whose binder is not free in its continuation, and
+-- the dead slice of a recursive let group, closed over retained
+-- right-hand sides to a fixpoint exactly like the MSTG peephole), and
+-- (2) iterates the top-level non-recursive drop to a fixpoint (each
+-- round drops at least one binder or stops, so the loop terminates).
+-- Capture declarations count as uses throughout, and binders pruned
+-- from a recursive group are stripped from retained siblings'
+-- capture lists, so no surviving closure names a dropped binder:
+-- the output stays FV-closed under 'stgLint' whenever the input was.
+--
+-- | Dead-closure elimination: drop non-recursive top-level bindings
+-- whose binder is never used, prune dead local lets, and iterate to
+-- a fixpoint so one run equals any number of reruns.
 stgDeadClosure :: StgModule -> StgModule
-stgDeadClosure m = m { smodBinds = concatMap go (smodBinds m) }
+stgDeadClosure m = m { smodBinds = go (map pruneTopBind (smodBinds m)) }
   where
-    uses = stgUsedOnce m
-    go b@(StgNonRec x _)
+    pruneTopBind (StgNonRec b r) = StgNonRec b (stgPruneDeadRhs r)
+    pruneTopBind (StgRec pairs) =
+      StgRec [(b, stgPruneDeadRhs r) | (b, r) <- pairs]
+    go binds =
+      let uses = stgUsedOnce (m {smodBinds = binds})
+          binds2 = concatMap (dropDead uses) binds
+       in if binds2 == binds then binds else go binds2
+    dropDead uses b@(StgNonRec x _)
       | Map.findWithDefault 0 (sidName x) uses == 0
       , sidName x /= "main" = []
       | otherwise = [b]
-    go b = [b]
+    dropDead _ b = [b]
+
+-- | Free names referenced by an expression (capture declarations
+-- included), with locally bound names removed.
+stgFreeNames :: StgExpr -> Set.Set String
+stgFreeNames expr = goExpr Set.empty expr
+  where
+    goExpr bound e = case e of
+      SVar v -> keepName bound (sidName v)
+      SLit _ -> Set.empty
+      SApp f args -> keepName bound (sidName f)
+        `Set.union` Set.unions (map (goArg bound) args)
+      SCon _ args -> Set.unions (map (goArg bound) args)
+      SOp _ args -> Set.unions (map (goArg bound) args)
+      SLet (StgNonRec b r) body ->
+        goRhs bound r `Set.union` goExpr (Set.insert (sidName b) bound) body
+      SLet (StgRec pairs) body ->
+        let bound2 = Set.union bound
+              (Set.fromList (map (sidName . fst) pairs))
+         in Set.unions (map (goRhs bound2 . snd) pairs)
+              `Set.union` goExpr bound2 body
+      SCase s b alts ->
+        goExpr bound s `Set.union` Set.unions
+          (map (goAlt (Set.insert (sidName b) bound)) alts)
+      STick _ body -> goExpr bound body
+    goAlt bound (StgAlt _ bs e) =
+      goExpr (Set.union bound (Set.fromList (map sidName bs))) e
+    goRhs bound rhs = case rhs of
+      StgCon _ args -> Set.unions (map (goArg bound) args)
+      StgThunk ci e -> capturesOf bound ci `Set.union` goExpr bound e
+      StgFun ci args e ->
+        capturesOf bound ci `Set.union`
+          goExpr (Set.union bound (Set.fromList (map sidName args))) e
+    goArg bound arg = case arg of
+      StgVarArg v -> keepName bound (sidName v)
+      StgLitArg _ -> Set.empty
+    capturesOf bound ci =
+      Set.fromList [n | c <- ciCaptures ci, let n = sidName c
+                      , n `Set.notMember` bound]
+    keepName bound n
+      | n `Set.member` bound = Set.empty
+      | otherwise = Set.singleton n
+
+-- | Free names referenced by a right-hand side.
+stgFreeNamesRhs :: StgRhs -> Set.Set String
+stgFreeNamesRhs (StgCon _ args) = Set.unions (map argNames args)
+  where
+    argNames (StgVarArg v) = Set.singleton (sidName v)
+    argNames (StgLitArg _) = Set.empty
+stgFreeNamesRhs (StgThunk ci e) =
+  Set.union (Set.fromList (map sidName (ciCaptures ci))) (stgFreeNames e)
+stgFreeNamesRhs (StgFun ci args e) =
+  (Set.union (Set.fromList (map sidName (ciCaptures ci)))
+    (stgFreeNames e))
+    `Set.difference` Set.fromList (map sidName args)
+
+-- | Bottom-up dead local-let pruning inside one right-hand side
+-- (see Note [Dead-Let Fixpoint and Capture Strip]).
+stgPruneDeadRhs :: StgRhs -> StgRhs
+stgPruneDeadRhs (StgThunk ci e) = StgThunk ci (stgPruneDeadExpr e)
+stgPruneDeadRhs (StgFun ci args e) = StgFun ci args (stgPruneDeadExpr e)
+stgPruneDeadRhs rhs = rhs
+
+stgPruneDeadExpr :: StgExpr -> StgExpr
+stgPruneDeadExpr (SLet (StgNonRec b r) e) =
+  let r2 = stgPruneDeadRhs r
+      e2 = stgPruneDeadExpr e
+   in if sidName b `Set.member` stgFreeNames e2
+        then SLet (StgNonRec b r2) e2
+        else e2
+stgPruneDeadExpr (SLet (StgRec pairs) e) =
+  let pairs2 = [(b, stgPruneDeadRhs r) | (b, r) <- pairs]
+      e2 = stgPruneDeadExpr e
+      live = closeLive (stgFreeNames e2) pairs2
+      kept = [(b, r) | (b, r) <- pairs2, sidName b `Set.member` live]
+      dropped = Set.fromList (map (sidName . fst) pairs2)
+        `Set.difference` Set.fromList (map (sidName . fst) kept)
+   in if Set.null dropped
+        then SLet (StgRec pairs2) e2
+        else if null kept
+          then e2
+          else SLet (StgRec [(b, stgStripCapturesRhs dropped r)
+                             | (b, r) <- kept]) e2
+  where
+    closeLive seed prs = go seed
+      where
+        go s =
+          let s2 = Set.union s (Set.unions
+                 [stgFreeNamesRhs r | (b, r) <- prs
+                                  , sidName b `Set.member` s])
+           in if Set.size s2 == Set.size s then s else go s2
+stgPruneDeadExpr (SCase s b alts) =
+  SCase (stgPruneDeadExpr s) b
+    [StgAlt c bs (stgPruneDeadExpr e) | StgAlt c bs e <- alts]
+stgPruneDeadExpr (STick x e) = STick x (stgPruneDeadExpr e)
+stgPruneDeadExpr e = e
+
+-- | Remove pruned binder names from every capture list in a
+-- right-hand side, recursively (retained siblings keep referring
+-- only to binders that still exist).
+stgStripCapturesRhs :: Set.Set String -> StgRhs -> StgRhs
+stgStripCapturesRhs dropped (StgThunk ci e) =
+  StgThunk (stripCi ci) (stgStripCapturesExpr dropped e)
+  where
+    stripCi ci0 = ci0 {ciCaptures =
+      [c | c <- ciCaptures ci0, sidName c `Set.notMember` dropped]}
+stgStripCapturesRhs dropped (StgFun ci args e) =
+  StgFun (stripCi ci) args (stgStripCapturesExpr dropped e)
+  where
+    stripCi ci0 = ci0 {ciCaptures =
+      [c | c <- ciCaptures ci0, sidName c `Set.notMember` dropped]}
+stgStripCapturesRhs _ rhs = rhs
+
+stgStripCapturesExpr :: Set.Set String -> StgExpr -> StgExpr
+stgStripCapturesExpr dropped (SLet (StgNonRec b r) e) =
+  SLet (StgNonRec b (stgStripCapturesRhs dropped r))
+    (stgStripCapturesExpr dropped e)
+stgStripCapturesExpr dropped (SLet (StgRec pairs) e) =
+  SLet (StgRec [(b, stgStripCapturesRhs dropped r) | (b, r) <- pairs])
+    (stgStripCapturesExpr dropped e)
+stgStripCapturesExpr dropped (SCase s b alts) =
+  SCase (stgStripCapturesExpr dropped s) b
+    [StgAlt c bs (stgStripCapturesExpr dropped e) | StgAlt c bs e <- alts]
+stgStripCapturesExpr dropped (STick x e) =
+  STick x (stgStripCapturesExpr dropped e)
+stgStripCapturesExpr _ e = e
 
 -- | Trivial-thunk shorting: @let x = Thunk{} y in e@ (a thunk whose
 -- body is just a variable) inlines @y@ for @x@ in @e@.
@@ -459,10 +614,55 @@ stgSubst x y (SApp f args) =
           | otherwise = v
 stgSubst x y (SCon dc args) = SCon dc (map (repArg x y) args)
 stgSubst x y (SOp op args) = SOp op (map (repArg x y) args)
-stgSubst x y (SLet b e) = SLet b (stgSubst x y e)
-stgSubst x y (SCase s b alts) = SCase (stgSubst x y s) b alts
+-- Substitution must reach let right-hand sides and case alternatives:
+-- leaving either untouched strands the eliminated binder as a
+-- dangling free variable (uncaptured under 'stgLint') once the let
+-- that bound it is gone. Shadowing binders stop the descent: a
+-- same-named non-recursive binder shadows only the continuation
+-- (its own right-hand side still refers to the outer @x@), a
+-- same-named recursive-group member or parameter shadows its whole
+-- scope, and same-named case\/alternative binders shadow their
+-- alternative body.
+stgSubst x y (SLet (StgNonRec b r) e)
+  | sidName b == sidName x =
+      SLet (StgNonRec b (stgSubstRhs x y r)) e
+  | otherwise =
+      SLet (StgNonRec b (stgSubstRhs x y r)) (stgSubst x y e)
+stgSubst x y (SLet (StgRec pairs) e)
+  | sidName x `elem` map (sidName . fst) pairs = SLet (StgRec pairs) e
+  | otherwise =
+      SLet (StgRec [(b, stgSubstRhs x y r) | (b, r) <- pairs])
+        (stgSubst x y e)
+stgSubst x y (SCase s b alts) = SCase (stgSubst x y s) b (map goAlt alts)
+  where
+    goAlt (StgAlt c bs e)
+      | sidName b == sidName x = StgAlt c bs e
+      | sidName x `elem` map sidName bs = StgAlt c bs e
+      | otherwise = StgAlt c bs (stgSubst x y e)
 stgSubst x y (STick t e) = STick t (stgSubst x y e)
 stgSubst _ _ e = e
+
+-- | Right-hand-side companion of 'stgSubst': reaches closure bodies
+-- (stopping at same-named parameters) and rewrites capture entries
+-- naming the eliminated binder to its replacement.
+stgSubstRhs :: StgId -> StgId -> StgRhs -> StgRhs
+stgSubstRhs x y (StgCon dc args) = StgCon dc (map (repArg x y) args)
+stgSubstRhs x y (StgThunk ci e) =
+  StgThunk (ci {ciCaptures = map repCap (ciCaptures ci)})
+    (stgSubst x y e)
+  where
+    repCap c
+      | sidName c == sidName x = y
+      | otherwise = c
+stgSubstRhs x y rhs@(StgFun ci args e)
+  | sidName x `elem` map sidName args = rhs
+  | otherwise =
+      StgFun (ci {ciCaptures = map repCap (ciCaptures ci)}) args
+        (stgSubst x y e)
+  where
+    repCap c
+      | sidName c == sidName x = y
+      | otherwise = c
 
 repArg :: StgId -> StgId -> StgArg -> StgArg
 repArg x y (StgVarArg v)
@@ -590,11 +790,50 @@ ustgSubst x with (UApp f args) =
 ustgSubst x with (UCon dc args) =
   UCon dc (map (repUArg x with) args)
 ustgSubst x with (UOp op args) = UOp op (map (repUArg x with) args)
-ustgSubst x with (ULet b e) = ULet b (ustgSubst x with e)
+-- As in 'stgSubst', substitution reaches let right-hand sides and
+-- case alternatives (the tuple-case inlining in 'unariseStg' splices
+-- through both), stopping at same-named shadowing binders.
+ustgSubst x with (ULet (UstgNonRec b r) e)
+  | uidName b == uidName x =
+      ULet (UstgNonRec b (ustgSubstRhs x with r)) e
+  | otherwise =
+      ULet (UstgNonRec b (ustgSubstRhs x with r)) (ustgSubst x with e)
+ustgSubst x with (ULet (UstgRec pairs) e)
+  | uidName x `elem` map (uidName . fst) pairs =
+      ULet (UstgRec pairs) e
+  | otherwise =
+      ULet (UstgRec [(b, ustgSubstRhs x with r) | (b, r) <- pairs])
+        (ustgSubst x with e)
 ustgSubst x with (UCase s b alts) =
-  UCase (ustgSubst x with s) b alts
+  UCase (ustgSubst x with s) b (map goAlt alts)
+  where
+    goAlt (UstgAlt c bs e)
+      | uidName b == uidName x = UstgAlt c bs e
+      | uidName x `elem` map uidName bs = UstgAlt c bs e
+      | otherwise = UstgAlt c bs (ustgSubst x with e)
 ustgSubst x with (UTick t e) = UTick t (ustgSubst x with e)
 ustgSubst _ _ e = e
+
+-- | Right-hand-side companion of 'ustgSubst'.
+ustgSubstRhs :: UstgId -> UstgExpr -> UstgRhs -> UstgRhs
+ustgSubstRhs x with (UstgCon dc args) =
+  UstgCon dc (map (repUArg x with) args)
+ustgSubstRhs x with (UstgThunk uc e) =
+  UstgThunk (uc {ucCaptures = map repCap (ucCaptures uc)})
+    (ustgSubst x with e)
+  where
+    repCap c = case with of
+      UVar v2 | uidName c == uidName x -> v2
+      _ -> c
+ustgSubstRhs x with rhs@(UstgFun uc args e)
+  | uidName x `elem` map uidName args = rhs
+  | otherwise =
+      UstgFun (uc {ucCaptures = map repCap (ucCaptures uc)}) args
+        (ustgSubst x with e)
+  where
+    repCap c = case with of
+      UVar v2 | uidName c == uidName x -> v2
+      _ -> c
 
 repUArg :: UstgId -> UstgExpr -> UstgArg -> UstgArg
 repUArg x (UVar v2) (UstgVarArg v)
