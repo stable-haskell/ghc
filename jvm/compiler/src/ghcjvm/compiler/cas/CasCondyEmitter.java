@@ -88,6 +88,14 @@ public final class CasCondyEmitter {
   static final DirectMethodHandleDesc BSM_INDY = MethodHandleDesc.ofMethod(
       DirectMethodHandleDesc.Kind.STATIC, CD_CASLINK, "indyDirect", MTD_INDY);
 
+  // Shared condy/indy names (constant-pool trim): the bootstrap dispatches
+  // solely on the integer depSlot static argument, never on this name, so
+  // one Utf8 per kind serves every slot instead of a fresh "casdepK" Utf8
+  // per slot in the woven class. Method names (casDepK/...) stay per-slot.
+  static final String CONDY_DEP_NAME = "casdep";
+  static final String CONDY_VAL_NAME = "casval";
+  static final String INDY_NAME = "casrun";
+
   /** One SCC of a partitioned document: its hash, members, module, mini-doc, and deps. */
   public record SccUnit(
       Hash256 hash,
@@ -528,14 +536,14 @@ public final class CasCondyEmitter {
         builder.withMethod("casDep" + s, MTD_DEP,
             ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC | ClassFile.ACC_FINAL,
             mb -> mb.withCode(cb -> {
-              cb.ldc(DynamicConstantDesc.ofNamed(BSM_INFO, "casdep" + s, CD_OBJECT, s));
+              cb.ldc(DynamicConstantDesc.ofNamed(BSM_INFO, CONDY_DEP_NAME, CD_OBJECT, s));
               cb.areturn();
             }));
         // Cross-SCC settled value at this slot (condyClosure).
         builder.withMethod("casVal" + s, MTD_DEP,
             ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC | ClassFile.ACC_FINAL,
             mb -> mb.withCode(cb -> {
-              cb.ldc(DynamicConstantDesc.ofNamed(BSM_CLOSURE, "casval" + s, CD_OBJECT, s));
+              cb.ldc(DynamicConstantDesc.ofNamed(BSM_CLOSURE, CONDY_VAL_NAME, CD_OBJECT, s));
               cb.areturn();
             }));
         // Cross-SCC $direct call at this slot (indyDirect).
@@ -543,7 +551,7 @@ public final class CasCondyEmitter {
             ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC | ClassFile.ACC_FINAL,
             mb -> mb.withCode(cb -> {
               cb.aload(0);
-              cb.invokedynamic(DynamicCallSiteDesc.of(BSM_INDY, "casrun" + s, MTD_INDY_SITE, s));
+              cb.invokedynamic(DynamicCallSiteDesc.of(BSM_INDY, INDY_NAME, MTD_INDY_SITE, s));
               cb.ireturn();
             }));
       }

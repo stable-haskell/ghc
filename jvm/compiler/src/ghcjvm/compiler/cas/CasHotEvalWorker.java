@@ -449,8 +449,10 @@ public final class CasHotEvalWorker {
     final CasHiddenLoader loader;
     // Weak handles only: a finished episode drops every candidate reference,
     // so hidden classes unload on GC (no ClassOption.STRONG anywhere).
+    // HashMap (not TreeMap): Hash256.hashCode is a flat 32-byte mix, so
+    // session lookups stay O(1) instead of a compareUnsigned tree walk.
     final Map<Hash256, java.lang.ref.WeakReference<CasHiddenLoader.DefinedScc>> live =
-        new TreeMap<>();
+        new HashMap<>();
     long totalCompiled;
     long totalCached;
 
@@ -478,11 +480,11 @@ public final class CasHotEvalWorker {
         if (ref != null && ref.get() != null) {
           continue;
         }
-        Map<Integer, ghcjvm.rts.Info> infos = new TreeMap<>();
-        Map<Integer, Object> values = new TreeMap<>();
-        Map<Integer, java.lang.invoke.MethodHandle> directs = new TreeMap<>();
+        // Empty tables: Map.of() shares immutable empties; CasClassData
+        // defensively copies/sorts non-empty inputs itself, so no sorted
+        // temporaries are built per fresh SCC on this cold path.
         ghcjvm.rts.CasClassData data =
-            new ghcjvm.rts.CasClassData(infos, values, directs);
+            new ghcjvm.rts.CasClassData(Map.of(), Map.of(), Map.of());
         CasHiddenLoader.DefinedScc defined = loader.defineScc(
             s.hash().toHex(), s.internalName(), s.internalName(), s.classBytes(), data, false);
         live.put(s.hash(), new java.lang.ref.WeakReference<>(defined));
@@ -562,7 +564,10 @@ public final class CasHotEvalWorker {
       System.err.println("cas-hot-eval: --cas-dir DIR is required");
       return;
     }
-    CasStore store = CasStore.at(casDir);
+    // Bounded paired read cache: the persistent worker re-links the same
+    // SCCs per request, so disk loads happen once per SCC per session
+    // (every hit still re-verifies SHA-256 + epoch on read).
+    CasStore store = CasStore.withReadCache(casDir, 512);
     Session session =
         new Session(store, sandbox == null ? casDir : sandbox);
     CasHiddenLoader.EvalBudget budget =

@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
@@ -51,10 +52,28 @@ import java.util.TreeMap;
  * renders the content-address hex once and reuses it for the shard and all
  * file names, and the JSON builders are pre-sized. Verification on every
  * read is unchanged (fail-closed).
+ *
+ * <p>Epoch invalidation (INV-COMP-008): every manifest and deps manifest
+ * carries {@code "epoch"} = SHA-256 hex of {@code "CAS-EPOCH-v1\0" + schema}
+ * for the store's schema (default {@link #DEFAULT_EPOCH_SCHEMA}). Reads
+ * require an exact epoch match computed once at construction, so entries
+ * written under a drifted compiler/RTS/schema epoch — including pre-epoch
+ * entries with no {@code epoch} field at all — fail closed instead of
+ * serving stale bytecode. Cold reads skip the redundant {@code stat}
+ * pre-check and go straight to {@code readAllBytes} (one open per file).
  */
 public final class CasStore {
   private static final String LAYOUT_VERSION = "v1";
   private static final HexFormat HEX = HexFormat.of();
+
+  /** Default epoch schema for the epoch-less factories (INV-COMP-008). */
+  public static final String DEFAULT_EPOCH_SCHEMA = "cas-v1";
+
+  /** Domain prefix mixed (once, at construction) into the epoch digest. */
+  private static final String EPOCH_DOMAIN = "CAS-EPOCH-v1\u0000";
+
+  // SHA-256 epoch fingerprint for this store's schema, rendered once.
+  private final String epochHex;
 
   private final Path root; // null for pure in-memory stores
   // Authoritative per-file map for inMemory() ONLY: entries are never
@@ -81,9 +100,16 @@ public final class CasStore {
     }
   }
 
-  private CasStore(Path root, Map<String, byte[]> memory, int cacheMax) {
+  private CasStore(Path root, Map<String, byte[]> memory, int cacheMax, String epochSchema) {
     this.root = root;
     this.memory = memory;
+    // One SHA-256 over the domain + schema, rendered once per store
+    // (INV-COMP-008); every manifest read compares against this string.
+    this.epochHex =
+        Hash256.hashRaw(
+                (EPOCH_DOMAIN + Objects.requireNonNull(epochSchema, "epochSchema"))
+                    .getBytes(StandardCharsets.UTF_8))
+            .toHex();
     if (cacheMax > 0) {
       int bound = cacheMax;
       this.readCache =
@@ -106,7 +132,18 @@ public final class CasStore {
    * stored SCC round-trips; nothing is ever evicted.
    */
   public static CasStore inMemory() {
-    return new CasStore(null, Collections.synchronizedMap(new LinkedHashMap<>()), 0);
+    return inMemory(DEFAULT_EPOCH_SCHEMA);
+  }
+
+  /** Pure in-memory store bound to {@code epochSchema} (INV-COMP-008). */
+  public static CasStore inMemory(String epochSchema) {
+    return new CasStore(
+        null, Collections.synchronizedMap(new LinkedHashMap<>()), 0, epochSchema);
+  }
+
+  /** This store's SHA-256 epoch fingerprint (64 lowercase hex digits). */
+  public String epochHex() {
+    return epochHex;
   }
 
   /**
@@ -118,8 +155,17 @@ public final class CasStore {
    * read-through cache in front of disk is wanted.
    */
   public static CasStore at(Path casRoot) {
+    return at(casRoot, DEFAULT_EPOCH_SCHEMA);
+  }
+
+  /**
+   * Directory-backed store bound to {@code epochSchema}: entries whose
+   * manifest epoch was minted under any other schema fail closed on read
+   * (INV-COMP-008).
+   */
+  public static CasStore at(Path casRoot, String epochSchema) {
     Objects.requireNonNull(casRoot, "casRoot");
-    return new CasStore(casRoot, null, 0);
+    return new CasStore(casRoot, null, 0, epochSchema);
   }
 
   /**
@@ -129,11 +175,16 @@ public final class CasStore {
    * and evicted entries reload from disk on the next read.
    */
   public static CasStore withReadCache(Path casRoot, int maxCachedEntries) {
+    return withReadCache(casRoot, maxCachedEntries, DEFAULT_EPOCH_SCHEMA);
+  }
+
+  /** Bounded read-cache store bound to {@code epochSchema} (INV-COMP-008). */
+  public static CasStore withReadCache(Path casRoot, int maxCachedEntries, String epochSchema) {
     Objects.requireNonNull(casRoot, "casRoot");
     if (maxCachedEntries < 1) {
       throw new IllegalArgumentException("maxCachedEntries must be >= 1");
     }
-    return new CasStore(casRoot, null, maxCachedEntries);
+    return new CasStore(casRoot, null, maxCachedEntries, epochSchema);
   }
 
   /** Thrown when a stored entry fails cryptographic verification. */
@@ -209,6 +260,7 @@ public final class CasStore {
     StringBuilder manifest = new StringBuilder();
     manifest.append("{\"v\":1,\"scc\":\"").append(hex).append("\",");
     manifest.append("\"sccBytes\":").append(canonicalBytes.length).append(',');
+    manifest.append("\"epoch\":\"").append(epochHex).append("\",");
     manifest.append("\"classes\":{");
     boolean first = true;
     for (Map.Entry<String, byte[]> e : classes.entrySet()) {
@@ -280,17 +332,57 @@ public final class CasStore {
     return new SccBlobs(readFile(sccPath(hex)), readFile(manifestPath(hex)));
   }
 
-  /** Fails closed unless the manifest names {@code hex} with its exact payload length. */
-  private static void verifyManifest(byte[] manifestBytes, String hex, int payloadLength)
+  /**
+   * Fails closed unless the manifest names {@code hex} with its exact payload
+   * length and this store's epoch (INV-COMP-008: a missing epoch field is a
+   * pre-epoch/drifted entry and refuses). Field scans are substring slices,
+   * never per-character builders: our own fields carry no escapes.
+   */
+  private void verifyManifest(byte[] manifestBytes, String hex, int payloadLength)
       throws CorruptedException {
     String manifest = new String(manifestBytes, StandardCharsets.UTF_8);
-    String scc = extractJsonString(manifest, "scc");
-    if (!scc.equals(hex)) {
-      throw new CorruptedException("manifest names " + scc + ", wanted " + hex);
+    if (!rawField(manifest, "scc").equals(hex)) {
+      throw new CorruptedException("manifest scc mismatch for " + hex);
     }
-    String sccBytes = extractJsonNumber(manifest, "sccBytes");
-    if (!sccBytes.equals(Integer.toString(payloadLength))) {
+    if (!rawField(manifest, "epoch").equals(epochHex)) {
+      throw new CorruptedException("manifest epoch drift for " + hex);
+    }
+    if (!rawField(manifest, "sccBytes").equals(Integer.toString(payloadLength))) {
       throw new CorruptedException("manifest sccBytes mismatch for " + hex);
+    }
+  }
+
+  /** Substring slice of a quoted/number field with no escape handling (own files only). */
+  private static String rawField(String json, String field) throws CorruptedException {
+    String key = "\"" + field + "\":\"";
+    int i = json.indexOf(key);
+    if (i >= 0) {
+      int j = json.indexOf('"', i + key.length());
+      if (j < 0) {
+        throw new CorruptedException("envelope truncates \"" + field + "\"");
+      }
+      return json.substring(i + key.length(), j);
+    }
+    String numKey = "\"" + field + "\":";
+    i = json.indexOf(numKey);
+    if (i < 0) {
+      throw new CorruptedException("envelope lacks \"" + field + "\"");
+    }
+    int j = i + numKey.length();
+    int k = j;
+    while (k < json.length() && (Character.isDigit(json.charAt(k)) || json.charAt(k) == '-')) {
+      k++;
+    }
+    if (k == j) {
+      throw new CorruptedException("envelope \"" + field + "\" is not a value");
+    }
+    return json.substring(j, k);
+  }
+
+  /** Fails closed unless {@code json} carries this store's epoch (INV-COMP-008). */
+  private void verifyEpoch(String json, String hex) throws CorruptedException {
+    if (!rawField(json, "epoch").equals(epochHex)) {
+      throw new CorruptedException("epoch drift for " + hex);
     }
   }
 
@@ -300,12 +392,32 @@ public final class CasStore {
     Objects.requireNonNull(name, "name");
     // One hex rendering per call (See Note [B3 CAS Hash Inline Budget]).
     String hex = h.toHex();
-    byte[] manifestBytes = readFile(manifestPath(hex));
+    // Paired read cache supplies the manifest (no second cold disk read);
+    // epoch verified here too, so a drifted entry never serves its class.
+    byte[] manifestBytes = null;
+    if (readCache != null) {
+      synchronized (readCache) {
+        SccBlobs hit = readCache.get(h);
+        if (hit != null) {
+          manifestBytes = hit.manifest;
+        }
+      }
+    }
+    if (manifestBytes == null) {
+      manifestBytes = readFile(manifestPath(hex));
+    }
     String manifest = new String(manifestBytes, StandardCharsets.UTF_8);
+    verifyEpoch(manifest, hex);
     String classes = extractJsonObject(manifest, "classes");
     String want = extractJsonString(classes, name);
     byte[] blob = readFile(classPath(hex, name));
-    if (!Hash256.hashRaw(blob).toHex().equals(want)) {
+    Hash256 wantHash;
+    try {
+      wantHash = Hash256.ofHex(want);
+    } catch (IllegalArgumentException e) {
+      throw new CorruptedException("class artifact " + name + " has bad digest for " + hex);
+    }
+    if (!Hash256.hashRaw(blob).equals(wantHash)) {
       throw new CorruptedException("class artifact " + name + " mismatch for " + hex);
     }
     return blob;
@@ -339,7 +451,8 @@ public final class CasStore {
     // One hex rendering per call (See Note [B3 CAS Hash Inline Budget]).
     String hex = hMstg.toHex();
     StringBuilder sb = new StringBuilder(32 + deps.size() * 80);
-    sb.append("{\"v\":1,\"scc\":\"").append(hex).append("\",\"deps\":[");
+    sb.append("{\"v\":1,\"scc\":\"").append(hex).append("\",\"epoch\":\"").append(epochHex)
+        .append("\",\"deps\":[");
     boolean first = true;
     for (DepSlot d : deps) {
       if (!first) {
@@ -368,6 +481,7 @@ public final class CasStore {
     if (!scc.equals(want)) {
       throw new CorruptedException("deps manifest names " + scc + ", wanted " + want);
     }
+    verifyEpoch(json, want);
     java.util.List<DepSlot> out = new java.util.ArrayList<>();
     String key = "\"deps\":[";
     int i = json.indexOf(key);
@@ -465,9 +579,16 @@ public final class CasStore {
     }
   }
 
-  /** True when the SCC envelope for {@code h} is present (memory or disk). */
+  /**
+   * True when the SCC envelope for {@code h} is present (memory or disk).
+   * One hex rendering serves the memory key and the disk probe alike.
+   * Presence only: epoch/hash verification happens on the paired read,
+   * which fails closed on drift (INV-COMP-008).
+   */
   public boolean contains(Hash256 h) {
     Objects.requireNonNull(h, "h");
+    // One hex rendering per call (See Note [B3 CAS Hash Inline Budget]).
+    String hex = h.toHex();
     if (readCache != null) {
       synchronized (readCache) {
         if (readCache.containsKey(h)) {
@@ -475,15 +596,13 @@ public final class CasStore {
         }
       }
     } else if (memory != null) {
-      // One hex rendering per call (See Note [B3 CAS Hash Inline Budget]).
-      String rel = sccPath(h.toHex());
       synchronized (memory) {
-        if (memory.containsKey(rel)) {
+        if (memory.containsKey(sccPath(hex))) {
           return true;
         }
       }
     }
-    return root != null && Files.isRegularFile(root.resolve(sccPath(h.toHex())));
+    return root != null && Files.isRegularFile(root.resolve(sccPath(hex)));
   }
 
   // ------------------------------------------------------------- internals
@@ -686,12 +805,12 @@ public final class CasStore {
     if (root == null) {
       return null;
     }
-    Path p = root.resolve(rel);
-    if (!Files.isRegularFile(p)) {
-      // Fall through to disk even when the overlay missed (restarted JVM).
+    // One open, no stat pre-check: cold-boot reads save a syscall per file.
+    try {
+      return Files.readAllBytes(root.resolve(rel));
+    } catch (NoSuchFileException e) {
       return null;
     }
-    return Files.readAllBytes(p);
   }
 
   /** Disk bytes, bypassing every in-memory map; fails closed when absent. */
@@ -699,11 +818,11 @@ public final class CasStore {
     if (root == null) {
       throw new CorruptedException("missing entry: " + rel);
     }
-    Path p = root.resolve(rel);
-    if (!Files.isRegularFile(p)) {
+    try {
+      return Files.readAllBytes(root.resolve(rel));
+    } catch (NoSuchFileException e) {
       throw new CorruptedException("missing entry: " + rel);
     }
-    return Files.readAllBytes(p);
   }
 
   /** Minimal JSON number-field extractor for the store's own manifests. */
