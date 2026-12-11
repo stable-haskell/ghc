@@ -34,6 +34,10 @@ module GreenCst
   , scanToks
   , applyEdit
   , clampEditSpan
+  , splicedLines
+  , editCommutes
+  , commutationFailures
+  , verifyEditCommutation
   , declSccDigests
   , cppAffected
   , logicalLine
@@ -1875,6 +1879,67 @@ clampEditSpan n sl el =
 -- fail closed through 'clampEditSpan' (See Note [Fail-closed edit
 -- spans]) before any splicing, so commutation with 'chunkModule' holds
 -- on every input. See Note [Checkpoint commutation].
+-- Note [Edit commutation verification]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'editCommutes' is the executable form of the checkpoint-commutation
+-- invariant (See Note [Checkpoint commutation]): it splices the clamped
+-- edit into the old line vector, runs bounded 'applyEdit' repair, and
+-- compares the result against a fresh 'chunkModuleLines' parse of the
+-- same vector under 'commutationProjection'. The projection covers the
+-- line vector, every chunk record (key, span, entry/exit checkpoints,
+-- tokens, macro deps, hash), and the diagnostic projection, so a
+-- mismatch anywhere -- a stale trailing-trivia attribution, a restart
+-- inside a comment or island, a shifted declaration column -- is a
+-- hard refusal rather than silent drift. 'commutationFailures' names
+-- every offending span (in input order) so fuzz harnesses can shrink a
+-- failing schedule without re-running the whole corpus, and
+-- 'verifyEditCommutation' is its boolean fold. Invalid spans are
+-- clamped before splicing on both sides (See Note [Fail-closed edit
+-- spans]), so corrupt schedules verify (or fail) deterministically
+-- instead of throwing. Complexity is one bounded repair plus one
+-- fresh parse per edit: @O(n)@ in the module size, no quadratic scans.
+
+-- | Observable projection used by the commutation verifier: the line
+-- vector, the full chunk records, and the module diagnostics. Two
+-- documents that agree here are indistinguishable to every downstream
+-- consumer (layout, CPP masks, hole recovery, diagnostics).
+-- See Note [Edit commutation verification].
+commutationProjection :: ModuleDoc -> ([String], [Chunk], [(Span, String)])
+commutationProjection d =
+  (docLines d, docChunks d, moduleDiagnostics d)
+
+-- | The line vector 'applyEdit' would splice for this span: clamped
+-- first (See Note [Fail-closed edit spans]), so the result always has
+-- length @n - el' + sl' + length newLs@ for the ordered clamp range.
+-- See Note [Edit commutation verification].
+splicedLines :: ModuleDoc -> Line -> Line -> [String] -> [String]
+splicedLines doc sl el newLs =
+  let old = docLines doc
+      (slC, elC) = clampEditSpan (length old) sl el
+  in take (slC - 1) old ++ newLs ++ drop (elC - 1) old
+
+-- | True exactly when bounded repair of this edit agrees with a fresh
+-- parse of the spliced lines under 'commutationProjection'.
+-- See Note [Edit commutation verification].
+editCommutes :: ModuleDoc -> Line -> Line -> [String] -> Bool
+editCommutes doc sl el newLs =
+  let (repaired, _stats) = applyEdit doc sl el newLs
+      fresh = chunkModuleLines (docConfig doc) (splicedLines doc sl el newLs)
+  in commutationProjection repaired == commutationProjection fresh
+
+-- | The spans (in input order) whose edits do not commute with a fresh
+-- parse. Empty means the whole schedule verifies.
+-- See Note [Edit commutation verification].
+commutationFailures :: ModuleDoc -> [(Line, Line, [String])] -> [(Line, Line)]
+commutationFailures doc edits =
+  [(sl, el) | (sl, el, newLs) <- edits, not (editCommutes doc sl el newLs)]
+
+-- | Boolean fold of 'commutationFailures': @True@ exactly when every
+-- edit in the schedule commutes with a fresh parse.
+-- See Note [Edit commutation verification].
+verifyEditCommutation :: ModuleDoc -> [(Line, Line, [String])] -> Bool
+verifyEditCommutation doc edits = null (commutationFailures doc edits)
+
 applyEdit :: ModuleDoc -> Line -> Line -> [String] -> (ModuleDoc, RepairStats)
 applyEdit doc sl el newLs =
   let old = docLines doc

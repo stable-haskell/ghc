@@ -25,6 +25,8 @@ module DapRuntimeGate
   , sessionDigest
   , gateThreads
   , gateWaitReason
+  , gatePausedThreads
+  , isGateThreadPaused
   , shadowWatch
   ) where
 
@@ -47,7 +49,9 @@ import GhcdDapJson (Json (..))
 -- (idempotently, only for a valid 1-based id naming a live thread;
 -- unknown ids refuse @unknown thread N@ with the pause set untouched,
 -- checked under the pause lock so the validation and the landing are
--- atomic), 'GResume' removes it (invalid ids refuse the same way),
+-- atomic), 'GResume' removes it under the same lock (unknown or
+-- invalid ids refuse @unknown thread N@ with the pause set untouched;
+-- a live but unpaused thread resumes idempotently),
 -- and every stepping action
 -- ('GStepIn', 'GNext', 'GStepOut', 'GStepDemand') on a paused thread
 -- refuses with a stable @"paused thread N"@ error without touching the
@@ -179,9 +183,12 @@ runAction g act = case act of
           ( if tid `elem` p then p else tid : p, RespOk (JBool True) )))
   GResume tid -> case validateThreadId tid of
     Left msg -> return (RespError msg)
-    Right _valid ->
-      modifyMVar (gatePaused g) (\p ->
-        return (filter (/= tid) p, RespOk (JBool True)))
+    Right _valid -> modifyMVar (gatePaused g) (\p -> do
+      s <- readMVar (gateSession g)
+      return (case lookup tid (sessThreads s) of
+        Nothing -> (p, RespError ("unknown thread " ++ show tid))
+        Just _live ->
+          (filter (/= tid) p, RespOk (JBool True))))
   GStepIn tid -> runStep g tid (ReqStepIn tid)
   GNext tid -> runStep g tid (ReqNext tid)
   GStepOut tid -> runStep g tid (ReqStepOut tid)
@@ -451,6 +458,35 @@ gateWaitReason g tid = do
   return (case lookup tid (sessThreads s) of
     Nothing -> Nothing
     Just live -> waitReasonOf s tid live)
+
+-- Note [Pause-set observation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'gatePausedThreads' and 'isGateThreadPaused' are the read-only
+-- observation surface for the scheduler-side pause set: a 'readMVar'
+-- snapshot (sorted for determinism), never the writer lock, so polls
+-- neither block a stepper nor perturb a race. The snapshot is
+-- linearized at the instant the pause 'MVar' is read; callers needing
+-- an atomic pause-then-step must use 'runStep' (See Note [Gate pause
+-- protocol]), not a poll-then-act sequence on these observers.
+--
+-- See Note [Pause-set observation] at 'gatePausedThreads' and
+-- 'isGateThreadPaused'.
+
+-- | Sorted snapshot of the scheduler-side pause set.
+-- See Note [Pause-set observation].
+gatePausedThreads :: Gate -> IO [ThreadId]
+gatePausedThreads g = do
+  p <- readMVar (gatePaused g)
+  return (sort p)
+
+-- | Whether the thread is in the scheduler-side pause set right now.
+-- Unknown threads are simply not paused; use 'GPause' / 'GResume'
+-- when the unknown-thread refusal itself is the signal.
+-- See Note [Pause-set observation].
+isGateThreadPaused :: Gate -> ThreadId -> IO Bool
+isGateThreadPaused g tid = do
+  p <- readMVar (gatePaused g)
+  return (tid `elem` p)
 
 -- | Shadow-classify one watch expression against a session snapshot:
 -- the response plus its 'ShadowEval' class. Total: unknown threads and

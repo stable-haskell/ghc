@@ -91,6 +91,10 @@ module IncrementalChecker
   , epochFingerprint
   , diagCacheKey
   , isDiagCacheStale
+  , DiagCacheVerdict (..)
+  , isWellFormedDiagKey
+  , classifyDiagCache
+  , diagCacheStaleVerdict
     -- * Safe rename invalidation (w279)
   , planRenameInvalidation
   , renameDecls
@@ -967,7 +971,88 @@ diagCacheKey epoch rts pkg items =
 isDiagCacheStale :: String -> Int -> String -> String
                  -> [(String, Int, String)] -> Bool
 isDiagCacheStale stored epoch rts pkg items =
-  stored /= diagCacheKey epoch rts pkg items
+  classifyDiagCache stored epoch rts pkg items /= DiagFresh
+
+-- Note [Epoch diagnostic classification]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'isDiagCacheStale' answers only fresh/stale; operators deciding
+-- whether to re-seal a snapshot, re-warm a daemon, or merely recompute
+-- diagnostics need the reason. 'classifyDiagCache' is that total
+-- classifier over the stored key: 'DiagMalformedKey' for anything that
+-- is not exactly @diag-<64 lowercase hex>-<64 lowercase hex>@ (the
+-- shape 'diagCacheKey' mints), 'DiagStaleEpochToolchain' when the key
+-- is well-formed but its epoch-fingerprint segment differs from the
+-- current @(epoch, RTS, .pkg-cas)@ triple -- an out-of-band toolchain
+-- rebuild and an edit-count bump are indistinguishable inside the
+-- sealed fingerprint, so they share one verdict -- 'DiagStaleContent'
+-- when the epoch segment matches but the snapshot segment does not,
+-- and 'DiagFresh' when the recomputed key agrees byte-for-byte.
+-- Malformed keys are stale (fail closed, never a hit). The classifier
+-- is the single source for 'isDiagCacheStale' and
+-- 'diagCacheStaleVerdict', so predicate and diagnosis cannot drift.
+--
+-- See Note [Epoch diagnostic classification] at 'DiagCacheVerdict',
+-- 'isWellFormedDiagKey', 'classifyDiagCache' and
+-- 'diagCacheStaleVerdict'.
+
+-- | Why a stored diagnostic-cache key is (or is not) reusable.
+-- See Note [Epoch diagnostic classification].
+data DiagCacheVerdict
+  = DiagFresh
+  | DiagStaleEpochToolchain
+  | DiagStaleContent
+  | DiagMalformedKey
+  deriving (Eq, Show)
+
+-- | Exactly the keys 'diagCacheKey' can mint: @diag-@, 64 lowercase
+-- hex digits, @-@, 64 lowercase hex digits, and nothing else.
+-- See Note [Epoch diagnostic classification].
+isWellFormedDiagKey :: String -> Bool
+isWellFormedDiagKey key =
+  case stripDiagPrefix key of
+    Nothing -> False
+    Just rest -> case splitAt 64 rest of
+      (epochHex, '-' : contentHex) ->
+        isHex64 epochHex && isHex64 contentHex
+      _other -> False
+  where
+    stripDiagPrefix k = case k of
+      ('d' : 'i' : 'a' : 'g' : '-' : rest) -> Just rest
+      _no -> Nothing
+    isHex64 s = length s == 64 && all isLowerHex s
+    isLowerHex c = c `elem` "0123456789abcdef"
+
+-- | Epoch segment of a well-formed key, 'Nothing' for malformed keys.
+-- Total: malformed input never reaches the segment comparison.
+epochSegmentOf :: String -> Maybe String
+epochSegmentOf key
+  | isWellFormedDiagKey key =
+      Just ("diag-" ++ take 64 (drop 5 key) ++ "-")
+  | otherwise = Nothing
+
+-- | Classify a stored key against the current epoch, toolchain
+-- fingerprints, and diagnostic snapshot. Total on every stored
+-- string; malformed keys classify 'DiagMalformedKey' (fail closed).
+-- See Note [Epoch diagnostic classification].
+classifyDiagCache :: String -> Int -> String -> String
+                  -> [(String, Int, String)] -> DiagCacheVerdict
+classifyDiagCache stored epoch rts pkg items
+  | not (isWellFormedDiagKey stored) = DiagMalformedKey
+  | epochPrefix /= storedPrefix = DiagStaleEpochToolchain
+  | stored /= diagCacheKey epoch rts pkg items = DiagStaleContent
+  | otherwise = DiagFresh
+  where
+    epochPrefix = "diag-" ++ epochFingerprint epoch rts pkg ++ "-"
+    storedPrefix = case epochSegmentOf stored of
+      Just p -> p
+      Nothing -> ""
+
+-- | The stale-reason form of 'isDiagCacheStale': 'DiagFresh' exactly
+-- when the stored key is reusable, otherwise the refusal reason.
+-- See Note [Epoch diagnostic classification].
+diagCacheStaleVerdict :: String -> Int -> String -> String
+                      -> [(String, Int, String)] -> DiagCacheVerdict
+diagCacheStaleVerdict = classifyDiagCache
 
 -- ------------------------------------------------------------ safe rename invalidation
 
