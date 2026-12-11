@@ -25,7 +25,10 @@
 -- the target publication mode), @general-worker-tier@ (total
 -- scalar\/multi-scalar-unboxed SCCs marked 'MDirectCall'), and
 -- @strict-worker-wrapper@ (known scalar sites retargeted to
--- @f$worker@ siblings), @charge-coalesce@ (recomputed per-RHS
+-- @f$worker@ siblings), @spec-constr@ (@-O2@ only via
+-- 'defaultPipeline': loop-carried @Maybe@\/@Either@\/pair
+-- constructors on recursive workers specialised into
+-- @f$spec<Con><tag>@ siblings), @charge-coalesce@ (recomputed per-RHS
 -- 'ChargeBytes' accounting), and @strength-reduce@ (@-O2@ only via
 -- 'defaultPipeline': power-of-two multiply\/divide\/remainder become
 -- shifts\/masks where sign-safe; see Note [Power-of-Two Strength
@@ -52,6 +55,7 @@ module MstgOpt
   , passWorkerTier
   , passGeneralWorkerTier
   , passStrictWorkerWrapper
+  , passSpecConstr
   , passChargeCoalesce
   , passStrengthReduce
   ) where
@@ -69,6 +73,7 @@ import MstgOptGeneral
   , inlineNullaryJoins
   , lambdaLift
   , localCse
+  , specConstr
   , strengthReduceExpr
   , strictConProjectionElim
   , strictFusion
@@ -131,6 +136,15 @@ passGeneralWorkerTier = MstgPass "general-worker-tier" (\env -> generalWorkerTie
 -- Specialization] in 'MstgOptGeneral').
 passStrictWorkerWrapper :: MstgToDo
 passStrictWorkerWrapper = MstgPass "strict-worker-wrapper" (\env -> strictWorkerWrapper (envProfile env))
+
+-- | 'MstgOptGeneral.specConstr' as a pipeline step: loop-carried
+-- @Maybe@\/@Either@\/pair constructor specialization on recursive
+-- workers (see Note [Loop-Carried Constructor Specialization] in
+-- 'MstgOptGeneral'). Only in 'defaultPipeline' (the @-O2@ tier):
+-- it emits new top-level siblings, so the conservative tiers keep
+-- the single generic worker.
+passSpecConstr :: MstgToDo
+passSpecConstr = MstgPass "spec-constr" (\_ -> specConstr)
 
 -- | 'MstgOptGeneral.etaReduce' as a standalone pipeline step: eta
 -- wrappers (\a .. -> f a ..) lose their binder and dead closure
@@ -221,6 +235,7 @@ defaultPipeline =
   , passWorkerTier
   , passGeneralWorkerTier
   , passStrictWorkerWrapper
+  , passSpecConstr
   -- Cleanup sweep: strict-fusion (and worker classification) expose
   -- fresh case-of-known-constructor and dead-let opportunities; folding
   -- them before accounting keeps the pipeline at a joint fixpoint

@@ -48,6 +48,16 @@
 --   retargeted to 'MDirectCall' on the sibling, while the wrapper
 --   keeps serving bare uses and unknown-argument sites. See Note
 --   [Strict-Argument Worker Specialization].
+-- * 'specConstr': loop-carried constructor specialization. A
+--   top-level recursive worker whose body head-cases a parameter over
+--   a two-constructor sum (arity at most one per constructor, the
+--   @Maybe@\/@Either@ shape) or a single two-field product (the pair
+--   shape), and whose taken branch passes that same parameter back
+--   into a saturated self-call, gains an ``f$spec<Con><tag>`` sibling
+--   whose parameter is replaced by the branch fields and whose body
+--   is the taken branch with no re-dispatch. The wrapper keeps the
+--   entry case; its pass-on self-calls splice the fields into the
+--   sibling. See Note [Loop-Carried Constructor Specialization].
 --
 -- * 'grinEvalDevirt' (Wave 41 @iso-w41-05@, default off): whole-module
 --   GRIN-style points-to closure analysis over closed-world MSTG 3.0.
@@ -107,12 +117,14 @@ module MstgOptGeneral
   , countEtaSites
   , strictWorkerWrapper
   , countStrictWorkerSites
+  , specConstr
+  , countSpecConstrSites
   , localCse
   , countCseSites
   , strengthReduceExpr
   ) where
 
-import Data.List (isSuffixOf)
+import Data.List (isInfixOf, isSuffixOf)
 import Data.Maybe (fromMaybe)
 import qualified Data.Graph as Graph
 import qualified Data.Map.Strict as Map
@@ -3776,6 +3788,306 @@ wwCall plan repMap scope cur orig fun args st
     scalarArgProof (MVarArg v) = case Map.lookup v repMap of
       Just reps -> not (null reps) && all (scalarLane . repSpelling) reps
       Nothing -> False
+
+-- Pass 4c: loop-carried constructor specialization (SpecConstr).
+--------------------------------------------------------------------------------
+
+-- Note [Loop-Carried Constructor Specialization]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A top-level recursive worker whose whole body is a head @case@ on
+-- one parameter @p@ re-dispatches on @p@ at every recursive level
+-- even when the taken branch passes @p@ itself, unchanged, into the
+-- recursive call: the tag test repeats per iteration for a value
+-- whose constructor the first dispatch already established. This
+-- pass clones such workers per constructor branch, GHC @SpecConstr@
+-- style, keyed strictly on AST shape and the module constructor
+-- table (never on constructor or binder spellings):
+--
+-- * Family gate: the scrutinized tycon (from the @MAlgAlt@ type, or
+--   the alternative shape when the table is silent) is either a
+--   two-constructor sum whose constructors each carry at most one
+--   field (the @Maybe@\/@Either@ shape) or a single-constructor
+--   product with exactly two fields (the pair shape). Alternatives
+--   are data heads only, pairwise distinct, with field counts
+--   agreeing with the constructor table when it names the head.
+-- * Loop-carried gate: the taken branch passes @p@ back at its own
+--   parameter position in at least one saturated self-call
+--   ('MApp', 'MDirectCall' or 'MPureRecCall'), and @p@ occurs
+--   nowhere else in the branch: not as a value, scrutinee, operand,
+--   constructor or call argument (other than that pass-on slot), not
+--   in a nested closure free list, and not as a nested binder. The
+--   case binder itself must be dead in the branch, and the branch
+--   must fit the clone node budget.
+--
+-- The sibling @f$spec<Con><tag>@ replaces @p@ by the branch field
+-- binders and its body is the taken branch: no case node survives,
+-- so the loop never re-dispatches. Pass-on self-calls in both the
+-- wrapper branch and the sibling body splice the field arguments
+-- into calls to the sibling; every other self-call keeps calling
+-- the wrapper, whose entry case remains the single dispatch. The
+-- wrapper is never removed and external call sites are untouched.
+--
+-- Soundness: the sibling is reached only from the wrapper branch
+-- whose case already selected exactly this constructor, so every
+-- sibling entry receives precisely the fields that branch bound;
+-- saturated arity and the single-occurrence gates make the splice
+-- a pure renaming of thunk arguments ('MstgEval' applies all call
+-- forms through the same path), preserving sharing, laziness and
+-- exception order by construction. 'MstgLint' stays clean: the
+-- sibling identity is fresh against every binder and external,
+-- copied header fields and field-binder representations are the
+-- branch's own, and malformed-binder inputs return unchanged.
+-- A sibling name already taken, or a branch failing any gate,
+-- leaves that branch on the wrapper path (fail closed).
+--
+-- See Note [Loop-Carried Constructor Specialization] at 'specConstr'.
+
+-- | One specialized sibling: the wrapper header copied verbatim,
+-- the scrutinized parameter position, its replacement field
+-- binders, and the taken branch body.
+-- See Note [Loop-Carried Constructor Specialization].
+data SpecCand = SpecCand
+  { scClone :: MstgIdent
+  , scFun :: MstgIdent
+  , scBinder :: MstgBinder
+  , scUpdate :: String
+  , scCcs :: String
+  , scFree :: [MstgIdent]
+  , scArgs :: [MstgBinder]
+  , scPos :: Int
+  , scFields :: [MstgBinder]
+  , scBranch :: MstgExpr
+  , scTypeReps :: Maybe [MstgRep]
+  , scDeadEnd :: Maybe Bool
+  }
+
+-- | Loop-carried constructor specialization (see Note
+-- [Loop-Carried Constructor Specialization]).
+-- See Note [Loop-Carried Constructor Specialization].
+specConstr :: MstgModule -> MstgModule
+specConstr mm
+  | malformedBinderInput mm = mm
+  | Map.null plan = mm
+  | otherwise = mm {mstgItems = map specItem (mstgItems mm) ++ clones}
+  where
+    plan = specPlan mm
+    clones = [MBindGroup False [specBindOf cand] | cand <- Map.elems plan]
+    specItem item = case item of
+      MBindGroup rec binds -> MBindGroup rec (map specBind binds)
+      MStringItem _ _ -> item
+    specBind (MstgBind binder rhs) = case rhs of
+      MClosure u c free args body tr dd
+        | any (\cand -> scFun cand == binderIdent binder) (Map.elems plan) ->
+            MstgBind binder (MClosure u c free args (specBody body) tr dd)
+      _ -> MstgBind binder rhs
+      where
+        fid = binderIdent binder
+        specBody body = case body of
+          MCase scrut cb altType alts ->
+            MCase scrut cb altType (map specAlt alts)
+          _ -> body
+        specAlt alt@(MstgAlt (MDataAlt con) _ altRhs) = case Map.lookup (fid, con) plan of
+          Just cand ->
+            MstgAlt (MDataAlt con) (scFields cand)
+              (specRewrite (length (scArgs cand)) fid (scPos cand)
+                (map binderIdent (scFields cand)) (scClone cand) altRhs)
+          Nothing -> alt
+        specAlt alt = alt
+
+-- | Number of specialized siblings 'specConstr' would emit.
+-- See Note [Loop-Carried Constructor Specialization].
+countSpecConstrSites :: MstgModule -> Int
+countSpecConstrSites mm
+  | malformedBinderInput mm = 0
+  | otherwise = Map.size (specPlan mm)
+
+-- | The sibling binding for one candidate: the wrapper binder
+-- header with the fresh identity, @p@ replaced by the field
+-- binders, and the taken branch with pass-on calls retargeted to
+-- the sibling itself.
+-- See Note [Loop-Carried Constructor Specialization].
+specBindOf :: SpecCand -> MstgBind
+specBindOf cand =
+  MstgBind
+    (MstgBinder (scClone cand) (binderReps (scBinder cand)) (Just False))
+    ( MClosure (scUpdate cand) (scCcs cand) (scFree cand) cloneArgs cloneBody
+        (scTypeReps cand) (scDeadEnd cand)
+    )
+  where
+    fieldIds = map binderIdent (scFields cand)
+    cloneArgs = spliceAt (scPos cand) (scFields cand) (scArgs cand)
+    cloneBody =
+      specRewrite (length (scArgs cand)) (scFun cand) (scPos cand)
+        fieldIds (scClone cand) (scBranch cand)
+
+-- | Replace the element at one position by a splice of elements.
+-- See Note [Loop-Carried Constructor Specialization].
+spliceAt :: Int -> [a] -> [a] -> [a]
+spliceAt i fields xs = take i xs ++ fields ++ drop (i + 1) xs
+
+-- | Eligible siblings keyed by (wrapper, constructor).
+-- See Note [Loop-Carried Constructor Specialization].
+specPlan :: MstgModule -> Map.Map (MstgIdent, MstgIdent) SpecCand
+specPlan mm = Map.fromList (concatMap itemCands (mstgItems mm))
+  where
+    taken = collectCloneTaken mm
+    conTab = Map.fromList [(con, (ty, tag, arity)) | MstgDataCon con ty tag arity _ <- mstgDataCons mm]
+    tyTab = Map.fromList [(ty, cons) | MstgTyCon ty cons <- mstgTyCons mm]
+    itemCands (MBindGroup _ binds) = concatMap bindCands binds
+    itemCands (MStringItem _ _) = []
+    bindCands (MstgBind binder rhs) = case rhs of
+      MClosure upd ccs free args body tr dd ->
+        funCands binder upd ccs free args body tr dd
+      _ -> []
+    funCands binder upd ccs free args body tr dd
+      | "$spec" `isInfixOf` miName fid = []
+      | null args = []
+      | otherwise = case body of
+          MCase (MVar p) cb altType alts
+            | familyOk altType alts
+            , distinctDataAlts alts ->
+                case [i | (i, a) <- zip [0 ..] args, binderIdent a == p] of
+                  [pos] -> concatMap (altCand pos cb p) alts
+                  _ -> []
+          _ -> []
+      where
+        fid = binderIdent binder
+        altCand pos cb p (MstgAlt (MDataAlt con) fields rhs)
+          | cloneId `Set.member` taken = []
+          | countNodesExpr rhs > cloneBudget = []
+          | binderIdent cb `Set.member` freeVarsExprSet rhs = []
+          | p `Set.member` boundIdentsExpr rhs = []
+          | not fieldCountOk = []
+          | not occOk || occCount == 0 = []
+          | otherwise =
+              [ ((fid, con), SpecCand cloneId fid binder upd ccs free args pos fields rhs tr dd) ]
+          where
+            tag = case Map.lookup con conTab of
+              Just (_, tg, _) -> tg
+              Nothing -> 0
+            cloneId = sibIdentOf fid ("$spec" ++ saneName (miName con) ++ show tag)
+            fieldCountOk = case Map.lookup con conTab of
+              Just (_, _, arity) -> length fields == fromIntegral arity
+              Nothing -> length fields <= 2
+            (occOk, occCount) = specOcc (length args) fid pos p rhs
+        altCand _ _ _ _ = []
+    distinctDataAlts alts =
+      let cons = [con | MstgAlt (MDataAlt con) _ _ <- alts]
+       in not (null alts) && length cons == length alts
+            && length (Set.fromList cons) == length cons
+    arityOf con = case Map.lookup con conTab of
+      Just (_, _, arity) -> arity
+      Nothing -> -1
+    familyOk altType alts = case altType of
+      MAlgAlt ty -> case Map.lookup ty tyTab of
+        Just consOfTy ->
+          let arities = map arityOf (map fst consOfTy)
+           in (length consOfTy == 2 && all (\a -> a >= 0 && a <= 1) arities)
+                || (length consOfTy == 1 && arities == [2])
+        Nothing -> caseShapeOk alts
+      _ -> caseShapeOk alts
+    caseShapeOk alts =
+      all isDataAlt alts
+        && ((length alts == 2 && all (\alt -> length (fieldLists alt) <= 1) alts)
+              || (length alts == 1 && all (\alt -> length (fieldLists alt) == 2) alts))
+    isDataAlt (MstgAlt (MDataAlt _) _ _) = True
+    isDataAlt _ = False
+    fieldLists (MstgAlt _ fields _) = fields
+
+-- | Constructor-name fragment for sibling identities: identifier
+-- characters only, so operator spellings stay valid fragments.
+-- See Note [Loop-Carried Constructor Specialization].
+saneName :: String -> String
+saneName = filter (\ch -> (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9'))
+
+-- | Occurrence audit for the scrutinized parameter in one taken
+-- branch: returns (every occurrence is a saturated pass-on slot,
+-- pass-on count). Any other occurrence refuses the branch.
+-- See Note [Loop-Carried Constructor Specialization].
+specOcc :: Int -> MstgIdent -> Int -> MstgIdent -> MstgExpr -> (Bool, Int)
+specOcc arity self pos p = go
+  where
+    argVars args = [v | MVarArg v <- args]
+    clean args = p `notElem` argVars args
+    combine (ok1, n1) (ok2, n2) = (ok1 && ok2, n1 + n2)
+    combineAll = foldr combine (True, 0)
+    passOnSlot args = case drop pos args of
+      (MVarArg v : _) -> v == p
+      _ -> False
+    callOcc fun args
+      | fun == self
+      , length args == arity
+      , passOnSlot args
+      , clean (take pos args ++ drop (pos + 1) args) = (True, 1)
+      | otherwise = (clean args, 0)
+    go expr = case expr of
+      MApp fun args -> callOcc fun args
+      MDirectCall fun args _ -> callOcc fun args
+      MPureRecCall fun args _ _ -> callOcc fun args
+      MVar v -> (v /= p, 0)
+      MLit _ -> (True, 0)
+      MCon _ args -> (clean args, 0)
+      MOp _ args _ _ -> (clean args, 0)
+      MCase scrut _ _ alts ->
+        combineAll (go scrut : [go rhs | MstgAlt _ _ rhs <- alts])
+      MLet _ binds body -> combineAll (map goBindOcc binds ++ [go body])
+      MLetNoEscape _ binds body -> combineAll (map goBindOcc binds ++ [go body])
+      MTick _ body -> go body
+      MUnboxedReturn _ args -> (clean args, 0)
+      MAllocCon _ _ args -> (clean args, 0)
+      MAllocSelector _ _ scrut -> (clean [scrut], 0)
+      MSpeculativeEval _ fast fallback -> combine (go fast) (go fallback)
+      MRegionVirtualCon _ args -> (clean args, 0)
+      MTmcLoop _ inp nil _ _ _ -> combine (clean [inp], 0) (go nil)
+      MManagedSlice a b c -> (clean [a, b, c], 0)
+      MSimdCountedLoop _ _ bnd body -> combine (clean [bnd], 0) (go body)
+      MMakeHaskellWeak a b mf -> (clean (a : b : maybe [] (: []) mf), 0)
+      MChargeBytes _ body -> go body
+    goBindOcc (MstgBind _ rhs) = goRhsOcc rhs
+    goRhsOcc rhs = case rhs of
+      MClosure _ _ free _ body _ _ -> combine (p `notElem` free, 0) (go body)
+      MConRhs _ _ args _ -> (clean args, 0)
+      MThunk body -> go body
+      MSingleEntry body -> go body
+      MSelector _ _ scrut -> (clean [scrut], 0)
+
+-- | Retarget saturated pass-on self-calls to the sibling, splicing
+-- the field arguments at the scrutinized position. All other
+-- nodes and calls are rebuilt unchanged.
+-- See Note [Loop-Carried Constructor Specialization].
+specRewrite :: Int -> MstgIdent -> Int -> [MstgIdent] -> MstgIdent -> MstgExpr -> MstgExpr
+specRewrite arity self pos fields target = go
+  where
+    fieldArgs = map MVarArg fields
+    go expr = case expr of
+      MApp fun args
+        | fun == self && length args == arity ->
+            MApp target (spliceAt pos fieldArgs args)
+      MDirectCall fun args reps
+        | fun == self && length args == arity ->
+            MDirectCall target (spliceAt pos fieldArgs args) reps
+      MPureRecCall fun args depth reps
+        | fun == self && length args == arity ->
+            MPureRecCall target (spliceAt pos fieldArgs args) depth reps
+      MCase scrut cb altType alts ->
+        MCase (go scrut) cb altType [MstgAlt con bs (go rhs) | MstgAlt con bs rhs <- alts]
+      MLet rec binds body -> MLet rec (map goBind binds) (go body)
+      MLetNoEscape rec binds body -> MLetNoEscape rec (map goBind binds) (go body)
+      MTick tick body -> MTick tick (go body)
+      MSpeculativeEval budget fast fallback ->
+        MSpeculativeEval budget (go fast) (go fallback)
+      MTmcLoop hole inp nil cons elemFn tailFn ->
+        MTmcLoop hole inp (go nil) cons elemFn tailFn
+      MSimdCountedLoop width idx bnd body ->
+        MSimdCountedLoop width idx bnd (go body)
+      MChargeBytes n body -> MChargeBytes n (go body)
+      _ -> expr
+    goBind (MstgBind binder rhs) = MstgBind binder (goRhs rhs)
+    goRhs rhs = case rhs of
+      MClosure u c free args body tr dd -> MClosure u c free args (go body) tr dd
+      MThunk body -> MThunk (go body)
+      MSingleEntry body -> MSingleEntry (go body)
+      _ -> rhs
 
 -- Pass 5: summary-guided GRIN @eval@ devirtualization (@iso-w41-05@).
 --------------------------------------------------------------------------------
