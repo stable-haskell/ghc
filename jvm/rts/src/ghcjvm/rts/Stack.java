@@ -68,6 +68,18 @@ public interface Stack {
     return popW();
   }
 
+  /**
+   * W284 fused underflow pop: discard the underflow {@link Info} on top and
+   * return the segment link below it, in one call. The default delegates to
+   * {@link #popRefFrame} (one causal truncate, both slots nulled — the same
+   * end state as the two {@code popR} calls it replaces, INV-STACK-002/003);
+   * {@code Fiber} is final, so the JIT devirtualizes and inlines the pair.
+   * Link validation stays with {@link UnderflowFrame} (fail-closed note).
+   */
+  default Object popUnderflowLink() {
+    return popRefFrame();
+  }
+
   long popW();
 
   Object popR();

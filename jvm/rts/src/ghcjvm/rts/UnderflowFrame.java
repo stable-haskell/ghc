@@ -30,24 +30,28 @@ public final class UnderflowFrame extends Code {
 
   @Override
   public int run(int label, Fiber f) {
-    f.popR();
-    Object raw = f.popR();
-    if (!(raw instanceof Fiber.SavedSegment prev)) {
-      return refuseBrokenLink(f);
-    }
-    f.restoreSegment(prev);
-    return Abi.RETURN;
+    return transition(f, Abi.RETURN);
   }
 
   @Override
   public int unwind(Fiber f) {
-    f.popR();
-    Object raw = f.popR();
+    return transition(f, Abi.RAISE);
+  }
+
+  /**
+   * W284: one fused link pop ({@link Stack#popUnderflowLink}: one truncate
+   * instead of two {@code popR} causal guards), one instanceof site, shared
+   * by both exits. End state identical to the paired pops (INV-STACK-002);
+   * the transition is a single bounded call, never Java-stack recursion
+   * (INV-STACK-001/004).
+   */
+  private static int transition(Fiber f, int status) {
+    Object raw = f.popUnderflowLink();
     if (!(raw instanceof Fiber.SavedSegment prev)) {
       return refuseBrokenLink(f);
     }
     f.restoreSegment(prev);
-    return Abi.RAISE;
+    return status;
   }
 
   /**

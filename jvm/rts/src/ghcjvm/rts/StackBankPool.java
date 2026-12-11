@@ -21,6 +21,15 @@ package ghcjvm.rts;
  * pool (a leaf lock: pool code never takes {@link RtsLock#LOCK} or any
  * scheduler lock), so acquire outside the global lock and release under it
  * are both safe.
+ *
+ * <p>W284: each pool carries a one-pair thread-local stash. The common
+ * forkIO shape (a capability thread checks banks out and the same thread
+ * sees the fiber die) hits the stash with no monitor and no lock contention;
+ * the synchronized shared stack remains the overflow path. The stash holder
+ * is allocated once per (thread, pool) and reused, so stash release allocates
+ * nothing. A stashed pair is scrubbed exactly like a shared one and is
+ * visible only to its owning thread, so no cross-thread publication occurs;
+ * {@link #pooledPairs()} counts shared pairs only.
  */
 final class StackBankPool {
   /** Maximum retained pairs per capability (W20-3 tuning: 8). */
@@ -36,22 +45,44 @@ final class StackBankPool {
   private final long[][] wsPool = new long[MAX_PAIRS][];
   private final Object[][] rsPool = new Object[MAX_PAIRS][];
   private int size;
-  private long hits;
-  private long misses;
+  // Atomic: the thread-local fast path increments without the monitor.
+  private final java.util.concurrent.atomic.AtomicLong hits =
+      new java.util.concurrent.atomic.AtomicLong();
+  private final java.util.concurrent.atomic.AtomicLong misses =
+      new java.util.concurrent.atomic.AtomicLong();
 
-  /** Take a scrubbed pair, or null when the pool is empty. */
-  synchronized BankPair acquire() {
-    if (size == 0) {
-      misses++;
-      return null;
+  /** Mutable once-per-(thread,pool) stash cell; fields null when empty. */
+  private static final class Stash {
+    long[] ws;
+    Object[] rs;
+  }
+
+  private final ThreadLocal<Stash> stash = ThreadLocal.withInitial(Stash::new);
+
+  /** Take a scrubbed pair (thread-local stash first), or null when empty. */
+  BankPair acquire() {
+    Stash s = stash.get();
+    if (s.ws != null) {
+      long[] ws = s.ws;
+      Object[] rs = s.rs;
+      s.ws = null;
+      s.rs = null;
+      hits.incrementAndGet();
+      return new BankPair(ws, rs);
     }
-    size--;
-    long[] ws = wsPool[size];
-    Object[] rs = rsPool[size];
-    wsPool[size] = null;
-    rsPool[size] = null;
-    hits++;
-    return new BankPair(ws, rs);
+    synchronized (this) {
+      if (size == 0) {
+        misses.incrementAndGet();
+        return null;
+      }
+      size--;
+      long[] ws = wsPool[size];
+      Object[] rs = rsPool[size];
+      wsPool[size] = null;
+      rsPool[size] = null;
+      hits.incrementAndGet();
+      return new BankPair(ws, rs);
+    }
   }
 
   /**
@@ -59,7 +90,7 @@ final class StackBankPool {
    * (grown banks, spill segments, wrong lanes) is declined for GC. The ref
    * bank is null-filled before retention so no stale reference leaks.
    */
-  synchronized boolean release(long[] ws, Object[] rs) {
+  boolean release(long[] ws, Object[] rs) {
     return release(ws, rs, rs == null ? 0 : rs.length);
   }
 
@@ -71,40 +102,54 @@ final class StackBankPool {
    * skips the remaining (usually ~60 of 64) slots entirely. Post-state is
    * identical to the full scrub: pooled pairs carry zero stale references.
    */
-  synchronized boolean release(long[] ws, Object[] rs, int liveRhw) {
+  boolean release(long[] ws, Object[] rs, int liveRhw) {
     if (ws == null
         || rs == null
         || ws.length != Fiber.INITIAL_BANK_SLOTS
         || rs.length != Fiber.INITIAL_BANK_SLOTS) {
       return false;
     }
-    if (size >= MAX_PAIRS) {
-      return false;
+    Stash s = stash.get();
+    if (s.ws == null) {
+      scrub(rs, liveRhw);
+      s.ws = ws;
+      s.rs = rs;
+      return true;
     }
+    synchronized (this) {
+      if (size >= MAX_PAIRS) {
+        return false;
+      }
+      scrub(rs, liveRhw);
+      wsPool[size] = ws;
+      rsPool[size] = rs;
+      size++;
+      return true;
+    }
+  }
+
+  /** Null exactly the live extent; slots at/above it are null by invariant. */
+  private static void scrub(Object[] rs, int liveRhw) {
     int bound = Math.min(Math.max(0, liveRhw), rs.length);
     for (int i = 0; i < bound; i++) {
       if (rs[i] != null) {
         rs[i] = null;
       }
     }
-    wsPool[size] = ws;
-    rsPool[size] = rs;
-    size++;
-    return true;
   }
 
-  /** Retained pairs (test introspection). */
+  /** Retained shared pairs (test introspection; stash excluded). */
   synchronized int pooledPairs() {
     return size;
   }
 
   /** Successful acquires since construction (test introspection). */
-  synchronized long acquireHits() {
-    return hits;
+  long acquireHits() {
+    return hits.get();
   }
 
   /** Empty-pool acquires since construction (test introspection). */
-  synchronized long acquireMisses() {
-    return misses;
+  long acquireMisses() {
+    return misses.get();
   }
 }
