@@ -79,6 +79,9 @@ module WasmGcHeapLowering
   , checkClosureShapes
   , structFieldCount
   , checkStructFieldAccess
+  , checkArrayAccess
+  , checkCastIndices
+  , checkThrowTags
   , checkBlockTypeArity
   , checkBrOnCastEdge
   , checkReturnCallTypes
@@ -593,6 +596,123 @@ checkStructFieldAccess flat mod_ =
                     ++ " declared fields of struct "
                     ++ show t
                 )
+
+-- Note [Array, cast and throw-tag gates in heap lowering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkStructFieldAccess' pins struct use sites, but three sibling
+-- use-site families in the same bodies carried no heap-lowering gate
+-- at all: array operators (@array.new@\/@array.get@\/@array.set@)
+-- naming a struct, function, or out-of-range type index; cast and
+-- null sites (@ref.test@\/@ref.cast@\/@br_on_cast@\/@ref.null@)
+-- naming a concrete heap type past the flattened type table; and
+-- exception sites (@throw@ and every tagged @try_table@ clause)
+-- naming a tag the module never declared in 'wmTags'.  Each shape
+-- emitted unchecked bytes whose refusal only surfaced (if at all) in
+-- a downstream verifier with a less precise message, and the
+-- throw\/catch shapes could route a payload through a tag whose
+-- payload signature nobody checked.  The three gates below walk
+-- every defined function body and global init (nested bodies
+-- included, via 'tailSites') and fail closed with the
+-- @heap-lowering:@ prefix; 'emitProbeBytes' runs all three before
+-- any emission, exactly like 'checkStructFieldAccess'
+-- (See Note [Struct field-count gate in heap lowering]).
+
+-- | Walk every instruction of every defined function body and
+-- global init, nested bodies included, applying one total check per
+-- instruction (See Note [Array, cast and throw-tag gates in heap
+-- lowering]).
+walkModuleInstrs :: WasmModule -> (Instr -> Either String ()) -> Either String ()
+walkModuleInstrs mod_ checkInstr =
+  mapM_ (walkBody . wfBody) (wmFuncs mod_)
+    >> mapM_ (walkBody . wgInit) (wmGlobals mod_)
+  where
+    walkBody :: [Instr] -> Either String ()
+    walkBody [] = Right ()
+    walkBody (instr : rest) = do
+      checkInstr instr
+      mapM_ walkBody (snd (tailSites instr))
+      walkBody rest
+
+-- | Admit every array use in a module: each @array.new@,
+-- @array.new_default@, @array.get@\/@array.get_s@\/@array.get_u@ and
+-- @array.set@ index must resolve to an array type in the flattened
+-- table.  A struct, function, or out-of-range index fails closed
+-- (See Note [Array, cast and throw-tag gates in heap lowering]).
+checkArrayAccess :: [SubType] -> WasmModule -> Either String ()
+checkArrayAccess flat mod_ = walkModuleInstrs mod_ checkInstr
+  where
+    checkInstr :: Instr -> Either String ()
+    checkInstr instr = case instr of
+      I_ArrayNew t -> checkArray t
+      I_ArrayNewDefault t -> checkArray t
+      I_ArrayGet t -> checkArray t
+      I_ArrayGetS t -> checkArray t
+      I_ArrayGetU t -> checkArray t
+      I_ArraySet t -> checkArray t
+      _ -> Right ()
+    checkArray :: Word32 -> Either String ()
+    checkArray t =
+      case lookupSubIdx flat t of
+        Nothing ->
+          heapErr ("array type index out of range: " ++ show t)
+        Just sub ->
+          case stComp sub of
+            CT_Array _ -> Right ()
+            CT_Struct _ ->
+              heapErr ("array access on struct type: " ++ show t)
+            CT_Func _ ->
+              heapErr ("array access on function type: " ++ show t)
+
+-- | Admit every cast\/null heap-type use in a module: each concrete
+-- heap-type index named by @ref.test@, @ref.cast@, @br_on_cast@ (both
+-- ends) or @ref.null@ must land inside the flattened type table.
+-- Abstract heap types need no table lookup and always pass
+-- (See Note [Array, cast and throw-tag gates in heap lowering]).
+checkCastIndices :: [SubType] -> WasmModule -> Either String ()
+checkCastIndices flat mod_ = walkModuleInstrs mod_ checkInstr
+  where
+    checkInstr :: Instr -> Either String ()
+    checkInstr instr = case instr of
+      I_RefTest rt -> checkRef rt
+      I_RefCast rt -> checkRef rt
+      I_BrOnCast _ from to -> checkRef from >> checkRef to
+      I_RefNull ht -> checkHeap ht
+      _ -> Right ()
+    checkRef :: RefType -> Either String ()
+    checkRef rt = checkHeap (rtHeap rt)
+    checkHeap :: HeapType -> Either String ()
+    checkHeap (HT_Var idx)
+      | fromIntegral idx < length flat = Right ()
+      | otherwise =
+          heapErr ("cast heap type index out of range: " ++ show idx)
+    checkHeap _ = Right ()
+
+-- | Admit every exception-tag use in a module: each @throw@ tag
+-- index and each tagged @try_table@ clause tag must land inside the
+-- module's declared tag table ('wmTags').  A malformed tag naming
+-- no declared payload signature fails closed instead of emitting an
+-- unroutable throw (See Note [Array, cast and throw-tag gates in
+-- heap lowering]).
+checkThrowTags :: WasmModule -> Either String ()
+checkThrowTags mod_ = walkModuleInstrs mod_ checkInstr
+  where
+    tagCount :: Word32
+    tagCount = fromIntegral (length (wmTags mod_))
+    checkInstr :: Instr -> Either String ()
+    checkInstr instr = case instr of
+      I_Throw tag -> checkTag "throw tag index out of range: " tag
+      I_TryTable _ clauses _ -> mapM_ checkClause clauses
+      _ -> Right ()
+    checkClause :: CatchClause -> Either String ()
+    checkClause clause = case clause of
+      CatchTag tag _ -> checkTag "catch tag index out of range: " tag
+      CatchTagRef tag _ -> checkTag "catch tag index out of range: " tag
+      CatchAll _ -> Right ()
+      CatchAllRef _ -> Right ()
+    checkTag :: String -> Word32 -> Either String ()
+    checkTag what tag
+      | tag < tagCount = Right ()
+      | otherwise = heapErr (what ++ show tag)
 
 -- Note [Multi-result block types in heap lowering]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1283,7 +1403,8 @@ probeHeapModule =
 
 -- | Serialise the probe module and run every descriptor plus
 -- structural check: the @rec@ contractiveness gate, the canonical
--- closure-shape gate, the tail-call type and position gates, the AST
+-- closure-shape gate, the struct/array/cast/throw-tag use-site
+-- gates, the tail-call type and position gates, the AST
 -- verifier and the byte-level LEB128\/section-framing verifier over
 -- checked emission. Returns the bytes with the byte-level summary.
 -- (See Note [Closure payload offsets in the WasmGC heap].)
@@ -1295,6 +1416,9 @@ emitProbeBytes wmod = do
   checkRecContractive (wmTypes wmod)
   checkClosureShapes (wmTypes wmod)
   checkStructFieldAccess (flattenTypes (wmTypes wmod)) wmod
+  checkArrayAccess (flattenTypes (wmTypes wmod)) wmod
+  checkCastIndices (flattenTypes (wmTypes wmod)) wmod
+  checkThrowTags wmod
   checkReturnCallTypes wmod
   checkTailPositions wmod
   case verifyWasmModule wmod of

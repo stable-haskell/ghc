@@ -57,6 +57,7 @@ module WasmGcExnDispatch
   , deliveryDecision
   , tagExnClass
   , routeThrow
+  , checkThrowTag
   , clauseTag
   , checkRouteOrder
   , throwOp
@@ -440,6 +441,17 @@ tagExnClass tag =
 routeThrow :: MaskState -> Word32 -> Either String Delivery
 routeThrow mask tag = fmap (deliveryDecision mask) (tagExnClass tag)
 
+-- | Admit one @throw@ tag against the declared tag table: the tag
+-- must name a declared payload signature (@tag < tagCount@).  A
+-- malformed tag past the table names no signature, so the throw
+-- would route a payload of unknown shape; it is refused fail-closed
+-- here, at the dispatch layer, instead of at a downstream verifier
+-- (See Note [Shadowed catch routing]).
+checkThrowTag :: Word32 -> Word32 -> Either String ()
+checkThrowTag tagCount tag
+  | tag < tagCount = Right ()
+  | otherwise = exnErr "throw tag index out of range"
+
 -- | Encode one mask state: @0x00@ unmasked, @0x01@
 -- masked-interruptible, @0x02@ masked-uninterruptible.
 encodeMaskState :: MaskState -> [Word8]
@@ -512,9 +524,8 @@ decodeThrowAt tagCount bs off = do
     then exnErr ("want throw opcode 0x08, got " ++ show byte)
     else do
       (tagIdx, next) <- readU32At bs (off + 1)
-      if tagIdx < tagCount
-        then Right (tagIdx, next)
-        else exnErr "throw tag index out of range"
+      checkThrowTag tagCount tagIdx
+      Right (tagIdx, next)
 
 -- | Encode a @throw_ref@ instruction (the @exnref@ operand stays on
 -- the stack, so there is no immediate).
@@ -602,7 +613,8 @@ encodeTryTable tt =
     ++ concatMap encodeCatchClause (ttCatches tt)
 
 -- | Decode a @try_table@ header, refusing a wrong opcode,
--- out-of-range signature, tag, or label indices.
+-- out-of-range signature, tag, or label indices, an empty catch
+-- vector, and shadowed routing.
 decodeTryTableAt
   :: Word32 -> Word32 -> Word32 -> ByteString -> Int
   -> Either String (TryTable, Int)
@@ -614,9 +626,19 @@ decodeTryTableAt typeCount tagCount labelBound bs off = do
       (res, afterRes) <- decodeTryResultAt typeCount bs (off + 1)
       (count, afterCount) <- readU32At bs afterRes
       (catches, next) <- decodeCatchesAt afterCount count
+      requireLive catches
       checkRouteOrder catches
       Right (TryTable res catches, next)
   where
+    -- | Refuse a decoded header with no catch clauses, exactly like
+    -- 'checkTryTable': the wire shape installs no handler, so the
+    -- lowering that emitted it is unbalanced
+    -- (See Note [Unbalanced catch tables]).
+    requireLive :: [CatchClause] -> Either String ()
+    requireLive catches =
+      if null catches
+        then exnErr "unbalanced try_table: no catch clauses"
+        else Right ()
     decodeCatchesAt pos 0 = Right ([], pos)
     decodeCatchesAt pos n = do
       (clause, mid) <- decodeCatchClauseAt tagCount labelBound bs pos
@@ -890,11 +912,16 @@ encodeCastDispatch disp =
 -- | Validate a 'CastDispatch' against ambient bounds: the dispatch
 -- carries at least one arm (See Note [Unbalanced catch tables]), the
 -- scrutinee and every arm type land in the type table, every arm
--- label and the fallthrough land in the label bound, and every arm
--- agrees on the scrutinee shape the encoding assumes.
+-- label and the fallthrough land in the label bound, every arm
+-- agrees on the scrutinee shape the encoding assumes, and no arm
+-- type repeats: a second @br_on_cast@ arm for a type an earlier arm
+-- already tests can never fire, so its handler is dead exactly like
+-- a second catch arm for an already-routed tag
+-- (See Note [Shadowed catch routing]).
 checkCastDispatch :: Word32 -> Word32 -> CastDispatch -> Either String ()
 checkCastDispatch typeCount labelBound disp = do
   requireLive disp
+  checkDistinctArms disp
   if cdScrutinee disp >= typeCount
     then exnErr "dispatch scrutinee out of range"
     else if cdFallthrough disp >= labelBound
@@ -909,6 +936,19 @@ checkCastDispatch typeCount labelBound disp = do
       if null (cdArms dispatch)
         then exnErr "unbalanced cast dispatch: no arms"
         else Right ()
+    -- | Refuse a second arm for an already-tested arm type: the
+    -- first @br_on_cast@ for that type always takes the branch when
+    -- the scrutinee matches, so the later arm is dead
+    -- (See Note [Shadowed catch routing]).
+    checkDistinctArms :: CastDispatch -> Either String ()
+    checkDistinctArms dispatch = go Set.empty (cdArms dispatch)
+      where
+        go :: Set.Set Word32 -> [CastArm] -> Either String ()
+        go _ [] = Right ()
+        go seen (arm : rest)
+          | Set.member (armType arm) seen =
+              exnErr ("duplicate dispatch arm type: " ++ show (armType arm))
+          | otherwise = go (Set.insert (armType arm) seen) rest
     checkArm arm = do
       if armType arm >= typeCount
         then exnErr "dispatch arm type out of range"

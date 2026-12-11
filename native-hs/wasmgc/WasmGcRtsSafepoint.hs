@@ -80,6 +80,7 @@ module WasmGcRtsSafepoint
   , canonSafepointTable
   , canonSafepointTableB11
   , checkStackFrame
+  , checkSafepointTable
   , checkSafepointLiveness
   , checkLoopPolls
   , checkLoopPollsB11
@@ -371,7 +372,10 @@ encodeSafepointTable table =
     ++ concatMap encodeFrame (stFrames table)
 
 -- | Decode one safepoint table, refusing wrong magic, truncation,
--- trailing bytes, unspillable frames, and non-positive poll bounds.
+-- trailing bytes, unspillable frames, and non-positive poll bounds,
+-- and admitting the decoded table through 'checkSafepointTable' so
+-- wire shapes the descriptor checks refuse never decode either
+-- (See Note [Decoded safepoint table admission]).
 decodeSafepointTable :: ByteString -> Either String SafepointTable
 decodeSafepointTable bs = do
   if BS.length bs < 4
@@ -385,7 +389,9 @@ decodeSafepointTable bs = do
         (frames, final) <- decodeFrames afterFrameCount frameCount
         if final /= BS.length bs
           then safepointErr "trailing bytes in safepoint table"
-          else Right (SafepointTable polls frames)
+          else do
+            checkSafepointTable (SafepointTable polls frames)
+            Right (SafepointTable polls frames)
   where
     decodePolls :: Int -> Word32 -> Either String ([PollPoint], Int)
     decodePolls pos 0 = Right ([], pos)
@@ -614,6 +620,63 @@ canonSafepointTable table = do
     canonFrame frame = do
       canon <- canonLiveSlots (sfLive frame)
       Right (frame { sfLive = canon })
+
+-- Note [Decoded safepoint table admission]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'decodeSafepointTable' used to admit every well-framed byte shape:
+-- duplicate poll loop ids and frame ids, duplicate or out-of-range
+-- live slots (past 'maxLiveSlot', addressing no spilled location),
+-- and unspilled underflow guard frames all decoded 'Right', so a
+-- malformed table reached the polling lowering with its ambiguous
+-- counter bounds and lost spill ownership intact.  The descriptor
+-- checks already refused each shape in isolation; the gap was that
+-- the decoder ran none of them.  'checkSafepointTable' is the
+-- whole-table admission pass over exactly those checks, and
+-- 'decodeSafepointTable' runs it before returning, so no decoded
+-- table bypasses the admission its in-memory twin requires
+-- (See Note [Explicit spill before yield]).
+
+-- | Admit one whole safepoint table: poll loop ids are unique with
+-- positive counter bounds, frame ids are unique, every frame
+-- descriptor admits ('checkStackFrame': mask word in range,
+-- underflow guards already spilled), and every live-slot vector
+-- admits ('checkLiveSlots': in-range spilled locations, no
+-- duplicates).  Any violation fails closed with the
+-- @rts-safepoint:@ prefix (See Note [Decoded safepoint table
+-- admission]).
+checkSafepointTable :: SafepointTable -> Either String ()
+checkSafepointTable table = do
+  checkPollIds (stPolls table)
+  mapM_ checkBound (stPolls table)
+  checkFrameIds (stFrames table)
+  mapM_ checkStackFrame (stFrames table)
+  mapM_ (checkLiveSlots . sfLive) (stFrames table)
+  where
+    checkPollIds :: [PollPoint] -> Either String ()
+    checkPollIds = go Set.empty
+      where
+        go :: Set.Set Word32 -> [PollPoint] -> Either String ()
+        go _ [] = Right ()
+        go seen (poll : rest)
+          | Set.member (ppLoopId poll) seen =
+              safepointErr ("duplicate poll loop id: "
+                ++ show (ppLoopId poll))
+          | otherwise = go (Set.insert (ppLoopId poll) seen) rest
+    checkBound :: PollPoint -> Either String ()
+    checkBound poll =
+      if ppBound poll == 0
+        then safepointErr ("non-positive poll counter bound at loop "
+          ++ show (ppLoopId poll))
+        else Right ()
+    checkFrameIds :: [StackFrame] -> Either String ()
+    checkFrameIds = go Set.empty
+      where
+        go :: Set.Set Word32 -> [StackFrame] -> Either String ()
+        go _ [] = Right ()
+        go seen (frame : rest)
+          | Set.member (sfId frame) seen =
+              safepointErr ("duplicate frame id: " ++ show (sfId frame))
+          | otherwise = go (Set.insert (sfId frame) seen) rest
 
 -- ---------------------------------------------------------------------------
 -- Descriptor checks
