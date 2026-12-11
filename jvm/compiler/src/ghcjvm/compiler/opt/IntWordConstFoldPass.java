@@ -179,6 +179,26 @@ import java.util.Set;
  * extremum is never constant and stays. Cross-lane pairs, non-literal
  * masks, live-bit masks, and non-extremal compares fail closed.
  *
+ * <p>Note [Power-of-two and nested arithmetic reassociation (w293)]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Direct identities extend the multiply/divide lanes by the 64-bit bit
+ * pattern of the literal: {@code x *# 2^k = x <<# k} and {@code x *#
+ * (-1) = negateInt# x} (both operand orders for the commutative
+ * multiply), {@code x quotInt# 1 = x}, {@code x remInt# 1 = 0}, unsigned
+ * {@code x quotWord# 2^k = x >>u# k} and {@code x remWord# 2^k = x &
+ * (2^k - 1)}. Signed division by a power of two is never a shift
+ * (truncation toward zero differs from arithmetic shift) and division
+ * or remainder by {@code -1} never folds (the {@code Long.MIN_VALUE}
+ * edge traps), so both fail closed, as do non-power-of-two literals.
+ * Nested add/subtract and multiply thunks join the let/case
+ * environment ({@link #isNestedPrimop}) under the same
+ * {@link #closureEnv} capture projection as the shift/mask family:
+ * {@code (x + a) - b = x + (a - b)} and mirrors (a zero net yields the
+ * bare variable), {@code (x * a) * b = x * (a * b)} with the
+ * absorbing/identity products folded, and double {@code negateInt#}
+ * cancels. All arithmetic wraps in two's-complement 64-bit {@code
+ * long}, bit-identical to the emitter on both lanes.
+ *
  * <p>Termination: no rule creates a {@link CaseE}, and a reassociation
  * replaces the outer site with one {@link OpE} over a bare variable
  * (strictly less nesting), so the per-sweep {@link OpE} and {@link CaseE}
@@ -209,6 +229,7 @@ public final class IntWordConstFoldPass implements JstgPass {
   public static final String VAR_OP_IDENTITY = "var-op-identity";
   public static final String NESTED_SHIFT_MASK = "nested-shift-mask";
   public static final String BITMASK_FOLD = "bitmask-fold";
+  public static final String ARITH_REASSOC = "arith-reassoc";
   public static final String PRIM_LIT_CASE = "prim-lit-case";
 
   @Override
@@ -467,7 +488,8 @@ public final class IntWordConstFoldPass implements JstgPass {
     return switch (name) {
       case "andI#", "and#", "orI#", "or#", "xorI#", "xor#", "notI#", "not#",
           "uncheckedIShiftL#", "uncheckedIShiftRA#",
-          "uncheckedIShiftRL#", "uncheckedShiftL#", "uncheckedShiftRL#" -> true;
+          "uncheckedIShiftRL#", "uncheckedShiftL#", "uncheckedShiftRL#",
+          "+#", "-#", "plusWord#", "minusWord#", "*#", "timesWord#", "negateInt#" -> true;
       default -> false;
     };
   }
@@ -475,6 +497,11 @@ public final class IntWordConstFoldPass implements JstgPass {
   /** True for the unary bitwise complement primop names (one per lane). */
   private static boolean isNotPrimop(String name) {
     return "notI#".equals(name) || "not#".equals(name);
+  }
+
+  /** True for the unary nested primop names (complements and int negation). */
+  private static boolean isUnaryNestedPrimop(String name) {
+    return isNotPrimop(name) || "negateInt#".equals(name);
   }
 
   /** Shift-family tag: {@code L}, {@code RA}, {@code RL}, or empty. */
@@ -495,7 +522,7 @@ public final class IntWordConstFoldPass implements JstgPass {
   private static OpE nestedOpOf(Expr e) {
     if (!(e instanceof OpE o) || o.op() == null || !"primop".equals(o.op().k())
         || o.op().name() == null || !isNestedPrimop(o.op().name())
-        || o.args() == null || o.args().size() != (isNotPrimop(o.op().name()) ? 1 : 2)
+        || o.args() == null || o.args().size() != (isUnaryNestedPrimop(o.op().name()) ? 1 : 2)
         || o.resultReps() == null
         || o.resultReps().size() != 1 || o.resultReps().get(0) == null) {
       return null;
@@ -548,7 +575,7 @@ public final class IntWordConstFoldPass implements JstgPass {
   private static Expr foldNestedShiftMask(OptCtx ctx, OpE o, Map<String, OpE> env) {
     if (env == null || env.isEmpty() || o.op() == null || !"primop".equals(o.op().k())
         || o.op().name() == null || o.args() == null
-        || o.args().size() != (isNotPrimop(o.op().name()) ? 1 : 2)
+        || o.args().size() != (isUnaryNestedPrimop(o.op().name()) ? 1 : 2)
         || o.resultReps() == null || o.resultReps().size() != 1
         || o.resultReps().get(0) == null) {
       return null;
@@ -566,6 +593,11 @@ public final class IntWordConstFoldPass implements JstgPass {
     // lane composes with itself only by cancellation.
     if (isNotPrimop(name)) {
       return foldDoubleNegation(ctx, o, name, lane, env);
+    }
+    // See Note [Power-of-two and nested arithmetic reassociation (w293)]:
+    // double negation in the int lane cancels like double complement.
+    if ("negateInt#".equals(name)) {
+      return foldDoubleNegate(ctx, o, env);
     }
     Ident v0 = varOperand(o.args().get(0));
     if (v0 == null) {
@@ -588,6 +620,11 @@ public final class IntWordConstFoldPass implements JstgPass {
     Long o1 = litOperand(name, 1, o.args().get(1), lane);
     if (x == null || i1 == null || o1 == null) {
       return null;
+    }
+    // See Note [Power-of-two and nested arithmetic reassociation (w293)].
+    Expr arith = foldArithReassoc(ctx, o, name, inName, lane, x, i1, o1);
+    if (arith != null) {
+      return arith;
     }
     String outName = null;
     Long outLit = null;
@@ -723,6 +760,90 @@ public final class IntWordConstFoldPass implements JstgPass {
     return new App(x, List.of());
   }
 
+  /**
+   * Cancel {@code negateInt# (negateInt# x)} over a let-bound thunk. See
+   * Note [Power-of-two and nested arithmetic reassociation (w293)].
+   * Returns null (fail closed) on any other shape.
+   */
+  private static Expr foldDoubleNegate(OptCtx ctx, OpE o, Map<String, OpE> env) {
+    Ident v0 = varOperand(o.args().get(0));
+    if (v0 == null) {
+      return null;
+    }
+    OpE inner = env.get(v0.key());
+    if (inner == null || inner.op() == null || !"negateInt#".equals(inner.op().name())
+        || inner.args() == null || inner.args().size() != 1
+        || inner.resultReps() == null || inner.resultReps().size() != 1
+        || inner.resultReps().get(0) == null
+        || inner.resultReps().get(0).kind() != o.resultReps().get(0).kind()) {
+      return null;
+    }
+    Ident x = varOperand(inner.args().get(0));
+    if (x == null) {
+      return null;
+    }
+    ctx.recordMatch(NAME, ARITH_REASSOC);
+    ctx.recordRewrite(NAME, ARITH_REASSOC);
+    return new App(x, List.of());
+  }
+
+  /** True for {@code +#}/{@code -#}/{@code plusWord#}/{@code minusWord#}. */
+  private static boolean isAddSubOp(String name) {
+    return "+#".equals(name) || "-#".equals(name)
+        || "plusWord#".equals(name) || "minusWord#".equals(name);
+  }
+
+  /** True for {@code *#}/{@code timesWord#}. */
+  private static boolean isMulOp(String name) {
+    return "*#".equals(name) || "timesWord#".equals(name);
+  }
+
+  /**
+   * Reassociate one outer add/subtract or multiply primop over a
+   * let-bound inner primop of the same family and lane. See Note
+   * [Power-of-two and nested arithmetic reassociation (w293)]. Returns
+   * null (fail closed) on any cross-family or cross-lane pair.
+   */
+  private static Expr foldArithReassoc(OptCtx ctx, OpE o, String name, String inName,
+      IntLane lane, Ident x, long i1, long o1) {
+    if (isAddSubOp(name) && isAddSubOp(inName)) {
+      long net = ("-#".equals(inName) || "minusWord#".equals(inName) ? -i1 : i1)
+          + ("-#".equals(name) || "minusWord#".equals(name) ? -o1 : o1);
+      ctx.recordMatch(NAME, ARITH_REASSOC);
+      ctx.recordRewrite(NAME, ARITH_REASSOC);
+      if (net == 0) {
+        return new App(x, List.of());
+      }
+      String plus = lane == IntLane.INT ? "+#" : "plusWord#";
+      return litBinOp(o, plus, x, lane == IntLane.INT ? "int" : "word",
+          format(lane, plus, net));
+    }
+    if (isMulOp(name) && isMulOp(inName)) {
+      long prod = i1 * o1;
+      ctx.recordMatch(NAME, ARITH_REASSOC);
+      ctx.recordRewrite(NAME, ARITH_REASSOC);
+      if (prod == 0) {
+        return litResult(lane, name, 0);
+      }
+      if (prod == 1) {
+        return new App(x, List.of());
+      }
+      return litBinOp(o, name, x, lane == IntLane.INT ? "int" : "word",
+          format(lane, name, prod));
+    }
+    return null;
+  }
+
+  /** One binary primop {@code name var lit} in {@code o}'s field shape and reps. */
+  private static Expr litBinOp(OpE o, String name, Ident var, String litType, String litVal) {
+    Op orig = o.op();
+    return new OpE(new Op(orig.k(), name, orig.unit(), orig.conv(), orig.safety(),
+        orig.target(), orig.isFunction()),
+        List.of(new VarArg(var),
+            new LitArg(new Lit("number", litType, litVal, null, null, null, null, null))),
+        o.resultReps(), null);
+  }
+
   /** One complement primop over {@code var} in {@code o}'s lane and reps. */
   private static Expr notOf(OpE o, Ident var, IntLane lane) {
     Op orig = o.op();
@@ -844,14 +965,91 @@ public final class IntWordConstFoldPass implements JstgPass {
       case "xorI#", "xor#" -> lit == 0 ? new App(var, List.of())
           : lit == -1L ? notOf(o, var, lane) : null;
       case "+#", "plusWord#" -> lit == 0 ? new App(var, List.of()) : null;
-      case "*#", "timesWord#" -> lit == 0 ? litResult(lane, name, 0)
-          : lit == 1 ? new App(var, List.of()) : null;
+      case "*#", "timesWord#" -> mulIdentity(lane, name, o, var, lit);
+      case "quotInt#" -> varFirst && lit == 1 ? new App(var, List.of()) : null;
+      case "quotWord#" -> quotWordIdentity(o, var, lit, varFirst);
+      case "remInt#" -> varFirst && lit == 1 ? litResult(lane, name, 0) : null;
+      case "remWord#" -> remWordIdentity(lane, o, var, lit, varFirst);
       case "-#", "minusWord#" -> varFirst && lit == 0 ? new App(var, List.of()) : null;
       case "uncheckedIShiftL#", "uncheckedIShiftRA#", "uncheckedIShiftRL#",
           "uncheckedShiftL#", "uncheckedShiftRL#" ->
           varFirst && lit == 0 ? new App(var, List.of()) : null;
       default -> null;
     };
+  }
+
+  /**
+   * Multiply identity by bit pattern. See Note [Power-of-two and nested
+   * arithmetic reassociation (w293)]: zero/one fold as before, int
+   * {@code -1} becomes {@code negateInt#}, and a power-of-two pattern
+   * {@code 2^k} (either operand order, the multiply is commutative)
+   * becomes a left shift by {@code k} in {@code [1, 64)}.
+   */
+  private static Expr mulIdentity(IntLane lane, String name, OpE o, Ident var, long lit) {
+    if (lit == 0) {
+      return litResult(lane, name, 0);
+    }
+    if (lit == 1) {
+      return new App(var, List.of());
+    }
+    if (lane == IntLane.INT && lit == -1L) {
+      Op orig = o.op();
+      return new OpE(new Op(orig.k(), "negateInt#", orig.unit(), orig.conv(), orig.safety(),
+          orig.target(), orig.isFunction()), List.of(new VarArg(var)), o.resultReps(), null);
+    }
+    if (!isPow2Bits(lit)) {
+      return null;
+    }
+    String shift = lane == IntLane.INT ? "uncheckedIShiftL#" : "uncheckedShiftL#";
+    return shiftBy(o, shift, var, Long.numberOfTrailingZeros(lit));
+  }
+
+  /**
+   * Unsigned quotient by one or a power of two. See Note
+   * [Power-of-two and nested arithmetic reassociation (w293)]. Returns
+   * null (fail closed) for a literal-first form or any other divisor.
+   */
+  private static Expr quotWordIdentity(OpE o, Ident var, long lit, boolean varFirst) {
+    if (!varFirst) {
+      return null;
+    }
+    if (lit == 1) {
+      return new App(var, List.of());
+    }
+    if (!isPow2Bits(lit)) {
+      return null;
+    }
+    return shiftBy(o, "uncheckedShiftRL#", var, Long.numberOfTrailingZeros(lit));
+  }
+
+  /**
+   * Unsigned remainder by one or a power of two: {@code x remWord#
+   * 2^k = x and# (2^k - 1)}. See Note [Power-of-two and nested
+   * arithmetic reassociation (w293)]. Returns null (fail closed)
+   * otherwise.
+   */
+  private static Expr remWordIdentity(IntLane lane, OpE o, Ident var, long lit,
+      boolean varFirst) {
+    if (!varFirst) {
+      return null;
+    }
+    if (lit == 1) {
+      return litResult(lane, "remWord#", 0);
+    }
+    if (!isPow2Bits(lit)) {
+      return null;
+    }
+    return litBinOp(o, "and#", var, "word", Long.toUnsignedString(lit - 1));
+  }
+
+  /** One shift primop {@code var} by a manifest {@code int} amount {@code k}. */
+  private static Expr shiftBy(OpE o, String name, Ident var, int k) {
+    return litBinOp(o, name, var, "int", Integer.toString(k));
+  }
+
+  /** True when the 64-bit pattern is a single set bit: {@code 2^k}, {@code k < 64}. */
+  private static boolean isPow2Bits(long v) {
+    return v != 0 && (v & (v - 1)) == 0;
   }
 
   /**

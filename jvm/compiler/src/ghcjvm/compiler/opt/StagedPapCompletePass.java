@@ -49,8 +49,14 @@ import java.util.Set;
  * reentrant}, {@code updatable}, or {@code single-entry}; never {@code
  * jumped-to}, which is control flow, not a value) with a non-attributing
  * cost centre ({@code "none"}, {@code "dont-care"}, or {@code "current"})
- * whose body is exactly {@code App(F, pargs)} with {@code 1 <=
- * pargs.size() < arity(F)}. {@code "current"} must be accepted because
+ * whose body is exactly {@code App(F, pargs)} with {@code 0 <=
+ * pargs.size() < arity(F)} (w293: a zero prefix is a plain alias
+ * staging {@code let p = F in p a..}, completed by the same
+ * exact-saturation splice with an empty prefix, and a zero-argument
+ * spine step {@code let q = p in} peels the same way in
+ * {@code resolveChain}; a bare value use of {@code p} still fails
+ * closed because its site size {@code 0} differs from the proved
+ * {@code need = arity(F) >= 1}). {@code "current"} must be accepted because
  * the frontend emits it on every closure of real documents, so gating on
  * the profiling-agnostic pair alone would leave the pass dead on real
  * input. It is sound: the staging right-hand side runs only on enter,
@@ -457,7 +463,7 @@ public final class StagedPapCompletePass implements JstgPass {
     if (b.binder().exported()) {
       return null;
     }
-    if (!(c.body() instanceof App inner) || inner.args().isEmpty()) {
+    if (!(c.body() instanceof App inner)) {
       return null;
     }
     String target = b.binder().id().key();
@@ -609,7 +615,7 @@ public final class StagedPapCompletePass implements JstgPass {
         && nl.binds().size() == 1) {
       Bind nb = nl.binds().get(0);
       if (!(nb.rhs() instanceof Closure nc) || !nc.args().isEmpty()
-          || !(nc.body() instanceof App ninner) || ninner.args().isEmpty()
+          || !(nc.body() instanceof App ninner)
           || !ninner.fun().key().equals(cur)) {
         break;
       }
