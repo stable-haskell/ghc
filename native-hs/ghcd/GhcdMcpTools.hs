@@ -89,6 +89,11 @@ module GhcdMcpTools
   , validateQueryArgs
   , querySealOf
   , checkResidentEpochQ
+    -- * W279-s7c bounded warm-cache capacity seal
+  , mcpDefaultWarmCacheCapacity
+  , mcpMaxWarmCacheCapacity
+  , validateWarmCacheCapacity
+  , boundedQuerySealOf
     -- * W278 in-process module graph and CAS status
   , McpModuleStatus (..)
   , McpRebuildStatus (..)
@@ -2423,6 +2428,50 @@ checkResidentEpochQ residentFp residentSeal presentedFp presentedSeal
       Left ("warm cache query seal mismatch: resident "
         ++ residentSeal ++ " presented " ++ presentedSeal)
   | otherwise = Right ()
+
+-- ---------------------------------------------------------------------------
+-- W279-s7c bounded warm-cache capacity seal (INV-COMP-008)
+-- ---------------------------------------------------------------------------
+--
+-- Note [W279-s7c bounded MCP warm seal]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The unified daemon's warm cache is memory-bounded (see Note
+-- [W279-s7c bounded LRU warm cache] in 'DaemonWarmCache').
+-- 'boundedQuerySealOf' folds the validated capacity into the
+-- per-query seal, so a rapid capacity flip invalidates exactly like
+-- a flags/package flip: 'checkResidentEpochQ' /
+-- 'DaemonWarmCache.planWarmRecompileForEpochQ' refuse/mismatch
+-- fail-closed and nothing is reused across the flip, while flipping
+-- back re-seals under the presented pair only. Capacity bounds are
+-- mirrored locally (@[1,65536]@) so this module stays
+-- dependency-free for the standalone @ghcd-mcp@ package.
+-- See Note [W279-s7c bounded MCP warm seal].
+
+-- | Default MCP warm-cache capacity (mirrors 'DaemonWarmCache').
+mcpDefaultWarmCacheCapacity :: Int
+mcpDefaultWarmCacheCapacity = 1024
+
+-- | Hard MCP warm-cache capacity ceiling (mirrors
+-- 'DaemonWarmCache.maxWarmCacheCapacity').
+mcpMaxWarmCacheCapacity :: Int
+mcpMaxWarmCacheCapacity = 65536
+
+-- | Validate a warm-cache capacity fail-closed. See Note
+-- [W279-s7c bounded MCP warm seal].
+validateWarmCacheCapacity :: Int -> Either String Int
+validateWarmCacheCapacity cap
+  | 1 <= cap && cap <= mcpMaxWarmCacheCapacity = Right cap
+  | otherwise =
+      Left ("warm cache capacity refused: " ++ show cap)
+
+-- | Capacity-bound per-query seal: validates capacity and query,
+-- then prefixes the capacity to 'querySealOf'. See Note
+-- [W279-s7c bounded MCP warm seal].
+boundedQuerySealOf :: Int -> McpQuery -> Either String String
+boundedQuerySealOf cap q = do
+  cap' <- validateWarmCacheCapacity cap
+  _ <- validateQueryArgs q
+  pure (show cap' ++ "\n" ++ querySealOf q)
 
 -- ---------------------------------------------------------------------------
 -- W278-s7c in-process module graph and CAS status (INV-COMP-008)
