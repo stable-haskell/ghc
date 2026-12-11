@@ -21,42 +21,57 @@ package ghcjvm.rts;
  * <p>Pure bit tests: no allocation, no scheduler interaction, no native
  * lookup. Upper 32 bits of {@code rawBits} are ignored.
  *
- * <p>B3 shape (perf-math-float-b3): every entry is one branchless masked
+ * <p>B3 shape (perf-math-float-b3): every entry is one inlined masked
  * comparison over the low 32 bits, with no helper call. The five former
  * helpers ({@code low32}/{@code exponent}/{@code fraction}) cost one
  * {@code invokestatic} each per predicate; inlining them keeps every
  * method body well under {@code -XX:FreqInlineSize=325} so C2 inlines the
  * classifiers at every call site. Semantics are bit-identical: the masks
  * below test exactly the exponent/fraction fields the helpers extracted.
+ *
+ * <p>w287-e15: the ternaries became straight-line arithmetic (no branch,
+ * no compare-and-select) over the sign-stripped magnitude
+ * {@code mag = bits & 0x7FFFFFFF} (range {@code [0, 2^31)}), so every
+ * field test is a sign-bit extraction: for {@code v} in that range,
+ * {@code v != 0} is {@code 1 ^ ((v - 1) >>> 31)}, {@code v == 0} is
+ * {@code (v - 1) >>> 31}, and {@code mag < K} is
+ * {@code 1 ^ ((K - 1 - mag) >>> 31)}. NaN is {@code mag >= 0x7F800001},
+ * infinity is {@code mag == 0x7F800000}, subnormal is
+ * {@code 0 < mag < 0x00800000}, negative zero is sign bit set with
+ * {@code mag == 0}, and finite is {@code mag < 0x7F800000}. Each body is
+ * a handful of ALU ops with zero branches and zero calls, keeping every
+ * predicate trivially inlinable under {@code FreqInlineSize=325}.
  */
 public final class FloatClassifyOps {
   private FloatClassifyOps() {}
 
   /** Returns {@code 1L} iff the low 32 bits are a NaN (quiet or signaling). */
   public static long isFloatNaN(long rawBits) {
-    int bits = (int) rawBits;
-    return (((bits >>> 23) & 0xFF) == 0xFF && (bits & 0x7FFFFF) != 0) ? 1L : 0L;
+    int mag = (int) rawBits & 0x7FFFFFFF;
+    return 1 ^ ((mag - 0x7F800001) >>> 31);
   }
 
   /** Returns {@code 1L} iff the low 32 bits are +infinity or -infinity. */
   public static long isFloatInfinite(long rawBits) {
-    int bits = (int) rawBits;
-    return (((bits >>> 23) & 0xFF) == 0xFF && (bits & 0x7FFFFF) == 0) ? 1L : 0L;
+    int mag = (int) rawBits & 0x7FFFFFFF;
+    return ((mag ^ 0x7F800000) - 1) >>> 31;
   }
 
   /** Returns {@code 1L} iff the low 32 bits are a subnormal (either sign). */
   public static long isFloatDenormalized(long rawBits) {
-    int bits = (int) rawBits;
-    return (((bits >>> 23) & 0xFF) == 0 && (bits & 0x7FFFFF) != 0) ? 1L : 0L;
+    int mag = (int) rawBits & 0x7FFFFFFF;
+    return (1 ^ ((mag - 1) >>> 31)) & (1 ^ ((0x007FFFFF - mag) >>> 31));
   }
 
   /** Returns {@code 1L} iff the low 32 bits are exactly negative zero. */
   public static long isFloatNegativeZero(long rawBits) {
-    return (int) rawBits == 0x80000000 ? 1L : 0L;
+    int bits = (int) rawBits;
+    return (bits >> 31) & (((bits & 0x7FFFFFFF) - 1) >>> 31);
   }
 
   /** Returns {@code 1L} iff the low 32 bits are finite (exponent != 0xFF). */
   public static long isFloatFinite(long rawBits) {
-    return (((int) rawBits >>> 23) & 0xFF) != 0xFF ? 1L : 0L;
+    int mag = (int) rawBits & 0x7FFFFFFF;
+    return 1 ^ ((0x7F7FFFFF - mag) >>> 31);
   }
 }

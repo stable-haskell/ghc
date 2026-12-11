@@ -186,8 +186,15 @@ public final class IntegerFastOps {
     if (ca == null || cb == null) {
       return null;
     }
+    // w287-e15: GCD is total and has no divisor guard; route it to the
+    // certified gcd entry instead of declining every shape (the small
+    // leg and the wide BigNat switch both refused the opcode).
+    if (binOp == GCD) {
+      return evalGcdOrNull(f, ca, cb, isInfo, ipInfo, inInfo);
+    }
     if (ca.info == isInfo && cb.info == isInfo) {
-      Con small = evalBinarySmall(f, binOp, ((Con.W1) ca).w0, ((Con.W1) cb).w0, isInfo);
+      Con small = evalBinarySmall(
+          f, binOp, ((Con.W1) ca).w0, ((Con.W1) cb).w0, isInfo, ipInfo, inInfo);
       if (small != null) {
         return small;
       }
@@ -198,20 +205,56 @@ public final class IntegerFastOps {
     return evalBinaryWide(f, binOp, ca, cb, isInfo, ipInfo, inInfo);
   }
 
-  /** Fast 64-bit {@code IS op IS} leg; returns {@code null} on overflow, div-by-zero, or unknown op. */
-  private static Con evalBinarySmall(Fiber f, int binOp, long x, long y, Info isInfo) {
+  /**
+   * Fast 64-bit {@code IS op IS} leg. Overflow answers in registers
+   * (w287-e15, See Note [Fixnum-range overflow legs]): {@code ADD}/
+   * {@code SUB} overflow magnitudes are {@code |x| + |y|}, at most
+   * {@code 2^64}, packed by {@link #boxSignedMag128}; {@code MUL}
+   * overflow packs the exact 128-bit product magnitude from
+   * {@link #mul128Mag}. {@code QUOT}/{@code DIV} of
+   * {@code Long#MIN_VALUE / -1} packs {@code 2^63} directly instead of
+   * declining to the wide decode, and {@code DIV}/{@code MOD} run one
+   * truncating division plus a multiply-subtract flooring correction
+   * instead of {@code Math.floorDiv}/{@code floorMod}. Returns
+   * {@code null} on div-by-zero, unknown op, or (only via the raw
+   * {@link #evalBinaryIS} entry, which carries no {@code IP}/{@code IN}
+   * descriptors) an overflow result needing a wide pack.
+   */
+  private static Con evalBinarySmall(
+      Fiber f, int binOp, long x, long y, Info isInfo, Info ipInfo, Info inInfo) {
     switch (binOp) {
       case ADD -> {
         long s = x + y;
-        return ((x ^ s) & (y ^ s)) >= 0L ? BigNatOps.boxIS(f, s, isInfo) : null;
+        if (((x ^ s) & (y ^ s)) >= 0L) {
+          return BigNatOps.boxIS(f, s, isInfo);
+        }
+        long ua = unsignedAbs(x);
+        long magLo = ua + unsignedAbs(y);
+        long carry = Long.compareUnsigned(magLo, ua) < 0L ? 1L : 0L;
+        return ipInfo == null
+            ? null : boxSignedMag128(f, x < 0L, carry, magLo, isInfo, ipInfo, inInfo);
       }
       case SUB -> {
         long d = x - y;
-        return ((x ^ y) & (x ^ d)) >= 0L ? BigNatOps.boxIS(f, d, isInfo) : null;
+        if (((x ^ y) & (x ^ d)) >= 0L) {
+          return BigNatOps.boxIS(f, d, isInfo);
+        }
+        long ua = unsignedAbs(x);
+        long magLo = ua + unsignedAbs(y);
+        long carry = Long.compareUnsigned(magLo, ua) < 0L ? 1L : 0L;
+        return ipInfo == null
+            ? null : boxSignedMag128(f, x < 0L, carry, magLo, isInfo, ipInfo, inInfo);
       }
       case MUL -> {
         long lo = x * y;
-        return Math.multiplyHigh(x, y) == (lo >> 63) ? BigNatOps.boxIS(f, lo, isInfo) : null;
+        if (Math.multiplyHigh(x, y) == (lo >> 63)) {
+          return BigNatOps.boxIS(f, lo, isInfo);
+        }
+        if (ipInfo == null) {
+          return null;
+        }
+        long[] mag = mul128Mag(x, y);
+        return boxSignedMag128(f, (x < 0L) != (y < 0L), mag[1], mag[0], isInfo, ipInfo, inInfo);
       }
       case XOR -> {
         return BigNatOps.boxIS(f, x ^ y, isInfo);
@@ -223,23 +266,110 @@ public final class IntegerFastOps {
         return BigNatOps.boxIS(f, x | y, isInfo);
       }
       case QUOT -> {
-        return (y != 0L && (x != Long.MIN_VALUE || y != -1L))
-            ? BigNatOps.boxIS(f, x / y, isInfo) : null;
+        if (y == 0L) {
+          return null;
+        }
+        if (x == Long.MIN_VALUE && y == -1L) {
+          return ipInfo == null
+              ? null : boxSignedMag(f, false, Long.MIN_VALUE, isInfo, ipInfo, inInfo);
+        }
+        return BigNatOps.boxIS(f, x / y, isInfo);
       }
       case REM -> {
         return y != 0L ? BigNatOps.boxIS(f, x % y, isInfo) : null;
       }
       case DIV -> {
-        return (y != 0L && (x != Long.MIN_VALUE || y != -1L))
-            ? BigNatOps.boxIS(f, Math.floorDiv(x, y), isInfo) : null;
+        if (y == 0L) {
+          return null;
+        }
+        if (x == Long.MIN_VALUE && y == -1L) {
+          return ipInfo == null
+              ? null : boxSignedMag(f, false, Long.MIN_VALUE, isInfo, ipInfo, inInfo);
+        }
+        long q = x / y;
+        long r = x - q * y;
+        return BigNatOps.boxIS(
+            f, (r == 0L || (r < 0L) == (y < 0L)) ? q : q - 1L, isInfo);
       }
       case MOD -> {
-        return y != 0L ? BigNatOps.boxIS(f, Math.floorMod(x, y), isInfo) : null;
+        if (y == 0L) {
+          return null;
+        }
+        if (x == Long.MIN_VALUE && y == -1L) {
+          return BigNatOps.boxIS(f, 0L, isInfo);
+        }
+        long q = x / y;
+        long r = x - q * y;
+        return BigNatOps.boxIS(
+            f, (r == 0L || (r < 0L) == (y < 0L)) ? r : r + y, isInfo);
+      }
+      case GCD -> {
+        long g = BigNatOps.gcdWordUnsigned(unsignedAbs(x), unsignedAbs(y));
+        return g >= 0L
+            ? BigNatOps.boxIS(f, g, isInfo)
+            : (ipInfo == null
+                ? null : boxSignedMag(f, false, g, isInfo, ipInfo, inInfo));
       }
       default -> {
         return null;
       }
     }
+  }
+
+  /*
+   * Note [Fixnum-range overflow legs]
+   *
+   * <p>w287-e15: {@code IS op IS} results that overflow one signed word
+   * still fit a 128-bit magnitude computed in registers, so they answer
+   * here with one canonical pack instead of declining to the multi-limb
+   * {@link BigNatOps} kernels (magnitude clone plus limb loops). No
+   * shape, width, or value special-casing: every overflowed
+   * {@code ADD}/{@code SUB}/{@code MUL} takes the same leg, gated only
+   * on the overflow predicates already present and on the wide
+   * descriptors being available (the raw-payload
+   * {@link #evalBinaryIS} entry has none and declines exactly where it
+   * declined before).
+   *
+   * <p>{@code ADD} overflow needs same-sign operands and {@code SUB}
+   * overflow needs differing signs; either way the result magnitude is
+   * {@code |x| + |y|} over unsigned magnitudes, at most {@code 2^64}
+   * (the {@code MIN_VALUE + MIN_VALUE} carry), with the result sign
+   * taken from {@code x}. {@code MUL} magnitude is the unsigned
+   * {@code (hi:lo)} product negated in 128 bits when negative
+   * ({@link #mul128Mag}). {@code DIV}/{@code MOD} flooring is one
+   * truncating division, an exact multiply-subtract remainder, and a
+   * conditional one-step correction — bit-identical to
+   * {@code Math.floorDiv}/{@code floorMod} on every non-zero divisor,
+   * with {@code MIN_VALUE / -1} packed as {@code 2^63} ({@code QUOT}/
+   * {@code DIV}) or answered {@code 0} ({@code MOD}). Packs are
+   * canonical and charged like {@link #boxSignedMag} (48 bytes).
+   */
+
+  /** Unsigned 128-bit magnitude {@code {lo, hi}} of {@code x * y}. */
+  private static long[] mul128Mag(long x, long y) {
+    long hi = Math.multiplyHigh(x, y);
+    long lo = x * y;
+    if (hi >= 0L) {
+      return new long[] {lo, hi};
+    }
+    return new long[] {-lo, ~hi + (lo == 0L ? 1L : 0L)};
+  }
+
+  /**
+   * Canonical pack of a sign plus an unsigned 128-bit magnitude
+   * ({@code magHi:magLo}): delegates to {@link #boxSignedMag} when the
+   * magnitude fits one word, else packs two limbs under
+   * {@code IP}/{@code IN} (See Note [Fixnum-range overflow legs]).
+   */
+  private static Con boxSignedMag128(
+      Fiber f, boolean neg, long magHi, long magLo,
+      Info isInfo, Info ipInfo, Info inInfo) {
+    if (magHi == 0L) {
+      return boxSignedMag(f, neg, magLo, isInfo, ipInfo, inInfo);
+    }
+    ByteArray ba = BigNatOps.pack(new long[] {magLo, magHi}, 2);
+    AllocationCharge.chargeAfterSuccess(f, 48L);
+    return new Con.R1(neg ? inInfo : ipInfo, ba);
   }
 
   /** Outlined multi-limb / overflow binary path (keeps {@link #evalBinaryOrNull} sub-325B). */
@@ -1354,7 +1484,9 @@ public final class IntegerFastOps {
 
   /** Direct {@code IS op IS} on raw payloads; {@code null} declines like {@link #evalBinaryOrNull}. */
   public static Con evalBinaryIS(Fiber f, int binOp, long x, long y, Info isInfo) {
-    return evalBinarySmall(f, binOp, x, y, isInfo);
+    // No wide descriptors on this raw-payload entry: overflow results
+    // needing an IP/IN pack decline (null), exactly as before w287-e15.
+    return evalBinarySmall(f, binOp, x, y, isInfo, null, null);
   }
 
   /** Direct {@code integerAnd} entry; {@code null} declines to the imported call. */

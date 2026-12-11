@@ -29,32 +29,48 @@ package ghcjvm.rts;
  * method body well under {@code -XX:FreqInlineSize=325} so C2 inlines the
  * classifiers at every call site. Semantics are bit-identical: the masks
  * below test exactly the exponent/fraction fields the helpers extracted.
+ *
+ * <p>w287-e15: the ternaries became straight-line arithmetic (no branch,
+ * no compare-and-select) over the sign-stripped magnitude
+ * {@code mag = bits & 0x7FFFFFFFFFFFFFFF} (range {@code [0, 2^63)}), the
+ * widened twin of {@code FloatClassifyOps}: {@code v != 0} is
+ * {@code 1 ^ ((v - 1) >>> 63)}, {@code mag < K} is
+ * {@code 1 ^ ((K - 1 - mag) >>> 63)}. NaN is
+ * {@code mag >= 0x7FF0000000000001}, infinity is
+ * {@code mag == 0x7FF0000000000000}, subnormal is
+ * {@code 0 < mag < 0x0010000000000000}, negative zero is sign bit set
+ * with {@code mag == 0}, and finite is {@code mag < 0x7FF0000000000000}.
+ * Zero branches, zero calls per predicate.
  */
 public final class DoubleClassifyOps {
   private DoubleClassifyOps() {}
 
   /** Returns {@code 1L} iff the 64 bits are a NaN (quiet or signaling). */
   public static long isDoubleNaN(long rawBits) {
-    return (((rawBits >>> 52) & 0x7FFL) == 0x7FF && (rawBits & 0xFFFFFFFFFFFFFL) != 0L) ? 1L : 0L;
+    long mag = rawBits & 0x7FFFFFFFFFFFFFFFL;
+    return 1L ^ ((mag - 0x7FF0000000000001L) >>> 63);
   }
 
   /** Returns {@code 1L} iff the 64 bits are +infinity or -infinity. */
   public static long isDoubleInfinite(long rawBits) {
-    return (((rawBits >>> 52) & 0x7FFL) == 0x7FF && (rawBits & 0xFFFFFFFFFFFFFL) == 0L) ? 1L : 0L;
+    long mag = rawBits & 0x7FFFFFFFFFFFFFFFL;
+    return ((mag ^ 0x7FF0000000000000L) - 1L) >>> 63;
   }
 
   /** Returns {@code 1L} iff the 64 bits are a subnormal (either sign). */
   public static long isDoubleDenormalized(long rawBits) {
-    return (((rawBits >>> 52) & 0x7FFL) == 0 && (rawBits & 0xFFFFFFFFFFFFFL) != 0L) ? 1L : 0L;
+    long mag = rawBits & 0x7FFFFFFFFFFFFFFFL;
+    return (1L ^ ((mag - 1L) >>> 63)) & (1L ^ ((0x000FFFFFFFFFFFFFL - mag) >>> 63));
   }
 
   /** Returns {@code 1L} iff the 64 bits are exactly negative zero. */
   public static long isDoubleNegativeZero(long rawBits) {
-    return rawBits == 0x8000000000000000L ? 1L : 0L;
+    return (rawBits >> 63) & (((rawBits & 0x7FFFFFFFFFFFFFFFL) - 1L) >>> 63);
   }
 
   /** Returns {@code 1L} iff the 64 bits are finite (exponent != 0x7FF). */
   public static long isDoubleFinite(long rawBits) {
-    return (((rawBits >>> 52) & 0x7FFL) != 0x7FF) ? 1L : 0L;
+    long mag = rawBits & 0x7FFFFFFFFFFFFFFFL;
+    return 1L ^ ((0x7FEFFFFFFFFFFFFFL - mag) >>> 63);
   }
 }

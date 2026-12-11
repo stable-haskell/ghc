@@ -36,8 +36,64 @@ public final class Word64Ops {
    * fail-closed). Zero allocation.
    */
   public static long mulModWord64(long x, long y, long m) {
-    return BigNatOps.mulModWord(
-        Long.remainderUnsigned(x, m), Long.remainderUnsigned(y, m), m);
+    // w287-e15: skip the reduction division when an operand is already
+    // reduced (the powMod loop shape keeps every factor below m after
+    // the first step). m == 0 still fails closed through the unsigned
+    // remainder below.
+    long xm = Long.compareUnsigned(x, m) < 0L ? x : Long.remainderUnsigned(x, m);
+    long ym = Long.compareUnsigned(y, m) < 0L ? y : Long.remainderUnsigned(y, m);
+    return BigNatOps.mulModWord(xm, ym, m);
+  }
+
+  /**
+   * w287-e15: unsigned division ({@code x / y} over {@code Word#}
+   * patterns). When both patterns are non-negative as signed longs the
+   * plain signed division is exact and skips the unsigned-correction
+   * sequence in {@link Long#divideUnsigned}. A zero divisor throws
+   * {@link ArithmeticException} on either leg (fail-closed).
+   */
+  public static long divUnsigned64(long x, long y) {
+    return (x | y) >= 0L ? x / y : Long.divideUnsigned(x, y);
+  }
+
+  /**
+   * w287-e15: unsigned remainder. The signed-non-negative leg uses
+   * {@code %}; otherwise one unsigned division plus an exact
+   * multiply-subtract ({@code q*y <= x} unsigned, so the product never
+   * wraps past {@code 2^64}). Zero divisor throws.
+   */
+  public static long remUnsigned64(long x, long y) {
+    if ((x | y) >= 0L) {
+      return x % y;
+    }
+    return x - Long.divideUnsigned(x, y) * y;
+  }
+
+  /**
+   * w287-e15: fused unsigned quotRem in ONE hardware division (the
+   * separate {@link Long#divideUnsigned}/{@link Long#remainderUnsigned}
+   * pair divides twice). Writes {@code f.w[0] = q} / {@code f.w[1] = r}
+   * and returns {@code true}; a zero divisor returns {@code false} with
+   * both scratch words untouched (the {@link IntegerFastOps} pair
+   * convention), so the caller runs its normal error path.
+   */
+  public static boolean quotRemUnsigned64(Fiber f, long x, long y) {
+    if (y == 0L) {
+      return false;
+    }
+    long q = divUnsigned64(x, y);
+    f.w[0] = q;
+    f.w[1] = x - q * y;
+    return true;
+  }
+
+  /**
+   * w287-e15: count of leading zero bits of a {@code Word#} pattern
+   * ({@code clz}; {@code 64} for zero). Delegates to the
+   * {@link Long#numberOfLeadingZeros} intrinsic.
+   */
+  public static int countLeadingZeros64(long x) {
+    return Long.numberOfLeadingZeros(x);
   }
 
   /**
@@ -109,13 +165,21 @@ public final class Word64Ops {
    * {@link #decimalDigitsUnsigned64} bytes.
    */
   public static int formatUnsigned64(long w, byte[] out, int off) {
+    // w287-e15: two digits per division (one divideUnsigned per digit
+    // pair instead of per digit); the odd leading digit, when the
+    // digit count is odd, is emitted last from the residual v < 10.
     int end = off + decimalDigitsUnsigned64(w);
     int p = end;
     long v = w;
-    while (p > off) {
-      long q = Long.divideUnsigned(v, 10L);
-      out[--p] = (byte) ('0' + (int) (v - q * 10L));
+    while (p > off + 1) {
+      long q = Long.divideUnsigned(v, 100L);
+      int r = (int) (v - q * 100L);
+      out[--p] = (byte) ('0' + r % 10);
+      out[--p] = (byte) ('0' + r / 10);
       v = q;
+    }
+    if (p > off) {
+      out[--p] = (byte) ('0' + (int) v);
     }
     return end;
   }
