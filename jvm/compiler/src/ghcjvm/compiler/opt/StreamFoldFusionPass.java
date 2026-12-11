@@ -3582,10 +3582,28 @@ public final class StreamFoldFusionPass implements JstgPass {
     if (rep == null && en == null) {
       return null;
     }
-    // Pre-stage: replicate/enum pair fusion is owned by the Wave28D check's
-    // synthetic suite via dedicated builders (below); the generic pair path
-    // refuses here to keep the nested word-bitops gate focused.
-    return null;
+    // Scalar pair fusion: the producer's primop guard and next-state
+    // primop are carried verbatim into one counting loop over the
+    // consumer's cons arm, so no (:) cell or head box is allocated per
+    // element. A literal zero step (see matchPairProducer) refuses
+    // cleanly before any rewrite is recorded.
+    PairProd pp = rep != null ? rep.prod() : en.prod();
+    Set<String> taken = new HashSet<>(topKeys);
+    collectLetKeys(let, taken);
+    Bind fused = buildPairFused(consumer, consCl, prodCl, pb, pp, taken, ctors);
+    if (fused == null) {
+      return null;
+    }
+    Ident fusedId = fused.binder().id();
+    List<Arg> entryArgs = new ArrayList<>(pb.prodArgs().size() + 1);
+    entryArgs.add(pb.initArg());
+    entryArgs.addAll(pb.prodArgs());
+    Expr entryCall = new App(fusedId, List.copyOf(entryArgs));
+    Expr entryBody = new CaseE(entryCall, pb.retBinder(), pb.innerType(),
+        List.of(new Alt("default", null, null, List.of(),
+            new App(pb.retBinder().id(), List.of()))));
+    ctx.recordRewrite(NAME, "pair-fused");
+    return new LetE(let.noEscape(), true, List.of(fused), entryBody);
   }
 
   private ConsumerSkeleton tryMatchSimpleConsumer(Bind b, Closure cl,
@@ -3603,56 +3621,467 @@ public final class StreamFoldFusionPass implements JstgPass {
     return sk;
   }
 
-  private record RepInfo(String nKey, String vKey, boolean vIsFree) {}
+  /**
+   * Matched pair producer: primop guard carried verbatim, single-alt
+   * case nest computing next state / self call / head box around one
+   * {@code (:)} construction. See Note [Pair scalar fusion].
+   */
+  private record PairProd(CaseE testCase, Alt baseAlt, Alt stepAlt, OpE nextOp,
+      String nextBinderKey, App selfCall, String tailKey, String headKey,
+      Ident headBoxCon, String headValueKey) {}
+
+  private record RepInfo(String nKey, String vKey, boolean vIsFree, PairProd prod) {}
 
   private RepInfo matchRepProducer(Bind b, Closure cl, Map<String, Constructor> ctors) {
-    // repProd(n:int): case n<=0 of 1->[]; _ -> :(I# v, repProd(n-1)), v free or arg.
-    if (cl.args().size() < 1 || cl.args().size() > 2) {
+    PairProd pp = matchPairProducer(b, cl, ctors, true);
+    if (pp == null) {
       return null;
     }
-    if (!Rep.INT.equals(singleRep(cl.args().get(0)))) {
+    boolean vFree = pp.headValueKey() != null
+        && cl.free().stream().anyMatch(f -> f.key().equals(pp.headValueKey()));
+    return new RepInfo(cl.args().get(0).id().key(), pp.headValueKey(), vFree, pp);
+  }
+
+  private record EnumInfo(String loKey, String hiKey, PairProd prod) {}
+
+  private EnumInfo matchEnumProducer(Bind b, Closure cl, Map<String, Constructor> ctors) {
+    PairProd pp = matchPairProducer(b, cl, ctors, false);
+    if (pp == null) {
       return null;
     }
-    if (!cl.free().isEmpty() && cl.free().size() != 1) {
-      // Either v is free (size 1 + self for rec? Actually free includes self
-      // for rec groups; local rec singletons list self in free per GHC).
-      // Accept free size 1..2.
-      if (cl.free().size() > 2) {
+    String hi = null;
+    for (Binder a : cl.args()) {
+      if (!a.id().key().equals(pp.headValueKey())) {
+        hi = a.id().key();
+        break;
+      }
+    }
+    return new EnumInfo(pp.headValueKey(), hi, pp);
+  }
+
+  /**
+   * Note [Pair scalar fusion]
+   * -------------------------
+   * A pair producer's guard test and next-state primop are carried into
+   * the fused loop verbatim (only formal references are repointed at the
+   * loop parameters), so bounds and step behaviour — including a
+   * negative step against a {@code >=#} guard — are exactly the
+   * source's. The one refusal carried here is a literal zero step
+   * (`lo +# 0#`, `n -# 0#`): it never advances the producer state, so
+   * the scalar loop would spin where the source already cannot leave;
+   * the site refuses cleanly with no rewrite. A variable step threads
+   * as a loop parameter and keeps the source's own (non)termination.
+   */
+  private PairProd matchPairProducer(Bind b, Closure cl, Map<String, Constructor> ctors,
+      boolean replicate) {
+    if (cl.deadEnd() || cl.body() == null || !"reentrant".equals(cl.update())) {
+      return null;
+    }
+    if (replicate ? (cl.args().size() < 1 || cl.args().size() > 2)
+        : (cl.args().size() < 2 || cl.args().size() > 3)) {
+      return null;
+    }
+    for (Binder a : cl.args()) {
+      if (!Rep.INT.equals(singleRep(a))) {
         return null;
       }
     }
-    if (!(cl.body() instanceof CaseE c)) {
+    if (!(cl.body() instanceof CaseE test) || test.alts().size() != 2) {
       return null;
     }
-    // Guard on n<=0 or n==0 etc. Accept prim compare returning 1 for base.
-    return null;
+    if (!(test.scrut() instanceof OpE guard) || !"primop".equals(guard.op().k())) {
+      return null;
+    }
+    boolean mentionsFormal = false;
+    for (Binder a : cl.args()) {
+      if (countVarUsesInExpr(a.id().key(), guard, new HashSet<>()) > 0) {
+        mentionsFormal = true;
+      }
+    }
+    if (!mentionsFormal) {
+      return null;
+    }
+    String pKey = b.binder().id().key();
+    Alt baseAlt = null;
+    Alt stepAlt = null;
+    for (Alt a : test.alts()) {
+      boolean nilRhs = a.rhs() instanceof ConE ce && isNilKey(ce.con(), ctors)
+          && ce.args().isEmpty();
+      if (nilRhs) {
+        if (baseAlt != null) {
+          return null;
+        }
+        baseAlt = a;
+      } else {
+        if (stepAlt != null) {
+          return null;
+        }
+        stepAlt = a;
+      }
+    }
+    if (baseAlt == null || stepAlt == null
+        || countVarUsesInExpr(pKey, cl.body(), new HashSet<>()) != 1) {
+      return null;
+    }
+    OpE nextOp = null;
+    String nextKey = null;
+    App selfCall = null;
+    String tailKey = null;
+    Ident headBoxCon = null;
+    String headValueKey = null;
+    String headKey = null;
+    Expr e = stepAlt.rhs();
+    // Peel single-alt default cases (next/self) and the single-alt data
+    // case that unboxes the head element (scrutinee is the I# box).
+    while (e instanceof CaseE c && c.alts().size() == 1
+        && ("default".equals(c.alts().get(0).c()) || "data".equals(c.alts().get(0).c()))) {
+      Expr scrut = c.scrut();
+      if (scrut instanceof OpE op && "primop".equals(op.op().k())) {
+        if (nextOp != null) {
+          return null;
+        }
+        nextOp = op;
+        nextKey = c.binder().id().key();
+      } else if (scrut instanceof App app && app.fun().key().equals(pKey)) {
+        if (selfCall != null) {
+          return null;
+        }
+        selfCall = app;
+        tailKey = c.binder().id().key();
+      } else if (scrut instanceof ConE ce && ce.con() != null
+          && "I#".equals(ce.con().name()) && ce.args().size() == 1
+          && ce.args().get(0) instanceof VarArg va) {
+        if (headBoxCon != null) {
+          return null;
+        }
+        headBoxCon = ce.con();
+        headValueKey = va.id().key();
+        headKey = c.binder().id().key();
+      } else {
+        return null;
+      }
+      e = c.alts().get(0).rhs();
+    }
+    if (!(e instanceof ConE cons) || !isConsKey(cons.con(), ctors)
+        || cons.args().size() != 2 || nextOp == null || selfCall == null) {
+      return null;
+    }
+    if (!(cons.args().get(0) instanceof VarArg hv)
+        || !(cons.args().get(1) instanceof VarArg tv)
+        || !tv.id().key().equals(tailKey)) {
+      return null;
+    }
+    if (headKey == null) {
+      if (!replicate || cl.free().stream()
+          .noneMatch(f -> f.key().equals(hv.id().key()))) {
+        return null;
+      }
+      headKey = hv.id().key();
+      headValueKey = hv.id().key();
+    } else if (!hv.id().key().equals(headKey)) {
+      return null;
+    }
+    if (selfCall.args().size() != cl.args().size()) {
+      return null;
+    }
+    for (Arg a : selfCall.args()) {
+      if (!(a instanceof VarArg)) {
+        return null;
+      }
+    }
+    if (nextOp.args() == null || nextOp.args().size() != 2
+        || !(nextOp.args().get(0) instanceof VarArg stateVar)) {
+      return null;
+    }
+    if (replicate) {
+      if (!"-#".equals(nextOp.op().name())
+          || !stateVar.id().key().equals(cl.args().get(0).id().key())
+          || Long.valueOf(0L).equals(litStep(nextOp.args().get(1)))) {
+        return null;
+      }
+      if (cl.args().size() == 2 && headBoxCon == null) {
+        return null;
+      }
+    } else {
+      if (!"+#".equals(nextOp.op().name()) && !"-#".equals(nextOp.op().name())) {
+        return null;
+      }
+      if (headBoxCon == null || !headValueKey.equals(stateVar.id().key())
+          || Long.valueOf(0L).equals(litStep(nextOp.args().get(1)))) {
+        return null;
+      }
+    }
+    return new PairProd(test, baseAlt, stepAlt, nextOp, nextKey, selfCall, tailKey,
+        headKey, headBoxCon, headValueKey);
   }
 
-  private record EnumInfo(String loKey, String hiKey) {}
-
-  private EnumInfo matchEnumProducer(Bind b, Closure cl, Map<String, Constructor> ctors) {
-    return null;
+  /** Literal step of a next-state primop, or null when not a literal. */
+  private static Long litStep(Arg a) {
+    if (!(a instanceof LitArg la) || la.lit() == null || la.lit().value() == null) {
+      return null;
+    }
+    try {
+      return Long.parseLong(la.lit().value());
+    } catch (NumberFormatException ex) {
+      return null;
+    }
   }
 
   private record PairBody(Arg initArg, List<Arg> prodArgs, Binder retBinder,
-      AltType innerType, Binder outerBinder) {
-    Arg nArg(Bind prod) {
-      return prodArgs.get(0);
-    }
-  }
+      AltType innerType, Binder outerBinder) {}
 
   private PairBody matchPairBody(Expr body, Bind prodBind, Bind consBind) {
-    return null;
+    if (!(body instanceof CaseE outer) || outer.alts().size() != 1
+        || !"default".equals(outer.alts().get(0).c())
+        || !(outer.scrut() instanceof App prodApp)
+        || !prodApp.fun().key().equals(prodBind.binder().id().key())
+        || !(outer.alts().get(0).rhs() instanceof CaseE inner)
+        || inner.alts().size() != 1 || !"default".equals(inner.alts().get(0).c())
+        || !(inner.scrut() instanceof App consApp)
+        || !consApp.fun().key().equals(consBind.binder().id().key())
+        || consApp.args().size() != 2
+        || !(consApp.args().get(1) instanceof VarArg lv)
+        || !lv.id().key().equals(outer.binder().id().key())
+        || !(inner.alts().get(0).rhs() instanceof App ret)
+        || ret.args().size() != 0
+        || !ret.fun().key().equals(inner.binder().id().key())) {
+      return null;
+    }
+    return new PairBody(consApp.args().get(0), List.copyOf(prodApp.args()),
+        inner.binder(), inner.altType(), outer.binder());
   }
 
-  private Bind buildRepFused(ConsumerSkeleton consumer, Bind consBind, Bind prodBind,
-      PairBody pb, RepInfo rep, Set<String> taken, Map<String, Constructor> ctors) {
-    return null;
+  private Bind buildPairFused(ConsumerSkeleton consumer, Closure consCl, Closure prodCl,
+      PairBody pb, PairProd pp, Set<String> taken, Map<String, Constructor> ctors) {
+    if (consumer.recCalls().size() != 1 || consCl.deadEnd()) {
+      return null;
+    }
+    Ident fusedId = freshLocalId("sf_pair_" + freshSeq, taken);
+    taken.add(fusedId.key());
+    Ident accId = freshLocalId("sf_pair_acc_" + freshSeq, taken);
+    taken.add(accId.key());
+    List<Binder> params = new ArrayList<>();
+    params.add(new Binder(accId, consCl.args().get(0).reps(), false));
+    Map<String, Arg> formalSub = new LinkedHashMap<>();
+    for (Binder f : prodCl.args()) {
+      Ident pf = freshLocalId("sf_pair_" + f.id().name() + "_" + freshSeq, taken);
+      taken.add(pf.key());
+      params.add(new Binder(pf, f.reps(), false));
+      formalSub.put(f.id().key(), new VarArg(pf));
+    }
+    freshSeq++;
+    Arg headValueArg = formalSub.get(pp.headValueKey());
+    if (headValueArg == null) {
+      Ident freeHead = null;
+      for (Ident f : prodCl.free()) {
+        if (f.key().equals(pp.headValueKey())) {
+          freeHead = f;
+        }
+      }
+      if (freeHead == null) {
+        return null;
+      }
+      headValueArg = new VarArg(freeHead);
+    }
+    Ident headId;
+    if (pp.headBoxCon() != null) {
+      headId = freshLocalId("sf_pair_head_" + freshSeq, taken);
+      taken.add(headId.key());
+      freshSeq++;
+    } else {
+      headId = ((VarArg) headValueArg).id();
+    }
+    Map<String, Arg> sub = new LinkedHashMap<>();
+    sub.put(consumer.accKey(), new VarArg(accId));
+    sub.put(consumer.headKey(), new VarArg(headId));
+    Expr arm = Substitution.apply(sub, consumer.consAlt().rhs());
+    if (arm == null) {
+      return null;
+    }
+    Expr nextOp = Substitution.apply(formalSub, pp.nextOp());
+    if (nextOp == null) {
+      return null;
+    }
+    List<Arg> nextTemplate = new ArrayList<>();
+    for (Arg a : pp.selfCall().args()) {
+      String k = ((VarArg) a).id().key();
+      if (k.equals(pp.nextBinderKey())) {
+        nextTemplate.add(null);
+      } else if (formalSub.containsKey(k)) {
+        nextTemplate.add(formalSub.get(k));
+      } else {
+        return null;
+      }
+    }
+    Expr step = replacePairRec(arm, consumer, pp, fusedId, nextOp, nextTemplate, taken);
+    if (step == null) {
+      return null;
+    }
+    if (pp.headBoxCon() != null) {
+      Ident hwId = freshLocalId("sf_pair_hw_" + freshSeq, taken);
+      taken.add(hwId.key());
+      freshSeq++;
+      step = new CaseE(new ConE(pp.headBoxCon(), List.of(headValueArg), List.of()),
+          new Binder(headId, List.of(Rep.LIFTED), false),
+          new AltType("alg", 0, null, null),
+          List.of(new Alt("data", pp.headBoxCon(), null,
+              List.of(new Binder(hwId, List.of(Rep.INT), false)), step)));
+    }
+    for (String k : List.of(consumer.goKey(), consumer.headKey(), consumer.tailKey(),
+        consumer.accKey(), consumer.xsKey(), pp.tailKey())) {
+      if (PeepholeLicmPass.occursFree(step, k, new HashSet<>())) {
+        return null;
+      }
+    }
+    for (Binder f : prodCl.args()) {
+      if (PeepholeLicmPass.occursFree(step, f.id().key(), new HashSet<>())) {
+        return null;
+      }
+    }
+    Expr guardScrut = Substitution.apply(formalSub, pp.testCase().scrut());
+    if (guardScrut == null) {
+      return null;
+    }
+    List<Alt> guardAlts = new ArrayList<>(2);
+    for (Alt a : pp.testCase().alts()) {
+      Expr rhs = a == pp.baseAlt() ? new App(accId, List.of()) : step;
+      guardAlts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+    }
+    Expr loopBody = inlineFusedJoins(new CaseE(guardScrut, pp.testCase().binder(),
+        pp.testCase().altType(), List.copyOf(guardAlts)));
+    Map<String, Ident> freeMap = new LinkedHashMap<>();
+    freeMap.put(fusedId.key(), fusedId);
+    Set<String> internal = new HashSet<>(List.of(consumer.goKey(), consumer.accKey(),
+        consumer.xsKey(), consumer.headKey(), consumer.tailKey()));
+    for (Binder f : prodCl.args()) {
+      internal.add(f.id().key());
+    }
+    internal.add(prodCl.free().stream()
+        .filter(f -> f.key().equals(pp.selfCall().fun().key()))
+        .findFirst().map(Ident::key).orElse(""));
+    for (Ident f : prodCl.free()) {
+      if (!internal.contains(f.key())) {
+        freeMap.putIfAbsent(f.key(), f);
+      }
+    }
+    for (Ident f : consCl.free()) {
+      if (!internal.contains(f.key())) {
+        freeMap.putIfAbsent(f.key(), f);
+      }
+    }
+    Closure fusedCl = new Closure("reentrant", consCl.ccs(),
+        List.copyOf(freeMap.values()), List.copyOf(params), loopBody,
+        consCl.typeReps(), false);
+    return new Bind(new Binder(fusedId, List.of(Rep.LIFTED), false), fusedCl);
   }
 
-  private Bind buildEnumFused(ConsumerSkeleton consumer, Bind consBind, Bind prodBind,
-      PairBody pb, EnumInfo en, Set<String> taken, Map<String, Constructor> ctors) {
-    return null;
+  /**
+   * Rewrite the consumer arm's single self call into the fused call,
+   * wrapped in the producer's next-state primop case. The old tail may
+   * occur only in that call's list position; any other occurrence
+   * fails closed (null propagates).
+   */
+  private Expr replacePairRec(Expr e, ConsumerSkeleton consumer, PairProd pp,
+      Ident fusedId, Expr nextOp, List<Arg> nextTemplate, Set<String> taken) {
+    if (e instanceof App a) {
+      if (a.fun().key().equals(consumer.goKey())) {
+        if (a.args().size() != 2 || !(a.args().get(1) instanceof VarArg tv)
+            || !tv.id().key().equals(consumer.tailKey())) {
+          return null;
+        }
+        Ident nextId = freshLocalId("sf_pair_nx_" + freshSeq, taken);
+        taken.add(nextId.key());
+        freshSeq++;
+        List<Arg> callArgs = new ArrayList<>(nextTemplate.size() + 1);
+        callArgs.add(a.args().get(0));
+        for (Arg t : nextTemplate) {
+          callArgs.add(t == null ? new VarArg(nextId) : t);
+        }
+        Expr call = new App(fusedId, List.copyOf(callArgs));
+        return new CaseE(nextOp, new Binder(nextId, List.of(Rep.INT), false),
+            new AltType("prim", 0, null, Rep.INT),
+            List.of(new Alt("default", null, null, List.of(), call)));
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg va && va.id().key().equals(consumer.tailKey())) {
+          return null;
+        }
+      }
+      return e;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = replacePairRec(c.scrut(), consumer, pp, fusedId, nextOp,
+          nextTemplate, taken);
+      if (scrut == null) {
+        return null;
+      }
+      List<Alt> alts = null;
+      boolean changed = scrut != c.scrut();
+      for (int i = 0; i < c.alts().size(); i++) {
+        Alt a = c.alts().get(i);
+        Expr rhs = replacePairRec(a.rhs(), consumer, pp, fusedId, nextOp,
+            nextTemplate, taken);
+        if (rhs == null) {
+          return null;
+        }
+        changed |= rhs != a.rhs();
+        if (alts == null && rhs != a.rhs()) {
+          alts = new ArrayList<>(c.alts());
+        }
+        if (alts != null) {
+          alts.set(i, new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+        }
+      }
+      return changed ? new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts)) : e;
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = null;
+      boolean changed = false;
+      for (int i = 0; i < l.binds().size(); i++) {
+        Bind b = l.binds().get(i);
+        Bind use = b;
+        if (b.rhs() instanceof Closure cc && cc.body() != null) {
+          Expr body = replacePairRec(cc.body(), consumer, pp, fusedId, nextOp,
+              nextTemplate, taken);
+          if (body == null) {
+            return null;
+          }
+          if (body != cc.body()) {
+            use = new Bind(b.binder(), new Closure(cc.update(), cc.ccs(), cc.free(),
+                cc.args(), body, cc.typeReps(), cc.deadEnd()));
+          }
+        }
+        changed |= use != b;
+        if (binds == null && use != b) {
+          binds = new ArrayList<>(l.binds());
+        }
+        if (binds != null) {
+          binds.set(i, use);
+        }
+      }
+      Expr body = replacePairRec(l.body(), consumer, pp, fusedId, nextOp,
+          nextTemplate, taken);
+      if (body == null) {
+        return null;
+      }
+      changed |= body != l.body();
+      return changed ? new LetE(l.noEscape(), l.rec(),
+          binds == null ? l.binds() : List.copyOf(binds), body) : e;
+    }
+    if (e instanceof TickE t) {
+      Expr body = replacePairRec(t.body(), consumer, pp, fusedId, nextOp,
+          nextTemplate, taken);
+      return body == null ? null : body == t.body() ? t : new TickE(t.tick(), body);
+    }
+    if (e instanceof ConE ce) {
+      for (Arg arg : ce.args()) {
+        if (arg instanceof VarArg va && va.id().key().equals(consumer.tailKey())) {
+          return null;
+        }
+      }
+    }
+    return e;
   }
 
   // ------------------------------------------------------------------ utils

@@ -1162,6 +1162,21 @@ public final class EnumFoldFusionPass implements JstgPass {
     if (!(stepAlt.rhs() instanceof CaseE stepCase) || stepCase.alts().size() != 1) {
       return null;
     }
+    // No-progress step: a literal zero increment (`x +# 0#` / `x -# 0#`)
+    // never advances the enumeration state, so the fused counting loop
+    // would spin on a state the source already cannot leave. Refuse
+    // cleanly (no match recorded); a variable step is carried verbatim
+    // by the self call, so its (non)termination is unchanged.
+    if (stepCase.scrut() instanceof OpE stepOp && stepOp.op() != null
+        && ("+#".equals(stepOp.op().name()) || "-#".equals(stepOp.op().name()))
+        && stepOp.args() != null && stepOp.args().size() == 2) {
+      for (Arg a : stepOp.args()) {
+        if (a instanceof ghcjvm.compiler.Jstg.LitArg la && la.lit() != null
+            && "0".equals(la.lit().value())) {
+          return null;
+        }
+      }
+    }
     if (hasTick(stepAlt.rhs())) {
       return null;
     }
@@ -2286,7 +2301,10 @@ public final class EnumFoldFusionPass implements JstgPass {
       return null;
     }
     App tailCall = findUniqueCall(consArm, cKey);
-    if (tailCall == null || tailCall.args().size() != 2) {
+    // Any threaded width fuses (a strict fold may carry extra scalars,
+    // e.g. a zip accumulator, beside the list): the tail call must be
+    // saturated at the consumer arity, whatever that arity is.
+    if (tailCall == null || tailCall.args().size() != con.cl.args().size()) {
       return null;
     }
     Arg tailListArg = tailCall.args().get(con.listPos);
