@@ -68,6 +68,11 @@ module PkgCasFormat
   , maxTableElems
   , validatePkgCasHeader
   , checkTableLength
+  , isSha256Digest
+  , isBoundEpochDigest
+  , isSha256HexDigest
+  , checkSha256Digest
+  , maxCasDepKeys
   , maxReexportDepth
   , maxTypesynDepth
     -- * Name-space / kind / arch codes
@@ -419,6 +424,17 @@ validatePkgCasHeader total hdr = do
   if flags .&. complement pkgCasKnownFlags /= 0
     then Left (pkgCasCorrupt "header" 0x0A 2 "unknown header flag bits")
     else Right ()
+  -- INV-COMP-008: the wire/call/rts header digests are epoch key
+  -- material; each must be a present 32-byte SHA-256 field. The
+  -- range check pins the field inside the 128 B header before the
+  -- shape check reads it, so a truncated header fails closed here
+  -- rather than slicing short bytes into a fingerprint.
+  -- See Note [PkgCas Strict SHA-256 Key Components].
+  mapM_
+    (\(off, nm) -> do
+       checkRange "header" (fromIntegral (B.length hdr)) off 32
+       checkSha256Digest "header" off nm (B.take 32 (B.drop (fromIntegral off) hdr)))
+    [(0x0C, "wireHash"), (0x2C, "callHash"), (0x4C, "rtsHash")]
   _ <- checkRange "header" (fromIntegral (B.length hdr)) 0x6F 1
   if B.index hdr 0x6F /= 0
     then Left (pkgCasCorrupt "header" 0x6F 1 "reserved target byte must be zero")
@@ -458,6 +474,54 @@ checkTableLength section total elems elemSize
   | elems * elemSize > total =
       Left (pkgCasCorrupt section elems (elems * elemSize) "table byte length past total")
   | otherwise = Right (elems * elemSize)
+
+-- Note [PkgCas Strict SHA-256 Key Components]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008 keying is only as strict as its weakest component:
+-- a fingerprint field that is 31 bytes, empty, or the all-zero
+-- sentinel would derive keys no honest SHA-256 output can reach
+-- (or, for the zero sentinel, silently mean "unbound epoch").
+-- 'isSha256Digest' pins the 32-byte shape every SHA-256 output has;
+-- 'isBoundEpochDigest' additionally refuses the all-zero sentinel,
+-- which no caller-supplied identity string hashes to in practice
+-- and which therefore marks a component that was never bound.
+-- 'isSha256HexDigest' is the same shape check for the lowercase
+-- hex rendering used as on-disk CAS entry names and in @.meta@
+-- markers. 'checkSha256Digest' is the fail-closed form for header
+-- fields. 'maxCasDepKeys' bounds the dependency-key list folded
+-- into one store key, so key derivation never allocates or sorts
+-- an unbounded attacker-supplied list. Epoch entry points in
+-- 'PkgCasWriter' refuse fingerprints failing 'isBoundEpochDigest'
+-- on any component (plus opt level > 3) before any key is derived
+-- or any file is touched; the pure total key functions keep their
+-- length-prefixed framing for already-validated inputs.
+-- See Note [PkgCas INV-COMP-008 Fingerprint Inclusion].
+
+-- | @True@ iff the bytes are exactly one SHA-256 digest (32 B).
+isSha256Digest :: B.ByteString -> Bool
+isSha256Digest bs = B.length bs == 32
+
+-- | Strict epoch-component shape: a 32-byte digest that is not the
+-- all-zero "unbound" sentinel. See Note above.
+isBoundEpochDigest :: B.ByteString -> Bool
+isBoundEpochDigest bs = isSha256Digest bs && B.any (/= 0) bs
+
+-- | @True@ iff the string is a 64-character lowercase SHA-256 hex
+-- digest (the on-disk CAS key shape).
+isSha256HexDigest :: String -> Bool
+isSha256HexDigest s =
+  length s == 64 && all (\c -> ('0' <= c && c <= '9') || ('a' <= c && c <= 'f')) s
+
+-- | Fail closed unless a header/key field is a 32-byte digest.
+checkSha256Digest :: String -> Word64 -> String -> B.ByteString -> Either PkgCasError ()
+checkSha256Digest section off field bs
+  | isSha256Digest bs = Right ()
+  | otherwise = Left (pkgCasCorrupt section off (fromIntegral (B.length bs)) (field ++ ": expected 32-byte SHA-256 digest"))
+
+-- | Hard bound on dependency keys folded into one CAS store key:
+-- refused before sorting/hashing, never silently truncated.
+maxCasDepKeys :: Int
+maxCasDepKeys = 65536
 
 -- ------------------------------------------------------------ errors
 

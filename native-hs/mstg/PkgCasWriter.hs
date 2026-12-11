@@ -14,6 +14,8 @@ module PkgCasWriter
   , mkCasFingerprint
   , mkCasFingerprintWithProfile
   , withCasKeyProfile
+  , validCasFingerprint
+  , validCasDepKeys
   , casFingerprintBytes
   , casSourceKey
   , casSourceKeyWithFpBytes
@@ -1391,6 +1393,34 @@ withCasKeyProfile fp profile
           }
   | otherwise = Left "cas-refuse: invalid key profile (want non-empty triple and RTS ABI, opt level 0..3)"
 
+-- Note [Strict Cas Fingerprint Gate]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every Either/IO epoch entry point (DAG planning, store, load,
+-- bundle keying, GC) refuses a fingerprint whose compiler, RTS,
+-- codegen, triple, or RTS-ABI component is not a bound 32-byte
+-- SHA-256 digest, or whose opt level exceeds 3 -- before deriving
+-- any key or touching any file. Before this gate, 'planCasDag'
+-- happily keyed short/empty/zero components (deriving entries no
+-- honest load could reach, and for GC, classifying every current
+-- entry as stale and pruning it), and dep keys of any length were
+-- folded into store keys despite the documented 32-byte rule.
+-- The pure total 'casSourceKey' keeps its length-prefixed framing
+-- (unambiguous for validated inputs); strictness lives at the
+-- entry points that can refuse. See Note [PkgCas Strict SHA-256
+-- Key Components] in 'PkgCasFormat'.
+
+-- | Strict INV-COMP-008 fingerprint shape: all five digests are
+-- bound (non-zero, 32-byte) SHA-256 values and opt level is 0..3.
+validCasFingerprint :: CasFingerprint -> Bool
+validCasFingerprint fp =
+  all isBoundEpochDigest [cfCompiler fp, cfRts fp, cfCodegen fp, cfTriple fp, cfRtsAbi fp]
+    && cfOptLevel fp <= 3
+
+-- | Strict dependency-key shape: bounded count, every key a bound
+-- 32-byte SHA-256 digest (the only keys 'planCasDag' can produce).
+validCasDepKeys :: [B.ByteString] -> Bool
+validCasDepKeys ks = length ks <= maxCasDepKeys && all isBoundEpochDigest ks
+
 -- | Fingerprint from identity strings plus a validated key profile.
 mkCasFingerprintWithProfile :: String -> String -> String -> CasKeyProfile -> Either String CasFingerprint
 mkCasFingerprintWithProfile compiler rts codegen =
@@ -1507,6 +1537,7 @@ data CasDagPlan = CasDagPlan
 -- never produce keys a later, fuller batch would silently reuse.
 planCasDag :: CasFingerprint -> String -> [CasDagSpec] -> Either String [CasDagPlan]
 planCasDag fp target specs
+  | not (validCasFingerprint fp) = Left "cas-dag: fingerprint components must be bound 32-byte SHA-256 digests, opt level 0..3"
   | null target = Left "cas-dag: empty target"
   | null specs = Left "cas-dag: empty module batch"
   | otherwise = do
@@ -1757,9 +1788,12 @@ storeCasModule
   -> B.ByteString -> B.ByteString -> PkgCasUnit
   -> IO (Either PkgCasError CasStoreResult)
 storeCasModule dir fp unitId source depKeys bmstg hi unit
-  | B.length (cfCompiler fp) /= 32 || B.length (cfRts fp) /= 32 || B.length (cfCodegen fp) /= 32
-      || B.length (cfTriple fp) /= 32 || B.length (cfRtsAbi fp) /= 32 || cfOptLevel fp > 3 =
-      pure (Left (pkgCasCorrupt "cas-store" 0 0 "fingerprint components must be 32 bytes, opt level 0..3"))
+  | not (validCasFingerprint fp) =
+      pure (Left (pkgCasCorrupt "cas-store" 0 0 "fingerprint components must be bound 32-byte SHA-256 digests, opt level 0..3"))
+  | not (validCasDepKeys depKeys) =
+      pure (Left (pkgCasCorrupt "cas-store" 0 0 "dependency keys must be bound 32-byte SHA-256 digests, at most 65536"))
+  | null unitId =
+      pure (Left (pkgCasCorrupt "cas-store" 0 0 "empty unit id"))
   | puWireHash unit /= cfCompiler fp || puCallHash unit /= cfCodegen fp || puRtsHash unit /= cfRts fp =
       pure (Left (pkgCasCorrupt "cas-store" 0 0 "unit header digests do not match fingerprint"))
   | otherwise = case buildPkgCas unit of
@@ -1828,7 +1862,10 @@ loadCasModule
 loadCasModule dir fp unitId source depKeys =
   case needFingerprint32 fp of
     Left err -> pure (Left err)
-    Right () -> loadCasModuleInner dir fp unitId source depKeys
+    Right ()
+      | not (validCasDepKeys depKeys) -> pure (Left "cas-refuse: dependency keys must be bound 32-byte SHA-256 digests, at most 65536")
+      | null unitId -> pure (Left "cas-refuse: empty unit id")
+      | otherwise -> loadCasModuleInner dir fp unitId source depKeys
 
 loadCasModuleInner
   :: FilePath -> CasFingerprint -> String -> B.ByteString -> [B.ByteString]
@@ -1904,6 +1941,11 @@ storeCasModuleTarget
   -> B.ByteString -> B.ByteString -> PkgCasUnit
   -> IO (Either PkgCasError CasStoreResult)
 storeCasModuleTarget dir fp target unitId source depKeys bmstg hi unit
+  | not (validCasFingerprint fp) =
+      -- Validate the base fingerprint before 'targetCasFingerprint'
+      -- hashes the codegen component into a fresh 32-byte digest,
+      -- which would otherwise mask a short/zero codegen component.
+      pure (Left (pkgCasCorrupt "cas-store" 0 0 "fingerprint components must be bound 32-byte SHA-256 digests, opt level 0..3"))
   | null target =
       pure (Left (pkgCasCorrupt "cas-store" 0 0 "empty target (want jvm|llvm-bc|wasmgc|clr|...)"))
   | otherwise = case checkBmstgMagic bmstg of
@@ -1919,6 +1961,7 @@ loadCasModuleTarget
   :: FilePath -> CasFingerprint -> String -> String -> B.ByteString -> [B.ByteString]
   -> IO (Either String CasLoaded)
 loadCasModuleTarget dir fp target unitId source depKeys
+  | not (validCasFingerprint fp) = pure (Left "cas-refuse: fingerprint components must be bound 32-byte SHA-256 digests, opt level 0..3")
   | null target = pure (Left "cas-refuse: empty target")
   | otherwise = do
       loaded <- loadCasModule dir (targetCasFingerprint fp target) unitId source depKeys
@@ -1972,17 +2015,13 @@ canonicalBundle arts
     sorted = sortBy (comparing (targetPos . fst)) arts
     targetPos t = fromMaybe (maxBound :: Int) (lookup t (zip casFourTargets [0 ..]))
 
--- | The 32-byte fingerprint gate shared by bundle keys and loads.
+-- | The strict fingerprint gate shared by bundle keys and loads:
+-- bound 32-byte digests on every component, opt level 0..3.
+-- See Note [Strict Cas Fingerprint Gate].
 needFingerprint32 :: CasFingerprint -> Either String ()
 needFingerprint32 fp
-  | B.length (cfCompiler fp) == 32
-      && B.length (cfRts fp) == 32
-      && B.length (cfCodegen fp) == 32
-      && B.length (cfTriple fp) == 32
-      && B.length (cfRtsAbi fp) == 32
-      && cfOptLevel fp <= 3 =
-      Right ()
-  | otherwise = Left "cas-refuse: fingerprint components must be 32 bytes, opt level 0..3"
+  | validCasFingerprint fp = Right ()
+  | otherwise = Left "cas-refuse: fingerprint components must be bound 32-byte SHA-256 digests, opt level 0..3"
 
 -- | Bundle epoch key: fingerprint + CAS schema + unit + exact
 -- source + sorted dependency keys + canonical four-target set.
@@ -1993,6 +2032,9 @@ casBundleKey
 casBundleKey fp unitId source depKeys arts = do
   sorted <- canonicalBundle arts
   needFingerprint32 fp
+  if validCasDepKeys depKeys
+    then Right ()
+    else Left "cas-refuse: dependency keys must be bound 32-byte SHA-256 digests, at most 65536"
   pure
     ( sha256
         ( B.concat
@@ -2222,6 +2264,11 @@ casKeyName name =
 -- candidate count exceeds @maxScan@.
 gcCasStore :: FilePath -> CasFingerprint -> Int -> Int -> IO (Either String CasGcReport)
 gcCasStore dir fp maxKeep maxScan
+  -- Refuse a malformed fingerprint before classifying anything:
+  -- its hex components can match no honest marker, so every
+  -- current-epoch entry would look stale and be pruned.
+  -- See Note [Strict Cas Fingerprint Gate].
+  | not (validCasFingerprint fp) = pure (Left "cas-gc: fingerprint components must be bound 32-byte SHA-256 digests, opt level 0..3")
   | maxKeep < 0 = pure (Left "cas-gc: maxKeep must be >= 0")
   | maxScan < 1 = pure (Left "cas-gc: maxScan must be >= 1")
   | otherwise = do
@@ -2287,6 +2334,7 @@ gcCasStore dir fp maxKeep maxScan
 -- epoch under the same base fingerprint. An empty target refuses.
 gcCasStoreTarget :: FilePath -> CasFingerprint -> String -> Int -> Int -> IO (Either String CasGcReport)
 gcCasStoreTarget dir fp target maxKeep maxScan
+  | not (validCasFingerprint fp) = pure (Left "cas-gc: fingerprint components must be bound 32-byte SHA-256 digests, opt level 0..3")
   | null target = pure (Left "cas-gc: empty target")
   | otherwise = gcCasStore dir (targetCasFingerprint fp target) maxKeep maxScan
 

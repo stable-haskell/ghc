@@ -449,9 +449,16 @@ parseHeader total hdr = do
   if flags .&. complement pkgCasKnownFlags /= 0
     then Left (pkgCasCorrupt "header" 0x0A 2 "unknown header flag bits")
     else Right ()
-  _wire <- checkedHash hdr 0x0C
-  _call <- checkedHash hdr 0x2C
-  _rts <- checkedHash hdr 0x4C
+  wire <- checkedHash hdr 0x0C
+  call <- checkedHash hdr 0x2C
+  rts <- checkedHash hdr 0x4C
+  -- INV-COMP-008 shape gate (twin of validatePkgCasHeader in
+  -- PkgCasFormat): epoch digests must be present 32-byte SHA-256
+  -- fields, checked before any fingerprint use of the header.
+  -- See Note [PkgCas Strict SHA-256 Key Components] in PkgCasFormat.
+  _ <- checkSha256Digest "header" 0x0C "wireHash" wire
+  _ <- checkSha256Digest "header" 0x2C "callHash" call
+  _ <- checkSha256Digest "header" 0x4C "rtsHash" rts
   _tp <- checkedBytes hdr 0x6C 4
   reserved <- checkedBytes hdr 0x6F 1
   if reserved /= B.singleton 0
@@ -1850,6 +1857,14 @@ casMetaValues field content = go (lines content)
 -- stale-epoch entry under a current key.
 checkCasMetaDag :: String -> String -> [String] -> Either PkgCasError ()
 checkCasMetaDag metaText wantKey wantDeps
+  -- Strict INV-COMP-008 expected-key shape: a non-hex or short
+  -- expectation can never be a real derived key, and comparing
+  -- against it would only ever manufacture refusals (or, for an
+  -- empty expectation, alias the empty marker value). Refuse the
+  -- expectation itself, before any marker bytes are trusted.
+  -- See Note [PkgCas Strict SHA-256 Key Components] in PkgCasFormat.
+  | not (isSha256HexDigest wantKey) || not (all isSha256HexDigest wantDeps) =
+      Left (pkgCasCorrupt "cas-meta" 0 0 "expected key is not a 64-char SHA-256 hex digest")
   | casMetaValues "dagkey" metaText /= [wantKey] =
       Left (pkgCasCorrupt "cas-meta" 0 0 "dagkey binding mismatch")
   | sortBy compare (casMetaValues "depkey" metaText) /= sortBy compare wantDeps =
@@ -1908,6 +1923,14 @@ casKeyProfileHash p =
 -- a sidecar edit can never resurrect a stale-profile entry.
 checkCasMetaProfile :: String -> B.ByteString -> B.ByteString -> Word8 -> Either PkgCasError ()
 checkCasMetaProfile metaText tripleHash rtsAbiHash optLevel
+  -- Strict INV-COMP-008 expected-profile shape: the expected
+  -- triple/RTS-ABI digests must be bound 32-byte SHA-256 values
+  -- and the opt level in 0..3. A short or zero expectation would
+  -- compare against a marker line no honest store wrote, and an
+  -- out-of-range level would accept a forged marker verbatim.
+  -- See Note [PkgCas Strict SHA-256 Key Components] in PkgCasFormat.
+  | not (isBoundEpochDigest tripleHash) || not (isBoundEpochDigest rtsAbiHash) || optLevel > 3 =
+      Left (pkgCasCorrupt "cas-meta" 0 0 "expected profile is not bound 32-byte SHA-256 digests with opt level 0..3")
   | casMetaValues "triple" metaText /= [toHexLower tripleHash] =
       Left (pkgCasCorrupt "cas-meta" 0 0 "triple binding mismatch")
   | casMetaValues "rtsabi" metaText /= [toHexLower rtsAbiHash] =
