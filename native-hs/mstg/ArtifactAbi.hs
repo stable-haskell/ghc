@@ -44,6 +44,11 @@ module ArtifactAbi
   , validSha256Digest
   , sameTarget
   , sameAbiLayers
+    -- * Cryptographic epoch (INV-COMP-008)
+  , validateArtifactAbi
+  , sameEpoch
+  , cryptographicEpoch
+  , checkEpochCompatible
     -- * Deterministic binary envelope
   , abiMagic
   , encodeAbiHeader
@@ -51,6 +56,7 @@ module ArtifactAbi
   , wrapArtifactWithAbi
   , unwrapArtifactWithAbi
   , unwrapAndCheck
+  , unwrapAndCheckEpoch
     -- * Canonical JSON
   , artifactAbiToJson
   , artifactAbiFromJson
@@ -198,6 +204,78 @@ sameAbiLayers expected actual =
     && abiWireSchemaHash expected == abiWireSchemaHash actual
     && abiCallingAndClosureHash expected == abiCallingAndClosureHash actual
     && abiRtsAndPrimopHash expected == abiRtsAndPrimopHash actual
+
+-- | Every digest carried by one stamp is a well-formed 32-byte SHA256
+-- fingerprint: the three global layers, the exported-interface layer,
+-- and the backend epoch. Any other length is a missing fingerprint
+-- (INV-COMP-008), never a match.
+validateArtifactAbi :: ArtifactABI -> Either AbiMismatch ()
+validateArtifactAbi abi
+  | not (validSha256Digest (abiWireSchemaHash abi)) =
+      Left (malformedMismatch "wireSchemaHash" "wire schema hash")
+  | not (validSha256Digest (abiCallingAndClosureHash abi)) =
+      Left (malformedMismatch "callingAndClosureHash" "calling/closure hash")
+  | not (validSha256Digest (abiRtsAndPrimopHash abi)) =
+      Left (malformedMismatch "rtsAndPrimopHash" "RTS/primop hash")
+  | not (validSha256Digest (abiExportedInterfaceHash abi)) =
+      Left (malformedMismatch "exportedInterfaceHash" "exported interface hash")
+  | not (validSha256Digest (unBackendEpoch (abiBackendEpoch abi))) =
+      Left (malformedMismatch "backendEpoch" "backend epoch")
+  | otherwise = Right ()
+
+-- | Fail-closed epoch equality: both digests must be well-formed
+-- 32-byte SHA256 fingerprints and byte-identical. Two equal malformed
+-- epochs are missing fingerprints, not a match (INV-COMP-008).
+sameEpoch :: BackendPassEpoch -> BackendPassEpoch -> Bool
+sameEpoch expected actual =
+  validSha256Digest (unBackendEpoch expected)
+    && validSha256Digest (unBackendEpoch actual)
+    && expected == actual
+
+-- | Cryptographic epoch digest over the four INV-COMP-008 fingerprint
+-- components (compiler, RTS, codegen, CAS schema), each itself a
+-- 32-byte SHA256 fingerprint. Any malformed component refuses: an
+-- underspecified component must never mint a reusable epoch. The
+-- domain-separated, length-framed hash binds component order, so any
+-- single-component drift deterministically changes the epoch and
+-- stale artifacts miss.
+cryptographicEpoch ::
+  B.ByteString -> B.ByteString -> B.ByteString -> B.ByteString ->
+  Either AbiMismatch BackendPassEpoch
+cryptographicEpoch compiler rts codegen casSchema
+  | not (validSha256Digest compiler) =
+      Left (malformedMismatch "compilerFingerprint" "compiler fingerprint")
+  | not (validSha256Digest rts) =
+      Left (malformedMismatch "rtsFingerprint" "RTS fingerprint")
+  | not (validSha256Digest codegen) =
+      Left (malformedMismatch "codegenFingerprint" "codegen fingerprint")
+  | not (validSha256Digest casSchema) =
+      Left (malformedMismatch "casSchemaFingerprint" "CAS-schema fingerprint")
+  | otherwise =
+      Right
+        (BackendPassEpoch
+           (domainHash "ABI-CRYPTO-EPOCH-v1" [compiler, rts, codegen, casSchema]))
+
+-- | Epoch compatibility gate: both epochs must be well-formed and
+-- identical, else a named refusal. Unlike 'checkLinkCompatible',
+-- which intentionally ignores the epoch for ABI-preserving pass
+-- tweaks, this gate is the INV-COMP-008 check that artifacts minted
+-- under a prior compiler\/RTS\/codegen\/CAS epoch are stale.
+checkEpochCompatible :: ArtifactABI -> ArtifactABI -> Either AbiMismatch ()
+checkEpochCompatible expected actual
+  | not (sameEpoch (abiBackendEpoch expected) (abiBackendEpoch actual)) =
+      if validSha256Digest (unBackendEpoch (abiBackendEpoch expected))
+          && validSha256Digest (unBackendEpoch (abiBackendEpoch actual))
+        then
+          Left
+            ( AbiMismatch
+                { mismatchLayer = "backendEpoch"
+                , mismatchDetail =
+                    "cryptographic epoch changed; artifacts from the prior compiler/RTS/codegen/CAS epoch are stale (INV-COMP-008)"
+                }
+            )
+        else Left (malformedMismatch "backendEpoch" "backend epoch")
+  | otherwise = Right ()
 
 -- | All three global layer digests of one stamp are well-formed SHA256
 -- fingerprints (exactly 32 bytes each).
@@ -364,10 +442,21 @@ decodeAbiHeader input = do
 -- header <> u32(payloadLen) <> payload <> sha256(payload)
 -- @
 --
--- Refuses payloads that do not fit the 32-bit length prefix.
+-- Refuses payloads that do not fit the 32-bit length prefix, and
+-- stamps carrying any malformed (non-32-byte) layer, interface, or
+-- epoch digest: wrapping a missing fingerprint would mint an envelope
+-- whose fixed-width header fields are shifted or absent
+-- (INV-COMP-008 fail-closed).
 wrapArtifactWithAbi ::
   ArtifactABI -> B.ByteString -> Either String B.ByteString
 wrapArtifactWithAbi abi payload
+  | Left mismatch <- validateArtifactAbi abi =
+      Left
+        ( "ArtifactABI: refusing to wrap malformed stamp: "
+            ++ mismatchLayer mismatch
+            ++ ": "
+            ++ mismatchDetail mismatch
+        )
   | B.length payload > fromIntegral (maxBound :: Word32) =
       Left "ArtifactABI: payload exceeds 32-bit length range (refusing to wrap)"
   | otherwise =
@@ -411,6 +500,31 @@ unwrapAndCheck expected input = do
             ++ mismatchDetail mismatch
         )
     Right () -> Right payload
+
+-- | Unwrap and require both link compatibility and cryptographic-epoch
+-- compatibility ('checkEpochCompatible'). Used where stale-epoch
+-- artifacts must never link, even when their ABI layers still match.
+unwrapAndCheckEpoch ::
+  ArtifactABI -> B.ByteString -> Either String B.ByteString
+unwrapAndCheckEpoch expected input = do
+  (actual, payload) <- unwrapArtifactWithAbi input
+  case checkLinkCompatible expected actual of
+    Left mismatch ->
+      Left
+        ( "ArtifactABI: refusing to link: "
+            ++ mismatchLayer mismatch
+            ++ ": "
+            ++ mismatchDetail mismatch
+        )
+    Right () -> case checkEpochCompatible expected actual of
+      Left mismatch ->
+        Left
+          ( "ArtifactABI: refusing to link stale epoch: "
+              ++ mismatchLayer mismatch
+              ++ ": "
+              ++ mismatchDetail mismatch
+          )
+      Right () -> Right payload
 
 -- ------------------------------------------------------------ canonical JSON
 

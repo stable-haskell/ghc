@@ -117,6 +117,7 @@ module CasBoot207
   ( HashHex
   , hashHexText
   , parseHashHex
+  , validHashHex
   , fnv1a64Hex
   , abiTag
   , Tok (..)
@@ -140,6 +141,7 @@ module CasBoot207
   , EpochHex (..)
   , epochHexText
   , parseEpochHex
+  , validEpochHex
   , bootEpochDigest
   , verifyBootEpoch
   ) where
@@ -182,6 +184,14 @@ parseHashHex s
 
 isHexLower :: Char -> Bool
 isHexLower c = ('0' <= c && c <= '9') || ('a' <= c && c <= 'f')
+
+-- | Re-validate a 'HashHex' value by its canonical text: exactly 16
+-- lowercase hex characters. Values minted by 'parseHashHex' and
+-- 'fnv1a64Hex' always pass; the re-check keeps epoch derivation
+-- fail-closed even if a future constructor admits other shapes
+-- (INV-COMP-008).
+validHashHex :: HashHex -> Bool
+validHashHex h = parseHashHex (hashHexText h) == Just h
 
 fnvOffset :: Word64
 fnvOffset = 14695981039346656037
@@ -830,6 +840,14 @@ parseEpochHex s
   | length s == 64 && all isHexLower s = Just (EpochHex s)
   | otherwise = Nothing
 
+-- | Re-validate an 'EpochHex' value by its canonical text: exactly
+-- 64 lowercase hex characters. The 'EpochHex' constructor is
+-- exported, so a hand-built value can carry any string; epoch
+-- verification must re-check instead of trusting the wrapper
+-- (INV-COMP-008).
+validEpochHex :: EpochHex -> Bool
+validEpochHex e = parseEpochHex (epochHexText e) == Just e
+
 -- ------------------------------------------------------------ SHA-256 (OS crypto)
 
 #ifdef darwin_HOST_OS
@@ -890,13 +908,36 @@ hexLowerOf bs = go id 0
 epochField :: String -> String
 epochField s = show (length s) ++ ":" ++ s
 
+-- | Corpus entries are epoch-worthy only when every path is
+-- non-empty, every path occurs exactly once, and both hashes are
+-- canonical 16-character lowercase hex ('validHashHex'). An empty
+-- path, a duplicated path (one module silently counted twice), or a
+-- malformed hash makes the slice ambiguous, so no epoch may be
+-- minted from it (INV-COMP-008 fail-closed).
+bootEpochEntriesWellFormed :: [(FilePath, HashHex, HashHex)] -> Bool
+bootEpochEntriesWellFormed [] = False
+bootEpochEntriesWellFormed entries =
+  all entryOk entries && pathsUnique (sortOn (\(p, _, _) -> p) entries)
+  where
+    entryOk (path, hSem, hMstg) =
+      not (null path) && validHashHex hSem && validHashHex hMstg
+    pathsUnique sortedEntries = go (map (\(p, _, _) -> p) sortedEntries)
+    -- Adjacent comparison over the sorted paths: a duplicated path
+    -- sorts next to itself, so one equal adjacent pair exists
+    -- exactly when some path occurs twice.
+    go [] = True
+    go [_] = True
+    go (a : b : rest) = a /= b && go (b : rest)
+
 -- | Domain-separated epoch digest over @(path, H_sem, H_mstg)@
--- triples sorted by path, or 'Nothing' for an empty corpus (fail
--- closed: an empty slice must never hash to a usable epoch).
+-- triples sorted by path, or 'Nothing' for an empty or malformed
+-- corpus (fail closed: an empty slice, an empty or duplicated path,
+-- or a non-canonical hash must never mint a usable epoch).
 -- See Note [CasBoot207 Epoch SHA-256].
 bootEpochDigest :: [(FilePath, HashHex, HashHex)] -> Maybe EpochHex
-bootEpochDigest [] = Nothing
-bootEpochDigest entries = Just (EpochHex (hexLowerOf (sha256Bytes material)))
+bootEpochDigest entries
+  | not (bootEpochEntriesWellFormed entries) = Nothing
+  | otherwise = Just (EpochHex (hexLowerOf (sha256Bytes material)))
   where
     sorted = sortOn (\(p, _, _) -> p) entries
     text = "cas-boot207-epoch/1"
@@ -909,8 +950,14 @@ bootEpochDigest entries = Just (EpochHex (hexLowerOf (sha256Bytes material)))
 -- naming both digests (no epoch escapes on mismatch).
 -- See Note [CasBoot207 Epoch SHA-256].
 verifyBootEpoch :: EpochHex -> [(FilePath, HashHex, HashHex)] -> Either String EpochHex
-verifyBootEpoch expected entries = case bootEpochDigest entries of
-  Nothing -> Left "boot-epoch: empty corpus carries no epoch"
+verifyBootEpoch expected entries
+  | not (validEpochHex expected) =
+      Left "boot-epoch: malformed expected epoch digest (expected exactly 64 lowercase hex characters)"
+  | otherwise = case bootEpochDigest entries of
+  Nothing
+    | null entries -> Left "boot-epoch: empty corpus carries no epoch"
+    | otherwise ->
+        Left "boot-epoch: malformed corpus entries (empty path, malformed H_sem/H_mstg, or duplicate path)"
   Just actual
     | actual == expected -> Right actual
     | otherwise -> Left ("boot-epoch: epoch mismatch (expected "
@@ -931,6 +978,11 @@ fail-closed at every boundary: 'parseEpochHex' accepts exactly 64
 lowercase hex characters, the empty corpus has no epoch
 ('Nothing', never a hash of nothing), and 'verifyBootEpoch'
 returns 'Left' naming expected and computed digests on mismatch.
+Corpus well-formedness is re-checked at derivation:
+'bootEpochEntriesWellFormed' refuses empty or duplicated paths and
+non-canonical hashes, and 'verifyBootEpoch' re-validates the
+expected digest with 'validEpochHex' (its constructor is exported,
+so the wrapper alone is not evidence of a well-formed digest).
 The digest itself comes from the OS crypto library through FFI
 (CommonCrypto on Darwin, OpenSSL elsewhere), never hand-written.
 -}

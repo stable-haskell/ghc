@@ -26,8 +26,11 @@
 -- (two empty stamps must not reuse), a same-backend-lane target-profile
 -- drift (GHC source, word bits, or purity) is stale rather than
 -- untouched, and regeneration needs a well-formed 32-byte H_mstg
--- checkpoint digest. Artifacts from a different backend lane stay
--- untouched: they belong to a different target's plans.
+-- checkpoint digest. A receipt whose 'caBackendEpoch' disagrees with
+-- the epoch inside its own artifact stamp is corrupt evidence and
+-- fails closed in every mode ('cachedEpochConsistent'). Artifacts
+-- from a different backend lane stay untouched: they belong to a
+-- different target's plans.
 module AbiReusePlanner
   ( ModuleId
   , ReuseMode (..)
@@ -47,6 +50,7 @@ module AbiReusePlanner
   , planRecompileCount
   , planRegenCount
   , planRefusedCount
+  , cachedEpochConsistent
   ) where
 
 import qualified ArtifactAbi as ABI
@@ -106,9 +110,11 @@ newtype RebuildPlan = RebuildPlan
   } deriving (Eq, Show)
 
 -- | A well-formed SHA256 digest is exactly 32 bytes. Anything else
--- (empty, truncated, oversized) is a missing fingerprint, never a match.
+-- (empty, truncated, oversized) is a missing fingerprint, never a
+-- match. Single definition in 'ABI.validSha256Digest' so the planner
+-- and the stamp layer cannot drift apart (INV-COMP-008).
 validSha256 :: B.ByteString -> Bool
-validSha256 digest = B.length digest == 32
+validSha256 = ABI.validSha256Digest
 
 -- | All three global ABI layer digests are well-formed SHA256 values.
 layersValid :: ABI.ArtifactABI -> Bool
@@ -140,6 +146,20 @@ epochDigestValid (ABI.BackendPassEpoch digest) = validSha256 digest
 -- | The cached artifact's backend lane equals the stamp's lane. A
 -- target-profile drift inside one lane (GHC source, bits, purity) makes
 -- the artifact stale for this stamp; a different lane is untouched.
+-- | The cached receipt's epoch agrees with the epoch inside the
+-- artifact's own ABI stamp, and both are well-formed 32-byte SHA256
+-- fingerprints. A receipt whose two epoch fields disagree (or carry a
+-- missing fingerprint) is corrupt evidence: neither reuse nor
+-- regeneration may trust it (INV-COMP-008). Epoch *equality* with the
+-- new stamp is deliberately not required here: reuse pins ABI
+-- compatibility, and regeneration keys on a well-formed epoch change.
+cachedEpochConsistent :: CachedArtifact -> Bool
+cachedEpochConsistent cached =
+  epochDigestValid (caBackendEpoch cached)
+    && ABI.sameEpoch
+         (caBackendEpoch cached)
+         (ABI.abiBackendEpoch (caArtifactAbi cached))
+
 sameBackendLane :: CachedArtifact -> CompilerBuildStamp -> Bool
 sameBackendLane cached stamp =
   ABI.tpBackend (ABI.abiTarget (caArtifactAbi cached)) == ABI.tpBackend (cbTarget stamp)
@@ -260,6 +280,8 @@ planRebuild mode stamp cache graph =
           RecompileFromSource
       | not (interfaceDigestValid stamp moduleId cached) =
           RecompileFromSource
+      | not (cachedEpochConsistent cached) =
+          RecompileFromSource
       | moduleId `Set.member` invalidCone =
           RecompileFromSource
       | otherwise = ReuseCached
@@ -282,7 +304,7 @@ planRebuild mode stamp cache graph =
           RecompileFromSource
       | not (validSha256 (caHsem cached)) =
           RecompileFromSource
-      | not (epochDigestValid (caBackendEpoch cached)) =
+      | not (cachedEpochConsistent cached) =
           RecompileFromSource
       | not (epochDigestValid (cbBackendEpoch stamp)) =
           RecompileFromSource
@@ -334,6 +356,9 @@ planForcedLink stamp cache =
           RefusedAbiMismatch "sha256Fingerprint"
       | not (interfaceDigestValid stamp moduleId cached) =
           RefusedAbiMismatch "exportedInterfaceHash"
+      | not (epochDigestValid (cbBackendEpoch stamp))
+          || not (cachedEpochConsistent cached) =
+          RefusedAbiMismatch "backendEpoch"
       | otherwise = case ABI.checkLinkCompatible stampGlobal (caArtifactAbi cached) of
           Right () -> ReuseCached
           Left mismatch -> RefusedAbiMismatch (ABI.mismatchLayer mismatch)
