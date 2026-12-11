@@ -770,10 +770,33 @@ public final class Fiber implements Stack {
         || banksR.length != INITIAL_BANK_SLOTS) {
       throw new IllegalArgumentException("carrier banks have wrong shape");
     }
+    installTrustedBanks(banksW, banksR);
+  }
+
+  /**
+   * W291 trusted pooled-bank install (See Note [W291 Spawn Bookkeeping
+   * Budget] in {@link StackBankPool}): {@code StackBankPool} only ever
+   * retains pairs whose lanes are exactly {@link #INITIAL_BANK_SLOTS}
+   * ({@code release} refuses every other shape), so the checkout path
+   * skips revalidating a shape the pool already proved and installs the
+   * pair directly. The post-state is identical to {@link
+   * #installPooledBanks} minus its redundant refusal: same lanes, same
+   * {@code allocatedStackSlots}, same {@code maxW}/{@code maxR} bound
+   * computation honoring {@code limitDisabledForTest} and the committed
+   * depths, so no overflow or stack-limit check is relaxed. The
+   * validating entry point above stays for every non-pool caller.
+   */
+  void installTrustedBanks(long[] banksW, Object[] banksR) {
     this.ws = banksW;
     this.rs = banksR;
     this.allocatedStackSlots = 2L * INITIAL_BANK_SLOTS;
-    recomputeMax();
+    if (limitDisabledForTest) {
+      maxW = banksW.length;
+      maxR = banksR.length;
+    } else {
+      maxW = Math.min(banksW.length, stackLimit - committedW);
+      maxR = Math.min(banksR.length, stackLimit - committedR);
+    }
   }
 
   /**
@@ -5765,13 +5788,17 @@ public final class Fiber implements Stack {
    * this path on parked fibers).
    */
   private Info effectiveReceiverInfo(Info entry) {
-    if (entry != UnderflowFrame.frame()) {
+    // W291: hoist the canonical underflow descriptor into a local once;
+    // the segment-chain walk re-tests it per hop instead of re-calling
+    // the accessor on every underflow resolution.
+    Info underflow = UnderflowFrame.frame();
+    if (entry != underflow) {
       return entry;
     }
     Object[] walkRefs = rs;
     int walkRsp = rsp;
     IdentityHashMap<SavedSegment, Boolean> seen = new IdentityHashMap<>();
-    while (entry == UnderflowFrame.frame()) {
+    while (entry == underflow) {
       if (walkRefs == null || walkRsp != 2 || walkRefs.length < 2 || walkRefs[1] != entry
           || !(walkRefs[0] instanceof SavedSegment saved)) {
         throw new IllegalStateException("underflow receiver: malformed segment link");

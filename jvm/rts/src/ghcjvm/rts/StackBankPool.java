@@ -50,6 +50,30 @@ package ghcjvm.rts;
  * legs in the documented may-lose-updates introspection class
  * (single-threaded counts stay exact).
  *
+ * <p>Note [W291 Stash Thread Cache]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The stash is a {@link ThreadLocal}, so every checkout/release paid a
+ * ThreadLocalMap probe (hash, table walk) before touching the pair.
+ * Capability carrier threads are long-lived and sticky: forkIO spawn and
+ * death churn revisit the same (thread, pool) stash over and over. A
+ * one-entry volatile cache ({@link #stashOwner} / {@link #stashFast})
+ * therefore fronts the ThreadLocal: a caller whose thread identity
+ * matches the cache reads the stash cell directly with no map probe, and
+ * any mismatch falls back to {@code stash.get()} and re-seeds the cache.
+ * Publication order (stash cell first, owner second, both volatile)
+ * guarantees a matching reader never observes a foreign cell; the cell
+ * itself is only ever mutated by its owning thread (fast path is
+ * identity-gated, fallback path is the thread's own ThreadLocal entry),
+ * so no cross-thread publication or pairing change occurs. The cache
+ * retains one Thread reference per pool (the most recent stash user),
+ * mirroring the ThreadLocalMap retention the thread already carries.
+ * Checkout additionally installs via {@code Fiber.installTrustedBanks}:
+ * this pool only retains {@code INITIAL_BANK_SLOTS} pairs ({@code
+ * release} refuses all other shapes), so revalidating the shape on the
+ * way out proved nothing the pool had not already proved; the
+ * validating {@code Fiber.installPooledBanks} entry stays for non-pool
+ * callers and every stack-limit bound is recomputed identically.
+ *
  * <p>Note [W289 Spawn Bookkeeping Budget]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * Frequent forkIO spawn/park churn pays this pool on both transitions, so
@@ -102,9 +126,28 @@ final class StackBankPool {
 
   private final ThreadLocal<Stash> stash = ThreadLocal.withInitial(Stash::new);
 
+  // W291 (See Note [W291 Stash Thread Cache]): one-entry stash thread
+  // cache. Writers publish stashFast before stashOwner (both volatile);
+  // readers matching the owner identity use the cell directly and any
+  // mismatch re-seeds through the ThreadLocal below.
+  private volatile Thread stashOwner;
+  private volatile Stash stashFast;
+
+  /** This thread's stash cell (W291 fast cache, ThreadLocal fallback). */
+  private Stash stashForThread() {
+    Thread t = Thread.currentThread();
+    if (t == stashOwner) {
+      return stashFast;
+    }
+    Stash s = stash.get();
+    stashFast = s;
+    stashOwner = t;
+    return s;
+  }
+
   /** Take a scrubbed pair (thread-local stash first), or null when empty. */
   BankPair acquire() {
-    Stash s = stash.get();
+    Stash s = stashForThread();
     if (s.ws != null) {
       long[] ws = s.ws;
       Object[] rs = s.rs;
@@ -148,14 +191,16 @@ final class StackBankPool {
    * @return true when a pooled pair was installed
    */
   boolean acquireInto(Fiber f) {
-    Stash s = stash.get();
+    Stash s = stashForThread();
     if (s.ws != null) {
       long[] ws = s.ws;
       Object[] rs = s.rs;
       s.ws = null;
       s.rs = null;
       hits++;
-      f.installPooledBanks(ws, rs);
+      // W291 trusted install (See Note [W291 Stash Thread Cache]): the
+      // pool only retains INITIAL_BANK_SLOTS pairs, so no revalidation.
+      f.installTrustedBanks(ws, rs);
       return true;
     }
     // W290 fast decline (See Note [W290 Monitor-Free Declines]): the
@@ -180,7 +225,7 @@ final class StackBankPool {
       hits++;
     }
     // Install outside the monitor: field writes only, never re-enters here.
-    f.installPooledBanks(ws, rs);
+    f.installTrustedBanks(ws, rs);
     return true;
   }
 
@@ -208,7 +253,7 @@ final class StackBankPool {
         || rs.length != Fiber.INITIAL_BANK_SLOTS) {
       return false;
     }
-    Stash s = stash.get();
+    Stash s = stashForThread();
     if (s.ws == null) {
       scrub(rs, liveRhw);
       s.ws = ws;

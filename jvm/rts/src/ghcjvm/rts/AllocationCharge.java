@@ -173,7 +173,19 @@ public final class AllocationCharge {
     // buffering is active, otherwise the single atomic RMW. Totals and
     // wrap are bit-identical; allocation limits stay refused here (the
     // class contract), so no limit check is added or removed.
-    long bytes = newByteArrayBytes(nBytes);
+    //
+    // W291: the byte formula is inlined here instead of re-entering
+    // {@link #newByteArrayBytes}, whose negative-size refusal is dead on
+    // this path — every wrapper reaches this funnel only after
+    // {@code ByteArrayOps} checkSize accepted the size (it throws on
+    // negative and over-capacity sizes before any allocation), so
+    // {@code nBytes >= 0} is proven by the successful allocation that
+    // precedes the charge. The inlined arithmetic is the identical
+    // branch-free ceil formula (same shifts, same wrap), so charged
+    // totals stay bit-identical while the per-charge call and refusal
+    // branch disappear. The public {@code newByteArrayBytes} entry keeps
+    // its negative-size refusal for direct callers.
+    long bytes = (((nBytes >>> 3) + (((nBytes & 7L) + 7L) >>> 3)) + 2L) * 8L;
     if (f.nurseryBufferingActive) {
       f.unchargedAllocBytes += bytes;
     } else {
