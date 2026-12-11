@@ -67,7 +67,9 @@ import java.util.Set;
  * non-recursive group, a constructor-thunk bind referenced nowhere is
  * removed with its argument captures; in a recursive group only
  * scalar-rep binds unreachable from live binds/body are removed (see
- * Note [Scalar sink in rec groups]).
+ * Note [Scalar sink in rec groups]). Dead closure binds in
+ * non-recursive groups are likewise removed with their captures (see
+ * Note [Dead-closure elimination]).
  *
  * <p>Note [Identity-stable no-op passes]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -273,9 +275,9 @@ public final class ClosureEnvSlimPass implements JstgPass {
    * right-hand side (which in a non-recursive group can only resolve to
    * an outer binding) also counts as live. Recursive groups instead run
    * the scalar-only reachability prune of Note [Scalar sink in rec
-   * groups], and dead {@code Closure}
-   * binds are kept (removing code is outside this pass's contract; only
-   * their captures are slimmed). Because the dead bind is removed with
+   * groups], and dead {@code Closure} binds in non-recursive groups
+   * are removed too (see Note [Dead-closure elimination] below;
+   * recursive-group closures stay). Because the dead bind is removed with
    * its references, the enclosing closure's used set genuinely shrinks
    * while every remaining reference still resolves, which is exactly what
    * {@link JstgVerify} rule 3 requires. Transitive dead chains resolve in
@@ -283,6 +285,22 @@ public final class ClosureEnvSlimPass implements JstgPass {
    * and dropping is monotonic, so one pass reaches exactly the old
    * iterate-to-fixpoint set. Zero benchmark, module, symbol,
    * literal, or constant recognition: gates are purely structural.
+   *
+   * <p>Note [Dead-closure elimination]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A {@code Closure} bind in a non-recursive group reaches the same
+   * single reverse pruning pass: when no live bind or the body mentions
+   * its binder, the closure is never entered, so dropping the bind (and
+   * therefore its surviving captures from the enclosing used sets)
+   * preserves laziness and exception behavior exactly while shrinking
+   * every enclosing environment by the dead closure's capture count.
+   * Mentions propagate from the body backward exactly as for
+   * constructor thunks, so a closure referenced only by a dead sibling
+   * drops in the same pass, and one referenced by any surviving sibling
+   * or the body stays with its captures intact. Recursive groups keep
+   * all closure binds (self/cycle mentions make the mention analysis
+   * there conservative by design). Gates are purely structural: rhs
+   * shape plus mention liveness, never names or modules.
    */
   private SlimResult slimLetUsed(OptCtx ctx, LetE l, Map<String, Integer> tScope,
       Map<String, Integer> eScope) {
@@ -352,7 +370,9 @@ public final class ClosureEnvSlimPass implements JstgPass {
       Set<String> live = new HashSet<>(bodyE);
       for (int i = binds.size() - 1; i >= 0; i--) {
         Bind b = binds.get(i);
-        if (b.rhs() instanceof ConRhs) {
+        // See Note [Dead-closure elimination]: closures prune beside
+        // constructor thunks in non-recursive groups.
+        if (b.rhs() instanceof ConRhs || b.rhs() instanceof Closure) {
           if (!live.contains(b.binder().id().key())) {
             keep[i] = false;
             prunedAny = true;

@@ -710,6 +710,41 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
     }
   }
 
+  /*
+   * Note [Let-wrapped known bodies]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Entering a 0-arg thunk or a saturated callee whose body is a chain of
+   * ticks and {@code let}s ending in a direct {@code ConE} (or a nullary /
+   * saturated application) builds exactly that constructor: the let binds
+   * are lazy and unforced on this path, ticks fire at the same evaluation
+   * point, and no work is duplicated. {@link #peelKnownBody} therefore
+   * peels tick/let layers (bounded by {@link #MAX_RESOLVE_DEPTH} total,
+   * never diverging) before the {@code ConE}/application verdicts in
+   * {@code resolveVar} and {@code resolveAppCon}, and in
+   * {@code scrutineeKnownCon} (whose nullary-application branch also now
+   * uses the peeled core, so ticked nullary scrutinees propagate too).
+   * Fail closed: constructor arguments naming let-bound locals are
+   * rejected by {@code argsBound} at the use site, and applications whose
+   * callee only resolves through a peeled let binder miss the local/top
+   * maps and stay {@code UNKNOWN}.
+   */
+  /** Peel tick/let layers to the innermost body, bounded; see the Note above. */
+  private static Expr peelKnownBody(Expr e) {
+    Expr core = e;
+    for (int i = 0; i < MAX_RESOLVE_DEPTH; i++) {
+      if (core instanceof TickE t) {
+        core = t.body();
+        continue;
+      }
+      if (core instanceof LetE l) {
+        core = l.body();
+        continue;
+      }
+      break;
+    }
+    return core;
+  }
+
   /**
    * Resolved points-to value of one variable. Resolution misses carry no
    * data, so every {@code UNKNOWN} verdict returns the shared {@link
@@ -1030,10 +1065,8 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
       for (int i = 0; i < cl.args().size(); i++) {
         sub.put(cl.args().get(i).id().key(), a.args().get(i));
       }
-      Expr body = cl.body();
-      while (body instanceof TickE tk) {
-        body = tk.body();
-      }
+      // See Note [Let-wrapped known bodies].
+      Expr body = peelKnownBody(cl.body());
       if (body instanceof ConE ce) {
         List<Arg> args = new ArrayList<>(ce.args().size());
         for (Arg arg : ce.args()) {
@@ -1085,11 +1118,9 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
       // See Note [Tick-transparent scrutinee devirtualization]: a ticked
       // constructor scrutinee names the same known value for propagation;
       // the ticks already fired with the outer scrutinee, so the nested
-      // devirtualization carries no ticks of its own.
-      Expr core = scrut;
-      while (core instanceof TickE tk) {
-        core = tk.body();
-      }
+      // devirtualization carries no ticks of its own. Let layers peel the
+      // same way (see Note [Let-wrapped known bodies]).
+      Expr core = peelKnownBody(scrut);
       if (core instanceof ConE ce) {
         Target.KnownCon kc = new Target.KnownCon(ce.con(), ce.args());
         return argsBound(kc) ? kc : null;
@@ -1099,7 +1130,7 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
         Target.KnownCon kc = resolveAppCon(s, new HashSet<>(32), 0);
         return kc != null && argsBound(kc) ? kc : null;
       }
-      if (scrut instanceof App s && s.args().isEmpty() && s.fun() != null) {
+      if (core instanceof App s && s.args().isEmpty() && s.fun() != null) {
         Target t = resolveVar(s.fun().key());
         return t instanceof Target.KnownCon kc ? kc : null;
       }
@@ -1241,10 +1272,8 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
           // Known function target: already a direct call, nothing to devirtualize.
           return Target.Unknown.INSTANCE;
         }
-        Expr body = c.body();
-        while (body instanceof TickE t) {
-          body = t.body();
-        }
+        // See Note [Let-wrapped known bodies].
+        Expr body = peelKnownBody(c.body());
         if (body instanceof ConE ce) {
           return new Target.KnownCon(ce.con(), ce.args());
         }
