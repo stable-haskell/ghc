@@ -2840,8 +2840,9 @@ rpcErr i code msg = Left (McpRpcError i code msg)
 -- flood cannot grow resident state without bound.
 -- See Note [W281-s7d strict JSON-RPC ids and interleaved cancels].
 
--- | Maximum accepted string-id length. See Note
--- [W281-s7d strict JSON-RPC ids and interleaved cancels].
+-- | Maximum accepted string-id length, in UTF-8 bytes (W292-g07:
+-- 'Char' counting admitted up to 4x the budget in multibyte ids).
+-- See Note [W281-s7d strict JSON-RPC ids and interleaved cancels].
 maxRpcIdStringLength :: Int
 maxRpcIdStringLength = 256
 
@@ -2849,7 +2850,7 @@ maxRpcIdStringLength = 256
 -- [W281-s7d strict JSON-RPC ids and interleaved cancels].
 validRpcId :: JVal -> Bool
 validRpcId v = case v of
-  JString s -> not (null s) && length s <= maxRpcIdStringLength
+  JString s -> not (null s) && utf8ByteLength s <= maxRpcIdStringLength
     && not (any isControl s)
   JNumber n -> 0 <= n && n <= maxWord64Int
   JNull -> True
@@ -2979,6 +2980,19 @@ rpcIdOf kvs = case lookup "id" kvs of
 hasDupKeys :: [String] -> Bool
 hasDupKeys ks = length ks /= Set.size (Set.fromList ks)
 
+-- | Duplicate keys anywhere in a value tree. Wire text never reaches
+-- here with duplicates ('GhcdMcpJson.parseJson' refuses them), but a
+-- programmatically built 'JVal' can carry them, and every 'lookup'
+-- downstream silently resolves first-wins — so a repeated
+-- @run_props@/@edits@/@arguments@ key would smuggle a second,
+-- unchecked value past the schema gate. See Note [W292-g07 strict
+-- MCP framing].
+hasDupKeysDeep :: JVal -> Bool
+hasDupKeysDeep (JObject kvs) =
+  hasDupKeys (map fst kvs) || any (hasDupKeysDeep . snd) kvs
+hasDupKeysDeep (JArray xs) = any hasDupKeysDeep xs
+hasDupKeysDeep _scalar = False
+
 maxWord64Int :: Integer
 maxWord64Int = 18446744073709551615
 
@@ -3019,7 +3033,8 @@ validateMcpRequest req@(JObject kvs)
       Just i -> not (validRpcId i)
       Nothing -> False
     methodBad = case lookup "method" kvs of
-      Just (JString msock) -> null msock || any isControl msock || length msock > maxToolTextBytes
+      Just (JString msock) ->
+        either (const True) (const False) (checkMethodText msock)
       _other -> True
     paramsBad = case lookup "params" kvs of
       Just (JObject _ps) -> False
@@ -3028,9 +3043,7 @@ validateMcpRequest req@(JObject kvs)
     parms = case lookup "params" kvs of
       Just p@(JObject _ps) -> p
       _other -> JObject []
-    dupParamKeys = case parms of
-      JObject ps -> hasDupKeys (map fst ps)
-      _nonObject -> False
+    dupParamKeys = hasDupKeysDeep parms
     shapeErr = firstErr [ epochShape, fpShape, textShape, rangeShape
                         , depthShape, countShape, editsShape, runPropsShape
                         , cancelShape, toolCallShape, directToolShape ]

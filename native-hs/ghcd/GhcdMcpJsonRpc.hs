@@ -32,7 +32,7 @@ module GhcdMcpJsonRpc
 import Control.Concurrent.MVar (MVar)
 import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as Map
-import Data.Word (Word64)
+import Data.Word (Word32, Word64)
 import GhcDiagnosticsJson (diagnosticToJson)
 import GhcdDapEngine (HotSwapDiff (..))
 import GhcdMcpEpoch
@@ -46,48 +46,67 @@ data RpcEnv = RpcEnv
   { rpcStore :: !(MVar EpochStore)
   }
 
--- | Parse @"unit.mod.ns.occ"@ back to a 'SymId' (module may contain dots:
--- split from the right for ns/occ, from the left for unit... unit hash is
--- opaque, so we parse @occ@, @ns@ from the right and hash the rest).
--- | Field parser shared by unit/mod/occ components.
-readDec :: String -> Maybe Integer
-readDec s = case reads s of
-  [(n, "")] -> Just n
-  _nonNumber -> Nothing
+-- Note [W292-g07 strict MCP framing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Two parsers read the canonical @unit.mod.ns.occ@ 'SymId' rendering:
+-- the strict diagnostics decoder in "GhcDiagnosticsJson" and this
+-- dispatcher parser. They must agree exactly, or a symbol one surface
+-- refuses resolves differently on another. The old @reads@-based
+-- parser accepted hex, signed and space-padded components, mapped any
+-- out-of-range namespace tag (99, -1) to 'NsValue', reduced the module
+-- index modulo @4294967291@ and wrapped unit/occ overflow into
+-- 'Word64'/'Word32' — silent aliasing of distinct symbols. This parser
+-- mirrors the diagnostics decoder field-for-field: exactly four
+-- dot-separated components, digits only, unit within 'Word64', mod/occ
+-- within 'Word32', namespace tag exactly @0..2@. Likewise 'isValidId'
+-- is now the single strict predicate ('GhcdMcpTools.validRpcId')
+-- instead of a lax local twin: the unified @GhcdMain@ path gates id
+-- validity on 'isValidId' alone before dispatch, so empty, control-
+-- bearing, oversized or negative/over-wide ids echoed success
+-- envelopes there while the standalone entry refused them.
+-- See Note [W292-g07 strict MCP framing] at 'symIdFromString' and
+-- 'GhcdMcpTools.validateMcpRequest'.
 
 ep :: Integer -> EpochId
 ep = fromInteger
 
+-- | Strict unsigned decimal for one 'SymId' component: non-empty,
+-- digits only, within the target word range. Mirrors the diagnostics
+-- decoder in "GhcDiagnosticsJson". See Note [W292-g07 strict MCP
+-- framing].
+wordField :: Integer -> String -> Maybe Integer
+wordField maxV s
+  | null s || any (\c -> c < '0' || c > '9') s = Nothing
+  | otherwise =
+      let n = goDigits 0 s
+          goDigits acc [] = acc
+          goDigits acc (c : cs) =
+            let acc' = acc * 10 + toInteger (fromEnum c - fromEnum '0')
+            in acc' `seq` goDigits acc' cs
+      in if n <= maxV then Just n else Nothing
+
+-- | Parse the canonical @unit.mod.ns.occ@ 'SymId' rendering; any
+-- other shape (signs, hex, spaces, overflow, namespace outside
+-- @0..2@, wrong component count) refuses. See Note [W292-g07 strict
+-- MCP framing].
 symIdFromString :: String -> Maybe SymId
-symIdFromString s = case reverse (splitDot s) of
-  (occS : nsS : rest) | length rest >= 2 ->
-    case (readDec occS, readDec nsS, rest) of
-      (Just o, Just n, _) ->
-        let r = reverse rest
-            u = case r of
-              (x : _) -> readDec x
-              [] -> Nothing
-            m = case reverse r of
-              (y : _) -> readDec y
-              [] -> Nothing
-        in case (u, m) of
-          (Just uu, Just mm) ->
-            Just (SymId (fromInteger uu) (fromInteger (mm `mod` 4294967291)) (toNs (fromInteger n)) (fromInteger o))
-          (Nothing, _mod) -> Nothing
-          (Just _unit, Nothing) -> Nothing
-      (Just _o, Nothing, _rest) -> Nothing
-      (Nothing, _ns, _rest) -> Nothing
-  _malformed -> Nothing
+symIdFromString s = case splitDots s of
+  [a, b, c, d] -> case (wordField (toInteger (maxBound :: Word64)) a
+                   , wordField (toInteger (maxBound :: Word32)) b
+                   , wordField 2 c
+                   , wordField (toInteger (maxBound :: Word32)) d) of
+    (Just u, Just m, Just ns, Just o) ->
+      Just (SymId (fromInteger u) (fromInteger m) (nsOf ns) (fromInteger o))
+    _bad -> Nothing
+  _parts -> Nothing
   where
-    splitDot [] = [[]]
-    splitDot ('.' : rest) = [] : splitDot rest
-    splitDot (c : rest) = case splitDot rest of
-      (w : ws) -> (c : w) : ws
-      [] -> [[c]]
-    toNs :: Integer -> NameSpaceTag
-    toNs 1 = NsType
-    toNs 2 = NsDataCon
-    toNs _ = NsValue
+    splitDots str = case break (== '.') str of
+      (chunk, []) -> [chunk]
+      (chunk, _dot : rest) -> chunk : splitDots rest
+    nsOf :: Integer -> NameSpaceTag
+    nsOf 0 = NsValue
+    nsOf 1 = NsType
+    nsOf _other = NsDataCon
 
 -- | Dispatch one parsed request object. Returns 'Nothing' for
 -- notifications (no @id@). Framing is validated fail-closed (See Note
@@ -171,15 +190,12 @@ dispatchVersioned env kvs = case lookup "params" kvs of
       Nothing ->
         pure (mkErr (idOrNull kvs) (-32600) "invalid request: missing method" Nothing)
 
--- | A valid JSON-RPC id (string, number, or null).
+-- | A valid JSON-RPC id under the single strict predicate
+-- ('GhcdMcpTools.validRpcId'): a non-empty, control-free string id
+-- within the byte budget, a 'Word64'-range number, or null. See Note
+-- [W292-g07 strict MCP framing].
 isValidId :: JVal -> Bool
-isValidId v = case v of
-  JString _s -> True
-  JNumber _n -> True
-  JNull -> True
-  JObject _kvs -> False
-  JArray _xs -> False
-  JBool _b -> False
+isValidId = validRpcId
 
 -- | An object-typed value.
 isObj :: JVal -> Bool

@@ -40,11 +40,12 @@ module GhcdMcpCore
   , maxToolTextBytes
   , maxExprDepth
   , checkToolText
+  , checkMethodText
   , checkSliceDepth
   , checkEquivCount
   ) where
 
-import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
+import Data.Char (isAlpha, isAlphaNum, isControl, isDigit, isSpace)
 import Data.List (sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -654,6 +655,20 @@ checkToolText field value
       Left (field ++ ": oversized parameter (" ++ show (utf8ByteLength value)
         ++ " chars, limit " ++ show maxToolTextBytes ++ ")")
   | otherwise = Right value
+
+-- | A JSON-RPC @method@ string must be non-empty, control-free and
+-- within 'maxToolTextBytes' UTF-8 bytes (the same wire budget as
+-- 'checkToolText': measuring 'Char's instead would admit up to 4x the
+-- budget in multibyte method names). See Note [W292-g07 strict MCP
+-- framing].
+checkMethodText :: String -> Either String String
+checkMethodText msock
+  | null msock = Left "method: missing or empty parameter"
+  | any isControl msock = Left "method: control characters refused"
+  | utf8ByteLength msock > maxToolTextBytes =
+      Left ("method: oversized parameter (" ++ show (utf8ByteLength msock)
+        ++ " bytes, limit " ++ show maxToolTextBytes ++ ")")
+  | otherwise = Right msock
 
 -- | A @get_decl_slice@ depth must lie in @0..32@: negative depths and
 -- runaway fan-out refuse fail-closed. See Note [W185 fail-closed tool
