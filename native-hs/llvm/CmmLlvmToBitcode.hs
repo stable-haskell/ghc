@@ -36,6 +36,7 @@ module CmmLlvmToBitcode
   , requireSupportedCallConv
   , lowerCallConv
   , lowerCallConvChecked
+  , requireCastShape
   , lowerType
   , tailOf
   , requireThinLabel
@@ -1493,7 +1494,16 @@ lowerExpr ctx dst e = case e of
     where srcty = case G.getVarType base of
             G.LMPointer t -> lowerType t
             _ -> die "getelementptr through non-pointer"
-  G.Cast op v to -> ICast (lowerCastOp op) (resolveVal ctx v) (lowerType to)
+  G.Cast op v to ->
+    let cop = lowerCastOp op
+        sty = lowerType (G.getVarType v)
+        dty = lowerType to
+    -- W284: fail closed on cast shapes the LLVM verifier rejects
+    -- (wrong widening\/narrowing direction, float-kind mismatch,
+    -- bitcast width mismatch); GHC's own CodeGen never emits them.
+    in case requireCastShape cop sty dty of
+         Left castErr -> die castErr
+         Right () -> ICast cop (resolveVal ctx v) dty
   -- See Note [W277 Cmm Atomic Primops seq_cst]: the Cmm atomic
   -- lane is the Haskell primop lane, so both edges are seq_cst.
   G.AtomicRMW op addr val _ord -> IAtomicRMW (lowerRMWOp op)
@@ -1560,6 +1570,66 @@ lowerICmpOp op = case op of
   G.LM_CMP_Slt -> ICmpSlt
   G.LM_CMP_Sle -> ICmpSle
   _ -> die "float comparison in integer-compare position"
+
+-- | Fail closed on cast shapes @opt -passes=verify@ rejects (W284):
+-- integer casts must narrow (@trunc@) or widen (@zext@\/@sext@)
+-- strictly, float casts must pair the right kinds, pointer\/integer
+-- casts must cross between pointer and integer kinds, and
+-- @bitcast@ must preserve the scalar bit width (identity bitcasts
+-- are legal LLVM and stay accepted here; the linter flags them as
+-- spurious). Aggregate\/vector operands defer to the verifier.
+requireCastShape :: CastOp -> LlvmType -> LlvmType -> Either String ()
+requireCastShape op st dt
+  | isAgg st || isAgg dt = Right ()
+  | otherwise = case op of
+      CTrunc -> intDir "trunc destination must be narrower integer" narrow
+      CZExt -> intDir "zext destination must be wider integer" wide
+      CSExt -> intDir "sext destination must be wider integer" wide
+      CFPTrunc -> fpPair "fptrunc expects double source and float destination" TyDouble TyFloat
+      CFPExt -> fpPair "fpext expects float source and double destination" TyFloat TyDouble
+      CFPToUI -> fpToInt "fptoui expects float source and integer destination"
+      CFPToSI -> fpToInt "fptosi expects float source and integer destination"
+      CUIToFP -> intToFp "uitofp expects integer source and float destination"
+      CSIToFP -> intToFp "sitofp expects integer source and float destination"
+      CPtrToInt
+        | isPtrT st && intW dt /= Nothing -> Right ()
+        | otherwise -> Left "ptrtoint expects pointer source and integer destination"
+      CIntToPtr
+        | intW st /= Nothing && isPtrT dt -> Right ()
+        | otherwise -> Left "inttoptr expects integer source and pointer destination"
+      CBitCast
+        | st == dt -> Right ()
+        | isPtrT st && isPtrT dt -> Right ()
+        | scalarW st /= Nothing && scalarW st == scalarW dt -> Right ()
+        | otherwise -> Left "bitcast width mismatch between source and destination"
+  where
+    narrow w w2 = w2 < w && w2 >= 1
+    wide w w2 = w2 > w
+    intDir d ok = case (intW st, intW dt) of
+      (Just w, Just w2) | ok w w2 -> Right ()
+      _ -> Left d
+    fpPair d sTy dTy
+      | st == sTy && dt == dTy = Right ()
+      | otherwise = Left d
+    fpToInt d
+      | (st == TyFloat || st == TyDouble) && intW dt /= Nothing = Right ()
+      | otherwise = Left d
+    intToFp d
+      | intW st /= Nothing && (dt == TyFloat || dt == TyDouble) = Right ()
+      | otherwise = Left d
+    intW (TyInt w) = Just w
+    intW _ = Nothing
+    scalarW (TyInt w) = Just w
+    scalarW TyFloat = Just 32
+    scalarW TyDouble = Just 64
+    scalarW _ = Nothing
+    isPtrT TyPtr = True
+    isPtrT (TyPtrAddr _) = True
+    isPtrT _ = False
+    isAgg (TyStruct _ _) = True
+    isAgg (TyArray _ _) = True
+    isAgg (TyVector _ _) = True
+    isAgg _ = False
 
 lowerCastOp :: G.LlvmCastOp -> CastOp
 lowerCastOp op = case op of

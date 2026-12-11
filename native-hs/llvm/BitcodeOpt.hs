@@ -285,7 +285,11 @@ checkSsaOperands m = do
         ICondBr _ t e -> mapM_ (checkLabel fname labels) [t, e]
         ISwitch _ _ d cases ->
           mapM_ (checkLabel fname labels) (d : map snd cases)
-        IPhi _ arms -> mapM_ (checkLabel fname labels . snd) arms
+        IPhi _ arms -> case dupPhiPred arms of
+          -- W284: LLVM admits at most one incoming arm per
+          -- predecessor block (mirrors the linter gate).
+          Just lab -> Left (fname ++ ": duplicate phi predecessor " ++ lab)
+          Nothing -> mapM_ (checkLabel fname labels . snd) arms
         -- Non-branching shapes carry no labels (see Note [W194-08
         -- Fail-Closed Opt Boundaries]).
         _ -> Right ()
@@ -322,6 +326,16 @@ checkSsaOperands m = do
       | Set.member (aliasTarget a) ss = Right ()
       | otherwise = Left ("dangling alias target " ++ aliasTarget a
                           ++ " (alias " ++ aliasName a ++ ")")
+
+-- | First duplicated phi predecessor label, if any (single pass).
+dupPhiPred :: [(LlvmValue, String)] -> Maybe String
+dupPhiPred arms = go Set.empty (map snd arms)
+  where
+    go :: Set String -> [String] -> Maybe String
+    go _ [] = Nothing
+    go seen (x : xs)
+      | Set.member x seen = Just x
+      | otherwise = go (Set.insert x seen) xs
 
 -- | Label resolution for one branch target.
 checkLabel :: String -> Set String -> String -> Either String ()
@@ -1286,7 +1300,9 @@ refsInConst c = case c of
 --   that predecessor, so the arm dominates every use the @phi@
 --   result dominates;
 -- * a same-value @phi@ over non-SSA values forwards that value;
--- * an identical-arm @select@ forwards the shared arm.
+-- * an identical-arm @select@ forwards the shared arm;
+-- * an identity @bitcast@ over a syntactically typed constant
+--   forwards the constant (W284).
 --
 -- Malformed input (use-before-definition cycles) resolves
 -- fuel-bounded and never hangs; such input stays malformed (the
@@ -1374,6 +1390,14 @@ foldCanon flat ridOf = go Map.empty (zip [0 ..] flat)
       -- other destination (address-space change, integer) survives.
       ICast CBitCast v TyPtr
         | isOpaquePtrSrc v -> Just v
+      -- W284: an identity @bitcast@ over a syntactically typed
+      -- constant (integer constant at the destination width, or an
+      -- explicitly typed constant at the destination type) forwards
+      -- the constant: the cast changes no bits and no type.
+      ICast CBitCast v@(ValConst (ConstInt (TyInt w) _)) dt
+        | dt == TyInt w -> Just v
+      ICast CBitCast v@(ValConstTy sty _) dt
+        | sty == dt -> Just v
       _ -> Nothing
     isZero :: LlvmValue -> Bool
     isZero v = case v of

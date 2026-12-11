@@ -18,7 +18,10 @@
 -- cannot repair (non-constant or out-of-range struct-step
 -- @getelementptr@ indices, indices past a scalar element type, empty
 -- @phi@s, duplicate @switch@ cases, duplicate block names, empty or
--- NUL-bearing symbol names, and invalid alignments), which fail closed
+-- NUL-bearing symbol names, invalid alignments, misplaced or
+-- duplicate-predecessor @phi@s, and illegal cast shapes (wrong
+-- widening\/narrowing direction, float-kind or bitcast width
+-- mismatch), which fail closed
 -- as 'LintMalformed' instead of passing silent garbage downstream.
 --
 -- Remote build (GHC 9.14; execute on the remote host, never locally here):
@@ -130,6 +133,7 @@ lintFunc fnMap syms funcNames f = case funBody f of
       ++ concatMap checkInstCasts flat
       ++ concatMap checkStructural flat
       ++ dupBlockIssues
+      ++ phiIssues
       ++ alignIssues
     where
       fname :: String
@@ -322,7 +326,7 @@ lintFunc fnMap syms funcNames f = case funBody f of
           Nothing -> []
         IBinop {} -> []
         IFNeg {} -> []
-        ICast {} -> []
+        ICast op v dt -> castIssues op v dt
         ICmp {} -> []
         FCmp {} -> []
         ISelect {} -> []
@@ -440,6 +444,105 @@ lintFunc fnMap syms funcNames f = case funBody f of
           go seen (x : xs)
             | Set.member x seen = Just x
             | otherwise = go (Set.insert x seen) xs
+      -- | PHI placement and uniqueness (W284): LLVM requires every
+      -- @phi@ at the head of its block (before any non-phi) and at
+      -- most one incoming arm per predecessor block; the verifier
+      -- rejects both shapes, so they fail closed here as malformed
+      -- instead of reaching emission (see 'checkStructural').
+      phiIssues :: [LintIssue]
+      phiIssues = concatMap checkBlockPhi blocks
+      checkBlockPhi :: LlvmBlock -> [LintIssue]
+      checkBlockPhi blk =
+        [ LintMalformed fname "phi at block head required (misplaced phi)"
+        | IPhi _ _ <- dropWhile isPhiInst (blockInsts blk) ]
+          ++ [ LintMalformed fname ("duplicate phi predecessor: " ++ n)
+             | IPhi _ arms <- blockInsts blk
+             , Just n <- [dupName (map snd arms)] ]
+      isPhiInst :: LlvmInst -> Bool
+      isPhiInst (IPhi _ _) = True
+      isPhiInst _ = False
+      -- | Best-known type of a cast source operand, exactly when the
+      -- existing argument\/result\/constant environments resolve it;
+      -- unresolved sources defer to the writer (never misfire).
+      valTyOf :: LlvmValue -> Maybe LlvmType
+      valTyOf v = case v of
+        ValArg n -> Map.lookup n argTys
+        ValTmp k -> Map.lookup k instTys
+        ValGlobal g
+          | Set.member g syms -> Just TyPtr
+          | otherwise -> Nothing
+        ValConst c -> constTypeOf c
+        ValConstTy t _ -> Just t
+      -- | Structural cast shapes (W284): integer widening\/narrowing
+      -- direction, float-kind pairing and bitcast width agreement
+      -- mirror the verifier rules @opt -passes=verify@ enforces, so
+      -- illegal shapes fail closed as 'LintMalformed' here instead of
+      -- reaching the writer; an identity @bitcast@ over a known type
+      -- is a spurious cast. Aggregate\/vector operands defer.
+      castIssues :: CastOp -> LlvmValue -> LlvmType -> [LintIssue]
+      castIssues op v dt = case valTyOf v of
+        Nothing -> []
+        Just st -> case castVerdict op st dt of
+          Just iss -> [iss]
+          Nothing -> []
+      castVerdict :: CastOp -> LlvmType -> LlvmType -> Maybe LintIssue
+      castVerdict op st dt
+        | isAgg st || isAgg dt = Nothing
+        | otherwise = case op of
+            CTrunc -> intDirOp "trunc destination must be narrower integer" narrow
+            CZExt -> intDirOp "zext destination must be wider integer" wide
+            CSExt -> intDirOp "sext destination must be wider integer" wide
+            CFPTrunc -> fpPairOp "fptrunc expects double source and float destination" TyDouble TyFloat
+            CFPExt -> fpPairOp "fpext expects float source and double destination" TyFloat TyDouble
+            CFPToUI -> fpToIntOp "fptoui expects float source and integer destination"
+            CFPToSI -> fpToIntOp "fptosi expects float source and integer destination"
+            CUIToFP -> intToFpOp "uitofp expects integer source and float destination"
+            CSIToFP -> intToFpOp "sitofp expects integer source and float destination"
+            CPtrToInt
+              | isPtrT st && intW dt /= Nothing -> Nothing
+              | otherwise -> malf "ptrtoint expects pointer source and integer destination"
+            CIntToPtr
+              | intW st /= Nothing && isPtrT dt -> Nothing
+              | otherwise -> malf "inttoptr expects integer source and pointer destination"
+            CBitCast
+              | st == dt -> Just (LintSpuriousCast fname
+                  ("identity bitcast on known type: " ++ show st))
+              | isPtrT st && isPtrT dt -> Nothing
+              | scalarW st /= Nothing && scalarW st == scalarW dt -> Nothing
+              | otherwise -> malf "bitcast width mismatch between source and destination"
+        where
+          malf d = Just (LintMalformed fname d)
+          narrow w w2 = w2 < w && w2 >= 1
+          wide w w2 = w2 > w
+          intDirOp d ok = case (intW st, intW dt) of
+            (Just w, Just w2) | ok w w2 -> Nothing
+            _ -> malf d
+          fpPairOp d sTy dTy
+            | st == sTy && dt == dTy = Nothing
+            | otherwise = malf d
+          fpToIntOp d
+            | (st == TyFloat || st == TyDouble) && intW dt /= Nothing = Nothing
+            | otherwise = malf d
+          intToFpOp d
+            | intW st /= Nothing && (dt == TyFloat || dt == TyDouble) = Nothing
+            | otherwise = malf d
+      intW :: LlvmType -> Maybe Int
+      intW (TyInt w) = Just w
+      intW _ = Nothing
+      scalarW :: LlvmType -> Maybe Int
+      scalarW (TyInt w) = Just w
+      scalarW TyFloat = Just 32
+      scalarW TyDouble = Just 64
+      scalarW _ = Nothing
+      isPtrT :: LlvmType -> Bool
+      isPtrT TyPtr = True
+      isPtrT (TyPtrAddr _) = True
+      isPtrT _ = False
+      isAgg :: LlvmType -> Bool
+      isAgg (TyStruct _ _) = True
+      isAgg (TyArray _ _) = True
+      isAgg (TyVector _ _) = True
+      isAgg _ = False
       -- | Invalid alignments fail closed: LLVM alignments are
       -- positive powers of two (the writer refuses anything else at
       -- emission), so a non-positive or non-power-of-two optional or
