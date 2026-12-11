@@ -926,8 +926,43 @@ thawAny bytes
 -- explicitly normalize their input.
 thawAnyLossless :: BS.ByteString -> Either String MstgModule
 thawAnyLossless bytes
-  | BS.take 5 bytes == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47] = roundTripBinaryBytes bytes
+  | losslessBinaryLeg bytes = roundTripBinaryBytes bytes
   | otherwise = roundTripTextBytes bytes
+
+-- | Does the lossless door take the binary leg for this stream?
+-- A leading @BMSTG@ selects binary, and so does every nonempty or
+-- empty proper prefix of 'binaryMagic' (w289-g10): a truncated pipe
+-- header such as @BMST@ or an empty stream must refuse on the
+-- binary door with the magic diagnostic, never fall through to the
+-- text parser and misreport as a malformed @.mstg@ node. Canonical
+-- text streams start with @(@, never with a magic prefix, so the
+-- prefix clause cannot steal a text input. Total on all inputs.
+losslessBinaryLeg :: BS.ByteString -> Bool
+losslessBinaryLeg bytes =
+  BS.take 5 bytes == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47]
+    || BS.take (BS.length bytes) binaryMagic == bytes
+
+{-
+Note [W289 lossless pipe re-entry]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The resumable pipe (@ghc | ghc | ghc@) re-enters through one
+auto-detecting lossless door: whichever projection the previous
+stage emitted, the next stage thaws it only when the stream is
+exactly the canonical freeze of the thawed module
+('freezeBinary' \/ 'freezeText' byte identity). Before w289-g10
+the door dispatched solely on the five-byte @BMSTG@ prefix, so a
+truncated header prefix (or an empty stream) fell into the lenient
+text leg and was refused with a misleading text diagnostic, and
+'UnifiedMstgPhasePipe.roundTripMstgBytes' accepted only the text
+projection at all, breaking binary re-entry through the unified
+phase pipe. Both doors now share 'thawAnyLossless': binary when
+the stream opens with @BMSTG@ or is a (possibly empty) prefix of
+the full magic, text otherwise, with canonical byte identity
+demanded on either leg. Malformed framing still fails closed
+with empty stdout at every pipe stage that consumes the stream.
+Pinned by
+@test_goal0037_w289_resumable_codec_pipe_triad.py@.
+-}
 
 -- Canonical S-expression text codec.
 

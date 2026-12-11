@@ -57,7 +57,7 @@ import MstgLlvmMultiLink (unionAgreeing)
 import MstgAst (MstgModule, TargetProfile, jvm25Profile, llvmPhaseBProfile)
 import MstgBridge (fromJstgDoc, toJstgDoc)
 import MstgCodec
-  ( freezeBinary, freezeText, roundTripBinaryBytes, roundTripTextBytes, thawAny )
+  ( freezeBinary, freezeText, roundTripBinaryBytes, thawAny, thawAnyLossless )
 import qualified MstgLint as ML
 import MstgOpt
   ( MstgOptEnv (..), MstgToDo, defaultOptEnv, defaultPipeline, passName,
@@ -307,9 +307,18 @@ thawMstgPipe bs
 -- @pipe1 | pipe2 ==@ single-shot contract in the text projection
 -- exactly as the binary leg would have before w282.
 thawMstgPipeLossless :: BS.ByteString -> Either String MstgModule
-thawMstgPipeLossless bs
-  | isBmstgStream bs = checkBmstgHeader bs >> roundTripBinaryBytes bs
-  | otherwise = checkBmstgHeader bs >> roundTripTextBytes bs
+thawMstgPipeLossless bs = checkBmstgHeader bs >> thawAnyLossless bs
+
+-- See Note [W289 lossless pipe re-entry] in "MstgCodec": the
+-- identity legs now re-enter through the one shared lossless door
+-- ('thawAnyLossless') after the strict header gate, so the pipe,
+-- the codec and 'UnifiedMstgPhasePipe.roundTripMstgBytes' accept
+-- exactly the same canonical streams -- a truncated @BMSTG@
+-- prefix or empty stream refuses on the binary diagnostic, a
+-- non-canonical spelling on either leg refuses as a round-trip
+-- mismatch, and a canonical stream re-emits bit-exact on stdout.
+-- Transform and format-conversion legs keep the lenient
+-- 'thawMstgPipe' door above, which normalizes by design.
 
 -- | Identity passthrough test: the stage applies no passes and
 -- emits the same projection it consumed, so stdout must reproduce

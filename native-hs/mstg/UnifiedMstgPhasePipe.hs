@@ -14,7 +14,9 @@
 --   @.mstg.sexpr@ (canonical S-expression, 'thawText') or adapted from
 --   @.jstg@\/@.jstg.json@ ('decodeJstgBytes', via @MstgBridge.fromJstgDoc@).
 --   @.mstg@ and @.mstg.sexpr@ are two spellings of the same canonical
---   bytes: 'roundTripMstgBytes' re-freezes and demands byte identity.
+--   bytes, and @.bmstg@ is the binary projection of the same module:
+--   'roundTripMstgBytes' re-freezes through 'thawAnyLossless' and
+--   demands byte identity on either leg (w289-g10).
 -- * 'PhaseMstgOpt': the shared 6-pass 'MstgOpt' pipeline
 --   ('runMstgOptPhase', lint boundary on) under the caller's target
 --   profile.
@@ -143,7 +145,7 @@ import MstgAst
 import MstgTotal (indexList)
 import MstgBridge (fromJstgDoc)
 import MstgCasHasher (hashRaw, hashToHex)
-import MstgCodec (freezeBinary, freezeText, thawAny, thawBinary, thawText, utf8ToString)
+import MstgCodec (freezeBinary, freezeText, thawAny, thawAnyLossless, thawBinary, thawText, utf8ToString)
 import System.IO (hFlush, hSetBinaryMode, stdin, stdout)
 import MstgDriverPipeline (driverOutputName, parseOptMstg, resolvePasses)
 import MstgLint (lintModule, malformedBinderInput)
@@ -425,17 +427,27 @@ decodeInputBytes profile lang bytes =
     LangJstg -> decodeJstgBytes profile bytes)
     >>= lintChecked
 
--- | Canonical round trip: thaw the bytes and re-freeze, demanding byte
--- identity with the input. A canonical @.mstg@\/@.mstg.sexpr@ file
--- satisfies this exactly; anything else is refused with its thaw error
--- or a mismatch diagnostic.
+-- | Canonical lossless round trip (w289-g10): thaw through the
+-- shared auto-detecting door 'thawAnyLossless', demanding byte
+-- identity with the input on either projection. A canonical
+-- @.mstg@\/@.mstg.sexpr@ text stream and a canonical @.bmstg@
+-- binary stream both satisfy this exactly, so a stage can re-enter
+-- whichever projection the previous pipe stage emitted; empty,
+-- truncated-magic, non-canonical, truncated-payload and
+-- trailing-byte streams are refused fail-closed. The returned
+-- flag is always 'True' on success (kept for the established
+-- call shape): acceptance itself is the canonicality verdict.
 roundTripMstgBytes :: BS.ByteString -> Either String (MstgModule, Bool)
 roundTripMstgBytes bytes = do
-  mm <- thawText bytes
-  let refrozen = freezeText mm
-  if refrozen == bytes
-    then Right (mm, True)
-    else Left "round-trip: re-frozen .mstg bytes differ from the input (not canonical)"
+  mm <- thawAnyLossless bytes
+  Right (mm, True)
+
+-- See Note [W289 lossless pipe re-entry] in "MstgCodec": this door
+-- previously thawed text only ('thawText' + 'freezeText' check),
+-- so a canonical @.bmstg@ stream from @--dump-bmstg -@ was refused
+-- by the unified phase pipe even though the binary codec round
+-- trips it losslessly. Sharing 'thawAnyLossless' makes the unified
+-- pipe and @ghc-ir-pipe@ accept exactly the same re-entry streams.
 
 -- ---------------------------------------------------------------------------
 -- Lint-guarded cleanup: dead bindings + small-wrapper inlining
