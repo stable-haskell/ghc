@@ -60,6 +60,11 @@ import java.util.Set;
  * growable {@code ArrayList}); and the refusing emitter keeps its exact
  * {@code IllegalStateException} contract (Codegen-owned dispatch cannot
  * live in a plain emitter).
+ *
+ * <p>w293-e04: the handler adopts the deferred budget
+ * {@code CodegenCtx.requireMethodCode} and outlines every cold refusal
+ * (see the w293-e04 trim note below), keeping the per-site emit body
+ * free of eager owner rendering and string-concat refusals.
  */
 public final class UnpackClosureFamily implements PrimopFamilySpi {
   @Override
@@ -151,39 +156,67 @@ public final class UnpackClosureFamily implements PrimopFamilySpi {
     return args == null ? List.of() : args;
   }
 
+  /*
+   * Note [W293 Unpack Hot Emit Trim]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * w293-e04: the emit handler's hot path carries only the deferred budget
+   * check (`ctx.requireMethodCode`, one int compare; see CodegenCtx) and
+   * the straight-line RTS call. Every refusal — arity, result count,
+   * non-reference carrier, out-of-range slot — is outlined below, so no
+   * string concatenation or exception construction inflates the emit body
+   * that runs per `unpackClosure#` site. The `CodeBuilder` calls are
+   * chained (each returns the builder) instead of repeated
+   * statement-plus-pop calls, trimming host bytecode while emitting the
+   * identical target sequence. Refusal types and texts are unchanged.
+   */
+  /** Cold arity/result gate: one argument and three results, exactly as before. */
+  private static void requireShape(String name, List<Arg> args, OpE op) throws Codegen.Failure {
+    if (args.size() != 1) {
+      throw new Codegen.Failure(name + " expects one argument");
+    }
+    // Null result list refuses here instead of the JVM's own NPE (W207).
+    if (op.resultReps() == null || op.resultReps().size() != 3) {
+      throw new Codegen.Failure(name + " expects three results");
+    }
+  }
+
+  /** Cold refusal for a non-reference (or word-constant) closure carrier. */
+  private static Codegen.Failure refuseNonRef(String name) {
+    return new Codegen.Failure(name + " closure expects a reference local");
+  }
+
+  /** Cold slot-range gate; returns the slot unchanged when in bounds. */
+  private static int requireSlot(String name, int slot) throws Codegen.Failure {
+    if (slot < 0 || slot > MAX_LOCAL) {
+      throw refuseSlot(name + " closure", slot);
+    }
+    return slot;
+  }
+
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */
-  private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String what)
+  private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String name)
       throws Codegen.Failure {
     Codegen.Val v = ctx.argVal(args.get(i), m);
     if (!v.ref() || v.local() == null) {
-      throw new Codegen.Failure(what + " expects a reference local");
+      throw refuseNonRef(name);
     }
-    int slot = v.local().slot();
-    if (slot < 0 || slot > MAX_LOCAL) {
-      throw refuseSlot(what, slot);
-    }
-    return slot;
+    return requireSlot(name, v.local().slot());
   }
 
   /** Dispatch a straight-line RTS status on the stack: {@code FAULT} returns. */
   private static void dispatchSimple(CodeBuilder cb) {
     Label notFault = cb.newLabel();
-    cb.dup();
-    cb.ldc(Abi.FAULT);
-    cb.if_icmpne(notFault);
-    cb.ireturn();
-    cb.labelBinding(notFault);
-    cb.pop();
+    cb.dup().ldc(Abi.FAULT).if_icmpne(notFault).ireturn().labelBinding(notFault).pop();
   }
 
   /** Read {@code f.r[index]} into a fresh reference local. */
   private static Codegen.Local readRef(CodeBuilder cb, Codegen.Method m, int index) {
     Codegen.Local r = m.alloc(true);
-    cb.aload(1);
-    cb.getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR);
-    cb.ldc(index);
-    cb.aaload();
-    cb.astore(r.slot());
+    cb.aload(1)
+        .getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR)
+        .ldc(index)
+        .aaload()
+        .astore(r.slot());
     return r;
   }
 
@@ -200,27 +233,18 @@ public final class UnpackClosureFamily implements PrimopFamilySpi {
     Objects.requireNonNull(m, "unpackclosure unpackClosure# method must not be null");
     Objects.requireNonNull(ctx, "unpackclosure unpackClosure# context must not be null");
     List<Arg> args = handlerArgs(op);
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
-    if (args.size() != 1) {
-      throw new Codegen.Failure(name + " expects one argument");
-    }
-    // W207: the null-result-list disjunct keeps the pinned
-    // `resultReps().size() != 3` refusal shape while failing closed on a
-    // null list instead of the JVM's own NullPointerException.
-    if (op.resultReps() == null || op.resultReps().size() != 3) {
-      throw new Codegen.Failure(name + " expects three results");
-    }
-    int closure = refArg(ctx, args, 0, m, name + " closure");
+    // w293-e04: deferred budget (CodegenCtx.requireMethodCode) — the owner
+    // pretty string is rendered only on the over-budget failure path.
+    ctx.requireMethodCode(name, 192);
+    requireShape(name, args, op);
+    int closure = refArg(ctx, args, 0, m, name);
     boolean nonTail = !(k instanceof Codegen.Tail);
     ctx.pushReturnFrameIfNeeded(k, m);
     CodeBuilder cb = m.cb;
-    cb.aload(1);
-    cb.aload(closure);
-    cb.invokestatic(CD_OPS, "unpack", MT_UNPACK);
+    cb.aload(1).aload(closure).invokestatic(CD_OPS, "unpack", MT_UNPACK);
     dispatchSimple(cb);
     if (nonTail) {
-      cb.ldc(Abi.RETURN);
-      cb.ireturn();
+      cb.ldc(Abi.RETURN).ireturn();
       return;
     }
     // B3: one fixed-size triple (no growable ArrayList on the emit path).

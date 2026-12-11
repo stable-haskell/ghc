@@ -67,6 +67,18 @@ public interface CodegenCtx {
    * one by one (misc-b3: `ConcurrencyFamily.emitYieldBlocking`); behavior
    * is pinned by `PerfCodegenMiscB3Check` (`positive-ctx-deferred-budget`
    * and `negative-ctx-budget-message`).
+   *
+   * <p>w293-e04: `UnpackClosureFamily.emitUnpackClosure` adopts this
+   * deferred budget (replacing its eager
+   * `ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192)`), joining
+   * the outlined cold shape guards in that family (see Note [W293 Unpack
+   * Hot Emit Trim] there) and the 35 B hot helpers in `Codegen.Method`
+   * (see Note [W293 Hot Allocator Inline Fit] in Codegen). The method
+   * body stays a single constant compare plus a cold outlined refusal
+   * (13 B), so Graal's 35 B MaxInlineSize and C2's frequent-inline budget
+   * both admit it at every `unpackClosure#` emission site; the owner
+   * string is rendered only when the 65535 budget is actually exceeded,
+   * with the identical attributed refusal text.
    */
   /**
    * Budget {@code codeBytes} against {@link ClassLimits#METHOD_CODE_MAX},

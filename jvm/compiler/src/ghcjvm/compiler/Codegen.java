@@ -3849,10 +3849,22 @@ final class Codegen {
       return Codegen.this;
     }
 
+    /*
+     * Note [W293 Hot Allocator Inline Fit]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * w293-e04: `alloc`/`allocLane` run per emitted local on the compiler
+     * hot path, so they stay under Graal's 35 B MaxInlineSize: the slot and
+     * lane facts are captured in locals once (no second `next` field read,
+     * no `Local` temp store/reload) and the width update reads them back.
+     * Cold refusals in `rewindSlots`/`local`/`bind` are outlined into
+     * private helpers below, so the hot bodies carry no string-concat or
+     * exception construction and also fit 35 B. Semantics are unchanged:
+     * slot sequences, refusal types, and refusal texts are identical.
+     */
     Local alloc(boolean ref) {
-      Local l = new Local(next, ref);
-      next += ref ? 1 : 2;
-      return l;
+      int slot = next;
+      next = slot + (ref ? 1 : 2);
+      return new Local(slot, ref);
     }
 
     /**
@@ -3861,9 +3873,10 @@ final class Codegen {
      * other lane two. Ordinary lanes allocate exactly as {@link #alloc}.
      */
     Local allocLane(Rep rep) {
-      Local l = new Local(next, rep.isRef());
-      next += FloatLaneLowering.slotSize(rep);
-      return l;
+      boolean ref = rep.isRef();
+      int slot = next;
+      next = slot + FloatLaneLowering.slotSize(rep);
+      return new Local(slot, ref);
     }
 
     /*
@@ -3895,9 +3908,24 @@ final class Codegen {
     /** w284-s3c: reuse slots at/above {@code cp} (see Note above); refuses bad checkpoints. */
     void rewindSlots(int cp) throws Failure {
       if (cp < 2 || cp > next) {
-        throw new Failure("slot checkpoint " + cp + " outside [2, " + next + "]");
+        throw refuseRewind(cp, next);
       }
       next = cp;
+    }
+
+    /** w293-e04: cold rewind refusal outlined off the hot path (see the w293-e04 allocator note above). */
+    private static Failure refuseRewind(int cp, int next) {
+      return new Failure("slot checkpoint " + cp + " outside [2, " + next + "]");
+    }
+
+    /** w293-e04: cold unbound-local refusal outlined off the hot path. */
+    private static Failure refuseUnbound(Ident id) {
+      return new Failure("local " + id + " is not in scope in this block");
+    }
+
+    /** w293-e04: cold multi-representation binder refusal outlined off the hot path. */
+    private static Failure refuseMultiRep(Binder b) {
+      return new Failure("binder " + b.id() + " has several representations");
     }
 
     Local bind(Binder b) throws Failure {
@@ -3906,7 +3934,7 @@ final class Codegen {
         return null; // zero-width / State#
       }
       if (b.reps().size() > 1) {
-        throw new Failure("binder " + b.id() + " has several representations");
+        throw refuseMultiRep(b);
       }
       Local l = alloc(b.reps().get(0).isRef());
       locals.put(b.id().key(), l);
@@ -3921,7 +3949,7 @@ final class Codegen {
     Local local(Ident id) throws Failure {
       Local l = locals.get(id.key());
       if (l == null) {
-        throw new Failure("local " + id + " is not in scope in this block");
+        throw refuseUnbound(id);
       }
       return l;
     }
