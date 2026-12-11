@@ -140,6 +140,7 @@ import System.IO (hFlush, hSetBinaryMode, stdin, stdout)
 import MstgDriverPipeline (driverOutputName, parseOptMstg, resolvePasses)
 import MstgLint (lintModule, malformedBinderInput)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, runMstgPipeline)
+import PkgCasFormat (pkgCasOptLevelTag)
 import PkgCasWriter (CasDagPlan (..), CasDagSpec (..), CasFingerprint (..), casKeyHex, casTargetKey, planCasDag)
 
 -- ---------------------------------------------------------------------------
@@ -316,6 +317,11 @@ parsePipeArgs = go defaultPipeOptions []
       | Just tier <- optTierForArg arg =
           go (opts {poOptSel = Just (optSelectionForTier tier)}) paths rest
       | "-O" `isPrefixOf` arg =
+          Left ("unsupported opt tier flag: " ++ arg ++ " (want -O0, -O1 or -O2)")
+      -- @--opt-O<n>@ is the long spelling of the @-O<n>@ tier door
+      -- (@--opt-O2 --emit-bmstg -@ composes like @-O2 --emit-bmstg -@);
+      -- any other @--opt-O...@ spelling fails closed, never degrades.
+      | "--opt-O" `isPrefixOf` arg =
           Left ("unsupported opt tier flag: " ++ arg ++ " (want -O0, -O1 or -O2)")
       | "-" `isPrefixOf` arg = Left ("unknown pipe flag: " ++ arg)
       | otherwise = go opts (arg : paths) rest
@@ -1470,10 +1476,12 @@ casProbeDag fp target store mms = do
 -- epoch\/DAG keys above bind fingerprint, target and exact module
 -- bytes, but a caller-built fingerprint may carry @cfOptLevel = 0@
 -- regardless of the tier actually run, so the tiered keys here bind
--- the tier twice over: 'optTierTarget' suffixes the target string fed
--- to 'casTargetKey', and @cfOptLevel@ is overridden with the tier
--- level. Either alone separates the tiers; together they stay
--- separated even if one binding site is bypassed. Switching tiers is
+-- the tier three times over: 'optTierTarget' suffixes the target string fed
+-- to 'casTargetKey', @cfOptLevel@ is overridden with the tier
+-- level, and 'PkgCasFormat.pkgCasOptLevelTag' is bound as a key
+-- component of the epoch key. Any one alone separates the tiers;
+-- together they stay separated even if one binding site is bypassed.
+-- Switching tiers is
 -- a clean miss (rebuild), never an error and never a stale serve.
 -- The tier also selects the pass pipeline through 'optSelectionForTier'
 -- (@-O0@: no passes; @-O1@: the cheap peephole pass only; @-O2@: the
@@ -1496,12 +1504,18 @@ optTierLevel Opt1 = 1
 optTierLevel Opt2 = 2
 
 -- | The tier an @-O@ flag spelling selects: @-O@ alone is the GHC
--- @-O1@ spelling; anything else (@-O3@, @-Ofast@, ...) is 'Nothing'.
+-- @-O1@ spelling, and the long @--opt-O<n>@ spellings (@--opt-O@ is
+-- @--opt-O1@) select the same tiers; anything else (@-O3@, @-Ofast@,
+-- @--opt-O3@, ...) is 'Nothing'.
 optTierForArg :: String -> Maybe OptTier
 optTierForArg "-O" = Just Opt1
 optTierForArg "-O0" = Just Opt0
 optTierForArg "-O1" = Just Opt1
 optTierForArg "-O2" = Just Opt2
+optTierForArg "--opt-O" = Just Opt1
+optTierForArg "--opt-O0" = Just Opt0
+optTierForArg "--opt-O1" = Just Opt1
+optTierForArg "--opt-O2" = Just Opt2
 optTierForArg _ = Nothing
 
 -- | Pass selection for a tier, in the 'PipeOptions' @poOptSel@ shape
@@ -1535,7 +1549,8 @@ optTierTarget target tier = target ++ "/" ++ optTierName tier
 casEpochKeyOpt :: CasFingerprint -> String -> OptTier -> MstgModule -> String
 casEpochKeyOpt fp target tier mm =
   casKeyHex (casTargetKey (fp {cfOptLevel = optTierLevel tier})
-    (optTierTarget target tier) (casDagUnitId mm) (encodeBmstgBytes mm) [])
+    (optTierTarget target tier) (casDagUnitId mm) (encodeBmstgBytes mm)
+    [pkgCasOptLevelTag (optTierLevel tier)])
 
 -- | Tier-scoped lookup: a hit under a different tier is a miss.
 casLookupEpochOpt :: CasFingerprint -> String -> OptTier -> CasStore -> MstgModule -> Maybe BS.ByteString

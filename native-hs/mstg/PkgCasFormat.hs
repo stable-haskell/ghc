@@ -61,6 +61,7 @@ module PkgCasFormat
   , wayAbiVersion
   , pkgCasSchemaVersion
   , pkgCasSchemaTag
+  , pkgCasOptLevelTag
   , pkgCasKnownFlags
   , maxReexportDepth
   , maxTypesynDepth
@@ -346,6 +347,17 @@ pkgCasSchemaTag = B.pack
   , 0x31, 0x3A, 0x31, 0x32, 0x38, 0x3A, 0x36, 0x34, 0x3A, 0x36, 0x34
   , 0x3A, 0x31, 0x32, 0x38
   ]
+
+-- | Canonical optimization-level component of the INV-COMP-008 cache
+-- key: @pkg-cas-opt\/1:<level>@ as UTF-8 bytes. Total over every
+-- 'Word8' level (the decimal rendering is injective), so tier-bound
+-- keys derived by 'UnifiedMstgPhasePipe.casEpochKeyOpt' can never
+-- alias across tiers even when a caller-built fingerprint carries a
+-- stale @cfOptLevel@. See Note [PkgCas INV-COMP-008 Fingerprint
+-- Inclusion] and Note [Opt-tier CAS isolation] in
+-- 'UnifiedMstgPhasePipe'.
+pkgCasOptLevelTag :: Word8 -> B.ByteString
+pkgCasOptLevelTag lvl = utf8Encode ("pkg-cas-opt/1:" ++ show lvl)
 
 -- | Mask of known header flag bits at offset @0x0A@. Any other bit
 -- is reserved and refused at open (corrupt-header fail-closed).
