@@ -25,10 +25,15 @@
 -- > ghc  --dump-mstg - INPUT...  canonical text .mstg of the same module to stdout
 -- > ghc  --emit-mstg - INPUT...  alias of @--dump-mstg -@ (stdout text .mstg)
 -- > ghc  -ddump-mstg INPUT...    same dump-to-stdout text .mstg door
+-- > ghc  -ddump-stg-final INPUT...  dump-to-stdout STG FINAL text .mstg door
+-- > ghc  --target=T [-ddump-mstg] [-ddump-stg-final] INPUT...  stderr dumps on
+-- >                         the compile doors (like -ddump-hi; see
+-- >                         Note [W280 -ddump-stg-final / -ddump-mstg parity])
 -- > ghc  --from-mstg - --to-target=T  stdin .bmstg/.mstg stage (UnifiedMstgPhasePipe) to one artifact
 -- > ghc  --from-bmstg - --to-target=T  strict stdin .bmstg stage (BMSTG magic required)
 -- > ghc  --make [--target=T]... [-c] [-j[N]] [-dynamic-too]
--- >                         [-haddock-opts OPT]... [-ddump-hi] [-iDIR]...
+-- >                         [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg]
+-- >                         [-ddump-stg-final] [-iDIR]...
 -- >                         [-o OUT | --out-dir DIR | -odir DIR]
 -- >                         [-hidir DIR] [--entry E] INPUT.hs...  (-j[N] bounds
 -- >                         concurrent module reads, -hidir writes one
@@ -89,11 +94,15 @@ import GHC.Driver.Daemon
   , classifyDaemonArgs
   , daemonUsage
   , dynamicTooSuffix
+  , dumpFlagArgRefusal
+  , dumpStgFinalPresent
   , ghcdHealth
   , ghcdVersion
   , haddockOptOf
   , irPipeStrictBmstg
   , isDumpHiFlag
+  , isDumpMstgFlag
+  , isDumpStgFinalFlag
   , isDynamicTooFlag
   , isHaddockOptsFlag
   , isParallelFlag
@@ -390,14 +399,14 @@ main = do
 unifiedUsageLines :: [String]
 unifiedUsageLines =
   [ daemonUsage
-  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] INPUT... | --make [--target=T]... [-c] [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
+  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] INPUT... | --make [--target=T]... [-c] [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | -ddump-stg-final INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
   ]
 
 infoLines :: [String]
 infoLines =
   [ ghcdVersion
   , "backends: " ++ intercalate " " backendNames
-  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --emit-bmstg --dump-mstg --emit-mstg -ddump-mstg --from-mstg --from-bmstg --to-target --make -c -j -dynamic-too -haddock-opts -ddump-hi -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
+  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --emit-bmstg --dump-mstg --emit-mstg -ddump-mstg -ddump-stg-final --from-mstg --from-bmstg --to-target --make -c -j -dynamic-too -haddock-opts -ddump-hi -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
   , "os: " ++ SI.os
   , "arch: " ++ SI.arch
   , "build: cabal in-process (macOS/Linux)"
@@ -689,7 +698,10 @@ isTargetCompileArgs args = case targetArgRest args of
                 "-package-db", "--package-db", "-package", "--package",
                 "-hide-all-packages", "--hide-all-packages"]
         || isPkgFlagLike a || isOptFlagLike a || isParallelFlag a
-        || isDumpHiFlag a || isDynamicTooFlag a || isHaddockOptsFlag a
+        || isDumpHiFlag a || isDumpMstgFlag a || isDumpStgFinalFlag a
+        || isDynamicTooFlag a || isHaddockOptsFlag a
+        || "-ddump-mstg=" `isPrefixOf` a || "-ddump-stg-final=" `isPrefixOf` a
+        || "--ddump-mstg=" `isPrefixOf` a || "--ddump-stg-final=" `isPrefixOf` a
         || "-dynamic-too=" `isPrefixOf` a
         || "--entry=" `isPrefixOf` a || "--out-dir=" `isPrefixOf` a
         || "--stem=" `isPrefixOf` a || "-odir=" `isPrefixOf` a
@@ -917,6 +929,24 @@ dropPkgTokens (a : rest) = case pkgFlagOf a of
 -- exactly-one-file shape (pair or @=@ form) on the query door.
 -- See Note [W278 -dynamic-too / -haddock-opts / --show-iface parity]
 -- in 'GHC.Driver.Daemon'.
+--
+-- Note [W280 -ddump-stg-final / -ddump-mstg parity]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Both compile doors (@--target=@ and @--make@\/@-c@, vocabulary in
+-- 'GHC.Driver.Daemon') accept the boolean @-ddump-mstg@ and
+-- @-ddump-stg-final@: after a successful compile each lowered
+-- module's canonical text @.mstg@ goes to stderr, @-ddump-stg-final@
+-- under the 'stgFinalHeader' line, so its body is byte-identical to
+-- the @-ddump-mstg@ dump of the same modules and neither dump can
+-- corrupt the stdout artifact channel or change artifact bytes.
+-- Dumps render the modules handed to the pipeline (the final
+-- lowered STG\/MSTG units); optimizer passes inside the pipeline do
+-- not re-emit. As a first token @-ddump-stg-final@ keeps the
+-- stage-pipe dump-to-stdout door (header plus the @-ddump-mstg@
+-- stdout body). @=@ forms refuse fail-closed. @--show-iface@ (pair
+-- and @=@ forms) round-trips the @-hidir@ files these compiles
+-- write. See Note [W280 -ddump-stg-final / -ddump-mstg
+-- compile-door parity] in 'GHC.Driver.Daemon'.
 
 data CompileCfg = CompileCfg
   { ccEntry :: String
@@ -931,12 +961,14 @@ data CompileCfg = CompileCfg
   , ccHideAll :: Bool
   , ccJobs :: Int
   , ccDumpHi :: Bool
+  , ccDumpMstg :: Bool
+  , ccDumpStgFinal :: Bool
   , ccDynamicToo :: Bool
   , ccHaddockOpts :: [String]
   } deriving (Eq, Show)
 
 defaultCompileCfg :: CompileCfg
-defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False []
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False False []
 
 -- | First ill-formed @-haddock-opts@ operand, if any.
 -- See Note [W278 -dynamic-too/-haddock-opts parity].
@@ -991,6 +1023,9 @@ parseCompileOpts = go defaultCompileCfg []
           Left why -> Left why
           Right n -> go (cfg {ccJobs = n}) inputs rest
       | isDumpHiFlag a = go (cfg {ccDumpHi = True}) inputs rest
+      | Just why <- dumpFlagArgRefusal a = Left why
+      | isDumpMstgFlag a = go (cfg {ccDumpMstg = True}) inputs rest
+      | isDumpStgFinalFlag a = go (cfg {ccDumpStgFinal = True}) inputs rest
       | Just why <- dynamicTooArgRefusal a = Left why
       | isDynamicTooFlag a = go (cfg {ccDynamicToo = True}) inputs rest
       | Just v <- haddockOptOf a = optEq cfg inputs "-haddock-opts" v rest (\v c -> c {ccHaddockOpts = ccHaddockOpts c ++ [v]})
@@ -1257,6 +1292,25 @@ whenDumpHi cfg txt
   | ccDumpHi cfg = hPutStr stderr (B8.unpack txt)
   | otherwise = pure ()
 
+-- | Header line of a @-ddump-stg-final@ dump (compile doors and
+-- the standalone stage door). See Note [W280 -ddump-stg-final /
+-- -ddump-mstg parity].
+stgFinalHeader :: String
+stgFinalHeader = "==================== STG FINAL ===================="
+
+-- | @-ddump-mstg@ / @-ddump-stg-final@: canonical text @.mstg@ of
+-- each lowered module to stderr (stdout is the artifact channel);
+-- the stg-final body is the mstg text under 'stgFinalHeader'.
+-- See Note [W280 -ddump-stg-final / -ddump-mstg parity].
+emitDumpStgMstg :: CompileCfg -> [MstgModule] -> IO ()
+emitDumpStgMstg cfg modules = mapM_ emitOne modules
+  where
+    emitOne mm = do
+      when (ccDumpMstg cfg) (hPutStr stderr (B8.unpack (freezeText mm)))
+      when (ccDumpStgFinal cfg)
+        (hPutStr stderr (stgFinalHeader ++ "\n" ++ B8.unpack (freezeText mm)))
+    when p act = if p then act else pure ()
+
 -- | @GHCD-HI 1@ text for one module with explicit unit and binders.
 -- See Note [W276 --make multi-target].
 hiTextForBinders :: String -> String -> [String] -> B.ByteString
@@ -1397,6 +1451,7 @@ targetCompileMain args = do
   arts <- eitherOrRefuse (compileModulesToTargets opts modules)
   hints <- mapM hiHintOf inputs
   emitHiFiles cfg hints modules
+  emitDumpStgMstg cfg modules
   emitArtifacts cfg arts
 
 -- | Write one artifact file, refusing fail-closed (clean message, no
@@ -1577,6 +1632,9 @@ parseMakeOpts = go defaultMakeCfg []
           Left why -> Left why
           Right n -> go (cfg {mkCfg = (mkCfg cfg) {ccJobs = n}}) inputs rest
       | isDumpHiFlag a = go (cfg {mkCfg = (mkCfg cfg) {ccDumpHi = True}}) inputs rest
+      | Just why <- dumpFlagArgRefusal a = Left why
+      | isDumpMstgFlag a = go (cfg {mkCfg = (mkCfg cfg) {ccDumpMstg = True}}) inputs rest
+      | isDumpStgFinalFlag a = go (cfg {mkCfg = (mkCfg cfg) {ccDumpStgFinal = True}}) inputs rest
       | Just why <- dynamicTooArgRefusal a = Left why
       | isDynamicTooFlag a = go (cfg {mkCfg = (mkCfg cfg) {ccDynamicToo = True}}) inputs rest
       | Just v <- haddockOptOf a = optEq cfg inputs "-haddock-opts" v rest (\v c -> c {mkCfg = (mkCfg c) {ccHaddockOpts = ccHaddockOpts (mkCfg c) ++ [v]}})
@@ -1845,6 +1903,7 @@ makeMain args = do
           opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
       arts <- eitherOrRefuse (compileModulesToTargets opts modules)
       emitMakeHiFiles cfg (makeUnitOf modules) topo
+      emitDumpStgMstg cfg modules
       emitArtifacts cfg arts
 
 -- | Root module names in argv order, deduplicated.
@@ -1917,6 +1976,7 @@ compileRoot mcfg cfg targets prof topo byName rootName = do
       opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
   arts <- eitherOrRefuse (compileModulesToTargets opts modules)
   emitMakeHiFiles cfg (makeUnitOf modules) closure
+  emitDumpStgMstg cfg modules
   mapM_ (\(TargetArtifact t bytes _mod) -> do
            _ <- eitherOrRefuse (verifyArtifact t bytes)
            writeFileChecked (compileOnlyPath cfg stem t) bytes
@@ -1989,6 +2049,7 @@ stagePipeMain :: [String] -> IO ()
 stagePipeMain rawArgs = do
   let args = normaliseIrPipeArgs rawArgs
       strictBmstg = irPipeStrictBmstg rawArgs
+      stgFinalDoor = dumpStgFinalPresent rawArgs
   (pkgCfg, noPkgs) <- eitherOrRefuse (extractPkgFlags args)
   _ <- validatePkgCfg pkgCfg >>= eitherOrRefuse
   (entry, optLvl, rest) <- eitherOrRefuse (extractEntryOpt noPkgs)
@@ -2026,7 +2087,10 @@ stagePipeMain rawArgs = do
         then writeBmstgStdoutBytes bytes
         else case decodeBmstgStreamChecked bytes of
           Left e -> refuseBackend e >> exitFailure
-          Right mm -> writeBytesStdout (freezeText mm)
+          Right mm -> writeBytesStdout
+            (if stgFinalDoor
+               then B.append (B8.pack (stgFinalHeader ++ "\n")) (freezeText mm)
+               else freezeText mm)
     (Nothing, False) ->
       refuseBackend "stage: want --emit-bmstg -/--dump-bmstg - or --from-mstg -/--from-bmstg - --to-target=T" >> exitFailure
 

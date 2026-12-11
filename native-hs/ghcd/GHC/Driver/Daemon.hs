@@ -45,6 +45,11 @@ module GHC.Driver.Daemon
     -- * W279 repeated --target accumulation vocabulary
   , multiTargetBackends
   , accumulateTargetSpellings
+    -- * W280 -ddump-stg-final / -ddump-mstg vocabulary
+  , isDumpMstgFlag
+  , isDumpStgFinalFlag
+  , dumpFlagArgRefusal
+  , dumpStgFinalPresent
   ) where
 
 import Data.Bits (complement, rotateR, shiftR, xor, (.&.), (.|.))
@@ -395,6 +400,7 @@ isStagePipeFlag x =
            , "--dump-bmstg", "--dump-mstg"
            , "--emit-mstg", "--emit-bmstg"
            , "-ddump-bmstg", "-ddump-mstg"
+           , "-ddump-stg-final", "--ddump-stg-final"
            , "--dump-bmstg-stdout", "--dump-mstg-stdout"
            , "--to-target" ]
     || any (`isPrefixOf` x)
@@ -427,6 +433,7 @@ normaliseIrPipeArgs (a : rest) = aliasOf a : normaliseIrPipeArgs rest
       | x == "--emit-bmstg" = "--dump-bmstg"
       | x == "--emit-mstg" = "--dump-mstg"
       | x == "--from-bmstg" = "--from-mstg"
+      | x == "-ddump-stg-final" || x == "--ddump-stg-final" = "-ddump-mstg"
       | "--emit-bmstg=" `isPrefixOf` x =
           "--dump-bmstg=" ++ drop (length "--emit-bmstg=") x
       | "--emit-mstg=" `isPrefixOf` x =
@@ -597,6 +604,63 @@ isShowIfaceFlag a = a == "--show-iface"
   || case showIfaceOf a of
        Just _fp -> True
        Nothing -> False
+
+-- Note [W280 -ddump-stg-final / -ddump-mstg compile-door parity]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The remaining dump vocabulary the compile doors refused before
+-- w280: the boolean @-ddump-mstg@ and @-ddump-stg-final@ (also the
+-- @--@ spellings this CLI accepts). On the @--target=@, @--make@
+-- and @-c@ doors both dump each lowered module's canonical text
+-- @.mstg@ ('freezeText' in the caller) to stderr -- never stdout,
+-- which carries artifact bytes -- exactly like @-ddump-hi@;
+-- @-ddump-stg-final@ additionally prefixes the @STG FINAL@ header
+-- the caller renders, so its body is byte-identical to the
+-- @-ddump-mstg@ dump of the same modules. As first tokens they
+-- keep their stage-pipe meaning: @-ddump-mstg@ dumps to stdout and
+-- @-ddump-stg-final@ dumps the same text to stdout under the
+-- header ('normaliseIrPipeArgs' rewrites it onto the shared stage
+-- parser; 'dumpStgFinalPresent' records the token so the caller
+-- adds the header). @=@ forms take no argument and refuse through
+-- 'dumpFlagArgRefusal', matching pinned @ghc@. See Note
+-- [W280 -ddump-stg-final / -ddump-mstg parity] in 'GhcdMain'.
+
+-- | Whether a token is the @-ddump-mstg@ flag (bare forms only).
+--
+-- See Note [W280 -ddump-stg-final / -ddump-mstg compile-door parity].
+isDumpMstgFlag :: String -> Bool
+isDumpMstgFlag a = a == "-ddump-mstg" || a == "--ddump-mstg"
+
+-- | Whether a token is the @-ddump-stg-final@ flag (bare forms only).
+--
+-- See Note [W280 -ddump-stg-final / -ddump-mstg compile-door parity].
+isDumpStgFinalFlag :: String -> Bool
+isDumpStgFinalFlag a = a == "-ddump-stg-final" || a == "--ddump-stg-final"
+
+-- | Refusal text for a @-ddump-mstg=ARG@\/@-ddump-stg-final=ARG@
+-- token (both boolean flags take no argument), 'Nothing' otherwise.
+--
+-- See Note [W280 -ddump-stg-final / -ddump-mstg compile-door parity].
+dumpFlagArgRefusal :: String -> Maybe String
+dumpFlagArgRefusal a
+  | "--ddump-stg-final=" `isPrefixOf` a =
+      Just ("-ddump-stg-final takes no argument: " ++ a)
+  | "-ddump-stg-final=" `isPrefixOf` a =
+      Just ("-ddump-stg-final takes no argument: " ++ a)
+  | "--ddump-mstg=" `isPrefixOf` a =
+      Just ("-ddump-mstg takes no argument: " ++ a)
+  | "-ddump-mstg=" `isPrefixOf` a =
+      Just ("-ddump-mstg takes no argument: " ++ a)
+  | otherwise = Nothing
+
+-- | Whether argv carries a bare @-ddump-stg-final@ token (before
+-- @--@, after which tokens are file names).
+--
+-- See Note [W280 -ddump-stg-final / -ddump-mstg compile-door parity].
+dumpStgFinalPresent :: [String] -> Bool
+dumpStgFinalPresent [] = False
+dumpStgFinalPresent ("--" : _rest) = False
+dumpStgFinalPresent (a : rest) =
+  isDumpStgFinalFlag a || dumpStgFinalPresent rest
 
 dropPfx :: String -> String -> Maybe String
 dropPfx pfx s
