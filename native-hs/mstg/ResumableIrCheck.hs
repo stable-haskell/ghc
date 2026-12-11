@@ -24,6 +24,8 @@ import PhasePipeline
 import MiscompileBisector
 import qualified Jstg.Ast as Ast
 import qualified Jstg.Json as Json
+import MstgAst (MstgModule (..))
+import qualified MstgCodec as Mc
 
 -- ------------------------------------------------------------ harness
 
@@ -54,6 +56,8 @@ main = do
   ref <- newIORef (Tally 0 0 0)
   putStrLn "== round-trip identity =="
   roundTripChecks ref
+  putStrLn "== mstg pipe round-trips =="
+  mstgPipeChecks ref
   putStrLn "== metadata preservation =="
   metadataChecks ref
   putStrLn "== lint negatives =="
@@ -125,6 +129,77 @@ roundTripChecks ref = do
   rtBoth ref "stg-empty" (StgModule "Empty" [] [])
   rtBoth ref "ustg-empty" (UstgModule "Empty" [] [])
   rtBoth ref "cmm-empty" (CmmModule "Empty" [])
+
+-- ------------------------------------------------------------ mstg pipe
+
+-- | The @ghc | ghc@ pipe contract at codec level (w282-s8c), mirroring
+-- @ResumableIrPipeMain.thawMstgPipe@: canonical @.bmstg@/@.mstg@ bytes
+-- thaw and re-freeze bit-exact ('Mc.thawAny' is the pipe's re-entry
+-- door), cross-format conversion agrees, and malformed magic/version
+-- or framing refuses fail-closed.
+mstgPipeChecks :: IORef Tally -> IO ()
+mstgPipeChecks ref = do
+  let m = MstgModule "probe" "PipeRt" "jvm25" "3.0"
+            [("k", Json.JStr "v")] [("a", "note")] [] [] [] []
+      bin = Mc.freezeBinary m
+      txt = Mc.freezeText m
+      magic = BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47, 0x03, 0x00, 0x00]
+  checkEq ref "mstg/bin-magic" magic (BS.take 8 bin)
+  case Mc.thawAny bin of
+    Right m2 -> do
+      checkEq ref "mstg/bin-value" m m2
+      checkEq ref "mstg/bin-bit-exact" bin (Mc.freezeBinary m2)
+      checkEq ref "mstg/bin-to-txt" txt (Mc.freezeText m2)
+    Left e -> check ref ("mstg/bin-bit-exact: " ++ e) False
+  case Mc.thawAny txt of
+    Right m2 -> do
+      checkEq ref "mstg/txt-value" m m2
+      checkEq ref "mstg/txt-bit-exact" txt (Mc.freezeText m2)
+      checkEq ref "mstg/txt-to-bin" bin (Mc.freezeBinary m2)
+    Left e -> check ref ("mstg/txt-bit-exact: " ++ e) False
+  -- Canonicality gate: the binary leg re-freezes identically or refuses.
+  check ref "mstg/bin-canonical"
+    (Mc.roundTripBinaryBytes bin == Right m)
+  mapM_ (expectRefused ref) badStreams
+  where
+    expectRefused r (nm, bad) = check r ("mstg/refuse-" ++ nm)
+      (case Mc.thawAny bad of Left _ -> True; Right _ -> False)
+    bumpAt :: Int -> BS.ByteString -> BS.ByteString
+    bumpAt i bs = BS.pack (go 0 (BS.unpack bs))
+      where
+        go _ [] = []
+        go j (b : rest) = (if j == i then b + 1 else b) : go (j + 1) rest
+    flipAt = bumpAt
+    badStreams =
+      [ ("empty", BS.empty)
+      , ("magic-flip", flipAt 0 wbin)
+      , ("magic-5th", flipAt 4 wbin)
+      , ("version-2", (BS.take 5 wmagic `BS.append` BS.pack [2, 0, 0])
+          `BS.append` BS.drop 8 wbin)
+      , ("version-4", (BS.take 5 wmagic `BS.append` BS.pack [4, 0, 0])
+          `BS.append` BS.drop 8 wbin)
+      , ("minor-1", (BS.take 7 wmagic `BS.append` BS.pack [1])
+          `BS.append` BS.drop 8 wbin)
+      , ("prefix-B", BS.pack [0x42])
+      , ("trunc-header5", BS.take 5 wbin)
+      , ("trunc-header7", BS.take 7 wbin)
+      , ("trunc-payload", BS.take (BS.length wbin - 3) wbin)
+      , ("trailing", wbin `BS.append` BS.pack [0])
+      , ("txt-version", flipFirst3 wtxt)
+      , ("txt-tag", flipAt 1 wtxt)
+      , ("garbage", BS.pack (map (toEnum . fromEnum) "hello"))
+      ]
+    -- First '3' in the canonical text is the envelope version.
+    flipFirst3 bs = BS.pack (go (BS.unpack bs))
+      where
+        go [] = []
+        go (b : rest) = (if b == 0x33 then 0x34 else b)
+          : if b == 0x33 then rest else go rest
+    wbin = Mc.freezeBinary (MstgModule "probe" "PipeRt" "jvm25" "3.0"
+            [("k", Json.JStr "v")] [("a", "note")] [] [] [] [])
+    wtxt = Mc.freezeText (MstgModule "probe" "PipeRt" "jvm25" "3.0"
+            [("k", Json.JStr "v")] [("a", "note")] [] [] [] [])
+    wmagic = BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47, 0x03, 0x00, 0x00]
 
 -- ------------------------------------------------------------ metadata
 

@@ -56,7 +56,7 @@ import LlvmBitcodeWriter (encodeModule)
 import MstgLlvmMultiLink (unionAgreeing)
 import MstgAst (MstgModule, TargetProfile, jvm25Profile, llvmPhaseBProfile)
 import MstgBridge (fromJstgDoc, toJstgDoc)
-import MstgCodec (freezeBinary, freezeText, thawAny)
+import MstgCodec (freezeBinary, freezeText, roundTripBinaryBytes, thawAny)
 import qualified MstgLint as ML
 import MstgOpt
   ( MstgOptEnv (..), MstgToDo, defaultOptEnv, defaultPipeline, passName,
@@ -277,13 +277,23 @@ bmstgMagicBytes = BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47, 0x03, 0x00, 0x00]
 checkBmstgHeader :: BS.ByteString -> Either String ()
 checkBmstgHeader bs
   | BS.null bs = Left "empty MSTG stream refused"
+  | BS.length bs < BS.length bmstgMagicBytes
+      && BS.take (BS.length bs) bmstgMagicBytes == bs =
+      Left "bad .bmstg magic/version (want BMSTG\\x03\\x00\\x00)"
   | BS.take 5 bs == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47]
       && BS.take 8 bs /= bmstgMagicBytes =
       Left "bad .bmstg magic/version (want BMSTG\\x03\\x00\\x00)"
   | otherwise = Right ()
 
+-- | Pipe thaw (w282-s8c): the binary leg goes through
+-- 'roundTripBinaryBytes', so an accepted @.bmstg@ stream re-freezes
+-- bit-exact on stdout (non-canonical framing refuses instead of
+-- silently normalizing); text streams keep the 'thawAny' door.
 thawMstgPipe :: BS.ByteString -> Either String MstgModule
-thawMstgPipe bs = checkBmstgHeader bs >> thawAny bs
+thawMstgPipe bs
+  | BS.take 5 bs == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47] =
+      checkBmstgHeader bs >> roundTripBinaryBytes bs
+  | otherwise = checkBmstgHeader bs >> thawAny bs
 
 -- | @opt-mstg@ pass resolution with the level door: an explicit
 -- @--opt=@ selection wins; otherwise @-O0@ means no passes and any
@@ -686,6 +696,19 @@ explicit @--opt=@ selection wins), while the identity stages stay
 identity unless a level >= 1 is present. 'checkBmstgHeader' gates
 every MSTG thaw: empty refused, @BMSTG@ streams must carry the exact
 @BMSTG\\x03\\x00\\x00@ header. Mirrored in @mstg-llvm-driver@.
+-}
+
+{-
+Note [W282 bit-exact pipe]
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+'thawMstgPipe' guarantees the stdin->stdout identity leg: binary
+streams must round-trip through 'roundTripBinaryBytes' (accepted
+@.bmstg@ re-freezes bit-exact; non-canonical framing refuses with
+empty stdout), the header gate also refuses truncated magic prefixes
+(any nonempty proper prefix of @BMSTG\\x03\\x00\\x00@), and canonical
+@mstg@ text re-emits bit-exact in its own format. Pinned by
+@test_goal0037_w282_resumable_ir_roundtrip_triad.py@ and the
+@mstgPipeChecks@ section of @ResumableIrCheck@.
 -}
 
 {-
