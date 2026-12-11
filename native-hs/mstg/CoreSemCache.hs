@@ -51,6 +51,8 @@ module CoreSemCache
   , cacheEpoch
   , defaultMaxEntries
   , defaultMaxBytes
+  , entryCostBytes
+  , symbolEntryBytes
   , lookupSemCache
   , lookupSemCacheEpoch
   , lookupSemSymbols
@@ -927,6 +929,35 @@ cacheStats (CoreSemCache v) = do
 entryBytes :: SemSummaryEntry -> Int
 entryBytes e = BS.length (semUnfolding e) + 256
 
+-- | Deterministic byte cost of one symbol sidecar row: strict
+-- UTF-8 lengths of its five text fields, the 64-digit @symSem@
+-- hex, and a fixed 96-byte allowance for the numeric fields, JSON
+-- keys and punctuation of the encoded row. An upper-bound estimate
+-- of the row's encoded size, identical on every run for equal
+-- input (no clock, no hash ordering).
+symbolEntryBytes :: SymbolEntry -> Int
+symbolEntryBytes s =
+  BS.length (utf8Bytes (symUnit s))
+  + BS.length (utf8Bytes (symModule s))
+  + BS.length (utf8Bytes (symOcc s))
+  + BS.length (utf8Bytes (symNs s))
+  + BS.length (utf8Bytes (symFile s))
+  + 64 + 96
+
+-- | Total byte cost charged against the cache byte bound for one
+-- entry PLUS its symbol rows (W295g01). The bound previously
+-- charged only 'entryBytes' (unfolding + 256), so an entry with
+-- arbitrarily large symbol rows was admitted under a tiny
+-- @cscMaxBytes@ and the in-memory bound silently leaked: the
+-- charged total stayed small while retained rows grew without
+-- limit. Cost is a pure strict fold, so identical
+-- @(entry, rows)@ pairs charge identically on every run and
+-- oversized pairs refuse deterministically at insert. With no
+-- rows the cost is exactly the historical 'entryBytes'.
+entryCostBytes :: SemSummaryEntry -> [SymbolEntry] -> Int
+entryCostBytes e syms =
+  entryBytes e + foldl' (\acc s -> acc + symbolEntryBytes s) 0 syms
+
 lookupSemCache :: CoreSemCache -> Hash256 -> Int -> IO (Maybe SemSummaryEntry)
 lookupSemCache cache@(CoreSemCache v) h proj = do
   epoch <- cscEpoch <$> readMVar v
@@ -964,9 +995,9 @@ lookupSemCacheEpoch (CoreSemCache v) epoch h proj = modifyMVar v $ \c ->
               -- @cscMaxBytes@, and inserting one here evicted innocent
               -- older entries (then itself) to chase an impossible fit.
               let (entries', bytes')
-                    | entryBytes e > cscMaxBytes c = (cscEntries c, cscBytes c)
+                    | entryCostBytes e syms > cscMaxBytes c = (cscEntries c, cscBytes c)
                     | otherwise = insertBounded (h, proj)
-                        (CacheEntry e syms (entryBytes e) now)
+                        (CacheEntry e syms (entryCostBytes e syms) now)
                         (cscEntries c) (cscBytes c) (cscMaxEntries c) (cscMaxBytes c)
                   c' = c { cscEntries = entries'
                          , cscBytes = bytes'
@@ -1000,7 +1031,7 @@ insertSemCache cache@(CoreSemCache v) e syms = do
 insertSemCacheEpoch :: CoreSemCache -> Word64 -> SemSummaryEntry -> [SymbolEntry] -> IO ()
 insertSemCacheEpoch (CoreSemCache v) epoch e syms = modifyMVar_ v $ \c -> do
   now <- getMonotonicTimeNSec
-  let eb = entryBytes e
+  let eb = entryCostBytes e syms
   if semProjIdx e < 0 || epoch /= cscEpoch c || eb > cscMaxBytes c
     then return c
     else do

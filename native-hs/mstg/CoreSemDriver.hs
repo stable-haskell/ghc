@@ -602,13 +602,28 @@ driverSemEpoch cfg = semEpochFor
     -- @-i DIR@ pair behind as a stray epoch component. Anything
     -- not provably path-only stays in the epoch: uncertainty
     -- partitions the cache (safe miss), never shares it.
+    --
+    -- W295g01: every remaining attached @-iDIR@ spelling (relative
+    -- @-isrc@, @-i=src@, absolute paths) is path-only too and is
+    -- now excluded, so equivalent sessions spelled @-i src@,
+    -- @-isrc@ or @-i=src@ derive ONE epoch and hit
+    -- deterministically instead of partitioning on spelling. The
+    -- two semantic lookalikes stay in the epoch (fail closed):
+    -- @-imacros@ (and any @-imacros*@ prefix form, whose argument
+    -- is preprocessor input) and the exact @-interactive@ flag.
+    -- A bare trailing @-i@ (path-list reset, semantic) also stays.
     epochFlags [] = []
     epochFlags ("-i" : _arg : rest) = epochFlags rest
     epochFlags (f : rest)
       | isAttachedInclude f = epochFlags rest
       | otherwise = f : epochFlags rest
-    isAttachedInclude ('-' : 'i' : c : _) = c == '/' || c == '.'
+    isAttachedInclude f@('-' : 'i' : _c : _)
+      | f == "-interactive" = False
+      | hasMacrosPrefix (drop 2 f) = False
+      | otherwise = True
     isAttachedInclude _ = False
+    hasMacrosPrefix ('m' : 'a' : 'c' : 'r' : 'o' : 's' : _) = True
+    hasMacrosPrefix _ = False
 
 hasherConfigOf :: DriverConfig -> Set String -> HasherConfig
 hasherConfigOf cfg home = defaultHasherConfig

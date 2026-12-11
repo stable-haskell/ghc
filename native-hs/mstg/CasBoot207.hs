@@ -144,6 +144,8 @@ module CasBoot207
   , validEpochHex
   , bootEpochDigest
   , verifyBootEpoch
+  , epochField
+  , utf8ByteLen
   ) where
 
 import qualified Data.ByteString as BS
@@ -903,10 +905,30 @@ hexLowerOf bs = go id 0
       15 -> 'f'
       _ -> '0'
 
+-- | Number of bytes in the strict UTF-8 encoding of a string
+-- (the same encoding 'bootEpochDigest' hashes). Strict tail
+-- recursion; every 'Char' contributes its encoded length.
+utf8ByteLen :: String -> Int
+utf8ByteLen = go 0
+  where
+    go acc [] = acc
+    go acc (c : cs) =
+      let acc' = acc + length (utf8EncodeChar c)
+      in acc' `seq` go acc' cs
+
 -- | Length-prefixed field: distinct field lists can never collide
 -- by concatenation ambiguity, even when a field contains ':'.
+-- The prefix counts UTF-8 /bytes/ (W295g01), not 'Char's: the
+-- hashed material is the UTF-8 byte stream, so an external
+-- verifier splitting that stream by the printed prefix must land
+-- exactly on field boundaries. The old character-count prefix
+-- understated every field containing a multi-byte character, so
+-- a byte-level verifier split mid-field and recomputed a
+-- different epoch than the Haskell one. ASCII fields are
+-- unchanged (byte length = character length), so ASCII-corpus
+-- epochs keep their previous values.
 epochField :: String -> String
-epochField s = show (length s) ++ ":" ++ s
+epochField s = show (utf8ByteLen s) ++ ":" ++ s
 
 -- | Corpus entries are epoch-worthy only when every path is
 -- non-empty, every path occurs exactly once, and both hashes are
@@ -939,7 +961,11 @@ bootEpochDigest entries
   | not (bootEpochEntriesWellFormed entries) = Nothing
   | otherwise = Just (EpochHex (hexLowerOf (sha256Bytes material)))
   where
-    sorted = sortOn (\(p, _, _) -> p) entries
+    -- Total canonical order (W295g01): path first, then both
+    -- hashes, so the ordering key is unique even before the
+    -- well-formedness re-check above has its say -- the digest
+    -- never depends on input permutation or sort stability.
+    sorted = sortOn (\(p, hs, hm) -> (p, hashHexText hs, hashHexText hm)) entries
     text = "cas-boot207-epoch/1"
       ++ concat [epochField p ++ epochField (hashHexText hs) ++ epochField (hashHexText hm)
                 | (p, hs, hm) <- sorted]
@@ -973,7 +999,10 @@ invariant under input permutation and changes under any content,
 dependency, or selection drift. The FNV-1a 'HashHex' layer is
 unchanged: FNV is an accelerator-grade content hash, while the
 epoch is the value a boot-archive link is verified against
-(INV-COMP-008), so it must be collision-resistant. Strictness is
+(INV-COMP-008), so it must be collision-resistant. W295g01: the
+length prefixes count UTF-8 bytes ('epochField' via
+'utf8ByteLen'), matching the hashed byte stream an external
+verifier parses; ASCII-corpus epochs are unchanged. Strictness is
 fail-closed at every boundary: 'parseEpochHex' accepts exactly 64
 lowercase hex characters, the empty corpus has no epoch
 ('Nothing', never a hash of nothing), and 'verifyBootEpoch'

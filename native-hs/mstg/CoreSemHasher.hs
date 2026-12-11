@@ -54,6 +54,8 @@ module CoreSemHasher
   , synthOptFacts
     -- * Primitives (tests / driver)
   , sha256
+  , frameEncs
+  , sccDigest
   , wlCanonicalOrder
   ) where
 
@@ -311,6 +313,39 @@ epochSalt cfg =
   where
     nominals = Set.toList (hcNominalTags cfg)
     homes = Set.toList (hcHomeModules cfg)
+
+-- | Length-prefixed framing of the canonical per-member encodings
+-- folded into one SCC digest. Each encoding is written as
+-- @len32 ++ bytes@ ('putBytes'), so the framed stream is injective
+-- in the encoding list: distinct lists never share a digest stream
+-- by concatenation split ambiguity.
+--
+-- Note [W295g01 Framed SCC Digest Encodings]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Both SCC digest sites previously folded
+-- @mconcat (map BB.byteString finalEncs)@ -- the raw encodings
+-- concatenated with no framing. Two different SCCs whose encoding
+-- lists split the same byte stream differently (e.g. @["ab","c"]@
+-- vs @["a","bc"]@ at the same member count) therefore shared one
+-- digest stream and hence one @H_sem@ \/ @H_adt@: the cache slot
+-- keyed by that digest would serve the first SCC's summary for the
+-- second (an unsafe hit, INV-COMP-008). Framing every member
+-- encoding restores injectivity of the digest input; identical
+-- SCCs in one epoch still hit deterministically. Epochs need no
+-- bump: the digest value itself changes, so pre-framing disk
+-- entries are simply unreachable under the new digests (safe
+-- miss, recompute), never served.
+frameEncs :: [BS.ByteString] -> BB.Builder
+frameEncs encs = mconcat (map putBytes encs)
+
+-- | Domain-separated SCC digest: @tag ++ epochSalt ++ varint k ++
+-- framed member encodings@ under SHA-256. Total: the member count
+-- is the length of the encoding list the caller supplies, every
+-- field is length-prefixed or fixed-width, and no partial lookup
+-- is involved.
+sccDigest :: Word8 -> HasherConfig -> Int -> [BS.ByteString] -> Hash256
+sccDigest t cfg k encs =
+  sha256 (buildStrict (tag t <> epochSalt cfg <> varint k <> frameEncs encs))
 
 putRole :: Role -> BB.Builder
 putRole Nominal = tag 0x01
@@ -1096,7 +1131,7 @@ hashTyConScc cfg tyDeps members@(tc0 : _) = do
       memberMap = Map.fromList [(getKey (TC.tyConUnique tc), tc) | tc <- members]
       memberBy u = Map.findWithDefault tc0 u memberMap
   (orderedU, finalEncs) <- resolveSccOrder uniqs preHashes outEdges encodeFinal
-  let digest = sha256 (buildStrict (tag 0x02 <> epochSalt cfg <> varint k <> mconcat (map BB.byteString finalEncs)))
+  let digest = sccDigest 0x02 cfg k finalEncs
   return TyConSccHash
     { thAdt = digest
     , thSlots = zip [memberBy u | u <- orderedU] [0 ..]
@@ -1332,7 +1367,7 @@ hashValueScc cfg valDeps tyDeps dataDeps members@(mb0 : _) = do
   (orderedU, finalEncs) <- resolveSccOrder uniqs preHashes outEdges encodeFinal
   let orderedBR = [memberBy u | u <- orderedU]
       -- 'finalEncs' already run in canonical slot order.
-      digest = sha256 (buildStrict (tag 0x03 <> epochSalt cfg <> varint k <> mconcat (map BB.byteString finalEncs)))
+      digest = sccDigest 0x03 cfg k finalEncs
       slots = zip orderedBR [0 ..]
       syms = concat
         [ collectMemberSyms digest b i rhs
