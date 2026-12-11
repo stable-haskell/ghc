@@ -201,6 +201,25 @@ public final class LoopBodyNormalizePass implements JstgPass {
    */
   private static final int MAX_GUARD_ARMS = 4;
 
+  /**
+   * Total primops allowed as a below-variant guard scrutinee (W292):
+   * scalar compares, bitwise/shift/mask arithmetic, width conversions,
+   * and {@code sizeof} length reads. {@code quot}/{@code rem}/{@code div}/
+   * {@code mod} lanes are deliberately absent: they can bottom, so a
+   * guard dispatching on them never qualifies as a hoistable read.
+   */
+  private static final Set<String> LOOP_TOTAL_PRIMOPS = Set.of(
+      "+#", "-#", "*#", "negateInt#", "andI#", "orI#", "xorI#", "notI#",
+      "uncheckedIShiftL#", "uncheckedIShiftRA#", "uncheckedIShiftRL#",
+      "==#", "/=#", "<#", "<=#", ">#", ">=#",
+      "plusWord#", "minusWord#", "timesWord#", "and#", "or#", "xor#", "not#",
+      "uncheckedShiftL#", "uncheckedShiftRL#",
+      "eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#",
+      "int2Word#", "word2Int#", "intToInt64#", "int64ToWord64#",
+      "word32ToWord#", "wordToWord32#", "word8ToWord#", "wordToWord8#",
+      "sizeofArray#", "sizeofMutableArray#", "sizeofSmallArray#",
+      "sizeofSmallMutableArray#", "sizeofByteArray#", "sizeofMutableByteArray#");
+
   @Override
   public String name() {
     return NAME;
@@ -386,6 +405,17 @@ public final class LoopBodyNormalizePass implements JstgPass {
             invLets = new ArrayList<>();
           }
           invLets.add(le);
+          peeled = le.body();
+        } else if (peeled instanceof LetE le && variantLets != null
+            && isPlainSingleLet(le)) {
+          // W292 induction normalization: a second (or later) variant
+          // header let -- e.g. a masked induction update
+          // ``m1 = andI#(a1, 255)`` below the accumulator update -- joins
+          // the variant chain in its original order instead of stopping
+          // the peel, so an invariant read below the whole chain still
+          // floats above the loop. Variant RHS mentions are re-gated by
+          // isHoistableBelowVariantLet against every chained key below.
+          variantLets.add(le);
           peeled = le.body();
         } else {
           break;
@@ -817,13 +847,67 @@ public final class LoopBodyNormalizePass implements JstgPass {
     }
     if (b instanceof CaseE c) {
       if (c.alts() == null || c.alts().size() != 1) {
-        return false;
+        return isPrimGuardReadShape(c);
       }
       Alt a = c.alts().get(0);
       return a != null && a.rhs() instanceof App app && app.fun() != null
           && app.args() != null && app.args().isEmpty();
     }
     return false;
+  }
+
+  /**
+   * W292 prim-guard read shape: a {@code prim} case with one {@code
+   * default} and up to three distinct {@code lit} arms over a single
+   * total-primop ({@link #LOOP_TOTAL_PRIMOPS}) scrutinee -- a shift-mask
+   * guard, a scalar compare dispatch, or a {@code sizeof} length check --
+   * every arm returning a bare variable force or a literal. The
+   * scrutinee primop cannot bottom and an invariant scrutinee selects
+   * the same arm every iteration; operand invariance itself is proven by
+   * {@link #isHoistableBelowVariantLet}. Duplicate literals, a missing
+   * default, a non-total scrutinee primop, and non-trivial arm bodies
+   * all fail closed. See Note [Invariant let hoist].
+   */
+  private static boolean isPrimGuardReadShape(CaseE c) {
+    if (c.altType() == null || !"prim".equals(c.altType().t())
+        || c.alts() == null || c.alts().size() < 2 || c.alts().size() > MAX_GUARD_ARMS
+        || !(c.scrut() instanceof OpE o) || o.op() == null || !"primop".equals(o.op().k())
+        || o.op().name() == null || !LOOP_TOTAL_PRIMOPS.contains(o.op().name())
+        || o.args() == null) {
+      return false;
+    }
+    for (Arg a : o.args()) {
+      if (!(a instanceof VarArg) && !(a instanceof LitArg)) {
+        return false;
+      }
+    }
+    int defaults = 0;
+    Set<String> litKeys = new HashSet<>();
+    for (Alt alt : c.alts()) {
+      if (alt == null || alt.rhs() == null) {
+        return false;
+      }
+      if ("default".equals(alt.c())) {
+        defaults++;
+      } else if ("lit".equals(alt.c()) && alt.lit() != null
+          && alt.lit().kind() != null && alt.lit().value() != null) {
+        if (!litKeys.add(alt.lit().kind() + "#" + alt.lit().value())) {
+          return false;
+        }
+      } else {
+        return false;
+      }
+      Expr rhs = alt.rhs();
+      while (rhs instanceof TickE t) {
+        rhs = t.body();
+      }
+      boolean bareForce = rhs instanceof App app && app.fun() != null
+          && app.args() != null && app.args().isEmpty();
+      if (!bareForce && !(rhs instanceof LitE)) {
+        return false;
+      }
+    }
+    return defaults == 1;
   }
 
   /**

@@ -188,7 +188,12 @@ public final class PeepholeLicmPass implements JstgPass {
       "uncheckedShiftL#", "uncheckedShiftRL#",
       "eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#",
       "int2Word#", "word2Int#", "intToInt64#", "int64ToWord64#",
-      "word32ToWord#", "wordToWord32#", "word8ToWord#", "wordToWord8#");
+      "word32ToWord#", "wordToWord32#", "word8ToWord#", "wordToWord8#",
+      // W292 length reads: array/ByteArray sizes are fixed at allocation
+      // (mutable arrays never resize), so a sizeof read over an already
+      // evaluated array value cannot bottom and is safe to share.
+      "sizeofArray#", "sizeofMutableArray#", "sizeofSmallArray#",
+      "sizeofSmallMutableArray#", "sizeofByteArray#", "sizeofMutableByteArray#");
 
   /**
    * Compare/conversion subset of {@link #LICM_TOTAL_PRIMOPS}, attributed
@@ -6457,73 +6462,121 @@ public final class PeepholeLicmPass implements JstgPass {
    * symbol, or literal recognition: gates are purely structural
    * ({@code ConRhs} plus scope membership).
    */
+  /** One plain-let spine level of {@link #tryFloatLoopInvariantAllocs}. */
+  private static final class SpineLevel {
+    private final List<String> ticks;
+    private final LetE let;
+    private final List<Bind> kept = new ArrayList<>();
+
+    private SpineLevel(List<String> ticks, LetE let) {
+      this.ticks = ticks;
+      this.let = let;
+    }
+  }
+
   private Expr tryFloatLoopInvariantAllocs(OptCtx ctx, LetE l) {
     Bind b = l.binds().get(0);
-    if (!(b.rhs() instanceof Closure c) || !isLoopFunctionClosure(c)
-        || !(c.body() instanceof LetE inner) || inner.rec() || inner.noEscape()) {
+    if (!(b.rhs() instanceof Closure c) || !isLoopFunctionClosure(c) || c.body() == null) {
+      return null;
+    }
+    // W292 spine float: peel up to three plain non-recursive,
+    // non-join-point let levels (ticks re-wrap at their own level) so an
+    // invariant compare / shift-mask guard / length read bound BELOW a
+    // variant accumulator let floats to the preheader too, exactly like
+    // the below-variant peel in LoopBodyNormalizePass. Variant binds stay
+    // at their level; every candidate still passes the blocked-set gate.
+    List<SpineLevel> levels = new ArrayList<>();
+    List<String> pendingTicks = null;
+    Expr core = c.body();
+    while (levels.size() < 3) {
+      while (core instanceof TickE t) {
+        if (pendingTicks == null) {
+          pendingTicks = new ArrayList<>();
+        }
+        pendingTicks.add(t.tick());
+        core = t.body();
+      }
+      if (core instanceof LetE le && !le.rec() && !le.noEscape()
+          && le.binds() != null && !le.binds().isEmpty()) {
+        levels.add(new SpineLevel(pendingTicks, le));
+        pendingTicks = null;
+        core = le.body();
+      } else {
+        break;
+      }
+    }
+    if (levels.isEmpty()) {
       return null;
     }
     String selfKey = b.binder().id().key();
     Set<String> loopInternal = argKeySet(c.args());
     loopInternal.add(selfKey);
     Set<String> allInnerKeys = new HashSet<>();
-    for (Bind ib : inner.binds()) {
-      allInnerKeys.add(ib.binder().id().key());
+    Map<String, Integer> innerKeyCounts = new HashMap<>();
+    for (SpineLevel lv : levels) {
+      for (Bind ib : lv.let.binds()) {
+        allInnerKeys.add(ib.binder().id().key());
+        innerKeyCounts.merge(ib.binder().id().key(), 1, Integer::sum);
+      }
     }
     Set<String> floatedKeys = new HashSet<>();
     boolean primopFloated = false;
     boolean compareFloated = false;
+    boolean guardFloated = false;
     boolean readFloated = false;
     List<Bind> floated = new ArrayList<>();
-    List<Bind> kept = new ArrayList<>();
-    Map<String, Integer> innerKeyCounts = new HashMap<>();
-    for (String k : allInnerKeys) {
-      innerKeyCounts.put(k, innerKeyCounts.getOrDefault(k, 0) + 1);
-    }
-    for (Bind ib : inner.binds()) {
-      String ibKey = ib.binder().id().key();
-      boolean primopThunk = isInvariantPrimopThunk(ib);
-      boolean readThunk = isInvariantUnboxedReadThunk(ib);
-      if ((!(ib.rhs() instanceof ConRhs) && !primopThunk && !readThunk)
-          || loopInternal.contains(ibKey)) {
-        kept.add(ib);
-        continue;
-      }
-      Set<String> blocked = new HashSet<>(loopInternal);
-      for (String k : allInnerKeys) {
-        if (!floatedKeys.contains(k)) {
-          blocked.add(k);
+    for (SpineLevel lv : levels) {
+      for (Bind ib : lv.let.binds()) {
+        String ibKey = ib.binder().id().key();
+        boolean primopThunk = isInvariantPrimopThunk(ib);
+        boolean readThunk = isInvariantUnboxedReadThunk(ib);
+        boolean guardThunk = isInvariantGuardThunk(ib);
+        if ((!(ib.rhs() instanceof ConRhs) && !primopThunk && !readThunk && !guardThunk)
+            || loopInternal.contains(ibKey)) {
+          lv.kept.add(ib);
+          continue;
         }
-      }
-      blocked.remove(ibKey);
-      // The entry body must not mention the floated key: the preheader
-      // wraps the loop, so an entry-side reference to an outer binding of
-      // the same key would be captured. Mentions elsewhere inside the loop
-      // need no gate: bound uses stay bound, sibling value uses observe the
-      // same closed-over-outer value, and nested-capture (free-list)
-      // entries keep resolving because the floated cell stays in scope
-      // above the loop — which is exactly what JstgVerify rule 3 requires.
-      // The key must also be unique in the inner group so no sibling
-      // shadows it.
-      if (!anyBlocked(floatFreeKeys(ib), blocked)
-          && !selfKey.equals(ibKey)
-          && innerKeyCounts.getOrDefault(ibKey, 0) == 1
-          && !occursFree(l.body(), ibKey, Set.of())) {
-        floated.add(ib);
-        primopFloated |= primopThunk;
-        compareFloated |= primopThunk && isCompareConvThunk(ib);
-        readFloated |= readThunk;
-        floatedKeys.add(ibKey);
-      } else {
-        kept.add(ib);
+        Set<String> blocked = new HashSet<>(loopInternal);
+        for (String k : allInnerKeys) {
+          if (!floatedKeys.contains(k)) {
+            blocked.add(k);
+          }
+        }
+        blocked.remove(ibKey);
+        // The entry body must not mention the floated key: the preheader
+        // wraps the loop, so an entry-side reference to an outer binding of
+        // the same key would be captured. Mentions elsewhere inside the loop
+        // need no gate: bound uses stay bound, sibling value uses observe the
+        // same closed-over-outer value, and nested-capture (free-list)
+        // entries keep resolving because the floated cell stays in scope
+        // above the loop — which is exactly what JstgVerify rule 3 requires.
+        // The key must also be unique in the spine so no sibling shadows it.
+        if (!anyBlocked(floatFreeKeys(ib), blocked)
+            && !selfKey.equals(ibKey)
+            && innerKeyCounts.getOrDefault(ibKey, 0) == 1
+            && !occursFree(l.body(), ibKey, Set.of())) {
+          floated.add(ib);
+          primopFloated |= primopThunk;
+          compareFloated |= primopThunk && isCompareConvThunk(ib);
+          guardFloated |= guardThunk;
+          readFloated |= readThunk;
+          floatedKeys.add(ibKey);
+        } else {
+          lv.kept.add(ib);
+        }
       }
     }
     if (floated.isEmpty()) {
       return null;
     }
-    Expr newInnerBody = kept.isEmpty()
-        ? inner.body()
-        : new LetE(inner.noEscape(), false, List.copyOf(kept), inner.body());
+    Expr newInnerBody = core;
+    for (int i = levels.size() - 1; i >= 0; i--) {
+      SpineLevel lv = levels.get(i);
+      Expr rebuilt = lv.kept.isEmpty() ? newInnerBody
+          : new LetE(lv.let.noEscape(), false, List.copyOf(lv.kept), newInnerBody);
+      newInnerBody = wrapTicks(lv.ticks, rebuilt);
+    }
+    newInnerBody = wrapTicks(pendingTicks, newInnerBody);
     List<Ident> newFree = new ArrayList<>();
     Set<String> added = new HashSet<>();
     for (Ident f : c.free()) {
@@ -6543,12 +6596,94 @@ public final class PeepholeLicmPass implements JstgPass {
     for (int i = floated.size() - 1; i >= 0; i--) {
       res = new LetE(false, false, List.of(floated.get(i)), res);
     }
-    String rule = compareFloated ? "licm-compare-float"
+    String rule = guardFloated ? "licm-shift-mask-guard-float"
+        : compareFloated ? "licm-compare-float"
         : primopFloated ? "licm-primop-float"
         : readFloated ? "licm-unboxed-read-float" : "licm-loop-alloc-float";
     ctx.recordMatch(NAME, rule);
     ctx.recordRewrite(NAME, rule);
     return res;
+  }
+
+  /** Re-wrap peeled profiling ticks (in peel order) around {@code body}. */
+  private static Expr wrapTicks(List<String> ticks, Expr body) {
+    Expr out = body;
+    if (ticks != null) {
+      for (int i = ticks.size() - 1; i >= 0; i--) {
+        out = new TickE(ticks.get(i), out);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * {@code licm-shift-mask-guard-float} candidate shape (W292): a pure
+   * zero-argument thunk whose (tick-unwrapped) body is a {@code prim}
+   * case with one {@code default} and up to three distinct {@code lit}
+   * arms over a single total primop scrutinee (a shift/mask/compare or
+   * sizeof length read in {@link #LICM_TOTAL_PRIMOPS}), every arm
+   * returning a bare variable force or a literal. The masking primop
+   * cannot bottom and the invariant scrutinee selects the same arm on
+   * every iteration, so sharing the memoized guard result across
+   * iterations is sound once the caller's blocked-set gate proves the
+   * operands loop-invariant. Duplicate literals, missing default,
+   * non-total scrutinee primops (quot/rem excluded), and effectful arm
+   * bodies all fail closed. See Note [Loop-invariant alloc float-out].
+   */
+  private static boolean isInvariantGuardThunk(Bind ib) {
+    if (!(ib.rhs() instanceof Closure c) || c.args() == null || !c.args().isEmpty()
+        || "jumped-to".equals(c.update()) || "single-entry".equals(c.update())) {
+      return false;
+    }
+    Expr body = c.body();
+    while (body instanceof TickE t) {
+      body = t.body();
+    }
+    if (!(body instanceof CaseE sc) || sc.altType() == null || !"prim".equals(sc.altType().t())
+        || sc.binder() == null || !isUnboxedBinder(sc.binder())
+        || sc.alts() == null || sc.alts().size() < 2 || sc.alts().size() > MAX_PRIM_GUARD_ARMS
+        || !(sc.scrut() instanceof OpE o) || o.op() == null || !"primop".equals(o.op().k())
+        || o.op().name() == null || !LICM_TOTAL_PRIMOPS.contains(o.op().name())
+        || o.args() == null || o.resultReps() == null || o.resultReps().size() != 1
+        || o.resultReps().get(0) == null) {
+      return false;
+    }
+    for (Arg a : o.args()) {
+      if (a instanceof VarArg va) {
+        if (va.id() == null || va.id().key() == null) {
+          return false;
+        }
+      } else if (!(a instanceof LitArg)) {
+        return false;
+      }
+    }
+    int defaults = 0;
+    Set<String> litKeys = new HashSet<>();
+    for (Alt alt : sc.alts()) {
+      if (alt == null || alt.rhs() == null) {
+        return false;
+      }
+      if ("default".equals(alt.c())) {
+        defaults++;
+      } else if ("lit".equals(alt.c()) && alt.lit() != null
+          && alt.lit().kind() != null && alt.lit().value() != null) {
+        if (!litKeys.add(alt.lit().kind() + "#" + alt.lit().value())) {
+          return false;
+        }
+      } else {
+        return false;
+      }
+      Expr rhs = alt.rhs();
+      while (rhs instanceof TickE t) {
+        rhs = t.body();
+      }
+      boolean bareForce = rhs instanceof App app && app.fun() != null
+          && app.fun().key() != null && app.args() != null && app.args().isEmpty();
+      if (!bareForce && !(rhs instanceof LitE)) {
+        return false;
+      }
+    }
+    return defaults == 1;
   }
 
   /**
