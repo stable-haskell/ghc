@@ -109,6 +109,10 @@ module UnifiedMstgPhasePipe
   , casDagPlanModulesOpt
   , casStoreDagModulesOpt
   , casProbeDagOpt
+  , moduleSignatureBytes
+  , casSigDagPlanModulesOpt
+  , casStoreSigDagModulesOpt
+  , casProbeSigDagOpt
   , StagePipeOpts (..)
   , defaultStagePipeOpts
   , parseStagePipeArgs
@@ -141,7 +145,7 @@ import MstgDriverPipeline (driverOutputName, parseOptMstg, resolvePasses)
 import MstgLint (lintModule, malformedBinderInput)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, runMstgPipeline)
 import PkgCasFormat (pkgCasOptLevelTag)
-import PkgCasWriter (CasDagPlan (..), CasDagSpec (..), CasFingerprint (..), casKeyHex, casTargetKey, planCasDag)
+import PkgCasWriter (CasDagPlan (..), CasDagSpec (..), CasFingerprint (..), CasIfaceDagSpec (..), casKeyHex, casTargetKey, planCasDag, planCasDagIface)
 
 -- ---------------------------------------------------------------------------
 -- Phase table: StgToMstg -> MstgOpt
@@ -1585,6 +1589,104 @@ casStoreDagModulesOpt fp target tier store mms =
 casProbeDagOpt :: CasFingerprint -> String -> OptTier -> CasStore -> [MstgModule] -> Either String ([MstgModule], CasStats)
 casProbeDagOpt fp target tier store mms =
   casProbeDag (fp {cfOptLevel = optTierLevel tier}) (optTierTarget target tier) store mms
+
+-- Note [Signature-selective CAS reuse]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The whole-module DAG keys above bind a dependent to its
+-- dependencies' whole-module keys, so any upstream edit (even a
+-- body-only one that cannot change downstream code) misses every
+-- dependent and forces a full -O2 re-optimization there.
+-- 'moduleSignatureBytes' projects a module onto its signature:
+-- unit/name, data-constructor and type-constructor tables,
+-- externals, top-level binder identities with their reps and
+-- exported flags, closure capture/argument shapes with type reps,
+-- and constructor-rhs arities; every body expression is stubbed to
+-- one constant and header/advisory envelopes are dropped. The
+-- cas*SigDag*Opt keys then run 'planCasDagIface' (Note
+-- [ModIface-Selective DAG Keys] in PkgCasWriter) under the tier
+-- namespace: an unchanged or body-only-edited upstream module keeps
+-- its signature key, so downstream dependents still hit and skip
+-- 'runMstgOptPhase'; a signature edit changes the interface key and
+-- deterministically misses the edited module and every transitive
+-- dependent, while unrelated modules still hit. A probe miss is the
+-- exact roster that must re-enter the -O2 pipeline; hits are reused
+-- bytes, never re-optimized.
+
+-- | Canonical bytes of a module's signature projection (see
+-- Note [Signature-selective CAS reuse]). Body-only edits are
+-- invisible here; binder, rep, table, or shape edits are not.
+moduleSignatureBytes :: MstgModule -> BS.ByteString
+moduleSignatureBytes mm =
+  encodeBmstgBytes mm
+    { mstgHeader = []
+    , mstgAdvisory = []
+    , mstgItems = map sigItem (mstgItems mm)
+    }
+  where
+    stubExpr = MLit (NumberLit "int" "0")
+    sigRhs (MClosure upd ccs free args _body typeReps deadEnd) =
+      MClosure upd ccs free args stubExpr typeReps deadEnd
+    sigRhs (MConRhs con ident args names) =
+      MConRhs con ident (map (const (MLitArg (NumberLit "int" "0"))) args) names
+    sigRhs (MThunk _body) = MThunk stubExpr
+    sigRhs (MSingleEntry _body) = MSingleEntry stubExpr
+    sigRhs (MSelector idx con _scrut) = MSelector idx con (MLitArg (NumberLit "int" "0"))
+    sigItem (MBindGroup recursive binds) =
+      MBindGroup recursive [MstgBind binder (sigRhs rhs) | MstgBind binder rhs <- binds]
+    sigItem (MStringItem binder text) = MStringItem binder text
+
+-- | Signature-selective DAG plan under a tier-namespaced target
+-- (see Note [Signature-selective CAS reuse]).
+casSigDagPlanModulesOpt :: CasFingerprint -> String -> OptTier -> [MstgModule] -> Either String [CasDagModulePlan]
+casSigDagPlanModulesOpt fp target tier mms = do
+  plans <- planCasDagIface (fp {cfOptLevel = optTierLevel tier}) (optTierTarget target tier)
+    [specOf mm | mm <- mms]
+  let byUnit = Map.fromList [(cdpUnitId p, p) | p <- plans]
+  mapM
+    ( \mm -> case Map.lookup (casDagUnitId mm) byUnit of
+        Just p -> Right (CasDagModulePlan mm p)
+        Nothing -> Left ("cas-sig-dag: no plan for module " ++ casDagUnitId mm))
+    mms
+  where
+    inBatch = Set.fromList (map moduleKey mms)
+    specOf mm = CasIfaceDagSpec
+      { cidsUnitId = casDagUnitId mm
+      , cidsSource = encodeBmstgBytes mm
+      , cidsIface = moduleSignatureBytes mm
+      , cidsDeps =
+          [ unit' ++ "/" ++ name'
+          | (unit', name') <- Set.toList (moduleDepKeys mm)
+          , (unit', name') `Set.member` inBatch
+          ]
+      }
+
+-- | Insert a batch under its signature-selective tier-bound DAG keys.
+casStoreSigDagModulesOpt :: CasFingerprint -> String -> OptTier -> CasStore -> [MstgModule] -> Either String CasStore
+casStoreSigDagModulesOpt fp target tier store mms = do
+  planned <- casSigDagPlanModulesOpt fp target tier mms
+  let step acc [] = acc
+      step (CasStore acc) (CasDagModulePlan mm p : rest) =
+        let acc' = Map.insert (cdpKeyHex p) (encodeBmstgBytes mm) acc
+         in acc' `seq` step (CasStore acc') rest
+  Right (step store planned)
+
+-- | Split a batch into signature-selective misses: the exact roster
+-- needing -O2 re-optimization. Unchanged and body-only-edited
+-- upstreams hit for their dependents; signature edits miss every
+-- transitive dependent. Structurally broken batches (including the
+-- empty batch) fail closed via 'planCasDagIface'.
+casProbeSigDagOpt :: CasFingerprint -> String -> OptTier -> CasStore -> [MstgModule] -> Either String ([MstgModule], CasStats)
+casProbeSigDagOpt fp target tier store mms = do
+  planned <- casSigDagPlanModulesOpt fp target tier mms
+  let keyOf = Map.fromList [(casDagUnitId (cdmpModule p), cdpKeyHex (cdmpPlan p)) | p <- planned]
+      misses =
+        [ mm
+        | mm <- mms
+        , case Map.lookup (casDagUnitId mm) keyOf of
+            Just hex -> casLookupDagKey store hex == Nothing
+            Nothing -> True
+        ]
+  Right (misses, CasStats (length mms - length misses) (length misses))
 
 -- | Digest of one topo layer: OS SHA-256 over the member canonical
 -- bytes concatenated in ascending digest order, so layer order and file

@@ -23,6 +23,7 @@ module DriverIncrementalBuild
   , renderIncrementalBuild
   , driverIncrementalBuildSelfCheck
   , driverIncrementalBuildOptTierSelfCheck
+  , driverIncrementalBuildSigReuseSelfCheck
   ) where
 
 import Data.List (isPrefixOf)
@@ -384,3 +385,59 @@ driverIncrementalBuildOptTierSelfCheck =
     tieredJob tier prev = runIncrementalBuildTiered (jobAt tier) prev sampleTwo deps' ["Prelude"]
     emittedCount :: IncrementalBuild -> Int
     emittedCount b = maybe 0 (length . laModules . deArtifact) (ibEmitted b)
+
+-- Note [Driver signature-selective reuse]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The PhasePipe signature-selective CAS probe (Note
+-- [Signature-selective CAS reuse] in UnifiedMstgPhasePipe) decides
+-- which modules must re-enter the -O2 pipeline. The driver tiered
+-- build mirrors that contract over unit keys: a downstream-only edit
+-- (Main's declaration set changes, LibA untouched) reuses the
+-- unchanged upstream unit and emits only the dependent, while an
+-- upstream signature edit (LibA's declaration set changes) folds a
+-- new interface hash through the dependent's unit key, so both
+-- rebuild cleanly at the same tier and unrelated reuse never leaks.
+-- Verification refuses a forged reused unit that was never in the
+-- previous closure, exactly as the untiered verifier does.
+
+-- | Signature-reuse self-check rows at an explicit -O2 tier (see
+-- Note [Driver signature-selective reuse]): downstream edits reuse
+-- unchanged upstream units, signature edits invalidate dependents,
+-- and forged reuse refuses.
+driverIncrementalBuildSigReuseSelfCheck :: [SelfCheckItem]
+driverIncrementalBuildSigReuseSelfCheck =
+  [ SelfCheckItem "sigreuse-downstream-edit-reuses-upstream"
+      (fmap reuseShape (tiered changedMain) == Right (["LibA"], 1, BuildO2))
+  , SelfCheckItem "sigreuse-signature-edit-invalidates-dependent"
+      (fmap reuseShape (tiered changedLib) == Right ([], 2, BuildO2))
+  , SelfCheckItem "sigreuse-unchanged-all-reused"
+      (fmap reuseShape (tiered sampleTwo) == Right (["LibA", "Main"], 0, BuildO2))
+  , SelfCheckItem "sigreuse-verify-forged-reuse-refused"
+      (case (tiered changedMain, sampleClosure) of
+        (Right b, c) -> verifyIncrementalBuildTiered b { ibReused = [UnitKey "Ghost" "0" "0"] } jobO2 (Just (TieredClosure BuildO2 c)) changedMain deps' ["Prelude"] == Left "build: reused unit not in previous closure"
+        _ -> False)
+  , SelfCheckItem "sigreuse-verify-fresh"
+      (case (tiered changedLib, sampleClosure) of
+        (Right b, c) -> verifyIncrementalBuildTiered b jobO2 (Just (TieredClosure BuildO2 c)) changedLib deps' ["Prelude"] == Right ()
+        _ -> False)
+  ]
+  where
+    sampleTwo :: [MstgInput]
+    sampleTwo = [MstgInput "LibA" ["f", "g"], MstgInput "Main" ["main"]]
+    changedLib, changedMain :: [MstgInput]
+    changedLib = [MstgInput "LibA" ["f", "h"], MstgInput "Main" ["main"]]
+    changedMain = [MstgInput "LibA" ["f", "g"], MstgInput "Main" ["main", "extra"]]
+    deps' :: [(String, [String])]
+    deps' = [("Main", ["LibA"])]
+    jobO2 :: UnifiedDriverPlan
+    jobO2 = PlanCompileJob (CompilerJob BackendJvm ["-O2", "--make", "Foo.hs"])
+    sampleClosure :: ClosureReceipt
+    sampleClosure = case closeDriverPlan jobO2 sampleTwo deps' ["Prelude"] of
+      Right c -> c
+      Left _ -> ClosureReceipt
+        (ExeReceipt (LinkReceipt (DriverEmission (LegArtifact BackendJvm [] 0 "" "" 0) "") [] [] "" "") "" "")
+        [] "" ""
+    tiered :: [MstgInput] -> Either DriverDiag IncrementalBuild
+    tiered ins = runIncrementalBuildTiered jobO2 (Just (TieredClosure BuildO2 sampleClosure)) ins deps' ["Prelude"]
+    reuseShape :: IncrementalBuild -> ([String], Int, BuildOptTier)
+    reuseShape b = (map ukModule (ibReused b), maybe 0 (length . laModules . deArtifact) (ibEmitted b), ibOptTier b)
