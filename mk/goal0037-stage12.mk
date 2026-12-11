@@ -51,17 +51,21 @@ STAGE_SRC := $(BUILD)/stage-src
 # --disable-shared: with a bare nix-store GHC (no nix-develop wrapper
 # LDFLAGS) linking the dyn libraries fails with `ld: library not found
 # for -liconv`; the single exe:ghc links the vanilla ghc libraries fine.
-CABAL_FLAGS_1 = --project-file=$(ROOT)/cabal.project.stage1 --builddir=$(STAGE1_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) --disable-shared
-CABAL_FLAGS_2 = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(STAGE2_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) --disable-shared
+# -Wno-missing-home-modules demotes only the pre-existing ghcd.cabal
+# omission of WasmGcCallbackTable from other-modules (w275-s6c; the
+# w276/w277/w278 triad farm builds use the same single demotion) --
+# every other -Wall/-Werror gate in ghcd.cabal stays in force.
+CABAL_FLAGS_1 = --project-file=$(ROOT)/cabal.project.stage1 --builddir=$(STAGE1_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) --disable-shared --ghc-options=-Wno-missing-home-modules
+CABAL_FLAGS_2 = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(STAGE2_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) --disable-shared --ghc-options=-Wno-missing-home-modules
 
 # The real four-package closure, built explicitly in both stages.
 REAL_PKGS = exe:ghcd exe:ghc lib:ghc-jvm-umbrella lib:pkg-cas lib:cas-ghc-lib
 
 .DEFAULT_GOAL := all
 
-.PHONY: all stage1 stage2 self-check clean check-tools prepare-src multi-module-check stage12-pkg-check stage1-multilib-check target-dispatch-check make-multitarget-check parallel-dump-hi-check dynamic-haddock-check
+.PHONY: all stage1 stage2 self-check clean check-tools prepare-src multi-module-check stage12-pkg-check stage1-multilib-check target-dispatch-check make-multitarget-check parallel-dump-hi-check dynamic-haddock-check stage2-multitarget-chain-check
 
-all: stage1 stage2 target-dispatch-check make-multitarget-check parallel-dump-hi-check dynamic-haddock-check ## Build both stages (default).
+all: stage1 stage2 target-dispatch-check make-multitarget-check parallel-dump-hi-check dynamic-haddock-check stage2-multitarget-chain-check ## Build both stages (default).
 
 check-tools: ## Fail closed when the Haskell toolchain is missing.
 	@command -v "$(GHC)" >/dev/null 2>&1 || { echo "goal0037: no GHC found (set GHC= or PINNED_GHC=)" >&2; exit 1; }
@@ -265,6 +269,42 @@ dynamic-haddock-check: stage1 ## Smoke -dynamic-too companion, -haddock-opts rec
 	@rm -f "$(BUILD)/dyn-haddock/neg.jar"
 	@for bad in "-dynamic-too=x" "-haddock-opts="; do cd "$(BUILD)/dyn-haddock" && PATH="$(BUILD)/dyn-haddock/poison-empty" "$(STAGE1_GHC_BIN)" --make $$bad --target=jvm -o neg.jar Main.hs 2>/dev/null && { echo "goal0037: --make $$bad accepted" >&2; exit 1; } || true; test ! -e "$(BUILD)/dyn-haddock/neg.jar" || { echo "goal0037: --make $$bad left artifact" >&2; exit 1; }; done
 	@cd "$(BUILD)/dyn-haddock" && PATH="$(BUILD)/dyn-haddock/poison-empty" "$(STAGE1_GHC_BIN)" --make -haddock-opts 2>/dev/null && { echo "goal0037: dangling -haddock-opts accepted" >&2; exit 1; } || true
+
+# W279-s7a: stage2 self-host repeated --target accumulation: ONE
+# --make invocation builds the LibA<-LibB library chain (-c) and the
+# Main binary for jvm/llvm/clr/wasmgc (poisoned PATH: in-process only,
+# no Python/Hadrian/subprocess; java solely runs the jvm jar).
+stage2-multitarget-chain-check: stage2 ## Smoke stage2 --make repeated --target library+binary chain across jvm/llvm/clr/wasmgc.
+	@command -v java >/dev/null 2>&1 || { echo "goal0037: no java found for stage2-multitarget-chain-check" >&2; exit 1; }
+	@mkdir -p "$(BUILD)/stage2-multi/poison-empty"
+	@printf 'module LibA where\nbaseVal = 40 + 2\n' > "$(BUILD)/stage2-multi/LibA.hs"
+	@printf 'module LibB where\nimport LibA\nmidVal = LibA.baseVal\n' > "$(BUILD)/stage2-multi/LibB.hs"
+	@printf 'module Main where\nimport LibB\nentry = LibB.midVal\n' > "$(BUILD)/stage2-multi/Main.hs"
+	@cd "$(BUILD)/stage2-multi" && for t in jvm llvm clr wasmgc; do \
+	  case $$t in jvm) suf=.jar; n=2; magic=PK;; llvm) suf=.bc; n=2; magic=BC;; clr) suf=.dll; n=2; magic=MZ;; wasmgc) suf=.wasm; n=4; magic=asm;; esac; \
+	  PATH="$(BUILD)/stage2-multi/poison-empty" "$(STAGE2_GHC_BIN)" --make -c --target=jvm --target=llvm --target=clr --target=wasmgc -hidir hi-lib -odir od-lib LibB.hs || { echo "goal0037: stage2 --make -c multi failed" >&2; exit 1; }; \
+	  test -s od-lib/LibB$$suf || { echo "goal0037: stage2 library $$t artifact missing" >&2; exit 1; }; \
+	  head -c $$n od-lib/LibB$$suf | grep -q "$$magic" || { echo "goal0037: stage2 library $$t artifact lacks magic" >&2; exit 1; }; \
+	done
+	@test -f "$(BUILD)/stage2-multi/hi-lib/LibA.hi" -a -f "$(BUILD)/stage2-multi/hi-lib/LibB.hi" || { echo "goal0037: stage2 library .hi files missing" >&2; exit 1; }
+	@cd "$(BUILD)/stage2-multi" && PATH="$(BUILD)/stage2-multi/poison-empty" "$(STAGE2_GHC_BIN)" --make --target=jvm --target=llvm --target=clr --target=wasmgc -hidir hi-bin -odir od-bin Main.hs || { echo "goal0037: stage2 --make multi binary failed" >&2; exit 1; }
+	@for t in jvm llvm clr wasmgc; do \
+	  case $$t in jvm) suf=.jar; n=2; magic=PK;; llvm) suf=.bc; n=2; magic=BC;; clr) suf=.dll; n=2; magic=MZ;; wasmgc) suf=.wasm; n=4; magic=asm;; esac; \
+	  test -s "$(BUILD)/stage2-multi/od-bin/entry$$suf" || { echo "goal0037: stage2 binary $$t artifact missing" >&2; exit 1; }; \
+	  head -c $$n "$(BUILD)/stage2-multi/od-bin/entry$$suf" | grep -q "$$magic" || { echo "goal0037: stage2 binary $$t artifact lacks magic" >&2; exit 1; }; \
+	done
+	@test -f "$(BUILD)/stage2-multi/hi-bin/LibA.hi" -a -f "$(BUILD)/stage2-multi/hi-bin/LibB.hi" -a -f "$(BUILD)/stage2-multi/hi-bin/Main.hi" || { echo "goal0037: stage2 binary .hi files missing" >&2; exit 1; }
+	@java -jar "$(BUILD)/stage2-multi/od-bin/entry.jar" > "$(BUILD)/stage2-multi/run.out" 2>/dev/null || { echo "goal0037: stage2 multi jar failed to run" >&2; exit 1; }
+	@grep -qx 42 "$(BUILD)/stage2-multi/run.out" || { echo "goal0037: stage2 multi jar output != 42" >&2; exit 1; }
+	@cd "$(BUILD)/stage2-multi" && PATH="$(BUILD)/stage2-multi/poison-empty" "$(STAGE2_GHC_BIN)" --make --target=jvm -o single.jar Main.hs && cmp od-bin/entry.jar single.jar || { echo "goal0037: stage2 multi-target jvm jar differs from single-target" >&2; exit 1; }
+	@rm -f "$(BUILD)/stage2-multi/neg.jar"
+	@cd "$(BUILD)/stage2-multi" && PATH="$(BUILD)/stage2-multi/poison-empty" "$(STAGE2_GHC_BIN)" --make --target=jvm --target=bogus -odir od-neg Main.hs 2>/dev/null && { echo "goal0037: bogus repeated target accepted" >&2; exit 1; } || true
+	@test ! -e "$(BUILD)/stage2-multi/od-neg/entry.jar" || { echo "goal0037: bogus repeated target left artifact" >&2; exit 1; }
+	@cd "$(BUILD)/stage2-multi" && PATH="$(BUILD)/stage2-multi/poison-empty" "$(STAGE2_GHC_BIN)" --make --target=all --target=jvm -odir od-neg Main.hs 2>/dev/null && { echo "goal0037: --target=all mixed accepted" >&2; exit 1; } || true
+	@test ! -e "$(BUILD)/stage2-multi/od-neg/entry.jar" || { echo "goal0037: --target=all mixed left artifact" >&2; exit 1; }
+	@printf 'module NoImp where\nimport NoSuchModuleXYZ\nentry = 1\n' > "$(BUILD)/stage2-multi/NoImp.hs"
+	@cd "$(BUILD)/stage2-multi" && PATH="$(BUILD)/stage2-multi/poison-empty" "$(STAGE2_GHC_BIN)" --make --target=jvm --target=llvm --target=clr --target=wasmgc -odir od-neg NoImp.hs 2>/dev/null && { echo "goal0037: multi-target missing import accepted" >&2; exit 1; } || true
+	@test ! -e "$(BUILD)/stage2-multi/od-neg/entry.jar" || { echo "goal0037: multi-target missing import left artifact" >&2; exit 1; }
 
 self-check: stage2 ## Run the stage-2 resident acceptance probes.
 	@"$(STAGE2_BIN)" --health

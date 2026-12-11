@@ -27,7 +27,7 @@
 -- > ghc  -ddump-mstg INPUT...    same dump-to-stdout text .mstg door
 -- > ghc  --from-mstg - --to-target=T  stdin .bmstg/.mstg stage (UnifiedMstgPhasePipe) to one artifact
 -- > ghc  --from-bmstg - --to-target=T  strict stdin .bmstg stage (BMSTG magic required)
--- > ghc  --make [--target=T] [-c] [-j[N]] [-dynamic-too]
+-- > ghc  --make [--target=T]... [-c] [-j[N]] [-dynamic-too]
 -- >                         [-haddock-opts OPT]... [-ddump-hi] [-iDIR]...
 -- >                         [-o OUT | --out-dir DIR | -odir DIR]
 -- >                         [-hidir DIR] [--entry E] INPUT.hs...  (-j[N] bounds
@@ -83,6 +83,7 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
 import GHC.Version (cProjectVersion)
 import GHC.Driver.Daemon
   ( DaemonMode (..)
+  , accumulateTargetSpellings
   , backendNames
   , canonicalBackend
   , classifyDaemonArgs
@@ -389,7 +390,7 @@ main = do
 unifiedUsageLines :: [String]
 unifiedUsageLines =
   [ daemonUsage
-  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] INPUT... | --make [--target=T] [-c] [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
+  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] INPUT... | --make [--target=T]... [-c] [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
   ]
 
 infoLines :: [String]
@@ -520,6 +521,14 @@ resolveCompileTarget name = case canonicalBackend name of
   Just "ncg" -> parseTargets hostNativeTargetName
   Just canon -> parseTargets canon
   Nothing -> parseTargets name
+
+-- | Resolve the accumulated repeated @--target@ spellings of the
+-- @--make@ door to pipeline targets (one invocation, many artifacts).
+-- See Note [W279 repeated --target accumulation].
+resolveMakeTargets :: [String] -> Either String [MultiTarget]
+resolveMakeTargets spellings = do
+  canons <- accumulateTargetSpellings spellings
+  concat <$> mapM resolveCompileTarget canons
 
 -- | Resolve a @--to-target=@ spelling to exactly one pipeline target.
 -- See Note [W275 unified target dispatch].
@@ -1492,6 +1501,22 @@ emitArtifacts cfg arts
 -- (alongside pair and @=@ forms) parse on both compile doors and
 -- dispatch; @-odir@ never masquerades as the @-o@ attached form.
 -- See Note [W272 --make source-graph dispatch].
+--
+-- Note [W279 repeated --target accumulation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @exe:ghc --make@ accepts repeated @--target=B@\/@--backend=B@
+-- (pair and @=@ forms): spellings accumulate in argv order on
+-- @mkTargetsRev@ and resolve once via 'resolveMakeTargets'
+-- ('accumulateTargetSpellings' in 'GHC.Driver.Daemon': canonicalise,
+-- alias-collapse dedup, @all@ only alone), so one invocation builds
+-- a library chain (@--make -c@ over a library root) and a binary
+-- (@--make@ link mode) for @jvm\/llvm\/clr\/wasmgc@ simultaneously.
+-- No spelling at all keeps the @jvm@ default; a lone @--target=all@
+-- keeps its pipeline meaning. Emission still routes through
+-- 'emitArtifacts'\/'compileOnlyPath', so @-o@ with several targets
+-- and @-c -o@ with several roots\/targets refuse fail-closed.
+-- See Note [W279 repeated --target accumulation] in
+-- 'GHC.Driver.Daemon'.
 
 -- | @--make@ or @-c@ before any @--@ selects the make door. Stage
 -- flags still win (checked first in 'main'), so pipe stages that
@@ -1501,14 +1526,14 @@ isMakeArgs args = any (`elem` ["--make", "-c"]) (takeWhile (/= "--") args)
 
 data MakeCfg = MakeCfg
   { mkCfg :: CompileCfg
-  , mkTarget :: Maybe String
+  , mkTargetsRev :: [String]
   , mkCompileOnly :: Bool
   , mkDirsRev :: [FilePath]
   , mkEntrySet :: Bool
   }
 
 defaultMakeCfg :: MakeCfg
-defaultMakeCfg = MakeCfg defaultCompileCfg Nothing False [] False
+defaultMakeCfg = MakeCfg defaultCompileCfg [] False [] False
 
 -- | Parser for the make door: the compile flags of 'parseCompileOpts'
 -- plus @--make@, @-c@, @--target@\/@--backend@ and @-i@ search dirs.
@@ -1536,8 +1561,8 @@ parseMakeOpts = go defaultMakeCfg []
     go cfg inputs ("--haddock-opts" : rest) = needOpt cfg inputs "-haddock-opts" rest (\v c -> c {mkCfg = (mkCfg c) {ccHaddockOpts = ccHaddockOpts (mkCfg c) ++ [v]}})
     go cfg inputs ("--make" : rest) = go cfg inputs rest
     go cfg inputs ("-c" : rest) = go (cfg {mkCompileOnly = True}) inputs rest
-    go cfg inputs ("--target" : rest) = needOpt cfg inputs "--target" rest (\v c -> c {mkTarget = Just v})
-    go cfg inputs ("--backend" : rest) = needOpt cfg inputs "--backend" rest (\v c -> c {mkTarget = Just v})
+    go cfg inputs ("--target" : rest) = needOpt cfg inputs "--target" rest (\v c -> c {mkTargetsRev = v : mkTargetsRev c})
+    go cfg inputs ("--backend" : rest) = needOpt cfg inputs "--backend" rest (\v c -> c {mkTargetsRev = v : mkTargetsRev c})
     go cfg inputs ("-o" : rest) = needOpt cfg inputs "-o" rest (\v c -> c {mkCfg = (mkCfg c) {ccOut = Just v}})
     go cfg inputs ("-i" : rest) = needOpt cfg inputs "-i" rest (\v c -> c {mkDirsRev = v : mkDirsRev c})
     go cfg inputs ("--entry" : rest) = needOpt cfg inputs "--entry" rest (\v c -> c {mkCfg = (mkCfg c) {ccEntry = v}, mkEntrySet = True})
@@ -1558,8 +1583,8 @@ parseMakeOpts = go defaultMakeCfg []
       | isOptFlagLike a = case optFlagLevel a of
           Left why -> Left why
           Right lvl -> go (cfg {mkCfg = (mkCfg cfg) {ccOptLevel = lvl}}) inputs rest
-      | "--target=" `isPrefixOf` a = optEq cfg inputs "--target" (drop 9 a) rest (\v c -> c {mkTarget = Just v})
-      | "--backend=" `isPrefixOf` a = optEq cfg inputs "--backend" (drop 10 a) rest (\v c -> c {mkTarget = Just v})
+      | "--target=" `isPrefixOf` a = optEq cfg inputs "--target" (drop 9 a) rest (\v c -> c {mkTargetsRev = v : mkTargetsRev c})
+      | "--backend=" `isPrefixOf` a = optEq cfg inputs "--backend" (drop 10 a) rest (\v c -> c {mkTargetsRev = v : mkTargetsRev c})
       | "--entry=" `isPrefixOf` a = optEq cfg inputs "--entry" (drop 8 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccEntry = v}, mkEntrySet = True})
       | "--out-dir=" `isPrefixOf` a = optEq cfg inputs "--out-dir" (drop 10 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccOutDir = Just v}})
       | "--stem=" `isPrefixOf` a = optEq cfg inputs "--stem" (drop 7 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccStem = Just v}})
@@ -1798,9 +1823,9 @@ makeMain args = do
         ++ " (use --target=/--from-mstg for serialized inputs)")
         >> exitFailure
     [] -> pure ()
-  targets <- eitherOrRefuse $ case mkTarget mcfg of
-    Nothing -> Right [TargetJvmJar]
-    Just t -> resolveCompileTarget t
+  targets <- eitherOrRefuse $ case reverse (mkTargetsRev mcfg) of
+    [] -> Right [TargetJvmJar]
+    spellings -> resolveMakeTargets spellings
   let searchDirs = dedupDirs (mkDirsRev mcfg ++ map takeDirectory inputs ++ ["."])
   discovered <- discoverMakeGraph searchDirs inputs
   (topo, byName) <- eitherOrRefuse discovered

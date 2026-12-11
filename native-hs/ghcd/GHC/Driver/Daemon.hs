@@ -42,6 +42,9 @@ module GHC.Driver.Daemon
   , validHaddockOpt
   , isShowIfaceFlag
   , showIfaceOf
+    -- * W279 repeated --target accumulation vocabulary
+  , multiTargetBackends
+  , accumulateTargetSpellings
   ) where
 
 import Data.Bits (complement, rotateR, shiftR, xor, (.&.), (.|.))
@@ -599,3 +602,48 @@ dropPfx :: String -> String -> Maybe String
 dropPfx pfx s
   | pfx `isPrefixOf` s = Just (drop (length pfx) s)
   | otherwise = Nothing
+
+-- Note [W279 repeated --target accumulation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The @--make@ door used to keep a single @mkTarget :: Maybe String@,
+-- so a second @--target=B@ silently overwrote the first and one
+-- invocation could not build a library+binary chain for several
+-- targets at once. 'accumulateTargetSpellings' is the shared
+-- vocabulary both compile doors' callers resolve through: spellings
+-- canonicalise via 'canonicalBackend' (@jvm25@ collapses onto @jvm@),
+-- duplicates collapse preserving first-seen order, empty spellings
+-- refuse, and @all@ (the pipeline's whole target set, not a backend)
+-- is only meaningful alone -- mixing it with any other spelling
+-- refuses fail-closed. Spellings the daemon does not know (concrete
+-- triples such as @arm64-macho@, or a bogus name) pass through
+-- verbatim so the pipeline's refusal names the spelling as written.
+-- See Note [W279 repeated --target accumulation] in 'GhcdMain' and
+-- Note [W275 unified target dispatch].
+
+-- | The four backends of the stage2 multi-target --make chain, in
+-- emission order. See Note [W279 repeated --target accumulation].
+multiTargetBackends :: [String]
+multiTargetBackends = ["jvm", "llvm", "clr", "wasmgc"]
+
+-- | Accumulate repeated @--target@\/@--backend@ spellings into the
+-- deduplicated canonical list (verbatim for unknown spellings).
+-- 'Left' on an empty list, an empty spelling, or @all@ combined
+-- with any other spelling. See Note [W279 repeated --target
+-- accumulation].
+accumulateTargetSpellings :: [String] -> Either String [String]
+accumulateTargetSpellings [] =
+  Left "make: no --target selected (want jvm|llvm|clr|wasmgc|all)"
+accumulateTargetSpellings spellings
+  | any null spellings =
+      Left "make: empty --target spelling refused"
+  | "all" `elem` spellings && length spellings > 1 =
+      Left "make: --target=all cannot be combined with other --target spellings"
+  | otherwise = Right (dedup279 [] spellings)
+  where
+    canon279 s = case canonicalBackend s of
+      Just c -> c
+      Nothing -> s
+    dedup279 _seen [] = []
+    dedup279 seen (s : rest)
+      | canon279 s `elem` seen = dedup279 seen rest
+      | otherwise = canon279 s : dedup279 (canon279 s : seen) rest
