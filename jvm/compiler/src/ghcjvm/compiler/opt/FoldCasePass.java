@@ -167,6 +167,9 @@ public final class FoldCasePass implements JstgPass {
   /** Rule name for identical-arm match statistics. */
   public static final String SAME_RHS = "fold-case-same-rhs";
 
+  /** Rule name for nested known-tag switch collapse statistics. */
+  public static final String NESTED_CON = "nested-known-tag";
+
   @Override
   public String name() {
     return NAME;
@@ -343,7 +346,7 @@ public final class FoldCasePass implements JstgPass {
     // Rule 2: case over a manifest constructor takes exactly one arm.
     if (c.scrut() instanceof ConE && c.altType() != null && !"prim".equals(c.altType().t())) {
       ctx.recordMatch(NAME, FOLD_CON);
-      Expr folded = foldConCase(c);
+      Expr folded = foldConCase(ctx, c, tycons);
       if (folded != c) {
         ctx.recordRewrite(NAME, FOLD_CON);
         return folded;
@@ -351,9 +354,15 @@ public final class FoldCasePass implements JstgPass {
     }
     // Rule 3: a transparent tick around a manifest value folds the same
     // way with the ticks re-wrapped outside the result.
-    Expr ticked = foldTickedValue(ctx, c);
+    Expr ticked = foldTickedValue(ctx, c, tycons);
     if (ticked != c) {
       return ticked;
+    }
+    // Rule 3b: nested known-tag switch collapses to the single outer hit
+    // arm per inner arm, with no duplicated outer default branch.
+    Expr nested = collapseNestedKnownTag(ctx, c);
+    if (nested != c) {
+      return nested;
     }
     // Rule 4: unreachable duplicate and post-default arms drop out.
     List<Alt> deduped = dedupArms(c);
@@ -374,6 +383,110 @@ public final class FoldCasePass implements JstgPass {
       return single;
     }
     return cur;
+  }
+
+  /**
+   * Note [Nested known-tag switches]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * {@code case (case X of Pi -> Con C ai) of Qj -> Fj}: when every inner
+   * arm builds the same constructor tag {@code C} (behind optional ticks,
+   * rewrapped per arm so each tick still evaluates exactly once), the
+   * outer switch is already decided on every non-bottom path. The single
+   * outer {@code data} hit arm for {@code C} substitutes per inner arm,
+   * yielding one case over {@code X} whose arms are the inner arms with
+   * substituted hit bodies. Floating the whole outer case into each inner
+   * arm instead would duplicate its {@code default} branch per arm; by
+   * requiring a hit arm (never the default) no default is duplicated and
+   * unreachable outer arms drop out. Fails closed when tags differ, no
+   * hit arm covers {@code C}, arities disagree, substitution refuses
+   * capture, an inner arm binder would capture a free variable of the hit
+   * body, the hit body reads either case binder, or the result would
+   * orphan a surviving stored free. Evaluation order and count are
+   * unchanged: {@code X}, then the taken inner construction, then the
+   * substituted hit body. The same known-tag principle is applied before
+   * case-float by
+   * {@code ConstructorSpecializePass.tryKnownTagSpecialize}.
+   */
+  private static Expr collapseNestedKnownTag(OptCtx ctx, CaseE c) {
+    if (c.altType() == null || "prim".equals(c.altType().t())
+        || !(c.scrut() instanceof CaseE inner)
+        || inner.altType() == null || "prim".equals(inner.altType().t())
+        || inner.alts().isEmpty()) {
+      return c;
+    }
+    String tag = null;
+    for (Alt a : inner.alts()) {
+      Expr r = peelTicks(a.rhs());
+      if (!(r instanceof ConE ce) || ce.con() == null) {
+        return c;
+      }
+      if (tag == null) {
+        tag = ce.con().key();
+      } else if (!tag.equals(ce.con().key())) {
+        return c;
+      }
+    }
+    Alt hit = null;
+    for (Alt q : c.alts()) {
+      if ("data".equals(q.c()) && q.con() != null && q.con().key().equals(tag)) {
+        if (hit != null) {
+          return c;
+        }
+        hit = q;
+      }
+    }
+    if (hit == null || mentions(hit.rhs(), c.binder().id().key())
+        || mentions(hit.rhs(), inner.binder().id().key())) {
+      return c;
+    }
+    List<Alt> arms = new ArrayList<>(inner.alts().size());
+    for (Alt a : inner.alts()) {
+      ConE ce = (ConE) peelTicks(a.rhs());
+      if (hit.binders().size() != ce.args().size()) {
+        return c;
+      }
+      Set<String> armKeys = new HashSet<>((a.binders().size() * 2) + 1);
+      for (Binder b : a.binders()) {
+        armKeys.add(b.id().key());
+      }
+      if (!armKeys.isEmpty() && mentionsAny(hit.rhs(), armKeys)) {
+        return c;
+      }
+      Expr sub = substConArgs(ce, hit);
+      if (sub == null || mentions(sub, c.binder().id().key())) {
+        return c;
+      }
+      Expr body = rewrapTicks(a.rhs(), sub);
+      arms.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), body));
+    }
+    CaseE out = new CaseE(inner.scrut(), inner.binder(), inner.altType(), List.copyOf(arms));
+    if (LoopBodyNormalizePass.orphansStoredFree(c, out)) {
+      return c;
+    }
+    ctx.recordMatch(NAME, NESTED_CON);
+    ctx.recordRewrite(NAME, NESTED_CON);
+    return out;
+  }
+
+  private static Expr peelTicks(Expr e) {
+    while (e instanceof TickE t) {
+      e = t.body();
+    }
+    return e;
+  }
+
+  /** Re-wrap the ticks peeled from {@code orig} around {@code body}, in order. */
+  private static Expr rewrapTicks(Expr orig, Expr body) {
+    List<String> ticks = new ArrayList<>();
+    Expr e = orig;
+    while (e instanceof TickE t) {
+      ticks.add(t.tick());
+      e = t.body();
+    }
+    for (int i = ticks.size() - 1; i >= 0; i--) {
+      body = new TickE(ticks.get(i), body);
+    }
+    return body;
   }
 
   /**
@@ -463,7 +576,7 @@ public final class FoldCasePass implements JstgPass {
    * when a surviving nested closure's stored capture list names a
    * binder key the rewrite deletes. See Note [Fold case].
    */
-  private static Expr foldConCase(CaseE c) {
+  private static Expr foldConCase(OptCtx ctx, CaseE c, Map<String, TyConEntry> tycons) {
     ConE scrut = (ConE) c.scrut();
     Alt hit = null;
     Alt def = null;
@@ -515,7 +628,16 @@ public final class FoldCasePass implements JstgPass {
         if (LoopBodyNormalizePass.orphansStoredFree(c, sub)) {
           return c;
         }
-        return sub;
+        // See Note [Nested known-tag switches]: substitution may expose a
+        // nested case over a now-manifest constructor field (the arm body
+        // was walked while the field was still a binder). Refold the
+        // strictly smaller arm body so the nested known-tag switch
+        // collapses in this same pass instead of surviving to a later one.
+        Expr refolded = rewriteExpr(ctx, sub, tycons);
+        if (refolded != sub && LoopBodyNormalizePass.orphansStoredFree(c, refolded)) {
+          return c;
+        }
+        return refolded;
       }
     }
     if (c.alts().size() == 1 && c.alts().get(0) == taken) {
@@ -555,7 +677,7 @@ public final class FoldCasePass implements JstgPass {
    * scrutinee is not a foldable manifest value or the inner fold keeps
    * its shape. See Note [Fold case].
    */
-  private static Expr foldTickedValue(OptCtx ctx, CaseE c) {
+  private static Expr foldTickedValue(OptCtx ctx, CaseE c, Map<String, TyConEntry> tycons) {
     // Lazy tick prefix: no list when the scrutinee has no ticks, so the
     // common path allocates nothing (see Note [B3 Opt Pass Throughput]).
     List<String> ticks = null;
@@ -578,7 +700,8 @@ public final class FoldCasePass implements JstgPass {
     String rule = lit ? FOLD_LIT : FOLD_CON;
     CaseE peeled = new CaseE(inner, c.binder(), c.altType(), c.alts());
     ctx.recordMatch(NAME, rule);
-    Expr folded = lit ? foldLitCase(peeled, ((LitE) inner).lit()) : foldConCase(peeled);
+    Expr folded = lit ? foldLitCase(peeled, ((LitE) inner).lit())
+        : foldConCase(ctx, peeled, tycons);
     if (folded == peeled) {
       return c;
     }

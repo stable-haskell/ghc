@@ -106,6 +106,22 @@ import java.util.Set;
  * small-wrapper inliner, as are {@code let}-wrapped redirections, which
  * duplicate allocation discipline this redirection never touches.
  *
+ * <p>Note [Chained forcing frames]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A strict worker often unboxes two nested constructors before its tail
+ * call ({@code \\s acc -> case s of MkW a -> case a of MkV b -> term b acc}).
+ * Registration therefore peels a chain of single-arm forcing cases
+ * (see {@code registerFramedChain}): each scrutinee is a nullary force of
+ * a formal or of an earlier frame's arm binder, all case/arm binders are
+ * pairwise distinct and disjoint from the formals, and any other shape
+ * fails closed. Chained forcing frames never chain to another wrapper,
+ * exactly like the single frame they generalize. At a saturated site
+ * the frames rebuild nested, inside-out, around the direct terminus
+ * call: an arm-sourced scrutinee forces its (now enclosing) arm binder,
+ * while a formal-sourced scrutinee actual must not be captured by any
+ * enclosing rebuilt binder. Evaluation count is unchanged: every forcing
+ * case still forces exactly the value the wrapper would have forced.
+ *
  * <p>Note [Bounded saturated chains]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * Chain resolution is bounded by {@link #MAX_CHAIN_HOPS} two ways: the
@@ -265,7 +281,7 @@ public final class SaturatedTailCallPass implements JstgPass {
     final String directTarget;
     final Ident directFun;
     final List<String> ticks;
-    final Frame frame;
+    final List<Frame> frames;
     String terminusKey;
     Ident terminusFun;
     int chainHops;
@@ -273,13 +289,13 @@ public final class SaturatedTailCallPass implements JstgPass {
     List<String> resolvedTicks;
 
     Wrapper(List<String> formals, List<Pattern> patterns, String directTarget, Ident directFun,
-        List<String> ticks, Frame frame) {
+        List<String> ticks, List<Frame> frames) {
       this.formals = formals;
       this.patterns = patterns;
       this.directTarget = directTarget;
       this.directFun = directFun;
       this.ticks = ticks;
-      this.frame = frame;
+      this.frames = frames;
     }
   }
 
@@ -291,15 +307,17 @@ public final class SaturatedTailCallPass implements JstgPass {
    */
   private static final class Frame {
     final int scrutFormal;
+    final String scrutArmKey;
     final Binder caseBinder;
     final AltType caseAltType;
     final String armKind;
     final Ident armCon;
     final List<Binder> armBinders;
 
-    Frame(int scrutFormal, Binder caseBinder, AltType caseAltType, String armKind, Ident armCon,
-        List<Binder> armBinders) {
+    Frame(int scrutFormal, String scrutArmKey, Binder caseBinder, AltType caseAltType,
+        String armKind, Ident armCon, List<Binder> armBinders) {
       this.scrutFormal = scrutFormal;
+      this.scrutArmKey = scrutArmKey;
       this.caseBinder = caseBinder;
       this.caseAltType = caseAltType;
       this.armKind = armKind;
@@ -384,7 +402,7 @@ public final class SaturatedTailCallPass implements JstgPass {
     if (body instanceof App app) {
       registerDirect(key, formals, formalIndex, ticks, app, wrappers, ctx);
     } else if (body instanceof CaseE c) {
-      registerFramed(key, formals, formalIndex, ticks, c, wrappers, ctx);
+      registerFramedChain(key, formals, formalIndex, ticks, c, wrappers, ctx);
     }
   }
 
@@ -428,67 +446,75 @@ public final class SaturatedTailCallPass implements JstgPass {
     }
     ctx.recordMatch(NAME, SAT_TAIL_CALL);
     wrappers.put(key, new Wrapper(List.copyOf(formals), List.copyOf(patterns), target, app.fun(),
-        List.copyOf(ticks), null));
+        List.copyOf(ticks), List.of()));
   }
 
   /**
-   * Register a redirection behind one transparent forcing case: a
-   * single binder-free {@code default} arm, or one {@code data} arm,
-   * over a formal scrutinee, whose right-hand side is the redirection.
-   * Arm binders must be pairwise distinct and disjoint from the formals
-   * and the case binder, and the target must name neither a formal nor
-   * an arm binder (the same out-of-scope leak as the {@code unIO}
-   * defect). See Note [Saturated tail call].
+   * Register a redirection behind chained transparent forcing cases:
+   * each frame is a single binder-free {@code default} arm, or one
+   * {@code data} arm, whose scrutinee is a nullary force of a formal or
+   * of an earlier frame's arm binder (a strict worker unboxing nested
+   * constructors before the tail call). All case binders and arm binders
+   * across the chain must be pairwise distinct and disjoint from the
+   * formals; the target must name neither a formal nor any arm binder
+   * (the same out-of-scope leak as the {@code unIO} defect). Fails closed
+   * on any other scrutinee shape. See Note [Saturated tail call] and
+   * Note [Chained forcing frames].
    */
-  private static void registerFramed(String key, List<String> formals,
-      Map<String, Integer> formalIndex, List<String> ticks, CaseE c,
+  private static void registerFramedChain(String key, List<String> formals,
+      Map<String, Integer> formalIndex, List<String> ticks, CaseE first,
       Map<String, Wrapper> wrappers, OptCtx ctx) {
-    if (c.alts().size() != 1) {
-      return;
-    }
-    Alt arm = c.alts().get(0);
-    boolean isDefault = "default".equals(arm.c()) && arm.binders().isEmpty();
-    boolean isUnbox = "data".equals(arm.c()) && arm.con() != null;
-    if (!isDefault && !isUnbox) {
-      return;
-    }
-    if (!(c.scrut() instanceof App s) || !s.args().isEmpty()) {
-      return;
-    }
-    Integer scrutIdx = formalIndex.get(s.fun().key());
-    if (scrutIdx == null) {
-      return;
-    }
-    if (formalIndex.containsKey(c.binder().id().key())) {
-      return;
-    }
+    List<Frame> frames = new ArrayList<>();
     Set<String> armKeys = new HashSet<>();
-    for (Binder ab : arm.binders()) {
-      if (ab == null || ab.id() == null || ab.id().key() == null) {
+    Set<String> caseKeys = new HashSet<>();
+    Expr body = first;
+    while (body instanceof CaseE c) {
+      if (c.alts().size() != 1) {
         return;
       }
-      if (!armKeys.add(ab.id().key())) {
+      Alt arm = c.alts().get(0);
+      boolean isDefault = "default".equals(arm.c()) && arm.binders().isEmpty();
+      boolean isUnbox = "data".equals(arm.c()) && arm.con() != null;
+      if (!isDefault && !isUnbox) {
         return;
       }
-      if (formalIndex.containsKey(ab.id().key())) {
+      if (!(c.scrut() instanceof App s) || !s.args().isEmpty() || s.fun() == null) {
         return;
       }
-      if (ab.id().key().equals(c.binder().id().key())) {
+      Integer scrutIdx = formalIndex.get(s.fun().key());
+      String scrutArmKey = null;
+      if (scrutIdx == null) {
+        if (!armKeys.contains(s.fun().key())) {
+          return;
+        }
+        scrutArmKey = s.fun().key();
+        scrutIdx = -1;
+      }
+      String caseKey = c.binder().id().key();
+      if (formalIndex.containsKey(caseKey) || armKeys.contains(caseKey)
+          || !caseKeys.add(caseKey)) {
         return;
       }
+      for (Binder ab : arm.binders()) {
+        if (ab == null || ab.id() == null || ab.id().key() == null) {
+          return;
+        }
+        if (!armKeys.add(ab.id().key()) || formalIndex.containsKey(ab.id().key())
+            || ab.id().key().equals(caseKey) || caseKeys.contains(ab.id().key())) {
+          return;
+        }
+      }
+      frames.add(new Frame(scrutIdx, scrutArmKey, c.binder(), c.altType(), arm.c(), arm.con(),
+          List.copyOf(arm.binders())));
+      body = arm.rhs();
     }
-    if (!(arm.rhs() instanceof App app)) {
+    if (frames.isEmpty() || !(body instanceof App app) || app.fun() == null) {
       return;
     }
     String target = app.fun().key();
-    if (target.equals(key)) {
+    if (target.equals(key) || formalIndex.containsKey(target) || armKeys.contains(target)) {
       return;
     }
-    if (formalIndex.containsKey(target) || armKeys.contains(target)) {
-      return;
-    }
-    // Pre-sized: one pattern per call argument (see Note [B3 Opt Pass
-    // Throughput]).
     List<Pattern> patterns = new ArrayList<>(app.args().size());
     for (Arg arg : app.args()) {
       if (arg instanceof VarArg v) {
@@ -507,10 +533,8 @@ public final class SaturatedTailCallPass implements JstgPass {
       }
     }
     ctx.recordMatch(NAME, SAT_TAIL_CALL);
-    Frame frame = new Frame(scrutIdx, c.binder(), c.altType(), arm.c(), arm.con(),
-        List.copyOf(arm.binders()));
     wrappers.put(key, new Wrapper(List.copyOf(formals), List.copyOf(patterns), target, app.fun(),
-        List.copyOf(ticks), frame));
+        List.copyOf(ticks), List.copyOf(frames)));
   }
 
   /**
@@ -553,7 +577,7 @@ public final class SaturatedTailCallPass implements JstgPass {
       // See Note [Saturated tail call]: a forcing frame never chains.
       // The framed wrapper resolves only to an external terminus, and
       // no chain inherits a frame.
-      if (w.frame != null) {
+      if (!w.frames.isEmpty()) {
         if (tops.containsKey(w.directTarget)) {
           return null;
         }
@@ -576,7 +600,7 @@ public final class SaturatedTailCallPass implements JstgPass {
       if (next == null || next.resolved == null || next.terminusFun == null) {
         return null;
       }
-      if (next.frame != null || next.resolvedTicks == null) {
+      if (!next.frames.isEmpty() || next.resolvedTicks == null) {
         return null;
       }
       if (w.patterns.size() != next.formals.size()) {
@@ -766,12 +790,11 @@ public final class SaturatedTailCallPass implements JstgPass {
    * closed) when the key is not an arm binder of the wrapper.
    */
   private static Ident armIdent(Wrapper w, String key) {
-    if (w.frame == null) {
-      return null;
-    }
-    for (Binder ab : w.frame.armBinders) {
-      if (ab.id().key().equals(key)) {
-        return ab.id();
+    for (Frame f : w.frames) {
+      for (Binder ab : f.armBinders) {
+        if (ab.id().key().equals(key)) {
+          return ab.id();
+        }
       }
     }
     return null;
@@ -791,37 +814,67 @@ public final class SaturatedTailCallPass implements JstgPass {
    */
   private static Expr rebuildSite(Wrapper w, List<Arg> siteArgs, List<Arg> actuals) {
     App call = new App(w.terminusFun, List.copyOf(actuals));
-    if (w.frame == null) {
+    if (w.frames.isEmpty()) {
       return rewrapTicks(w, call);
     }
     Set<String> bound = new HashSet<>();
-    bound.add(w.frame.caseBinder.id().key());
-    for (Binder ab : w.frame.armBinders) {
-      bound.add(ab.id().key());
+    for (Frame f : w.frames) {
+      bound.add(f.caseBinder.id().key());
+      for (Binder ab : f.armBinders) {
+        bound.add(ab.id().key());
+      }
     }
     // Only actuals substituted for wrapper formals can capture: actuals
-    // rebuilt from the frame's own arm binders already name them.
+    // rebuilt from the frames' own arm binders already name them.
     for (int i = 0; i < actuals.size(); i++) {
       if (w.resolved.get(i) instanceof FormalAt && actuals.get(i) instanceof VarArg v
           && bound.contains(v.id().key())) {
         return null;
       }
     }
-    if (w.frame.scrutFormal < 0 || w.frame.scrutFormal >= siteArgs.size()) {
-      return null;
+    // See Note [Chained forcing frames]: rebuild inside-out. A frame
+    // whose scrutinee is an earlier arm binder forces that binder (in
+    // scope under the enclosing rebuilt arm); a formal-sourced frame's
+    // scrutinee sits under every enclosing frame, so its actual must
+    // not be captured by any enclosing rebuilt binder.
+    Expr out = call;
+    for (int i = w.frames.size() - 1; i >= 0; i--) {
+      Frame f = w.frames.get(i);
+      Expr scrut;
+      if (f.scrutArmKey != null) {
+        Ident aid = armIdent(w, f.scrutArmKey);
+        if (aid == null) {
+          return null;
+        }
+        scrut = new App(aid, List.of());
+      } else {
+        if (f.scrutFormal < 0 || f.scrutFormal >= siteArgs.size()) {
+          return null;
+        }
+        Arg scrutArg = siteArgs.get(f.scrutFormal);
+        if (scrutArg instanceof LitArg l) {
+          scrut = new LitE(l.lit());
+        } else if (scrutArg instanceof VarArg v) {
+          for (int j = 0; j < i; j++) {
+            Frame enc = w.frames.get(j);
+            if (enc.caseBinder.id().key().equals(v.id().key())) {
+              return null;
+            }
+            for (Binder ab : enc.armBinders) {
+              if (ab.id().key().equals(v.id().key())) {
+                return null;
+              }
+            }
+          }
+          scrut = new App(v.id(), List.of());
+        } else {
+          return null;
+        }
+      }
+      Alt arm = new Alt(f.armKind, f.armCon, null, f.armBinders, out);
+      out = new CaseE(scrut, f.caseBinder, f.caseAltType, List.of(arm));
     }
-    Arg scrutArg = siteArgs.get(w.frame.scrutFormal);
-    Expr scrut;
-    if (scrutArg instanceof LitArg l) {
-      scrut = new LitE(l.lit());
-    } else if (scrutArg instanceof VarArg v) {
-      scrut = new App(v.id(), List.of());
-    } else {
-      return null;
-    }
-    Alt arm = new Alt(w.frame.armKind, w.frame.armCon, null, w.frame.armBinders, call);
-    CaseE rebuilt = new CaseE(scrut, w.frame.caseBinder, w.frame.caseAltType, List.of(arm));
-    return rewrapTicks(w, rebuilt);
+    return rewrapTicks(w, out);
   }
 
   /** Re-wrap the peeled profiling ticks outside a retargeted site. */

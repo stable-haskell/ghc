@@ -155,6 +155,7 @@ public final class ConstructorSpecializePass implements JstgPass {
   public static final String CON_REDUCE = "either-con-reduce";
   public static final String SAT_INLINE = "satellite-inline";
   public static final String SCRUT_INLINE = "scrutinee-inline";
+  public static final String KNOWN_TAG = "known-tag-specialize";
 
   private static final int MAX_ITERS = 25;
   private static final long GROWTH_COUNT_CAP = 1_000_000L;
@@ -505,6 +506,10 @@ public final class ConstructorSpecializePass implements JstgPass {
     if (out != null) {
       return out;
     }
+    out = tryKnownTagSpecialize(ctx, c, cur);
+    if (out != null) {
+      return out;
+    }
     out = tryCaseFloat(ctx, c, cur);
     if (out != null) {
       return out;
@@ -662,6 +667,94 @@ public final class ConstructorSpecializePass implements JstgPass {
       return false;
     }
     return la.lit().equals(lit);
+  }
+
+  /**
+   * Note [Known-tag specialization]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * {@code case (case X of Pi -> Con C ai) of Qj -> Fj} where every inner
+   * arm builds the same boxed tag {@code C}: the outer switch is decided
+   * on every non-bottom path, so the single outer {@code data} hit arm
+   * for {@code C} substitutes per inner arm into one case over {@code X}.
+   * This runs before {@link #tryCaseFloat}, which would copy the whole
+   * outer case -- including a duplicate {@code default} branch -- into
+   * every inner arm; requiring a hit arm (never the default) means no
+   * outer arm is duplicated at all. Guards mirror case-float (inner
+   * scrutinee not a tick, outer bodies must not resolve to the preserved
+   * inner binder, inner arm binders must not capture free variables of
+   * the hit body) plus con-reduce discipline (one hit, arity agreement,
+   * substitution fails closed on capture, outer binder unread in the
+   * result, boxed constructor). See Note [Nested known-tag switches] in
+   * {@code FoldCasePass}.
+   */
+  private Expr tryKnownTagSpecialize(OptCtx ctx, Ctx c, CaseE outer) {
+    if (!(outer.scrut() instanceof CaseE inner) || !isAlgCase(inner) || !isAlgCase(outer)) {
+      return null;
+    }
+    if (inner.scrut() instanceof TickE || inner.alts().isEmpty()
+        || inner.alts().size() > MAX_COPIES) {
+      return null;
+    }
+    String tag = null;
+    for (Alt a : inner.alts()) {
+      if (!(a.rhs() instanceof ConE ce) || ce.con() == null
+          || !isBoxedAlgCon(c, ce.con())) {
+        return null;
+      }
+      if (tag == null) {
+        tag = ce.con().key();
+      } else if (!tag.equals(ce.con().key())) {
+        return null;
+      }
+    }
+    Alt hit = null;
+    for (Alt q : outer.alts()) {
+      if ("data".equals(q.c()) && q.con() != null && q.con().key().equals(tag)) {
+        if (hit != null) {
+          return null;
+        }
+        hit = q;
+      }
+    }
+    if (hit == null) {
+      return null;
+    }
+    Set<String> outerFree = freeVarsAlts(outer.binder(), outer.alts());
+    if (outerFree.contains(inner.binder().id().key())) {
+      return null;
+    }
+    Set<String> hitFree = freeVars(hit.rhs());
+    for (Binder hb : hit.binders()) {
+      hitFree.remove(hb.id().key());
+    }
+    if (hitFree.contains(outer.binder().id().key())
+        || hitFree.contains(inner.binder().id().key())) {
+      return null;
+    }
+    List<Alt> arms = new ArrayList<>(inner.alts().size());
+    for (Alt a : inner.alts()) {
+      ConE ce = (ConE) a.rhs();
+      if (hit.binders().size() != ce.args().size()) {
+        return null;
+      }
+      for (Binder bd : a.binders()) {
+        if (hitFree.contains(bd.id().key())) {
+          return null;
+        }
+      }
+      Map<String, Arg> sub = new HashMap<>((hit.binders().size() * 2) + 1);
+      for (int i = 0; i < hit.binders().size(); i++) {
+        sub.put(hit.binders().get(i).id().key(), ce.args().get(i));
+      }
+      Expr body = Substitution.apply(sub, hit.rhs());
+      if (body == null || freeVars(body).contains(outer.binder().id().key())) {
+        return null;
+      }
+      arms.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), body));
+    }
+    ctx.recordMatch(NAME, KNOWN_TAG);
+    ctx.recordRewrite(NAME, KNOWN_TAG);
+    return new CaseE(inner.scrut(), inner.binder(), inner.altType(), List.copyOf(arms));
   }
 
   // ---------------------------------------------------------- case-float
