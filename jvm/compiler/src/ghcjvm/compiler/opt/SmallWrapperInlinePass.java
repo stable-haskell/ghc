@@ -119,6 +119,30 @@ import java.util.Set;
  * wrapper inline] for the saturated-call discipline this complements
  * (thunks never beta-reduce; guarded alias copies are the whole rule).
  *
+ * <p>Note [Evaluated constructor-thunk bypass]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A trivial thunk whose (tick-peeled) body is a direct constructor
+ * application, {@code w = C a1..an}, bypasses exactly like the alias
+ * of Note [Trivial thunk bypass]: registration admits the {@link ConE}
+ * core under the identical gates (reentrant update, agnostic cost
+ * centre, non-dead-end, no local captures, no filed {@code one_shot}
+ * mark, uniquely bound key, the thunk key itself never named as the
+ * constructor), and every actual must pass the same {@code
+ * thunkArgsOk} gate as an application actual (non-local variable or
+ * non-string literal). Sound because a reentrant thunk re-evaluates
+ * per entry by contract: entering {@code w} allocates exactly that
+ * constructor with the same global actuals, so copying the {@link
+ * ConE} at the use site computes the same value with no closure entry
+ * — the evaluated-binding counterpart of the alias bypass, and the
+ * shape a saturated-thunk devirtualization in {@code
+ * GrinPointsToEvalDevirtPass} materializes downstream. Copies charge
+ * the constructor's argument count against the standing site/node
+ * budgets exactly like application actuals. An updatable thunk (whose
+ * memoised entry the copy would duplicate), a string-literal actual
+ * (whose static the copy would multiply), or a local actual fails
+ * closed and keeps the thunk entry. See Note [Trivial thunk bypass]
+ * for the application form this complements.
+ *
  * <p>Note [Tick-wrapped trivial thunk bypass]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * A trivial thunk whose body is a bounded nest of cost-centre ticks
@@ -606,8 +630,9 @@ public final class SmallWrapperInlinePass implements JstgPass {
   }
 
   /**
-   * Register one trivial-thunk candidate. See Note [Trivial thunk bypass].
-   * Anything that is not exactly {@code w = g a1..an} over a reentrant,
+   * Register one trivial-thunk candidate. See Note [Trivial thunk bypass]
+   * and Note [Evaluated constructor-thunk bypass]. Anything that is not
+   * exactly {@code w = g a1..an} or {@code w = C a1..an} over a reentrant,
    * agnostic-ccs, live, capture-free, non-one-shot, uniquely bound thunk
    * registers nothing; every actual must be a non-local variable or a
    * non-string literal, and the target must not be the thunk itself.
@@ -631,7 +656,23 @@ public final class SmallWrapperInlinePass implements JstgPass {
         return;
       }
     }
-    if (!(core instanceof App app) || app.fun() == null) {
+    // See Note [Evaluated constructor-thunk bypass]: the peeled core is
+    // either an application (the alias form) or a direct constructor
+    // (the evaluated-binding form); both share the capture, self-name,
+    // and actual gates below, and anything else registers nothing.
+    String key = b.binder().id().key();
+    List<Arg> coreArgs;
+    if (core instanceof App app) {
+      if (app.fun() == null || app.fun().key().equals(key)) {
+        return;
+      }
+      coreArgs = app.args();
+    } else if (core instanceof ConE ce) {
+      if (ce.con() == null || ce.con().key().equals(key)) {
+        return;
+      }
+      coreArgs = ce.args();
+    } else {
       return;
     }
     for (Ident f : cl.free()) {
@@ -639,24 +680,8 @@ public final class SmallWrapperInlinePass implements JstgPass {
         return;
       }
     }
-    String key = b.binder().id().key();
-    if (app.fun().key().equals(key)) {
+    if (!thunkArgsOk(coreArgs)) {
       return;
-    }
-    for (Arg arg : app.args()) {
-      if (arg instanceof VarArg v) {
-        if (v.id() == null || v.id().isLocal()) {
-          return;
-        }
-      } else if (arg instanceof LitArg la) {
-        // See Note [Trivial thunk bypass]: a copied string literal would
-        // multiply its H1 static per site; every other literal is inert.
-        if (la.lit() == null || "string".equals(la.lit().kind())) {
-          return;
-        }
-      } else {
-        return;
-      }
     }
     if (oneShotKeys.contains(key) || topCounts.getOrDefault(key, 0) > 1) {
       thunks.remove(key);
@@ -670,6 +695,34 @@ public final class SmallWrapperInlinePass implements JstgPass {
     }
     thunks.put(key, cl.body());
     ctx.recordMatch(NAME, WRAP_INLINE);
+  }
+
+  /**
+   * Actual gate shared by the alias and evaluated-constructor thunk
+   * forms (see Note [Evaluated constructor-thunk bypass]): every actual
+   * is a non-local variable or a non-string literal. A copied string
+   * literal would multiply its H1 static per site, and a local actual
+   * would capture a caller local the copy cannot name; either fails
+   * closed for the whole template.
+   */
+  private static boolean thunkArgsOk(List<Arg> args) {
+    if (args == null) {
+      return false;
+    }
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v) {
+        if (v.id() == null || v.id().isLocal()) {
+          return false;
+        }
+      } else if (arg instanceof LitArg la) {
+        if (la.lit() == null || "string".equals(la.lit().kind())) {
+          return false;
+        }
+      } else {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** One linear body census: node count plus nested-closure presence. */
@@ -895,9 +948,11 @@ public final class SmallWrapperInlinePass implements JstgPass {
 
   /**
    * Node charge of one registered thunk template: tick layers plus the
-   * application plus its actuals (see Note [Tick-wrapped trivial thunk
-   * bypass]). Registered templates always peel to an application; any
-   * other core charges the tick layers alone (fail-closed accounting).
+   * application or constructor plus its actuals (see Note [Tick-wrapped
+   * trivial thunk bypass] and Note [Evaluated constructor-thunk
+   * bypass]). Registered templates always peel to an application or a
+   * constructor; any other core charges the tick layers alone
+   * (fail-closed accounting).
    */
   private static int templateNodes(Expr template) {
     int nodes = 1;
@@ -911,6 +966,10 @@ public final class SmallWrapperInlinePass implements JstgPass {
     }
     if (core instanceof App app && app.args() != null) {
       nodes += app.args().size();
+    } else if (core instanceof ConE ce && ce.args() != null) {
+      // See Note [Evaluated constructor-thunk bypass]: a constructor
+      // copy charges its field actuals exactly like an application.
+      nodes += ce.args().size();
     }
     return nodes;
   }

@@ -66,8 +66,9 @@ import java.util.Set;
  * <p>Dead-thunk elimination (see Note [Dead-thunk elimination]): in a
  * non-recursive group, a constructor-thunk bind referenced nowhere is
  * removed with its argument captures; in a recursive group only
- * scalar-rep binds unreachable from live binds/body are removed (see
- * Note [Scalar sink in rec groups]). Dead closure binds in
+ * scalar-rep and single-lifted-lane evaluated-thunk binds unreachable
+ * from live binds/body are removed (see Note [Scalar sink in rec
+ * groups] and Note [Evaluated-thunk sink in rec groups]). Dead closure binds in
  * non-recursive groups are likewise removed with their captures (see
  * Note [Dead-closure elimination]).
  *
@@ -414,13 +415,23 @@ public final class ClosureEnvSlimPass implements JstgPass {
       // and dead-cycle mentions do not count) is dead; dropping it also
       // sinks its argument captures out of enclosing closure envs. All
       // other binds stay and keep contributing mentions (over-approx).
+      // See Note [Evaluated-thunk sink in rec groups]: lifted-lane
+      // candidates additionally require acyclicity within the group.
+      Set<String> cyclicKeys = Set.of();
+      for (int i = 0; i < binds.size(); i++) {
+        Bind b = binds.get(i);
+        if (isRecSinkConRhs(b) && !isScalarReps(b.binder().reps())) {
+          cyclicKeys = cyclicGroupKeys(binds, bindE);
+          break;
+        }
+      }
       Set<String> live = new HashSet<>(bodyE);
       boolean grew = true;
       while (grew) {
         grew = false;
         for (int i = 0; i < binds.size(); i++) {
           Bind b = binds.get(i);
-          boolean candidate = b.rhs() instanceof ConRhs && isScalarReps(b.binder().reps());
+          boolean candidate = isRecSinkCandidate(b, cyclicKeys);
           if (!candidate || live.contains(b.binder().id().key())) {
             grew |= live.addAll(bindE.get(i));
           }
@@ -428,8 +439,7 @@ public final class ClosureEnvSlimPass implements JstgPass {
       }
       for (int i = 0; i < binds.size(); i++) {
         Bind b = binds.get(i);
-        if (b.rhs() instanceof ConRhs && isScalarReps(b.binder().reps())
-            && !live.contains(b.binder().id().key())) {
+        if (isRecSinkCandidate(b, cyclicKeys) && !live.contains(b.binder().id().key())) {
           keep[i] = false;
           prunedAny = true;
         }
@@ -479,7 +489,110 @@ public final class ClosureEnvSlimPass implements JstgPass {
 
   /** True for exactly one primitive (non-ref, non-void) rep lane. */
   private static boolean isScalarReps(List<Rep> reps) {
-    return reps != null && reps.size() == 1 && !reps.get(0).isRef() && !reps.get(0).isVoid();
+    return reps != null && reps.size() == 1 && reps.get(0) != null
+        && !reps.get(0).isRef() && !reps.get(0).isVoid();
+  }
+
+  /*
+   * Note [Evaluated-thunk sink in rec groups]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The scalar sink of Note [Scalar sink in rec groups] admitted only
+   * single-lane primitive ConRhs binds as rec-group prune candidates.
+   * An evaluated constructor thunk with a single lifted reference lane
+   * (LIFTED/UNLIFTED/BOXED) is dead by the same reachability argument:
+   * unreachable from the body and from every live bind (self/cycle
+   * mentions among the unreachable set do not count), it is never
+   * entered, its lazy constructor arguments are never forced, and
+   * dropping it sinks exactly its argument captures out of every
+   * enclosing environment — the common case, since constructor thunks
+   * for pairs/lists/records ride the lifted lane, not a scalar one.
+   * The lifted lane additionally requires acyclicity: a lifted bind
+   * whose key reaches itself through group mentions (a self-loop or a
+   * mutual cycle) is never a candidate and keeps contributing mentions
+   * exactly as before, because a cyclic lifted thunk may be a
+   * knot-tied lazy structure another kept bind can still observe
+   * through the heap, whereas an acyclic lifted thunk unreachable from
+   * every live root can only be entered through a reference that does
+   * not exist. Scalar candidates keep the original discipline (dead
+   * scalar cycles already sink). Candidate admission stays fail
+   * closed on shape alone: exactly one
+   * non-null, non-void rep lane; void, multi-lane, ADDR/VEC, and
+   * unknown-rep binds are never candidates and keep contributing
+   * mentions exactly as before, so a bind kept for any other reason
+   * still pins everything it references. Recursive-group Closure binds
+   * remain untouched (see Note [Dead-closure elimination]). Zero
+   * benchmark, module, symbol, or constant recognition: gates are
+   * purely rep-lane plus mention reachability.
+   */
+  /** True when {@code b} is an evaluated-thunk sink candidate in a rec group. */
+  private static boolean isRecSinkConRhs(Bind b) {
+    return b.rhs() instanceof ConRhs && isEvaluatedSinkReps(b.binder().reps());
+  }
+
+  /**
+   * Rec-sink candidate under the acyclicity discipline of Note
+   * [Evaluated-thunk sink in rec groups]: evaluated-thunk shape, and
+   * for the lifted lane only, acyclic within the group.
+   */
+  private static boolean isRecSinkCandidate(Bind b, Set<String> cyclicKeys) {
+    return isRecSinkConRhs(b)
+        && (isScalarReps(b.binder().reps()) || !cyclicKeys.contains(b.binder().id().key()));
+  }
+
+  /**
+   * Group keys lying on a mention cycle, by repeated leaf trimming:
+   * a bind whose mentions touch no remaining group key leaves the set
+   * (acyclic residue), and the survivors are exactly the keys that
+   * reach themselves through group mentions. Computed only when a
+   * lifted-lane candidate is present.
+   */
+  private static Set<String> cyclicGroupKeys(List<Bind> binds, List<Set<String>> bindE) {
+    Set<String> remaining = new HashSet<>((binds.size() * 2) + 1);
+    Map<String, Set<String>> mentions = new HashMap<>((binds.size() * 2) + 1);
+    for (int i = 0; i < binds.size(); i++) {
+      String key = binds.get(i).binder().id().key();
+      remaining.add(key);
+      mentions.put(key, bindE.get(i));
+    }
+    boolean trimmed = true;
+    while (trimmed) {
+      trimmed = false;
+      for (String key : new ArrayList<>(remaining)) {
+        Set<String> m = mentions.get(key);
+        boolean refsRemaining = false;
+        if (m != null) {
+          for (String t : m) {
+            if (remaining.contains(t)) {
+              refsRemaining = true;
+              break;
+            }
+          }
+        }
+        if (!refsRemaining) {
+          remaining.remove(key);
+          trimmed = true;
+        }
+      }
+    }
+    return remaining;
+  }
+
+  /** True for one scalar lane or one lifted reference lane; false otherwise. */
+  private static boolean isEvaluatedSinkReps(List<Rep> reps) {
+    if (reps == null || reps.size() != 1 || reps.get(0) == null) {
+      return false;
+    }
+    if (isScalarReps(reps)) {
+      return true;
+    }
+    Rep rep = reps.get(0);
+    if (!rep.isRef() || rep.isVoid()) {
+      return false;
+    }
+    return switch (rep.kind()) {
+      case LIFTED, UNLIFTED, BOXED -> true;
+      default -> false;
+    };
   }
 
   /** Keys of {@code refs} not shadowed by the current scope. */

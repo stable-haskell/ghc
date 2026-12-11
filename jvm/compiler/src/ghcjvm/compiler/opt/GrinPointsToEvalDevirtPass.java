@@ -262,10 +262,10 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
     if (e instanceof CaseE c) {
       Expr s = c.scrut();
       if (s != null) {
-        Expr core = s;
-        while (core instanceof TickE t) {
-          core = t.body();
-        }
+        // See Note [Evaluated-binding devirtualization peel]: tick and
+        // pass-through let layers peel together for candidate detection,
+        // exactly as tryDevirtScrutinee peels them for the rewrite.
+        Expr core = peelKnownBody(s);
         if (core instanceof App) {
           return true;
         }
@@ -985,18 +985,69 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
      * ({@link #argsBound}). Total rewrites per document are capped by
      * {@link #MAX_DEVIRT_SITES}; sites past the budget keep the call.
      */
+    /*
+     * Note [Evaluated-binding devirtualization peel]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * Three evaluated-binding shapes discharged here (all fail closed,
+     * all structural: keys, saturation, and deadEnd only, never names
+     * or modules):
+     * (1) a dead-end 0-arg thunk never materializes in
+     *     {@link #resolveVar}: {@code deadEnd} is the frontend claim
+     *     that the body never returns, so its constructor body is
+     *     unreachable code — the saturated callee gate in
+     *     {@link #resolveAppCon} refuses {@code deadEnd} the same way;
+     * (2) a tick/let-wrapped scrutinee peels both layers (bounded by
+     *     {@link #MAX_RESOLVE_DEPTH}) before the application verdicts:
+     *     the let binds are lazy and unforced when the peeled body is
+     *     already a known constructor whose arguments are bound at
+     *     the use site ({@link #argsBound} runs in the scope outside
+     *     the peeled lets, whose entries were rolled back with the
+     *     scrutinee rewrite), so dropping the lets preserves exact
+     *     strictness; a callee whose effective (alias-unwrapped) key
+     *     names a peeled let binder fails closed, because resolution
+     *     outside the lets would see the wrong (outer) binding;
+     * (3) a saturated callee arriving through an unpacked field alias
+     *     ({@link #binderAlias}) resolves to the aliased identity —
+     *     the exact value the field binder holds — under the shared
+     *     visited set, with known-constructor, shadowed, malformed,
+     *     cyclic-alias, and {@code $jvmDirect} effective targets all
+     *     refused. See Note [Case-binder known-value propagation] for
+     *     how field aliases are entered.
+     */
     private Expr tryDevirtScrutinee(CaseE c, Expr scrut) {
       Expr core = scrut;
       List<String> ticks = null;
-      while (core instanceof TickE tk) {
-        if (ticks == null) {
-          ticks = new ArrayList<>();
+      Set<String> letKeys = null;
+      // See Note [Evaluated-binding devirtualization peel]: ticks and
+      // pass-through lets peel together; peeled let binder keys are
+      // collected for the shadowed-callee refusal below.
+      for (int peel = 0; peel < MAX_RESOLVE_DEPTH; peel++) {
+        if (core instanceof TickE tk) {
+          if (ticks == null) {
+            ticks = new ArrayList<>();
+          }
+          ticks.add(tk.tick());
+          core = tk.body();
+        } else if (core instanceof LetE le) {
+          if (letKeys == null) {
+            letKeys = new HashSet<>();
+          }
+          for (Bind b : le.binds()) {
+            letKeys.add(b.binder().id().key());
+          }
+          core = le.body();
+        } else {
+          break;
         }
-        ticks.add(tk.tick());
-        core = tk.body();
       }
       if (!(core instanceof App s) || s.fun() == null) {
         return null;
+      }
+      if (letKeys != null) {
+        Ident eff = unwrapAliasIdent(s.fun());
+        if (eff == null || letKeys.contains(s.fun().key()) || letKeys.contains(eff.key())) {
+          return null;
+        }
       }
       Target.KnownCon kc;
       if (s.args().isEmpty()) {
@@ -1029,6 +1080,33 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
         out = new TickE(ticks.get(i), out);
       }
       return out;
+    }
+
+    /**
+     * Follow field-unpack aliases from {@code id} to the ultimate aliased
+     * identity, or null on a null/malformed/cyclic alias chain (fail
+     * closed). See Note [Evaluated-binding devirtualization peel].
+     */
+    private Ident unwrapAliasIdent(Ident id) {
+      if (id == null) {
+        return null;
+      }
+      Ident cur = id;
+      Set<String> seen = null;
+      while (binderAlias.get(cur.key()) instanceof VarArg v) {
+        Ident tgt = v.id();
+        if (tgt == null) {
+          return null;
+        }
+        if (seen == null) {
+          seen = new HashSet<>(8);
+        }
+        if (!seen.add(cur.key()) || seen.contains(tgt.key())) {
+          return null;
+        }
+        cur = tgt;
+      }
+      return cur;
     }
 
     /** Substitute formals by actuals in one constructor/app argument, or null. */
@@ -1084,11 +1162,25 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
         Target t = resolveVar(funKey, visiting, 0);
         return t instanceof Target.KnownCon kc ? kc : null;
       }
-      if (binderKnown.containsKey(funKey) || binderAlias.containsKey(funKey)
-          || shadow.containsKey(funKey) || !visiting.add(funKey)) {
+      // See Note [Evaluated-binding devirtualization peel]: a known-con
+      // callee fails closed outright; an alias callee resolves to its
+      // effective identity, and a shadowed, cyclic, or $jvmDirect
+      // effective target fails closed under the shared visited set.
+      if (binderKnown.containsKey(funKey)) {
         return null;
       }
-      Bind b = local.containsKey(funKey) ? local.get(funKey) : topBinds.get(funKey);
+      Ident effId = unwrapAliasIdent(a.fun());
+      if (effId == null) {
+        return null;
+      }
+      String effKey = effId.key();
+      String effName = effId.name();
+      if ((effName != null && effName.endsWith(JVM_DIRECT_SUFFIX))
+          || binderKnown.containsKey(effKey) || shadow.containsKey(effKey)
+          || !visiting.add(effKey)) {
+        return null;
+      }
+      Bind b = local.containsKey(effKey) ? local.get(effKey) : topBinds.get(effKey);
       if (b == null || !(b.rhs() instanceof Closure cl) || cl.body() == null
           || cl.deadEnd() || cl.args().size() != a.args().size()) {
         return null;
@@ -1302,6 +1394,13 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
       if (rhs instanceof Closure c) {
         if (!c.args().isEmpty()) {
           // Known function target: already a direct call, nothing to devirtualize.
+          return Target.Unknown.INSTANCE;
+        }
+        if (c.deadEnd()) {
+          // See Note [Evaluated-binding devirtualization peel]: a dead-end
+          // thunk never returns its body value, so its constructor body is
+          // unreachable code; materializing it would invent a value nobody
+          // evaluates. The saturated path gates deadEnd identically.
           return Target.Unknown.INSTANCE;
         }
         // See Note [Let-wrapped known bodies].
