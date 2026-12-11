@@ -313,38 +313,148 @@ public final class CombinatorSpecializer {
       String name, int arity, List<Jstg.Rep> reps, List<String> strictness) {}
 
   /**
-   * w281-s3a: the canonical {@code base} list combinator named by
-   * {@code callee}, or null when it is not exactly one. Only the
-   * {@code base} family ({@code GHC.List}, its defining
-   * {@code GHC.Internal.List} spelling, and the {@code Data.List}
-   * re-export) qualifies: {@code map} in {@code containers} or a user
-   * unit is a different function and never inherits this evidence.
-   * Every argument rides the boxed lane ({@code LIFTED}); specialized
-   * unboxed workers are different exports and stay governed by filed
-   * evidence. {@code foldl'} is lazy in its combining function and
-   * strict in seed and spine ({@code L,S,S}, mirroring
-   * {@code FoldShowLowering}'s name-and-module gate); the other three
-   * are lazy in every argument.
+   * w281-s3a, extended w282-s3a: the canonical combinator named by
+   * {@code callee}, or null when it is not exactly one. Three families
+   * qualify, each by exact unit family and module (a same-named export
+   * in any other unit/module never inherits this evidence):
+   *
+   * <ul>
+   *   <li>{@code base} list ({@code GHC.List} and its defining
+   *       {@code GHC.Internal.List} spelling, plus the
+   *       {@code Data.List} re-export) and {@code base} maybe
+   *       ({@code GHC.Maybe}/{@code GHC.Internal.Maybe},
+   *       {@code Data.Maybe}): every argument rides the boxed lane
+   *       ({@code LIFTED}); specialized unboxed workers are different
+   *       exports and stay governed by filed evidence. {@code foldl'}
+   *       is lazy in its combining function and strict in seed and
+   *       spine ({@code L,S,S}, mirroring {@code FoldShowLowering});
+   *       the remaining list folds/scans are lazy in every argument.
+   *   <li>Strict {@code containers} only: {@code Data.Map.Strict},
+   *       {@code Data.IntMap.Strict}, and {@code Data.Set}. The lazy
+   *       {@code Data.Map}/{@code Data.IntMap} modules are deliberately
+   *       excluded, so their same-named exports keep the legacy path.
+   *       {@code Ord}-constrained exports ({@code Map.insert},
+   *       {@code lookup}, {@code delete}, {@code member},
+   *       {@code fromList}; {@code Set.insert}/{@code delete}/
+   *       {@code member}/{@code map}/{@code fromList}) carry their
+   *       dictionary as a first boxed argument in the JSTG arity;
+   *       unconstrained exports ({@code map}, {@code filter},
+   *       {@code foldl'}, ...) carry none. {@code IntMap} keys are
+   *       concrete {@code Int}s and ride the word lane ({@code INT});
+   *       every other containers argument is a boxed closure.
+   *       Strict-module inserts force key and value ({@code S}).
+   * </ul>
    */
   public static KnownCombinator knownCombinator(Jstg.Ident callee) {
-    if (callee == null || callee.isLocal() || callee.name() == null
-        || !"base".equals(canonicalLibraryUnit(callee.unit()))) {
+    if (callee == null || callee.isLocal() || callee.name() == null) {
       return null;
     }
+    String family = canonicalLibraryUnit(callee.unit());
     String module = canonicalModule(callee.unit(), callee.module());
-    if (!"GHC.List".equals(module) && !"Data.List".equals(module)) {
+    if ("base".equals(family)) {
+      if ("GHC.List".equals(module) || "Data.List".equals(module)) {
+        return listCombinator(callee.name());
+      }
+      if ("GHC.Maybe".equals(module) || "Data.Maybe".equals(module)) {
+        return maybeCombinator(callee.name());
+      }
       return null;
     }
-    Jstg.Rep lifted = Jstg.Rep.LIFTED;
-    return switch (callee.name()) {
-      case "map" -> new KnownCombinator("map", 2,
-          List.of(lifted, lifted), List.of("L", "L"));
-      case "filter" -> new KnownCombinator("filter", 2,
-          List.of(lifted, lifted), List.of("L", "L"));
-      case "foldl'" -> new KnownCombinator("foldl'", 3,
-          List.of(lifted, lifted, lifted), List.of("L", "S", "S"));
-      case "zipWith" -> new KnownCombinator("zipWith", 3,
-          List.of(lifted, lifted, lifted), List.of("L", "L", "L"));
+    if ("containers".equals(family)) {
+      if ("Data.Map.Strict".equals(module)) {
+        return strictMapCombinator(callee.name(), false);
+      }
+      if ("Data.IntMap.Strict".equals(module)) {
+        return strictMapCombinator(callee.name(), true);
+      }
+      if ("Data.Set".equals(module)) {
+        return setCombinator(callee.name());
+      }
+    }
+    return null;
+  }
+
+  /** An all-boxed-lane combinator (arity and tokens from {@code strict}). */
+  private static KnownCombinator lifted(String name, String... strict) {
+    List<Jstg.Rep> reps = new ArrayList<>(strict.length);
+    for (int i = 0; i < strict.length; i++) {
+      reps.add(Jstg.Rep.LIFTED);
+    }
+    return new KnownCombinator(name, strict.length, List.copyOf(reps), List.of(strict));
+  }
+
+  /** An {@code IntMap} combinator: word-lane key first, boxed lanes after. */
+  private static KnownCombinator intKey(String name, String... strict) {
+    List<Jstg.Rep> reps = new ArrayList<>(strict.length);
+    reps.add(Jstg.Rep.INT);
+    for (int i = 1; i < strict.length; i++) {
+      reps.add(Jstg.Rep.LIFTED);
+    }
+    return new KnownCombinator(name, strict.length, List.copyOf(reps), List.of(strict));
+  }
+
+  /** w282-s3a: canonical {@code base} list combinators (w281 four plus folds/zips). */
+  private static KnownCombinator listCombinator(String name) {
+    return switch (name) {
+      case "map", "filter", "concatMap" -> lifted(name, "L", "L");
+      case "zip" -> lifted(name, "L", "L");
+      case "foldl'", "foldr'" -> lifted(name, "L", "S", "S");
+      case "zipWith", "foldr", "foldl", "scanl", "scanr" -> lifted(name, "L", "L", "L");
+      case "unzip", "concat", "length", "reverse" -> lifted(name, "L");
+      default -> null;
+    };
+  }
+
+  /** w282-s3a: canonical {@code base} maybe combinators (all boxed lanes). */
+  private static KnownCombinator maybeCombinator(String name) {
+    return switch (name) {
+      case "maybe" -> lifted(name, "L", "L", "L");
+      case "fromMaybe", "mapMaybe" -> lifted(name, "L", "S");
+      case "isJust", "isNothing", "fromJust" -> lifted(name, "S");
+      case "catMaybes", "maybeToList" -> lifted(name, "L");
+      default -> null;
+    };
+  }
+
+  /**
+   * w282-s3a: canonical strict-map combinators, shared by
+   * {@code Data.Map.Strict} (boxed key, leading {@code Ord} dictionary
+   * on the keyed exports) and {@code Data.IntMap.Strict} (word-lane
+   * key, no dictionary).
+   */
+  private static KnownCombinator strictMapCombinator(String name, boolean intMap) {
+    return switch (name) {
+      case "map" -> lifted(name, "L", "L");
+      case "mapWithKey" -> lifted(name, "L", "L", "L");
+      case "filter" -> lifted(name, "L", "S");
+      case "filterWithKey" -> lifted(name, "L", "S");
+      case "foldl'" -> lifted(name, "L", "S", "S");
+      case "toList", "size", "null" -> lifted(name, "L");
+      case "insert" -> intMap ? intKey(name, "S", "S", "L") : lifted(name, "L", "S", "S", "L");
+      case "lookup", "delete", "member", "notMember" ->
+          intMap ? intKey(name, "S", "L") : lifted(name, "L", "S", "L");
+      case "fromList" -> intMap ? lifted(name, "S") : lifted(name, "L", "S");
+      case "union" -> intMap ? lifted(name, "L", "L") : lifted(name, "L", "L", "L");
+      case "unionWith" -> intMap ? lifted(name, "L", "L", "L") : lifted(name, "L", "L", "L", "L");
+      case "intersection" -> intMap ? lifted(name, "L", "L") : lifted(name, "L", "L", "L");
+      case "intersectionWith" ->
+          intMap ? lifted(name, "L", "L", "L") : lifted(name, "L", "L", "L", "L");
+      case "difference" -> intMap ? lifted(name, "L", "L") : lifted(name, "L", "L", "L");
+      default -> null;
+    };
+  }
+
+  /** w282-s3a: canonical {@code Data.Set} combinators (boxed lanes; dict first where {@code Ord}). */
+  private static KnownCombinator setCombinator(String name) {
+    return switch (name) {
+      case "insert", "member", "notMember" -> lifted(name, "L", "S", "L");
+      case "map" -> lifted(name, "L", "L", "L");
+      case "delete" -> lifted(name, "L", "S");
+      case "filter" -> lifted(name, "L", "S");
+      case "foldl'" -> lifted(name, "L", "S", "S");
+      case "fromList" -> lifted(name, "L", "S");
+      case "toList", "size", "null" -> lifted(name, "L");
+      case "union", "intersection", "difference" -> lifted(name, "L", "L", "L");
       default -> null;
     };
   }

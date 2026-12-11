@@ -435,12 +435,15 @@ public final class ImportDirectLowering {
       MethodTypeDesc invokeType) {
     KnownCallee known = knownCallee(callee);
     if (known == null) {
-      // w281-s3a: no filed evidence -- a canonical base combinator
-      // (map/filter/foldl'/zipWith) carries its own evidence, so an
-      // exactly saturating, lane-exact site links directly even from
-      // a hand-built caller document, and every other shape to one
-      // fails closed instead of minting a guessed worker. Filed
-      // evidence above always wins over the canonical table.
+      // w281-s3a, extended w282-s3a: no filed evidence -- a canonical
+      // combinator carries its own evidence, so an exactly saturating,
+      // lane-exact site links directly even from a hand-built caller
+      // document, and every other shape to one fails closed instead of
+      // minting a guessed worker. The canonical table now spans the
+      // base list/maybe combinators and the strict containers
+      // (Data.Map.Strict / Data.IntMap.Strict / Data.Set, IntMap keys
+      // on the word lane; the lazy Data.Map/Data.IntMap modules stay
+      // excluded). Filed evidence above always wins over the table.
       var combinator = CombinatorSpecializer.knownCombinator(callee);
       if (combinator == null) {
         return null;
