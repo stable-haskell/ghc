@@ -88,6 +88,9 @@ module JvmPrimopLower
   , isNarrowIntShiftOp
   , floatCmpOps
   , isFloatCmpOp
+  , strictPrimopArity
+  , strictPrimopArityOk
+  , checkStrictPrimopArity
   ) where
 
 import qualified Data.Set as Set
@@ -756,3 +759,87 @@ floatCmpOpSet = Set.fromList floatCmpOps
 -- | True for a floating comparison in 'floatCmpOps'.
 isFloatCmpOp :: String -> Bool
 isFloatCmpOp = (`Set.member` floatCmpOpSet)
+
+-- Note [Strict primop frame arity]
+-- The scalar lane families (int\/word\/double\/float\/char) are strict
+-- in every operand: a known primop applied to the wrong number of
+-- arguments has no reading, so the emitter used to fall through to a
+-- verified @0@ stub and silently miscompile malformed MSTG (a
+-- one-argument @+#@ printed @0@). The inventories below name exactly
+-- the strict scalar primops the lane dispatchers lower with a fixed
+-- operand count: binary arithmetic\/comparison\/shift\/bitwise names
+-- and unary negate\/not\/popcount\/clz\/ctz\/bit-reverse\/byte-swap\/
+-- conversion\/transcendental names. Variable-arity and state-carrying
+-- primops (arrays, cells, @seq#@, exceptions) stay out and keep their
+-- named total paths; unknown names keep the verified stub. The two
+-- sets are disjoint by construction (binary minus unary), so
+-- 'strictPrimopArity' is a total classifier.
+
+-- | Unary strict scalar primops (one operand).
+strictUnaryOpSet :: Set.Set String
+strictUnaryOpSet = Set.unions
+  [ Set.fromList
+      [ "negateInt#", "negateDouble#", "negateFloat#", "negateInt64#"
+      , "negateInt8#", "negateInt16#", "negateInt32#"
+      , "not#", "notI#", "notWord8#", "notWord16#", "notWord32#", "not64#"
+      , "notInt8#", "notInt16#", "notInt32#"
+      , "chr#", "ord#" ]
+  , Set.filter (`Set.member` intBitOpSet)
+      (Set.fromList
+        [ "notI#", "popCnt#", "popCnt8#", "popCnt16#", "popCnt32#", "popCnt64#"
+        , "clz#", "clz8#", "clz16#", "clz32#", "clz64#"
+        , "ctz#", "ctz8#", "ctz16#", "ctz32#", "ctz64#"
+        , "bitReverse8#", "bitReverse16#", "bitReverse32#", "bitReverse64#"
+        , "byteSwap#", "byteSwap16#", "byteSwap32#", "byteSwap64#" ])
+  , intConvOpSet, wordConvOpSet, doubleConvOpSet
+  , narrowToIntOpSet, narrowToWordOpSet, doubleMathOpSet
+  ]
+
+-- | Binary strict scalar primops (two operands).
+strictBinaryOpSet :: Set.Set String
+strictBinaryOpSet = Set.difference (Set.unions
+  [ intCmpOpSet, intShiftOpSet, narrowIntShiftOpSet, wordCmpOpSet
+  , doubleCmpOpSet, floatCmpOpSet, addrCmpOpSet, unsignedWordOpSet
+  , Set.fromList
+      [ "+#", "-#", "*#", "quot#", "rem#", "quotInt#", "remInt#"
+      , "addIntC#", "subIntC#", "addInt64C#", "subInt64C#"
+      , "plusInt8#", "subInt8#", "timesInt8#", "quotInt8#", "remInt8#"
+      , "plusInt16#", "subInt16#", "timesInt16#", "quotInt16#", "remInt16#"
+      , "plusInt32#", "subInt32#", "timesInt32#", "quotInt32#", "remInt32#"
+      , "plusWord#", "subWord#", "mulWord#", "timesWord#", "quotWord#", "remWord#"
+      , "and#", "or#", "xor#", "andI#", "orI#", "xorI#"
+      , "andInt8#", "orInt8#", "xorInt8#", "andInt16#", "orInt16#", "xorInt16#"
+      , "andInt32#", "orInt32#", "xorInt32#"
+      , "plusWord8#", "subWord8#", "timesWord8#", "andWord8#", "orWord8#", "xorWord8#"
+      , "plusWord16#", "subWord16#", "timesWord16#", "andWord16#", "orWord16#", "xorWord16#"
+      , "plusWord32#", "subWord32#", "timesWord32#", "andWord32#", "orWord32#", "xorWord32#"
+      , "plusWord64#", "subWord64#", "timesWord64#", "and64#", "or64#", "xor64#"
+      , "plusInt64#", "subInt64#", "timesInt64#", "quotInt64#", "remInt64#"
+      , "uncheckedShiftL#", "uncheckedShiftRL#", "uncheckedShiftRA#"
+      , "uncheckedShiftL64#", "uncheckedShiftRL64#", "uncheckedShiftRA64#"
+      , "+##", "-##", "*##", "/##", "**##", "powerFloat#", "divideFloat#" ]
+  ]) strictUnaryOpSet
+
+-- | Fixed operand count of a strict scalar primop, if it has one.
+strictPrimopArity :: String -> Maybe Int
+strictPrimopArity name
+  | Set.member name strictUnaryOpSet = Just 1
+  | Set.member name strictBinaryOpSet = Just 2
+  | otherwise = Nothing
+
+-- | True when @supplied@ matches the strict arity of @name@
+-- (names without a strict arity always pass).
+strictPrimopArityOk :: String -> Int -> Bool
+strictPrimopArityOk name supplied = case strictPrimopArity name of
+  Just want -> supplied == want
+  Nothing -> True
+
+-- | Fail closed when a strict scalar primop is applied to the wrong
+-- number of arguments; @ctx@ names the lowering site.
+checkStrictPrimopArity :: String -> String -> Int -> Either String ()
+checkStrictPrimopArity ctx name supplied
+  | strictPrimopArityOk name supplied = Right ()
+  | otherwise = case strictPrimopArity name of
+      Just want -> Left (ctx ++ ": primop arity mismatch: " ++ name
+        ++ " takes " ++ show want ++ " argument(s), got " ++ show supplied)
+      Nothing -> Right ()

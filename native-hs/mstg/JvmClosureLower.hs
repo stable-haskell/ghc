@@ -38,6 +38,10 @@ module JvmClosureLower
   , forceCafName
   , forceCafDesc
   , forceCafAccess
+  , forceCafScalarName
+  , cafLoopMessage
+  , PapPlan (..)
+  , papPlanFor
   , cyclicTupleCarrier
   , WorkerCallPlan (..)
   , workerCallPlan
@@ -289,6 +293,44 @@ forceCafDesc = "()Ljava/lang/Object;"
 -- the same thread and observes its own blackhole.
 forceCafAccess :: Int
 forceCafAccess = 0x0029
+
+-- | Name of the scalar CAF forcing helper on each top-thunk
+-- subclass. Identical installation to 'forceCafName', but a
+-- blackhole (state 1) observation throws the 'cafLoopMessage'
+-- @HsExn@ instead of returning the in-flight thunk placeholder:
+-- scalar loads unbox the result immediately, so returning the
+-- placeholder could only surface as a @ClassCastException@ to
+-- @Number@ at the unbox site, never as a usable value (a cyclic
+-- scalar CAF is a @<<loop>>@ in GHC semantics). Reference loads
+-- keep 'forceCafName' so constructor cycles (@ones = 1:ones@)
+-- still thread the placeholder through data fields.
+forceCafScalarName :: String
+forceCafScalarName = "forceCafScalar"
+
+-- | Blackhole message carried by the scalar CAF loop @HsExn@.
+cafLoopMessage :: String
+cafLoopMessage = "<<loop>>"
+
+-- | Application plan for @supplied@ arguments against a worker of
+-- @arity@: saturated calls delegate straight to the worker,
+-- under-applications allocate a 'Pap' node over the 'Fun' value,
+-- and over-applications chain through 'Pap.apply' (which slices
+-- the saturated head, applies it, and applies the remainder to
+-- the result). Generated @Fun.apply@ methods plan by the same
+-- table: the old apply body unboxed @args[0..arity-1]@
+-- unconditionally, so a value-position local closure applied
+-- under-arity crashed with @ArrayIndexOutOfBoundsException@ and
+-- an over-arity application silently dropped its extra arguments.
+data PapPlan = SaturatedDirect | UnderApplied | OverApplied
+  deriving (Eq, Show)
+
+-- | Plan for @supplied@ arguments against a worker of @arity@
+-- (both non-negative counts from @length@ of argument lists).
+papPlanFor :: Int -> Int -> PapPlan
+papPlanFor arity supplied
+  | supplied == arity = SaturatedDirect
+  | supplied < arity = UnderApplied
+  | otherwise = OverApplied
 
 -- | Carrier class for a cyclic unboxed tuple of the given arity:
 -- arities 2-4 ride the shared @Tuple2..4@ carriers (whose fields

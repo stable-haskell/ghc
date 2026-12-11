@@ -2462,8 +2462,16 @@ loadTopOperand ident st =
           -- (which may hold @new@-uninitialized values the frame
           -- encoder cannot name) across this load.
           let thunkCls = Closure.thunkClassFor owner name Nothing
+              -- Scalar results load through the scalar helper so a
+              -- blackholed cyclic CAF fails as @<<loop>>@, not as a
+              -- placeholder @ClassCastException@ at the unbox;
+              -- reference results keep the placeholder-tolerant
+              -- helper for constructor cycles.
+              forceName = case tiRet info of
+                VRef -> Closure.forceCafName
+                _ -> Closure.forceCafScalarName
           in Right (tiRet info
-                   , [OInvokeStatic thunkCls Closure.forceCafName Closure.forceCafDesc]
+                   , [OInvokeStatic thunkCls forceName Closure.forceCafDesc]
                      ++ unboxOps (tiRet info), st0)
 
 -- | Load an external reference through its boxed stub: call the stub
@@ -2876,9 +2884,25 @@ emitExternalStubs owner exts st = do
           arityM = AsmMethod "arity" "()I" 0x0001 1 [VRef]
             [OConstInt (eiArity info), OIReturn] []
           applyM = AsmMethod "apply" Closure.funApplyDesc 0x0001 2 [VRef, VRef]
-            [ OLoadRef 1
-            , OInvokeStatic (eiOwner info) (eiMethod info) extStubDesc
-            , OAReturn ] []
+            [ OLoadRef 1, OArrayLength, OConstInt (eiArity info)
+             , OIfIcmp KLt "extPapUnder"
+             , OLoadRef 1, OArrayLength, OConstInt (eiArity info)
+             , OIfIcmp KEq "extPapExact"
+             , ONew Closure.papClassName, ODup, OLoadRef 0, OCheckCast Closure.funClassName, OLoadRef 1
+             , OCheckCast "[Ljava/lang/Object;"
+             , OInvokeSpecial Closure.papClassName "<init>" Closure.papCtorDesc
+             , OConstInt 0, OANewArray "java/lang/Object"
+             , OInvokeVirtual Closure.papClassName "apply" Closure.funApplyDesc
+             , OAReturn
+             , OLabel "extPapUnder"
+             , ONew Closure.papClassName, ODup, OLoadRef 0, OCheckCast Closure.funClassName, OLoadRef 1
+             , OCheckCast "[Ljava/lang/Object;"
+             , OInvokeSpecial Closure.papClassName "<init>" Closure.papCtorDesc
+             , OAReturn
+             , OLabel "extPapExact"
+             , OLoadRef 1
+             , OInvokeStatic (eiOwner info) (eiMethod info) extStubDesc
+             , OAReturn ] []
       bytes <- assembleClassWith cls "bridge/rt/Fun" [] [ctor, arityM, applyM]
       Right (cls, bytes)
 
@@ -3207,7 +3231,7 @@ emitFunClass funCls owner captures worker desc ret = do
         [OConstInt (length argTypes), OIReturn] []
       (argSlots, afterArgs) = assignSlots 2 argTypes
       unboxArgs = concat
-        [ [OLoadRef 1, OConstInt idx, OAALoad] ++ unboxOps vtype ++ [storeTyped slot vtype]
+        [ [OLoadRef 1, OCheckCast "[Ljava/lang/Object;", OConstInt idx, OAALoad] ++ unboxOps vtype ++ [storeTyped slot vtype]
         | ((idx, vtype), slot) <- zip (zip ([0 ..] :: [Int]) argTypes) argSlots
         ]
       reloadCaps = concat
@@ -3218,9 +3242,37 @@ emitFunClass funCls owner captures worker desc ret = do
         [ loadTyped slot vtype
         | (slot, vtype) <- zip argSlots argTypes
         ]
+      -- Three-way apply by 'Closure.papPlanFor': under-applied
+      -- calls allocate a 'Pap' over this 'Fun' (the old body
+      -- unboxed args[0..arity-1] unconditionally and crashed
+      -- ArrayIndexOutOfBounds on value-position partial
+      -- applications); saturated calls delegate to the worker;
+      -- over-applied calls hand the whole array to a fresh 'Pap'
+      -- with an empty application, whose apply slices the
+      -- saturated head (delegating back here at exact arity, so
+      -- no recursion) and chains the remainder onto the result.
+      arityN = length argTypes
+      papHead = [ONew Closure.papClassName, ODup, OLoadRef 0, OCheckCast Closure.funClassName, OLoadRef 1
+                , OCheckCast "[Ljava/lang/Object;"
+                , OInvokeSpecial Closure.papClassName "<init>" Closure.papCtorDesc]
+      applyLenCheck =
+        [ OLoadRef 1, OArrayLength, OConstInt arityN
+        , OIfIcmp KLt "papUnder"
+        , OLoadRef 1, OArrayLength, OConstInt arityN
+        , OIfIcmp KEq "papExact"
+        ]
+      applyGuardedBody =
+        applyLenCheck
+          ++ papHead
+          ++ [ OConstInt 0, OANewArray "java/lang/Object"
+             , OInvokeVirtual Closure.papClassName "apply" Closure.funApplyDesc
+             , OAReturn
+             , OLabel "papUnder" ]
+          ++ papHead ++ [OAReturn, OLabel "papExact"]
       applyM = AsmMethod "apply" Closure.funApplyDesc 0x0001
         afterArgs (VRef : VRef : argTypes)
-        (unboxArgs ++ reloadCaps ++ reloadArgs ++ [OInvokeStatic owner worker desc] ++ boxOps ret ++ [OAReturn]) []
+        (applyGuardedBody ++ unboxArgs ++ reloadCaps ++ reloadArgs
+          ++ [OInvokeStatic owner worker desc] ++ boxOps ret ++ [OAReturn]) []
   bytes <- assembleClassWith funCls "bridge/rt/Fun" capFields [ctor, arityM, applyM]
   Right (funCls, bytes)
 
@@ -3293,7 +3345,29 @@ emitTopThunkClass thunkCls owner worker desc ret = do
         , OConstInt 1, OIfIcmp KEq "cafDone"
         , OInvokeStatic "bridge/rt/Thunk" "force" Closure.thunkForceDesc
         , OLabel "cafDone", OAReturn ] []
-  bytes <- assembleClassWith thunkCls "bridge/rt/Thunk" [cafField] [ctor, computeM, forceCafM]
+      -- Scalar twin of 'forceCafM': same lazy installation, but a
+      -- state-1 (blackhole) observation throws @<<loop>>@ instead
+      -- of returning the placeholder, which scalar callers would
+      -- only unbox into a @ClassCastException@ (see
+      -- 'Closure.forceCafScalarName'). The loop label sits past an
+      -- @areturn@ so its frame stack is exactly the dup'd thunk.
+      forceCafScalarM = AsmMethod Closure.forceCafScalarName Closure.forceCafDesc
+        Closure.forceCafAccess 0 []
+        [ OGetStatic thunkCls cafFieldName (cafFieldDesc thunkCls)
+        , OIfNonNull "cafHaveS"
+        , ONew thunkCls, ODup, OInvokeSpecial thunkCls "<init>" "()V"
+        , OPutStatic thunkCls cafFieldName (cafFieldDesc thunkCls)
+        , OLabel "cafHaveS"
+        , OGetStatic thunkCls cafFieldName (cafFieldDesc thunkCls), ODup
+        , OGetField "bridge/rt/Thunk" "state" "I"
+        , OConstInt 1, OIfIcmp KEq "cafLoop"
+        , OInvokeStatic "bridge/rt/Thunk" "force" Closure.thunkForceDesc
+        , OAReturn
+        , OLabel "cafLoop", OPop
+        , ONew "bridge/rt/HsExn", ODup, OLdcString Closure.cafLoopMessage
+        , OInvokeSpecial "bridge/rt/HsExn" "<init>" "(Ljava/lang/Object;)V"
+        , OAThrow, ONull, OAReturn ] []
+  bytes <- assembleClassWith thunkCls "bridge/rt/Thunk" [cafField] [ctor, computeM, forceCafM, forceCafScalarM]
   Right (thunkCls, bytes)
   where
     cafField = FieldSpec cafFieldName (cafFieldDesc thunkCls) Closure.cafSlotAccess
@@ -3695,9 +3769,25 @@ byteTypedStore width scale bitsTy split st = case split of
 -- unknown names lower to verified stubs, and empty or multi-valued
 -- results ride the sequencing and carrier paths, so lowering stays
 -- total.
+-- | Refusal text for a strict-primop operand-count mismatch (the
+-- 'Primop.checkStrictPrimopArity' message; unreachable 'Right'
+-- arms reuse the same sentence so the guard stays total).
+strictArityWhy :: String -> Int -> String
+strictArityWhy name supplied = case Primop.checkStrictPrimopArity
+    "jvm-bridge: primop" name supplied of
+  Left why -> why
+  Right () -> "primop arity mismatch: " ++ name
+
 cPrimOp :: String -> [AstArg] -> [AstRep] -> Maybe AstIdent -> CState
         -> Either String (VType, [Op], CState)
 cPrimOp name args reps tycon st
+  -- Strict scalar primops fail closed on operand-count mismatch
+  -- (see Note [Strict primop frame arity] in 'JvmPrimopLower'):
+  -- the lane fallbacks used to stub a wrong-arity application to
+  -- a verified 0, silently miscompiling malformed MSTG.
+  | Primop.strictPrimopArity name /= Nothing
+    && not (Primop.strictPrimopArityOk name (length args)) =
+      refuse (strictArityWhy name (length args))
   | Primop.isSeqOp name = cSeq name args st
   | Primop.isExceptionOp name = cExceptionOp name args reps st
   | Primop.isStdoutOp name = cStdoutOp name args st
@@ -6456,42 +6546,45 @@ cThrowErrorApp _name info args st
 -- the full array, unboxing to the declared result. Arity mismatches
 -- route through the 'Fun' adapter and the 'Pap' machinery.
 cExtApp :: ExtInfo -> [AstArg] -> CState -> Either String (VType, [Op], CState)
-cExtApp info args st
-  | length args == eiArity info = do
-      (split, st1) <- cArgsSplit args st
-      let (arrayOps, arraySlot, st2) = boxArgsToArray split st1
-      Right (eiRet info
-        , arrayOps
-          ++ [ OLoadRef arraySlot
-             , OInvokeStatic (eiOwner info) (eiMethod info) extStubDesc
-             ]
-          ++ unboxOps (eiRet info)
-        , st2)
-  | length args < eiArity info =
-      cUnderApp [ONew (eiFun info), ODup, OInvokeSpecial (eiFun info) "<init>" "()V"] args st
-  | otherwise =
-      cOverApp [ONew (eiFun info), ODup, OInvokeSpecial (eiFun info) "<init>" "()V"] args (eiRet info) st
+cExtApp info args st = case Closure.papPlanFor (eiArity info) (length args) of
+  Closure.SaturatedDirect -> do
+    (split, st1) <- cArgsSplit args st
+    let (arrayOps, arraySlot, st2) = boxArgsToArray split st1
+    Right (eiRet info
+      , arrayOps
+        ++ [ OLoadRef arraySlot
+           , OInvokeStatic (eiOwner info) (eiMethod info) extStubDesc
+           ]
+        ++ unboxOps (eiRet info)
+      , st2)
+  Closure.UnderApplied ->
+    cUnderApp [ONew (eiFun info), ODup, OInvokeSpecial (eiFun info) "<init>" "()V"] args st
+  Closure.OverApplied ->
+    cOverApp [ONew (eiFun info), ODup, OInvokeSpecial (eiFun info) "<init>" "()V"] args (eiRet info) st
 
 -- | Compile an application of a local closure value. Saturated calls
 -- reload the captures from the closure object and invoke the static
 -- worker; under-applications allocate a @Pap@ node; over-applications
 -- chain through the runtime dispatcher.
 cLocalApp :: AstIdent -> LocalFun -> [AstArg] -> CState -> Either String (VType, [Op], CState)
-cLocalApp fun local args st
-  | Closure.workerCallPlan (lfArity local) (length args) == Closure.DirectWorker = do
-      (slot, _) <- lookupLocal fun st
-      (split, st1) <- cArgsSplit args st
-      (ops, st2) <- coerceSplit split (lfParams local) st1
-      let reload = concat
-            [ [OLoadRef slot, OGetField (lfClass local) field (fieldDesc vtype)]
-            | (field, vtype) <- lfCaptures local
-            ]
-      Right (lfRet local
-        , reload ++ ops ++ [OInvokeStatic (lfOwner local) (lfWorker local) (lfDesc local)], st2)
-  | length args < lfArity local = cPapAlloc fun local args st
-  | otherwise = do
-      (slot, _) <- lookupLocal fun st
-      cOverApp [OLoadRef slot, OCheckCast "bridge/rt/Fun"] args (lfRet local) st
+cLocalApp fun local args st = case Closure.papPlanFor (lfArity local) (length args) of
+  -- Local closures always carry positive arity (nullary locals ride
+  -- thunks, never 'LocalFun'), so 'SaturatedDirect' here coincides
+  -- with 'Closure.workerCallPlan' DirectWorker.
+  Closure.SaturatedDirect -> do
+    (slot, _) <- lookupLocal fun st
+    (split, st1) <- cArgsSplit args st
+    (ops, st2) <- coerceSplit split (lfParams local) st1
+    let reload = concat
+          [ [OLoadRef slot, OGetField (lfClass local) field (fieldDesc vtype)]
+          | (field, vtype) <- lfCaptures local
+          ]
+    Right (lfRet local
+      , reload ++ ops ++ [OInvokeStatic (lfOwner local) (lfWorker local) (lfDesc local)], st2)
+  Closure.UnderApplied -> cPapAlloc fun local args st
+  Closure.OverApplied -> do
+    (slot, _) <- lookupLocal fun st
+    cOverApp [OLoadRef slot, OCheckCast "bridge/rt/Fun"] args (lfRet local) st
 
 -- | Allocate anonymous temp slots without binding names.
 allocTemps :: [VType] -> CState -> ([Int], CState)
@@ -6505,22 +6598,17 @@ cPapAlloc :: AstIdent -> LocalFun -> [AstArg] -> CState -> Either String (VType,
 cPapAlloc fun _local args st = do
   (slot, _) <- lookupLocal fun st
   (split, st1) <- cArgsSplit args st
-  let boxed = map (\(vtype, ops) -> ops ++ boxOps vtype) split
-      (tmpSlots, st2) = allocTemps (replicate (length boxed) VRef) st1
-      (arraySlot, st3) = freshTemp VRef st2
-      storeVals = concat boxed ++ [OStoreRef tmp | tmp <- reverse tmpSlots]
-      fillArray = [OConstInt (length boxed), OANewArray "java/lang/Object", OStoreRef arraySlot]
-        ++ concat
-          [ [OLoadRef arraySlot, OConstInt idx, OLoadRef tmp, OAAStore]
-          | (idx, tmp) <- zip ([0 ..] :: [Int]) tmpSlots
-          ]
+  -- Shared boxing lane: this site inlined a second copy of the
+  -- 'boxArgsToArray' store\/fill sequence, so any frame fix there
+  -- had to be made twice; both copies now share one definition.
+  let (arrayOps, arraySlot, st2) = boxArgsToArray split st1
   Right (VRef
-    , storeVals ++ fillArray
+    , arrayOps
       ++ [ ONew Closure.papClassName, ODup
          , OLoadRef slot, OCheckCast Closure.funClassName, OLoadRef arraySlot
          , OInvokeSpecial Closure.papClassName "<init>" Closure.papCtorDesc
          ]
-    , st3)
+    , st2)
 
 -- | Compile a constructor allocation. Boxed constructors allocate
 -- their per-module data class (fields coerced positionally);
