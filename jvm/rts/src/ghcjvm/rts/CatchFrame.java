@@ -65,9 +65,16 @@ public final class CatchFrame extends Code {
    * {@code f.checking} stays a call-site conjunct, never folded in here.
    */
   static boolean isFastRuntime() {
-    if (FAST_RUNTIME_STARTUP_ON) {
-      return true;
-    }
+    // Wave 293: startup grant stays inline (one folded static load); the
+    // live property probe rides outlined in isFastRuntimeLiveCold so the
+    // pop*/tryUnwind*Inline entries keep no synchronized map lookups in
+    // their inline bodies (the MaskFrame precedent). Same reads, same
+    // order, same verdicts.
+    return FAST_RUNTIME_STARTUP_ON || isFastRuntimeLiveCold();
+  }
+
+  /** Wave 293 cold tail of {@link #isFastRuntime}: the live property probe. */
+  private static boolean isFastRuntimeLiveCold() {
     String fastRuntime = System.getProperty("ghcjvm.fastRuntime");
     if (fastRuntime != null) {
       return !"false".equalsIgnoreCase(fastRuntime);
@@ -75,6 +82,19 @@ public final class CatchFrame extends Code {
     // fastRuntime unset: any explicit profile flag (pure or native) opts
     // into the fast runtime; both-unset keeps the legacy slow default.
     return System.getProperty("ghcjvm.allowUserFfi") != null;
+  }
+
+  /**
+   * Wave 293 cold pending-async probe shared by the inline pop entries and
+   * the synchronous-raise entries: the no-async-throw switchpoint test
+   * plus the virtual queue probe, outlined so every hot entry keeps one
+   * call instead of a switchpoint load and a virtual call in its inline
+   * body (the MaskFrame {@code hasPendingDelivery} precedent). Callers
+   * still test the poll word first, so the delivery-due bounce leg skips
+   * this probe exactly as before (INV-RTS-002 verdicts identical).
+   */
+  private static boolean pendingAsyncCold(Fiber f) {
+    return !RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync();
   }
 
   /**
@@ -316,6 +336,22 @@ public final class CatchFrame extends Code {
    * {@code framesPushed} increment, so the high-water mark, the counter,
    * and every stack extent are identical. Zero new flags, zero workload
    * identity (INV-QUAL-006); INV-STACK-001..005 and INV-RTS-002 untouched.
+   */
+
+  /*
+   * Note [W293 Catch/Mask Hot-Entry Slimming]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The inline entries in this class (popCompiledInline and its lazy
+   * siblings, tryUnwindSyncRaise*Inline) each carried the live
+   * fast-runtime property probe and the pending-async switchpoint+queue
+   * probe verbatim, inflating every hot body toward C2's FreqInlineSize
+   * budget on the exception-catch-unwind trajectory. isFastRuntime now
+   * keeps only the folded startup grant inline (the live reads ride
+   * isFastRuntimeLiveCold, the MaskFrame precedent), and the six
+   * pending-async sites share the outlined pendingAsyncCold probe
+   * behind their existing poll-word-first test. Reads, order, and
+   * verdicts are bit-identical (INV-RTS-002 masking/delivery and
+   * INV-STACK-001..005 untouched); only the inline bodies shrink.
    */
 
   /** Guarded causal truncation: no call when no causal frame is live. */
@@ -653,10 +689,9 @@ public final class CatchFrame extends Code {
     if (f.specialTop != 0) {
       f.dropTopSpecialIf(COMPILED);
     }
-    // Wave 29AF: queued-async probe behind the no-async-throw switchpoint
-    // (same shape as MaskFrame.finishInline): verdict-identical, skips the
-    // virtual isEmpty call while no throwTo was ever queued.
-    if (f.pollFlags != 0 || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())) {
+    // Wave 293: poll word first, then the outlined pending-async probe
+    // (see pendingAsyncCold); verdict-identical to the Wave 29AF shape.
+    if (f.pollFlags != 0 || pendingAsyncCold(f)) {
       f.fuel = 0L;
       return false;
     }
@@ -706,7 +741,8 @@ public final class CatchFrame extends Code {
     if (f.specialTop != 0) { // Wave 286-e12: empty side stack skips the call
       f.dropTopSpecialIf(COMPILED_LAZY_HANDLER);
     }
-    if (f.pollFlags != 0 || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())) {
+    // Wave 293: poll word first, then the outlined probe (pendingAsyncCold).
+    if (f.pollFlags != 0 || pendingAsyncCold(f)) {
       f.fuel = 0L;
       return false;
     }
@@ -761,7 +797,8 @@ public final class CatchFrame extends Code {
     if (f.specialTop != 0) { // Wave 286-e12: empty side stack skips the call
       f.dropTopSpecialIf(COMPILED_LAZY_WIDE);
     }
-    if (f.pollFlags != 0 || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())) {
+    // Wave 293: poll word first, then the outlined probe (pendingAsyncCold).
+    if (f.pollFlags != 0 || pendingAsyncCold(f)) {
       f.fuel = 0L;
       return false;
     }
@@ -836,11 +873,10 @@ public final class CatchFrame extends Code {
     if (f.checking || f.deliveringAsync) {
       return Integer.MIN_VALUE;
     }
-    // Wave 29AF: queued-async probe behind the no-async-throw switchpoint
-    // (same shape as MaskFrame.finishInline): verdict-identical, skips the
-    // virtual isEmpty call while no throwTo was ever queued.
+    // Wave 293: poll word first, then the outlined pending-async probe
+    // (see pendingAsyncCold); verdict-identical to the Wave 29AF shape.
     if (f.pollFlags != 0
-        || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())
+        || pendingAsyncCold(f)
         || f.fuel <= 1) {
       return Integer.MIN_VALUE;
     }
@@ -1053,8 +1089,9 @@ public final class CatchFrame extends Code {
     if (f.checking || f.deliveringAsync) {
       return Integer.MIN_VALUE;
     }
+    // Wave 293: poll word first, then the outlined probe (pendingAsyncCold).
     if (f.pollFlags != 0
-        || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())
+        || pendingAsyncCold(f)
         || f.fuel <= 1) {
       return Integer.MIN_VALUE;
     }
@@ -1460,8 +1497,9 @@ public final class CatchFrame extends Code {
     if (f.checking || f.deliveringAsync) {
       return Integer.MIN_VALUE;
     }
+    // Wave 293: poll word first, then the outlined probe (pendingAsyncCold).
     if (f.pollFlags != 0
-        || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())
+        || pendingAsyncCold(f)
         || f.fuel <= 1) {
       return Integer.MIN_VALUE;
     }

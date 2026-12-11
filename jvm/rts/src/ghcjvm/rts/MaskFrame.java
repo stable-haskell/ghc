@@ -190,6 +190,30 @@ public final class MaskFrame extends Code {
   }
 
   /**
+   * Wave 293: async/fuel verdict tail of {@link #finishNestedInline},
+   * factored out so the nested entry keeps only its fail-closed mask
+   * guards inline. Poll word first: the delivery-due bounce leg skips the
+   * outlined {@link #hasPendingDelivery} probe exactly as before (W35G:
+   * every production enqueue retires the no-async-throw speculation
+   * first, so a pending queue implies a flipped switchpoint and the poll
+   * word stays authoritative while it holds; INV-RTS-002 intact). Then
+   * the Wave 29AY decoupled fast-runtime gate with checking first (B2:
+   * identical pure {@code &&} verdict, fuel decrement still last).
+   * {@link #finishInline} keeps its own inline poll-first leg (the
+   * Wave 290-e15 shape pinned by its triad); the two tails are
+   * verdict-identical by construction.
+   */
+  private static boolean finishVerdict(Fiber f) {
+    if (f.pollFlags != 0 || hasPendingDelivery(f)) {
+      f.fuel = 0L;
+      return false;
+    }
+    return !f.checking
+        && isFastRuntime()
+        && --f.fuel > 0;
+  }
+
+  /**
    * Wave 29AY (P1): inline normal-path completion for a statically-folded
    * nested mask (no {@code MaskFrame} was pushed; the nested mask rides in
    * the enclosing lazy catch frame's packed word, see {@link
@@ -225,15 +249,8 @@ public final class MaskFrame extends Code {
       return false;
     }
     f.mask = ((int) packedWord) & 0xFF;
-    // Wave 290-e15: poll-first inline leg, same shape as finishInline.
-    if (f.pollFlags != 0 || hasPendingDelivery(f)) {
-      f.fuel = 0L;
-      return false;
-    }
-    // B2: checking first (same verdict, skips the property probes).
-    return !f.checking
-        && isFastRuntime()
-        && --f.fuel > 0;
+    // Wave 293: shared poll-first verdict tail (see finishVerdict).
+    return finishVerdict(f);
   }
 
   @Override

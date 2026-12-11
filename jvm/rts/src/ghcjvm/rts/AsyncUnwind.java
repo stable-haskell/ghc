@@ -37,6 +37,18 @@ public final class AsyncUnwind {
     // entries (frame popped, slot reused) are skipped exactly like the
     // pre-pass skips them. No live catch among the specials (or an unusable
     // index) falls back to the exact legacy scan below.
+    //
+    // Wave 293: the two capture-forcing identities are hoisted into locals
+    // once (the per-iteration frame() accessor loads are gone from both
+    // scans), and catch membership is the single precomputed
+    // {@link Info#unwindKind} byte test: UNWIND_CATCH is assigned by exact
+    // Code class to precisely the CatchFrame/Compiled singletons behind
+    // {@link CatchFrame#isFrame}, so the verdict is identical on every
+    // descriptor the RTS builds while the common non-catch iterations pay
+    // one byte load instead of four identity compares (INV-STACK-002,
+    // INV-RTS-002 unchanged).
+    final Info thunkUpdateFrame = ThunkUpdate.frame();
+    final Info underflowFrame = UnderflowFrame.frame();
     if (f.canUseSpecialUnwindIndex()) {
       for (int k = f.specialTop - 1; k >= 0; k--) {
         Info target = f.specialInfo[k];
@@ -44,10 +56,10 @@ public final class AsyncUnwind {
         if (target == null || tr <= 0 || tr > f.rsp || f.rs[tr - 1] != target) {
           continue;
         }
-        if (target == ThunkUpdate.frame() || target == UnderflowFrame.frame()) {
+        if (target == thunkUpdateFrame || target == underflowFrame) {
           return true;
         }
-        if (CatchFrame.isFrame(target)) {
+        if (target.unwindKind == Info.UNWIND_CATCH) {
           return false;
         }
       }
@@ -65,10 +77,10 @@ public final class AsyncUnwind {
     }
     for (int i = rsp - 1; i >= 0; i--) {
       Object slot = rs[i];
-      if (slot == ThunkUpdate.frame() || slot == UnderflowFrame.frame()) {
+      if (slot == thunkUpdateFrame || slot == underflowFrame) {
         return true;
       }
-      if (slot instanceof Info inf && CatchFrame.isFrame(inf)) {
+      if (slot instanceof Info inf && inf.unwindKind == Info.UNWIND_CATCH) {
         return false;
       }
     }
@@ -131,8 +143,10 @@ public final class AsyncUnwind {
       f.fault("async unwind: mask frame without its saved word");
       return false;
     }
-    f.popR(); // Info
-    f.mask = (int) f.popW();
+    // Wave 293: fused popWordFrame (the MaskFrame.run/unwind shape)
+    // instead of the popR/popW pair: identical final rsp/wsp and single
+    // causal truncate on this per-unwind mask crossing.
+    f.mask = (int) f.popWordFrame();
     return true;
   }
 
@@ -306,7 +320,10 @@ public final class AsyncUnwind {
       if (top == null || top.code == null) {
         return faultNonInfoTop(f);
       }
-      if (CatchFrame.isFrame(top)) {
+      // Wave 293: single precomputed unwindKind byte (see
+      // needsApStackCapture) instead of the four-identity isFrame scan on
+      // every frame of the hot zero-allocation walk.
+      if (top.unwindKind == Info.UNWIND_CATCH) {
         return top.code.unwind(f);
       }
       if (top == maskFrame) {
@@ -573,7 +590,9 @@ public final class AsyncUnwind {
       if (top == null || top.code == null) {
         return faultNonInfoTop(f);
       }
-      if (CatchFrame.isFrame(top)) {
+      // Wave 293: single precomputed unwindKind byte (see
+      // needsApStackCapture), identical catch dispatch on the cold walk.
+      if (top.unwindKind == Info.UNWIND_CATCH) {
         return top.code.unwind(f);
       }
       if (top == maskFrame) {
