@@ -2123,6 +2123,7 @@ data TopInfo = TopInfo
   , tiArity :: Int
   , tiFunClass :: Maybe String
   , tiOwner :: String
+  , tiDirect :: Bool
   } deriving (Show)
 
 -- | Local closure info: static worker plus the 'Fun' subclass that
@@ -2636,7 +2637,13 @@ buildTops owner known binds = foldr insert (Right Map.empty) binds
                 -- through the binder instead of refusing.
                 Nothing -> repType (headOrLifted (binderReps binder))
               desc = "(" ++ concatMap vtypeDesc paramTypes ++ ")" ++ vtypeDesc ret
-          Right (Map.insert name (TopInfo desc paramTypes ret (length args) Nothing owner) table)
+              paramReps = map (repSpelling . headOrLifted . binderReps) args
+              retRep = case typeReps of
+                Just [rep] -> repSpelling rep
+                Just _ -> "lifted"
+                Nothing -> repSpelling (headOrLifted (binderReps binder))
+              direct = Primop.isPrimitiveWorkerCall paramReps retRep
+          Right (Map.insert name (TopInfo desc paramTypes ret (length args) Nothing owner direct) table)
         _ -> refuse ("top-level non-closure binding " ++ name)
     headOrLifted [] = AstRep "lifted"
     headOrLifted (rep : _) = rep
@@ -2858,7 +2865,7 @@ compileBind binder rhs clsName st = case rhs of
     let name = identName (binderIdent binder)
         info = case Map.lookup name (csTops st) of
           Just found -> found
-          Nothing -> TopInfo "(Ljava/lang/Object;)Ljava/lang/Object;" [VRef] VRef 1 Nothing clsName
+          Nothing -> TopInfo "(Ljava/lang/Object;)Ljava/lang/Object;" [VRef] VRef 1 Nothing clsName False
         paramTypes = map (repType . headOrLifted . binderReps) args
         -- Parameters occupy the leading word slots: fresh body locals
         -- start after them, or the first local would clobber the first
@@ -2901,7 +2908,16 @@ compileBind binder rhs clsName st = case rhs of
         baseName = Closure.escapeBase name
         occ = Map.findWithDefault 0 baseName (csTopMethodCounts st)
         mname = if occ == 0 then baseName else baseName ++ "$dup" ++ show occ
-        method = AsmMethod mname (tiDesc info) 0x0009
+        -- See Note [Direct primitive workers]: the first same-name
+        -- primitive top carries its body on the @$direct@ worker; the
+        -- bare name stays as a forwarder for delegate/main callers.
+        wname = if occ == 0 && tiDirect info
+          then Primop.directWorkerNameFor baseName else mname
+        fwdMethod = AsmMethod mname (tiDesc info) 0x0009
+          nextSlot paramTypes
+          ([loadTyped slot vtype | (slot, vtype) <- zip paramSlots paramTypes]
+            ++ [OInvokeStatic clsName wname (tiDesc info), typedReturnOp (tiRet info)]) []
+        method = AsmMethod wname (tiDesc info) 0x0009
           (csNextSlot stBody) locals (ops ++ alignOps ++ [endOp]) newHandlers
         stRestored = stBody
           { csHandlers = take h0 (csHandlers stBody)
@@ -2927,8 +2943,10 @@ compileBind binder rhs clsName st = case rhs of
             stTops = if occ == 0
               then stRestored { csTops = Map.insert name info1 (csTops stRestored) }
               else stRestored
-        (funCls2, funBytes) <- emitFunClass funCls clsName [] mname (tiDesc info) (tiRet info)
-        Right (method, stTops { csExtraClasses = csExtraClasses stTops ++ [(funCls2, funBytes)] })
+        (funCls2, funBytes) <- emitFunClass funCls clsName [] wname (tiDesc info) (tiRet info)
+        let stFwd = if wname == mname then stTops
+              else stTops { csExtraMethods = csExtraMethods stTops ++ [fwdMethod] }
+        Right (method, stFwd { csExtraClasses = csExtraClasses stFwd ++ [(funCls2, funBytes)] })
   _ -> refuse "top-level non-closure binding"
   where
     headOrLifted [] = AstRep "lifted"
@@ -3152,6 +3170,25 @@ mergeWorkerState outer inner = outer
   , csExtraClasses = csExtraClasses inner
   , csHandlers = csHandlers inner
   }
+
+-- | Note [Direct primitive workers]: a saturated call to a top whose
+-- parameters and result are all primitive ('tiDirect') invokes the
+-- @$direct@ static worker directly, so integer loops pay no
+-- @Fun.apply@\/@Pap@\/thunk allocation per iteration; the bare worker
+-- name remains as a forwarder for the @Fun@ delegate and @main@ entry.
+-- Non-primitive tops keep the bare name and the boxed paths.
+topCallName :: TopInfo -> String -> String
+topCallName info name
+  | tiDirect info = Primop.directWorkerNameFor (Closure.escapeBase name)
+  | otherwise = Closure.escapeBase name
+
+-- | Typed return opcode for one result lane.
+typedReturnOp :: VType -> Op
+typedReturnOp VInt = OIReturn
+typedReturnOp VLong = OLReturn
+typedReturnOp VDouble = ODReturn
+typedReturnOp VFloat = OFReturn
+typedReturnOp VRef = OAReturn
 
 -- | Allocate a top-level 'Fun' value for a saturated-arity binding
 -- used in value position.
@@ -5551,7 +5588,7 @@ cApp fun args st = case resolveAppTarget fun st of
       | length args == tiArity info -> do
           (split, st1) <- cArgsSplit args st
           (ops, st2) <- coerceSplit split (tiParams info) st1
-          Right (tiRet info, ops ++ [OInvokeStatic owner (Closure.escapeBase (identName fun)) (tiDesc info)], st2)
+          Right (tiRet info, ops ++ [OInvokeStatic owner (topCallName info (identName fun)) (tiDesc info)], st2)
       | length args < tiArity info ->
           cUnderApp (topFunValue info owner (identName fun)) args st
       | otherwise -> do
@@ -6554,7 +6591,16 @@ cLetLift binder _update frees args value typeReps rest body st = do
       params = zip args paramTypes
       desc = "(" ++ concatMap (fieldDesc . snd) captures
         ++ concatMap fieldDesc paramTypes ++ ")" ++ vtypeDesc ret
-      worker = Closure.workerMethodName base uniq
+      worker0 = Closure.workerMethodName base uniq
+      -- See Note [Direct primitive workers]: primitive locals carry
+      -- the body on the @$direct@ worker; saturated calls reload the
+      -- captures and invoke it statically, never through @Fun.apply@.
+      retRep = case typeReps of
+        Just [rep] -> repSpelling rep
+        _ -> repSpelling (headOrLifted (binderReps binder))
+      worker = if Primop.isPrimitiveWorkerCall
+            (map (repSpelling . headOrLifted . binderReps) args) retRep
+          then Primop.directWorkerNameFor worker0 else worker0
       funCls = Closure.funClassFor (csClass stU) base (Just uniq)
       local = LocalFun worker (csClass stU) funCls
         (zip (Closure.closureFieldNames (length captures)) (map snd captures))
@@ -6653,7 +6699,13 @@ recPhaseA ((AstBind binder rhs, (slot, want)) : rest) st = case rhs of
               _ -> want
             desc = "(" ++ concatMap (fieldDesc . snd) captures
               ++ concatMap fieldDesc paramTypes ++ ")" ++ vtypeDesc ret
-            worker = Closure.workerMethodName base uniq
+            worker0 = Closure.workerMethodName base uniq
+            retRep = case typeReps of
+              Just [rep] -> repSpelling rep
+              _ -> repSpelling (headOrLifted (binderReps binder))
+            worker = if Primop.isPrimitiveWorkerCall
+                  (map (repSpelling . headOrLifted . binderReps) args) retRep
+                then Primop.directWorkerNameFor worker0 else worker0
             funCls = Closure.funClassFor (csClass stU) base (Just uniq)
             local = LocalFun worker (csClass stU) funCls
               (zip (Closure.closureFieldNames (length captures)) (map snd captures))

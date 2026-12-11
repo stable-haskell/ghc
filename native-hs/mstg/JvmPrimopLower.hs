@@ -64,6 +64,9 @@ module JvmPrimopLower
   , isCopyByteArrayOp
   , isThreadOp
   , isProfilingOp
+  , isPrimitiveRep
+  , isPrimitiveWorkerCall
+  , directWorkerNameFor
   ) where
 
 import qualified Data.Set as Set
@@ -325,6 +328,26 @@ laneOfRep rep
     || rep == "word64" || rep == "int64" = WordLane
   | rep == "double" || rep == "float" = DoubleLane
   | otherwise = OtherLane
+
+-- | True when a representation spelling rides a primitive lane
+-- (@int@\/@word@\/@double@\/@float@\/@char@ families, never the
+-- reference lane): the value crosses a call boundary unboxed.
+isPrimitiveRep :: String -> Bool
+isPrimitiveRep rep = laneOfRep rep /= OtherLane
+
+-- | Saturated direct-worker eligibility: positive arity, every
+-- parameter representation primitive, and a primitive result
+-- representation. Such workers lower to a direct static call with
+-- no @Fun@\/@Pap@\/thunk allocation at the call site.
+isPrimitiveWorkerCall :: [String] -> String -> Bool
+isPrimitiveWorkerCall params ret =
+  not (null params) && all isPrimitiveRep params && isPrimitiveRep ret
+
+-- | Direct static worker method name for an already-escaped worker
+-- base: the @$direct@ sibling the saturated primitive call site
+-- invokes (see Note [Direct primitive workers] in 'MstgToJvmClass').
+directWorkerNameFor :: String -> String
+directWorkerNameFor base = base ++ "$direct"
 
 -- | @Word#@ primops (unsigned semantics).
 isWordOp :: String -> Bool
