@@ -22,6 +22,16 @@ import java.lang.foreign.MemorySegment;
  * unchecked vendor precondition (callers promise disjointness) but stays
  * overlap-correct rather than refusing or mis-copying overlap.
  *
+ * <p>Note [W292 Envelope-Pad Source]: a NATIVE source end may reach into
+ * the owner's physical envelope padding (the same-base {@code
+ * AtomicStorage} span, at most the {@code roundUp4} slack) while the
+ * source base stays inside the logical span-or-end and the destination
+ * stays logical-bounded. Native {@code memmove} reads that alignment
+ * slack (NoFib {@code shootout/fannkuch-redux} final carry reads one
+ * byte past a 10-byte {@code allocaArray}); here the pad tail is never
+ * read — it is zero-filled — so no envelope byte leaks and no cover
+ * padding escapes, while ends past the envelope still refuse.
+ *
  * <p>Note [B3 Primops-CAS Inline Budget]: every refusal diagnostic
  * concatenation lives in the cold builders at the bottom of this file, so
  * the hot copy/validate entries carry zero {@code invokedynamic} string
@@ -101,8 +111,21 @@ public final class AddrCopyOps {
       return;
     }
     // Direct segment-to-segment transfer with memmove semantics: same or
-    // aliased owners overlap correctly with no snapshot allocation.
-    MemorySegment.copy(srcSeg, s.token, dstSeg, d.token, n);
+    // aliased owners overlap correctly with no snapshot allocation. See
+    // Note [W292 Envelope-Pad Source]: the in-logical head copies from the
+    // exact segment; any tail past the logical source end (admitted only
+    // inside the physical envelope by validatedSrcSegment) zero-fills
+    // instead of reading pad bytes. The tail destination range is disjoint
+    // from the head range, so overlap stays memmove-correct.
+    NativeSegment srcOwner = (NativeSegment) s.owner;
+    long srcSize = srcOwner.byteSize();
+    int head = (int) Math.min((long) n, srcSize - s.token);
+    if (head > 0) {
+      MemorySegment.copy(srcSeg, s.token, dstSeg, d.token, head);
+    }
+    if (head < n) {
+      dstSeg.asSlice(d.token + head, (long) n - head).fill((byte) 0);
+    }
   }
 
   /**
@@ -139,12 +162,32 @@ public final class AddrCopyOps {
     if (s.token < 0 || s.token > size) {
       throw failSrcBase(op, s.token);
     }
-    if ((long) n > size - s.token) {
+    // See Note [W292 Envelope-Pad Source]: the base stays logical-bounded
+    // (above), but the source end may reach the physical envelope end.
+    if ((long) n > readableSrcSize(seg, size) - s.token) {
       throw failSrcOverrun(op);
     }
     // B3-BULK: just validated open above in this same operation; fold the
     // live segment instead of re-checking (same-operation W8-4 contract).
     return seg.segmentOpen();
+  }
+
+  /**
+   * Physical readable span for a NATIVE source: the same-base {@link
+   * AtomicStorage} envelope size when it strictly covers the logical span
+   * (direct arena owners and trusted pinned borrows allocate {@code
+   * roundUp4} envelopes; external/libc borrows carry their exact segment
+   * as envelope, contributing no pad), else the logical size. See Note
+   * [W292 Envelope-Pad Source]. The envelope is storage-only: its size is
+   * consulted here, its pad bytes are never read by the copy.
+   */
+  private static long readableSrcSize(NativeSegment seg, long size) {
+    MemorySegment envelope = seg.atomicStorage().envelope();
+    if (envelope.byteSize() > size
+        && envelope.address() == seg.segmentOpen().address()) {
+      return envelope.byteSize();
+    }
+    return size;
   }
 
   /** NATIVE-only destination span check (STATIC/PURE/closed/bounds refused). */

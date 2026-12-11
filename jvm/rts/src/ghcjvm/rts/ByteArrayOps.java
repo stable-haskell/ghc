@@ -50,7 +50,13 @@ public final class ByteArrayOps {
     return asBA(ba).isWeaklyPinned() ? 1L : 0L;
   }
 
-  /** Mutable pinned storage only; no silent pinning or frozen snapshot. */
+  /**
+   * Mutable contents address. See Note [W292 Pin-on-Demand Contents] in
+   * {@link ByteArray}: an unpinned mutable array is pinned on demand (the
+   * ordinary {@code pin()} transition under the Pin monitor) so the Addr
+   * aliases canonical storage, matching real GHC's unconditional payload
+   * address; frozen aliases still refuse before any pinning.
+   */
   public static Addr mutableByteArrayContents(Object ba) {
     // See Note [Single-validation Object overloads].
     return asBA(ba).mutableContents();

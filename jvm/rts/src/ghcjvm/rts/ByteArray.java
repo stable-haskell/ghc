@@ -3906,11 +3906,22 @@ public final class ByteArray {
   }
 
   /**
-   * Mutable, declared-pinned contents only. Refuse before materialization can
-   * allocate or change shared state. Materialization and canonical owner
-   * installation use the shared Pin monitor, including across mutable aliases.
-   * The span is the actual direct allocation's capacity, not heap capacity or
-   * logical length. Shrink/limit changes retain that allocation and owner.
+   * Mutable contents address; pins on demand when not yet pinned. See Note
+   * [W292 Pin-on-Demand Contents]: real GHC {@code mutableByteArrayContents#}
+   * returns the payload {@code Addr#} unconditionally — pinnedness is a
+   * declared allocation property whose GC hazard belongs to the caller, and
+   * libraries such as primitive apply the primop to plain {@code
+   * newByteArray} arrays (NoFib {@code real/ben-raytrace}). Pinning here is
+   * the ordinary {@link #pin()} transition — speculation drained, native
+   * view materialized and {@code pinned} set under the shared Pin monitor —
+   * so the returned Addr aliases the canonical storage exactly as a
+   * declared-pinned array's does. The frozen refusal ({@link #mutate()})
+   * runs before any pinning side effect, and the pinned re-check under the
+   * monitor stays fail-closed against a racing unpin. Materialization and
+   * canonical owner installation use the shared Pin monitor, including
+   * across mutable aliases; the span is the actual direct allocation's
+   * capacity, not heap capacity or logical length. Shrink/limit changes
+   * retain that allocation and owner.
    *
    * <p>An Addr retains storage only, without a backreference to this ByteArray
    * or Pin (ADR 0019 leaf/key kinds). Replacement/unpin leave old addresses
@@ -3919,10 +3930,18 @@ public final class ByteArray {
    * compatibility after resize/unpin. Payload races and alignment are unchanged.
    */
   Addr mutableContents() {
+    Pin p0 = lengthOwner.pin;
+    if (p0 == null || !p0.pinned) {
+      mutate(); // frozen refusal precedes any pinning side effect
+      pin(); // epoch drain + materialize + pinned=true (mutable here)
+    }
     synchronized (ensurePin()) {
       mutate();
       if (!sharedPin().pinned) {
-        throw new IllegalStateException("REFUSED: mutableByteArrayContents# on unpinned ByteArray");
+        // Racing unpin between pin() and the monitor: fail closed rather
+        // than hand out an Addr over storage that just went heap-canonical.
+        throw new IllegalStateException(
+            "REFUSED: mutableByteArrayContents# on unpinned ByteArray");
       }
       return contentsAddressLocked();
     }
