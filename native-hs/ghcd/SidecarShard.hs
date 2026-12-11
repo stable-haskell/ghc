@@ -43,6 +43,8 @@ module SidecarShard
   , splitQualified
   , slice12MaxDetail
   , slice12MaxDepth
+    -- * W293-g06 bounded shard summary decode (INV-COMP-008)
+  , maxShardSummaryLength
     -- * W286-g07 SHA-256 epoch-bound shard codec (INV-COMP-008)
   , encodeShardSummaryForEpoch
   , decodeShardSummaryForEpoch
@@ -347,12 +349,22 @@ truncateDetail n s
   | otherwise = take (n - 3) s ++ "..."
 
 -- | Split a possibly module-qualified spelling at its last dot: the
--- qualifier may itself contain dots. See Note [Slice 12
--- deterministic hover and signature truncation].
+-- qualifier may itself contain dots. Spellings whose qualifier or
+-- name part is empty (@".name"@, @"Mod."@, @"."@) are not qualified
+-- spellings at all: they answer @(Nothing, s)@ so resolvers take the
+-- bare-name path and fail closed there instead of looking up an
+-- empty module or symbol. See Note [Slice 12 deterministic hover
+-- and signature truncation] and Note
+-- [W293-g06 shard decode and fingerprint hygiene].
 splitQualified :: String -> (Maybe String, String)
 splitQualified s = case break (== '.') (reverse s) of
   (_, []) -> (Nothing, s)
-  (revName, _ : revQual) -> (Just (reverse revQual), reverse revName)
+  (revName, _ : revQual) ->
+    let qual = reverse revQual
+        name = reverse revName
+    in if null qual || null name
+         then (Nothing, s)
+         else (Just qual, name)
 
 -- | Drop a symbol's shard (binder removed or renamed) and bump the epoch.
 deleteShard :: EpochIndex -> SymId -> EpochIndex
@@ -494,26 +506,54 @@ encodeShardSummary sh =
       body = "SHARD2|" ++ show a ++ "|" ++ show b ++ "|" ++ show c
   in body ++ "|" ++ shardSha256 body
 
+-- Note [W293-g06 shard decode and fingerprint hygiene]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008: three seams remained after W291-g09. (1) Summary
+-- decoding was unbounded: 'splitPipe' recurses per character and
+-- rebuilds each field spine, so a huge forged line forced quadratic
+-- copying and unbounded stack before any magic/seal check ran.
+-- 'decodeShardSummary' and 'decodeShardSummaryForEpoch' now refuse
+-- any line over 'maxShardSummaryLength' (a well-formed
+-- @SHARDE1@ line is under 200 bytes) before splitting. (2) Legacy
+-- @SHARD1@ decoding accepted a non-canonical checksum field
+-- (@0249...@ verified against the same numeric checksum): the
+-- checksum must now be the canonical 'show' rendering, like every
+-- other numeric field. (3) 'indexPayload' fingerprinted only
+-- per-shard counts, so two indexes at the same epoch number with
+-- identical counts but different spans, types, or definitions
+-- verified against each other's fingerprints; the payload now
+-- renders the full shard content (definitions, references, types,
+-- and every span with its node identity), in map order.
+-- See Note [W293-g06 shard decode and fingerprint hygiene].
+
+-- | Longest accepted shard summary line. See Note
+-- [W293-g06 shard decode and fingerprint hygiene].
+maxShardSummaryLength :: Int
+maxShardSummaryLength = 512
+
 -- | Accept @SHARD2@ (SHA-256-sealed) and legacy canonical @SHARD1@
 -- summary lines; everything else is 'Nothing' (fail closed).
--- See Note [W286-g07 SHA-256 shard summary codec].
+-- See Note [W286-g07 SHA-256 shard summary codec] and Note
+-- [W293-g06 shard decode and fingerprint hygiene].
 decodeShardSummary :: String -> Maybe (Int, Int, Int)
-decodeShardSummary s = case splitPipe s of
-  ["SHARD2", aS, bS, cS, kS]
-    | isSha256Hex kS -> do
+decodeShardSummary s
+  | maxShardSummaryLength < length s = Nothing
+  | otherwise = case splitPipe s of
+      ["SHARD2", aS, bS, cS, kS]
+        | isSha256Hex kS -> do
+            a <- readCanonicalNat aS
+            b <- readCanonicalNat bS
+            c <- readCanonicalNat cS
+            let body = "SHARD2|" ++ aS ++ "|" ++ bS ++ "|" ++ cS
+            if kS == shardSha256 body then Just (a, b, c) else Nothing
+      ["SHARD1", aS, bS, cS, kS] -> do
         a <- readCanonicalNat aS
         b <- readCanonicalNat bS
         c <- readCanonicalNat cS
-        let body = "SHARD2|" ++ aS ++ "|" ++ bS ++ "|" ++ cS
-        if kS == shardSha256 body then Just (a, b, c) else Nothing
-  ["SHARD1", aS, bS, cS, kS] -> do
-    a <- readCanonicalNat aS
-    b <- readCanonicalNat bS
-    c <- readCanonicalNat cS
-    k <- readNat kS
-    let body = "SHARD1|" ++ aS ++ "|" ++ bS ++ "|" ++ cS
-    if k == summaryChecksum body then Just (a, b, c) else Nothing
-  _notSummary -> Nothing
+        k <- readCanonicalNat kS
+        let body = "SHARD1|" ++ aS ++ "|" ++ bS ++ "|" ++ cS
+        if k == summaryChecksum body then Just (a, b, c) else Nothing
+      _notSummary -> Nothing
 
 -- | Render a summary bound to a daemon epoch fingerprint; 'Nothing'
 -- for a malformed fingerprint (fail closed). See Note
@@ -531,6 +571,7 @@ encodeShardSummaryForEpoch fp sh
 decodeShardSummaryForEpoch :: String -> String -> Maybe (Int, Int, Int)
 decodeShardSummaryForEpoch fp s
   | not (isSha256Hex fp) = Nothing
+  | maxShardSummaryLength < length s = Nothing
   | otherwise = case splitPipe s of
       ["SHARDE1", fpS, aS, bS, cS, kS]
         | fpS == fp && isSha256Hex kS -> do
@@ -542,14 +583,22 @@ decodeShardSummaryForEpoch fp s
       _notBound -> Nothing
 
 -- | Canonical index payload: per symbol in sorted order, its
--- shard's structural counts plus span-entry total. See Note
--- [W286-g07 SHA-256 shard summary codec].
+-- shard's full content -- structural counts, definition and
+-- reference rows, instantiated types, and every span entry with its
+-- node identity. See Note [W286-g07 SHA-256 shard summary codec]
+-- and Note [W293-g06 shard decode and fingerprint hygiene].
 indexPayload :: EpochIndex -> String
 indexPayload idx = concatMap entry (Map.toList (epochShards idx))
   where
     entry (sym, sh) =
       show sym ++ ":" ++ show (summaryCounts sh) ++ ":"
-      ++ show (sum (map Seq.length (Map.elems (shardSpans sh)))) ++ ";"
+      ++ show (Map.toList (shardDefs sh)) ++ ":"
+      ++ show (Map.toList (shardRefs sh)) ++ ":"
+      ++ show (Map.toList (shardTypes sh)) ++ ":"
+      ++ show [ (f, seSpan e, nodeId (seNode e), nodeSym (seNode e))
+              | (f, es) <- Map.toList (shardSpans sh)
+              , e <- toList es ]
+      ++ ";"
 
 -- | Deterministic SHA-256 fingerprint of a whole index: epoch number
 -- plus, per symbol in sorted order, its shard's structural counts.

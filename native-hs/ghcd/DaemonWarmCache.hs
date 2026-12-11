@@ -33,6 +33,7 @@ module DaemonWarmCache
     -- * W291-g09 duplicates and seals (INV-COMP-008)
   , maxQuerySealLength
   , validQuerySeal
+  , validWarmModuleName
   , rebindWarmCacheEpoch
     -- * W279-s7c bounded LRU eviction (INV-COMP-008 memory bound)
   , defaultWarmCacheCapacity
@@ -284,13 +285,46 @@ maxQuerySealLength = 4096
 --
 -- See Note [W286-g07 fail-closed epoch rebind].
 
--- | A seal is usable iff single-line (no C0 control, no DEL) and bounded.
--- See Note [W286-g07 fail-closed epoch rebind] and Note
--- [W291-g09 duplicates and seals].
+-- | A seal is usable iff single-line (no C0 control, no DEL, no C1
+-- control) and bounded. See Note [W286-g07 fail-closed epoch rebind],
+-- Note [W291-g09 duplicates and seals] and Note
+-- [W293-g06 warm cache entry and seal hygiene].
 validQuerySeal :: String -> Bool
 validQuerySeal s =
   length s <= maxQuerySealLength
-    && all (\c -> ord c >= 32 && ord c /= 127) s
+    && all (\c -> let n = ord c in 32 <= n && (n < 127 || 159 < n)) s
+
+-- Note [W293-g06 warm cache entry and seal hygiene]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008: three fail-open seams remained after W291-g09. (1)
+-- Seals admitted C1 controls (U+0080-U+009F, e.g. NEL): single-line
+-- protocol bytes that smuggle like the C0 set, so 'validQuerySeal'
+-- now refuses them while still admitting ordinary non-ASCII letters
+-- (codepoints >= 160, e.g. accented path bytes in a package-db seal).
+-- (2) Module entries with empty, whitespace-bearing, or
+-- control-bearing names were sealed and could be reported cached --
+-- a fuzz entry naming no source module must never alias a real one:
+-- the epoch+query planner refuses such entries fail-closed, the
+-- legacy planner plans cold on them, and 'planBound' drops them from
+-- the sealed set exactly like artifact names. (3) The seal-mismatch
+-- refusal echoed both raw seals into the error string, leaking a
+-- corrupt sealed seal (the very case being refused) into daemon
+-- replies and terminal logs; it now reports only lengths.
+-- See Note [W293-g06 warm cache entry and seal hygiene].
+
+-- | A module entry name is usable iff non-empty and free of spaces
+-- and C0/DEL/C1 controls. See Note
+-- [W293-g06 warm cache entry and seal hygiene].
+validWarmModuleName :: String -> Bool
+validWarmModuleName name =
+  not (null name)
+    && all (\c -> let n = ord c in 32 <= n && (n < 127 || 159 < n) && c /= ' ') name
+
+-- | True iff any entry carries an invalid module name. See Note
+-- [W293-g06 warm cache entry and seal hygiene].
+invalidModuleEntries :: [(String, HSig, HSig)] -> Bool
+invalidModuleEntries entries =
+  any (\(m, _a, _c) -> not (validWarmModuleName m)) entries
 
 -- | True iff the entry set names a module twice. See Note
 -- [W291-g09 duplicates and seals].
@@ -401,8 +435,12 @@ checkWarmCacheEpochQ cache presented presentedSeal
       Left ("daemon epoch mismatch: warm cache sealed under "
         ++ wcEpoch cache ++ " presented " ++ presented)
   | wcQuery cache /= presentedSeal =
-      Left ("warm cache query seal mismatch: sealed under "
-        ++ wcQuery cache ++ " presented " ++ presentedSeal)
+      -- Lengths only: a corrupt sealed seal must never echo raw into
+      -- daemon replies or logs. See Note
+      -- [W293-g06 warm cache entry and seal hygiene].
+      Left ("warm cache query seal mismatch: sealed length "
+        ++ show (length (wcQuery cache)) ++ " presented length "
+        ++ show (length presentedSeal))
   | otherwise = Right ()
 
 -- | Plan one warm recompile. Inputs are the current import graph and
@@ -436,6 +474,7 @@ planWarmRecompile graph cache entries =
       not (validSealedWarmEpoch (wcEpoch cache))
         || not (validQuerySeal (wcQuery cache))
         || duplicateModuleEntries entries
+        || invalidModuleEntries entries
 
 -- | Epoch-bound planning (INV-COMP-008). Malformed presented
 -- fingerprints fail closed; a bound cache sealed under a different
@@ -467,6 +506,8 @@ planWarmRecompileForEpochQ presented presentedSeal graph cache entries
       Left "warm recompile refused: artifact module entry (.hi/.bmstg is sealed output, not a source module)"
   | duplicateModuleEntries entries =
       Left "warm recompile refused: duplicate module entries"
+  | invalidModuleEntries entries =
+      Left "warm recompile refused: invalid module entry (empty or whitespace/control-bearing name)"
   | not (validDaemonEpochFingerprint (wcEpoch cache)) =
       Right (sort (Set.toList fresh), [], invalidated)
   | not (null (wcEpoch cache)) && wcEpoch cache /= presented =
@@ -486,11 +527,15 @@ planBound gen graph cache@(WarmCache _epoch _seal old _cap _order _gen)
           epoch presentedSeal entries =
   (dirty, cached, mkSealed gen (effectiveCapacity cache) epoch presentedSeal sourceEntries)
   where
-    -- Legacy path: artifact-named entries are dropped, never sealed
-    -- or reported (the epoch-bound entry points refuse them above).
-    -- See Note [W282-s7c MCP artifact edits and epoch check] in
-    -- "GhcdMcpTools".
-    sourceEntries = [(m, a, c) | (m, a, c) <- entries, not (artifactName m)]
+    -- Legacy path: artifact-named and invalid-named entries are
+    -- dropped, never sealed or reported (the epoch-bound entry
+    -- points refuse them above). See Note [W282-s7c MCP artifact
+    -- edits and epoch check] in "GhcdMcpTools" and Note
+    -- [W293-g06 warm cache entry and seal hygiene].
+    sourceEntries = [ (m, a, c)
+                    | (m, a, c) <- entries
+                    , not (artifactName m)
+                    , validWarmModuleName m ]
     newMap = Map.fromList [(m, ModuleFp a c) | (m, a, c) <- sourceEntries]
     fresh = Set.fromList (Map.keys newMap)
     oldAbi = Map.map fpAbi old

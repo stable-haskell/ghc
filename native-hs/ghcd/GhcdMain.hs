@@ -70,7 +70,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Control.Concurrent (forkIO, getNumCapabilities, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (SomeException, try)
-import Data.Char (isAlphaNum, isDigit, isLower, isSpace, isUpper)
+import Data.Char (isAlphaNum, isDigit, isLower, isSpace, isUpper, ord)
 import Data.Bits (xor)
 import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, partition, sort, stripPrefix)
 
@@ -633,9 +633,12 @@ resolveBackends flag = go [] []
   where
     go _seen acc [] = Right acc
     go seen acc (b : bs) = case canonicalBackend b of
-      Nothing -> Left (flag ++ ": unknown backend: " ++ b)
+      -- Operands are rendered with 'show': raw argv bytes (newlines,
+      -- escapes) must never inject lines into the refusal stream.
+      -- See Note [W293-g06 refusal echo hygiene].
+      Nothing -> Left (flag ++ ": unknown backend: " ++ show b)
       Just c
-        | c `elem` seen -> Left (flag ++ ": duplicate backend: " ++ b)
+        | c `elem` seen -> Left (flag ++ ": duplicate backend: " ++ show b)
         | otherwise -> go (c : seen) (c : acc) bs
 
 -- | In-process backend routing: print selected registry rows in
@@ -2247,11 +2250,25 @@ serveDaemonWith mtarget = do
                 loop cache'
               _bad -> putStrLn "error: unknown command" >> loop cache
 
--- | One-line rendering of a failure (daemon replies are one per line).
+-- Note [W293-g06 refusal echo hygiene]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008 (log/plaintext hygiene): refusal and daemon error
+-- replies are one line per message on stderr/stdout, so attacker-
+-- controlled bytes must never ride along raw. 'resolveBackends'
+-- renders operands with 'show' (escaped, quoted), and 'singleLine'
+-- strips every C0/DEL/C1 control from the first line -- a carriage
+-- return or escape inside an otherwise single line (e.g. in a file
+-- path inside a read failure) must not forge reply lines or terminal
+-- sequences. See Note [W293-g06 refusal echo hygiene].
+
+-- | One-line, control-free rendering of a failure (daemon replies
+-- are one per line). See Note [W293-g06 refusal echo hygiene].
 singleLine :: String -> String
-singleLine s = case lines s of
+singleLine s = filter printable (case lines s of
   (l : _ls) -> l
-  [] -> ""
+  [] -> "")
+  where
+    printable c = let n = ord c in 32 <= n && (n < 127 || 159 < n)
 
 -- | Interface rows for warm-cache ABI fingerprints: signature lines
 -- (@name :: sig@, whitespace-normalised) plus top-level binder names,
@@ -2384,8 +2401,10 @@ warmCompile mtarget files cache = do
                     Just info -> goDep (Set.insert n seen) (modImports info ++ ns)
               compileMods0 = [i | i <- topo, modName i `Set.member` depClosure]
               srcOf = Map.fromList [(modName i, txt) | (i, txt) <- zip topo srcs]
-              hasEntry ms = any (\i -> let ns = [n | (n, _s, _e) <- ifaceRowsOf (srcOf Map.! modName i)]
-                                       in "entry" `elem` ns || "main" `elem` ns) ms
+              hasEntry ms = any (\i -> case Map.lookup (modName i) srcOf of
+                                         Just txt -> let ns = [n | (n, _s, _e) <- ifaceRowsOf txt]
+                                                     in "entry" `elem` ns || "main" `elem` ns
+                                         Nothing -> False) ms
               -- A dirty subset without the entry module cannot link a
               -- jar (entry arity); compile the full graph then, while
               -- the reported sets stay the planner's cached/compiled.
