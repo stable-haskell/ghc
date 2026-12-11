@@ -43,6 +43,11 @@ module SidecarShard
   , splitQualified
   , slice12MaxDetail
   , slice12MaxDepth
+    -- * W286-g07 SHA-256 epoch-bound shard codec (INV-COMP-008)
+  , encodeShardSummaryForEpoch
+  , decodeShardSummaryForEpoch
+  , indexEpochFingerprint
+  , checkIndexEpoch
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -53,7 +58,7 @@ import Data.List (sort)
 import Data.Ord (comparing)
 import Data.Word (Word32, Word64)
 
-import IncrementalChecker (DefKey, SymId, Wave2SigFacts)
+import IncrementalChecker (DefKey, SymId, Wave2SigFacts, epochFingerprint)
 
 -- | Interner key, stable across line shifts.
 type FileId = Word32
@@ -373,9 +378,10 @@ diskBytes _ = 0
 -- Note [Slice 9 shard summary codec]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'encodeShardSummary' renders one shard's structural counts (files,
--- definition spans, reference sites) as a @SHARD1@-magicked,
--- checksummed line. 'decodeShardSummary' accepts only lines whose magic
--- and checksum verify: truncated, bit-flipped, or foreign lines answer
+-- definition spans, reference sites) as a @SHARD2@-magicked,
+-- SHA-256-sealed line (w286-g07; legacy @SHARD1@ lines decode only).
+-- 'decodeShardSummary' accepts only lines whose magic
+-- and seal verify: truncated, bit-flipped, or foreign lines answer
 -- 'Nothing' (fail closed, never a partial count triple). The summary
 -- carries no spans itself, so it can cross the Slice-9 invalidation
 -- wire without moving Haskell closure references (INV-HEAP-005).
@@ -445,37 +451,125 @@ splitPipe (c : cs)
       (h : t) -> (c : h) : t
       [] -> [[c]]
 
--- | Render one shard's summary line with magic and checksum.
--- See Note [Slice 9 shard summary codec].
+-- Note [W286-g07 SHA-256 shard summary codec]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008: the legacy @SHARD1@ 31-fold checksum is forgeable by
+-- construction, so 'encodeShardSummary' now emits @SHARD2@ lines whose
+-- seal is the OS SHA-256 digest (via 'epochFingerprint') over the
+-- length-canonical body; decoding recomputes and compares in full.
+-- Legacy @SHARD1@ lines still decode (canonical numerals only), so
+-- persisted summaries from older daemons stay readable but can never
+-- be minted again. 'encodeShardSummaryForEpoch' additionally binds a
+-- summary to a daemon epoch fingerprint (@SHARDE1@ magic): a summary
+-- minted under a stale compiler/RTS epoch refuses to decode under any
+-- other epoch. See Note [W286-g07 SHA-256 shard summary codec].
+
+-- | SHA-256 seal (64 lowercase hex) over a summary body.
+-- See Note [W286-g07 SHA-256 shard summary codec].
+shardSha256 :: String -> String
+shardSha256 body = epochFingerprint 2 "sidecar-shard/v2" body
+
+-- | A well-formed SHA-256 fingerprint: 64 lowercase hex chars.
+-- See Note [W286-g07 SHA-256 shard summary codec].
+isSha256Hex :: String -> Bool
+isSha256Hex s =
+  length s == 64 && all (\c -> ('0' <= c && c <= '9') || ('a' <= c && c <= 'f')) s
+
+-- | Canonical decimal: the exact rendering 'show' would produce.
+-- See Note [W286-g07 SHA-256 shard summary codec].
+readCanonicalNat :: String -> Maybe Int
+readCanonicalNat s = case readNat s of
+  Just n | show n == s -> Just n
+  _other -> Nothing
+
+-- | Render one shard's summary line with @SHARD2@ magic and a
+-- SHA-256 seal. See Note [W286-g07 SHA-256 shard summary codec].
 encodeShardSummary :: SidecarShard -> String
 encodeShardSummary sh =
   let (a, b, c) = summaryCounts sh
-      body = "SHARD1|" ++ show a ++ "|" ++ show b ++ "|" ++ show c
-  in body ++ "|" ++ show (summaryChecksum body)
+      body = "SHARD2|" ++ show a ++ "|" ++ show b ++ "|" ++ show c
+  in body ++ "|" ++ shardSha256 body
 
--- | Accept only magic- and checksum-valid summary lines; everything
--- else is 'Nothing' (fail closed).
--- See Note [Slice 9 shard summary codec].
+-- | Accept @SHARD2@ (SHA-256-sealed) and legacy canonical @SHARD1@
+-- summary lines; everything else is 'Nothing' (fail closed).
+-- See Note [W286-g07 SHA-256 shard summary codec].
 decodeShardSummary :: String -> Maybe (Int, Int, Int)
 decodeShardSummary s = case splitPipe s of
+  ["SHARD2", aS, bS, cS, kS]
+    | isSha256Hex kS -> do
+        a <- readCanonicalNat aS
+        b <- readCanonicalNat bS
+        c <- readCanonicalNat cS
+        let body = "SHARD2|" ++ aS ++ "|" ++ bS ++ "|" ++ cS
+        if kS == shardSha256 body then Just (a, b, c) else Nothing
   ["SHARD1", aS, bS, cS, kS] -> do
-    a <- readNat aS
-    b <- readNat bS
-    c <- readNat cS
+    a <- readCanonicalNat aS
+    b <- readCanonicalNat bS
+    c <- readCanonicalNat cS
     k <- readNat kS
     let body = "SHARD1|" ++ aS ++ "|" ++ bS ++ "|" ++ cS
     if k == summaryChecksum body then Just (a, b, c) else Nothing
   _notSummary -> Nothing
 
+-- | Render a summary bound to a daemon epoch fingerprint; 'Nothing'
+-- for a malformed fingerprint (fail closed). See Note
+-- [W286-g07 SHA-256 shard summary codec].
+encodeShardSummaryForEpoch :: String -> SidecarShard -> Maybe String
+encodeShardSummaryForEpoch fp sh
+  | not (isSha256Hex fp) = Nothing
+  | otherwise =
+      let (a, b, c) = summaryCounts sh
+          body = "SHARDE1|" ++ fp ++ "|" ++ show a ++ "|" ++ show b ++ "|" ++ show c
+      in Just (body ++ "|" ++ shardSha256 body)
+
+-- | Verify an epoch-bound summary under exactly its minting epoch.
+-- See Note [W286-g07 SHA-256 shard summary codec].
+decodeShardSummaryForEpoch :: String -> String -> Maybe (Int, Int, Int)
+decodeShardSummaryForEpoch fp s
+  | not (isSha256Hex fp) = Nothing
+  | otherwise = case splitPipe s of
+      ["SHARDE1", fpS, aS, bS, cS, kS]
+        | fpS == fp && isSha256Hex kS -> do
+            a <- readCanonicalNat aS
+            b <- readCanonicalNat bS
+            c <- readCanonicalNat cS
+            let body = "SHARDE1|" ++ fpS ++ "|" ++ aS ++ "|" ++ bS ++ "|" ++ cS
+            if kS == shardSha256 body then Just (a, b, c) else Nothing
+      _notBound -> Nothing
+
+-- | Deterministic SHA-256 fingerprint of a whole index: epoch number
+-- plus, per symbol in sorted order, its shard's structural counts.
+-- Any shard insert/delete changes it. See Note
+-- [W286-g07 SHA-256 shard summary codec].
+indexEpochFingerprint :: EpochIndex -> String
+indexEpochFingerprint idx =
+  epochFingerprint (epochNo idx) "sidecar-index/v1" payload
+  where
+    payload = concatMap entry (Map.toList (epochShards idx))
+    entry (sym, sh) =
+      show sym ++ ":" ++ show (summaryCounts sh) ++ ":"
+      ++ show (sum (map Seq.length (Map.elems (shardSpans sh)))) ++ ";"
+
+-- | Fail-closed index handshake: malformed or stale fingerprints
+-- refuse. See Note [W286-g07 SHA-256 shard summary codec].
+checkIndexEpoch :: EpochIndex -> String -> Either String ()
+checkIndexEpoch idx presented
+  | not (isSha256Hex presented) =
+      Left "daemon epoch refused: malformed fingerprint"
+  | presented == indexEpochFingerprint idx = Right ()
+  | otherwise = Left "daemon epoch mismatch: stale sidecar index"
+
 -- | Structural validity of one in-memory shard: per-file spans are
 -- start-ordered and every entry's precomputed area matches its span.
 -- See Note [Slice 9 shard summary codec].
 validateShard :: SidecarShard -> Bool
-validateShard sh = all spansOk (Map.elems (shardSpans sh))
+validateShard sh = all spansOk (Map.toList (shardSpans sh))
   where
-    spansOk es =
+    spansOk (f, es) =
       let entries = toList es
           starts = [entryStart (seSpan e) | e <- entries]
           ordered = and (zipWith (<=) starts (drop 1 starts))
           areas = all (\e -> seArea e == spanArea (seSpan e)) entries
-      in ordered && areas
+          -- W286-g07: every entry must live under its own file key.
+          homed = all (\e -> spanFile (seSpan e) == f) entries
+      in ordered && areas && homed

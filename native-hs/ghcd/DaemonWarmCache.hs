@@ -27,6 +27,10 @@ module DaemonWarmCache
     -- * W281-s7d generation-guarded planning (interleaved cancel/rebuild)
   , warmCacheGeneration
   , planWarmRecompileForEpochQG
+    -- * W286-g07 fail-closed epoch rebind and seal hygiene (INV-COMP-008)
+  , maxQuerySealLength
+  , validQuerySeal
+  , rebindWarmCacheEpoch
     -- * W279-s7c bounded LRU eviction (INV-COMP-008 memory bound)
   , defaultWarmCacheCapacity
   , maxWarmCacheCapacity
@@ -137,6 +141,21 @@ data ModuleFp = ModuleFp
 -- pre-W281 behaviour apart from the generation bump.
 -- See Note [W281-s7d generation-guarded warm planning].
 
+-- Note [W286-g07 fail-closed epoch rebind and seal hygiene]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008: a resident daemon must fail closed when the live
+-- toolchain epoch (SHA-256 over compiler + RTS + opt tier + target)
+-- no longer matches the epoch its warm cache was sealed under.
+-- 'rebindWarmCacheEpoch' is the explicit handshake for socket-style
+-- loops: a matching epoch+seal keeps the sealed modules, any other
+-- well-formed pair reseals COLD under the presented pair (nothing is
+-- carried across an epoch change, so A->B->A can never resurrect
+-- bytecode sealed under A), and malformed fingerprints or seals
+-- refuse. The per-query seal crosses a line protocol, so seals must
+-- stay single-line and bounded: 'validQuerySeal' rejects NUL, LF, CR
+-- and anything over 'maxQuerySealLength' at construction, handshake,
+-- and planning time. See Note [W286-g07 fail-closed epoch rebind].
+
 -- | Sealed fingerprints between @compile@ commands, keyed by module,
 -- bound to a daemon epoch and a per-query seal (both empty in the
 -- unbound legacy cache), a capacity, and an LRU order (LRU first).
@@ -239,6 +258,34 @@ warmCacheGeneration = wcGeneration
 warmCacheQuery :: WarmCache -> String
 warmCacheQuery = wcQuery
 
+-- | Longest retained per-query seal (daemon memory bound).
+-- See Note [W286-g07 fail-closed epoch rebind].
+maxQuerySealLength :: Int
+maxQuerySealLength = 4096
+
+-- | A seal is usable iff single-line (no NUL/LF/CR) and bounded.
+-- See Note [W286-g07 fail-closed epoch rebind].
+validQuerySeal :: String -> Bool
+validQuerySeal s =
+  length s <= maxQuerySealLength && all (\c -> c /= '\0' && c /= '\n' && c /= '\r') s
+
+-- | Fail-closed epoch rebind handshake for resident loops. Matching
+-- epoch+seal keeps the sealed cache; any other well-formed pair
+-- reseals cold under the presented pair at the next generation;
+-- malformed fingerprints and seals refuse. See Note
+-- [W286-g07 fail-closed epoch rebind].
+rebindWarmCacheEpoch :: WarmCache -> String -> String -> Either String WarmCache
+rebindWarmCacheEpoch cache presented presentedSeal
+  | not (validDaemonEpochFingerprint presented) =
+      Left "daemon epoch refused: malformed fingerprint"
+  | not (validQuerySeal presentedSeal) =
+      Left "warm cache query seal refused: malformed seal"
+  | wcEpoch cache == presented && wcQuery cache == presentedSeal =
+      Right cache
+  | otherwise =
+      Right (mkSealed (wcGeneration cache + 1) (effectiveCapacity cache)
+                presented presentedSeal [])
+
 -- | A cold cache bound to a well-formed epoch fingerprint.
 -- See Note [W275 daemon epoch binding in the warm cache].
 newWarmCache :: String -> Either String WarmCache
@@ -251,6 +298,8 @@ newWarmCache fp
 -- See Note [W277-s5c per-query seal in the warm cache].
 newWarmCacheQ :: String -> String -> Either String WarmCache
 newWarmCacheQ fp seal
+  | not (validQuerySeal seal) =
+      Left "warm cache query seal refused: malformed seal"
   | validDaemonEpochFingerprint fp =
       Right (WarmCache fp seal Map.empty defaultWarmCacheCapacity [] 0)
   | otherwise = Left "daemon epoch refused: malformed fingerprint"
@@ -262,6 +311,8 @@ newWarmCacheBounded :: Int -> String -> String -> Either String WarmCache
 newWarmCacheBounded cap fp seal
   | not (validWarmCacheCapacity cap) =
       Left ("warm cache capacity refused: " ++ show cap)
+  | not (validQuerySeal seal) =
+      Left "warm cache query seal refused: malformed seal"
   | not (validDaemonEpochFingerprint fp) =
       Left "daemon epoch refused: malformed fingerprint"
   | otherwise = Right (WarmCache fp seal Map.empty cap [] 0)
@@ -288,6 +339,8 @@ checkWarmCacheEpochQ :: WarmCache -> String -> String -> Either String ()
 checkWarmCacheEpochQ cache presented presentedSeal
   | not (validDaemonEpochFingerprint presented) =
       Left "daemon epoch refused: malformed fingerprint"
+  | not (validQuerySeal presentedSeal) =
+      Left "warm cache query seal refused: malformed seal"
   | null (wcEpoch cache) =
       Left "daemon epoch refused: unbound warm cache"
   | wcEpoch cache /= presented =
@@ -333,6 +386,8 @@ planWarmRecompileForEpochQ :: String -> String -> ModGraph -> WarmCache
 planWarmRecompileForEpochQ presented presentedSeal graph cache entries
   | not (validDaemonEpochFingerprint presented) =
       Left "daemon epoch refused: malformed fingerprint"
+  | not (validQuerySeal presentedSeal) =
+      Left "warm cache query seal refused: malformed seal"
   | any artifactName [m | (m, _a, _c) <- entries] =
       Left "warm recompile refused: artifact module entry (.hi/.bmstg is sealed output, not a source module)"
   | not (null (wcEpoch cache)) && wcEpoch cache /= presented =

@@ -87,11 +87,13 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
 
 import GHC.Version (cProjectVersion)
 import GHC.Driver.Daemon
-  ( DaemonMode (..)
+  ( DaemonEpochInputs (..)
+  , DaemonMode (..)
   , accumulateTargetSpellings
   , backendNames
   , canonicalBackend
   , classifyDaemonArgs
+  , daemonEpochFingerprint
   , daemonUsage
   , dynamicTooSuffix
   , dumpFlagArgRefusal
@@ -187,7 +189,8 @@ import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
                       workspaceFoldersOf,
                       workspaceApplyWatchedOverlay)
 import GhcdSlice9 (BootIface (..), detectCycle, resolveClosure)
-import SidecarShard (decodeShardSummary, emptyShard, encodeShardSummary,
+import SidecarShard (checkIndexEpoch, decodeShardSummary, emptyIndex,
+                     emptyShard, encodeShardSummary, indexEpochFingerprint,
                      validateShard)
 import GhcdDapEngine (DapFrame (..), DapRequest (..),
                       DapResponse (RespError, RespOk),
@@ -203,7 +206,9 @@ import GhcdDapEngine (DapFrame (..), DapRequest (..),
                       sessExcFilters, sessLogpoints, sessPaused,
                       sessWatchpoints, validExceptionFilters,
                       validHoverIdent, validWatchAccess)
-import DaemonWarmCache (WarmCache, emptyWarmCache, planWarmRecompile)
+import DaemonWarmCache (WarmCache, checkWarmCacheEpochQ, newWarmCache,
+                        planWarmRecompileForEpochQG, rebindWarmCacheEpoch,
+                        warmCacheGeneration, warmCacheQuery)
 import IncrementalChecker (Decl (..), SigStatus (..), abiFingerprint,
                                buildModGraph, contentFingerprint,
                                multiDirtyModules)
@@ -2103,9 +2108,54 @@ stagePipeMain rawArgs = do
 serveDaemon :: IO ()
 serveDaemon = serveDaemonWith Nothing
 
+-- Note [W286-g07 daemon live epoch binding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008: the @--daemon@ warm loop is sealed under the live
+-- toolchain epoch, the SHA-256 fingerprint ('daemonEpochFingerprint')
+-- over the pinned frontend version, the running executable's own
+-- SHA-256 (so a replaced compiler/RTS binary changes the epoch), the
+-- build optimisation tier, and the qualified target (or the host NCG
+-- triple). The cache is seeded bound at startup; every @compile@
+-- re-derives the live epoch and handshakes ('checkWarmCacheEpochQ')
+-- before planning generation-guarded ('planWarmRecompileForEpochQG').
+-- A stale epoch refuses that compile fail-closed and reseals cold
+-- ('rebindWarmCacheEpoch'), so no bytecode entry survives an epoch
+-- change. The @epoch@ command reports the live fingerprint. See Note
+-- [W286-g07 daemon live epoch binding].
+
+-- | Optimisation tier baked into this build (cabal @ghc-options@).
+-- See Note [W286-g07 daemon live epoch binding].
+daemonOptTier :: String
+daemonOptTier = "-O1"
+
+-- | Pure epoch inputs for a target qualifier and executable digest.
+-- See Note [W286-g07 daemon live epoch binding].
+liveDaemonEpochInputs :: Maybe String -> String -> DaemonEpochInputs
+liveDaemonEpochInputs mtarget exeHex = DaemonEpochInputs
+  { deiCompiler = "ghc-" ++ ghcNumericVersion
+  , deiRtsAbi = "jvm-rts/v1+exe-sha256:" ++ exeHex
+  , deiOptTier = daemonOptTier
+  , deiTargetTriple = maybe ncgTriple id mtarget
+  }
+
+-- | Live epoch fingerprint: SHA-256 over the running executable's
+-- bytes plus version, tier, and target. An unreadable executable
+-- hashes as the literal @"unavailable"@ (still a pure function of
+-- the remaining inputs, never a silent reuse of a sealed entry).
+-- See Note [W286-g07 daemon live epoch binding].
+liveDaemonEpoch :: Maybe String -> IO String
+liveDaemonEpoch mtarget = do
+  exe <- getExecutablePath
+  bytes <- try (B.readFile exe) :: IO (Either SomeException B.ByteString)
+  let exeHex = case bytes of
+        Right bs -> toHexLower (sha256 bs)
+        Left _e -> "unavailable"
+  pure (daemonEpochFingerprint (liveDaemonEpochInputs mtarget exeHex))
+
 -- | 'serveDaemon' under an optional canonical trailing target: the
 -- @info@ reply gains a @target: B@ line iff a qualifier was given.
--- See Note [Unified target qualifier].
+-- See Note [Unified target qualifier] and Note [W286-g07 daemon live
+-- epoch binding].
 serveDaemonWith :: Maybe String -> IO ()
 serveDaemonWith mtarget = do
   r <- try go :: IO (Either SomeException ())
@@ -2117,7 +2167,10 @@ serveDaemonWith mtarget = do
     go = do
       hSetBuffering stdin LineBuffering
       hSetBuffering stdout LineBuffering
-      loop emptyWarmCache
+      fp <- liveDaemonEpoch mtarget
+      case newWarmCache fp of
+        Left e -> hPutStrLn stderr ("error: " ++ singleLine e)
+        Right seeded -> loop seeded
     loop cache = do
       done <- isEOF
       if done
@@ -2130,11 +2183,13 @@ serveDaemonWith mtarget = do
             "version" -> putStrLn ghcdVersion >> loop cache
             "health" -> putStrLn ghcdHealth >> loop cache
             "ping" -> putStrLn "pong" >> loop cache
+            "epoch" -> liveDaemonEpoch mtarget >>= \fp ->
+                         putStrLn ("epoch: " ++ fp) >> loop cache
             "info" -> mapM_ putStrLn daemonInfoLines >> loop cache
             "" -> loop cache
             _other -> case words line of
               ("compile" : files) -> do
-                (replies, cache') <- warmCompile files cache
+                (replies, cache') <- warmCompile mtarget files cache
                 mapM_ putStrLn replies
                 loop cache'
               _bad -> putStrLn "error: unknown command" >> loop cache
@@ -2210,10 +2265,10 @@ ifaceRowsOf src = sigRows ++ binderRows
 -- closure in-process (JVM jar) and only then advance the cache. Any
 -- failure replies one @error:@ line and retains the old cache.
 -- See Note [Warm recompile cache] in 'DaemonWarmCache'.
-warmCompile :: [FilePath] -> WarmCache -> IO ([String], WarmCache)
-warmCompile [] cache =
+warmCompile :: Maybe String -> [FilePath] -> WarmCache -> IO ([String], WarmCache)
+warmCompile _mtarget [] cache =
   pure (["error: compile needs at least one input file"], cache)
-warmCompile files cache = do
+warmCompile mtarget files cache = do
   let searchDirs = dedupDirs (map takeDirectory files ++ ["."])
   discovered <- discoverMakeGraph searchDirs files
   case discovered of
@@ -2240,12 +2295,28 @@ warmCompile files cache = do
             [ (modName i, filter (`Map.member` byName) (modImports i))
             | i <- topo
             ]
-          (dirty, cached, planned) = planWarmRecompile graph oldCache entries
-          fmt xs = if null xs then "-" else intercalate "," xs
-          done cs = (["compiled: " ++ fmt dirty, "cached: " ++ fmt cached], cs)
-      if null dirty
-        then pure (done planned)
-        else do
+          seal = warmCacheQuery oldCache
+      -- W286-g07: handshake the live SHA-256 epoch before planning.
+      -- A stale epoch refuses this compile and reseals cold; a
+      -- duplicate-entry or stale-generation plan refuses and retains
+      -- the old cache. See Note [W286-g07 daemon live epoch binding].
+      liveFp <- liveDaemonEpoch mtarget
+      case checkWarmCacheEpochQ oldCache liveFp seal of
+        Left e -> pure ([singleLine ("error: " ++ e)],
+                        either (const oldCache) id
+                          (rebindWarmCacheEpoch oldCache liveFp seal))
+        Right () ->
+          case planWarmRecompileForEpochQG (warmCacheGeneration oldCache)
+                   False liveFp seal graph oldCache entries of
+            Left e -> pure ([singleLine ("error: " ++ e)], oldCache)
+            Right (dirty, cached, planned) -> finishPlanned dirty cached planned
+      where
+        donePlanned dirty cached planned =
+          (["compiled: " ++ fmtShown dirty, "cached: " ++ fmtShown cached], planned)
+        fmtShown xs = if null xs then "-" else intercalate "," xs
+        finishPlanned dirty cached planned
+          | null dirty = pure (donePlanned dirty cached planned)
+          | otherwise = do
           let depClosure = goDep Set.empty dirty
               goDep seen [] = seen
               goDep seen (n : ns)
@@ -2270,7 +2341,7 @@ warmCompile files cache = do
                   opts = PipelineOpts entry [TargetJvmJar] False True
               case compileModulesToTargets opts modules of
                 Left e -> pure ([singleLine ("error: compile failed: " ++ e)], oldCache)
-                Right _arts -> pure (done planned)
+                Right _arts -> pure (donePlanned dirty cached planned)
 
 -- ------------------------------------------------------------ LSP
 
@@ -3561,6 +3632,13 @@ selfCheck = do
              == Just (0, 0, 0)
         && validateShard emptyShard
         && decodeShardSummary "SHARD1|0|0|0|0" == Nothing
+        -- W286-g07: SHA-256 shard seal + index epoch handshake.
+        && isPrefixOf "SHARD2|" (encodeShardSummary emptyShard)
+        && decodeShardSummary "SHARD1|0|0|0|249681728" == Just (0, 0, 0)
+        && decodeShardSummary "SHARD2|00|0|0|0" == Nothing
+        && checkIndexEpoch emptyIndex (indexEpochFingerprint emptyIndex)
+             == Right ()
+        && checkIndexEpoch emptyIndex (replicate 64 '0') /= Right ()
         && resolveClosure [("Main", ["Lib"]), ("Lib", [])]
              [BootIface "Boot" (replicate 32 'a') []] "Nope"
              == Left "unknown module Nope"
