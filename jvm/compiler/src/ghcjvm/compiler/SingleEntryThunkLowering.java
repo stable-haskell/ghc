@@ -108,12 +108,19 @@ final class SingleEntryThunkLowering {
     // both in a single descent with identical verdicts (see Note [B3 fused
     // eligibility walk]).
     String key = bind.binder().id().key();
+    // w280-s3c: a word-rep binder is already a value, so boxing it into
+    // a constructor scrutinee the case immediately destructures is an
+    // in-place force (see the CaseE arm of pathUses); a lifted binder
+    // boxed that way is only captured, never forced.
+    boolean wordBinder = bind.binder().reps() != null && bind.binder().reps().size() == 1
+        && bind.binder().reps().get(0) != null && !bind.binder().reps().get(0).isRef()
+        && !bind.binder().reps().get(0).isVoid();
     boolean[] suspicious = new boolean[1];
     // The thunk body must not name itself (non-recursive groups have no
     // knot, but refuse a forward self-reference loudly by staying lazy).
     // Multi-shot continuations anywhere in scope veto the lowering: a
     // resumed capture could re-enter the frame.
-    if (pathUses(cl.body(), key, false, false, suspicious).maxCount() != 0 || suspicious[0]) {
+    if (pathUses(cl.body(), key, false, false, suspicious, wordBinder).maxCount() != 0 || suspicious[0]) {
       return false;
     }
     // Sibling bodies and constructor RHSs must not capture the binder into
@@ -127,7 +134,7 @@ final class SingleEntryThunkLowering {
         return false;
       }
       suspicious[0] = false;
-      if (rhsUses(sib.rhs(), key, suspicious).maxCount() != 0 || suspicious[0]) {
+      if (rhsUses(sib.rhs(), key, suspicious, wordBinder).maxCount() != 0 || suspicious[0]) {
         return false;
       }
     }
@@ -137,7 +144,7 @@ final class SingleEntryThunkLowering {
     // and every use in a forcing position outside constructors and nested
     // closures. A dead binding (zero uses on every path) is eligible: it
     // never forces, so skipping the update machinery is unobservable.
-    PathUses uses = pathUses(let.body(), key, false, false, suspicious);
+    PathUses uses = pathUses(let.body(), key, false, false, suspicious, wordBinder);
     return !suspicious[0] && uses.maxCount() <= 1 && uses.allForcing();
   }
 
@@ -158,7 +165,7 @@ final class SingleEntryThunkLowering {
    * resumes a multi-shot continuation in the same descent (see Note [B3
    * fused eligibility walk]).
    */
-  private static PathUses rhsUses(Rhs rhs, String key, boolean[] suspicious) {
+  private static PathUses rhsUses(Rhs rhs, String key, boolean[] suspicious, boolean wordBinder) {
     // A null right-hand side or key is malformed: veto (never eligible).
     if (rhs == null || key == null) {
       return new PathUses(2, false);
@@ -179,7 +186,7 @@ final class SingleEntryThunkLowering {
       }
       // B3: linear membership scan (binder lists are tiny; no per-node set).
       if (!bindersContainKey(cl.args(), key)) {
-        acc = acc.then(pathUses(cl.body(), key, false, true, suspicious));
+        acc = acc.then(pathUses(cl.body(), key, false, true, suspicious, wordBinder));
       } else if (containsSuspiciousOp(cl.body())) {
         // Shadowed: uses stay empty, but the capture veto still applies.
         suspicious[0] = true;
@@ -245,7 +252,7 @@ final class SingleEntryThunkLowering {
    * second full walk per scope is gone.
    */
   private static PathUses pathUses(Expr e, String key, boolean insideCon, boolean insideClosure,
-      boolean[] suspicious) {
+      boolean[] suspicious, boolean wordBinder) {
     if (e == null || key == null) {
       return PathUses.NONE;
     }
@@ -349,8 +356,25 @@ final class SingleEntryThunkLowering {
               break;
             }
           }
+        } else if (wordBinder && scrutExpr instanceof ConE ce && ce.args() != null) {
+          // w280-s3c: a word-rep binder boxed into a constructor
+          // scrutinee (I# x / (x, 1)) is consumed in place by the case
+          // that immediately destructures it: an unboxed sum/tuple
+          // projection, not a heap escape. Each direct VarArg mention
+          // is a forcing use; a second mention saturates and refuses.
+          scrut = (ce.con() != null && key.equals(ce.con().key())) ? mention(false) : PathUses.NONE;
+          for (Arg a : ce.args()) {
+            if (a instanceof VarArg va && va.id() != null && key.equals(va.id().key())) {
+              scrut = scrut.then(mention(!insideCon && !insideClosure));
+            } else {
+              scrut = scrut.then(argUses(a, key, insideCon, insideClosure));
+            }
+            if (scrut.maxCount() >= 2 && !scrut.allForcing()) {
+              break;
+            }
+          }
         } else {
-          scrut = pathUses(c.scrut(), key, insideCon, insideClosure, suspicious);
+          scrut = pathUses(c.scrut(), key, insideCon, insideClosure, suspicious, wordBinder);
         }
         // Mutually exclusive arms: the path count is the scrutinee plus
         // the worst arm; every arm must still force in place.
@@ -369,7 +393,7 @@ final class SingleEntryThunkLowering {
               suspicious[0] = true;
             }
           } else {
-            arm = pathUses(alt.rhs(), key, insideCon, insideClosure, suspicious);
+            arm = pathUses(alt.rhs(), key, insideCon, insideClosure, suspicious, wordBinder);
           }
           worst = Math.max(worst, arm.maxCount());
           forcing = forcing && arm.allForcing();
@@ -397,7 +421,7 @@ final class SingleEntryThunkLowering {
           if (b == null) {
             return new PathUses(2, false);
           }
-          acc = acc.then(rhsUses(b.rhs(), key, suspicious));
+          acc = acc.then(rhsUses(b.rhs(), key, suspicious, wordBinder));
         }
         if (bindsContainKey(l.binds(), key)) {
           // Shadowed tail: uses stop here, but the capture veto still applies.
@@ -409,13 +433,13 @@ final class SingleEntryThunkLowering {
         if (l.body() == null) {
           return new PathUses(2, false);
         }
-        return acc.then(pathUses(l.body(), key, insideCon, insideClosure, suspicious));
+        return acc.then(pathUses(l.body(), key, insideCon, insideClosure, suspicious, wordBinder));
       }
       case TickE t -> {
         if (t.body() == null) {
           return new PathUses(2, false);
         }
-        return pathUses(t.body(), key, insideCon, insideClosure, suspicious);
+        return pathUses(t.body(), key, insideCon, insideClosure, suspicious, wordBinder);
       }
     }
   }

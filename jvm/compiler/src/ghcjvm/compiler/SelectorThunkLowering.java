@@ -45,7 +45,8 @@ import java.util.Set;
  *   <li>body is a {@link CaseE} whose scrutinee is {@code App(target, [])};
  *   <li>one {@code data} alternative (w278-s3c: or several, see below) whose
  *   right-hand side is {@code App(fieldBinder, [])} for one of its binders,
- *   where that binder rides a reference lane;
+ *   where that binder rides a reference lane (w280-s3c: or a single
+ *   unboxed word lane, recorded as {@link Spec#fieldWordIndex});
  *   <li>the body's free variables are exactly {@code {target}};
  *   <li>when a constructor descriptor is available for the alternative, its
  *   arity matches the binder count (fail closed otherwise).
@@ -92,15 +93,33 @@ final class SelectorThunkLowering {
         && Boolean.parseBoolean(System.getProperty(PROP_RTS, "true"));
   }
 
-  /** A matched selector: the target variable and the projected ref index. */
-  record Spec(String targetKey, int fieldRefIndex, String conKey) {
+  /**
+   * A matched selector: the target variable and the projected lane.
+   * w280-s3c: exactly one lane kind is projected — a reference lane
+   * ({@code fieldRefIndex >= 0}, {@code fieldWordIndex == -1}) or an
+   * unboxed word lane of a sum/tuple ({@code fieldWordIndex >= 0},
+   * {@code fieldRefIndex == -1}, {@code wordProjection}). The 3-argument
+   * shape keeps the historical reference-only contract, including the
+   * negative-index refusal.
+   */
+  record Spec(String targetKey, int fieldRefIndex, String conKey, int fieldWordIndex,
+      boolean wordProjection) {
     Spec {
-      // Fail closed: a null target or a negative field index can never
-      // address a reference lane (previously any int was accepted).
-      if (targetKey == null || fieldRefIndex < 0) {
+      boolean lanesOk = wordProjection
+          ? fieldRefIndex == -1 && fieldWordIndex >= 0
+          : fieldRefIndex >= 0 && fieldWordIndex == -1;
+      if (!wordProjection && (targetKey == null || fieldRefIndex < 0 || fieldWordIndex != -1)) {
         throw new IllegalArgumentException(
             "selector Spec needs a target and a non-negative field index");
       }
+      if (targetKey == null || !lanesOk) {
+        throw new IllegalArgumentException(
+            "selector Spec needs a target and exactly one projected lane");
+      }
+    }
+
+    Spec(String targetKey, int fieldRefIndex, String conKey) {
+      this(targetKey, fieldRefIndex, conKey, -1, false);
     }
   }
 
@@ -207,6 +226,8 @@ final class SelectorThunkLowering {
     // keeps its historical descriptor-optional admission.
     boolean multi = c.alts().size() > 1;
     int refIndex = -1;
+    int wordIndex = -1;
+    boolean wordProj = false;
     String conKey = null;
     String sig0 = null;
     String tyconKey0 = null;
@@ -257,6 +278,7 @@ final class SelectorThunkLowering {
     // and binders after the match are never visited by either old loop.
     int binderPos = -1;
     int altRefIndex = 0;
+    int altWordIndex = 0;
     for (int i = 0; i < binders.size(); i++) {
       Binder b = binders.get(i);
       // A malformed binder frame is never a selector (previously a raw
@@ -283,20 +305,30 @@ final class SelectorThunkLowering {
           || reps.get(0).isVoid()) {
         // Zero-width lanes carry no value; skip without failing.
       } else {
-        // A word lane: not counted in the reference numbering.
+        // A word lane: not counted in the reference numbering, but
+        // counted in the w280-s3c word numbering (see Spec).
+        altWordIndex++;
       }
     }
     if (binderPos < 0) {
       return Optional.empty();
     }
-    // The projected field must ride a reference lane.
+    // The projected field rides a reference lane, or (w280-s3c) a
+    // single unboxed word lane of a sum/tuple; void/zero-width and
+    // multi-lane projections refuse.
     Binder projected = binders.get(binderPos);
     List<Rep> projectedReps = projected == null ? null : projected.reps();
+    boolean altWordProj;
     if (projectedReps == null
         || projectedReps.size() != 1
         || projectedReps.get(0) == null
-        || !projectedReps.get(0).isRef()) {
+        || projectedReps.get(0).isVoid()) {
       return Optional.empty();
+    } else if (projectedReps.get(0).isRef()) {
+      altWordProj = false;
+    } else {
+      altWordProj = true;
+      altRefIndex = -1;
     }
     // Fail closed against the constructor descriptor when available.
     // B3: one map probe (the old shape probed twice per candidate).
@@ -341,8 +373,11 @@ final class SelectorThunkLowering {
     if (!multi || sig0 == null) {
       sig0 = sig;
       refIndex = altRefIndex;
+      wordIndex = altWordProj ? altWordIndex : -1;
+      wordProj = altWordProj;
       conKey = altConKey;
-    } else if (altRefIndex != refIndex || !sig.equals(sig0)) {
+    } else if (altRefIndex != refIndex || altWordProj != wordProj
+        || (altWordProj && altWordIndex != wordIndex) || !sig.equals(sig0)) {
       return Optional.empty();
     }
     if (multi) {
@@ -406,13 +441,14 @@ final class SelectorThunkLowering {
         }
       }
     }
-    // The reference count only ever increments, but pin the Spec
-    // invariant at the construction site (negative can never address a
-    // reference lane).
-    if (refIndex < 0) {
+    // Pin the Spec invariant at the construction site: a reference
+    // projection needs a non-negative ref lane, a word projection a
+    // non-negative word lane (see Spec).
+    if (wordProj ? wordIndex < 0 : refIndex < 0) {
       return Optional.empty();
     }
-    return Optional.of(new Spec(target.key(), refIndex, conKey));
+    return Optional.of(new Spec(target.key(), wordProj ? -1 : refIndex, conKey,
+        wordProj ? wordIndex : -1, wordProj));
   }
 
   /**
@@ -472,12 +508,8 @@ final class SelectorThunkLowering {
    */
   private static String identityCaseProjection(CaseE ic) {
     Peeled scrut = peel(ic.scrut());
-    if (scrut.prof()
-        || !(scrut.expr() instanceof App sa)
-        || sa.args() == null
-        || !sa.args().isEmpty()
-        || sa.fun() == null
-        || sa.fun().key() == null) {
+    String scrutKey = scrut.prof() ? null : projectionKey(scrut.expr());
+    if (scrutKey == null) {
       return null;
     }
     if (ic.alts() == null || ic.alts().size() != 1) {
@@ -490,22 +522,41 @@ final class SelectorThunkLowering {
       return null;
     }
     Peeled rhs = peel(a.rhs());
-    if (rhs.prof()
-        || !(rhs.expr() instanceof App rv)
-        || rv.args() == null
-        || !rv.args().isEmpty()
-        || rv.fun() == null
-        || rv.fun().key() == null) {
+    String by = rhs.prof() ? null : projectionKey(rhs.expr());
+    if (by == null) {
       return null;
     }
-    String by = rv.fun().key();
-    if (by.equals(sa.fun().key())) {
+    if (by.equals(scrutKey)) {
       return by;
     }
     if (ic.binder() != null
         && ic.binder().id() != null
         && by.equals(ic.binder().id().key())) {
-      return sa.fun().key();
+      return scrutKey;
+    }
+    return null;
+  }
+
+  /**
+   * w280-s3c: key projected by a nullary variable or a nested
+   * identity-case chain ({@code case (case b of _ -> b) of _ -> b} and
+   * {@code case b of _ -> case b of _ -> b}, the shapes strict
+   * tuple/record forcing emits around demanded fields), or null on any
+   * other shape. Every intermediate name is bound inside its chain link,
+   * so the free-variable accounting in {@link #match} is unchanged; a
+   * foreign inner variable fails the equality check in
+   * {@link #identityCaseProjection} and refuses.
+   */
+  private static String projectionKey(Expr e) {
+    if (e instanceof App a
+        && a.args() != null
+        && a.args().isEmpty()
+        && a.fun() != null
+        && a.fun().key() != null) {
+      return a.fun().key();
+    }
+    if (e instanceof CaseE ic) {
+      return identityCaseProjection(ic);
     }
     return null;
   }

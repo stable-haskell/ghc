@@ -284,7 +284,19 @@ public final class ComprehensionSumLowering {
    * {@code lo +# 1} into the unique self-call under an {@code I# lo} head.
    */
   private record EnumProd(Ident prod, String opName, String consLit, String boxKey,
-      String nilKey, String consKey, Binder caseBinder, AltType altType, List<Alt> alts) {}
+      String nilKey, String consKey, Binder caseBinder, AltType altType, List<Alt> alts,
+      String loKey, OpE filterGuard, Binder filterBinder, AltType filterAltType,
+      List<Alt> filterAlts, String filterConsLit) {}
+
+  /**
+   * w280-s3c: validated enum cons arm. {@code filterGuard} is null for
+   * the plain producer; for a filtered enum it is the total-primop
+   * guard over {@code lo} whose lit alternative {@code filterConsLit}
+   * keeps the element and whose other alternative returns the bare
+   * tail (see Note [W280-s3c filtered enum producer]).
+   */
+  private record EnumCons(String consKey, String boxKey, OpE filterGuard, Binder filterBinder,
+      AltType filterAltType, List<Alt> filterAlts, String filterConsLit) {}
 
   /** One matched consumer closure (B3: INT, DOUBLE, or FLOAT accumulator lane). */
   private record Sum(Ident sum, Binder accFormal, Binder zsFormal, String nilKey, String consKey,
@@ -935,6 +947,23 @@ public final class ComprehensionSumLowering {
    * and +# wraparound verbatim (including at maxInt), so value and
    * effect order are the unfused enumeration's, with zero cells.
    */
+  /*
+   * Note [W280-s3c filtered enum producer]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `sum [x | x <- [lo..hi], p x]` on a filtered enum worker was
+   * refused: the cons arm ends in a prim guard case over lo instead
+   * of constructing (:) directly. The admitted filtered shape is
+   * exact and fail-closed: the guard is a total INT primop on
+   * (lo, lo|int-lit) (division stays excluded, like every lane row),
+   * with lit 0/1 alternatives whose cons-lit arm constructs
+   * (:) h ds and whose other arm returns the bare tail ds. The fused
+   * loop replays that guard verbatim on the cursor: keep-steps add
+   * lo to the accumulator, skip-steps only advance lo, in the same
+   * order and with the same wraparound the unfused enumeration
+   * forced, with zero cells. A foreign guard argument, a non-total
+   * primop, a skip arm returning anything but ds, or a second cons
+   * arm keeps the legacy spine.
+   */
   private static EnumProd matchEnumProducer(Ident prodId, Closure cl, Map<String, Constructor> ctors) {
     if (cl.free() == null || !cl.free().isEmpty()) {
       throw refuse("enum producer captures free variables");
@@ -1007,18 +1036,17 @@ public final class ComprehensionSumLowering {
     if (nilC == null || nilC.fieldReps() == null || !nilC.fieldReps().isEmpty()) {
       throw refuse("enum nil constructor is not []");
     }
-    String[] consAndBox = matchEnumConsArm(consAlt.rhs(), prodId, loKey, hiKey, ctors);
-    String consKey = consAndBox[0];
-    String boxKey = consAndBox[1];
+    EnumCons ec = matchEnumConsArm(consAlt.rhs(), prodId, loKey, hiKey, ctors);
     if (countUses(cl.body(), prodId.key()) != 1) {
       throw refuse("enum producer self-call is not unique");
     }
-    return new EnumProd(prodId, op, consLit, boxKey, nil.con().key(), consKey,
-        c.binder(), c.altType(), List.copyOf(c.alts()));
+    return new EnumProd(prodId, op, consLit, ec.boxKey(), nil.con().key(), ec.consKey(),
+        c.binder(), c.altType(), List.copyOf(c.alts()), loKey, ec.filterGuard(),
+        ec.filterBinder(), ec.filterAltType(), ec.filterAlts(), ec.filterConsLit());
   }
 
-  /** Validate the exact enum cons-arm nest; returns {cons key, box key}. */
-  private static String[] matchEnumConsArm(Expr rhs, Ident prodId, String loKey, String hiKey,
+  /** Validate the exact enum cons-arm nest (w280-s3c: optionally filtered). */
+  private static EnumCons matchEnumConsArm(Expr rhs, Ident prodId, String loKey, String hiKey,
       Map<String, Constructor> ctors) {
     if (!(rhs instanceof CaseE step) || !"prim".equals(step.altType() == null ? null : step.altType().t())
         || !(step.scrut() instanceof OpE plus) || plus.op() == null || !"primop".equals(plus.op().k())
@@ -1062,7 +1090,83 @@ public final class ComprehensionSumLowering {
       throw refuse("enum head constructor is not I#");
     }
     Binder hB = head.binder();
-    if (!(head.alts().get(0).rhs() instanceof ConE cons) || cons.con() == null
+    if (head.alts() == null || head.alts().size() != 1 || head.alts().get(0) == null
+        || !"default".equals(head.alts().get(0).c()) || head.alts().get(0).rhs() == null) {
+      throw refuse("enum cons arm head rhs is not a default arm");
+    }
+    // w280-s3c: the head result is the cons cell directly (plain enum)
+    // or a filtered enum guard case over lo (see Note [W280-s3c
+    // filtered enum producer]): a total INT primop on (lo, lo|lit)
+    // with lit 0/1 alternatives, the cons-lit arm constructing
+    // (:) h ds and the other returning the bare tail ds.
+    Expr consExpr = head.alts().get(0).rhs();
+    OpE filterGuard = null;
+    Binder filterBinder = null;
+    AltType filterAltType = null;
+    List<Alt> filterAlts = null;
+    String filterConsLit = null;
+    int dsUsesWanted = 1;
+    if (consExpr instanceof CaseE fc) {
+      if (!"prim".equals(fc.altType() == null ? null : fc.altType().t())
+          || !(fc.scrut() instanceof OpE fg) || fg.op() == null || !"primop".equals(fg.op().k())
+          || fg.op().name() == null || !TOTAL_INT_PRIMOPS.contains(fg.op().name())
+          || fg.args() == null || fg.args().size() != 2
+          || !(fg.args().get(0) instanceof VarArg flo) || flo.id() == null
+          || !flo.id().key().equals(loKey)
+          || !(fg.args().get(1) instanceof VarArg fo1) && !(fg.args().get(1) instanceof LitArg)
+          || (fg.args().get(1) instanceof VarArg fv && (fv.id() == null
+              || !fv.id().key().equals(loKey)))
+          || (fg.args().get(1) instanceof LitArg fl && (fl.lit() == null
+              || !"number".equals(fl.lit().kind()) || !"int".equals(fl.lit().type())
+              || fl.lit().value() == null))
+          || fc.binder() == null || fc.binder().id() == null
+          || fc.alts() == null || fc.alts().size() != 2) {
+        throw refuse("filtered enum guard is not a total lo primop");
+      }
+      deadBinder(fc.binder(), fc);
+      boolean seenF0 = false;
+      boolean seenF1 = false;
+      for (Alt fa : fc.alts()) {
+        if (fa == null || !"lit".equals(fa.c()) || fa.lit() == null
+            || !"number".equals(fa.lit().kind()) || !"int".equals(fa.lit().type())) {
+          throw refuse("filtered enum guard alternative is not an int literal");
+        }
+        String v = fa.lit().value();
+        if ("0".equals(v)) {
+          if (seenF0) {
+            throw refuse("two filtered enum guard zero alternatives");
+          }
+          seenF0 = true;
+        } else if ("1".equals(v)) {
+          if (seenF1) {
+            throw refuse("two filtered enum guard one alternatives");
+          }
+          seenF1 = true;
+        } else {
+          throw refuse("filtered enum guard literal is not 0 or 1");
+        }
+        if (fa.rhs() instanceof ConE) {
+          if (filterConsLit != null) {
+            throw refuse("two filtered enum cons alternatives");
+          }
+          filterConsLit = v;
+          consExpr = fa.rhs();
+        } else if (!(fa.rhs() instanceof App skip) || skip.fun() == null
+            || !skip.fun().key().equals(dsB.id().key()) || skip.args() == null
+            || !skip.args().isEmpty()) {
+          throw refuse("filtered enum skip arm is not the bare tail");
+        }
+      }
+      if (!seenF0 || !seenF1 || filterConsLit == null) {
+        throw refuse("filtered enum guard needs 0 and 1 alternatives");
+      }
+      filterGuard = fg;
+      filterBinder = fc.binder();
+      filterAltType = fc.altType();
+      filterAlts = List.copyOf(fc.alts());
+      dsUsesWanted = 2;
+    }
+    if (!(consExpr instanceof ConE cons) || cons.con() == null
         || cons.args() == null || cons.args().size() != 2
         || !(cons.args().get(0) instanceof VarArg hv) || hv.id() == null
         || !hv.id().key().equals(hB.id().key())
@@ -1076,11 +1180,12 @@ public final class ComprehensionSumLowering {
         || !consC.fieldReps().get(0).isRef() || !consC.fieldReps().get(1).isRef()) {
       throw refuse("enum cons constructor is not (:)");
     }
-    if (countUses(rhs, nB.id().key()) != 1 || countUses(rhs, dsB.id().key()) != 1
+    if (countUses(rhs, nB.id().key()) != 1 || countUses(rhs, dsB.id().key()) != dsUsesWanted
         || countUses(rhs, hB.id().key()) != 1) {
       throw refuse("enum cons arm binder is not used exactly once");
     }
-    return new String[] {cons.con().key(), box.con().key()};
+    return new EnumCons(cons.con().key(), box.con().key(), filterGuard, filterBinder,
+        filterAltType, filterAlts, filterConsLit);
   }
 
   /** Enum scope body: {@code case prod lo0 hi0 of l -> case sum seed l of r -> r}. */
@@ -1172,6 +1277,26 @@ public final class ComprehensionSumLowering {
         List.of(new VarArg(accId), new VarArg(loId)), List.of(Rep.INT), null),
         new Binder(accNextId, List.of(Rep.INT), false), sum.accAltType(),
         List.of(new Alt("default", null, null, List.of(), stepNext)));
+    // w280-s3c: filtered enum (see Note [W280-s3c filtered enum
+    // producer]): replay the producer guard verbatim (lo renamed to
+    // the fused cursor); the cons-lit arm adds lo, the other arm
+    // steps lo without touching the accumulator.
+    if (ep.filterGuard() != null) {
+      Expr guardExpr = subst(ep.filterGuard(), Map.of(ep.loKey(), new VarArg(loId)),
+          Map.of(), Set.of(), Set.of(), Set.of());
+      Expr skipStep = new CaseE(new OpE(new Op("primop", "+#", null, null, null, null, null),
+          List.of(new VarArg(loId), new LitArg(new Lit("number", "int", "1", null, null, null, null, null))),
+          List.of(Rep.INT), null),
+          new Binder(nextId, List.of(Rep.INT), false), sum.accAltType(),
+          List.of(new Alt("default", null, null, List.of(),
+              new App(fusedId, List.of(new VarArg(accId), new VarArg(nextId), new VarArg(hiId))))));
+      List<Alt> fAlts = new ArrayList<>(ep.filterAlts().size());
+      for (Alt a : ep.filterAlts()) {
+        Expr rhs = ep.filterConsLit().equals(a.lit().value()) ? consRhs : skipStep;
+        fAlts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      consRhs = new CaseE(guardExpr, ep.filterBinder(), ep.filterAltType(), List.copyOf(fAlts));
+    }
     List<Alt> alts = new ArrayList<>(2);
     for (Alt a : ep.alts()) {
       Expr rhs = ep.consLit().equals(a.lit().value()) ? consRhs : new App(accId, List.of());
