@@ -86,13 +86,16 @@ final class DocMemo {
   static long PARSED_BYTES_RETAINED;
 
   /**
-   * Per-key source-byte lengths mirroring PARSED (same monitor). Plain
-   * {@link HashMap}: entries are only put/got/removed here, never iterated,
-   * so the access-order linking the old {@code LinkedHashMap} paid on every
-   * probe (including the {@link #parsedSourceSize} read on each optimize)
-   * bought no eviction order — LRU order lives solely in {@link #PARSED}.
+   * Per-key source-byte lengths mirroring PARSED. A
+   * {@link ConcurrentHashMap} (never iterated; LRU order lives solely in
+   * {@link #PARSED}) so the {@link #parsedSourceSize} read each optimize
+   * pays needs no {@code PARSED} monitor: the old plain {@link HashMap}
+   * forced every optimize miss to queue on the same lock the parse hits
+   * hold, serializing the parallel module pipeline on a read-only probe.
+   * Writes still happen under the {@code PARSED} monitor alongside the
+   * map insert they mirror.
    */
-  private static final Map<String, Integer> PARSED_SIZES = new HashMap<>();
+  private static final Map<String, Integer> PARSED_SIZES = new ConcurrentHashMap<>();
 
   private static final Map<String, Doc> PARSED = new LinkedHashMap<>(64, 0.75f, true) {
     @java.io.Serial private static final long serialVersionUID = 1L;
@@ -131,19 +134,39 @@ final class DocMemo {
    * distinct pipelines never alias. A null {@code OptCtx} means the
    * {@code JstgOpt} default context, exactly as the direct path runs.
    */
+  // Last resolved gate properties and their fingerprint. The fingerprint
+  // is recomputed only when a raw property value actually changes, so
+  // the per-document key build on a resident JVM pays five property reads
+  // and five compares instead of five parses plus string concatenation;
+  // a flipped `-D` between requests still changes the next fingerprint
+  // exactly as the uncached computation did. Benign race: concurrent
+  // writers store the same fingerprint for the same raw snapshot.
+  private static volatile String[] gateRawSnapshot;
+  private static volatile String gateFingerprintCached;
+
   private static String gateFingerprint() {
-    boolean grin = Boolean.parseBoolean(
-        System.getProperty("ghcjvm.codegen.grinPointsToEvalDevirt", "true"));
-    boolean demand = Boolean.parseBoolean(
-        System.getProperty("ghcjvm.codegen.demandProducerCloning", "false"));
-    boolean w34q = "true".equalsIgnoreCase(
-        System.getProperty("ghcjvm.w34q.disable", "false"));
-    boolean selCodegen = Boolean.parseBoolean(
-        System.getProperty("ghcjvm.codegen.selectorThunk", "true"));
-    boolean selRts = Boolean.parseBoolean(
-        System.getProperty("ghcjvm.rts.selectorThunk", "true"));
-    return (grin ? "1" : "0") + (demand ? "1" : "0") + (w34q ? "1" : "0")
+    String[] raw = {
+      System.getProperty("ghcjvm.codegen.grinPointsToEvalDevirt", "true"),
+      System.getProperty("ghcjvm.codegen.demandProducerCloning", "false"),
+      System.getProperty("ghcjvm.w34q.disable", "false"),
+      System.getProperty("ghcjvm.codegen.selectorThunk", "true"),
+      System.getProperty("ghcjvm.rts.selectorThunk", "true"),
+    };
+    String[] snapshot = gateRawSnapshot;
+    String cached = gateFingerprintCached;
+    if (cached != null && snapshot != null && java.util.Arrays.equals(snapshot, raw)) {
+      return cached;
+    }
+    boolean grin = Boolean.parseBoolean(raw[0]);
+    boolean demand = Boolean.parseBoolean(raw[1]);
+    boolean w34q = "true".equalsIgnoreCase(raw[2]);
+    boolean selCodegen = Boolean.parseBoolean(raw[3]);
+    boolean selRts = Boolean.parseBoolean(raw[4]);
+    String fingerprint = (grin ? "1" : "0") + (demand ? "1" : "0") + (w34q ? "1" : "0")
         + (selCodegen ? "1" : "0") + (selRts ? "1" : "0");
+    gateRawSnapshot = raw;
+    gateFingerprintCached = fingerprint;
+    return fingerprint;
   }
 
   /** Spec spelled the way {@code JstgOpt.resolve} reads it (see note above). */
@@ -151,9 +174,18 @@ final class DocMemo {
     if (spec == null) {
       return null;
     }
+    // Hot fast paths (one call per optimize): the exact pipeline names
+    // and any comma-free single pass name canonicalize to themselves
+    // once trimmed, with no split or builder allocation.
+    if (spec.equals("default") || spec.equals("none")) {
+      return spec;
+    }
     String trimmed = spec.trim();
-    if (trimmed.isEmpty() || trimmed.equals("none") || trimmed.equals("default")) {
-      return trimmed.isEmpty() ? "none" : trimmed;
+    if (trimmed.isEmpty()) {
+      return "none";
+    }
+    if (trimmed.indexOf(',') < 0) {
+      return trimmed;
     }
     StringBuilder out = new StringBuilder();
     for (String name : trimmed.split(",")) {
@@ -450,10 +482,12 @@ final class DocMemo {
 
   /** Charged parsed-source size for a hash, or 0 when unaccounted. */
   private static int parsedSourceSize(String hashHex) {
-    synchronized (PARSED) {
-      Integer size = PARSED_SIZES.get(hashHex);
-      return size == null ? 0 : size;
-    }
+    // Lock-free read (see {@link #PARSED_SIZES}): a racing eviction may
+    // present a just-evicted size or a miss; both only choose between
+    // caching and returning the same computed document uncached, never
+    // a different value, so no monitor ordering is required here.
+    Integer size = PARSED_SIZES.get(hashHex);
+    return size == null ? 0 : size;
   }
 
   /**

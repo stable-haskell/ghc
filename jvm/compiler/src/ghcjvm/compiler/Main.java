@@ -1074,49 +1074,80 @@ public final class Main {
     }
     Codegen.CrossJarWorkers.setActive(Codegen.CrossJarWorkers.indexOf(workerCp));
     Map<String, Doc> program = new LinkedHashMap<>();
+    // Note [Parallel boot intake]
+    // ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    // The boot lane formerly read, hashed, parsed, and optimized the
+    // ~207 snapshot documents strictly one at a time on the calling
+    // thread, so a cold compile (first sighting in this JVM, where both
+    // memos miss) paid the full sequential intake while the positional
+    // pipeline below already fans out over {@code modulePool}. Each
+    // boot document's read/parse/optimize product depends only on its
+    // own bytes and the shared content-keyed memos (single-flighted per
+    // key in DocMemo), so the products are now computed concurrently
+    // and merged here strictly in boot-dir then sorted-path order:
+    // duplicate-module precedence and the first refusal (parse refusal
+    // unwrapped exactly as the sequential loop propagated it, optimizer
+    // refusal filename-wrapped, IllegalArgumentException usage errors
+    // unwrapped) are identical to the sequential loop this replaces.
+    List<Path> bootFilesAll = new ArrayList<>();
     for (Path bootDir : bootDirs) {
       // D-121: a --boot-docs path that is not an existing directory refuses.
       if (!Files.isDirectory(bootDir)) {
         throw new Json.Refused("--boot-docs path is not a directory: " + bootDir);
       }
-      List<Path> bootFiles;
+      // Indexed gather plus one sort (the populateCasStore shape): no
+      // per-entry lambda, predicate, or sorted-stream pipeline.
+      List<Path> listed = new ArrayList<>();
       try (var stream = Files.list(bootDir)) {
-        bootFiles =
-            stream
-                .filter(p -> p.getFileName().toString().endsWith(".jstg.json"))
-                .sorted()
-                .toList();
+        for (Path p : (Iterable<Path>) stream::iterator) {
+          if (p.getFileName().toString().endsWith(".jstg.json")) {
+            listed.add(p);
+          }
+        }
       }
-      for (Path bp : bootFiles) {
-        // See Note [In-process document memo] in DocMemo: the parse and
-        // the optimization below hit the shared memo on byte-identical
-        // snapshot documents, so repeated compiles in this JVM skip both.
-        byte[] bootBytes = Files.readAllBytes(bp);
-        // See Note [Intake Memo Hash Reuse] in DocMemo: one hash serves
-        // both memos, so each boot document pays exactly one pass.
-        String bootHash = DocMemo.hashOf(bootBytes);
-        Doc read = DocMemo.parse(bootBytes, bootHash);
-        // Wave 28B: run the Doc -> Doc optimizer before the program owns
-        // the document. With spec "none"/"" JstgOpt returns the identical
-        // reference (Zero-Pass Byte-Identity); otherwise carryFacts files
-        // the rewritten Doc's own intake via ImportDirectLowering, and the
-        // program map below holds the strong reference through Admission
-        // and Codegen so the WeakDocKey DocMeta stays live.
-        Doc bd;
-        boolean bootLint = opt.bootLint;
-        try {
-          bd = DocMemo.optimize(read, bootHash, opt.spec, new OptCtx(bootLint, 4));
-        } catch (IllegalArgumentException e) {
-          throw e;
-        } catch (RuntimeException e) {
-          throw new Json.Refused(
-              bp.getFileName() + ": opt " + opt.spec + " refused: " + e.getMessage());
+      listed.sort(null);
+      bootFilesAll.addAll(listed);
+    }
+    if (!bootFilesAll.isEmpty()) {
+      final OptSettings bootSettings = opt;
+      ExecutorService bootPool = modulePool(bootFilesAll.size());
+      try {
+        List<Future<Doc>> bootFutures = new ArrayList<>(bootFilesAll.size());
+        for (Path bp : bootFilesAll) {
+          bootFutures.add(bootPool.submit(() -> prepareBootDoc(bp, bootSettings)));
         }
-        // D-121: duplicate boot modules refuse; boot modules occupy the program.
-        if (program.containsKey(bd.module())) {
-          throw new Json.Refused(bp.getFileName() + ": module " + bd.module() + " given twice");
+        for (int i = 0; i < bootFilesAll.size(); i++) {
+          Path bp = bootFilesAll.get(i);
+          Doc bd;
+          try {
+            bd = bootFutures.get(i).get();
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Json.Refused(bp.getFileName() + ": interrupted while reading boot documents");
+          } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof IOException ioe) {
+              throw ioe;
+            }
+            if (cause instanceof Json.Refused refused) {
+              throw refused;
+            }
+            if (cause instanceof RuntimeException re) {
+              throw re;
+            }
+            if (cause instanceof Error err) {
+              throw err;
+            }
+            throw new Json.Refused(bp.getFileName() + ": " + cause);
+          }
+          // D-121: duplicate boot modules refuse; boot modules occupy the program.
+          if (program.containsKey(bd.module())) {
+            throw new Json.Refused(bp.getFileName() + ": module " + bd.module() + " given twice");
+          }
+          program.put(bd.module(), bd);
         }
-        program.put(bd.module(), bd);
+      } finally {
+        bootPool.shutdownNow();
       }
     }
     // FIX-CLI3-1SEC-C: reference-only documents for the compile-only
@@ -1133,20 +1164,31 @@ public final class Main {
     // the loaded documents is identical to loading them one by one.
     //
     // The raw user documents are read here (exactly the same bytes,
-    // parser, and refusal attribution as the compile loop below, which
-    // re-reads them) purely to seed the referenced-module set; a
-    // reference no loaded document names is exactly like an absent one,
-    // and absent modules already fail closed downstream. Both reads share
-    // the parse memo (See Note [In-process document memo] in DocMemo), so
-    // the second sighting of identical bytes costs a hash lookup.
+    // parser, and refusal attribution as the compile loop below)
+    // purely to seed the referenced-module set; a reference no loaded
+    // document names is exactly like an absent one, and absent modules
+    // already fail closed downstream. The exact bytes, content hash,
+    // and parsed document are retained per positional slot and handed
+    // to prepareOne below, so the compile loop pays no second file
+    // read, hash pass, or memo probe for these documents (the former
+    // re-read shared only the parse memo and still repaid the read and
+    // the hash of every user document on the reference lane).
     List<Doc> freshDocs;
+    List<byte[]> freshBytes = null;
+    List<String> freshHashes = null;
     if (refDocs == null || refDocs.isEmpty()) {
       freshDocs = List.of();
     } else {
       freshDocs = new ArrayList<>(paths.size());
+      freshBytes = new ArrayList<>(paths.size());
+      freshHashes = new ArrayList<>(paths.size());
       for (Path p : paths) {
         try {
-          freshDocs.add(DocMemo.parse(Files.readAllBytes(p)));
+          byte[] fresh = Files.readAllBytes(p);
+          String freshHash = DocMemo.hashOf(fresh);
+          freshDocs.add(DocMemo.parse(fresh, freshHash));
+          freshBytes.add(fresh);
+          freshHashes.add(freshHash);
         } catch (Json.Refused e) {
           throw new Json.Refused(p.getFileName() + ": " + e.getMessage());
         } catch (StackOverflowError e) {
@@ -1189,9 +1231,17 @@ public final class Main {
     List<Future<PreparedDoc>> preparedFutures = new ArrayList<>(paths.size());
     ExecutorService preparePool = modulePool(paths.size());
     try {
-      for (Path p : paths) {
+      for (int i = 0; i < paths.size(); i++) {
+        final Path p = paths.get(i);
+        // Per-slot pre-read products (see the freshDocs seeding above):
+        // null on lanes without reference documents, where prepareOne
+        // performs its own read/hash/parse exactly as before.
+        final byte[] preBytes = freshBytes == null ? null : freshBytes.get(i);
+        final String preHash = freshHashes == null ? null : freshHashes.get(i);
+        final Doc preParsed = freshDocs.isEmpty() ? null : freshDocs.get(i);
         preparedFutures.add(preparePool.submit(
-            () -> prepareOne(p, trace, settings, emitModules, reachableBinders, useMemo)));
+            () -> prepareOne(p, trace, settings, emitModules, reachableBinders, useMemo,
+                preBytes, preHash, preParsed)));
       }
       for (int i = 0; i < paths.size(); i++) {
         Path p = paths.get(i);
@@ -1853,7 +1903,15 @@ public final class Main {
     Map<String, Doc> pre = new LinkedHashMap<>();
     try {
       for (Path p : paths) {
-        Doc d = Reader.read(Files.readAllBytes(p));
+        // Through the shared parse memo (see Note [In-process document
+        // memo] in DocMemo): this advisory pre-read formerly bypassed
+        // the memo with a direct Reader.read, re-parsing every
+        // positional document (the full ~207-document snapshot on the
+        // link lane) immediately before prepareOne parsed the same
+        // bytes again. Memo hits return the identical Doc the main
+        // loop will own; refusals are the same Json.Refused values and
+        // still fold to a null (legacy-behavior) plan below.
+        Doc d = DocMemo.parse(Files.readAllBytes(p));
         if (pre.put(d.module(), d) != null) {
           return null;
         }
@@ -2511,38 +2569,85 @@ public final class Main {
   /** The read/parse/prune/opt product for one positional document. */
   private record PreparedDoc(Path path, byte[] bytes, Doc doc, OptCtx optCtx, boolean emit) {}
 
+  /**
+   * One boot document's read/parse/optimize product (see Note
+   * [Parallel boot intake]). Parse refusals propagate unwrapped
+   * exactly as the former sequential loop propagated them; optimizer
+   * refusals are filename-wrapped and unknown-spec
+   * {@link IllegalArgumentException}s propagate for CLI usage.
+   */
+  private static Doc prepareBootDoc(Path bp, OptSettings opt)
+      throws IOException, Json.Refused {
+    // See Note [In-process document memo] in DocMemo: the parse and
+    // the optimization below hit the shared memo on byte-identical
+    // snapshot documents, so repeated compiles in this JVM skip both.
+    byte[] bootBytes = Files.readAllBytes(bp);
+    // See Note [Intake Memo Hash Reuse] in DocMemo: one hash serves
+    // both memos, so each boot document pays exactly one pass.
+    String bootHash = DocMemo.hashOf(bootBytes);
+    Doc read = DocMemo.parse(bootBytes, bootHash);
+    // Wave 28B: run the Doc -> Doc optimizer before the program owns
+    // the document. With spec "none"/"" JstgOpt returns the identical
+    // reference (Zero-Pass Byte-Identity); otherwise carryFacts files
+    // the rewritten Doc's own intake via ImportDirectLowering, and the
+    // caller's program map holds the strong reference through Admission
+    // and Codegen so the WeakDocKey DocMeta stays live.
+    try {
+      return DocMemo.optimize(read, bootHash, opt.spec, new OptCtx(opt.bootLint, 4));
+    } catch (IllegalArgumentException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw new Json.Refused(
+          bp.getFileName() + ": opt " + opt.spec + " refused: " + e.getMessage());
+    }
+  }
+
   private static PreparedDoc prepareOne(
       Path p, Trace trace, OptSettings opt, Set<String> emitModules,
-      Set<String> reachableBinders, boolean useMemo)
+      Set<String> reachableBinders, boolean useMemo,
+      byte[] preBytes, String preHash, Doc preParsed)
       throws IOException, Json.Refused {
     byte[] bytes;
     String input = trace == null ? null : identity(p);
     Doc parsed;
     // See Note [Intake Memo Hash Reuse] in DocMemo: one hash serves
     // both the parse memo below and the optimizer memo after pruning,
-    // so each positional document pays exactly one pass.
+    // so each positional document pays exactly one pass. When the
+    // reference-lane seeding already read, hashed, and parsed this
+    // exact slot, those products are reused verbatim (same bytes,
+    // same refusal attribution already applied at seeding time).
     String contentHash;
-    try {
+    if (preParsed != null) {
       Phase reading = trace == null ? null : trace.begin("read", input, 0);
-      try {
-        bytes = Files.readAllBytes(p);
-      } finally {
-        end(reading);
-      }
-      contentHash = DocMemo.hashOf(bytes);
+      end(reading);
+      contentHash = preHash;
+      bytes = preBytes;
       Phase parsing = trace == null ? null : trace.begin("parse", input, 0);
+      end(parsing);
+      parsed = preParsed;
+    } else {
       try {
-        // See Note [In-process document memo] in DocMemo: a byte-
-        // identical document compiles from the shared parse value.
-        parsed = DocMemo.parse(bytes, contentHash);
-      } finally {
-        end(parsing);
+        Phase reading = trace == null ? null : trace.begin("read", input, 0);
+        try {
+          bytes = Files.readAllBytes(p);
+        } finally {
+          end(reading);
+        }
+        contentHash = DocMemo.hashOf(bytes);
+        Phase parsing = trace == null ? null : trace.begin("parse", input, 0);
+        try {
+          // See Note [In-process document memo] in DocMemo: a byte-
+          // identical document compiles from the shared parse value.
+          parsed = DocMemo.parse(bytes, contentHash);
+        } finally {
+          end(parsing);
+        }
+      } catch (Json.Refused e) {
+        throw new Json.Refused(p.getFileName() + ": " + e.getMessage());
+      } catch (StackOverflowError e) {
+        // The reader and the passes recurse on expression depth: name the input.
+        throw new Json.Refused(p.getFileName() + ": " + TOO_DEEP);
       }
-    } catch (Json.Refused e) {
-      throw new Json.Refused(p.getFileName() + ": " + e.getMessage());
-    } catch (StackOverflowError e) {
-      // The reader and the passes recurse on expression depth: name the input.
-      throw new Json.Refused(p.getFileName() + ": " + TOO_DEEP);
     }
     // See Note [Link-lane reachable emission]: drop unreachable
     // bindings before optimization. The optimizer only transforms
