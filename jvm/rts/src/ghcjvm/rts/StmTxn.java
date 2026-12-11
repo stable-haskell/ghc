@@ -827,8 +827,13 @@ public final class StmTxn {
     // the direct-slot entry below (no 8-way indexOf/snapValAt dispatch);
     // larger inline logs keep the exact general entry after it.
     if (flatFast) {
-      if (inlineSize <= 2) {
-        return readSmall2(tv);
+      // W282-s5b: one witness load of the fiber-private log size threads
+      // through the small-log dispatch (no mutation or call intervenes
+      // between this load and the callee's slot gating), replacing the
+      // callee's three further field loads on every 1-2 TVar read.
+      int n = inlineSize;
+      if (n <= 2) {
+        return readSmall2(tv, n);
       }
       return readFlatGeneral(tv);
     }
@@ -880,25 +885,27 @@ public final class StmTxn {
    * directly. A miss on a full 2-slot log (the 3rd distinct TVar) falls
    * through to {@link #readFlatGeneral} and appends exactly as before.
    */
-  private Object readSmall2(TVar tv) {
+  private Object readSmall2(TVar tv, int n) {
     // See Note [Pooled Deferred-Head Scrub]: slot 0 is inlineSize-gated
     // exactly like indexOf and the slot-1 check below, so a pooled root
     // handed out with a stale (un-nulled) head can never false-hit here.
-    if (inlineSize > 0 && t0 == tv) {
+    // W282-s5b: {@code n} is the caller's just-read {@code inlineSize}
+    // witness (see {@link #read}); gating on it is the same predicate.
+    if (n > 0 && t0 == tv) {
       note("stm-read");
       return (writeMask & 1) != 0 ? w0 : sr0;
     }
-    if (inlineSize > 1 && t1 == tv) {
+    if (n > 1 && t1 == tv) {
       note("stm-read");
       return (writeMask & 2) != 0 ? w1 : sr1;
     }
-    if (inlineSize == 2) {
+    if (n == 2) {
       return readFlatGeneral(tv);
     }
     // Miss with room: slot j == inlineSize is 0 or 1 (see Note
     // [Two-Slot Direct Log Access]). Same SingleCap caller-verified gate
     // as the general entry; same zero-allocation primitive slots.
-    int j = inlineSize;
+    int j = n;
     if (singleCapMounted && RtsSwitchPoints.isSingleCarrierCapability()) {
       tv.appendSnapshotIntoSingleCapSmall(this, j);
     } else {
@@ -940,28 +947,31 @@ public final class StmTxn {
 
   /** Inline slot index of {@code tv} by reference identity, or -1. */
   private int indexOf(TVar tv) {
-    if (inlineSize > 0 && t0 == tv) {
+    // W282-s5b: one witness load replaces eight field loads (same
+    // fiber-private log, no call intervenes inside this scan).
+    int n = inlineSize;
+    if (n > 0 && t0 == tv) {
       return 0;
     }
-    if (inlineSize > 1 && t1 == tv) {
+    if (n > 1 && t1 == tv) {
       return 1;
     }
-    if (inlineSize > 2 && t2 == tv) {
+    if (n > 2 && t2 == tv) {
       return 2;
     }
-    if (inlineSize > 3 && t3 == tv) {
+    if (n > 3 && t3 == tv) {
       return 3;
     }
-    if (inlineSize > 4 && t4 == tv) {
+    if (n > 4 && t4 == tv) {
       return 4;
     }
-    if (inlineSize > 5 && t5 == tv) {
+    if (n > 5 && t5 == tv) {
       return 5;
     }
-    if (inlineSize > 6 && t6 == tv) {
+    if (n > 6 && t6 == tv) {
       return 6;
     }
-    if (inlineSize > 7 && t7 == tv) {
+    if (n > 7 && t7 == tv) {
       return 7;
     }
     return -1;
@@ -1375,8 +1385,11 @@ public final class StmTxn {
     // the direct-slot entry below (no 8-way indexOf/setWriteAt dispatch);
     // larger inline logs keep the exact general entry after it.
     if (flatFast) {
-      if (inlineSize <= 2) {
-        if (writeSmall2(tv, value)) {
+      // W282-s5b: one witness load threads into the small-log write
+      // (see {@link #readSmall2}); same fiber-private predicate.
+      int n = inlineSize;
+      if (n <= 2) {
+        if (writeSmall2(tv, value, n)) {
           return;
         }
       } else if (writeFlatGeneral(tv, value)) {
@@ -1441,27 +1454,29 @@ public final class StmTxn {
    *     false on a miss against a full 2-slot log (the caller takes the
    *     general inline/overflow tail).
    */
-  private boolean writeSmall2(TVar tv, Object value) {
+  private boolean writeSmall2(TVar tv, Object value, int n) {
     // See Note [Pooled Deferred-Head Scrub]: slot 0 is inlineSize-gated
     // exactly like indexOf and the slot-1 check below, so a pooled root
     // handed out with a stale (un-nulled) head can never false-hit here.
-    if (inlineSize > 0 && t0 == tv) {
+    // W282-s5b: {@code n} is the caller's just-read {@code inlineSize}
+    // witness (see {@link #write}); gating on it is the same predicate.
+    if (n > 0 && t0 == tv) {
       w0 = value;
       writeMask |= 1;
       return true;
     }
-    if (inlineSize > 1 && t1 == tv) {
+    if (n > 1 && t1 == tv) {
       w1 = value;
       writeMask |= 2;
       return true;
     }
-    if (inlineSize == 2) {
+    if (n == 2) {
       return false;
     }
     // Miss with room: slot j == inlineSize is 0 or 1 (see Note
     // [Two-Slot Direct Log Access]). Same SingleCap caller-verified gate
     // as the general entry; same zero-allocation primitive slots.
-    int j = inlineSize;
+    int j = n;
     if (singleCapMounted && RtsSwitchPoints.isSingleCarrierCapability()) {
       tv.appendSnapshotIntoSingleCapSmall(this, j);
     } else {

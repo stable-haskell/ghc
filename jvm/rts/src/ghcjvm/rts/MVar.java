@@ -1158,7 +1158,7 @@ public final class MVar implements Blocker {
    * so the virtual isEmpty call is skipped with a verdict-identical miss.
    * The deferred leg stays an exact plain read.
    */
-  private static boolean fastSyncGate(Fiber f) {
+  private static boolean fastSyncGate(Fiber f, Capability cap) {
     if (!FAST_RUNTIME || f.checking) {
       return false;
     }
@@ -1169,7 +1169,7 @@ public final class MVar implements Blocker {
         || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())) {
       return false;
     }
-    if (inboxPending(f)) {
+    if (inboxPending(f, cap)) {
       return false;
     }
     if (--f.fuel <= 0) {
@@ -1212,7 +1212,30 @@ public final class MVar implements Blocker {
    * ldar}) per uncontended single-carrier op on the ping-pong lane.
    */
   private static boolean singleCarrierLane(Fiber f) {
-    Capability c = f.mountedCap;
+    return singleCarrierLane(f.mountedCap);
+  }
+
+  /*
+   * Note [W282 Single Witness Capability Load]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The three synchronous fast paths ({@link #tryPutSyncFast}, {@link
+   * #tryTakeSyncFast}, {@link #tryReadSyncFast}) now read {@code
+   * f.mountedCap} once at entry and pass that one witness to both {@link
+   * #fastSyncGate(Fiber, Capability)} (its inbox leg) and the lane gate
+   * below, instead of reloading the mutable field twice per op (the gate
+   * sits between the two loads, so no caller-visible CSE was guaranteed).
+   * The witness is strictly stronger, never weaker: gate and lane now
+   * judge the same capability the op entered on, and the lane still
+   * re-probes that capability's carrier identity plus the global
+   * registration at lane time, so the blind-release premise and every
+   * VarHandle ordering mode (opaque load / release store on the verified
+   * lane, acquire + CAS elsewhere) are byte-identical. No barrier is
+   * added or removed (INV-RTS-002/-004); a fiber cannot migrate between
+   * the entry load and the lane probe inside one primop (migration is a
+   * dispatcher-boundary act), and even a hypothetical raced remount only
+   * fails the carrier-identity leg closed toward the CAS/locked lanes.
+   */
+  private static boolean singleCarrierLane(Capability c) {
     return c != null
         && c.isCurrentCarrierOpaque()
         && RtsSwitchPoints.isSingleCarrierCapability();
@@ -1228,7 +1251,11 @@ public final class MVar implements Blocker {
    * MVar hit.
    */
   private static boolean inboxPending(Fiber f) {
-    Capability c = f.mountedCap;
+    return inboxPending(f, f.mountedCap);
+  }
+
+  /** W282 single-witness form of {@link #inboxPending(Fiber)} (see Note [W282 Single Witness Capability Load]). */
+  private static boolean inboxPending(Fiber f, Capability c) {
     return c != null ? c.inboxPending : inboxPendingSlow(f);
   }
 
@@ -1260,7 +1287,8 @@ public final class MVar implements Blocker {
    *     the fast path never stages through or clears the result bank)
    */
   public boolean tryPutSyncFast(Fiber f, Object v) {
-    if (!fastSyncGate(f)) {
+    Capability cap = f.mountedCap;
+    if (!fastSyncGate(f, cap)) {
       return false;
     }
     Object ev = encode(v);
@@ -1273,7 +1301,7 @@ public final class MVar implements Blocker {
     // re-read per hop (a null witness means "probe fresh": traced cells).
     Object hint = null;
     if (trace == StmTxn.NO_TRACE) {
-      if (singleCarrierLane(f)) {
+      if (singleCarrierLane(cap)) {
         Object cur = STATE.getOpaque(this);
         if (cur == EMPTY) {
           STATE.setRelease(this, ev);
@@ -1387,7 +1415,8 @@ public final class MVar implements Blocker {
    * with {@link #FAST_MISS}.
    */
   public Object tryTakeSyncFast(Fiber f) {
-    if (!fastSyncGate(f)) {
+    Capability cap = f.mountedCap;
+    if (!fastSyncGate(f, cap)) {
       return FAST_MISS;
     }
     // W17-4 / W33J / W33M lock-free claim + fast-miss bailout; traced and
@@ -1399,7 +1428,7 @@ public final class MVar implements Blocker {
     // volatile STATE re-read per hop (null witness: traced cells).
     Object hint = null;
     if (trace == StmTxn.NO_TRACE) {
-      if (singleCarrierLane(f)) {
+      if (singleCarrierLane(cap)) {
         Object cur = STATE.getOpaque(this);
         if (cur == EMPTY) {
           return FAST_MISS;
@@ -1473,14 +1502,15 @@ public final class MVar implements Blocker {
    * #FAST_MISS}.
    */
   public Object tryReadSyncFast(Fiber f) {
-    if (!fastSyncGate(f)) {
+    Capability cap = f.mountedCap;
+    if (!fastSyncGate(f, cap)) {
       return FAST_MISS;
     }
     // W17-4 / W33J / W33M lock-free read on flat FULL; fast-miss on EMPTY or
     // single-cap !Contended.full; contended FULL delegates to tryReadSyncSlow
     // without disturbing queued putters.
     if (trace == StmTxn.NO_TRACE) {
-      boolean single = singleCarrierLane(f);
+      boolean single = singleCarrierLane(cap);
       Object cur = single ? STATE.getOpaque(this) : STATE.getAcquire(this);
       if (cur == EMPTY) {
         return FAST_MISS;
@@ -1859,7 +1889,8 @@ public final class MVar implements Blocker {
   public int tryRead(Fiber f) {
     // W17-4 / W33J lock-free read (uncontended production cells only).
     if (trace == StmTxn.NO_TRACE) {
-      Object cur = singleCarrierLane(f)
+      boolean single = singleCarrierLane(f);
+      Object cur = single
           ? STATE.getOpaque(this)
           : STATE.getAcquire(this);
       if (cur != EMPTY && !(cur instanceof Contended)) {
@@ -1869,6 +1900,16 @@ public final class MVar implements Blocker {
       }
       if (cur == EMPTY) {
         f.w[0] = 0;
+        return Abi.CONTINUE;
+      }
+      // W282-s5b: single-carrier contended-FULL reads deliver the payload
+      // directly (same sole-writer premise and volatile {@code full} read
+      // as {@link #read} / {@link #tryReadSyncFast}; reads never consume
+      // or wake, so no RtsLock trip). Multi-cap contended reads stay on
+      // the locked slow path below.
+      if (single && cur instanceof Contended c && c.full) {
+        f.r[0] = decode(c.val);
+        f.w[0] = 1;
         return Abi.CONTINUE;
       }
     }
