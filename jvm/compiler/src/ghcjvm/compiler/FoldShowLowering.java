@@ -290,7 +290,7 @@ public final class FoldShowLowering {
       if (inner != null) {
         Closure replacement = new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(),
             inner, cl.typeReps(), cl.deadEnd());
-        List<Bind> binds = new ArrayList<>();
+        List<Bind> binds = new ArrayList<>(let.binds().size());
         for (Bind other : let.binds()) {
           binds.add(other == b ? new Bind(other.binder(), replacement) : other);
         }
@@ -378,8 +378,13 @@ public final class FoldShowLowering {
       if (l.binds() == null) {
         throw refuse("let binds must not be null");
       }
-      Map<String, Rhs> innerEnv = new LinkedHashMap<>(env);
-      Map<String, Binder> innerBinders = new LinkedHashMap<>(binders);
+      // See Note [W281-s3d Scope Copy Elision]: an empty let group adds
+      // no scope, so the parent maps are reused untouched (the walk only
+      // reads them) instead of two fresh LinkedHashMap copies per group
+      // on the show/builder path.
+      Map<String, Rhs> innerEnv = l.binds().isEmpty() ? env : new LinkedHashMap<>(env);
+      Map<String, Binder> innerBinders =
+          l.binds().isEmpty() ? binders : new LinkedHashMap<>(binders);
       for (Bind b : l.binds()) {
         if (b.binder() == null || b.binder().id() == null) {
           throw refuse("let binder must not be null");
@@ -424,11 +429,19 @@ public final class FoldShowLowering {
       }
       for (int i = 0; i < c.alts().size(); i++) {
         Alt alt = c.alts().get(i);
-        Map<String, Rhs> altEnv = new LinkedHashMap<>(env);
-        Map<String, Binder> altBinders = new LinkedHashMap<>(binders);
         if (alt.binders() == null) {
           throw refuse("case binder list must not be null");
         }
+        // See Note [W281-s3d Scope Copy Elision]: a binder-free alt under
+        // a binder-free case adds no scope, so reuse the parent maps
+        // read-only instead of copying both per alternative (json/builder
+        // cases are mostly binder-free defaults). Any alt/scrutinee
+        // binder still gets fresh copies below, so shadowing (W278-s3d)
+        // is unchanged.
+        boolean scopeless = alt.binders().isEmpty()
+            && !(c.binder() != null && c.binder().id() != null);
+        Map<String, Rhs> altEnv = scopeless ? env : new LinkedHashMap<>(env);
+        Map<String, Binder> altBinders = scopeless ? binders : new LinkedHashMap<>(binders);
         for (Binder ab : alt.binders()) {
           if (ab == null || ab.id() == null) {
             throw refuse("case binder must not be null");
@@ -465,6 +478,19 @@ public final class FoldShowLowering {
         && app.fun().module() != null
         && FOLDL_MODULES.contains(app.fun().module());
   }
+
+  /*
+   * Note [W281-s3d Scope Copy Elision]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `rewriteSite` copied both scope maps per let group and per case
+   * alternative even when nothing was bound (the common shape in
+   * show/builder/json kernels: binder-free default cases and empty
+   * lets). A scopeless group/alt now reuses the parent maps, which the
+   * walk only reads; any binder (alt, scrutinee, or let bind) still
+   * forces fresh copies, so W278-s3d shadowing and every refusal
+   * reason are unchanged. See Note [W281-s3d Scope Copy Elision] at
+   * the reuse sites in `rewriteSite`.
+   */
 
   /*
    * Note [W278-s3d accumulator binder scopes]

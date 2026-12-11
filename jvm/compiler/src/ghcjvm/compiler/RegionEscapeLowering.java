@@ -26,6 +26,7 @@ import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -747,6 +748,20 @@ public final class RegionEscapeLowering {
     return Wave9Region.mentions(e, key);
   }
 
+  /*
+   * Note [W281-s3d Manifest Buffer Reuse]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `manifestConstructorKeys` copied the emitted set into a
+   * LinkedHashSet and then copied that into the returned list on
+   * every rewrite; `argRepsFor` allocated a fresh `List.of(f)` per
+   * constructor field. The manifest now fills one presized ArrayList
+   * (dedup against that small list) and wraps it unmodifiable in
+   * place; scalar field reps reuse interned singleton lists
+   * (identity-compared, never aliasing vector reps). Order, dedup,
+   * and fail-closed descriptor gating are unchanged. See Note
+   * [W281-s3d Manifest Buffer Reuse] at both reuse sites.
+   */
+
   /**
    * Constructor keys for the link manifest: every constructor Codegen
    * emitted plus every constructor the (pre-rewrite) admission verdicts
@@ -759,15 +774,21 @@ public final class RegionEscapeLowering {
    */
   public static List<String> manifestConstructorKeys(
       Map<String, Constructor> descriptors, Set<String> emitted, List<List<String>> allRefs) {
-    LinkedHashSet<String> out = new LinkedHashSet<>(emitted);
+    // See Note [W281-s3d Manifest Buffer Reuse]: one presized list is
+    // the buffer (was a LinkedHashSet copy plus a List.copyOf copy);
+    // ref dedup probes the small manifest list itself, and the local
+    // list is wrapped unmodifiable in place instead of copied again.
+    // Emission order (emitted, then refs) and dedup are unchanged.
+    List<String> out = new ArrayList<>(emitted.size() + 4);
+    out.addAll(emitted);
     for (List<String> refs : allRefs) {
       for (String r : refs) {
-        if (descriptors.containsKey(r)) {
+        if (descriptors.containsKey(r) && !out.contains(r)) {
           out.add(r);
         }
       }
     }
-    return List.copyOf(out);
+    return Collections.unmodifiableList(out);
   }
 
   /** Convert an argument into a value expression. */
@@ -1526,10 +1547,38 @@ public final class RegionEscapeLowering {
     };
   }
 
+  // See Note [W281-s3d Manifest Buffer Reuse]: interned singleton rep
+  // lists for the scalar reps (identity-compared, so vector reps with
+  // equal scalar kinds never alias); other reps allocate as before.
+  private static final List<Rep> SINGLE_INT = List.of(Rep.INT);
+  private static final List<Rep> SINGLE_LIFTED = List.of(Rep.LIFTED);
+  private static final List<Rep> SINGLE_WORD = List.of(Rep.WORD);
+  private static final List<Rep> SINGLE_WORD8 = List.of(Rep.WORD8);
+  private static final List<Rep> SINGLE_ADDR = List.of(Rep.ADDR);
+
+  private static List<Rep> singleRep(Rep f) {
+    if (f == Rep.INT) {
+      return SINGLE_INT;
+    }
+    if (f == Rep.LIFTED) {
+      return SINGLE_LIFTED;
+    }
+    if (f == Rep.WORD) {
+      return SINGLE_WORD;
+    }
+    if (f == Rep.WORD8) {
+      return SINGLE_WORD8;
+    }
+    if (f == Rep.ADDR) {
+      return SINGLE_ADDR;
+    }
+    return List.of(f);
+  }
+
   private static List<List<Rep>> argRepsFor(List<Rep> fields) {
     List<List<Rep>> out = new ArrayList<>(fields.size());
     for (Rep f : fields) {
-      out.add(List.of(f));
+      out.add(singleRep(f));
     }
     return List.copyOf(out);
   }

@@ -16,7 +16,6 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -299,12 +298,12 @@ public final class BytePackIntrinsic {
     String kBs = bs.key();
     String kFptr = fptr.key();
     String kPlain = plain.key();
-    int ciCons = cg.cons.computeIfAbsent(kCons, x -> cg.cons.size());
-    int ciNil = cg.cons.computeIfAbsent(kNil, x -> cg.cons.size());
-    int ciW8 = cg.cons.computeIfAbsent(kW8, x -> cg.cons.size());
-    int ciBs = cg.cons.computeIfAbsent(kBs, x -> cg.cons.size());
-    int ciFptr = cg.cons.computeIfAbsent(kFptr, x -> cg.cons.size());
-    int ciPlain = cg.cons.computeIfAbsent(kPlain, x -> cg.cons.size());
+    int ciCons = consIndex(cg, kCons);
+    int ciNil = consIndex(cg, kNil);
+    int ciW8 = consIndex(cg, kW8);
+    int ciBs = consIndex(cg, kBs);
+    int ciFptr = consIndex(cg, kFptr);
+    int ciPlain = consIndex(cg, kPlain);
     int siNil = ConcSyncIntrinsic.registerNullary(cg, kNil, doc.constructors());
     CodeBuilder cb = m.cb;
     cb.aload(1);
@@ -390,20 +389,20 @@ public final class BytePackIntrinsic {
     if (!unpacked && fptr == null) {
       return false;
     }
-    int[] slots = matchIndexFormals(cl, live);
-    if (slots == null) {
+    int slots = matchIndexFormals(cl, live);
+    if (slots < 0) {
       return false;
     }
     String kW8 = w8.key();
     String kBs = bs.key();
     String kFptr = fptr == null ? null : fptr.key();
-    int ciW8 = cg.cons.computeIfAbsent(kW8, x -> cg.cons.size());
-    int ciBs = cg.cons.computeIfAbsent(kBs, x -> cg.cons.size());
-    int ciFptr = kFptr == null ? -1 : cg.cons.computeIfAbsent(kFptr, x -> cg.cons.size());
+    int ciW8 = consIndex(cg, kW8);
+    int ciBs = consIndex(cg, kBs);
+    int ciFptr = kFptr == null ? -1 : consIndex(cg, kFptr);
     CodeBuilder cb = m.cb;
     cb.aload(1);
-    Codegen.Local lBs = m.local(live.get(slots[0]).id());
-    Codegen.Local lIdx = m.local(live.get(slots[1]).id());
+    Codegen.Local lBs = m.local(live.get(slots >> 2).id());
+    Codegen.Local lIdx = m.local(live.get(slots & 3).id());
     cb.aload(lBs.slot());
     cb.aload(lIdx.slot());
     ConcSyncIntrinsic.loadConsInfo(cb, thisClass, ciBs);
@@ -504,6 +503,26 @@ public final class BytePackIntrinsic {
    * HashMap} (buckets, nodes, boxing) with zero allocation; first-index
    * wins exactly like the {@code putIfAbsent} loop it replaces.
    */
+  /*
+   * Note [W281-s3d ConsIndex No-Lambda]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `cg.cons.computeIfAbsent(k, x -> cg.cons.size())` allocated a capture
+   * lambda per constructor (9 per pack/index attempt on the builder/json
+   * sink path). An explicit get/put keeps first-index-wins allocation
+   * order byte-identical and allocates nothing on a hit. See Note
+   * [W281-s3d ConsIndex No-Lambda] at the call sites in the pack and
+   * index emitters.
+   */
+  private static int consIndex(Codegen cg, String key) {
+    Integer cur = cg.cons.get(key);
+    if (cur != null) {
+      return cur;
+    }
+    int idx = cg.cons.size();
+    cg.cons.put(key, idx);
+    return idx;
+  }
+
   private static int indexOfFormal(List<Binder> live, String key) {
     // W280-s3d: primitive -1 sentinel instead of a boxed Integer per probe.
     for (int i = 0; i < live.size(); i++) {
@@ -520,84 +539,105 @@ public final class BytePackIntrinsic {
    * bytestring's {@code index} takes an implicit-parameter dictionary first
    * ({@code $dIP}), so the operands sit at slots 1 and 2 there, while the
    * dictionary-free wrappers (e.g. {@code Data.ByteString.Char8.index}) take
-   * them at slots 0 and 1. Returns {@code {bsPos, idxPos}} when the body
+   * them at slots 0 and 1. Returns packed {@code bsPos<<2|idxPos} when the body
    * scrutinizes two distinct live formals as the strict {@code ByteString}
    * and {@code Int} tycons (a dictionary-named leftover is required for the
-   * triple), or null fail-closed. Lazy/short variants scrutinize different
+   * triple), or -1 fail-closed. Lazy/short variants scrutinize different
    * tycons and never match.
    */
-  private static int[] matchIndexFormals(Closure cl, List<Binder> live) {
-    Map<String, String> scrutTycon = new LinkedHashMap<>();
-    collectAlgScruts(cl.body(), scrutTycon);
+  /*
+   * Note [W281-s3d Index Slots Stack Buffers]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * See Note [W281-s3d ConsIndex No-Lambda]. The index gate used to
+   * allocate a LinkedHashMap (buckets/nodes/entrySet iterator) plus an
+   * int[2] per attempt, although `live` has at most 3 entries and only
+   * formal scrutinees are ever read. The collector now keeps first-wins
+   * formal keys in two fixed-size stack arrays threaded by count, and
+   * the result packs (bsPos, idxPos) into one int (bs<<2|idx, -1 =
+   * refuse). Non-formal scrutinees were skipped by the old loop after
+   * a linear probe, so filtering at collection is verdict-identical;
+   * conflicting distinct formals for one tycon still refuse, and the
+   * `$d` dictionary rule for the triple is unchanged.
+   */
+  private static int matchIndexFormals(Closure cl, List<Binder> live) {
+    String[] keys = new String[live.size()];
+    String[] tys = new String[live.size()];
+    int n = collectAlgScruts(cl.body(), live, keys, tys, 0);
     int idxPos = -1;
     int bsPos = -1;
-    for (Map.Entry<String, String> e : scrutTycon.entrySet()) {
-      int p = indexOfFormal(live, e.getKey());
-      if (p < 0) {
-        continue;
-      }
-      if ("Int".equals(e.getValue())) {
+    for (int i = 0; i < n; i++) {
+      int p = indexOfFormal(live, keys[i]);
+      if ("Int".equals(tys[i])) {
         if (idxPos >= 0 && idxPos != p) {
-          return null;
+          return -1;
         }
         idxPos = p;
-      } else if ("ByteString".equals(e.getValue())) {
+      } else if ("ByteString".equals(tys[i])) {
         if (bsPos >= 0 && bsPos != p) {
-          return null;
+          return -1;
         }
         bsPos = p;
       }
     }
     if (idxPos < 0 || bsPos < 0 || idxPos == bsPos) {
-      return null;
-    }
-    if (live.size() == 2) {
-      return new int[] {bsPos, idxPos};
+      return -1;
     }
     if (live.size() == 3) {
       int dict = 3 - bsPos - idxPos;
       if (dict < 0 || dict > 2
           || !live.get(dict).id().name().startsWith("$d")) {
-        return null;
+        return -1;
       }
-      return new int[] {bsPos, idxPos};
+    } else if (live.size() != 2) {
+      return -1;
     }
-    return null;
+    return (bsPos << 2) | idxPos;
   }
 
-  /** Collect algebraic case scrutinees: scrutinee formal key to tycon name. */
-  private static void collectAlgScruts(Jstg.Expr e, Map<String, String> out) {
+  /** First-wins formal scrutinee keys into fixed buffers; returns new count. */
+  private static int collectAlgScruts(
+      Jstg.Expr e, List<Binder> live, String[] keys, String[] tys, int n) {
     if (e instanceof Jstg.TickE t) {
-      collectAlgScruts(t.body(), out);
-      return;
+      return collectAlgScruts(t.body(), live, keys, tys, n);
     }
     if (e instanceof Jstg.CaseE c) {
       if (c.altType() != null && "alg".equals(c.altType().t())
           && c.altType().tycon() != null) {
         Jstg.Expr s = stripTicks(c.scrut());
-        if (s instanceof Jstg.App a && a.args().isEmpty() && a.fun() != null) {
-          out.putIfAbsent(a.fun().key(), c.altType().tycon().name());
+        if (s instanceof Jstg.App a && a.args().isEmpty() && a.fun() != null
+            && indexOfFormal(live, a.fun().key()) >= 0) {
+          boolean seen = false;
+          for (int i = 0; i < n; i++) {
+            if (keys[i].equals(a.fun().key())) {
+              seen = true;
+              break;
+            }
+          }
+          if (!seen && n < keys.length) {
+            keys[n] = a.fun().key();
+            tys[n] = c.altType().tycon().name();
+            n++;
+          }
         }
       }
-      collectAlgScruts(c.scrut(), out);
-      // B3-2: indexed loops — the enhanced-for pair allocated two
-      // iterators per case node on every index attempt.
+      n = collectAlgScruts(c.scrut(), live, keys, tys, n);
       List<Alt> alts = c.alts();
-      for (int i = 0, n = alts.size(); i < n; i++) {
-        collectAlgScruts(alts.get(i).rhs(), out);
+      for (int i = 0, m = alts.size(); i < m; i++) {
+        n = collectAlgScruts(alts.get(i).rhs(), live, keys, tys, n);
       }
-      return;
+      return n;
     }
     if (e instanceof Jstg.LetE l) {
       List<Jstg.Bind> binds = l.binds();
-      for (int i = 0, n = binds.size(); i < n; i++) {
+      for (int i = 0, m = binds.size(); i < m; i++) {
         Jstg.Bind b = binds.get(i);
         if (b.rhs() instanceof Closure c2) {
-          collectAlgScruts(c2.body(), out);
+          n = collectAlgScruts(c2.body(), live, keys, tys, n);
         }
       }
-      collectAlgScruts(l.body(), out);
+      return collectAlgScruts(l.body(), live, keys, tys, n);
     }
+    return n;
   }
 
   private static Jstg.Expr stripTicks(Jstg.Expr e) {
