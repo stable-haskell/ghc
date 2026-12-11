@@ -498,19 +498,29 @@ final class PureWorkerLowering {
    */
   private record MultiDef(Rep.Kind in0, Rep.Kind in1, Rep.Kind out0, Rep.Kind out1) {}
 
-  /** W20-4/w291-e08: every two-result primop admitted in {@code $pure} multi cases. */
-  private static final Map<String, MultiDef> MULTI_OPS = Map.of(
-      "addIntC#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT),
-      "subIntC#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT),
+  /** W20-4/w291-e08/w293-e05: every two-result primop admitted in {@code $pure} multi cases. */
+  private static final Map<String, MultiDef> MULTI_OPS = Map.ofEntries(
+      Map.entry("addIntC#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("subIntC#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
       // w286-e02: unsigned add with carry out (# low, carry #), the twin
       // of subWordC# below (WordArithmeticFamily.carryOp(false,..)).
-      "addWordC#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT),
-      "plusWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD),
-      "subWordC#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT),
-      "timesWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD),
+      Map.entry("addWordC#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("plusWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("subWordC#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("timesWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
       // w291-e08: simultaneous truncated quotient/remainder (# quot, rem #).
-      "quotRemInt#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT),
-      "quotRemWord#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD));
+      Map.entry("quotRemInt#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("quotRemWord#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      // w293-e05: narrow simultaneous quotRem (Primops.sizedSpecs bits<64,
+      // SizedFamily single-division discipline). Tight Word8/Int32 divmod
+      // loops previously lost the worker entirely (single quot/rem legs
+      // were admitted, the pair was not); results re-narrow at emission.
+      Map.entry("quotRemInt8#", new MultiDef(Rep.Kind.INT8, Rep.Kind.INT8, Rep.Kind.INT8, Rep.Kind.INT8)),
+      Map.entry("quotRemInt16#", new MultiDef(Rep.Kind.INT16, Rep.Kind.INT16, Rep.Kind.INT16, Rep.Kind.INT16)),
+      Map.entry("quotRemInt32#", new MultiDef(Rep.Kind.INT32, Rep.Kind.INT32, Rep.Kind.INT32, Rep.Kind.INT32)),
+      Map.entry("quotRemWord8#", new MultiDef(Rep.Kind.WORD8, Rep.Kind.WORD8, Rep.Kind.WORD8, Rep.Kind.WORD8)),
+      Map.entry("quotRemWord16#", new MultiDef(Rep.Kind.WORD16, Rep.Kind.WORD16, Rep.Kind.WORD16, Rep.Kind.WORD16)),
+      Map.entry("quotRemWord32#", new MultiDef(Rep.Kind.WORD32, Rep.Kind.WORD32, Rep.Kind.WORD32, Rep.Kind.WORD32)));
 
   /**
    * W20-4: unsigned guarded-division primops (the signed ones use {@code
@@ -3918,13 +3928,19 @@ final class PureWorkerLowering {
 
     /** W20-4: lane of an admitted multi scrutinee result by position. */
     Rep multiRep(Rep.Kind kind) {
-      // The admitted MULTI_OPS table uses INT/WORD lanes only; anything else
-      // fails closed at the callers below.
+      // w293-e05: narrow quotRem lanes (INT8..WORD32) join INT/WORD here;
+      // anything else fails closed at the callers below.
       return switch (kind) {
         case INT -> Rep.INT;
         case WORD -> Rep.WORD;
         case INT64 -> Rep.INT64;
         case WORD64 -> Rep.WORD64;
+        case INT8 -> Rep.INT8;
+        case INT16 -> Rep.INT16;
+        case INT32 -> Rep.INT32;
+        case WORD8 -> Rep.WORD8;
+        case WORD16 -> Rep.WORD16;
+        case WORD32 -> Rep.WORD32;
         default -> null;
       };
     }
@@ -9938,8 +9954,56 @@ final class PureWorkerLowering {
           m.cb.lsub();
           storeLocal(r1);
         }
+        // w293-e05: narrow quotRem pairs share one emission helper.
+        case "quotRemInt8#" -> emitNarrowQuotRemBody(8, true, x, y, r0, r1, name);
+        case "quotRemInt16#" -> emitNarrowQuotRemBody(16, true, x, y, r0, r1, name);
+        case "quotRemInt32#" -> emitNarrowQuotRemBody(32, true, x, y, r0, r1, name);
+        case "quotRemWord8#" -> emitNarrowQuotRemBody(8, false, x, y, r0, r1, name);
+        case "quotRemWord16#" -> emitNarrowQuotRemBody(16, false, x, y, r0, r1, name);
+        case "quotRemWord32#" -> emitNarrowQuotRemBody(32, false, x, y, r0, r1, name);
         default -> throw refuseDetail("bad multi primop", name);
       }
+    }
+
+    /**
+     * w293-e05: narrow simultaneous quotRem, mirroring {@code SizedFamily}
+     * bit-for-bit: one signed {@code ldiv} on the canonical lanes (signed
+     * lanes sign-extended, word lanes zero-extended non-negative, so the
+     * signed divide is exact for both), quotient narrowed to width, then
+     * {@code r = x - q*y} narrowed. The narrowed quotient is congruent to
+     * the true quotient mod 2^bits, so the identity remainder is exact
+     * after narrowing. Unlike wide {@code quotRemInt#}, the narrow eager
+     * emitter wraps {@code MIN/-1} through the same narrowing instead of
+     * raising, so no overflow bail is emitted (eliding it is sound, not
+     * an unsound overflow elision); the zero divisor still bails to the
+     * guard abort block so the eager path raises exactly and no Java
+     * {@code ArithmeticException} escapes the worker.
+     */
+    void emitNarrowQuotRemBody(int bits, boolean signed, Codegen.Local x, Codegen.Local y,
+        Codegen.Local r0, Codegen.Local r1, String name) throws Codegen.Failure {
+      if (guardAbort == null) {
+        throw refuseDetail("quotRem needs an abort channel:", name);
+      }
+      loadLocal(y);
+      m.cb.lconst_0();
+      m.cb.lcmp();
+      bounceUsed = true;
+      m.cb.ifeq(guardAbort);
+      if (inTile) {
+        tileAbortTaken = true;
+      }
+      loadLocal(x);
+      loadLocal(y);
+      m.cb.ldiv();
+      EmitterSupport.narrow(m.cb, bits, signed);
+      storeLocal(r0);
+      loadLocal(x);
+      loadLocal(r0);
+      loadLocal(y);
+      m.cb.lmul();
+      m.cb.lsub();
+      EmitterSupport.narrow(m.cb, bits, signed);
+      storeLocal(r1);
     }
 
     // ------------------------------------------------- W23 multi emission

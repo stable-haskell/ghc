@@ -371,8 +371,7 @@ public final class ImportDirectLowering {
         }
         List<Jstg.Rep> reps = new ArrayList<>(closure.args().size());
         for (Binder arg : closure.args()) {
-          reps.add(arg != null && arg.reps() != null && arg.reps().size() == 1
-              ? arg.reps().get(0) : null);
+          reps.add(filedBinderRep(arg));
         }
         if (reps.contains(null)) {
           reps = null;
@@ -387,6 +386,29 @@ public final class ImportDirectLowering {
     }
     filePapWrapperCallees(doc);
     fileRelayWrapperCallees(doc);
+  }
+
+  /**
+   * w293-e05: the rep filed for one binder in pass 1. A single-rep binder
+   * files its rep; a zero-width formal (null/empty reps, or a single
+   * {@code VOID} rep -- the {@code State#} token shape) files {@link
+   * Jstg.Rep#VOID} instead of poisoning the whole list to arity-only
+   * evidence: {@code lanesBroken} already skips VOID entries (they occupy
+   * no lane), and the placeholder keeps the list argument-aligned for
+   * {@code remainingReps} slicing, so cross-module scalar sites to
+   * state-threaded callees get exact lane evidence instead of the
+   * library-boundary lane-count guess. Multi-rep binders and null
+   * elements still file null (arity-only, fail closed), never a guess.
+   */
+  private static Jstg.Rep filedBinderRep(Binder arg) {
+    if (arg == null) {
+      return null;
+    }
+    List<Jstg.Rep> reps = arg.reps();
+    if (reps == null || reps.isEmpty()) {
+      return Jstg.Rep.VOID;
+    }
+    return reps.size() == 1 ? reps.get(0) : null;
   }
 
   /**

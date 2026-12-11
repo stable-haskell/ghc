@@ -407,15 +407,23 @@ final class JvmDirectWorkerLowering {
    * long locals, no boxed pair carrier) and {@code addWordC#} (parity with
    * {@code $pureRec}) join the carry/overflow rows.
    */
-  private static final Map<String, MultiDef> MULTI_OPS = Map.of(
-      "addIntC#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT),
-      "subIntC#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT),
-      "addWordC#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT),
-      "plusWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD),
-      "subWordC#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT),
-      "timesWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD),
-      "quotRemInt#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT),
-      "quotRemWord#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD));
+  private static final Map<String, MultiDef> MULTI_OPS = Map.ofEntries(
+      Map.entry("addIntC#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("subIntC#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("addWordC#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("plusWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("subWordC#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("timesWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("quotRemInt#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("quotRemWord#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      // w293-e05: narrow simultaneous quotRem pairs (parity with $pureRec;
+      // SizedFamily single-division discipline, results re-narrowed).
+      Map.entry("quotRemInt8#", new MultiDef(Rep.Kind.INT8, Rep.Kind.INT8, Rep.Kind.INT8, Rep.Kind.INT8)),
+      Map.entry("quotRemInt16#", new MultiDef(Rep.Kind.INT16, Rep.Kind.INT16, Rep.Kind.INT16, Rep.Kind.INT16)),
+      Map.entry("quotRemInt32#", new MultiDef(Rep.Kind.INT32, Rep.Kind.INT32, Rep.Kind.INT32, Rep.Kind.INT32)),
+      Map.entry("quotRemWord8#", new MultiDef(Rep.Kind.WORD8, Rep.Kind.WORD8, Rep.Kind.WORD8, Rep.Kind.WORD8)),
+      Map.entry("quotRemWord16#", new MultiDef(Rep.Kind.WORD16, Rep.Kind.WORD16, Rep.Kind.WORD16, Rep.Kind.WORD16)),
+      Map.entry("quotRemWord32#", new MultiDef(Rep.Kind.WORD32, Rep.Kind.WORD32, Rep.Kind.WORD32, Rep.Kind.WORD32)));
 
   static boolean isBignumDirectCall(Ident fun) {
     if (fun == null || !BIGNUM_INTEGER_MOD.equals(fun.module())) {
@@ -15791,6 +15799,40 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
+     * w293-e05: narrow simultaneous quotRem pair, mirroring {@code
+     * SizedFamily} bit-for-bit (parity with {@code $pureRec}): one signed
+     * {@code ldiv} on the canonical lanes (word lanes zero-extended, so
+     * the signed divide is exact), quotient narrowed to width, then
+     * {@code r = x - q*y} narrowed; the narrowed quotient is congruent to
+     * the true quotient mod 2^bits, so the remainder identity stays exact
+     * after narrowing. The wide signed {@code MIN/-1} overflow bail does
+     * not apply: the narrow eager emitter wraps that quotient through the
+     * same narrowing instead of raising. The zero divisor bails to the
+     * shared abort block exactly like {@code divOp}, so the eager path
+     * raises and no Java {@code ArithmeticException} escapes the worker.
+     */
+    void narrowQuotRemPair(int bits, boolean signed, Codegen.Local x, Codegen.Local y,
+        Codegen.Local r0, Codegen.Local r1) {
+      loadLocal(y);
+      m.cb.lconst_0();
+      m.cb.lcmp();
+      refAbort();
+      m.cb.ifeq(abortLab);
+      loadLocal(x);
+      loadLocal(y);
+      m.cb.ldiv();
+      EmitterSupport.narrow(m.cb, bits, signed);
+      storeLocal(r0);
+      loadLocal(x);
+      loadLocal(r0);
+      loadLocal(y);
+      m.cb.lmul();
+      m.cb.lsub();
+      EmitterSupport.narrow(m.cb, bits, signed);
+      storeLocal(r1);
+    }
+
+    /**
      * Wave 34A: exact inline arithmetic for an admitted two-result
      * carry/overflow primop, mirroring the eager family emitters
      * bit-for-bit (signed overflow via the double-xor test, unsigned
@@ -15972,6 +16014,13 @@ final class JvmDirectWorkerLowering {
           m.cb.lsub();
           storeLocal(r1);
         }
+        // w293-e05: narrow quotRem pairs share one emission helper.
+        case "quotRemInt8#" -> narrowQuotRemPair(8, true, x, y, r0, r1);
+        case "quotRemInt16#" -> narrowQuotRemPair(16, true, x, y, r0, r1);
+        case "quotRemInt32#" -> narrowQuotRemPair(32, true, x, y, r0, r1);
+        case "quotRemWord8#" -> narrowQuotRemPair(8, false, x, y, r0, r1);
+        case "quotRemWord16#" -> narrowQuotRemPair(16, false, x, y, r0, r1);
+        case "quotRemWord32#" -> narrowQuotRemPair(32, false, x, y, r0, r1);
         default -> throw refuseDetail("bad multi pair primop", name);
       }
       String k0 = a.binders().get(0).id().key();
