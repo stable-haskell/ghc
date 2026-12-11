@@ -186,6 +186,13 @@ public final class RegionEscapeLowering {
   static final int MAX_WORD_FIELDS = 8;
   /** Field bounds for let-bound folding (references substitute cleanly). */
   static final int MAX_REF_FIELDS = 8;
+  /**
+   * Total-field PEA bound (w280-s2c: single source of truth, shared with
+   * {@code HotMethodOutliner}): a scalarizable shape carries at most 8
+   * words and 8 refs and at most 16 fields in total, so every shape a
+   * helper is minted for is one this pass can actually virtualize.
+   */
+  static final int MAX_PEA_TOTAL_FIELDS = MAX_WORD_FIELDS + MAX_REF_FIELDS;
   /** Closure-inlining budgets: body nodes and saturated call sites. */
   static final int MAX_INLINE_NODES = 24;
   static final int MAX_INLINE_SITES = 4;
@@ -634,7 +641,8 @@ public final class RegionEscapeLowering {
         words++;
       }
     }
-    if (words > MAX_WORD_FIELDS || refs > MAX_REF_FIELDS) {
+    if (words > MAX_WORD_FIELDS || refs > MAX_REF_FIELDS
+        || words + refs > MAX_PEA_TOTAL_FIELDS) {
       return false;
     }
     return !wordsOnly || refs == 0;

@@ -71,17 +71,24 @@ public final class HotMethodOutliner {
    * ({@code <= 8} words + {@code <= 8} refs). Larger shapes keep the
    * legacy allocation and their existing outlined-helper lanes.
    */
-  public static final int MAX_PEA_FIELDS = 16;
+  public static final int MAX_PEA_FIELDS = RegionEscapeLowering.MAX_PEA_TOTAL_FIELDS;
 
   /**
-   * w279-s2c PEA shape gate: true when a {@code (words, refs)} constructor
-   * shape scalarizes (see {@code RegionEscapeLowering.isPeaScalarizable})
-   * and any minted helper for the shape stays hot-inlinable, so Graal/C2
-   * partial escape analysis sees constructor and uses in one inline
-   * graph. Fail-closed: negative, empty, or over-bound shapes refuse.
+   * w279-s2c PEA shape gate, threshold-aligned in w280-s2c: true when a
+   * {@code (words, refs)} constructor shape scalarizes (see {@code
+   * RegionEscapeLowering.isPeaScalarizable}) and any minted helper for
+   * the shape stays hot-inlinable, so Graal/C2 partial escape analysis
+   * sees constructor and uses in one inline graph. The per-lane bounds
+   * are {@code RegionEscapeLowering.MAX_WORD_FIELDS} /
+   * {@code MAX_REF_FIELDS} (8 each): the old gate admitted one-lane
+   * shapes up to {@link #MAX_PEA_FIELDS} fields ((9,0), (0,16)) that
+   * this pass never scalarizes, minting hot helpers for Tier-2 escape
+   * analysis that could never fire. Fail-closed: negative, empty, or
+   * over-bound shapes refuse.
    */
   public static boolean isPeaFriendlyShape(int words, int refs) {
-    if (words < 0 || refs < 0 || words > MAX_PEA_FIELDS || refs > MAX_PEA_FIELDS) {
+    if (words < 0 || refs < 0 || words > RegionEscapeLowering.MAX_WORD_FIELDS
+        || refs > RegionEscapeLowering.MAX_REF_FIELDS) {
       return false;
     }
     int total = words + refs;

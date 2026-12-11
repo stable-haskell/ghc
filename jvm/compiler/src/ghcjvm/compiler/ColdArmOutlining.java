@@ -639,24 +639,43 @@ public final class ColdArmOutlining {
   }
 
   /**
+   * w280-s2c: the allocation-tail constructor of an arm, following
+   * {@code TickE} wrappers and enclosing {@code LetE} bodies in tail
+   * position; {@code null} when the tail is not a bare {@code ConE}.
+   * Structural descent only, so it terminates on every finite arm.
+   */
+  private static ConE peaTailCon(Expr e) {
+    Expr cur = e;
+    while (true) {
+      if (cur instanceof TickE t) {
+        cur = t.body();
+      } else if (cur instanceof LetE l) {
+        cur = l.body();
+      } else {
+        return cur instanceof ConE ce ? ce : null;
+      }
+    }
+  }
+
+  /**
    * Build the lifted function for one heavy arm, or {@code null} to keep
    * the arm inline. Parameters are the case binder, the pattern binders,
    * then any enclosing value locals the arm references (sorted by key).
    */
   private static Bind tryLift(Ctx ctx, int seq, int arm, Binder caseBinder, Alt a,
       Map<String, Binder> enclosing, Set<String> joins) {
-    // w279-s2c PEA guard: a bare (tick-transparent) Con/Tuple arm that
-    // RegionEscapeLowering can scalarize stays inline. Outlining it would
-    // put a call boundary between construction and use, defeating Graal
-    // partial escape analysis; ineligible shapes (unknown descriptor,
-    // over-bound fields) keep the legacy lift decision below.
-    Expr armRhs = a.rhs();
-    while (armRhs instanceof TickE t) {
-      armRhs = t.body();
-    }
-    if (armRhs instanceof ConE ce) {
-      Jstg.Constructor desc = ctx.doc.constructors().get(ce.con().key());
-      if (RegionEscapeLowering.isPeaScalarizable(desc, ce.args())) {
+    // w279-s2c PEA guard, tail-extended in w280-s2c: a Con/Tuple arm that
+    // RegionEscapeLowering can scalarize stays inline, whether the
+    // construction is the bare arm body or the cold allocation tail of
+    // it (tick-transparent, then through enclosing let bodies). Outlining
+    // either shape would put a call boundary between construction and
+    // use, defeating Graal partial escape analysis in the hot method;
+    // ineligible shapes (unknown descriptor, over-bound fields) keep the
+    // legacy lift decision below.
+    ConE tailCon = peaTailCon(a.rhs());
+    if (tailCon != null) {
+      Jstg.Constructor desc = ctx.doc.constructors().get(tailCon.con().key());
+      if (RegionEscapeLowering.isPeaScalarizable(desc, tailCon.args())) {
         return null;
       }
     }
