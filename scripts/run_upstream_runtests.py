@@ -364,6 +364,14 @@ _MULTIMOD_OUTPUT_DIR_FLAGS = (
 _MULTIMOD_UNIT_FLAGS = (
     "-unit-id", "-this-unit-id", "-unit", "-instantiated-with",
     "--unit", "--unit-id",
+    # W294: the W274 MHU unit-file identity flags name the home unit
+    # / its reexported modules per unit file
+    # (``driver/multipleHomeUnits`` ``pi-roots`` / ``reexport`` /
+    # ``unit-cycles`` lanes); in the shared channel they would
+    # re-identify every multiunit compile exactly like
+    # ``-this-unit-id`` above, so they refuse here too (bare and
+    # ``flag=value`` spellings, per-test invocations unaffected).
+    "-this-package-name", "-reexported-module",
 )
 
 # Note [Pixel P0 w255 backpack lane: shared always-flags must not elaborate Backpack]

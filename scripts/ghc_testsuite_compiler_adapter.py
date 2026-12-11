@@ -1616,7 +1616,45 @@ _VERSION_MACRO_FLAGS = (
 # spellings (``Main.lhs``, ``Main.hi``, ``Main.o``) are not targets:
 # every component after the first must stay uppercase-led, so they
 # still refuse.
-_TARGET_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)*")
+#
+# Note [W294 hyphenated multiunit dummy targets]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The multiunit branch passes the test *name* verbatim as the dummy
+# positional (``--make -unit @<unit-file> <test-name>``;
+# stock ``doMake`` ignores leftover positionals in multi-unit mode).
+# Two live names carry a hyphen segment
+# (``multipleHomeUnits_unit-clash``, ``multipleHomeUnits_unit-cycles``)
+# and refused here as non-targets, so the genuine frontend unit-clash
+# / unit-cycle diagnostics never fired. The first component therefore
+# also admits single-hyphen-separated alphanumeric segments
+# (``unit-clash``): a trailing hyphen, a double hyphen, and every
+# dotted-lowercase file spelling still refuse, and the pinned
+# frontend remains the loud validator of every target word. The
+# hyphenated spelling rides only after a ``-unit @<file>`` pair was
+# seen (the multiunit lane, in upstream emission order); elsewhere
+# it keeps the batch2-pinned non-target refusal.
+_TARGET_NAME_RE = re.compile(
+    r"[A-Za-z][A-Za-z0-9_]*(-[A-Za-z0-9_]+)*(\.[A-Z][A-Za-z0-9_]*)*")
+
+# Note [W294 per-test parallelism on the --make lane]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# GHC's parallelism spelling is joined-only: bare ``-j`` (the number
+# of capabilities defaults to the core count) or ``-j<N>`` with a
+# positive decimal count. Upstream ``driver/T20030`` test1j
+# (``req_smp``) carries a per-test ``-v1 -j`` beside its multi-source
+# ``--make`` roots, and the downstream wrapper already consumes the
+# spelling for its own scheduling (``ghc_jvm`` parallelism handling),
+# so refusing it here killed the row at the adapter seam. The lane
+# is deliberately narrow, keeping every pinned refusal intact:
+# ``-j`` rides only after ``--make`` was seen (the parallel
+# whole-graph lane the spelling belongs to -- the plain link profile
+# keeps its refusal), and ``-j0`` never rides (the zero-cores
+# spelling stays on the driver-scheduling refusal the runner also
+# enforces for the shared channel in
+# ``validate_always_flags_for_multimod``). Non-decimal payloads
+# (``-jx``, ``-j-1``) match neither spelling and refuse on the
+# generic lane. The pinned frontend validates the count loudly.
+_JOBS_RE = re.compile(r"-j([1-9][0-9]*)?")
 
 # A ``-main-is`` value: the entry point's dotted path (``Main.main``
 # style: a dotted module path plus the entry name; components may
@@ -2634,7 +2672,12 @@ def compile_arguments(argv: list[str],
     module-name source positionals (``testlib.simple_build`` passes
     the runner's ``top_mod`` verbatim: ``--make -o <name> <name>``,
     ``--make <Module>``; ``extras_build`` compiles module-named
-    extras with ``-c``).
+    extras with ``-c``; hyphenated multiunit dummy targets ride
+    since W294 -- see Note [W294 hyphenated multiunit dummy
+    targets]), and the per-test parallelism spellings ``-j`` /
+    ``-j<N>`` (``N`` positive) on the ``--make`` lane only (see
+    Note [W294 per-test parallelism on the --make lane]; ``-j0``
+    and off-lane spellings keep refusing).
     Deliberately no generic namespace escape: spelling variants such
     as ``-dcore-lint=yes``, still-unevidenced unbounded dumps
     (``-ddump-tc-trace``, ...), the interpreter toggle
@@ -2765,6 +2808,13 @@ def compile_arguments(argv: list[str],
             forwarded.append(arg)  # preserve order: per-test levels follow default -O0
         elif arg in ('-v0', '-v1'):
             forwarded.append(arg)  # exact verbosity spellings, order/repeats kept
+        elif make_seen and _JOBS_RE.fullmatch(arg) is not None:
+            # See Note [W294 per-test parallelism on the --make lane]:
+            # bare ``-j`` / ``-j<N>`` (N positive) rides verbatim only
+            # on the whole-graph lane; off that lane (plain link
+            # profile), ``-j0``, and non-decimal payloads keep the
+            # generic fail-closed refusal below.
+            forwarded.append(arg)
         elif arg in _DROPPED_NATIVE_LINKAGE_FLAGS:
             # See Note [Adapter dropped native-linkage selectors]:
             # the exact ``-static`` / ``-fPIC`` selectors have no JVM
@@ -3576,7 +3626,12 @@ def compile_arguments(argv: list[str],
         elif arg.endswith('.hs') and not any(c in arg for c in '\0\r\n'):
             sources.append(arg)
             forwarded.append(arg)
-        elif _is_target_name(arg):
+        elif _is_target_name(arg) and ('-' not in arg or unit_at_seen):
+            # See Note [W294 hyphenated multiunit dummy targets]: a
+            # hyphenated target word rides only on the multiunit lane
+            # (a ``-unit @<file>`` pair already seen, exactly the
+            # upstream emission order); hyphenated words anywhere
+            # else keep the batch2-pinned non-target refusal.
             # Note [Adapter module-name sources]: upstream
             # testlib.simple_build passes the runner's top_mod verbatim
             # as the source position, so link/no-link --make lanes
