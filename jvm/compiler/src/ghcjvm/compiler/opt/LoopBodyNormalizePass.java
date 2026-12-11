@@ -116,6 +116,30 @@ import java.util.Set;
  * stored loop capture names one. Each arm's closure stored free list
  * gains exactly the moved binders its own body reads. Any other header
  * keeps its shape.
+ *
+ * <p>Note [Invariant let hoist]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A plain (non-recursive, non-join-point) single-bind {@code let} in
+ * the tick/let prefix of the same tail-loop body whose right-hand side
+ * never mentions a loop formal or the loop binder (recomputed reads
+ * and stored captures alike) is loop-invariant: its thunk allocation
+ * evaluates identically on every iteration, so the let floats above
+ * the {@code rec} loop and the inner body keeps no per-iteration
+ * allocation for it. The peel stops at the first variant let -- a
+ * plain unboxed accumulator update over the formals
+ * (``let acc1 = acc +# x in ...``) stays in the header, directly
+ * wrapping the core, so TailLoopPass arm-wrapper float still sees the
+ * scalar lane (and when that accumulator feeds the header dispatch
+ * scrutinee directly, the primop substitutes into the scrutinee and
+ * the thunk let drops out entirely -- {@code loop-acc-subst}).
+ * Entry arguments and stored loop captures naming the
+ * hoisted binder would re-resolve outside the loop (fail closed), as
+ * do a binder colliding with a formal, the loop binder, an earlier
+ * hoisted binder, or a header case/alt binder. Ticks peeled before
+ * the core stay inside the loop body, keeping per-iteration tick
+ * multiplicity. The stripped loop recurses into the projection/guard
+ * hoists above, and every duplicated loop closure gains exactly the
+ * hoisted binders its new body reads as stored captures.
  */
 public final class LoopBodyNormalizePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -132,6 +156,12 @@ public final class LoopBodyNormalizePass implements JstgPass {
 
   /** Rule name for prim lit/default guard hoist match statistics. */
   public static final String LOOP_PRIM_GUARD_HOIST = "loop-prim-guard-hoist";
+
+  /** Rule name for invariant header-let hoist match statistics. */
+  public static final String LOOP_INVARIANT_LET_HOIST = "loop-invariant-let-hoist";
+
+  /** Rule name for header accumulator substitution match statistics. */
+  public static final String LOOP_ACC_SUBST = "loop-acc-subst";
 
   @Override
   public String name() {
@@ -276,6 +306,44 @@ public final class LoopBodyNormalizePass implements JstgPass {
         || !entry.fun().key().equals(b.binder().id().key())
         || entry.args().size() != cl.args().size()) {
       return e;
+    }
+    // See Note [Invariant let hoist]: peel ticks and invariant plain
+    // lets; with no invariant let the shapes below run unchanged.
+    {
+      String gPre = b.binder().id().key();
+      Set<String> preFormals = new HashSet<>((cl.args().size() * 2) + 1);
+      for (Binder f : cl.args()) {
+        preFormals.add(f.id().key());
+      }
+      List<LetE> invLets = null;
+      List<String> preTicks = null;
+      Expr peeled = cl.body();
+      while (true) {
+        if (peeled instanceof TickE t) {
+          if (preTicks == null) {
+            preTicks = new ArrayList<>();
+          }
+          preTicks.add(t.tick());
+          peeled = t.body();
+        } else if (peeled instanceof LetE le
+            && isHoistableInvariantLet(le, gPre, preFormals, cl, entry, invLets)) {
+          if (invLets == null) {
+            invLets = new ArrayList<>();
+          }
+          invLets.add(le);
+          peeled = le.body();
+        } else {
+          break;
+        }
+      }
+      if (invLets != null) {
+        return finishInvariantLetHoist(ctx, l, b, cl, entry, invLets, preTicks, peeled,
+            gPre, preFormals);
+      }
+      Expr accSubst = trySubstHeaderAccumulator(ctx, l, b, cl, entry, peeled, preTicks);
+      if (accSubst != null) {
+        return accSubst;
+      }
     }
     List<String> ticks = null;
     Expr body = cl.body();
@@ -448,6 +516,247 @@ public final class LoopBodyNormalizePass implements JstgPass {
     }
     ctx.recordRewrite(NAME, LOOP_PRIM_GUARD_HOIST);
     return new CaseE(hc.scrut(), hc.binder(), hc.altType(), List.copyOf(moved));
+  }
+
+  /**
+   * Substitute a header accumulator primop into the dispatch
+   * scrutinee. See Note [Invariant let hoist]: after peeled ticks the
+   * body is a plain single-bind let binding a thunk whose body is an
+   * {@code OpE} with the binder's representations, its body is a case
+   * scrutinizing the bare binder, and nothing else in the substituted
+   * case reads the binder -- the let drops out and the primop becomes
+   * the scrutinee, still evaluated exactly once per iteration with no
+   * thunk allocation. Returns null (shape left untouched) on any
+   * other shape.
+   */
+  private static Expr trySubstHeaderAccumulator(OptCtx ctx, LetE l, Bind b, Closure cl,
+      App entry, Expr peeled, List<String> ticks) {
+    if (!(peeled instanceof LetE accLet) || accLet.rec() || accLet.noEscape()
+        || accLet.binds().size() != 1) {
+      return null;
+    }
+    Bind bind = accLet.binds().get(0);
+    if (!(bind.rhs() instanceof Closure th) || !th.args().isEmpty()
+        || !(th.body() instanceof OpE opE) || opE.resultReps() == null
+        || !opE.resultReps().equals(bind.binder().reps())) {
+      return null;
+    }
+    if (!(accLet.body() instanceof CaseE hc)
+        || !(hc.scrut() instanceof App scrutApp) || !scrutApp.args().isEmpty()
+        || !scrutApp.fun().key().equals(bind.binder().id().key())) {
+      return null;
+    }
+    CaseE moved = new CaseE(opE, hc.binder(), hc.altType(), hc.alts());
+    Set<String> refs = new HashSet<>();
+    collectFree(moved, Set.of(), refs);
+    if (refs.contains(bind.binder().id().key())) {
+      return null;
+    }
+    Expr newBody = coldWrapTicks(ticks, moved);
+    if (orphansStoredFree(cl.body(), newBody)) {
+      return null;
+    }
+    ctx.recordMatch(NAME, LOOP_ACC_SUBST);
+    Closure newCl = new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), newBody,
+        cl.typeReps(), cl.deadEnd());
+    ctx.recordRewrite(NAME, LOOP_ACC_SUBST);
+    return new LetE(l.noEscape(), l.rec(), List.of(new Bind(b.binder(), newCl)), entry);
+  }
+
+  /**
+   * True when {@code le} is a plain single-bind let whose right-hand
+   * side is loop-invariant. See Note [Invariant let hoist]: every gate
+   * fails closed -- recursive/join-point/multi-bind groups, rhs reads
+   * or stored captures of a formal or the loop binder, a binder
+   * colliding with a formal, the loop binder, an entry argument, a
+   * stored loop capture, or an earlier hoisted binder.
+   */
+  private static boolean isHoistableInvariantLet(LetE le, String gKey,
+      Set<String> formalKeys, Closure cl, App entry, List<LetE> soFar) {
+    if (le.rec() || le.noEscape() || le.binds().size() != 1) {
+      return false;
+    }
+    String k = le.binds().get(0).binder().id().key();
+    if (k.equals(gKey) || formalKeys.contains(k)) {
+      return false;
+    }
+    for (Ident f : cl.free()) {
+      if (f != null && k.equals(f.key())) {
+        return false;
+      }
+    }
+    for (Arg arg : entry.args()) {
+      if (arg instanceof VarArg v && k.equals(v.id().key())) {
+        return false;
+      }
+    }
+    if (soFar != null) {
+      for (LetE p : soFar) {
+        if (k.equals(p.binds().get(0).binder().id().key())) {
+          return false;
+        }
+      }
+    }
+    Set<String> refs = new HashSet<>();
+    collectFreeRhs(le.binds().get(0).rhs(), Set.of(), refs);
+    if (refs.contains(gKey)) {
+      return false;
+    }
+    for (String f : formalKeys) {
+      if (refs.contains(f)) {
+        return false;
+      }
+    }
+    Set<String> stored = new HashSet<>();
+    collectStoredFree(le.binds().get(0).rhs(), stored);
+    if (stored.contains(gKey)) {
+      return false;
+    }
+    for (String f : formalKeys) {
+      if (stored.contains(f)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Hoist the peeled invariant lets above the tail loop. See Note
+   * [Invariant let hoist]: the stripped loop (ticks re-wrapped inside)
+   * recurses into the projection/guard hoists; on any header-case
+   * binder collision or a refused recursion the stripped loop stands
+   * alone. Every surviving loop closure gains exactly the hoisted
+   * binders its body reads.
+   */
+  private static Expr finishInvariantLetHoist(OptCtx ctx, LetE l, Bind b, Closure cl,
+      App entry, List<LetE> invLets, List<String> ticks, Expr core, String gKey,
+      Set<String> formalKeys) {
+    ctx.recordMatch(NAME, LOOP_INVARIANT_LET_HOIST);
+    Expr strippedBody = coldWrapTicks(ticks, core);
+    Closure strippedCl = new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), strippedBody,
+        cl.typeReps(), cl.deadEnd());
+    LetE strippedLet = new LetE(l.noEscape(), l.rec(),
+        List.of(new Bind(b.binder(), strippedCl)), entry);
+    Expr result = strippedLet;
+    if (core instanceof CaseE hc && !invHeaderCollides(invLets, hc)) {
+      Expr hoisted = hoistLoopProjection(ctx, strippedLet);
+      if (hoisted != strippedLet) {
+        result = addInvCaptures(hoisted, invLets, gKey);
+      }
+    }
+    if (result == strippedLet) {
+      Set<String> refs = new HashSet<>();
+      collectFree(strippedBody, formalKeys, refs);
+      List<Ident> newFree = new ArrayList<>(cl.free());
+      addInvFree(newFree, invLets, refs);
+      Closure newCl = new Closure(cl.update(), cl.ccs(), List.copyOf(newFree), cl.args(),
+          strippedBody, cl.typeReps(), cl.deadEnd());
+      result = new LetE(l.noEscape(), l.rec(), List.of(new Bind(b.binder(), newCl)), entry);
+    }
+    ctx.recordRewrite(NAME, LOOP_INVARIANT_LET_HOIST);
+    return coldWrapLets(invLets, result);
+  }
+
+  /** True when a hoisted binder collides with a header case/alt binder. */
+  private static boolean invHeaderCollides(List<LetE> invLets, CaseE hc) {
+    String cbKey = hc.binder().id().key();
+    for (LetE le : invLets) {
+      String k = le.binds().get(0).binder().id().key();
+      if (k.equals(cbKey)) {
+        return true;
+      }
+      for (Alt a : hc.alts()) {
+        for (Binder f : a.binders()) {
+          if (k.equals(f.id().key())) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  /** Append hoisted binder idents referenced by {@code refs} (no dups). */
+  private static void addInvFree(List<Ident> newFree, List<LetE> invLets, Set<String> refs) {
+    for (LetE le : invLets) {
+      Binder binder = le.binds().get(0).binder();
+      String k = binder.id().key();
+      if (!refs.contains(k)) {
+        continue;
+      }
+      boolean present = false;
+      for (Ident f : newFree) {
+        if (f != null && k.equals(f.key())) {
+          present = true;
+          break;
+        }
+      }
+      if (!present) {
+        newFree.add(binder.id());
+      }
+    }
+  }
+
+  /** Re-wrap {@code out} in hoisted lets, innermost (last peeled) first. */
+  private static Expr coldWrapLets(List<LetE> invLets, Expr out) {
+    Expr result = out;
+    for (int i = invLets.size() - 1; i >= 0; i--) {
+      LetE le = invLets.get(i);
+      result = new LetE(le.noEscape(), le.rec(), le.binds(), result);
+    }
+    return result;
+  }
+
+  /**
+   * Add the hoisted binders each surviving {@code gKey} loop closure
+   * in {@code e} reads to its stored free list (bottom-up rebuild;
+   * unchanged subtrees share identity).
+   */
+  private static Expr addInvCaptures(Expr e, List<LetE> invLets, String gKey) {
+    if (e instanceof CaseE c) {
+      List<Alt> alts = null;
+      for (int i = 0; i < c.alts().size(); i++) {
+        Alt a = c.alts().get(i);
+        Expr rhs = addInvCaptures(a.rhs(), invLets, gKey);
+        if (rhs != a.rhs()) {
+          if (alts == null) {
+            alts = new ArrayList<>(c.alts());
+          }
+          alts.set(i, new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+        }
+      }
+      return alts == null ? e
+          : new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      Expr body = addInvCaptures(l.body(), invLets, gKey);
+      if (l.rec() && l.binds().size() == 1
+          && l.binds().get(0).binder().id().key().equals(gKey)
+          && l.binds().get(0).rhs() instanceof Closure cl && cl.body() != null) {
+        Set<String> formals = new HashSet<>();
+        for (Binder f : cl.args()) {
+          formals.add(f.id().key());
+        }
+        Set<String> refs = new HashSet<>();
+        collectFree(cl.body(), formals, refs);
+        List<Ident> newFree = new ArrayList<>(cl.free());
+        addInvFree(newFree, invLets, refs);
+        Closure newCl = newFree.size() == cl.free().size() ? cl
+            : new Closure(cl.update(), cl.ccs(), List.copyOf(newFree), cl.args(), cl.body(),
+                cl.typeReps(), cl.deadEnd());
+        Expr outBody = body;
+        Bind nb = newCl == cl && outBody == l.body() ? l.binds().get(0)
+            : new Bind(l.binds().get(0).binder(), newCl);
+        return nb == l.binds().get(0) && outBody == l.body() ? l
+            : new LetE(l.noEscape(), l.rec(), List.of(nb), outBody);
+      }
+      return body == l.body() ? l : new LetE(l.noEscape(), l.rec(), l.binds(), body);
+    }
+    if (e instanceof TickE t) {
+      Expr body = addInvCaptures(t.body(), invLets, gKey);
+      return body == t.body() ? t : new TickE(t.tick(), body);
+    }
+    return e;
   }
 
   /**
