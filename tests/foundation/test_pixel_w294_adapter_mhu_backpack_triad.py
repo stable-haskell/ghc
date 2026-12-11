@@ -6,9 +6,9 @@ Regression: hyphenated multiunit dummy targets refused as
 non-targets; T20030 test1j's per-test ``-j`` refused although the
 downstream wrapper consumes it. Positive: those shapes ride;
 ``-with-rtsopts`` ``-B`` payloads ride to the (w274-fixed) RTS.
-Negative: ``Main.hi``, trailing-hyphen targets, ``-j0``/``-jx``,
-off-``--make`` ``-j``, traversing ``-unit``, ``--backpack`` (lane
-signal retained), shared identity flags refuse.
+Negative: ``Main.hi``, trailing-hyphen targets, ``-j0``/``-jx``, off-``--make``
+``-j``, traversing ``-unit``, default ``--backpack`` (exact shape rides only
+gated), shared identity flags refuse.
 """
 import importlib.util, os, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
@@ -26,23 +26,17 @@ def _load(name, fn):
     spec.loader.exec_module(mod)
     return mod
 
-
 ad = _load("w294_adapter", "ghc_testsuite_compiler_adapter.py")
 rn = _load("w294_runner", "run_upstream_runtests.py")
-
-
 def comp(argv):
     return ad.restore_no_link_make(list(argv), ad.compile_arguments(list(argv)))
 
 
 class W294AdapterTriad(unittest.TestCase):
     def test_regression_hyphenated_mhu_dummy_targets(self):
-        for name in ("multipleHomeUnits_unit-clash",
-                     "multipleHomeUnits_unit-cycles"):
-            got = comp(["--make", "-unit", "@unitA", name,
-                        "-fhide-source-paths"])
-            self.assertIn(name, got)
-            self.assertEqual(got[0], "--make")
+        for name in ("multipleHomeUnits_unit-clash", "multipleHomeUnits_unit-cycles"):
+            got = comp(["--make", "-unit", "@unitA", name, "-fhide-source-paths"])
+            self.assertIn(name, got); self.assertEqual(got[0], "--make")
 
     def test_regression_t20030_multisource_and_j(self):
         got = comp(["--make", "I.hs", "K.hs", "-v1", "-j"])
@@ -51,15 +45,9 @@ class W294AdapterTriad(unittest.TestCase):
         self.assertIn("-j2", got)
 
     def test_positive_rtsflags002_with_rtsopts_rides(self):
-        for argv in (["-o", "rtsflags002", "rtsflags002.hs",
-                      "-with-rtsopts=-B -B -B"],
-                     ["-o", "rtsflags002", "rtsflags002.hs",
-                      "-with-rtsopts", "-B -B -B"]):
-            got = ad.compile_arguments(list(argv))
-            self.assertIn("-B -B -B", " ".join(got))
-
-    def test_positive_runner_shared_channel_clean(self):
-        self.assertEqual(rn.validate_always_flags_for_multimod("-O1 -v0"), "-O1 -v0")
+        for argv in (["-o", "rtsflags002", "rtsflags002.hs", "-with-rtsopts=-B -B -B"],
+                     ["-o", "rtsflags002", "rtsflags002.hs", "-with-rtsopts", "-B -B -B"]):
+            self.assertIn("-B -B -B", " ".join(ad.compile_arguments(list(argv))))
 
     def test_negative_targets_and_j_refuse(self):
         for argv in (["--make", "-unit", "@unitA", "Main.hi"],
@@ -74,11 +62,21 @@ class W294AdapterTriad(unittest.TestCase):
                 with self.assertRaises(ad.AdapterError):
                     ad.compile_arguments(list(argv))
 
-    def test_negative_backpack_lane_signal_retained(self):
+    def test_backpack_default_refuses_gated_shape_rides(self):
+        shape = ["--backpack", "Foo.bkp", "-outputdir", "Foo.out"]
         with self.assertRaisesRegex(ad.AdapterError, r"unsupported.*--backpack"):
-            ad.compile_arguments(["--backpack", "Foo.bkp", "-outputdir", "Foo.out"])
+            ad.compile_arguments(list(shape))  # jar/default lane: unchanged refusal
+        for argv in (shape, ["--backpack", "Foo.bkp", "-fno-code", "-fwrite-interface", "-outputdir", "Foo.out"],
+                     ["-o", "Foo", "--backpack", "Foo.bkp", "-outputdir", "Foo.out"]):
+            self.assertIn("Foo.bkp", ad.compile_arguments(list(argv), backpack_lane=True))
+        for argv in (["--backpack", "Foo.bkp"], ["--backpack", "Foo.bkp", "-outputdir", "Bar.out"],
+                     ["--backpack", "../Foo.bkp", "-outputdir", "Foo.out"],
+                     ["--make", "--backpack", "Foo.bkp", "-outputdir", "Foo.out"]):
+            with self.assertRaisesRegex(ad.AdapterError, r"unsupported.*--backpack"):
+                ad.compile_arguments(list(argv), backpack_lane=True)
 
     def test_negative_runner_shared_identity_refuses(self):
+        self.assertEqual(rn.validate_always_flags_for_multimod("-O1 -v0"), "-O1 -v0")
         for flags in ("-this-package-name p1", "-this-package-name=p1",
                       "-reexported-module Data.Text", "--backpack Foo.bkp"):
             with self.subTest(flags=flags):

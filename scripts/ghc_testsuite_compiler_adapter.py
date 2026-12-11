@@ -2557,7 +2557,8 @@ def _expand_response_args(argv: list[str], _stack: tuple = (),
 
 
 def compile_arguments(argv: list[str],
-                      installed: object = None) -> list[str]:
+                      installed: object = None,
+                      backpack_lane: bool = False) -> list[str]:
     """Translate structural link mode only; never drop an explicit GHC flag.
 
     Sole exception: the exact ``-static`` / ``-fPIC`` native-linkage
@@ -2568,6 +2569,11 @@ def compile_arguments(argv: list[str],
     :func:`installed_package_units`): genuine boot units resolved
     from the active package-db / bootlib index ride beside the
     adapter profile; ``None`` keeps the profile-only default.
+    ``backpack_lane`` defaults off (the jar lane has no Backpack
+    elaboration, so ``--backpack`` keeps its lane refusal); only a
+    bound native GHC target enables it, and then only the exact
+    upstream ``simple_build`` backpack shape rides (see Note
+    [W294 native-target Backpack shape]).
 
     Exact spelling allowlist only: the four hiefile-cluster spellings
     (the typecheck-only spelling, the two IDE-info spellings, and the
@@ -2709,11 +2715,14 @@ def compile_arguments(argv: list[str],
     ``-pgmL``, ``-D`` / ``-U`` / ``-I``, ``-optP*`` / ``-optl*`` /
     non-warning ``-optc`` payloads -- safe C warning controls ride
     via ``_is_optc_warning`` / the ``-optc`` value flag instead),
-    ``--backpack`` (no Backpack elaboration on this
-    lane; the unit-identity companions ``-unit-id`` /
+    ``--backpack`` (no Backpack elaboration on the jar lane; the
+    unit-identity companions ``-unit-id`` /
     ``-instantiated-with``, space and ``=`` spellings, refuse on the
     same lane signal instead of riding or rewriting -- see Note
-    [Adapter Backpack unit-flag lane refusal]), JVM-style ``-Xss`` /
+    [Adapter Backpack unit-flag lane refusal] -- while the exact
+    upstream backpack shape rides only on the native-target lane
+    behind ``backpack_lane``; see Note [W294 native-target
+    Backpack shape]), JVM-style ``-Xss`` /
     ``-Xmx``, unpinned/unknown
     ``-W`` spellings (``-Wfoo``, ``-Wbar``, ``-Wfoobar``,
     warning-group categories -- the deliberate invalid-warning probes
@@ -2770,6 +2779,9 @@ def compile_arguments(argv: list[str],
     output, make_seen, opt_seen = None, False, False
     compile_only = False
     unit_at_seen = False
+    backpack_seen = False
+    backpack_stem = None
+    backpack_outputdir_seen = False
     index = 0
     while index < len(argv):
         arg = argv[index]
@@ -3393,8 +3405,65 @@ def compile_arguments(argv: list[str],
             # lane on this target. The refusal names the lane and its
             # exit-2 usage signal so harness classifiers keep firing
             # on it instead of on a generic flag message.
-            raise AdapterError('unsupported --backpack lane: Backpack elaboration '
-                               'has no JVM target lane (fail closed)')
+            #
+            # Note [W294 native-target Backpack shape]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # The bound compiler matters: the jar wrapper's pinned
+            # frontend parses dynamic flags only and reports
+            # ``unrecognised flag: --backpack`` (probed live), so
+            # the jar lane keeps the refusal above byte-identical.
+            # A bound *native* GHC target is the real ``ghc``
+            # binary, whose top level owns Backpack elaboration --
+            # refusing the shape there only killed valid rows at
+            # this seam. Behind the default-off ``backpack_lane``
+            # (enabled by :func:`main` for ``NativeTarget`` only)
+            # exactly the upstream emission rides: ``--backpack``
+            # first (or right after ``-o <name>``), one bare
+            # ``<stem>.bkp`` recipe in the invocation directory,
+            # no ``--make``/``-c``/unit pair before it, and the
+            # matching ``-outputdir <stem>.out`` later (validated
+            # at the profile check below). Every other shape --
+            # missing/flag-led/traversing recipe, stem mismatch,
+            # duplicate lane -- refuses fail-closed on the same
+            # lane signal. The bound GHC validates the recipe and
+            # its signatures loudly; paths never escape the test
+            # directory through this lane.
+            if not backpack_lane:
+                raise AdapterError('unsupported --backpack lane: Backpack elaboration '
+                                   'has no JVM target lane (fail closed)')
+            _at_head = index == 0 or (index == 2 and argv[0] == '-o')
+            if backpack_seen or not _at_head or make_seen or compile_only \
+                    or unit_at_seen or sources:
+                raise AdapterError('unsupported --backpack lane: Backpack elaboration '
+                                   'has no JVM target lane (fail closed)')
+            index += 1
+            if index >= len(argv) or '/' in argv[index] \
+                    or not argv[index].endswith('.bkp') \
+                    or not _is_working_dir_value(argv[index][:-4]) \
+                    or (output is not None and argv[index][:-4] != output):
+                raise AdapterError('unsupported --backpack lane: Backpack elaboration '
+                                   'has no JVM target lane (fail closed)')
+            backpack_seen = True
+            backpack_stem = argv[index][:-4]
+            sources.append(argv[index])
+            forwarded.extend(['--backpack', argv[index]])
+        elif arg == '-outputdir' and backpack_lane and backpack_seen:
+            # See Note [W294 native-target Backpack shape]: only the
+            # exact upstream pair rides -- one ``-outputdir
+            # <stem>.out`` (space form, stem shared with the recipe,
+            # safe relative word) on the gated lane. Every other
+            # ``-outputdir`` shape (jar lane, ``=``-joined, stem
+            # mismatch, duplicate, missing value) keeps the generic
+            # fail-closed refusal below; the profile check refuses
+            # a backpack lane whose pair never arrives.
+            index += 1
+            if backpack_outputdir_seen or index >= len(argv) \
+                    or argv[index] != backpack_stem + '.out' \
+                    or not _is_working_dir_value(argv[index]):
+                raise AdapterError('unsupported --backpack lane: Backpack elaboration '
+                                   'has no JVM target lane (fail closed)')
+            backpack_outputdir_seen = True
+            forwarded.extend([arg, argv[index]])
         elif _is_language_toggle(arg):
             forwarded.append(arg)  # GHC language toggle; pinned frontend validates
         elif arg == '-package':
@@ -3680,7 +3749,17 @@ def compile_arguments(argv: list[str],
         else:
             raise AdapterError(f'unsupported source/input {arg!r}; initial .hs link profile only')
         index += 1
-    if compile_only:
+    if backpack_seen:
+        # See Note [W294 native-target Backpack shape]: the gated
+        # lane is complete only with its matching ``-outputdir``
+        # pair and exactly the one recipe source; ``--make``/``-c``
+        # arriving later, a second positional, or a missing pair
+        # refuses on the lane signal instead of riding half-shaped.
+        if make_seen or compile_only or not backpack_outputdir_seen \
+                or len(sources) != 1:
+            raise AdapterError('unsupported --backpack lane: Backpack elaboration '
+                               'has no JVM target lane (fail closed)')
+    elif compile_only:
         # See Note [Adapter compile-only lane]: the link profile
         # (exactly one .hs plus explicit -o) does not apply -- GHC
         # -c compiles each named module with no link step, and -o is
@@ -5088,8 +5167,14 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         # ``template-haskell`` / ``ghc-boot-th`` / ``ghc-internal``
         # ride instead of refusing as ``cannot satisfy`` downstream.
         evidence = installed_package_units(env, target)
+        # See Note [W294 native-target Backpack shape]: only a bound
+        # native GHC target (the real ``ghc`` binary, whose top level
+        # owns Backpack elaboration) enables the gated shape; the
+        # jar lane keeps the default lane refusal.
         forwarded = restore_no_link_make(
-            args, compile_arguments(args, installed=evidence))
+            args, compile_arguments(
+                args, installed=evidence,
+                backpack_lane=isinstance(target, NativeTarget)))
         profile = _absolute(env.get(PROFILE_ENV, ''), PROFILE_ENV)
         if not profile.is_file():
             raise AdapterError('compiler sandbox profile is unavailable')
