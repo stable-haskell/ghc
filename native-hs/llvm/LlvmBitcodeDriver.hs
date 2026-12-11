@@ -472,7 +472,20 @@ bitcodeHook he dflags mbMod srtStream = do
       dusL replay
 #endif
   let bcPath = heOutDir he </> name <.> "bc"
-  atomicWriteFile bcPath bs
+  -- Note [W281 Checked Per-Module Emission]: the Cmm lane's bytes
+  -- come from a single 'encodeModule' inside 'cmmStreamToBitcodeThin';
+  -- re-encode through the double-encode determinism gate here (as
+  -- the --from-bmstg and --link-bc lanes already do) and refuse to
+  -- write the file if the two encodings disagree. Multi-CAF modules
+  -- (many mutable closure globals plus const rodata) therefore ship
+  -- only byte-identical, name-sorted bitcode; the writer-side sort
+  -- in 'canonicalModule' is what makes the re-encode agree.
+  let bsChecked = encodeModuleChecked modul
+  unless (bsChecked == bs) $ liftIO $ do
+    hPutStrLn stderr
+      ("llvm-bitcode-driver: nondeterministic bitcode encoding for module " ++ name)
+    exitWith (ExitFailure 1)
+  atomicWriteFile bcPath bsChecked
   atomicModifyIORef' (heEmitted he) (\ms -> (Set.insert name ms, ()))
   -- Note [W280 linked .bc accumulation]: keep the lowered module
   -- itself (not just its name) so --link-bc can merge the whole

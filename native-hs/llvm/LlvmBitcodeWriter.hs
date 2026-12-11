@@ -2756,8 +2756,15 @@ encodeModule m0 = checkTargetTripleLayout m `seq` checkModuleAudit m `seq` check
       Just _ -> emitFunction env0 (buildFuncEnv env0 (envNames env0) base0 f) f
 
 -- | Write a module to a @.bc@ file.
+--
+-- Note [W281 Checked File Emission]: file emission goes through
+-- 'encodeModuleChecked' (not a single 'encodeModule'), so every
+-- @.bc@ written to disk -- including multi-CAF modules whose many
+-- mutable closure globals and const rodata globals are canonicalised
+-- by name in 'canonicalModule' -- is proven byte-deterministic at
+-- the emission point rather than trusted blindly.
 writeBitcodeFile :: FilePath -> LlvmModule -> IO ()
-writeBitcodeFile path m = BS.writeFile path (encodeModule m)
+writeBitcodeFile path m = BS.writeFile path (encodeModuleChecked m)
 
 -- Note [W278 Deterministic Re-encode]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
