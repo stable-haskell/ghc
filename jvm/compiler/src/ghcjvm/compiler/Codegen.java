@@ -713,6 +713,14 @@ final class Codegen {
       MethodTypeDesc.of(CD_String, CD_String);
   static final MethodTypeDesc MT_DIRECTORY_WRITE_REALPATH =
       MethodTypeDesc.of(CD_ADDR, CD_ADDR, CD_String);
+  /** W280-s1b: {@code DirectoryAndProcessOps} two-path legs ({@code renamePath}/{@code symlinkPath}). */
+  static final MethodTypeDesc MT_DIRECTORY_INT2_STRING =
+      MethodTypeDesc.of(CD_int, CD_String, CD_String);
+  /** W280-s1b: {@code DirectoryAndProcessOps.getcwd()} leg. */
+  static final MethodTypeDesc MT_DIRECTORY_GETCWD = MethodTypeDesc.of(CD_String);
+  /** W280-s1b: {@code DirectoryAndProcessOps.readlinkPath(String)} leg. */
+  static final MethodTypeDesc MT_DIRECTORY_READLINK =
+      MethodTypeDesc.of(CD_String, CD_String);
   /** W275-s1b: {@code DirectoryAndProcessOps} process legs ({@code (long) -> int}). */
   static final MethodTypeDesc MT_PROCESS_OP = MethodTypeDesc.of(CD_int, CD_long);
   /** W275-s1b: {@code Addr.writeInt32OffAt(long, long)} for process out-pointers. */
@@ -29775,6 +29783,13 @@ final class Codegen {
       emitDirUnlink(op, k, m);
     } else if (Admission.DIR_REALPATH_LABEL.equals(label)) {
       emitDirRealpath(op, k, m);
+    } else if (Admission.DIR_RMDIR_LABEL.equals(label)
+        || Admission.DIR_RENAME_LABEL.equals(label)
+        || Admission.DIR_SYMLINK_LABEL.equals(label)
+        || Admission.DIR_GETCWD_LABEL.equals(label)
+        || Admission.DIR_READLINK_LABEL.equals(label)) {
+      // W280-s1b: residual unix/directory path rows onto RTS legs.
+      emitDirPathForeign(op, k, m);
     } else if (Admission.DEBUG_ERR_LN_LABEL.equals(label)) {
       emitDebugErrLn(op, k, m);
     } else if (Admission.DEBUG_LN_LABEL.equals(label)) {
@@ -31574,6 +31589,159 @@ final class Codegen {
     Local out = m.alloc(true);
     cb.astore(out.slot());
     deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /** W280-s1b: decode one Addr# path arg into a fresh String local. */
+  private Local dirPathStringArg(Arg a, Method m, String label) throws Failure {
+    Val path = argVal(a, m);
+    if (!path.ref()) {
+      throw new Failure(label + " argument lanes");
+    }
+    CodeBuilder cb = m.cb;
+    load(path, cb);
+    cb.checkcast(CD_ADDR);
+    Local addrSlot = m.alloc(true);
+    cb.astore(addrSlot.slot());
+    cb.aload(addrSlot.slot());
+    cb.invokestatic(CD_CSTRINGOPS, "decodeCString", MT_CSTRINGOPS_DECODE);
+    Local out = m.alloc(true);
+    cb.astore(out.slot());
+    return out;
+  }
+
+  /** W280-s1b: load one Addr# arg into a fresh Addr local. */
+  private Local dirPathAddrArg(Arg a, Method m, String label) throws Failure {
+    Val v = argVal(a, m);
+    if (!v.ref()) {
+      throw new Failure(label + " argument lanes");
+    }
+    CodeBuilder cb = m.cb;
+    load(v, cb);
+    cb.checkcast(CD_ADDR);
+    Local out = m.alloc(true);
+    cb.astore(out.slot());
+    return out;
+  }
+
+  /**
+   * W280-s1b residual dir-path rows onto the synchronous
+   * {@code DirectoryAndProcessOps} legs: {@code rmdir} (one decoded
+   * path, int result), {@code rename}/{@code symlink} (two decoded
+   * paths in C argument order, int result), {@code getcwd} (live cwd
+   * string written into the caller buffer, answering the buffer or
+   * {@code nullAddr#} through {@code writeRealpathBuffer}), and
+   * {@code readlink} (target string written into the caller buffer;
+   * the written length answers as int32, while a null resolution or a
+   * target that does not fit the word64 size lane fails closed with
+   * {@code -1} instead of a silent truncation). Admission has already
+   * refused every other shape; the guards below stay as backstops.
+   */
+  private void emitDirPathForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    boolean rmdir = Admission.DIR_RMDIR_LABEL.equals(label);
+    boolean rename = Admission.DIR_RENAME_LABEL.equals(label);
+    boolean symlink = Admission.DIR_SYMLINK_LABEL.equals(label);
+    boolean getcwd = Admission.DIR_GETCWD_LABEL.equals(label);
+    boolean readlink = Admission.DIR_READLINK_LABEL.equals(label);
+    if ((!rmdir && !rename && !symlink && !getcwd && !readlink)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != (rmdir ? 2 : getcwd || rename || symlink ? 3 : 4)
+        || (getcwd ? !List.of(Rep.ADDR).equals(op.resultReps())
+            : !List.of(Rep.INT32).equals(op.resultReps()))) {
+      throw refuseForeignReached(label);
+    }
+    if (!zeroWidthArg(op.args().get(op.args().size() - 1), m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 384);
+    CodeBuilder cb = m.cb;
+    if (rmdir) {
+      Local path = dirPathStringArg(op.args().get(0), m, label);
+      cb.aload(path.slot());
+      cb.invokestatic(CD_DIRECTORYANDPROCESSOPS, "rmdir", MT_DIRECTORY_UNLINK);
+      Local result = m.alloc(false);
+      cb.i2l();
+      cb.lstore(result.slot());
+      deliver(List.of(new Val(result, null)), k, m);
+      return;
+    }
+    if (rename || symlink) {
+      Local from = dirPathStringArg(op.args().get(0), m, label);
+      Local to = dirPathStringArg(op.args().get(1), m, label);
+      cb.aload(from.slot());
+      cb.aload(to.slot());
+      cb.invokestatic(CD_DIRECTORYANDPROCESSOPS,
+          rename ? "renamePath" : "symlinkPath", MT_DIRECTORY_INT2_STRING);
+      Local result = m.alloc(false);
+      cb.i2l();
+      cb.lstore(result.slot());
+      deliver(List.of(new Val(result, null)), k, m);
+      return;
+    }
+    if (getcwd) {
+      Local buf = dirPathAddrArg(op.args().get(0), m, label);
+      Val size = argVal(op.args().get(1), m);
+      if (size.ref()) {
+        throw new Failure(label + " argument lanes");
+      }
+      cb.invokestatic(CD_DIRECTORYANDPROCESSOPS, "getcwd", MT_DIRECTORY_GETCWD);
+      Local cwd = m.alloc(true);
+      cb.astore(cwd.slot());
+      cb.aload(buf.slot());
+      cb.aload(cwd.slot());
+      cb.invokestatic(
+          CD_DIRECTORYANDPROCESSOPS, "writeRealpathBuffer", MT_DIRECTORY_WRITE_REALPATH);
+      Local out = m.alloc(true);
+      cb.astore(out.slot());
+      deliver(List.of(new Val(out, null)), k, m);
+      return;
+    }
+    // readlink(addr, addr, word64, void#) -> int32
+    Local path = dirPathStringArg(op.args().get(0), m, label);
+    Local buf = dirPathAddrArg(op.args().get(1), m, label);
+    Val sizeVal = argVal(op.args().get(2), m);
+    if (sizeVal.ref()) {
+      throw new Failure(label + " argument lanes");
+    }
+    Local size = m.alloc(false);
+    load(sizeVal, cb);
+    cb.lstore(size.slot());
+    cb.aload(path.slot());
+    cb.invokestatic(CD_DIRECTORYANDPROCESSOPS, "readlinkPath", MT_DIRECTORY_READLINK);
+    Local target = m.alloc(true);
+    cb.astore(target.slot());
+    cb.aload(buf.slot());
+    cb.aload(target.slot());
+    cb.invokestatic(
+        CD_DIRECTORYANDPROCESSOPS, "writeRealpathBuffer", MT_DIRECTORY_WRITE_REALPATH);
+    Local written = m.alloc(true);
+    cb.astore(written.slot());
+    Local result = m.alloc(false);
+    cb.ldc(-1L);
+    cb.lstore(result.slot());
+    Label done = cb.newLabel();
+    Label fits = cb.newLabel();
+    cb.aload(written.slot());
+    cb.invokestatic(CD_ADDR, "nullAddr", MT_ADDR_NULLADDR);
+    cb.if_acmpne(fits);
+    cb.goto_(done);
+    cb.labelBinding(fits);
+    Local len = m.alloc(false);
+    cb.aload(buf.slot());
+    cb.invokestatic(CD_CSTRINGOPS, "strlen", MT_CSTRINGOPS_STRLEN);
+    cb.lstore(len.slot());
+    cb.lload(len.slot());
+    cb.lload(size.slot());
+    cb.lcmp();
+    cb.ifge(done);
+    cb.lload(len.slot());
+    cb.lstore(result.slot());
+    cb.labelBinding(done);
+    cb.lload(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
   }
 
   /**

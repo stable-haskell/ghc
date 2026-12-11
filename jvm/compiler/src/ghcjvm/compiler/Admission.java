@@ -583,6 +583,30 @@ public final class Admission {
   static final String DIR_REALPATH_LABEL = "realpath";
 
   /**
+   * W280-s1b residual dir-path rows: the exact {@code foreign ccall unsafe
+   * static} functions {@code rmdir(addr, void#) -> int32},
+   * {@code rename(addr, addr, void#) -> int32},
+   * {@code symlink(addr, addr, void#) -> int32},
+   * {@code getcwd(addr, word64, void#) -> addr}, and
+   * {@code readlink(addr, addr, word64, void#) -> int32} observed in the
+   * pinned {@code unix-2.8.8.0} / {@code directory-1.3.10.0} closure JSTG
+   * (ByteString variants). Lowers to the synchronous
+   * {@link ghcjvm.rts.DirectoryAndProcessOps} legs ({@code rmdir},
+   * {@code renamePath} no-overwrite, {@code symlinkPath},
+   * {@code getcwd} + {@code writeRealpathBuffer},
+   * {@code readlinkPath} + {@code writeRealpathBuffer} + strlen with a
+   * fail-closed {@code -1} when the target does not fit the size lane).
+   * {@code mkdir} (no mode-honoring leg) and {@code chdir} (no cwd leg)
+   * stay refused, as do all safe/interruptible twins and every other
+   * conv, safety, target, label, function flag, arity, or rep.
+   */
+  static final String DIR_RMDIR_LABEL = "rmdir";
+  static final String DIR_RENAME_LABEL = "rename";
+  static final String DIR_SYMLINK_LABEL = "symlink";
+  static final String DIR_GETCWD_LABEL = "getcwd";
+  static final String DIR_READLINK_LABEL = "readlink";
+
+  /**
    * W257 RTS-diagnostic row: the pinned {@code foreign ccall unsafe
    * static} function {@code debugErrLn :: MutableByteArray# RealWorld
    * -> IO ()} of {@code GHC.Internal.Debug} ({@code (unlifted, void#)
@@ -3451,7 +3475,7 @@ public final class Admission {
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdSetErrno(op) || timerManagerControlFd(op) || ioManagerWakeupFd(op) || ioManagerControlFd(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || sptForeign(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
           || freeHaskellFunPtrForeign(op) || createAdjustorForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdLseek64(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fcntlOfdLock(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
-      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || debugErrLn(op) || debugLn(op) || getpidForeign(op) || pollFdWait(op) || kqueueFdWait(op) || keventFdWait(op) || pipe2Foreign(op) || processForeign(op) || asciiForeign(op) || textForeign(op)) {
+      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || dirPathForeign(op) || debugErrLn(op) || debugLn(op) || getpidForeign(op) || pollFdWait(op) || kqueueFdWait(op) || keventFdWait(op) || pipe2Foreign(op) || processForeign(op) || asciiForeign(op) || textForeign(op)) {
                 boolean adjustor = createAdjustorForeign(op);
                 for (int ai = 0; ai < op.args().size(); ai++) {
                   Arg a = op.args().get(ai);
@@ -5974,6 +5998,60 @@ public final class Admission {
         return false;
       }
       List<Rep> token = argReps(op.args().get(2));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * W280-s1b residual dir-path rows (see {@link #DIR_RMDIR_LABEL}):
+     * exact {@code foreign ccall unsafe static} shapes under the five
+     * pinned labels. {@code rmdir} is {@code (addr, void#) -> int32};
+     * {@code rename}/{@code symlink} are {@code (addr, addr, void#) ->
+     * int32}; {@code getcwd} is {@code (addr, word64, void#) -> addr};
+     * {@code readlink} is {@code (addr, addr, word64, void#) -> int32}.
+     * Any other label, conv, safety, target, function flag, arity, or
+     * rep stays refused.
+     */
+    boolean dirPathForeign(OpE op) {
+      Op o = op.op();
+      String label = o.name();
+      boolean rmdir = DIR_RMDIR_LABEL.equals(label);
+      boolean rename = DIR_RENAME_LABEL.equals(label);
+      boolean symlink = DIR_SYMLINK_LABEL.equals(label);
+      boolean getcwd = DIR_GETCWD_LABEL.equals(label);
+      boolean readlink = DIR_READLINK_LABEL.equals(label);
+      if ((!rmdir && !rename && !symlink && !getcwd && !readlink)
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())) {
+        return false;
+      }
+      if (rmdir) {
+        if (op.args().size() != 2 || !ONE_INT32.equals(op.resultReps())
+            || !ONE_ADDR.equals(argReps(op.args().get(0)))) {
+          return false;
+        }
+      } else if (rename || symlink) {
+        if (op.args().size() != 3 || !ONE_INT32.equals(op.resultReps())
+            || !ONE_ADDR.equals(argReps(op.args().get(0)))
+            || !ONE_ADDR.equals(argReps(op.args().get(1)))) {
+          return false;
+        }
+      } else if (getcwd) {
+        if (op.args().size() != 3 || !ONE_ADDR.equals(op.resultReps())
+            || !ONE_ADDR.equals(argReps(op.args().get(0)))
+            || !ONE_WORD64.equals(argReps(op.args().get(1)))) {
+          return false;
+        }
+      } else {
+        if (op.args().size() != 4 || !ONE_INT32.equals(op.resultReps())
+            || !ONE_ADDR.equals(argReps(op.args().get(0)))
+            || !ONE_ADDR.equals(argReps(op.args().get(1)))
+            || !ONE_WORD64.equals(argReps(op.args().get(2)))) {
+          return false;
+        }
+      }
+      List<Rep> token = argReps(op.args().get(op.args().size() - 1));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 
