@@ -348,20 +348,98 @@ public final class IntFamily implements PrimopFamilySpi {
         cb.ladd();
       }
       cb.lstore(r[0]);
-      cb.lload(a[0]);
-      cb.lload(a[1]);
-      cb.lxor();
-      if (!subtract) {
-        EmitterSupport.bitwiseNot(cb);
-      }
-      cb.lload(a[0]);
-      cb.lload(r[0]);
-      cb.lxor();
-      cb.land();
-      cb.bipush(63);
-      cb.lushr();
+      overflowFlag(cb, a[0], a[1], r[0], subtract);
       cb.lstore(r[1]);
     };
+  }
+
+  /**
+   * Signed-overflow flag as a {@code long} 0/1 on the stack (the extracted
+   * tail of {@link #signedOverflow}, byte-identical sequence): both operands
+   * and the already-stored truncated result are
+   * reloaded, the sign-agreement xor chain is ANDed, and {@code >>>63}
+   * folds it to exactly 0 or 1.
+   */
+  private static void overflowFlag(CodeBuilder cb, int argA, int argB,
+      int resultSlot, boolean subtract) {
+    cb.lload(argA);
+    cb.lload(argB);
+    cb.lxor();
+    if (!subtract) {
+      EmitterSupport.bitwiseNot(cb);
+    }
+    cb.lload(argA);
+    cb.lload(resultSlot);
+    cb.lxor();
+    cb.land();
+    cb.bipush(63);
+    cb.lushr();
+  }
+
+  private static void checkIntSlot(String op, int position, int slot) {
+    if (slot < 0 || slot > MAX_LOCAL) {
+      throw refuseSlot(op, "arg", position, slot);
+    }
+  }
+
+  /**
+   * W288 fused add/sub-with-overflow scrutinee: store the truncated result
+   * to {@code resultSlot} and leave the overflow flag as an {@code int} 0/1
+   * on the stack ({@code l2i} of the {@link #overflowFlag} long), so a
+   * following {@code case} branches on the stacked flag instead of a
+   * flag store/reload round trip through a second result slot. Slots and
+   * builder are validated before any emission.
+   */
+  public static void emitAddSubIntCSelect(CodeBuilder cb, boolean subtract,
+      int argA, int argB, int resultSlot) {
+    checkIntSlot("emitAddSubIntCSelect", 0, argA);
+    checkIntSlot("emitAddSubIntCSelect", 1, argB);
+    checkIntSlot("emitAddSubIntCSelect", 2, resultSlot);
+    if (cb == null) {
+      throw refuseNull("emitAddSubIntCSelect");
+    }
+    cb.lload(argA);
+    cb.lload(argB);
+    if (subtract) {
+      cb.lsub();
+    } else {
+      cb.ladd();
+    }
+    cb.lstore(resultSlot);
+    overflowFlag(cb, argA, argB, resultSlot, subtract);
+    cb.l2i();
+  }
+
+  /**
+   * W288 fused {@code mulIntMayOflo#} dual branch: store the truncated low
+   * product to {@code lowSlot}, then jump straight to {@code isTrue} iff
+   * the exact sign-extension test fails (high differs from
+   * {@code low >> 63}), else to {@code isFalse}. No 0/1 flag word is
+   * materialized for a following {@code case} scrutinee. Slots, labels
+   * and builder are validated before any emission.
+   */
+  public static void emitMulIntMayOfloBranches(CodeBuilder cb, int argA, int argB,
+      int lowSlot, java.lang.classfile.Label isTrue,
+      java.lang.classfile.Label isFalse) {
+    checkIntSlot("emitMulIntMayOfloBranches", 0, argA);
+    checkIntSlot("emitMulIntMayOfloBranches", 1, argB);
+    checkIntSlot("emitMulIntMayOfloBranches", 2, lowSlot);
+    if (cb == null || isTrue == null || isFalse == null) {
+      throw refuseNull("emitMulIntMayOfloBranches");
+    }
+    cb.lload(argA);
+    cb.lload(argB);
+    cb.lmul();
+    cb.lstore(lowSlot);
+    cb.lload(argA);
+    cb.lload(argB);
+    cb.invokestatic(EmitterSupport.CD_MATH, "multiplyHigh", EmitterSupport.JJ_J);
+    cb.lload(lowSlot);
+    cb.bipush(63);
+    cb.lshr();
+    cb.lcmp();
+    cb.ifne(isTrue);
+    cb.goto_(isFalse);
   }
 
   @Override

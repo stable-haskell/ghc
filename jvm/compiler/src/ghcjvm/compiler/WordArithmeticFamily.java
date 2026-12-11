@@ -197,6 +197,67 @@ public final class WordArithmeticFamily implements PrimopFamilySpi {
   }
 
   /**
+   * W288 fused word carry-select: the unsigned carry/borrow flag as an
+   * {@code int} 0/1 on the stack ({@code compareUnsigned} then {@code
+   * >>>31}, no {@code i2l} widening and no flag store) for a following
+   * {@code case} scrutinee. Slots and builder are validated before any
+   * emission, as in {@link #emitWordCarryBranch}.
+   */
+  public static void emitWordCarrySelect(CodeBuilder cb, boolean subtract,
+      int argA, int argB) {
+    checkWordCmpSlots("emitWordCarrySelect", argA, argB);
+    Objects.requireNonNull(cb,
+        "wordarithmetic emitWordCarrySelect builder must not be null");
+    emitWordUnsignedCmp(cb, subtract, argA, argB);
+    cb.bipush(31);
+    cb.iushr();
+  }
+
+  /**
+   * W288 fused unsigned word shift-select: shift the word in {@code
+   * valSlot} by the {@code Int#} count in {@code shiftSlot} (narrowed with
+   * {@code l2i}, the {@code EmitterSupport.shift} shape) and leave the
+   * shifted {@code Word#} on the stack -- no result store/reload round
+   * trip when a {@code case} scrutinee consumes it directly. Slots and
+   * builder are validated before any emission.
+   */
+  public static void emitWordShiftSelect(CodeBuilder cb, boolean logicalRight,
+      int valSlot, int shiftSlot) {
+    checkWordCmpSlots("emitWordShiftSelect", valSlot, shiftSlot);
+    Objects.requireNonNull(cb,
+        "wordarithmetic emitWordShiftSelect builder must not be null");
+    cb.lload(valSlot);
+    cb.lload(shiftSlot);
+    cb.l2i();
+    if (logicalRight) {
+      cb.lushr();
+    } else {
+      cb.lshl();
+    }
+  }
+
+  /**
+   * W288 fused {@code timesWord2#} word-select: leave the high (unsigned
+   * multiply-high) or low (truncated product) word of {@code aSlot} times
+   * {@code bSlot} on the stack, skipping the other result store when a
+   * {@code case} scrutinee consumes only one half. Slots and builder are
+   * validated before any emission.
+   */
+  public static void emitTimesWord2Select(CodeBuilder cb, boolean high,
+      int argA, int argB) {
+    checkWordCmpSlots("emitTimesWord2Select", argA, argB);
+    Objects.requireNonNull(cb,
+        "wordarithmetic emitTimesWord2Select builder must not be null");
+    cb.lload(argA);
+    cb.lload(argB);
+    if (high) {
+      cb.invokestatic(EmitterSupport.CD_MATH, "unsignedMultiplyHigh", EmitterSupport.JJ_J);
+    } else {
+      cb.lmul();
+    }
+  }
+
+  /**
    * W279 fused carry-branch: branch to {@code isCarry} iff the unsigned
    * carry ({@code subtract == false}: truncated sum wrapped below its
    * first addend) or borrow ({@code subtract == true}: {@code a < b}

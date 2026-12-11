@@ -283,6 +283,40 @@ public final class CompareFamily implements PrimopFamilySpi {
     cb.goto_(isFalse);
   }
 
+  /** Cold name gate so fused signed sequences refuse before any emission. */
+  private static void checkCmpName(String name) {
+    switch (name) {
+      case "==#", "/=#", "<#", "<=#", ">#", ">=#" -> { }
+      default -> throw refuseCmp(name);
+    }
+  }
+
+  /**
+   * W288 fused signed compare-select by slots: {@code lload}/{@code lload}/
+   * {@code lcmp} plus {@link #selectCmp}, leaving the {@code Int#} 0/1 as a
+   * {@code long} on the stack -- no result store/reload round trip and no
+   * branch-over-constant hop for a following {@code case} scrutinee that
+   * consumes the flag as a word. Slot form of {@code selectCmp} (which
+   * expects the {@code lcmp} int already stacked); name, slots and builder
+   * are validated before any emission, so bogus shapes refuse fail-closed.
+   */
+  public static void emitSignedCmpSelect(CodeBuilder cb, String name, int argA, int argB) {
+    checkCmpName(name);
+    if (argA < 0 || argA > MAX_LOCAL) {
+      throw refuseSlot("emitSignedCmpSelect", "arg", 0, argA);
+    }
+    if (argB < 0 || argB > MAX_LOCAL) {
+      throw refuseSlot("emitSignedCmpSelect", "arg", 1, argB);
+    }
+    if (cb == null) {
+      throw new IllegalArgumentException(
+          "compare emitSignedCmpSelect builder must not be null");
+    }
+    signedCmp(cb, argA, argB);
+    selectCmp(cb, name);
+    cb.i2l();
+  }
+
   /** Load two word slots and {@code lcmp}: overflow-free signed order. */
   private static void signedCmp(CodeBuilder cb, int argA, int argB) {
     cb.lload(argA);
