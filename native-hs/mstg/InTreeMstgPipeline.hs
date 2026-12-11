@@ -1528,9 +1528,16 @@ lowerFfiNative mm = do
     ffiOp (MForeignDynamic conv safety) _args _reps _ty =
       Left ("ffi-native: dynamic foreign call refused (conv " ++ conv
         ++ ", safety " ++ safety ++ "): no static C symbol to lower")
-    ffiOp (MForeignStatic conv safety label isFun) args reps ty = do
-      prim <- ffiPrimName conv safety label isFun args reps
-      Right (MOp (MPrimOp prim) (init args) reps ty)
+    ffiOp (MForeignStatic conv safety label isFun) args reps ty
+      | label == "rintDouble" && conv == "ccall"
+      , safety `elem` ["safe", "unsafe"] && isFun
+      , [r] <- reps, repSpelling r == "double"
+      , [xarg, MVarArg stId] <- args
+      , miName stId `elem` ["void#", "realWorld#"] =
+          Right (rintExpr xarg)
+      | otherwise = do
+          prim <- ffiPrimName conv safety label isFun args reps
+          Right (MOp (MPrimOp prim) (init args) reps ty)
     ffiPrimName conv safety label isFun args reps
       | conv /= "ccall" =
           Left ("ffi-native: foreign conv refused: " ++ conv ++ " " ++ label)
@@ -1563,6 +1570,49 @@ lowerFfiNative mm = do
         hasStateToken = case lastMay args of
           Just (MVarArg i) -> miName i `elem` ["void#", "realWorld#"]
           _ -> False
+
+-- | Exact round-half-even rewrite for an admitted @rintDouble@ site
+-- (see Note [W281-s8c RintDouble Lowering]): a ladder of single-primop
+-- cases over already-lowered primops only -- @fabsDouble#@ magnitude,
+-- @double2Int#@ truncation, @-##@ fraction, @>##@\/@==##@ half tests,
+-- @remInt#@ parity, sign reapplication, @int2Double#@ result. The
+-- argument is a pure STG atom (variable or literal), reused freely.
+-- Documented boundary (the LLVM lane's, mirrored): magnitudes past
+-- the @Int#@ range saturate at @double2Int#@, NaN collapses to zero,
+-- and the sign of @-0.0@ is lost; in-range finite inputs match C
+-- @rint@ under the default round-to-nearest-even mode exactly.
+rintExpr :: MstgArg -> MstgExpr
+rintExpr xarg = go taken0
+  where
+    taken0 = case xarg of
+      MVarArg i -> Set.singleton i
+      MLitArg _ -> Set.empty
+    var b = MVarArg (binderIdent b)
+    halfLit = MLitArg (DoubleBits "3fe0000000000000")
+    zeroLit = MLitArg (DoubleBits "0000000000000000")
+    intLit :: Int -> MstgArg
+    intLit n = MLitArg (NumberLit "int" (show n))
+    headRep (r : _) = r
+    headRep [] = repIntM
+    step taken base reps name args cont =
+      let b = freshBinder taken base reps
+      in MCase (MOp (MPrimOp name) args reps Nothing) b (MPrimAlt (headRep reps))
+           [MstgAlt MDefaultAlt [] (cont (Set.insert (binderIdent b) taken) b)]
+    go taken = step taken "w281rintAbs" [repDoubleM] "fabsDouble#" [xarg] $ \t1 aB ->
+      step t1 "w281rintTrunc" [repIntM] "double2Int#" [var aB] $ \t2 tiB ->
+      step t2 "w281rintTruncD" [repDoubleM] "int2Double#" [var tiB] $ \t3 tdB ->
+      step t3 "w281rintFrac" [repDoubleM] "-##" [var aB, var tdB] $ \t4 fracB ->
+      step t4 "w281rintGt" [repIntM] ">##" [var fracB, halfLit] $ \t5 gtB ->
+      step t5 "w281rintEq" [repIntM] "==##" [var fracB, halfLit] $ \t6 eqB ->
+      step t6 "w281rintRem" [repIntM] "remInt#" [var tiB, intLit 2] $ \t7 remB ->
+      step t7 "w281rintNeg" [repIntM] "<##" [xarg, zeroLit] $ \t8 negB ->
+      step t8 "w281rintBase" [repIntM] "+#" [var tiB, var gtB] $ \t9 baseB ->
+      step t9 "w281rintAdj" [repIntM] "*#" [var eqB, var remB] $ \t10 adjB ->
+      step t10 "w281rintMag" [repIntM] "+#" [var baseB, var adjB] $ \t11 magB ->
+      step t11 "w281rintTwoNeg" [repIntM] "*#" [intLit 2, var negB] $ \t12 twoNegB ->
+      step t12 "w281rintSgn" [repIntM] "-#" [intLit 1, var twoNegB] $ \t13 sgnB ->
+      step t13 "w281rintRes" [repIntM] "*#" [var magB, var sgnB] $ \_ resB ->
+        MOp (MPrimOp "int2Double#") [var resB] [repDoubleM] Nothing
 
 -- Mutable-cell rewrite plans ('MutablePlan', 'mutablePlanFor') are
 -- classified in 'JvmClosureLower'; 'lowerMutablePrimops' below applies
@@ -1632,6 +1682,10 @@ repLiftedM = MstgRep "lifted"
 
 repIntM :: MstgRep
 repIntM = MstgRep "int"
+
+-- | Double result rep for the 'rintExpr' rewrite ladder.
+repDoubleM :: MstgRep
+repDoubleM = MstgRep "double"
 
 -- | One planned rewrite: sequential cell operations ending in the
 -- original continuation with the original result binders bound.
@@ -1822,10 +1876,24 @@ Java frame in this lane, so the masking distinction has no
 observable effect here. Everything else refuses fail-closed with
 no class bytes: dynamic sites carry no static label in MSTG (the
 RTS @FfiNative@ dynamic-signature path owns those), @capi@\/
-@interruptible@\/unknown symbols (including base-internal
-@rintDouble@, which has no exact primop lane) would otherwise be
+@interruptible@\/unknown symbols would otherwise be
 zero-stub miscompilations. The scan is total over the linked
 module, so fresh compiles and resumed units refuse identically.
+-}
+
+{-
+Note [W281-s8c RintDouble Lowering]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Base's @round@ for 'Double' reaches the pipeline as a foreign
+@rintDouble@ site, which this lane refused as having no exact
+primop lane, so every @round@ on a @Double@ benchmark refused
+fail-closed. 'rintExpr' admits exactly the pinned shape
+(@ccall@, safe\/unsafe, @[double]@ result, one value argument plus
+the state token) and rewrites it to the round-half-even ladder over
+primops the JVM lane already lowers exactly; every other shape
+under the label still refuses. Boundary (mirroring the LLVM lane):
+@Int#@ range saturation, NaN-to-zero, and @-0.0@ sign loss.
+See Note [W281-s8c RintDouble Lowering].
 -}
 
 -- | Verified @PE32+@ CIL @.dll@ bytes plus the runtimeconfig sidecar is
