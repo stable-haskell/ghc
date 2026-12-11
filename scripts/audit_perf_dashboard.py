@@ -617,11 +617,14 @@ def detect_flag_sprawl_retirements(registry: dict | None) -> list[dict]:
     are pinned exact (``FLAG_SPRAWL_KEEP_COUNTS``). Unknown buckets
     or kinds, malformed registries, duplicate ``(kind, name)`` or
     bare-name rows, rows without a rationale or with a negative /
-    non-integer ``production_reads``, resurrected retired toggles
-    (``RETIRED_FLAG_NAMES``), extra summary keys, and summary
-    counts that disagree with the flag rows fail closed as
-    ``CRITICAL``. ``None`` (no registry supplied) is clean by
-    construction.
+    non-integer ``production_reads`` — or, when present, a negative
+    / non-integer ``production_mentions`` / ``test_refs`` /
+    ``override_refs`` / ``hot_reads``, an empty ``default``, or a
+    non-list ``defining`` — whitespace-padded name/kind/bucket,
+    resurrected retired toggles (``RETIRED_FLAG_NAMES``), extra or
+    non-integer summary keys, and summary counts that disagree
+    with the flag rows fail closed as ``CRITICAL``. ``None`` (no
+    registry supplied) is clean by construction.
     """
     findings: list[dict] = []
 
@@ -676,6 +679,29 @@ def detect_flag_sprawl_retirements(registry: dict | None) -> list[dict]:
             crit(entry["name"],
                  f"A9: {entry['name']} production_reads={reads!r} "
                  "must be a non-negative integer")
+        for field in ("production_mentions", "test_refs",
+                      "override_refs", "hot_reads"):
+            if field in entry:
+                val = entry[field]
+                if (not isinstance(val, int) or isinstance(val, bool)
+                        or val < 0):
+                    crit(entry["name"],
+                         f"A9: {entry['name']} {field}={val!r} must "
+                         "be a non-negative integer")
+        if any(entry[k] != entry[k].strip()
+               for k in ("name", "kind", "bucket")):
+            crit(entry["name"],
+                 f"A9: {entry['name']!r} has whitespace-padded "
+                 "name/kind/bucket; refusing to pass drift")
+        if "default" in entry and (not isinstance(entry["default"], str)
+                                   or not entry["default"].strip()):
+            crit(entry["name"],
+                 f"A9: {entry['name']} default must be a non-empty "
+                 "string when present")
+        if "defining" in entry and not isinstance(entry["defining"], list):
+            crit(entry["name"],
+                 f"A9: {entry['name']} defining must be a list "
+                 "when present")
         if entry["name"] in RETIRED_FLAG_NAMES:
             crit(entry["name"],
                  f"A9: retired toggle {entry['name']} resurrected "
@@ -710,7 +736,7 @@ def detect_flag_sprawl_retirements(registry: dict | None) -> list[dict]:
                 **{b: buckets.get(b, 0) for b in _FLAG_SPRAWL_BUCKETS},
                 **{k: kinds.get(k, 0) for k in _FLAG_SPRAWL_KINDS}}
     for key, want in expected.items():
-        if summary.get(key) != want:
+        if type(summary.get(key)) is not int or summary.get(key) != want:
             crit(f"summary.{key}",
                  f"A9: summary {key}={summary.get(key)!r} != "
                  f"recomputed {want} (registry drift)")
@@ -1377,8 +1403,9 @@ def render_markdown_report(audit: dict, history: dict) -> str:
         "of production reads, `CRITICAL`), a registry total `>= 165`, "
         "keep-sets off their pinned exact counts, resurrected "
         "retired toggles, unknown buckets/kinds, duplicate rows, "
-        "rationale-less or negative-read rows, summary drift "
-        "(including extra keys), and malformed registries "
+        "rationale-less, negative/non-integer-count, padded-name, "
+        "or empty-default rows, non-integer or drifted summary "
+        "counts (including extra keys), and malformed registries "
         "(fail closed).",
         "",
     ]

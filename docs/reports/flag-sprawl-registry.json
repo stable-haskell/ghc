@@ -34,6 +34,64 @@
       "Makefile"
     ]
   },
+  "phase2_final_cleanup": {
+    "wave": "w281-s5a",
+    "finding": "final inspection: zero retire-commit-default and zero retire-dead rows remain; no further row is pruned in w281. The three override-only keeps below were inspected and deliberately retained with reasons (counts reported, not hidden); removing their script-side setters is outside the w281 allowed files.",
+    "retire_commit_default_rows": 0,
+    "retire_dead_rows": 0,
+    "retired_toggles": [
+      {
+        "name": "ghcjvm.fastRuntime",
+        "reason": "phase-2 prune (w263b/w278/w279): internal toggle retired, the committed default is the only behaviour; A9 pins any resurrected registry row as CRITICAL"
+      },
+      {
+        "name": "ghcjvm.rts.fastRuntime",
+        "reason": "phase-2 prune (w263b/w278/w279): internal toggle retired, the committed default is the only behaviour; A9 pins any resurrected registry row as CRITICAL"
+      },
+      {
+        "name": "ghcjvm.rts.xc",
+        "reason": "phase-2 prune (w263b/w278/w279): internal toggle retired, the committed default is the only behaviour; A9 pins any resurrected registry row as CRITICAL"
+      },
+      {
+        "name": "ghcjvm.validator",
+        "reason": "phase-2 prune (w263b/w278/w279): internal toggle retired, the committed default is the only behaviour; A9 pins any resurrected registry row as CRITICAL"
+      },
+      {
+        "name": "ghcjvm.codegen.tmc",
+        "reason": "phase-2 prune (w263b/w278/w279): internal toggle retired, the committed default is the only behaviour; A9 pins any resurrected registry row as CRITICAL"
+      },
+      {
+        "name": "ghcjvm.w34q.disable",
+        "reason": "phase-2 prune (w263b/w278/w279): internal toggle retired, the committed default is the only behaviour; A9 pins any resurrected registry row as CRITICAL"
+      }
+    ],
+    "override_only_keeps": [
+      {
+        "name": "ghcjvm.bench.metrics",
+        "bucket": "keep-diagnostic",
+        "production_reads": 0,
+        "production_mentions": 0,
+        "override_refs": 3,
+        "reason": "retained keep-diagnostic: production bench script sets it per fork (override-only; BenchLauncher sidecar consumer is external, no in-tree reader at w281)"
+      },
+      {
+        "name": "ghcjvm.profile",
+        "bucket": "keep-user",
+        "production_reads": 0,
+        "production_mentions": 0,
+        "override_refs": 17,
+        "reason": "retained keep-user: production profile script and bench tests set it (override-only; no in-tree JVM read found at w281), curated user contract"
+      },
+      {
+        "name": "ghcjvm.tracejit",
+        "bucket": "keep-diagnostic",
+        "production_reads": 0,
+        "production_mentions": 0,
+        "override_refs": 3,
+        "reason": "retained keep-diagnostic: production bench/nofib scripts pass it (override-only; no in-tree reader found at w281), curated diagnostic set"
+      }
+    ]
+  },
   "summary": {
     "total": 147,
     "keep-user": 47,
