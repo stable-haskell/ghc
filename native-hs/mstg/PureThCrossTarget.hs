@@ -41,6 +41,8 @@ module PureThCrossTarget
   , targetsAgreeOn
   , cacheHitsAcrossTargets
   , spliceDecl
+  , spliceDeclChecked
+  , validSpliceDeclName
   , mstgForTarget
   , renderXProof
   , XBackend (..)
@@ -52,11 +54,13 @@ module PureThCrossTarget
   , evalEpochCached
   ) where
 
+import Data.Char (isAlphaNum, isLower)
 import Data.Word (Word8)
 import MstgAst (MstgModule)
 import PureThAst
 import PureThBcoV2Eval
 import PureThCasCache
+import PureThParser (isReserved)
 import PureThReify
 
 -- | The seven cross-compilation targets. The order matches
@@ -227,6 +231,26 @@ cacheHitsAcrossTargets key
 spliceDecl :: String -> Integer -> Dec
 spliceDecl fun val =
   FunD (mkNameQ Nothing fun) [Clause [] (NormalB (LitE (IntegerL val))) []]
+
+-- | Whether a splice declaration name renders as a single valid
+-- function binding name: a lowercase-or-underscore-led identifier
+-- (alphanumerics, @_@, or @'@ thereafter) that is not a reserved
+-- word. Qualified, constructor, digit-led, and whitespace-bearing
+-- names render to text that reparses as a different declaration.
+validSpliceDeclName :: String -> Bool
+validSpliceDeclName [] = False
+validSpliceDeclName s@(c : cs) =
+  (isLower c || c == '_')
+    && all (\x -> isAlphaNum x || x == '_' || x == '\'') cs
+    && not (isReserved s)
+
+-- | 'spliceDecl' with fail-closed name validation: malformed names
+-- are refused instead of rendering an unparsable declaration. Valid
+-- names produce exactly the 'spliceDecl' tree.
+spliceDeclChecked :: String -> Integer -> Either String Dec
+spliceDeclChecked fun val
+  | validSpliceDeclName fun = Right (spliceDecl fun val)
+  | otherwise = Left ("invalid splice declaration name: " ++ show fun)
 
 -- | Stamp the per-target MSTG 3.0 splice module one codegen leg consumes.
 mstgForTarget :: EvalConfig -> XTarget -> Exp -> Either SpliceError MstgModule

@@ -97,8 +97,14 @@ module PureThAst
   , expChildren
   , substExp
   , patNames
+  , validQuasiName
+  , spliceExpError
+  , spliceTypeError
+  , serializeExpChecked
+  , serializeTypeChecked
   ) where
 
+import Data.Char (isAlpha, isAlphaNum)
 import qualified Data.Set as S
 
 -- | Deterministic name identity. 'NameQ' is a user-written (possibly
@@ -524,8 +530,8 @@ showsExp e = case e of
   CondE c t f -> showString "(if " . showsExp c . showString " then " . showsExp t . showString " else " . showsExp f . showChar ')'
   MultiIfE gs -> showString "(if " . sepShows " " showsGuarded gs . showString ")"
     where showsGuarded (g, x) = showString "| " . showsGuard g . showString " -> " . showsExp x
-  DoE ss -> showString "(do " . sepShows " " showsStmt ss . showChar ')'
-  CompE ss -> showString "[comp " . sepShows " " showsStmt ss . showChar ']'
+  DoE ss -> showString "(do " . sepShows "; " showsStmt ss . showChar ')'
+  CompE ss -> showString "[comp " . sepShows "; " showsStmt ss . showChar ']'
   ArithSeqE r -> showChar '[' . showsRange r . showChar ']'
   TExpE x -> showString "[|| " . showsExp x . showString " ||]"
   SpliceE UntypedSplice _ x -> showString "$(" . showsExp x . showChar ')'
@@ -1039,3 +1045,181 @@ rangeExps r = case r of
   FromThenR x y -> [x, y]
   FromToR x y -> [x, y]
   FromThenToR x y z -> [x, y, z]
+
+-- ---------------------------------------------------------------------------
+-- Checked serialization (malformed-slice refusal)
+-- ---------------------------------------------------------------------------
+--
+-- Note [Splice serialization refusal]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'renderExp' is total and always produces text, but not every 'Exp'
+-- renders to text that reparses to the same tree: a 'QuoteE' body
+-- containing the closing @|]@ breaks out of its quote, a 'QuasiE'
+-- with a non-identifier quoter name renders a different opener, a
+-- one-element 'TupE' renders as a parenthesized expression, and an
+-- 'UnboxedSumE' index outside @[1..arity]@ is not a valid sum.
+-- 'spliceExpError' refuses exactly those shapes (recursing through
+-- child expressions, clause/match bodies, and declaration bodies);
+-- 'serializeExpChecked' is the fail-closed boundary cross-target
+-- drivers serialize through. 'spliceTypeError' does the same for
+-- tuple/sum arities that render to invalid type text. Rendering
+-- itself is unchanged (byte-identical to the pinned forms).
+
+-- | Whether @needle@ occurs in @haystack@ (total substring search).
+containsSub :: String -> String -> Bool
+containsSub needle haystack = go haystack
+  where
+    go [] = null needle
+    go s@(_ : rest) = startsWith needle s || go rest
+    startsWith [] _ = True
+    startsWith (_ : _) [] = False
+    startsWith (a : as) (b : bs) = a == b && startsWith as bs
+
+-- | A quasiquoter name the bracket syntax can carry: a nonempty
+-- identifier (letter or @_@, then alphanumerics, @_@, or @'@).
+validQuasiName :: String -> Bool
+validQuasiName [] = False
+validQuasiName (c : cs) =
+  (isAlpha c || c == '_') && all (\x -> isAlphaNum x || x == '_' || x == '\'') cs
+
+-- | First refusal in a list of validation results.
+firstSpliceError :: [Maybe String] -> Maybe String
+firstSpliceError [] = Nothing
+firstSpliceError (Just err : _) = Just err
+firstSpliceError (Nothing : errs) = firstSpliceError errs
+
+-- | Refusal reason for one expression node itself (children aside).
+spliceNodeError :: Exp -> Maybe String
+spliceNodeError e = case e of
+  QuoteE _ s
+    | containsSub "|]" s ->
+        Just "quote body contains closing |] and would break out of its quote"
+  QuasiE q s
+    | not (validQuasiName q) ->
+        Just ("invalid quasiquoter name: " ++ show q)
+    | containsSub "|]" s ->
+        Just "quasiquote body contains closing |] and would break out of its quote"
+  TupE xs
+    | length xs == 1 ->
+        Just "one-element tuple does not round-trip (renders as a parenthesized expression)"
+  UnboxedSumE _ alt arity
+    | arity < 1 || alt < 1 || alt > arity ->
+        Just ("unboxed-sum index out of range: " ++ show alt ++ "/" ++ show arity)
+  _ -> Nothing
+
+-- | Expressions carried by a declaration body (the constructors that
+-- embed expressions; the remaining constructors carry none).
+decBodyExps :: Dec -> [Exp]
+decBodyExps d = case d of
+  FunD _ cs -> concatMap (\(Clause _ b _) -> bodyExps b) cs
+  ValD _ b ds -> bodyExps b ++ concatMap decBodyExps ds
+  ClassD _ _ _ _ ds -> concatMap decBodyExps ds
+  InstanceD _ _ _ ds -> concatMap decBodyExps ds
+  DataD _ _ _ _ _ _ -> []
+  NewtypeD _ _ _ _ _ _ -> []
+  TySynD _ _ _ -> []
+  SigD _ _ -> []
+  KiSigD _ _ -> []
+  ForeignD _ -> []
+  InfixD _ _ _ -> []
+  DefaultD _ -> []
+  PragmaD _ -> []
+  DataFamilyD _ _ _ -> []
+  OpenTypeFamilyD _ -> []
+  ClosedTypeFamilyD _ _ -> []
+  PatSynD _ _ _ -> []
+  PatSynSigD _ _ -> []
+  RoleAnnotD _ _ -> []
+  StandaloneDerivD _ _ _ -> []
+  DefaultSigD _ _ -> []
+  TySynEqn _ _ _ -> []
+
+-- | Expressions carried by a clause or match body.
+bodyExps :: Body -> [Exp]
+bodyExps b = case b of
+  NormalB x -> [x]
+  GuardedB gs -> concatMap (\(g, x) -> guardExps g ++ [x]) gs
+
+-- | Expressions carried by one guard.
+guardExps :: Guard -> [Exp]
+guardExps g = case g of
+  NormalG x -> [x]
+  PatG s -> stmtBodyExps s
+
+-- | Expressions carried by one statement, including @let@ bodies.
+stmtBodyExps :: Stmt -> [Exp]
+stmtBodyExps s = case s of
+  BindS _ x -> [x]
+  LetS ds -> concatMap decBodyExps ds
+  NoBindS x -> [x]
+  ParS xss -> concatMap (concatMap stmtBodyExps) xss
+
+-- | Declaration-body expressions attached directly to a node (the
+-- ones 'expChildren' does not reach: @let@ groups under 'LetE' and
+-- 'LetS', and @where@ groups under clauses and matches).
+attachedDecExps :: Exp -> [Exp]
+attachedDecExps e = case e of
+  LetE ds _ -> concatMap decBodyExps ds
+  LamCaseE cs -> concatMap (\(Clause _ _ ds) -> concatMap decBodyExps ds) cs
+  CaseE _ ms -> concatMap (\(Match _ _ ds) -> concatMap decBodyExps ds) ms
+  DoE ss -> concatMap stmtBodyExps ss
+  CompE ss -> concatMap stmtBodyExps ss
+  _ -> []
+
+-- | 'Just' a refusal reason if this expression cannot be serialized
+-- and reparsed cleanly; 'Nothing' if it can. Total on every input.
+spliceExpError :: Exp -> Maybe String
+spliceExpError e = case spliceNodeError e of
+  Just err -> Just err
+  Nothing -> firstSpliceError (map spliceExpError (expChildren e ++ attachedDecExps e))
+
+-- | Tuple/sum arity refusal for one type node itself.
+spliceTypeNodeError :: Type -> Maybe String
+spliceTypeNodeError t = case t of
+  TupleT n -> arityError "TupleT" n
+  PromotedTupleT n -> arityError "PromotedTupleT" n
+  UnboxedTupleT n -> arityError "UnboxedTupleT" n
+  UnboxedSumT n
+    | n < 1 -> Just ("UnboxedSumT arity must be at least 1: " ++ show n)
+  _ -> Nothing
+  where
+    arityError name n
+      | n < 0 || n == 1 = Just (name ++ " arity must be 0 or at least 2: " ++ show n)
+      | otherwise = Nothing
+
+-- | 'Just' a refusal reason if this type cannot be serialized and
+-- reparsed cleanly; 'Nothing' if it can. Total on every input.
+spliceTypeError :: Type -> Maybe String
+spliceTypeError t = case spliceTypeNodeError t of
+  Just err -> Just err
+  Nothing -> firstSpliceError (map spliceTypeError (typeChildren t))
+  where
+    typeChildren u = case u of
+      ForallT bs cx x -> map tvbKind bs ++ cx ++ [x]
+      AppT f x -> [f, x]
+      SigT x k -> [x, k]
+      InfixT a _ b -> [a, b]
+      UInfixT a _ b -> [a, b]
+      ParensT x -> [x]
+      AppKindT x k -> [x, k]
+      ImplicitParamT _ x -> [x]
+      _ -> []
+    tvbKind b = case b of
+      PlainTV _ -> WildCardT
+      KindedTV _ k -> k
+
+-- | Serialize an expression, refusing malformed splice shapes
+-- fail-closed ('spliceExpError'). Valid inputs render byte-identical
+-- to 'renderExp'.
+serializeExpChecked :: Exp -> Either String String
+serializeExpChecked e = case spliceExpError e of
+  Just err -> Left err
+  Nothing -> Right (renderExp e)
+
+-- | Serialize a type, refusing invalid tuple/sum arities fail-closed
+-- ('spliceTypeError'). Valid inputs render byte-identical to
+-- 'renderType'.
+serializeTypeChecked :: Type -> Either String String
+serializeTypeChecked t = case spliceTypeError t of
+  Just err -> Left err
+  Nothing -> Right (renderType t)

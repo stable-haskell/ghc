@@ -14,6 +14,7 @@ module PureThParser
   , parsePat
   , parseType
   , parseDecs
+  , isReserved
   ) where
 
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
@@ -237,6 +238,22 @@ peekSym s p = peekK p == Just (TSym s)
 peekIdent :: String -> P -> Bool
 peekIdent s p = peekK p == Just (TIdent s)
 
+-- | Whether the second token is the given symbol (the spaced typed
+-- splice @$ $@ lexes as two tokens where @$$(@ is one).
+secondSymIs :: String -> P -> Bool
+secondSymIs s (P (_ : Tok _ _ (TSym t) : _) _ _) = t == s
+secondSymIs _ _ = False
+
+-- | Whether the tokens start a parenthesized splice operand:
+-- @$(@, @$$(@, or the spaced @$ $(@. Only these forms are splice
+-- atoms in argument position, so the infix @$@ operator in
+-- @f $ x@ is never misread as a splice.
+spliceAtomStart :: P -> Bool
+spliceAtomStart (P (Tok _ _ (TSym "$") : Tok _ _ (TSym "$") : Tok _ _ (TSym "(") : _) _ _) = True
+spliceAtomStart (P (Tok _ _ (TSym "$") : Tok _ _ (TSym "(") : _) _ _) = True
+spliceAtomStart (P (Tok _ _ (TSym "$$") : Tok _ _ (TSym "(") : _) _ _) = True
+spliceAtomStart _ = False
+
 -- ---------------------------------------------------------------------------
 -- Names
 -- ---------------------------------------------------------------------------
@@ -264,7 +281,16 @@ parseSpliceUnit src0 =
       | all isSpace rest -> parseOpener opener inner
       | otherwise -> Left (ParseError 1 (length src0 - length rest + 1) "trailing input after quote")
     Nothing
+      -- A bracket-quote opener with no matching closer is a malformed
+      -- slice: refuse it here instead of falling through to the
+      -- expression parser, which would misreport the failure (and
+      -- could accept opener-shaped text as an ordinary expression).
+      | hasBracketOpener src -> Left (let (l, c) = posAtEnd src0 in ParseError l c "unterminated quote")
       | "$$" `isPref` src -> parseSpliced TypedSplice (drop 2 src)
+      -- The canonical typed-splice render is the spaced form
+      -- @$ $(e)@ ('PureThAst.showsExp'); accept it as typed so
+      -- rendered splices reparse to the same unit.
+      | Just rest <- spacedTypedRest src -> parseSpliced TypedSplice rest
       | "$" `isPref` src
       , take 1 (drop 1 src) /= "$" -> parseSpliced UntypedSplice (drop 1 src)
       | "''" `isPref` src -> parseNameQuote UnitTypeQuote (drop 2 src)
@@ -278,6 +304,20 @@ parseSpliceUnit src0 =
     isPref [] _ = True
     isPref _ [] = False
     isPref (a : as) (b : bs) = a == b && isPref as bs
+    hasBracketOpener s = case openBracket s of
+      Just _ -> True
+      Nothing -> False
+    -- Rest after a spaced typed-splice prefix @$ $@ (the adjacent
+    -- @$$@ form is handled by the prefix guard above and the lexer).
+    spacedTypedRest s = case dropWhile isSpace (drop 1 s) of
+      '$' : '$' : _ -> Nothing
+      '$' : r -> Just r
+      _ -> Nothing
+    posAtEnd s = (countNl s + 1, colAtEnd s)
+      where
+        countNl [] = 0
+        countNl (c : cs) = (if c == '\n' then 1 else 0) + countNl cs
+        colAtEnd t = length (takeWhile (/= '\n') (reverse t)) + 1
     parseSpliced k rest = do
       toks <- lexSrc rest
       (e, p') <- pExp (P toks 1 1)
@@ -420,9 +460,21 @@ pExp p
   | peekIdent "do" p = pDo p
   | otherwise = pSplicePrefix p
 
--- | @$(..)@ / @$$(..)@ nested inside expressions.
+-- | @$(..)@ / @$$(..)@ nested inside expressions. The spaced typed
+-- form @$ $(..)@ (the canonical 'PureThAst' render) lexes as two
+-- @$@ tokens and is read as a typed splice here.
 pSplicePrefix :: P -> PR Exp
-pSplicePrefix p = case peekK p of
+pSplicePrefix p
+  | peekSym "$" p && secondSymIs "$" p = do
+      (_, p1) <- nextT p
+      (_, p2) <- nextT p1
+      (x, p3) <- pAtom p2
+      Right (SpliceE TypedSplice "$$" x, p3)
+  | otherwise = pSplicePrefix1 p
+
+-- | Adjacent-token splice prefixes and the infix fallthrough.
+pSplicePrefix1 :: P -> PR Exp
+pSplicePrefix1 p = case peekK p of
   Just (TSym "$") -> do
     (_, p1) <- nextT p
     (x, p2) <- pAtom p1
@@ -587,6 +639,7 @@ canStartAtom p = case peekK p of
   Just (TInt _) -> True
   Just (TStr _) -> True
   Just (TChar _) -> True
+  Just (TSym s) | s == "$" || s == "$$" -> spliceAtomStart p
   Just (TSym s) -> s `elem` ["(", "[", "'"]
   _ -> False
 
@@ -601,6 +654,9 @@ pAtomPrefix p
       (_, p1) <- nextT p
       (n, p2) <- pQuotedName p1
       Right (if isConName (nameBase n) then ConE n else VarE n, p2)
+  -- A splice is an atom-prefix form, so it can be an application
+  -- argument or an infix operand, not only an expression head.
+  | spliceAtomStart p = pSplicePrefix p
   | otherwise = pAtom p
 
 -- | Atomic expressions.
@@ -710,12 +766,33 @@ pUnboxedTupBody p = do
       Right (UnboxedTupE [], p3)
     _ -> do
       (x, p2) <- pExp p1
-      (xs, p3) <- moreUnboxed p2 [x]
-      (_, p4) <- eatSym "#" p3
-      (_, p5) <- eatSym ")" p4
-      -- Elements accumulate in reverse and reverse once (the old
-      -- @(acc ++ [x])@ snoc re-copied the prefix per element).
-      Right (UnboxedTupE (map Just xs), p5)
+      case peekK p2 of
+        -- Unboxed sum @(# e | alt/arity #)@, the 'PureThAst' render:
+        -- the alternative index must lie in @[1..arity]@.
+        Just (TSym "|") -> do
+          (_, q1) <- nextT p2
+          (altTok, q2) <- nextT q1
+          alt <- case altTok of
+            Tok _ _ (TInt n) -> Right n
+            _ -> pfail q1 "expected unboxed-sum alternative index"
+          (_, q3) <- eatSym "/" q2
+          (arTok, q4) <- nextT q3
+          arity <- case arTok of
+            Tok _ _ (TInt n) -> Right n
+            _ -> pfail q3 "expected unboxed-sum arity"
+          if arity < 1 || alt < 1 || alt > arity
+            then pfail p2 "unboxed-sum index out of range"
+            else do
+              (_, q5) <- eatSym "#" q4
+              (_, q6) <- eatSym ")" q5
+              Right (UnboxedSumE x (fromInteger alt) (fromInteger arity), q6)
+        _ -> do
+          (xs, p3) <- moreUnboxed p2 [x]
+          (_, p4) <- eatSym "#" p3
+          (_, p5) <- eatSym ")" p4
+          -- Elements accumulate in reverse and reverse once (the old
+          -- @(acc ++ [x])@ snoc re-copied the prefix per element).
+          Right (UnboxedTupE (map Just xs), p5)
   where
     moreUnboxed q acc = case peekK q of
       Just (TSym ",") -> do
@@ -746,6 +823,11 @@ pBracketNested p = case peekK p of
           "t" -> QuoteType
           _ -> QuotePat
     Right (QuoteE k (renderToks ts), p2)
+  Just (TIdent q) | q == "comp" && not (secondSymIs "|" p) -> do
+    (_, p1) <- nextT p
+    (ss, p2) <- pStmts p1
+    (_, p3) <- eatSym "]" p2
+    Right (CompE ss, p3)
   Just (TIdent q) -> do
     (_, p1) <- nextT p
     (_, p1a) <- eatSym "|" p1
@@ -758,9 +840,25 @@ pBracketNested p = case peekK p of
         (_, p2) <- nextT p1
         Right (ListE [x], p2)
       Just (TSym ",") -> do
-        (xs, p2) <- pCommaExps p1
-        (_, p3) <- eatSym "]" p2
-        Right (ListE (x : xs), p3)
+        (_, q1) <- nextT p1
+        (y, q2) <- pExp q1
+        case peekK q2 of
+          -- @[e1, e2 ..]@ / @[e1, e2 .. e3]@ enumerations (the
+          -- 'PureThAst' render of 'FromThenR'/'FromThenToR').
+          Just (TSym "..") -> do
+            (_, q3) <- nextT q2
+            case peekK q3 of
+              Just (TSym "]") -> do
+                (_, q4) <- nextT q3
+                Right (ArithSeqE (FromThenR x y), q4)
+              _ -> do
+                (z, q4) <- pExp q3
+                (_, q5) <- eatSym "]" q4
+                Right (ArithSeqE (FromThenToR x y z), q5)
+          _ -> do
+            (ys, q3) <- moreListElems q2 [y]
+            (_, q4) <- eatSym "]" q3
+            Right (ListE (x : ys), q4)
       Just (TSym "..") -> do
         (_, p2) <- nextT p1
         case peekK p2 of
@@ -775,6 +873,14 @@ pBracketNested p = case peekK p of
                 Right (ArithSeqE (FromToR x y), p4)
               _ -> pfail p3 "expected ] in enumeration"
       _ -> pfail p1 "expected , .. or ]"
+  where
+    -- Remaining comma-separated list elements after the second.
+    moreListElems q acc = case peekK q of
+      Just (TSym ",") -> do
+        (_, q1) <- nextT q
+        (e, q2) <- pExp q1
+        moreListElems q2 (e : acc)
+      _ -> Right (reverse acc, q)
 
 -- | Render tokens back to source text (nested quote bodies): one
 -- 'ShowS' pass with O(1) append per token (the old recursion
@@ -980,22 +1086,38 @@ pGuard p = do
         _ -> Right (PatG (NoBindS y), p3)
     _ -> Right (NormalG x, p1)
 
--- | If: @if c then t else e@.
+-- | If: @if c then t else e@, or a multi-way if @if | g -> e ...@
+-- (the 'PureThAst' render of 'MultiIfE').
 pIf :: P -> PR Exp
 pIf p = do
   (_, p1) <- nextT p
-  (c, p2) <- pExp p1
-  if peekIdent "then" p2
-    then do
-      (_, p3) <- nextT p2
-      (t, p4) <- pExp p3
-      if peekIdent "else" p4
+  if peekSym "|" p1
+    then fmap (\(gs, p') -> (MultiIfE gs, p')) (pMultiIf p1)
+    else pIfThenElse p1
+  where
+    pMultiIf q = do
+      (_, q1) <- nextT q
+      (g, q2) <- pGuard q1
+      (_, q3) <- eatSym "->" q2
+      (x, q4) <- pExp q3
+      case peekK q4 of
+        Just (TSym "|") -> do
+          (gs, q5) <- pMultiIf q4
+          Right ((g, x) : gs, q5)
+        _ -> Right ([(g, x)], q4)
+    pIfThenElse q = do
+      (c, p2) <- pExp q
+      if peekIdent "then" p2
         then do
-          (_, p5) <- nextT p4
-          (f, p6) <- pExp p5
-          Right (CondE c t f, p6)
-        else pfail p4 "expected else"
-    else pfail p2 "expected then"
+          (_, p3) <- nextT p2
+          (t, p4) <- pExp p3
+          if peekIdent "else" p4
+            then do
+              (_, p5) <- nextT p4
+              (f, p6) <- pExp p5
+              Right (CondE c t f, p6)
+            else pfail p4 "expected else"
+        else pfail p2 "expected then"
 
 -- | Do: @do { stmts }@ or @do stmt; stmt@.
 pDo :: P -> PR Exp
