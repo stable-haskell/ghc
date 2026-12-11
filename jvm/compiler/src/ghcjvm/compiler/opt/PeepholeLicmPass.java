@@ -81,7 +81,11 @@ import java.util.function.Function;
  *       body whose body is one total bitwise/shift/arithmetic Int#/Word#
  *       primop over loop-invariant operands floats to a preheader above
  *       the loop (see Note [Loop-invariant alloc float-out]); quot/rem
- *       thunks and loop-variant operands stay put. Invariant unboxed
+ *       thunks and loop-variant operands stay put. Order-predicate and
+ *       total conversion thunks float the same way
+ *       ({@code licm-compare-float}): an invariant {@code seed <# bound}
+ *       or {@code word2Int# w} compare/reinterpretation is computed once
+ *       in the preheader instead of once per iteration. Invariant unboxed
  *       projection reads ({@code licm-unboxed-read-float}) -- a
  *       single-arm case returning one unboxed field/binder -- float
  *       the same way, so a per-iteration unpack of an invariant boxed
@@ -169,13 +173,34 @@ public final class PeepholeLicmPass implements JstgPass {
   /**
    * Total Int#/Word# primops whose thunk binds may float out of a loop
    * ({@code licm-primop-float}): bitwise, shift, and arithmetic lanes that
-   * cannot bottom. {@code quot}/{@code rem} are deliberately absent.
+   * cannot bottom. {@code quot}/{@code rem} are deliberately absent. The
+   * order predicates and the total bit-reinterpret / width conversions
+   * are total for the same reason (unboxed inputs are already evaluated
+   * values, and no comparison or reinterpretation can bottom), so an
+   * invariant compare/conversion thunk floats under
+   * {@code licm-compare-float}; see Note [Loop-invariant alloc float-out].
    */
   private static final Set<String> LICM_TOTAL_PRIMOPS = Set.of(
       "+#", "-#", "*#", "negateInt#", "andI#", "orI#", "xorI#", "notI#",
       "uncheckedIShiftL#", "uncheckedIShiftRA#", "uncheckedIShiftRL#",
+      "==#", "/=#", "<#", "<=#", ">#", ">=#",
       "plusWord#", "minusWord#", "timesWord#", "and#", "or#", "xor#", "not#",
-      "uncheckedShiftL#", "uncheckedShiftRL#");
+      "uncheckedShiftL#", "uncheckedShiftRL#",
+      "eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#",
+      "int2Word#", "word2Int#", "intToInt64#", "int64ToWord64#",
+      "word32ToWord#", "wordToWord32#", "word8ToWord#", "wordToWord8#");
+
+  /**
+   * Compare/conversion subset of {@link #LICM_TOTAL_PRIMOPS}, attributed
+   * to {@code licm-compare-float} when one of these thunks is the reason
+   * a loop body floated. Order predicates yield Int# {@code 1}/{@code 0};
+   * conversions reinterpret or narrow/widen bits. Neither can bottom.
+   */
+  private static final Set<String> LICM_COMPARE_CONV_PRIMOPS = Set.of(
+      "==#", "/=#", "<#", "<=#", ">#", ">=#",
+      "eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#",
+      "int2Word#", "word2Int#", "intToInt64#", "int64ToWord64#",
+      "word32ToWord#", "wordToWord32#", "word8ToWord#", "wordToWord8#");
 
   private int freshSeq;
   private Set<String> takenKeys;
@@ -6412,7 +6437,12 @@ public final class PeepholeLicmPass implements JstgPass {
    * sharing the memoized pure result across iterations is sound.
    * Single-arm unboxed projection reads ({@code
    * licm-unboxed-read-float}) float identically: the case only
-   * reifies an unboxed field/binder of its scrutinee.
+   * reifies an unboxed field/binder of its scrutinee. Order predicates
+   * and total conversions ({@code licm-compare-float}) float under the
+   * primop rule for the same reason: their unboxed operands are
+   * evaluated values and the operation itself cannot bottom, so the
+   * per-iteration recomputation of an invariant compare is exactly the
+   * waste the float removes. {@code quot}/{@code rem} stay excluded.
    * {@code jumped-to}/{@code single-entry} closures never float.
    * Candidates mention neither the loop formals, the
    * loop key itself, nor a sibling bind that stays inside; the loop
@@ -6442,6 +6472,7 @@ public final class PeepholeLicmPass implements JstgPass {
     }
     Set<String> floatedKeys = new HashSet<>();
     boolean primopFloated = false;
+    boolean compareFloated = false;
     boolean readFloated = false;
     List<Bind> floated = new ArrayList<>();
     List<Bind> kept = new ArrayList<>();
@@ -6480,6 +6511,7 @@ public final class PeepholeLicmPass implements JstgPass {
           && !occursFree(l.body(), ibKey, Set.of())) {
         floated.add(ib);
         primopFloated |= primopThunk;
+        compareFloated |= primopThunk && isCompareConvThunk(ib);
         readFloated |= readThunk;
         floatedKeys.add(ibKey);
       } else {
@@ -6511,7 +6543,8 @@ public final class PeepholeLicmPass implements JstgPass {
     for (int i = floated.size() - 1; i >= 0; i--) {
       res = new LetE(false, false, List.of(floated.get(i)), res);
     }
-    String rule = primopFloated ? "licm-primop-float"
+    String rule = compareFloated ? "licm-compare-float"
+        : primopFloated ? "licm-primop-float"
         : readFloated ? "licm-unboxed-read-float" : "licm-loop-alloc-float";
     ctx.recordMatch(NAME, rule);
     ctx.recordRewrite(NAME, rule);
@@ -6550,6 +6583,23 @@ public final class PeepholeLicmPass implements JstgPass {
       }
     }
     return true;
+  }
+
+  /**
+   * True when a floated primop thunk's (tick-unwrapped) primop is an
+   * order predicate or a total conversion, for {@code licm-compare-float}
+   * attribution. See {@link #LICM_COMPARE_CONV_PRIMOPS}.
+   */
+  private static boolean isCompareConvThunk(Bind ib) {
+    if (!(ib.rhs() instanceof Closure c) || c.body() == null) {
+      return false;
+    }
+    Expr body = c.body();
+    while (body instanceof TickE t) {
+      body = t.body();
+    }
+    return body instanceof OpE o && o.op() != null && o.op().name() != null
+        && LICM_COMPARE_CONV_PRIMOPS.contains(o.op().name());
   }
 
   /**

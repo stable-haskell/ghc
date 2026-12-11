@@ -98,9 +98,10 @@ import java.util.Set;
  *
  * <p>Note [Loop prim guard hoist]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
- * The same hoist applies to a header {@code prim} case with exactly one
- * {@code lit} alternative and one {@code default} alternative (a
- * single-branch literal comparison) on a bare loop-invariant variable:
+ * The same hoist applies to a header {@code prim} case with one
+ * {@code default} alternative and one to three {@code lit}
+ * alternatives (a literal comparison dispatch) on a bare
+ * loop-invariant variable; duplicate literal arms fail closed:
  * {@code let rec go = \as -> case v of { lit L -> e1; default -> e2 }}
  * with entry call {@code go args'} becomes {@code case v of { lit L ->
  * let rec go = \as -> e1 in go args'; default -> let rec go = \as -> e2
@@ -117,6 +118,25 @@ import java.util.Set;
  * stored loop capture names one. Each arm's closure stored free list
  * gains exactly the moved binders its own body reads. Any other header
  * keeps its shape.
+ *
+ * <p>Note [Multi-arm projection hoist]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The projection hoist generalizes the same way to a header {@code alg}
+ * case with two to four {@code data} alternatives on a bare
+ * loop-invariant variable: one loop clone per constructor arm floats
+ * above the loop ({@code let rec go = \as -> case v of { C1 fs -> e1;
+ * C2 gs -> e2 }} becomes {@code case v of { C1 fs -> let rec go =
+ * \as -> e1 in go args'; C2 gs -> let rec go = \as -> e2 in go args'
+ * }}). The entry call evaluates the loop unconditionally, so forcing
+ * {@code v} at the hoisted projection is the first-iteration forcing
+ * made once, and the invariant scrutinee selects the same arm on every
+ * iteration. Every gate of Note [Loop-invariant projection hoist]
+ * applies across all alternatives at once (fail closed if any arm would
+ * collide, any entry argument or stored loop capture names a moved
+ * binder, or the scrutinee is the loop binder, a formal, or an
+ * alternative binder); each duplicated closure gains exactly the moved
+ * binders its own body reads, ticks re-wrap per arm, and only the
+ * closure/entry skeleton duplicates.
  *
  * <p>Note [Invariant let hoist]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -172,6 +192,14 @@ public final class LoopBodyNormalizePass implements JstgPass {
 
   /** Rule name for header accumulator substitution match statistics. */
   public static final String LOOP_ACC_SUBST = "loop-acc-subst";
+
+  /**
+   * Maximum alternatives of one hoisted header case (prim guard or
+   * multi-arm projection): the loop skeleton duplicates once per arm,
+   * so the fan-out is bounded however many arms the header dispatch
+   * distinguishes.
+   */
+  private static final int MAX_GUARD_ARMS = 4;
 
   @Override
   public String name() {
@@ -389,6 +417,11 @@ public final class LoopBodyNormalizePass implements JstgPass {
     if (hc.altType() != null && "prim".equals(hc.altType().t())) {
       return hoistPrimGuard(ctx, l, b, cl, entry, hc, ticks);
     }
+    // See Note [Multi-arm projection hoist].
+    if (hc.altType() != null && "alg".equals(hc.altType().t()) && hc.alts() != null
+        && hc.alts().size() >= 2 && hc.alts().size() <= MAX_GUARD_ARMS) {
+      return hoistMultiArmProjection(ctx, l, b, cl, entry, hc, ticks);
+    }
     if (hc.altType() == null || !"alg".equals(hc.altType().t()) || hc.alts().size() != 1) {
       return e;
     }
@@ -458,27 +491,42 @@ public final class LoopBodyNormalizePass implements JstgPass {
   }
 
   /**
-   * Hoist a {@code prim} header case with exactly one {@code lit} and one
-   * {@code default} alternative on a bare loop-invariant variable above
+   * Hoist a {@code prim} header case with one {@code default} and one to
+   * three distinct {@code lit} alternatives on a bare loop-invariant variable above
    * its tail loop. See Note [Loop prim guard hoist]: every gate fails
    * closed on the shape left untouched.
    */
   private static Expr hoistPrimGuard(OptCtx ctx, LetE l, Bind b, Closure cl,
       App entry, CaseE hc, List<String> ticks) {
-    if (hc.alts().size() != 2
-        || !(hc.scrut() instanceof App scrutApp) || !scrutApp.args().isEmpty()) {
+    if (hc.alts() == null || hc.alts().size() < 2 || hc.alts().size() > MAX_GUARD_ARMS
+        || !(hc.scrut() instanceof App scrutApp) || scrutApp.args() == null
+        || !scrutApp.args().isEmpty()) {
       return l;
     }
-    Alt litAlt = null;
-    Alt defAlt = null;
+    // See Note [Loop prim guard hoist]: one default plus one to three
+    // distinct lit arms; duplicate literals or a second default fail
+    // closed (the dispatch would be ambiguous outside the loop too).
+    int litCount = 0;
+    int defCount = 0;
+    Set<String> seenLits = new HashSet<>((hc.alts().size() * 2) + 1);
     for (Alt a : hc.alts()) {
-      if ("lit".equals(a.c()) && a.lit() != null && litAlt == null) {
-        litAlt = a;
-      } else if ("default".equals(a.c()) && defAlt == null) {
-        defAlt = a;
+      if (a == null) {
+        return l;
+      }
+      if ("lit".equals(a.c())) {
+        if (a.lit() == null
+            || !seenLits.add(String.valueOf(a.lit().kind()) + "|"
+                + String.valueOf(a.lit().type()) + "|" + String.valueOf(a.lit().value()))) {
+          return l;
+        }
+        litCount++;
+      } else if ("default".equals(a.c())) {
+        defCount++;
+      } else {
+        return l;
       }
     }
-    if (litAlt == null || defAlt == null) {
+    if (litCount == 0 || defCount != 1) {
       return l;
     }
     String gKey = b.binder().id().key();
@@ -543,6 +591,96 @@ public final class LoopBodyNormalizePass implements JstgPass {
       moved.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), newLet));
     }
     ctx.recordRewrite(NAME, LOOP_PRIM_GUARD_HOIST);
+    return new CaseE(hc.scrut(), hc.binder(), hc.altType(), List.copyOf(moved));
+  }
+
+  /**
+   * Hoist a multi-arm {@code alg} header projection (two to four
+   * {@code data} alternatives) on a bare loop-invariant variable above
+   * its tail loop, one loop clone per arm. See Note [Multi-arm
+   * projection hoist]: every gate fails closed on the shape left
+   * untouched.
+   */
+  private static Expr hoistMultiArmProjection(OptCtx ctx, LetE l, Bind b, Closure cl,
+      App entry, CaseE hc, List<String> ticks) {
+    if (!(hc.scrut() instanceof App scrutApp) || scrutApp.args() == null
+        || !scrutApp.args().isEmpty() || scrutApp.fun() == null
+        || scrutApp.fun().key() == null || hc.binder() == null
+        || hc.binder().id() == null || hc.binder().id().key() == null) {
+      return l;
+    }
+    for (Alt a : hc.alts()) {
+      if (a == null || !"data".equals(a.c()) || a.con() == null || a.binders() == null) {
+        return l;
+      }
+      for (Binder f : a.binders()) {
+        if (f == null || f.id() == null || f.id().key() == null) {
+          return l;
+        }
+      }
+    }
+    String gKey = b.binder().id().key();
+    String vKey = scrutApp.fun().key();
+    String cbKey = hc.binder().id().key();
+    Set<String> formalKeys = new HashSet<>((cl.args().size() * 2) + 1);
+    for (Binder f : cl.args()) {
+      formalKeys.add(f.id().key());
+    }
+    Set<String> altKeys = new HashSet<>((hc.alts().size() * 2) + 1);
+    for (Alt a : hc.alts()) {
+      for (Binder f : a.binders()) {
+        altKeys.add(f.id().key());
+      }
+    }
+    if (vKey.equals(gKey) || formalKeys.contains(vKey) || altKeys.contains(vKey)
+        || cbKey.equals(gKey) || formalKeys.contains(cbKey) || altKeys.contains(cbKey)) {
+      return l;
+    }
+    for (String k : altKeys) {
+      if (k.equals(gKey) || formalKeys.contains(k)) {
+        return l;
+      }
+    }
+    // Entry arguments and stored loop captures move inside every arm's
+    // case scope; naming a moved binder would re-resolve to it in any
+    // arm (fail closed, see Note [Multi-arm projection hoist]).
+    for (Arg arg : entry.args()) {
+      if (arg instanceof VarArg v
+          && (v.id().key().equals(cbKey) || altKeys.contains(v.id().key()))) {
+        return l;
+      }
+    }
+    for (Ident f : cl.free()) {
+      if (f != null && (cbKey.equals(f.key()) || altKeys.contains(f.key()))) {
+        return l;
+      }
+    }
+    ctx.recordMatch(NAME, LOOP_PROJECTION_HOIST);
+    List<Alt> moved = new ArrayList<>(hc.alts().size());
+    for (Alt a : hc.alts()) {
+      Expr newBody = coldWrapTicks(ticks, a.rhs());
+      Set<String> refs = new HashSet<>();
+      collectFree(newBody, formalKeys, refs);
+      // The moved case/alt binders are now captures of this arm's loop
+      // closure: its stored free list gains exactly those it reads.
+      List<Ident> newFree = new ArrayList<>(cl.free());
+      if (refs.contains(cbKey)) {
+        newFree.add(hc.binder().id());
+      }
+      for (Binder f : a.binders()) {
+        if (refs.contains(f.id().key())) {
+          newFree.add(f.id());
+        }
+      }
+      Closure newCl = new Closure(cl.update(), cl.ccs(), List.copyOf(newFree), cl.args(),
+          newBody, cl.typeReps(), cl.deadEnd());
+      // Keep the original rec discipline on every arm (see the prim
+      // guard hoist): an exit arm still enters through the same rec let.
+      LetE newLet = new LetE(l.noEscape(), l.rec(),
+          List.of(new Bind(b.binder(), newCl)), entry);
+      moved.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), newLet));
+    }
+    ctx.recordRewrite(NAME, LOOP_PROJECTION_HOIST);
     return new CaseE(hc.scrut(), hc.binder(), hc.altType(), List.copyOf(moved));
   }
 

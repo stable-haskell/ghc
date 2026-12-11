@@ -152,6 +152,31 @@ import java.util.Map;
  * contract), cross-lane or wrong-literal-type operands, non-literal
  * amounts, and inner operands that are not a bare variable.
  *
+ * <p>Note [Bitmask composition and extremal compares]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * {@code bitmask-fold} strengthens both lanes without ever widening the
+ * 64-bit contract. Nested (let-bound, via {@link #letBodyEnv}) bitwise
+ * pairs reassociate exactly as masks do: {@code orI#} and {@code xorI#}
+ * compose by disjunction/conjunction of the literal masks ({@code (x |
+ * a) | b = x | (a | b)}, {@code (x ^ a) ^ b = x ^ (a ^ b)}), with the
+ * absorbing outcomes folded ({@code a | b = -1} yields all-ones,
+ * {@code a ^ b = 0} yields the bare variable, {@code a ^ b = -1} yields
+ * one {@code notI#}/{@code not#}). Absorption collapses one level:
+ * {@code (x & a) | a = x | a} and {@code (x | a) & a = x & a}. A mask
+ * that only covers bits a shift has already vacated annihilates:
+ * {@code (x <<# a) & m = 0} when {@code m >>> a = 0} and {@code (x
+ * >>u# a) & m = 0} when {@code m << a = 0} (with {@code a} in
+ * {@code [1, 64)}), and {@code (x >>a# a) <<# a = x & (-1 << a)} mirrors
+ * the existing shift-out/in pair. Double negation cancels:
+ * {@code notI# (notI# x) = x} (and the word lane). Directly, {@code x
+ * xor# (-1)} rewrites to one {@code not#}. Finally, an order predicate
+ * against the lane extremum is constant for every machine word
+ * ({@code x <# MIN = 0}, {@code x <=# MAX = 1}, unsigned {@code x <u
+ * 0 = 0}, {@code x <=u 2^64-1 = 1}, and mirrors), so it folds to
+ * {@code 1}/{@code 0} in either operand order; equality against an
+ * extremum is never constant and stays. Cross-lane pairs, non-literal
+ * masks, live-bit masks, and non-extremal compares fail closed.
+ *
  * <p>Termination: no rule creates a {@link CaseE}, and a reassociation
  * replaces the outer site with one {@link OpE} over a bare variable
  * (strictly less nesting), so the per-sweep {@link OpE} and {@link CaseE}
@@ -181,6 +206,7 @@ public final class IntWordConstFoldPass implements JstgPass {
   public static final String CONST_OP_FOLD = "const-op-fold";
   public static final String VAR_OP_IDENTITY = "var-op-identity";
   public static final String NESTED_SHIFT_MASK = "nested-shift-mask";
+  public static final String BITMASK_FOLD = "bitmask-fold";
   public static final String PRIM_LIT_CASE = "prim-lit-case";
 
   @Override
@@ -387,10 +413,16 @@ public final class IntWordConstFoldPass implements JstgPass {
   /** True for the shift/mask primop names the reassociation composes. */
   private static boolean isNestedPrimop(String name) {
     return switch (name) {
-      case "andI#", "and#", "uncheckedIShiftL#", "uncheckedIShiftRA#",
+      case "andI#", "and#", "orI#", "or#", "xorI#", "xor#", "notI#", "not#",
+          "uncheckedIShiftL#", "uncheckedIShiftRA#",
           "uncheckedIShiftRL#", "uncheckedShiftL#", "uncheckedShiftRL#" -> true;
       default -> false;
     };
+  }
+
+  /** True for the unary bitwise complement primop names (one per lane). */
+  private static boolean isNotPrimop(String name) {
+    return "notI#".equals(name) || "not#".equals(name);
   }
 
   /** Shift-family tag: {@code L}, {@code RA}, {@code RL}, or empty. */
@@ -411,7 +443,8 @@ public final class IntWordConstFoldPass implements JstgPass {
   private static OpE nestedOpOf(Expr e) {
     if (!(e instanceof OpE o) || o.op() == null || !"primop".equals(o.op().k())
         || o.op().name() == null || !isNestedPrimop(o.op().name())
-        || o.args() == null || o.args().size() != 2 || o.resultReps() == null
+        || o.args() == null || o.args().size() != (isNotPrimop(o.op().name()) ? 1 : 2)
+        || o.resultReps() == null
         || o.resultReps().size() != 1 || o.resultReps().get(0) == null) {
       return null;
     }
@@ -462,7 +495,8 @@ public final class IntWordConstFoldPass implements JstgPass {
    */
   private static Expr foldNestedShiftMask(OptCtx ctx, OpE o, Map<String, OpE> env) {
     if (env == null || env.isEmpty() || o.op() == null || !"primop".equals(o.op().k())
-        || o.op().name() == null || o.args() == null || o.args().size() != 2
+        || o.op().name() == null || o.args() == null
+        || o.args().size() != (isNotPrimop(o.op().name()) ? 1 : 2)
         || o.resultReps() == null || o.resultReps().size() != 1
         || o.resultReps().get(0) == null) {
       return null;
@@ -475,6 +509,11 @@ public final class IntWordConstFoldPass implements JstgPass {
     if (lane == null || lane == IntLane.CONV
         || o.resultReps().get(0).kind() != (lane == IntLane.INT ? Rep.Kind.INT : Rep.Kind.WORD)) {
       return null;
+    }
+    // See Note [Bitmask composition and extremal compares]: the unary
+    // lane composes with itself only by cancellation.
+    if (isNotPrimop(name)) {
+      return foldDoubleNegation(ctx, o, name, lane, env);
     }
     Ident v0 = varOperand(o.args().get(0));
     if (v0 == null) {
@@ -501,8 +540,19 @@ public final class IntWordConstFoldPass implements JstgPass {
     String outName = null;
     Long outLit = null;
     String litType = null;
+    String rule = NESTED_SHIFT_MASK;
     String outerKind = shiftKind(name);
     String innerKind = shiftKind(inName);
+    // See Note [Bitmask composition and extremal compares].
+    boolean orPair = ("orI#".equals(name) && "orI#".equals(inName))
+        || ("or#".equals(name) && "or#".equals(inName));
+    boolean xorPair = ("xorI#".equals(name) && "xorI#".equals(inName))
+        || ("xor#".equals(name) && "xor#".equals(inName));
+    boolean absorbOr = ("orI#".equals(name) && "andI#".equals(inName))
+        || ("or#".equals(name) && "and#".equals(inName));
+    boolean absorbAnd = ("andI#".equals(name) && "orI#".equals(inName))
+        || ("and#".equals(name) && "or#".equals(inName));
+    boolean andOuter = "andI#".equals(name) || "and#".equals(name);
     if (!outerKind.isEmpty() && outerKind.equals(innerKind)) {
       if (!inShiftRange(i1) || !inShiftRange(o1) || i1 + o1 >= 64) {
         return null;
@@ -525,10 +575,62 @@ public final class IntWordConstFoldPass implements JstgPass {
       outName = lane == IntLane.INT ? "andI#" : "and#";
       outLit = -1L << i1;
       litType = lane == IntLane.INT ? "int" : "word";
+    } else if (orPair) {
+      long v = i1 | o1;
+      if (v == -1L) {
+        ctx.recordMatch(NAME, BITMASK_FOLD);
+        ctx.recordRewrite(NAME, BITMASK_FOLD);
+        return litResult(lane, name, -1L);
+      }
+      outName = name;
+      outLit = v;
+      litType = lane == IntLane.INT ? "int" : "word";
+      rule = BITMASK_FOLD;
+    } else if (xorPair) {
+      long v = i1 ^ o1;
+      if (v == 0) {
+        ctx.recordMatch(NAME, BITMASK_FOLD);
+        ctx.recordRewrite(NAME, BITMASK_FOLD);
+        return new App(x, List.of());
+      }
+      if (v == -1L) {
+        ctx.recordMatch(NAME, BITMASK_FOLD);
+        ctx.recordRewrite(NAME, BITMASK_FOLD);
+        return notOf(o, x, lane);
+      }
+      outName = name;
+      outLit = v;
+      litType = lane == IntLane.INT ? "int" : "word";
+      rule = BITMASK_FOLD;
+    } else if ((absorbOr || absorbAnd) && i1.equals(o1)) {
+      // (x & a) | a = x | a and (x | a) & a = x & a: one level drops.
+      outName = name;
+      outLit = i1;
+      litType = lane == IntLane.INT ? "int" : "word";
+      rule = BITMASK_FOLD;
+    } else if ("L".equals(outerKind) && "RA".equals(innerKind) && i1.equals(o1)
+        && inShiftRange(i1)) {
+      // Arithmetic shift right then left at one amount keeps sign bits
+      // replicated above the cut: exactly the low-mask mirror above.
+      outName = lane == IntLane.INT ? "andI#" : "and#";
+      outLit = -1L << i1;
+      litType = lane == IntLane.INT ? "int" : "word";
+    } else if (andOuter && "L".equals(innerKind) && inShiftRange(i1) && i1 > 0
+        && (o1 >>> i1) == 0) {
+      // The mask covers only bits the left shift vacated: result is 0.
+      ctx.recordMatch(NAME, BITMASK_FOLD);
+      ctx.recordRewrite(NAME, BITMASK_FOLD);
+      return litResult(lane, name, 0);
+    } else if (andOuter && "RL".equals(innerKind) && inShiftRange(i1) && i1 > 0
+        && (o1 << i1) == 0) {
+      // The mask covers only bits the logical shift vacated: result is 0.
+      ctx.recordMatch(NAME, BITMASK_FOLD);
+      ctx.recordRewrite(NAME, BITMASK_FOLD);
+      return litResult(lane, name, 0);
     } else {
       return null;
     }
-    ctx.recordMatch(NAME, NESTED_SHIFT_MASK);
+    ctx.recordMatch(NAME, rule);
     Op orig = o.op();
     Expr out = new OpE(new Op(orig.k(), outName, orig.unit(), orig.conv(), orig.safety(),
         orig.target(), orig.isFunction()),
@@ -536,8 +638,45 @@ public final class IntWordConstFoldPass implements JstgPass {
             new LitArg(new Lit("number", litType, format(lane, outName, outLit),
                 null, null, null, null, null))),
         o.resultReps(), null);
-    ctx.recordRewrite(NAME, NESTED_SHIFT_MASK);
+    ctx.recordRewrite(NAME, rule);
     return out;
+  }
+
+  /**
+   * Cancel a double negation over a let-bound complement thunk. See
+   * Note [Bitmask composition and extremal compares]. Returns null
+   * (fail closed) on any other shape: mixed lanes, a non-complement
+   * inner primop, or a non-variable inner operand.
+   */
+  private static Expr foldDoubleNegation(OptCtx ctx, OpE o, String name, IntLane lane,
+      Map<String, OpE> env) {
+    Ident v0 = varOperand(o.args().get(0));
+    if (v0 == null) {
+      return null;
+    }
+    OpE inner = env.get(v0.key());
+    if (inner == null || inner.op() == null || !name.equals(inner.op().name())
+        || inner.args() == null || inner.args().size() != 1
+        || inner.resultReps() == null || inner.resultReps().size() != 1
+        || inner.resultReps().get(0) == null
+        || inner.resultReps().get(0).kind() != o.resultReps().get(0).kind()) {
+      return null;
+    }
+    Ident x = varOperand(inner.args().get(0));
+    if (x == null) {
+      return null;
+    }
+    ctx.recordMatch(NAME, BITMASK_FOLD);
+    ctx.recordRewrite(NAME, BITMASK_FOLD);
+    return new App(x, List.of());
+  }
+
+  /** One complement primop over {@code var} in {@code o}'s lane and reps. */
+  private static Expr notOf(OpE o, Ident var, IntLane lane) {
+    Op orig = o.op();
+    String notName = lane == IntLane.INT ? "notI#" : "not#";
+    return new OpE(new Op(orig.k(), notName, orig.unit(), orig.conv(), orig.safety(),
+        orig.target(), orig.isFunction()), List.of(new VarArg(var)), o.resultReps(), null);
   }
 
   // ------------------------------------------------------------ const-op-fold
@@ -621,9 +760,10 @@ public final class IntWordConstFoldPass implements JstgPass {
         default -> null;
       };
     } else if (v0 != null && l1 != null) {
-      out = varLitIdentity(lane, name, v0, l1, true);
-    } else if (v1 != null && l0 != null && isCommutativeOp(name)) {
-      out = varLitIdentity(lane, name, v1, l0, false);
+      out = varLitIdentity(lane, name, o, v0, l1, true);
+    } else if (v1 != null && l0 != null
+        && (isCommutativeOp(name) || isComparisonOp(name))) {
+      out = varLitIdentity(lane, name, o, v1, l0, false);
     } else if ("-#".equals(name) && l0 != null && l0 == 0L && v1 != null) {
       Op orig = o.op();
       out = new OpE(new Op(orig.k(), "negateInt#", orig.unit(), orig.conv(), orig.safety(),
@@ -637,15 +777,20 @@ public final class IntWordConstFoldPass implements JstgPass {
     return out;
   }
 
-  /** Identity for {@code var <op> lit} ({@code varFirst}) or its commutative mirror. */
-  private static Expr varLitIdentity(IntLane lane, String name, Ident var, long lit,
+  /** Identity for {@code var <op> lit} ({@code varFirst}) or its mirror. */
+  private static Expr varLitIdentity(IntLane lane, String name, OpE o, Ident var, long lit,
       boolean varFirst) {
+    if (isComparisonOp(name)) {
+      Long r = extremalCompare(lane, name, lit, varFirst);
+      return r == null ? null : litResult(lane, name, r);
+    }
     return switch (name) {
       case "andI#", "and#" -> lit == 0 ? litResult(lane, name, 0)
           : lit == -1L ? new App(var, List.of()) : null;
       case "orI#", "or#" -> lit == 0 ? new App(var, List.of())
           : lit == -1L ? litResult(lane, name, -1L) : null;
-      case "xorI#", "xor#" -> lit == 0 ? new App(var, List.of()) : null;
+      case "xorI#", "xor#" -> lit == 0 ? new App(var, List.of())
+          : lit == -1L ? notOf(o, var, lane) : null;
       case "+#", "plusWord#" -> lit == 0 ? new App(var, List.of()) : null;
       case "*#", "timesWord#" -> lit == 0 ? litResult(lane, name, 0)
           : lit == 1 ? new App(var, List.of()) : null;
@@ -654,6 +799,43 @@ public final class IntWordConstFoldPass implements JstgPass {
           "uncheckedShiftL#", "uncheckedShiftRL#" ->
           varFirst && lit == 0 ? new App(var, List.of()) : null;
       default -> null;
+    };
+  }
+
+  /**
+   * Constant outcome of an order predicate against a lane extremum, or
+   * null when the predicate varies with the variable. See Note
+   * [Bitmask composition and extremal compares]: the literal-as-second
+   * operand is normalized by flipping the predicate ({@code lit < x}
+   * is {@code x > lit}), after which both the always-true extremum
+   * ({@code x > MIN}, {@code x <= MAX}) and the always-false one
+   * ({@code x < MIN}, {@code x > MAX}) fold; equality never does.
+   */
+  private static Long extremalCompare(IntLane lane, String name, long lit, boolean varFirst) {
+    long lo = lane == IntLane.WORD ? 0L : Long.MIN_VALUE;
+    long hi = lane == IntLane.WORD ? -1L : Long.MAX_VALUE;
+    String op = varFirst ? name : flipCompare(name);
+    return switch (op) {
+      case "<#", "ltWord#" -> lit == lo ? 0L : null;
+      case "<=#", "leWord#" -> lit == hi ? 1L : null;
+      case ">#", "gtWord#" -> lit == hi ? 0L : lit == lo ? 1L : null;
+      case ">=#", "geWord#" -> lit == lo ? 1L : lit == hi ? 0L : null;
+      default -> null;
+    };
+  }
+
+  /** The same predicate with operands swapped; equality maps to itself. */
+  private static String flipCompare(String name) {
+    return switch (name) {
+      case "<#" -> ">#";
+      case "<=#" -> ">=#";
+      case ">#" -> "<#";
+      case ">=#" -> "<=#";
+      case "ltWord#" -> "gtWord#";
+      case "leWord#" -> "geWord#";
+      case "gtWord#" -> "ltWord#";
+      case "geWord#" -> "leWord#";
+      default -> name;
     };
   }
 
