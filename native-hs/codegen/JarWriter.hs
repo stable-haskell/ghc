@@ -40,7 +40,7 @@ module JarWriter
 import Data.Bits (complement, shiftL, shiftR, xor, (.&.), (.|.))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as B
-import Data.Char (chr, ord)
+import Data.Char (chr, ord, toLower)
 import Data.List (sortOn)
 import qualified Data.Set as Set
 import Data.Word (Word8, Word16, Word32, Word64)
@@ -634,10 +634,33 @@ readZipEntriesRaw bs = do
       (nextOff, entry) <- readCentralOne bs off
       go nextOff (n - 1) (maybe acc (: acc) entry)
 
+-- | JAR manifest header-name characters (JAR specification,
+-- @attribute-name@): ASCII alphanumerics, @-@ and @_@ only. A space
+-- or any other punctuation in a name would make the physical line
+-- ambiguous to @java.util.jar.Manifest@ readers even though the
+-- colon split alone would still parse.
+validHeaderChar :: Char -> Bool
+validHeaderChar c =
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9') || c == '-' || c == '_'
+
+-- | Case-folded header name for duplicate detection: manifest
+-- attribute names compare case-insensitively
+-- (@java.util.jar.Attributes@ folds names), so @X-A@ and @x-a@
+-- (or a caller-supplied @main-class@ extra shadowing the
+-- generated @Main-Class@) are the same header.
+lowerHeaderName :: String -> String
+lowerHeaderName = map toLower
+
 -- | The manifest payload for the raw writer: @Manifest-Version@, an
 -- optional @Main-Class@, caller-supplied extra headers, and the
--- closing blank line. Header names refuse empty, colon-, CR-, LF- and
--- NUL-carrying input; values refuse CR, LF and NUL.
+-- closing blank line. Header names must be valid JAR attribute
+-- names (@validHeaderChar@, nonempty); values refuse CR, LF and
+-- NUL. Header names refuse duplicates case-insensitively across
+-- the generated headers and the extras, so a caller extra can
+-- never shadow @Manifest-Version@ or @Main-Class@ with a second,
+-- reader-dependent value: the assembly is one deterministic
+-- header list in input order, or it refuses.
 manifestBytesRaw :: Maybe String -> [(String, String)] -> Either String BS.ByteString
 manifestBytesRaw mainClass extras = do
   versionLine <- wrapLine "Manifest-Version: 1.0"
@@ -650,13 +673,18 @@ manifestBytesRaw mainClass extras = do
       extra <- wrapLine ("Main-Class: " ++ cls)
       Right [extra]
   extraLines <- mapM headerLine extras
+  let generatedNames = "manifest-version"
+        : [lowerHeaderName "Main-Class" | Just _ <- [mainClass]]
+      allNames = generatedNames ++ map (lowerHeaderName . fst) extras
+  refuseUnless (Set.size (Set.fromList allNames) == length allNames)
+    "duplicate manifest header name"
   let crlf = BS.pack [0x0d, 0x0a]
   Right (BS.concat ([versionLine, crlf] ++ concatMap (\l -> [l, crlf]) (mainLines ++ extraLines) ++ [crlf]))
   where
     headerLine (key, value) = do
       refuseUnless (not (null key)) "manifest header name is empty"
-      refuseUnless (all (\c -> c /= ':' && c /= '\r' && c /= '\n' && c /= '\0') key)
-        "manifest header name carries :, CR, LF or NUL"
+      refuseUnless (all validHeaderChar key)
+        "manifest header name is not a valid JAR attribute name"
       refuseUnless (all (\c -> c /= '\r' && c /= '\n' && c /= '\0') value)
         "manifest header value carries CR, LF or NUL"
       wrapLine (key ++ ": " ++ value)

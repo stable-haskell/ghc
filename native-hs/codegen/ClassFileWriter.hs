@@ -1765,10 +1765,44 @@ analyzeFlow code entry = do
 
 -- ------------------------------------------------------------ stack map frames
 
+-- | Is this the internal name an @Object@ verification type may
+-- carry into a frame? The frame encoder is the last gate before
+-- bytes: every @FObj@ source upstream (descriptor parsing, cast
+-- and @new@ validation, array literals, least-upper-bound joins)
+-- already constrains its class, but a malformed name that reached
+-- encoding would intern a @CONSTANT_Class@ HotSpot rejects at
+-- verify time, so the frame layer re-checks the JVMS internal-name
+-- shape itself instead of trusting every producer. Array class
+-- names travel as their descriptor form (@[J@, @[[I@,
+-- @[Ljava/lang/Object;@): one or more leading @[@ (at most 255
+-- dimensions), then a primitive letter or an @L<internal>;@ body.
+validFrameClass :: String -> Bool
+validFrameClass cls = case cls of
+  ('[' : _) -> validFrameArray cls
+  _ -> validFrameInternal cls
+  where
+    validFrameInternal :: String -> Bool
+    validFrameInternal name = case validateClassName name of
+      Right () -> True
+      Left _ -> False
+    validFrameArray :: String -> Bool
+    validFrameArray name =
+      let (dims, rest) = span (== '[') name
+      in length dims <= 255 && validFrameArrayBody rest
+    validFrameArrayBody :: String -> Bool
+    validFrameArrayBody [c] = c `elem` ("BCDFIJSZ" :: String)
+    validFrameArrayBody ('L' : rest) = case reverse rest of
+      (';' : revName) -> validFrameInternal (reverse revName)
+      _ -> False
+    validFrameArrayBody _ = False
+
 -- | Encode one verification type, interning @Object@ classes. Wide
 -- locals are single frame entries; the caller skips the pad slot. An
--- uninitialized object without a resolved code offset refuses instead
--- of silently degrading to @Top@.
+-- @Object@ class that is not a well-formed internal or array class
+-- name refuses here (see 'validFrameClass'), and an uninitialized
+-- object without a resolved code offset — or with an offset that
+-- does not fit the @u2@ verification-type index — refuses instead
+-- of silently degrading to @Top@ or masking into two bytes.
 encodeFT :: CP -> Map.Map Int Int -> FT -> Either String (CP, [Word8])
 encodeFT cp newOffsets typ = case typ of
   FTop -> Right (cp, [0x00])
@@ -1778,11 +1812,16 @@ encodeFT cp newOffsets typ = case typ of
   FDouble -> Right (cp, [0x03])
   FNull -> Right (cp, [0x05])
   FObj cls ->
-    let (cp1, ref) = cpClass cls cp
-    in Right (cp1, [0x07, fromIntegral ((ref `shiftR` 8) .&. 0xff), fromIntegral (ref .&. 0xff)])
+    if validFrameClass cls
+      then
+        let (cp1, ref) = cpClass cls cp
+        in Right (cp1, [0x07, fromIntegral ((ref `shiftR` 8) .&. 0xff), fromIntegral (ref .&. 0xff)])
+      else Left ("classfile writer: frame class name is malformed: " ++ cls)
   FUninitThis -> Right (cp, [0x06])
   FUninitNew pos -> case Map.lookup pos newOffsets of
-    Just off -> Right (cp, [0x08, fromIntegral ((off `shiftR` 8) .&. 0xff), fromIntegral (off .&. 0xff)])
+    Just off -> do
+      checkU2 "uninitialized-object offset" off
+      Right (cp, [0x08, fromIntegral ((off `shiftR` 8) .&. 0xff), fromIntegral (off .&. 0xff)])
     Nothing -> Left "classfile writer: uninitialized object without a code offset"
 
 -- | Frame locals in slot order: wide values emit one entry and skip
@@ -1852,13 +1891,26 @@ frameEntries (typ : rest) = typ : frameEntries (drop (ftWords typ - 1) rest)
 -- and at the 'emitMethodCode' frame gate.
 
 -- | The @StackMapTable@ body (See Note [Deterministic StackMapTable
--- Emission]).
-encodeFrames :: CP -> Map.Map Int Int -> [(Int, FlowState)] -> Either String (CP, [Word8])
-encodeFrames cp newOffsets frames = do
+-- Emission]). Every frame offset must name an instruction inside
+-- the code array it annotates (@0 <= off < codeLength@): a frame
+-- at or past the end of the code (or before its start) cannot be
+-- the target of any branch and HotSpot rejects the whole table at
+-- load, so the encoder refuses it here while the offending offset
+-- is still attributable to its method.
+encodeFrames :: CP -> Map.Map Int Int -> Int -> [(Int, FlowState)] -> Either String (CP, [Word8])
+encodeFrames cp newOffsets codeLength frames = do
   checkU2 "StackMapTable frame count" (length frames)
   checkAscending (map fst sorted)
+  mapM_ checkInCode (map fst sorted)
   go cp (-1) [] sorted []
   where
+    checkInCode :: Int -> Either String ()
+    checkInCode off
+      | 0 <= off && off < codeLength = Right ()
+      | otherwise =
+          Left ("classfile writer: StackMapTable frame offset outside"
+            ++ " the code array: " ++ show off
+            ++ " (code length " ++ show codeLength ++ ")")
     -- Both callers dedupe offsets first, so the stable ascending
     -- @sortOn@ order matches the old insertion sort exactly, in
     -- @O(f log f)@ instead of @O(f^2)@.
@@ -2153,7 +2205,7 @@ emitRun cls cp methods vals = do
           ++ [ ILab defName, IRaw [0x2c], IRaw strB, IRaw faultB, IRaw [0xac] ]
   (bytes, labelMap, _) <- layoutItems items
   rawFrames <- mapM (armFrame labelMap entryLocals) (map snd dense ++ [defName])
-  (cp4, frameBytes) <- encodeFrames cp3 Map.empty (dedupeFrames rawFrames)
+  (cp4, frameBytes) <- encodeFrames cp3 Map.empty (length bytes) (dedupeFrames rawFrames)
   Right (cp4, BuiltMethod 0x0011 "run" "(ILghcjvm/rts/Fiber;)I" 2 3 bytes (Just frameBytes))
   where
     buildCall :: (CP, [(Int, [Word8])]) -> (Int, FinishedMethod) -> (CP, [(Int, [Word8])])
@@ -2238,7 +2290,7 @@ emitMethodCode tables cls cp m = do
             ++ "): frame label without flow state at offset " ++ show off)
   rawFrames <- mapM frameAt requiredFrames
   let frameStates = dedupeOffsets rawFrames
-  (cp2, frameBytes) <- encodeFrames cp1 newOffsets frameStates
+  (cp2, frameBytes) <- encodeFrames cp1 newOffsets (length bytes) frameStates
   let frames = if null frameStates then Nothing else Just frameBytes
       flags = case workerSuffix (fmName m) of
         Just (_, "") -> 0x0012

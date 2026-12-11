@@ -704,10 +704,15 @@ assembleExecutableJarPrunedCachedBytes cache spec = do
     [] -> refuse "boot links archive contributes no entries"
     _ -> Right ()
   -- Reuse the CRC32 values validated at cache construction time:
-  -- no payload re-hashing on the cached prune path.
-  case [(zerPath e, zerCrc32 e, zerUncompSize e)
+  -- no payload re-hashing on the cached prune path. The triple
+  -- lists sort before comparing (See Note [Deterministic
+  -- Directory Walk Ordering]), exactly as the uncached prune and
+  -- preload sites compare them: a stored-links archive whose
+  -- entries travel in a different order than the boot archive is
+  -- the same link set, and input order alone must never refuse.
+  case sort [(zerPath e, zerCrc32 e, zerUncompSize e)
         | e <- bootEntries, ".link.json" `isSuffixOf` zerPath e]
-    == [(path, storedCrc, fromIntegral (BS.length payload))
+    == sort [(path, storedCrc, fromIntegral (BS.length payload))
         | (path, payload, storedCrc) <- storedLinks] of
     True -> Right ()
     False -> refuse "stored boot links disagree with boot archive .link.json entries (path, CRC32 or uncompressed size)"
