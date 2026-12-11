@@ -20,6 +20,7 @@ module PhasePipeline
   , ustgToJstgDoc, ustgToDll
   , coreEval, stgEval, ustgEval, cmmEval
   , commuteMonolithic
+  , thawCoreChecked, thawStgChecked, thawUstgChecked, thawCmmChecked
   ) where
 
 import Data.Bits (complement, shiftL, shiftR, xor, (.&.), (.|.))
@@ -29,7 +30,10 @@ import qualified Data.Set as Set
 import qualified Jstg.Ast as Ast
 import qualified JstgToCil as ToCil
 import qualified CilDllWriter as DllWriter
+import DualWireCodec (IsResumableIr (..), thawBin)
 import PhaseIrs
+import PhaseLinter
+  ( LintError, cmmLint, coreLint, formatLint, stgLint, ustgLint )
 
 -- ------------------------------------------------------------ pass plumbing
 
@@ -1149,19 +1153,84 @@ cmmEval p = case findBlock (cpEntry p) (cpBlocks p) of
     evalOp1 (MoNeg _) a = Just (negate a)
     evalOp1 _ _ = Nothing
 
+-- ------------------------------------------------------------ checked thaw
+
+-- | Fail-closed seam for resumed streams: the frozen bytes must
+-- carry the exact phase magic and 'irWireVersion' header (see
+-- Note [Resumable IR wire header] in 'PhaseIrs'), decode through
+-- the bounds-checked binary reader, and pass the phase linter
+-- (which refuses dangling binders at the closed Core/STG seams).
+-- Any failure is a 'Left' with nothing partially constructed, so
+-- a pipe stage can emit nothing on stdout for corrupt, drifted,
+-- or dangling input.
+checkIrHeader :: String -> BS.ByteString -> Either String ()
+checkIrHeader magic bs
+  | BS.unpack (BS.take 4 bs) /= map (fromIntegral . fromEnum) magic =
+      Left ("thawChecked: bad magic (want " ++ magic ++ ")")
+  | BS.unpack (BS.take 4 (BS.drop 4 bs)) /= versionBytes =
+      Left "thawChecked: unsupported IR wire version"
+  | otherwise = Right ()
+  where
+    versionBytes =
+      [ fromIntegral ((irWireVersion `shiftR` 24) .&. 0xFF)
+      , fromIntegral ((irWireVersion `shiftR` 16) .&. 0xFF)
+      , fromIntegral ((irWireVersion `shiftR` 8) .&. 0xFF)
+      , fromIntegral (irWireVersion .&. 0xFF)
+      ]
+
+lintGate :: [LintError] -> Either String ()
+lintGate [] = Right ()
+lintGate errs =
+  Left ("lint failed: " ++ unlines (map formatLint errs))
+
+thawChecked :: IsResumableIr ir => String -> ir -> (ir -> [LintError])
+  -> BS.ByteString -> Either String ir
+thawChecked magic witness lint bs = do
+  checkIrHeader magic bs
+  ir <- thawBin witness bs
+  lintGate (lint ir)
+  return ir
+
+thawCoreChecked :: BS.ByteString -> Either String CoreModule
+thawCoreChecked = thawChecked coreIrMagic
+  (CoreModule "" [] [] [] []) coreLint
+
+thawStgChecked :: BS.ByteString -> Either String StgModule
+thawStgChecked = thawChecked stgIrMagic
+  (StgModule "" [] []) stgLint
+
+thawUstgChecked :: BS.ByteString -> Either String UstgModule
+thawUstgChecked = thawChecked ustgIrMagic
+  (UstgModule "" [] []) ustgLint
+
+thawCmmChecked :: BS.ByteString -> Either String CmmModule
+thawCmmChecked = thawChecked cmmIrMagic
+  (CmmModule "" []) cmmLint
+
 -- ------------------------------------------------------------ commutation
 
 -- | The monolithic in-memory pipeline: @Core -> Core2Core -> STG ->
 -- Stg2Stg -> USTG -> Ustg2Ustg -> (JSTG -> .dll, Cmm -> Cmm2Cmm)@.
--- Every resumed pipeline must reproduce its bytes exactly.
+-- Every resumed pipeline must reproduce its bytes exactly. Each
+-- stage boundary is lint-gated, so a dangling binder or rep fault
+-- introduced by a lowering or pass refuses fail-closed here
+-- instead of surfacing as a downstream emitter error.
 commuteMonolithic :: CoreModule -> Either String (BS.ByteString, CmmModule)
 commuteMonolithic core = do
+  lintGate (coreLint core)
   let core2 = runToDos coreToDos core
-      stg = coreToStg core2
-      stg2 = runToDos stgToDos stg
+  lintGate (coreLint core2)
+  let stg = coreToStg core2
+  lintGate (stgLint stg)
+  let stg2 = runToDos stgToDos stg
+  lintGate (stgLint stg2)
   ustg <- unariseStg stg2
+  lintGate (ustgLint ustg)
   let ustg2 = runToDos ustgToDos ustg
-      cmm = ustgToCmm ustg2
-      cmm2 = runToDos cmmToDos cmm
+  lintGate (ustgLint ustg2)
+  let cmm = ustgToCmm ustg2
+  lintGate (cmmLint cmm)
+  let cmm2 = runToDos cmmToDos cmm
+  lintGate (cmmLint cmm2)
   dll <- ustgToDll ustg2
   return (dll, cmm2)

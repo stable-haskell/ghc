@@ -29,10 +29,30 @@ module PhaseIrs
   , CmmStmt (..), CmmExit (..), BlockId (..), CmmBlock (..)
   , CmmProc (..), CmmModule (..)
   , sampleCoreModule, sampleStgModule, sampleUstgModule, sampleCmmModule
+  , irWireVersion, coreIrMagic, stgIrMagic, ustgIrMagic, cmmIrMagic
   , coreManifestLams, coreExprType, coSource, coTarget
   , intTyCon, wordTyCon, doubleTyCon, floatTyCon, charTyCon, addrTyCon
   , boolTyCon, trueDc, falseDc
   ) where
+
+-- ------------------------------------------------------------ wire header
+
+-- | Canonical resumable-IR binary header contract: a 4-byte ASCII
+-- magic naming the phase, followed by the wire version as a
+-- big-endian 'Word32'. 'DualWireCodec.encodeBinary' emits exactly
+-- this header and its reader refuses any other magic or version
+-- before decoding a payload byte; 'PhasePipeline' re-checks the
+-- same constants fail-closed before every checked thaw, so version
+-- drift in a frozen file or pipe stream is refused at the seam
+-- instead of being misdecoded downstream.
+irWireVersion :: Int
+irWireVersion = 1
+
+coreIrMagic, stgIrMagic, ustgIrMagic, cmmIrMagic :: String
+coreIrMagic = "BCOR"
+stgIrMagic = "BSTG"
+ustgIrMagic = "BUST"
+cmmIrMagic = "BCMM"
 
 -- ------------------------------------------------------------ Uniques
 

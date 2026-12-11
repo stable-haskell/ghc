@@ -35,7 +35,13 @@ coreLint m =
   ++ concatMap (lintCoreBind (cmodTyCons m) topScope) (cmodBinds m)
   ++ dupUniqueCore m
   where
-    topScope = Set.fromList (map cidName (cmodExtIds m))
+    -- Module scope: declared externals plus every top-level binder,
+    -- so a sibling reference resolves and only a truly unbound
+    -- 'CVar' is dangling.
+    topScope = Set.fromList
+      (map cidName (cmodExtIds m) ++ concatMap bindNamesOf (cmodBinds m))
+    bindNamesOf (CNonRec b _) = [cidName b]
+    bindNamesOf (CRec pairs) = map (cidName . fst) pairs
 
 lintTyCon :: String -> TyCon -> [LintError]
 lintTyCon phase tc =
@@ -85,7 +91,10 @@ lintCoreIdArity b e =
   | iiArity (cidInfo b) > coreManifestLams e ]
 
 lintCoreExpr :: [TyCon] -> Set.Set String -> CoreExpr -> [LintError]
-lintCoreExpr _ _ (CVar _) = []
+lintCoreExpr _ scope (CVar v)
+  | cidName v `Set.member` scope = []
+  | otherwise =
+      [ LintError "core" ("binder " ++ cidName v) "dangling binder" ]
 lintCoreExpr _ _ (CLit _) = []
 lintCoreExpr tcs scope (CApp f a) =
   lintCoreExpr tcs scope f ++ lintCoreExpr tcs scope a
@@ -106,7 +115,7 @@ lintCoreExpr tcs scope (CCase s b t alts) =
      | alt <- alts, Just rt <- [coreExprType (altBody alt)]
      , not (coreTypeEq rt t) ]
   ++ exhaustErr
-  ++ concatMap (lintCoreAlt tcs scope) alts
+  ++ concatMap (lintCoreAlt tcs (Set.insert (cidName b) scope)) alts
   where
     exhaustErr = case coreExprType s of
       Just (TyConApp tc _)
@@ -173,31 +182,41 @@ lintCoreAlt tcs scope (CoreAlt c bs e) =
 stgLint :: StgModule -> [LintError]
 stgLint m =
   concatMap (lintTyCon "stg") (smodTyCons m)
-  ++ concatMap lintStgBind (smodBinds m)
+  ++ concatMap (lintStgBind topScope) (smodBinds m)
+  where
+    -- Module scope for constructor-RHS resolvability: a @StgCon@
+    -- carries no capture list, so its variable arguments must
+    -- resolve to a top-level or enclosing let binder.
+    topScope = Set.fromList (concatMap bindNamesOf (smodBinds m))
+    bindNamesOf (StgNonRec b _) = [sidName b]
+    bindNamesOf (StgRec pairs) = map (sidName . fst) pairs
 
-lintStgBind :: StgBind -> [LintError]
-lintStgBind (StgNonRec b r) = lintStgRhs (sidName b) b r
-lintStgBind (StgRec pairs) =
-  concatMap (\(b, r) -> lintStgRhs (sidName b) b r) pairs
+lintStgBind :: Set.Set String -> StgBind -> [LintError]
+lintStgBind scope (StgNonRec b r) = lintStgRhs scope (sidName b) b r
+lintStgBind scope (StgRec pairs) =
+  let scope2 = Set.union scope (Set.fromList (map (sidName . fst) pairs))
+   in concatMap (\(b, r) -> lintStgRhs scope2 (sidName b) b r) pairs
 
-lintStgRhs :: String -> StgId -> StgRhs -> [LintError]
-lintStgRhs ctx _ (StgCon dc args) =
+lintStgRhs :: Set.Set String -> String -> StgId -> StgRhs -> [LintError]
+lintStgRhs scope ctx _ (StgCon dc args) =
   [ LintError "stg" ctx "con arg count differs from datacon arity"
   | length args /= length (dcArgTys dc) ]
   ++ [ LintError "stg" ctx "con rep list differs from datacon reps"
      | map argRep args /= dcArgReps dc ]
-lintStgRhs ctx _ (StgThunk ci e) =
+  ++ [ LintError "stg" ctx ("dangling binder " ++ sidName v ++ " in con arg")
+     | StgVarArg v <- args, sidName v `Set.notMember` scope ]
+lintStgRhs scope ctx _ (StgThunk ci e) =
   captureErr ctx ci (stgFreeVars e)
   ++ repArityErr ctx (ciReps ci) e
-  ++ lintStgExpr e
-lintStgRhs ctx self (StgFun ci args e) =
+  ++ lintStgExpr scope e
+lintStgRhs scope ctx self (StgFun ci args e) =
   -- B3: one prebuilt set for the shadowed names instead of a
   -- per-variable 'notElem' scan (identical result; see Note
   -- [B3 Mstg Driver Perf] in 'MstgAst').
   let shadowed = Set.fromList (sidName self : map sidName args)
    in captureErr ctx ci
         (filter (`Set.notMember` shadowed) (stgFreeVars e))
-        ++ lintStgExpr e
+        ++ lintStgExpr scope e
 
 captureErr :: String -> ClosureInfo -> [String] -> [LintError]
 captureErr ctx ci fvs =
@@ -286,24 +305,40 @@ stgFreeVars e = goExpr Set.empty e []
 
 -- | Structural traversal of nested expressions (capture discipline
 -- is checked at each 'StgRhs' by 'lintStgRhs').
-lintStgExpr :: StgExpr -> [LintError]
-lintStgExpr (SVar _) = []
-lintStgExpr (SLit _) = []
-lintStgExpr (SApp _ _) = []
-lintStgExpr (SCon _ _) = []
-lintStgExpr (SOp _ _) = []
-lintStgExpr (SLet b e) = lintStgBind b ++ lintStgExpr e
-lintStgExpr (SCase s _ alts) =
-  lintStgExpr s ++ concatMap goAlt alts
+lintStgExpr :: Set.Set String -> StgExpr -> [LintError]
+lintStgExpr _ (SVar _) = []
+lintStgExpr _ (SLit _) = []
+lintStgExpr _ (SApp _ _) = []
+lintStgExpr _ (SCon _ _) = []
+lintStgExpr _ (SOp _ _) = []
+lintStgExpr scope (SLet b e) =
+  lintStgBind scope b ++ lintStgExpr (Set.union scope (bindNamesOf b)) e
   where
-    goAlt (StgAlt _ _ e) = lintStgExpr e
-lintStgExpr (STick _ e) = lintStgExpr e
+    bindNamesOf (StgNonRec x _) = Set.singleton (sidName x)
+    bindNamesOf (StgRec pairs) =
+      Set.fromList (map (sidName . fst) pairs)
+lintStgExpr scope (SCase s _ alts) =
+  lintStgExpr scope s ++ concatMap goAlt alts
+  where
+    goAlt (StgAlt _ bs e) =
+      lintStgExpr (Set.union scope (Set.fromList (map sidName bs))) e
+lintStgExpr scope (STick _ e) = lintStgExpr scope e
 
 -- ------------------------------------------------------------ USTG
 
 -- | The 'unarise' post-condition: no binder, argument, or constructor
 -- field may carry a multi-slot 'TupleRep', and no tuple tycon may
 -- appear in any binder type.
+--
+-- Unlike 'Core' (a closed module with explicit 'cmodExtIds') and
+-- 'Stg' (closure captures are declarations of every free variable),
+-- 'UstgModule' is an open IR with no externals field: a body may
+-- apply a cross-module global or the @void\\#@ placeholder that is
+-- declared nowhere in-module (real boot-archive modules lifted
+-- through JSTG do). A closed-scope dangling check here would
+-- therefore refuse well-formed modules, so USTG lint enforces the
+-- representation post-condition only; dangling binders are refused
+-- at the closed 'Core' seam before lowering.
 ustgLint :: UstgModule -> [LintError]
 ustgLint m =
   concatMap (lintTyCon "ustg") (umodTyCons m)
