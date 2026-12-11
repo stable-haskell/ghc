@@ -28,6 +28,8 @@ module WasmGcAst
   , WasmModule (..)
   , WasmModuleSummary (..)
   , concreteRefType
+  , hostCImportModule
+  , validHostCLabel
   , flattenTypes
   , flattenTypesB3
   , indexList
@@ -262,6 +264,28 @@ data WasmImport = WasmImport
   , wiName :: String
   , wiType :: FuncType
   } deriving (Eq, Show)
+
+-- Note [Static C host imports in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A static @ccall@ (see 'MstgToWasmGc') lowers to one function
+-- import in the conventional C host module 'hostCImportModule'
+-- (@env@), named by the C symbol itself. Only a plain symbol
+-- ('validHostCLabel': a letter or underscore followed by letters,
+-- digits, underscores or @$@) may cross: dynamic targets, varargs
+-- spellings and every other shape have no static field name and
+-- fail closed in the compiler before any import is planned.
+
+-- | Host module wiring static C (@ccall@) imports.
+hostCImportModule :: String
+hostCImportModule = "env"
+
+-- | True for a plain C symbol usable as a static import field name.
+validHostCLabel :: String -> Bool
+validHostCLabel [] = False
+validHostCLabel (c : cs) = isStart c && all isRest cs
+  where
+    isStart ch = ch == '_' || ('A' <= ch && ch <= 'Z') || ('a' <= ch && ch <= 'z')
+    isRest ch = isStart ch || ('0' <= ch && ch <= '9') || ch == '$'
 
 -- | A declarative element segment listing functions whose 'ref.func'
 -- appears in code (verifier requires coverage for every 'ref.func').

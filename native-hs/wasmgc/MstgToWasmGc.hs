@@ -158,7 +158,10 @@
 --   @freeStablePtr#@ and @touch#@, plus 'MMakeHaskellWeak' with
 --   @deRefWeak#@\/@finalizeWeak#@, register explicit-table carriers
 --   (See Note [StablePtr and Weak explicit tables in WasmGC]).
--- * 'MStringItem' items are ignored. Everything else (foreign calls,
+-- * Static @ccall@ foreign calls lower to @env@ host imports
+--   (See Note [Static C host imports in WasmGC]).
+-- * 'MStringItem' items are ignored. Everything else (dynamic and
+--   non-@ccall@ foreign calls,
 --   'MPrimCall', 'MManagedSlice', 'MTmcLoop',
 --   'MSimdCountedLoop', unknown primops, multi-result primops, unknown
 --   constructors\/tycons, unboxed constructors in heap positions
@@ -228,6 +231,7 @@ import WasmGcAst
   , FuncType (..)
   , HeapType (..)
   , HsXFrameKind (..)
+  , hostCImportModule
   , hsXFieldKind
   , hsXFieldNext
   , hsXFieldPayload
@@ -250,6 +254,7 @@ import WasmGcAst
   , StorageType (..)
   , SubType (..)
   , ValType (..)
+  , validHostCLabel
   , WasmElem (..)
   , WasmExport (..)
   , WasmFunc (..)
@@ -1695,10 +1700,10 @@ wasiPrintFdWriteSig :: FuncType
 wasiPrintFdWriteSig = FuncType [VT_I32, VT_I32, VT_I32, VT_I32] [VT_I32]
 
 -- | Function index of the 'fd_write' import (See Note [Standard
--- output in WasmGC]): appended after the JavaScript imports when
--- the module uses print builtins.
+-- output in WasmGC]): appended after the JavaScript and static C
+-- imports when the module uses print builtins.
 fdWriteIdx :: Ctx -> Word32
-fdWriteIdx ctx = fromIntegral (length (cxJsPlan ctx))
+fdWriteIdx ctx = fromIntegral (length (cxJsPlan ctx) + length (cxCPlan ctx))
 
 -- | WASI @proc_exit@ signature (See Note [WASI
 -- stdout/stderr/exitCode and _start in WasmGC]): @(i32) -> ()@.
@@ -3932,17 +3937,23 @@ rawValueSorts te callee env expr = case expr of
           | name `elem` ["deRefWeak#", "finalizeWeak#", "tryTakeMVar#"] -> Right [RInt, RLifted]
           | otherwise -> refusePrimop name
       MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
-      MForeignDynamic _ _
+      MForeignDynamic conv safety
         | isJavascriptOp op -> jsResSorts resReps
-        | otherwise -> refuse "foreign calls and primcalls are unsupported"
+        | otherwise -> refuse ("mstg-cffi: dynamic foreign calls are unsupported (conv " ++ conv ++ ", safety " ++ safety ++ "): no static C symbol to lower")
       MForeignStatic _ _ _ _
         | isJavascriptOp op -> jsResSorts resReps
+        | isCStaticOp op -> cResSorts resReps
         | otherwise -> refuse "foreign calls and primcalls are unsupported"
     jsResSorts resReps = do
       sorts <- mapM (rawOfVal te Map.empty <=< jsLaneOfRep) resReps
       case length sorts <= 1 of
         True -> Right sorts
         False -> refuse "mstg-jsffi: multi-value JavaScript results are unsupported"
+    cResSorts resReps = do
+      sorts <- mapM (rawOfVal te Map.empty <=< cLaneOfRep) resReps
+      case length sorts <= 1 of
+        True -> Right sorts
+        False -> refuse "mstg-cffi: multi-value C results are unsupported"
 
 -- Note [Polymorphic default cases in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -4202,6 +4213,7 @@ tailLanes te callee env expr = case expr of
   MChargeBytes _ sub -> tailLanes te callee env sub
   MSpeculativeEval _ fast _ -> tailLanes te callee env fast
   MOp op _ resReps _ | isJavascriptOp op -> Just <$> jsTailSorts resReps
+  MOp op _ resReps _ | isCStaticOp op -> Just <$> cTailSorts resReps
   _ -> return Nothing
   where
     laneOf binder_ altType_ scrutSorts alt@(MstgAlt _ _ rhs) = do
@@ -4212,6 +4224,11 @@ tailLanes te callee env expr = case expr of
       case length sorts <= 1 of
         True -> Right sorts
         False -> refuse "mstg-jsffi: multi-value JavaScript results are unsupported"
+    cTailSorts resReps = do
+      sorts <- mapM (rawOfVal te Map.empty <=< cLaneOfRep) resReps
+      case length sorts <= 1 of
+        True -> Right sorts
+        False -> refuse "mstg-cffi: multi-value C results are unsupported"
     laneRaw env0 arg = case arg of
       MLitArg lit -> litRaw lit
       MVarArg ident -> case Map.lookup ident env0 of
@@ -5866,6 +5883,7 @@ data Ctx = Ctx
   , cxTopIdents :: Set.Set MstgIdent
   , cxLiftBind :: Map.Map (FunKey, MstgIdent) String
   , cxJsPlan :: [JsImportEntry]
+  , cxCPlan :: [(String, FuncType)]
   , cxLiftKey :: Map.Map String FunKey
   , cxLayouts :: Map.Map FunKey Layout
   , cxIdxToRaw :: Map.Map Word32 RawSort
@@ -6450,11 +6468,12 @@ cmpOp ctx env op args resReps mTycon isTail = case op of
             cmpIntrinsic ctx env name args' isTail
           Nothing -> refusePrimop name
   MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
-  MForeignDynamic _ _
+  MForeignDynamic conv safety
     | isJavascriptOp op -> cmpJsCall ctx env op args resReps isTail
-    | otherwise -> refuse "foreign calls and primcalls are unsupported"
+    | otherwise -> refuse ("mstg-cffi: dynamic foreign calls are unsupported (conv " ++ conv ++ ", safety " ++ safety ++ "): no static C symbol to lower")
   MForeignStatic _ _ _ _
     | isJavascriptOp op -> cmpJsCall ctx env op args resReps isTail
+    | isCStaticOp op -> cmpCcall ctx env op args resReps isTail
     | otherwise -> refuse "foreign calls and primcalls are unsupported"
   where
     checkCountName nm arity = case length args == arity of
@@ -6654,6 +6673,172 @@ cmpJsCall ctx env op args resReps isTail = do
   fidx <- lookupSiteIndex (cxJsPlan ctx) (snippet, safety, dyn, sig)
   _ <- checkTail (cxTe ctx) env resLanes isTail
   argCode <- concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip argLanes args)
+  return (argCode ++ [I_Call fidx], resLanes)
+
+-- Note [Static C host imports in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A static @ccall@ site ('MForeignStatic' with the @"ccall"@
+-- convention, as produced by @GHC.StgToMstg@ from a static target)
+-- lowers to one function import in 'hostCImportModule' (@env@)
+-- named by the C symbol (See Note [Static C host imports in
+-- WasmGC] in 'WasmGcAst'), planned module-wide in first-occurrence
+-- order by 'planCImports' exactly like the JavaScript plan, and
+-- resolved at each call site by content ('lookupCImportIndex'):
+-- any disagreement between planner and code generation fails
+-- closed. Accepted shapes are narrow and total: convention
+-- @ccall@ only, safety @safe@\/@unsafe@\/@interruptible@ (validated
+-- but not part of import identity -- Wasm imports carry no safety
+-- lane), a function target (never foreign data), a plain C symbol
+-- label ('validHostCLabel'), a trailing @realWorld#@\/@void#@
+-- state-token variable dropped (a trailing null literal is a
+-- genuine pointer argument and is never dropped), boundary lanes
+-- from 'cLaneOfRep', and at most one result. Dynamic targets,
+-- varargs spellings (no plain-symbol label), other conventions
+-- (@capi@\/@stdcall@\/@prim@), unmappable lanes and multi-value
+-- results fail closed -- at plan time, so even unreachable tops
+-- refuse deterministically, mirroring the @javascript@ planner.
+
+-- | True for static @ccall@ foreign operations.
+isCStaticOp :: MstgOp -> Bool
+isCStaticOp (MForeignStatic conv _ _ _) = conv == "ccall"
+isCStaticOp _ = False
+
+-- | Boundary lane of one C representation: integer lanes cross as
+-- @i64@, @double@\/@float@ as @f64@ (the backend's widened float
+-- lane, as in 'parseRep'), @addr@\/@unlifted@ as @(ref null
+-- extern)@. Everything else fails closed.
+cLaneOfRep :: MstgRep -> Either String ValType
+cLaneOfRep rep@(MstgRep spelling)
+  | isIntRep rep || spelling == "char" = Right VT_I64
+  | spelling == "double" || spelling == "float" = Right VT_F64
+  | spelling == "addr" || spelling == "unlifted" = Right (VT_Ref (RefType True HT_Extern))
+  | otherwise = Left ("mstg-cffi: unsupported representation crossing the C boundary: " ++ spelling)
+
+-- | Drop trailing state-token variables (never literals) from a
+-- static C call's arguments, mirroring 'stripVoidStateArgs'
+-- without its null-literal case.
+dropCStateArgs :: [MstgArg] -> [MstgArg]
+dropCStateArgs = reverse . dropWhile isCStateVar . reverse
+  where
+    isCStateVar (MVarArg v) = miName v `elem` ["void#", "void", "realWorld#"]
+    isCStateVar (MLitArg _) = False
+
+-- | Validate one static C site and compute its import signature
+-- from resolved argument lanes and result representations.
+cSiteSig :: String -> String -> String -> Bool -> [ValType] -> [MstgRep] -> Either String (String, FuncType)
+cSiteSig conv safety label isFun argLanes resReps
+  | conv /= "ccall" = refuse ("mstg-cffi: unsupported foreign convention: " ++ conv)
+  | safety `notElem` ["safe", "unsafe", "interruptible"] = refuse ("mstg-cffi: unknown C safety: " ++ safety)
+  | not isFun = refuse ("mstg-cffi: foreign data (non-function) is unsupported: " ++ label)
+  | not (validHostCLabel label) =
+      refuse ("mstg-cffi: unsupported static C import label (dynamic/varargs shapes are unsupported): " ++ label)
+  | otherwise = do
+      resLanes <- mapM cLaneOfRep resReps
+      _ <- case length resLanes <= 1 of
+        True -> Right ()
+        False -> refuse "mstg-cffi: multi-value C results are unsupported"
+      Right (label, FuncType argLanes resLanes)
+
+-- | Plan static C imports for a whole module in first-occurrence
+-- order, refusing conflicting signatures for one symbol. Dynamic
+-- non-@javascript@ sites refuse here; @javascript@ sites belong to
+-- the JavaScript planner and are ignored here.
+planCImports :: MstgModule -> Either String [(String, FuncType)]
+planCImports mod_ = do
+  sites <- concat <$> mapM (itemSites topEnv) (mstgItems mod_)
+  dedupSites sites []
+  where
+    topEnv = Map.fromList [(binderIdent b, binderReps b) | item <- mstgItems mod_, b <- boundBindersItem item]
+    dedupSites [] acc = Right (reverse acc)
+    dedupSites ((label, sig) : rest) acc = case lookup label acc of
+      Just existing
+        | existing == sig -> dedupSites rest acc
+        | otherwise -> refuse ("mstg-cffi: conflicting signatures for C import: " ++ label)
+      Nothing -> dedupSites rest ((label, sig) : acc)
+    itemSites env (MBindGroup rec binds)
+      | rec = concat <$> mapM (bindSites envAll) binds
+      | otherwise = concat <$> mapM (bindSites env) binds
+      where envAll = foldr (uncurry Map.insert) env [(binderIdent b, binderReps b) | MstgBind b _ <- binds]
+    itemSites _ (MStringItem _ _) = Right []
+    bindSites env (MstgBind _ rhs) = rhsSites env rhs
+    rhsSites env rhs = case rhs of
+      MClosure _ _ _ args body _ _ -> exprSites (foldr (uncurry Map.insert) env [(binderIdent b, binderReps b) | b <- args]) body
+      MThunk sub -> exprSites env sub
+      MSingleEntry sub -> exprSites env sub
+      _ -> Right []
+    argRep env arg = case arg of
+      MVarArg ident -> case Map.lookup ident env of
+        Just [rep] -> Right rep
+        Just [] -> Left ("mstg-cffi: void argument cannot cross the C boundary: " ++ show ident)
+        Just _ -> Left ("mstg-cffi: multi-lane argument unsupported: " ++ show ident)
+        Nothing -> Left ("mstg-cffi: unbound variable: " ++ show ident)
+      MLitArg lit -> case lit of
+        NumberLit rep _ -> Right (MstgRep rep)
+        CharLit _ -> Right (MstgRep "int")
+        NullAddrLit -> Right (MstgRep "addr")
+        DoubleBits _ -> Right (MstgRep "double")
+        FloatBits _ -> Right (MstgRep "float")
+        _ -> Left "mstg-cffi: literal argument unsupported at the C boundary"
+    exprSites env expr = case expr of
+      MOp op args resReps _
+        | isJavascriptOp op -> Right []
+        | otherwise -> case op of
+            MForeignStatic conv safety label isFun -> do
+              reps <- mapM (argRep env) (dropCStateArgs args)
+              lanes <- mapM cLaneOfRep reps
+              sig <- cSiteSig conv safety label isFun lanes resReps
+              Right [sig]
+            MForeignDynamic conv safety ->
+              refuse ("mstg-cffi: dynamic foreign calls are unsupported (conv " ++ conv ++ ", safety " ++ safety ++ "): no static C symbol to lower")
+            _ -> Right []
+      MCase scrut binder _ alts -> do
+        s <- exprSites env scrut
+        let ext = Map.insert (binderIdent binder) (binderReps binder) env
+        a <- concat <$> mapM (altSites ext) alts
+        Right (s ++ a)
+      MLet rec binds body -> letSites rec binds body
+      MLetNoEscape rec binds body -> letSites rec binds body
+      MTick _ sub -> exprSites env sub
+      MChargeBytes _ sub -> exprSites env sub
+      MSpeculativeEval _ fast slow -> (++) <$> exprSites env fast <*> exprSites env slow
+      MSimdCountedLoop _ binder _ body -> exprSites (Map.insert (binderIdent binder) (binderReps binder) env) body
+      MTmcLoop binder _ body _ _ _ -> exprSites (Map.insert (binderIdent binder) (binderReps binder) env) body
+      _ -> Right []
+      where
+        letSites rec binds body = do
+          let envAll = foldr (uncurry Map.insert) env [(binderIdent b, binderReps b) | MstgBind b _ <- binds]
+          r <- concat <$> mapM (bindSites (if rec then envAll else env)) binds
+          b <- exprSites envAll body
+          Right (r ++ b)
+    altSites env (MstgAlt _ binders body) =
+      exprSites (foldr (uncurry Map.insert) env [(binderIdent b, binderReps b) | b <- binders]) body
+
+-- | Resolve one static C site to its absolute import index: past
+-- the JavaScript imports, at its planned position.
+lookupCImportIndex :: Ctx -> String -> FuncType -> Either String Word32
+lookupCImportIndex ctx label sig = case [(fromIntegral (length (cxJsPlan ctx) + i)) | (i, entry) <- zip [0 :: Int ..] (cxCPlan ctx), entry == (label, sig)] of
+  [i] -> Right i
+  _ -> refuse "mstg-cffi: internal: C import plan disagrees with call site"
+
+-- | Compile a static @ccall@ foreign call to a host import call,
+-- mirroring 'cmpJsCall' over the C plan.
+cmpCcall :: Ctx -> Env -> MstgOp -> [MstgArg] -> [MstgRep] -> Bool -> Either String ([Instr], [ValType])
+cmpCcall ctx env op args resReps isTail = do
+  let args' = dropCStateArgs args
+  argLanes <- mapM (laneOfArg ctx env) args'
+  resLanes <- mapM cLaneOfRep resReps
+  _ <- case length resLanes <= 1 of
+    True -> Right ()
+    False -> refuse "mstg-cffi: multi-value C results are unsupported"
+  (label, sig) <- case op of
+    MForeignStatic _ safety lbl isFun -> cSiteSig "ccall" safety lbl isFun argLanes resReps
+    _ -> refuse "mstg-cffi: internal: not a static C operation"
+  _ <- case sig == FuncType argLanes resLanes of
+    True -> Right ()
+    False -> refuse "mstg-cffi: internal: signature disagrees with call site"
+  fidx <- lookupCImportIndex ctx label sig
+  _ <- checkTail (cxTe ctx) env resLanes isTail
+  argCode <- concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip argLanes args')
   return (argCode ++ [I_Call fidx], resLanes)
 
 -- | Boundary lane of one call argument: variables contribute their
@@ -14084,16 +14269,16 @@ rewritePapItem shapes nullary byCon specs item = case item of
       MSingleEntry sub -> MSingleEntry (rewriteExpr env sub)
       _ -> rhs
     rewriteLet env (MstgBind binder rhs) =
-      let rhsBody = rewriteRhs env rhs
+      let rhsBody' = rewriteRhs env rhs
           shadowed = shadowEnv env [binderIdent binder]
-          papEnv1 = case papBoundRhs byCon rhsBody of
+          papEnv1 = case papBoundRhs byCon rhsBody' of
             Just shape -> Map.insert (binderIdent binder) shape (fst shadowed)
             Nothing -> fst shadowed
           specEnv1 = case Map.lookup (binderIdent binder) specByG of
             Just spec
               | isSpecClosureRhs rhs -> Map.insert (binderIdent binder) spec (snd shadowed)
             _ -> snd shadowed
-       in (MstgBind binder rhsBody, (papEnv1, specEnv1))
+       in (MstgBind binder rhsBody', (papEnv1, specEnv1))
     isSpecClosureRhs rhs = case rhs of
       MClosure _ _ _ args _ _ _
         | not (null args) -> True
@@ -15014,6 +15199,9 @@ compileWith profile mod_ entry exportSpecs = do
   plan <- case planJsImports mod_ of
     Left err -> refuse err
     Right sites -> Right sites
+  cplan <- case planCImports mod_ of
+    Left err -> refuse err
+    Right sites -> Right sites
   -- Complete tycon-listed constructor declarations before indexing
   -- ('WasmGcRepNorm.normalizeModuleForWasmGc'); every downstream table
   -- works on the normalized module. Dead-let elimination runs on
@@ -15103,7 +15291,7 @@ compileWith profile mod_ entry exportSpecs = do
       usesPrint = usesPrintBuiltins (Map.elems allDefs2)
       -- See Note [WASI stdout/stderr/exitCode and _start in WasmGC].
       usesExit = usesExitBuiltins (Map.elems allDefs2)
-      nImp = fromIntegral (length plan)
+      nImp = fromIntegral (length plan + length cplan)
         + case usesPrint of
           True -> 1
           False -> 0 :: Word32
@@ -15161,6 +15349,7 @@ compileWith profile mod_ entry exportSpecs = do
           , cxTopIdents = topIdentsOf modN
           , cxLiftBind = discLiftBind disc
           , cxJsPlan = plan
+          , cxCPlan = cplan
           , cxLiftKey = liftKey
           , cxLayouts = Map.empty
           , cxIdxToRaw = idxToRaw
@@ -15249,6 +15438,7 @@ compileWith profile mod_ entry exportSpecs = do
             True -> [RecGroup [SubType True [] (CT_Func (FuncType [] []))]]
             False -> []
       , wmImports = [WasmImport jsImportModule (jieField e) (jieSig e) | e <- plan]
+          ++ [WasmImport hostCImportModule lbl sig | (lbl, sig) <- cplan]
           ++ case usesPrint of
             -- See Note [Standard output in WasmGC].
             True -> [WasmImport wasiPrintModule "fd_write" wasiPrintFdWriteSig]
@@ -15510,11 +15700,12 @@ valSortsResolved te idxToRaw callee env expr = case expr of
         | name `elem` ["deRefWeak#", "finalizeWeak#", "tryTakeMVar#"] -> Right [VT_I64, closureSort te]
         | otherwise -> refusePrimop name
     MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
-    MForeignDynamic _ _
+    MForeignDynamic conv safety
       | isJavascriptOp op -> jsResLanes resReps
-      | otherwise -> refuse "foreign calls and primcalls are unsupported"
+      | otherwise -> refuse ("mstg-cffi: dynamic foreign calls are unsupported (conv " ++ conv ++ ", safety " ++ safety ++ "): no static C symbol to lower")
     MForeignStatic _ _ _ _
       | isJavascriptOp op -> jsResLanes resReps
+      | isCStaticOp op -> cResLanes resReps
       | otherwise -> refuse "foreign calls and primcalls are unsupported"
     where
       byteArrSort = VT_Ref (RefType True (HT_Var (teByteArrIdx te)))
@@ -15532,6 +15723,11 @@ valSortsResolved te idxToRaw callee env expr = case expr of
         case length lanes <= 1 of
           True -> Right lanes
           False -> refuse "mstg-jsffi: multi-value JavaScript results are unsupported"
+      cResLanes reps = do
+        lanes <- mapM cLaneOfRep reps
+        case length lanes <= 1 of
+          True -> Right lanes
+          False -> refuse "mstg-cffi: multi-value C results are unsupported"
   MCase scrut binder altType alts -> case altType of
     MMultiAlt arity -> case alts of
       [alt@(MstgAlt _ _ rhs)] -> do
