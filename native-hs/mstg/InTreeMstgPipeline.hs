@@ -51,6 +51,7 @@ module InTreeMstgPipeline
   , ifaceHashOf
   , ifaceImportsOf
   , compiledModuleOfIr
+  , compiledModuleOfIrChecked
   , applyOptPasses
   , mergeForLink
   , emitClassBytes
@@ -178,6 +179,7 @@ import MstgAst
   , localIdent
   , miModule
   , miName
+  , tpName
   , wasmGcProfile
   )
 import MstgBridge (fromJstgDoc, toJstgDoc)
@@ -766,9 +768,19 @@ decodeIrBytes profile langOverride path bytes = do
     Left why -> Left ("in-tree pipeline: " ++ why)
     Right f -> Right f
   mm <- decodeDriverInput profile fmt bytes
-  case enforceLintBoundary "resume" True mm of
-    Left errs -> Left ("in-tree pipeline: " ++ path ++ ": " ++ unlines (map fmtLint errs))
-    Right checked -> Right checked
+  -- Cross-profile resume is refused here (Note [W292 Resume Profile
+  -- and Pairing Coherence]): the binary/text decoders ignore the
+  -- profile, so without this check a @jvm25@ module resumes silently
+  -- under a @clr10@\/@wasmgc@ request and is optimized and emitted
+  -- under the wrong target tuning. JSTG inputs carry the requested
+  -- profile by construction ('fromJstgDoc'), so they pass trivially.
+  if mstgTarget mm == tpName profile
+    then case enforceLintBoundary "resume" True mm of
+      Left errs -> Left ("in-tree pipeline: " ++ path ++ ": " ++ unlines (map fmtLint errs))
+      Right checked -> Right checked
+    else Left ("in-tree pipeline: " ++ path ++ ": module target "
+      ++ show (mstgTarget mm) ++ " does not match requested profile "
+      ++ show (tpName profile) ++ " (refusing cross-profile resume)")
 
 -- | The ABI interface hash recorded in a module's @interface@ header
 -- ('addIfaceHash'), or 'Nothing' when the header is absent.
@@ -815,6 +827,49 @@ compiledModuleOfIr path direct optimized = CompiledModule
   , cmDirect = direct
   , cmOptimized = optimized
   }
+
+-- | Checked pairing for the resume chain (Note [W292 Resume Profile
+-- and Pairing Coherence]): the direct and optimized units must be
+-- the same module (unit, name, target, and JSTG version all agree;
+-- the file-stem naming fallback applies only when the direct unit is
+-- header-less). A mismatched pair would otherwise link the optimized
+-- body of one module under the identity and import closure of
+-- another, so the single-binary driver refuses it here instead.
+compiledModuleOfIrChecked
+  :: FilePath -> MstgModule -> MstgModule -> Either String CompiledModule
+compiledModuleOfIrChecked path direct optimized
+  | null mismatched = Right (compiledModuleOfIr path direct optimized)
+  | otherwise =
+      Left ("in-tree pipeline: resumed module pair incoherent for " ++ path
+        ++ " (mismatched " ++ intercalate ", " mismatched ++ ")")
+  where
+    stem = dropExtension (takeFileName path)
+    namesOk =
+      mstgName direct == mstgName optimized
+        || (null (mstgName direct) && mstgName optimized == stem)
+    mismatched =
+      [label | (label, ok) <-
+        [ ("unit", mstgUnit direct == mstgUnit optimized)
+        , ("name", namesOk)
+        , ("target", mstgTarget direct == mstgTarget optimized)
+        , ("version", mstgJstgVersion direct == mstgJstgVersion optimized)
+        ], not ok]
+
+-- Note [W292 Resume Profile and Pairing Coherence]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Two resume doors stayed loose after W270: 'decodeIrBytes' decoded
+-- @.bmstg@\/@.mstg@ bytes through decoders that ignore the requested
+-- profile, so a module frozen for one target resumed under another
+-- and was optimized and emitted with the wrong target tuning; and
+-- 'compiledModuleOfIr' paired any direct unit with any optimized
+-- unit, so a mismatched pair linked one module's body under another
+-- module's identity and import closure. The resume door now refuses
+-- when the module's recorded target differs from the requested
+-- profile (@mstgTarget@ vs @tpName@), and the driver pairs resumed
+-- units through 'compiledModuleOfIrChecked', which refuses unless
+-- unit, name, target, and version agree across the pair. The lenient
+-- 'compiledModuleOfIr' stays exported for compatibility.
+-- See Note [W292 Resume Profile and Pairing Coherence].
 
 -- Note [W270 Fail-Closed IR Resume]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

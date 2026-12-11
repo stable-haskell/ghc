@@ -150,51 +150,86 @@ getUtf8 n = do
     Nothing -> Get $ \_ -> Left "decodeBinary: invalid UTF-8"
     Just str -> return str
 
+-- | Strict UTF-8 decoding: the code point is range-checked before
+-- 'chr' ever sees it, so overlong spellings, UTF-16 surrogates, and
+-- values past U+10FFFF refuse as 'Nothing' instead of decoding
+-- silently or crashing through 'chr' (see Note [W292 Fail-Closed
+-- DualWire Reader]).
 utf8Decode :: [Word8] -> Maybe String
 utf8Decode [] = Just []
 utf8Decode (b : rest)
   | b < 0x80 = fmap (chr (fromIntegral b) :) (utf8Decode rest)
   | b .&. 0xE0 == 0xC0 = case rest of
       (b2 : r2) | b2 .&. 0xC0 == 0x80 ->
-        fmap (chr (((fromIntegral b .&. 0x1F) `shiftL` 6)
-          .|. (fromIntegral b2 .&. 0x3F)) :) (utf8Decode r2)
+        let cp = ((fromIntegral b .&. 0x1F) `shiftL` 6)
+              .|. (fromIntegral b2 .&. 0x3F)
+        in if cp >= 0x80
+             then fmap (chr cp :) (utf8Decode r2)
+             else Nothing
       _ -> Nothing
   | b .&. 0xF0 == 0xE0 = case rest of
       (b2 : b3 : r3) | b2 .&. 0xC0 == 0x80 && b3 .&. 0xC0 == 0x80 ->
-        fmap (chr (((fromIntegral b .&. 0x0F) `shiftL` 12)
-          .|. ((fromIntegral b2 .&. 0x3F) `shiftL` 6)
-          .|. (fromIntegral b3 .&. 0x3F)) :) (utf8Decode r3)
+        let cp = ((fromIntegral b .&. 0x0F) `shiftL` 12)
+              .|. ((fromIntegral b2 .&. 0x3F) `shiftL` 6)
+              .|. (fromIntegral b3 .&. 0x3F)
+        in if cp >= 0x800 && not (cp >= 0xD800 && cp <= 0xDFFF)
+             then fmap (chr cp :) (utf8Decode r3)
+             else Nothing
       _ -> Nothing
   | b .&. 0xF8 == 0xF0 = case rest of
       (b2 : b3 : b4 : r4)
         | b2 .&. 0xC0 == 0x80 && b3 .&. 0xC0 == 0x80 && b4 .&. 0xC0 == 0x80 ->
-          fmap (chr (((fromIntegral b .&. 0x07) `shiftL` 18)
-            .|. ((fromIntegral b2 .&. 0x3F) `shiftL` 12)
-            .|. ((fromIntegral b3 .&. 0x3F) `shiftL` 6)
-            .|. (fromIntegral b4 .&. 0x3F)) :) (utf8Decode r4)
+          let cp = ((fromIntegral b .&. 0x07) `shiftL` 18)
+                .|. ((fromIntegral b2 .&. 0x3F) `shiftL` 12)
+                .|. ((fromIntegral b3 .&. 0x3F) `shiftL` 6)
+                .|. (fromIntegral b4 .&. 0x3F)
+          in if cp >= 0x10000 && cp <= 0x10FFFF
+               then fmap (chr cp :) (utf8Decode r4)
+               else Nothing
       _ -> Nothing
   | otherwise = Nothing
 
+-- | Maximum accepted 'STree' nesting depth in both readers. Real
+-- resumable IRs nest a few hundred levels at most; the bound turns
+-- adversarial deep-nesting payloads into a clean refusal instead of
+-- unbounded reader recursion (see Note [W292 Fail-Closed DualWire
+-- Reader]). Flat sibling lists are not depth and stay unbounded
+-- (bounded only by the input length itself).
+maxTreeDepth :: Int
+maxTreeDepth = 1024
+
 getTree :: Get STree
-getTree = do
-  tg <- getByte
-  case tg of
-    0x41 -> do
-      n <- getU32
-      a <- getUtf8 (fromIntegral n)
-      return (SAtom a)
-    0x4C -> do
-      n <- getU32
-      xs <- getN (fromIntegral n) getTree
-      return (SList xs)
-    _ -> Get $ \_ -> Left "decodeBinary: bad node tag"
+getTree = getTreeAt 0
+
+getTreeAt :: Int -> Get STree
+getTreeAt depth
+  | depth > maxTreeDepth = Get $ \_ -> Left "decodeBinary: nesting too deep"
+  | otherwise = do
+      tg <- getByte
+      case tg of
+        0x41 -> do
+          n <- getU32
+          a <- getUtf8 (fromIntegral n)
+          return (SAtom a)
+        0x4C -> do
+          n <- getU32
+          xs <- getN (fromIntegral n) (getTreeAt (depth + 1))
+          return (SList xs)
+        _ -> Get $ \_ -> Left "decodeBinary: bad node tag"
+
+-- | Read exactly @count@ items with a strict tail accumulator over
+-- the raw 'runGet' loop (no nested binds), so a wide flat list costs
+-- constant stack regardless of its length.
+getN :: Int -> Get a -> Get [a]
+getN count g = Get $ \bs -> go count [] bs
   where
-    getN :: Int -> Get a -> Get [a]
-    getN 0 _ = return []
-    getN k g = do
-      x <- g
-      xs <- getN (k - 1) g
-      return (x : xs)
+    go 0 acc rest = Right (reverse acc, rest)
+    go k acc bs
+      | k < 0 = Left "decodeBinary: negative list length"
+      | otherwise = case runGet g bs of
+          Left e -> Left e
+          Right (x, rest) ->
+            let acc' = x : acc in acc' `seq` go (k - 1) acc' rest
 
 -- | Magic header bytes + version + payload. The reader checks the
 -- magic and version before decoding a single payload byte, and every
@@ -208,11 +243,12 @@ encodeBinary magic t =
 decodeBinary :: String -> BS.ByteString -> Either String STree
 decodeBinary magic bs = do
   let want = BS.pack (map (fromIntegral . ord) magic)
-  if BS.length bs < 8
+      mlen = BS.length want
+  if BS.length bs < mlen + 4
     then Left "decodeBinary: truncated header"
-    else if BS.take 4 bs /= want
+    else if BS.take mlen bs /= want
       then Left "decodeBinary: bad magic"
-      else case runGet getU32 (BS.drop 4 bs) of
+      else case runGet getU32 (BS.drop mlen bs) of
         Left e -> Left e
         Right (v, rest)
           | v /= 1 -> Left "decodeBinary: unsupported version"
@@ -235,6 +271,7 @@ quoteAtom str = '"' : concatMap esc str ++ "\""
     esc '\\' = "\\\\"
     esc '\n' = "\\n"
     esc '\t' = "\\t"
+    esc '\r' = "\\r"
     esc c = [c]
 
 renderSTree :: STree -> String
@@ -244,12 +281,41 @@ renderSTree (SAtom a)
 renderSTree (SList xs) = "(" ++ intercalate " " (map renderSTree xs) ++ ")"
 
 parseSTree :: String -> Either String STree
-parseSTree input = case parseTrees (dropSpaces input) of
+parseSTree input = case dropSpaces input of
+  [] -> Left "parseSTree: expected exactly one tree"
+  str -> case parseOne 0 str of
+    Left e -> Left e
+    Right (t, rest)
+      | null (dropSpaces rest) -> Right t
+      | otherwise -> Left "parseSTree: trailing input"
+
+-- | Parse one tree at the given nesting depth. List tails loop over
+-- a strict accumulator (see 'parseListTail'), so neither wide flat
+-- lists nor deep nesting grow the reader stack without bound; depth
+-- past 'maxTreeDepth' refuses fail-closed.
+parseOne :: Int -> String -> Either String (STree, String)
+parseOne _ [] = Left "parseSTree: unexpected end of input"
+parseOne depth ('(' : cs)
+  | depth > maxTreeDepth = Left "parseSTree: nesting too deep"
+  | otherwise = parseListTail depth [] cs
+parseOne _ ('"' : cs) = case parseQuoted cs of
   Left e -> Left e
-  Right ([t], rest)
-    | all (`elem` (" \t\n\r" :: String)) rest -> Right t
-    | otherwise -> Left "parseSTree: trailing input"
-  Right (_, _) -> Left "parseSTree: expected exactly one tree"
+  Right (a, rest) -> Right (SAtom a, rest)
+parseOne _ str@(c : _)
+  | c == ')' = Left "parseSTree: unexpected character"
+  | otherwise =
+      let (tok, rest) = span (\x -> not (x `elem` ("()\"\\ \t\n\r;" :: String))) str
+      in if null tok
+        then Left "parseSTree: unexpected character"
+        else Right (SAtom tok, rest)
+
+parseListTail :: Int -> [STree] -> String -> Either String (STree, String)
+parseListTail depth acc cs = case dropSpaces cs of
+  [] -> Left "parseSTree: missing close paren"
+  (')' : rest) -> Right (SList (reverse acc), rest)
+  s' -> case parseOne (depth + 1) s' of
+    Left e -> Left e
+    Right (t, rest) -> parseListTail depth (t : acc) rest
 
 dropSpaces :: String -> String
 dropSpaces [] = []
@@ -257,30 +323,6 @@ dropSpaces (';' : cs) = dropSpaces (drop 1 (dropWhile (/= '\n') cs))
 dropSpaces (c : cs)
   | c `elem` (" \t\n\r" :: String) = dropSpaces cs
   | otherwise = c : cs
-
-parseTrees :: String -> Either String ([STree], String)
-parseTrees [] = Right ([], [])
-parseTrees (')' : cs) = Right ([], ')' : cs)
-parseTrees ('(' : cs) = do
-  (xs, rest) <- parseTrees cs
-  case rest of
-    (')' : rest2) -> do
-      (more, rest3) <- parseTrees (dropSpaces rest2)
-      Right (SList xs : more, rest3)
-    _ -> Left "parseSTree: missing close paren"
-parseTrees ('"' : cs) = do
-  (a, rest) <- parseQuoted cs
-  (more, rest2) <- parseTrees (dropSpaces rest)
-  Right (SAtom a : more, rest2)
-parseTrees str@(c : _)
-  | c == ')' = Right ([], str)
-  | otherwise =
-      let (tok, rest) = span (\x -> not (x `elem` ("()\"\\ \t\n\r;" :: String))) str
-      in if null tok
-        then Left "parseSTree: unexpected character"
-        else do
-          (more, rest2) <- parseTrees (dropSpaces rest)
-          Right (SAtom tok : more, rest2)
 
 parseQuoted :: String -> Either String (String, String)
 parseQuoted [] = Left "parseSTree: unterminated string"
@@ -290,6 +332,7 @@ parseQuoted ('\\' : c : cs) = case c of
   '\\' -> prepend '\\' cs
   'n' -> prepend '\n' cs
   't' -> prepend '\t' cs
+  'r' -> prepend '\r' cs
   _ -> Left "parseSTree: bad escape"
   where
     prepend :: Char -> String -> Either String (String, String)
@@ -336,9 +379,13 @@ unTag t _ = Left ("DualWireCodec: expected (" ++ t ++ " ...)")
 intA :: Int -> STree
 intA = s . show
 
+-- | Canonical numeric atoms only: the atom must be exactly the
+-- 'show' spelling the encoder emits, so hex/octal/leading-zero/
+-- plus-signed spellings that 'reads' would otherwise accept refuse
+-- fail-closed (see Note [W292 Fail-Closed DualWire Reader]).
 getInt :: STree -> Either String Int
 getInt (SAtom a) = case reads a of
-  [(n, "")] -> Right n
+  [(n, "")] | show n == a -> Right n
   _ -> Left ("DualWireCodec: bad int: " ++ a)
 getInt _ = Left "DualWireCodec: expected int atom"
 
@@ -347,7 +394,7 @@ integerA = s . show
 
 getInteger :: STree -> Either String Integer
 getInteger (SAtom a) = case reads a of
-  [(n, "")] -> Right n
+  [(n, "")] | show n == a -> Right n
   _ -> Left ("DualWireCodec: bad integer: " ++ a)
 getInteger _ = Left "DualWireCodec: expected integer atom"
 
@@ -356,7 +403,7 @@ dblA = s . show
 
 getDouble :: STree -> Either String Double
 getDouble (SAtom a) = case reads a of
-  [(d, "")] -> Right d
+  [(d, "")] | show d == a -> Right d
   _ -> Left ("DualWireCodec: bad double: " ++ a)
 getDouble _ = Left "DualWireCodec: expected double atom"
 
@@ -375,6 +422,16 @@ strA = s
 getStr :: STree -> Either String String
 getStr (SAtom a) = Right a
 getStr _ = Left "DualWireCodec: expected string atom"
+
+-- | A 'Char' atom by code point, range-checked before 'chr': negative,
+-- surrogate, and past-U+10FFFF code points refuse as a plain 'Left'
+-- instead of crashing the thaw through 'chr'.
+charFromAtom :: STree -> Either String Char
+charFromAtom t = do
+  n <- getInt t
+  if n >= 0 && n <= 0x10FFFF && not (n >= 0xD800 && n <= 0xDFFF)
+    then Right (chr n)
+    else Left "DualWireCodec: bad mach-char codepoint"
 
 listA :: (a -> STree) -> [a] -> STree
 listA f xs = SList (map f xs)
@@ -735,7 +792,7 @@ unLiteral t@(SList (SAtom hd : _)) = case hd of
   "mach-char" -> do
     xs <- unTag hd t
     case xs of
-      [n] -> MachChar . chr <$> getInt n
+      [n] -> MachChar <$> charFromAtom n
       _ -> Left "DualWireCodec: bad mach-char"
   "mach-str" -> do
     xs <- unTag hd t
@@ -1517,3 +1574,35 @@ instance IsResumableIr CmmModule where
   irPhase _ = "cmm"
   toTree = cmmModuleT
   fromTree = unCmmModule
+
+{-
+Note [W292 Fail-Closed DualWire Reader]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Both readers used to trust crafted input past the point where the
+encoders could have produced it:
+
+* 'utf8Decode' accepted overlong UTF-8 and UTF-16 surrogates, and
+  crashed through 'chr' on code points past U+10FFFF instead of
+  refusing. The decoder now range-checks every code point before
+  'chr' (2-byte >= U+0080, 3-byte >= U+0800 and non-surrogate,
+  4-byte in [U+10000, U+10FFFF]).
+* 'MachChar' thawed through a bare @chr <$> getInt@, crashing on
+  negative, surrogate, and oversized code points. 'charFromAtom'
+  range-checks first and refuses as a plain 'Left'.
+* Neither reader bounded nesting depth, and both readers recursed
+  per sibling. 'maxTreeDepth' now refuses nesting past 1024 in both
+  readers, and sibling loops ('getN', 'parseListTail') run on strict
+  tail accumulators, so wide flat lists stay stack-constant.
+* Numeric atoms accepted any 'reads' spelling (hex, octal, leading
+  zeros). 'getInt'/'getInteger'/'getDouble' now require the exact
+  canonical 'show' spelling the encoders emit.
+* 'quoteAtom' emitted a raw carriage return inside quoted atoms,
+  which text pipelines can mangle; '\\r' is now escaped and parsed
+  back symmetrically.
+* 'decodeBinary' hard-coded a 4-byte magic while 'encodeBinary'
+  accepts any length. The reader now derives the header length from
+  the expected magic; the four phase magics stay 4 bytes, so every
+  existing frozen byte stream is unchanged.
+
+See Note [W292 Fail-Closed DualWire Reader].
+-}

@@ -37,7 +37,7 @@ import InTreeMstgPipeline
   , InTreeTarget (..)
   , applyOptPasses
   , compileHsToMstg
-  , compiledModuleOfIr
+  , compiledModuleOfIrChecked
   , defaultLinkEntry
   , emitBcBytes
   , emitDllBytes
@@ -290,7 +290,12 @@ main = do
         forM inputs $ \p -> do
           mm <- either failWith pure =<< loadIrModule profile (doLangOverride opts) p
           mm2 <- either (failWith . unlines) pure (applyOptPasses cfg mm)
-          pure (compiledModuleOfIr p mm mm2)
+          -- Checked pairing (Note [W292 Resume Profile and Pairing
+          -- Coherence]): refuse unless the optimized unit is the same
+          -- module (unit\/name\/target\/version) as the resumed direct
+          -- unit, instead of linking one module's body under another's
+          -- identity and import closure.
+          either failWith pure (compiledModuleOfIrChecked p mm mm2)
   -- Sequential mutable primops lower here, before the linker's
   -- unsupported-primop refusal scan below, so tryPut/isEmpty/
   -- atomicModify programs link in-process instead of refusing
