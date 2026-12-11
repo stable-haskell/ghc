@@ -16,6 +16,7 @@ import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.ConE;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.TickE;
@@ -64,7 +65,9 @@ import java.util.Set;
  *
  * <p>Dead-thunk elimination (see Note [Dead-thunk elimination]): in a
  * non-recursive group, a constructor-thunk bind referenced nowhere is
- * removed with its argument captures. Recursive groups stay conservative.
+ * removed with its argument captures; in a recursive group only
+ * scalar-rep binds unreachable from live binds/body are removed (see
+ * Note [Scalar sink in rec groups]).
  *
  * <p>Note [Identity-stable no-op passes]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -268,8 +271,9 @@ public final class ClosureEnvSlimPass implements JstgPass {
    * over-approximated: every mention anywhere, including from other dead
    * binds, counts as live, and a mention of a group key from a sibling
    * right-hand side (which in a non-recursive group can only resolve to
-   * an outer binding) also counts as live. Recursive groups skip the
-   * analysis entirely and stay conservative, and dead {@code Closure}
+   * an outer binding) also counts as live. Recursive groups instead run
+   * the scalar-only reachability prune of Note [Scalar sink in rec
+   * groups], and dead {@code Closure}
    * binds are kept (removing code is outside this pass's contract; only
    * their captures are slimmed). Because the dead bind is removed with
    * its references, the enclosing closure's used set genuinely shrinks
@@ -366,6 +370,41 @@ public final class ClosureEnvSlimPass implements JstgPass {
         }
         binds = kept;
       }
+    } else {
+      // Note [Scalar sink in rec groups]: a scalar-rep ConRhs bind in a
+      // recursive group that no live bind or the body can reach (self
+      // and dead-cycle mentions do not count) is dead; dropping it also
+      // sinks its argument captures out of enclosing closure envs. All
+      // other binds stay and keep contributing mentions (over-approx).
+      Set<String> live = new HashSet<>(bodyE);
+      boolean grew = true;
+      while (grew) {
+        grew = false;
+        for (int i = 0; i < binds.size(); i++) {
+          Bind b = binds.get(i);
+          boolean candidate = b.rhs() instanceof ConRhs && isScalarReps(b.binder().reps());
+          if (!candidate || live.contains(b.binder().id().key())) {
+            grew |= live.addAll(bindE.get(i));
+          }
+        }
+      }
+      for (int i = 0; i < binds.size(); i++) {
+        Bind b = binds.get(i);
+        if (b.rhs() instanceof ConRhs && isScalarReps(b.binder().reps())
+            && !live.contains(b.binder().id().key())) {
+          keep[i] = false;
+          prunedAny = true;
+        }
+      }
+      if (prunedAny) {
+        List<Bind> kept = new ArrayList<>(binds.size());
+        for (int i = 0; i < binds.size(); i++) {
+          if (keep[i]) {
+            kept.add(binds.get(i));
+          }
+        }
+        binds = kept;
+      }
     }
     if (binds.isEmpty()) {
       Set<String> tRefs = new HashSet<>(bodyT);
@@ -385,6 +424,11 @@ public final class ClosureEnvSlimPass implements JstgPass {
     }
     return new SlimResult(
         new LetE(l.noEscape(), l.rec(), List.copyOf(binds), newBody), tRefs, eRefs);
+  }
+
+  /** True for exactly one primitive (non-ref, non-void) rep lane. */
+  private static boolean isScalarReps(List<Rep> reps) {
+    return reps != null && reps.size() == 1 && !reps.get(0).isRef() && !reps.get(0).isVoid();
   }
 
   /** Keys of {@code refs} not shadowed by the current scope. */

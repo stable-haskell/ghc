@@ -36,8 +36,9 @@ import java.util.Set;
  * {@code $pureRec} admission for the floated worker.
  *
  * <p>A local {@code LetE}-bound re-entrant function ({@code update ==
- * "reentrant"}, non-empty args, {@code 0 <= free.size() <=
- * maxLambdaLiftFree}) is eligible when every reference to it — in its own
+ * "reentrant"}, non-empty args, heap-captures {@code <= maxLambdaLiftFree}
+ * with scalar captures sunk to register lanes per Note [Scalar capture
+ * sink]) is eligible when every reference to it — in its own
  * single-binding {@code rec} group and in the {@code LetE} body — occurs
  * strictly in {@code App.fun()} position with exact arity saturation, so
  * the function value never escapes. Single-binding {@code nonrec} and
@@ -507,9 +508,6 @@ public final class LambdaLiftPass implements JstgPass {
     if (cl.args().isEmpty() || !"reentrant".equals(cl.update())) {
       return null;
     }
-    if (cl.free().size() > ctx.maxLambdaLiftFree()) {
-      return null;
-    }
     boolean isRec = l.rec();
     String rule = isRec ? "reentrant-loop" : "reentrant-local-fn";
     String fKey = b.binder().id().key();
@@ -527,6 +525,21 @@ public final class LambdaLiftPass implements JstgPass {
         }
         liftFree.add(f);
       }
+    }
+    // Note [Scalar capture sink]: read-only captured primitives (one
+    // non-ref, non-void rep lane) ride word/float registers as lifted
+    // formals, so they do not consume the heap-capture budget; only
+    // reference/unknown/multi-lane captures count against it. The
+    // register-capacity gate below still vetoes lane overflow. Unknown
+    // reps fail closed (counted), never scalarized.
+    int heapCaptures = 0;
+    for (Ident f : liftFree) {
+      if (!isScalarCapture(f.key(), scope)) {
+        heapCaptures++;
+      }
+    }
+    if (heapCaptures > ctx.maxLambdaLiftFree()) {
+      return null;
     }
     // Wave 30A non-recursive guard: lift only genuinely capturing locals
     // (1 <= free <= max); closed nonrec functions gain nothing from a float.
@@ -654,6 +667,18 @@ public final class LambdaLiftPass implements JstgPass {
         lifted.args(), renamedBody, lifted.typeReps(), lifted.deadEnd());
     floated.add(new BindGroup(selfRec, List.of(new Bind(floatBinder, floatedCl))));
     return renamedEntry;
+  }
+
+  /** True for exactly one primitive (non-ref, non-void) rep lane. */
+  static boolean isScalarReps(List<ghcjvm.compiler.Jstg.Rep> reps) {
+    return reps != null && reps.size() == 1 && !reps.get(0).isRef() && !reps.get(0).isVoid();
+  }
+
+  /** True when {@code key}'s visible binder is a scalar capture (see Note [Scalar capture sink]). */
+  private boolean isScalarCapture(String key, Map<String, Binder> scope) {
+    Binder outer = scope != null && scope.containsKey(key) ? scope.get(key)
+        : (topScope == null ? null : topScope.get(key));
+    return outer != null && isScalarReps(outer.reps());
   }
 
   /**
