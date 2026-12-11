@@ -569,18 +569,40 @@ isInfixOf needle hay = any (needle `isPrefixOf`) (tails hay)
     tails xs@(_ : rest) = xs : tails rest
 
 -- | Classify a fully rendered name against every banned symbol:
--- one fold over the banned-name table (no per-hit lists).
+-- one fold over the banned-name table (no per-hit lists). When the
+-- rendered name as-is matches nothing, one more fold runs on the
+-- name stripped of trailing primop (@#@) and prime (@'@) suffixes:
+-- @unsafePerformIO#@ and @Prelude.readFile#@ are the same banned
+-- symbols with a primop spelling, and must not evade the gate by
+-- suffix alone. The as-is pass runs first so symbols whose table
+-- spelling itself ends in @#@ or @'@ (e.g. @Addr#@,
+-- @modifyIORef'@) keep exactly their previous single diagnostic.
 scanBannedSymbol :: Ctx -> String -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
-scanBannedSymbol ctx s acc = foldr match acc bannedNames
+scanBannedSymbol ctx s acc
+  | any (matches s) bannedNames = foldr (matchOn s) acc bannedNames
+  | core /= s = foldr (matchOn core) acc bannedNames
+  | otherwise = acc
   where
-    match (cat, sym, remedy) rest
-      | s == sym || (sym ++ ".") `isPrefixOf` s || ("." ++ sym) `isSuffixOf` s
-        || ("." ++ sym ++ ".") `isInfixOf` s = refuse ctx cat s remedy : rest
+    core = stripPrimSuffix s
+    matches cand (_, sym, _) =
+      cand == sym || (sym ++ ".") `isPrefixOf` cand
+        || ("." ++ sym) `isSuffixOf` cand
+        || ("." ++ sym ++ ".") `isInfixOf` cand
+    matchOn cand (cat, sym, remedy) rest
+      | matches cand (cat, sym, remedy) = refuse ctx cat s remedy : rest
       | otherwise = rest
     isPrefixOf [] _ = True
     isPrefixOf _ [] = False
     isPrefixOf (a : as) (b : bs) = a == b && isPrefixOf as bs
     isSuffixOf suf str = reverse suf `isPrefixOf` reverse str
+
+-- | Drop trailing primop (@#@) and prime (@'@) suffixes, repeatedly
+-- (e.g. @f##@ and @f'@ both reduce to @f@). Total on every string.
+stripPrimSuffix :: String -> String
+stripPrimSuffix s = case reverse s of
+  ('#' : rest) -> stripPrimSuffix (reverse rest)
+  ('\'' : rest) -> stripPrimSuffix (reverse rest)
+  _other -> s
 
 -- | Banned name table: @(category, symbol, remediation)@.
 bannedNames :: [(ImpurityCategory, String, String)]
@@ -646,6 +668,7 @@ bannedNames =
   , (CatEndiannessProbe, "getSystemEndianness", "endianness probes are target-specific; PureTH uses fixed little-endian abstract semantics")
   , (CatEndiannessProbe, "targetByteOrder", "endianness probes are target-specific; PureTH uses fixed little-endian abstract semantics")
   , (CatSystemInfo, "System.Info.os", "host OS probes are target-specific; write platform-independent splices")
+  , (CatRunIO, "realWorld#", "unboxed state tokens thread effects; express the splice as a pure expression")
   , (CatSystemInfo, "System.Info.arch", "host arch probes are target-specific; write platform-independent splices")
   , (CatSystemInfo, "System.Info.compilerVersion", "toolchain probes are target-specific; pin versions outside the splice")
   , (CatSystemInfo, "compilerVersion", "toolchain probes are target-specific; pin versions outside the splice")
@@ -833,6 +856,7 @@ bannedSubstrings =
   , (CatEndiannessProbe, "getSystemEndianness", "endianness probes are target-specific; PureTH uses fixed little-endian abstract semantics")
   , (CatEndiannessProbe, "targetByteOrder", "endianness probes are target-specific; PureTH uses fixed little-endian abstract semantics")
   , (CatSystemInfo, "System.Info", "host toolchain probes are target-specific; write platform-independent splices")
+  , (CatRunIO, "realWorld#", "unboxed state tokens thread effects; express the splice as a pure expression")
   , (CatSystemInfo, "compilerVersion", "toolchain probes are target-specific; pin versions outside the splice")
   , (CatIservRpc, "iserv", "external interpreter round-trips are forbidden; evaluation stays inside BCOv2")
   , (CatIservRpc, "dlopen", "dynamic loading is a host effect; link libraries outside the splice")
@@ -953,7 +977,16 @@ scanServiceNameD :: Ctx -> String -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
 scanServiceNameD ctx svc acc
   | S.member svc purePrimopSet = acc
   | S.member svc pureServiceSet = acc
+  | S.member (baseService svc) purePrimopSet = acc
+  | S.member (baseService svc) pureServiceSet = acc
   | otherwise = refuse ctx (classifyService svc) svc (remedyFor svc) : acc
+
+-- | Final dot-segment of a (possibly module-qualified) trace name:
+-- @GHC.Prim.plusInt64#@ denotes the same pure primop as
+-- @plusInt64@ with its @#@ spelling, so qualification alone must
+-- not turn a pure service into a refusal.
+baseService :: String -> String
+baseService s = reverse (takeWhile (/= '.') (reverse s))
 
 -- | Pure primops as a precomputed 'Set': one CAF build, O(log N)
 -- probes. The exported 'purePrimops' list keeps byte-identical

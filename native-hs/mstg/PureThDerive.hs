@@ -86,7 +86,7 @@ makeLenses env seed tyName = case lookupTyCon env tyName of
   Just e -> case recordCon (tyConDec e) of
     Nothing -> Left (NotARecord tyName)
     Just (_con, []) -> Left (NoFields tyName)
-    Just (con, fs) -> case dupField fs of
+    Just (con, fs) -> case dupFieldOf fs of
       Just bad -> Left (DuplicateField bad)
       Nothing -> Right (concatMap (mkLens con fs) (zip [(0 :: Int) ..] fs))
   where
@@ -121,10 +121,16 @@ makeLenses env seed tyName = case lookupTyCon env tyName of
          , SigD overN (arrowT (arrowT fieldType fieldType) (arrowT recT recT))
          , FunD overN [Clause [VarP f, VarP r] (NormalB overE) []]
          ]
-    -- Refuse blank fields and fields whose derived lens names collide
-    -- (duplicate bases, or bases differing only in first-letter case,
-    -- e.g. @foo@\/@Foo@ both deriving @viewFoo@), in declaration order.
-    dupField = goFields [] []
+
+
+-- | Refuse blank fields and fields whose derived lens names collide
+-- (duplicate bases, or bases differing only in first-letter case,
+-- e.g. @foo@\/@Foo@ both deriving @viewFoo@), in declaration order.
+-- Shared by 'makeLenses' and 'makeClassy' so both derivations refuse
+-- exactly the same field sets.
+dupFieldOf :: [(Name, Type)] -> Maybe Name
+dupFieldOf = goFields [] []
+  where
     goFields _ _ [] = Nothing
     goFields seenBases seenDerived ((fname, _) : rest)
       | base == "" || base `elem` seenBases || derived `elem` seenDerived = Just fname
@@ -132,6 +138,46 @@ makeLenses env seed tyName = case lookupTyCon env tyName of
       where
         base = nameBase fname
         derived = capitalize base
+
+-- | Whether a rendered base is empty or whitespace-only: such a
+-- base denotes no source-level identifier, so any derivation that
+-- would embed it as a JSON key, lookup function name, or lens
+-- fragment refuses fail-closed.
+isBlankBaseStr :: String -> Bool
+isBlankBaseStr s = all isBlankChar s
+  where
+    isBlankChar c =
+      c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'
+
+-- | The plain (unmodified) JSON tag of one constructor: its base
+-- name, or the explicit @unknown@ tag for exotic constructors.
+-- Total 'Con' enumeration, mirroring the @toJSON@ encoding in
+-- 'deriveJSON' exactly.
+plainConTag :: Con -> String
+plainConTag c = case c of
+  NormalC cn _ -> nameBase cn
+  RecC cn _ -> nameBase cn
+  InfixC _ _ _ -> "unknown"
+  ForallC _ _ _ -> "unknown"
+  GadtC _ _ _ -> "unknown"
+  RecGadtC _ _ _ -> "unknown"
+
+-- | First refusal for a constructor-tag assignment: a blank tag
+-- (a constructor whose base is empty or whitespace-only) emits an
+-- empty JSON key, and a repeated tag makes @parseJSON@ ambiguous.
+-- Returns the refusal so 'deriveJSON' and 'deriveJSONWith' share
+-- one fail-closed rule under their respective tag functions.
+jsonTagProblem :: Name -> (Con -> String) -> [Con] -> Maybe DeriveError
+jsonTagProblem tyName tagOf cons = case firstBlankTag cons of
+  Just _tag -> Just (NotDerivable tyName "blank constructor name")
+  Nothing -> case firstDup (map tagOf cons) of
+    Just tag -> Just (DuplicateJsonKey tag)
+    Nothing -> Nothing
+  where
+    firstBlankTag [] = Nothing
+    firstBlankTag (c : rest)
+      | isBlankBaseStr (tagOf c) = Just (tagOf c)
+      | otherwise = firstBlankTag rest
 
 -- | Single record constructor of a declaration, if it declares
 -- exactly one record constructor: the constructor plus its fields.
@@ -272,9 +318,14 @@ deriveJSON env tyName = case lookupTyCon env tyName of
     TySynEqn _ _ _ -> notData
   where
     notData = Left (NotDerivable tyName "only data and newtype declarations are supported")
+    -- Parity with 'deriveJSONWith': blank or repeated plain tags
+    -- refuse fail-closed here too, so the default-options derivation
+    -- and the plain derivation accept exactly the same types.
     deriveFor cons
       | null cons = Left (NotDerivable tyName "empty constructor list")
-      | otherwise = Right [toJSONDec cons, parseJSONDec cons]
+      | otherwise = case jsonTagProblem tyName plainConTag cons of
+          Just err -> Left err
+          Nothing -> Right [toJSONDec cons, parseJSONDec cons]
     toJSONDec cons =
       let n = mkNameQ Nothing "toJSON"
           x = newName 7 "x" 1
@@ -310,13 +361,17 @@ deriveJSON env tyName = case lookupTyCon env tyName of
 
 -- | Compile-time lookup table expansion: @(key, value)@ pairs become a
 -- case function @lookupK k = ...@ over integer keys with a default.
--- A blank function name or a repeated key refuses fail-closed: a
--- repeated key would make the result depend on match order.
+-- An empty function name, a name containing a blank anywhere, or
+-- a repeated key refuses fail-closed: a repeated key would make
+-- the result depend on match order, and a blank-bearing name
+-- denotes no identifier.
 expandLookupTable :: Integer -> String -> [(Integer, Integer)] -> Either DeriveError [Dec]
 expandLookupTable _ _ [] = Left EmptyTable
 expandLookupTable _ funName _
-  | all blank funName = Left BlankLookupName
-  where blank c = c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'
+  | null funName || any isBlankChar funName = Left BlankLookupName
+  where
+    isBlankChar c =
+      c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'
 expandLookupTable seed funName pairs = case firstDup (map fst pairs) of
   Just key -> Left (DuplicateLookupKey key)
   Nothing -> goExpand seed funName pairs
@@ -675,9 +730,11 @@ deriveJSONWith opts env tyName = case lookupTyCon env tyName of
     cmod = optConModifier opts
     deriveFor cons
       | null cons = Left (NotDerivable tyName "empty constructor list")
-      | otherwise = case jsonCollision cons of
-          Just key -> Left (DuplicateJsonKey key)
-          Nothing -> Right [toJSONDec cons, parseJSONDec cons, encodingDec]
+      | otherwise = case jsonTagProblem tyName conTagOf cons of
+          Just err -> Left err
+          Nothing -> case jsonCollision cons of
+            Just key -> Left (DuplicateJsonKey key)
+            Nothing -> Right [toJSONDec cons, parseJSONDec cons, encodingDec]
     -- Modifier-induced key collisions refuse fail-closed: two
     -- constructors mapping to one tag, or two fields of one record
     -- mapping to one label, would emit duplicate JSON keys.
@@ -830,13 +887,20 @@ classyNameFor n = mkNameQ Nothing ("Has" ++ nameBase n)
 -- | Generate a @Has<T>@ class with one @lens<F>@ method per record
 -- field plus its instance, which implements every method through the
 -- record's own field accessor. Non-record and unknown types fail
--- closed exactly like 'makeLenses'.
+-- closed exactly like 'makeLenses', as do empty records
+-- ('NoFields') and blank or colliding fields ('DuplicateField', via
+-- the shared 'dupFieldOf' rule): an empty class would splice back
+-- as a vacuous @Has<T>@ with no methods, silently disagreeing with
+-- the lens derivation over the same record.
 makeClassy :: ReifyEnv -> Integer -> Name -> Either DeriveError [Dec]
 makeClassy env seed tyName = case lookupTyCon env tyName of
   Nothing -> Left (NotARecord tyName)
   Just e -> case recordCon (tyConDec e) of
     Nothing -> Left (NotARecord tyName)
-    Just (_con, fs) -> Right [classD fs, instD fs]
+    Just (_con, []) -> Left (NoFields tyName)
+    Just (_con, fs) -> case dupFieldOf fs of
+      Just bad -> Left (DuplicateField bad)
+      Nothing -> Right [classD fs, instD fs]
   where
     cN = classyNameFor tyName
     recT = appliedTyCon env tyName

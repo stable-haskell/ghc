@@ -47,6 +47,7 @@ data ReifyError
   | DuplicateClass Name
   | DuplicateVar Name
   | DuplicateDataCon Name
+  | BlankEntryName Name
   deriving (Eq, Show)
 
 -- | A type constructor entry: its declaration plus instances.
@@ -220,29 +221,45 @@ envFromDecs ds = goInsert emptyReifyEnv ds
 
 -- | Checked 'envFromDecs': refuse duplicate registrations in the
 -- namespaces 'envFromDecs' prepends (type constructors, classes,
--- variable signatures, and data constructors), where a later
--- declaration would silently shadow an earlier one and make
--- reification depend on declaration order. The first duplicate in
--- input order is reported. Variable /definitions/ are not counted:
--- a signature plus its definition is one variable (see 'insertVar').
+-- variable signatures, variable definitions, and data
+-- constructors), where a later declaration would silently shadow
+-- an earlier one and make reification depend on declaration
+-- order. The first duplicate in input order is reported. A
+-- signature plus its single definition is one variable (see
+-- 'insertVar'), so signatures are counted apart from definitions:
+-- a second definition of the same variable refuses even when a
+-- signature is present. Blank registered names (empty or
+-- whitespace-only bases) refuse as 'BlankEntryName' rather than
+-- minting entries no source name could denote.
 envFromDecsChecked :: [Dec] -> Either ReifyError ReifyEnv
 envFromDecsChecked ds = case firstDuplicate ds of
   Just err -> Left err
   Nothing -> Right (envFromDecs ds)
   where
-    firstDuplicate = go [] [] [] []
-    go _ _ _ _ [] = Nothing
-    go tys cls vars cons (d : rest) = case checkDec d of
+    firstDuplicate = go [] [] [] [] []
+    go _ _ _ _ _ [] = Nothing
+    go tys cls vars defs cons (d : rest) = case checkDec d of
       Just err -> Just err
       Nothing -> go (decTyConNames d ++ tys) (decClassNames d ++ cls)
-                    (decSigNames d ++ vars) (decConNames d ++ cons) rest
+                    (decSigNames d ++ vars) (decDefNames d ++ defs)
+                    (decConNames d ++ cons) rest
       where
-        checkDec dec = firstOf
-          [ dup DuplicateTyCon tys (decTyConNames dec)
-          , dup DuplicateClass cls (decClassNames dec)
-          , dup DuplicateVar vars (decSigNames dec)
-          , dup DuplicateDataCon cons (decConNames dec)
-          ]
+        checkDec dec = case firstBlank (registeredNames dec) of
+          Just bad -> Just (BlankEntryName bad)
+          Nothing -> firstOf
+            [ dup DuplicateTyCon tys (decTyConNames dec)
+            , dup DuplicateClass cls (decClassNames dec)
+            , dup DuplicateVar vars (decSigNames dec)
+            , dup DuplicateVar defs (decDefNames dec)
+            , dup DuplicateDataCon cons (decConNames dec)
+            ]
+        registeredNames dec =
+          decTyConNames dec ++ decClassNames dec ++ decSigNames dec
+            ++ decDefNames dec ++ decConNames dec
+        firstBlank [] = Nothing
+        firstBlank (n : more)
+          | isBlankBase (nameBase n) = Just n
+          | otherwise = firstBlank more
         firstOf [] = Nothing
         firstOf (Just err : _) = Just err
         firstOf (Nothing : more) = firstOf more
@@ -334,6 +351,45 @@ decSigNames d = case d of
   StandaloneDerivD _ _ _ -> []
   DefaultSigD _ _ -> []
   TySynEqn _ _ _ -> []
+
+-- | Variable definition names one declaration registers (total):
+-- a function name, or a plain variable pattern in a value binding.
+-- Pattern bindings with no single head variable register none,
+-- matching 'insertVar'.
+decDefNames :: Dec -> [Name]
+decDefNames d = case d of
+  FunD n _ -> [n]
+  ValD (VarP n) _ _ -> [n]
+  -- Total 'Dec' enumeration: non-definition declarations define none.
+  ValD _ _ _ -> []
+  DataD _ _ _ _ _ _ -> []
+  NewtypeD _ _ _ _ _ _ -> []
+  TySynD _ _ _ -> []
+  ClassD _ _ _ _ _ -> []
+  InstanceD _ _ _ _ -> []
+  SigD _ _ -> []
+  KiSigD _ _ -> []
+  ForeignD _ -> []
+  InfixD _ _ _ -> []
+  DefaultD _ -> []
+  PragmaD _ -> []
+  DataFamilyD _ _ _ -> []
+  OpenTypeFamilyD _ -> []
+  ClosedTypeFamilyD _ _ -> []
+  PatSynD _ _ _ -> []
+  PatSynSigD _ _ -> []
+  RoleAnnotD _ _ -> []
+  StandaloneDerivD _ _ _ -> []
+  DefaultSigD _ _ -> []
+  TySynEqn _ _ _ -> []
+
+-- | Whether a name base is empty or whitespace-only: such a base
+-- denotes no source-level identifier.
+isBlankBase :: String -> Bool
+isBlankBase s = all isBlankChar s
+  where
+    isBlankChar c =
+      c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'
 
 -- | Data constructor names one declaration registers (total).
 decConNames :: Dec -> [Name]
@@ -462,15 +518,20 @@ newName :: Integer -> String -> Int -> Name
 newName occurrenceSeed base counter =
   mkNameU (freshUniq occurrenceSeed base counter) base
 
--- | Checked 'newName': a blank base or a negative counter refuses
+-- | Checked 'newName': an empty base, a base containing a blank
+-- anywhere (not only whitespace-only bases: @"a b"@ would mint a
+-- name no identifier can denote), or a negative counter refuses
 -- fail-closed instead of minting a fresh name that later expansions
 -- could silently share. Same deterministic unique as 'newName' on
 -- the accepted path.
 newNameChecked :: Integer -> String -> Int -> Either ReifyError Name
 newNameChecked occurrenceSeed base counter
-  | all (\c -> c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f') base = Left BlankFreshNameBase
+  | null base || any isBlankChar base = Left BlankFreshNameBase
   | counter < 0 = Left (NegativeFreshCounter counter)
   | otherwise = Right (newName occurrenceSeed base counter)
+  where
+    isBlankChar c =
+      c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'
 
 -- Note [Injective fresh uniques]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
