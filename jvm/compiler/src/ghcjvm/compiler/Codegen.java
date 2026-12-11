@@ -27629,12 +27629,6 @@ final class Codegen {
   }
 
   /**
-   * Compares the scrutinee with a literal alternative, leaving an int that is 0
-   * when they match. A Double# or Float# literal matches by value, as GHC's Cmm
-   * switch compares with MO_F_Ne: -0.0 matches 0.0 and a NaN matches nothing
-   * (Goal 0022 finding A6). Other literals match by their word.
-   */
-  /**
    * w284-s3c: push a word constant without a constant-pool Long entry when
    * the value fits an {@code iconst} (-1..5): {@code iconst}+{@code i2l}
    * replaces {@code ldc_w} of a two-slot CP Long on tight eager workers.
@@ -27657,6 +27651,12 @@ final class Codegen {
     cb.i2l();
   }
 
+  /**
+   * Compares the scrutinee with a literal alternative, leaving an int that is 0
+   * when they match. A Double# or Float# literal matches by value, as GHC's Cmm
+   * switch compares with MO_F_Ne: -0.0 matches 0.0 and a NaN matches nothing
+   * (Goal 0022 finding A6). Other literals match by their word.
+   */
   private static void compareLiteral(CodeBuilder cb, Local scrut, Lit lit) throws Failure {
     long word = literal(lit).word();
     cb.lload(scrut.slot());

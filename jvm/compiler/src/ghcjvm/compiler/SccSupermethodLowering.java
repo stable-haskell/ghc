@@ -181,6 +181,11 @@ public final class SccSupermethodLowering {
   public record Plan(
       String methodName, List<Member> members, int wordSlots, int refSlots, long estBytes,
       int weight) {
+    /** True when this plan fits the HotSpot inline budget (see {@link #MAX_INLINE_EST_BYTES}). */
+    public boolean inlineable() {
+      return withinInlineLimit(estBytes);
+    }
+
     /**
      * State index of {@code key}, or -1 when it is not a member.
      * Binary search over the members: {@link #admit} preserves the Tarjan
@@ -188,11 +193,6 @@ public final class SccSupermethodLowering {
      * O(log k) with zero allocation on every tail-call site Codegen
      * probes (previously an O(k) linear scan per site).
      */
-    /** True when this plan fits the HotSpot inline budget (see {@link #MAX_INLINE_EST_BYTES}). */
-    public boolean inlineable() {
-      return withinInlineLimit(estBytes);
-    }
-
     public int indexOf(String key) {
       int lo = 0;
       int hi = members.size() - 1;
