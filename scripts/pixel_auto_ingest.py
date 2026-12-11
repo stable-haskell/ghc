@@ -195,7 +195,13 @@ def fail(message: str) -> NoReturn:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Pull a remote pixel junit.xml and ingest it.")
-    parser.add_argument("--host", required=True,
+    parser.add_argument("--from-queue-state", default=None,
+                        help="remote_queue state JSON; auto-ingest every "
+                             "complete N/N shard triple in it (W294)")
+    parser.add_argument("--store", default=None,
+                        help="run store override (default: "
+                             "$PIXEL_AUTO_INGEST_STORE or the repo store)")
+    parser.add_argument("--host", required=False, default=None,
                         help="'local' or a remote pixel host "
                              "(e.g. darwin-3, aarch64-darwin-4.lan)")
     parser.add_argument("--remote-junit", default=None,
@@ -208,9 +214,9 @@ def build_parser() -> argparse.ArgumentParser:
                              "(repeatable; local path when --host local; "
                              "shards merge deterministically with the "
                              "primary junit into one full run)")
-    parser.add_argument("--variant", required=True,
+    parser.add_argument("--variant", required=False, default=None,
                         help="canonical compiler variant key")
-    parser.add_argument("--way", required=True,
+    parser.add_argument("--way", required=False, default=None,
                         help="testsuite way label")
     parser.add_argument("--source-way", default=None,
                         help="JUnit/summary evidence way filter when distinct "
@@ -231,6 +237,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def validate_args(args: argparse.Namespace) -> None:
+    if getattr(args, "from_queue_state", None):
+        if not isinstance(args.from_queue_state, str) \
+                or not args.from_queue_state.strip():
+            fail("--from-queue-state must not be empty")
+        return
     if not isinstance(args.host, str) or not args.host.strip():
         fail("--host must not be empty")
     shard_xml = list(getattr(args, "shard_xml", None) or [])
@@ -631,6 +642,281 @@ def merge_shard_junits(junit_paths, out_path) -> Path:
     return out
 
 
+# Note [W294 shard-triple auto-ingest]: queue labels shard a campaign as
+# ``pixel-<variant>-<way>-shard-K-N-<commit>`` (see
+# ``scripts/pixel_3mac_orchestrator.shard_label``).  Only a complete N/N
+# group -- every K in 1..N exactly once, each ``done``/``done_with_failures``
+# with a junit path and a concrete host -- may auto-ingest, and only once:
+# a group whose jobs already carry ``shard_triple_ingested`` is skipped so
+# re-scans never double-ingest.  Every triple step runs with an explicit
+# >=300s timeout and fails loudly on stderr + coordinator wake, never a
+# silent pass.  ``remote_queue.find_complete_shard_triples`` mirrors the
+# grouping below; keep the two in step.
+SHARD_LABEL_RE = re.compile(
+    r"^pixel-(?P<variant>stock-stable-ghc|stock-ghc-oracle|temurin-ncg|temurin-llvm|temurin-jar|graal-jar|ghc-ng-ncg|ghc-ng-llvm|stock|jvm-temurin|jvm-graal|jvm)-(?P<way>threaded2_O2|profthreaded|threaded1|threaded2|optllvm|optasm|profasm|ghci-opt|normal|opt|O2|O1|prof|ghci|-O1|-O)-shard-(?P<k>\d+)-(?P<n>\d+)-"
+    r"(?P<commit>[0-9a-fA-F]{7,40})$")
+TRIPLE_TIMEOUT_S = 600
+TRIPLE_STEP_TIMEOUT_S = TRIPLE_TIMEOUT_S
+COMPLETE_SHARD_STATUSES = frozenset({"done", "done_with_failures"})
+TRIPLE_JUNIT_JOB_KEYS = ("pixel_junit_path", "pixel_junit", "remote_junit",
+                         "junit_xml", "junit")
+WAKE_COORDINATOR = REPO / "scripts" / "wake_coordinator.py"
+
+
+def parse_shard_label(label: object) -> Optional[Dict[str, object]]:
+    """Parse one ``pixel-<variant>-<way>-shard-K-N-<commit>`` label.
+
+    Returns ``{"variant", "way", "k", "n", "commit"}`` (way normalized,
+    SHA token verbatim) or ``None`` for anything malformed: wrong shape,
+    unknown variant/way, ``K`` outside ``1..N``, or a non-hex commit.
+    Total: non-string input yields ``None``, never an exception.
+    """
+    if not isinstance(label, str):
+        return None
+    match = SHARD_LABEL_RE.match(label.strip())
+    if match is None:
+        return None
+    variant = match.group("variant")
+    way = normalize_way(match.group("way"))
+    if variant not in CANONICAL_VARIANTS | LEGACY_TARGETS \
+            or way not in PIXEL_WAYS:
+        return None
+    k, n = int(match.group("k")), int(match.group("n"))
+    if n < 1 or not 1 <= k <= n:
+        return None
+    return {"variant": variant, "way": way, "k": k, "n": n,
+            "commit": match.group("commit")}
+
+
+def _shard_junit_path(job: Dict[str, object]) -> Optional[str]:
+    """Produced junit path for one shard job (metadata, else cmd --out-dir)."""
+    for key in TRIPLE_JUNIT_JOB_KEYS:
+        val = job.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    cmd = job.get("cmd")
+    if isinstance(cmd, str):
+        match = re.search(r"--out-dir[= ]+['\"]?([^\s'\"]+)", cmd)
+        if match:
+            return match.group(1).rstrip("/") + "/junit.xml"
+    return None
+
+
+def find_complete_shard_triples(jobs: object) -> List[Dict[str, object]]:
+    """Complete N/N shard groups in *jobs* (pure, total, fail-closed).
+
+    A group key is ``(commit, variant, way)``; it is complete iff every
+    ``K`` in ``1..N`` appears exactly once (a duplicate K or a disagreeing
+    N voids the group), every shard is ``done``/``done_with_failures``
+    with a junit path on a concrete host, and no shard is already marked
+    ``shard_triple_ingested``.
+    """
+    if not isinstance(jobs, list):
+        return []
+    groups: Dict[tuple, Dict[str, object]] = {}
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        parsed = parse_shard_label(job.get("label"))
+        if parsed is None:
+            continue
+        key = (parsed["commit"], parsed["variant"], parsed["way"])
+        group = groups.setdefault(
+            key, {"n": parsed["n"], "by_k": {}, "bad": False})
+        if group["n"] != parsed["n"] or parsed["k"] in group["by_k"]:
+            group["bad"] = True
+        group["by_k"][parsed["k"]] = job  # type: ignore[assignment]
+    complete: List[Dict[str, object]] = []
+    for (commit, variant, way), group in sorted(groups.items()):
+        if group["bad"]:
+            continue
+        n = int(group["n"])  # type: ignore[arg-type]
+        by_k = group["by_k"]  # type: ignore[assignment]
+        if set(by_k) != set(range(1, n + 1)):
+            continue
+        shards: List[Dict[str, object]] = []
+        usable = True
+        for k in range(1, n + 1):
+            job = by_k[k]
+            host = job.get("assigned_host") or job.get("host_affinity")
+            junit = _shard_junit_path(job)
+            if job.get("status") not in COMPLETE_SHARD_STATUSES \
+                    or not junit or not isinstance(host, str) \
+                    or not host.strip() or host.strip() == "any" \
+                    or job.get("shard_triple_ingested"):
+                usable = False
+                break
+            shards.append({"k": k, "job_id": str(job.get("id") or ""),
+                           "host": host.strip(), "remote_junit": junit,
+                           "label": str(job.get("label") or "")})
+        if not usable:
+            continue
+        complete.append({
+            "commit": commit, "variant": variant, "way": way, "n": n,
+            "label": "pixel-%s-%s-shard-%d-%d-%s" % (variant, way, 1, n, commit),
+            "shards": shards,
+            "job_ids": [s["job_id"] for s in shards]})
+    return complete
+
+
+def load_queue_jobs(state_path: Path) -> List[Dict[str, object]]:
+    """Queue ``jobs`` list from a remote-queue state file (fail-closed)."""
+    try:
+        raw = json.loads(Path(state_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError("cannot read queue state %s: %s" % (state_path, exc))
+    if not isinstance(raw, dict) or not isinstance(raw.get("jobs"), list):
+        raise ValueError("queue state %s: jobs list required" % (state_path,))
+    return [j for j in raw["jobs"] if isinstance(j, dict)]
+
+
+def store_has_triple_run(store_path: Path, variant: str, way: str,
+                         commit_token: str) -> bool:
+    """True when the store already holds this (variant, way, commit) run.
+
+    The label pins a short SHA token while the store may carry the full
+    commit, so either spelling matching the other counts as ingested.
+    """
+    try:
+        raw = json.loads(Path(store_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    runs = raw.get("runs") if isinstance(raw, dict) else None
+    if not isinstance(runs, list):
+        return False
+    for run in runs:
+        if not isinstance(run, dict):
+            continue
+        stored = str(run.get("commit") or "")
+        if canonical_variant(str(run.get("target") or "")) \
+                == canonical_variant(variant) \
+                and run.get("way") == way and stored \
+                and (stored == commit_token
+                     or stored.startswith(commit_token)
+                     or commit_token.startswith(stored)):
+            return True
+    return False
+
+
+def build_triple_ingest_argv(triple: Dict[str, object],
+                             shard_dests: List[Path], store: Path,
+                             catalog: Path) -> List[str]:
+    """Matrix ingest argv merging all N shards as one full run."""
+    argv = [sys.executable, str(MATRIX), "ingest",
+            "--catalog", str(catalog)]
+    for dest in shard_dests:
+        argv += ["--from-runtests-shard", str(dest)]
+    argv += ["--no-runtests-summary",
+             "--target", str(triple["variant"]),
+             "--way", str(triple["way"]),
+             "--commit", str(triple["commit"]),
+             "--out", str(store)]
+    return argv
+
+
+def build_triple_render_argv(store: Path, catalog: Path) -> List[str]:
+    """``render-html`` argv refreshing the viewer next to the store."""
+    return [sys.executable, str(MATRIX), "render-html",
+            "--catalog", str(catalog), "--runs", str(store),
+            "--out", str(Path(store).with_suffix(".html"))]
+
+
+def build_triple_cluster_argv(store: Path) -> List[str]:
+    """Strict cluster gate argv (``analyze_pixel_clusters.py --check``)."""
+    return [sys.executable, str(CLUSTERS), "--store", str(store), "--check"]
+
+
+def _default_triple_runner(argv: List[str],
+                           timeout_s: int) -> tuple:
+    """Run one triple step; ``(rc, output_tail)``, never raises."""
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True,
+                              timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        return -1, "TIMEOUT after %ds: %s" % (timeout_s, " ".join(argv))
+    except OSError as exc:
+        return -2, "LAUNCH FAILED: %s" % (exc,)
+    tail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()
+    return proc.returncode, tail.splitlines()[-1] if tail.strip() else ""
+
+
+def _default_wake(label: str, host: str, message: str) -> bool:
+    """Wake the coordinator via ``wake_coordinator.py emit`` (never raises)."""
+    if not WAKE_COORDINATOR.is_file():
+        return False
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(WAKE_COORDINATOR), "emit",
+             "--queue", "builders", "--slot", host or "pixel",
+             "--rc", "1", "--job", label, "--pane",
+             "jvm-ghc-hydrogen-coordinator"],
+            capture_output=True, text=True, timeout=60)
+        return proc.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def run_complete_shard_triples(jobs: object, local_root: Path, store: Path,
+                               catalog: Path, runner=None, fetch_fn=None,
+                               wake_fn=None) -> List[Dict[str, object]]:
+    """Fetch + ingest + render + cluster-check every complete triple.
+
+    Per triple: fetch all N ``junit.xml`` shards via ``remote_ssh.py``
+    (the :func:`fetch_junit` default), validate each, then run matrix
+    ingest / render-html / cluster ``--check`` -- each with an explicit
+    >=300s timeout.  Any failure is logged on stderr, wakes the
+    coordinator, and is recorded ``ok=False`` (never a silent pass);
+    remaining triples still run.
+    """
+    run_step = runner or _default_triple_runner
+    fetch = fetch_fn or fetch_junit
+    wake = wake_fn or _default_wake
+    results: List[Dict[str, object]] = []
+    for triple in find_complete_shard_triples(jobs):
+        label = str(triple["label"])
+        host0 = str(triple["shards"][0]["host"])  # type: ignore[index]
+        try:
+            if store_has_triple_run(Path(store), str(triple["variant"]),
+                                    str(triple["way"]),
+                                    str(triple["commit"])):
+                results.append({"label": label, "ok": True,
+                                "skipped": "already in store"})
+                continue
+            group_dir = Path(local_root) / ("%s-%s-%s" % (
+                triple["variant"], triple["way"], triple["commit"]))
+            dests: List[Path] = []
+            for shard in triple["shards"]:  # type: ignore[union-attr]
+                dest = group_dir / ("shard-%d-of-%d.xml"
+                                    % (shard["k"], triple["n"]))
+                fetch(str(shard["host"]), str(shard["remote_junit"]), dest)
+                summarize_junit(dest, resolve_source_way(str(triple["way"])))
+                dests.append(dest)
+            steps = [
+                (build_triple_ingest_argv(triple, dests, Path(store),
+                                          Path(catalog)), "ingest"),
+                (build_triple_render_argv(Path(store), Path(catalog)),
+                 "render-html"),
+                (build_triple_cluster_argv(Path(store)), "cluster --check"),
+            ]
+            for argv, step_label in steps:
+                rc, tail = run_step(argv, TRIPLE_STEP_TIMEOUT_S)
+                if rc != 0:
+                    raise RuntimeError("%s failed (rc=%s): %s"
+                                       % (step_label, rc, str(tail)[:300]))
+            results.append({"label": label, "ok": True,
+                            "shards": [str(d) for d in dests]})
+        except (Exception, SystemExit) as exc:  # fail loudly, keep going
+            message = str(exc) or exc.__class__.__name__
+            print("pixel_auto_ingest: ERROR shard-triple %s FAILED: %s"
+                  % (label, message), file=sys.stderr)
+            try:
+                wake(label, host0, message)
+            except Exception:
+                pass
+            results.append({"label": label, "ok": False, "error": message})
+    return results
+
+
 def run_checked(argv: List[str], timeout_s: int, label: str) -> str:
     """Run *argv* with an explicit timeout; fail closed on any error."""
     try:
@@ -692,6 +978,28 @@ def facet_counts(store_path: Path, variant: str,
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     validate_args(args)
+    if getattr(args, "from_queue_state", None):
+        store = Path(getattr(args, "store", None)
+                     or os.environ.get(STORE_ENV_VAR)
+                     or str(DEFAULT_STORE))
+        catalog = Path(os.environ.get(CATALOG_ENV_VAR)
+                       or str(DEFAULT_CATALOG))
+        local_root = Path(args.local_dir) if args.local_dir \
+            else REPO / "pixel-out" / "shard-triples"
+        try:
+            jobs = load_queue_jobs(Path(args.from_queue_state))
+        except ValueError as exc:
+            fail(str(exc))
+        results = run_complete_shard_triples(
+            jobs, local_root, store, catalog)
+        print(json.dumps({"triples": results}, sort_keys=True))
+        failed = [r for r in results if not r.get("ok")]
+        if failed:
+            print("pixel_auto_ingest: ERROR %d shard-triple(s) FAILED "
+                  "(see stderr above); refusing silent pass"
+                  % len(failed), file=sys.stderr)
+            return 1
+        return 0
     # See Note [W180 way normalization]: the stored facet, the tally
     # filter, and every report carry the canonical key.
     way = normalize_way(args.way)

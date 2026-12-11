@@ -23,6 +23,10 @@ Tick steps (``--once`` or ``--interval-s`` daemon loop):
 4. Queries cockpit ``/api/queue`` (if reachable) for idle remote Macs
    with queued work elsewhere, and probes remote disk free space
    (``< 30 GiB`` warns) via ``scripts/remote_ssh.sh``.
+5. Pixel freshness: ``STALE_PIXEL`` when the latest temurin-jar/normal
+   run in ``testsuite-pixel-normal.json`` is >24h old, and
+   ``UNINGESTED_SHARDS`` when a complete shard triple sits in the
+   on-disk queue state with no matching store run (``--skip-pixel``).
 
 Usage::
 
@@ -39,6 +43,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import re
 import os
 import subprocess
 import sys
@@ -83,6 +88,31 @@ REMOTE_LINUX_HOSTS = (
     "x86_64-linux-9",
 )
 DISK_FLOOR_GIB = 30.0
+
+# Note [W294 stale pixel / uningested shards]: the longitudinal pixel
+# store must keep moving.  ``STALE_PIXEL`` fires when the latest
+# temurin-jar/normal run is older than 24h (or the store is missing /
+# corrupt / holds no such run -- all fail closed), and
+# ``UNINGESTED_SHARDS`` fires when a complete N/N shard triple sits in
+# the on-disk queue state with no matching run in the store.  Grouping
+# mirrors ``pixel_auto_ingest.find_complete_shard_triples``.
+PIXEL_STORE_REL = Path("docs") / "reports" / "testsuite-pixel-normal.json"
+PIXEL_QUEUE_STATE = "/tmp/jvm-ghc-events/remote-queue.json"
+PIXEL_QUEUE_ENV = "JVM_GHC_REMOTE_QUEUE_FILE"
+STALE_PIXEL_THRESHOLD_S = 86400
+STALE_PIXEL_TARGET = "temurin-jar"
+STALE_PIXEL_WAY = "normal"
+_SHARD_LABEL_RE = re.compile(
+    r"^pixel-(?P<variant>stock-stable-ghc|stock-ghc-oracle|temurin-ncg|temurin-llvm|temurin-jar|graal-jar|ghc-ng-ncg|ghc-ng-llvm|stock|jvm-temurin|jvm-graal|jvm)-(?P<way>threaded2_O2|profthreaded|threaded1|threaded2|optllvm|optasm|profasm|ghci-opt|normal|opt|O2|O1|prof|ghci|-O1|-O)-shard-(?P<k>\d+)-(?P<n>\d+)-"
+    r"(?P<commit>[0-9a-fA-F]{7,40})$")
+_SHARD_VARIANTS = frozenset({
+    "stock", "stock-stable-ghc", "ghc-ng-ncg", "ghc-ng-llvm",
+    "temurin-jar", "temurin-ncg", "temurin-llvm", "graal-jar",
+    "stock-ghc-oracle", "jvm", "jvm-temurin", "jvm-graal"})
+_SHARD_WAYS = frozenset({
+    "normal", "optasm", "optllvm", "opt", "O1", "O2", "prof", "profasm",
+    "profthreaded", "threaded1", "threaded2", "threaded2_O2", "ghci",
+    "ghci-opt", "-O", "-O1"})
 
 CHECK_CMDS: tuple[tuple[str, tuple[str, ...], int], ...] = (
     ("todo-tracks", ("sync_todo_tracks.py", "--check"), 120),
@@ -500,6 +530,203 @@ def build_alert_message(warnings: list[str]) -> str:
         + joined + extra
 
 
+def _parse_run_timestamp(value: object) -> float | None:
+    """Epoch seconds for an ISO-8601 / epoch store timestamp (None = bad)."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    try:
+        parsed = datetime.datetime.fromisoformat(
+            text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed.timestamp()
+
+
+def _canonical_target(target: object) -> str:
+    text = str(target or "")
+    return "stock" if text == "stock-ghc-oracle" else text
+
+
+def _commit_matches(stored: object, token: str) -> bool:
+    """True when a stored commit and a short label token name one commit."""
+    text = str(stored or "")
+    return bool(text) and (text == token or text.startswith(token)
+                           or token.startswith(text))
+
+
+def check_stale_pixel(store: object, now_epoch: float,
+                      threshold_s: float = STALE_PIXEL_THRESHOLD_S,
+                      target: str = STALE_PIXEL_TARGET,
+                      way: str = STALE_PIXEL_WAY) -> list[str]:
+    """``STALE_PIXEL`` warnings for the latest *target*/*way* run.
+
+    *store* is a parsed store dict, ``None``, or a ``Path`` to one.
+    Missing/corrupt stores, a non-list ``runs``, no matching run, and an
+    unparseable latest timestamp all fail closed with a warning; a run
+    younger than *threshold_s* (24h default) is silent.
+    """
+    if isinstance(store, Path):
+        loaded, err = _load_pixel_store(store)
+        if err is not None:
+            return ["STALE_PIXEL " + target + "/" + way + " " + err]
+        store = loaded
+    label = target + "/" + way
+    if not isinstance(store, dict):
+        return ["STALE_PIXEL " + label + " store missing or unparseable"]
+    runs = store.get("runs")
+    if not isinstance(runs, list):
+        return ["STALE_PIXEL " + label + " store unparseable: runs list required"]
+    latest: float | None = None
+    latest_raw: object = None
+    for run in runs:
+        if not isinstance(run, dict):
+            continue
+        if _canonical_target(run.get("target")) != _canonical_target(target) \
+                or run.get("way") != way:
+            continue
+        ts = _parse_run_timestamp(run.get("timestamp"))
+        if ts is not None and (latest is None or ts >= latest):
+            latest, latest_raw = ts, run.get("timestamp")
+    if latest is None:
+        return ["STALE_PIXEL " + label + " no parseable run in store"]
+    age_s = float(now_epoch) - latest
+    if age_s > threshold_s:
+        return ["STALE_PIXEL " + label + " latest=" + str(latest_raw)
+                + " age_h=" + ("%.1f" % (age_s / 3600.0))
+                + " (>24h)"]
+    return []
+
+
+def parse_shard_label(label: object) -> dict | None:
+    """Parse ``pixel-<variant>-<way>-shard-K-N-<commit>`` (None if malformed)."""
+    if not isinstance(label, str):
+        return None
+    match = _SHARD_LABEL_RE.match(label.strip())
+    if match is None:
+        return None
+    variant = match.group("variant")
+    way = {"-O": "opt", "-O1": "opt", "O1": "opt"}.get(
+        match.group("way"), match.group("way"))
+    if variant not in _SHARD_VARIANTS or way not in _SHARD_WAYS:
+        return None
+    k, n = int(match.group("k")), int(match.group("n"))
+    if n < 1 or not 1 <= k <= n:
+        return None
+    return {"variant": variant, "way": way, "k": k, "n": n,
+            "commit": match.group("commit")}
+
+
+def _shard_junit_present(job: dict) -> bool:
+    for key in ("pixel_junit_path", "pixel_junit", "remote_junit",
+                "junit_xml", "junit"):
+        val = job.get(key)
+        if isinstance(val, str) and val.strip():
+            return True
+    cmd = job.get("cmd")
+    return isinstance(cmd, str) and "--out-dir" in cmd
+
+
+def find_uningested_shard_triples(jobs: object,
+                                  store: object) -> list[str]:
+    """``UNINGESTED_SHARDS`` warnings for complete triples absent the store.
+
+    A triple is complete when every K in 1..N appears exactly once with
+    status done/done_with_failures and a junit path; it is uningested
+    when no store run matches (variant, way, commit-token).  The store
+    is ground truth: a ``shard_triple_ingested`` stamp without a store
+    run still alerts.
+    """
+    if not isinstance(jobs, list):
+        return []
+    groups: dict[tuple, dict] = {}
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        parsed = parse_shard_label(job.get("label"))
+        if parsed is None:
+            continue
+        key = (parsed["commit"], parsed["variant"], parsed["way"])
+        group = groups.setdefault(
+            key, {"n": parsed["n"], "by_k": {}, "bad": False})
+        if group["n"] != parsed["n"] or parsed["k"] in group["by_k"]:
+            group["bad"] = True
+        group["by_k"][parsed["k"]] = job
+    runs = store.get("runs") if isinstance(store, dict) else None
+    runs = runs if isinstance(runs, list) else []
+    warns: list[str] = []
+    for (commit, variant, way), group in sorted(groups.items()):
+        if group["bad"]:
+            continue
+        n = int(group["n"])
+        by_k = group["by_k"]
+        if set(by_k) != set(range(1, n + 1)):
+            continue
+        if any(by_k[k].get("status") not in ("done", "done_with_failures")
+               or not _shard_junit_present(by_k[k])
+               for k in range(1, n + 1)):
+            continue
+        ingested = any(
+            isinstance(run, dict)
+            and _canonical_target(run.get("target")) == _canonical_target(variant)
+            and run.get("way") == way
+            and _commit_matches(run.get("commit"), commit)
+            for run in runs)
+        if ingested:
+            continue
+        label = "pixel-%s-%s-shard-%d-%d-%s" % (variant, way, 1, n, commit)
+        ids = ",".join(str(by_k[k].get("id") or "") for k in range(1, n + 1))
+        warns.append("UNINGESTED_SHARDS " + label + " jobs=[" + ids + "]")
+    return warns
+
+
+def _load_pixel_store(path: Path) -> tuple[dict | None, str | None]:
+    """Load the pixel store; ``(store, None)`` or ``(None, reason)``."""
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None, "store missing: " + str(path)
+    except OSError as exc:
+        return None, "store unreadable: " + str(exc)[:120]
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        return None, "store corrupt JSON: " + str(exc)[:120]
+    if not isinstance(data, dict):
+        return None, "store corrupt: top-level object required"
+    return data, None
+
+
+def check_pixel_health(store_path: Path, queue_state_path: Path,
+                       now_epoch: float) -> list[str]:
+    """STALE_PIXEL + UNINGESTED_SHARDS for one tick (never raises)."""
+    warns = check_stale_pixel(store_path, now_epoch)
+    store, err = _load_pixel_store(Path(store_path))
+    if err is not None or store is None:
+        return warns
+    try:
+        raw = Path(queue_state_path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return warns
+    except OSError as exc:
+        return warns + ["UNINGESTED_SHARDS queue state unreadable: "
+                        + str(exc)[:120]]
+    try:
+        queue = json.loads(raw)
+    except ValueError as exc:
+        return warns + ["UNINGESTED_SHARDS queue state corrupt JSON: "
+                        + str(exc)[:120]]
+    jobs = queue.get("jobs") if isinstance(queue, dict) else None
+    if not isinstance(jobs, list):
+        return warns + ["UNINGESTED_SHARDS queue state corrupt: "
+                        "jobs list required"]
+    return warns + find_uningested_shard_triples(jobs, store)
+
+
 def tick(args: argparse.Namespace) -> int:
     """Run one full supervisor tick; 0 == healthy, 1 == exception."""
     repo = Path(args.repo_root).resolve()
@@ -549,6 +776,23 @@ def tick(args: argparse.Namespace) -> int:
         disk_warns = probe_remote_disks(scripts_dir)
         warnings.extend(disk_warns)
         details["disk_warnings"] = disk_warns
+
+    if getattr(args, "skip_pixel", False):
+        details["pixel"] = "skipped"
+    else:
+        pixel_store = (Path(args.pixel_store) if args.pixel_store
+                       else repo / PIXEL_STORE_REL)
+        queue_state = (Path(args.queue_state) if args.queue_state
+                       else Path(os.environ.get(PIXEL_QUEUE_ENV)
+                                 or PIXEL_QUEUE_STATE))
+        if not pixel_store.is_file():
+            # Sparse/test checkouts carry no pixel store; the standalone
+            # check_stale_pixel still fails closed on a missing store.
+            details["pixel"] = "skipped (store absent)"
+        else:
+            pixel_warns = check_pixel_health(pixel_store, queue_state, now)
+            warnings.extend(pixel_warns)
+            details["pixel_warnings"] = pixel_warns
 
     healthy = not warnings
     notified = False
@@ -606,6 +850,13 @@ def build_parser() -> argparse.ArgumentParser:
                     help="skip the cockpit /api/queue probe")
     ap.add_argument("--skip-disk", action="store_true",
                     help="skip remote disk-free probes")
+    ap.add_argument("--skip-pixel", action="store_true",
+                    help="skip STALE_PIXEL / UNINGESTED_SHARDS checks")
+    ap.add_argument("--pixel-store", default=None,
+                    help="testsuite-pixel-normal.json path override (tests)")
+    ap.add_argument("--queue-state", default=None,
+                    help="remote-queue state JSON override for "
+                    "UNINGESTED_SHARDS (tests)")
     ap.add_argument("--cockpit-url", default="http://127.0.0.1:8787",
                     help="cockpit base URL (default: %(default)s)")
     ap.add_argument("--repo-root", default=str(REPO),

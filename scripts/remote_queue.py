@@ -52,6 +52,7 @@ import fcntl
 import json
 import math
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -584,6 +585,15 @@ def cmd_complete(args: argparse.Namespace) -> int:
     print(json.dumps({"id": args.id, "status": status, "rc": rc},
                      sort_keys=True))
     _notify_cockpit_wake("complete")
+    # Note [W294 triple trigger]: after the lock is released, a completion
+    # that finishes the last shard of a pixel-<variant>-<way>-shard-K-N-
+    # <commit> group auto-ingests the whole triple. No-op (and no
+    # subprocess) unless a complete un-ingested group now exists.
+    try:
+        maybe_auto_ingest_completed_shard_triples(path)
+    except Exception as exc:  # never break completion reporting
+        sys.stderr.write(
+            "remote_queue: shard-triple auto-ingest FAILED: %s\n" % (exc,))
     return 0
 
 
@@ -1375,6 +1385,244 @@ def _is_pixel_job(job: dict) -> bool:
     except Exception:
         return False
     return "pixel" in label.lower()
+
+
+# Note [W294 N/N shard-triple completion]: labels
+# ``pixel-<variant>-<way>-shard-K-N-<commit>`` complete a triple only when
+# every K in 1..N is present exactly once with status done /
+# done_with_failures and a junit path on a concrete host. ``cmd_complete``
+# then runs ``pixel_auto_ingest.py --from-queue-state`` (which fetches all
+# N shards and ingests/renders/cluster-checks) OUTSIDE the queue lock and
+# stamps ``shard_triple_ingested`` on success so re-scans never repeat it.
+# Failures log to stderr, wake the coordinator, and stay un-ingested for
+# the supervisor's UNINGESTED_SHARDS alert. Mirror of the grouping in
+# ``scripts/pixel_auto_ingest.py``; keep the two in step.
+SHARD_LABEL_RE = re.compile(
+    r"^pixel-(?P<variant>stock-stable-ghc|stock-ghc-oracle|temurin-ncg|temurin-llvm|temurin-jar|graal-jar|ghc-ng-ncg|ghc-ng-llvm|stock|jvm-temurin|jvm-graal|jvm)-(?P<way>threaded2_O2|profthreaded|threaded1|threaded2|optllvm|optasm|profasm|ghci-opt|normal|opt|O2|O1|prof|ghci|-O1|-O)-shard-(?P<k>\d+)-(?P<n>\d+)-"
+    r"(?P<commit>[0-9a-fA-F]{7,40})$")
+SHARD_VARIANTS = frozenset({
+    "stock", "stock-stable-ghc", "ghc-ng-ncg", "ghc-ng-llvm",
+    "temurin-jar", "temurin-ncg", "temurin-llvm", "graal-jar",
+    "stock-ghc-oracle", "jvm", "jvm-temurin", "jvm-graal"})
+SHARD_WAYS = frozenset({
+    "normal", "optasm", "optllvm", "opt", "O1", "O2", "prof", "profasm",
+    "profthreaded", "threaded1", "threaded2", "threaded2_O2", "ghci",
+    "ghci-opt", "-O", "-O1"})
+WAY_ALIASES_QUEUE = {"-O": "opt", "-O1": "opt", "O1": "opt", "opt": "opt"}
+COMPLETE_SHARD_STATUSES = frozenset({"done", "done_with_failures"})
+TRIPLE_HOOK_TIMEOUT_S = 3600
+TRIPLE_AUTO_INGEST_ENV = "JVM_GHC_PIXEL_TRIPLE_AUTO_INGEST"
+
+
+def parse_shard_label(label: object) -> dict | None:
+    """Parse ``pixel-<variant>-<way>-shard-K-N-<commit>`` (None if malformed)."""
+    if not isinstance(label, str):
+        return None
+    match = SHARD_LABEL_RE.match(label.strip())
+    if match is None:
+        return None
+    variant = match.group("variant")
+    way = WAY_ALIASES_QUEUE.get(match.group("way"), match.group("way"))
+    if variant not in SHARD_VARIANTS or way not in SHARD_WAYS:
+        return None
+    k, n = int(match.group("k")), int(match.group("n"))
+    if n < 1 or not 1 <= k <= n:
+        return None
+    return {"variant": variant, "way": way, "k": k, "n": n,
+            "commit": match.group("commit")}
+
+
+def _shard_junit_path(job: dict) -> str | None:
+    """Produced junit path: job metadata keys, else cmd ``--out-dir``."""
+    for key in ("pixel_junit_path",) + PIXEL_JUNIT_JOB_KEYS:
+        val = job.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    cmd = job.get("cmd")
+    if isinstance(cmd, str):
+        match = re.search(r"--out-dir[= ]+['\"]?([^\s'\"]+)", cmd)
+        if match:
+            return match.group(1).rstrip("/") + "/junit.xml"
+    return None
+
+
+def find_complete_shard_triples(jobs: object) -> list[dict]:
+    """Complete N/N shard groups in *jobs* (pure, total, fail-closed)."""
+    if not isinstance(jobs, list):
+        return []
+    groups: dict[tuple, dict] = {}
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        parsed = parse_shard_label(job.get("label"))
+        if parsed is None:
+            continue
+        key = (parsed["commit"], parsed["variant"], parsed["way"])
+        group = groups.setdefault(
+            key, {"n": parsed["n"], "by_k": {}, "bad": False})
+        if group["n"] != parsed["n"] or parsed["k"] in group["by_k"]:
+            group["bad"] = True
+        group["by_k"][parsed["k"]] = job
+    complete: list[dict] = []
+    for (commit, variant, way), group in sorted(groups.items()):
+        if group["bad"]:
+            continue
+        n = int(group["n"])
+        by_k = group["by_k"]
+        if set(by_k) != set(range(1, n + 1)):
+            continue
+        shards: list[dict] = []
+        usable = True
+        for k in range(1, n + 1):
+            job = by_k[k]
+            host = job.get("assigned_host") or job.get("host_affinity")
+            junit = _shard_junit_path(job)
+            if job.get("status") not in COMPLETE_SHARD_STATUSES \
+                    or not junit or not isinstance(host, str) \
+                    or not host.strip() or host.strip() == "any" \
+                    or job.get("shard_triple_ingested"):
+                usable = False
+                break
+            shards.append({"k": k, "job_id": str(job.get("id") or ""),
+                           "host": host.strip(), "remote_junit": junit,
+                           "label": str(job.get("label") or "")})
+        if not usable:
+            continue
+        complete.append({
+            "commit": commit, "variant": variant, "way": way, "n": n,
+            "label": "pixel-%s-%s-shard-%d-%d-%s"
+                     % (variant, way, 1, n, commit),
+            "shards": shards,
+            "job_ids": [s["job_id"] for s in shards]})
+    return complete
+
+
+def _wake_coordinator_for_triple(triple: dict, message: str) -> bool:
+    """``wake_coordinator.py emit`` for a failed triple (never raises)."""
+    script = REPO / "scripts" / "wake_coordinator.py"
+    try:
+        if not script.is_file():
+            return False
+        host = str(triple["shards"][0]["host"]) if triple.get("shards") \
+            else "pixel"
+        proc = subprocess.run(
+            [sys.executable, str(script), "emit", "--queue", "builders",
+             "--slot", host, "--rc", "1",
+             "--job", str(triple.get("label") or "shard-triple"),
+             "--pane", WAKE_PANE],
+            cwd=str(REPO), capture_output=True, text=True, timeout=60)
+        return proc.returncode == 0
+    except (OSError, subprocess.SubprocessError, Exception):
+        return False
+
+
+def _default_shard_triple_hook(triple: dict, state_file: str,
+                               timeout_s: int = TRIPLE_HOOK_TIMEOUT_S) -> bool:
+    """Run ``pixel_auto_ingest.py --from-queue-state`` (never raises)."""
+    try:
+        script = REPO / "scripts" / "pixel_auto_ingest.py"
+        if not script.is_file():
+            return False
+        bound = max(300, min(int(timeout_s), TRIPLE_HOOK_TIMEOUT_S))
+    except (TypeError, ValueError, OSError):
+        return False
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(script), "--from-queue-state",
+             str(state_file)],
+            cwd=str(REPO), capture_output=True, text=True, timeout=bound)
+        if proc.returncode != 0:
+            tail = ((proc.stderr or proc.stdout or "").strip().splitlines())
+            sys.stderr.write(
+                "remote_queue: shard-triple %s ingest FAILED: %s\n"
+                % (triple.get("label"),
+                   tail[-1] if tail else "exit %d" % proc.returncode))
+        return proc.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        sys.stderr.write(
+            "remote_queue: shard-triple %s ingest FAILED to launch\n"
+            % (triple.get("label"),))
+        return False
+
+
+def _mark_shard_triple(state_path: Path, job_ids: list, ok: bool,
+                       error: str = "") -> bool:
+    """Stamp ingest outcome on the triple's jobs under lock (never raises)."""
+    try:
+        with _locked_state(state_path, exclusive=True) as guard:
+            state = guard.state
+            wanted = set(job_ids)
+            for job in state.get("jobs", []):
+                if not isinstance(job, dict) \
+                        or str(job.get("id") or "") not in wanted:
+                    continue
+                if ok:
+                    job["shard_triple_ingested"] = True
+                    job["shard_triple_ingested_at"] = time.time()
+                    job.pop("shard_triple_ingest_error", None)
+                else:
+                    job["shard_triple_ingest_error"] = str(error)[:300]
+                    job["shard_triple_ingest_failed_at"] = time.time()
+            guard.commit(state)
+        return True
+    except Exception:
+        return False
+
+
+def maybe_auto_ingest_completed_shard_triples(
+        state_path: str | Path, jobs: object = None,
+        hook_fn=None) -> list[dict]:
+    """Auto-ingest every complete, not-yet-ingested triple (never raises).
+
+    Called from ``cmd_complete`` after the completion commit lands and
+    the queue lock is released. Failures log to stderr, wake the
+    coordinator, and leave jobs un-stamped (supervisor alerts on them).
+    Set ``JVM_GHC_PIXEL_TRIPLE_AUTO_INGEST=0`` to disable the hook.
+    """
+    results: list[dict] = []
+    try:
+        if os.environ.get(TRIPLE_AUTO_INGEST_ENV) == "0":
+            return results
+        path = Path(state_path)
+        if jobs is None:
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                jobs = raw.get("jobs") if isinstance(raw, dict) else None
+            except (OSError, ValueError):
+                return results
+        hook = hook_fn or _default_shard_triple_hook
+        for triple in find_complete_shard_triples(jobs):
+            label = str(triple.get("label") or "?")
+            error = ""
+            ok = False
+            try:
+                try:
+                    res = hook(triple, str(path))
+                except TypeError:
+                    res = hook(triple)  # type: ignore[operator]
+                if isinstance(res, dict):
+                    ok = bool(res.get("ok", True))
+                    error = str(res.get("error") or "")
+                else:
+                    ok = bool(res)
+            except Exception as exc:  # a hook bug never breaks completion
+                error = str(exc)
+            if not ok:
+                if not error:
+                    error = "shard-triple ingest hook failed"
+                sys.stderr.write(
+                    "remote_queue: ERROR shard-triple %s FAILED: %s "
+                    "(coordinator woken; jobs stay un-ingested)\n"
+                    % (label, error))
+                _wake_coordinator_for_triple(triple, error)
+            _mark_shard_triple(path, list(triple.get("job_ids") or []),
+                               ok, error)
+            results.append({"label": label, "ok": ok, "error": error})
+        return results
+    except Exception as exc:  # never break cmd_complete
+        sys.stderr.write(
+            "remote_queue: shard-triple auto-ingest scan FAILED: %s\n" % (exc,))
+        return results
 
 
 def _default_pixel_ingest_hook(host: str, remote_junit: str, job_id: str,
