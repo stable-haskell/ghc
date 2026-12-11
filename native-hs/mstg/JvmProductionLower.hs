@@ -59,7 +59,7 @@ import qualified Data.Set as Set
 import JarWriter (writeJar)
 import qualified JvmClosureLower as Closure
   ( checkCpLimit, checkFrameDelta, checkLocalSlot, checkU2Limit
-  , escapeBase, localSlotSize )
+  , checkUtf8Limit, escapeBase, localSlotSize, mutf8ByteLength )
 import qualified JvmPrimopLower as Primop (unsignedDivRemCall)
 import qualified LinkMetadata as LM
 import MstgAst
@@ -122,9 +122,14 @@ validReps = Set.fromList
   , "word8", "word16", "word32", "double", "float"]
 
 -- Kernel binary primops over 64-bit lanes (see 'lowerPrimop').
+-- Unsigned word division\/remainder are deliberately absent: they
+-- lower through 'Primop.unsignedDivRemCall' (see Note [Unsigned
+-- word division in the production kernel] at 'lowerPrimop'), never
+-- through the signed lane ops below.
 kernelBinopNames :: Set.Set String
 kernelBinopNames = Set.fromList
-  ["+#", "-#", "*#", "quotInt#", "quotWord#", "remInt#", "remWord#", "and#", "or#", "xor#"]
+  [ "+#", "-#", "*#", "quotInt#", "remInt#", "and#", "or#", "xor#"
+  , "plusWord#", "subWord#", "timesWord#" ]
 
 -- Kernel conversion primops that erase to identity (see 'lowerPrimop').
 kernelConvNames :: Set.Set String
@@ -171,7 +176,9 @@ kernelCoverage =
 supportedKernelPrimops :: [String]
 supportedKernelPrimops =
   [ "+#", "-#", "*#"
+  , "plusWord#", "subWord#", "timesWord#"
   , "quotInt#", "remInt#", "quotWord#", "remWord#"
+  , "quotWord64#", "remWord64#"
   , "negateInt#", "not#"
   , "and#", "or#", "xor#"
   , "uncheckedShiftL#", "uncheckedShiftRL#", "uncheckedShiftRA#"
@@ -335,7 +342,25 @@ lowerLets env (MstgBind binder rhs : rest) body st = do
 -- amount masked to six bits, matching the unchecked GHC primops on
 -- small amounts).
 lowerPrimop :: Env -> MstgOp -> [MstgArg] -> LowerState -> Either String ([Op], LowerState)
+-- Note [Unsigned word division in the production kernel]
+-- @Word#@ values ride the JVM @long@ lane, so a word with the sign
+-- bit set is a negative @long@ bit pattern. Signed @ldiv@\/@lrem@
+-- would therefore divide it as a negative number (e.g.
+-- @quotWord#(2^64-1, 7)@ yielding 0 instead of 2635249153387078802),
+-- diverging from native @Word#@ semantics. The slice-1 kernel now
+-- resolves @quotWord#@\/@remWord#@\/@quotWord64#@\/@remWord64#@
+-- through 'Primop.unsignedDivRemCall' -- the same total classifier
+-- the closure tier uses -- and emits the unsigned JDK helper call,
+-- exactly mirroring native unsigned division. Signed
+-- @quotInt#@\/@remInt@# stay on the signed lane ops.
 lowerPrimop env (MPrimOp name) args st
+  | Just (owner, meth, desc) <- Primop.unsignedDivRemCall name = do
+      checkArity name args 2
+      a0 <- argAt name args 0
+      a1 <- argAt name args 1
+      (aOps, st1) <- lowerExpr env (argExpr a0) st
+      (bOps, st2) <- lowerExpr env (argExpr a1) st1
+      Right (aOps ++ bOps ++ [OInvokeStatic owner meth desc], st2)
   | Set.member name kernelBinopNames = do
       checkArity name args 2
       a0 <- argAt name args 0
@@ -399,10 +424,11 @@ binOp :: String -> Maybe Op
 binOp "+#" = Just OLongAdd
 binOp "-#" = Just OLongSub
 binOp "*#" = Just OLongMul
+binOp "plusWord#" = Just OLongAdd
+binOp "subWord#" = Just OLongSub
+binOp "timesWord#" = Just OLongMul
 binOp "quotInt#" = Just OLongDiv
-binOp "quotWord#" = Just OLongDiv
 binOp "remInt#" = Just OLongRem
-binOp "remWord#" = Just OLongRem
 binOp "and#" = Just OLongAnd
 binOp "or#" = Just OLongOr
 binOp "xor#" = Just OLongXor
@@ -746,7 +772,11 @@ internUtf8 :: String -> Pool -> Either String (Int, Pool)
 internUtf8 text pool
   | any (\c -> ord c > 127) text = Left "production-rts: non-ASCII pool string"
   | otherwise = do
-      Closure.checkU2Limit "production-rts: utf8 constant" (length (utf8Bytes text))
+      -- Byte-counted bound: NUL-bearing pool texts (closure-tier
+      -- name tables) encode to more bytes than characters, and the
+      -- @u2@ length field must carry the byte count (see
+      -- 'Closure.checkUtf8Limit').
+      Closure.checkUtf8Limit "production-rts: utf8 constant" text
       Right (intern (CpUtf8 text) pool)
 
 -- | Modified UTF-8 pool bytes (JVMS @4.4.7@): pool strings here are
@@ -773,7 +803,7 @@ freezePool pool = do
   Closure.checkCpLimit "production-rts" (poolCount pool)
   fmap concat (mapM freeze (sortOn snd (Map.toList (unPool pool))))
   where
-    freeze (CpUtf8 text, _) = Right (1 : putU2 (length (utf8Bytes text)) ++ utf8Bytes text)
+    freeze (CpUtf8 text, _) = Right (1 : putU2 (Closure.mutf8ByteLength text) ++ utf8Bytes text)
     freeze (CpInt n, _) = Right (3 : putU4 n)
     freeze (CpLong n, _) = Right (5 : putU8 n)
     freeze (CpString idx, _) = Right (8 : putU2 idx)

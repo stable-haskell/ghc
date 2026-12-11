@@ -25,6 +25,7 @@ module JvmPrimopLower
   , isStdoutOp
   , isUnsignedWordOp
   , isUnsignedDivRemOp
+  , unsignedDivRemOps
   , unsignedDivRemCall
   , isShiftWordOp
   -- Boot-archive surface (WO37): lane families beyond the scalar kernel.
@@ -409,6 +410,16 @@ isStdoutOp name = name == "putStr#" || name == "printString#"
 -- | @Word#@ primops requiring unsigned @Long@ JDK helpers.
 isUnsignedWordOp :: String -> Bool
 isUnsignedWordOp = (`Set.member` unsignedWordOpSet)
+
+-- | Every primop name 'unsignedDivRemCall' resolves, in lane order.
+-- Production-lane kernels (slice-1 and closure tiers alike) guard on
+-- this inventory so the allowlisted surface and the emitted
+-- @Long.divideUnsigned@\/@remainderUnsigned@ calls can never drift
+-- apart: a name joins the inventory only when 'unsignedDivRemCall'
+-- resolves it, and signed @quotInt#@\/@remInt@# are never members.
+unsignedDivRemOps :: [String]
+unsignedDivRemOps =
+  [ "quotWord#", "remWord#", "quotWord64#", "remWord64#" ]
 
 -- | Unsigned word division\/remainder call on the 64-bit word lane:
 -- @(owner, name, descriptor)@ of the @java.lang.Long@ helper, so a

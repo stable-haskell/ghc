@@ -53,6 +53,7 @@ module JvmClosureLower
   , maxU2Value
   , checkU2Limit
   , checkUtf8Limit
+  , mutf8ByteLength
   , checkCpLimit
   , checkLocalSlot
   , checkFrameDelta
@@ -394,12 +395,28 @@ checkU2Limit ctx n
   | otherwise =
       Left (ctx ++ ": u2 limit exceeded: " ++ show n ++ " > 65535")
 
+-- | Byte length of a pool text under modified UTF-8 (JVMS @4.4.7@),
+-- the encoding classfile @CONSTANT_Utf8@ entries actually carry:
+-- NUL takes the two-byte @0xC0 0x80@ form, ASCII one byte, and
+-- wider BMP characters two or three bytes. Counting characters
+-- instead undercounts every NUL-bearing name (the closure tier
+-- packs name tables with NUL separators), letting an over-long
+-- constant reach the @u2@ length field and truncate silently.
+mutf8ByteLength :: String -> Int
+mutf8ByteLength = foldr (\c acc -> mutf8CharBytes c + acc) 0
+  where
+    mutf8CharBytes c
+      | c == '\0' = 2
+      | c < '\x80' = 1
+      | c < '\x800' = 2
+      | otherwise = 3
+
 -- | Fail closed when a pool text exceeds the @CONSTANT_Utf8@
--- length bound. Production-lane pool strings are ASCII-only
--- (enforced by the caller), so character length is byte length.
+-- length bound, measured in modified-UTF-8 bytes ('mutf8ByteLength')
+-- because that is the byte count the @u2@ length field must carry.
 checkUtf8Limit :: String -> String -> Either String ()
 checkUtf8Limit ctx text
-  | length text <= maxU2Value = Right ()
+  | mutf8ByteLength text <= maxU2Value = Right ()
   | otherwise =
       Left (ctx ++ ": utf8 constant exceeds 65535 bytes: "
         ++ take 32 text)
