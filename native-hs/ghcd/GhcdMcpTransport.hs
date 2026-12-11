@@ -11,9 +11,13 @@
 -- before bind and chmod'ed @0600@ by the server entry point.
 --
 -- Framing is newline-delimited JSON-RPC 2.0 on every transport (see
--- Note [JSON-RPC framing]): 'recvLine' hands the JSON layer bytes
--- 1:1 (@Word8@ to 'Char'), so invalid UTF-8 can never crash this layer
--- — it only shapes the characters the parser sees.
+-- Note [JSON-RPC framing]): 'recvBoundedLine' hands the JSON layer
+-- bytes 1:1 (@Word8@ to 'Char'), so invalid UTF-8 can never crash
+-- this layer — it only shapes the characters the parser sees.
+-- Frames are bounded at 'GhcdMcpEpoch.maxMcpFrameBytes' and buffered
+-- per descriptor, so pipelined frames arriving in one read each
+-- deliver in order instead of the tail being dropped (see Note
+-- [W288-g09 bounded socket framing]).
 module GhcdMcpTransport
   ( FdSock (..)
   , bindTcpLoopback
@@ -24,14 +28,25 @@ module GhcdMcpTransport
   , closeSock
   , sendLine
   , recvLine
+  , recvBoundedLine
+  , FrameState (..)
+  , emptyFrameState
+  , feedFrameChunk
+  , finishFrameState
+  , oversizedFrame
   ) where
 
+import Control.Concurrent.MVar (MVar, modifyMVar, newMVar)
+import qualified Data.Map.Strict as Map
+import Data.Word (Word8)
 import Foreign.C.Types (CInt (..), CUInt (..))
 import Foreign.Marshal.Array (allocaArray, pokeArray)
 import Foreign.Marshal.Utils (with)
 import Foreign.Ptr (Ptr, nullPtr, plusPtr)
 import Foreign.Storable (peek)
-import Data.Word (Word8)
+import GhcdMcpEpoch (maxMcpFrameBytes)
+import GhcdMcpTypes (stripFrameCr)
+import System.IO.Unsafe (unsafePerformIO)
 
 newtype FdSock = FdSock { unFd :: CInt }
   deriving (Eq, Show)
@@ -168,6 +183,9 @@ connectUds path = do
 
 closeSock :: FdSock -> IO ()
 closeSock (FdSock fd) = do
+  -- Drop buffered framing state so a reused descriptor number can
+  -- never inherit a previous connection's partial frame.
+  _ <- modifyMVar frameStatesRef $ \m -> pure (Map.delete fd m, ())
   _ <- c_close fd
   pure ()
 
@@ -183,18 +201,146 @@ sendLine (FdSock fd) line = allocaArray (length bytes + 1) $ \p -> do
       w <- c_write fd p (fromIntegral n)
       if w <= 0 then pure False else go (p `plusPtr` fromIntegral w) (n - fromIntegral w)
 
--- | Read one newline-terminated line (without the newline). 'Nothing' on
--- EOF before any byte.
-recvLine :: FdSock -> IO (Maybe String)
-recvLine (FdSock fd) = go []
+-- Note [W288-g09 bounded socket framing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The stdio reader in "GhcdMcpMain" already caps a frame at
+-- 'GhcdMcpEpoch.maxMcpFrameBytes'; the socket reader previously
+-- accumulated without bound (a peer could force unbounded allocation
+-- with a newline-free stream) and discarded every byte after the
+-- first newline of a read chunk, silently dropping pipelined
+-- requests. 'feedFrameChunk' is the pure core: buffered bytes are
+-- kept (reversed, with a tracked length so the bound check is O(1)
+-- per chunk), every complete frame in a chunk is delivered in order,
+-- one trailing @\r@ is stripped, and a frame exceeding the bound
+-- switches to a discarding state that drops bytes to the next
+-- newline and then resynchronizes — the oversized frame fails
+-- closed ('Left' 'oversizedFrame') and the following frame is
+-- unaffected. 'recvBoundedLine' drives it over a descriptor with a
+-- per-fd state register (cleared by 'closeSock' and at EOF, so a
+-- reused fd never inherits a stale partial frame).
+--
+-- See Note [W288-g09 bounded socket framing] at 'feedFrameChunk',
+-- 'finishFrameState' and 'recvBoundedLine'.
+
+-- | The fail-closed marker for a frame over the byte bound. See Note
+-- [W288-g09 bounded socket framing].
+oversizedFrame :: String
+oversizedFrame = "oversized frame"
+
+-- | Pure framing state: reversed buffered bytes with a tracked
+-- length, a discard flag for an over-bound frame, and complete
+-- frames already fed but not yet consumed by the IO driver.
+data FrameState = FrameState
+  { fsBufRev :: !String
+  , fsBufLen :: !Int
+  , fsDiscarding :: !Bool
+  , fsPending :: ![Either String String]
+  } deriving (Eq, Show)
+
+-- | A fresh framing state. See Note [W288-g09 bounded socket framing].
+emptyFrameState :: FrameState
+emptyFrameState = FrameState [] 0 False []
+
+clearBuf :: FrameState -> FrameState
+clearBuf st = st { fsBufRev = [], fsBufLen = 0 }
+
+-- | Feed one read chunk, returning the updated state and every frame
+-- the chunk completed, in order. An over-bound frame yields exactly
+-- one @Left oversizedFrame@ and is dropped to its newline. See Note
+-- [W288-g09 bounded socket framing].
+feedFrameChunk :: Int -> FrameState -> String -> (FrameState, [Either String String])
+feedFrameChunk maxBytes st0 chunk = go st0 chunk []
   where
-    go acc = allocaArray 256 $ \buf -> do
-      n <- c_read fd buf 256
+    go st [] acc = (st, reverse acc)
+    go st cs acc
+      | fsDiscarding st = case break (== '\n') cs of
+          (_dropped, '\n' : rest) ->
+            go (clearBuf st { fsDiscarding = False }) rest (Left oversizedFrame : acc)
+          (_dropped, _noNewline) ->
+            (clearBuf st, reverse acc)
+      | otherwise = case break (== '\n') cs of
+          (seg, '\n' : rest)
+            | fsBufLen st + length seg > maxBytes ->
+                go (clearBuf st) rest (Left oversizedFrame : acc)
+            | otherwise ->
+                go (clearBuf st) rest
+                  (Right (stripFrameCr (reverse (fsBufRev st) ++ seg)) : acc)
+          (seg, _noNewline)
+            | fsBufLen st + length seg > maxBytes ->
+                (clearBuf st { fsDiscarding = True }, reverse acc)
+            | otherwise ->
+                go st { fsBufRev = reverse seg ++ fsBufRev st
+                      , fsBufLen = fsBufLen st + length seg
+                      } [] acc
+
+-- | End-of-stream flush: pending frames, then the final
+-- unterminated line if any byte was buffered (matching the stdio
+-- reader), or one oversized refusal in discard state. See Note
+-- [W288-g09 bounded socket framing].
+finishFrameState :: FrameState -> (FrameState, [Either String String])
+finishFrameState st = (emptyFrameState, fsPending st ++ final)
+  where
+    final
+      | fsDiscarding st = [Left oversizedFrame]
+      | fsBufLen st > 0 = [Right (stripFrameCr (reverse (fsBufRev st)))]
+      | otherwise = []
+
+{-# NOINLINE frameStatesRef #-}
+frameStatesRef :: MVar (Map.Map CInt FrameState)
+frameStatesRef = unsafePerformIO (newMVar Map.empty)
+
+takeFrameState :: CInt -> IO FrameState
+takeFrameState fd = modifyMVar frameStatesRef $ \m ->
+  let st = Map.findWithDefault emptyFrameState fd m
+  in pure (Map.insert fd st m, st)
+
+putFrameState :: CInt -> FrameState -> IO ()
+putFrameState fd st = modifyMVar frameStatesRef $ \m ->
+  pure (Map.insert fd st m, ())
+
+dropFrameState :: CInt -> IO ()
+dropFrameState fd = modifyMVar frameStatesRef $ \m ->
+  pure (Map.delete fd m, ())
+
+-- | Read one bounded frame: @Just (Right line)@ without its newline
+-- (one trailing @\r@ stripped), @Just (Left oversizedFrame)@ for a
+-- frame over 'GhcdMcpEpoch.maxMcpFrameBytes' (already drained to its
+-- newline, so the next call resynchronizes), 'Nothing' on EOF before
+-- any byte. See Note [W288-g09 bounded socket framing].
+recvBoundedLine :: FdSock -> IO (Maybe (Either String String))
+recvBoundedLine (FdSock fd) = do
+  st <- takeFrameState fd
+  case fsPending st of
+    (frame : rest) -> putFrameState fd st { fsPending = rest } >> pure (Just frame)
+    [] -> readChunk st
+  where
+    readChunk st = allocaArray 8192 $ \buf -> do
+      n <- c_read fd buf 8192
       if n <= 0
-        then pure (if null acc then Nothing else Just (reverse acc))
+        then do
+          dropFrameState fd
+          pure (case snd (finishFrameState st) of
+                  (frame : _rest) -> Just frame
+                  [] -> Nothing)
         else do
           bytes <- mapM (\o -> peek (buf `plusPtr` o)) [0 .. fromIntegral n - 1]
-          let chars = map (toEnum . fromIntegral) (bytes :: [Word8])
-          case break (== '\n') chars of
-            (pre, _ : _) -> pure (Just (reverse acc ++ pre))
-            (pre, []) -> go (reverse pre ++ acc)
+          let chunk = map (toEnum . fromIntegral) (bytes :: [Word8])
+              (st1, frames) = feedFrameChunk maxMcpFrameBytes st chunk
+          case frames of
+            (frame : rest) -> do
+              putFrameState fd st1 { fsPending = rest }
+              pure (Just frame)
+            [] -> putFrameState fd st1 >> readChunk st1
+
+-- | Compatibility reader in terms of 'recvBoundedLine': an oversized
+-- frame yields a short NUL-prefixed sentinel line instead of the
+-- dropped payload, which the JSON layer refuses fail-closed
+-- (@-32700@ parse error) rather than dispatching a truncation. See
+-- Note [W288-g09 bounded socket framing].
+recvLine :: FdSock -> IO (Maybe String)
+recvLine sock = do
+  mframe <- recvBoundedLine sock
+  pure (case mframe of
+          Nothing -> Nothing
+          Just (Right line) -> Just line
+          Just (Left _over) -> Just "\NULoversized frame")

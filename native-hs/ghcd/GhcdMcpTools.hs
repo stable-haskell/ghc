@@ -123,6 +123,13 @@ module GhcdMcpTools
   , finishMcpInFlight
   , mcpInFlightCancelled
   , checkMcpInFlight
+    -- * W288-g09 tool effects and read-only enforcement
+  , McpToolEffect (..)
+  , mcpToolEffectOf
+  , allMcpToolNames
+  , isReadOnlyMcpTool
+  , checkReadOnlyToolParams
+  , validateMcpToolCall
   ) where
 
 import Control.Concurrent.MVar (MVar, modifyMVar, newMVar, readMVar)
@@ -1542,6 +1549,109 @@ extraCallTools =
   , "ghcd.scc_impact", "ghcd_scc_impact"
   , "ghcd.type_hole_candidates", "ghcd_type_hole_candidates"]
 
+-- Note [W288-g09 MCP tool effects and bounded framing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every dispatcher method now carries an explicit effect
+-- classification ('mcpToolEffectOf'): exactly the overlay-minting
+-- tools (@ghcd.speculate_patch@, which creates a child epoch over
+-- edits, and @ghcd.commit_overlay@, which seals one) mutate resident
+-- state; every other known tool — the ten normative tools, the
+-- 'extraCallTools' queries, and @ghcd.status@ — is read-only and
+-- computes its answer over an immutable snapshot. Classification
+-- runs on the canonical spelling ('GhcdMcpTypes.canonicalMcpToolName'),
+-- so the underscore aliases classify exactly like their dotted forms
+-- and cannot smuggle a mutation past the gate by spelling. A
+-- read-only call carrying a mutation parameter
+-- ('GhcdMcpTypes.mcpMutationParamNames': an edit payload, or an
+-- @apply@/@commit@/@write@/@overlay@ opt-in not explicitly @false@)
+-- refuses @-32602@ in 'validateMcpRequest' — directly for
+-- @ghcd.*@ methods and through 'validateMcpToolCall' for
+-- @tools/call@ — instead of silently ignoring the caller's intent
+-- while answering as if the request were a pure query. Rename plans
+-- keep @new_name@: they compute a plan and mutate nothing. Unknown
+-- or mis-cased names classify as 'Nothing'. Frame bounds are wire
+-- budgets: 'checkFrameText' and 'validateMcpRequestText' now measure
+-- UTF-8 bytes ('GhcdMcpEpoch.checkFrameTextBytes'), not 'Char'
+-- count, so multibyte input cannot undercount the limit by up to 4x.
+-- Socket framing lives in "GhcdMcpTransport" with the same bound.
+--
+-- See Note [W288-g09 MCP tool effects and bounded framing] at
+-- 'mcpToolEffectOf', 'checkReadOnlyToolParams' and
+-- 'validateMcpToolCall'.
+
+-- | Whether a tool may change resident state. See Note
+-- [W288-g09 MCP tool effects and bounded framing].
+data McpToolEffect
+  = ReadOnlyTool
+  | OverlayMutatingTool
+  deriving (Eq, Show)
+
+-- | Every dispatchable tool name: the ten normative tools, the
+-- @tools/call@ extras, and the two dispatcher-only methods
+-- (@ghcd.commit_overlay@, @ghcd.status@). See Note
+-- [W288-g09 MCP tool effects and bounded framing].
+allMcpToolNames :: [String]
+allMcpToolNames =
+  toolNames ++ extraCallTools ++ ["ghcd.commit_overlay", "ghcd.status"]
+
+-- | Effect classification of a tool name in either spelling, or
+-- 'Nothing' for an unknown or mis-cased name. See Note
+-- [W288-g09 MCP tool effects and bounded framing].
+mcpToolEffectOf :: String -> Maybe McpToolEffect
+mcpToolEffectOf name = case canonicalMcpToolName name of
+  "ghcd.speculate_patch" -> Just OverlayMutatingTool
+  "ghcd.commit_overlay" -> Just OverlayMutatingTool
+  canonical | canonical `elem` allMcpToolNames -> Just ReadOnlyTool
+  _unknown -> Nothing
+
+-- | Is this (either spelling) a known read-only tool? See Note
+-- [W288-g09 MCP tool effects and bounded framing].
+isReadOnlyMcpTool :: String -> Bool
+isReadOnlyMcpTool name = mcpToolEffectOf name == Just ReadOnlyTool
+
+-- | Refuse a mutation parameter on a read-only tool (an explicit
+-- @false@ opt-in is a no-op and passes); unknown tools refuse too.
+-- See Note [W288-g09 MCP tool effects and bounded framing].
+checkReadOnlyToolParams :: String -> JVal -> Either String ()
+checkReadOnlyToolParams name args = case mcpToolEffectOf name of
+  Nothing -> Left ("unknown tool: " ++ canonicalMcpToolName name)
+  Just OverlayMutatingTool -> Right ()
+  Just ReadOnlyTool -> case args of
+    JObject kvs -> case [k | (k, v) <- kvs
+                           , k `elem` mcpMutationParamNames
+                           , v /= JBool False] of
+      (bad : _rest) -> Left ("read-only tool " ++ canonicalMcpToolName name
+                             ++ " refuses mutation param: " ++ bad)
+      [] -> Right ()
+    _nonObject -> Left "invalid params: tool arguments must be an object"
+
+-- | Validate one @tools/call@ envelope: the @name@ must resolve to a
+-- known tool (either spelling), @arguments@ must be an object when
+-- present, and a read-only tool must not carry mutation params.
+-- Returns the canonical tool name. See Note
+-- [W288-g09 MCP tool effects and bounded framing].
+validateMcpToolCall :: JVal -> Either McpRpcError String
+validateMcpToolCall (JObject kvs)
+  | lookup "method" kvs /= Just (JString "tools/call") =
+      rpcErr rid (-32602) "invalid params: not a tools/call request"
+  | otherwise = case lookup "params" kvs of
+      Just (JObject parms) -> case lookup "name" parms of
+        Just (JString name) -> case mcpToolEffectOf name of
+          Nothing -> rpcErr rid (-32602) ("unknown tool: " ++ name)
+          Just _eff -> case lookup "arguments" parms of
+            Just args@(JObject _ps) -> case checkReadOnlyToolParams name args of
+              Left msg -> rpcErr rid (-32602) ("invalid params: " ++ msg)
+              Right _ok -> Right (canonicalMcpToolName name)
+            Just _nonObject ->
+              rpcErr rid (-32602) "invalid params: tools/call arguments must be an object"
+            Nothing -> Right (canonicalMcpToolName name)
+        Just _nonString -> rpcErr rid (-32602) "invalid params: tools/call name must be a string"
+        Nothing -> rpcErr rid (-32602) "invalid params: tools/call needs name"
+      _nonObject -> rpcErr rid (-32602) "invalid params: params must be an object"
+  where
+    rid = rpcIdOf kvs
+validateMcpToolCall _nonObject = rpcErr JNull (-32602) "invalid params: not an object"
+
 -- ---------------------------------------------------------------------------
 -- Slice 4 code-intelligence tools
 -- ---------------------------------------------------------------------------
@@ -2265,10 +2375,12 @@ requireEpochForTool mv eid = do
     Right ep -> pure (Right ep)
     Left tokErr -> pure (Left (renderEpochTokenError tokErr))
 
--- | A request frame must fit 'GhcdMcpEpoch.maxMcpFrameBytes'. See Note
--- [W185 MCP protocol and epoch enforcement].
+-- | A request frame must fit 'GhcdMcpEpoch.maxMcpFrameBytes' in
+-- UTF-8 wire bytes, not 'Char' count (multibyte input undercounts
+-- up to 4x). See Note [W185 MCP protocol and epoch enforcement] and
+-- Note [W288-g09 MCP tool effects and bounded framing].
 checkFrameText :: String -> Either String ()
-checkFrameText frame = case checkFrameBytes (length frame) of
+checkFrameText frame = case checkFrameTextBytes frame of
   Right () -> Right ()
   Left tokErr -> Left (renderEpochTokenError tokErr)
 
@@ -2874,7 +2986,7 @@ maxWord64Int = 18446744073709551615
 -- envelope + tool-param schema (See Note [W280-s7c MCP request schema
 -- and epoch errors]).
 validateMcpRequestText :: String -> Either McpRpcError JVal
-validateMcpRequestText frame = case checkFrameBytes (length frame) of
+validateMcpRequestText frame = case checkFrameTextBytes frame of
   Left tokErr -> rpcErr JNull (-32600)
     ("invalid request: " ++ renderEpochTokenError tokErr)
   Right () -> case parseJson frame of
@@ -2921,7 +3033,19 @@ validateMcpRequest req@(JObject kvs)
       _nonObject -> False
     shapeErr = firstErr [ epochShape, fpShape, textShape, rangeShape
                         , depthShape, countShape, editsShape, runPropsShape
-                        , cancelShape ]
+                        , cancelShape, toolCallShape, directToolShape ]
+    -- See Note [W288-g09 MCP tool effects and bounded framing].
+    toolCallShape = case lookup "method" kvs of
+      Just (JString "tools/call") -> case validateMcpToolCall req of
+        Left e -> Just (mreMessage e)
+        Right _canonical -> Nothing
+      _other -> Nothing
+    directToolShape = case lookup "method" kvs of
+      Just (JString msock) | isReadOnlyMcpTool msock ->
+        case checkReadOnlyToolParams msock parms of
+          Left msg -> Just ("invalid params: " ++ msg)
+          Right _ok -> Nothing
+      _other -> Nothing
     cancelShape = case lookup "method" kvs of
       Just (JString msock) | mcpIsCancelMethod msock ->
         case mcpCancelTargetId req of

@@ -24,6 +24,10 @@ module GhcdMcpTypes
   , findUnknownExceptionFilter
   , findBadWatchRefs
   , checkLogpointParts
+    -- * W288-g09 tool-dispatch and framing vocabulary
+  , canonicalMcpToolName
+  , mcpMutationParamNames
+  , stripFrameCr
   ) where
 
 import Data.Bits (xor)
@@ -156,3 +160,43 @@ checkLogpointParts maxLen msg cond hit
     validHit h = case reads h of
       [(n, "")] -> n > (0 :: Int)
       _otherwise -> False
+
+-- Note [W288-g09 MCP tool effects and bounded framing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The dispatcher accepts two spellings of the tool namespace
+-- (@ghcd.<tool>@ and the legacy @ghcd_<tool>@ aliases registered in
+-- 'GhcdMcpTools.extraCallTools'). Classification must never depend on
+-- which spelling a caller picked, so 'canonicalMcpToolName' folds the
+-- underscore prefix to the dotted form before any lookup; names
+-- outside the @ghcd@ namespace pass through unchanged and classify as
+-- unknown downstream. 'mcpMutationParamNames' is the shared vocabulary
+-- of parameter keys that request a state change (an edit payload, or
+-- an apply/commit/write/overlay opt-in): a read-only tool carrying
+-- one refuses fail-closed in 'GhcdMcpTools.checkReadOnlyToolParams'
+-- instead of silently ignoring the caller's intent. Plan inputs such
+-- as @new_name@ are deliberately absent: rename tools compute a plan
+-- and mutate nothing. 'stripFrameCr' removes exactly one trailing
+-- carriage return left by CRLF framing, so a payload ending in a
+-- significant @\r\r@ keeps its final carriage return.
+--
+-- See Note [W288-g09 MCP tool effects and bounded framing] at
+-- 'canonicalMcpToolName', 'mcpMutationParamNames' and 'stripFrameCr'.
+
+-- | Fold a legacy @ghcd_<tool>@ spelling to canonical @ghcd.<tool>@.
+-- See Note [W288-g09 MCP tool effects and bounded framing].
+canonicalMcpToolName :: String -> String
+canonicalMcpToolName ('g' : 'h' : 'c' : 'd' : '_' : rest) = "ghcd." ++ rest
+canonicalMcpToolName other = other
+
+-- | Parameter keys that request mutation. See Note
+-- [W288-g09 MCP tool effects and bounded framing].
+mcpMutationParamNames :: [String]
+mcpMutationParamNames =
+  ["edits", "replacement", "apply", "commit", "write", "overlay"]
+
+-- | Drop one trailing @\r@ (CRLF framing). See Note
+-- [W288-g09 MCP tool effects and bounded framing].
+stripFrameCr :: String -> String
+stripFrameCr s = case reverse s of
+  ('\r' : reversed) -> reverse reversed
+  _noCr -> s
