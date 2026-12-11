@@ -211,7 +211,10 @@ final class SelectorThunkLowering {
     String sig0 = null;
     String tyconKey0 = null;
     String descSig0 = null;
-    Set<String> seenCons = new HashSet<>();
+    // w279-s3c: the distinct-constructor set is only consulted on the
+    // multi-alternative path; the common single-alternative selector
+    // allocates no set at all.
+    Set<String> seenCons = multi ? new HashSet<>() : null;
     for (Alt alt : c.alts()) {
     if (alt == null || !"data".equals(alt.c())) {
       return Optional.empty();
@@ -221,11 +224,26 @@ final class SelectorThunkLowering {
     if (rhsPeeled.prof()) {
       return Optional.empty();
     }
-    if (!(rhsPeeled.expr() instanceof App proj)
-        || proj.args() == null
-        || !proj.args().isEmpty()
-        || proj.fun() == null
-        || proj.fun().key() == null) {
+    // w279-s3c: the projection may ride an identity-case chain
+    // (`case b of _ -> b`, the strict-field forcing shape STG emits for
+    // demanded tuple/record fields, and its binder-returning variant
+    // `case b of b' -> b'`): the projected key is the innermost
+    // scrutinee variable, and every other name in the chain is bound
+    // inside the alternative, so the free-variable accounting below is
+    // unchanged. Any other chain shape refuses.
+    String projKey;
+    if (rhsPeeled.expr() instanceof App proj
+        && proj.args() != null
+        && proj.args().isEmpty()
+        && proj.fun() != null
+        && proj.fun().key() != null) {
+      projKey = proj.fun().key();
+    } else if (rhsPeeled.expr() instanceof CaseE ic) {
+      projKey = identityCaseProjection(ic);
+      if (projKey == null) {
+        return Optional.empty();
+      }
+    } else {
       return Optional.empty();
     }
     List<Binder> binders = alt.binders();
@@ -246,7 +264,7 @@ final class SelectorThunkLowering {
       if (b == null || b.id() == null || b.id().key() == null) {
         return Optional.empty();
       }
-      if (b.id().key().equals(proj.fun().key())) {
+      if (b.id().key().equals(projKey)) {
         binderPos = i;
         break;
       }
@@ -312,11 +330,15 @@ final class SelectorThunkLowering {
     // present, distinct descriptor per constructor over one tycon with
     // identical field-rep kinds. A malformed binder frame yields no
     // signature and refuses.
-    String sig = repSignature(binders);
-    if (sig == null) {
+    // w279-s3c: the lane-signature string is only ever compared across
+    // alternatives, so the overwhelmingly common single-alternative
+    // selector builds none (its binder frames are still validated by
+    // the free-variable shadow check after the loop).
+    String sig = multi ? repSignature(binders) : null;
+    if (multi && sig == null) {
       return Optional.empty();
     }
-    if (sig0 == null) {
+    if (!multi || sig0 == null) {
       sig0 = sig;
       refIndex = altRefIndex;
       conKey = altConKey;
@@ -357,23 +379,32 @@ final class SelectorThunkLowering {
       }
     }
     // The body's free variables must be exactly {target}: a pure
-    // projection with no other captures.
-    Set<String> free = new HashSet<>();
-    collectFree(cl.body(), free);
-    // Remove case-bound names (scrutinee binder + alternative binders).
-    // Null ids were refused above, so every removal key is non-null here.
-    if (c.binder() != null && c.binder().id() != null) {
-      free.remove(c.binder().id().key());
+    // projection with no other captures. w279-s3c: the validated shapes
+    // above (scrutinee `App(target, [])`, every alternative projecting
+    // one of its binders through ticks or an identity-case chain whose
+    // remaining names are chain-bound) leave {target} plus the bound
+    // names as the only possible occurrences, so the old whole-body
+    // free-variable walk with its HashSet is replaced by the exact
+    // shadow check: the verdict differs only when the case binder or
+    // an alternative binder reuses the target key (the walk removed
+    // the target name and refused), which is precisely what is checked
+    // here. Malformed binder frames refuse as before.
+    if (c.binder() != null && c.binder().id() != null
+        && target.key().equals(c.binder().id().key())) {
+      return Optional.empty();
     }
     for (Alt a : c.alts()) {
-      for (Binder b : a.binders()) {
-        free.remove(b.id().key());
+      if (a == null || a.binders() == null) {
+        return Optional.empty();
       }
-    }
-    // The projected binder use inside rhs is bound; what remains must be
-    // exactly the target. B3: no singleton-set allocation on this path.
-    if (free.size() != 1 || !free.contains(target.key())) {
-      return Optional.empty();
+      for (Binder b : a.binders()) {
+        if (b == null || b.id() == null || b.id().key() == null) {
+          return Optional.empty();
+        }
+        if (target.key().equals(b.id().key())) {
+          return Optional.empty();
+        }
+      }
     }
     // The reference count only ever increments, but pin the Spec
     // invariant at the construction site (negative can never address a
@@ -429,73 +460,54 @@ final class SelectorThunkLowering {
     return r.isRef() ? 'r' : r.isVoid() ? 'v' : 'w';
   }
 
+
   /**
-   * Free-variable sweep. Null identities, argument lists, and frames are
-   * skipped, never dereferenced: a malformed shape simply contributes no
-   * spurious name, and the caller's exact-{@code target} check then refuses
-   * (previously raw NullPointerExceptions out of the fun/args reads).
+   * w279-s3c: projected key of an identity-case chain
+   * ({@code case b of _ -> b} / {@code case b of b' -> b'}), or null on
+   * any other shape. Leading ticks on the scrutinee and the result are
+   * peeled with the same fused {@code prof} reporting as the outer
+   * projection (see Note [Tick-transparent selector admission]); the
+   * single default alternative must return the scrutinee variable or
+   * the case binder, both bound inside the alternative.
    */
-  private static void collectFree(Expr e, Set<String> out) {
-    if (e == null || out == null) {
-      return;
+  private static String identityCaseProjection(CaseE ic) {
+    Peeled scrut = peel(ic.scrut());
+    if (scrut.prof()
+        || !(scrut.expr() instanceof App sa)
+        || sa.args() == null
+        || !sa.args().isEmpty()
+        || sa.fun() == null
+        || sa.fun().key() == null) {
+      return null;
     }
-    switch (e) {
-      case App app -> {
-        if (app.fun() != null && app.fun().key() != null) {
-          out.add(app.fun().key());
-        }
-        collectFreeArgs(app.args(), out);
-      }
-      case LitE ignored -> {}
-      case ConE con -> {
-        if (con.con() != null && con.con().key() != null) {
-          out.add(con.con().key());
-        }
-        collectFreeArgs(con.args(), out);
-      }
-      case OpE op -> collectFreeArgs(op == null ? null : op.args(), out);
-      case CaseE c -> {
-        collectFree(c.scrut(), out);
-        if (c.alts() != null) {
-          for (Alt alt : c.alts()) {
-            if (alt != null) {
-              collectFree(alt.rhs(), out);
-            }
-          }
-        }
-      }
-      case LetE l -> {
-        if (l.binds() != null) {
-          for (Bind b : l.binds()) {
-            if (b == null || b.rhs() == null) {
-              continue;
-            }
-            if (b.rhs() instanceof Closure cl) {
-              collectFree(cl.body(), out);
-            } else if (b.rhs() instanceof ConRhs cr) {
-              // Constructor cells bind their fields: a variable smuggled
-              // into a nested cell is a free variable of the body (fail
-              // closed; the selector path drops the body, so every capture
-              // must be accounted for).
-              collectFreeArgs(cr.args(), out);
-            }
-          }
-        }
-        collectFree(l.body(), out);
-      }
-      case TickE t -> collectFree(t.body(), out);
+    if (ic.alts() == null || ic.alts().size() != 1) {
+      return null;
     }
+    Alt a = ic.alts().get(0);
+    if (a == null
+        || !"default".equals(a.c())
+        || (a.binders() != null && !a.binders().isEmpty())) {
+      return null;
+    }
+    Peeled rhs = peel(a.rhs());
+    if (rhs.prof()
+        || !(rhs.expr() instanceof App rv)
+        || rv.args() == null
+        || !rv.args().isEmpty()
+        || rv.fun() == null
+        || rv.fun().key() == null) {
+      return null;
+    }
+    String by = rv.fun().key();
+    if (by.equals(sa.fun().key())) {
+      return by;
+    }
+    if (ic.binder() != null
+        && ic.binder().id() != null
+        && by.equals(ic.binder().id().key())) {
+      return sa.fun().key();
+    }
+    return null;
   }
 
-  /** Null-safe argument-name sweep (see {@link #collectFree}). */
-  private static void collectFreeArgs(List<Arg> args, Set<String> out) {
-    if (args == null) {
-      return;
-    }
-    for (Arg a : args) {
-      if (a instanceof VarArg va && va.id() != null && va.id().key() != null) {
-        out.add(va.id().key());
-      }
-    }
-  }
 }

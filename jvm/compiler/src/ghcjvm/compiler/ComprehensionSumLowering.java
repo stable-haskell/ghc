@@ -276,6 +276,16 @@ public final class ComprehensionSumLowering {
   private record Nest(Ident ysFormal, Ident ys0Formal, Binder innerBinder, AltType innerAltType,
       Alt innerNil, Alt innerCons) {}
 
+  /**
+   * w279-s3c: one matched unboxed enum producer ({@code enumFromTo} on
+   * {@code Int#}, the {@code $wefdtInt}-style worker): two {@code INT}
+   * word formals ({@code lo}, {@code hi}), a primitive ordered-comparison
+   * guard case, a nil arm returning {@code []}, and a cons arm stepping
+   * {@code lo +# 1} into the unique self-call under an {@code I# lo} head.
+   */
+  private record EnumProd(Ident prod, String opName, String consLit, String boxKey,
+      String nilKey, String consKey, Binder caseBinder, AltType altType, List<Alt> alts) {}
+
   /** One matched consumer closure (B3: INT, DOUBLE, or FLOAT accumulator lane). */
   private record Sum(Ident sum, Binder accFormal, Binder zsFormal, String nilKey, String consKey,
       String boxKey, Binder caseBinder, AltType altType, Binder elemBinder, AltType elemAltType,
@@ -305,6 +315,24 @@ public final class ComprehensionSumLowering {
     Sum sum = null;
     Closure prodCl = null;
     Closure sumCl = null;
+    // w279-s3c: unboxed enum producer paired with an INT consumer
+    // (`sum [lo..hi]` on the $wefdtInt worker shape) fuses into a direct
+    // word loop; the list producer shapes below are unchanged.
+    if ((isEnumShape(c0) && isConsumerShape(c1)) || (isEnumShape(c1) && isConsumerShape(c0))) {
+      boolean enumFirst = isEnumShape(c0);
+      prodCl = enumFirst ? c0 : c1;
+      sumCl = enumFirst ? c1 : c0;
+      EnumProd ep = matchEnumProducer(enumFirst ? b0.binder().id() : b1.binder().id(), prodCl, ctors);
+      sum = matchConsumer(enumFirst ? b1.binder().id() : b0.binder().id(), sumCl, ctors);
+      if (!Rep.INT.equals(sum.lane())) {
+        throw refuse("enum producer needs an INT consumer");
+      }
+      if (!ep.nilKey().equals(sum.nilKey()) || !ep.consKey().equals(sum.consKey())
+          || !ep.boxKey().equals(sum.boxKey())) {
+        throw refuse("enum producer/consumer constructors differ");
+      }
+      return fuseEnum(let, ep, sum, sumCl, avoid);
+    }
     if (isProducerShape(c0) && isConsumerShape(c1)) {
       prodCl = c0;
       sumCl = c1;
@@ -439,6 +467,25 @@ public final class ComprehensionSumLowering {
     }
     for (Binder b : cl.args()) {
       if (singleRep(b) == null || !singleRep(b).equals(Rep.LIFTED)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * w279-s3c: pre-match for the unboxed enum producer (two INT word
+   * formals, one LIFTED list result) before the full guard descent.
+   */
+  private static boolean isEnumShape(Closure cl) {
+    if (cl.args() == null || cl.args().size() != 2) {
+      return false;
+    }
+    if (singleResult(cl) == null || !singleResult(cl).equals(Rep.LIFTED)) {
+      return false;
+    }
+    for (Binder b : cl.args()) {
+      if (singleRep(b) == null || !singleRep(b).equals(Rep.INT)) {
         return false;
       }
     }
@@ -872,6 +919,277 @@ public final class ComprehensionSumLowering {
       }
     }
     return new BodyMatch(sumCall.args().get(0), prodArgs, innerCase.binder(), innerCase.altType());
+  }
+
+  /*
+   * Note [W279-s3c unboxed enum producer]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `sum [lo..hi]` on the $wefdtInt worker shape was refused by the
+   * list-producer matcher (the producer scrutinizes no list formal),
+   * so the range materialized as boxed I# cells. The admitted shape
+   * is exact and fail-closed: INT word formals (lo, hi), a prim guard
+   * `lo <=# hi` (or `<#`, `>#`, `>=#`) with lit 0/1 alternatives, a nil
+   * arm returning [], and a cons arm nesting exactly
+   * `case lo+#1 of n -> case prod n hi of ds -> case I# lo of h ->
+   * (:) h ds`. The fused loop replays the producer's own guard, step,
+   * and +# wraparound verbatim (including at maxInt), so value and
+   * effect order are the unfused enumeration's, with zero cells.
+   */
+  private static EnumProd matchEnumProducer(Ident prodId, Closure cl, Map<String, Constructor> ctors) {
+    if (cl.free() == null || !cl.free().isEmpty()) {
+      throw refuse("enum producer captures free variables");
+    }
+    noNestedClosures(cl.body());
+    if (!(cl.body() instanceof CaseE c)) {
+      throw refuse("enum producer body is not a case");
+    }
+    if (!"prim".equals(c.altType() == null ? null : c.altType().t())) {
+      throw refuse("enum producer guard is not a primitive case");
+    }
+    String loKey = cl.args().get(0).id().key();
+    String hiKey = cl.args().get(1).id().key();
+    if (!(c.scrut() instanceof OpE guard) || guard.op() == null || !"primop".equals(guard.op().k())
+        || guard.args() == null || guard.args().size() != 2
+        || !(guard.args().get(0) instanceof VarArg glo) || !glo.id().key().equals(loKey)
+        || !(guard.args().get(1) instanceof VarArg ghi) || !ghi.id().key().equals(hiKey)) {
+      throw refuse("enum guard does not compare lo and hi");
+    }
+    String op = guard.op().name();
+    String consLit;
+    if ("<=#".equals(op) || "<#".equals(op)) {
+      consLit = "1";
+    } else if (">#".equals(op) || ">=#".equals(op)) {
+      consLit = "0";
+    } else {
+      throw refuse("enum guard is not an ordered comparison");
+    }
+    deadBinder(c.binder(), cl.body());
+    if (c.alts() == null || c.alts().size() != 2) {
+      throw refuse("enum guard needs exactly two alternatives");
+    }
+    Alt consAlt = null;
+    Alt nilAlt = null;
+    boolean seen0 = false;
+    boolean seen1 = false;
+    for (Alt a : c.alts()) {
+      if (a == null || !"lit".equals(a.c()) || a.lit() == null
+          || !"number".equals(a.lit().kind()) || !"int".equals(a.lit().type())) {
+        throw refuse("enum guard alternative is not an int literal");
+      }
+      String v = a.lit().value();
+      if ("0".equals(v)) {
+        if (seen0) {
+          throw refuse("two enum guard zero alternatives");
+        }
+        seen0 = true;
+      } else if ("1".equals(v)) {
+        if (seen1) {
+          throw refuse("two enum guard one alternatives");
+        }
+        seen1 = true;
+      } else {
+        throw refuse("enum guard literal is not 0 or 1");
+      }
+      if (v.equals(consLit)) {
+        consAlt = a;
+      } else {
+        nilAlt = a;
+      }
+    }
+    if (consAlt == null || nilAlt == null) {
+      throw refuse("enum guard needs 0 and 1 alternatives");
+    }
+    if (!(nilAlt.rhs() instanceof ConE nil) || nil.con() == null || nil.args() == null
+        || !nil.args().isEmpty()) {
+      throw refuse("enum nil arm does not return []");
+    }
+    Constructor nilC = ctors.get(nil.con().key());
+    if (nilC == null || nilC.fieldReps() == null || !nilC.fieldReps().isEmpty()) {
+      throw refuse("enum nil constructor is not []");
+    }
+    String[] consAndBox = matchEnumConsArm(consAlt.rhs(), prodId, loKey, hiKey, ctors);
+    String consKey = consAndBox[0];
+    String boxKey = consAndBox[1];
+    if (countUses(cl.body(), prodId.key()) != 1) {
+      throw refuse("enum producer self-call is not unique");
+    }
+    return new EnumProd(prodId, op, consLit, boxKey, nil.con().key(), consKey,
+        c.binder(), c.altType(), List.copyOf(c.alts()));
+  }
+
+  /** Validate the exact enum cons-arm nest; returns {cons key, box key}. */
+  private static String[] matchEnumConsArm(Expr rhs, Ident prodId, String loKey, String hiKey,
+      Map<String, Constructor> ctors) {
+    if (!(rhs instanceof CaseE step) || !"prim".equals(step.altType() == null ? null : step.altType().t())
+        || !(step.scrut() instanceof OpE plus) || plus.op() == null || !"primop".equals(plus.op().k())
+        || !"+#".equals(plus.op().name()) || plus.args() == null || plus.args().size() != 2
+        || !(plus.args().get(0) instanceof VarArg plo) || !plo.id().key().equals(loKey)
+        || !(plus.args().get(1) instanceof LitArg one) || one.lit() == null
+        || !"number".equals(one.lit().kind()) || !"int".equals(one.lit().type())
+        || !"1".equals(one.lit().value())
+        || step.alts() == null || step.alts().size() != 1 || !"default".equals(step.alts().get(0).c())
+        || step.binder() == null || step.binder().id() == null) {
+      throw refuse("enum cons arm is not the lo+#1 step");
+    }
+    Binder nB = step.binder();
+    if (!(step.alts().get(0).rhs() instanceof CaseE tail)
+        || !"alg".equals(tail.altType() == null ? null : tail.altType().t())
+        || !(tail.scrut() instanceof App self) || self.fun() == null
+        || !self.fun().key().equals(prodId.key()) || self.args() == null || self.args().size() != 2
+        || !(self.args().get(0) instanceof VarArg na) || na.id() == null
+        || !na.id().key().equals(nB.id().key())
+        || !(self.args().get(1) instanceof VarArg nh) || nh.id() == null
+        || !nh.id().key().equals(hiKey)
+        || tail.alts() == null || tail.alts().size() != 1 || !"default".equals(tail.alts().get(0).c())
+        || tail.binder() == null || tail.binder().id() == null) {
+      throw refuse("enum cons arm does not tail-call prod (lo+#1) hi");
+    }
+    Binder dsB = tail.binder();
+    if (!(tail.alts().get(0).rhs() instanceof CaseE head)
+        || !"alg".equals(head.altType() == null ? null : head.altType().t())
+        || !(head.scrut() instanceof ConE box) || box.con() == null
+        || box.args() == null || box.args().size() != 1
+        || !(box.args().get(0) instanceof VarArg hv0) || hv0.id() == null
+        || !hv0.id().key().equals(loKey)
+        || head.alts() == null || head.alts().size() != 1 || !"default".equals(head.alts().get(0).c())
+        || head.binder() == null || head.binder().id() == null) {
+      throw refuse("enum cons arm head is not the I# lo box");
+    }
+    Constructor boxC = ctors.get(box.con().key());
+    if (boxC == null || boxC.fieldReps() == null || boxC.fieldReps().size() != 1
+        || boxC.fieldReps().get(0) == null || boxC.fieldReps().get(0).isRef()
+        || boxC.fieldReps().get(0).isVoid() || !boxC.fieldReps().get(0).equals(Rep.INT)) {
+      throw refuse("enum head constructor is not I#");
+    }
+    Binder hB = head.binder();
+    if (!(head.alts().get(0).rhs() instanceof ConE cons) || cons.con() == null
+        || cons.args() == null || cons.args().size() != 2
+        || !(cons.args().get(0) instanceof VarArg hv) || hv.id() == null
+        || !hv.id().key().equals(hB.id().key())
+        || !(cons.args().get(1) instanceof VarArg tv) || tv.id() == null
+        || !tv.id().key().equals(dsB.id().key())) {
+      throw refuse("enum cons arm does not construct (:) h ds");
+    }
+    Constructor consC = ctors.get(cons.con().key());
+    if (consC == null || consC.fieldReps() == null || consC.fieldReps().size() != 2
+        || consC.fieldReps().get(0) == null || consC.fieldReps().get(1) == null
+        || !consC.fieldReps().get(0).isRef() || !consC.fieldReps().get(1).isRef()) {
+      throw refuse("enum cons constructor is not (:)");
+    }
+    if (countUses(rhs, nB.id().key()) != 1 || countUses(rhs, dsB.id().key()) != 1
+        || countUses(rhs, hB.id().key()) != 1) {
+      throw refuse("enum cons arm binder is not used exactly once");
+    }
+    return new String[] {cons.con().key(), box.con().key()};
+  }
+
+  /** Enum scope body: {@code case prod lo0 hi0 of l -> case sum seed l of r -> r}. */
+  private static BodyMatch matchEnumBody(Expr body, EnumProd ep, Sum sum) {
+    if (!(body instanceof CaseE outer)) {
+      throw refuse("scope body is not a case");
+    }
+    if (!"alg".equals(outer.altType() == null ? null : outer.altType().t())) {
+      throw refuse("scope body outer case is not algebraic");
+    }
+    if (!(outer.scrut() instanceof App prodCall) || !prodCall.fun().key().equals(ep.prod().key())
+        || prodCall.args().size() != 2) {
+      throw refuse("scope body does not apply the enum producer");
+    }
+    for (Arg a : prodCall.args()) {
+      if (!(a instanceof VarArg)) {
+        throw refuse("scope body enum producer argument is not a variable");
+      }
+    }
+    if (outer.alts().size() != 1 || !"default".equals(outer.alts().get(0).c())) {
+      throw refuse("scope body outer case needs exactly a default arm");
+    }
+    Binder listBinder = outer.binder();
+    if (listBinder == null) {
+      throw refuse("scope body outer case has no binder");
+    }
+    Expr inner = outer.alts().get(0).rhs();
+    if (!(inner instanceof CaseE innerCase)) {
+      throw refuse("scope body inner is not a case");
+    }
+    if (!"prim".equals(innerCase.altType() == null ? null : innerCase.altType().t())) {
+      throw refuse("scope body inner case is not a primitive case");
+    }
+    if (!(innerCase.scrut() instanceof App sumCall)
+        || !sumCall.fun().key().equals(sum.sum().key()) || sumCall.args().size() != 2
+        || !(sumCall.args().get(0) instanceof LitArg seed) || !isSeedLit(seed, sum.lane())
+        || !(sumCall.args().get(1) instanceof VarArg listUse)
+        || !listUse.id().key().equals(listBinder.id().key())) {
+      throw refuse("scope body does not apply the consumer to the seed and the list");
+    }
+    if (innerCase.alts().size() != 1 || !"default".equals(innerCase.alts().get(0).c())) {
+      throw refuse("scope body inner case needs exactly a default arm");
+    }
+    if (innerCase.binder() == null) {
+      throw refuse("scope body inner case has no binder");
+    }
+    Expr tail = innerCase.alts().get(0).rhs();
+    if (!(tail instanceof App ret) || !ret.fun().key().equals(innerCase.binder().id().key())
+        || !ret.args().isEmpty()) {
+      throw refuse("scope body does not return the result");
+    }
+    if (countUses(body, listBinder.id().key()) != 1) {
+      throw refuse("enum producer result is not used exactly once");
+    }
+    if (countUses(body, innerCase.binder().id().key()) != 1) {
+      throw refuse("consumer result is not used exactly once");
+    }
+    List<Arg> prodArgs = List.copyOf(prodCall.args());
+    for (Arg a : prodArgs) {
+      if (a instanceof VarArg xa
+          && (xa.id().key().equals(ep.prod().key()) || xa.id().key().equals(sum.sum().key()))) {
+        throw refuse("enum bound aliases the workers");
+      }
+    }
+    return new BodyMatch(sumCall.args().get(0), prodArgs, innerCase.binder(), innerCase.altType());
+  }
+
+  /** w279-s3c: emit the direct unboxed enum loop (see Note [W279-s3c unboxed enum producer]). */
+  private static LetE fuseEnum(LetE let, EnumProd ep, Sum sum, Closure sumCl, Set<String> avoid) {
+    BodyMatch body = matchEnumBody(let.body(), ep, sum);
+    Set<String> taken = new LinkedHashSet<>(avoid);
+    collectKeys(let, taken);
+    Ident fusedId = freshIdent(freshAdd("csum", taken));
+    Ident accId = freshIdent(freshAdd("csa", taken));
+    Ident loId = freshIdent(freshAdd("cslo", taken));
+    Ident hiId = freshIdent(freshAdd("cshi", taken));
+    Ident accNextId = freshIdent(freshAdd("csaN", taken));
+    Ident nextId = freshIdent(freshAdd("csn", taken));
+    Binder accFormal = new Binder(accId, List.of(Rep.INT), false);
+    Binder loFormal = new Binder(loId, List.of(Rep.INT), false);
+    Binder hiFormal = new Binder(hiId, List.of(Rep.INT), false);
+    Expr recurse = new App(fusedId, List.of(new VarArg(accNextId), new VarArg(nextId), new VarArg(hiId)));
+    Expr stepNext = new CaseE(new OpE(new Op("primop", "+#", null, null, null, null, null),
+        List.of(new VarArg(loId), new LitArg(new Lit("number", "int", "1", null, null, null, null, null))),
+        List.of(Rep.INT), null),
+        new Binder(nextId, List.of(Rep.INT), false), sum.accAltType(),
+        List.of(new Alt("default", null, null, List.of(), recurse)));
+    Expr consRhs = new CaseE(new OpE(new Op("primop", "+#", null, null, null, null, null),
+        List.of(new VarArg(accId), new VarArg(loId)), List.of(Rep.INT), null),
+        new Binder(accNextId, List.of(Rep.INT), false), sum.accAltType(),
+        List.of(new Alt("default", null, null, List.of(), stepNext)));
+    List<Alt> alts = new ArrayList<>(2);
+    for (Alt a : ep.alts()) {
+      Expr rhs = ep.consLit().equals(a.lit().value()) ? consRhs : new App(accId, List.of());
+      alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+    }
+    Expr fusedBody = new CaseE(new OpE(new Op("primop", ep.opName(), null, null, null, null, null),
+        List.of(new VarArg(loId), new VarArg(hiId)), List.of(Rep.INT), null),
+        ep.caseBinder(), ep.altType(), List.copyOf(alts));
+    Closure fusedCl = new Closure(sumCl.update(), sumCl.ccs(), List.of(),
+        List.of(accFormal, loFormal, hiFormal), fusedBody, List.of(Rep.INT), sumCl.deadEnd());
+    Bind fusedBind = new Bind(new Binder(fusedId, List.of(Rep.INT), false), fusedCl);
+    List<Arg> callArgs = new ArrayList<>(3);
+    callArgs.add(body.initArg());
+    callArgs.addAll(body.prodArgs());
+    Expr fusedCall = new CaseE(new App(fusedId, List.copyOf(callArgs)), body.retBinder(),
+        body.innerType(),
+        List.of(new Alt("default", null, null, List.of(), new App(body.retBinder().id(), List.of()))));
+    return new LetE(let.noEscape(), true, List.of(fusedBind), fusedCall);
   }
 
   /**

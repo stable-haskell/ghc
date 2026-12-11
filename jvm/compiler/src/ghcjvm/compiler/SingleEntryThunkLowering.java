@@ -257,11 +257,17 @@ final class SingleEntryThunkLowering {
         PathUses acc = key.equals(app.fun().key())
             // A bare variable in demand position is forced; applying it
             // (or naming it inside a constructor/closure) is not a plain
-            // force and vetoes the lowering.
+            // force and vetoes the lowering. (An applied use that is a
+            // case scrutinee is forced in place; see the CaseE arm.)
             ? mention(app.args().isEmpty() && !insideCon && !insideClosure)
             : PathUses.NONE;
         for (Arg a : app.args()) {
           acc = acc.then(argUses(a, key, insideCon, insideClosure));
+          // w279-s3c: saturated non-forcing counts can never become
+          // eligible again, and atomic arguments set no capture veto.
+          if (acc.maxCount() >= 2 && !acc.allForcing()) {
+            break;
+          }
         }
         return acc;
       }
@@ -276,6 +282,9 @@ final class SingleEntryThunkLowering {
             (con.con() != null && key.equals(con.con().key())) ? mention(false) : PathUses.NONE;
         for (Arg a : con.args()) {
           acc = acc.then(argUses(a, key, true, insideClosure));
+          if (acc.maxCount() >= 2 && !acc.allForcing()) {
+            break;
+          }
         }
         return acc;
       }
@@ -306,6 +315,9 @@ final class SingleEntryThunkLowering {
           } else {
             acc = acc.then(argUses(a, key, insideCon, insideClosure));
           }
+          if (acc.maxCount() >= 2 && !acc.allForcing()) {
+            break;
+          }
         }
         return acc;
       }
@@ -314,13 +326,29 @@ final class SingleEntryThunkLowering {
           return new PathUses(2, false);
         }
         // A scrutinee App(key, []) is the canonical forcing use.
+        // w279-s3c: an applied scrutinee App(key, args) through leading
+        // ticks (a tuple-projection chain head such as
+        // `case snd x of ...` after inlining, or `case f x of ...`) is
+        // the same in-place force: evaluating the scrutinee demands
+        // the head's WHNF exactly once, outside any constructor or
+        // nested closure. Argument mentions are still charged, so a
+        // self-argument saturates the count and refuses.
         PathUses scrut;
-        if (c.scrut() instanceof App sa
+        Expr scrutExpr = c.scrut();
+        while (scrutExpr instanceof TickE tk) {
+          scrutExpr = tk.body();
+        }
+        if (scrutExpr instanceof App sa
             && sa.fun() != null
             && key.equals(sa.fun().key())
-            && sa.args() != null
-            && sa.args().isEmpty()) {
+            && sa.args() != null) {
           scrut = mention(!insideCon && !insideClosure);
+          for (Arg a : sa.args()) {
+            scrut = scrut.then(argUses(a, key, insideCon, insideClosure));
+            if (scrut.maxCount() >= 2 && !scrut.allForcing()) {
+              break;
+            }
+          }
         } else {
           scrut = pathUses(c.scrut(), key, insideCon, insideClosure, suspicious);
         }
