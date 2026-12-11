@@ -8,9 +8,11 @@ package ghcjvm.rts;
  * <p>Lineage continuation of the allocation-counter setter slice ({@link
  * AllocationCounterOps}, {@code AllocationCounterCheck}): charges land on the
  * same per-{@link Fiber} guest logical counter (signed Int64 bytes, initially
- * 0, downward from 0) through the same {@link
- * AllocationCounterOps#chargeCurrent} wrap primitive, so counter wrap behavior
- * is defined exactly once. This class adds the <em>how many bytes</em> half
+ * 0, downward from 0) through wrap-identical legs (W290: the buffered
+ * accumulation and the direct {@code getAndAdd} RMW {@link
+ * AllocationCounterOps#chargeCurrent} performs, inlined here so the hot
+ * charge pays no repeated null/nursery probes). This class adds the
+ * <em>how many bytes</em> half
  * (byte-count formulas) and the <em>when</em> half (apply only after a
  * successful allocation).
  *
@@ -164,7 +166,19 @@ public final class AllocationCharge {
    * Callers invoke this only after a successful allocation.
    */
   private static ByteArray chargeCounted(Fiber f, long nBytes, ByteArray allocated) {
-    chargeAfterSuccess(f, newByteArrayBytes(nBytes));
+    // W290 fused leg: every *Charged wrapper has already null-checked f
+    // before allocating, so this funnel lands the charge with no second
+    // null/nursery probe pair and no nested funnel call. The two legs are
+    // exactly chargeAfterSuccess's: owner-local accumulation while nursery
+    // buffering is active, otherwise the single atomic RMW. Totals and
+    // wrap are bit-identical; allocation limits stay refused here (the
+    // class contract), so no limit check is added or removed.
+    long bytes = newByteArrayBytes(nBytes);
+    if (f.nurseryBufferingActive) {
+      f.unchargedAllocBytes += bytes;
+    } else {
+      f.allocCounter.getAndAdd(-bytes);
+    }
     return allocated;
   }
 
@@ -176,8 +190,8 @@ public final class AllocationCharge {
    *
    * <p>Never throws (except fail-fast on a null fiber), never yields, parks,
    * faults, or touches registers, the explicit stack, or the scheduler: one
-   * atomic counter read-modify-write via {@link
-   * AllocationCounterOps#chargeCurrent}.
+   * atomic counter read-modify-write (the same {@code getAndAdd} RMW {@link
+   * AllocationCounterOps#chargeCurrent} issues on its non-buffered leg).
    *
    * <p>Wave 19 Track 4: while {@link
    * RtsSwitchPoints#isSingleFiberUnbounded()} holds and nursery buffering is
@@ -210,11 +224,16 @@ public final class AllocationCharge {
     // bought nothing on the multi-fiber buffered path that dominates
     // spawn/park churn. The snapshot field still serves BigNatOps' own
     // direct-charge leg; allocation limits stay refused here either way.
+    // W290: the non-buffered leg issues the identical getAndAdd RMW
+    // inline instead of re-entering AllocationCounterOps.chargeCurrent,
+    // which repeated this method's null and nursery-buffering probes
+    // (f is already non-null here). Concurrent charges still linearize
+    // through the one atomic RMW (D-112); totals and wrap are unchanged.
     if (f.nurseryBufferingActive) {
       f.unchargedAllocBytes += bytes;
       return;
     }
-    AllocationCounterOps.chargeCurrent(f, bytes);
+    f.allocCounter.getAndAdd(-bytes);
   }
 
   /**

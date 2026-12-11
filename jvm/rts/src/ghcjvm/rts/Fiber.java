@@ -637,8 +637,20 @@ public final class Fiber implements Stack {
    * the optimization, never correctness.
    */
   private void offerBanksToPool(long[] oldWs, Object[] oldRs, int liveRhw) {
+    // W290 shape-first decline: grown banks and spill segments (the
+    // common restoreSegment departure) can never enter the pool, so
+    // refuse them on the lane lengths alone before paying the scheduler
+    // null check, the caps bounds probe, and the list lookup. The pool
+    // revalidates the shape on its own entry (defense in depth for its
+    // other callers); accepted pairs take the identical path as before.
+    if (oldWs == null
+        || oldRs == null
+        || oldWs.length != INITIAL_BANK_SLOTS
+        || oldRs.length != INITIAL_BANK_SLOTS) {
+      return;
+    }
     Scheduler s = scheduler;
-    if (s == null || oldWs == null || oldRs == null) {
+    if (s == null) {
       return;
     }
     int c = capId;
@@ -773,7 +785,10 @@ public final class Fiber implements Stack {
    * hit allocates none.
    */
   private void mountFreshDefaultBanks() {
-    int init = Math.min(Math.max(INITIAL_BANK_SLOTS, INITIAL_BANK_SLOTS), stackLimit);
+    // W290: the pre-W289 shape was min(max(64, 64), stackLimit); the
+    // inner max is the identity on INITIAL_BANK_SLOTS, so the pool-miss
+    // leg computes the same clamped size with one less operation.
+    int init = Math.min(INITIAL_BANK_SLOTS, stackLimit);
     this.ws = new long[init];
     this.rs = new Object[init];
     this.allocatedStackSlots = 2L * init;
@@ -2000,12 +2015,14 @@ public final class Fiber implements Stack {
     // The old banks stay live in the saved segment; the new banks add.
     allocatedStackSlots += 2L * Abi.INITIAL_STACK;
     wsp = 0;
-    rsp = 0;
-    rhw = 0;
     clearSpecials();
-    rs[rsp++] = prev;
-    rs[rsp++] = UnderflowFrame.frame();
-    rhw = rsp;
+    // W290: rsp/rhw are known-zero here (just reset above), so the link
+    // pair lands by direct store with no post-increment read-modify-write
+    // pair and no separate rhw copy; all other spill state is unchanged.
+    rs[0] = prev;
+    rs[1] = UnderflowFrame.frame();
+    rsp = 2;
+    rhw = 2;
     framesPushed++;
     recomputeMax();
   }
@@ -2040,8 +2057,18 @@ public final class Fiber implements Stack {
       // INV-HEAP-002: scrub guest refs before caching so the cached banks
       // retain no live Haskell state; the cache is fiber-private and never
       // a semantic root (RootSnapshot/StackClone see only live lanes and
-      // SavedSegment links).
-      Arrays.fill(departingRs, 0, Math.min(departingRhw, departingRs.length), null);
+      // SavedSegment links). W290 guarded scrub: slots in [0, departingRhw)
+      // that pops already nulled execute no reference write and pay no G1GC
+      // barrier (the StackBankPool.scrub discipline), instead of the
+      // unconditional Arrays.fill over the whole live extent; slots at or
+      // above departingRhw are null by the live-extent invariant. Post-state
+      // is identical: the cached bank is all-null.
+      int bound = departingRhw <= 0 ? 0 : Math.min(departingRhw, departingRs.length);
+      for (int i = 0; i < bound; i++) {
+        if (departingRs[i] != null) {
+          departingRs[i] = null;
+        }
+      }
       cachedSpillWs = departingWs;
       cachedSpillRs = departingRs;
     } else {

@@ -31,6 +31,25 @@ package ghcjvm.rts;
  * visible only to its owning thread, so no cross-thread publication occurs;
  * {@link #pooledPairs()} counts shared pairs only.
  *
+ * <p>Note [W290 Monitor-Free Declines]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The two decline verdicts dominate pool traffic at the edges: an
+ * empty-pool acquire (every cold-start spawn) and a full-pool release
+ * (every surplus death) previously entered the monitor only to learn
+ * nothing could move. {@link #size} is therefore {@code volatile} and
+ * both hot entries read it unsynchronized first: a volatile-empty
+ * acquire declines, and a volatile-full release declines, with no
+ * monitor enter/exit. The synchronized bodies stay authoritative — a
+ * stale non-empty read rechecks under the monitor and still pops, and
+ * the release scrub runs only after the synchronized capacity recheck
+ * passes, so a declined pair's caller arrays stay untouched. Stale
+ * reads can only lose the optimization (a fresh allocation instead of
+ * a pop, a GC drop instead of a retention), never correctness: pooling
+ * is opportunistic by contract. The fast-decline legs increment the
+ * plain miss counter without the monitor, joining the W289 stash-hit
+ * legs in the documented may-lose-updates introspection class
+ * (single-threaded counts stay exact).
+ *
  * <p>Note [W289 Spawn Bookkeeping Budget]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * Frequent forkIO spawn/park churn pays this pool on both transitions, so
@@ -61,12 +80,17 @@ final class StackBankPool {
   // separately); acquire re-wraps one tiny BankPair record per checkout.
   private final long[][] wsPool = new long[MAX_PAIRS][];
   private final Object[][] rsPool = new Object[MAX_PAIRS][];
-  private int size;
-  // W289 (See Note [W289 Spawn Bookkeeping Budget]): plain counters, no
-  // AtomicLong. Shared-stack legs increment under the monitor (exact);
-  // the thread-local stash leg increments without the monitor and without
-  // an atomic RMW fence on every spawn. Introspection only: concurrent
-  // stash hits may lose updates, single-threaded counts stay exact.
+  // W290 (See Note [W290 Monitor-Free Declines]): volatile so the
+  // unsynchronized fast-decline reads in acquire/acquireInto/release see
+  // a coherent value; every mutation stays under the monitor, which
+  // remains the authoritative path behind a stale read.
+  private volatile int size;
+  // W289 (See Note [W289 Spawn Bookkeeping Budget]) + W290: plain
+  // counters, no AtomicLong. Monitor-held legs increment exactly; the
+  // thread-local stash leg and the W290 monitor-free decline legs
+  // increment without the monitor and without an atomic RMW fence.
+  // Introspection only: concurrent unsynchronized increments may lose
+  // updates, single-threaded counts stay exact.
   private long hits;
   private long misses;
 
@@ -88,6 +112,13 @@ final class StackBankPool {
       s.rs = null;
       hits++;
       return new BankPair(ws, rs);
+    }
+    // W290 fast decline (See Note [W290 Monitor-Free Declines]): a
+    // volatile-empty read declines without entering the monitor; a
+    // stale non-empty read falls through to the authoritative lock.
+    if (size == 0) {
+      misses++;
+      return null;
     }
     synchronized (this) {
       if (size == 0) {
@@ -126,6 +157,13 @@ final class StackBankPool {
       hits++;
       f.installPooledBanks(ws, rs);
       return true;
+    }
+    // W290 fast decline (See Note [W290 Monitor-Free Declines]): the
+    // cold-start spawn path declines on a volatile-empty read with no
+    // monitor enter/exit; a stale non-empty read takes the lock below.
+    if (size == 0) {
+      misses++;
+      return false;
     }
     long[] ws;
     Object[] rs;
@@ -177,6 +215,15 @@ final class StackBankPool {
       s.rs = rs;
       return true;
     }
+    // W290 fast decline (See Note [W290 Monitor-Free Declines]): the
+    // stash is occupied, so only the shared stack could take this pair;
+    // a volatile-full read declines before any scrub, so a rejected
+    // pair's caller arrays stay untouched exactly as the locked decline
+    // left them (w284 pin). A stale not-full read falls through to the
+    // authoritative capacity recheck under the lock.
+    if (size >= MAX_PAIRS) {
+      return false;
+    }
     synchronized (this) {
       if (size >= MAX_PAIRS) {
         return false;
@@ -207,7 +254,8 @@ final class StackBankPool {
   /**
    * Successful acquires since construction (test introspection). Exact
    * single-threaded and on shared-stack legs; concurrent stash hits may
-   * lose updates (See Note [W289 Spawn Bookkeeping Budget]).
+   * lose updates (See Note [W289 Spawn Bookkeeping Budget]; the W290
+   * monitor-free decline legs join that class for {@link #acquireMisses}).
    */
   long acquireHits() {
     return hits;
