@@ -58,7 +58,9 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import JarWriter (writeJar)
 import qualified JvmClosureLower as Closure
-  (checkCpLimit, checkU2Limit, checkUtf8Limit, escapeBase)
+  ( checkCpLimit, checkFrameDelta, checkLocalSlot, checkU2Limit
+  , escapeBase, localSlotSize )
+import qualified JvmPrimopLower as Primop (unsignedDivRemCall)
 import qualified LinkMetadata as LM
 import MstgAst
   ( MstgAlt (..)
@@ -136,6 +138,7 @@ kernelShiftNames = Set.fromList ["uncheckedShiftL#", "uncheckedShiftRL#", "unche
 unsignedCmpNames :: Set.Set String
 unsignedCmpNames = Set.fromList
   ["eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#"
+  , "eqWord64#", "neWord64#", "ltWord64#", "leWord64#", "gtWord64#", "geWord64#"
   , "eqChar#", "neChar#", "ltChar#", "leChar#", "gtChar#", "geChar#"]
 
 -- Word-lane argument representations (see 'resolveCallee').
@@ -743,8 +746,19 @@ internUtf8 :: String -> Pool -> Either String (Int, Pool)
 internUtf8 text pool
   | any (\c -> ord c > 127) text = Left "production-rts: non-ASCII pool string"
   | otherwise = do
-      Closure.checkUtf8Limit "production-rts" text
+      Closure.checkU2Limit "production-rts: utf8 constant" (length (utf8Bytes text))
       Right (intern (CpUtf8 text) pool)
+
+-- | Modified UTF-8 pool bytes (JVMS @4.4.7@): pool strings here are
+-- ASCII (enforced by 'internUtf8'), so only NUL needs its two-byte
+-- @0xC0 0x80@ form -- a raw zero byte is rejected by HotSpot's
+-- constant-pool reader. The closure tier packs name tables with
+-- NUL separators, so this path is load-bearing there.
+utf8Bytes :: String -> [Word8]
+utf8Bytes = concatMap enc
+  where
+    enc '\0' = [0xC0, 0x80]
+    enc c = [fromIntegral (ord c)]
 
 internClass :: String -> Pool -> Either String (Int, Pool)
 internClass name pool = do
@@ -759,7 +773,7 @@ freezePool pool = do
   Closure.checkCpLimit "production-rts" (poolCount pool)
   fmap concat (mapM freeze (sortOn snd (Map.toList (unPool pool))))
   where
-    freeze (CpUtf8 text, _) = Right (1 : putU2 (length text) ++ map (fromIntegral . ord) text)
+    freeze (CpUtf8 text, _) = Right (1 : putU2 (length (utf8Bytes text)) ++ utf8Bytes text)
     freeze (CpInt n, _) = Right (3 : putU4 n)
     freeze (CpLong n, _) = Right (5 : putU8 n)
     freeze (CpString idx, _) = Right (8 : putU2 idx)
@@ -873,6 +887,23 @@ encodeOpsLabeled pool ops = do
 putI2 :: Int -> [Word8]
 putI2 n = [fromIntegral ((n `shiftR` 8) .&. 0xFF), fromIntegral (n .&. 0xFF)]
 
+-- | Non-short local load\/store bytes for @opcode@ at @slot@: the
+-- @u1@ form below 256, the @wide@ form (@0xC4 opcode u2@) at or past
+-- it, and a refusal past the @u2@ slot bound (never a truncated
+-- @u1@ index naming a different local).
+localSlotBytes :: Word8 -> Int -> Either String [Word8]
+localSlotBytes opcode slot
+  | slot >= 0 && slot < 256 = Right [opcode, fromIntegral slot]
+  | otherwise = do
+      Closure.checkLocalSlot "production-rts" slot
+      Right ([0xC4, opcode] ++ putU2 slot)
+
+-- | Slice-1 local load\/store chunk through 'localSlotBytes'.
+localOp :: Pool -> Word8 -> Int -> Either String (Chunk, Pool)
+localOp pool opcode slot = do
+  bytes <- localSlotBytes opcode slot
+  Right (Emit bytes, pool)
+
 -- | Encode one op to a chunk, threading the constant pool.
 encodeOp :: Pool -> Op -> Either String (Chunk, Pool)
 encodeOp pool (OLabel name) = Right (Mark name, pool)
@@ -881,36 +912,24 @@ encodeOp pool (OLoadInt 0) = Right (Emit [0x1A], pool)
 encodeOp pool (OLoadInt 1) = Right (Emit [0x1B], pool)
 encodeOp pool (OLoadInt 2) = Right (Emit [0x1C], pool)
 encodeOp pool (OLoadInt 3) = Right (Emit [0x1D], pool)
-encodeOp pool (OLoadInt n)
-  | n >= 0 && n < 256 = Right (Emit [0x15, fromIntegral n], pool)
-  | otherwise = Left "production-rts: local index out of range"
+encodeOp pool (OLoadInt n) = localOp pool 0x15 n
 encodeOp pool (OStoreInt 0) = Right (Emit [0x3B], pool)
 encodeOp pool (OStoreInt 1) = Right (Emit [0x3C], pool)
 encodeOp pool (OStoreInt 2) = Right (Emit [0x3D], pool)
 encodeOp pool (OStoreInt 3) = Right (Emit [0x3E], pool)
-encodeOp pool (OStoreInt n)
-  | n >= 0 && n < 256 = Right (Emit [0x36, fromIntegral n], pool)
-  | otherwise = Left "production-rts: local index out of range"
+encodeOp pool (OStoreInt n) = localOp pool 0x36 n
 encodeOp pool (OLoadRef 0) = Right (Emit [0x2A], pool)
 encodeOp pool (OLoadRef 1) = Right (Emit [0x2B], pool)
 encodeOp pool (OLoadRef 2) = Right (Emit [0x2C], pool)
 encodeOp pool (OLoadRef 3) = Right (Emit [0x2D], pool)
-encodeOp pool (OLoadRef n)
-  | n >= 0 && n < 256 = Right (Emit [0x19, fromIntegral n], pool)
-  | otherwise = Left "production-rts: local index out of range"
+encodeOp pool (OLoadRef n) = localOp pool 0x19 n
 encodeOp pool (OStoreRef 0) = Right (Emit [0x4B], pool)
 encodeOp pool (OStoreRef 1) = Right (Emit [0x4C], pool)
 encodeOp pool (OStoreRef 2) = Right (Emit [0x4D], pool)
 encodeOp pool (OStoreRef 3) = Right (Emit [0x4E], pool)
-encodeOp pool (OStoreRef n)
-  | n >= 0 && n < 256 = Right (Emit [0x3A, fromIntegral n], pool)
-  | otherwise = Left "production-rts: local index out of range"
-encodeOp pool (OLoadLong n)
-  | n >= 0 && n < 256 = Right (Emit [0x16, fromIntegral n], pool)
-  | otherwise = Left "production-rts: local index out of range"
-encodeOp pool (OStoreLong n)
-  | n >= 0 && n < 256 = Right (Emit [0x37, fromIntegral n], pool)
-  | otherwise = Left "production-rts: local index out of range"
+encodeOp pool (OStoreRef n) = localOp pool 0x3A n
+encodeOp pool (OLoadLong n) = localOp pool 0x16 n
+encodeOp pool (OStoreLong n) = localOp pool 0x37 n
 encodeOp pool (OPushLong n) = do
   let (idx, pool1) = intern (CpLong n) pool
   Right (Emit (0x14 : putU2 idx), pool1)
@@ -1946,7 +1965,7 @@ emitInit ctx specs = Right CMethod
       , CPutField owner "statics" "[Ljava/lang/Object;"
       , CLoadRef 0, CLoadRef 3
       , CPutField owner "cons" "[Lghcjvm/rts/Info;"
-      , CLoadRef 0, CPushInt (length ordered)
+      , CPushInt (length ordered)
       , CNewRefArray "ghcjvm/rts/Info", CStoreRef 4
       , CLoadRef 0, CLoadRef 4
       , CPushString packed, CPushString names, CPushInt 0
@@ -2935,8 +2954,6 @@ primopOps name vals = case name of
   "plusWord#" -> straight [CLAdd]
   "subWord#" -> straight [CLSub]
   "timesWord#" -> straight [CLMul]
-  "quotWord#" -> straight [CLDiv]
-  "remWord#" -> straight [CLRem]
   "andWord#" -> straight [CLAnd]
   "orWord#" -> straight [CLOr]
   "xorWord#" -> straight [CLXor]
@@ -2944,12 +2961,18 @@ primopOps name vals = case name of
   "uncheckedIShiftL#" -> straight [CL2I, CLShl]
   "uncheckedIShiftRA#" -> straight [CL2I, CLShr]
   "uncheckedIShiftRL#" -> straight [CL2I, CLShrL]
+  "uncheckedShiftRA#" -> straight [CL2I, CLShr]
+  "uncheckedShiftRA64#" -> straight [CL2I, CLShr]
+  "uncheckedShiftL64#" -> straight [CL2I, CLShl]
+  "uncheckedShiftRL64#" -> straight [CL2I, CLShrL]
   "uncheckedShiftL#" -> straight [CL2I, CLShl]
   "uncheckedShiftRL#" -> straight [CL2I, CLShrL]
   "int2Word#" -> straight []
   "word2Int#" -> straight []
   "ord#" -> straight []
   "chr#" -> straight []
+  n | Just (owner, meth, desc) <- Primop.unsignedDivRemCall n ->
+      straight [CInvokeStatic owner meth desc]
   _ -> case cmpBranch name of
     Just mkTrue -> do
       lTrue <- freshLabel "cmpT"
@@ -2985,6 +3008,12 @@ cmpBranch name = case name of
   "leWord#" -> Just CIfLe
   "gtWord#" -> Just CIfGt
   "geWord#" -> Just CIfGe
+  "eqWord64#" -> Just CIfEq
+  "neWord64#" -> Just CIfNe
+  "ltWord64#" -> Just CIfLt
+  "leWord64#" -> Just CIfLe
+  "gtWord64#" -> Just CIfGt
+  "geWord64#" -> Just CIfGe
   "eqChar#" -> Just CIfEq
   "neChar#" -> Just CIfNe
   "ltChar#" -> Just CIfLt
@@ -3359,7 +3388,9 @@ stackDelta op = case op of
       args <- argWords desc
       ret <- retWords desc
       Right (ret - args - 1)
-    fieldType desc = dropWhile (== '[') desc
+    -- Array descriptors (@[J@, @[L...;@) are single-slot references;
+    -- only a bare @J@\/@D@ field takes two slots ('typeWords').
+    fieldType desc = desc
 
 -- ---------------------------------------------------------------------------
 -- Closure-tier encoder
@@ -3401,12 +3432,12 @@ opSize off op = case op of
   CPop2 -> 1
   CDup -> 1
   CDup2 -> 1
-  CLoadInt s -> if s < 4 then 1 else 2
-  CStoreInt s -> if s < 4 then 1 else 2
-  CLoadRef s -> if s < 4 then 1 else 2
-  CStoreRef s -> if s < 4 then 1 else 2
-  CLoadLong s -> if s < 4 then 1 else 2
-  CStoreLong s -> if s < 4 then 1 else 2
+  CLoadInt s -> Closure.localSlotSize s
+  CStoreInt s -> Closure.localSlotSize s
+  CLoadRef s -> Closure.localSlotSize s
+  CStoreRef s -> Closure.localSlotSize s
+  CLoadLong s -> Closure.localSlotSize s
+  CStoreLong s -> Closure.localSlotSize s
   CPushR -> 3
   CPopR -> 3
   CPushW -> 3
@@ -3445,7 +3476,7 @@ opSize off op = case op of
   CAReturn -> 1
   CReturn -> 1
   CLdcCondy _ _ _ -> 2
-  CFault _ _ -> 7
+  CFault s _ -> Closure.localSlotSize s + 6
 
 -- | Lay out offsets for one method's ops in a single forward pass
 -- (tableswitch padding depends on its own offset only).
@@ -3524,6 +3555,10 @@ encodeCMethod pool _owner cm = do
 encodeFrames :: Pool -> CMethod -> [(Int, Int, Bool)]
              -> Either String ([Word8], Pool)
 encodeFrames pool cm specs = do
+  mapM_ (\(_, delta, _) -> Closure.checkFrameDelta "production-rts" delta) specs
+  _ <- if any (\(_, _, isAppend) -> isAppend) specs
+    then Closure.checkU2Limit "production-rts: frame locals" (length (cmLocals cm))
+    else Right ()
   (objIdx, pool1) <- internClass "java/lang/Object" pool
   let one (_, delta, append) =
         if append then appendFrame objIdx delta (cmLocals cm)
@@ -3608,11 +3643,14 @@ appendFrame objIdx delta locals =
 -- | Return-shape depth checks.
 checkReturn :: Int -> COp -> WalkSt -> Either String WalkSt
 checkReturn off op st = case op of
+  -- Depth is post-delta here (the walk applies 'stackDelta' first),
+  -- so a well-formed ireturn\/areturn leaves depth 0: its single
+  -- result slot was consumed by the return itself.
   CIReturn ->
-    if walkDepth st == 1 then Right st
+    if walkDepth st == 0 then Right st
     else Left ("production-rts: bad stack at ireturn " ++ show off)
   CAReturn ->
-    if walkDepth st == 1 then Right st
+    if walkDepth st == 0 then Right st
     else Left ("production-rts: bad stack at areturn " ++ show off)
   CReturn ->
     if walkDepth st == 0 then Right st
@@ -3626,7 +3664,7 @@ checkReturn off op st = case op of
 -- constants go through the pool (@pushIntPool@).
 pushInt :: Int -> [Word8]
 pushInt n
-  | n >= -1 && n <= 5 = [fromIntegral (n + 4)]
+  | n >= -1 && n <= 5 = [fromIntegral (n + 3)]
   | n >= -128 && n <= 127 = [0x10, fromIntegral n]
   | otherwise = [0x11] ++ putI2 n
 
@@ -3644,11 +3682,13 @@ shortLdcPool opcode idx pool
   | idx >= 0 && idx < 256 = Right ([opcode, fromIntegral idx], pool)
   | otherwise = Left "production-rts: constant pool index overflow"
 
--- | Short load\/store forms (@x_0..3@ else wide @x@).
-shortOp :: Word8 -> Word8 -> Int -> [Word8]
-shortOp base short0 s
-  | s >= 0 && s < 4 = [short0 + fromIntegral s]
-  | otherwise = [base, fromIntegral s]
+-- | Short load\/store forms (@x_0..3@, else @x@, else @wide x@):
+-- slots past the @u1@ range ride the @wide@ encoding instead of
+-- truncating, and slots past the @u2@ bound are refused.
+shortOpE :: Word8 -> Word8 -> Int -> Either String [Word8]
+shortOpE base short0 s
+  | s >= 0 && s < 4 = Right [short0 + fromIntegral s]
+  | otherwise = localSlotBytes base s
 
 
 -- | Signed 32-bit big-endian.
@@ -3738,12 +3778,12 @@ encodeOpAt off op labelAt pool = case op of
   CPop2 -> Right ([0x58], pool, [])
   CDup -> Right ([0x59], pool, [])
   CDup2 -> Right ([0x5C], pool, [])
-  CLoadInt s -> Right (shortOp 0x15 0x1A s, pool, [])
-  CStoreInt s -> Right (shortOp 0x36 0x3B s, pool, [])
-  CLoadRef s -> Right (shortOp 0x19 0x2A s, pool, [])
-  CStoreRef s -> Right (shortOp 0x3A 0x4B s, pool, [])
-  CLoadLong s -> Right (shortOp 0x16 0x1E s, pool, [])
-  CStoreLong s -> Right (shortOp 0x17 0x1F s, pool, [])
+  CLoadInt s -> do bytes <- shortOpE 0x15 0x1A s; Right (bytes, pool, [])
+  CStoreInt s -> do bytes <- shortOpE 0x36 0x3B s; Right (bytes, pool, [])
+  CLoadRef s -> do bytes <- shortOpE 0x19 0x2A s; Right (bytes, pool, [])
+  CStoreRef s -> do bytes <- shortOpE 0x3A 0x4B s; Right (bytes, pool, [])
+  CLoadLong s -> do bytes <- shortOpE 0x16 0x1E s; Right (bytes, pool, [])
+  CStoreLong s -> do bytes <- shortOpE 0x17 0x1F s; Right (bytes, pool, [])
   CPushR -> do
     (idx, pool1) <- methodRef pool "ghcjvm/rts/Fiber" "pushR"
       "(Ljava/lang/Object;)V"
@@ -3820,7 +3860,8 @@ encodeOpAt off op labelAt pool = case op of
     (bytes, pool2) <- shortLdcPool 0x12 msgIdx pool1
     (refIdx, pool3) <- methodRef pool2 "ghcjvm/rts/Fiber" "fault"
       "(Ljava/lang/String;)I"
-    Right (shortOp 0x19 0x2A slot ++ bytes ++ [0xB6] ++ putU2 refIdx ++ [0xAC], pool3, [])
+    slotBytes <- shortOpE 0x19 0x2A slot
+    Right (slotBytes ++ bytes ++ [0xB6] ++ putU2 refIdx ++ [0xAC], pool3, [])
   where
     target name = case Map.lookup name labelAt of
       Nothing -> Left ("production-rts: missing label " ++ name)

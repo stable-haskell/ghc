@@ -54,6 +54,9 @@ module JvmClosureLower
   , checkU2Limit
   , checkUtf8Limit
   , checkCpLimit
+  , checkLocalSlot
+  , checkFrameDelta
+  , localSlotSize
   ) where
 
 import Data.Char (isDigit, ord)
@@ -411,3 +414,26 @@ checkCpLimit ctx count
   | otherwise =
       Left (ctx ++ ": constant pool overflow: " ++ show count
         ++ " > 65535")
+
+-- | Fail closed when a local-variable slot index cannot travel as a
+-- @u1@ short form nor a @u2@ wide form (@wide@ index, JVMS @6.5@
+-- @wide@): slots @256..65535@ ride the wide encoding, anything past
+-- (or negative) is refused instead of truncating into a wrong local.
+checkLocalSlot :: String -> Int -> Either String ()
+checkLocalSlot ctx slot = checkU2Limit (ctx ++ ": local slot") slot
+
+-- | Fail closed when a StackMapTable frame offset delta cannot
+-- travel as @u2@ (@same_frame_extended@ \/ @append_frame@ offset
+-- delta, JVMS @4.7.4@): deltas past 65535 (or negative) are refused
+-- instead of masking into a frame at a wrong offset.
+checkFrameDelta :: String -> Int -> Either String ()
+checkFrameDelta ctx delta = checkU2Limit (ctx ++ ": frame delta") delta
+
+-- | Encoded byte size of a load\/store of local @slot@: the
+-- @{iload,aload,...}_0..3@ short form takes one byte, the @u1@ form
+-- two, and the @wide@ form four (@wide@ opcode @u2@ index).
+localSlotSize :: Int -> Int
+localSlotSize slot
+  | slot >= 0 && slot < 4 = 1
+  | slot >= 4 && slot < 256 = 2
+  | otherwise = 4

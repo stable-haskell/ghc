@@ -24,6 +24,8 @@ module JvmPrimopLower
   , isStateRep
   , isStdoutOp
   , isUnsignedWordOp
+  , isUnsignedDivRemOp
+  , unsignedDivRemCall
   , isShiftWordOp
   -- Boot-archive surface (WO37): lane families beyond the scalar kernel.
   , isIntArithOp
@@ -407,6 +409,23 @@ isStdoutOp name = name == "putStr#" || name == "printString#"
 -- | @Word#@ primops requiring unsigned @Long@ JDK helpers.
 isUnsignedWordOp :: String -> Bool
 isUnsignedWordOp = (`Set.member` unsignedWordOpSet)
+
+-- | Unsigned word division\/remainder call on the 64-bit word lane:
+-- @(owner, name, descriptor)@ of the @java.lang.Long@ helper, so a
+-- word value with the sign bit set divides unsigned (matching native
+-- @Word#@ semantics) instead of riding signed @ldiv@\/@lrem@.
+unsignedDivRemCall :: String -> Maybe (String, String, String)
+unsignedDivRemCall "quotWord#" = Just ("java/lang/Long", "divideUnsigned", "(JJ)J")
+unsignedDivRemCall "remWord#" = Just ("java/lang/Long", "remainderUnsigned", "(JJ)J")
+unsignedDivRemCall "quotWord64#" = Just ("java/lang/Long", "divideUnsigned", "(JJ)J")
+unsignedDivRemCall "remWord64#" = Just ("java/lang/Long", "remainderUnsigned", "(JJ)J")
+unsignedDivRemCall _ = Nothing
+
+-- | True when 'unsignedDivRemCall' resolves the primop name.
+isUnsignedDivRemOp :: String -> Bool
+isUnsignedDivRemOp name = case unsignedDivRemCall name of
+  Just _ -> True
+  Nothing -> False
 
 -- | @Word#@ shifts: the amount lane stays a machine integer.
 isShiftWordOp :: String -> Bool
