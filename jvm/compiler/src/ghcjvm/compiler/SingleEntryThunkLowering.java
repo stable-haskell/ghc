@@ -70,6 +70,58 @@ final class SingleEntryThunkLowering {
     return Boolean.parseBoolean(System.getProperty(PROP, "true"));
   }
 
+  // ------------------------------------------------------- force-inline budget
+
+  /** HotSpot {@code FreqInlineSize}: hot methods up to this bytecode size inline. */
+  static final int HOTSPOT_FREQ_INLINE_BYTES = 325;
+
+  /** Force-inline budget: 80% of {@link #HOTSPOT_FREQ_INLINE_BYTES} (headroom for the call site). */
+  static final int MAX_FORCE_INLINE_BYTES = 260;
+
+  /** Fixed per-force overhead charged by {@link #estimateForceBytes}. */
+  static final int FORCE_BASE_BYTES = 32;
+
+  /** Bytes charged per AST node; deliberately pessimistic, matching SccSupermethodLowering. */
+  static final int FORCE_BYTES_PER_NODE = 16;
+
+  /**
+   * Estimated bytecode of inlining {@code body} at its single forcing use:
+   * {@code FORCE_BASE_BYTES + 16 * nodes}, capped fail-closed above the
+   * budget when the node walk ({@link Wave9Region#countNodesFull}) exceeds
+   * the node allowance or the input is null/malformed.
+   */
+  static long estimateForceBytes(Expr body) {
+    if (body == null) {
+      return (long) MAX_FORCE_INLINE_BYTES + 1;
+    }
+    int nodeBudget = (MAX_FORCE_INLINE_BYTES - FORCE_BASE_BYTES) / FORCE_BYTES_PER_NODE;
+    int nodes = Wave9Region.countNodesFull(body, nodeBudget);
+    if (nodes > nodeBudget) {
+      return (long) MAX_FORCE_INLINE_BYTES + 1;
+    }
+    return FORCE_BASE_BYTES + (long) nodes * FORCE_BYTES_PER_NODE;
+  }
+
+  /**
+   * True when {@code bind} is proven single-entry ({@link #isEligible}) and
+   * its body is small enough that inlining the force at the sole forcing
+   * use stays within {@link #MAX_FORCE_INLINE_BYTES}: no {@code SingleEntry}
+   * allocation, no enter/indirection dispatch on the hot path. Fail-closed:
+   * any ineligible, malformed, or over-budget shape keeps the legacy
+   * allocating path.
+   */
+  static boolean canInlineForce(LetE let, Bind bind) {
+    if (!isEligible(let, bind)) {
+      return false;
+    }
+    // isEligible proved rhs is a 0-arg single-entry Closure; re-check the
+    // shape before reading its body so a racing/malformed frame fails closed.
+    if (!(bind.rhs() instanceof Closure cl) || cl.body() == null) {
+      return false;
+    }
+    return estimateForceBytes(cl.body()) <= MAX_FORCE_INLINE_BYTES;
+  }
+
   /**
    * True when {@code bind} inside {@code let} may lower to a non-updating
    * {@code Thunk.SingleEntry}. Fail-closed: any unrecognized shape returns

@@ -126,9 +126,30 @@ public final class SccSupermethodLowering {
    * Maximum estimated {@code scc$<id>} code size in bytes. Well below
    * HotSpot C2's 8000-byte compilation cliff (and far below
    * {@link ClassLimits#METHOD_CODE_MAX}), so admitted supermethods always
-   * JIT-compile in C2/Graal.
+   * JIT-compile in C2/Graal. The stricter inline tier is
+   * {@link #MAX_INLINE_EST_BYTES} (see {@link Plan#inlineable()}).
    */
   public static final long MAX_EST_BYTES = 6000;
+
+  /** HotSpot {@code FreqInlineSize}: hot methods up to this bytecode size inline. */
+  public static final long HOTSPOT_FREQ_INLINE_BYTES = 325;
+
+  /**
+   * Inline budget: 80% of {@link #HOTSPOT_FREQ_INLINE_BYTES} (headroom for
+   * the forwarder/call-site frame, mirroring the w280 Apply/Thunk budget).
+   * Plans at or under it are {@link Plan#inlineable() inlineable} and may be
+   * JIT-inlined into their {@code $direct} forwarder callers once hot;
+   * larger admitted plans (up to {@link #MAX_EST_BYTES}) still C2-compile
+   * standalone below the 8000-byte huge-method cliff but are never
+   * classified inlineable, so no caller pays an inline attempt that
+   * HotSpot will refuse.
+   */
+  public static final long MAX_INLINE_EST_BYTES = 260;
+
+  /** True when an estimated supermethod size fits the HotSpot inline budget. */
+  public static boolean withinInlineLimit(long estBytes) {
+    return estBytes >= 0 && estBytes <= MAX_INLINE_EST_BYTES;
+  }
 
   /** Bytes charged per AST node by {@link #estimateBytes}; deliberately pessimistic. */
   static final long BYTES_PER_NODE = 16;
@@ -167,6 +188,11 @@ public final class SccSupermethodLowering {
      * O(log k) with zero allocation on every tail-call site Codegen
      * probes (previously an O(k) linear scan per site).
      */
+    /** True when this plan fits the HotSpot inline budget (see {@link #MAX_INLINE_EST_BYTES}). */
+    public boolean inlineable() {
+      return withinInlineLimit(estBytes);
+    }
+
     public int indexOf(String key) {
       int lo = 0;
       int hi = members.size() - 1;
