@@ -66,6 +66,34 @@ import java.util.Set;
  * behind the bindings. Both rules only regroup existing bindings, so
  * they never grow the program, mint no binder, and repair no capture
  * list.
+ *
+ * <p>Note [Loop-invariant projection hoist]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A single-bind immediately-entered {@code rec} tail loop whose body
+ * (under profiling ticks) opens with a single-constructor {@code alg}
+ * case on a bare variable that is neither the loop binder, a formal,
+ * nor an alt binder floats that projection above the loop:
+ * {@code let rec go = \as -> case v of C fs -> e} with the let body a
+ * saturated entry call to {@code go} becomes {@code case v of C fs ->
+ * let rec go = \as -> e}. The entry call evaluates the loop
+ * unconditionally, so forcing {@code v} at the hoisted case is the
+ * first-iteration forcing made once, exactly as
+ * {@code licm-header-case} in {@code PeepholeLicmPass} (which also
+ * handles tick-wrapped headers there; this late structural copy
+ * catches header projections normalized into shape by
+ * {@code FoldCasePass} between the two {@code peephole-licm} runs).
+ * No binder is freshened or minted: the case and alt binders keep
+ * their identity and keep shadowing exactly the loop body they bound
+ * before, so the rewrite fails closed when an entry argument (now
+ * inside their scope), a formal, the loop binder, or a stored capture
+ * of the loop closure names one of those keys or the scrutinee key.
+ * The loop closure's stored free list gains exactly the moved binders
+ * its new body reads, so {@code JstgVerify} capture completeness holds.
+ * Ticks peel for the match and re-wrap the new loop body, keeping
+ * per-iteration tick multiplicity. The companion
+ * {@code redundant-prim-guard} collapse in {@code PeepholeLicmPass}
+ * removes inner prim guards re-dispatching a variable an enclosing
+ * default arm already dispatched.
  */
 public final class LoopBodyNormalizePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -76,6 +104,9 @@ public final class LoopBodyNormalizePass implements JstgPass {
 
   /** Rule name for case-of-let match statistics. */
   public static final String CASE_OF_LET = "case-of-let";
+
+  /** Rule name for loop-projection-hoist match statistics. */
+  public static final String LOOP_PROJECTION_HOIST = "loop-projection-hoist";
 
   @Override
   public String name() {
@@ -189,7 +220,8 @@ public final class LoopBodyNormalizePass implements JstgPass {
       LetE cur = (!bindChanged && body == l.body()) ? l
           : new LetE(l.noEscape(), l.rec(),
               binds == null ? l.binds() : List.copyOf(binds), body);
-      return flattenLet(ctx, cur);
+      // See Note [Loop-invariant projection hoist].
+      return hoistLoopProjection(ctx, flattenLet(ctx, cur));
     } else if (e instanceof TickE t) {
       Expr body = rewriteExpr(ctx, t.body());
       if (body == t.body()) {
@@ -198,6 +230,104 @@ public final class LoopBodyNormalizePass implements JstgPass {
       return new TickE(t.tick(), body);
     }
     return e;
+  }
+
+  /**
+   * Hoist a tick-wrapped single-constructor header projection out of a
+   * single-bind immediately-entered {@code rec} tail loop. See Note
+   * [Loop-invariant projection hoist]: every gate fails closed on the
+   * shape left untouched.
+   */
+  private static Expr hoistLoopProjection(OptCtx ctx, Expr e) {
+    if (!(e instanceof LetE l) || !l.rec() || l.noEscape() || l.binds().size() != 1) {
+      return e;
+    }
+    Bind b = l.binds().get(0);
+    if (!(b.rhs() instanceof Closure cl) || cl.args().isEmpty()
+        || (!"reentrant".equals(cl.update()) && !"jumped-to".equals(cl.update()))) {
+      return e;
+    }
+    if (!(l.body() instanceof App entry)
+        || !entry.fun().key().equals(b.binder().id().key())
+        || entry.args().size() != cl.args().size()) {
+      return e;
+    }
+    List<String> ticks = null;
+    Expr body = cl.body();
+    while (body instanceof TickE t) {
+      if (ticks == null) {
+        ticks = new ArrayList<>();
+      }
+      ticks.add(t.tick());
+      body = t.body();
+    }
+    if (!(body instanceof CaseE hc) || !"alg".equals(hc.altType().t())
+        || hc.alts().size() != 1) {
+      return e;
+    }
+    Alt alt = hc.alts().get(0);
+    if (!"data".equals(alt.c()) || alt.con() == null
+        || !(hc.scrut() instanceof App scrutApp) || !scrutApp.args().isEmpty()) {
+      return e;
+    }
+    String gKey = b.binder().id().key();
+    String vKey = scrutApp.fun().key();
+    String cbKey = hc.binder().id().key();
+    Set<String> formalKeys = new HashSet<>((cl.args().size() * 2) + 1);
+    for (Binder f : cl.args()) {
+      formalKeys.add(f.id().key());
+    }
+    Set<String> altKeys = new HashSet<>((alt.binders().size() * 2) + 1);
+    for (Binder f : alt.binders()) {
+      altKeys.add(f.id().key());
+    }
+    if (vKey.equals(gKey) || formalKeys.contains(vKey) || altKeys.contains(vKey)
+        || cbKey.equals(gKey) || altKeys.contains(cbKey)) {
+      return e;
+    }
+    for (String k : altKeys) {
+      if (k.equals(gKey) || formalKeys.contains(k)) {
+        return e;
+      }
+    }
+    // Entry arguments move inside the case/alt scope; a stored loop
+    // capture naming a moved binder would re-resolve to it. Both fail
+    // closed (see Note [Loop-invariant projection hoist]).
+    for (Arg arg : entry.args()) {
+      if (arg instanceof VarArg v
+          && (v.id().key().equals(cbKey) || altKeys.contains(v.id().key()))) {
+        return e;
+      }
+    }
+    for (Ident f : cl.free()) {
+      if (f != null && (cbKey.equals(f.key()) || altKeys.contains(f.key()))) {
+        return e;
+      }
+    }
+    ctx.recordMatch(NAME, LOOP_PROJECTION_HOIST);
+    Expr newBody = coldWrapTicks(ticks, alt.rhs());
+    Set<String> refs = new HashSet<>();
+    collectFree(newBody, formalKeys, refs);
+    // The moved case/alt binders are now captures of the loop closure:
+    // its stored free list gains exactly those it reads (the gate above
+    // already refused a stored free naming one of them for an enclosing
+    // binder, so no moved key is listed twice).
+    List<Ident> newFree = new ArrayList<>(cl.free());
+    if (refs.contains(cbKey)) {
+      newFree.add(hc.binder().id());
+    }
+    for (Binder f : alt.binders()) {
+      if (refs.contains(f.id().key())) {
+        newFree.add(f.id());
+      }
+    }
+    Closure newCl = new Closure(cl.update(), cl.ccs(), List.copyOf(newFree), cl.args(), newBody,
+        cl.typeReps(), cl.deadEnd());
+    LetE newLet = new LetE(l.noEscape(), refs.contains(gKey),
+        List.of(new Bind(b.binder(), newCl)), l.body());
+    ctx.recordRewrite(NAME, LOOP_PROJECTION_HOIST);
+    return new CaseE(hc.scrut(), hc.binder(), hc.altType(),
+        List.of(new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), newLet)));
   }
 
   /**

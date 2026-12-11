@@ -115,6 +115,14 @@ import java.util.function.Function;
  *       shrinking small recursive loops enough for
  *       {@code licm-branch-case} to unswitch their loop-invariant
  *       unpacks.</li>
+ *   <li>Redundant prim guard collapse ({@code redundant-prim-guard}) and
+ *       tick-wrapped header projections. In the {@code default} arm of a
+ *       {@code prim} case on a bare variable, a nested {@code prim} case on
+ *       the same variable whose literal arms were all already dispatched
+ *       by the outer case collapses to its {@code default} arm
+ *       (see Note [Loop-invariant projection hoist] in
+ *       {@code LoopBodyNormalizePass}); ticks around the loop-header case
+ *       of rule 3 peel for the match and re-wrap the loop body.</li>
  * </ol>
  *
  * <p>W34U-V2 Gate-2: the single-arm case-of-case float was removed after
@@ -994,6 +1002,7 @@ public final class PeepholeLicmPass implements JstgPass {
           ? new CaseE(scrut, c.binder(), c.altType(),
               alts == null ? c.alts() : List.copyOf(alts))
           : c;
+      rebuilt = collapseRedundantPrimGuards(ctx, rebuilt);
       Expr ringFolded = tryFoldIntegerModPow2Ring(ctx, rebuilt, env);
       if (ringFolded != null) {
         return ringFolded;
@@ -1995,7 +2004,19 @@ public final class PeepholeLicmPass implements JstgPass {
           || entryApp.args().size() != cl.args().size()) {
         break;
       }
-      if (!(cl.body() instanceof CaseE hc)
+      // See Note [Loop-invariant projection hoist]: profiling ticks around
+      // the header case peel off for the match and re-wrap the substituted
+      // loop body below, so per-iteration tick multiplicity is preserved.
+      List<String> headerTicks = null;
+      Expr headerBody = cl.body();
+      while (headerBody instanceof TickE ht) {
+        if (headerTicks == null) {
+          headerTicks = new ArrayList<>();
+        }
+        headerTicks.add(ht.tick());
+        headerBody = ht.body();
+      }
+      if (!(headerBody instanceof CaseE hc)
           || !"alg".equals(hc.altType().t())
           || hc.alts().size() != 1) {
         break;
@@ -2024,6 +2045,11 @@ public final class PeepholeLicmPass implements JstgPass {
       Expr newLoopBody = Substitution.apply(rename, alt.rhs());
       if (newLoopBody == null) {
         break;
+      }
+      if (headerTicks != null) {
+        for (int t = headerTicks.size() - 1; t >= 0; t--) {
+          newLoopBody = new TickE(headerTicks.get(t), newLoopBody);
+        }
       }
       ctx.recordRewrite(NAME, "licm-header-case");
       hoistedHeaders.add(new CaseHeader(hc.scrut(), freshCb, hc.altType(), alt.con(), freshAbs));
@@ -3726,6 +3752,112 @@ public final class PeepholeLicmPass implements JstgPass {
     }
     ctx.recordRewrite(NAME, "case-con-fold");
     return rhs;
+  }
+
+  /**
+   * Redundant prim guard collapse ({@code redundant-prim-guard}). See Note
+   * [Loop-invariant projection hoist]: in the {@code default} arm of a
+   * {@code prim} case on a bare variable {@code v}, a nested tick-wrapped
+   * {@code prim} case on the same {@code v} collapses to its {@code default}
+   * arm when every literal arm of the inner case was already dispatched by
+   * the outer case (so those arms are dead there and the inner default is
+   * the only reachable arm). The inner case binder rewrites to the outer
+   * case binder through capture-avoiding substitution; ticks around the
+   * inner case re-wrap the survivor, and a surviving stored capture naming
+   * a deleted binder vetoes the collapse. An inner literal the outer case
+   * never dispatched, a nested binder, or a non-default outer arm keeps
+   * the shape (fail closed).
+   */
+  private CaseE collapseRedundantPrimGuards(OptCtx ctx, CaseE c) {
+    Rep rep = c.altType().rep();
+    if (!"prim".equals(c.altType().t()) || rep == null || rep.isVoid()
+        || !(c.scrut() instanceof App outerApp) || !outerApp.args().isEmpty()) {
+      return c;
+    }
+    String vKey = outerApp.fun().key();
+    Set<String> dispatched = new HashSet<>();
+    for (Alt a : c.alts()) {
+      if ("lit".equals(a.c()) && a.lit() != null) {
+        dispatched.add(litSig(a.lit()));
+      }
+    }
+    if (dispatched.isEmpty()) {
+      return c;
+    }
+    List<Alt> alts = null;
+    for (int i = 0; i < c.alts().size(); i++) {
+      Alt a = c.alts().get(i);
+      if (!"default".equals(a.c()) || !a.binders().isEmpty()) {
+        continue;
+      }
+      List<String> ticks = null;
+      Expr rhs = a.rhs();
+      while (rhs instanceof TickE t) {
+        if (ticks == null) {
+          ticks = new ArrayList<>();
+        }
+        ticks.add(t.tick());
+        rhs = t.body();
+      }
+      if (!(rhs instanceof CaseE inner) || !"prim".equals(inner.altType().t())
+          || !inner.altType().equals(c.altType())
+          || !(inner.scrut() instanceof App innerApp) || !innerApp.args().isEmpty()
+          || !innerApp.fun().key().equals(vKey)) {
+        continue;
+      }
+      Alt innerDefault = null;
+      boolean ok = true;
+      for (Alt ia : inner.alts()) {
+        if (!ia.binders().isEmpty()) {
+          ok = false;
+          break;
+        }
+        if ("default".equals(ia.c())) {
+          if (innerDefault != null) {
+            ok = false;
+            break;
+          }
+          innerDefault = ia;
+        } else if (!"lit".equals(ia.c()) || ia.lit() == null
+            || !dispatched.contains(litSig(ia.lit()))) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok || innerDefault == null) {
+        continue;
+      }
+      ctx.recordMatch(NAME, "redundant-prim-guard");
+      String innerKey = inner.binder().id().key();
+      Expr sub = innerKey.equals(c.binder().id().key()) ? innerDefault.rhs()
+          : Substitution.apply(Map.of(innerKey, new VarArg(c.binder().id())),
+              innerDefault.rhs());
+      if (sub == null) {
+        continue;
+      }
+      Expr collapsed = sub;
+      if (ticks != null) {
+        for (int t = ticks.size() - 1; t >= 0; t--) {
+          collapsed = new TickE(ticks.get(t), collapsed);
+        }
+      }
+      if (LoopBodyNormalizePass.orphansStoredFree(a.rhs(), collapsed)) {
+        continue;
+      }
+      ctx.recordRewrite(NAME, "redundant-prim-guard");
+      if (alts == null) {
+        alts = new ArrayList<>(c.alts());
+      }
+      alts.set(i, new Alt(a.c(), a.con(), a.lit(), a.binders(), collapsed));
+    }
+    return alts == null ? c
+        : new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(alts));
+  }
+
+  /** Hash-stable literal signature (record {@code Lit} hashes its byte[] by identity). */
+  private static String litSig(Lit lit) {
+    return lit.kind() + "\0" + lit.type() + "\0" + lit.value() + "\0" + lit.bits()
+        + "\0" + lit.labelName() + "\0" + lit.labelWhat();
   }
 
   /**
