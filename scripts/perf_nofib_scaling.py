@@ -124,6 +124,104 @@ def _is_good(value: object) -> bool:
             and value > 0)
 
 
+def stdout_to_bytes(value: object) -> bytes | None:
+    """Exact stdout bytes for parity checks; None when unverifiable.
+
+    ``bytes``/``bytearray`` pass through verbatim and ``str`` encodes
+    as UTF-8 (the JSON carrier form); every other type is refused
+    rather than coerced, so a numeric or structured ``stdout`` can
+    never silently compare equal to real program output.
+    """
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value)
+    if isinstance(value, str):
+        return value.encode("utf-8")
+    return None
+
+
+def _canary_errors(cells: object) -> tuple[list[str], set[tuple[str, str, str]]]:
+    """Parity + replay errors over loaded ``cells`` (never raises).
+
+    Parity: every present non-native cell's stdout must be
+    byte-exactly the native cell's stdout at the same speed; a
+    missing native cell or missing/unconvertible stdout on either
+    side is unverifiable and therefore an error. Replay: a backend
+    (native included) whose stdout is identical across >=2 distinct
+    ``input_size`` speeds is serving cached/prebaked output for
+    distinct inputs. Returns ``(errors, replay_keys)`` where a
+    replay key is ``(program, speed, backend)``.
+    """
+    errors: list[str] = []
+    replay_keys: set[tuple[str, str, str]] = set()
+    if not isinstance(cells, dict):
+        return ["canary: cells is not a mapping"], replay_keys
+    for program, speeds in cells.items():
+        if not isinstance(speeds, dict):
+            errors.append(f"canary parity: {program}: speeds not a mapping")
+            continue
+        by_backend: dict[str, list[tuple[object, bytes, str]]] = {}
+        for speed, entry in speeds.items():
+            if not isinstance(entry, dict):
+                errors.append(f"canary parity: {program} {speed}: "
+                              "entry not a mapping")
+                continue
+            native = entry.get("native")
+            native_out = (stdout_to_bytes(native.get("stdout"))
+                          if isinstance(native, dict) else None)
+            for backend, cell in entry.items():
+                if not isinstance(cell, dict):
+                    continue
+                out = stdout_to_bytes(cell.get("stdout"))
+                if out is not None:
+                    by_backend.setdefault(str(backend), []).append(
+                        (cell.get("input_size"), out, str(speed)))
+                if str(backend) == "native":
+                    continue
+                if native_out is None or out is None:
+                    errors.append(
+                        f"canary parity unverifiable: {program} {speed} "
+                        f"{backend}: missing native/backend stdout")
+                elif out != native_out:
+                    errors.append(
+                        f"canary parity: {program} {speed} {backend}: "
+                        "stdout differs byte-exactly from native")
+        for backend, rows in by_backend.items():
+            sizes = {size for size, _out, _s in rows
+                     if isinstance(size, (int, float))
+                     and not isinstance(size, bool)}
+            if len(sizes) >= 2 and len({out for _s, out, _sp in rows}) == 1:
+                errors.append(
+                    f"canary replay: {program} {backend}: identical "
+                    "stdout across distinct input sizes (cached output)")
+                for _size, _out, speed in rows:
+                    replay_keys.add((str(program), speed, backend))
+    return errors, replay_keys
+
+
+def scaling_canary_errors(cells: dict) -> list[str]:
+    """All INV-TEST-004 canary errors for loaded scaling ``cells``."""
+    return _canary_errors(cells)[0]
+
+
+def verify_scaling_canary(cells: dict) -> bool:
+    """True only with >=1 non-native cell and zero canary errors.
+
+    Requires byte-exact native/JVM stdout parity at every present
+    speed and no identical-stdout replay across distinct input
+    sizes; empty or malformed input fails closed to False.
+    """
+    errors, _keys = _canary_errors(cells)
+    if errors or not isinstance(cells, dict):
+        return False
+    has_jvm = any(
+        isinstance(entry, dict) and any(
+            backend != "native" and isinstance(cell, dict)
+            for backend, cell in entry.items())
+        for speeds in cells.values() if isinstance(speeds, dict)
+        for entry in speeds.values())
+    return has_jvm
+
+
 def load_nofib_scaling_data(path: str | Path = DEFAULT_SCALING_JSON) -> dict:
     """Load and normalize the multi-backend scaling dataset.
 
@@ -185,7 +283,34 @@ def load_nofib_scaling_data(path: str | Path = DEFAULT_SCALING_JSON) -> dict:
                     "canonical_variant": CANONICAL_SERIES_VARIANTS.get(backend),
                     "timing_class": timing_class_for_cell(cell),
                 }
-    return {"programs": programs, "cells": cells, "meta": raw.get("meta", {})}
+    # INV-TEST-004 canary strictness (w281-s5d): annotate every cell
+    # with byte-exact native stdout parity and cached-replay
+    # suspicion, and surface the aggregate verdict top-level. Cells
+    # are annotated, never silently dropped or rewritten here —
+    # render-time quarantine stays perf_dashboard's job.
+    canary_errors, replay_keys = _canary_errors(cells)
+    for program, speeds in cells.items():
+        for speed, entry in speeds.items():
+            native_out = stdout_to_bytes(
+                entry["native"].get("stdout")) \
+                if isinstance(entry.get("native"), dict) else None
+            for backend, cell in entry.items():
+                if not isinstance(cell, dict):
+                    continue
+                out = stdout_to_bytes(cell.get("stdout"))
+                if backend == "native":
+                    cell["stdout_byte_identical"] = out is not None
+                elif out is None or native_out is None:
+                    cell["stdout_byte_identical"] = None
+                else:
+                    cell["stdout_byte_identical"] = out == native_out
+                cell["stdout_replay_suspected"] = (
+                    (str(program), str(speed), str(backend))
+                    in replay_keys)
+    return {"programs": programs, "cells": cells, "meta": raw.get("meta", {}),
+            "canary": {"ok": verify_scaling_canary(cells)
+                       and not canary_errors,
+                       "errors": canary_errors}}
 
 
 def _metric_values(cells: dict, program: str, speed: str,
@@ -1187,7 +1312,11 @@ def build_nofib_scaling_dataset(
                     "throughput": size / ms,
                     "method": method,
                     "notes": note,
-                    "stdout": stdout,
+                    # INV-TEST-004 (w281-s5d): never copy native stdout
+                    # into a projected backend cell — that fabricated
+                    # byte-parity is exactly cached-output replay.
+                    # Unmeasured stdout stays None (unverifiable).
+                    "stdout": None,
                 }
             measurements[name][speed] = speed_entry
     return {

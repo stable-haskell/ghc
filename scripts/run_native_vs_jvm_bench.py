@@ -2772,10 +2772,20 @@ def verify_two_seed_canary(
     ignores its input -- the classic prebaked-stdout cheat). Mirrors the
     semantics of ``run_canonical_multibackend.verify_seeded_canary``;
     never raises (any failure fails closed to False).
+
+    Strictness (w281-s5d): EVERY distinct seed is executed and must
+    agree byte-for-byte; outputs must be pairwise distinct across
+    seeds on both sides; non-bytes stdout (``str``/``int``/``None``)
+    fails closed instead of raising; and the first seed is re-run
+    last on both sides and must reproduce its first bytes exactly,
+    which exposes cached-output replay (a side serving stale bytes
+    on repeat) that a single pass cannot see.
     """
     try:
         distinct: list[list[str]] = []
-        for argv in seed_argvs:
+        for argv in seed_argvs or []:
+            if isinstance(argv, (str, bytes)):
+                return False  # bare string is not an argv suffix list
             item = [str(token) for token in argv]
             if item not in distinct:
                 distinct.append(item)
@@ -2783,22 +2793,30 @@ def verify_two_seed_canary(
         return False
     if len(distinct) < 2:
         return False
-    first, second = distinct[0], distinct[1]
-    try:
-        native_outs = [run_native(list(first)), run_native(list(second))]
-        jvm_outs = [run_jvm(list(first)), run_jvm(list(second))]
-    except Exception:  # noqa: BLE001 - any launch failure fails closed
+
+    def _raw(run: Callable[[list[str]], bytes | None],
+             suffix: list[str]) -> bytes | None:
+        try:
+            out = run(list(suffix))
+        except Exception:  # noqa: BLE001 - launch failure fails closed
+            return None
+        if isinstance(out, (bytes, bytearray, memoryview)):
+            return bytes(out)
+        return None
+
+    native = [_raw(run_native, argv) for argv in distinct]
+    jvm = [_raw(run_jvm, argv) for argv in distinct]
+    # Cached-replay probe: repeat the first seed on both sides.
+    native.append(_raw(run_native, distinct[0]))
+    jvm.append(_raw(run_jvm, distinct[0]))
+    if any(out is None for out in (*native, *jvm)):
         return False
-    if any(out is None for out in (*native_outs, *jvm_outs)):
+    if native[-1] != native[0] or jvm[-1] != jvm[0]:
         return False
-    native = [bytes(out) for out in native_outs]
-    jvm = [bytes(out) for out in jvm_outs]
-    for native_out, jvm_out in zip(native, jvm):
-        if native_out != jvm_out:
-            return False
-    if native[0] == native[1]:
+    if any(n_out != j_out for n_out, j_out in zip(native[:-1], jvm[:-1])):
         return False
-    return jvm[0] != jvm[1]
+    return (len(set(native[:-1])) == len(native[:-1])
+            and len(set(jvm[:-1])) == len(jvm[:-1]))
 
 
 def build_bench_provenance(
