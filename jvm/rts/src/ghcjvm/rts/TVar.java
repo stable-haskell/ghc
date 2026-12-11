@@ -392,8 +392,11 @@ public final class TVar {
   /**
    * See Note [Two-Slot Direct Log Access].
    *
-   * <p>Zero-allocation snapshot append into the caller-known slot {@code
-   * 0} or {@code 1}: the exact {@link #appendSnapshotInto} SEQ-bracket loop
+   * <p>Zero-allocation snapshot append into the caller-known slot:
+   * {@code 0} or {@code 1} from the 2-slot entries, {@code 2} or {@code 3}
+   * from the W286-e05 4-slot entries ({@link StmTxn#appendSlotSmall} now
+   * stores all four slots; the 0-1 stores are unchanged): the exact
+   * {@link #appendSnapshotInto} SEQ-bracket loop
    * with the same bound and the same {@code commitLock} fallback (now
    * the cold outline {@link #appendSnapshotIntoSmallLocked}), storing
    * through {@link StmTxn#appendSlotSmall} instead of the 8-way {@code

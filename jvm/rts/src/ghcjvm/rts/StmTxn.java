@@ -835,6 +835,13 @@ public final class StmTxn {
       if (n <= 2) {
         return readSmall2(tv, n);
       }
+      // W286-e05: 3-4 TVar logs ride the direct-slot entry below (slots
+      // t2/t3 named directly) instead of the 8-way indexOf/snapValAt
+      // dispatch in readFlatGeneral; a miss on a full 4-slot log falls
+      // through to readFlatGeneral exactly as before.
+      if (n <= 4) {
+        return readSmall4(tv, n);
+      }
       return readFlatGeneral(tv);
     }
     return readSlow(tv);
@@ -913,6 +920,47 @@ public final class StmTxn {
     }
     note("stm-read");
     return j == 0 ? sr0 : sr1;
+  }
+
+  /**
+   * W286-e05 direct-slot read for logs of 3-4 TVars (see Note [Two-Slot
+   * Direct Log Access] in {@link TVar}, widened to four slots). Slots
+   * 0..3 are named directly (no 8-way {@code indexOf} / {@code
+   * snapValAt} dispatch); a miss with room appends through the
+   * slot-indexed snapshot path ({@link #appendSlotSmall} now covers
+   * slots 2-3) and returns the slot field directly. A miss on a full
+   * 4-slot log (the 5th distinct TVar) falls through to {@link
+   * #readFlatGeneral} and appends exactly as before. Same single-cap
+   * caller-verified gate, same trace note, same read-your-writes rule.
+   */
+  private Object readSmall4(TVar tv, int n) {
+    if (t0 == tv) {
+      note("stm-read");
+      return (writeMask & 1) != 0 ? w0 : sr0;
+    }
+    if (t1 == tv) {
+      note("stm-read");
+      return (writeMask & 2) != 0 ? w1 : sr1;
+    }
+    if (n > 2 && t2 == tv) {
+      note("stm-read");
+      return (writeMask & 4) != 0 ? w2 : sr2;
+    }
+    if (n > 3 && t3 == tv) {
+      note("stm-read");
+      return (writeMask & 8) != 0 ? w3 : sr3;
+    }
+    if (n == 4) {
+      return readFlatGeneral(tv);
+    }
+    int j = n;
+    if (singleCapMounted && RtsSwitchPoints.isSingleCarrierCapability()) {
+      tv.appendSnapshotIntoSingleCapSmall(this, j);
+    } else {
+      tv.appendSnapshotIntoSmall(this, j);
+    }
+    note("stm-read");
+    return j == 2 ? sr2 : sr3;
   }
 
   /**
@@ -1392,6 +1440,12 @@ public final class StmTxn {
         if (writeSmall2(tv, value, n)) {
           return;
         }
+      } else if (n <= 4) {
+        // W286-e05: 3-4 TVar logs ride writeSmall4 (direct slots t2/t3);
+        // a miss on a full 4-slot log delegates to writeFlatGeneral there.
+        if (writeSmall4(tv, value, n)) {
+          return;
+        }
       } else if (writeFlatGeneral(tv, value)) {
         return;
       }
@@ -1493,6 +1547,55 @@ public final class StmTxn {
   }
 
   /**
+   * W286-e05 direct-slot write for logs of 3-4 TVars (see {@link
+   * #readSmall4}). Hits store the slot field and set the write bit
+   * directly; a miss with room appends through the slot-indexed
+   * snapshot path and sets the new slot's write bit. A miss on a full
+   * 4-slot log delegates to {@link #writeFlatGeneral}, exactly as the
+   * pre-existing general entry did.
+   *
+   * @return always true (the miss-on-full case delegates)
+   */
+  private boolean writeSmall4(TVar tv, Object value, int n) {
+    if (t0 == tv) {
+      w0 = value;
+      writeMask |= 1;
+      return true;
+    }
+    if (t1 == tv) {
+      w1 = value;
+      writeMask |= 2;
+      return true;
+    }
+    if (n > 2 && t2 == tv) {
+      w2 = value;
+      writeMask |= 4;
+      return true;
+    }
+    if (n > 3 && t3 == tv) {
+      w3 = value;
+      writeMask |= 8;
+      return true;
+    }
+    if (n == 4) {
+      return writeFlatGeneral(tv, value);
+    }
+    if (singleCapMounted && RtsSwitchPoints.isSingleCarrierCapability()) {
+      tv.appendSnapshotIntoSingleCapSmall(this, n);
+    } else {
+      tv.appendSnapshotIntoSmall(this, n);
+    }
+    if (n == 2) {
+      w2 = value;
+      writeMask |= 4;
+    } else {
+      w3 = value;
+      writeMask |= 8;
+    }
+    return true;
+  }
+
+  /**
    * See Note [Two-Slot Direct Log Access] in {@link TVar}.
    *
    * <p>Slot-indexed append for the 2-slot entries above. Stores the
@@ -1508,14 +1611,29 @@ public final class StmTxn {
    * clear the same prefix.
    */
   void appendSlotSmall(int slot, TVar tv, long version, Object value) {
-    if (slot == 0) {
-      t0 = tv;
-      sv0 = version;
-      sr0 = value;
-    } else {
-      t1 = tv;
-      sv1 = version;
-      sr1 = value;
+    // W286-e05: widened from slots 0-1 to 0-3 for readSmall4/writeSmall4;
+    // the 0-1 stores are field-identical to the pre-widening two-way branch.
+    switch (slot) {
+      case 0 -> {
+        t0 = tv;
+        sv0 = version;
+        sr0 = value;
+      }
+      case 1 -> {
+        t1 = tv;
+        sv1 = version;
+        sr1 = value;
+      }
+      case 2 -> {
+        t2 = tv;
+        sv2 = version;
+        sr2 = value;
+      }
+      default -> {
+        t3 = tv;
+        sv3 = version;
+        sr3 = value;
+      }
     }
     inlineSize = slot + 1;
   }
@@ -1860,7 +1978,11 @@ public final class StmTxn {
     // identical; a doomed 1-2 TVar validation pays one ordered lock trip
     // instead of probe-plus-branch, and the fresh path saves the call
     // and its plain slot loads outright. Overflow logs keep the scan.
-    if (!(overflowReads == null && inlineSize <= 2) && readsStalePlain()) {
+    // W286-e05: the <=2 exemption widened to <=4 inline-only logs (same
+    // rationale: the authoritative under-lock check below still runs; the
+    // speculative plain pre-scan over 8 slot branches bought only a lock
+    // trip on doomed validations, paid on every fresh one).
+    if (!(overflowReads == null && inlineSize <= 4) && readsStalePlain()) {
       return false;
     }
     if (overflowReads == null) {
@@ -1868,6 +1990,10 @@ public final class StmTxn {
       // under zero-alloc ordered inline locks (see lockInlineN) — no union
       // set, no lock-order list.
       int n = inlineSize;
+      // W286-e05: 3-4 TVar logs validate over the 4-wide direct-slot lane.
+      if (n == 3 || n == 4) {
+        return validateSmall34(n);
+      }
       lockInlineN(n);
       try {
         return readsValidLocked();
@@ -1915,6 +2041,25 @@ public final class StmTxn {
       return readsValidLocked();
     } finally {
       unlockAll(locked);
+    }
+  }
+
+  /**
+   * W286-e05: authoritative validation for inline-only 3-4 TVar logs.
+   * Locks the slots in {@code lockOrderId} order ({@link #lockSmall34},
+   * zero allocation) and compares acquire loads {@link TVar#version}
+   * directly against {@code sv0..sv3} — the same short-circuit slot
+   * order as {@link #readsValidLocked}, without its 8-slot branch chain.
+   */
+  private boolean validateSmall34(int n) {
+    lockSmall34(n);
+    try {
+      return t0.version() == sv0
+          && t1.version() == sv1
+          && (n < 3 || t2.version() == sv2)
+          && (n < 4 || t3.version() == sv3);
+    } finally {
+      unlockSmall34(n);
     }
   }
 
@@ -2200,6 +2345,80 @@ public final class StmTxn {
     if (n > 0) {
       t0.commitLock.unlock();
     }
+  }
+
+  /**
+   * W286-e05: acquire the commit locks of inline slots {@code [0, n)} for
+   * {@code n} 3 or 4 in {@code lockOrderId} order with zero allocation.
+   * Selection runs over four cached locals only (the 8-wide {@link
+   * #lockInlineN} scans eight slots per round even for a 3-TVar log);
+   * ids are unique, so the order matches {@code lockInlineN} exactly.
+   * Partial acquisition is unwound by slot bit so a failed acquire never
+   * leaks a held lock. Release ({@link #unlockSmall34}) is reverse slot
+   * order, sound for reentrant {@code commitLock}s exactly as there.
+   */
+  private void lockSmall34(int n) {
+    TVar a2 = n > 2 ? t2 : null;
+    TVar a3 = n > 3 ? t3 : null;
+    long k2 = a2 == null ? Long.MAX_VALUE : a2.lockOrderId;
+    long k3 = a3 == null ? Long.MAX_VALUE : a3.lockOrderId;
+    int picked = 0;
+    try {
+      for (int round = 0; round < n; round++) {
+        long best = Long.MAX_VALUE;
+        int bi = -1;
+        if ((picked & 1) == 0 && t0.lockOrderId < best) {
+          best = t0.lockOrderId;
+          bi = 0;
+        }
+        if ((picked & 2) == 0 && t1.lockOrderId < best) {
+          best = t1.lockOrderId;
+          bi = 1;
+        }
+        if ((picked & 4) == 0 && k2 < best) {
+          best = k2;
+          bi = 2;
+        }
+        if ((picked & 8) == 0 && k3 < best) {
+          best = k3;
+          bi = 3;
+        }
+        switch (bi) {
+          case 0 -> t0.commitLock.lock();
+          case 1 -> t1.commitLock.lock();
+          case 2 -> a2.commitLock.lock();
+          case 3 -> a3.commitLock.lock();
+          default -> throw new AssertionError("lockSmall34: no unpicked slot");
+        }
+        picked |= (1 << bi);
+      }
+    } catch (Throwable t) {
+      if ((picked & 1) != 0) {
+        t0.commitLock.unlock();
+      }
+      if ((picked & 2) != 0) {
+        t1.commitLock.unlock();
+      }
+      if ((picked & 4) != 0) {
+        a2.commitLock.unlock();
+      }
+      if ((picked & 8) != 0) {
+        a3.commitLock.unlock();
+      }
+      throw t;
+    }
+  }
+
+  /** W286-e05: release {@link #lockSmall34} locks in reverse slot order. */
+  private void unlockSmall34(int n) {
+    if (n > 3) {
+      t3.commitLock.unlock();
+    }
+    if (n > 2) {
+      t2.commitLock.unlock();
+    }
+    t1.commitLock.unlock();
+    t0.commitLock.unlock();
   }
 
   /**
@@ -2688,6 +2907,13 @@ public final class StmTxn {
     if (n == 2 && trace == NO_TRACE) {
       return finishInline2();
     }
+    // W286-e05: dedicated 3-4 TVar inline commit (see finishInline34):
+    // fused plain stale probe, 4-wide ordered locks, direct-slot
+    // validation and publication. Traced 3-4 TVar commits ride
+    // finishInlineGeneral exactly as traced 1-2 TVar commits do.
+    if ((n == 3 || n == 4) && trace == NO_TRACE) {
+      return finishInline34(n);
+    }
     // W35B v2 (Gate-2): first-try 3-8 TVar commits go straight to the
     // ordered commit locks and validate authoritatively under them while
     // no concurrent invalidator can exist. W29Z-P3-T1 adds the
@@ -2815,6 +3041,71 @@ public final class StmTxn {
       unlockInlineN(n);
     }
     // D-028: owner wake posts only after the commit locks are released.
+    if (pending != null && !pending.isEmpty()) {
+      TVar.postRetryWakes(pending, trace);
+    }
+    return Outcome.COMMITTED;
+  }
+
+  /**
+   * W286-e05 dedicated 3-4 TVar inline commit. Same contract as {@link
+   * #finishInline}, {@link #finishInline1}, and {@link #finishInline2}
+   * restricted to {@code inlineSize} 3 or 4 with an overflow-free log:
+   * a fused plain-load stale probe (direct slot compares, no {@link
+   * #readsStalePlain} call), {@code lockOrderId}-ordered locks over four
+   * locals ({@link #lockSmall34}, zero array/sort/list allocation),
+   * authoritative acquire-load validation under the held locks, then
+   * direct-slot publication of the written slots through {@link
+   * TVar#publishWriteFused} (payload-before-version releases, lazily
+   * allocated deferred list presized in {@link TVar#publishWriteFused}
+   * by the write census, never allocated when nothing drains), and the
+   * same D-028 post-commit-lock wake posting. Validation and
+   * publication stay two separate passes under the held locks, so a
+   * late validation failure can never observe an early write. Production
+   * only ({@code NO_TRACE}, enforced by {@link #finishInline}); traced
+   * 3-4 TVar commits ride {@link #finishInlineGeneral} exactly as
+   * before. Generality is log cardinality only (INV-QUAL-006).
+   */
+  private Outcome finishInline34(int n) {
+    if (t0.versionPlain() != sv0
+        || t1.versionPlain() != sv1
+        || (n > 2 && t2.versionPlain() != sv2)
+        || (n > 3 && t3.versionPlain() != sv3)) {
+      note("stm-abort");
+      return Outcome.ABORTED;
+    }
+    lockSmall34(n);
+    List<TVar.Watch> deferred = null;
+    List<MessageWakeup> pending = null;
+    try {
+      if (t0.version() != sv0
+          || t1.version() != sv1
+          || (n > 2 && t2.version() != sv2)
+          || (n > 3 && t3.version() != sv3)) {
+        note("stm-abort");
+        return Outcome.ABORTED;
+      }
+      int wm = writeMask;
+      int census = Integer.bitCount(wm);
+      if ((wm & 1) != 0) {
+        deferred = t0.publishWriteFused(sv0, w0, deferred, census);
+      }
+      if ((wm & 2) != 0) {
+        deferred = t1.publishWriteFused(sv1, w1, deferred, census);
+      }
+      if ((wm & 4) != 0) {
+        deferred = t2.publishWriteFused(sv2, w2, deferred, census);
+      }
+      if ((wm & 8) != 0) {
+        deferred = t3.publishWriteFused(sv3, w3, deferred, census);
+      }
+      note("stm-commit");
+      if (deferred != null && !deferred.isEmpty()) {
+        pending = collectWakes(deferred);
+      }
+    } finally {
+      unlockSmall34(n);
+    }
     if (pending != null && !pending.isEmpty()) {
       TVar.postRetryWakes(pending, trace);
     }
@@ -3187,7 +3478,10 @@ public final class StmTxn {
    * sequences did. Never posts; the caller posts after unlock.
    */
   private static List<MessageWakeup> collectWakes(List<TVar.Watch> deferred) {
-    List<MessageWakeup> pending = new ArrayList<>();
+    // W286-e05: presize to the drained count (at most one wake per retry
+    // group, never more than drained watches) — one exact-size backing
+    // array instead of default-size growth on the watcher-drain path.
+    List<MessageWakeup> pending = new ArrayList<>(deferred.size());
     TVar.collectRetryWakes(deferred, pending);
     return pending;
   }
