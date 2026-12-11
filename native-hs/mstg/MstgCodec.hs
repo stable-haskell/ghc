@@ -17,6 +17,7 @@ module MstgCodec
   , roundTripTextBytes
   , thawAny
   , thawAnyLossless
+  , maxThawBytes
   , binaryMagic
   , stringToUtf8
   , utf8ToString
@@ -403,9 +404,18 @@ getInteger cursor = do
     then Left "invalid .bmstg integer sign"
     else do
       (len, cursor3) <- getU64 cursor2
-      (bytes, cursor4) <- takeBytes (fromIntegral len) cursor3
-      let mag = strictLeft (\acc byte -> (acc `shiftL` 8) .|. fromIntegral byte) 0 bytes
-      Right (if sign == 1 then 0 - mag else mag, cursor4)
+      -- Bound the Word64 length before the Int cast (w294-g01): a
+      -- hostile length past 'maxBound :: Int' previously wrapped
+      -- through 'fromIntegral' into a misleading negative-length
+      -- refusal (or, on a narrower host Int, a truncated take). The
+      -- frame is refused on the claimed length alone, mirroring
+      -- 'getLen', before any byte is consumed.
+      if len > fromIntegral (maxBound :: Int)
+        then Left ".bmstg integer length exceeds host Int"
+        else do
+          (bytes, cursor4) <- takeBytes (fromIntegral len) cursor3
+          let mag = strictLeft (\acc byte -> (acc `shiftL` 8) .|. fromIntegral byte) 0 bytes
+          Right (if sign == 1 then 0 - mag else mag, cursor4)
 
 getInt :: Cursor -> Either String (Int, Cursor)
 getInt cursor = do
@@ -880,10 +890,36 @@ getModule cursor = do
     , c10
     )
 
+-- | Hard input-size bound for one codec thaw (w294-g01; the same
+-- 256 MiB the pipe front doors enforce, see
+-- @UnifiedMstgPhasePipe.maxBmstgInputBytes@ and
+-- @ResumableIrPipeMain.maxPipeInputBytes@). The bound lives in the
+-- codec itself so every door built on 'thawBinary' \/ 'thawText'
+-- refuses an oversized stream on its length alone, before the
+-- cursor or the text tokenizer allocates in proportion to it --
+-- previously only the pipe doors checked, and a direct codec
+-- caller thawing an unbounded producer stream materialized the
+-- whole input (a 256 MiB+ text frame unpacked to a multi-gigabyte
+-- token list) before any refusal.
+maxThawBytes :: Int
+maxThawBytes = 268435456
+
+-- | Refuse a stream past 'maxThawBytes' (pure in the length, so the
+-- refusal itself allocates nothing).
+thawLengthChecked :: BS.ByteString -> Either String ()
+thawLengthChecked bytes
+  | BS.length bytes > maxThawBytes =
+      Left ("stream length " ++ show (BS.length bytes)
+        ++ " exceeds bound " ++ show maxThawBytes)
+  | otherwise = Right ()
+
 -- | Bounds-checked binary thaw: magic + version check, then exactly one
 -- module with no trailing bytes.
 thawBinary :: BS.ByteString -> Either String MstgModule
 thawBinary bytes
+  | BS.length bytes > maxThawBytes =
+      Left ("stream length " ++ show (BS.length bytes)
+        ++ " exceeds bound " ++ show maxThawBytes)
   | BS.take (BS.length binaryMagic) bytes /= binaryMagic =
       Left (if BS.take 5 bytes == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47]
               then "bad .bmstg magic/version (want BMSTG\\x03\\x00\\x00)"
@@ -1315,12 +1351,26 @@ scanNumber input = do
          in Right (TInt (if neg then 0 - n else n), more)
   where
     -- Total decimal parse over 'span isDigit'-checked input: each
-    -- character is provably '0'..'9', so the fold cannot fail.
-    -- 'read' is banned (INV-QUAL-004 partial Prelude).
+    -- character is provably '0'..'9', and 'digitVal' is a total
+    -- range-free case split (w294-g01) instead of 'fromEnum'
+    -- arithmetic on the unchecked character, so no input can make
+    -- the fold produce a nonsense digit. 'read' is banned
+    -- (INV-QUAL-004 partial Prelude).
     digitsValue :: String -> Integer
     digitsValue = go 0
     go acc [] = acc
-    go acc (d : ds) = go (acc * 10 + toInteger (fromEnum d - fromEnum '0')) ds
+    go acc (d : ds) = go (acc * 10 + toInteger (digitVal d)) ds
+    digitVal '0' = 0 :: Int
+    digitVal '1' = 1
+    digitVal '2' = 2
+    digitVal '3' = 3
+    digitVal '4' = 4
+    digitVal '5' = 5
+    digitVal '6' = 6
+    digitVal '7' = 7
+    digitVal '8' = 8
+    digitVal '9' = 9
+    digitVal _other = 0
 
 scanStr :: String -> [Char] -> Either String (String, String)
 scanStr [] _ = Left "unterminated .mstg string"
@@ -1368,10 +1418,32 @@ isHex c = isDigit c || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 hexVal :: String -> Int
 hexVal = strictLeft (\acc c -> acc * 16 + hexDigit c) 0
   where
-    hexDigit c
-      | isDigit c = ord c - ord '0'
-      | c >= 'a' && c <= 'f' = ord c - ord 'a' + 10
-      | otherwise = ord c - ord 'A' + 10
+    -- Total range-free case split (w294-g01): callers guard with
+    -- 'isHex', so the wildcard fallback is unreachable, and no
+    -- unchecked character arithmetic remains.
+    hexDigit '0' = 0 :: Int
+    hexDigit '1' = 1
+    hexDigit '2' = 2
+    hexDigit '3' = 3
+    hexDigit '4' = 4
+    hexDigit '5' = 5
+    hexDigit '6' = 6
+    hexDigit '7' = 7
+    hexDigit '8' = 8
+    hexDigit '9' = 9
+    hexDigit 'a' = 10
+    hexDigit 'b' = 11
+    hexDigit 'c' = 12
+    hexDigit 'd' = 13
+    hexDigit 'e' = 14
+    hexDigit 'f' = 15
+    hexDigit 'A' = 10
+    hexDigit 'B' = 11
+    hexDigit 'C' = 12
+    hexDigit 'D' = 13
+    hexDigit 'E' = 14
+    hexDigit 'F' = 15
+    hexDigit _other = 0
 
 -- | Maximum S-expression nesting admitted by the text thaw path
 -- (w286-g09; mirrors the binary 'maxFrameDepth' budget). The binary
@@ -1404,8 +1476,12 @@ parseListD depth toks acc = do
   parseListD depth more (node : acc)
 
 -- | Canonical S-expression thaw (strict UTF-8, single module, no trailing).
+-- The 'maxThawBytes' bound runs first (w294-g01): an oversized text
+-- stream refuses on its length alone and never reaches the
+-- 'BS.unpack' \/ tokenizer allocation.
 thawText :: BS.ByteString -> Either String MstgModule
 thawText bytes = do
+  thawLengthChecked bytes
   text <- utf8Decode (BS.unpack bytes)
   toks <- tokenize text
   (node, rest) <- parseSExp toks

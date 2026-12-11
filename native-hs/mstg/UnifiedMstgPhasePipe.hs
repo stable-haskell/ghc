@@ -384,15 +384,21 @@ planStops opts
 
 -- | Decode canonical MSTG S-expression bytes. Both @.mstg@ and
 -- @.mstg.sexpr@ spellings decode here: they are the same canonical
--- bytes ('freezeText').
+-- bytes ('freezeText'). The 'maxBmstgInputBytes' bound runs before
+-- the thaw (w294-g01), matching 'decodeBmstgBytes': previously this
+-- door (and 'decodeJstgBytes' below) thawed unbounded text, so an
+-- oversized @.mstg@ stream materialized in the tokenizer before
+-- any refusal, bypassing the bound every binary door enforces.
 decodeMstgBytes :: BS.ByteString -> Either String MstgModule
-decodeMstgBytes = thawText
+decodeMstgBytes bytes = bmstgLengthChecked (BS.length bytes) >> thawText bytes
 
 -- | Adapt a @.jstg@\/@.jstg.json@ document to MSTG under the target
 -- profile. JSTG inputs are admitted under the finite boot-archive
--- envelope, exactly like the Phase-0 driver.
+-- envelope, exactly like the Phase-0 driver. The same length bound
+-- runs first (w294-g01, see 'decodeMstgBytes').
 decodeJstgBytes :: TargetProfile -> BS.ByteString -> Either String MstgModule
 decodeJstgBytes profile bytes = do
+  bmstgLengthChecked (BS.length bytes)
   text <- utf8ToString bytes
   val <- parseJson text
   doc <- readAstDocWithEnvelope bootArchiveAstEnvelope val

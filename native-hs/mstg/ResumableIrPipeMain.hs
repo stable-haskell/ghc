@@ -45,11 +45,13 @@
 module Main (main) where
 
 import qualified Data.ByteString as BS
-import Control.Exception (IOException, catch)
+import Control.Exception (IOException, bracket, catch)
 import Data.Maybe (fromMaybe)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
-import System.IO (hFlush, hPutStrLn, hSetBinaryMode, stderr, stdin, stdout)
+import System.IO
+  ( Handle, IOMode (..), hClose, hFlush, hPutStrLn, hSetBinaryMode
+  , openBinaryFile, stderr, stdin, stdout )
 import DualWireCodec
 import qualified Jstg.Ast as Ast
 import LlvmBitcodeWriter (encodeModule)
@@ -138,7 +140,37 @@ parseArgs args = do
                     Just (Left e) -> go ph op inf outf li lo fm dm lv (firstTo bd e) tg en rest
                     Nothing -> go ph op inf outf (li || a == "--lint")
                       (lo || a == "--lower-next") (fm || a == "--from-mstg")
-                      (dm || a == "--dump-mstg") lv bd tg en rest
+                      (dm || a == "--dump-mstg") lv (noteBad bd a) tg en rest
+    -- See Note [W294 fail-closed pipe flags]: a dash-prefixed argv
+    -- word this walk does not recognize is recorded as the parse
+    -- error instead of being silently dropped. Previously a typo
+    -- such as @--bogus-flag@ (or @--ligar@ for @--lint@) was ignored
+    -- and the stage ran successfully without the operator's flag --
+    -- a fail-open door no other stage of the
+    -- @ghc | ghc | ghc@ chain has ('parsePipeArgs' in
+    -- "UnifiedMstgPhasePipe" refuses unknown @-@ flags). The
+    -- multi-module spellings consumed by 'scanMultiMods' and the
+    -- bare boolean flags handled above are known; a lone @-@ (the
+    -- stdin convention) and non-dash positionals stay ignored, as
+    -- before.
+    noteBad :: Maybe String -> String -> Maybe String
+    noteBad (Just e) _arg = Just e
+    noteBad Nothing arg
+      | unknownDash arg = Just ("unknown pipe flag: " ++ arg)
+      | otherwise = Nothing
+    unknownDash :: String -> Bool
+    unknownDash arg =
+      "-" `isPrefixOf'` arg && arg /= "-" && arg /= "--"
+        && arg `notElem` knownBoolFlags
+        && not ("--from-mstg-mod=" `isPrefixOf'` arg)
+        && not ("--entry-module=" `isPrefixOf'` arg)
+      where
+        knownBoolFlags =
+          [ "--lint", "--lower-next", "--from-mstg", "--dump-mstg"
+          , "--from-mstg-mod", "--entry-module" ]
+        isPrefixOf' [] _sub = True
+        isPrefixOf' _sub [] = False
+        isPrefixOf' (x : xs) (y : ys) = x == y && isPrefixOf' xs ys
     -- See Note [W272 pipe opt levels]: @-O0@/@-O1@/@-O2@ (plus @-O@ and
     -- the @--opt-mstg[@=all|none@] spellings) are the accepted level
     -- door; any other @-O*@ or @--opt-mstg=*@ refuses fail-closed
@@ -215,28 +247,41 @@ parseArgs args = do
 maxPipeInputBytes :: Int
 maxPipeInputBytes = 268435456
 
--- | Read stdin in binary mode, chunked and bounded (see
--- 'maxPipeInputBytes'): chunks are consed and concatenated once,
--- and past the bound the stage exits nonzero with nothing on
--- stdout, before any phase thaw runs.
-readStdin :: IO BS.ByteString
-readStdin = do
-  hSetBinaryMode stdin True
-  chunks <- go 0 []
-  return (BS.concat (reverse chunks))
+-- | Read one handle in binary mode, chunked and bounded (see
+-- 'maxPipeInputBytes'): chunks are consed and concatenated once;
+-- past the bound the reader stops consuming and returns 'Left'
+-- instead of materializing the rest of an unbounded producer.
+-- Shared by the stdin door and the @--from-mstg-mod@ file members
+-- (w294-g01) so both legs of a composed stage enforce the same
+-- bound -- previously the file members used an unbounded
+-- 'BS.readFile', so a multi-gigabyte member file bypassed the
+-- stdin bound entirely and was fully materialized before thaw.
+readBoundedHandle :: Handle -> IO (Either String BS.ByteString)
+readBoundedHandle h = do
+  chunksE <- go 0 []
+  return (BS.concat . reverse <$> chunksE)
   where
     go total acc = do
-      chunk <- BS.hGet stdin 65536
+      chunk <- BS.hGet h 65536
       if BS.null chunk
-        then return acc
+        then return (Right acc)
         else
           let total' = total + BS.length chunk
           in if total' > maxPipeInputBytes
-               then hPutStrLn stderr
-                      ("ghc-ir-pipe: stdin stream exceeds bound "
-                        ++ show maxPipeInputBytes ++ " bytes")
-                      >> exitFailure
+               then return (Left ("stream exceeds bound "
+                      ++ show maxPipeInputBytes ++ " bytes"))
                else go total' (chunk : acc)
+
+-- | Read stdin in binary mode, chunked and bounded (see
+-- 'maxPipeInputBytes'): past the bound the stage exits nonzero
+-- with nothing on stdout, before any phase thaw runs.
+readStdin :: IO BS.ByteString
+readStdin = do
+  hSetBinaryMode stdin True
+  result <- readBoundedHandle stdin
+  case result of
+    Left e -> hPutStrLn stderr ("ghc-ir-pipe: stdin " ++ e) >> exitFailure
+    Right bytes -> return bytes
 
 -- | Write exact artifact bytes to stdout in binary mode and flush,
 -- so a @.bmstg@\/@.mstg@ stream or target artifact reaches the next
@@ -269,11 +314,18 @@ thawCmm SExpr bs = parseSTree (bytesToString bs) >>= fromTree
 
 -- | Target profile for the MSTG stages: @llvm@ selects the LLVM
 -- Phase B profile; @jvm@ (and an absent target on the IR-to-IR
--- stages) selects JVM 25. @emit-target@ validates the target
--- strictly before emission (see 'emitTargetBytes').
-profileForTarget :: String -> TargetProfile
-profileForTarget "llvm" = llvmPhaseBProfile
-profileForTarget _other = jvm25Profile
+-- stages) selects JVM 25. Any other spelling refuses fail-closed
+-- (w294-g01): previously every unknown spelling silently defaulted
+-- to the JVM profile, so a typo such as @--target=llv@ on an
+-- @opt-mstg@ stage optimized under the wrong profile and exited
+-- zero instead of refusing. 'emit-target' validates its target
+-- strictly as well (see 'emitTargetBytes').
+profileForTarget :: String -> Either String TargetProfile
+profileForTarget "" = Right jvm25Profile
+profileForTarget "jvm" = Right jvm25Profile
+profileForTarget "llvm" = Right llvmPhaseBProfile
+profileForTarget other =
+  Left ("unknown --target " ++ show other ++ " (want jvm|llvm)")
 
 -- | Thaw @stg-to-mstg@ input: a post-unarise @BUST@ module directly,
 -- or a pre-unarise @BSTG@ module unarised in-pipe (the canonical
@@ -393,15 +445,16 @@ resolvePipeOptPasses cfg
 -- absent level or @-O0@ is the identity; level >= 1 runs the
 -- default pipeline. Lint follows @--lint@ exactly as before.
 runStageOpt :: Cfg -> MstgModule -> Either String MstgModule
-runStageOpt cfg mm = case stagePasses of
-    [] -> Right mm
-    passes ->
-      let env = (defaultOptEnv (profileForTarget (cfgTarget cfg)))
-            { envLint = cfgLint cfg }
-      in case runMstgPipeline env passes mm of
-           Left errs -> Left
-             ("opt-mstg lint failed: " ++ unlines (map show errs))
-           Right mm2 -> Right mm2
+runStageOpt cfg mm = case profileForTarget (cfgTarget cfg) of
+    Left e -> Left e
+    Right prof -> case stagePasses of
+      [] -> Right mm
+      passes ->
+        let env = (defaultOptEnv prof) { envLint = cfgLint cfg }
+        in case runMstgPipeline env passes mm of
+             Left errs -> Left
+               ("opt-mstg lint failed: " ++ unlines (map show errs))
+             Right mm2 -> Right mm2
   where
     stagePasses = case cfgOptLevel cfg of
       Just 0 -> []
@@ -538,10 +591,10 @@ runCfg cfg = do
       Right m -> do
         if cfgLint cfg then checkLint "core" (coreLint m) else return ()
         if cfgLowerNext cfg
-          then do
-            let stg = coreToStg (applyOpts coreToDos m)
-            emitOut (cfgOutFmt cfg)
-              (renderOut (cfgOutFmt cfg) "BSTG" (toTree stg))
+          then case applyOpts coreToDos m of
+            Left e -> failEth e
+            Right m2 -> emitOut (cfgOutFmt cfg)
+              (renderOut (cfgOutFmt cfg) "BSTG" (toTree (coreToStg m2)))
           else do
             passes <- either failEth return
               (installToDos (cfgOpts cfg) coreToDos)
@@ -555,11 +608,13 @@ runCfg cfg = do
       Right m -> do
         if cfgLint cfg then checkLint "stg" (stgLint m) else return ()
         if cfgLowerNext cfg
-          then case unariseStg (applyOpts stgToDos m) of
-            Left e -> hPutStrLn stderr ("ghc-ir-pipe: " ++ e)
-              >> exitFailure
-            Right u -> emitOut (cfgOutFmt cfg)
-              (renderOut (cfgOutFmt cfg) "BUST" (toTree u))
+          then case applyOpts stgToDos m of
+            Left e -> failEth e
+            Right m2 -> case unariseStg m2 of
+              Left e -> hPutStrLn stderr ("ghc-ir-pipe: " ++ e)
+                >> exitFailure
+              Right u -> emitOut (cfgOutFmt cfg)
+                (renderOut (cfgOutFmt cfg) "BUST" (toTree u))
           else do
             passes <- either failEth return
               (installToDos (cfgOpts cfg) stgToDos)
@@ -573,10 +628,10 @@ runCfg cfg = do
       Right m -> do
         if cfgLint cfg then checkLint "ustg" (ustgLint m) else return ()
         if cfgLowerNext cfg
-          then do
-            let cmm = ustgToCmm (applyOpts ustgToDos m)
-            emitOut (cfgOutFmt cfg)
-              (renderOut (cfgOutFmt cfg) "BCMM" (toTree cmm))
+          then case applyOpts ustgToDos m of
+            Left e -> failEth e
+            Right m2 -> emitOut (cfgOutFmt cfg)
+              (renderOut (cfgOutFmt cfg) "BCMM" (toTree (ustgToCmm m2)))
           else do
             passes <- either failEth return
               (installToDos (cfgOpts cfg) ustgToDos)
@@ -632,23 +687,25 @@ runCfg cfg = do
       Left e -> failEth e
       Right u -> do
         if cfgLint cfg then checkLint "ustg" (ustgLint u) else return ()
-        case fromJstgDoc (profileForTarget (cfgTarget cfg))
-               (ustgToJstgDoc u) of
+        case profileForTarget (cfgTarget cfg) of
           Left e -> failEth e
-          Right mm -> case runStageOpt cfg mm of
+          Right prof -> case fromJstgDoc prof (ustgToJstgDoc u) of
             Left e -> failEth e
-            Right mm2 -> emitBytes (freezeMstg (cfgOutFmt cfg) mm2)
-    "opt-mstg" -> case resolvePipeOptPasses cfg of
+            Right mm -> case runStageOpt cfg mm of
+              Left e -> failEth e
+              Right mm2 -> emitBytes (freezeMstg (cfgOutFmt cfg) mm2)
+    "opt-mstg" -> case profileForTarget (cfgTarget cfg) of
       Left e -> failEth e
-      Right passes -> case thawPipeStage cfg (null passes) raw of
+      Right prof -> case resolvePipeOptPasses cfg of
         Left e -> failEth e
-        Right mm ->
-          let env = (defaultOptEnv (profileForTarget (cfgTarget cfg)))
-                { envLint = cfgLint cfg }
-          in case runMstgPipeline env passes mm of
-               Left errs -> failEth
-                 ("opt-mstg lint failed: " ++ unlines (map show errs))
-               Right mm2 -> emitBytes (freezeMstg (cfgOutFmt cfg) mm2)
+        Right passes -> case thawPipeStage cfg (null passes) raw of
+          Left e -> failEth e
+          Right mm ->
+            let env = (defaultOptEnv prof) { envLint = cfgLint cfg }
+            in case runMstgPipeline env passes mm of
+                 Left errs -> failEth
+                   ("opt-mstg lint failed: " ++ unlines (map show errs))
+                 Right mm2 -> emitBytes (freezeMstg (cfgOutFmt cfg) mm2)
     -- See Note [Multi-module pipe emit]: with '--from-mstg-mod'
     -- members the LLVM leg lowers one whole-program document
     -- (every member's items concatenated under the entry module);
@@ -731,9 +788,21 @@ runCfg cfg = do
         then emitBytes img
         else failEth "llvm: emitted bitcode lacks BC magic"
       where
+        -- Bounded chunked member read (w294-g01): file members now
+        -- enforce the same 'maxPipeInputBytes' bound as stdin via
+        -- 'readBoundedHandle', stopping past the bound instead of
+        -- materializing an unbounded member file in 'BS.readFile'.
         readMember (name, path)
           | path == "-" = pure (name, raw)
-          | otherwise = (name,) <$> BS.readFile path `catch`
+          | otherwise = readMemberFile name path
+        readMemberFile name path =
+          bracket (openBinaryFile path ReadMode) hClose
+            (\h -> readBoundedHandle h >>= \result -> case result of
+              Left e -> failEth
+                ("emit-target: cannot read member " ++ name ++ " ("
+                  ++ path ++ "): " ++ e)
+              Right bytes -> pure (name, bytes))
+            `catch`
               (\(e :: IOException) -> failEth
                 ("emit-target: cannot read member " ++ name ++ " (" ++ path
                   ++ "): " ++ show e))
@@ -742,10 +811,15 @@ runCfg cfg = do
           Right mm -> case toJstgDoc mm of
             Left e -> Left ("emit-target: member " ++ name ++ ": bridge: " ++ e)
             Right doc -> Right doc
-    applyOpts :: [IrToDo ir] -> ir -> ir
+    -- --lower-next opt installation fails closed (w294-g01):
+    -- previously an unknown --opt pass on a lowering leg was
+    -- silently dropped and the unoptimized module lowered
+    -- successfully, unlike the non-lowering legs which refuse via
+    -- 'installToDos' + 'failEth'. The error now propagates.
+    applyOpts :: [IrToDo ir] -> ir -> Either String ir
     applyOpts todos m = case installToDos (cfgOpts cfg) todos of
-      Right passes -> runToDos passes m
-      Left _ -> m
+      Right passes -> Right (runToDos passes m)
+      Left e -> Left e
 
 {-
 Note [B3 Mstg Omni Perf]
@@ -805,6 +879,23 @@ empty stdout), the header gate also refuses truncated magic prefixes
 @mstg@ text re-emits bit-exact in its own format. Pinned by
 @test_goal0037_w282_resumable_ir_roundtrip_triad.py@ and the
 @mstgPipeChecks@ section of @ResumableIrCheck@.
+-}
+
+{-
+Note [W294 fail-closed pipe composition]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Composability is only sound if every stage refuses what it does not
+understand instead of silently succeeding differently: an unknown
+dash flag (a typo for @--lint@, say) now refuses at parse time
+rather than being dropped by the argv walk; an unknown
+@--target=@ spelling on the MSTG-bearing stages refuses instead of
+defaulting to the JVM profile; a @--lower-next@ leg refuses an
+unknown @--opt=@ pass instead of lowering the unoptimized module;
+and a @--from-mstg-mod@ file member is read through the same
+bounded chunked door as stdin instead of an unbounded
+'BS.readFile'. Canonical streams and accepted spellings are
+byte-identical to before. Pinned by
+@test_goal0037_w294_resumable_ir_pipe_triad.py@.
 -}
 
 {-
