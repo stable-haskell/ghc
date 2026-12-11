@@ -37,6 +37,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   {@code (int32..)->int32}; {@code ccall __hscore_ftruncate}, unsafe,
  *   {@code (int32,int64,void#)->int32} (the label is the {@code __hscore_}
  *   wrapper, HsBase.h:281, which calls {@code ftruncate(2)}).</li>
+ *   <li>w284 {@code fsync} row: {@code c_fsync} ({@code (int32,void#)->int32}),
+ *   the {@code hFlush} FileHandle leg ({@code doFlush} syncs after the
+ *   buffered write drain); see {@link #fsync(long)}.</li>
  *   <li>W250 {@code open} row: {@code ccall __hscore_open}, safe and
  *   interruptible, {@code (addr,int32,word32,void#)->int32} (the label is
  *   the {@code __hscore_} wrapper, HsBase.h, which calls {@code
@@ -217,7 +220,7 @@ public final class PosixFdOps {
   /** Frozen symbol rows, dispatch order. */
   private static final String[] NAMES = {
     "read", "lseek", "close", "dup", "dup2", "ftruncate", "write",
-    "open", "fcntl", "fcntl", "isatty", "poll",
+    "open", "fcntl", "fcntl", "isatty", "poll", "fsync",
   };
 
   private static final int READ = 0;
@@ -237,6 +240,8 @@ public final class PosixFdOps {
   private static final int ISATTY = 10;
   // w275: libc poll(2) (int poll(struct pollfd*, nfds_t, int)).
   private static final int POLL = 11;
+  // w284: libc fsync(2) (int fsync(int)), the hFlush doFlush leg.
+  private static final int FSYNC = 12;
 
   /** Downcall descriptors in dispatch order; 64-bit off_t/size_t. */
   private static final FunctionDescriptor[] DESCRIPTORS = {
@@ -274,6 +279,8 @@ public final class PosixFdOps {
     // short events, short revents) on both pinned profiles.
     FunctionDescriptor.of(
         ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
+    // int fsync(int)
+    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
   };
 
   /**
@@ -287,6 +294,7 @@ public final class PosixFdOps {
     {Linker.Option.firstVariadicArg(2)},
     {},
     {Linker.Option.firstVariadicArg(2)},
+    {},
     {},
     {},
   };
@@ -915,6 +923,37 @@ public final class PosixFdOps {
       throw e;
     } catch (Throwable t) {
       throw failed("ftruncate", t);
+    }
+  }
+
+  /**
+   * {@code int fsync(int fd)}: the {@code hFlush} {@code doFlush} leg for
+   * FileHandles (buffered bytes are drained by the Haskell handle layer
+   * first, exactly like native; this leg only forces kernel writeback).
+   * On fd 1 the coalesced stdout buffer drains first, like {@link #close},
+   * so a sync never overtakes pending bytes. Success preserves errno;
+   * failure (negative or bad fd) sets the cell from the capture.
+   *
+   * @return 0, or -1 with errno set
+   */
+  public static int fsync(long fd) {
+    MallocOps.flushCStdioIfNeeded();
+    if (fd == 1L) {
+      DeviceWrite.flushStdout();
+    }
+    MethodHandle h = handle(FSYNC, "fsync");
+    int ifd = checkedFd(fd, "fsync");
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      int rc = (int) h.invokeExact(state, ifd);
+      if (rc != 0) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("fsync", t);
     }
   }
 
@@ -1636,7 +1675,9 @@ public final class PosixFdOps {
    * {@code POLLIN|POLLHUP} — classify with {@link DevicePoll}). The
    * span is output-validated ({@code nfds * 8} bytes) before the call;
    * negative {@code nfds} or an overflowing byte count refuses loudly
-   * with no syscall. Negative timeouts canonicalize to {@code -1}
+   * with no syscall. {@code nfds == 0} with a null Addr is the C sleep
+   * shape ({@code poll(NULL, 0, timeout)}): the kernel call runs over a
+   * null segment and answers 0 at the deadline (w284). Negative timeouts canonicalize to {@code -1}
    * (infinite) and oversized finite timeouts clamp to the C int
    * ceiling, exactly like {@link DevicePoll#clampPollMillis}.
    *
@@ -1653,7 +1694,10 @@ public final class PosixFdOps {
       throw refusePollNfds(nfds);
     }
     MethodHandle h = handle(POLL, "poll");
-    MemorySegment set = storageSlice(fds, bytes, "poll", true);
+    // w284: nfds==0 + null Addr is the C sleep shape, not a refusal.
+    MemorySegment set = (nfds == 0L && fds == null)
+        ? MemorySegment.NULL
+        : storageSlice(fds, bytes, "poll", true);
     int timeout = (int) DevicePoll.clampPollMillis(timeoutMs);
     MemorySegment state = ERRNO_STATE.get();
     try {

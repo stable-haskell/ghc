@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-import java.io.FileDescriptor;
-import java.io.FileInputStream;
-import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.util.concurrent.locks.LockSupport;
 
@@ -22,20 +20,19 @@ import java.util.concurrent.locks.LockSupport;
  * guessing). {@code isSock} is ignored, matching the POSIX C branch.
  *
  * <ul>
- *   <li>Write-poll of fd 1/2 answers 1 immediately. Pipe capacity is not
- *       inspected: a full pipe answers 1 where C with {@code msecs == 0}
- *       answers 0 (documented boundary).</li>
- *   <li>Read-poll of fd 0 answers whether input bytes are available, waiting
- *       up to {@code msecs} ({@code msecs < 0} waits until ready). A native
- *       {@code poll(2)} probe (zero timeout, once per wait slice) refines
- *       the shapes {@code available()} cannot tell apart: a closed pipe at
- *       EOF arrives as {@code POLLIN|POLLHUP} and is ready at once — even
- *       for an infinite wait, which previously never returned there —
- *       while a {@code POLLHUP}-only or {@code POLLNVAL}-only shape (the
+ *   <li>Write-poll of fd 1/2 and read-poll of fd 0 both run a real native
+ *       {@code poll(2)} probe (zero timeout, once per wait slice) waiting
+ *       up to {@code msecs} ({@code msecs < 0} waits until ready; w284: a
+ *       full pipe now answers 0 at {@code msecs == 0} like C instead of a
+ *       blind ready). A closed pipe at EOF arrives as
+ *       {@code POLLIN|POLLHUP} and is ready at once — even for an infinite
+ *       wait, which previously never returned there — while a
+ *       {@code POLLHUP}-only or {@code POLLNVAL}-only shape (the
  *       {@code /dev/null} shapes) carries no data/error bit and stays
  *       not-ready, matching the {@code FdWaitOps} c-literal classification.
- *       Where no native
- *       leg exists the probe falls back to {@code available() > 0}.</li>
+ *       The probe binds through the frozen {@link PosixLibcLookup}
+ *       candidates only; with no native leg the poll refuses loudly
+ *       instead of guessing from {@code available()} (w284).</li>
  *   <li>Read-poll of fd 1/2 and write-poll of fd 0 are loud faults: C answers
  *       there vary by object kind and v3 refuses rather than emulates.</li>
  * </ul>
@@ -148,9 +145,6 @@ public final class DevicePoll {
   /** Nanoseconds per millisecond, for deadline arithmetic. */
   private static final long NANOS_PER_MILLI = 1_000_000L;
 
-  /** One stream on fd 0, for availability probes. Never closed. */
-  private static final FileInputStream IN = new FileInputStream(FileDescriptor.in);
-
   /**
    * @param fd file descriptor; only 0, 1 and 2 are this row
    * @param write nonzero to poll for writing, zero to poll for reading
@@ -173,30 +167,37 @@ public final class DevicePoll {
       if (fd == 0L) {
         throw fault(POLL_WRITE_FD0);
       }
-      return 1L;
+      return waitReady(fd, (short) POLLOUT, true, clampPollMillis(msecs));
     }
     if (fd != 0L) {
       throw refusePollRead(fd);
     }
-    // w188-04: canonicalize first so every negative is one infinite shape
-    // and every oversized finite budget is one clamped shape.
-    long budget = clampPollMillis(msecs);
+    return waitReady(fd, (short) POLLIN, false, clampPollMillis(msecs));
+  }
+
+  /**
+   * Shared bounded wait over zero-timeout native probe slices (w284: both
+   * directions probe the kernel; no {@code available()} guessing). A
+   * probe miss (timeout/error shape, {@code revents == -1}) is not-ready,
+   * never a false ready; readiness uses the read mask
+   * ({@code POLLIN|POLLERR}) or the write mask
+   * ({@code POLLOUT|POLLHUP|POLLERR}) respectively. Errno is preserved on
+   * 1/0; an interrupt answers -1 with {@code EINTR}, flag kept.
+   */
+  private static long waitReady(long fd, short events, boolean write, long budget) {
+    if (POLL_PROBE == null) {
+      throw refuseNoProbe();
+    }
     long deadline = budget > 0L ? deadlineAfter(budget) : 0L;
-    // Zero-timeout native probe distinguishes closed-pipe EOF
-    // (POLLIN|POLLHUP, ready) from a not-ready fd, which available()
-    // alone cannot: both read 0 there.
     try (Arena arena = Arena.ofConfined()) {
-      MemorySegment set = POLL_PROBE == null ? null : arena.allocate(8L);
-      if (set != null) {
-        set.set(ValueLayout.JAVA_INT, 0L, 0);
-        set.set(ValueLayout.JAVA_SHORT, 4L, (short) POLLIN);
-      }
+      MemorySegment set = arena.allocate(8L);
+      set.set(ValueLayout.JAVA_INT, 0L, (int) fd);
+      set.set(ValueLayout.JAVA_SHORT, 4L, events);
       for (;;) {
-        int revents = set == null ? -1 : pollProbeRevents(set);
+        int revents = pollProbeRevents(set);
         // POLLNVAL-only (the Darwin /dev/null shape) is not readiness and
-        // not an error on this row: pollReadReady rejects it, so the wait
-        // runs to its deadline exactly as the available() probe did.
-        if (revents >= 0 ? pollReadReady(revents) : availableStdin()) {
+        // not an error on this row: the wait runs to its deadline.
+        if (revents >= 0 && (write ? pollIsReady(revents, true) : pollReadReady(revents))) {
           return 1L;
         }
         if (budget == 0L) {
@@ -217,23 +218,15 @@ public final class DevicePoll {
           return -1L;
         }
       }
-    } catch (IOException ex) {
-      DeviceErrno.set(DeviceErrno.EBADF);
-      return -1L;
     }
   }
 
-  /** {@code available() > 0} fallback probe (false at end of input). */
-  private static boolean availableStdin() throws IOException {
-    return IN.available() > 0;
-  }
-
   /**
-   * One zero-timeout native {@code poll(2)} probe of fd 0 for reading.
+   * One zero-timeout native {@code poll(2)} probe of the prepared set.
    * Returns the {@code revents} word when the call reports a hit, {@code
-   * -1} on timeout/error/throwable (callers fall back to {@code
-   * available()}); never consumes input and sets no errno (-1 shapes are
-   * indistinguishable from not-ready here, never a false ready).
+   * -1} on timeout/error/throwable; never consumes input and sets no
+   * errno (-1 shapes are indistinguishable from not-ready here, never a
+   * false ready).
    */
   private static int pollProbeRevents(MemorySegment set) {
     try {
@@ -248,24 +241,30 @@ public final class DevicePoll {
     }
   }
 
-  /** Lazily-resolved libc {@code poll} downcall for the fd-0 probe, or null. */
+  /**
+   * Frozen-candidate libc {@code poll} downcall for the probe, or null
+   * when no candidate provides it (w284: explicit absolute paths via
+   * {@link PosixLibcLookup} only — never the loader-search default).
+   */
   @SuppressWarnings("restricted")
   private static java.lang.invoke.MethodHandle pollProbeHandle() {
-    try {
-      MemorySegment sym = Linker.nativeLinker().defaultLookup().find("poll").orElse(null);
-      if (sym == null) {
-        return null;
+    FunctionDescriptor desc = FunctionDescriptor.of(
+        ValueLayout.JAVA_INT,
+        ValueLayout.ADDRESS,
+        ValueLayout.JAVA_INT,
+        ValueLayout.JAVA_INT);
+    for (String candidate : PosixLibcLookup.candidates()) {
+      try {
+        SymbolLookup lookup = SymbolLookup.libraryLookup(candidate, Arena.global());
+        var sym = lookup.find("poll");
+        if (sym.isPresent()) {
+          return Linker.nativeLinker().downcallHandle(sym.get(), desc);
+        }
+      } catch (RuntimeException | LinkageError e) {
+        // Next frozen candidate; the caller refuses loudly if none bind.
       }
-      return Linker.nativeLinker().downcallHandle(
-          sym,
-          FunctionDescriptor.of(
-              ValueLayout.JAVA_INT,
-              ValueLayout.ADDRESS,
-              ValueLayout.JAVA_INT,
-              ValueLayout.JAVA_INT));
-    } catch (RuntimeException | LinkageError e) {
-      return null;
     }
+    return null;
   }
 
   private static final java.lang.invoke.MethodHandle POLL_PROBE = pollProbeHandle();
@@ -323,6 +322,11 @@ public final class DevicePoll {
   /** B3 I/O hot-path cold outlining: cold unknown-fd refusal constructor. */
   private static IllegalStateException refusePollFd(long fd) {
     return fault("fdReady fd " + fd + " is not 0, 1 or 2");
+  }
+
+  /** w284 cold refusal: no frozen-candidate poll leg bound. */
+  private static IllegalStateException refuseNoProbe() {
+    return fault("fdReady native poll probe unavailable (no frozen libc candidate bound)");
   }
 
   /** B3 I/O hot-path cold outlining: cold read-direction refusal constructor. */
