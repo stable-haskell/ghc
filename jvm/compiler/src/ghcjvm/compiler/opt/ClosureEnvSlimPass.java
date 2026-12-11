@@ -68,7 +68,9 @@ import java.util.Set;
  * removed with its argument captures; in a recursive group only
  * scalar-rep and single-lifted-lane evaluated-thunk binds unreachable
  * from live binds/body are removed (see Note [Scalar sink in rec
- * groups] and Note [Evaluated-thunk sink in rec groups]). Dead closure binds in
+ * groups] and Note [Evaluated-thunk sink in rec groups]), and dead
+ * closure binds unreachable from live binds/body sink likewise in
+ * recursive groups (see Note [Dead rec-closure sink]). Dead closure binds in
  * non-recursive groups are likewise removed with their captures (see
  * Note [Dead-closure elimination]).
  *
@@ -219,6 +221,20 @@ public final class ClosureEnvSlimPass implements JstgPass {
   /**
    * Prune {@code cl.free()} against the collected uses and rebuild when
    * anything changed. Fires the same statistics as before.
+   *
+   * <p>Note [Duplicate free keys]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A repeated key in {@code free} addresses the same environment slot:
+   * every lookup in this IR is keyed by {@link Ident#key()}, so keeping
+   * both copies would allocate a dead slot at every closure creation
+   * while contributing no distinct binding. The prune below therefore
+   * keeps only the first used occurrence of each key. Inputs carrying a
+   * duplicate are already refused by {@link JstgVerify} (rule: no
+   * duplicate free variable), so the dedupe never legitimizes a shape
+   * the verifier accepted unchanged; it simply stops this pass from
+   * faithfully reproducing a dead slot the use analysis already proved
+   * redundant whenever the duplicated key is live. Dead duplicates drop
+   * with their key exactly as before.
    */
   private Closure finishClosure(OptCtx ctx, Closure cl, Expr body, Set<String> used) {
     if (cl.free().isEmpty()) {
@@ -229,20 +245,29 @@ public final class ClosureEnvSlimPass implements JstgPass {
           cl.typeReps(), cl.deadEnd());
     }
     ctx.recordMatch(NAME, SLIM_ENV);
-    // Pre-sized: every free entry survives at most (see Note [B3 Opt Pass
-    // Throughput]).
-    List<Ident> kept = new ArrayList<>(cl.free().size());
-    for (Ident f : cl.free()) {
-      if (used.contains(f.key())) {
-        kept.add(f);
-      }
-    }
+    List<Ident> kept = dedupFree(cl.free(), used);
     if (kept.size() == cl.free().size() && body == cl.body()) {
       return cl;
     }
     ctx.recordRewrite(NAME, SLIM_ENV);
     return new Closure(cl.update(), cl.ccs(), List.copyOf(kept), cl.args(), body,
         cl.typeReps(), cl.deadEnd());
+  }
+
+  /**
+   * Used free entries in order, duplicate keys collapsed to their first
+   * used occurrence (see Note [Duplicate free keys]). Pre-sized from the
+   * free count (see Note [B3 Opt Pass Throughput]).
+   */
+  private static List<Ident> dedupFree(List<Ident> free, Set<String> used) {
+    List<Ident> kept = new ArrayList<>(free.size());
+    Set<String> seen = new HashSet<>((free.size() * 2) + 1);
+    for (Ident f : free) {
+      if (used.contains(f.key()) && seen.add(f.key())) {
+        kept.add(f);
+      }
+    }
+    return kept;
   }
 
   /**
@@ -298,9 +323,9 @@ public final class ClosureEnvSlimPass implements JstgPass {
    * Mentions propagate from the body backward exactly as for
    * constructor thunks, so a closure referenced only by a dead sibling
    * drops in the same pass, and one referenced by any surviving sibling
-   * or the body stays with its captures intact. Recursive groups keep
-   * all closure binds (self/cycle mentions make the mention analysis
-   * there conservative by design). Gates are purely structural: rhs
+   * or the body stays with its captures intact. Recursive groups prune
+   * closure binds by reachability instead (see Note [Dead rec-closure
+   * sink]). Gates are purely structural: rhs
    * shape plus mention liveness, never names or modules.
    *
    * <p>Note [Rec-group inward used sets]
@@ -413,8 +438,10 @@ public final class ClosureEnvSlimPass implements JstgPass {
       // Note [Scalar sink in rec groups]: a scalar-rep ConRhs bind in a
       // recursive group that no live bind or the body can reach (self
       // and dead-cycle mentions do not count) is dead; dropping it also
-      // sinks its argument captures out of enclosing closure envs. All
-      // other binds stay and keep contributing mentions (over-approx).
+      // sinks its argument captures out of enclosing closure envs. Closure
+      // binds sink by the same reachability (see Note [Dead rec-closure
+      // sink]). All other binds stay and keep contributing mentions
+      // (over-approx).
       // See Note [Evaluated-thunk sink in rec groups]: lifted-lane
       // candidates additionally require acyclicity within the group.
       Set<String> cyclicKeys = Set.of();
@@ -520,7 +547,7 @@ public final class ClosureEnvSlimPass implements JstgPass {
    * unknown-rep binds are never candidates and keep contributing
    * mentions exactly as before, so a bind kept for any other reason
    * still pins everything it references. Recursive-group Closure binds
-   * remain untouched (see Note [Dead-closure elimination]). Zero
+   * sink by reachability (see Note [Dead rec-closure sink]). Zero
    * benchmark, module, symbol, or constant recognition: gates are
    * purely rep-lane plus mention reachability.
    */
@@ -529,14 +556,44 @@ public final class ClosureEnvSlimPass implements JstgPass {
     return b.rhs() instanceof ConRhs && isEvaluatedSinkReps(b.binder().reps());
   }
 
+  /*
+   * Note [Dead rec-closure sink]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A {@code Closure} bind in a recursive group joins the reachability
+   * sink beside the constructor-thunk candidates: when neither the let
+   * body nor any live (non-candidate or reached-candidate) bind mentions
+   * its binder, the closure value is never entered — application heads,
+   * variable arguments, and surviving nested capture lists are the only
+   * entry paths in this IR, and the mention sets ({@code bindE}) cover
+   * all three — so dropping the bind preserves laziness and exception
+   * behavior exactly while sinking every capture it alone pinned out of
+   * all enclosing environments (an unreachable self-recursive worker is
+   * the common shape: its self-mention does not reach it from any root,
+   * so the least-fixpoint liveness set never admits it). Cycles need no
+   * acyclicity gate here, unlike the lifted constructor lane: a closure
+   * is code plus environment, never a heap-observable knot-tied thunk,
+   * so an unreachable cyclic cluster is as unenterable as an unreachable
+   * acyclic one, and the fixpoint's root seeding decides membership
+   * solely by reachability. A closure mentioned by any surviving bind
+   * (candidate or not) or by the body stays with its captures intact.
+   * Zero benchmark, module, symbol, or constant recognition: the gate is
+   * rhs shape plus mention reachability only.
+   */
+  /** True when {@code b} carries a closure that may sink in a rec group. */
+  private static boolean isRecSinkClosure(Bind b) {
+    return b.rhs() instanceof Closure;
+  }
+
   /**
    * Rec-sink candidate under the acyclicity discipline of Note
    * [Evaluated-thunk sink in rec groups]: evaluated-thunk shape, and
-   * for the lifted lane only, acyclic within the group.
+   * for the lifted lane only, acyclic within the group; closure binds
+   * are candidates by reachability alone (see Note [Dead rec-closure
+   * sink]).
    */
   private static boolean isRecSinkCandidate(Bind b, Set<String> cyclicKeys) {
-    return isRecSinkConRhs(b)
-        && (isScalarReps(b.binder().reps()) || !cyclicKeys.contains(b.binder().id().key()));
+    return isRecSinkClosure(b) || (isRecSinkConRhs(b)
+        && (isScalarReps(b.binder().reps()) || !cyclicKeys.contains(b.binder().id().key())));
   }
 
   /**

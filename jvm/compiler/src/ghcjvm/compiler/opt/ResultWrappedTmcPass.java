@@ -968,7 +968,11 @@ public final class ResultWrappedTmcPass implements JstgPass {
     boolean rebuilds = d.maybe && left.binders().isEmpty()
         && left.rhs() instanceof ConE nc && nc.con().key().equals(d.leftKey)
         && nc.args().isEmpty();
-    if (!propagates && !rebuilds) {
+    // See Note [Abort-arm payload rebuild]: the Either abort may also
+    // rebuild its one-field constructor around the evaluated case binder.
+    boolean rebuildsPayload = !d.maybe && left.binders().size() == 1
+        && abortRebuildsPayload(left.rhs(), d.leftKey, c.binder().id().key());
+    if (!propagates && !rebuilds && !rebuildsPayload) {
       return;
     }
     if (!(right.rhs() instanceof CaseE t) || !"alg".equals(t.altType().t())) {
@@ -1000,6 +1004,46 @@ public final class ResultWrappedTmcPass implements JstgPass {
 
   /** A key peeled through zero or more frame binds (frames outermost-first). */
   private record Peeled(String key, List<Bind> frames) {}
+
+  /*
+   * Note [Abort-arm payload rebuild]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The abort arm of the {@code Either} case historically had to return
+   * the case binder bare ({@code wild}), which is the shape STG emits
+   * for a scrutinee re-propagation. Later passes (case-of-case,
+   * constructor specialization) equally often leave the arm as a
+   * one-field rebuild {@code Left wild}: a {@code ConE} of the abort
+   * constructor whose sole argument is exactly the case binder. The two
+   * shapes are demand-identical — the binder was already evaluated to
+   * WHNF by the case dispatch, the rebuild only re-wraps that value in
+   * the same constructor, and the payload binder of the arm stays
+   * unused — so the worker may replay either spelling verbatim on its
+   * abort path without moving any demand: the rebuild executes at
+   * exactly the demand point the bare propagation did, touches no
+   * accumulator-derived binder, and is unreachable from the worker's
+   * tail call. The extension is Either-only (one-field abort): the
+   * Maybe twin's 0-ary {@code Nothing} rebuild is already admitted, and
+   * a payload rebuild there would be a malformed constructor shape.
+   * Admission stays fail-closed on the exact shape: abort constructor,
+   * exactly one {@code VarArg}, sole argument the case binder key. Any
+   * other payload (an element, a tail, a frame cell) refuses, because
+   * counting it against the case binder would desynchronize the
+   * single-use gates downstream.
+   */
+  /**
+   * True when {@code rhs} rebuilds the one-field abort constructor
+   * {@code conKey} around exactly the evaluated case binder
+   * {@code caseBinderKey} (see Note [Abort-arm payload rebuild]).
+   */
+  private static boolean abortRebuildsPayload(Expr rhs, String conKey, String caseBinderKey) {
+    if (!(rhs instanceof ConE ce) || ce.con() == null || ce.args() == null
+        || caseBinderKey == null || !ce.con().key().equals(conKey)
+        || ce.args().size() != 1) {
+      return false;
+    }
+    return ce.args().get(0) instanceof VarArg v && v.id() != null
+        && caseBinderKey.equals(v.id().key());
+  }
 
   /**
    * Strict recursion-case match: {@code Either} scrutinee, {@code Left}
@@ -1296,7 +1340,12 @@ public final class ResultWrappedTmcPass implements JstgPass {
     boolean rebuilds = left.binders().isEmpty()
         && left.rhs() instanceof ConE nc && nc.con().key().equals(leftIdent.key())
         && nc.args().isEmpty();
-    if (!propagates && !rebuilds) {
+    // See Note [Abort-arm payload rebuild]: a one-field abort rebuilt
+    // around the evaluated case binder (Either Left only; the 0-ary
+    // Nothing rebuild above already covers the Maybe twin).
+    boolean rebuildsPayload = !maybe && left.binders().size() == 1
+        && abortRebuildsPayload(left.rhs(), leftIdent.key(), wKey);
+    if (!propagates && !rebuilds && !rebuildsPayload) {
       return null;
     }
     String lKey = left.binders().isEmpty() ? null : left.binders().get(0).id().key();
