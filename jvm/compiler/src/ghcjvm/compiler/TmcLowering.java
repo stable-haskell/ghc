@@ -10,6 +10,7 @@ import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Constructor;
 import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Ident;
@@ -374,6 +375,347 @@ public final class TmcLowering {
     }
     return Optional.of(new Accumulation(in.decision().plan(), in.wrap(),
         isEmitterSupportedWrap(in.wrap())));
+  }
+
+  /**
+   * Note [W281 nested TMC constructors]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A nested wrap binds the inner constructor cell in a let after the
+   * evaluated self-call and stores it in one field of the outer
+   * constructor: {@code let cell = Inner(sibs, res) in Outer(sibs, cell)}
+   * -- the {@code (:)}-pair unroll {@code (:) h2 ((:) h res)}, a
+   * {@code Map} {@code Bin} whose subtree is a cons cell, or a
+   * {@code Bin}-in-{@code Bin} subtree. JSTG constructor fields are
+   * atoms, so the let is the only IR-representable nesting; a
+   * pre-bound inner cell cannot carry the hole. {@link
+   * #classifyNestedWrap} is emitter-independent recognition (exactly
+   * one let bind, hole inside the inner cell only, every other leaf a
+   * variable, no duplicate siblings, manifests for both constructors);
+   * {@link #analyzeNestedAccumulation} additionally requires every
+   * sibling bound before the evaluated call and one uniform
+   * outer/inner/hole-path/sibling shape across all LINK leaves.
+   * {@code Codegen} seals only a single 2-ref link today, so nested
+   * accumulations stay analysis-only ({@code emitterSealable} false)
+   * and {@link #decide} still refuses them at the claim boundary;
+   * recognition is Pap-relevant downstream: a saturated unrolled
+   * application over a nested accumulation needs no intermediate heap
+   * {@code Pap}. A word-lane leaf sibling (e.g. a {@code Bin} size
+   * field) classifies but is neither nested-binary nor supported.
+   */
+  public record NestedWrap(
+      String outerKey, String innerKey, int outerFieldCount, int innerFieldCount,
+      List<Integer> holePath, ConsShape outerShape, ConsShape innerShape,
+      int wordSiblings, List<String> siblingKeys) {}
+
+  /** Recognized nested wraps only: both constructors binary, no word siblings. */
+  public static boolean isNestedBinaryWrap(NestedWrap w) {
+    return w != null && w.outerShape() != ConsShape.OTHER && w.innerShape() != ConsShape.OTHER
+        && w.outerFieldCount() >= 2 && w.innerFieldCount() >= 2 && w.wordSiblings() == 0;
+  }
+
+  /** True only for the {@code (:)} pair unroll: 2-ref outer hole@1, 2-ref inner hole@1. */
+  public static boolean isNestedEmitterSupportedWrap(NestedWrap w) {
+    return w != null && w.outerShape() == ConsShape.LIST_2REF && w.innerShape() == ConsShape.LIST_2REF
+        && w.holePath().equals(List.of(1, 1)) && w.wordSiblings() == 0;
+  }
+
+  private static List<Rep> nonVoidReps(Constructor kc) {
+    if (kc == null || kc.fieldReps() == null) {
+      return null;
+    }
+    List<Rep> fields = new ArrayList<>();
+    for (Rep r : kc.fieldReps()) {
+      if (r != null && !r.isVoid()) {
+        fields.add(r);
+      }
+    }
+    return fields;
+  }
+
+  /** Classify one let-nested wrap expression; empty on every malformed shape. */
+  public static Optional<NestedWrap> classifyNestedWrap(
+      Expr wrapped, String tailKey, Map<String, Constructor> constructors) {
+    if (wrapped == null || tailKey == null || tailKey.isEmpty() || constructors == null) {
+      return Optional.empty();
+    }
+    Expr u = unwrapTicks(wrapped);
+    if (!(u instanceof LetE let) || let.rec() || let.binds() == null || let.binds().size() != 1) {
+      return Optional.empty();
+    }
+    Bind bind = let.binds().get(0);
+    if (bind.binder() == null || bind.binder().id() == null
+        || !(bind.rhs() instanceof ConRhs inner) || inner.con() == null
+        || inner.args() == null || inner.args().isEmpty()) {
+      return Optional.empty();
+    }
+    if (!(unwrapTicks(let.body()) instanceof ConE outer) || outer.con() == null
+        || outer.args() == null || outer.args().isEmpty()) {
+      return Optional.empty();
+    }
+    Constructor outerKc = constructors.get(outer.con().key());
+    Constructor innerKc = constructors.get(inner.con().key());
+    List<Rep> outerReps = nonVoidReps(outerKc);
+    List<Rep> innerReps = nonVoidReps(innerKc);
+    if (outerReps == null || innerReps == null || outerReps.isEmpty() || innerReps.isEmpty()
+        || outerReps.size() != outer.args().size() || innerReps.size() != inner.args().size()) {
+      return Optional.empty();
+    }
+    String cellKey = bind.binder().id().key();
+    int outerHoleField = -1;
+    int holeInner = -1;
+    int wordSiblings = 0;
+    List<String> siblings = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    for (int i = 0; i < outer.args().size(); i++) {
+      if (!(outer.args().get(i) instanceof VarArg ov) || ov.id() == null) {
+        return Optional.empty();
+      }
+      String key = ov.id().key();
+      if (key.equals(cellKey)) {
+        if (outerHoleField >= 0) {
+          return Optional.empty();
+        }
+        outerHoleField = i;
+        if (!outerReps.get(i).isRef()) {
+          wordSiblings++;
+        }
+        for (int j = 0; j < inner.args().size(); j++) {
+          if (!(inner.args().get(j) instanceof VarArg iv) || iv.id() == null) {
+            return Optional.empty();
+          }
+          String ikey = iv.id().key();
+          if (ikey.equals(tailKey)) {
+            if (holeInner >= 0) {
+              return Optional.empty();
+            }
+            holeInner = j;
+            continue;
+          }
+          if (ikey.equals(cellKey) || !seen.add(ikey)) {
+            return Optional.empty();
+          }
+          siblings.add(ikey);
+          if (!innerReps.get(j).isRef()) {
+            wordSiblings++;
+          }
+        }
+        continue;
+      }
+      if (key.equals(tailKey) || key.equals(cellKey) || !seen.add(key)) {
+        return Optional.empty();
+      }
+      siblings.add(key);
+      if (!outerReps.get(i).isRef()) {
+        wordSiblings++;
+      }
+    }
+    if (outerHoleField < 0 || holeInner < 0) {
+      return Optional.empty();
+    }
+    return Optional.of(new NestedWrap(outer.con().key(), inner.con().key(), outer.args().size(),
+        inner.args().size(), List.of(outerHoleField, holeInner), consShape(outerKc),
+        consShape(innerKc), wordSiblings, List.copyOf(siblings)));
+  }
+
+  /** A vetted nested accumulation: uniform nested wrap, leaf census, seal verdict. */
+  public record NestedAccumulation(
+      String selfKey, NestedWrap wrap, int links, int skips, int exits,
+      String headVarKey, boolean emitterSealable) {}
+
+  /** Mutable nested-accumulation census (see {@link #analyzeNestedAccumulation}). */
+  private static final class NestedCtx {
+    NestedWrap wrap;
+    int links;
+    int skips;
+    int exits;
+    boolean failed;
+  }
+
+  /**
+   * Nested-accumulation analysis (see Note [W281 nested TMC
+   * constructors]): empty on every refusal {@link #decide} would make,
+   * plus non-uniform nested wraps, unbound siblings, word-sibling
+   * leaves, and multi-recursion spines. Fail-closed on nulls.
+   */
+  public static Optional<NestedAccumulation> analyzeNestedAccumulation(
+      Ident self, Closure cl, Map<String, Constructor> constructors) {
+    if (self == null || cl == null || constructors == null || cl.args() == null
+        || cl.args().isEmpty()) {
+      return Optional.empty();
+    }
+    String selfKey = self.key();
+    Expr body = unwrapTicks(cl.body());
+    if (!(body instanceof CaseE outer) || !"alg".equals(outer.altType().t())
+        || outer.alts() == null || outer.alts().isEmpty()) {
+      return Optional.empty();
+    }
+    int spineIndex = -1;
+    int totalCalls = 0;
+    for (int i = 0; i < outer.alts().size(); i++) {
+      int n = countSelfCalls(outer.alts().get(i).rhs(), selfKey);
+      totalCalls += n;
+      if (n > 0) {
+        if (spineIndex >= 0) {
+          return Optional.empty();
+        }
+        spineIndex = i;
+      }
+    }
+    if (spineIndex < 0) {
+      return Optional.empty();
+    }
+    Alt spineArm = outer.alts().get(spineIndex);
+    Set<String> bound = new HashSet<>();
+    for (Binder b : cl.args()) {
+      bound.add(b.id().key());
+    }
+    if (spineArm.binders() != null) {
+      for (Binder b : spineArm.binders()) {
+        if (!bound.add(b.id().key())) {
+          return Optional.empty();
+        }
+      }
+    }
+    if (outer.binder() != null && !bound.add(outer.binder().id().key())) {
+      return Optional.empty();
+    }
+    NestedCtx ctx = new NestedCtx();
+    classifyNestedSpine(spineArm.rhs(), selfKey, cl.args(), bound, constructors, ctx);
+    if (ctx.failed || ctx.links < 1 || totalCalls != ctx.links + ctx.skips
+        || (outer.alts().size() < 2 && ctx.exits == 0) || ctx.wrap == null
+        || !isNestedBinaryWrap(ctx.wrap)) {
+      return Optional.empty();
+    }
+    String head = ctx.wrap.siblingKeys().isEmpty() ? null : ctx.wrap.siblingKeys().get(0);
+    noteAnalysis(false);
+    return Optional.of(new NestedAccumulation(selfKey, ctx.wrap, ctx.links, ctx.skips,
+        ctx.exits, head, false));
+  }
+
+  private static void classifyNestedSpine(
+      Expr e, String selfKey, List<Binder> formals, Set<String> bound,
+      Map<String, Constructor> constructors, NestedCtx ctx) {
+    if (ctx.failed) {
+      return;
+    }
+    Expr u = unwrapTicks(e);
+    if (u instanceof LetE let) {
+      if (let.rec() || let.binds() == null) {
+        ctx.failed = true;
+        return;
+      }
+      for (Bind b : let.binds()) {
+        if (countBindSelfCalls(b, selfKey) != 0 || !bound.add(b.binder().id().key())) {
+          ctx.failed = true;
+          return;
+        }
+      }
+      classifyNestedSpine(let.body(), selfKey, formals, bound, constructors, ctx);
+      return;
+    }
+    if (u instanceof CaseE c) {
+      Expr s = unwrapTicks(c.scrut());
+      if (s instanceof App app && !app.args().isEmpty() && app.fun().key().equals(selfKey)) {
+        classifyNestedLink(c, app, selfKey, formals, bound, constructors, ctx);
+        return;
+      }
+      if (countSelfCalls(s, selfKey) != 0 || c.alts() == null || c.alts().isEmpty()) {
+        ctx.failed = true;
+        return;
+      }
+      for (Alt a : c.alts()) {
+        Set<String> inner = new HashSet<>(bound);
+        if (a.binders() != null) {
+          for (Binder b : a.binders()) {
+            if (!inner.add(b.id().key())) {
+              ctx.failed = true;
+              return;
+            }
+          }
+        }
+        if (c.binder() != null && !inner.add(c.binder().id().key())) {
+          ctx.failed = true;
+          return;
+        }
+        classifyNestedSpine(a.rhs(), selfKey, formals, inner, constructors, ctx);
+        if (ctx.failed) {
+          return;
+        }
+      }
+      return;
+    }
+    if (u instanceof App app && app.fun() != null && app.fun().key().equals(selfKey)) {
+      if (app.args() == null || app.args().size() != formals.size()) {
+        ctx.failed = true;
+        return;
+      }
+      for (int i = 0; i < app.args().size(); i++) {
+        Binder f = formals.get(i);
+        if (!f.reps().isEmpty() && !(f.reps().size() == 1 && f.reps().get(0).isVoid())) {
+          if (!(app.args().get(i) instanceof VarArg v) || !bound.contains(v.id().key())) {
+            ctx.failed = true;
+            return;
+          }
+        }
+      }
+      ctx.skips++;
+      return;
+    }
+    if (countSelfCalls(u, selfKey) == 0) {
+      ctx.exits++;
+      return;
+    }
+    ctx.failed = true;
+  }
+
+  private static void classifyNestedLink(
+      CaseE c, App app, String selfKey, List<Binder> formals, Set<String> bound,
+      Map<String, Constructor> constructors, NestedCtx ctx) {
+    if (app.args().size() != formals.size() || c.alts() == null || c.alts().size() != 1
+        || !"default".equals(c.alts().get(0).c())) {
+      ctx.failed = true;
+      return;
+    }
+    for (int i = 0; i < app.args().size(); i++) {
+      Binder f = formals.get(i);
+      if (!f.reps().isEmpty() && !(f.reps().size() == 1 && f.reps().get(0).isVoid())) {
+        if (!(app.args().get(i) instanceof VarArg v) || !bound.contains(v.id().key())) {
+          ctx.failed = true;
+          return;
+        }
+      }
+    }
+    Alt recAlt = c.alts().get(0);
+    String tailKey = recAlt.binders() != null && recAlt.binders().size() == 1
+        ? recAlt.binders().get(0).id().key()
+        : c.binder() == null ? null : c.binder().id().key();
+    if (tailKey == null) {
+      ctx.failed = true;
+      return;
+    }
+    Optional<NestedWrap> classified =
+        classifyNestedWrap(recAlt.rhs(), tailKey, constructors);
+    if (classified.isEmpty() || !isNestedBinaryWrap(classified.get())) {
+      ctx.failed = true;
+      return;
+    }
+    NestedWrap wrap = classified.get();
+    for (String sibling : wrap.siblingKeys()) {
+      if (!bound.contains(sibling)) {
+        ctx.failed = true;
+        return;
+      }
+    }
+    if (ctx.wrap == null) {
+      ctx.wrap = wrap;
+    } else if (!ctx.wrap.outerKey().equals(wrap.outerKey())
+        || !ctx.wrap.innerKey().equals(wrap.innerKey())
+        || !ctx.wrap.holePath().equals(wrap.holePath())
+        || !ctx.wrap.siblingKeys().equals(wrap.siblingKeys())) {
+      ctx.failed = true;
+      return;
+    }
+    ctx.links++;
   }
 
   /**

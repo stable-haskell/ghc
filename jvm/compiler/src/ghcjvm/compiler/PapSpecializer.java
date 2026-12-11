@@ -196,6 +196,83 @@ public final class PapSpecializer {
         .inlineSaturated();
   }
 
+  /**
+   * Note [W281 multi-stage Pap unrolling]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A multi-stage partial application {@code (((f a) b) c)} materializes
+   * one heap {@code Pap} per intermediate stage on the legacy path.
+   * Unrolling flattens every stage (plus any prefix the incoming Pap
+   * already carries) into one argument vector: when the flattened
+   * total saturates, the call inlines with <em>zero</em> intermediate
+   * Paps; when it is still partial, exactly one final {@code Pap}
+   * carries the total prefix and every intermediate stage is
+   * collapsed ({@code stagesCollapsed} counts the eliminated stages:
+   * productive -- non-zero -- stages plus a carried prefix, minus the
+   * one surviving node). Zero-width stages make no progress and
+   * collapse for free without counting. A stage that saturates or
+   * overshoots before the last productive stage cannot unroll (the
+   * saturated result must go through the apply chain first), and
+   * negative, unknown-arity, null-stage, and overflowing counts fail
+   * closed: no stages claimed collapsed, the legacy path allocates.
+   */
+  public record UnrolledDecision(
+      Relation relation, boolean inlineSaturated, boolean allocatesHeapPap,
+      int remainingArity, int flattenedArity, int stagesCollapsed, String reason) {}
+
+  /** Unroll-verdict for {@code alreadySupplied} plus successive stage counts. */
+  public static UnrolledDecision decideUnrolledPap(
+      int alreadySupplied, int expectedArity, int... stageSupplied) {
+    if (expectedArity < 0 || alreadySupplied < 0 || stageSupplied == null) {
+      return new UnrolledDecision(Relation.UNKNOWN, false, true, -1, -1, 0,
+          "unrolled-pap-unknown-arity");
+    }
+    int lastProductive = -1;
+    for (int i = 0; i < stageSupplied.length; i++) {
+      if (stageSupplied[i] > 0) {
+        lastProductive = i;
+      }
+    }
+    int total = alreadySupplied;
+    int productive = alreadySupplied > 0 ? 1 : 0;
+    for (int i = 0; i < stageSupplied.length; i++) {
+      int stage = stageSupplied[i];
+      if (stage < 0) {
+        return new UnrolledDecision(Relation.UNKNOWN, false, true, -1, -1, 0,
+            "unrolled-pap-unknown-arity");
+      }
+      if (stage > Integer.MAX_VALUE - total) {
+        return new UnrolledDecision(Relation.UNKNOWN, false, true, -1, -1, 0,
+            "unrolled-pap-overflow");
+      }
+      total += stage;
+      if (stage > 0) {
+        productive++;
+      }
+      if (i < lastProductive && stage > 0 && total >= expectedArity) {
+        return new UnrolledDecision(Relation.OVERSATURATED, false, true, -1, total, 0,
+            "unrolled-pap-oversaturated");
+      }
+    }
+    int collapsed = Math.max(0, productive - 1);
+    Relation rel = classify(total, expectedArity);
+    return switch (rel) {
+      case SATURATED -> new UnrolledDecision(rel, true, false, 0, total, collapsed,
+          "unrolled-pap-saturated");
+      case PARTIAL -> new UnrolledDecision(rel, false, true, expectedArity - total, total,
+          collapsed, "unrolled-pap-partial");
+      case OVERSATURATED -> new UnrolledDecision(rel, false, true, -1, total, 0,
+          "unrolled-pap-oversaturated");
+      case UNKNOWN -> new UnrolledDecision(Relation.UNKNOWN, false, true, -1, -1, 0,
+          "unrolled-pap-unknown-arity");
+    };
+  }
+
+  /** True when multi-stage unrolling saturates inline with no intermediate Pap. */
+  public static boolean canInlineSaturatedUnrolledPap(
+      int alreadySupplied, int expectedArity, int... stageSupplied) {
+    return decideUnrolledPap(alreadySupplied, expectedArity, stageSupplied).inlineSaturated();
+  }
+
   /** Args still needed to saturate, or {@code -1} when not a known partial/saturated shape. */
   public static int remainingArity(int supplied, int expected) {
     Relation rel = classify(supplied, expected);
