@@ -14,12 +14,16 @@
 -- default-closed host-VM FFI capabilities
 -- (@-fallow-java-ffi@/@-fno-allow-java-ffi@,
 -- @-fallow-clr-ffi@/@-fno-allow-clr-ffi@,
--- @-fallow-js-ffi@/@-fno-allow-js-ffi@), and the unified single-binary
--- backend selection (@--backend@, @--target@, and the GHC-compatible
--- @-fasm@\/@-fllvm@\/@-fjvm@\/@-fclr@\/@-fwasmgc@ switches; at most one
--- backend and at most one spelling per leg, fail-closed on conflict.
+-- @-fallow-js-ffi@/@-fno-allow-js-ffi@), the unified single-binary
+-- backend selection (@--backend@, @--target@, the GHC-compatible
+-- @-fasm@\/@-fllvm@\/@-fjvm@\/@-fclr@\/@-fwasmgc@ switches, and the
+-- @-fbackend=@\/@-fbackend@ spellings; at most one backend and at
+-- most one spelling per leg, fail-closed on conflict), and the
+-- composable-pipe MSTG input (@-fmstg-in@, with optional operand or
+-- @-@ for stdin, alongside a bare positional @-@).
 -- See Note [W185 Unified Backend CLI].
--- See Note [W190 Unified CLI Backend Cutover]). Parsing is pure:
+-- See Note [W190 Unified CLI Backend Cutover].
+-- See Note [W285 Unified CLI Flag Parity]). Parsing is pure:
 -- 'parseCliFlags' never touches the environment or the filesystem.
 -- Response-file expansion ('expandResponseArgs') is the one 'IO'
 -- entry point: it reads @-files before parsing. Optimization levels
@@ -46,9 +50,11 @@ module UnifiedCliFlags
   , backendFlagSpellings
   , parseBackendFlag
   , knownBackendNames
+  , knownBackendEqualsFlags
   , parseBackendName
   , resolveTargetBackend
   , validateBackendTargets
+  , hasStdinInput
   ) where
 
 import CliHelpAndCompletions (DriverKind (..), suggestUnknownFlag)
@@ -120,6 +126,10 @@ data CliFlags = CliFlags
   , flagDumpMstg :: Bool
   , flagMstgOut :: Maybe String
   , flagJstgOut :: Maybe String
+  , flagMstgIn :: Maybe String
+  -- ^ @-fmstg-in@ source: @Just \"-\"@ reads one MSTG stream from
+  -- stdin, @Just path@ reads that file, 'Nothing' selects no
+  -- @-fmstg-in@ input. See Note [W285 Unified CLI Flag Parity].
   , flagInputLanguage :: Maybe InputLanguage
   , flagGhcSettings :: Maybe FilePath
   , flagInfo :: Bool
@@ -172,6 +182,7 @@ defaultCliFlags =
     , flagDumpMstg = False
     , flagMstgOut = Nothing
     , flagJstgOut = Nothing
+    , flagMstgIn = Nothing
     , flagInputLanguage = Nothing
     , flagGhcSettings = Nothing
     , flagInfo = False
@@ -238,6 +249,7 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
     go acc ("-prof" : rest) = go acc {flagProf = True} rest
     go acc ("-ddump-mstg-core" : rest) = go acc {flagDumpMstgCore = True} rest
     go acc ("-ddump-mstg" : rest) = go acc {flagDumpMstg = True} rest
+    go acc ("--dump-mstg" : rest) = go acc {flagDumpMstg = True} rest
     go acc ("-ddump-jstg" : rest) = go acc {flagDumpMstg = True} rest
     go acc ("-dmstg-lint" : rest) = go acc {flagLint = True} rest
     go acc ("-fno-mstg-lint" : rest) = go acc {flagLint = False} rest
@@ -305,6 +317,25 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
     go acc ("--backend" : val : rest) = case noteBackend acc val of
       Left why -> Left why
       Right acc' -> go acc' rest
+    -- See Note [W285 Unified CLI Flag Parity]: @-fbackend@ space form
+    -- feeds the same 'noteBackend' choke point as @--backend@.
+    go acc ("-fbackend" : val : rest) = case noteBackend acc val of
+      Left why -> Left why
+      Right acc' -> go acc' rest
+    -- See Note [W285 Unified CLI Flag Parity]: @-fmstg-in@ with a
+    -- plain (or @-@) operand names that source; a following flag-like
+    -- token means stdin and is reprocessed, mirroring @--opt-mstg@.
+    go acc ("-fmstg-in" : val : rest)
+      | val == "-" || not ("-" `isPrefixOf` val) =
+          case noteMstgIn acc val of
+            Left why -> Left why
+            Right acc' -> go acc' rest
+      | otherwise = case noteMstgIn acc "-" of
+          Left why -> Left why
+          Right acc' -> go acc' (val : rest)
+    go acc ("-fmstg-in" : rest) = case noteMstgIn acc "-" of
+      Left why -> Left why
+      Right acc' -> go acc' rest
     go acc ("--target" : val : rest) =
       go acc {flagTargets = val : flagTargets acc} rest
     go _ ("--mstg-out" : []) = Left "--mstg-out requires a directory argument"
@@ -327,6 +358,8 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
     go _ ("--pkg-cas" : []) = Left "--pkg-cas requires a path argument"
     go _ ("--backend" : []) =
       Left "--backend requires a backend name (want clr|jvm|llvm|ncg|wasmgc)"
+    go _ ("-fbackend" : []) =
+      Left "-fbackend requires a backend name (want -fbackend=clr|-fbackend=jvm|-fbackend=llvm|-fbackend=ncg|-fbackend=wasmgc)"
     go _ ("--target" : []) =
       Left "--target requires a target spelling (want jvm25|clr10|wasmgc|llvm-phaseB|aarch64-apple-darwin)"
     go acc ("--rts-abi" : val : rest) = case parseRtsAbi val of
@@ -342,6 +375,17 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
       | arg `elem` backendFlagSpellings = case parseBackendFlag arg of
           Left why -> Left why
           Right name -> case noteBackend acc name of
+            Left why -> Left why
+            Right acc' -> go acc' rest
+      -- See Note [W285 Unified CLI Flag Parity]: @-fbackend=@ form.
+      | "-fbackend=" `isPrefixOf` arg = case parseBackendFlag arg of
+          Left why -> Left why
+          Right name -> case noteBackend acc name of
+            Left why -> Left why
+            Right acc' -> go acc' rest
+      -- See Note [W285 Unified CLI Flag Parity]: @-fmstg-in=@ form.
+      | "-fmstg-in=" `isPrefixOf` arg =
+          case noteMstgIn acc (drop (length "-fmstg-in=") arg) of
             Left why -> Left why
             Right acc' -> go acc' rest
       | "--rts-abi=" `isPrefixOf` arg =
@@ -417,6 +461,11 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
           Left "cannot combine --lsp with --dap or --mcp: at most one protocol mode"
       | daemonProtocolConflict acc =
           Left "cannot combine --daemon with --lsp/--dap/--mcp: daemon and protocol modes are mutually exclusive"
+      -- See Note [W285 Unified CLI Flag Parity]: one stdin stream,
+      -- one reader; @-fmstg-in -@ plus a positional @-@ would both
+      -- claim it.
+      | flagMstgIn acc == Just "-" && "-" `elem` flagInputs acc =
+          Left "conflicting stdin sources: -fmstg-in - and positional - both read stdin (at most one)"
       | flagPkgCas acc == Just "" =
           Left "--pkg-cas requires a path argument"
       -- See Note [B3 Mstg Omni Perf]: inputs accumulate newest-first
@@ -469,20 +518,27 @@ backendFlagSpellings = ["-fasm", "-fclr", "-fjvm", "-fllvm", "-fwasmgc"]
 -- Fails closed on empty, unknown, and cased spellings, never a
 -- silent default; the name feeds 'noteBackend', so @-f@ switches
 -- conflict with @--backend@ and @--target@ exactly like a second
--- @--backend@ would.
+-- @--backend@ would. The @-fbackend=@ spelling (GHC 9.14 parity) is
+-- accepted here too and delegates the name to 'parseBackendName'.
 -- See Note [W190 Unified CLI Backend Cutover].
+-- See Note [W285 Unified CLI Flag Parity].
 parseBackendFlag :: String -> Either String String
-parseBackendFlag flag = case flag of
-  "-fasm" -> Right "ncg"
-  "-fllvm" -> Right "llvm"
-  "-fjvm" -> Right "jvm"
-  "-fclr" -> Right "clr"
-  "-fwasmgc" -> Right "wasmgc"
-  other ->
-    Left
-      ( "unknown backend flag: " ++ other
-          ++ " (want -fasm|-fllvm|-fjvm|-fclr|-fwasmgc)"
-      )
+parseBackendFlag flag
+  | "-fbackend=" `isPrefixOf` flag =
+      parseBackendName (drop (length "-fbackend=") flag)
+  | flag == "-fbackend" =
+      Left "-fbackend requires a backend name (want -fbackend=clr|-fbackend=jvm|-fbackend=llvm|-fbackend=ncg|-fbackend=wasmgc)"
+  | otherwise = case flag of
+      "-fasm" -> Right "ncg"
+      "-fllvm" -> Right "llvm"
+      "-fjvm" -> Right "jvm"
+      "-fclr" -> Right "clr"
+      "-fwasmgc" -> Right "wasmgc"
+      other ->
+        Left
+          ( "unknown backend flag: " ++ other
+              ++ " (want -fasm|-fllvm|-fjvm|-fclr|-fwasmgc|-fbackend=clr|-fbackend=jvm|-fbackend=llvm|-fbackend=ncg|-fbackend=wasmgc)"
+          )
 
 -- | Canonical lowercase backend names accepted by @--backend@
 -- (mirrors 'GHC.Driver.Backend.parseBackend'; kept literal here so
@@ -490,6 +546,12 @@ parseBackendFlag flag = case flag of
 -- See Note [W185 Unified Backend CLI].
 knownBackendNames :: [String]
 knownBackendNames = ["clr", "jvm", "llvm", "ncg", "wasmgc"]
+
+-- | The @-fbackend=@ spellings accepted by the unified single binary,
+-- in canonical sorted order (one per 'knownBackendNames' leg).
+-- See Note [W285 Unified CLI Flag Parity].
+knownBackendEqualsFlags :: [String]
+knownBackendEqualsFlags = map ("-fbackend=" ++) knownBackendNames
 
 -- | Parse one @--backend@ name. Fails closed on empty, uppercase,
 -- suffixed, and unknown spellings, never a silent default.
@@ -543,6 +605,33 @@ noteBackend acc val = case parseBackendName val of
             ( "conflicting --backend switches: '" ++ prev ++ "' vs '" ++ name
                 ++ "' (at most one backend)"
             )
+
+-- | Record one @-fmstg-in@ occurrence: empty values fail closed and
+-- a second source naming a *different* path (or stdin) is a conflict
+-- (an identical repeat is benign), mirroring 'noteBackend'.
+-- See Note [W285 Unified CLI Flag Parity].
+noteMstgIn :: CliFlags -> String -> Either String CliFlags
+noteMstgIn acc val
+  | null val =
+      Left "-fmstg-in requires a file argument (or omit the operand to read stdin via '-')"
+  | otherwise = case flagMstgIn acc of
+      Nothing -> Right acc {flagMstgIn = Just val}
+      Just prev
+        | prev == val -> Right acc
+        | otherwise ->
+            Left
+              ( "conflicting -fmstg-in switches: '" ++ prev ++ "' vs '" ++ val
+                  ++ "' (at most one MSTG input source)"
+              )
+
+-- | 'True' when this invocation reads its MSTG (or other) input from
+-- stdin: either @-fmstg-in -@ or a bare positional @-@. Drivers use
+-- this to decide whether to drain stdin before compiling, exactly as
+-- the daemon client's @hasStdinSource@ does over raw argv.
+-- See Note [W285 Unified CLI Flag Parity].
+hasStdinInput :: CliFlags -> Bool
+hasStdinInput flags =
+  flagMstgIn flags == Just "-" || "-" `elem` flagInputs flags
 
 -- | Validate the accumulated @--target@ spellings against the
 -- @--backend@ selection: every spelling must resolve, at most one
@@ -618,6 +707,26 @@ validateBackendTargets backend targets = do
 -- protocol mode. 'DaemonNoDaemon' composes deliberately: it pins a
 -- single process, which is exactly what a protocol mode needs.
 -- See Note [W190 Unified CLI Backend Cutover].
+
+-- Note [W285 Unified CLI Flag Parity]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC 9.14 flag parity for the unified single binary completes three
+-- composable-pipe spellings without new dependencies. @-fbackend=@
+-- (and the space form @-fbackend@) select a backend leg through the
+-- same 'noteBackend' choke point as @--backend@ and the legacy
+-- @-fasm@\/@-fllvm@\/@-fjvm@\/@-fclr@\/@-fwasmgc@ switches, so conflicts
+-- and unknown or empty names fail closed identically;
+-- 'knownBackendEqualsFlags' pins the five spellings in canonical
+-- order. @-fmstg-in@ names the MSTG input source for
+-- @ghc | ghc | ghc@ composition: an explicit operand (or @=@ form)
+-- names a file, bare @-fmstg-in@ or @-fmstg-in -@ reads stdin, and a
+-- following flag-like token is reprocessed rather than swallowed.
+-- 'noteMstgIn' admits at most one distinct source, and 'finish'
+-- refuses @-fmstg-in -@ together with a positional @-@ (one stdin
+-- stream, one reader); 'hasStdinInput' reports either stdin spelling
+-- to drivers. @--dump-mstg@ is accepted as a long spelling of
+-- @-ddump-mstg@, matching the phase-pipe drivers.
+-- See Note [W285 Unified CLI Flag Parity].
 
 -- | Parse an @-x@ language name.
 parseInputLanguage :: String -> Maybe InputLanguage

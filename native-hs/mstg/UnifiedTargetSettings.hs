@@ -28,6 +28,9 @@ module UnifiedTargetSettings
   , BackendLeg (..)
   , allBackendLegs
   , backendLegName
+  , backendLegFlag
+  , knownBackendEqualsFlags
+  , parseBackendFlagLeg
   , parseBackendLeg
   , resolveBackendTarget
   , backendLegTriple
@@ -46,7 +49,7 @@ module UnifiedTargetSettings
   , linkTargetLeg
   ) where
 
-import Data.List (isSuffixOf, nub, sort)
+import Data.List (isPrefixOf, isSuffixOf, nub, sort)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 
@@ -232,6 +235,29 @@ backendLegName leg = case leg of
   LegLLVM -> "llvm"
   LegNCG -> "ncg"
   LegWasmGC -> "wasmgc"
+
+-- | The GHC 9.14 @-fbackend=@ spelling selecting this leg, e.g.
+-- @-fbackend=jvm@. See Note [W285 Backend Flag Parity].
+backendLegFlag :: BackendLeg -> String
+backendLegFlag leg = "-fbackend=" ++ backendLegName leg
+
+-- | Every @-fbackend=@ spelling, in canonical leg order.
+-- See Note [W285 Backend Flag Parity].
+knownBackendEqualsFlags :: [String]
+knownBackendEqualsFlags = map backendLegFlag allBackendLegs
+
+-- | Parse one @-fbackend=@ flag token to its leg. Fails closed:
+-- bare @-fbackend@ (missing value), empty, uppercase, suffixed, and
+-- unknown names are 'Left', never a silent default.
+-- See Note [W285 Backend Flag Parity].
+parseBackendFlagLeg :: String -> Either String BackendLeg
+parseBackendFlagLeg flag
+  | "-fbackend=" `isPrefixOf` flag =
+      parseBackendLeg (drop (length "-fbackend=") flag)
+  | flag == "-fbackend" =
+      Left "-fbackend requires a backend name (want -fbackend=clr|-fbackend=jvm|-fbackend=llvm|-fbackend=ncg|-fbackend=wasmgc)"
+  | otherwise =
+      Left ("unknown backend flag: " ++ flag ++ " (want -fbackend=clr|-fbackend=jvm|-fbackend=llvm|-fbackend=ncg|-fbackend=wasmgc)")
 
 -- | Parse one lowercase canonical backend name. Fails closed: empty,
 -- uppercase, suffixed, and unknown spellings are 'Left', never a
@@ -510,6 +536,20 @@ linkTargetLeg name = case name of
 -- table). All three are total and fail closed on unknown, malformed,
 -- or mismatched inputs, never silent defaults or vacuous agreements.
 -- See Note [W192 Single-Binary Epoch and Leg Binding].
+
+-- Note [W285 Backend Flag Parity]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The unified single binary accepts the GHC 9.14 @-fbackend=@
+-- spelling alongside @--backend@ and the legacy @-f@ switches.
+-- 'backendLegFlag' renders the one spelling per leg,
+-- 'knownBackendEqualsFlags' pins all five in canonical leg order,
+-- and 'parseBackendFlagLeg' is their total inverse: it delegates the
+-- name after @-fbackend=@ to 'parseBackendLeg', so empty, uppercase,
+-- suffixed, and unknown names fail closed with the same diagnostic
+-- as a bare backend name, and a bare @-fbackend@ reports its missing
+-- value instead of silently defaulting. The spellings here mirror
+-- 'UnifiedCliFlags.knownBackendEqualsFlags' spelling-for-spelling.
+-- See Note [W285 Backend Flag Parity].
 
 {-
 Note [B3 Mstg Omni Perf]
