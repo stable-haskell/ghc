@@ -400,6 +400,16 @@ public final class CharBuilderSinkPass implements JstgPass {
   private Map<String, byte[]> strings;
   private Map<String, Constructor> ctors;
   private Map<String, External> exts;
+  /**
+   * First-wins name indexes over {@link #ctors}/{@link #tycons}, built
+   * once per {@code applyOnce} (see Note [Scoped-set free-variable
+   * walk] sibling shapes): {@code findCon}/{@code findTycon} were nine
+   * linear scans over every constructor/tycon entry per document.
+   * Iteration order matches the old scans, so first-match answers are
+   * identical.
+   */
+  private Map<String, Ident> conByNameFields;
+  private Map<String, Ident> tyconByName;
   private Ident consColon;
   private Ident consNilCon;
   private Ident conChar;
@@ -507,10 +517,29 @@ public final class CharBuilderSinkPass implements JstgPass {
     docUnit = doc.unit();
     tycons = doc.tycons() == null ? Map.of() : doc.tycons();
     freshSeq = seqSeed;
-    taken = new LinkedHashSet<>();
-    strings = new LinkedHashMap<>();
     ctors = doc.constructors() == null ? Map.of() : doc.constructors();
     exts = doc.externals() == null ? Map.of() : doc.externals();
+    // Census pass over the item list only (no bodies): pre-sizes every
+    // per-document map below so a large module pays no rehash growth.
+    // See Note [Scoped-set free-variable walk] sibling shapes.
+    int topBindCount = 0;
+    int stringCount = 0;
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        topBindCount += g.binds().size();
+      } else if (item instanceof StringItem) {
+        stringCount++;
+      }
+    }
+    int takenCap = (int) Math.min(1L << 17,
+        Math.max(64L, ((long) topBindCount + stringCount + ctors.size() + exts.size()) * 2L + 1));
+    int topCap = (int) Math.min(1L << 17, Math.max(16L, (long) topBindCount * 2L + 1));
+    taken = new LinkedHashSet<>(takenCap);
+    // Static bytes are shared by reference, not cloned per item: every
+    // consumer only reads them ({@code checkedBytes} clones on use,
+    // {@code decodeUtf8Strict} reads), mirroring the {@code LitArg}
+    // string path in {@code resolveBytes}.
+    strings = new LinkedHashMap<>(Math.max(16, stringCount * 2 + 1));
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
@@ -518,8 +547,20 @@ public final class CharBuilderSinkPass implements JstgPass {
         }
       } else if (item instanceof StringItem s) {
         taken.add(s.binder().id().key());
-        strings.put(s.binder().id().key(), s.bytes().clone());
+        strings.put(s.binder().id().key(), s.bytes());
       }
+    }
+    // First-wins name indexes for findCon/findTycon (see field note):
+    // one pass over the declaration tables replaces nine linear scans.
+    conByNameFields = new LinkedHashMap<>((ctors.size() * 2) + 1);
+    for (Constructor c : ctors.values()) {
+      if (c.fieldReps() != null) {
+        conByNameFields.putIfAbsent(c.id().name() + "\0" + c.fieldReps().size(), c.id());
+      }
+    }
+    tyconByName = new LinkedHashMap<>((tycons.size() * 2) + 1);
+    for (TyConEntry t : tycons.values()) {
+      tyconByName.putIfAbsent(t.id().name(), t.id());
     }
     for (String k : ctors.keySet()) {
       taken.add(k);
@@ -527,9 +568,9 @@ public final class CharBuilderSinkPass implements JstgPass {
     for (String k : exts.keySet()) {
       taken.add(k);
     }
-    topBinds = new LinkedHashMap<>();
-    topGroupIdx = new LinkedHashMap<>();
-    rewrittenTop = new LinkedHashMap<>();
+    topBinds = new LinkedHashMap<>(topCap);
+    topGroupIdx = new LinkedHashMap<>(topCap);
+    rewrittenTop = new LinkedHashMap<>(topCap);
     internedCharIds.clear();
     internedCharBinds.clear();
     sinks = new LinkedHashMap<>();
@@ -2587,20 +2628,47 @@ public final class CharBuilderSinkPass implements JstgPass {
     return List.copyOf(out);
   }
 
+  /*
+   * Note [Scoped-set free-variable walk]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * {@link #freeIdents} feeds capture repair and elem-static gating on
+   * every sink candidate. The old walk copied the bound set at every
+   * case alternative, let, and closure (one {@code LinkedHashSet} plus
+   * entries per scope node). Bound membership is now one depth-counted
+   * map mutated in place: binders add on entry and remove on exit
+   * (restoring any shadowed outer binding exactly), so the walk
+   * allocates no scope sets at all. Membership answers match the
+   * copied sets on every path, including the let-group scope that
+   * binds every group key in right-hand sides and body alike.
+   */
+
   /** Identifiers occurring free in {@code e} (binder-aware). */
   private static List<Ident> freeIdents(Expr e) {
     List<Ident> out = new ArrayList<>();
-    collectFree(e, new LinkedHashSet<>(), out);
+    collectFree(e, new LinkedHashMap<>(), out);
     return out;
   }
 
-  private static void collectFree(Expr e, Set<String> bound, List<Ident> out) {
+  private static void boundAdd(Map<String, Integer> bound, String key) {
+    bound.put(key, bound.getOrDefault(key, 0) + 1);
+  }
+
+  private static void boundRemove(Map<String, Integer> bound, String key) {
+    int n = bound.getOrDefault(key, 0);
+    if (n <= 1) {
+      bound.remove(key);
+    } else {
+      bound.put(key, n - 1);
+    }
+  }
+
+  private static void collectFree(Expr e, Map<String, Integer> bound, List<Ident> out) {
     if (e instanceof App a) {
-      if (!bound.contains(a.fun().key())) {
+      if (!bound.containsKey(a.fun().key())) {
         out.add(a.fun());
       }
       for (Arg arg : a.args()) {
-        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+        if (arg instanceof VarArg v && !bound.containsKey(v.id().key())) {
           out.add(v.id());
         }
       }
@@ -2608,7 +2676,7 @@ public final class CharBuilderSinkPass implements JstgPass {
     }
     if (e instanceof ConE c) {
       for (Arg arg : c.args()) {
-        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+        if (arg instanceof VarArg v && !bound.containsKey(v.id().key())) {
           out.add(v.id());
         }
       }
@@ -2616,7 +2684,7 @@ public final class CharBuilderSinkPass implements JstgPass {
     }
     if (e instanceof OpE o) {
       for (Arg arg : o.args()) {
-        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+        if (arg instanceof VarArg v && !bound.containsKey(v.id().key())) {
           out.add(v.id());
         }
       }
@@ -2627,38 +2695,56 @@ public final class CharBuilderSinkPass implements JstgPass {
     }
     if (e instanceof CaseE c) {
       collectFree(c.scrut(), bound, out);
-      Set<String> inner = new LinkedHashSet<>(bound);
-      inner.add(c.binder().id().key());
-      for (Alt a : c.alts()) {
-        Set<String> alt = new LinkedHashSet<>(inner);
-        for (Binder b : a.binders()) {
-          alt.add(b.id().key());
+      boundAdd(bound, c.binder().id().key());
+      try {
+        for (Alt a : c.alts()) {
+          for (Binder b : a.binders()) {
+            boundAdd(bound, b.id().key());
+          }
+          try {
+            collectFree(a.rhs(), bound, out);
+          } finally {
+            for (Binder b : a.binders()) {
+              boundRemove(bound, b.id().key());
+            }
+          }
         }
-        collectFree(a.rhs(), alt, out);
+      } finally {
+        boundRemove(bound, c.binder().id().key());
       }
       return;
     }
     if (e instanceof LetE l) {
-      Set<String> inner = new LinkedHashSet<>(bound);
       for (Bind b : l.binds()) {
-        inner.add(b.binder().id().key());
+        boundAdd(bound, b.binder().id().key());
       }
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof Closure cl) {
-          Set<String> scope = new LinkedHashSet<>(inner);
-          for (Binder p : cl.args()) {
-            scope.add(p.id().key());
-          }
-          collectFree(cl.body(), scope, out);
-        } else if (b.rhs() instanceof ConRhs cr) {
-          for (Arg arg : cr.args()) {
-            if (arg instanceof VarArg v && !inner.contains(v.id().key())) {
-              out.add(v.id());
+      try {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure cl) {
+            for (Binder p : cl.args()) {
+              boundAdd(bound, p.id().key());
+            }
+            try {
+              collectFree(cl.body(), bound, out);
+            } finally {
+              for (Binder p : cl.args()) {
+                boundRemove(bound, p.id().key());
+              }
+            }
+          } else if (b.rhs() instanceof ConRhs cr) {
+            for (Arg arg : cr.args()) {
+              if (arg instanceof VarArg v && !bound.containsKey(v.id().key())) {
+                out.add(v.id());
+              }
             }
           }
         }
+        collectFree(l.body(), bound, out);
+      } finally {
+        for (Bind b : l.binds()) {
+          boundRemove(bound, b.binder().id().key());
+        }
       }
-      collectFree(l.body(), inner, out);
       return;
     }
     if (e instanceof TickE t) {
@@ -4704,12 +4790,9 @@ public final class CharBuilderSinkPass implements JstgPass {
   }
 
   private Ident findTycon(String name) {
-    for (TyConEntry t : tycons.values()) {
-      if (name.equals(t.id().name())) {
-        return t.id();
-      }
-    }
-    return null;
+    // Indexed first-wins lookup (see Note [Scoped-set free-variable
+    // walk] sibling shapes); identical answer to the old linear scan.
+    return tyconByName == null ? null : tyconByName.get(name);
   }
 
   private static byte[] checkedBytes(byte[] b) {
@@ -8943,13 +9026,9 @@ public final class CharBuilderSinkPass implements JstgPass {
   }
 
   private Ident findCon(String name, int fields) {
-    for (Constructor c : ctors.values()) {
-      if (name.equals(c.id().name()) && c.fieldReps() != null
-          && c.fieldReps().size() == fields) {
-        return c.id();
-      }
-    }
-    return null;
+    // Indexed first-wins lookup (see Note [Scoped-set free-variable
+    // walk] sibling shapes); identical answer to the old linear scan.
+    return conByNameFields == null ? null : conByNameFields.get(name + "\0" + fields);
   }
 
   private Ident findNilValue() {

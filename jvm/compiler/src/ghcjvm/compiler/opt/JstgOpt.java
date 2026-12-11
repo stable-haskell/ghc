@@ -205,7 +205,10 @@ public final class JstgOpt {
 
   /** Per-thread {@code Doc}-identity → budget-verdict memo (see note above). */
   private static final ThreadLocal<IdentityHashMap<Doc, Boolean>> SPEC_BUDGET_MEMO =
-      ThreadLocal.withInitial(IdentityHashMap::new);
+      // Pre-sized to the memo cap (see Note [Module-spec budget identity
+      // memo]): a default-sized table rehashes twice on the way to a
+      // full 64-entry memo, on every thread's first sightings.
+      ThreadLocal.withInitial(() -> new IdentityHashMap<>(SPEC_BUDGET_MEMO_CAP));
 
   /**
    * Fail-closed structural headroom gate for code-duplicating optimization
@@ -503,12 +506,23 @@ public final class JstgOpt {
     }
     // Untouched Bind references (identity) plus per-top-level-scope maps for
     // rebuilt binds. Identity covers passes that reuse Bind objects;
-    // scope maps cover in-place nested rewrites.
-    IdentityHashMap<Bind, Bind> identityOld = new IdentityHashMap<>();
+    // scope maps cover in-place nested rewrites. All five census maps
+    // are pre-sized from the top-level bind count (one cheap item-list
+    // scan): on binder-heavy modules the default-sized tables rehashed
+    // repeatedly per rewriting pass while filing the same entries.
+    int topBindCount = 0;
+    for (Item item : from.bindings()) {
+      if (item instanceof BindGroup g) {
+        topBindCount += g.binds().size();
+      }
+    }
+    int censusCap = (int) Math.min(1L << 17, Math.max(64L, (long) topBindCount * 2L + 1));
+    int seenCap = (int) Math.min(1L << 17, Math.max(64L, (long) topBindCount * 4L + 1));
+    IdentityHashMap<Bind, Bind> identityOld = new IdentityHashMap<>(censusCap);
     // Order-free lookup maps: only get/put are ever issued (never iterated),
     // so HashMap filing is observationally identical to the old ordered maps.
-    Map<String, Bind> oldTopBinds = new HashMap<>();
-    Map<String, Map<String, Bind>> oldByTopScope = new HashMap<>();
+    Map<String, Bind> oldTopBinds = new HashMap<>(censusCap);
+    Map<String, Map<String, Bind>> oldByTopScope = new HashMap<>(censusCap);
     for (Item item : from.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
@@ -523,10 +537,10 @@ public final class JstgOpt {
         }
       }
     }
-    Map<String, OptFacts> carriedKeyFacts = new HashMap<>();
-    IdentityHashMap<Bind, OptFacts> carriedBindFacts = new IdentityHashMap<>();
-    Set<String> seenKeys = new HashSet<>();
-    Set<String> collidedKeys = new HashSet<>();
+    Map<String, OptFacts> carriedKeyFacts = new HashMap<>(censusCap);
+    IdentityHashMap<Bind, OptFacts> carriedBindFacts = new IdentityHashMap<>(censusCap);
+    Set<String> seenKeys = new HashSet<>(seenCap);
+    Set<String> collidedKeys = new HashSet<>(censusCap);
     boolean any = false;
     for (Item item : to.bindings()) {
       if (item instanceof BindGroup g) {
@@ -688,7 +702,10 @@ public final class JstgOpt {
 
   /** Every {@link Bind} in the document, top-level and nested. */
   static Map<String, Bind> allBinds(Doc doc) {
-    Map<String, Bind> out = new LinkedHashMap<>();
+    // Pre-sized from the item count (see the carryFacts census note):
+    // nested binds only grow the map past this hint on let-heavy docs.
+    int cap = (int) Math.min(1L << 17, Math.max(64L, (long) doc.bindings().size() * 16L + 1));
+    Map<String, Bind> out = new LinkedHashMap<>(cap);
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {

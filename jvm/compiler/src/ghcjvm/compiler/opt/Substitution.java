@@ -69,6 +69,22 @@ import java.util.Set;
  * Throughput-only shapes: the binder-accumulation, capture-repair, and
  * replacement-key sets are pre-sized from their known bounds. Every
  * accept/refuse decision is unchanged.
+ *
+ * <p>Note [Lazy scope and single-key bound tracker]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Most substitutions in the pipeline are single-entry renames over
+ * binder-free or shallow trees, yet the fused walk still allocated a
+ * depth-count {@code HashMap} (the shadowing scope) and a binder
+ * {@code HashSet} before descending. Both are now lazy: the scope map is
+ * allocated by the first binder actually crossed (see {@link Scope}),
+ * and the capture tracker keeps a lone variable-replacement key in one
+ * field plus a hit flag instead of a set (see {@link BoundTracker}).
+ * Membership answers are identical to the eager sets on every input:
+ * the scope still restores exactly at zero depth, and the tracker still
+ * reports a replacement key the moment any binder with that key is
+ * crossed. {@code substArg} and the function-position lookup also use
+ * one {@code get} with a {@code containsKey} fallback only on a null
+ * result, so a present non-null replacement costs one hash probe.
  */
 final class Substitution {
   private Substitution() {}
@@ -91,20 +107,99 @@ final class Substitution {
     // the old pre-scan exactly (an empty replacement set never vetoes).
     // See Note [Bound-free substitution fast path]: with no variable
     // replacement the veto cannot fire, so no bound set is allocated.
-    Set<String> bound = boundSetFor(replFree);
-    Map<String, Integer> shadow = new HashMap<>();
+    // See Note [Lazy scope and single-key bound tracker]: the scope map
+    // and (for one variable replacement) the bound set allocate lazily.
+    BoundTracker bound = BoundTracker.forReplFree(replFree);
+    Scope shadow = new Scope();
     Expr out = subst(e, sub, shadow, bound);
     if (out == null) {
       return null;
     }
-    if (bound != null) {
-      for (String k : replFree) {
-        if (bound.contains(k)) {
-          return null;
-        }
-      }
+    if (bound != null && bound.capturesAny(replFree)) {
+      return null;
     }
     return out;
+  }
+
+  /**
+   * Capture tracker over the variable-replacement keys. A null tracker
+   * (no variable replacement) never vetoes. With exactly one key the
+   * tracker is one field plus a hit flag; with more it falls back to
+   * the pre-sized bound set. See Note [Lazy scope and single-key bound
+   * tracker].
+   */
+  private static final class BoundTracker {
+    private final String onlyKey;
+    private final Set<String> bound;
+    private boolean hit;
+
+    private BoundTracker(String onlyKey, Set<String> bound) {
+      this.onlyKey = onlyKey;
+      this.bound = bound;
+    }
+
+    static BoundTracker forReplFree(Set<String> replFree) {
+      if (replFree.isEmpty()) {
+        return null;
+      }
+      if (replFree.size() == 1) {
+        return new BoundTracker(replFree.iterator().next(), null);
+      }
+      return new BoundTracker(null, boundSetFor(replFree));
+    }
+
+    void add(String key) {
+      if (bound != null) {
+        bound.add(key);
+      } else if (onlyKey.equals(key)) {
+        hit = true;
+      }
+    }
+
+    boolean capturesAny(Set<String> replFree) {
+      if (bound != null) {
+        for (String k : replFree) {
+          if (bound.contains(k)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      return hit;
+    }
+  }
+
+  /**
+   * Lazily allocated depth-counted shadowing scope. The count map is
+   * created by the first {@link #add} (the first binder crossed), so a
+   * binder-free tree never allocates it. See Note [Lazy scope and
+   * single-key bound tracker].
+   */
+  private static final class Scope {
+    private Map<String, Integer> counts;
+
+    boolean contains(String key) {
+      return counts != null && counts.containsKey(key);
+    }
+
+    void add(String key) {
+      if (counts == null) {
+        counts = new HashMap<>();
+      }
+      counts.put(key, counts.getOrDefault(key, 0) + 1);
+    }
+
+    void remove(String key) {
+      if (counts == null) {
+        return;
+      }
+      int n = counts.getOrDefault(key, 0);
+      if (n <= 1) {
+        counts.remove(key);
+      } else {
+        counts.put(key, n - 1);
+      }
+    }
   }
 
   /**
@@ -121,38 +216,38 @@ final class Substitution {
     return new HashSet<>((replFree.size() * 2) + 1);
   }
 
-  /** Accumulate one binder key unless bound tracking is skipped (null set). */
-  private static void boundAdd(Set<String> bound, String key) {
+  /** Accumulate one binder key unless bound tracking is skipped (null tracker). */
+  private static void boundAdd(BoundTracker bound, String key) {
     if (bound != null) {
       bound.add(key);
     }
   }
 
   /** Depth-counted scope: shadowing the same key restores exactly. */
-  private static void scopeAdd(Map<String, Integer> scope, String key) {
-    scope.put(key, scope.getOrDefault(key, 0) + 1);
+  private static void scopeAdd(Scope scope, String key) {
+    scope.add(key);
   }
 
   /** Remove one shadowing layer, dropping the key at zero. */
-  private static void scopeRemove(Map<String, Integer> scope, String key) {
-    int n = scope.getOrDefault(key, 0);
-    if (n <= 1) {
-      scope.remove(key);
-    } else {
-      scope.put(key, n - 1);
-    }
+  private static void scopeRemove(Scope scope, String key) {
+    scope.remove(key);
   }
 
-  private static Expr subst(Expr e, Map<String, Arg> sub, Map<String, Integer> shadowed,
-      Set<String> bound) {
+  private static Expr subst(Expr e, Map<String, Arg> sub, Scope shadowed,
+      BoundTracker bound) {
     if (e instanceof App a) {
       Ident fun = a.fun();
-      if (!shadowed.containsKey(fun.key()) && sub.containsKey(fun.key())) {
+      if (!shadowed.contains(fun.key())) {
+        // One-probe lookup: {@code get} first, {@code containsKey} only
+        // on a null result (absent vs present-null). See Note [Lazy
+        // scope and single-key bound tracker].
         Arg r = sub.get(fun.key());
-        if (!(r instanceof VarArg v)) {
-          return null;
+        if (r != null || sub.containsKey(fun.key())) {
+          if (!(r instanceof VarArg v)) {
+            return null;
+          }
+          fun = v.id();
         }
-        fun = v.id();
       }
       List<Arg> args = null;
       for (int i = 0; i < a.args().size(); i++) {
@@ -320,8 +415,8 @@ final class Substitution {
     return e;
   }
 
-  private static Rhs substRhs(Rhs rhs, Map<String, Arg> sub, Map<String, Integer> shadowed,
-      Set<String> bound) {
+  private static Rhs substRhs(Rhs rhs, Map<String, Arg> sub, Scope shadowed,
+      BoundTracker bound) {
     if (rhs instanceof Closure c) {
       // Detect free-list changes before rebuilding: drops, renames, and
       // duplicate keys all force a rebuild, exactly as before.
@@ -333,8 +428,8 @@ final class Substitution {
           freeChanged = true;
           break;
         }
-        if (!shadowed.containsKey(f.key()) && sub.containsKey(f.key())) {
-          Arg r = sub.get(f.key());
+        Arg r = shadowed.contains(f.key()) ? null : sub.get(f.key());
+        if (r != null || (!shadowed.contains(f.key()) && sub.containsKey(f.key()))) {
           if (r instanceof LitArg) {
             freeChanged = true;
             break;
@@ -373,8 +468,8 @@ final class Substitution {
       Set<String> seenFree = new HashSet<>((c.free().size() * 2) + 1);
       for (Ident f : c.free()) {
         Ident keep;
-        if (!shadowed.containsKey(f.key()) && sub.containsKey(f.key())) {
-          Arg r = sub.get(f.key());
+        Arg r = shadowed.contains(f.key()) ? null : sub.get(f.key());
+        if (r != null || (!shadowed.contains(f.key()) && sub.containsKey(f.key()))) {
           if (r instanceof LitArg) {
             keep = null;
           } else if (r instanceof VarArg v) {
@@ -416,10 +511,13 @@ final class Substitution {
     return rhs;
   }
 
-  private static Arg substArg(Arg arg, Map<String, Arg> sub, Map<String, Integer> shadowed) {
+  private static Arg substArg(Arg arg, Map<String, Arg> sub, Scope shadowed) {
     if (arg instanceof VarArg v) {
-      if (!shadowed.containsKey(v.id().key()) && sub.containsKey(v.id().key())) {
-        return sub.get(v.id().key());
+      if (!shadowed.contains(v.id().key())) {
+        Arg r = sub.get(v.id().key());
+        if (r != null || sub.containsKey(v.id().key())) {
+          return r;
+        }
       }
       return arg;
     }

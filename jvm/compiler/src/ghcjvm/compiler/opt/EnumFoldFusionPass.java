@@ -138,25 +138,40 @@ public final class EnumFoldFusionPass implements JstgPass {
     freshSeq = 0;
     fusedTotal = 0;
     Map<String, ConstructorView> ctors = ctorViews(doc);
-    // Cons/nil presence is collected by the same walk that builds the
-    // fresh-key set: every fusion below (consumer and producer alike)
-    // needs both a `:`-named and a `[]`-named constructor ident at its
-    // match site, so a document using neither skips the whole rewrite
-    // phase instead of paying a matcher fan-out per application node.
-    boolean[] sawList = {false, false};
-    Set<String> taken = collectKeys(doc, sawList);
-    if (!sawList[0] || !sawList[1]) {
-      return doc;
+    // Top-level census first (see Note [Capped allocation-free
+    // free-use counts] sibling throughput shapes): its bind count sizes
+    // both the top-bind map and the fresh-key set built by the
+    // cons/nil-presence walk below, so neither rehashes on big modules.
+    int topCount = 0;
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        topCount += g.binds().size();
+      }
     }
     // Pre-sized from the top-level binding count (see Note [B3 Opt Pass
     // Throughput]).
-    Map<String, Bind> tops = new LinkedHashMap<>((doc.bindings().size() * 2) + 1);
+    Map<String, Bind> tops = new LinkedHashMap<>(Math.max(16, topCount * 2));
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
           tops.putIfAbsent(b.binder().id().key(), b);
         }
       }
+    }
+    // Cons/nil presence is collected by the same walk that builds the
+    // fresh-key set: every fusion below (consumer and producer alike)
+    // needs both a `:`-named and a `[]`-named constructor ident at its
+    // match site, so a document using neither skips the whole rewrite
+    // phase instead of paying a matcher fan-out per application node.
+    // The key set is pre-sized from the bind census (every binder and
+    // variable occurrence lands in it; clamped so tiny documents pay
+    // no oversized table and huge ones stay bounded).
+    boolean[] sawList = {false, false};
+    long wantedKeys = Math.max(64L, (long) topCount * 16L);
+    int keyCapacity = (int) Math.min(1L << 17, wantedKeys);
+    Set<String> taken = collectKeys(doc, sawList, keyCapacity);
+    if (!sawList[0] || !sawList[1]) {
+      return doc;
     }
     // Lazy per-group lists: unchanged groups share the input list instead
     // of paying one ArrayList plus one defensive copy per visited group.
@@ -370,7 +385,10 @@ public final class EnumFoldFusionPass implements JstgPass {
   private record ConstructorView(Ident id, int repArity) {}
 
   private static Map<String, ConstructorView> ctorViews(Doc doc) {
-    Map<String, ConstructorView> out = new HashMap<>();
+    // Pre-sized from the constructor count (see Note [B3 Opt Pass
+    // Throughput]): the view map is probed at every match site.
+    Map<String, ConstructorView> out =
+        new HashMap<>(doc.constructors() == null ? 16 : (doc.constructors().size() * 2) + 1);
     if (doc.constructors() != null) {
       for (Map.Entry<String, ?> e : doc.constructors().entrySet()) {
         Object v = e.getValue();
@@ -413,8 +431,8 @@ public final class EnumFoldFusionPass implements JstgPass {
    * (constructed cell, thunk, or case alternative), index 1 for a
    * {@code []}-named one. Both must be present for any fusion to fire.
    */
-  private static Set<String> collectKeys(Doc doc, boolean[] sawList) {
-    Set<String> out = new HashSet<>();
+  private static Set<String> collectKeys(Doc doc, boolean[] sawList, int capacity) {
+    Set<String> out = new HashSet<>(capacity);
     if (doc.externals() != null) {
       out.addAll(doc.externals().keySet());
     }
@@ -606,7 +624,7 @@ public final class EnumFoldFusionPass implements JstgPass {
     if (!droppedConsumers.contains(b.binder().id().key())) {
       return l;
     }
-    if (countFreeUses(l.body(), b.binder().id().key()) != 0) {
+    if (countFreeUsesAtMost(l.body(), b.binder().id().key(), 0) != 0) {
       return l;
     }
     ctx.recordRewrite(NAME, FUSE_ENUM_FOLD + "-drop-consumer");
@@ -989,12 +1007,12 @@ public final class EnumFoldFusionPass implements JstgPass {
       return null;
     }
     // List formal used exactly once (the scrutinee).
-    if (countFreeUses(cl.body(), listF.id().key()) != 1) {
+    if (countFreeUsesAtMost(cl.body(), listF.id().key(), 1) != 1) {
       return null;
     }
     // The case binder must not leak into the arms.
     String caseB = body.binder().id().key();
-    if (countFreeUses(body, caseB) != 0) {
+    if (countFreeUsesAtMost(body, caseB, 0) != 0) {
       return null;
     }
     Alt nilAlt = null;
@@ -1019,7 +1037,7 @@ public final class EnumFoldFusionPass implements JstgPass {
     }
     String cKey = b.binder().id().key();
     // Nil arm: no reference to the consumer itself.
-    if (countFreeUses(nilAlt.rhs(), cKey) != 0) {
+    if (countFreeUsesAtMost(nilAlt.rhs(), cKey, 0) != 0) {
       return null;
     }
     // Cons arm: binders, single self tail call on the cons tail, no other
@@ -1050,10 +1068,10 @@ public final class EnumFoldFusionPass implements JstgPass {
     if (callListPos != listPos) {
       return null;
     }
-    if (countFreeUses(consAlt.rhs(), ysKey) != 1) {
+    if (countFreeUsesAtMost(consAlt.rhs(), ysKey, 1) != 1) {
       return null;
     }
-    if (countFreeUses(consAlt.rhs(), lKey) != 0) {
+    if (countFreeUsesAtMost(consAlt.rhs(), lKey, 0) != 0) {
       return null;
     }
     ctx.recordMatch(NAME, "fold-consumer");
@@ -1143,7 +1161,7 @@ public final class EnumFoldFusionPass implements JstgPass {
     for (Alt a : test.alts()) {
       boolean nilRhs = a.binders().isEmpty() && a.rhs() instanceof ConE ce
           && isNilKey(ce.con(), ctors) && ce.args().isEmpty();
-      boolean hasSelf = countFreeUses(a.rhs(), pKey) != 0;
+      boolean hasSelf = countFreeUsesAtMost(a.rhs(), pKey, 0) != 0;
       if (nilRhs && !hasSelf) {
         if (baseAlt != null) {
           return null;
@@ -1162,7 +1180,7 @@ public final class EnumFoldFusionPass implements JstgPass {
       return null;
     }
     // Exactly one self-call in the whole producer body, located in the step.
-    if (countFreeUses(cl.body(), pKey) != 1) {
+    if (countFreeUsesAtMost(cl.body(), pKey, 1) != 1) {
       return null;
     }
     App selfCall = findUniqueCall(stepAlt.rhs(), pKey);
@@ -1193,7 +1211,7 @@ public final class EnumFoldFusionPass implements JstgPass {
       return null;
     }
     // Tail value must not leak anywhere else in the producer body.
-    if (countFreeUses(tLet.body(), tailKey) != 1) {
+    if (countFreeUsesAtMost(tLet.body(), tailKey, 1) != 1) {
       return null;
     }
     // REST: nest of plain lets ending in a cons of a head value over t.
@@ -1232,7 +1250,7 @@ public final class EnumFoldFusionPass implements JstgPass {
       }
       // REST lets must not call the producer (no nested enumeration).
       if (rb.rhs() instanceof Closure rcl && rcl.body() != null
-          && countFreeUses(rcl.body(), pKey) != 0) {
+          && countFreeUsesAtMost(rcl.body(), pKey, 0) != 0) {
         return null;
       }
     }
@@ -1290,12 +1308,12 @@ public final class EnumFoldFusionPass implements JstgPass {
           && isNilKey(ce.con(), ctors) && ce.args().isEmpty();
       if (nilRhs) {
         for (Binder bd : a.binders()) {
-          if (countFreeUses(a.rhs(), bd.id().key()) != 0) {
+          if (countFreeUsesAtMost(a.rhs(), bd.id().key(), 0) != 0) {
             nilRhs = false;
           }
         }
       }
-      boolean hasSelf = countFreeUses(a.rhs(), pKey) != 0;
+      boolean hasSelf = countFreeUsesAtMost(a.rhs(), pKey, 0) != 0;
       if (nilRhs && !hasSelf) {
         if (baseAlt != null) {
           return null;
@@ -1310,11 +1328,11 @@ public final class EnumFoldFusionPass implements JstgPass {
         return null;
       }
     }
-    if (baseAlt == null || stepAlt == null || countFreeUses(cl.body(), pKey) != 1) {
+    if (baseAlt == null || stepAlt == null || countFreeUsesAtMost(cl.body(), pKey, 1) != 1) {
       return null;
     }
     for (Binder bd : stepAlt.binders()) {
-      if (countFreeUses(stepAlt.rhs(), bd.id().key()) != 0) {
+      if (countFreeUsesAtMost(stepAlt.rhs(), bd.id().key(), 0) != 0) {
         return null;
       }
     }
@@ -1348,7 +1366,7 @@ public final class EnumFoldFusionPass implements JstgPass {
       } else if (scrut instanceof ConE ce && ce.con() != null && "I#".equals(ce.con().name())
           && ce.args().size() == 1 && ce.args().get(0) instanceof VarArg
           && "data".equals(alt.c()) && alt.binders().size() == 1) {
-        if (headKey != null || countFreeUses(alt.rhs(), alt.binders().get(0).id().key()) != 0) {
+        if (headKey != null || countFreeUsesAtMost(alt.rhs(), alt.binders().get(0).id().key(), 0) != 0) {
           return null;
         }
         headKey = c.binder().id().key();
@@ -1483,17 +1501,69 @@ public final class EnumFoldFusionPass implements JstgPass {
 
   // ------------------------------------------------------------ utilities
 
-  /** Shadowing-aware free-use count of one key. */
+  /*
+   * Note [Capped allocation-free free-use counts]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every matcher gate compares a free-use count against {@code 0} or
+   * {@code 1}, yet the old walk counted the whole subtree and copied a
+   * fresh {@code HashSet} per case alternative, let, and closure to
+   * track shadowing. Shadowing of the single counted key is one
+   * boolean: entering a scope that binds {@code key} flips it, leaving
+   * restores the caller's value, and no other key's membership is ever
+   * consulted. The capped walk ({@link #countFreeUsesAtMost}) threads
+   * the remaining budget and unwinds as soon as the count exceeds the
+   * cap the caller actually tests, returning {@code cap + 1} saturated
+   * on refusal paths. Counts at or below the cap are exact, so every
+   * gate (including the uncapped {@link #countFreeUses} delegate)
+   * answers identically while refusal-heavy matcher sweeps over large
+   * producer/consumer bodies exit after the first excess use.
+   */
+
+  /** Shadowing-aware free-use count of one key (exact, uncapped). */
   private static int countFreeUses(Expr e, String key) {
-    return countFreeUses(e, key, new HashSet<>());
+    return countFreeUsesCapped(e, key, false, Integer.MAX_VALUE);
   }
 
-  private static int countFreeUses(Expr e, String key, Set<String> shadowed) {
+  /**
+   * Free-use count saturated at {@code cap + 1}: exact when the true
+   * count is at most {@code cap}, {@code cap + 1} (early exit) above.
+   */
+  private static int countFreeUsesAtMost(Expr e, String key, int cap) {
+    return countFreeUsesCapped(e, key, false, cap);
+  }
+
+  private static boolean bindersContain(List<Binder> binders, String key) {
+    for (Binder b : binders) {
+      if (b.id().key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean bindsContain(List<Bind> binds, String key) {
+    for (Bind b : binds) {
+      if (b.binder().id().key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static int countFreeUsesCapped(Expr e, String key, boolean shadowed, int cap) {
+    if (cap < 0) {
+      return 0;
+    }
     if (e instanceof App a) {
-      int n = (!shadowed.contains(key) && a.fun().key().equals(key)) ? 1 : 0;
+      int n = (!shadowed && a.fun().key().equals(key)) ? 1 : 0;
+      if (n > cap) {
+        return n;
+      }
       for (Arg arg : a.args()) {
-        if (arg instanceof VarArg v && !shadowed.contains(key) && v.id().key().equals(key)) {
-          n++;
+        if (arg instanceof VarArg v && !shadowed && v.id().key().equals(key)) {
+          if (++n > cap) {
+            return n;
+          }
         }
       }
       return n;
@@ -1501,8 +1571,10 @@ public final class EnumFoldFusionPass implements JstgPass {
     if (e instanceof ConE c) {
       int n = 0;
       for (Arg arg : c.args()) {
-        if (arg instanceof VarArg v && !shadowed.contains(key) && v.id().key().equals(key)) {
-          n++;
+        if (arg instanceof VarArg v && !shadowed && v.id().key().equals(key)) {
+          if (++n > cap) {
+            return n;
+          }
         }
       }
       return n;
@@ -1510,56 +1582,54 @@ public final class EnumFoldFusionPass implements JstgPass {
     if (e instanceof OpE o) {
       int n = 0;
       for (Arg arg : o.args()) {
-        if (arg instanceof VarArg v && !shadowed.contains(key) && v.id().key().equals(key)) {
-          n++;
+        if (arg instanceof VarArg v && !shadowed && v.id().key().equals(key)) {
+          if (++n > cap) {
+            return n;
+          }
         }
       }
       return n;
     }
     if (e instanceof CaseE c) {
-      int n = countFreeUses(c.scrut(), key, shadowed);
-      Set<String> inner = new HashSet<>(shadowed);
-      inner.add(c.binder().id().key());
+      int n = countFreeUsesCapped(c.scrut(), key, shadowed, cap);
+      if (n > cap) {
+        return n;
+      }
+      boolean inner = shadowed || c.binder().id().key().equals(key);
       for (Alt a : c.alts()) {
-        Set<String> alt = new HashSet<>(inner);
-        for (Binder bd : a.binders()) {
-          alt.add(bd.id().key());
+        boolean altShadowed = inner || bindersContain(a.binders(), key);
+        n += countFreeUsesCapped(a.rhs(), key, altShadowed, cap - n);
+        if (n > cap) {
+          return n;
         }
-        n += countFreeUses(a.rhs(), key, alt);
       }
       return n;
     }
     if (e instanceof LetE l) {
       int n = 0;
-      Set<String> rhsScope = new HashSet<>(shadowed);
-      if (l.rec()) {
-        for (Bind b : l.binds()) {
-          rhsScope.add(b.binder().id().key());
-        }
-      }
+      boolean rhsShadowed = shadowed || (l.rec() && bindsContain(l.binds(), key));
       for (Bind b : l.binds()) {
         if (b.rhs() instanceof Closure cl && cl.body() != null) {
-          Set<String> fn = new HashSet<>(rhsScope);
-          for (Binder a : cl.args()) {
-            fn.add(a.id().key());
+          boolean fnShadowed = rhsShadowed || bindersContain(cl.args(), key);
+          n += countFreeUsesCapped(cl.body(), key, fnShadowed, cap - n);
+          if (n > cap) {
+            return n;
           }
-          n += countFreeUses(cl.body(), key, fn);
         } else if (b.rhs() instanceof ConRhs cr) {
           for (Arg arg : cr.args()) {
-            if (arg instanceof VarArg v && !rhsScope.contains(key) && v.id().key().equals(key)) {
-              n++;
+            if (arg instanceof VarArg v && !rhsShadowed && v.id().key().equals(key)) {
+              if (++n > cap) {
+                return n;
+              }
             }
           }
         }
       }
-      Set<String> body = new HashSet<>(shadowed);
-      for (Bind b : l.binds()) {
-        body.add(b.binder().id().key());
-      }
-      return n + countFreeUses(l.body(), key, body);
+      boolean bodyShadowed = shadowed || bindsContain(l.binds(), key);
+      return n + countFreeUsesCapped(l.body(), key, bodyShadowed, cap - n);
     }
     if (e instanceof TickE t) {
-      return countFreeUses(t.body(), key, shadowed);
+      return countFreeUsesCapped(t.body(), key, shadowed, cap);
     }
     return 0;
   }
@@ -1620,7 +1690,7 @@ public final class EnumFoldFusionPass implements JstgPass {
 
   /** Whether an expression mentions one key (shadowing-aware). */
   private static boolean usesKey(Expr e, String key) {
-    return countFreeUses(e, key) != 0;
+    return countFreeUsesAtMost(e, key, 0) != 0;
   }
 
   /** Every key bound within an expression (binders, not references). */
