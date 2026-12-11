@@ -29,6 +29,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.SortedMap;
 import java.util.TreeSet;
 
 /**
@@ -335,6 +336,18 @@ public final class SccSupermethodLowering {
     return sorted;
   }
 
+  /** Typed Tarjan work frame: no Object[] carrier, casts, or cursor boxing. */
+  private static final class Frame {
+    final String v;
+    final List<String> succs;
+    int i;
+
+    Frame(String v, List<String> succs) {
+      this.v = v;
+      this.succs = succs;
+    }
+  }
+
   /**
    * Iterative Tarjan strongly-connected-components over {@code edges}.
    * Roots and adjacency visit in sorted order, so plans are deterministic
@@ -350,25 +363,28 @@ public final class SccSupermethodLowering {
     Deque<String> stack = new ArrayDeque<>(edges.size());
     Set<String> onStack = new HashSet<>(edges.size() * 2 + 1);
     int[] next = {0};
-    for (String root : new TreeSet<>(edges.keySet())) {
+    // SortedMap keys iterate in root order already; only unordered maps
+    // (incl. the HashMap built by tailEdges) pay for the sorted root copy.
+    Iterable<String> roots =
+        edges instanceof SortedMap<?, ?> ? edges.keySet() : new TreeSet<>(edges.keySet());
+    for (String root : roots) {
       if (index.containsKey(root)) {
         continue;
       }
-      Deque<Object[]> work = new ArrayDeque<>();
-      work.push(new Object[] {root, sortedSuccs(edges.getOrDefault(root, Set.of())), 0});
+      Deque<Frame> work = new ArrayDeque<>();
+      work.push(new Frame(root, sortedSuccs(edges.getOrDefault(root, Set.of()))));
       index.put(root, next[0]);
       low.put(root, next[0]);
       next[0]++;
       stack.push(root);
       onStack.add(root);
       while (!work.isEmpty()) {
-        Object[] frame = work.peek();
-        String v = (String) frame[0];
-        @SuppressWarnings("unchecked")
-        List<String> succs = (List<String>) frame[1];
-        int i = (int) frame[2];
+        Frame frame = work.peek();
+        String v = frame.v;
+        List<String> succs = frame.succs;
+        int i = frame.i;
         if (i < succs.size()) {
-          frame[2] = i + 1;
+          frame.i = i + 1;
           String w = succs.get(i);
           if (!index.containsKey(w)) {
             index.put(w, next[0]);
@@ -376,14 +392,14 @@ public final class SccSupermethodLowering {
             next[0]++;
             stack.push(w);
             onStack.add(w);
-            work.push(new Object[] {w, sortedSuccs(edges.getOrDefault(w, Set.of())), 0});
+            work.push(new Frame(w, sortedSuccs(edges.getOrDefault(w, Set.of()))));
           } else if (onStack.contains(w)) {
             low.put(v, Math.min(low.get(v), index.get(w)));
           }
         } else {
           work.pop();
           if (!work.isEmpty()) {
-            String parent = (String) work.peek()[0];
+            String parent = work.peek().v;
             low.put(parent, Math.min(low.get(parent), low.get(v)));
           }
           if (low.get(v).equals(index.get(v))) {
@@ -590,9 +606,15 @@ public final class SccSupermethodLowering {
     cb.aload(0);
     cb.aload(1);
     // B3: the state rides the long lane, so push it as one long constant
-    // instead of an int load plus i2l: one constant-pool reference and one
-    // fewer conversion for C2/Graal to fold on the forwarder fast path.
-    cb.ldc((long) member.state());
+    // instead of an int load plus i2l. States 0/1 (the mutual-recursion
+    // entry pair) use the dedicated lconst_0/lconst_1 pushes: no
+    // constant-pool entry and no ldc2_w for C2/Graal to resolve on the
+    // forwarder fast path; wider states keep the single ldc long.
+    switch (member.state()) {
+      case 0 -> cb.lconst_0();
+      case 1 -> cb.lconst_1();
+      default -> cb.ldc((long) member.state());
+    }
     int slot = 2;
     for (int i = 0; i < memberWords; i++) {
       cb.lload(slot);

@@ -122,7 +122,8 @@ public final class CasLinkBootstrap {
     if (value == null) {
       throw refuseMissingValue(depSlot);
     }
-    if (!type.isInstance(value)) {
+    // Object accepts every settled value; skip the isInstance walk there.
+    if (type != Object.class && !type.isInstance(value)) {
       throw refuseValueType(depSlot, type);
     }
     return value;
@@ -146,8 +147,9 @@ public final class CasLinkBootstrap {
     if (direct == null) {
       throw refuseMissingDirect(depSlot);
     }
-    if (!direct.type().equals(type)) {
-      throw refuseDirectType(direct.type(), type);
+    MethodType handleType = direct.type();
+    if (!handleType.equals(type)) {
+      throw refuseDirectType(handleType, type);
     }
     return new ConstantCallSite(direct);
   }
@@ -169,15 +171,16 @@ public final class CasLinkBootstrap {
     if (type == null || type.returnType() != int.class) {
       throw refuseSiteReturn(type);
     }
-    if (type.parameterCount() < 1 || type.parameterType(0) != Fiber.class) {
+    int count = type.parameterCount();
+    if (count < 1 || type.parameterType(0) != Fiber.class) {
       throw refuseSiteLead(type);
     }
-    checkSiteLanes(type);
+    checkSiteLanes(type, count);
   }
 
   /** Cold lane-shape scan (See Note [B3 CasLink Cold Outlining]). */
-  private static void checkSiteLanes(MethodType type) {
-    for (int i = 1; i < type.parameterCount(); i++) {
+  private static void checkSiteLanes(MethodType type, int count) {
+    for (int i = 1; i < count; i++) {
       Class<?> p = type.parameterType(i);
       if (p != long.class && p != Object.class) {
         throw refuseSiteLane(p);
