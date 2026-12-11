@@ -14,6 +14,8 @@ module GhcdDapJson
   , maxJsonBytes
   , maxJsonDepth
   , renderJson
+  , renderJsonChecked
+  , validateJson
   , parseJson
   ) where
 
@@ -61,6 +63,23 @@ import Data.Word (Word8)
 --
 -- See Note [DAP framing] for header/body splitting, and Note [DAP variable
 -- references] for how parsed values surface in DAP responses.
+--
+-- Note [Unified strict JSON wire schema]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'GhcdDapJson', 'GhcdMcpJson' and 'GhcDiagnosticsJson' share one
+-- strict wire contract (Goal 0037 w288): the same acceptance grammar
+-- for strings, numbers and literals, the same refusal bounds
+-- ('maxJsonBytes'/'maxJsonDepth' here, their 'GhcdMcpJson' mirrors
+-- on the 'String' surface), duplicate object keys refused on parse
+-- (a strict schema payload never repeats a field; previously the
+-- later value silently shadowed through 'lookup'), and checked
+-- encoders ('renderJsonChecked') beside the legacy unchecked
+-- 'renderJson'. 'validateJson' refuses constructed values that
+-- cannot appear in strict wire JSON: nesting over 'maxJsonDepth',
+-- duplicate keys at any level, lone-surrogate characters in strings
+-- or keys, and non-finite doubles (which the unchecked renderer
+-- degrades to @null@ for legacy compatibility). See Note [Unified
+-- strict JSON wire schema] in 'GhcdMcpJson' and 'GhcDiagnosticsJson'.
 
 -- | Largest accepted JSON document in bytes (1 MiB). Larger inputs
 -- refuse fail-closed before parsing. See Note [DAP JSON codec].
@@ -86,6 +105,49 @@ data Json
 -- | Render a value to strict UTF-8 bytes (linear via Builder).
 renderJson :: Json -> B.ByteString
 renderJson = BL.toStrict . BB.toLazyByteString . buildJson
+
+-- | Fail-closed schema validation of a constructed 'Json' before it
+-- is rendered as wire JSON: nesting within 'maxJsonDepth', no
+-- duplicate object keys at any level, no lone-surrogate characters
+-- in strings or keys, and no non-finite doubles.
+-- See Note [Unified strict JSON wire schema].
+validateJson :: Json -> Either String ()
+validateJson = go 0
+  where
+    go :: Int -> Json -> Either String ()
+    go depth v = case v of
+      JObj kvs
+        | depth >= maxJsonDepth -> Left "GhcdDapJson: exceeded max depth"
+        | otherwise -> do
+            checkKeys (map fst kvs)
+            mapM_ checkString (map fst kvs)
+            mapM_ (go (depth + 1) . snd) kvs
+      JArr xs
+        | depth >= maxJsonDepth -> Left "GhcdDapJson: exceeded max depth"
+        | otherwise -> mapM_ (go (depth + 1)) xs
+      JStr s -> checkString s
+      JDouble x
+        | isInfinite x || isNaN x -> Left "GhcdDapJson: non-finite number"
+        | otherwise -> Right ()
+      JNum _n -> Right ()
+      JBool _b -> Right ()
+      JNull -> Right ()
+    checkKeys [] = Right ()
+    checkKeys (k : ks)
+      | k `elem` ks = Left ("GhcdDapJson: duplicate object key " ++ show k)
+      | otherwise = checkKeys ks
+    checkString s
+      | any isSurrogate (map ord s) = Left "GhcdDapJson: lone surrogate in string"
+      | otherwise = Right ()
+    isSurrogate n = n >= 0xD800 && n <= 0xDFFF
+
+-- | 'renderJson' gated on 'validateJson': a malformed constructed
+-- value refuses instead of reaching the wire.
+-- See Note [Unified strict JSON wire schema].
+renderJsonChecked :: Json -> Either String B.ByteString
+renderJsonChecked v = case validateJson v of
+  Left err -> Left err
+  Right () -> Right (renderJson v)
 
 buildJson :: Json -> BB.Builder
 buildJson JNull = BB.stringUtf8 "null"
@@ -407,7 +469,9 @@ parseObj bs o =
             Nothing -> Nothing
             Just (v, o4) -> case parseObjRest bs (skipSpaces bs o4) of
               Nothing -> Nothing
-              Just (kvs, o5) -> Just (JObj ((k, v) : kvs), o5)
+              Just (kvs, o5)
+                | any ((== k) . fst) kvs -> Nothing
+                | otherwise -> Just (JObj ((k, v) : kvs), o5)
           _ -> Nothing
     _ -> Nothing
 
@@ -425,7 +489,9 @@ parseObjRest bs o = case at bs o of
             Nothing -> Nothing
             Just (v, o4) -> case parseObjRest bs (skipSpaces bs o4) of
               Nothing -> Nothing
-              Just (kvs, o5) -> Just ((k, v) : kvs, o5)
+              Just (kvs, o5)
+                | any ((== k) . fst) kvs -> Nothing
+                | otherwise -> Just ((k, v) : kvs, o5)
           _ -> Nothing
   _ -> Nothing
 
