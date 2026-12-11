@@ -10,6 +10,7 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -529,17 +530,60 @@ public final class DirectoryAndProcessOps {
    * @throws NullPointerException when {@code argv} or any element is null
    */
   private static ProcessBuilder builderOrNull(String[] argv, String cwd) {
+    return builderOrNull(argv, cwd, null);
+  }
+
+  /*
+   * Note [Process env and cwd edges]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A null env inherits the parent environment (the historic legs);
+   * a non-null env REPLACES it (the System.Process CreateProcess
+   * `env = Just [...]` shape), validated whole before any spawn so a
+   * malformed entry (null/empty key, '=' or NUL in a key, null or NUL
+   * in a value) refuses closed with no partial child. A relative cwd
+   * resolves against the LIVE getcwd() (see getcwd), never the JDK's
+   * cached startup directory, so a child validated here is the child
+   * that runs there even after a native chdir.
+   */
+  private static ProcessBuilder builderOrNull(
+      String[] argv, String cwd, Map<String, String> env) {
     Objects.requireNonNull(argv, "argv");
     for (String a : argv) {
       Objects.requireNonNull(a, "argv element");
+      if (a.indexOf('\0') >= 0) {
+        return null;
+      }
     }
-    if (argv.length == 0) {
+    if (argv.length == 0 || argv[0].isEmpty()) {
       return null;
     }
+    if (env != null) {
+      for (Map.Entry<String, String> e : env.entrySet()) {
+        String k = e.getKey();
+        String v = e.getValue();
+        if (k == null || k.isEmpty() || k.indexOf('=') >= 0 || k.indexOf('\0') >= 0
+            || v == null || v.indexOf('\0') >= 0) {
+          return null;
+        }
+      }
+    }
     ProcessBuilder pb = new ProcessBuilder(argv.clone());
+    if (env != null) {
+      pb.environment().clear();
+      pb.environment().putAll(env);
+    }
     if (cwd != null && !cwd.isEmpty()) {
       Path dir = checkedPath(cwd);
-      if (dir == null || !Files.isDirectory(dir)) {
+      if (dir == null) {
+        return null;
+      }
+      if (!dir.isAbsolute()) {
+        String live = getcwd();
+        if (live != null) {
+          dir = Paths.get(live).resolve(dir).normalize();
+        }
+      }
+      if (!Files.isDirectory(dir)) {
         return null;
       }
       pb.directory(dir.toFile());
@@ -562,7 +606,16 @@ public final class DirectoryAndProcessOps {
   }
 
   public static long spawnProcess(String[] argv, String cwd) {
-    ProcessBuilder pb = builderOrNull(argv, cwd);
+    return spawnProcess(argv, cwd, null);
+  }
+
+  /**
+   * As {@link #spawnProcess(String[], String)} with an explicit child
+   * environment: {@code null} inherits, non-null replaces (see
+   * Note [Process env and cwd edges]).
+   */
+  public static long spawnProcess(String[] argv, String cwd, Map<String, String> env) {
+    ProcessBuilder pb = builderOrNull(argv, cwd, env);
     if (pb == null) {
       return INVALID_HANDLE;
     }
@@ -594,7 +647,13 @@ public final class DirectoryAndProcessOps {
    * @throws NullPointerException when {@code argv} or any element is null
    */
   public static long spawnProcessInherit(String[] argv, String cwd) {
-    ProcessBuilder pb = builderOrNull(argv, cwd);
+    return spawnProcessInherit(argv, cwd, null);
+  }
+
+  /** As {@link #spawnProcessInherit(String[], String)} with explicit env. */
+  public static long spawnProcessInherit(
+      String[] argv, String cwd, Map<String, String> env) {
+    ProcessBuilder pb = builderOrNull(argv, cwd, env);
     if (pb == null) {
       return INVALID_HANDLE;
     }

@@ -350,10 +350,32 @@ public final class WithFileIoOps {
     }
   }
 
+  /*
+   * Note [WithFile shared open description]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * duplicateTo mirrors dup2: source and target share ONE open file
+   * description (same FileChannel object, hence one offset and no
+   * reopen). holds (guarded by LOCK_MUTEX) counts the entries sharing
+   * the channel; the channel closes only when the last entry closes.
+   * Reopening instead would copy the offset once (later writes through
+   * the source would be overwritten by the target), block forever
+   * reopening a FIFO, and fail after the path was unlinked.
+   */
+
+  private static final class SharedChannel {
+    final FileChannel channel;
+    int holds = 1;
+
+    SharedChannel(FileChannel channel) {
+      this.channel = channel;
+    }
+  }
+
   private static final class Entry {
     // Volatile (not final) so duplicateTo can re-point a target entry at
     // the source's open description, mirroring dup2 (see the method).
     volatile FileChannel channel;
+    volatile SharedChannel shared;
     volatile String path;
     volatile Mode mode;
     volatile boolean binary;
@@ -494,6 +516,7 @@ public final class WithFileIoOps {
       throw e;
     }
     Entry entry = new Entry(channel, clean, mode, binary, blocking);
+    entry.shared = new SharedChannel(channel);
     entry.lockKey = lockKey;
     entry.lockForWriting = forWriting;
     entry.lockHeld = true;
@@ -515,8 +538,19 @@ public final class WithFileIoOps {
       return;
     }
     entry.closed = true;
-    // Release the GHC file lock first (#7646), then close the channel.
+    // Release the GHC file lock first (#7646), then close the channel --
+    // unless a duplicateTo sibling still shares the open description:
+    // the last holder closes the channel (see Note [WithFile shared
+    // open description]).
     releaseLock(entry);
+    SharedChannel shared = entry.shared;
+    boolean last;
+    synchronized (LOCK_MUTEX) {
+      last = shared == null || --shared.holds <= 0;
+    }
+    if (!last) {
+      return;
+    }
     try {
       entry.channel.close();
     } catch (IOException e) {
@@ -710,9 +744,9 @@ public final class WithFileIoOps {
         entry.peekThread = null;
         entry.peekState = 0;
         entry.peekError = null;
+        entry.hasPeeked = false;
+        entry.peekEof = false;
       }
-      entry.hasPeeked = false;
-      entry.peekEof = false;
     } catch (IoError e) {
       throw e;
     } catch (ArithmeticException | IllegalArgumentException e) {
@@ -1033,12 +1067,17 @@ public final class WithFileIoOps {
 
   /**
    * Duplicate one handle onto another (GHC {@code hDuplicateTo}): the
-   * target adopts the source's open description (path, mode, binary,
-   * buffering, position) under a refcounted hold of the source's file
-   * lock; the source stays open and closing it leaves the target
-   * usable. Duplicating a handle onto itself is a no-op. Either handle
-   * closed refuses with EBADF; a failed channel open leaves the target
-   * untouched.
+   * target shares the source's open description -- the same channel,
+   * hence the same offset, path, mode, binary and buffering -- under a
+   * refcounted hold of the source's file lock (see Note [WithFile
+   * shared open description]). No reopen happens, so duplicating a
+   * FIFO never blocks and dup after unlink still works. The source
+   * stays open and closing it leaves the target usable until the last
+   * holder closes. A peeked byte/EOF verdict moves to the target (it
+   * was already consumed from the shared channel). Duplicating a
+   * handle onto itself is a no-op. Either handle closed refuses with
+   * EBADF; a sole-owner close failure of the target's old channel
+   * leaves the target untouched.
    */
   public static void duplicateTo(Handle src, Handle dst) throws IoError {
     Entry s = liveEntry(src, "hDuplicateTo");
@@ -1046,75 +1085,54 @@ public final class WithFileIoOps {
     if (src.id == dst.id) {
       return;
     }
-    long srcPos = -1L;
-    if (s.mode != Mode.APPEND) {
-      try {
-        srcPos = s.channel.position();
-      } catch (IOException e) {
-        if (errnoFor(e) != ESPIPE) {
-          throw new IoError("hDuplicateTo", s.path, errnoFor(e), e.getMessage(), e);
-        }
-        // Non-seekable source: the fresh channel simply starts here.
-      } catch (RuntimeException e) {
-        throw new IoError("hDuplicateTo", s.path, errnoFor(e), e.getMessage(), e);
-      }
-    }
-    FileChannel fresh;
-    try {
-      // No CREATE/TRUNCATE here: dup2 re-points at the already-open
-      // description; reopening must not modify the file.
-      java.util.List<OpenOption> dupOptions = new ArrayList<>(2);
-      switch (s.mode) {
-        case READ -> dupOptions.add(StandardOpenOption.READ);
-        case WRITE, APPEND -> dupOptions.add(StandardOpenOption.WRITE);
-        case READ_WRITE -> {
-          dupOptions.add(StandardOpenOption.READ);
-          dupOptions.add(StandardOpenOption.WRITE);
-        }
-        default -> throw new IoError("hDuplicateTo", s.path, EINVAL, "unknown IOMode", null);
-      }
-      if (s.mode == Mode.APPEND) {
-        dupOptions.add(StandardOpenOption.APPEND);
-      }
-      fresh = FileChannel.open(Path.of(s.path), dupOptions.toArray(new OpenOption[0]));
-      if (srcPos >= 0L && s.mode != Mode.APPEND) {
-        fresh.position(srcPos);
-      }
-    } catch (IOException e) {
-      throw new IoError("hDuplicateTo", s.path, errnoFor(e), e.getMessage(), e);
-    } catch (RuntimeException e) {
-      throw new IoError("hDuplicateTo", s.path, errnoFor(e), e.getMessage(), e);
-    }
-    FileChannel old = d.channel;
+    // Materialize any pending ready() peek before moving peek state.
+    awaitPeek(s, "hDuplicateTo");
     boolean srcWriting = s.mode != Mode.READ;
-    // w275-s3d: close the old channel BEFORE re-pointing the target, so a
-    // close failure leaves the target untouched (the fresh channel is
-    // closed best-effort on that path; no lock ref has been added yet).
-    try {
-      old.close();
-    } catch (IOException | RuntimeException e) {
-      try {
-        fresh.close();
-      } catch (IOException | RuntimeException ignored) {
-        // Best-effort cleanup of the never-adopted channel.
+    // Release the target's old description first: a sole-owner close
+    // may fail, and a failed dup must leave the target untouched (no
+    // source lock ref added yet). A shared old channel just drops one
+    // hold and cannot fail.
+    SharedChannel oldShared = d.shared;
+    boolean oldLast;
+    synchronized (LOCK_MUTEX) {
+      oldLast = oldShared == null || oldShared.holds <= 1;
+      if (!oldLast) {
+        oldShared.holds--;
       }
-      throw new IoError("hDuplicateTo", d.path, errnoFor(e), e.getMessage(), e);
+    }
+    if (oldLast) {
+      try {
+        d.channel.close();
+      } catch (IOException | RuntimeException e) {
+        throw new IoError("hDuplicateTo", d.path, errnoFor(e), e.getMessage(), e);
+      }
+      if (oldShared != null) {
+        synchronized (LOCK_MUTEX) {
+          oldShared.holds--;
+        }
+      }
     }
     synchronized (LOCK_MUTEX) {
       addLockRefLocked(s.lockKey, srcWriting);
       releaseLockLocked(d);
+      s.shared.holds++;
+      d.shared = s.shared;
     }
-    d.channel = fresh;
+    d.channel = s.channel;
     d.path = s.path;
     d.mode = s.mode;
     d.binary = s.binary;
     d.blocking = s.blocking;
     d.buffering = s.buffering;
     d.bufferChunkSize = s.bufferChunkSize;
-    d.hasPeeked = false;
-    d.peekEof = false;
+    d.peeked = s.peeked;
+    d.hasPeeked = s.hasPeeked;
+    d.peekEof = s.peekEof;
+    s.hasPeeked = false;
+    s.peekEof = false;
     d.peekThread = null;
     d.peekState = 0;
+    d.peekError = null;
     d.lockKey = s.lockKey;
     d.lockForWriting = srcWriting;
     d.lockHeld = true;
