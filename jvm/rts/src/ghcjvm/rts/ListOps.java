@@ -830,14 +830,16 @@ final class ListOps {
           noteListOpsCooldown(f, k);
           return NO_PROGRESS;
         }
-        if (isNil(cell, infoNil, nilCon)) {
-          if (cur != nilCon) {
-            cleanLinks = false;
+        // w279-s4c fused cons check: the evaluated (:) lane is one
+        // instanceof + info-identity test; only non-cons cells pay the
+        // isNil recheck below (a nil cell's info never equals infoCons).
+        if (!(cell instanceof Con.R2 cons && cons.info == infoCons)) {
+          if (isNil(cell, infoNil, nilCon)) {
+            if (cur != nilCon) {
+              cleanLinks = false;
+            }
+            break;
           }
-          break;
-        }
-        Con.R2 cons = asCons(cell, infoCons);
-        if (cons == null) {
           noteListOpsCooldown(f, k);
           return NO_PROGRESS;
         }
@@ -881,20 +883,27 @@ final class ListOps {
         return DONE;
       }
       Object acc = ys;
-      for (int i = k - 1; i >= 0; i--) {
-        Object h;
-        if (i == 0) {
-          h = h0;
-        } else if (i == 1) {
-          h = h1;
-        } else if (i == 2) {
-          h = h2;
-        } else if (i == 3) {
-          h = h3;
-        } else {
-          h = extraHeads[i - 4];
+      if (extraHeads == null) {
+        // w279-s4c: k <= 4 short-spine rebuild unrolled tail-first (the
+        // bytestring-builder chunk hot path), no per-cell head dispatch.
+        if (k >= 4) {
+          acc = new Con.R2(infoCons, h3, acc);
         }
-        acc = new Con.R2(infoCons, h, acc);
+        if (k >= 3) {
+          acc = new Con.R2(infoCons, h2, acc);
+        }
+        if (k >= 2) {
+          acc = new Con.R2(infoCons, h1, acc);
+        }
+        acc = new Con.R2(infoCons, h0, acc);
+      } else {
+        for (int i = k - 1; i >= 4; i--) {
+          acc = new Con.R2(infoCons, extraHeads[i - 4], acc);
+        }
+        acc = new Con.R2(infoCons, h3, acc);
+        acc = new Con.R2(infoCons, h2, acc);
+        acc = new Con.R2(infoCons, h1, acc);
+        acc = new Con.R2(infoCons, h0, acc);
       }
       AllocationCharge.chargeAfterSuccess(f, (long) k * infoCons.chargeBytes);
       f.fuel -= k;
@@ -1464,9 +1473,7 @@ final class ListOps {
     }
     Object acc = nilCon;
     try {
-      for (int i = 0; i < pre.k; i++) {
-        acc = new Con.R2(infoCons, ReversePrefix.headAt(pre, i), acc);
-      }
+      acc = rebuildReversePrefix(pre, acc, infoCons);
       AllocationCharge.chargeAfterSuccess(f, (long) pre.k * infoCons.chargeBytes);
       f.fuel -= pre.k;
       f.r[0] = acc;
@@ -1524,9 +1531,7 @@ final class ListOps {
     }
     Object out = acc;
     try {
-      for (int i = 0; i < pre.k; i++) {
-        out = new Con.R2(infoCons, ReversePrefix.headAt(pre, i), out);
-      }
+      out = rebuildReversePrefix(pre, out, infoCons);
       AllocationCharge.chargeAfterSuccess(f, (long) pre.k * infoCons.chargeBytes);
       f.fuel -= pre.k;
       f.r[0] = out;
@@ -1896,6 +1901,40 @@ final class ListOps {
   }
 
   /**
+   * Rebuild a collected reverse prefix onto {@code acc} (w279-s4c): the
+   * {@code k <= 4} short-spine case is unrolled tail-first over the scalar
+   * head slots (the {@code json-parse-render} accumulator hot path), and
+   * longer spines walk the scratch spill sequentially — no per-cell
+   * {@link ReversePrefix#headAt} dispatch on either lane.
+   */
+  private static Object rebuildReversePrefix(ReversePrefix pre, Object acc, Info infoCons) {
+    if (pre.extraUsed == 0) {
+      if (pre.k >= 1) {
+        acc = new Con.R2(infoCons, pre.h0, acc);
+      }
+      if (pre.k >= 2) {
+        acc = new Con.R2(infoCons, pre.h1, acc);
+      }
+      if (pre.k >= 3) {
+        acc = new Con.R2(infoCons, pre.h2, acc);
+      }
+      if (pre.k >= 4) {
+        acc = new Con.R2(infoCons, pre.h3, acc);
+      }
+      return acc;
+    }
+    // Spill lane (k > 4): prepend h0..h3 then the spill ascending, so the
+    // last spill head ends outermost — the same spine the ascending
+    // headAt loop built, with sequential scratch reads.
+    acc = new Con.R2(infoCons, pre.h3, new Con.R2(infoCons, pre.h2,
+        new Con.R2(infoCons, pre.h1, new Con.R2(infoCons, pre.h0, acc))));
+    for (int i = 0; i < pre.extraUsed; i++) {
+      acc = new Con.R2(infoCons, pre.extra[i], acc);
+    }
+    return acc;
+  }
+
+  /**
    * Walk at most {@link #MAX_REVERSE_SPINE} already-evaluated {@code (:)} cells,
    * recording heads by reference without inspecting them. Returns null on any
    * unevaluated thunk, indirection limit, black hole, non-canonical cell, {@code
@@ -1922,11 +1961,13 @@ final class ListOps {
       if (cell == null) {
         return reverseBail(f, extra, extraUsed, k);
       }
-      if (isNil(cell, infoNil, nilCon)) {
-        return new ReversePrefix(h0, h1, h2, h3, extra, extraUsed, k);
-      }
-      Con.R2 cons = asCons(cell, infoCons);
-      if (cons == null) {
+      // w279-s4c fused cons check (see appendEvaluatedLong): one
+      // instanceof + info-identity test on the hot lane; isNil is only
+      // rechecked for non-cons cells (nil info never equals infoCons).
+      if (!(cell instanceof Con.R2 cons && cons.info == infoCons)) {
+        if (isNil(cell, infoNil, nilCon)) {
+          return new ReversePrefix(h0, h1, h2, h3, extra, extraUsed, k);
+        }
         return reverseBail(f, extra, extraUsed, k);
       }
       if (k == MAX_REVERSE_SPINE) {

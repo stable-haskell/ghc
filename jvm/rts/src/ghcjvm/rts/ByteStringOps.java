@@ -209,6 +209,152 @@ final class ByteStringOps {
     return DONE;
   }
 
+  /** Validated payload span extracted by {@link #validatedSpan}. */
+  private static final class Span {
+    final Addr contents;
+    final long n;
+
+    Span(Addr contents, long n) {
+      this.contents = contents;
+      this.n = n;
+    }
+  }
+
+  /**
+   * Extract the {@code (contents, length)} span of an evaluated {@code BS}
+   * exactly as {@link #tryElemIndexByte} validates it (boxed or unpacked
+   * descriptor per {@code unpackedBs}), or null on any mismatch. Pure field
+   * reads: allocates nothing on the decline path before the span is proven.
+   */
+  private static Span validatedSpan(Object bs, Info bsInfo, Info fptrInfo, boolean unpackedBs) {
+    if (!(ListOps.unwrapIndirection(bs) instanceof Con c) || c.info != bsInfo) {
+      return null;
+    }
+    try {
+      if (c.wordCount() < 1) {
+        return null;
+      }
+      long n = c.word(0);
+      Addr contents;
+      if (unpackedBs) {
+        if (c.refCount() < 1 || !(c.ref(0) instanceof Addr a)) {
+          return null;
+        }
+        contents = a;
+      } else {
+        if (c.refCount() < 1 || !(c.ref(0) instanceof Con fp) || fp.info != fptrInfo) {
+          return null;
+        }
+        if (fp.refCount() < 1 || !(fp.ref(0) instanceof Addr a)) {
+          return null;
+        }
+        contents = a;
+      }
+      return n >= 0L ? new Span(contents, n) : null;
+    } catch (RuntimeException e) {
+      return null;
+    }
+  }
+
+  /** Publish an {@code I#} scan result: fresh box, charge, fuel tick. */
+  private static int publishIndex(Fiber f, Info idxInfo, long value) {
+    f.r[0] = new Con.W1(idxInfo, value);
+    AllocationCharge.chargeAfterSuccess(f, idxInfo.chargeBytes);
+    f.fuel--;
+    return DONE;
+  }
+
+  /**
+   * Try a JSON whitespace skip over an evaluated {@code BS}: publishes the
+   * count of leading space/tab/LF/CR bytes (the {@code n} when the whole
+   * payload is whitespace) via the SWAR {@link MemchrIntrinsic} lane.
+   * Same fail-closed contract as {@link #tryElemIndexByte}: thunks,
+   * descriptor mismatches, out-of-span lengths, and exotic profiles
+   * decline with {@link #NO_PROGRESS}.
+   */
+  static int trySkipWhitespaceByte(
+      Fiber f, Object bs, Info bsInfo, Info fptrInfo, Info idxInfo, boolean unpackedBs) {
+    if (declineUpFront(f, idxInfo)) {
+      return NO_PROGRESS;
+    }
+    Span span = validatedSpan(bs, bsInfo, fptrInfo, unpackedBs);
+    if (span == null) {
+      return NO_PROGRESS;
+    }
+    long hit;
+    try {
+      Object owner = span.contents.owner;
+      long base = span.contents.token;
+      if (owner instanceof byte[] bytes) {
+        if (base < 0L || base > bytes.length || span.n > bytes.length - base
+            || span.n > Integer.MAX_VALUE) {
+          return NO_PROGRESS;
+        }
+        hit = MemchrIntrinsic.skipWhitespace(bytes, (int) base, (int) span.n);
+      } else if (owner instanceof NativeSegment seg && !seg.isClosed()) {
+        if (base < 0L || span.n > seg.byteSize() - base) {
+          return NO_PROGRESS;
+        }
+        hit = MemchrIntrinsic.skipWhitespace(seg.segmentOpen(), base, span.n);
+      } else {
+        return NO_PROGRESS;
+      }
+    } catch (RuntimeException e) {
+      return NO_PROGRESS;
+    } finally {
+      java.lang.ref.Reference.reachabilityFence(bs);
+    }
+    return publishIndex(f, idxInfo, hit);
+  }
+
+  /**
+   * Try a two-needle scan over an evaluated {@code BS} (the JSON
+   * quote/backslash pair): publishes the first index of either needle via
+   * the fused SWAR {@link MemchrIntrinsic#indexOfAny} lane, or declines
+   * when neither occurs. Same fail-closed contract as
+   * {@link #tryElemIndexByte}, plus needles outside {@code [0,255]}.
+   */
+  static int tryIndexOfAnyByte(
+      Fiber f, Object bs, long needle1, long needle2,
+      Info bsInfo, Info fptrInfo, Info idxInfo, boolean unpackedBs) {
+    if (declineUpFront(f, idxInfo) || needle1 < 0L || needle1 > 0xFFL
+        || needle2 < 0L || needle2 > 0xFFL) {
+      return NO_PROGRESS;
+    }
+    Span span = validatedSpan(bs, bsInfo, fptrInfo, unpackedBs);
+    if (span == null) {
+      return NO_PROGRESS;
+    }
+    long hit;
+    try {
+      Object owner = span.contents.owner;
+      long base = span.contents.token;
+      byte[] needles = {(byte) needle1, (byte) needle2};
+      if (owner instanceof byte[] bytes) {
+        if (base < 0L || base > bytes.length || span.n > bytes.length - base
+            || span.n > Integer.MAX_VALUE) {
+          return NO_PROGRESS;
+        }
+        hit = MemchrIntrinsic.indexOfAny(bytes, (int) base, (int) span.n, needles);
+      } else if (owner instanceof NativeSegment seg && !seg.isClosed()) {
+        if (base < 0L || span.n > seg.byteSize() - base) {
+          return NO_PROGRESS;
+        }
+        hit = MemchrIntrinsic.indexOfAny(seg.segmentOpen(), base, span.n, needles);
+      } else {
+        return NO_PROGRESS;
+      }
+    } catch (RuntimeException e) {
+      return NO_PROGRESS;
+    } finally {
+      java.lang.ref.Reference.reachabilityFence(bs);
+    }
+    if (hit < 0L) {
+      return NO_PROGRESS;
+    }
+    return publishIndex(f, idxInfo, hit);
+  }
+
   /**
    * Note [Index fast-path inline budget]: the up-front decline guard and
    * the boxing/allocation tail live out of line so the bounds-check/read

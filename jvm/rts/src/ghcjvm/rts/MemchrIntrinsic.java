@@ -3,6 +3,9 @@ package ghcjvm.rts;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 
 /**
@@ -17,9 +20,17 @@ import java.util.Arrays;
  * {@code w ^ repeated-needle}, one hit bit per matching lane; the
  * first-hit byte offset is {@code numberOfTrailingZeros(hit) >>> 3}
  * (little-endian targets, matching the existing {@code Addr}/
- * {@code MallocOps} memchr lanes). The {@code int[]} mismatch delegates
- * to {@link Arrays#mismatch(int[], int, int, int[], int, int)}, which
- * the JIT vectorizes, replacing scalar per-element compares on the
+ * {@code MallocOps} memchr lanes). The {@code byte[]} lanes load one
+ * little-endian long per step through a byte-array view {@link VarHandle}
+ * (w279-s4c: replaces eight scalar byte loads/shifts per word).
+ * {@link #indexOfAny} fuses every needle mask over the single word load
+ * (JSON quote/backslash and delimiter scans), and
+ * {@link #skipWhitespace} skips eight bytes per step while every lane
+ * is whitespace, rechecking the one terminating word byte-wise so
+ * control bytes below {@code 0x09} still stop the scan. The
+ * {@code int[]} mismatch
+ * delegates to {@link Arrays#mismatch(int[], int, int, int[], int, int)},
+ * which the JIT vectorizes, replacing scalar per-element compares on the
  * pre-extracted codepoint arrays of {@code ListOps.replace}.
  */
 final class MemchrIntrinsic {
@@ -27,6 +38,32 @@ final class MemchrIntrinsic {
 
   private static final long ONES = 0x0101010101010101L;
   private static final long HIGHS = 0x8080808080808080L;
+
+  /** Little-endian long view over a {@code byte[]}; offset is a byte offset. */
+  private static final VarHandle BYTE_LONG_LE =
+      MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+
+  /** One little-endian word at byte offset {@code at} (caller keeps span in bounds). */
+  private static long wordAt(byte[] a, int at) {
+    return (long) BYTE_LONG_LE.get(a, at);
+  }
+
+  /** JSON whitespace only: space, tab, LF, CR (other {@code <= 0x20} bytes stop). */
+  private static boolean isWhitespace(int b) {
+    return b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D;
+  }
+
+  /**
+   * True iff every lane of {@code w} is JSON whitespace: the union of the
+   * four equality masks covers all eight high bits. Words failing this
+   * test contain the first non-whitespace byte, so
+   * {@link #skipWhitespace} rechecks only that one word byte-wise.
+   */
+  private static boolean allWhitespaceWord(long w) {
+    long hit = swarHit(w, 0x20L * ONES) | swarHit(w, 0x09L * ONES)
+        | swarHit(w, 0x0AL * ONES) | swarHit(w, 0x0DL * ONES);
+    return hit == HIGHS;
+  }
 
   /** SWAR zero-byte hit mask for {@code w ^ repeated}, or 0 when absent. */
   private static long swarHit(long w, long repeated) {
@@ -63,8 +100,8 @@ final class MemchrIntrinsic {
 
   /**
    * First index of {@code needle} in {@code a[off, off+len)}, or -1.
-   * Eight bytes are assembled little-endian into one long per SWAR step
-   * (one hit test per 8 bytes) with a scalar byte tail.
+   * One little-endian word load per SWAR step (one hit test per 8 bytes)
+   * with a scalar byte tail.
    */
   static long indexOf(byte[] a, int off, int len, byte needle) {
     if (a == null || len < 0) {
@@ -74,15 +111,7 @@ final class MemchrIntrinsic {
     int end = off + len;
     int at = off;
     while (at + 8 <= end) {
-      long w = (a[at] & 0xFFL)
-          | ((a[at + 1] & 0xFFL) << 8)
-          | ((a[at + 2] & 0xFFL) << 16)
-          | ((a[at + 3] & 0xFFL) << 24)
-          | ((a[at + 4] & 0xFFL) << 32)
-          | ((a[at + 5] & 0xFFL) << 40)
-          | ((a[at + 6] & 0xFFL) << 48)
-          | ((a[at + 7] & 0xFFL) << 56);
-      long hit = swarHit(w, repeated);
+      long hit = swarHit(wordAt(a, at), repeated);
       if (hit != 0L) {
         return (at - off) + (Long.numberOfTrailingZeros(hit) >>> 3);
       }
@@ -95,6 +124,140 @@ final class MemchrIntrinsic {
       at++;
     }
     return -1L;
+  }
+
+  /** Repeated-needle words for {@link #indexOfAny}, one per needle. */
+  private static long[] repeatedWords(byte[] needles) {
+    long[] repeated = new long[needles.length];
+    for (int i = 0; i < needles.length; i++) {
+      repeated[i] = (needles[i] & 0xFFL) * ONES;
+    }
+    return repeated;
+  }
+
+  /** Fused SWAR hit mask of {@code w} against every repeated needle. */
+  private static long anyHit(long w, long[] repeated) {
+    long hit = 0L;
+    for (long rep : repeated) {
+      hit |= swarHit(w, rep);
+    }
+    return hit;
+  }
+
+  /**
+   * First index in {@code a[off, off+len)} of any byte in {@code needles},
+   * or -1 (also -1 for an empty needle set). One word load serves every
+   * needle mask per step; scalar tail. JSON string scans pass
+   * {@code {'"', '\\'}} and structural scans pass the delimiter set.
+   */
+  static long indexOfAny(byte[] a, int off, int len, byte[] needles) {
+    if (a == null || needles == null || len < 0) {
+      throw new IllegalArgumentException("REFUSED: memchrIntrinsicAny null/negative span");
+    }
+    if (needles.length == 0) {
+      return -1L;
+    }
+    long[] repeated = repeatedWords(needles);
+    int end = off + len;
+    int at = off;
+    while (at + 8 <= end) {
+      long hit = anyHit(wordAt(a, at), repeated);
+      if (hit != 0L) {
+        return (at - off) + (Long.numberOfTrailingZeros(hit) >>> 3);
+      }
+      at += 8;
+    }
+    while (at < end) {
+      for (byte n : needles) {
+        if (a[at] == n) {
+          return at - off;
+        }
+      }
+      at++;
+    }
+    return -1L;
+  }
+
+  /** Segment twin of {@link #indexOfAny(byte[], int, int, byte[])}. */
+  static long indexOfAny(MemorySegment seg, long off, long len, byte[] needles) {
+    if (seg == null || needles == null || len < 0L) {
+      throw new IllegalArgumentException("REFUSED: memchrIntrinsicAny null/negative span");
+    }
+    if (needles.length == 0) {
+      return -1L;
+    }
+    long[] repeated = repeatedWords(needles);
+    long end = off + len;
+    long at = off;
+    while (at + 8L <= end) {
+      long hit = anyHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at), repeated);
+      if (hit != 0L) {
+        return (at - off) + (Long.numberOfTrailingZeros(hit) >>> 3);
+      }
+      at += 8L;
+    }
+    while (at < end) {
+      byte b = seg.get(ValueLayout.JAVA_BYTE, at);
+      for (byte n : needles) {
+        if (b == n) {
+          return at - off;
+        }
+      }
+      at++;
+    }
+    return -1L;
+  }
+
+  /**
+   * Count of leading JSON whitespace bytes (space, tab, LF, CR) in
+   * {@code a[off, off+len)}; any other byte, including control bytes
+   * {@code <= 0x20}, stops the count. All-whitespace words skip eight
+   * bytes at once; the first word containing a non-whitespace byte is
+   * rechecked byte-wise from its first byte and ends the count there.
+   */
+  static long skipWhitespace(byte[] a, int off, int len) {
+    if (a == null || len < 0) {
+      throw new IllegalArgumentException("REFUSED: memchrIntrinsicWs null/negative span");
+    }
+    int end = off + len;
+    int at = off;
+    while (at + 8 <= end) {
+      if (allWhitespaceWord(wordAt(a, at))) {
+        at += 8;
+        continue;
+      }
+      while (at < end && isWhitespace(a[at] & 0xFF)) {
+        at++;
+      }
+      return at - off;
+    }
+    while (at < end && isWhitespace(a[at] & 0xFF)) {
+      at++;
+    }
+    return at - off;
+  }
+
+  /** Segment twin of {@link #skipWhitespace(byte[], int, int)}. */
+  static long skipWhitespace(MemorySegment seg, long off, long len) {
+    if (seg == null || len < 0L) {
+      throw new IllegalArgumentException("REFUSED: memchrIntrinsicWs null/negative span");
+    }
+    long end = off + len;
+    long at = off;
+    while (at + 8L <= end) {
+      if (allWhitespaceWord(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at))) {
+        at += 8L;
+        continue;
+      }
+      while (at < end && isWhitespace(seg.get(ValueLayout.JAVA_BYTE, at) & 0xFF)) {
+        at++;
+      }
+      return at - off;
+    }
+    while (at < end && isWhitespace(seg.get(ValueLayout.JAVA_BYTE, at) & 0xFF)) {
+      at++;
+    }
+    return at - off;
   }
 
   /**
