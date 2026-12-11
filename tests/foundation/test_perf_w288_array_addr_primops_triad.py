@@ -63,6 +63,11 @@ public final class W288Probe {
     System.out.println(thr("n-minus-carrier", () -> { try { minus.invoke(null, "x", "y"); } catch (Exception e) { unwrap(e); } }));
     System.out.println(thr("n-minus-static", () -> { try { minus.invoke(null, Addr.pure(1), Addr.staticBytes(new byte[8])); } catch (Exception e) { unwrap(e); } }));
     var rem = gen("Rem", afam.get("remAddr#"), MethodTypeDesc.of(CD_long, CD_Object, CD_long), new int[]{0, 1}, new int[]{3}, c -> { c.lload(3); c.lreturn(); }).getMethod("m", Object.class, long.class);
+    byte[] hsRem = ClassFile.of().build(ClassDesc.of("hs.u.W288Rem"), cb -> { cb.withSuperclass(ClassDesc.of("ghcjvm.rts.Code")); cb.withMethodBody(
+      "m", MethodTypeDesc.of(CD_long, CD_Object, CD_long), ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC,
+      code -> { afam.get("remAddr#").emit(code, new int[]{0, 1}, new int[]{3}); code.lload(3); code.lreturn(); }); });
+    Loader.check("hs/u/W288Rem", "hs/u/W288Rem", hsRem);
+    System.out.println("p-rem-loader ok");
     System.out.println("p-rem " + rem.invoke(null, Addr.pure(37), 5L));
     System.out.println(thr("n-rem-zero", () -> { try { rem.invoke(null, Addr.pure(37), 0L); } catch (Exception e) { unwrap(e); } }));
     System.out.println(thr("n-rem-static", () -> { try { rem.invoke(null, Addr.staticBytes(new byte[8]), 5L); } catch (Exception e) { unwrap(e); } }));
@@ -75,7 +80,7 @@ public final class W288Probe {
   }
 }
 """
-EXPECTED = {"p-read": "zero,two,one", "p-write": "ONE", "n-read-neg": "IndexOutOfBoundsException", "n-read-end": "IndexOutOfBoundsException", "n-read-wide": "ArithmeticException", "n-write-neg": "IndexOutOfBoundsException", "n-write-wide": "ArithmeticException", "p-copy": "d,s0,s1,d", "p-copy0": "s0", "n-copy-range": "IndexOutOfBoundsException", "n-copy-wide": "ArithmeticException", "r-slot-oversize": "IllegalArgumentException", "p-minus": "7", "n-minus-carrier": "ClassCastException", "n-minus-static": "IllegalStateException", "p-rem": "2", "n-rem-zero": "IllegalStateException", "n-rem-static": "IllegalStateException", "p-plus": "15", "n-copy-pure0": "IllegalStateException", "n-copy-neglen": "IndexOutOfBoundsException", "r-null-builder": "IllegalArgumentException"}
+EXPECTED = {"p-read": "zero,two,one", "p-write": "ONE", "n-read-neg": "IndexOutOfBoundsException", "n-read-end": "IndexOutOfBoundsException", "n-read-wide": "ArithmeticException", "n-write-neg": "IndexOutOfBoundsException", "n-write-wide": "ArithmeticException", "p-copy": "d,s0,s1,d", "p-copy0": "s0", "n-copy-range": "IndexOutOfBoundsException", "n-copy-wide": "ArithmeticException", "r-slot-oversize": "IllegalArgumentException", "p-minus": "7", "n-minus-carrier": "ClassCastException", "n-minus-static": "IllegalStateException", "p-rem": "2", "p-rem-loader": "ok", "n-rem-zero": "IllegalStateException", "n-rem-static": "IllegalStateException", "p-plus": "15", "n-copy-pure0": "IllegalStateException", "n-copy-neglen": "IndexOutOfBoundsException", "r-null-builder": "IllegalArgumentException"}
 class W288ArrayAddrPrimopsTriad(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -100,7 +105,8 @@ class W288ArrayAddrPrimopsTriad(unittest.TestCase):
         arr = (COMP / "ArrayFamily.java").read_text(encoding="utf-8")
         self.assertGreaterEqual(arr.count("cb.if_icmpge(slowFast)"), 2); self.assertIn("COPY_WORD_SLOTS", arr)
         add = (COMP / "AddrAddFamily.java").read_text(encoding="utf-8")
-        for m in ("instanceOf(CD_ADDR)", "remainderUnsigned", '"PURE"', "MT_ADDR_MINUS"): self.assertIn(m, add)
+        for m in ("instanceOf(CD_ADDR)", "remainderUnsigned", '"owner"', "MT_ADDR_MINUS"): self.assertIn(m, add)
+        self.assertNotIn("Addr$Profile", add)
         self.assertNotIn("addrVirtual", add)
         cpy = (COMP / "AddrCopyFamily.java").read_text(encoding="utf-8")
         self.assertNotIn("copyEmitter", cpy); self.assertIn('"copyNonOverlapping"', cpy)

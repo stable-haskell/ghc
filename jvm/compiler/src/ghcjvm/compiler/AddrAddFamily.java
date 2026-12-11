@@ -53,7 +53,6 @@ public final class AddrAddFamily implements PrimopFamilySpi {
 
   private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
   private static final ClassDesc CD_OBJECT = ClassDesc.of("java.lang.Object");
-  private static final ClassDesc CD_PROFILE = ClassDesc.of("ghcjvm.rts.Addr$Profile");
   private static final ClassDesc CD_LONG = ClassDesc.of("java.lang.Long");
   private static final MethodTypeDesc MT_ADDR_PLUS =
       MethodTypeDesc.of(CD_ADDR, CD_long);
@@ -61,8 +60,6 @@ public final class AddrAddFamily implements PrimopFamilySpi {
       MethodTypeDesc.of(CD_long, CD_OBJECT, CD_OBJECT);
   private static final MethodTypeDesc MT_ADDR_MINUS =
       MethodTypeDesc.of(CD_long, CD_ADDR);
-  private static final MethodTypeDesc MT_ADDR_PROFILE =
-      MethodTypeDesc.of(CD_PROFILE);
   private static final MethodTypeDesc MT_ADDR_REM =
       MethodTypeDesc.of(CD_long, CD_long);
   private static final MethodTypeDesc MT_REMAINDER_UNSIGNED =
@@ -265,9 +262,8 @@ public final class AddrAddFamily implements PrimopFamilySpi {
       cb.aload(a[0]);
       cb.checkcast(CD_ADDR);
       cb.dup();
-      cb.invokevirtual(CD_ADDR, "profile", MT_ADDR_PROFILE);
-      cb.getstatic(CD_PROFILE, "PURE", CD_PROFILE);
-      cb.if_acmpne(slowFast); // non-PURE -> slow lane; stack: [addr]
+      cb.getfield(CD_ADDR, "owner", CD_OBJECT);
+      cb.ifnonnull(slowFast); // owner != null => non-PURE -> slow lane; stack: [addr]
       cb.getfield(CD_ADDR, "token", CD_long);
       cb.lload(a[1]);
       cb.invokestatic(CD_LONG, "remainderUnsigned", MT_REMAINDER_UNSIGNED);
