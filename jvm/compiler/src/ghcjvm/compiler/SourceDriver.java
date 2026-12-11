@@ -90,7 +90,15 @@ public final class SourceDriver {
    *     ({@code -Wcompat}, {@code -Wunused-packages},
    *     {@code -Wdeprecations}, {@code -Werror=warnings-deprecations},
    *     {@code -XTemplateHaskell}/{@code -XExplicitForAll} and negations)
-   *     ride the same lane), the boolean
+   *     ride the same lane; the w280 completions
+   *     ({@code -Werror=deprecations} category,
+   *     {@code -Wdeprecated-flags}/{@code -Wdeprecated-pragmas} groups,
+   *     missing-local/exported-signatures payloads,
+   *     {@code -Werror=all}, {@code -Wtyped-holes},
+   *     {@code -ferror-spans}, operator-whitespace groups, and the
+   *     empty-payload {@code -Werror=}/{@code -Wwarn=}/
+   *     {@code -Wno-error=}/{@code -W=} missing-argument lane) ride
+   *     the same lane), the boolean
    *     {@code -w}/{@code -cpp}/{@code -haddock}/{@code -no-hs-main}/
    *     {@code -static}/{@code -hide-all-packages}/{@code -prof}
    *     shapes, joined {@code -D}/{@code -U}/{@code -I}/{@code -i}
@@ -619,7 +627,48 @@ public final class SourceDriver {
       "-Wno-error=extended-warnings", "-Wwarn=extended-warnings",
       "-XTemplateHaskell", "-XNoTemplateHaskell", "-XExplicitForAll",
       "-XNoExplicitForAll", "-XTemplateHaskellQuotes", "-XNoTemplateHaskellQuotes",
-      "-fenable-th-splice-warnings", "-fno-enable-th-splice-warnings");
+      "-fenable-th-splice-warnings", "-fno-enable-th-splice-warnings",
+      // W280: remaining should_fail diagnostic families (stock ghc
+      // 9.14 verified -c): the deprecations *category* promotes via
+      // -Werror=deprecations (WarningCategory6 shape, distinct from
+      // the warnings-deprecations group), deprecated-flags/pragmas
+      // groups (incl. -Werror=compat-unqualified-imports, whose
+      // deprecation warning -Werror=deprecated-flags promotes),
+      // missing-local/exported-signatures completions (plain
+      // negations and -Werror=/-Wno-error=/-Wwarn= payloads),
+      // incomplete-pattern completions, deferred-out-of-scope
+      // payloads, -Werror=all/-Wwarn=all/-Wwarn, typed-holes group
+      // (TH hole diagnostics deferred by -fdefer-typed-holes,
+      // promoted by -Werror=typed-holes), -ferror-spans (TH splice
+      // span rendering), and operator-whitespace (TH `$` whitespace
+      // diagnostics). Exact-match here keeps frontend stderr/rc
+      // byte-identical; -Wno-warn=* stays off this lane (stock GHC
+      // answers it with its own unrecognised-warning-flag warning).
+      "-Werror=deprecations", "-Wno-error=deprecations", "-Wwarn=deprecations",
+      "-Wdeprecated-flags", "-Wno-deprecated-flags", "-Werror=deprecated-flags",
+      "-Wno-error=deprecated-flags", "-Wwarn=deprecated-flags",
+      "-Wdeprecated-pragmas", "-Wno-deprecated-pragmas", "-Werror=deprecated-pragmas",
+      "-Wno-error=deprecated-pragmas", "-Wwarn=deprecated-pragmas",
+      "-Werror=compat-unqualified-imports", "-Wno-error=compat-unqualified-imports",
+      "-Wwarn=compat-unqualified-imports",
+      "-Wno-missing-local-signatures", "-Wno-missing-exported-signatures",
+      "-Werror=missing-local-signatures", "-Wno-error=missing-local-signatures",
+      "-Wwarn=missing-local-signatures", "-Werror=missing-exported-signatures",
+      "-Wno-error=missing-exported-signatures", "-Wwarn=missing-exported-signatures",
+      "-Wno-error=incomplete-record-updates", "-Wno-error=incomplete-uni-patterns",
+      "-Wwarn=incomplete-patterns", "-Wwarn=incomplete-record-updates",
+      "-Wwarn=incomplete-uni-patterns",
+      "-Werror=deferred-out-of-scope-variables", "-Wno-error=deferred-out-of-scope-variables",
+      "-Wwarn=deferred-out-of-scope-variables",
+      "-Werror=all", "-Wno-error=all", "-Wwarn=all", "-Wwarn",
+      "-Wtyped-holes", "-Wno-typed-holes", "-Werror=typed-holes",
+      "-Wno-error=typed-holes", "-Wwarn=typed-holes",
+      "-ferror-spans", "-fno-error-spans",
+      "-Woperator-whitespace", "-Wno-operator-whitespace", "-Werror=operator-whitespace",
+      "-Wno-error=operator-whitespace", "-Wwarn=operator-whitespace",
+      "-Woperator-whitespace-ext-conflict", "-Wno-operator-whitespace-ext-conflict",
+      "-Werror=operator-whitespace-ext-conflict", "-Wno-error=operator-whitespace-ext-conflict",
+      "-Wwarn=operator-whitespace-ext-conflict");
 
   /**
    * Value-taking GHC flags forwarded verbatim with their value
@@ -1518,6 +1567,14 @@ public final class SourceDriver {
    * under the parser's own lanes: an exact value flag, a bare
    * {@code -opt*} prefix, {@code -o}, or bare {@code -H}.
    */
+  // W280: payload-taking warning prefixes with an empty payload
+  // (stock GHC 9.14: missing-argument banner, exit 1; -Wfoo= and
+  // -Wno-warn= instead earn its unrecognised-warning-flag warning).
+  private static boolean isEmptyPayloadWarningFlag(String token) {
+    return token.equals("-W=") || token.equals("-Werror=")
+        || token.equals("-Wwarn=") || token.equals("-Wno-error=");
+  }
+
   private static boolean consumesJoinedValue(String token) {
     return FRONTEND_VALUE_FLAGS.contains(token)
         || NativeAssets.isBareOptPrefix(token)
@@ -1982,9 +2039,20 @@ public final class SourceDriver {
           // with a dash stays a usage error, exactly as before.
           // (-dumpdir takes a separate value, so it is consumed above,
           // never here; the remaining -d shapes are single tokens.)
+          if (arg.startsWith("-W")) {
+            // W280: -Werror=/-Wwarn=/-Wno-error=/-W= carry an empty
+            // payload: stock GHC's missing-argument refusal outranks
+            // no-input-files, so arm trailingMissingArg like a
+            // trailing value flag; with a source present the token
+            // still rides to the frontend for its own banner.
+            if (isEmptyPayloadWarningFlag(arg)) {
+              trailingMissingArg = arg;
+            }
+            extraFrontendArgs.add(arg);
+            break;
+          }
           if (arg.startsWith("-d")
               || arg.startsWith("-f")
-              || arg.startsWith("-W")
               || arg.startsWith("-X")) {
             extraFrontendArgs.add(arg);
             break;

@@ -687,6 +687,9 @@ public final class Main {
   // [Per-request verbosity in Main]). Verified against stock ghc 9.14.
   private static int unknownFlag(String flag) {
     String refusal = intSuffixRefusal(flag);
+    if (refusal == null) {
+      refusal = missingArgumentRefusal(flag);
+    }
     if (refusal != null) {
       System.err.println("ghc: on the commandline: " + refusal);
       System.err.println("Usage: For basic information, try the `--help' option.");
@@ -733,6 +736,18 @@ public final class Main {
       level = Math.min(3, level * 10 + (c - '0'));
     }
     return negative ? 0 : level;
+  }
+
+  // W280: stock GHC parses -Werror=/-Wwarn=/-Wno-error=/-W= as its
+  // payload-taking warning prefixes with an empty payload, answered
+  // with the missing-argument banner (no blank line), never the
+  // unrecognised banner; -Wfoo=/-Wno-warn= stay unrecognised here.
+  private static String missingArgumentRefusal(String flag) {
+    if (flag.equals("-W=") || flag.equals("-Werror=") || flag.equals("-Wwarn=")
+        || flag.equals("-Wno-error=")) {
+      return "missing argument for flag: " + flag;
+    }
+    return null;
   }
 
   // Stock-GHC refusal wording for a malformed/non-positive -O/-v/-j
