@@ -11,6 +11,7 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import ghcjvm.rts.Abi;
@@ -112,7 +113,14 @@ public final class HotMethodOutliner {
    * mulIntMayOflo#} emits ~35-45B for two operands, not ~14B), a case is
    * the switch head plus per-arm compare/branch and pattern-binder
    * stores (~9B/alternative before binder lanes), and lets/constructors
-   * pay their allocation sequences. Saturates at {@link #BYTE_EST_CAP}.
+   * pay their allocation sequences. Refined in w287-e01 for tuple and
+   * unboxed-return ladders: constructor fields charge by {@code argReps}
+   * lane (void lanes free, wide lanes widest; {@code ConRhs} without reps
+   * pays the boxed allocation rate per field) and a multi-result primop
+   * ({@code resultReps} with &gt;=2 non-void lanes) pays its carrier-pack
+   * stores, so a boxed-tuple or divMod#-style arm no longer estimates
+   * under the comfort target while staying inline in the hot method.
+   * Saturates at {@link #BYTE_EST_CAP}.
    * This is the byte-side companion to {@code ColdArmOutlining}'s
    * AST-weight budget: 400 weight nodes can still exceed the 325B
    * hot-inline budget, so outlining decisions key on bytes. Pure and
@@ -133,6 +141,63 @@ public final class HotMethodOutliner {
     return s >= BYTE_EST_CAP ? BYTE_EST_CAP : s;
   }
 
+  /** w287-e01: shared constructor allocation tail (new/dup/invokespecial). */
+  private static final long CON_ALLOC_BYTES = 14;
+
+  /**
+   * w287-e01: load+store charge of one constructor field lane. Wide lanes
+   * (int64/word64/double) load and store in their wide forms; reference
+   * lanes are a slot load plus a putfield; narrow scalars the same at
+   * one slot; zero-width (State# token) lanes cost nothing. A missing
+   * rep charges the reference rate, the boxed-tuple default.
+   */
+  private static long laneStoreBytes(Jstg.Rep r) {
+    if (r == null) {
+      return 8;
+    }
+    return switch (r.kind()) {
+      case VOID -> 0;
+      case INT64, WORD64, DOUBLE -> 11;
+      case LIFTED, UNLIFTED, BOXED, ADDR, VEC -> 8;
+      default -> 7;
+    };
+  }
+
+  /** w287-e01: carrier-pack store charge of one multi-result lane. */
+  private static long lanePackBytes(Jstg.Rep r) {
+    if (r == null) {
+      return 5;
+    }
+    return switch (r.kind()) {
+      case VOID -> 0;
+      case INT64, WORD64, DOUBLE -> 8;
+      default -> 5;
+    };
+  }
+
+  /**
+   * w287-e01: boxed/unboxed constructor estimate. With {@code argReps}
+   * the charge is the allocation tail plus one {@link #laneStoreBytes}
+   * per declared lane (a multi-lane field pays every lane); without
+   * reps ({@code ConRhs} carries none) each field pays the boxed rate.
+   */
+  private static long conBytes(int nargs, List<List<Jstg.Rep>> argReps) {
+    long n = CON_ALLOC_BYTES;
+    if (argReps == null || argReps.isEmpty()) {
+      return satAdd(n, 8L * nargs);
+    }
+    for (List<Jstg.Rep> field : argReps) {
+      if (field == null) {
+        n = satAdd(n, 8);
+        continue;
+      }
+      for (Jstg.Rep r : field) {
+        n = satAdd(n, laneStoreBytes(r));
+      }
+    }
+    return n;
+  }
+
   private static long est(Jstg.Expr e, long acc) {
     if (acc >= BYTE_EST_CAP) {
       return BYTE_EST_CAP;
@@ -149,14 +214,30 @@ public final class HotMethodOutliner {
         return satAdd(acc, 10 + 4L * a.args().size());
       }
       case Jstg.ConE c -> {
-        // new/dup/invokespecial allocation plus per-field stores.
-        return satAdd(acc, 12 + 4L * c.args().size());
+        // w287-e01: allocation tail plus per-lane field stores (boxed
+        // tuple fields and unboxed-tuple carrier fields alike).
+        return satAdd(acc, conBytes(c.args().size(), c.argReps()));
       }
       case Jstg.OpE o -> {
         // Operand loads + primop tail + result stores; branchy primops
         // (overflow probes, truncating div/rem) dominate the simple lane.
+        // w287-e01: a multi-result primop additionally packs its lanes
+        // into the unboxed-return carrier (allocation plus per-lane
+        // stores); void lanes neither count nor charge.
         long reps = o.resultReps() == null ? 0 : o.resultReps().size();
-        return satAdd(acc, 20 + 6L * o.args().size() + 3L * reps);
+        long pack = 0;
+        if (reps >= 2) {
+          long lanes = 0;
+          long charge = CON_ALLOC_BYTES;
+          for (Jstg.Rep r : o.resultReps()) {
+            if (r != null && !r.isVoid()) {
+              lanes++;
+              charge = satAdd(charge, lanePackBytes(r));
+            }
+          }
+          pack = lanes >= 2 ? charge : 0;
+        }
+        return satAdd(acc, 20 + 6L * o.args().size() + 3L * reps + pack);
       }
       case Jstg.TickE t -> {
         return est(t.body(), satAdd(acc, 4));
@@ -165,7 +246,7 @@ public final class HotMethodOutliner {
         long n = satAdd(acc, 12L * l.binds().size());
         for (Jstg.Bind b : l.binds()) {
           n = b.rhs() instanceof Jstg.Closure cl ? est(cl.body(), satAdd(n, 12))
-              : satAdd(n, b.rhs() instanceof Jstg.ConRhs cr ? 12 + 4L * cr.args().size() : 6);
+              : satAdd(n, b.rhs() instanceof Jstg.ConRhs cr ? conBytes(cr.args().size(), null) : 6);
         }
         return est(l.body(), n);
       }

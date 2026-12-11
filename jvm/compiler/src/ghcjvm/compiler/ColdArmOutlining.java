@@ -803,10 +803,17 @@ public final class ColdArmOutlining {
         return acc + 1 + a.args().size();
       }
       case ConE c -> {
-        return acc + 1 + c.args().size();
+        // w287-e01: weight counts declared field lanes, not fields: a
+        // boxed tuple field is one lane, an unboxed-tuple field may be
+        // several, and a zero-width State# lane is free. Without reps
+        // the field count stands (the ConRhs rule below).
+        return acc + 1 + conLanes(c);
       }
       case OpE o -> {
-        return acc + 1 + o.args().size();
+        // w287-e01: a multi-result primop's carrier pack is one weight
+        // unit per non-void result lane, matching its byte ladder;
+        // single-result primops keep the exact prior weight.
+        return acc + 1 + o.args().size() + multiResultLanes(o);
       }
       case TickE t -> {
         return weightExpr(t.body(), acc + 1);
@@ -826,6 +833,42 @@ public final class ColdArmOutlining {
         return n;
       }
     }
+  }
+
+  /** w287-e01: non-void {@code argReps} lane count of a constructor, or its field count when no reps are filed. */
+  private static int conLanes(ConE c) {
+    List<List<Rep>> argReps = c.argReps();
+    if (argReps == null || argReps.isEmpty()) {
+      return c.args().size();
+    }
+    int lanes = 0;
+    for (List<Rep> field : argReps) {
+      if (field == null) {
+        lanes += 1;
+        continue;
+      }
+      for (Rep r : field) {
+        if (r != null && !r.isVoid()) {
+          lanes++;
+        }
+      }
+    }
+    return lanes;
+  }
+
+  /** w287-e01: non-void result-lane count of a multi-result primop, else 0 (single-result weight unchanged). */
+  private static int multiResultLanes(OpE o) {
+    List<Rep> reps = o.resultReps();
+    if (reps == null || reps.size() < 2) {
+      return 0;
+    }
+    int lanes = 0;
+    for (Rep r : reps) {
+      if (r != null && !r.isVoid()) {
+        lanes++;
+      }
+    }
+    return lanes >= 2 ? lanes : 0;
   }
 
   private static int weightRhs(Rhs rhs, int acc) {
