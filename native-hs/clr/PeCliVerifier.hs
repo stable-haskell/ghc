@@ -24,8 +24,9 @@
 --   index widths derived from row counts, per-row length parse,
 --   ECMA-335 II.22 sort checks for @TypeDef@/@TypeRef@/@MemberRef@ where
 --   the Sorted bit claims them.
--- * Heap checks: @#Strings[0]@ empty, @#US@/@#Blob@ compressed-length
---   walks, @#GUID@ size a multiple of 16, full signature round-trip
+-- * Heap checks: @#Strings[0]@/@#US[0]@/@#Blob[0]@ empty, @#US@/@#Blob@
+--   compressed-length walks, @#GUID@ exactly the one deterministic
+--   16-byte entry, stream layout disjointness, full signature round-trip
 --   decode (@MethodDefSig@/@MethodRefSig@/@MemberRefSig@/@FieldSig@,
 --   @LocalVarSig@, @TypeSpec@ types, @MethodSpec@ instantiations).
 -- * Method bodies: RVA must land in @.text@, Tiny/Fat header decode, fat
@@ -431,6 +432,14 @@ parsePeHeaders bs = do
       ++ "PointerToSymbolTable=" ++ show symPtr
       ++ " NumberOfSymbols=" ++ show symNum ++ " (must both be 0)")
     else Right ()
+  -- See Note [Deterministic PE]: the writer leaves the OptionalHeader
+  -- CheckSum zero (no host stamp, no post-emission patch); a nonzero
+  -- value is a patched/non-canonical image and refuses here.
+  checkSum <- getU32le bs (opt + 64)
+  if checkSum /= 0
+    then Left ("deterministic PE invariant violated: OptionalHeader CheckSum is "
+      ++ show checkSum ++ " (must be 0)")
+    else Right ()
   let rawEnd = foldr (\s acc -> max (fromIntegral (secRawPtr s) + fromIntegral (secRawSize s)) acc) 0 secs :: Int
   if BS.length bs /= rawEnd
     then Left ("deterministic PE invariant violated: file size "
@@ -588,9 +597,60 @@ parseMetadataRoot bs mdFile mdSize = do
     then Left ("metadata stream count is " ++ show nStreams
       ++ " (expected 1..64)")
     else Right ()
-  (streams, _endPos) <- readStreamHeaders bs mdFile mdSizeI
+  (streams, endPos) <- readStreamHeaders bs mdFile mdSizeI
     (afterVer + 4) nStreams []
+  _ <- checkStreamLayout (endPos - mdFile) streams
   Right (MetadataRoot verShown streams mdFile mdSizeI)
+
+-- Note [Metadata Stream Layout Refusal]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Writer images lay the five streams disjointly after the metadata
+-- header (root + stream headers). A bit-flipped offset/size can alias
+-- one stream's bytes as another ('findStream' first-match would
+-- silently accept the alias), grow a stream over its neighbour, or
+-- point a stream back into the header. All three refuse here, at
+-- metadata-root parse, so every verifier entry point fails closed.
+-- Ranges are compared as 'Int's (no 'Word32' wrap); zero-size ranges
+-- overlap nothing.
+--
+-- | Stream-layout refusal (See Note [Metadata Stream Layout
+-- Refusal]): names are unique, no nonempty stream starts inside the
+-- metadata header, and no two nonempty stream ranges overlap.
+checkStreamLayout :: Int -> [StreamInfo] -> Either String ()
+checkStreamLayout headerEnd streams = do
+  mapM_ checkHeader streams
+  checkDups (map streamName streams)
+  checkPairs streams
+  where
+    range :: StreamInfo -> (Int, Int)
+    range s = (fromIntegral (streamOffset s), fromIntegral (streamSize s))
+    checkHeader :: StreamInfo -> Either String ()
+    checkHeader s
+      | snd (range s) > 0 && fst (range s) < headerEnd =
+          Left ("metadata stream '" ++ streamName s ++ "' at offset "
+            ++ show (streamOffset s)
+            ++ " overlaps metadata header [0," ++ show headerEnd ++ ")")
+      | otherwise = Right ()
+    checkDups :: [String] -> Either String ()
+    checkDups [] = Right ()
+    checkDups (n : ns)
+      | n `elem` ns = Left ("duplicate metadata stream '" ++ n ++ "'")
+      | otherwise = checkDups ns
+    checkPairs :: [StreamInfo] -> Either String ()
+    checkPairs [] = Right ()
+    checkPairs (s : rest) = do
+      mapM_ (checkPair s) rest
+      checkPairs rest
+    checkPair :: StreamInfo -> StreamInfo -> Either String ()
+    checkPair s o
+      | snd rs > 0 && snd ro > 0 && fst rs < fst ro + snd ro
+          && fst ro < fst rs + snd rs =
+          Left ("metadata streams '" ++ streamName s ++ "' and '"
+            ++ streamName o ++ "' overlap")
+      | otherwise = Right ()
+      where
+        rs = range s
+        ro = range o
 
 readStreamHeaders :: ByteString -> Int -> Int -> Int -> Int -> [StreamInfo]
   -> Either String ([StreamInfo], Int)
@@ -849,6 +909,13 @@ walkLengthHeap what heap = go 0
 parseTables :: ByteString -> ByteString -> ByteString -> Int -> ByteString
   -> Either String TablesEnv
 parseTables heapT strings us guidSize blob = do
+  -- See Note [Deterministic PE]: writer images carry exactly one
+  -- deterministic #GUID entry; any other heap size is corrupt here so
+  -- every table-audit entry point fails closed, not only 'verifyDll'.
+  if guidSize /= 16
+    then Left ("#GUID deterministic heap size " ++ show guidSize
+      ++ " (need exactly 16)")
+    else Right ()
   _ <- getSlice heapT 0 24
   reserved <- getU32le heapT 0
   if reserved /= 0
@@ -2690,10 +2757,25 @@ verifyDll bs = do
   if b0 /= 0
     then Left "#Strings index 0 is not empty (first byte must be 0)"
     else Right ()
+  -- ECMA-335 heap index 0 is the empty entry in every heap (a single
+  -- zero byte): #Strings (checked above), #US and #Blob alike. A
+  -- nonzero first byte means the heap start was bit-flipped or the
+  -- stream aliases other bytes; refuse before the length walks, which
+  -- would otherwise walk the shifted entries as if well-formed.
+  case BS.uncons heapU of
+    Nothing -> Left "#US stream is empty"
+    Just (0, _) -> Right ()
+    Just (u0, _) -> Left ("#US index 0 is not empty (first byte is "
+      ++ show u0 ++ ", must be 0)")
+  case BS.uncons heapB of
+    Nothing -> Left "#Blob stream is empty"
+    Just (0, _) -> Right ()
+    Just (b0', _) -> Left ("#Blob index 0 is not empty (first byte is "
+      ++ show b0' ++ ", must be 0)")
   walkLengthHeap "#US" heapU
-  if BS.length heapG `mod` 16 /= 0
-    then Left ("#GUID heap size " ++ show (BS.length heapG)
-      ++ " is not a multiple of 16")
+  if BS.length heapG /= 16
+    then Left ("#GUID deterministic heap size " ++ show (BS.length heapG)
+      ++ " (need exactly 16)")
     else Right ()
   walkLengthHeap "#Blob" heapB
   env <- parseTables heapT heapS heapU (BS.length heapG) heapB
