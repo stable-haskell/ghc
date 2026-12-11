@@ -268,20 +268,12 @@ public final class Reexec {
    */
 
   /**
-   * Frozen libc candidates, absolute paths only, kept as the frozen record
-   * (selection itself goes through {@link PosixLibcLookup#candidates}, so
-   * the Linux nix-store fallback applies here too). First entry is Darwin
-   * libSystem; the rest are glibc locations (Linux, predicted,
-   * unqualified). The first library providing {@code execv} wins.
+   * Frozen libc candidates, delegated to {@link PosixLibcLookup#frozenLibcCandidates}
+   * (OS-aware: Darwin libSystem alone; Linux frozen {@code libc.so.6} rows).
+   * Selection itself goes through {@link PosixLibcLookup#candidates} (nix fallback
+   * on Linux applies there too). See Note [W294 OS-Aware Libc Libm Lookup].
    */
-  static final String[] LIBRARY_CANDIDATES = {
-    "/usr/lib/libSystem.B.dylib",
-    "/lib/x86_64-linux-gnu/libc.so.6",
-    "/usr/lib/x86_64-linux-gnu/libc.so.6",
-    "/lib/aarch64-linux-gnu/libc.so.6",
-    "/usr/lib/aarch64-linux-gnu/libc.so.6",
-    "/lib64/libc.so.6",
-  };
+  static final String[] LIBRARY_CANDIDATES = PosixLibcLookup.frozenLibcCandidates();
 
   /*
    * Note [Lazy FFM Capture Layout]
@@ -1181,7 +1173,7 @@ public final class Reexec {
     if (execvAddr == null) {
       throw new IllegalStateException(
           "REFUSED: Reexec found execv in no frozen libc candidate "
-              + List.of(LIBRARY_CANDIDATES)
+              + PosixLibcLookup.candidates()
               + (lastLookupFailure == null ? "" : ": " + lastLookupFailure)
               + "; argv=" + argv,
           lastLookupFailure);

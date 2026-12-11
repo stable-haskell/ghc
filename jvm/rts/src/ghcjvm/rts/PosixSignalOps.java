@@ -202,21 +202,12 @@ public final class PosixSignalOps {
   static final int INSTALLED_RESTORE_FAILED = -6;
 
   /**
-   * Frozen libc candidates, absolute paths only, kept as the frozen record
-   * (selection itself goes through {@link PosixLibcLookup#candidates}, so
-   * the Linux nix-store fallback applies here too). First entry is Darwin
-   * libSystem; the rest are glibc locations (Linux, predicted, unverified
-   * on this host). The first library providing every frozen symbol wins;
-   * none means selection fails closed.
+   * Frozen libc candidates, delegated to {@link PosixLibcLookup#frozenLibcCandidates}
+   * (OS-aware: Darwin libSystem alone; Linux frozen {@code libc.so.6} rows).
+   * Selection itself goes through {@link PosixLibcLookup#candidates} (nix fallback
+   * on Linux applies there too). See Note [W294 OS-Aware Libc Libm Lookup].
    */
-  static final String[] LIBRARY_CANDIDATES = {
-    "/usr/lib/libSystem.B.dylib",
-    "/lib/x86_64-linux-gnu/libc.so.6",
-    "/usr/lib/x86_64-linux-gnu/libc.so.6",
-    "/lib/aarch64-linux-gnu/libc.so.6",
-    "/usr/lib/aarch64-linux-gnu/libc.so.6",
-    "/lib64/libc.so.6",
-  };
+  static final String[] LIBRARY_CANDIDATES = PosixLibcLookup.frozenLibcCandidates();
 
   /** {@code fcntl} commands, 3/4 on every profile (POSIX). */
   private static final int F_GETFL = 3;

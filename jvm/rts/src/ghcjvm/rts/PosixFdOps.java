@@ -201,21 +201,12 @@ public final class PosixFdOps {
   public static final int ESPIPE = 29;
 
   /**
-   * Frozen libc candidates, absolute paths only, tried in order. First
-   * entry is Darwin libSystem (dyld-cache-resident; the String lookup
-   * passes the path verbatim to the loader, per the NativeMath note);
-   * the rest are glibc locations (Linux, predicted, unverified on this
-   * host). The first library providing every frozen symbol wins; none
-   * means selection fails closed.
+   * Frozen libc candidates, delegated to {@link PosixLibcLookup#frozenLibcCandidates}
+   * (OS-aware: Darwin libSystem alone; Linux frozen {@code libc.so.6} rows).
+   * Selection itself goes through {@link PosixLibcLookup#candidates} (nix fallback
+   * on Linux applies there too). See Note [W294 OS-Aware Libc Libm Lookup].
    */
-  static final String[] LIBRARY_CANDIDATES = {
-    "/usr/lib/libSystem.B.dylib",
-    "/lib/x86_64-linux-gnu/libc.so.6",
-    "/usr/lib/x86_64-linux-gnu/libc.so.6",
-    "/lib/aarch64-linux-gnu/libc.so.6",
-    "/usr/lib/aarch64-linux-gnu/libc.so.6",
-    "/lib64/libc.so.6",
-  };
+  static final String[] LIBRARY_CANDIDATES = PosixLibcLookup.frozenLibcCandidates();
 
   /** Frozen symbol rows, dispatch order. */
   private static final String[] NAMES = {

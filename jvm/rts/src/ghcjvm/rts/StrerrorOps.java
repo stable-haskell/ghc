@@ -83,14 +83,7 @@ public final class StrerrorOps {
    * only on the Darwin row, where the XSI profile is established. Every
    * pair still runs the full self-check before acceptance.
    */
-  static final String[][] LIBRARY_SYMBOL_PAIRS = {
-    {"/usr/lib/libSystem.B.dylib", "__xpg_strerror_r", "strerror_r"},
-    {"/lib/x86_64-linux-gnu/libc.so.6", "__xpg_strerror_r"},
-    {"/usr/lib/x86_64-linux-gnu/libc.so.6", "__xpg_strerror_r"},
-    {"/lib/aarch64-linux-gnu/libc.so.6", "__xpg_strerror_r"},
-    {"/usr/lib/aarch64-linux-gnu/libc.so.6", "__xpg_strerror_r"},
-    {"/lib64/libc.so.6", "__xpg_strerror_r"},
-  };
+  static final String[][] LIBRARY_SYMBOL_PAIRS = PosixLibcLookup.strerrorSymbolPairs();
 
   private static final Object BIND_LOCK = new Object();
   private static volatile MethodHandle BOUND = null;

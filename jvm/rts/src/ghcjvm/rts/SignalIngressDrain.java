@@ -187,20 +187,12 @@ public final class SignalIngressDrain {
   private static final long POLLFD_OFF_EVENTS = 4;
 
   /**
-   * Frozen libc candidates, absolute paths only, kept as the frozen record
-   * (selection itself goes through {@link PosixLibcLookup#candidates}, so
-   * the Linux nix-store fallback applies here too). First entry is Darwin
-   * libSystem; the rest are glibc locations (Linux, predicted, unverified
-   * on this host).
+   * Frozen libc candidates, delegated to {@link PosixLibcLookup#frozenLibcCandidates}
+   * (OS-aware: Darwin libSystem alone; Linux frozen {@code libc.so.6} rows).
+   * Selection itself goes through {@link PosixLibcLookup#candidates} (nix fallback
+   * on Linux applies there too). See Note [W294 OS-Aware Libc Libm Lookup].
    */
-  private static final String[] LIBRARY_CANDIDATES = {
-    "/usr/lib/libSystem.B.dylib",
-    "/lib/x86_64-linux-gnu/libc.so.6",
-    "/usr/lib/x86_64-linux-gnu/libc.so.6",
-    "/lib/aarch64-linux-gnu/libc.so.6",
-    "/usr/lib/aarch64-linux-gnu/libc.so.6",
-    "/lib64/libc.so.6",
-  };
+  private static final String[] LIBRARY_CANDIDATES = PosixLibcLookup.frozenLibcCandidates();
 
   /** Interrupted call (4 on Linux and Darwin). */
   private static final int EINTR = 4;

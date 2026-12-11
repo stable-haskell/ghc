@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Shared frozen libc candidate source for the POSIX FFM RTS lanes (Goal 0024/0028).
@@ -24,6 +25,14 @@ import java.util.List;
  * {@code SymbolLookup.libraryLookup(candidate, Arena.global())}: no {@code
  * defaultLookup}, no loader search, no bare-name lookup, ever.
  *
+ * <p>OS-aware selection (w294-p01): candidate lists are chosen by an
+ * explicit {@code os.name} probe, never by trying a macOS path on Linux
+ * and hoping. Darwin spells its one provider {@code libSystem}; Linux
+ * spells libc/libm {@code libc.so.6}/{@code libm.so.6} at the frozen
+ * multiarch locations in {@link #LINUX_LIBC_CANDIDATES} /
+ * {@link #LINUX_LIBM_CANDIDATES} (plus the nix-store fallback on Linux).
+ * See Note [W294 OS-Aware Libc Libm Lookup] below.
+ *
  * <p>Fail-closed parser discipline: a maps line contributes a candidate only
  * when its path is absolute, starts with {@code /nix/store/}, carries a
  * lowercase-alphanumeric store hash followed by a {@code -glibc-} name, and
@@ -37,30 +46,175 @@ import java.util.List;
 public final class PosixLibcLookup {
   private PosixLibcLookup() {}
 
-  /**
-   * Frozen libc candidates, absolute paths only, tried in order. First
-   * entry is Darwin libSystem (dyld-cache-resident); the rest are glibc
-   * locations (Linux). The first library providing every frozen symbol
-   * wins; none means selection fails closed.
+  /*
+   * Note [W294 OS-Aware Libc Libm Lookup]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The macOS-only `/usr/lib/libSystem.B.dylib` literal used to be
+   * hardcoded in NativeMath (its sole provider path) and copied into
+   * the frozen candidate tables of StrerrorOps, PosixFdOps,
+   * SignalIngressDrain, PosixSignalOps and Reexec. On Linux the dylib
+   * path cannot load, so NativeMath selection failed closed and
+   * NativeBootstrap.selectNative died rc=5 (linux-9 unblock). The fix
+   * is one OS-aware seam here: libcCandidatesFor/libmCandidatesFor pick
+   * the frozen list for the probed os.name (Darwin: the dylib alone;
+   * Linux: the multiarch libc.so.6 / libm.so.6 locations, libm first
+   * for math, libc appended because glibc >= 2.34 also carries the
+   * math symbols there; unknown: empty, so binders fail closed with
+   * their REFUSED exit instead of loading a foreign-OS path). Every
+   * consumer routes through these helpers; the dylib literal lives
+   * only in DARWIN_LIBSYSTEM below.
    */
-  static final String[] LIBRARY_CANDIDATES = {
-    "/usr/lib/libSystem.B.dylib",
+
+  /** The one Darwin provider (dyld-cache-resident; String lookup verbatim). */
+  static final String DARWIN_LIBSYSTEM = "/usr/lib/libSystem.B.dylib";
+
+  /** Frozen Darwin libc/libm rows: libSystem alone provides both. */
+  static final String[] DARWIN_CANDIDATES = {DARWIN_LIBSYSTEM};
+
+  /** Frozen Linux libc rows, absolute paths only, tried in order. */
+  static final String[] LINUX_LIBC_CANDIDATES = {
     "/lib/x86_64-linux-gnu/libc.so.6",
     "/usr/lib/x86_64-linux-gnu/libc.so.6",
     "/lib/aarch64-linux-gnu/libc.so.6",
     "/usr/lib/aarch64-linux-gnu/libc.so.6",
     "/lib64/libc.so.6",
+    "/usr/lib/libc.so.6",
+    "/lib/libc.so.6",
   };
+
+  /** Frozen Linux libm rows, absolute paths only, tried in order. */
+  static final String[] LINUX_LIBM_CANDIDATES = {
+    "/lib/x86_64-linux-gnu/libm.so.6",
+    "/usr/lib/x86_64-linux-gnu/libm.so.6",
+    "/lib/aarch64-linux-gnu/libm.so.6",
+    "/usr/lib/aarch64-linux-gnu/libm.so.6",
+    "/lib64/libm.so.6",
+    "/usr/lib/libm.so.6",
+    "/lib/libm.so.6",
+  };
+
+  /**
+   * Frozen libc candidates for this JVM's OS (no nix-store fallback;
+   * {@link #candidates()} adds it on Linux). Kept for the lanes whose
+   * frozen-record fields delegate here. Empty on an unknown OS.
+   */
+  static final String[] LIBRARY_CANDIDATES =
+      frozenLibcCandidatesFor(System.getProperty("os.name", ""));
+
+  /** Case-insensitive Darwin probe; null/unknown is not Darwin. Total. */
+  static boolean isDarwinOs(String os) {
+    if (os == null) {
+      return false;
+    }
+    String lower = os.toLowerCase(Locale.ROOT);
+    return lower.contains("mac") || lower.contains("darwin");
+  }
+
+  /** Case-insensitive Linux probe; null/unknown is not Linux. Total. */
+  static boolean isLinuxOs(String os) {
+    return os != null && os.toLowerCase(Locale.ROOT).contains("linux");
+  }
+
+  /** Frozen (no nix fallback) libc rows for an explicit os.name probe. */
+  static String[] frozenLibcCandidatesFor(String osName) {
+    if (isDarwinOs(osName)) {
+      return DARWIN_CANDIDATES.clone();
+    }
+    if (isLinuxOs(osName)) {
+      return LINUX_LIBC_CANDIDATES.clone();
+    }
+    return new String[0];
+  }
+
+  /** Frozen libc rows for this JVM's OS (no nix-store fallback). */
+  static String[] frozenLibcCandidates() {
+    return frozenLibcCandidatesFor(System.getProperty("os.name", ""));
+  }
+
+  /**
+   * OS-aware libc candidates for an explicit os.name probe: Darwin is
+   * exactly {@code [libSystem]}; Linux is the frozen multiarch list
+   * plus the mapped nix-store fallbacks; anything else is empty
+   * (fail-closed at the binder, no foreign-OS path is ever tried).
+   */
+  static List<String> libcCandidatesFor(String osName) {
+    if (isDarwinOs(osName)) {
+      return List.of(DARWIN_LIBSYSTEM);
+    }
+    if (isLinuxOs(osName)) {
+      LinkedHashSet<String> out = new LinkedHashSet<>(List.of(LINUX_LIBC_CANDIDATES));
+      out.addAll(nixLibcPaths());
+      return List.copyOf(out);
+    }
+    return List.of();
+  }
+
+  /** OS-aware libc candidates for this JVM. See {@link #libcCandidatesFor}. */
+  static List<String> libcCandidates() {
+    return libcCandidatesFor(System.getProperty("os.name", ""));
+  }
+
+  /**
+   * OS-aware libm candidates for an explicit os.name probe: Darwin is
+   * exactly {@code [libSystem]}; Linux is the frozen multiarch
+   * {@code libm.so.6} list followed by the {@code libc.so.6} list
+   * (glibc carries the math symbols there too); unknown is empty.
+   * The first library providing every required symbol wins.
+   */
+  static List<String> libmCandidatesFor(String osName) {
+    if (isDarwinOs(osName)) {
+      return List.of(DARWIN_LIBSYSTEM);
+    }
+    if (isLinuxOs(osName)) {
+      LinkedHashSet<String> out = new LinkedHashSet<>(List.of(LINUX_LIBM_CANDIDATES));
+      out.addAll(List.of(LINUX_LIBC_CANDIDATES));
+      return List.copyOf(out);
+    }
+    return List.of();
+  }
+
+  /** OS-aware libm candidates for this JVM. See {@link #libmCandidatesFor}. */
+  static List<String> libmCandidates() {
+    return libmCandidatesFor(System.getProperty("os.name", ""));
+  }
+
+  /**
+   * OS-aware {@code (library, symbols...)} rows for StrerrorOps: the
+   * Darwin row offers both strerror_r spellings; each Linux row offers
+   * only {@code __xpg_strerror_r} (glibc's XSI redirect — never the GNU
+   * {@code char*} variant). Empty on an unknown OS.
+   */
+  static String[][] strerrorSymbolPairsFor(String osName) {
+    if (isDarwinOs(osName)) {
+      return new String[][] {{DARWIN_LIBSYSTEM, "__xpg_strerror_r", "strerror_r"}};
+    }
+    if (isLinuxOs(osName)) {
+      String[][] rows = new String[LINUX_LIBC_CANDIDATES.length][];
+      for (int i = 0; i < LINUX_LIBC_CANDIDATES.length; i++) {
+        rows[i] = new String[] {LINUX_LIBC_CANDIDATES[i], "__xpg_strerror_r"};
+      }
+      return rows;
+    }
+    return new String[0][];
+  }
+
+  /** OS-aware strerror rows for this JVM. See {@link #strerrorSymbolPairsFor}. */
+  static String[][] strerrorSymbolPairs() {
+    return strerrorSymbolPairsFor(System.getProperty("os.name", ""));
+  }
 
   /** Symbol a nix-store libc row contributes to strerror pairs (XSI profile). */
   private static final String NIX_STRERROR_SYMBOL = "__xpg_strerror_r";
 
   /**
-   * Frozen candidates plus, on Linux only, the nix-store libc paths mapped
-   * in this process. Immutable, duplicate-free, frozen order first.
+   * OS-aware libc candidates for this JVM: the frozen rows for the host
+   * OS (Darwin libSystem alone, or the Linux multiarch {@code libc.so.6}
+   * list) plus, on Linux only, the nix-store libc paths mapped in this
+   * process. Immutable, duplicate-free. See Note [W294 OS-Aware Libc
+   * Libm Lookup].
    */
   public static List<String> candidates() {
-    return extended(LIBRARY_CANDIDATES);
+    return libcCandidates();
   }
 
   /**
@@ -106,9 +260,9 @@ public final class PosixLibcLookup {
     return List.copyOf(rows);
   }
 
-  /** True exactly on a Linux runtime ({@code os.name} pin, no default). */
+  /** True exactly on a Linux runtime (case-insensitive {@code os.name} pin). */
   private static boolean isLinux() {
-    return System.getProperty("os.name", "").equals("Linux");
+    return isLinuxOs(System.getProperty("os.name", ""));
   }
 
   /**

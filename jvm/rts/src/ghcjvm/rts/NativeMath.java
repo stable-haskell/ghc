@@ -45,9 +45,12 @@ import java.util.Map;
  * refuses loudly ({@code IllegalStateException} with a {@code REFUSED}
  * prefix): there is deliberately no {@code Math}/{@code StrictMath}
  * fallback, silent or otherwise. {@link #selectNativeProfile()} performs
- * the one-way transition: it binds {@link #LIBRARY_PATH} explicitly and
- * resolves all 34 symbols, or fails closed leaving the pure profile in
- * force. Selection is idempotent; there is no deselect.
+ * the one-way transition: it binds one explicit provider from
+ * {@link PosixLibcLookup#libmCandidates} (Darwin libSystem; Linux frozen
+ * {@code libm.so.6} then {@code libc.so.6} rows — see Note [W294 OS-Aware
+ * Libc Libm Lookup] in {@code PosixLibcLookup}) and resolves all 34
+ * symbols, or fails closed leaving the pure profile in force. Selection
+ * is idempotent; there is no deselect.
  *
  * <p>Visibility confinement: only the 34 operand lane methods are public,
  * for the emitter's {@code invokestatic} call sites. Profile selection,
@@ -70,7 +73,7 @@ import java.util.Map;
  * passes the name verbatim to the loader ({@code RawNativeLibraries.load}
  * reaches {@code load0} with no {@code toRealPath}), while the {@code Path}
  * overload canonicalizes first and fails for dyld-cache-only entries such
- * as {@code /usr/lib/libSystem.B.dylib}. No {@code defaultLookup}, no
+ * as the Darwin libSystem entry. No {@code defaultLookup}, no
  * global search fallback, no arbitrary libraries, no JNI, no
  * {@code Unsafe}, no private APIs, no generated shim. The lookup arena is
  * the global arena (JVM lifetime, never closed). Downcalls bind with
@@ -91,8 +94,9 @@ import java.util.Map;
  * result store") is satisfied by loading both word lanes before the call;
  * the facade itself takes and returns by value.
  *
- * <p>Runtime requirements: the host must provide {@link #LIBRARY_PATH}
- * (Darwin libSystem), and the JVM must grant native access to the unnamed
+ * <p>Runtime requirements: the host must provide one provider from
+ * {@link PosixLibcLookup#libmCandidates} (Darwin libSystem; Linux
+ * {@code libm.so.6}/{@code libc.so.6}), and the JVM must grant native access to the unnamed
  * module ({@code --enable-native-access=ALL-UNNAMED}). Without the grant,
  * selection refuses via the gate instead of binding. Observed bits are
  * valid only for the recorded host OS/library identity; nothing here pins
@@ -101,8 +105,6 @@ import java.util.Map;
 public final class NativeMath {
   private NativeMath() {}
 
-  /** Absolute host path of the native libm provider. Frozen. Package-private. */
-  static final String LIBRARY_PATH = "/usr/lib/libSystem.B.dylib";
 
   /**
    * Frozen binding rows, {@code symbol:carrier:arity}. Index order is the
@@ -256,6 +258,8 @@ public final class NativeMath {
    */
   private static final class Binding {
     final MemorySegment[] addresses;
+    /** Winning provider path (provenance for binding records). */
+    final String libraryPath;
     volatile MethodHandle[] handles;
     final Object handleLock = new Object();
     /** True once every linked handle used {@code critical(false)}. */
@@ -263,8 +267,9 @@ public final class NativeMath {
     /** Number of handles linked so far (for the mode observation). */
     volatile int linkedCount;
 
-    Binding(MemorySegment[] addresses) {
+    Binding(MemorySegment[] addresses, String libraryPath) {
       this.addresses = addresses;
+      this.libraryPath = libraryPath;
       this.handles = new MethodHandle[TABLE.length];
     }
   }
@@ -319,8 +324,9 @@ public final class NativeMath {
   /**
    * One-way, idempotent native-profile selection. First passes the
    * fail-closed native-access gate (refuses loudly without the grant,
-   * before any library load); then resolves all 34 symbols from
-   * {@link #LIBRARY_PATH} with their frozen descriptors, or throws
+   * before any library load); then resolves all 34 symbols from the
+   * first {@link PosixLibcLookup#libmCandidates} provider that has them
+   * all, with their frozen descriptors, or throws
    * {@code IllegalStateException} leaving the pure profile (and its
    * refusal behavior) in force. A second call after success is a no-op.
    * Package-private: trusted in-package callers only.
@@ -376,37 +382,48 @@ public final class NativeMath {
   // exactly as before, on first use.
   @SuppressWarnings("restricted")
   private static Binding bind() {
-    SymbolLookup lookup;
-    try {
-      lookup = SymbolLookup.libraryLookup(LIBRARY_PATH, Arena.global());
-    } catch (IllegalCallerException e) {
-      throw new IllegalStateException(
-          "REFUSED: NativeMath native-profile selection denied: JVM native"
-              + " access is not enabled for this module: " + e,
-          e);
-    } catch (RuntimeException e) {
-      throw new IllegalStateException(
-          "NativeMath native-profile selection failed: cannot load "
-              + LIBRARY_PATH + ": " + e,
-          e);
-    }
-    MemorySegment[] addresses = new MemorySegment[TABLE.length];
-    for (int i = 0; i < TABLE.length; i++) {
-      String name = NAMES[i];
-      java.util.Optional<MemorySegment> found = lookup.find(name);
-      if (found.isEmpty()) {
-        throw coldMissingSymbol(name);
+    List<String> candidates = PosixLibcLookup.libmCandidates();
+    RuntimeException last = null;
+    String missing = "";
+    for (String candidate : candidates) {
+      SymbolLookup lookup;
+      try {
+        lookup = SymbolLookup.libraryLookup(candidate, Arena.global());
+      } catch (IllegalCallerException e) {
+        throw new IllegalStateException(
+            "REFUSED: NativeMath native-profile selection denied: JVM native"
+                + " access is not enabled for this module: " + e,
+            e);
+      } catch (RuntimeException e) {
+        last = e;
+        continue;
       }
-      addresses[i] = found.get();
+      MemorySegment[] addresses = new MemorySegment[TABLE.length];
+      boolean complete = true;
+      for (int i = 0; i < TABLE.length; i++) {
+        java.util.Optional<MemorySegment> found = lookup.find(NAMES[i]);
+        if (found.isEmpty()) {
+          missing += " [" + candidate + ": missing symbol " + NAMES[i] + "]";
+          complete = false;
+          break;
+        }
+        addresses[i] = found.get();
+      }
+      if (complete) {
+        return new Binding(addresses, candidate);
+      }
     }
-    return new Binding(addresses);
+    throw coldBindFailed(candidates, missing, last);
   }
 
-  /** Cold missing-symbol refusal: message byte-identical, built off the path. */
-  private static IllegalStateException coldMissingSymbol(String name) {
+  /** Cold bind-failure refusal: every tried provider, built off the path. */
+  private static IllegalStateException coldBindFailed(
+      List<String> candidates, String missing, RuntimeException last) {
     return new IllegalStateException(
-        "NativeMath native-profile selection failed: missing symbol "
-            + name + " in " + LIBRARY_PATH);
+        "NativeMath native-profile selection failed: no OS-aware libm"
+            + " candidate provided all 34 symbols: " + candidates + missing
+            + (last == null ? "" : ": " + last),
+        last);
   }
 
   /** One link attempt: the handle plus whether {@code critical(false)} applied. */
