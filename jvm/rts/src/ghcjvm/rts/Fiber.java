@@ -3366,11 +3366,18 @@ public final class Fiber implements Stack {
    * bounded by the retained 1024-tick periodic fresh-drain backstop.
    */
   void markInboxPending() {
-    // Fast shared-read bailout: when the recomputed word (inbox pending
-    // plus every other live leg, including P7-3 debugStepping) already
-    // matches the visible word, avoid any MESI exclusive write / RMW
-    // cache-line bounce across cores. Otherwise publish the recompute
-    // directly (no mountedCap / scheduler.caps.get(id) walk).
+    // W283-s5b fast bailout: when the inbox bit is already visible the post
+    // is already published, so one shared volatile read suffices -- no
+    // pollBits recompute (no hasQueuedAsync deque probe, no leg branches)
+    // and no MESI exclusive write on the steady-state burst path. Other
+    // legs changed since the bit was set are folded by the owner's next
+    // refreshPollFlags; the word stays a hint (see above), never ground
+    // truth, so deferring them here changes no delivery verdict
+    // (INV-RTS-002/004). Otherwise publish the full recompute directly
+    // (no mountedCap / scheduler.caps.get(id) walk).
+    if ((pollFlags & POLL_INBOX_BIT) != 0) {
+      return;
+    }
     int p = pollBits(true);
     if (pollFlags != p) {
       pollFlags = p;
@@ -5412,6 +5419,28 @@ public final class Fiber implements Stack {
    * bounces to the dispatcher exactly as before).
    */
   public boolean tryEnterBoundedTail() {
+    Capability c = resolveCap();
+    if (c == null || c.tailBudget <= 0 || fuel <= 0) {
+      return false;
+    }
+    // W283-s5b: the inbox leg reads the just-resolved capability directly
+    // (the same volatile inboxPending inboxPending() would read for this
+    // cap, mounted or scheduler-resolved) instead of re-resolving it.
+    if (c.inboxPending) {
+      return false;
+    }
+    c.tailBudget--;
+    fuel--;
+    return true;
+  }
+
+  /**
+   * W283-s5b: mounted-then-scheduler capability resolution shared by the
+   * bounded-tail enter/leave pair. Verdict-identical to the two inline
+   * walks it replaces; the unmounted fallback keeps the exact bounds
+   * check, so an out-of-range {@code capId} resolves to null (decline).
+   */
+  private Capability resolveCap() {
     Capability c = mountedCap;
     if (c == null) {
       Scheduler s = scheduler;
@@ -5419,15 +5448,7 @@ public final class Fiber implements Stack {
         c = s.caps.get(capId);
       }
     }
-    if (c == null || c.tailBudget <= 0 || fuel <= 0) {
-      return false;
-    }
-    if (inboxPending()) {
-      return false;
-    }
-    c.tailBudget--;
-    fuel--;
-    return true;
+    return c;
   }
 
   /**
@@ -5450,13 +5471,7 @@ public final class Fiber implements Stack {
    * links that share the release emission).
    */
   public void leaveBoundedTail() {
-    Capability c = mountedCap;
-    if (c == null) {
-      Scheduler s = scheduler;
-      if (s != null && capId >= 0 && capId < s.caps.size()) {
-        c = s.caps.get(capId);
-      }
-    }
+    Capability c = resolveCap();
     if (c != null && c.tailBudget < Capability.TAIL_BUDGET) {
       c.tailBudget++;
     }

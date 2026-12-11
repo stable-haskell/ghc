@@ -130,19 +130,20 @@ public final class UnsafeFfiFastPath {
    * instead). Never throws.
    */
   public static MethodHandle preboundHandle(String symbol) {
-    if ("abs".equals(symbol)) {
-      return ABS_HANDLE;
+    // W283-s5b: one hash dispatch replaces up to four sequential equals()
+    // probes (fabs paid all four). The null guard preserves the old
+    // verdict (null in, null out) that switch-on-String would otherwise
+    // fault with an NPE.
+    if (symbol == null) {
+      return null;
     }
-    if ("labs".equals(symbol)) {
-      return LABS_HANDLE;
-    }
-    if ("llabs".equals(symbol)) {
-      return LLABS_HANDLE;
-    }
-    if ("fabs".equals(symbol)) {
-      return FABS_HANDLE;
-    }
-    return null;
+    return switch (symbol) {
+      case "abs" -> ABS_HANDLE;
+      case "labs" -> LABS_HANDLE;
+      case "llabs" -> LLABS_HANDLE;
+      case "fabs" -> FABS_HANDLE;
+      default -> null;
+    };
   }
 
   // Note [Pinned critical handles] (W279): the four handles above are
@@ -190,7 +191,10 @@ public final class UnsafeFfiFastPath {
       return null;
     }
     MethodHandle mh = preboundHandle(symbol);
-    return mh != null && mh.type().equals(type) ? mh : null;
+    // W283-s5b: identity first -- condy/bootstrap call sites carry the very
+    // MethodType instance the pinned handle reports, so the common pin
+    // skips MethodType.equals' component walk; verdict-identical.
+    return mh != null && (mh.type() == type || mh.type().equals(type)) ? mh : null;
   }
 
   /**
@@ -395,6 +399,21 @@ public final class UnsafeFfiFastPath {
   private static final java.util.concurrent.ConcurrentHashMap<String, MethodHandle>
       VERIFIED_LEAF_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
 
+  /**
+   * W283-s5b: single-entry memo in front of {@link #VERIFIED_LEAF_CACHE} --
+   * an immutable {@code {symbol, sig, handle}} triple published through one
+   * volatile reference. The hot link-time gate re-resolves the same pair on
+   * every check, which used to allocate a fresh {@code leafKey} string and
+   * probe the CHM per call; the memo hit costs one volatile read plus two
+   * equals() (pointer-fast for the interned/pinned String instances call
+   * sites carry). Pure hint: a miss or stale triple falls through to the
+   * authoritative CHM, negatives are never memoized (a later library
+   * registration must still link), and {@link #clearVerifiedLeafCache}
+   * drops the memo with the cache so a shadowing library can never keep
+   * serving the shadowed handle through it.
+   */
+  private static volatile Object[] lastVerifiedLeaf;
+
   private static final java.util.concurrent.atomic.LongAdder VERIFIED_HITS =
       new java.util.concurrent.atomic.LongAdder();
   private static final java.util.concurrent.atomic.LongAdder VERIFIED_MISSES =
@@ -514,9 +533,16 @@ public final class UnsafeFfiFastPath {
       VERIFIED_MISSES.increment();
       return null;
     }
+    // W283-s5b memo hit: no leafKey allocation, no CHM probe.
+    Object[] memo = lastVerifiedLeaf;
+    if (memo != null && symbol.equals(memo[0]) && sig.equals(memo[1])) {
+      VERIFIED_HITS.increment();
+      return (MethodHandle) memo[2];
+    }
     String key = leafKey(symbol, sig);
     MethodHandle hit = VERIFIED_LEAF_CACHE.get(key);
     if (hit != null) {
+      lastVerifiedLeaf = new Object[] {symbol, sig, hit};
       VERIFIED_HITS.increment();
       return hit;
     }
@@ -524,8 +550,10 @@ public final class UnsafeFfiFastPath {
     MethodHandle linked = linkVerifiedLeaf(symbol, sig);
     if (linked != null) {
       MethodHandle raced = VERIFIED_LEAF_CACHE.putIfAbsent(key, linked);
+      MethodHandle winner = raced != null ? raced : linked;
+      lastVerifiedLeaf = new Object[] {symbol, sig, winner};
       VERIFIED_HITS.increment();
-      return raced != null ? raced : linked;
+      return winner;
     }
     VERIFIED_MISSES.increment();
     return null;
@@ -584,6 +612,8 @@ public final class UnsafeFfiFastPath {
    */
   static void clearVerifiedLeafCache() {
     VERIFIED_LEAF_CACHE.clear();
+    // W283-s5b: the memo is a window into the cache; it must not outlive it.
+    lastVerifiedLeaf = null;
   }
 
   /** Test seam (B3): cached verified-leaf entries (invalidation observable). */

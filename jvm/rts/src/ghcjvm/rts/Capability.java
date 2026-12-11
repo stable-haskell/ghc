@@ -243,7 +243,16 @@ public final class Capability {
     private static final long serialVersionUID = 1L;
 
     private void raised() {
-      inboxPending = true;
+      // W283-s5b: guarded release store -- a burst post that finds the flag
+      // already raised skips the MESI-exclusive volatile store (one shared
+      // read instead). Verdict-identical: the flag's value is unchanged,
+      // the message was already queued by the super call before raised(),
+      // and a drain clearing concurrently still observes the queued
+      // message through its poll loop / tail isEmpty re-raise, with the
+      // 1024-tick periodic drain as backstop (INV-RTS-004).
+      if (!inboxPending) {
+        inboxPending = true;
+      }
       // Wave 29P v2: record the post in the mounted fiber's summary word
       // with zero RMWs and zero scheduler/caps walks (one shared volatile
       // read on the steady-state burst path, one plain volatile store on
@@ -271,16 +280,20 @@ public final class Capability {
       raised();
     }
 
+    // W283-s5b: super.add/super.offer would virtually re-enter the
+    // addLast/offerLast overrides above and raise twice per post; the
+    // super.offerLast forms queue identically (unbounded deque: add never
+    // refuses) and raise exactly once here.
     @Override
     public boolean add(Message m) {
-      boolean r = super.add(m);
+      boolean r = super.offerLast(m);
       raised();
       return r;
     }
 
     @Override
     public boolean offer(Message m) {
-      boolean r = super.offer(m);
+      boolean r = super.offerLast(m);
       raised();
       return r;
     }
@@ -301,7 +314,9 @@ public final class Capability {
 
     @Override
     public void push(Message m) {
-      super.push(m);
+      // W283-s5b: super.push would virtually re-enter addFirst and raise
+      // twice; super.addFirst queues identically and raises once here.
+      super.addFirst(m);
       raised();
     }
 
