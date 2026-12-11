@@ -1853,7 +1853,14 @@ public final class StmTxn {
   boolean validateReads() {
     // W35B: optimistic pre-lock validation (see readsStalePlain); a stale
     // observation here implies the locked check would fail too.
-    if (readsStalePlain()) {
+    // W284-s5a: inline-only logs of at most 2 TVars skip the speculative
+    // pre-scan (the same dedicated-entry exemption as finishInline1 in
+    // Note [Dedicated-Entry Pre-Scan Exemption]): the authoritative
+    // under-lock check below still runs on every path, so outcomes are
+    // identical; a doomed 1-2 TVar validation pays one ordered lock trip
+    // instead of probe-plus-branch, and the fresh path saves the call
+    // and its plain slot loads outright. Overflow logs keep the scan.
+    if (!(overflowReads == null && inlineSize <= 2) && readsStalePlain()) {
       return false;
     }
     if (overflowReads == null) {

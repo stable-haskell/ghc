@@ -124,7 +124,7 @@ public final class MVar implements Blocker {
      * queues. A second waiter of the same kind
      * spills to the deque while preserving FIFO (single slot is the head).
      * Both slots are null whenever the episode uninstalls (uninstall is
-     * gated on {@link #queuesEmpty}, which observes them) and are scrubbed
+     * gated on {@link #queuesEmptyIn(Contended)}, which observes them) and are scrubbed
      * on uninstall / reset on sticky reinstall, so the sticky W17-HF1
      * instance never carries a stale waiter across episodes.
      */
@@ -318,41 +318,20 @@ public final class MVar implements Blocker {
     return readQ;
   }
 
-  /** True when at least one taker is queued (null-safe; never allocates). */
-  private boolean hasTakeWaiters() {
-    if (takeQ != null && !takeQ.isEmpty()) {
-      return true;
-    }
-    // W21-3: fast single-waiter slot lives on the Contended episode.
-    Object s = state;
-    return s instanceof Contended c && c.singleTaker != null;
-  }
-
-  /** True when at least one putter is queued (null-safe; never allocates). */
-  private boolean hasPutWaiters() {
-    if (putQ != null && !putQ.isEmpty()) {
-      return true;
-    }
-    // W21-3: fast single-waiter slot lives on the Contended episode.
-    Object s = state;
-    return s instanceof Contended c && c.singlePutter != null;
-  }
-
   /** True when at least one reader is queued (null-safe; never allocates). */
   private boolean hasReadWaiters() {
     return readQ != null && !readQ.isEmpty();
   }
 
-  /** True when no waiter is queued anywhere (null-safe; never allocates). */
-  private boolean queuesEmpty() {
-    return !hasTakeWaiters() && !hasPutWaiters() && !hasReadWaiters();
-  }
+  // W284-s5a: the former hasTakeWaiters()/hasPutWaiters()/queuesEmpty()
+  // predicates had no callers (every drain check rides queuesEmptyIn
+  // below under RtsLock with the episode in hand); retired so the cell
+  // carries no dead volatile re-reads.
 
   /**
    * W29F: episode-aware queue emptiness for callers already holding {@code c}
-   * under RtsLock. Same predicate as {@link #queuesEmpty()} without the
-   * redundant volatile {@code state} re-reads inside {@link #hasTakeWaiters()}
-   * / {@link #hasPutWaiters()} (the single-waiter slots live on {@code c}
+   * under RtsLock, with no volatile {@code state} re-read at all
+   * (the single-waiter slots live on {@code c}
    * itself). Precondition: caller holds RtsLock and {@code state == c}.
    */
   private boolean queuesEmptyIn(Contended c) {
@@ -508,7 +487,7 @@ public final class MVar implements Blocker {
         c.emptyHandOffs = 0;
         // Sticky W17-HF1 reuse meets W21-3 slots: a reused episode must
         // never carry a stale waiter. Uninstall already scrubbed them
-        // (gated on queuesEmpty), so these are null here; reset
+        // (gated on queuesEmptyIn), so these are null here; reset
         // defensively to keep the invariant explicit.
         c.singleTaker = null;
         c.singlePutter = null;
