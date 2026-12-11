@@ -96,7 +96,35 @@ symIdFromString s = case reverse (splitDot s) of
 -- string, number, or null when present; violations answer @-32600@ (or
 -- @-32602@ for a non-object @params@) and never dispatch.
 dispatchOne :: RpcEnv -> JVal -> IO (Maybe JVal)
-dispatchOne env req = case req of
+dispatchOne env req = case validateMcpRequest req of
+  Left e -> pure (rpcErrorJVal e)
+  Right _valid -> case mcpCancelTargetId req of
+    -- Clean cancellation: acknowledge, never dispatch the cancel as a
+    -- rebuild and never mutate resident state (INV-COMP-008). The
+    -- tombstone registry lives in the standalone entry; here the
+    -- synchronous dispatcher simply drops the cancelled call.
+    -- See Note [W282-s7c MCP artifact edits and epoch check].
+    Just _target -> pure (cancelAck req)
+    Nothing -> do
+      -- Epoch/fingerprint gate inside the dispatcher itself, so the
+      -- unified @exe:ghc --mcp@ path (tools/call, ghcd.*) cannot bypass
+      -- the standalone entry's W280 checks by calling dispatchOne.
+      chk <- checkMcpRequestEpoch (rpcStore env) req
+      case chk of
+        Left e -> pure (rpcErrorJVal e)
+        Right () -> dispatchParsed env req
+  where
+    cancelAck r = case r of
+      JObject kvs -> case lookup "id" kvs of
+        Nothing -> Nothing
+        Just i -> Just (envelope i (Right JNull))
+      _nonObject -> Nothing
+    rpcErrorJVal e = case parseJson (renderMcpRpcError e) of
+      Right v -> Just v
+      Left _parseErr -> mkErr JNull (mreCode e) (mreMessage e) Nothing
+
+dispatchParsed :: RpcEnv -> JVal -> IO (Maybe JVal)
+dispatchParsed env req = case req of
   JObject kvs -> case lookup "jsonrpc" kvs of
     Just (JString v2) | v2 == "2.0" -> dispatchVersioned env kvs
     _badVersion ->
@@ -259,40 +287,50 @@ doSpeculate env params = case (getNum "base_epoch" params, lookupField "edits" p
   (Just base, Just (JArray edits)) ->
     case mapM parseEdit edits of
       Nothing -> pure (Left (-32602, "invalid edits array", Nothing))
-      Just es -> do
-        let props = RunProps
-              { rpAllowForeign = lookupField "run_props" params == Just (JObject [("allow_foreign", JBool True)])
-              , rpBudget = maybe 1000 fromInteger (getNum "budget" params)
-              }
-        r <- speculateTool (rpcStore env) (fromInteger base) es props
-        case r of
-          Left (UnknownBaseEpoch e) -> pure (srvErr ("unknown base epoch " ++ show e))
-          Left (ImpureEdit rej) -> pure (Left (-32010, "impurity gate refusal",
-            Just (jObj [ ("span", jStr (spanToString (rejSpan rej)))
-                       , ("category", jStr (show (rejCategory rej)))
-                       , ("symbol", jStr (rejSymbol rej)) ])))
-          Right (eid, verdicts) -> pure (Right (jObj
-            [ ("epoch", jNum (toInteger eid))
-            , ("verdicts", jArr (map verdictJson verdicts))
-            ]))
-  (Just _base, Just _nonArray) -> pure (Left (-32602, "speculate_patch needs base_epoch + edits", Nothing))
-  (Just _base, Nothing) -> pure (Left (-32602, "speculate_patch needs base_epoch + edits", Nothing))
-  (Nothing, _edits) -> pure (Left (-32602, "speculate_patch needs base_epoch + edits", Nothing))
+      Just es -> case validateSpeculateArgs es of
+        Left msg -> pure (Left (-32602, msg, Nothing))
+        Right _ok -> doSpeculateEdits env params base es
+  (_base, _edits) -> pure (Left (-32602, "speculate_patch needs base_epoch + edits", Nothing))
   where
     parseEdit (JObject kvs) = do
-      f <- case lookup "file" kvs of Just (JString s) -> Just s; _other -> Nothing
-      sl <- case lookup "start_line" kvs of Just (JNumber n) -> Just (fromInteger n); _other -> Nothing
-      el <- case lookup "end_line" kvs of Just (JNumber n) -> Just (fromInteger n); _other -> Nothing
+      f <- case lookup "file" kvs of Just (JString sf) -> Just sf; _other -> Nothing
+      sln <- case lookup "start_line" kvs of Just (JNumber n) -> Just n; _other -> Nothing
+      eln <- case lookup "end_line" kvs of Just (JNumber n) -> Just n; _other -> Nothing
       rep <- case lookup "replacement" kvs of
-        Just (JArray ls) -> mapM (\x -> case x of JString s -> Just s; _other -> Nothing) ls
+        Just (JArray ls) -> mapM (\x -> case x of JString sx -> Just sx; _other -> Nothing) ls
         _other -> Nothing
-      Just (TextEdit f sl el rep)
+      if 0 <= sln && sln <= 2147483647 && 0 <= eln && eln <= 2147483647
+        then Just (TextEdit f (fromInteger sln) (fromInteger eln) rep)
+        else Nothing
     parseEdit _nonObject = Nothing
-    verdictJson v = case v of
-      VerdictSigEqual s -> jObj [("decl", jStr (symIdToString s)), ("verdict", jStr "sig_equal")]
-      VerdictSigChanged s -> jObj [("decl", jStr (symIdToString s)), ("verdict", jStr "sig_changed")]
-      VerdictNewErrors s es -> jObj [("decl", jStr (symIdToString s)), ("verdict", jStr "new_errors"), ("errors", jArr (map jStr es))]
-      VerdictNewDecl s -> jObj [("decl", jStr (symIdToString s)), ("verdict", jStr "new_decl")]
+
+-- | Validated speculate body. See Note [W282-s7c MCP artifact edits and
+-- epoch check]: the dispatcher re-validates edits (artifact names, line
+-- bounds) so direct dispatchOne callers cannot bypass the schema gate.
+doSpeculateEdits :: RpcEnv -> JVal -> Integer -> [TextEdit] -> IO RpcResult
+doSpeculateEdits env params base es = do
+  let props = RunProps
+        { rpAllowForeign = lookupField "run_props" params == Just (JObject [("allow_foreign", JBool True)])
+        , rpBudget = maybe 1000 fromInteger (getNum "budget" params)
+        }
+  r <- speculateTool (rpcStore env) (fromInteger base) es props
+  case r of
+    Left (UnknownBaseEpoch e) -> pure (srvErr ("unknown base epoch " ++ show e))
+    Left (ImpureEdit rej) -> pure (Left (-32010, "impurity gate refusal",
+      Just (jObj [ ("span", jStr (spanToString (rejSpan rej)))
+                 , ("category", jStr (show (rejCategory rej)))
+                 , ("symbol", jStr (rejSymbol rej)) ])))
+    Right (eid, verdicts) -> pure (Right (jObj
+      [ ("epoch", jNum (toInteger eid))
+      , ("verdicts", jArr (map verdictJson verdicts))
+      ]))
+
+verdictJson :: DeclVerdict -> JVal
+verdictJson v = case v of
+  VerdictSigEqual s -> jObj [("decl", jStr (symIdToString s)), ("verdict", jStr "sig_equal")]
+  VerdictSigChanged s -> jObj [("decl", jStr (symIdToString s)), ("verdict", jStr "sig_changed")]
+  VerdictNewErrors s es -> jObj [("decl", jStr (symIdToString s)), ("verdict", jStr "new_errors"), ("errors", jArr (map jStr es))]
+  VerdictNewDecl s -> jObj [("decl", jStr (symIdToString s)), ("verdict", jStr "new_decl")]
 
 doSlice :: RpcEnv -> JVal -> IO RpcResult
 doSlice env params = case getStr "symbol" params of

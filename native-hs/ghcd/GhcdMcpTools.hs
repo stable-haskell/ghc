@@ -126,7 +126,7 @@ module GhcdMcpTools
   ) where
 
 import Control.Concurrent.MVar (MVar, modifyMVar, newMVar, readMVar)
-import Data.Char (isAlphaNum, isControl, isSpace)
+import Data.Char (isAlphaNum, isControl, isSpace, toLower)
 import Data.List (intercalate, sort, sortOn, isPrefixOf, isSuffixOf)
 -- (Total strict recursion replaces the qualified strict fold; see below.)
 import Data.Map.Strict (Map)
@@ -2298,6 +2298,18 @@ validateEquivArgs sym numTests = do
   n2 <- checkEquivCount numTests
   pure (sym2, n2)
 
+-- Note [W282-s7c MCP artifact edits and epoch check]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Sealed artifacts are not sources: an edit naming a @.hi@ or
+-- @.bmstg@ file (any case) refuses in 'validateSpeculateArgs', so
+-- neither the standalone schema gate nor the JSON-RPC dispatcher can
+-- mint a child epoch by "editing" compiled output the warm cache
+-- sealed under an older daemon epoch (INV-COMP-008).
+-- 'checkMcpRequestEpoch' likewise validates every epoch token a
+-- request carries against the presented fingerprint, not only the
+-- first. See Note [W282-s7c MCP artifact edits and epoch check] at
+-- 'validateSpeculateArgs' and 'checkMcpRequestEpoch'.
+--
 -- | A @speculate_patch@ edit list needs well-formed edits: a non-empty
 -- file, @startLine >= 1@, @endLine >= startLine - 1@ (a pure insertion
 -- uses @startLine == endLine + 1@), and bounded replacement text. At
@@ -2310,11 +2322,21 @@ validateSpeculateArgs edits
   | otherwise = mapM checkOne edits
   where
     checkOne e = do
+      _artifact <- checkNotArtifact (editFile e)
       _file <- checkToolText "file" (editFile e)
       _start <- checkStart (editStartLine e)
       _end <- checkEnd (editStartLine e) (editEndLine e)
       _rep <- checkRep (editReplacement e)
       pure e
+    -- INV-COMP-008: compiled artifacts (.hi/.bmstg) are sealed outputs,
+    -- never editable sources; an edit naming one must refuse fail-closed
+    -- instead of silently minting a child epoch over unchanged files.
+    -- See Note [W282-s7c MCP artifact edits and epoch check].
+    checkNotArtifact f
+      | any (`isSuffixOf` lowerF) [".hi", ".bmstg"] =
+          Left ("file: artifact edit refused (sealed output, not source): " ++ f)
+      | otherwise = Right f
+      where lowerF = map toLower f
     checkStart s
       | s < 1 = Left ("start_line: bad start_line " ++ show s)
       | otherwise = Right s
@@ -2991,12 +3013,11 @@ checkMcpRequestEpoch mv req = do
         Just (JString s) -> Just s
         _other -> Nothing
   case fp of
+    Just presented | not (validMcpEpochFp presented) ->
+      pure (Left (McpRpcError rid (-32000)
+        ("daemon epoch refused: malformed fingerprint: " ++ presented)))
     Just presented -> case epochs of
-      (e0 : _rest) -> do
-        r <- validateEpochTokenBoundIO mv presented (fromInteger e0)
-        pure (case r of
-          Left tokErr -> Left (McpRpcError rid (-32000) (renderEpochTokenError tokErr))
-          Right _ep -> Right ())
+      (_e0 : _rest) -> goBound rid presented epochs
       [] -> do
         bound <- storeFingerprint mv
         pure (if null bound
@@ -3007,6 +3028,16 @@ checkMcpRequestEpoch mv req = do
                     ("daemon epoch mismatch: resident " ++ bound ++ " presented " ++ presented)))
     Nothing -> go rid epochs
   where
+    -- Every carried epoch must resolve under the presented fingerprint
+    -- (INV-COMP-008); checking only the first let a stale second token
+    -- (e.g. @new_epoch@ beside a live @old_epoch@) slip through.
+    -- See Note [W282-s7c MCP artifact edits and epoch check].
+    goBound _rid _presented [] = pure (Right ())
+    goBound rid presented (n : rest) = do
+      r <- validateEpochTokenBoundIO mv presented (fromInteger n)
+      case r of
+        Left tokErr -> pure (Left (McpRpcError rid (-32000) (renderEpochTokenError tokErr)))
+        Right _ep -> goBound rid presented rest
     go _rid [] = pure (Right ())
     go rid (n : rest) = do
       r <- requireEpochForTool mv (fromInteger n)

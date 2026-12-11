@@ -41,7 +41,8 @@ module DaemonWarmCache
 
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import Data.List (sort)
+import Data.Char (toLower)
+import Data.List (isSuffixOf, sort)
 
 import GHC.Driver.Daemon (validDaemonEpochFingerprint)
 import IncrementalChecker
@@ -64,6 +65,12 @@ import IncrementalChecker
 -- the new entry set drop out of the cache and are never planned.
 --
 -- See Note [Warm recompile cache].
+
+-- | A @.hi@/@.bmstg@ name is sealed compiler output, never a source
+-- module entry (INV-COMP-008). See Note [W282-s7c MCP artifact edits
+-- and epoch check] in "GhcdMcpTools".
+artifactName :: String -> Bool
+artifactName m = any (`isSuffixOf` map toLower m) [".hi", ".bmstg"]
 
 -- | One sealed module: interface fingerprint plus content fingerprint.
 data ModuleFp = ModuleFp
@@ -326,6 +333,8 @@ planWarmRecompileForEpochQ :: String -> String -> ModGraph -> WarmCache
 planWarmRecompileForEpochQ presented presentedSeal graph cache entries
   | not (validDaemonEpochFingerprint presented) =
       Left "daemon epoch refused: malformed fingerprint"
+  | any artifactName [m | (m, _a, _c) <- entries] =
+      Left "warm recompile refused: artifact module entry (.hi/.bmstg is sealed output, not a source module)"
   | not (null (wcEpoch cache)) && wcEpoch cache /= presented =
       Right (sort (Set.toList fresh), [], invalidated)
   | wcQuery cache /= presentedSeal =
@@ -341,9 +350,14 @@ planBound :: Int -> ModGraph -> WarmCache -> String -> String
           -> ([String], [String], WarmCache)
 planBound gen graph cache@(WarmCache _epoch _seal old _cap _order _gen)
           epoch presentedSeal entries =
-  (dirty, cached, mkSealed gen (effectiveCapacity cache) epoch presentedSeal entries)
+  (dirty, cached, mkSealed gen (effectiveCapacity cache) epoch presentedSeal sourceEntries)
   where
-    newMap = Map.fromList [(m, ModuleFp a c) | (m, a, c) <- entries]
+    -- Legacy path: artifact-named entries are dropped, never sealed
+    -- or reported (the epoch-bound entry points refuse them above).
+    -- See Note [W282-s7c MCP artifact edits and epoch check] in
+    -- "GhcdMcpTools".
+    sourceEntries = [(m, a, c) | (m, a, c) <- entries, not (artifactName m)]
+    newMap = Map.fromList [(m, ModuleFp a c) | (m, a, c) <- sourceEntries]
     fresh = Set.fromList (Map.keys newMap)
     oldAbi = Map.map fpAbi old
     newAbi = Map.map fpAbi newMap
