@@ -191,9 +191,6 @@ public final class LinkerCondyBootstrap {
       throw new IllegalArgumentException("linker-condy symbol and value");
     }
     VALUES.put(symbol, value);
-    // See Note [W288 FFI Condy Fast Binding]: a publication can shadow
-    // the memoized symbol (last-wins), so the memo never outlives it.
-    lastCondy = null;
   }
 
   /**
@@ -207,8 +204,6 @@ public final class LinkerCondyBootstrap {
       throw new IllegalArgumentException("linker-condy symbol and info");
     }
     INFOS.put(symbol, info);
-    // See Note [W288 FFI Condy Fast Binding].
-    lastCondy = null;
     // S3: every linked constructor descriptor flows through here; feed
     // link-current IS/IP/IN on to BigNatOps (no-op for other descriptors).
     BigNatOps.noteConstructorInfo(info);
@@ -244,28 +239,19 @@ public final class LinkerCondyBootstrap {
    * refusal wordings are bit-identical to the inline sequence.
    */
 
-  /**
-   * Note [W288 FFI Condy Fast Binding]: single-entry memo {@code {symbol,
-   * type, value}} of the most recently resolved condy, published through
-   * one volatile reference. Hot settled singletons resolve from many
-   * classes; a memo hit costs one volatile read plus a symbol equals and
-   * a Class identity check, skipping both concurrent-map probes. Only
-   * successful hits are memoized (refusals stay fail-closed and
-   * unmemoized) and every {@link #publish}/{@link #publishInfo}/
-   * {@link #resetForTest} drops the memo, so a last-wins republication
-   * can never serve the shadowed entry through it. Pure hint: a miss
-   * falls through to the authoritative tables below.
-   */
-  private static volatile Object[] lastCondy;
+  // Note [W291 FFI Downcall Memo RCA]: the w288-e09 single-entry
+  // {@code volatile Object[]} condy memo is removed for the same reason
+  // as the plan-site memo (See Note [W291 FFI Downcall Memo RCA] in
+  // FfiDowncallBootstrap): allocation plus a volatile fence on every
+  // miss, polymorphic element access on every hit, and guaranteed
+  // thrash once more than one settled symbol alternates. The
+  // {@code VALUES}/{@code INFOS} tables are the authoritative memo.
+  // The identity type gate below is retained: it is allocation-free
+  // and monomorphic, unlike the memo it replaces.
 
   /** Identity form of {@link #ALLOWED_TYPES}: the exact three classes. */
   private static boolean isAllowedCondyType(Class<?> type) {
     return type == Object.class || type == Con.class || type == Info.class;
-  }
-
-  private static Object memoizeCondy(String symbol, Class<?> type, Object value) {
-    lastCondy = new Object[] {symbol, type, value};
-    return value;
   }
 
   /**
@@ -285,9 +271,9 @@ public final class LinkerCondyBootstrap {
       String module,
       String symbol)
       throws BootstrapMethodError {
-    // Note [W288 FFI Condy Fast Binding]: identity gate replaces the
-    // Set.contains hash probe (ALLOWED_TYPES holds exactly these three
-    // Class objects, so the verdict is identical, null included).
+    // Identity gate replaces the Set.contains hash probe
+    // (ALLOWED_TYPES holds exactly these three Class objects, so the
+    // verdict is identical, null included).
     if (!isAllowedCondyType(type)) {
       throw refuseAllowedType(type);
     }
@@ -295,19 +281,13 @@ public final class LinkerCondyBootstrap {
       // See Note [B3 Message Link Inline Budget] in Linker.
       throw refuseNullTriple();
     }
-    // See Note [W288 FFI Condy Fast Binding]: memo check only after the
-    // gates above, so a refused shape can never be served from it.
-    Object[] memo = lastCondy;
-    if (memo != null && type == memo[1] && symbol.equals(memo[0])) {
-      return memo[2];
-    }
     Object value = VALUES.get(symbol);
     if (value != null && type.isInstance(value)) {
-      return memoizeCondy(symbol, type, value);
+      return value;
     }
     Info info = INFOS.get(symbol);
     if (info != null && type.isInstance(info)) {
-      return memoizeCondy(symbol, type, info);
+      return info;
     }
     if (value == null && info == null) {
       // Wave 33D: first touch of a deferred module's settled immutable
@@ -331,11 +311,11 @@ public final class LinkerCondyBootstrap {
     runDemandHook(module);
     Object value = VALUES.get(symbol);
     if (value != null && type.isInstance(value)) {
-      return memoizeCondy(symbol, type, value);
+      return value;
     }
     Info info = INFOS.get(symbol);
     if (info != null && type.isInstance(info)) {
-      return memoizeCondy(symbol, type, info);
+      return info;
     }
     if (value != null || info != null) {
       throw refuseWrongType(unit, module, symbol, type);
@@ -383,8 +363,6 @@ public final class LinkerCondyBootstrap {
   public static void resetForTest() {
     VALUES.clear();
     INFOS.clear();
-    // See Note [W288 FFI Condy Fast Binding].
-    lastCondy = null;
     ListOps.resetPublishedInfoForTest();
   }
 

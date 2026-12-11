@@ -83,7 +83,7 @@ public final class FfiDowncallBootstrap {
   /**
    * Cached adapter bases (See Note [FfiDowncall cached adapter bases]): the
    * exact {@code MallocOps} entries {@link #adapterFor} and {@link
-   * #adapterFor} used to resolve reflectively per site. Indices {@code
+   * #scalarAdapter} used to resolve reflectively per site. Indices {@code
    * 0..6} hold {@code invokeForeignPlan0L..6L} with the {@code (plan,
    * symbol, sig)} prefix still unbound.
    */
@@ -166,35 +166,18 @@ public final class FfiDowncallBootstrap {
     return planSite(symbol, type, sig, 6);
   }
 
-  /**
-   * Note [W288 FFI Condy Fast Binding]: single-entry memo of the most
-   * recently linked {@code {symbol, sig, type, CallSite}} quadruple,
-   * published through one volatile reference. Programs link the same
-   * downcall shape from many classes, and every repeat used to re-run
-   * the pinned probe, re-resolve the plan, and rebuild identical
-   * adapters. A memo hit costs one volatile read plus identity/fast
-   * equals checks and returns the identical {@code CallSite} instance.
-   * Only sites whose resolution is final are memoized: pinned sites
-   * (static-final handles, never re-linked) and sites linked against a
-   * non-null resolved plan. A null-plan adapter site is never memoized,
-   * so a later library registration still upgrades the next link to the
-   * direct verified-leaf binding. Pure hint: any miss falls through to
-   * the authoritative resolution below, verdict-identical.
-   */
-  private static volatile Object[] lastPlanSite;
-
-  /** Drop the memo (See Note [W288 FFI Condy Fast Binding]): called with
-   * every verified-leaf cache flush so a shadowing library can never
-   * keep serving its shadowed plan through a memoized site. */
-  static void clearPlanSiteMemo() {
-    lastPlanSite = null;
-  }
-
-  private static CallSite memoizePlanSite(
-      String symbol, String sig, MethodType type, int arity, CallSite site) {
-    lastPlanSite = new Object[] {symbol, sig, type, arity, site};
-    return site;
-  }
+  // Note [W291 FFI Downcall Memo RCA]: the w288-e09 single-entry
+  // {@code volatile Object[]} plan-site memo is removed. On Graal it
+  // regressed ffi-downcall-upcall (+127%) and foreignptr-finalize
+  // (+47%): every miss allocated an {@code Object[5]} plus a boxed
+  // {@code Integer} arity and published it with a volatile fence, hits
+  // paid polymorphic {@code equals}/{@code (Integer)} unboxing through
+  // {@code Object[]} elements, and alternating downcall shapes (the
+  // downcall/upcall working set) thrash a one-entry memo into a miss on
+  // every link. The authoritative caches below ({@code MallocOps} plan
+  // cache, verified-leaf cache, static-final pinned handles) already
+  // memoize with monomorphic typed keys, so {@code planSite} links
+  // allocation-free direct resolution exactly as before w288-e09.
 
   /**
    * Link one FFI downcall site. A verified leaf whose pristine exact-type
@@ -212,15 +195,6 @@ public final class FfiDowncallBootstrap {
     if (symbol == null || symbol.isEmpty() || type == null || sig == null) {
       throw new IllegalArgumentException("REFUSED: malformed FFI downcall site");
     }
-    // See Note [W288 FFI Condy Fast Binding].
-    Object[] memo = lastPlanSite;
-    if (memo != null
-        && symbol.equals(memo[0])
-        && sig.equals(memo[1])
-        && type.equals(memo[2])
-        && arity == (Integer) memo[3]) {
-      return (CallSite) memo[4];
-    }
     // W279 pin-first: an exact pinned critical row (Note [Pinned
     // critical handles] in UnsafeFfiFastPath) binds its pre-bound
     // static-final handle directly, skipping the plan-cache resolution
@@ -229,7 +203,7 @@ public final class FfiDowncallBootstrap {
     // (sig/type/symbol) falls through to the plan path unchanged.
     MethodHandle pinned = UnsafeFfiFastPath.pinnedHandle(symbol, sig, type);
     if (pinned != null) {
-      return memoizePlanSite(symbol, sig, type, arity, new ConstantCallSite(pinned));
+      return new ConstantCallSite(pinned);
     }
     Object plan = null;
     try {
@@ -244,35 +218,31 @@ public final class FfiDowncallBootstrap {
       // against an (int)int site): zero MethodHandle adapters on the site.
       MethodHandle exact = MallocOps.planExactLeafHandle(plan, type);
       if (exact != null) {
-        return memoizePlanSite(symbol, sig, type, arity, new ConstantCallSite(exact));
+        return new ConstantCallSite(exact);
       }
       MethodHandle direct = MallocOps.planLeafHandle(plan, arity);
       if (direct != null) {
         if (direct.type().equals(type)) {
-          return memoizePlanSite(symbol, sig, type, arity, new ConstantCallSite(direct));
+          return new ConstantCallSite(direct);
         }
         // W29B: W21-4 emits 32-bit FFI sites as (int)int, so a verified
         // 32-bit C leaf never matches the (long)long handle exactly and
-        // used to fall through to the scalar adapter (errno-segment lookup and
+        // used to fall through to scalarAdapter (errno-segment lookup and
         // checkPostCall on every call). Adapt the same verified handle
         // directly: int/long params and void/int/long returns convert
-        // exactly like invokeForeignPlan<N>L plus the scalar adapter (int
+        // exactly like invokeForeignPlan<N>L plus scalarAdapter (int
         // widens by sign-extension, long narrows by low-bit truncation,
         // void drops; the in-handle narrow-return mask already
         // zero-extends unsigned lanes), so the site keeps 100% of the
         // direct-binding semantics with zero per-call carrier work.
         MethodHandle adapted = adaptVerifiedLeaf(direct, type, arity);
         if (adapted != null) {
-          return memoizePlanSite(symbol, sig, type, arity, new ConstantCallSite(adapted));
+          return new ConstantCallSite(adapted);
         }
       }
     }
     try {
-      CallSite site = new ConstantCallSite(adapterFor(plan, symbol, sig, type));
-      // See Note [W288 FFI Condy Fast Binding]: only a resolved-plan
-      // site is final; a null-plan adapter must stay unmemoized so a
-      // later library registration can still upgrade the next link.
-      return plan != null ? memoizePlanSite(symbol, sig, type, arity, site) : site;
+      return new ConstantCallSite(adapterFor(plan, symbol, sig, type));
     } catch (ReflectiveOperationException | RuntimeException e) {
       throw coldLinkFailed(symbol, e);
     }
@@ -286,7 +256,7 @@ public final class FfiDowncallBootstrap {
   /**
    * W29B: adapt a verified leaf's {@code (long x arity) -> long} handle to
    * an integral/{@code void} scalar call-site type, or {@code null} when
-   * the site is not eligible. Eligibility mirrors the scalar leg of {@link #adapterFor}:
+   * the site is not eligible. Eligibility mirrors {@link #scalarAdapter}:
    * {@code parameterCount() == arity}, every parameter {@code int} or
    * {@code long}, return {@code void}, {@code int}, or {@code long}. The
    * conversion is {@link MethodHandles#explicitCastArguments} over the
@@ -356,51 +326,109 @@ public final class FfiDowncallBootstrap {
    */
   private static MethodHandle adapterFor(Object plan, String symbol, String sig, MethodType type)
       throws ReflectiveOperationException {
-    // Note [W288 FFI Condy Fast Binding]: one indexed lane scan computes
-    // both eligibility flags the W20-2 unboxed leg (all-long params,
-    // long return, arity 0..6, plan carries directUnboxedHandle) and the
-    // W21-4 scalar leg (int/long params, void/int/long return, arity
-    // 0..4) need, instead of rescanning the parameter list per leg.
-    // Dispatch order and bindings are unchanged: unboxed first (zero
-    // conversion), then scalar (explicitCastArguments over the same
-    // MallocOps.invokeForeignPlanNL entry, which itself falls back to
-    // the boxed path when the plan is ineligible, so zero Object[] and
-    // zero per-argument boxing on every integral shape), then boxed.
-    int n = type.parameterCount();
-    Class<?> ret = type.returnType();
-    boolean allLong = ret == long.class && n <= 6;
-    boolean integral = n <= 4 && (ret == void.class || ret == int.class || ret == long.class);
-    for (int i = 0; integral || allLong; i++) {
-      if (i >= n) {
-        break;
-      }
-      Class<?> p = type.parameterType(i);
-      if (p != long.class) {
-        allLong = false;
-      }
-      if (p != int.class && p != long.class) {
-        integral = false;
-      }
+    // W20-2 exact all-long/long-return 0..6 shape first (no conversion at
+    // all), then the W21-4 0-4 integral (int/long params, void/int/long
+    // return) shape: disjoint eligibility except the all-long/long 0..4
+    // overlap, where both bind the same MallocOps.invokeForeignPlanNL
+    // entry with identical semantics. Restored verbatim by w291-e02
+    // (See Note [W291 FFI Downcall Memo RCA]): the w288 merged scan
+    // fused both legs into one oversized method hosting the boxed
+    // collector branch, defeating Graal inlining of the link path.
+    MethodHandle unboxed = unboxedAdapterFor(plan, symbol, sig, type);
+    if (unboxed != null) {
+      return unboxed;
     }
-    if (allLong && MallocOps.directUnboxedHandle(plan, n) != null) {
-      // See Note [FfiDowncall cached adapter bases]: the base is the exact
-      // reflectively resolved entry, bound here per site.
-      MethodHandle bound = MethodHandles.insertArguments(UNBOXED_BASES[n], 0, plan, symbol, sig);
-      if (bound.type().equals(type)) {
-        return bound;
-      }
-    }
-    if (integral) {
-      MethodHandle target = UNBOXED_BASES[n];
-      MethodHandle bound = MethodHandles.insertArguments(target, 0, plan, symbol, sig);
-      // int parameters widen, long/int returns narrow, void drops: every
-      // leg matches the boxed path's unboxing exactly on integral lanes.
-      return MethodHandles.explicitCastArguments(bound, type);
+    MethodHandle scalar = scalarAdapter(plan, symbol, sig, type);
+    if (scalar != null) {
+      return scalar;
     }
     // See Note [FfiDowncall cached adapter bases]: the base is the exact
     // reflectively resolved entry, bound here per site.
     MethodHandle bound = MethodHandles.insertArguments(BOXED_BASE, 0, plan, symbol, sig);
-    return bound.asCollector(Object[].class, n).asType(type);
+    return bound.asCollector(Object[].class, type.parameterCount()).asType(type);
+  }
+
+  /**
+   * W20-2: zero-box adapter for arity {@code 0..6} scalar {@code long}-lane
+   * call sites, or {@code null} when the site is not eligible (non-{@code
+   * long} lanes, wrong arity, or no pre-adapted unboxed handle on the
+   * plan). Binds {@code MallocOps.invokeForeignPlan<N>L} with {@code
+   * (plan, symbol, sig)} fixed, leaving exactly {@code (long x arity) ->
+   * long}.
+   *
+   * <p>B3: the base comes from the cached {@link #UNBOXED_BASES} table (See
+   * Note [FfiDowncall cached adapter bases]) instead of a per-site
+   * reflective {@code findStatic}: linking a site performs zero descriptor
+   * parsing, zero reflective resolution, and zero {@code MethodType}
+   * allocation. Eligibility is the cached plan handle itself ({@link
+   * MallocOps#directUnboxedHandle}), which answers the exact handle the old
+   * per-arm {@code hasUnboxedNL} guards tested. The bound handle is
+   * bit-identical to the reflectively resolved one (same target, same bound
+   * prefix), so per-call errno, borrow, and conversion semantics are
+   * unchanged.
+   */
+  private static MethodHandle unboxedAdapterFor(
+      Object plan, String symbol, String sig, MethodType type) {
+    int arity = type.parameterCount();
+    if (arity < 0 || arity > 6 || type.returnType() != long.class) {
+      return null;
+    }
+    for (int i = 0; i < arity; i++) {
+      if (type.parameterType(i) != long.class) {
+        return null;
+      }
+    }
+    if (MallocOps.directUnboxedHandle(plan, arity) == null) {
+      return null;
+    }
+    // See Note [FfiDowncall cached adapter bases]: the base is the exact
+    // reflectively resolved entry, bound here per site.
+    MethodHandle bound = MethodHandles.insertArguments(UNBOXED_BASES[arity], 0, plan, symbol, sig);
+    // Exact shape check: the bound handle must already be
+    // (long x arity) -> long with no further conversion, so C2 keeps a
+    // constant unboxed target.
+    return bound.type().equals(type) ? bound : null;
+  }
+
+  /**
+   * W21-4 specialized 0-4 scalar downcall adapter: when every call-site
+   * parameter is an integral lane ({@code int}/{@code long}) and the return
+   * is {@code void}/{@code int}/{@code long}, bind {@code (plan, symbol,
+   * sig)} into the matching unboxed {@code MallocOps.invokeForeignPlanNL}
+   * entry instead of the varargs collector. The unboxed entries carry the
+   * exact per-call publish/capture/flush protocol and fall back to the
+   * identical boxed path when the plan is ineligible, so C2/Graal inlines
+   * the entire downcall chain with zero {@code Object[]} allocation and
+   * zero per-argument boxing on the hot integral shapes. Floating-point,
+   * pointer/segment, and wider-arity sites keep the generic boxed adapter
+   * above: the unboxed {@code mhNL} plan handles are pure-int lanes only
+   * (floating/pointer reps are never eligible there), so routing them
+   * through longs would change conversion semantics.
+   *
+   * @return the adapted handle, or {@code null} to keep the boxed adapter
+   */
+  private static MethodHandle scalarAdapter(Object plan, String symbol, String sig, MethodType type)
+      throws ReflectiveOperationException {
+    int n = type.parameterCount();
+    if (n > 4) {
+      return null;
+    }
+    Class<?> ret = type.returnType();
+    if (ret != void.class && ret != int.class && ret != long.class) {
+      return null;
+    }
+    if (!isIntegralLane(type, n)) {
+      return null;
+    }
+    // See Note [FfiDowncall cached adapter bases]: the base is the exact
+    // reflectively resolved entry, bound here per site.
+    MethodHandle target = UNBOXED_BASES[n];
+    MethodHandle bound = MethodHandles.insertArguments(target, 0, plan, symbol, sig);
+    // int parameters widen, long/int returns narrow, void drops: every leg
+    // matches the boxed path's unboxing exactly on integral lanes. An
+    // explicit cast (not asType, which rejects long->int narrowing) carries
+    // the conversion, exactly like the per-call unboxing it replaces.
+    return MethodHandles.explicitCastArguments(bound, type);
   }
 
   /**
