@@ -39,3 +39,4 @@
 0039-typecheck-fix-injective-family-loop-index-constraint.patch	typecheck	Fix injective-family rigid restart loop, index constraint solver, batch addEq, and memoize matchFamEqn
 0040-compile-memoize-hs-boot-modules-in-session-memory.patch	compile	Memoize hs-boot modules in session memory
 0041-cache-split-combinator-sidecar-for-fno-code-RSS-redu.patch	cache	Split combinator sidecar in .mhscache to cut -fno-code RSS
+0042-typecheck-deriving-head-filter-matchFamEqn-reduce-fa.patch	typecheck	Head-filter matchFamEqn, reduce over-saturated families in unifyR, and emit tree-shaped Generic instances (16.5x+ speedup)
