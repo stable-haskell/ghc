@@ -321,12 +321,22 @@ public final class RegionEscapeLowering {
       LetE out = inlineLocalClosures(let, inlineScope);
       FreshScope scalarScope = new FreshScope(avoid, letKeys);
       out = scalarizeJoins(out, ctors, scalarScope);
-      // See Note [B3 region-escape fold gates]: constructor-free groups
-      // skip the fold passes outright (identical output and stats).
-      if (hasConRhs(out)) {
+      // See Note [B3 region-escape fold gates] and Note [W282-s3c Fused
+      // Fold Gates]: constructor-free groups skip the fold passes
+      // outright (identical output and stats). When no ConRhs bind
+      // fires foldLetCons, the packed ConE bit from the fused scan is
+      // still exact for `out`, so the second tree walk is skipped;
+      // when foldLetCons fires, hasFoldableCon re-scans the rewritten
+      // group exactly as before.
+      int gates = foldGates(out);
+      boolean foldableCon;
+      if ((gates & 1) != 0) {
         out = foldLetCons(out, ctors);
+        foldableCon = hasFoldableCon(out);
+      } else {
+        foldableCon = (gates & 2) != 0;
       }
-      if (hasFoldableCon(out)) {
+      if (foldableCon) {
         out = foldConCases(out, ctors);
       }
       if (mintedOut != null) {
@@ -1319,6 +1329,38 @@ public final class RegionEscapeLowering {
         later.isEmpty() ? null : new LetE(false, false, List.copyOf(later), body);
     Expr root = scope == null ? body : scope;
     return Wave9Region.countNodesFull(root, SCOPE_NODE_BUDGET) > SCOPE_NODE_BUDGET;
+  }
+
+  /*
+   * Note [W282-s3c Fused Fold Gates]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `rewriteLet` gated the two fold passes with two separate scans
+   * (a binds loop for ConRhs, then a tree walk for a reachable ConE),
+   * and when the ConRhs bit was clear it walked the tree a second
+   * time for the ConE bit alone. `foldGates` packs both answers into
+   * one int from one binds loop plus the same body/closure ConE
+   * walks (bit 1 = any ConRhs bind, bit 2 = any ConE reachable
+   * without crossing a nested closure, exactly `hasConRhs` and
+   * `hasFoldableCon` verdicts). The caller still re-scans with
+   * `hasFoldableCon` after `foldLetCons` actually rewrites, because
+   * that rewrite can add or remove ConE nodes; when it never fires
+   * the packed bit is exact and the escape-free slice writes of the
+   * json/builder kernels skip the redundant walk. See Note
+   * [W282-s3c Fused Fold Gates] at the `rewriteLet` call site.
+   */
+  static int foldGates(LetE let) {
+    int gates = 0;
+    if (hasConOutsideClosures(let.body())) {
+      gates |= 2;
+    }
+    for (Bind b : let.binds()) {
+      if (b.rhs() instanceof ConRhs) {
+        gates |= 1;
+      } else if (b.rhs() instanceof Closure cl && hasConOutsideClosures(cl.body())) {
+        gates |= 2;
+      }
+    }
+    return gates;
   }
 
   /**

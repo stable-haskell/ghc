@@ -559,14 +559,29 @@ public final class BytePackIntrinsic {
    * conflicting distinct formals for one tycon still refuse, and the
    * `$d` dictionary rule for the triple is unchanged.
    */
+  /*
+   * Note [W282-s3c Single-Probe Scrutinee Pack]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `collectAlgScruts` already probes `indexOfFormal` to keep only
+   * formal scrutinees, and `matchIndexFormals` then probed again per
+   * collected scrutinee to recover the slot. The collector now parks
+   * that first probe in a parallel `int[] poss` buffer filled in the
+   * same write as key/tycon, so resolution reads the packed slot
+   * directly: one linear probe per scrutinee instead of two on the
+   * builder/json index path. First-wins dedup, conflict refusal
+   * (distinct slots for one tycon), and the same-formal refusal are
+   * unchanged. See Note [W282-s3c Single-Probe Scrutinee Pack] at
+   * `collectAlgScruts`.
+   */
   private static int matchIndexFormals(Closure cl, List<Binder> live) {
     String[] keys = new String[live.size()];
     String[] tys = new String[live.size()];
-    int n = collectAlgScruts(cl.body(), live, keys, tys, 0);
+    int[] poss = new int[live.size()];
+    int n = collectAlgScruts(cl.body(), live, keys, tys, poss, 0);
     int idxPos = -1;
     int bsPos = -1;
     for (int i = 0; i < n; i++) {
-      int p = indexOfFormal(live, keys[i]);
+      int p = poss[i];
       if ("Int".equals(tys[i])) {
         if (idxPos >= 0 && idxPos != p) {
           return -1;
@@ -594,36 +609,44 @@ public final class BytePackIntrinsic {
     return (bsPos << 2) | idxPos;
   }
 
-  /** First-wins formal scrutinee keys into fixed buffers; returns new count. */
+  /**
+   * First-wins formal scrutinee keys into fixed buffers; returns new count.
+   * See Note [W282-s3c Single-Probe Scrutinee Pack]: the formal slot from
+   * the membership probe is written to {@code poss[n]} in the same fused
+   * slice write as the key and tycon.
+   */
   private static int collectAlgScruts(
-      Jstg.Expr e, List<Binder> live, String[] keys, String[] tys, int n) {
+      Jstg.Expr e, List<Binder> live, String[] keys, String[] tys, int[] poss, int n) {
     if (e instanceof Jstg.TickE t) {
-      return collectAlgScruts(t.body(), live, keys, tys, n);
+      return collectAlgScruts(t.body(), live, keys, tys, poss, n);
     }
     if (e instanceof Jstg.CaseE c) {
       if (c.altType() != null && "alg".equals(c.altType().t())
           && c.altType().tycon() != null) {
         Jstg.Expr s = stripTicks(c.scrut());
-        if (s instanceof Jstg.App a && a.args().isEmpty() && a.fun() != null
-            && indexOfFormal(live, a.fun().key()) >= 0) {
-          boolean seen = false;
-          for (int i = 0; i < n; i++) {
-            if (keys[i].equals(a.fun().key())) {
-              seen = true;
-              break;
+        if (s instanceof Jstg.App a && a.args().isEmpty() && a.fun() != null) {
+          int p = indexOfFormal(live, a.fun().key());
+          if (p >= 0) {
+            boolean seen = false;
+            for (int i = 0; i < n; i++) {
+              if (keys[i].equals(a.fun().key())) {
+                seen = true;
+                break;
+              }
             }
-          }
-          if (!seen && n < keys.length) {
-            keys[n] = a.fun().key();
-            tys[n] = c.altType().tycon().name();
-            n++;
+            if (!seen && n < keys.length) {
+              keys[n] = a.fun().key();
+              tys[n] = c.altType().tycon().name();
+              poss[n] = p;
+              n++;
+            }
           }
         }
       }
-      n = collectAlgScruts(c.scrut(), live, keys, tys, n);
+      n = collectAlgScruts(c.scrut(), live, keys, tys, poss, n);
       List<Alt> alts = c.alts();
       for (int i = 0, m = alts.size(); i < m; i++) {
-        n = collectAlgScruts(alts.get(i).rhs(), live, keys, tys, n);
+        n = collectAlgScruts(alts.get(i).rhs(), live, keys, tys, poss, n);
       }
       return n;
     }
@@ -632,10 +655,10 @@ public final class BytePackIntrinsic {
       for (int i = 0, m = binds.size(); i < m; i++) {
         Jstg.Bind b = binds.get(i);
         if (b.rhs() instanceof Closure c2) {
-          n = collectAlgScruts(c2.body(), live, keys, tys, n);
+          n = collectAlgScruts(c2.body(), live, keys, tys, poss, n);
         }
       }
-      return collectAlgScruts(l.body(), live, keys, tys, n);
+      return collectAlgScruts(l.body(), live, keys, tys, poss, n);
     }
     return n;
   }

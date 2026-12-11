@@ -228,14 +228,38 @@ public final class FoldShowLowering {
   private record Site(
       App foldApp, Ident fId, Arg zArg, Rep zRep, VarArg nArg, boolean nEvaluated) {}
 
+  /*
+   * Note [W282-s3c Fused Candidate-Key Scan]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `fuse` used to walk the let twice before deciding anything: a
+   * candidate pre-scan and then a key-collection walk
+   * over the same roots (body plus each closure body) to seed the
+   * fresh-name taken set. One fused walk now does both jobs: it
+   * collects exactly the binder keys the key walk collected
+   * (same roots, same null guards) and answers the candidate question
+   * with the pre-scan's exact depth horizon (depth > 8 answers true
+   * while key collection still runs to full depth below it). A
+   * negative answer refuses "no candidate" before the env/binder
+   * maps are built, exactly as the pre-scan did; a positive answer
+   * reuses the already-collected taken set (seeded with the let's
+   * binder keys in the same loop that builds env, preserving the
+   * precise null-binder refusal). Set contents are identical, so
+   * fresh-name minting and every refusal reason are unchanged; the
+   * show kernel saves one full tree walk per candidate let. See
+   * Note [W282-s3c Fused Candidate-Key Scan] at `scanCandidateKeys`.
+   */
   private static LetE fuse(LetE let, Map<String, Constructor> ctors, Set<String> avoid) {
-    // B3: cheap candidate pre-scan. Most let groups contain no foldl'
-    // application, in which case the search below can only end in the "no
-    // candidate" refusal — so skip the env/binder/taken maps and both key
-    // walks. The scan mirrors rewriteSite's reachability (same roots, same
-    // depth counting, ticks transparent) and answers true past its horizon,
-    // so a negative answer proves the identical refusal below.
-    if (!maybeHasFoldl(let)) {
+    // See Note [W282-s3c Fused Candidate-Key Scan]: one walk collects
+    // the taken keys and detects the candidate; no candidate refuses
+    // before the env/binder maps exist, as the old pre-scan did.
+    Set<String> taken = new LinkedHashSet<>(avoid);
+    boolean candidate = scanCandidateKeys(let.body(), taken, 0);
+    for (Bind b : let.binds()) {
+      if (b.rhs() instanceof Closure cl) {
+        candidate |= scanCandidateKeys(cl.body(), taken, 0);
+      }
+    }
+    if (!candidate) {
       throw refuse("no foldl'-over-show candidate");
     }
     Map<String, Rhs> env = new LinkedHashMap<>();
@@ -248,20 +272,11 @@ public final class FoldShowLowering {
       }
       env.put(b.binder().id().key(), b.rhs());
       binders.put(b.binder().id().key(), b.binder());
+      taken.add(b.binder().id().key());
     }
     // Nullable here: the C# gate fires only once a candidate site exists,
     // so lets without any foldl' report "no candidate", not "no C#".
     Constructor charCon = findCharConstructor(ctors);
-    Set<String> taken = new LinkedHashSet<>(avoid);
-    for (Bind b : let.binds()) {
-      taken.add(b.binder().id().key());
-    }
-    collectAllKeys(let.body(), taken);
-    for (Bind b : let.binds()) {
-      if (b.rhs() instanceof Closure cl) {
-        collectAllKeys(cl.body(), taken);
-      }
-    }
     // The let's own body first, then each closure right-hand side. The
     // first name-matching candidate decides the let: it either validates
     // (fuse) or refuses with a precise reason, so later sites in the same
@@ -301,60 +316,66 @@ public final class FoldShowLowering {
   }
 
   /**
-   * B3: conservative `foldl'` presence scan over one let group, gating the
-   * map builds in {@link #fuse}. Roots and depth counting mirror the two
-   * `rewriteSite` entry calls; past the search horizon it answers true so
-   * the full path decides, exactly as today.
+   * See Note [W282-s3c Fused Candidate-Key Scan]: one walk collecting
+   * every binder key (the old key-collection walk, same roots and null
+   * guards, full depth) while answering the candidate question (the
+   * old presence scan: ticks transparent, depth counting mirroring
+   * {@code rewriteSite}, depth past 8 answers true). Returns true
+   * when the subtree holds a candidate at or below the horizon.
    */
-  private static boolean maybeHasFoldl(LetE let) {
-    if (hasFoldlApp(let.body(), 0)) {
-      return true;
+  private static boolean scanCandidateKeys(Expr e, Set<String> taken, int depth) {
+    if (taken == null) {
+      return depth > 8;
     }
-    for (Bind b : let.binds()) {
-      if (b.rhs() instanceof Closure cl && hasFoldlApp(cl.body(), 0)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /** True when the subtree holds any `foldl'` application (ticks transparent). */
-  private static boolean hasFoldlApp(Expr e, int depth) {
-    if (depth > 8) {
-      return true;
-    }
+    boolean found = depth > 8;
     Expr cur = stripTick(e);
     if (cur instanceof App app) {
-      return isFoldlCall(app);
-    }
-    if (cur instanceof CaseE c) {
-      if (hasFoldlApp(c.scrut(), depth + 1)) {
-        return true;
-      }
-      // See Note [W194-02 FoldShow Null Guards]: a null alt or bind
-      // table contributes no candidate (the precise refusal fires in
-      // rewriteSite behind, which always precedes synthesis).
-      if (c.alts() != null) {
-        for (Alt a : c.alts()) {
-          if (hasFoldlApp(a.rhs(), depth + 1)) {
-            return true;
-          }
-        }
-      }
-      return false;
+      return found || isFoldlCall(app);
     }
     if (cur instanceof LetE l) {
       if (l.binds() != null) {
         for (Bind b : l.binds()) {
-          if (b.rhs() instanceof Closure cl && hasFoldlApp(cl.body(), depth + 1)) {
-            return true;
+          if (b.binder() != null && b.binder().id() != null) {
+            taken.add(b.binder().id().key());
+          }
+          if (b.rhs() instanceof Closure cl) {
+            if (cl.args() != null) {
+              for (Binder a : cl.args()) {
+                if (a != null && a.id() != null) {
+                  taken.add(a.id().key());
+                }
+              }
+            }
+            found |= scanCandidateKeys(cl.body(), taken, depth + 1);
           }
         }
       }
-      return hasFoldlApp(l.body(), depth + 1);
+      return found | scanCandidateKeys(l.body(), taken, depth + 1);
+    }
+    if (cur instanceof CaseE c) {
+      if (c.binder() != null && c.binder().id() != null) {
+        taken.add(c.binder().id().key());
+      }
+      found |= scanCandidateKeys(c.scrut(), taken, depth + 1);
+      // See Note [W194-02 FoldShow Null Guards]: a null alt table
+      // contributes no candidate and no keys (the precise refusal
+      // fires in rewriteSite behind, which precedes synthesis).
+      if (c.alts() != null) {
+        for (Alt alt : c.alts()) {
+          if (alt.binders() != null) {
+            for (Binder ab : alt.binders()) {
+              if (ab != null && ab.id() != null) {
+                taken.add(ab.id().key());
+              }
+            }
+          }
+          found |= scanCandidateKeys(alt.rhs(), taken, depth + 1);
+        }
+      }
+      return found;
     }
     // LitE/ConE/OpE carry no subexpressions; TickE is stripped above.
-    return false;
+    return found;
   }
 
   /**
@@ -714,57 +735,6 @@ public final class FoldShowLowering {
   /** Fresh single-lane binder. */
   private static Binder tmpBinder(Set<String> taken, String base, Rep rep) {
     return new Binder(freshIdent(freshName(base, taken), taken), List.of(rep), false);
-  }
-
-  /** Every binder key in the subtree, so fresh names can never shadow. */
-  private static void collectAllKeys(Expr e, Set<String> taken) {
-    // See Note [W194-02 FoldShow Null Guards]: this is a best-effort
-    // pre-pass over an unvalidated subtree; null tables or binders are
-    // skipped (the precise refusal fires in rewriteSite/validateSite,
-    // which run after and always precede synthesis).
-    if (taken == null) {
-      return;
-    }
-    Expr cur = stripTick(e);
-    if (cur instanceof LetE l) {
-      if (l.binds() != null) {
-        for (Bind b : l.binds()) {
-          if (b.binder() != null && b.binder().id() != null) {
-            taken.add(b.binder().id().key());
-          }
-          if (b.rhs() instanceof Closure cl) {
-            if (cl.args() != null) {
-              for (Binder a : cl.args()) {
-                if (a != null && a.id() != null) {
-                  taken.add(a.id().key());
-                }
-              }
-            }
-            collectAllKeys(cl.body(), taken);
-          }
-        }
-      }
-      collectAllKeys(l.body(), taken);
-      return;
-    }
-    if (cur instanceof CaseE c) {
-      if (c.binder() != null && c.binder().id() != null) {
-        taken.add(c.binder().id().key());
-      }
-      collectAllKeys(c.scrut(), taken);
-      if (c.alts() != null) {
-        for (Alt alt : c.alts()) {
-          if (alt.binders() != null) {
-            for (Binder ab : alt.binders()) {
-              if (ab != null && ab.id() != null) {
-                taken.add(ab.id().key());
-              }
-            }
-          }
-          collectAllKeys(alt.rhs(), taken);
-        }
-      }
-    }
   }
 
   /** Primitive case with a single default arm (binds an evaluated value). */
