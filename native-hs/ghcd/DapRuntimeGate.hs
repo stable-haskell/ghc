@@ -126,6 +126,8 @@ data GateAction
   | GStackTrace ThreadId
   | GHsXStack ThreadId
   | GVariables Int
+  | GThreads
+  | GScopes ThreadId Int
   | GInspectPaused ThreadId
   | GTsoState ThreadId
   | GCostTrace ThreadId
@@ -199,6 +201,20 @@ runAction g act = case act of
   GVariables ref -> do
     s <- readMVar (gateSession g)
     let (_, resp) = dispatch s (ReqVariables ref)
+    return resp
+  -- | Enumerate every live fiber through the engine, read-only.
+  -- See Note [Concurrent thread enumeration and stopped inspection]
+  -- in GhcdDapEngine.
+  GThreads -> do
+    s <- readMVar (gateSession g)
+    let (_, resp) = dispatch s ReqThreads
+    return resp
+  -- | Publish scopes only for a fiber stopped at a safe point; the
+  -- engine refusal propagates verbatim. See Note [Concurrent thread
+  -- enumeration and stopped inspection] in GhcdDapEngine.
+  GScopes tid frameId -> do
+    s <- readMVar (gateSession g)
+    let (_, resp) = dispatch s (ReqScopes tid frameId)
     return resp
   GInspectPaused tid -> do
     s <- readMVar (gateSession g)
@@ -401,11 +417,13 @@ sessionDigestOf s =
   ++ " logpoints=" ++ show (Map.toAscList (sessLogpoints s))
   ++ " effects=" ++ show (sessEffects s)
 
--- | Live thread depths canonicalized by caller: @(threadId, depth)@.
+-- | Live thread depths in canonical thread-id order:
+-- @(threadId, depth)@. See Note [Concurrent thread enumeration and
+-- stopped inspection] in GhcdDapEngine.
 gateThreads :: Gate -> IO [(ThreadId, Int)]
 gateThreads g = do
   s <- readMVar (gateSession g)
-  return [(tid, length (fiberFrames f)) | (tid, f) <- sessThreads s]
+  return (sort [(tid, length (fiberFrames f)) | (tid, f) <- sessThreads s])
 
 -- | Read-only blocked-wait surface for one gated thread ('Nothing'
 -- for runnable and unknown threads alike): a snapshot read only, so

@@ -73,6 +73,8 @@ module GhcdDapEngine
   , evalSafePoint
   , frameSafePoint
   , atSafePoint
+  , stoppedRefusal
+  , stoppedRefusalIn
   , atSafePointIn
   , WaitReason (..)
   , waitReasonOf
@@ -116,7 +118,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.List (find, intercalate, isInfixOf, isPrefixOf, isSuffixOf, sort)
+import Data.List (find, intercalate, isInfixOf, isPrefixOf, isSuffixOf, sort, sortBy)
 import Data.Char (isAlpha, isAlphaNum, isUpper, toLower)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -846,6 +848,64 @@ atSafePointIn s tid f = case waitRefusal s tid f of
 dapUsesUnsafeThreadSuspension :: Bool
 dapUsesUnsafeThreadSuspension = False
 
+-- Note [Concurrent thread enumeration and stopped inspection]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Multiple live 'ModelFiber' TSOs coexist in one session ('addThread'
+-- prepends, so raw @sessThreads@ order is insertion-reversed and
+-- schedule-dependent). 'ReqThreads' therefore enumerates in canonical
+-- thread-id order, and 'DapRuntimeGate.gateThreads' canonicalizes the
+-- same way, so a client rendering every live fiber sees one stable
+-- sequence regardless of spawn order. Enumeration itself is read-only
+-- and total over every live fiber, stopped or running.
+--
+-- Variable inspection is stricter: 'ReqScopes' and the scope-shaped
+-- 'ReqVariables' references (locals @tid * 1000 + frameId@, registers
+-- @+ 500@) publish or resolve a stopped fiber's frame state, so they
+-- refuse fail-closed unless the addressed fiber is stopped at a safe
+-- point. The session-free 'stoppedRefusal' gates on 'atSafePoint'
+-- (non-empty, unblocked, active top frame with its cursor in span);
+-- 'stoppedRefusalIn' gates on the heap-aware 'atSafePointIn', folding
+-- in the 'waitReasonOf' waits of Note [DAP blocked fiber wait
+-- reasons], so a fiber blocked on a blackholed demand head refuses
+-- inspection too. A running, blocked, blackhole-waiting, corrupt,
+-- catch/thunk-update-topped or empty fiber refuses with the session
+-- byte-identical and no variables leaked; heap-object references keep
+-- their existing owner-free peek semantics (See Note [DAP variable
+-- references]). This mirrors the 'ReqEvaluate' safe-point gate (See
+-- Note [Shadow watch safe points]) on the inspection surface.
+--
+-- See Note [Concurrent thread enumeration and stopped inspection] at
+-- 'stoppedRefusal', 'stoppedRefusalIn', 'resolveVariables' and
+-- 'dispatch'.
+
+-- | Stop-point refusal for variable inspection, or 'Nothing' when the
+-- fiber is stopped at a safe point. See Note [Concurrent thread
+-- enumeration and stopped inspection].
+stoppedRefusal :: ThreadId -> ModelFiber -> Maybe String
+stoppedRefusal tid f
+  | atSafePoint tid f = Nothing
+  | otherwise = Just ("thread " ++ show tid ++ " not stopped at safe point: "
+                      ++ detail)
+  where
+    detail = case stepSafePoint tid f of
+      Just msg -> msg
+      Nothing -> "empty stack thread " ++ show tid
+
+-- | Heap-aware stop-point refusal in one session ('atSafePointIn'
+-- plus 'waitRefusal'), or 'Nothing' when stopped at a safe point.
+-- See Note [Concurrent thread enumeration and stopped inspection].
+stoppedRefusalIn :: Session -> ThreadId -> ModelFiber -> Maybe String
+stoppedRefusalIn s tid f
+  | atSafePointIn s tid f = Nothing
+  | otherwise = Just ("thread " ++ show tid ++ " not stopped at safe point: "
+                      ++ detail)
+  where
+    detail = case waitRefusal s tid f of
+      Just msg -> msg
+      Nothing -> case stepSafePoint tid f of
+        Just msg -> msg
+        Nothing -> "empty stack thread " ++ show tid
+
 -- | 'ReqStepDemand' core: jump to the next thunk-force frame,
 -- journalled. See Note [DAP step safe-points].
 demandStep :: Session -> ThreadId -> ModelFiber -> (Session, DapResponse)
@@ -978,9 +1038,12 @@ matchWatch s expr
     tailsW xs@(_ : rest) = xs : tailsW rest
 
 -- | Resolve a variables reference (See Note [DAP variable references]):
--- frame scopes, fiber registers, then heap objects; 'Nothing' is an
--- unknown reference (the caller reports it).
-resolveVariables :: Session -> Int -> Maybe [Json]
+-- frame scopes, fiber registers, then heap objects. Scope-shaped
+-- references resolve only for a fiber stopped at a safe point;
+-- 'Left' carries the complete fail-closed refusal (unstopped thread
+-- or unknown reference). See Note [Concurrent thread enumeration and
+-- stopped inspection].
+resolveVariables :: Session -> Int -> Either String [Json]
 resolveVariables s ref =
   let tid = ref `div` 1000
       lo = ref `mod` 1000
@@ -988,11 +1051,19 @@ resolveVariables s ref =
     Just f ->
       let frs = fiberFrames f
       in case frameAt frs lo of
-        Just fr -> Just (localsVars fr)
+        Just fr -> stoppedScope tid f (localsVars fr)
         Nothing
-          | lo >= 501 && lo <= 500 + length frs -> Just (regsVars f)
-          | otherwise -> resolveHeap s ref
-    Nothing -> resolveHeap s ref
+          | lo >= 501 && lo <= 500 + length frs ->
+              stoppedScope tid f (regsVars f)
+          | otherwise -> heapOrUnknown
+    Nothing -> heapOrUnknown
+  where
+    heapOrUnknown = case resolveHeap s ref of
+      Just vars -> Right vars
+      Nothing -> Left ("unknown variablesReference " ++ show ref)
+    stoppedScope tid f vars = case stoppedRefusalIn s tid f of
+      Just msg -> Left msg
+      Nothing -> Right vars
 
 localsVars :: DapFrame -> [Json]
 localsVars fr =
@@ -1964,10 +2035,14 @@ dispatch s (ReqSetBreakpoints file ls)
         Just bad -> (s, RespError ("bad breakpoint line " ++ show bad))
         Nothing -> (applyBreakpoints s file ok, RespOk (breakpointsJson ok))
 
+-- | 'ReqThreads': enumerate every live fiber in canonical thread-id
+-- order. Read-only and total over stopped and running fibers alike.
+-- See Note [Concurrent thread enumeration and stopped inspection].
 dispatch s ReqThreads =
   ( s
-  , RespOk (JObj [ ("threads", JArr (map threadJson (sessThreads s))) ]))
+  , RespOk (JObj [ ("threads", JArr (map threadJson ordered)) ]))
   where
+    ordered = sortBy (\a b -> compare (fst a) (fst b)) (sessThreads s)
     threadJson (tid, f) =
       JObj [ ("id", jnum tid)
            , ("name", jstr (fiberLabel f))
@@ -1987,9 +2062,14 @@ dispatch s (ReqHsXStack tid) = case hsXStackJson s tid of
   Nothing -> (s, RespError ("unknown thread " ++ show tid))
   Just j -> (s, RespOk j)
 
+-- | 'ReqScopes': publish scope references only for a fiber stopped
+-- at a safe point; unstopped fibers refuse fail-closed. See Note
+-- [Concurrent thread enumeration and stopped inspection].
 dispatch s (ReqScopes tid frameId) = case lookupThread s tid of
   Nothing -> (s, RespError ("unknown thread " ++ show tid))
   Just f
+    | Just msg <- stoppedRefusalIn s tid f ->
+        (s, RespError msg)
     | frameId < 1 || frameId > length (fiberFrames f) ->
         (s, RespError ("unknown frame " ++ show frameId))
     | frameId > maxScopedFrame ->
@@ -2005,9 +2085,12 @@ dispatch s (ReqScopes tid frameId) = case lookupThread s tid of
                                        , ("variablesReference", jnum (tid * 1000 + frameId + 500)) ]
                                 ]) ]))
 
+-- | 'ReqVariables': scope-shaped references resolve only for a fiber
+-- stopped at a safe point ('resolveVariables' carries the refusal).
+-- See Note [Concurrent thread enumeration and stopped inspection].
 dispatch s (ReqVariables ref) = case resolveVariables s ref of
-  Nothing -> (s, RespError ("unknown variablesReference " ++ show ref))
-  Just vars -> (s, RespOk (JObj [("variables", JArr vars)]))
+  Left msg -> (s, RespError msg)
+  Right vars -> (s, RespOk (JObj [("variables", JArr vars)]))
 
 -- | Watch evaluation: transactional shadow semantics at a safe point
 -- only ('evalSafePoint', See Note [Shadow watch safe points]). A watch
