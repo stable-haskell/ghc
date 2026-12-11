@@ -55,6 +55,7 @@ module CoreSemDriver
   , compilePackageGraph
   , driverSemEpoch
   , verifyReceipt
+  , verifyReceiptEpoch
     -- * CLI
   , driverMain
   , main
@@ -87,12 +88,14 @@ import CoreSemCache
   , SymbolEntry (..)
   , defaultMaxBytes
   , defaultMaxEntries
+  , defaultSemEpoch
   , hash256FromHex
   , hash256Hex
   , insertSemCache
   , lookupSemCache
   , newCoreSemCacheEpoch
   , readEntryDisk
+  , readEntryDiskEpoch
   , semEpochFor
   )
 import CoreSemHasher
@@ -573,13 +576,16 @@ hashModule hcfg home st (ms, guts) = do
 
 -- | Epoch for one driver configuration: session flags (path-only
 -- @-i@ flags excluded, they do not change semantics), the pinned
--- GHC libdir, the nominal-tag set, and the unfolding policy.
+-- GHC libdir, the nominal-tag set, the unfolding policy, and the
+-- cache-format epoch 'defaultSemEpoch' (W287g07: folding it in
+-- means a cache-format bump re-salts every @H_sem@ \/ @H_adt@ and
+-- re-stamps every disk entry, per INV-COMP-008).
 -- Any drift changes every @H_sem@ \/ @H_adt@ and every cache
 -- namespace, so stale entries miss safely; identical configs
 -- derive identical epochs deterministically across runs.
 driverSemEpoch :: DriverConfig -> Word64
 driverSemEpoch cfg = semEpochFor
-  (["core-sem-driver-1", "rts-abi-1", "unfolding-std"]
+  (["core-sem-driver-2", "rts-abi-1", "unfolding-std", "cache-format-epoch:" ++ show defaultSemEpoch]
   ++ filter (not . isPathFlag) (dcExtraFlags cfg)
   ++ ["ghc-libdir:" ++ dcGhcLibdir cfg]
   ++ ["nominal:" ++ t | t <- Set.toList (dcNominalTags cfg)])
@@ -726,6 +732,8 @@ cacheScc cache cfg modName rhsMap sh = do
 -- ------------------------------------------------------------ receipt verification
 
 -- | Look up one cached entry by hex hash (disk level included).
+-- Legacy unstamped read: accepts entries with any (or no) epoch
+-- stamp. Prefer 'verifyReceiptEpoch' for INV-COMP-008 checking.
 verifyReceipt :: FilePath -> String -> Int -> IO (Either String SemSummaryEntry)
 verifyReceipt cacheDir hex proj = case hash256FromHex hex of
   Left e -> return (Left e)
@@ -734,6 +742,22 @@ verifyReceipt cacheDir hex proj = case hash256FromHex hex of
     case m of
       Nothing -> return (Left "entry not found on disk")
       Just (e, _) -> return (Right e)
+
+-- | Epoch-checked receipt lookup (INV-COMP-008): the on-disk
+-- entry's stamp must equal @epoch@ exactly (pass
+-- 'defaultSemEpoch' for entries written by 'compilePackageGraph'
+-- or 'insertSemCache'). Missing/mismatched stamps, a negative
+-- projection index, and malformed hex all fail closed.
+verifyReceiptEpoch :: Word64 -> FilePath -> String -> Int -> IO (Either String SemSummaryEntry)
+verifyReceiptEpoch epoch cacheDir hex proj
+  | proj < 0 = return (Left "projIdx: need non-negative")
+  | otherwise = case hash256FromHex hex of
+      Left e -> return (Left e)
+      Right h -> do
+        m <- readEntryDiskEpoch cacheDir epoch h proj
+        case m of
+          Nothing -> return (Left "entry not found on disk for epoch")
+          Just (e, _) -> return (Right e)
 
 -- ------------------------------------------------------------ CLI
 

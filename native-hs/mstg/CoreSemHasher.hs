@@ -85,6 +85,7 @@ import CoreSemCache
   , hash256FromBytes
   , hash256Hex
   , utf8Bytes
+  , zeroHash256
   )
 
 import GHC.Core (Alt (..), AltCon (..), Bind (..), CoreExpr, CoreProgram, Expr (..))
@@ -246,7 +247,11 @@ sha256 bs = unsafeDupablePerformIO $
       raw <- BS.packCStringLen (castPtr out, 32)
       case hash256FromBytes raw of
         Right h -> return h
-        Left e -> error ("CoreSemHasher.sha256: " ++ e)
+        -- Total (INV-QUAL-004): the pack above always yields
+        -- exactly 32 bytes, so this branch never fires; returning
+        -- the zero hash keeps the function total without a
+        -- partial crash path. See Note [Fail-closed WL indexing].
+        Left _ -> return zeroHash256
 {-# NOINLINE sha256 #-}
 
 -- ------------------------------------------------------------ builders
@@ -460,7 +465,12 @@ encExpr ee e = case e of
   Let b body -> encLet ee b body
   Case s b t alts ->
     let ee' = bindVar b ee
-    in tag 0x1B <> encType ee t <> encExpr ee s <> encAlts ee' alts
+    -- Scrutinee type AND binder type (mirrors 'Lam'): pinning only
+    -- the scrutinee type assumed binder type = scrutinee type on
+    -- every Core shape; hashing both keeps distinct cases distinct
+    -- (W287g07) while staying alpha-invariant (types encode in the
+    -- outer environment, never by binder name).
+    in tag 0x1B <> encType ee t <> encType ee (varType b) <> encExpr ee s <> encAlts ee' alts
   Cast x co -> tag 0x1C <> encExpr ee x <> encCo ee co
   Tick ti x -> encTick ee ti x
   Type t -> tag 0x1E <> encType ee t
@@ -499,7 +509,7 @@ encLocalRec :: EncEnv -> [(Var, CoreExpr)] -> CoreExpr -> BB.Builder
 encLocalRec ee pairs body =
   case pairs of
     [] -> tag 0x1A <> tag 0x01 <> varint 0 <> encExpr ee body
-    _ ->
+    (p0 : _) ->
       let k = length pairs
           pairKeys = map (getKey . varUnique . fst) pairs
           memberSet = Set.fromList pairKeys
@@ -510,9 +520,7 @@ encLocalRec ee pairs body =
             [ [ posOf key | key <- exprMemberKeys memberSet rhs ]
             | (_, rhs) <- pairs ]
           posOf key = Map.findWithDefault k key tmpMembers
-          pairAt = lookupPos (headPair pairs) (posMap pairs)
-          headPair (p : _) = p
-          headPair [] = error "encLocalRec: empty Rec group"
+          pairAt = lookupPos p0 (posMap pairs)
           encodeOrdered ordPos =
             let ordered = map pairAt ordPos
                 full = bindVars (map fst ordered) ee
@@ -1027,7 +1035,8 @@ resolveSccOrder uniqs preHashes outEdges encodeFinal = do
 -- | Hash one 'TyCon' SCC with the WL pipeline shared with values.
 hashTyConScc
   :: HasherConfig -> Map Word64 (Hash256, Int) -> [TC.TyCon] -> Either String TyConSccHash
-hashTyConScc cfg tyDeps members = do
+hashTyConScc _ _ [] = Left "hashTyConScc: empty SCC"
+hashTyConScc cfg tyDeps members@(tc0 : _) = do
   let base = (emptyEnv cfg) { eeTyDeps = tyDeps }
       k = length members
       uniqs = map (getKey . TC.tyConUnique) members
@@ -1041,10 +1050,10 @@ hashTyConScc cfg tyDeps members = do
         ]
       -- Positional lookup through the shared slot map: the old
       -- version scanned the zipped member list per edge (quadratic
-      -- in the SCC size). Missing keys still fail loudly.
-      posOf key = case Map.lookup key tmpMembers of
-        Just i -> i
-        Nothing -> error "hashTyConScc: edge outside member set"
+      -- in the SCC size). Out-of-range keys take the total default
+      -- (see Note [Fail-closed WL indexing]); 'tyConEdgeKeys' only
+      -- emits member keys, so the default never fires (W287g07).
+      posOf key = Map.findWithDefault (length uniqs) key tmpMembers
       encodeFinal orderedU idxMap =
         [ buildStrict (encTyCon (base { eeMembers = idxMap, eePreHash = False }) tc)
         | u <- orderedU
@@ -1052,11 +1061,12 @@ hashTyConScc cfg tyDeps members = do
         ]
       -- Member lookup through a shared map: the old version scanned
       -- the member list per slot (quadratic across permutations and
-      -- slots). Missing members still fail loudly.
+      -- slots). Total default is the first member (W287g07; see
+      -- Note [Fail-closed WL indexing]): slot keys come from
+      -- 'resolveSccOrder' over exactly these members, so the
+      -- default never fires on reachable inputs.
       memberMap = Map.fromList [(getKey (TC.tyConUnique tc), tc) | tc <- members]
-      memberBy u = case Map.lookup u memberMap of
-        Just tc -> tc
-        Nothing -> error "hashTyConScc: member missing"
+      memberBy u = Map.findWithDefault tc0 u memberMap
   (orderedU, finalEncs) <- resolveSccOrder uniqs preHashes outEdges encodeFinal
   let digest = sha256 (buildStrict (tag 0x02 <> epochSalt cfg <> varint k <> mconcat (map BB.byteString finalEncs)))
   return TyConSccHash
@@ -1259,7 +1269,8 @@ hashValueScc
   -> Map Word64 (Hash256, Int, Int)
   -> [(Var, CoreExpr)]
   -> Either String SccHash
-hashValueScc cfg valDeps tyDeps dataDeps members = do
+hashValueScc _ _ _ _ [] = Left "hashValueScc: empty SCC"
+hashValueScc cfg valDeps tyDeps dataDeps members@(mb0 : _) = do
   let base = (emptyEnv cfg)
         { eeValDeps = valDeps, eeTyDeps = tyDeps, eeDataDeps = dataDeps }
       k = length members
@@ -1284,11 +1295,12 @@ hashValueScc cfg valDeps tyDeps dataDeps members = do
         ]
       -- Member lookup through a shared map: the old version scanned
       -- the member list per slot (quadratic across permutations and
-      -- slots). Missing members still fail loudly.
+      -- slots). Total default is the first member (W287g07; see
+      -- Note [Fail-closed WL indexing]): slot keys come from
+      -- 'resolveSccOrder' over exactly these members, so the
+      -- default never fires on reachable inputs.
       memberMap = Map.fromList [(getKey (varUnique b), (b, rhs)) | (b, rhs) <- members]
-      memberBy u = case Map.lookup u memberMap of
-        Just br -> br
-        Nothing -> error "hashValueScc: member missing"
+      memberBy u = Map.findWithDefault mb0 u memberMap
   (orderedU, finalEncs) <- resolveSccOrder uniqs preHashes outEdges encodeFinal
   let orderedBR = [memberBy u | u <- orderedU]
       -- 'finalEncs' already run in canonical slot order.

@@ -12,7 +12,10 @@
 -- 'CoreSemCache' is a bounded in-memory LRU ('MVar'-guarded) with an
 -- atomic write-temp-and-rename JSON disk level under
 -- @\<cacheDir\>/sem/\<2-hex-shard\>/\<64-hex\>_\<projIdx\>.json@
--- (plus a @.sym.json@ 'SymbolEntry' sidecar). The disk layout
+-- (plus a @.sym.json@ 'SymbolEntry' sidecar). Disk entries are
+-- stamped with 'defaultSemEpoch'; unstamped or mismatched-stamp
+-- files fail closed (see Note [W287g07 Epoch-Stamped Sem Disk
+-- Entries]). The disk layout
 -- convention is shared with the @ghcd@ hook in
 -- @native-hs/codegen/PureCompilerDaemon.hs@
 -- ('semDiskPath' there mirrors 'semEntryPath' here).
@@ -49,6 +52,7 @@ module CoreSemCache
   , lookupSemCache
   , lookupSemCacheEpoch
   , lookupSemSymbols
+  , lookupSemSymbolsEpoch
   , insertSemCache
   , insertSemCacheEpoch
   , cacheStats
@@ -56,10 +60,14 @@ module CoreSemCache
   , semEntryPath
   , semSymPath
   , writeEntryDisk
+  , writeEntryDiskEpoch
   , readEntryDisk
+  , readEntryDiskEpoch
     -- * JSON
   , encodeEntryJSON
+  , encodeEntryJSONEpoch
   , decodeEntryJSON
+  , decodeEntryJSONEpoch
   , encodeSymbolsJSON
   , decodeSymbolsJSON
   ) where
@@ -170,13 +178,19 @@ utf8Bytes s = BS.pack (concatMap encChar s)
           , fromIntegral (128 + n `mod` 64) ]
       where n = ord c
 
--- | FNV-1a 64 fingerprint over length-prefixed UTF-8 strings. This
--- is a namespace partition key, not a digest: colliding epochs only
--- share a cache namespace, and every hit still requires an exact
--- salted @H_sem@ match (see 'CoreSemHasher').
+-- | FNV-1a 64 fingerprint over length-prefixed UTF-8 strings,
+-- seeded with the component count and finished with the
+-- MurmurHash3 @fmix64@ avalanche (W287g07): the bare FNV state
+-- left near-identical component sets (one flag or tag changed)
+-- in nearby epochs, weakening the INV-COMP-008 partition. This
+-- is still a namespace partition key, not a digest: colliding
+-- epochs only share a cache namespace, and every hit still
+-- requires an exact salted @H_sem@ match (see 'CoreSemHasher')
+-- plus, on disk, an exact 'defaultSemEpoch' stamp match.
 semEpochFor :: [String] -> Word64
-semEpochFor = go 14695981039346656037 . concatMap frame
+semEpochFor xs = avalanche (go seed (concatMap frame xs))
   where
+    seed = 14695981039346656037 + fromIntegral (length xs) * 1099511628211
     frame s = let bs = utf8Bytes s
                   n = BS.length bs
               in [ fromIntegral ((n `div` 16777216) `mod` 256)
@@ -188,12 +202,21 @@ semEpochFor = go 14695981039346656037 . concatMap frame
     go h (b : rest) =
       let h' = (h `xor` fromIntegral b) * 1099511628211
       in h' `seq` go h' rest
+    avalanche h =
+      let h1 = h `xor` (h `shiftR` 33)
+          h2 = h1 * 0xff51afd7ed558ccd
+          h3 = h2 `xor` (h2 `shiftR` 33)
+          h4 = h3 * 0xc4ceb9fe1a85ec53
+          h5 = h4 `xor` (h4 `shiftR` 33)
+      in h5
 
 -- | Cache-format / RTS-ABI epoch of this build. Bumping the format
 -- or the RTS ABI must bump this value so stale disk entries miss
--- safely instead of being served to a newer runtime.
+-- safely instead of being served to a newer runtime. Format 3
+-- (W287g07) stamps every disk entry with this epoch; pre-stamp
+-- (format 2) files carry no stamp and are refused fail-closed.
 defaultSemEpoch :: Word64
-defaultSemEpoch = semEpochFor ["core-sem-cache-format-2", "rts-abi-1"]
+defaultSemEpoch = semEpochFor ["core-sem-cache-format-3", "rts-abi-1"]
 
 -- ------------------------------------------------------------ summaries
 
@@ -318,8 +341,20 @@ bytesOfHex s
       | otherwise = Left ("bad hex digit: " ++ [c])
 
 encodeEntryJSON :: SemSummaryEntry -> BS.ByteString
-encodeEntryJSON e = strToBytes (render "")
+encodeEntryJSON e = encodeEntryJSONWith Nothing e
+
+-- | Epoch-stamped encoding: identical bytes to 'encodeEntryJSON'
+-- plus a leading @\"epoch\":\<n\>@ field (see Note [W287g07
+-- Epoch-Stamped Sem Disk Entries]).
+encodeEntryJSONEpoch :: Word64 -> SemSummaryEntry -> BS.ByteString
+encodeEntryJSONEpoch epoch e = encodeEntryJSONWith (Just epoch) e
+
+encodeEntryJSONWith :: Maybe Word64 -> SemSummaryEntry -> BS.ByteString
+encodeEntryJSONWith mEpoch e = strToBytes (render "")
   where
+    epochPart = case mEpoch of
+      Nothing -> id
+      Just ep -> showString "\"epoch\":" . shows ep . showString ","
     f = semFacts e
     mstg = maybe "null" (jsonStr . hash256Hex) (semMstg e)
     cpr = maybe "null" show (factCprTag f)
@@ -334,7 +369,7 @@ encodeEntryJSON e = strToBytes (render "")
       . showString ",\"passed\":" . showString (if receiptPassed r then "true" else "false")
       . showString "}"
     render =
-      showString "{\"semHash\":" . showString (jsonStr (hash256Hex (semHash e)))
+      showString "{" . epochPart . showString "\"semHash\":" . showString (jsonStr (hash256Hex (semHash e)))
       . showString ",\"projIdx\":" . shows (semProjIdx e)
       . showString ",\"arity\":" . shows (factArity f)
       . showString ",\"isWhnf\":" . showString (if factIsWhnf f then "true" else "false")
@@ -423,11 +458,26 @@ data JVal = JStr String | JNum String | JBool Bool | JNull | JArr [JVal] | JObj 
   deriving (Show)
 
 decodeEntryJSON :: BS.ByteString -> Either String SemSummaryEntry
-decodeEntryJSON bs = do
+decodeEntryJSON = decodeEntryJSONWith Nothing
+
+-- | Epoch-checked decoding: the @\"epoch\"@ field must be present
+-- and equal @epoch@, otherwise the entry is refused fail-closed
+-- (missing stamp = pre-stamp format-2 file, stale stamp = old
+-- format). See Note [W287g07 Epoch-Stamped Sem Disk Entries].
+decodeEntryJSONEpoch :: Word64 -> BS.ByteString -> Either String SemSummaryEntry
+decodeEntryJSONEpoch epoch = decodeEntryJSONWith (Just epoch)
+
+decodeEntryJSONWith :: Maybe Word64 -> BS.ByteString -> Either String SemSummaryEntry
+decodeEntryJSONWith mEpoch bs = do
   txt <- bytesToStr bs
   v <- parseJson txt
   case v of
     JObj fs -> do
+      case mEpoch of
+        Nothing -> return ()
+        Just want -> do
+          got <- reqWord64 fs "epoch"
+          if got == want then return () else Left "epoch mismatch: stale cache format"
       h <- reqStr fs "semHash" >>= hash256FromHex
       proj <- reqInt fs "projIdx"
       arity <- reqInt fs "arity"
@@ -778,7 +828,7 @@ lookupSemCacheEpoch (CoreSemCache v) epoch h proj = modifyMVar v $ \c ->
       Nothing -> case cscDir c of
         Nothing -> return (c { cscMisses = cscMisses c + 1 }, Nothing)
         Just dir -> do
-          mbs <- readEntryDisk dir h proj
+          mbs <- readEntryDiskEpoch dir defaultSemEpoch h proj
           case mbs of
             Nothing -> return (c { cscMisses = cscMisses c + 1 }, Nothing)
             Just (e, syms) -> do
@@ -792,11 +842,21 @@ lookupSemCacheEpoch (CoreSemCache v) epoch h proj = modifyMVar v $ \c ->
               return (c', Just e)
 
 -- | Symbol rows cached alongside an entry (memory level only; disk
--- has the @.sym.json@ sidecar, read by 'readEntryDisk').
+-- has the @.sym.json@ sidecar, read by 'readEntryDisk'). Delegates
+-- to 'lookupSemSymbolsEpoch' with the instance epoch.
 lookupSemSymbols :: CoreSemCache -> Hash256 -> Int -> IO (Maybe [SymbolEntry])
-lookupSemSymbols (CoreSemCache v) h proj = do
+lookupSemSymbols cache@(CoreSemCache v) h proj = do
+  epoch <- cscEpoch <$> readMVar v
+  lookupSemSymbolsEpoch cache epoch h proj
+
+-- | Epoch-checked symbol lookup: another epoch, or a negative
+-- projection index, is a safe miss (never rows from a stale epoch).
+lookupSemSymbolsEpoch :: CoreSemCache -> Word64 -> Hash256 -> Int -> IO (Maybe [SymbolEntry])
+lookupSemSymbolsEpoch (CoreSemCache v) epoch h proj = do
   c <- readMVar v
-  return (ceSymbols <$> Map.lookup (h, proj) (cscEntries c))
+  return $ if proj < 0 || epoch /= cscEpoch c
+    then Nothing
+    else ceSymbols <$> Map.lookup (h, proj) (cscEntries c)
 
 insertSemCache :: CoreSemCache -> SemSummaryEntry -> [SymbolEntry] -> IO ()
 insertSemCache cache@(CoreSemCache v) e syms = do
@@ -817,7 +877,7 @@ insertSemCacheEpoch (CoreSemCache v) epoch e syms = modifyMVar_ v $ \c -> do
             (cscEntries c) (cscBytes c) (cscMaxEntries c) (cscMaxBytes c)
       case cscDir c of
         Nothing -> return ()
-        Just dir -> writeEntryDisk dir e syms
+        Just dir -> writeEntryDiskEpoch dir defaultSemEpoch e syms
       return c { cscEntries = entries', cscBytes = bytes' }
 
 insertBounded
@@ -870,8 +930,36 @@ semSymPath dir h proj =
   let hex = hash256Hex h
   in dir </> "sem" </> take 2 hex </> (hex ++ "_" ++ show proj ++ ".sym.json")
 
+-- Note [W287g07 Epoch-Stamped Sem Disk Entries]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every disk entry written through the cache carries an
+-- @\"epoch\"@ stamp equal to 'defaultSemEpoch' (the cache-format /
+-- RTS-ABI epoch). The stamp guards the on-disk FORMAT: a pre-stamp
+-- format-2 file, or a file stamped by an older/newer format,
+-- fails closed on the epoch-checked read paths (cache disk
+-- fallback, 'readEntryDiskEpoch', 'CoreSemDriver.verifyReceiptEpoch')
+-- instead of being served to a runtime that cannot interpret it.
+-- Configuration drift (flags, libdir, nominal tags) is guarded by
+-- the epoch salt inside @H_sem@ itself: drift changes the digest,
+-- hence the slot path, so a stale entry is unreachable without a
+-- SHA-256 collision. The legacy unstamped 'writeEntryDisk' /
+-- 'readEntryDisk' pair remains for source-compatible readers; the
+-- cache itself always writes stamped and reads stamp-checked.
+-- Symbol sidecars carry no stamp of their own: every row must name
+-- the requested @(H_sem, projIdx)@ slot, otherwise the sidecar is
+-- treated as corrupt and yields @[]@ rows (entry still loads).
+
 writeEntryDisk :: FilePath -> SemSummaryEntry -> [SymbolEntry] -> IO ()
-writeEntryDisk dir e syms = do
+writeEntryDisk dir e syms = writeEntryDiskWith dir Nothing e syms
+
+-- | Epoch-stamped disk write (see Note [W287g07 Epoch-Stamped Sem
+-- Disk Entries]). The cache stamps 'defaultSemEpoch'; direct
+-- callers pass the format epoch they are writing for.
+writeEntryDiskEpoch :: FilePath -> Word64 -> SemSummaryEntry -> [SymbolEntry] -> IO ()
+writeEntryDiskEpoch dir epoch e syms = writeEntryDiskWith dir (Just epoch) e syms
+
+writeEntryDiskWith :: FilePath -> Maybe Word64 -> SemSummaryEntry -> [SymbolEntry] -> IO ()
+writeEntryDiskWith dir mEpoch e syms = do
   -- Totality (INV-QUAL-004): narrowed 'IOException' (every step below
   -- is plain file I\/O); disk stays best-effort.
   res <- try go :: IO (Either IOException ())
@@ -886,7 +974,7 @@ writeEntryDisk dir e syms = do
       -- local @takeDir@ ran @reverse@, @dropWhile@, @reverse@ (three
       -- traversals) for an identical directory.
       createDirectoryIfMissing True (takeDirectory path)
-      atomicWrite path (encodeEntryJSON e)
+      atomicWrite path (encodeEntryJSONWith mEpoch e)
       atomicWrite spath (encodeSymbolsJSON syms)
     atomicWrite path bs = do
       let tmp = path ++ ".tmp"
@@ -898,7 +986,16 @@ writeEntryDisk dir e syms = do
 
 -- | Best-effort read; 'Nothing' on missing/corrupt files.
 readEntryDisk :: FilePath -> Hash256 -> Int -> IO (Maybe (SemSummaryEntry, [SymbolEntry]))
-readEntryDisk dir h proj = do
+readEntryDisk dir h proj = readEntryDiskWith dir Nothing h proj
+
+-- | Epoch-checked disk read: the entry stamp must equal @epoch@
+-- (see Note [W287g07 Epoch-Stamped Sem Disk Entries]); missing or
+-- mismatched stamps are a safe miss, never a hit.
+readEntryDiskEpoch :: FilePath -> Word64 -> Hash256 -> Int -> IO (Maybe (SemSummaryEntry, [SymbolEntry]))
+readEntryDiskEpoch dir epoch h proj = readEntryDiskWith dir (Just epoch) h proj
+
+readEntryDiskWith :: FilePath -> Maybe Word64 -> Hash256 -> Int -> IO (Maybe (SemSummaryEntry, [SymbolEntry]))
+readEntryDiskWith dir mEpoch h proj = do
   -- Totality (INV-QUAL-004): narrowed 'IOException' (existence probe
   -- plus 'ByteString' reads); corrupt bytes stay a pure 'Left'.
   res <- try go :: IO (Either IOException (Maybe (SemSummaryEntry, [SymbolEntry])))
@@ -913,7 +1010,7 @@ readEntryDisk dir h proj = do
         then return Nothing
         else do
           raw <- BS.readFile path
-          case decodeEntryJSON raw of
+          case decodeEntryJSONWith mEpoch raw of
             Left _ -> return Nothing
             -- Identity check: a file whose embedded hash/index do
             -- not match the requested slot is a safe miss, never a
@@ -932,7 +1029,9 @@ readEntryDisk dir h proj = do
           raw <- BS.readFile spath
           case decodeSymbolsJSON raw of
             Left _ -> return []
-            Right ss -> return ss
+            Right ss
+              | all (\s -> symSem s == hh && symProj s == pp) ss -> return ss
+              | otherwise -> return []
 
 -- | Atomic publish via 'System.Directory.renameFile' (POSIX rename
 -- overwrites atomically; failures are swallowed: disk is best-effort).
