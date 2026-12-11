@@ -35,7 +35,10 @@
 -- @CCOther@ calling-convention ids on a
 -- function or call (mirroring the writer's emission bound), which
 -- fail closed as 'LintMalformed' instead of passing silent garbage
--- downstream.
+-- downstream, and operand-type lanes (W293, See Note [W293
+-- Operand-Type Lanes]): @ret@ vs the function's return lane, call
+-- arity/argument types vs its own prototype, phi incoming types,
+-- @condbr@ @i1@ conditions, and @binop@\/@icmp@\/@fcmp@ operand types.
 --
 -- Remote build (GHC 9.14; execute on the remote host, never locally here):
 --
@@ -174,6 +177,7 @@ lintFunc fnMap syms funcNames f = lintCcBad (funName f) (funCallConv f) ++ case 
       ++ dupBlockIssues
       ++ phiIssues
       ++ alignIssues
+      ++ laneIssues
     where
       fname :: String
       fname = funName f
@@ -770,6 +774,128 @@ lintFunc fnMap syms funcNames f = lintCcBad (funName f) (funCallConv f) ++ case 
           (funRetAttrs f : funAttrs f : map snd (funParams f)
             ++ [attrs | ICall _ _ _ _ _ attrs <- flat])
           ++ concatMap instIntAligns flat
+      -- | Note [W293 Operand-Type Lanes]: the verifier's operand-type
+      -- rules the earlier lanes did not spell -- every @ret@ must carry
+      -- the function's own return lane, every call must supply exactly
+      -- its (non-variadic) prototype arity with known-typed arguments
+      -- agreeing positionally, every @phi@ incoming value of known type
+      -- must agree with the phi type, a @condbr@ condition must be
+      -- @i1@, and @binop@\/@icmp@\/@fcmp@ operand types must agree with
+      -- the instruction's declared operand type (@icmp@ on integers,
+      -- @fcmp@ on floats). Unknown operand types defer (never misfire
+      -- on forward phi backedge values); pointer-family types are
+      -- mutually compatible (opaque @ptr@ vs typed @ptr addrspace@).
+      laneIssues :: [LintIssue]
+      laneIssues =
+        retLaneIssues ++ callLaneIssues ++ phiLaneIssues
+          ++ condLaneIssues ++ operandLaneIssues
+      tyCompat :: LlvmType -> LlvmType -> Bool
+      tyCompat a b
+        | a == b = True
+        | isPtrLane a && isPtrLane b = True
+        | otherwise = case (a, b) of
+            (TyVector n e, TyVector m e') -> n == m && tyCompat e e'
+            _ -> False
+      laneBad :: String -> LintIssue
+      laneBad d = LintMalformed fname ("W293 linter: " ++ d)
+      retLaneIssues :: [LintIssue]
+      retLaneIssues =
+        [ laneBad detail
+        | blk <- blocks
+        , IRet mr <- blockInsts blk
+        , detail <- retDetail mr
+        ]
+      retDetail :: Maybe (LlvmType, LlvmValue) -> [String]
+      retDetail mr = case mr of
+        Nothing
+          | funRetType f == TyVoid -> []
+          | otherwise ->
+              ["ret void in non-void function returning "
+                ++ show (funRetType f)]
+        Just (rty, v)
+          | funRetType f == TyVoid -> ["valued ret in void function"]
+          | rty /= funRetType f ->
+              ["ret type disagrees with function: " ++ show rty
+                ++ " /= " ++ show (funRetType f)]
+          | otherwise -> case valTyOf v of
+              Just vt
+                | not (tyCompat vt rty) ->
+                    ["ret value type disagrees: " ++ show vt
+                      ++ " /= " ++ show rty]
+              _ -> []
+      callLaneIssues :: [LintIssue]
+      callLaneIssues = concatMap callDetail flat
+      callDetail :: LlvmInst -> [LintIssue]
+      callDetail inst = case inst of
+        ICall _ _ ft _ args _ -> case ft of
+          TyFun _ ps va ->
+            [ laneBad ("call arity disagrees with prototype: want "
+                ++ show (length ps) ++ " args, got "
+                ++ show (length args))
+            | arityBad va ps args ]
+              ++ [ laneBad ("call argument type disagrees at "
+                    ++ show n ++ ": " ++ show at ++ " /= " ++ show pt)
+                 | (n, (at, pt)) <- zip [(0 :: Int) ..]
+                     [(at, pt) | (arg, pt) <- zip args ps
+                     , Just at <- [valTyOf arg]]
+                 , not (tyCompat at pt) ]
+          _ -> [laneBad ("call with a non-function type: " ++ show ft)]
+        _ -> []
+      arityBad :: Bool -> [LlvmType] -> [LlvmValue] -> Bool
+      arityBad va ps args
+        | va = length args < length ps
+        | otherwise = length args /= length ps
+      phiLaneIssues :: [LintIssue]
+      phiLaneIssues =
+        [ laneBad ("phi incoming type disagrees: " ++ show vt
+            ++ " /= phi type " ++ show ty)
+        | IPhi ty arms <- flat
+        , (v, _) <- arms
+        , Just vt <- [valTyOf v]
+        , not (tyCompat vt ty)
+        ]
+      condLaneIssues :: [LintIssue]
+      condLaneIssues =
+        [ laneBad ("condbr condition must be i1: " ++ show t)
+        | ICondBr c _ _ <- flat
+        , Just t <- [valTyOf c]
+        , not (isI1Ty t)
+        ]
+      isI1Ty :: LlvmType -> Bool
+      isI1Ty (TyInt 1) = True
+      isI1Ty (TyVector _ (TyInt 1)) = True
+      isI1Ty _ = False
+      operandLaneIssues :: [LintIssue]
+      operandLaneIssues = concatMap operandDetail flat
+      operandDetail :: LlvmInst -> [LintIssue]
+      operandDetail inst = case inst of
+        IBinop _ _ ty a b -> operandTyIssues ty [a, b]
+        IFNeg ty a -> operandTyIssues ty [a]
+        ICmp _ ty a b ->
+          [ laneBad ("icmp operand type must be integer: " ++ show ty)
+          | not (isIntTy ty) ] ++ operandTyIssues ty [a, b]
+        FCmp _ ty a b ->
+          [ laneBad ("fcmp operand type must be floating-point: " ++ show ty)
+          | not (isFloatTy ty) ] ++ operandTyIssues ty [a, b]
+        _ -> []
+      operandTyIssues :: LlvmType -> [LlvmValue] -> [LintIssue]
+      operandTyIssues ty vs =
+        [ laneBad ("operand type disagrees: " ++ show vt
+            ++ " /= " ++ show ty)
+        | v <- vs, Just vt <- [valTyOf v], not (tyCompat vt ty) ]
+      isIntTy :: LlvmType -> Bool
+      isIntTy (TyInt _) = True
+      isIntTy (TyVector _ (TyInt _)) = True
+      isIntTy _ = False
+      isFloatTy :: LlvmType -> Bool
+      isFloatTy TyFloat = True
+      isFloatTy TyDouble = True
+      isFloatTy (TyVector _ e) = isFloatTy e
+      isFloatTy _ = False
+      isPtrLane :: LlvmType -> Bool
+      isPtrLane TyPtr = True
+      isPtrLane (TyPtrAddr _) = True
+      isPtrLane _ = False
 
 -- ---------------------------------------------------------------------------
 -- * Global initializers

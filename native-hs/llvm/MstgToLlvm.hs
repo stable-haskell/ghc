@@ -1160,7 +1160,23 @@ auditGepPhiInst inst = case inst of
     | phiTypeOk ty -> Nothing
     | otherwise -> Just ("MstgToLlvm: phi of non-first-class type refused: "
         ++ show ty)
+  -- Note [W293 Call Arity Lane]: a call must supply exactly its
+  -- prototype's fixed arity (variadic prototypes: at least the fixed
+  -- prefix); the LLVM verifier rejects any other spelling, and the
+  -- linter's Note [W293 Operand-Type Lanes] mirrors this gate.
+  ICall _ _ ft _ args _
+    | arityBad ft args ->
+        Just ("MstgToLlvm: call arity disagrees with its function type: "
+          ++ show ft ++ " with " ++ show (length args) ++ " args")
+    | otherwise -> Nothing
   _ -> Nothing
+  where
+    arityBad :: LlvmType -> [LlvmValue] -> Bool
+    arityBad ft args = case ft of
+      TyFun _ ps va
+        | va -> length args < length ps
+        | otherwise -> length args /= length ps
+      _ -> True
 
 -- | Audit one emitted call against the site claims, the call class
 -- and the foreign registry: 'Nothing' when the marker, class and
@@ -1206,6 +1222,10 @@ auditTier3 site cc foreigns inst = case inst of
                 ++ show callee)
           | isForeignCallee callee && foreignProtoMismatch callee r ps ->
               Just ("MstgToLlvm: foreign callee prototype disagrees with registry: "
+                ++ show callee)
+          | (va && length args < length ps)
+              || (not va && length args /= length ps) ->
+              Just ("MstgToLlvm: call arity disagrees with its function type: "
                 ++ show callee)
           | otherwise -> Nothing
         _ -> Just "MstgToLlvm: call with a non-function type"
